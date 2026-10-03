@@ -334,6 +334,13 @@ fn component_not_implemented<T: ?Sized>(method: &str, rust_sig: &str) -> BaseErr
 /// customize hooks + probes through `ComponentExecutable`; a manual
 /// `impl Executable for T` where `T: ComponentExecutable` is an E0119 overlap
 /// with this blanket — by design.
+///
+/// Each hook forwards to the `ComponentExecutable` one, which sends its
+/// `Result<_, BaseError>` through `GraphError::from` — **not** a plain
+/// `GraphError::Execution` wrap: that conversion lifts a `GraphInterrupt`
+/// flattened into the error's source (the ability signatures cannot name it)
+/// back onto [`GraphError::Interrupt`], so `session.interact` suspends the
+/// graph exactly as Python's `except GraphInterrupt: raise` does.
 #[async_trait]
 impl<T: ComponentExecutable + ?Sized> Executable for T {
     async fn on_invoke(

@@ -35,17 +35,20 @@
 //!
 //! # Divergences from the Python source
 //!
-//! - **Interaction is not wired to the graph.** The handler calls
-//!   `session.interact` through [`NodeSessionApi::interact`], whose `Interrupt`
-//!   variant is rendered to a `BaseError` (`node_session_api.rs:79-110`, the
-//!   `GraphInterrupt` kept as `cause`); every [`ComponentExecutable`] boundary
-//!   then wraps a `BaseError` into `GraphError::Execution`. There is no path
-//!   from a component to `GraphError::Interrupt`, so the component cannot
-//!   suspend the graph and the workflow-level `INPUT_REQUIRED` flow does not
-//!   round-trip (the inherited C14 divergence, re-documented by
-//!   `flow/loop_comp.rs`, C32.2). The interaction e2e tests
+//! - **Interaction reaches the graph as an interrupt; the resume is the gap.**
+//!   The handler calls `session.interact` through [`NodeSessionApi::interact`],
+//!   whose `Interrupt` variant is rendered to a `BaseError`
+//!   (`node_session_api.rs:79-110`, the `GraphInterrupt` kept as `cause`); the
+//!   `ComponentExecutable` boundary calls `GraphError::from`, which walks that
+//!   cause chain and lifts the signal back onto `GraphError::Interrupt`
+//!   (`graph/error.rs`), so the component suspends the graph exactly as
+//!   Python's `except GraphInterrupt: raise` does. What is still missing is the
+//!   **resume** half: `InMemoryCheckpointer::pre_workflow_execute` does not yet
+//!   route an `InteractiveInput` back into the node's interaction queue (Java
+//!   `processInteractiveInputs`), so the workflow-level `INPUT_REQUIRED` flow
+//!   does not round-trip and the interaction e2e tests
 //!   (`test_questioner_comp.py`: repeat-ask, state-reset-on-second-invocation,
-//!   `test_loop_with_questioner`) are therefore not ported; the state machine,
+//!   `test_loop_with_questioner`) are not ported yet. The state machine,
 //!   extraction, continue-ask and type-conversion logic they exercise is
 //!   covered by unit tests here, and [`QuestionerExecutable`]'s interact call
 //!   site is covered by one test asserting the `COMP_SESSION_INTERACT_ERROR`
@@ -3151,10 +3154,14 @@ mod tests {
 
     #[tokio::test]
     async fn invoke_resumed_interaction_renders_the_interrupt_as_an_error() {
-        // The C14 gap (module divergences): a resumed USER_INTERACT state needs
-        // a second `session.interact`, and with no queued input the
-        // `GraphInterrupt` comes back as `COMP_SESSION_INTERACT_ERROR` — the
-        // component cannot suspend the graph.
+        // A resumed USER_INTERACT state needs a second `session.interact`, and
+        // with no queued input the `GraphInterrupt` renders to a
+        // `COMP_SESSION_INTERACT_ERROR` `BaseError` at the *ability* boundary
+        // (module divergences). Called directly here, so the blanket
+        // `Executable` impl never runs: the graph-facing behaviour — that same
+        // error lifting back to `GraphError::Interrupt` — is covered by
+        // `workflow::workflow`'s interactive e2e test and `graph::error`'s
+        // `from_base_error_lifts_a_flattened_interrupt`.
         let config = QuestionerConfig {
             question_content: "请问您的出发地？".to_string(),
             ..config_with_fields(Vec::new())

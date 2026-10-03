@@ -81,13 +81,15 @@
 //!   the `Arc`, then wires the break nodes and installs `LoopConditionSelector`.
 //!   The selector holds a `Weak` owner to break the
 //!   `component -> graph -> router -> component` cycle Python's GC reclaims.
-//! - **`LoopComponent.invoke`'s `except GraphInterrupt: raise` has no Rust
-//!   path.** [`ComponentExecutable::invoke`] returns a `BaseError` and the
-//!   blanket `Executable` impl re-wraps it as `GraphError::Execution`, which
-//!   cannot carry the recoverable `GraphInterrupt`; only `GraphError::Execution`
-//!   passes through unwrapped (Python's `except BaseError: raise`) and
-//!   everything else becomes `COMPONENT_LOOP_EXECUTION_ERROR`. The asymmetry is
-//!   inherited from the C14 `ComponentExecutable` port.
+//! - **`LoopComponent.invoke` re-carries an inner interrupt by hand.**
+//!   [`ComponentExecutable::invoke`] returns a `BaseError`, so Python's
+//!   `except GraphInterrupt: raise` (loop_comp.py:215) cannot simply re-raise:
+//!   the port converts the `GraphError::Interrupt` back with
+//!   [`GraphError::into_base_error`] (the signal rides the error's source) and
+//!   the blanket `Executable` impl lifts it out again — same value, same
+//!   variant. `Err(GraphError::Execution(..))` still passes through unwrapped
+//!   (Python's `except BaseError: raise`) and the remaining control-flow
+//!   variants become `COMPONENT_LOOP_EXECUTION_ERROR`.
 //! - **Session/state `None` arms return typed errors instead of raising
 //!   `AttributeError`.** `AdvancedLoopComponent.is_broken` / `break_loop`
 //!   (`loop_comp.py:435-442`) dereference `self._node_session`
@@ -1310,14 +1312,19 @@ impl ComponentExecutable for LoopComponent {
             .await
         {
             Ok(output) => Ok(output),
+            // Python `except GraphInterrupt: raise` (line 215) — an inner
+            // component asking for input must suspend the whole loop, not
+            // become a loop error. `invoke` can only return a `BaseError`, so
+            // the signal is re-carried as the error's source
+            // (`GraphError::into_base_error`) and the blanket `Executable`
+            // impl lifts it back out (graph/error.rs).
+            Err(err @ GraphError::Interrupt(_)) => Err(err.into_base_error()),
             // Python `except BaseError: raise` (line 217).
             Err(GraphError::Execution(inner)) => Err(inner),
             // Python `except Exception as e: … COMPONENT_LOOP_EXECUTION_ERROR`
-            // (lines 218-222). Python's `except GraphInterrupt: raise` (line
-            // 215) has no Rust counterpart on this path — `invoke` returns a
-            // `BaseError`, and the blanket `Executable` impl re-wraps it as
-            // `GraphError::Execution`, which cannot carry the recoverable
-            // interrupt (module divergences).
+            // (lines 218-222) — the remaining control-flow variants
+            // (`Cancelled`, `RecursionLimit`), which Python's `on_invoke`
+            // never raises.
             Err(other) => Err(loop_execution_error(other.to_string(), &desc)),
         }
     }

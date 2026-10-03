@@ -28,11 +28,15 @@
 //! - **C15 revision of the C14 signatures**: every fallible method returns
 //!   `Result<_, GraphError>` (not `BaseError`). Python's `on_*` bodies raise
 //!   anything — `BaseError` subclasses *and* `GraphInterrupt` (components
-//!   call the interaction layer, which raises it for human-in-the-loop) — and
-//!   `BaseError` cannot carry an interrupt. `GraphError::Execution(BaseError)`
-//!   is the ordinary-error path (`From<BaseError>` keeps `?` working);
-//!   `GraphError::Interrupt` is the interrupt path (matches the design's own
-//!   retry sketch §5.5, which matches on `GraphError::Interrupt`).
+//!   call the interaction layer, which raises it for human-in-the-loop) — and a
+//!   plain `BaseError` return type cannot *name* the interrupt.
+//!   `GraphError::Execution(BaseError)` is the ordinary-error path
+//!   (`From<BaseError>` keeps `?` working); `GraphError::Interrupt` is the
+//!   interrupt path (matches the design's own retry sketch §5.5, which matches
+//!   on `GraphError::Interrupt`). The `ComponentExecutable` ability methods
+//!   still return `Result<_, BaseError>` (the C14 signature), so an interrupt
+//!   reaching one of those **rides the error's source** and `From<BaseError>`
+//!   lifts it back out — see `graph::error`'s `InterruptCause`.
 //! - `ExecutableGraph.stream`/`collect`/`transform` are `pass` bodies in
 //!   Python (silent `None`). Not ported as silent no-ops — the inherited
 //!   [`Executable`] defaults surface a loud not-implemented error instead.

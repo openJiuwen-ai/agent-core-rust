@@ -32,6 +32,22 @@
 //! The engine converts a caught [`GraphInterrupt`] into
 //! `GraphError::Interrupt(vec![..])` at the node boundary (see
 //! [`GraphError::from_interrupt`]).
+//!
+//! ## Recovering a signal that was flattened into a `BaseError`
+//!
+//! The component layer's ability methods return `Result<_, BaseError>` (the C14
+//! signature — see `workflow::components`), so an interrupt raised *inside* an
+//! ability cannot be named by its return type. Two carriers therefore ride an
+//! error's `source()` chain, and [`From<BaseError> for GraphError`] walks it to
+//! lift the signal back onto [`GraphError::Interrupt`]:
+//!
+//! | Carrier | Producer | Shape |
+//! |---|---|---|
+//! | [`GraphInterrupt`] | `NodeSessionApi::interact` / `user_latest_input` | single value (Python's `GraphInterrupt.value`) |
+//! | [`InterruptCause`] | [`GraphError::into_base_error`] | the full `Vec<Interrupt>` of one super-step |
+//!
+//! This is what makes a component's `session.interact` suspend the graph
+//! instead of degrading into an execution error.
 
 use std::fmt;
 
@@ -148,7 +164,55 @@ impl GraphError {
     pub fn is_interrupt(&self) -> bool {
         matches!(self, GraphError::Interrupt(_))
     }
+
+    /// Carry this error across a `Result<_, BaseError>` boundary so it can be
+    /// re-raised from a component ability (Python's `except GraphInterrupt:
+    /// raise` re-raises the *same* exception object).
+    ///
+    /// The round trip is closed by [`From<BaseError> for GraphError`]: the
+    /// `Interrupt` variant rides as the error's **source** in an
+    /// [`InterruptCause`], exactly as `NodeSessionApi::interact` rides a
+    /// [`GraphInterrupt`]. `Execution` unwraps to its own `BaseError` (the
+    /// ability signature is where Python's `except BaseError: raise` lands);
+    /// the remaining control-flow variants have no Python twin on this path and
+    /// render as a plain error, so a caller that needs them keeps matching on
+    /// the `GraphError` instead (see `LoopComponent::invoke`).
+    pub fn into_base_error(self) -> BaseError {
+        match self {
+            GraphError::Execution(inner) => inner,
+            GraphError::Interrupt(values) => {
+                let message = format!("GraphInterrupt({} value(s))", values.len());
+                crate::common::exception::build_error_with_cause(
+                    crate::common::exception::StatusCode::CompSessionInteractError,
+                    message,
+                    InterruptCause(values),
+                )
+            }
+            other => crate::common::exception::build_error(
+                crate::common::exception::StatusCode::Error,
+                other.to_string(),
+            ),
+        }
+    }
 }
+
+/// Source-carried interrupt for a `GraphError` → `BaseError` → `GraphError`
+/// round trip (see [`GraphError::into_base_error`]).
+///
+/// Holds the full `Vec` — unlike [`GraphInterrupt`], which mirrors Python's
+/// single-valued `GraphInterrupt.value` — so a super-step that interrupted two
+/// nodes in parallel survives an ability boundary that can only carry a
+/// `BaseError`.
+#[derive(Debug, Clone, PartialEq)]
+pub struct InterruptCause(pub Vec<Interrupt>);
+
+impl fmt::Display for InterruptCause {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(f, "GraphInterrupt({} value(s))", self.0.len())
+    }
+}
+
+impl std::error::Error for InterruptCause {}
 
 impl fmt::Display for GraphError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
@@ -175,9 +239,50 @@ impl std::error::Error for GraphError {
 }
 
 impl From<BaseError> for GraphError {
+    /// `BaseError` → `GraphError`, restoring a **flattened interrupt**.
+    ///
+    /// Python keeps `GraphInterrupt` on a *separate* exception hierarchy from
+    /// `BaseError`, so `except GraphInterrupt: raise` (vertex.py:206-212) sees
+    /// the raw signal. Rust's `ComponentExecutable` ability methods return
+    /// `Result<_, BaseError>` (the C14 signature), so `NodeSessionApi::interact`
+    /// rides the interrupt as that error's **source**
+    /// (`From<&NodeSessionInteractError> for BaseError`, node_session_api.rs:101);
+    /// this conversion walks the source chain and lifts it back onto the
+    /// engine's typed interrupt channel — the "node boundary" conversion the
+    /// module doc describes.
+    ///
+    /// Without this, a component that asks for user input stops at the ability
+    /// boundary as its own `COMP_SESSION_INTERACT_ERROR` instead of suspending
+    /// the graph (the C14 gap that `loop_comp.rs` / `questioner_comp.rs`
+    /// documented).
     fn from(e: BaseError) -> Self {
+        if let Some(err) = source_interrupt(&e) {
+            return err;
+        }
         GraphError::Execution(e)
     }
+}
+
+/// Walk an error's `source()` chain for an interrupt flattened into it (see
+/// [`From<BaseError> for GraphError`]), returning the engine error it stands
+/// for. Two carriers exist: [`GraphInterrupt`], which
+/// `NodeSessionApi::interact` / `user_latest_input` ride as the source, and
+/// [`InterruptCause`], which [`GraphError::into_base_error`] uses for a
+/// re-raise from inside a component ability. Every other
+/// `build_error_with_cause` call site carries a non-interrupt cause, so the walk
+/// returns `None` and the error stays an `Execution`.
+fn source_interrupt(err: &(dyn std::error::Error + 'static)) -> Option<GraphError> {
+    let mut current = err.source();
+    while let Some(source) = current {
+        if let Some(gi) = source.downcast_ref::<GraphInterrupt>() {
+            return Some(GraphError::from_interrupt(gi.clone()));
+        }
+        if let Some(cause) = source.downcast_ref::<InterruptCause>() {
+            return Some(GraphError::Interrupt(cause.0.clone()));
+        }
+        current = source.source();
+    }
+    None
 }
 
 impl From<GraphInterrupt> for GraphError {
@@ -275,5 +380,93 @@ mod tests {
             _ => panic!("expected Execution"),
         }
         assert!(std::error::Error::source(&e).is_some());
+    }
+
+    #[test]
+    fn from_base_error_lifts_a_flattened_interrupt() {
+        // The shape `From<&NodeSessionInteractError> for BaseError` produces for
+        // `NodeSessionInteractError::Interrupt` (node_session_api.rs:101) — the
+        // `GraphInterrupt` rides as the cause of a `COMP_SESSION_INTERACT_ERROR`.
+        let gi = GraphInterrupt::with_value(Interrupt::new(json!({
+            "type": "interaction",
+            "index": 0,
+            "payload": {"node_id": "a", "value": "Please enter"},
+        })));
+        let be = crate::common::exception::build_error_with_cause(
+            StatusCode::CompSessionInteractError,
+            gi.to_string(),
+            gi,
+        );
+        match GraphError::from(be) {
+            GraphError::Interrupt(vs) => {
+                assert_eq!(vs.len(), 1);
+                assert_eq!(vs[0].value()["payload"]["node_id"], json!("a"));
+            }
+            other => panic!("expected Interrupt, got {other:?}"),
+        }
+    }
+
+    #[test]
+    fn from_base_error_lifts_a_valueless_flattened_interrupt() {
+        // `user_latest_input` with nothing queued raises a valueless
+        // `GraphInterrupt`; Python still carries it as `TASK_STATUS_INTERRUPT`.
+        let be = crate::common::exception::build_error_with_cause(
+            StatusCode::CompSessionInteractError,
+            "no input",
+            GraphInterrupt::new(),
+        );
+        match GraphError::from(be) {
+            GraphError::Interrupt(vs) => {
+                assert_eq!(vs, vec![Interrupt::new(Value::Null)]);
+            }
+            other => panic!("expected Interrupt, got {other:?}"),
+        }
+    }
+
+    #[test]
+    fn interrupt_round_trips_through_the_base_error_carrier() {
+        // Python's `except GraphInterrupt: raise` re-raises the same exception
+        // through a component ability; the Rust ability signature is
+        // `Result<_, BaseError>`, so `into_base_error` carries it and
+        // `GraphError::from` lifts it back out — both values of a two-node
+        // super-step included.
+        let original = GraphError::Interrupt(vec![
+            Interrupt::new(json!({"node": "a"})),
+            Interrupt::new(json!({"node": "b"})),
+        ]);
+        match GraphError::from(original.into_base_error()) {
+            GraphError::Interrupt(vs) => {
+                assert_eq!(vs.len(), 2);
+                assert_eq!(vs[0].value()["node"], json!("a"));
+                assert_eq!(vs[1].value()["node"], json!("b"));
+            }
+            other => panic!("expected Interrupt, got {other:?}"),
+        }
+    }
+
+    #[test]
+    fn execution_round_trips_through_the_base_error_carrier_unwrapped() {
+        // The carrier is only for control flow: an `Execution` hands back the
+        // original `BaseError` untouched (Python's `except BaseError: raise`).
+        let be = build_error(StatusCode::Error, "component failed");
+        let back = GraphError::Execution(be).into_base_error();
+        assert_eq!(back.status(), StatusCode::Error);
+        assert_eq!(back.message(), "component failed");
+    }
+
+    #[test]
+    fn from_base_error_keeps_a_non_interrupt_cause_as_execution() {
+        // The other `build_error_with_cause` call sites (security, model
+        // clients, duplex agent) carry plain `io::Error`-style causes; the walk
+        // must leave them alone.
+        let be = crate::common::exception::build_error_with_cause(
+            StatusCode::Error,
+            "wrapper",
+            std::io::Error::new(std::io::ErrorKind::Other, "inner"),
+        );
+        match GraphError::from(be) {
+            GraphError::Execution(inner) => assert_eq!(inner.message(), "wrapper"),
+            other => panic!("expected Execution, got {other:?}"),
+        }
     }
 }

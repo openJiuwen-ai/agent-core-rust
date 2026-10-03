@@ -1033,6 +1033,7 @@ mod tests {
     use crate::workflow::components::flow::{BranchCondition, BranchRouter};
     use crate::workflow::components::ComponentExecutable;
     use serde_json::json;
+    use std::sync::atomic::{AtomicUsize, Ordering};
     use std::sync::{Arc, Mutex};
 
     /// A no-op executable — construction never runs it.
@@ -1704,6 +1705,186 @@ mod tests {
             None,
             None,
         ))
+    }
+
+    /// `create_workflow_session(session_id=...)` — the same carrier keyed to a
+    /// caller-chosen id, which is what makes two consecutive runs share a
+    /// checkpoint (the in-memory checkpointer's stores are keyed by it).
+    fn create_workflow_session_with_id(session_id: &str) -> Arc<dyn BaseSession> {
+        Arc::new(WorkflowSession::new(
+            None,
+            None,
+            Some(session_id),
+            None,
+            None,
+        ))
+    }
+
+    // -----------------------------------------------------------------------
+    // test_workflow_with_interrupt.py — the checkpoint/interaction fixtures
+    // (tests/unit_tests/core/workflow/mock_nodes.py:108-160)
+    // -----------------------------------------------------------------------
+
+    /// `mock_nodes.py:108` `MockStartNode4Cp` — a `Start` that counts its runs
+    /// and seeds the global `"a"` exactly once. A second run of the same node
+    /// raises `"value is not None"`, which is how Python's cases assert that a
+    /// resumed workflow does **not** re-run the start node.
+    #[derive(Clone)]
+    struct StartNode4Cp {
+        runtime: Arc<AtomicUsize>,
+    }
+
+    impl StartNode4Cp {
+        fn new() -> Self {
+            Self {
+                runtime: Arc::new(AtomicUsize::new(0)),
+            }
+        }
+        fn runtime(&self) -> usize {
+            self.runtime.load(Ordering::Acquire)
+        }
+    }
+
+    #[async_trait::async_trait]
+    impl ComponentExecutable for StartNode4Cp {
+        async fn invoke(
+            &self,
+            inputs: Value,
+            session: NodeSessionApi,
+            _ctx: Option<&Value>,
+        ) -> Result<Value, BaseError> {
+            self.runtime.fetch_add(1, Ordering::AcqRel);
+            // Python `if value is not None: raise Exception("value is not None")`
+            // — a projection that produced a null still counts as "not None"
+            // only when the key is absent, so nullness is the test.
+            if session
+                .get_global_state(&json!("a"))
+                .is_some_and(|v| !v.is_null())
+            {
+                return Err(build_error(StatusCode::Error, "value is not None"));
+            }
+            let mut update = Map::new();
+            update.insert("a".to_string(), json!(10));
+            session.update_global_state(update);
+            Ok(inputs)
+        }
+    }
+
+    impl ComponentComposable for StartNode4Cp {
+        fn to_executable(&self) -> Arc<dyn Executable> {
+            Arc::new(self.clone())
+        }
+    }
+
+    /// `mock_nodes.py:151` `InteractiveNode4Cp` — two `session.interact` calls,
+    /// returning the second. The first call is the one that suspends the graph
+    /// (Python's `GraphInterrupt` escaping `_run_executable`).
+    #[derive(Clone)]
+    struct InteractiveNode4Cp;
+
+    #[async_trait::async_trait]
+    impl ComponentExecutable for InteractiveNode4Cp {
+        async fn invoke(
+            &self,
+            _inputs: Value,
+            session: NodeSessionApi,
+            _ctx: Option<&Value>,
+        ) -> Result<Value, BaseError> {
+            session
+                .interact(json!("Please enter any key"))
+                .map_err(|error| BaseError::from(&error))?;
+            session
+                .interact(json!("Please enter any key"))
+                .map_err(|error| BaseError::from(&error))
+        }
+    }
+
+    impl ComponentComposable for InteractiveNode4Cp {
+        fn to_executable(&self) -> Arc<dyn Executable> {
+            Arc::new(self.clone())
+        }
+    }
+
+    /// The `start -> a -> end` graph `test_simple_interactive_workflow` builds
+    /// (`test_workflow_with_interrupt.py:573-588`): `start` seeds the global,
+    /// `a` is the interactive node, `end` is the identity `MockEndNode`.
+    fn interactive_workflow<A: ComponentComposable>(
+        start: &StartNode4Cp,
+        interactive: &A,
+    ) -> Workflow {
+        let mut wf = Workflow::new(WorkflowCard {
+            id: "test_simple_interactive_workflow".to_string(),
+            ..Default::default()
+        });
+        wf.set_start_comp(
+            "start",
+            start,
+            Some(json!({"a": "${inputs.a}", "b": "${inputs.b}", "c": 1, "d": [1, 2, 3]})),
+            None,
+            None,
+        )
+        .expect("set start");
+        wf.add_workflow_comp(
+            "a",
+            interactive,
+            AddWorkflowCompArgs {
+                inputs_schema: Some(json!({"aa": "${start.a}", "ac": "${start.c}"})),
+                ..Default::default()
+            },
+        )
+        .expect("add a");
+        wf.set_end_comp(
+            "end",
+            &IdentityNode,
+            Some(json!({"result": "${a.aa}"})),
+            None,
+            None,
+            None,
+            None,
+            None,
+        )
+        .expect("set end");
+        wf.add_connection(EdgeSource::Single("start".to_string()), "a")
+            .expect("start -> a");
+        wf.add_connection(EdgeSource::Single("a".to_string()), "end")
+            .expect("a -> end");
+        wf
+    }
+
+    #[tokio::test]
+    async fn simple_interactive_workflow_suspends_on_interact() {
+        // test_workflow_with_interrupt.py:568 test_simple_interactive_workflow,
+        // first invoke (1:1 with lines 592-597): `a` asks for input with
+        // nothing queued, so the graph suspends and `invoke` reports
+        // `INPUT_REQUIRED` carrying the INTERACTION chunk `{a, "Please enter
+        // any key"}` at index 0.
+        //
+        // This is the port of Python's `except GraphInterrupt: raise`
+        // (vertex.py:206-212) — the component's ability returns a `BaseError`
+        // (the C14 signature) with the `GraphInterrupt` as its cause, and
+        // `GraphError::from` lifts it back onto the engine's interrupt channel.
+        let start = StartNode4Cp::new();
+        let mut wf = interactive_workflow(&start, &InteractiveNode4Cp);
+        let session_id = uuid::Uuid::new_v4().simple().to_string();
+
+        let out = wf
+            .invoke(
+                json!({"inputs": {"a": 1, "b": "haha"}}),
+                create_workflow_session_with_id(&session_id),
+                None,
+            )
+            .await
+            .expect("invoke");
+        assert_eq!(out.state, WorkflowExecutionState::InputRequired);
+        assert_eq!(
+            out.result,
+            json!([{
+                "type": INTERACTION,
+                "index": 0,
+                "payload": {"id": "a", "value": "Please enter any key"},
+            }])
+        );
+        assert_eq!(start.runtime(), 1);
     }
 
     #[tokio::test]
