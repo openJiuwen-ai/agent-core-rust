@@ -33,4 +33,10 @@
 //! [`crate::global_model_registry`] / [`crate::global_tool_registry`] ports.
 
 pub mod knowledge_retrieval_comp;
+pub mod long_term_memory;
+pub mod memory_retrieval_comp;
+pub mod memory_write_comp;
 pub mod retrieval_backend;
+
+#[cfg(test)]
+pub(crate) mod testing;

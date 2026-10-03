@@ -91,8 +91,12 @@ workflow/components/resource/knowledge_retrieval_comp.py	workflow/components/res
 # `OpenAIEmbedding` / `SimpleKnowledgeBase` / `retrieve_multi_kb_with_source`）
 # 收敛成的注入 trait + 数据模型。上游没有对应文件——它对应的是
 # `openjiuwen/core/retrieval/`（84 文件，不移植），见结构规则 §3。
+# Rust-only：`memory` 子系统的被 mock 接缝（`MockMemory(LongTermMemory)`）收敛成的注入
+# trait + 数据模型（`memory/long_term_memory.py` 的 `LongTermMemory`/`MemInfo`/`MemResult`）。
+# 上游 `memory/`（104 文件）不在 graph/workflow 范围内，不移植 —— 同 `retrieval_backend.rs`。
+-	workflow/components/resource/long_term_memory.rs	aligned
 -	workflow/components/resource/retrieval_backend.rs	aligned
-workflow/components/resource/memory_retrieval_comp.py	workflow/components/resource/memory_retrieval_comp.rs	planned
-workflow/components/resource/memory_write_comp.py	workflow/components/resource/memory_write_comp.rs	planned
+workflow/components/resource/memory_retrieval_comp.py	workflow/components/resource/memory_retrieval_comp.rs	aligned
+workflow/components/resource/memory_write_comp.py	workflow/components/resource/memory_write_comp.rs	aligned
 workflow/components/tool/tool_comp.py	workflow/components/tool/tool_comp.rs	planned
 workflow/components/tool/http/http_request_component.py	workflow/components/tool/http/http_request_component.rs	planned
