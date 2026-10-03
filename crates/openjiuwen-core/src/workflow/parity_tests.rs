@@ -20,6 +20,7 @@
 //! Status: every Python-cited e2e has been moved; `workflow.rs` now holds only
 //! the `Workflow` facade's own unit tests.
 
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 
 use serde_json::{json, Map, Value};
@@ -5464,5 +5465,347 @@ async fn sub_flow_multi_stream_output_returns_the_frames_as_one_stream_dict() {
             {"output": {"result_b": "hello"}},
             {"output": {"result_a": "hello"}},
         ])
+    );
+}
+
+// ===========================================================================
+// 分支 + End 死锁复现族（Topology A / B）
+//
+// Python `test_workflow.py:1995-2248` 的第二套 `StreamMockLLM` /
+// `_build_topology_a_flow` / `_build_topology_b_flow` / `_run_stream_and_collect`
+// 夹具，以及四个用例（`test_workflow.py:2384/2410/2446/2470`）。同一份夹具与用例
+// 在 `:1995-2248` 处**逐字节重复了一遍**（Python 模块级重定义只保留后一份，前一份
+// 是死代码），所以这里只对位后来那一份的行号。
+//
+// 拓扑 A（`:2018`，规范里叫 "Branch-default direct to End"）：
+//
+// ```text
+// node_start -> node_branch --if------> node_llm --stream--> node_end
+//                           --default-------------------------> node_end
+// ```
+//
+// End 的能力是 `[STREAM, TRANSFORM]` 混合模式（同时给了 `inputs_schema={}`
+// 与 `stream_inputs_schema`），屏障 CNF 为 `[{llm, branch}]` 的 **OR 组**——任一
+// 到达即放行。默认分支下 `node_llm` 根本不执行，所以没有流数据、`TRANSFORM` 的
+// `stream_call` 不触发，`STREAM` 渲染 `{{result}}` 时拿到的是空段。
+//
+// 拓扑 B（`:2041`）：
+//
+// ```text
+// node_start -> node_branch --if------> node_llm2 --stream--> node_end
+//                           --default--> node_llm1 --stream--> node_end
+// ```
+//
+// End 只有 `[TRANSFORM]`（没给 `inputs_schema`），`node_branch` **没有**直达
+// End 的边，屏障 CNF 是 `[{llm1, llm2}]` 的 OR 组。未被选中的那一路 `raw_output`
+// 为 `None`，模板里的 `{{result}}`/`{{result2}}` 被 sanitize 成空串。
+
+/// `test_workflow.py:2285` `StreamMockLLM` — 同时具备 **invoke 与 stream**
+/// 两种能力的假 LLM：两者都把 `{"raw_output": <response>}` 交出去，并置位
+/// `ran`。
+///
+/// Python 用一个可变属性 `self.ran` 记录"跑过没有"，用例直接读组件实例——因为
+/// Python 的 `add_workflow_comp` 存的就是传进去的那个对象。Rust 的
+/// [`ComponentComposable::to_executable`] 会克隆出一个可执行体，所以这里用
+/// `Arc<AtomicBool>` 让用例与图内副本共享同一个标志位。
+///
+/// Python 的 `__init__(name, response)` 里 `self._name` 只赋值、从不读取，
+/// Rust 侧因此不带 `name` 字段（文档化分歧）。
+#[derive(Clone)]
+pub(crate) struct StreamMockLlm {
+    response: String,
+    pub(crate) ran: Arc<AtomicBool>,
+}
+
+impl StreamMockLlm {
+    fn new(response: &str) -> Self {
+        Self {
+            response: response.to_string(),
+            ran: Arc::new(AtomicBool::new(false)),
+        }
+    }
+}
+
+#[async_trait::async_trait]
+impl ComponentExecutable for StreamMockLlm {
+    async fn invoke(
+        &self,
+        _inputs: Value,
+        _session: NodeSessionApi,
+        _ctx: Option<&Value>,
+    ) -> Result<Value, BaseError> {
+        self.ran.store(true, Ordering::SeqCst);
+        Ok(json!({"raw_output": self.response}))
+    }
+
+    async fn stream(
+        &self,
+        _inputs: Value,
+        _session: NodeSessionApi,
+        _ctx: Option<&Value>,
+    ) -> Result<GraphStream<Value>, BaseError> {
+        self.ran.store(true, Ordering::SeqCst);
+        Ok(Box::pin(futures::stream::iter(std::iter::once(Ok(
+            json!({"raw_output": self.response}),
+        )))))
+    }
+}
+
+impl ComponentComposable for StreamMockLlm {
+    fn to_executable(&self) -> Arc<dyn Executable> {
+        Arc::new(self.clone())
+    }
+}
+
+/// `test_workflow.py:2303` `_build_topology_a_flow`：`node_start -> node_branch
+/// -> (default -> End, if -> LLM -> End)`。
+fn build_topology_a_flow(llm: &StreamMockLlm) -> Workflow {
+    let mut flow = Workflow::new(WorkflowCard::default());
+    flow.set_start_comp(
+        "node_start",
+        &Start,
+        Some(json!({"query": "${query}"})),
+        None,
+        None,
+    )
+    .expect("set node_start");
+
+    let branch = BranchComponent::new();
+    branch
+        .add_branch(
+            BranchCondition::Expression("${node_start.query} == 'trigger_if'".into()),
+            vec!["node_llm"],
+            Some("node_branch-if"),
+        )
+        .expect("branch if");
+    // `"True"` 是兜底分支：表达式语法里 `True`/`true` 都是布尔字面量。
+    branch
+        .add_branch(
+            BranchCondition::Expression("True".into()),
+            vec!["node_end"],
+            Some("node_branch-default"),
+        )
+        .expect("branch default");
+    flow.add_workflow_comp("node_branch", &branch, AddWorkflowCompArgs::default())
+        .expect("add node_branch");
+    flow.add_workflow_comp("node_llm", llm, AddWorkflowCompArgs::default())
+        .expect("add node_llm");
+
+    flow.set_end_comp(
+        "node_end",
+        &End::new(Some(json!({"responseTemplate": "End output: {{result}}"}))).expect("End"),
+        Some(json!({})),
+        None,
+        Some(json!({"result": "${node_llm.raw_output}"})),
+        None,
+        Some("streaming"),
+        None,
+    )
+    .expect("set node_end");
+
+    flow.add_connection(EdgeSource::Single("node_start".to_string()), "node_branch")
+        .expect("node_start -> node_branch");
+    flow.add_stream_connection("node_llm", "node_end")
+        .expect("node_llm -> node_end (stream)");
+    flow
+}
+
+/// `test_workflow.py:2326` `_build_topology_b_flow`：两条分支都经一路 LLM
+/// 再汇到 End，`node_branch` **不直连** End。
+fn build_topology_b_flow(llm1: &StreamMockLlm, llm2: &StreamMockLlm) -> Workflow {
+    let mut flow = Workflow::new(WorkflowCard::default());
+    flow.set_start_comp(
+        "node_start",
+        &Start,
+        Some(json!({"query": "${query}"})),
+        None,
+        None,
+    )
+    .expect("set node_start");
+
+    let branch = BranchComponent::new();
+    branch
+        .add_branch(
+            BranchCondition::Expression("length(${node_start.query}) >= 5".into()),
+            vec!["node_llm2"],
+            Some("node_branch-if"),
+        )
+        .expect("branch if");
+    branch
+        .add_branch(
+            BranchCondition::Expression("True".into()),
+            vec!["node_llm1"],
+            Some("node_branch-default"),
+        )
+        .expect("branch default");
+    flow.add_workflow_comp("node_branch", &branch, AddWorkflowCompArgs::default())
+        .expect("add node_branch");
+    flow.add_workflow_comp("node_llm1", llm1, AddWorkflowCompArgs::default())
+        .expect("add node_llm1");
+    flow.add_workflow_comp("node_llm2", llm2, AddWorkflowCompArgs::default())
+        .expect("add node_llm2");
+
+    flow.set_end_comp(
+        "node_end",
+        &End::new(Some(json!({
+            "responseTemplate": "End: default: {{result}}...if branch:{{result2}}",
+        })))
+        .expect("End"),
+        None,
+        None,
+        Some(json!({
+            "result": "${node_llm1.raw_output}",
+            "result2": "${node_llm2.raw_output}",
+        })),
+        None,
+        Some("streaming"),
+        None,
+    )
+    .expect("set node_end");
+
+    flow.add_connection(EdgeSource::Single("node_start".to_string()), "node_branch")
+        .expect("node_start -> node_branch");
+    flow.add_stream_connection("node_llm1", "node_end")
+        .expect("node_llm1 -> node_end (stream)");
+    flow.add_stream_connection("node_llm2", "node_end")
+        .expect("node_llm2 -> node_end (stream)");
+    flow
+}
+
+/// `test_workflow.py:2353` `_run_stream_and_collect`：以
+/// `stream_modes=[BaseStreamMode.OUTPUT]` 跑一遍 `flow.stream()`，把
+/// `type == "end node stream"` 的帧的 `payload["response"]` 拼起来。
+///
+/// Python 的 `timeout=15.0` 是给 `asyncio.wait_for` 的死锁看门狗；Rust 侧没有
+/// 对应包装，超时由测试框架自己的时长兜底（分歧，仅影响诊断体验）。
+async fn run_topology_stream_and_collect(flow: &mut Workflow, inputs: Value) -> String {
+    let chunks: Arc<Mutex<Vec<OutputSchema>>> = Arc::new(Mutex::new(Vec::new()));
+    let sink = chunks.clone();
+    flow.stream(
+        inputs,
+        create_workflow_session(),
+        None,
+        Some(vec![StreamMode::Output]),
+        move |chunk| {
+            sink.lock().expect("lock").push(chunk);
+        },
+    )
+    .await
+    .expect("stream completes");
+
+    let collected = chunks.lock().expect("lock");
+    collected
+        .iter()
+        .filter(|chunk| chunk.type_ == "end node stream")
+        .map(|chunk| match chunk.payload.get("response") {
+            // Python 的 `payload.get("response", "")` + `str(...)`：本族的
+            // response 永远是字符串，`str()` 即恒等；缺键落到 `""`。
+            None => String::new(),
+            Some(value) => value
+                .as_str()
+                .map(str::to_owned)
+                .unwrap_or_else(|| value.to_string()),
+        })
+        .collect::<Vec<String>>()
+        .concat()
+}
+
+/// `test_workflow.py:2384 test_topology_a_default_path` — 拓扑 A 走默认分支：
+/// End 直收 `node_branch`，LLM **不执行**。
+///
+/// LLM 不跑 → 没有流数据 → `TRANSFORM` 的 `stream_call` 不触发，`STREAM` 渲染
+/// `{{result}}` 时拿不到变量。端到端只断言静态文本在，正是 Python 的
+/// `"End output:" in rendered`（`:2405`）。
+#[tokio::test]
+async fn topology_a_default_path_renders_only_the_static_text() {
+    let llm = StreamMockLlm::new("llm_stream_response");
+    let mut flow = build_topology_a_flow(&llm);
+
+    let rendered = run_topology_stream_and_collect(&mut flow, json!({"query": "other"})).await;
+
+    assert!(
+        !llm.ran.load(Ordering::SeqCst),
+        "LLM should NOT execute on default path"
+    );
+    assert!(
+        rendered.contains("End output:"),
+        "Output should contain static text, got: {rendered}"
+    );
+}
+
+/// `test_workflow.py:2410 test_topology_a_if_path` — 拓扑 A 走 if 分支：LLM
+/// 执行并把流数据送到 End。
+///
+/// LLM 跑 → `stream_call` 触发 `TRANSFORM` → 渲染出
+/// `"End output: llm_stream_response"`（`:2440`）。
+#[tokio::test]
+async fn topology_a_if_path_renders_the_llm_stream_response() {
+    let llm = StreamMockLlm::new("llm_stream_response");
+    let mut flow = build_topology_a_flow(&llm);
+
+    let rendered = run_topology_stream_and_collect(&mut flow, json!({"query": "trigger_if"})).await;
+
+    assert!(
+        llm.ran.load(Ordering::SeqCst),
+        "LLM should execute on if path"
+    );
+    assert!(
+        rendered.contains("llm_stream_response"),
+        "Output should contain LLM result, got: {rendered}"
+    );
+}
+
+/// `test_workflow.py:2446 test_topology_b_default_path` — 拓扑 B 走默认分支：
+/// LLM1 执行、LLM2 不执行。
+///
+/// LLM2 从未执行 → `result2` 为 `None` → sanitize 成 `""`；端到端断言
+/// `"llm1_default_resp" in rendered`（`:2467`）。
+#[tokio::test]
+async fn topology_b_default_path_renders_llm1_only() {
+    let llm1 = StreamMockLlm::new("llm1_default_resp");
+    let llm2 = StreamMockLlm::new("llm2_if_resp");
+    let mut flow = build_topology_b_flow(&llm1, &llm2);
+
+    let rendered = run_topology_stream_and_collect(&mut flow, json!({"query": "abc"})).await;
+
+    assert!(
+        llm1.ran.load(Ordering::SeqCst),
+        "LLM1 should execute on default path"
+    );
+    assert!(
+        !llm2.ran.load(Ordering::SeqCst),
+        "LLM2 should NOT execute on default path"
+    );
+    assert!(
+        rendered.contains("llm1_default_resp"),
+        "Output should contain LLM1 result, got: {rendered}"
+    );
+}
+
+/// `test_workflow.py:2470 test_topology_b_if_path` — 拓扑 B 走 if 分支：LLM2
+/// 执行、LLM1 不执行。
+///
+/// 与上一例镜像：`result` 为 `None` → sanitize 成 `""`，断言
+/// `"llm2_if_resp" in rendered`（`:2490`）。
+#[tokio::test]
+async fn topology_b_if_path_renders_llm2_only() {
+    let llm1 = StreamMockLlm::new("llm1_default_resp");
+    let llm2 = StreamMockLlm::new("llm2_if_resp");
+    let mut flow = build_topology_b_flow(&llm1, &llm2);
+
+    let rendered =
+        run_topology_stream_and_collect(&mut flow, json!({"query": "long_query_value"})).await;
+
+    assert!(
+        !llm1.ran.load(Ordering::SeqCst),
+        "LLM1 should NOT execute on if path"
+    );
+    assert!(
+        llm2.ran.load(Ordering::SeqCst),
+        "LLM2 should execute on if path"
+    );
+    assert!(
+        rendered.contains("llm2_if_resp"),
+        "Output should contain LLM2 result, got: {rendered}"
     );
 }
