@@ -6128,4 +6128,105 @@ mod tests {
             assert_eq!(actual, expected, "frames of node {node_id}");
         }
     }
+
+    /// `test_workflow.py:671 test_parallel_exec_stream_workflow` — the fan-out
+    /// sibling of the case above: `start` feeds **both** `a` and `b`, and the
+    /// two [`StreamNode`]s both feed `end`.
+    ///
+    /// `b` reads from `start` (`ba: "${start.b}"`, `bc: "${start.d}"`) rather
+    /// than from `a`, so the two producers are genuinely independent and their
+    /// frames may interleave — which is exactly why Python again asserts
+    /// per-node via `index_dict` instead of on the whole sequence. The Rust
+    /// test groups by `payload["node_id"]` the same way.
+    #[tokio::test]
+    async fn parallel_exec_stream_workflow_keeps_each_nodes_frames_in_order() {
+        let mut flow = Workflow::new(WorkflowCard::default());
+        flow.set_start_comp(
+            "start",
+            &IdentityNode,
+            Some(json!({"a": "${a}", "b": "${b}", "c": 1, "d": [1, 2, 3]})),
+            None,
+            None,
+        )
+        .expect("set start");
+        flow.add_workflow_comp(
+            "a",
+            &StreamNode {
+                datas: vec![
+                    json!({"node_id": "a", "id": 1, "data": "1"}),
+                    json!({"node_id": "a", "id": 2, "data": "2"}),
+                ],
+            },
+            AddWorkflowCompArgs {
+                inputs_schema: Some(json!({"aa": "${start.a}", "ac": "${start.c}"})),
+                ..Default::default()
+            },
+        )
+        .expect("add a");
+        flow.add_workflow_comp(
+            "b",
+            &StreamNode {
+                datas: vec![
+                    json!({"node_id": "b", "id": 1, "data": "1"}),
+                    json!({"node_id": "b", "id": 2, "data": "2"}),
+                ],
+            },
+            AddWorkflowCompArgs {
+                inputs_schema: Some(json!({"ba": "${start.b}", "bc": "${start.d}"})),
+                ..Default::default()
+            },
+        )
+        .expect("add b");
+        flow.set_end_comp(
+            "end",
+            &IdentityNode,
+            Some(json!({"result": "${b.ba}"})),
+            None,
+            None,
+            None,
+            None,
+            None,
+        )
+        .expect("set end");
+        for (source, target) in [("start", "a"), ("start", "b"), ("a", "end"), ("b", "end")] {
+            flow.add_connection(EdgeSource::Single(source.to_string()), target)
+                .expect("connection");
+        }
+
+        let chunks: Arc<Mutex<Vec<OutputSchema>>> = Arc::new(Mutex::new(Vec::new()));
+        let sink = chunks.clone();
+        flow.stream(
+            json!({"a": 1, "b": "haha"}),
+            create_workflow_session(),
+            None,
+            None,
+            move |chunk| {
+                sink.lock().expect("lock").push(chunk);
+            },
+        )
+        .await
+        .expect("stream completes");
+
+        let custom = chunks.lock().expect("lock").clone();
+        let custom: Vec<&Value> = custom
+            .iter()
+            .filter(|chunk| chunk.type_ == "custom")
+            .map(|chunk| &chunk.payload)
+            .collect();
+        for node_id in ["a", "b"] {
+            let actual: Vec<Value> = custom
+                .iter()
+                .filter(|payload| payload["node_id"] == json!(node_id))
+                .map(|payload| (*payload).clone())
+                .collect();
+            assert_eq!(
+                actual,
+                vec![
+                    json!({"node_id": node_id, "id": 1, "data": "1"}),
+                    json!({"node_id": node_id, "id": 2, "data": "2"}),
+                ],
+                "frames of node {node_id}"
+            );
+        }
+    }
 }
