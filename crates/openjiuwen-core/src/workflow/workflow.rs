@@ -3933,4 +3933,231 @@ mod tests {
             json!({"array_result": [14, 15], "user_var": 22})
         );
     }
+
+    /// The outer graph shared by `test_workflow_with_loop_interactive` (`:268`)
+    /// and `test_workflow_with_loop_comp_interactive` (`:417`):
+    /// `s -> a -> l -> b -> e`, `s`/`e`/`a`/`b` identity (`MockStartNode` /
+    /// `MockEndNode` / `CommonNode`), with the loop component and its
+    /// `inputs_schema` supplied by the caller — Python builds the same `l`
+    /// node twice, once from a raw `AdvancedLoopComponent` and once from the
+    /// declarative `LoopComponent`.
+    fn loop_interactive_workflow(
+        card_id: &str,
+        loop_comp: &dyn ComponentComposable,
+        loop_args: AddWorkflowCompArgs,
+    ) -> Workflow {
+        let mut flow = Workflow::new(WorkflowCard {
+            id: card_id.to_string(),
+            ..Default::default()
+        });
+        flow.set_start_comp("s", &IdentityNode, None, None, None)
+            .expect("set start");
+        flow.set_end_comp(
+            "e",
+            &IdentityNode,
+            Some(json!({"array_result": "${b.array_result}", "user_var": "${b.user_var}"})),
+            None,
+            None,
+            None,
+            None,
+            None,
+        )
+        .expect("set end");
+        flow.add_workflow_comp(
+            "a",
+            &CommonNode,
+            AddWorkflowCompArgs {
+                inputs_schema: Some(json!({"array": "${input_array}"})),
+                ..Default::default()
+            },
+        )
+        .expect("add a");
+        flow.add_workflow_comp(
+            "b",
+            &CommonNode,
+            AddWorkflowCompArgs {
+                inputs_schema: Some(
+                    json!({"array_result": "${l.results}", "user_var": "${l.user_var}"}),
+                ),
+                ..Default::default()
+            },
+        )
+        .expect("add b");
+        flow.add_workflow_comp("l", loop_comp, loop_args)
+            .expect("add l");
+        for (source, target) in [("s", "a"), ("a", "l"), ("l", "b"), ("b", "e")] {
+            flow.add_connection(EdgeSource::Single(source.to_string()), target)
+                .expect("connection");
+        }
+        flow
+    }
+
+    /// One resume payload for the loop-interactive cases — Python's
+    /// `user_input = InteractiveInput(); user_input.update(interaction_id,
+    /// {"aa": "any key"})`, with the id read back off the suspended result.
+    fn loop_interactive_resume(interaction_id: &str) -> Value {
+        let mut user_input = InteractiveInput::new();
+        user_input
+            .update(interaction_id, json!({"aa": "any key"}))
+            .expect("update");
+        user_input.to_value()
+    }
+
+    /// Drive one loop-interactive cycle the way Python's two cases do: the
+    /// opening plain `invoke` yields INTERACTION index 0, then `resume_indexes`
+    /// resume steps each yield the next INTERACTION, and the last resume
+    /// completes the workflow with `expected`.
+    ///
+    /// Python asserts the whole `OutputSchema` **including** the payload id
+    /// (`'l.2'` — the loop node's id, a dot, the body node's id), so the id is
+    /// pinned here too rather than merely round-tripped.
+    async fn drive_loop_interactive(
+        flow: &mut Workflow,
+        session_id: &str,
+        inputs: Value,
+        resume_indexes: &[u32],
+        expected: Value,
+    ) {
+        let out = flow
+            .invoke(inputs, create_workflow_session_with_id(session_id), None)
+            .await
+            .expect("invoke");
+        assert_eq!(out.state, WorkflowExecutionState::InputRequired);
+        assert_eq!(
+            interaction_id_of(&out.result),
+            "l.2",
+            "the interaction is reported under the loop body node's dotted id"
+        );
+        assert_eq!(out.result, json!([interaction_event("l.2", 0)]));
+        let mut interaction_id = interaction_id_of(&out.result).to_string();
+
+        for index in resume_indexes {
+            let out = flow
+                .invoke(
+                    loop_interactive_resume(&interaction_id),
+                    create_workflow_session_with_id(session_id),
+                    None,
+                )
+                .await
+                .expect("resume");
+            assert_eq!(out.state, WorkflowExecutionState::InputRequired);
+            assert_eq!(out.result, json!([interaction_event("l.2", *index)]));
+            interaction_id = interaction_id_of(&out.result).to_string();
+        }
+
+        let out = flow
+            .invoke(
+                loop_interactive_resume(&interaction_id),
+                create_workflow_session_with_id(session_id),
+                None,
+            )
+            .await
+            .expect("complete");
+        assert_eq!(out.state, WorkflowExecutionState::Completed);
+        assert_eq!(out.result, expected);
+    }
+
+    /// `res.result[0].payload.id` — the suspended node the caller must answer.
+    fn interaction_id_of(result: &Value) -> &str {
+        result[0]["payload"]["id"].as_str().expect("payload id")
+    }
+
+    /// `test_workflow_with_interrupt.py:268 test_workflow_with_loop_interactive`
+    /// — the same `s -> a -> l(1 -> 2 -> 3) -> b -> e` as the C48 case, but the
+    /// body's node `2` is the **interactive** [`InteractiveNode4Cp`] (two
+    /// `interact` calls, so indexes 0 then 1). Reserve the loop's array of `n`
+    /// items and each round therefore suspends twice, which is what Python's
+    /// comment counts ("循环三次，共6个输入").
+    ///
+    /// The interaction is reported under `l.2` — the loop node's id, a dot, the
+    /// body node's id — because the body runs inside the loop's own nested
+    /// session. `user_var` lands on `None` (not the answer dict): node `2`
+    /// returns the raw interaction payload `{"aa": "any key"}`, so node `3`'s
+    /// `${2.result}` finds no `result` key.
+    #[tokio::test]
+    async fn workflow_with_loop_interactive_suspends_twice_per_round() {
+        let mut group = LoopGroup::new();
+        group
+            .add_workflow_comp(
+                "1",
+                &AddTenNode,
+                AddWorkflowCompArgs {
+                    inputs_schema: Some(json!({"source": "${l.item}"})),
+                    ..Default::default()
+                },
+            )
+            .expect("add 1");
+        group
+            .add_workflow_comp(
+                "2",
+                &InteractiveNode4Cp,
+                AddWorkflowCompArgs {
+                    inputs_schema: Some(json!({"source": "${l.user_var}"})),
+                    ..Default::default()
+                },
+            )
+            .expect("add 2");
+        let set_variable: Map<String, Value> =
+            serde_json::from_value(json!({"${l.user_var}": "${2.result}"})).expect("mapping");
+        group
+            .add_workflow_comp(
+                "3",
+                &LoopSetVariableComponent::new(set_variable).expect("set variable"),
+                AddWorkflowCompArgs::default(),
+            )
+            .expect("add 3");
+        group.start_comp("1").expect("start 1");
+        group.end_comp("3").expect("end 3");
+        group
+            .add_connection(EdgeSource::Single("1".to_string()), "2")
+            .expect("1 -> 2");
+        group
+            .add_connection(EdgeSource::Single("2".to_string()), "3")
+            .expect("2 -> 3");
+
+        let loop_comp = AdvancedLoopComponent::new(
+            Arc::new(group),
+            Arc::new(ArrayCondition::new(json!({"item": "${a.array}"}))),
+            Vec::new(),
+            vec![
+                Arc::new(OutputCallback::new(
+                    json!({"results": "${1.result}", "user_var": "${l.user_var}"}),
+                )),
+                Arc::new(IntermediateLoopVarCallback::new(
+                    json!({"user_var": "${input_number}"}),
+                )),
+            ],
+        )
+        .expect("advanced loop");
+
+        let mut flow = loop_interactive_workflow(
+            "test_workflow_with_loop_interactive",
+            &AdvancedLoopHandle(loop_comp),
+            AddWorkflowCompArgs {
+                inputs_schema: Some(json!({"input_number": "${input_number}"})),
+                ..Default::default()
+            },
+        );
+
+        let session_id = uuid::Uuid::new_v4().simple().to_string();
+        drive_loop_interactive(
+            &mut flow,
+            &session_id,
+            json!({"input_array": [1, 2, 3], "input_number": 1}),
+            &[1, 0, 1, 0, 1],
+            json!({"array_result": [11, 12, 13], "user_var": null}),
+        )
+        .await;
+
+        // Python's "重复执行" — the second cycle restarts the array with fresh
+        // inputs on the same session: two rounds, so indexes 0,1,0,1.
+        drive_loop_interactive(
+            &mut flow,
+            &session_id,
+            json!({"input_array": [4, 5], "input_number": 2}),
+            &[1, 0, 1],
+            json!({"array_result": [14, 15], "user_var": null}),
+        )
+        .await;
+    }
 }
