@@ -66,6 +66,15 @@
 //! whose `state` is the shared `Arc<dyn State>` (`session/internal.rs:236-296`),
 //! so the conditions read exactly the state the engine wrote.
 //!
+//! There is a **second** caller, for the router used as a *conditional edge*
+//! rather than as a node: `_workflow.py:273` hands it the workflow's
+//! `ProxySession` at `add_conditional_connection` time, filled at compile
+//! (`:306`). The port carries no proxy — the graph hands the compiled session
+//! to every registered router itself, through
+//! [`Selector::set_session`] (`graph.rs::compile`); this type's `Selector` impl
+//! forwards that to the same inherent setter. Timing divergence documented on
+//! the trait method.
+//!
 //! [`NodeSession`]: crate::session::internal::NodeSession
 
 use std::collections::HashSet;
@@ -412,6 +421,14 @@ impl Selector for BranchRouter {
                 json!("branch meeting the condition was not found"),
             )],
         ))
+    }
+
+    /// Python `_workflow.py:273` `router.set_session(self._session)` — the
+    /// graph hands the compiled session to its routers (`graph.rs::compile`);
+    /// this forwards the hand-off to the inherent setter the component-side
+    /// callers (`BranchComponent::invoke`) also use.
+    fn set_session(&self, session: Arc<dyn BaseSession>) {
+        BranchRouter::set_session(self, session);
     }
 
     /// The promoted `isinstance(router, BranchRouter)` + `.all_targets` probe

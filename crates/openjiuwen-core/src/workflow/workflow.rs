@@ -1028,8 +1028,9 @@ mod tests {
     use super::*;
     use crate::graph::base::Graph;
     use crate::graph::executable::{Executable, GraphStream};
-    use crate::graph::pregel::router::FnSelector;
+    use crate::graph::pregel::router::{FnSelector, SessionFnSelector};
     use crate::session::node_session_api::NodeSessionApi;
+    use crate::workflow::components::flow::{BranchCondition, BranchRouter};
     use crate::workflow::components::ComponentExecutable;
     use serde_json::json;
     use std::sync::{Arc, Mutex};
@@ -1776,5 +1777,188 @@ mod tests {
             .await
             .expect("valid connections still run");
         assert_eq!(out.state, WorkflowExecutionState::Completed);
+    }
+
+    // -----------------------------------------------------------------------
+    // test_workflow.py:135/167 — the conditional-edge pair
+    //
+    // Both cases run on Python's `MockStartNode` / `Node1` / `MockEndNode`
+    // (`mock_nodes.py:32-55`), which are all "inputs in, inputs out" — the
+    // port of that trio is [`IdentityNode`] (`Start` is the same passthrough,
+    // but `End` is **not** an identity: it renders a template and drops
+    // nulls, while these cases assert a null survives into the result).
+    // -----------------------------------------------------------------------
+
+    #[tokio::test]
+    async fn simple_workflow_with_condition_routes_on_the_session() {
+        // test_workflow.py:135 test_simple_workflow_with_condition, 1:1:
+        // `start -> (a | b) -> end`, the router choosing by what `start`
+        // produced. Python's `router(session)` reads
+        // `session.get_global_state("start.a")`; [`SessionFnSelector`] is the
+        // port of the `_workflow.py:280-285` wrapper that hands a plain
+        // callable the workflow's session.
+        let node = IdentityNode;
+        let mut wf = Workflow::new(WorkflowCard::default());
+        wf.set_start_comp(
+            "start",
+            &node,
+            Some(json!({"a": "${a}", "b": "${b}", "c": 1, "d": [1, 2, 3]})),
+            None,
+            None,
+        )
+        .expect("set start");
+        wf.add_conditional_connection(
+            "start",
+            Arc::new(SessionFnSelector::new(|session: &dyn BaseSession| {
+                // Python's `val is not None`: a projected-but-absent `${a}`
+                // lands in the state as a null, so presence is not the test —
+                // nullness is.
+                let fed = |path: &str| {
+                    session
+                        .state()
+                        .get_global(&json!(path))
+                        .is_some_and(|value| !value.is_null())
+                };
+                if fed("start.a") {
+                    vec!["a".to_string()]
+                } else if fed("start.b") {
+                    vec!["b".to_string()]
+                } else {
+                    vec!["a".to_string()]
+                }
+            })),
+        )
+        .expect("add conditional connection");
+        wf.add_workflow_comp(
+            "a",
+            &node,
+            AddWorkflowCompArgs {
+                inputs_schema: Some(json!({"a": "${start.a}", "b": "${start.c}"})),
+                ..Default::default()
+            },
+        )
+        .expect("add a");
+        wf.add_workflow_comp(
+            "b",
+            &node,
+            AddWorkflowCompArgs {
+                inputs_schema: Some(json!({"b": "${start.b}"})),
+                ..Default::default()
+            },
+        )
+        .expect("add b");
+        wf.set_end_comp(
+            "end",
+            &node,
+            Some(json!({"result1": "${a.a}", "result2": "${b.b}"})),
+            None,
+            None,
+            None,
+            None,
+            None,
+        )
+        .expect("set end");
+        wf.add_connection(EdgeSource::Single("a".to_string()), "end")
+            .expect("a -> end");
+        wf.add_connection(EdgeSource::Single("b".to_string()), "end")
+            .expect("b -> end");
+
+        // Python's two runs: the router picks the branch `start` actually fed.
+        let out = wf
+            .invoke(json!({"a": 1}), create_workflow_session(), None)
+            .await
+            .expect("invoke with a");
+        assert_eq!(out.result, json!({"result1": 1, "result2": null}));
+
+        let out = wf
+            .invoke(json!({"b": "haha"}), create_workflow_session(), None)
+            .await
+            .expect("invoke with b");
+        assert_eq!(out.result, json!({"result1": null, "result2": "haha"}));
+    }
+
+    #[tokio::test]
+    async fn simple_workflow_with_branch_condition_routes_on_expressions() {
+        // test_workflow.py:167 test_simple_workflow_with_branch_condition,
+        // 1:1 — the same graph, wired with a `BranchRouter` whose conditions
+        // are expression strings. Its `select` evaluates the expressions
+        // against the session (`branch_router.py:83-90`), and Python fills
+        // that session at `add_conditional_connection` time
+        // (`_workflow.py:273` `router.set_session(self._session)`) — the
+        // hand-off the graph compile now performs (see
+        // `Selector::set_session`).
+        let node = IdentityNode;
+        let router = BranchRouter::new(false);
+        router
+            .add_branch(
+                BranchCondition::Expression("${start.a} is not None".into()),
+                "a",
+                None,
+            )
+            .expect("branch a");
+        router
+            .add_branch(
+                BranchCondition::Expression("${start.b} is not None".into()),
+                "b",
+                None,
+            )
+            .expect("branch b");
+
+        let mut wf = Workflow::new(WorkflowCard::default());
+        wf.set_start_comp(
+            "start",
+            &node,
+            Some(json!({"a": "${a}", "b": "${b}", "c": 1, "d": [1, 2, 3]})),
+            None,
+            None,
+        )
+        .expect("set start");
+        wf.add_conditional_connection("start", Arc::new(router))
+            .expect("add conditional connection");
+        wf.add_workflow_comp(
+            "a",
+            &node,
+            AddWorkflowCompArgs {
+                inputs_schema: Some(json!({"a": "${start.a}", "b": "${start.c}"})),
+                ..Default::default()
+            },
+        )
+        .expect("add a");
+        wf.add_workflow_comp(
+            "b",
+            &node,
+            AddWorkflowCompArgs {
+                inputs_schema: Some(json!({"b": "${start.b}"})),
+                ..Default::default()
+            },
+        )
+        .expect("add b");
+        wf.set_end_comp(
+            "end",
+            &node,
+            Some(json!({"result1": "${a.a}", "result2": "${b.b}"})),
+            None,
+            None,
+            None,
+            None,
+            None,
+        )
+        .expect("set end");
+        wf.add_connection(EdgeSource::Single("a".to_string()), "end")
+            .expect("a -> end");
+        wf.add_connection(EdgeSource::Single("b".to_string()), "end")
+            .expect("b -> end");
+
+        let out = wf
+            .invoke(json!({"a": 1}), create_workflow_session(), None)
+            .await
+            .expect("invoke with a");
+        assert_eq!(out.result, json!({"result1": 1, "result2": null}));
+
+        let out = wf
+            .invoke(json!({"b": "haha"}), create_workflow_session(), None)
+            .await
+            .expect("invoke with b");
+        assert_eq!(out.result, json!({"result1": null, "result2": "haha"}));
     }
 }

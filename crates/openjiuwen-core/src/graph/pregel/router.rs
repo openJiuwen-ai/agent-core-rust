@@ -10,6 +10,8 @@
 //! | `StaticRouter(targets)` | [`StaticRouter`] | 1→N fan-out |
 //! | `BarrierRouter(targets)` | [`BarrierRouter`] | emits `BarrierMessage` to a barrier channel key |
 //! | `ConditionalRouter(selector)` | [`ConditionalRouter`] + [`Selector`] | Python introspects the selector with `inspect.signature` to decide whether to pass `state`; Rust uses a fixed no-arg selector |
+//! | a session-aware `router(session)` (`_workflow.py:280-285`) | [`SessionFnSelector`] | the caller picks the adapter instead of `inspect.signature` sniffing a `session` parameter |
+//! | `router.set_session(session)` (`_workflow.py:273`, `:306`) | [`Selector::set_session`] | no `ProxySession`: the graph hands the compiled session to its routers (timing divergence on the method) |
 //! | `visualization.DrawableBranchRouter` | [`DrawableBranchRouter`] | visualizer probe payload — lives here, not in `workflow`, see below |
 //!
 //! [`DrawableBranchRouter`] is Python's `graph/visualization/drawable_edge.py:23-26`
@@ -24,13 +26,15 @@
 //! `Vec<String>` directly, so that shape is the implementor's responsibility —
 //! see the divergence note on [`ConditionalRouter`].
 
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
 
 use async_trait::async_trait;
+use serde_json::json;
 
 use super::base::IRouter;
 use super::message::Message;
-use crate::common::exception::BaseError;
+use crate::common::exception::{build_error_with_kv, BaseError, StatusCode};
+use crate::session::internal::BaseSession;
 
 // ---- StaticRouter ----
 
@@ -101,12 +105,34 @@ impl IRouter for BarrierRouter {
 /// Python calls `selector(**kwargs)` where `state` is passed only if the
 /// callable declares it (via `inspect.signature`), and the selector may be sync
 /// or async (`asyncio.iscoroutinefunction`). Rust has no runtime parameter
-/// names, so the selector takes no arguments and is always async. A selector that
-/// needs state should capture it.
+/// names, so the selector takes no arguments and is always async. A selector
+/// that needs state should capture it; one that needs the **session** takes it
+/// through [`Selector::set_session`] — see [`SessionFnSelector`] for the
+/// closure form of Python's `router(session)`.
 #[async_trait]
 pub trait Selector: Send + Sync {
     /// Python `selector(output=None) -> str | list[str]`, normalised to a list.
     async fn select(&self) -> Result<Vec<String>, BaseError>;
+
+    /// Python `router.set_session(session)` (`_workflow.py:273`, the
+    /// `BranchRouter` arm) and the `RouterSession(self._session)` injection the
+    /// plain-callable arm performs (`_workflow.py:283`) — one probe covering
+    /// both, called by [`PregelGraph::compile`](crate::graph::PregelGraph)
+    /// right before it builds.
+    ///
+    /// **Timing divergence.** Python creates a `ProxySession` at construction
+    /// and fills it in `BaseWorkflow.compile` (`_workflow.py:306`
+    /// `self._session.set_session(session)`), so a router object can be
+    /// *registered* long before the session exists and still route with it.
+    /// Rust cannot hand out an `Arc<dyn BaseSession>` before the compile, so
+    /// the session goes straight to the registered routers **at the compile**
+    /// — the earliest moment it exists, and still strictly before any router
+    /// can run (routers only run inside a compiled graph). Same observable
+    /// behaviour; no proxy type, no `None`-stub hole.
+    ///
+    /// Default: no-op — a selector that needs no session (e.g. [`FnSelector`])
+    /// ignores the hand-off.
+    fn set_session(&self, _session: Arc<dyn BaseSession>) {}
 
     /// Python `isinstance(router, BranchRouter)` + the `.all_targets` read
     /// (`_workflow.py:272-278`) — the promoted-instanceof probe for the
@@ -168,6 +194,71 @@ where
     }
 }
 
+/// Adapter for a **session-aware** router closure — Python's
+/// `_workflow.py:280-285` wrapper.
+///
+/// Python lets the caller write `def router(session): ...`, sniffs the
+/// `session` parameter out of `inspect.signature`, and calls the body with
+/// `RouterSession(self._session)`. Rust has no runtime parameter names, so the
+/// caller selects the adapter explicitly: taking [`SessionFnSelector`] *is* the
+/// declaration that the body wants the session, exactly as before the port's
+/// other `inspect`-free seams ([`Selector`] module docs).
+///
+/// The session arrives through [`Selector::set_session`] at compile time (see
+/// the timing divergence there) and is held behind a `Mutex` because
+/// `set_session` takes `&self` while the regression suite re-points one
+/// selector across runs.
+pub struct SessionFnSelector<F> {
+    body: F,
+    session: Mutex<Option<Arc<dyn BaseSession>>>,
+}
+
+impl<F> SessionFnSelector<F>
+where
+    F: Fn(&dyn BaseSession) -> Vec<String> + Send + Sync,
+{
+    /// Wrap a `Fn(&dyn BaseSession) -> Vec<String>` body.
+    pub fn new(body: F) -> Self {
+        Self {
+            body,
+            session: Mutex::new(None),
+        }
+    }
+}
+
+#[async_trait]
+impl<F> Selector for SessionFnSelector<F>
+where
+    F: Fn(&dyn BaseSession) -> Vec<String> + Send + Sync,
+{
+    async fn select(&self) -> Result<Vec<String>, BaseError> {
+        // No `await` while the guard lives: `body` is synchronous, and a
+        // `std::sync` guard must not cross an await point in a `Send` future
+        // (the `BranchRouter::select` convention).
+        let session = self.session.lock().map_err(|_| session_not_set_error())?;
+        let session = session.as_ref().ok_or_else(session_not_set_error)?;
+        Ok((self.body)(session.as_ref()))
+    }
+
+    fn set_session(&self, session: Arc<dyn BaseSession>) {
+        if let Ok(mut slot) = self.session.lock() {
+            *slot = Some(session);
+        }
+    }
+}
+
+/// Python `self._session` before `compile` ran is a `ProxySession` with no
+/// stub — reading it is an `AttributeError: 'NoneType' object has no attribute
+/// …`. Rust answers a typed error instead (no-panic rule), the same one the
+/// branch router raises for its unset session.
+fn session_not_set_error() -> BaseError {
+    build_error_with_kv(
+        StatusCode::ComponentBranchExecutionError,
+        "",
+        &[("reason", json!("router session is not set"))],
+    )
+}
+
 /// Route to targets chosen by a selector (Python `ConditionalRouter`).
 pub struct ConditionalRouter {
     selector: Arc<dyn Selector>,
@@ -193,6 +284,7 @@ impl IRouter for ConditionalRouter {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::session::internal::WorkflowSession;
 
     #[tokio::test]
     async fn static_router_fans_out() {
@@ -242,5 +334,63 @@ mod tests {
         let _: Arc<dyn IRouter> = Arc::new(ConditionalRouter::new(Arc::new(FnSelector(|| {
             vec!["z".into()]
         }))));
+    }
+
+    /// `Selector::set_session` — the hand-off the graph performs at compile
+    /// (`_workflow.py:306`). Before it the selector answers a typed error where
+    /// Python's stub-less `ProxySession` dies on `None.state`; after it the
+    /// body reads the very session the graph handed over.
+    #[tokio::test]
+    async fn session_selector_reads_the_handed_session() {
+        let selector = SessionFnSelector::new(|session: &dyn BaseSession| {
+            vec![session.session_id().to_string()]
+        });
+
+        let err = selector.select().await.expect_err("no session yet");
+        assert_eq!(err.code(), StatusCode::ComponentBranchExecutionError.code());
+
+        selector.set_session(Arc::new(WorkflowSession::new(
+            None,
+            None,
+            Some("s-1"),
+            None,
+            None,
+        )));
+        assert_eq!(
+            selector.select().await.expect("select"),
+            vec!["s-1".to_string()]
+        );
+
+        // A second compile re-points it (one workflow, several sessions) —
+        // Python's `ProxySession.set_session` overwrites its stub the same way.
+        selector.set_session(Arc::new(WorkflowSession::new(
+            None,
+            None,
+            Some("s-2"),
+            None,
+            None,
+        )));
+        assert_eq!(
+            selector.select().await.expect("select"),
+            vec!["s-2".to_string()]
+        );
+    }
+
+    /// The default is a no-op: a selector that needs no session (`FnSelector`)
+    /// ignores the hand-off instead of failing on it.
+    #[tokio::test]
+    async fn plain_selector_ignores_the_session_hand_off() {
+        let selector = FnSelector(|| vec!["z".into()]);
+        selector.set_session(Arc::new(WorkflowSession::new(
+            None,
+            None,
+            Some("s-1"),
+            None,
+            None,
+        )));
+        assert_eq!(
+            selector.select().await.expect("select"),
+            vec!["z".to_string()]
+        );
     }
 }

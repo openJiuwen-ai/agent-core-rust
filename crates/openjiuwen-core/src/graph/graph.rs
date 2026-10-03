@@ -517,6 +517,18 @@ impl PregelGraph {
         session: Arc<dyn BaseSession>,
         context: Option<Value>,
     ) -> Result<CompiledGraph, BaseError> {
+        // Python `_workflow.py:306` `self._session.set_session(session)` — the
+        // workflow's `ProxySession` is filled here, and it is what a
+        // session-aware conditional router later reads (`_workflow.py:273`,
+        // `:283`). The port carries no proxy: the session goes straight to the
+        // registered routers (see `Selector::set_session` for the timing
+        // divergence). Done before `vertex.init` so a router can never observe
+        // a half-built compile.
+        for routers in self.branches.values() {
+            for router in routers {
+                router.set_session(session.clone());
+            }
+        }
         for vertex in self.nodes.values() {
             vertex.init(session.clone(), context.clone());
         }

@@ -976,9 +976,15 @@ impl Default for AddWorkflowCompArgs {
 /// C27 covers the construction half (`add_workflow_comp`/`start_comp`/
 /// `end_comp`/the three edge adders); `compile`/`invoke`/`stream` land with
 /// C28. Python fields NOT ported yet:
-/// - `_session` (`ProxySession`) — the wrapper second trait layer
-///   (session/internal.rs deferral note); its consumers (`compile`'s
-///   `set_session`, the `BranchRouter` handoff) arrive with C28/C30.
+/// - `_session` (`ProxySession`) — **not ported, by design**: Python creates
+///   the proxy at construction and fills it in `compile`
+///   (`_workflow.py:151,306`) so a router registered before the first run can
+///   still read the session later. Rust cannot hand out an `Arc<dyn
+///   BaseSession>` before the compile, so the session goes **straight to the
+///   registered routers at compile time** instead
+///   ([`PregelGraph::compile`](crate::graph::PregelGraph) →
+///   [`Selector::set_session`](crate::graph::pregel::router::Selector::set_session);
+///   timing divergence documented there). No proxy type, no `None`-stub hole.
 /// - `_workflow_spec` — Python aliases `config.spec` by reference; Rust
 ///   reaches it through [`BaseWorkflow::spec_mut`] (`None` spec → an empty
 ///   spec is created — Python would crash on `None[comp_id]`; no-panic
