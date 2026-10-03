@@ -6229,4 +6229,130 @@ mod tests {
             );
         }
     }
+
+    /// `test_workflow.py:724 test_sub_stream_workflow` — custom frames
+    /// produced **inside a sub-workflow** must reach the parent's stream.
+    ///
+    /// The sub-workflow is `sub_start -> sub_a -> sub_end` with `sub_a` a
+    /// [`StreamNode`]; the parent wraps it in a [`SubWorkflowComponent`] and
+    /// exposes it as node `a` (`start -> a -> end`). Python streams the parent
+    /// with `stream_modes=[BaseStreamMode.CUSTOM]` — **only** Custom — and
+    /// asserts each custom chunk in order; the expected frames carry
+    /// `node_id: "sub_start"` (the ids inside the sub graph).
+    ///
+    /// The Rust test asks for the same single mode, so it also pins that a
+    /// custom-only parent stream still carries the sub-workflow's frames (the
+    /// sub session inherits the parent's writer set).
+    #[tokio::test]
+    async fn sub_stream_workflow_forwards_the_sub_graph_custom_frames() {
+        let mut subflow = Workflow::new(WorkflowCard {
+            id: "test_sub_stream_workflow_sub".to_string(),
+            ..Default::default()
+        });
+        subflow
+            .set_start_comp(
+                "sub_start",
+                &IdentityNode,
+                Some(json!({"a": "${a}", "b": "${b}", "c": 1, "d": [1, 2, 3]})),
+                None,
+                None,
+            )
+            .expect("sub start");
+        subflow
+            .add_workflow_comp(
+                "sub_a",
+                &StreamNode {
+                    datas: vec![
+                        json!({"node_id": "sub_start", "id": 1, "data": "1"}),
+                        json!({"node_id": "sub_start", "id": 2, "data": "2"}),
+                    ],
+                },
+                AddWorkflowCompArgs {
+                    inputs_schema: Some(json!({"aa": "${sub_start.a}", "ac": "${sub_start.c}"})),
+                    ..Default::default()
+                },
+            )
+            .expect("sub a");
+        subflow
+            .set_end_comp(
+                "sub_end",
+                &IdentityNode,
+                Some(json!({"result": "${sub_a.aa}"})),
+                None,
+                None,
+                None,
+                None,
+                None,
+            )
+            .expect("sub end");
+        for (source, target) in [("sub_start", "sub_a"), ("sub_a", "sub_end")] {
+            subflow
+                .add_connection(EdgeSource::Single(source.to_string()), target)
+                .expect("sub connection");
+        }
+
+        let sub_comp = SubWorkflowComponent::new(subflow, false);
+        let mut flow = Workflow::new(WorkflowCard::default());
+        flow.set_start_comp(
+            "start",
+            &IdentityNode,
+            Some(json!({"a": "${a}", "b": "${b}", "c": 1, "d": [1, 2, 3]})),
+            None,
+            None,
+        )
+        .expect("set start");
+        flow.add_workflow_comp(
+            "a",
+            &sub_comp,
+            AddWorkflowCompArgs {
+                inputs_schema: Some(json!({"aa": "${start.a}", "ac": "${start.c}"})),
+                ..Default::default()
+            },
+        )
+        .expect("add a");
+        flow.set_end_comp(
+            "end",
+            &IdentityNode,
+            Some(json!({"result": "${a.aa}"})),
+            None,
+            None,
+            None,
+            None,
+            None,
+        )
+        .expect("set end");
+        for (source, target) in [("start", "a"), ("a", "end")] {
+            flow.add_connection(EdgeSource::Single(source.to_string()), target)
+                .expect("connection");
+        }
+
+        let chunks: Arc<Mutex<Vec<OutputSchema>>> = Arc::new(Mutex::new(Vec::new()));
+        let sink = chunks.clone();
+        flow.stream(
+            json!({"a": 1, "b": "haha"}),
+            create_workflow_session(),
+            None,
+            Some(vec![StreamMode::Custom]),
+            move |chunk| {
+                sink.lock().expect("lock").push(chunk);
+            },
+        )
+        .await
+        .expect("stream completes");
+
+        let custom: Vec<Value> = chunks
+            .lock()
+            .expect("lock")
+            .iter()
+            .filter(|chunk| chunk.type_ == "custom")
+            .map(|chunk| chunk.payload.clone())
+            .collect();
+        assert_eq!(
+            custom,
+            vec![
+                json!({"node_id": "sub_start", "id": 1, "data": "1"}),
+                json!({"node_id": "sub_start", "id": 2, "data": "2"}),
+            ]
+        );
+    }
 }
