@@ -5193,4 +5193,136 @@ mod tests {
             json!({"array_result": [14, 15], "user_var": 22, "index": [0, 1]})
         );
     }
+
+    /// `test_workflow.py:355 test_workflow_with_loop_component_number_condition`
+    /// — the declarative twin of `:39` (the `AdvancedLoopComponent` +
+    /// `NumberCondition` case), the same way the previous test twins `:260`.
+    ///
+    /// `loop_type: "number"` + `loop_number: "${loop_number}"` become the
+    /// `NumberCondition`, and `intermediate_var: {"user_var":
+    /// "${input_number}"}` the (rootless) intermediate callback. The body is
+    /// the three-node `1 (${l.index}) -> 2 (${l.user_var}) -> 3
+    /// (LoopSetVariable)` chain, so `1` counts rounds while `2` accumulates.
+    ///
+    /// Python runs the **two-round** case first and the three-round one second;
+    /// both use a fresh session, so each is an independent run.
+    #[tokio::test]
+    async fn workflow_with_loop_component_number_condition_matches_the_advanced_form() {
+        let mut group = LoopGroup::new();
+        group
+            .add_workflow_comp(
+                "1",
+                &AddTenNode,
+                AddWorkflowCompArgs {
+                    inputs_schema: Some(json!({"source": "${l.index}"})),
+                    ..Default::default()
+                },
+            )
+            .expect("add 1");
+        group
+            .add_workflow_comp(
+                "2",
+                &AddTenNode,
+                AddWorkflowCompArgs {
+                    inputs_schema: Some(json!({"source": "${l.user_var}"})),
+                    ..Default::default()
+                },
+            )
+            .expect("add 2");
+        let set_variable: Map<String, Value> =
+            serde_json::from_value(json!({"${l.user_var}": "${2.result}"})).expect("mapping");
+        group
+            .add_workflow_comp(
+                "3",
+                &LoopSetVariableComponent::new(set_variable).expect("set variable"),
+                AddWorkflowCompArgs::default(),
+            )
+            .expect("add 3");
+        group.start_nodes(["1"]).expect("start 1");
+        group.end_nodes(["3"]).expect("end 3");
+        for (source, target) in [("1", "2"), ("2", "3")] {
+            group
+                .add_connection(EdgeSource::Single(source.to_string()), target)
+                .expect("body connection");
+        }
+
+        let loop_comp = LoopComponent::new(
+            Arc::new(group),
+            json!({"results": "${1.result}", "user_var": "${l.user_var}"}),
+        )
+        .expect("loop component");
+
+        let mut flow = Workflow::new(WorkflowCard::default());
+        flow.set_start_comp("s", &IdentityNode, None, None, None)
+            .expect("set start");
+        flow.set_end_comp(
+            "e",
+            &IdentityNode,
+            Some(json!({"array_result": "${b.array_result}", "user_var": "${b.user_var}"})),
+            None,
+            None,
+            None,
+            None,
+            None,
+        )
+        .expect("set end");
+        flow.add_workflow_comp("a", &CommonNode, AddWorkflowCompArgs::default())
+            .expect("add a");
+        flow.add_workflow_comp(
+            "b",
+            &CommonNode,
+            AddWorkflowCompArgs {
+                inputs_schema: Some(
+                    json!({"array_result": "${l.results}", "user_var": "${l.user_var}"}),
+                ),
+                ..Default::default()
+            },
+        )
+        .expect("add b");
+        flow.add_workflow_comp(
+            "l",
+            &loop_comp,
+            AddWorkflowCompArgs {
+                inputs_schema: Some(json!({
+                    "loop_type": "number",
+                    "loop_number": "${loop_number}",
+                    "intermediate_var": {"user_var": "${input_number}"},
+                })),
+                ..Default::default()
+            },
+        )
+        .expect("add l");
+        for (source, target) in [("s", "a"), ("a", "l"), ("l", "b"), ("b", "e")] {
+            flow.add_connection(EdgeSource::Single(source.to_string()), target)
+                .expect("connection");
+        }
+
+        let out = flow
+            .invoke(
+                json!({"input_number": 2, "loop_number": 2}),
+                create_workflow_session(),
+                None,
+            )
+            .await
+            .expect("loop completes");
+        assert_eq!(out.state, WorkflowExecutionState::Completed);
+        assert_eq!(
+            out.result,
+            json!({"array_result": [10, 11], "user_var": 22})
+        );
+
+        let out = flow
+            .invoke(
+                json!({"input_number": 1, "loop_number": 3}),
+                create_workflow_session(),
+                None,
+            )
+            .await
+            .expect("loop completes");
+        assert_eq!(out.state, WorkflowExecutionState::Completed);
+        assert_eq!(
+            out.result,
+            json!({"array_result": [10, 11, 12], "user_var": 31})
+        );
+    }
 }
