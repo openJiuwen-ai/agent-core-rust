@@ -30,6 +30,10 @@
 //! - [`components`] (C26, C29-C36) — the component library: the
 //!   `ComponentExecutable`/`ComponentComposable`/`WorkflowComponent` contract
 //!   + `with_callbacks` hooks seam now; the concrete components from C29.
+//! - [`visualization`] (C37) — the `Drawable` shadow graph. Re-homed from
+//!   Python's `graph/visualization/` (it imports `core.workflow`); nothing is
+//!   re-exported at the package root, exactly as upstream's empty
+//!   `visualization/__init__.py`.
 //!
 //! # Dependency rule
 //!
@@ -43,6 +47,7 @@ pub mod base;
 pub mod components;
 pub mod config;
 pub mod engine;
+pub mod visualization;
 pub mod workflow;
 
 pub use base::{

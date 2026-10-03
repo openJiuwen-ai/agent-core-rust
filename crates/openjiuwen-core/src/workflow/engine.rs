@@ -76,9 +76,10 @@ use crate::graph::{CompiledGraph, EdgeSource, GraphError, PregelGraph, Router, V
 use crate::session::interaction::InteractiveInput;
 use crate::session::internal::{BaseSession, NodeSession, WorkflowSession};
 use crate::store::checkpoint::{CheckpointSession, Checkpointer};
-use crate::workflow::base::{is_truthy, WorkflowCard};
+use crate::workflow::base::{is_truthy, workflow_drawable_enabled, WorkflowCard};
 use crate::workflow::components::ComponentComposable;
 use crate::workflow::config::{WorkflowConfig, WorkflowSpec};
+use crate::workflow::visualization::Drawable;
 
 // ---- execute_single_component (_workflow.py:55-140) ----
 
@@ -191,9 +192,7 @@ pub async fn execute_single_component(
         session_id: Some(workflow_session.session_id().to_string()),
         ns: Some(component_id.to_string()),
         recursion_limit: Some(100),
-        parent_ns: executable
-            .graph_invoker()
-            .then(|| component_id.to_string()),
+        parent_ns: executable.graph_invoker().then(|| component_id.to_string()),
     };
     let config = serde_json::to_value(&config).map_err(|e| {
         build_error_with_kv(
@@ -375,11 +374,16 @@ pub fn build_edge_topology(spec: &WorkflowSpec) -> EdgeTopology {
 /// Python `_source_to_target_map` (_workflow.py:477-484): reverse a
 /// source→targets map, appending each source under every target in
 /// iteration order (duplicates preserved — Python appends unconditionally).
-pub fn source_to_target_map(source_map: &IndexMap<String, Vec<String>>) -> IndexMap<String, Vec<String>> {
+pub fn source_to_target_map(
+    source_map: &IndexMap<String, Vec<String>>,
+) -> IndexMap<String, Vec<String>> {
     let mut target_map: IndexMap<String, Vec<String>> = IndexMap::new();
     for (source, targets) in source_map {
         for target in targets {
-            target_map.entry(target.clone()).or_default().push(source.clone());
+            target_map
+                .entry(target.clone())
+                .or_default()
+                .push(source.clone());
         }
     }
     target_map
@@ -537,8 +541,7 @@ pub fn complete_invoke_abilities(
     user_provided: &IndexMap<String, bool>,
 ) {
     for node in topo.target_map.keys() {
-        if !user_provided.get(node).copied().unwrap_or(false)
-            && topo.source_map.contains_key(node)
+        if !user_provided.get(node).copied().unwrap_or(false) && topo.source_map.contains_key(node)
         {
             add_ability_to_node(spec, node, ComponentAbility::Invoke);
         }
@@ -722,7 +725,10 @@ pub fn validate_comp_ability(
         return Ok(());
     };
     for ability in abilities {
-        if matches!(ability, ComponentAbility::Transform | ComponentAbility::Collect) {
+        if matches!(
+            ability,
+            ComponentAbility::Transform | ComponentAbility::Collect
+        ) {
             // Python sets wait_for_all = True when None — later iterations
             // see True, so `None` never errors.
             if wait_for_all == Some(false) {
@@ -877,8 +883,7 @@ pub fn validate_schemas(
     stream_outputs_schema: Option<&Value>,
     card: &WorkflowCard,
 ) -> Result<(), BaseError> {
-    if let (Some(Value::Object(_)), Some(Value::Object(_))) =
-        (inputs_schema, stream_inputs_schema)
+    if let (Some(Value::Object(_)), Some(Value::Object(_))) = (inputs_schema, stream_inputs_schema)
     {
         let flat_inputs = flatten_schema(inputs_schema.unwrap());
         let flat_stream = flatten_schema(stream_inputs_schema.unwrap());
@@ -971,7 +976,6 @@ impl Default for AddWorkflowCompArgs {
 /// C27 covers the construction half (`add_workflow_comp`/`start_comp`/
 /// `end_comp`/the three edge adders); `compile`/`invoke`/`stream` land with
 /// C28. Python fields NOT ported yet:
-/// - `_drawable` — env-gated visualization, phase 8 (C37).
 /// - `_session` (`ProxySession`) — the wrapper second trait layer
 ///   (session/internal.rs deferral note); its consumers (`compile`'s
 ///   `set_session`, the `BranchRouter` handoff) arrive with C28/C30.
@@ -979,10 +983,26 @@ impl Default for AddWorkflowCompArgs {
 ///   reaches it through [`BaseWorkflow::spec_mut`] (`None` spec → an empty
 ///   spec is created — Python would crash on `None[comp_id]`; no-panic
 ///   divergence).
+///
+/// `_drawable` (C37) is the shadow graph: every construction call below
+/// dual-writes it too — same "增量双写" discipline as the spec — but only when
+/// `WORKFLOW_DRAWABLE` was set when this engine was built.
 pub struct BaseWorkflow {
     graph: PregelGraph,
     workflow_config: WorkflowConfig,
     stream_actor: StreamGraph,
+    /// Python `self._drawable` (`_workflow.py:152-156`) — `None` unless
+    /// [`workflow_drawable_enabled`] held at construction. Held by value, like
+    /// Python's plain attribute: [`Drawable`] mutates through its own interior
+    /// lock, so `&Drawable` is all any hook needs. A [`LoopGroup`] cannot lend
+    /// that reference past the mutex it keeps this engine behind, so it hands
+    /// out a [`DrawableGraph`] snapshot instead
+    /// ([`LoopGroup::drawable_graph`]).
+    ///
+    /// [`DrawableGraph`]: crate::workflow::visualization::DrawableGraph
+    /// [`LoopGroup`]: crate::workflow::components::flow::r#loop::loop_comp::LoopGroup
+    /// [`LoopGroup::drawable_graph`]: crate::workflow::components::flow::r#loop::loop_comp::LoopGroup::drawable_graph
+    drawable: Option<Drawable>,
 }
 
 impl BaseWorkflow {
@@ -990,11 +1010,16 @@ impl BaseWorkflow {
     /// concrete [`PregelGraph`]: it is the ABC's only implementation
     /// upstream, and the component seam stays the [`crate::graph::Graph`]
     /// trait (`add_component` receives `&mut dyn Graph`).
+    ///
+    /// The `WORKFLOW_DRAWABLE` gate is read **here, once** (`_workflow.py:153-156`)
+    /// — a later env flip does not grow a shadow graph on a built engine, and
+    /// an engine built while the gate was on keeps drawing.
     pub fn new(workflow_config: WorkflowConfig, graph: PregelGraph) -> Self {
         Self {
             graph,
             workflow_config,
             stream_actor: StreamGraph::new(),
+            drawable: workflow_drawable_enabled().then(Drawable::new),
         }
     }
 
@@ -1006,6 +1031,12 @@ impl BaseWorkflow {
     /// Python `stream_actor()`.
     pub fn stream_actor(&self) -> &StreamGraph {
         &self.stream_actor
+    }
+
+    /// Python `drawable` (`_workflow.py:313-315`) — the shadow graph, `None`
+    /// when the engine was built with `WORKFLOW_DRAWABLE` off.
+    pub fn drawable(&self) -> Option<&Drawable> {
+        self.drawable.as_ref()
     }
 
     /// The graph (Python's private `_graph`, lent for inspection; mutation
@@ -1072,12 +1103,21 @@ impl BaseWorkflow {
             exception_config: args.exception_config,
             name: args.name,
         };
-        self.spec_mut().comp_configs.insert(comp_id.to_string(), node_spec);
+        self.spec_mut()
+            .comp_configs
+            .insert(comp_id.to_string(), node_spec);
         // Python: `if wait_for_all is None: wait_for_all = False` — AFTER
         // validation (a None passing TRANSFORM/COLLECT registers as false,
         // the local True inside _validate_comp_ability never escapes).
         let wait_for_all = args.wait_for_all.unwrap_or(false);
         workflow_comp.add_component(&mut self.graph, comp_id, wait_for_all)?;
+        // Python `if self._drawable: self._drawable.add_node(comp_id,
+        // workflow_comp)` (`_workflow.py:196-197`) — after the graph
+        // registration (`:195`), so the loop/sub-workflow arms can already
+        // read the component's own inner drawable.
+        if let Some(drawable) = self.drawable.as_ref() {
+            drawable.add_node(comp_id, workflow_comp);
+        }
         Ok(())
     }
 
@@ -1085,6 +1125,12 @@ impl BaseWorkflow {
     pub fn start_comp(&mut self, start_comp_id: &str) -> Result<(), BaseError> {
         validate_comp_id(start_comp_id, &self.workflow_config.card)?;
         self.graph.start_node(start_comp_id)?;
+        // Python `_workflow.py:206-207` — before the spec append, so a
+        // rejected id leaves the spec untouched (it can only be rejected when
+        // `add_node` never saw it).
+        if let Some(drawable) = self.drawable.as_ref() {
+            drawable.set_start_node(start_comp_id)?;
+        }
         self.spec_mut().start_nodes.push(start_comp_id.to_string());
         Ok(())
     }
@@ -1093,6 +1139,9 @@ impl BaseWorkflow {
     pub fn end_comp(&mut self, end_comp_id: &str) -> Result<(), BaseError> {
         validate_comp_id(end_comp_id, &self.workflow_config.card)?;
         self.graph.end_node(end_comp_id)?;
+        if let Some(drawable) = self.drawable.as_ref() {
+            drawable.set_end_node(end_comp_id)?;
+        }
         Ok(())
     }
 
@@ -1111,16 +1160,30 @@ impl BaseWorkflow {
             &self.workflow_config.card,
         )?;
         self.graph.add_edge(src_comp_id.clone(), target_comp_id)?;
+        // Python's two arms differ only in the iteration (`_workflow.py:227-238`):
+        // a `list` source writes one spec edge + one drawable edge per id, a
+        // single source once. Flattening to a list first keeps the spec and
+        // drawable halves over the same ids — the spec write (`spec_mut`
+        // borrows all of `self`) closes before the drawable read, so the two
+        // passes cannot interleave observably (`Drawable::add_edge` cannot
+        // fail).
+        let sources: Vec<String> = match src_comp_id {
+            EdgeSource::Single(src) => vec![src],
+            EdgeSource::Many(sources) => sources,
+        };
         let target = target_comp_id.to_string();
-        let spec = self.spec_mut();
-        match src_comp_id {
-            EdgeSource::Single(src) => {
-                spec.edges.entry(src).or_default().push(target);
+        {
+            let spec = self.spec_mut();
+            for source_id in &sources {
+                spec.edges
+                    .entry(source_id.clone())
+                    .or_default()
+                    .push(target.clone());
             }
-            EdgeSource::Many(sources) => {
-                for source_id in sources {
-                    spec.edges.entry(source_id).or_default().push(target.clone());
-                }
+        }
+        if let Some(drawable) = self.drawable.as_ref() {
+            for source_id in &sources {
+                drawable.add_edge(source_id, Some(target_comp_id), false, false, None);
             }
         }
         Ok(())
@@ -1179,6 +1242,11 @@ impl BaseWorkflow {
             .entry(src_comp_id.to_string())
             .or_default()
             .push(target_comp_id.to_string());
+        // Python `self._drawable.add_edge(src, target, False, True)`
+        // (`_workflow.py:251-252`) — the `streaming` flag lives only here.
+        if let Some(drawable) = self.drawable.as_ref() {
+            drawable.add_edge(src_comp_id, Some(target_comp_id), false, true, None);
+        }
         Ok(())
     }
 
@@ -1205,21 +1273,27 @@ impl BaseWorkflow {
                 "",
                 &[
                     ("src_comp_id", json!(src_comp_id)),
-                    (
-                        "reason",
-                        json!("src_comp_id cannot be empty or None"),
-                    ),
+                    ("reason", json!("src_comp_id cannot be empty or None")),
                     ("workflow", json!(self.workflow_config.card.to_str())),
                 ],
             ));
         }
-        self.graph.add_conditional_edges(src_comp_id, router.clone())?;
+        self.graph
+            .add_conditional_edges(src_comp_id, router.clone())?;
         // Python: only the BranchRouter arm registers targets.
         if let Some(all_targets) = router.branch_targets() {
             if all_targets.len() > 1 {
-                self.graph
-                    .register_branch_targets(src_comp_id, all_targets);
+                self.graph.register_branch_targets(src_comp_id, all_targets);
             }
+        }
+        // Python `self._drawable.add_edge(source=src, conditional=True,
+        // data=router)` (`_workflow.py:289-290`) — both `router` arms pass the
+        // **caller's** router, not the session-wrapping `new_router` the
+        // non-BranchRouter arm registers in the graph; the drawable then asks
+        // it for `drawable_branch_targets()` (Python's `isinstance(data,
+        // BranchRouter)` test).
+        if let Some(drawable) = self.drawable.as_ref() {
+            drawable.add_edge(src_comp_id, None, true, false, Some(router.as_ref()));
         }
         Ok(())
     }
@@ -1350,6 +1424,7 @@ mod tests {
     use super::*;
     use crate::graph::executable::Executable;
     use crate::graph::pregel::router::{FnSelector, Selector};
+    use crate::workflow::base::WORKFLOW_DRAWABLE;
     use crate::workflow::config::NodeSpec;
     use serde_json::json;
     use std::sync::Arc;
@@ -1359,18 +1434,26 @@ mod tests {
     struct StubExecutable;
     impl Executable for StubExecutable {}
 
-    fn spec_with(nodes: &[&str], edges: &[(&str, &[&str])], stream_edges: &[(&str, &[&str])]) -> WorkflowSpec {
+    fn spec_with(
+        nodes: &[&str],
+        edges: &[(&str, &[&str])],
+        stream_edges: &[(&str, &[&str])],
+    ) -> WorkflowSpec {
         let mut spec = WorkflowSpec::default();
         for n in nodes {
             spec.comp_configs.insert(n.to_string(), NodeSpec::default());
         }
         for (src, tgts) in edges {
-            spec.edges
-                .insert(src.to_string(), tgts.iter().map(|t| t.to_string()).collect());
+            spec.edges.insert(
+                src.to_string(),
+                tgts.iter().map(|t| t.to_string()).collect(),
+            );
         }
         for (src, tgts) in stream_edges {
-            spec.stream_edges
-                .insert(src.to_string(), tgts.iter().map(|t| t.to_string()).collect());
+            spec.stream_edges.insert(
+                src.to_string(),
+                tgts.iter().map(|t| t.to_string()).collect(),
+            );
         }
         spec
     }
@@ -1398,11 +1481,7 @@ mod tests {
 
     #[test]
     fn all_edge_nodes_is_the_sorted_union() {
-        let spec = spec_with(
-            &[],
-            &[("a", &["b".as_ref()])],
-            &[("c", &["d".as_ref()])],
-        );
+        let spec = spec_with(&[], &[("a", &["b".as_ref()])], &[("c", &["d".as_ref()])]);
         let topo = build_edge_topology(&spec);
         let nodes: Vec<String> = topo.all_edge_nodes().into_iter().collect();
         assert_eq!(nodes, vec!["a", "b", "c", "d"]);
@@ -1429,7 +1508,10 @@ mod tests {
         // sorted missing + sorted registered + the offending edge line.
         assert!(msg.contains("['unregistered_node']"), "{msg}");
         assert!(msg.contains("['a', 'end', 'start']"), "{msg}");
-        assert!(msg.contains("  - connection: 'a' -> 'unregistered_node'"), "{msg}");
+        assert!(
+            msg.contains("  - connection: 'a' -> 'unregistered_node'"),
+            "{msg}"
+        );
         // Template renders with the reason param; `workflow` kwarg absent on
         // both ends (graph.py-equivalent <missing:> rendering).
         assert!(msg.contains("<missing:workflow>"), "{msg}");
@@ -1441,7 +1523,10 @@ mod tests {
         let topo = build_edge_topology(&spec);
         let err = validate_edge_nodes(&spec, &topo).expect_err("must reject");
         let msg = err.to_string();
-        assert!(msg.contains("  - stream_connection: 'a' -> 'ghost'"), "{msg}");
+        assert!(
+            msg.contains("  - stream_connection: 'a' -> 'ghost'"),
+            "{msg}"
+        );
     }
 
     #[test]
@@ -1457,8 +1542,10 @@ mod tests {
     fn loop_rules_never_fire_on_plain_workflow() {
         // LoopNodes defaults are empty — mirrors getattr(...) or [].
         let mut spec = spec_with(&["a"], &[("a", &["b".as_ref()])], &[("a", &["c".as_ref()])]);
-        spec.comp_configs.insert("b".to_string(), NodeSpec::default());
-        spec.comp_configs.insert("c".to_string(), NodeSpec::default());
+        spec.comp_configs
+            .insert("b".to_string(), NodeSpec::default());
+        spec.comp_configs
+            .insert("c".to_string(), NodeSpec::default());
         let topo = build_edge_topology(&spec);
         let up = get_user_provided_abilities(&spec);
         complete_loop_node_abilities(&mut spec, &topo, &up, &NoLoopNodes);
@@ -1501,7 +1588,10 @@ mod tests {
                 ends: vec!["le".to_string()],
             },
         );
-        assert_eq!(abilities_of(&spec, "lst"), vec![ComponentAbility::Stream, ComponentAbility::Invoke]);
+        assert_eq!(
+            abilities_of(&spec, "lst"),
+            vec![ComponentAbility::Stream, ComponentAbility::Invoke]
+        );
         assert_eq!(abilities_of(&spec, "le"), vec![ComponentAbility::Collect]);
         // Rules 1-3 touch only the loop lists.
         assert!(abilities_of(&spec, "z").is_empty());
@@ -1511,8 +1601,10 @@ mod tests {
     fn rule_4_stream_for_stream_out_with_regular_input() {
         let mut spec = spec_with(&["p"], &[], &[("p", &["c"])]);
         spec.edges.insert("s".to_string(), vec!["p".to_string()]);
-        spec.comp_configs.insert("s".to_string(), NodeSpec::default());
-        spec.comp_configs.insert("c".to_string(), NodeSpec::default());
+        spec.comp_configs
+            .insert("s".to_string(), NodeSpec::default());
+        spec.comp_configs
+            .insert("c".to_string(), NodeSpec::default());
         let topo = build_edge_topology(&spec);
         let up = get_user_provided_abilities(&spec);
         complete_stream_node_abilities(&mut spec, &topo, &up);
@@ -1544,7 +1636,8 @@ mod tests {
     #[test]
     fn rule_6_stream_when_not_stream_in_nor_start_node() {
         let mut spec = spec_with(&["p", "start"], &[], &[("p", &["c"])]);
-        spec.comp_configs.insert("c".to_string(), NodeSpec::default());
+        spec.comp_configs
+            .insert("c".to_string(), NodeSpec::default());
         spec.start_nodes = vec!["start".to_string()];
         // p: stream out only, not a start node → STREAM (rule 6 elif).
         let topo = build_edge_topology(&spec);
@@ -1554,7 +1647,9 @@ mod tests {
 
         // A declared start node with stream out only gets nothing (elif arm).
         let mut spec2 = spec_with(&["start"], &[], &[("start", &["c"])]);
-        spec2.comp_configs.insert("c".to_string(), NodeSpec::default());
+        spec2
+            .comp_configs
+            .insert("c".to_string(), NodeSpec::default());
         spec2.start_nodes = vec!["start".to_string()];
         let topo2 = build_edge_topology(&spec2);
         let up2 = get_user_provided_abilities(&spec2);
@@ -1566,8 +1661,10 @@ mod tests {
     fn rule_7_collect_for_stream_in_with_regular_output() {
         let mut spec = spec_with(&["c"], &[], &[("p", &["c"])]);
         spec.edges.insert("c".to_string(), vec!["e".to_string()]);
-        spec.comp_configs.insert("p".to_string(), NodeSpec::default());
-        spec.comp_configs.insert("e".to_string(), NodeSpec::default());
+        spec.comp_configs
+            .insert("p".to_string(), NodeSpec::default());
+        spec.comp_configs
+            .insert("e".to_string(), NodeSpec::default());
         let topo = build_edge_topology(&spec);
         let up = get_user_provided_abilities(&spec);
         complete_stream_node_abilities(&mut spec, &topo, &up);
@@ -1611,7 +1708,8 @@ mod tests {
     #[test]
     fn add_ability_is_idempotent_and_appends_in_rule_order() {
         let mut spec = spec_with(&["n"], &[("s", &["n"]), ("n", &["e"])], &[]);
-        spec.comp_configs.insert("e".to_string(), NodeSpec::default());
+        spec.comp_configs
+            .insert("e".to_string(), NodeSpec::default());
         add_ability_to_node(&mut spec, "n", ComponentAbility::Invoke);
         add_ability_to_node(&mut spec, "n", ComponentAbility::Invoke);
         assert_eq!(abilities_of(&spec, "n"), vec![ComponentAbility::Invoke]);
@@ -1636,7 +1734,10 @@ mod tests {
         );
         spec.start_nodes = vec!["start".to_string()];
         auto_complete_abilities(&mut spec, &NoLoopNodes, &IdentityResolver).expect("ok");
-        assert_eq!(abilities_of(&spec, "p"), vec![ComponentAbility::Stream, ComponentAbility::Invoke]);
+        assert_eq!(
+            abilities_of(&spec, "p"),
+            vec![ComponentAbility::Stream, ComponentAbility::Invoke]
+        );
         assert_eq!(abilities_of(&spec, "c"), vec![ComponentAbility::Collect]);
         assert!(abilities_of(&spec, "start").is_empty());
         assert!(abilities_of(&spec, "end").is_empty());
@@ -1699,10 +1800,7 @@ mod tests {
         complete_stream_source_groups(&mut spec, &topo, &Merge);
         assert_eq!(
             spec.stream_source_groups.get("c"),
-            Some(&vec![vec![
-                "p-stream".to_string(),
-                "q-stream".to_string()
-            ]])
+            Some(&vec![vec!["p-stream".to_string(), "q-stream".to_string()]])
         );
     }
 
@@ -1710,7 +1808,8 @@ mod tests {
     fn source_groups_missing_producer_comp_config_is_skipped() {
         // Python `comp_configs[pid]` would KeyError; Rust skips (module doc).
         let mut spec = spec_with(&["c"], &[], &[("ghost", &["c"])]);
-        spec.comp_configs.insert("c".to_string(), NodeSpec::default());
+        spec.comp_configs
+            .insert("c".to_string(), NodeSpec::default());
         let topo = build_edge_topology(&spec);
         complete_stream_source_groups(&mut spec, &topo, &IdentityResolver);
         assert!(spec.stream_source_groups.is_empty());
@@ -1738,10 +1837,7 @@ mod tests {
         complete_stream_source_groups(&mut spec, &topo, &g);
         assert_eq!(
             spec.stream_source_groups.get("c"),
-            Some(&vec![vec![
-                "x-stream".to_string(),
-                "y-stream".to_string()
-            ]])
+            Some(&vec![vec!["x-stream".to_string(), "y-stream".to_string()]])
         );
     }
 
@@ -1789,7 +1885,11 @@ mod tests {
         // Single "" and Many [] share the "cannot be empty" branch.
         for src in [EdgeSource::Single(String::new()), EdgeSource::Many(vec![])] {
             let err = validate_edge(&src, "t", code, &card).expect_err("reject");
-            assert!(err.to_string().contains("src_comp_id cannot be empty or None"), "{err}");
+            assert!(
+                err.to_string()
+                    .contains("src_comp_id cannot be empty or None"),
+                "{err}"
+            );
             // The kwargs/template name mismatch renders missing placeholders.
             assert!(err.to_string().contains("<missing:src_cmp_id>"), "{err}");
         }
@@ -1847,25 +1947,23 @@ mod tests {
         let card = WorkflowCard::default();
         let inputs = json!({"x": {"y": 1}});
         let stream_inputs = json!({"x": {"y": 2}});
-        let err = validate_schemas(
-            "c1",
-            Some(&inputs),
-            None,
-            Some(&stream_inputs),
-            None,
-            &card,
-        )
-        .err()
-        .expect("duplicate key must error");
+        let err = validate_schemas("c1", Some(&inputs), None, Some(&stream_inputs), None, &card)
+            .err()
+            .expect("duplicate key must error");
         let msg = err.to_string();
         assert!(
-            msg.contains("duplicate key both exist in inputs_schema with stream_inputs_schema, key=x.y"),
+            msg.contains(
+                "duplicate key both exist in inputs_schema with stream_inputs_schema, key=x.y"
+            ),
             "{msg}"
         );
         // Input-side error carries all three kwargs — the template renders
         // real values (Python quirk: the output-side error omits two).
         assert!(msg.contains("component 'c1'"), "{msg}");
-        assert!(msg.contains(&format!("workflow='{}'", card.to_str())), "{msg}");
+        assert!(
+            msg.contains(&format!("workflow='{}'", card.to_str())),
+            "{msg}"
+        );
     }
 
     #[test]
@@ -1885,7 +1983,9 @@ mod tests {
         .expect("duplicate key must error");
         let msg = err.to_string();
         assert!(
-            msg.contains("duplicate key both exist in outputs_schema with stream_outputs_schema, key=dup"),
+            msg.contains(
+                "duplicate key both exist in outputs_schema with stream_outputs_schema, key=dup"
+            ),
             "{msg}"
         );
         // Upstream forgot the comp_id/workflow kwargs on this arm — the
@@ -1900,7 +2000,15 @@ mod tests {
         // absent) schema skips the check entirely.
         let card = WorkflowCard::default();
         let arr = json!([{"dup": 1}]);
-        assert!(validate_schemas("c1", Some(&arr), None, Some(&json!({"dup": 2})), None, &card).is_ok());
+        assert!(validate_schemas(
+            "c1",
+            Some(&arr),
+            None,
+            Some(&json!({"dup": 2})),
+            None,
+            &card
+        )
+        .is_ok());
         assert!(validate_schemas("c1", Some(&json!({"dup": 1})), None, None, None, &card).is_ok());
         // Same flattened key in *disjoint* pairs is fine.
         assert!(validate_schemas(
@@ -1927,11 +2035,17 @@ mod tests {
     }
 
     fn base_workflow() -> BaseWorkflow {
-        BaseWorkflow::new(WorkflowConfig::new(WorkflowCard::default()), PregelGraph::new())
+        BaseWorkflow::new(
+            WorkflowConfig::new(WorkflowCard::default()),
+            PregelGraph::new(),
+        )
     }
 
     fn spec_of(wf: &BaseWorkflow) -> &WorkflowSpec {
-        wf.config().spec.as_ref().expect("spec is Some after any write")
+        wf.config()
+            .spec
+            .as_ref()
+            .expect("spec is Some after any write")
     }
 
     #[test]
@@ -1940,13 +2054,15 @@ mod tests {
         assert_eq!(a.wait_for_all, None);
         assert_eq!(a.max_retries, 0);
         assert_eq!(a.timeout, -1.0);
-        assert!(a.inputs_schema.is_none()
-            && a.outputs_schema.is_none()
-            && a.stream_inputs_schema.is_none()
-            && a.stream_outputs_schema.is_none()
-            && a.comp_ability.is_none()
-            && a.exception_config.is_none()
-            && a.name.is_none());
+        assert!(
+            a.inputs_schema.is_none()
+                && a.outputs_schema.is_none()
+                && a.stream_inputs_schema.is_none()
+                && a.stream_outputs_schema.is_none()
+                && a.comp_ability.is_none()
+                && a.exception_config.is_none()
+                && a.name.is_none()
+        );
     }
 
     #[test]
@@ -1961,7 +2077,8 @@ mod tests {
             name: Some("pretty".into()),
             ..Default::default()
         };
-        wf.add_workflow_comp("c1", &StubComposable, args).expect("add");
+        wf.add_workflow_comp("c1", &StubComposable, args)
+            .expect("add");
 
         // Spec side: the NodeSpec with always-Some CompIOConfigs.
         let spec = spec_of(&wf);
@@ -1969,7 +2086,10 @@ mod tests {
         let io = ns.io_configs.as_ref().expect("io_configs always Some");
         assert_eq!(io.inputs_schema, Some(json!({"q": 1})));
         assert_eq!(io.outputs_schema, None);
-        let sio = ns.stream_io_configs.as_ref().expect("stream_io_configs always Some");
+        let sio = ns
+            .stream_io_configs
+            .as_ref()
+            .expect("stream_io_configs always Some");
         assert_eq!(sio.outputs_schema, Some(json!({"r": 2})));
         assert_eq!(ns.abilities, vec![ComponentAbility::Stream]);
         assert_eq!(ns.max_retries, 3);
@@ -2192,5 +2312,82 @@ mod tests {
         .await
         .expect("execute_single_component");
         assert_eq!(result, json!({"result": "result"}));
+    }
+
+    // ---- C37: the drawable hooks (_workflow.py:152-156, 196-290) ----
+
+    #[test]
+    fn drawable_gate_matches_pythons_env_test() {
+        let _guard = crate::workflow::base::drawable_env_guard();
+        // `os.environ.get(WORKFLOW_DRAWABLE, "false").lower() == "true"` —
+        // unset is off, a case-folded "true" is on, anything else (including
+        // "1") is off, and nothing is trimmed.
+        let previous = std::env::var(WORKFLOW_DRAWABLE).ok();
+        std::env::remove_var(WORKFLOW_DRAWABLE);
+        assert!(!workflow_drawable_enabled());
+        std::env::set_var(WORKFLOW_DRAWABLE, "TRUE");
+        assert!(workflow_drawable_enabled());
+        std::env::set_var(WORKFLOW_DRAWABLE, "True");
+        assert!(workflow_drawable_enabled());
+        std::env::set_var(WORKFLOW_DRAWABLE, "1");
+        assert!(!workflow_drawable_enabled());
+        std::env::set_var(WORKFLOW_DRAWABLE, " true ");
+        assert!(!workflow_drawable_enabled());
+        match previous {
+            Some(value) => std::env::set_var(WORKFLOW_DRAWABLE, value),
+            None => std::env::remove_var(WORKFLOW_DRAWABLE),
+        }
+    }
+
+    #[test]
+    fn drawable_gate_is_read_at_construction_and_the_hooks_dual_write() {
+        // `_workflow.py:152-156`: the env is read **once**, in the
+        // constructor — so a flip after construction changes nothing, and the
+        // engine that saw the gate on keeps drawing for its whole life.
+        let _guard = crate::workflow::base::drawable_env_guard();
+        let previous = std::env::var(WORKFLOW_DRAWABLE).ok();
+        std::env::set_var(WORKFLOW_DRAWABLE, "true");
+        let mut wf = base_workflow();
+        std::env::remove_var(WORKFLOW_DRAWABLE);
+
+        wf.add_workflow_comp("c1", &StubComposable, AddWorkflowCompArgs::default())
+            .expect("add c1");
+        wf.add_workflow_comp("c2", &StubComposable, AddWorkflowCompArgs::default())
+            .expect("add c2");
+        wf.start_comp("c1").expect("start");
+        wf.end_comp("c2").expect("end");
+        wf.add_connection(EdgeSource::Single("c1".into()), "c2")
+            .expect("edge");
+        wf.add_stream_connection("c1", "c2").expect("stream edge");
+        wf.add_conditional_connection("c2", Arc::new(FnSelector(|| vec!["c2".to_string()])))
+            .expect("conditional edge");
+
+        let graph = wf.drawable().expect("gate on at construction").get_graph();
+        // `add_node` allocates in insertion order — the renderer's node ids
+        // depend on it.
+        assert_eq!(
+            graph.nodes.keys().cloned().collect::<Vec<_>>(),
+            vec!["c1".to_string(), "c2".to_string()]
+        );
+        assert_eq!(graph.start_nodes, vec!["c1".to_string()]);
+        assert_eq!(graph.end_nodes, vec!["c2".to_string()]);
+        assert!(graph.break_nodes.is_empty());
+        // c1→c2 three times: the plain edge, the stream edge (same ids, the
+        // `streaming` flag is the only difference), and nothing at all from
+        // the conditional one (a plain selector declares no drawable targets).
+        assert_eq!(graph.edges.len(), 2);
+        assert_eq!(graph.edges[0].source, "c1");
+        assert_eq!(graph.edges[0].target.as_deref(), Some("c2"));
+        assert!(!graph.edges[0].streaming);
+        assert!(graph.edges[1].streaming);
+        assert!(!graph.edges[1].conditional);
+
+        // An engine built while the gate was off never grows one.
+        let plain = base_workflow();
+        assert!(plain.drawable().is_none());
+        match previous {
+            Some(value) => std::env::set_var(WORKFLOW_DRAWABLE, value),
+            None => std::env::remove_var(WORKFLOW_DRAWABLE),
+        }
     }
 }

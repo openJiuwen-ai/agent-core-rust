@@ -153,9 +153,7 @@ use crate::graph::pregel::router::Selector;
 use crate::graph::stream_actor::StreamActorManager;
 use crate::graph::{CompiledGraph, EdgeSource, GraphError, PregelGraph, Router, END, START};
 use crate::session::constants::{LOOP_NUMBER_MAX_LIMIT_DEFAULT, LOOP_NUMBER_MAX_LIMIT_KEY};
-use crate::session::internal::{
-    BaseSession, BaseTraceAdapter, NodeSession, SubWorkflowSession,
-};
+use crate::session::internal::{BaseSession, BaseTraceAdapter, NodeSession, SubWorkflowSession};
 use crate::session::node_session_api::NodeSessionApi;
 use crate::session::state_traits::State;
 use crate::session::tracer::workflow_utils::register_workflow_span_manager;
@@ -173,6 +171,7 @@ use crate::workflow::components::flow::r#loop::callback::{
 };
 use crate::workflow::config::WorkflowConfig;
 use crate::workflow::engine::{AddWorkflowCompArgs, BaseWorkflow, LoopNodes};
+use crate::workflow::visualization::{Drawable, DrawableGraph};
 use crate::workflow::workflow::config_value;
 
 // ---- LoopType / LoopInput (loop_comp.py:477-489) ----
@@ -224,7 +223,10 @@ impl std::fmt::Display for LoopInputError {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
             LoopInputError::NotAnObject => {
-                write!(f, "Input should be a valid dictionary or instance of LoopInput")
+                write!(
+                    f,
+                    "Input should be a valid dictionary or instance of LoopInput"
+                )
             }
             LoopInputError::InvalidField { field, expected } => {
                 write!(f, "{field}: Input should be a valid {expected}")
@@ -809,8 +811,9 @@ impl LoopGroup {
     /// plus the loop-specific bookkeeping: reject a nested
     /// [`LoopComponent`], collect [`LoopBreakComponent`]s, record the id.
     ///
-    /// Python's `self._drawable.set_break_node(comp_id)` (line 70) is the C37
-    /// visualization half and is not ported.
+    /// The base call runs the drawable's `add_node` hook (`_workflow.py:196-197`);
+    /// the `set_break_node` half that only a `LoopGroup` has follows
+    /// (`loop_comp.py:83-84`).
     pub fn add_workflow_comp(
         &mut self,
         comp_id: &str,
@@ -835,6 +838,14 @@ impl LoopGroup {
         // Python `isinstance(workflow_comp, LoopBreakComponent)` (line 68).
         if let Some(break_comp) = workflow_comp.as_loop_break_component() {
             self.break_components.push(break_comp.clone());
+            // Python `if self._drawable and isinstance(workflow_comp,
+            // LoopBreakComponent): self._drawable.set_break_node(comp_id)`
+            // (loop_comp.py:83-84) — the base call above just registered the
+            // node, so the id is always known here (the typed error would
+            // mean the hook ran without its `add_node`).
+            if let Some(drawable) = self.base.lock().expect("loop group base lock").drawable() {
+                drawable.set_break_node(comp_id)?;
+            }
         }
         self.node_ids.push(comp_id.to_string());
         Ok(self)
@@ -973,6 +984,20 @@ impl LoopGroup {
     pub fn base(&self) -> std::sync::MutexGuard<'_, BaseWorkflow> {
         self.base.lock().expect("loop group base lock")
     }
+
+    /// Python `component.loop_group.drawable.get_graph()` (`drawable.py:59`).
+    ///
+    /// `LoopGroup(BaseWorkflow, Executable)` (`loop_comp.py:46`), so the
+    /// visualizer reaches the loop's shadow graph through the inherited
+    /// `drawable` attribute. The inner engine sits behind a mutex here (C32),
+    /// so the reference cannot be lent out — the accessor hands back the
+    /// [`DrawableGraph`] snapshot the visualizer takes anyway (Python's
+    /// `.get_graph()`), and `None` when the group was built with
+    /// `WORKFLOW_DRAWABLE` off (Python would `AttributeError` on `None`
+    /// `drawable`; no-panic rule).
+    pub fn drawable_graph(&self) -> Option<DrawableGraph> {
+        self.base().drawable().map(Drawable::get_graph)
+    }
 }
 
 /// Python `getattr(self, '_start_nodes', None) or []` (`_workflow.py:369-380`)
@@ -1022,7 +1047,8 @@ impl Executable for LoopGroup {
             // The polymorphic call resolves to `LoopGroup`'s override only
             // because `LoopGroup` *is* a `BaseWorkflow`; the port threads the
             // two node-id slices through the `LoopNodes` seam instead.
-            base.auto_complete_abilities_with(self).map_err(GraphError::from)?;
+            base.auto_complete_abilities_with(self)
+                .map_err(GraphError::from)?;
             let card_id = base.config().card.id.clone();
 
             let host_node_id = host.node_id().unwrap_or("").to_string();
@@ -1167,14 +1193,18 @@ impl LoopComponent {
             ));
         };
         // Python `LoopInput.model_validate(inputs.get(INPUTS_KEY))` (line 174).
-        let loop_input = LoopInput::from_value(inner)
-            .map_err(|e| loop_execution_error(e.to_string(), &desc))?;
+        let loop_input =
+            LoopInput::from_value(inner).map_err(|e| loop_execution_error(e.to_string(), &desc))?;
 
         if loop_input.loop_type_is(LoopType::Array) {
             // Python `ArrayConditionInSession(loop_input.loop_array)`: the
             // field is `Optional[Dict]`, and a `null` becomes the empty map
             // here (the Rust constructor takes the map, not the option).
-            let arrays = loop_input.loop_array.as_object().cloned().unwrap_or_default();
+            let arrays = loop_input
+                .loop_array
+                .as_object()
+                .cloned()
+                .unwrap_or_default();
             return Ok(Arc::new(ArrayConditionInSession::new(arrays)?));
         }
         if loop_input.loop_type_is(LoopType::Number) {
@@ -1189,8 +1219,7 @@ impl LoopComponent {
             } else {
                 json!(LOOP_NUMBER_MAX_LIMIT_DEFAULT)
             };
-            let max_loop_limit =
-                coerce_int_or(&raw, i64::from(LOOP_NUMBER_MAX_LIMIT_DEFAULT));
+            let max_loop_limit = coerce_int_or(&raw, i64::from(LOOP_NUMBER_MAX_LIMIT_DEFAULT));
             let Some(loop_number) = loop_input.loop_number else {
                 return Err(loop_execution_error(
                     "loop_number variable not found or is None".to_string(),
@@ -1267,7 +1296,10 @@ impl ComponentExecutable for LoopComponent {
         // Python `loop_component.on_invoke({INPUTS_KEY: {}, CONFIG_KEY:
         // inputs.get(CONFIG_KEY)}, getattr(session, "_inner"))` (lines 209-210)
         // — the raw `NodeSession` behind the façade, passed straight through.
-        let incoming = inputs.as_object().and_then(|obj| obj.get(CONFIG_KEY)).cloned();
+        let incoming = inputs
+            .as_object()
+            .and_then(|obj| obj.get(CONFIG_KEY))
+            .cloned();
         let node: Arc<dyn BaseSession> = Arc::new(session.inner().clone());
         match advanced
             .on_invoke(
@@ -1462,10 +1494,7 @@ impl AdvancedLoopComponent {
     ///
     /// Returns the selected branch: `["body"]` to loop again, `["__end__"]` to
     /// leave.
-    fn condition_invoke(
-        &self,
-        session: &Arc<dyn BaseSession>,
-    ) -> Result<Vec<String>, BaseError> {
+    fn condition_invoke(&self, session: &Arc<dyn BaseSession>) -> Result<Vec<String>, BaseError> {
         // Python `index = session.state().get(INDEX)` + `if index is None`
         // (lines 395-401). The key is written only by this function (0, i+1 or
         // an explicit null), so a missing/null value is the only way in; a
@@ -1512,11 +1541,7 @@ impl AdvancedLoopComponent {
 
         // Python lines 409-416: `first_in_loop` XOR `end_round`, then
         // `start_round` XOR `out_loop`.
-        let callbacks = self
-            .callbacks
-            .lock()
-            .expect("loop callbacks lock")
-            .clone();
+        let callbacks = self.callbacks.lock().expect("loop callbacks lock").clone();
         for callback in &callbacks {
             if finish_index < 0 {
                 callback.call(LoopStage::FirstLoop, session.clone(), None)?;
@@ -1623,10 +1648,7 @@ impl Executable for AdvancedLoopComponent {
         // Python `NodeSession(loop_session, self._node_id)` (line 446).
         let node_session: Arc<dyn BaseSession> =
             Arc::new(NodeSession::new(session.clone(), &node_id, None, false));
-        *self
-            .node_session
-            .lock()
-            .expect("loop node session lock") = Some(node_session.clone());
+        *self.node_session.lock().expect("loop node session lock") = Some(node_session.clone());
 
         // Python line 448: `set_outputs({LOOP_ID: node_id})` is buffered, so
         // the `get_state()` snapshot below does NOT see it (the snapshot reads
@@ -1690,9 +1712,7 @@ impl Executable for AdvancedLoopComponent {
 mod tests {
     use super::*;
     use crate::session::internal::WorkflowSession;
-    use crate::workflow::components::condition::testing::{
-        mock_session, mock_session_with_node,
-    };
+    use crate::workflow::components::condition::testing::{mock_session, mock_session_with_node};
     use crate::workflow::components::flow::{End, Start};
     use crate::workflow::workflow::Workflow;
 
@@ -1902,8 +1922,7 @@ mod tests {
 
     impl LoopController for FlagController {
         fn break_loop(&self) {
-            self.broken
-                .store(true, std::sync::atomic::Ordering::SeqCst);
+            self.broken.store(true, std::sync::atomic::Ordering::SeqCst);
         }
         fn is_broken(&self) -> bool {
             self.broken.load(std::sync::atomic::Ordering::SeqCst)
@@ -1968,14 +1987,19 @@ mod tests {
         // `loop_comp.py:263-267`.
         let err = LoopSetVariableComponent::new(Map::new()).expect_err("empty mapping");
         assert_eq!(err.status(), StatusCode::ComponentLoopSetVarParamInvalid);
-        assert!(err.to_string().contains("variable_mapping is None or empty"));
+        assert!(err
+            .to_string()
+            .contains("variable_mapping is None or empty"));
     }
 
     #[test]
     fn generate_output_nests_keys_outermost_first() {
         // `loop_comp.py:298-305` — the loop is built from the innermost key
         // outwards.
-        assert_eq!(LoopSetVariableComponent::generate_output(&[], json!(1)), json!(1));
+        assert_eq!(
+            LoopSetVariableComponent::generate_output(&[], json!(1)),
+            json!(1)
+        );
         assert_eq!(
             LoopSetVariableComponent::generate_output(&["a"], json!(1)),
             json!({"a": 1})
@@ -2015,10 +2039,10 @@ mod tests {
             LoopSetVariableComponent::generate_value(&api, &json!("${missing.key}")),
             Value::Null
         );
-        assert_eq!(state.get_global_calls(), vec![
-            json!("loop_2.result"),
-            json!("missing.key")
-        ]);
+        assert_eq!(
+            state.get_global_calls(),
+            vec![json!("loop_2.result"), json!("missing.key")]
+        );
     }
 
     #[tokio::test]
@@ -2040,12 +2064,18 @@ mod tests {
         // standing in for it is `root` itself).
         let api = NodeSessionApi::with_session(NodeSession::with_id(root, "loop_3"));
 
-        let out = component.invoke(json!({}), api, None).await.expect("invoke");
+        let out = component
+            .invoke(json!({}), api, None)
+            .await
+            .expect("invoke");
         assert_eq!(out, Value::Null);
         // The fresh `NodeSession(root_session, "loop")` writes the nested
         // output into that session's shared state.
         assert_eq!(root_state.get_global_calls(), vec![json!("loop_2.result")]);
-        assert_eq!(root_state.set_outputs_calls(), vec![json!({"user_num": 117})]);
+        assert_eq!(
+            root_state.set_outputs_calls(),
+            vec![json!({"user_num": 117})]
+        );
     }
 
     // ===== orchestration half: module constants (`loop_comp.py:33-38`) =====
@@ -2098,8 +2128,13 @@ mod tests {
         // the empty graph.
         let mut group = LoopGroup::new();
         let err = group.check_validate().expect_err("start nodes missing");
-        assert_eq!(err.code(), StatusCode::ComponentLoopGroupParamInvalid.code());
-        assert!(err.to_string().contains("missing start_nodes in loop group"));
+        assert_eq!(
+            err.code(),
+            StatusCode::ComponentLoopGroupParamInvalid.code()
+        );
+        assert!(err
+            .to_string()
+            .contains("missing start_nodes in loop group"));
 
         group.start_nodes(["n1".to_string()]).expect("start nodes");
         let err = group.check_validate().expect_err("end nodes missing");
@@ -2148,15 +2183,14 @@ mod tests {
         // `loop_comp.py:58-63`.
         let mut outer = LoopGroup::new();
         let inner = build_loop_component();
-        let err = match outer.add_workflow_comp(
-            "nested",
-            &inner,
-            AddWorkflowCompArgs::default(),
-        ) {
+        let err = match outer.add_workflow_comp("nested", &inner, AddWorkflowCompArgs::default()) {
             Ok(_) => panic!("a nested LoopComponent must be rejected"),
             Err(err) => err,
         };
-        assert_eq!(err.code(), StatusCode::ComponentLoopGroupParamInvalid.code());
+        assert_eq!(
+            err.code(),
+            StatusCode::ComponentLoopGroupParamInvalid.code()
+        );
         assert!(err
             .to_string()
             .contains("cannot add 'LoopComponent' to a loop group."));
@@ -2197,10 +2231,14 @@ mod tests {
     fn build_loop_component() -> LoopComponent {
         let mut group = LoopGroup::new();
         group
-            .add_workflow_comp("loop_1", &AddTenNode, AddWorkflowCompArgs {
-                inputs_schema: Some(json!({"source": "${loop.index}"})),
-                ..Default::default()
-            })
+            .add_workflow_comp(
+                "loop_1",
+                &AddTenNode,
+                AddWorkflowCompArgs {
+                    inputs_schema: Some(json!({"source": "${loop.index}"})),
+                    ..Default::default()
+                },
+            )
             .expect("add loop_1");
         group.start_nodes(["loop_1"]).expect("start nodes");
         group.end_nodes(["loop_1"]).expect("end nodes");
@@ -2225,8 +2263,14 @@ mod tests {
         // `test_loop_comp.py:23-44` — `loop_number: 1001` trips the default
         // `LOOP_NUMBER_MAX_LIMIT_DEFAULT` (1000) before any round runs.
         let mut flow = Workflow::new(WorkflowCard::default());
-        flow.set_start_comp("start", &Start, Some(json!({"input_num": "${num}"})), None, None)
-            .expect("set start");
+        flow.set_start_comp(
+            "start",
+            &Start,
+            Some(json!({"input_num": "${num}"})),
+            None,
+            None,
+        )
+        .expect("set start");
         let end = End::new(None).expect("no conf");
         flow.set_end_comp(
             "end",
@@ -2242,10 +2286,14 @@ mod tests {
 
         let mut group = LoopGroup::new();
         group
-            .add_workflow_comp("loop_1", &AddTenNode, AddWorkflowCompArgs {
-                inputs_schema: Some(json!({"source": "${loop.index}"})),
-                ..Default::default()
-            })
+            .add_workflow_comp(
+                "loop_1",
+                &AddTenNode,
+                AddWorkflowCompArgs {
+                    inputs_schema: Some(json!({"source": "${loop.index}"})),
+                    ..Default::default()
+                },
+            )
             .expect("add loop_1");
         group.start_nodes(["loop_1"]).expect("start nodes");
         group.end_nodes(["loop_1"]).expect("end nodes");
@@ -2253,10 +2301,14 @@ mod tests {
         let loop_component =
             LoopComponent::new(Arc::new(group), json!({"l_out": "${loop_1.result}"}))
                 .expect("loop component");
-        flow.add_workflow_comp("loop", &loop_component, AddWorkflowCompArgs {
-            inputs_schema: Some(json!({"loop_type": "number", "loop_number": 1001})),
-            ..Default::default()
-        })
+        flow.add_workflow_comp(
+            "loop",
+            &loop_component,
+            AddWorkflowCompArgs {
+                inputs_schema: Some(json!({"loop_type": "number", "loop_number": 1001})),
+                ..Default::default()
+            },
+        )
         .expect("add loop");
 
         flow.add_connection(EdgeSource::Single("start".into()), "loop")
@@ -2303,16 +2355,24 @@ mod tests {
 
         let mut group = LoopGroup::new();
         group
-            .add_workflow_comp("loop_1", &AddTenNode, AddWorkflowCompArgs {
-                inputs_schema: Some(json!({"source": "${loop.index}"})),
-                ..Default::default()
-            })
+            .add_workflow_comp(
+                "loop_1",
+                &AddTenNode,
+                AddWorkflowCompArgs {
+                    inputs_schema: Some(json!({"source": "${loop.index}"})),
+                    ..Default::default()
+                },
+            )
             .expect("add loop_1");
         group
-            .add_workflow_comp("loop_2", &AddTenNode, AddWorkflowCompArgs {
-                inputs_schema: Some(json!({"source": "${loop.user_num}"})),
-                ..Default::default()
-            })
+            .add_workflow_comp(
+                "loop_2",
+                &AddTenNode,
+                AddWorkflowCompArgs {
+                    inputs_schema: Some(json!({"source": "${loop.user_num}"})),
+                    ..Default::default()
+                },
+            )
             .expect("add loop_2");
         let set_variable = LoopSetVariableComponent::new(
             serde_json::from_value(json!({"${loop.user_num}": "${loop_2.result}"}))
@@ -2336,14 +2396,18 @@ mod tests {
             json!({"l_out1": "${loop_1.result}", "l_out2": "${loop_2.result}"}),
         )
         .expect("loop component");
-        flow.add_workflow_comp("loop", &loop_component, AddWorkflowCompArgs {
-            inputs_schema: Some(json!({
-                "loop_type": "number",
-                "loop_number": 12,
-                "intermediate_var": {"user_num": "${start.input_num}"},
-            })),
-            ..Default::default()
-        })
+        flow.add_workflow_comp(
+            "loop",
+            &loop_component,
+            AddWorkflowCompArgs {
+                inputs_schema: Some(json!({
+                    "loop_type": "number",
+                    "loop_number": 12,
+                    "intermediate_var": {"user_num": "${start.input_num}"},
+                })),
+                ..Default::default()
+            },
+        )
         .expect("add loop");
 
         flow.add_connection(EdgeSource::Single("start".into()), "loop")

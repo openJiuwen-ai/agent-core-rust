@@ -105,8 +105,7 @@ pub mod workflow_events {
 }
 
 use workflow_events::{
-    COMPONENT_BATCH_INPUT, COMPONENT_BATCH_OUTPUT, COMPONENT_STREAM_INPUT,
-    COMPONENT_STREAM_OUTPUT,
+    COMPONENT_BATCH_INPUT, COMPONENT_BATCH_OUTPUT, COMPONENT_STREAM_INPUT, COMPONENT_STREAM_OUTPUT,
 };
 
 // ---- ComponentExecutable (component.py:77-217) ----
@@ -133,7 +132,10 @@ pub trait ComponentExecutable: Send + Sync {
         session: Arc<dyn BaseSession>,
         ctx: Option<&Value>,
     ) -> Result<Value, GraphError> {
-        let node = require_node_session(session.as_ref(), "session type must be NodeSession when on_invoke")?;
+        let node = require_node_session(
+            session.as_ref(),
+            "session type must be NodeSession when on_invoke",
+        )?;
         self.invoke(inputs, NodeSessionApi::new(node, false), ctx)
             .await
             .map_err(GraphError::from)
@@ -147,7 +149,10 @@ pub trait ComponentExecutable: Send + Sync {
         session: Arc<dyn BaseSession>,
         ctx: Option<&Value>,
     ) -> Result<GraphStream<Value>, GraphError> {
-        let node = require_node_session(session.as_ref(), "session type must be NodeSession when on_stream")?;
+        let node = require_node_session(
+            session.as_ref(),
+            "session type must be NodeSession when on_stream",
+        )?;
         self.stream(inputs, NodeSessionApi::new(node, false), ctx)
             .await
             .map_err(GraphError::from)
@@ -161,7 +166,10 @@ pub trait ComponentExecutable: Send + Sync {
         session: Arc<dyn BaseSession>,
         ctx: Option<&Value>,
     ) -> Result<Value, GraphError> {
-        let node = require_node_session(session.as_ref(), "session type must be NodeSession when on_collect")?;
+        let node = require_node_session(
+            session.as_ref(),
+            "session type must be NodeSession when on_collect",
+        )?;
         self.collect(inputs, NodeSessionApi::new(node, true), ctx)
             .await
             .map_err(GraphError::from)
@@ -176,7 +184,10 @@ pub trait ComponentExecutable: Send + Sync {
         session: Arc<dyn BaseSession>,
         ctx: Option<&Value>,
     ) -> Result<GraphStream<Value>, GraphError> {
-        let node = require_node_session(session.as_ref(), "session is not NodeSession when on_transform")?;
+        let node = require_node_session(
+            session.as_ref(),
+            "session is not NodeSession when on_transform",
+        )?;
         self.transform(inputs, NodeSessionApi::new(node, true), ctx)
             .await
             .map_err(GraphError::from)
@@ -449,6 +460,35 @@ pub trait ComponentComposable: Send + Sync {
     ) -> Option<&crate::workflow::components::flow::r#loop::loop_comp::LoopComponent> {
         None
     }
+
+    /// Promoted `isinstance(component, SubWorkflowComponent)` (`drawable.py:74`)
+    /// — the visualizer draws the nested workflow's shadow graph through it.
+    /// C37.
+    fn as_sub_workflow_component(
+        &self,
+    ) -> Option<&crate::workflow::components::flow::workflow_comp::SubWorkflowComponent> {
+        None
+    }
+
+    /// Promoted `isinstance(component, BranchComponent)` (`drawable.py:77`) —
+    /// the visualizer reaches the component's router (and through it the
+    /// branch labels) via this probe. C37.
+    fn as_branch_component(
+        &self,
+    ) -> Option<&crate::workflow::components::flow::branch_comp::BranchComponent> {
+        None
+    }
+
+    /// Promoted `isinstance(component, IntentDetectionComponent)`
+    /// (`drawable.py:77`) — the intent component's inner router is a
+    /// [`BranchRouter`](crate::workflow::components::flow::BranchRouter) too
+    /// (C34.3), so the visualizer treats the pair alike. C37.
+    fn as_intent_detection_component(
+        &self,
+    ) -> Option<&crate::workflow::components::llm::intent_detection_comp::IntentDetectionComponent>
+    {
+        None
+    }
 }
 
 // ---- WorkflowComponent (component.py:272-293) ----
@@ -651,7 +691,11 @@ impl Executable for WithCallbacks {
             )
             .await;
         let stream = self.inner.on_stream(inputs, session, ctx).await?;
-        Ok(frame_stream(stream, self.hooks.clone(), COMPONENT_STREAM_OUTPUT))
+        Ok(frame_stream(
+            stream,
+            self.hooks.clone(),
+            COMPONENT_STREAM_OUTPUT,
+        ))
     }
 
     async fn on_collect(
@@ -701,7 +745,11 @@ impl Executable for WithCallbacks {
             .await;
         let io = self.hooks.before_stream(COMPONENT_STREAM_INPUT, io).await;
         let stream = self.inner.on_transform(io.inputs, io.session, ctx).await?;
-        Ok(frame_stream(stream, self.hooks.clone(), COMPONENT_STREAM_OUTPUT))
+        Ok(frame_stream(
+            stream,
+            self.hooks.clone(),
+            COMPONENT_STREAM_OUTPUT,
+        ))
     }
 
     // Python's decorator wraps only the four on_* methods; the probe surface
@@ -876,7 +924,10 @@ mod tests {
 
     fn items(values: Vec<Value>) -> GraphStream<Value> {
         Box::pin(futures::stream::iter(
-            values.into_iter().map(Ok::<Value, BaseError>).collect::<Vec<_>>(),
+            values
+                .into_iter()
+                .map(Ok::<Value, BaseError>)
+                .collect::<Vec<_>>(),
         ))
     }
 
@@ -898,7 +949,10 @@ mod tests {
             .await
             .expect_err("default invoke");
         let msg = render(&err);
-        assert!(msg.contains("is missing required method: invoke()"), "{msg}");
+        assert!(
+            msg.contains("is missing required method: invoke()"),
+            "{msg}"
+        );
         assert!(msg.contains("async fn invoke(&self,"), "{msg}");
 
         let err = e
@@ -995,13 +1049,17 @@ mod tests {
                 seen: Mutex::new(Vec::new()),
             }
         }
-        fn record(&self, ability: &'static str, inputs: Value, session: &NodeSessionApi, ctx: Option<&Value>) {
-            self.seen.lock().unwrap().push((
-                ability,
-                inputs,
-                session.stream_mode(),
-                ctx.cloned(),
-            ));
+        fn record(
+            &self,
+            ability: &'static str,
+            inputs: Value,
+            session: &NodeSessionApi,
+            ctx: Option<&Value>,
+        ) {
+            self.seen
+                .lock()
+                .unwrap()
+                .push((ability, inputs, session.stream_mode(), ctx.cloned()));
         }
     }
 
@@ -1281,7 +1339,10 @@ mod tests {
             _session: Arc<dyn BaseSession>,
             _ctx: Option<&Value>,
         ) -> Result<Value, GraphError> {
-            self.log.lock().unwrap().push(format!("inner:invoke:{inputs}"));
+            self.log
+                .lock()
+                .unwrap()
+                .push(format!("inner:invoke:{inputs}"));
             Ok(json!({"inner": true}))
         }
         async fn on_stream(
@@ -1290,7 +1351,10 @@ mod tests {
             _session: Arc<dyn BaseSession>,
             _ctx: Option<&Value>,
         ) -> Result<GraphStream<Value>, GraphError> {
-            self.log.lock().unwrap().push(format!("inner:stream:{inputs}"));
+            self.log
+                .lock()
+                .unwrap()
+                .push(format!("inner:stream:{inputs}"));
             Ok(items(vec![json!({"i": 1}), json!({"i": 2})]))
         }
         async fn on_collect(
@@ -1316,7 +1380,10 @@ mod tests {
                 InputValue::Value(v) => v,
                 _ => json!({}),
             };
-            self.log.lock().unwrap().push(format!("inner:transform:{v}"));
+            self.log
+                .lock()
+                .unwrap()
+                .push(format!("inner:transform:{v}"));
             Ok(items(vec![json!({"t": 1})]))
         }
         fn class_name(&self) -> &str {
@@ -1476,5 +1543,19 @@ mod tests {
         assert_eq!(e.class_name(), "InnerExec");
         assert!(e.skip_trace());
         assert!(!e.graph_invoker()); // Executable default, forwarded
+    }
+
+    #[test]
+    fn the_component_probes_default_to_none() {
+        // The `isinstance` replacements (C32.2 for the loop pair, C37 for the
+        // visualizer's three). A component that overrides none of them —
+        // [`Start`](crate::workflow::components::flow::Start) — is what the
+        // visualizer's `else` arm calls a plain node (`drawable.py:79-80`).
+        let start = crate::workflow::components::flow::Start;
+        assert!(start.as_loop_component().is_none());
+        assert!(start.as_loop_break_component().is_none());
+        assert!(start.as_sub_workflow_component().is_none());
+        assert!(start.as_branch_component().is_none());
+        assert!(start.as_intent_detection_component().is_none());
     }
 }

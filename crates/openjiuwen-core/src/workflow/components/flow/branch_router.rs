@@ -47,8 +47,14 @@
 //!   `set_session` never ran; Rust answers `COMPONENT_BRANCH_EXECUTION_ERROR`
 //!   with a reason instead of mirroring an interpreter crash.
 //! - **`_drawable_branch_router`** (`branch_router.py:47-49`,
-//!   `WORKFLOW_DRAWABLE`) is deferred to C37 with the visualization package;
-//!   `BranchRouter::get_drawable_branch_router` lands with it.
+//!   `WORKFLOW_DRAWABLE`): the gate is read once in [`BranchRouter::new`],
+//!   through the shared [`workflow_drawable_enabled`] (the engine reads the
+//!   same variable at its own construction, `_workflow.py:153`), and the
+//!   accumulated pairs are handed back
+//!   through [`Selector::drawable_branch_targets`] (C37) rather than through a
+//!   live object reference. The label for a `str` condition is the
+//!   [`ExpressionCondition`]'s raw text — Python reads the same `str` back
+//!   directly.
 //!
 //! # The session handoff (design §8.5)
 //!
@@ -69,11 +75,12 @@ use async_trait::async_trait;
 use serde_json::{json, Value};
 
 use crate::common::exception::{build_error_with_kv, BaseError, StatusCode};
-use crate::graph::pregel::router::Selector;
+use crate::graph::pregel::router::{DrawableBranchRouter, Selector};
 use crate::session::internal::{BaseSession, BaseTraceAdapter};
 use crate::session::tracer::workflow_utils::{
     trace_component_begin, trace_component_done, trace_component_inputs, trace_component_outputs,
 };
+use crate::workflow::base::workflow_drawable_enabled;
 use crate::workflow::components::condition::{Condition, ExpressionCondition, FuncCondition};
 
 // ---- BranchCondition (branch_router.py:20) ----
@@ -221,6 +228,13 @@ impl From<Vec<&str>> for BranchTarget {
 struct RouterState {
     branches: Vec<Branch>,
     session: Option<Arc<dyn BaseSession>>,
+    /// Python `self._drawable_branch_router` (`branch_router.py:47-49`) — the
+    /// visualizer's label pairs, accumulated by [`BranchRouter::add_branch`]
+    /// and read back through
+    /// [`Selector::drawable_branch_targets`]. `None` when
+    /// `WORKFLOW_DRAWABLE` was off at construction (Python's env read happens
+    /// in `__init__` too).
+    drawable_branch_router: Option<DrawableBranchRouter>,
 }
 
 /// Python `BranchRouter` (`branch_router.py:41`).
@@ -250,7 +264,13 @@ impl BranchRouter {
     /// `BranchRouter(report_trace)` (`branch_router.py:42`).
     pub fn new(report_trace: bool) -> Self {
         Self {
-            state: Arc::new(Mutex::new(RouterState::default())),
+            state: Arc::new(Mutex::new(RouterState {
+                // Python `os.environ.get(WORKFLOW_DRAWABLE, "false") == "true"`
+                // (`branch_router.py:48-49`), read once at construction.
+                drawable_branch_router: workflow_drawable_enabled()
+                    .then(DrawableBranchRouter::default),
+                ..RouterState::default()
+            })),
             report_trace,
         }
     }
@@ -270,10 +290,13 @@ impl BranchRouter {
     }
 
     /// Python `add_branch` (`branch_router.py:51-68`) — normalise the target,
-    /// build the [`Branch`], append it.
+    /// build the [`Branch`], append it, and record the visualizer's label
+    /// pairs.
     ///
     /// The `_drawable_branch_router` bookkeeping (`branch_router.py:58-64`) is
-    /// C37's.
+    /// written **before** the branch is built, exactly as upstream (a
+    /// `Branch::new` failure leaves the labels appended — Python's `except
+    /// ValueError` re-wrap happens after the append too).
     pub fn add_branch(
         &self,
         condition: BranchCondition,
@@ -281,9 +304,31 @@ impl BranchRouter {
         branch_id: Option<&str>,
     ) -> Result<(), BaseError> {
         let target = target.into().into_vec();
+        let mut state = self.lock();
+        if let Some(drawable) = state.drawable_branch_router.as_mut() {
+            // Python: `branch_data = branch_id if branch_id else ""`, then
+            // overridden by the condition string when the condition was a
+            // `str` (branch_router.py:59-61).
+            let label = match &condition {
+                BranchCondition::Expression(expression) => expression.clone(),
+                _ => branch_id.unwrap_or("").to_string(),
+            };
+            for item in &target {
+                drawable.targets.push(item.clone());
+                drawable.datas.push(label.clone());
+            }
+        }
         let branch = Branch::new(condition, target, branch_id.map(|id| id.to_string()))?;
-        self.lock().branches.push(branch);
+        state.branches.push(branch);
         Ok(())
+    }
+
+    /// Python `get_drawable_branch_router` (`branch_router.py:71-72`) — the
+    /// snapshot the visualizer reads through
+    /// [`Selector::drawable_branch_targets`]. `None` when the env gate was off
+    /// at construction.
+    pub fn get_drawable_branch_router(&self) -> Option<DrawableBranchRouter> {
+        self.lock().drawable_branch_router.clone()
     }
 
     /// Python `.all_targets` (`branch_router.py:74-81`) — the union of every
@@ -374,6 +419,15 @@ impl Selector for BranchRouter {
     fn branch_targets(&self) -> Option<HashSet<String>> {
         Some(self.all_targets())
     }
+
+    /// The promoted `isinstance(data, BranchRouter)` probe (`drawable.py:115`)
+    /// — C37 declared it, this is the override. `None` when the router was
+    /// built with `WORKFLOW_DRAWABLE` off, exactly as Python's `None`
+    /// `_drawable_branch_router` makes the visualizer fall back to
+    /// `_get_targets`.
+    fn drawable_branch_targets(&self) -> Option<DrawableBranchRouter> {
+        self.get_drawable_branch_router()
+    }
 }
 
 /// [`Selector::select`] with no session: Python dies on `None.state`; the port
@@ -422,7 +476,11 @@ mod tests {
         let router = BranchRouter::default();
         router.set_session(session.clone());
         router
-            .add_branch(BranchCondition::Condition(Arc::new(AlwaysTrue)), "any", None)
+            .add_branch(
+                BranchCondition::Condition(Arc::new(AlwaysTrue)),
+                "any",
+                None,
+            )
             .expect("add branch");
         assert_eq!(router.select().await.expect("select"), vec!["any"]);
 
@@ -457,7 +515,11 @@ mod tests {
             )
             .expect("add branch");
         router
-            .add_branch(BranchCondition::Condition(Arc::new(AlwaysTrue)), "later", None)
+            .add_branch(
+                BranchCondition::Condition(Arc::new(AlwaysTrue)),
+                "later",
+                None,
+            )
             .expect("add branch");
 
         assert_eq!(router.select().await.expect("select"), vec!["hit"]);
@@ -479,7 +541,9 @@ mod tests {
 
         let err = router.select().await.expect_err("no branch matched");
         assert_eq!(err.code(), StatusCode::ComponentBranchExecutionError.code());
-        assert!(err.to_string().contains("branch meeting the condition was not found"));
+        assert!(err
+            .to_string()
+            .contains("branch meeting the condition was not found"));
     }
 
     #[tokio::test]
@@ -488,7 +552,11 @@ mod tests {
         let router = BranchRouter::default();
         router.set_session(session_with(&[]));
         router
-            .add_branch(BranchCondition::Condition(Arc::new(AlwaysTrue)), "only", None)
+            .add_branch(
+                BranchCondition::Condition(Arc::new(AlwaysTrue)),
+                "only",
+                None,
+            )
             .expect("add branch");
         assert_eq!(router.branches()[0].target, vec!["only".to_string()]);
         assert_eq!(router.select().await.expect("select"), vec!["only"]);
@@ -547,6 +615,43 @@ mod tests {
             router.branch_targets().expect("some"),
             HashSet::from(["t1".to_string()])
         );
+    }
+
+    #[test]
+    fn the_drawable_branch_router_records_pairs_only_under_the_gate() {
+        // `branch_router.py:47-49,58-64`: the gate is read at construction
+        // (`__init__`), one `(target, label)` pair per target. The label is
+        // the branch id — `""` when unnamed — unless the condition was a
+        // `str`, which overrides it with its own text (`:60-61`).
+        let _guard = crate::workflow::base::drawable_env_guard();
+        let router = {
+            let _env = crate::workflow::base::DrawableEnvVar::on();
+            let router = BranchRouter::default();
+            router
+                .add_branch(
+                    BranchCondition::Expression("state.x > 1".into()),
+                    "t1",
+                    Some("b1"),
+                )
+                .expect("expression branch");
+            router
+                .add_branch(BranchCondition::Condition(Arc::new(AlwaysTrue)), "t2", None)
+                .expect("condition branch");
+            router
+        };
+        let probe = router
+            .drawable_branch_targets()
+            .expect("the gate was on at construction");
+        assert_eq!(probe.targets, vec!["t1".to_string(), "t2".to_string()]);
+        assert_eq!(probe.datas, vec!["state.x > 1".to_string(), String::new()]);
+
+        // A router built while the gate was off reports nothing — the
+        // visualizer then draws no branch edges for it.
+        let silent = {
+            let _env = crate::workflow::base::DrawableEnvVar::off();
+            BranchRouter::default()
+        };
+        assert!(silent.drawable_branch_targets().is_none());
     }
 
     #[tokio::test]

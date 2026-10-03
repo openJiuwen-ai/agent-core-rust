@@ -10,6 +10,14 @@
 //! | `StaticRouter(targets)` | [`StaticRouter`] | 1→N fan-out |
 //! | `BarrierRouter(targets)` | [`BarrierRouter`] | emits `BarrierMessage` to a barrier channel key |
 //! | `ConditionalRouter(selector)` | [`ConditionalRouter`] + [`Selector`] | Python introspects the selector with `inspect.signature` to decide whether to pass `state`; Rust uses a fixed no-arg selector |
+//! | `visualization.DrawableBranchRouter` | [`DrawableBranchRouter`] | visualizer probe payload — lives here, not in `workflow`, see below |
+//!
+//! [`DrawableBranchRouter`] is Python's `graph/visualization/drawable_edge.py:23-26`
+//! dataclass. It is declared in this module because
+//! [`Selector::drawable_branch_targets`] names it in its signature and
+//! `crate::graph` must not name a `crate::workflow` type (the
+//! `arch_graph_independence` gate — the same reason `workflow` re-homes the
+//! rest of the visualization package to `workflow/visualization/`).
 //!
 //! Python's `ConditionalRouter.dispatch` wraps a bare `str` result in a list and
 //! leaves anything else to iteration. The Rust [`Selector`] returns
@@ -109,6 +117,40 @@ pub trait Selector: Send + Sync {
     fn branch_targets(&self) -> Option<std::collections::HashSet<String>> {
         None
     }
+
+    /// Python `isinstance(data, BranchRouter)` + the
+    /// `.get_drawable_branch_router()` read (`drawable.py:115-118`) — the
+    /// visualizer's promoted-instanceof probe. `None` for plain selectors.
+    ///
+    /// The Python original also accepts a bare callable and reflects its
+    /// `Literal[...]` return annotation (`_get_targets`, `drawable.py:29-43`);
+    /// Rust has no runtime annotations, so a selector that wants branch edges
+    /// drawn declares them here (design §10.1). The branch router
+    /// (components/flow, C30) overrides with the pairs accumulated by
+    /// `add_branch`. C37.
+    fn drawable_branch_targets(&self) -> Option<DrawableBranchRouter> {
+        None
+    }
+}
+
+/// Python `DrawableBranchRouter` (`drawable_edge.py:23-26`) — the ordered
+/// branch-target list and the parallel label list the visualizer prints on the
+/// conditional edges.
+///
+/// Python builds it incrementally inside `BranchRouter.add_branch`
+/// (`branch_router.py:58-64`) and hands the finished object to `Drawable`;
+/// Rust reads it back through [`Selector::drawable_branch_targets`], so the
+/// probe returns a snapshot. See the module docs for why the type lives in the
+/// graph layer.
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub struct DrawableBranchRouter {
+    /// Python `targets` — one entry per (`branch`, `target`) pair, in
+    /// registration order (a multi-target branch contributes one entry each).
+    pub targets: Vec<String>,
+    /// Python `datas` — the label for the same index: the branch id, or the
+    /// condition string when the condition was a `str`
+    /// (`branch_router.py:59-61`).
+    pub datas: Vec<String>,
 }
 
 /// Adapter for a plain `Fn() -> Vec<String>` closure.

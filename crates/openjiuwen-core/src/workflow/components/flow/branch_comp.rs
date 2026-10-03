@@ -36,8 +36,12 @@ use crate::graph::base::Graph;
 use crate::graph::executable::Executable;
 use crate::session::internal::BaseSession;
 use crate::session::node_session_api::NodeSessionApi;
-use crate::workflow::components::component::{ComponentComposable, ComponentExecutable, WorkflowComponent};
-use crate::workflow::components::flow::branch_router::{BranchCondition, BranchRouter, BranchTarget};
+use crate::workflow::components::component::{
+    ComponentComposable, ComponentExecutable, WorkflowComponent,
+};
+use crate::workflow::components::flow::branch_router::{
+    BranchCondition, BranchRouter, BranchTarget,
+};
 
 /// Python `BranchComponent` (`branch_comp.py:16`).
 ///
@@ -158,6 +162,11 @@ impl ComponentComposable for BranchComponent {
     fn to_executable(&self) -> Arc<dyn Executable> {
         Arc::new(self.clone())
     }
+
+    /// Python `isinstance(component, BranchComponent)` (`drawable.py:77`).
+    fn as_branch_component(&self) -> Option<&BranchComponent> {
+        Some(self)
+    }
 }
 
 impl WorkflowComponent for BranchComponent {}
@@ -176,8 +185,8 @@ fn branch_param_invalid(reason: impl Into<String>) -> BaseError {
 mod tests {
     use super::*;
     use crate::graph::graph::PregelGraph;
-    use crate::graph::{EdgeSource, Router};
     use crate::graph::pregel::router::Selector;
+    use crate::graph::{EdgeSource, Router};
     use crate::session::internal::{BaseSession, NodeSession, WorkflowSession};
     use crate::workflow::base::{WorkflowCard, WorkflowOutput};
     use crate::workflow::components::condition::testing::mock_session;
@@ -234,6 +243,9 @@ mod tests {
     #[test]
     fn add_branch_accepts_a_valid_branch() {
         let component = BranchComponent::new();
+        // `isinstance(component, BranchComponent)` (`drawable.py:77`) — the
+        // visualizer reaches the router through this probe.
+        assert!(component.as_branch_component().is_some());
         component
             .add_branch(
                 BranchCondition::Expression("${start.input} > 5".into()),
@@ -265,7 +277,11 @@ mod tests {
         assert!(component.router().session().is_none());
 
         let out = component
-            .invoke(json!({"ignored": true}), NodeSessionApi::new(node, false), None)
+            .invoke(
+                json!({"ignored": true}),
+                NodeSessionApi::new(node, false),
+                None,
+            )
             .await
             .expect("invoke");
         assert_eq!(out, json!({}));
@@ -273,7 +289,10 @@ mod tests {
         // The session the router now holds reads the same globals the workflow
         // state carries — the decision resolves.
         assert!(component.router().session().is_some());
-        assert_eq!(component.router().select().await.expect("select"), vec!["a"]);
+        assert_eq!(
+            component.router().select().await.expect("select"),
+            vec!["a"]
+        );
     }
 
     #[test]
@@ -312,7 +331,10 @@ mod tests {
         let exec = graph.get_nodes()["branch"]
             .executable()
             .expect("the vertex holds an executable");
-        assert!(exec.skip_trace(), "the registered executable is the component");
+        assert!(
+            exec.skip_trace(),
+            "the registered executable is the component"
+        );
 
         // Two distinct targets -> the CNF branch-target set is registered.
         assert_eq!(
@@ -418,8 +440,14 @@ mod tests {
         value: Value,
     ) -> Result<WorkflowOutput, BaseError> {
         let mut flow = Workflow::new(WorkflowCard::default());
-        flow.set_start_comp("start", &Start, Some(json!({"input": "${data}"})), None, None)
-            .expect("set start");
+        flow.set_start_comp(
+            "start",
+            &Start,
+            Some(json!({"input": "${data}"})),
+            None,
+            None,
+        )
+        .expect("set start");
 
         let branch = BranchComponent::new();
         branch
@@ -524,17 +552,16 @@ mod tests {
         // `test_branch_comp.py:127-143` (`test_expression_is_not_empty`).
         // Non-empties: `'x'`, `{'a': 'a'}`, `['a']`, `(1, 2)` — the last is a
         // Python tuple; JSON has no tuple, so the list stands in for it.
-        for value in [
-            json!("x"),
-            json!({"a": "a"}),
-            json!(["a"]),
-            json!([1, 2]),
-        ] {
+        for value in [json!("x"), json!({"a": "a"}), json!(["a"]), json!([1, 2])] {
             let label = value.to_string();
             let out = run_with_expression("is_not_empty(${start.input})", value.clone())
                 .await
                 .unwrap_or_else(|err| panic!("is_not_empty({label}) must succeed: {err}"));
-            assert_eq!(out.result, reached_end(value), "is_not_empty({label}) output");
+            assert_eq!(
+                out.result,
+                reached_end(value),
+                "is_not_empty({label}) output"
+            );
         }
 
         // `is_not_empty(None)` is *false*, so no branch matches and the router
@@ -543,10 +570,7 @@ mod tests {
         let err = run_with_expression("is_not_empty(${start.input})", json!(null))
             .await
             .expect_err("is_not_empty(null)");
-        assert_eq!(
-            err.code(),
-            StatusCode::ComponentBranchExecutionError.code()
-        );
+        assert_eq!(err.code(), StatusCode::ComponentBranchExecutionError.code());
 
         // A number is still an expression failure (`test_branch_comp.py:136-139`).
         let err = run_with_expression("is_not_empty(${start.input})", json!(1.2))

@@ -1291,6 +1291,12 @@ impl ComponentComposable for IntentDetectionComponent {
     fn to_executable(&self) -> Arc<dyn Executable> {
         self.executable()
     }
+
+    /// Python `isinstance(component, IntentDetectionComponent)`
+    /// (`drawable.py:77`).
+    fn as_intent_detection_component(&self) -> Option<&IntentDetectionComponent> {
+        Some(self)
+    }
 }
 
 #[cfg(test)]
@@ -1881,6 +1887,9 @@ mod tests {
         // registered with the memoized executable, and the router reaches the
         // graph as `Router` (no branch targets — upstream skips them).
         let component = IntentDetectionComponent::new(fake_config());
+        // `isinstance(component, IntentDetectionComponent)` (`drawable.py:77`)
+        // — the visualizer reaches the router through this probe.
+        assert!(component.as_intent_detection_component().is_some());
         component
             .add_branch(
                 BranchCondition::Expression("${intent.classification_id} == 2".into()),

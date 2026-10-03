@@ -24,9 +24,77 @@ use uuid::Uuid;
 use crate::tools::ToolInfo;
 
 /// Python `WORKFLOW_DRAWABLE` (base.py:12) — env-var gate that makes branch
-/// routers draw themselves. Read via `std::env::var` by the workflow engine
-/// (C25) exactly like `_workflow.py:153`.
+/// routers draw themselves. Read via [`workflow_drawable_enabled`] by the
+/// workflow engine (C37) exactly like `_workflow.py:153`.
 pub const WORKFLOW_DRAWABLE: &str = "WORKFLOW_DRAWABLE";
+
+/// Python `os.environ.get(WORKFLOW_DRAWABLE, "false").lower() == "true"`.
+///
+/// Two construction sites read it, each once, at its own build time:
+/// [`BaseWorkflow::new`](crate::workflow::engine::BaseWorkflow::new)
+/// (`_workflow.py:152-156`, deciding whether the engine keeps a shadow graph at
+/// all) and
+/// [`BranchRouter::new`](crate::workflow::components::flow::BranchRouter::new)
+/// (`branch_router.py:47-49`, deciding whether the router records its targets).
+/// The default is `false`; `.lower()` is `eq_ignore_ascii_case` (no trimming —
+/// Python neither trims nor accepts `"1"`).
+pub fn workflow_drawable_enabled() -> bool {
+    std::env::var(WORKFLOW_DRAWABLE)
+        .map(|value| value.eq_ignore_ascii_case("true"))
+        .unwrap_or(false)
+}
+
+/// The lock every test that flips [`WORKFLOW_DRAWABLE`] must hold.
+///
+/// The variable is process-global and `cargo test` runs threads in parallel by
+/// default, so the gate tests (engine hooks, router accumulation, the
+/// visualizer's branch-arm labels) serialize on one mutex declared here — next
+/// to the variable they share — rather than one per test module.
+#[cfg(test)]
+pub(crate) fn drawable_env_guard() -> std::sync::MutexGuard<'static, ()> {
+    static ENV_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
+    ENV_LOCK
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner())
+}
+
+/// [`WORKFLOW_DRAWABLE`] pinned to a value for as long as this guard lives,
+/// restored on drop (a panicking test restores it too).
+///
+/// The companion piece of [`drawable_env_guard`]: take the lock for the whole
+/// test, then scope the flip with this.
+#[cfg(test)]
+pub(crate) struct DrawableEnvVar(Option<String>);
+
+#[cfg(test)]
+impl DrawableEnvVar {
+    pub(crate) fn set(value: &str) -> Self {
+        let previous = std::env::var(WORKFLOW_DRAWABLE).ok();
+        std::env::set_var(WORKFLOW_DRAWABLE, value);
+        Self(previous)
+    }
+
+    /// `WORKFLOW_DRAWABLE=true` — the gate Python's `os.environ.get(...)`.
+    pub(crate) fn on() -> Self {
+        Self::set("true")
+    }
+
+    /// `WORKFLOW_DRAWABLE=false` — explicitly off, so the assertion does not
+    /// depend on the variable being unset.
+    pub(crate) fn off() -> Self {
+        Self::set("false")
+    }
+}
+
+#[cfg(test)]
+impl Drop for DrawableEnvVar {
+    fn drop(&mut self) {
+        match self.0.take() {
+            Some(value) => std::env::set_var(WORKFLOW_DRAWABLE, value),
+            None => std::env::remove_var(WORKFLOW_DRAWABLE),
+        }
+    }
+}
 
 // ---- WorkflowCard (base.py:15) ----
 

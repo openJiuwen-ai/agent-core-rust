@@ -331,6 +331,12 @@ impl ComponentComposable for SubWorkflowComponent {
     fn to_executable(&self) -> Arc<dyn Executable> {
         Arc::new(self.clone())
     }
+
+    /// Python `isinstance(component, SubWorkflowComponent)`
+    /// (`drawable.py:74`).
+    fn as_sub_workflow_component(&self) -> Option<&SubWorkflowComponent> {
+        Some(self)
+    }
 }
 
 impl WorkflowComponent for SubWorkflowComponent {}
@@ -484,6 +490,9 @@ mod tests {
     #[test]
     fn probes_and_component_type_match_python() {
         let comp = SubWorkflowComponent::new(linear_sub_workflow(), false);
+        // `isinstance(component, SubWorkflowComponent)` (`drawable.py:74`) —
+        // the visualizer nests the inner graph through this probe.
+        assert!(comp.as_sub_workflow_component().is_some());
         assert!(ComponentExecutable::graph_invoker(&comp));
         assert_eq!(
             ComponentExecutable::component_type(&comp),
