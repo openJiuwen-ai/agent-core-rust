@@ -938,3 +938,347 @@ async fn end_stream_with_mixed_batch_and_stream_dual_ability_node_yields_eight_f
         );
     }
 }
+
+/// `test_workflow.py:777 test_nested_workflow` — a nested workflow driven
+/// by `invoke` (no streaming): the inner `flow2`
+/// (`start2 -> a2 -> end2`) is wrapped in a [`SubWorkflowComponent`] and
+/// used as node `composite` of the outer `flow1`.
+///
+/// `flow1` fans `start` out to a plain node `a1` and to `composite`, and
+/// both feed `end` (`{"b1": "${a1.value}", "b2":
+/// "${composite.result}"}`). `Node1` in `mock_nodes.py:51` is another
+/// `return inputs` component, so all the identity nodes here are
+/// [`IdentityNode`]. Python asserts only the result payload:
+/// `{"b1": 1, "b2": 2}` for inputs `{"a1": 1, "a2": 2}`.
+#[tokio::test]
+async fn nested_workflow_passes_the_inner_result_through_the_composite_node() {
+    let mut flow2 = Workflow::new(WorkflowCard::default());
+    flow2
+        .set_start_comp(
+            "start2",
+            &IdentityNode,
+            Some(json!({"a1": "${input}"})),
+            None,
+            None,
+        )
+        .expect("sub start");
+    flow2
+        .add_workflow_comp(
+            "a2",
+            &IdentityNode,
+            AddWorkflowCompArgs {
+                inputs_schema: Some(json!({"value": "${start2.a1}"})),
+                ..Default::default()
+            },
+        )
+        .expect("sub a2");
+    flow2
+        .set_end_comp(
+            "end2",
+            &IdentityNode,
+            Some(json!({"result": "${a2.value}"})),
+            None,
+            None,
+            None,
+            None,
+            None,
+        )
+        .expect("sub end");
+    for (source, target) in [("start2", "a2"), ("a2", "end2")] {
+        flow2
+            .add_connection(EdgeSource::Single(source.to_string()), target)
+            .expect("sub connection");
+    }
+
+    let composite = SubWorkflowComponent::new(flow2, false);
+    let mut flow1 = Workflow::new(WorkflowCard::default());
+    flow1
+        .set_start_comp(
+            "start",
+            &IdentityNode,
+            Some(json!({"a1": "${a1}", "a2": "${a2}"})),
+            None,
+            None,
+        )
+        .expect("set start");
+    flow1
+        .add_workflow_comp(
+            "a1",
+            &IdentityNode,
+            AddWorkflowCompArgs {
+                inputs_schema: Some(json!({"value": "${start.a1}"})),
+                ..Default::default()
+            },
+        )
+        .expect("add a1");
+    flow1
+        .add_workflow_comp(
+            "composite",
+            &composite,
+            AddWorkflowCompArgs {
+                inputs_schema: Some(json!({"input": "${start.a2}"})),
+                ..Default::default()
+            },
+        )
+        .expect("add composite");
+    flow1
+        .set_end_comp(
+            "end",
+            &IdentityNode,
+            Some(json!({"b1": "${a1.value}", "b2": "${composite.result}"})),
+            None,
+            None,
+            None,
+            None,
+            None,
+        )
+        .expect("set end");
+    for (source, target) in [
+        ("start", "a1"),
+        ("start", "composite"),
+        ("a1", "end"),
+        ("composite", "end"),
+    ] {
+        flow1
+            .add_connection(EdgeSource::Single(source.to_string()), target)
+            .expect("connection");
+    }
+
+    let out = flow1
+        .invoke(json!({"a1": 1, "a2": 2}), create_workflow_session(), None)
+        .await
+        .expect("workflow completes");
+    assert_eq!(out.state, WorkflowExecutionState::Completed);
+    assert_eq!(out.result, json!({"b1": 1, "b2": 2}));
+}
+
+/// `test_workflow.py:807 test_nested_workflow_same_node_id` — the same
+/// nesting as the case above, but the inner and outer graphs **share node
+/// ids** (`start` and `end` in both) and use the real [`Start`] / [`End`]
+/// components rather than the identity mocks.
+///
+/// Sharing ids is the point: the outer references must resolve against the
+/// outer graph's `start`/`end` while the inner ones stay inside the
+/// sub-workflow. The observable consequence is the **nested output
+/// shape** — the sub-workflow's `End` publishes its dict under `output`,
+/// which is why the outer references spell `${composite.output.result}`
+/// and why the assertion is `{"output": {"b1": 1, "b2": 2, "b3": 2}}`
+/// (Python `result.result`, the workflow output's `result` key).
+///
+/// The outer `end` is `End({})` — a falsy conf, i.e. no response template
+/// at all (`end_comp.py:39-51`).
+#[tokio::test]
+async fn nested_workflow_with_shared_node_ids_uses_the_real_start_and_end() {
+    let mut flow2 = Workflow::new(WorkflowCard::default());
+    flow2
+        .set_start_comp("start", &Start, Some(json!({"a1": "${input}"})), None, None)
+        .expect("sub start");
+    flow2
+        .add_workflow_comp(
+            "a1",
+            &IdentityNode,
+            AddWorkflowCompArgs {
+                inputs_schema: Some(json!({"value": "${start.a1}"})),
+                ..Default::default()
+            },
+        )
+        .expect("sub a1");
+    flow2
+        .set_end_comp(
+            "end",
+            &End::new(Some(json!({}))).expect("End({})"),
+            Some(json!({"result": "${a1.value}"})),
+            None,
+            None,
+            None,
+            None,
+            None,
+        )
+        .expect("sub end");
+    for (source, target) in [("start", "a1"), ("a1", "end")] {
+        flow2
+            .add_connection(EdgeSource::Single(source.to_string()), target)
+            .expect("sub connection");
+    }
+
+    let composite = SubWorkflowComponent::new(flow2, false);
+    let mut flow1 = Workflow::new(WorkflowCard::default());
+    flow1
+        .set_start_comp(
+            "start",
+            &Start,
+            Some(json!({"a": "${a1}", "b": "${a2}"})),
+            None,
+            None,
+        )
+        .expect("set start");
+    flow1
+        .add_workflow_comp(
+            "composite",
+            &composite,
+            AddWorkflowCompArgs {
+                inputs_schema: Some(json!({"input": "${start.b}"})),
+                ..Default::default()
+            },
+        )
+        .expect("add composite");
+    flow1
+        .add_workflow_comp(
+            "a1",
+            &IdentityNode,
+            AddWorkflowCompArgs {
+                inputs_schema: Some(json!({
+                    "value_different": "${start.a}",
+                    "value_different_result": "${composite.output.result}",
+                })),
+                ..Default::default()
+            },
+        )
+        .expect("add a1");
+    flow1
+        .set_end_comp(
+            "end",
+            &End::new(Some(json!({}))).expect("End({})"),
+            Some(json!({
+                "b1": "${a1.value_different}",
+                "b2": "${composite.output.result}",
+                "b3": "${a1.value_different_result}",
+            })),
+            None,
+            None,
+            None,
+            None,
+            None,
+        )
+        .expect("set end");
+    for (source, target) in [("start", "composite"), ("composite", "a1"), ("a1", "end")] {
+        flow1
+            .add_connection(EdgeSource::Single(source.to_string()), target)
+            .expect("connection");
+    }
+
+    let out = flow1
+        .invoke(json!({"a1": 1, "a2": 2}), create_workflow_session(), None)
+        .await
+        .expect("workflow completes");
+    assert_eq!(out.state, WorkflowExecutionState::Completed);
+    assert_eq!(out.result, json!({"output": {"b1": 1, "b2": 2, "b3": 2}}));
+}
+
+/// `test_workflow.py:838 test_nested_workflow_same_node_id_with_template` —
+/// the graph of the case above, except the inner `End` now carries a
+/// **response template** (`End(conf={"responseTemplate": "填充结果{{result}}"})`)
+/// instead of the template-less `End({})`.
+///
+/// The template turns the sub-workflow's output into the rendered string:
+/// the inner `End` publishes its inputs through
+/// [`render_template`](crate::workflow::components::flow::render_template)
+/// (`{{result}}` → `$result` → `safe_substitute`, `end_comp.py:472-482`),
+/// so with `result == 2` the nested output holds `"填充结果2"` under
+/// `response` rather than the raw `result` dict under `output`. That is why
+/// the outer references spell `${composite.response}` here where the case
+/// above spelled `${composite.output.result}`.
+///
+/// The outer `end` stays `End({})` (no template), still publishing under
+/// `output`.
+#[tokio::test]
+async fn nested_workflow_with_shared_node_ids_renders_the_inner_response_template() {
+    let mut flow2 = Workflow::new(WorkflowCard::default());
+    flow2
+        .set_start_comp("start", &Start, Some(json!({"a1": "${input}"})), None, None)
+        .expect("sub start");
+    flow2
+        .add_workflow_comp(
+            "a1",
+            &IdentityNode,
+            AddWorkflowCompArgs {
+                inputs_schema: Some(json!({"value": "${start.a1}"})),
+                ..Default::default()
+            },
+        )
+        .expect("sub a1");
+    flow2
+        .set_end_comp(
+            "end",
+            &End::new(Some(json!({"responseTemplate": "填充结果{{result}}"})))
+                .expect("End(template)"),
+            Some(json!({"result": "${a1.value}"})),
+            None,
+            None,
+            None,
+            None,
+            None,
+        )
+        .expect("sub end");
+    for (source, target) in [("start", "a1"), ("a1", "end")] {
+        flow2
+            .add_connection(EdgeSource::Single(source.to_string()), target)
+            .expect("sub connection");
+    }
+
+    let composite = SubWorkflowComponent::new(flow2, false);
+    let mut flow1 = Workflow::new(WorkflowCard::default());
+    flow1
+        .set_start_comp(
+            "start",
+            &Start,
+            Some(json!({"a": "${a1}", "b": "${a2}"})),
+            None,
+            None,
+        )
+        .expect("set start");
+    flow1
+        .add_workflow_comp(
+            "composite",
+            &composite,
+            AddWorkflowCompArgs {
+                inputs_schema: Some(json!({"input": "${start.b}"})),
+                ..Default::default()
+            },
+        )
+        .expect("add composite");
+    flow1
+        .add_workflow_comp(
+            "a1",
+            &IdentityNode,
+            AddWorkflowCompArgs {
+                inputs_schema: Some(json!({
+                    "value_different": "${start.a}",
+                    "value_different_result": "${composite.response}",
+                })),
+                ..Default::default()
+            },
+        )
+        .expect("add a1");
+    flow1
+        .set_end_comp(
+            "end",
+            &End::new(Some(json!({}))).expect("End({})"),
+            Some(json!({
+                "b1": "${a1.value_different}",
+                "b2": "${composite.response}",
+                "b3": "${a1.value_different_result}",
+            })),
+            None,
+            None,
+            None,
+            None,
+            None,
+        )
+        .expect("set end");
+    for (source, target) in [("start", "composite"), ("composite", "a1"), ("a1", "end")] {
+        flow1
+            .add_connection(EdgeSource::Single(source.to_string()), target)
+            .expect("connection");
+    }
+
+    let out = flow1
+        .invoke(json!({"a1": 1, "a2": 2}), create_workflow_session(), None)
+        .await
+        .expect("workflow completes");
+    assert_eq!(out.state, WorkflowExecutionState::Completed);
+    assert_eq!(
+        out.result,
+        json!({"output": {"b1": 1, "b2": "填充结果2", "b3": "填充结果2"}})
+    );
+}
