@@ -10,6 +10,7 @@
 //! `workflow/mod.rs`. Fixtures move here as the suites that share them grow;
 //! module-private helpers stay next to the tests that use them.
 
+use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::Arc;
 
 use serde_json::{json, Value};
@@ -367,6 +368,73 @@ impl ComponentExecutable for ComputeComponent2 {
 }
 
 impl ComponentComposable for ComputeComponent2 {
+    fn to_executable(&self) -> Arc<dyn Executable> {
+        Arc::new(self.clone())
+    }
+}
+
+// ---- mock_nodes.py:60/:71 — `wait_for_all` 的计数与延时夹具 ----
+
+/// `mock_nodes.py:60` `CountNode` — counts its own runs and returns
+/// `{"count": n}`. The count *is* the assertion for the `wait_for_all`
+/// case: a fan-in that fires once reports 1, one that re-fires per parent
+/// reports more. Python's `self.node_id` is only ever read inside a
+/// `logger.info`, so the port drops the field.
+#[derive(Clone)]
+pub(crate) struct CountNode {
+    pub(crate) times: Arc<AtomicUsize>,
+}
+
+impl CountNode {
+    pub(crate) fn new() -> Self {
+        Self {
+            times: Arc::new(AtomicUsize::new(0)),
+        }
+    }
+}
+
+#[async_trait::async_trait]
+impl ComponentExecutable for CountNode {
+    async fn invoke(
+        &self,
+        _inputs: Value,
+        _session: NodeSessionApi,
+        _ctx: Option<&Value>,
+    ) -> Result<Value, BaseError> {
+        let count = self.times.fetch_add(1, Ordering::AcqRel) + 1;
+        Ok(json!({"count": count}))
+    }
+}
+
+impl ComponentComposable for CountNode {
+    fn to_executable(&self) -> Arc<dyn Executable> {
+        Arc::new(self.clone())
+    }
+}
+
+/// `mock_nodes.py:71` `SlowNode` — sleeps `_wait` seconds, then passes its
+/// inputs through. The sleep is what makes the `wait_for_all` case
+/// observable: it holds `a1` pending long enough for `b`/`c`/`d` to
+/// complete first, so `collect` sees its parents arrive in two waves.
+#[derive(Clone)]
+pub(crate) struct SlowNode {
+    pub(crate) wait: std::time::Duration,
+}
+
+#[async_trait::async_trait]
+impl ComponentExecutable for SlowNode {
+    async fn invoke(
+        &self,
+        inputs: Value,
+        _session: NodeSessionApi,
+        _ctx: Option<&Value>,
+    ) -> Result<Value, BaseError> {
+        tokio::time::sleep(self.wait).await;
+        Ok(inputs)
+    }
+}
+
+impl ComponentComposable for SlowNode {
     fn to_executable(&self) -> Arc<dyn Executable> {
         Arc::new(self.clone())
     }
