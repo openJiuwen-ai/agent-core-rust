@@ -96,8 +96,12 @@ use crate::workflow::visualization::{Drawable, ExpandSubgraph};
 /// is swallowed) and the `GraphInterrupt` early-return.
 ///
 /// A `GraphInterrupt` returns the first interrupt's value (Python
-/// `e.value[0].value`) after the `finally` has run; other graph errors go
-/// through [`graph_error_to_base`] — the same workflow-boundary mapping the
+/// `e.value[0].value`) after the `finally` has run; the interrupt also travels
+/// to `post_workflow_execute` as its `exception` argument (Python keeps it in
+/// the `except` variable), which is what makes the checkpointer **save** the
+/// workflow state instead of clearing it — the single-component twin of the
+/// `Workflow::invoke` suspend path. Other graph errors go through
+/// [`graph_error_to_base`] — the same workflow-boundary mapping the
 /// [`Workflow`](crate::workflow::workflow::Workflow) facade uses.
 ///
 /// # Divergences from Python
@@ -202,21 +206,25 @@ pub async fn execute_single_component(
         )
     })?;
 
-    // 8. Execute the component. `except GraphInterrupt` returns the first
-    //    interrupt's value; `finally` still runs first (Python's `finally`
-    //    precedes the `except`'s `return`).
+    // 8. Execute the component. `except GraphInterrupt as e: exception = e;
+    //    return e.value[0].value` — the handler keeps the exception so the
+    //    `finally` passes it to `post_workflow_execute` as `exception`
+    //    (`inmemory.py:83-89` saves the checkpoint for a *non-None* exception),
+    //    then returns the first interrupt's value. `finally` still runs first
+    //    (Python's `finally` precedes the `except`'s `return`), and the `Err`
+    //    below is never propagated — the early return wins, exactly as the
+    //    handler's `return` wins over the re-raised exception in Python.
     let mut interrupt_value: Option<Value> = None;
     let outcome: Result<(), BaseError> = match vertex.call(Some(config)).await {
         Ok(()) => Ok(()),
         Err(GraphError::Interrupt(interrupts)) => {
             interrupt_value = Some(
                 interrupts
-                    .into_iter()
-                    .next()
-                    .map(|i| i.0)
+                    .first()
+                    .map(|i| i.0.clone())
                     .unwrap_or(Value::Null),
             );
-            Ok(())
+            Err(graph_error_to_base(GraphError::Interrupt(interrupts)))
         }
         Err(e) => Err(graph_error_to_base(e)),
     };
