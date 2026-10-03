@@ -1040,7 +1040,8 @@ fn secs_to_ms(secs: f64) -> i64 {
 mod tests {
     use super::*;
     use crate::graph::base::Graph;
-    use crate::graph::executable::{Executable, GraphStream};
+    use crate::graph::executable::{Executable, GraphStream, InputValue};
+    use crate::graph::io::ComponentAbility;
     use crate::graph::pregel::router::{FnSelector, SessionFnSelector};
     use crate::session::constants::FORCE_DEL_WORKFLOW_STATE_KEY;
     use crate::session::interaction::InteractiveInput;
@@ -1967,6 +1968,77 @@ mod tests {
     }
 
     impl ComponentComposable for StreamNode {
+        fn to_executable(&self) -> Arc<dyn Executable> {
+            Arc::new(self.clone())
+        }
+    }
+
+    /// `mock_nodes.py:182` `StreamCompNode` — batch in, **stream out**: for
+    /// each `i` in `1..=2` it yields `{"value": i * inputs["value"]}`.
+    ///
+    /// Python's `None` input yields the bare int `1` instead; the Rust stream
+    /// signature always receives a `Value`, so that branch is unreachable in
+    /// the ported cases and is not reproduced (documented divergence).
+    #[derive(Clone)]
+    struct StreamCompNode;
+
+    #[async_trait::async_trait]
+    impl ComponentExecutable for StreamCompNode {
+        async fn stream(
+            &self,
+            inputs: Value,
+            _session: NodeSessionApi,
+            _ctx: Option<&Value>,
+        ) -> Result<GraphStream<Value>, BaseError> {
+            let base = inputs.get("value").and_then(Value::as_i64).unwrap_or(0);
+            let frames: Vec<Value> = (1..3).map(|i| json!({"value": i * base})).collect();
+            Ok(Box::pin(futures::stream::iter(
+                frames.into_iter().map(Ok::<_, BaseError>),
+            )))
+        }
+    }
+
+    impl ComponentComposable for StreamCompNode {
+        fn to_executable(&self) -> Arc<dyn Executable> {
+            Arc::new(self.clone())
+        }
+    }
+
+    /// `mock_nodes.py:196` `CollectCompNode` — **stream in**, batch out: it
+    /// drains the `value` leaf of its stream input, sums the chunks (skipping
+    /// `None`) and returns `{"value": sum}`.
+    #[derive(Clone)]
+    struct CollectCompNode;
+
+    #[async_trait::async_trait]
+    impl ComponentExecutable for CollectCompNode {
+        async fn collect(
+            &self,
+            inputs: InputValue,
+            _session: NodeSessionApi,
+            _ctx: Option<&Value>,
+        ) -> Result<Value, BaseError> {
+            let InputValue::Map(mut leaves) = inputs else {
+                return Ok(json!({"value": 0}));
+            };
+            let Some(InputValue::Stream(mut source)) = leaves.remove("value") else {
+                return Ok(json!({"value": 0}));
+            };
+            let mut result = 0i64;
+            while let Some(item) = futures::StreamExt::next(&mut source).await {
+                let chunk = item?;
+                // The chunk is the raw `${a.value}` extraction — a JSON number
+                // here; Python's `value is None: continue` guard maps to the
+                // skipped arm.
+                if let Some(n) = chunk.as_i64() {
+                    result += n;
+                }
+            }
+            Ok(json!({"value": result}))
+        }
+    }
+
+    impl ComponentComposable for CollectCompNode {
         fn to_executable(&self) -> Arc<dyn Executable> {
             Arc::new(self.clone())
         }
@@ -6698,5 +6770,82 @@ mod tests {
             out.result,
             json!({"output": {"b1": 1, "b2": "填充结果2", "b3": "填充结果2"}})
         );
+    }
+
+    /// `test_workflow.py:871 test_stream_comp_workflow` — the first
+    /// **component-to-component streaming** case: `start -> a --> b -> end`
+    /// where the `a -> b` edge is a *stream* edge rather than a data edge.
+    ///
+    /// `a` is a `StreamCompNode` (`comp_ability=[STREAM]`): batch in, stream
+    /// out — it emits `{"value": i * inputs["value"]}` for `i` in `1..=2`. `b`
+    /// is a `CollectCompNode` (`comp_ability=[COLLECT]`): stream in, batch out
+    /// — it drains the stream and returns the sum. `invoke({"a": 1})` therefore
+    /// carries `1 * (1 + 2) == 3` into the end node as `{"result1": 3}`
+    /// (Python asserts `idx * sum(range(1, 3))`).
+    ///
+    /// Two schema layers are in play at once: `inputs_schema` describes the
+    /// *batch* projection (`b`'s `value1` reads `${a.value}`), while
+    /// `stream_inputs_schema` describes how each *chunk* is projected before
+    /// the consumer sees it (`b`'s `value` leaf is fed `${a.value}` of every
+    /// frame). The collect fixture's `value` leaf therefore arrives as a parked
+    /// chunk stream yielding the numbers `1` and `2`.
+    #[tokio::test]
+    async fn stream_comp_workflow_collects_the_producers_chunks() {
+        let mut flow = Workflow::new(WorkflowCard::default());
+        flow.set_start_comp(
+            "start",
+            &IdentityNode,
+            Some(json!({"a": "${a}"})),
+            None,
+            None,
+        )
+        .expect("set start");
+        flow.add_workflow_comp(
+            "a",
+            &StreamCompNode,
+            AddWorkflowCompArgs {
+                inputs_schema: Some(json!({"value": "${start.a}"})),
+                comp_ability: Some(vec![ComponentAbility::Stream]),
+                wait_for_all: Some(true),
+                ..Default::default()
+            },
+        )
+        .expect("add a");
+        flow.add_workflow_comp(
+            "b",
+            &CollectCompNode,
+            AddWorkflowCompArgs {
+                inputs_schema: Some(json!({"value1": "${a.value}"})),
+                stream_inputs_schema: Some(json!({"value": "${a.value}"})),
+                comp_ability: Some(vec![ComponentAbility::Collect]),
+                wait_for_all: Some(true),
+                ..Default::default()
+            },
+        )
+        .expect("add b");
+        flow.set_end_comp(
+            "end",
+            &IdentityNode,
+            Some(json!({"result1": "${b.value}"})),
+            None,
+            None,
+            None,
+            None,
+            None,
+        )
+        .expect("set end");
+        flow.add_connection(EdgeSource::Single("start".to_string()), "a")
+            .expect("start->a");
+        flow.add_stream_connection("a", "b").expect("a->b (stream)");
+        flow.add_connection(EdgeSource::Single("b".to_string()), "end")
+            .expect("b->end");
+
+        let idx = 1;
+        let out = flow
+            .invoke(json!({"a": idx}), create_workflow_session(), None)
+            .await
+            .expect("workflow completes");
+        assert_eq!(out.state, WorkflowExecutionState::Completed);
+        assert_eq!(out.result, json!({"result1": idx * 3}));
     }
 }
