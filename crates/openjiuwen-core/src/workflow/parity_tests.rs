@@ -46,7 +46,7 @@ use crate::workflow::components::flow::{
 use crate::workflow::components::{
     ArrayCondition, ComponentComposable, ComponentExecutable, NumberCondition, SubWorkflowComponent,
 };
-use crate::workflow::engine::AddWorkflowCompArgs;
+use crate::workflow::engine::{execute_single_component, AddWorkflowCompArgs};
 use crate::workflow::workflow::Workflow;
 
 use super::test_fixtures::*;
@@ -6456,4 +6456,99 @@ async fn sub_flow_stream_output_is_collected_by_the_outer_batch_end() {
             {"result": 3},
         ]})
     );
+}
+
+// ---------------------------------------------------------------------------
+// C83: `execute_single_component` 的交互中断 / 恢复（test_workflow.py:1468）
+// ---------------------------------------------------------------------------
+
+/// `test_workflow.py:1468`'s `CustomQuesNode`: one `session.interact` ("please
+/// input:"), then the answer echoed back next to the resolved inputs.
+#[derive(Clone)]
+struct CustomQuesNode;
+
+#[async_trait::async_trait]
+impl ComponentExecutable for CustomQuesNode {
+    async fn invoke(
+        &self,
+        inputs: Value,
+        session: NodeSessionApi,
+        _ctx: Option<&Value>,
+    ) -> Result<Value, BaseError> {
+        let result = session
+            .interact(json!("please input:"))
+            .map_err(|error| BaseError::from(&error))?;
+        Ok(json!({"result": result, "inputs": inputs}))
+    }
+}
+
+impl ComponentComposable for CustomQuesNode {
+    fn to_executable(&self) -> Arc<dyn Executable> {
+        Arc::new(self.clone())
+    }
+}
+
+/// `test_workflow.py:1468 test_executor_single_interupt_component`, 1:1 — the
+/// single-component helper over a component that calls `interact`:
+///
+/// 1. the first `execute_single_component` has nothing queued, so `interact`
+///    raises `GraphInterrupt` and the helper returns its first interrupt value
+///    (`e.value[0].value`) — `{type, index, payload:{id, value}}` carrying the
+///    `"please input:"` descriptor;
+/// 2. the second call hands in `InteractiveInput({"a": "shanghai"})` — a *raw*
+///    input — which `pre_workflow_execute` routes onto the workflow partition;
+///    `interact` consumes it, so `invoke` returns `{result: {a: "shanghai"},
+///    inputs: …}` and the helper returns that node output.
+///
+/// The `inputs` half is the fidelity crux: Python's `post_workflow_execute`
+/// sees the `GraphInterrupt` as `exception` and therefore *saves* the workflow
+/// checkpoint (`inmemory.py:83-89`), so the user inputs committed by the first
+/// call survive into the second; `recover` restores them and `inputs_schema`
+/// resolves `${a}`/`${b}` from them.
+#[tokio::test]
+async fn executor_single_interrupt_component_suspends_then_resumes_with_raw_input() {
+    let session_id = "123";
+    let inputs = json!({"a": "测试输入", "b": "测试输入2"});
+    let inputs_schema = Some(json!({"a": "${a}", "b": "${b}"}));
+
+    // 1. First call: nothing queued -> interrupt.
+    let result = execute_single_component(
+        "test_component",
+        create_workflow_session_with_id(session_id),
+        &CustomQuesNode,
+        inputs.clone(),
+        inputs_schema.clone(),
+        None,
+        None,
+    )
+    .await
+    .expect("first call");
+    assert!(!result["payload"].is_null(), "payload属性为空");
+    let value = &result["payload"]["value"];
+    assert!(!value.is_null(), "value属性为空");
+    assert!(
+        value.as_str().unwrap_or_default().contains("please input"),
+        "未找到'please input'，实际value：{value}"
+    );
+
+    // 2. Resume with a raw `InteractiveInput({"a": "shanghai"})`.
+    let interactive =
+        crate::session::interaction::InteractiveInput::from_raw(json!({"a": "shanghai"}))
+            .expect("raw input");
+    let result = execute_single_component(
+        "test_component",
+        create_workflow_session_with_id(session_id),
+        &CustomQuesNode,
+        interactive.to_value(),
+        inputs_schema,
+        None,
+        None,
+    )
+    .await
+    .expect("resume call");
+
+    assert!(!result["result"].is_null());
+    assert!(!result["inputs"].is_null());
+    assert_eq!(result["result"], json!({"a": "shanghai"}));
+    assert_eq!(result["inputs"], json!({"a": "测试输入", "b": "测试输入2"}));
 }
