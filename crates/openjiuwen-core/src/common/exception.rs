@@ -150,6 +150,10 @@ pub enum StatusCode {
     AgentGroupAddRuntimeError,
     AgentGroupCreateRuntimeError,
     AgentGroupExecutionError,
+    AgentGroupAgentNotFound,
+    AgentGroupConfigInvalid,
+    AgentGroupBusyInvalid,
+    AgentGroupStateInvalid,
     // ===== Context =====
     ContextEngineError,
     ContextMessageProcessError,
@@ -436,6 +440,10 @@ impl StatusCode {
             StatusCode::AgentGroupAddRuntimeError => 132000,
             StatusCode::AgentGroupCreateRuntimeError => 132001,
             StatusCode::AgentGroupExecutionError => 132002,
+            StatusCode::AgentGroupAgentNotFound => 132003,
+            StatusCode::AgentGroupConfigInvalid => 132004,
+            StatusCode::AgentGroupBusyInvalid => 132005,
+            StatusCode::AgentGroupStateInvalid => 132006,
             StatusCode::ContextEngineError => 140000,
             StatusCode::ContextMessageProcessError => 153000,
             StatusCode::ContextExecutionError => 153001,
@@ -779,6 +787,10 @@ impl StatusCode {
             StatusCode::AgentGroupAddRuntimeError => "AGENT_GROUP_ADD_RUNTIME_ERROR",
             StatusCode::AgentGroupCreateRuntimeError => "AGENT_GROUP_CREATE_RUNTIME_ERROR",
             StatusCode::AgentGroupExecutionError => "AGENT_GROUP_EXECUTION_ERROR",
+            StatusCode::AgentGroupAgentNotFound => "AGENT_GROUP_AGENT_NOT_FOUND",
+            StatusCode::AgentGroupConfigInvalid => "AGENT_GROUP_CONFIG_INVALID",
+            StatusCode::AgentGroupBusyInvalid => "AGENT_GROUP_BUSY_INVALID",
+            StatusCode::AgentGroupStateInvalid => "AGENT_GROUP_STATE_INVALID",
             StatusCode::ContextEngineError => "CONTEXT_ENGINE_ERROR",
             StatusCode::ContextMessageProcessError => "CONTEXT_MESSAGE_PROCESS_ERROR",
             StatusCode::ContextExecutionError => "CONTEXT_EXECUTION_ERROR",
@@ -1136,6 +1148,12 @@ impl StatusCode {
             StatusCode::AgentGroupAddRuntimeError => "agent group_add runtime error, reason: {error_msg}",
             StatusCode::AgentGroupCreateRuntimeError => "agent group_create runtime error, reason: {error_msg}",
             StatusCode::AgentGroupExecutionError => "agent group execution error, reason: {error_msg}",
+            StatusCode::AgentGroupAgentNotFound => "agent group agent not found error, reason: {error_msg}",
+            StatusCode::AgentGroupConfigInvalid => "agent group config invalid, reason: {reason}",
+            StatusCode::AgentGroupBusyInvalid => {
+                "agent group is busy, team='{team_name}', session='{session_id}', reason: {reason}"
+            }
+            StatusCode::AgentGroupStateInvalid => "agent group state inconsistent, reason: {reason}",
             StatusCode::ContextEngineError => "context engine error",
             StatusCode::ContextMessageProcessError => "context message process error, reason: {error_msg}",
             StatusCode::ContextExecutionError => "context execution execution error, reason: {error_msg}",
@@ -1775,9 +1793,20 @@ pub fn resolve_exception_class(status: StatusCode) -> ExceptionClass {
 
     // Rust-only variants (no Java counterpart) preserve their original
     // Framework classification so existing callers are unaffected.
+    //
+    // `AgentGroupAgentNotFound` joins them for a name-driven reason (D8 rename):
+    // Python's `AGENT_TEAM_AGENT_NOT_FOUND` matches no keyword rule (Python's
+    // `NOT_FOUND` is *not* a keyword; that is why `TOOL_NOT_FOUND_ERROR` needs a
+    // manual override) and falls through to the 130000-range => RunnerError.
+    // Rust's keyword list *does* treat `NOT_FOUND` as validation, so the renamed
+    // `AGENT_GROUP_AGENT_NOT_FOUND` would otherwise silently become Validation.
+    // Pin it to the RunnerError bucket (Framework) to keep the Python semantics.
     if matches!(
         status,
-        StatusCode::RunnerError | StatusCode::SessionError | StatusCode::SessionNotFoundError
+        StatusCode::RunnerError
+            | StatusCode::SessionError
+            | StatusCode::SessionNotFoundError
+            | StatusCode::AgentGroupAgentNotFound
     ) {
         return ExceptionClass::Framework;
     }
@@ -1950,6 +1979,125 @@ mod tests {
         assert_eq!(
             StatusCode::ContextEngineError.errmsg(),
             "context engine error"
+        );
+    }
+
+    /// M01 — the four `AgentGroup*` codes added for the multi_agent batch (D8).
+    ///
+    /// Names/wording are the **Java-family** ones (`AGENT_GROUP_*` /
+    /// `agent group …`), not Python's `AGENT_TEAM_*` / `agent team …`; the
+    /// Python→Rust translation table lives in the multiagent plan §9.3.
+    #[test]
+    fn status_code_agent_group_family() {
+        let family = [
+            (
+                StatusCode::AgentGroupAgentNotFound,
+                132003,
+                "AGENT_GROUP_AGENT_NOT_FOUND",
+            ),
+            (
+                StatusCode::AgentGroupConfigInvalid,
+                132004,
+                "AGENT_GROUP_CONFIG_INVALID",
+            ),
+            (
+                StatusCode::AgentGroupBusyInvalid,
+                132005,
+                "AGENT_GROUP_BUSY_INVALID",
+            ),
+            (
+                StatusCode::AgentGroupStateInvalid,
+                132006,
+                "AGENT_GROUP_STATE_INVALID",
+            ),
+        ];
+        let python_names = [
+            "AGENT_TEAM_AGENT_NOT_FOUND",
+            "AGENT_TEAM_CONFIG_INVALID",
+            "AGENT_TEAM_BUSY_INVALID",
+            "AGENT_TEAM_STATE_INVALID",
+        ];
+        for (i, (status, code, name)) in family.iter().enumerate() {
+            assert_eq!(status.code(), *code);
+            assert_eq!(status.name(), *name);
+            assert!(!status.errmsg().is_empty());
+            // D8: the name is deliberately NOT the Python name.
+            assert_ne!(status.name(), python_names[i]);
+            assert_eq!(status.domain(), "multi_agent");
+        }
+
+        // Message templates: Java-family wording, `{reason}` / `{error_msg}`
+        // / `{team_name}` / `{session_id}` placeholders preserved.
+        assert_eq!(
+            StatusCode::AgentGroupAgentNotFound.errmsg(),
+            "agent group agent not found error, reason: {error_msg}"
+        );
+        assert_eq!(
+            StatusCode::AgentGroupConfigInvalid.errmsg(),
+            "agent group config invalid, reason: {reason}"
+        );
+        assert_eq!(
+            StatusCode::AgentGroupStateInvalid.errmsg(),
+            "agent group state inconsistent, reason: {reason}"
+        );
+
+        // Classification (mirrors Python StatusMapping):
+        //   * the three `*_INVALID` names hit the INVALID/CONFIG keyword => Validation
+        //   * 132003 does *not* — Python's `NOT_FOUND` is not a keyword, so it
+        //     falls through to the 130000 range => RunnerError (=> Framework).
+        assert_eq!(
+            resolve_exception_class(StatusCode::AgentGroupConfigInvalid),
+            ExceptionClass::Validation
+        );
+        assert_eq!(
+            resolve_exception_class(StatusCode::AgentGroupBusyInvalid),
+            ExceptionClass::Validation
+        );
+        assert_eq!(
+            resolve_exception_class(StatusCode::AgentGroupStateInvalid),
+            ExceptionClass::Validation
+        );
+        assert_eq!(
+            resolve_exception_class(StatusCode::AgentGroupAgentNotFound),
+            ExceptionClass::Framework
+        );
+    }
+
+    /// M01 — placeholder rendering of the new templates (incl. the two-arg busy one).
+    #[test]
+    fn agent_group_messages_render_params() {
+        let busy = build_error_with_kv(
+            StatusCode::AgentGroupBusyInvalid,
+            "",
+            &[
+                ("team_name", serde_json::json!("t1")),
+                ("session_id", serde_json::json!("s1")),
+                ("reason", serde_json::json!("already running")),
+            ],
+        );
+        assert_eq!(
+            busy.message(),
+            "agent group is busy, team='t1', session='s1', reason: already running"
+        );
+
+        let cfg = build_error_with_kv(
+            StatusCode::AgentGroupConfigInvalid,
+            "",
+            &[("reason", serde_json::json!("max_agents must be > 0"))],
+        );
+        assert_eq!(
+            cfg.message(),
+            "agent group config invalid, reason: max_agents must be > 0"
+        );
+
+        let missing = build_error_with_kv(
+            StatusCode::AgentGroupAgentNotFound,
+            "",
+            &[("error_msg", serde_json::json!("agent 'a' not registered"))],
+        );
+        assert_eq!(
+            missing.message(),
+            "agent group agent not found error, reason: agent 'a' not registered"
         );
     }
 
