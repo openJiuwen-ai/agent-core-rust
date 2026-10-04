@@ -11,10 +11,15 @@
 //! | `HandoffSignal` | [`handoff_signal::HandoffSignal`] | M15 ✅ |
 //! | `extract_handoff_signal` | [`handoff_signal::extract_handoff_signal`] | M15 ✅ |
 //! | `HANDOFF_TARGET_KEY` / `_MESSAGE_` / `_REASON_` | [`handoff_signal`] 三个同名常量 | M15 ✅ |
-//! | `TeamInterruptSignal` / `extract_interrupt_signal` / `flush_team_session` | [`interrupt`] | M15 ✅ |
-//! | `HandoffRequest`（`handoff_request`，不入 `__all__`） | [`handoff_request::HandoffRequest`] | M15 ✅ |
+//! | `TeamInterruptSignal` | [`interrupt::TeamInterruptSignal`] | M15 ✅ |
 //! | `HandoffOrchestrator` | `handoff_orchestrator::HandoffOrchestrator` | 待 M17 |
 //! | `HandoffTeam` | `handoff_team::HandoffTeam` | 待 M18 |
+//!
+//! 上表 11 名里本批转出 **9 名**（除 `HandoffOrchestrator` / `HandoffTeam`）。
+//! 另有 4 个子模块内条目一并平铺，属 **Rust 侧顺手的便利**（Python 里它们不在
+//! `handoff/__init__.py`，消费方从子模块直接 import）：`HandoffRequest`、
+//! `extract_interrupt_signal`、`flush_team_session`（M18 的 `HandoffTeam` 要用）、
+//! [`HandoffTool`]（M16；Python 侧由 `handoff_team.py` 直接 import 子模块）。
 //!
 //! Python 的 `handoff_config` 里还有 `termination_condition` 字段，它的类型引用了
 //! M17 的 `HandoffOrchestrator`，故随 M17 一起补（见
@@ -25,6 +30,7 @@
 pub mod handoff_config;
 pub mod handoff_request;
 pub mod handoff_signal;
+pub mod handoff_tool;
 pub mod interrupt;
 
 pub use handoff_config::{HandoffConfig, HandoffRoute, HandoffTeamConfig};
@@ -33,4 +39,5 @@ pub use handoff_signal::{
     extract_handoff_signal, HandoffSignal, HANDOFF_MESSAGE_KEY, HANDOFF_REASON_KEY,
     HANDOFF_TARGET_KEY,
 };
+pub use handoff_tool::HandoffTool;
 pub use interrupt::{extract_interrupt_signal, flush_team_session, TeamInterruptSignal};
