@@ -16,7 +16,8 @@
 //!
 //! 1. **不派生 serde**：Python 的 dataclass 也带不住 `session` 对象（它本身
 //!    不可序列化），故两侧都只是**进程内**的载具。跨消息总线的线格式在 M18
-//!    （`ContainerAgent`）落地，见下。
+//!    （`ContainerAgent`）落地为 [`HandoffRequest::to_wire`] /
+//!    [`HandoffRequest::from_wire`] 一对显式方法（不是派生），见下。
 //! 2. **`session` 用 `Arc<TeamSession>`**：Python 存的是引用，Rust 用共享所有
 //!    权（`Arc`），`test_custom_session_stored` 的 `is` 断言相应改写为
 //!    `Arc::ptr_eq`。
@@ -27,20 +28,36 @@
 //! 4. **`Debug` 手写**：`TeamSession` 没有（也不需要）派生 `Debug`，故
 //!    [`HandoffRequest`] 的 `Debug` 是手写的——会话那一栏只打 id，不打内部结构。
 //!
-//! # M18 集成备忘（消息总线只有 `Value`）
+//! # M18 集成备忘（消息总线只有 `Value`）——M18 已落地
 //!
 //! `MessageBus` 只搬 `Value`，`HandoffRequest` 也带不了 `Arc<TeamSession>`
-//! 过线；M18 在投递侧把会话摊成 `session_id` 字符串、在接收侧用
+//! 过线；于是 M18 在投递侧把会话摊成 `session_id` 字符串、在接收侧用
 //! `TeamRuntime::get_team_session(Some(sid))` 把它查回来，故 **`session_id`
-//! 属性是线格式的锚点**（本里程碑先把它与 Python 逐字对齐）。
+//! 属性是线格式的锚点**。落地形态是 [`HandoffRequest::to_wire`] /
+//! [`HandoffRequest::wire_session_id`] / [`HandoffRequest::from_wire`] 三件套：
+//!
+//! ```text
+//! { "input_message": <Value>, "history": [<dict>…], "session_id": "<sid>" }
+//! ```
+//!
+//! 与 Python 的差异：Python 的 `HandoffTeam` 把**对象本身**经内存消息总线递给
+//! 容器（`publish(HandoffRequest(...))`），只有"是不是 `HandoffRequest`"这一条
+//! 判据（`isinstance`）；Rust 的总线只搬 `Value`，所以判据变成"是不是一个带
+//! `input_message` 键的对象"（见 [`HandoffRequest::from_wire`]），会话那一栏则
+//! 从"同进程引用"退化成"字符串锚点 + 查回"，多一层查找失败的可能（查不到就是
+//! 无会话，行为同 Python 的 `session=None`）。**线格式是 Rust 侧约定，
+//! Python 无对应**。
 //!
 //! 层位：第 4 层（随 `multi_agent.teams.handoff`）。
 
 use std::sync::Arc;
 
-use serde_json::{Map, Value};
+use serde_json::{json, Map, Value};
 
 use crate::session::TeamSession;
+
+/// 线格式里的会话锚点键（M18 约定，Python 无对应——Python 直接把对象递过线）。
+const WIRE_SESSION_ID_KEY: &str = "session_id";
 
 /// `HandoffTeam` 投给下一个 agent 的驱动消息（Python `HandoffRequest`）。
 #[derive(Clone)]
@@ -92,6 +109,45 @@ impl HandoffRequest {
             Some(session) => session.get_session_id().to_string(),
             None => String::new(),
         }
+    }
+
+    /// 摊成总线上搬运的线格式（见模块文档的 M18 备忘）：`input_message` /
+    /// `history` 原样，`session` 栏摊成 `session_id` 锚点（无会话时空串）。
+    pub fn to_wire(&self) -> Value {
+        json!({
+            "input_message": self.input_message,
+            "history": self.history.iter().cloned().map(Value::Object).collect::<Vec<_>>(),
+            WIRE_SESSION_ID_KEY: self.session_id(),
+        })
+    }
+
+    /// 从线格式里取会话锚点：接收侧拿它 [查回会话](Self::with_session)。
+    /// 无键、非串或空串都算"无会话"。
+    pub fn wire_session_id(value: &Value) -> Option<&str> {
+        value
+            .get(WIRE_SESSION_ID_KEY)?
+            .as_str()
+            .filter(|session_id| !session_id.is_empty())
+    }
+
+    /// 反解线格式；**不是线格式**（非对象，或缺 `input_message` 键）→ `None`
+    /// ——即 Python `isinstance(inputs, HandoffRequest)` 判据的 Rust 对应物。
+    ///
+    /// `session` 栏留空，由调用方拿 [`Self::wire_session_id`] 查回后经
+    /// [`Self::with_session`] 装上（`from_wire` 本身不碰运行时）。
+    pub fn from_wire(value: &Value) -> Option<Self> {
+        let map = value.as_object()?;
+        let input_message = map.get("input_message")?.clone();
+        let history = map
+            .get("history")
+            .and_then(Value::as_array)
+            .map(|hops| hops.iter().filter_map(Value::as_object).cloned().collect())
+            .unwrap_or_default();
+        Some(Self {
+            input_message,
+            history,
+            session: None,
+        })
     }
 }
 
@@ -264,5 +320,91 @@ mod tests {
             .collect::<Vec<_>>();
         let req = HandoffRequest::new(json!("x")).with_history(history);
         assert_eq!(req.history.len(), 5);
+    }
+
+    // ---- 4. 线格式（M18 新增，Python 无对应）----
+
+    /// 线格式摊平：载荷与历史原样，会话栏摊成锚点串。
+    #[test]
+    fn wire_flattens_the_payload_history_and_session_anchor() {
+        let hop = json!({ "agent": "a", "output": { "ok": true } })
+            .as_object()
+            .unwrap()
+            .clone();
+        let req = HandoffRequest::new(json!({ "query": "2+2" }))
+            .with_history(vec![hop.clone()])
+            .with_session(team_session("sid-wire"));
+
+        let wire = req.to_wire();
+        assert_eq!(wire["input_message"], json!({ "query": "2+2" }));
+        assert_eq!(wire["history"], json!([hop]));
+        assert_eq!(wire["session_id"], json!("sid-wire"));
+    }
+
+    /// 无会话时锚点是空串，且 `wire_session_id` 视为"没有会话"。
+    #[test]
+    fn wire_without_a_session_carries_an_empty_anchor() {
+        let wire = HandoffRequest::new(json!("x")).to_wire();
+        assert_eq!(wire["session_id"], json!(""));
+        assert_eq!(HandoffRequest::wire_session_id(&wire), None);
+    }
+
+    /// 收侧反解：载荷与历史回来了，会话栏留空等查回后装上
+    /// （Python 直递对象，故无此往返）。
+    #[test]
+    fn wire_round_trip_restores_the_payload_and_history() {
+        let hop = json!({ "agent": "a", "output": 1 })
+            .as_object()
+            .unwrap()
+            .clone();
+        let req = HandoffRequest::new(json!("hello"))
+            .with_history(vec![hop.clone()])
+            .with_session(team_session("sid-round"));
+
+        let wire = req.to_wire();
+        assert_eq!(HandoffRequest::wire_session_id(&wire), Some("sid-round"));
+
+        let restored = HandoffRequest::from_wire(&wire).expect("wire 形态可反解");
+        assert_eq!(restored.input_message, json!("hello"));
+        assert_eq!(restored.history, vec![hop]);
+        assert!(restored.session.is_none(), "会话要由调用方查回后装上");
+        assert_eq!(
+            restored
+                .with_session(team_session("sid-round"))
+                .session_id(),
+            "sid-round"
+        );
+    }
+
+    /// 反解判据（Python `isinstance(inputs, HandoffRequest)` 的对应物）：没
+    /// `input_message` 键的对象、以及非对象（Python 用例里容器直接收到的裸
+    /// 输入）都不是线格式。
+    #[test]
+    fn a_value_that_is_not_wire_shaped_is_not_a_request() {
+        assert!(HandoffRequest::from_wire(&json!({ "query": "2+2" })).is_none());
+        assert!(HandoffRequest::from_wire(&json!("hello")).is_none());
+        assert!(HandoffRequest::from_wire(&json!({ "history": [] })).is_none());
+    }
+
+    /// `input_message` 为 `null` 仍是合法线格式（键在就算），历史缺失/畸形
+    /// 则退化成空（Python 侧 `history` 必有默认值，等价）。
+    #[test]
+    fn wire_decoding_tolerates_a_null_payload_and_a_broken_history() {
+        let restored = HandoffRequest::from_wire(&json!({ "input_message": Value::Null }))
+            .expect("键在即算线格式");
+        assert_eq!(restored.input_message, Value::Null);
+        assert!(restored.history.is_empty());
+
+        let restored =
+            HandoffRequest::from_wire(&json!({ "input_message": "x", "history": "not-a-list" }))
+                .expect("历史畸形不影响反解");
+        assert!(restored.history.is_empty());
+
+        // 数组里的非对象条目被跳过，剩下的照常收下。
+        let restored = HandoffRequest::from_wire(
+            &json!({ "input_message": "x", "history": ["junk", { "agent": "a" }] }),
+        )
+        .expect("逐条过滤");
+        assert_eq!(restored.history.len(), 1);
     }
 }

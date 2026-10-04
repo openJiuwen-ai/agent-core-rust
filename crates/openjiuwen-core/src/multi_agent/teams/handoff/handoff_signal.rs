@@ -16,6 +16,7 @@
 //! | `extract_handoff_signal(result, agent_session=None)` | [`extract_handoff_signal`] | 参数 `&Value` + `Option<&Session>` |
 //! | `_find_handoff_payload` | [`find_handoff_payload`]（私有） | 逐条对齐 |
 //! | `_find_handoff_from_session` | [`find_handoff_from_session`] + [`find_handoff_in_context`] | 见差异 2 |
+//! | （M18 新增，Python 无对应） | [`extract_handoff_signal_from_state`] | 状态手柄形态，见差异 5 |
 //!
 //! # 与 Python 的差异
 //!
@@ -35,12 +36,18 @@
 //!    单引号与 `True/False/None` 后重试 `serde_json`，不新写解析器。
 //! 4. **冻结 → 不可变**：`test_frozen_prevents_target_mutation` **不移植**
 //!    （Rust 无运行时字段写保护，不可变由编译期保证）。
+//! 5. **`extract_handoff_signal_from_state` / `find_handoff_from_state` 是
+//!    M18 新增的旁路（Python 无对应）**：Python 的容器把会话对象递给目标 agent
+//!    后还能拿它回查；Rust 的 `BaseAgent::invoke` **按值**收 `Option<Session>`，
+//!    交接后会话值就没了，故先取 [`SessionState`] 手柄再回查。两条路径共用一个
+//!    尾部，输出逐字段一致。
 //!
 //! 层位：第 4 层（随 `multi_agent`）；只依赖低层的 `session` 与 `common`。
 
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
 
+use crate::session::state::SessionState;
 use crate::session::Session;
 
 /// `HandoffTool.invoke()` 写入、`extract_handoff_signal` 读出的三个键。
@@ -48,8 +55,11 @@ pub const HANDOFF_TARGET_KEY: &str = "__handoff_to__";
 pub const HANDOFF_MESSAGE_KEY: &str = "__handoff_message__";
 pub const HANDOFF_REASON_KEY: &str = "__handoff_reason__";
 
+/// 会话状态里存上下文快照的键（Python 字面量 `"context"`）。
+pub(crate) const CONTEXT_STATE_KEY: &str = "context";
+
 /// 上下文状态里共享缓冲区的哨兵 id（Python `_DEFAULT_CONTEXT_ID`）。
-const DEFAULT_CONTEXT_ID: &str = "default_context_id";
+pub(crate) const DEFAULT_CONTEXT_ID: &str = "default_context_id";
 
 /// 冻结的转手指令（Python `HandoffSignal`）。
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -97,6 +107,25 @@ pub fn extract_handoff_signal(
     let payload = find_handoff_payload(result)
         .cloned()
         .or_else(|| agent_session.and_then(find_handoff_from_session))?;
+    signal_from_payload(&payload)
+}
+
+/// [`extract_handoff_signal`] 的"状态手柄"形态（M18 新增，Python 无对应）：
+/// `ContainerAgent` 把会话**按值**递给目标 agent 的 `invoke`，交接后会话值已经
+/// 不在了，它只能事先取一个 [`SessionState`] 手柄回来读（见
+/// `session/session.rs` 的 `state_handle`）。
+pub fn extract_handoff_signal_from_state(
+    result: &Value,
+    state: Option<&SessionState>,
+) -> Option<HandoffSignal> {
+    let payload = find_handoff_payload(result)
+        .cloned()
+        .or_else(|| state.and_then(find_handoff_from_state))?;
+    signal_from_payload(&payload)
+}
+
+/// 两个 [`extract_handoff_signal`] 形态共用的尾部：从载荷里取出目标/消息/理由。
+fn signal_from_payload(payload: &Map<String, Value>) -> Option<HandoffSignal> {
     // Python `if not target or not isinstance(target, str): return None`。
     let target = payload
         .get(HANDOFF_TARGET_KEY)
@@ -104,8 +133,8 @@ pub fn extract_handoff_signal(
         .filter(|target| !target.is_empty())?;
     Some(HandoffSignal {
         target: target.to_string(),
-        message: optional_string(&payload, HANDOFF_MESSAGE_KEY),
-        reason: optional_string(&payload, HANDOFF_REASON_KEY),
+        message: optional_string(payload, HANDOFF_MESSAGE_KEY),
+        reason: optional_string(payload, HANDOFF_REASON_KEY),
     })
 }
 
@@ -129,7 +158,13 @@ pub(crate) fn find_handoff_payload(result: &Value) -> Option<&Map<String, Value>
 
 /// Python `_find_handoff_from_session`：从 agent 会话的上下文状态里找回转手载荷。
 pub(crate) fn find_handoff_from_session(agent_session: &Session) -> Option<Map<String, Value>> {
-    let context = agent_session.get_state("context")?;
+    find_handoff_from_state(&agent_session.state_handle())
+}
+
+/// [`find_handoff_from_session`] 的状态手柄形态（M18 新增）：取 `context` 那一栏
+/// 交给 [`find_handoff_in_context`]。
+pub(crate) fn find_handoff_from_state(state: &SessionState) -> Option<Map<String, Value>> {
+    let context = state.get_global(CONTEXT_STATE_KEY)?;
     find_handoff_in_context(&context)
 }
 

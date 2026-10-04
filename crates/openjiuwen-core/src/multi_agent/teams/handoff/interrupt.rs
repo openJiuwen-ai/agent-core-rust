@@ -54,7 +54,7 @@ use crate::common::exception::BaseError;
 use crate::session::{AgentInterrupt, TeamSession};
 
 /// 中断结果载荷里的类型标记（Python 字面量 `"interrupt"`）。
-const INTERRUPT_RESULT_TYPE: &str = "interrupt";
+pub(crate) const INTERRUPT_RESULT_TYPE: &str = "interrupt";
 
 /// 挂起转手链、把状态存下来等后续恢复的信号（Python `TeamInterruptSignal`）。
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]

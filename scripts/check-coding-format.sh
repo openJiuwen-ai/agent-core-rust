@@ -14,7 +14,7 @@ rustfmt --edition 2021 --config skip_children=true --check \
   crates/openjiuwen-core/src/multi_agent/schema/{mod,team_card}.rs \
   crates/openjiuwen-core/src/multi_agent/team_runtime/{mod,envelope,subscription_manager,message_router,message_bus,team_runtime,communicable_agent}.rs \
   crates/openjiuwen-core/src/multi_agent/teams/{mod,utils}.rs \
-  crates/openjiuwen-core/src/multi_agent/teams/handoff/{mod,handoff_config,handoff_signal,handoff_request,interrupt,handoff_tool,handoff_orchestrator}.rs \
+  crates/openjiuwen-core/src/multi_agent/teams/handoff/{mod,handoff_config,handoff_signal,handoff_request,interrupt,handoff_tool,handoff_orchestrator,container_agent,handoff_team}.rs \
   crates/openjiuwen-core/tests/arch_multi_agent_layers.rs \
   crates/openjiuwen-core/src/foundation/llm/{model,model_clients/client}.rs \
   crates/openjiuwen-core/src/foundation/tool/tool_card.rs \

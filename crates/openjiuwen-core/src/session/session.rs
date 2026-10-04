@@ -28,7 +28,14 @@ use crate::store::checkpoint::{CheckpointSession, Checkpointer, SharedCheckpoint
 pub struct Session {
     session_id: String,
     config: Config,
-    state: SessionState,
+    /// Session state behind an `Arc` so a caller can keep a handle across a
+    /// consuming boundary and observe later writes. `BaseAgent::invoke` takes
+    /// `Option<Session>` **by value** (and `Session` is not `Clone`), so
+    /// `multi_agent`'s `ContainerAgent` - which reads back what the target
+    /// agent wrote into the very session it handed over - takes a handle via
+    /// [`Session::state_handle`] first. Same shape as `AgentSession`'s
+    /// `Arc<SessionState>` (`session/state.rs` documents it).
+    state: Arc<SessionState>,
     agent_id: Option<String>,
     stream_tx: mpsc::Sender<OutputSchema>,
     // `Mutex` so `Session: Sync` (mpsc::Receiver is Send but not Sync). Required
@@ -154,7 +161,7 @@ impl Session {
         Self {
             session_id: id,
             config,
-            state: SessionState::new(),
+            state: Arc::new(SessionState::new()),
             agent_id: agent_id.map(|s| s.to_string()),
             stream_tx: tx,
             stream_rx: Mutex::new(Some(rx)),
@@ -344,6 +351,13 @@ impl Session {
 
     pub fn dump_state(&self) -> HashMap<String, serde_json::Value> {
         self.state.dump()
+    }
+
+    /// A shared handle on this session's state map, for readers that outlive
+    /// the session value itself (see the `state` field doc). Crate-internal:
+    /// the public surface keeps going through `get_state` / `SessionApi`.
+    pub(crate) fn state_handle(&self) -> Arc<SessionState> {
+        Arc::clone(&self.state)
     }
 }
 
