@@ -7,17 +7,20 @@
 //! | Python | Rust | 说明 |
 //! |---|---|---|
 //! | `HandoffRoute(source, target)` | [`HandoffRoute`] | 冻结 dataclass → 字段全 `pub` 的不可变结构体 |
-//! | `HandoffConfig` | [`HandoffConfig`] | 见差异 1（`termination_condition` 顺延 M17） |
+//! | `HandoffConfig` | [`HandoffConfig`] | 见差异 1、5（`termination_condition` M17 补落） |
 //! | `HandoffTeamConfig(TeamConfig)` | [`HandoffTeamConfig`] | 继承 → 组合（`base` + `handoff`），见差异 2 |
 //!
 //! # 与 Python 的差异
 //!
-//! 1. **`termination_condition` 字段顺延 M17**：Python 的类型是
-//!    `Optional[Callable[[HandoffOrchestrator], bool]]`，而 `HandoffOrchestrator`
-//!    是 M17 的产物；Rust 没有"开放递归类型"可写，故本文件先落其余三个字段，
-//!    M17 落地编排器时补 `termination_condition`（方案 §7 项 8 已定形：
-//!    统一 async 的 `Box<dyn Fn(&HandoffOrchestrator) -> Pin<Box<dyn Future<…>>>>`）。
-//!    对应用例 3 条（默认 `None` / 自定义 / 可调用对象透传）一并顺延 M17。
+//! 1. **`termination_condition` 收窄为统一 async 的可调用对象**（M17 补落）：
+//!    Python 的类型是 `Optional[Callable[[HandoffOrchestrator], bool]]`，
+//!    sync/async 双态靠运行期 `asyncio.iscoroutine` 判定；Rust 按方案 §7 项 8
+//!    取"统一 async"的 [`TerminationCondition`]。与 §7 项 8 的一处修订：
+//!    计划写的是 `Box<dyn Fn…>`，落地改用 **`Arc<dyn Fn…>`**——`HandoffConfig`
+//!    需保持 `Clone`（`HandoffTeamConfig` 派生 `Clone` / Python dataclass 可复制），
+//!    而 `Box<dyn Fn>` 不可克隆；`Arc` 顺带把 `PartialEq` 落成 `Arc::ptr_eq`
+//!    （与 Python 对可调用对象按同一性比较同义）。3 条顺延用例
+//!    （默认 `None` / 自定义 / `arbitrary_types_allowed`）随 M17 落地。
 //! 2. **继承 → 组合**：Python `HandoffTeamConfig(TeamConfig)` 是 pydantic 子类，
 //!    线格式是**扁平**的一份团队配置；Rust 用
 //!    `#[serde(flatten)] base: TeamConfig` 保持同样的扁平线格式，
@@ -30,17 +33,35 @@
 //!    并可继续链式；Rust 用 M07 既定的 builder 形态
 //!    （`base.configure_max_agents(5)` 返回 `Self`），用例里 `result is cfg`
 //!    一条改写为"链式返回值即改后的配置"。
+//! 5. **可调用对象不入线格式**：Python `HandoffTeamConfig` 是 pydantic 模型
+//!    （`arbitrary_types_allowed=True`），可调用对象本身不可 JSON 化；Rust 侧
+//!    `#[serde(skip)]`——序列化时不出现，反序列化回 `None`。
 //!
 //! 层位：第 4 层（随 `multi_agent.teams.handoff`）。
+
+use std::fmt;
+use std::future::Future;
+use std::pin::Pin;
+use std::sync::Arc;
 
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
 use crate::multi_agent::config::TeamConfig;
+use crate::multi_agent::teams::handoff::handoff_orchestrator::HandoffOrchestrator;
 use crate::single_agent::agent_card::AgentCard;
 
-/// Python `HandoffConfig.max_handoffs` 的默认值。
-const DEFAULT_MAX_HANDOFFS: i64 = 10;
+/// Python `HandoffConfig.max_handoffs` 的默认值（Python 在 `handoff_config` 与
+/// `handoff_orchestrator` 两处各内联一个 `10`，Rust 收成一处常量）。
+pub const DEFAULT_MAX_HANDOFFS: i64 = 10;
+
+/// 提前终止判据：`(HandoffOrchestrator) -> bool` 的可调用对象（差异 1）。
+///
+/// 方案 §7 项 8 的"统一 async"形态——Python 侧 sync/async 双态由
+/// `asyncio.iscoroutine` 运行期判定，Rust 无对应，统一包成 async；
+/// 同步谓词走 [`HandoffConfig::with_sync_termination_condition`]。
+pub type TerminationCondition =
+    Arc<dyn Fn(&HandoffOrchestrator) -> Pin<Box<dyn Future<Output = bool> + Send>> + Send + Sync>;
 
 fn default_max_handoffs() -> i64 {
     DEFAULT_MAX_HANDOFFS
@@ -68,7 +89,7 @@ impl HandoffRoute {
 ///
 /// `routes` 为空时任意 agent 可以把手交给任意其它 agent（全网状）；它同时决定
 /// 注入了哪些 `HandoffTool`。
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, Serialize, Deserialize)]
 pub struct HandoffConfig {
     /// 第一个上场的 agent；缺省时取 `add_agent()` 加进来的第一个
     /// （Python `start_agent`，默认 `None`）。
@@ -80,6 +101,11 @@ pub struct HandoffConfig {
     /// 显式路由规则；空 = 全网状。
     #[serde(default)]
     pub routes: Vec<HandoffRoute>,
+    /// 提前终止判据，返回 `true` 时拒绝后续转手（Python
+    /// `termination_condition`，默认 `None`）。可调用对象入不了线格式
+    /// （差异 5），故 `#[serde(skip)]`。
+    #[serde(skip)]
+    pub termination_condition: Option<TerminationCondition>,
 }
 
 impl Default for HandoffConfig {
@@ -88,7 +114,39 @@ impl Default for HandoffConfig {
             start_agent: None,
             max_handoffs: DEFAULT_MAX_HANDOFFS,
             routes: Vec::new(),
+            termination_condition: None,
         }
+    }
+}
+
+/// 差异 1：`termination_condition` 是可调用对象，`dyn Fn` 无 `Debug`，手写
+/// （只标注有无，不展开函数体）。
+impl fmt::Debug for HandoffConfig {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("HandoffConfig")
+            .field("start_agent", &self.start_agent)
+            .field("max_handoffs", &self.max_handoffs)
+            .field("routes", &self.routes)
+            .field(
+                "termination_condition",
+                &self.termination_condition.as_ref().map(|_| "<callable>"),
+            )
+            .finish()
+    }
+}
+
+/// 差异 1：可调用对象按**同一性**比较（`Arc::ptr_eq`），与 Python
+/// `dataclass.__eq__` 对函数对象比 `==`（即 `is`）同义。
+impl PartialEq for HandoffConfig {
+    fn eq(&self, other: &Self) -> bool {
+        self.start_agent == other.start_agent
+            && self.max_handoffs == other.max_handoffs
+            && self.routes == other.routes
+            && match (&self.termination_condition, &other.termination_condition) {
+                (None, None) => true,
+                (Some(left), Some(right)) => Arc::ptr_eq(left, right),
+                _ => false,
+            }
     }
 }
 
@@ -110,6 +168,26 @@ impl HandoffConfig {
     pub fn with_routes(mut self, routes: Vec<HandoffRoute>) -> Self {
         self.routes = routes;
         self
+    }
+
+    /// 装一个统一 async 的终止判据（Python `termination_condition=cond`）。
+    pub fn with_termination_condition(mut self, condition: TerminationCondition) -> Self {
+        self.termination_condition = Some(condition);
+        self
+    }
+
+    /// 装一个**同步**谓词：内部包成 async（方案 §7 项 8 推荐的形态，
+    /// 对应用例里 `lambda c: True` 的普通函数写法）。
+    pub fn with_sync_termination_condition<F>(self, condition: F) -> Self
+    where
+        F: Fn(&HandoffOrchestrator) -> bool + Send + Sync + 'static,
+    {
+        self.with_termination_condition(Arc::new(
+            move |orchestrator: &HandoffOrchestrator| -> Pin<Box<dyn Future<Output = bool> + Send>> {
+                let stop = condition(orchestrator);
+                Box::pin(async move { stop })
+            },
+        ))
     }
 }
 
@@ -263,9 +341,49 @@ mod tests {
         assert_eq!(cfg.start_agent.as_ref().map(AgentCard::id), Some("entry"));
     }
 
-    // Python `test_default_termination_condition_is_none` /
-    // `test_custom_termination_condition`：字段随 M17 落地，3 条**顺延 M17**
-    // （见模块文档差异 1）。
+    // ---- 4. termination_condition（M17 补落：Python `TestHandoffConfig` 里
+    // 顺延的 3 例 + 1 条 Rust 原生的同步包装器）----
+
+    /// Python `test_default_termination_condition_is_none`.
+    #[test]
+    fn default_termination_condition_is_none() {
+        assert!(HandoffConfig::new().termination_condition.is_none());
+    }
+
+    /// Python `test_custom_termination_condition`（Python 断言 `is cond`；
+    /// Rust 用 `Arc::ptr_eq` 表达"同一个可调用对象"）。
+    #[test]
+    fn custom_termination_condition_is_stored() {
+        let condition: TerminationCondition = Arc::new(|_orchestrator| Box::pin(async { true }));
+        let cfg = HandoffConfig::new().with_termination_condition(condition.clone());
+        let stored = cfg.termination_condition.as_ref().expect("condition");
+        assert!(Arc::ptr_eq(stored, &condition));
+    }
+
+    /// Python `test_arbitrary_types_allowed_for_callable`：可调用对象能进
+    /// `HandoffTeamConfig`（Rust 侧即类型成立），且**不入线格式**（差异 5）。
+    #[test]
+    fn callable_is_allowed_and_kept_out_of_the_wire_format() {
+        let cfg = HandoffTeamConfig::with_handoff(
+            HandoffConfig::new()
+                .with_termination_condition(Arc::new(|_o| Box::pin(async { false }))),
+        );
+        assert!(cfg.handoff.termination_condition.is_some());
+
+        let wire = serde_json::to_value(&cfg).expect("serialize");
+        assert!(wire["handoff"].get("termination_condition").is_none());
+        let back: HandoffTeamConfig = serde_json::from_value(wire).expect("deserialize");
+        assert!(back.handoff.termination_condition.is_none());
+    }
+
+    /// Rust 原生：同步谓词包装器（差异 1 的 `with_sync_termination_condition`）
+    /// 装出来的就是统一 async 的判据——功能断言在
+    /// `handoff_orchestrator` 的同步终止用例里。
+    #[test]
+    fn sync_predicate_wrapper_stores_an_async_condition() {
+        let cfg = HandoffConfig::new().with_sync_termination_condition(|_o| true);
+        assert!(cfg.termination_condition.is_some());
+    }
 
     // ---- 3. HandoffTeamConfig（Python `TestHandoffTeamConfig`）----
 

@@ -8,6 +8,7 @@
 //! |---|---|---|
 //! | `TeamInterruptSignal(result, message=None)` | [`TeamInterruptSignal`] | `result` 为 `Value` |
 //! | `extract_interrupt_signal(result=None, exc=None)` | [`extract_interrupt_signal`] | 参数改 `Option<&Value>` / `Option<&AgentInterrupt>` |
+//! | `extract_interrupt_signal(exc=exc)`（catch 点） | [`extract_interrupt_signal_from_error`] | M17 定形，见差异 5 |
 //! | `flush_team_session(session)` | [`flush_team_session`] | `Option<&TeamSession>`；`commit` 在 Rust 是同步的 |
 //!
 //! # 与 Python 的差异
@@ -32,12 +33,24 @@
 //!    改写成"失败路径不传播、调用照常返回"的行为断言（见
 //!    `a_commit_failure_is_swallowed`），日志行本身由 `log::warn!` 保留。
 //!    `test_no_warning_on_success` 同理改写为成功路径的行为见证。
+//! 5. **`exc` 分支的承载形态（M17 定形）**：Python 的
+//!    `isinstance(exc, AgentInterrupt)` 判的是**异常对象类型**，而 Rust 的
+//!    agent 运行边界是 `Result<_, BaseError>`——类型化中断跨不过那道边界，
+//!    故约定：中断若被折成错误，**必挂在 `BaseError` 的 `source()` 链上**
+//!    （由 `build_error_with_cause` 承载），这与 `graph::error::source_interrupt`
+//!    和 `duplexagent` 的 `unwrap_tool_interrupt` 是同一约定。于是补两个入口：
+//!    [`interrupt_from_error`]（沿 cause 链借出类型化中断，即 `isinstance` 的
+//!    Rust 对应物）与 [`extract_interrupt_signal_from_error`]（组合形态，M18 的
+//!    catch 点一行对应 Python 的 `extract_interrupt_signal(exc=exc)`）。
+//!    `AgentInterrupt::into_error()` 那条路**不作判据**——它把类型抹成
+//!    `StatusCode::SessionError`，任何会话错误都会被误认成中断，判据太宽。
 //!
 //! 层位：第 4 层（随 `multi_agent.teams.handoff`）。
 
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 
+use crate::common::exception::BaseError;
 use crate::session::{AgentInterrupt, TeamSession};
 
 /// 中断结果载荷里的类型标记（Python 字面量 `"interrupt"`）。
@@ -92,6 +105,29 @@ pub fn extract_interrupt_signal(
     None
 }
 
+/// 沿 `BaseError` 的 `source()` 链借出类型化的 [`AgentInterrupt`]
+/// （M17 定形；即 Python `isinstance(exc, AgentInterrupt)` 的 Rust 对应物）。
+///
+/// 约定：中断若被折成错误，必由 `build_error_with_cause` 挂在 cause 上
+/// （与 `graph::error::source_interrupt` / `duplexagent` 的
+/// `unwrap_tool_interrupt` 同一约定）。链上第一层到最后一层都会被走到。
+pub fn interrupt_from_error(error: &BaseError) -> Option<&AgentInterrupt> {
+    let mut cursor: Option<&(dyn std::error::Error + 'static)> = Some(error);
+    while let Some(current) = cursor {
+        if let Some(interrupt) = current.downcast_ref::<AgentInterrupt>() {
+            return Some(interrupt);
+        }
+        cursor = current.source();
+    }
+    None
+}
+
+/// [`interrupt_from_error`] 与 [`extract_interrupt_signal`] 的组合形态：
+/// M18 的 catch 点一行对应 Python 的 `extract_interrupt_signal(exc=exc)`。
+pub fn extract_interrupt_signal_from_error(error: &BaseError) -> Option<TeamInterruptSignal> {
+    extract_interrupt_signal(None, interrupt_from_error(error))
+}
+
 /// Python `flush_team_session(session)`：中断后把团队会话的检查点刷下去。
 ///
 /// 尽力而为——刷失败只记 warning、绝不外抛，免得存储错误挡住中断投递。
@@ -115,6 +151,7 @@ mod tests {
     use super::*;
     use std::collections::HashMap;
 
+    use crate::common::exception::{build_error, build_error_with_cause, StatusCode};
     use crate::multi_agent::schema::TeamCard;
     use crate::multi_agent::teams::utils::make_team_session;
 
@@ -261,6 +298,51 @@ mod tests {
         let signal = extract_interrupt_signal(None, Some(&exc)).expect("signal");
         assert_eq!(signal.message, None);
         assert_eq!(signal.result["message"], Value::Null);
+    }
+
+    // ---- 2b. cause 链回认（M17 定形，Rust 侧新增：Python 侧
+    // `except Exception as exc` 里直接 isinstance，无须回认）----
+
+    /// 中断挂在 `BaseError` 的 `source()` 链上时能被回认，并一路取出信号
+    /// （差异 5：M18 的 catch 点就靠这条）。
+    #[test]
+    fn interrupt_is_recognized_from_the_error_cause_chain() {
+        let error = build_error_with_cause(
+            StatusCode::SessionError,
+            "agent interrupted",
+            AgentInterrupt::with_message("need more input"),
+        );
+        assert_eq!(
+            interrupt_from_error(&error).and_then(AgentInterrupt::message),
+            Some("need more input")
+        );
+        let signal = extract_interrupt_signal_from_error(&error).expect("signal");
+        assert_eq!(signal.message.as_deref(), Some("need more input"));
+        assert_eq!(signal.result["result_type"], json!("interrupt"));
+    }
+
+    /// 普通错误（cause 链里没有 `AgentInterrupt`）不成信号——`into_error()`
+    /// 抹掉类型后剩下的 `StatusCode::SessionError` **不是**判据（差异 5）。
+    #[test]
+    fn a_plain_error_is_not_an_interrupt() {
+        let error = build_error(StatusCode::SessionError, "just a session error");
+        assert!(interrupt_from_error(&error).is_none());
+        assert!(extract_interrupt_signal_from_error(&error).is_none());
+    }
+
+    /// cause 链可以有多层：中断藏在更深处也能回认。
+    #[test]
+    fn interrupt_is_found_through_nested_causes() {
+        let inner = build_error_with_cause(
+            StatusCode::SessionError,
+            "wrapped",
+            AgentInterrupt::with_message("deep"),
+        );
+        let outer = build_error_with_cause(StatusCode::AgentGroupExecutionError, "outer", inner);
+        assert_eq!(
+            interrupt_from_error(&outer).and_then(AgentInterrupt::message),
+            Some("deep")
+        );
     }
 
     // ---- 3. flush_team_session（Python `TestFlushTeamSession`）----
