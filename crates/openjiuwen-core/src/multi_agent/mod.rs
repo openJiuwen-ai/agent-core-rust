@@ -25,6 +25,7 @@
 
 pub mod config;
 pub mod schema;
+pub mod team_runtime;
 
 pub use config::TeamConfig;
 pub use schema::{EventDrivenTeamCard, TeamCard};
