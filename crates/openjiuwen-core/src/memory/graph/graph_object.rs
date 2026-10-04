@@ -39,6 +39,15 @@
 //!    [`version`](Entity::version) answers the constant.
 //! 7. **The `language` pattern and the `ge`/`le` bounds are gone**, as in
 //!    every other mirror of this batch.
+//! 8. **A pydantic default that is a literal is a serde default; a
+//!    `default_factory` is not.** `user_id`'s `"default_user"` (`:24`) comes
+//!    through a field so that the partial dicts `graph_memory` builds — and
+//!    the loop the prompts make of a stored row — deserialize as they do
+//!    upstream. `uuid` and `created_at` (`:19-20`) are `default_factory`
+//!    instead: `get_uuid` draws a fresh id and `get_current_utc_timestamp`
+//!    reads the clock, so a missing one is a **missing field** here rather
+//!    than an implicit id or an implicit `now`. Whoever builds a row supplies
+//!    both (see [`Entity::new`]).
 
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
@@ -55,7 +64,8 @@ pub struct Entity {
     pub uuid: String,
     /// `created_at` (`:20`) — a UNIX timestamp.
     pub created_at: i64,
-    /// `user_id` (`:24`), default `"default_user"`.
+    /// `user_id` (`:24`), default `"default_user"` (divergence 8).
+    #[serde(default = "default_user")]
     pub user_id: String,
     /// `obj_type` (`:25`, re-declared as `Entity` at `:76`).
     #[serde(default)]
@@ -99,7 +109,8 @@ pub struct Relation {
     pub uuid: String,
     /// `created_at` (`:20`) — a UNIX timestamp.
     pub created_at: i64,
-    /// `user_id` (`:24`), default `"default_user"`.
+    /// `user_id` (`:24`), default `"default_user"` (divergence 8).
+    #[serde(default = "default_user")]
     pub user_id: String,
     /// `obj_type` (`:25`, re-declared as `Relation` at `:99`).
     #[serde(default)]
@@ -151,7 +162,8 @@ pub struct Episode {
     pub uuid: String,
     /// `created_at` (`:20`) — a UNIX timestamp.
     pub created_at: i64,
-    /// `user_id` (`:24`), default `"default_user"`.
+    /// `user_id` (`:24`), default `"default_user"` (divergence 8).
+    #[serde(default = "default_user")]
     pub user_id: String,
     /// `obj_type` (`:25`, re-declared as `Episode` at `:127`).
     #[serde(default)]
@@ -182,6 +194,12 @@ pub struct Episode {
 /// `valid_since` / `valid_until`'s default (`graph_object.py:100-101`).
 fn minus_one() -> i64 {
     -1
+}
+
+/// `user_id`'s default (`graph_object.py:24`) — the one literal pydantic
+/// default the base fields declare (divergence 8).
+fn default_user() -> String {
+    "default_user".to_string()
 }
 
 impl Entity {

@@ -33,6 +33,7 @@
 //! no production consumer, so its surface stays module-local.
 
 pub mod config;
+pub mod extraction;
 pub mod graph_object;
 pub mod graph_utils;
 pub mod query_expr;

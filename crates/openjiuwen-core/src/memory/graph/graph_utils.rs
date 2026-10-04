@@ -222,8 +222,10 @@ pub fn format_list_of_messages(
     result
 }
 
-/// Python `str(value)` for the values a message carries (divergence 5).
-fn render_value(value: &Value) -> String {
+/// Python `str(value)` for the values a message carries (divergence 5). Also
+/// the rendering the extraction prompt helpers use for a stored entity's
+/// fields (`extraction/prompts/entity_extraction/base.py:115`).
+pub(crate) fn render_value(value: &Value) -> String {
     match value {
         Value::String(text) => text.clone(),
         other => other.to_string(),
@@ -231,8 +233,9 @@ fn render_value(value: &Value) -> String {
 }
 
 /// Substitute `{key}` for the keys in `values`, leaving anything unknown as it
-/// stands (divergence 5).
-fn apply_template(template: &str, values: &BTreeMap<&str, String>) -> String {
+/// stands (divergence 5). Also the substitution the extraction prompt helpers
+/// build their one-line formats with.
+pub(crate) fn apply_template(template: &str, values: &BTreeMap<&str, String>) -> String {
     let mut result = String::new();
     let mut rest = template;
     while let Some(start) = rest.find('{') {
