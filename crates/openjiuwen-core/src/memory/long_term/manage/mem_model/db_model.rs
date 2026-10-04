@@ -70,6 +70,13 @@ pub struct TableDef {
 }
 
 impl TableDef {
+    /// Whether this table declares a column called `name` — the port's stand-in
+    /// for upstream's `t.c[col]` / `if col in t.c` (`sql_db_store.py:49`,
+    /// `:72`, `:80`), which read the reflected `Table`.
+    pub fn has_column(&self, name: &str) -> bool {
+        self.columns.iter().any(|column| column.name == name)
+    }
+
     /// The `CREATE TABLE IF NOT EXISTS` statement for this table
     /// (divergences 1, 2 and 7).
     pub fn create_table_sql(&self) -> String {
@@ -158,6 +165,19 @@ pub const MEMORY_META: TableDef = TableDef {
 pub const MEMORY_TABLES: [&TableDef; 3] = [&MEMORY_META, &USER_MESSAGE, &SCOPE_USER_MAPPING];
 
 // ---- create_tables (db_model.py:61-93) ----
+
+/// The declared table called `name`, or `None` for a name this module does not
+/// declare.
+///
+/// Where upstream reflects any table from the live database
+/// (`sql_db_store.py:216-226`), the port knows only the three it declares; this
+/// is the lookup the SQL layer uses to answer "does this column exist".
+pub fn table_def(name: &str) -> Option<&'static TableDef> {
+    MEMORY_TABLES
+        .iter()
+        .copied()
+        .find(|table| table.name == name)
+}
 
 /// Python `create_tables` (`db_model.py:61`) — creates the three tables if
 /// they are not there yet.

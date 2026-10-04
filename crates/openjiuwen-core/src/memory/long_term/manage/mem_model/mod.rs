@@ -23,5 +23,11 @@
 
 pub mod data_id_manager;
 pub mod db_model;
+pub mod memory_meta_manager;
 pub mod memory_unit;
 pub mod message_manager;
+pub mod scope_user_mapping_manager;
+pub mod semantic_store;
+pub mod sql_db_store;
+pub mod sql_message_store;
+pub mod user_mem_store;

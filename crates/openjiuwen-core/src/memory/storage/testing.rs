@@ -126,6 +126,16 @@ impl InMemoryVectorStore {
             .get(collection_name)
             .map(|collection| collection.schema.clone())
     }
+
+    /// The metadata written to a collection — so a test can assert what
+    /// `update_collection_metadata` kept.
+    pub fn collection_metadata(&self, collection_name: &str) -> Option<BTreeMap<String, Value>> {
+        self.collections
+            .lock()
+            .expect("lock")
+            .get(collection_name)
+            .map(|collection| collection.metadata.clone())
+    }
 }
 
 /// Cosine similarity, `0.0` when either side is zero or the lengths differ.
