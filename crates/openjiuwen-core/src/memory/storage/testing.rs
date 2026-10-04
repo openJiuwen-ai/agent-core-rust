@@ -16,14 +16,14 @@
 //! | double | face |
 //! |---|---|
 //! | [`InMemoryVectorStore`] | 2 — [`MemoryVectorStore`] |
+//! | [`InMemoryMemoryIndex`] | 3 — [`MemoryIndex`] |
 //! | [`DeterministicEmbedding`] | 4 — [`EmbeddingBackend`] |
 //! | [`SqliteDbStore`] | 5 — [`MemoryDbStore`] |
 //! | [`InMemoryMessageStore`] | 6 — [`MemoryMessageStore`] |
 //! | [`StaticReranker`] | 7 — [`Reranker`] |
 //!
-//! Still to come, with their consumers: the memory index (face 3 — the ported
-//! `SimpleMemoryIndex` is what the long-term managers are tested against, Y10+)
-//! and the workspace view (face 9 — with `lite`, Y14).
+//! Still to come, with its consumer: the workspace view (face 9 — with `lite`,
+//! Y14).
 //!
 //! # Faithfulness
 //!
@@ -33,7 +33,7 @@
 //! persistence).
 
 use std::collections::BTreeMap;
-use std::sync::Mutex;
+use std::sync::{Arc, Mutex};
 
 use async_trait::async_trait;
 use chrono::Utc;
@@ -42,6 +42,9 @@ use serde_json::{Map, Value};
 
 use super::db_store::{DbRow, DbStatement, DbValue, MemoryDbStore};
 use super::embedding::EmbeddingBackend;
+use super::memory_index::{
+    MemoryDoc, MemoryIndex, MemoryIndexListRequest, MemoryIndexSearchRequest, StorageCodec,
+};
 use super::message_store::{MemoryMessageStore, MessageAdd, MessageFilter, MessageMetadata};
 use super::reranker::{RerankRequest, Reranker};
 use super::vector_store::{
@@ -281,6 +284,343 @@ impl MemoryVectorStore for InMemoryVectorStore {
         collection.metadata.extend(metadata.clone());
         Ok(())
     }
+}
+
+// ---- face 3: the memory index ----
+
+/// One stored document and the `(user_id, scope_id)` it belongs to.
+#[derive(Clone, Debug)]
+struct IndexedDoc {
+    user_id: String,
+    scope_id: String,
+    /// `text` holds the encoded text, as upstream's KV value does; reads decode
+    /// it.
+    doc: MemoryDoc,
+}
+
+/// An in-memory [`MemoryIndex`].
+///
+/// # Divergences
+///
+/// 1. **One map, not a KV store plus a vector collection per type.** Upstream's
+///    `SimpleMemoryIndex` keeps each document as a JSON blob under
+///    `UMD/{user}/{scope}/{id}` and one id-tracking list per type; the double
+///    keeps both halves in one insertion-ordered `Vec`. The observable contract
+///    — add, overwrite by id, list in add order, filter by `mem_types` — is the
+///    same.
+/// 2. **`search` scores by word overlap**, not by vector distance, and ranks
+///    every type's documents in one pass rather than per collection. Enough to
+///    order documents a test composed; no similarity structure.
+/// 3. **`add_memories` requires an embedding model, and `search` answers `[]`
+///    without one** — both exactly upstream's guards (`simple_memory_index.py:255-263`,
+///    `:296-302`). The model itself is never called (divergence 2).
+/// 4. **`set_storage_codec` is honored** — text is encoded on write and decoded
+///    on read through the injected codec, as `SimpleMemoryIndex` does
+///    (`:276`, `:341`), so a test can observe the ciphertext.
+/// 5. **`list_memories` sorts by `(type order, timestamp desc)` only when
+///    `mem_types` is given**, as upstream does (`:452-454`); otherwise the add
+///    order stands. `offset`/`limit` slice the result the way Python's
+///    `docs[offset:offset + limit]` does, with negatives clamped to `0`.
+/// 6. **Collections are not modeled**, so `_ensure_collection`'s schema work and
+///    the per-type collection naming have no counterpart; nothing observable to
+///    the managers crosses that boundary.
+#[derive(Default)]
+pub struct InMemoryMemoryIndex {
+    docs: Mutex<Vec<IndexedDoc>>,
+    codec: Mutex<Option<Arc<dyn StorageCodec>>>,
+    embedding: Mutex<Option<Arc<dyn EmbeddingBackend>>>,
+}
+
+impl InMemoryMemoryIndex {
+    /// An empty index, with no codec and no embedding model.
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    /// How many documents the index holds, for assertions.
+    pub fn len(&self) -> usize {
+        self.docs.lock().expect("lock").len()
+    }
+
+    /// Whether the index holds no documents.
+    pub fn is_empty(&self) -> bool {
+        self.len() == 0
+    }
+
+    /// `AesStorageCodec.encode` as `add_memories` applies it (`:276`).
+    fn encode(&self, text: &str) -> Result<String, BaseError> {
+        match self.codec.lock().expect("lock").clone() {
+            Some(codec) => codec.encode(text),
+            None => Ok(text.to_string()),
+        }
+    }
+
+    /// The decode half (`:341`), and the document text a read answers.
+    fn decode(&self, text: &str) -> Result<String, BaseError> {
+        match self.codec.lock().expect("lock").clone() {
+            Some(codec) => codec.decode(text),
+            None => Ok(text.to_string()),
+        }
+    }
+
+    fn has_embedding(&self) -> bool {
+        self.embedding.lock().expect("lock").is_some()
+    }
+
+    /// The stored documents of one `(user, scope)`, in add order.
+    fn docs_for(&self, user_id: &str, scope_id: &str) -> Vec<MemoryDoc> {
+        self.docs
+            .lock()
+            .expect("lock")
+            .iter()
+            .filter(|indexed| indexed.user_id == user_id && indexed.scope_id == scope_id)
+            .map(|indexed| indexed.doc.clone())
+            .collect()
+    }
+
+    /// Whether `mem_types` admits `mem_type` — the empty filter means "every
+    /// type" (`:434`, `:452`).
+    fn admits(mem_types: Option<&[String]>, mem_type: &str) -> bool {
+        match mem_types {
+            Some(types) => types.is_empty() || types.iter().any(|wanted| wanted == mem_type),
+            None => true,
+        }
+    }
+}
+
+#[async_trait]
+impl MemoryIndex for InMemoryMemoryIndex {
+    fn set_storage_codec(&self, codec: Arc<dyn StorageCodec>) {
+        *self.codec.lock().expect("lock") = Some(codec);
+    }
+
+    fn set_embedding_model(&self, model: Arc<dyn EmbeddingBackend>) {
+        *self.embedding.lock().expect("lock") = Some(model);
+    }
+
+    async fn add_memories(
+        &self,
+        user_id: &str,
+        scope_id: &str,
+        memories: &[MemoryDoc],
+    ) -> Result<(), BaseError> {
+        // `if not memories: return` (`:242-243`).
+        if memories.is_empty() {
+            return Ok(());
+        }
+        // `if self._embedding_model: … else: raise` (`:248-263`).
+        if !self.has_embedding() {
+            return Err(
+                StatusCodeTemplate::new(StatusCode::MemoryAddMemoryExecutionError)
+                    .with("memory_type", Value::String("vector store".to_string()))
+                    .with(
+                        "error_msg",
+                        Value::String(
+                            "vector store failed: embedding model not initialized".to_string(),
+                        ),
+                    )
+                    .build("in-memory index has no embedding model"),
+            );
+        }
+
+        for doc in memories {
+            let mut stored = doc.clone();
+            stored.text = self.encode(&doc.text)?;
+
+            let mut docs = self.docs.lock().expect("lock");
+            // The KV write overwrites by id and the id tracking keeps one entry
+            // (`:270-281`, `:118-131`), so an existing id is replaced in place.
+            match docs.iter_mut().find(|indexed| {
+                indexed.user_id == user_id
+                    && indexed.scope_id == scope_id
+                    && indexed.doc.id == doc.id
+            }) {
+                Some(indexed) => indexed.doc = stored,
+                None => docs.push(IndexedDoc {
+                    user_id: user_id.to_string(),
+                    scope_id: scope_id.to_string(),
+                    doc: stored,
+                }),
+            }
+        }
+        Ok(())
+    }
+
+    async fn update_memories(
+        &self,
+        user_id: &str,
+        scope_id: &str,
+        memories: &[MemoryDoc],
+    ) -> Result<(), BaseError> {
+        // `update_memories` deletes then adds (`:351-357`).
+        if memories.is_empty() {
+            return Ok(());
+        }
+        let ids: Vec<String> = memories.iter().map(|doc| doc.id.clone()).collect();
+        self.delete_memories(user_id, scope_id, &ids).await?;
+        self.add_memories(user_id, scope_id, memories).await
+    }
+
+    async fn delete_memories(
+        &self,
+        user_id: &str,
+        scope_id: &str,
+        ids: &[String],
+    ) -> Result<(), BaseError> {
+        self.docs.lock().expect("lock").retain(|indexed| {
+            !(indexed.user_id == user_id
+                && indexed.scope_id == scope_id
+                && ids.iter().any(|wanted| wanted == &indexed.doc.id))
+        });
+        Ok(())
+    }
+
+    async fn delete_by_user_and_scope(
+        &self,
+        user_id: &str,
+        scope_id: &str,
+    ) -> Result<(), BaseError> {
+        self.docs
+            .lock()
+            .expect("lock")
+            .retain(|indexed| !(indexed.user_id == user_id && indexed.scope_id == scope_id));
+        Ok(())
+    }
+
+    async fn search(
+        &self,
+        request: MemoryIndexSearchRequest<'_>,
+    ) -> Result<Vec<(MemoryDoc, f64)>, BaseError> {
+        // `if not self._embedding_model: … return []` (`:296-302`).
+        if !self.has_embedding() {
+            return Ok(Vec::new());
+        }
+
+        let mut results: Vec<(MemoryDoc, f64)> = Vec::new();
+        for doc in self.docs_for(request.user_id, request.scope_id) {
+            if !Self::admits(request.mem_types, &doc.type_) {
+                continue;
+            }
+            let text = self.decode(&doc.text)?;
+            let score = word_overlap(request.query, &text);
+            results.push((MemoryDoc { text, ..doc }, score));
+        }
+
+        // Best first, ties by add order (`sort_by` is stable); `results[:top_k]`.
+        results.sort_by(|left, right| {
+            right
+                .1
+                .partial_cmp(&left.1)
+                .unwrap_or(std::cmp::Ordering::Equal)
+        });
+        let top_k = if request.top_k < 0 {
+            0
+        } else {
+            request.top_k as usize
+        };
+        results.truncate(top_k);
+        Ok(results)
+    }
+
+    async fn get_by_id(
+        &self,
+        user_id: &str,
+        scope_id: &str,
+        mem_id: &str,
+    ) -> Result<Option<MemoryDoc>, BaseError> {
+        let stored = self
+            .docs
+            .lock()
+            .expect("lock")
+            .iter()
+            .find(|indexed| {
+                indexed.user_id == user_id
+                    && indexed.scope_id == scope_id
+                    && indexed.doc.id == mem_id
+            })
+            .map(|indexed| indexed.doc.clone());
+        match stored {
+            None => Ok(None),
+            Some(doc) => Ok(Some(MemoryDoc {
+                text: self.decode(&doc.text)?,
+                ..doc
+            })),
+        }
+    }
+
+    async fn list_memories(
+        &self,
+        request: MemoryIndexListRequest<'_>,
+    ) -> Result<Vec<MemoryDoc>, BaseError> {
+        let mut docs = Vec::new();
+        for doc in self.docs_for(request.user_id, request.scope_id) {
+            // `if not mem_types or doc.type in mem_types` (`:452`).
+            if !Self::admits(request.mem_types, &doc.type_) {
+                continue;
+            }
+            docs.push(MemoryDoc {
+                text: self.decode(&doc.text)?,
+                ..doc
+            });
+        }
+
+        // `if mem_types: docs.sort(key=lambda d: (type_order, -timestamp))`
+        // (`:452-454`) — the type order is the caller's filter order.
+        if let Some(types) = request.mem_types {
+            if !types.is_empty() {
+                let position = |mem_type: &str| {
+                    types
+                        .iter()
+                        .position(|wanted| wanted == mem_type)
+                        .unwrap_or(usize::MAX)
+                };
+                docs.sort_by(|left, right| {
+                    position(&left.type_)
+                        .cmp(&position(&right.type_))
+                        .then(right.timestamp.cmp(&left.timestamp))
+                });
+            }
+        }
+
+        // `docs[offset:offset + limit]` (`:455`) — a negative bound is `0`.
+        let start = if request.offset < 0 {
+            0
+        } else {
+            request.offset as usize
+        };
+        let limit = if request.limit < 0 {
+            0
+        } else {
+            request.limit as usize
+        };
+        Ok(docs.into_iter().skip(start).take(limit).collect())
+    }
+
+    async fn list_user_scopes(&self) -> Result<Vec<(String, String)>, BaseError> {
+        let mut scopes: Vec<(String, String)> = Vec::new();
+        for indexed in self.docs.lock().expect("lock").iter() {
+            let pair = (indexed.user_id.clone(), indexed.scope_id.clone());
+            if !scopes.contains(&pair) {
+                scopes.push(pair);
+            }
+        }
+        Ok(scopes)
+    }
+}
+
+/// The share of the query's words that occur in `document` — the double's
+/// stand-in for a similarity score, shared with [`StaticReranker`].
+fn word_overlap(query: &str, document: &str) -> f64 {
+    let query_words: Vec<&str> = query.split_whitespace().collect();
+    if query_words.is_empty() {
+        return 0.0;
+    }
+    let document_words: Vec<&str> = document.split_whitespace().collect();
+    let hits = query_words
+        .iter()
+        .filter(|word| document_words.contains(word))
+        .count();
+    hits as f64 / query_words.len() as f64
 }
 
 // ---- face 4: the embedding model ----
@@ -709,19 +1049,9 @@ impl StaticReranker {
 #[async_trait]
 impl Reranker for StaticReranker {
     async fn rerank(&self, request: RerankRequest<'_>) -> Result<BTreeMap<String, f64>, BaseError> {
-        let query_words: Vec<&str> = request.query.split_whitespace().collect();
         let mut scores = BTreeMap::new();
         for document in request.documents {
-            let score = if query_words.is_empty() {
-                0.0
-            } else {
-                let document_words: Vec<&str> = document.split_whitespace().collect();
-                let hits = query_words
-                    .iter()
-                    .filter(|word| document_words.contains(word))
-                    .count();
-                hits as f64 / query_words.len() as f64
-            };
+            let score = word_overlap(request.query, document);
             scores.insert(document.clone(), score);
         }
         Ok(scores)
@@ -962,6 +1292,272 @@ mod tests {
         assert_eq!(store.get_schema_version().await.unwrap(), None);
         store.set_schema_version(2).await.unwrap();
         assert_eq!(store.get_schema_version().await.unwrap(), Some(2));
+    }
+
+    /// A codec the index's tests can decode — `encode` tags, `decode` untags
+    /// (the real codec's shape is `AesStorageCodec`'s business).
+    struct TagCodec;
+
+    impl StorageCodec for TagCodec {
+        fn encode(&self, text: &str) -> Result<String, BaseError> {
+            Ok(format!("enc:{text}"))
+        }
+
+        fn decode(&self, data: &str) -> Result<String, BaseError> {
+            Ok(data.strip_prefix("enc:").unwrap_or(data).to_string())
+        }
+    }
+
+    fn memory_doc(id: &str, mem_type: &str, text: &str, at: i64) -> MemoryDoc {
+        MemoryDoc {
+            id: id.to_string(),
+            text: text.to_string(),
+            type_: mem_type.to_string(),
+            timestamp: DateTime::from_timestamp(at, 0).unwrap(),
+            fields: BTreeMap::new(),
+        }
+    }
+
+    fn index_with_embedding() -> InMemoryMemoryIndex {
+        let index = InMemoryMemoryIndex::new();
+        index.set_embedding_model(Arc::new(DeterministicEmbedding::new(4)));
+        index
+    }
+
+    #[tokio::test]
+    async fn memory_index_stores_reads_and_overwrites_by_id() {
+        let index = index_with_embedding();
+        assert!(index.is_empty());
+
+        index
+            .add_memories(
+                "u1",
+                "s1",
+                &[
+                    memory_doc("m1", "summary", "they discussed tea", 10),
+                    memory_doc("m2", "summary", "they discussed books", 20),
+                ],
+            )
+            .await
+            .unwrap();
+        assert_eq!(index.len(), 2);
+
+        let doc = index.get_by_id("u1", "s1", "m1").await.unwrap().unwrap();
+        assert_eq!(doc.text, "they discussed tea");
+        assert_eq!(doc.type_, "summary");
+        assert!(index
+            .get_by_id("u1", "s1", "absent")
+            .await
+            .unwrap()
+            .is_none());
+        assert!(index.get_by_id("u2", "s1", "m1").await.unwrap().is_none());
+
+        // Re-adding an id overwrites in place (`:270-281`).
+        index
+            .add_memories("u1", "s1", &[memory_doc("m1", "summary", "rewritten", 30)])
+            .await
+            .unwrap();
+        assert_eq!(index.len(), 2);
+        assert_eq!(
+            index
+                .get_by_id("u1", "s1", "m1")
+                .await
+                .unwrap()
+                .unwrap()
+                .text,
+            "rewritten"
+        );
+
+        // `list_user_scopes` (`:479`).
+        assert_eq!(
+            index.list_user_scopes().await.unwrap(),
+            vec![("u1".to_string(), "s1".to_string())]
+        );
+    }
+
+    #[tokio::test]
+    async fn memory_index_guards_search_and_add_on_the_embedding_model() {
+        // `:296-302` and `:255-263` (divergence 3).
+        let index = InMemoryMemoryIndex::new();
+        let results = index
+            .search(MemoryIndexSearchRequest {
+                user_id: "u1",
+                scope_id: "s1",
+                query: "tea",
+                mem_types: None,
+                top_k: 10,
+            })
+            .await
+            .unwrap();
+        assert!(results.is_empty());
+
+        let err = index
+            .add_memories("u1", "s1", &[memory_doc("m1", "summary", "text", 10)])
+            .await
+            .expect_err("no embedding model");
+        assert_eq!(err.code(), 158002);
+    }
+
+    #[tokio::test]
+    async fn memory_index_search_ranks_by_overlap_and_honors_top_k() {
+        let index = index_with_embedding();
+        index
+            .add_memories(
+                "u1",
+                "s1",
+                &[
+                    memory_doc("m1", "summary", "tea and books", 10),
+                    memory_doc("m2", "summary", "tea", 20),
+                    memory_doc("m3", "user_profile", "books", 30),
+                ],
+            )
+            .await
+            .unwrap();
+
+        let results = index
+            .search(MemoryIndexSearchRequest {
+                user_id: "u1",
+                scope_id: "s1",
+                query: "tea books",
+                mem_types: Some(&["summary".to_string()]),
+                top_k: 1,
+            })
+            .await
+            .unwrap();
+
+        // `m1` matches both query words; `m3` is filtered out by `mem_types`.
+        assert_eq!(results.len(), 1);
+        assert_eq!(results[0].0.id, "m1");
+        assert_eq!(results[0].1, 1.0);
+    }
+
+    #[tokio::test]
+    async fn memory_index_lists_in_add_order_or_by_type_then_time() {
+        let index = index_with_embedding();
+        index
+            .add_memories(
+                "u1",
+                "s1",
+                &[
+                    memory_doc("m1", "summary", "old", 10),
+                    memory_doc("m2", "user_profile", "p", 20),
+                    memory_doc("m3", "summary", "new", 30),
+                ],
+            )
+            .await
+            .unwrap();
+
+        // No `mem_types`: the add order stands (`:452`).
+        let all = index
+            .list_memories(MemoryIndexListRequest {
+                user_id: "u1",
+                scope_id: "s1",
+                offset: 0,
+                limit: 10,
+                mem_types: None,
+            })
+            .await
+            .unwrap();
+        assert_eq!(
+            all.iter().map(|doc| doc.id.as_str()).collect::<Vec<_>>(),
+            vec!["m1", "m2", "m3"]
+        );
+
+        // With `mem_types`: their order first, then newest first (`:452-454`).
+        let summaries = index
+            .list_memories(MemoryIndexListRequest {
+                user_id: "u1",
+                scope_id: "s1",
+                offset: 0,
+                limit: 10,
+                mem_types: Some(&["summary".to_string()]),
+            })
+            .await
+            .unwrap();
+        assert_eq!(
+            summaries
+                .iter()
+                .map(|doc| doc.id.as_str())
+                .collect::<Vec<_>>(),
+            vec!["m3", "m1"]
+        );
+
+        // `offset`/`limit` slice (`:455`).
+        let page = index
+            .list_memories(MemoryIndexListRequest {
+                user_id: "u1",
+                scope_id: "s1",
+                offset: 1,
+                limit: 1,
+                mem_types: None,
+            })
+            .await
+            .unwrap();
+        assert_eq!(page.len(), 1);
+        assert_eq!(page[0].id, "m2");
+    }
+
+    #[tokio::test]
+    async fn memory_index_round_trips_through_the_injected_codec() {
+        // Divergence 4 — `set_storage_codec` (`:276`) encodes on write, reads
+        // decode (`:341`).
+        let index = index_with_embedding();
+        index.set_storage_codec(Arc::new(TagCodec));
+        index
+            .add_memories("u1", "s1", &[memory_doc("m1", "summary", "plain", 10)])
+            .await
+            .unwrap();
+
+        assert_eq!(
+            index
+                .get_by_id("u1", "s1", "m1")
+                .await
+                .unwrap()
+                .unwrap()
+                .text,
+            "plain"
+        );
+    }
+
+    #[tokio::test]
+    async fn memory_index_updates_and_deletes() {
+        let index = index_with_embedding();
+        index
+            .add_memories(
+                "u1",
+                "s1",
+                &[
+                    memory_doc("m1", "summary", "before", 10),
+                    memory_doc("m2", "summary", "other", 20),
+                ],
+            )
+            .await
+            .unwrap();
+
+        // `update_memories` deletes then adds (`:351-357`).
+        index
+            .update_memories("u1", "s1", &[memory_doc("m1", "summary", "after", 30)])
+            .await
+            .unwrap();
+        assert_eq!(
+            index
+                .get_by_id("u1", "s1", "m1")
+                .await
+                .unwrap()
+                .unwrap()
+                .text,
+            "after"
+        );
+        assert_eq!(index.len(), 2);
+
+        index
+            .delete_memories("u1", "s1", &["m1".to_string()])
+            .await
+            .unwrap();
+        assert_eq!(index.len(), 1);
+
+        index.delete_by_user_and_scope("u1", "s1").await.unwrap();
+        assert!(index.is_empty());
     }
 
     #[tokio::test]
