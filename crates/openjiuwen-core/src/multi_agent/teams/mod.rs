@@ -8,15 +8,15 @@
 //! | `make_team_session` | [`make_team_session`] | M14 ✅ |
 //! | `standalone_invoke_context` | [`with_standalone_invoke_context`] | M14 ✅ |
 //! | `standalone_stream_context` | [`with_standalone_stream_context`] | M14 ✅ |
-//! | `HandoffTeam` | `handoff::HandoffTeam`（`multi_agent::teams::handoff`） | 待 M18 |
-//! | `HandoffTeamConfig` | 同上 | M15 ✅ |
+//! | `HandoffTeam` | [`handoff::HandoffTeam`] | M18 ✅ |
+//! | `HandoffTeamConfig` | [`HandoffTeamConfig`] | M15 ✅ |
 //! | `HandoffConfig` / `HandoffRoute` | `handoff::handoff_config` | M15 ✅ |
-//! | `HandoffSignal` | `handoff::handoff_signal` | M15 ✅ |
-//! | `HandoffOrchestrator` | `handoff::handoff_orchestrator` | 待 M17 |
-//! | `TeamInterruptSignal` | `handoff::interrupt` | M15 ✅ |
-//! | `HierarchicalToolsTeam`（Python 里是 `HierarchicalTeam` 的别名） | `hierarchical_tools::HierarchicalToolsTeam` | 待 M19 |
+//! | `HandoffSignal` | [`HandoffSignal`] | M15 ✅ |
+//! | `HandoffOrchestrator` | `handoff::handoff_orchestrator` | M17 ✅ |
+//! | `TeamInterruptSignal` | [`TeamInterruptSignal`] | M15 ✅ |
+//! | `HierarchicalToolsTeam`（Python 里是 `HierarchicalTeam` 的别名） | [`HierarchicalToolsTeam`] | M19 ✅ |
 //! | `HierarchicalMsgbusTeam`（同上） | `hierarchical_msgbus::HierarchicalMsgbusTeam` | 待 M20 |
-//! | `HierarchicalTeamConfig` | 两个 `hierarchical_*/hierarchical_config` 各一份 | 待 M19 / M20 |
+//! | `HierarchicalTeamConfig` | 两个 `hierarchical_*/hierarchical_config` 各一份 | M19 ✅ / 待 M20 |
 //! | `SupervisorAgent` | `hierarchical_msgbus::SupervisorAgent` | 待 M20 |
 //!
 //! **命名分歧**：Python 两个分层团队在各自包里都叫 `HierarchicalTeam`，靠包名
@@ -27,11 +27,13 @@
 //! 层位：第 4 层（随 `multi_agent`）。
 
 pub mod handoff;
+pub mod hierarchical_tools;
 pub mod utils;
 
 pub use handoff::{
     HandoffConfig, HandoffRoute, HandoffSignal, HandoffTeamConfig, TeamInterruptSignal,
 };
+pub use hierarchical_tools::{HierarchicalTeamConfig, HierarchicalToolsTeam};
 pub use utils::{
     make_team_session, with_standalone_invoke_context, with_standalone_stream_context,
 };
