@@ -88,3 +88,10 @@ chrono = { version = "0.4", default-features = false, features = ["clock", "std"
 # (core/session/checkpointer). `bundled` ships a bundled libsqlite3-sys so the
 # host needs no system libsqlite3 — the C source is compiled in.
 rusqlite = { version = "0.32", features = ["bundled"] }
+# notify / fs2: the two local facilities of the lite (file-shaped) memory engine
+# (memory/lite/manager.rs, decision D12). notify is the watchdog stand-in for
+# `sync.watch` — an externally edited `.md` flips `dirty`, so the next search
+# sees it; fs2's `flock` is the `fcntl` stand-in that serializes the
+# config-change index rebuild across processes sharing one memory.db.
+notify = "6"
+fs2 = "0.4"

@@ -57,6 +57,11 @@ base64 = "0.22"
 # (session/checkpointer). `bundled` libsqlite3-sys is compiled in via the
 # workspace dep so the host needs no system libsqlite3.
 rusqlite = { workspace = true }
+# notify / fs2: the two local facilities of the lite memory engine
+# (memory/lite/manager.rs, D12) — a file watcher for `sync.watch` and an
+# advisory file lock for the cross-process rebuild. See the workspace manifest.
+notify = { workspace = true }
+fs2 = { workspace = true }
 # aes-gcm: AesStorageCodec — the long-term memory engine's AES-256-GCM storage
 # codec (memory/long_term/codec/, decision D9). Pure-Rust RustCrypto, no native
 # dependency; the default `getrandom` feature supplies the nonce RNG. Upstream

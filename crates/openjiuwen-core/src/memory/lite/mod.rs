@@ -43,6 +43,7 @@ pub mod conflict_types;
 pub mod embeddings;
 pub mod frontmatter;
 pub mod internal;
+pub mod manager;
 #[cfg(test)]
 pub mod testing;
 pub mod types;
