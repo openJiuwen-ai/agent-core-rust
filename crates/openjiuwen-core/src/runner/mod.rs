@@ -8,7 +8,6 @@
 
 pub(crate) mod agent_team_bridge;
 pub(crate) mod callback;
-pub(crate) mod mq;
 pub(crate) mod resource;
 pub(crate) mod runner;
 pub(crate) mod server_adapter;

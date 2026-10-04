@@ -9,7 +9,7 @@ use tokio::sync::RwLock;
 use crate::common::exception::{build_error, BaseError, StatusCode};
 use crate::common::result::{Error as RError, Ok as ROk, Result as RResult};
 use crate::runner::callback::CallbackFramework;
-use super::mq::LocalMessageQueue;
+use crate::common::message_queue::LocalMessageQueue;
 use super::resource::ResourceMgr;
 #[cfg(test)]
 use super::resource::AgentFactory;

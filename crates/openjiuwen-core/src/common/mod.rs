@@ -4,6 +4,7 @@ pub mod result;
 pub mod tag_match_strategy;
 pub mod llm_task_scope;
 pub mod logging;
+pub mod message_queue;
 pub mod reactive;
 pub mod gated_tool_call_keys;
 pub mod pending_remote_delegation_keys;
