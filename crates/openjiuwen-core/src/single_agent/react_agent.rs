@@ -98,6 +98,19 @@ pub struct ReActAgent {
     /// `None` (the default) leaves `init_memory_scope` a no-op; a host wires a
     /// concrete [`LongTermMemoryPort`] when the memory module is sunk.
     memory_port: Option<Arc<dyn LongTermMemoryPort>>,
+    /// Optional custom tool dispatcher (python `self._ability_manager` when a
+    /// subclass replaces it — e.g. `SupervisorAgent`'s `P2PAbilityManager`).
+    ///
+    /// Python's loop always reads `self._ability_manager`, so a subclass can
+    /// swap the dispatcher by assigning the field. Rust's loop reads the
+    /// concrete `ability_manager` field, so this is the injection point that
+    /// expresses the same swap: when `Some`, the ReAct loop asks *it* for
+    /// `list_tool_info` / `execute`; when `None` (every existing agent), the
+    /// loop uses `ability_manager` exactly as before. Registration mutators
+    /// (`add` / `add_tool`) keep going to `ability_manager` — the injected
+    /// dispatcher is expected to delegate the non-agent path back to it (see
+    /// `multi_agent`'s `P2PAbilityManager`).
+    tool_dispatch: Option<Box<dyn AbilityManager>>,
 }
 
 impl crate::single_agent::rail::AgentRef for ReActAgent {}
@@ -118,6 +131,7 @@ impl ReActAgent {
             callback_manager: AgentCallbackManager::new(card.id()),
             skill_util: None,
             memory_port: None,
+            tool_dispatch: None,
         };
         // java `BaseAgent` ctor calls `lazyInitSkill()`; with the default config
         // `sys_operation_id` is `None`, so this is a no-op here (parity).
@@ -139,6 +153,7 @@ impl ReActAgent {
             callback_manager: AgentCallbackManager::new(card.id()),
             skill_util: None,
             memory_port: None,
+            tool_dispatch: None,
         };
         // Parity with java ctor: lazy-init the skill registry if the config
         // carries a sys_operation_id. The prompt builder is intentionally left
@@ -147,6 +162,31 @@ impl ReActAgent {
         // applies a config explicitly.
         agent.lazy_init_skill();
         agent
+    }
+
+    /// Install a custom tool dispatcher (python: a subclass assigning
+    /// `self._ability_manager`). The ReAct loop then asks it for
+    /// `list_tool_info` / `execute` instead of the concrete
+    /// `ability_manager`; see the `tool_dispatch` field docs for the contract.
+    /// `None` (the default, and every pre-existing agent) keeps the old path.
+    pub fn set_tool_dispatch(&mut self, dispatch: Box<dyn AbilityManager>) -> &mut Self {
+        self.tool_dispatch = Some(dispatch);
+        self
+    }
+
+    /// The installed custom dispatcher, if any.
+    pub fn tool_dispatch(&self) -> Option<&dyn AbilityManager> {
+        self.tool_dispatch.as_deref()
+    }
+
+    /// The installed custom dispatcher, mutably — lets a host keep registering
+    /// abilities on a manager it moved into the loop (the `as_any_mut`
+    /// downcast is the caller's job).
+    pub fn tool_dispatch_mut(&mut self) -> Option<&mut (dyn AbilityManager + 'static)> {
+        match self.tool_dispatch.as_mut() {
+            Some(dispatch) => Some(&mut **dispatch),
+            None => None,
+        }
     }
 
     /// Configure the agent. Replaces config and resets LLM if provider changed.
@@ -1003,7 +1043,7 @@ impl ReActAgent {
             })
             .await;
 
-        let tools = self.ability_manager.list_tool_info();
+        let tools = active_dispatch(&self.ability_manager, &self.tool_dispatch).list_tool_info();
 
         // Invoke-scoped callback context (java builds one `AgentCallbackContext`
         // in `invoke()` and reuses it across BeforeInvoke, each model call, and
@@ -1153,8 +1193,7 @@ impl ReActAgent {
                     let _ = session
                         .write_stream(OutputSchema::tool_call(tool_name, args.clone(), tc_id))
                         .await;
-                    let entries = self
-                        .ability_manager
+                    let entries = active_dispatch(&self.ability_manager, &self.tool_dispatch)
                         .execute(
                             &ctx,
                             std::slice::from_ref(&effective),
@@ -1270,7 +1309,7 @@ impl ReActAgent {
             })
             .await;
 
-        let tools = self.ability_manager.list_tool_info();
+        let tools = active_dispatch(&self.ability_manager, &self.tool_dispatch).list_tool_info();
 
         // Invoke-scoped callback context (see react_loop_invoke for rationale:
         // agent/session/context left None due to borrow constraints; JniCallbackRail
@@ -1425,8 +1464,7 @@ impl ReActAgent {
                     let _ = session
                         .write_stream(OutputSchema::tool_call(tool_name, args.clone(), tc_id))
                         .await;
-                    let entries = self
-                        .ability_manager
+                    let entries = active_dispatch(&self.ability_manager, &self.tool_dispatch)
                         .execute(
                             &ctx,
                             std::slice::from_ref(&effective),
@@ -1574,6 +1612,20 @@ impl ReActAgent {
         ctx.inputs = inputs;
         ctx.exception = exception.map(|s| s.to_string());
         self.callback_manager.execute(event, ctx).await;
+    }
+}
+
+/// The ability manager the ReAct loop should ask for this iteration: the
+/// injected `tool_dispatch` when a host installed one, else the concrete
+/// `ability_manager`. Borrows both fields separately so the loop can still hold
+/// `&mut self` / `&mut session` while the returned reference is alive.
+fn active_dispatch<'a>(
+    fallback: &'a BaseAbilityManager,
+    custom: &'a Option<Box<dyn AbilityManager>>,
+) -> &'a dyn AbilityManager {
+    match custom {
+        Some(dispatch) => dispatch.as_ref(),
+        None => fallback,
     }
 }
 

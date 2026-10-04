@@ -588,6 +588,10 @@ impl AbilityManager for DuplexAbilityManager {
         self
     }
 
+    fn as_any_mut(&mut self) -> &mut dyn std::any::Any {
+        self
+    }
+
     fn list_tool_info(&self) -> Vec<ToolInfo> {
         // Merge the base registry's ToolInfo with the late-registered
         // `shared_tool_cards` (JNI `&self` path, 2c-β-4). Short lock to snapshot

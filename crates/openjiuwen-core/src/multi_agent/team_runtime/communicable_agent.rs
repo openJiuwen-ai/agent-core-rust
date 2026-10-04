@@ -55,7 +55,12 @@ const NOT_BOUND_MESSAGE: &str =
 /// let comm = CommunicableAgent::new();
 /// assert!(!comm.is_bound());
 /// ```
-#[derive(Debug, Default)]
+/// `Clone` 是 M20 的缝：[`P2PAbilityManager`] 持一份混入**快照**（Python 直接
+/// 把宿主 `self` 交出去，Rust 造不出那种形状），宿主在每次 `invoke` / `stream`
+/// 入口刷新它。两个字段都是可克隆的（`Weak` 的克隆仍指向同一分配）。
+///
+/// [`P2PAbilityManager`]: crate::multi_agent::teams::hierarchical_msgbus::P2PAbilityManager
+#[derive(Debug, Default, Clone)]
 pub struct CommunicableAgent {
     /// 绑定的运行时（弱引用，见差异 1）。
     runtime: Option<Weak<TeamRuntime>>,

@@ -15,9 +15,14 @@
 //! | `HandoffOrchestrator` | `handoff::handoff_orchestrator` | M17 ✅ |
 //! | `TeamInterruptSignal` | [`TeamInterruptSignal`] | M15 ✅ |
 //! | `HierarchicalToolsTeam`（Python 里是 `HierarchicalTeam` 的别名） | [`HierarchicalToolsTeam`] | M19 ✅ |
-//! | `HierarchicalMsgbusTeam`（同上） | `hierarchical_msgbus::HierarchicalMsgbusTeam` | 待 M20 |
-//! | `HierarchicalTeamConfig` | 两个 `hierarchical_*/hierarchical_config` 各一份 | M19 ✅ / 待 M20 |
-//! | `SupervisorAgent` | `hierarchical_msgbus::SupervisorAgent` | 待 M20 |
+//! | `HierarchicalMsgbusTeam`（同上） | [`HierarchicalMsgbusTeam`] | M20 ✅ |
+//! | `HierarchicalTeamConfig` | [`HierarchicalTeamConfig`]（msgbus 版） | M20 ✅ |
+//! | `SupervisorAgent` | [`SupervisorAgent`] | M20 ✅ |
+//!
+//! `HierarchicalTeamConfig` 是**同名不同物**：Python 门面 `teams/__init__.py` 的
+//! 这个名字取自 `hierarchical_msgbus`（`hierarchical_tools` 那份只在包内可见），
+//! Rust 照此办理——门面转出 msgbus 版，`hierarchical_tools` 那份仍从
+//! [`hierarchical_tools::HierarchicalTeamConfig`] 走。
 //!
 //! **命名分歧**：Python 两个分层团队在各自包里都叫 `HierarchicalTeam`，靠包名
 //! 区分（`teams/__init__.py` 用 `as` 起别名）；Rust 没有"同名单类型分居两模块"
@@ -27,13 +32,15 @@
 //! 层位：第 4 层（随 `multi_agent`）。
 
 pub mod handoff;
+pub mod hierarchical_msgbus;
 pub mod hierarchical_tools;
 pub mod utils;
 
 pub use handoff::{
     HandoffConfig, HandoffRoute, HandoffSignal, HandoffTeamConfig, TeamInterruptSignal,
 };
-pub use hierarchical_tools::{HierarchicalTeamConfig, HierarchicalToolsTeam};
+pub use hierarchical_msgbus::{HierarchicalMsgbusTeam, HierarchicalTeamConfig, SupervisorAgent};
+pub use hierarchical_tools::HierarchicalToolsTeam;
 pub use utils::{
     make_team_session, with_standalone_invoke_context, with_standalone_stream_context,
 };

@@ -102,6 +102,13 @@ pub trait AbilityManager: Send + Sync {
     /// impl carrying the MCP async-task result sink).
     fn as_any(&self) -> &dyn std::any::Any;
 
+    /// Mutable type-erased self. Same seam as [`AbilityManager::as_any`], for a
+    /// host that keeps the manager *behind* the trait object and must register
+    /// abilities on it after construction — the `ReActAgent` `tool_dispatch`
+    /// injection point (multi_agent's `SupervisorAgent` registers sub-agent
+    /// cards on a manager it moved into the loop). Each impl returns `self`.
+    fn as_any_mut(&mut self) -> &mut dyn std::any::Any;
+
     /// List all tool info for the LLM (java `listToolInfo()`).
     fn list_tool_info(&self) -> Vec<ToolInfo>;
 
@@ -335,6 +342,10 @@ impl BaseAbilityManager {
 #[async_trait]
 impl AbilityManager for BaseAbilityManager {
     fn as_any(&self) -> &dyn std::any::Any {
+        self
+    }
+
+    fn as_any_mut(&mut self) -> &mut dyn std::any::Any {
         self
     }
 
