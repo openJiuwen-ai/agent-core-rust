@@ -27,10 +27,17 @@ pub mod config;
 pub mod schema;
 pub mod team;
 pub mod team_runtime;
+pub mod teams;
 
 pub use config::TeamConfig;
 pub use schema::{EventDrivenTeamCard, TeamCard};
 pub use team::{AgentRef, BaseTeam, TeamCore};
+
+// 团队实现包（Python `multi_agent/teams/__init__.py` 的 `__all__`，按里程碑
+// 分批落地，见 [`teams`] 的表）；M14 先落 standalone 生命周期三助手。
+pub use teams::{
+    make_team_session, with_standalone_invoke_context, with_standalone_stream_context,
+};
 
 // 团队会话门面（M06 的 `session::agent_team`）；随 M13 的 `BaseTeam` 一并补齐
 // Python `__all__` 的其余两项。
