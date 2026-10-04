@@ -303,6 +303,19 @@ mod tests {
     }
 
     #[test]
+    fn a_different_key_decodes_to_the_ciphertext() {
+        // `test_encrypt_decrypt_with_different_keys_fails` — upstream's
+        // `crypt.decrypt` raises an authentication error; the codec's
+        // `try/except` answers the ciphertext unchanged (divergence 2), so the
+        // document survives the read instead of breaking it.
+        let codec = AesStorageCodec::new(key());
+        let other = AesStorageCodec::new(vec![0x24u8; AES_KEY_LENGTH]);
+
+        let encrypted = codec.encode("secret").unwrap();
+        assert_eq!(other.decode(&encrypted).unwrap(), encrypted);
+    }
+
+    #[test]
     fn hex_helpers_match_pythons() {
         assert_eq!(hex_encode(&[0x00, 0x0f, 0xa5, 0xff]), "000fa5ff");
         assert_eq!(

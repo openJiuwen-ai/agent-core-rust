@@ -1,0 +1,136 @@
+# memory 移植映射表（Python → Rust，Y00–Y25 一批）
+#
+# 为什么单独一份: 既有 docs/align/java_rust_pairs.tsv 的基准是 openjiuwen_extension
+# （Java），graph_workflow_pairs.tsv 与 multi_agent_pairs.tsv 各有自己的基线；
+# 本批的实现来源是 **Python** `openjiuwen/core/memory`（v0.1.19 系，13,430 行 /
+# 87 文件，见设计稿 §1.2）。四批文件不重叠，混进同一张表会污染各表自己的进度统计。
+#
+# 列: python_rel <TAB> rust_rel <TAB> status
+#   python_rel — 相对 `openjiuwen/core/`（Python 基准仓）
+#   rust_rel   — 相对 `crates/openjiuwen-core/src/`（本仓）；`-` 表示无对应
+#   status     — planned    待实施
+#                aligned    已对齐（Rust 侧已实现并通过对应测试）
+#                superseded 结构归并（两侧文件粒度不同：如包的 `__init__.py`
+#                           归入同名 `mod.rs`、被目录化替换；或 Rust 侧把上游
+#                           两个同名 helper 合成一件）
+#                noport     明确不移植（D8/D11 裁剪项、空包、不可移植）
+#
+# **粒度**：本表是**文件级**映射。**用例级**的不移植与差异账（哪条基准用例不移植、
+# 理由为何；哪条用例改了断言）记在设计稿
+# `~/code/hupii_docs/jiuwen-core-memory-rust化-方案与计划.md` §9 各里程碑行与 §1.3，
+# 本表不重复登记（表头下方"口径"一段给出主路径口径与四类裁剪项）。
+#
+# 维护规则: 每完成一个 commit（见设计稿 §9 的 Y 阶段表），把对应行的 planned 改为
+# aligned；lite（Y14–Y17）、graph（Y18–Y21）、external/dreaming（Y22–Y24）的行随
+# 各自阶段补入本表。
+# 校验: `bash docs/align/validate_memory_pairs.sh`
+#
+# # 口径（设计稿 D3 / §1.3）
+#
+# 测试**不作 1,078 用例逐条对齐**（multi_agent 批的 518 逐条口径在此不适用：源端
+# 体量约为其两倍，逐条边际收益低），改按**主路径**口径。裁剪四类，均不静默丢弃：
+#   1. 依赖**真后端**的用例（chroma / milvus / gauss / ES、`sqlite_vec` 原生扩展）
+#      —— 注入面下以替身覆盖协议形状，不验真检索质量；
+#   2. 纯 pydantic 序列化/校验细节（Rust derive 语义不同）；
+#   3. **`migration/**` 全部用例**（随 D11 整体不移植，见下方 noport 段）；
+#   4. `tests/system_tests/**` 与 `cli/**` 的端到端用例（依赖完整 harness 装配，
+#      超本批边界）。
+# **禁止**为过一个用例改生产代码（`parity-case-no-production-change`）：此种用例
+# 直接记「不移植」，并在设计稿 §9 对应里程碑行注明。
+#
+# ===== memory 根门面（Y01/Y12）=====
+memory/__init__.py	memory.rs	aligned
+memory/long_term_memory.py	memory/long_term/mod.rs	aligned
+
+# ===== config（Y03；graph.py 归 graph 批，见 Y18/Y21）=====
+memory/config/config.py	memory/long_term/config.rs	aligned
+memory/config/__init__.py	-	superseded
+# 上游 `config/__init__.py` 只是三条 re-export；Rust 侧由 `memory.rs` 与
+# `long_term/mod.rs` 的门面转出承接（同 `memory/__init__.py` 的形状）。
+
+# ===== codec（Y05）=====
+memory/codec/aes_storage_codec.py	memory/long_term/codec/aes_storage_codec.rs	aligned
+memory/codec/__init__.py	memory/long_term/codec/mod.rs	aligned
+
+# ===== common（Y04）=====
+memory/common/base.py	memory/long_term/common/memory_naming.rs	aligned
+memory/common/distributed_lock.py	memory/long_term/common/distributed_lock.rs	aligned
+memory/common/kv_prefix_registry.py	memory/long_term/common/kv_prefix_registry.rs	aligned
+memory/common/__init__.py	memory/long_term/common/mod.rs	aligned
+
+# ===== manage/index（Y08）=====
+memory/manage/__init__.py	memory/long_term/manage/mod.rs	aligned
+memory/manage/index/base_memory_manager.py	memory/long_term/manage/index/base_memory_manager.rs	aligned
+memory/manage/index/fragment_memory_manager.py	memory/long_term/manage/index/fragment_memory_manager.rs	aligned
+memory/manage/index/summary_manager.py	memory/long_term/manage/index/summary_manager.rs	aligned
+memory/manage/index/variable_manager.py	memory/long_term/manage/index/variable_manager.rs	aligned
+memory/manage/index/write_manager.py	memory/long_term/manage/index/write_manager.rs	aligned
+memory/manage/index/__init__.py	memory/long_term/manage/index/mod.rs	aligned
+
+# ===== manage/mem_model（Y09/Y10）=====
+memory/manage/mem_model/data_id_manager.py	memory/long_term/manage/mem_model/data_id_manager.rs	aligned
+memory/manage/mem_model/db_model.py	memory/long_term/manage/mem_model/db_model.rs	aligned
+memory/manage/mem_model/memory_unit.py	memory/long_term/manage/mem_model/memory_unit.rs	aligned
+memory/manage/mem_model/message_manager.py	memory/long_term/manage/mem_model/message_manager.rs	aligned
+memory/manage/mem_model/scope_user_mapping_manager.py	memory/long_term/manage/mem_model/scope_user_mapping_manager.rs	aligned
+memory/manage/mem_model/semantic_store.py	memory/long_term/manage/mem_model/semantic_store.rs	aligned
+memory/manage/mem_model/sql_db_store.py	memory/long_term/manage/mem_model/sql_db_store.rs	aligned
+memory/manage/mem_model/sql_message_store.py	memory/long_term/manage/mem_model/sql_message_store.rs	aligned
+memory/manage/mem_model/user_mem_store.py	memory/long_term/manage/mem_model/user_mem_store.rs	aligned
+memory/manage/mem_model/__init__.py	memory/long_term/manage/mem_model/mod.rs	aligned
+
+# ===== manage/search + manage/update（Y08）=====
+memory/manage/search/search_manager.py	memory/long_term/manage/search/search_manager.rs	aligned
+memory/manage/search/__init__.py	memory/long_term/manage/search/mod.rs	aligned
+memory/manage/update/mem_update_checker.py	memory/long_term/manage/update/mem_update_checker.rs	aligned
+memory/manage/update/__init__.py	memory/long_term/manage/update/mod.rs	aligned
+
+# ===== process/extract（Y11）=====
+memory/process/__init__.py	memory/long_term/process/mod.rs	aligned
+memory/process/extract/common.py	memory/long_term/process/extract/extract_params.rs	aligned
+memory/process/extract/generation.py	memory/long_term/process/extract/generation.rs	aligned
+memory/process/extract/long_term_memory_extractor.py	memory/long_term/process/extract/long_term_memory_extractor.rs	aligned
+memory/process/extract/memory_analyzer.py	memory/long_term/process/extract/memory_analyzer.rs	aligned
+memory/process/extract/__init__.py	memory/long_term/process/extract/mod.rs	aligned
+memory/process/refine/__init__.py	-	noport
+# 上游 `process/refine/` 是空包（只有一个 0 行的 `__init__.py`），无行为可移植。
+
+# ===== prompts（Y07）=====
+memory/prompts/prompt_applier.py	memory/long_term/prompts/prompt_applier.rs	aligned
+memory/prompts/__init__.py	memory/long_term/prompts/mod.rs	aligned
+
+# ===== migration（D11 裁撤；唯一保留件回迁 mem_model）=====
+memory/migration/__init__.py	-	noport
+memory/migration/migration_plan.py	-	noport
+memory/migration/run_migrations.py	-	noport
+memory/migration/migrator/__init__.py	-	noport
+memory/migration/migrator/index_version_migrator.py	-	noport
+memory/migration/migrator/kv_migrator.py	-	noport
+memory/migration/migrator/message_migrator.py	-	noport
+memory/migration/migrator/sql_migrator.py	-	noport
+memory/migration/migrator/vector_migrator.py	-	noport
+memory/migration/operation/__init__.py	-	noport
+memory/migration/operation/base_operation.py	-	noport
+memory/migration/operation/operation_registry.py	-	noport
+memory/migration/operation/operations.py	-	noport
+memory/migration/migrator/memory_meta_manager.py	memory/long_term/manage/mem_model/memory_meta_manager.rs	aligned
+# `migration/**` 整体不移植（D11：13 文件 / 1,858 行）。它不是业务能力而是持久化
+# 格式的向后兼容层，且当前不可观测：五张注册表运行时为空、五个 `run_*_migrations`
+# 走空表即返回、`register_store` 的迁移调用永不产生变更、`run_index_version_migrations`
+# 零调用点。唯一保留件是 `memory_meta_manager.py`（`memory_meta` 表薄 CRUD），随
+# Y10 迁入 `long_term/manage/mem_model/`，三处残留耦合按设计稿 §7.8 就地消解。
+
+# ===== 本批 Rust 侧独有（Python 无对位：注入面与门禁）=====
+# 下列文件是本批新增的**注入面**（D2：以 trait 消费 foundation 的接口形状，不移植
+# foundation 实现）与**架构门禁**，其"上游"是 `openjiuwen/core/foundation/store/**`
+# （§1.4.1 明确不在本批）或本仓规则，故不占本表行：
+#   - `memory/long_term_memory_contract.rs`：注入契约（§3.2 面 4 的引擎侧壳），
+#     取代上游单例 `LongTermMemory` 的取用面（D6）
+#   - `memory/memory_events.rs`：注入式事件汇（§3.2 面 8），取代 `runner.callback`
+#     的进程级回调（§1.4.5）
+#   - `memory/errors.rs`：`store` 层失败的翻译壳（上游 `store/` 侧异常）
+#   - `memory/storage/{mod,memory_index,vector_store,embedding,db_store,message_store,
+#     reranker,testing}.rs`：八个注入面（§3.2 面 1–7）与它们的替身；对应上游
+#     `foundation/store/**` 的接口，实现不移植（§1.4.1）
+#   - `memory/lite/workspace_view.rs`：面 9（工作区视图）——Y14 与 lite 同批
+#   - `tests/arch_memory_layers.rs`：§3.3 四条断言（十~十三）的机器门禁

@@ -2096,6 +2096,55 @@ mod tests {
         )
     }
 
+    /// A client answering the canned answers in order (the last one repeats)
+    /// — `generation.rs`'s scripted double, for the engine tests that need the
+    /// analyzer and the extractor to answer for real.
+    struct ScriptedClient {
+        responses: Vec<String>,
+        calls: Arc<Mutex<usize>>,
+    }
+
+    #[async_trait]
+    impl crate::models::client::BaseModelClient for ScriptedClient {
+        async fn invoke(
+            &self,
+            _model: &str,
+            _messages: &[BaseMessage],
+            _tools: Option<&[ToolInfo]>,
+        ) -> Result<AssistantMessage, BaseError> {
+            let mut calls = self.calls.lock().unwrap();
+            let index = (*calls).min(self.responses.len() - 1);
+            *calls += 1;
+            Ok(AssistantMessage::new(&self.responses[index]))
+        }
+
+        fn stream(
+            &self,
+            _model: &str,
+            _messages: &[BaseMessage],
+            _tools: Option<&[ToolInfo]>,
+        ) -> futures::stream::BoxStream<
+            'static,
+            Result<crate::models::AssistantMessageChunk, BaseError>,
+        > {
+            Box::pin(futures::stream::empty())
+        }
+    }
+
+    /// A model answering the canned answers in order, and the call counter.
+    fn scripted_model(responses: &[&str]) -> (Model, Arc<Mutex<usize>>) {
+        let calls = Arc::new(Mutex::new(0));
+        let model = Model::with_client(
+            Box::new(ScriptedClient {
+                responses: responses.iter().map(|r| r.to_string()).collect(),
+                calls: calls.clone(),
+            }),
+            ModelClientConfig::new("OpenAI", "stub", "https://stub/v1"),
+            None,
+        );
+        (model, calls)
+    }
+
     fn message(role: &str, content: &str) -> BaseMessage {
         BaseMessage {
             role: role.to_string(),
@@ -2108,9 +2157,13 @@ mod tests {
         }
     }
 
-    /// An engine with a KV store, an in-memory index and a message store — the
-    /// shape `register_store` builds for a caller that injects its index.
-    async fn engine() -> LongTermMemory {
+    /// An engine with a KV store, an in-memory index, an embedding model and a
+    /// message store — the shape `register_store` builds for a caller that
+    /// injects its index.
+    ///
+    /// `model` is the engine's base LLM; `None` is upstream's
+    /// "LLM is not initialized" state (`:587-598`).
+    async fn engine_with(model: Option<Model>) -> LongTermMemory {
         let mut engine = LongTermMemory::new();
         engine.set_memory_index(Arc::new(InMemoryMemoryIndex::new()));
         let kv_store: Arc<dyn BaseKVStore> =
@@ -2119,13 +2172,23 @@ mod tests {
             .register_store(
                 kv_store,
                 None,
-                None,
+                // `self._base_embed = embedding_model` (`:191`) — the index
+                // needs one to write documents (`_apply_scope_embedding`).
+                Some(Arc::new(DeterministicEmbedding::new(8))),
                 Some(Arc::new(InMemoryMessageStore::new())),
             )
             .await
             .expect("register store");
-        engine.set_base_llm(stub_model());
+        if let Some(model) = model {
+            engine.set_base_llm(model);
+        }
         engine
+    }
+
+    /// [`engine_with`] and the `{}`-answering [`stub_model`] — enough for the
+    /// paths that never reach the model.
+    async fn engine() -> LongTermMemory {
+        engine_with(Some(stub_model())).await
     }
 
     // ---- the pure helpers ----
@@ -2478,6 +2541,191 @@ mod tests {
         assert_eq!(result, AddMemResult::default());
     }
 
+    /// `test_normal_flow_returns_add_mem_result` — the whole write path: the
+    /// analyzer's variables and summary, the extractor's fragment, and the
+    /// result partitioned by unit type (`:637-687`).
+    #[tokio::test]
+    async fn the_normal_flow_returns_the_extracted_memories() {
+        let (model, calls) = scripted_model(&[
+            // `MemoryAnalyzer.analyze` (`:637-644`).
+            r#"{"has_key_information": true,
+                "variables": [{"variable_key": "姓名", "variable_value": "Tom"}],
+                "summary": "用户介绍了自己"}"#,
+            // `LongTermMemoryExtractor.extract_long_term_memory` (`:646-654`).
+            r#"{"user_profile": [{"content": "用户名叫Tom"}]}"#,
+        ]);
+        let engine = engine_with(Some(model)).await;
+        let messages = vec![message("user", "我是Tom"), message("assistant", "你好Tom")];
+        let agent_config = AgentMemoryConfig::default();
+
+        let result = engine
+            .add_messages_full(AddMessagesRequest {
+                messages: &messages,
+                agent_config: &agent_config,
+                user_id: "u1",
+                scope_id: "scope1",
+                session_id: "sess1",
+                timestamp: None,
+                gen_mem: true,
+                gen_mem_with_history_msg_num: 2,
+            })
+            .await
+            .expect("add messages");
+
+        // The analyzer, then the extractor.
+        assert_eq!(*calls.lock().unwrap(), 2);
+
+        // `variables=[var for var in write_result if … VARIABLE …]` (`:682`).
+        assert_eq!(result.variables.len(), 1);
+        assert_eq!(result.variables[0].variable_name, "姓名");
+        assert_eq!(result.variables[0].variable_mem, "Tom");
+        assert_eq!(result.variables[0].mem_type, MemoryType::Variable);
+
+        // … `user_profile` (`:683`).
+        assert_eq!(result.user_profile.len(), 1);
+        let profile = &result.user_profile[0];
+        assert_eq!(profile.content, "用户名叫Tom");
+        assert_eq!(profile.mem_type, MemoryType::UserProfile);
+        assert_eq!(profile.operation_type, Some(OperationType::Add));
+        assert!(!profile.timestamp.is_empty());
+        assert!(!profile.mem_id.is_empty(), "the id is generated");
+
+        // … `summary` (`:686`).
+        assert_eq!(result.summary.len(), 1);
+        assert_eq!(result.summary[0].summary, "用户介绍了自己");
+        assert_eq!(result.summary[0].mem_type, MemoryType::Summary);
+        assert!(
+            result.summary[0]
+                .message_mem_id
+                .as_deref()
+                .is_some_and(|id| !id.is_empty()),
+            "the summary names its message"
+        );
+        // The two fragment buckets the answer left out stay empty (`:684-685`).
+        assert!(result.semantic_memory.is_empty());
+        assert!(result.episodic_memory.is_empty());
+    }
+
+    /// `test_disable_long_term_mem_no_fragments` — `enable_long_term_mem=false`
+    /// stops after the analyzer (`generation.py:81-88`), so the summary and the
+    /// fragments never come back.
+    #[tokio::test]
+    async fn the_long_term_switch_keeps_only_the_variables() {
+        let (model, calls) = scripted_model(&[r#"{"has_key_information": true,
+                "variables": [{"variable_key": "姓名", "variable_value": "Tom"}],
+                "summary": "用户介绍了自己"}"#]);
+        let engine = engine_with(Some(model)).await;
+        let messages = vec![message("user", "我是Tom"), message("assistant", "你好")];
+        let mut agent_config = AgentMemoryConfig::default();
+        agent_config.enable_long_term_mem = false;
+
+        let result = engine
+            .add_messages_full(AddMessagesRequest {
+                messages: &messages,
+                agent_config: &agent_config,
+                user_id: "u1",
+                scope_id: "scope1",
+                session_id: "sess1",
+                timestamp: None,
+                gen_mem: true,
+                gen_mem_with_history_msg_num: 2,
+            })
+            .await
+            .expect("add messages");
+
+        assert_eq!(*calls.lock().unwrap(), 1, "the extractor never runs");
+        assert_eq!(result.variables.len(), 1);
+        assert!(result.user_profile.is_empty());
+        assert!(result.summary.is_empty(), "the summary is not built");
+    }
+
+    /// `test_llm_not_initialized_raises_error` — no base LLM and no scope
+    /// config naming one, so `_get_scope_llm` answers `None` and the guard
+    /// raises the add error (`:587-598`).
+    #[tokio::test]
+    async fn add_messages_without_an_llm_is_the_add_error() {
+        let engine = engine_with(None).await;
+        let messages = vec![message("user", "hello")];
+        let agent_config = AgentMemoryConfig::default();
+
+        let error = engine
+            .add_messages_full(AddMessagesRequest {
+                messages: &messages,
+                agent_config: &agent_config,
+                user_id: "u1",
+                scope_id: "scope1",
+                session_id: "sess1",
+                timestamp: None,
+                gen_mem: true,
+                gen_mem_with_history_msg_num: 2,
+            })
+            .await
+            .expect_err("no LLM is initialized");
+
+        // `MEMORY_ADD_MEMORY_EXECUTION_ERROR` (`:594-598`).
+        assert_eq!(error.code(), 158002);
+        assert_eq!(
+            error.params().get("error_msg"),
+            Some(&Value::from("LLM is not initialized"))
+        );
+        // The batch is not stored either — the guard runs before the writes.
+        assert!(engine
+            .get_recent_messages(RecentMessagesRequest {
+                user_id: "u1",
+                scope_id: "scope1",
+                session_id: "sess1",
+                num: 10,
+            })
+            .await
+            .expect("recent")
+            .is_empty());
+    }
+
+    /// The engine half of `test_session_id_in_memory`: a message is stored
+    /// under the session it arrived with and read back only from that session.
+    #[tokio::test]
+    async fn messages_are_read_back_per_session() {
+        let engine = engine().await;
+        let messages = vec![message("user", "hello"), message("assistant", "hi")];
+        let agent_config = AgentMemoryConfig::default();
+
+        engine
+            .add_messages_full(AddMessagesRequest {
+                messages: &messages,
+                agent_config: &agent_config,
+                user_id: "u1",
+                scope_id: "scope1",
+                session_id: "sess1",
+                timestamp: None,
+                gen_mem: false,
+                gen_mem_with_history_msg_num: 2,
+            })
+            .await
+            .expect("add messages");
+
+        let first = engine
+            .get_recent_messages(RecentMessagesRequest {
+                user_id: "u1",
+                scope_id: "scope1",
+                session_id: "sess1",
+                num: 10,
+            })
+            .await
+            .expect("recent");
+        assert_eq!(first.len(), 2);
+
+        let other = engine
+            .get_recent_messages(RecentMessagesRequest {
+                user_id: "u1",
+                scope_id: "scope1",
+                session_id: "sess2",
+                num: 10,
+            })
+            .await
+            .expect("recent");
+        assert!(other.is_empty(), "another session sees nothing");
+    }
+
     #[tokio::test]
     async fn the_contract_trait_delegates_to_the_engine() {
         // `impl LongTermMemory` (`long_term_memory_contract.rs`).
@@ -2603,6 +2851,25 @@ mod tests {
             })
             .await
             .expect("update");
+    }
+
+    /// `test_delete_mem_by_id_write_manager_not_init` — a manager-less engine
+    /// answers the delete error, not a panic (`:791-825`).
+    #[tokio::test]
+    async fn delete_mem_by_id_without_a_write_manager_is_the_delete_error() {
+        let mut engine = engine().await;
+        engine.write_manager = None;
+
+        let error = engine
+            .delete_mem_by_id("mem123", "u1", "scope1")
+            .await
+            .expect_err("no write manager");
+        // `MEMORY_DELETE_MEMORY_EXECUTION_ERROR` (`:810-825`).
+        assert_eq!(error.code(), 158003);
+        assert_eq!(
+            error.params().get("error_msg"),
+            Some(&Value::from("write manager is not initialized"))
+        );
     }
 
     #[tokio::test]
