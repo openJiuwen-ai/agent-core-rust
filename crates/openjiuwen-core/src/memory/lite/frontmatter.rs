@@ -110,7 +110,10 @@ pub fn rebuild_content_with_frontmatter(content: &str, fm: &Frontmatter) -> Stri
 
 /// Python `_extract_body` (`frontmatter.py:55`) — the text after the closing
 /// fence, or the whole (stripped) content when there is no frontmatter.
-fn extract_body(content: &str) -> String {
+///
+/// `pub(crate)` because the coding-memory tool ops import it, as upstream's
+/// `coding_memory_tool_ops.py:22` imports `_extract_body`.
+pub(crate) fn extract_body(content: &str) -> String {
     let content = content.trim();
     if !content.starts_with("---") {
         return content.to_string();

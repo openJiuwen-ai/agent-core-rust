@@ -8,6 +8,11 @@
 //! helpers the hybrid search is assembled from ([`split_query_tokens`],
 //! [`build_fts_query`], [`bm25_rank_to_score`], [`cosine_similarity`]).
 //!
+//! Divergence 10 adds the port's own file I/O: upstream's tool layer called
+//! `sys_operation.fs()`, which has no counterpart here (§7.3 — `lite` reads
+//! and writes its files itself), so the three members of that operation the
+//! tool layer used are mirrored next to `ensure_dir`.
+//!
 //! # Divergences (documented)
 //!
 //! 1. **`len(text)` counts code points, so [`estimate_tokens`] does too.**
@@ -44,8 +49,26 @@
 //!    the crate's is `[\p{Alphabetic}\p{M}\p{Nd}\p{Pc}]` against Python's
 //!    `[a-zA-Z0-9_]` plus Unicode word characters. The token *count* is capped
 //!    at 10 by upstream and here alike.
+//! 10. **The file-I/O mirrors live here.** `internal.py` has no I/O, but the
+//!    port's `lite` does its own (§7.3, `manager.rs` divergence 4), so the
+//!    three members of the local `sys_operation` filesystem the tool layer
+//!    reached through `sys_op.fs()` — [`read_text_file`], [`write_text_file`],
+//!    [`list_directory`] — are mirrored beside `ensure_dir`. They keep the
+//!    operation's *semantics*, including its quirks: `line_range` answers
+//!    nothing at all unless `0 < start <= end`; a write prepends a newline by
+//!    default upstream (callers below pass what each call site implied); the
+//!    write answers the number of bytes it wrote, not the file's size; and the
+//!    `permissions="644"` default is not applied (the port leaves the umask in
+//!    charge, as its other writes do). The same paragraph covers the three
+//!    `os.path` primitives the tool layer's path validation reads —
+//!    [`posix_basename`], [`posix_join`], [`posix_dirname`]: `os.path` is the
+//!    `posixpath` stdlib module, whose edge cases (a trailing separator makes
+//!    the basename empty; `dirname("/a")` is `""`) [`std::path`] does not
+//!    reproduce, and a resolved path is written to disk, so they are mirrored
+//!    literally rather than approximated.
 
 use std::collections::BTreeSet;
+use std::io::Write as _;
 use std::path::{Path, PathBuf};
 use std::sync::OnceLock;
 
@@ -72,6 +95,166 @@ pub fn ensure_dir(path: &str) -> std::io::Result<()> {
         std::fs::create_dir_all(path)?;
     }
     Ok(())
+}
+
+/// Python `FsOperation.read_file` in text mode — the read the tool layer used
+/// through `sys_operation` (divergence 10).
+///
+/// `line_range` is `(start, end)`, 1-based and inclusive, and the whole file is
+/// answered when it is `None`. Upstream's `_read_line_range` yields nothing at
+/// all when `start <= 0`, `end <= 0` or `start > end`, and the operation then
+/// answers the empty string; lines keep their terminators
+/// (`str.splitlines(True)` — the port splits on `'\n'`, as the rest of `lite`
+/// does).
+pub(crate) fn read_text_file(
+    path: &str,
+    line_range: Option<(i64, i64)>,
+) -> std::io::Result<String> {
+    let bytes = std::fs::read(path)?;
+    let content = String::from_utf8_lossy(&bytes).into_owned();
+
+    let Some((start, end)) = line_range else {
+        return Ok(content);
+    };
+    if start <= 0 || end <= 0 || start > end {
+        return Ok(String::new());
+    }
+
+    let mut selected = String::new();
+    for (index, line) in content.split_inclusive('\n').enumerate() {
+        let number = index as i64 + 1;
+        if number > end {
+            break;
+        }
+        if number >= start {
+            selected.push_str(line);
+        }
+    }
+    Ok(selected)
+}
+
+/// Python `FsOperation.write_file` in text mode — the write the tool layer used
+/// through `sys_operation` (divergence 10).
+///
+/// Parent directories are created (`_resolve_path(create_parent=True)`), the
+/// text gains a leading / trailing newline as asked, `append` picks between
+/// appending and truncating, and the answer is the **number of bytes written**
+/// (`WriteFileData.size`) rather than the file's size — the tool layer's
+/// `file_existed` reads exactly that.
+///
+/// The call sites below pass upstream's *defaults* where the Python call site
+/// omitted them, and those defaults are not what the names suggest:
+/// `prepend_newline` defaults to `True` (so a created memory file starts with a
+/// blank line) and `create_if_not_exist` to `True`.
+pub(crate) fn write_text_file(
+    path: &str,
+    content: &str,
+    prepend_newline: bool,
+    append_newline: bool,
+    append: bool,
+    create_if_not_exist: bool,
+) -> std::io::Result<usize> {
+    let target = Path::new(path);
+    if let Some(parent) = target.parent() {
+        if !parent.as_os_str().is_empty() {
+            std::fs::create_dir_all(parent)?;
+        }
+    }
+    if target.is_dir() {
+        return Err(std::io::Error::other(format!(
+            "Target path is a directory: {path}"
+        )));
+    }
+    if !create_if_not_exist && !target.exists() {
+        return Err(std::io::Error::other(format!(
+            "File does not exist: {path}"
+        )));
+    }
+
+    let mut text = content.to_string();
+    if prepend_newline {
+        text.insert(0, '\n');
+    }
+    if append_newline {
+        text.push('\n');
+    }
+
+    let mut options = std::fs::OpenOptions::new();
+    options.write(true).create(true);
+    if append {
+        options.append(true);
+    } else {
+        options.truncate(true);
+    }
+    options.open(target)?.write_all(text.as_bytes())?;
+    Ok(text.len())
+}
+
+/// Python `FsOperation.list_files(path, recursive=False)` reduced to what the
+/// coding tool's snapshot reads (divergence 10): one directory's
+/// `(name, is_directory)` pairs, sorted by name. A path that is not a
+/// directory is the `NotADirectoryError` upstream's `_list_items_internal_sync`
+/// raises.
+pub(crate) fn list_directory(dir: &str) -> std::io::Result<Vec<(String, bool)>> {
+    let mut entries = Vec::new();
+    for entry in std::fs::read_dir(dir)? {
+        let entry = entry?;
+        entries.push((
+            entry.file_name().to_string_lossy().into_owned(),
+            entry.file_type()?.is_dir(),
+        ));
+    }
+    entries.sort();
+    Ok(entries)
+}
+
+/// `posixpath.basename` — `path[path.rfind("/") + 1:]` (divergence 10).
+///
+/// The tool layer's path validation splits the model-supplied path with
+/// `os.path.basename` and dispatches on the result. [`std::path::Path`]'s
+/// `file_name` is *not* the same function: it ignores a trailing separator
+/// (`file_name("memory/")` is `Some("memory")`) where Python answers `""`, and
+/// the empty answer is what routes `"memory/"` to the plain join — so the port
+/// keeps Python's rule, which is one `rfind`.
+pub(crate) fn posix_basename(path: &str) -> &str {
+    match path.rfind('/') {
+        Some(index) => &path[index + 1..],
+        None => path,
+    }
+}
+
+/// `posixpath.join` over the components, left to right (divergence 10).
+///
+/// An absolute component replaces everything before it, an empty accumulator is
+/// just the component, and a separator is inserted unless the accumulator
+/// already ends in one. Every call site here joins absolute directories with a
+/// plain name or relative path, so the first rule only ever fires for `"/"`.
+pub(crate) fn posix_join(parts: &[&str]) -> String {
+    let mut joined = String::new();
+    for part in parts {
+        if part.starts_with('/') || joined.is_empty() {
+            joined = (*part).to_string();
+        } else if joined.ends_with('/') {
+            joined.push_str(part);
+        } else {
+            joined.push('/');
+            joined.push_str(part);
+        }
+    }
+    joined
+}
+
+/// `posixpath.dirname` — everything before the last separator, `""` when there
+/// is none (divergence 10).
+///
+/// `Path::parent` is not the same: it answers `Some("/")` for `"/a"` where
+/// Python answers `""`, and drops trailing components rather than only the last
+/// one.
+pub(crate) fn posix_dirname(path: &str) -> &str {
+    match path.rfind('/') {
+        Some(index) => &path[..index],
+        None => "",
+    }
 }
 
 /// Python `list_memory_files` (`internal.py:33`) — every `.md` file the engine
@@ -762,5 +945,120 @@ mod tests {
             list_memory_files(&workspace, Some(&extra), "memory"),
             Vec::<String>::new()
         );
+    }
+
+    #[test]
+    fn read_text_file_slices_the_line_range_like_the_local_operation() {
+        // divergence 10 — `_read_line_range`: 1-based, inclusive, terminators
+        // kept, and *nothing* when `start <= 0`, `end <= 0` or `start > end`.
+        let temp = TempDir::new("lite_read_text");
+        temp.write("a.md", "one\ntwo\nthree\n");
+        let path = temp.join("a.md").to_string_lossy().into_owned();
+
+        assert_eq!(read_text_file(&path, None).unwrap(), "one\ntwo\nthree\n");
+        assert_eq!(read_text_file(&path, Some((2, 3))).unwrap(), "two\nthree\n");
+        assert_eq!(read_text_file(&path, Some((1, 1))).unwrap(), "one\n");
+        assert_eq!(read_text_file(&path, Some((3, 9))).unwrap(), "three\n");
+        // `end = -1` is what `read_memory`'s helper passes for "through EOF";
+        // the operation answers nothing for it.
+        assert_eq!(read_text_file(&path, Some((2, -1))).unwrap(), "");
+        assert_eq!(read_text_file(&path, Some((0, 2))).unwrap(), "");
+        assert_eq!(read_text_file(&path, Some((3, 2))).unwrap(), "");
+
+        assert!(read_text_file(&temp.join("missing.md").to_string_lossy(), None).is_err());
+    }
+
+    #[test]
+    fn write_text_file_mirrors_the_flags_and_answers_the_byte_count() {
+        // divergence 10 — `prepend_newline` first, `append_newline` last, and
+        // the answer is `WriteFileData.size`, the length written.
+        let temp = TempDir::new("lite_write_text");
+        let path = temp.join("nested/a.md").to_string_lossy().into_owned();
+
+        // The coding write's create call site: prepend — upstream's default —
+        // and the parent directory is created on the way.
+        assert_eq!(
+            write_text_file(&path, "body", true, false, false, true).unwrap(),
+            5
+        );
+        assert_eq!(std::fs::read_to_string(&path).unwrap(), "\nbody");
+
+        // The append call site: `"\n\n" + body`, appended.
+        assert_eq!(
+            write_text_file(&path, "\n\nmore", true, false, true, true).unwrap(),
+            7
+        );
+        assert_eq!(std::fs::read_to_string(&path).unwrap(), "\nbody\n\n\nmore");
+
+        // The overwrite call site: verbatim.
+        assert_eq!(
+            write_text_file(&path, "again", false, false, false, true).unwrap(),
+            5
+        );
+        assert_eq!(std::fs::read_to_string(&path).unwrap(), "again");
+
+        // `create_if_not_exist=False` on a missing file is an error, not a
+        // create.
+        let missing = temp.join("missing.md").to_string_lossy().into_owned();
+        assert!(write_text_file(&missing, "x", true, false, false, false).is_err());
+        assert!(!temp.join("missing.md").exists());
+    }
+
+    #[test]
+    fn write_text_file_reports_a_zero_size_for_empty_content() {
+        // The tool layer's `file_existed` is `size > 0` — a claim about the
+        // content, not about the file.
+        let temp = TempDir::new("lite_write_empty");
+        let path = temp.join("a.md").to_string_lossy().into_owned();
+
+        assert_eq!(
+            write_text_file(&path, "", false, false, false, true).unwrap(),
+            0
+        );
+        assert_eq!(
+            write_text_file(&path, "", true, false, true, true).unwrap(),
+            1
+        );
+        assert_eq!(std::fs::read_to_string(&path).unwrap(), "\n");
+    }
+
+    #[test]
+    fn list_directory_answers_names_and_kind_or_an_error() {
+        // divergence 10 — one level, sorted, directories included.
+        let temp = TempDir::new("lite_list_dir");
+        temp.write("d/b.md", "b");
+        std::fs::create_dir_all(temp.join("d/sub")).unwrap();
+
+        assert_eq!(
+            list_directory(&temp.join("d").to_string_lossy()).unwrap(),
+            vec![("b.md".to_string(), false), ("sub".to_string(), true)]
+        );
+        assert!(list_directory(&temp.join("missing").to_string_lossy()).is_err());
+        assert!(list_directory(&temp.join("d/b.md").to_string_lossy()).is_err());
+    }
+
+    #[test]
+    fn the_posix_helpers_keep_pythons_edge_cases() {
+        // divergence 10 — `posixpath.basename` is one `rfind`, so a trailing
+        // separator leaves an empty basename (which `Path::file_name` would
+        // silently repair).
+        assert_eq!(posix_basename("a/b.md"), "b.md");
+        assert_eq!(posix_basename("b.md"), "b.md");
+        assert_eq!(posix_basename("memory/"), "");
+        assert_eq!(posix_basename("/"), "");
+        assert_eq!(posix_basename(""), "");
+
+        // `posixpath.dirname` answers "" rather than "/" for a top-level name.
+        assert_eq!(posix_dirname("/ws/memory/a.md"), "/ws/memory");
+        assert_eq!(posix_dirname("/a"), "");
+        assert_eq!(posix_dirname("a.md"), "");
+
+        // `posixpath.join`: the separator is only inserted when needed, and an
+        // absolute component replaces the accumulator.
+        assert_eq!(posix_join(&["/ws/memory", "a.md"]), "/ws/memory/a.md");
+        assert_eq!(posix_join(&["/ws/memory", "", "a.md"]), "/ws/memory/a.md");
+        assert_eq!(posix_join(&["", "a.md"]), "a.md");
+        assert_eq!(posix_join(&["/ws", "/abs.md"]), "/abs.md");
+        assert_eq!(posix_join(&["/ws/", "a.md"]), "/ws/a.md");
     }
 }

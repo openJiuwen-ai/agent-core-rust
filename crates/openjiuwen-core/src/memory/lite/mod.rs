@@ -13,14 +13,10 @@
 //! path-resolution view `lite` uses in place of a direct dependency on the
 //! harness workspace. Y14 added the six leaf modules below (settings, the chunk
 //! and write-result models, frontmatter, the path/file/hash/search helpers, and
-//! the embedding provider). The engine body arrives in Y15–Y17:
-//!
-//! ```text
-//! manager.rs                     ← lite/manager.py (1715, the heaviest file)
-//! memory_tool_context_base.rs / memory_tool_context.rs / coding_memory_tool_context.rs
-//! memory_tool_ops.rs / coding_memory_tool_ops.rs
-//! memory_tools.rs / coding_memory_tools.rs
-//! ```
+//! the embedding provider); Y15 added the engine body ([`manager`]) and Y16 the
+//! tool layer ([`memory_tool_context_base`] and its two contexts, the two ops
+//! modules, and the two bootstraps). The whole engine is now in place; Y17 adds
+//! the main-path cases.
 //!
 //! # Layout
 //!
@@ -35,15 +31,30 @@
 //! | [`frontmatter`] | `frontmatter.py` |
 //! | [`internal`] | `internal.py` |
 //! | [`embeddings`] | `embeddings.py` |
+//! | [`manager`] | `manager.py` (1715 lines, the heaviest file) |
+//! | [`memory_tool_context_base`] | `memory_tool_context_base.py` |
+//! | [`memory_tool_context`] | `memory_tool_context.py` |
+//! | [`coding_memory_tool_context`] | `coding_memory_tool_context.py` |
+//! | [`memory_tool_ops`] | `memory_tool_ops.py` |
+//! | [`coding_memory_tool_ops`] | `coding_memory_tool_ops.py` |
+//! | [`memory_tools`] | `memory_tools.py` |
+//! | [`coding_memory_tools`] | `coding_memory_tools.py` |
 //! | [`workspace_view`] | harness `workspace.py` (face 9, mirrored) |
 //! | `testing` | `tests/unit_tests/core/memory/lite/conftest.py` (test-only) |
 
+pub mod coding_memory_tool_context;
+pub mod coding_memory_tool_ops;
+pub mod coding_memory_tools;
 pub mod config;
 pub mod conflict_types;
 pub mod embeddings;
 pub mod frontmatter;
 pub mod internal;
 pub mod manager;
+pub mod memory_tool_context;
+pub mod memory_tool_context_base;
+pub mod memory_tool_ops;
+pub mod memory_tools;
 #[cfg(test)]
 pub mod testing;
 pub mod types;

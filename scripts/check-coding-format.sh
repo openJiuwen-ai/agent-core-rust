@@ -23,7 +23,7 @@ rustfmt --edition 2021 --config skip_children=true --check \
   crates/openjiuwen-core/src/memory/long_term_memory_contract.rs \
   crates/openjiuwen-core/src/memory/memory_events.rs \
   crates/openjiuwen-core/src/workflow/components/resource/long_term_memory.rs \
-  crates/openjiuwen-core/src/memory/lite/{mod,workspace_view,config,types,conflict_types,frontmatter,internal,embeddings,manager,testing}.rs \
+  crates/openjiuwen-core/src/memory/lite/{mod,workspace_view,config,types,conflict_types,frontmatter,internal,embeddings,manager,memory_tool_context_base,memory_tool_context,coding_memory_tool_context,memory_tool_ops,coding_memory_tool_ops,memory_tools,coding_memory_tools,testing}.rs \
   crates/openjiuwen-core/src/memory/errors.rs \
   crates/openjiuwen-core/src/memory/long_term/{mod,config}.rs \
   crates/openjiuwen-core/src/memory/long_term/codec/{mod,aes_storage_codec}.rs \
