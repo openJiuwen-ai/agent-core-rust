@@ -615,6 +615,23 @@ mod tests {
         }
     }
 
+    /// 本模块异步用例的串行闸（M22 收口时加）。
+    ///
+    /// 每个用例都要把成员登记进**进程全局**的 agent 注册表（`team_with_ports`
+    /// 里的 `TeamRuntime::register_agent`），并通过 `setup_hierarchy` → `build_agent`
+    /// 按 id **取回**；而本模块的 fixture 普遍用 `"root"` / `"child"` 这类同名 id。
+    /// 并行执行时两个用例会互相覆写同名条目：甲的 `setup_hierarchy` 取到乙的工厂，
+    /// 于是乙的 `built` 探针多一条（`["root","root"]`）或甲的一条都没有（`[]`）——
+    /// 这正是 M22 全量并行回归里发现的失败形态（4 次并行跑、4 次失败）。
+    ///
+    /// 本批五道门禁本就规定 lib 用例**单线程**跑（方案 §11），此闸是并行跑时的
+    /// 第二道保险；它不改任何生产路径，只让本模块的用例彼此串行。
+    /// 中毒当未中毒处理：某个用例 panic 不应连带拖垮后续用例。
+    fn registry_serial() -> std::sync::MutexGuard<'static, ()> {
+        static LOCK: StdMutex<()> = StdMutex::new(());
+        LOCK.lock().unwrap_or_else(|poisoned| poisoned.into_inner())
+    }
+
     /// 造一个注入了替身端口的团队。`Runner::global()` 要在**建团队之前**调——
     /// `TeamRuntime::register_agent` 要往进程全局的 agent 注册表里写（没装就报
     /// 132000）。
@@ -745,6 +762,7 @@ mod tests {
     /// 一条见证三参固有版照走委派）。
     #[tokio::test]
     async fn adding_members_registers_them_in_the_runtime() {
+        let _serial = registry_serial();
         let (mut team, _executor, _events) = team_with_ports("a1", "t5", json!({}));
         let first = stub("a1", json!({}), vec![]);
         let second = stub("a2", json!({}), vec![]);
@@ -772,6 +790,7 @@ mod tests {
     /// Python `test_duplicate_returns_self_no_raise`：重名的第二次是空操作。
     #[tokio::test]
     async fn a_duplicate_add_is_a_no_op() {
+        let _serial = registry_serial();
         let (mut team, _executor, _events) = team_with_ports("dup", "t6", json!({}));
         let first = stub("dup", json!({}), vec![]);
         add_member(&mut team, &first, None).await;
@@ -788,6 +807,7 @@ mod tests {
     /// Python `test_beyond_max_raises`：三参固有版照走 `TeamCore` 的上限检查。
     #[tokio::test]
     async fn adding_beyond_max_agents_fails() {
+        let _serial = registry_serial();
         let (mut team, _executor, _events) = team_with_ports("x1", "t7", json!({}));
         team.configure(HierarchicalTeamConfig::with_base(
             agent_card("x1"),
@@ -808,6 +828,7 @@ mod tests {
     /// 也排进待接线队列。
     #[tokio::test]
     async fn a_child_is_registered_and_queued_under_its_parent() {
+        let _serial = registry_serial();
         let (mut team, _executor, _events) = team_with_ports("root", "t8", json!({}));
         let root = stub("root", json!({}), vec![]);
         add_member(&mut team, &root, None).await;
@@ -829,6 +850,7 @@ mod tests {
     /// Python `test_no_parent_does_not_create_pending_entry`：不带父就不排队。
     #[tokio::test]
     async fn adding_without_a_parent_queues_nothing() {
+        let _serial = registry_serial();
         let (mut team, _executor, _events) = team_with_ports("root", "t9", json!({}));
         let root = stub("root", json!({}), vec![]);
         add_member(&mut team, &root, None).await;
@@ -840,6 +862,7 @@ mod tests {
     /// 登记顺序排队。
     #[tokio::test]
     async fn several_children_under_one_parent_are_queued_in_order() {
+        let _serial = registry_serial();
         let (mut team, _executor, _events) = team_with_ports("parent_a", "t10", json!({}));
         let parent = stub("parent_a", json!({}), vec![]);
         add_member(&mut team, &parent, None).await;
@@ -859,6 +882,7 @@ mod tests {
     /// Python `test_children_under_different_parents`。
     #[tokio::test]
     async fn children_under_different_parents_are_queued_separately() {
+        let _serial = registry_serial();
         let (mut team, _executor, _events) = team_with_ports("p1", "t11", json!({}));
         let first = stub("p1", json!({}), vec![]);
         add_member(&mut team, &first, None).await;
@@ -880,6 +904,7 @@ mod tests {
     /// 被调一次；Rust 用替身**丢弃时**的能力快照见证，见模块文档差异 3）。
     #[tokio::test]
     async fn setup_hierarchy_wires_a_child_into_the_parent_ability_manager() {
+        let _serial = registry_serial();
         let (mut team, _executor, _events) = team_with_ports("root", "t12", json!({}));
         let root = stub("root", json!({}), vec![]);
         add_member(&mut team, &root, None).await;
@@ -898,6 +923,7 @@ mod tests {
     /// 不再取父 agent（队列已清）。
     #[tokio::test]
     async fn setup_hierarchy_clears_the_queue_after_wiring() {
+        let _serial = registry_serial();
         let (mut team, _executor, _events) = team_with_ports("root", "t13", json!({}));
         let root = stub("root", json!({}), vec![]);
         add_member(&mut team, &root, None).await;
@@ -915,6 +941,7 @@ mod tests {
     /// 跳过（连资源管理器都不碰）。
     #[tokio::test]
     async fn setup_hierarchy_is_a_no_op_without_pending_children() {
+        let _serial = registry_serial();
         let (mut team, _executor, _events) = team_with_ports("root", "t14", json!({}));
         let root = stub("root", json!({}), vec![]);
         add_member(&mut team, &root, None).await;
@@ -930,6 +957,7 @@ mod tests {
     /// `test_error_message_contains_root_id`。
     #[tokio::test]
     async fn assert_ready_fails_when_the_root_is_not_registered() {
+        let _serial = registry_serial();
         let (team, _executor, _events) = team_with_ports("missing_root", "t15", json!({}));
         let error = team.assert_ready().expect_err("入口还没登记");
         assert_eq!(error.status(), StatusCode::AgentGroupExecutionError);
@@ -943,6 +971,7 @@ mod tests {
     /// Python `test_passes_when_root_registered`。
     #[tokio::test]
     async fn assert_ready_passes_when_the_root_is_registered() {
+        let _serial = registry_serial();
         let (mut team, _executor, _events) = team_with_ports("root_ok", "t16", json!({}));
         let root = stub("root_ok", json!({}), vec![]);
         add_member(&mut team, &root, None).await;
@@ -955,6 +984,7 @@ mod tests {
     /// Python `test_raises_when_root_not_registered`：`invoke` 的预检先炸。
     #[tokio::test]
     async fn invoke_fails_when_the_root_is_not_registered() {
+        let _serial = registry_serial();
         let (mut team, executor, _events) = team_with_ports("no_root", "t17", json!({}));
         let error = team
             .invoke(json!({ "query": "hello" }), None)
@@ -967,6 +997,7 @@ mod tests {
     /// Python `test_returns_result_from_root_agent`：入口 agent 的结果原样返回。
     #[tokio::test]
     async fn invoke_returns_the_root_agents_result() {
+        let _serial = registry_serial();
         let (mut team, _executor, _events) =
             team_with_ports("root", "t18", json!({ "answer": "42" }));
         let root = stub("root", json!({ "ignored": true }), vec![]);
@@ -984,6 +1015,7 @@ mod tests {
     /// 团队卡 id（后者从路由的 P2P 事件载荷里读，见 `p2p_senders`）。
     #[tokio::test]
     async fn invoke_sends_to_the_root_with_the_team_card_as_sender() {
+        let _serial = registry_serial();
         let (mut team, executor, events) = team_with_ports("root", "team_abc", json!({}));
         let root = stub("root", json!({}), vec![]);
         add_member(&mut team, &root, None).await;
@@ -1002,6 +1034,7 @@ mod tests {
     /// 会话 id 有值；消息里带 `conversation_id` 时复用它。
     #[tokio::test]
     async fn invoke_passes_the_team_session_id() {
+        let _serial = registry_serial();
         let (mut team, executor, _events) = team_with_ports("root", "t19", json!({}));
         let root = stub("root", json!({}), vec![]);
         add_member(&mut team, &root, None).await;
@@ -1025,6 +1058,7 @@ mod tests {
     /// 入参原样交给入口 agent（字符串也照传）。
     #[tokio::test]
     async fn invoke_passes_the_message_through_unchanged() {
+        let _serial = registry_serial();
         let (mut team, executor, _events) = team_with_ports("root", "t20", json!({}));
         let root = stub("root", json!({}), vec![]);
         add_member(&mut team, &root, None).await;
@@ -1046,6 +1080,7 @@ mod tests {
     /// 且父 agent 实例上真的多了这张子卡）。
     #[tokio::test]
     async fn invoke_wires_the_hierarchy_before_sending() {
+        let _serial = registry_serial();
         let (mut team, _executor, _events) = team_with_ports("root", "t21", json!({}));
         let root = stub("root", json!({}), vec![]);
         add_member(&mut team, &root, None).await;
@@ -1069,6 +1104,7 @@ mod tests {
     /// （差异 7——Rust 的 `BaseTeam::stream` 只能吐 `Value`）。
     #[tokio::test]
     async fn stream_reports_a_precheck_failure_as_an_error_frame() {
+        let _serial = registry_serial();
         let (team, _executor, _events) = team_with_ports("no_root", "t22", json!({}));
         let frames = collect_frames(team, json!({ "q": "hi" })).await;
 
@@ -1088,6 +1124,7 @@ mod tests {
     /// 入口 agent 的帧原样透出，且只造了入口这一个实例。
     #[tokio::test]
     async fn stream_forwards_the_root_agents_chunks() {
+        let _serial = registry_serial();
         let (mut team, _executor, _events) = team_with_ports("root", "t23", json!({}));
         let root = stub(
             "root",
@@ -1116,6 +1153,7 @@ mod tests {
     /// 断言：入口 agent 收到的入参补上了 `conversation_id` 与 `sender`。
     #[tokio::test]
     async fn stream_sets_the_sender_and_conversation_id() {
+        let _serial = registry_serial();
         let (mut team, _executor, _events) = team_with_ports("root", "stream_team", json!({}));
         let root = stub("root", json!({}), vec![]);
         add_member(&mut team, &root, None).await;
@@ -1133,6 +1171,7 @@ mod tests {
     /// Python `test_stream_with_string_input`：字符串入参整份落进 `query`。
     #[tokio::test]
     async fn stream_wraps_a_string_input_as_query() {
+        let _serial = registry_serial();
         let (mut team, _executor, _events) = team_with_ports("root", "t24", json!({}));
         let root = stub("root", json!({}), vec![]);
         add_member(&mut team, &root, None).await;
@@ -1159,6 +1198,7 @@ mod tests {
     /// （新实例，看不到刚才的接线）。两次都过工厂，Python 同形。
     #[tokio::test]
     async fn stream_wires_the_hierarchy_before_running() {
+        let _serial = registry_serial();
         let (mut team, _executor, _events) = team_with_ports("root", "t25", json!({}));
         let root = stub("root", json!({}), vec![]);
         add_member(&mut team, &root, None).await;
@@ -1182,6 +1222,7 @@ mod tests {
     /// `type="message"`，**不是** `OutputSchema::error`（那是差异 7 的预检帧）。
     #[tokio::test]
     async fn stream_writes_the_python_shaped_error_frame_when_the_agent_is_missing() {
+        let _serial = registry_serial();
         let (team, executor, _events) = team_with_ports("t26_ghost", "t26", json!({}));
         let ghost = stub("t26_ghost", json!({}), vec![]);
         // 只登记进运行时的**本地卡表**（`None` = 没有全局注册表 → 资源管理器里
