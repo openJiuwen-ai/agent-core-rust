@@ -9,6 +9,7 @@ rustfmt --edition 2021 --config skip_children=true --check \
   crates/openjiuwen-core/src/global_resource_registry.rs \
   crates/openjiuwen-core/src/multi_agent_bridge.rs \
   crates/openjiuwen-core/src/runner/agent_team_bridge.rs \
+  crates/openjiuwen-core/src/session/agent_team.rs \
   crates/openjiuwen-core/tests/arch_multi_agent_layers.rs \
   crates/openjiuwen-core/src/foundation/llm/{model,model_clients/client}.rs \
   crates/openjiuwen-core/src/foundation/tool/tool_card.rs \
