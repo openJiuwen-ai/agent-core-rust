@@ -25,6 +25,9 @@
 //! | knowledge-graph memory | `graph` | nothing in this crate |
 //! | file-based coding memory | `lite` | the harness, through the injected view |
 //!
+//! The engine *bodies* land in the commits that follow; so far only the
+//! injected faces and `long_term`'s config types (Y04) exist.
+//!
 //! They are independent at runtime too: nothing wires the three together. The
 //! layer-2 rules therefore apply to `crate::memory` as a whole, while a
 //! dependency between the three is an ordinary submodule edge (§4.2 ④).
@@ -49,10 +52,12 @@
 //! # Status
 //!
 //! Y01 landed the facade skeleton and the injected faces; Y02 moved the
-//! `LongTermMemory` contract down from `workflow`. The three engines land in
-//! the commits that follow.
+//! `LongTermMemory` contract down from `workflow`; Y03 added the layering gate;
+//! Y04 started the long-term engine with its config types. The three engines
+//! land in the commits that follow.
 
 pub mod lite;
+pub mod long_term;
 pub mod long_term_memory_contract;
 pub mod memory_events;
 pub mod storage;
