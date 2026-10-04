@@ -57,6 +57,12 @@ base64 = "0.22"
 # (session/checkpointer). `bundled` libsqlite3-sys is compiled in via the
 # workspace dep so the host needs no system libsqlite3.
 rusqlite = { workspace = true }
+# aes-gcm: AesStorageCodec — the long-term memory engine's AES-256-GCM storage
+# codec (memory/long_term/codec/, decision D9). Pure-Rust RustCrypto, no native
+# dependency; the default `getrandom` feature supplies the nonce RNG. Upstream
+# uses pycryptodome behind `CryptUtils.get_crypt("aes_gcm")`; the port calls the
+# primitive directly (D9: no injected trait, this is real local crypto).
+aes-gcm = "0.10"
 # libloading: dynamic plugin loading (plugin external cdylib path).
 libloading = "0.8"
 tiktoken-rs = "=0.6.0"

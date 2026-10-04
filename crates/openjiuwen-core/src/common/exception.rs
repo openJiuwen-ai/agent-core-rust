@@ -285,6 +285,10 @@ pub enum StatusCode {
     CommonJsonExecutionProcessError,
     CommonUrlInputInvalid,
     CommonSslCertInvalid,
+    // The memory storage codec's AES-GCM primitives (upstream
+    // `common/security/crypt_utils.py`); they carry the Common band's codes.
+    CommonEncryptionError,
+    CommonDecryptionError,
     // ===== Schema =====
     SchemaValidateInvalid,
     SchemaFormatInvalid,
@@ -565,6 +569,8 @@ impl StatusCode {
             StatusCode::CommonJsonExecutionProcessError => 188003,
             StatusCode::CommonUrlInputInvalid => 188004,
             StatusCode::CommonSslCertInvalid => 188005,
+            StatusCode::CommonEncryptionError => 188006,
+            StatusCode::CommonDecryptionError => 188007,
             StatusCode::SchemaValidateInvalid => 189001,
             StatusCode::SchemaFormatInvalid => 189002,
             StatusCode::GuardrailBlocked => 190000,
@@ -996,6 +1002,8 @@ impl StatusCode {
             StatusCode::CommonJsonExecutionProcessError => "COMMON_JSON_EXECUTION_PROCESS_ERROR",
             StatusCode::CommonUrlInputInvalid => "COMMON_URL_INPUT_INVALID",
             StatusCode::CommonSslCertInvalid => "COMMON_SSL_CERT_INVALID",
+            StatusCode::CommonEncryptionError => "COMMON_ENCRYPTION_ERROR",
+            StatusCode::CommonDecryptionError => "COMMON_DECRYPTION_ERROR",
             StatusCode::SchemaValidateInvalid => "SCHEMA_VALIDATE_INVALID",
             StatusCode::SchemaFormatInvalid => "SCHEMA_FORMAT_INVALID",
             StatusCode::GuardrailBlocked => "GUARDRAIL_BLOCKED",
@@ -1275,6 +1283,8 @@ impl StatusCode {
             StatusCode::CommonJsonExecutionProcessError => "common json_execution process error, reason: {error_msg}",
             StatusCode::CommonUrlInputInvalid => "common url_input is invalid, reason: {error_msg}",
             StatusCode::CommonSslCertInvalid => "common ssl_cert is invalid, reason: {error_msg}",
+            StatusCode::CommonEncryptionError => "encryption failed, reason: {error_msg}",
+            StatusCode::CommonDecryptionError => "decryption failed, reason: {error_msg}",
             StatusCode::SchemaValidateInvalid => "validate data with schema failed, error='{reason}', data={data}",
             StatusCode::SchemaFormatInvalid => "format data with schema failed, error='{reason}', data={data}",
             StatusCode::GuardrailBlocked => "guardrail blocked: risk_type='{risk_type}', risk_level='{risk_level}', event='{event}'",
@@ -1864,7 +1874,7 @@ pub fn resolve_exception_class(status: StatusCode) -> ExceptionClass {
         | 182300
         | 183000..=183004
         | 186000..=186002
-        | 188000..=188005
+        | 188000..=188007
         | 189001..=189002
         | 199002 => ExceptionClass::Validation,
         _ => ExceptionClass::Framework,

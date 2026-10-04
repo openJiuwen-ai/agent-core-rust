@@ -13,19 +13,20 @@
 //! module-level contract faces (`long_term_memory_contract`, `memory_events`,
 //! `storage`) up in [`crate::memory`] because E, G and L share them.
 //!
-//! # Status — Y04 (this commit)
+//! # Status
 //!
-//! Only [`config`] has landed. The rest arrives in the commits that follow:
+//! [`config`] (Y04) and the codec plus `common/` helpers (Y05) have landed. The
+//! rest arrives in the commits that follow:
 //!
 //! ```text
 //! mod.rs                        ← long_term_memory.py (1585): the engine body,
 //!                                  singleton facade de-globalised (D6)
 //! config.rs                     ← config/config.py (engine config types)  [Y04]
 //!
-//! codec/aes_storage_codec.rs     ← codec/aes_storage_codec.py
-//! common/memory_naming.rs        ← common/base.py
-//! common/distributed_lock.rs     ← common/distributed_lock.py
-//! common/kv_prefix_registry.rs   ← common/kv_prefix_registry.py
+//! codec/aes_storage_codec.rs     ← codec/aes_storage_codec.py            [Y05]
+//! common/memory_naming.rs        ← common/base.py                        [Y05]
+//! common/distributed_lock.rs     ← common/distributed_lock.py            [Y05]
+//! common/kv_prefix_registry.rs   ← common/kv_prefix_registry.py          [Y05]
 //! manage/index/{base_memory_manager,fragment_memory_manager,summary_manager,
 //!               variable_manager,write_manager}.rs
 //! manage/search/search_manager.rs
@@ -39,4 +40,6 @@
 //! prompts/prompt_applier.rs
 //! ```
 
+pub mod codec;
+pub mod common;
 pub mod config;

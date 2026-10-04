@@ -56,6 +56,7 @@
 //! Y04 started the long-term engine with its config types. The three engines
 //! land in the commits that follow.
 
+pub mod errors;
 pub mod lite;
 pub mod long_term;
 pub mod long_term_memory_contract;
