@@ -712,7 +712,17 @@ pub async fn coding_memory_edit_with_context(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::common::exception::BaseError;
+    use crate::memory::lite::config::MemorySettings;
+    use crate::memory::lite::manager::{MemoryManagerCache, MemoryManagerParams};
     use crate::memory::lite::testing::{StubWorkspace, TempDir};
+    use crate::models::client::BaseModelClient;
+    use crate::models::message::{AssistantMessage, BaseMessage};
+    use crate::models::model::Model;
+    use crate::models::{AssistantMessageChunk, ModelClientConfig};
+    use crate::tools::tool_info::ToolInfo;
+    use futures::Stream;
+    use std::pin::Pin;
 
     const ENTRY: &str = "---\nname: rule\ndescription: a rule\ntype: feedback\n---\n\nthe body\n";
 
@@ -724,6 +734,64 @@ mod tests {
             )),
             dir,
         )
+    }
+
+    /// A `BaseModelClient` answering one canned text — enough to drive the
+    /// checker without a live endpoint (the `StubClient` pattern of
+    /// `mem_update_checker.rs`).
+    struct StubClient {
+        response: String,
+    }
+
+    #[async_trait::async_trait]
+    impl BaseModelClient for StubClient {
+        async fn invoke(
+            &self,
+            _model: &str,
+            _messages: &[BaseMessage],
+            _tools: Option<&[ToolInfo]>,
+        ) -> Result<AssistantMessage, BaseError> {
+            Ok(AssistantMessage::new(&self.response))
+        }
+
+        fn stream(
+            &self,
+            _model: &str,
+            _messages: &[BaseMessage],
+            _tools: Option<&[ToolInfo]>,
+        ) -> Pin<Box<dyn Stream<Item = Result<AssistantMessageChunk, BaseError>> + Send>> {
+            Box::pin(futures::stream::empty())
+        }
+    }
+
+    /// The coding context over `temp` with a live manager carrying a stub llm —
+    /// what the write path's conflict detection needs
+    /// (`coding_memory_tool_ops.py:165`).
+    async fn context_with_llm(temp: &TempDir, response: &str) -> CodingMemoryToolContext {
+        let mut context = context(temp);
+        let mut settings = MemorySettings::default();
+        settings.sync.watch = false;
+
+        let mut params = MemoryManagerParams::new(
+            "default",
+            context.base.workspace.clone().expect("workspace"),
+        );
+        params.settings = Some(settings);
+        params.node_name = "coding_memory".to_string();
+        let manager = MemoryManagerCache::new()
+            .get(params)
+            .await
+            .expect("manager");
+        manager.set_llm(Some(Arc::new(Model::with_client(
+            Box::new(StubClient {
+                response: response.to_string(),
+            }),
+            ModelClientConfig::new("OpenAI", "stub", "https://stub/v1"),
+            None,
+        ))));
+
+        context.base.manager = Some(manager);
+        context
     }
 
     #[test]
@@ -762,12 +830,29 @@ mod tests {
         temp.write("cm/notes.txt", "x");
         std::fs::create_dir_all(temp.join("cm/sub.md")).unwrap();
 
+        let dir = temp.join("cm").to_string_lossy().into_owned();
         assert_eq!(
-            snapshot_memory_files(&temp.join("cm").to_string_lossy()),
+            snapshot_memory_files(&dir),
             BTreeSet::from(["a.md".to_string(), "b.MD".to_string()])
         );
         assert!(snapshot_memory_files("").is_empty());
         assert!(snapshot_memory_files(&temp.join("missing").to_string_lossy()).is_empty());
+
+        // test_coding_memory_conflict_detection.py:165-190 — the snapshot's
+        // equality is by contents: unchanged answers equal, and a file landing
+        // or leaving both read as stale.
+        assert_eq!(snapshot_memory_files(&dir), snapshot_memory_files(&dir));
+        temp.write("cm/c.md", "x");
+        assert_ne!(
+            snapshot_memory_files(&dir),
+            BTreeSet::from(["a.md".to_string(), "b.MD".to_string()])
+        );
+        std::fs::remove_file(temp.join("cm/a.md")).unwrap();
+        assert_ne!(
+            snapshot_memory_files(&dir),
+            BTreeSet::from(["a.md".to_string(), "b.MD".to_string(), "c.md".to_string()])
+        );
+        assert!(snapshot_memory_files(&dir).contains("c.md"));
     }
 
     #[test]
@@ -952,5 +1037,160 @@ mod tests {
         let bare = coding_memory_read_with_context(Some(&ctx), "rule.md", Some(2), None).await;
         assert_eq!(bare["content"], json!(""));
         assert_eq!(bare["totalLines"], json!(1));
+    }
+
+    #[tokio::test]
+    async fn read_reports_a_missing_file() {
+        // test_coding_memory_tools.py:161-167 — the read of an absent file.
+        let temp = TempDir::new("coding_read_missing");
+        let ctx = context(&temp);
+        std::fs::create_dir_all(temp.join("coding")).unwrap();
+
+        let payload = coding_memory_read_with_context(Some(&ctx), "absent.md", None, None).await;
+        assert_eq!(payload["success"], json!(false));
+        assert_eq!(payload["path"], json!("absent.md"));
+        assert_eq!(payload["content"], json!(""));
+        assert!(payload["error"].is_string(), "{payload}");
+    }
+
+    #[tokio::test]
+    async fn every_valid_type_is_accepted_by_the_write() {
+        // test_coding_memory_tools.py:62-121 — the four `VALID_TYPES` each
+        // write; only an unknown one is refused.
+        let temp = TempDir::new("coding_types");
+        let ctx = context(&temp);
+
+        for (index, kind) in ["user", "feedback", "project", "reference"]
+            .iter()
+            .enumerate()
+        {
+            let path = format!("rule-{index}.md");
+            let content = format!(
+                "---\nname: rule-{index}\ndescription: a rule\ntype: {kind}\n---\n\nthe body\n"
+            );
+            let payload = coding_memory_write_with_context(Some(&ctx), &path, &content).await;
+            assert_eq!(payload["success"], json!(true), "{kind}: {payload}");
+            assert_eq!(payload["type"], json!(kind));
+            assert_eq!(payload["mode"], json!("create"));
+        }
+    }
+
+    #[tokio::test]
+    async fn the_index_caps_at_max_index_lines() {
+        // `lines[:MAX_INDEX_LINES]` (`:100`) — the newest line goes on top and
+        // the index stops growing.
+        assert_eq!(MAX_INDEX_LINES, 200);
+        let temp = TempDir::new("coding_index_cap");
+        let dir = temp.join("coding").to_string_lossy().into_owned();
+
+        for index in 0..MAX_INDEX_LINES + 5 {
+            let fm: Frontmatter = [
+                ("name".to_string(), format!("f{index}")),
+                ("description".to_string(), "a rule".to_string()),
+            ]
+            .into_iter()
+            .collect();
+            upsert_memory_index(&dir, &format!("f{index}.md"), &fm).await;
+        }
+
+        let index = std::fs::read_to_string(temp.join("coding/MEMORY.md")).unwrap();
+        let lines: Vec<&str> = index.lines().collect();
+        assert_eq!(lines.len(), MAX_INDEX_LINES);
+        assert_eq!(lines[0], "- [f204](f204.md) — a rule");
+        assert_eq!(lines[MAX_INDEX_LINES - 1], "- [f5](f5.md) — a rule");
+    }
+
+    #[test]
+    fn the_conflict_note_names_the_files() {
+        // test_coding_memory_conflict_detection.py:349-374 over the text of
+        // `coding_memory_tool_ops.py:275-278`.
+        assert_eq!(
+            conflict_note(&["old.md".to_string()]),
+            "Conflicts with: old.md. Use coding_memory_read to review, then coding_memory_edit to update."
+        );
+        assert_eq!(
+            conflict_note(&["old1.md".to_string(), "old2.md".to_string()]),
+            "Conflicts with: old1.md, old2.md. Use coding_memory_read to review, then coding_memory_edit to update."
+        );
+    }
+
+    #[test]
+    fn max_conflict_retries_stays_small() {
+        // test_coding_memory_conflict_detection.py:189-195 — `>= 1` and `<= 5`,
+        // so the loop can neither spin nor give up on the first stale read.
+        assert!((1..=5).contains(&MAX_CONFLICT_RETRIES));
+    }
+
+    #[tokio::test]
+    async fn an_append_that_displaces_this_file_reports_the_conflict() {
+        // The engine's verdict reaches the payload: a `conflicting` answer from
+        // `MemUpdateChecker` becomes `conflict_detected` + `conflicting_files`
+        // + the note (`:269-278`), with `__self__` reported under this file's
+        // own name.
+        let temp = TempDir::new("coding_conflict");
+        let ctx = context_with_llm(
+            &temp,
+            r#"[{"info_id": "rule.md", "info_text": "the new body", "result": "conflicting",
+                 "related_infos": {"__self__": "the body"}}]"#,
+        )
+        .await;
+
+        coding_memory_write_with_context(Some(&ctx), "rule.md", ENTRY).await;
+        let payload = coding_memory_write_with_context(
+            Some(&ctx),
+            "rule.md",
+            "---\nname: rule\ndescription: a rule\ntype: feedback\n---\n\nthe new body\n",
+        )
+        .await;
+
+        assert_eq!(payload["success"], json!(true));
+        assert_eq!(payload["mode"], json!("append"));
+        assert_eq!(payload["conflict_detected"], json!(true));
+        assert_eq!(payload["conflicting_files"], json!(["rule.md"]));
+        assert_eq!(
+            payload["note"],
+            json!("Conflicts with: rule.md. Use coding_memory_read to review, then coding_memory_edit to update.")
+        );
+        // The write still happens (`:456-491`): the file gained the new body.
+        let file = std::fs::read_to_string(temp.join("coding/rule.md")).unwrap();
+        assert!(file.contains("the new body"), "{file:?}");
+
+        ctx.manager().expect("manager").close().await;
+    }
+
+    #[tokio::test]
+    async fn an_append_the_checker_never_names_is_skipped() {
+        // `if actions and not any(a.id == basename …)` (`:260`): an answer that
+        // never names this file means the content is already covered.
+        let temp = TempDir::new("coding_skip");
+        let ctx = context_with_llm(
+            &temp,
+            r#"[{"info_id": "__self__", "info_text": "the body", "result": "none"}]"#,
+        )
+        .await;
+
+        coding_memory_write_with_context(Some(&ctx), "rule.md", ENTRY).await;
+        let before = std::fs::read_to_string(temp.join("coding/rule.md")).unwrap();
+        let payload = coding_memory_write_with_context(
+            Some(&ctx),
+            "rule.md",
+            "---\nname: rule\ndescription: a rule\ntype: feedback\n---\n\nmore prose\n",
+        )
+        .await;
+
+        assert_eq!(payload["success"], json!(true));
+        assert_eq!(payload["mode"], json!("skip"));
+        assert_eq!(payload["type"], json!("feedback"));
+        assert_eq!(
+            payload["note"],
+            json!("Content is redundant with existing memories")
+        );
+        // Nothing was written.
+        assert_eq!(
+            std::fs::read_to_string(temp.join("coding/rule.md")).unwrap(),
+            before
+        );
+
+        ctx.manager().expect("manager").close().await;
     }
 }

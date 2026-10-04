@@ -241,6 +241,38 @@ mod tests {
     }
 
     #[test]
+    fn enrichment_in_create_mode_keeps_an_existing_created_at() {
+        // test_conflict_resolution.py:140-152 — `created_at` is only filled
+        // when absent, in either mode (frontmatter.py:37-41).
+        let today = today();
+        let mut fm = frontmatter(&[
+            ("name", "a"),
+            ("created_at", "2026-01-01"),
+            ("updated_at", "2026-01-01"),
+        ]);
+        enrich_frontmatter(&mut fm, false);
+        assert_eq!(fm["created_at"], "2026-01-01");
+        assert_eq!(fm["updated_at"], today);
+    }
+
+    #[test]
+    fn extract_body_answers_everything_after_the_closing_fence() {
+        // test_conflict_resolution.py:171-207 — the four shapes of
+        // `_extract_body`: a fenced body, no fence at all, an empty body, and
+        // the strip that trims both ends.
+        assert_eq!(
+            extract_body("---\nname: a\n---\n\nThis is the body.\nTwo lines.\n"),
+            "This is the body.\nTwo lines."
+        );
+        assert_eq!(
+            extract_body("This is pure body content."),
+            "This is pure body content."
+        );
+        assert_eq!(extract_body("---\nname: a\n---"), "");
+        assert_eq!(extract_body("---\nname: a\n---\n\n  Trimmed  "), "Trimmed");
+    }
+
+    #[test]
     fn rebuilding_writes_the_header_in_map_order_then_the_body() {
         // frontmatter.py:43-53 — the fence, the pairs, the fence, a blank
         // line, the body.

@@ -21,8 +21,8 @@
 # 本表不重复登记（表头下方"口径"一段给出主路径口径与四类裁剪项）。
 #
 # 维护规则: 每完成一个 commit（见设计稿 §9 的 Y 阶段表），把对应行的 planned 改为
-# aligned；lite（Y14–Y17）、graph（Y18–Y21）、external/dreaming（Y22–Y24）的行随
-# 各自阶段补入本表。
+# aligned；graph（Y18–Y21）、external/dreaming（Y22–Y24）的行随各自阶段补入本表
+# （lite 15 行随 Y17 补入）。
 # 校验: `bash docs/align/validate_memory_pairs.sh`
 #
 # # 口径（设计稿 D3 / §1.3）
@@ -98,6 +98,30 @@ memory/process/refine/__init__.py	-	noport
 # ===== prompts（Y07）=====
 memory/prompts/prompt_applier.py	memory/long_term/prompts/prompt_applier.rs	aligned
 memory/prompts/__init__.py	memory/long_term/prompts/mod.rs	aligned
+
+# ===== lite（Y14–Y17；L 引擎，D13 的第三块）=====
+memory/lite/__init__.py	memory/lite/mod.rs	aligned
+memory/lite/config.py	memory/lite/config.rs	aligned
+memory/lite/types.py	memory/lite/types.rs	aligned
+memory/lite/conflict_types.py	memory/lite/conflict_types.rs	aligned
+memory/lite/frontmatter.py	memory/lite/frontmatter.rs	aligned
+memory/lite/internal.py	memory/lite/internal.rs	aligned
+memory/lite/embeddings.py	memory/lite/embeddings.rs	aligned
+memory/lite/manager.py	memory/lite/manager.rs	aligned
+memory/lite/memory_tool_context_base.py	memory/lite/memory_tool_context_base.rs	aligned
+memory/lite/memory_tool_context.py	memory/lite/memory_tool_context.rs	aligned
+memory/lite/coding_memory_tool_context.py	memory/lite/coding_memory_tool_context.rs	aligned
+memory/lite/memory_tool_ops.py	memory/lite/memory_tool_ops.rs	aligned
+memory/lite/coding_memory_tool_ops.py	memory/lite/coding_memory_tool_ops.rs	aligned
+memory/lite/memory_tools.py	memory/lite/memory_tools.rs	aligned
+memory/lite/coding_memory_tools.py	memory/lite/coding_memory_tools.rs	aligned
+# 四份基准用例（`lite/test_coding_memory.py`、`test_coding_memory_tools.py`、
+# `test_conflict_resolution.py`、`test_coding_memory_conflict_detection.py`）按
+# 主路径口径对齐，**用例级**账在规划稿 §9 Y14–Y17 行：主路径命中者逐条落到对应
+# 模块的 `#[cfg(test)]`（lite 现 129 例）；未移植者两类——依赖 `sys_operation`
+# 夹具的装配用例（D10 后无该面，改由 `internal` 镜像 + 真临时目录覆盖同类行为）、
+# 以及断言上游实现细节的用例（`TestAsyncioLock*` 直测 `asyncio.Lock` 原语、
+# `TestConflictingLogicScenarios` 直测 dict 拼装，端口对应处已是类型化出口）。
 
 # ===== migration（D11 裁撤；唯一保留件回迁 mem_model）=====
 memory/migration/__init__.py	-	noport
