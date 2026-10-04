@@ -225,6 +225,11 @@ pub enum StatusCode {
     MemoryMigrateMemoryExecutionError,
     MemoryRegisterOperationValidationInvalid,
     MemoryInitError,
+    MemoryGraphLanguageInvalid,
+    MemoryGraphEmbeddingCallFailed,
+    MemoryGraphEmbedModelNotFound,
+    MemoryGraphInvokeLlmFailed,
+    MemoryGraphPromptFilesMissing,
     // ===== Toolchain =====
     ToolchainAgentParamError,
     ToolchainOptimizerBackwardExecutionError,
@@ -516,6 +521,11 @@ impl StatusCode {
             StatusCode::MemoryMigrateMemoryExecutionError => 158009,
             StatusCode::MemoryRegisterOperationValidationInvalid => 158010,
             StatusCode::MemoryInitError => 158011,
+            StatusCode::MemoryGraphLanguageInvalid => 158200,
+            StatusCode::MemoryGraphEmbeddingCallFailed => 158201,
+            StatusCode::MemoryGraphEmbedModelNotFound => 158202,
+            StatusCode::MemoryGraphInvokeLlmFailed => 158203,
+            StatusCode::MemoryGraphPromptFilesMissing => 158204,
             StatusCode::ToolchainAgentParamError => 170000,
             StatusCode::ToolchainOptimizerBackwardExecutionError => 170001,
             StatusCode::ToolchainOptimizerUpdateExecutionError => 170002,
@@ -929,6 +939,11 @@ impl StatusCode {
                 "MEMORY_REGISTER_OPERATION_VALIDATION_INVALID"
             }
             StatusCode::MemoryInitError => "MEMORY_INIT_ERROR",
+            StatusCode::MemoryGraphLanguageInvalid => "MEMORY_GRAPH_LANGUAGE_INVALID",
+            StatusCode::MemoryGraphEmbeddingCallFailed => "MEMORY_GRAPH_EMBEDDING_CALL_FAILED",
+            StatusCode::MemoryGraphEmbedModelNotFound => "MEMORY_GRAPH_EMBED_MODEL_NOT_FOUND",
+            StatusCode::MemoryGraphInvokeLlmFailed => "MEMORY_GRAPH_INVOKE_LLM_FAILED",
+            StatusCode::MemoryGraphPromptFilesMissing => "MEMORY_GRAPH_PROMPT_FILES_MISSING",
             StatusCode::ToolchainAgentParamError => "TOOLCHAIN_AGENT_PARAM_ERROR",
             StatusCode::ToolchainOptimizerBackwardExecutionError => {
                 "TOOLCHAIN_OPTIMIZER_BACKWARD_EXECUTION_ERROR"
@@ -1230,6 +1245,19 @@ impl StatusCode {
             StatusCode::MemoryMigrateMemoryExecutionError => "memory migration failed, reason: {error_msg}",
             StatusCode::MemoryRegisterOperationValidationInvalid => "failed to register operation for entity {entity_key} with schema_version {schema_version}, reason: {error_msg}",
             StatusCode::MemoryInitError => "memory initialization failed, reason: {error_msg}",
+            StatusCode::MemoryGraphLanguageInvalid => "graph memory language invalid: {error_msg}",
+            StatusCode::MemoryGraphEmbeddingCallFailed => {
+                "graph memory embedding call failed, reason: {error_msg}"
+            }
+            StatusCode::MemoryGraphEmbedModelNotFound => {
+                "graph memory embedder not configured: {error_msg}"
+            }
+            StatusCode::MemoryGraphInvokeLlmFailed => {
+                "graph memory LLM invoke failed, reason: {error_msg}"
+            }
+            StatusCode::MemoryGraphPromptFilesMissing => {
+                "graph memory prompt files not found in directory {prompt_dir}"
+            }
             StatusCode::ToolchainAgentParamError => "toolchain agent parameter error, reason: {error_msg}",
             StatusCode::ToolchainOptimizerBackwardExecutionError => "toolchain optimizer_backword execution error, reason: {error_msg}",
             StatusCode::ToolchainOptimizerUpdateExecutionError => "toolchain optimizer_update execution error, reason: {error_msg}",

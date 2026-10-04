@@ -37,6 +37,7 @@ rustfmt --edition 2021 --config skip_children=true --check \
   crates/openjiuwen-core/src/memory/long_term/process/extract/{mod,extract_params,memory_analyzer,long_term_memory_extractor,generation}.rs \
   crates/openjiuwen-core/src/memory/long_term/prompts/{mod,prompt_applier}.rs \
   crates/openjiuwen-core/src/memory/storage/{mod,vector_store,embedding,memory_index,db_store,message_store,reranker,testing}.rs \
+  crates/openjiuwen-core/src/memory/graph/{mod,config,query_expr,result_ranking,graph_object,graph_utils}.rs \
   crates/openjiuwen-core/src/foundation/llm/{model,model_clients/client}.rs \
   crates/openjiuwen-core/src/foundation/tool/tool_card.rs \
   crates/openjiuwen-harness/src/{lib,factory,schema}.rs \

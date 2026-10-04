@@ -59,6 +59,7 @@
 //! engines land in the commits that follow.
 
 pub mod errors;
+pub mod graph;
 pub mod lite;
 pub mod long_term;
 pub mod long_term_memory_contract;
