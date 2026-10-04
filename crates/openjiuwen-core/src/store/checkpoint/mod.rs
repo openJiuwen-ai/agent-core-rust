@@ -31,6 +31,11 @@ use crate::graph::GraphStore;
 /// Namespace for agent state under a session (Java `SESSION_NAMESPACE_AGENT`).
 pub const SESSION_NAMESPACE_AGENT: &str = "agent";
 
+/// Namespace for agent **team** global state under a session (Python
+/// `SESSION_NAMESPACE_AGENT_TEAM`, `checkpointer/base.py:82`). Note the
+/// hyphen — the namespace literals are wire-visible in KV keys.
+pub const SESSION_NAMESPACE_AGENT_TEAM: &str = "agent-team";
+
 /// Namespace for workflow state under a session (Java `SESSION_NAMESPACE_WORKFLOW`).
 pub const SESSION_NAMESPACE_WORKFLOW: &str = "workflow";
 
@@ -157,6 +162,16 @@ pub trait CheckpointSession: Send + Sync {
     /// Agent id for agent-storage keying. Java `getAgentId` reflectively reads
     /// `session.agentId()`, falling back to `session_id`. Default: `session_id`.
     fn agent_id(&self) -> &str {
+        self.session_id()
+    }
+
+    /// Team id for agent-team storage keying (Python
+    /// `session.team_id()`, `checkpointer/persistence.py:315`). Only
+    /// `TeamSession` has a team id of its own; every other session type falls
+    /// back to `session_id` - the same shape as `workflow_id()` / `agent_id()`
+    /// above, and the reason Python's `pre_agent_team_execute` guards with
+    /// `hasattr(session, "team_id")` (`inmemory.py:191`).
+    fn team_id(&self) -> &str {
         self.session_id()
     }
 }
@@ -336,6 +351,22 @@ pub trait Checkpointer: Send + Sync {
         Ok(())
     }
 
+    /// Pre-agent-**team** execution hook (Python `pre_agent_team_execute`,
+    /// `checkpointer/base.py:32`). Recovers the team's global state; when
+    /// `inputs` is `Some`, seeds `INTERACTIVE_INPUT` into that global state.
+    ///
+    /// Additive in Python too (the ABC declares it abstract alongside
+    /// `pre_agent_execute`), but a default no-op here keeps every pre-existing
+    /// `Checkpointer` impl compiling - the same non-breaking-extension
+    /// rationale as the hooks above.
+    fn pre_agent_team_execute(
+        &self,
+        _session: &dyn CheckpointSession,
+        _inputs: Option<&Value>,
+    ) -> Result<(), BaseError> {
+        Ok(())
+    }
+
     /// Interrupt agent execution for interaction (Java `interruptAgentExecute`).
     /// Saves the agent checkpoint so a later `pre_agent_execute` can resume.
     fn interrupt_agent_execute(&self, _session: &dyn CheckpointSession) -> Result<(), BaseError> {
@@ -345,6 +376,13 @@ pub trait Checkpointer: Send + Sync {
     /// Post-agent execution hook (Java `postAgentExecute`). Saves the agent
     /// checkpoint on completion.
     fn post_agent_execute(&self, _session: &dyn CheckpointSession) -> Result<(), BaseError> {
+        Ok(())
+    }
+
+    /// Post-agent-**team** execution hook (Python `post_agent_team_execute`,
+    /// `checkpointer/base.py:44`). Saves the team's global state on completion.
+    /// Default: no-op (see `pre_agent_team_execute`).
+    fn post_agent_team_execute(&self, _session: &dyn CheckpointSession) -> Result<(), BaseError> {
         Ok(())
     }
 

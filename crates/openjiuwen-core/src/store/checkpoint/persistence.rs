@@ -1,8 +1,10 @@
 //! PersistenceCheckpointer - `BaseKVStore`-backed checkpointer.
 //!
 //! Mirrors Java `com.openjiuwen.core.session.checkpointer.PersistenceCheckpointer`.
-//! Delegates to three inner storages:
+//! Delegates to four inner storages:
 //! - [`PersistenceAgentStorage`] - agent state map (Java `PersistenceAgentStorage`).
+//! - [`PersistenceAgentTeamStorage`] - agent **team** global state map (Python
+//!   `AgentTeamStorage`, M05; keyed by `session.team_id()`).
 //! - [`PersistenceWorkflowStorage`] - workflow state map + pending updates
 //!   (Java `PersistenceWorkflowStorage`).
 //! - [`PersistenceGraphStore`] - graph checkpoint state (Java `PersistenceGraphStore`).
@@ -33,7 +35,8 @@ use serde_json::{Map, Value};
 use super::{
     build_key, build_key_with_namespace, CheckpointSession, Checkpointer, CheckpointerProvider,
     SessionSnapshot, SharedCheckpointer, Storage, WorkflowSnapshot, SESSION_NAMESPACE_AGENT,
-    SESSION_NAMESPACE_WORKFLOW, TYPE_PERSISTENCE, WORKFLOW_NAMESPACE_GRAPH,
+    SESSION_NAMESPACE_AGENT_TEAM, SESSION_NAMESPACE_WORKFLOW, TYPE_PERSISTENCE,
+    WORKFLOW_NAMESPACE_GRAPH,
 };
 use crate::common::constants::INTERACTIVE_INPUT;
 use crate::common::exception::{build_error, build_error_with_kv, BaseError, StatusCode};
@@ -48,6 +51,9 @@ const RUST_SERIALIZED: &str = "rust_serialized";
 
 const AGENT_STATE_BLOBS: &str = "agent_state_blobs";
 const AGENT_STATE_BLOBS_DUMP_TYPE: &str = "agent_state_blobs_dump_type";
+
+const AGENT_TEAM_STATE_BLOBS: &str = "agent_team_state_blobs";
+const AGENT_TEAM_STATE_BLOBS_DUMP_TYPE: &str = "agent_team_state_blobs_dump_type";
 
 const WORKFLOW_STATE_BLOBS: &str = "workflow_state_blobs";
 const WORKFLOW_STATE_BLOBS_DUMP_TYPE: &str = "workflow_state_blobs_dump_type";
@@ -204,6 +210,138 @@ impl Storage for PersistenceAgentStorage {
     }
     fn is_exists(&self, session: &dyn CheckpointSession) -> Result<bool, BaseError> {
         PersistenceAgentStorage::is_exists(self, session)
+    }
+}
+
+// ===========================================================================
+// PersistenceAgentTeamStorage (Python `AgentTeamStorage extends
+// BaseSingleStateStorage`)
+// ===========================================================================
+
+/// Agent **team** global state storage backed by `BaseKVStore`. Keys:
+/// `session_id:agent-team:team_id:agent_team_state_blobs[_dump_type]`
+/// (Python `checkpointer/persistence.py:307-326`).
+///
+/// Structurally the same single-blob layout as [`PersistenceAgentStorage`] -
+/// only the entity id (`session.team_id()` instead of `agent_id()`), the KV
+/// namespace (`agent-team`), and the blob names differ. Python's two
+/// partition hooks (`_get_state_to_save` = `state().get_global(None)`,
+/// `_restore_state` = `global_state.set_state(...)`) read/write the *global*
+/// partition, which is the whole map for Rust's global-only `SessionState`
+/// (`session/state.rs`), so both collapse onto `state_map()` /
+/// `set_state_map()`.
+pub struct PersistenceAgentTeamStorage {
+    kv: Arc<dyn BaseKVStore>,
+}
+
+impl PersistenceAgentTeamStorage {
+    pub fn new(kv: Arc<dyn BaseKVStore>) -> Self {
+        Self { kv }
+    }
+
+    fn dump_key(session_id: &str, team_id: &str) -> String {
+        build_key_with_namespace(
+            session_id,
+            SESSION_NAMESPACE_AGENT_TEAM,
+            team_id,
+            &[AGENT_TEAM_STATE_BLOBS_DUMP_TYPE],
+        )
+    }
+
+    fn blob_key(session_id: &str, team_id: &str) -> String {
+        build_key_with_namespace(
+            session_id,
+            SESSION_NAMESPACE_AGENT_TEAM,
+            team_id,
+            &[AGENT_TEAM_STATE_BLOBS],
+        )
+    }
+
+    /// Save the team's global state map (Python `AgentTeamStorage.save`).
+    pub fn save(&self, session: &dyn CheckpointSession) -> Result<(), BaseError> {
+        let session_id = session.session_id();
+        let team_id = session.team_id();
+        let state = session.state_map();
+        let pipeline = self.kv.pipeline().map_err(map_store_err)?;
+        pipeline.set(
+            Self::dump_key(session_id, team_id),
+            RedisValue::from_string(RUST_SERIALIZED),
+        );
+        pipeline.set(
+            Self::blob_key(session_id, team_id),
+            RedisValue::from_string(state_map_to_json(&state)),
+        );
+        let _ = pipeline.execute();
+        Ok(())
+    }
+
+    /// Recover the team's global state map (Python `AgentTeamStorage.recover`;
+    /// `inputs` is ignored - the base storage never reads it).
+    pub fn recover(
+        &self,
+        session: &dyn CheckpointSession,
+        _inputs: Option<&Value>,
+    ) -> Result<(), BaseError> {
+        let session_id = session.session_id();
+        let team_id = session.team_id();
+        let pipeline = self.kv.pipeline().map_err(map_store_err)?;
+        pipeline.get(Self::dump_key(session_id, team_id));
+        pipeline.get(Self::blob_key(session_id, team_id));
+        let results = pipeline.execute();
+        if results.len() != 2 {
+            return Ok(());
+        }
+        if let Some(map) = parse_state_map(&results[1]) {
+            session.set_state_map(map);
+        }
+        Ok(())
+    }
+
+    /// Clear by `(team_id, session_id)` (Python `clear(entity_id)` narrowed to
+    /// the two ids the key needs, same as the agent storage's port).
+    pub fn clear(&self, team_id: &str, session_id: &str) -> Result<(), BaseError> {
+        self.kv
+            .delete(&Self::dump_key(session_id, team_id))
+            .map_err(map_store_err)?;
+        self.kv
+            .delete(&Self::blob_key(session_id, team_id))
+            .map_err(map_store_err)?;
+        Ok(())
+    }
+
+    /// Whether a checkpoint exists for `(session_id, team_id)`.
+    pub fn is_exists(&self, session: &dyn CheckpointSession) -> Result<bool, BaseError> {
+        let session_id = session.session_id();
+        let team_id = session.team_id();
+        Ok(self
+            .kv
+            .is_exists(&Self::dump_key(session_id, team_id))
+            .map_err(map_store_err)?
+            && self
+                .kv
+                .is_exists(&Self::blob_key(session_id, team_id))
+                .map_err(map_store_err)?)
+    }
+}
+
+impl Storage for PersistenceAgentTeamStorage {
+    fn save(&self, session: &dyn CheckpointSession) -> Result<(), BaseError> {
+        PersistenceAgentTeamStorage::save(self, session)
+    }
+    fn recover(
+        &self,
+        session: &dyn CheckpointSession,
+        inputs: Option<&Value>,
+    ) -> Result<(), BaseError> {
+        PersistenceAgentTeamStorage::recover(self, session, inputs)
+    }
+    /// No-op parity - needs both ids; use
+    /// [`PersistenceAgentTeamStorage::clear`] instead.
+    fn clear(&self, _id: &str) -> Result<(), BaseError> {
+        Ok(())
+    }
+    fn is_exists(&self, session: &dyn CheckpointSession) -> Result<bool, BaseError> {
+        PersistenceAgentTeamStorage::is_exists(self, session)
     }
 }
 
@@ -459,6 +597,7 @@ impl GraphStore for PersistenceGraphStore {
 pub struct PersistenceCheckpointer {
     kv: Arc<dyn BaseKVStore>,
     agent_storage: PersistenceAgentStorage,
+    agent_team_storage: PersistenceAgentTeamStorage,
     workflow_storage: PersistenceWorkflowStorage,
     graph_store: Arc<PersistenceGraphStore>,
 }
@@ -467,6 +606,7 @@ impl PersistenceCheckpointer {
     pub fn new(kv: Arc<dyn BaseKVStore>) -> Self {
         Self {
             agent_storage: PersistenceAgentStorage::new(kv.clone()),
+            agent_team_storage: PersistenceAgentTeamStorage::new(kv.clone()),
             workflow_storage: PersistenceWorkflowStorage::new(kv.clone()),
             graph_store: Arc::new(PersistenceGraphStore::new(kv.clone())),
             kv,
@@ -684,6 +824,30 @@ impl Checkpointer for PersistenceCheckpointer {
         self.agent_storage.save(session)
     }
 
+    fn pre_agent_team_execute(
+        &self,
+        session: &dyn CheckpointSession,
+        inputs: Option<&Value>,
+    ) -> Result<(), BaseError> {
+        self.agent_team_storage.recover(session, None)?;
+        if let Some(inputs) = inputs {
+            // Python: `session.state().update_global({INTERACTIVE_INPUT:
+            // [inputs]})` (`persistence.py:768`); the global partition is the
+            // whole map for Rust's global-only `SessionState` (`session/state.rs`).
+            let mut m = Map::new();
+            m.insert(
+                INTERACTIVE_INPUT.to_string(),
+                Value::Array(vec![inputs.clone()]),
+            );
+            session.update_state(m)?;
+        }
+        Ok(())
+    }
+
+    fn post_agent_team_execute(&self, session: &dyn CheckpointSession) -> Result<(), BaseError> {
+        self.agent_team_storage.save(session)
+    }
+
     fn graph_store(&self) -> Option<Arc<dyn GraphStore>> {
         Some(self.graph_store.clone())
     }
@@ -829,6 +993,7 @@ mod tests {
     struct TestSession {
         session_id: String,
         agent_id: String,
+        team_id: String,
         workflow_id: String,
         config: Config,
         state: SessionState,
@@ -843,6 +1008,7 @@ mod tests {
             Self {
                 session_id: session_id.to_string(),
                 agent_id: agent_id.to_string(),
+                team_id: session_id.to_string(),
                 workflow_id: session_id.to_string(),
                 config: Config::new(),
                 state: SessionState::new(),
@@ -853,7 +1019,20 @@ mod tests {
             Self {
                 session_id: session_id.to_string(),
                 agent_id: session_id.to_string(),
+                team_id: session_id.to_string(),
                 workflow_id: workflow_id.to_string(),
+                config: Config::new(),
+                state: SessionState::new(),
+                updates: std::sync::Mutex::new(None),
+            }
+        }
+        /// A session whose `team_id()` differs from its `session_id()`.
+        fn new_team(session_id: &str, team_id: &str) -> Self {
+            Self {
+                session_id: session_id.to_string(),
+                agent_id: session_id.to_string(),
+                team_id: team_id.to_string(),
+                workflow_id: session_id.to_string(),
                 config: Config::new(),
                 state: SessionState::new(),
                 updates: std::sync::Mutex::new(None),
@@ -896,10 +1075,18 @@ mod tests {
         fn agent_id(&self) -> &str {
             &self.agent_id
         }
+        fn team_id(&self) -> &str {
+            &self.team_id
+        }
     }
 
     fn cp() -> PersistenceCheckpointer {
         PersistenceCheckpointer::new(Arc::new(InProcessRedisClient::new()))
+    }
+
+    fn cp_with_kv() -> (PersistenceCheckpointer, Arc<InProcessRedisClient>) {
+        let kv = Arc::new(InProcessRedisClient::new());
+        (PersistenceCheckpointer::new(kv.clone()), kv)
     }
 
     // ---- message channel save/recover/clear via InProcessRedisClient ----
@@ -980,6 +1167,130 @@ mod tests {
         assert!(!cp.agent_storage.is_exists(&sess).unwrap());
         cp.agent_storage.save(&sess).unwrap();
         assert!(cp.agent_storage.is_exists(&sess).unwrap());
+    }
+
+    // ---- agent-team global state-map channel (hooks, M05) ----
+
+    #[test]
+    fn team_pre_recover_post_save_roundtrip() {
+        let cp = cp();
+        let sess = TestSession::new_team("t1", "team-x");
+        cp.pre_agent_team_execute(&sess, None).unwrap();
+        let mut m = Map::new();
+        m.insert("count".to_string(), Value::Number(7.into()));
+        sess.state.update(m).unwrap();
+        cp.post_agent_team_execute(&sess).unwrap();
+        assert!(cp.session_exists_sync("t1"));
+
+        let sess2 = TestSession::new_team("t1", "team-x");
+        cp.pre_agent_team_execute(&sess2, None).unwrap();
+        assert_eq!(
+            sess2.state.get(&Value::String("count".to_string())),
+            Some(Value::Number(7.into()))
+        );
+    }
+
+    #[test]
+    fn team_pre_with_inputs_seeds_interactive_input() {
+        let cp = cp();
+        let sess = TestSession::new_team("t2", "team-x");
+        cp.pre_agent_team_execute(&sess, Some(&Value::String("ping".to_string())))
+            .unwrap();
+        let ii = sess
+            .state
+            .get(&Value::String(INTERACTIVE_INPUT.to_string()))
+            .expect("seeded");
+        assert_eq!(ii.as_array().unwrap()[0], Value::String("ping".to_string()));
+    }
+
+    #[test]
+    fn team_storage_keys_match_python_namespace() {
+        // Python `AgentTeamStorage` writes
+        // `{session}:agent-team:{team_id}:agent_team_state_blobs[_dump_type]`
+        // (`persistence.py:307-326`, `base.py:82`). Pin the literals - they are
+        // wire-visible.
+        let (cp, kv) = cp_with_kv();
+        let sess = TestSession::new_team("t3", "team-x");
+        cp.agent_team_storage.save(&sess).unwrap();
+
+        let blob = build_key_with_namespace(
+            "t3",
+            SESSION_NAMESPACE_AGENT_TEAM,
+            "team-x",
+            &[AGENT_TEAM_STATE_BLOBS],
+        );
+        let dump = build_key_with_namespace(
+            "t3",
+            SESSION_NAMESPACE_AGENT_TEAM,
+            "team-x",
+            &[AGENT_TEAM_STATE_BLOBS_DUMP_TYPE],
+        );
+        assert_eq!(blob, "t3:agent-team:team-x:agent_team_state_blobs");
+        assert_eq!(
+            dump,
+            "t3:agent-team:team-x:agent_team_state_blobs_dump_type"
+        );
+        assert!(kv.is_exists(&blob).unwrap());
+        assert!(kv.is_exists(&dump).unwrap());
+        assert_eq!(
+            kv.get(&dump).unwrap().as_str(),
+            Some(RUST_SERIALIZED),
+            "dump-type marker written alongside the blob"
+        );
+    }
+
+    #[test]
+    fn team_storage_is_exists_after_save() {
+        let cp = cp();
+        let sess = TestSession::new_team("t4", "team-x");
+        assert!(!cp.agent_team_storage.is_exists(&sess).unwrap());
+        cp.agent_team_storage.save(&sess).unwrap();
+        assert!(cp.agent_team_storage.is_exists(&sess).unwrap());
+    }
+
+    #[test]
+    fn team_and_agent_storage_use_disjoint_keys() {
+        // Same (session_id, entity_id): the two namespaces must not collide.
+        let (cp, kv) = cp_with_kv();
+        let sess = TestSession::new_team("t5", "entity-x");
+        cp.agent_storage.save(&sess).unwrap();
+        cp.agent_team_storage.save(&sess).unwrap();
+
+        // `new_team` leaves `agent_id` at `session_id`, so the agent leg keys on
+        // "t5" while the team leg keys on "entity-x" - disjoint on both axes.
+        let agent_key =
+            build_key_with_namespace("t5", SESSION_NAMESPACE_AGENT, "t5", &[AGENT_STATE_BLOBS]);
+        let team_key = build_key_with_namespace(
+            "t5",
+            SESSION_NAMESPACE_AGENT_TEAM,
+            "entity-x",
+            &[AGENT_TEAM_STATE_BLOBS],
+        );
+        assert_ne!(agent_key, team_key);
+        assert!(kv.is_exists(&agent_key).unwrap());
+        assert!(kv.is_exists(&team_key).unwrap());
+    }
+
+    #[test]
+    fn team_clear_removes_both_keys() {
+        let cp = cp();
+        let sess = TestSession::new_team("t6", "team-x");
+        cp.agent_team_storage.save(&sess).unwrap();
+        cp.agent_team_storage.clear("team-x", "t6").unwrap();
+        assert!(!cp.agent_team_storage.is_exists(&sess).unwrap());
+    }
+
+    #[tokio::test]
+    async fn release_clears_the_team_keys_via_prefix_scan() {
+        // `release` deletes by the `{session_id}:` prefix, which covers the
+        // `agent-team` namespace too (Java `deleteByPrefix`).
+        let cp = cp();
+        let sess = TestSession::new_team("t7", "team-x");
+        cp.agent_team_storage.save(&sess).unwrap();
+        assert!(cp.session_exists_sync("t7"));
+        cp.release("t7").await.unwrap();
+        assert!(!cp.session_exists_sync("t7"));
+        assert!(!cp.agent_team_storage.is_exists(&sess).unwrap());
     }
 
     // ---- workflow state-map channel (hooks) ----

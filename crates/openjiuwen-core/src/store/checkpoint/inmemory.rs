@@ -6,10 +6,12 @@
 //! - **message channel** (`snapshots` / `workflow_snapshots`): the
 //!   `SessionSnapshot` / `WorkflowSnapshot` save/recover/clear path (the
 //!   pre-existing async `save`/`recover`/`clear`/`save_workflow`/... API).
-//! - **state-map channel** (`agent_state_blobs` / `workflow_state_blobs` /
-//!   `workflow_update_blobs` / `session_to_workflow_ids`): the lifecycle-hook
-//!   path that saves/restores the session's full state map (Java
-//!   `InMemoryAgentStorage` / `InMemoryWorkflowStorage`). Added non-breaking.
+//! - **state-map channel** (`agent_state_blobs` / `agent_team_state_blobs` /
+//!   `workflow_state_blobs` / `workflow_update_blobs` /
+//!   `session_to_workflow_ids`): the lifecycle-hook path that saves/restores
+//!   the session's full state map (Java `InMemoryAgentStorage` /
+//!   `InMemoryWorkflowStorage`, Python `AgentTeamStorage` - M05, keyed by
+//!   `session.team_id()` over the global partition). Added non-breaking.
 //!
 //! `graph_store` is an [`InMemoryStore`] (Java `new InMemoryStore()`).
 
@@ -38,6 +40,12 @@ pub struct InMemoryCheckpointer {
     // ---- state-map channel (Java InMemoryAgentStorage / InMemoryWorkflowStorage) ----
     /// `session_id -> agent_id -> state map` (Java `InMemoryAgentStorage.stateBlobs`).
     agent_state_blobs: Mutex<HashMap<String, HashMap<String, Map<String, Value>>>>,
+    /// `session_id -> team_id -> global state map` (Python `_agent_team_stores`
+    /// of `AgentTeamStorage`, whose `state_blobs` is keyed by `session.team_id()`
+    /// and whose saved value is `session.state().get_global(None)`,
+    /// `checkpointer/inmemory.py:494-514`). Same nesting as the agent channel;
+    /// only the entity id (team vs agent) and the state partition differ.
+    agent_team_state_blobs: Mutex<HashMap<String, HashMap<String, Map<String, Value>>>>,
     /// `session_id -> workflow_id -> state map` (Java `InMemoryWorkflowStorage.stateBlobs`).
     workflow_state_blobs: Mutex<HashMap<String, HashMap<String, Map<String, Value>>>>,
     /// `session_id -> workflow_id -> pending updates` (Java `stateUpdatesBlobs`).
@@ -60,6 +68,7 @@ impl InMemoryCheckpointer {
             snapshots: Mutex::new(HashMap::new()),
             workflow_snapshots: Mutex::new(HashMap::new()),
             agent_state_blobs: Mutex::new(HashMap::new()),
+            agent_team_state_blobs: Mutex::new(HashMap::new()),
             workflow_state_blobs: Mutex::new(HashMap::new()),
             workflow_update_blobs: Mutex::new(HashMap::new()),
             session_to_workflow_ids: Mutex::new(HashMap::new()),
@@ -99,6 +108,66 @@ impl InMemoryCheckpointer {
             session.set_state_map(state);
         }
         Ok(())
+    }
+
+    // ---- state-map channel helpers (Python InMemoryCheckpointer team channel) ----
+
+    /// Lock the team state channel, mapping a poisoned mutex onto
+    /// `SessionError`. The sibling channels inline the same `map_err` at each
+    /// site; this longer field name pushes that call past rustfmt's one-line
+    /// budget, so it is factored out once here.
+    fn lock_agent_team_state(
+        &self,
+    ) -> Result<
+        std::sync::MutexGuard<'_, HashMap<String, HashMap<String, Map<String, Value>>>>,
+        BaseError,
+    > {
+        self.agent_team_state_blobs
+            .lock()
+            .map_err(|e| build_error(StatusCode::SessionError, format!("agent_team lock: {e}")))
+    }
+
+    /// Save the team's **global** state map keyed by `(session_id, team_id)`
+    /// (Python `AgentTeamStorage.save`, whose `_get_state_to_save` is
+    /// `session.state().get_global(None)`).
+    ///
+    /// Rust has no global/agent partition split on this seam: `SessionState`
+    /// keeps a single map (`session/state.rs`), so `state_map()` *is* the
+    /// global partition for these sessions. See
+    /// [`Checkpointer::pre_agent_team_execute`] for the matching note.
+    fn save_agent_team_state(&self, session: &dyn CheckpointSession) -> Result<(), BaseError> {
+        let session_id = session.session_id().to_string();
+        let team_id = session.team_id().to_string();
+        let state = session.state_map();
+        let mut store = self.lock_agent_team_state()?;
+        store.entry(session_id).or_default().insert(team_id, state);
+        Ok(())
+    }
+
+    /// Recover the team's global state map for `(session_id, team_id)`.
+    /// Python's `recover` is a silent no-op when the blob is absent, so a fresh
+    /// team session recovers as `Ok(())` with nothing written.
+    fn recover_agent_team_state(&self, session: &dyn CheckpointSession) -> Result<(), BaseError> {
+        let session_id = session.session_id().to_string();
+        let team_id = session.team_id().to_string();
+        let state = {
+            let store = self.lock_agent_team_state()?;
+            store
+                .get(&session_id)
+                .and_then(|m| m.get(&team_id))
+                .cloned()
+        };
+        if let Some(state) = state {
+            session.set_state_map(state);
+        }
+        Ok(())
+    }
+
+    /// Whether a team store entry exists for `session_id` (Python
+    /// `self._agent_team_stores.get(session_id)`).
+    fn agent_team_store_exists(&self, session_id: &str) -> Result<bool, BaseError> {
+        let store = self.lock_agent_team_state()?;
+        Ok(store.contains_key(session_id))
     }
 
     // ---- state-map channel helpers (Java InMemoryWorkflowStorage) ----
@@ -212,6 +281,11 @@ impl InMemoryCheckpointer {
         }
         if let Ok(a) = self.agent_state_blobs.lock() {
             if a.contains_key(session_id) {
+                return true;
+            }
+        }
+        if let Ok(t) = self.agent_team_state_blobs.lock() {
+            if t.contains_key(session_id) {
                 return true;
             }
         }
@@ -417,7 +491,8 @@ impl Checkpointer for InMemoryCheckpointer {
         if wf.contains_key(session_id) && !wf.get(session_id).map_or(true, |m| m.is_empty()) {
             return Ok(true);
         }
-        // State-map channel (Java `sessionExists`: agentStores OR workflowStores).
+        // State-map channel (Java `sessionExists`: agentStores OR workflowStores;
+        // Python `inmemory.py:306-310` adds `_agent_team_stores`).
         let agent_blobs = self.agent_state_blobs.lock().map_err(|e| {
             build_error(
                 StatusCode::SessionError,
@@ -425,6 +500,15 @@ impl Checkpointer for InMemoryCheckpointer {
             )
         })?;
         if agent_blobs.contains_key(session_id) {
+            return Ok(true);
+        }
+        let team_blobs = self.agent_team_state_blobs.lock().map_err(|e| {
+            build_error(
+                StatusCode::SessionError,
+                format!("checkpointer session_exists lock: {e}"),
+            )
+        })?;
+        if team_blobs.contains_key(session_id) {
             return Ok(true);
         }
         let wf_blobs = self.workflow_state_blobs.lock().map_err(|e| {
@@ -470,6 +554,9 @@ impl Checkpointer for InMemoryCheckpointer {
         }
         if let Ok(mut agent) = self.agent_state_blobs.lock() {
             agent.remove(session_id);
+        }
+        if let Ok(mut team) = self.agent_team_state_blobs.lock() {
+            team.remove(session_id);
         }
         log::debug!(
             "InMemoryCheckpointer.release: session={} workflows_cleared={}",
@@ -683,6 +770,60 @@ impl Checkpointer for InMemoryCheckpointer {
         self.save_agent_state(session)
     }
 
+    fn pre_agent_team_execute(
+        &self,
+        session: &dyn CheckpointSession,
+        inputs: Option<&Value>,
+    ) -> Result<(), BaseError> {
+        let session_id = session.session_id().to_string();
+        // Ensure the team store entry exists (Python `setdefault(session_id,
+        // AgentTeamStorage())`) - this is what `post_agent_team_execute`'s
+        // not-found guard below then keys off.
+        {
+            let mut store = self.lock_agent_team_state()?;
+            store.entry(session_id).or_default();
+        }
+        self.recover_agent_team_state(session)?;
+        if let Some(inputs) = inputs {
+            // Python: `session.state().update_global({INTERACTIVE_INPUT: [inputs]})`
+            // (`inmemory.py:204`). Rust's `SessionState` is global-only
+            // (`session/state.rs`), so `update_state` - the counterpart of the
+            // serialized `update()` - lands in exactly that partition.
+            let mut m = Map::new();
+            m.insert(
+                INTERACTIVE_INPUT.to_string(),
+                Value::Array(vec![inputs.clone()]),
+            );
+            session.update_state(m)?;
+        }
+        Ok(())
+    }
+
+    fn post_agent_team_execute(&self, session: &dyn CheckpointSession) -> Result<(), BaseError> {
+        let session_id = session.session_id().to_string();
+        if !self.agent_team_store_exists(&session_id)? {
+            let team_id = session.team_id().to_string();
+            return Err(build_error_with_kv(
+                StatusCode::CheckpointerPostAgentExecutionError,
+                "agent team store not found",
+                &[
+                    ("session_id", Value::String(session_id)),
+                    // Python keys this one `agent=team_id` (`inmemory.py:280`);
+                    // the sibling agent hook passes `session_id` instead. The
+                    // errmsg template wants both (`post agent execute error,
+                    // session_id={session_id}, agent={agent}, ...`), so supply
+                    // both rather than under-filling it.
+                    ("agent", Value::String(team_id)),
+                    (
+                        "reason",
+                        Value::String("agent team store not found".to_string()),
+                    ),
+                ],
+            ));
+        }
+        self.save_agent_team_state(session)
+    }
+
     fn graph_store(&self) -> Option<Arc<dyn GraphStore>> {
         Some(self.graph_store.clone())
     }
@@ -754,6 +895,7 @@ mod tests {
     struct TestSession {
         session_id: String,
         agent_id: String,
+        team_id: String,
         config: Config,
         state: SessionState,
     }
@@ -763,6 +905,19 @@ mod tests {
             Self {
                 session_id: session_id.to_string(),
                 agent_id: agent_id.to_string(),
+                team_id: session_id.to_string(),
+                config: Config::new(),
+                state: SessionState::new(),
+            }
+        }
+
+        /// A session whose `team_id()` differs from its `session_id()` - the
+        /// shape a real `TeamSession` has (M06).
+        fn new_team(session_id: &str, team_id: &str) -> Self {
+            Self {
+                session_id: session_id.to_string(),
+                agent_id: session_id.to_string(),
+                team_id: team_id.to_string(),
                 config: Config::new(),
                 state: SessionState::new(),
             }
@@ -787,6 +942,9 @@ mod tests {
         }
         fn agent_id(&self) -> &str {
             &self.agent_id
+        }
+        fn team_id(&self) -> &str {
+            &self.team_id
         }
     }
 
@@ -1033,6 +1191,157 @@ mod tests {
         let cp = InMemoryCheckpointer::new();
         let sess = TestSession::new("s4", "a1");
         let err = cp.post_agent_execute(&sess).unwrap_err();
+        assert_eq!(
+            err.status(),
+            StatusCode::CheckpointerPostAgentExecutionError
+        );
+    }
+
+    // ---- agent-team lifecycle-hook tests (M05) ----
+
+    #[test]
+    fn team_pre_recover_then_post_save_roundtrip() {
+        // Mirrors `agent_pre_recover_then_post_save_roundtrip`: post saves the
+        // team's global state; a second handle on the same (session, team)
+        // recovers it.
+        let cp = InMemoryCheckpointer::new();
+        let sess = TestSession::new_team("ts1", "team-a");
+        cp.pre_agent_team_execute(&sess, None).unwrap();
+        let mut m = Map::new();
+        m.insert("k".to_string(), Value::String("v".to_string()));
+        sess.state.update(m).unwrap();
+        cp.post_agent_team_execute(&sess).unwrap();
+        assert!(cp.session_exists_sync("ts1"));
+
+        let sess2 = TestSession::new_team("ts1", "team-a");
+        cp.pre_agent_team_execute(&sess2, None).unwrap();
+        assert_eq!(
+            sess2.state.get(&Value::String("k".to_string())),
+            Some(Value::String("v".to_string()))
+        );
+    }
+
+    #[test]
+    fn team_pre_with_inputs_seeds_interactive_input() {
+        let cp = InMemoryCheckpointer::new();
+        let sess = TestSession::new_team("ts2", "team-a");
+        cp.pre_agent_team_execute(&sess, Some(&Value::String("ask-user".to_string())))
+            .unwrap();
+        let ii = sess
+            .state
+            .get(&Value::String(INTERACTIVE_INPUT.to_string()))
+            .expect("INTERACTIVE_INPUT seeded");
+        let arr = ii.as_array().expect("value is a list");
+        assert_eq!(arr.len(), 1);
+        assert_eq!(arr[0], Value::String("ask-user".to_string()));
+    }
+
+    #[test]
+    fn team_post_without_pre_errors() {
+        // Python raises CHECKPOINTER_POST_AGENT_EXECUTION_ERROR with
+        // `agent=team_id` when `_agent_team_stores` has no entry for the session.
+        let cp = InMemoryCheckpointer::new();
+        let sess = TestSession::new_team("ts3", "team-a");
+        let err = cp.post_agent_team_execute(&sess).unwrap_err();
+        assert_eq!(
+            err.status(),
+            StatusCode::CheckpointerPostAgentExecutionError
+        );
+    }
+
+    #[test]
+    fn team_channel_persists_the_whole_map_no_local_partition() {
+        // Divergence pin, not a port: Python's
+        // `test_inmemory_agent_group_storage_save_recover_exists_and_clear`
+        // asserts `recovered.state().get("agent_local") is None` - i.e. the
+        // *local* partition must NOT survive, because `AgentTeamStorage` saves
+        // `state().get_global(None)`. Rust's `SessionState` is a single global
+        // map (a local `update` lands in it too - `session/state.rs:164`), so
+        // there is no local partition to exclude. The case is therefore not
+        // ported (D10); this test pins the collapse so it stays visible.
+        let cp = InMemoryCheckpointer::new();
+        let sess = TestSession::new_team("ts7", "team-a");
+        cp.pre_agent_team_execute(&sess, None).unwrap();
+        let mut m = Map::new();
+        m.insert(
+            "agent_local".to_string(),
+            Value::String("also_restored".to_string()),
+        );
+        sess.state.update(m).unwrap();
+        cp.post_agent_team_execute(&sess).unwrap();
+
+        let sess2 = TestSession::new_team("ts7", "team-a");
+        cp.pre_agent_team_execute(&sess2, None).unwrap();
+        assert_eq!(
+            sess2.state.get(&Value::String("agent_local".to_string())),
+            Some(Value::String("also_restored".to_string()))
+        );
+    }
+
+    #[test]
+    fn team_state_is_keyed_by_team_id_not_session_id() {
+        // Two teams sharing one session id keep separate global state - the
+        // reason the channel is keyed by `session.team_id()`.
+        let cp = InMemoryCheckpointer::new();
+        let a = TestSession::new_team("ts4", "team-a");
+        cp.pre_agent_team_execute(&a, None).unwrap();
+        let mut m = Map::new();
+        m.insert("who".to_string(), Value::String("a".to_string()));
+        a.state.update(m).unwrap();
+        cp.post_agent_team_execute(&a).unwrap();
+
+        let b = TestSession::new_team("ts4", "team-b");
+        cp.pre_agent_team_execute(&b, None).unwrap();
+        // `team-b` has no blob yet -> nothing restored.
+        assert_eq!(b.state.get(&Value::String("who".to_string())), None);
+
+        // `team-a`'s blob survives.
+        let a2 = TestSession::new_team("ts4", "team-a");
+        cp.pre_agent_team_execute(&a2, None).unwrap();
+        assert_eq!(
+            a2.state.get(&Value::String("who".to_string())),
+            Some(Value::String("a".to_string()))
+        );
+    }
+
+    #[test]
+    fn team_and_agent_channels_do_not_clobber() {
+        // Same (session_id, agent_id, team_id) triple: the two channels are
+        // separate maps, so writing one must not disturb the other.
+        let cp = InMemoryCheckpointer::new();
+        let sess = TestSession::new("ts5", "a1");
+        cp.pre_agent_execute(&sess, None).unwrap();
+        cp.pre_agent_team_execute(&sess, None).unwrap();
+        let mut m = Map::new();
+        m.insert("agent_only".to_string(), Value::String("1".to_string()));
+        sess.state.update(m).unwrap();
+        cp.post_agent_execute(&sess).unwrap();
+
+        // New handle: agent pre restores the agent blob...
+        let s2 = TestSession::new("ts5", "a1");
+        cp.pre_agent_execute(&s2, None).unwrap();
+        assert_eq!(
+            s2.state.get(&Value::String("agent_only".to_string())),
+            Some(Value::String("1".to_string()))
+        );
+        // ...and the team channel had no blob, so team pre leaves state alone.
+        s2.state.clear();
+        cp.pre_agent_team_execute(&s2, None).unwrap();
+        assert_eq!(s2.state.get(&Value::String("agent_only".to_string())), None);
+    }
+
+    #[tokio::test]
+    async fn release_drops_the_team_store() {
+        // Python `release` pops `_agent_team_stores[session_id]`; afterwards the
+        // post hook sees no store and errors again.
+        let cp = InMemoryCheckpointer::new();
+        let sess = TestSession::new_team("ts6", "team-a");
+        cp.pre_agent_team_execute(&sess, None).unwrap();
+        cp.post_agent_team_execute(&sess).unwrap();
+
+        cp.release("ts6").await.unwrap();
+        assert!(!cp.session_exists_sync("ts6"));
+        let err = cp.post_agent_team_execute(&sess).unwrap_err();
         assert_eq!(
             err.status(),
             StatusCode::CheckpointerPostAgentExecutionError
