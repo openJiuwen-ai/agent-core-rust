@@ -33,6 +33,8 @@ rustfmt --edition 2021 --config skip_children=true --check \
   crates/openjiuwen-core/src/memory/long_term/manage/search/{mod,search_manager}.rs \
   crates/openjiuwen-core/src/memory/long_term/manage/update/{mod,mem_update_checker}.rs \
   crates/openjiuwen-core/src/memory/long_term/manage/mem_model/{mod,memory_unit,data_id_manager,message_manager,db_model,sql_db_store,sql_message_store,user_mem_store,semantic_store,scope_user_mapping_manager,memory_meta_manager}.rs \
+  crates/openjiuwen-core/src/memory/long_term/process/mod.rs \
+  crates/openjiuwen-core/src/memory/long_term/process/extract/{mod,extract_params,memory_analyzer,long_term_memory_extractor,generation}.rs \
   crates/openjiuwen-core/src/memory/long_term/prompts/{mod,prompt_applier}.rs \
   crates/openjiuwen-core/src/memory/storage/{mod,vector_store,embedding,memory_index,db_store,message_store,reranker,testing}.rs \
   crates/openjiuwen-core/src/foundation/llm/{model,model_clients/client}.rs \

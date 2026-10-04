@@ -211,25 +211,38 @@ pub fn validate_required_params(
 ///
 /// Upstream tries two `strptime` layouts, then `datetime.fromisoformat`;
 /// chrono has no `fromisoformat`, so the port answers RFC 3339 (an offset) and
-/// the offset-less `Y-m-dTH:M:S` form (divergence 7).
+/// the offset-less `Y-m-dTH:M:S` form (divergence 7). The fallible core is
+/// [`parse_timestamp_opt`], which the one caller that must *not* answer "now"
+/// reads directly
+/// ([`LongTermMemoryExtractor::build_time_context`](crate::memory::long_term::process::extract::long_term_memory_extractor::LongTermMemoryExtractor::build_time_context)).
 pub fn parse_timestamp(ts: &str) -> DateTime<Utc> {
+    parse_timestamp_opt(ts).unwrap_or_else(Utc::now)
+}
+
+/// [`parse_timestamp`] without the "now" fallback — `None` for an empty or
+/// unrecognised timestamp.
+///
+/// The layouts are upstream's two `strptime` forms plus the two ISO ones, in
+/// upstream's order; a timestamp `datetime.fromisoformat` would accept and this
+/// does not is the divergence `parse_timestamp` documents.
+pub fn parse_timestamp_opt(ts: &str) -> Option<DateTime<Utc>> {
     if ts.is_empty() {
-        return Utc::now();
+        return None;
     }
 
     for format in ["%Y-%m-%d %H-%M-%S", "%Y-%m-%d %H:%M:%S"] {
         if let Ok(naive) = NaiveDateTime::parse_from_str(ts, format) {
-            return naive.and_utc();
+            return Some(naive.and_utc());
         }
     }
     if let Ok(datetime) = DateTime::parse_from_rfc3339(ts) {
-        return datetime.with_timezone(&Utc);
+        return Some(datetime.with_timezone(&Utc));
     }
     if let Ok(naive) = NaiveDateTime::parse_from_str(ts, "%Y-%m-%dT%H:%M:%S") {
-        return naive.and_utc();
+        return Some(naive.and_utc());
     }
 
-    Utc::now()
+    None
 }
 
 /// One manager failure (`build_error(status_code, memory_type=…, error_msg=…)`,
