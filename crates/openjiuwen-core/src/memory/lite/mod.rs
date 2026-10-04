@@ -7,18 +7,43 @@
 //! workspace, and is driven by the agent's own tools rather than by an
 //! extraction pipeline.
 //!
-//! # Status — Y01 (this commit)
+//! # Status
 //!
-//! Only the injected face landed: [`workspace_view`] (face 9, D10), the
+//! Y01 landed the injected face ([`workspace_view`], face 9, D10) — the
 //! path-resolution view `lite` uses in place of a direct dependency on the
-//! harness workspace. The engine body arrives in Y14–Y17:
+//! harness workspace. Y14 added the six leaf modules below (settings, the chunk
+//! and write-result models, frontmatter, the path/file/hash/search helpers, and
+//! the embedding provider). The engine body arrives in Y15–Y17:
 //!
 //! ```text
 //! manager.rs                     ← lite/manager.py (1715, the heaviest file)
-//! config.rs / types.rs / conflict_types.rs / frontmatter.rs / internal.rs / embeddings.rs
 //! memory_tool_context_base.rs / memory_tool_context.rs / coding_memory_tool_context.rs
 //! memory_tool_ops.rs / coding_memory_tool_ops.rs
 //! memory_tools.rs / coding_memory_tools.rs
 //! ```
+//!
+//! # Layout
+//!
+//! The modules below are the port's split of upstream's flat package; each
+//! ports the upstream file of the same name:
+//!
+//! | port | upstream |
+//! |---|---|
+//! | [`config`] | `config.py` |
+//! | [`types`] | `types.py` |
+//! | [`conflict_types`] | `conflict_types.py` |
+//! | [`frontmatter`] | `frontmatter.py` |
+//! | [`internal`] | `internal.py` |
+//! | [`embeddings`] | `embeddings.py` |
+//! | [`workspace_view`] | harness `workspace.py` (face 9, mirrored) |
+//! | `testing` | `tests/unit_tests/core/memory/lite/conftest.py` (test-only) |
 
+pub mod config;
+pub mod conflict_types;
+pub mod embeddings;
+pub mod frontmatter;
+pub mod internal;
+#[cfg(test)]
+pub mod testing;
+pub mod types;
 pub mod workspace_view;

@@ -41,6 +41,11 @@
 //!    sites that need the root itself.
 //! 5. **`WorkspaceNode` / `DirectoryNode` / `set_directory` are not mirrored** —
 //!    they belong to the harness's schema, which the core does not own.
+//!
+//! The double this face's tests use — and the one the `lite` engine's tests
+//! drive the workspace with — is [`crate::memory::lite::testing::StubWorkspace`],
+//! which lands with its first consumer (Y14) rather than in
+//! `memory::storage::testing`, whose doubles serve the integration crates too.
 
 use std::path::PathBuf;
 
@@ -65,39 +70,17 @@ pub trait WorkspaceView: Send + Sync {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::collections::BTreeMap;
+    use crate::memory::lite::testing::StubWorkspace;
     use std::sync::Arc;
 
-    /// An in-memory workspace shaped like the harness default schema.
-    struct MapWorkspace {
-        root: PathBuf,
-        nodes: BTreeMap<String, String>,
-        directories: BTreeMap<String, String>,
-    }
-
-    impl WorkspaceView for MapWorkspace {
-        fn node_path(&self, node: &str) -> Option<PathBuf> {
-            self.nodes.get(node).map(|rel| self.root.join(rel))
-        }
-
-        fn directory(&self, name: &str) -> Option<String> {
-            self.directories.get(name).cloned()
-        }
-
-        fn root_path(&self) -> Option<PathBuf> {
-            Some(self.root.clone())
-        }
-    }
-
-    fn workspace() -> MapWorkspace {
-        MapWorkspace {
-            root: PathBuf::from("/tmp/ws"),
-            nodes: BTreeMap::from([
-                ("memory".to_string(), "memory".to_string()),
-                ("USER.md".to_string(), "USER.md".to_string()),
-            ]),
-            directories: BTreeMap::from([("daily_memory".to_string(), "memory/daily".to_string())]),
-        }
+    /// The harness default schema, as the `lite` call sites read it.
+    fn workspace() -> StubWorkspace {
+        StubWorkspace::new("/tmp/ws")
+            .with_node("memory", "memory")
+            .with_node("USER.md", "USER.md")
+            // Upstream's default is the node's own subdirectory; the port's
+            // fixture spells it as a path *relative to the node*.
+            .with_directory("daily_memory", "memory/daily")
     }
 
     #[test]

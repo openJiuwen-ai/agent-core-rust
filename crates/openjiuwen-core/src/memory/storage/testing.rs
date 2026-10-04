@@ -22,8 +22,10 @@
 //! | [`InMemoryMessageStore`] | 6 — [`MemoryMessageStore`] |
 //! | [`StaticReranker`] | 7 — [`Reranker`] |
 //!
-//! Still to come, with its consumer: the workspace view (face 9 — with `lite`,
-//! Y14).
+//! The ninth face's double is **not** here: `lite`'s engine is driven by unit
+//! tests inside the crate, so its workspace double lives with its consumer
+//! under `cfg(test)` (`memory::lite::testing`, Y14) rather than in this
+//! unconditionally-compiled module.
 //!
 //! # Faithfulness
 //!
