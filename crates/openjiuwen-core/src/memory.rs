@@ -37,11 +37,22 @@
 //! injected `trait` under [`storage`] (§3.2) — the same treatment
 //! `workflow/components/resource/retrieval_backend.rs` gives `retrieval`.
 //!
+//! # Shared contract
+//!
+//! [`long_term_memory_contract`] is the surface the two workflow resource
+//! components consume — the mirrors of the upstream `LongTermMemory`,
+//! `MemInfo` / `MemResult`, `MemoryType` and `AgentMemoryConfig`, plus the
+//! injected trait the engine implements. It was defined under `workflow` while
+//! the engine was unported and moved down here in Y02 (plan §6.1, decision D5);
+//! `workflow/components/resource/long_term_memory.rs` is a re-export of it.
+//!
 //! # Status
 //!
-//! This commit lands the facade skeleton and the injected faces (§9 Y01); the
-//! three engines land in the commits that follow.
+//! Y01 landed the facade skeleton and the injected faces; Y02 moved the
+//! `LongTermMemory` contract down from `workflow`. The three engines land in
+//! the commits that follow.
 
 pub mod lite;
+pub mod long_term_memory_contract;
 pub mod memory_events;
 pub mod storage;
