@@ -12,9 +12,11 @@
 //! `fragment_memory_manager.py` lands one commit after its four siblings: it is
 //! the only manager that drives [`super::update::mem_update_checker`], so the
 //! checker — upstream's `manage/update/` — lands with them rather than alone
-//! (plan §9, Y08 note).
+//! (plan §9, Y08 note), and the manager itself with [`super::search`], which
+//! downcasts to it.
 
 pub mod base_memory_manager;
+pub mod fragment_memory_manager;
 pub mod summary_manager;
 pub mod variable_manager;
 pub mod write_manager;

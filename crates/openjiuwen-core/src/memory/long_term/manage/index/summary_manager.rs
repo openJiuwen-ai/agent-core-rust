@@ -121,6 +121,10 @@ impl MemoryManager for SummaryManager {
         SUMMARY_MEM_TYPE
     }
 
+    fn as_any(&self) -> &dyn std::any::Any {
+        self
+    }
+
     /// `add_memories` (`:64-89`) — the units that were handed over, once the
     /// index has stored them.
     async fn add_memories(

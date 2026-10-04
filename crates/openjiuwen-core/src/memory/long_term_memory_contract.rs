@@ -106,6 +106,26 @@ pub enum MemoryType {
     Unknown,
 }
 
+impl MemoryType {
+    /// `MemoryType.value` — the wire string, and the port's one way to read a
+    /// type's name without a `str` round-trip.
+    ///
+    /// `const` so that the two managers that need a list of types
+    /// (`FRAGMENT_MEMORY_TYPE`, `ALL_MEM_MANAGER_LIST`) can build theirs from
+    /// it in a `const` context, the way upstream builds them from `.value`.
+    /// The strings are the `snake_case` forms `serde` emits above.
+    pub const fn as_str(&self) -> &'static str {
+        match self {
+            MemoryType::UserProfile => "user_profile",
+            MemoryType::SemanticMemory => "semantic_memory",
+            MemoryType::EpisodicMemory => "episodic_memory",
+            MemoryType::Variable => "variable",
+            MemoryType::Summary => "summary",
+            MemoryType::Unknown => "unknown",
+        }
+    }
+}
+
 // ---- MemInfo (long_term_memory.py:49-53) ----
 
 /// Python `MemInfo` (long_term_memory.py:49) — one memory's identity + text.

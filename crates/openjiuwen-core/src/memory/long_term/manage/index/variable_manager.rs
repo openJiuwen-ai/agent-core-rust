@@ -292,6 +292,10 @@ impl MemoryManager for VariableManager {
         VARIABLE_MEM_TYPE
     }
 
+    fn as_any(&self) -> &dyn std::any::Any {
+        self
+    }
+
     /// `add_memories` (`:35-67`) — the KV writes, then the caller's own bucket.
     async fn add_memories(
         &self,

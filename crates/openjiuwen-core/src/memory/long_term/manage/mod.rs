@@ -21,4 +21,5 @@
 
 pub mod index;
 pub mod mem_model;
+pub mod search;
 pub mod update;

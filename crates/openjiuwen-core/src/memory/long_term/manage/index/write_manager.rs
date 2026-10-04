@@ -11,9 +11,9 @@
 //! 1. **The managers are an `BTreeMap<String, Arc<dyn MemoryManager>>`.** Upstream
 //!    takes a `dict[str, BaseMemoryManager]` and iterates `set(self.managers.values())`
 //!    (`:23`, `:69`) — identity dedup in arbitrary order. The port dedupes by
-//!    pointer ([`WriteManager::unique_managers`]) over an order-deterministic map,
-//!    so one manager registered under three types runs once, in the map's key
-//!    order rather than a set's.
+//!    pointer ([`unique_managers`], base divergence 8) over an
+//!    order-deterministic map, so one manager registered under three types runs
+//!    once, in the map's key order rather than a set's.
 //! 2. **`add_memories` takes the port's request struct** ([`AddMemoriesRequest`],
 //!    base divergence 2) and answers `Result` — upstream's `**kwargs` and its
 //!    re-raise (`:28-35`) become `?` after the log line.
@@ -30,7 +30,7 @@
 use std::collections::BTreeMap;
 use std::sync::Arc;
 
-use super::base_memory_manager::{AddMemoriesRequest, MemoryManager};
+use super::base_memory_manager::{unique_managers, AddMemoriesRequest, MemoryManager};
 use crate::common::exception::BaseError;
 use crate::memory::long_term::manage::mem_model::memory_unit::BaseMemoryUnit;
 use crate::memory::storage::memory_index::MemoryIndex;
@@ -179,16 +179,7 @@ impl WriteManager {
     /// `set(self.managers.values())` (`:23`, `:69`) — each manager once, by
     /// identity, in this map's key order (divergence 1).
     fn unique_managers(&self) -> Vec<Arc<dyn MemoryManager>> {
-        let mut unique: Vec<Arc<dyn MemoryManager>> = Vec::new();
-        for manager in self.managers.values() {
-            let already_kept = unique
-                .iter()
-                .any(|kept| std::ptr::addr_eq(Arc::as_ptr(kept), Arc::as_ptr(manager)));
-            if !already_kept {
-                unique.push(Arc::clone(manager));
-            }
-        }
-        unique
+        unique_managers(&self.managers)
     }
 }
 
@@ -240,6 +231,10 @@ mod tests {
     impl MemoryManager for RecordingManager {
         fn mem_type(&self) -> &str {
             self.mem_type
+        }
+
+        fn as_any(&self) -> &dyn std::any::Any {
+            self
         }
 
         async fn add_memories(

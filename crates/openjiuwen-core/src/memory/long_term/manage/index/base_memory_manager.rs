@@ -56,8 +56,18 @@
 //!    passes a `datetime` through unchanged. Both units carry their timestamp
 //!    as a `String` in this port, so that branch is unreachable and the one
 //!    helper takes both callers (§5.1's "one definition" rule).
+//! 8. **[`unique_managers`], [`sort_by_score_desc`] and
+//!    [`truncate_like_python_slice`] are shared here.** All three are
+//!    duplicated across `write_manager.py` / `search_manager.py` /
+//!    `fragment_memory_manager.py` as inline expressions — `set(self.managers
+//!    .values())` (`write_manager.py:23`, `search_manager.py:73`),
+//!    `sort(key=lambda item: item["score"], reverse=True)`
+//!    (`search_manager.py:88`, `fragment_memory_manager.py:239`) and
+//!    `result[:top_k]` (`:89`, `:240`) — and each takes the same meaning in
+//!    every copy, so the port keeps one definition of each.
 
 use std::collections::BTreeMap;
+use std::sync::Arc;
 
 use async_trait::async_trait;
 use chrono::{DateTime, NaiveDateTime, Utc};
@@ -80,6 +90,12 @@ pub trait MemoryManager: Send + Sync {
     /// the key the dispatchers log with, not necessarily one of the keys the
     /// manager answers to (the fragment manager's is the literal `"fragment"`).
     fn mem_type(&self) -> &str;
+
+    /// Rust's counterpart of upstream's `isinstance(manager, XManager)` checks
+    /// (`search_manager.py:129`, `:147`, `:163`, `:182`): a trait object cannot
+    /// be downcast directly, so every impl answers `self` and the caller asks
+    /// [`std::any::Any::downcast_ref`] for the concrete manager.
+    fn as_any(&self) -> &dyn std::any::Any;
 
     /// Python `add_memories` (`:84`, `:125`, `:34`) — the units that were
     /// written, in the manager's own view.
@@ -236,6 +252,55 @@ pub fn manager_error(
         .build(format!("memory manager operation failed: {error_msg}"))
 }
 
+/// `set(self.managers.values())` (`write_manager.py:23`, `search_manager.py:73`)
+/// — each manager once, by identity, in the map's key order (divergence 8).
+///
+/// Upstream's set dedupes by identity too, but iterates in an order no caller
+/// can predict; the port's order is the map's, so a fan-out is reproducible.
+pub fn unique_managers(
+    managers: &BTreeMap<String, Arc<dyn MemoryManager>>,
+) -> Vec<Arc<dyn MemoryManager>> {
+    let mut unique: Vec<Arc<dyn MemoryManager>> = Vec::new();
+    for manager in managers.values() {
+        let already_kept = unique
+            .iter()
+            .any(|kept| std::ptr::addr_eq(Arc::as_ptr(kept), Arc::as_ptr(manager)));
+        if !already_kept {
+            unique.push(Arc::clone(manager));
+        }
+    }
+    unique
+}
+
+/// `sort(key=lambda item: item["score"], reverse=True)`
+/// (`search_manager.py:88`, `fragment_memory_manager.py:239`) — descending by
+/// score, ties keeping their order (divergence 8).
+///
+/// A result without a numeric `score` sorts as `0.0`; upstream would raise a
+/// `KeyError` first, but every producer of these dicts writes one.
+pub fn sort_by_score_desc(result: &mut [Value]) {
+    result.sort_by(|left, right| {
+        let left = left.get("score").and_then(Value::as_f64).unwrap_or(0.0);
+        let right = right.get("score").and_then(Value::as_f64).unwrap_or(0.0);
+        right
+            .partial_cmp(&left)
+            .unwrap_or(std::cmp::Ordering::Equal)
+    });
+}
+
+/// `result[:top_k]` (`search_manager.py:89`, `fragment_memory_manager.py:240`)
+/// — Python's slice semantics, where a negative end drops from the back rather
+/// than meaning "unbounded" (divergence 8).
+pub fn truncate_like_python_slice<T>(items: &mut Vec<T>, end: i64) {
+    let len = items.len() as i64;
+    let end = if end < 0 {
+        (len + end).max(0)
+    } else {
+        end.min(len)
+    };
+    items.truncate(end as usize);
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -251,6 +316,10 @@ mod tests {
     impl MemoryManager for StubManager {
         fn mem_type(&self) -> &str {
             "stub"
+        }
+
+        fn as_any(&self) -> &dyn std::any::Any {
+            self
         }
 
         async fn add_memories(
