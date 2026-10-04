@@ -15,8 +15,9 @@
 //!
 //! # Status
 //!
-//! [`config`] (Y04) and the codec plus `common/` helpers (Y05) have landed. The
-//! rest arrives in the commits that follow:
+//! [`config`] (Y04), the codec plus `common/` helpers (Y05) and the
+//! `manage/mem_model` vocabulary (Y06) have landed. The rest arrives in the
+//! commits that follow:
 //!
 //! ```text
 //! mod.rs                        ← long_term_memory.py (1585): the engine body,
@@ -27,12 +28,15 @@
 //! common/memory_naming.rs        ← common/base.py                        [Y05]
 //! common/distributed_lock.rs     ← common/distributed_lock.py            [Y05]
 //! common/kv_prefix_registry.rs   ← common/kv_prefix_registry.py          [Y05]
+//! manage/mem_model/memory_unit.rs        ← memory_unit.py                [Y06]
+//! manage/mem_model/data_id_manager.rs    ← data_id_manager.py            [Y06]
+//! manage/mem_model/message_manager.rs    ← message_manager.py            [Y06]
+//! manage/mem_model/db_model.rs           ← db_model.py                   [Y06]
 //! manage/index/{base_memory_manager,fragment_memory_manager,summary_manager,
 //!               variable_manager,write_manager}.rs
 //! manage/search/search_manager.rs
 //! manage/update/mem_update_checker.rs
-//! manage/mem_model/{memory_unit,data_id_manager,message_manager,db_model,
-//!                   sql_db_store,sql_message_store,user_mem_store,
+//! manage/mem_model/{sql_db_store,sql_message_store,user_mem_store,
 //!                   semantic_store,scope_user_mapping_manager}.rs
 //! manage/mem_model/memory_meta_manager.rs   ← retained from migration/ (D11)
 //! process/extract/{generation,memory_analyzer,long_term_memory_extractor,
@@ -43,3 +47,4 @@
 pub mod codec;
 pub mod common;
 pub mod config;
+pub mod manage;

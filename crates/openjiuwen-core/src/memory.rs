@@ -53,8 +53,9 @@
 //!
 //! Y01 landed the facade skeleton and the injected faces; Y02 moved the
 //! `LongTermMemory` contract down from `workflow`; Y03 added the layering gate;
-//! Y04 started the long-term engine with its config types. The three engines
-//! land in the commits that follow.
+//! Y04 started the long-term engine with its config types; Y05 added its codec
+//! and `common/` helpers; Y06 its `manage/mem_model` vocabulary. The three
+//! engines land in the commits that follow.
 
 pub mod errors;
 pub mod lite;
