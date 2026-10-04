@@ -58,6 +58,17 @@ impl EpisodeType {
         }
     }
 
+    /// The member name as Python's `Enum.name` spells it (`:18-23`) — upper
+    /// case, and the `obj_type` a created episode is stored with
+    /// (`graph_memory/postprocess_graph_objects.py:85`).
+    pub fn name(self) -> &'static str {
+        match self {
+            EpisodeType::Conversation => "CONVERSATION",
+            EpisodeType::Document => "DOCUMENT",
+            EpisodeType::Json => "JSON",
+        }
+    }
+
     /// The member's integer value (`:21-23`).
     pub fn value(self) -> i32 {
         match self {
@@ -274,6 +285,11 @@ mod tests {
         assert_eq!(EpisodeType::Document.value(), 1);
         assert_eq!(EpisodeType::Json.value(), 2);
         assert_eq!(EpisodeType::default(), EpisodeType::Conversation);
+        // config/graph.py:18-23 — `Enum.name`, upper case (the casefolded
+        // form above is what the template names use).
+        assert_eq!(EpisodeType::Conversation.name(), "CONVERSATION");
+        assert_eq!(EpisodeType::Document.name(), "DOCUMENT");
+        assert_eq!(EpisodeType::Json.name(), "JSON");
     }
 
     #[test]

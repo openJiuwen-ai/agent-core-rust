@@ -37,9 +37,10 @@
 //!    `str.format`.** A placeholder naming no key is left as it stands where
 //!    upstream raises `KeyError`; a non-string value is rendered by
 //!    `serde_json` (so a bool reads `true`, not `True`).
-//! 6. **`ensure_unique_uuids` lands with the store face.** It is the one
-//!    helper here that needs a `GraphStore` (`utils.py:86`): the face-10
-//!    `MemoryGraphStore` trait and its consumer arrive together in Y20.
+//! 6. **`ensure_unique_uuids` takes a [`MemoryGraphStore`].** It is the one
+//!    helper here that needs a store (`utils.py:86`): the face-10 trait and
+//!    its double landed in Y19 together with `graph_memory`'s post-processing,
+//!    which is its first caller.
 //! 7. **`batched` is `slice::chunks`.** A lazy generator of tuples has no Rust
 //!    analogue worth wrapping; callers chunk the slice.
 //! 8. **`with_metadata` is not mirrored.** It exists to carry a `concurrent
@@ -51,6 +52,9 @@ use chrono::{DateTime, FixedOffset, NaiveDate, NaiveDateTime, SecondsFormat, Utc
 use serde_json::{Map, Value};
 use std::collections::BTreeMap;
 use uuid::Uuid;
+
+use super::memory_graph_store::{GraphQuery, MemoryGraphStore};
+use crate::common::exception::BaseError;
 
 /// The units [`load_tz_offset`] and [`iso2timestamp`]'s second element count
 /// in — 15 minutes (`utils.py:226,241`).
@@ -68,6 +72,75 @@ pub const UNKNOWN_DATETIME: &str = "Unknown Datetime";
 /// `get_uuid` (`:77-83`) — a UUID4 as 32 lowercase hex characters, no dashes.
 pub fn get_uuid() -> String {
     Uuid::new_v4().simple().to_string()
+}
+
+// ---- ensure_unique_uuids (utils.py:86) ----
+
+/// `ensure_unique_uuids` (`:86-111`) — the ids, each renamed while it already
+/// names a row of `collection`.
+///
+/// A falsy id becomes a fresh uuid first (`[_id or get_uuid() …]`, `:101`).
+/// With `skip` set, the ids pass through (`:103-104`), which is what
+/// `AddMemStrategy.skip_uuid_dedupe` is for. Nothing about the rows the ids
+/// collide with changes — only this call's copy of the ids.
+pub async fn ensure_unique_uuids(
+    store: &dyn MemoryGraphStore,
+    ids: &[String],
+    collection: &str,
+    skip: bool,
+) -> Result<Vec<String>, BaseError> {
+    let mut unique_ids: Vec<String> = ids
+        .iter()
+        .map(|id| {
+            if id.is_empty() {
+                get_uuid()
+            } else {
+                id.clone()
+            }
+        })
+        .collect();
+    if skip {
+        return Ok(unique_ids);
+    }
+    if store.is_empty(collection) {
+        return Ok(unique_ids);
+    }
+    // `:105` — the ids that already name a stored row.
+    let mut duplicates = stored_uuids(store, collection, &unique_ids).await?;
+    while !duplicates.is_empty() {
+        let mut replacements = Vec::new();
+        for duplicate in &duplicates {
+            let replacement = get_uuid();
+            // `unique_ids[unique_ids.index(dup)]` — the first occurrence.
+            if let Some(position) = unique_ids.iter().position(|id| id == duplicate) {
+                unique_ids[position] = replacement.clone();
+            }
+            replacements.push(replacement);
+        }
+        duplicates = stored_uuids(store, collection, &replacements).await?;
+    }
+    Ok(unique_ids)
+}
+
+/// The `query(collection, ids=…, output_fields=["uuid"])` half of
+/// [`ensure_unique_uuids`] (`:106`, `:109`).
+async fn stored_uuids(
+    store: &dyn MemoryGraphStore,
+    collection: &str,
+    ids: &[String],
+) -> Result<Vec<String>, BaseError> {
+    let rows = store
+        .query(GraphQuery {
+            collection: collection.to_string(),
+            ids: Some(ids.to_vec()),
+            output_fields: Some(vec!["uuid".to_string()]),
+            ..GraphQuery::default()
+        })
+        .await?;
+    Ok(rows
+        .into_iter()
+        .filter_map(|row| row.get("uuid").and_then(Value::as_str).map(str::to_string))
+        .collect())
 }
 
 // ---- get_current_utc_timestamp (utils.py:150) ----
@@ -437,5 +510,69 @@ mod tests {
             format_list_of_messages(&messages, None, "{unknown}"),
             "{unknown}"
         );
+    }
+
+    fn seeding_store() -> crate::memory::graph::testing::InMemoryGraphStore {
+        use crate::memory::graph::graph_object::Entity;
+        use crate::memory::graph::memory_graph_store::GraphAddOptions;
+
+        let store = crate::memory::graph::testing::InMemoryGraphStore::new();
+        let mut alice = Entity::new("taken", 0);
+        alice.name = "Alice".to_string();
+        futures::executor::block_on(store.add_entity(&[alice], GraphAddOptions::buffered(false)))
+            .expect("seeds");
+        store
+    }
+
+    #[tokio::test]
+    async fn a_taken_uuid_is_renamed_and_an_empty_one_is_filled_in() {
+        // utils.py:86-111.
+        use crate::memory::graph::memory_graph_store::ENTITY_COLLECTION;
+
+        let store = seeding_store();
+        let resolved = ensure_unique_uuids(
+            &store,
+            &["taken".to_string(), String::new()],
+            ENTITY_COLLECTION,
+            false,
+        )
+        .await
+        .expect("resolves");
+
+        // :100-105 — "taken" names a stored row, so it is replaced.
+        assert_ne!(resolved[0], "taken");
+        assert_eq!(resolved[0].len(), 32);
+        // :88-93 — an empty id is filled in before any lookup.
+        assert_eq!(resolved[1].len(), 32);
+
+        // :106-109 — the replacements are checked in turn, and these are free.
+        let again = ensure_unique_uuids(&store, &resolved, ENTITY_COLLECTION, false)
+            .await
+            .expect("resolves");
+        assert_eq!(again, resolved);
+    }
+
+    #[tokio::test]
+    async fn skip_short_circuits_before_the_store_is_read() {
+        // utils.py:95-97 — `if skip: return unique_ids`.
+        use crate::memory::graph::memory_graph_store::ENTITY_COLLECTION;
+
+        let store = seeding_store();
+        let resolved = ensure_unique_uuids(&store, &["taken".to_string()], ENTITY_COLLECTION, true)
+            .await
+            .expect("resolves");
+        assert_eq!(resolved, vec!["taken".to_string()]);
+    }
+
+    #[tokio::test]
+    async fn an_empty_collection_needs_no_lookup() {
+        // utils.py:98-99 — `if store.is_empty(collection)`.
+        use crate::memory::graph::memory_graph_store::ENTITY_COLLECTION;
+
+        let store = crate::memory::graph::testing::InMemoryGraphStore::new();
+        let resolved = ensure_unique_uuids(&store, &["a".to_string()], ENTITY_COLLECTION, false)
+            .await
+            .expect("resolves");
+        assert_eq!(resolved, vec!["a".to_string()]);
     }
 }
