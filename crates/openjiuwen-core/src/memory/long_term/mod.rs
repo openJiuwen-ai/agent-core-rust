@@ -15,9 +15,9 @@
 //!
 //! # Status
 //!
-//! [`config`] (Y04), the codec plus `common/` helpers (Y05) and the
-//! `manage/mem_model` vocabulary (Y06) have landed. The rest arrives in the
-//! commits that follow:
+//! [`config`] (Y04), the codec plus `common/` helpers (Y05), the
+//! `manage/mem_model` vocabulary (Y06) and [`prompts`] (Y07) have landed. The
+//! rest arrives in the commits that follow:
 //!
 //! ```text
 //! mod.rs                        ← long_term_memory.py (1585): the engine body,
@@ -41,10 +41,11 @@
 //! manage/mem_model/memory_meta_manager.rs   ← retained from migration/ (D11)
 //! process/extract/{generation,memory_analyzer,long_term_memory_extractor,
 //!                  extract_params}.rs
-//! prompts/prompt_applier.rs
+//! prompts/prompt_applier.rs       ← prompt_applier.py                    [Y07]
 //! ```
 
 pub mod codec;
 pub mod common;
 pub mod config;
 pub mod manage;
+pub mod prompts;
