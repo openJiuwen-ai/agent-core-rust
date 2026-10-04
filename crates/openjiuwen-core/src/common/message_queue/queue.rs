@@ -269,28 +269,41 @@ impl SubscriptionBase for SubscriptionInMemory {
         }
         let (tx, mut rx) = mpsc::channel::<TypedMessage>(self.queue_max_size);
         *self.shared.tx.lock().await = Some(tx);
-        // Consumer task: poll + invoke handler + route response. Reads the
-        // live handler each iteration (mirrors java volatile field read).
+        // Consumer task: poll, hand each message to the handler, route the
+        // response. Reads the live handler each iteration (mirrors java
+        // volatile field read).
+        //
+        // The handler runs in its own task rather than being awaited inline: a
+        // handler may re-enter this very subscription (an agent invoked from
+        // the P2P topic sends another message onto the same topic - there is
+        // one topic per session, not per agent). Awaiting it inline would
+        // block the consume loop, so that nested message could never be
+        // dequeued and the inner call would never get its response. Mirrors
+        // python `message_queue_inmemory.py:100-118` (`start_background_task(
+        // _run())`, whose comment says exactly this:
+        // "Use create_task to prevent deadlock when the handler calls send()
+        // internally").
         let shared = self.shared.clone();
         let consumer = tokio::spawn(async move {
             while let Some(mut message) = rx.recv().await {
                 let payload = message.base().payload().clone();
                 let handler = shared.handler.lock().await.clone();
-                let result = match handler {
-                    Some(h) => h.handle(payload).await,
-                    None => continue,
+                let Some(handler) = handler else {
+                    continue;
                 };
-                match result {
-                    Ok(resp) => message.complete(resp),
-                    Err(e) => {
-                        {
-                            let base = message.base_mut();
-                            base.set_error_code(-1);
-                            base.set_error_msg(e.message().to_string());
+                tokio::spawn(async move {
+                    match handler.handle(payload).await {
+                        Ok(resp) => message.complete(resp),
+                        Err(e) => {
+                            {
+                                let base = message.base_mut();
+                                base.set_error_code(-1);
+                                base.set_error_msg(e.message().to_string());
+                            }
+                            message.complete_error(e.message());
                         }
-                        message.complete_error(e.message());
                     }
-                }
+                });
             }
         });
         *self.consumer.lock().await = Some(consumer);
@@ -460,6 +473,54 @@ mod tests {
         // After stop, the subscribers map is empty; a new subscribe on the
         // same topic succeeds (no "already subscribed" error).
         let _ = mq.subscribe("topic").await.unwrap();
+    }
+
+    #[tokio::test]
+    async fn handler_may_reenter_its_own_subscription() {
+        // A handler that produces another message onto the topic it is being
+        // invoked from must not deadlock: the consume loop has to keep
+        // draining while the handler runs (see the comment in `activate`).
+        // Both messages are produced before either is consumed, so the
+        // sub-request necessarily arrives while the first handler is live.
+        let mq = MessageQueueInMemory::with_defaults();
+        mq.start().await;
+        let sub = mq.subscribe("t").await.unwrap();
+
+        struct Reenter {
+            mq: Arc<MessageQueueInMemory>,
+        }
+        #[async_trait::async_trait]
+        impl AsyncMessageHandler for Reenter {
+            async fn handle(&self, payload: Value) -> Result<HandlerResponse, BaseError> {
+                if payload == Value::from("outer") {
+                    let (inner, inner_rx) =
+                        InvokeQueueMessage::with_payload("inner", Value::from("inner"));
+                    self.mq
+                        .produce_message("t", TypedMessage::Invoke(Box::new(inner)))
+                        .await;
+                    let response = inner_rx.await.expect("nested response");
+                    return Ok(HandlerResponse::Value(response));
+                }
+                Ok(HandlerResponse::Value(Value::from("nested-done")))
+            }
+        }
+
+        let echo_mq = Arc::new(mq);
+        sub.set_message_handler(Arc::new(Reenter {
+            mq: echo_mq.clone(),
+        }))
+        .await;
+        sub.activate().await;
+
+        let (outer, outer_rx) = InvokeQueueMessage::with_payload("outer", Value::from("outer"));
+        echo_mq
+            .produce_message("t", TypedMessage::Invoke(Box::new(outer)))
+            .await;
+        let response = tokio::time::timeout(Duration::from_secs(5), outer_rx)
+            .await
+            .expect("nested produce deadlocked")
+            .expect("channel closed");
+        assert_eq!(response, Value::from("nested-done"));
     }
 
     #[tokio::test]

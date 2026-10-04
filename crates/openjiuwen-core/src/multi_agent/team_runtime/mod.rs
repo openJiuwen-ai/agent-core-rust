@@ -21,7 +21,9 @@
 //! `duplexagent`，由 `tests/arch_multi_agent_layers.rs` 的断言 1 把守。
 
 pub mod envelope;
+pub mod message_bus;
 pub mod message_router;
 pub mod subscription_manager;
 
 pub use envelope::MessageEnvelope;
+pub use message_bus::{MessageBus, MessageBusConfig};
