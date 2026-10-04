@@ -14,6 +14,7 @@
 //! | `TeamRuntime.__init__` | [`TeamRuntime::new`] / [`TeamRuntime::new_with_ports`] | 返回 `Arc<Self>`，见差异 1 |
 //! | `start` / `stop` / `_ensure_started` | 同名方法 | `_ensure_started` 转私有 |
 //! | `register_agent` / `unregister_agent` | 同名方法 | 注册走 A 类端口，见差异 2 |
+//! | `_wrap_provider` | `wrap_provider`（私有） | 自动绑定走类型擦除口，见差异 3 |
 //! | `bind_team_session` / `unbind_team_session` / `get_team_session` | 同名方法 | M10 的 [`TeamSessionLookup`] 缝的真身 |
 //! | `send` / `publish` / `subscribe` / `unsubscribe` | 同名方法 | 校验 + 委托总线 |
 //! | `cleanup_session` / `list_subscriptions` / `get_subscription_count` | 同名方法 | 直接转发给总线（同步转发，见差异 2） |
@@ -36,11 +37,15 @@
 //!    `subscribe` / `unsubscribe` 同理保持 `async`（Python 是 `async def`，
 //!    调用点一律 `.await`；Rust 侧的订阅表是同步 `std::sync::RwLock`，
 //!    函数体内无 await 点）。
-//! 3. **`_wrap_provider` 的自动绑定顺延至 M13**：Python 的包装器在 agent 创建后
-//!    判 `isinstance(agent, CommunicableAgent)` 再 `bind_runtime(runtime, agent_id)`，
-//!    而 `CommunicableAgent` 是 M13 的产物；M12 先按原样把 provider 注册进注册表，
-//!    由 M13 在 `register_agent` 里补包装层。对应用例
-//!    `test_wrap_provider_auto_binds_communicable_agent` **一并顺延 M13**。
+//! 3. **自动绑定走类型擦除口**（M13 补齐 M12 顺延的 `_wrap_provider`）：Python 的
+//!    包装器在 agent 创建后判 `isinstance(agent, CommunicableAgent)` 再
+//!    `bind_runtime(runtime, agent_id)`。Rust 无运行时类型判断，改由
+//!    [`BaseAgent::mixin_state_mut`] 取回混入状态再 `downcast_mut` 成
+//!    [`CommunicableAgent`]（`single_agent` 不得命名本层类型，故那个口返回
+//!    `&mut dyn Any`）；不是混入 agent 的照 Python 记一条 warning。
+//!    `isinstance` 的等价物是 [`TeamRuntime::wrap_provider`]，`register_agent`
+//!    与 `register_agent_with` 都先过它。因此两个方法（连同 M12 私有缝）的接收者
+//!    是 `self: &Arc<Self>`——包装器要持 `Weak<TeamRuntime>`（见 M13 差异 1）。
 //! 4. **超时与一般失败合流**：Python 分 `except asyncio.TimeoutError`（"Message
 //!    from '{sender}' to '{recipient}' timed out after {timeout}s"）与
 //!    `except Exception`（"Failed to send message …: {e}"）两条文案，但**码值同为
@@ -78,12 +83,13 @@ use tokio::sync::RwLock;
 
 use crate::common::exception::{build_error_with_kv, BaseError, StatusCode};
 use crate::global_resource_registry::{agents as global_agent_registry, GlobalAgentRegistry};
+use crate::multi_agent::team_runtime::communicable_agent::CommunicableAgent;
 use crate::multi_agent::team_runtime::message_bus::{MessageBus, MessageBusConfig};
 use crate::multi_agent::team_runtime::message_router::TeamSessionLookup;
 use crate::multi_agent_bridge::{self, TeamAgentExecutor, TeamEvents};
 use crate::session::agent_team::TeamSession;
 use crate::single_agent::agent_card::AgentCard;
-use crate::single_agent::base::AgentFactory;
+use crate::single_agent::base::{AgentFactory, BaseAgent};
 
 /// `RuntimeConfig.team_id` 的缺省值（Python `team_runtime.py:37`）。
 const DEFAULT_TEAM_ID: &str = "default";
@@ -312,13 +318,12 @@ impl TeamRuntime {
 
     /// Register an agent by card + factory (Python `register_agent`).
     ///
-    /// Stores the card locally and adds the provider to the process-global
-    /// [`GlobalAgentRegistry`] (Python `Runner.resource_mgr.add_agent`).
-    ///
-    /// Python's wrapper auto-binds a [`CommunicableAgent`] on creation; that
-    /// step lands in M13 (差异 3).
+    /// Stores the card locally and adds the **wrapped** provider to the
+    /// process-global [`GlobalAgentRegistry`] (Python
+    /// `Runner.resource_mgr.add_agent`). The wrapper auto-binds a
+    /// [`CommunicableAgent`] on creation (Python `_wrap_provider`, 差异 3).
     pub async fn register_agent(
-        &self,
+        self: &Arc<Self>,
         card: AgentCard,
         provider: AgentFactory,
     ) -> Result<(), BaseError> {
@@ -330,7 +335,7 @@ impl TeamRuntime {
     /// stands for "no runner started" (Python's `Runner.resource_mgr not
     /// available` branch), which is what tests patch in (差异 5).
     pub(crate) async fn register_agent_with(
-        &self,
+        self: &Arc<Self>,
         card: AgentCard,
         provider: AgentFactory,
         registry: Option<Arc<RwLock<dyn GlobalAgentRegistry>>>,
@@ -342,6 +347,10 @@ impl TeamRuntime {
             .lock()
             .unwrap_or_else(|poisoned| poisoned.into_inner())
             .insert(agent_id.clone(), card.clone());
+
+        // Python 把 provider 包一层再交给 ResourceMgr（`team_runtime.py:181`）：
+        // 创建的 agent 若是混入体，就地绑定本运行时。
+        let provider = wrap_provider(self, provider, &agent_id);
 
         let Some(registry) = registry else {
             let error_msg =
@@ -560,6 +569,55 @@ impl TeamRuntime {
     }
 }
 
+/// Python `_wrap_provider`（`team_runtime.py:214-252`）：把工厂包一层，agent
+/// 创建出来先做自动绑定，再原样交回。
+///
+/// 包装器持 `Weak<TeamRuntime>`——它会被存进进程全局的注册表，强引用会让运行时
+/// 永不析构（M13 差异 1）；运行时已析构时跳过绑定并记一条 warning。
+fn wrap_provider(
+    runtime: &Arc<TeamRuntime>,
+    provider: AgentFactory,
+    agent_id: &str,
+) -> AgentFactory {
+    let weak = Arc::downgrade(runtime);
+    let agent_id = agent_id.to_string();
+    Arc::new(move || {
+        let mut agent = provider();
+        match weak.upgrade() {
+            Some(runtime) => bind_communicable(agent.as_mut(), &runtime, &agent_id),
+            None => log::warn!(
+                "[TeamRuntime] Agent '{agent_id}' was created after its runtime was dropped; \
+                 runtime auto-bind skipped"
+            ),
+        }
+        agent
+    })
+}
+
+/// Python 包装器里的 `isinstance(agent, CommunicableAgent)` 分支：混入体就地
+/// `bind_runtime`，其它 agent 照 Python 记一条 warning（send/publish/subscribe/
+/// unsubscribe 在这个 agent 上不可用）。
+fn bind_communicable(agent: &mut dyn BaseAgent, runtime: &Arc<TeamRuntime>, agent_id: &str) {
+    let Some(state) = agent.mixin_state_mut() else {
+        log::warn!(
+            "[TeamRuntime] Agent '{agent_id}' does not inherit from CommunicableAgent. \
+             Methods send(), publish(), subscribe(), unsubscribe() will not be available \
+             on this agent."
+        );
+        return;
+    };
+    match state.downcast_mut::<CommunicableAgent>() {
+        Some(mixin) => {
+            mixin.bind_runtime(runtime, agent_id);
+            log::debug!("[TeamRuntime] Auto-bound runtime to CommunicableAgent '{agent_id}'");
+        }
+        None => log::warn!(
+            "[TeamRuntime] Agent '{agent_id}' exposes a mixin state that is not a \
+             CommunicableAgent; runtime auto-bind skipped"
+        ),
+    }
+}
+
 /// Python `build_error(StatusCode.AGENT_TEAM_EXECUTION_ERROR, error_msg=…)`：
 /// 模板渲染（Rust 侧是 D8 的同族文案 "agent group execution error, reason: …"）。
 ///
@@ -583,6 +641,10 @@ mod tests {
     use crate::runner::ResourceMgr;
     use crate::session::agent_team::create_agent_team_session;
     use crate::session::session::Session;
+    use crate::session::stream::OutputSchema;
+    use crate::single_agent::ability::BaseAbilityManager;
+    use crate::single_agent::prompt_builder::SystemPromptBuilder;
+    use crate::single_agent::rail::AgentRail;
 
     /// One recorded `run_agent` call. `session_*` / `source_team` come from the
     /// built session, which is how the two session paths are told apart
@@ -657,16 +719,86 @@ mod tests {
         AgentCard::new(agent_id, agent_id, "test agent")
     }
 
-    /// Python `_default_provider` stand-in. M12 never builds an agent (the
-    /// `CommunicableAgent` auto-bind is M13, 差异 3), so this is a sentinel:
-    /// being called means a test reached a path it should not have.
+    /// Python `_default_provider` stand-in: 这些用例只关心"注册"这一步，工厂
+    /// 会被包装（M13 起 `register_agent` 一律包），但**没人调用**它——被叫到就
+    /// 说明用例走到了不该走的分支。
     fn provider_not_called() -> AgentFactory {
-        Arc::new(|| panic!("provider must not be called in M12"))
+        Arc::new(|| panic!("provider must not be called by this test"))
     }
 
     /// The `Runner.resource_mgr` analogue: a local A-class registry.
     fn new_registry() -> Arc<RwLock<ResourceMgr>> {
         Arc::new(RwLock::new(ResourceMgr::new()))
+    }
+
+    /// 最小 agent 桩：`comm = Some(..)` 时它就是 Python 的
+    /// `class _CommAgent(CommunicableAgent, BaseAgent)`，`None` 时是普通 agent。
+    /// 混入状态经 [`BaseAgent::mixin_state_mut`] 露给运行时包装器（M13 差异 3）。
+    struct StubAgent {
+        card: AgentCard,
+        ability: BaseAbilityManager,
+        prompt: SystemPromptBuilder,
+        comm: Option<CommunicableAgent>,
+    }
+
+    impl StubAgent {
+        fn new(agent_id: &str, communicable: bool) -> Self {
+            Self {
+                card: AgentCard::new(agent_id, agent_id, "test agent"),
+                ability: BaseAbilityManager::new(),
+                prompt: SystemPromptBuilder::new(),
+                comm: communicable.then(CommunicableAgent::new),
+            }
+        }
+    }
+
+    #[async_trait::async_trait]
+    impl BaseAgent for StubAgent {
+        fn card(&self) -> &AgentCard {
+            &self.card
+        }
+        fn ability_manager(&self) -> &BaseAbilityManager {
+            &self.ability
+        }
+        fn ability_manager_mut(&mut self) -> &mut BaseAbilityManager {
+            &mut self.ability
+        }
+        fn prompt_builder(&self) -> &SystemPromptBuilder {
+            &self.prompt
+        }
+        fn prompt_builder_mut(&mut self) -> &mut SystemPromptBuilder {
+            &mut self.prompt
+        }
+        async fn register_rail(&mut self, _rail: Box<dyn AgentRail>) -> Result<(), BaseError> {
+            Ok(())
+        }
+        async fn invoke(
+            &mut self,
+            _inputs: Value,
+            _session: Option<Session>,
+        ) -> Result<Value, BaseError> {
+            Ok(Value::from(format!("{}-response", self.card.id())))
+        }
+        fn stream(
+            self: Box<Self>,
+            _inputs: Value,
+            _session: Option<Session>,
+        ) -> std::pin::Pin<Box<dyn futures::Stream<Item = OutputSchema> + Send>> {
+            drop(self);
+            Box::pin(futures::stream::empty())
+        }
+        fn mixin_state_mut(&mut self) -> Option<&mut dyn std::any::Any> {
+            self.comm
+                .as_mut()
+                .map(|mixin| mixin as &mut dyn std::any::Any)
+        }
+    }
+
+    /// Python `lambda: MagicMock(spec=[])` 的替身：真的建一个 agent（自动绑定
+    /// 用例必须走完"创建 → 绑定"这一段）。
+    fn agent_factory(agent_id: &str, communicable: bool) -> AgentFactory {
+        let agent_id = agent_id.to_string();
+        Arc::new(move || Box::new(StubAgent::new(&agent_id, communicable)) as Box<dyn BaseAgent>)
     }
 
     fn runtime_with(
@@ -930,9 +1062,63 @@ mod tests {
         assert!(runtime.unregister_agent("nonexistent").is_none());
     }
 
-    // Python `test_wrap_provider_auto_binds_communicable_agent` is **deferred to
-    // M13**: it asserts the wrapper calls `CommunicableAgent.bind_runtime`, and
-    // that type is M13's (差异 3).
+    /// Python `test_wrap_provider_auto_binds_communicable_agent`（M12 顺延到
+    /// M13 落地）。Python 从 mock 的 `add_agent` 调用参数里取回包装后的 provider；
+    /// Rust 从注册表取回同一份——注册表里存的**就是包装后的工厂**，这是本用例
+    /// 真正的断言点（`isinstance` 分支的等价物）。
+    #[tokio::test]
+    async fn wrapped_provider_auto_binds_a_communicable_agent() {
+        let runtime = runtime_with(None, None);
+        let registry = new_registry();
+        runtime
+            .register_agent_with(
+                card("comm_agent"),
+                agent_factory("comm_agent", true),
+                Some(registry.clone()),
+            )
+            .await
+            .expect("registration succeeds");
+
+        let created = registry
+            .read()
+            .await
+            .get_agent_by_id("comm_agent")
+            .expect("registry holds the wrapped provider");
+        let mut created = created.build();
+        let mixin = created
+            .mixin_state_mut()
+            .expect("communicable stub exposes its mixin")
+            .downcast_mut::<CommunicableAgent>()
+            .expect("the mixin state is a CommunicableAgent");
+        assert!(mixin.is_bound());
+        assert_eq!(mixin.agent_id().expect("bound"), "comm_agent");
+        assert!(Arc::ptr_eq(&mixin.runtime().expect("bound"), &runtime));
+    }
+
+    /// Rust 原生（Python 只覆盖告警分支的一半）：不实现混入的 agent 产出后
+    /// 保持未绑定，工厂照常把它交回。
+    #[tokio::test]
+    async fn wrapped_provider_leaves_a_plain_agent_unbound() {
+        let runtime = runtime_with(None, None);
+        let registry = new_registry();
+        runtime
+            .register_agent_with(
+                card("plain_agent"),
+                agent_factory("plain_agent", false),
+                Some(registry.clone()),
+            )
+            .await
+            .expect("registration succeeds");
+
+        let created = registry
+            .read()
+            .await
+            .get_agent_by_id("plain_agent")
+            .expect("registry holds the wrapped provider");
+        let mut created = created.build();
+        assert!(created.mixin_state_mut().is_none());
+        assert_eq!(created.card().id(), "plain_agent");
+    }
 
     // ------------------------------------------------------------------
     // Subscriptions (Python `TestTeamRuntimeSubscriptions`)

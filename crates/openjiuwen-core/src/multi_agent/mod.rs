@@ -9,7 +9,7 @@
 //! | `TeamCard` | [`TeamCard`] | M07 ✅ |
 //! | `EventDrivenTeamCard` | [`EventDrivenTeamCard`] | M07 ✅ |
 //! | `TeamConfig` | [`TeamConfig`] | M07 ✅ |
-//! | `BaseTeam` | （M13 落地） | 待 |
+//! | `BaseTeam` | [`BaseTeam`] / [`TeamCore`]（trait + 状态结构，见 [`team`]） | M13 ✅ |
 //! | `Session` | `TeamSession`（M06 已在 `session::` 落地，此处转出） | 待 |
 //! | `create_agent_team_session` | 同左 | 待 |
 //!
@@ -25,10 +25,12 @@
 
 pub mod config;
 pub mod schema;
+pub mod team;
 pub mod team_runtime;
 
 pub use config::TeamConfig;
 pub use schema::{EventDrivenTeamCard, TeamCard};
+pub use team::{AgentRef, BaseTeam, TeamCore};
 
 // 团队会话门面（M06 的 `session::agent_team`）；随 M13 的 `BaseTeam` 一并补齐
 // Python `__all__` 的其余两项。

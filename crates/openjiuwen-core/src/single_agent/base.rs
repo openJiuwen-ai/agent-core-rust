@@ -151,6 +151,21 @@ pub trait BaseAgent: Send + Sync {
         Ok(())
     }
 
+    /// 取回本 agent 内嵌的**混入状态对象**（默认无）。
+    ///
+    /// 给带内下游（`multi_agent`）一个类型擦除的下行口：Python 侧 agent 用多重
+    /// 继承拿到的混入状态（`class MyAgent(CommunicableAgent, BaseAgent)` 的
+    /// `_runtime` / `_agent_id` 字段）在 Rust 里是 agent 结构体的一个字段，只有
+    /// agent 自己知道它在哪。实现者若有该字段就返回 `Some(&mut self.<字段>)`，
+    /// 由调用方 `downcast_mut` 回具体类型。
+    ///
+    /// 返回 `dyn Any` 而不是具体类型，是为了不把这个口的唯一消费方的类型反向
+    /// name 进第 4 层的 `single_agent`（架构门禁 §3.3 断言 4 的反向约束）。
+    /// 默认 `None`：普通 agent 没有混入状态。
+    fn mixin_state_mut(&mut self) -> Option<&mut dyn std::any::Any> {
+        None
+    }
+
     /// Dispatch a callback event to all registered rails/callbacks. Mirrors
     /// Java `fireCallbackEvent(event, ctx)` → `agentCallbackManager.execute`.
     /// Implements [`AgentCallbackFirer`] so an `AgentCallbackContext::fire`
