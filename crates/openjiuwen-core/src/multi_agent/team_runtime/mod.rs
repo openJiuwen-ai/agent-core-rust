@@ -7,8 +7,8 @@
 //! | Python (`team_runtime.__all__`) | Rust | 状态 |
 //! |---|---|---|
 //! | `MessageEnvelope` | [`MessageEnvelope`] | M08 ✅ |
-//! | `MessageBus` / `MessageBusConfig` | `message_bus`（M11） | 待 |
-//! | `TeamRuntime` / `RuntimeConfig` | `team_runtime`（M12） | 待 |
+//! | `MessageBus` / `MessageBusConfig` | [`MessageBus`] / [`MessageBusConfig`] | M11 ✅ |
+//! | `TeamRuntime` / `RuntimeConfig` | [`TeamRuntime`] / [`RuntimeConfig`] | M12 ✅ |
 //! | `CommunicableAgent` | `communicable_agent`（M13） | 待 |
 //!
 //! Two names the Python package defines but does **not** re-export:
@@ -24,6 +24,8 @@ pub mod envelope;
 pub mod message_bus;
 pub mod message_router;
 pub mod subscription_manager;
+pub mod team_runtime;
 
 pub use envelope::MessageEnvelope;
 pub use message_bus::{MessageBus, MessageBusConfig};
+pub use team_runtime::{RuntimeConfig, TeamRuntime};
