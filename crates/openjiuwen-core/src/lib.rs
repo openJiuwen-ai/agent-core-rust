@@ -6,7 +6,9 @@
 //!    持久化基建）、`tools`（门面）、`global_resource_registry`（进程级
 //!    `ResourceMgr` 视图族：工具/模型/agent 三端口，安装自
 //!    `Runner::global()`；旧路径 `global_tool_registry` /
-//!    `global_model_registry` 为 re-export 别名）
+//!    `global_model_registry` 为 re-export 别名）、`multi_agent_bridge`
+//!    （进程级团队端口：跑 agent + 触发 team 事件，同样安装自
+//!    `Runner::global()`）
 //! 2. 领域私有层：`context_engine` / `single_agent`（经
 //!    `agents` 门面）/ `session`（原 `foundation` 已物理并入顶层
 //!    `models` / `tools` 门面，见《jiuwen-core-foundation拆解-方案与计划》；
@@ -30,6 +32,7 @@ pub use global_resource_registry::tools as global_tool_registry;
 /// 旧路径别名（零调用点 churn）：`crate::global_model_registry::global()`。
 pub use global_resource_registry::models as global_model_registry;
 pub mod models;
+pub mod multi_agent_bridge;
 pub mod operator;
 pub mod plugin;
 pub mod remote_agent_access;

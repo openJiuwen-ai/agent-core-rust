@@ -8,9 +8,10 @@
 //! 覆盖（M02 起生效，M06/M07 落地对应文件后自动开始起作用）：
 //! 1. `multi_agent/**` 不得出现 `crate::runner`；
 //! 2. `session/agent_team.rs` 不得依赖第 3 层以上；
-//! 3. 端口文件 `global_resource_registry.rs` 不得依赖第 4 层及以上——
-//!    **例外（D9）**：agent 视图可命名 `single_agent` 的 `AgentCard` /
-//!    `AgentFactory` / `BaseAgent` 三型，其余 `crate::single_agent` 出现即违例；
+//! 3. **两个**端口文件（`global_resource_registry.rs`、`multi_agent_bridge.rs`）
+//!    不得依赖第 4 层及以上——**例外（D9）**：A 类 agent 视图可命名
+//!    `single_agent` 的 `AgentCard` / `AgentFactory` / `BaseAgent` 三型，其余
+//!    `crate::single_agent` 出现即违例（B 类无例外）；
 //! 4. 带内边的边界：`multi_agent/**` 可引用 `crate::single_agent` / `crate::agents`，
 //!    但不得横向引用 `crate::duplexagent`；反向（`single_agent` / `duplexagent`
 //!    引用 `crate::multi_agent`）同样禁止——即「带内只留一条边」。
@@ -84,26 +85,40 @@ fn code_lines(src: &str) -> Vec<(usize, String)> {
 }
 
 /// 断言 3：端口文件不依赖第 4 层及以上（D9 白名单之外）。
+///
+/// A 类（`global_resource_registry.rs`）的 agent 视图可命名三型；
+/// B 类（`multi_agent_bridge.rs`）无例外——它只该命名 `session` 的 `Session`。
 #[test]
-fn port_must_not_depend_on_upper_layers() {
-    let path = manifest().join("src/global_resource_registry.rs");
-    let src = fs::read_to_string(&path).unwrap_or_else(|e| panic!("read {}: {e}", path.display()));
-
+fn ports_must_not_depend_on_upper_layers() {
     let mut violations = Vec::new();
-    for (lineno, line) in code_lines(&src) {
-        for forbidden in FORBIDDEN_IN_PORTS {
-            if line.contains(forbidden) {
-                violations.push(format!("{}:{lineno}: {line}", path.display()));
+    for rel in [
+        "src/global_resource_registry.rs",
+        "src/multi_agent_bridge.rs",
+    ] {
+        let path = manifest().join(rel);
+        let src = match fs::read_to_string(&path) {
+            Ok(s) => s,
+            Err(e) => panic!("read {}: {e}", path.display()),
+        };
+        let whitelist: &[&str] = if rel.ends_with("multi_agent_bridge.rs") {
+            &[]
+        } else {
+            SINGLE_AGENT_WHITELIST
+        };
+        for (lineno, line) in code_lines(&src) {
+            for forbidden in FORBIDDEN_IN_PORTS {
+                if line.contains(forbidden) {
+                    violations.push(format!("{rel}:{lineno}: {line}"));
+                }
             }
-        }
-        if line.contains("crate::single_agent")
-            && !SINGLE_AGENT_WHITELIST.iter().any(|t| line.contains(t))
-        {
-            violations.push(format!(
-                "{}:{lineno}: {line}  <- single_agent 例外只到 {}",
-                path.display(),
-                SINGLE_AGENT_WHITELIST.join(" / ")
-            ));
+            if line.contains("crate::single_agent") && !whitelist.iter().any(|t| line.contains(t)) {
+                let note = if whitelist.is_empty() {
+                    "本端口无 single_agent 例外".to_string()
+                } else {
+                    format!("single_agent 例外只到 {}", whitelist.join(" / "))
+                };
+                violations.push(format!("{rel}:{lineno}: {line}  <- {note}"));
+            }
         }
     }
 

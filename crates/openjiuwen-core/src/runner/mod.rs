@@ -6,6 +6,7 @@
 //! （cfg(test) 除外）。子模块均 pub(crate)，对外仅平铺
 //! [`Runner`] / [`AgentRef`] / [`ResourceMgr`]。
 
+pub(crate) mod agent_team_bridge;
 pub(crate) mod callback;
 pub(crate) mod mq;
 pub(crate) mod resource;

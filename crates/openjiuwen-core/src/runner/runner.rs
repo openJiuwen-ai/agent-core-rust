@@ -92,6 +92,9 @@ impl Runner {
                 // 单次三槽：global_resource_registry 的 tools/models/agents 视图与
                 // 本函数持同一 Arc，端口读路径与 runner 写路径看到同一份注册表。
                 crate::global_resource_registry::init(mgr.clone());
+                // 端口族 B 类（跑 agent + team 事件）也在此一并安装：multi_agent
+                // 起 runner 之前不该被调用，而 runner 一被用到就必然先经本函数。
+                super::agent_team_bridge::install();
                 mgr
             })
             .clone()
