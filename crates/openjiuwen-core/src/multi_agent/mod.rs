@@ -31,7 +31,7 @@ pub mod teams;
 
 pub use config::TeamConfig;
 pub use schema::{EventDrivenTeamCard, TeamCard};
-pub use team::{AgentRef, BaseTeam, TeamCore};
+pub use team::{AgentRef, BaseTeam, TeamCore, TeamFactory};
 
 // 团队实现包（Python `multi_agent/teams/__init__.py` 的 `__all__`，按里程碑
 // 分批落地，见 [`teams`] 的表）；M14 先落 standalone 生命周期三助手。

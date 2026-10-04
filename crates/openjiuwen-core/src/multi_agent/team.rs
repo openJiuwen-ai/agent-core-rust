@@ -325,6 +325,13 @@ fn agent_not_found(error_msg: &str) -> BaseError {
     )
 }
 
+/// 造团队实例的工厂（Python `AgentTeamProvider`，即注册表里实际存的
+/// "零参可调用"约定）。
+///
+/// 与 [`AgentFactory`] 同款：定义在 trait 旁边，让第 5 层的 `runner::ResourceMgr`
+/// 存得下团队注册项而无需把类型声明在 runner 里（`runner` 只 `use` 本层）。
+pub type TeamFactory = Arc<dyn Fn() -> Box<dyn BaseTeam> + Send + Sync>;
+
 /// 团队的统一入口（Python `BaseTeam` ABC，见差异 1、4）。
 ///
 /// 实现方只需给出 [`BaseTeam::core`] / [`BaseTeam::core_mut`] 与两个执行方法

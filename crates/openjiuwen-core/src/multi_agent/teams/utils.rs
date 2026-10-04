@@ -188,7 +188,10 @@ async fn open_standalone_session(
 }
 
 /// Python `inputs=message if isinstance(message, dict) else None`。
-fn pre_run_inputs(message: &Value) -> Option<Value> {
+///
+/// `pub(crate)`（M21）：`Runner::run_agent_group*` 的 BaseTeam 路径（Python
+/// `_run_base_team`）走的是同一句 `pre_run(inputs=…)`，共用这一处口径。
+pub(crate) fn pre_run_inputs(message: &Value) -> Option<Value> {
     message.is_object().then(|| message.clone())
 }
 
