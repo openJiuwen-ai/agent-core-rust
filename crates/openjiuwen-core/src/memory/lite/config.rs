@@ -3,8 +3,10 @@
 //! The `lite` engine's whole configuration surface. Upstream models it as one
 //! dataclass whose members are untyped `Dict[str, Any]` blocks; the port pins
 //! each block to a struct holding **exactly the keys the ported call sites
-//! read** (`manager.py`, surveyed in plan §7.4), so a typo in a settings path is
-//! a compile error rather than a silent fall-through to a `.get()` default.
+//! read** (surveyed across `manager.py`'s `settings.` reads; the `sync` keys
+//! whose loss has a consequence are decided in plan §7.6), so a typo in a
+//! settings path is a compile error rather than a silent fall-through to a
+//! `.get()` default.
 //!
 //! # Divergences (documented)
 //!
