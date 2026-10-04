@@ -12,7 +12,9 @@
 //! 2. 领域私有层：`context_engine` / `single_agent`（经
 //!    `agents` 门面）/ `session`（原 `foundation` 已物理并入顶层
 //!    `models` / `tools` 门面，见《jiuwen-core-foundation拆解-方案与计划》；
-//!    原 `session/checkpointer` 已物理并入 `store/checkpoint`）
+//!    原 `session/checkpointer` 已物理并入 `store/checkpoint`）/
+//!    `memory`（长期 / 图谱 / 文件型三块平行记忆引擎，互不依赖；
+//!    外部存储与事件钩子走注入面，见 `memory.rs`）
 //! 3. 协议与编排：`a2a`、`remote_agent_access`（远程
 //!    agent 访问栈）、`duplexagent`、`multi_agent`（agent 团队；与
 //!    `duplexagent` / `single_agent` 同属第 4 层一个带，带内只留
@@ -34,6 +36,7 @@ pub mod global_resource_registry;
 pub use global_resource_registry::tools as global_tool_registry;
 /// 旧路径别名（零调用点 churn）：`crate::global_model_registry::global()`。
 pub use global_resource_registry::models as global_model_registry;
+pub mod memory;
 pub mod models;
 pub mod multi_agent;
 pub mod multi_agent_bridge;

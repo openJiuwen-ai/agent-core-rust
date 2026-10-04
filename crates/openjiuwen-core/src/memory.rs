@@ -1,0 +1,47 @@
+//! The `memory` subsystem — the Rust port of `openjiuwen.core.memory`.
+//!
+//! # Layering
+//!
+//! Layer 2, alongside `session` and `context_engine`:
+//!
+//! ```text
+//! {session, context_engine, memory} -> {tools, models, store} -> common
+//! ```
+//!
+//! `memory` may name `{common, tools, models, store, graph}` and nothing above
+//! it — `jiuwen-core-openjiuwen-core-structure-rules.md` §1/§4, assertions
+//! 10/11. The port's plan is `jiuwen-core-memory-rust化-方案与计划.md`; the
+//! `§`/`Y`/`D` references below point into it.
+//!
+//! # Three parallel engines
+//!
+//! Upstream holds three mutually independent memory implementations (§4.2 —
+//! the whole package has one real cross-engine import, `lite -> long_term`'s
+//! conflict checker):
+//!
+//! | engine | module | consumer |
+//! |---|---|---|
+//! | long-term memory | `long_term` | the workflow write / retrieval components |
+//! | knowledge-graph memory | `graph` | nothing in this crate |
+//! | file-based coding memory | `lite` | the harness, through the injected view |
+//!
+//! They are independent at runtime too: nothing wires the three together. The
+//! layer-2 rules therefore apply to `crate::memory` as a whole, while a
+//! dependency between the three is an ordinary submodule edge (§4.2 ④).
+//!
+//! # Injected faces
+//!
+//! Upstream reaches seven ABCs under `foundation.store` / `retrieval.embedding`,
+//! plus the runner's memory-event callback and the harness workspace. None of
+//! those is ported (§1.4), so each becomes a mirrored data model plus an
+//! injected `trait` under [`storage`] (§3.2) — the same treatment
+//! `workflow/components/resource/retrieval_backend.rs` gives `retrieval`.
+//!
+//! # Status
+//!
+//! This commit lands the facade skeleton and the injected faces (§9 Y01); the
+//! three engines land in the commits that follow.
+
+pub mod lite;
+pub mod memory_events;
+pub mod storage;

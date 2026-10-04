@@ -1,0 +1,852 @@
+//! In-memory doubles for the injected faces (plan §3.2, §4).
+//!
+//! The doubles are **shared** by tests and examples, so this module is
+//! compiled unconditionally and is public — unlike a `#[cfg(test)]` fixture it
+//! can be used from the integration test crate too.
+//!
+//! # Policy: a double lands with its first consumer
+//!
+//! Upstream memory defines its mocks ad hoc inside each test file (there is no
+//! shared mock module for `memory`, only `tests/unit_tests/core/memory/lite/conftest.py`).
+//! The port keeps that rule: a double is written here when a ported test or
+//! ported implementation needs it, not in advance. This commit lands the four
+//! whose behavior a double can model faithfully without becoming a second
+//! implementation of the thing under test:
+//!
+//! | double | face |
+//! |---|---|
+//! | [`InMemoryVectorStore`] | 2 — [`MemoryVectorStore`] |
+//! | [`DeterministicEmbedding`] | 4 — [`EmbeddingBackend`] |
+//! | [`InMemoryMessageStore`] | 6 — [`MemoryMessageStore`] |
+//! | [`StaticReranker`] | 7 — [`Reranker`] |
+//!
+//! Still to come, with their consumers: the memory index (face 3 — the ported
+//! `SimpleMemoryIndex` is what the long-term managers are tested against, Y10+),
+//! the SQL handle (face 5 — a faithful double would be a SQL engine, so it will
+//! be a recording stub built with the ported `SqlDbStore`, Y09) and the
+//! workspace view (face 9 — with `lite`, Y14).
+//!
+//! # Faithfulness
+//!
+//! Each double documents its own divergences. As a rule they model the face's
+//! observable contract — the shapes the ported callers read back — and skip
+//! what only a real backend can do (ranking quality, distances, batching,
+//! persistence).
+
+use std::collections::BTreeMap;
+use std::sync::Mutex;
+
+use async_trait::async_trait;
+use chrono::Utc;
+use serde_json::{Map, Value};
+
+use super::embedding::EmbeddingBackend;
+use super::message_store::{MemoryMessageStore, MessageAdd, MessageFilter, MessageMetadata};
+use super::reranker::{RerankRequest, Reranker};
+use super::vector_store::{
+    CollectionSchema, MemoryVectorStore, VectorSearchRequest, VectorSearchResult,
+};
+use crate::common::exception::{BaseError, StatusCode, StatusCodeTemplate};
+use crate::models::message::BaseMessage;
+
+/// A validation failure, built the way the exception module expects.
+fn invalid(message: impl Into<String>) -> BaseError {
+    StatusCodeTemplate::new(StatusCode::MemoryStoreValidationInvalid)
+        .with("error_msg", Value::String(message.into()))
+        .build("in-memory double rejected the call")
+}
+
+/// A missing row, mirroring `MEMORY_GET_MEMORY_EXECUTION_ERROR`
+/// (`sql_message_store.py:117-119`).
+fn not_found(message: impl Into<String>) -> BaseError {
+    StatusCodeTemplate::new(StatusCode::MemoryGetMemoryExecutionError)
+        .with("reason", Value::String(message.into()))
+        .build("in-memory double found no such row")
+}
+
+// ---- face 2: the vector store ----
+
+/// One collection's contents.
+#[derive(Clone, Debug, Default)]
+struct Collection {
+    schema: CollectionSchema,
+    metadata: BTreeMap<String, Value>,
+    /// The documents as they were added (`{"id": …, "embedding": […]}`, D11's
+    /// shape). Kept as JSON so `add_docs`'s dynamic contract is exercised.
+    docs: Vec<Value>,
+}
+
+/// An in-memory [`MemoryVectorStore`].
+///
+/// # Divergences
+///
+/// 1. **Scores are cosine similarities**, computed here rather than by a
+///    backend. Real backends rank by their own metric (`milvus` defaults to
+///    cosine); the double's ranking is only meaningful for tests, so it is
+///    documented rather than hidden. Two vectors of different lengths score
+///    `0.0` instead of being padded.
+/// 2. **`fields` is the document minus `embedding`.** A backend returns the
+///    fields it was asked for; the one caller (`semantic_store.py:248`) reads
+///    `fields["id"]`, so the double returns every stored key but the vector.
+/// 3. **Creating an existing collection fails**, and so does deleting or
+///    re-describing an absent one. Upstream's callers guard with
+///    `collection_exists` (`semantic_store.py:65,181,242`), so the strictness
+///    only surfaces a double-use bug — which is what a double is for.
+/// 4. **Nothing is persisted**; the store lives as long as its value.
+#[derive(Default)]
+pub struct InMemoryVectorStore {
+    collections: Mutex<BTreeMap<String, Collection>>,
+}
+
+impl InMemoryVectorStore {
+    /// An empty store.
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    /// How many documents a collection holds — for assertions.
+    pub fn doc_count(&self, collection_name: &str) -> Option<usize> {
+        self.collections
+            .lock()
+            .expect("lock")
+            .get(collection_name)
+            .map(|collection| collection.docs.len())
+    }
+
+    /// The schema a collection was created with — so a test can assert that
+    /// `create_collection` kept it.
+    pub fn collection_schema(&self, collection_name: &str) -> Option<CollectionSchema> {
+        self.collections
+            .lock()
+            .expect("lock")
+            .get(collection_name)
+            .map(|collection| collection.schema.clone())
+    }
+}
+
+/// Cosine similarity, `0.0` when either side is zero or the lengths differ.
+fn cosine(left: &[f64], right: &[f64]) -> f64 {
+    if left.len() != right.len() {
+        return 0.0;
+    }
+    let (mut dot, mut left_norm, mut right_norm) = (0.0, 0.0, 0.0);
+    for (a, b) in left.iter().zip(right) {
+        dot += a * b;
+        left_norm += a * a;
+        right_norm += b * b;
+    }
+    if left_norm == 0.0 || right_norm == 0.0 {
+        return 0.0;
+    }
+    dot / (left_norm.sqrt() * right_norm.sqrt())
+}
+
+/// The vector stored under `embedding` in a document.
+fn doc_vector(doc: &Value) -> Vec<f64> {
+    doc.get("embedding")
+        .and_then(Value::as_array)
+        .map(|values| values.iter().filter_map(Value::as_f64).collect())
+        .unwrap_or_default()
+}
+
+#[async_trait]
+impl MemoryVectorStore for InMemoryVectorStore {
+    async fn create_collection(
+        &self,
+        collection_name: &str,
+        schema: &CollectionSchema,
+    ) -> Result<(), BaseError> {
+        schema.validate()?;
+        let mut collections = self.collections.lock().expect("lock");
+        if collections.contains_key(collection_name) {
+            return Err(invalid(format!(
+                "collection {collection_name} already exists"
+            )));
+        }
+        collections.insert(
+            collection_name.to_string(),
+            Collection {
+                schema: schema.clone(),
+                ..Collection::default()
+            },
+        );
+        Ok(())
+    }
+
+    async fn delete_collection(&self, collection_name: &str) -> Result<(), BaseError> {
+        let mut collections = self.collections.lock().expect("lock");
+        match collections.remove(collection_name) {
+            Some(_) => Ok(()),
+            None => Err(invalid(format!(
+                "collection {collection_name} does not exist"
+            ))),
+        }
+    }
+
+    async fn collection_exists(&self, collection_name: &str) -> Result<bool, BaseError> {
+        Ok(self
+            .collections
+            .lock()
+            .expect("lock")
+            .contains_key(collection_name))
+    }
+
+    async fn add_docs(&self, collection_name: &str, docs: &[Value]) -> Result<(), BaseError> {
+        let mut collections = self.collections.lock().expect("lock");
+        let collection = collections
+            .get_mut(collection_name)
+            .ok_or_else(|| invalid(format!("collection {collection_name} does not exist")))?;
+        collection.docs.extend(docs.iter().cloned());
+        Ok(())
+    }
+
+    async fn search(
+        &self,
+        request: VectorSearchRequest<'_>,
+    ) -> Result<Vec<VectorSearchResult>, BaseError> {
+        let collections = self.collections.lock().expect("lock");
+        let collection = collections.get(request.collection_name).ok_or_else(|| {
+            invalid(format!(
+                "collection {} does not exist",
+                request.collection_name
+            ))
+        })?;
+
+        let mut scored: Vec<(f64, VectorSearchResult)> = collection
+            .docs
+            .iter()
+            .map(|doc| {
+                let score = cosine(&doc_vector(doc), request.query_vector);
+                let fields = doc
+                    .as_object()
+                    .map(|object| {
+                        object
+                            .iter()
+                            .filter(|(key, _)| key.as_str() != "embedding")
+                            .map(|(key, value)| (key.clone(), value.clone()))
+                            .collect::<BTreeMap<String, Value>>()
+                    })
+                    .unwrap_or_default();
+                (score, VectorSearchResult { score, fields })
+            })
+            .collect();
+
+        // Best first, ties by insertion order (`sort_by` is stable).
+        scored.sort_by(|left, right| {
+            right
+                .0
+                .partial_cmp(&left.0)
+                .unwrap_or(std::cmp::Ordering::Equal)
+        });
+        let top_k = if request.top_k < 0 {
+            0
+        } else {
+            request.top_k as usize
+        };
+        Ok(scored
+            .into_iter()
+            .take(top_k)
+            .map(|(_, result)| result)
+            .collect())
+    }
+
+    async fn delete_docs_by_ids(
+        &self,
+        ids: &[String],
+        collection_name: &str,
+    ) -> Result<(), BaseError> {
+        let mut collections = self.collections.lock().expect("lock");
+        let collection = collections
+            .get_mut(collection_name)
+            .ok_or_else(|| invalid(format!("collection {collection_name} does not exist")))?;
+        collection.docs.retain(|doc| {
+            doc.get("id")
+                .and_then(Value::as_str)
+                .map(|id| !ids.iter().any(|wanted| wanted == id))
+                .unwrap_or(true)
+        });
+        Ok(())
+    }
+
+    async fn update_collection_metadata(
+        &self,
+        collection_name: &str,
+        metadata: &BTreeMap<String, Value>,
+    ) -> Result<(), BaseError> {
+        let mut collections = self.collections.lock().expect("lock");
+        let collection = collections
+            .get_mut(collection_name)
+            .ok_or_else(|| invalid(format!("collection {collection_name} does not exist")))?;
+        collection.metadata.extend(metadata.clone());
+        Ok(())
+    }
+}
+
+// ---- face 4: the embedding model ----
+
+/// A deterministic [`EmbeddingBackend`]: the same text always yields the same
+/// vector, and different texts yield different ones.
+///
+/// # Divergences
+///
+/// 1. **Vectors are hashes, not embeddings** — no semantics, no similarity
+///    structure; only determinism and text sensitivity, which is what a test
+///    that must not call a model needs.
+/// 2. **[`Self::embed_documents`] honors `batch_size` only by rejecting a
+///    non-positive one** — the double computes each text independently, so
+///    batching has nothing else to observe. The parameter keeps an effect so a
+///    caller's mistake is still catchable.
+pub struct DeterministicEmbedding {
+    dimension: i64,
+}
+
+impl DeterministicEmbedding {
+    /// A model of the given width.
+    pub fn new(dimension: i64) -> Self {
+        Self { dimension }
+    }
+
+    /// FNV-1a over the text and the component index, mapped to `[-1, 1)`.
+    fn vector(&self, text: &str) -> Vec<f64> {
+        (0..self.dimension)
+            .map(|index| {
+                let mut hash: u64 = 0xcbf2_9ce4_8422_2325;
+                for byte in text.as_bytes() {
+                    hash ^= u64::from(*byte);
+                    hash = hash.wrapping_mul(0x0000_0100_0000_01b3);
+                }
+                hash ^= index as u64;
+                hash = hash.wrapping_mul(0x0000_0100_0000_01b3);
+                let unit = (hash >> 11) as f64 / (1u64 << 53) as f64;
+                unit * 2.0 - 1.0
+            })
+            .collect()
+    }
+}
+
+#[async_trait]
+impl EmbeddingBackend for DeterministicEmbedding {
+    async fn embed_query(&self, text: &str) -> Result<Vec<f64>, BaseError> {
+        Ok(self.vector(text))
+    }
+
+    async fn embed_documents(
+        &self,
+        texts: &[String],
+        batch_size: Option<i64>,
+    ) -> Result<Vec<Vec<f64>>, BaseError> {
+        if let Some(size) = batch_size {
+            if size <= 0 {
+                return Err(invalid(format!("batch_size must be positive, got {size}")));
+            }
+        }
+        Ok(texts.iter().map(|text| self.vector(text)).collect())
+    }
+
+    fn dimension(&self) -> i64 {
+        self.dimension
+    }
+}
+
+// ---- face 6: the message store ----
+
+/// One stored message: the body, its metadata, and the order it was added in.
+#[derive(Clone, Debug)]
+struct StoredMessage {
+    message: BaseMessage,
+    metadata: MessageMetadata,
+    /// Insertion order — the tie-break for equal timestamps, so `get_messages`
+    /// is deterministic.
+    seq: u64,
+}
+
+/// An in-memory [`MemoryMessageStore`].
+///
+/// # Divergences
+///
+/// 1. **The body is kept, not its encoded content.** Upstream
+///    `SqlMessageStore` runs `content` through the storage codec and rebuilds a
+///    `BaseMessage` from the decoded string (`sql_message_store.py:120-127`),
+///    which drops every field but `role` and `content`; the double clones the
+///    whole message. The codec round-trip is the real store's business (Y09).
+/// 2. **`message_type` is the message's role**, as upstream derives it
+///    (`sql_message_store.py:135`).
+/// 3. **Ids are `msg-<n>` from a counter** — deterministic, and unlike upstream
+///    they are not uuid-shaped. Nothing parses them.
+/// 4. **The order arguments default as the concrete store does** —
+///    `order_by` → `"timestamp"`, `order_direction` → `"desc"`
+///    (`sql_message_store.py:143-146`); any other `order_by` is rejected, since
+///    there is one sortable column.
+/// 5. **`update_message` stores the text as the new `content`**, mirroring the
+///    concrete store's string form rather than a JSON structure.
+#[derive(Default)]
+pub struct InMemoryMessageStore {
+    messages: Mutex<Vec<StoredMessage>>,
+    schema_version: Mutex<Option<i64>>,
+    next_id: Mutex<u64>,
+}
+
+impl InMemoryMessageStore {
+    /// An empty store.
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    /// The stored rows, for assertions.
+    pub fn len(&self) -> usize {
+        self.messages.lock().expect("lock").len()
+    }
+
+    /// Whether the store holds no rows.
+    pub fn is_empty(&self) -> bool {
+        self.len() == 0
+    }
+
+    fn matches(filter: &MessageFilter, metadata: &MessageMetadata) -> bool {
+        filter
+            .user_id
+            .as_ref()
+            .map(|value| value == &metadata.user_id)
+            .unwrap_or(true)
+            && filter
+                .scope_id
+                .as_ref()
+                .map(|value| value == &metadata.scope_id)
+                .unwrap_or(true)
+            && filter
+                .session_id
+                .as_ref()
+                .map(|value| value == &metadata.session_id)
+                .unwrap_or(true)
+    }
+}
+
+#[async_trait]
+impl MemoryMessageStore for InMemoryMessageStore {
+    async fn add_message(&self, message_add: &MessageAdd) -> Result<String, BaseError> {
+        let mut next_id = self.next_id.lock().expect("lock");
+        *next_id += 1;
+        let message_id = format!("msg-{}", next_id);
+        drop(next_id);
+
+        let mut messages = self.messages.lock().expect("lock");
+        let seq = messages.len() as u64;
+        messages.push(StoredMessage {
+            metadata: MessageMetadata {
+                message_id: message_id.clone(),
+                user_id: message_add.user_id.clone(),
+                scope_id: message_add.scope_id.clone(),
+                session_id: message_add.session_id.clone().unwrap_or_default(),
+                timestamp: message_add.timestamp.unwrap_or_else(Utc::now),
+                message_type: message_add.message.role.clone(),
+            },
+            message: message_add.message.clone(),
+            seq,
+        });
+        Ok(message_id)
+    }
+
+    async fn add_messages(&self, message_adds: &[MessageAdd]) -> Result<Vec<String>, BaseError> {
+        let mut ids = Vec::with_capacity(message_adds.len());
+        for message_add in message_adds {
+            ids.push(self.add_message(message_add).await?);
+        }
+        Ok(ids)
+    }
+
+    async fn get_message_by_id(
+        &self,
+        message_id: &str,
+    ) -> Result<(BaseMessage, MessageMetadata), BaseError> {
+        self.messages
+            .lock()
+            .expect("lock")
+            .iter()
+            .find(|stored| stored.metadata.message_id == message_id)
+            .map(|stored| (stored.message.clone(), stored.metadata.clone()))
+            .ok_or_else(|| not_found(format!("Message with id {message_id} not found")))
+    }
+
+    async fn get_messages(
+        &self,
+        filter: &MessageFilter,
+        limit: i64,
+        order_by: Option<&str>,
+        order_direction: Option<&str>,
+    ) -> Result<Vec<(BaseMessage, MessageMetadata)>, BaseError> {
+        let order_by = order_by.unwrap_or("timestamp");
+        if order_by != "timestamp" {
+            return Err(invalid(format!(
+                "the in-memory store sorts by timestamp only, got {order_by}"
+            )));
+        }
+        let descending = !matches!(order_direction.unwrap_or("desc"), "asc" | "ASC");
+        let limit = if limit < 0 { 0 } else { limit as usize };
+
+        let messages = self.messages.lock().expect("lock");
+        let mut rows: Vec<&StoredMessage> = messages
+            .iter()
+            .filter(|stored| Self::matches(filter, &stored.metadata))
+            .collect();
+        rows.sort_by(|left, right| {
+            let order = left.metadata.timestamp.cmp(&right.metadata.timestamp);
+            let order = if descending { order.reverse() } else { order };
+            order.then(left.seq.cmp(&right.seq))
+        });
+        Ok(rows
+            .into_iter()
+            .take(limit)
+            .map(|stored| (stored.message.clone(), stored.metadata.clone()))
+            .collect())
+    }
+
+    async fn update_message(&self, message_id: &str, content: &str) -> Result<bool, BaseError> {
+        let mut messages = self.messages.lock().expect("lock");
+        match messages
+            .iter_mut()
+            .find(|stored| stored.metadata.message_id == message_id)
+        {
+            Some(stored) => {
+                stored.message.content = Value::String(content.to_string());
+                Ok(true)
+            }
+            None => Ok(false),
+        }
+    }
+
+    async fn delete_message_by_id(&self, message_id: &str) -> Result<bool, BaseError> {
+        let mut messages = self.messages.lock().expect("lock");
+        let before = messages.len();
+        messages.retain(|stored| stored.metadata.message_id != message_id);
+        Ok(messages.len() != before)
+    }
+
+    async fn delete_messages(&self, filter: &MessageFilter) -> Result<usize, BaseError> {
+        let mut messages = self.messages.lock().expect("lock");
+        let before = messages.len();
+        messages.retain(|stored| !Self::matches(filter, &stored.metadata));
+        Ok(before - messages.len())
+    }
+
+    async fn count_messages(&self, filter: &MessageFilter) -> Result<usize, BaseError> {
+        Ok(self
+            .messages
+            .lock()
+            .expect("lock")
+            .iter()
+            .filter(|stored| Self::matches(filter, &stored.metadata))
+            .count())
+    }
+
+    async fn get_schema_version(&self) -> Result<Option<i64>, BaseError> {
+        Ok(*self.schema_version.lock().expect("lock"))
+    }
+
+    async fn set_schema_version(&self, version: i64) -> Result<(), BaseError> {
+        *self.schema_version.lock().expect("lock") = Some(version);
+        Ok(())
+    }
+}
+
+// ---- face 7: the reranker ----
+
+/// A [`Reranker`] that scores by token overlap: the share of the query's words
+/// that occur in the document.
+///
+/// # Divergences
+///
+/// 1. **The score is lexical overlap**, not a cross-encoder's judgement — the
+///    double only has to order documents the way a test composed them.
+/// 2. **Every requested document gets an entry**, `0.0` included. The one
+///    caller indexes the result by each candidate
+///    (`milvus_support.py:98`), so a missing key would fail there.
+/// 3. **`instruction` and `language` are ignored** — there is no prompt to
+///    build. They stay on the request so a test can assert what was passed.
+#[derive(Default)]
+pub struct StaticReranker;
+
+impl StaticReranker {
+    /// The double.
+    pub fn new() -> Self {
+        Self
+    }
+}
+
+#[async_trait]
+impl Reranker for StaticReranker {
+    async fn rerank(&self, request: RerankRequest<'_>) -> Result<BTreeMap<String, f64>, BaseError> {
+        let query_words: Vec<&str> = request.query.split_whitespace().collect();
+        let mut scores = BTreeMap::new();
+        for document in request.documents {
+            let score = if query_words.is_empty() {
+                0.0
+            } else {
+                let document_words: Vec<&str> = document.split_whitespace().collect();
+                let hits = query_words
+                    .iter()
+                    .filter(|word| document_words.contains(word))
+                    .count();
+                hits as f64 / query_words.len() as f64
+            };
+            scores.insert(document.clone(), score);
+        }
+        Ok(scores)
+    }
+}
+
+/// A convenience for building a document map in tests, mirroring the JSON shape
+/// `add_docs` takes.
+pub fn doc(id: &str, embedding: Vec<f64>) -> Value {
+    let mut object = Map::new();
+    object.insert("id".to_string(), Value::String(id.to_string()));
+    object.insert(
+        "embedding".to_string(),
+        Value::Array(embedding.into_iter().map(Value::from).collect()),
+    );
+    Value::Object(object)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::memory::storage::vector_store::{FieldSchema, VectorDataType};
+    use chrono::DateTime;
+
+    fn schema() -> CollectionSchema {
+        let mut schema = CollectionSchema {
+            description: Some("Semantic memory collection".to_string()),
+            ..CollectionSchema::default()
+        };
+        schema.add_field(FieldSchema {
+            name: "id".to_string(),
+            dtype: VectorDataType::Varchar,
+            is_primary: true,
+            max_length: Some(256),
+            auto_id: false,
+            dim: None,
+            element_type: None,
+            max_capacity: None,
+            description: None,
+            default_value: None,
+        });
+        schema.add_field(FieldSchema {
+            name: "embedding".to_string(),
+            dtype: VectorDataType::FloatVector,
+            is_primary: false,
+            auto_id: false,
+            max_length: None,
+            dim: Some(3),
+            element_type: None,
+            max_capacity: None,
+            description: None,
+            default_value: None,
+        });
+        schema
+    }
+
+    #[tokio::test]
+    async fn vector_store_ranks_by_cosine_and_honors_top_k() {
+        let store = InMemoryVectorStore::new();
+        store.create_collection("mem", &schema()).await.unwrap();
+        assert!(store.collection_exists("mem").await.unwrap());
+        assert_eq!(store.collection_schema("mem"), Some(schema()));
+        assert_eq!(store.collection_schema("absent"), None);
+        // Creating it twice is an error (divergence 3).
+        assert!(store.create_collection("mem", &schema()).await.is_err());
+
+        store
+            .add_docs(
+                "mem",
+                &[
+                    doc("aligned", vec![1.0, 0.0, 0.0]),
+                    doc("orthogonal", vec![0.0, 1.0, 0.0]),
+                ],
+            )
+            .await
+            .unwrap();
+        assert_eq!(store.doc_count("mem"), Some(2));
+
+        let results = store
+            .search(VectorSearchRequest {
+                collection_name: "mem",
+                query_vector: &[1.0, 0.0, 0.0],
+                vector_field: "embedding",
+                top_k: 1,
+                filters: None,
+            })
+            .await
+            .unwrap();
+        assert_eq!(results.len(), 1);
+        assert_eq!(
+            results[0].fields["id"],
+            Value::String("aligned".to_string())
+        );
+        assert!((results[0].score - 1.0).abs() < 1e-9);
+
+        // `delete_docs_by_ids` removes only the named document.
+        store
+            .delete_docs_by_ids(&["aligned".to_string()], "mem")
+            .await
+            .unwrap();
+        assert_eq!(store.doc_count("mem"), Some(1));
+    }
+
+    #[tokio::test]
+    async fn vector_store_rejects_a_schema_without_a_primary_key() {
+        let store = InMemoryVectorStore::new();
+        assert!(store
+            .create_collection("bad", &CollectionSchema::default())
+            .await
+            .is_err());
+        assert!(!store.collection_exists("bad").await.unwrap());
+    }
+
+    #[tokio::test]
+    async fn embedding_is_deterministic_and_text_sensitive() {
+        let model = DeterministicEmbedding::new(4);
+        assert_eq!(model.dimension(), 4);
+        let first = model.embed_query("hello").await.unwrap();
+        assert_eq!(first.len(), 4);
+        assert_eq!(first, model.embed_query("hello").await.unwrap());
+        assert_ne!(first, model.embed_query("world").await.unwrap());
+
+        let batch = model
+            .embed_documents(&["a".to_string(), "b".to_string()], Some(2))
+            .await
+            .unwrap();
+        assert_eq!(batch.len(), 2);
+        assert_eq!(batch[0], model.embed_query("a").await.unwrap());
+        // A non-positive `batch_size` is the one thing the double can reject.
+        assert!(model
+            .embed_documents(&["a".to_string()], Some(0))
+            .await
+            .is_err());
+    }
+
+    fn add(role: &str, content: &str, user: &str, session: &str, at: i64) -> MessageAdd {
+        MessageAdd {
+            message: BaseMessage {
+                role: role.to_string(),
+                content: Value::String(content.to_string()),
+                name: None,
+                tool_call_id: None,
+                tool_calls: None,
+                reasoning_content: None,
+                metadata: None,
+            },
+            user_id: user.to_string(),
+            scope_id: "s1".to_string(),
+            session_id: Some(session.to_string()),
+            timestamp: Some(DateTime::from_timestamp(at, 0).unwrap()),
+        }
+    }
+
+    #[tokio::test]
+    async fn message_store_filters_and_sorts_like_the_sql_store() {
+        let store = InMemoryMessageStore::new();
+        let older = store
+            .add_message(&add("user", "old", "u1", "sess-a", 10))
+            .await
+            .unwrap();
+        store
+            .add_message(&add("assistant", "new", "u1", "sess-a", 20))
+            .await
+            .unwrap();
+        store
+            .add_message(&add("user", "other", "u2", "sess-b", 30))
+            .await
+            .unwrap();
+
+        // `message_type` is the role (divergence 2).
+        let (_, metadata) = store.get_message_by_id(&older).await.unwrap();
+        assert_eq!(metadata.message_type, "user");
+
+        // Default order is timestamp descending (`sql_message_store.py:143-146`).
+        let all = store
+            .get_messages(&MessageFilter::default(), 10, None, None)
+            .await
+            .unwrap();
+        assert_eq!(all.len(), 3);
+        assert_eq!(all[0].1.session_id, "sess-b");
+        assert_eq!(all[2].0.content, Value::String("old".to_string()));
+
+        // A filter narrows to one session, and `limit` caps the page.
+        let filtered = store
+            .get_messages(
+                &MessageFilter {
+                    user_id: Some("u1".to_string()),
+                    session_id: Some("sess-a".to_string()),
+                    ..MessageFilter::default()
+                },
+                1,
+                Some("timestamp"),
+                Some("asc"),
+            )
+            .await
+            .unwrap();
+        assert_eq!(filtered.len(), 1);
+        assert_eq!(filtered[0].0.content, Value::String("old".to_string()));
+
+        assert_eq!(
+            store
+                .count_messages(&MessageFilter {
+                    user_id: Some("u1".to_string()),
+                    ..MessageFilter::default()
+                })
+                .await
+                .unwrap(),
+            2
+        );
+    }
+
+    #[tokio::test]
+    async fn message_store_updates_deletes_and_remembers_its_schema_version() {
+        let store = InMemoryMessageStore::new();
+        let id = store
+            .add_message(&add("user", "before", "u1", "s1", 10))
+            .await
+            .unwrap();
+
+        assert!(store.update_message(&id, "after").await.unwrap());
+        assert!(!store.update_message("msg-absent", "after").await.unwrap());
+        let (message, _) = store.get_message_by_id(&id).await.unwrap();
+        assert_eq!(message.content, Value::String("after".to_string()));
+
+        // A missing row is an error, as `sql_message_store.py:117` raises.
+        assert!(store.get_message_by_id("msg-absent").await.is_err());
+
+        assert_eq!(
+            store
+                .delete_messages(&MessageFilter::default())
+                .await
+                .unwrap(),
+            1
+        );
+        assert!(!store.delete_message_by_id(&id).await.unwrap());
+        assert!(store.is_empty());
+
+        assert_eq!(store.get_schema_version().await.unwrap(), None);
+        store.set_schema_version(2).await.unwrap();
+        assert_eq!(store.get_schema_version().await.unwrap(), Some(2));
+    }
+
+    #[tokio::test]
+    async fn reranker_scores_every_document_by_query_overlap() {
+        let reranker = StaticReranker::new();
+        let documents = vec!["the memory subsystem".to_string(), "unrelated".to_string()];
+        let scores = reranker
+            .rerank(RerankRequest {
+                query: "memory subsystem",
+                documents: &documents,
+                instruction: Default::default(),
+                language: Some("en"),
+            })
+            .await
+            .unwrap();
+        assert_eq!(scores.len(), 2);
+        assert_eq!(scores["the memory subsystem"], 1.0);
+        // A document with no overlap is still present, scored zero
+        // (divergence 2 — `milvus_support.py:98` indexes every candidate).
+        assert_eq!(scores["unrelated"], 0.0);
+    }
+}
