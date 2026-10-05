@@ -55,9 +55,9 @@ use crate::memory::long_term_memory_contract::{
     AddMessagesRequest, AgentMemoryConfig, MemResult, MemorySearchRequest,
     LONG_TERM_MEMORY_DEFAULT_VALUE,
 };
-use crate::memory::storage::db_store::MemoryDbStore;
-use crate::memory::storage::embedding::EmbeddingBackend;
-use crate::memory::storage::memory_index::MemoryIndex;
+use crate::store::db::MemoryDbStore;
+use crate::store::embedding::EmbeddingBackend;
+use crate::store::index::MemoryIndex;
 use crate::models::message::BaseMessage;
 use crate::store::kv::BaseKVStore;
 
@@ -606,7 +606,7 @@ fn text_message(role: &str, content: &str) -> BaseMessage {
 mod tests {
     use super::*;
     use crate::memory::long_term_memory_contract::{MemInfo, MemoryType};
-    use crate::memory::storage::testing::{
+    use crate::store::testing::{
         DeterministicEmbedding, InMemoryMemoryIndex, SqliteDbStore,
     };
     use crate::store::kv::sqlite::SqliteKVStore;

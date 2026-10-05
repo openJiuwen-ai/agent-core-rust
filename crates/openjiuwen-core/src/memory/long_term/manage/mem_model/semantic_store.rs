@@ -9,7 +9,7 @@
 //! (`test_simple_memory_index.py:216-217`).
 //!
 //! Nothing in `memory/` still builds one — the ported engine's live path is
-//! [`MemoryIndex`](crate::memory::storage::memory_index::MemoryIndex) — but the
+//! [`MemoryIndex`](crate::store::index::MemoryIndex) — but the
 //! type is the compatibility counterpart of that index and the reference the
 //! alignment test writes through, so the port keeps it.
 //!
@@ -55,8 +55,8 @@ use serde_json::{json, Value};
 
 use crate::common::exception::{BaseError, StatusCode, StatusCodeTemplate};
 use crate::memory::long_term::common::memory_naming::parse_memtype_from_idx_name;
-use crate::memory::storage::embedding::EmbeddingBackend;
-use crate::memory::storage::vector_store::{
+use crate::store::embedding::EmbeddingBackend;
+use crate::store::vector::{
     CollectionSchema, FieldSchema, MemoryVectorStore, VectorDataType, VectorSearchRequest,
 };
 
@@ -394,7 +394,7 @@ fn default_field() -> FieldSchema {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::memory::storage::testing::InMemoryVectorStore;
+    use crate::store::testing::InMemoryVectorStore;
     use async_trait::async_trait;
 
     /// The `FakeEmbedding` of `test_simple_memory_index.py:62-82` — a

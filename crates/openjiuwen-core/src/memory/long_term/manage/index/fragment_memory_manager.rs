@@ -60,7 +60,7 @@ use crate::memory::long_term::manage::mem_model::memory_unit::{
 use crate::memory::long_term::manage::update::mem_update_checker::{
     MemUpdateChecker, MemoryStatus, DEFAULT_RETRIES,
 };
-use crate::memory::storage::memory_index::{
+use crate::store::index::{
     MemoryDoc, MemoryIndex, MemoryIndexListRequest, MemoryIndexSearchRequest,
 };
 use crate::models::model::Model;
@@ -627,7 +627,7 @@ mod tests {
     use super::*;
     use std::sync::{Arc, Mutex};
 
-    use crate::memory::storage::testing::{DeterministicEmbedding, InMemoryMemoryIndex};
+    use crate::store::testing::{DeterministicEmbedding, InMemoryMemoryIndex};
     use crate::models::model::Model;
     use crate::models::ModelClientConfig;
     use crate::tools::tool_info::ToolInfo;

@@ -26,8 +26,8 @@
 //! | file-based coding memory | `lite` | the harness, through the injected view |
 //!
 //! Each engine body is a submodule of the engine it belongs to; the three land
-//! with their own commits (see *Status* below) and share only [`storage`] and
-//! [`long_term_memory_contract`].
+//! with their own commits (see *Status* below) and share only
+//! [`crate::store`]'s storage faces and [`long_term_memory_contract`].
 //!
 //! They are independent at runtime too: nothing wires the three together. The
 //! layer-2 rules therefore apply to `crate::memory` as a whole, while a
@@ -38,8 +38,22 @@
 //! Upstream reaches seven ABCs under `foundation.store` / `retrieval.embedding`,
 //! plus the runner's memory-event callback and the harness workspace. None of
 //! those is ported (§1.4), so each becomes a mirrored data model plus an
-//! injected `trait` under [`storage`] (§3.2) — the same treatment
+//! injected `trait` (§3.2) — the same treatment
 //! `workflow/components/resource/retrieval_backend.rs` gives `retrieval`.
+//!
+//! The six **storage** faces that lived here moved up to layer 1 in the W batch
+//! (*jiuwen-core-存储血统与命名对照*, D1): they now live in [`crate::store`]
+//! (`db` / `message` / `vector` / `index` / `embedding` / `reranker`, alongside
+//! the KV face that was already there), because a storage face belongs where
+//! the storage mechanism is — `structure-rules` §7.2. `memory` consumes them
+//! from there (L2 → L1).
+//! The other two edges stay here: [`memory_events`] and
+//! [`lite::workspace_view`].
+//!
+//! Two faces are *not* in `crate::store`, deliberately: the graph engine's
+//! `MemoryGraphStore` is graph-only vocabulary and stays in [`graph`] (W batch
+//! D3), and `memory`'s own SQL vocabulary (`SqlDbStore` / `SqlMessageStore`)
+//! stays in [`long_term`].
 //!
 //! # Shared contract
 //!
@@ -68,4 +82,3 @@ pub mod lite;
 pub mod long_term;
 pub mod long_term_memory_contract;
 pub mod memory_events;
-pub mod storage;

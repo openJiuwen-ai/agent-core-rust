@@ -20,6 +20,7 @@ rustfmt --edition 2021 --config skip_children=true --check \
   crates/openjiuwen-core/tests/arch_multi_agent_layers.rs \
   crates/openjiuwen-core/src/memory.rs \
   crates/openjiuwen-core/tests/arch_memory_layers.rs \
+  crates/openjiuwen-core/tests/arch_store_layers.rs \
   crates/openjiuwen-core/src/memory/long_term_memory_contract.rs \
   crates/openjiuwen-core/src/memory/memory_events.rs \
   crates/openjiuwen-core/src/workflow/components/resource/long_term_memory.rs \
@@ -36,7 +37,9 @@ rustfmt --edition 2021 --config skip_children=true --check \
   crates/openjiuwen-core/src/memory/long_term/process/mod.rs \
   crates/openjiuwen-core/src/memory/long_term/process/extract/{mod,extract_params,memory_analyzer,long_term_memory_extractor,generation}.rs \
   crates/openjiuwen-core/src/memory/long_term/prompts/{mod,prompt_applier}.rs \
-  crates/openjiuwen-core/src/memory/storage/{mod,vector_store,embedding,memory_index,db_store,message_store,reranker,testing}.rs \
+  crates/openjiuwen-core/src/store.rs \
+  crates/openjiuwen-core/src/store/{db,embedding,index,message,reranker}/mod.rs \
+  crates/openjiuwen-core/src/store/testing.rs \
   crates/openjiuwen-core/src/memory/graph/{mod,config,query_expr,result_ranking,graph_object,graph_utils,memory_graph_store,testing}.rs \
   crates/openjiuwen-core/src/memory/graph/extraction/{mod,custom_types,base,entity_type_definition,extraction_models,extraction_prompts,parse_response}.rs \
   crates/openjiuwen-core/src/memory/graph/graph_memory/{base,mod,parse_llm_response,postprocess_graph_objects,states,utils,validate_input}.rs \

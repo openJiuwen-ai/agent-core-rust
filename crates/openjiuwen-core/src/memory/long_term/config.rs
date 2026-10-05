@@ -14,7 +14,7 @@
 //!    the model is constructed and raises `MEMORY_SET_CONFIG_EXECUTION_ERROR`;
 //!    Rust construction cannot run a hook, so the check is an explicit method
 //!    the engine calls from `set_config` (Y12), the same shape
-//!    [`crate::memory::storage::vector_store::CollectionSchema::validate`]
+//!    [`crate::store::vector::CollectionSchema::validate`]
 //!    uses. A value that deserialises without `validate` is not checked — the
 //!    one place the port is laxer than pydantic.
 //! 2. **`crypto_key`'s `b''` is an empty `Vec<u8>`,** and "empty" is the
@@ -29,7 +29,7 @@
 //!    (assertion 12), and the two structs are the same ones every other
 //!    subsystem passes to a model client. (`EmbeddingConfig` could not be
 //!    reused this way — its home is `workflow`, layer 3 — hence the mirror in
-//!    [`crate::memory::storage::embedding`], §3.2 face 4.)
+//!    [`crate::store::embedding`], §3.2 face 4.)
 //! 5. **`single_turn_history_summary_max_token`'s pydantic `gt=0` is folded
 //!    into the same [`validate`].** Upstream surfaces that constraint as a
 //!    pydantic `ValidationError`, a different error family from the
@@ -44,7 +44,7 @@ use crate::common::security::AES_KEY_LENGTH;
 use crate::models::model_request_config::{ModelClientConfig, ModelRequestConfig};
 
 pub use crate::memory::long_term_memory_contract::AgentMemoryConfig;
-use crate::memory::storage::embedding::EmbeddingConfig;
+use crate::store::embedding::EmbeddingConfig;
 
 /// Python `MemoryEngineConfig` (`config/config.py:13`) — the engine-wide config
 /// `set_config` installs.

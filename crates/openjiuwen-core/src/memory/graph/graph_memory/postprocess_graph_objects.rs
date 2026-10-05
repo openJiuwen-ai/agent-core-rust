@@ -458,7 +458,7 @@ mod tests {
     use super::*;
     use crate::memory::graph::memory_graph_store::GraphAddOptions;
     use crate::memory::graph::testing::InMemoryGraphStore;
-    use crate::memory::storage::testing::DeterministicEmbedding;
+    use crate::store::testing::DeterministicEmbedding;
     use serde_json::json;
     use std::sync::Arc;
 

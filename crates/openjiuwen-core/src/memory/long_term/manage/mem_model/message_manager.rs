@@ -45,7 +45,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
 use crate::common::exception::{BaseError, StatusCode, StatusCodeTemplate};
-use crate::memory::storage::message_store::{MemoryMessageStore, MessageAdd, MessageFilter};
+use crate::store::message::{MemoryMessageStore, MessageAdd, MessageFilter};
 use crate::models::message::BaseMessage;
 
 /// The `memory_type` every error in this file carries (`:36`, `:42`, `:48`,
@@ -231,7 +231,7 @@ fn get_error(error_msg: impl Into<String>) -> BaseError {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::memory::storage::testing::InMemoryMessageStore;
+    use crate::store::testing::InMemoryMessageStore;
     use chrono::TimeZone;
     use serde_json::json;
 

@@ -9,7 +9,7 @@
 //! `get_all` / `get_in_range` / `get_by_topic` page a scope without a scan.
 //!
 //! Nothing in `memory/` still builds one — the ported engine's live path is
-//! [`MemoryIndex`](crate::memory::storage::memory_index::MemoryIndex) — but the
+//! [`MemoryIndex`](crate::store::index::MemoryIndex) — but the
 //! type is the compatibility counterpart of that index, and
 //! `tests/unit_tests/core/foundation/store/test_simple_memory_index.py` writes
 //! its fixtures through `UserMemStore` to check the new index can still read

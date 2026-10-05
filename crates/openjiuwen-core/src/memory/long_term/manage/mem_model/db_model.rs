@@ -43,7 +43,7 @@
 //!    SQLite. Lengths and nullability are upstream's, column for column.
 
 use crate::common::exception::BaseError;
-use crate::memory::storage::db_store::{DbStatement, MemoryDbStore};
+use crate::store::db::{DbStatement, MemoryDbStore};
 
 // ---- one column, one table ----
 
@@ -193,8 +193,8 @@ pub async fn create_tables(db_store: &dyn MemoryDbStore) -> Result<(), BaseError
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::memory::storage::db_store::DbValue;
-    use crate::memory::storage::testing::SqliteDbStore;
+    use crate::store::db::DbValue;
+    use crate::store::testing::SqliteDbStore;
 
     #[test]
     fn the_message_table_matches_upstreams_mixin() {

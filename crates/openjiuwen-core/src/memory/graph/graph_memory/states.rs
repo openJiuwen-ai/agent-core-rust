@@ -81,7 +81,7 @@ use crate::memory::graph::memory_graph_store::{
     GraphAddOptions, GraphDeleteRequest, GraphStoreConfig, MemoryGraphStore, ENTITY_COLLECTION,
     RELATION_COLLECTION,
 };
-use crate::memory::storage::embedding::EmbeddingBackend;
+use crate::store::embedding::EmbeddingBackend;
 use crate::models::message::AssistantMessage;
 
 use super::utils::validation_error;
@@ -1015,7 +1015,7 @@ pub fn classify_relations_extracted(
 mod tests {
     use super::*;
     use crate::memory::graph::extraction::entity_type_definition::HUMAN_ENTITY;
-    use crate::memory::storage::testing::DeterministicEmbedding;
+    use crate::store::testing::DeterministicEmbedding;
     use serde_json::json;
 
     fn entity(uuid: &str, name: &str) -> Entity {

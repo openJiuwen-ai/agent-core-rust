@@ -7,7 +7,7 @@
 //! (`manage/index/fragment_memory_manager.py:103`). The unit types are the
 //! vocabulary those two halves agree on, which is why they land first (§5.1).
 //!
-//! [`MemoryDoc`]: crate::memory::storage::memory_index::MemoryDoc
+//! [`MemoryDoc`]: crate::store::index::MemoryDoc
 //!
 //! # Divergences (documented)
 //!

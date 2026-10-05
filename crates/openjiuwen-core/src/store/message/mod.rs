@@ -13,7 +13,7 @@
 //!
 //! 1. **The store is injected.** Upstream builds a concrete store from config;
 //!    here it is a `Arc<dyn MemoryMessageStore>`, and `SqlMessageStore` is this
-//!    crate's one implementation, built on [`super::db_store::MemoryDbStore`].
+//!    crate's one implementation, built on [`super::db::MemoryDbStore`].
 //! 2. **`message_add` and `message_filter` become structs** ([`MessageAdd`] /
 //!    [`MessageFilter`]). Upstream passes bare dicts and reads the keys it
 //!    wants; a struct makes the keys the manager actually sets — `message` /

@@ -36,7 +36,7 @@ use std::sync::Arc;
 use crate::memory::lite::config::MemorySettings;
 use crate::memory::lite::manager::{MemoryIndexManager, MemoryManagerCache, MemoryManagerParams};
 use crate::memory::lite::workspace_view::WorkspaceView;
-use crate::memory::storage::embedding::EmbeddingConfig;
+use crate::store::embedding::EmbeddingConfig;
 
 /// Python `LiteMemoryToolContextBase` (`memory_tool_context_base.py:21`).
 ///

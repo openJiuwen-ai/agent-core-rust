@@ -56,7 +56,7 @@ use serde_json::{json, Value};
 
 use crate::common::exception::{BaseError, StatusCode, StatusCodeTemplate};
 use crate::memory::lite::internal::{hash_text, parse_embedding};
-use crate::memory::storage::embedding::EmbeddingConfig;
+use crate::store::embedding::EmbeddingConfig;
 
 /// Python `OpenAICompatibleEmbeddingProvider.id` (`embeddings.py:44`).
 const OPENAI_COMPATIBLE_ID: &str = "openai_compatible";

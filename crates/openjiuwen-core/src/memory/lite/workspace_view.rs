@@ -45,7 +45,7 @@
 //! The double this face's tests use — and the one the `lite` engine's tests
 //! drive the workspace with — is [`crate::memory::lite::testing::StubWorkspace`],
 //! which lands with its first consumer (Y14) rather than in
-//! `memory::storage::testing`, whose doubles serve the integration crates too.
+//! `crate::store::testing`, whose doubles serve the integration crates too.
 
 use std::path::PathBuf;
 

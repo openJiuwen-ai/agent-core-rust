@@ -7,7 +7,7 @@
 //! [`SqlMessageStore`](super::sql_message_store::SqlMessageStore). Upstream
 //! builds SQLAlchemy statements against a reflected `Table`; the port renders
 //! the same statements as text for the injected
-//! [`MemoryDbStore`](crate::memory::storage::db_store::MemoryDbStore) handle
+//! [`MemoryDbStore`](crate::store::db::MemoryDbStore) handle
 //! (face 5).
 //!
 //! # Divergences (documented)
@@ -37,7 +37,7 @@
 //!    else None`"). Only `exist` (`:104-111`), upstream's one method with no
 //!    handler at all, propagates.
 //! 6. **Values are [`DbValue`]** (face 5 divergence 3) and rows are
-//!    [`DbRow`](crate::memory::storage::db_store::DbRow), not dicts.
+//!    [`DbRow`](crate::store::db::DbRow), not dicts.
 //! 7. **An unknown column in `data`/`conditions` fails the call** where
 //!    upstream raises `KeyError` from `t.c[col]` and the surrounding handler
 //!    swallows it (`:34-41`, `:59-66`, `:95-101`, `:163-175`) — the same
@@ -52,7 +52,7 @@ use serde_json::Value;
 
 use super::db_model::{table_def, TableDef};
 use crate::common::exception::{BaseError, StatusCode, StatusCodeTemplate};
-use crate::memory::storage::db_store::{DbRow, DbValue, MemoryDbStore};
+use crate::store::db::{DbRow, DbValue, MemoryDbStore};
 
 /// One `conditions` value (`sql_db_store.py:160`, `:179`) — a scalar equality,
 /// or a list which becomes `IN (…)` (divergence 4).
@@ -399,7 +399,7 @@ fn condition_clauses(conditions: &BTreeMap<String, DbCondition>) -> (String, Vec
 mod tests {
     use super::*;
     use crate::memory::long_term::manage::mem_model::db_model::create_tables;
-    use crate::memory::storage::testing::SqliteDbStore;
+    use crate::store::testing::SqliteDbStore;
 
     async fn store() -> SqlDbStore {
         let db_store = SqliteDbStore::new();

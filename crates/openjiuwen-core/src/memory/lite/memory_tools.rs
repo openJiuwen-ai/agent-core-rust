@@ -27,7 +27,7 @@ use std::sync::Arc;
 use crate::memory::lite::config::{is_memory_enabled, MemorySettings};
 use crate::memory::lite::manager::{MemoryIndexManager, MemoryManagerCache, MemoryManagerParams};
 use crate::memory::lite::workspace_view::WorkspaceView;
-use crate::memory::storage::embedding::EmbeddingConfig;
+use crate::store::embedding::EmbeddingConfig;
 
 /// `init_memory_manager_async` (`memory_tools.py:20`) — the manager for the
 /// node-`memory` surface, or `None` when memory is switched off or

@@ -4,7 +4,7 @@
 //! [`MemoryGraphStore`]: three row maps keyed by collection and uuid, no
 //! vectors, no index, no ranking. It exists so `graph_memory`'s tests (and,
 //! later, the main-path cases of Y21) can drive the engine end to end without
-//! a database — the same role [`crate::memory::storage::testing`] plays for
+//! a database — the same role [`crate::store::testing`] plays for
 //! faces 2-7.
 //!
 //! It lives here rather than in `storage/testing.rs` because its face does
@@ -53,7 +53,7 @@ use super::memory_graph_store::{
     MemoryGraphStore, COLLECTIONS, ENTITY_COLLECTION, EPISODE_COLLECTION, RELATION_COLLECTION,
 };
 use crate::common::exception::BaseError;
-use crate::memory::storage::embedding::EmbeddingBackend;
+use crate::store::embedding::EmbeddingBackend;
 
 /// One collection's rows, keyed by uuid.
 type CollectionRows = BTreeMap<String, Map<String, Value>>;
@@ -324,7 +324,7 @@ impl MemoryGraphStore for InMemoryGraphStore {
 mod tests {
     use super::*;
     use crate::memory::graph::result_ranking::RankConfig;
-    use crate::memory::storage::testing::DeterministicEmbedding;
+    use crate::store::testing::DeterministicEmbedding;
     use serde_json::json;
 
     fn entity(uuid: &str, name: &str, content: &str) -> Entity {

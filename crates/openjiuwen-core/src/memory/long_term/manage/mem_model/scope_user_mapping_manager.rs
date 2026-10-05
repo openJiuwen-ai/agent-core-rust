@@ -36,7 +36,7 @@ use serde_json::Value;
 use super::sql_db_store::{DbCondition, SqlDbStore};
 use crate::common::exception::BaseError;
 use crate::memory::long_term::common::kv_prefix_registry::KvPrefixRegistry;
-use crate::memory::storage::db_store::{DbRow, DbValue};
+use crate::store::db::{DbRow, DbValue};
 use crate::store::kv::value::RedisValue;
 use crate::store::kv::BaseKVStore;
 
@@ -186,7 +186,7 @@ fn scope_prefix(scope_id: &str) -> String {
 mod tests {
     use super::*;
     use crate::memory::long_term::manage::mem_model::db_model::create_tables;
-    use crate::memory::storage::testing::SqliteDbStore;
+    use crate::store::testing::SqliteDbStore;
     use crate::store::kv::SqliteKVStore;
 
     async fn sql_manager() -> ScopeUserMappingManager {

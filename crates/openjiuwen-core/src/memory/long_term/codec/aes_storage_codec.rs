@@ -1,7 +1,7 @@
 //! `AesStorageCodec` — the port of `openjiuwen/core/memory/codec/aes_storage_codec.py`.
 //!
 //! The engine installs one on the memory index
-//! ([`crate::memory::storage::memory_index::MemoryIndex::set_storage_codec`],
+//! ([`crate::store::index::MemoryIndex::set_storage_codec`],
 //! `long_term_memory.py:300`) to transparently encrypt each memory document's
 //! `text` field. The wire format is upstream's, byte for byte:
 //!
@@ -43,7 +43,7 @@ use aes_gcm::{Aes256Gcm, Nonce};
 
 use crate::common::exception::{BaseError, StatusCode, StatusCodeTemplate};
 use crate::common::security::AES_KEY_LENGTH;
-use crate::memory::storage::memory_index::StorageCodec;
+use crate::store::index::StorageCodec;
 
 /// Python `NONCE_LENGTH` (`common/security/crypt_utils.py:15`).
 const NONCE_LENGTH: usize = 12;

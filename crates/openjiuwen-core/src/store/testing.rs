@@ -42,16 +42,14 @@ use chrono::Utc;
 use rusqlite::{params_from_iter, Connection};
 use serde_json::{Map, Value};
 
-use super::db_store::{DbRow, DbStatement, DbValue, MemoryDbStore};
+use super::db::{DbRow, DbStatement, DbValue, MemoryDbStore};
 use super::embedding::EmbeddingBackend;
-use super::memory_index::{
+use super::index::{
     MemoryDoc, MemoryIndex, MemoryIndexListRequest, MemoryIndexSearchRequest, StorageCodec,
 };
-use super::message_store::{MemoryMessageStore, MessageAdd, MessageFilter, MessageMetadata};
+use super::message::{MemoryMessageStore, MessageAdd, MessageFilter, MessageMetadata};
 use super::reranker::{RerankRequest, Reranker};
-use super::vector_store::{
-    CollectionSchema, MemoryVectorStore, VectorSearchRequest, VectorSearchResult,
-};
+use super::vector::{CollectionSchema, MemoryVectorStore, VectorSearchRequest, VectorSearchResult};
 use crate::common::exception::{BaseError, StatusCode, StatusCodeTemplate};
 use crate::models::message::BaseMessage;
 
@@ -713,20 +711,18 @@ impl EmbeddingBackend for DeterministicEmbedding {
 ///    backend the injected face exists to let the caller supply, the same role
 ///    `store/kv/sqlite.rs` plays for the KV face. That makes it a double the
 ///    ported SQL modules can be tested *through*, rather than against expected
-///    statement strings: the DDL [`create_tables`] renders has to be valid SQL
-///    for a test to pass.
+///    statement strings: the DDL `memory`'s `create_tables` renders has to be
+///    valid SQL for a test to pass.
 /// 2. **One connection, behind a `Mutex`.** `rusqlite::Connection` is not
 ///    `Sync`, and the ported callers hold one store; the lock is taken per
 ///    call, so a `transaction` is one unit only in the sense the trait asks for
 ///    (all-or-nothing, one connection).
 /// 3. **Errors carry `MemoryConnectStoreExecutionError`** (158007) with
 ///    `store_type="sqlite"` — the memory band's store-failure template, which
-///    this double borrows exactly as `storage/message_store.rs`'s double
-///    borrows `MEMORY_GET_MEMORY_EXECUTION_ERROR`.
+///    this double borrows exactly as `message/mod.rs`'s double borrows
+///    `MEMORY_GET_MEMORY_EXECUTION_ERROR`.
 /// 4. **`new` cannot fail.** `Connection::open_in_memory` allocates and cannot
 ///    be told to fail from a test; the panic arm is unreachable in practice.
-///
-/// [`create_tables`]: crate::memory::long_term::manage::mem_model::db_model::create_tables
 pub struct SqliteDbStore {
     conn: Mutex<Connection>,
 }
@@ -1085,7 +1081,7 @@ pub fn doc(id: &str, embedding: Vec<f64>) -> Value {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::memory::storage::vector_store::{FieldSchema, VectorDataType};
+    use crate::store::vector::{FieldSchema, VectorDataType};
     use chrono::DateTime;
 
     fn schema() -> CollectionSchema {

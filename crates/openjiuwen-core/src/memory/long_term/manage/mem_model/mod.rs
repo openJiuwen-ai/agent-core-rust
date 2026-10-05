@@ -19,7 +19,7 @@
 //! | `scope_user_mapping_manager.py` — user ⇄ scope registration | `scope_user_mapping_manager` | Y10 |
 //! | `memory_meta_manager.py` — retained from `migration/` (D11) | `memory_meta_manager` | Y10 |
 //!
-//! [`MemoryMessageStore`]: crate::memory::storage::message_store::MemoryMessageStore
+//! [`MemoryMessageStore`]: crate::store::message::MemoryMessageStore
 
 pub mod data_id_manager;
 pub mod db_model;

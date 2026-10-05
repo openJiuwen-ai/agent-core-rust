@@ -33,7 +33,7 @@ use std::sync::Arc;
 use super::base_memory_manager::{unique_managers, AddMemoriesRequest, MemoryManager};
 use crate::common::exception::BaseError;
 use crate::memory::long_term::manage::mem_model::memory_unit::BaseMemoryUnit;
-use crate::memory::storage::memory_index::MemoryIndex;
+use crate::store::index::MemoryIndex;
 
 /// Python `WriteManager` (`write_manager.py:12`).
 pub struct WriteManager {
@@ -195,8 +195,8 @@ mod tests {
     use crate::memory::long_term::manage::mem_model::memory_unit::{
         FragmentMemoryUnit, MemoryType, SummaryUnit,
     };
-    use crate::memory::storage::memory_index::{MemoryDoc, MemoryIndex};
-    use crate::memory::storage::testing::{DeterministicEmbedding, InMemoryMemoryIndex};
+    use crate::store::index::{MemoryDoc, MemoryIndex};
+    use crate::store::testing::{DeterministicEmbedding, InMemoryMemoryIndex};
 
     /// A manager that names the calls it received, and can fail on demand.
     struct RecordingManager {

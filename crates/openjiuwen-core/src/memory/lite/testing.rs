@@ -2,7 +2,7 @@
 //! `tests/unit_tests/core/memory/lite/conftest.py`.
 //!
 //! Compiled only under `cfg(test)` (the module is declared that way in
-//! [`crate::memory::lite`]), unlike [`crate::memory::storage::testing`], whose
+//! [`crate::memory::lite`]), unlike [`crate::store::testing`], whose
 //! doubles serve the integration crates too. `lite`'s fixtures are unit-test
 //! furniture, and upstream keeps them in a `conftest.py` rather than in the
 //! package.

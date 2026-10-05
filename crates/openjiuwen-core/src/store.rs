@@ -1,21 +1,58 @@
-//! Storage infrastructure — KV stores and workflow checkpointing.
+//! Storage infrastructure — the storage **base**: faces and their backends.
 //!
-//! Elevated 2026-09-30 from `extension/store` (+ `session/checkpointer`)
-//! when the extension layer was dismantled: the two subtrees are
-//! infrastructure the agent framework consumes directly (session persists
-//! through the checkpoint seam; single_agent/duplexagent call
-//! `store::checkpoint` without going through session), not optional protocol
-//! extensions.
+//! Layer 1. `store` holds both the storage *faces* (a `trait` plus its value
+//! types) and the *backends* that implement them, one directory per face:
 //!
-//! - [`kv`] — the `BaseKVStore` SPI + `RedisStore` backend + in-process
-//!   reference client + the real-redis backend (`real_redis_backend`).
-//! - [`checkpoint`] — the workflow/session checkpointer (`Checkpointer`
-//!   trait, in-memory + persistence impls, the `CheckpointSession` Value-only
-//!   data-view seam session types implement).
+//! | face | directory | upstream |
+//! |---|---|---|
+//! | KV | [`kv`] | Java `com.openjiuwen.spi.store.kv` + `extensions.store.kv` |
+//! | DB | [`db`] | `foundation.store.base_db_store.BaseDbStore` |
+//! | Message | [`message`] | `foundation.store.base_message_store.BaseMessageStore` |
+//! | Vector | [`vector`] | `foundation.store.base_vector_store.BaseVectorStore` |
+//! | Memory index | [`index`] | `foundation.store.base_memory_index.BaseMemoryIndex` |
+//! | Embedding | [`embedding`] | `retrieval.embedding.base.Embedding` |
+//! | Reranker | [`reranker`] | `foundation.store.base_reranker.Reranker` |
+//! | Checkpoint | [`checkpoint`] | `core.session.checkpointer` |
 //!
-//! Dependency direction: `store` depends on `common`/`models`/`graph` and is
-//! consumed by `session`/`a2a` — no edge back into `session` (the
-//! `CheckpointSession` seam is Value-only; see `store/checkpoint/mod.rs`).
+//! Each `<face>/mod.rs` is the face; any other file in the directory is a
+//! backend (e.g. [`kv::sqlite`], [`kv::redis_store`]). [`testing`] holds the
+//! test doubles, and backs the integration crates.
+//!
+//! # Provenance
+//!
+//! Three lineages meet here, which is why one name covers several things:
+//!
+//! - [`kv`] and [`checkpoint`] were elevated on 2026-09-30 from the dismantled
+//!   `extension/store` layer (+ `session/checkpointer`) — a port of the Java
+//!   SPI plus its Redis backend, and of Python's session checkpointer;
+//! - the other six faces arrived on 2026-10-05 (the W batch,
+//!   *jiuwen-core-存储血统与命名对照* D1) from `memory/storage/`, where the
+//!   memory port had mirrored them as injected traits.
+//!
+//! Faces and backends share a layer because a storage face belongs where the
+//! storage mechanism is — `structure-rules` §7.2. Upstream splits Java's
+//! `spi/store` (faces) from `core/foundation/store` (backends); Rust keeps them
+//! together, one face per directory, since a `mod.rs`-holds-the-face,
+//! sibling-holds-the-backend split reads the same and keeps a face's backends
+//! next to it.
+//!
+//! # Dependency direction
+//!
+//! `store` depends on `common`, `models` and `graph` and is consumed by
+//! `session`, `memory` and `a2a`; no module edge points back up. `reqwest` and
+//! `rusqlite` are *external crate* dependencies and are not part of the
+//! layering rule — `models` (also layer 1) already speaks HTTP.
+//!
+//! The `CheckpointSession` seam (see `store/checkpoint/mod.rs`) is Value-only.
+//! Its `session` references all sit inside `#[cfg(test)]` blocks (rules §5 #7),
+//! so nothing here reaches up to layer 2 in production code.
 
 pub mod checkpoint;
+pub mod db;
+pub mod embedding;
+pub mod index;
 pub mod kv;
+pub mod message;
+pub mod reranker;
+pub mod testing;
+pub mod vector;

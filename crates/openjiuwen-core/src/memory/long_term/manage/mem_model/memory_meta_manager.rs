@@ -33,7 +33,7 @@ use std::sync::Arc;
 
 use super::sql_db_store::{DbCondition, SqlDbStore};
 use crate::common::exception::BaseError;
-use crate::memory::storage::db_store::{DbRow, DbValue};
+use crate::store::db::{DbRow, DbValue};
 
 /// `self.meta_table = "memory_meta"` (`memory_meta_manager.py:13`).
 pub const META_TABLE: &str = "memory_meta";
@@ -102,7 +102,7 @@ impl MemoryMetaManager {
 mod tests {
     use super::*;
     use crate::memory::long_term::manage::mem_model::db_model::create_tables;
-    use crate::memory::storage::testing::SqliteDbStore;
+    use crate::store::testing::SqliteDbStore;
 
     async fn manager() -> MemoryMetaManager {
         let db_store = SqliteDbStore::new();

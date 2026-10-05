@@ -2,7 +2,7 @@
 //! engine is written against (plan §3.2, §7.2).
 //!
 //! The last of the ten injected faces, and the only one that is graph-only
-//! vocabulary: the other nine sit in [`crate::memory::storage`] because E, G
+//! vocabulary: the other nine sit in [`crate::store`] because E, G
 //! and L share them, while this one is reached by `graph_memory` and nothing
 //! else. It therefore lives beside the rest of the graph subsystem, the same
 //! 归属 rule the Y18 row records for the four `foundation/store/graph/**`
@@ -86,8 +86,8 @@ use crate::common::exception::BaseError;
 use crate::memory::graph::graph_object::{Entity, Episode, Relation};
 use crate::memory::graph::query_expr::QueryExpr;
 use crate::memory::graph::result_ranking::RankConfig;
-use crate::memory::storage::embedding::EmbeddingBackend;
-use crate::memory::storage::reranker::Reranker;
+use crate::store::embedding::EmbeddingBackend;
+use crate::store::reranker::Reranker;
 
 // ---- the collection names (constants.py:11-13) ----
 
@@ -238,7 +238,7 @@ impl GraphQuery {
 /// `Clone` only: the `reranker` is a trait object, so neither `Debug` nor
 /// `PartialEq` can be derived — the same shape [`RerankRequest`] has.
 ///
-/// [`RerankRequest`]: crate::memory::storage::reranker::RerankRequest
+/// [`RerankRequest`]: crate::store::reranker::RerankRequest
 #[derive(Clone)]
 pub struct GraphSearchRequest {
     /// `query` — the search text.

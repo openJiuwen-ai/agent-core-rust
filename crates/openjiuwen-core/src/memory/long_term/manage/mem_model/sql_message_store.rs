@@ -64,9 +64,9 @@ use super::memory_meta_manager::MemoryMetaManager;
 use super::sql_db_store::{DbCondition, SqlDbStore};
 use crate::common::exception::{BaseError, StatusCode, StatusCodeTemplate};
 use crate::memory::long_term::codec::aes_storage_codec::AesStorageCodec;
-use crate::memory::storage::db_store::{DbRow, DbValue};
-use crate::memory::storage::memory_index::StorageCodec;
-use crate::memory::storage::message_store::{
+use crate::store::db::{DbRow, DbValue};
+use crate::store::index::StorageCodec;
+use crate::store::message::{
     MemoryMessageStore, MessageAdd, MessageFilter, MessageMetadata,
 };
 use crate::models::message::BaseMessage;
@@ -439,7 +439,7 @@ impl SqlMessageStore {
 mod tests {
     use super::*;
     use crate::memory::long_term::manage::mem_model::db_model::create_tables;
-    use crate::memory::storage::testing::SqliteDbStore;
+    use crate::store::testing::SqliteDbStore;
     use chrono::TimeZone;
 
     /// The key `AesStorageCodec` accepts (`AES_KEY_LENGTH` bytes).

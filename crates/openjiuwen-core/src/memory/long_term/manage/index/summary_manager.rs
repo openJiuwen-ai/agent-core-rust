@@ -45,7 +45,7 @@ use super::base_memory_manager::{
 };
 use crate::common::exception::{BaseError, StatusCode};
 use crate::memory::long_term::manage::mem_model::memory_unit::{BaseMemoryUnit, SummaryUnit};
-use crate::memory::storage::memory_index::{
+use crate::store::index::{
     MemoryDoc, MemoryIndex, MemoryIndexListRequest, MemoryIndexSearchRequest,
 };
 
@@ -366,7 +366,7 @@ impl SummaryManager {
 mod tests {
     use super::*;
     use crate::memory::long_term::manage::mem_model::memory_unit::MemoryType;
-    use crate::memory::storage::testing::{DeterministicEmbedding, InMemoryMemoryIndex};
+    use crate::store::testing::{DeterministicEmbedding, InMemoryMemoryIndex};
     use std::collections::BTreeMap;
 
     /// An index with an embedding model (the double's `add` guard, divergence 3

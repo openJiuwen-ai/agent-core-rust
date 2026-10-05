@@ -117,8 +117,8 @@ use crate::memory::graph::query_expr::{
     chain_filters, eq, filter_user, in_list, lte, MatchMode, QueryExpr,
 };
 use crate::memory::graph::result_ranking::WeightedRankConfig;
-use crate::memory::storage::embedding::EmbeddingBackend;
-use crate::memory::storage::reranker::Reranker;
+use crate::store::embedding::EmbeddingBackend;
+use crate::store::reranker::Reranker;
 use crate::models::message::{AssistantMessage, BaseMessage};
 use crate::models::model::Model;
 
@@ -2234,7 +2234,7 @@ mod tests {
         use super::*;
         use crate::memory::graph::memory_graph_store::GraphStoreConfig;
         use crate::memory::graph::testing::InMemoryGraphStore;
-        use crate::memory::storage::testing::DeterministicEmbedding;
+        use crate::store::testing::DeterministicEmbedding;
         use crate::models::chunk::AssistantMessageChunk;
         use crate::models::client::BaseModelClient;
         use crate::models::model_request_config::ModelClientConfig;

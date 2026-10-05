@@ -55,7 +55,7 @@ use crate::memory::long_term::manage::index::fragment_memory_manager::{
 use crate::memory::long_term::manage::index::summary_manager::SummaryManager;
 use crate::memory::long_term::manage::index::variable_manager::VariableManager;
 use crate::memory::long_term::manage::mem_model::memory_unit::MemoryType;
-use crate::memory::storage::memory_index::{MemoryIndex, MemoryIndexListRequest};
+use crate::store::index::{MemoryIndex, MemoryIndexListRequest};
 
 /// `all_mem_manager_list = [item.value for item in MemoryType]` (`:29`) — every
 /// type a caller may name in `search_type`, including `unknown` (which no
@@ -463,7 +463,7 @@ mod tests {
     use crate::memory::long_term::manage::mem_model::memory_unit::{
         BaseMemoryUnit, FragmentMemoryUnit, SummaryUnit, VariableUnit,
     };
-    use crate::memory::storage::testing::{DeterministicEmbedding, InMemoryMemoryIndex};
+    use crate::store::testing::{DeterministicEmbedding, InMemoryMemoryIndex};
     use crate::store::kv::sqlite::SqliteKVStore;
     use crate::store::kv::BaseKVStore;
 
@@ -772,7 +772,7 @@ mod tests {
             .add_memories(
                 "u1",
                 "s1",
-                &[crate::memory::storage::memory_index::MemoryDoc {
+                &[crate::store::index::MemoryDoc {
                     id: "m1".to_string(),
                     text: "likes tea".to_string(),
                     type_: MemoryType::UserProfile.as_str().to_string(),
@@ -977,7 +977,7 @@ mod tests {
                 .add_memories(
                     "u1",
                     "s1",
-                    &[crate::memory::storage::memory_index::MemoryDoc {
+                    &[crate::store::index::MemoryDoc {
                         id: id.to_string(),
                         text: text.to_string(),
                         type_: MemoryType::UserProfile.as_str().to_string(),

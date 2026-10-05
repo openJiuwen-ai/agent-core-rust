@@ -57,7 +57,7 @@ use crate::memory::errors::kv_store_error;
 use crate::memory::long_term::codec::aes_storage_codec::AesStorageCodec;
 use crate::memory::long_term::common::kv_prefix_registry::KvPrefixRegistry;
 use crate::memory::long_term::manage::mem_model::memory_unit::BaseMemoryUnit;
-use crate::memory::storage::memory_index::StorageCodec;
+use crate::store::index::StorageCodec;
 use crate::store::kv::value::RedisValue;
 use crate::store::kv::BaseKVStore;
 

@@ -25,7 +25,7 @@
 //! extraction prompts and `graph_memory` add three more families on top
 //! (`Entity`/`Relation`/`Episode`, the query-expression tree, the store-time
 //! helpers). `core/foundation/store/**` is not ported (§1.4.1): like the nine
-//! injected faces of [`crate::memory::storage`], those types are **mirrored**
+//! injected faces of [`crate::store`], those types are **mirrored**
 //! here rather than reached. They sit beside the graph engine and not in
 //! `storage/` because — unlike faces 2–7, which E/G/L share — every one of
 //! them is graph-only vocabulary (plan §4.2 "归属修正"; recorded in the Y18

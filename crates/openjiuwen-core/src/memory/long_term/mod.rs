@@ -197,12 +197,12 @@ use crate::memory::long_term_memory_contract::{
     MemorySearchRequest, MemoryType,
 };
 use crate::memory::memory_events::{MemoryEvent, MemoryEventPayload, MemoryEventSink};
-use crate::memory::storage::db_store::MemoryDbStore;
-use crate::memory::storage::embedding::{EmbeddingBackend, EmbeddingConfig};
-use crate::memory::storage::memory_index::{
+use crate::store::db::MemoryDbStore;
+use crate::store::embedding::{EmbeddingBackend, EmbeddingConfig};
+use crate::store::index::{
     MemoryDoc, MemoryIndex, MemoryIndexListRequest, StorageCodec,
 };
-use crate::memory::storage::message_store::MemoryMessageStore;
+use crate::store::message::MemoryMessageStore;
 use crate::models::message::BaseMessage;
 use crate::models::model::Model;
 use crate::models::model_request_config::{ModelClientConfig, ModelRequestConfig};
@@ -2053,7 +2053,7 @@ mod tests {
     use crate::common::security::AES_KEY_LENGTH;
     use crate::memory::long_term::manage::mem_model::memory_unit::OperationType;
     use crate::memory::long_term_memory_contract::AgentMemoryConfig;
-    use crate::memory::storage::testing::{
+    use crate::store::testing::{
         DeterministicEmbedding, InMemoryMemoryIndex, InMemoryMessageStore,
     };
     use crate::models::AssistantMessage;
