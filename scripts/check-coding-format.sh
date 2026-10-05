@@ -40,6 +40,7 @@ rustfmt --edition 2021 --config skip_children=true --check \
   crates/openjiuwen-core/src/store.rs \
   crates/openjiuwen-core/src/store/{db,embedding,index,message,reranker,vector}/mod.rs \
   crates/openjiuwen-core/src/store/db/sqlite.rs \
+  crates/openjiuwen-core/src/store/embedding/openai_compatible.rs \
   crates/openjiuwen-core/src/store/index/simple.rs \
   crates/openjiuwen-core/src/store/vector/in_memory.rs \
   crates/openjiuwen-core/src/store/testing.rs \

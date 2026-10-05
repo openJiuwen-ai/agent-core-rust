@@ -28,6 +28,17 @@
 //! 4. **`dimension` is a method, not a property.** Python's `@property
 //!    @abstractmethod` becomes an ordinary `&self` method; the callers already
 //!    write it as a call.
+//!
+//! # Module map
+//!
+//! - this file — the face: [`Embedding`] plus [`EmbeddingConfig`];
+//! - [`openai_compatible`] — [`OpenAiCompatibleEmbedding`], the HTTP backend
+//!   for an OpenAI-compatible endpoint (Z04). The double in
+//!   `store/testing.rs` stays for the tests that only need the shape.
+
+pub mod openai_compatible;
+
+pub use openai_compatible::OpenAiCompatibleEmbedding;
 
 use async_trait::async_trait;
 use serde::{Deserialize, Serialize};
