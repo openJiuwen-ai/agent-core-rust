@@ -2221,4 +2221,423 @@ mod tests {
         let scored = decode_scored::<Entity>(vec![row]).expect("decodes");
         assert_eq!(scored[0].0, 0.0);
     }
+
+    // ---- the add/search main path (Y21) ----
+    //
+    // The engine's two entry points against real doubles: the store is
+    // [`InMemoryGraphStore`], the embedder [`DeterministicEmbedding`], and the
+    // model a scripted client that answers per *template*. Dispatching on the
+    // prompt's own text (not call order) is what keeps the concurrent
+    // timezone/entity/relation tasks from racing for a canned answer.
+
+    mod main_path {
+        use super::*;
+        use crate::memory::graph::memory_graph_store::GraphStoreConfig;
+        use crate::memory::graph::testing::InMemoryGraphStore;
+        use crate::memory::storage::testing::DeterministicEmbedding;
+        use crate::models::chunk::AssistantMessageChunk;
+        use crate::models::client::BaseModelClient;
+        use crate::models::model_request_config::ModelClientConfig;
+        use futures::Stream;
+        use std::pin::Pin;
+
+        /// The canned answers, one per template family. A family whose answer
+        /// is `None` fails the call, which is how a retry or a guard is driven.
+        #[derive(Default)]
+        struct Answers {
+            entities: String,
+            relations: String,
+            summary: String,
+            timezone: String,
+            dedupe: String,
+        }
+
+        /// A model answering by template; the string a call is answered with
+        /// depends on the instruction its messages carry.
+        struct ScriptedGraphClient {
+            answers: Answers,
+            prompts: Arc<Mutex<Vec<String>>>,
+        }
+
+        impl ScriptedGraphClient {
+            /// The template family a prompt belongs to, by a phrase unique to
+            /// its system message (`prompts/cn/*.pr.md`).
+            fn family(text: &str) -> &'static str {
+                if text.contains("推测时区信息的专家") {
+                    "timezone"
+                } else if text.contains("专精于从文本中提取信息并总结概括") {
+                    "summary"
+                } else if text.contains("确定从上下文信息中提取的实体是否是已有实体的重复项")
+                {
+                    "dedupe"
+                } else if text.contains("专门从对话消息中提取实体")
+                    || text.contains("专门从文本中提取实体")
+                    || text.contains("专门从JSON文件中提取实体")
+                {
+                    "entities"
+                } else if text.contains("专门从文本中提取事实三元组") {
+                    "relations"
+                } else {
+                    "unknown"
+                }
+            }
+        }
+
+        #[async_trait::async_trait]
+        impl BaseModelClient for ScriptedGraphClient {
+            async fn invoke(
+                &self,
+                _model: &str,
+                messages: &[BaseMessage],
+                _tools: Option<&[crate::tools::tool_info::ToolInfo]>,
+            ) -> Result<AssistantMessage, BaseError> {
+                let text = messages
+                    .iter()
+                    .map(BaseMessage::content_str)
+                    .collect::<Vec<_>>()
+                    .join("\n");
+                let family = ScriptedGraphClient::family(&text);
+                self.prompts.lock().expect("lock").push(family.to_string());
+                let answer = match family {
+                    "entities" => &self.answers.entities,
+                    "relations" => &self.answers.relations,
+                    "summary" => &self.answers.summary,
+                    "timezone" => &self.answers.timezone,
+                    "dedupe" => &self.answers.dedupe,
+                    other => panic!("unscripted prompt family [{other}]: {text}"),
+                };
+                Ok(AssistantMessage::new(answer))
+            }
+
+            fn stream(
+                &self,
+                _model: &str,
+                _messages: &[BaseMessage],
+                _tools: Option<&[crate::tools::tool_info::ToolInfo]>,
+            ) -> Pin<Box<dyn Stream<Item = Result<AssistantMessageChunk, BaseError>> + Send>>
+            {
+                Box::pin(futures::stream::empty())
+            }
+        }
+
+        /// The two-entity conversation every case in this module drives:
+        /// `Alice` and `Bob`, with one relation between them.
+        fn alice_and_bob() -> Answers {
+            Answers {
+                entities: r#"{"extracted_entities":[{"name":"Alice","entity_type_id":1},{"name":"Bob","entity_type_id":1}]}"#.to_string(),
+                relations: r#"{"extracted_relations":[{"name":"met","fact":"Alice met Bob.","valid_since":"2026-01-01","valid_until":"","source_id":1,"target_id":2}]}"#.to_string(),
+                summary: r#"{"summary":"Alice met Bob.","attributes":{"role":"participant"}}"#.to_string(),
+                timezone: r#"{"extracted_relations":[{"name":"UTC+08:00","offset_from_utc":"+08:00","reasoning":"cn"}]}"#.to_string(),
+                dedupe: r#"{"duplicated_entities":[]}"#.to_string(),
+            }
+        }
+
+        /// An engine over a fresh in-memory store and the scripted model.
+        fn engine(
+            answers: Answers,
+        ) -> (
+            Arc<GraphMemory>,
+            Arc<InMemoryGraphStore>,
+            Arc<Mutex<Vec<String>>>,
+        ) {
+            let prompts = Arc::new(Mutex::new(Vec::new()));
+            let store = Arc::new(InMemoryGraphStore::new());
+            store.attach_embedder(Arc::new(DeterministicEmbedding::new(8)));
+            let mut config = GraphMemoryConfig::new();
+            config.llm_client = Some(Arc::new(Model::with_client(
+                Box::new(ScriptedGraphClient {
+                    answers,
+                    prompts: prompts.clone(),
+                }),
+                ModelClientConfig::new("OpenAI", "stub", "https://stub/v1"),
+                None,
+            )));
+            let memory = GraphMemory::new(store.clone(), config).expect("constructs");
+            (Arc::new(memory), store, prompts)
+        }
+
+        #[tokio::test]
+        async fn the_add_main_path_writes_the_episode_its_entities_and_its_relation() {
+            // The whole `add_memory` chain against real doubles — the case the
+            // baseline `test_add_memory_success_returns_graph_mem_update` drives
+            // with mocked internals.
+            let (memory, store, prompts) = engine(alice_and_bob());
+
+            let update = memory
+                .add_memory(
+                    EpisodeType::Conversation,
+                    "u1",
+                    EpisodeContent::Text("Alice met Bob.".to_string()),
+                    None,
+                    None,
+                )
+                .await
+                .expect("adds");
+
+            // The episode, the two declared entities and the relation all land
+            // in the update and in the store.
+            assert_eq!(update.added_episode.len(), 1);
+            assert_eq!(update.added_entity.len(), 2);
+            assert_eq!(update.added_relation.len(), 1);
+            assert_eq!(store.len(EPISODE_COLLECTION), 1);
+            assert_eq!(store.len(ENTITY_COLLECTION), 2);
+            assert_eq!(store.len(RELATION_COLLECTION), 1);
+
+            // Each declared entity got its summary call; the timezone and
+            // relation calls ran once each.
+            let seen = prompts.lock().expect("lock").clone();
+            assert_eq!(seen.iter().filter(|f| *f == "entities").count(), 1);
+            assert_eq!(seen.iter().filter(|f| *f == "relations").count(), 1);
+            assert_eq!(seen.iter().filter(|f| *f == "timezone").count(), 1);
+            assert_eq!(seen.iter().filter(|f| *f == "summary").count(), 2);
+
+            // The episode is the one the caller wrote, tag-stamped.
+            let episode = store.rows(EPISODE_COLLECTION).remove(0);
+            assert_eq!(episode["user_id"], Value::from("u1"));
+            assert_eq!(
+                episode["obj_type"],
+                Value::from(EpisodeType::Conversation.name())
+            );
+            assert!(episode["content"]
+                .as_str()
+                .expect("a string")
+                .ends_with("Alice met Bob."));
+        }
+
+        #[tokio::test]
+        async fn the_search_main_path_answers_the_three_collections() {
+            // `test_search_success_with_query_embedding_returns_result`.
+            let (memory, _store, _prompts) = engine(alice_and_bob());
+            memory
+                .add_memory(
+                    EpisodeType::Conversation,
+                    "u1",
+                    EpisodeContent::Text("Alice met Bob.".to_string()),
+                    None,
+                    None,
+                )
+                .await
+                .expect("adds");
+
+            let results = memory
+                .search(
+                    "Alice",
+                    &["u1".to_string()],
+                    "default",
+                    true,
+                    true,
+                    true,
+                    None,
+                )
+                .await
+                .expect("searches");
+
+            assert!(results
+                .entities
+                .as_ref()
+                .is_some_and(|rows| !rows.is_empty()));
+            assert!(results
+                .episodes
+                .as_ref()
+                .is_some_and(|rows| !rows.is_empty()));
+            assert!(results.relations.is_some());
+
+            // A strategy the engine does not hold is the validation error.
+            let error = memory
+                .search("Alice", &["u1".to_string()], "nope", true, true, true, None)
+                .await
+                .expect_err("rejects");
+            assert_eq!(error.code(), 158008);
+            assert!(error.to_string().contains("not found"));
+
+            // An empty name is the other arm.
+            let error = memory
+                .search("Alice", &["u1".to_string()], "  ", true, true, true, None)
+                .await
+                .expect_err("rejects");
+            assert_eq!(error.code(), 158008);
+            assert!(error.to_string().contains("non-empty string"));
+        }
+
+        #[tokio::test]
+        async fn a_search_that_needs_an_embedding_without_one_is_the_embed_error() {
+            // `test_search_no_embedder_no_query_embedding_raises`.
+            let store = Arc::new(InMemoryGraphStore::new());
+            let mut config = GraphMemoryConfig::new();
+            config.llm_client = Some(Arc::new(Model::with_client(
+                Box::new(ScriptedGraphClient {
+                    answers: alice_and_bob(),
+                    prompts: Arc::new(Mutex::new(Vec::new())),
+                }),
+                ModelClientConfig::new("OpenAI", "stub", "https://stub/v1"),
+                None,
+            )));
+            let memory = GraphMemory::new(store, config).expect("constructs");
+
+            let error = memory
+                .search(
+                    "Alice",
+                    &["u1".to_string()],
+                    "default",
+                    true,
+                    true,
+                    true,
+                    None,
+                )
+                .await
+                .expect_err("rejects");
+            assert_eq!(error.code(), 158202);
+        }
+
+        #[tokio::test]
+        async fn an_add_without_an_embedder_is_the_embed_error() {
+            // `test_add_memory_without_embedder_raises`.
+            let store = Arc::new(InMemoryGraphStore::new());
+            let mut config = GraphMemoryConfig::new();
+            config.llm_client = Some(Arc::new(Model::with_client(
+                Box::new(ScriptedGraphClient {
+                    answers: alice_and_bob(),
+                    prompts: Arc::new(Mutex::new(Vec::new())),
+                }),
+                ModelClientConfig::new("OpenAI", "stub", "https://stub/v1"),
+                None,
+            )));
+            let memory = Arc::new(GraphMemory::new(store, config).expect("constructs"));
+
+            let error = memory
+                .add_memory(
+                    EpisodeType::Conversation,
+                    "u1",
+                    EpisodeContent::Text("Alice met Bob.".to_string()),
+                    None,
+                    None,
+                )
+                .await
+                .expect_err("rejects");
+            assert_eq!(error.code(), 158202);
+        }
+
+        #[tokio::test]
+        async fn the_prompt_guards_of_the_add_reject_before_any_model_call() {
+            let (memory, _store, prompts) = engine(alice_and_bob());
+
+            // A `str` with `content_fmt_kwargs` (:567-572).
+            let kwargs: BTreeMap<String, String> = [("user".to_string(), "张三".to_string())]
+                .into_iter()
+                .collect();
+            let error = memory
+                .add_memory(
+                    EpisodeType::Conversation,
+                    "u1",
+                    EpisodeContent::Text("Alice met Bob.".to_string()),
+                    Some(&kwargs),
+                    None,
+                )
+                .await
+                .expect_err("rejects");
+            assert_eq!(error.code(), 158008);
+            assert!(error.to_string().contains("has no effect"));
+
+            // A message list under a non-conversation source (:591-596).
+            let error = memory
+                .add_memory(
+                    EpisodeType::Document,
+                    "u1",
+                    EpisodeContent::Messages(vec![
+                        crate::memory::graph::graph_memory::utils::MessageLike::dict(
+                            [
+                                ("role".to_string(), Value::from("user")),
+                                ("content".to_string(), Value::from("hi")),
+                            ]
+                            .into_iter()
+                            .collect(),
+                        ),
+                    ]),
+                    None,
+                    None,
+                )
+                .await
+                .expect_err("rejects");
+            assert_eq!(error.code(), 158008);
+            assert!(error.to_string().contains("must be str when source type"));
+
+            // Blank content (:598-602).
+            let error = memory
+                .add_memory(
+                    EpisodeType::Conversation,
+                    "u1",
+                    EpisodeContent::Text("   ".to_string()),
+                    None,
+                    None,
+                )
+                .await
+                .expect_err("rejects");
+            assert_eq!(error.code(), 158008);
+            assert!(error.to_string().contains("non-empty value"));
+
+            // No model call was made — every guard fires inside
+            // `_prepare_episodes`, before the first prompt.
+            assert!(prompts.lock().expect("lock").is_empty());
+        }
+
+        #[tokio::test]
+        async fn a_strategy_registration_follows_upstreams_rules() {
+            // `TestGraphMemoryRegisterSearchStrategy`.
+            let (memory, _store, _prompts) = engine(alice_and_bob());
+
+            // A fresh name registers.
+            memory
+                .register_search_strategy("wide", None, None, None, false)
+                .expect("registers");
+
+            // The same name without `force` is the duplicate error.
+            let error = memory
+                .register_search_strategy("wide", None, None, None, false)
+                .expect_err("rejects");
+            assert_eq!(error.code(), 158008);
+            assert!(error.to_string().contains("already exists"));
+
+            // With `force` it overwrites.
+            memory
+                .register_search_strategy("wide", None, None, None, true)
+                .expect("overwrites");
+
+            // An empty name is its own error.
+            let error = memory
+                .register_search_strategy("", None, None, None, false)
+                .expect_err("rejects");
+            assert_eq!(error.code(), 158008);
+            assert!(error.to_string().contains("empty value"));
+        }
+
+        #[test]
+        fn a_reference_time_overrides_the_states_clock() {
+            // `TestGraphMemoryInitState::test_init_state_returns_state_with_reference_time`.
+            let (memory, _store, _prompts) = engine(alice_and_bob());
+            let state = memory.init_state(None).expect("inits");
+            assert_eq!(state.reference_timestamp, state.current_timestamp);
+
+            let time = DateTime::parse_from_rfc3339("2026-01-01T00:00:00+00:00").expect("parses");
+            let state = memory.init_state(Some(time)).expect("inits");
+            assert_eq!(state.reference_timestamp, time.timestamp());
+            assert_ne!(state.reference_timestamp, state.current_timestamp);
+        }
+
+        #[test]
+        fn the_store_configuration_seeds_the_engines_knobs() {
+            // `TestGraphMemoryInit::test_init_creates_search_strategies` — the
+            // three defaults and the store-derived knobs.
+            let mut config = GraphStoreConfig::default();
+            config.max_concurrent = 4;
+            let store = Arc::new(InMemoryGraphStore::with_config(config));
+            let memory = GraphMemory::new(store, GraphMemoryConfig::new()).expect("constructs");
+            assert_eq!(memory.language.code, "cn");
+            assert_eq!(memory.time_till_next_gc, 300.0);
+            assert!(memory
+                .search_strategies
+                .lock()
+                .expect("lock")
+                .contains_key("default"));
+        }
+    }
 }

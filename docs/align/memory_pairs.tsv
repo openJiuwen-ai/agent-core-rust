@@ -123,6 +123,78 @@ memory/lite/coding_memory_tools.py	memory/lite/coding_memory_tools.rs	aligned
 # 以及断言上游实现细节的用例（`TestAsyncioLock*` 直测 `asyncio.Lock` 原语、
 # `TestConflictingLogicScenarios` 直测 dict 拼装，端口对应处已是类型化出口）。
 
+# ===== graph（G 引擎，Y18–Y21；graph.py 自 config/ 归位）=====
+memory/config/graph.py	memory/graph/config.rs	aligned
+# 上游放在 `config/graph.py`，端口按职责归 `graph/config.rs`（设计稿 §4.2 ①）。
+memory/graph/__init__.py	memory/graph/mod.rs	aligned
+memory/graph/extraction/__init__.py	memory/graph/extraction/mod.rs	aligned
+memory/graph/extraction/base.py	memory/graph/extraction/base.rs	aligned
+memory/graph/extraction/custom_types.py	memory/graph/extraction/custom_types.rs	aligned
+memory/graph/extraction/entity_type_definition.py	memory/graph/extraction/entity_type_definition.rs	aligned
+memory/graph/extraction/extraction_models.py	memory/graph/extraction/extraction_models.rs	aligned
+memory/graph/extraction/extraction_prompts.py	memory/graph/extraction/extraction_prompts.rs	aligned
+memory/graph/extraction/parse_response.py	memory/graph/extraction/parse_response.rs	aligned
+memory/graph/extraction/prompts/__init__.py	memory/graph/extraction/prompts/mod.rs	aligned
+memory/graph/extraction/prompts/manager.py	memory/graph/extraction/prompts/manager.rs	aligned
+memory/graph/extraction/prompts/entity_extraction/base.py	memory/graph/extraction/prompts/entity_extraction_base.rs	aligned
+memory/graph/extraction/prompts/entity_extraction/cn.py	memory/graph/extraction/prompts/entity_extraction_cn.rs	aligned
+memory/graph/extraction/prompts/entity_extraction/en.py	memory/graph/extraction/prompts/entity_extraction_en.rs	aligned
+memory/graph/extraction/prompts/entity_extraction/__init__.py	memory/graph/extraction/prompts/entity_extraction_base.rs	superseded
+# 上游 `entity_extraction/__init__.py` 的三条 re-export 与两次导入期
+# `register_language()` 折进端口的 `entity_extraction_base`（设计稿 §5.2）。
+memory/graph/extraction/prompts/cn/__init__.py	-	noport
+memory/graph/extraction/prompts/en/__init__.py	-	noport
+# 两侧 `__init__.py` 只有一句 docstring；模板本身按下面的 `.pr.md` 行登记。
+memory/graph/extraction/prompts/cn/prompts.yaml	-	noport
+memory/graph/extraction/prompts/en/prompts.yaml	-	noport
+# 两份 `prompts.yaml` **全树无人读**（`manager.py` 只 glob `**/*.pr.md`），不移植。
+memory/graph/extraction/prompts/cn/entity_extraction_check_missing_cn.pr.md	memory/graph/extraction/prompts/cn/entity_extraction_check_missing_cn.pr.md	aligned
+memory/graph/extraction/prompts/cn/entity_extraction_conversation_cn.pr.md	memory/graph/extraction/prompts/cn/entity_extraction_conversation_cn.pr.md	aligned
+memory/graph/extraction/prompts/cn/entity_extraction_dedupe_entity_cn.pr.md	memory/graph/extraction/prompts/cn/entity_extraction_dedupe_entity_cn.pr.md	aligned
+memory/graph/extraction/prompts/cn/entity_extraction_dedupe_relation_cn.pr.md	memory/graph/extraction/prompts/cn/entity_extraction_dedupe_relation_cn.pr.md	aligned
+memory/graph/extraction/prompts/cn/entity_extraction_document_cn.pr.md	memory/graph/extraction/prompts/cn/entity_extraction_document_cn.pr.md	aligned
+memory/graph/extraction/prompts/cn/entity_extraction_entity_merge_cn.pr.md	memory/graph/extraction/prompts/cn/entity_extraction_entity_merge_cn.pr.md	aligned
+memory/graph/extraction/prompts/cn/entity_extraction_json_cn.pr.md	memory/graph/extraction/prompts/cn/entity_extraction_json_cn.pr.md	aligned
+memory/graph/extraction/prompts/cn/entity_extraction_relation_cn.pr.md	memory/graph/extraction/prompts/cn/entity_extraction_relation_cn.pr.md	aligned
+memory/graph/extraction/prompts/cn/entity_extraction_relation_filter_cn.pr.md	memory/graph/extraction/prompts/cn/entity_extraction_relation_filter_cn.pr.md	aligned
+memory/graph/extraction/prompts/cn/entity_extraction_summary_create_cn.pr.md	memory/graph/extraction/prompts/cn/entity_extraction_summary_create_cn.pr.md	aligned
+memory/graph/extraction/prompts/cn/entity_extraction_timezone_cn.pr.md	memory/graph/extraction/prompts/cn/entity_extraction_timezone_cn.pr.md	aligned
+memory/graph/extraction/prompts/en/entity_extraction_check_missing_en.pr.md	memory/graph/extraction/prompts/en/entity_extraction_check_missing_en.pr.md	aligned
+memory/graph/extraction/prompts/en/entity_extraction_conversation_en.pr.md	memory/graph/extraction/prompts/en/entity_extraction_conversation_en.pr.md	aligned
+memory/graph/extraction/prompts/en/entity_extraction_dedupe_entity_en.pr.md	memory/graph/extraction/prompts/en/entity_extraction_dedupe_entity_en.pr.md	aligned
+memory/graph/extraction/prompts/en/entity_extraction_dedupe_relation_en.pr.md	memory/graph/extraction/prompts/en/entity_extraction_dedupe_relation_en.pr.md	aligned
+memory/graph/extraction/prompts/en/entity_extraction_document_en.pr.md	memory/graph/extraction/prompts/en/entity_extraction_document_en.pr.md	aligned
+memory/graph/extraction/prompts/en/entity_extraction_entity_merge_en.pr.md	memory/graph/extraction/prompts/en/entity_extraction_entity_merge_en.pr.md	aligned
+memory/graph/extraction/prompts/en/entity_extraction_json_en.pr.md	memory/graph/extraction/prompts/en/entity_extraction_json_en.pr.md	aligned
+memory/graph/extraction/prompts/en/entity_extraction_relation_en.pr.md	memory/graph/extraction/prompts/en/entity_extraction_relation_en.pr.md	aligned
+memory/graph/extraction/prompts/en/entity_extraction_relation_filter_en.pr.md	memory/graph/extraction/prompts/en/entity_extraction_relation_filter_en.pr.md	aligned
+memory/graph/extraction/prompts/en/entity_extraction_summary_create_en.pr.md	memory/graph/extraction/prompts/en/entity_extraction_summary_create_en.pr.md	aligned
+memory/graph/extraction/prompts/en/entity_extraction_timezone_en.pr.md	memory/graph/extraction/prompts/en/entity_extraction_timezone_en.pr.md	aligned
+memory/graph/graph_memory/__init__.py	memory/graph/graph_memory/mod.rs	aligned
+memory/graph/graph_memory/base.py	memory/graph/graph_memory/base.rs	aligned
+memory/graph/graph_memory/parse_llm_response.py	memory/graph/graph_memory/parse_llm_response.rs	aligned
+memory/graph/graph_memory/postprocess_graph_objects.py	memory/graph/graph_memory/postprocess_graph_objects.rs	aligned
+memory/graph/graph_memory/states.py	memory/graph/graph_memory/states.rs	aligned
+memory/graph/graph_memory/utils.py	memory/graph/graph_memory/utils.rs	aligned
+memory/graph/graph_memory/validate_input.py	memory/graph/graph_memory/validate_input.rs	aligned
+memory/graph/graph_memory/local_storage/__init__.py	-	noport
+# 唯一常量 `DEFAULT_GRAPH_STORAGE_DIR = os.path.dirname(__file__)` 全树无人读
+# （其 `makedirs` 在 `GraphConfig.check_validity`，与后端工厂一同丢弃）。
+#
+# 主路径基准（设计稿 §1.3 graph 行 11 文件）的**用例级**账在 §9 Y18b/Y19/Y20/Y21
+# 行：extraction 五份落 Y18b（86 例）、graph_memory 五份落 Y19/Y20/Y21
+# （`states` 28 / `parse_llm_response` 21 / `postprocess_graph_objects` 18 /
+# `utils` 15 / `validate_input` 7 / `base` 15）。未移植者两类——依赖真后端
+# （milvus/chroma）的检索质量断言（§1.3 裁剪项 1，注入面替身只覆盖协议形状）、
+# 以及直测 mock 内部调用形状的用例（端口该形状由类型系统保证）。
+#
+# graph/ 下另有五件**在上游无 `memory/` 侧对位**，是 `foundation/store/graph/**`
+# 与查询表达式的镜像（§1.4.1 明言不在本批），故不占本表行：
+#   - `memory/graph/{query_expr,result_ranking,graph_object,graph_utils}.rs`：
+#     `foundation/store/graph/**` 四个镜像（Y18a）
+#   - `memory/graph/memory_graph_store.rs` + `memory/graph/testing.rs`：第 10 面
+#     注入契约（trait + 替身），对位上游 `GraphStoreFactory` 造出的真后端
+
 # ===== migration（D11 裁撤；唯一保留件回迁 mem_model）=====
 memory/migration/__init__.py	-	noport
 memory/migration/migration_plan.py	-	noport
