@@ -57,7 +57,7 @@
 //!    caller-supplied class through reflection — `cls(**params)` (`:139`) — and
 //!    uses it as the index unless one is already set. Rust has no class
 //!    reflection, so the index is *injected*: the caller builds its
-//!    `Arc<dyn MemoryIndex>` and the engine never learns its type. The one
+//!    `Arc<dyn BaseMemoryIndex>` and the engine never learns its type. The one
 //!    in-tree caller of `register_plugin` is `register_store`'s
 //!    auto-registration of `SimpleMemoryIndex` (divergence 3).
 //! 3. **`vector_store` is not a parameter.** Upstream's two `vector_store` uses
@@ -133,7 +133,7 @@
 //!     would raise into the same wrapper.
 //! 15. **The scope embedding model is built through an injected factory.**
 //!     Upstream hardcodes `APIEmbedding(config=…)` (`:1440`); `APIEmbedding` is
-//!     the retrieval layer, out of `memory`'s reach, and `EmbeddingBackend` is
+//!     the retrieval layer, out of `memory`'s reach, and `Embedding` is
 //!     already a mirrored face (§3.2 face 4). A caller that wants scope
 //!     embeddings installs a [`ScopeEmbeddingFactory`]; with none installed the
 //!     lookup answers `None` — upstream's `except` arm, which ends in the same
@@ -141,7 +141,7 @@
 //! 16. **An unset embedding model is left alone, not cleared.**
 //!     `_apply_scope_embedding` passes `self._base_embed` — possibly `None` —
 //!     to the index (`:1404-1407`); the port's face takes a non-optional
-//!     `Arc<dyn EmbeddingBackend>`, so when neither the scope nor the engine
+//!     `Arc<dyn Embedding>`, so when neither the scope nor the engine
 //!     has a model the index keeps whatever it had. The difference is visible
 //!     only when a scope with a configured embedding is followed by one with
 //!     none while the engine itself has no model.
@@ -197,17 +197,15 @@ use crate::memory::long_term_memory_contract::{
     MemorySearchRequest, MemoryType,
 };
 use crate::memory::memory_events::{MemoryEvent, MemoryEventPayload, MemoryEventSink};
-use crate::store::db::MemoryDbStore;
-use crate::store::embedding::{EmbeddingBackend, EmbeddingConfig};
-use crate::store::index::{
-    MemoryDoc, MemoryIndex, MemoryIndexListRequest, StorageCodec,
-};
-use crate::store::message::MemoryMessageStore;
 use crate::models::message::BaseMessage;
 use crate::models::model::Model;
 use crate::models::model_request_config::{ModelClientConfig, ModelRequestConfig};
+use crate::store::db::BaseDbStore;
+use crate::store::embedding::{Embedding, EmbeddingConfig};
+use crate::store::index::{BaseMemoryIndex, MemoryDoc, MemoryIndexListRequest, StorageCodec};
 use crate::store::kv::value::RedisValue;
 use crate::store::kv::BaseKVStore;
+use crate::store::message::BaseMessageStore;
 
 pub mod codec;
 pub mod common;
@@ -226,7 +224,7 @@ pub const SCOPE_CONFIG_KEY: &str = "memory_scope_config";
 /// [`EmbeddingConfig`], build the backend — `APIEmbedding(config=…)`'s
 /// counterpart.
 pub type ScopeEmbeddingFactory =
-    Arc<dyn Fn(&EmbeddingConfig) -> Result<Arc<dyn EmbeddingBackend>, BaseError> + Send + Sync>;
+    Arc<dyn Fn(&EmbeddingConfig) -> Result<Arc<dyn Embedding>, BaseError> + Send + Sync>;
 
 // ---- AddMemResult (`:61-66`) ----
 
@@ -397,11 +395,11 @@ pub struct LongTermMemory {
     /// `self.kv_store` (`:89`).
     kv_store: Option<Arc<dyn BaseKVStore>>,
     /// `self.db_store` (`:91`).
-    db_store: Option<Arc<dyn MemoryDbStore>>,
+    db_store: Option<Arc<dyn BaseDbStore>>,
     /// `self.message_store` (`:92`).
-    message_store: Option<Arc<dyn MemoryMessageStore>>,
+    message_store: Option<Arc<dyn BaseMessageStore>>,
     /// `self.memory_index` (`:94`) — injected (divergence 2).
-    memory_index: Option<Arc<dyn MemoryIndex>>,
+    memory_index: Option<Arc<dyn BaseMemoryIndex>>,
     /// `self._storage_codec` (`:95`).
     storage_codec: Option<Arc<dyn StorageCodec>>,
     /// The prefix registry the managers register with — upstream's module-level
@@ -429,9 +427,9 @@ pub struct LongTermMemory {
     /// `self._base_llm` (`:107`).
     base_llm: Option<Model>,
     /// `self._base_embed` (`:109`).
-    base_embed: Option<Arc<dyn EmbeddingBackend>>,
+    base_embed: Option<Arc<dyn Embedding>>,
     /// `self._scope_embedding` (`:111`) — the per-scope models (divergence 7).
-    scope_embedding: Mutex<HashMap<String, Arc<dyn EmbeddingBackend>>>,
+    scope_embedding: Mutex<HashMap<String, Arc<dyn Embedding>>>,
     /// The port's seam for `APIEmbedding` (divergence 15).
     scope_embedding_factory: Option<ScopeEmbeddingFactory>,
     /// The injected event sink (divergence 10).
@@ -496,7 +494,7 @@ impl LongTermMemory {
 
     /// Install the memory index — the port's replacement for `register_plugin`
     /// (divergence 2).
-    pub fn set_memory_index(&mut self, memory_index: Arc<dyn MemoryIndex>) {
+    pub fn set_memory_index(&mut self, memory_index: Arc<dyn BaseMemoryIndex>) {
         self.memory_index = Some(memory_index);
     }
 
@@ -519,9 +517,9 @@ impl LongTermMemory {
     pub async fn register_store(
         &mut self,
         kv_store: Arc<dyn BaseKVStore>,
-        db_store: Option<Arc<dyn MemoryDbStore>>,
-        embedding_model: Option<Arc<dyn EmbeddingBackend>>,
-        message_store: Option<Arc<dyn MemoryMessageStore>>,
+        db_store: Option<Arc<dyn BaseDbStore>>,
+        embedding_model: Option<Arc<dyn Embedding>>,
+        message_store: Option<Arc<dyn BaseMessageStore>>,
     ) -> Result<(), BaseError> {
         self.kv_store = Some(kv_store);
         self.db_store = db_store;
@@ -543,8 +541,8 @@ impl LongTermMemory {
     /// Upstream returns `None` and its failures are exceptions; the port
     /// answers `Result`, and the closing `info` log is kept as `log::info!`.
     pub async fn migrate_between_indices(
-        source_index: &dyn MemoryIndex,
-        target_index: &dyn MemoryIndex,
+        source_index: &dyn BaseMemoryIndex,
+        target_index: &dyn BaseMemoryIndex,
     ) -> Result<(), BaseError> {
         let scopes = source_index.list_user_scopes().await?;
 
@@ -1589,7 +1587,7 @@ impl LongTermMemory {
 
     /// `_get_scope_embedding_model` (`:1412-1452`) — the cache first, then the
     /// scope's `embedding_cfg` through the injected factory (divergence 15).
-    async fn get_scope_embedding_model(&self, scope_id: &str) -> Option<Arc<dyn EmbeddingBackend>> {
+    async fn get_scope_embedding_model(&self, scope_id: &str) -> Option<Arc<dyn Embedding>> {
         let cached = self
             .scope_embedding
             .lock()
@@ -2053,11 +2051,11 @@ mod tests {
     use crate::common::security::AES_KEY_LENGTH;
     use crate::memory::long_term::manage::mem_model::memory_unit::OperationType;
     use crate::memory::long_term_memory_contract::AgentMemoryConfig;
+    use crate::models::AssistantMessage;
+    use crate::store::kv::SqliteKVStore;
     use crate::store::testing::{
         DeterministicEmbedding, InMemoryMemoryIndex, InMemoryMessageStore,
     };
-    use crate::models::AssistantMessage;
-    use crate::store::kv::SqliteKVStore;
     use crate::tools::tool_info::ToolInfo;
 
     /// A model client that answers `{}` (`mem_update_checker`'s double, enough

@@ -15,11 +15,11 @@
 //!
 //! | double | face |
 //! |---|---|
-//! | [`InMemoryVectorStore`] | 2 — [`MemoryVectorStore`] |
-//! | [`InMemoryMemoryIndex`] | 3 — [`MemoryIndex`] |
-//! | [`DeterministicEmbedding`] | 4 — [`EmbeddingBackend`] |
-//! | [`SqliteDbStore`] | 5 — [`MemoryDbStore`] |
-//! | [`InMemoryMessageStore`] | 6 — [`MemoryMessageStore`] |
+//! | [`InMemoryVectorStore`] | 2 — [`BaseVectorStore`] |
+//! | [`InMemoryMemoryIndex`] | 3 — [`BaseMemoryIndex`] |
+//! | [`DeterministicEmbedding`] | 4 — [`Embedding`] |
+//! | [`SqliteDbStore`] | 5 — [`BaseDbStore`] |
+//! | [`InMemoryMessageStore`] | 6 — [`BaseMessageStore`] |
 //! | [`StaticReranker`] | 7 — [`Reranker`] |
 //!
 //! The ninth face's double is **not** here: `lite`'s engine is driven by unit
@@ -42,14 +42,14 @@ use chrono::Utc;
 use rusqlite::{params_from_iter, Connection};
 use serde_json::{Map, Value};
 
-use super::db::{DbRow, DbStatement, DbValue, MemoryDbStore};
-use super::embedding::EmbeddingBackend;
+use super::db::{BaseDbStore, DbRow, DbStatement, DbValue};
+use super::embedding::Embedding;
 use super::index::{
-    MemoryDoc, MemoryIndex, MemoryIndexListRequest, MemoryIndexSearchRequest, StorageCodec,
+    BaseMemoryIndex, MemoryDoc, MemoryIndexListRequest, MemoryIndexSearchRequest, StorageCodec,
 };
-use super::message::{MemoryMessageStore, MessageAdd, MessageFilter, MessageMetadata};
+use super::message::{BaseMessageStore, MessageAdd, MessageFilter, MessageMetadata};
 use super::reranker::{RerankRequest, Reranker};
-use super::vector::{CollectionSchema, MemoryVectorStore, VectorSearchRequest, VectorSearchResult};
+use super::vector::{BaseVectorStore, CollectionSchema, VectorSearchRequest, VectorSearchResult};
 use crate::common::exception::{BaseError, StatusCode, StatusCodeTemplate};
 use crate::models::message::BaseMessage;
 
@@ -80,7 +80,7 @@ struct Collection {
     docs: Vec<Value>,
 }
 
-/// An in-memory [`MemoryVectorStore`].
+/// An in-memory [`BaseVectorStore`].
 ///
 /// # Divergences
 ///
@@ -164,7 +164,7 @@ fn doc_vector(doc: &Value) -> Vec<f64> {
 }
 
 #[async_trait]
-impl MemoryVectorStore for InMemoryVectorStore {
+impl BaseVectorStore for InMemoryVectorStore {
     async fn create_collection(
         &self,
         collection_name: &str,
@@ -308,7 +308,7 @@ struct IndexedDoc {
     doc: MemoryDoc,
 }
 
-/// An in-memory [`MemoryIndex`].
+/// An in-memory [`BaseMemoryIndex`].
 ///
 /// # Divergences
 ///
@@ -338,7 +338,7 @@ struct IndexedDoc {
 pub struct InMemoryMemoryIndex {
     docs: Mutex<Vec<IndexedDoc>>,
     codec: Mutex<Option<Arc<dyn StorageCodec>>>,
-    embedding: Mutex<Option<Arc<dyn EmbeddingBackend>>>,
+    embedding: Mutex<Option<Arc<dyn Embedding>>>,
 }
 
 impl InMemoryMemoryIndex {
@@ -399,12 +399,12 @@ impl InMemoryMemoryIndex {
 }
 
 #[async_trait]
-impl MemoryIndex for InMemoryMemoryIndex {
+impl BaseMemoryIndex for InMemoryMemoryIndex {
     fn set_storage_codec(&self, codec: Arc<dyn StorageCodec>) {
         *self.codec.lock().expect("lock") = Some(codec);
     }
 
-    fn set_embedding_model(&self, model: Arc<dyn EmbeddingBackend>) {
+    fn set_embedding_model(&self, model: Arc<dyn Embedding>) {
         *self.embedding.lock().expect("lock") = Some(model);
     }
 
@@ -635,7 +635,7 @@ fn word_overlap(query: &str, document: &str) -> f64 {
 
 // ---- face 4: the embedding model ----
 
-/// A deterministic [`EmbeddingBackend`]: the same text always yields the same
+/// A deterministic [`Embedding`]: the same text always yields the same
 /// vector, and different texts yield different ones.
 ///
 /// # Divergences
@@ -676,7 +676,7 @@ impl DeterministicEmbedding {
 }
 
 #[async_trait]
-impl EmbeddingBackend for DeterministicEmbedding {
+impl Embedding for DeterministicEmbedding {
     async fn embed_query(&self, text: &str) -> Result<Vec<f64>, BaseError> {
         Ok(self.vector(text))
     }
@@ -701,7 +701,7 @@ impl EmbeddingBackend for DeterministicEmbedding {
 
 // ---- face 5: the SQL handle ----
 
-/// A [`MemoryDbStore`] backed by an in-memory SQLite database.
+/// A [`BaseDbStore`] backed by an in-memory SQLite database.
 ///
 /// # Divergences
 ///
@@ -782,7 +782,7 @@ fn sql_error(error: rusqlite::Error) -> BaseError {
 }
 
 #[async_trait]
-impl MemoryDbStore for SqliteDbStore {
+impl BaseDbStore for SqliteDbStore {
     async fn execute(&self, sql: &str, params: &[DbValue]) -> Result<usize, BaseError> {
         let conn = self.lock();
         conn.execute(sql, params_from_iter(params.iter().map(to_sql)))
@@ -842,7 +842,7 @@ struct StoredMessage {
     seq: u64,
 }
 
-/// An in-memory [`MemoryMessageStore`].
+/// An in-memory [`BaseMessageStore`].
 ///
 /// # Divergences
 ///
@@ -904,7 +904,7 @@ impl InMemoryMessageStore {
 }
 
 #[async_trait]
-impl MemoryMessageStore for InMemoryMessageStore {
+impl BaseMessageStore for InMemoryMessageStore {
     async fn add_message(&self, message_add: &MessageAdd) -> Result<String, BaseError> {
         let mut next_id = self.next_id.lock().expect("lock");
         *next_id += 1;

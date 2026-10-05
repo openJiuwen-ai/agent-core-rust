@@ -98,8 +98,8 @@ use crate::memory::lite::internal::{
 };
 use crate::memory::lite::types::MemoryChunk;
 use crate::memory::lite::workspace_view::WorkspaceView;
-use crate::store::embedding::EmbeddingConfig;
 use crate::models::model::Model;
+use crate::store::embedding::EmbeddingConfig;
 
 /// `META_KEY` (`manager.py:95`) — the single `meta` row the rebuild checks read.
 const META_KEY: &str = "memory_index_meta_v1";

@@ -24,7 +24,7 @@
 //! # Divergences (documented)
 //!
 //! 1. **The index is injected.** Upstream builds a `SimpleMemoryIndex` over the
-//!    KV store and the vector store; here it is a `Arc<dyn MemoryIndex>` the
+//!    KV store and the vector store; here it is a `Arc<dyn BaseMemoryIndex>` the
 //!    caller supplies, and nothing in `memory` implements it (§3.2 note).
 //! 2. **`set_storage_codec` / `set_embedding_model` mutate through `&self`.**
 //!    They set instance state upstream; an implementation here holds that state
@@ -53,7 +53,7 @@ use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
-use super::embedding::EmbeddingBackend;
+use super::embedding::Embedding;
 use crate::common::exception::BaseError;
 
 // ---- StorageCodec (base_memory_index.py:20-42) ----
@@ -146,12 +146,12 @@ pub struct MemoryIndexListRequest<'a> {
 
 /// The upstream memory index as `memory` uses it.
 #[async_trait]
-pub trait MemoryIndex: Send + Sync {
+pub trait BaseMemoryIndex: Send + Sync {
     /// Python `set_storage_codec` (line 76), on `SimpleMemoryIndex`
     /// `set_embedding_model` (line 113 of `simple_memory_index.py`) for the
     /// second method (divergence 3).
     fn set_storage_codec(&self, codec: Arc<dyn StorageCodec>);
-    fn set_embedding_model(&self, model: Arc<dyn EmbeddingBackend>);
+    fn set_embedding_model(&self, model: Arc<dyn Embedding>);
 
     /// Python `add_memories` (line 81).
     async fn add_memories(

@@ -21,8 +21,8 @@
 //! 2. **Table reflection is not mirrored.** Upstream's `SqlDbStore.get_table`
 //!    reflects a `Table` object (columns, types) from the live database and
 //!    every operation is built against it. The port declares its tables
-//!    statically in `db_model`, so `MemoryDbStore` needs no reflection API —
-//!    only [`MemoryDbStore::execute`] / [`MemoryDbStore::query`].
+//!    statically in `db_model`, so `BaseDbStore` needs no reflection API —
+//!    only [`BaseDbStore::execute`] / [`BaseDbStore::query`].
 //! 3. **Values are [`DbValue`], not `serde_json::Value`.** Memory rows carry
 //!    embeddings as BLOBs, which JSON cannot represent. `DbValue` is the
 //!    four-arm scalar set the ported tables use.
@@ -129,7 +129,7 @@ impl DbRow {
 
 // ---- DbStatement ----
 
-/// One parameterised statement, for [`MemoryDbStore::transaction`].
+/// One parameterised statement, for [`BaseDbStore::transaction`].
 #[derive(Clone, Debug, PartialEq)]
 pub struct DbStatement {
     /// The SQL text, with `?` placeholders.
@@ -155,7 +155,7 @@ impl DbStatement {
 /// Implemented by the caller (a `rusqlite` backend, a test double, …); the
 /// ported `SqlDbStore` / `db_model` / `SqlMessageStore` build on it.
 #[async_trait]
-pub trait MemoryDbStore: Send + Sync {
+pub trait BaseDbStore: Send + Sync {
     /// Run a non-query statement, returning the number of affected rows.
     async fn execute(&self, sql: &str, params: &[DbValue]) -> Result<usize, BaseError>;
 

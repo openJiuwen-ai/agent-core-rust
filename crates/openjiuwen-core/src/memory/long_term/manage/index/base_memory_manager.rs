@@ -25,7 +25,7 @@
 //! 3. **`_validate_required_params` drops its `memory_index` argument.**
 //!    Upstream takes `memory_index: Any` and reports "memory_index is not
 //!    initialized" when it is falsy (`:53-58`). A ported manager holds an
-//!    `Arc<dyn MemoryIndex>` rather than an `Any` field, so the parameter could
+//!    `Arc<dyn BaseMemoryIndex>` rather than an `Any` field, so the parameter could
 //!    never be absent — and upstream's own engine refuses to build managers
 //!    without one (`long_term_memory.py:290-296` raises
 //!    `MEMORY_SET_CONFIG_EXECUTION_ERROR` first). The guard has no port

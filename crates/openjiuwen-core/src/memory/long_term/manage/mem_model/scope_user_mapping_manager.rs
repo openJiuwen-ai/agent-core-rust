@@ -186,8 +186,8 @@ fn scope_prefix(scope_id: &str) -> String {
 mod tests {
     use super::*;
     use crate::memory::long_term::manage::mem_model::db_model::create_tables;
-    use crate::store::testing::SqliteDbStore;
     use crate::store::kv::SqliteKVStore;
+    use crate::store::testing::SqliteDbStore;
 
     async fn sql_manager() -> ScopeUserMappingManager {
         let db_store = SqliteDbStore::new();

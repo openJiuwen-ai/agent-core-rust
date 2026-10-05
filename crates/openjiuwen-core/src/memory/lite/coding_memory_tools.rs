@@ -26,8 +26,8 @@ use std::sync::Arc;
 use crate::memory::lite::config::{is_memory_enabled, MemorySettings};
 use crate::memory::lite::manager::{MemoryIndexManager, MemoryManagerCache, MemoryManagerParams};
 use crate::memory::lite::workspace_view::WorkspaceView;
-use crate::store::embedding::EmbeddingConfig;
 use crate::models::model::Model;
+use crate::store::embedding::EmbeddingConfig;
 
 /// `init_memory_manager_async` (`coding_memory_tools.py:22`) — the manager for
 /// the node-`coding_memory` surface, with `llm` attached when given.

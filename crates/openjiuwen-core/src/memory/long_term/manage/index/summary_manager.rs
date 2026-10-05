@@ -4,7 +4,7 @@
 //! Summaries live in the memory index rather than the KV store: extraction
 //! hands over [`SummaryUnit`]s ([`super::super::mem_model::memory_unit`]), this
 //! manager turns each into a [`MemoryDoc`] and the index stores it. Every read
-//! and write goes through the injected [`MemoryIndex`] (face 3), the same
+//! and write goes through the injected [`BaseMemoryIndex`] (face 3), the same
 //! object the engine wires with the storage codec (`long_term_memory.py:300`).
 //!
 //! # Divergences (documented)
@@ -46,7 +46,7 @@ use super::base_memory_manager::{
 use crate::common::exception::{BaseError, StatusCode};
 use crate::memory::long_term::manage::mem_model::memory_unit::{BaseMemoryUnit, SummaryUnit};
 use crate::store::index::{
-    MemoryDoc, MemoryIndex, MemoryIndexListRequest, MemoryIndexSearchRequest,
+    BaseMemoryIndex, MemoryDoc, MemoryIndexListRequest, MemoryIndexSearchRequest,
 };
 
 /// `MemoryType.SUMMARY.value` (`summary_manager.py:24`) — the wire string for
@@ -62,13 +62,13 @@ pub const DEFAULT_LIST_BATCH_SIZE: i64 = 100;
 /// Python `SummaryManager` (`summary_manager.py:15`).
 pub struct SummaryManager {
     /// `self.memory_index` (`:21`).
-    memory_index: Arc<dyn MemoryIndex>,
+    memory_index: Arc<dyn BaseMemoryIndex>,
 }
 
 impl SummaryManager {
     /// `SummaryManager(memory_index, crypto_key)` (`:18-24`) — without the key
     /// the manager never reads (divergence 2).
-    pub fn new(memory_index: Arc<dyn MemoryIndex>) -> Self {
+    pub fn new(memory_index: Arc<dyn BaseMemoryIndex>) -> Self {
         Self { memory_index }
     }
 
@@ -371,7 +371,7 @@ mod tests {
 
     /// An index with an embedding model (the double's `add` guard, divergence 3
     /// of the double).
-    fn index() -> Arc<dyn MemoryIndex> {
+    fn index() -> Arc<dyn BaseMemoryIndex> {
         let index = InMemoryMemoryIndex::new();
         index.set_embedding_model(Arc::new(DeterministicEmbedding::new(4)));
         Arc::new(index)

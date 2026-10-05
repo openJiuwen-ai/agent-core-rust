@@ -1,7 +1,7 @@
 //! `SqlMessageStore` — the port of
 //! `openjiuwen/core/memory/manage/mem_model/sql_message_store.py`.
 //!
-//! The SQL-backed [`MemoryMessageStore`] (face 6): the conversation log the
+//! The SQL-backed [`BaseMessageStore`] (face 6): the conversation log the
 //! engine writes before extracting memory from it. It sits on
 //! [`SqlDbStore`](super::sql_db_store::SqlDbStore) for the CRUD and on
 //! [`AesStorageCodec`] for the `content` column, and it is the only caller of
@@ -64,12 +64,10 @@ use super::memory_meta_manager::MemoryMetaManager;
 use super::sql_db_store::{DbCondition, SqlDbStore};
 use crate::common::exception::{BaseError, StatusCode, StatusCodeTemplate};
 use crate::memory::long_term::codec::aes_storage_codec::AesStorageCodec;
+use crate::models::message::BaseMessage;
 use crate::store::db::{DbRow, DbValue};
 use crate::store::index::StorageCodec;
-use crate::store::message::{
-    MemoryMessageStore, MessageAdd, MessageFilter, MessageMetadata,
-};
-use crate::models::message::BaseMessage;
+use crate::store::message::{BaseMessageStore, MessageAdd, MessageFilter, MessageMetadata};
 
 /// `DEFAULT_TABLE_NAME` (`sql_message_store.py:18`).
 pub const DEFAULT_TABLE_NAME: &str = "user_message";
@@ -205,7 +203,7 @@ fn text_or_required(row: &DbRow, column: &str) -> Result<String, BaseError> {
 }
 
 #[async_trait]
-impl MemoryMessageStore for SqlMessageStore {
+impl BaseMessageStore for SqlMessageStore {
     /// `add_message` (`:48-80`) — stores one message, answering its id.
     async fn add_message(&self, message_add: &MessageAdd) -> Result<String, BaseError> {
         // `message_add.get('timestamp') or datetime.now(timezone.utc)` (`:62`).

@@ -86,7 +86,7 @@ use crate::common::exception::BaseError;
 use crate::memory::graph::graph_object::{Entity, Episode, Relation};
 use crate::memory::graph::query_expr::QueryExpr;
 use crate::memory::graph::result_ranking::RankConfig;
-use crate::store::embedding::EmbeddingBackend;
+use crate::store::embedding::Embedding;
 use crate::store::reranker::Reranker;
 
 // ---- the collection names (constants.py:11-13) ----
@@ -360,11 +360,11 @@ pub trait MemoryGraphStore: Send + Sync {
 
     /// `embedder` (`:36`) — the attached embedding model, `None` until
     /// [`attach_embedder`](MemoryGraphStore::attach_embedder) is called.
-    fn embedder(&self) -> Option<Arc<dyn EmbeddingBackend>>;
+    fn embedder(&self) -> Option<Arc<dyn Embedding>>;
 
     /// `attach_embedder` (`:216`) — set the model entities, relations and
     /// episodes are embedded with.
-    fn attach_embedder(&self, embedder: Arc<dyn EmbeddingBackend>);
+    fn attach_embedder(&self, embedder: Arc<dyn Embedding>);
 
     /// `return_similarity_score` (`:41`) — whether a search score is a
     /// similarity (higher is better) or a distance (lower is better). The

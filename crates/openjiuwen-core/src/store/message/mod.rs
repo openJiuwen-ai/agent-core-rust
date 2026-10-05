@@ -12,8 +12,8 @@
 //! # Divergences (documented)
 //!
 //! 1. **The store is injected.** Upstream builds a concrete store from config;
-//!    here it is a `Arc<dyn MemoryMessageStore>`, and `SqlMessageStore` is this
-//!    crate's one implementation, built on [`super::db::MemoryDbStore`].
+//!    here it is a `Arc<dyn BaseMessageStore>`, and `SqlMessageStore` is this
+//!    crate's one implementation, built on [`super::db::BaseDbStore`].
 //! 2. **`message_add` and `message_filter` become structs** ([`MessageAdd`] /
 //!    [`MessageFilter`]). Upstream passes bare dicts and reads the keys it
 //!    wants; a struct makes the keys the manager actually sets — `message` /
@@ -99,7 +99,7 @@ pub struct MessageFilter {
 
 /// The upstream message store as `memory` uses it.
 #[async_trait]
-pub trait MemoryMessageStore: Send + Sync {
+pub trait BaseMessageStore: Send + Sync {
     /// Python `add_message` (line 27) — answers the new message id.
     async fn add_message(&self, message_add: &MessageAdd) -> Result<String, BaseError>;
 

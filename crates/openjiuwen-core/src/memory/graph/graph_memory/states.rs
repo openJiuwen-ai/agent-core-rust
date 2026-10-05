@@ -81,8 +81,8 @@ use crate::memory::graph::memory_graph_store::{
     GraphAddOptions, GraphDeleteRequest, GraphStoreConfig, MemoryGraphStore, ENTITY_COLLECTION,
     RELATION_COLLECTION,
 };
-use crate::store::embedding::EmbeddingBackend;
 use crate::models::message::AssistantMessage;
+use crate::store::embedding::Embedding;
 
 use super::utils::validation_error;
 
@@ -682,7 +682,7 @@ impl GraphObject for Episode {
 /// nothing is written, as upstream sets no attribute after its `try` raises.
 pub async fn batch_embed(
     objects: &mut [&mut dyn GraphObject],
-    embedder: Arc<dyn EmbeddingBackend>,
+    embedder: Arc<dyn Embedding>,
     batch_size: i64,
 ) -> bool {
     if objects.is_empty() {
@@ -898,7 +898,7 @@ pub async fn persist_to_db(
 /// through within `retries` attempts.
 async fn retry_embed(
     objects: &mut [&mut dyn GraphObject],
-    embedder: Option<&Arc<dyn EmbeddingBackend>>,
+    embedder: Option<&Arc<dyn Embedding>>,
     batch_size: i64,
     retries: i64,
 ) -> bool {
@@ -1032,7 +1032,7 @@ mod tests {
         relation
     }
 
-    fn embedder(dimension: i64) -> Arc<dyn EmbeddingBackend> {
+    fn embedder(dimension: i64) -> Arc<dyn Embedding> {
         Arc::new(DeterministicEmbedding::new(dimension))
     }
 

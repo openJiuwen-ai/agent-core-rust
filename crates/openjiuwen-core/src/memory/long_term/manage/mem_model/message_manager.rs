@@ -45,8 +45,8 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
 use crate::common::exception::{BaseError, StatusCode, StatusCodeTemplate};
-use crate::store::message::{MemoryMessageStore, MessageAdd, MessageFilter};
 use crate::models::message::BaseMessage;
+use crate::store::message::{BaseMessageStore, MessageAdd, MessageFilter};
 
 /// The `memory_type` every error in this file carries (`:36`, `:42`, `:48`,
 /// `:67`).
@@ -94,17 +94,17 @@ impl Default for MessageAddRequest {
 
 /// Python `MessageManager` (`message_manager.py:24`).
 pub struct MessageManager {
-    store: Arc<dyn MemoryMessageStore>,
+    store: Arc<dyn BaseMessageStore>,
 }
 
 impl MessageManager {
     /// `MessageManager(store)` (`:25`) — the store is injected (face 6).
-    pub fn new(store: Arc<dyn MemoryMessageStore>) -> Self {
+    pub fn new(store: Arc<dyn BaseMessageStore>) -> Self {
         Self { store }
     }
 
     /// The `store` property (`:29`, divergence 5).
-    pub fn store(&self) -> &Arc<dyn MemoryMessageStore> {
+    pub fn store(&self) -> &Arc<dyn BaseMessageStore> {
         &self.store
     }
 
@@ -401,7 +401,7 @@ mod tests {
     #[tokio::test]
     async fn the_store_handle_is_the_injected_one() {
         let (manager, store) = manager();
-        let injected: Arc<dyn MemoryMessageStore> = store;
+        let injected: Arc<dyn BaseMessageStore> = store;
         assert!(Arc::ptr_eq(manager.store(), &injected));
     }
 }

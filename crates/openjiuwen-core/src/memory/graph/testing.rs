@@ -53,7 +53,7 @@ use super::memory_graph_store::{
     MemoryGraphStore, COLLECTIONS, ENTITY_COLLECTION, EPISODE_COLLECTION, RELATION_COLLECTION,
 };
 use crate::common::exception::BaseError;
-use crate::store::embedding::EmbeddingBackend;
+use crate::store::embedding::Embedding;
 
 /// One collection's rows, keyed by uuid.
 type CollectionRows = BTreeMap<String, Map<String, Value>>;
@@ -63,7 +63,7 @@ pub struct InMemoryGraphStore {
     /// `collection -> uuid -> row`, the three of them.
     rows: Mutex<BTreeMap<String, CollectionRows>>,
     /// `attach_embedder`'s slot.
-    embedder: Mutex<Option<Arc<dyn EmbeddingBackend>>>,
+    embedder: Mutex<Option<Arc<dyn Embedding>>>,
     /// The `config` property.
     config: GraphStoreConfig,
     /// `return_similarity_score` — settable so a test can drive the engine's
@@ -227,14 +227,14 @@ impl MemoryGraphStore for InMemoryGraphStore {
         &self.config
     }
 
-    fn embedder(&self) -> Option<Arc<dyn EmbeddingBackend>> {
+    fn embedder(&self) -> Option<Arc<dyn Embedding>> {
         self.embedder
             .lock()
             .unwrap_or_else(|poisoned| poisoned.into_inner())
             .clone()
     }
 
-    fn attach_embedder(&self, embedder: Arc<dyn EmbeddingBackend>) {
+    fn attach_embedder(&self, embedder: Arc<dyn Embedding>) {
         *self
             .embedder
             .lock()
@@ -481,7 +481,7 @@ mod tests {
     #[test]
     fn an_attached_embedder_is_read_back() {
         let store = InMemoryGraphStore::new();
-        let embedder: Arc<dyn EmbeddingBackend> = Arc::new(DeterministicEmbedding::new(4));
+        let embedder: Arc<dyn Embedding> = Arc::new(DeterministicEmbedding::new(4));
         store.attach_embedder(embedder);
         assert_eq!(store.embedder().expect("attached").dimension(), 4);
     }

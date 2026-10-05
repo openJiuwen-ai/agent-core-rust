@@ -280,8 +280,12 @@ memory/migration/migrator/memory_meta_manager.py	memory/long_term/manage/mem_mod
 #   - `memory/memory_events.rs`：注入式事件汇（§3.2 面 8），取代 `runner.callback`
 #     的进程级回调（§1.4.5）
 #   - `memory/errors.rs`：`store` 层失败的翻译壳（上游 `store/` 侧异常）
-#   - `memory/storage/{mod,memory_index,vector_store,embedding,db_store,message_store,
-#     reranker,testing}.rs`：八个注入面（§3.2 面 1–7）与它们的替身；对应上游
-#     `foundation/store/**` 的接口，实现不移植（§1.4.1）
+#   - `store/kv/**` + `store/{db,message,vector,index,embedding,reranker}/mod.rs` +
+#     `store/testing.rs`：七个存储面（§3.2 面 1–7）与它们的替身；对应上游
+#     `foundation/store/**` 的接口，实现不移植（§1.4.1）。
+#     **2026-10-05 W 批**：六面由 `memory/storage/` 上收第 1 层 `store/`
+#     （《jiuwen-core-存储血统与命名对照》D1/D2），面 trait 改用上游共同名
+#     `BaseDbStore` / `BaseMessageStore` / `BaseVectorStore` / `BaseMemoryIndex` /
+#     `Embedding`（D4）；KV 面本就在 `store/kv/`，名字不动
 #   - `memory/lite/workspace_view.rs`：面 9（工作区视图）——Y14 与 lite 同批
 #   - `tests/arch_memory_layers.rs`：§3.3 四条断言（十~十三）的机器门禁

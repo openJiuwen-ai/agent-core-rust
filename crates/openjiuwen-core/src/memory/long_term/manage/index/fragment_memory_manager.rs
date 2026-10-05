@@ -60,10 +60,10 @@ use crate::memory::long_term::manage::mem_model::memory_unit::{
 use crate::memory::long_term::manage::update::mem_update_checker::{
     MemUpdateChecker, MemoryStatus, DEFAULT_RETRIES,
 };
-use crate::store::index::{
-    MemoryDoc, MemoryIndex, MemoryIndexListRequest, MemoryIndexSearchRequest,
-};
 use crate::models::model::Model;
+use crate::store::index::{
+    BaseMemoryIndex, MemoryDoc, MemoryIndexListRequest, MemoryIndexSearchRequest,
+};
 
 /// `FRAGMENT_MEMORY_TYPE` (`fragment_memory_manager.py:26-30`) — the three
 /// buckets this manager owns, and the default `mem_types` of `search`.
@@ -90,13 +90,13 @@ pub const DEFAULT_LIST_BATCH_SIZE: i64 = 100;
 /// Python `FragmentMemoryManager` (`fragment_memory_manager.py:53`).
 pub struct FragmentMemoryManager {
     /// `self.memory_index` (`:60`).
-    memory_index: Arc<dyn MemoryIndex>,
+    memory_index: Arc<dyn BaseMemoryIndex>,
 }
 
 impl FragmentMemoryManager {
     /// `FragmentMemoryManager(memory_index, crypto_key=None)` (`:57-62`) — the
     /// key is dropped (divergence 3).
-    pub fn new(memory_index: Arc<dyn MemoryIndex>) -> Self {
+    pub fn new(memory_index: Arc<dyn BaseMemoryIndex>) -> Self {
         Self { memory_index }
     }
 
@@ -627,9 +627,9 @@ mod tests {
     use super::*;
     use std::sync::{Arc, Mutex};
 
-    use crate::store::testing::{DeterministicEmbedding, InMemoryMemoryIndex};
     use crate::models::model::Model;
     use crate::models::ModelClientConfig;
+    use crate::store::testing::{DeterministicEmbedding, InMemoryMemoryIndex};
     use crate::tools::tool_info::ToolInfo;
 
     /// A model client that answers a fixed script of replies (`mem_update_checker`'s
@@ -677,13 +677,13 @@ mod tests {
         )
     }
 
-    fn index() -> Arc<dyn MemoryIndex> {
+    fn index() -> Arc<dyn BaseMemoryIndex> {
         let index = InMemoryMemoryIndex::new();
         index.set_embedding_model(Arc::new(DeterministicEmbedding::new(4)));
         Arc::new(index)
     }
 
-    fn manager() -> (FragmentMemoryManager, Arc<dyn MemoryIndex>) {
+    fn manager() -> (FragmentMemoryManager, Arc<dyn BaseMemoryIndex>) {
         let index = index();
         (FragmentMemoryManager::new(Arc::clone(&index)), index)
     }

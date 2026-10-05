@@ -2,21 +2,21 @@
 //! `openjiuwen/core/memory/manage/mem_model/semantic_store.py`.
 //!
 //! The vector half of the *old* memory architecture: it embeds each document's
-//! text ([`EmbeddingBackend`], face 4), keeps the vectors in a collection named
-//! after the scope ([`MemoryVectorStore`], face 2) and searches them by cosine
+//! text ([`Embedding`], face 4), keeps the vectors in a collection named
+//! after the scope ([`BaseVectorStore`], face 2) and searches them by cosine
 //! similarity. Its counterpart [`UserMemStore`](super::user_mem_store::UserMemStore)
 //! is what holds the text; the two are written together
 //! (`test_simple_memory_index.py:216-217`).
 //!
 //! Nothing in `memory/` still builds one — the ported engine's live path is
-//! [`MemoryIndex`](crate::store::index::MemoryIndex) — but the
+//! [`BaseMemoryIndex`](crate::store::index::BaseMemoryIndex) — but the
 //! type is the compatibility counterpart of that index and the reference the
 //! alignment test writes through, so the port keeps it.
 //!
 //! # Divergences (documented)
 //!
 //! 1. **Both dependencies are injected** (faces 2 and 4). `embedding_model` is
-//!    an `Option<Arc<dyn EmbeddingBackend>>` because upstream's constructor
+//!    an `Option<Arc<dyn Embedding>>` because upstream's constructor
 //!    takes it as optional and
 //!    [`initialize_embedding_model`](SemanticStore::initialize_embedding_model)
 //!    can fill it in later (`:29-50`).
@@ -55,9 +55,9 @@ use serde_json::{json, Value};
 
 use crate::common::exception::{BaseError, StatusCode, StatusCodeTemplate};
 use crate::memory::long_term::common::memory_naming::parse_memtype_from_idx_name;
-use crate::store::embedding::EmbeddingBackend;
+use crate::store::embedding::Embedding;
 use crate::store::vector::{
-    CollectionSchema, FieldSchema, MemoryVectorStore, VectorDataType, VectorSearchRequest,
+    BaseVectorStore, CollectionSchema, FieldSchema, VectorDataType, VectorSearchRequest,
 };
 
 /// The schema version written into a new collection's metadata — the constant
@@ -86,9 +86,9 @@ fn validation_error(error_msg: impl Into<String>) -> BaseError {
 /// Python `SemanticStore` (`semantic_store.py:20`).
 pub struct SemanticStore {
     /// `self.vector_store` (`:39`).
-    vector_store: Arc<dyn MemoryVectorStore>,
+    vector_store: Arc<dyn BaseVectorStore>,
     /// `self.embedding_model` (`:38`).
-    embedding_model: Option<Arc<dyn EmbeddingBackend>>,
+    embedding_model: Option<Arc<dyn Embedding>>,
     /// `self._created_collections` (`:41`) — behind a lock (divergence 4).
     created_collections: Mutex<BTreeSet<String>>,
 }
@@ -96,8 +96,8 @@ pub struct SemanticStore {
 impl SemanticStore {
     /// `SemanticStore(vector_store, embedding_model=None)` (`:29-41`).
     pub fn new(
-        vector_store: Arc<dyn MemoryVectorStore>,
-        embedding_model: Option<Arc<dyn EmbeddingBackend>>,
+        vector_store: Arc<dyn BaseVectorStore>,
+        embedding_model: Option<Arc<dyn Embedding>>,
     ) -> Self {
         Self {
             vector_store,
@@ -107,7 +107,7 @@ impl SemanticStore {
     }
 
     /// `initialize_embedding_model` (`:43-50`).
-    pub fn initialize_embedding_model(&mut self, embedding_model: Arc<dyn EmbeddingBackend>) {
+    pub fn initialize_embedding_model(&mut self, embedding_model: Arc<dyn Embedding>) {
         self.embedding_model = Some(embedding_model);
     }
 
@@ -207,7 +207,7 @@ impl SemanticStore {
 
     async fn try_add_docs(
         &self,
-        embedding_model: &Arc<dyn EmbeddingBackend>,
+        embedding_model: &Arc<dyn Embedding>,
         docs: &[(String, String)],
         table_name: &str,
     ) -> Result<(), BaseError> {
@@ -299,7 +299,7 @@ impl SemanticStore {
 
     async fn try_search(
         &self,
-        embedding_model: &Arc<dyn EmbeddingBackend>,
+        embedding_model: &Arc<dyn Embedding>,
         query: &str,
         table_name: &str,
         top_k: i64,
@@ -423,7 +423,7 @@ mod tests {
     }
 
     #[async_trait]
-    impl EmbeddingBackend for FakeEmbedding {
+    impl Embedding for FakeEmbedding {
         async fn embed_query(&self, text: &str) -> Result<Vec<f64>, BaseError> {
             Ok(self.embed(text))
         }
@@ -445,7 +445,7 @@ mod tests {
     struct BrokenEmbedding;
 
     #[async_trait]
-    impl EmbeddingBackend for BrokenEmbedding {
+    impl Embedding for BrokenEmbedding {
         async fn embed_query(&self, _text: &str) -> Result<Vec<f64>, BaseError> {
             Err(validation_error("embed_query is broken"))
         }
@@ -468,7 +468,7 @@ mod tests {
     struct ShortEmbedding;
 
     #[async_trait]
-    impl EmbeddingBackend for ShortEmbedding {
+    impl Embedding for ShortEmbedding {
         async fn embed_query(&self, _text: &str) -> Result<Vec<f64>, BaseError> {
             Ok(vec![1.0, 0.0])
         }
@@ -489,13 +489,11 @@ mod tests {
     /// The table name `test_simple_memory_index.py` uses.
     const TABLE: &str = "uid_test_user_gid_test_scope_mtype_semantic_memory";
 
-    fn store_with(
-        embedding: Arc<dyn EmbeddingBackend>,
-    ) -> (SemanticStore, Arc<InMemoryVectorStore>) {
+    fn store_with(embedding: Arc<dyn Embedding>) -> (SemanticStore, Arc<InMemoryVectorStore>) {
         let vector_store = Arc::new(InMemoryVectorStore::new());
         (
             SemanticStore::new(
-                Arc::clone(&vector_store) as Arc<dyn MemoryVectorStore>,
+                Arc::clone(&vector_store) as Arc<dyn BaseVectorStore>,
                 Some(embedding),
             ),
             vector_store,
@@ -579,10 +577,7 @@ mod tests {
     async fn add_docs_without_an_embedding_model_answers_false() {
         // `:121-128`.
         let vector_store = Arc::new(InMemoryVectorStore::new());
-        let store = SemanticStore::new(
-            Arc::clone(&vector_store) as Arc<dyn MemoryVectorStore>,
-            None,
-        );
+        let store = SemanticStore::new(Arc::clone(&vector_store) as Arc<dyn BaseVectorStore>, None);
         assert!(!store.add_docs(&docs(), TABLE, None).await.expect("add"));
         assert_eq!(vector_store.doc_count(TABLE), None);
     }
@@ -707,7 +702,7 @@ mod tests {
         store.add_docs(&docs(), TABLE, None).await.expect("add");
 
         let fresh = SemanticStore::new(
-            Arc::clone(&vector_store) as Arc<dyn MemoryVectorStore>,
+            Arc::clone(&vector_store) as Arc<dyn BaseVectorStore>,
             Some(Arc::new(FakeEmbedding::new(8))),
         );
         assert!(fresh.add_docs(&docs(), TABLE, None).await.expect("add"));
@@ -718,10 +713,8 @@ mod tests {
     async fn initialize_embedding_model_fills_an_absent_model() {
         // `:43-50`.
         let vector_store = Arc::new(InMemoryVectorStore::new());
-        let mut store = SemanticStore::new(
-            Arc::clone(&vector_store) as Arc<dyn MemoryVectorStore>,
-            None,
-        );
+        let mut store =
+            SemanticStore::new(Arc::clone(&vector_store) as Arc<dyn BaseVectorStore>, None);
         assert!(!store
             .add_docs(&docs(), TABLE, None)
             .await

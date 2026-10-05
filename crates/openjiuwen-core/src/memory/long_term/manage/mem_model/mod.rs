@@ -13,13 +13,13 @@
 //! | `message_manager.py` — the message façade | [`message_manager`] | Y06 |
 //! | `db_model.py` — table declarations + `create_tables` | [`db_model`] | Y06 |
 //! | `sql_db_store.py` — table-oriented SQL CRUD | `sql_db_store` | Y10 |
-//! | `sql_message_store.py` — the SQL [`MemoryMessageStore`] | `sql_message_store` | Y10 |
+//! | `sql_message_store.py` — the SQL [`BaseMessageStore`] | `sql_message_store` | Y10 |
 //! | `user_mem_store.py` — the KV user-memory store | `user_mem_store` | Y10 |
 //! | `semantic_store.py` — the vector semantic store | `semantic_store` | Y10 |
 //! | `scope_user_mapping_manager.py` — user ⇄ scope registration | `scope_user_mapping_manager` | Y10 |
 //! | `memory_meta_manager.py` — retained from `migration/` (D11) | `memory_meta_manager` | Y10 |
 //!
-//! [`MemoryMessageStore`]: crate::store::message::MemoryMessageStore
+//! [`BaseMessageStore`]: crate::store::message::BaseMessageStore
 
 pub mod data_id_manager;
 pub mod db_model;

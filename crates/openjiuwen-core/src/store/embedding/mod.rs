@@ -14,7 +14,7 @@
 //!
 //! 1. **The model is injected.** Upstream builds an `OpenAIEmbedding` /
 //!    `DashscopeEmbedding` / … from [`EmbeddingConfig`]; here the model is a
-//!    `Arc<dyn EmbeddingBackend>` the caller supplies.
+//!    `Arc<dyn Embedding>` the caller supplies.
 //! 2. **[`EmbeddingConfig`] is mirrored here, not reused from
 //!    `workflow/components/resource/retrieval_backend.rs`.** The two structs
 //!    are field-for-field identical, but `workflow` is layer 3 and `memory` is
@@ -52,7 +52,7 @@ pub struct EmbeddingConfig {
 
 /// The upstream embedding model as `memory` uses it.
 #[async_trait]
-pub trait EmbeddingBackend: Send + Sync {
+pub trait Embedding: Send + Sync {
     /// Python `embed_query` (line 30) — one text, one vector.
     async fn embed_query(&self, text: &str) -> Result<Vec<f64>, BaseError>;
 

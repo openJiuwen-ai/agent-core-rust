@@ -14,7 +14,7 @@
 //!    from the live database at every use. The port declares [`TableDef`]s as
 //!    constants and renders its DDL from them — the same choice face 5
 //!    (`storage/db_store.rs` divergence 2) records: the injected
-//!    [`MemoryDbStore`] has no reflection API because this module does not need
+//!    [`BaseDbStore`] has no reflection API because this module does not need
 //!    one.
 //! 2. **`create_all(checkfirst=True)` becomes `CREATE TABLE IF NOT EXISTS`**
 //!    (`:83-91`) — the same guard, expressed in the statement rather than by
@@ -22,7 +22,7 @@
 //! 3. **The three tables are created in one transaction.** Upstream wraps the
 //!    whole body in `async with db_store.get_async_engine().begin()` (`:64`),
 //!    so a failure creates none of them; [`create_tables`] passes all three
-//!    statements to [`MemoryDbStore::transaction`].
+//!    statements to [`BaseDbStore::transaction`].
 //! 4. **The legacy-table cleanup is not mirrored.** Upstream inspects
 //!    `user_message` and drops it when it still has the pre-release `group_id`
 //!    column (`:71-77`). It cannot: without reflection (divergence 1) the port
@@ -43,7 +43,7 @@
 //!    SQLite. Lengths and nullability are upstream's, column for column.
 
 use crate::common::exception::BaseError;
-use crate::store::db::{DbStatement, MemoryDbStore};
+use crate::store::db::{BaseDbStore, DbStatement};
 
 // ---- one column, one table ----
 
@@ -181,7 +181,7 @@ pub fn table_def(name: &str) -> Option<&'static TableDef> {
 
 /// Python `create_tables` (`db_model.py:61`) — creates the three tables if
 /// they are not there yet.
-pub async fn create_tables(db_store: &dyn MemoryDbStore) -> Result<(), BaseError> {
+pub async fn create_tables(db_store: &dyn BaseDbStore) -> Result<(), BaseError> {
     let statements: Vec<DbStatement> = MEMORY_TABLES
         .iter()
         .map(|table| DbStatement::new(table.create_table_sql(), Vec::new()))

@@ -1,7 +1,7 @@
 //! `AesStorageCodec` — the port of `openjiuwen/core/memory/codec/aes_storage_codec.py`.
 //!
 //! The engine installs one on the memory index
-//! ([`crate::store::index::MemoryIndex::set_storage_codec`],
+//! ([`crate::store::index::BaseMemoryIndex::set_storage_codec`],
 //! `long_term_memory.py:300`) to transparently encrypt each memory document's
 //! `text` field. The wire format is upstream's, byte for byte:
 //!

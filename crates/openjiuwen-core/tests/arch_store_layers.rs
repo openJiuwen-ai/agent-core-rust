@@ -184,12 +184,19 @@ fn the_scan_actually_covers_the_store_module() {
     );
 
     // 造被禁代码，必须被判违例；整行注释必须被跳过。
-    let banned = code_lines("use crate::memory::lite::WorkspaceView;\n// use crate::session::Session;\n");
+    let banned =
+        code_lines("use crate::memory::lite::WorkspaceView;\n// use crate::session::Session;\n");
     assert_eq!(banned.len(), 1, "整行注释应被跳过");
     assert!(banned[0].1.contains("crate::memory"));
 
     // 白名单根名解析。
-    assert_eq!(crate_roots("let x = crate::store::kv::BaseKVStore;"), vec!["store"]);
-    assert_eq!(crate_roots("use crate::models::message::BaseMessage;"), vec!["models"]);
+    assert_eq!(
+        crate_roots("let x = crate::store::kv::BaseKVStore;"),
+        vec!["store"]
+    );
+    assert_eq!(
+        crate_roots("use crate::models::message::BaseMessage;"),
+        vec!["models"]
+    );
     assert_eq!(crate_roots("// crate::runner"), vec!["runner"]);
 }

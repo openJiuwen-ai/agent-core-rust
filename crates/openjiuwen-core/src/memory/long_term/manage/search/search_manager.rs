@@ -55,7 +55,7 @@ use crate::memory::long_term::manage::index::fragment_memory_manager::{
 use crate::memory::long_term::manage::index::summary_manager::SummaryManager;
 use crate::memory::long_term::manage::index::variable_manager::VariableManager;
 use crate::memory::long_term::manage::mem_model::memory_unit::MemoryType;
-use crate::store::index::{MemoryIndex, MemoryIndexListRequest};
+use crate::store::index::{BaseMemoryIndex, MemoryIndexListRequest};
 
 /// `all_mem_manager_list = [item.value for item in MemoryType]` (`:29`) — every
 /// type a caller may name in `search_type`, including `unknown` (which no
@@ -131,7 +131,7 @@ pub struct SearchManager {
     /// `self.managers` (`:35`) — the map the write side holds too.
     managers: BTreeMap<String, Arc<dyn MemoryManager>>,
     /// `self.memory_index` (`:37`) — read by `list_user_mem` (`:108-110`).
-    memory_index: Arc<dyn MemoryIndex>,
+    memory_index: Arc<dyn BaseMemoryIndex>,
 }
 
 impl SearchManager {
@@ -139,7 +139,7 @@ impl SearchManager {
     /// is dropped (divergence 1).
     pub fn new(
         managers: BTreeMap<String, Arc<dyn MemoryManager>>,
-        memory_index: Arc<dyn MemoryIndex>,
+        memory_index: Arc<dyn BaseMemoryIndex>,
     ) -> Self {
         Self {
             managers,
@@ -463,9 +463,9 @@ mod tests {
     use crate::memory::long_term::manage::mem_model::memory_unit::{
         BaseMemoryUnit, FragmentMemoryUnit, SummaryUnit, VariableUnit,
     };
-    use crate::store::testing::{DeterministicEmbedding, InMemoryMemoryIndex};
     use crate::store::kv::sqlite::SqliteKVStore;
     use crate::store::kv::BaseKVStore;
+    use crate::store::testing::{DeterministicEmbedding, InMemoryMemoryIndex};
 
     use crate::memory::long_term::common::kv_prefix_registry::KvPrefixRegistry;
 
@@ -551,7 +551,7 @@ mod tests {
         }
     }
 
-    fn index() -> Arc<dyn MemoryIndex> {
+    fn index() -> Arc<dyn BaseMemoryIndex> {
         let index = InMemoryMemoryIndex::new();
         index.set_embedding_model(Arc::new(DeterministicEmbedding::new(4)));
         Arc::new(index)
@@ -600,7 +600,11 @@ mod tests {
         map
     }
 
-    fn search_manager() -> (SearchManager, Arc<dyn MemoryIndex>, Arc<Mutex<Vec<String>>>) {
+    fn search_manager() -> (
+        SearchManager,
+        Arc<dyn BaseMemoryIndex>,
+        Arc<Mutex<Vec<String>>>,
+    ) {
         let index = index();
         let calls = Arc::new(Mutex::new(Vec::new()));
         (
@@ -613,7 +617,7 @@ mod tests {
     /// The same map with the engine's *real* variable and summary managers —
     /// the shape the three typed read calls need in order to downcast.
     fn engine_map(
-        index: &Arc<dyn MemoryIndex>,
+        index: &Arc<dyn BaseMemoryIndex>,
     ) -> (SearchManager, Arc<VariableManager>, Arc<SummaryManager>) {
         let mut map: BTreeMap<String, Arc<dyn MemoryManager>> = BTreeMap::new();
         let variables = Arc::new(VariableManager::new(

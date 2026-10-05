@@ -23,7 +23,7 @@
 //!
 //! 1. **The trait is injected, not built.** Upstream reaches a concrete vector
 //!    store (`milvus` / `chroma` / …) built from config; here the store is a
-//!    `Arc<dyn MemoryVectorStore>` the caller supplies, and [`super::testing`]
+//!    `Arc<dyn BaseVectorStore>` the caller supplies, and [`super::testing`]
 //!    carries an in-memory double. Recorded in
 //!    `jiuwen-core-openjiuwen-core-structure-rules.md` §3.
 //! 2. **`search`'s argument list is a request struct** ([`VectorSearchRequest`])
@@ -218,7 +218,7 @@ pub struct VectorSearchRequest<'a> {
 /// Implemented by the caller (and by this port's tests); no `memory` module
 /// reaches a concrete vector store.
 #[async_trait]
-pub trait MemoryVectorStore: Send + Sync {
+pub trait BaseVectorStore: Send + Sync {
     /// Python `create_collection` (line 284).
     async fn create_collection(
         &self,

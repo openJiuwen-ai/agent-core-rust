@@ -21,8 +21,8 @@
 //!    embedding model", is unreachable without the factory that would consume
 //!    it.
 //! 2. **`vector_store` is spelled `memory_index`.** The engine dropped
-//!    `vector_store` in favour of the injected [`MemoryIndex`] (long_term
-//!    divergence 3), so the handle the provider registers is a `MemoryIndex`.
+//!    `vector_store` in favour of the injected [`BaseMemoryIndex`] (long_term
+//!    divergence 3), so the handle the provider registers is a `BaseMemoryIndex`.
 //! 3. **`engine_config` is dropped.** Upstream accepts a `MemoryEngineConfig`
 //!    and never reads it (only `self._engine_config = engine_config`). The
 //!    engine sets its own default config inside `register_store`.
@@ -55,10 +55,10 @@ use crate::memory::long_term_memory_contract::{
     AddMessagesRequest, AgentMemoryConfig, MemResult, MemorySearchRequest,
     LONG_TERM_MEMORY_DEFAULT_VALUE,
 };
-use crate::store::db::MemoryDbStore;
-use crate::store::embedding::EmbeddingBackend;
-use crate::store::index::MemoryIndex;
 use crate::models::message::BaseMessage;
+use crate::store::db::BaseDbStore;
+use crate::store::embedding::Embedding;
+use crate::store::index::BaseMemoryIndex;
 use crate::store::kv::BaseKVStore;
 
 use super::provider::{MemoryProvider, ProviderCallContext, SystemPromptBlock};
@@ -170,12 +170,12 @@ pub struct OpenJiuwenMemoryProvider {
     engine: Mutex<Option<Arc<LongTermMemory>>>,
     /// `self._kv_store`.
     kv_store: Option<Arc<dyn BaseKVStore>>,
-    /// `self._vector_store` — a [`MemoryIndex`] (divergence 2).
-    memory_index: Option<Arc<dyn MemoryIndex>>,
+    /// `self._vector_store` — a [`BaseMemoryIndex`] (divergence 2).
+    memory_index: Option<Arc<dyn BaseMemoryIndex>>,
     /// `self._db_store`.
-    db_store: Option<Arc<dyn MemoryDbStore>>,
+    db_store: Option<Arc<dyn BaseDbStore>>,
     /// `self._embedding_model`.
-    embedding_model: Option<Arc<dyn EmbeddingBackend>>,
+    embedding_model: Option<Arc<dyn Embedding>>,
     /// `self._scope_config` (divergence 4).
     scope_config: Option<MemoryScopeConfig>,
     /// `self._agent_memory_config`.
@@ -209,9 +209,9 @@ impl OpenJiuwenMemoryProvider {
     /// injects are the ones `initialize` registers.
     pub fn new(
         kv_store: Option<Arc<dyn BaseKVStore>>,
-        memory_index: Option<Arc<dyn MemoryIndex>>,
-        db_store: Option<Arc<dyn MemoryDbStore>>,
-        embedding_model: Option<Arc<dyn EmbeddingBackend>>,
+        memory_index: Option<Arc<dyn BaseMemoryIndex>>,
+        db_store: Option<Arc<dyn BaseDbStore>>,
+        embedding_model: Option<Arc<dyn Embedding>>,
         scope_config: Option<MemoryScopeConfig>,
         agent_memory_config: Option<AgentMemoryConfig>,
     ) -> Self {
@@ -606,17 +606,15 @@ fn text_message(role: &str, content: &str) -> BaseMessage {
 mod tests {
     use super::*;
     use crate::memory::long_term_memory_contract::{MemInfo, MemoryType};
-    use crate::store::testing::{
-        DeterministicEmbedding, InMemoryMemoryIndex, SqliteDbStore,
-    };
     use crate::store::kv::sqlite::SqliteKVStore;
+    use crate::store::testing::{DeterministicEmbedding, InMemoryMemoryIndex, SqliteDbStore};
 
     /// An in-memory KV store, index and database — the three handles
     /// `is_available` looks for.
     fn stores() -> (
         Arc<dyn BaseKVStore>,
-        Arc<dyn MemoryIndex>,
-        Arc<dyn MemoryDbStore>,
+        Arc<dyn BaseMemoryIndex>,
+        Arc<dyn BaseDbStore>,
     ) {
         (
             Arc::new(SqliteKVStore::new(":memory:").expect("in-memory sqlite kv")),

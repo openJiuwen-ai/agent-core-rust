@@ -33,7 +33,7 @@ use std::sync::Arc;
 use super::base_memory_manager::{unique_managers, AddMemoriesRequest, MemoryManager};
 use crate::common::exception::BaseError;
 use crate::memory::long_term::manage::mem_model::memory_unit::BaseMemoryUnit;
-use crate::store::index::MemoryIndex;
+use crate::store::index::BaseMemoryIndex;
 
 /// Python `WriteManager` (`write_manager.py:12`).
 pub struct WriteManager {
@@ -43,14 +43,14 @@ pub struct WriteManager {
     /// `fragment`).
     managers: BTreeMap<String, Arc<dyn MemoryManager>>,
     /// `self.memory_index` (`:15`) — read only by the type lookup (`:73`).
-    memory_index: Arc<dyn MemoryIndex>,
+    memory_index: Arc<dyn BaseMemoryIndex>,
 }
 
 impl WriteManager {
     /// `WriteManager(managers, memory_index)` (`:13`).
     pub fn new(
         managers: BTreeMap<String, Arc<dyn MemoryManager>>,
-        memory_index: Arc<dyn MemoryIndex>,
+        memory_index: Arc<dyn BaseMemoryIndex>,
     ) -> Self {
         Self {
             managers,
@@ -195,7 +195,7 @@ mod tests {
     use crate::memory::long_term::manage::mem_model::memory_unit::{
         FragmentMemoryUnit, MemoryType, SummaryUnit,
     };
-    use crate::store::index::{MemoryDoc, MemoryIndex};
+    use crate::store::index::{BaseMemoryIndex, MemoryDoc};
     use crate::store::testing::{DeterministicEmbedding, InMemoryMemoryIndex};
 
     /// A manager that names the calls it received, and can fail on demand.
@@ -316,7 +316,7 @@ mod tests {
         BTreeMap::from([("summary".to_string(), units)])
     }
 
-    fn index() -> Arc<dyn MemoryIndex> {
+    fn index() -> Arc<dyn BaseMemoryIndex> {
         let index = InMemoryMemoryIndex::new();
         index.set_embedding_model(Arc::new(DeterministicEmbedding::new(4)));
         Arc::new(index)
@@ -326,7 +326,11 @@ mod tests {
     /// under `summary`, one under the three fragment types.
     fn dispatcher(
         failing: Option<&'static str>,
-    ) -> (WriteManager, Arc<Mutex<Vec<String>>>, Arc<dyn MemoryIndex>) {
+    ) -> (
+        WriteManager,
+        Arc<Mutex<Vec<String>>>,
+        Arc<dyn BaseMemoryIndex>,
+    ) {
         let calls = Arc::new(Mutex::new(Vec::new()));
         let mut managers: BTreeMap<String, Arc<dyn MemoryManager>> = BTreeMap::new();
         // One manager object under three keys, as the engine registers the

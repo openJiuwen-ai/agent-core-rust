@@ -7,7 +7,7 @@
 //! [`SqlMessageStore`](super::sql_message_store::SqlMessageStore). Upstream
 //! builds SQLAlchemy statements against a reflected `Table`; the port renders
 //! the same statements as text for the injected
-//! [`MemoryDbStore`](crate::store::db::MemoryDbStore) handle
+//! [`BaseDbStore`](crate::store::db::BaseDbStore) handle
 //! (face 5).
 //!
 //! # Divergences (documented)
@@ -52,7 +52,7 @@ use serde_json::Value;
 
 use super::db_model::{table_def, TableDef};
 use crate::common::exception::{BaseError, StatusCode, StatusCodeTemplate};
-use crate::store::db::{DbRow, DbValue, MemoryDbStore};
+use crate::store::db::{BaseDbStore, DbRow, DbValue};
 
 /// One `conditions` value (`sql_db_store.py:160`, `:179`) — a scalar equality,
 /// or a list which becomes `IN (…)` (divergence 4).
@@ -83,13 +83,13 @@ fn placeholders(count: usize) -> String {
 /// Python `SqlDbStore` (`sql_db_store.py:17`).
 pub struct SqlDbStore {
     /// `self.db_store` (`:19`) — the injected handle (face 5).
-    db_store: Arc<dyn MemoryDbStore>,
+    db_store: Arc<dyn BaseDbStore>,
 }
 
 impl SqlDbStore {
     /// `SqlDbStore(db_store)` (`:18-24`) — the session factory is not mirrored;
-    /// [`MemoryDbStore`] already owns the connection.
-    pub fn new(db_store: Arc<dyn MemoryDbStore>) -> Self {
+    /// [`BaseDbStore`] already owns the connection.
+    pub fn new(db_store: Arc<dyn BaseDbStore>) -> Self {
         Self { db_store }
     }
 

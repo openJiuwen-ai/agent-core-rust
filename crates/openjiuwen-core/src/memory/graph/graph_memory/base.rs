@@ -9,7 +9,7 @@
 //! [`super::postprocess_graph_objects`], [`super::utils`],
 //! [`super::validate_input`]); this file is the orchestration between them and
 //! the two injected faces ([`MemoryGraphStore`], [`Reranker`]) plus the two
-//! model faces ([`Model`], [`EmbeddingBackend`]).
+//! model faces ([`Model`], [`Embedding`]).
 //!
 //! # Divergences (documented)
 //!
@@ -117,10 +117,10 @@ use crate::memory::graph::query_expr::{
     chain_filters, eq, filter_user, in_list, lte, MatchMode, QueryExpr,
 };
 use crate::memory::graph::result_ranking::WeightedRankConfig;
-use crate::store::embedding::EmbeddingBackend;
-use crate::store::reranker::Reranker;
 use crate::models::message::{AssistantMessage, BaseMessage};
 use crate::models::model::Model;
+use crate::store::embedding::Embedding;
+use crate::store::reranker::Reranker;
 
 use super::parse_llm_response::{parse_all_relations, resolve_entities, EntityLike};
 use super::postprocess_graph_objects::{
@@ -319,12 +319,12 @@ impl GraphMemory {
     // ---- embedder / reranker / strategies (:150-215) ----
 
     /// `embedder` (`:151-153`) — the store's embedder, once attached.
-    pub fn embedder(&self) -> Option<Arc<dyn EmbeddingBackend>> {
+    pub fn embedder(&self) -> Option<Arc<dyn Embedding>> {
         self.db_backend.embedder()
     }
 
     /// `attach_embedder` (`:155-157`).
-    pub fn attach_embedder(&self, embedder: Arc<dyn EmbeddingBackend>) {
+    pub fn attach_embedder(&self, embedder: Arc<dyn Embedding>) {
         self.db_backend.attach_embedder(embedder);
     }
 
@@ -2234,10 +2234,10 @@ mod tests {
         use super::*;
         use crate::memory::graph::memory_graph_store::GraphStoreConfig;
         use crate::memory::graph::testing::InMemoryGraphStore;
-        use crate::store::testing::DeterministicEmbedding;
         use crate::models::chunk::AssistantMessageChunk;
         use crate::models::client::BaseModelClient;
         use crate::models::model_request_config::ModelClientConfig;
+        use crate::store::testing::DeterministicEmbedding;
         use futures::Stream;
         use std::pin::Pin;
 
