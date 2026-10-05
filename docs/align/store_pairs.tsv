@@ -4,9 +4,12 @@
 # 同层分文件存放（《jiuwen-core-存储血统与命名对照》§7，W 批 D1/D2，2026-10-05）。
 # 它此前**没有自己的表**：七个面散在 memory 批（面归位前在 `memory/storage/`）与
 # 早期 Java 批之外——`memory_pairs.tsv` 尾注写明"其上游是 `foundation/store/**`，
-# 不占本表行"。本表把这个基准立起来。既有各表的基准互不相同（`java_rust_pairs.tsv`
-# 基准 `openjiuwen_extension`、`graph_workflow_pairs.tsv` / `multi_agent_pairs.tsv` /
-# `memory_pairs.tsv` 各有基线），本表基准是**上游的 store 两处**：
+# 不占本表行"。本表把这个基准立起来。既有各表的基准互不相同（Java 批那张
+# `java_rust_pairs.tsv` 基准是 `openjiuwen_extension`，**2026-10-05 因大面积失效
+# 已删除**——69 行 `aligned` 的 Rust 路径不存在、11 行状态 `adaptation` 不在
+# `validate_pairs.sh` 词表内、基准根混用；`graph_workflow_pairs.tsv` /
+# `multi_agent_pairs.tsv` / `memory_pairs.tsv` 各有基线），本表基准是**上游的
+# store 两处**：
 #   - Python `openjiuwen/core/foundation/store/**`（7 个面 ABC + `index/simple_memory_index.py`）
 #     兼取 `core/retrieval/{embedding,reranker}` 的 HTTP 形态、`core/session/checkpointer`
 #     的架构参照；
@@ -25,9 +28,6 @@
 #                               《store 真后端补齐》§1.3）
 #
 # **本表不重复登记**（一文件只在一张表里出现）：
-#   - Java `openjiuwen_extension/.../extensions/store/kv/{JedisStandaloneRedisClient,
-#     RedisClientFactory,RedisKvTextUtil}.java` 三行在 `java_rust_pairs.tsv`
-#     （其 Rust 列本次同步到 `store/kv/*`，见 W 批收口）；
 #   - `foundation/store/graph/**` 的镜像落在 `memory/graph/**`（Y18a），
 #     见 `memory_pairs.tsv` 的 graph 段；
 #   - `session/checkpointer/**`（Python）在本表**只作架构参照**：`store/checkpoint/**`
@@ -42,6 +42,10 @@
 #   spi/store/kv/InMemoryKVStoreProvider.java                    -> store/kv/in_process.rs
 #   spi/store/KVStorePipeline.java                               -> store/kv/pipeline.rs
 #   extensions/store/kv/RedisStore.java（871 行，反射派发）      -> store/kv/{redis_store,value,client}.rs
+#   （根例外：`openjiuwen_extension/src/main/java/com/openjiuwen/extensions/store/kv/
+#     {JedisStandaloneRedisClient,RedisClientFactory,RedisKvTextUtil}.java`
+#                                                                -> store/kv/*.rs；此三行原在已删除的
+#     `java_rust_pairs.tsv`（行 224–226），随该表删除并入本表）
 #   core/session/checkpointer/{Checkpointer,InMemoryCheckpointer,PersistenceCheckpointer}.java
 #                                                                -> store/checkpoint/{mod,inmemory,persistence}.rs
 #   （`PersistenceCheckpointerProvider.java` 另有 sqlite 分支；Rust 侧无独立 Java 类，
@@ -67,6 +71,9 @@ foundation/store/base_reranker.py	store/reranker/mod.rs	aligned
 
 # ===== KV 面与后端（Java 血统；Python `base_kv_store.py` 只作命名对照，见 W 批 D4）=====
 -	store/kv/base.rs	aligned
+-	store/kv/jedis_standalone_redis_client.rs	aligned
+-	store/kv/redis_client_factory.rs	aligned
+-	store/kv/redis_kv_text_util.rs	aligned
 -	store/kv/client.rs	aligned
 -	store/kv/in_process.rs	aligned
 -	store/kv/pipeline.rs	aligned

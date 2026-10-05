@@ -1,6 +1,6 @@
 # multi_agent 移植映射表（Python → Rust，M00–M22 一批）
 #
-# 为什么单独一份: 既有 docs/align/java_rust_pairs.tsv 的基准是 openjiuwen_extension
+# 为什么单独一份: 既有 Java 批的镜像表（`java_rust_pairs.tsv`，2026-10-05 已删）基准是 openjiuwen_extension
 # （Java），而本批的实现来源是 **Python** `openjiuwen/core/{multi_agent,session,runner}`
 # （v0.1.19 系）。本批文件与既有两张表不重叠（graph/workflow 批的文件见
 # graph_workflow_pairs.tsv），混进同一张表会污染各表自己的进度统计。

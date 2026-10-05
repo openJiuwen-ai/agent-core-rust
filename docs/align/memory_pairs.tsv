@@ -1,6 +1,6 @@
 # memory 移植映射表（Python → Rust，Y00–Y25 一批）
 #
-# 为什么单独一份: 既有 docs/align/java_rust_pairs.tsv 的基准是 openjiuwen_extension
+# 为什么单独一份: 既有 Java 批的镜像表（`java_rust_pairs.tsv`，2026-10-05 已删）基准是 openjiuwen_extension
 # （Java），graph_workflow_pairs.tsv 与 multi_agent_pairs.tsv 各有自己的基线；
 # 本批的实现来源是 **Python** `openjiuwen/core/memory`（v0.1.19 系，13,430 行 /
 # 87 文件，见设计稿 §1.2）。四批文件不重叠，混进同一张表会污染各表自己的进度统计。
