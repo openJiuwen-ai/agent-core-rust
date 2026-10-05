@@ -6,7 +6,7 @@ use super::{
     store::SessionStore,
     *,
 };
-use crate::{tools::tool_info::ToolInfo, single_agent::react_agent::ReActAgent};
+use crate::{single_agent::react_agent::ReActAgent, tools::tool_info::ToolInfo};
 use std::{sync::Mutex, time::Duration};
 
 /// Creates a fresh agent and its run-local callbacks on each start/resume.

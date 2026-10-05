@@ -46,8 +46,8 @@ rustfmt --edition 2021 --config skip_children=true --check \
   crates/openjiuwen-core/src/memory/graph/extraction/prompts/{mod,manager,entity_extraction_base,entity_extraction_cn,entity_extraction_en}.rs \
   crates/openjiuwen-core/src/memory/dreaming/{mod,orchestrator}.rs \
   crates/openjiuwen-core/src/memory/external/{mod,provider,openjiuwen_memory_provider,mem0_client,mem0_provider}.rs \
-  crates/openjiuwen-core/src/foundation/llm/{model,model_clients/client}.rs \
-  crates/openjiuwen-core/src/foundation/tool/tool_card.rs \
+  crates/openjiuwen-core/src/models/{model,model_clients/client}.rs \
+  crates/openjiuwen-core/src/tools/tool_card.rs \
   crates/openjiuwen-harness/src/{lib,factory,schema}.rs \
   crates/openjiuwen-harness/src/runtime/{mod,react}.rs \
   crates/openjiuwen-harness/src/rails/{mod,memory_recall,model_budget}.rs \

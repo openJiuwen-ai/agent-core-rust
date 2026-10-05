@@ -9,7 +9,6 @@ use crate::context_engine::engine::ContextEngine;
 use crate::models::chunk::AssistantMessageChunk;
 use crate::models::message::{AssistantMessage, BaseMessage, SystemMessage, ToolMessage};
 use crate::models::model::Model;
-use crate::tools::tool_info::ToolInfo;
 use crate::session::session::{create_agent_session, Session};
 use crate::session::stream::OutputSchema;
 use crate::single_agent::ability::{AbilityManager, BaseAbilityManager};
@@ -23,6 +22,7 @@ use crate::single_agent::rail::{
 };
 use crate::single_agent::react_agent_config::ReActAgentConfig;
 use crate::single_agent::skills::{GitHubTree, SkillUtil};
+use crate::tools::tool_info::ToolInfo;
 
 // Checkpoints are browser-visible. Preserve only known diagnostic categories,
 // never arbitrary provider text, response bodies, or credential-bearing URLs.
@@ -1950,9 +1950,9 @@ mod tests {
     use super::*;
     use crate::models::client::BaseModelClient;
     use crate::models::model_request_config::ModelClientConfig;
-    use crate::tools::tool_card::ToolCard;
     use crate::single_agent::prompt_builder::PromptSection;
     use crate::single_agent::rail::SteeringQueue;
+    use crate::tools::tool_card::ToolCard;
     use std::sync::{Arc, Mutex};
 
     /// Build a config with the given system-role prompt content, prompt mode,

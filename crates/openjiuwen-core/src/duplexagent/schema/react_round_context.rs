@@ -118,11 +118,12 @@ where
     // （2026-09-30 §5.1 下沉）：两个 task_local 是两套独立作用域栈，必须在此
     // 同点共入，轮内 set/get 才能落到同一栈上。
     let state = ReactRoundState::default();
-    REACT_ROUND.scope(
-        RefCell::new(state),
-        crate::common::llm_task_scope::bind_scope(task_id, future),
-    )
-    .await
+    REACT_ROUND
+        .scope(
+            RefCell::new(state),
+            crate::common::llm_task_scope::bind_scope(task_id, future),
+        )
+        .await
 }
 
 pub fn current_task_id() -> Option<String> {

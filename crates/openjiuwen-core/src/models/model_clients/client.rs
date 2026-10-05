@@ -714,9 +714,7 @@ impl OpenAIModelClient {
     /// gateways expose a top-level cache-hit/cache-read counter. Keep those
     /// aliases here so both streaming and non-streaming calls feed the same
     /// durable usage metadata.
-    fn parse_usage_metadata(
-        usage: &serde_json::Value,
-    ) -> crate::models::usage::UsageMetadata {
+    fn parse_usage_metadata(usage: &serde_json::Value) -> crate::models::usage::UsageMetadata {
         let input_tokens = usage
             .get("prompt_tokens")
             .or_else(|| usage.get("input_tokens"))
@@ -742,8 +740,7 @@ impl OpenAIModelClient {
         .find_map(|pointer| usage.pointer(pointer).and_then(|v| v.as_u64()))
         .unwrap_or(0)
         .min(input_tokens);
-        let mut metadata =
-            crate::models::usage::UsageMetadata::new(input_tokens, output_tokens);
+        let mut metadata = crate::models::usage::UsageMetadata::new(input_tokens, output_tokens);
         metadata.total_tokens = usage
             .get("total_tokens")
             .and_then(|v| v.as_u64())
