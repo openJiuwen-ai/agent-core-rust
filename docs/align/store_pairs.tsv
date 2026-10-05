@@ -101,11 +101,15 @@ foundation/store/base_reranker.py	store/reranker/mod.rs	aligned
 # base64 向量、base_url 去掉 `/embeddings`、Matryoshka 的 `dimensions`）。本仓
 # 并成一个类型（本行只登记 OpenAI 那层）：没有 `openai` SDK，一次 reqwest POST
 # 兼顾两者。逐条见该文件头「Divergences」1-10。
+# Z05 的分歧：`standard_reranker.py` 的重试/报错在 `retrieval/utils/api_requests.py`
+# （不在本表行内），故 `store/reranker/http.rs` 一并移植其重试口径（非 200 与坏响应体
+# 皆重试、400 不睡即重试、终态 155600）；`RerankerConfig` 随之上收为面文件字段
+# （`base_reranker.py:16`）。逐条见该文件头「Divergences」1-9。
 -	store/db/sqlite.rs	aligned
 -	store/vector/in_memory.rs	aligned
 foundation/store/index/simple_memory_index.py	store/index/simple.rs	aligned
 retrieval/embedding/openai_embedding.py	store/embedding/openai_compatible.rs	aligned
-retrieval/reranker/standard_reranker.py	store/reranker/http.rs	planned
+retrieval/reranker/standard_reranker.py	store/reranker/http.rs	aligned
 
 # ===== 明确不移植（《store 真后端补齐》§1.3；不静默丢弃）=====
 foundation/store/db/default_db_store.py	-	noport

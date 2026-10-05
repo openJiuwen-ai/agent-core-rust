@@ -42,6 +42,7 @@ rustfmt --edition 2021 --config skip_children=true --check \
   crates/openjiuwen-core/src/store/db/sqlite.rs \
   crates/openjiuwen-core/src/store/embedding/openai_compatible.rs \
   crates/openjiuwen-core/src/store/index/simple.rs \
+  crates/openjiuwen-core/src/store/reranker/http.rs \
   crates/openjiuwen-core/src/store/vector/in_memory.rs \
   crates/openjiuwen-core/src/store/testing.rs \
   crates/openjiuwen-core/src/memory/graph/{mod,config,query_expr,result_ranking,graph_object,graph_utils,memory_graph_store,testing}.rs \
