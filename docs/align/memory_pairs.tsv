@@ -195,6 +195,19 @@ memory/graph/graph_memory/local_storage/__init__.py	-	noport
 #   - `memory/graph/memory_graph_store.rs` + `memory/graph/testing.rs`：第 10 面
 #     注入契约（trait + 替身），对位上游 `GraphStoreFactory` 造出的真后端
 
+# ===== dreaming（X 适配层；Y22）=====
+memory/dreaming/__init__.py	memory/dreaming/mod.rs	aligned
+memory/dreaming/orchestrator.py	memory/dreaming/orchestrator.rs	aligned
+# 上游 `__init__.py` 只 re-export 一个类，折进端口 `mod.rs`。
+# 基准用例 `dreaming/test_orchestrator.py` 19 例：端口 16 例（`#[cfg(test)]`）——
+# 未移植 4 例，两类——①断言日志文本的 2 例（`test_tick_sweep_exception_logged`、
+# `test_loop_unexpected_exception_is_logged`；port 无 log sink，改断行为：错误被吞
+# 不外溢、循环不被杀）；②断言 `CancelledError` 传播的 2 例
+# （`test_tick_cancelled_error_propagates`、`test_loop_respects_cancelled_error`；
+# port 取消由循环 `select!` 拥有，无该异常，见 orchestrator.rs 分歧 4）。
+# 另端口增 1 例 `the_loop_sweeps_once_the_initial_delay_elapses`（正向驱动循环首 tick，
+# 上游靠 monkeypatch `asyncio.sleep` 的那条路径无同名正例）。
+
 # ===== migration（D11 裁撤；唯一保留件回迁 mem_model）=====
 memory/migration/__init__.py	-	noport
 memory/migration/migration_plan.py	-	noport

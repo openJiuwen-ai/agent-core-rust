@@ -55,9 +55,11 @@
 //! `LongTermMemory` contract down from `workflow`; Y03 added the layering gate;
 //! Y04 started the long-term engine with its config types; Y05 added its codec
 //! and `common/` helpers; Y06 its `manage/mem_model` vocabulary; Y07 its
-//! embedded prompt templates. The three
-//! engines land in the commits that follow.
+//! embedded prompt templates. The three engines then landed across Y04–Y21, and
+//! Y22 added the [`dreaming`] scheduler (the "X 适配层" half; `external/` follows
+//! in Y23/Y24).
 
+pub mod dreaming;
 pub mod errors;
 pub mod graph;
 pub mod lite;
