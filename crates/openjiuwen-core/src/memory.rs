@@ -56,8 +56,8 @@
 //! Y04 started the long-term engine with its config types; Y05 added its codec
 //! and `common/` helpers; Y06 its `manage/mem_model` vocabulary; Y07 its
 //! embedded prompt templates. The three engines then landed across Y04–Y21, and
-//! Y22 added the [`dreaming`] scheduler (the "X 适配层" half; `external/` follows
-//! in Y23/Y24).
+//! Y22–Y24 added the "X 适配层": the [`dreaming`] scheduler and [`external`]'s
+//! two providers.
 
 pub mod dreaming;
 pub mod errors;

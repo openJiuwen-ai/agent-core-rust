@@ -212,6 +212,24 @@ memory/dreaming/orchestrator.py	memory/dreaming/orchestrator.rs	aligned
 memory/external/__init__.py	memory/external/mod.rs	aligned
 memory/external/provider.py	memory/external/provider.rs	aligned
 memory/external/openjiuwen_memory_provider.py	memory/external/openjiuwen_memory_provider.rs	aligned
+memory/external/mem0_provider.py	memory/external/mem0_provider.rs	aligned
+# 上游经 `mem0.AsyncMemoryClient`（Python SDK）调用 add/get_all/search；Rust 无对应
+# SDK，端口以 `Mem0Client` 注入 trait + `reqwest` 直连 mem0 REST 为默认实现（D8 /
+# §7.5）。基准用例 `external/test_mem0_provider.py`（99 行）5 例**全部落端口**，另
+# 端口增 37 例（provider 31 + REST 客户端 6）：三工具 schema/required 全形、initialize
+# 缺 key 报错/取 ctx 的 user_id/无 ctx 留构造值、system prompt 具名用户、prefetch 五态
+# （块/无 query 不触后端/零命中/后端失败吞掉/带 agent_id 的 read filters）、sync_turn
+# 三态（消息对与 write filters/空消息跳过/后端失败吞掉）、三工具主路径与缺参/未知工具/
+# 后端失败编码进 JSON、profile 列举与空、search 的 top_k 默认 10 封顶 50（含 JSON
+# null）、结果解包（dict/list/垃圾）与缺 score 默认 0、熔断四态（5 连败开闸且第 6 次
+# 不触后端/开闸下 prefetch 与 sync_turn 空转/冷却过期复位/成功清零）、queue_prefetch
+# 三态（后台预热/默认 5/空 query 跳过）、shutdown 取消预热任务。**未移植（用例级）**：
+# 无——上游 5 例一一对应。
+-	memory/external/mem0_client.rs	aligned
+# 端口**新增**件（上游无对应文件）：`Mem0Client` trait + `HttpMem0Client`（`reqwest`
+# 直连 `POST /v1/memories/`、`GET /v1/memories/`、`POST /v1/memories/search/`，D8 /
+# §7.5）。6 例：base_url 归一（默认/空白/全斜杠/尾斜杠）、search 端点与字段、add 的
+# messages 与顶层 filters、`infer` 为 None 时省略、GET 的查询串、非 2xx 报错带 body。
 # 上游 `__init__.py` re-export 六个 provider + 对可选依赖 `jiuwen_memory` 的
 # try/except 回退；端口只保留实有的两个 re-export。
 # 基准用例 `external/test_openjiuwen_memory_provider.py` 489 行：主路径落端口
