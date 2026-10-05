@@ -9,13 +9,12 @@
 //! Upstream memory defines its mocks ad hoc inside each test file (there is no
 //! shared mock module for `memory`, only `tests/unit_tests/core/memory/lite/conftest.py`).
 //! The port keeps that rule: a double is written here when a ported test or
-//! ported implementation needs it, not in advance. These are the five whose
+//! ported implementation needs it, not in advance. These are the four whose
 //! behavior a double can model faithfully without becoming a second
 //! implementation of the thing under test:
 //!
 //! | double | face |
 //! |---|---|
-//! | [`InMemoryVectorStore`] | 2 — [`BaseVectorStore`] |
 //! | [`InMemoryMemoryIndex`] | 3 — [`BaseMemoryIndex`] |
 //! | [`DeterministicEmbedding`] | 4 — [`Embedding`] |
 //! | [`InMemoryMessageStore`] | 6 — [`BaseMessageStore`] |
@@ -36,6 +35,7 @@
 //! | promoted | now at | by |
 //! |---|---|---|
 //! | [`SqliteDbStore`] | [`super::db::sqlite`] | Z01 |
+//! | [`InMemoryVectorStore`] | [`super::vector::in_memory`] | Z02 |
 //!
 //! # Faithfulness
 //!
@@ -49,7 +49,7 @@ use std::sync::{Arc, Mutex};
 
 use async_trait::async_trait;
 use chrono::Utc;
-use serde_json::{Map, Value};
+use serde_json::Value;
 
 use super::embedding::Embedding;
 use super::index::{
@@ -57,7 +57,6 @@ use super::index::{
 };
 use super::message::{BaseMessageStore, MessageAdd, MessageFilter, MessageMetadata};
 use super::reranker::{RerankRequest, Reranker};
-use super::vector::{BaseVectorStore, CollectionSchema, VectorSearchRequest, VectorSearchResult};
 use crate::common::exception::{BaseError, StatusCode, StatusCodeTemplate};
 use crate::models::message::BaseMessage;
 
@@ -78,231 +77,7 @@ fn not_found(message: impl Into<String>) -> BaseError {
 
 // ---- face 2: the vector store ----
 
-/// One collection's contents.
-#[derive(Clone, Debug, Default)]
-struct Collection {
-    schema: CollectionSchema,
-    metadata: BTreeMap<String, Value>,
-    /// The documents as they were added (`{"id": …, "embedding": […]}`, D11's
-    /// shape). Kept as JSON so `add_docs`'s dynamic contract is exercised.
-    docs: Vec<Value>,
-}
-
-/// An in-memory [`BaseVectorStore`].
-///
-/// # Divergences
-///
-/// 1. **Scores are cosine similarities**, computed here rather than by a
-///    backend. Real backends rank by their own metric (`milvus` defaults to
-///    cosine); the double's ranking is only meaningful for tests, so it is
-///    documented rather than hidden. Two vectors of different lengths score
-///    `0.0` instead of being padded.
-/// 2. **`fields` is the document minus `embedding`.** A backend returns the
-///    fields it was asked for; the one caller (`semantic_store.py:248`) reads
-///    `fields["id"]`, so the double returns every stored key but the vector.
-/// 3. **Creating an existing collection fails**, and so does deleting or
-///    re-describing an absent one. Upstream's callers guard with
-///    `collection_exists` (`semantic_store.py:65,181,242`), so the strictness
-///    only surfaces a double-use bug — which is what a double is for.
-/// 4. **Nothing is persisted**; the store lives as long as its value.
-#[derive(Default)]
-pub struct InMemoryVectorStore {
-    collections: Mutex<BTreeMap<String, Collection>>,
-}
-
-impl InMemoryVectorStore {
-    /// An empty store.
-    pub fn new() -> Self {
-        Self::default()
-    }
-
-    /// How many documents a collection holds — for assertions.
-    pub fn doc_count(&self, collection_name: &str) -> Option<usize> {
-        self.collections
-            .lock()
-            .expect("lock")
-            .get(collection_name)
-            .map(|collection| collection.docs.len())
-    }
-
-    /// The schema a collection was created with — so a test can assert that
-    /// `create_collection` kept it.
-    pub fn collection_schema(&self, collection_name: &str) -> Option<CollectionSchema> {
-        self.collections
-            .lock()
-            .expect("lock")
-            .get(collection_name)
-            .map(|collection| collection.schema.clone())
-    }
-
-    /// The metadata written to a collection — so a test can assert what
-    /// `update_collection_metadata` kept.
-    pub fn collection_metadata(&self, collection_name: &str) -> Option<BTreeMap<String, Value>> {
-        self.collections
-            .lock()
-            .expect("lock")
-            .get(collection_name)
-            .map(|collection| collection.metadata.clone())
-    }
-}
-
-/// Cosine similarity, `0.0` when either side is zero or the lengths differ.
-fn cosine(left: &[f64], right: &[f64]) -> f64 {
-    if left.len() != right.len() {
-        return 0.0;
-    }
-    let (mut dot, mut left_norm, mut right_norm) = (0.0, 0.0, 0.0);
-    for (a, b) in left.iter().zip(right) {
-        dot += a * b;
-        left_norm += a * a;
-        right_norm += b * b;
-    }
-    if left_norm == 0.0 || right_norm == 0.0 {
-        return 0.0;
-    }
-    dot / (left_norm.sqrt() * right_norm.sqrt())
-}
-
-/// The vector stored under `embedding` in a document.
-fn doc_vector(doc: &Value) -> Vec<f64> {
-    doc.get("embedding")
-        .and_then(Value::as_array)
-        .map(|values| values.iter().filter_map(Value::as_f64).collect())
-        .unwrap_or_default()
-}
-
-#[async_trait]
-impl BaseVectorStore for InMemoryVectorStore {
-    async fn create_collection(
-        &self,
-        collection_name: &str,
-        schema: &CollectionSchema,
-    ) -> Result<(), BaseError> {
-        schema.validate()?;
-        let mut collections = self.collections.lock().expect("lock");
-        if collections.contains_key(collection_name) {
-            return Err(invalid(format!(
-                "collection {collection_name} already exists"
-            )));
-        }
-        collections.insert(
-            collection_name.to_string(),
-            Collection {
-                schema: schema.clone(),
-                ..Collection::default()
-            },
-        );
-        Ok(())
-    }
-
-    async fn delete_collection(&self, collection_name: &str) -> Result<(), BaseError> {
-        let mut collections = self.collections.lock().expect("lock");
-        match collections.remove(collection_name) {
-            Some(_) => Ok(()),
-            None => Err(invalid(format!(
-                "collection {collection_name} does not exist"
-            ))),
-        }
-    }
-
-    async fn collection_exists(&self, collection_name: &str) -> Result<bool, BaseError> {
-        Ok(self
-            .collections
-            .lock()
-            .expect("lock")
-            .contains_key(collection_name))
-    }
-
-    async fn add_docs(&self, collection_name: &str, docs: &[Value]) -> Result<(), BaseError> {
-        let mut collections = self.collections.lock().expect("lock");
-        let collection = collections
-            .get_mut(collection_name)
-            .ok_or_else(|| invalid(format!("collection {collection_name} does not exist")))?;
-        collection.docs.extend(docs.iter().cloned());
-        Ok(())
-    }
-
-    async fn search(
-        &self,
-        request: VectorSearchRequest<'_>,
-    ) -> Result<Vec<VectorSearchResult>, BaseError> {
-        let collections = self.collections.lock().expect("lock");
-        let collection = collections.get(request.collection_name).ok_or_else(|| {
-            invalid(format!(
-                "collection {} does not exist",
-                request.collection_name
-            ))
-        })?;
-
-        let mut scored: Vec<(f64, VectorSearchResult)> = collection
-            .docs
-            .iter()
-            .map(|doc| {
-                let score = cosine(&doc_vector(doc), request.query_vector);
-                let fields = doc
-                    .as_object()
-                    .map(|object| {
-                        object
-                            .iter()
-                            .filter(|(key, _)| key.as_str() != "embedding")
-                            .map(|(key, value)| (key.clone(), value.clone()))
-                            .collect::<BTreeMap<String, Value>>()
-                    })
-                    .unwrap_or_default();
-                (score, VectorSearchResult { score, fields })
-            })
-            .collect();
-
-        // Best first, ties by insertion order (`sort_by` is stable).
-        scored.sort_by(|left, right| {
-            right
-                .0
-                .partial_cmp(&left.0)
-                .unwrap_or(std::cmp::Ordering::Equal)
-        });
-        let top_k = if request.top_k < 0 {
-            0
-        } else {
-            request.top_k as usize
-        };
-        Ok(scored
-            .into_iter()
-            .take(top_k)
-            .map(|(_, result)| result)
-            .collect())
-    }
-
-    async fn delete_docs_by_ids(
-        &self,
-        ids: &[String],
-        collection_name: &str,
-    ) -> Result<(), BaseError> {
-        let mut collections = self.collections.lock().expect("lock");
-        let collection = collections
-            .get_mut(collection_name)
-            .ok_or_else(|| invalid(format!("collection {collection_name} does not exist")))?;
-        collection.docs.retain(|doc| {
-            doc.get("id")
-                .and_then(Value::as_str)
-                .map(|id| !ids.iter().any(|wanted| wanted == id))
-                .unwrap_or(true)
-        });
-        Ok(())
-    }
-
-    async fn update_collection_metadata(
-        &self,
-        collection_name: &str,
-        metadata: &BTreeMap<String, Value>,
-    ) -> Result<(), BaseError> {
-        let mut collections = self.collections.lock().expect("lock");
-        let collection = collections
-            .get_mut(collection_name)
-            .ok_or_else(|| invalid(format!("collection {collection_name} does not exist")))?;
-        collection.metadata.extend(metadata.clone());
-        Ok(())
-    }
-}
+pub use super::vector::in_memory::InMemoryVectorStore;
 
 // ---- face 3: the memory index ----
 
@@ -947,112 +722,10 @@ impl Reranker for StaticReranker {
     }
 }
 
-/// A convenience for building a document map in tests, mirroring the JSON shape
-/// `add_docs` takes.
-pub fn doc(id: &str, embedding: Vec<f64>) -> Value {
-    let mut object = Map::new();
-    object.insert("id".to_string(), Value::String(id.to_string()));
-    object.insert(
-        "embedding".to_string(),
-        Value::Array(embedding.into_iter().map(Value::from).collect()),
-    );
-    Value::Object(object)
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::store::vector::{FieldSchema, VectorDataType};
     use chrono::DateTime;
-
-    fn schema() -> CollectionSchema {
-        let mut schema = CollectionSchema {
-            description: Some("Semantic memory collection".to_string()),
-            ..CollectionSchema::default()
-        };
-        schema.add_field(FieldSchema {
-            name: "id".to_string(),
-            dtype: VectorDataType::Varchar,
-            is_primary: true,
-            max_length: Some(256),
-            auto_id: false,
-            dim: None,
-            element_type: None,
-            max_capacity: None,
-            description: None,
-            default_value: None,
-        });
-        schema.add_field(FieldSchema {
-            name: "embedding".to_string(),
-            dtype: VectorDataType::FloatVector,
-            is_primary: false,
-            auto_id: false,
-            max_length: None,
-            dim: Some(3),
-            element_type: None,
-            max_capacity: None,
-            description: None,
-            default_value: None,
-        });
-        schema
-    }
-
-    #[tokio::test]
-    async fn vector_store_ranks_by_cosine_and_honors_top_k() {
-        let store = InMemoryVectorStore::new();
-        store.create_collection("mem", &schema()).await.unwrap();
-        assert!(store.collection_exists("mem").await.unwrap());
-        assert_eq!(store.collection_schema("mem"), Some(schema()));
-        assert_eq!(store.collection_schema("absent"), None);
-        // Creating it twice is an error (divergence 3).
-        assert!(store.create_collection("mem", &schema()).await.is_err());
-
-        store
-            .add_docs(
-                "mem",
-                &[
-                    doc("aligned", vec![1.0, 0.0, 0.0]),
-                    doc("orthogonal", vec![0.0, 1.0, 0.0]),
-                ],
-            )
-            .await
-            .unwrap();
-        assert_eq!(store.doc_count("mem"), Some(2));
-
-        let results = store
-            .search(VectorSearchRequest {
-                collection_name: "mem",
-                query_vector: &[1.0, 0.0, 0.0],
-                vector_field: "embedding",
-                top_k: 1,
-                filters: None,
-            })
-            .await
-            .unwrap();
-        assert_eq!(results.len(), 1);
-        assert_eq!(
-            results[0].fields["id"],
-            Value::String("aligned".to_string())
-        );
-        assert!((results[0].score - 1.0).abs() < 1e-9);
-
-        // `delete_docs_by_ids` removes only the named document.
-        store
-            .delete_docs_by_ids(&["aligned".to_string()], "mem")
-            .await
-            .unwrap();
-        assert_eq!(store.doc_count("mem"), Some(1));
-    }
-
-    #[tokio::test]
-    async fn vector_store_rejects_a_schema_without_a_primary_key() {
-        let store = InMemoryVectorStore::new();
-        assert!(store
-            .create_collection("bad", &CollectionSchema::default())
-            .await
-            .is_err());
-        assert!(!store.collection_exists("bad").await.unwrap());
-    }
 
     #[tokio::test]
     async fn embedding_is_deterministic_and_text_sensitive() {

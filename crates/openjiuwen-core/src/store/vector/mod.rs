@@ -19,12 +19,22 @@
 //! `get_collection_metadata` / `delete_docs_by_filters`) have no caller outside
 //! `migration/`, which this batch cuts (D11), so they are **not** mirrored.
 //!
+//! # Module map
+//!
+//! - this file — the face: [`BaseVectorStore`] plus [`CollectionSchema`] /
+//!   [`FieldSchema`] / [`VectorSearchRequest`] / [`VectorSearchResult`];
+//! - [`in_memory`] — [`InMemoryVectorStore`], the brute-force exact-cosine
+//!   backend (Z02). External vector databases (`milvus` / `chroma` / …) stay
+//!   injected through the trait.
+//!
 //! # Divergences (documented)
 //!
-//! 1. **The trait is injected, not built.** Upstream reaches a concrete vector
-//!    store (`milvus` / `chroma` / …) built from config; here the store is a
-//!    `Arc<dyn BaseVectorStore>` the caller supplies, and [`super::testing`]
-//!    carries an in-memory double. Recorded in
+//! 1. **The trait is injected; a default backend was added later.** Upstream
+//!    reaches a concrete vector store (`milvus` / `chroma` / …) built from
+//!    config; here the store is a `Arc<dyn BaseVectorStore>` the caller
+//!    supplies. [`in_memory`] gives the port an out-of-the-box implementation
+//!    (Z02, D3) so memory's semantic half runs without an external service; a
+//!    caller can still inject its own. Recorded in
 //!    `jiuwen-core-openjiuwen-core-structure-rules.md` §3.
 //! 2. **`search`'s argument list is a request struct** ([`VectorSearchRequest`])
 //!    — the same shape `workflow/components/resource/long_term_memory.rs`
@@ -42,6 +52,10 @@
 //! 5. **`update_collection_metadata` takes a map.** Upstream's `metadata` is
 //!    `Dict[str, Any]`; the one call site writes `{"schema_version": n}` (and
 //!    the port writes the constant `0` — D11/§7.8).
+
+pub mod in_memory;
+
+pub use in_memory::InMemoryVectorStore;
 
 use std::collections::BTreeMap;
 

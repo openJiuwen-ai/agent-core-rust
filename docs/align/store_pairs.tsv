@@ -51,7 +51,7 @@
 #   （`PersistenceCheckpointerProvider.java` 另有 sqlite 分支；Rust 侧无独立 Java 类，
 #     `store/kv/sqlite.rs` 头注明"mirrors the Java SqliteKVStore"，本表按 Rust 原生记，
 #     故不出行）
-#   core/foundation/store/vector/InMemoryVectorStore.java         -> store/vector/in_memory.rs（Z02）
+#   core/foundation/store/vector/InMemoryVectorStore.java         -> store/vector/in_memory.rs
 #   core/foundation/store/{db/DefaultDbStore, base_embedding/Embedding}.java -> 仅形状参照（不移植，见下）
 #
 # Rust 原生（上游无逐文件对位，不出行）：`store/kv/real_redis_backend.rs`（2026-09-30 自
@@ -91,7 +91,7 @@ foundation/store/base_reranker.py	store/reranker/mod.rs	aligned
 
 # ===== Z 批交付物（《store 真后端补齐》§1.2；归位后落点）=====
 -	store/db/sqlite.rs	aligned
--	store/vector/in_memory.rs	planned
+-	store/vector/in_memory.rs	aligned
 foundation/store/index/simple_memory_index.py	store/index/simple.rs	planned
 retrieval/embedding/openai_embedding.py	store/embedding/openai_compatible.rs	planned
 retrieval/reranker/standard_reranker.py	store/reranker/http.rs	planned
