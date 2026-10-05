@@ -476,10 +476,7 @@ impl MemoryProvider for Mem0MemoryProvider {
             json!({"role": "assistant", "content": assistant_msg}),
         ];
         let client = self.get_client();
-        match client
-            .add(&messages, &self.write_filters(), None)
-            .await
-        {
+        match client.add(&messages, &self.write_filters(), None).await {
             Ok(_) => self.record_success(),
             Err(error) => {
                 self.record_failure();
@@ -619,12 +616,7 @@ mod tests {
     fn sorted(filters: &Map<String, Value>) -> Vec<(String, String)> {
         let mut pairs: Vec<(String, String)> = filters
             .iter()
-            .map(|(key, value)| {
-                (
-                    key.clone(),
-                    value.as_str().unwrap_or_default().to_string(),
-                )
-            })
+            .map(|(key, value)| (key.clone(), value.as_str().unwrap_or_default().to_string()))
             .collect();
         pairs.sort();
         pairs
@@ -783,10 +775,7 @@ mod tests {
 
     #[test]
     fn only_search_and_conclude_declare_required_parameters() {
-        assert_eq!(
-            profile_schema()["parameters"]["required"],
-            json!([])
-        );
+        assert_eq!(profile_schema()["parameters"]["required"], json!([]));
         assert_eq!(search_schema()["parameters"]["required"], json!(["query"]));
         assert_eq!(
             conclude_schema()["parameters"]["required"],
@@ -912,7 +901,9 @@ mod tests {
 
         match &fake.calls()[0] {
             Call::Add {
-                messages, filters, infer,
+                messages,
+                filters,
+                infer,
             } => {
                 assert_eq!(messages[0]["role"], json!("user"));
                 assert_eq!(messages[0]["content"], json!("u-msg"));
@@ -967,7 +958,10 @@ mod tests {
             .expect("initialize");
 
         let search_out = provider
-            .handle_tool_call("mem0_search", &args(&[("query", json!("x")), ("top_k", json!(2))]))
+            .handle_tool_call(
+                "mem0_search",
+                &args(&[("query", json!("x")), ("top_k", json!(2))]),
+            )
             .await
             .expect("search");
         let search_data = answer(&search_out);
@@ -1096,7 +1090,10 @@ mod tests {
             .handle_tool_call("mem0_profile", &args(&[]))
             .await
             .expect("profile");
-        assert!(answer(&out)["error"].as_str().expect("error").contains("mem0 is down"));
+        assert!(answer(&out)["error"]
+            .as_str()
+            .expect("error")
+            .contains("mem0 is down"));
         assert_eq!(provider.consecutive_failures.load(Ordering::SeqCst), 1);
     }
 
@@ -1106,7 +1103,10 @@ mod tests {
         let provider = with_fake(&fake);
 
         let _ = provider
-            .handle_tool_call("mem0_search", &args(&[("query", json!("x")), ("top_k", json!(99))]))
+            .handle_tool_call(
+                "mem0_search",
+                &args(&[("query", json!("x")), ("top_k", json!(99))]),
+            )
             .await
             .expect("search");
         let _ = provider
@@ -1130,14 +1130,20 @@ mod tests {
                 other => panic!("expected searches, got {other:?}"),
             })
             .collect();
-        assert_eq!(top_ks, [MAX_TOP_K, DEFAULT_SEARCH_TOP_K, DEFAULT_SEARCH_TOP_K]);
+        assert_eq!(
+            top_ks,
+            [MAX_TOP_K, DEFAULT_SEARCH_TOP_K, DEFAULT_SEARCH_TOP_K]
+        );
     }
 
     #[test]
     fn a_result_without_a_score_defaults_to_zero() {
         let response = json!({"results": [{"memory": "m"}]});
         assert_eq!(
-            unwrap_results(&response)[0].get("score").cloned().unwrap_or(Value::from(0)),
+            unwrap_results(&response)[0]
+                .get("score")
+                .cloned()
+                .unwrap_or(Value::from(0)),
             json!(0)
         );
     }

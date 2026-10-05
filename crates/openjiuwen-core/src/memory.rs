@@ -25,8 +25,9 @@
 //! | knowledge-graph memory | `graph` | nothing in this crate |
 //! | file-based coding memory | `lite` | the harness, through the injected view |
 //!
-//! The engine *bodies* land in the commits that follow; so far only the
-//! injected faces and `long_term`'s config types (Y04) exist.
+//! Each engine body is a submodule of the engine it belongs to; the three land
+//! with their own commits (see *Status* below) and share only [`storage`] and
+//! [`long_term_memory_contract`].
 //!
 //! They are independent at runtime too: nothing wires the three together. The
 //! layer-2 rules therefore apply to `crate::memory` as a whole, while a

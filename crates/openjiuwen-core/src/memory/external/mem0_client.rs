@@ -122,11 +122,7 @@ impl HttpMem0Client {
     }
 
     /// `GET` with the filter map as query parameters (`null` values dropped).
-    async fn get_json(
-        &self,
-        path: &str,
-        filters: &Map<String, Value>,
-    ) -> Result<Value, BaseError> {
+    async fn get_json(&self, path: &str, filters: &Map<String, Value>) -> Result<Value, BaseError> {
         let query: Vec<(String, String)> = filters
             .iter()
             .filter_map(|(key, value)| query_pair(key, value))
@@ -315,8 +311,14 @@ mod tests {
         assert_eq!(answer["results"][0]["memory"], json!("m"));
 
         let request = requests.recv().expect("request");
-        assert!(request.starts_with("POST /v1/memories/search/ HTTP/1.1"), "{request}");
-        assert!(request.contains("authorization: Token sk-secret"), "{request}");
+        assert!(
+            request.starts_with("POST /v1/memories/search/ HTTP/1.1"),
+            "{request}"
+        );
+        assert!(
+            request.contains("authorization: Token sk-secret"),
+            "{request}"
+        );
         assert!(request.contains(r#""query":"who am I""#), "{request}");
         assert!(request.contains(r#""user_id":"u1""#), "{request}");
         assert!(request.contains(r#""rerank":true"#), "{request}");
@@ -339,8 +341,14 @@ mod tests {
             .expect("add");
 
         let request = requests.recv().expect("request");
-        assert!(request.starts_with("POST /v1/memories/ HTTP/1.1"), "{request}");
-        assert!(request.contains(r#""messages":[{"role":"user","content":"hi"}]"#), "{request}");
+        assert!(
+            request.starts_with("POST /v1/memories/ HTTP/1.1"),
+            "{request}"
+        );
+        assert!(
+            request.contains(r#""messages":[{"role":"user","content":"hi"}]"#),
+            "{request}"
+        );
         assert!(request.contains(r#""agent_id":"a1""#), "{request}");
         assert!(request.contains(r#""infer":false"#), "{request}");
         handle.join().expect("join");
@@ -353,7 +361,11 @@ mod tests {
         let client = HttpMem0Client::new("k", Some(base_url));
 
         client
-            .add(&[json!({"role": "user", "content": "hi"})], &filters(&[("user_id", "u1")]), None)
+            .add(
+                &[json!({"role": "user", "content": "hi"})],
+                &filters(&[("user_id", "u1")]),
+                None,
+            )
             .await
             .expect("add");
 
