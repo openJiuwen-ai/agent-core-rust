@@ -18,7 +18,6 @@
 //! | [`InMemoryVectorStore`] | 2 — [`BaseVectorStore`] |
 //! | [`InMemoryMemoryIndex`] | 3 — [`BaseMemoryIndex`] |
 //! | [`DeterministicEmbedding`] | 4 — [`Embedding`] |
-//! | [`SqliteDbStore`] | 5 — [`BaseDbStore`] |
 //! | [`InMemoryMessageStore`] | 6 — [`BaseMessageStore`] |
 //! | [`StaticReranker`] | 7 — [`Reranker`] |
 //!
@@ -26,6 +25,17 @@
 //! tests inside the crate, so its workspace double lives with its consumer
 //! under `cfg(test)` (`memory::lite::testing`, Y14) rather than in this
 //! unconditionally-compiled module.
+//!
+//! # Promoted doubles
+//!
+//! The Z batch turns a double into a production backend by moving it to its
+//! face's directory. The promoted type is **re-exported** here, so the call
+//! sites that named the double keep compiling — the promotion is a move, not a
+//! new type beside the old one. What stays below is a real double.
+//!
+//! | promoted | now at | by |
+//! |---|---|---|
+//! | [`SqliteDbStore`] | [`super::db::sqlite`] | Z01 |
 //!
 //! # Faithfulness
 //!
@@ -39,10 +49,8 @@ use std::sync::{Arc, Mutex};
 
 use async_trait::async_trait;
 use chrono::Utc;
-use rusqlite::{params_from_iter, Connection};
 use serde_json::{Map, Value};
 
-use super::db::{BaseDbStore, DbRow, DbStatement, DbValue};
 use super::embedding::Embedding;
 use super::index::{
     BaseMemoryIndex, MemoryDoc, MemoryIndexListRequest, MemoryIndexSearchRequest, StorageCodec,
@@ -701,134 +709,7 @@ impl Embedding for DeterministicEmbedding {
 
 // ---- face 5: the SQL handle ----
 
-/// A [`BaseDbStore`] backed by an in-memory SQLite database.
-///
-/// # Divergences
-///
-/// 1. **It is a real SQL engine, not a recording stub.** Face 5 is one level
-///    below the ported `SqlDbStore` (table-oriented CRUD), so implementing it
-///    is not a second implementation of the thing under test — it is the
-///    backend the injected face exists to let the caller supply, the same role
-///    `store/kv/sqlite.rs` plays for the KV face. That makes it a double the
-///    ported SQL modules can be tested *through*, rather than against expected
-///    statement strings: the DDL `memory`'s `create_tables` renders has to be
-///    valid SQL for a test to pass.
-/// 2. **One connection, behind a `Mutex`.** `rusqlite::Connection` is not
-///    `Sync`, and the ported callers hold one store; the lock is taken per
-///    call, so a `transaction` is one unit only in the sense the trait asks for
-///    (all-or-nothing, one connection).
-/// 3. **Errors carry `MemoryConnectStoreExecutionError`** (158007) with
-///    `store_type="sqlite"` — the memory band's store-failure template, which
-///    this double borrows exactly as `message/mod.rs`'s double borrows
-///    `MEMORY_GET_MEMORY_EXECUTION_ERROR`.
-/// 4. **`new` cannot fail.** `Connection::open_in_memory` allocates and cannot
-///    be told to fail from a test; the panic arm is unreachable in practice.
-pub struct SqliteDbStore {
-    conn: Mutex<Connection>,
-}
-
-impl Default for SqliteDbStore {
-    fn default() -> Self {
-        Self::new()
-    }
-}
-
-impl SqliteDbStore {
-    /// An empty in-memory database, with no tables.
-    pub fn new() -> Self {
-        Self {
-            conn: Mutex::new(Connection::open_in_memory().expect("open in-memory sqlite")),
-        }
-    }
-
-    fn lock(&self) -> std::sync::MutexGuard<'_, Connection> {
-        self.conn
-            .lock()
-            .unwrap_or_else(|poisoned| poisoned.into_inner())
-    }
-}
-
-/// One [`DbValue`] as the driver's scalar.
-fn to_sql(value: &DbValue) -> rusqlite::types::Value {
-    match value {
-        DbValue::Null => rusqlite::types::Value::Null,
-        DbValue::Integer(value) => rusqlite::types::Value::Integer(*value),
-        DbValue::Real(value) => rusqlite::types::Value::Real(*value),
-        DbValue::Text(text) => rusqlite::types::Value::Text(text.clone()),
-        DbValue::Blob(bytes) => rusqlite::types::Value::Blob(bytes.clone()),
-    }
-}
-
-/// One driver scalar as a [`DbValue`].
-fn from_sql(value: rusqlite::types::ValueRef<'_>) -> DbValue {
-    match value {
-        rusqlite::types::ValueRef::Null => DbValue::Null,
-        rusqlite::types::ValueRef::Integer(value) => DbValue::Integer(value),
-        rusqlite::types::ValueRef::Real(value) => DbValue::Real(value),
-        rusqlite::types::ValueRef::Text(bytes) => {
-            DbValue::Text(String::from_utf8_lossy(bytes).into_owned())
-        }
-        rusqlite::types::ValueRef::Blob(bytes) => DbValue::Blob(bytes.to_vec()),
-    }
-}
-
-/// A failed SQL call, as the memory band reports a store failure
-/// (divergence 3).
-fn sql_error(error: rusqlite::Error) -> BaseError {
-    StatusCodeTemplate::new(StatusCode::MemoryConnectStoreExecutionError)
-        .with("store_type", Value::String("sqlite".to_string()))
-        .with("error_msg", Value::String(error.to_string()))
-        .build("sqlite handle rejected the statement")
-}
-
-#[async_trait]
-impl BaseDbStore for SqliteDbStore {
-    async fn execute(&self, sql: &str, params: &[DbValue]) -> Result<usize, BaseError> {
-        let conn = self.lock();
-        conn.execute(sql, params_from_iter(params.iter().map(to_sql)))
-            .map_err(sql_error)
-    }
-
-    async fn query(&self, sql: &str, params: &[DbValue]) -> Result<Vec<DbRow>, BaseError> {
-        let conn = self.lock();
-        let mut statement = conn.prepare(sql).map_err(sql_error)?;
-        let columns: Vec<String> = statement
-            .column_names()
-            .iter()
-            .map(|name| name.to_string())
-            .collect();
-
-        let mut rows = statement
-            .query(params_from_iter(params.iter().map(to_sql)))
-            .map_err(sql_error)?;
-        let mut result = Vec::new();
-        while let Some(row) = rows.next().map_err(sql_error)? {
-            let mut values = BTreeMap::new();
-            for (index, name) in columns.iter().enumerate() {
-                let value = row.get_ref(index).map_err(sql_error)?;
-                values.insert(name.clone(), from_sql(value));
-            }
-            result.push(DbRow(values));
-        }
-        Ok(result)
-    }
-
-    async fn transaction(&self, statements: &[DbStatement]) -> Result<usize, BaseError> {
-        let mut conn = self.lock();
-        let transaction = conn.transaction().map_err(sql_error)?;
-        let mut affected = 0;
-        for statement in statements {
-            affected += transaction
-                .execute(
-                    &statement.sql,
-                    params_from_iter(statement.params.iter().map(to_sql)),
-                )
-                .map_err(sql_error)?;
-        }
-        transaction.commit().map_err(sql_error)?;
-        Ok(affected)
-    }
-}
+pub use super::db::sqlite::SqliteDbStore;
 
 // ---- face 6: the message store ----
 

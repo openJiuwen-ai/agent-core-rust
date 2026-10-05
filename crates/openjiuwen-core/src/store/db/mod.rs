@@ -12,6 +12,16 @@
 //! it are ported onto that handle (§3.2 row 5). The ported backend is
 //! `rusqlite` (§2.2).
 //!
+//! # Module map
+//!
+//! - this file — the face: [`BaseDbStore`] plus [`DbValue`] / [`DbRow`] /
+//!   [`DbStatement`];
+//! - [`sqlite`] — [`SqliteDbStore`], the `rusqlite` handle the ported SQL path
+//!   runs on (Z01).
+//!
+//! `mod.rs` holds the face and nothing else; a backend lives in a sibling file
+//! named after its type (W batch D2).
+//!
 //! # Divergences (documented)
 //!
 //! 1. **`get_async_engine` is not mirrored** — it returns a SQLAlchemy
@@ -30,6 +40,10 @@
 //!    operation and wraps it in `session.begin()`; the port keeps that
 //!    all-or-nothing shape but passes the statements in one call so the
 //!    implementation can hold one connection.
+
+pub mod sqlite;
+
+pub use sqlite::SqliteDbStore;
 
 use std::collections::BTreeMap;
 

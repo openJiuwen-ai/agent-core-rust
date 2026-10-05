@@ -39,6 +39,7 @@ rustfmt --edition 2021 --config skip_children=true --check \
   crates/openjiuwen-core/src/memory/long_term/prompts/{mod,prompt_applier}.rs \
   crates/openjiuwen-core/src/store.rs \
   crates/openjiuwen-core/src/store/{db,embedding,index,message,reranker}/mod.rs \
+  crates/openjiuwen-core/src/store/db/sqlite.rs \
   crates/openjiuwen-core/src/store/testing.rs \
   crates/openjiuwen-core/src/memory/graph/{mod,config,query_expr,result_ranking,graph_object,graph_utils,memory_graph_store,testing}.rs \
   crates/openjiuwen-core/src/memory/graph/extraction/{mod,custom_types,base,entity_type_definition,extraction_models,extraction_prompts,parse_response}.rs \

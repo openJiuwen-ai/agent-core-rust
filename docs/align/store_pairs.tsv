@@ -90,7 +90,7 @@ foundation/store/base_reranker.py	store/reranker/mod.rs	aligned
 -	store/testing.rs	aligned
 
 # ===== Z 批交付物（《store 真后端补齐》§1.2；归位后落点）=====
--	store/db/sqlite.rs	planned
+-	store/db/sqlite.rs	aligned
 -	store/vector/in_memory.rs	planned
 foundation/store/index/simple_memory_index.py	store/index/simple.rs	planned
 retrieval/embedding/openai_embedding.py	store/embedding/openai_compatible.rs	planned
