@@ -3,20 +3,29 @@
 //! Layer 1. `store` holds both the storage *faces* (a `trait` plus its value
 //! types) and the *backends* that implement them, one directory per face:
 //!
-//! | face | directory | upstream |
-//! |---|---|---|
-//! | KV | [`kv`] | Java `com.openjiuwen.spi.store.kv` + `extensions.store.kv` |
-//! | DB | [`db`] | `foundation.store.base_db_store.BaseDbStore` |
-//! | Message | [`message`] | `foundation.store.base_message_store.BaseMessageStore` |
-//! | Vector | [`vector`] | `foundation.store.base_vector_store.BaseVectorStore` |
-//! | Memory index | [`index`] | `foundation.store.base_memory_index.BaseMemoryIndex` |
-//! | Embedding | [`embedding`] | `retrieval.embedding.base.Embedding` |
-//! | Reranker | [`reranker`] | `foundation.store.base_reranker.Reranker` |
-//! | Checkpoint | [`checkpoint`] | `core.session.checkpointer` |
+//! | face | directory | upstream | 默认实现（不注入时） |
+//! |---|---|---|---|
+//! | KV | [`kv`] | Java `com.openjiuwen.spi.store.kv` + `extensions.store.kv` | [`kv::sqlite::SqliteKVStore`]（单机文件）/ [`kv::in_process::InProcessRedisClient`]（进程内，带 TTL） |
+//! | DB | [`db`] | `foundation.store.base_db_store.BaseDbStore` | [`db::sqlite::SqliteDbStore`] |
+//! | Message | [`message`] | `foundation.store.base_message_store.BaseMessageStore` | 无（`testing::InMemoryMessageStore` 只是替身） |
+//! | Vector | [`vector`] | `foundation.store.base_vector_store.BaseVectorStore` | [`vector::in_memory::InMemoryVectorStore`] |
+//! | Memory index | [`index`] | `foundation.store.base_memory_index.BaseMemoryIndex` | [`index::simple::SimpleMemoryIndex`] |
+//! | Embedding | [`embedding`] | `retrieval.embedding.base.Embedding` | [`embedding::openai_compatible::OpenAiCompatibleEmbedding`] |
+//! | Reranker | [`reranker`] | `foundation.store.base_reranker.Reranker` | [`reranker::http::HttpReranker`] |
+//! | Checkpoint | [`checkpoint`] | `core.session.checkpointer` | [`checkpoint::inmemory::InMemoryCheckpointer`] / [`checkpoint::persistence::PersistenceCheckpointer`] |
 //!
 //! Each `<face>/mod.rs` is the face; any other file in the directory is a
 //! backend (e.g. [`kv::sqlite`], [`kv::redis_store`]). [`testing`] holds the
 //! test doubles, and backs the integration crates.
+//!
+//! The "默认实现" column is the Z batch's outcome (2026-10-05,
+//! *jiuwen-core-store真后端补齐* Z01–Z06): every face but `message` now has a
+//! backend that runs without the host injecting one — the trait stays
+//! injectable, it just is no longer the only way to get one. The assembled
+//! stack is exercised by `tests/store_default_stack.rs`. Two of those defaults
+//! are in-memory only: [`vector::in_memory::InMemoryVectorStore`] and
+//! [`checkpoint::inmemory::InMemoryCheckpointer`] do not survive a
+//! rebuild, so a restarted stack re-reads payloads but cannot score them.
 //!
 //! # Provenance
 //!

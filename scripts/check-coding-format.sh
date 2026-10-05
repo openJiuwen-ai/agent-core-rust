@@ -21,6 +21,7 @@ rustfmt --edition 2021 --config skip_children=true --check \
   crates/openjiuwen-core/src/memory.rs \
   crates/openjiuwen-core/tests/arch_memory_layers.rs \
   crates/openjiuwen-core/tests/arch_store_layers.rs \
+  crates/openjiuwen-core/tests/store_default_stack.rs \
   crates/openjiuwen-core/src/memory/long_term_memory_contract.rs \
   crates/openjiuwen-core/src/memory/memory_events.rs \
   crates/openjiuwen-core/src/workflow/components/resource/long_term_memory.rs \
