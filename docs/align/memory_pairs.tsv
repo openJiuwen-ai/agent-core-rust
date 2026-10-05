@@ -208,6 +208,30 @@ memory/dreaming/orchestrator.py	memory/dreaming/orchestrator.rs	aligned
 # 另端口增 1 例 `the_loop_sweeps_once_the_initial_delay_elapses`（正向驱动循环首 tick，
 # 上游靠 monkeypatch `asyncio.sleep` 的那条路径无同名正例）。
 
+# ===== external（X 适配层；Y23–Y24）=====
+memory/external/__init__.py	memory/external/mod.rs	aligned
+memory/external/provider.py	memory/external/provider.rs	aligned
+memory/external/openjiuwen_memory_provider.py	memory/external/openjiuwen_memory_provider.rs	aligned
+# 上游 `__init__.py` re-export 六个 provider + 对可选依赖 `jiuwen_memory` 的
+# try/except 回退；端口只保留实有的两个 re-export。
+# 基准用例 `external/test_openjiuwen_memory_provider.py` 489 行：主路径落端口
+# `#[cfg(test)]` 26 例——name/availability（三句柄齐/缺一/空）、initialize 记 id 与
+# 注册 scope_config、无句柄则不初始化、shutdown 复位、本地化 system prompt、
+# 两工具 schema 全形、handle_tool_call 四态（未初始化/未知工具/空引擎零命中/引擎
+# 报错编码进 JSON）、两条结果映射（`search_entry`/`summary_entry` 单元）、
+# prefetch 两态、sync_turn 与四形轮次。**未移植**：①mock 断言引擎调用实参的用例
+# （`num=5/3`、`threshold=0.3`、id 透传；端口以真实引擎端到端 + `recall_request`
+# 单元覆盖参数构造，无 mock 层可断）；②`_create_{kv,vector,db}_store`/`_create_
+# embedding` 四工厂的装配用例（D6 注入面下工厂不存在）；③`test_is_available_with_
+# embedding_config`（config 分支随工厂舍去，见 provider 分歧 1）；④prefetch 单路
+# 失败仍返另一路的偏序用例（真实引擎无法只让一路失败）。
+memory/external/agentarts_memory_provider.py	-	noport
+memory/external/lakebase_memory_provider.py	-	noport
+memory/external/openviking_memory_provider.py	-	noport
+memory/external/jiuwen_memory_provider.py	-	noport
+# 四个 provider 绑定厂商服务与专有 SDK，D8 / §1.4.4 裁撤（共 2,945 行）；接口地位
+# 由 `provider.rs` 的 `MemoryProvider` 保留，将来按同形另批补。
+
 # ===== migration（D11 裁撤；唯一保留件回迁 mem_model）=====
 memory/migration/__init__.py	-	noport
 memory/migration/migration_plan.py	-	noport

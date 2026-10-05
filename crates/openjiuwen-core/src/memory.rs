@@ -61,6 +61,7 @@
 
 pub mod dreaming;
 pub mod errors;
+pub mod external;
 pub mod graph;
 pub mod lite;
 pub mod long_term;
