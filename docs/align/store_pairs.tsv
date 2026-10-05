@@ -90,9 +90,15 @@ foundation/store/base_reranker.py	store/reranker/mod.rs	aligned
 -	store/testing.rs	aligned
 
 # ===== Z 批交付物（《store 真后端补齐》§1.2；归位后落点）=====
+# Z03 的分歧：`simple_memory_index.py:232` 的 `_collections_for` 靠
+# `list_collection_names` 枚举向量集合，而本仓的面未镜像该方法（唯一上游调用方在
+# `migration/`，本批不移植 D11），故 `store/index/simple.rs::mem_types` 改从自身 KV
+# 记账（五个段的 `.../{mem_type}/ids` 键）推导类型集合。两者对本索引写过的数据一致；
+# 只差在「KV 记账已消失的孤儿集合」——读路径同解（上游 `:341` 也跳过其命中），但
+# `delete_by_user_and_scope` 不再删到它。逐条见该文件头「Divergences」1-6。
 -	store/db/sqlite.rs	aligned
 -	store/vector/in_memory.rs	aligned
-foundation/store/index/simple_memory_index.py	store/index/simple.rs	planned
+foundation/store/index/simple_memory_index.py	store/index/simple.rs	aligned
 retrieval/embedding/openai_embedding.py	store/embedding/openai_compatible.rs	planned
 retrieval/reranker/standard_reranker.py	store/reranker/http.rs	planned
 

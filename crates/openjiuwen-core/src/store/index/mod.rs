@@ -21,11 +21,22 @@
 //! `get_schema_version` / `update_schema_version` (read only by migration —
 //! D11) and the three backup methods (migration only) are **not** mirrored.
 //!
+//! # Module map
+//!
+//! - this file — the face: [`BaseMemoryIndex`] plus [`MemoryDoc`] /
+//!   [`StorageCodec`] / the two request structs;
+//! - [`simple`] — [`SimpleMemoryIndex`], upstream's concrete index over a
+//!   [`crate::store::kv::BaseKVStore`] and a
+//!   [`crate::store::vector::BaseVectorStore`] (Z03). The double in
+//!   `store/testing.rs` stays for the tests that only need the shape.
+//!
 //! # Divergences (documented)
 //!
 //! 1. **The index is injected.** Upstream builds a `SimpleMemoryIndex` over the
 //!    KV store and the vector store; here it is a `Arc<dyn BaseMemoryIndex>` the
-//!    caller supplies, and nothing in `memory` implements it (§3.2 note).
+//!    caller supplies. `memory` implements nothing — it consumes the trait —
+//!    and the concrete index now lives on the `store` side, in [`simple`]
+//!    (Z03).
 //! 2. **`set_storage_codec` / `set_embedding_model` mutate through `&self`.**
 //!    They set instance state upstream; an implementation here holds that state
 //!    behind its own interior mutability. Both have to run before the first
@@ -44,6 +55,10 @@
 //! 6. **[`MemoryDoc::timestamp`] defaults to "now".** Upstream's
 //!    `default_factory=lambda: datetime.now(timezone.utc).astimezone()`, so a
 //!    decoded document with no timestamp gets the current time.
+
+pub mod simple;
+
+pub use simple::SimpleMemoryIndex;
 
 use std::collections::BTreeMap;
 use std::sync::Arc;
