@@ -445,7 +445,10 @@ impl InflightLlmCalls {
 }
 
 /// `build_error(MEMORY_GRAPH_INVOKE_LLM_FAILED, error_msg=…)` (`:266`).
-fn invoke_error(error_msg: impl Into<String>) -> BaseError {
+///
+/// `pub(crate)` rather than private: `graph_memory::base`'s retry loop is the
+/// second raiser (`base.py:266` is upstream's only one).
+pub(crate) fn invoke_error(error_msg: impl Into<String>) -> BaseError {
     let error_msg = error_msg.into();
     StatusCodeTemplate::new(StatusCode::MemoryGraphInvokeLlmFailed)
         .with("error_msg", Value::from(error_msg.clone()))
@@ -938,6 +941,11 @@ fn embedding_error(error_msg: impl Into<String>) -> BaseError {
 ///
 /// `relations` is taken by `&mut` because upstream writes `relation.language`
 /// onto each one.
+///
+/// The merge target's relation list (`:325`) is written onto the map's copy,
+/// every matching entity in `entities` and the hands-off `lookup_table` entry,
+/// which is what upstream's single shared object reaches (the port's slots
+/// hold clones).
 pub fn classify_relations_extracted(
     relations: &mut [Relation],
     entities: &mut [Entity],
@@ -945,6 +953,12 @@ pub fn classify_relations_extracted(
 ) {
     // `:317-325` — per merge, keep the relations that do not point at one
     // entity from both ends, and hand the kept uuids to the target.
+    //
+    // The union is collected first because upstream writes it onto one shared
+    // object that the state's map *and* the caller's list both hold; the port's
+    // slots hold clones, so after the map is updated the same list is written
+    // onto every entity carrying the uuid (see the doc comment).
+    let mut merged_relations: Vec<(String, Vec<String>)> = Vec::new();
     for merge_info in state.merge_infos.values_mut() {
         for relation in &merge_info.new_relations {
             if relation.lhs != relation.rhs {
@@ -959,7 +973,17 @@ pub fn classify_relations_extracted(
         // `:325` — `list(relations_to_keep ∪ target.relations)` (divergence 7).
         let mut union = merge_info.relations_to_keep.clone();
         union.extend(merge_info.target.relations.iter().cloned());
-        merge_info.target.relations = union.into_iter().collect();
+        let union: Vec<String> = union.into_iter().collect();
+        merge_info.target.relations = union.clone();
+        merged_relations.push((merge_info.target.uuid.clone(), union));
+    }
+    for (uuid, relations) in merged_relations {
+        for entity in entities.iter_mut().filter(|entity| entity.uuid == uuid) {
+            entity.relations = relations.clone();
+        }
+        if let Some(entity) = state.lookup_table.entities.get_mut(&uuid) {
+            entity.relations = relations;
+        }
     }
 
     // `:327-338` — per extracted relation.

@@ -35,6 +35,7 @@
 //! production consumer (the module header of [`super`] explains why), so its
 //! surface stays module-local.
 
+pub mod base;
 pub mod parse_llm_response;
 pub mod postprocess_graph_objects;
 pub mod states;

@@ -81,6 +81,14 @@ pub fn built_in_entity_types() -> [EntityDef; 3] {
     [ENTITY_DEF, HUMAN_ENTITY, AI_ENTITY]
 }
 
+/// [`built_in_entity_types`] as references — the slice the prompt builders
+/// take (`extraction_prompts.rs`'s `Option<&[&'static EntityDef]>`).
+///
+/// The engine keeps its state's types as owned [`EntityDef`] values
+/// (`base.py:529`), so the two built-ins it hands to a prompt are read off
+/// this constant rather than borrowed from the state.
+pub const BUILT_IN_ENTITY_TYPE_REFS: [&EntityDef; 3] = [&ENTITY_DEF, &HUMAN_ENTITY, &AI_ENTITY];
+
 /// Python `RelationDef` (`entity_type_definition.py:36`) — one relation type,
 /// between two entity types.
 ///

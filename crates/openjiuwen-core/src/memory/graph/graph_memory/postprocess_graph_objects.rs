@@ -167,7 +167,10 @@ pub fn validate_entities_episodes(
 }
 
 /// `list` with its first occurrence of each value kept, in place (`:41-43`).
-fn dedupe_in_order(values: &mut Vec<String>) {
+///
+/// `pub(crate)` because `graph_memory::base`'s entity-merge pass collects a
+/// merged entity's episode list the same way (`base.py:831`).
+pub(crate) fn dedupe_in_order(values: &mut Vec<String>) {
     let mut seen: Vec<String> = Vec::new();
     values.retain(|value| {
         if seen.contains(value) {
