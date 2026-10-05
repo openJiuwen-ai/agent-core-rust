@@ -221,6 +221,6 @@ extensions/a2a/server/registry/AgentRegistryService.java	extension/a2a/server/re
 extensions/a2a/server/tasks/A2aTaskStore.java	extension/a2a/server/tasks/a2a_task_store.rs	aligned
 extensions/a2a/server/tasks/RedisA2aTaskStore.java	extension/a2a/server/tasks/redis_a2a_task_store.rs	aligned
 extensions/a2a/server/transport/JsonRpcTransportWrapper.java	extension/a2a/server/transport/json_rpc_transport_wrapper.rs	aligned
-extensions/store/kv/JedisStandaloneRedisClient.java	extension/store/kv/jedis_standalone_redis_client.rs	aligned
-extensions/store/kv/RedisClientFactory.java	extension/store/kv/redis_client_factory.rs	aligned
-extensions/store/kv/RedisKvTextUtil.java	extension/store/kv/redis_kv_text_util.rs	aligned
+extensions/store/kv/JedisStandaloneRedisClient.java	store/kv/jedis_standalone_redis_client.rs	aligned
+extensions/store/kv/RedisClientFactory.java	store/kv/redis_client_factory.rs	aligned
+extensions/store/kv/RedisKvTextUtil.java	store/kv/redis_kv_text_util.rs	aligned

@@ -1,0 +1,117 @@
+# store 基座映射表（上游 → Rust `crates/openjiuwen-core/src/store/`）
+#
+# 为什么单独一份：`store/` 是**存储基座**——存储面（trait + 值类型）与它们的实现
+# 同层分文件存放（《jiuwen-core-存储血统与命名对照》§7，W 批 D1/D2，2026-10-05）。
+# 它此前**没有自己的表**：七个面散在 memory 批（面归位前在 `memory/storage/`）与
+# 早期 Java 批之外——`memory_pairs.tsv` 尾注写明"其上游是 `foundation/store/**`，
+# 不占本表行"。本表把这个基准立起来。既有各表的基准互不相同（`java_rust_pairs.tsv`
+# 基准 `openjiuwen_extension`、`graph_workflow_pairs.tsv` / `multi_agent_pairs.tsv` /
+# `memory_pairs.tsv` 各有基线），本表基准是**上游的 store 两处**：
+#   - Python `openjiuwen/core/foundation/store/**`（7 个面 ABC + `index/simple_memory_index.py`）
+#     兼取 `core/retrieval/{embedding,reranker}` 的 HTTP 形态、`core/session/checkpointer`
+#     的架构参照；
+#   - Java `com.openjiuwen.spi.store`（SPI 面）+ `com.openjiuwen.extensions.store.kv`
+#     （Redis / Jedis 后端）+ `com.openjiuwen.core.session.checkpointer`（检查点）。
+#
+# 列: 上游相对路径 <TAB> rust_rel <TAB> status
+#   `上游相对路径` — Python 侧相对 `openjiuwen/core/`（校验器按它查存在性）；
+#                    **`-` 表示该行上游不在 Python 仓**（Java 血统或 Rust 原生），
+#                    逐条对照见下方「Java 血统对照」段
+#   `rust_rel`     — 相对 `crates/openjiuwen-core/src/`
+#   `status`       — planned    待实施（Z 批交付物）
+#                    aligned    已对齐（Rust 侧已实现并通过对应测试）
+#                    superseded 结构归并（如包 `__init__.py` 归入 `store.rs`）
+#                    noport     明确不移植（见《store支持范围-分析报告》§3 与
+#                               《store 真后端补齐》§1.3）
+#
+# **本表不重复登记**（一文件只在一张表里出现）：
+#   - Java `openjiuwen_extension/.../extensions/store/kv/{JedisStandaloneRedisClient,
+#     RedisClientFactory,RedisKvTextUtil}.java` 三行在 `java_rust_pairs.tsv`
+#     （其 Rust 列本次同步到 `store/kv/*`，见 W 批收口）；
+#   - `foundation/store/graph/**` 的镜像落在 `memory/graph/**`（Y18a），
+#     见 `memory_pairs.tsv` 的 graph 段；
+#   - `session/checkpointer/**`（Python）在本表**只作架构参照**：`store/checkpoint/**`
+#     逐文件镜像的是 Java 类（各文件头已注记），故其行列为 Java 血统（`-`）。
+#
+# 校验: bash docs/align/validate_pairs.sh docs/align/store_pairs.tsv
+#       （`JIUWEN_PY_ROOT` 默认 `$HOME/code/agent-core/openjiuwen/core`）
+#
+# Java 血统对照（列 1 为 `-` 的行逐条对应；根 = `Jiuwen-BBP/openjiuwen_src/src/main/java/com/openjiuwen/`，
+# 另注者除外）
+#   spi/store/BaseKVStore.java + KVStoreProvider.java            -> store/kv/base.rs
+#   spi/store/kv/InMemoryKVStoreProvider.java                    -> store/kv/in_process.rs
+#   spi/store/KVStorePipeline.java                               -> store/kv/pipeline.rs
+#   extensions/store/kv/RedisStore.java（871 行，反射派发）      -> store/kv/{redis_store,value,client}.rs
+#   core/session/checkpointer/{Checkpointer,InMemoryCheckpointer,PersistenceCheckpointer}.java
+#                                                                -> store/checkpoint/{mod,inmemory,persistence}.rs
+#   （`PersistenceCheckpointerProvider.java` 另有 sqlite 分支；Rust 侧无独立 Java 类，
+#     `store/kv/sqlite.rs` 头注明"mirrors the Java SqliteKVStore"，本表按 Rust 原生记，
+#     故不出行）
+#   core/foundation/store/vector/InMemoryVectorStore.java         -> store/vector/in_memory.rs（Z02）
+#   core/foundation/store/{db/DefaultDbStore, base_embedding/Embedding}.java -> 仅形状参照（不移植，见下）
+#
+# Rust 原生（上游无逐文件对位，不出行）：`store/kv/real_redis_backend.rs`（2026-09-30 自
+# `a2a/server/tasks/redis_a2a_task_store.rs` 迁入，为保 `a2a → store` 单向）、
+# `store/testing.rs`（替身面，服务集成测试与下游 crate）。
+#
+# 维护规则: Z 批（《jiuwen-core-store真后端补齐》Z01–Z06）每落一件，把对应行的 planned
+# 改为 aligned；W 批（面归位/改名）已完成，面的行即现状。
+
+# ===== 七个存储面（归位后 `store/<面>/mod.rs` 持 trait + 值类型）=====
+foundation/store/base_db_store.py	store/db/mod.rs	aligned
+foundation/store/base_message_store.py	store/message/mod.rs	aligned
+foundation/store/base_vector_store.py	store/vector/mod.rs	aligned
+foundation/store/base_memory_index.py	store/index/mod.rs	aligned
+foundation/store/base_embedding.py	store/embedding/mod.rs	aligned
+foundation/store/base_reranker.py	store/reranker/mod.rs	aligned
+
+# ===== KV 面与后端（Java 血统；Python `base_kv_store.py` 只作命名对照，见 W 批 D4）=====
+-	store/kv/base.rs	aligned
+-	store/kv/client.rs	aligned
+-	store/kv/in_process.rs	aligned
+-	store/kv/pipeline.rs	aligned
+-	store/kv/redis_store.rs	aligned
+-	store/kv/value.rs	aligned
+-	store/kv/sqlite.rs	aligned
+
+# ===== 会话检查点（Java 血统；团队态 `AgentTeamStorage` 来自 Python，M05）=====
+-	store/checkpoint/mod.rs	aligned
+-	store/checkpoint/inmemory.rs	aligned
+-	store/checkpoint/persistence.rs	aligned
+
+# ===== 替身面（本仓独有：测试替身 + 下游 crate 复用）=====
+-	store/testing.rs	aligned
+
+# ===== Z 批交付物（《store 真后端补齐》§1.2；归位后落点）=====
+-	store/db/sqlite.rs	planned
+-	store/vector/in_memory.rs	planned
+foundation/store/index/simple_memory_index.py	store/index/simple.rs	planned
+retrieval/embedding/openai_embedding.py	store/embedding/openai_compatible.rs	planned
+retrieval/reranker/standard_reranker.py	store/reranker/http.rs	planned
+
+# ===== 明确不移植（《store 真后端补齐》§1.3；不静默丢弃）=====
+foundation/store/db/default_db_store.py	-	noport
+foundation/store/vector/chroma_vector_store.py	-	noport
+foundation/store/vector/gauss_vector_store.py	-	noport
+foundation/store/vector/milvus_vector_store.py	-	noport
+foundation/store/kv/db_based_kv_store.py	-	noport
+foundation/store/kv/shelve_store.py	-	noport
+foundation/store/object/aioboto_storage_client.py	-	noport
+foundation/store/object/base_storage_client.py	-	noport
+foundation/store/query/base.py	-	noport
+foundation/store/query/chroma_query_func.py	-	noport
+foundation/store/query/milvus_query_func.py	-	noport
+foundation/store/query/registry.py	-	noport
+foundation/store/vector_fields/base.py	-	noport
+foundation/store/vector_fields/chroma_fields.py	-	noport
+foundation/store/vector_fields/milvus_fields.py	-	noport
+foundation/store/vector_fields/pg_fields.py	-	noport
+
+# ===== 包门面（归入同名 mod.rs / 模块根）=====
+foundation/store/__init__.py	store.rs	superseded
+foundation/store/db/__init__.py	-	superseded
+foundation/store/kv/__init__.py	-	superseded
+foundation/store/object/__init__.py	-	superseded
+foundation/store/query/__init__.py	-	superseded
+foundation/store/vector/__init__.py	-	superseded
+foundation/store/vector_fields/__init__.py	-	superseded

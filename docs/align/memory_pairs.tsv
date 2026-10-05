@@ -286,6 +286,7 @@ memory/migration/migrator/memory_meta_manager.py	memory/long_term/manage/mem_mod
 #     **2026-10-05 W 批**：六面由 `memory/storage/` 上收第 1 层 `store/`
 #     （《jiuwen-core-存储血统与命名对照》D1/D2），面 trait 改用上游共同名
 #     `BaseDbStore` / `BaseMessageStore` / `BaseVectorStore` / `BaseMemoryIndex` /
-#     `Embedding`（D4）；KV 面本就在 `store/kv/`，名字不动
+#     `Embedding`（D4）；KV 面本就在 `store/kv/`，名字不动。**逐行上游对照改记于
+#     `docs/align/store_pairs.tsv`**（`store/` 自此有自己的表）
 #   - `memory/lite/workspace_view.rs`：面 9（工作区视图）——Y14 与 lite 同批
 #   - `tests/arch_memory_layers.rs`：§3.3 四条断言（十~十三）的机器门禁
