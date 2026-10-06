@@ -1,4 +1,8 @@
 #!/usr/bin/env bash
+# 已停用（2026-10-05）：不要运行。产物 java_rust_pairs.tsv 已删除，且本脚本
+# 的 JAVA_ROOT/RUST_ROOT/OUT_* 仍指向 caoxiya 的旧路径（外机/旧仓），运行只会
+# 写坏别处或直接失败。留档仅供追溯 java_rust_align.md 的生成方式。
+#
 # 生成 java(rust 镜像) 对齐库存:
 #   docs/align/java_rust_align.md  — 全量表格(含 no-mirror 行)
 #   docs/align/java_rust_pairs.tsv — 仅镜像对: java<TAB>rust<TAB>status (loop 消费)

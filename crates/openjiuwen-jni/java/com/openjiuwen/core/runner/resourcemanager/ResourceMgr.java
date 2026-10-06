@@ -4,6 +4,8 @@
 
 package com.openjiuwen.core.runner.resourcemanager;
 
+import com.openjiuwen.core.common.exception.ErrorHelper;
+import com.openjiuwen.core.common.exception.StatusCode;
 import com.openjiuwen.core.foundation.tool.Tool;
 import com.openjiuwen.core.foundation.tool.ToolCard;
 import com.openjiuwen.core.foundation.tool.mcp.McpClient;
@@ -17,6 +19,9 @@ import com.openjiuwen.core.runner.base.TagMatchStrategy;
 import com.openjiuwen.core.singleagent.schema.AgentCard;
 import com.openjiuwen.core.sysop.SysOperation;
 import com.openjiuwen.core.sysop.SysOperationCard;
+import com.openjiuwen.core.workflow.Workflow;
+import com.openjiuwen.core.workflow.WorkflowCard;
+import com.openjiuwen.core.workflow.WorkflowUtils;
 
 import java.util.ArrayList;
 import java.util.Collections;
@@ -40,6 +45,9 @@ public class ResourceMgr {
     private final ConcurrentHashMap<String, SysOperation> sysOpRegistry = new ConcurrentHashMap<>();
     /** Agent factories keyed by agent card id (Java-side holding tank). */
     private final ConcurrentHashMap<String, AgentEntry> agentRegistry = new ConcurrentHashMap<>();
+
+    /** Workflow factories keyed by workflow card id (Java-side holding tank). */
+    private final ConcurrentHashMap<String, WorkflowHolder> workflowRegistry = new ConcurrentHashMap<>();
 
     /** MCP server registrations keyed by serverId, holding the live client and discovered tools. */
     private final ConcurrentHashMap<String, McpServerResource> mcpServerResources = new ConcurrentHashMap<>();
@@ -70,6 +78,36 @@ public class ResourceMgr {
             this.supplier = supplier;
             this.tag = tag;
         }
+    }
+
+    /**
+     * A registered workflow: its card, lazy supplier, owner tag, and cached instance.
+     * <p>Internal holder; {@link WorkflowEntry} is the public registration pair the
+     * reference {@code ResourceMgr} exposes.
+     */
+    private static final class WorkflowHolder {
+        final WorkflowCard card;
+        final Supplier<Workflow> supplier;
+        final Object tag;
+        final java.util.concurrent.atomic.AtomicReference<Workflow> instance =
+                new java.util.concurrent.atomic.AtomicReference<>();
+
+        WorkflowHolder(WorkflowCard card, Supplier<Workflow> supplier, Object tag) {
+            this.card = card;
+            this.supplier = supplier;
+            this.tag = tag;
+        }
+    }
+
+    /**
+     * A workflow registration: its card and the factory that builds the instance.
+     * <p>Mirrors the reference {@code WorkflowEntry} record
+     * ({@code com.openjiuwen.core.runner.resourcemanager.ResourceMgr.WorkflowEntry}).
+     *
+     * @param card     the workflow card
+     * @param provider the factory that builds the workflow instance
+     */
+    public record WorkflowEntry(WorkflowCard card, Supplier<Workflow> provider) {
     }
 
     /**
@@ -302,6 +340,150 @@ public class ResourceMgr {
         }
         AgentEntry entry = agentRegistry.remove(String.valueOf(agentId));
         return entry == null ? null : entry.instance.get();
+    }
+
+    // ========== Workflow registration ==========
+
+    /**
+     * Register a workflow card with a lazy supplier. The supplier builds the
+     * workflow instance on first {@link #getWorkflow}; the instance is then
+     * cached and every later run reuses it.
+     * <p>Mirrors the reference {@code ResourceMgr.addWorkflow}, except that the
+     * three input checks <b>throw</b> here (as they do in the reference) instead
+     * of answering an {@code Error}: the one deviation from the older lenient
+     * {@link #addAgent} in this file.
+     *
+     * @param card     the workflow card; its id is the registry key
+     * @param workflow supplier that builds the workflow instance
+     * @param tag      optional owner tag
+     * @return {@code Ok(card)} on success
+     * @throws com.openjiuwen.core.common.exception.BaseError
+     *         ({@code RESOURCE_CARD_VALUE_INVALID} / {@code RESOURCE_ID_VALUE_INVALID}
+     *         / {@code RESOURCE_PROVIDER_INVALID}) when an argument is unusable
+     */
+    public Result<WorkflowCard> addWorkflow(WorkflowCard card,
+                                            Supplier<Workflow> workflow,
+                                            Object tag) {
+        if (card == null) {
+            throw ErrorHelper.buildError(StatusCode.RESOURCE_CARD_VALUE_INVALID,
+                    "resource_type", "workflow", "reason", "card must not be null");
+        }
+        if (card.getId() == null || card.getId().isBlank()) {
+            throw ErrorHelper.buildError(StatusCode.RESOURCE_ID_VALUE_INVALID,
+                    "resource_type", "workflow", "reason", "card id must not be blank");
+        }
+        if (workflow == null) {
+            throw ErrorHelper.buildError(StatusCode.RESOURCE_PROVIDER_INVALID,
+                    "resource_type", "workflow", "reason", "provider must not be null");
+        }
+        workflowRegistry.put(card.getId(), new WorkflowHolder(card, workflow, tag));
+        return new Ok<>(card);
+    }
+
+    /**
+     * Register several workflows in one call. Mirrors the reference
+     * {@code ResourceMgr.addWorkflows} (including its throw on an empty list —
+     * a {@code List} return type cannot carry the failure).
+     *
+     * @param workflows the registrations; must be non-empty
+     * @param tag       optional owner tag
+     * @return one {@code Ok(card)} per registration, in input order
+     * @throws com.openjiuwen.core.common.exception.BaseError
+     *         ({@code RESOURCE_PROVIDER_INVALID}) when the list is null or empty
+     */
+    public List<Result<WorkflowCard>> addWorkflows(List<WorkflowEntry> workflows, Object tag) {
+        if (workflows == null || workflows.isEmpty()) {
+            throw ErrorHelper.buildError(StatusCode.RESOURCE_PROVIDER_INVALID,
+                    "resource_type", "workflow", "reason", "cannot be empty");
+        }
+        List<Result<WorkflowCard>> results = new ArrayList<>(workflows.size());
+        for (WorkflowEntry entry : workflows) {
+            results.add(addWorkflow(entry.card(), entry.provider(), tag));
+        }
+        return results;
+    }
+
+    /**
+     * Resolve a registered workflow instance by id (building it on first use),
+     * falling back to a versioned key (see {@link #findWorkflowByAlternateId}).
+     * <p>Mirrors the reference {@code ResourceMgr.getWorkflow(String)}.
+     *
+     * @param workflowId the workflow id, or its versioned key {@code <id>_<version>}
+     * @return the workflow instance, or {@code null} if not found
+     */
+    public Object getWorkflow(String workflowId) {
+        return getWorkflow(workflowId, null, TagMatchStrategy.ALL);
+    }
+
+    /**
+     * Resolve a registered workflow instance by id (tag/strategy ignored —
+     * direct id lookup, matching the simplified agent-core-rust model).
+     */
+    public Object getWorkflow(String workflowId, Object tag, TagMatchStrategy tagMatchStrategy) {
+        Object workflow = innerGetWorkflow(workflowId);
+        return workflow != null ? workflow : findWorkflowByAlternateId(workflowId);
+    }
+
+    /**
+     * Remove a registered workflow by id. Returns the cached instance (or null).
+     */
+    public Object removeWorkflow(Object workflowId, Object tag,
+                                 TagMatchStrategy tagMatchStrategy,
+                                 boolean shouldSkipMissingTag) {
+        if (workflowId == null) {
+            return null;
+        }
+        WorkflowHolder holder = workflowRegistry.remove(String.valueOf(workflowId));
+        return holder == null ? null : holder.instance.get();
+    }
+
+    /** Direct id lookup; builds the instance on first use. */
+    private Object innerGetWorkflow(String workflowId) {
+        WorkflowHolder holder = workflowId == null ? null : workflowRegistry.get(workflowId);
+        if (holder == null) {
+            return null;
+        }
+        Workflow built = holder.instance.updateAndGet(v -> v != null ? v : holder.supplier.get());
+        return built;
+    }
+
+    /**
+     * Resolve a workflow registered under a versioned key: a card registered as
+     * {@code wf} with version {@code 1.0.0} is also reachable as {@code wf_1.0.0}.
+     * Mirrors the reference {@code ResourceMgr.findWorkflowByAlternateId}.
+     */
+    private Object findWorkflowByAlternateId(String workflowId) {
+        if (workflowId == null || workflowId.isBlank()) {
+            return null;
+        }
+        for (String registeredId : workflowRegistry.keySet()) {
+            WorkflowHolder holder = workflowRegistry.get(registeredId);
+            if (holder == null) {
+                continue;
+            }
+            String baseId = deriveWorkflowBaseId(registeredId, holder.card.getVersion());
+            String versionedId = WorkflowUtils.generateWorkflowKey(baseId, holder.card.getVersion());
+            if (!workflowId.equals(baseId) && !workflowId.equals(versionedId)) {
+                continue;
+            }
+            Object workflow = innerGetWorkflow(registeredId);
+            if (workflow != null) {
+                return workflow;
+            }
+        }
+        return null;
+    }
+
+    /** Strip a trailing {@code _<version>} suffix from a registered id, if any. */
+    private String deriveWorkflowBaseId(String registeredId, String version) {
+        if (registeredId == null || version == null || version.isBlank()) {
+            return registeredId;
+        }
+        String suffix = "_" + version;
+        if (registeredId.endsWith(suffix) && registeredId.length() > suffix.length()) {
+            return registeredId.substring(0, registeredId.length() - suffix.length());
+        }
+        return registeredId;
     }
 
     // ========== MCP tool lookup ==========

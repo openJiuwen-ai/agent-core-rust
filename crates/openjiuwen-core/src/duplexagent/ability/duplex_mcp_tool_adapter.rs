@@ -265,7 +265,9 @@ impl DuplexMcpToolAdapter {
         tool_name: &str,
         tag: Option<&str>,
     ) -> Option<Arc<dyn Tool>> {
-        let mgr = crate::global_tool_registry::global();
+        // No runner started yet => no registry to resolve against (the same
+        // `None` this function already returns for "not found").
+        let mgr = crate::global_tool_registry::global()?;
         let guard = mgr.read().await;
         for ability in base.list_all() {
             if let Ability::Mcp(v) = ability {
@@ -441,7 +443,9 @@ pub async fn invoke_tool_direct(
 
 /// Mirror Java `getToolFromResourceMgr`.
 pub async fn get_tool_from_resource_mgr(tool_id: &str, tag: Option<&str>) -> Option<Arc<dyn Tool>> {
-    let mgr = crate::global_tool_registry::global();
+    // No runner started yet => nothing to resolve (the `None` this function
+    // already returns for "not found").
+    let mgr = crate::global_tool_registry::global()?;
     let guard = mgr.read().await;
     match tag {
         Some(t) if !t.trim().is_empty() => {

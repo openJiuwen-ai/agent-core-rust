@@ -21,8 +21,18 @@ rust-version = "1.75"
 
 [workspace.dependencies]
 serde = { version = "1", features = ["derive"] }
-serde_json = "1"
+# preserve_order: 让 `Value::Object` 用 IndexMap 而不是 BTreeMap，保住**插入序**
+# ——Python 的 `dict` 有序，而 schema（`inputs_schema`/`stream_inputs_schema`）
+# 的键序是**可观测行为**：流式 `End` 逐叶出帧的顺序就是 schema 的声明序
+# （`test_workflow.py:959`）。不启用时 `json!{...}` 构造即被字典序排掉，信息
+# 不可恢复。与下面 indexmap 的注释同一动机。
+serde_json = { version = "1", features = ["preserve_order"] }
 tokio = { version = "1", features = ["full"] }
+# tokio-util: CancellationToken —— 图引擎的协作式取消。
+# Python 用 asyncio.Task.cancel()（CancelledError 在 await 点抛出）；Rust 由
+# NodeTask 在节点体外套 select! 检查 token：取消即丢弃节点 future，任务以
+# GraphError::Cancelled 结束，由 TaskExecutorPool 记为 __error__。
+tokio-util = { version = "0.7", features = ["rt"] }
 reqwest = { version = "0.12", default-features = false, features = ["json", "stream", "rustls-tls", "system-proxy"] }
 # reqwest 0.13 under an alias, ONLY for handing a pre-configured client to the
 # a2a-client-lf / a2a-server-lf SDKs (and rmcp), which depend on 0.13 — its
@@ -35,7 +45,9 @@ reqwest-sdk = { package = "reqwest", version = "0.13", default-features = false,
 uuid = { version = "1", features = ["v4", "serde"] }
 thiserror = "2"
 anyhow = "1"
-indexmap = "2"
+# serde: GraphState (graph engine checkpoint) serializes IndexMap fields
+# preserving Python-dict insertion order on the wire.
+indexmap = { version = "2", features = ["serde"] }
 futures = "0.3"
 tokio-stream = "0.1"
 async-trait = "0.1"
@@ -76,3 +88,10 @@ chrono = { version = "0.4", default-features = false, features = ["clock", "std"
 # (core/session/checkpointer). `bundled` ships a bundled libsqlite3-sys so the
 # host needs no system libsqlite3 — the C source is compiled in.
 rusqlite = { version = "0.32", features = ["bundled"] }
+# notify / fs2: the two local facilities of the lite (file-shaped) memory engine
+# (memory/lite/manager.rs, decision D12). notify is the watchdog stand-in for
+# `sync.watch` — an externally edited `.md` flips `dirty`, so the next search
+# sees it; fs2's `flock` is the `fcntl` stand-in that serializes the
+# config-change index rebuild across processes sharing one memory.db.
+notify = "6"
+fs2 = "0.4"

@@ -1,0 +1,226 @@
+//! 架构门禁：multi_agent 批次的边界（方案 `jiuwen-core-multiagent-方案与计划.md`
+//! §3.3 断言 1–4）。
+//!
+//! 为什么是源码扫描而不是编译期检查：`use crate::runner::…` 这类反向边在本
+//! crate 内**照样能编过**（模块环是允许的），它只违反分层约定——所以要用
+//! grep 式的门禁把它拦在提交前。写法镜像 `tests/arch_graph_independence.rs`。
+//!
+//! 覆盖（M02 起生效，M06/M07 落地对应文件后自动开始起作用）：
+//! 1. `multi_agent/**` 不得出现 `crate::runner`；
+//! 2. `session/agent_team.rs` 不得依赖第 3 层以上；
+//! 3. **两个**端口文件（`global_resource_registry.rs`、`multi_agent_bridge.rs`）
+//!    不得依赖第 4 层及以上——**例外（D9）**：A 类 agent 视图可命名
+//!    `single_agent` 的 `AgentCard` / `AgentFactory` / `BaseAgent` 三型，其余
+//!    `crate::single_agent` 出现即违例（B 类无例外）；
+//! 4. 带内边的边界：`multi_agent/**` 可引用 `crate::single_agent` / `crate::agents`，
+//!    但不得横向引用 `crate::duplexagent`；反向（`single_agent` / `duplexagent`
+//!    引用 `crate::multi_agent`）同样禁止——即「带内只留一条边」。
+
+use std::fs;
+use std::path::{Path, PathBuf};
+
+/// `multi_agent` 及更低层不可被端口命名的路径（断言 3）。
+const FORBIDDEN_IN_PORTS: &[&str] = &[
+    "crate::multi_agent",
+    "crate::runner",
+    "crate::duplexagent",
+    "crate::controller",
+    "crate::workflow",
+    "crate::graph",
+    "crate::a2a",
+    "crate::remote_agent_access",
+    "crate::context_engine",
+    "crate::memory",
+    "crate::jiuwen_",
+];
+
+/// D9 例外：端口里允许出现的 `single_agent` 类型（断言 3 的白名单）。
+const SINGLE_AGENT_WHITELIST: &[&str] = &["AgentCard", "AgentFactory", "BaseAgent"];
+
+fn manifest() -> PathBuf {
+    PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+}
+
+/// 递归收集 `dir` 下的 `.rs` 文件；目录不存在时返回空表
+/// （M06/M07 之前 `multi_agent/`、`session/agent_team.rs` 尚未落地）。
+fn rust_files(dir: &Path, out: &mut Vec<PathBuf>) {
+    let entries = match fs::read_dir(dir) {
+        Ok(e) => e,
+        Err(_) => return,
+    };
+    for entry in entries {
+        let path = entry.expect("dir entry").path();
+        if path.is_dir() {
+            rust_files(&path, out);
+        } else if path.extension().is_some_and(|ext| ext == "rs") {
+            out.push(path);
+        }
+    }
+}
+
+/// 去掉注释后的代码行（`//`/`//!`/`///` 开头整行跳过；行尾注释剥掉）。
+/// 与 `arch_graph_independence.rs` 同款处理——门禁只考察**代码**依赖，
+/// 讲规则的散文（含本文件自己的文档）不得触发它。
+///
+/// 另：文件末尾的 `#[cfg(test)]` 段落整体跳过——门禁考察的是**生产代码**的
+/// 分层，用例为搭夹具命名 `crate::runner`（取 `ResourceMgr`）是允许的
+/// （`lib.rs` 的分层说明同样写着 "cfg(test) 除外"）。
+fn code_lines(src: &str) -> Vec<(usize, String)> {
+    let mut out = Vec::new();
+    for (lineno, raw) in src.lines().enumerate() {
+        if raw.trim_start().starts_with("#[cfg(test)]") {
+            break;
+        }
+        let trimmed = raw.trim_start();
+        if trimmed.starts_with("//") {
+            continue;
+        }
+        let code = match trimmed.split_once("//") {
+            Some((before, _)) => before,
+            None => trimmed,
+        };
+        out.push((lineno + 1, code.to_string()));
+    }
+    out
+}
+
+/// 断言 3：端口文件不依赖第 4 层及以上（D9 白名单之外）。
+///
+/// A 类（`global_resource_registry.rs`）的 agent 视图可命名三型；
+/// B 类（`multi_agent_bridge.rs`）无例外——它只该命名 `session` 的 `Session`。
+#[test]
+fn ports_must_not_depend_on_upper_layers() {
+    let mut violations = Vec::new();
+    for rel in [
+        "src/global_resource_registry.rs",
+        "src/multi_agent_bridge.rs",
+    ] {
+        let path = manifest().join(rel);
+        let src = match fs::read_to_string(&path) {
+            Ok(s) => s,
+            Err(e) => panic!("read {}: {e}", path.display()),
+        };
+        let whitelist: &[&str] = if rel.ends_with("multi_agent_bridge.rs") {
+            &[]
+        } else {
+            SINGLE_AGENT_WHITELIST
+        };
+        for (lineno, line) in code_lines(&src) {
+            for forbidden in FORBIDDEN_IN_PORTS {
+                if line.contains(forbidden) {
+                    violations.push(format!("{rel}:{lineno}: {line}"));
+                }
+            }
+            if line.contains("crate::single_agent") && !whitelist.iter().any(|t| line.contains(t)) {
+                let note = if whitelist.is_empty() {
+                    "本端口无 single_agent 例外".to_string()
+                } else {
+                    format!("single_agent 例外只到 {}", whitelist.join(" / "))
+                };
+                violations.push(format!("{rel}:{lineno}: {line}  <- {note}"));
+            }
+        }
+    }
+
+    assert!(
+        violations.is_empty(),
+        "端口依赖了上层（方案 §3.3 断言 3，{} 处）：\n{}",
+        violations.len(),
+        violations.join("\n")
+    );
+}
+
+/// 断言 1 + 4（正向）：`multi_agent/**` 不得回指 runner，不得横向连 duplexagent。
+#[test]
+fn multi_agent_must_not_reach_runner_or_duplexagent() {
+    let dir = manifest().join("src/multi_agent");
+    let mut files = Vec::new();
+    rust_files(&dir, &mut files);
+    if files.is_empty() {
+        return; // M07 之前模块尚未落地
+    }
+
+    let mut violations = Vec::new();
+    for file in &files {
+        let src =
+            fs::read_to_string(file).unwrap_or_else(|e| panic!("read {}: {e}", file.display()));
+        for (lineno, line) in code_lines(&src) {
+            for forbidden in ["crate::runner", "crate::duplexagent"] {
+                if line.contains(forbidden) {
+                    violations.push(format!("{}:{lineno}: {line}", file.display()));
+                }
+            }
+        }
+    }
+
+    assert!(
+        violations.is_empty(),
+        "multi_agent 出现被禁的依赖（方案 §3.3 断言 1/4，{} 处）：\n{}",
+        violations.len(),
+        violations.join("\n")
+    );
+}
+
+/// 断言 4（反向，= 规则 §6 断言九）：带内边不得反向外溢——`single_agent` /
+/// `duplexagent` 不得引用 `crate::multi_agent`。
+#[test]
+fn intra_band_edge_must_not_leak_backwards() {
+    let mut files = Vec::new();
+    for dir in ["src/single_agent", "src/duplexagent"] {
+        rust_files(&manifest().join(dir), &mut files);
+    }
+
+    let mut violations = Vec::new();
+    for file in &files {
+        let src =
+            fs::read_to_string(file).unwrap_or_else(|e| panic!("read {}: {e}", file.display()));
+        for (lineno, line) in code_lines(&src) {
+            if line.contains("crate::multi_agent") {
+                violations.push(format!("{}:{lineno}: {line}", file.display()));
+            }
+        }
+    }
+
+    assert!(
+        violations.is_empty(),
+        "带内边反向外溢（规则 §6 断言九，{} 处）：\n{}",
+        violations.len(),
+        violations.join("\n")
+    );
+}
+
+/// 断言 2：`session/agent_team.rs` 不得依赖第 3 层以上（controller / 第 4 层 /
+/// runner / multi_agent / graph 等）。文件在 M06 落地前跳过。
+#[test]
+fn agent_team_session_must_not_depend_on_upper_layers() {
+    let path = manifest().join("src/session/agent_team.rs");
+    if !path.exists() {
+        return; // M06 之前尚未落地
+    }
+    let src = fs::read_to_string(&path).unwrap_or_else(|e| panic!("read {}: {e}", path.display()));
+
+    let mut violations = Vec::new();
+    for (lineno, line) in code_lines(&src) {
+        for forbidden in [
+            "crate::controller",
+            "crate::single_agent",
+            "crate::duplexagent",
+            "crate::multi_agent",
+            "crate::runner",
+            "crate::workflow",
+            "crate::graph",
+            "crate::a2a",
+        ] {
+            if line.contains(forbidden) {
+                violations.push(format!("{}:{lineno}: {line}", path.display()));
+            }
+        }
+    }
+
+    assert!(
+        violations.is_empty(),
+        "session/agent_team.rs 依赖了上层（方案 §3.3 断言 2，{} 处）：\n{}",
+        violations.len(),
+        violations.join("\n")
+    );
+}

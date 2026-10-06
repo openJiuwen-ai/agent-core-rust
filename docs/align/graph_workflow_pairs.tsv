@@ -1,0 +1,110 @@
+# graph / workflow 移植映射表（Python → Rust）
+#
+# 为什么单独一份: 既有 Java 批的镜像表（`java_rust_pairs.tsv`，2026-10-05 已删）基准是 openjiuwen_extension
+# （Java），而本批的实现来源是 **Python** `openjiuwen/core/{graph,workflow}`（v0.1.19）。
+# 两批文件不重叠，混进同一张表会污染既有 /loop 循环的进度统计。
+#
+# 列: python_rel <TAB> rust_rel <TAB> status
+#   python_rel — 相对 `openjiuwen/core/`（Python 基准仓）
+#   rust_rel   — 相对 `crates/openjiuwen-core/src/`（本仓）；`-` 表示无对应
+#   status     — planned   待实施
+#                aligned   已对齐（Rust 侧已实现并通过对应测试）
+#                superseded 被目录化替换（原单文件 → 新目录）
+#                noport    明确不移植（死代码/Java 特有/不可移植）
+#
+# 维护规则: 每完成一个 commit（见设计稿 §11.7），把对应行的 planned 改为 aligned。
+# 校验: `bash docs/align/validate_graph_workflow_pairs.sh`
+
+# ===== graph/pregel（阶段 1，自包含引擎）=====
+graph/pregel/constants.py	graph/pregel/constants.rs	aligned
+graph/pregel/config.py	graph/pregel/config.rs	aligned
+graph/pregel/base.py	graph/pregel/base.rs	aligned
+graph/pregel/channels.py	graph/pregel/channels.rs	aligned
+graph/pregel/router.py	graph/pregel/router.rs	aligned
+graph/pregel/builder.py	graph/pregel/builder.rs	aligned
+graph/pregel/task.py	graph/pregel/task.rs	aligned
+graph/pregel/engine.py	graph/pregel/engine.rs	aligned
+
+# ===== graph/store（阶段 1/2）=====
+graph/store/base.py	graph/store/base.rs	aligned
+graph/store/inmemory.py	graph/store/inmemory.rs	aligned
+graph/store/serde.py	-	noport
+
+# ===== graph 根（阶段 3/5）=====
+graph/executable.py	graph/executable.rs	aligned
+graph/base.py	graph/base.rs	aligned
+graph/atomic_node.py	graph/executable.rs	aligned
+graph/vertex.py	graph/vertex.rs	aligned
+graph/graph.py	graph/graph.rs	aligned
+graph/graph_state.py	-	noport
+
+# ===== graph/stream_actor（阶段 4）=====
+graph/stream_actor/base.py	graph/stream_actor/base.rs	aligned
+graph/stream_actor/manager.py	graph/stream_actor/manager.rs	aligned
+
+# ===== graph/visualization（阶段 8；Python 侧在 graph 下，Rust 侧归 workflow）=====
+# `visualization/__init__.py` 是空文件，四个 dataclass 各自逐文件对齐；
+# `to_mermaid()` 的文本渲染落在 mermaid.rs（上游调用第三方 mermaid-py 0.8.3，
+# 本仓按字节复刻），`mermaid.ink` 的 PNG/SVG 不移植（见 mod.rs）。
+graph/visualization/drawable.py	workflow/visualization/drawable.rs	aligned
+graph/visualization/drawable_edge.py	workflow/visualization/drawable_edge.rs	aligned
+graph/visualization/drawable_graph.py	workflow/visualization/drawable_graph.rs	aligned
+graph/visualization/drawable_node.py	workflow/visualization/drawable_node.rs	aligned
+graph/visualization/drawable_subgraph_node.py	workflow/visualization/drawable_subgraph_node.rs	aligned
+-	workflow/visualization/mermaid.rs	aligned
+
+# ===== Rust 侧新增（Python 无逐文件对应）=====
+-	graph/io.rs	aligned
+-	graph/error.rs	aligned
+-	graph/hooks.rs	aligned
+-	graph/stream_topology.rs	aligned
+
+# ===== 既有 Rust 骨架（被目录化替换）=====
+-	graph/pregel.rs	superseded
+-	graph/store.rs	superseded
+-	graph/stream_actor.rs	superseded
+
+# ===== workflow 根（阶段 6）=====
+workflow/base.py	workflow/base.rs	aligned
+workflow/workflow_config.py	workflow/config.rs	aligned
+workflow/workflow.py	workflow/workflow.rs	aligned
+workflow/_workflow.py	workflow/engine.rs	aligned
+-	workflow/workflow_config.rs	superseded
+-	workflow/workflow_spec.rs	superseded
+
+# ===== workflow/components（阶段 7）=====
+workflow/components/component.py	workflow/components/component.rs	aligned
+workflow/components/base.py	workflow/components/base.rs	aligned
+workflow/components/condition/condition.py	workflow/components/condition/condition.rs	aligned
+workflow/components/condition/expression.py	workflow/components/condition/expression.rs	aligned
+workflow/components/condition/array.py	workflow/components/condition/array.rs	aligned
+workflow/components/condition/number.py	workflow/components/condition/number.rs	aligned
+workflow/components/flow/start_comp.py	workflow/components/flow/start_comp.rs	aligned
+workflow/components/flow/end_comp.py	workflow/components/flow/end_comp.rs	aligned
+workflow/components/flow/branch_comp.py	workflow/components/flow/branch_comp.rs	aligned
+workflow/components/flow/branch_router.py	workflow/components/flow/branch_router.rs	aligned
+workflow/components/flow/workflow_comp.py	workflow/components/flow/workflow_comp.rs	aligned
+workflow/components/flow/loop/loop_comp.py	workflow/components/flow/loop/loop_comp.rs	aligned
+workflow/components/flow/loop/callback/loop_callback.py	workflow/components/flow/loop/callback/loop_callback.rs	aligned
+workflow/components/flow/loop/callback/intermediate_loop_var.py	workflow/components/flow/loop/callback/intermediate_loop_var.rs	aligned
+workflow/components/flow/loop/callback/output.py	workflow/components/flow/loop/callback/output.rs	aligned
+workflow/components/llm/llm_comp.py	workflow/components/llm/llm_comp.rs	aligned
+workflow/components/llm/questioner_comp.py	workflow/components/llm/questioner_comp.rs	aligned
+workflow/components/llm/intent_detection_comp.py	workflow/components/llm/intent_detection_comp.rs	aligned
+workflow/components/llm/react/react_component.py	workflow/components/llm/react/react_component.rs	aligned
+workflow/components/llm/react/react_config.py	workflow/components/llm/react/react_config.rs	aligned
+workflow/components/llm/react/react_executable.py	workflow/components/llm/react/react_executable.rs	aligned
+workflow/components/resource/knowledge_retrieval_comp.py	workflow/components/resource/knowledge_retrieval_comp.rs	aligned
+# Rust-only: `retrieval` 子系统的被 mock 接缝（`create_vector_store` /
+# `OpenAIEmbedding` / `SimpleKnowledgeBase` / `retrieve_multi_kb_with_source`）
+# 收敛成的注入 trait + 数据模型。上游没有对应文件——它对应的是
+# `openjiuwen/core/retrieval/`（84 文件，不移植），见结构规则 §3。
+# Rust-only：`memory` 子系统的被 mock 接缝（`MockMemory(LongTermMemory)`）收敛成的注入
+# trait + 数据模型（`memory/long_term_memory.py` 的 `LongTermMemory`/`MemInfo`/`MemResult`）。
+# 上游 `memory/`（104 文件）不在 graph/workflow 范围内，不移植 —— 同 `retrieval_backend.rs`。
+-	workflow/components/resource/long_term_memory.rs	aligned
+-	workflow/components/resource/retrieval_backend.rs	aligned
+workflow/components/resource/memory_retrieval_comp.py	workflow/components/resource/memory_retrieval_comp.rs	aligned
+workflow/components/resource/memory_write_comp.py	workflow/components/resource/memory_write_comp.rs	aligned
+workflow/components/tool/tool_comp.py	workflow/components/tool/tool_comp.rs	aligned
+workflow/components/tool/http/http_request_component.py	workflow/components/tool/http/http_request_component.rs	aligned

@@ -1,5 +1,11 @@
 # Java ↔ Rust 对齐进度
 
+> **已停用，仅存档（2026-10-05）。** 本表与同日删除的 `java_rust_pairs.tsv`
+> 同源同基准（`generate_inventory.sh`，基准 `openjiuwen_extension`），故其中
+> `aligned` 行的可信度同已失效的那份，**不得据此判定 Rust 侧现状**。现行对照
+> 以分表为准：`memory_pairs.tsv` / `store_pairs.tsv` / `graph_workflow_pairs.tsv`
+> / `multi_agent_pairs.tsv`。
+
 生成时间: 2026-09-10 05:50:55。unchecked=待逐对对比, aligned=已对齐, adaptation=已对齐(有文档化适配), ambiguous=归一化重名待人工确认, no-mirror=rust 无镜像。
 
 | # | java 文件 | rust 文件 | 状态 |

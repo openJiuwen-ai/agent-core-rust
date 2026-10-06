@@ -10,12 +10,23 @@
 //! Java `SSLContext` is replaced by `reqwest::ClientBuilder` (the rust HTTP
 //! client owns its TLS configuration). `create_*_ssl_context` return a
 //! configured `ClientBuilder` ready to `.build()`.
+//!
+//! The one constant here that is *not* Java-side is [`AES_KEY_LENGTH`], which
+//! mirrors Python `common/security/crypt_utils.py:16` — the memory engine's
+//! `crypto_key` validation (`memory/long_term/config.rs`) and its
+//! `AesStorageCodec` both need it, and upstream keeps the two in the same
+//! `common.security` package, so the port keeps them in the same module.
 
 use crate::common::exception::{build_error, build_error_with_cause, BaseError, StatusCode};
 use reqwest::{Certificate, ClientBuilder};
 use std::path::PathBuf;
 
 const MAX_CERT_SIZE: u64 = 1024 * 1024;
+
+/// Python `AES_KEY_LENGTH` (`common/security/crypt_utils.py:16`) — the AES-256
+/// key size in bytes. A memory `crypto_key` is either empty (encryption off)
+/// or exactly this long.
+pub const AES_KEY_LENGTH: usize = 32;
 
 /// SSL configuration resolved from environment (mirrors Java `getSslConfig`).
 #[derive(Debug, Clone, PartialEq, Eq)]

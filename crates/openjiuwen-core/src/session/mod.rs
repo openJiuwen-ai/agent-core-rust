@@ -1,6 +1,7 @@
 // 子模块一律 crate 内可见：外部只走下面的摊平门面（§14），
 // crate 内部 `crate::session::xxx::` 深路径不受影响。
 pub(crate) mod agent_session;
+pub(crate) mod agent_team;
 pub(crate) mod callback;
 pub(crate) mod config;
 pub(crate) mod constants;
@@ -24,7 +25,11 @@ pub(crate) mod utils;
 // —— 公开门面：session 对外只暴露下列条目（外部消费方 + 签名闭包）——
 
 // 会话构造与实体（session::session 削减为 session::）
-pub use self::session::{create_agent_session, Session};
+pub use self::session::{create_agent_session, create_workflow_session, Session};
+
+// 团队会话（Python `session/agent_team.py`）：TeamSession 全公开面 +
+// create_agent_team_session 入口
+pub use self::agent_team::{create_agent_team_session, TeamSession};
 
 // 流式
 pub use stream::{OutputSchema, StreamMode, TraceSchema};

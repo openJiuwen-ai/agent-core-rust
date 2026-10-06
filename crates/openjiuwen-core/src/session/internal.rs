@@ -30,11 +30,13 @@ use uuid::Uuid;
 
 use crate::graph::ActorManager;
 use crate::session::callback::CallbackManager;
+use crate::session::interaction::InteractiveInput;
 use crate::store::checkpoint::{
     get_default_checkpointer, CheckpointSession, SharedCheckpointer,
 };
 use crate::session::config::Config;
-use crate::common::exception::BaseError;
+use crate::common::constants::INTERACTIVE_INPUT;
+use crate::common::exception::{build_error, BaseError, StatusCode};
 use crate::session::state_traits::{
     InMemoryState, RecoverableState, State, WorkflowCommitState,
 };
@@ -118,6 +120,24 @@ pub trait BaseSession: CheckpointSession {
     fn node_id(&self) -> Option<&str> {
         None
     }
+    /// The node-scoped view of this session when it IS a `NodeSession`
+    /// (Python `isinstance(session, NodeSession)` — the component layer's
+    /// session type-gate, `workflow/components/component.py:96,102,110,118`).
+    /// `None` for every non-node session. Promoted-probe convention (same
+    /// section as `node_id`); the returned handle is cheap to clone (all
+    /// `Arc`/`String` fields) — C26.
+    fn as_node_session(&self) -> Option<&NodeSession> {
+        None
+    }
+    /// The sub-workflow view of this session when it IS a
+    /// `SubWorkflowSession` (Python `isinstance(session, SubWorkflowSession)`
+    /// — the `Workflow.compile` nesting-depth gate, `_workflow.py:295-303`).
+    /// `None` for every other session; `as_node_session()`'s sibling in the
+    /// promoted-probe convention (a `SubWorkflowSession` answers BOTH, since
+    /// it composes a `NodeSession`) — C28.
+    fn as_sub_workflow_session(&self) -> Option<&SubWorkflowSession> {
+        None
+    }
     /// Node type (NodeSession only).
     fn node_type(&self) -> Option<&str> {
         None
@@ -187,6 +207,120 @@ impl<'a> TraceSession for BaseTraceAdapter<'a> {
     fn current_span(&self) -> Option<SpanKind> {
         self.0.current_span()
     }
+}
+
+// ---------------------------------------------------------------------------
+// Interactive-resume helper (C42)
+// ---------------------------------------------------------------------------
+
+/// Seed one node's `INTERACTIVE_INPUT` queue from a resumed `user_inputs`
+/// entry (Python `WorkflowStorage.recover`, `checkpointer/inmemory.py:480-487`):
+///
+/// ```python
+/// node_session = NodeSession(session, node_id)
+/// interactive_input = node_session.state().get(INTERACTIVE_INPUT)
+/// if isinstance(interactive_input, list):
+///     interactive_input.append(value)
+///     node_session.state().update({INTERACTIVE_INPUT: interactive_input})
+/// else:
+///     node_session.state().update({INTERACTIVE_INPUT: [value]})
+/// ```
+///
+/// `NodeSession(session, node_id)` derives its scope the same way
+/// [`NodeSession::new`] does (`create_parent_id`/`create_executable_id`,
+/// `internal/workflow.py:96-101`): the parent id is the session's own
+/// executable id when the session is a node session, else empty — so a root
+/// workflow session scopes the queue under `node_id` while a sub-workflow
+/// session scopes it under `"<sub executable id>.<node_id>"`. Both consumers
+/// (`WorkflowSession` / `SubWorkflowSession`) reach the node state through
+/// their own [`BaseSession`] surface, which keeps the `instanceof` branch in
+/// `node_executable_id()`.
+///
+/// The write lands in the **comp** partition under the node's scope (the
+/// `State::update` wrapping rule), which is exactly where
+/// `WorkflowInteraction::init_interactive_inputs` reads it back from.
+///
+/// `commit` is deliberately *not* called here: Python commits once after the
+/// whole `user_inputs` loop (`session.state().commit()`), which
+/// [`route_interactive_inputs`] issues at the end.
+fn append_node_interactive_input(
+    session: &dyn BaseSession,
+    node_id: &str,
+    value: Value,
+) -> Result<(), BaseError> {
+    let parent_id = session.node_executable_id().unwrap_or("");
+    let executable_id = if parent_id.is_empty() {
+        node_id.to_string()
+    } else {
+        format!("{parent_id}.{node_id}")
+    };
+    // Python would `AttributeError` on a state without `create_node_state`;
+    // the seam's `None` is the promoted-probe shape (`create_node_state` on a
+    // non-workflow parent shares the parent state instead).
+    let node_state = session
+        .create_node_state(&executable_id, parent_id)
+        .ok_or_else(|| {
+            build_error(
+                StatusCode::SessionError,
+                "session state does not support per-node interactive input",
+            )
+        })?;
+    let key = Value::String(INTERACTIVE_INPUT.to_string());
+    let next = match node_state.get(&key) {
+        Some(Value::Array(mut list)) => {
+            list.push(value);
+            Value::Array(list)
+        }
+        // `isinstance(interactive_input, list)` is False for anything else -
+        // including an existing non-list value, which Python overwrites.
+        _ => Value::Array(vec![value]),
+    };
+    let mut data = Map::new();
+    data.insert(INTERACTIVE_INPUT.to_string(), next);
+    node_state.update(data)
+}
+
+/// Python `WorkflowStorage.recover`'s input half
+/// (`checkpointer/inmemory.py:475-488`), the session-side decode behind
+/// [`CheckpointSession::seed_interactive_inputs`]:
+///
+/// ```python
+/// if inputs.raw_inputs is not None:
+///     session.state().update_and_commit_workflow_state({INTERACTIVE_INPUT: inputs.raw_inputs})
+/// else:
+///     for node_id, value in inputs.user_inputs.items():
+///         ...append onto node_id's queue...
+///     session.state().commit()
+/// ```
+///
+/// Every step goes through the session's own `state()` / `create_node_state`,
+/// so one body serves both workflow-scoped session types (their partitions are
+/// the same `Arc`s the engine writes to). `inputs` is the
+/// `{user_inputs, raw_inputs}` wire shape; `graph::graph` and
+/// `workflow::engine` gate the resume branch on
+/// [`InteractiveInput::is_serialized_shape`], so a shape that reaches here but
+/// fails to deserialize is a malformed payload.
+fn route_interactive_inputs(session: &dyn BaseSession, inputs: &Value) -> Result<(), BaseError> {
+    let interactive = InteractiveInput::from_value(inputs.clone()).ok_or_else(|| {
+        build_error(
+            StatusCode::SessionError,
+            "malformed interactive input on workflow resume",
+        )
+    })?;
+    if let Some(raw) = interactive.raw_inputs() {
+        let mut data = Map::new();
+        data.insert(INTERACTIVE_INPUT.to_string(), raw.clone());
+        session.state().update_and_commit_workflow_state(data);
+        return Ok(());
+    }
+    // `user_inputs` iteration order is unspecified here (Python's dict order)
+    // - each entry writes an independent node scope, so the order cannot
+    // affect the result.
+    for (node_id, value) in interactive.user_inputs() {
+        append_node_interactive_input(session, node_id, value.clone())?;
+    }
+    session.state().commit();
+    Ok(())
 }
 
 // ---------------------------------------------------------------------------
@@ -381,6 +515,9 @@ impl BaseSession for NodeSession {
     fn node_id(&self) -> Option<&str> {
         Some(&self.node_id)
     }
+    fn as_node_session(&self) -> Option<&NodeSession> {
+        Some(self)
+    }
     fn node_type(&self) -> Option<&str> {
         self.node_type.as_deref()
     }
@@ -472,6 +609,23 @@ impl CheckpointSession for SubWorkflowSession {
     fn update_state(&self, data: Map<String, Value>) -> Result<(), BaseError> {
         self.node.update_state(data)
     }
+    // ---- interactive-resume primitives (C42) ----
+    //
+    // A sub-workflow session reaches `pre_workflow_execute` too: Python
+    // `_sub_invoke` forwards `kwargs.get(CONFIG_KEY)`, which is usually None,
+    // and `CompiledGraph._invoke` reads `config is None` as `is_main`
+    // (`workflow.py:601-603`, `graph.py:319-321`). The node state reached by
+    // `self.node.state()` shares the parent's four partition `Arc`s, so every
+    // primitive below lands on the same buffers the root session sees.
+    fn state_updates_map(&self) -> Option<Map<String, Value>> {
+        self.node.state.get_updates()
+    }
+    fn set_state_updates_map(&self, updates: Map<String, Value>) {
+        self.node.state.set_updates(updates)
+    }
+    fn seed_interactive_inputs(&self, inputs: &Value) -> Result<(), BaseError> {
+        route_interactive_inputs(self, inputs)
+    }
     fn force_delete_workflow_state(&self) -> bool {
         self.node.force_delete_workflow_state()
     }
@@ -536,6 +690,17 @@ impl BaseSession for SubWorkflowSession {
     fn node_id(&self) -> Option<&str> {
         self.node.node_id()
     }
+    /// Python `SubWorkflowSession extends NodeSession` (session/internal/
+    /// workflow.py:187) — the isinstance probe for the composed node view
+    /// answers `Some` here, unlike a bare node-less session (C28 fidelity fix;
+    /// C26 shipped the trait default).
+    fn as_node_session(&self) -> Option<&NodeSession> {
+        Some(&self.node)
+    }
+    /// Python `isinstance(session, SubWorkflowSession)` (`_workflow.py:295`).
+    fn as_sub_workflow_session(&self) -> Option<&SubWorkflowSession> {
+        Some(self)
+    }
     fn node_type(&self) -> Option<&str> {
         self.node.node_type()
     }
@@ -554,11 +719,21 @@ impl BaseSession for SubWorkflowSession {
 /// Workflow session. Mirrors Java `internal.WorkflowSession`. Owns its config
 /// (fresh; `config()` delegates to the parent when one is present), a
 /// `WorkflowCommitState`, callback manager, and the settable tracer /
-/// stream-writer-manager / actor-manager / workflow-id. Settable fields are
-/// PLAIN (not behind a `Mutex`) so the borrowed `BaseSession` accessors
-/// (`tracer() -> Option<&Tracer>` etc.) can return stable references; setters
-/// therefore take `&mut self` and must run before the session is `Arc`-shared
-/// (the engine constructs-then-shares, matching Java's field-mutation window).
+/// stream-writer-manager / actor-manager / workflow-id.
+///
+/// The tracer / stream-writer-manager fields are PLAIN (not behind a
+/// `Mutex`) so the borrowed `BaseSession` accessors (`tracer() ->
+/// Option<&Tracer>` etc.) can return stable references; those setters take
+/// `&mut self` and must run before the session is `Arc`-shared (the engine
+/// constructs-then-shares, matching Java's field-mutation window).
+///
+/// `actor_manager` is the exception: the actor manager is built FROM the
+/// session (`StreamActorManager::new(.., session: &Arc<dyn BaseSession>)`), so
+/// its setter necessarily runs after the session is already `Arc`-shared —
+/// and an outstanding `Weak` in the manager blocks `Arc::get_mut`. The field
+/// is therefore interior-mutable with a `&self` setter, mirroring
+/// [`SubWorkflowSession`] (and Java's `setActorManager`, which ignores a
+/// second call).
 pub struct WorkflowSession {
     session_id: String,
     parent: Option<Arc<dyn BaseSession>>,
@@ -567,7 +742,7 @@ pub struct WorkflowSession {
     callback_manager: Arc<CallbackManager>,
     stream_writer_manager: Option<Arc<StreamWriterManager>>,
     tracer: Option<Arc<Tracer>>,
-    actor_manager: Option<Arc<dyn ActorManager>>,
+    actor_manager: Mutex<Option<Arc<dyn ActorManager>>>,
     workflow_id: String,
     checkpointer: SharedCheckpointer,
 }
@@ -609,7 +784,7 @@ impl WorkflowSession {
             callback_manager,
             stream_writer_manager: None,
             tracer: None,
-            actor_manager: None,
+            actor_manager: Mutex::new(None),
             workflow_id: wf_id,
             checkpointer,
         }
@@ -650,13 +825,44 @@ impl WorkflowSession {
     pub fn set_tracer(&mut self, tracer: Arc<Tracer>) {
         self.tracer = Some(tracer);
     }
-    /// Java `setActorManager`.
-    pub fn set_actor_manager(&mut self, am: Arc<dyn ActorManager>) {
-        self.actor_manager = Some(am);
+    /// Java `setActorManager` (Python `WorkflowSession.set_actor_manager`,
+    /// session/internal/workflow.py:44-47): a second call is ignored — the
+    /// `&self` shape (not `&mut`) is what lets the engine install a manager
+    /// built from the already-`Arc`-shared session.
+    pub fn set_actor_manager(&self, am: Arc<dyn ActorManager>) {
+        if let Ok(mut m) = self.actor_manager.lock() {
+            if m.is_none() {
+                *m = Some(am);
+            }
+        }
     }
     /// Java `setWorkflowId`.
     pub fn set_workflow_id(&mut self, workflow_id: &str) {
         self.workflow_id = workflow_id.to_string();
+    }
+
+    // ---- Arc handles ----
+    //
+    // `BaseSession`'s borrowed accessors (`tracer() -> Option<&Tracer>`) are
+    // the trait surface; the engine's session wiring needs owned `Arc`s
+    // (`Tracer::init(swm: Arc<_>, cm: Arc<_>)`). These inherent accessors are
+    // the Rust-native way to lend the owned handles without cloning the
+    // manager itself. C28.
+
+    /// The callback manager as an `Arc` (`Tracer::init` needs one).
+    pub fn callback_manager_arc(&self) -> Arc<CallbackManager> {
+        self.callback_manager.clone()
+    }
+
+    /// The stream-writer manager as an `Arc` (`None` before
+    /// `set_stream_writer_manager`).
+    pub fn stream_writer_manager_arc(&self) -> Option<Arc<StreamWriterManager>> {
+        self.stream_writer_manager.clone()
+    }
+
+    /// The tracer as an `Arc` (`None` until `set_tracer`).
+    pub fn tracer_arc(&self) -> Option<Arc<Tracer>> {
+        self.tracer.clone()
     }
 }
 
@@ -672,6 +878,22 @@ impl CheckpointSession for WorkflowSession {
     }
     fn update_state(&self, data: Map<String, Value>) -> Result<(), BaseError> {
         self.state.update(data)
+    }
+    // ---- interactive-resume primitives (C42) ----
+    //
+    // `WorkflowStorage.save`/`recover` (`checkpointer/inmemory.py:456-497`)
+    // round trip three things: the assembled state map (above), the per-node
+    // interaction queues an `InteractiveInput` feeds, and the pending-commit
+    // buffers. Every one of them rides the same `WorkflowCommitState` the
+    // session owns.
+    fn state_updates_map(&self) -> Option<Map<String, Value>> {
+        Some(self.state.get_updates())
+    }
+    fn set_state_updates_map(&self, updates: Map<String, Value>) {
+        self.state.set_updates(updates)
+    }
+    fn seed_interactive_inputs(&self, inputs: &Value) -> Result<(), BaseError> {
+        route_interactive_inputs(self, inputs)
     }
     fn force_delete_workflow_state(&self) -> bool {
         match &self.parent {
@@ -713,10 +935,10 @@ impl BaseSession for WorkflowSession {
         self
     }
     fn actor_manager(&self) -> Option<Arc<dyn ActorManager>> {
-        self.actor_manager.clone()
+        self.actor_manager.lock().ok().and_then(|m| m.clone())
     }
     fn close(&self) {
-        if let Some(am) = &self.actor_manager {
+        if let Some(am) = self.actor_manager() {
             am.shutdown();
         }
     }
@@ -745,11 +967,43 @@ mod tests {
     struct RecordingActor {
         shutdown_called: Arc<AtomicBool>,
     }
+    #[async_trait::async_trait]
     impl ActorManager for RecordingActor {
         fn shutdown(&self) {
             self.shutdown_called.store(true, Ordering::SeqCst);
         }
         fn await_completion(&self) {}
+        fn sub_workflow_stream(
+            &self,
+        ) -> Result<crate::session::stream_emitter::AsyncStreamQueue, BaseError> {
+            Err(crate::graph::stream_actor::not_sub_graph_error())
+        }
+        fn mark_producer_done(&self, _producer_id: &str) {}
+        async fn produce(
+            &self,
+            _producer_id: &str,
+            _content: Value,
+            _ability: crate::graph::io::ComponentAbility,
+            _first_frame: bool,
+        ) -> Result<(), BaseError> {
+            Ok(())
+        }
+        async fn end_message(
+            &self,
+            _producer_id: &str,
+            _ability: crate::graph::io::ComponentAbility,
+        ) -> Result<(), BaseError> {
+            Ok(())
+        }
+        async fn consume(
+            &self,
+            _consumer_id: &str,
+            _ability: crate::graph::io::ComponentAbility,
+            _schema: Option<&Value>,
+            _cb: Option<crate::graph::stream_actor::StreamCb>,
+        ) -> Result<crate::graph::executable::InputValue, BaseError> {
+            Ok(crate::graph::executable::InputValue::Value(Value::Null))
+        }
     }
 
     /// Test-only base session. Replicates the AgentSession lineage defaults a
@@ -990,6 +1244,128 @@ mod tests {
         assert_eq!(adapter.executable_id(), wf.session_id());
         assert!(adapter.tracer().is_none());
         assert_eq!(adapter.skip_trace(), wf.skip_trace());
+    }
+
+    // ---- C42: the interactive-resume seam on workflow-scoped sessions ----
+
+    /// `state_updates_map` / `set_state_updates_map` round-trip the pending
+    /// commit buffers Python's `WorkflowStorage.save`/`recover` dump and load
+    /// (`session/checkpointer/inmemory.py:456-497`).
+    #[test]
+    fn workflow_session_pending_updates_round_trip() {
+        let wf = WorkflowSession::root(Some("wf-upd"));
+        let cp = wf.as_checkpoint_session();
+        // A fresh workflow state exposes the four (empty) update channels -
+        // `WorkflowCommitState.get_updates` always returns all four keys.
+        let initial = cp.state_updates_map().expect("workflow state has updates");
+        assert_eq!(initial.len(), 4);
+
+        let mut updates = Map::new();
+        updates.insert(
+            crate::session::state_traits::GLOBAL_STATE_UPDATES_KEY.to_string(),
+            json!({"n": [{"x": 1}]}),
+        );
+        cp.set_state_updates_map(updates);
+        let restored = cp.state_updates_map().expect("updates");
+        assert_eq!(
+            restored.get(crate::session::state_traits::GLOBAL_STATE_UPDATES_KEY),
+            Some(&json!({"n": [{"x": 1}]}))
+        );
+    }
+
+    /// A resumed `user_inputs` entry appends to that node's `INTERACTIVE_INPUT`
+    /// queue — Python `recover`'s `isinstance(interactive_input, list)` branch
+    /// (`inmemory.py:481-487`) — and a second entry appends rather than
+    /// replaces.
+    #[test]
+    fn workflow_session_seed_user_inputs_appends_to_node_queue() {
+        let wf = WorkflowSession::root(Some("wf-seed"));
+        let cp = wf.as_checkpoint_session();
+        cp.seed_interactive_inputs(
+            &json!({"user_inputs": {"a": {"aa": "any key"}}, "raw_inputs": null}),
+        )
+        .unwrap();
+
+        let node_state = wf.create_node_state("a", "").expect("node state");
+        assert_eq!(
+            node_state.get(&json!(INTERACTIVE_INPUT)),
+            Some(json!([{"aa": "any key"}]))
+        );
+
+        cp.seed_interactive_inputs(
+            &json!({"user_inputs": {"a": {"aa": "next"}}, "raw_inputs": null}),
+        )
+        .unwrap();
+        assert_eq!(
+            node_state.get(&json!(INTERACTIVE_INPUT)),
+            Some(json!([{"aa": "any key"}, {"aa": "next"}]))
+        );
+    }
+
+    /// `raw_inputs` takes the other branch: merged into the **workflow**
+    /// partition and committed (`inmemory.py:475-478`), leaving node queues
+    /// untouched.
+    #[test]
+    fn workflow_session_seed_raw_inputs_goes_to_workflow_partition() {
+        let wf = WorkflowSession::root(Some("wf-raw"));
+        let cp = wf.as_checkpoint_session();
+        cp.seed_interactive_inputs(&json!({"user_inputs": {}, "raw_inputs": {"q": "hi"}}))
+            .unwrap();
+
+        assert_eq!(
+            wf.state().get_workflow(&json!(INTERACTIVE_INPUT)),
+            Some(json!({"q": "hi"}))
+        );
+    }
+
+    /// A malformed envelope (neither a valid `InteractiveInput` shape nor
+    /// decodable) errors rather than silently dropping the caller's input.
+    #[test]
+    fn workflow_session_seed_malformed_inputs_errors() {
+        let wf = WorkflowSession::root(Some("wf-bad"));
+        let cp = wf.as_checkpoint_session();
+        assert!(cp
+            .seed_interactive_inputs(&json!(["not", "an", "envelope"]))
+            .is_err());
+    }
+
+    /// `SubWorkflowSession` reaches `pre_workflow_execute` too (its state is a
+    /// node-scoped `WorkflowCommitState`), so it routes a resumed input the
+    /// same way and exposes the same pending-updates surface.
+    #[test]
+    fn sub_workflow_session_routes_interactive_inputs() {
+        let parent: Arc<dyn BaseSession> =
+            Arc::new(WorkflowSession::root(Some("wf-sub"))) as Arc<dyn BaseSession>;
+        let sub = SubWorkflowSession::with_id(parent, "sub-1", "sub-wf");
+        let cp = sub.as_checkpoint_session();
+        cp.seed_interactive_inputs(&json!({"user_inputs": {"n": 7}, "raw_inputs": null}))
+            .unwrap();
+
+        // The queue lives under the derived executable id (`node_executable_id`
+        // is the inner NodeSession's id, so `sub-1.n`) - same derivation
+        // `append_node_interactive_input` performs.
+        let parent_id = sub.node_executable_id().unwrap_or("");
+        let executable_id = if parent_id.is_empty() {
+            "n".to_string()
+        } else {
+            format!("{parent_id}.n")
+        };
+        let node_state = sub
+            .create_node_state(&executable_id, parent_id)
+            .expect("node state");
+        assert_eq!(node_state.get(&json!(INTERACTIVE_INPUT)), Some(json!([7])));
+
+        let mut updates = Map::new();
+        updates.insert(
+            crate::session::state_traits::GLOBAL_STATE_UPDATES_KEY.to_string(),
+            json!({"n": [{"x": 1}]}),
+        );
+        cp.set_state_updates_map(updates);
+        let restored = cp.state_updates_map().expect("updates");
+        assert_eq!(
+            restored.get(crate::session::state_traits::GLOBAL_STATE_UPDATES_KEY),
+            Some(&json!({"n": [{"x": 1}]}))
+        );
     }
 }
 

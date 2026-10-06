@@ -15,6 +15,7 @@
 use serde_json::{Map, Value};
 
 use crate::common::exception::BaseError;
+use crate::graph::error::GraphInterrupt;
 use crate::session::config::Config;
 use crate::session::constants::{INDEX, LOOP_ID};
 use crate::session::state::SessionState;
@@ -290,6 +291,25 @@ pub fn trace_error(session: &dyn TraceSession, error: BaseError) {
     }));
 }
 
+/// `traceError` with a `GraphInterrupt` — the interrupt twin of
+/// [`trace_error`]. Python's single `trace_error(session, error)` accepts any
+/// `Exception`, and the graph vertex's `__call__` hands it `GraphInterrupt`
+/// (an `Exception` subclass) on the interrupt path; the handler then records
+/// an INTERRUPTED span instead of an error (Java's
+/// `exception instanceof GraphInterrupt` branch).
+pub fn trace_interrupt(session: &dyn TraceSession, interrupt: &GraphInterrupt) {
+    let tracer = match tracer_of(session) {
+        Some(t) => t,
+        None => return,
+    };
+    let _ = tracer.trigger(&TracerEvent::Workflow(WorkflowEvent::Invoke {
+        invoke_id: session.executable_id().to_string(),
+        parent_node_id: session.parent_id().to_string(),
+        on_invoke_data: None,
+        exception: Some(TraceException::GraphInterrupt(interrupt.clone())),
+    }));
+}
+
 /// `traceComponentInteractiveInputs` -> `on_interact`.
 pub fn trace_component_interactive_inputs(session: &dyn TraceSession, inputs: Value, send: bool) {
     let tracer = match tracer_of(session) {
@@ -459,6 +479,21 @@ mod tests {
         let span = s.tracer.get_workflow_span("node-9", "parent-1").unwrap();
         assert!(span.base.error.is_some());
         assert_eq!(span.base.status.as_deref(), Some("error"));
+    }
+
+    #[test]
+    fn trace_interrupt_records_interrupted_not_error() {
+        // Python's trace_error accepts GraphInterrupt; the handler marks the
+        // span INTERRUPTED rather than recording an error.
+        let s = make_session();
+        trace_component_begin(&s, vec![]);
+        let gi = GraphInterrupt::with_value(crate::graph::error::Interrupt::new(
+            serde_json::json!("wait_user_inputs"),
+        ));
+        trace_interrupt(&s, &gi);
+        let span = s.tracer.get_workflow_span("node-9", "parent-1").unwrap();
+        assert!(span.base.error.is_none());
+        assert_eq!(span.base.status.as_deref(), Some("interrupted"));
     }
 
     #[test]

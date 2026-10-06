@@ -389,6 +389,11 @@ impl Tool for RestfulApi {
             format!("card.url={}", self.url),
         ))]
     }
+
+    /// `isinstance(self, RestfulApi)` — see `Tool::is_restful_api`. (C36.1)
+    fn is_restful_api(&self) -> bool {
+        true
+    }
 }
 
 /// Append query params to a URL. Mirrors Java `appendQueryParams`. Array
@@ -601,5 +606,13 @@ mod tests {
             r[0].as_ref().unwrap_err().status(),
             StatusCode::ToolStreamNotSupported
         );
+    }
+
+    /// `isinstance(self, RestfulApi)` — the result-dialect probe
+    /// `tool_comp.py:92` reads (C36.1).
+    #[test]
+    fn is_restful_api_probe() {
+        let api = RestfulApi::new(card("http://example.com/a", "POST")).unwrap();
+        assert!(api.is_restful_api());
     }
 }

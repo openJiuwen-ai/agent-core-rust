@@ -414,10 +414,17 @@ public class AbilityManager {
         } else if (workflows.containsKey(toolName)) {
             WorkflowCard workflowCard = workflows.get(toolName);
             String workflowId = workflowCard.getId() != null ? workflowCard.getId() : workflowCard.getName();
-            // Runner.runWorkflow is not yet ported to agent-core-rust; surface a clear error
-            // instead of crashing the ReAct loop. (Workflow execution is a deferred core gap.)
-            throw buildExecutionError(toolCall,
-                    "Workflow execution not yet ported to agent-core-rust: " + workflowId);
+            try {
+                // The workflow must be registered in resourceMgr (Runner.runWorkflow
+                // resolves the id there); a miss surfaces as a BaseError below.
+                result = Runner.runWorkflow(workflowId, toolArgs, adaptSubtaskSession(session), null);
+            } catch (Exception e) {
+                String errorMsg = "Workflow execution error: "
+                        + (e instanceof BaseError be ? be.toString() : e.getMessage());
+                Loggers.AGENT.error(errorMsg);
+                Loggers.TOOL.info("Tool result: None");
+                throw buildExecutionError(toolCall, errorMsg);
+            }
         } else if (agents.containsKey(toolName)) {
             AgentCard agentCard = agents.get(toolName);
             String agentId = agentCard.getId() != null ? agentCard.getId() : agentCard.getName();
@@ -549,6 +556,20 @@ public class AbilityManager {
                 ? Runner.resourceMgr().getTool(toolId, tag, TagMatchStrategy.ALL)
                 : Runner.resourceMgr().getTool(toolId);
         return toolObj instanceof Tool tool ? tool : null;
+    }
+
+    /**
+     * Adapt the calling session for a subtask run (a workflow reached as a tool).
+     * <p>Mirrors the reference {@code AbilityManager.adaptSubtaskSession}: an
+     * {@link AgentSessionApi} is handed over as-is (the Runner asks it for its
+     * workflow session), anything else collapses to its session id — the
+     * workflow runs on a fresh session carrying that id.
+     */
+    private Object adaptSubtaskSession(Session session) {
+        if (session instanceof AgentSessionApi) {
+            return session;
+        }
+        return session != null ? session.getSessionId() : null;
     }
 
     private Object invokeTool(Tool tool, Map<String, Object> toolArgs, Session session) throws Exception {

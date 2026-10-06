@@ -81,6 +81,20 @@ impl Tracer {
         }
     }
 
+    /// Whether workflow trace handlers are registered (Python
+    /// `workflow_handler_valid`: `len(self._workflow_handlers) > 0`).
+    ///
+    /// Python populates `_workflow_handlers` in `Tracer.init`; here `init`
+    /// both sets `callback_manager` AND registers the workflow handler, so
+    /// "init has run" is the equivalent condition (before init there are no
+    /// handlers; the graph vertex layer gates every trace call on this).
+    pub fn workflow_handler_valid(&self) -> bool {
+        self.callback_manager
+            .lock()
+            .map(|cm| cm.is_some())
+            .unwrap_or(false)
+    }
+
     /// Register a per-`parent_node_id` workflow span manager + handler (Java
     /// `registerWorkflowSpanManager`). The handler is registered as
     /// `"tracer_workflow.<parent_node_id>"`.

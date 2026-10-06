@@ -14,8 +14,12 @@
 //! same state/parent via `Arc`), calls `wait_user_inputs` / `user_latest_input`,
 //! traces the returned inputs, and propagates the `GraphInterrupt` as the
 //! `Interrupt` variant (Java throws `GraphInterruptRuntimeWrapper`).
+//!
+//! The `WorkflowInteraction` is built on first use and then **cached** on the
+//! wrapper (Python `Session._interaction`, `node.py:15/45-46`) - see the
+//! `interaction` field for why a per-call rebuild is not equivalent.
 
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
 
 use serde_json::{Map, Value};
 
@@ -34,6 +38,17 @@ pub struct NodeSessionApi {
     inner: NodeSession,
     stream_mode: bool,
     description: String,
+    /// Python `self._interaction` (`node.py:15`, lazily built at `:45-46`): the
+    /// `WorkflowInteraction` is created once and **reused** for the rest of the
+    /// node invocation.
+    ///
+    /// C42 fidelity fix: rebuilding it per call is *not* equivalent. The
+    /// interaction's `idx` is what makes the second `interact` of a resumed run
+    /// interrupt (Python's `InteractiveNode4Cp` calls `interact` twice), and a
+    /// rebuild re-reads the node's queued inputs from state with a fresh
+    /// `idx = 0` — handing out the same element again and completing the run
+    /// instead of suspending it.
+    interaction: Mutex<Option<Arc<WorkflowInteraction>>>,
 }
 
 /// Error surface of `NodeSessionApi::interact` / `user_latest_input`. Java
@@ -123,12 +138,41 @@ impl NodeSessionApi {
             inner,
             stream_mode,
             description,
+            interaction: Mutex::new(None),
         }
+    }
+
+    /// Python `if self._interaction is None: self._interaction =
+    /// WorkflowInteraction(self._inner)` (`node.py:45-46`) — build once, reuse.
+    ///
+    /// A poisoned lock is recovered rather than panicked on (`into_inner`): the
+    /// guarded value is just a cache, so there is nothing to protect against
+    /// besides the poison flag itself.
+    fn workflow_interaction(&self) -> Arc<WorkflowInteraction> {
+        let mut guard = self
+            .interaction
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        if let Some(existing) = guard.as_ref() {
+            return existing.clone();
+        }
+        let session: Arc<dyn BaseSession> = Arc::new(self.inner.clone()) as Arc<dyn BaseSession>;
+        let created = Arc::new(WorkflowInteraction::new(session));
+        *guard = Some(created.clone());
+        created
     }
 
     /// `NodeSessionApi(session)` -> `new(session, false)`.
     pub fn with_session(inner: NodeSession) -> Self {
         Self::new(inner, false)
+    }
+
+    /// The stream-in flag the wrapper was built with (Python
+    /// `Session(session, stream_mode)`, node.py:14 — the interact guard reads
+    /// it; the component layer's `on_*` hooks set it per ability,
+    /// component.py:99/106/114/121). C26 accessor (Java `isStreamMode()`).
+    pub fn stream_mode(&self) -> bool {
+        self.stream_mode
     }
 
     /// Java `getInner()`.
@@ -265,16 +309,14 @@ impl NodeSessionApi {
     /// `wait_user_inputs`, trace the returned inputs, and propagate the
     /// `GraphInterrupt` as `Interrupt`.
     ///
-    /// `WorkflowInteraction` is rebuilt per call. Java caches it in a field, but
-    /// `getWorkflowInteractiveInput` (run only at construction) consumes + clears
-    /// the seeded workflow input, so a second construction finds none —
-    /// functionally identical to reusing the cached instance.
+    /// `WorkflowInteraction` is built lazily on the first call and cached for
+    /// the rest of this wrapper's life (Python `self._interaction`), so the
+    /// interaction's cursor advances across calls — see the `interaction` field.
     pub fn interact(&self, value: Value) -> Result<Value, NodeSessionInteractError> {
         if self.stream_mode {
             return Err(self.stream_mode_rejected());
         }
-        let session: Arc<dyn BaseSession> = Arc::new(self.inner.clone()) as Arc<dyn BaseSession>;
-        let interaction = WorkflowInteraction::new(session);
+        let interaction = self.workflow_interaction();
         let user_inputs = match interaction.wait_user_inputs(value) {
             Ok(v) => v,
             Err(InteractionError::Graph(g)) => return Err(NodeSessionInteractError::Interrupt(g)),
@@ -295,8 +337,7 @@ impl NodeSessionApi {
         if self.stream_mode {
             return Err(self.stream_mode_rejected());
         }
-        let session: Arc<dyn BaseSession> = Arc::new(self.inner.clone()) as Arc<dyn BaseSession>;
-        let interaction = WorkflowInteraction::new(session);
+        let interaction = self.workflow_interaction();
         let user_inputs = match interaction.user_latest_input(value) {
             Ok(v) => v,
             Err(InteractionError::Graph(g)) => return Err(NodeSessionInteractError::Interrupt(g)),

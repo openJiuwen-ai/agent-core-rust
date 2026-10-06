@@ -1,21 +1,20 @@
 //! 迁移自 `store/GraphStoreTest.java` 的 `InMemoryStore` CRUD 与 NS 前缀删除用例。
 //!
 //! Rust `openjiuwen_core::graph::store` 将 Java 的 `Store`（接口）+ `GraphStore`（装饰器）合并为
-//! 单一 `GraphStore` trait，`InMemoryStore` 为其具体实现；`GraphStoreState` 为不透明
-//! `Value` newtype（`ns`/`step`/`channelValues`/`pendingBuffer`/`pendingNode`/
-//! `nodeVersion` 字段由 Java 图引擎解释，Rust 未下沉）。
+//! 单一 `GraphStore` trait，`InMemoryStore` 为其具体实现；`GraphStoreState` 自 C13 起
+//! 是结构化 newtype（内包引擎的 `GraphState`：`ns`/`step`/`channel_values`/
+//! `pending_buffer`/`pending_node`/`node_version`），不再是 opaque `Value`。
 //!
 //! - 迁移：save/get/delete、getNotFound、deleteNonExistent、overwrite、isolation、
-//!   deleteByNsPrefix、deleteSpecificNs。
+//!   deleteByNsPrefix、deleteSpecificNs。Java 用 JSON 承载的 `step`/`data` 字段
+//!   直接映射到 `GraphState` 的 `step`/`ns` 字段。
 //! - 跳过：`testCreate` / `testCreateNullDefaults` / `testSerializeInterruptedCheckpoint` /
-//!   `testRecursiveIsolation`（依赖 `GraphStoreState` 结构化字段与 `PendingNode` /
-//!   `Message`，Rust 是不透明 `Value` newtype，无 `PendingNode`）。
+//!   `testRecursiveIsolation`（迁移时因 opaque `Value` 无法表达而跳过；C13 结构化后
+//!   理论上可补，属后续跟进，不在本次纯重构范围）。
 //! - `GraphStoreDecoratorTests`（Java `GraphStore` 装饰器）在 Rust 已折叠进 trait，
 //!   无独立装饰器对象 → 跳过。
 
-use serde_json::json;
-
-use openjiuwen_core::graph::{GraphStore, GraphStoreState, InMemoryStore};
+use openjiuwen_core::graph::{GraphStore, GraphState, GraphStoreState, InMemoryStore};
 
 // ---- InMemoryStore 基本 CRUD（Java testSaveGetDelete / testGetNotFound / testDeleteNonExistent / testOverwrite / testIsolation） ----
 
@@ -24,7 +23,14 @@ fn in_memory_store_save_get_delete() {
     // Java testSaveGetDelete
     let saver = InMemoryStore::new();
     let ns = "default";
-    saver.save("conv_123", ns, GraphStoreState::new(json!({"step": 1})));
+    saver.save(
+        "conv_123",
+        ns,
+        GraphStoreState::new(GraphState {
+            step: 1,
+            ..GraphState::default()
+        }),
+    );
     assert!(saver.get("conv_123", ns).is_some());
 
     saver.delete("conv_123", None);
@@ -48,31 +54,45 @@ fn delete_non_existent_session_is_noop() {
 
 #[test]
 fn overwrite_existing_checkpoint() {
-    // Java testOverwrite
+    // Java testOverwrite（"step"/"k" 两字段 → step + node_version 两个标记）
     let saver = InMemoryStore::new();
-    saver.save("conv1", "ns1", GraphStoreState::new(json!({"step": 1, "k": 1})));
-    saver.save("conv1", "ns1", GraphStoreState::new(json!({"step": 2, "k": 2})));
+    let mut first = GraphState {
+        step: 1,
+        ..GraphState::default()
+    };
+    first.node_version.insert("k".to_string(), 1);
+    let mut second = GraphState {
+        step: 2,
+        ..GraphState::default()
+    };
+    second.node_version.insert("k".to_string(), 2);
+    saver.save("conv1", "ns1", GraphStoreState::new(first));
+    saver.save("conv1", "ns1", GraphStoreState::new(second));
 
     let loaded = saver.get("conv1", "ns1").expect("present");
-    assert_eq!(loaded.value()["step"], json!(2));
-    assert_eq!(loaded.value()["k"], json!(2));
+    assert_eq!(loaded.value().step, 2);
+    assert_eq!(loaded.value().node_version.get("k"), Some(&2));
 }
 
 #[test]
 fn get_returns_deep_copy_isolation() {
     // Java testIsolation：get 返回深拷贝，修改拷贝不影响原存储
     let saver = InMemoryStore::new();
-    saver.save("conv1", "ns1", GraphStoreState::new(json!({"key": "original"})));
+    let mut original = GraphState::default();
+    original.ns = "original".to_string();
+    saver.save("conv1", "ns1", GraphStoreState::new(original));
 
-    // 取出返回的拷贝（owned Value），就地修改其内容。
-    let loaded = saver.get("conv1", "ns1").expect("present").into_value();
-    let mut map = loaded.as_object().cloned().expect("object");
-    map.insert("key".to_string(), json!("modified"));
+    // 取出返回的拷贝（owned GraphState），就地修改其字段。
+    let mut loaded = saver
+        .get("conv1", "ns1")
+        .expect("present")
+        .into_value();
+    loaded.ns = "modified".to_string();
 
     // 原始值应不受影响。
     assert_eq!(
-        saver.get("conv1", "ns1").unwrap().value()["key"],
-        json!("original")
+        saver.get("conv1", "ns1").unwrap().value().ns,
+        "original"
     );
 }
 
@@ -82,8 +102,12 @@ fn get_returns_deep_copy_isolation() {
 fn delete_by_ns_prefix_removes_matching_namespaces() {
     // Java testDeleteByNsPrefix：delete("apple") 移除 "apple" 与 "apple:orange"
     let saver = InMemoryStore::new();
-    saver.save("conv_123", "apple", GraphStoreState::new(json!({})));
-    saver.save("conv_123", "apple:orange", GraphStoreState::new(json!({})));
+    saver.save("conv_123", "apple", GraphStoreState::new(GraphState::default()));
+    saver.save(
+        "conv_123",
+        "apple:orange",
+        GraphStoreState::new(GraphState::default()),
+    );
     assert!(saver.get("conv_123", "apple").is_some());
     assert!(saver.get("conv_123", "apple:orange").is_some());
 
@@ -97,8 +121,8 @@ fn delete_by_ns_prefix_removes_matching_namespaces() {
 fn delete_specific_ns_leaves_others_intact() {
     // Java testDeleteSpecificNs：只删 ns1，ns2 保留
     let saver = InMemoryStore::new();
-    saver.save("conv1", "ns1", GraphStoreState::new(json!({})));
-    saver.save("conv1", "ns2", GraphStoreState::new(json!({})));
+    saver.save("conv1", "ns1", GraphStoreState::new(GraphState::default()));
+    saver.save("conv1", "ns2", GraphStoreState::new(GraphState::default()));
 
     saver.delete("conv1", Some("ns1"));
 
@@ -112,11 +136,15 @@ fn delete_specific_ns_leaves_others_intact() {
 // Java `systemtest/GraphStoreSystemTest.java`：testInMemoryStoreSaveGet /
 // testInMemoryStoreGetMissing / testInMemoryStoreOverwrite /
 // testInMemoryStoreDelete / testInMemoryStoreDeleteSession。
-// Java 的 `GraphStoreState(ns, step, data, ...)` 六字段结构在 Rust 是不透明
-// `Value` newtype，故用 `value()["data"]` 承载 step 断言语义等价。
+// Java 的 `GraphStoreState(ns, step, data, ...)` 六字段结构在 Rust 自 C13 起
+// 直接落 `GraphState` 字段，`data` 语义由 `ns` 字段承载。
 
 fn create_state(step: i64) -> GraphStoreState {
-    GraphStoreState::new(json!({"data": format!("value_{}", step)}))
+    GraphStoreState::new(GraphState {
+        step,
+        ns: format!("value_{step}"),
+        ..GraphState::default()
+    })
 }
 
 #[test]
@@ -126,8 +154,8 @@ fn in_memory_store_save_and_get() {
     store.save("session1", "ns1", create_state(1));
     store.save("session1", "ns2", create_state(2));
 
-    assert_eq!(store.get("session1", "ns1").unwrap().value()["data"], json!("value_1"));
-    assert_eq!(store.get("session1", "ns2").unwrap().value()["data"], json!("value_2"));
+    assert_eq!(store.get("session1", "ns1").unwrap().value().ns, "value_1");
+    assert_eq!(store.get("session1", "ns2").unwrap().value().ns, "value_2");
 }
 
 #[test]
@@ -144,7 +172,7 @@ fn in_memory_store_overwrite_existing_state() {
     store.save("sess", "ns", create_state(1));
     store.save("sess", "ns", create_state(5));
 
-    assert_eq!(store.get("sess", "ns").unwrap().value()["data"], json!("value_5"));
+    assert_eq!(store.get("sess", "ns").unwrap().value().ns, "value_5");
 }
 
 #[test]

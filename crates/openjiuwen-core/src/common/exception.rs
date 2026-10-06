@@ -145,10 +145,15 @@ pub enum StatusCode {
     PregelGraphNodeInvalid,
     PregelGraphEdgeInvalid,
     PregelGraphConditionEdgeInvalid,
+    PregelGraphSuperStepExecutionError,
     // ===== MultiAgent =====
     AgentGroupAddRuntimeError,
     AgentGroupCreateRuntimeError,
     AgentGroupExecutionError,
+    AgentGroupAgentNotFound,
+    AgentGroupConfigInvalid,
+    AgentGroupBusyInvalid,
+    AgentGroupStateInvalid,
     // ===== Context =====
     ContextEngineError,
     ContextMessageProcessError,
@@ -220,6 +225,11 @@ pub enum StatusCode {
     MemoryMigrateMemoryExecutionError,
     MemoryRegisterOperationValidationInvalid,
     MemoryInitError,
+    MemoryGraphLanguageInvalid,
+    MemoryGraphEmbeddingCallFailed,
+    MemoryGraphEmbedModelNotFound,
+    MemoryGraphInvokeLlmFailed,
+    MemoryGraphPromptFilesMissing,
     // ===== Toolchain =====
     ToolchainAgentParamError,
     ToolchainOptimizerBackwardExecutionError,
@@ -280,6 +290,10 @@ pub enum StatusCode {
     CommonJsonExecutionProcessError,
     CommonUrlInputInvalid,
     CommonSslCertInvalid,
+    // The memory storage codec's AES-GCM primitives (upstream
+    // `common/security/crypt_utils.py`); they carry the Common band's codes.
+    CommonEncryptionError,
+    CommonDecryptionError,
     // ===== Schema =====
     SchemaValidateInvalid,
     SchemaFormatInvalid,
@@ -431,9 +445,14 @@ impl StatusCode {
             StatusCode::PregelGraphNodeInvalid => 112101,
             StatusCode::PregelGraphEdgeInvalid => 112102,
             StatusCode::PregelGraphConditionEdgeInvalid => 112103,
+            StatusCode::PregelGraphSuperStepExecutionError => 112104,
             StatusCode::AgentGroupAddRuntimeError => 132000,
             StatusCode::AgentGroupCreateRuntimeError => 132001,
             StatusCode::AgentGroupExecutionError => 132002,
+            StatusCode::AgentGroupAgentNotFound => 132003,
+            StatusCode::AgentGroupConfigInvalid => 132004,
+            StatusCode::AgentGroupBusyInvalid => 132005,
+            StatusCode::AgentGroupStateInvalid => 132006,
             StatusCode::ContextEngineError => 140000,
             StatusCode::ContextMessageProcessError => 153000,
             StatusCode::ContextExecutionError => 153001,
@@ -502,6 +521,11 @@ impl StatusCode {
             StatusCode::MemoryMigrateMemoryExecutionError => 158009,
             StatusCode::MemoryRegisterOperationValidationInvalid => 158010,
             StatusCode::MemoryInitError => 158011,
+            StatusCode::MemoryGraphLanguageInvalid => 158200,
+            StatusCode::MemoryGraphEmbeddingCallFailed => 158201,
+            StatusCode::MemoryGraphEmbedModelNotFound => 158202,
+            StatusCode::MemoryGraphInvokeLlmFailed => 158203,
+            StatusCode::MemoryGraphPromptFilesMissing => 158204,
             StatusCode::ToolchainAgentParamError => 170000,
             StatusCode::ToolchainOptimizerBackwardExecutionError => 170001,
             StatusCode::ToolchainOptimizerUpdateExecutionError => 170002,
@@ -555,6 +579,8 @@ impl StatusCode {
             StatusCode::CommonJsonExecutionProcessError => 188003,
             StatusCode::CommonUrlInputInvalid => 188004,
             StatusCode::CommonSslCertInvalid => 188005,
+            StatusCode::CommonEncryptionError => 188006,
+            StatusCode::CommonDecryptionError => 188007,
             StatusCode::SchemaValidateInvalid => 189001,
             StatusCode::SchemaFormatInvalid => 189002,
             StatusCode::GuardrailBlocked => 190000,
@@ -773,9 +799,14 @@ impl StatusCode {
             StatusCode::PregelGraphNodeInvalid => "PREGEL_GRAPH_NODE_INVALID",
             StatusCode::PregelGraphEdgeInvalid => "PREGEL_GRAPH_EDGE_INVALID",
             StatusCode::PregelGraphConditionEdgeInvalid => "PREGEL_GRAPH_CONDITION_EDGE_INVALID",
+            StatusCode::PregelGraphSuperStepExecutionError => "PREGEL_GRAPH_SUPER_STEP_EXECUTION_ERROR",
             StatusCode::AgentGroupAddRuntimeError => "AGENT_GROUP_ADD_RUNTIME_ERROR",
             StatusCode::AgentGroupCreateRuntimeError => "AGENT_GROUP_CREATE_RUNTIME_ERROR",
             StatusCode::AgentGroupExecutionError => "AGENT_GROUP_EXECUTION_ERROR",
+            StatusCode::AgentGroupAgentNotFound => "AGENT_GROUP_AGENT_NOT_FOUND",
+            StatusCode::AgentGroupConfigInvalid => "AGENT_GROUP_CONFIG_INVALID",
+            StatusCode::AgentGroupBusyInvalid => "AGENT_GROUP_BUSY_INVALID",
+            StatusCode::AgentGroupStateInvalid => "AGENT_GROUP_STATE_INVALID",
             StatusCode::ContextEngineError => "CONTEXT_ENGINE_ERROR",
             StatusCode::ContextMessageProcessError => "CONTEXT_MESSAGE_PROCESS_ERROR",
             StatusCode::ContextExecutionError => "CONTEXT_EXECUTION_ERROR",
@@ -908,6 +939,11 @@ impl StatusCode {
                 "MEMORY_REGISTER_OPERATION_VALIDATION_INVALID"
             }
             StatusCode::MemoryInitError => "MEMORY_INIT_ERROR",
+            StatusCode::MemoryGraphLanguageInvalid => "MEMORY_GRAPH_LANGUAGE_INVALID",
+            StatusCode::MemoryGraphEmbeddingCallFailed => "MEMORY_GRAPH_EMBEDDING_CALL_FAILED",
+            StatusCode::MemoryGraphEmbedModelNotFound => "MEMORY_GRAPH_EMBED_MODEL_NOT_FOUND",
+            StatusCode::MemoryGraphInvokeLlmFailed => "MEMORY_GRAPH_INVOKE_LLM_FAILED",
+            StatusCode::MemoryGraphPromptFilesMissing => "MEMORY_GRAPH_PROMPT_FILES_MISSING",
             StatusCode::ToolchainAgentParamError => "TOOLCHAIN_AGENT_PARAM_ERROR",
             StatusCode::ToolchainOptimizerBackwardExecutionError => {
                 "TOOLCHAIN_OPTIMIZER_BACKWARD_EXECUTION_ERROR"
@@ -981,6 +1017,8 @@ impl StatusCode {
             StatusCode::CommonJsonExecutionProcessError => "COMMON_JSON_EXECUTION_PROCESS_ERROR",
             StatusCode::CommonUrlInputInvalid => "COMMON_URL_INPUT_INVALID",
             StatusCode::CommonSslCertInvalid => "COMMON_SSL_CERT_INVALID",
+            StatusCode::CommonEncryptionError => "COMMON_ENCRYPTION_ERROR",
+            StatusCode::CommonDecryptionError => "COMMON_DECRYPTION_ERROR",
             StatusCode::SchemaValidateInvalid => "SCHEMA_VALIDATE_INVALID",
             StatusCode::SchemaFormatInvalid => "SCHEMA_FORMAT_INVALID",
             StatusCode::GuardrailBlocked => "GUARDRAIL_BLOCKED",
@@ -1129,9 +1167,16 @@ impl StatusCode {
             StatusCode::PregelGraphNodeInvalid => "node is invalid, node_id={node_id}, error='{reason}'",
             StatusCode::PregelGraphEdgeInvalid => "edge is invalid, source_id={source_id}, target_id={target_id}, error='{reason}'",
             StatusCode::PregelGraphConditionEdgeInvalid => "condition edge is invalid, source_id={source_id}, error='{reason}'",
+            StatusCode::PregelGraphSuperStepExecutionError => "graph super-step failed, step={step}, error='{reason}'",
             StatusCode::AgentGroupAddRuntimeError => "agent group_add runtime error, reason: {error_msg}",
             StatusCode::AgentGroupCreateRuntimeError => "agent group_create runtime error, reason: {error_msg}",
             StatusCode::AgentGroupExecutionError => "agent group execution error, reason: {error_msg}",
+            StatusCode::AgentGroupAgentNotFound => "agent group agent not found error, reason: {error_msg}",
+            StatusCode::AgentGroupConfigInvalid => "agent group config invalid, reason: {reason}",
+            StatusCode::AgentGroupBusyInvalid => {
+                "agent group is busy, team='{team_name}', session='{session_id}', reason: {reason}"
+            }
+            StatusCode::AgentGroupStateInvalid => "agent group state inconsistent, reason: {reason}",
             StatusCode::ContextEngineError => "context engine error",
             StatusCode::ContextMessageProcessError => "context message process error, reason: {error_msg}",
             StatusCode::ContextExecutionError => "context execution execution error, reason: {error_msg}",
@@ -1200,6 +1245,19 @@ impl StatusCode {
             StatusCode::MemoryMigrateMemoryExecutionError => "memory migration failed, reason: {error_msg}",
             StatusCode::MemoryRegisterOperationValidationInvalid => "failed to register operation for entity {entity_key} with schema_version {schema_version}, reason: {error_msg}",
             StatusCode::MemoryInitError => "memory initialization failed, reason: {error_msg}",
+            StatusCode::MemoryGraphLanguageInvalid => "graph memory language invalid: {error_msg}",
+            StatusCode::MemoryGraphEmbeddingCallFailed => {
+                "graph memory embedding call failed, reason: {error_msg}"
+            }
+            StatusCode::MemoryGraphEmbedModelNotFound => {
+                "graph memory embedder not configured: {error_msg}"
+            }
+            StatusCode::MemoryGraphInvokeLlmFailed => {
+                "graph memory LLM invoke failed, reason: {error_msg}"
+            }
+            StatusCode::MemoryGraphPromptFilesMissing => {
+                "graph memory prompt files not found in directory {prompt_dir}"
+            }
             StatusCode::ToolchainAgentParamError => "toolchain agent parameter error, reason: {error_msg}",
             StatusCode::ToolchainOptimizerBackwardExecutionError => "toolchain optimizer_backword execution error, reason: {error_msg}",
             StatusCode::ToolchainOptimizerUpdateExecutionError => "toolchain optimizer_update execution error, reason: {error_msg}",
@@ -1253,6 +1311,8 @@ impl StatusCode {
             StatusCode::CommonJsonExecutionProcessError => "common json_execution process error, reason: {error_msg}",
             StatusCode::CommonUrlInputInvalid => "common url_input is invalid, reason: {error_msg}",
             StatusCode::CommonSslCertInvalid => "common ssl_cert is invalid, reason: {error_msg}",
+            StatusCode::CommonEncryptionError => "encryption failed, reason: {error_msg}",
+            StatusCode::CommonDecryptionError => "decryption failed, reason: {error_msg}",
             StatusCode::SchemaValidateInvalid => "validate data with schema failed, error='{reason}', data={data}",
             StatusCode::SchemaFormatInvalid => "format data with schema failed, error='{reason}', data={data}",
             StatusCode::GuardrailBlocked => "guardrail blocked: risk_type='{risk_type}', risk_level='{risk_level}', event='{event}'",
@@ -1771,9 +1831,20 @@ pub fn resolve_exception_class(status: StatusCode) -> ExceptionClass {
 
     // Rust-only variants (no Java counterpart) preserve their original
     // Framework classification so existing callers are unaffected.
+    //
+    // `AgentGroupAgentNotFound` joins them for a name-driven reason (D8 rename):
+    // Python's `AGENT_TEAM_AGENT_NOT_FOUND` matches no keyword rule (Python's
+    // `NOT_FOUND` is *not* a keyword; that is why `TOOL_NOT_FOUND_ERROR` needs a
+    // manual override) and falls through to the 130000-range => RunnerError.
+    // Rust's keyword list *does* treat `NOT_FOUND` as validation, so the renamed
+    // `AGENT_GROUP_AGENT_NOT_FOUND` would otherwise silently become Validation.
+    // Pin it to the RunnerError bucket (Framework) to keep the Python semantics.
     if matches!(
         status,
-        StatusCode::RunnerError | StatusCode::SessionError | StatusCode::SessionNotFoundError
+        StatusCode::RunnerError
+            | StatusCode::SessionError
+            | StatusCode::SessionNotFoundError
+            | StatusCode::AgentGroupAgentNotFound
     ) {
         return ExceptionClass::Framework;
     }
@@ -1831,7 +1902,7 @@ pub fn resolve_exception_class(status: StatusCode) -> ExceptionClass {
         | 182300
         | 183000..=183004
         | 186000..=186002
-        | 188000..=188005
+        | 188000..=188007
         | 189001..=189002
         | 199002 => ExceptionClass::Validation,
         _ => ExceptionClass::Framework,
@@ -1946,6 +2017,125 @@ mod tests {
         assert_eq!(
             StatusCode::ContextEngineError.errmsg(),
             "context engine error"
+        );
+    }
+
+    /// M01 — the four `AgentGroup*` codes added for the multi_agent batch (D8).
+    ///
+    /// Names/wording are the **Java-family** ones (`AGENT_GROUP_*` /
+    /// `agent group …`), not Python's `AGENT_TEAM_*` / `agent team …`; the
+    /// Python→Rust translation table lives in the multiagent plan §9.3.
+    #[test]
+    fn status_code_agent_group_family() {
+        let family = [
+            (
+                StatusCode::AgentGroupAgentNotFound,
+                132003,
+                "AGENT_GROUP_AGENT_NOT_FOUND",
+            ),
+            (
+                StatusCode::AgentGroupConfigInvalid,
+                132004,
+                "AGENT_GROUP_CONFIG_INVALID",
+            ),
+            (
+                StatusCode::AgentGroupBusyInvalid,
+                132005,
+                "AGENT_GROUP_BUSY_INVALID",
+            ),
+            (
+                StatusCode::AgentGroupStateInvalid,
+                132006,
+                "AGENT_GROUP_STATE_INVALID",
+            ),
+        ];
+        let python_names = [
+            "AGENT_TEAM_AGENT_NOT_FOUND",
+            "AGENT_TEAM_CONFIG_INVALID",
+            "AGENT_TEAM_BUSY_INVALID",
+            "AGENT_TEAM_STATE_INVALID",
+        ];
+        for (i, (status, code, name)) in family.iter().enumerate() {
+            assert_eq!(status.code(), *code);
+            assert_eq!(status.name(), *name);
+            assert!(!status.errmsg().is_empty());
+            // D8: the name is deliberately NOT the Python name.
+            assert_ne!(status.name(), python_names[i]);
+            assert_eq!(status.domain(), "multi_agent");
+        }
+
+        // Message templates: Java-family wording, `{reason}` / `{error_msg}`
+        // / `{team_name}` / `{session_id}` placeholders preserved.
+        assert_eq!(
+            StatusCode::AgentGroupAgentNotFound.errmsg(),
+            "agent group agent not found error, reason: {error_msg}"
+        );
+        assert_eq!(
+            StatusCode::AgentGroupConfigInvalid.errmsg(),
+            "agent group config invalid, reason: {reason}"
+        );
+        assert_eq!(
+            StatusCode::AgentGroupStateInvalid.errmsg(),
+            "agent group state inconsistent, reason: {reason}"
+        );
+
+        // Classification (mirrors Python StatusMapping):
+        //   * the three `*_INVALID` names hit the INVALID/CONFIG keyword => Validation
+        //   * 132003 does *not* — Python's `NOT_FOUND` is not a keyword, so it
+        //     falls through to the 130000 range => RunnerError (=> Framework).
+        assert_eq!(
+            resolve_exception_class(StatusCode::AgentGroupConfigInvalid),
+            ExceptionClass::Validation
+        );
+        assert_eq!(
+            resolve_exception_class(StatusCode::AgentGroupBusyInvalid),
+            ExceptionClass::Validation
+        );
+        assert_eq!(
+            resolve_exception_class(StatusCode::AgentGroupStateInvalid),
+            ExceptionClass::Validation
+        );
+        assert_eq!(
+            resolve_exception_class(StatusCode::AgentGroupAgentNotFound),
+            ExceptionClass::Framework
+        );
+    }
+
+    /// M01 — placeholder rendering of the new templates (incl. the two-arg busy one).
+    #[test]
+    fn agent_group_messages_render_params() {
+        let busy = build_error_with_kv(
+            StatusCode::AgentGroupBusyInvalid,
+            "",
+            &[
+                ("team_name", serde_json::json!("t1")),
+                ("session_id", serde_json::json!("s1")),
+                ("reason", serde_json::json!("already running")),
+            ],
+        );
+        assert_eq!(
+            busy.message(),
+            "agent group is busy, team='t1', session='s1', reason: already running"
+        );
+
+        let cfg = build_error_with_kv(
+            StatusCode::AgentGroupConfigInvalid,
+            "",
+            &[("reason", serde_json::json!("max_agents must be > 0"))],
+        );
+        assert_eq!(
+            cfg.message(),
+            "agent group config invalid, reason: max_agents must be > 0"
+        );
+
+        let missing = build_error_with_kv(
+            StatusCode::AgentGroupAgentNotFound,
+            "",
+            &[("error_msg", serde_json::json!("agent 'a' not registered"))],
+        );
+        assert_eq!(
+            missing.message(),
+            "agent group agent not found error, reason: agent 'a' not registered"
         );
     }
 

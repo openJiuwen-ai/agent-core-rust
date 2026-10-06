@@ -1,12 +1,14 @@
 //! `graph` 模块测试（迁移自
 //! `openjiuwen_src/src/test/java/com/openjiuwen/core/graph`）。
 //!
-//! Rust 侧 `openjiuwen_core::graph` 目前只下沉了**接口面**：`pregel`（`Interrupt` /
-//! `GraphInterrupt`）、`store`（`GraphStore` / `GraphStoreState` / `InMemoryStore`）、
-//! `stream_actor`（`ActorManager`）。真正的图执行引擎（`Pregel`、`CompiledGraph`、
-//! `ChannelManager`、`TriggerChannel` / `BarrierChannel`、`TaskExecutorPool`、
-//! `StreamProcessor` 等）作为 core-rust-sink 计划的一部分仍是 Java 薄壳，Rust 侧
-//! 未实现。因此本模块仅迁移接口面有对应实现的部分，引擎相关测试全部跳过。
+//! Rust 侧 `openjiuwen_core::graph` 的下沉进度（graph/workflow Rust 化，2026-10）：
+//! `pregel` 包（`Interrupt` / `GraphInterrupt` / `ChannelManager` /
+//! `TriggerChannel` / `BarrierChannel` / `TaskExecutorPool` / `Pregel` /
+//! `PregelBuilder` 等，阶段 0+1 C01–C11）、`store`（`GraphStore` /
+//! `GraphStoreState` / `InMemoryStore` + 异步 `Store` 面）、`stream_actor`
+//! （`ActorManager`）已落地；`CompiledGraph`、`StreamProcessor` 等更高层仍未
+//! 下沉。本模块按「有对应实现的部分」迁移；引擎高层（vertex/graph 根/
+//! workflow）相关测试待后续阶段落地后再迁移，此处保持跳过。
 
 pub mod pregel;
 pub mod store;
@@ -28,15 +30,15 @@ pub mod store;
 // ## 跳过及原因
 // - `pregel/ChannelTest.java`、`pregel/PregelTest.java`（除上述
 //   InterruptAndConstants 用例）、`pregel/TaskExecutorPoolTest.java`：
-//   `Pregel` 图执行引擎、`PregelBuilder`、`PregelConfig`、`PregelNode`、
-//   `StaticRouter` / `ConditionalRouter` / `BarrierRouter`、`ChannelManager` /
-//   `TriggerChannel` / `BarrierChannel`、`TaskExecutorPool` / `NodeTask` 等在 Rust
-//   侧均未下沉（图引擎仍为 Java 薄壳）→ 整体跳过。
+//   pregel 包虽已在阶段 0+1 下沉（含 Rust 侧测试，见
+//   `crates/openjiuwen-core/src/graph/pregel/`），但本模块按 Java 用例逐条迁移
+//   的工作尚未排期（Java 用例断言风格与 Rust 侧移植的 Python 基准用例不同源）
+//   → 暂跳过。
 // - `store/GraphStoreTest.java` 的 `GraphStoreState` 结构化用例
 //   （`testCreate` / `testCreateNullDefaults` / `testSerializeInterruptedCheckpoint`）
-//   与 `testRecursiveIsolation`：Rust `GraphStoreState` 是不透明 `Value` newtype
-//   （`ns`/`step`/`channelValues`/`pendingBuffer`/`pendingNode`/`nodeVersion` 字段由
-//   Java 图引擎解释，Rust 未下沉），且无 `PendingNode` / `Message` 类型 → 跳过。
+//   与 `testRecursiveIsolation`：迁移时 Rust `GraphStoreState` 还是 opaque
+//   `Value` newtype；C13 已结构化（内包 `GraphState`，`PendingNode` / `Message`
+//   亦已在 `graph::store::base` 落地），理论上可补迁移，属后续跟进 → 暂跳过。
 // - `store/GraphStoreTest.java` 的 `GraphStoreDecoratorTests`：Java `GraphStore`
 //   装饰器在 Rust 已折叠进 `GraphStore` trait，无独立装饰器对象 → 跳过。
 // - `store/GraphMemoryExampleSupportTest.java`：`GraphMemoryExampleSupport` 工具类

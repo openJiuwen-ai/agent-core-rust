@@ -102,6 +102,13 @@ pub trait AbilityManager: Send + Sync {
     /// impl carrying the MCP async-task result sink).
     fn as_any(&self) -> &dyn std::any::Any;
 
+    /// Mutable type-erased self. Same seam as [`AbilityManager::as_any`], for a
+    /// host that keeps the manager *behind* the trait object and must register
+    /// abilities on it after construction — the `ReActAgent` `tool_dispatch`
+    /// injection point (multi_agent's `SupervisorAgent` registers sub-agent
+    /// cards on a manager it moved into the loop). Each impl returns `self`.
+    fn as_any_mut(&mut self) -> &mut dyn std::any::Any;
+
     /// List all tool info for the LLM (java `listToolInfo()`).
     fn list_tool_info(&self) -> Vec<ToolInfo>;
 
@@ -338,6 +345,10 @@ impl AbilityManager for BaseAbilityManager {
         self
     }
 
+    fn as_any_mut(&mut self) -> &mut dyn std::any::Any {
+        self
+    }
+
     /// List tool definitions in case-sensitive lexical order of the projected
     /// tool name, independent of registration order and HashMap seed. This
     /// stabilizes the LLM prompt prefix across fresh ReAct agents. It does not
@@ -411,11 +422,18 @@ impl AbilityManager for BaseAbilityManager {
             let tool: Option<Arc<dyn Tool>> = if let Some(t) = self.tool_instances.get(tool_name) {
                 Some(Arc::clone(t))
             } else if self.allow_global_tools {
-                // Hold the read guard only long enough to clone the Arc, then
-                // drop it before invoking (never await while holding the lock).
-                let mgr = crate::global_tool_registry::global();
-                let guard = mgr.read().await;
-                guard.get_tool(tool_name)
+                // `None` = no runner started yet — Python's `Runner.resource_mgr`
+                // unset. Same shape as "tool not in the registry": fall through
+                // to the caller's "Tool '<name>' not found" branch.
+                match crate::global_tool_registry::global() {
+                    Some(mgr) => {
+                        // Hold the read guard only long enough to clone the Arc,
+                        // then drop it before invoking (never await under the lock).
+                        let guard = mgr.read().await;
+                        guard.get_tool(tool_name)
+                    }
+                    None => None,
+                }
             } else {
                 None
             };
@@ -501,13 +519,19 @@ impl AbilityManager for BaseAbilityManager {
         let tool: Option<Arc<dyn Tool>> = if let Some(t) = self.tool_instances.get(tool_name) {
             Some(Arc::clone(t))
         } else if self.allow_global_tools {
-            let mgr = crate::global_tool_registry::global();
-            let guard = mgr.read().await;
-            // java honors a `tag` for tagged lookups; the rust ResourceMgr
-            // `get_tool` is name-only (tag dispatch not sunk), so the tag is
-            // documented-ignored here.
-            let _ = tag;
-            guard.get_tool(tool_name)
+            // `None` = no runner started yet; same as "not registered", so the
+            // caller's `Ability not found in resource_mgr` error below covers it.
+            match crate::global_tool_registry::global() {
+                Some(mgr) => {
+                    let guard = mgr.read().await;
+                    // java honors a `tag` for tagged lookups; the rust ResourceMgr
+                    // `get_tool` is name-only (tag dispatch not sunk), so the tag is
+                    // documented-ignored here.
+                    let _ = tag;
+                    guard.get_tool(tool_name)
+                }
+                None => None,
+            }
         } else {
             None
         };

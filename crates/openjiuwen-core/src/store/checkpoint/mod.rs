@@ -31,6 +31,11 @@ use crate::graph::GraphStore;
 /// Namespace for agent state under a session (Java `SESSION_NAMESPACE_AGENT`).
 pub const SESSION_NAMESPACE_AGENT: &str = "agent";
 
+/// Namespace for agent **team** global state under a session (Python
+/// `SESSION_NAMESPACE_AGENT_TEAM`, `checkpointer/base.py:82`). Note the
+/// hyphen — the namespace literals are wire-visible in KV keys.
+pub const SESSION_NAMESPACE_AGENT_TEAM: &str = "agent-team";
+
 /// Namespace for workflow state under a session (Java `SESSION_NAMESPACE_WORKFLOW`).
 pub const SESSION_NAMESPACE_WORKFLOW: &str = "workflow";
 
@@ -82,6 +87,10 @@ pub fn build_key_with_namespace(
 /// (which fall back to `session_id` when the session is not a workflow/node
 /// session). Those fallbacks are encoded as default trait methods here so a
 /// plain agent session only has to implement the five members above.
+///
+/// The interactive-resume half of `WorkflowStorage.save`/`recover` adds three
+/// more members (restore pending-commit updates, read them back for `save`,
+/// route a resumed `InteractiveInput`) - all `Value` shaped, same reasoning.
 pub trait CheckpointSession: Send + Sync {
     /// Session id (Java `BaseSession.sessionId()`).
     fn session_id(&self) -> &str;
@@ -95,6 +104,47 @@ pub trait CheckpointSession: Send + Sync {
 
     /// Merge `data` into the session state map (Java `state().update(...)`).
     fn update_state(&self, data: Map<String, Value>) -> Result<(), BaseError>;
+
+    // ---- interactive-resume primitives (Python `WorkflowStorage.recover`) ----
+    //
+    // `WorkflowStorage.save`/`recover` (checkpointer/inmemory.py:460-497) round
+    // trips three things: the assembled state map (above), the per-node
+    // interaction queues an `InteractiveInput` feeds, and the pending-commit
+    // buffers. The latter two need partition-level access, which the Value-only
+    // seam encodes as the four methods below rather than by widening the seam to
+    // session-domain types.
+
+    /// Pending commit updates across the four `WorkflowCommitState` partitions
+    /// (Java `stateUpdatesBlobs`; Python `WorkflowCommitState.get_updates()`,
+    /// `state/workflow_state.py:170-176`). `None` when the session's state has
+    /// no commit buffers (agent sessions, test doubles) - Python's `save`
+    /// skips a falsy blob, so `None` and an empty map agree.
+    fn state_updates_map(&self) -> Option<Map<String, Value>> {
+        None
+    }
+
+    /// Replace the pending commit updates (Python
+    /// `WorkflowCommitState.set_updates`, `workflow_state.py:178-185`).
+    fn set_state_updates_map(&self, _updates: Map<String, Value>) {}
+
+    /// Route a resumed `InteractiveInput` back into the session's state
+    /// (Python `WorkflowStorage.recover`'s input half, `inmemory.py:475-488`):
+    /// `raw_inputs` is merged into the **workflow partition** and committed;
+    /// otherwise every `user_inputs` entry is appended to its node's
+    /// `INTERACTIVE_INPUT` queue and the state is committed once at the end.
+    ///
+    /// `inputs` is the `{user_inputs, raw_inputs}` wire shape. The decode stays
+    /// on the session side (`session::interaction::InteractiveInput`) so no
+    /// session-domain type crosses this seam - `store` must not depend on
+    /// `session` (`store.rs`'s dependency note). Default: unsupported - Python
+    /// would `AttributeError` on a session whose state lacks the method, so the
+    /// seam errors rather than silently dropping the caller's input.
+    fn seed_interactive_inputs(&self, _inputs: &Value) -> Result<(), BaseError> {
+        Err(build_error(
+            StatusCode::SessionError,
+            "session does not support interactive-input resume",
+        ))
+    }
 
     /// Whether lingering workflow checkpoints may be force-cleared on
     /// non-interactive re-entry (Java
@@ -112,6 +162,16 @@ pub trait CheckpointSession: Send + Sync {
     /// Agent id for agent-storage keying. Java `getAgentId` reflectively reads
     /// `session.agentId()`, falling back to `session_id`. Default: `session_id`.
     fn agent_id(&self) -> &str {
+        self.session_id()
+    }
+
+    /// Team id for agent-team storage keying (Python
+    /// `session.team_id()`, `checkpointer/persistence.py:315`). Only
+    /// `TeamSession` has a team id of its own; every other session type falls
+    /// back to `session_id` - the same shape as `workflow_id()` / `agent_id()`
+    /// above, and the reason Python's `pre_agent_team_execute` guards with
+    /// `hasattr(session, "team_id")` (`inmemory.py:191`).
+    fn team_id(&self) -> &str {
         self.session_id()
     }
 }
@@ -291,6 +351,22 @@ pub trait Checkpointer: Send + Sync {
         Ok(())
     }
 
+    /// Pre-agent-**team** execution hook (Python `pre_agent_team_execute`,
+    /// `checkpointer/base.py:32`). Recovers the team's global state; when
+    /// `inputs` is `Some`, seeds `INTERACTIVE_INPUT` into that global state.
+    ///
+    /// Additive in Python too (the ABC declares it abstract alongside
+    /// `pre_agent_execute`), but a default no-op here keeps every pre-existing
+    /// `Checkpointer` impl compiling - the same non-breaking-extension
+    /// rationale as the hooks above.
+    fn pre_agent_team_execute(
+        &self,
+        _session: &dyn CheckpointSession,
+        _inputs: Option<&Value>,
+    ) -> Result<(), BaseError> {
+        Ok(())
+    }
+
     /// Interrupt agent execution for interaction (Java `interruptAgentExecute`).
     /// Saves the agent checkpoint so a later `pre_agent_execute` can resume.
     fn interrupt_agent_execute(&self, _session: &dyn CheckpointSession) -> Result<(), BaseError> {
@@ -303,10 +379,24 @@ pub trait Checkpointer: Send + Sync {
         Ok(())
     }
 
+    /// Post-agent-**team** execution hook (Python `post_agent_team_execute`,
+    /// `checkpointer/base.py:44`). Saves the team's global state on completion.
+    /// Default: no-op (see `pre_agent_team_execute`).
+    fn post_agent_team_execute(&self, _session: &dyn CheckpointSession) -> Result<(), BaseError> {
+        Ok(())
+    }
+
     /// Graph store for workflow-graph checkpoints (Java `graphStore()`). Default
     /// `None` (backends without graph storage return no store); `InMemory` /
     /// `Persistence` override to return their graph store.
-    fn graph_store(&self) -> Option<&dyn GraphStore> {
+    ///
+    /// Returns an owned `Arc` (C22): the graph compile path wraps the store in
+    /// a `SyncStoreAdapter` that the engine holds across awaits — a borrow
+    /// cannot survive that. Python hands the store object to
+    /// `GraphStore(saver)` the same way (graph.py:261); a checkpointer
+    /// without graph storage maps to `None` there too (Python's built-ins all
+    /// carry one, so the `None` case is Rust-typed only).
+    fn graph_store(&self) -> Option<Arc<dyn GraphStore>> {
         None
     }
 }
@@ -660,7 +750,7 @@ mod migrate_tests {
 
     use crate::common::constants::INTERACTIVE_INPUT;
     use crate::common::exception::{BaseError, StatusCode, build_error};
-    use crate::graph::GraphStoreState;
+    use crate::graph::{GraphState, GraphStoreState};
     use super::inmemory::{InMemoryCheckpointer, InMemoryCheckpointerProvider};
     use super::{
         CheckpointSession, Checkpointer, CheckpointerConfig, CheckpointerFactory, CheckpointerProvider,
@@ -678,6 +768,10 @@ mod migrate_tests {
         workflow_id: String,
         config: Config,
         state: SessionState,
+        /// C42: the pending-commit buffer the interactive-resume leg dumps and
+        /// reloads. `None` (the flat `SessionState` has no comp partition) by
+        /// default, so only the tests that opt in exercise the updates blob.
+        updates: std::sync::Mutex<Option<Map<String, Value>>>,
     }
 
     impl TestSession {
@@ -688,6 +782,7 @@ mod migrate_tests {
                 workflow_id: session_id.to_string(),
                 config: Config::new(),
                 state: SessionState::new(),
+                updates: std::sync::Mutex::new(None),
             }
         }
         fn workflow(session_id: &str, workflow_id: &str) -> Self {
@@ -697,6 +792,7 @@ mod migrate_tests {
                 workflow_id: workflow_id.to_string(),
                 config: Config::new(),
                 state: SessionState::new(),
+                updates: std::sync::Mutex::new(None),
             }
         }
     }
@@ -713,6 +809,25 @@ mod migrate_tests {
         }
         fn update_state(&self, data: Map<String, Value>) -> Result<(), BaseError> {
             self.state.update(data)
+        }
+        /// Minimal seam impl for the store-layer double: `TestSession`'s state
+        /// is a flat `SessionState` with no comp partition, so the per-node
+        /// queue routing is not representable. Record the wire shape instead -
+        /// enough to show the hook handed it through. The real routing is
+        /// exercised on `WorkflowSession` / `SubWorkflowSession`
+        /// (`session::internal` tests).
+        fn seed_interactive_inputs(&self, inputs: &Value) -> Result<(), BaseError> {
+            let mut m = Map::new();
+            m.insert(INTERACTIVE_INPUT.to_string(), inputs.clone());
+            self.state.update(m)
+        }
+        fn state_updates_map(&self) -> Option<Map<String, Value>> {
+            self.updates.lock().ok().and_then(|u| u.clone())
+        }
+        fn set_state_updates_map(&self, updates: Map<String, Value>) {
+            if let Ok(mut u) = self.updates.lock() {
+                *u = Some(updates);
+            }
         }
         fn force_delete_workflow_state(&self) -> bool {
             self.config.force_delete_workflow_state()
@@ -766,7 +881,10 @@ mod migrate_tests {
         gs.save(
             "session-1",
             "workflow-1",
-            GraphStoreState::new(json!({"k": "v"})),
+            GraphStoreState::new(GraphState {
+                ns: "workflow-1".to_string(),
+                ..GraphState::default()
+            }),
         );
 
         // Exception path: Rust saves the checkpoint and returns Ok (no rethrow).
@@ -775,15 +893,59 @@ mod migrate_tests {
         assert!(cp.session_exists_sync("session-1"));
         assert!(gs.get("session-1", "workflow-1").is_some());
 
-        // A fresh session recovers the persisted workflow state.
+        // A fresh session recovers the persisted workflow state - through the
+        // interactive branch, which is the only one that recovers at all
+        // (Python `WorkflowStorage.recover`, `inmemory.py:468-474`).
         let restored = TestSession::workflow("session-1", "workflow-1");
-        cp.pre_workflow_execute(&restored, Some(&json!("resume"))).unwrap();
+        let resume = json!({"user_inputs": {}, "raw_inputs": "resume"});
+        cp.pre_workflow_execute(&restored, Some(&resume)).unwrap();
         assert_eq!(State::get_global(&restored.state, &json!("persisted")), Some(json!("value")));
+        // The hook handed the wire shape to the session (the double records it).
+        assert_eq!(
+            restored
+                .state
+                .get(&Value::String(INTERACTIVE_INPUT.to_string())),
+            Some(resume)
+        );
 
         // Normal completion clears the checkpoint + graph store.
         cp.post_workflow_execute(&restored, Some(&json!({"ok": true})), None).unwrap();
         assert!(gs.get("session-1", "workflow-1").is_none());
         assert!(!cp.session_exists_sync("session-1"));
+    }
+
+    // ---- C42: the pending-commit updates blob survives an interrupt/resume ----
+
+    #[test]
+    fn workflow_updates_blob_round_trips_across_interrupt_resume() {
+        let cp = InMemoryCheckpointer::new();
+        let session = TestSession::workflow("s-upd", "w-upd");
+        cp.pre_workflow_execute(&session, None).unwrap();
+        // Stage a pending-commit buffer, then interrupt: `post` dumps both the
+        // state-pair and (because the session exposes one) the updates blob -
+        // Python `WorkflowStorage.save`, `inmemory.py:456-466`.
+        let mut updates = Map::new();
+        updates.insert("global_state_updates".to_string(), json!({"n": [{"x": 1}]}));
+        session.set_state_updates_map(updates);
+        // Interrupt path: the pending node raised, so `post` saves the
+        // checkpoint instead of clearing it (Python `save_state_on_error`).
+        let err = build_error(StatusCode::Error, "boom");
+        cp.post_workflow_execute(&session, None, Some(&err))
+            .unwrap();
+
+        // Resume: the interactive branch reloads the state, routes the input,
+        // then restores the updates (order matters - the routing commits).
+        let restored = TestSession::workflow("s-upd", "w-upd");
+        cp.pre_workflow_execute(
+            &restored,
+            Some(&json!({"user_inputs": {}, "raw_inputs": "go"})),
+        )
+        .unwrap();
+        let restored_updates = restored.state_updates_map().expect("updates restored");
+        assert_eq!(
+            restored_updates.get("global_state_updates"),
+            Some(&json!({"n": [{"x": 1}]}))
+        );
     }
 
     // ---- release clears graph store for interrupted workflows (Java testReleaseClearsGraphStore) ----
@@ -797,7 +959,7 @@ mod migrate_tests {
         cp.post_workflow_execute(&session, None, Some(&err)).unwrap();
 
         let gs = cp.graph_store().expect("graph store");
-        gs.save("session-1", "workflow-1", GraphStoreState::new(json!({})));
+        gs.save("session-1", "workflow-1", GraphStoreState::new(GraphState::default()));
 
         cp.release("session-1").await.unwrap();
         assert!(gs.get("session-1", "workflow-1").is_none());
@@ -809,8 +971,8 @@ mod migrate_tests {
     fn graph_store_exposes_in_memory_store() {
         let cp = InMemoryCheckpointer::new();
         let gs = cp.graph_store().expect("graph store");
-        gs.save("g1", "ns1", GraphStoreState::new(json!({"v": 1})));
-        assert_eq!(gs.get("g1", "ns1").expect("saved").value()["v"], json!(1));
+        gs.save("g1", "ns1", GraphStoreState::new(GraphState { step: 1, ..GraphState::default() }));
+        assert_eq!(gs.get("g1", "ns1").expect("saved").value().step, 1);
     }
 
     // ========================================================================

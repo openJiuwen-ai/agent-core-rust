@@ -205,6 +205,80 @@ impl OutputSchema {
 impl StreamSchema for OutputSchema {}
 impl WorkflowChunk for OutputSchema {}
 
+/// Wrap an output value into an [`OutputSchema`], mirroring Python
+/// `_normalize_output_stream` (duplicated verbatim in `session/agent.py:293`
+/// and `session/agent_team.py:180`): a map already carrying the `type` /
+/// `index` / `payload` triple **is** a schema; anything else becomes a
+/// `("message", 0, payload)` frame.
+///
+/// Rust has no `dict | OutputSchema` union, so this is the *dict* half; the
+/// `OutputSchema` half is the identity (`session/agent.py:294` returns the
+/// object unchanged) and needs no helper.
+pub(crate) fn normalize_output_stream(data: Value) -> OutputSchema {
+    let as_schema = data.as_object().is_some_and(|m| {
+        m.contains_key("type") && m.contains_key("index") && m.contains_key("payload")
+    });
+    if as_schema {
+        return OutputSchema::from_map(data.as_object().expect("checked above"));
+    }
+    OutputSchema::new("message", 0, data)
+}
+
+/// Merge `metadata` into an outgoing **dict** payload, mirroring Python
+/// `_tag_stream_payload`'s dict branch (`session/agent.py:284`,
+/// `session/agent_team.py:158`): `{**data, **metadata}` - the metadata wins on
+/// a key clash. Non-map values pass through unchanged (Python's final
+/// `return data`).
+///
+/// Python distinguishes the dict and `OutputSchema` branches by *type*; Rust
+/// passes a `Value`, so the map branch is the one implemented here and the
+/// schema branch is [`tag_output_schema`].
+pub(crate) fn tag_payload(data: Value, metadata: &Map<String, Value>) -> Value {
+    if metadata.is_empty() {
+        return data;
+    }
+    match data {
+        Value::Object(mut map) => {
+            for (k, v) in metadata {
+                map.insert(k.clone(), v.clone());
+            }
+            Value::Object(map)
+        }
+        other => other,
+    }
+}
+
+/// Merge `metadata` into an [`OutputSchema`]'s payload, mirroring Python
+/// `_tag_stream_payload`'s `OutputSchema` branch (`session/agent.py:286-295`):
+/// a map payload is merged key-by-key, a non-map payload is wrapped as
+/// `{"value": payload, **metadata}`. The schema's `type` / `index` are kept.
+pub(crate) fn tag_output_schema(
+    mut schema: OutputSchema,
+    metadata: &Map<String, Value>,
+) -> OutputSchema {
+    if metadata.is_empty() {
+        return schema;
+    }
+    let payload = match schema.payload {
+        Value::Object(mut map) => {
+            for (k, v) in metadata {
+                map.insert(k.clone(), v.clone());
+            }
+            Value::Object(map)
+        }
+        other => {
+            let mut map = Map::new();
+            map.insert("value".to_string(), other);
+            for (k, v) in metadata {
+                map.insert(k.clone(), v.clone());
+            }
+            Value::Object(map)
+        }
+    };
+    schema.payload = payload;
+    schema
+}
+
 /// Trace stream schema (Java `TraceSchema implements WorkflowChunk`). Mutable
 /// `type` + `payload`; folds to an `OutputSchema` frame (`type_ = "trace"`) at
 /// the channel boundary - see the folding note in `stream_emitter.rs`.
@@ -455,6 +529,76 @@ mod tests {
         let out = cs.into_output();
         assert_eq!(out.type_, "custom");
         assert_eq!(out.payload["k"], 42);
+    }
+
+    // ---- source-tagging helpers (Python `_tag_stream_payload` /
+    // `_normalize_output_stream`, `session/agent.py:299-321`) ----
+
+    fn meta(pairs: &[(&str, serde_json::Value)]) -> Map<String, Value> {
+        let mut m = Map::new();
+        for (k, v) in pairs {
+            m.insert((*k).to_string(), v.clone());
+        }
+        m
+    }
+
+    /// The overwrite direction is the whole point of these two helpers:
+    /// Python merges `{**data, **metadata}`, so a payload that already carries
+    /// `source_team_id` is **overwritten** by the session's own value. That is
+    /// why the team session does not reuse
+    /// `AgentGroupSessionApi::enrich_with_team_metadata`, which fills only
+    /// *absent* keys (and skips `source_agent_id` for p2p payloads).
+    #[test]
+    fn tag_payload_overwrites_on_key_clash() {
+        let metadata = meta(&[("source_team_id", serde_json::json!("t1"))]);
+        let tagged = tag_payload(
+            serde_json::json!({"kind": "agent", "source_team_id": "stale"}),
+            &metadata,
+        );
+        assert_eq!(tagged["kind"], "agent");
+        assert_eq!(tagged["source_team_id"], "t1");
+        // A non-map payload passes through untouched (Python's final `return data`).
+        assert_eq!(
+            tag_payload(serde_json::json!(7), &metadata),
+            serde_json::json!(7)
+        );
+        // Empty metadata is the standalone-session path: identity.
+        assert_eq!(
+            tag_payload(serde_json::json!({"k": 1}), &Map::new()),
+            serde_json::json!({"k": 1})
+        );
+    }
+
+    #[test]
+    fn tag_output_schema_merges_into_the_payload() {
+        let metadata = meta(&[("source_agent_id", serde_json::json!("a1"))]);
+        let tagged = tag_output_schema(OutputSchema::answer("hi"), &metadata);
+        assert_eq!(tagged.type_, "answer");
+        assert_eq!(tagged.payload["output"], "hi");
+        assert_eq!(tagged.payload["source_agent_id"], "a1");
+        // A non-map payload is wrapped as `{"value": payload, **metadata}`.
+        let tagged = tag_output_schema(
+            OutputSchema::new("answer", 0, serde_json::json!("raw")),
+            &metadata,
+        );
+        assert_eq!(tagged.payload["value"], "raw");
+        assert_eq!(tagged.payload["source_agent_id"], "a1");
+    }
+
+    #[test]
+    fn normalize_output_stream_accepts_the_schema_triple() {
+        // A ready schema map is parsed as-is (Python's `issubset` branch).
+        let schema = normalize_output_stream(
+            serde_json::json!({"type": "answer", "index": 2, "payload": {"output": "hi"}}),
+        );
+        assert_eq!(schema.type_, "answer");
+        assert_eq!(schema.index, 2);
+        assert_eq!(schema.payload["output"], "hi");
+        // Anything else becomes a ("message", 0, payload) frame.
+        let schema = normalize_output_stream(serde_json::json!({"kind": "agent"}));
+        assert_eq!(schema.type_, "message");
+        assert_eq!(schema.index, 0);
+        assert_eq!(schema.payload["kind"], "agent");
     }
 }
 

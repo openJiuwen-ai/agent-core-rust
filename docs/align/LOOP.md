@@ -1,5 +1,13 @@
 # 逐对对齐循环协议
 
+> **已停用（2026-10-05）：本协议仅存档，不要再按此启动循环。**
+> 循环消费文件 `java_rust_pairs.tsv` 已于 2026-10-05 删除（大面积失效：69 行
+> `aligned` 的 Rust 路径已不存在、11 行状态 `adaptation` 不在 `validate_pairs.sh`
+> 词表内、基准根在 `openjiuwen_extension` 与 `openjiuwen_src` 间混用）。
+> 其 store 相关 3 行已并入 [store_pairs.tsv](store_pairs.tsv)，其余范畴的对齐
+> 现由各自的分表承接（`memory_pairs.tsv` / `graph_workflow_pairs.tsv` /
+> `multi_agent_pairs.tsv`）。`generate_inventory.sh` 同步停用（见其文件头）。
+
 - **循环消费文件**: [java_rust_pairs.tsv](java_rust_pairs.tsv) — 仅 226 个镜像对（java<TAB>rust<TAB>status），含 async→async_tasks 包改名、缩写类（ReAct/A2a/OpenJiuwen 等）在内的全部镜像，都由 `docs/align/generate_inventory.sh` 归一化文件名匹配生成。
 - 全量表格（含 89 个 no-mirror 行）: [java_rust_align.md](java_rust_align.md)。
 

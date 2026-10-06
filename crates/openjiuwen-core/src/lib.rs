@@ -3,18 +3,27 @@
 //! # 模块分层（依赖单向，自底向上）
 //!
 //! 1. 基建：`common`（异常/配置/tag/result）、`store`（kv + checkpoint
-//!    持久化基建）、`tools`（门面）、`global_tool_registry`（进程级工具
-//!    读端口，安装自 `Runner::global()`）
+//!    持久化基建）、`tools`（门面）、`global_resource_registry`（进程级
+//!    `ResourceMgr` 视图族：工具/模型/agent 三端口，安装自
+//!    `Runner::global()`；旧路径 `global_tool_registry` /
+//!    `global_model_registry` 为 re-export 别名）、`multi_agent_bridge`
+//!    （进程级团队端口：跑 agent + 触发 team 事件，同样安装自
+//!    `Runner::global()`）
 //! 2. 领域私有层：`context_engine` / `single_agent`（经
 //!    `agents` 门面）/ `session`（原 `foundation` 已物理并入顶层
 //!    `models` / `tools` 门面，见《jiuwen-core-foundation拆解-方案与计划》；
-//!    原 `session/checkpointer` 已物理并入 `store/checkpoint`）
+//!    原 `session/checkpointer` 已物理并入 `store/checkpoint`）/
+//!    `memory`（长期 / 图谱 / 文件型三块平行记忆引擎，互不依赖；
+//!    外部存储与事件钩子走注入面，见 `memory.rs`）
 //! 3. 协议与编排：`a2a`、`remote_agent_access`（远程
-//!    agent 访问栈）、`duplexagent`、`controller`、`workflow`、`graph`、
-//!    `operator`、`plugin`
+//!    agent 访问栈）、`duplexagent`、`multi_agent`（agent 团队；与
+//!    `duplexagent` / `single_agent` 同属第 4 层一个带，带内只留
+//!    `multi_agent → single_agent` 一条边，另两向由
+//!    `tests/arch_multi_agent_layers.rs` 把守）、`controller`、`workflow`、
+//!    `graph`、`operator`、`plugin`
 //! 4. 执行入口：`runner` —— **仅 FFI（jni/napi/py/capi）、示例与集成
-//!    测试消费**；crate 内生产代码不回指（读工具走
-//!    `global_tool_registry`，读会话走 `session`；cfg(test) 除外）。
+//!    测试消费**；crate 内生产代码不回指（读工具/模型/agent 走
+//!    `global_resource_registry`，读会话走 `session`；cfg(test) 除外）。
 
 pub mod a2a;
 pub mod common;
@@ -22,8 +31,15 @@ pub mod context;
 pub mod controller;
 pub mod duplexagent;
 pub mod graph;
-pub mod global_tool_registry;
+pub mod global_resource_registry;
+/// 旧路径别名（零调用点 churn）：`crate::global_tool_registry::global()`。
+pub use global_resource_registry::tools as global_tool_registry;
+/// 旧路径别名（零调用点 churn）：`crate::global_model_registry::global()`。
+pub use global_resource_registry::models as global_model_registry;
+pub mod memory;
 pub mod models;
+pub mod multi_agent;
+pub mod multi_agent_bridge;
 pub mod operator;
 pub mod plugin;
 pub mod remote_agent_access;

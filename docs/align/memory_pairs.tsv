@@ -1,0 +1,292 @@
+# memory 移植映射表（Python → Rust，Y00–Y25 一批）
+#
+# 为什么单独一份: 既有 Java 批的镜像表（`java_rust_pairs.tsv`，2026-10-05 已删）基准是 openjiuwen_extension
+# （Java），graph_workflow_pairs.tsv 与 multi_agent_pairs.tsv 各有自己的基线；
+# 本批的实现来源是 **Python** `openjiuwen/core/memory`（v0.1.19 系，13,430 行 /
+# 87 文件，见设计稿 §1.2）。四批文件不重叠，混进同一张表会污染各表自己的进度统计。
+#
+# 列: python_rel <TAB> rust_rel <TAB> status
+#   python_rel — 相对 `openjiuwen/core/`（Python 基准仓）
+#   rust_rel   — 相对 `crates/openjiuwen-core/src/`（本仓）；`-` 表示无对应
+#   status     — planned    待实施
+#                aligned    已对齐（Rust 侧已实现并通过对应测试）
+#                superseded 结构归并（两侧文件粒度不同：如包的 `__init__.py`
+#                           归入同名 `mod.rs`、被目录化替换；或 Rust 侧把上游
+#                           两个同名 helper 合成一件）
+#                noport     明确不移植（D8/D11 裁剪项、空包、不可移植）
+#
+# **粒度**：本表是**文件级**映射。**用例级**的不移植与差异账（哪条基准用例不移植、
+# 理由为何；哪条用例改了断言）记在设计稿
+# `~/code/hupii_docs/jiuwen-core-memory-rust化-方案与计划.md` §9 各里程碑行与 §1.3，
+# 本表不重复登记（表头下方"口径"一段给出主路径口径与四类裁剪项）。
+#
+# 维护规则: 每完成一个 commit（见设计稿 §9 的 Y 阶段表），把对应行的 planned 改为
+# aligned；graph（Y18–Y21）、external/dreaming（Y22–Y24）的行随各自阶段补入本表
+# （lite 15 行随 Y17 补入）。
+# 校验: `bash docs/align/validate_memory_pairs.sh`
+#
+# # 口径（设计稿 D3 / §1.3）
+#
+# 测试**不作 1,078 用例逐条对齐**（multi_agent 批的 518 逐条口径在此不适用：源端
+# 体量约为其两倍，逐条边际收益低），改按**主路径**口径。裁剪四类，均不静默丢弃：
+#   1. 依赖**真后端**的用例（chroma / milvus / gauss / ES、`sqlite_vec` 原生扩展）
+#      —— 注入面下以替身覆盖协议形状，不验真检索质量；
+#   2. 纯 pydantic 序列化/校验细节（Rust derive 语义不同）；
+#   3. **`migration/**` 全部用例**（随 D11 整体不移植，见下方 noport 段）；
+#   4. `tests/system_tests/**` 与 `cli/**` 的端到端用例（依赖完整 harness 装配，
+#      超本批边界）。
+# **禁止**为过一个用例改生产代码（`parity-case-no-production-change`）：此种用例
+# 直接记「不移植」，并在设计稿 §9 对应里程碑行注明。
+#
+# ===== memory 根门面（Y01/Y12）=====
+memory/__init__.py	memory.rs	aligned
+memory/long_term_memory.py	memory/long_term/mod.rs	aligned
+
+# ===== config（Y03；graph.py 归 graph 批，见 Y18/Y21）=====
+memory/config/config.py	memory/long_term/config.rs	aligned
+memory/config/__init__.py	-	superseded
+# 上游 `config/__init__.py` 只是三条 re-export；Rust 侧由 `memory.rs` 与
+# `long_term/mod.rs` 的门面转出承接（同 `memory/__init__.py` 的形状）。
+
+# ===== codec（Y05）=====
+memory/codec/aes_storage_codec.py	memory/long_term/codec/aes_storage_codec.rs	aligned
+memory/codec/__init__.py	memory/long_term/codec/mod.rs	aligned
+
+# ===== common（Y04）=====
+memory/common/base.py	memory/long_term/common/memory_naming.rs	aligned
+memory/common/distributed_lock.py	memory/long_term/common/distributed_lock.rs	aligned
+memory/common/kv_prefix_registry.py	memory/long_term/common/kv_prefix_registry.rs	aligned
+memory/common/__init__.py	memory/long_term/common/mod.rs	aligned
+
+# ===== manage/index（Y08）=====
+memory/manage/__init__.py	memory/long_term/manage/mod.rs	aligned
+memory/manage/index/base_memory_manager.py	memory/long_term/manage/index/base_memory_manager.rs	aligned
+memory/manage/index/fragment_memory_manager.py	memory/long_term/manage/index/fragment_memory_manager.rs	aligned
+memory/manage/index/summary_manager.py	memory/long_term/manage/index/summary_manager.rs	aligned
+memory/manage/index/variable_manager.py	memory/long_term/manage/index/variable_manager.rs	aligned
+memory/manage/index/write_manager.py	memory/long_term/manage/index/write_manager.rs	aligned
+memory/manage/index/__init__.py	memory/long_term/manage/index/mod.rs	aligned
+
+# ===== manage/mem_model（Y09/Y10）=====
+memory/manage/mem_model/data_id_manager.py	memory/long_term/manage/mem_model/data_id_manager.rs	aligned
+memory/manage/mem_model/db_model.py	memory/long_term/manage/mem_model/db_model.rs	aligned
+memory/manage/mem_model/memory_unit.py	memory/long_term/manage/mem_model/memory_unit.rs	aligned
+memory/manage/mem_model/message_manager.py	memory/long_term/manage/mem_model/message_manager.rs	aligned
+memory/manage/mem_model/scope_user_mapping_manager.py	memory/long_term/manage/mem_model/scope_user_mapping_manager.rs	aligned
+memory/manage/mem_model/semantic_store.py	memory/long_term/manage/mem_model/semantic_store.rs	aligned
+memory/manage/mem_model/sql_db_store.py	memory/long_term/manage/mem_model/sql_db_store.rs	aligned
+memory/manage/mem_model/sql_message_store.py	memory/long_term/manage/mem_model/sql_message_store.rs	aligned
+memory/manage/mem_model/user_mem_store.py	memory/long_term/manage/mem_model/user_mem_store.rs	aligned
+memory/manage/mem_model/__init__.py	memory/long_term/manage/mem_model/mod.rs	aligned
+
+# ===== manage/search + manage/update（Y08）=====
+memory/manage/search/search_manager.py	memory/long_term/manage/search/search_manager.rs	aligned
+memory/manage/search/__init__.py	memory/long_term/manage/search/mod.rs	aligned
+memory/manage/update/mem_update_checker.py	memory/long_term/manage/update/mem_update_checker.rs	aligned
+memory/manage/update/__init__.py	memory/long_term/manage/update/mod.rs	aligned
+
+# ===== process/extract（Y11）=====
+memory/process/__init__.py	memory/long_term/process/mod.rs	aligned
+memory/process/extract/common.py	memory/long_term/process/extract/extract_params.rs	aligned
+memory/process/extract/generation.py	memory/long_term/process/extract/generation.rs	aligned
+memory/process/extract/long_term_memory_extractor.py	memory/long_term/process/extract/long_term_memory_extractor.rs	aligned
+memory/process/extract/memory_analyzer.py	memory/long_term/process/extract/memory_analyzer.rs	aligned
+memory/process/extract/__init__.py	memory/long_term/process/extract/mod.rs	aligned
+memory/process/refine/__init__.py	-	noport
+# 上游 `process/refine/` 是空包（只有一个 0 行的 `__init__.py`），无行为可移植。
+
+# ===== prompts（Y07）=====
+memory/prompts/prompt_applier.py	memory/long_term/prompts/prompt_applier.rs	aligned
+memory/prompts/__init__.py	memory/long_term/prompts/mod.rs	aligned
+
+# ===== lite（Y14–Y17；L 引擎，D13 的第三块）=====
+memory/lite/__init__.py	memory/lite/mod.rs	aligned
+memory/lite/config.py	memory/lite/config.rs	aligned
+memory/lite/types.py	memory/lite/types.rs	aligned
+memory/lite/conflict_types.py	memory/lite/conflict_types.rs	aligned
+memory/lite/frontmatter.py	memory/lite/frontmatter.rs	aligned
+memory/lite/internal.py	memory/lite/internal.rs	aligned
+memory/lite/embeddings.py	memory/lite/embeddings.rs	aligned
+memory/lite/manager.py	memory/lite/manager.rs	aligned
+memory/lite/memory_tool_context_base.py	memory/lite/memory_tool_context_base.rs	aligned
+memory/lite/memory_tool_context.py	memory/lite/memory_tool_context.rs	aligned
+memory/lite/coding_memory_tool_context.py	memory/lite/coding_memory_tool_context.rs	aligned
+memory/lite/memory_tool_ops.py	memory/lite/memory_tool_ops.rs	aligned
+memory/lite/coding_memory_tool_ops.py	memory/lite/coding_memory_tool_ops.rs	aligned
+memory/lite/memory_tools.py	memory/lite/memory_tools.rs	aligned
+memory/lite/coding_memory_tools.py	memory/lite/coding_memory_tools.rs	aligned
+# 四份基准用例（`lite/test_coding_memory.py`、`test_coding_memory_tools.py`、
+# `test_conflict_resolution.py`、`test_coding_memory_conflict_detection.py`）按
+# 主路径口径对齐，**用例级**账在规划稿 §9 Y14–Y17 行：主路径命中者逐条落到对应
+# 模块的 `#[cfg(test)]`（lite 现 129 例）；未移植者两类——依赖 `sys_operation`
+# 夹具的装配用例（D10 后无该面，改由 `internal` 镜像 + 真临时目录覆盖同类行为）、
+# 以及断言上游实现细节的用例（`TestAsyncioLock*` 直测 `asyncio.Lock` 原语、
+# `TestConflictingLogicScenarios` 直测 dict 拼装，端口对应处已是类型化出口）。
+
+# ===== graph（G 引擎，Y18–Y21；graph.py 自 config/ 归位）=====
+memory/config/graph.py	memory/graph/config.rs	aligned
+# 上游放在 `config/graph.py`，端口按职责归 `graph/config.rs`（设计稿 §4.2 ①）。
+memory/graph/__init__.py	memory/graph/mod.rs	aligned
+memory/graph/extraction/__init__.py	memory/graph/extraction/mod.rs	aligned
+memory/graph/extraction/base.py	memory/graph/extraction/base.rs	aligned
+memory/graph/extraction/custom_types.py	memory/graph/extraction/custom_types.rs	aligned
+memory/graph/extraction/entity_type_definition.py	memory/graph/extraction/entity_type_definition.rs	aligned
+memory/graph/extraction/extraction_models.py	memory/graph/extraction/extraction_models.rs	aligned
+memory/graph/extraction/extraction_prompts.py	memory/graph/extraction/extraction_prompts.rs	aligned
+memory/graph/extraction/parse_response.py	memory/graph/extraction/parse_response.rs	aligned
+memory/graph/extraction/prompts/__init__.py	memory/graph/extraction/prompts/mod.rs	aligned
+memory/graph/extraction/prompts/manager.py	memory/graph/extraction/prompts/manager.rs	aligned
+memory/graph/extraction/prompts/entity_extraction/base.py	memory/graph/extraction/prompts/entity_extraction_base.rs	aligned
+memory/graph/extraction/prompts/entity_extraction/cn.py	memory/graph/extraction/prompts/entity_extraction_cn.rs	aligned
+memory/graph/extraction/prompts/entity_extraction/en.py	memory/graph/extraction/prompts/entity_extraction_en.rs	aligned
+memory/graph/extraction/prompts/entity_extraction/__init__.py	memory/graph/extraction/prompts/entity_extraction_base.rs	superseded
+# 上游 `entity_extraction/__init__.py` 的三条 re-export 与两次导入期
+# `register_language()` 折进端口的 `entity_extraction_base`（设计稿 §5.2）。
+memory/graph/extraction/prompts/cn/__init__.py	-	noport
+memory/graph/extraction/prompts/en/__init__.py	-	noport
+# 两侧 `__init__.py` 只有一句 docstring；模板本身按下面的 `.pr.md` 行登记。
+memory/graph/extraction/prompts/cn/prompts.yaml	-	noport
+memory/graph/extraction/prompts/en/prompts.yaml	-	noport
+# 两份 `prompts.yaml` **全树无人读**（`manager.py` 只 glob `**/*.pr.md`），不移植。
+memory/graph/extraction/prompts/cn/entity_extraction_check_missing_cn.pr.md	memory/graph/extraction/prompts/cn/entity_extraction_check_missing_cn.pr.md	aligned
+memory/graph/extraction/prompts/cn/entity_extraction_conversation_cn.pr.md	memory/graph/extraction/prompts/cn/entity_extraction_conversation_cn.pr.md	aligned
+memory/graph/extraction/prompts/cn/entity_extraction_dedupe_entity_cn.pr.md	memory/graph/extraction/prompts/cn/entity_extraction_dedupe_entity_cn.pr.md	aligned
+memory/graph/extraction/prompts/cn/entity_extraction_dedupe_relation_cn.pr.md	memory/graph/extraction/prompts/cn/entity_extraction_dedupe_relation_cn.pr.md	aligned
+memory/graph/extraction/prompts/cn/entity_extraction_document_cn.pr.md	memory/graph/extraction/prompts/cn/entity_extraction_document_cn.pr.md	aligned
+memory/graph/extraction/prompts/cn/entity_extraction_entity_merge_cn.pr.md	memory/graph/extraction/prompts/cn/entity_extraction_entity_merge_cn.pr.md	aligned
+memory/graph/extraction/prompts/cn/entity_extraction_json_cn.pr.md	memory/graph/extraction/prompts/cn/entity_extraction_json_cn.pr.md	aligned
+memory/graph/extraction/prompts/cn/entity_extraction_relation_cn.pr.md	memory/graph/extraction/prompts/cn/entity_extraction_relation_cn.pr.md	aligned
+memory/graph/extraction/prompts/cn/entity_extraction_relation_filter_cn.pr.md	memory/graph/extraction/prompts/cn/entity_extraction_relation_filter_cn.pr.md	aligned
+memory/graph/extraction/prompts/cn/entity_extraction_summary_create_cn.pr.md	memory/graph/extraction/prompts/cn/entity_extraction_summary_create_cn.pr.md	aligned
+memory/graph/extraction/prompts/cn/entity_extraction_timezone_cn.pr.md	memory/graph/extraction/prompts/cn/entity_extraction_timezone_cn.pr.md	aligned
+memory/graph/extraction/prompts/en/entity_extraction_check_missing_en.pr.md	memory/graph/extraction/prompts/en/entity_extraction_check_missing_en.pr.md	aligned
+memory/graph/extraction/prompts/en/entity_extraction_conversation_en.pr.md	memory/graph/extraction/prompts/en/entity_extraction_conversation_en.pr.md	aligned
+memory/graph/extraction/prompts/en/entity_extraction_dedupe_entity_en.pr.md	memory/graph/extraction/prompts/en/entity_extraction_dedupe_entity_en.pr.md	aligned
+memory/graph/extraction/prompts/en/entity_extraction_dedupe_relation_en.pr.md	memory/graph/extraction/prompts/en/entity_extraction_dedupe_relation_en.pr.md	aligned
+memory/graph/extraction/prompts/en/entity_extraction_document_en.pr.md	memory/graph/extraction/prompts/en/entity_extraction_document_en.pr.md	aligned
+memory/graph/extraction/prompts/en/entity_extraction_entity_merge_en.pr.md	memory/graph/extraction/prompts/en/entity_extraction_entity_merge_en.pr.md	aligned
+memory/graph/extraction/prompts/en/entity_extraction_json_en.pr.md	memory/graph/extraction/prompts/en/entity_extraction_json_en.pr.md	aligned
+memory/graph/extraction/prompts/en/entity_extraction_relation_en.pr.md	memory/graph/extraction/prompts/en/entity_extraction_relation_en.pr.md	aligned
+memory/graph/extraction/prompts/en/entity_extraction_relation_filter_en.pr.md	memory/graph/extraction/prompts/en/entity_extraction_relation_filter_en.pr.md	aligned
+memory/graph/extraction/prompts/en/entity_extraction_summary_create_en.pr.md	memory/graph/extraction/prompts/en/entity_extraction_summary_create_en.pr.md	aligned
+memory/graph/extraction/prompts/en/entity_extraction_timezone_en.pr.md	memory/graph/extraction/prompts/en/entity_extraction_timezone_en.pr.md	aligned
+memory/graph/graph_memory/__init__.py	memory/graph/graph_memory/mod.rs	aligned
+memory/graph/graph_memory/base.py	memory/graph/graph_memory/base.rs	aligned
+memory/graph/graph_memory/parse_llm_response.py	memory/graph/graph_memory/parse_llm_response.rs	aligned
+memory/graph/graph_memory/postprocess_graph_objects.py	memory/graph/graph_memory/postprocess_graph_objects.rs	aligned
+memory/graph/graph_memory/states.py	memory/graph/graph_memory/states.rs	aligned
+memory/graph/graph_memory/utils.py	memory/graph/graph_memory/utils.rs	aligned
+memory/graph/graph_memory/validate_input.py	memory/graph/graph_memory/validate_input.rs	aligned
+memory/graph/graph_memory/local_storage/__init__.py	-	noport
+# 唯一常量 `DEFAULT_GRAPH_STORAGE_DIR = os.path.dirname(__file__)` 全树无人读
+# （其 `makedirs` 在 `GraphConfig.check_validity`，与后端工厂一同丢弃）。
+#
+# 主路径基准（设计稿 §1.3 graph 行 11 文件）的**用例级**账在 §9 Y18b/Y19/Y20/Y21
+# 行：extraction 五份落 Y18b（86 例）、graph_memory 五份落 Y19/Y20/Y21
+# （`states` 28 / `parse_llm_response` 21 / `postprocess_graph_objects` 18 /
+# `utils` 15 / `validate_input` 7 / `base` 15）。未移植者两类——依赖真后端
+# （milvus/chroma）的检索质量断言（§1.3 裁剪项 1，注入面替身只覆盖协议形状）、
+# 以及直测 mock 内部调用形状的用例（端口该形状由类型系统保证）。
+#
+# graph/ 下另有五件**在上游无 `memory/` 侧对位**，是 `foundation/store/graph/**`
+# 与查询表达式的镜像（§1.4.1 明言不在本批），故不占本表行：
+#   - `memory/graph/{query_expr,result_ranking,graph_object,graph_utils}.rs`：
+#     `foundation/store/graph/**` 四个镜像（Y18a）
+#   - `memory/graph/memory_graph_store.rs` + `memory/graph/testing.rs`：第 10 面
+#     注入契约（trait + 替身），对位上游 `GraphStoreFactory` 造出的真后端
+
+# ===== dreaming（X 适配层；Y22）=====
+memory/dreaming/__init__.py	memory/dreaming/mod.rs	aligned
+memory/dreaming/orchestrator.py	memory/dreaming/orchestrator.rs	aligned
+# 上游 `__init__.py` 只 re-export 一个类，折进端口 `mod.rs`。
+# 基准用例 `dreaming/test_orchestrator.py` 19 例：端口 16 例（`#[cfg(test)]`）——
+# 未移植 4 例，两类——①断言日志文本的 2 例（`test_tick_sweep_exception_logged`、
+# `test_loop_unexpected_exception_is_logged`；port 无 log sink，改断行为：错误被吞
+# 不外溢、循环不被杀）；②断言 `CancelledError` 传播的 2 例
+# （`test_tick_cancelled_error_propagates`、`test_loop_respects_cancelled_error`；
+# port 取消由循环 `select!` 拥有，无该异常，见 orchestrator.rs 分歧 4）。
+# 另端口增 1 例 `the_loop_sweeps_once_the_initial_delay_elapses`（正向驱动循环首 tick，
+# 上游靠 monkeypatch `asyncio.sleep` 的那条路径无同名正例）。
+
+# ===== external（X 适配层；Y23–Y24）=====
+memory/external/__init__.py	memory/external/mod.rs	aligned
+memory/external/provider.py	memory/external/provider.rs	aligned
+memory/external/openjiuwen_memory_provider.py	memory/external/openjiuwen_memory_provider.rs	aligned
+memory/external/mem0_provider.py	memory/external/mem0_provider.rs	aligned
+# 上游经 `mem0.AsyncMemoryClient`（Python SDK）调用 add/get_all/search；Rust 无对应
+# SDK，端口以 `Mem0Client` 注入 trait + `reqwest` 直连 mem0 REST 为默认实现（D8 /
+# §7.5）。基准用例 `external/test_mem0_provider.py`（99 行）5 例**全部落端口**，另
+# 端口增 37 例（provider 31 + REST 客户端 6）：三工具 schema/required 全形、initialize
+# 缺 key 报错/取 ctx 的 user_id/无 ctx 留构造值、system prompt 具名用户、prefetch 五态
+# （块/无 query 不触后端/零命中/后端失败吞掉/带 agent_id 的 read filters）、sync_turn
+# 三态（消息对与 write filters/空消息跳过/后端失败吞掉）、三工具主路径与缺参/未知工具/
+# 后端失败编码进 JSON、profile 列举与空、search 的 top_k 默认 10 封顶 50（含 JSON
+# null）、结果解包（dict/list/垃圾）与缺 score 默认 0、熔断四态（5 连败开闸且第 6 次
+# 不触后端/开闸下 prefetch 与 sync_turn 空转/冷却过期复位/成功清零）、queue_prefetch
+# 三态（后台预热/默认 5/空 query 跳过）、shutdown 取消预热任务。**未移植（用例级）**：
+# 无——上游 5 例一一对应。
+-	memory/external/mem0_client.rs	aligned
+# 端口**新增**件（上游无对应文件）：`Mem0Client` trait + `HttpMem0Client`（`reqwest`
+# 直连 `POST /v1/memories/`、`GET /v1/memories/`、`POST /v1/memories/search/`，D8 /
+# §7.5）。6 例：base_url 归一（默认/空白/全斜杠/尾斜杠）、search 端点与字段、add 的
+# messages 与顶层 filters、`infer` 为 None 时省略、GET 的查询串、非 2xx 报错带 body。
+# 上游 `__init__.py` re-export 六个 provider + 对可选依赖 `jiuwen_memory` 的
+# try/except 回退；端口只保留实有的两个 re-export。
+# 基准用例 `external/test_openjiuwen_memory_provider.py` 489 行：主路径落端口
+# `#[cfg(test)]` 26 例——name/availability（三句柄齐/缺一/空）、initialize 记 id 与
+# 注册 scope_config、无句柄则不初始化、shutdown 复位、本地化 system prompt、
+# 两工具 schema 全形、handle_tool_call 四态（未初始化/未知工具/空引擎零命中/引擎
+# 报错编码进 JSON）、两条结果映射（`search_entry`/`summary_entry` 单元）、
+# prefetch 两态、sync_turn 与四形轮次。**未移植**：①mock 断言引擎调用实参的用例
+# （`num=5/3`、`threshold=0.3`、id 透传；端口以真实引擎端到端 + `recall_request`
+# 单元覆盖参数构造，无 mock 层可断）；②`_create_{kv,vector,db}_store`/`_create_
+# embedding` 四工厂的装配用例（D6 注入面下工厂不存在）；③`test_is_available_with_
+# embedding_config`（config 分支随工厂舍去，见 provider 分歧 1）；④prefetch 单路
+# 失败仍返另一路的偏序用例（真实引擎无法只让一路失败）。
+memory/external/agentarts_memory_provider.py	-	noport
+memory/external/lakebase_memory_provider.py	-	noport
+memory/external/openviking_memory_provider.py	-	noport
+memory/external/jiuwen_memory_provider.py	-	noport
+# 四个 provider 绑定厂商服务与专有 SDK，D8 / §1.4.4 裁撤（共 2,945 行）；接口地位
+# 由 `provider.rs` 的 `MemoryProvider` 保留，将来按同形另批补。
+
+# ===== migration（D11 裁撤；唯一保留件回迁 mem_model）=====
+memory/migration/__init__.py	-	noport
+memory/migration/migration_plan.py	-	noport
+memory/migration/run_migrations.py	-	noport
+memory/migration/migrator/__init__.py	-	noport
+memory/migration/migrator/index_version_migrator.py	-	noport
+memory/migration/migrator/kv_migrator.py	-	noport
+memory/migration/migrator/message_migrator.py	-	noport
+memory/migration/migrator/sql_migrator.py	-	noport
+memory/migration/migrator/vector_migrator.py	-	noport
+memory/migration/operation/__init__.py	-	noport
+memory/migration/operation/base_operation.py	-	noport
+memory/migration/operation/operation_registry.py	-	noport
+memory/migration/operation/operations.py	-	noport
+memory/migration/migrator/memory_meta_manager.py	memory/long_term/manage/mem_model/memory_meta_manager.rs	aligned
+# `migration/**` 整体不移植（D11：13 文件 / 1,858 行）。它不是业务能力而是持久化
+# 格式的向后兼容层，且当前不可观测：五张注册表运行时为空、五个 `run_*_migrations`
+# 走空表即返回、`register_store` 的迁移调用永不产生变更、`run_index_version_migrations`
+# 零调用点。唯一保留件是 `memory_meta_manager.py`（`memory_meta` 表薄 CRUD），随
+# Y10 迁入 `long_term/manage/mem_model/`，三处残留耦合按设计稿 §7.8 就地消解。
+
+# ===== 本批 Rust 侧独有（Python 无对位：注入面与门禁）=====
+# 下列文件是本批新增的**注入面**（D2：以 trait 消费 foundation 的接口形状，不移植
+# foundation 实现）与**架构门禁**，其"上游"是 `openjiuwen/core/foundation/store/**`
+# （§1.4.1 明确不在本批）或本仓规则，故不占本表行：
+#   - `memory/long_term_memory_contract.rs`：注入契约（§3.2 面 4 的引擎侧壳），
+#     取代上游单例 `LongTermMemory` 的取用面（D6）
+#   - `memory/memory_events.rs`：注入式事件汇（§3.2 面 8），取代 `runner.callback`
+#     的进程级回调（§1.4.5）
+#   - `memory/errors.rs`：`store` 层失败的翻译壳（上游 `store/` 侧异常）
+#   - `store/kv/**` + `store/{db,message,vector,index,embedding,reranker}/mod.rs` +
+#     `store/testing.rs`：七个存储面（§3.2 面 1–7）与它们的替身；对应上游
+#     `foundation/store/**` 的接口，实现不移植（§1.4.1）。
+#     **2026-10-05 W 批**：六面由 `memory/storage/` 上收第 1 层 `store/`
+#     （《jiuwen-core-存储血统与命名对照》D1/D2），面 trait 改用上游共同名
+#     `BaseDbStore` / `BaseMessageStore` / `BaseVectorStore` / `BaseMemoryIndex` /
+#     `Embedding`（D4）；KV 面本就在 `store/kv/`，名字不动。**逐行上游对照改记于
+#     `docs/align/store_pairs.tsv`**（`store/` 自此有自己的表）
+#   - `memory/lite/workspace_view.rs`：面 9（工作区视图）——Y14 与 lite 同批
+#   - `tests/arch_memory_layers.rs`：§3.3 四条断言（十~十三）的机器门禁

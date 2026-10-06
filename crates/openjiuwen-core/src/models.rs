@@ -26,6 +26,7 @@ pub(crate) mod model_clients;
 pub(crate) mod model_config;
 pub(crate) mod model_request_config;
 pub(crate) mod output_parser;
+pub(crate) mod prompt;
 pub(crate) mod prompt_template;
 pub(crate) mod tool_call;
 pub(crate) mod usage;

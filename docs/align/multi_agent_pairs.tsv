@@ -1,0 +1,121 @@
+# multi_agent 移植映射表（Python → Rust，M00–M22 一批）
+#
+# 为什么单独一份: 既有 Java 批的镜像表（`java_rust_pairs.tsv`，2026-10-05 已删）基准是 openjiuwen_extension
+# （Java），而本批的实现来源是 **Python** `openjiuwen/core/{multi_agent,session,runner}`
+# （v0.1.19 系）。本批文件与既有两张表不重叠（graph/workflow 批的文件见
+# graph_workflow_pairs.tsv），混进同一张表会污染各表自己的进度统计。
+#
+# 列: python_rel <TAB> rust_rel <TAB> status
+#   python_rel — 相对 `openjiuwen/core/`（Python 基准仓）
+#   rust_rel   — 相对 `crates/openjiuwen-core/src/`（本仓）；`-` 表示无对应
+#   status     — planned    待实施
+#                aligned    已对齐（Rust 侧已实现并通过对应测试）
+#                superseded 结构归并（Python 侧两文件 → Rust 侧一文件，或反向；
+#                           与 graph 表的"单文件→目录"同用一词）
+#                noport     明确不移植（死代码/Java 特有/不可移植/落在 §1.4 排除项）
+#
+# **粒度**：本表是**文件级**映射。**用例级**的不移植与分歧账（哪条基准用例不移植、
+# 理由为何；哪条用例改了断言）记在设计稿
+# `~/code/hupii_docs/jiuwen-core-multiagent-方案与计划.md` §10 各里程碑行
+# （M06/M15–M21 的"不移植 N"/"Rust 原生 N"/"并例 N"三项），本表不重复登记。
+#
+# 维护规则: 每完成一个 commit，把对应行的 planned 改为 aligned（本批 23 个 commit
+# 已全部落地，故表中无 planned 行——保留该状态供后续修订）。
+# 校验: `bash docs/align/validate_multi_agent_pairs.sh`
+
+# ===== multi_agent 根（M07）=====
+multi_agent/__init__.py	multi_agent/mod.rs	aligned
+multi_agent/config.py	multi_agent/config.rs	aligned
+multi_agent/team.py	multi_agent/team.rs	aligned
+multi_agent/schema/__init__.py	multi_agent/schema/mod.rs	aligned
+multi_agent/schema/team_card.py	multi_agent/schema/team_card.rs	aligned
+
+# ===== multi_agent/team_runtime（M08–M13）=====
+multi_agent/team_runtime/__init__.py	multi_agent/team_runtime/mod.rs	aligned
+multi_agent/team_runtime/envelope.py	multi_agent/team_runtime/envelope.rs	aligned
+multi_agent/team_runtime/subscription_manager.py	multi_agent/team_runtime/subscription_manager.rs	aligned
+multi_agent/team_runtime/message_router.py	multi_agent/team_runtime/message_router.rs	aligned
+multi_agent/team_runtime/message_bus.py	multi_agent/team_runtime/message_bus.rs	aligned
+multi_agent/team_runtime/team_runtime.py	multi_agent/team_runtime/team_runtime.rs	aligned
+multi_agent/team_runtime/communicable_agent.py	multi_agent/team_runtime/communicable_agent.rs	aligned
+
+# ===== multi_agent/teams（M13–M14）=====
+multi_agent/teams/__init__.py	multi_agent/teams/mod.rs	aligned
+multi_agent/teams/utils.py	multi_agent/teams/utils.rs	aligned
+
+# ===== multi_agent/teams/handoff（M15–M18）=====
+multi_agent/teams/handoff/__init__.py	multi_agent/teams/handoff/mod.rs	aligned
+multi_agent/teams/handoff/handoff_config.py	multi_agent/teams/handoff/handoff_config.rs	aligned
+multi_agent/teams/handoff/handoff_signal.py	multi_agent/teams/handoff/handoff_signal.rs	aligned
+multi_agent/teams/handoff/handoff_request.py	multi_agent/teams/handoff/handoff_request.rs	aligned
+multi_agent/teams/handoff/interrupt.py	multi_agent/teams/handoff/interrupt.rs	aligned
+multi_agent/teams/handoff/handoff_tool.py	multi_agent/teams/handoff/handoff_tool.rs	aligned
+multi_agent/teams/handoff/handoff_orchestrator.py	multi_agent/teams/handoff/handoff_orchestrator.rs	aligned
+multi_agent/teams/handoff/container_agent.py	multi_agent/teams/handoff/container_agent.rs	aligned
+multi_agent/teams/handoff/handoff_team.py	multi_agent/teams/handoff/handoff_team.rs	aligned
+
+# ===== multi_agent/teams/hierarchical_tools（M19）=====
+multi_agent/teams/hierarchical_tools/__init__.py	multi_agent/teams/hierarchical_tools/mod.rs	aligned
+multi_agent/teams/hierarchical_tools/hierarchical_config.py	multi_agent/teams/hierarchical_tools/hierarchical_config.rs	aligned
+multi_agent/teams/hierarchical_tools/hierarchical_team.py	multi_agent/teams/hierarchical_tools/hierarchical_team.rs	aligned
+
+# ===== multi_agent/teams/hierarchical_msgbus（M20）=====
+multi_agent/teams/hierarchical_msgbus/__init__.py	multi_agent/teams/hierarchical_msgbus/mod.rs	aligned
+multi_agent/teams/hierarchical_msgbus/hierarchical_config.py	multi_agent/teams/hierarchical_msgbus/hierarchical_config.rs	aligned
+multi_agent/teams/hierarchical_msgbus/hierarchical_team.py	multi_agent/teams/hierarchical_msgbus/hierarchical_team.rs	aligned
+multi_agent/teams/hierarchical_msgbus/supervisor_agent.py	multi_agent/teams/hierarchical_msgbus/supervisor_agent.rs	aligned
+multi_agent/teams/hierarchical_msgbus/p2p_ability_manager.py	multi_agent/teams/hierarchical_msgbus/p2p_ability_manager.rs	aligned
+
+# ===== 会话层前置（D3，M06）=====
+session/agent_team.py	session/agent_team.rs	aligned
+# Python `session/internal/agent_team.py`（`AgentTeamSession`，`BaseSession` 子类）在
+# Rust 侧并入 `session/agent_team.rs`：`TeamSession` 自身实现 `CheckpointSession`
+# （§8.1 拍板，不再单列一个内部类型文件），故第二列同指一个文件。
+session/internal/agent_team.py	session/agent_team.rs	superseded
+
+# ===== 团队持久化通道（M05）=====
+# 三个钩子（`pre_agent_team_execute` / `post_agent_team_execute`）与 `AgentTeamStorage`
+# 补进既有 checkpointer；Rust 侧对应文件在 `store/checkpoint/`（非 `session/`）。
+session/checkpointer/base.py	store/checkpoint/mod.rs	aligned
+session/checkpointer/inmemory.py	store/checkpoint/inmemory.rs	aligned
+session/checkpointer/persistence.py	store/checkpoint/persistence.rs	aligned
+
+# ===== runner 侧（§9.1 / §9.2，M21）=====
+# Python 的资源管理器是 `runner/resources_manager/` **目录**（14 文件），Rust 侧是
+# 单文件 `runner/resource.rs`（Java 系既往移植）；本批只在其中落 agent-team 槽
+# （`AgentTeamMgr` 的 add/remove/get）——其余 manager（agent/model/prompt/tool/
+# workflow）不在本批范围，也不由本表声明对齐。
+runner/resources_manager/agent_team_manager.py	runner/resource.rs	aligned
+# `runner/team_runner.py` 只移植 `base=True` 的 BaseTeam 路径（`_run_base_team` /
+# `_run_base_team_streaming` / `_prepare_base_team`）；`agent_teams` 分支
+# （`run_agent_team` / `run_agent_team_streaming` / `_run_team_member` /
+# `TeamRuntimeManager` / `TeamAgentSpec` / `inprocess_spawn` / `get_agent_team_monitor`）
+# 按 §1.4 项 1 **不移植**（依赖更高层的 `openjiuwen.agent_teams` 包）。
+runner/team_runner.py	runner/runner.rs	aligned
+
+# ===== Rust 侧新增（Python 无逐文件对应）=====
+# 端口族 A 类：两份 `ResourceMgr` 视图（`global_tool_registry` / `global_model_registry`）
+# 合并 + 统一 `None` 语义 + 新增 `GlobalAgentRegistry`（§3.2，M02）。
+-	global_resource_registry.rs	aligned
+# 端口族 B 类：进度级 agent 执行/事件端口，让第 4 层够得着 `Runner::run_agent` 与
+# `CallbackFramework`（§3.2，M03）。
+-	multi_agent_bridge.rs	aligned
+# 端口族 B 类的 runner 侧安装点（M03）。
+-	runner/agent_team_bridge.rs	aligned
+
+# ===== 本批改动既有文件（不新增 python→rust 文件对，仅登记改动点）=====
+# 这些 Python 源文件/能力在 Rust 侧早有对应文件，本批只是补口；按文件级对齐口径
+# 它们不属于本表（全文件的 `aligned` 断言会失真），故以注释登记：
+#   - `common/exception.rs`：新增 132003–132006 四个 `AgentGroup*` 码（M01，§9.3）
+#   - `common/message_queue/**`：`runner/mq/**` 整体下沉（M04，§5.3；Rust 内部搬迁，
+#     Python 侧对应 `runner/message_queue_inmemory.py`，映射记在别表）
+#   - `store/checkpoint/{mod,inmemory,persistence}.rs`：见上方三行（M05）
+#   - `single_agent/react_agent.rs`：新增 `tool_dispatch` 增量接缝
+#     （`set_tool_dispatch` / `tool_dispatch` / `tool_dispatch_mut` + 4 处取用点，M20）
+#   - `runner/resource.rs`：agent-team 槽（M21，见上方一行）
+#   - `runner/runner.rs`：`run_agent_group*` 的 BaseTeam 路径（M21，见上方一行）
+#   - `session/mod.rs` / `session/session.rs` / `session/state.rs`：门面转出、
+#     `TeamSession` 相关补口（M06–M13；`state` 改 `Arc<SessionState>` 见 M18 差异 t）
+#   - `lib.rs`：`multi_agent` 挂载（M07）
+#   - `tests/arch_multi_agent_layers.rs`：架构门禁（M02；在 `tests/` 下，
+#     不在本表的 src 相对路径口径内）

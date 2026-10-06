@@ -12,8 +12,9 @@
 //! each method placed in the trait that *declares* it (inherited methods are
 //! not repeated in subtrait impls).
 //!
-//! Map type: `serde_json::Map` (BTreeMap-backed; see `utils.rs` for the
-//! documented key-order divergence from Java's `LinkedHashMap`). `synchronized`
+//! Map type: `serde_json::Map` (`IndexMap`-backed — the workspace enables
+//! `serde_json`'s `preserve_order`, so key order is insertion order, as Java's
+//! `LinkedHashMap` and Python's `dict` are; see `utils.rs`). `synchronized`
 //! -> `Mutex` interior mutability; all trait methods take `&self`. Java's
 //! `deepCopy`/`deepCopyMap` collapse to `Value`/`Map::clone` (serde Clone is
 //! recursive deep copy).
@@ -99,6 +100,74 @@ pub trait State: RecoverableState {
     fn update_workflow(&self, _data: Map<String, Value>) {}
     fn commit_cmp(&self) {}
     fn commit_workflow(&self) {}
+
+    // ---- component IO surface (Python `WorkflowStateCollection`: the vertex
+    // layer calls these unconditionally on `session.state()`; Python has no
+    // trait boundary so non-workflow states would AttributeError — Rust makes
+    // the same "not a workflow state -> skip" choice as the partition section
+    // above. `update_and_commit_workflow_state` mirrors the Python method of
+    // the same name; reads go through `get_workflow` with a string key
+    // (Python `get_workflow_state(key)`).
+    fn get_inputs(&self, _schema: &Value) -> Option<Value> {
+        None
+    }
+    fn get_inputs_by_transformer(
+        &self,
+        _transformer: &dyn Fn(&Map<String, Value>) -> Value,
+    ) -> Value {
+        Value::Null
+    }
+    fn set_outputs(&self, _results: Value) {}
+    fn get_outputs(&self, _output_node_id: Option<&str>) -> Option<Value> {
+        None
+    }
+    fn update_and_commit_workflow_state(&self, _data: Map<String, Value>) {}
+
+    /// The io partition itself (Python `WorkflowStateCollection._io_state`
+    /// read directly by the loop machinery, `loop_comp.py:457`). `None` for
+    /// every state that is not a workflow state — Python would
+    /// `AttributeError` on the attribute access; the promoted-probe
+    /// convention keeps the same "not a workflow state -> absent" shape the
+    /// section above uses. C32.2.
+    fn io_state(&self) -> Option<&Arc<dyn CommitStateLike>> {
+        None
+    }
+
+    // ---- full-commit surface (Python `WorkflowState.commit`/
+    // `commit_user_inputs`, workflow_state.py:132/139; added for C22's graph
+    // compile path — after_step commits all four partitions each super-step
+    // and `CompiledGraph` seeds user inputs. Same "not a workflow state ->
+    // skip" choice as the two sections above.) ----
+
+    /// Flush ALL four partitions (io / comp / global / workflow).
+    fn commit(&self) {}
+
+    /// Seed user inputs into the io + global partitions and commit.
+    fn commit_user_inputs(&self, _inputs: Map<String, Value>) {}
+
+    // ---- pending-commit surface (C42; Python `WorkflowCommitState.get_updates`
+    // / `set_updates`, `workflow_state.py:170-185`). The checkpointer's
+    // interactive-resume path only ever holds a `&dyn State` (a sub-workflow
+    // session's `state()`), so the two `CommitStateLike` primitives of the same
+    // name are promoted here. Same "not a workflow state -> absent" convention
+    // as the sections above: `None` / no-op for every other state.
+    //
+    // A `None` return means "this state keeps no pending-commit buffers".
+    // Python's `save` stores the serialized updates only when the blob is
+    // truthy, so a state without the attribute (agent) and one with empty
+    // buffers agree on the persisted shape.
+
+    /// Pending commit updates across the four partitions, keyed by the four
+    /// `*_STATE_UPDATES_KEY`s (Python `WorkflowCommitState.get_updates()`,
+    /// `workflow_state.py:170-176`). `None` when the state has no commit
+    /// buffers.
+    fn get_updates(&self) -> Option<Map<String, Value>> {
+        None
+    }
+
+    /// Replace the pending commit updates (Python
+    /// `WorkflowCommitState.set_updates`, `workflow_state.py:178-185`).
+    fn set_updates(&self, _updates: Map<String, Value>) {}
 }
 
 // ---- State key constants (Java: `State` interface constants) ----
@@ -657,6 +726,46 @@ impl State for WorkflowStateCollection {
     fn commit_cmp(&self) {
         WorkflowStateCollection::commit_cmp(self);
     }
+
+    // ---- component IO overrides (same delegation pattern; the inherent
+    // bodies live just above). ----
+
+    fn get_inputs(&self, schema: &Value) -> Option<Value> {
+        WorkflowStateCollection::get_inputs(self, schema)
+    }
+    fn get_inputs_by_transformer(
+        &self,
+        transformer: &dyn Fn(&Map<String, Value>) -> Value,
+    ) -> Value {
+        WorkflowStateCollection::get_inputs_by_transformer(self, transformer)
+    }
+    fn set_outputs(&self, results: Value) {
+        WorkflowStateCollection::set_outputs(self, results)
+    }
+    fn get_outputs(&self, output_node_id: Option<&str>) -> Option<Value> {
+        WorkflowStateCollection::get_outputs(self, output_node_id)
+    }
+    fn update_and_commit_workflow_state(&self, data: Map<String, Value>) {
+        // WorkflowCommitState owns the inherent form; the collection does the
+        // same two steps on its own workflow partition.
+        let _ = self.workflow_state.update_by_id(&self.node_id, data);
+        self.workflow_state.commit(Some(&self.node_id));
+    }
+
+    /// Python `self._io_state` (`loop_comp.py:457`) — the field is public on
+    /// this struct, so the accessor is a plain borrow. C32.2.
+    fn io_state(&self) -> Option<&Arc<dyn CommitStateLike>> {
+        Some(&self.io_state)
+    }
+
+    // ---- full-commit overrides (C22; delegate to the inherent methods). ----
+
+    fn commit(&self) {
+        WorkflowStateCollection::commit(self)
+    }
+    fn commit_user_inputs(&self, inputs: Map<String, Value>) {
+        WorkflowStateCollection::commit_user_inputs(self, inputs)
+    }
 }
 
 // ============================= WorkflowCommitState ==========================
@@ -910,6 +1019,58 @@ impl State for WorkflowCommitState {
     }
     fn commit_workflow(&self) {
         WorkflowCommitState::commit_workflow(self);
+    }
+
+    // ---- component IO overrides (delegate to `base`, mirroring the
+    // inherent `WorkflowCommitState` wrappers). ----
+
+    fn get_inputs(&self, schema: &Value) -> Option<Value> {
+        self.base.get_inputs(schema)
+    }
+    fn get_inputs_by_transformer(
+        &self,
+        transformer: &dyn Fn(&Map<String, Value>) -> Value,
+    ) -> Value {
+        self.base.get_inputs_by_transformer(transformer)
+    }
+    fn set_outputs(&self, results: Value) {
+        self.base.set_outputs(results)
+    }
+    fn get_outputs(&self, output_node_id: Option<&str>) -> Option<Value> {
+        self.base.get_outputs(output_node_id)
+    }
+    fn update_and_commit_workflow_state(&self, data: Map<String, Value>) {
+        WorkflowCommitState::update_and_commit_workflow_state(self, data)
+    }
+
+    /// Python `self._io_state` (`loop_comp.py:457`) — reached through the
+    /// delegated base (`WorkflowCommitState` composes the collection; Java
+    /// inherits the field). C32.2.
+    fn io_state(&self) -> Option<&Arc<dyn CommitStateLike>> {
+        Some(self.get_io_state())
+    }
+
+    // ---- full-commit overrides (C22; the inherent wrappers sit just above
+    // in the delegated-base block). ----
+
+    fn commit(&self) {
+        WorkflowCommitState::commit(self)
+    }
+    fn commit_user_inputs(&self, inputs: Map<String, Value>) {
+        WorkflowCommitState::commit_user_inputs(self, inputs)
+    }
+
+    // ---- pending-commit surface (C42): the trait form of the inherent
+    // `get_updates` / `set_updates` above, reached through `session.state()`
+    // when the checkpointer holds only a `&dyn State`. The `WorkflowCommitState::`
+    // path form picks the inherent methods (they are declared on the concrete
+    // type, which wins over the trait's).
+
+    fn get_updates(&self) -> Option<Map<String, Value>> {
+        Some(WorkflowCommitState::get_updates(self))
+    }
+    fn set_updates(&self, updates: Map<String, Value>) {
+        WorkflowCommitState::set_updates(self, updates)
     }
 }
 

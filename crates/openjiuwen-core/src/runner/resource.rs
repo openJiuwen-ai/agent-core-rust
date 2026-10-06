@@ -16,6 +16,8 @@ use crate::tools::tool_card::Tool;
 use crate::tools::tool_info::ToolInfo;
 use crate::common::result::{Error as RError, Ok as ROk, Result as RResult};
 use crate::common::{tags_match, TagMatchStrategy};
+use crate::multi_agent::schema::TeamCard;
+use crate::multi_agent::team::BaseTeam;
 use crate::single_agent::agent_card::AgentCard;
 use crate::single_agent::base::BaseAgent;
 use crate::sys_operation::card::SysOperationCard;
@@ -205,8 +207,14 @@ fn remove_tagged_entry<T>(
 
 /// Factory that produces a fresh agent instance (mirrors Java
 /// `Supplier<Agent>`). Each `runAgent` call invokes the factory to obtain an
-/// owned agent; the registry itself never invokes it - dispatch (step 2) does.
-pub type AgentFactory = Arc<dyn Fn() -> Box<dyn BaseAgent> + Send + Sync>;
+/// owned agent; the registry itself never invokes it (except
+/// `GlobalAgentRegistry::get_agent`, which is the Python `get_agent`
+/// "build an instance" path) - dispatch (step 2) does.
+///
+/// Defined in `single_agent::base` (next to `BaseAgent` / `AgentCard`) and
+/// re-exported here so `runner`'s existing paths keep working; the port file
+/// must spell the type without naming `crate::runner`.
+pub use crate::single_agent::base::AgentFactory;
 
 /// A registered agent: its identity card + the factory that builds instances.
 #[derive(Clone)]
@@ -221,6 +229,40 @@ impl AgentEntry {
     }
 
     pub fn build(&self) -> Box<dyn BaseAgent> {
+        (self.factory)()
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Team factory + entry (M21)
+// ---------------------------------------------------------------------------
+
+/// Factory that produces a fresh team instance (Python `AgentTeamProvider` —
+/// the zero-arg callable convention `ResourceMgr.add_agent_team` stores).
+///
+/// Sibling of [`AgentFactory`] and defined the same way: in `multi_agent::team`
+/// (next to [`BaseTeam`](crate::multi_agent::BaseTeam)), re-exported here so
+/// `runner`'s existing team paths keep working.
+pub use crate::multi_agent::team::TeamFactory;
+
+/// A registered team: its identity card + the factory that builds instances
+/// (the `(card, provider)` pair Python's `ResourceMgr.add_agent_team` stores).
+///
+/// Note the card is a [`TeamCard`] (a *team*), which is what the Java facade
+/// calls an "agent group" — see the multi_agent plan §9.1; it is unrelated to
+/// the per-agent `GlobalAgentRegistry`.
+#[derive(Clone)]
+pub struct TeamEntry {
+    pub card: TeamCard,
+    pub factory: TeamFactory,
+}
+
+impl TeamEntry {
+    pub fn new(card: TeamCard, factory: TeamFactory) -> Self {
+        Self { card, factory }
+    }
+
+    pub fn build(&self) -> Box<dyn BaseTeam> {
         (self.factory)()
     }
 }
@@ -275,6 +317,11 @@ pub struct ResourceMgr {
     tools: TaggedRegistry<Arc<dyn Tool>>,
     sys_operations: TaggedRegistry<Arc<SysOperationRuntime>>,
     agents: TaggedRegistry<AgentEntry>,
+    /// Team (a.k.a. "agent group") registry, keyed by `TeamCard::id` — mirrors
+    /// Python `ResourceMgr.add_agent_team` (the Java facade name is
+    /// `addAgentGroup`, hence the method names below; plan §9.1). Holds a
+    /// [`TeamCard`] + a [`TeamFactory`], exactly like the `agents` slot.
+    teams: TaggedRegistry<TeamEntry>,
     /// Model registry (mirrors Java `ResourceMgr` model registry). Dormant - no
     /// current Rust caller; `Model` is sunk to `models`, so the
     /// capability lives in Rust per "全部 java 能力下沉 rust".
@@ -297,6 +344,7 @@ impl ResourceMgr {
             tools: TaggedRegistry::new(),
             sys_operations: TaggedRegistry::new(),
             agents: TaggedRegistry::new(),
+            teams: TaggedRegistry::new(),
             models: TaggedRegistry::new(),
             prompts: TaggedRegistry::new(),
             mcp_server_resources: HashMap::new(),
@@ -636,48 +684,68 @@ impl ResourceMgr {
         ))
     }
 
-    // ---- Agent groups (BLOCKED - agentteams not yet sunk) ----------------
+    // ---- Agent groups (teams) -------------------------------------------
     //
-    // `GroupCard` is not sunk to Rust (agentteams runtime retained); surfaced
-    // as a `ConfigError` stub.
+    // "Agent group" is the Java-facade name for a team; the metadata type is
+    // `TeamCard` (sunken with the multi_agent batch), so the three former
+    // `ConfigError` stubs became a real `TaggedRegistry<TeamEntry>` — the same
+    // shape as the `agents` slot, per the plan §9.1 writing precedent ("no
+    // net-new dormant types": only `TeamCard` + a team factory, both consumed
+    // by `Runner::run_agent_group*`).
 
-    /// Add an agent group (BLOCKED).
-    pub fn add_agent_group(
-        &mut self,
-        _group: &serde_json::Value,
-        _tag: &str,
-    ) -> Result<(), BaseError> {
-        Err(build_error(
-            StatusCode::ConfigError,
-            "agentteams agent-group runtime not yet sunk to rust core",
-        ))
+    /// Register a team factory under its card id with `tag` (mirrors Java
+    /// `addAgentGroup(card, supplier, tag)` / Python `add_agent_team`).
+    /// `tag` may be empty for the global bucket.
+    pub fn add_agent_group(&mut self, card: TeamCard, factory: TeamFactory, tag: &str) {
+        let id = card.id().to_string();
+        self.teams.add(&id, TeamEntry::new(card, factory), tag);
     }
 
-    /// Get an agent group (BLOCKED).
+    /// Get a team entry by id + tag query (mirrors Java `getAgentGroup(id, …)`
+    /// / Python `get_agent_team(team_id=…)`).
     pub fn get_agent_group(
         &self,
-        _id: &str,
-        _query_tags: &[String],
-        _strategy: TagMatchStrategy,
-    ) -> Result<(), BaseError> {
-        Err(build_error(
-            StatusCode::ConfigError,
-            "agentteams agent-group runtime not yet sunk to rust core",
-        ))
+        id: &str,
+        query_tags: &[String],
+        strategy: TagMatchStrategy,
+    ) -> Option<TeamEntry> {
+        self.teams.get(id, query_tags, strategy).cloned()
     }
 
-    /// Remove an agent group (BLOCKED).
+    /// Get a team entry by id (any tag) - mirrors Java `getAgentGroup(id)`
+    /// (ALL strategy, empty query). This is what `Runner::run_agent_group*`
+    /// resolves a `TeamRef::Id` through (Python `_prepare_base_team`).
+    pub fn get_agent_group_by_id(&self, id: &str) -> Option<TeamEntry> {
+        self.teams.get_by_id(id).cloned()
+    }
+
+    /// Remove a team by id + tag query (mirrors Java `removeAgentGroup` /
+    /// Python `remove_agent_team`).
     pub fn remove_agent_group(
         &mut self,
-        _id: &str,
-        _query_tags: &[String],
-        _strategy: TagMatchStrategy,
-        _skip_missing_tag: bool,
-    ) -> Result<(), BaseError> {
-        Err(build_error(
-            StatusCode::ConfigError,
-            "agentteams agent-group runtime not yet sunk to rust core",
-        ))
+        id: &str,
+        query_tags: &[String],
+        strategy: TagMatchStrategy,
+        skip_missing_tag: bool,
+    ) -> Result<Option<TeamEntry>, BaseError> {
+        match self.teams.remove(id, query_tags, strategy) {
+            RemoveOutcome::Removed(e) => Ok(Some(e)),
+            RemoveOutcome::NotFound | RemoveOutcome::TagMismatch => {
+                if skip_missing_tag {
+                    Ok(None)
+                } else {
+                    Err(build_error(
+                        StatusCode::RunnerError,
+                        format!("agent group '{}' not found or tag mismatch", id),
+                    ))
+                }
+            }
+        }
+    }
+
+    /// List all registered team ids.
+    pub fn list_agent_groups(&self) -> Vec<&str> {
+        self.teams.list_ids()
     }
 
     // ---- MCP servers (mirrors Java ToolMgr + ResourceMgr MCP facade) ----
@@ -1055,13 +1123,14 @@ impl ResourceMgr {
     /// map + the MCP refresh bookkeeping; it does NOT touch the live MCP client
     /// map (`mcpServerResources`) - that is [`release_mcp_servers`], which
     /// awaits `client.disconnect()` before dropping. Mirroring that here: only
-    /// the three `TaggedRegistry`s (tools / sys_operations / agents) are
+    /// the `TaggedRegistry`s (tools / sys_operations / agents / teams) are
     /// cleared, never `mcp_server_resources` (dropping an `Arc<McpClient>`
     /// without `disconnect()` would leak the connection).
     pub fn release(&mut self) {
         self.tools.clear();
         self.sys_operations.clear();
         self.agents.clear();
+        self.teams.clear();
         self.models.clear();
         self.prompts.clear();
     }
@@ -1074,9 +1143,9 @@ impl Default for ResourceMgr {
 }
 
 
-/// Read-only tool-query port impl — lets `global_tool_registry` serve the
+/// Tool-view port impl — lets `global_resource_registry::tools` serve the
 /// same `ResourceMgr` instance without callers depending on `runner`.
-impl crate::global_tool_registry::GlobalToolRegistry for ResourceMgr {
+impl crate::global_resource_registry::GlobalToolRegistry for ResourceMgr {
     fn get_tool(&self, name: &str) -> Option<Arc<dyn Tool>> {
         ResourceMgr::get_tool(self, name)
     }
@@ -1092,6 +1161,33 @@ impl crate::global_tool_registry::GlobalToolRegistry for ResourceMgr {
 
     fn get_mcp_tool(&self, tool_name: &str, server_id: &str) -> Option<Arc<dyn Tool>> {
         ResourceMgr::get_mcp_tool(self, tool_name, server_id)
+    }
+
+    fn add_tool_with_tag(&mut self, tool: Arc<dyn Tool>, tag: &str) {
+        ResourceMgr::add_tool_with_tag(self, tool, tag)
+    }
+}
+
+/// Model-view port impl — lets `global_resource_registry::models` serve the
+/// same `ResourceMgr` instance without callers depending on `runner`
+/// (workflow's LLM components resolve `model_id` through the port).
+impl crate::global_resource_registry::GlobalModelRegistry for ResourceMgr {
+    fn get_model(&self, id: &str) -> Option<Arc<crate::models::model::Model>> {
+        ResourceMgr::get_model(self, id)
+    }
+}
+
+/// Agent-view port impl — the multi_agent registration/resolution面. Same
+/// `ResourceMgr`, third view: `add_agent` writes the `agents` slot,
+/// `get_agent` builds an instance out of the stored card + factory (Python
+/// `ResourceMgr.get_agent` is likewise the "give me an agent instance" path).
+impl crate::global_resource_registry::GlobalAgentRegistry for ResourceMgr {
+    fn add_agent(&mut self, card: AgentCard, factory: AgentFactory, tag: &str) {
+        ResourceMgr::add_agent(self, card, factory, tag)
+    }
+
+    fn get_agent(&self, id: &str) -> Option<Box<dyn BaseAgent>> {
+        ResourceMgr::get_agent_by_id(self, id).map(|entry| entry.build())
     }
 }
 
@@ -1179,7 +1275,7 @@ mod tests {
     }
 
     #[test]
-    fn blocked_workflow_and_agent_group_stubs_return_config_error() {
+    fn blocked_workflow_stubs_return_config_error() {
         let mut mgr = ResourceMgr::new();
         let v = serde_json::Value::Null;
         assert_eq!(
@@ -1198,22 +1294,146 @@ mod tests {
                 .status(),
             StatusCode::ConfigError
         );
-        assert_eq!(
-            mgr.add_agent_group(&v, "").unwrap_err().status(),
-            StatusCode::ConfigError
+    }
+
+    // ---- Agent groups (teams) — M21 -------------------------------------
+
+    /// A team whose `invoke`/`stream` are never reached by the registry tests
+    /// (only `build()` is exercised); it exists to prove the registry hands
+    /// back a live `Box<dyn BaseTeam>`.
+    struct RegistryStubTeam {
+        core: crate::multi_agent::TeamCore,
+    }
+
+    impl RegistryStubTeam {
+        fn new(card: crate::multi_agent::schema::TeamCard) -> Self {
+            Self {
+                core: crate::multi_agent::TeamCore::new(card),
+            }
+        }
+    }
+
+    #[async_trait::async_trait]
+    impl BaseTeam for RegistryStubTeam {
+        fn core(&self) -> &crate::multi_agent::TeamCore {
+            &self.core
+        }
+
+        fn core_mut(&mut self) -> &mut crate::multi_agent::TeamCore {
+            &mut self.core
+        }
+
+        async fn invoke(
+            &mut self,
+            _message: serde_json::Value,
+            _session: Option<Arc<crate::session::TeamSession>>,
+        ) -> Result<serde_json::Value, BaseError> {
+            Ok(serde_json::json!({ "built": true }))
+        }
+
+        fn stream(
+            self: Box<Self>,
+            _message: serde_json::Value,
+            _session: Option<Arc<crate::session::TeamSession>>,
+        ) -> std::pin::Pin<Box<dyn futures::Stream<Item = serde_json::Value> + Send>> {
+            Box::pin(futures::stream::empty())
+        }
+    }
+
+    fn team_factory(card: crate::multi_agent::schema::TeamCard) -> TeamFactory {
+        Arc::new(move || Box::new(RegistryStubTeam::new(card.clone())) as Box<dyn BaseTeam>)
+    }
+
+    fn team_card(id: &str, name: &str) -> crate::multi_agent::schema::TeamCard {
+        crate::multi_agent::schema::TeamCard::new(id, name, "test group")
+    }
+
+    #[test]
+    fn agent_group_registry_add_get_and_build() {
+        let mut mgr = ResourceMgr::new();
+        mgr.add_agent_group(
+            team_card("g1", "Group One"),
+            team_factory(team_card("g1", "Group One")),
+            "",
         );
+
+        let entry = mgr
+            .get_agent_group("g1", &[], TagMatchStrategy::All)
+            .expect("registered under its card id");
+        assert_eq!(entry.card.id(), "g1");
+        assert_eq!(entry.card.name(), "Group One");
+        // The factory was handed the same card, so the built team's id (=
+        // card name, Python `self.team_id = card.name`) matches.
+        assert_eq!(entry.build().team_id(), "Group One");
         assert_eq!(
-            mgr.get_agent_group("g", &[], TagMatchStrategy::All)
-                .unwrap_err()
-                .status(),
-            StatusCode::ConfigError
+            mgr.get_agent_group_by_id("g1")
+                .map(|e| e.card.id().to_string()),
+            Some("g1".to_string())
         );
+        assert_eq!(mgr.list_agent_groups(), vec!["g1"]);
+    }
+
+    #[test]
+    fn agent_group_registry_tag_query_filters() {
+        let mut mgr = ResourceMgr::new();
+        mgr.add_agent_group(
+            team_card("g2", "Group Two"),
+            team_factory(team_card("g2", "Group Two")),
+            "v1",
+        );
+
+        assert!(mgr
+            .get_agent_group("g2", &["v1".to_string()], TagMatchStrategy::All)
+            .is_some());
+        assert!(mgr
+            .get_agent_group("g2", &["v2".to_string()], TagMatchStrategy::All)
+            .is_none());
+        // `get_agent_group_by_id` ignores tags (empty query, ALL).
+        assert!(mgr.get_agent_group_by_id("g2").is_some());
+    }
+
+    #[test]
+    fn agent_group_registry_remove_and_skip_missing() {
+        let mut mgr = ResourceMgr::new();
+        mgr.add_agent_group(
+            team_card("g3", "Group Three"),
+            team_factory(team_card("g3", "Group Three")),
+            "",
+        );
+
+        let removed = mgr
+            .remove_agent_group("g3", &[], TagMatchStrategy::All, false)
+            .expect("removed");
         assert_eq!(
-            mgr.remove_agent_group("g", &[], TagMatchStrategy::All, false)
-                .unwrap_err()
-                .status(),
-            StatusCode::ConfigError
+            removed.map(|e| e.card.id().to_string()),
+            Some("g3".to_string())
         );
+        assert!(mgr.get_agent_group_by_id("g3").is_none());
+
+        // Gone now: `skip_missing_tag=false` errors (RunnerError, mirroring
+        // `remove_agent`), `true` is a silent `None`.
+        let error = mgr
+            .remove_agent_group("g3", &[], TagMatchStrategy::All, false)
+            .err()
+            .expect("gone now");
+        assert_eq!(error.status(), StatusCode::RunnerError);
+        assert!(mgr
+            .remove_agent_group("g3", &[], TagMatchStrategy::All, true)
+            .expect("skip")
+            .is_none());
+    }
+
+    #[test]
+    fn release_clears_the_agent_group_registry() {
+        let mut mgr = ResourceMgr::new();
+        mgr.add_agent_group(
+            team_card("g4", "Group Four"),
+            team_factory(team_card("g4", "Group Four")),
+            "",
+        );
+        assert!(!mgr.list_agent_groups().is_empty());
+        mgr.release();
+        assert!(mgr.list_agent_groups().is_empty());
     }
 
     #[test]

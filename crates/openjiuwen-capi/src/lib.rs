@@ -1341,18 +1341,17 @@ pub unsafe extern "C" fn openjiuwen_workflow_run_stream(
             .ok_or_else(|| invalid("workflow is null"))?;
         let runtime = runtime.as_ref().ok_or_else(|| invalid("runtime is null"))?;
         let input = json_from_view(input).map_err(|message| (STATUS_INVALID_JSON, message))?;
-        let sink = callbacks.map(WorkflowSink::new);
-        let result = match sink.as_ref() {
-            Some(sink) => {
-                let emit = |event| sink.emit(event);
-                workflow
-                    .run(&runtime.inner, input, Some(&emit))
-                    .map_err(run_error)?
-            }
-            None => workflow
-                .run(&runtime.inner, input, None)
-                .map_err(run_error)?,
-        };
+        // The sink is owned by the run: the node bodies the engine holds need it
+        // past this borrow (see `workflow`'s divergence 1), and it is dropped when
+        // `run` returns — before `destroy` below.
+        let sink: Option<workflow::EventSink> = callbacks.map(|callbacks| {
+            let sink = Arc::new(WorkflowSink::new(callbacks));
+            let emit: workflow::EventSink = Arc::new(move |event| sink.emit(event));
+            emit
+        });
+        let result = workflow
+            .run(&runtime.inner, input, sink)
+            .map_err(run_error)?;
         write_json(output, &result).map_err(|message| (STATUS_INTERNAL_ERROR, message))?;
         Ok(STATUS_OK)
     });

@@ -3,13 +3,13 @@ use std::pin::Pin;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, OnceLock};
 
-use futures::Stream;
+use futures::{Stream, StreamExt};
 use tokio::sync::RwLock;
 
-use crate::common::exception::{build_error, BaseError, StatusCode};
+use crate::common::exception::{build_error, build_error_with_kv, BaseError, StatusCode};
 use crate::common::result::{Error as RError, Ok as ROk, Result as RResult};
 use crate::runner::callback::CallbackFramework;
-use super::mq::LocalMessageQueue;
+use crate::common::message_queue::LocalMessageQueue;
 use super::resource::ResourceMgr;
 #[cfg(test)]
 use super::resource::AgentFactory;
@@ -17,6 +17,9 @@ use crate::common::runner_config::{get_runner_config, set_runner_config, RunnerC
 use crate::store::checkpoint::{
     get_default_checkpointer, set_default_checkpointer, CheckpointerFactory,
 };
+use crate::multi_agent::team::BaseTeam;
+use crate::multi_agent::team_runtime::TeamRuntime;
+use crate::session::agent_team::TeamSession;
 use crate::session::session::Session;
 use crate::session::stream::OutputSchema;
 use crate::single_agent::base::BaseAgent;
@@ -89,9 +92,12 @@ impl Runner {
         RESOURCE_MGR
             .get_or_init(|| {
                 let mgr = Arc::new(RwLock::new(ResourceMgr::new()));
-                // 单实例两槽：global_tool_registry 与本函数持同一 Arc，
-                // 端口读路径与 runner 写路径看到同一份注册表。
-                crate::global_tool_registry::init(mgr.clone());
+                // 单次三槽：global_resource_registry 的 tools/models/agents 视图与
+                // 本函数持同一 Arc，端口读路径与 runner 写路径看到同一份注册表。
+                crate::global_resource_registry::init(mgr.clone());
+                // 端口族 B 类（跑 agent + team 事件）也在此一并安装：multi_agent
+                // 起 runner 之前不该被调用，而 runner 一被用到就必然先经本函数。
+                super::agent_team_bridge::install();
                 mgr
             })
             .clone()
@@ -153,8 +159,9 @@ impl Runner {
         Self::started_flag().store(true, Ordering::SeqCst);
 
         // Initialize the resource manager (java start() builds resourceMgr):
-        // also installs the global_tool_registry port slot, so port consumers
-        // are safe even when the host never calls `Runner::global()` directly.
+        // also installs the global_resource_registry port slots, so port
+        // consumers are safe even when the host never calls `Runner::global()`
+        // directly.
         Self::global();
 
         // Register the built-in checkpointer providers once per process, so
@@ -383,16 +390,13 @@ impl Runner {
         format!("{}_{}", workflow_id, workflow_version.unwrap_or(""))
     }
 
-    // ---- Workflow / agent-group (BLOCKED stubs) ---------------------------
+    // ---- Workflow (BLOCKED stubs) -----------------------------------------
     //
     // The workflow execution engine (sysop/workflow) is intentionally retained
-    // as a java thin-shell per the core-rust-sink proposal (R-2/R-3), and the
-    // agentteams group runtime is not yet sunk. These rust stubs are the single
-    // source of truth for the capability: they report it as not-yet-sunk via
-    // `ConfigError` so the JNI/PyO3 wrappers surface a uniform error rather
-    // than silently no-op'ing. Signatures mirror the dispatch methods
-    // (`run_agent` / `run_agent_streaming`) so a future sink drops in without
-    // reshaping the call sites.
+    // as a java thin-shell per the core-rust-sink proposal (R-2/R-3). These
+    // rust stubs are the single source of truth for the capability: they report
+    // it as not-yet-sunk via `ConfigError` so the JNI/PyO3 wrappers surface a
+    // uniform error rather than silently no-op'ing.
 
     /// Run a workflow (BLOCKED - workflow engine retained in java per R-2/R-3).
     pub async fn run_workflow(
@@ -419,30 +423,207 @@ impl Runner {
         ))
     }
 
-    /// Run an agent group (BLOCKED - agentteams not yet sunk).
+    // ---- Team dispatch (mirrors Runner.runAgentTeam(base=True)) -----------
+    //
+    // Replaces the two `ConfigError` stubs (plan §9.2). The names stay
+    // `run_agent_group*` because "agent group" is the Java facade's word for a
+    // team (plan §9.3, D8) - the Rust method is the BaseTeam path of Python
+    // `Runner.run_agent_team(base=True)` → `_run_base_team[_streaming]`.
+    //
+    // The agent_teams facade routes (`member=True`, `TeamAgentSpec` /
+    // team_name via `TeamRuntimeManager.activate`) are **not** part of this
+    // batch (plan §1.4); only the `BaseTeam` path is surfaced here.
+
+    /// Run a team (non-streaming). Mirrors Python
+    /// `Runner.run_agent_team(team, inputs, base=True)` → `_run_base_team`.
+    ///
+    /// Resolves the team (by id through the agent-group registry, or an
+    /// instance as-is), opens/reuses its team session, drives the
+    /// `pre_run` → bind → `BaseTeam::invoke` → `finally(unbind, post_run)`
+    /// lifecycle, and returns whatever the team returned. State written by the
+    /// team (and by its members through the team session) is committed by the
+    /// closing `post_run`, so a second call on the same session id recovers it.
+    ///
+    /// Returns `Arc<dyn RResult<..>>` (not a plain `Result`) to mirror
+    /// [`Runner::run_agent`] — the Java/PyO3 bridges unwrap this shape.
     pub async fn run_agent_group(
-        _agent_group: &serde_json::Value,
-        _inputs: &serde_json::Value,
-        _session: Option<&str>,
-    ) -> Result<serde_json::Value, BaseError> {
-        Err(build_error(
-            StatusCode::ConfigError,
-            "agentteams agent-group runtime not yet sunk to rust core",
-        ))
+        team_ref: TeamRef,
+        inputs: serde_json::Value,
+        session: Option<TeamSessionRef>,
+    ) -> Arc<dyn RResult<serde_json::Value>> {
+        let outcome: Result<serde_json::Value, BaseError> = async {
+            let mgr = Self::resource_mgr();
+            let mgr_guard = mgr.read().await;
+            let mut team = team_ref.into_team(&mgr_guard)?;
+            drop(mgr_guard);
+
+            let team_session = runner_team_session(session);
+            let runtime = team.runtime().clone();
+            start_team_session(&runtime, &team_session, &inputs).await?;
+
+            let result = team.invoke(inputs, Some(team_session.clone())).await;
+            // Python `finally:` — unbind, then `post_run` (close stream +
+            // commit). A `post_run` failure replaces the body result, exactly
+            // as a raising `finally` does in Python.
+            runtime.unbind_team_session(team_session.get_session_id());
+            match team_session.post_run().await {
+                Err(error) => Err(error),
+                Ok(()) => result,
+            }
+        }
+        .await;
+        match outcome {
+            Ok(v) => Arc::new(ROk::new(v)),
+            Err(e) => Arc::new(RError::new(e)),
+        }
     }
 
-    /// Run an agent group with streaming output (BLOCKED - agentteams not yet
-    /// sunk).
+    /// Run a team with streaming output. Mirrors Python
+    /// `Runner.run_agent_team_streaming(team, inputs, base=True)` →
+    /// `_run_base_team_streaming`.
+    ///
+    /// Same lifecycle as [`Runner::run_agent_group`], except the team's own
+    /// stream is drained instead of collected: the returned stream yields the
+    /// team's `Value` frames and, as its **last** item, an `Err` if the closing
+    /// `post_run` (i.e. the state commit) failed. Setup errors (unknown team,
+    /// `pre_run`) come back from this function itself.
+    ///
+    /// Divergence from the old stub signature: the item type is
+    /// `Result<Value, BaseError>` rather than `OutputSchema`, matching the team
+    /// stream's native `Value` frames (plan §7.4 / M13) and the sibling
+    /// `teams::utils` stream helper — and giving the commit failure a place to
+    /// surface.
     pub async fn run_agent_group_streaming(
-        _agent_group: &serde_json::Value,
-        _inputs: &serde_json::Value,
-        _session: Option<&str>,
-    ) -> Result<Pin<Box<dyn Stream<Item = OutputSchema> + Send>>, BaseError> {
-        Err(build_error(
-            StatusCode::ConfigError,
-            "agentteams agent-group streaming not yet sunk to rust core",
-        ))
+        team_ref: TeamRef,
+        inputs: serde_json::Value,
+        session: Option<TeamSessionRef>,
+    ) -> Result<Pin<Box<dyn Stream<Item = Result<serde_json::Value, BaseError>> + Send>>, BaseError>
+    {
+        let mgr = Self::resource_mgr();
+        let mgr_guard = mgr.read().await;
+        let team = team_ref.into_team(&mgr_guard)?;
+        drop(mgr_guard);
+
+        let team_session = runner_team_session(session);
+        let runtime = team.runtime().clone();
+        start_team_session(&runtime, &team_session, &inputs).await?;
+
+        let mut inner = team.stream(inputs, Some(team_session.clone()));
+        let sid = team_session.get_session_id().to_string();
+        Ok(Box::pin(async_stream::stream! {
+            while let Some(chunk) = inner.next().await {
+                yield Ok(chunk);
+            }
+            // Python's async-generator `finally:` — runs when the iteration
+            // completes. (Rust cannot run it on an early drop; same structural
+            // divergence as `teams::utils`, recorded there as 差异 4.)
+            runtime.unbind_team_session(&sid);
+            if let Err(error) = team_session.post_run().await {
+                yield Err(error);
+            }
+        }))
     }
+}
+
+/// How a `run_agent_group*` call identifies the team to run (Python
+/// `Union[str, BaseTeam]`, mirrors [`AgentRef`]).
+pub enum TeamRef {
+    /// Registered team id (resolved via the `ResourceMgr` agent-group slot).
+    Id(String),
+    /// A pre-built team instance (owned).
+    Instance(Box<dyn BaseTeam>),
+}
+
+impl TeamRef {
+    /// Python `_prepare_base_team`: a `str` resolves through the resource
+    /// manager, a `BaseTeam` is returned as-is, anything else raises
+    /// `AGENT_TEAM_CONFIG_INVALID` (`Union[str, BaseTeam]` is the type system's
+    /// job in Rust, so the third branch has no counterpart).
+    fn into_team(self, mgr: &ResourceMgr) -> Result<Box<dyn BaseTeam>, BaseError> {
+        match self {
+            TeamRef::Id(id) => match mgr.get_agent_group_by_id(&id) {
+                Some(entry) => Ok(entry.build()),
+                None => Err(build_error_with_kv(
+                    StatusCode::AgentGroupConfigInvalid,
+                    "",
+                    &[(
+                        "reason",
+                        serde_json::Value::from(format!(
+                            "run_agent_group: team not registered: {id}"
+                        )),
+                    )],
+                )),
+            },
+            TeamRef::Instance(team) => Ok(team),
+        }
+    }
+}
+
+/// How a `run_agent_group*` call identifies the session to run under (Python
+/// `_create_agent_team_session`'s `None | str | AgentTeamSession | AgentSession`
+/// union,提成显式枚举).
+pub enum TeamSessionRef {
+    /// A caller-owned team session, reused as-is.
+    Team(Arc<TeamSession>),
+    /// A plain agent session: its id + envs are carried into a fresh team
+    /// session (Python's `AgentSession` branch).
+    Agent(Session),
+    /// A session id: a fresh team session under that id (Python's `str` branch).
+    Id(String),
+}
+
+/// Python `_create_agent_team_session`.
+///
+/// Faithful in the two places that matter: it hands back the **caller's** team
+/// session when one is passed, and it does **not** pass a `team_id` — Python
+/// leaves it at `create_agent_team_session`'s default (`"agent_team"`), unlike
+/// the standalone helper in `teams::utils`, which passes the card id.
+///
+/// Divergence: Python's `AgentTeamSession` branch also flips
+/// `source_metadata_enabled` to `true` on the reused session. Rust's field is a
+/// plain `bool` behind an `Arc` (no `&mut` access without unique ownership), so
+/// the reused session keeps whatever flag it was built with; the default from
+/// [`create_agent_team_session`](crate::session::create_agent_team_session) is
+/// already `true`, so this only differs for a caller-built `false` session.
+fn runner_team_session(session: Option<TeamSessionRef>) -> Arc<TeamSession> {
+    match session {
+        Some(TeamSessionRef::Team(session)) => session,
+        Some(TeamSessionRef::Agent(session)) => {
+            Arc::new(crate::session::create_agent_team_session(
+                Some(session.get_session_id()),
+                Some(&session.config().get_envs()),
+                None,
+                true,
+            ))
+        }
+        Some(TeamSessionRef::Id(id)) => Arc::new(crate::session::create_agent_team_session(
+            Some(&id),
+            None,
+            None,
+            true,
+        )),
+        None => Arc::new(crate::session::create_agent_team_session(
+            None, None, None, true,
+        )),
+    }
+}
+
+/// Python `_run_base_team`'s prologue: `pre_run` the team session, then bind it
+/// to the team runtime (the router reads it back by session id).
+///
+/// Python guards both with `getattr(team, "runtime", None)`; a Rust team always
+/// owns a `TeamCore` and therefore always has a runtime, so the guard has no
+/// counterpart.
+async fn start_team_session(
+    runtime: &Arc<TeamRuntime>,
+    session: &Arc<TeamSession>,
+    inputs: &serde_json::Value,
+) -> Result<(), BaseError> {
+    session
+        .pre_run(crate::multi_agent::teams::utils::pre_run_inputs(inputs))
+        .await?;
+    runtime.bind_team_session(session.clone());
+    Ok(())
 }
 
 #[cfg(test)]
@@ -455,6 +636,7 @@ mod tests {
     use crate::single_agent::rail::AgentRail;
     use async_trait::async_trait;
     use futures::StreamExt;
+    use serde_json::Value;
 
     /// Minimal `BaseAgent` impl for dispatch tests: echoes its inputs back on
     /// `invoke`, and yields a single answer chunk on `stream`. Owns the
@@ -530,12 +712,11 @@ mod tests {
 
     #[tokio::test]
     async fn blocked_workflow_stubs_return_config_error() {
-        // The workflow engine + agentteams are not sunk; rust is the single
-        // source of truth and reports ConfigError so wrappers surface it.
+        // The workflow engine is not sunk; rust is the single source of truth
+        // and reports ConfigError so wrappers surface it. (The agent-group
+        // stubs became the real BaseTeam path with M21 - see the tests below.)
         let v = serde_json::Value::Null;
         let err = Runner::run_workflow(&v, &v, None).await.unwrap_err();
-        assert_eq!(err.status(), StatusCode::ConfigError);
-        let err = Runner::run_agent_group(&v, &v, None).await.unwrap_err();
         assert_eq!(err.status(), StatusCode::ConfigError);
     }
 
@@ -633,5 +814,296 @@ mod tests {
         // No panic; unknown session is a no-op on the default checkpointer.
         Runner::release("runner-release-unknown-session").await;
         Runner::release("runner-release-unknown-session").await;
+    }
+
+    // ------------------------------------------------------------------
+    // M21 — `Runner::run_agent_group*`（Python `_run_base_team*`）
+    // ------------------------------------------------------------------
+
+    /// 会被派发的成员替身：对象是 Python `Runner.run_agent`（与 M12 的
+    /// `StubExecutor` 同款定位），但**碰会话状态** —— 读子会话的
+    /// `worker_count`、+1 写回、`post_run` 提交。
+    ///
+    /// 差异：Python 的 `Runner.run_agent` 在 `invoke` 之后会
+    /// `await agent_session.post_run()`，Rust 的 [`Runner::run_agent`] **不**驱动
+    /// 会话生命周期（ReAct 循环自持久化，见其文档）。故"被派发 agent 的状态续上"
+    /// 由这个替身按 Python 语义自己提交；M21 自身要见证的是**团队会话**状态
+    /// （`team_count`）经 `run_agent_group` 的 `pre_run`/`post_run` 续上。
+    struct CountingExecutor;
+
+    #[async_trait]
+    impl crate::multi_agent_bridge::TeamAgentExecutor for CountingExecutor {
+        async fn run_agent(
+            &self,
+            _agent_id: &str,
+            _inputs: Value,
+            session: Option<Session>,
+        ) -> Result<Value, BaseError> {
+            let session = session.expect("router hands the child session over");
+            session.pre_run(None).await?; // Python `_prepare_agent`
+            let count = session
+                .get_state("worker_count")
+                .and_then(|v| v.as_u64())
+                .unwrap_or(0)
+                + 1;
+            let mut state = serde_json::Map::new();
+            state.insert("worker_count".to_string(), Value::from(count));
+            crate::store::checkpoint::CheckpointSession::update_state(&session, state)?;
+            session.post_run().await?; // Python `Runner.run_agent`'s tail
+            Ok(serde_json::json!({ "worker_count": count }))
+        }
+    }
+
+    /// Python `CountingTeam`：`invoke` 先记一笔 `team_count`，再经
+    /// `self.runtime.send` 把活派给成员，最后把成员结果摊平进自己的返回值。
+    struct CountingTeam {
+        core: crate::multi_agent::TeamCore,
+        worker_card: AgentCard,
+    }
+
+    impl CountingTeam {
+        /// 同步构造（`TeamFactory` 是 `Fn() -> Box<dyn BaseTeam>`）。
+        fn with_runtime(team_id: &str, runtime: Arc<TeamRuntime>) -> Self {
+            Self {
+                core: crate::multi_agent::TeamCore::with_parts(
+                    crate::multi_agent::schema::TeamCard::new(team_id, team_id, "counting team"),
+                    Some(crate::multi_agent::TeamConfig::new().configure_max_agents(4)),
+                    Some(runtime),
+                ),
+                worker_card: AgentCard::new(&format!("{team_id}_worker"), "worker", "worker"),
+            }
+        }
+    }
+
+    #[async_trait]
+    impl BaseTeam for CountingTeam {
+        fn core(&self) -> &crate::multi_agent::TeamCore {
+            &self.core
+        }
+
+        fn core_mut(&mut self) -> &mut crate::multi_agent::TeamCore {
+            &mut self.core
+        }
+
+        async fn invoke(
+            &mut self,
+            message: Value,
+            session: Option<Arc<TeamSession>>,
+        ) -> Result<Value, BaseError> {
+            let session = session.expect("Runner hands the team session over");
+            let count = session
+                .get_state("team_count")
+                .and_then(|v| v.as_u64())
+                .unwrap_or(0)
+                + 1;
+            let mut state = HashMap::new();
+            state.insert("team_count".to_string(), Value::from(count));
+            session.update_state(&state);
+            session
+                .write_stream(serde_json::json!({ "kind": "agent", "count": count }))
+                .await
+                .expect("write_stream");
+
+            self.runtime().start().await;
+            let worker = self
+                .runtime()
+                .send(
+                    message,
+                    self.worker_card.id(),
+                    self.worker_card.id(),
+                    Some(session.get_session_id()),
+                    None,
+                )
+                .await?;
+
+            let mut out = serde_json::Map::new();
+            out.insert("team_count".to_string(), Value::from(count));
+            if let Some(extra) = worker.as_object() {
+                for (key, value) in extra {
+                    out.insert(key.clone(), value.clone());
+                }
+            }
+            Ok(Value::Object(out))
+        }
+
+        fn stream(
+            self: Box<Self>,
+            message: Value,
+            session: Option<Arc<TeamSession>>,
+        ) -> Pin<Box<dyn Stream<Item = Value> + Send>> {
+            Box::pin(async_stream::stream! {
+                let mut team = self;
+                // Python `CountingTeam.stream` 就是 `yield await self.invoke(...)`。
+                match team.invoke(message, session).await {
+                    Ok(result) => yield result,
+                    Err(error) => yield serde_json::json!({ "error": error.message() }),
+                }
+            })
+        }
+    }
+
+    /// 起运行时 + 把 worker 注册进去（`add_agent` 是异步的，故与构造分开），
+    /// 返回两个团队实例共用的运行时 —— Python 侧两次调用用的是**同一个** team
+    /// 对象，共享运行时正是它的等价物。
+    async fn counting_runtime(team_id: &str) -> Arc<TeamRuntime> {
+        let runtime = TeamRuntime::new_with_ports(
+            Some(crate::multi_agent::team_runtime::RuntimeConfig {
+                team_id: team_id.to_string(),
+                ..Default::default()
+            }),
+            Some(Arc::new(CountingExecutor)),
+            None,
+        );
+        let mut team = CountingTeam::with_runtime(team_id, runtime.clone());
+        let card = team.worker_card.clone();
+        team.add_agent(
+            card,
+            Arc::new(|| Box::new(EchoAgent::new("counting-worker")) as Box<dyn BaseAgent>),
+        )
+        .await
+        .expect("worker registers");
+        runtime
+    }
+
+    /// Port of `tests/unit_tests/multi_agent/team/test_team_runner_session.py::`
+    /// `test_runneder_run_agent_team_recovers_team_and_child_state`（M06 顺延，
+    /// M21 接收）：同一 session 跑两遍，团队与成员的状态都续上。
+    ///
+    /// 与 Python 的两处形态差异：团队**经注册表**取（Python 直接传对象，
+    /// Rust 用 [`TeamRef::Id`] —— 顺带见证 §9.1 的注册表），会话是裸 id
+    /// （[`TeamSessionRef::Id`]）。
+    #[tokio::test]
+    async fn runner_run_agent_group_recovers_team_and_child_state() {
+        let _ = Runner::global(); // A 类注册表装上，`add_agent` 才能落卡
+        let team_id = format!("runner-counting-{}", uuid::Uuid::new_v4().simple());
+        let session_id = format!("runner-session-{}", uuid::Uuid::new_v4().simple());
+
+        let runtime = counting_runtime(&team_id).await;
+        {
+            let mgr = Runner::resource_mgr();
+            let mut guard = mgr.write().await;
+            let factory: crate::runner::resource::TeamFactory = {
+                let team_id = team_id.clone();
+                let runtime = runtime.clone();
+                Arc::new(move || {
+                    Box::new(CountingTeam::with_runtime(&team_id, runtime.clone()))
+                        as Box<dyn BaseTeam>
+                })
+            };
+            guard.add_agent_group(
+                crate::multi_agent::schema::TeamCard::new(&team_id, &team_id, "counting team"),
+                factory,
+                "",
+            );
+        }
+
+        let first = Runner::run_agent_group(
+            TeamRef::Id(team_id.clone()),
+            serde_json::json!({ "payload": "first" }),
+            Some(TeamSessionRef::Id(session_id.clone())),
+        )
+        .await;
+        let second = Runner::run_agent_group(
+            TeamRef::Id(team_id.clone()),
+            serde_json::json!({ "payload": "second" }),
+            Some(TeamSessionRef::Id(session_id.clone())),
+        )
+        .await;
+
+        let first = first
+            .get_value()
+            .unwrap_or_else(|| panic!("first run failed: {:?}", first.get_error()));
+        assert_eq!(first["team_count"], serde_json::json!(1));
+        assert_eq!(first["worker_count"], serde_json::json!(1));
+
+        let second = second
+            .get_value()
+            .unwrap_or_else(|| panic!("second run failed: {:?}", second.get_error()));
+        assert_eq!(second["team_count"], serde_json::json!(2));
+        assert_eq!(second["worker_count"], serde_json::json!(2));
+
+        // Python 的收尾：`await team.runtime.stop()`。
+        runtime.stop().await;
+    }
+
+    /// §9.2：`str` 形态的团队 id 经注册表解析；未注册的 id 是
+    /// `AGENT_GROUP_CONFIG_INVALID`（Python `_prepare_base_team` 的
+    /// `Union[str, BaseTeam]` 之外那支没有 Rust 对应物，见 [`TeamRef::into_team`]）。
+    #[tokio::test]
+    async fn runner_run_agent_group_unknown_team_is_a_config_error() {
+        let _ = Runner::global();
+        let outcome = Runner::run_agent_group(
+            TeamRef::Id("runner-team-ghost".to_string()),
+            serde_json::json!({}),
+            None,
+        )
+        .await;
+        assert!(outcome.is_error());
+        assert_eq!(
+            outcome.get_error().unwrap().status(),
+            StatusCode::AgentGroupConfigInvalid
+        );
+    }
+
+    /// 流式路径：帧透传 + 收尾（摘绑 + `post_run` 提交）。团队流的 item 是
+    /// `Result<Value, BaseError>`（收尾提交失败作**最后一项** `Err`）。
+    #[tokio::test]
+    async fn runner_run_agent_group_streaming_yields_frames_and_cleans_up() {
+        let _ = Runner::global();
+        let team_id = format!("runner-stream-{}", uuid::Uuid::new_v4().simple());
+        let session_id = format!("runner-stream-session-{}", uuid::Uuid::new_v4().simple());
+        let runtime = counting_runtime(&team_id).await;
+
+        let mut stream = Runner::run_agent_group_streaming(
+            TeamRef::Instance(Box::new(CountingTeam::with_runtime(
+                &team_id,
+                runtime.clone(),
+            ))),
+            serde_json::json!({ "payload": "first" }),
+            Some(TeamSessionRef::Id(session_id.clone())),
+        )
+        .await
+        .expect("setup succeeds");
+
+        let chunk = stream
+            .next()
+            .await
+            .expect("one frame")
+            .expect("frame is Ok");
+        assert_eq!(chunk["team_count"], serde_json::json!(1));
+        assert_eq!(chunk["worker_count"], serde_json::json!(1));
+        assert!(stream.next().await.is_none(), "流在团队结果后结束");
+
+        assert!(
+            runtime.get_team_session(Some(&session_id)).is_none(),
+            "收尾要摘绑团队会话"
+        );
+        runtime.stop().await;
+    }
+
+    /// [`TeamSessionRef`] 的三个分支：`Team` 原样交回；`Agent` 带上裸会话的
+    /// id 与 envs；`Id` 起一个该 id 的新团队会话。
+    #[tokio::test]
+    async fn runner_team_session_ref_branches() {
+        let owned = Arc::new(TeamSession::new(Some("owned-session"), None, None, true));
+        assert!(Arc::ptr_eq(
+            &runner_team_session(Some(TeamSessionRef::Team(owned.clone()))),
+            &owned
+        ));
+
+        let mut agent_session = Session::with_agent(Some("agent-session"), "a1");
+        let mut envs = HashMap::new();
+        envs.insert("region".to_string(), serde_json::json!("cn"));
+        agent_session.config_mut().set_envs(&envs);
+        let from_agent = runner_team_session(Some(TeamSessionRef::Agent(agent_session)));
+        assert_eq!(from_agent.get_session_id(), "agent-session");
+        assert_eq!(
+            from_agent.get_envs().get("region"),
+            Some(&serde_json::json!("cn"))
+        );
+
+        let from_id = runner_team_session(Some(TeamSessionRef::Id("plain-id".to_string())));
+        assert_eq!(from_id.get_session_id(), "plain-id");
+        assert_ne!(runner_team_session(None).get_session_id(), "");
     }
 }

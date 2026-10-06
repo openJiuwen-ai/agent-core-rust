@@ -5,15 +5,20 @@
 package com.openjiuwen.core.runner;
 
 import com.fasterxml.jackson.databind.ObjectMapper;
+import com.openjiuwen.core.common.exception.ErrorHelper;
+import com.openjiuwen.core.common.exception.StatusCode;
 import com.openjiuwen.core.common.reactive.ReactiveAdapters;
 import com.openjiuwen.core.context.ModelContext;
 import com.openjiuwen.core.runner.resourcemanager.ResourceMgr;
 import com.openjiuwen.core.runner.base.Result;
 import com.openjiuwen.core.session.AgentSessionApi;
+import com.openjiuwen.core.session.BaseSession;
 import com.openjiuwen.core.session.Session;
+import com.openjiuwen.core.session.WorkflowSessionApi;
 import com.openjiuwen.core.session.stream.StreamMode;
 import com.openjiuwen.core.singleagent.BaseAgent;
 import com.openjiuwen.core.singleagent.schema.AgentCard;
+import com.openjiuwen.core.workflow.Workflow;
 import com.openjiuwen.core.workflow.WorkflowChunk;
 import com.openjiuwen.jni.JniControllerAgent;
 import com.openjiuwen.jni.JniReActAgent;
@@ -260,33 +265,52 @@ public final class Runner {
                 () -> runAgentStreaming(agent, inputs, session, context, streamModes, envs));
     }
 
-    // ========== Workflow (BLOCKED - engine retained in java per R-2/R-3) =====
+    // ========== Workflow ==========
 
     /**
      * Execute a workflow with given inputs.
-     * <p><b>BLOCKED:</b> the workflow execution engine (sysop/workflow) is
-     * intentionally retained as a java thin-shell per the core-rust-sink
-     * proposal (R-2/R-3); the Rust core exposes only a {@code ConfigError}
-     * stub ({@code Runner::run_workflow}) as the single source of truth that
-     * the capability is not yet sunk. This facade surfaces that as an
-     * {@link UnsupportedOperationException} so callers fail fast with a clear
-     * reason rather than silently no-op'ing.
+     *
+     * @param workflow a workflow id ({@code String}) or a {@link Workflow} instance.
+     *                 An id is resolved through {@link ResourceMgr#getWorkflow(String)},
+     *                 so it must have been registered with
+     *                 {@link ResourceMgr#addWorkflow}
+     * @param inputs   the workflow inputs (Map / POJO / JSON string)
+     * @param session  the run session: null, a session id ({@code String}), an
+     *                 {@link AgentSessionApi}, a {@link WorkflowSessionApi} or a
+     *                 {@link BaseSession} (see {@link #createWorkflowSession})
+     * @param context  the model context (kept for API parity)
+     * @return the run's {@link com.openjiuwen.core.workflow.WorkflowOutput}
      */
     public static Object runWorkflow(Object workflow, Object inputs, Object session, ModelContext context) {
         return runWorkflow(workflow, inputs, session, context, null);
     }
 
     /**
-     * Execute a workflow with given inputs and environment overrides (BLOCKED).
+     * Execute a workflow with given inputs and environment overrides.
+     * <p>The workflow runs on the Rust engine through the {@code Workflow} thin
+     * shell (C39.2a); this facade only resolves the id and normalizes the
+     * session. {@code envs} is accepted for signature parity and unused, as in
+     * the reference {@code RunnerImpl.runWorkflow}.
+     *
+     * @throws com.openjiuwen.core.common.exception.BaseError
+     *         ({@code RUNNER_RUN_AGENT_ERROR}, the code the reference reuses for
+     *         this arm) when a workflow id resolves to nothing
+     * @throws IllegalArgumentException when {@code workflow} or {@code session}
+     *         has an unsupported type (reference parity)
      */
     public static Object runWorkflow(Object workflow, Object inputs, Object session, ModelContext context,
                                      Map<String, Object> envs) {
-        throw new UnsupportedOperationException(
-                "Runner.runWorkflow: workflow engine retained in java per R-2/R-3 (not sunk to rust core)");
+        Workflow instance = resolveWorkflow(workflow);
+        return instance.invoke(inputs, createWorkflowSession(session), context);
     }
 
     /**
-     * Execute a workflow with streaming output support (BLOCKED).
+     * Execute a workflow and stream its output.
+     *
+     * @param streamModes the stream modes to collect; null/empty means the
+     *                    engine default
+     * @return the run's chunks, in emission order
+     * @see #runWorkflow(Object, Object, Object, ModelContext, Map)
      */
     public static Iterator<WorkflowChunk> runWorkflowStreaming(Object workflow, Object inputs, Object session,
                                                                ModelContext context, List<StreamMode> streamModes) {
@@ -294,29 +318,94 @@ public final class Runner {
     }
 
     /**
-     * Execute a workflow with streaming output support and environment overrides (BLOCKED).
+     * Execute a workflow with streaming output support and environment overrides.
+     * <p>The chunks are collected by the Rust engine and iterated afterwards
+     * (shell divergence ③: {@code stream} is eager in the thin shell).
      */
     public static Iterator<WorkflowChunk> runWorkflowStreaming(Object workflow, Object inputs, Object session,
                                                                ModelContext context, List<StreamMode> streamModes,
                                                                Map<String, Object> envs) {
-        throw new UnsupportedOperationException(
-                "Runner.runWorkflowStreaming: workflow engine retained in java per R-2/R-3 (not sunk to rust core)");
+        Workflow instance = resolveWorkflow(workflow);
+        return instance.stream(inputs, createWorkflowSession(session), context, streamModes);
+    }
+
+    /**
+     * Resolve a workflow id or instance the way the reference
+     * {@code RunnerImpl.runWorkflow} does.
+     *
+     * @param workflow a {@code String} id or a {@link Workflow} instance
+     * @return the workflow instance
+     * @throws com.openjiuwen.core.common.exception.BaseError
+     *         ({@code RUNNER_RUN_AGENT_ERROR}) when the id is not registered
+     * @throws IllegalArgumentException for any other type
+     */
+    private static Workflow resolveWorkflow(Object workflow) {
+        if (workflow instanceof String workflowId) {
+            Object resolved = resourceMgr().getWorkflow(workflowId);
+            if (resolved == null) {
+                // The reference reuses RUNNER_RUN_AGENT_ERROR (with its "agent"
+                // message parameter) for this arm; kept for parity.
+                throw ErrorHelper.buildError(StatusCode.RUNNER_RUN_AGENT_ERROR,
+                        "agent", workflowId, "reason", "workflow not exist");
+            }
+            return (Workflow) resolved;
+        }
+        if (workflow instanceof Workflow instance) {
+            return instance;
+        }
+        throw new IllegalArgumentException("workflow must be a String (workflow ID) or Workflow instance");
+    }
+
+    /**
+     * Normalize the run session, mirroring the reference
+     * {@code RunnerImpl.createWorkflowSession}: a null session and a session id
+     * both become a {@link WorkflowSessionApi}, an {@link AgentSessionApi} is
+     * asked for its workflow session, and a {@link WorkflowSessionApi} /
+     * {@link BaseSession} is passed through.
+     * <p>Two deliberate differences from the reference: a <b>blank</b> id is
+     * treated as absent (the shell generates the id, matching Python's
+     * {@code session_id or uuid4()}), and the workflow session is taken from
+     * {@link AgentSessionApi#createWorkflowSession()} — the agent session's inner
+     * session is an {@code AgentSession}, which carries no such method in this
+     * tree.
+     *
+     * @param session the caller's session
+     * @return the session handed to the {@code Workflow} shell
+     * @throws IllegalArgumentException for an unsupported session type
+     */
+    private static Object createWorkflowSession(Object session) {
+        if (session == null) {
+            return new WorkflowSessionApi((BaseSession) null, null, null);
+        }
+        if (session instanceof String sessionId) {
+            return new WorkflowSessionApi((BaseSession) null,
+                    sessionId.isBlank() ? null : sessionId, null);
+        }
+        if (session instanceof AgentSessionApi agentSessionApi) {
+            return agentSessionApi.createWorkflowSession();
+        }
+        if (session instanceof WorkflowSessionApi || session instanceof BaseSession) {
+            return session;
+        }
+        throw new IllegalArgumentException("Unsupported workflow session type: "
+                + session.getClass().getSimpleName());
     }
 
     /**
      * Build the workflow cache key (mirrors agent-core-java
-     * {@code RunnerImpl.generateWorkflowKey}). Delegates to the Rust
-     * {@code Runner::generate_workflow_key} via the {@code JniRunner} native
-     * bridge so Rust remains the single source ({@code workflowId + "_" + (workflowVersion ?: "")}).
+     * {@code RunnerImpl.generateWorkflowKey}). Delegates to
+     * {@link com.openjiuwen.core.workflow.WorkflowUtils#generateWorkflowKey},
+     * which in turn calls the Rust {@code Runner::generate_workflow_key} via the
+     * {@code JniRunner} native bridge so Rust remains the single source of the
+     * key shape ({@code workflowId + "_" + (workflowVersion ?: "")}).
      *
      * @param workflowId      the workflow id
-     * @param workflowVersion the workflow version (null/empty -> absent)
+     * @param workflowVersion the workflow version (null/empty -&gt; absent)
      * @return the workflow cache key
      */
     public static String generateWorkflowKey(String workflowId, String workflowVersion) {
-        return JniRunner.nativeGenerateWorkflowKey(
-                workflowId == null ? "" : workflowId,
-                workflowVersion);
+        return com.openjiuwen.core.workflow.WorkflowUtils.generateWorkflowKey(
+                workflowId, workflowVersion);
     }
 
     // ========== Agent Group (BLOCKED - agentteams not yet sunk) =============

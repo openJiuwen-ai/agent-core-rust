@@ -6,8 +6,54 @@ rustfmt --edition 2021 --config skip_children=true --check \
   crates/openjiuwen-core/src/single_agent/react_agent.rs \
   crates/openjiuwen-core/src/single_agent/rail_writeback.rs \
   crates/openjiuwen-core/src/duplexagent/schema/react_round_context.rs \
-  crates/openjiuwen-core/src/foundation/llm/{model,model_clients/client}.rs \
-  crates/openjiuwen-core/src/foundation/tool/tool_card.rs \
+  crates/openjiuwen-core/src/global_resource_registry.rs \
+  crates/openjiuwen-core/src/multi_agent_bridge.rs \
+  crates/openjiuwen-core/src/runner/agent_team_bridge.rs \
+  crates/openjiuwen-core/src/session/agent_team.rs \
+  crates/openjiuwen-core/src/multi_agent/{mod,config,team}.rs \
+  crates/openjiuwen-core/src/multi_agent/schema/{mod,team_card}.rs \
+  crates/openjiuwen-core/src/multi_agent/team_runtime/{mod,envelope,subscription_manager,message_router,message_bus,team_runtime,communicable_agent}.rs \
+  crates/openjiuwen-core/src/multi_agent/teams/{mod,utils}.rs \
+  crates/openjiuwen-core/src/multi_agent/teams/handoff/{mod,handoff_config,handoff_signal,handoff_request,interrupt,handoff_tool,handoff_orchestrator,container_agent,handoff_team}.rs \
+  crates/openjiuwen-core/src/multi_agent/teams/hierarchical_tools/{mod,hierarchical_config,hierarchical_team}.rs \
+  crates/openjiuwen-core/src/multi_agent/teams/hierarchical_msgbus/{mod,hierarchical_config,p2p_ability_manager,supervisor_agent,hierarchical_team}.rs \
+  crates/openjiuwen-core/tests/arch_multi_agent_layers.rs \
+  crates/openjiuwen-core/src/memory.rs \
+  crates/openjiuwen-core/tests/arch_memory_layers.rs \
+  crates/openjiuwen-core/tests/arch_store_layers.rs \
+  crates/openjiuwen-core/tests/store_default_stack.rs \
+  crates/openjiuwen-core/src/memory/long_term_memory_contract.rs \
+  crates/openjiuwen-core/src/memory/memory_events.rs \
+  crates/openjiuwen-core/src/workflow/components/resource/long_term_memory.rs \
+  crates/openjiuwen-core/src/memory/lite/{mod,workspace_view,config,types,conflict_types,frontmatter,internal,embeddings,manager,memory_tool_context_base,memory_tool_context,coding_memory_tool_context,memory_tool_ops,coding_memory_tool_ops,memory_tools,coding_memory_tools,testing}.rs \
+  crates/openjiuwen-core/src/memory/errors.rs \
+  crates/openjiuwen-core/src/memory/long_term/{mod,config}.rs \
+  crates/openjiuwen-core/src/memory/long_term/codec/{mod,aes_storage_codec}.rs \
+  crates/openjiuwen-core/src/memory/long_term/common/{mod,memory_naming,distributed_lock,kv_prefix_registry}.rs \
+  crates/openjiuwen-core/src/memory/long_term/manage/mod.rs \
+  crates/openjiuwen-core/src/memory/long_term/manage/index/{mod,base_memory_manager,fragment_memory_manager,summary_manager,variable_manager,write_manager}.rs \
+  crates/openjiuwen-core/src/memory/long_term/manage/search/{mod,search_manager}.rs \
+  crates/openjiuwen-core/src/memory/long_term/manage/update/{mod,mem_update_checker}.rs \
+  crates/openjiuwen-core/src/memory/long_term/manage/mem_model/{mod,memory_unit,data_id_manager,message_manager,db_model,sql_db_store,sql_message_store,user_mem_store,semantic_store,scope_user_mapping_manager,memory_meta_manager}.rs \
+  crates/openjiuwen-core/src/memory/long_term/process/mod.rs \
+  crates/openjiuwen-core/src/memory/long_term/process/extract/{mod,extract_params,memory_analyzer,long_term_memory_extractor,generation}.rs \
+  crates/openjiuwen-core/src/memory/long_term/prompts/{mod,prompt_applier}.rs \
+  crates/openjiuwen-core/src/store.rs \
+  crates/openjiuwen-core/src/store/{db,embedding,index,message,reranker,vector}/mod.rs \
+  crates/openjiuwen-core/src/store/db/sqlite.rs \
+  crates/openjiuwen-core/src/store/embedding/openai_compatible.rs \
+  crates/openjiuwen-core/src/store/index/simple.rs \
+  crates/openjiuwen-core/src/store/reranker/http.rs \
+  crates/openjiuwen-core/src/store/vector/in_memory.rs \
+  crates/openjiuwen-core/src/store/testing.rs \
+  crates/openjiuwen-core/src/memory/graph/{mod,config,query_expr,result_ranking,graph_object,graph_utils,memory_graph_store,testing}.rs \
+  crates/openjiuwen-core/src/memory/graph/extraction/{mod,custom_types,base,entity_type_definition,extraction_models,extraction_prompts,parse_response}.rs \
+  crates/openjiuwen-core/src/memory/graph/graph_memory/{base,mod,parse_llm_response,postprocess_graph_objects,states,utils,validate_input}.rs \
+  crates/openjiuwen-core/src/memory/graph/extraction/prompts/{mod,manager,entity_extraction_base,entity_extraction_cn,entity_extraction_en}.rs \
+  crates/openjiuwen-core/src/memory/dreaming/{mod,orchestrator}.rs \
+  crates/openjiuwen-core/src/memory/external/{mod,provider,openjiuwen_memory_provider,mem0_client,mem0_provider}.rs \
+  crates/openjiuwen-core/src/models/{model,model_clients/client}.rs \
+  crates/openjiuwen-core/src/tools/tool_card.rs \
   crates/openjiuwen-harness/src/{lib,factory,schema}.rs \
   crates/openjiuwen-harness/src/runtime/{mod,react}.rs \
   crates/openjiuwen-harness/src/rails/{mod,memory_recall,model_budget}.rs \
