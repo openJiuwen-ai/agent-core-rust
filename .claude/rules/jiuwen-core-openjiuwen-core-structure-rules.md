@@ -1,8 +1,8 @@
 # jiuwen-core · openjiuwen-core crate 结构规则（依赖分层约束）
 
-> **仓内副本**（`jiuwen-core/.claude/rules/`，2026-10-08 引入）：随仓库分发，便于评审时
-> 就地对照。**编辑源**是 `~/code/hupii_docs/jiuwen-core-openjiuwen-core-structure-rules.md`
-> ——改这里等于改副本，下次同步会被覆盖；先在 hupii_docs 改，再整份拷过来。
+> **权威本**（`jiuwen-core/.claude/rules/`，2026-10-08 起）：分层规则的**唯一权威**——
+> 随代码评审、随仓库分发，**修订在此进行**。`~/code/hupii_docs/jiuwen-core-openjiuwen-core-structure-rules.md`
+> 是**归档副本**（供文档检索用，勿在其中单独演进）；此处改完再整份拷一份过去，保持镜像。
 
 > 制定日期：2026-09-30 ｜ 最近修订：2026-10-08（**第二轮**：`operator` 定**第 3 层**、`sys_operation` / `plugin` 定**第 1 层**；`#8` / `#9` / `#10` 三条存量边**全部收编**（`models → tools::ToolInfo`、`controller ↔ single_agent` 成对例外、`duplexagent` 三个 Java 镜像文件的远程 A2A 面），并新增门禁 `tests/arch_controller_layers.rs`——§1/§2/§3/§4/§5/§6/§8。同日稍早：**`graph` 定为第 3 层、`workflow` 定为第 4 层**——graph-store 面下沉 + β 倒置后 `store → graph` / `session → graph` 两条上行边**生产归零**，graph 门禁由"仅守 workflow"扩为"不得依赖第 3 层及以上"（依据《jiuwen-core-graph-workflow层位判定-分析》§5.4）。前次 2026-10-05 `store` 定为存储基座）
 > 适用范围：**openjiuwen-core/src 下非 `jiuwen-` 前缀的模块**。`jiuwen-a2x` /
@@ -405,8 +405,8 @@ grep -rnE "crate::single_agent" controller \
 §5.5 延后）。同日规则一修订：controller 归入第 3 层，断言一/二口径相应
 纳入 `controller`/`workflow`（复核：基建层对两者零命中）。同日规则检查
 （skill `openjiuwen-core-rule-check`，文件在
-`hupii_docs/skills/openjiuwen-core-rule-check/`（2026-10-08 起仓内副本在
-`.claude/skills/openjiuwen-core-rule-check/`），含断言六 controller 上行、
+`hupii_docs/skills/openjiuwen-core-rule-check/`（2026-10-08 起**正本在仓内**
+`.claude/skills/openjiuwen-core-rule-check/`，hupii_docs 侧转为归档副本），含断言六 controller 上行、
 断言七端口自身上行）新命中：断言三 → #10、断言六 → #9、断言七-端口 →
 #11。断言范围仅限非 `jiuwen-` 前缀模块。2026-10-03 随 C34.5 拍板新增断言八（`workflow/components → single_agent` 豁免的边界：豁免不外溢到 engine/门面）。**同日五次拍板新增断言九**（§3 注记第 1 行的第 4 层带内边之边界：`multi_agent → single_agent` 合法，反向与横向均不合法；`multi_agent` 未落地，当前应零命中）。**2026-10-03 M02 后**：断言一/二/四的端口口径由 `global_tool_registry` 扩为 `global_(tool|resource)_registry`（旧路径经 `lib.rs` re-export 仍在，两名字都要盯），断言七-端口随 #11 处置转环闭；port 文件本身新增机器门禁 `tests/arch_multi_agent_layers.rs::port_must_not_depend_on_upper_layers`（含 `single_agent` 三型白名单，D9）。**2026-10-04**：随 `memory` 层位生效（D4）新增**断言十/十一**（`crate::memory` 的上行依赖黑名单 + harness 成环黑名单），配套机器门禁 `tests/arch_memory_layers.rs`（复刻 `arch_multi_agent_layers` 的源码扫描形状，另含白名单断言十二/十三）；`memory` 内部三块（`long_term` / `graph` / `lite`）互为**模块内子模块依赖**，不受本组断言约束。）**2026-10-05**：随存储面归位（《jiuwen-core-存储血统与命名对照》W 批 D1/D7）**扩充断言一黑名单**，补入 `memory` 与 `multi_agent_bridge`（此前口径遗漏——`memory` 是第 2 层却未列入，归位后 `store` 命名 `memory` 的诱惑真实存在）。同时 `tests/arch_memory_layers.rs` 的白名单断言十二**口径不变**（`crate::store` 早已在白名单内，归位后 memory 对它的引用只是变多）。
 

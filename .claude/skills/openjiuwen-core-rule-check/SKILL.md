@@ -5,14 +5,14 @@ description: 检查 openjiuwen-core/src 是否违反依赖分层规则一~四（
 
 # openjiuwen-core 依赖分层规则检查
 
-> 本文件是**随仓库分发的副本**（`jiuwen-core/.claude/skills/openjiuwen-core-rule-check/`，
-> 2026-10-08 引入），与 `check.sh`、规则全文一并放在仓内，团队成员 clone 即可用。
-> **编辑源**仍是 `~/code/hupii_docs/skills/openjiuwen-core-rule-check/`：改这里等于改副本，
-> 下次同步会被覆盖——先在 hupii_docs 改，再整份拷过来。
+> **正本就在仓内**（`jiuwen-core/.claude/skills/openjiuwen-core-rule-check/`，2026-10-08 起）：
+> 与 `check.sh`、规则全文一并随仓库分发，团队成员 clone 即可用，**修订在此进行**。
+> `~/code/hupii_docs/skills/openjiuwen-core-rule-check/` 是**归档副本**（勿在其中单独演进）；
+> 此处改完再整份拷一份过去，保持镜像。
 
 对 `crates/openjiuwen-core/src`（仅非 `jiuwen-` 前缀模块）执行规则一~四的
 机器断言。规则全文见仓内
-`.claude/rules/jiuwen-core-openjiuwen-core-structure-rules.md`（同源副本在
+`.claude/rules/jiuwen-core-openjiuwen-core-structure-rules.md`（归档副本在
 `~/code/hupii_docs/`）。
 
 ## 规则速记（2026-10-08 第二轮修订版）

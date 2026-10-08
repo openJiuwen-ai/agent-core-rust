@@ -1,8 +1,9 @@
 #!/usr/bin/env bash
 # openjiuwen-core 依赖分层规则一~四 机器断言（评审 / CI 可复跑）
 # 过线标准：PROD 零命中；TEST 命中须在规则文档 §5 显式记录。
-# 来源：~/code/hupii_docs/skills/openjiuwen-core-rule-check/check.sh 的仓内副本
-#       （2026-10-08 引入；编辑请改 hupii_docs 源，再整份拷回此处）
+# 正本：本文件即唯一权威（jiuwen-core/.claude/skills/openjiuwen-core-rule-check/，
+#       2026-10-08 起）；~/code/hupii_docs/skills/openjiuwen-core-rule-check/check.sh
+#       是归档副本，改完此处再整份拷过去
 # 用法：bash .claude/skills/openjiuwen-core-rule-check/check.sh
 # 口径：本脚本剥"行首 //"注释但不截断 #[cfg(test)]（保留 TEST 计数）——是粗口径的
 #       折中；**权威口径是机器门禁** tests/arch_*.rs（剥注释 + 首个 #[cfg(test)] 截断）。
