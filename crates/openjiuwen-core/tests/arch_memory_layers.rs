@@ -11,8 +11,9 @@
 //! - 断言十一：memory 不得依赖 harness crate（源码无 `openjiuwen_harness`，
 //!   且 `openjiuwen-core` 的 `Cargo.toml` 不列 `openjiuwen-harness` ——
 //!   harness 依赖 core，反向引用成环）；
-//! - 断言十二：memory 只允许命名 `{common, tools, models, store, graph}` 五个
-//!   兄弟模块（白名单，正向可读）；
+//! - 断言十二：memory 只允许命名 `{common, tools, models, store}` 四个
+//!   兄弟模块 + 自身（白名单，正向可读；`graph` 于 2026-10-08 移除——graph
+//!   定为第 3 层）；
 //! - 断言十三：memory 不经端口取运行时单例（`global_*_registry` /
 //!   `multi_agent_bridge`）。
 //!
@@ -29,6 +30,7 @@ const FORBIDDEN_IN_MEMORY: &[&str] = &[
     "crate::session",
     "crate::context",
     "crate::controller",
+    "crate::graph",
     "crate::workflow",
     "crate::single_agent",
     "crate::agents",
@@ -44,8 +46,9 @@ const FORBIDDEN_IN_MEMORY: &[&str] = &[
     "crate::jiuwen_",
 ];
 
-/// memory 允许命名的兄弟模块（断言十二）。
-const ALLOWED_IN_MEMORY: &[&str] = &["common", "tools", "models", "store", "graph", "memory"];
+/// memory 允许命名的兄弟模块（断言十二；`graph` 于 2026-10-08 移除——graph
+/// 定为第 3 层，第 2 层不得上行，实测 memory → graph 生产零命中）。
+const ALLOWED_IN_MEMORY: &[&str] = &["common", "tools", "models", "store", "memory"];
 
 /// 断言十三：取运行时单例的端口路径。
 const SINGLETON_PORTS: &[&str] = &[
@@ -191,9 +194,9 @@ fn memory_must_not_depend_on_the_harness_crate() {
     );
 }
 
-/// 断言十二：memory 只命名 `{common, tools, models, store, graph}` 五个兄弟模块
-/// 与自身。白名单是**正向可读**的：新增一条合法边就必须显式改这里，改动因此
-/// 可见（黑名单只能证明"没踩列出的雷"）。
+/// 断言十二：memory 只命名 `{common, tools, models, store}` 四个兄弟模块与自身。
+/// 白名单是**正向可读**的：新增一条合法边就必须显式改这里，改动因此可见
+/// （黑名单只能证明"没踩列出的雷"）。
 #[test]
 fn memory_may_only_name_allowed_sibling_modules() {
     let mut violations = Vec::new();
