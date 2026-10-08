@@ -47,10 +47,12 @@
 //!
 //! # Dependency direction
 //!
-//! `store` depends on `common`, `models` and `graph` and is consumed by
-//! `session`, `memory` and `a2a`; no module edge points back up. `reqwest` and
-//! `rusqlite` are *external crate* dependencies and are not part of the
-//! layering rule — `models` (also layer 1) already speaks HTTP.
+//! `store` depends on `common` and `models` and is consumed by `session`,
+//! `memory`, `a2a` and `graph`; no module edge points back up. Its former
+//! `graph` dependency went with the graph-store sink (2026-10-08 — the
+//! [`checkpoint::GraphStore`] face now belongs here, see `checkpoint/graph_store.rs`).
+//! `reqwest` and `rusqlite` are *external crate* dependencies and are not part
+//! of the layering rule — `models` (also layer 1) already speaks HTTP.
 //!
 //! The `CheckpointSession` seam (see `store/checkpoint/mod.rs`) is Value-only.
 //! Its `session` references all sit inside `#[cfg(test)]` blocks (rules §5 #7),

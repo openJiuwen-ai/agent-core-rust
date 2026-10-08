@@ -14,13 +14,15 @@
 //!
 //! # Two `GraphStore`s
 //!
-//! The crate already has a **sync** `GraphStore` trait in
-//! [`super`](super) (the session/checkpointer seam, 9 consumers). Python's
+//! The crate also has a **sync** `GraphStore` trait — the session/checkpointer
+//! seam, since 2026-10-08 at
+//! [`crate::store::checkpoint::graph_store::GraphStore`] (it moved down to
+//! layer 1 with its backends; `graph` no longer re-exports it). Python's
 //! `GraphStore` is the **async logging decorator** over `Store`. Both keep the
-//! upstream name: the sync trait is re-exported at `graph::store::GraphStore`,
-//! this decorator stays at `graph::store::base::GraphStore` (deliberately not
-//! re-exported at `graph::store` to avoid the ambiguity). The engine and its
-//! tests use this one.
+//! upstream name: the sync trait lives with its backends in
+//! `store::checkpoint`, this decorator stays at `graph::store::base::GraphStore`
+//! (deliberately not re-exported at `graph::store` to avoid the ambiguity). The
+//! engine and its tests use this one.
 
 use std::sync::Arc;
 
@@ -89,7 +91,8 @@ fn default_version() -> u32 {
 ///
 /// `delete` with `ns = None` removes every namespace of the session;
 /// `Some(prefix)` deletes by **prefix** match (hierarchical namespaces) —
-/// same contract as the sync [`super::GraphStore`].
+/// same contract as the sync
+/// [`GraphStore`](crate::store::checkpoint::graph_store::GraphStore).
 #[async_trait]
 pub trait Store: Send + Sync {
     async fn get(&self, session_id: &str, ns: &str) -> Result<Option<GraphState>, BaseError>;

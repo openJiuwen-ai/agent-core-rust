@@ -82,6 +82,7 @@ use crate::graph::stream_topology::StreamTopology;
 use crate::session::constants::STREAM_INPUT_GEN_TIMEOUT_KEY;
 use crate::session::internal::BaseSession;
 use crate::session::stream::OutputSchema;
+use crate::session::stream_actor_lifecycle::StreamActorLifecycle;
 use crate::session::stream_emitter::AsyncStreamQueue;
 
 use super::{not_sub_graph_error, ActorManager, StreamActor, StreamCb, StreamGraph, StreamTransform};
@@ -316,12 +317,16 @@ impl StreamActorManager {
     }
 }
 
-#[async_trait]
-impl ActorManager for StreamActorManager {
-    /// Python `shutdown` (manager.py:145-147) — `for actor in
-    /// self._streams.values(): await actor.shutdown()`. The trait surface is
-    /// sync (C17), so the shutdowns spawn fire-and-forget on the current
-    /// handle (module docs).
+/// Python `shutdown` (manager.py:145-147) — `for actor in
+/// self._streams.values(): await actor.shutdown()`. The trait surface is
+/// sync (C17), so the shutdowns spawn fire-and-forget on the current handle
+/// (module docs).
+///
+/// Lives on the session-facing supertrait
+/// ([`StreamActorLifecycle`](crate::session::stream_actor_lifecycle::StreamActorLifecycle))
+/// rather than on [`ActorManager`] — the session holds the narrow view and
+/// calls exactly this method (design doc §5.3, 2026-10-08).
+impl StreamActorLifecycle for StreamActorManager {
     fn shutdown(&self) {
         match tokio::runtime::Handle::try_current() {
             Ok(handle) => {
@@ -341,7 +346,10 @@ impl ActorManager for StreamActorManager {
             }
         }
     }
+}
 
+#[async_trait]
+impl ActorManager for StreamActorManager {
     /// No Python counterpart (module docs) — the session-facing trait grew it
     /// in C17; fire-and-forget shutdown leaves nothing to block on.
     fn await_completion(&self) {}

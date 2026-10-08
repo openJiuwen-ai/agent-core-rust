@@ -1,10 +1,12 @@
 //! Actor-manager interface and the stream-actor engine.
 //!
 //! Ported from `com.openjiuwen.core.graph.stream_actor.ActorManager` (concrete
-//! class in Java). The session layer holds `Option<Arc<dyn ActorManager>>` and
-//! calls `shutdown()` on teardown. The full concrete stream-actor engine
-//! (reverse graph, `StreamActor`s, virtual-thread pools) stays Java; only the
-//! lifecycle interface the session depends on is sunk.
+//! class in Java). The session layer holds `Option<Arc<dyn
+//! StreamActorLifecycle>>` — the `shutdown()` half — and calls it on teardown;
+//! the wide [`ActorManager`] surface is graph-internal (injected into the
+//! vertex at compile). The full concrete stream-actor engine (reverse graph,
+//! `StreamActor`s, virtual-thread pools) stays Java; only the lifecycle
+//! interface the session depends on is sunk.
 //!
 //! # Layout
 //!
@@ -56,6 +58,7 @@ use crate::common::constants::END_FRAME;
 use crate::common::exception::{build_error, BaseError, StatusCode};
 use crate::graph::executable::InputValue;
 use crate::graph::io::ComponentAbility;
+use crate::session::stream_actor_lifecycle::StreamActorLifecycle;
 use crate::session::stream_emitter::AsyncStreamQueue;
 use crate::session::utils::get_by_schema;
 use serde_json::Value;
@@ -108,14 +111,15 @@ pub fn end_frame() -> crate::session::stream::OutputSchema {
     crate::session::stream::OutputSchema::new(END_FRAME, 0, Value::Null)
 }
 
-/// Actor-manager interface (Java `ActorManager`, concrete). The session layer
-/// holds `Option<Arc<dyn ActorManager>>` and calls `shutdown()` on teardown;
-/// the vertex drives the streaming pipeline through the same trait
-/// (module docs).
+/// Actor-manager interface (Java `ActorManager`, concrete).
+///
+/// The vertex drives the streaming pipeline through this trait. The session
+/// layer holds only the narrow supertrait
+/// [`StreamActorLifecycle`] (its `shutdown()` on teardown) — an
+/// `Arc<StreamActorManager>` serves both views by unsize coercion, and the
+/// vertex takes this wide handle by injection (design doc §5.3, 2026-10-08).
 #[async_trait]
-pub trait ActorManager: Send + Sync {
-    /// Signal all stream actors to shut down (release resources).
-    fn shutdown(&self);
+pub trait ActorManager: StreamActorLifecycle {
     /// Block until all in-flight stream actors have completed.
     fn await_completion(&self);
     /// Python `sub_workflow_stream()` (manager.py:66-70) — the sub-graph's

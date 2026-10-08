@@ -211,15 +211,15 @@ pub enum WorkflowExecutionState {
 
 // ---- WorkflowChunk (base.py:55) ----
 
-/// The workflow output-chunk union (Python
-/// `WorkflowChunk = Union[OutputSchema, CustomSchema, TraceSchema]`).
-///
-/// Rust has no union type, so the union is the shared marker trait
-/// [`WorkflowChunk`]: the three schema types in [`crate::session::stream`]
-/// implement it. The trait used to live in `workflow/mod.rs` (C23 moved it
-/// here, where Python declares it); the `crate::workflow::WorkflowChunk`
-/// path is unchanged.
-pub trait WorkflowChunk: crate::session::stream::StreamSchema {}
+// The workflow output-chunk union (Python
+// `WorkflowChunk = Union[OutputSchema, CustomSchema, TraceSchema]`) is the
+// marker trait **defined in `session::stream`** (sunk 2026-10-08; previously
+// declared here since C23). Its three implementors — `OutputSchema` /
+// `TraceSchema` / `CustomSchema` — have always lived in that module, so the
+// trait belongs there; declaring it here cost `session → workflow`, an upward
+// edge. Re-exported so the `crate::workflow::WorkflowChunk` path (and the
+// `workflow/mod.rs:130` facade) is unchanged.
+pub use crate::session::stream::WorkflowChunk;
 
 // ---- WorkflowOutput (base.py:58) ----
 

@@ -34,14 +34,13 @@ use serde_json::{Map, Value};
 
 use super::{
     build_key, build_key_with_namespace, CheckpointSession, Checkpointer, CheckpointerProvider,
-    SessionSnapshot, SharedCheckpointer, Storage, WorkflowSnapshot, SESSION_NAMESPACE_AGENT,
-    SESSION_NAMESPACE_AGENT_TEAM, SESSION_NAMESPACE_WORKFLOW, TYPE_PERSISTENCE,
-    WORKFLOW_NAMESPACE_GRAPH,
+    GraphStore, SessionSnapshot, SharedCheckpointer, Storage, WorkflowSnapshot, TASK_STATUS_INTERRUPT,
+    SESSION_NAMESPACE_AGENT, SESSION_NAMESPACE_AGENT_TEAM, SESSION_NAMESPACE_WORKFLOW,
+    TYPE_PERSISTENCE, WORKFLOW_NAMESPACE_GRAPH,
 };
 use crate::common::constants::INTERACTIVE_INPUT;
 use crate::common::exception::{build_error, build_error_with_kv, BaseError, StatusCode};
 use crate::store::kv::{BaseKVStore, RedisValue, SqliteKVStore, StoreError};
-use crate::graph::{GraphState, GraphStore, GraphStoreState, TASK_STATUS_INTERRUPT};
 
 // ---- dump-type marker + blob-name constants (Java parity) ----
 
@@ -541,7 +540,7 @@ impl PersistenceGraphStore {
 }
 
 impl GraphStore for PersistenceGraphStore {
-    fn get(&self, session_id: &str, ns: &str) -> Option<GraphStoreState> {
+    fn get(&self, session_id: &str, ns: &str) -> Option<Value> {
         let pipeline = self.kv.pipeline().ok()?;
         pipeline.get(Self::type_key(session_id, ns));
         pipeline.get(Self::value_key(session_id, ns));
@@ -555,16 +554,16 @@ impl GraphStore for PersistenceGraphStore {
             return None;
         }
         let s = value_val.as_str()?;
-        // structured since C13: the persisted payload is a `GraphState`
-        let state: GraphState = serde_json::from_str(s).ok()?;
-        Some(GraphStoreState::new(state))
+        // the payload is opaque at this seam: the engine's `GraphState` is
+        // serialized to JSON by `SyncStoreAdapter` and read back there
+        serde_json::from_str(s).ok()
     }
 
-    fn save(&self, session_id: &str, ns: &str, state: GraphStoreState) {
+    fn save(&self, session_id: &str, ns: &str, state: Value) {
         let Ok(pipeline) = self.kv.pipeline() else {
             return;
         };
-        let json = serde_json::to_string(state.value()).unwrap_or_else(|_| "null".to_string());
+        let json = serde_json::to_string(&state).unwrap_or_else(|_| "null".to_string());
         pipeline.set(
             Self::type_key(session_id, ns),
             RedisValue::from_string(RUST_SERIALIZED),
@@ -1386,16 +1385,9 @@ mod tests {
     fn graph_store_save_get_delete() {
         let cp = cp();
         let gs = cp.graph_store().expect("persistence exposes a graph store");
-        gs.save(
-            "g1",
-            "ns1",
-            GraphStoreState::new(GraphState {
-                ns: "ns1".to_string(),
-                ..GraphState::default()
-            }),
-        );
+        gs.save("g1", "ns1", serde_json::json!({ "ns": "ns1" }));
         let got = gs.get("g1", "ns1").expect("present");
-        assert_eq!(got.value().ns, "ns1");
+        assert_eq!(got["ns"], "ns1");
         gs.delete("g1", Some("ns1"));
         assert!(gs.get("g1", "ns1").is_none());
     }
@@ -1404,8 +1396,8 @@ mod tests {
     fn graph_store_delete_all_namespaces() {
         let cp = cp();
         let gs = cp.graph_store().unwrap();
-        gs.save("g2", "ns1", GraphStoreState::new(GraphState::default()));
-        gs.save("g2", "ns2", GraphStoreState::new(GraphState::default()));
+        gs.save("g2", "ns1", serde_json::json!({ "ns": "ns1" }));
+        gs.save("g2", "ns2", serde_json::json!({ "ns": "ns2" }));
         // delete(session, None) wipes all namespaces for the session.
         gs.delete("g2", None);
         assert!(gs.get("g2", "ns1").is_none());

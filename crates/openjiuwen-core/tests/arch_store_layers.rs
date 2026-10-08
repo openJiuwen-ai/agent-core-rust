@@ -10,8 +10,10 @@
 //!   只有 bash 口径，且黑名单**漏了 `memory`**——存储面归位后 `store` 命名
 //!   `crate::memory` 的诱惑真实存在（七个面刚从 `memory/storage/` 搬来），故补入
 //!   `memory` 与 `multi_agent_bridge` 并机器化。
-//! - 断言一·白名单：`store` 只允许命名 `{common, models, graph, store}`（规则 §4：
-//!   第 1 层基建只依赖 `common` + §3 注记的 `graph`/`models`）。
+//! - 断言一·白名单：`store` 只允许命名 `{common, models, store}`（规则 §4：
+//!   第 1 层基建只依赖 `common` + `models`）。`graph` 于 2026-10-08 从白名单
+//!   移除——graph-store 面下沉到 `store::checkpoint` 后，`store → graph` 生产
+//!   引用归零（规则 §3 注记里"`store → graph` 合法"那条同日作废）。
 //! - 边界：不得命名 `crate::jiuwen_`（范围外外部代码仓）。
 //!
 //! `#[cfg(test)]` 段落整体跳过（`code_lines` 从首个 `#[cfg(test)]` 起停止扫描）——
@@ -42,8 +44,8 @@ const FORBIDDEN_IN_STORE: &[&str] = &[
     "crate::jiuwen_",
 ];
 
-/// `store` 允许命名的兄弟模块（规则 §4 第 1 层行 + §3 注记的 `graph`/`models`）。
-const ALLOWED_IN_STORE: &[&str] = &["common", "models", "graph", "store"];
+/// `store` 允许命名的兄弟模块（规则 §4 第 1 层行；`graph` 2026-10-08 移除）。
+const ALLOWED_IN_STORE: &[&str] = &["common", "models", "store"];
 
 fn manifest() -> PathBuf {
     PathBuf::from(env!("CARGO_MANIFEST_DIR"))
@@ -140,7 +142,7 @@ fn store_must_not_depend_on_upper_layers() {
     );
 }
 
-/// 断言一·白名单：`store` 只命名 `{common, models, graph, store}`。白名单是
+/// 断言一·白名单：`store` 只命名 `{common, models, store}`。白名单是
 /// **正向可读**的——新增一条合法边必须显式改这里，改动因此可见。
 #[test]
 fn store_may_only_name_allowed_sibling_modules() {

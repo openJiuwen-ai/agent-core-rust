@@ -111,6 +111,7 @@ use crate::graph::pregel::{
     PregelLoop, PregelRunOutcome,
 };
 use crate::graph::store::{Store, SyncStoreAdapter};
+use crate::graph::stream_actor::ActorManager;
 use crate::graph::vertex::Vertex;
 use crate::session::interaction::InteractiveInput;
 use crate::session::internal::BaseSession;
@@ -512,10 +513,17 @@ impl PregelGraph {
     ///
     /// Returns `Result` where Python propagates builder `KeyError`s
     /// (unregistered branch sources) implicitly — the module docs.
+    ///
+    /// `actor_manager` is the streaming handle every vertex picks up (design
+    /// doc §5.3, 2026-10-08): Python's vertices read it off the session, but
+    /// the session keeps only the narrow `StreamActorLifecycle` port, so the
+    /// wide handle is a concrete `**kwargs`-style parameter here — same
+    /// convention as `context` (see [`crate::graph::base`]).
     pub fn compile(
         &mut self,
         session: Arc<dyn BaseSession>,
         context: Option<Value>,
+        actor_manager: Option<Arc<dyn ActorManager>>,
     ) -> Result<CompiledGraph, BaseError> {
         // Python `_workflow.py:306` `self._session.set_session(session)` — the
         // workflow's `ProxySession` is filled here, and it is what a
@@ -530,7 +538,7 @@ impl PregelGraph {
             }
         }
         for vertex in self.nodes.values() {
-            vertex.init(session.clone(), context.clone());
+            vertex.init(session.clone(), context.clone(), actor_manager.clone());
         }
 
         // `after_step` (graph.py:243-256) — commit the CURRENT session's
@@ -1463,7 +1471,7 @@ mod tests {
         let trace: Arc<Mutex<Vec<String>>> = Arc::default();
         let mut g = linear_graph(&trace);
         assert!(!g.get_nodes()["a"].has_call());
-        g.compile(GraphSession::arc("s1"), None).expect("compile");
+        g.compile(GraphSession::arc("s1"), None, None).expect("compile");
         assert!(g.get_nodes()["a"].has_call());
         assert_eq!(
             g.get_nodes()["a"].component_ability(),
@@ -1478,7 +1486,7 @@ mod tests {
         let trace: Arc<Mutex<Vec<String>>> = Arc::default();
         let mut g = linear_graph(&trace);
         g.add_conditional_edges("ghost", router()).expect("add_conditional_edges");
-        let err = match g.compile(GraphSession::arc("s1"), None) {
+        let err = match g.compile(GraphSession::arc("s1"), None, None) {
             Ok(_) => panic!("expected an error"),
             Err(e) => e,
         };
@@ -1493,9 +1501,9 @@ mod tests {
         let trace: Arc<Mutex<Vec<String>>> = Arc::default();
         let mut g = linear_graph(&trace);
         let s1 = GraphSession::arc("s1");
-        let c1 = g.compile(s1, None).expect("compile 1");
+        let c1 = g.compile(s1, None, None).expect("compile 1");
         let s2 = GraphSession::arc("s2");
-        let c2 = g.compile(s2.clone(), None).expect("compile 2");
+        let c2 = g.compile(s2.clone(), None, None).expect("compile 2");
         assert!(
             Arc::ptr_eq(&c1.pregel, &c2.pregel),
             "re-compile must reuse the built engine"
@@ -1543,7 +1551,7 @@ mod tests {
         let trace: Arc<Mutex<Vec<String>>> = Arc::default();
         let mut g = linear_graph(&trace);
         let session = GraphSession::arc("wf-bad-cfg");
-        let compiled = g.compile(session.clone(), None).expect("compile");
+        let compiled = g.compile(session.clone(), None, None).expect("compile");
         let err = match compiled
             .invoke(json!({INPUTS_KEY: null, CONFIG_KEY: 42}), session)
             .await
@@ -1561,7 +1569,7 @@ mod tests {
         let trace: Arc<Mutex<Vec<String>>> = Arc::default();
         let mut g = linear_graph(&trace);
         let session = GraphSession::arc("wf-ii");
-        let compiled = g.compile(session.clone(), None).expect("compile");
+        let compiled = g.compile(session.clone(), None, None).expect("compile");
         let ii = InteractiveInput::from_raw(json!("resume")).expect("interactive");
         let out = compiled
             .invoke(json!({INPUTS_KEY: ii.to_value(), CONFIG_KEY: null}), session)
@@ -1580,7 +1588,7 @@ mod tests {
         let trace: Arc<Mutex<Vec<String>>> = Arc::default();
         let mut g = linear_graph(&trace);
         let session = GraphSession::arc("wf-e2e");
-        let compiled = g.compile(session.clone(), None).expect("compile");
+        let compiled = g.compile(session.clone(), None, None).expect("compile");
         // The main-workflow envelope (workflow.py:527): config null → is_main.
         let out = compiled
             .invoke(json!({INPUTS_KEY: {"x": 1}, CONFIG_KEY: null}), session.clone())
@@ -1618,7 +1626,7 @@ mod tests {
         g.end_node("c").expect("end_node");
 
         let session = GraphSession::arc("wf-cnf");
-        let compiled = g.compile(session, None).expect("compile");
+        let compiled = g.compile(session, None, None).expect("compile");
         compiled
             .invoke(json!({INPUTS_KEY: null, CONFIG_KEY: null}), GraphSession::arc("wf-cnf"))
             .await
@@ -1648,7 +1656,7 @@ mod tests {
         g.end_node("c").expect("end_node");
 
         let session = GraphSession::arc("wf-barrier");
-        let compiled = g.compile(session, None).expect("compile");
+        let compiled = g.compile(session, None, None).expect("compile");
         compiled
             .invoke(json!({INPUTS_KEY: null, CONFIG_KEY: null}), GraphSession::arc("wf-barrier"))
             .await

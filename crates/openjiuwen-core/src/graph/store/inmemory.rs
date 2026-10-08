@@ -11,12 +11,14 @@
 //!
 //! # Two `InMemoryStore`s
 //!
-//! Like the two `GraphStore`s (see [`super::base`]): the crate already has a
-//! **sync** `InMemoryStore` (the session/checkpointer seam, `super::InMemoryStore`
-//! over `GraphStoreState`) and this is the **async** engine-facing one over
-//! [`GraphState`]. Both keep the upstream name; this one is deliberately NOT
-//! re-exported at `graph::store` to avoid the ambiguity — engine call sites
-//! spell it `graph::store::inmemory::InMemoryStore`.
+//! Like the two `GraphStore`s (see [`super::base`]): the crate also has a
+//! **sync** `InMemoryStore` — the session/checkpointer seam, since 2026-10-08
+//! at `store::checkpoint::inmemory::InMemoryStore` (it moved out of `graph`
+//! with the face, and its payload is an opaque `Value`) — while this is the
+//! **async** engine-facing one over [`GraphState`]. Both keep the upstream
+//! name; this one is deliberately NOT re-exported at `graph::store` to avoid
+//! the ambiguity — engine call sites spell it
+//! `graph::store::inmemory::InMemoryStore`.
 //!
 //! Poisoned-lock handling mirrors the sync seam (`if let Ok(..)` swallow): no
 //! code path holds this lock across a panic, and Python has no equivalent

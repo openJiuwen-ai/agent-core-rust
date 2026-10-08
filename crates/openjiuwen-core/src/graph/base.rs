@@ -34,6 +34,7 @@ use serde_json::Value;
 
 use crate::common::exception::BaseError;
 use crate::graph::executable::{Executable, Router};
+use crate::graph::stream_actor::ActorManager;
 use crate::graph::vertex::Vertex;
 use crate::graph::{CompiledGraph, EdgeSource, PregelGraph};
 use crate::session::internal::BaseSession;
@@ -83,10 +84,16 @@ pub trait Graph: Send + Sync {
     ) -> &mut dyn Graph;
 
     /// Validate + freeze the graph (Python `compile`, base.py:55).
+    ///
+    /// `context` and `actor_manager` concretize the ABC's `**kwargs` (the
+    /// shouting convention recorded in this module's docs); `actor_manager`
+    /// joined them with the β inversion (design doc §5.3, 2026-10-08) — the
+    /// vertex-facing streaming handle the session no longer carries.
     fn compile(
         &mut self,
         session: Arc<dyn BaseSession>,
         context: Option<Value>,
+        actor_manager: Option<Arc<dyn ActorManager>>,
     ) -> Result<CompiledGraph, BaseError>;
 
     /// The registered vertices, insertion-ordered (Python `get_nodes`,
@@ -137,8 +144,9 @@ impl Graph for PregelGraph {
         &mut self,
         session: Arc<dyn BaseSession>,
         context: Option<Value>,
+        actor_manager: Option<Arc<dyn ActorManager>>,
     ) -> Result<CompiledGraph, BaseError> {
-        PregelGraph::compile(self, session, context)
+        PregelGraph::compile(self, session, context, actor_manager)
     }
 
     fn get_nodes(&self) -> &IndexMap<String, Arc<Vertex>> {
@@ -200,7 +208,7 @@ mod tests {
         dyn_g.end_node("t1").expect("end");
         dyn_g.register_branch_targets("b1", HashSet::from(["t1".into(), "t2".into()]));
         // compile through the trait (C22's inherent path re-run via &mut dyn Graph).
-        let compiled = dyn_g.compile(session(), Some(json!({}))).expect("compile");
+        let compiled = dyn_g.compile(session(), Some(json!({})), None).expect("compile");
         let _ = compiled;
     }
 }

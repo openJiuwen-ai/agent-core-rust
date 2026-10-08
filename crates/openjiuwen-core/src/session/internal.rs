@@ -28,7 +28,6 @@ use std::sync::{Arc, Mutex};
 use serde_json::{Map, Value};
 use uuid::Uuid;
 
-use crate::graph::ActorManager;
 use crate::session::callback::CallbackManager;
 use crate::session::interaction::InteractiveInput;
 use crate::store::checkpoint::{
@@ -40,6 +39,7 @@ use crate::common::exception::{build_error, BaseError, StatusCode};
 use crate::session::state_traits::{
     InMemoryState, RecoverableState, State, WorkflowCommitState,
 };
+use crate::session::stream_actor_lifecycle::StreamActorLifecycle;
 use crate::session::stream_emitter::StreamWriterManager;
 use crate::session::tracer::span::SpanKind;
 use crate::session::tracer::tracer::Tracer;
@@ -76,8 +76,10 @@ pub trait BaseSession: CheckpointSession {
     fn shared_state(&self) -> Arc<dyn State>;
 
     // ---- Java concrete defaults ----
-    /// Java `actorManager()` default `null`.
-    fn actor_manager(&self) -> Option<Arc<dyn ActorManager>> {
+    /// Java `actorManager()` default `null` — narrowed to the session's
+    /// lifecycle view (design doc §5.3: the session only ever calls
+    /// `shutdown()`; the wide graph trait would be an upward edge).
+    fn actor_manager(&self) -> Option<Arc<dyn StreamActorLifecycle>> {
         None
     }
     /// Java `close()` default no-op.
@@ -487,7 +489,7 @@ impl BaseSession for NodeSession {
     fn as_checkpoint_session(&self) -> &dyn CheckpointSession {
         self
     }
-    fn actor_manager(&self) -> Option<Arc<dyn ActorManager>> {
+    fn actor_manager(&self) -> Option<Arc<dyn StreamActorLifecycle>> {
         self.parent_session.actor_manager()
     }
 
@@ -541,7 +543,7 @@ pub struct SubWorkflowSession {
     node: NodeSession,
     sub_workflow_id: String,
     sub_workflow_nesting_depth: i32,
-    actor_manager: Mutex<Option<Arc<dyn ActorManager>>>,
+    actor_manager: Mutex<Option<Arc<dyn StreamActorLifecycle>>>,
 }
 
 impl SubWorkflowSession {
@@ -582,7 +584,7 @@ impl SubWorkflowSession {
     }
 
     /// Java `setActorManager`.
-    pub fn set_actor_manager(&self, actor_manager: Arc<dyn ActorManager>) {
+    pub fn set_actor_manager(&self, actor_manager: Arc<dyn StreamActorLifecycle>) {
         if let Ok(mut m) = self.actor_manager.lock() {
             *m = Some(actor_manager);
         }
@@ -659,7 +661,7 @@ impl BaseSession for SubWorkflowSession {
     fn as_checkpoint_session(&self) -> &dyn CheckpointSession {
         self
     }
-    fn actor_manager(&self) -> Option<Arc<dyn ActorManager>> {
+    fn actor_manager(&self) -> Option<Arc<dyn StreamActorLifecycle>> {
         self.actor_manager.lock().ok().and_then(|m| m.clone())
     }
     fn close(&self) {
@@ -742,7 +744,7 @@ pub struct WorkflowSession {
     callback_manager: Arc<CallbackManager>,
     stream_writer_manager: Option<Arc<StreamWriterManager>>,
     tracer: Option<Arc<Tracer>>,
-    actor_manager: Mutex<Option<Arc<dyn ActorManager>>>,
+    actor_manager: Mutex<Option<Arc<dyn StreamActorLifecycle>>>,
     workflow_id: String,
     checkpointer: SharedCheckpointer,
 }
@@ -829,7 +831,7 @@ impl WorkflowSession {
     /// session/internal/workflow.py:44-47): a second call is ignored — the
     /// `&self` shape (not `&mut`) is what lets the engine install a manager
     /// built from the already-`Arc`-shared session.
-    pub fn set_actor_manager(&self, am: Arc<dyn ActorManager>) {
+    pub fn set_actor_manager(&self, am: Arc<dyn StreamActorLifecycle>) {
         if let Ok(mut m) = self.actor_manager.lock() {
             if m.is_none() {
                 *m = Some(am);
@@ -934,7 +936,7 @@ impl BaseSession for WorkflowSession {
     fn as_checkpoint_session(&self) -> &dyn CheckpointSession {
         self
     }
-    fn actor_manager(&self) -> Option<Arc<dyn ActorManager>> {
+    fn actor_manager(&self) -> Option<Arc<dyn StreamActorLifecycle>> {
         self.actor_manager.lock().ok().and_then(|m| m.clone())
     }
     fn close(&self) {
@@ -963,46 +965,15 @@ mod tests {
     use serde_json::json;
     use std::sync::atomic::{AtomicBool, Ordering};
 
-    /// Records whether `shutdown()` was called.
+    /// Records whether `shutdown()` was called. Since the β inversion
+    /// (2026-10-08) the session holds the narrow lifecycle port, so the
+    /// double implements one method instead of the graph's eight.
     struct RecordingActor {
         shutdown_called: Arc<AtomicBool>,
     }
-    #[async_trait::async_trait]
-    impl ActorManager for RecordingActor {
+    impl StreamActorLifecycle for RecordingActor {
         fn shutdown(&self) {
             self.shutdown_called.store(true, Ordering::SeqCst);
-        }
-        fn await_completion(&self) {}
-        fn sub_workflow_stream(
-            &self,
-        ) -> Result<crate::session::stream_emitter::AsyncStreamQueue, BaseError> {
-            Err(crate::graph::stream_actor::not_sub_graph_error())
-        }
-        fn mark_producer_done(&self, _producer_id: &str) {}
-        async fn produce(
-            &self,
-            _producer_id: &str,
-            _content: Value,
-            _ability: crate::graph::io::ComponentAbility,
-            _first_frame: bool,
-        ) -> Result<(), BaseError> {
-            Ok(())
-        }
-        async fn end_message(
-            &self,
-            _producer_id: &str,
-            _ability: crate::graph::io::ComponentAbility,
-        ) -> Result<(), BaseError> {
-            Ok(())
-        }
-        async fn consume(
-            &self,
-            _consumer_id: &str,
-            _ability: crate::graph::io::ComponentAbility,
-            _schema: Option<&Value>,
-            _cb: Option<crate::graph::stream_actor::StreamCb>,
-        ) -> Result<crate::graph::executable::InputValue, BaseError> {
-            Ok(crate::graph::executable::InputValue::Value(Value::Null))
         }
     }
 

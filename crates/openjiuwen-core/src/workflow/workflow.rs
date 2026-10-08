@@ -119,7 +119,7 @@ use crate::common::utils::format_with_schema_skip_validate;
 use crate::graph::error::GraphError;
 use crate::graph::hooks::{events, EventPayload};
 use crate::graph::io::ComponentAbility;
-use crate::graph::stream_actor::StreamActorManager;
+use crate::graph::stream_actor::{ActorManager, StreamActorManager};
 use crate::graph::{CompiledGraph, EdgeSource, ExecutableGraph, Router, StreamTopology};
 use crate::session::constants::{
     WORKFLOW_EXECUTE_TIMEOUT, WORKFLOW_STREAM_FIRST_FRAME_TIMEOUT, WORKFLOW_STREAM_FRAME_TIMEOUT,
@@ -373,7 +373,7 @@ impl Workflow {
         self.validate_inputs(&inputs, false)?;
         let card = self.card().clone();
         // Python: `stream_modes=[BaseStreamMode.OUTPUT]`.
-        let workflow_session =
+        let (workflow_session, manager) =
             self.create_workflow_session(session, Some(vec![StreamMode::Output]))?;
         let invoke_timeout = workflow_session
             .config()
@@ -385,7 +385,7 @@ impl Workflow {
             card.id,
             card.name
         );
-        let task = self.invoke_task(inputs, workflow_session.clone(), context);
+        let task = self.invoke_task(inputs, workflow_session.clone(), context, manager);
         match execute_with_timeout(task, invoke_timeout).await {
             Ok(out) => {
                 log::info!(
@@ -426,7 +426,7 @@ impl Workflow {
     {
         self.validate_inputs(&inputs, false)?;
         let card = self.card().clone();
-        let workflow_session = self.create_workflow_session(session, stream_modes)?;
+        let (workflow_session, manager) = self.create_workflow_session(session, stream_modes)?;
         log::info!(
             target: "openjiuwen::workflow",
             "Begin to run workflow stream, workflow_id='{}', workflow_name='{}'",
@@ -445,7 +445,7 @@ impl Workflow {
             on_chunk(chunk);
         };
         let result = self
-            .stream_internal(&inputs, workflow_session, context, &mut sink)
+            .stream_internal(&inputs, workflow_session, context, &mut sink, manager)
             .await;
         drop(sink);
         if result.is_ok() {
@@ -517,7 +517,8 @@ impl Workflow {
         let (sub, manager) = self.create_sub_workflow_session(session)?;
         let base: Arc<dyn BaseSession> = sub.clone();
         let result = async {
-            let compiled = self.internal.compile(base.clone(), context)?;
+            let actor_manager: Arc<dyn ActorManager> = manager.clone();
+            let compiled = self.internal.compile(base.clone(), context, Some(actor_manager))?;
             compiled
                 .invoke(
                     json!({ INPUTS_KEY: inputs, CONFIG_KEY: config }),
@@ -554,12 +555,19 @@ impl Workflow {
         inputs: Value,
         workflow_session: Arc<WorkflowSession>,
         context: Option<Value>,
+        manager: Arc<StreamActorManager>,
     ) -> Result<WorkflowOutput, BaseError> {
         let mut chunks: Vec<OutputSchema> = Vec::new();
         {
             let mut collect = |chunk: OutputSchema| chunks.push(chunk);
-            self.stream_internal(&inputs, workflow_session.clone(), context, &mut collect)
-                .await?;
+            self.stream_internal(
+                &inputs,
+                workflow_session.clone(),
+                context,
+                &mut collect,
+                manager,
+            )
+            .await?;
         }
 
         if chunks.iter().any(|c| c.type_ == INTERACTION) {
@@ -593,6 +601,7 @@ impl Workflow {
         session: Arc<WorkflowSession>,
         context: Option<Value>,
         on_chunk: &mut F,
+        manager: Arc<StreamActorManager>,
     ) -> Result<(), BaseError>
     where
         F: FnMut(OutputSchema),
@@ -653,7 +662,8 @@ impl Workflow {
         })?;
         let emitter = swm.get_stream_emitter();
         let base: Arc<dyn BaseSession> = session.clone();
-        let compiled = self.internal.compile(base.clone(), context)?;
+        let actor_manager: Arc<dyn ActorManager> = manager;
+        let compiled = self.internal.compile(base.clone(), context, Some(actor_manager))?;
         let end_comp_id = self.end_comp_id.clone();
 
         // Python's `stream_process` (workflow.py:527-539) — compile + invoke,
@@ -745,7 +755,8 @@ impl Workflow {
         stream_timeout: Option<f64>,
     ) -> Result<Value, BaseError> {
         let base: Arc<dyn BaseSession> = sub.clone();
-        let compiled = self.internal.compile(base.clone(), context)?;
+        let actor_manager: Arc<dyn ActorManager> = manager.clone();
+        let compiled = self.internal.compile(base.clone(), context, Some(actor_manager))?;
         compiled
             .invoke(json!({ INPUTS_KEY: inputs, CONFIG_KEY: config }), base)
             .await
@@ -777,7 +788,7 @@ impl Workflow {
         &mut self,
         session: Arc<dyn BaseSession>,
         stream_modes: Option<Vec<StreamMode>>,
-    ) -> Result<Arc<WorkflowSession>, BaseError> {
+    ) -> Result<(Arc<WorkflowSession>, Arc<StreamActorManager>), BaseError> {
         let card = self.card().clone();
         // Python: `session.set_workflow_card(self._card)` on the CALLER's
         // session — impossible here (see the module divergences).
@@ -812,8 +823,8 @@ impl Workflow {
         let shared: Arc<WorkflowSession> = Arc::new(workflow_session);
         let base: Arc<dyn BaseSession> = shared.clone();
         let manager = Arc::new(self.build_actor_manager(&base, false)?);
-        shared.set_actor_manager(manager);
-        Ok(shared)
+        shared.set_actor_manager(manager.clone());
+        Ok((shared, manager))
     }
 
     /// Python `_create_workflow_session` `is_sub=True` branch (workflow.py:
@@ -1593,7 +1604,7 @@ mod tests {
             json!(30),
         )]));
 
-        let ws = wf
+        let (ws, manager) = wf
             .create_workflow_session(outer.clone(), Some(vec![StreamMode::Output]))
             .expect("create session");
         assert_eq!(ws.main_workflow_id(), "linear");
@@ -1611,8 +1622,11 @@ mod tests {
             .get_workflow_config("linear")
             .expect("registered under the card id");
         assert_eq!(cfg["card"]["name"], json!("linear-wf"));
-        // Manager wiring.
+        // Manager wiring: the session carries the narrow lifecycle port, and
+        // the concrete handle rides back to the caller for `compile`.
         assert!(ws.actor_manager().is_some());
+        // ... and the returned handle is the top-level (non-sub-graph) one.
+        assert!(manager.sub_workflow_stream().is_err());
         assert!(ws.stream_writer_manager_arc().is_some());
         assert!(ws.tracer_arc().is_some());
         // Abilities auto-completed before the manager was built: `end` keeps

@@ -71,7 +71,7 @@ use crate::common::exception::{build_error_full, build_error_with_kv, BaseError,
 use crate::graph::executable::Executable;
 use crate::graph::io::{CompIOConfig, ComponentAbility, ExceptionConfig, NodeSpec};
 use crate::graph::pregel::config::PregelConfig;
-use crate::graph::stream_actor::{StreamConsumer, StreamGraph};
+use crate::graph::stream_actor::{ActorManager, StreamConsumer, StreamGraph};
 use crate::graph::{CompiledGraph, EdgeSource, GraphError, PregelGraph, Router, Vertex};
 use crate::session::interaction::InteractiveInput;
 use crate::session::internal::{BaseSession, NodeSession, WorkflowSession};
@@ -176,7 +176,9 @@ pub async fn execute_single_component(
     //    context) — a `False` init mirrors Python's `init` returning False
     //    (`executable is None`, unrepresentable here) without aborting.
     let vertex = Vertex::new(component_id, executable.clone());
-    vertex.init(node_session.clone(), context);
+    // No actor manager: the node config below pins `abilities = [INVOKE]`, so
+    // this vertex never reaches a stream path (see the divergences above).
+    vertex.init(node_session.clone(), context, None);
 
     // 5. The ad-hoc node config (`SimpleNodeConfig`).
     vertex.set_node_config(NodeSpec {
@@ -1398,6 +1400,7 @@ impl BaseWorkflow {
         &mut self,
         session: Arc<dyn BaseSession>,
         context: Option<Value>,
+        actor_manager: Option<Arc<dyn ActorManager>>,
     ) -> Result<CompiledGraph, BaseError> {
         if let Some(sub) = session.as_sub_workflow_session() {
             let main_workflow_id = sub.main_workflow_id().to_string();
@@ -1437,7 +1440,7 @@ impl BaseWorkflow {
                 }
             }
         }
-        self.graph.compile(session, context).map_err(|e| {
+        self.graph.compile(session, context, actor_manager).map_err(|e| {
             let params: HashMap<String, Value> = [
                 ("reason".to_string(), json!(e.to_string())),
                 (

@@ -1,126 +1,46 @@
-//! Graph-store persistence surface.
+//! Graph-store surface: the async engine store + the bridge to the sync seam.
 //!
 //! Ported from `com.openjiuwen.core.graph.store.{Store, GraphStore,
 //! GraphStoreState, InMemoryStore}`. Collapses vs Java:
 //! - `Store` (interface) + `GraphStore` (concrete logging decorator) -> one
-//!   `GraphStore` trait (the shape session/checkpointer holds as
-//!   `Option<&dyn GraphStore>`). `InMemoryStore` is the concrete impl.
-//! - `GraphStoreState` (6-field struct) -> newtype over the structured
-//!   [`GraphState`] (was an opaque `Value` wrapper before C13; the engine now
-//!   interprets the fields in Rust, so the payload is strongly typed).
+//!   `Store` trait, the async engine surface in [`base`]; the in-memory engine
+//!   backend is [`inmemory`].
+//! - `Interrupt` / `GraphInterrupt` value carriers -> `session::interrupt`
+//!   (sunk 2026-10-08; see that module).
+//!
+//! # Two stores, two seams (2026-10-08)
+//!
+//! | | face | payload | home |
+//! |---|---|---|---|
+//! | sync **seam** (session/checkpointer) | [`crate::store::checkpoint::graph_store::GraphStore`] | `serde_json::Value` | `store::checkpoint` |
+//! | async **engine** surface | [`Store`] ([`base`]) | [`GraphState`] | here |
+//!
+//! The sync face, its in-memory backend (`store::checkpoint::inmemory::
+//! InMemoryStore`) and the `GraphStoreState` newtype **moved out of `graph`**
+//! (`L1 → L3` up-edge removal — `structure-rules` §3 注记 retires the old
+//! "`store → graph` is legal" carve-out). What remains here is the engine-side
+//! surface plus [`SyncStoreAdapter`], which bridges the two.
 //!
 //! # Sync seam vs async engine surface
 //!
-//! The sync [`GraphStore`] trait here is the **session/checkpointer seam** and
-//! stays as-is; [`SyncStoreAdapter`] bridges it to the async [`Store`] the
-//! engine holds. The async engine surface — Python's `Store` ABC, `GraphState`,
-//! `PendingNode`, `create_state` and the `GraphStore` logging decorator —
-//! lives in [`base`], with the in-memory implementation in [`inmemory`]; see
-//! those modules' docs for the two-`GraphStore` / two-`InMemoryStore` notes.
+//! The sync trait is the **session/checkpointer seam**; [`SyncStoreAdapter`]
+//! bridges it to the async [`Store`] the engine holds. The async engine
+//! surface — Python's `Store` ABC, `GraphState`, `PendingNode`, `create_state`
+//! — lives in [`base`], with the async in-memory engine backend in
+//! [`inmemory`]; see those modules' docs for the two-`InMemoryStore` note.
 
 pub mod base;
 pub mod inmemory;
 
-use std::collections::HashMap;
-use std::sync::{Arc, Mutex};
+use std::sync::Arc;
 
 use async_trait::async_trait;
-use serde::{Deserialize, Serialize};
 
-use crate::common::exception::BaseError;
+use crate::common::exception::{build_error, BaseError, StatusCode};
+use crate::store::checkpoint::graph_store::GraphStore;
 
 // Engine-facing async surface (Python `graph.store.base`).
 pub use base::{create_state, GraphState, PendingError, PendingNode, Store};
-
-// ---- GraphStoreState (structured newtype) ----
-
-/// Graph-store state snapshot carried across the sync seam (Java
-/// `GraphStoreState`, a 6-field struct; payload is the engine's [`GraphState`]
-/// since C13). The session/checkpointer layer stores/restores it without
-/// interpreting the fields; the async engine reads them via [`Store`].
-#[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
-pub struct GraphStoreState(pub GraphState);
-
-impl GraphStoreState {
-    pub fn new(value: GraphState) -> Self {
-        Self(value)
-    }
-    pub fn value(&self) -> &GraphState {
-        &self.0
-    }
-    pub fn into_value(self) -> GraphState {
-        self.0
-    }
-}
-
-// ---- GraphStore trait + InMemoryStore ----
-
-/// Graph-store interface (Java `Store` + `GraphStore` decorator collapsed into
-/// the trait the session/checkpointer layer holds as `Option<&dyn GraphStore>`).
-///
-/// `delete` with `ns = None` wipes ALL namespaces for the session; `Some(ns)`
-/// deletes by prefix match (hierarchical namespaces, Java `InMemoryStore` parity).
-pub trait GraphStore: Send + Sync {
-    fn get(&self, session_id: &str, ns: &str) -> Option<GraphStoreState>;
-    fn save(&self, session_id: &str, ns: &str, state: GraphStoreState);
-    fn delete(&self, session_id: &str, ns: Option<&str>);
-}
-
-/// In-memory `GraphStore` (Java `InMemoryStore`). `HashMap` keyed by session
-/// then namespace; `delete` does prefix matching and drops empty session
-/// entries. Deep-copy isolation is `Clone` on `GraphStoreState` (the inner
-/// `GraphState` clones deeply), replacing Java's reflective `deepCopy` walker.
-#[derive(Default)]
-pub struct InMemoryStore {
-    inner: Mutex<HashMap<String, HashMap<String, GraphStoreState>>>,
-}
-
-impl InMemoryStore {
-    pub fn new() -> Self {
-        Self::default()
-    }
-}
-
-impl GraphStore for InMemoryStore {
-    fn get(&self, session_id: &str, ns: &str) -> Option<GraphStoreState> {
-        let inner = self.inner.lock().ok()?;
-        inner.get(session_id)?.get(ns).cloned()
-    }
-
-    fn save(&self, session_id: &str, ns: &str, state: GraphStoreState) {
-        if let Ok(mut inner) = self.inner.lock() {
-            inner
-                .entry(session_id.to_string())
-                .or_default()
-                .insert(ns.to_string(), state);
-        }
-    }
-
-    fn delete(&self, session_id: &str, ns: Option<&str>) {
-        if let Ok(mut inner) = self.inner.lock() {
-            match ns {
-                None => {
-                    inner.remove(session_id);
-                }
-                Some(prefix) => {
-                    if let Some(session_map) = inner.get_mut(session_id) {
-                        let to_remove: Vec<String> = session_map
-                            .keys()
-                            .filter(|k| k.starts_with(prefix))
-                            .cloned()
-                            .collect();
-                        for k in to_remove {
-                            session_map.remove(&k);
-                        }
-                        if session_map.is_empty() {
-                            inner.remove(session_id);
-                        }
-                    }
-                }
-            }
-        }
-    }
-}
 
 // ---- SyncStoreAdapter (sync seam -> async engine surface) ----
 
@@ -131,19 +51,41 @@ impl GraphStore for InMemoryStore {
 /// ⚠️ Existing sync impls are in-memory or local KV (HashMap / rusqlite) —
 /// short, non-blocking calls, so plain delegation is fine. A future remote KV
 /// (Redis etc.) needs `spawn_blocking` or a direct async `Store` impl instead.
+///
+/// # Divergence: the seam payload is value-ified
+///
+/// `save` / `get` cross the seam as `serde_json::Value`, so the in-memory
+/// backend pays **one serde pass per super-step** instead of storing a
+/// `GraphState` object directly (the persistence backend already paid this —
+/// it writes JSON to a KV). This is the price of keeping the sync seam free of
+/// the engine's `GraphState`; the wire bytes are unchanged, because the retired
+/// `GraphStoreState` newtype was serde-transparent and `serde_json` runs with
+/// `preserve_order` (workspace `Cargo.toml`), so key order round-trips.
 pub struct SyncStoreAdapter(pub Arc<dyn GraphStore>);
 
 #[async_trait]
 impl Store for SyncStoreAdapter {
     async fn get(&self, session_id: &str, ns: &str) -> Result<Option<GraphState>, BaseError> {
-        Ok(self.0.get(session_id, ns).map(GraphStoreState::into_value))
+        match self.0.get(session_id, ns) {
+            Some(value) => match serde_json::from_value(value) {
+                Ok(state) => Ok(Some(state)),
+                // A blob that no longer parses as a `GraphState` is a miss, not
+                // a hard error — same shape as the persistence backend's
+                // `from_str(..).ok()?` (it never gated on the dump-type marker).
+                Err(_) => Ok(None),
+            },
+            None => Ok(None),
+        }
     }
 
     async fn save(&self, session_id: &str, ns: &str, state: &GraphState) -> Result<(), BaseError> {
-        // the sync seam takes ownership; `GraphState` is cheap enough to clone
-        // here (it was a `Value` deep-clone before C13)
-        self.0
-            .save(session_id, ns, GraphStoreState::new(state.clone()));
+        let value = serde_json::to_value(state).map_err(|e| {
+            build_error(
+                StatusCode::GraphStateCommitError,
+                format!("serialize graph state: {e}"),
+            )
+        })?;
+        self.0.save(session_id, ns, value);
         Ok(())
     }
 
@@ -156,7 +98,8 @@ impl Store for SyncStoreAdapter {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::graph::stream_actor::ActorManager;
+    use crate::store::checkpoint::inmemory::InMemoryStore;
+    use crate::store::checkpoint::graph_store::GraphStore as _;
     use serde_json::json;
 
     fn state(ns: &str, step: i64) -> GraphState {
@@ -167,103 +110,7 @@ mod tests {
         }
     }
 
-    #[test]
-    fn in_memory_store_get_save_delete() {
-        let store = InMemoryStore::new();
-        store.save("s1", "ns1", GraphStoreState::new(state("ns1", 1)));
-        assert_eq!(store.get("s1", "ns1").unwrap().value().step, 1);
-        assert!(store.get("s1", "missing").is_none());
-
-        // prefix delete: "ns1" prefix matches "ns1" and "ns1:child"
-        store.save("s1", "ns1:child", GraphStoreState::new(state("ns1:child", 2)));
-        store.delete("s1", Some("ns1"));
-        assert!(store.get("s1", "ns1").is_none());
-        assert!(store.get("s1", "ns1:child").is_none());
-        // session entry dropped when its ns-map empties.
-        assert!(store.get("s1", "anything").is_none());
-
-        // delete-all by None.
-        store.save("s2", "nsX", GraphStoreState::new(state("nsX", 3)));
-        store.delete("s2", None);
-        assert!(store.get("s2", "nsX").is_none());
-    }
-
-    #[test]
-    fn graph_store_trait_object_holdable() {
-        // Arc<dyn GraphStore> + Arc<dyn ActorManager> are the shapes the
-        // checkpointer/session layer holds.
-        let store: std::sync::Arc<dyn GraphStore> = std::sync::Arc::new(InMemoryStore::new());
-        store.save("s", "ns", GraphStoreState::new(state("ns", 1)));
-        assert!(store.get("s", "ns").is_some());
-
-        struct NoopActor;
-        #[async_trait::async_trait]
-        impl ActorManager for NoopActor {
-            fn shutdown(&self) {}
-            fn await_completion(&self) {}
-            fn sub_workflow_stream(
-                &self,
-            ) -> Result<crate::session::stream_emitter::AsyncStreamQueue, BaseError> {
-                Err(crate::graph::stream_actor::not_sub_graph_error())
-            }
-            fn mark_producer_done(&self, _producer_id: &str) {}
-            async fn produce(
-                &self,
-                _producer_id: &str,
-                _content: serde_json::Value,
-                _ability: crate::graph::io::ComponentAbility,
-                _first_frame: bool,
-            ) -> Result<(), BaseError> {
-                Ok(())
-            }
-            async fn end_message(
-                &self,
-                _producer_id: &str,
-                _ability: crate::graph::io::ComponentAbility,
-            ) -> Result<(), BaseError> {
-                Ok(())
-            }
-            async fn consume(
-                &self,
-                _consumer_id: &str,
-                _ability: crate::graph::io::ComponentAbility,
-                _schema: Option<&serde_json::Value>,
-                _cb: Option<crate::graph::stream_actor::StreamCb>,
-            ) -> Result<crate::graph::executable::InputValue, BaseError> {
-                Ok(crate::graph::executable::InputValue::Value(
-                    serde_json::Value::Null,
-                ))
-            }
-        }
-        let _am: std::sync::Arc<dyn ActorManager> = std::sync::Arc::new(NoopActor);
-    }
-
-    // ---- GraphStoreState newtype (C13) ----
-
-    #[test]
-    fn graph_store_state_newtype_accessors() {
-        let inner = state("ns1", 7);
-        let wrapped = GraphStoreState::new(inner.clone());
-        assert_eq!(wrapped.value(), &inner);
-        assert_eq!(wrapped.0, inner); // tuple field stays pub (seam convention)
-        let back = wrapped.into_value();
-        assert_eq!(back, inner);
-    }
-
-    #[test]
-    fn graph_store_state_serde_round_trip() {
-        // the wrapper serializes as the bare GraphState object (transparent
-        // newtype shape: {"ns":..,"step":..,...}) — same wire format the
-        // persistence layer writes via `state.value()`
-        let wrapped = GraphStoreState::new(state("ns1", 4));
-        let v = serde_json::to_value(&wrapped).expect("serialize");
-        assert_eq!(v["ns"], json!("ns1"));
-        assert_eq!(v["step"], json!(4));
-        let back: GraphStoreState = serde_json::from_value(v).expect("deserialize");
-        assert_eq!(back, wrapped);
-    }
-
-    // ---- SyncStoreAdapter (C13) ----
+    // ---- SyncStoreAdapter ----
 
     #[tokio::test]
     async fn sync_store_adapter_bridges_seam_to_engine() {
@@ -279,7 +126,7 @@ mod tests {
             .await
             .expect("save");
         let seam_state = sync_store.get("s1", "ns1").expect("visible on the seam");
-        assert_eq!(seam_state.value().step, 5);
+        assert_eq!(seam_state["step"], json!(5));
 
         // read back through the adapter (unwrapped to GraphState)
         let engine_state = adapter.get("s1", "ns1").await.expect("get").expect("present");
@@ -297,12 +144,20 @@ mod tests {
         // visible to the engine immediately (same underlying store)
         let sync_store: Arc<dyn GraphStore> = Arc::new(InMemoryStore::new());
         let adapter = SyncStoreAdapter(sync_store.clone());
-        sync_store.save("s", "ns", GraphStoreState::new(state("ns", 9)));
+        sync_store.save("s", "ns", serde_json::to_value(state("ns", 9)).unwrap());
         let got = adapter.get("s", "ns").await.expect("get").expect("present");
         assert_eq!(got.step, 9);
 
         // delete-all through the adapter also reaches the seam
         adapter.delete("s", None).await.expect("delete");
         assert!(sync_store.get("s", "ns").is_none());
+    }
+
+    #[tokio::test]
+    async fn sync_store_adapter_treats_unparsable_blob_as_a_miss() {
+        let sync_store: Arc<dyn GraphStore> = Arc::new(InMemoryStore::new());
+        let adapter = SyncStoreAdapter(sync_store.clone());
+        sync_store.save("s", "ns", json!({ "not_a_state": true }));
+        assert!(adapter.get("s", "ns").await.expect("get").is_none());
     }
 }
