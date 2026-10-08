@@ -2,20 +2,20 @@ use std::collections::HashMap;
 use std::sync::{Arc, Mutex, OnceLock};
 
 use crate::common::exception::{build_error, BaseError, StatusCode};
-use crate::context_engine::context::{ModelContext, SharedProcessor};
-use crate::context_engine::context_engine_config::ContextEngineConfig;
-use crate::context_engine::processor::base::ContextProcessor;
-use crate::context_engine::processor::compressor::{
+use crate::context::model_context::{ModelContext, SharedProcessor};
+use crate::context::context_engine_config::ContextEngineConfig;
+use crate::context::processor::base::ContextProcessor;
+use crate::context::processor::compressor::{
     CurrentRoundCompressor, CurrentRoundCompressorConfig, DialogueCompressor,
     DialogueCompressorConfig, FullCompactProcessor, FullCompactProcessorConfig,
     MicroCompactProcessor, MicroCompactProcessorConfig, RoundLevelCompressor,
     RoundLevelCompressorConfig,
 };
-use crate::context_engine::processor::offloader::{
+use crate::context::processor::offloader::{
     MessageOffloader, MessageOffloaderConfig, MessageSummaryOffloader,
     MessageSummaryOffloaderConfig, ToolResultBudgetProcessor, ToolResultBudgetProcessorConfig,
 };
-use crate::context_engine::schema::ProcessorSpec;
+use crate::context::schema::ProcessorSpec;
 use crate::store::checkpoint::SessionSnapshot;
 use crate::session::internal::BaseSession;
 
@@ -436,7 +436,7 @@ impl Clone for ContextEngine {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::context_engine::context_engine_config::ContextEngineConfig;
+    use crate::context::context_engine_config::ContextEngineConfig;
     use crate::models::message::BaseMessage;
 
     #[test]
@@ -477,8 +477,8 @@ mod tests {
 
     #[test]
     fn register_and_lookup_processor() {
-        use crate::context_engine::processor::base::ContextProcessor;
-        use crate::context_engine::schema::ProcessorSpec;
+        use crate::context::processor::base::ContextProcessor;
+        use crate::context::schema::ProcessorSpec;
         use std::sync::Arc;
 
         struct EchoProc;
@@ -531,8 +531,8 @@ mod tests {
 
     #[test]
     fn create_context_attaches_registered_processors() {
-        use crate::context_engine::processor::base::ContextProcessor;
-        use crate::context_engine::schema::ProcessorSpec;
+        use crate::context::processor::base::ContextProcessor;
+        use crate::context::schema::ProcessorSpec;
         use std::sync::Arc;
 
         struct TaggingProc;
@@ -557,7 +557,7 @@ mod tests {
 
     #[test]
     fn create_context_skips_unregistered_processor_type() {
-        use crate::context_engine::schema::ProcessorSpec;
+        use crate::context::schema::ProcessorSpec;
         let config = ContextEngineConfig::default();
         let mut engine = ContextEngine::new(config);
         engine.set_processor_specs(vec![ProcessorSpec::new(
@@ -571,7 +571,7 @@ mod tests {
 
     #[test]
     fn processor_spec_serde_roundtrip() {
-        use crate::context_engine::schema::ProcessorSpec;
+        use crate::context::schema::ProcessorSpec;
         let spec = ProcessorSpec::new(
             "MicroCompactProcessor",
             serde_json::json!({"max_messages": 10}),

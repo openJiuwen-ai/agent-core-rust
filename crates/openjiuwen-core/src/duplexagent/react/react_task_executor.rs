@@ -46,7 +46,7 @@ use tokio::sync::Mutex;
 
 use async_trait::async_trait;
 
-use crate::context_engine::engine::ContextEngine;
+use crate::context::context_engine::ContextEngine;
 use crate::controller::modules::task_executor::CancelCheckResult;
 use crate::controller::modules::task_executor::PauseCheckResult;
 use crate::controller::modules::task_executor::TaskExecutorDependencies;

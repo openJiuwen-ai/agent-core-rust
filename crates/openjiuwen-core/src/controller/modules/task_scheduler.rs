@@ -5,7 +5,7 @@ use std::time::Duration;
 use tokio::sync::{Mutex, Notify};
 use tokio::task::JoinHandle;
 
-use crate::context_engine::engine::ContextEngine;
+use crate::context::context_engine::ContextEngine;
 use crate::controller::config::ControllerConfig;
 use crate::controller::modules::event_queue::EventQueue;
 use crate::controller::modules::task_executor::{
@@ -835,7 +835,7 @@ async fn handle_task_execution_failure(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::context_engine::context_engine_config::ContextEngineConfig;
+    use crate::context::context_engine_config::ContextEngineConfig;
 
     /// Build a TaskScheduler with throwaway ability/context/event-queue
     /// components (the execution path needs them, but these tests don't drive

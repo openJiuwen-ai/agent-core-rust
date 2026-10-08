@@ -32,7 +32,7 @@ use serde_json::{json, Value};
 use tokio::sync::{Mutex, RwLock};
 use uuid::Uuid;
 
-use crate::context_engine::engine::ContextEngine;
+use crate::context::context_engine::ContextEngine;
 use crate::controller::modules::event_handler::{EventHandler, EventHandlerInput};
 use crate::controller::modules::task_manager::AsyncTaskManager;
 use crate::controller::schema::data_frame::DataFrame;
@@ -757,7 +757,7 @@ fn first_non_blank_query(user_input: &Value) -> String {
 mod tests {
     use super::*;
     use crate::common::exception::BaseError;
-    use crate::context_engine::context_engine_config::ContextEngineConfig;
+    use crate::context::context_engine_config::ContextEngineConfig;
     use crate::controller::config::ControllerConfig;
     use crate::controller::schema::event::{EventType, TaskCompletionEvent};
     use crate::duplexagent::react::react_runtime_config::ReactRuntimeConfig;

@@ -19,10 +19,10 @@ use std::sync::Arc;
 use async_trait::async_trait;
 use serde_json::Value;
 
-use crate::context_engine::context_utils::{estimate_message_tokens, replace_messages};
-use crate::context_engine::processor::base::{ProcessResult, ProcessorContext};
-use crate::context_engine::processor::{ContextEvent, ContextProcessor};
-use crate::context_engine::session_memory::group_completed_api_rounds;
+use crate::context::context_utils::{estimate_message_tokens, replace_messages};
+use crate::context::processor::base::{ProcessResult, ProcessorContext};
+use crate::context::processor::{ContextEvent, ContextProcessor};
+use crate::context::session_memory::group_completed_api_rounds;
 use crate::models::message::BaseMessage;
 use crate::models::model::Model;
 use crate::models::model_request_config::{ModelClientConfig, ModelRequestConfig};
@@ -1149,7 +1149,7 @@ impl ContextProcessor for CurrentRoundCompressor {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::context_engine::processor::base::ProcessorContext;
+    use crate::context::processor::base::ProcessorContext;
     use crate::models::message::BaseMessage;
     use crate::models::tool_call::ToolCall;
     use serde_json::Value;
@@ -1212,7 +1212,7 @@ mod tests {
         }
         fn as_offload_capable(
             &mut self,
-        ) -> Option<&mut dyn crate::context_engine::schema::OffloadCapableContext> {
+        ) -> Option<&mut dyn crate::context::schema::OffloadCapableContext> {
             None
         }
     }

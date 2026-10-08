@@ -20,7 +20,7 @@
 | `operator` | `com.openjiuwen.core.operator` | `operator/{base,llm_call,memory_call,tool_call,legacy_llm_call}.rs` | 27 |
 | `controller` | `com.openjiuwen.core.controller` | `controller/{task_manager,task_executor_registry}.rs` | 56 |
 | `sys_operation` | `com.openjiuwen.core.sysop` | `sys_operation/{card,config,runtime}.rs` | 27 |
-| `context_engine` | `com.openjiuwen.core.context` | `context_engine/{engine,context,schema,session_memory,token}.rs` | 63 |
+| `context` | `com.openjiuwen.core.context` | `context/{context_engine,model_context,schema,session_memory,token}.rs` | 63 |
 | **合计** | | | **642** |
 
 > 各子模块 `mod.rs` 顶部有更细的「Java 类 → Rust 文件」对照、行为差异与跳过清单。

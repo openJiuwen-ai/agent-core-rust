@@ -24,7 +24,7 @@ use regex::Regex;
 use std::sync::OnceLock;
 
 use crate::common::logging::Loggers;
-use crate::context_engine::context::ModelContext;
+use crate::context::model_context::ModelContext;
 use crate::duplexagent::schema::message_stamper::{
     stamp_assistant, stamp_background_completion_assistant, stamp_background_completion_list,
     stamp_background_completion_user, stamp_list, stamp_progress_event_ids, stamp_user,

@@ -27,7 +27,9 @@ use futures::Stream;
 use serde_json::{Map, Value};
 
 use crate::common::exception::{build_error, BaseError, StatusCode};
-use crate::context_engine::{context_engine_config::ContextEngineConfig, engine::ContextEngine};
+use crate::context::{
+    context_engine::ContextEngine, context_engine_config::ContextEngineConfig,
+};
 use crate::controller::modules::event_queue::EventQueue;
 use crate::controller::modules::task_executor::TaskExecutorDependencies;
 use crate::controller::schema::controller_output::ControllerOutput;

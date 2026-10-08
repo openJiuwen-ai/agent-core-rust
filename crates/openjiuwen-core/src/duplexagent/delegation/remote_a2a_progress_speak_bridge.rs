@@ -16,7 +16,7 @@ use std::sync::Arc;
 use serde_json::Value;
 use tokio::sync::Mutex;
 
-use crate::context_engine::engine::ContextEngine;
+use crate::context::context_engine::ContextEngine;
 use crate::duplexagent::base::DuplexHostAgent;
 use crate::duplexagent::delegation::background_delegation_result_publisher::BackgroundDelegationResultPublisher;
 use crate::duplexagent::delegation::delegation_tool_args_util;
@@ -375,7 +375,7 @@ pub async fn forward(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::context_engine::context_engine_config::ContextEngineConfig;
+    use crate::context::context_engine_config::ContextEngineConfig;
     use serde_json::json;
 
     #[tokio::test]

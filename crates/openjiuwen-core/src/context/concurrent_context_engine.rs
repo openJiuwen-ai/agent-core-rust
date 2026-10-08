@@ -15,7 +15,7 @@
 //! This file is the name-mirror documenting that intent.
 //! (report: ConcurrentContextEngine card, aligned/done.)
 
-pub use crate::context_engine::engine::ContextEngine;
+pub use crate::context::context_engine::ContextEngine;
 
 /// Mirror of Java `setSharedBufferLockEnabled(bool)` — no-op in rust (engine
 /// Mutex always locks). Documented, not a missing feature.

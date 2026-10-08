@@ -7,7 +7,7 @@
 # Usage (run from src/tests/rust 或仓库根目录)：
 #   .\src\tests\rust\run-migrate-tests.ps1                 # build + run all migrated tests
 #   .\src\tests\rust\run-migrate-tests.ps1 -Module session # run a single module (see $MODULES)
-#   .\src\tests\rust\run-migrate-tests.ps1 -TestName context_engine::  # run tests matching name
+#   .\src\tests\rust\run-migrate-tests.ps1 -TestName context::  # run tests matching name
 #   .\src\tests\rust\run-migrate-tests.ps1 -ListOnly       # print per-module test counts only
 #
 # Notes:
@@ -16,7 +16,7 @@
 
 [CmdletBinding()]
 param(
-    [ValidateSet("common","foundation","session","single_agent","graph","operator","controller","sys_operation","context_engine")]
+    [ValidateSet("common","foundation","session","single_agent","graph","operator","controller","sys_operation","context")]
     [string]$Module = "",
     [string]$TestName = "",
     [switch]$ListOnly
@@ -27,7 +27,7 @@ $ROOT = Split-Path -Parent $MyInvocation.MyCommand.Path
 Set-Location $ROOT
 
 $CRATE = "openjiuwen-tests"
-$MODULES = @("common","foundation","session","single_agent","graph","operator","controller","sys_operation","context_engine")
+$MODULES = @("common","foundation","session","single_agent","graph","operator","controller","sys_operation","context")
 
 function Invoke-Cargo {
     param([string]$ArgsLine)

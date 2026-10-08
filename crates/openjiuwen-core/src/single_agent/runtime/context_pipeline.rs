@@ -1,10 +1,10 @@
 //! Checkpointable adapter for the existing context compressor.
 use super::budget::RequestBudget;
 use super::*;
-use crate::context_engine::processor::compressor::full_compact::{
+use crate::context::processor::compressor::full_compact::{
     FullCompactProcessor, FullCompactProcessorConfig,
 };
-use crate::context_engine::processor::{base::ProcessorContext, ContextProcessor};
+use crate::context::processor::{base::ProcessorContext, ContextProcessor};
 use crate::tools::tool_info::ToolInfo;
 use std::collections::HashMap;
 
@@ -36,7 +36,7 @@ impl ProcessorContext for Context<'_> {
     }
     fn as_offload_capable(
         &mut self,
-    ) -> Option<&mut dyn crate::context_engine::schema::OffloadCapableContext> {
+    ) -> Option<&mut dyn crate::context::schema::OffloadCapableContext> {
         Some(&mut self.archives)
     }
 }
@@ -217,7 +217,7 @@ async fn offload(
     model: &str,
     config: &FullCompactProcessorConfig,
 ) -> Result<bool> {
-    use crate::context_engine::processor::offloader::message_summary::{
+    use crate::context::processor::offloader::message_summary::{
         MessageSummaryOffloader, MessageSummaryOffloaderConfig,
     };
     let threshold = (budget.context_tokens / 10).max(2);
@@ -266,8 +266,8 @@ async fn offload(
     let mut messages = result.messages.unwrap_or_else(|| snapshot.messages.clone());
     // Summary errors must remain bounded. Reuse the base offloader to retain
     // a short prefix and a reload handle, with the same atomic archive buffer.
-    let fallback = crate::context_engine::processor::offloader::message_offloader::MessageOffloader::new(
-        crate::context_engine::processor::offloader::message_offloader::MessageOffloaderConfig {
+    let fallback = crate::context::processor::offloader::message_offloader::MessageOffloader::new(
+        crate::context::processor::offloader::message_offloader::MessageOffloaderConfig {
             large_message_threshold: threshold,
             tokens_threshold: budget.context_tokens,
             trim_size: (threshold / 2).clamp(1, 2048), ..Default::default()

@@ -24,7 +24,7 @@ use std::path::{Path, PathBuf};
 /// 第 2 层及以上（断言一，2026-10-05 补 `memory` / `multi_agent_bridge`）。
 const FORBIDDEN_IN_STORE: &[&str] = &[
     "crate::session",
-    "crate::context_engine",
+    "crate::context",
     "crate::memory",
     "crate::controller",
     "crate::workflow",

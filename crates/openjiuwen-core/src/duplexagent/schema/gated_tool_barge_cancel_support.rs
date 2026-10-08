@@ -9,7 +9,7 @@
 //! deprecated) [`GatedCancelSide`] enum — rust keeps a single side type for
 //! both.
 
-use crate::context_engine::engine::ContextEngine;
+use crate::context::context_engine::ContextEngine;
 use crate::duplexagent::schema::gated_cancel_side::GatedCancelSide;
 use crate::duplexagent::schema::synthetic_ta_content::SyntheticTaContent;
 use crate::session::agent_session::AgentSessionApi;

@@ -35,7 +35,7 @@
 use std::sync::Arc;
 
 use crate::common::exception::BaseError;
-use crate::context_engine::engine::ContextEngine;
+use crate::context::context_engine::ContextEngine;
 use crate::duplexagent::async_tasks::rails::mcp_input_resp_rail::McpInputRespRail;
 use crate::duplexagent::base::{DuplexControllerConfig, RailRole, WorkerBgHistoryMode};
 use crate::duplexagent::delegation::in_flight_local_tool_interrupt_rail::InFlightLocalToolInterruptRail;
@@ -252,8 +252,8 @@ mod tests {
         // broken by registration order, and so the host/worker delegation
         // rails dispatch before the history/MCP rails.
         let engine = Arc::new(tokio::sync::Mutex::new(
-            crate::context_engine::engine::ContextEngine::new(
-                crate::context_engine::context_engine_config::ContextEngineConfig::default(),
+            crate::context::context_engine::ContextEngine::new(
+                crate::context::context_engine_config::ContextEngineConfig::default(),
             ),
         ));
         assert_eq!(DuplexDelegationRails::for_host().priority(), 22);
@@ -270,8 +270,8 @@ mod tests {
         // None history defaults to ISOLATED (java `history != null ? …` guard).
         let default_stack = DuplexDelegationRails::for_worker_ua_atomicity(None, Arc::new(
             tokio::sync::Mutex::new(
-                crate::context_engine::engine::ContextEngine::new(
-                    crate::context_engine::context_engine_config::ContextEngineConfig::default(),
+                crate::context::context_engine::ContextEngine::new(
+                    crate::context::context_engine_config::ContextEngineConfig::default(),
                 ),
             ),
         ));

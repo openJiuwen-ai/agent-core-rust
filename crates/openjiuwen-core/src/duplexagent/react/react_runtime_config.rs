@@ -2,10 +2,10 @@
 //! Mirrors Java `ReactRuntimeConfig`.
 //!
 //! Java `contextProcessors` is `List<ContextEngine.ProcessorSpec>`; rust uses
-//! `Vec<ProcessorSpec>` from `context_engine::schema`. `historyMessages` is
+//! `Vec<ProcessorSpec>` from `context::schema`. `historyMessages` is
 //! `Vec<BaseMessage>`. Implements `BackgroundCompletionQueryFormatterSource`.
 
-use crate::context_engine::schema::ProcessorSpec;
+use crate::context::schema::ProcessorSpec;
 use crate::duplexagent::async_tasks::api::mcp_async_task_progress_query_formatter::DefaultMcpAsyncTaskProgressQueryFormatter;
 use crate::duplexagent::async_tasks::api::mcp_async_task_progress_query_formatter::McpAsyncTaskProgressQueryFormatter;
 use crate::duplexagent::react::background_completion_policy::BackgroundCompletionPolicy;
@@ -23,7 +23,7 @@ use crate::single_agent::react_agent_config::ReActAgentConfig;
 
 use super::background_completion_policy::BackgroundCompletionPolicyBuilder;
 use super::tool_exposure_policy::ToolExposurePolicy;
-use crate::context_engine::session_history_loader::SessionHistoryLoader;
+use crate::context::session_history_loader::SessionHistoryLoader;
 use std::sync::Arc;
 
 #[derive(Clone)]

@@ -13,7 +13,7 @@ use serde_json::{Map, Value};
 use tokio::sync::Mutex;
 
 use crate::common::exception::{build_error, BaseError, StatusCode};
-use crate::context_engine::engine::ContextEngine;
+use crate::context::context_engine::ContextEngine;
 use crate::controller::config::ControllerConfig;
 use crate::controller::modules::intent_toolkits::{IntentResult, IntentToolkits};
 use crate::controller::modules::task_manager::AsyncTaskManager;
@@ -305,7 +305,7 @@ fn tool_to_base(tool_call_id: &str, content: &str) -> BaseMessage {
 
 fn build_messages(
     system_base: &BaseMessage,
-    ctx: &crate::context_engine::context::ModelContext,
+    ctx: &crate::context::model_context::ModelContext,
 ) -> Vec<BaseMessage> {
     let mut messages = vec![system_base.clone()];
     messages.extend(ctx.get_messages_with(Some(MAX_MESSAGE_LEN), true));
@@ -343,7 +343,7 @@ mod tests {
         let cfg = ControllerConfig::default();
         let tm = Arc::new(AsyncTaskManager::new(cfg.clone()));
         let ce = Arc::new(Mutex::new(ContextEngine::new(
-            crate::context_engine::context_engine_config::ContextEngineConfig::default(),
+            crate::context::context_engine_config::ContextEngineConfig::default(),
         )));
         struct NoProvider;
         #[async_trait]
@@ -378,7 +378,7 @@ mod tests {
         .await
         .unwrap();
         let ce = Arc::new(Mutex::new(ContextEngine::new(
-            crate::context_engine::context_engine_config::ContextEngineConfig::default(),
+            crate::context::context_engine_config::ContextEngineConfig::default(),
         )));
         struct NoProvider;
         #[async_trait]

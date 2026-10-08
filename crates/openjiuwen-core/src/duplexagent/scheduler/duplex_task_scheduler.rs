@@ -57,7 +57,7 @@ use tokio::sync::{Mutex, RwLock};
 use tokio::task::JoinHandle;
 
 use crate::common::exception::BaseError;
-use crate::context_engine::engine::ContextEngine;
+use crate::context::context_engine::ContextEngine;
 use crate::controller::modules::task_manager::AsyncTaskManager;
 use crate::controller::schema::controller_output::ControllerOutputChunk;
 use crate::controller::task::{Task, TaskFilter, TaskStatus};
@@ -810,7 +810,7 @@ impl DuplexTaskScheduler {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::context_engine::context_engine_config::ContextEngineConfig;
+    use crate::context::context_engine_config::ContextEngineConfig;
     use crate::controller::config::ControllerConfig;
     use crate::controller::modules::{EventHandler, EventHandlerInput};
     use crate::controller::schema::controller_output::ControllerOutputPayload;

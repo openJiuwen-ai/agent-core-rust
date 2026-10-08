@@ -42,8 +42,8 @@ use std::collections::{HashMap, HashSet};
 use serde_json::{Map, Value};
 
 use crate::common::logging::Loggers;
-use crate::context_engine::context::ModelContext;
-use crate::context_engine::engine::ContextEngine;
+use crate::context::model_context::ModelContext;
+use crate::context::context_engine::ContextEngine;
 use crate::duplexagent::schema::gated_tool_call_registry::default_registry;
 use crate::duplexagent::schema::in_flight_delegation_keys::InFlightDelegationKeys;
 use crate::duplexagent::schema::message_metadata_keys::MessageMetadataKeys;
@@ -673,7 +673,7 @@ impl InFlightPlaceholderService {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::context_engine::context_engine_config::ContextEngineConfig;
+    use crate::context::context_engine_config::ContextEngineConfig;
     use crate::models::tool_call::ToolCall;
     use crate::session::agent_session::AgentSessionApi;
     use serde_json::Value;

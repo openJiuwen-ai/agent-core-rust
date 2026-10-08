@@ -29,7 +29,7 @@ const FORBIDDEN_IN_PORTS: &[&str] = &[
     "crate::graph",
     "crate::a2a",
     "crate::remote_agent_access",
-    "crate::context_engine",
+    "crate::context",
     "crate::memory",
     "crate::jiuwen_",
 ];

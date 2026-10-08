@@ -13,8 +13,8 @@ use std::collections::HashMap;
 
 use serde_json::Value;
 
-use crate::context_engine::context_utils::estimate_message_tokens;
-use crate::context_engine::schema::ContextWindow;
+use crate::context::context_utils::estimate_message_tokens;
+use crate::context::schema::ContextWindow;
 use crate::models::message::BaseMessage;
 
 /// State key under which a session stores its memory runtime.

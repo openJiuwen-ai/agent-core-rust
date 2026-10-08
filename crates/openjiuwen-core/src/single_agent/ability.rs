@@ -334,7 +334,7 @@ impl BaseAbilityManager {
     /// Set context engine reference (for reloader tool).
     pub fn set_context_engine(
         &mut self,
-        _engine: Option<crate::context_engine::engine::ContextEngine>,
+        _engine: Option<crate::context::context_engine::ContextEngine>,
     ) {
     }
 }

@@ -8,12 +8,12 @@ use std::collections::HashMap;
 use async_trait::async_trait;
 use serde_json::Value;
 
-use crate::context_engine::context_utils::{estimate_message_tokens, find_all_dialogue_round};
-use crate::context_engine::processor::base::{
+use crate::context::context_utils::{estimate_message_tokens, find_all_dialogue_round};
+use crate::context::processor::base::{
     create_offload_message, is_offload_message, offload_handle as offload_handle_of,
     offload_type as offload_type_of, ContextProcessor, ProcessResult, ProcessorContext,
 };
-use crate::context_engine::schema::ContextEvent;
+use crate::context::schema::ContextEvent;
 use crate::models::message::BaseMessage;
 
 pub const PERSISTED_OUTPUT_TAG: &str = "<persisted-output>";
@@ -112,7 +112,7 @@ impl ToolResultBudgetProcessor {
             return false;
         }
         if let (Some(tool_name), Some(allow)) = (
-            crate::context_engine::context_utils::resolve_tool_name_from_message(
+            crate::context::context_utils::resolve_tool_name_from_message(
                 context_messages
                     .iter()
                     .position(|m| std::ptr::eq(m, message))
@@ -243,7 +243,7 @@ impl ToolResultBudgetProcessor {
         context: &mut dyn ProcessorContext,
     ) -> BaseMessage {
         let content = message.content_str();
-        let offload_handle = crate::context_engine::context_utils::uuid_like_id();
+        let offload_handle = crate::context::context_utils::uuid_like_id();
         let mut offload_path: Option<String> = None;
         let workspace_dir = context.workspace_dir();
         if !workspace_dir.is_empty() {
@@ -401,10 +401,10 @@ mod tests {
         }
         fn as_offload_capable(
             &mut self,
-        ) -> Option<&mut dyn crate::context_engine::schema::OffloadCapableContext> {
+        ) -> Option<&mut dyn crate::context::schema::OffloadCapableContext> {
             Some(
                 &mut self.offloaded
-                    as &mut dyn crate::context_engine::schema::OffloadCapableContext,
+                    as &mut dyn crate::context::schema::OffloadCapableContext,
             )
         }
     }

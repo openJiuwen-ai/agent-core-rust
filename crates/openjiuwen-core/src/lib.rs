@@ -9,7 +9,8 @@
 //!    `global_model_registry` 为 re-export 别名）、`multi_agent_bridge`
 //!    （进程级团队端口：跑 agent + 触发 team 事件，同样安装自
 //!    `Runner::global()`）
-//! 2. 领域私有层：`context_engine` / `single_agent`（经
+//! 2. 领域私有层：`context`（`context.rs` 门面文件 + `context/` 内部树，
+//!    子模块 `pub(crate)`，见该文件的模块注释）/ `single_agent`（经
 //!    `agents` 门面）/ `session`（原 `foundation` 已物理并入顶层
 //!    `models` / `tools` 门面，见《jiuwen-core-foundation拆解-方案与计划》；
 //!    原 `session/checkpointer` 已物理并入 `store/checkpoint`）/
@@ -27,6 +28,8 @@
 
 pub mod a2a;
 pub mod common;
+/// Public context facade — the only external access to the context engine
+/// tree (`context/`, `pub(crate)` submodules).
 pub mod context;
 pub mod controller;
 pub mod duplexagent;
@@ -52,5 +55,4 @@ pub mod workflow;
 
 /// Public agent facade — the only external access to `single_agent`.
 pub mod agents;
-mod context_engine;
 mod single_agent;

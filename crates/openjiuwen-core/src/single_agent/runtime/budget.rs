@@ -1,7 +1,7 @@
 //! Complete request budgeting after callback edits. A caller supplies the model's
 //! tokenizer; the default byte counter is a conservative text estimate, not usage.
 use super::*;
-use crate::{context_engine::token::TokenCounter, tools::tool_info::ToolInfo};
+use crate::{context::token::TokenCounter, tools::tool_info::ToolInfo};
 
 pub struct ByteTokenCounter;
 impl TokenCounter for ByteTokenCounter {

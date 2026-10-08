@@ -3,17 +3,17 @@ use serde_json::Value;
 use std::collections::HashMap;
 use std::sync::Arc;
 
-use crate::context_engine::context_engine_config::ContextEngineConfig;
-use crate::context_engine::context_message_buffer::ContextMessageBuffer;
-use crate::context_engine::context_utils::{
+use crate::context::context_engine_config::ContextEngineConfig;
+use crate::context::context_message_buffer::ContextMessageBuffer;
+use crate::context::context_utils::{
     find_all_dialogue_round, find_last_n_dialogue_round, is_compression_processor,
     resolve_context_max,
 };
-use crate::context_engine::processor::base::{ContextProcessor, ProcessorContext};
-use crate::context_engine::schema::{
+use crate::context::processor::base::{ContextProcessor, ProcessorContext};
+use crate::context::schema::{
     ContextStats, ContextWindow, OffloadCapableContext, StatefulContext,
 };
-use crate::context_engine::token::TokenCounter;
+use crate::context::token::TokenCounter;
 use crate::models::message::BaseMessage;
 use crate::tools::tool_info::ToolInfo;
 use crate::sys_operation::runtime::SysOperationRuntime;
@@ -758,7 +758,7 @@ mod tests {
 
     #[tokio::test]
     async fn add_message_runs_processor_pipeline() {
-        use crate::context_engine::processor::base::{ContextProcessor, ProcessResult};
+        use crate::context::processor::base::{ContextProcessor, ProcessResult};
         use std::sync::Arc;
         use tokio::sync::Mutex;
 
@@ -817,7 +817,7 @@ mod tests {
 
     #[tokio::test]
     async fn passthrough_processor_leaves_batch_untouched() {
-        use crate::context_engine::processor::base::ContextProcessor;
+        use crate::context::processor::base::ContextProcessor;
         use std::sync::Arc;
         use tokio::sync::Mutex;
 
@@ -996,7 +996,7 @@ mod tests {
 
     #[tokio::test]
     async fn compress_context_noop_without_compression_processor() {
-        use crate::context_engine::processor::base::ContextProcessor;
+        use crate::context::processor::base::ContextProcessor;
         use std::sync::Arc;
         use tokio::sync::Mutex;
         struct NoOpProc;
@@ -1018,8 +1018,8 @@ mod tests {
 
     #[tokio::test]
     async fn compress_context_runs_compression_processor() {
-        use crate::context_engine::processor::base::{ContextProcessor, ProcessResult};
-        use crate::context_engine::schema::ContextEvent;
+        use crate::context::processor::base::{ContextProcessor, ProcessResult};
+        use crate::context::schema::ContextEvent;
         use std::sync::Arc;
         use tokio::sync::Mutex;
         // A compressor-type processor that reports a modified index on the
@@ -1059,7 +1059,7 @@ mod tests {
 
     #[tokio::test]
     async fn model_context_offload_buffer_stores_and_marks() {
-        use crate::context_engine::processor::base::{offload_messages, OffloadType};
+        use crate::context::processor::base::{offload_messages, OffloadType};
         use std::collections::HashMap;
         let mut ctx = ModelContext::new("s1", 200);
         let to_offload = vec![helper_msg("tool", "big result payload")];
@@ -1162,7 +1162,7 @@ mod tests {
 
     #[test]
     fn model_context_stateful_context_noop() {
-        use crate::context_engine::schema::StatefulContext;
+        use crate::context::schema::StatefulContext;
         let mut ctx = ModelContext::new("s1", 200);
         let saved = ctx.save_state();
         assert!(saved.is_empty());

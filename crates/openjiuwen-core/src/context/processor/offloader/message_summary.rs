@@ -19,17 +19,17 @@ use async_trait::async_trait;
 use serde_json::Value;
 
 use crate::common::exception::{build_error_with_kv, BaseError, StatusCode};
-use crate::context_engine::context_utils::{
+use crate::context::context_utils::{
     estimate_message_tokens, resolve_tool_call_from_message,
 };
-use crate::context_engine::processor::base::{
+use crate::context::processor::base::{
     extract_extra_fields, is_offload_message, offload_messages, ContextProcessor, OffloadType,
     ProcessResult, ProcessorContext,
 };
-use crate::context_engine::processor::offloader::message_offloader::{
+use crate::context::processor::offloader::message_offloader::{
     MessageOffloader, MessageOffloaderConfig, OffloadTarget,
 };
-use crate::context_engine::schema::ContextEvent;
+use crate::context::schema::ContextEvent;
 use crate::models::message::BaseMessage;
 use crate::models::model::Model;
 use crate::models::model_request_config::{ModelClientConfig, ModelRequestConfig};
@@ -1026,10 +1026,10 @@ mod tests {
         }
         fn as_offload_capable(
             &mut self,
-        ) -> Option<&mut dyn crate::context_engine::schema::OffloadCapableContext> {
+        ) -> Option<&mut dyn crate::context::schema::OffloadCapableContext> {
             Some(
                 &mut self.offloaded
-                    as &mut dyn crate::context_engine::schema::OffloadCapableContext,
+                    as &mut dyn crate::context::schema::OffloadCapableContext,
             )
         }
     }

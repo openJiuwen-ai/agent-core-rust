@@ -5,7 +5,7 @@ use std::pin::Pin;
 use std::sync::Arc;
 
 use crate::common::exception::{build_error, BaseError, StatusCode};
-use crate::context_engine::engine::ContextEngine;
+use crate::context::context_engine::ContextEngine;
 use crate::controller::base::Controller;
 use crate::controller::config::ControllerConfig;
 use crate::controller::modules::event_handler::EventHandler;
@@ -37,7 +37,7 @@ impl ControllerAgent {
     pub fn new(card: AgentCard, config: ControllerConfig) -> Self {
         let ability_mgr = BaseAbilityManager::new();
         let ctx_engine = ContextEngine::new(
-            crate::context_engine::context_engine_config::ContextEngineConfig::default(),
+            crate::context::context_engine_config::ContextEngineConfig::default(),
         );
         let controller = Arc::new(Controller::init(
             card.clone(),
@@ -307,7 +307,7 @@ mod tests {
         let config = ControllerConfig::default();
         let ability_mgr = BaseAbilityManager::new();
         let ctx_engine = ContextEngine::new(
-            crate::context_engine::context_engine_config::ContextEngineConfig::default(),
+            crate::context::context_engine_config::ContextEngineConfig::default(),
         );
         let agent = ControllerAgent::with_components(card, config, ability_mgr, ctx_engine);
         assert_eq!(agent.card().id(), "pc1");

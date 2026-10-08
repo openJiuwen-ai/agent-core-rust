@@ -3,7 +3,7 @@ use std::sync::Arc;
 use tokio::sync::Mutex;
 
 use crate::common::exception::{build_error, BaseError, StatusCode};
-use crate::context_engine::engine::ContextEngine;
+use crate::context::context_engine::ContextEngine;
 use crate::controller::config::ControllerConfig;
 use crate::controller::modules::event_handler::EventHandler;
 use crate::controller::modules::event_queue::EventQueue;
@@ -400,7 +400,7 @@ mod tests {
         let config = ControllerConfig::default();
         let ability_mgr = BaseAbilityManager::new();
         let ctx_engine = ContextEngine::new(
-            crate::context_engine::context_engine_config::ContextEngineConfig::default(),
+            crate::context::context_engine_config::ContextEngineConfig::default(),
         );
 
         let controller = Controller::init(card, config, ability_mgr, ctx_engine);
@@ -413,7 +413,7 @@ mod tests {
         let config = ControllerConfig::default();
         let ability_mgr = BaseAbilityManager::new();
         let ctx_engine = ContextEngine::new(
-            crate::context_engine::context_engine_config::ContextEngineConfig::default(),
+            crate::context::context_engine_config::ContextEngineConfig::default(),
         );
 
         let controller = Controller::init(card, config, ability_mgr, ctx_engine);

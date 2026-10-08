@@ -18,8 +18,8 @@
 use serde_json::{json, Value};
 use uuid::Uuid;
 
-use crate::context_engine::context::ModelContext;
-use crate::context_engine::engine::ContextEngine;
+use crate::context::model_context::ModelContext;
+use crate::context::context_engine::ContextEngine;
 use crate::controller::modules::task_manager::AsyncTaskManager;
 use crate::controller::schema::controller_output::{
     ControllerOutputChunk, ControllerOutputPayload,
@@ -590,8 +590,8 @@ mod tests {
     use serde_json::json;
 
     use super::*;
-    use crate::context_engine::context_engine_config::ContextEngineConfig;
-    use crate::context_engine::engine::ContextEngine;
+    use crate::context::context_engine_config::ContextEngineConfig;
+    use crate::context::context_engine::ContextEngine;
     use crate::controller::config::ControllerConfig;
     use crate::controller::modules::task_manager::AsyncTaskManager;
     use crate::controller::schema::event::InputEvent;
