@@ -22,7 +22,7 @@ use async_trait::async_trait;
 use serde_json::Value;
 use tokio::sync::Mutex;
 
-use crate::context_engine::engine::ContextEngine;
+use crate::context::context_engine::ContextEngine;
 use crate::duplexagent::schema::in_flight_delegation_keys::InFlightDelegationKeys;
 use crate::duplexagent::ua::session_shared_context_buffer;
 use crate::duplexagent::schema::message_metadata_keys::MessageMetadataKeys;

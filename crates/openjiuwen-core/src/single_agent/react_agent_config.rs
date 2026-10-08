@@ -1,7 +1,7 @@
 use serde::{Deserialize, Serialize};
 
-use crate::context_engine::context_engine_config::ContextEngineConfig;
-use crate::context_engine::schema::ProcessorSpec;
+use crate::context::context_engine_config::ContextEngineConfig;
+use crate::context::schema::ProcessorSpec;
 use crate::models::model_request_config::{ModelClientConfig, ModelRequestConfig};
 
 /// ReActAgent configuration.

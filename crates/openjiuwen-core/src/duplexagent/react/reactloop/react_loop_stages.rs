@@ -11,8 +11,8 @@ use serde_json::Value;
 
 use crate::duplexagent::ability::tool_call_json_support::normalize_tool_calls_for_history;
 
-use crate::context_engine::context::ModelContext;
-use crate::context_engine::engine::ContextEngine;
+use crate::context::model_context::ModelContext;
+use crate::context::context_engine::ContextEngine;
 use crate::duplexagent::base::remote_tool_stream_tracker::RemoteToolStreamTracker;
 use crate::duplexagent::react::context_commit_policy::ContextCommitPolicy;
 use crate::duplexagent::react::context_write_phase::ContextWritePhase;

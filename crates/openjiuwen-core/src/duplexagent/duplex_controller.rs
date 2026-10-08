@@ -40,7 +40,7 @@ use std::sync::{Arc, OnceLock, Weak};
 use tokio::sync::{Mutex, RwLock};
 
 use crate::common::exception::{build_error, BaseError, StatusCode};
-use crate::context_engine::engine::ContextEngine;
+use crate::context::context_engine::ContextEngine;
 use crate::controller::modules::event_handler::EventHandler;
 use crate::controller::modules::task_manager::AsyncTaskManager;
 use crate::controller::schema::controller_output::{ControllerOutput, ControllerOutputChunk};
@@ -1610,7 +1610,7 @@ impl DuplexControllerApi for DuplexController {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::context_engine::context_engine_config::ContextEngineConfig;
+    use crate::context::context_engine_config::ContextEngineConfig;
     use crate::controller::config::ControllerConfig;
     use crate::controller::modules::event_handler::EventHandlerInput;
     use crate::duplexagent::matcher::match_context::MatchContext;

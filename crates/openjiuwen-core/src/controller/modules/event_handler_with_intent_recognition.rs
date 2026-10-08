@@ -32,7 +32,7 @@ use serde_json::{Map, Value};
 use tokio::sync::Mutex;
 
 use crate::common::exception::{build_error, BaseError, StatusCode};
-use crate::context_engine::engine::ContextEngine;
+use crate::context::context_engine::ContextEngine;
 use crate::controller::config::ControllerConfig;
 use crate::controller::modules::event_handler::{EventHandler, EventHandlerInput};
 use crate::controller::modules::intent_recognizer::{IntentRecognizer, ModelProvider};

@@ -1,14 +1,14 @@
 //! schema 模块测试迁移（ContextStats / ContextWindow 部分）。
 //!
 //! 覆盖 `ContextStats` / `ContextWindow`（`openjiuwen_core::context::{ContextStats,
-//! ContextWindow}`；context_engine 已收 crate 私有，统一经 `context` 门面访问）。
+//! ContextWindow}`；context 内部树已收 crate 私有，统一经 `context` 门面访问）。
 //!
 //! 迁移自 Java：
 //! - `ContextStatsTest.java` → `ContextStats`
 //! - `ContextWindowTest.java` → `ContextWindow`
 //!
 //! 注：原同文件的 `ContextCompressionState` 4 用例与 `OffloadMessages` 3 用例已随
-//! context_engine 私有化挪入 crate 内部（`schema::migrate_tests` /
+//! context 私有化挪入 crate 内部（`schema::migrate_tests` /
 //! `processor::base::migrate_tests`），此处不再保留。
 //!
 //! ## 迁移说明 / 差异

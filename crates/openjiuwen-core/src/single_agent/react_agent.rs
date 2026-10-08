@@ -4,8 +4,8 @@ use std::pin::Pin;
 use std::sync::Arc;
 
 use crate::common::exception::{build_error, BaseError, StatusCode};
-use crate::context_engine::context::ModelContext;
-use crate::context_engine::engine::ContextEngine;
+use crate::context::context_engine::ContextEngine;
+use crate::context::model_context::ModelContext;
 use crate::models::chunk::AssistantMessageChunk;
 use crate::models::message::{AssistantMessage, BaseMessage, SystemMessage, ToolMessage};
 use crate::models::model::Model;
@@ -841,11 +841,18 @@ impl ReActAgent {
         tools: &[ToolInfo],
         budget: &crate::single_agent::runtime::budget::RequestBudget,
     ) -> crate::single_agent::runtime::Result<bool> {
-        crate::single_agent::runtime::context_pipeline::prepare(snapshot, tools, budget, &self.config.model_name,
-            crate::context_engine::processor::compressor::full_compact::FullCompactProcessorConfig {
-                model: self.config.model_config_obj.clone(), model_client: self.config.model_client_config.clone(),
+        crate::single_agent::runtime::context_pipeline::prepare(
+            snapshot,
+            tools,
+            budget,
+            &self.config.model_name,
+            crate::context::processor::compressor::full_compact::FullCompactProcessorConfig {
+                model: self.config.model_config_obj.clone(),
+                model_client: self.config.model_client_config.clone(),
                 ..Default::default()
-            }).await
+            },
+        )
+        .await
     }
 
     pub(crate) fn durable_model_name(&self) -> &str {
@@ -859,13 +866,17 @@ impl ReActAgent {
         budget: &crate::single_agent::runtime::budget::RequestBudget,
     ) -> crate::single_agent::runtime::Result<bool> {
         crate::single_agent::runtime::context_pipeline::compact(
-            snapshot, tools, budget, &self.config.model_name,
-            crate::context_engine::processor::compressor::full_compact::FullCompactProcessorConfig {
+            snapshot,
+            tools,
+            budget,
+            &self.config.model_name,
+            crate::context::processor::compressor::full_compact::FullCompactProcessorConfig {
                 model: self.config.model_config_obj.clone(),
                 model_client: self.config.model_client_config.clone(),
                 ..Default::default()
             },
-        ).await
+        )
+        .await
     }
 
     pub(crate) async fn durable_model_step(

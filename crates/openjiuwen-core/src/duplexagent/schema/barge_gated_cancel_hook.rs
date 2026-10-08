@@ -9,7 +9,7 @@
 //! sticky scheduler; core invokes it before in-flight placeholders. This
 //! mirror keeps the deprecated contract name for file-level parity only.
 
-use crate::context_engine::engine::ContextEngine;
+use crate::context::context_engine::ContextEngine;
 use crate::duplexagent::schema::gated_tool_cancel_ta_formatter::GatedToolCancelTaFormatter;
 use crate::session::agent_session::AgentSessionApi;
 

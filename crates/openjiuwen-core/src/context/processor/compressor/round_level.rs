@@ -22,12 +22,12 @@ use async_trait::async_trait;
 use serde_json::Value;
 
 use crate::common::exception::{build_error, BaseError, StatusCode};
-use crate::context_engine::context_utils::{
+use crate::context::context_utils::{
     estimate_message_tokens, estimate_tokens, replace_messages,
 };
-use crate::context_engine::processor::base::{ProcessResult, ProcessorContext};
-use crate::context_engine::processor::{ContextEvent, ContextProcessor};
-use crate::context_engine::schema::ContextWindow;
+use crate::context::processor::base::{ProcessResult, ProcessorContext};
+use crate::context::processor::{ContextEvent, ContextProcessor};
+use crate::context::schema::ContextWindow;
 use crate::models::json_output_parser::JsonOutputParser;
 use crate::models::message::BaseMessage;
 use crate::models::model::Model;
@@ -1752,7 +1752,7 @@ impl ContextProcessor for RoundLevelCompressor {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::context_engine::processor::base::ProcessorContext;
+    use crate::context::processor::base::ProcessorContext;
     use crate::models::tool_call::ToolCall;
 
     fn user_msg(content: &str) -> BaseMessage {
@@ -1841,7 +1841,7 @@ mod tests {
         }
         fn as_offload_capable(
             &mut self,
-        ) -> Option<&mut dyn crate::context_engine::schema::OffloadCapableContext> {
+        ) -> Option<&mut dyn crate::context::schema::OffloadCapableContext> {
             None
         }
     }

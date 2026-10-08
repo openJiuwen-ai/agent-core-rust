@@ -16,7 +16,7 @@ use std::collections::HashMap;
 use async_trait::async_trait;
 use serde_json::Value;
 
-use crate::context_engine::schema::{ContextEvent, ContextWindow};
+use crate::context::schema::{ContextEvent, ContextWindow};
 use crate::models::message::BaseMessage;
 
 /// Result from a processor hook. Contains processed messages and/or a modified
@@ -92,7 +92,7 @@ pub trait ProcessorContext: Send {
     /// implement `OffloadCapableContext`.
     fn as_offload_capable(
         &mut self,
-    ) -> Option<&mut dyn crate::context_engine::schema::OffloadCapableContext>;
+    ) -> Option<&mut dyn crate::context::schema::OffloadCapableContext>;
 
     /// Optional `SysOperationRuntime` for filesystem offload (mirrors Java
     /// `ModelContext.sysOperation()`). Returns `None` when no sysop is
@@ -208,7 +208,7 @@ pub fn offload_messages(
     let handle = offload_handle
         .filter(|h| !h.is_empty())
         .map(|h| h.to_string())
-        .unwrap_or_else(|| crate::context_engine::context_utils::uuid_like_id());
+        .unwrap_or_else(|| crate::context::context_utils::uuid_like_id());
 
     match offload_type {
         OffloadType::InMemory => {
@@ -483,15 +483,15 @@ mod tests {
         }
         fn as_offload_capable(
             &mut self,
-        ) -> Option<&mut dyn crate::context_engine::schema::OffloadCapableContext> {
+        ) -> Option<&mut dyn crate::context::schema::OffloadCapableContext> {
             Some(
                 &mut self.offloaded
-                    as &mut dyn crate::context_engine::schema::OffloadCapableContext,
+                    as &mut dyn crate::context::schema::OffloadCapableContext,
             )
         }
     }
 
-    impl crate::context_engine::schema::OffloadCapableContext
+    impl crate::context::schema::OffloadCapableContext
         for RefCell<HashMap<String, Vec<BaseMessage>>>
     {
         fn offload_messages(&mut self, offload_handle: &str, messages: Vec<BaseMessage>) {
@@ -607,7 +607,7 @@ mod tests {
         }
         fn as_offload_capable(
             &mut self,
-        ) -> Option<&mut dyn crate::context_engine::schema::OffloadCapableContext> {
+        ) -> Option<&mut dyn crate::context::schema::OffloadCapableContext> {
             self.inner.as_offload_capable()
         }
         fn sys_operation(&self) -> Option<&crate::sys_operation::runtime::SysOperationRuntime> {

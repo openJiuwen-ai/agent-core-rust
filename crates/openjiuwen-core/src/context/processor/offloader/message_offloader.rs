@@ -12,15 +12,15 @@ use std::collections::HashMap;
 use async_trait::async_trait;
 use serde_json::Value;
 
-use crate::context_engine::context_utils::{
+use crate::context::context_utils::{
     estimate_message_tokens, find_last_ai_message_without_tool_call, replace_messages,
     resolve_tool_call_from_message,
 };
-use crate::context_engine::processor::base::{
+use crate::context::processor::base::{
     create_offload_message, extract_extra_fields, is_offload_message, offload_messages,
     ContextProcessor, OffloadType, ProcessResult, ProcessorContext,
 };
-use crate::context_engine::schema::ContextEvent;
+use crate::context::schema::ContextEvent;
 use crate::models::message::BaseMessage;
 use crate::models::tool_call::ToolCall;
 
@@ -176,7 +176,7 @@ impl MessageOffloader {
         context: &dyn ProcessorContext,
         processor_type: &str,
     ) -> OffloadTarget {
-        let offload_handle = crate::context_engine::context_utils::uuid_like_id();
+        let offload_handle = crate::context::context_utils::uuid_like_id();
         let workspace_dir = context.workspace_dir();
         if workspace_dir.is_empty() {
             return OffloadTarget {
@@ -472,10 +472,10 @@ mod tests {
         }
         fn as_offload_capable(
             &mut self,
-        ) -> Option<&mut dyn crate::context_engine::schema::OffloadCapableContext> {
+        ) -> Option<&mut dyn crate::context::schema::OffloadCapableContext> {
             Some(
                 &mut self.offloaded
-                    as &mut dyn crate::context_engine::schema::OffloadCapableContext,
+                    as &mut dyn crate::context::schema::OffloadCapableContext,
             )
         }
     }

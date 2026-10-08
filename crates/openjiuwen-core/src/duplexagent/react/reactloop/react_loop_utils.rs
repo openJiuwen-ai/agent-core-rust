@@ -8,7 +8,7 @@ use std::collections::{HashMap, HashSet};
 
 use serde_json::{Map, Value};
 
-use crate::context_engine::context::ModelContext;
+use crate::context::model_context::ModelContext;
 use crate::duplexagent::schema::message_metadata_keys::MessageMetadataKeys;
 use crate::duplexagent::schema::react_round_context as rrc;
 use crate::models::chunk::AssistantMessageChunk;

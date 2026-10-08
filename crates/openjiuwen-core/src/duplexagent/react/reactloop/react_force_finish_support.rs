@@ -214,7 +214,7 @@ pub(crate) fn publish_staging_as_background_completion(
 /// here so the user turn is not dropped and the UaCommitListener can release
 /// `SessionUaGate`.
 pub(crate) async fn maybe_commit_foreground_ua_before_force_finish(
-    context: &mut crate::context_engine::context::ModelContext,
+    context: &mut crate::context::model_context::ModelContext,
     ctx: &crate::single_agent::rail::AgentCallbackContext<'_>,
     query: &str,
     ai_message: Option<&crate::models::message::AssistantMessage>,
@@ -298,7 +298,7 @@ pub(crate) fn resolve_force_finish_assistant(
 pub(crate) async fn maybe_commit_background_progress_before_force_finish(
     _loop_ua_atomicity_enabled: bool,
     ctx: &AgentCallbackContext<'_>,
-    ua_commit_target: &mut crate::context_engine::context::ModelContext,
+    ua_commit_target: &mut crate::context::model_context::ModelContext,
     query: &str,
     ai_message: Option<&AssistantMessage>,
     forced: Option<&Value>,

@@ -2,10 +2,10 @@
 //!
 //! # Layering
 //!
-//! Layer 2, alongside `session` and `context_engine`:
+//! Layer 2, alongside `session` and `context`:
 //!
 //! ```text
-//! {session, context_engine, memory} -> {tools, models, store} -> common
+//! {session, context, memory} -> {tools, models, store} -> common
 //! ```
 //!
 //! `memory` may name `{common, tools, models, store, graph}` and nothing above

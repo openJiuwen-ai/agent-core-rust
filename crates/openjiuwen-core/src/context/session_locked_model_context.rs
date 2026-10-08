@@ -15,7 +15,7 @@
 //! engine types so callers porting the decorator find the rust-native path.
 //! (report: SessionLockedModelContext card, aligned/done.)
 
-pub use crate::context_engine::context::ModelContext;
+pub use crate::context::model_context::ModelContext;
 
 /// Mirror of Java `wrap(ModelContext)`.
 ///

@@ -37,8 +37,8 @@ use std::sync::Arc;
 
 use serde_json::Value;
 
-use crate::context_engine::context::ModelContext;
-use crate::context_engine::engine::ContextEngine;
+use crate::context::model_context::ModelContext;
+use crate::context::context_engine::ContextEngine;
 use crate::duplexagent::delegation::superseded_host_task_store::SupersededHostTaskStore;
 use crate::duplexagent::react::background_completion_policy::BackgroundCompletionPolicy;
 use crate::duplexagent::react::context_commit_policy::ContextCommitPolicy;
@@ -1588,7 +1588,7 @@ mod tests {
 
     // Stub-client helpers for the entry-point integration tests below.
     use crate::common::exception::BaseError;
-    use crate::context_engine::context_engine_config::ContextEngineConfig;
+    use crate::context::context_engine_config::ContextEngineConfig;
     use crate::controller::schema::data_frame::DataFrame;
     use crate::controller::schema::event::{Event, EventType};
     use crate::models::chunk::AssistantMessageChunk;

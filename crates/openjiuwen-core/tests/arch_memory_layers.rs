@@ -17,7 +17,7 @@
 //!   `multi_agent_bridge`）。
 //!
 //! 同带边（memory 与 `session` / `context_engine` 互不引用，规则 §3）不在此
-//! 文件中设断言：黑名单已含 `crate::session` / `crate::context_engine`，反向
+//! 文件中设断言：黑名单已含 `crate::session` / `crate::context`，反向
 //! （`session` 命名 `crate::memory`）由既有 `arch_multi_agent_layers.rs` 的
 //! `FORBIDDEN_IN_PORTS` 把守其端口，其余路径本批不改。
 
@@ -27,7 +27,7 @@ use std::path::{Path, PathBuf};
 /// 第 3 层及以上 + 同带模块（断言十）。与方案 §3.3 的 bash 黑名单逐项一致。
 const FORBIDDEN_IN_MEMORY: &[&str] = &[
     "crate::session",
-    "crate::context_engine",
+    "crate::context",
     "crate::controller",
     "crate::workflow",
     "crate::single_agent",

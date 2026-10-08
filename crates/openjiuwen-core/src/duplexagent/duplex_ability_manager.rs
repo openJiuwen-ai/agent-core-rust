@@ -45,7 +45,7 @@ use std::sync::{Arc, Mutex};
 use async_trait::async_trait;
 use serde_json::Value;
 
-use crate::context_engine::engine::ContextEngine;
+use crate::context::context_engine::ContextEngine;
 use crate::duplexagent::ability::duplex_mcp_tool_adapter::{error_entry, DuplexMcpToolAdapter};
 use crate::duplexagent::ability::tool_call_json_support::build_tool_message_content;
 use crate::duplexagent::ability::tool_info_list_support::dedupe_tool_infos_by_name;

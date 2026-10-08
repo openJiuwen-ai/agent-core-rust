@@ -10,7 +10,7 @@ use std::pin::Pin;
 
 use serde_json::{Map, Value};
 
-use crate::context_engine::context::ModelContext;
+use crate::context::model_context::ModelContext;
 use crate::duplexagent::base::remote_tool_stream_tracker::RemoteToolStreamTracker;
 use crate::duplexagent::react::react_runtime_config::ReactRuntimeConfig;
 use crate::duplexagent::schema::message_stamper as stamper;

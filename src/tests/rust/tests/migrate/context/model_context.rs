@@ -1,13 +1,13 @@
-//! context 模块测试迁移（ModelContext 部分）。
+//! model_context 模块测试迁移（ModelContext 部分）。
 //!
-//! 覆盖 `ModelContext`（`openjiuwen_core::context::ModelContext`；context_engine
-//! 已收 crate 私有，统一经 `context` 门面访问）。
+//! 覆盖 `ModelContext`（`openjiuwen_core::context::ModelContext`；context
+//! 内部树已收 crate 私有，统一经 `context` 门面访问）。
 //!
 //! 迁移自 Java：
 //! - `ModelContextTest.java` / `context/SessionModelContextTest.java` 的可迁移部分
 //!   → `ModelContextTest`
 //!
-//! 注：原同文件的 `ContextMessageBuffer` / `context_utils` 用例已随 context_engine
+//! 注：原同文件的 `ContextMessageBuffer` / `context_utils` 用例已随 context
 //! 私有化整体挪入 crate 内部（`context_message_buffer::migrate_tests` /
 //! `context_utils::migrate_tests`），此处不再保留。
 //!

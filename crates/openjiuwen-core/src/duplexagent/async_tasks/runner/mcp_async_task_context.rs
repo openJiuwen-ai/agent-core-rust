@@ -1016,8 +1016,8 @@ impl std::fmt::Debug for McpAsyncTaskContext {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::context_engine::context_engine_config::ContextEngineConfig;
-    use crate::context_engine::engine::ContextEngine;
+    use crate::context::context_engine_config::ContextEngineConfig;
+    use crate::context::context_engine::ContextEngine;
     use crate::controller::config::ControllerConfig;
     use crate::duplexagent::base::duplex_controller_config::DuplexControllerConfig;
     use crate::duplexagent::duplex_ability_manager::DuplexAbilityManager;

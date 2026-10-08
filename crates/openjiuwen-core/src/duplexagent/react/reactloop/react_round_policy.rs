@@ -5,7 +5,7 @@
 //! FG / BG / remote-progress tool resolution, system prompts, iteration limits,
 //! and deferred-U decisions. Round TLS is read via [`crate::duplexagent::schema::react_round_context`].
 
-use crate::context_engine::schema::ProcessorSpec;
+use crate::context::schema::ProcessorSpec;
 use crate::duplexagent::react::background_completion_policy::BackgroundCompletionPolicy;
 use crate::duplexagent::react::react_runtime_config::ReactRuntimeConfig;
 use crate::duplexagent::schema::react_round_context as rrc;

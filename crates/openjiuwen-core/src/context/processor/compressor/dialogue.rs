@@ -17,9 +17,9 @@ use async_trait::async_trait;
 use serde_json::Value;
 
 use crate::common::exception::{build_error, BaseError, StatusCode};
-use crate::context_engine::context_utils::{estimate_message_tokens, replace_messages};
-use crate::context_engine::processor::base::{ProcessResult, ProcessorContext};
-use crate::context_engine::processor::{ContextEvent, ContextProcessor};
+use crate::context::context_utils::{estimate_message_tokens, replace_messages};
+use crate::context::processor::base::{ProcessResult, ProcessorContext};
+use crate::context::processor::{ContextEvent, ContextProcessor};
 use crate::models::json_output_parser::JsonOutputParser;
 use crate::models::message::{AssistantMessage, BaseMessage};
 use crate::models::model::Model;
@@ -925,7 +925,7 @@ impl ContextProcessor for DialogueCompressor {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::context_engine::processor::base::ProcessorContext;
+    use crate::context::processor::base::ProcessorContext;
     use crate::models::tool_call::ToolCall;
 
     /// Minimal `ProcessorContext` for unit tests (no offload buffer, no token
@@ -949,7 +949,7 @@ mod tests {
         }
         fn as_offload_capable(
             &mut self,
-        ) -> Option<&mut dyn crate::context_engine::schema::OffloadCapableContext> {
+        ) -> Option<&mut dyn crate::context::schema::OffloadCapableContext> {
             None
         }
     }

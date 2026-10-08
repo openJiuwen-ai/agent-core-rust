@@ -242,7 +242,7 @@ pub trait ModelContextRef: Send + Sync {
     ///
     /// The JNI bridge needs it to snapshot the transcript into a Java
     /// `ModelContext` for rails that branch on `ctx.getContext()`.
-    fn as_model_context(&self) -> Option<&crate::context_engine::context::ModelContext> {
+    fn as_model_context(&self) -> Option<&crate::context::model_context::ModelContext> {
         None
     }
 }
@@ -250,8 +250,8 @@ pub trait ModelContextRef: Send + Sync {
 /// `ModelContext` is a valid model-context reference; the downcast override
 /// lets `AgentCallbackContext.context` hold `&ModelContext` through the
 /// `&dyn ModelContextRef` hole and still be read back.
-impl crate::single_agent::rail::ModelContextRef for crate::context_engine::context::ModelContext {
-    fn as_model_context(&self) -> Option<&crate::context_engine::context::ModelContext> {
+impl crate::single_agent::rail::ModelContextRef for crate::context::model_context::ModelContext {
+    fn as_model_context(&self) -> Option<&crate::context::model_context::ModelContext> {
         Some(self)
     }
 }

@@ -85,7 +85,7 @@ impl LlmAsyncRunner for ReactLlmRunner {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::context_engine::context::ModelContext;
+    use crate::context::model_context::ModelContext;
     use crate::controller::schema::event::{Event, EventType};
     use crate::models::{AssistantMessage, UserMessage};
     use std::time::Duration;

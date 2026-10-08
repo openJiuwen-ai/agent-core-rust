@@ -31,5 +31,5 @@ pub use react_runtime_config::{ReactRuntimeConfig, ReactRuntimeConfigBuilder};
 // `SessionHistoryLoader` lives in `context_engine/` (Java `core/context/`
 // package mirror); re-exported here so `crate::duplexagent::react::*`
 // consumers keep working unchanged.
-pub use crate::context_engine::session_history_loader::SessionHistoryLoader;
+pub use crate::context::session_history_loader::SessionHistoryLoader;
 pub use tool_exposure_policy::{ToolExposureMode as FgToolExposureMode, ToolExposurePolicy};

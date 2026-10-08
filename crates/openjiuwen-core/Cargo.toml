@@ -83,7 +83,7 @@ pest_derive = "2.8"
 # MessageQueueFactory Pulsar registry / DistributedRunner static holder) must
 # not run concurrently with each other. `#[serial]` gates them.
 serial_test = "3"
-jiuwen_ctx = { path = "../../plugins/context_engine/jiuwen" }
+jiuwen_ctx = { path = "../../plugins/context/jiuwen" }
 
 [features]
 # Compile-time log-level ceiling. The `log` crate strips any macro above the

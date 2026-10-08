@@ -9,7 +9,7 @@
 
 use std::time::{SystemTime, UNIX_EPOCH};
 
-use crate::context_engine::context::ModelContext;
+use crate::context::model_context::ModelContext;
 use crate::controller::schema::event::Event;
 use crate::controller::task::Task;
 use crate::models::{AssistantMessage, UserMessage};

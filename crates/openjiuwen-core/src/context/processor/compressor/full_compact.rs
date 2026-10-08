@@ -26,10 +26,10 @@ use async_trait::async_trait;
 use regex::Regex;
 use serde_json::Value;
 
-use crate::context_engine::context_utils::{estimate_message_tokens, CONTEXT_MESSAGE_ID_KEY};
-use crate::context_engine::processor::base::{ProcessResult, ProcessorContext};
-use crate::context_engine::processor::{ContextEvent, ContextProcessor};
-use crate::context_engine::session_memory::{
+use crate::context::context_utils::{estimate_message_tokens, CONTEXT_MESSAGE_ID_KEY};
+use crate::context::processor::base::{ProcessResult, ProcessorContext};
+use crate::context::processor::{ContextEvent, ContextProcessor};
+use crate::context::session_memory::{
     find_last_completed_api_round_end, group_completed_api_rounds,
 };
 use crate::models::message::{AssistantMessage, BaseMessage};
@@ -1188,7 +1188,7 @@ impl FullCompactProcessor {
     /// Java's `countToolCalls` (defined but unused in Java).
     #[allow(dead_code)]
     fn count_tool_calls(&self, messages: &[BaseMessage]) -> u32 {
-        crate::context_engine::session_memory::count_tool_calls(messages)
+        crate::context::session_memory::count_tool_calls(messages)
     }
 
     // ----- summary generation (LLM + fallback) -----
@@ -1579,7 +1579,7 @@ impl FullCompactProcessor {
         //   fn as_session_state_mut(&mut self) -> Option<&mut dyn SessionState>
         // to ProcessorContext, then:
         //   if let Some(s) = context.as_session_state_mut() {
-        //       crate::context_engine::session_memory::invalidate_session_memory_anchor(s);
+        //       crate::context::session_memory::invalidate_session_memory_anchor(s);
         //   }
     }
 
@@ -1735,7 +1735,7 @@ impl ContextProcessor for FullCompactProcessor {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::context_engine::processor::base::ProcessorContext;
+    use crate::context::processor::base::ProcessorContext;
     use crate::models::tool_call::ToolCall;
 
     struct MockCtx {
@@ -1756,7 +1756,7 @@ mod tests {
         }
         fn as_offload_capable(
             &mut self,
-        ) -> Option<&mut dyn crate::context_engine::schema::OffloadCapableContext> {
+        ) -> Option<&mut dyn crate::context::schema::OffloadCapableContext> {
             None
         }
     }
@@ -2479,7 +2479,7 @@ mod coding_state_tests {
         }
         fn as_offload_capable(
             &mut self,
-        ) -> Option<&mut dyn crate::context_engine::schema::OffloadCapableContext> {
+        ) -> Option<&mut dyn crate::context::schema::OffloadCapableContext> {
             None
         }
     }

@@ -1,4 +1,4 @@
-//! engine 模块测试迁移。
+//! context_engine 模块测试迁移。
 //!
 //! 迁移自 Java `context/ContextEngineTest.java` → Rust `ContextEngine`
 //! （`openjiuwen_core::context::ContextEngine`）的可迁移部分。

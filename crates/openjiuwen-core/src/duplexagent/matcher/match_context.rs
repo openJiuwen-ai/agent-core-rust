@@ -11,8 +11,8 @@ use std::sync::Arc;
 
 use serde_json::Value;
 
-use crate::context_engine::context::ModelContext;
-use crate::context_engine::engine::ContextEngine;
+use crate::context::model_context::ModelContext;
+use crate::context::context_engine::ContextEngine;
 use crate::models::BaseMessage;
 use crate::session::agent_session::AgentSessionApi;
 
@@ -387,7 +387,7 @@ mod tests {
 
     #[test]
     fn from_session_populates_model_context_and_history() {
-        use crate::context_engine::context_engine_config::ContextEngineConfig;
+        use crate::context::context_engine_config::ContextEngineConfig;
         let session = Arc::new(AgentSessionApi::with_id(Some("s1")));
         let mut engine = ContextEngine::new(ContextEngineConfig::default());
         // create_context returns a clone; mutate it, then write it back so
@@ -403,7 +403,7 @@ mod tests {
 
     #[test]
     fn from_session_with_no_context_leaves_model_context_none() {
-        use crate::context_engine::context_engine_config::ContextEngineConfig;
+        use crate::context::context_engine_config::ContextEngineConfig;
         let session = Arc::new(AgentSessionApi::with_id(Some("no-such-session")));
         let engine = ContextEngine::new(ContextEngineConfig::default());
         let match_ctx = MatchContext::from_session(session, &engine);

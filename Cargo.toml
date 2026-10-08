@@ -8,8 +8,8 @@ members = [
     "crates/openjiuwen-jni",
     "crates/openjiuwen-napi",
     "src/tests/rust",
-    "plugins/context_engine/other",
-    "plugins/context_engine/jiuwen",
+    "plugins/context/other",
+    "plugins/context/jiuwen",
     "plugins/tool_search/jiuwen",
 ]
 

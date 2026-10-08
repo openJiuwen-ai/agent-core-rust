@@ -1373,7 +1373,7 @@ mod tests {
         let s = session("t-probe-msg");
         // No registry row at all — the placeholder only lives as a synthetic
         // ToolMessage in the model context (e.g. the registry was completed).
-        let mut mc = crate::context_engine::context::ModelContext::new(s.session_id(), 10);
+        let mut mc = crate::context::model_context::ModelContext::new(s.session_id(), 10);
         let synthetic_t = BaseMessage {
             role: "tool".to_string(),
             content: serde_json::Value::String("任务执行中…".to_string()),
@@ -1424,7 +1424,7 @@ mod tests {
     #[test]
     fn probe_placeholder_ignores_plain_tool_message() {
         let s = session("t-probe-plain");
-        let mut mc = crate::context_engine::context::ModelContext::new(s.session_id(), 10);
+        let mut mc = crate::context::model_context::ModelContext::new(s.session_id(), 10);
         mc.set_messages(vec![BaseMessage {
             role: "tool".to_string(),
             content: serde_json::Value::String("真实结果".to_string()),

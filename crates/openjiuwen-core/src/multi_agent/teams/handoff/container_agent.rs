@@ -44,7 +44,7 @@
 //!    `context_engine.save_contexts(agent_session)`——Python 的引擎实现会把上下文
 //!    **写进 session state**（`session.update_state({"context": states})`），容器
 //!    随后正是靠这份状态回查转手载荷。Rust 的
-//!    [`ContextEngine::save_contexts`](crate::context_engine::ContextEngine::save_contexts)
+//!    [`ContextEngine::save_contexts`](crate::context::ContextEngine::save_contexts)
 //!    只落检查点快照、**不写会话状态**，即当前没有任何 Rust 生产者会填
 //!    `session.state["context"]`；照搬这行等于注册一个恒不生效的钩子，且需要动
 //!    第 4 层 `single_agent`（`BaseAgent` 加 `context_engine()` 口）。故**不移植**，
