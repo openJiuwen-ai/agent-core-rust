@@ -1,0 +1,126 @@
+#!/usr/bin/env bash
+# openjiuwen-core 依赖分层规则一~四 机器断言（评审 / CI 可复跑）
+# 过线标准：PROD 零命中；TEST 命中须在规则文档 §5 显式记录。
+# 来源：~/code/hupii_docs/skills/openjiuwen-core-rule-check/check.sh 的仓内副本
+#       （2026-10-08 引入；编辑请改 hupii_docs 源，再整份拷回此处）
+# 用法：bash .claude/skills/openjiuwen-core-rule-check/check.sh
+# 口径：本脚本剥"行首 //"注释但不截断 #[cfg(test)]（保留 TEST 计数）——是粗口径的
+#       折中；**权威口径是机器门禁** tests/arch_*.rs（剥注释 + 首个 #[cfg(test)] 截断）。
+set -u
+cd "${JIUWEN_CORE_HOME:-$HOME/code/jiuwen-core}/crates/openjiuwen-core/src" 2>/dev/null ||
+  { echo "ERR: 找不到 jiuwen-core/crates/openjiuwen-core/src（可设 JIUWEN_CORE_HOME 指定仓库路径）"; exit 1; }
+
+# 判定 file 的第 line 行是否处于 #[cfg(test)] 门控内
+gate() {
+  awk -v n="$2" 'NR<=n && /#\[cfg\(test\)\]/{t=NR} END{print (t && t<n)?"TEST":"PROD"}' "$1"
+}
+
+# show 断言名 pattern 目录/文件...
+# 可选环境变量 XRE：命中行先经 `grep -vE "$XRE"` 过滤（用于"除名 / 白名单"判据，
+# 例：断言三 的成文例外文件、断言六 的 single_agent 四型白名单）。
+show() {
+  local name="$1" pat="$2"; shift 2
+  local prod=0 test=0 out g
+  # -- 使 pattern 不被当作选项；缺文件的目录/文件由 grep 记 stderr 并不影响计数
+  out=$(grep -rHnE -- "$pat" "$@" 2>/dev/null | grep -vE '^[^:]+:[0-9]+:[[:space:]]*//')
+  if [ -n "${XRE:-}" ] && [ -n "$out" ]; then
+    out=$(printf '%s\n' "$out" | grep -vE -- "$XRE" || true)
+  fi
+  if [ -n "$out" ]; then
+    while IFS=: read -r f l rest; do
+      [ -f "$f" ] || continue
+      g=$(gate "$f" "$l")
+      if [ "$g" = "PROD" ]; then prod=$((prod + 1)); else test=$((test + 1)); fi
+      printf '  %s %s:%s%s\n' "$g" "$f" "$l" "$rest"
+    done <<< "$out"
+  fi
+  printf '  —— %s：PROD=%d TEST=%d\n\n' "$name" "$prod" "$test"
+}
+
+# ---- 2026-10-08 修订（两轮）：
+#   ① 目录名 context_engine → context（改名 c1d2e1c），全书旧名归零；
+#   ② graph 定第 3 层、workflow 定第 4 层；旧名 global_tool_registry /
+#      global_model_registry 仍为 lib.rs re-export 的活路径，两个名字都列；
+#   ③ 第二轮：operator 定第 3 层、sys_operation / plugin 定第 1 层；
+#      #8/#9/#10 三条存量边全部收编（§3 注记），断言三除名、断言六加白名单，
+#      新增断言十五（controller 层界，配套 tests/arch_controller_layers.rs）。
+
+echo "== 断言一 第1层(tools/models/store/sys_operation/plugin)不得依赖第2层及以上"
+show 断言一 \
+  'crate::(session|context|controller|graph|operator|workflow|single_agent|duplexagent|runner|a2a|remote_agent_access|global_(tool|resource)_registry|multi_agent_bridge|memory)' \
+  models models.rs tools tools.rs store store.rs sys_operation plugin
+
+echo "== 断言二 第2层(session/context)不得依赖第3层及以上（controller/graph/operator 均为第3层）"
+show 断言二 \
+  'crate::(controller|graph|operator|workflow|single_agent|duplexagent|runner|a2a|remote_agent_access|global_(tool|resource)_registry)' \
+  session context
+
+echo "== 断言三 agent编排层(duplexagent/single_agent)不得直连 a2a（须经 remote_agent_access，规则二）"
+echo "   （2026-10-08 例外：duplexagent 三个 Java 镜像文件成文除名，见规则 §3 注记）"
+XRE='duplexagent/(remote_a2a_stream_bridge\.rs|delegation/(remote_a2a_progress_event_parser|remote_agent_delegation_rail)\.rs)' \
+  show 断言三 'crate::a2a' duplexagent single_agent agents.rs
+echo "   断言三·边界：例外文件只许 client 面（a2a::client / a2a::common / 顶层 client 别名）"
+show 断言三-边界 'crate::a2a::(server|server_message_convert_util)' \
+  duplexagent/remote_a2a_stream_bridge.rs \
+  duplexagent/delegation/remote_a2a_progress_event_parser.rs \
+  duplexagent/delegation/remote_agent_delegation_rail.rs
+
+echo "== 断言四 session/基建层不得读进程级端口（规则三/四）"
+show 断言四 'crate::global_(tool|resource)_registry|crate::multi_agent_bridge' \
+  session context models models.rs tools tools.rs store store.rs sys_operation plugin
+
+echo "== 断言五 a2a/client 不得反向依赖 a2a/server 或第4层及以上"
+show 断言五 \
+  'crate::a2a::server|crate::(runner|duplexagent|single_agent|controller|context|session|workflow|operator|remote_agent_access)' \
+  a2a/client
+
+echo "== 断言六 第3层controller不得依赖同层(graph/operator)与第4层及以上"
+echo "   （唯一例外：§3 注记的成对边四型 BaseAbilityManager / AgentCard / ReActAgent / ReActAgentConfig）"
+show 断言六 \
+  'crate::(graph|operator|duplexagent|multi_agent|workflow|agents|runner|a2a|remote_agent_access|global_(tool|resource|model)_registry|multi_agent_bridge)' \
+  controller
+XRE='BaseAbilityManager|AgentCard|ReActAgent|ReActAgentConfig' \
+  show 断言六-白名单 'crate::single_agent' controller
+
+echo "== 断言七 端口/原语模块自身不得上行"
+echo "-- global_resource_registry.rs（读端口族；旧名 re-export 在 lib.rs）"
+echo "   合法依赖：common（+ tools::Tool / models::Model 两个视图类型）/ 测试内 session 类型 / 自身；"
+echo "   禁止：multi_agent / runner / duplexagent / controller / workflow / graph / operator / a2a /"
+echo "   remote_agent_access / context / memory / sys_operation / plugin / jiuwen_；"
+echo "   single_agent 仅 AgentCard / AgentFactory / BaseAgent 三型合法（D9 例外，"
+echo "   白名单由机器门禁 arch_multi_agent_layers.rs::port_must_not_depend_on_upper_layers 判定，"
+echo "   本 grep 不重复实现）"
+show 断言七-端口 \
+  'crate::(multi_agent|runner|duplexagent|controller|workflow|graph|operator|a2a::|remote_agent_access|context|memory|sys_operation|plugin|jiuwen_)' \
+  global_resource_registry.rs
+echo "-- remote_agent_access（旁路端口；合法依赖仅 common + a2a/client 与 a2a/common 共用面）"
+show 断言七-旁路 \
+  'crate::a2a::server|crate::(runner|duplexagent|single_agent|controller|context|session|workflow|tools|models|store|operator|global_(tool|resource)_registry)' \
+  remote_agent_access
+echo "-- common（第0层；不得依赖任何同仓模块）"
+show 断言七-common \
+  'crate::(session|context|controller|graph|operator|workflow|single_agent|agents|duplexagent|multi_agent|runner|a2a|remote_agent_access|global_(tool|resource)_registry|multi_agent_bridge|memory|tools|models|store|sys_operation|plugin)' \
+  common
+
+echo "== 断言十 memory 不得依赖第3层及以上"
+show 断言十 \
+  'crate::(session|context|controller|graph|operator|workflow|single_agent|agents|duplexagent|multi_agent|runner|a2a|remote_agent_access|global_(tool|resource)_registry|multi_agent_bridge)' \
+  memory memory.rs
+
+echo "== 断言十四 graph 不得依赖第3层及以上（2026-10-08 定层；机器门禁 tests/arch_graph_independence.rs）"
+echo "   （sys_operation / plugin 属第1层，下行合法故不列入）"
+show 断言十四 \
+  'crate::(controller|operator|workflow|duplexagent|single_agent|agents|multi_agent|a2a|runner|remote_agent_access|global_(tool|resource|model)_registry|multi_agent_bridge|jiuwen_)' \
+  graph
+
+echo "== 断言十五 controller 不得依赖同层(graph/operator)与第4层及以上（2026-10-08 第二轮；"
+echo "   机器门禁 tests/arch_controller_layers.rs）——唯一例外同断言六-白名单"
+show 断言十五 \
+  'crate::(graph|operator|duplexagent|multi_agent|workflow|agents|a2a|runner|remote_agent_access|global_(tool|resource|model)_registry|multi_agent_bridge|jiuwen_)' \
+  controller
+
+echo "完成。PROD>0 的断言即违例；TEST 命中核对规则文档 §5 是否在案；"
+echo "拍板合法边（§3 注记）：session→store、session→models、store→models、"
+echo "models→tools::tool_info::{ToolInfo,McpToolInfo}、controller↔single_agent（四型）、"
+echo "duplexagent 三文件的 a2a client 面、workflow/components→single_agent（仅 components/）。"
+echo "graph 的上行边已于 2026-10-08 作废；#8/#9/#10 同日全部收编关单（规则 §5）。"
