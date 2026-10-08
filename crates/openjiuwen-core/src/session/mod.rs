@@ -8,6 +8,7 @@ pub(crate) mod constants;
 pub(crate) mod context_holder;
 pub(crate) mod interaction;
 pub(crate) mod internal;
+pub(crate) mod interrupt;
 pub(crate) mod node_session_api;
 pub(crate) mod session;
 pub(crate) mod session_api;

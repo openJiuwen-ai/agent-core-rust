@@ -15,9 +15,9 @@
 use serde_json::{Map, Value};
 
 use crate::common::exception::BaseError;
-use crate::graph::error::GraphInterrupt;
 use crate::session::config::Config;
 use crate::session::constants::{INDEX, LOOP_ID};
+use crate::session::interrupt::GraphInterrupt;
 use crate::session::state::SessionState;
 use crate::session::state_traits::State;
 use crate::session::tracer::enums::{TraceException, TracerEvent, WorkflowEvent};

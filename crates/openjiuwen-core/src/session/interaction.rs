@@ -6,7 +6,7 @@ use std::sync::{Arc, Mutex};
 
 use crate::common::constants::{INTERACTION, INTERACTIVE_INPUT};
 use crate::common::exception::{build_error, build_error_with_kv, BaseError, StatusCode};
-use crate::graph::{GraphInterrupt, Interrupt};
+use crate::session::interrupt::{GraphInterrupt, Interrupt};
 use crate::store::checkpoint::{CheckpointSession, Checkpointer};
 use crate::session::internal::BaseSession;
 use crate::session::state_traits::{RecoverableState, State};

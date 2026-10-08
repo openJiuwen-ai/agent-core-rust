@@ -41,11 +41,14 @@
 //!
 //! # Dependency rule
 //!
-//! `workflow` depends on `graph` (one-way). The only reverse-shaped edge — the
-//! `WorkflowChunk: StreamSchema` bound — is legitimate: it mirrors the upstream
-//! `core.workflow.WorkflowChunk extends core.session.stream.StreamSchema` import
-//! direction exactly. Executing-surface types (`ComponentAbility` /
-//! `CompIOConfig`) live in [`crate::graph::io`], not here.
+//! `workflow` sits on top of `graph` (one-way, `L4 → L3`). The former
+//! reverse-shaped edge — the `WorkflowChunk: StreamSchema` bound, which made
+//! `session` name this module — is gone as of 2026-10-08: the trait is now
+//! **defined in [`crate::session::stream`]** and merely re-exported from
+//! [`base`], so the upstream `core.workflow.WorkflowChunk extends
+//! core.session.stream.StreamSchema` relationship survives (and is in fact
+//! expressed as a plain `workflow → session` down-edge). Executing-surface types
+//! (`ComponentAbility` / `CompIOConfig`) live in [`crate::graph::io`], not here.
 
 pub mod base;
 pub mod components;
@@ -126,5 +129,6 @@ pub use workflow::Workflow;
 /// Marker for the workflow-chunk union (Python
 /// `WorkflowChunk = Union[OutputSchema, CustomSchema, TraceSchema]`).
 /// `OutputSchema` / `TraceSchema` / `CustomSchema` (in `session::stream`) impl it.
-/// Declared in [`base`] since C23; path unchanged.
+/// Defined in [`crate::session::stream`] since 2026-10-08 (previously declared
+/// in [`base`]); this path is unchanged.
 pub use base::WorkflowChunk;

@@ -3,14 +3,28 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
 
 use crate::common::exception::{build_error, BaseError};
-use crate::workflow::WorkflowChunk;
 
 /// Marker for any streamable schema (Java `com.openjiuwen.core.session.stream.StreamSchema`).
 ///
-/// `WorkflowChunk` (in [`crate::workflow`]) extends this marker, mirroring the
-/// Java `core.workflow.WorkflowChunk extends core.session.stream.StreamSchema`
+/// [`WorkflowChunk`] extends this marker, mirroring the Java
+/// `core.workflow.WorkflowChunk extends core.session.stream.StreamSchema`
 /// cross-package relationship exactly.
 pub trait StreamSchema: Send + Sync {}
+
+/// Marker for the workflow output-chunk union (Python
+/// `WorkflowChunk = Union[OutputSchema, CustomSchema, TraceSchema]`).
+///
+/// Rust has no union type, so the union is this shared marker: [`OutputSchema`] /
+/// [`TraceSchema`] / [`CustomSchema`] all implement it.
+///
+/// **Defined here since 2026-10-08** (sunk from `workflow::base`): the three
+/// implementors live in this module, so the trait belongs to the side that owns
+/// them, and `session → workflow` is no longer needed for it. `workflow::base`
+/// re-exports it (`pub use crate::session::stream::WorkflowChunk;`), so the
+/// `crate::workflow::WorkflowChunk` path is unchanged — as is the Java
+/// `core.workflow.WorkflowChunk extends core.session.stream.StreamSchema`
+/// relationship (this module is the `session.stream` side).
+pub trait WorkflowChunk: StreamSchema {}
 
 /// Stream mode for session output.
 ///

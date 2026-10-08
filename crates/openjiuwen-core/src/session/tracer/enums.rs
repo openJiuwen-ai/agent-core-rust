@@ -19,7 +19,7 @@
 use serde_json::{Map, Value};
 
 use crate::common::exception::BaseError;
-use crate::graph::GraphInterrupt;
+use crate::session::interrupt::GraphInterrupt;
 
 // ---- NodeStatus (Java `NodeStatus` enum) ----
 

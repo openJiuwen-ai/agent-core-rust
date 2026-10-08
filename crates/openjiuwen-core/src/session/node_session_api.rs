@@ -70,7 +70,7 @@ pub enum NodeSessionInteractError {
     },
     /// Graph control-flow interrupt (Java `GraphInterrupt`). The graph engine
     /// recovers from this with the carried `Interrupt(outputData)` value.
-    Interrupt(crate::graph::GraphInterrupt),
+    Interrupt(crate::session::interrupt::GraphInterrupt),
 }
 
 impl std::fmt::Display for NodeSessionInteractError {
