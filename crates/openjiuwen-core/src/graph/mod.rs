@@ -65,9 +65,12 @@ pub use executable::{
 // Execution-surface types (C15; design D1 — placed in graph so the arch gate
 // holds; the workflow layer re-exports from here in phase 6).
 pub use io::{CompIOConfig, ComponentAbility, ExceptionConfig, NodeSpec};
-// `GraphState` flattened for the checkpoint consumers that already use the
-// `crate::graph::{GraphStore, GraphStoreState}` path (C13).
-pub use store::{GraphState, GraphStore, GraphStoreState, InMemoryStore};
+// `GraphState` flattened for the engine's own store surface (C13). The sync
+// seam's `GraphStore` / `InMemoryStore` and the retired `GraphStoreState`
+// newtype live in `store::checkpoint` as of 2026-10-08 — `graph` no longer
+// re-exports them (§3 注记's older "`store → graph` is legal" carve-out is
+// retired with them).
+pub use store::GraphState;
 pub use stream_actor::{ActorManager, StreamActorManager};
 pub use stream_topology::StreamTopology;
 pub use vertex::Vertex;

@@ -13,6 +13,7 @@
 //! session.state() misc, workflow interrupt state, tool internal state are
 //! NOT persisted yet.
 
+pub mod graph_store;
 pub mod inmemory;
 pub mod persistence;
 
@@ -24,7 +25,10 @@ use serde_json::{Map, Value};
 
 use crate::common::exception::{build_error, build_error_with_kv, BaseError, StatusCode};
 use crate::models::message::BaseMessage;
-use crate::graph::GraphStore;
+
+// The graph-store face — sunk from `graph::store` on 2026-10-08 (§7.2
+// 「归属跟机制走」). Re-exported so the seam stays `store::checkpoint::GraphStore`.
+pub use graph_store::GraphStore;
 
 // ---- Namespace constants + key builders (Java `Checkpointer`) ----
 
@@ -41,6 +45,17 @@ pub const SESSION_NAMESPACE_WORKFLOW: &str = "workflow";
 
 /// Namespace for graph state under a workflow (Java `WORKFLOW_NAMESPACE_GRAPH`).
 pub const WORKFLOW_NAMESPACE_GRAPH: &str = "workflow-graph";
+
+/// Result-map key carrying a graph interrupt payload — the checkpointer reads
+/// it to decide "checkpoint, do not clear" (`interruptAgentExecute`).
+///
+/// **Deliberate duplicate** of `graph::pregel::constants::TASK_STATUS_INTERRUPT`
+/// (identical literal `"__interrupt__"`, both from Python `TASK_STATUS_INTERRUPT`):
+/// naming the graph constant here would be an `L1 → L3` edge, and the rules'
+/// standing remedy is "duplicate rather than reach up" (precedent:
+/// `store/index/simple.rs`). `graph` asserts the two stay in step — see the
+/// equivalence test in `graph/pregel/constants.rs`.
+pub const TASK_STATUS_INTERRUPT: &str = "__interrupt__";
 
 /// Join key parts with `:` (Java `Checkpointer.buildKey`).
 pub fn build_key(parts: &[&str]) -> String {
@@ -750,7 +765,6 @@ mod migrate_tests {
 
     use crate::common::constants::INTERACTIVE_INPUT;
     use crate::common::exception::{BaseError, StatusCode, build_error};
-    use crate::graph::{GraphState, GraphStoreState};
     use super::inmemory::{InMemoryCheckpointer, InMemoryCheckpointerProvider};
     use super::{
         CheckpointSession, Checkpointer, CheckpointerConfig, CheckpointerFactory, CheckpointerProvider,
@@ -881,10 +895,7 @@ mod migrate_tests {
         gs.save(
             "session-1",
             "workflow-1",
-            GraphStoreState::new(GraphState {
-                ns: "workflow-1".to_string(),
-                ..GraphState::default()
-            }),
+            json!({ "ns": "workflow-1" }),
         );
 
         // Exception path: Rust saves the checkpoint and returns Ok (no rethrow).
@@ -959,7 +970,7 @@ mod migrate_tests {
         cp.post_workflow_execute(&session, None, Some(&err)).unwrap();
 
         let gs = cp.graph_store().expect("graph store");
-        gs.save("session-1", "workflow-1", GraphStoreState::new(GraphState::default()));
+        gs.save("session-1", "workflow-1", json!({ "ns": "workflow-1" }));
 
         cp.release("session-1").await.unwrap();
         assert!(gs.get("session-1", "workflow-1").is_none());
@@ -971,8 +982,8 @@ mod migrate_tests {
     fn graph_store_exposes_in_memory_store() {
         let cp = InMemoryCheckpointer::new();
         let gs = cp.graph_store().expect("graph store");
-        gs.save("g1", "ns1", GraphStoreState::new(GraphState { step: 1, ..GraphState::default() }));
-        assert_eq!(gs.get("g1", "ns1").expect("saved").value().step, 1);
+        gs.save("g1", "ns1", json!({ "step": 1 }));
+        assert_eq!(gs.get("g1", "ns1").expect("saved")["step"], json!(1));
     }
 
     // ========================================================================

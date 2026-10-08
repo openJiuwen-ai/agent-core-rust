@@ -13,7 +13,9 @@
 //!   `InMemoryWorkflowStorage`, Python `AgentTeamStorage` - M05, keyed by
 //!   `session.team_id()` over the global partition). Added non-breaking.
 //!
-//! `graph_store` is an [`InMemoryStore`] (Java `new InMemoryStore()`).
+//! `graph_store` is an [`InMemoryStore`] (Java `new InMemoryStore()`); that
+//! type also lives here — it is the default backend of the
+//! [`GraphStore`] face (sunk from `graph::store` on 2026-10-08).
 
 use std::collections::{HashMap, HashSet};
 use std::sync::{Arc, Mutex, OnceLock};
@@ -22,12 +24,72 @@ use async_trait::async_trait;
 use serde_json::{Map, Value};
 
 use super::{
-    CheckpointSession, Checkpointer, CheckpointerProvider, SessionSnapshot, SharedCheckpointer,
-    WorkflowSnapshot, TYPE_IN_MEMORY,
+    CheckpointSession, Checkpointer, CheckpointerProvider, GraphStore, SessionSnapshot,
+    SharedCheckpointer, WorkflowSnapshot, TASK_STATUS_INTERRUPT, TYPE_IN_MEMORY,
 };
 use crate::common::constants::INTERACTIVE_INPUT;
 use crate::common::exception::{build_error, build_error_with_kv, BaseError, StatusCode};
-use crate::graph::{GraphStore, InMemoryStore, TASK_STATUS_INTERRUPT};
+
+// ---- InMemoryStore (Java `InMemoryStore`) ----
+
+/// In-memory [`GraphStore`] (Java `InMemoryStore`). `HashMap` keyed by session
+/// then namespace; `delete` does prefix matching and drops empty session
+/// entries. Deep-copy isolation is `Clone` on the blob (Java's reflective
+/// `deepCopy` walker became a plain JSON clone — the payload is opaque
+/// [`serde_json::Value`], so a `Value` clone is the deep copy).
+///
+/// Sunk from `graph::store` on 2026-10-08 together with the face it implements.
+#[derive(Default)]
+pub struct InMemoryStore {
+    inner: Mutex<HashMap<String, HashMap<String, Value>>>,
+}
+
+impl InMemoryStore {
+    pub fn new() -> Self {
+        Self::default()
+    }
+}
+
+impl GraphStore for InMemoryStore {
+    fn get(&self, session_id: &str, ns: &str) -> Option<Value> {
+        let inner = self.inner.lock().ok()?;
+        inner.get(session_id)?.get(ns).cloned()
+    }
+
+    fn save(&self, session_id: &str, ns: &str, state: Value) {
+        if let Ok(mut inner) = self.inner.lock() {
+            inner
+                .entry(session_id.to_string())
+                .or_default()
+                .insert(ns.to_string(), state);
+        }
+    }
+
+    fn delete(&self, session_id: &str, ns: Option<&str>) {
+        if let Ok(mut inner) = self.inner.lock() {
+            match ns {
+                None => {
+                    inner.remove(session_id);
+                }
+                Some(prefix) => {
+                    if let Some(session_map) = inner.get_mut(session_id) {
+                        let to_remove: Vec<String> = session_map
+                            .keys()
+                            .filter(|k| k.starts_with(prefix))
+                            .cloned()
+                            .collect();
+                        for k in to_remove {
+                            session_map.remove(&k);
+                        }
+                        if session_map.is_empty() {
+                            inner.remove(session_id);
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
 
 /// Process-lifetime in-memory checkpointer.
 ///
@@ -1413,18 +1475,43 @@ mod tests {
     fn graph_store_override_returns_inmemory_store() {
         let cp = InMemoryCheckpointer::new();
         let gs = cp.graph_store().expect("InMemory exposes a graph store");
-        gs.save(
-            "g1",
-            "ns1",
-            crate::graph::GraphStoreState::new(crate::graph::GraphState {
-                step: 1,
-                ..crate::graph::GraphState::default()
-            }),
-        );
+        gs.save("g1", "ns1", serde_json::json!({ "step": 1 }));
         let got = gs.get("g1", "ns1").expect("saved state present");
-        assert_eq!(got.value().step, 1);
+        assert_eq!(got["step"], 1);
         gs.delete("g1", Some("ns1"));
         assert!(gs.get("g1", "ns1").is_none());
+    }
+
+    // ---- InMemoryStore (moved from `graph::store` with the face, 2026-10-08) ----
+
+    #[test]
+    fn in_memory_store_get_save_delete() {
+        let store = InMemoryStore::new();
+        store.save("s1", "ns1", serde_json::json!({ "ns": "ns1", "step": 1 }));
+        assert_eq!(store.get("s1", "ns1").unwrap()["step"], 1);
+        assert!(store.get("s1", "missing").is_none());
+
+        // prefix delete: "ns1" prefix matches "ns1" and "ns1:child"
+        store.save("s1", "ns1:child", serde_json::json!({ "ns": "ns1:child", "step": 2 }));
+        store.delete("s1", Some("ns1"));
+        assert!(store.get("s1", "ns1").is_none());
+        assert!(store.get("s1", "ns1:child").is_none());
+        // session entry dropped when its ns-map empties.
+        assert!(store.get("s1", "anything").is_none());
+
+        // delete-all by None.
+        store.save("s2", "nsX", serde_json::json!({ "ns": "nsX", "step": 3 }));
+        store.delete("s2", None);
+        assert!(store.get("s2", "nsX").is_none());
+    }
+
+    #[test]
+    fn graph_store_trait_object_holdable() {
+        // `Arc<dyn GraphStore>` is the shape the checkpointer hands to the
+        // engine's sync seam.
+        let store: Arc<dyn GraphStore> = Arc::new(InMemoryStore::new());
+        store.save("s", "ns", serde_json::json!({ "ns": "ns" }));
+        assert!(store.get("s", "ns").is_some());
     }
 
     #[test]
