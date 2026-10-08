@@ -17,16 +17,19 @@
 //! `tests/arch_store_layers.rs`：整行注释跳过、行尾注释剥掉、`#[cfg(test)]` 起停止
 //! （门禁考察**生产代码**）。
 //!
-//! **未列入**（有意）：`plugin` / `operator` / `sys_operation`——三者层位尚待拍板
-//! （分析文档第二轮第 6 项），在定层前不许门禁替它做决定。
+//! 2026-10-08（第二轮第 6 项）三者定层后按层位取舍：`operator` 定**第 3 层**
+//! （同层，故列入黑名单）；`sys_operation` / `plugin` 定**第 1 层**（下行合法，
+//! graph 命名它们不算违例，故**不列**——它们和 `tools` / `models` / `store` 同层，
+//! 出现在这里才是违反同层互引，由各自的门禁把守）。
 
 use std::fs;
 use std::path::{Path, PathBuf};
 
 /// 第 3 层及以上 + 旁路/端口模块 + 范围外目录（规则 §4 `graph` 行；2026-10-08 扩面）。
 const FORBIDDEN_IN_GRAPH: &[&str] = &[
-    // 第 3 层（同层，graph 侧不得回指）
+    // 第 3 层（同层，graph 侧不得回指）：controller 与本轮定层的 operator
     "crate::controller",
+    "crate::operator",
     // 第 3 层以上的 `workflow`（本轮扩面保留的原单边守护）
     "crate::workflow",
     // 第 4 层（agent 编排带）
