@@ -87,6 +87,11 @@
 //!   reach `self._session.actor_manager()` with no None guard (Python
 //!   `AttributeError`s on `None.consume`); Rust reuses `stream_call`'s typed
 //!   `GRAPH_VERTEX_STREAM_CALL_ERROR` "queue manager is not initialized".
+//!   Since the β inversion (2026-10-08, design doc §5.3) the vertex reads its
+//!   **own** `actor_manager` field — the handle `compile` injected — because
+//!   the session now stores only the narrow `StreamActorLifecycle` port; the
+//!   None semantics are unchanged (the session lookup that used to answer is
+//!   what the injected handle replaces).
 //! - **C17 `should_sanitize_stream_source`**: the trait default (`false` =
 //!   source not known inactive) replaces Python's `getattr(...) is None`
 //!   no-attribute fallback — only duck-typed Python mocks ever hit it (see
@@ -193,7 +198,9 @@ use crate::graph::executable::{AsyncAtomicNode, Executable, GraphStream, InputVa
 use crate::graph::hooks::{self, events};
 use crate::graph::io::{ComponentAbility, NodeSpec};
 use crate::graph::pregel::base::{NodeCtx, NodeFn};
-use crate::graph::stream_actor::{end_frame, DoneCallback, StreamCb, StreamConsumer, StreamTransform};
+use crate::graph::stream_actor::{
+    end_frame, ActorManager, DoneCallback, StreamCb, StreamConsumer, StreamTransform,
+};
 use crate::session::constants::COMP_STREAM_CALL_TIMEOUT_KEY;
 use crate::session::internal::{BaseSession, BaseTraceAdapter, NodeSession};
 use crate::session::stream::OutputSchema;
@@ -289,6 +296,12 @@ pub struct Vertex {
     context: Mutex<Option<Value>>,
     /// Python `_session: NodeSession`.
     session: Mutex<Option<Arc<NodeSession>>>,
+    /// The stream actor manager, injected at [`Vertex::init`] (design doc
+    /// §5.3, 2026-10-08). Python reaches it as
+    /// `self._session.actor_manager()`; the session now stores only the
+    /// narrow `StreamActorLifecycle` port, so the wide handle travels to the
+    /// vertex as a compile-time parameter instead.
+    actor_manager: Mutex<Option<Arc<dyn ActorManager>>>,
     /// Python `_stream_called_timeout` (10 at construction — vertex.py:72;
     /// `init` overwrites it from the env config, builtin default -1).
     stream_called_timeout: Mutex<f64>,
@@ -334,6 +347,7 @@ impl Vertex {
             executable,
             context: Mutex::new(None),
             session: Mutex::new(None),
+            actor_manager: Mutex::new(None),
             stream_called_timeout: Mutex::new(10.0),
             stream_done_tx: Mutex::new(Some(tx)),
             stream_done_rx: Mutex::new(Some(rx)),
@@ -396,7 +410,12 @@ impl Vertex {
     /// Mirrors the Python field order: NodeSession → context → stream
     /// timeout → node config → abilities → stream flags → first-init log →
     /// `set_mix` → clear `is_started`.
-    pub fn init(&self, session: Arc<dyn BaseSession>, context: Option<Value>) -> bool {
+    pub fn init(
+        &self,
+        session: Arc<dyn BaseSession>,
+        context: Option<Value>,
+        actor_manager: Option<Arc<dyn ActorManager>>,
+    ) -> bool {
         let Some(executable) = self.executable.clone() else {
             // Python: AttributeError on None.skip_trace(); typed form (docs).
             return false;
@@ -426,6 +445,9 @@ impl Vertex {
         }
         if let Ok(mut g) = self.context.lock() {
             *g = context;
+        }
+        if let Ok(mut g) = self.actor_manager.lock() {
+            *g = actor_manager;
         }
         if let Ok(mut g) = self.stream_called_timeout.lock() {
             *g = stream_called_timeout;
@@ -539,7 +561,9 @@ impl Vertex {
     /// half (Python `call`).
     pub async fn call(&self, config: Option<Value>) -> Result<(), GraphError> {
         // 1. check whether init node or not
-        let (session, executable) = self.require_init()?;
+        // (the session half only proves `init` ran; the manager is the
+        // vertex's own field since the β inversion)
+        let (_session, executable) = self.require_init()?;
         // 2. begin to execute node 'batch-in' abilities
         let is_subgraph = executable.graph_invoker();
         let call_ability: Vec<ComponentAbility> = self
@@ -642,7 +666,7 @@ impl Vertex {
             ));
         }
         // Python 705-706: mark this producer finished for stream consumers.
-        if let Some(actor_manager) = session.actor_manager() {
+        if let Some(actor_manager) = self.actor_manager() {
             actor_manager.mark_producer_done(&self.node_id);
         }
 
@@ -1378,8 +1402,12 @@ impl Vertex {
     /// Python `_is_stream_source_still_pending` (vertex.py:521-528): the
     /// actor manager's probe decides whether an unexecuted stream source
     /// may still deliver (keep the leaf) or is known inactive (blank it).
-    fn is_stream_source_still_pending(&self, session: &NodeSession, comp_id: &str) -> bool {
-        let Some(actor_manager) = session.actor_manager() else {
+    ///
+    /// Python reads the manager off `node_session`; the vertex field replaces
+    /// that (β inversion), so the parameter is kept only for the Python
+    /// signature's shape.
+    fn is_stream_source_still_pending(&self, _session: &NodeSession, comp_id: &str) -> bool {
+        let Some(actor_manager) = self.actor_manager() else {
             return false;
         };
         !actor_manager
@@ -1413,7 +1441,7 @@ impl Vertex {
         // Python crashes with `AttributeError` on a missing manager; the
         // typed form reuses `stream_call`'s "queue manager is not
         // initialized" error.
-        let actor_manager = session.actor_manager().ok_or_else(|| {
+        let actor_manager = self.actor_manager().ok_or_else(|| {
             vertex_error(
                 StatusCode::GraphVertexStreamCallError,
                 "queue manager is not initialized",
@@ -1503,7 +1531,7 @@ impl Vertex {
         }
         // The end frame: sub-graph End nodes seal the aggregate stream,
         // everyone else tells the manager this producer is done.
-        let actor_manager = session.actor_manager().ok_or_else(|| {
+        let actor_manager = self.actor_manager().ok_or_else(|| {
             vertex_error(
                 StatusCode::GraphVertexStreamCallError,
                 "queue manager is not initialized",
@@ -1595,7 +1623,7 @@ impl Vertex {
             };
             self.trace_component_stream_output(message_stream_data.clone())
                 .await;
-            let actor_manager = session.actor_manager().ok_or_else(|| {
+            let actor_manager = self.actor_manager().ok_or_else(|| {
                 vertex_error(
                     StatusCode::GraphVertexStreamCallError,
                     "queue manager is not initialized",
@@ -1613,7 +1641,7 @@ impl Vertex {
         } else {
             let first_frame = end_stream_index == 0;
             self.trace_component_stream_output(message.clone()).await;
-            let actor_manager = session.actor_manager().ok_or_else(|| {
+            let actor_manager = self.actor_manager().ok_or_else(|| {
                 vertex_error(
                     StatusCode::GraphVertexStreamCallError,
                     "queue manager is not initialized",
@@ -1801,6 +1829,13 @@ impl Vertex {
 
     fn node_session(&self) -> Option<Arc<NodeSession>> {
         self.session.lock().ok().and_then(|g| g.clone())
+    }
+
+    /// The manager injected at `init` (see the field). `None` where no
+    /// manager was handed to `compile` — the missing-manager semantics match
+    /// the previous per-session lookup site by site.
+    fn actor_manager(&self) -> Option<Arc<dyn ActorManager>> {
+        self.actor_manager.lock().ok().and_then(|g| g.clone())
     }
 
     /// Python's None-check pair from `call` (vertex.py:662), as a `Result`.
@@ -2014,11 +2049,7 @@ impl StreamConsumer for Vertex {
         // Python 723-732: the missing-manager guard sits *before* the try, so
         // its `return` skips the `finally` (no trace frame) — but it does
         // resolve the future, which `stream_done.done()` observes.
-        if self
-            .node_session()
-            .and_then(|s| s.actor_manager())
-            .is_none()
-        {
+        if self.actor_manager().is_none() {
             let error = GraphError::Execution(uninitialized_actor_manager_error(&self.node_id));
             // Python resolves the future with the error object itself (not a
             // raise); `call` re-raises it off the channel.
@@ -2155,6 +2186,7 @@ mod tests {
     use crate::session::internal::{SubWorkflowSession, WorkflowSession};
     use crate::session::state_traits::{InMemoryState, State, WorkflowCommitState};
     use crate::session::stream::StreamMode;
+    use crate::session::stream_actor_lifecycle::StreamActorLifecycle;
     use crate::session::stream_emitter::StreamWriterManager;
     use crate::session::stream_emitter::{AsyncStreamQueue, StreamEmitter, StreamWriter};
     use crate::session::tracer::tracer::Tracer;
@@ -2317,7 +2349,7 @@ mod tests {
     fn make_vertex(node_id: &str, spec: Value, executable: Arc<StubExecutable>) -> Vertex {
         let vertex = Vertex::new(node_id, executable);
         let session: Arc<dyn BaseSession> = make_session(node_id, spec);
-        assert!(vertex.init(session, None));
+        assert!(vertex.init(session, None, None));
         vertex
     }
 
@@ -2358,7 +2390,7 @@ mod tests {
             )
             .expect("add_workflow_config");
         let vertex = Vertex::new(node_id, executable);
-        assert!(vertex.init(session, None));
+        assert!(vertex.init(session, None, None));
         (vertex, tracer)
     }
 
@@ -2415,7 +2447,7 @@ mod tests {
         // No workflow config for this node at all → default [INVOKE].
         let vertex = Vertex::new("n2", exe.clone());
         let session: Arc<dyn BaseSession> = make_session("other_node", invoke_spec());
-        assert!(vertex.init(session, None));
+        assert!(vertex.init(session, None, None));
         assert_eq!(
             vertex.component_ability(),
             vec![ComponentAbility::Invoke]
@@ -2441,7 +2473,7 @@ mod tests {
         // Python: executable=None → init raises AttributeError; typed false.
         let vertex = Vertex::uninitialized("n4");
         let session: Arc<dyn BaseSession> = make_session("n4", invoke_spec());
-        assert!(!vertex.init(session, None));
+        assert!(!vertex.init(session, None, None));
     }
 
     #[test]
@@ -3201,9 +3233,12 @@ mod tests {
         }
     }
 
+    impl StreamActorLifecycle for MockActorManager {
+        fn shutdown(&self) {}
+    }
+
     #[async_trait]
     impl ActorManager for MockActorManager {
-        fn shutdown(&self) {}
         fn await_completion(&self) {}
         fn sub_workflow_stream(&self) -> Result<AsyncStreamQueue, BaseError> {
             match &self.sub_sender {
@@ -3279,18 +3314,23 @@ mod tests {
     }
 
     /// `make_vertex` over a caller-built session (actor-manager / writer
-    /// wiring that must precede `init`).
+    /// wiring that must precede `init`). `am` is the handle `compile` injects
+    /// (the vertex's own field since the β inversion).
     fn make_vertex_on(
         node_id: &str,
         session: Arc<dyn BaseSession>,
         executable: Arc<dyn Executable>,
+        am: Option<Arc<dyn ActorManager>>,
     ) -> Vertex {
         let vertex = Vertex::new(node_id, executable);
-        assert!(vertex.init(session, None));
+        assert!(vertex.init(session, None, am));
         vertex
     }
 
-    /// A root vertex whose workflow session carries a mock actor manager.
+    /// A root vertex whose workflow session carries a mock actor manager. The
+    /// manager rides both channels the production wiring uses: the session's
+    /// `set_actor_manager` (the narrow lifecycle port) and the handle `init`
+    /// injects (the wide one the vertex reads).
     fn make_stream_vertex(
         node_id: &str,
         spec: Value,
@@ -3298,8 +3338,8 @@ mod tests {
         am: Arc<MockActorManager>,
     ) -> Vertex {
         let mut session = build_session(node_id, spec);
-        session.set_actor_manager(am);
-        make_vertex_on(node_id, Arc::new(session), executable)
+        session.set_actor_manager(am.clone());
+        make_vertex_on(node_id, Arc::new(session), executable, Some(am))
     }
 
     /// A sub-graph vertex: `init` over a NodeSession parent, so the vertex
@@ -3311,9 +3351,9 @@ mod tests {
         am: Arc<MockActorManager>,
     ) -> Vertex {
         let mut session = build_session(node_id, spec);
-        session.set_actor_manager(am);
+        session.set_actor_manager(am.clone());
         let outer: Arc<dyn BaseSession> = Arc::new(NodeSession::with_id(Arc::new(session), "outer"));
-        make_vertex_on(node_id, outer, executable)
+        make_vertex_on(node_id, outer, executable, Some(am))
     }
 
     /// Stage `executed_nodes` in the (shared) workflow partition.
@@ -3678,7 +3718,7 @@ mod tests {
         // "queue manager is not initialized" error (module docs).
         let spec = json!({"io_configs": {}, "abilities": ["collect"], "max_retries": 0});
         let exe = Arc::new(StreamStub::new());
-        let vertex = make_vertex_on("n1", make_session("n1", spec), exe);
+        let vertex = make_vertex_on("n1", make_session("n1", spec), exe, None);
         let err = match vertex.pre_stream(ComponentAbility::Collect).await {
             Ok(_) => panic!("expected the no-manager error"),
             Err(e) => e,
@@ -3710,8 +3750,9 @@ mod tests {
         stub.stream_chunks = vec![json!({"a": 1}), json!({"a": 2})];
         let exe = Arc::new(stub);
         let mut wf = build_session_with_state("n1", spec, state);
+        let am_wide: Arc<dyn ActorManager> = am.clone();
         wf.set_actor_manager(am.clone());
-        let vertex = make_vertex_on("n1", Arc::new(wf), exe.clone());
+        let vertex = make_vertex_on("n1", Arc::new(wf), exe.clone(), Some(am_wide));
 
         vertex.call(None).await.expect("call");
         // pre_invoke projected the staged io inputs into on_stream
@@ -3818,7 +3859,7 @@ mod tests {
             .expect("add_workflow_config");
         session.set_stream_writer_manager(swm);
         let session = Arc::new(session);
-        let vertex = make_vertex_on("end_node", session, exe);
+        let vertex = make_vertex_on("end_node", session, exe, None);
         vertex.set_end_node(true);
 
         // a bare chunk is framed as END_NODE_STREAM with its index
@@ -3921,7 +3962,7 @@ mod tests {
         // event is never set.
         let spec = json!({"io_configs": {}, "abilities": ["collect"], "max_retries": 0});
         let exe = Arc::new(StreamStub::new());
-        let vertex = make_vertex_on("n1", make_session("n1", spec), exe);
+        let vertex = make_vertex_on("n1", make_session("n1", spec), exe, None);
         let (captured, done_callback) = capture_cb();
 
         let event = Arc::new(Notify::new());
@@ -4182,7 +4223,8 @@ mod tests {
             // `base` drops here — the manager kept only a Weak.
         };
         sub.set_actor_manager(manager.clone());
-        assert!(vertex.init(sub, None));
+        let am: Arc<dyn ActorManager> = manager.clone();
+        assert!(vertex.init(sub, None, Some(am)));
 
         // First frame starts the actor: send awaits the readiness event that
         // stream_call fires only after pre_stream parked the generator.

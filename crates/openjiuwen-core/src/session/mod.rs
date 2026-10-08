@@ -18,6 +18,7 @@ pub(crate) mod state;
 pub(crate) mod state_traits;
 pub(crate) mod store;
 pub(crate) mod stream;
+pub(crate) mod stream_actor_lifecycle;
 pub(crate) mod stream_emitter;
 pub(crate) mod task_scoped_agent_session_api;
 pub(crate) mod tracer;

@@ -142,7 +142,7 @@ fn store_must_not_depend_on_upper_layers() {
     );
 }
 
-/// 断言一·白名单：`store` 只命名 `{common, models, graph, store}`。白名单是
+/// 断言一·白名单：`store` 只命名 `{common, models, store}`。白名单是
 /// **正向可读**的——新增一条合法边必须显式改这里，改动因此可见。
 #[test]
 fn store_may_only_name_allowed_sibling_modules() {

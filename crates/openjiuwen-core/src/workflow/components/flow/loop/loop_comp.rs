@@ -152,7 +152,7 @@ use crate::common::constants::{CONFIG_KEY, FINISH_INDEX, INDEX, INPUTS_KEY, LOOP
 use crate::common::exception::{build_error_with_kv, BaseError, StatusCode};
 use crate::graph::executable::{Executable, ExecutableGraph};
 use crate::graph::pregel::router::Selector;
-use crate::graph::stream_actor::StreamActorManager;
+use crate::graph::stream_actor::{ActorManager, StreamActorManager};
 use crate::graph::{CompiledGraph, EdgeSource, GraphError, PregelGraph, Router, END, START};
 use crate::session::constants::{LOOP_NUMBER_MAX_LIMIT_DEFAULT, LOOP_NUMBER_MAX_LIMIT_KEY};
 use crate::session::internal::{BaseSession, BaseTraceAdapter, NodeSession, SubWorkflowSession};
@@ -1084,12 +1084,15 @@ impl Executable for LoopGroup {
                     )],
                 ))
             })?;
-            let manager = StreamActorManager::new(spec, base.stream_actor(), true, &loop_session)
-                .map_err(GraphError::from)?;
-            sub.set_actor_manager(Arc::new(manager));
+            let manager = Arc::new(
+                StreamActorManager::new(spec, base.stream_actor(), true, &loop_session)
+                    .map_err(GraphError::from)?,
+            );
+            sub.set_actor_manager(manager.clone());
 
+            let actor_manager: Arc<dyn ActorManager> = manager;
             let compiled = Arc::new(
-                base.compile(loop_session.clone(), ctx.cloned())
+                base.compile(loop_session.clone(), ctx.cloned(), Some(actor_manager))
                     .map_err(GraphError::from)?,
             );
             *self.compiled_graph.lock().expect("compiled graph lock") = Some(compiled.clone());
@@ -1686,10 +1689,19 @@ impl Executable for AdvancedLoopComponent {
 
         // Python lines 457-459: compile is per-invocation (the graph carries
         // the router, so it can never be cached across runs).
+        //
+        // No actor manager is passed (β inversion, design doc §5.3): this
+        // component receives only `Arc<dyn BaseSession>`, and the session
+        // keeps the narrow lifecycle port, so the outer workflow's manager is
+        // not reachable from here — Python's vertices would have read it off
+        // the session and never call it: the three inner nodes (`body` /
+        // `condition` / `post_body`) are registered on a bare `PregelGraph`
+        // with no node spec in this session, so `Vertex::init` falls back to
+        // `ComponentAbility::Invoke` and no vertex here reaches a stream path.
         let compiled = {
             let mut graph = self.graph.lock().expect("advanced loop graph lock");
             graph
-                .compile(session.clone(), ctx.cloned())
+                .compile(session.clone(), ctx.cloned(), None)
                 .map_err(GraphError::from)?
         };
         compiled.invoke(inputs, session.clone()).await?;
