@@ -64,9 +64,17 @@ rmcp = { version = "1.8", features = ["client", "transport-child-process", "tran
 # a2a-pb (tonic/prost/protoc-bin-vendored) as a hard dep; that stack is added once
 # and shared. client uses rustls-tls (matches workspace style); server keeps
 # default-features off (axum is a hard dep regardless; we don't need axum-server TLS).
-a2a-lf = { version = "0.3.0" }
-a2a-client-lf = { version = "0.2.0", default-features = false, features = ["rustls-tls"] }
-a2a-server-lf = { version = "0.4.0", default-features = false }
+#
+# 四个包一律用 `=` 精确钉版，**不要放宽成 "0.3" / "^0.3"**：a2a-client-lf 在
+# **0.2.x 内**把自己的 a2a-lf 依赖从 0.3 提到了 0.4（0.2.7 起），所以任何
+# 宽松区间都会让全新解析（外部消费者 / 无 Cargo.lock 的环境）同时拉进 a2a-lf
+# 0.3 与 0.4 两份——`a2a::A2AError` 一类的同名类型来自两个 crate 实例，core 的
+# a2a 模块会以 11 个 E0308/E0053 编译失败。仓内有 Cargo.lock 才看不出问题，
+# `cargo package` 的校验构建也用仓内锁文件，同样照不出来。
+# 上游 SDK 给出内自洽的一组（含 a2a-pb，见 core 的 Cargo.toml）之后再整组升级。
+a2a-lf = { version = "=0.3.0" }
+a2a-client-lf = { version = "=0.2.0", default-features = false, features = ["rustls-tls"] }
+a2a-server-lf = { version = "=0.4.0", default-features = false }
 # axum is a hard dep of a2a-server-lf; pin at the same major for our serve() helper.
 axum = "0.8"
 # flate2: gzip/deflate response decompression for foundation/tool/service_api parser.
