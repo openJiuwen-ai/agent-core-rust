@@ -5,6 +5,23 @@ edition.workspace = true
 rust-version.workspace = true
 license.workspace = true
 description = "Rust rewrite of openjiuwen.core — agent framework for embedded and high-performance platforms"
+# 发布元数据。本 crate 是**外部 Rust 应用的集成面**（`cargo add openjiuwen-core`），
+# 随 crate 走的 README / LICENSE 各有一份放在本目录内——`cargo package` 只收录
+# 包目录下的文件，指向仓库根的同名文件不会被打进 .crate。
+readme = "README.md"
+repository = "https://gitcode.com/hupii/jiuwen-core"
+homepage = "https://gitcode.com/hupii/jiuwen-core"
+# 有意不写 documentation：留空时 crates.io 会自动链到 docs.rs/openjiuwen-core，
+# 写死反而在私有 registry 场景下变成死链。
+keywords = ["agent", "llm", "workflow", "a2a", "mcp"]
+categories = ["asynchronous", "development-tools", "api-bindings", "network-programming"]
+
+# docs.rs 默认以 --all-features 构建，会把六个 max_level_* 全部开启——feature
+# 统一后最啰嗦的 trace 胜出，编译期封顶失效（见下方 [features] 注释）。这里钉死
+# 一个级别，让文档构建走与生产一致的口径。
+[package.metadata.docs.rs]
+no-default-features = true
+features = ["max_level_off"]
 
 [dependencies]
 serde = { workspace = true }
@@ -33,7 +50,9 @@ a2a-server-lf = { workspace = true }
 # a2a-pb: protojson_conv (protojson ↔ serde_json::Value) used by
 # extension::a2a::json_rpc_dispatch to (de)serialize the A2A-spec request/response
 # payloads the SDK's own jsonrpc dispatch uses. Same version a2a-server-lf pins.
-a2a-pb = "0.1.8"
+# `=` 精确钉版，理由见 workspace Cargo.toml 的 a2a 家族注释（宽松区间会让外部
+# 全新解析拉进第二份 a2a-lf / a2a-pb，core 的 a2a 模块随即编译失败）。
+a2a-pb = "=0.1.8"
 axum = { workspace = true }
 flate2 = { workspace = true }
 serde_yaml = { workspace = true }
