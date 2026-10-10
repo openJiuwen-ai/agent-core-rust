@@ -193,7 +193,7 @@ runner        --> multi_agent_bridge
 
 | 边 | 拍板出处 |
 |---|---|
-| **第 4 层带内边**：`duplexagent → single_agent`、`multi_agent → single_agent` | **第 4 层（`duplexagent` / `single_agent` / `multi_agent`）视为一个带，带内互引合法**。依据「**端口消不掉类型依赖**」——编排方**自建/包装** agent 实例（`ContainerAgent` 包 `BaseAgent`；`SupervisorAgent` 承 `ReActAgent`；`AgentFactory = Arc<dyn Fn() -> Box<dyn BaseAgent>>`；`ResourceMgr` agent 槽持 `AgentCard`），非经注册表取实例，与下方 `workflow/components → single_agent` 同型。`duplexagent → single_agent` 是**既存事实**（20+ 文件：`duplex_react_agent.rs:58-63`、`duplex_ability_manager.rs`、`agent_registry.rs:21-22` 等），此前既未申报也未计入 §5 违例，本次一并收编；`multi_agent → single_agent` 属《jiuwen-core-multiagent-方案与计划》D9。**约束：带内互引尽量少，仅限编排必需的类型面，后续重构逐步消灭**；`multi_agent` 侧不横向再连 `duplexagent`（方案 §3.3 断言 4）。**带边界不外溢**：`duplexagent`/`single_agent` 仍不得引用 `multi_agent`（§6 断言九）（2026-10-03 五次拍板） |
+| **第 4 层带内边**：`duplexagent → single_agent`、`multi_agent → single_agent` | **第 4 层（`duplexagent` / `single_agent` / `multi_agent`）视为一个带，带内互引合法**。依据「**端口消不掉类型依赖**」——编排方**自建/包装** agent 实例（`ContainerAgent` 包 `BaseAgent`；`SupervisorAgent` 承 `ReActAgent`；`AgentFactory = Arc<dyn Fn() -> Box<dyn BaseAgent>>`；`ResourceMgr` agent 槽持 `AgentCard`），非经注册表取实例，与下方 `workflow/components → single_agent` 同型。`duplexagent → single_agent` 是**既存事实**（20+ 文件：`duplex_react_agent.rs:58-63`、`duplex_ability_manager.rs`、`agent_registry.rs:21-22` 等），此前既未申报也未计入 §5 违例，本次一并收编；`multi_agent → single_agent` 属《jiuwen-core-multiagent-方案与计划》D9。**约束：带内互引尽量少，仅限编排必需的类型面，后续重构逐步消灭**；`multi_agent` 侧不横向再连 `duplexagent`（方案 §3.3 断言 4）。**带边界不外溢**：`duplexagent`/`single_agent` 仍不得引用 `multi_agent`（§6 断言九）（2026-10-03 五次拍板）。**2026-10-10 沿革（E 批 `54a5746`）**：本行原由 §1「带内互引合法」隐式覆盖的**反向**边 `single_agent → duplexagent`（实测 4 处生产 / 3 文件）经复核，其中 **3 处不满足本行自己的判据**——`rail_writeback.rs:17` 的 `InFlightDelegationKeys` 是纯常量放错层、`runtime/react.rs:732` 的 `bind_task_scope` 与 `rail_writeback.rs:56` 的 `current_task_id()` 是**下层反过来借上层的便利包装**——三者都不是「端口消不掉」的真类型依赖，已按「常量下沉 `common` + 本层自持包装」消除；仅剩 `rail/mod.rs:207` 的 `AgentRef::as_duplex_host_agent`（Java `instanceof` 双向环的一半，真类型依赖）保留，随 `duplex` feature 门控。**判据收窄**：本行的「端口消不掉类型依赖」此后**按字面执行**——纯常量与便利包装一律走下沉或本层自持，**不得**再援引本行 |
 | ~~`store → graph`、`session → graph`~~ | **2026-10-08 作废**（本表原第 2 行）：graph 定为第 3 层后，第 1/2 层不得上行。两处已**生产归零**——`store` 侧随 graph-store 面下沉 `store::checkpoint`（步 2 `1a17583`），`session` 侧随 β 倒置（会话只持窄端口 `StreamActorLifecycle`，宽 `ActorManager` 改为编译期注入，步 3 `34d8bac`）。原注记"graph 是零依赖接口面下沉"的判断亦随之过时：graph 现存出边 `graph → session`（生产 22）/ `graph → store`（3）/ `graph → common`（25），它不是零依赖契约面，而是第 3 层的执行内核（§1 ◇）。 |
 | `context → session` ×5（第 2 层组内，**单向**） | **2026-10-08 收编为合法**（第二轮第 5 项，采"收编"而非依赖倒置）。依据「**领域内必绑**」——上下文引擎的执行面就是会话：`context/context_engine.rs:20` 持 `Arc<dyn BaseSession>`（会话自己的 trait），`:256`/`:335` 取 `&Session`、`:363` 与 `context/session_history_loader.rs:11` 取 `&dyn AgentSessionApi`。同层边、**单向、无环**（`session → context` 实测零命中），且消费的是**接口**而非实现。反方案（依赖倒置：让 context 泛型化于会话面）收益为零——`BaseSession` 已属 session，倒置只是把同一 trait 换个持有方式，却要给 `ContextEngine` 加类型参数。**边界**：`context → memory` 不在此豁免内（仍适用 §4 各行），`memory` 侧亦不得反向命名 `crate::context`（断言十） |
 | `store → models`、`session → models` 类的基建面引用（实测生产 3 / 1） | models 属基建数据面（BaseMessage 等），《store抽立》§2.2。**2026-10-08 更正**：本行原列的第三例 `tools → models` 实测**零引用**（`tools` 出边只有 `common`，生产 39）——保留其合法性，但不再作为现存边计数 |
@@ -220,7 +220,7 @@ runner        --> multi_agent_bridge
 | graph（**2026-10-08 定为第 3 层**） | 第 0–2 层全部（common / tools / models / store / **sys_operation** / **plugin** / session / context / memory；实测出边：`common` 25、`session` 22、`store` 3，后两者零引用）；**不得**命名第 3 层及以上——同层 `controller` / `operator`、`workflow`、第 4 层带（duplexagent / single_agent / **agents** / multi_agent）、`a2a` / `runner` / `remote_agent_access` / `global_(tool\|resource\|model)_registry` / `multi_agent_bridge` / `jiuwen_`；**门禁** `tests/arch_graph_independence.rs`（源码扫描，2026-10-08 由"仅守 workflow"扩为整条层界；同日定层后 `operator` 列入黑名单，`sys_operation` / `plugin` 属第 1 层、下行合法故**有意不列**）。graph 只被 `workflow` 消费（第 4 层 → 第 3 层），不被第 2 层及以下引用 |
 | operator（**2026-10-08 定为第 3 层**） | 第 0–2 层（实测出边：`common` 11 / `models` 8 / `session` 7 / `tools` 4）；**不得**命名同层 `controller` / `graph`、第 4 层及以上、旁路端口、`jiuwen_`（均实测零命中）。被第 4 层 `single_agent`（生产 1，`ability.rs` 的工具执行面）消费。与 `controller` / `graph` 平行互不引用 |
 | remote_agent_access | a2a/client + a2a/common 的共用面（见 §2 规则二的实测清单；`a2a/server` 禁）；**不得**命名第 4 层及以上（不回指 `duplexagent`——末段 flush hook 走依赖倒置）。被 `duplexagent` / `single_agent` 消费；另见 §3 注记的 duplexagent 三文件成文例外 |
-| duplexagent / single_agent | 第 2、3 层全部 + remote_agent_access + global_resource_registry（工具视图）+ **带内** `single_agent`（§3 注记第 1 行的带内边）；`single_agent` 与第 3 层 `controller` 另有**成对例外**（§3 注记，2026-10-08）；`duplexagent` 的三个远程 A2A 文件另可直连 `a2a/client` + `a2a/common`（§3 注记，2026-10-08；其余文件仍受断言三约束） |
+| duplexagent / single_agent | 第 2、3 层全部 + remote_agent_access + global_resource_registry（工具视图）+ **带内** `single_agent`（§3 注记第 1 行的带内边）；**反向 `single_agent → duplexagent` 已于 2026-10-10 消除**（E 批 `54a5746`）——仅余 `AgentRef::as_duplex_host_agent` 一处，随 `duplex` feature 门控（`#[cfg(feature = "duplex")]`，`single_agent/rail/mod.rs:207` 与其唯一 override `duplex_react_agent.rs:1039` 同行；9 个调用点全在 duplexagent 内），由断言十六把守；`single_agent` 与第 3 层 `controller` 另有**成对例外**（§3 注记，2026-10-08）；`duplexagent` 的三个远程 A2A 文件另可直连 `a2a/client` + `a2a/common`（§3 注记，2026-10-08；其余文件仍受断言三约束） |
 | multi_agent（**未落地**，方案先行） | 第 2、3 层全部 + common + **带内 `single_agent`**（§3 注记）+ `global_resource_registry` / `multi_agent_bridge` 两个端口（§3 注记）；**不得** `use crate::duplexagent` / `crate::runner::`（断言见方案 §3.3） |
 | a2a/server / runner | 第 2–4 层全部（经规则二旁路访问 a2a/client）；runner 另按规则四消费 global_resource_registry |
 | global_resource_registry | **合法依赖逐项列明**（2026-10-08 补文字授权，收紧了此前"该行写 —（无）"的缺口）：`common`（`TagMatchStrategy`，生产 1）+ 工具视图类型 `tools::Tool`（生产 1）+ 模型视图类型 `models::model::Model`（生产 1）+ **`single_agent` 三型** `AgentCard` / `BaseAgent` / `AgentFactory`（D9 例外，生产 3，白名单在 `arch_multi_agent_layers.rs`）+ 测试内 `session` 类型（§5 在案，生产 0）；其余第 2 层及以上**一律禁名**（断言四 + 门禁）。**已零 `crate::runner`**（M02 泛型化，§5 #11）；旧路径 `global_tool_registry` / `global_model_registry` 为 re-export 别名。**A 类读端口族**：`tools` / `models` / `agents` 三视图同一份 `ResourceMgr`；被动安装/读取；合法消费方：agent 编排层 + runner + workflow/components 的模型视图 |
@@ -387,6 +387,18 @@ grep -rnE "crate::(graph|operator|duplexagent|multi_agent|workflow|agents|a2a|ru
     controller
 grep -rnE "crate::single_agent" controller \
     | grep -vE "BaseAbilityManager|AgentCard|ReActAgent|ReActAgentConfig"
+
+# 断言十六：single_agent 不得命名 duplexagent（2026-10-10 E 批后；生产口径）
+# 第 4 层带内**反向**边（§3 注记第 1 行的沿革）此前**无任何门禁**——它靠 §1
+# 「带内互引合法」笼统覆盖，故断言九（只守 `crate::multi_agent`）与断言三
+# （只守 duplexagent → a2a）都不拦它。本断言补上：E 批后 `single_agent` 对
+# `crate::duplexagent` 的生产命中应只剩下面这一处例外文件。
+# **例外为文件级**（形状同断言三的三个 Java 镜像文件）：`single_agent/rail/mod.rs`
+# 整文件除名——其中的 `AgentRef::as_duplex_host_agent` 及其 override 随
+# `duplex` feature 门控（`#[cfg(feature = "duplex")]`），本层的粗口径 grep 不剥 cfg。
+# 已知粗糙面：该文件内其余位置若出现 `crate::duplexagent` 亦不会被拦（留白——
+# cfg 感知门禁待 P4 关 `duplexagent` 模块时一并做）。
+grep -rn 'crate::duplexagent' single_agent | grep -v -e 'single_agent/rail/mod.rs'
 ```
 
 （2026-10-08 现状：断言一/二/三（除名后）/四/十/十一/**十四**/**十五**生产零命中
@@ -400,6 +412,17 @@ grep -rnE "crate::single_agent" controller \
 ——后两件均为 2026-10-08 新增/扩面，controller 一件把 §3 注记的成对例外写成**逐行
 白名单判定**（黑名单 + 白名单双判，含扫描面自检）。）
 
+（**2026-10-10 现状（E 批 `54a5746`）**：新增**断言十六**（`single_agent` 不得命名
+`duplexagent`，文件级除名 `single_agent/rail/mod.rs`）——E 批消除了第 4 层带内
+**反向**边 `single_agent → duplexagent` 的 4 处生产命中（3 处彻底消除、1 处随
+`duplex` feature 门控），而**这条反向边此前无任何断言把守**（靠 §1「带内互引合法」
+笼统覆盖，断言九只守 `crate::multi_agent`、断言三只守 duplexagent → a2a）。
+断言十六现为生产零命中（除名后）。门禁仍为**五件**——断言十六落在
+`arch_multi_agent_layers.rs` 内（该件本就是第 4 层带的门禁），未新增文件。
+`Cargo.toml` 同时新增 `duplex` 刀（并入 `default`；仅门控声明点，`lib.rs:35` 的
+`pub mod duplexagent` 与 9 个调用点待 P4 随刀门控，故 `--no-default-features`
+暂不能整体通过编译）。）
+
 （2026-09-30 §5.1–§5.3/§5.6 实施后：断言一生产零命中——余 test-gated
 共入回归引用 1 处 + #7 store 测试 12 处；断言二命中 #4（session→workflow，
 §5.5 延后）。同日规则一修订：controller 归入第 3 层，断言一/二口径相应
@@ -408,7 +431,7 @@ grep -rnE "crate::single_agent" controller \
 `hupii_docs/skills/openjiuwen-core-rule-check/`（2026-10-08 起**正本在仓内**
 `.claude/skills/openjiuwen-core-rule-check/`，hupii_docs 侧转为归档副本），含断言六 controller 上行、
 断言七端口自身上行）新命中：断言三 → #10、断言六 → #9、断言七-端口 →
-#11。断言范围仅限非 `jiuwen-` 前缀模块。2026-10-03 随 C34.5 拍板新增断言八（`workflow/components → single_agent` 豁免的边界：豁免不外溢到 engine/门面）。**同日五次拍板新增断言九**（§3 注记第 1 行的第 4 层带内边之边界：`multi_agent → single_agent` 合法，反向与横向均不合法；`multi_agent` 未落地，当前应零命中）。**2026-10-03 M02 后**：断言一/二/四的端口口径由 `global_tool_registry` 扩为 `global_(tool|resource)_registry`（旧路径经 `lib.rs` re-export 仍在，两名字都要盯），断言七-端口随 #11 处置转环闭；port 文件本身新增机器门禁 `tests/arch_multi_agent_layers.rs::port_must_not_depend_on_upper_layers`（含 `single_agent` 三型白名单，D9）。**2026-10-04**：随 `memory` 层位生效（D4）新增**断言十/十一**（`crate::memory` 的上行依赖黑名单 + harness 成环黑名单），配套机器门禁 `tests/arch_memory_layers.rs`（复刻 `arch_multi_agent_layers` 的源码扫描形状，另含白名单断言十二/十三）；`memory` 内部三块（`long_term` / `graph` / `lite`）互为**模块内子模块依赖**，不受本组断言约束。）**2026-10-05**：随存储面归位（《jiuwen-core-存储血统与命名对照》W 批 D1/D7）**扩充断言一黑名单**，补入 `memory` 与 `multi_agent_bridge`（此前口径遗漏——`memory` 是第 2 层却未列入，归位后 `store` 命名 `memory` 的诱惑真实存在）。同时 `tests/arch_memory_layers.rs` 的白名单断言十二**口径不变**（`crate::store` 早已在白名单内，归位后 memory 对它的引用只是变多）。
+#11。断言范围仅限非 `jiuwen-` 前缀模块。2026-10-03 随 C34.5 拍板新增断言八（`workflow/components → single_agent` 豁免的边界：豁免不外溢到 engine/门面）。**同日五次拍板新增断言九**（§3 注记第 1 行的第 4 层带内边之边界：`multi_agent → single_agent` 合法，反向与横向均不合法；`multi_agent` 未落地，当前应零命中）。**2026-10-03 M02 后**：断言一/二/四的端口口径由 `global_tool_registry` 扩为 `global_(tool|resource)_registry`（旧路径经 `lib.rs` re-export 仍在，两名字都要盯），断言七-端口随 #11 处置转环闭；port 文件本身新增机器门禁 `tests/arch_multi_agent_layers.rs::port_must_not_depend_on_upper_layers`（含 `single_agent` 三型白名单，D9）。**2026-10-04**：随 `memory` 层位生效（D4）新增**断言十/十一**（`crate::memory` 的上行依赖黑名单 + harness 成环黑名单），配套机器门禁 `tests/arch_memory_layers.rs`（复刻 `arch_multi_agent_layers` 的源码扫描形状，另含白名单断言十二/十三）；`memory` 内部三块（`long_term` / `graph` / `lite`）互为**模块内子模块依赖**，不受本组断言约束。）**2026-10-05**：随存储面归位（《jiuwen-core-存储血统与命名对照》W 批 D1/D7）**扩充断言一黑名单**，补入 `memory` 与 `multi_agent_bridge`（此前口径遗漏——`memory` 是第 2 层却未列入，归位后 `store` 命名 `memory` 的诱惑真实存在）。同时 `tests/arch_memory_layers.rs` 的白名单断言十二**口径不变**（`crate::store` 早已在白名单内，归位后 memory 对它的引用只是变多）。**2026-10-10（E 批 `54a5746`）**：新增**断言十六**（`single_agent` 不得命名 `duplexagent`，文件级除名 `single_agent/rail/mod.rs`，落在 `arch_multi_agent_layers.rs` 内——门禁仍为五件）。该断言补的是一个**此前的门禁空白**：第 4 层带内**反向**边 `single_agent → duplexagent` 一直只靠 §1「带内互引合法」笼统覆盖，断言九（只守 `crate::multi_agent`）与断言三（只守 duplexagent → a2a）都不拦它。同批消除该边 4 处生产命中——见 §3 注记第 1 行的沿革（判据收窄）与 §4 的 `duplexagent / single_agent` 行。
 
 ## §7 修改流程约束
 

@@ -15,6 +15,10 @@
 //! 4. 带内边的边界：`multi_agent/**` 可引用 `crate::single_agent` / `crate::agents`，
 //!    但不得横向引用 `crate::duplexagent`；反向（`single_agent` / `duplexagent`
 //!    引用 `crate::multi_agent`）同样禁止——即「带内只留一条边」。
+//! 5. （2026-10-10 E 批新增 = 规则 §6 断言十六）`single_agent/**` 不得命名
+//!    `crate::duplexagent`——例外仅 `src/single_agent/rail/mod.rs` 整文件除名
+//!    （其中的 `AgentRef::as_duplex_host_agent` 随 `duplex` feature 门控，
+//!    粗口径扫描不剥 feature cfg）。
 
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -185,6 +189,77 @@ fn intra_band_edge_must_not_leak_backwards() {
         violations.is_empty(),
         "带内边反向外溢（规则 §6 断言九，{} 处）：\n{}",
         violations.len(),
+        violations.join("\n")
+    );
+}
+
+/// 断言 5（= 规则 §6 断言十六，2026-10-10 E 批）：`single_agent` 不得命名
+/// `crate::duplexagent`。
+///
+/// 第 4 层带内**反向**边此前**无任何门禁**——它靠规则 §1「带内互引合法」笼统
+/// 覆盖，故断言 4（只守 `crate::multi_agent`）与 `arch_*.rs` 其余各件都不拦它。
+/// E 批（`54a5746`）把 4 处生产命中清成「3 处彻底消除 + 1 处随 `duplex` feature
+/// 门控」，本断言即那道边界。
+///
+/// **例外为文件级**（形状同规则 §6 断言三的三个 Java 镜像文件）：
+/// `src/single_agent/rail/mod.rs` 整文件除名——其中的
+/// `AgentRef::as_duplex_host_agent` 及其唯一 override 随
+/// `#[cfg(feature = "duplex")]` 门控，而 `code_lines()` 只截 `#[cfg(test)]`、
+/// 不剥 feature cfg。已知粗糙面：该文件内其余位置若出现 `crate::duplexagent`
+/// 亦不会被拦（留白——cfg 感知门禁待 P4 关 `duplexagent` 模块时一并做）。
+#[test]
+fn single_agent_must_not_name_duplexagent() {
+    /// 例外：`AgentRef::as_duplex_host_agent` 的声明所在文件（见上）。
+    const EXCEPTED: &[&str] = &["src/single_agent/rail/mod.rs"];
+
+    let mut files = Vec::new();
+    rust_files(&manifest().join("src/single_agent"), &mut files);
+
+    // 扫描面自检：目录若被搬走或改名，本断言不得静默通过——按**名字**锚定
+    // 两个关键文件（E 批的主战场 `rail_writeback.rs` 与例外文件 `rail/mod.rs`），
+    // 比按数量锚定稳。
+    let rels: Vec<String> = files
+        .iter()
+        .map(|f| {
+            f.strip_prefix(manifest())
+                .unwrap_or(f)
+                .to_string_lossy()
+                .replace('\\', "/")
+        })
+        .collect();
+    for anchor in ["src/single_agent/rail_writeback.rs", "src/single_agent/rail/mod.rs"] {
+        assert!(
+            rels.iter().any(|r| r == anchor),
+            "扫描面异常：{anchor} 未落在扫描集内（实得 {} 个 .rs），门禁失去意义",
+            rels.len()
+        );
+    }
+
+    let mut violations = Vec::new();
+    for file in &files {
+        let rel = file
+            .strip_prefix(manifest())
+            .unwrap_or(file)
+            .to_string_lossy()
+            .replace('\\', "/");
+        if EXCEPTED.contains(&rel.as_str()) {
+            continue;
+        }
+        let src =
+            fs::read_to_string(file).unwrap_or_else(|e| panic!("read {}: {e}", file.display()));
+        for (lineno, line) in code_lines(&src) {
+            if line.contains("crate::duplexagent") {
+                violations.push(format!("{rel}:{lineno}: {line}"));
+            }
+        }
+    }
+
+    assert!(
+        violations.is_empty(),
+        "single_agent 命名了 duplexagent（规则 §6 断言十六，{} 处；\
+         例外仅 {}）：\n{}",
+        violations.len(),
+        EXCEPTED.join(" / "),
         violations.join("\n")
     );
 }

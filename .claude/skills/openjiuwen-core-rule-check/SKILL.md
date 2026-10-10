@@ -52,7 +52,8 @@ bash .claude/skills/openjiuwen-core-rule-check/check.sh
 
 配套**机器门禁**（`cargo test -p openjiuwen-core` 即跑，权威口径：过滤注释 +
 在首个 `#[cfg(test)]` 处截断）：`tests/arch_store_layers.rs`（断言一）、
-`arch_memory_layers.rs`（十~十三）、`arch_multi_agent_layers.rs`（multi_agent 四条 + 端口 D9 白名单）、
+`arch_memory_layers.rs`（十~十三）、`arch_multi_agent_layers.rs`（multi_agent 四条 + 端口 D9 白名单 +
+**断言十六**：`single_agent` 不得命名 `duplexagent`，文件级除名 `single_agent/rail/mod.rs`，2026-10-10 新增）、
 `arch_graph_independence.rs`（**断言十四**：graph 不得依赖第 3 层及以上）、
 `arch_controller_layers.rs`（**断言十五**：controller 层界 + 成对例外四型白名单，2026-10-08 新增）。
 

@@ -45,6 +45,10 @@ show() {
 #   ③ 第二轮：operator 定第 3 层、sys_operation / plugin 定第 1 层；
 #      #8/#9/#10 三条存量边全部收编（§3 注记），断言三除名、断言六加白名单，
 #      新增断言十五（controller 层界，配套 tests/arch_controller_layers.rs）。
+# ---- 2026-10-10 修订（E 批 54a5746）：
+#   新增断言十六（single_agent 不得命名 duplexagent，文件级除名
+#   single_agent/rail/mod.rs）——补齐第 4 层带内【反向】边此前的门禁空白；
+#   配套 tests/arch_multi_agent_layers.rs::single_agent_must_not_name_duplexagent。
 
 echo "== 断言一 第1层(tools/models/store/sys_operation/plugin)不得依赖第2层及以上"
 show 断言一 \
@@ -120,8 +124,19 @@ show 断言十五 \
   'crate::(graph|operator|duplexagent|multi_agent|workflow|agents|a2a|runner|remote_agent_access|global_(tool|resource|model)_registry|multi_agent_bridge|jiuwen_)' \
   controller
 
+echo "== 断言十六 single_agent 不得命名 duplexagent（2026-10-10 E 批；"
+echo "   机器门禁 tests/arch_multi_agent_layers.rs::single_agent_must_not_name_duplexagent）"
+echo "   ——第4层带内【反向】边，此前无任何断言把守（断言九只守 multi_agent、"
+echo "   断言三只守 duplexagent→a2a）。E 批消除 4 处生产命中（3 处彻底消除、"
+echo "   1 处随 duplex feature 门控）；唯一例外为文件级除名 single_agent/rail/mod.rs"
+echo "   （其中的 AgentRef::as_duplex_host_agent 随 #[cfg(feature=\"duplex\")] 门控，"
+echo "   本粗口径 grep 不剥 feature cfg——已知粗糙面，留白见规则 §6 断言十六）。"
+XRE='single_agent/rail/mod.rs' \
+  show 断言十六 'crate::duplexagent' single_agent
+
 echo "完成。PROD>0 的断言即违例；TEST 命中核对规则文档 §5 是否在案；"
 echo "拍板合法边（§3 注记）：session→store、session→models、store→models、"
 echo "models→tools::tool_info::{ToolInfo,McpToolInfo}、controller↔single_agent（四型）、"
 echo "duplexagent 三文件的 a2a client 面、workflow/components→single_agent（仅 components/）。"
 echo "graph 的上行边已于 2026-10-08 作废；#8/#9/#10 同日全部收编关单（规则 §5）。"
+echo "single_agent→duplexagent 的反向带内边已于 2026-10-10（E 批）消除，见断言十六。"
