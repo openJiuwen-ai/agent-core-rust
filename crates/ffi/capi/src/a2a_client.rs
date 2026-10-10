@@ -1,13 +1,19 @@
-//! A2A client C ABI surface — handle-less by design.
+//! A2A client C ABI surface — config-carrier handle over the core attach entry.
 //!
-//! After 线 A, the remote-agent lifecycle lives entirely inside the core attach
-//! entry (`remote_agent_access::attach_remote_a2a_agent` owns card discovery,
-//! client construction, dedup/update by `device_id`, and registration), so
-//! there is no separate client handle to `new`/`update`/`close`/`free` here —
-//! those operations collapse into `attach` / `detach`. Every call `block_on`s
-//! the core async entry on the shared tokio runtime
-//! ([`crate::runtime::shared_runtime`]); like the agent invoke path, these
-//! functions must not be called from a tokio runtime worker thread.
+//! After 线 A, the remote-agent lifecycle (card discovery, client construction,
+//! device-id dedup/update, registration) lives inside the core attach entry
+//! (`remote_agent_access::attach_remote_a2a_agent`). The opaque
+//! [`OpenJiuwenA2aClient`] handle is therefore a **config carrier only**:
+//! `new` parses + validates + stores the [`RemoteA2aAttachConfig`] without
+//! touching the network or any registry; `attach` runs the core attach flow
+//! with the stored config. The handle owns no network resource, so `free`
+//! releases memory only and never detaches — an attached remote agent outlives
+//! the handle and is managed by its `agent_id` (see `detach`).
+//!
+//! Every attach/detach/discover call `block_on`s the core async entry on the
+//! shared tokio runtime ([`crate::runtime::shared_runtime`]); like the agent
+//! invoke path, these functions must not be called from a tokio runtime
+//! worker thread.
 
 use openjiuwen_core::a2a::client::discovery::card::well_known_agent_card_resolver::fetch_well_known_agent_card_with_tls;
 use openjiuwen_core::remote_agent_access::{
@@ -15,6 +21,32 @@ use openjiuwen_core::remote_agent_access::{
 };
 
 use crate::runtime::shared_runtime;
+
+/// Opaque A2A client handle: the parsed attach config, nothing else. `new`
+/// validates; `attach` clones the stored config into the core attach flow
+/// (`RemoteA2aAttachConfig` is a plain value — repeated attaches from one
+/// handle are the `device_id`-keyed in-place update).
+pub struct OpenJiuwenA2aClient {
+    config: RemoteA2aAttachConfig,
+}
+
+impl OpenJiuwenA2aClient {
+    /// Store a parsed attach config. The endpoint must be usable — a blank one
+    /// is rejected here rather than at attach time (fail fast at `new`,
+    /// mirroring `OpenJiuwenA2aServer::new`'s up-front validation).
+    pub fn new(config: RemoteA2aAttachConfig) -> Result<Self, String> {
+        if config.endpoint.trim().is_empty() {
+            return Err("a2a client new: endpoint must not be empty".to_string());
+        }
+        Ok(Self { config })
+    }
+
+    /// Run the core attach flow with the stored config; returns the resolved
+    /// agent id. Repeatable — the core dedups/updates by `device_id`.
+    pub fn attach(&self) -> Result<String, String> {
+        attach(self.config.clone())
+    }
+}
 
 /// Parse the attach config JSON (`RemoteA2aAttachConfig`; `endpoint` required,
 /// the rest optional — see the header for the field list).
@@ -86,9 +118,30 @@ mod tests {
     }
 
     #[test]
-    fn attach_rejects_blank_endpoint_without_network() {
+    fn client_new_rejects_blank_endpoint() {
         let config = parse_attach_config(serde_json::json!({"endpoint": "  "})).unwrap();
-        assert!(attach(config).is_err());
+        assert!(OpenJiuwenA2aClient::new(config).is_err());
+        let config = parse_attach_config(serde_json::json!({"endpoint": "http://h:1"})).unwrap();
+        assert!(OpenJiuwenA2aClient::new(config).is_ok());
+    }
+
+    #[test]
+    fn client_attach_uses_the_stored_config() {
+        // A closed localhost port: the core attach flow fails fast with a
+        // connection error, proving the stored config (not some other state)
+        // drives the call. No external network is touched.
+        let config = parse_attach_config(serde_json::json!({
+            "endpoint": "http://127.0.0.1:9",
+            "device_id": "capi-client-test-dev",
+            "fetch_timeout_secs": 2,
+        }))
+        .unwrap();
+        let client = OpenJiuwenA2aClient::new(config).unwrap();
+        let err = client.attach().unwrap_err();
+        assert!(
+            err.contains("http://127.0.0.1:9"),
+            "attach error must carry the stored endpoint: {err}"
+        );
     }
 
     #[test]
