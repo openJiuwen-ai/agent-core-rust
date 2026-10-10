@@ -1,6 +1,7 @@
 // A2A loopback demo (方案一 线 B C ABI): start a local A2A server, then drive
-// the client surface against it — discover_card, attach (with device_id),
-// re-attach (update), detach, and a second detach expecting NOT_FOUND.
+// the client surface against it — discover_card, client_new (config handle),
+// attach (with device_id), re-attach from the same handle (update), detach, a
+// second detach expecting NOT_FOUND, and client_free (which never detaches).
 //
 // The server executor resolves the agent per request; this demo never sends
 // A2A messages, so no local agent needs to be registered — attach only fetches
@@ -107,12 +108,20 @@ int main() {
     }
     openjiuwen_owned_json_free(&card);
 
-    // 3. attach with a device_id (SoftBus stand-in) -> returns {"agent_id": ...}.
+    // 3. client_new (config carrier, no network) -> attach with the handle
+    // (with device_id as a SoftBus stand-in) -> returns {"agent_id": ...}.
     const std::string attach_config = std::string(R"({"endpoint": ")") + kEndpoint +
                                       R"(", "device_id": "softbus-device-001"})";
+    openjiuwen_a2a_client* client = nullptr;
+    if (openjiuwen_a2a_client_new(json_view(attach_config), &client, &error.inner) !=
+        OPENJIUWEN_STATUS_OK) {
+        error.print("openjiuwen_a2a_client_new");
+        openjiuwen_a2a_server_free(server);
+        return 1;
+    }
     openjiuwen_owned_json attached = {};
     std::string agent_id;
-    if (openjiuwen_a2a_client_attach(json_view(attach_config), &attached, &error.inner) ==
+    if (openjiuwen_a2a_client_attach(client, &attached, &error.inner) ==
         OPENJIUWEN_STATUS_OK) {
         print_json("[3] attached: ", attached);
         // Minimal {"agent_id": "..."} extraction — demo only, real callers
@@ -132,9 +141,10 @@ int main() {
     }
     openjiuwen_owned_json_free(&attached);
 
-    // 4. Re-attach with the same device_id: in-place update, must succeed.
+    // 4. Re-attach from the same handle: the stored config carries the same
+    // device_id, so this is the in-place update path and must succeed.
     openjiuwen_owned_json reattached = {};
-    if (openjiuwen_a2a_client_attach(json_view(attach_config), &reattached, &error.inner) ==
+    if (openjiuwen_a2a_client_attach(client, &reattached, &error.inner) ==
         OPENJIUWEN_STATUS_OK) {
         print_json("[4] re-attached (update): ", reattached);
     } else {
@@ -164,13 +174,19 @@ int main() {
         std::cerr << "[5/6] skipped: no agent_id from attach\n";
     }
 
-    // 7. Server shutdown: stop -> free.
+    // 7. Free the client handle. free releases the handle ONLY — it never
+    // detaches (the remote agent was already detached above; had it not been,
+    // it would stay registered and callable).
+    openjiuwen_a2a_client_free(client);
+    std::cout << "[7] client handle freed (detach is not implied by free)\n";
+
+    // 8. Server shutdown: stop -> free.
     if (openjiuwen_a2a_server_stop(server, &error.inner) != OPENJIUWEN_STATUS_OK) {
         error.print("openjiuwen_a2a_server_stop");
         ++failures;
     }
     openjiuwen_a2a_server_free(server);
-    std::cout << "[7] server stopped and freed\n";
+    std::cout << "[8] server stopped and freed\n";
 
     if (failures == 0) {
         std::cout << "A2A loopback demo: all steps passed\n";

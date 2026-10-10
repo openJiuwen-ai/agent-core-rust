@@ -238,13 +238,15 @@ jiuwen-va/
    - attach 后主动 `discover_card`；
    - Card、READY、ERROR、OFFLINE 等状态回调。
 
-   **已实现（最小版）**：`crates/openjiuwen-capi/src/a2a_client.rs`，无独立 client handle——线 A 之后 client 生命周期完全在 core 的 attach 入口内部（Card 拉取、client 构建、`device_id` 去重/update、注册一体完成），因此 `new/update/close/free` 合并为：
+   **已实现（最小版，V5 调整）**：`crates/openjiuwen-capi/src/a2a_client.rs`。client 生命周期（Card 拉取、client 构建、`device_id` 去重/update、注册）仍在 core 的 attach 入口内部，但按 SA 侧设计，`new`/`free` 已独立为 handle 接口（V5 的有意不兼容变更）：
 
-   - `openjiuwen_a2a_client_attach(config_json, out owned_json /* {"agent_id": ...} */, out error)`：反序列化 `RemoteA2aAttachConfig` 后 `block_on` 调用 core `attach_remote_a2a_agent`；同一 `device_id` 重复 attach 即 update；
-   - `openjiuwen_a2a_client_detach(agent_id, out error)`：未注册返回 `NOT_FOUND`；
-   - `openjiuwen_a2a_client_discover_card(endpoint, out owned_json /* card JSON */, out error)`：只拉 Card 不注册。
+   - `openjiuwen_a2a_client_new(config_json, out handle, out error)`：新建 opaque client handle——**配置载体**，承载 `RemoteA2aAttachConfig` 全量字段（endpoint/card_path/device_id/agent_id/auth/TLS）；只解析 + 校验 + 保存，**不触网、不注册**；endpoint 空白返回 `INVALID_ARGUMENT`；
+   - `openjiuwen_a2a_client_attach(handle, out owned_json /* {"agent_id": ...} */, out error)`：**签名已从 `(config_json, ...)` 改为吃 handle**；用 handle 里存的配置执行 core `attach_remote_a2a_agent` 流程（拉名片→注册，成功即 READY，语义不变）；同一 handle 可重复 attach，即 `device_id` 去重/update 路径；
+   - `openjiuwen_a2a_client_free(handle)`：新增，销毁 handle。**free 不隐式 detach**——handle 只是配置载体，core 里的 attach 状态由 `device_id`/`agent_id` 管理，已 attach 的远端 Agent 不受 free 影响，需 `detach` 清理；
+   - `openjiuwen_a2a_client_detach(agent_id, out error)`：不变（close 语义并入 detach）；未注册返回 `NOT_FOUND`；
+   - `openjiuwen_a2a_client_discover_card(endpoint, out owned_json /* card JSON */, out error)`：不变（独立探测入口，与 handle 无关）。
 
-   READY/ERROR 不做回调，由 attach 的同步返回表达（Card 成功 + 注册完成即 READY）；OFFLINE 由 SA 在 `onNodeOffline` 时主动调用 detach 驱动。三个函数都会 block 调用线程直到 core 调用返回，且不能在 tokio runtime worker 线程（如 tool invoke 回调）内调用。
+   READY/ERROR 不做回调，由 attach 的同步返回表达（Card 成功 + 注册完成即 READY）；OFFLINE 由 SA 在 `onNodeOffline` 时主动调用 detach 驱动。attach/detach/discover_card 会 block 调用线程直到 core 调用返回，且不能在 tokio runtime worker 线程（如 tool invoke 回调）内调用。
 
 3. **ABI 边界约定**
    - 使用 opaque handle，不暴露 Rust A2A 类型；
@@ -360,8 +362,10 @@ jiuwen-va / jiuwenva-sa
 | `jiuwen-va` SA 宿主 | `build_endpoint` | 待新增 | 从发现结果生成 HTTP 地址 |
 | C API | `openjiuwen_a2a_server_new/start/stop/free` | 已实现（最小版） | 管理本地 A2A Server（new 存配置，start spawn serve，stop/free 优雅停止） |
 | C API | `openjiuwen_a2a_server_set_executor` | 已实现（并入 start） | Executor 由 `openjiuwen_a2a_server_start(handle, agent_id, ...)` 按 agent_id 构建，无独立入口 |
-| C API | `openjiuwen_a2a_client_new/update/close/free` | 已实现（并入 attach/detach） | client 生命周期在 core attach 内部，无独立 client handle |
-| C API | `openjiuwen_a2a_client_attach/detach` | 已实现（最小版） | 将 Client 注册到/移出 Core（attach 返回 `{"agent_id": ...}`，detach 未注册返回 NOT_FOUND） |
+| C API | `openjiuwen_a2a_client_new` / `openjiuwen_a2a_client_free` | 已实现（最小版） | 配置载体 handle：new 只解析校验保存不触网；free 仅释放 handle，不隐式 detach |
+| C API | `openjiuwen_a2a_client_update` | 已实现（并入 attach） | 同一 `device_id`（或同一 handle）重复 attach 即 update，失败保留旧注册 |
+| C API | `openjiuwen_a2a_client_close` | 已实现（并入 detach） | 连接/会话随 detach 一并释放 |
+| C API | `openjiuwen_a2a_client_attach/detach` | 已实现（最小版） | attach 吃 handle、将 Client 注册到 Core（返回 `{"agent_id": ...}`）；detach 未注册返回 NOT_FOUND |
 | C API | `openjiuwen_a2a_client_discover_card` | 已实现（最小版） | 只拉取 Agent Card 不注册 |
 | Core | `remote_agent_registry` / `A2aCapableRemoteAgent` | 现有 | 注册和调用远端 Agent 的基础能力 |
 | Core | `attach_remote_a2a_agent` / `detach_remote_a2a_agent` | 已实现（最小版） | 供 capi attach/detach 调用：主动拉取 Card、构建并注册/注销远端 Agent |
@@ -514,12 +518,13 @@ bundle.json
 
 - `crates/openjiuwen-capi/include/openjiuwen/openjiuwen.h:65-71,142-236`：Runtime、Agent、Tool、Stream 的现有 C ABI（opaque typedef 与函数声明）。
 - `crates/openjiuwen-capi/src/lib.rs:63-316`：现有 C ABI 实现（错误处理惯例：`boundary` + status code + `openjiuwen_error` 输出参数）。
-- `crates/openjiuwen-capi/include/openjiuwen/openjiuwen.h:484-521`：A2A Server C ABI 声明（`openjiuwen_a2a_server_new/start/stop/free`）与线程、所有权、销毁顺序约定。
-- `crates/openjiuwen-capi/include/openjiuwen/openjiuwen.h:523-566`：A2A Client C ABI 声明（`openjiuwen_a2a_client_attach/detach/discover_card`，无独立 client handle）。
-- `crates/openjiuwen-capi/src/lib.rs:1436-1566`：A2A Server/Client C ABI 实现（extern 包装）。
+- `crates/openjiuwen-capi/include/openjiuwen/openjiuwen.h:485-522`：A2A Server C ABI 声明（`openjiuwen_a2a_server_new/start/stop/free`）与线程、所有权、销毁顺序约定。
+- `crates/openjiuwen-capi/include/openjiuwen/openjiuwen.h:524-584`：A2A Client C ABI 声明（`openjiuwen_a2a_client_new/attach/detach/discover_card/free`）——handle 为配置载体，`free` 不隐式 detach 的约定写在注释块。
+- `crates/openjiuwen-capi/src/lib.rs:1436-1553`：A2A Server C ABI 实现（extern 包装）；`:1555-1648`：A2A Client C ABI 实现（new/free + attach 吃 handle 的签名）。
 - `crates/openjiuwen-capi/src/a2a_server.rs`：Server opaque handle——`new` 校验配置、`start` spawn `serve_with_shutdown`、`stop` oneshot 优雅停机并等待、`free` 隐式 stop。
-- `crates/openjiuwen-capi/src/a2a_client.rs`：attach/detach/discover_card 对 core 线 A 入口与 well-known Card 拉取的薄封装（共享 runtime `block_on`）。
+- `crates/openjiuwen-capi/src/a2a_client.rs:29-50`：`OpenJiuwenA2aClient` 配置载体 handle（`new` 校验保存、`attach` 用存储配置跑 core attach）；`:53-88`：parse/attach/detach/discover_card 对 core 线 A 入口与 well-known Card 拉取的薄封装（共享 runtime `block_on`）。
 - `crates/openjiuwen-capi/src/runtime.rs:12-23`：A2A 面使用的进程共享 tokio runtime（`shared_runtime`，参照 JNI `TOKIO_RUNTIME` 先例）。
+- `crates/openjiuwen-capi/examples/cpp/a2a_loopback.cpp`：loopback 示例——server_new/start → discover_card → client_new → attach(handle) → 同 handle 重复 attach（update）→ detach ×2 → client_free → server_stop/free。
 
 ### C. `openjiuwen-core` A2A Client
 

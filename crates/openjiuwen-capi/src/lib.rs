@@ -13,6 +13,7 @@ mod runtime;
 mod trace;
 mod workflow;
 
+pub use a2a_client::OpenJiuwenA2aClient;
 pub use a2a_server::OpenJiuwenA2aServer;
 pub use abi::*;
 pub use agent::{OpenJiuwenAgentStream, OpenJiuwenReactAgent};
@@ -883,21 +884,70 @@ mod tests {
     }
 
     #[test]
-    fn a2a_client_attach_rejects_bad_config_json() {
+    fn a2a_client_new_rejects_bad_config_json() {
         unsafe {
             let mut error = OpenJiuwenError::default();
             let bad = br#"{"endpoint": 1}"#;
-            let mut output = OpenJiuwenOwnedJson::default();
-            let status = openjiuwen_a2a_client_attach(
+            let mut client = ptr::null_mut();
+            let status = openjiuwen_a2a_client_new(
                 OpenJiuwenJsonView {
                     data: bad.as_ptr(),
                     size: bad.len(),
                 },
-                &mut output,
+                &mut client,
                 &mut error,
             );
             assert_eq!(status, STATUS_INVALID_JSON);
+            assert!(client.is_null());
+            openjiuwen_error_free(&mut error);
+        }
+    }
+
+    #[test]
+    fn a2a_client_handle_lifecycle_over_abi() {
+        unsafe {
+            let mut error = OpenJiuwenError::default();
+            // Blank endpoint: new fails fast with INVALID_ARGUMENT.
+            let blank = br#"{"endpoint": "  "}"#;
+            let mut client = ptr::null_mut();
+            assert_eq!(
+                openjiuwen_a2a_client_new(
+                    OpenJiuwenJsonView {
+                        data: blank.as_ptr(),
+                        size: blank.len(),
+                    },
+                    &mut client,
+                    &mut error,
+                ),
+                STATUS_INVALID_ARGUMENT
+            );
+            assert!(client.is_null());
+
+            // A valid handle attaches with the stored config; against a closed
+            // localhost port the core flow fails (INTERNAL_ERROR) — the wiring
+            // reaches core, no external network involved.
+            let good = br#"{"endpoint": "http://127.0.0.1:9", "fetch_timeout_secs": 2}"#;
+            assert_eq!(
+                openjiuwen_a2a_client_new(
+                    OpenJiuwenJsonView {
+                        data: good.as_ptr(),
+                        size: good.len(),
+                    },
+                    &mut client,
+                    &mut error,
+                ),
+                STATUS_OK
+            );
+            let mut output = OpenJiuwenOwnedJson::default();
+            assert_eq!(
+                openjiuwen_a2a_client_attach(client, &mut output, &mut error),
+                STATUS_INTERNAL_ERROR
+            );
             assert!(output.data.is_null());
+
+            // free releases the handle only; free(null) is a no-op.
+            openjiuwen_a2a_client_free(client);
+            openjiuwen_a2a_client_free(ptr::null_mut());
             openjiuwen_error_free(&mut error);
         }
     }
@@ -1502,27 +1552,58 @@ pub unsafe extern "C" fn openjiuwen_a2a_server_free(server: *mut OpenJiuwenA2aSe
 }
 
 // ---------------------------------------------------------------------------
-// A2A client (线 B): no handle — the lifecycle lives in the core attach
-// registry, so attach/detach/discover_card are free functions keyed by config
-// / agent_id / endpoint.
+// A2A client (线 B): the opaque handle is a config carrier — `new` parses +
+// validates + stores the attach config (no network, no registry), `attach`
+// runs the core attach flow with the stored config, `free` releases the
+// handle only (never detaches; see the header). detach/discover_card stay
+// handle-less.
 // ---------------------------------------------------------------------------
 
 #[no_mangle]
-pub unsafe extern "C" fn openjiuwen_a2a_client_attach(
+pub unsafe extern "C" fn openjiuwen_a2a_client_new(
     config: OpenJiuwenJsonView,
+    output: *mut *mut OpenJiuwenA2aClient,
+    error: *mut OpenJiuwenError,
+) -> i32 {
+    boundary(error, || {
+        let output = output
+            .as_mut()
+            .ok_or_else(|| invalid("a2a client output is null"))?;
+        *output = ptr::null_mut();
+        let config = json_from_view(config).map_err(|message| (STATUS_INVALID_JSON, message))?;
+        let config = a2a_client::parse_attach_config(config)
+            .map_err(|message| (STATUS_INVALID_JSON, message))?;
+        let client = OpenJiuwenA2aClient::new(config)
+            .map_err(|message| (STATUS_INVALID_ARGUMENT, message))?;
+        *output = Box::into_raw(Box::new(client));
+        Ok(STATUS_OK)
+    })
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn openjiuwen_a2a_client_attach(
+    client: *mut OpenJiuwenA2aClient,
     output: *mut OpenJiuwenOwnedJson,
     error: *mut OpenJiuwenError,
 ) -> i32 {
     boundary(error, || {
-        let config = json_from_view(config).map_err(|message| (STATUS_INVALID_JSON, message))?;
-        let config = a2a_client::parse_attach_config(config)
-            .map_err(|message| (STATUS_INVALID_JSON, message))?;
-        let agent_id =
-            a2a_client::attach(config).map_err(|message| (STATUS_INTERNAL_ERROR, message))?;
+        let client = client
+            .as_ref()
+            .ok_or_else(|| invalid("a2a client is null"))?;
+        let agent_id = client
+            .attach()
+            .map_err(|message| (STATUS_INTERNAL_ERROR, message))?;
         write_json(output, &serde_json::json!({ "agent_id": agent_id }))
             .map_err(|message| (STATUS_INTERNAL_ERROR, message))?;
         Ok(STATUS_OK)
     })
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn openjiuwen_a2a_client_free(client: *mut OpenJiuwenA2aClient) {
+    if !client.is_null() {
+        drop(Box::from_raw(client));
+    }
 }
 
 #[no_mangle]

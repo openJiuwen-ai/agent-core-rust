@@ -69,6 +69,7 @@ typedef struct openjiuwen_workflow openjiuwen_workflow;
 typedef struct openjiuwen_component openjiuwen_component;
 typedef struct openjiuwen_prompt_hook openjiuwen_prompt_hook;
 typedef struct openjiuwen_a2a_server openjiuwen_a2a_server;
+typedef struct openjiuwen_a2a_client openjiuwen_a2a_client;
 
 typedef struct openjiuwen_runtime_options {
     uint32_t struct_size;
@@ -522,14 +523,24 @@ OPENJIUWEN_API void openjiuwen_a2a_server_free(openjiuwen_a2a_server* server);
 
 /* ---- A2A client (线 B) ----
  *
- * No client handle: the remote-agent lifecycle (card discovery, client
- * construction, device-id dedup/update, registration) lives inside the core
- * attach entry, so the C ABI collapses new/update/close/free into attach /
- * detach. All three functions BLOCK the caller until the core call returns;
- * the same no-runtime-worker-thread rule as the server surface applies.
+ * The opaque client handle is a CONFIG CARRIER: `new` parses + validates +
+ * stores the attach config without touching the network or any registry;
+ * `attach` runs the core attach flow (fetch card -> build client -> register)
+ * with the stored config. The remote-agent lifecycle itself (device-id
+ * dedup/update, registration) lives inside the core attach entry, keyed by
+ * `device_id` / `agent_id` — NOT by this handle.
  *
- * attach `config` JSON (RemoteA2aAttachConfig):
- *   {"endpoint": "http://<ip>:<port>",            // required
+ * Lifecycle: new -> attach (repeatable) -> [detach] -> free.
+ * `free` releases the handle only and NEVER detaches: an attached remote
+ * agent outlives the handle and keeps working; to remove it call
+ * `openjiuwen_a2a_client_detach(agent_id)` (typically on SoftBus
+ * onNodeOffline). Freeing a handle without detaching is a valid choice when
+ * the remote agent should stay registered. `attach`/`detach`/`discover_card`
+ * BLOCK the caller until the core call returns; the same
+ * no-runtime-worker-thread rule as the server surface applies.
+ *
+ * `new` `config` JSON (RemoteA2aAttachConfig):
+ *   {"endpoint": "http://<ip>:<port>",            // required, non-blank
  *    "card_path": "/.well-known/agent-card.json", // optional, this is the default
  *    "device_id": "...",                          // optional SoftBus id, dedup/update key
  *    "agent_id": "...",                           // optional; default: card name, then device_id
@@ -537,17 +548,24 @@ OPENJIUWEN_API void openjiuwen_a2a_server_free(openjiuwen_a2a_server* server);
  *    "verify_ssl": true,                          // optional, default true
  *    "ssl_cert": "/path/to/ca.pem",               // optional
  *    "fetch_timeout_secs": 30}                    // optional
- * On success `output` receives {"agent_id": "..."} (free with
+ * On attach success `output` receives {"agent_id": "..."} (free with
  * openjiuwen_owned_json_free). A repeated attach with the same `device_id`
- * updates the existing registration in place.
+ * updates the existing registration in place — re-attaching from one handle
+ * is the update path.
  *
- * READY/ERROR are reported synchronously through the return value (card fetched
- * + registered == READY); there are no status callbacks in this minimal
- * version. OFFLINE handling is driven by the SA: on SoftBus onNodeOffline, call
- * detach (NOT_FOUND if the agent is not registered), which unregisters the
- * remote agent from the core registry. */
-OPENJIUWEN_API openjiuwen_status openjiuwen_a2a_client_attach(
+ * READY/ERROR are reported synchronously through the attach return value (card
+ * fetched + registered == READY); there are no status callbacks in this
+ * minimal version. OFFLINE handling is driven by the SA: on SoftBus
+ * onNodeOffline, call detach (NOT_FOUND if the agent is not registered), which
+ * unregisters the remote agent from the core registry. */
+OPENJIUWEN_API openjiuwen_status openjiuwen_a2a_client_new(
     openjiuwen_json_view config,
+    openjiuwen_a2a_client** output,
+    openjiuwen_error* error);
+/* Runs the core attach flow with the handle's stored config. The handle stays
+ * usable afterwards (repeat calls are the device_id update path). */
+OPENJIUWEN_API openjiuwen_status openjiuwen_a2a_client_attach(
+    openjiuwen_a2a_client* client,
     openjiuwen_owned_json* output,
     openjiuwen_error* error);
 OPENJIUWEN_API openjiuwen_status openjiuwen_a2a_client_detach(
@@ -561,6 +579,9 @@ OPENJIUWEN_API openjiuwen_status openjiuwen_a2a_client_discover_card(
     openjiuwen_string_view endpoint,
     openjiuwen_owned_json* output,
     openjiuwen_error* error);
+/* Releases the handle ONLY — never detaches. An attached remote agent
+ * outlives the handle; call openjiuwen_a2a_client_detach to remove it. */
+OPENJIUWEN_API void openjiuwen_a2a_client_free(openjiuwen_a2a_client* client);
 
 #ifdef __cplusplus
 }
