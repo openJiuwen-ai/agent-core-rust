@@ -440,7 +440,7 @@ impl AbilityManager for BaseAbilityManager {
 
             if let Some(tool) = tool {
                 let invocation = match _session {
-                    Some(session) => tool.invoke_with_session(session, args).await,
+                    Some(session) => tool.invoke_with_channel(session, args).await,
                     None => tool.invoke(args).await,
                 };
                 match invocation {
@@ -548,7 +548,7 @@ impl AbilityManager for BaseAbilityManager {
         })?;
 
         let invocation = match session {
-            Some(session) => tool.invoke_with_session(session, args).await,
+            Some(session) => tool.invoke_with_channel(session, args).await,
             None => tool.invoke(args).await,
         };
         let result = match invocation {

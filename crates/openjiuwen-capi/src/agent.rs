@@ -82,9 +82,9 @@ impl openjiuwen_core::tools::Tool for InteractionTool {
         ))
     }
 
-    async fn invoke_with_session(
+    async fn invoke_with_channel(
         &self,
-        session: &openjiuwen_core::session::Session,
+        channel: &dyn openjiuwen_core::tools::ToolSessionChannel,
         inputs: serde_json::Value,
     ) -> Result<serde_json::Value, BaseError> {
         let feedback = inputs
@@ -99,7 +99,7 @@ impl openjiuwen_core::tools::Tool for InteractionTool {
         }
         let request_id = format!(
             "{}-interaction-{}-{}",
-            session.get_session_id(),
+            channel.channel_session_id(),
             self.agent_id,
             NEXT_INTERACTION_ID.fetch_add(1, Ordering::Relaxed)
         );
@@ -135,7 +135,7 @@ impl openjiuwen_core::tools::Tool for InteractionTool {
         let receiver = interaction_broker()
             .register(
                 request_id.clone(),
-                session.get_session_id().to_string(),
+                channel.channel_session_id().to_string(),
                 self.agent_id.clone(),
             )
             .map_err(|e| {
@@ -145,8 +145,8 @@ impl openjiuwen_core::tools::Tool for InteractionTool {
                 )
             })?;
         let mut request_guard = InteractionRequestGuard::new(request_id.clone());
-        if let Err(error) = session
-            .write_stream(OutputSchema::new("interaction", 0, event["data"].clone()))
+        if let Err(error) = channel
+            .emit_stream_chunk("interaction", 0, event["data"].clone())
             .await
         {
             return Err(openjiuwen_core::common::exception::build_error(
