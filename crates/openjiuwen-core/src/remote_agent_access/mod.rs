@@ -13,11 +13,16 @@ pub mod remoteclient;
 // 栈外零消费者，仅 runner/server_adapter（服务端桥）经 pub(crate) 取类型。
 pub(crate) mod dmq;
 
-// 平铺门面：duplexagent / jni 消费的 13 项（jni 9 项 + core 内消费的 4 个抽象）。
+// 平铺门面：duplexagent / jni 消费的 13 项（jni 9 项 + core 内消费的 4 个抽象），
+// 方案一线 A 的远端 A2A attach/detach 入口（供 capi 薄封装调用），以及线 C 的
+// Card 适配与 ability 生命周期 hook（expose/remove 入口在 duplexagent 侧——单向
+// 依赖规则禁止本模块回指 duplexagent，见模块 doc）。
 pub use remoteclient::{
-    get_remote_agent, register_remote_agent, set_final_output_flush_hook, unregister_remote_agent,
-    A2aCapableRemoteAgent,
-    A2aRemoteClient,
-    A2aTransportProvider, RemoteClient, RemoteClientConfig, RemoteClientFactory,
-    RemoteClientProvider, RemoteStreamFrame, ResolvedTransport, StreamingRemoteAgent,
+    attach_remote_a2a_agent, attached_agent_id_by_device, attached_remote_agent_ids,
+    attached_remote_card, detach_remote_a2a_agent, get_remote_agent, register_remote_agent,
+    remote_card_to_agent_card, remote_tool_name, set_final_output_flush_hook,
+    set_remote_ability_lifecycle_hook, unregister_remote_agent, A2aCapableRemoteAgent,
+    A2aRemoteClient, A2aTransportProvider, RemoteA2aAttachConfig, RemoteAbilityLifecycle,
+    RemoteClient, RemoteClientConfig, RemoteClientFactory, RemoteClientProvider,
+    RemoteStreamFrame, ResolvedTransport, StreamingRemoteAgent,
 };

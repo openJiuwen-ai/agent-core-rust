@@ -68,6 +68,7 @@ typedef struct openjiuwen_agent_stream openjiuwen_agent_stream;
 typedef struct openjiuwen_workflow openjiuwen_workflow;
 typedef struct openjiuwen_component openjiuwen_component;
 typedef struct openjiuwen_prompt_hook openjiuwen_prompt_hook;
+typedef struct openjiuwen_a2a_server openjiuwen_a2a_server;
 
 typedef struct openjiuwen_runtime_options {
     uint32_t struct_size;
@@ -477,6 +478,87 @@ OPENJIUWEN_API openjiuwen_status openjiuwen_workflow_run_stream(
     const openjiuwen_runtime* runtime,
     openjiuwen_json_view input,
     const openjiuwen_workflow_run_callbacks* callbacks,
+    openjiuwen_owned_json* output,
+    openjiuwen_error* error);
+
+/* ---- A2A server (SoftBus + HTTP A2A 方案一, 线 B) ----
+ *
+ * Threading: all four functions run on the calling thread; internally the
+ * serve task lives on a process-shared tokio runtime. `stop`/`free` BLOCK the
+ * caller until the serve task exits (graceful shutdown drains in-flight
+ * requests). None of these may be called from a tokio runtime worker thread
+ * (e.g. inside a tool invoke callback) — the internal block_on panics there.
+ *
+ * Lifecycle: new -> start -> stop -> free. `free` on a running server stops it
+ * implicitly. `stop` is idempotent (never-started / already-stopped is a
+ * no-op success); `start` on a running server fails with
+ * OPENJIUWEN_STATUS_INVALID_ARGUMENT. The handle is owned by the caller and
+ * must be freed exactly once with `openjiuwen_a2a_server_free`.
+ *
+ * `card_json` fields (see core build_card_from_json): "name", "description",
+ * "version", "skills", "capabilities", and the service address as either
+ * "endpoint" (full JSON-RPC URL, e.g. "http://<ip>:<port>/a2a/jsonrpc/") or a
+ * "supportedInterfaces" array of {"url","protocolBinding"}. Once started the
+ * server answers POST <bind_address>/a2a/jsonrpc/ and serves the card at
+ * GET <bind_address>/.well-known/agent-card.json.
+ *
+ * Note: `start` is non-blocking — a bind failure (e.g. port in use) happens
+ * inside the serve task and is reported by `stop`, not `start`. */
+OPENJIUWEN_API openjiuwen_status openjiuwen_a2a_server_new(
+    openjiuwen_string_view bind_address,
+    openjiuwen_json_view card_json,
+    openjiuwen_a2a_server** output,
+    openjiuwen_error* error);
+/* `agent_id` selects the local core agent that executes inbound A2A requests;
+ * it is resolved per request, so the agent may be registered after `start`. */
+OPENJIUWEN_API openjiuwen_status openjiuwen_a2a_server_start(
+    openjiuwen_a2a_server* server,
+    openjiuwen_string_view agent_id,
+    openjiuwen_error* error);
+OPENJIUWEN_API openjiuwen_status openjiuwen_a2a_server_stop(
+    openjiuwen_a2a_server* server,
+    openjiuwen_error* error);
+OPENJIUWEN_API void openjiuwen_a2a_server_free(openjiuwen_a2a_server* server);
+
+/* ---- A2A client (线 B) ----
+ *
+ * No client handle: the remote-agent lifecycle (card discovery, client
+ * construction, device-id dedup/update, registration) lives inside the core
+ * attach entry, so the C ABI collapses new/update/close/free into attach /
+ * detach. All three functions BLOCK the caller until the core call returns;
+ * the same no-runtime-worker-thread rule as the server surface applies.
+ *
+ * attach `config` JSON (RemoteA2aAttachConfig):
+ *   {"endpoint": "http://<ip>:<port>",            // required
+ *    "card_path": "/.well-known/agent-card.json", // optional, this is the default
+ *    "device_id": "...",                          // optional SoftBus id, dedup/update key
+ *    "agent_id": "...",                           // optional; default: card name, then device_id
+ *    "auth_headers": {"Authorization": "Bearer ..."},  // optional
+ *    "verify_ssl": true,                          // optional, default true
+ *    "ssl_cert": "/path/to/ca.pem",               // optional
+ *    "fetch_timeout_secs": 30}                    // optional
+ * On success `output` receives {"agent_id": "..."} (free with
+ * openjiuwen_owned_json_free). A repeated attach with the same `device_id`
+ * updates the existing registration in place.
+ *
+ * READY/ERROR are reported synchronously through the return value (card fetched
+ * + registered == READY); there are no status callbacks in this minimal
+ * version. OFFLINE handling is driven by the SA: on SoftBus onNodeOffline, call
+ * detach (NOT_FOUND if the agent is not registered), which unregisters the
+ * remote agent from the core registry. */
+OPENJIUWEN_API openjiuwen_status openjiuwen_a2a_client_attach(
+    openjiuwen_json_view config,
+    openjiuwen_owned_json* output,
+    openjiuwen_error* error);
+OPENJIUWEN_API openjiuwen_status openjiuwen_a2a_client_detach(
+    openjiuwen_string_view agent_id,
+    openjiuwen_error* error);
+/* Fetch a remote agent card from the well-known URI without registering
+ * anything. `output` receives the card JSON (free with
+ * openjiuwen_owned_json_free). TLS verification is on with the core defaults;
+ * per-agent TLS/auth belongs to the attach config. */
+OPENJIUWEN_API openjiuwen_status openjiuwen_a2a_client_discover_card(
+    openjiuwen_string_view endpoint,
     openjiuwen_owned_json* output,
     openjiuwen_error* error);
 

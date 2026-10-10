@@ -106,6 +106,13 @@ pub struct DuplexAbilityManager {
     /// a snapshot by [`list_tool_info`] (merged with `base`). Tool *instances*
     /// stay on the java `Runner.resourceMgr()`; dispatch bridge is a later cut.
     shared_tool_cards: Mutex<HashMap<String, ToolCard>>,
+    /// Late-registered remote-agent cards (方案一线 C: `add_agent_shared`).
+    /// Same `Arc::get_mut` impedance as `shared_tool_cards`, but unlike the
+    /// tool inbox these cards are bridged both ways: projected by
+    /// [`list_tool_info`] (LLM visibility) and consulted by
+    /// [`Self::get_ability`] — the `Ability::Agent` dispatch branch drives the
+    /// direct A2A path by `card.id()` (the remote-agent registry key).
+    shared_agent_cards: Mutex<HashMap<String, AgentCard>>,
 }
 
 impl DuplexAbilityManager {
@@ -118,6 +125,7 @@ impl DuplexAbilityManager {
             parallel_tool_execution_enabled: std::sync::atomic::AtomicBool::new(false),
             mcp_tool_adapter: DuplexMcpToolAdapter::new(),
             shared_tool_cards: Mutex::new(HashMap::new()),
+            shared_agent_cards: Mutex::new(HashMap::new()),
         }
     }
 
@@ -219,6 +227,35 @@ impl DuplexAbilityManager {
         shared.insert(key, card);
     }
 
+    /// `&self` variant of [`Self::add_agent`] for 方案一线 C (remote-agent
+    /// ability exposure after the agent is `Arc`-shared). Mirrors
+    /// [`Self::add_tool_shared`]'s inbox pattern, but agent cards are bridged
+    /// into dispatch too: [`Self::get_ability`] consults this inbox so the
+    /// `Ability::Agent` branch can drive the direct A2A path.
+    pub fn add_agent_shared(&self, card: AgentCard) {
+        // Same key rule as `ability_key` (name preferred, id fallback) so the
+        // inbox key matches the LLM-visible tool name.
+        let key = if card.name().trim().is_empty() {
+            card.id().to_string()
+        } else {
+            card.name().to_string()
+        };
+        let mut shared = self
+            .shared_agent_cards
+            .lock()
+            .expect("shared_agent_cards lock poisoned");
+        shared.insert(key, card);
+    }
+
+    /// Remove a late-registered remote-agent card by tool name (the inbox key).
+    pub fn remove_agent_shared(&self, tool_name: &str) -> bool {
+        self.shared_agent_cards
+            .lock()
+            .expect("shared_agent_cards lock poisoned")
+            .remove(tool_name)
+            .is_some()
+    }
+
     pub fn add_tool(&mut self, tool: Arc<dyn Tool>) -> AddAbilityResult {
         self.base.add_tool(tool)
     }
@@ -233,7 +270,17 @@ impl DuplexAbilityManager {
             .add_mcp_server(serde_json::to_value(&config).unwrap_or(Value::Null))
     }
     pub fn get_ability(&self, name: &str) -> Option<Ability> {
-        self.base.get_ability(name)
+        // The construction-time base registry wins; late-registered remote
+        // agent cards (shared inbox, 线 C) are the fallback so dispatch reaches
+        // the `Ability::Agent` direct-drive branch for them.
+        self.base.get_ability(name).or_else(|| {
+            self.shared_agent_cards
+                .lock()
+                .expect("shared_agent_cards lock poisoned")
+                .get(name)
+                .cloned()
+                .map(Ability::Agent)
+        })
     }
     pub fn list_all(&self) -> Vec<Ability> {
         self.base.list_all()
@@ -607,6 +654,17 @@ impl AbilityManager for DuplexAbilityManager {
                 infos.push(card.tool_info());
             }
         }
+        // 线 C: project late-registered remote-agent cards the same way
+        // (`AgentCard::tool_info` — name/description/input_params).
+        {
+            let shared = self
+                .shared_agent_cards
+                .lock()
+                .expect("shared_agent_cards lock poisoned");
+            for card in shared.values() {
+                infos.push(card.tool_info());
+            }
+        }
         dedupe_tool_infos_by_name(infos)
     }
 
@@ -836,6 +894,41 @@ mod tests {
         assert!(!m.is_parallel_tool_execution_enabled());
         assert!(m.get_mcp_async_task_result_sink().is_none());
         assert!(m.list_tool_info().is_empty());
+    }
+
+    /// 线 C: the shared agent-card inbox is bridged both ways — projected into
+    /// `list_tool_info` (LLM visibility) and resolved by `get_ability` (the
+    /// `Ability::Agent` dispatch branch), with the base registry winning on a
+    /// key collision.
+    #[test]
+    fn shared_agent_cards_are_visible_and_dispatchable() {
+        let mut dup = DuplexAbilityManager::new();
+        let card = AgentCard::new("remote-01", "navi-agent", "远端导航");
+        dup.add_agent_shared(card);
+
+        // LLM visibility.
+        let infos = dup.list_tool_info();
+        assert!(infos.iter().any(|t| t.name == "navi-agent"));
+
+        // Dispatch bridge: resolves as Ability::Agent with the registry-key id.
+        match dup.get_ability("navi-agent") {
+            Some(Ability::Agent(card)) => assert_eq!(card.id(), "remote-01"),
+            other => panic!("expected Ability::Agent, got {other:?}"),
+        }
+
+        // Base registry wins on a key collision.
+        dup.base_mut()
+            .add_agent(AgentCard::new("base-agent", "poi-agent", "本地"));
+        dup.add_agent_shared(AgentCard::new("remote-02", "poi-agent", "远端"));
+        match dup.get_ability("poi-agent") {
+            Some(Ability::Agent(card)) => assert_eq!(card.id(), "base-agent"),
+            other => panic!("expected base Ability::Agent, got {other:?}"),
+        }
+
+        // Removal.
+        assert!(dup.remove_agent_shared("navi-agent"));
+        assert!(dup.get_ability("navi-agent").is_none());
+        assert!(!dup.remove_agent_shared("navi-agent"));
     }
 
     #[test]

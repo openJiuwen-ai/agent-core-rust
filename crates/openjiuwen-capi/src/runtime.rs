@@ -1,7 +1,23 @@
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::Arc;
+use std::sync::{Arc, OnceLock};
 
 use crate::abi::OpenJiuwenRuntimeOptions;
+
+/// Process-shared multi-thread runtime for the A2A server/client C ABI surface
+/// (`a2a_server` / `a2a_client`). Those entry points take no
+/// `OpenJiuwenRuntime` handle — the SA may attach/detach a remote agent before
+/// any runtime exists — so they spawn / `block_on` here, the same pattern as
+/// the JNI bridge's crate-global `TOKIO_RUNTIME`. Deliberately multi-threaded:
+/// unlike `workflow_runtime`, nothing here has thread-affinity requirements.
+pub fn shared_runtime() -> &'static tokio::runtime::Runtime {
+    static RUNTIME: OnceLock<tokio::runtime::Runtime> = OnceLock::new();
+    RUNTIME.get_or_init(|| {
+        tokio::runtime::Builder::new_multi_thread()
+            .enable_all()
+            .build()
+            .unwrap_or_else(|e| panic!("shared tokio runtime build failed: {e}"))
+    })
+}
 
 pub struct RuntimeInner {
     pub runtime: tokio::runtime::Runtime,

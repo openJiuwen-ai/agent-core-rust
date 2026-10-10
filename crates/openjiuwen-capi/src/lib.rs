@@ -1,5 +1,7 @@
 //! Stable C ABI for `openjiuwen-core` plus header-only C++ wrappers.
 
+mod a2a_client;
+mod a2a_server;
 mod abi;
 mod agent;
 mod callback_tool;
@@ -11,6 +13,7 @@ mod runtime;
 mod trace;
 mod workflow;
 
+pub use a2a_server::OpenJiuwenA2aServer;
 pub use abi::*;
 pub use agent::{OpenJiuwenAgentStream, OpenJiuwenReactAgent};
 pub use component::OpenJiuwenComponent;
@@ -878,6 +881,71 @@ mod tests {
             openjiuwen_error_free(&mut error);
         }
     }
+
+    #[test]
+    fn a2a_client_attach_rejects_bad_config_json() {
+        unsafe {
+            let mut error = OpenJiuwenError::default();
+            let bad = br#"{"endpoint": 1}"#;
+            let mut output = OpenJiuwenOwnedJson::default();
+            let status = openjiuwen_a2a_client_attach(
+                OpenJiuwenJsonView {
+                    data: bad.as_ptr(),
+                    size: bad.len(),
+                },
+                &mut output,
+                &mut error,
+            );
+            assert_eq!(status, STATUS_INVALID_JSON);
+            assert!(output.data.is_null());
+            openjiuwen_error_free(&mut error);
+        }
+    }
+
+    #[test]
+    fn a2a_server_lifecycle_over_abi() {
+        unsafe {
+            let mut error = OpenJiuwenError::default();
+            let addr = b"127.0.0.1:0";
+            let card = br#"{"name":"capi-abi-test","endpoint":"http://127.0.0.1:9/a2a/jsonrpc/"}"#;
+            let mut server = ptr::null_mut();
+            assert_eq!(
+                openjiuwen_a2a_server_new(
+                    OpenJiuwenStringView {
+                        data: addr.as_ptr(),
+                        size: addr.len(),
+                    },
+                    OpenJiuwenJsonView {
+                        data: card.as_ptr(),
+                        size: card.len(),
+                    },
+                    &mut server,
+                    &mut error,
+                ),
+                STATUS_OK
+            );
+            let agent_id = b"capi-abi-test-agent";
+            let agent_id_view = OpenJiuwenStringView {
+                data: agent_id.as_ptr(),
+                size: agent_id.len(),
+            };
+            assert_eq!(
+                openjiuwen_a2a_server_start(server, agent_id_view, &mut error),
+                STATUS_OK
+            );
+            // Double start is rejected.
+            assert_eq!(
+                openjiuwen_a2a_server_start(server, agent_id_view, &mut error),
+                STATUS_INVALID_ARGUMENT
+            );
+            assert_eq!(
+                openjiuwen_a2a_server_stop(server, &mut error),
+                STATUS_OK
+            );
+            openjiuwen_a2a_server_free(server);
+            openjiuwen_error_free(&mut error);
+        }
+    }
 }
 
 // ---------------------------------------------------------------------------
@@ -1362,4 +1430,138 @@ pub unsafe extern "C" fn openjiuwen_workflow_run_stream(
         }
     }
     status
+}
+
+// ---------------------------------------------------------------------------
+// A2A server (SoftBus + HTTP A2A 方案一, 线 B)
+//
+// Thin wrapper over the core axum A2A server: `new` validates/stores config,
+// `start` spawns the serve task on the shared runtime, `stop` signals graceful
+// shutdown and awaits the serve task, `free` stops implicitly.
+// ---------------------------------------------------------------------------
+
+#[no_mangle]
+pub unsafe extern "C" fn openjiuwen_a2a_server_new(
+    bind_address: OpenJiuwenStringView,
+    card_json: OpenJiuwenJsonView,
+    output: *mut *mut OpenJiuwenA2aServer,
+    error: *mut OpenJiuwenError,
+) -> i32 {
+    boundary(error, || {
+        let output = output
+            .as_mut()
+            .ok_or_else(|| invalid("a2a server output is null"))?;
+        *output = ptr::null_mut();
+        let bind_address =
+            string_from_view(bind_address).map_err(|message| (STATUS_INVALID_ARGUMENT, message))?;
+        let card_json =
+            json_from_view(card_json).map_err(|message| (STATUS_INVALID_JSON, message))?;
+        let server = OpenJiuwenA2aServer::new(bind_address, card_json)
+            .map_err(|message| (STATUS_INVALID_ARGUMENT, message))?;
+        *output = Box::into_raw(Box::new(server));
+        Ok(STATUS_OK)
+    })
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn openjiuwen_a2a_server_start(
+    server: *mut OpenJiuwenA2aServer,
+    agent_id: OpenJiuwenStringView,
+    error: *mut OpenJiuwenError,
+) -> i32 {
+    boundary(error, || {
+        let server = server.as_ref().ok_or_else(|| invalid("a2a server is null"))?;
+        let agent_id =
+            string_from_view(agent_id).map_err(|message| (STATUS_INVALID_ARGUMENT, message))?;
+        server
+            .start(&agent_id)
+            .map_err(|message| (STATUS_INVALID_ARGUMENT, message))?;
+        Ok(STATUS_OK)
+    })
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn openjiuwen_a2a_server_stop(
+    server: *mut OpenJiuwenA2aServer,
+    error: *mut OpenJiuwenError,
+) -> i32 {
+    boundary(error, || {
+        let server = server.as_ref().ok_or_else(|| invalid("a2a server is null"))?;
+        server
+            .stop()
+            .map_err(|message| (STATUS_INTERNAL_ERROR, message))?;
+        Ok(STATUS_OK)
+    })
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn openjiuwen_a2a_server_free(server: *mut OpenJiuwenA2aServer) {
+    if !server.is_null() {
+        drop(Box::from_raw(server));
+    }
+}
+
+// ---------------------------------------------------------------------------
+// A2A client (线 B): no handle — the lifecycle lives in the core attach
+// registry, so attach/detach/discover_card are free functions keyed by config
+// / agent_id / endpoint.
+// ---------------------------------------------------------------------------
+
+#[no_mangle]
+pub unsafe extern "C" fn openjiuwen_a2a_client_attach(
+    config: OpenJiuwenJsonView,
+    output: *mut OpenJiuwenOwnedJson,
+    error: *mut OpenJiuwenError,
+) -> i32 {
+    boundary(error, || {
+        let config = json_from_view(config).map_err(|message| (STATUS_INVALID_JSON, message))?;
+        let config = a2a_client::parse_attach_config(config)
+            .map_err(|message| (STATUS_INVALID_JSON, message))?;
+        let agent_id =
+            a2a_client::attach(config).map_err(|message| (STATUS_INTERNAL_ERROR, message))?;
+        write_json(output, &serde_json::json!({ "agent_id": agent_id }))
+            .map_err(|message| (STATUS_INTERNAL_ERROR, message))?;
+        Ok(STATUS_OK)
+    })
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn openjiuwen_a2a_client_detach(
+    agent_id: OpenJiuwenStringView,
+    error: *mut OpenJiuwenError,
+) -> i32 {
+    boundary(error, || {
+        let agent_id =
+            string_from_view(agent_id).map_err(|message| (STATUS_INVALID_ARGUMENT, message))?;
+        if agent_id.trim().is_empty() {
+            return Err(invalid("a2a client detach: agent_id must not be empty"));
+        }
+        if openjiuwen_core::remote_agent_access::get_remote_agent(&agent_id).is_none() {
+            return Err((
+                STATUS_NOT_FOUND,
+                format!("a2a remote agent '{agent_id}' is not registered"),
+            ));
+        }
+        a2a_client::detach(&agent_id).map_err(|message| (STATUS_INTERNAL_ERROR, message))?;
+        Ok(STATUS_OK)
+    })
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn openjiuwen_a2a_client_discover_card(
+    endpoint: OpenJiuwenStringView,
+    output: *mut OpenJiuwenOwnedJson,
+    error: *mut OpenJiuwenError,
+) -> i32 {
+    boundary(error, || {
+        let endpoint =
+            string_from_view(endpoint).map_err(|message| (STATUS_INVALID_ARGUMENT, message))?;
+        if endpoint.trim().is_empty() {
+            return Err(invalid("a2a client discover_card: endpoint must not be empty"));
+        }
+        let body =
+            a2a_client::discover_card(&endpoint).map_err(|message| (STATUS_INTERNAL_ERROR, message))?;
+        write_json_bytes(output, &body).map_err(|message| (STATUS_INVALID_JSON, message))?;
+        Ok(STATUS_OK)
+    })
 }

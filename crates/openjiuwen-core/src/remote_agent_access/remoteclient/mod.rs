@@ -15,13 +15,25 @@
 //!   [`mq_remote_client`]
 //! - the agent registry (JNI-side `register_remote_agent` / `get_remote_agent`
 //!   bridge) lives in [`remote_agent_registry`]
+//! - [`attach`]: unified remote A2A attach/detach entry (SoftBus + HTTP A2A
+//!   方案一 §4.3 minimal cut; no Java gold)
+//! - [`card_adapter`]: remote A2A Agent Card → core `AgentCard` metadata
+//!   adapter (方案一线 C; no Java gold)
 
 mod a2a_capable_remote_agent;
+pub mod attach;
+pub mod card_adapter;
 pub mod mq_remote_client;
 mod remote_agent_registry;
 mod streaming_remote_agent;
 
 pub use a2a_capable_remote_agent::A2aCapableRemoteAgent;
+pub use attach::{
+    attach_remote_a2a_agent, attached_agent_id_by_device, attached_remote_agent_ids,
+    attached_remote_card, detach_remote_a2a_agent, set_remote_ability_lifecycle_hook,
+    RemoteA2aAttachConfig, RemoteAbilityLifecycle,
+};
+pub use card_adapter::{remote_card_to_agent_card, remote_tool_name};
 pub use mq_remote_client::{MqRemoteClient, MqRemoteClientProvider};
 pub use remote_agent_registry::{
     get_remote_agent, register_remote_agent, unregister_remote_agent,
