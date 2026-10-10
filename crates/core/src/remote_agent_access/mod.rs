@@ -46,3 +46,13 @@ pub use remoteclient::{
     A2aRemoteClient,
     A2aTransportProvider, ResolvedTransport, StreamingRemoteAgent,
 };
+
+// 方案一线 A/C 增量：远端 A2A attach/detach 入口（线 A，供 capi 薄封装调用）与
+// Card 适配、ability 生命周期 hook（线 C；expose/remove 入口在 duplexagent 侧
+// —— 单向依赖规则禁止本模块回指 duplexagent）。A2A 半边，随 `duplex_agent`。
+#[cfg(feature = "duplex_agent")]
+pub use remoteclient::{
+    attach_remote_a2a_agent, attached_agent_id_by_device, attached_remote_agent_ids,
+    attached_remote_card, detach_remote_a2a_agent, remote_card_to_agent_card, remote_tool_name,
+    set_remote_ability_lifecycle_hook, RemoteA2aAttachConfig, RemoteAbilityLifecycle,
+};

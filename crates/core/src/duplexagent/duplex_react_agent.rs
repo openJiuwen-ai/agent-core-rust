@@ -660,6 +660,22 @@ impl DuplexReActAgent {
         self.duplex_ability_manager.remove_tool_shared(name)
     }
 
+    /// `&self` exposure entries for 方案一线 C remote-agent cards — same
+    /// `Arc::get_mut` impedance as [`Self::add_tool_shared`]. The card lands in
+    /// the ability manager's shared agent-card inbox, which (unlike the tool
+    /// inbox) is bridged into dispatch: `Ability::Agent(card)` resolves
+    /// `card.id()` as the remote-agent registry key for the direct A2A path.
+    pub async fn add_agent_shared(&self, card: AgentCard) -> Result<(), BaseError> {
+        self.duplex_ability_manager.add_agent_shared(card);
+        Ok(())
+    }
+
+    /// Remove a late-exposed remote-agent card by its tool name (the inbox key).
+    pub async fn remove_agent_shared(&self, tool_name: &str) -> Result<(), BaseError> {
+        self.duplex_ability_manager.remove_agent_shared(tool_name);
+        Ok(())
+    }
+
     /// `&self` variant of [`BaseAgent::configure`] for the duplex JNI path.
     /// Same `Arc::get_mut` impedance as [`Self::register_rail_shared`] — the
     /// `init()`-stashed `Weak` back-refs block the trait `&mut self` configure.

@@ -15,6 +15,10 @@
 //!   [`mq_remote_client`]
 //! - the agent registry (JNI-side `register_remote_agent` / `get_remote_agent`
 //!   bridge) lives in [`remote_agent_registry`]
+//! - [`attach`]: unified remote A2A attach/detach entry (SoftBus + HTTP A2A
+//!   方案一 §4.3 minimal cut; no Java gold)
+//! - [`card_adapter`]: remote A2A Agent Card → core `AgentCard` metadata
+//!   adapter (方案一线 C; no Java gold)
 
 // —— 2026-10-14（P7b）：本模块**两半分属两把刀**（§8-12）。
 //    A2A 半边（本文件下半 + 下表三文件）随 `duplex_agent`；MQ 半边随 `runner`；
@@ -23,6 +27,10 @@
 //    按 `any(runner, duplex_agent)` 门控。 ——
 #[cfg(feature = "duplex_agent")]
 mod a2a_capable_remote_agent;
+#[cfg(feature = "duplex_agent")]
+pub mod attach;
+#[cfg(feature = "duplex_agent")]
+pub mod card_adapter;
 #[cfg(feature = "runner")]
 pub mod mq_remote_client;
 #[cfg(feature = "duplex_agent")]
@@ -32,6 +40,14 @@ mod streaming_remote_agent;
 
 #[cfg(feature = "duplex_agent")]
 pub use a2a_capable_remote_agent::A2aCapableRemoteAgent;
+#[cfg(feature = "duplex_agent")]
+pub use attach::{
+    attach_remote_a2a_agent, attached_agent_id_by_device, attached_remote_agent_ids,
+    attached_remote_card, detach_remote_a2a_agent, set_remote_ability_lifecycle_hook,
+    RemoteA2aAttachConfig, RemoteAbilityLifecycle,
+};
+#[cfg(feature = "duplex_agent")]
+pub use card_adapter::{remote_card_to_agent_card, remote_tool_name};
 #[cfg(feature = "runner")]
 pub use mq_remote_client::{MqRemoteClient, MqRemoteClientProvider};
 #[cfg(feature = "duplex_agent")]

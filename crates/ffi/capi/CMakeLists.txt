@@ -37,3 +37,6 @@ target_link_libraries(openjiuwen_cpp_stream PRIVATE OpenJiuwen::CXX)
 
 add_executable(openjiuwen_cpp_callback_tool examples/cpp/callback_tool.cpp)
 target_link_libraries(openjiuwen_cpp_callback_tool PRIVATE OpenJiuwen::CXX)
+
+add_executable(openjiuwen_c_a2a_loopback examples/cpp/a2a_loopback.cpp)
+target_link_libraries(openjiuwen_c_a2a_loopback PRIVATE OpenJiuwen::C)
