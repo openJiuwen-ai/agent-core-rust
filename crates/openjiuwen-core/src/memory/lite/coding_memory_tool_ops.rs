@@ -715,7 +715,7 @@ mod tests {
     use crate::common::exception::BaseError;
     use crate::memory::lite::config::MemorySettings;
     use crate::memory::lite::manager::{MemoryManagerCache, MemoryManagerParams};
-    use crate::memory::lite::testing::{StubWorkspace, TempDir};
+    use crate::memory::lite::testing::{forward_slashes, StubWorkspace, TempDir};
     use crate::models::client::BaseModelClient;
     use crate::models::message::{AssistantMessage, BaseMessage};
     use crate::models::model::Model;
@@ -799,11 +799,12 @@ mod tests {
         // coding_memory_tool_ops.py:41-52.
         let workspace = StubWorkspace::new("/ws").with_node("coding_memory", "coding_memory");
         assert_eq!(
-            validate_coding_memory_path("rule.md", &workspace),
+            validate_coding_memory_path("rule.md", &workspace).map(|path| forward_slashes(&path)),
             Ok("/ws/coding_memory/rule.md".to_string())
         );
         assert_eq!(
-            validate_coding_memory_path("sub/rule.md", &workspace),
+            validate_coding_memory_path("sub/rule.md", &workspace)
+                .map(|path| forward_slashes(&path)),
             Ok("/ws/coding_memory/rule.md".to_string())
         );
         assert_eq!(

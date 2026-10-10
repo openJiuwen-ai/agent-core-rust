@@ -135,6 +135,14 @@ impl Drop for TempDir {
     }
 }
 
+/// The path with every `\` spelled `/`, so the parity tests' path-shape
+/// assertions read the same on Windows and POSIX hosts: the engine resolves
+/// some paths through `std::path` primitives, which spell separators
+/// natively, while the upstream Python it mirrors always runs on `/`.
+pub fn forward_slashes(path: &str) -> String {
+    path.replace('\\', "/")
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

@@ -3,7 +3,7 @@
  *
  * jiuwen-core shim（路线 B'）内部共享声明。
  *
- * 对外编译面（include/）= jiuwen-lite 15 头（原样）+ PromptHook.h + llm/Message.h。
+ * 对外编译面（include/）是随仓库提供的 jiuwen-lite 头文件快照和 nlohmann/json。
  * 本头仅被 src 下各 .cpp 使用，不随 include/ 一起交付，不属于稳定 ABI。
  */
 #ifndef JIUWEN_SHIM_DETAIL_H
@@ -21,7 +21,7 @@
 #include "ResourceManager.h"
 #include "Tool.h"
 #include "Workflow.h"
-#include "common/hook/PromptHook.h"
+#include "PromptHook.h"
 #include "common/trace/BaseTrace.h"
 #include "common/trace/SpanView.h"
 #include "common/trace/TaskTraceManager.h"

@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# 对照：旧库（libjiuwen_core.z.so）导出面 vs shim（libjiuwen_core_shim.z.so）导出面
+# 对照：旧库（libjiuwen_core.z.so）导出面 vs 新 shim（libjiuwen_core.z.so）导出面
 # 输出：交集覆盖率 + 旧库有而 shim 无的差集（按类聚合，评估 tvservice 是否需要）
 # 外部路径（环境变量可覆盖，默认值对应 limeijie 构建机）：
 #   OHOS_LLVM     —— OHOS prebuilts clang 根（取 bin/llvm-nm）
@@ -10,7 +10,7 @@ OHLLVM=${OHOS_LLVM:-/home/limeijie/project/ohos_build/oh_5_0_3/openharmony/prebu
 NM="$OHLLVM/bin/llvm-nm"
 OLD=${SHIM_OLD_LIB:-/mnt/c/Users/lee/jiuwen-hiagent/deploy-pkg/vendor/lib64/libjiuwen_core.z.so}
 STAGE=$(cd "$(dirname "$0")" && pwd)
-NEW=${SHIM_NEW_LIB:-$STAGE/build-ohos/lib/libjiuwen_core_shim.z.so}
+NEW=${SHIM_NEW_LIB:-$STAGE/build-ohos/lib/libjiuwen_core.z.so}
 OUT=${SHIM_OUT:-$STAGE/build-ohos}
 
 "$NM" -D --defined-only "$OLD" | awk 'NF>=3{print $3}' | sort -u > "$OUT/old-exports.txt"

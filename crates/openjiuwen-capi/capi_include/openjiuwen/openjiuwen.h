@@ -5,7 +5,12 @@
 #include <stdint.h>
 
 #if defined(_WIN32)
-#  if defined(OPENJIUWEN_CAPI_BUILD)
+#  if defined(OPENJIUWEN_CAPI_STATIC)
+     /* Static consumption: the caller links the staticlib directly, so the
+        declarations must be plain extern — dllimport would reference
+        __imp_openjiuwen_* stubs that only the DLL import library provides. */
+#    define OPENJIUWEN_API
+#  elif defined(OPENJIUWEN_CAPI_BUILD)
 #    define OPENJIUWEN_API __declspec(dllexport)
 #  else
 #    define OPENJIUWEN_API __declspec(dllimport)

@@ -4,6 +4,7 @@ mod abi;
 mod agent;
 mod callback_tool;
 mod component;
+mod interaction;
 mod prompt_hook;
 mod registry;
 mod resource;

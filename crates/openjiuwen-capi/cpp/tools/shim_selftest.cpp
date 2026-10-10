@@ -1,8 +1,8 @@
 /*
  * Copyright (c) Huawei Technologies Co., Ltd. 2026-2026. All rights reserved.
  *
- * 路线 B' 最小闭环自测（b5）：只用 include/ 对外编译面 + libjiuwen_core_shim.so
- * + libopenjiuwen_capi.so——即 tvservice 的链接视角，验证：
+ * 路线 B' 最小闭环自测（b5）：只用 include/ 对外编译面 + libjiuwen_core.z.so
+ * （capi staticlib 已合入）——即 tvservice 的链接视角，验证：
  *
  *  1. 注册工厂组件（RegisterComponent）→ 组件实例在 Rust 引擎调度下懒建；
  *  2. C++ 子类只覆写 Run（与 tvservice 23 个组件同款姿势）→ Run 被真实调用；
@@ -22,7 +22,7 @@
 #include "ResourceManager.h"
 #include "Tool.h"
 #include "Workflow.h"
-#include "common/hook/PromptHook.h"
+#include "PromptHook.h"
 #include "common/trace/BaseTrace.h"
 #include "common/trace/SpanView.h"
 #include "common/trace/TaskTraceManager.h"

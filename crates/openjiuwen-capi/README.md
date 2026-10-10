@@ -3,11 +3,25 @@
 `openjiuwen-capi` exposes `openjiuwen-core` through a stable C ABI and a
 header-only C++17 wrapper. All C and C++ binding code lives in this crate.
 
-This crate also hosts the **legacy-interface C++ shim** (`shim/`, Route B'):
+## Layout
+
+- `capi_include/openjiuwen/` — this crate's own interface: the C ABI header
+  and the header-only C++17 wrapper.
+- `include/` — the vendored legacy `jiuwen::` public headers consumed by
+  tvservice (flat, mirroring the consumer's own include layout). This is the
+  deliverable interface of the C++ adapter below; its content is frozen.
+- `src/` — the Rust C ABI implementation.
+- `cpp/` — the legacy-interface C++ adapter ("shim"): bridge sources,
+  selftest, and the per-platform build scripts.
+- `examples/c/`, `examples/cpp/` — C ABI consumers.
+
+This crate also hosts the **legacy-interface C++ shim** (`cpp/`, Route B'):
 it keeps the old `jiuwen::`/`common::` ABI that the tvservice OHOS product
-links against and forwards every call to this crate's C ABI, so the consumer
-migrates to the Rust kernel by swapping prebuilt libraries only — no source
-or header changes on its side. See `shim/README.md`.
+links against and forwards every call to this crate's C ABI. The capi
+**staticlib is merged into the shim at link time**, so the deliverable is a
+single `libjiuwen_core.z.so` and the consumer migrates to the Rust kernel by
+swapping one prebuilt library — no source or header changes on its side.
+See `cpp/README.md`.
 
 The exported names follow the Rust surface where practical:
 `runtime_new/start/stop`, `react_agent_new/configure/invoke/stream/card/add_tool`,
