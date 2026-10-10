@@ -115,7 +115,13 @@ jiuwen_ctx = { path = "../../plugins/context/jiuwen" }
 # PyO3 (maturin):
 #   maturin develop --release --no-default-features --features max_level_info
 # Runtime override (default debug):  RUST_LOG=info | warn | error | off | trace
-default = ["max_level_debug"]
+default = ["max_level_debug", "duplex"]
+# —— 分层 feature（2026-10-10 起，按《jiuwen-core-feature切分-方案与计划》§4 逐刀落地）。
+#    每刀对应用户副本的第 4 层 `duplexagent` 子树；关闭它即从编译图里摘掉整个
+#    duplex 面（含 a2a 远程委托侧的重依赖）。**当前仅 `duplex` 一刀**，其余刀待 P
+#    批实施；关掉后尚不能整体通过编译——`lib.rs` 的 `pub mod duplexagent` 与 9 处
+#    调用点还未随刀门控，须待本刀全量落地（见 §7 实施计划）。
+duplex = []
 max_level_off = ["log/max_level_off"]
 max_level_error = ["log/max_level_error"]
 max_level_warn = ["log/max_level_warn"]
