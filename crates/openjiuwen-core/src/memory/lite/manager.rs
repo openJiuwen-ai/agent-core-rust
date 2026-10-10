@@ -2125,7 +2125,7 @@ impl MemoryManagerCache {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::memory::lite::testing::{StubWorkspace, TempDir};
+    use crate::memory::lite::testing::{forward_slashes, StubWorkspace, TempDir};
 
     use async_trait::async_trait;
 
@@ -2217,26 +2217,20 @@ mod tests {
     fn the_db_path_is_resolved_under_the_memory_dir() {
         // manager.py:491-503.
         let mut settings = quiet_settings();
+        let resolved = |settings: &MemorySettings| {
+            forward_slashes(&unopened_manager(settings.clone(), "/ws/memory").resolve_db_path())
+        };
         settings.store.path = "memory.db".to_string();
-        assert_eq!(
-            unopened_manager(settings.clone(), "/ws/memory").resolve_db_path(),
-            "/ws/memory/memory.db"
-        );
+        assert_eq!(resolved(&settings), "/ws/memory/memory.db");
 
         // A store path already prefixed with the memory directory's basename is
         // stripped before the join, so the two spellings agree.
         settings.store.path = "memory/memory.db".to_string();
-        assert_eq!(
-            unopened_manager(settings.clone(), "/ws/memory").resolve_db_path(),
-            "/ws/memory/memory.db"
-        );
+        assert_eq!(resolved(&settings), "/ws/memory/memory.db");
 
         // Absolute store paths pass through untouched.
         settings.store.path = "/var/lib/memory.db".to_string();
-        assert_eq!(
-            unopened_manager(settings.clone(), "/ws/memory").resolve_db_path(),
-            "/var/lib/memory.db"
-        );
+        assert_eq!(resolved(&settings), "/var/lib/memory.db");
     }
 
     #[test]

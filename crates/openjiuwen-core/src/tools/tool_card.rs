@@ -61,6 +61,28 @@ impl ToolCard {
     }
 }
 
+/// Session channel — the narrow, session-scoped capability view handed to a
+/// tool on dispatch. Defined in the tools layer (which must not depend on
+/// `session`); implemented by `session::Session`. Same "data view sinks to
+/// the lower layer" convention as `as_mcp_tool` / `as_mcp_task_tool` below.
+///
+/// Only the two capabilities a session-aware tool may legitimately need are
+/// exposed: the owning session's identity and its output stream.
+#[async_trait]
+pub trait ToolSessionChannel: Send + Sync {
+    /// The owning session's identifier (mirrors `Session::get_session_id`).
+    fn channel_session_id(&self) -> &str;
+
+    /// Emit one chunk into the owning session's output stream (mirrors
+    /// `Session::write_stream`).
+    async fn emit_stream_chunk(
+        &self,
+        chunk_type: &str,
+        index: u32,
+        payload: serde_json::Value,
+    ) -> Result<(), String>;
+}
+
 /// Tool trait — the core interface for tool execution.
 ///
 /// Each tool has a card (identity) and two execution modes:
@@ -71,6 +93,20 @@ pub trait Tool: Send + Sync {
     fn card(&self) -> &ToolCard;
 
     async fn invoke(&self, inputs: serde_json::Value) -> Result<serde_json::Value, BaseError>;
+
+    /// Invoke a tool with the active ReAct session channel when the
+    /// dispatcher has one. Existing tools remain source-compatible and
+    /// session agnostic. This lets host integrations implement
+    /// session-scoped interactions without changing the arguments exposed
+    /// to the model — and keeps the tools layer free of any `session`
+    /// dependency (the channel is the narrow port defined above).
+    async fn invoke_with_channel(
+        &self,
+        _channel: &dyn ToolSessionChannel,
+        inputs: serde_json::Value,
+    ) -> Result<serde_json::Value, BaseError> {
+        self.invoke(inputs).await
+    }
 
     /// Context-aware execution for coding sessions. Existing stateless tools
     /// remain compatible; workspace/process tools override this to consume the

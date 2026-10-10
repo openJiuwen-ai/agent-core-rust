@@ -4,18 +4,68 @@
  * Agent 桥：jiuwen::Agent → capi react agent。
  * - AgentController（shim 内部类，头文件仅前置声明）持有配置与懒建的
  *   capi agent 句柄；
- * - Invoke：Request → inputs JSON → openjiuwen_react_agent_invoke（阻塞），
- *   成功后以单条 MESSAGE_END StreamData 回调（骨架折衷：不做逐 chunk 流，
- *   见 README“已知折衷”）；
+ * - Invoke：Request → capi stream → 旧协议 StreamData 回调；
  * - InvokeWorkflow：查 WorkflowCreators → 每次建新图 → RunWorkflowShim；
  * - AddTools/AddWorkflows：capi 侧按名挂载已注册工具（workflow 以工具形态）；
- * - AddAgents/SubmitUserInputResponse/DeleteMemory：骨架存根（README 桩清单）。
+ * - AddAgents/DeleteMemory：骨架存根（README 桩清单）。
  */
 #include "shim_detail.h"
 
 #include <cstdio>
 
 namespace jiuwen {
+
+namespace {
+
+struct PendingInteraction {
+    std::weak_ptr<AgentController> controller;
+    std::string sessionId;
+};
+
+std::mutex& PendingInteractionMutex()
+{
+    static std::mutex mutex;
+    return mutex;
+}
+
+std::unordered_map<std::string, PendingInteraction>& PendingInteractions()
+{
+    static std::unordered_map<std::string, PendingInteraction> pending;
+    return pending;
+}
+
+struct StreamGuard {
+    openjiuwen_agent_stream* stream;
+    ~StreamGuard() { if (stream != nullptr) openjiuwen_agent_stream_free(stream); }
+};
+
+struct EventGuard {
+    openjiuwen_stream_event* event;
+    ~EventGuard() { openjiuwen_agent_stream_event_free(event); }
+};
+
+struct PendingGuard {
+    std::vector<std::string> ids;
+    ~PendingGuard()
+    {
+        std::lock_guard<std::mutex> lock(PendingInteractionMutex());
+        for (const auto& id : ids) PendingInteractions().erase(id);
+    }
+};
+
+void EmitStream(const StreamFilter& filter,
+                const std::function<void(const std::shared_ptr<StreamData>&)>& callback,
+                StreamCode code, const nlohmann::json& payload)
+{
+    if (!callback) return;
+    auto data = std::make_shared<StreamData>();
+    data->modes = {filter.mode};
+    data->code = static_cast<int>(code);
+    data->payload = payload.dump();
+    callback(data);
+}
+
+} // namespace
 
 // shim 内部实现（头文件仅前置声明 class AgentController）。
 class AgentController {
@@ -240,6 +290,7 @@ Response Agent::Invoke(const std::shared_ptr<Request>& message, const StreamFilt
     nlohmann::json inputs = nlohmann::json::object();
     inputs["query"] = message->query;
     inputs["request_id"] = message->requestId;
+    inputs["task_id"] = message->requestId;
     inputs["session_id"] = message->sessionId;
     nlohmann::json requestInputs = nlohmann::json::object();
     for (const auto& entry : message->inputs) {
@@ -268,10 +319,10 @@ Response Agent::Invoke(const std::shared_ptr<Request>& message, const StreamFilt
     options.session_id = shim::Sv(message->sessionId);
     options.timeout_ms = 0; // 不超时（与旧 Invoke 的阻塞语义一致）
 
-    shim::OwnedJsonRef out;
+    openjiuwen_agent_stream* rawStream = nullptr;
     shim::ErrorSlot err;
     const openjiuwen_status status =
-        openjiuwen_react_agent_invoke(agent, shim::Jv(inputs.dump()), &options, out.ptr(), err.ptr());
+        openjiuwen_react_agent_stream(agent, shim::Jv(inputs.dump()), &options, &rawStream, err.ptr());
     if (status != OPENJIUWEN_STATUS_OK) {
         response.errorCode = ErrorCode::EXECUTE_TASK_FAILED;
         response.message = err.Message().empty() ? ("react agent invoke failed with status " +
@@ -279,17 +330,109 @@ Response Agent::Invoke(const std::shared_ptr<Request>& message, const StreamFilt
                                                  : err.Message();
         return response;
     }
-    if (callback) {
-        auto data = std::make_shared<StreamData>();
-        data->modes = {filter.mode};
-        data->code = static_cast<int>(StreamCode::MESSAGE_END);
-        data->payload = out.Str();
-        callback(data);
+    StreamGuard streamGuard{rawStream};
+    PendingGuard pendingGuard;
+
+    std::string finalOutput;
+    while (true) {
+        openjiuwen_stream_event rawEvent{};
+        EventGuard eventGuard{&rawEvent};
+        const openjiuwen_status pollStatus =
+            openjiuwen_agent_stream_poll(rawStream, 200, &rawEvent, err.ptr());
+        if (pollStatus == OPENJIUWEN_STATUS_TIMEOUT) {
+            continue;
+        }
+        if (pollStatus == OPENJIUWEN_STATUS_CLOSED) {
+            response.errorCode = ErrorCode::EXECUTE_TASK_FAILED;
+            response.message = "agent stream closed before completion";
+            return response;
+        }
+        if (pollStatus != OPENJIUWEN_STATUS_OK) {
+            response.errorCode = ErrorCode::EXECUTE_TASK_FAILED;
+            response.message = err.Message().empty() ? ("agent stream poll failed with status " +
+                                                         std::to_string(static_cast<int>(pollStatus)))
+                                                     : err.Message();
+            return response;
+        }
+
+        shim::OwnedJsonRef eventPayload;
+        if (eventGuard.event->payload.data != nullptr && eventGuard.event->payload.size > 0) {
+            *eventPayload.ptr() = rawEvent.payload;
+            rawEvent.payload = {};
+        }
+        const nlohmann::json payload = eventPayload.Parse();
+
+        if (rawEvent.type == OPENJIUWEN_STREAM_EVENT_CHUNK) {
+            const std::string chunkType = payload.value("type", std::string());
+            const nlohmann::json body =
+                payload.contains("payload") && payload["payload"].is_object() ? payload["payload"]
+                                                                               : nlohmann::json::object();
+            if (chunkType == "llm_output") {
+                const std::string content = body.value("content", std::string());
+                if (!content.empty()) {
+                    nlohmann::json assistant = nlohmann::json::object();
+                    assistant["type"] = "assistant";
+                    assistant["content"] = content;
+                    EmitStream(filter, callback, StreamCode::PARTIAL_CONTENT, assistant);
+                }
+            } else if (chunkType == "interaction") {
+                nlohmann::json data = body;
+                // 旧协议 inputType 是数字字符串（前端 atoi），capi 侧是枚举名。
+                const nlohmann::json rawInputType = data.contains("inputType") ? data["inputType"]
+                                                                               : nlohmann::json("TEXT");
+                int inputType = 0;
+                if (rawInputType.is_number_integer()) {
+                    inputType = rawInputType.get<int>();
+                } else if (rawInputType.is_string()) {
+                    const std::string name = rawInputType.get<std::string>();
+                    inputType = (name == "CHOICE" || name == "1") ? 1 :
+                        ((name == "NUMERIC" || name == "2") ? 2 : ((name == "PHOTO" || name == "3") ? 3 : 0));
+                }
+                data["inputType"] = std::to_string(inputType);
+                const std::string interactionId = data.value("interactionId", std::string());
+                if (!interactionId.empty()) {
+                    {
+                        std::lock_guard<std::mutex> lock(PendingInteractionMutex());
+                        PendingInteractions()[interactionId] =
+                            PendingInteraction{agentController_, message->sessionId};
+                        pendingGuard.ids.push_back(interactionId);
+                    }
+                    nlohmann::json interaction = nlohmann::json::object();
+                    interaction["type"] = "interaction";
+                    interaction["data"] = data;
+                    EmitStream(filter, callback, StreamCode::PARTIAL_CONTENT, interaction);
+                } else {
+                    shim::DeviceLog(6, "[jiuwen-shim] interaction chunk without interactionId");
+                }
+            }
+            continue;
+        }
+
+        if (rawEvent.type == OPENJIUWEN_STREAM_EVENT_COMPLETED) {
+            finalOutput = payload.is_object() ? payload.value("output", payload.dump()) : payload.dump();
+            // 终态事件不重复正文：tvservice 已从 PARTIAL_CONTENT 拼装过流式内容。
+            nlohmann::json end = nlohmann::json::object();
+            end["type"] = "assistant";
+            end["content"] = "";
+            EmitStream(filter, callback, StreamCode::MESSAGE_END, end);
+            response.errorCode = ErrorCode::SUCCESS;
+            response.status = TaskStatus::SUCCESS;
+            response.message = finalOutput;
+            return response;
+        }
+
+        if (rawEvent.type == OPENJIUWEN_STREAM_EVENT_CANCELLED) {
+            response.errorCode = ErrorCode::STOP_TASK_FAILED;
+            response.status = TaskStatus::CANCELLED;
+            response.message = payload.value("message", std::string("agent run cancelled"));
+            return response;
+        }
+
+        response.errorCode = ErrorCode::EXECUTE_TASK_FAILED;
+        response.status = TaskStatus::FAILED;
+        response.message = payload.value("message", std::string("agent run failed"));
+        return response;
     }
-    response.errorCode = ErrorCode::SUCCESS;
-    response.status = TaskStatus::SUCCESS;
-    response.message = out.Str();
-    return response;
 }
 
 Response Agent::InvokeWorkflow(const std::shared_ptr<WorkflowRequest>& request, const StreamFilter& filter,
@@ -435,10 +578,50 @@ ErrorCode Agent::AddAgents(const std::vector<std::string>& agentNames)
 ErrorCode Agent::SubmitUserInputResponse(const std::string& requestId, UserResponseType responseType,
                                          const std::string& userInput)
 {
-    (void)requestId;
-    (void)responseType;
-    (void)userInput;
-    // 骨架存根：WaitForUserInput 为桩，无在途等待请求可应答（README 桩清单）。
+    if (requestId.empty()) {
+        return ErrorCode::INVALID_PARAM;
+    }
+    PendingInteraction pending;
+    bool found = false;
+    {
+        std::lock_guard<std::mutex> lock(PendingInteractionMutex());
+        const auto it = PendingInteractions().find(requestId);
+        if (it != PendingInteractions().end()) {
+            pending = it->second;
+            found = true;
+        }
+    }
+    if (!found) {
+        shim::DeviceLog(6, "[jiuwen-shim] SubmitUserInputResponse: unknown requestId " + requestId);
+        return ErrorCode::REQUEST_IS_NULL;
+    }
+
+    nlohmann::json response = nlohmann::json::object();
+    response["request_id"] = requestId;
+    response["responseType"] = static_cast<int>(responseType);
+    response["userInput"] = userInput;
+    if (responseType == UserResponseType::ERROR) {
+        response["errorMessage"] = userInput;
+    }
+
+    const auto controller = pending.controller.lock();
+    if (!controller) return ErrorCode::EXECUTE_TASK_FAILED;
+    std::string error;
+    openjiuwen_react_agent* agent = controller->EnsureAgent(&error);
+    if (agent == nullptr) {
+        return ErrorCode::EXECUTE_TASK_FAILED;
+    }
+    shim::ErrorSlot err;
+    if (openjiuwen_react_agent_submit_user_input_response(agent, shim::Sv(pending.sessionId),
+                                                           shim::Jv(response.dump()), err.ptr()) !=
+        OPENJIUWEN_STATUS_OK) {
+        shim::DeviceLog(6, "[jiuwen-shim] SubmitUserInputResponse failed: " + err.Message());
+        return ErrorCode::EXECUTE_TASK_FAILED;
+    }
+    {
+        std::lock_guard<std::mutex> lock(PendingInteractionMutex());
+        PendingInteractions().erase(requestId);
+    }
     return ErrorCode::SUCCESS;
 }
 

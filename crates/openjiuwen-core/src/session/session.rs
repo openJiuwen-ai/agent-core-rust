@@ -361,6 +361,27 @@ impl Session {
     }
 }
 
+/// `Session` implements the tools layer's narrow session channel (the
+/// session→tools direction keeps `tools` free of any `session` dependency).
+/// Tools that need session-scoped interaction receive it as
+/// `&dyn ToolSessionChannel`; everything else never sees the session.
+#[async_trait::async_trait]
+impl crate::tools::ToolSessionChannel for Session {
+    fn channel_session_id(&self) -> &str {
+        self.get_session_id()
+    }
+
+    async fn emit_stream_chunk(
+        &self,
+        chunk_type: &str,
+        index: u32,
+        payload: Value,
+    ) -> Result<(), String> {
+        self.write_stream(OutputSchema::new(chunk_type, index, payload))
+            .await
+    }
+}
+
 /// `Session` implements [`SessionApi`] (the Java `Session` interface port) so
 /// it can be used through `&dyn SessionApi` / `Arc<dyn SessionApi>` by the
 /// session subsystem (context holder, callbacks, tracers, checkpointers).

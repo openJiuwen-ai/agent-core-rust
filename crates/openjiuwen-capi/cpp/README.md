@@ -1,11 +1,12 @@
 # 路线 B'：jiuwen_core C++ shim（产物部署名 `libjiuwen_core.z.so`）
 
 > **一句话**：对外保持旧 `jiuwen::` / `common::` C++ 接口（头文件与 tvservice 现用完全一致），
-> 内部把调用转发到 Rust 内核的 C ABI（`libopenjiuwen_capi.so`）。tvservice **不改业务源码、不改头文件**，
-> 只改 `BUILD.gn` 预编译库指向，重编译后即运行在 Rust 内核上。
+> 内部把调用转发到 Rust 内核的 C ABI——capi 以 staticlib **静态合入**，产物为**单个共享库**。
+> tvservice **不改业务源码、不改头文件**，只改 `BUILD.gn` 预编译库指向，重编译后即运行在 Rust 内核上。
 >
 > 本目录属 `openjiuwen-capi` crate：shim 是该 C ABI 的 C++ 兼容消费层，与 `examples/cpp/`
-> 同属"如何从 C++ 使用 capi"的范畴；capi 头（`../include/openjiuwen/openjiuwen.h`）在上一级目录。
+> 同属"如何从 C++ 使用 capi"的范畴；capi 头（`../capi_include/openjiuwen/openjiuwen.h`）与本目录并列，
+> 对外公开头（tvservice 消费面）在 crate 顶层 `../include/`（平铺）。
 > 配套详勘（接口面逐条映射、硬点 H1–H10）与验证日志在迁移交付包，不在本仓。
 
 ---
@@ -15,34 +16,36 @@
 | 路径 | 说明 |
 |---|---|
 | `src/`（9 个 .cpp + `shim_detail.h`） | shim 实现（`shim_detail.h` 为内部私有头，不属对外编译面） |
-| `include/common/hook/PromptHook.h` | 对外编译面新增头（tvservice 引用但 jiuwen-lite 缺失） |
-| `include/llm/Message.h` | 对外编译面新增头（同上；include 路径为 shim 组装布局） |
+| `../include/` | jiuwen-lite 对外头文件快照（tvservice 消费面，`nlohmann/json.hpp` 保留原目录层级） |
 | `tools/shim_selftest.cpp` | 26 项闭环自测（完全模拟 tvservice 用法） |
-| `BUILD.gn` | OHOS 侧构建骨架（`ohos_shared_library`，备选） |
-| `build-host.sh` | 宿主机（WSL x86_64 + clang/libc++）闭环构建 + 自测 |
-| `wsl-shim-ohos.sh` | aarch64 交叉编译（OHOS prebuilts clang + NDK sysroot）+ 符号面三查 |
+| `BUILD.gn` | OHOS 侧构建骨架（`ohos_shared_library`，备选；capi 静态合入） |
+| `build-host.sh` | 宿主机（WSL x86_64 + clang/libc++）闭环构建 + 自测（capi 静态合入） |
+| `wsl-shim-ohos.sh` | aarch64 交叉编译（OHOS prebuilts clang + NDK sysroot，capi 静态合入）+ 符号面三查 |
 | `wsl-shim-diff.sh` | 旧库 vs shim 导出面对照 |
 
-> **jiuwen-lite 15 头与产物 .so 均不入本仓**：15 头在 tvservice 仓
-> `third_party/jiuwen-lite/include`（构建脚本在组装编译面时原样取用）；
+> **头文件编译面自包含**：`../include/`（crate 顶层接口目录，与
+> `capi_include/` 并列）保留 tvservice `jiuwen-lite/include` 的公开目录布局，
+> 并随 shim 一起提供 nlohmann/json 单头文件；构建不读取外部工程源码。
 > 产物以预编译库形式放 tvservice 仓 `third_party/jiuwen-lite/lib/arm64-v8a/`。
 >
-> ⚠️ **shim 与 capi 库成对使用**：shim 依赖 capi 60 个导出中的大部分（含 `run` 回调派发、
-> 注册中心与 workflow 引擎行为）。不要与旧版 capi（MD5 `c6e646fe…`）混搭。
+> ⚠️ **capi 已静态合入（单库交付）**：`libopenjiuwen_capi.a` 在 shim 链接时静态并入，
+> 产物只有一个 `libjiuwen_core.z.so`，NEEDED 不再依赖 `libopenjiuwen_capi.so`。
+> 进程内**不得再加载独立的 capi 共享库**——否则会出现两套 Rust runtime / 注册中心互不可见的分裂。
 
 ## 二、工作原理
 
 ```
 tvservice（业务源码零改动）
-   │  #include "Component.h" / "Workflow.h" / "Agent.h" / "common/hook/PromptHook.h" ...
+   │  #include "Component.h" / "Workflow.h" / "Agent.h" / "PromptHook.h" ...
    │  （头文件与旧 libjiuwen_core.z.so 时期完全一致）
    ▼
-libjiuwen_core.z.so（= shim，C++，9 个 TU）
-   │  openjiuwen_* C ABI
-   ▼
-libopenjiuwen_capi.so             ←—— Rust C ABI 层（60 导出）
-   ▼
-openjiuwen-core（Rust 内核）
+libjiuwen_core.z.so（单库交付）
+   ├─ shim（C++，9 个 TU）—— 对外旧 jiuwen::/common:: ABI
+   │     │  openjiuwen_* C ABI（库内调用，符号不外泄）
+   │     ▼
+   └─ libopenjiuwen_capi.a（Rust C ABI 层，60 导出，静态合入）
+         ▼
+      openjiuwen-core（Rust 内核）
 ```
 
 关键机制：
@@ -67,14 +70,13 @@ openjiuwen-core（Rust 内核）
 
 ## 三、tvservice 接入（实际采用"预编译库"路线）
 
-1. **预编译库**：shim 产物直接命名 `libjiuwen_core.z.so`（tvservice 的 prebuilt 目标名/`deps`
-   零改动），与 `libopenjiuwen_capi.so` 一起放 tvservice 仓
-   `third_party/jiuwen-lite/lib/arm64-v8a/`；tvservice `services/BUILD.gn` 新增
-   `openjiuwen_capi` 预编译目标并在 `deps` 追加一行（shim 的 `NEEDED` 含 capi 库）。
-2. **头文件零改动**：tvservice 仓 `jiuwen-lite/include/` 已含全部所需头——顶层
-   `PromptHook.h` 与本目录版本逐字节一致；`llm/Message.h` 为其自身目录布局的路径适配版
-   （类定义/ABI 一致）。
-3. **设备部署**：两个 `.so` 需同时在场（如 `/vendor/lib64/`）。
+1. **预编译库（单库）**：shim 产物直接命名 `libjiuwen_core.z.so`（tvservice 的 prebuilt
+   目标名/`deps` 零改动），单独放 tvservice 仓 `third_party/jiuwen-lite/lib/arm64-v8a/`
+   即可——capi 已静态合入，`services/BUILD.gn` 不再需要 `openjiuwen_capi` 预编译目标。
+2. **头文件零改动**：crate 顶层 `include/` 与 tvservice 对外公开头保持一致，
+   tvservice 接入时继续使用原有 include 路径。
+3. **设备部署**：只部署这一个 `.so`（如 `/vendor/lib64/`）；旧版随附的
+   `libopenjiuwen_capi.so` 必须移除，避免与库内静态合入的 Rust 内核状态分裂。
 4. 备选：本目录 `BUILD.gn` 为"OHOS 树内源码编译"骨架（未在 OHOS 构建树上验证，
    首次接入需按实际 gn 环境微调 `deps` / `part_name` / `subsystem`）。
 
@@ -157,38 +159,45 @@ shim 自测暴露：无显式 `output` 节点时，workflow 最终结果错取 `
 ### Windows 宿主机
 
 Windows 可通过 `build-windows.ps1` 使用 MSVC/CMake 编译 shim 和 selftest；这条路径生成
-Windows DLL，仅用于 Windows 宿主机验证，Linux/ OHOS 仍使用下方的 clang/libc++ 脚本。
+`jiuwen_core.z.dll`，仅用于 Windows 宿主机验证，Linux/OHOS 统一生成
+`libjiuwen_core.z.so`，使用下方的 clang/libc++ 脚本。
 
 ```powershell
-.\build-windows.ps1 `
-  -LiteRoot D:\path\to\tvservice\third_party\jiuwen-lite `
-  -NlohmannRoot D:\path\to\tvservice\third_party
+# 仓根目录执行（脚本自相对，任意检出位置可跑）
+.\crates\openjiuwen-capi\cpp\build-windows.ps1
 ```
 
 要求：Visual Studio 2022 C++ 工具链、CMake，以及与当前 MSVC target 匹配的
-`target\release\openjiuwen_capi.lib`。Windows 路径中的 `libhilog.so` 动态加载会自动关闭，
+`target\release\openjiuwen_capi.lib`（staticlib，静态链入 shim DLL，产物无需随附
+`openjiuwen_capi.dll`）。Windows 路径中的 `libhilog.so` 动态加载会自动关闭，
 诊断日志回退到 stderr；Linux/OHOS 的 `dlopen("libhilog.so")` 行为保持不变。
+
+> **capi 静态合入**：三条构建路径均把 capi 的 staticlib（`libopenjiuwen_capi.a` /
+> `openjiuwen_capi.lib`，cargo 构建 cdylib 时同步产出）直接链入 shim，并加
+> `-Wl,--exclude-libs,ALL` 隐藏静态库符号——合并后导出面对照（`wsl-shim-diff.sh`）
+> 应与合并前完全一致，`NEEDED` 不再有 `libopenjiuwen_capi.so`。
 
 ```bash
 # 宿主机闭环（WSL Ubuntu 22.04；需 clang-14 + libc++-dev/libc++abi-dev）
 #   —— AnyValue 的递归 variant（vector<AnyValue>/map<string,AnyValue> 分支）只有 libc++
 #      家族能编：libstdc++ 的 variant traits 要求完整类型，直接硬错误。
 #      OHOS 侧本就是 libc++，因此宿主机验证即 OHOS 预演。
-bash crates/openjiuwen-capi/shim/build-host.sh     # 产物 build-host/ + 自测 26 项
+bash crates/openjiuwen-capi/cpp/build-host.sh     # 产物 build-host/ + 自测 26 项
 
 # OHOS aarch64 交叉编译 + 符号面三查（OHOS prebuilts clang + NDK sysroot）
-bash crates/openjiuwen-capi/shim/wsl-shim-ohos.sh  # 产物 build-ohos/lib/
+bash crates/openjiuwen-capi/cpp/wsl-shim-ohos.sh  # 产物 build-ohos/lib/
 
 # 新旧库导出面对照（需旧库 deploy-pkg/vendor/lib64/libjiuwen_core.z.so）
-bash crates/openjiuwen-capi/shim/wsl-shim-diff.sh
+bash crates/openjiuwen-capi/cpp/wsl-shim-diff.sh
 ```
 
-三个脚本均**脚本自相对**（任意检出位置可跑），外部路径用环境变量覆盖：
-`JIUWEN_CORE_TREE`（本仓 WSL 构建树）、`JIUWEN_LITE_ROOT`（tvservice OHOS 树 third_party 根）、
+三个脚本均**脚本自相对**（任意检出位置可跑），外部 Rust 构建树可用环境变量覆盖：
+`JIUWEN_CORE_TREE`（本仓 WSL 构建树）、
 `OHOS_LLVM` / `OHOS_NDK`、`SHIM_OLD_LIB` / `SHIM_NEW_LIB` / `SHIM_OUT`——默认值对应
 limeijie 构建机，他机复跑设好变量即可。构建产物目录（`build-host/`、`build-ohos/`）
 已加入根 `.gitignore`。
-导出面控制：`-fvisibility=hidden` + 头内 `SET_VISIBLE` 宏；`BaseTrace::OnStart/OnEnd/DurationMs`
+导出面控制：`-fvisibility=hidden` + 头内 `SET_VISIBLE` 宏 + 链接期 `-Wl,--exclude-libs,ALL`
+（隐藏静态合入的 capi/Rust std 符号）；`BaseTrace::OnStart/OnEnd/DurationMs`
 在定义处显式 `__attribute__((visibility("default")))`（tvservice 的 `BeginTrace` 内联模板跨 so 调用）。
 
 ## 十、26 项自测覆盖（宿主机，tvservice 用法模拟）

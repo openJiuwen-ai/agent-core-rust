@@ -586,7 +586,7 @@ fn word_regex() -> &'static Regex {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::memory::lite::testing::{StubWorkspace, TempDir};
+    use crate::memory::lite::testing::{forward_slashes, StubWorkspace, TempDir};
     use serde_json::json;
 
     #[test]
@@ -774,8 +774,12 @@ mod tests {
         );
 
         let paths = vec!["notes.md".to_string(), "/abs/notes.md".to_string()];
+        let resolved: Vec<String> = normalize_extra_memory_paths(Some(&paths), "/ws/memory")
+            .into_iter()
+            .map(|path| forward_slashes(&path))
+            .collect();
         assert_eq!(
-            normalize_extra_memory_paths(Some(&paths), "/ws/memory"),
+            resolved,
             vec![
                 "/ws/memory/notes.md".to_string(),
                 "/abs/notes.md".to_string()
@@ -897,33 +901,35 @@ mod tests {
 
         let workspace = StubWorkspace::default_schema(temp.path());
 
-        let files = list_memory_files(&workspace, None, "memory");
+        // `list_memory_files` spells separators natively (`read_dir` does);
+        // the comparison is about the shape, so both sides are normalized.
+        let listed = |extra: Option<&[String]>| -> Vec<String> {
+            list_memory_files(&workspace, extra, "memory")
+                .into_iter()
+                .map(|path| forward_slashes(&path))
+                .collect()
+        };
+        let joined = |relative: &str| forward_slashes(&temp.join(relative).to_string_lossy());
+
         assert_eq!(
-            files,
+            listed(None),
             vec![
-                temp.join("USER.md").to_string_lossy().into_owned(),
-                temp.join("memory/a.md").to_string_lossy().into_owned(),
-                temp.join("memory/daily_memory/2026-10-05.md")
-                    .to_string_lossy()
-                    .into_owned(),
+                joined("USER.md"),
+                joined("memory/a.md"),
+                joined("memory/daily_memory/2026-10-05.md"),
             ],
             "sorted, deduplicated, no nested files"
         );
 
         // Extras resolve against the memory directory (`:87-90`).
         let extra = vec!["notes".to_string(), "a.md".to_string()];
-        let files = list_memory_files(&workspace, Some(&extra), "memory");
         assert_eq!(
-            files,
+            listed(Some(&extra)),
             vec![
-                temp.join("USER.md").to_string_lossy().into_owned(),
-                temp.join("memory/a.md").to_string_lossy().into_owned(),
-                temp.join("memory/daily_memory/2026-10-05.md")
-                    .to_string_lossy()
-                    .into_owned(),
-                temp.join("memory/notes/b.md")
-                    .to_string_lossy()
-                    .into_owned(),
+                joined("USER.md"),
+                joined("memory/a.md"),
+                joined("memory/daily_memory/2026-10-05.md"),
+                joined("memory/notes/b.md"),
             ],
             "the extra directory is walked, the duplicate file is set-de-duplicated"
         );

@@ -1,0 +1,62 @@
+# Copyright (c) Huawei Technologies Co., Ltd. 2026-2026. All rights reserved.
+#
+# 路线 B' shim 的 OHOS 侧构建骨架（aarch64-unknown-linux-ohos + libc++）。
+#
+# 目录约定：
+#   ../include/      —— jiuwen-lite 完整公开头文件快照 + nlohmann/json 单头文件（保留 nlohmann/ 层级）；
+#                       保持 tvservice 的目录布局（平铺），构建不读取外部模块源码。
+#   ../capi_include/ —— crate 自有 C ABI 头（openjiuwen/openjiuwen.h）。
+#   src/             —— shim 实现（转发到静态合入的 libopenjiuwen_capi.a 的 C ABI）
+#
+# tvservice 接入（实际采用"预编译库"路线，详见本目录 README「tvservice 接入」）：
+#   产物为单个 libjiuwen_core.z.so（shim + 静态合入的 capi），放 tvservice 仓
+#   third_party/jiuwen-lite/lib/arm64-v8a/，BUILD.gn 一个 ohos_prebuilt_shared_library。
+#   本文件为"OHOS 树内源码编译"备选骨架。
+# 注意：本文件为骨架（未在 OHOS 构建树上验证），OHOS 侧首次接入时需按
+# 实际 gn 环境微调 deps / part_name / subsystem。
+
+import("//build/ohos.gni")
+
+config("jiuwen_core_public_config") {
+  include_dirs = [ "../include" ]
+}
+
+ohos_shared_library("jiuwen_core") {
+  output_name = "jiuwen_core.z"
+  sources = [
+    "src/agent_bridge.cpp",
+    "src/anyvalue.cpp",
+    "src/component_bridge.cpp",
+    "src/message.cpp",
+    "src/prompt_hook_bridge.cpp",
+    "src/registry.cpp",
+    "src/tool_bridge.cpp",
+    "src/trace_bridge.cpp",
+    "src/workflow_bridge.cpp",
+  ]
+
+  public_configs = [ ":jiuwen_core_public_config" ]
+
+  # 与原 libjiuwen_core.z.so 一致：默认隐藏，仅 SET_VISIBLE 符号导出
+  cflags_cc = [
+    "-fvisibility=hidden",
+    "-std=c++17",
+  ]
+
+  include_dirs = [
+    "../include",
+    "../capi_include",
+  ]
+
+  # capi 静态合入：libopenjiuwen_capi.a 直接链入本库，产物为单个 .so，
+  # 不再需要独立的 openjiuwen_capi 预编译共享库目标；--exclude-libs,ALL
+  # 隐藏静态库符号，使导出面与 shim 头文件的 SET_VISIBLE 集合一致。
+  ldflags = [
+    "-Wl,--exclude-libs,ALL",
+    # The consuming OHOS tree supplies the prebuilt CAPI static library here.
+    "//foundation/multimedia/tvservice/services/server/third_party/openjiuwen-capi/libopenjiuwen_capi.a",
+  ]
+
+  part_name = "multimedia_tvservice"
+  subsystem_name = "multimedia"
+}

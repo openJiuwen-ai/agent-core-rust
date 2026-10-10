@@ -401,7 +401,11 @@ mod tests {
         orch.tick().await;
     }
 
-    #[tokio::test]
+    // `start_paused`: tokio's virtual clock. The loop's `tokio::time::sleep`
+    // calls (and this test's own sleep) auto-advance the paused clock, so the
+    // tick cadence is deterministic and the test is instant — no wall-clock
+    // waiting that flakes under a loaded test runner.
+    #[tokio::test(start_paused = true)]
     async fn the_loop_sweeps_once_the_initial_delay_elapses() {
         let (sweep, count) = counting_sweep();
         let orch = Arc::new(
@@ -424,7 +428,7 @@ mod tests {
         );
     }
 
-    #[tokio::test]
+    #[tokio::test(start_paused = true)]
     async fn the_loop_stops_ticking_once_stopped() {
         let (sweep, count) = counting_sweep();
         let orch = {

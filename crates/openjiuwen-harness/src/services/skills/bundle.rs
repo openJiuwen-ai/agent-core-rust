@@ -110,14 +110,14 @@ pub fn install(root: &Path, name: &str, files: &BTreeMap<String, Vec<u8>>) -> Re
                     sync_tree(&entry.path())?;
                 }
             }
-            fs::File::open(path).map_err(io)?.sync_all().map_err(io)
+            sync_directory(path).map_err(io)
         }
         sync_tree(&stage)?;
         if fs::symlink_metadata(&target).is_ok() {
             return Err(error(ErrorKind::Conflict, "skill package already exists"));
         }
         fs::rename(&stage, target).map_err(io)?;
-        fs::File::open(root).map_err(io)?.sync_all().map_err(io)
+        sync_directory(root).map_err(io)
     })();
     if result.is_err() {
         let _ = fs::remove_dir_all(stage);
@@ -233,7 +233,21 @@ fn sync_tree(path: &Path) -> Result<()> {
             sync_tree(&entry.path())?;
         }
     }
-    fs::File::open(path).map_err(io)?.sync_all().map_err(io)
+    sync_directory(path).map_err(io)
+}
+
+fn sync_directory(path: &Path) -> std::io::Result<()> {
+    #[cfg(windows)]
+    {
+        // Windows does not support opening a directory as a regular File for
+        // sync_all(); file contents are already flushed individually above.
+        let _ = path;
+        Ok(())
+    }
+    #[cfg(not(windows))]
+    {
+        fs::File::open(path)?.sync_all()
+    }
 }
 
 /// Validate, extract, and atomically publish one uploaded ZIP Skill package.
@@ -439,10 +453,7 @@ pub fn install_zip(root: &Path, zip_path: &Path, overwrite: bool) -> Result<Inst
             "skill publish failed: {publish_error}"
         )));
     }
-    if fs::File::open(root)
-        .and_then(|directory| directory.sync_all())
-        .is_err()
-    {
+    if sync_directory(root).is_err() {
         if existing.is_some() {
             let failed = root.join(format!(".bundle-failed-{}", uuid::Uuid::new_v4()));
             if fs::rename(&target, &failed).is_ok() {
@@ -452,12 +463,12 @@ pub fn install_zip(root: &Path, zip_path: &Path, overwrite: bool) -> Result<Inst
         } else {
             let _ = fs::remove_dir_all(&target);
         }
-        let _ = fs::File::open(root).and_then(|directory| directory.sync_all());
+        let _ = sync_directory(root);
         return Err(storage_error("skill publication sync failed"));
     }
     if existing.is_some() {
         let _ = fs::remove_dir_all(&backup);
-        let _ = fs::File::open(root).and_then(|directory| directory.sync_all());
+        let _ = sync_directory(root);
     }
     Ok(InstalledSkillPackage {
         name,

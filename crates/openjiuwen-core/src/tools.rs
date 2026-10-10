@@ -19,7 +19,7 @@ pub(crate) mod tool_info;
 // —— 公开门面清单（对外 API；原 foundation 时代 tools.rs 门面逐条平移）——
 
 // 工具卡与信息
-pub use tool_card::{Tool, ToolCard};
+pub use tool_card::{Tool, ToolCard, ToolSessionChannel};
 pub use tool_info::{McpToolInfo, ToolInfo};
 
 // 工具执行语境（Tool::invoke_with_context / cancel_with_context 签名面；
