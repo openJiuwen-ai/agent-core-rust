@@ -72,6 +72,18 @@ pub trait Tool: Send + Sync {
 
     async fn invoke(&self, inputs: serde_json::Value) -> Result<serde_json::Value, BaseError>;
 
+    /// Invoke a tool with the active ReAct session when the dispatcher has
+    /// one. Existing tools remain source-compatible and session agnostic.
+    /// This lets host integrations implement session-scoped interactions
+    /// without changing the arguments exposed to the model.
+    async fn invoke_with_session(
+        &self,
+        _session: &crate::session::Session,
+        inputs: serde_json::Value,
+    ) -> Result<serde_json::Value, BaseError> {
+        self.invoke(inputs).await
+    }
+
     /// Context-aware execution for coding sessions. Existing stateless tools
     /// remain compatible; workspace/process tools override this to consume the
     /// binding, cancellation, deadline and internal event sink.

@@ -439,7 +439,11 @@ impl AbilityManager for BaseAbilityManager {
             };
 
             if let Some(tool) = tool {
-                match tool.invoke(args).await {
+                let invocation = match _session {
+                    Some(session) => tool.invoke_with_session(session, args).await,
+                    None => tool.invoke(args).await,
+                };
+                match invocation {
                     Ok(result) => {
                         let tool_msg = ToolMessage::new(
                             tc.id.as_deref().unwrap_or(""),
@@ -543,7 +547,11 @@ impl AbilityManager for BaseAbilityManager {
             )
         })?;
 
-        let result = match tool.invoke(args).await {
+        let invocation = match session {
+            Some(session) => tool.invoke_with_session(session, args).await,
+            None => tool.invoke(args).await,
+        };
+        let result = match invocation {
             Ok(v) => v,
             Err(e) => {
                 let msg = format!("Tool execution error: {}", e.message());

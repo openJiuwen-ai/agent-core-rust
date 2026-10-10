@@ -64,10 +64,10 @@ UserResponse Component::WaitForUserInput(const std::shared_ptr<RuntimeContext>& 
     (void)inputType;
     (void)timeoutMs;
     (void)options;
-    // 桩：shim 未接 InteractionManager（交互等待通道）。
+    // 桩：tvservice 现有组件未调用本入口；人机交互走内建 InteractionTool。
     UserResponse response;
     response.responseType = UserResponseType::ERROR;
-    response.errorMessage = "shim stub: interaction channel is not wired";
+    response.errorMessage = "shim stub: use InteractionTool for user interaction";
     return response;
 }
 

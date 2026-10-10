@@ -1,7 +1,6 @@
 [CmdletBinding()]
 param(
-    [string]$LiteRoot = $env:JIUWEN_LITE_ROOT,
-    [string]$NlohmannRoot = $env:NLOHMANN_ROOT,
+    [ValidateSet("Debug", "Release", "RelWithDebInfo", "MinSizeRel")]
     [string]$Configuration = "Release"
 )
 
@@ -56,19 +55,13 @@ if ($vsDevCmd) {
 $shim = (Resolve-Path $PSScriptRoot).Path
 $repo = (Resolve-Path (Join-Path $shim "..\..\..")).Path
 
-if (-not $LiteRoot) {
-    throw "Set -LiteRoot to tvservice third_party\jiuwen-lite or JIUWEN_LITE_ROOT."
-}
-if (-not $NlohmannRoot) {
-    throw "Set -NlohmannRoot to the directory containing nlohmann\json.hpp or NLOHMANN_ROOT."
-}
-
-$liteInclude = Join-Path $LiteRoot "include"
-if (-not (Test-Path (Join-Path $liteInclude "Agent.h"))) {
-    throw "Invalid LiteRoot: $liteInclude does not contain Agent.h"
-}
-if (-not (Test-Path (Join-Path $NlohmannRoot "nlohmann\json.hpp"))) {
-    throw "Invalid NlohmannRoot: missing nlohmann\json.hpp"
+# The public legacy-C++ headers live at the crate top level (include/, flat),
+# next to the C ABI's capi_include/.
+$shimInclude = Join-Path $repo "crates\openjiuwen-capi\include"
+foreach ($header in @("Agent.h", "BaseModel.h", "PromptHook.h", "llm/Message.h", "nlohmann/json.hpp")) {
+    if (-not (Test-Path (Join-Path $shimInclude $header))) {
+        throw "Missing vendored shim header: include/$header"
+    }
 }
 
 $cargoConfig = Join-Path $env:TEMP "jiuwen-cargo-mirror.toml"
@@ -80,9 +73,11 @@ try {
     if ($LASTEXITCODE -ne 0) { throw "cargo build failed ($LASTEXITCODE)" }
 } finally { Pop-Location }
 
-$capi = Join-Path $repo "target\release\openjiuwen_capi.dll.lib"
+# The staticlib (openjiuwen_capi.lib) is linked into the shim DLL, so the
+# merged artifact is a single DLL with no openjiuwen_capi.dll to deploy.
+$capi = Join-Path $repo "target\release\openjiuwen_capi.lib"
 if (-not (Test-Path $capi)) {
-    throw "Missing CAPI import library: $capi"
+    throw "Missing CAPI static library: $capi"
 }
 
 $build = Join-Path $shim "build-windows"
@@ -103,10 +98,7 @@ New-Item -ItemType Directory -Path $build | Out-Null
 # The VS generator works from a normal PowerShell session and locates the
 # installed MSVC toolchain without requiring vcvarsall.bat to be sourced.
 & $cmakeExe -S $shim -B $build -G "Visual Studio 17 2022" -A x64 `
-    "-DCMAKE_BUILD_TYPE=$Configuration" `
-    "-DJIUWEN_LITE_INCLUDE=$liteInclude" `
-    "-DNLOHMANN_INCLUDE=$NlohmannRoot" `
-    "-DOPENJIUWEN_CAPI_INCLUDE=$(Join-Path $repo 'crates\openjiuwen-capi\include')" `
+    "-DOPENJIUWEN_CAPI_INCLUDE=$(Join-Path $repo 'crates\openjiuwen-capi\capi_include')" `
     "-DOPENJIUWEN_CAPI_LIBRARY=$capi"
 if ($LASTEXITCODE -ne 0) { throw "cmake configure failed ($LASTEXITCODE)" }
 
@@ -119,12 +111,6 @@ if ($vsDevCmd) {
     & $cmakeExe --build $build --config $Configuration --parallel
 }
 if ($LASTEXITCODE -ne 0) { throw "cmake build failed ($LASTEXITCODE)" }
-
-Copy-Item (Join-Path $repo "target\release\openjiuwen_capi.dll") $build -Force
-$runtime = Join-Path $build $Configuration
-if (Test-Path $runtime) {
-    Copy-Item (Join-Path $repo "target\release\openjiuwen_capi.dll") $runtime -Force
-}
 
 & $ctestExe --test-dir $build -C $Configuration --output-on-failure
 if ($LASTEXITCODE -ne 0) { throw "shim selftest failed ($LASTEXITCODE)" }

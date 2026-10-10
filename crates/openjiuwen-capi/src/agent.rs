@@ -19,6 +19,7 @@ use crate::callback_tool::CallbackTool;
 use crate::runtime::RuntimeInner;
 
 static NEXT_PROMPT_HOOK_AGENT_ID: AtomicU64 = AtomicU64::new(1);
+static NEXT_INTERACTION_ID: AtomicU64 = AtomicU64::new(1);
 
 pub(crate) fn next_prompt_hook_agent_id() -> u64 {
     NEXT_PROMPT_HOOK_AGENT_ID.fetch_add(1, Ordering::Relaxed)
@@ -35,6 +36,160 @@ pub struct OpenJiuwenReactAgent {
     pub(crate) prompt_hook_identity: Arc<AtomicU64>,
     pub(crate) active_runs: Arc<Mutex<Vec<ActiveRun>>>,
     pub(crate) next_run_id: AtomicU64,
+}
+
+struct InteractionTool {
+    card: ToolCard,
+    agent_id: String,
+}
+
+struct InteractionRequestGuard {
+    request_id: String,
+    armed: bool,
+}
+
+impl InteractionRequestGuard {
+    fn new(request_id: String) -> Self {
+        Self {
+            request_id,
+            armed: true,
+        }
+    }
+
+    fn disarm(&mut self) {
+        self.armed = false;
+    }
+}
+
+impl Drop for InteractionRequestGuard {
+    fn drop(&mut self) {
+        if self.armed {
+            interaction_broker().cancel(&self.request_id);
+        }
+    }
+}
+
+#[async_trait::async_trait]
+impl openjiuwen_core::tools::Tool for InteractionTool {
+    fn card(&self) -> &ToolCard {
+        &self.card
+    }
+
+    async fn invoke(&self, _inputs: serde_json::Value) -> Result<serde_json::Value, BaseError> {
+        Err(openjiuwen_core::common::exception::build_error(
+            openjiuwen_core::common::exception::StatusCode::ToolExecutionError,
+            "InteractionTool requires an agent session",
+        ))
+    }
+
+    async fn invoke_with_session(
+        &self,
+        session: &openjiuwen_core::session::Session,
+        inputs: serde_json::Value,
+    ) -> Result<serde_json::Value, BaseError> {
+        let feedback = inputs
+            .get("feedback")
+            .and_then(|v| v.as_str())
+            .unwrap_or("");
+        if feedback.is_empty() {
+            return Err(openjiuwen_core::common::exception::build_error(
+                openjiuwen_core::common::exception::StatusCode::ToolExecutionError,
+                "InteractionTool requires feedback",
+            ));
+        }
+        let request_id = format!(
+            "{}-interaction-{}-{}",
+            session.get_session_id(),
+            self.agent_id,
+            NEXT_INTERACTION_ID.fetch_add(1, Ordering::Relaxed)
+        );
+        let input_type = match inputs
+            .get("inputType")
+            .and_then(|v| v.as_str())
+            .unwrap_or("TEXT")
+        {
+            "CHOICE" => "1",
+            "NUMERIC" => "2",
+            "PHOTO" => "3",
+            _ => "0",
+        };
+        let timeout_ms = inputs
+            .get("timeoutMs")
+            .and_then(|v| v.as_u64())
+            .unwrap_or(30_000);
+        let options = inputs
+            .get("options")
+            .cloned()
+            .unwrap_or_else(|| serde_json::json!([]));
+        let event = serde_json::json!({
+            "type": "interaction",
+            "data": {
+                "interactionId": request_id,
+                "feedback": feedback,
+                "inputType": input_type,
+                "options": options,
+                "timeoutMs": timeout_ms,
+            }
+        });
+        let request_id = event["data"]["interactionId"].as_str().unwrap().to_string();
+        let receiver = interaction_broker()
+            .register(
+                request_id.clone(),
+                session.get_session_id().to_string(),
+                self.agent_id.clone(),
+            )
+            .map_err(|e| {
+                openjiuwen_core::common::exception::build_error(
+                    openjiuwen_core::common::exception::StatusCode::ToolExecutionError,
+                    e,
+                )
+            })?;
+        let mut request_guard = InteractionRequestGuard::new(request_id.clone());
+        if let Err(error) = session
+            .write_stream(OutputSchema::new("interaction", 0, event["data"].clone()))
+            .await
+        {
+            return Err(openjiuwen_core::common::exception::build_error(
+                openjiuwen_core::common::exception::StatusCode::ToolExecutionError,
+                error,
+            ));
+        }
+        let response =
+            tokio::time::timeout(std::time::Duration::from_millis(timeout_ms), receiver).await;
+        match response {
+            Ok(Ok(value)) => {
+                request_guard.disarm();
+                let response_type = value
+                    .get("responseType")
+                    .and_then(|v| v.as_i64())
+                    .unwrap_or(3);
+                let user_input = value
+                    .get("userInput")
+                    .and_then(|v| v.as_str())
+                    .unwrap_or("");
+                if response_type == 0 {
+                    Ok(
+                        serde_json::json!({"status":"SUCCESS","output":format!("User input received: {}", user_input),"userInput":user_input}),
+                    )
+                } else {
+                    Ok(
+                        serde_json::json!({"status":"FAILED","output": value.get("errorMessage").and_then(|v| v.as_str()).unwrap_or("User input failed")}),
+                    )
+                }
+            }
+            Ok(Err(_)) | Err(_) => {
+                Ok(serde_json::json!({"status":"FAILED","output":"用户输入超时"}))
+            }
+        }
+    }
+}
+
+/// One process-wide interaction broker is intentional: the legacy C++ API
+/// submits replies through a static method that has no Agent/session handle.
+/// Request IDs are unique and each pending entry is still bound to its
+/// originating session, so replies cannot cross sessions.
+pub(crate) fn interaction_broker() -> &'static crate::interaction::InteractionBroker {
+    crate::interaction::broker()
 }
 
 pub(crate) struct ActiveRun {
@@ -197,6 +352,9 @@ pub unsafe fn add_tool(
 }
 
 pub fn add_registered_tool(agent: &OpenJiuwenReactAgent, name: &str) -> Result<(), String> {
+    if name == "InteractionTool" {
+        return add_interaction_tool(agent);
+    }
     let manager = openjiuwen_core::runner::Runner::resource_mgr();
     let tool = agent
         .runtime
@@ -253,6 +411,16 @@ pub fn submit_user_input_response(
     if session_id.is_empty() {
         return Err("session_id must not be empty".to_string());
     }
+    if let Some(request_id) = response
+        .get("request_id")
+        .or_else(|| response.get("interactionId"))
+        .and_then(serde_json::Value::as_str)
+        .map(str::to_string)
+    {
+        return interaction_broker().submit(&request_id, session_id, Some(&agent.id), response);
+    }
+    // Preserve the pre-existing checkpoint resume API for callers that do not
+    // use a live interaction request. An unknown request id must remain an error.
     let session = create_agent_session(Some(session_id), Some(&agent.id));
     let checkpointer = session
         .checkpointer()
@@ -263,6 +431,33 @@ pub fn submit_user_input_response(
     checkpointer
         .interrupt_agent_execute(&session)
         .map_err(|error| error.message().to_string())
+}
+
+pub fn add_interaction_tool(agent: &OpenJiuwenReactAgent) -> Result<(), String> {
+    let card = ToolCard::new(
+        "InteractionTool",
+        "InteractionTool",
+        "向用户请求文本、选择、数值或图片输入，并等待用户响应。",
+    )
+    .with_params(serde_json::json!({
+        "type": "object",
+        "properties": {
+            "feedback": {"type": "string"},
+            "inputType": {"type": "string"},
+            "options": {"type": "array"},
+            "timeoutMs": {"type": "integer"}
+        },
+        "required": ["feedback"]
+    }));
+    agent
+        .agent
+        .blocking_lock()
+        .ability_manager_mut()
+        .add_tool(Arc::new(InteractionTool {
+            card,
+            agent_id: agent.id.clone(),
+        }));
+    Ok(())
 }
 
 pub unsafe fn card(agent: &OpenJiuwenReactAgent) -> serde_json::Value {

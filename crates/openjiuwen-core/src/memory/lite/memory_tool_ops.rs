@@ -397,7 +397,7 @@ pub async fn read_memory_with_context(
 mod tests {
     use super::*;
     use crate::memory::lite::memory_tool_context_base::LiteMemoryToolContextBase;
-    use crate::memory::lite::testing::{StubWorkspace, TempDir};
+    use crate::memory::lite::testing::{forward_slashes, StubWorkspace, TempDir};
     use std::sync::Arc;
 
     /// The node/directory schema the call sites are written against: `memory`,
@@ -419,37 +419,24 @@ mod tests {
     fn validate_memory_path_dispatches_on_the_basename() {
         // memory_tool_ops.py:24-38.
         let workspace = workspace("/ws");
+        let resolve =
+            |path: &str| validate_memory_path(path, &workspace).map(|path| forward_slashes(&path));
+        assert_eq!(resolve("a.md"), Ok("/ws/memory/a.md".to_string()));
+        assert_eq!(resolve("USER.md"), Ok("/ws/USER.md".to_string()));
+        assert_eq!(resolve("MEMORY.md"), Ok("/ws/memory/MEMORY.md".to_string()));
         assert_eq!(
-            validate_memory_path("a.md", &workspace),
-            Ok("/ws/memory/a.md".to_string())
-        );
-        assert_eq!(
-            validate_memory_path("USER.md", &workspace),
-            Ok("/ws/USER.md".to_string())
-        );
-        assert_eq!(
-            validate_memory_path("MEMORY.md", &workspace),
-            Ok("/ws/memory/MEMORY.md".to_string())
-        );
-        assert_eq!(
-            validate_memory_path("2024-01-31.md", &workspace),
+            resolve("2024-01-31.md"),
             Ok("/ws/memory/daily_memory/2024-01-31.md".to_string())
         );
         // A subdirectory is dropped: only the basename is kept (`:35`).
         assert_eq!(
-            validate_memory_path("notes/2024-01-31.md", &workspace),
+            resolve("notes/2024-01-31.md"),
             Ok("/ws/memory/daily_memory/2024-01-31.md".to_string())
         );
-        assert_eq!(
-            validate_memory_path("notes/a.md", &workspace),
-            Ok("/ws/memory/a.md".to_string())
-        );
+        assert_eq!(resolve("notes/a.md"), Ok("/ws/memory/a.md".to_string()));
         // A trailing separator makes the basename empty, which is the plain
         // join (divergence 6).
-        assert_eq!(
-            validate_memory_path("notes/", &workspace),
-            Ok("/ws/memory/".to_string())
-        );
+        assert_eq!(resolve("notes/"), Ok("/ws/memory/".to_string()));
     }
 
     #[test]

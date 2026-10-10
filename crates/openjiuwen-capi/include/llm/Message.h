@@ -9,7 +9,7 @@
 #include <string>
 #include <vector>
 
-#include "BaseModel.h"
+#include "../BaseModel.h"
 #include <nlohmann/json.hpp>
 
 using LlmMessageList = std::vector<std::shared_ptr<jiuwen::BaseMessage>>;
