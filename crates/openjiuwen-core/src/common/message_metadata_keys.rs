@@ -2,9 +2,13 @@
 //! Mirrors Java `MessageMetadataKeys` (final class holding
 //! `public static final String` constants), ported as a unit struct exposing
 //! associated `&str` constants.
+//!
+//! 2026-10-10：自 `duplexagent::schema` 下沉至此（纯常量、零依赖），与同批
+//! 下沉的 `in_flight_delegation_keys` 一起，供 `single_agent::rail_writeback`
+//! 在不下行命名 `duplexagent` 的前提下读同一组 key。写入方仍在
+//! `duplexagent::schema::message_stamper`。
 
-/// Key constants stamped onto chat messages by
-/// [`crate::duplexagent::schema::message_stamper`].
+/// Key constants stamped onto chat messages by the duplex message stamper.
 /// Mirrors Java `MessageMetadataKeys`.
 pub struct MessageMetadataKeys;
 impl MessageMetadataKeys {

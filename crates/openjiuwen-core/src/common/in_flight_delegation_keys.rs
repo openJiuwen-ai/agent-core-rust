@@ -3,6 +3,14 @@
 //! `public static final String` constants), ported as a unit struct exposing
 //! associated `&str` constants so call sites read
 //! `InFlightDelegationKeys::STATE_KEY` exactly as in Java.
+//!
+//! 2026-10-10：自 `duplexagent::schema` 下沉至此（纯常量、零依赖）。原因是
+//! `single_agent::rail_writeback` 要写 `SUPPRESS_TOOL_RESULT`，而它属第 4 层
+//! 之下不该上行命名 `duplexagent`——downstream 是同层集群里**唯一**声称这条
+//! 边的人，下沉后 duplexagent 侧走 `schema/mod.rs` 的同一行 `pub use` 薄壳，
+//! 全 crate 19 个消费文件的路径零改动。与 `gated_tool_call_keys` /
+//! `pending_remote_delegation_keys` / `result_type_keys` /
+//! `remote_delegation_stage_keys` 同款处置。
 
 /// Key constants for in-flight + background delegation state/metadata.
 /// Mirrors Java `InFlightDelegationKeys`.
@@ -42,7 +50,7 @@ mod tests {
     fn background_completion_key_consistent_across_holders() {
         assert_eq!(
             InFlightDelegationKeys::METADATA_BACKGROUND_COMPLETION,
-            crate::duplexagent::schema::message_metadata_keys::MessageMetadataKeys::METADATA_BACKGROUND_COMPLETION
+            crate::common::message_metadata_keys::MessageMetadataKeys::METADATA_BACKGROUND_COMPLETION
         );
     }
 }

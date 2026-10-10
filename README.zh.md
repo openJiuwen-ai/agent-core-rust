@@ -43,7 +43,7 @@
 
 ### 环境要求
 
-- Rust 1.75 或更高版本；
+- Rust 1.86 或更高版本；
 - Python 3.10 或更高版本（构建 Python 扩展时使用）；
 - `maturin >= 1.0`（构建 Python 扩展）；
 - JDK 21 和 Maven（构建 Java/JNI 包）；
@@ -108,10 +108,8 @@ mvn -DskipTests package
 ```rust
 use std::env;
 
-use openjiuwen_core::runner::runner::{AgentRef, Runner};
-use openjiuwen_core::single_agent::agent_card::AgentCard;
-use openjiuwen_core::single_agent::react_agent::ReActAgent;
-use openjiuwen_core::single_agent::react_agent_config::ReActAgentConfig;
+use openjiuwen_core::agents::{AgentCard, ReActAgent, ReActAgentConfig};
+use openjiuwen_core::runner::{AgentRef, Runner};
 use serde_json::json;
 
 #[tokio::main]

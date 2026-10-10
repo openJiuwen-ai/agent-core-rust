@@ -5,6 +5,23 @@ edition.workspace = true
 rust-version.workspace = true
 license.workspace = true
 description = "Rust rewrite of openjiuwen.core — agent framework for embedded and high-performance platforms"
+# 发布元数据。本 crate 是**外部 Rust 应用的集成面**（`cargo add openjiuwen-core`），
+# 随 crate 走的 README / LICENSE 各有一份放在本目录内——`cargo package` 只收录
+# 包目录下的文件，指向仓库根的同名文件不会被打进 .crate。
+readme = "README.md"
+repository = "https://gitcode.com/hupii/jiuwen-core"
+homepage = "https://gitcode.com/hupii/jiuwen-core"
+# 有意不写 documentation：留空时 crates.io 会自动链到 docs.rs/openjiuwen-core，
+# 写死反而在私有 registry 场景下变成死链。
+keywords = ["agent", "llm", "workflow", "a2a", "mcp"]
+categories = ["asynchronous", "development-tools", "api-bindings", "network-programming"]
+
+# docs.rs 默认以 --all-features 构建，会把六个 max_level_* 全部开启——feature
+# 统一后最啰嗦的 trace 胜出，编译期封顶失效（见下方 [features] 注释）。这里钉死
+# 一个级别，让文档构建走与生产一致的口径。
+[package.metadata.docs.rs]
+no-default-features = true
+features = ["max_level_off"]
 
 [dependencies]
 serde = { workspace = true }
@@ -33,7 +50,9 @@ a2a-server-lf = { workspace = true }
 # a2a-pb: protojson_conv (protojson ↔ serde_json::Value) used by
 # extension::a2a::json_rpc_dispatch to (de)serialize the A2A-spec request/response
 # payloads the SDK's own jsonrpc dispatch uses. Same version a2a-server-lf pins.
-a2a-pb = "0.1.8"
+# `=` 精确钉版，理由见 workspace Cargo.toml 的 a2a 家族注释（宽松区间会让外部
+# 全新解析拉进第二份 a2a-lf / a2a-pb，core 的 a2a 模块随即编译失败）。
+a2a-pb = "=0.1.8"
 axum = { workspace = true }
 flate2 = { workspace = true }
 serde_yaml = { workspace = true }
@@ -73,8 +92,10 @@ libloading = "0.8"
 tiktoken-rs = "=0.6.0"
 # pest / pest_derive: the ExpressionCondition dialect grammar
 # (workflow/components/condition/expression.pest) — design D8, replacing
-# Python's ast pipeline. Pinned to 2.8 because 2.9 needs rustc 1.83 and the
-# workspace rust-version is 1.75.
+# Python's ast pipeline. The pin was originally forced by MSRV (2.9 needs rustc
+# 1.83, workspace was 1.75); since the workspace MSRV is now 1.86 that reason no
+# longer binds, but 2.8 is kept as-is — bumping the grammar crate is a separate
+# change with its own regression surface (dialect grammar + derive expansion).
 pest = "2.8"
 pest_derive = "2.8"
 
@@ -100,7 +121,13 @@ tokio = { workspace = true, features = ["test-util"] }
 # PyO3 (maturin):
 #   maturin develop --release --no-default-features --features max_level_info
 # Runtime override (default debug):  RUST_LOG=info | warn | error | off | trace
-default = ["max_level_debug"]
+default = ["max_level_debug", "duplex"]
+# —— 分层 feature（2026-10-10 起，按《jiuwen-core-feature切分-方案与计划》§4 逐刀落地）。
+#    每刀对应用户副本的第 4 层 `duplexagent` 子树；关闭它即从编译图里摘掉整个
+#    duplex 面（含 a2a 远程委托侧的重依赖）。**当前仅 `duplex` 一刀**，其余刀待 P
+#    批实施；关掉后尚不能整体通过编译——`lib.rs` 的 `pub mod duplexagent` 与 9 处
+#    调用点还未随刀门控，须待本刀全量落地（见 §7 实施计划）。
+duplex = []
 max_level_off = ["log/max_level_off"]
 max_level_error = ["log/max_level_error"]
 max_level_warn = ["log/max_level_warn"]
