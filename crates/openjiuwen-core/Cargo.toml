@@ -92,8 +92,10 @@ libloading = "0.8"
 tiktoken-rs = "=0.6.0"
 # pest / pest_derive: the ExpressionCondition dialect grammar
 # (workflow/components/condition/expression.pest) — design D8, replacing
-# Python's ast pipeline. Pinned to 2.8 because 2.9 needs rustc 1.83 and the
-# workspace rust-version is 1.75.
+# Python's ast pipeline. The pin was originally forced by MSRV (2.9 needs rustc
+# 1.83, workspace was 1.75); since the workspace MSRV is now 1.86 that reason no
+# longer binds, but 2.8 is kept as-is — bumping the grammar crate is a separate
+# change with its own regression surface (dialect grammar + derive expansion).
 pest = "2.8"
 pest_derive = "2.8"
 

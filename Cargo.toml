@@ -17,7 +17,10 @@ members = [
 version = "0.1.0"
 edition = "2021"
 license = "MIT"
-rust-version = "1.75"
+# 1.86 起 trait upcasting coercion 稳定——core 有真依赖：
+# `controller/modules/event_handler.rs:28`（`&dyn EventHandler` → `&dyn Any`，
+# `EventHandler: Any`）与 `duplexagent/duplex_controller_ua_support.rs:78`。
+rust-version = "1.86"
 
 [workspace.dependencies]
 serde = { version = "1", features = ["derive"] }

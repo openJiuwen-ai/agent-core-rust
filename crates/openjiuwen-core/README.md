@@ -32,7 +32,7 @@ openjiuwen-core = { git = "https://gitcode.com/hupii/jiuwen-core", branch = "mai
 openjiuwen-core = { path = "../jiuwen-core/crates/openjiuwen-core" }
 ```
 
-**MSRV：Rust 1.75**。
+**MSRV：Rust 1.86**（trait upcasting coercion 稳定版，core 有真依赖）。
 
 ## 快速上手
 
