@@ -84,6 +84,10 @@ pest_derive = "2.8"
 # not run concurrently with each other. `#[serial]` gates them.
 serial_test = "3"
 jiuwen_ctx = { path = "../../plugins/context/jiuwen" }
+# tokio(test-util): #[tokio::test(start_paused = true)] 虚拟时钟 —— dreaming
+# orchestrator 的循环测试用虚拟时间替代墙钟等待，确定性且瞬时（features 并集
+# 仅作用于本 crate 的测试构建，生产产物不含 test-util）。
+tokio = { workspace = true, features = ["test-util"] }
 
 [features]
 # Compile-time log-level ceiling. The `log` crate strips any macro above the
