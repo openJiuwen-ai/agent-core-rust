@@ -4,7 +4,12 @@
 > 随代码评审、随仓库分发，**修订在此进行**。`~/code/hupii_docs/jiuwen-core-openjiuwen-core-structure-rules.md`
 > 是**归档副本**（供文档检索用，勿在其中单独演进）；此处改完再整份拷一份过去，保持镜像。
 
-> 制定日期：2026-09-30 ｜ 最近修订：2026-10-08（**第二轮**：`operator` 定**第 3 层**、`sys_operation` / `plugin` 定**第 1 层**；`#8` / `#9` / `#10` 三条存量边**全部收编**（`models → tools::ToolInfo`、`controller ↔ single_agent` 成对例外、`duplexagent` 三个 Java 镜像文件的远程 A2A 面），并新增门禁 `tests/arch_controller_layers.rs`——§1/§2/§3/§4/§5/§6/§8。同日稍早：**`graph` 定为第 3 层、`workflow` 定为第 4 层**——graph-store 面下沉 + β 倒置后 `store → graph` / `session → graph` 两条上行边**生产归零**，graph 门禁由"仅守 workflow"扩为"不得依赖第 3 层及以上"（依据《jiuwen-core-graph-workflow层位判定-分析》§5.4）。前次 2026-10-05 `store` 定为存储基座）
+> 制定日期：2026-09-30 ｜ 最近修订：**2026-10-11**（**规则二第二轮**：`remote_agent_access`
+> 的消费方**收窄为两个**——`duplexagent`（两半都取）与 `runner/server_adapter`（只取 `dmq`
+> 半边）；原写的 `{duplexagent, single_agent}` 里 **`single_agent` 是把允许方向写成了现存边**
+> （实测零命名）、**`runner` 被漏记**，两处一并更正；新增**断言十七**（落
+> `tests/arch_multi_agent_layers.rs`，门禁仍五件）——§2 规则二注 / §4 两行 / §6）
+> ｜ 前次 2026-10-08（**第二轮**：`operator` 定**第 3 层**、`sys_operation` / `plugin` 定**第 1 层**；`#8` / `#9` / `#10` 三条存量边**全部收编**（`models → tools::ToolInfo`、`controller ↔ single_agent` 成对例外、`duplexagent` 三个 Java 镜像文件的远程 A2A 面），并新增门禁 `tests/arch_controller_layers.rs`——§1/§2/§3/§4/§5/§6/§8。同日稍早：**`graph` 定为第 3 层、`workflow` 定为第 4 层**——graph-store 面下沉 + β 倒置后 `store → graph` / `session → graph` 两条上行边**生产归零**，graph 门禁由"仅守 workflow"扩为"不得依赖第 3 层及以上"（依据《jiuwen-core-graph-workflow层位判定-分析》§5.4）。前次 2026-10-05 `store` 定为存储基座）
 > 适用范围：**openjiuwen-core/src 下非 `jiuwen-` 前缀的模块**。`jiuwen-a2x` /
 > `jiuwen-adf` / `jiuwen-awareness` / `jiuwen-context` / `jiuwen-memory` /
 > `jiuwen-model-router` 六个目录暂不在约束范围内（2026-09-30 拍板：先不处理；
@@ -129,7 +134,7 @@ context / memory 依赖基建；tools / models / store 只依赖 common
 **规则二（远程访问旁路）**
 
 ```
-{duplexagent, single_agent} --> remote_agent_access --> a2a/client
+{duplexagent}、runner/server_adapter --> remote_agent_access --> a2a/client
 ```
 
 即：agent 编排层不直接 import a2a/client，一律经 remote_agent_access；
@@ -143,6 +148,25 @@ remote_agent_access 允许消费 `a2a/client` 与 `a2a/common` 的共用面（�
 实现文件可直连同一组面——上游 Java 把 `RemoteA2aStreamBridge` /
 `RemoteA2aProgressEventParser` / `RemoteAgentDelegationRail` 三个类放在
 `com.openjiuwen.core.duplexagent` 包内，端口消不掉这层类型依赖。名单与边界见 §3 注记。
+
+> **消费方收窄（2026-10-11，本条第二轮修订）**：`remote_agent_access` 的 crate 内
+> 消费方**实测只有两个**——
+> **① `duplexagent`**：`ability/remote_a2a_tool_executor.rs:36`、
+> `remote_a2a_stream_bridge.rs:85,86,90`（**两半都取**：既用 A2A 半边也经
+> `set_final_output_flush_hook`）；
+> **② `runner/server_adapter`**：`mq_server_adapter.rs:37-39,327`、
+> `mq_message_utils.rs:12`、`message_task.rs:9`（**只取 `dmq` 半边**、零 `crate::a2a`）。
+>
+> 本文原在此图与 §4 速查表写 `{duplexagent, single_agent}`，**`single_agent` 实测零命名**
+> （`grep -rn 'crate::remote_agent_access' src/single_agent src/agents.rs` = 0）——
+> 那是把**允许方向写成了现存边**，本轮更正；**`runner` 则被整句漏掉**，本轮补入。
+> 两条都在本轮同步进 §4 速查表，并由 §6 **断言十七**（落在 `tests/arch_multi_agent_layers.rs`）
+> 机器守住。
+>
+> **推论（须一起读）**：`single_agent` 因此对 a2a 面**零接触**——断言三仍禁其直连
+> `crate::a2a`，本条又不再给它经旁路的路。按 §7.3「规则先行」，`single_agent` 日后
+> 若确需远程访问，**先在本条补规则、再动代码**（这也与它远程 A2A 能力已随
+> `duplex` feature 门控的思路一致）。
 
 **规则三（进程级 ResourceMgr 视图族端口）**
 
@@ -219,8 +243,8 @@ runner        --> multi_agent_bridge
 | controller（**第 3 层**） | 第 2 层全部 + common；**不得命名同层 `graph` / `operator`**，也不得命名 `duplexagent` / `multi_agent` / `workflow` / `agents` / `runner` / `a2a` / 旁路端口 / `jiuwen_`（均实测零命中）；**唯一例外**：`single_agent` 侧白名单四型 `BaseAbilityManager` / `AgentCard` / `ReActAgent` / `ReActAgentConfig`（§3 注记的成对例外，2026-10-08，实测上行 10 处）。**门禁** `tests/arch_controller_layers.rs`（源码扫描，黑名单 + 白名单双判）。`graph` / `operator` 也不得反向命名 `controller`（同层互引，各自门禁/断言把守） |
 | graph（**2026-10-08 定为第 3 层**） | 第 0–2 层全部（common / tools / models / store / **sys_operation** / **plugin** / session / context / memory；实测出边：`common` 25、`session` 22、`store` 3，后两者零引用）；**不得**命名第 3 层及以上——同层 `controller` / `operator`、`workflow`、第 4 层带（duplexagent / single_agent / **agents** / multi_agent）、`a2a` / `runner` / `remote_agent_access` / `global_(tool\|resource\|model)_registry` / `multi_agent_bridge` / `jiuwen_`；**门禁** `tests/arch_graph_independence.rs`（源码扫描，2026-10-08 由"仅守 workflow"扩为整条层界；同日定层后 `operator` 列入黑名单，`sys_operation` / `plugin` 属第 1 层、下行合法故**有意不列**）。graph 只被 `workflow` 消费（第 4 层 → 第 3 层），不被第 2 层及以下引用 |
 | operator（**2026-10-08 定为第 3 层**） | 第 0–2 层（实测出边：`common` 11 / `models` 8 / `session` 7 / `tools` 4）；**不得**命名同层 `controller` / `graph`、第 4 层及以上、旁路端口、`jiuwen_`（均实测零命中）。被第 4 层 `single_agent`（生产 1，`ability.rs` 的工具执行面）消费。与 `controller` / `graph` 平行互不引用 |
-| remote_agent_access | a2a/client + a2a/common 的共用面（见 §2 规则二的实测清单；`a2a/server` 禁）；**不得**命名第 4 层及以上（不回指 `duplexagent`——末段 flush hook 走依赖倒置）。被 `duplexagent` / `single_agent` 消费；另见 §3 注记的 duplexagent 三文件成文例外 |
-| duplexagent / single_agent | 第 2、3 层全部 + remote_agent_access + global_resource_registry（工具视图）+ **带内** `single_agent`（§3 注记第 1 行的带内边）；**反向 `single_agent → duplexagent` 已于 2026-10-10 消除**（E 批 `54a5746`）——仅余 `AgentRef::as_duplex_host_agent` 一处，随 `duplex` feature 门控（`#[cfg(feature = "duplex")]`，`single_agent/rail/mod.rs:207` 与其唯一 override `duplex_react_agent.rs:1039` 同行；9 个调用点全在 duplexagent 内），由断言十六把守；`single_agent` 与第 3 层 `controller` 另有**成对例外**（§3 注记，2026-10-08）；`duplexagent` 的三个远程 A2A 文件另可直连 `a2a/client` + `a2a/common`（§3 注记，2026-10-08；其余文件仍受断言三约束） |
+| remote_agent_access | a2a/client + a2a/common 的共用面（见 §2 规则二的实测清单；`a2a/server` 禁）；**不得**命名第 4 层及以上（不回指 `duplexagent`——末段 flush hook 走依赖倒置）。**消费方实测只有两个**（2026-10-11 收窄，§2 规则二注）：`duplexagent`（两半都取）与 `runner/server_adapter`（**只取 `dmq` 半边**、零 `crate::a2a`）；**`single_agent` 零命名**（原写"被 `duplexagent` / `single_agent` 消费"是把允许方向写成现存边，已更正，门禁 §6 断言十七）。另见 §3 注记的 duplexagent 三文件成文例外 |
+| duplexagent / single_agent | 第 2、3 层全部 + **`remote_agent_access`（**仅 `duplexagent`**——`single_agent` 实测零命名且 2026-10-11 起不再经旁路，见 §2 规则二注与 §6 断言十七）** + global_resource_registry（工具视图）+ **带内** `single_agent`（§3 注记第 1 行的带内边）；**反向 `single_agent → duplexagent` 已于 2026-10-10 消除**（E 批 `54a5746`）——仅余 `AgentRef::as_duplex_host_agent` 一处，随 `duplex` feature 门控（`#[cfg(feature = "duplex")]`，`single_agent/rail/mod.rs:207` 与其唯一 override `duplex_react_agent.rs:1039` 同行；9 个调用点全在 duplexagent 内），由断言十六把守；`single_agent` 与第 3 层 `controller` 另有**成对例外**（§3 注记，2026-10-08）；`duplexagent` 的三个远程 A2A 文件另可直连 `a2a/client` + `a2a/common`（§3 注记，2026-10-08；其余文件仍受断言三约束） |
 | multi_agent（**未落地**，方案先行） | 第 2、3 层全部 + common + **带内 `single_agent`**（§3 注记）+ `global_resource_registry` / `multi_agent_bridge` 两个端口（§3 注记）；**不得** `use crate::duplexagent` / `crate::runner::`（断言见方案 §3.3） |
 | a2a/server / runner | 第 2–4 层全部（经规则二旁路访问 a2a/client）；runner 另按规则四消费 global_resource_registry |
 | global_resource_registry | **合法依赖逐项列明**（2026-10-08 补文字授权，收紧了此前"该行写 —（无）"的缺口）：`common`（`TagMatchStrategy`，生产 1）+ 工具视图类型 `tools::Tool`（生产 1）+ 模型视图类型 `models::model::Model`（生产 1）+ **`single_agent` 三型** `AgentCard` / `BaseAgent` / `AgentFactory`（D9 例外，生产 3，白名单在 `arch_multi_agent_layers.rs`）+ 测试内 `session` 类型（§5 在案，生产 0）；其余第 2 层及以上**一律禁名**（断言四 + 门禁）。**已零 `crate::runner`**（M02 泛型化，§5 #11）；旧路径 `global_tool_registry` / `global_model_registry` 为 re-export 别名。**A 类读端口族**：`tools` / `models` / `agents` 三视图同一份 `ResourceMgr`；被动安装/读取；合法消费方：agent 编排层 + runner + workflow/components 的模型视图 |
@@ -399,6 +423,15 @@ grep -rnE "crate::single_agent" controller \
 # 已知粗糙面：该文件内其余位置若出现 `crate::duplexagent` 亦不会被拦（留白——
 # cfg 感知门禁待 P4 关 `duplexagent` 模块时一并做）。
 grep -rn 'crate::duplexagent' single_agent | grep -v -e 'single_agent/rail/mod.rs'
+
+# 断言十七：single_agent 不得命名 remote_agent_access（2026-10-11；生产口径）
+# §2 规则二（第二轮修订）把该栈的消费方收窄为**两个**——`duplexagent` 与
+# `runner/server_adapter`（后者只取 `dmq` 半边）。`single_agent` 实测**零命名**
+# （`src/single_agent` + `src/agents.rs`）；本轮把它从规则二的关系图中移出，
+# 本断言即那道边界的机器保证。形状同断言十六：文件级除名（当前为空集）。
+# 注意与断言三一起读：`single_agent` 对 a2a 面**零接触**——断言三禁其直连
+# `crate::a2a`，本断言又断掉经旁路；日后要接入须先补 §2 规则二（§7.3 规则先行）。
+grep -rn 'crate::remote_agent_access' single_agent agents.rs
 ```
 
 （2026-10-08 现状：断言一/二/三（除名后）/四/十/十一/**十四**/**十五**生产零命中
@@ -422,6 +455,16 @@ grep -rn 'crate::duplexagent' single_agent | grep -v -e 'single_agent/rail/mod.r
 `Cargo.toml` 同时新增 `duplex` 刀（并入 `default`；仅门控声明点，`lib.rs:35` 的
 `pub mod duplexagent` 与 9 个调用点待 P4 随刀门控，故 `--no-default-features`
 暂不能整体通过编译）。）
+
+（**2026-10-11 现状（规则二第二轮修订）**：新增**断言十七**（`single_agent` 不得命名
+`remote_agent_access`，文件级除名、当前为空集，落在 `arch_multi_agent_layers.rs` 内
+——门禁仍为**五件**）。同批把 `remote_agent_access` 的消费方口径收窄为**两个**
+（`duplexagent` 两半都取 / `runner/server_adapter` 只取 `dmq` 半边）：原规则二关系图与
+§4 速查表写的"`{duplexagent, single_agent}`"里，**`single_agent` 实测零命名**（把允许
+方向写成了现存边）、**`runner` 被漏记**，两处一并更正——见 §2 规则二注与 §4 两行。
+本次是**口径更正**，不是新造约束：两侧代码在更正前后**都是零改动**（`single_agent`
+早已零命中、`runner` 早已在 §4 的 `a2a/server / runner` 行按"经规则二旁路访问
+a2a/client"放行）。）
 
 （2026-09-30 §5.1–§5.3/§5.6 实施后：断言一生产零命中——余 test-gated
 共入回归引用 1 处 + #7 store 测试 12 处；断言二命中 #4（session→workflow，
