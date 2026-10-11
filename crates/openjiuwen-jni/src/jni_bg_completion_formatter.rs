@@ -11,10 +11,10 @@ use std::sync::{Arc, Mutex};
 use jni::objects::{GlobalRef, JObject, JString, JValue};
 use jni::sys::jstring;
 use jni::JNIEnv;
-use openjiuwen_core::duplexagent::schema::background_completion_query_formatter::{
+use openjiuwen_core::duplexagent::schema::{
     BackgroundCompletionQueryFormatter, DefaultBackgroundCompletionQueryFormatter,
 };
-use openjiuwen_core::duplexagent::schema::background_delegation_completion_payload::BackgroundDelegationCompletionPayload;
+use openjiuwen_core::duplexagent::schema::BackgroundDelegationCompletionPayload;
 
 use crate::helpers::{extract_jstring, new_jstring};
 use crate::JVM_RAW;

@@ -12,8 +12,8 @@ use jni::sys::jstring;
 use jni::JNIEnv;
 use serde_json::Value;
 
-use openjiuwen_core::duplexagent::schema::gated_tool_call::GatedToolCall;
-use openjiuwen_core::duplexagent::schema::gated_tool_call_registry::default_registry;
+use openjiuwen_core::duplexagent::schema::GatedToolCall;
+use openjiuwen_core::duplexagent::schema::default_registry;
 
 use crate::helpers::*;
 use crate::jni_context_engine::lookup_context;
@@ -276,7 +276,7 @@ pub extern "system" fn gb_native_remote_delegation_progress_query(
     stage: JString,
     mcp_task_id: JString,
 ) -> jstring {
-    use openjiuwen_core::duplexagent::schema::remote_delegation_progress_payload::RemoteDelegationProgressPayload;
+    use openjiuwen_core::duplexagent::schema::RemoteDelegationProgressPayload;
     let tool_name = extract_jstring(&mut env, tool_name);
     let message = extract_jstring(&mut env, message);
     let stage = extract_jstring(&mut env, stage);
