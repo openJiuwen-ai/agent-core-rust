@@ -15,8 +15,8 @@
 use std::path::PathBuf;
 
 use openjiuwen_core::common::exception::StatusCode;
-use openjiuwen_core::sys_operation::card::{OperationMode, SysOperationCard};
-use openjiuwen_core::sys_operation::runtime::SysOperationRuntime;
+// —— 2026-10-11（C02 门面收窄）：子模块转 `pub(crate)`，改为根平铺路径 ——
+use openjiuwen_core::sys_operation::{OperationMode, SysOperationCard, SysOperationRuntime};
 
 // ==================== 测试辅助 ====================
 

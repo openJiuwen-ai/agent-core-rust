@@ -4,7 +4,8 @@
 //! `LocalWorkConfig` 仅含 `work_dir`（无 shell 白名单），故只迁移 work_dir
 //! 相关语义，allowlist 用例跳过（详见 `mod.rs`）。
 
-use openjiuwen_core::sys_operation::config::LocalWorkConfig;
+// —— 2026-10-11（C02 门面收窄）：子模块转 `pub(crate)`，改为根平铺路径 ——
+use openjiuwen_core::sys_operation::LocalWorkConfig;
 
 #[test]
 fn local_work_config_new_with_dir() {
