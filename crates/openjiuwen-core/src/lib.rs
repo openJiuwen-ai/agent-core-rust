@@ -43,7 +43,10 @@ pub mod memory;
 pub mod models;
 pub mod multi_agent;
 pub mod multi_agent_bridge;
-pub mod operator;
+// —— 2026-10-11（C05 门面收窄）：`operator` 整模块转 `pub(crate)`，对外零项
+//    （实测零 in-scope 外部消费方；crate 内唯一消费者是 `single_agent/ability.rs`）。
+//    子模块的 `pub mod` 与 crate 内深路径全部不变。 ——
+pub(crate) mod operator;
 pub mod plugin;
 pub mod remote_agent_access;
 pub mod runner;

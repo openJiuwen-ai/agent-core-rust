@@ -1,7 +1,7 @@
 //! `ToolCallOperatorTest` 迁移。
 //!
 //! 迁移自 `openjiuwen_src/.../operator/tool_call/ToolCallOperatorTest.java`，
-//! 被测对象为 `openjiuwen_core::operator::tool_call::ToolCallOperator`。
+//! 被测对象为 `crate::operator::tool_call::ToolCallOperator`。
 //!
 //! ## 迁移说明 / 差异
 //! - Java 用 Mockito mock `ToolRegistry` / `ToolExecutor`；Rust 用本文件内的
@@ -22,13 +22,13 @@ use async_trait::async_trait;
 use futures::StreamExt;
 use serde_json::{Value, json};
 
-use openjiuwen_core::common::exception::{BaseError, StatusCode, build_error};
-use openjiuwen_core::models::ToolMessage;
-use openjiuwen_core::tools::{Tool, ToolCard};
-use openjiuwen_core::operator::Operator;
-use openjiuwen_core::operator::tool_call::tool_call_operator::ToolCallOperator;
-use openjiuwen_core::operator::tool_call::tool_execution_result::ToolExecutionResult;
-use openjiuwen_core::operator::tool_call::{ToolExecutor, ToolRegistry};
+use crate::common::exception::{BaseError, StatusCode, build_error};
+use crate::models::ToolMessage;
+use crate::tools::{Tool, ToolCard};
+use crate::operator::Operator;
+use crate::operator::tool_call::tool_call_operator::ToolCallOperator;
+use crate::operator::tool_call::tool_execution_result::ToolExecutionResult;
+use crate::operator::tool_call::{ToolExecutor, ToolRegistry};
 
 use super::base::TrackingSession;
 
@@ -103,7 +103,7 @@ impl ToolExecutor for StubExecutor {
     async fn execute(
         &self,
         tool_call: Value,
-        _session: &dyn openjiuwen_core::session::SessionApi,
+        _session: &dyn crate::session::SessionApi,
     ) -> Result<ToolExecutionResult, BaseError> {
         self.executions.fetch_add(1, Ordering::SeqCst);
         let name = tool_call["name"].as_str().unwrap_or("").to_string();

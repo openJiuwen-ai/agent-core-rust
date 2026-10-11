@@ -24,14 +24,14 @@ use async_trait::async_trait;
 use futures::Stream;
 use serde_json::Value;
 
-use openjiuwen_core::common::exception::{BaseError, StatusCode, build_error};
-use openjiuwen_core::models::AssistantMessageChunk;
-use openjiuwen_core::models::BaseModelClient;
-use openjiuwen_core::models::{AssistantMessage, BaseMessage};
-use openjiuwen_core::models::Model;
-use openjiuwen_core::models::{ModelClientConfig, ModelRequestConfig};
-use openjiuwen_core::tools::ToolInfo;
-use openjiuwen_core::session::SessionApi;
+use crate::common::exception::{BaseError, StatusCode, build_error};
+use crate::models::AssistantMessageChunk;
+use crate::models::BaseModelClient;
+use crate::models::{AssistantMessage, BaseMessage};
+use crate::models::Model;
+use crate::models::{ModelClientConfig, ModelRequestConfig};
+use crate::tools::ToolInfo;
+use crate::session::SessionApi;
 
 /// Java `OperatorTestSupport.TrackingSession` 的等价实现。
 ///
@@ -185,7 +185,7 @@ pub fn make_fake_model(client: Box<dyn BaseModelClient>) -> Arc<Model> {
 #[cfg(test)]
 mod tunable_spec_tests {
     use super::*;
-    use openjiuwen_core::operator::TunableSpec;
+    use crate::operator::TunableSpec;
     use serde_json::json;
 
     #[test]
@@ -217,7 +217,7 @@ mod tunable_spec_tests {
 #[cfg(test)]
 mod operator_contract_tests {
     use super::*;
-    use openjiuwen_core::operator::{Operator, OperatorStream, TunableSpec};
+    use crate::operator::{Operator, OperatorStream, TunableSpec};
 
     /// 等价 Java `ConcreteOperator extends Operator`（仅实现必需抽象方法）。
     struct ConcreteOperator;

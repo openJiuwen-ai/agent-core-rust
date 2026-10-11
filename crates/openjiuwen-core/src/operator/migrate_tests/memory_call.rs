@@ -1,7 +1,7 @@
 //! `MemoryCallOperatorTest` 迁移。
 //!
 //! 迁移自 `openjiuwen_src/.../operator/memory_call/MemoryCallOperatorTest.java`，
-//! 被测对象为 `openjiuwen_core::operator::memory_call::MemoryCallOperator`。
+//! 被测对象为 `crate::operator::memory_call::MemoryCallOperator`。
 //!
 //! ## 迁移说明 / 差异
 //! - Java 用 Mockito mock `MemoryOperation` / `MemoryInvoker`；Rust 用本文件内定义的
@@ -21,11 +21,11 @@ use async_trait::async_trait;
 use futures::StreamExt;
 use serde_json::Value;
 
-use openjiuwen_core::common::exception::{BaseError, StatusCode, build_error};
-use openjiuwen_core::operator::memory_call::memory_call_operator::MemoryCallOperator;
-use openjiuwen_core::operator::memory_call::{MemoryInvoker, MemoryOperation};
-use openjiuwen_core::operator::Operator;
-use openjiuwen_core::operator::OperatorStream;
+use crate::common::exception::{BaseError, StatusCode, build_error};
+use crate::operator::memory_call::memory_call_operator::MemoryCallOperator;
+use crate::operator::memory_call::{MemoryInvoker, MemoryOperation};
+use crate::operator::Operator;
+use crate::operator::OperatorStream;
 
 use super::base::TrackingSession;
 
