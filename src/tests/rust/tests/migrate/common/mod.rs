@@ -51,9 +51,12 @@
 //!   `task_manager/TaskManagerTest.java`：Rust `common` 模块下没有对应的
 //!   `clients` / `task_manager` 子模块，被测对象未迁移 → 整类跳过。
 
-pub mod constants;
 pub mod exception;
 pub mod logging;
-pub mod reactive;
-pub mod security;
-pub mod utils;
+
+// —— 2026-10-11（C01 门面收窄）：`constants` / `reactive` / `security` / `utils` 四个
+//    子模块**已内迁**至 `crates/openjiuwen-core/src/common/<同名>.rs` 的
+//    `#[cfg(test)] mod migrate_tests`。原因：`common` 门面收窄后这四个子模块转
+//    `pub(crate)`，本 crate（`openjiuwen-tests`）只能经公开路径访问 ⇒ 按既定口径
+//    （`src/tests/rust` **不纳入**扫描面，相关用例挪进对应模块内部）内迁。
+//    用例内容逐条保留（原名 + Java 出处注释），见各模块的 `migrate_tests`。

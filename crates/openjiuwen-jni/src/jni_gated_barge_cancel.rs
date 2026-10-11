@@ -357,7 +357,9 @@ pub extern "system" fn gb_native_close_call_with_cancel_mock(
 /// Register native methods on `JNI_OnLoad`.
 fn gb_native_set_release_timeout_ms(_env: &mut JNIEnv, _obj: JObject, timeout_ms: jlong) {
     if timeout_ms >= 0 {
-        openjiuwen_core::duplexagent::schema::gated_tool_call_keys::GatedToolCallKeys::set_release_timeout_override_ms(timeout_ms as u64);
+        openjiuwen_core::duplexagent::schema::GatedToolCallKeys::set_release_timeout_override_ms(
+            timeout_ms as u64,
+        );
     }
 }
 
@@ -493,7 +495,7 @@ fn close_call_with_cancel_mock(
         Some(e) => e,
         None => return false,
     };
-    use openjiuwen_core::duplexagent::schema::in_flight_delegation_keys::InFlightDelegationKeys;
+    use openjiuwen_core::duplexagent::schema::InFlightDelegationKeys;
     use openjiuwen_core::duplexagent::ua::ua_commit_helper::commit_ta_pair;
     use openjiuwen_core::models::BaseMessage;
     // Mirror Java `GatedToolBargeCancelSupport.GATED_CANCEL_METADATA_KEY`.
