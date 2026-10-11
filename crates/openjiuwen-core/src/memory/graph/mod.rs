@@ -39,12 +39,35 @@
 //! Nothing in this module is re-exported by [`crate::memory`]: the engine has
 //! no production consumer, so its surface stays module-local.
 
-pub mod config;
-pub mod extraction;
-pub mod graph_memory;
-pub mod graph_object;
-pub mod graph_utils;
-pub mod memory_graph_store;
-pub mod query_expr;
-pub mod result_ranking;
-pub mod testing;
+// —— 2026-10-11（C12 门面收窄）：九个子模块转 `pub(crate)`，**组内平铺** ——
+//    对外只走下方 `pub use` 清单（按清单文档 §3.2 ⑤ 表的 Python 消费项，
+//    `openjiuwen.core.memory.graph.*`）。crate 内深路径
+//    （`crate::memory::graph::graph_memory::…` 等）不变；`testing` 一并下沉。
+pub(crate) mod config;
+pub(crate) mod extraction;
+pub(crate) mod graph_memory;
+pub(crate) mod graph_object;
+pub(crate) mod graph_utils;
+pub(crate) mod memory_graph_store;
+pub(crate) mod query_expr;
+pub(crate) mod result_ranking;
+pub(crate) mod testing;
+
+// —— 组内平铺 ——
+//
+// 清单文档 §3.2 ⑤ 表把 `EpisodeType` / `AddMemStrategy` / `SearchConfig` /
+// `default_strategy` 记在 `memory::long_term::config`，实测定义在本组的
+// `config.rs`（图谱引擎的取数策略）⇒ 落在本组（`long_term/mod.rs` 同款注记）。
+pub use config::{default_strategy, AddMemStrategy, BaseStrategy, EpisodeRetrievalStrategy,
+                 EpisodeType, RetrievalStrategy, SearchConfig};
+pub use extraction::base::{LanguageStrings, LanguageTable};
+pub use extraction::entity_type_definition::{EntityDef, RelationDef};
+pub use extraction::extraction_models::EntityDeclaration;
+pub use extraction::parse_response::{ensure_list, parse_json};
+pub use extraction::prompts::entity_extraction_base::{
+    ensure_valid_language, format_existing_entities, format_existing_relations,
+    format_relation_definitions, format_schema_info, format_source_description,
+    get_formatting_kwargs, language_table,
+};
+pub use extraction::prompts::manager::PromptManager;
+pub use graph_memory::base::{GraphMemory, GraphMemoryConfig};

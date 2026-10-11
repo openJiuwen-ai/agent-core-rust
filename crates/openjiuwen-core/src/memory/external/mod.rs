@@ -25,10 +25,11 @@
 //! Nothing here is re-exported by [`crate::memory`]. See the module header of
 //! each file for its divergences.
 
-pub mod mem0_client;
-pub mod mem0_provider;
-pub mod openjiuwen_memory_provider;
-pub mod provider;
+// —— 2026-10-11（C12 门面收窄）：组内子模块降 `pub(crate)`，沿用下方既有的平铺清单。 ——
+pub(crate) mod mem0_client;
+pub(crate) mod mem0_provider;
+pub(crate) mod openjiuwen_memory_provider;
+pub(crate) mod provider;
 
 pub use mem0_client::{HttpMem0Client, Mem0Client};
 pub use mem0_provider::Mem0MemoryProvider;
