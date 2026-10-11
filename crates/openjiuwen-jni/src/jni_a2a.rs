@@ -41,7 +41,7 @@ use openjiuwen_core::a2a::json_rpc_transport_wrapper::{
 use openjiuwen_core::a2a::server::{
     build_card_from_json, serve_with_shutdown, DefaultRequestHandler, InMemoryTaskStore,
 };
-use openjiuwen_core::a2a::{A2aClient, A2aClientConfig};
+use openjiuwen_core::a2a::client::{A2aClient, A2aClientConfig};
 
 use openjiuwen_core::a2a::executor::RustA2aExecutor;
 
@@ -124,7 +124,7 @@ pub extern "system" fn a2a_native_create(
             return 0;
         }
     };
-    let client = openjiuwen_core::a2a::build_client(config);
+    let client = openjiuwen_core::a2a::client::build_client(config);
     crate::TOKIO_RUNTIME.block_on(async { register(client).await }) as jlong
 }
 
@@ -786,7 +786,7 @@ pub extern "system" fn a2a_native_fetch_agent_card(
         Err(_) => None,
     };
     let result = crate::TOKIO_RUNTIME.block_on(async {
-        openjiuwen_core::a2a::discovery::fetch_well_known_agent_card(
+        openjiuwen_core::a2a::client::discovery::fetch_well_known_agent_card(
             &base,
             path.as_deref(),
             auth_headers.as_ref(),
@@ -1034,7 +1034,7 @@ pub extern "system" fn a2a_native_merge_raw_events(
             Err(e) => return jni_error_string(&mut env, &format!("eventsJson parse failed: {e}")),
         }
     };
-    let merged = openjiuwen_core::a2a::transformer::merge_raw_events(&events);
+    let merged = openjiuwen_core::a2a::client::merge_raw_events(&events);
     let out = match serde_json::to_string(&merged) {
         Ok(s) => s,
         Err(e) => return jni_error_string(&mut env, &format!("merge serialize failed: {e}")),

@@ -15,7 +15,9 @@
 //!
 //! This file is the name-mirror documenting that mapping.
 
-pub use crate::a2a::A2aClientConfig;
+// —— 2026-10-11（C09 门面收窄）：`A2aClientConfig` 已随 client 面迁入本命名空间；
+//    此处由重导出 crate 根（现为 `pub(crate) use`，重导出即 E0365）改为就地取本模块。 ——
+pub use super::A2aClientConfig;
 pub use crate::a2a::client::a2a_remote_client::LfA2aClient;
 
 /// Mirror of Java `createA2a(config, card)` — the fixed-card branch.
