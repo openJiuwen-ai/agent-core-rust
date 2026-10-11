@@ -31,29 +31,34 @@
 //! JSON is the boundary format at both edges (config JSON in, event/result
 //! JSON out), matching the MCP bridge.
 
-pub mod common;
+// —— 2026-10-11（C11 门面收窄）：`a2a::common` 下沉 `pub(crate)`（Q6a：不作对外
+//    命名空间）。其被外部间接消费的项已在 C09/C10 逐项落到 `a2a::client` /
+//    `a2a::server`；归类不明的一族（`a2a_transformer`，双面共用）留在根。 ——
+pub(crate) mod common;
 pub mod client;
 pub mod server;
 
-// Flat re-exports: gold-aligned module names + short aliases for older paths.
-pub use common::a2a_agent_card_adapter;
-pub use common::a2a_agent_card_adapter as agent_card_adapter;
-pub use common::a2a_artifact_status;
-pub use common::a2a_artifact_status as artifact_status;
-pub use common::a2a_constants;
-pub use common::a2a_constants as constants;
-pub use common::a2a_map_utils;
-pub use common::a2a_map_utils as map_utils;
+// —— 以下为 `common` 面上在根的别名：**零外部消费者** ⇒ 一律转 `pub(crate) use`
+//    （crate 内旧路径不变：`crate::a2a::map_utils` / `crate::a2a::url_utils` 等）。 ——
+pub(crate) use common::a2a_agent_card_adapter;
+pub(crate) use common::a2a_agent_card_adapter as agent_card_adapter;
+pub(crate) use common::a2a_artifact_status;
+pub(crate) use common::a2a_artifact_status as artifact_status;
+pub(crate) use common::a2a_constants;
+pub(crate) use common::a2a_constants as constants;
+pub(crate) use common::a2a_map_utils;
+pub(crate) use common::a2a_map_utils as map_utils;
 // —— 2026-10-11（C10 门面收窄）：`sdk_agent_card_factory` 归类为 **server**
 //    （core 内 `server::a2a_agent_card_builder` 亦用它起卡）⇒ 对外改走
 //    `a2a::server::build_json_rpc_card_from_json`（项级），根上转 `pub(crate) use`。 ——
 pub(crate) use common::a2a_sdk_agent_card_factory;
 pub(crate) use common::a2a_sdk_agent_card_factory as sdk_agent_card_factory;
-pub use server::server_message_convert_util;
-pub use common::a2a_task_state;
-pub use common::a2a_transformer;
+pub(crate) use server::server_message_convert_util;
+pub(crate) use common::a2a_task_state;
+pub(crate) use common::a2a_transformer;
 /// Compatibility facade: gold `A2ATransformer` + historical `transformer::merge_*` re-exports.
 ///
+/// 双面共用（napi 客户端侧 + jni 服务端侧），归类不明 ⇒ 留在根（Q6a 第 3 条）。
 /// Merge helpers live in `a2a::client`（2026-10-11 C09 起对外只走 `a2a::client::…`；
 /// 下方 `pub(crate) use` 是给 crate 内旧路径留的薄壳，避免制造
 /// `a2a_transformer` ↔ `merge` 模块环）。
@@ -63,10 +68,10 @@ pub mod transformer {
         client_event_to_map, merge_events, merge_raw_events,
     };
 }
-pub use common::a2a_transformer_host_event;
-pub use common::a2a_transformer_host_event as host_event;
-pub use common::a2a_url_utils;
-pub use common::a2a_url_utils as url_utils;
+pub(crate) use common::a2a_transformer_host_event;
+pub(crate) use common::a2a_transformer_host_event as host_event;
+pub(crate) use common::a2a_url_utils;
+pub(crate) use common::a2a_url_utils as url_utils;
 // —— 2026-10-11（C09 门面收窄）：client 面在根上的别名转 `pub(crate) use`——
 //    对外改走 `a2a::client::{spec_mapper, client_stream, event_merger, http,
 //    agent_card_resolver, discovery, …}`；crate 内旧路径（规则二给
@@ -110,11 +115,17 @@ pub(crate) use server::stream::openjiuwen_a2a_agent_executor_settle as stream_se
 //    薄壳（`crate::a2a::A2aClient` 等不变）。 ——
 pub(crate) use client::{build_client, A2aClient, A2aClientConfig, A2aEvent, A2aEventStream};
 
+// —— 2026-10-11（C11 门面收窄）：`common::a2a_constants` 的四个常量在根上转
+//    `pub(crate) use`。其中 `DEFAULT_TIMEOUT` / `NO_TIMEOUT` **有外部消费者**
+//    （`openjiuwen-py/src/a2a.rs`），归类 client ⇒ C09 已在 `a2a/client/mod.rs`
+//    项级转出，对外路径为 `a2a::client::{DEFAULT_TIMEOUT, NO_TIMEOUT}`；
+//    `DEFAULT_INPUT_MODES` / `DEFAULT_OUTPUT_MODES` 零外部消费者（仅 crate 内
+//    `server/lf_axum_server.rs` 用）⇒ 不给对外名。 ——
 /// Default call timeout in seconds (mirrors Python `A2ASSECallTool` 180s default).
-pub use constants::DEFAULT_TIMEOUT;
+pub(crate) use constants::DEFAULT_TIMEOUT;
 /// No-timeout sentinel (mirrors Python `NO_TIMEOUT` / MCP `NO_TIMEOUT`).
-pub use constants::NO_TIMEOUT;
+pub(crate) use constants::NO_TIMEOUT;
 /// Default agent-card input modes.
-pub use constants::DEFAULT_INPUT_MODES;
+pub(crate) use constants::DEFAULT_INPUT_MODES;
 /// Default agent-card output modes.
-pub use constants::DEFAULT_OUTPUT_MODES;
+pub(crate) use constants::DEFAULT_OUTPUT_MODES;
