@@ -114,9 +114,9 @@ use jni::JNIEnv;
 use serde_json::{Map, Value};
 
 use openjiuwen_core::common::exception::{build_error, BaseError, StatusCode};
-use openjiuwen_core::graph::executable::Router;
-use openjiuwen_core::graph::pregel::router::{DrawableBranchRouter, Selector};
-use openjiuwen_core::graph::{ComponentAbility, EdgeSource};
+use openjiuwen_core::graph::{
+    ComponentAbility, DrawableBranchRouter, EdgeSource, Router, Selector,
+};
 use openjiuwen_core::session::{create_workflow_session, OutputSchema, StreamMode};
 use openjiuwen_core::workflow::{
     AddWorkflowCompArgs, CallbackComponent, ExpandSubgraph, Workflow, WorkflowCard,
