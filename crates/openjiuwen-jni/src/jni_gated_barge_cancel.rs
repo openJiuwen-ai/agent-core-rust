@@ -302,7 +302,7 @@ pub extern "system" fn gb_native_mcp_async_task_progress_query(
     stage: JString,
     mcp_task_id: JString,
 ) -> jstring {
-    use openjiuwen_core::duplexagent::async_tasks::api::mcp_async_task_progress_payload::McpAsyncTaskProgressPayload;
+    use openjiuwen_core::duplexagent::async_tasks::McpAsyncTaskProgressPayload;
     let message = extract_jstring(&mut env, message);
     let stage = extract_jstring(&mut env, stage);
     let mcp_task_id = extract_jstring(&mut env, mcp_task_id);

@@ -9,7 +9,7 @@ use openjiuwen_core::controller::{CancelCheckResult, PauseCheckResult};
 use openjiuwen_core::controller::AsyncTaskManager;
 use openjiuwen_core::controller::ControllerOutputChunk;
 use openjiuwen_core::controller::TaskFilter;
-use openjiuwen_core::duplexagent::scheduler::duplex_task_executor::DuplexTaskExecutor;
+use openjiuwen_core::duplexagent::scheduler::DuplexTaskExecutor;
 use openjiuwen_core::session::TaskScopedAgentSessionApi;
 
 pub struct JniDuplexTaskExecutorBridge {
