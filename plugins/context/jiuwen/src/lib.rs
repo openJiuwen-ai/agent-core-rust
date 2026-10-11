@@ -19,8 +19,7 @@ use std::path::Path;
 use std::sync::{Mutex, RwLock};
 
 use openjiuwen_core::plugin::{
-    plugin_sdk::{ModelPolicySnapshot, PluginKind},
-    BuiltinContextEngine, BuiltinPlugin, ContextResult,
+    BuiltinContextEngine, BuiltinPlugin, ContextResult, ModelPolicySnapshot, PluginKind,
 };
 
 /// runtime-scoped 插件对象（进程内一份，多个 session 共享）。

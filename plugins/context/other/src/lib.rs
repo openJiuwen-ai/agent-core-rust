@@ -17,7 +17,7 @@
 use std::ffi::{CStr, CString};
 use std::os::raw::{c_char, c_int, c_void};
 
-use openjiuwen_core::plugin::plugin_sdk::{
+use openjiuwen_core::plugin::{
     ContextEngineVTable, ContextOutput, ModelPolicySnapshot, PluginHandle, PluginKind, PluginMeta,
     PluginStatus, PLUGIN_ABI_VERSION,
 };
