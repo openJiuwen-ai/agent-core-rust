@@ -17,7 +17,7 @@ use jni::sys::jstring;
 use jni::JNIEnv;
 use serde_json::{Map, Value};
 
-use openjiuwen_core::duplexagent::delegation::superseded_host_task_store::SupersededHostTaskStore;
+use openjiuwen_core::duplexagent::delegation::SupersededHostTaskStore;
 use openjiuwen_core::session::{AgentSessionApi, TaskScopedAgentSessionApi};
 use openjiuwen_core::session::OutputSchema;
 

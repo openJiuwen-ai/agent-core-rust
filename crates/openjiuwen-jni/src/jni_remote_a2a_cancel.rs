@@ -11,7 +11,7 @@
 
 use std::sync::Arc;
 
-use openjiuwen_core::duplexagent::delegation::remote_agent_delegation_rail::{
+use openjiuwen_core::duplexagent::delegation::{
     set_remote_a2a_cancel_handler, RemoteA2aCancelHandler,
 };
 

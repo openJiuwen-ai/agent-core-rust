@@ -496,7 +496,7 @@ fn close_call_with_cancel_mock(
         None => return false,
     };
     use openjiuwen_core::duplexagent::schema::InFlightDelegationKeys;
-    use openjiuwen_core::duplexagent::ua::ua_commit_helper::commit_ta_pair;
+    use openjiuwen_core::duplexagent::ua::commit_ta_pair;
     use openjiuwen_core::models::BaseMessage;
     // Mirror Java `GatedToolBargeCancelSupport.GATED_CANCEL_METADATA_KEY`.
     const GATED_CANCEL_METADATA_KEY: &str = "gated_cancel";
