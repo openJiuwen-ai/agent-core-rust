@@ -19,6 +19,10 @@
 //!    `crate::duplexagent`——例外仅 `src/single_agent/rail/mod.rs` 整文件除名
 //!    （其中的 `AgentRef::as_duplex_host_agent` 随 `duplex` feature 门控，
 //!    粗口径扫描不剥 feature cfg）。
+//! 6. （2026-10-11 新增 = 规则 §6 断言十七）`single_agent/**` + `src/agents.rs`
+//!    不得命名 `crate::remote_agent_access`——规则 §2 规则二本轮把该栈的消费方
+//!    收窄为两个（`duplexagent` 两半都取 / `runner/server_adapter` 只取 `dmq`
+//!    半边），`single_agent` 实测零命名并已从规则二关系图移出；当前应零命中。
 
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -260,6 +264,74 @@ fn single_agent_must_not_name_duplexagent() {
          例外仅 {}）：\n{}",
         violations.len(),
         EXCEPTED.join(" / "),
+        violations.join("\n")
+    );
+}
+
+/// 断言 6（2026-10-11 = 规则 §6 断言十七）：`single_agent` 不得命名
+/// `crate::remote_agent_access`。
+///
+/// 规则 §2 规则二本轮把该栈的消费方**收窄为两个**——`duplexagent`（两半都取：
+/// A2A 半边 + `set_final_output_flush_hook`）与 `runner/server_adapter`（只取
+/// `dmq` 半边、零 `crate::a2a`）。`single_agent` 实测**零命名**，本轮已从规则二
+/// 的关系图与 §4 速查表移出；本断言即那道边界，**当前为空集**（留给未来回归）。
+///
+/// 读法须与断言三一起：`single_agent` 对 a2a 面**零接触**——断言三禁其直连
+/// `crate::a2a`，本断言又断掉经旁路；日后确需接入须**先补 §2 规则二**再动代码
+/// （§7.3 规则先行）。
+#[test]
+fn single_agent_must_not_name_remote_agent_access() {
+    let mut files = Vec::new();
+    rust_files(&manifest().join("src/single_agent"), &mut files);
+    // 门面文件是 `single_agent` 的对外别名（规则 §8），一并纳入扫描面。
+    let facade = manifest().join("src/agents.rs");
+    if facade.exists() {
+        files.push(facade);
+    }
+
+    // 扫描面自检：目录若被搬走或改名，本断言不得静默通过——按**名字**锚定
+    // （比按数量锚定稳）。
+    let rels: Vec<String> = files
+        .iter()
+        .map(|f| {
+            f.strip_prefix(manifest())
+                .unwrap_or(f)
+                .to_string_lossy()
+                .replace('\\', "/")
+        })
+        .collect();
+    for anchor in [
+        "src/single_agent/ability.rs",
+        "src/single_agent/controller_agent.rs",
+        "src/agents.rs",
+    ] {
+        assert!(
+            rels.iter().any(|r| r == anchor),
+            "扫描面异常：{anchor} 未落在扫描集内（实得 {} 个 .rs），门禁失去意义",
+            rels.len()
+        );
+    }
+
+    let mut violations = Vec::new();
+    for file in &files {
+        let rel = file
+            .strip_prefix(manifest())
+            .unwrap_or(file)
+            .to_string_lossy()
+            .replace('\\', "/");
+        let src =
+            fs::read_to_string(file).unwrap_or_else(|e| panic!("read {}: {e}", file.display()));
+        for (lineno, line) in code_lines(&src) {
+            if line.contains("crate::remote_agent_access") {
+                violations.push(format!("{rel}:{lineno}: {line}"));
+            }
+        }
+    }
+
+    assert!(
+        violations.is_empty(),
+        "single_agent 命名了 remote_agent_access（规则 §6 断言十七，{} 处）：\n{}",
+        violations.len(),
         violations.join("\n")
     );
 }

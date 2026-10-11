@@ -49,6 +49,10 @@ show() {
 #   新增断言十六（single_agent 不得命名 duplexagent，文件级除名
 #   single_agent/rail/mod.rs）——补齐第 4 层带内【反向】边此前的门禁空白；
 #   配套 tests/arch_multi_agent_layers.rs::single_agent_must_not_name_duplexagent。
+# ---- 2026-10-11 修订（规则二第二轮）：
+#   新增断言十七（single_agent 不得命名 remote_agent_access）——规则二的消费方
+#   由 {duplexagent, single_agent} 收窄为 {duplexagent, runner/server_adapter}；
+#   配套 tests/arch_multi_agent_layers.rs::single_agent_must_not_name_remote_agent_access。
 
 echo "== 断言一 第1层(tools/models/store/sys_operation/plugin)不得依赖第2层及以上"
 show 断言一 \
@@ -133,6 +137,15 @@ echo "   （其中的 AgentRef::as_duplex_host_agent 随 #[cfg(feature=\"duplex\
 echo "   本粗口径 grep 不剥 feature cfg——已知粗糙面，留白见规则 §6 断言十六）。"
 XRE='single_agent/rail/mod.rs' \
   show 断言十六 'crate::duplexagent' single_agent
+
+echo "== 断言十七 single_agent 不得命名 remote_agent_access（2026-10-11；"
+echo "   机器门禁 tests/arch_multi_agent_layers.rs::single_agent_must_not_name_remote_agent_access）"
+echo "   ——规则 §2 规则二本轮把该栈消费方收窄为两个：duplexagent（两半都取）与"
+echo "   runner/server_adapter（只取 dmq 半边）。原写的 {duplexagent, single_agent} 里"
+echo "   single_agent 是把【允许方向】写成了【现存边】，runner 则被漏记，两处一并更正。"
+echo "   single_agent 对 a2a 面因此零接触（断言三禁其直连、本断言断掉经旁路）；"
+echo "   日后要接入须先补 §2 规则二（§7.3 规则先行）。期望零命中（无例外文件）。"
+show 断言十七 'crate::remote_agent_access' single_agent agents.rs
 
 echo "完成。PROD>0 的断言即违例；TEST 命中核对规则文档 §5 是否在案；"
 echo "拍板合法边（§3 注记）：session→store、session→models、store→models、"
