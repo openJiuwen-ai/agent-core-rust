@@ -50,12 +50,14 @@
 //! expressed as a plain `workflow → session` down-edge). Executing-surface types
 //! (`ComponentAbility` / `CompIOConfig`) live in [`crate::graph::io`], not here.
 
-pub mod base;
-pub mod components;
-pub mod config;
-pub mod engine;
-pub mod visualization;
-pub mod workflow;
+// —— 2026-10-11（C04 门面收窄）：六个子模块转 `pub(crate)`，对外只走下方根平铺清单；
+//    crate 内深路径（`crate::workflow::components::…` 等，组件互引大量使用）不变 ——
+pub(crate) mod base;
+pub(crate) mod components;
+pub(crate) mod config;
+pub(crate) mod engine;
+pub(crate) mod visualization;
+pub(crate) mod workflow;
 
 // 测试专用子模块（不参与发布构建）：
 // - `test_fixtures`：`mock_nodes.py` 组件夹具与会话载体的**共享**落点——凡是
@@ -132,3 +134,8 @@ pub use workflow::Workflow;
 /// Defined in [`crate::session::stream`] since 2026-10-08 (previously declared
 /// in [`base`]); this path is unchanged.
 pub use base::WorkflowChunk;
+
+// —— 2026-10-11（C04 门面收窄）：`visualization` 降 `pub(crate)`；jni 唯一消费的
+//    `ExpandSubgraph` 补到根（上游 `visualization/__init__.py` 为空包根，此处是本仓
+//    为 jni 的 `WorkflowExecutionState` / `WORKFLOW_DRAWABLE` 相邻用法开的例外）——
+pub use visualization::mermaid::ExpandSubgraph;

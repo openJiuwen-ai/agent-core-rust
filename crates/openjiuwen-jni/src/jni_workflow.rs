@@ -118,10 +118,9 @@ use openjiuwen_core::graph::executable::Router;
 use openjiuwen_core::graph::pregel::router::{DrawableBranchRouter, Selector};
 use openjiuwen_core::graph::{ComponentAbility, EdgeSource};
 use openjiuwen_core::session::{create_workflow_session, OutputSchema, StreamMode};
-use openjiuwen_core::workflow::visualization::mermaid::ExpandSubgraph;
 use openjiuwen_core::workflow::{
-    AddWorkflowCompArgs, CallbackComponent, Workflow, WorkflowCard, WorkflowNodeBody,
-    WorkflowOutput,
+    AddWorkflowCompArgs, CallbackComponent, ExpandSubgraph, Workflow, WorkflowCard,
+    WorkflowNodeBody, WorkflowOutput,
 };
 
 use crate::helpers::{extract_jstring, jni_error_json, jni_ok_json, new_jstring};
