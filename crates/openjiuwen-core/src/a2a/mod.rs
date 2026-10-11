@@ -44,8 +44,11 @@ pub use common::a2a_constants;
 pub use common::a2a_constants as constants;
 pub use common::a2a_map_utils;
 pub use common::a2a_map_utils as map_utils;
-pub use common::a2a_sdk_agent_card_factory;
-pub use common::a2a_sdk_agent_card_factory as sdk_agent_card_factory;
+// —— 2026-10-11（C10 门面收窄）：`sdk_agent_card_factory` 归类为 **server**
+//    （core 内 `server::a2a_agent_card_builder` 亦用它起卡）⇒ 对外改走
+//    `a2a::server::build_json_rpc_card_from_json`（项级），根上转 `pub(crate) use`。 ——
+pub(crate) use common::a2a_sdk_agent_card_factory;
+pub(crate) use common::a2a_sdk_agent_card_factory as sdk_agent_card_factory;
 pub use server::server_message_convert_util;
 pub use common::a2a_task_state;
 pub use common::a2a_transformer;
@@ -78,23 +81,28 @@ pub(crate) use client::discovery::card::agent_card_resolver;
 pub(crate) use client::http as http;
 pub(crate) use client::merge::a2a_event_result_merger;
 pub(crate) use client::merge::a2a_event_result_merger as event_merger;
-pub use server::a2a_agent_card_builder;
-pub use server::a2a_agent_card_builder as agent_card_builder;
-pub use server::a2a_agent_handler;
-pub use server::a2a_request_context;
-pub use server::tasks::a2a_task_store;
-pub use server::tasks::a2a_task_store as task_store;
-pub use server::tasks::redis_a2a_task_store;
-pub use server::registry::agent_registry_service;
-pub use server::transport::json_rpc_transport_wrapper;
-pub use server::openjiuwen_a2a_agent_executor;
-pub use server::openjiuwen_a2a_agent_executor as executor;
-pub use server::runner_a2a_agent_handler;
-pub use server::runner_a2a_agent_handler as duplex_agent_handler;
-pub use server::stream::openjiuwen_a2a_agent_executor_mapper;
-pub use server::stream::openjiuwen_a2a_agent_executor_mapper as stream_mapper;
-pub use server::stream::openjiuwen_a2a_agent_executor_settle;
-pub use server::stream::openjiuwen_a2a_agent_executor_settle as stream_settle;
+// —— 2026-10-11（C10 门面收窄）：server 面在根上的别名转 `pub(crate) use` ——
+//    对外改走 `a2a::server::{RustA2aExecutor, RedisA2aTaskStore,
+//    json_rpc_transport_wrapper::…, build_json_rpc_card_from_json, …}`（见
+//    `a2a/server/mod.rs` 的对外清单）；crate 内旧路径（`crate::a2a::stream_mapper`
+//    等）不变。 ——
+pub(crate) use server::a2a_agent_card_builder;
+pub(crate) use server::a2a_agent_card_builder as agent_card_builder;
+pub(crate) use server::a2a_agent_handler;
+pub(crate) use server::a2a_request_context;
+pub(crate) use server::tasks::a2a_task_store;
+pub(crate) use server::tasks::a2a_task_store as task_store;
+pub(crate) use server::tasks::redis_a2a_task_store;
+pub(crate) use server::registry::agent_registry_service;
+pub(crate) use server::transport::json_rpc_transport_wrapper;
+pub(crate) use server::openjiuwen_a2a_agent_executor;
+pub(crate) use server::openjiuwen_a2a_agent_executor as executor;
+pub(crate) use server::runner_a2a_agent_handler;
+pub(crate) use server::runner_a2a_agent_handler as duplex_agent_handler;
+pub(crate) use server::stream::openjiuwen_a2a_agent_executor_mapper;
+pub(crate) use server::stream::openjiuwen_a2a_agent_executor_mapper as stream_mapper;
+pub(crate) use server::stream::openjiuwen_a2a_agent_executor_settle;
+pub(crate) use server::stream::openjiuwen_a2a_agent_executor_settle as stream_settle;
 
 // —— 2026-10-11（C09 门面收窄）：client 面的五个根定义
 //    （`A2aEvent` / `A2aClient` / `A2aClientConfig` / `A2aEventStream` / `build_client`）
