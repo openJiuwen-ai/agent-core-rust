@@ -34,15 +34,21 @@ pub mod context;
 pub mod controller;
 pub mod duplexagent;
 pub mod graph;
-pub mod global_resource_registry;
+// —— 2026-10-11（C06 门面收窄）：两个**进程级端口**不对外（清单文档 Q10）。
+//    安装点在 `Runner::global()`，消费方全在 crate 内（agent 编排层 / runner /
+//    workflow components 的模型视图）⇒ 转 `pub(crate)`，对外零项。
+//    两个旧路径别名同降 `pub(crate) use`——crate 内旧路径不变，crate 外一并消失。 ——
+pub(crate) mod global_resource_registry;
 /// 旧路径别名（零调用点 churn）：`crate::global_tool_registry::global()`。
-pub use global_resource_registry::tools as global_tool_registry;
+pub(crate) use global_resource_registry::tools as global_tool_registry;
 /// 旧路径别名（零调用点 churn）：`crate::global_model_registry::global()`。
-pub use global_resource_registry::models as global_model_registry;
+pub(crate) use global_resource_registry::models as global_model_registry;
 pub mod memory;
 pub mod models;
 pub mod multi_agent;
-pub mod multi_agent_bridge;
+// —— 2026-10-11（C06 门面收窄）：B 类端口同 `global_resource_registry` 不对外
+//    ——安装自 `Runner::global()`，消费方只有 multi_agent 与 runner（皆 crate 内）。 ——
+pub(crate) mod multi_agent_bridge;
 // —— 2026-10-11（C05 门面收窄）：`operator` 整模块转 `pub(crate)`，对外零项
 //    （实测零 in-scope 外部消费方；crate 内唯一消费者是 `single_agent/ability.rs`）。
 //    子模块的 `pub mod` 与 crate 内深路径全部不变。 ——
