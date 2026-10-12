@@ -67,6 +67,10 @@ pub unsafe extern "C" fn env_cleanup_cb(_arg: *mut std::ffi::c_void) {
     // process-level live-push handler — clearing the handler releases the tsfn
     // wrapping the ArkTS callback (the closure owns it).
     let _ = crate::napi_duplex_agent::clear_duplex_agent_state();
+    // B04: the duplex-agent *interaction* face — the three process-level bind
+    // handlers (remote-cancel / reply-id / stream-task; dropping each releases
+    // its tsfn) plus the deferred-handoff settle tables.
+    let _ = crate::napi_duplex_agent_interaction::clear_duplex_agent_interaction_state();
     let _ = crate::napi_sysop::clear_sysop_registry();
     let _ = crate::napi_custom_model::clear_custom_model_bridge();
     // The Runner is process-global state in core; its `release()` is the

@@ -25,8 +25,9 @@ use std::path::{Path, PathBuf};
 /// 意义：接口面变动不可能悄悄溜过评审。
 ///
 /// 沿革：B01 重写批落地后 86；**B02（a2a server 面）新增 15 ⇒ 101**；
-/// **B03（duplexagent 基座）新增 14 ⇒ 115**。
-const EXPECTED_EXPORT_COUNT: usize = 115;
+/// **B03（duplexagent 基座）新增 14 ⇒ 115**；
+/// **B04（duplexagent 交互面）新增 25 ⇒ 140**。
+const EXPECTED_EXPORT_COUNT: usize = 140;
 
 /// B 类错误码常量的**唯一**定义处（spec §7.4 集中化）。
 const B_CLASS_CENTRAL_MODULE: &str = "napi_error_codes.rs";
@@ -76,6 +77,8 @@ const VERBS: &[&str] = &[
     "normalize", "build", "extract", "append", "convert", "handle",
     // B03（duplexagent 基座）补入的完整动词——流桥的两张推送面
     "forward", "flush",
+    // B04（duplexagent 交互面）补入的完整动词——门控工具登记表的生命周期
+    "park", "approve", "mark", "complete",
 ];
 
 /// **名词打头**的豁免名单——`context*` 四个取值器（`Size`/`Id`/`Statistic`/

@@ -19,7 +19,7 @@
 //! | `120200` | —— A 类占用（`AgentToolNotFound`）⇒ **B 类禁占** | 禁占 |
 //! | `120300`–`120303` | context 引擎（引擎/上下文/序列化/JSON） | 冻结（jni + napi 一致） |
 //! | `120400`–`120499` | a2a（client + server） | 已用 `120400` / `120401` / `120403` / `120404` |
-//! | `120500`–`120599` | duplexAgent | 已用 `120500` / `120501`（B03） |
+//! | `120500`–`120599` | duplexAgent | 已用 `120500` / `120501`（B03）/ `120502`（B04） |
 //! | `120600`–`120699` | multiAgent | 预留 |
 //! | `120700`–`120799` | workflow | 预留 |
 //! | `120800`–`120899` | memory | 预留 |
@@ -123,6 +123,14 @@ pub const ERR_DUPLEX_CREATE: i32 = 120500;
 #[cfg_attr(not(target_env = "ohos"), allow(dead_code))]
 pub const ERR_DUPLEX_STREAM: i32 = 120501;
 
+/// B-class: installing a process-level duplex-agent **host handler** failed —
+/// the threadsafe function wrapping the ArkTS callback could not be created
+/// (`duplexAgentSetRemoteA2aCancelHandler` / `duplexAgentSetReplyIdBindHandler`
+/// / `duplexAgentSetStreamTaskBindHandler`). napi-originated (B04); jni installs
+/// the same three handlers as Java statics and has no boundary code for this.
+#[cfg_attr(not(target_env = "ohos"), allow(dead_code))]
+pub const ERR_DUPLEX_HANDLER: i32 = 120502;
+
 /// B-class: an MCP client handle has no live entry.
 ///
 /// **Was `120100` before B01** — that collided with [`ERR_AGENT_NOT_FOUND`].
@@ -154,6 +162,7 @@ mod tests {
             ERR_A2A_TASK_STORE,
             ERR_DUPLEX_CREATE,
             ERR_DUPLEX_STREAM,
+            ERR_DUPLEX_HANDLER,
             ERR_MCP_HANDLE,
         ];
         let mut sorted = all.to_vec();
@@ -174,6 +183,7 @@ mod tests {
         assert!((120400..120500).contains(&ERR_A2A_TASK_STORE));
         assert!((120500..120600).contains(&ERR_DUPLEX_CREATE));
         assert!((120500..120600).contains(&ERR_DUPLEX_STREAM));
+        assert!((120500..120600).contains(&ERR_DUPLEX_HANDLER));
         assert!((121100..121200).contains(&ERR_MCP_HANDLE));
     }
 
@@ -195,6 +205,7 @@ mod tests {
             ERR_A2A_TASK_STORE,
             ERR_DUPLEX_CREATE,
             ERR_DUPLEX_STREAM,
+            ERR_DUPLEX_HANDLER,
             ERR_MCP_HANDLE,
         ];
         assert!(!codes.contains(&120200));

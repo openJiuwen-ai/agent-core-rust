@@ -314,3 +314,38 @@ export function duplexAgentSetLivePushHandler(
 ): void;
 export function duplexAgentForwardHostEvent(eventJson: string, toolName: string): void;
 export function duplexAgentFlushFinalOutput(resultJson: string, toolName: string): void;
+
+// B04 — duplexagent 交互面：门控工具登记表（15）/ 延迟结算（2）/ 进程级宿主 handler（3）
+// / 工具暴露策略（1）/ MCP 异步任务（4）。
+// ---------------------------------------------------------------------------
+export function duplexAgentSetGatedReleaseTimeoutMs(ms: number): void;
+export function duplexAgentParkGatedToolCall(sessionId: string, callJson: string): void;
+export function duplexAgentApproveGatedToolCall(sessionId: string, callId: string): void;
+export function duplexAgentMarkGatedToolCallBackground(sessionId: string, callId: string): void;
+export function duplexAgentCompleteGatedToolCall(sessionId: string, callId: string): void;
+export function duplexAgentGetGatedToolCall(sessionId: string, callId: string): string;
+export function duplexAgentListResumableGatedToolCalls(sessionId: string): string;
+export function duplexAgentIsGatedToolCall(sessionId: string, callId: string): number;
+export function duplexAgentIsGatedToolCallWaiting(sessionId: string, callId: string): number;
+export function duplexAgentIsGatedToolCallApproved(sessionId: string, callId: string): number;
+export function duplexAgentCanExecuteGatedToolCall(sessionId: string, callId: string): number;
+export function duplexAgentHasGatedWaitingForHost(sessionId: string, hostTaskId: string): number;
+export function duplexAgentListGatedWaitingForHost(sessionId: string, hostTaskId: string): string;
+export function duplexAgentListGatedApprovedForHost(sessionId: string, hostTaskId: string): string;
+export function duplexAgentClearGatedSession(sessionId: string): void;
+export function duplexAgentSetDeferredHandoffTimeoutSeconds(seconds: number): void;
+export function duplexAgentGetDeferredHandoffTimeoutSeconds(): number;
+export function duplexAgentSetRemoteA2aCancelHandler(
+  callback?: (remoteAgentId: string, a2aTaskId: string) => void,
+): void;
+export function duplexAgentSetReplyIdBindHandler(
+  callback?: (replyId: string, reactTaskId?: string) => void,
+): void;
+export function duplexAgentSetStreamTaskBindHandler(
+  callback?: (streamTaskId: string) => void,
+): void;
+export function duplexAgentResolveToolExposurePolicy(policyJson: string): string;
+export function duplexAgentCancelAsyncTask(mcpTaskId: string): number;
+export function duplexAgentResolveAsyncTaskProgress(mcpTaskId: string): string;
+export function duplexAgentEmitAsyncTaskProgressSettled(mcpTaskId: string, stage: string): void;
+export function duplexAgentSetAsyncTaskDelegationId(mcpTaskId: string, a2aTaskId: string): number;
