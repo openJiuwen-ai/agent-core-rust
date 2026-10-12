@@ -27,7 +27,7 @@
 //! | `120900`–`120999` | checkpoint / kv（store） | 已用 `120900` / `120901` / `120902` / `120903`（B06） |
 //! | `121000`–`121099` | session | 已用 `121000` / `121001`（B09） |
 //! | `121100`–`121199` | model / mcp / tool | 已用 `121100`（`ERR_MCP_HANDLE`）/ `121101`（`ERR_TOOL_PAYLOAD`，B09） |
-//! | `121200`–`121299` | plugin / remoteAgentAccess | 预留 |
+//! | `121200`–`121299` | plugin / remoteAgentAccess | 已用 `121200` / `121201`（plugin，B11）/ `121202`（`ERR_REMOTE_AGENT_HANDLE`，B11） |
 //! | `121300`–`121399` | common / runner | 已用 `121300`（`ERR_RUNNER_RESOURCE`，B09） |
 //!
 //! # B01 note — the one renumber
@@ -276,6 +276,35 @@ pub const ERR_TOOL_PAYLOAD: i32 = 121101;
 #[cfg_attr(not(target_env = "ohos"), allow(dead_code))]
 pub const ERR_RUNNER_RESOURCE: i32 = 121300;
 
+/// B-class: a `plugin` handle has no live entry, or a `plugin` argument was
+/// unusable — an unknown manager/instance handle, a `pathsJson` that is not a
+/// JSON array of strings, or a `slotsJson` that is not a `{slot: alias}` map
+/// (`pluginLoadSlots` / `pluginGetExternalLibrary` / `pluginCreateInstance` /
+/// `pluginInitializeInstance` / `pluginCompact` / `pluginAssemble` /
+/// `pluginSearchTool`). napi-originated (B11) — jni loads its `.so` from the
+/// OHOS app layer and has no plugin natives.
+#[cfg_attr(not(target_env = "ohos"), allow(dead_code))]
+pub const ERR_PLUGIN_HANDLE: i32 = 121200;
+
+/// B-class: a `plugin` **call** failed inside core — the plugin's `init` /
+/// `compact` / `assemble` / `tool_search` returned a `PluginError`, or the
+/// instance has the wrong kind for the requested call (a context-engine call on
+/// a tool-search plugin, or vice versa). Distinct from [`ERR_PLUGIN_HANDLE`]
+/// (bad handle / bad argument) so the host can tell "wrong call" from "no such
+/// plugin". napi-originated (B11).
+#[cfg_attr(not(target_env = "ohos"), allow(dead_code))]
+pub const ERR_PLUGIN_CALL: i32 = 121201;
+
+/// B-class: a `remoteAgentAccess` handle has no live entry, or a
+/// `remoteAgentAccessCreate` / invoke argument was unusable — an empty / invalid
+/// `clientConfigJson`, an `inputsJson` that is not a JSON object, or a streaming
+/// call without an `onFrame` (`remoteAgentAccessInvoke` /
+/// `remoteAgentAccessInvokeStreaming` / `remoteAgentAccessCancel` /
+/// `remoteAgentAccessStop` / `remoteAgentAccessDestroy`). napi-originated (B11);
+/// jni's `nativeCreate` carries no boundary code for this.
+#[cfg_attr(not(target_env = "ohos"), allow(dead_code))]
+pub const ERR_REMOTE_AGENT_HANDLE: i32 = 121202;
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -319,6 +348,9 @@ mod tests {
             ERR_SESSION_PAYLOAD,
             ERR_TOOL_PAYLOAD,
             ERR_RUNNER_RESOURCE,
+            ERR_PLUGIN_HANDLE,
+            ERR_PLUGIN_CALL,
+            ERR_REMOTE_AGENT_HANDLE,
         ];
         let mut sorted = all.to_vec();
         sorted.sort_unstable();
@@ -358,6 +390,9 @@ mod tests {
         assert!((121000..121100).contains(&ERR_SESSION_PAYLOAD));
         assert!((121100..121200).contains(&ERR_TOOL_PAYLOAD));
         assert!((121300..121400).contains(&ERR_RUNNER_RESOURCE));
+        assert!((121200..121300).contains(&ERR_PLUGIN_HANDLE));
+        assert!((121200..121300).contains(&ERR_PLUGIN_CALL));
+        assert!((121200..121300).contains(&ERR_REMOTE_AGENT_HANDLE));
     }
 
     /// `120200` is A-class territory (core `AgentToolNotFound`) — a B-class
@@ -398,6 +433,9 @@ mod tests {
             ERR_SESSION_PAYLOAD,
             ERR_TOOL_PAYLOAD,
             ERR_RUNNER_RESOURCE,
+            ERR_PLUGIN_HANDLE,
+            ERR_PLUGIN_CALL,
+            ERR_REMOTE_AGENT_HANDLE,
         ];
         assert!(!codes.contains(&120200));
     }

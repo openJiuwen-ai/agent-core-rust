@@ -75,6 +75,8 @@ mod napi_cleanup;
 mod napi_log;
 mod napi_custom_model;
 mod napi_common;
+mod napi_plugin;
+mod napi_remote_agent_access;
 
 // ============================================================
 // Global tokio runtime for running async agent operations.
@@ -572,6 +574,17 @@ pub(crate) unsafe extern "C" fn module_init(env: napi_env, exports: napi_value) 
     // runnerGetConfig rides the runner table. All three are extended in place,
     // so no new `extend` line for them.)
     props.extend(crate::napi_common::common_property_descriptors());
+    // B11 plugin — the host-side dylib plugin runtime: manager lifecycle
+    // (create / loadSlots / externalLibrary / destroy) + instance lifecycle
+    // (create / initialize / destroy) + the two context-engine calls
+    // (compact / assemble) and the tool-search call. All sync, JSON-driven.
+    props.extend(crate::napi_plugin::plugin_property_descriptors());
+    // B11 remoteAgentAccess — the six natives jni exposes over
+    // `StreamingRemoteAgent` (create / invoke / invokeStreaming / cancel /
+    // stop / destroy); the endpoint is passed as a `RemoteClientConfig` JSON
+    // rather than resolved through a host callback (napi has no per-thread
+    // attach — see the module divergence note).
+    props.extend(crate::napi_remote_agent_access::remote_agent_access_property_descriptors());
     let _ = napi_define_properties(env, exports, props.len(), props.as_ptr());
     // M5 / 7.4 — register the env-teardown cleanup hook so the global
     // registries (agents / contexts / mcp / a2a / sysop / model) are drained

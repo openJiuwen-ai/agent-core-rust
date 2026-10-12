@@ -90,6 +90,13 @@ pub unsafe extern "C" fn env_cleanup_cb(_arg: *mut std::ffi::c_void) {
     let _ = crate::napi_memory::clear_memory_registry();
     let _ = crate::napi_sysop::clear_sysop_registry();
     let _ = crate::napi_custom_model::clear_custom_model_bridge();
+    // B11: the plugin manager + instance handles. Dropping a manager releases
+    // its `Arc<Library>` dylibs (`dlclose`); dropping an instance runs the
+    // plugin's `dispose`/`destroy` vtable. All sync drops — no `block_on`.
+    let _ = crate::napi_plugin::clear_plugin_registries();
+    // B11: the remote-agent handles. Dropping each `Arc<dyn A2aCapableRemoteAgent>`
+    // releases the agent + its a2a client. All sync drops — no `block_on`.
+    let _ = crate::napi_remote_agent_access::clear_remote_agent_registry();
     // The Runner is process-global state in core; its `release()` is the
     // documented teardown path. We leave the Runner itself alone (core owns
     // its lifetime); only the per-handle registries above are ours to clear.

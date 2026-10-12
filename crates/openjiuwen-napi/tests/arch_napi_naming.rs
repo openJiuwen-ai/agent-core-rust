@@ -32,8 +32,9 @@ use std::path::{Path, PathBuf};
 /// **B07（multi_agent 面）新增 20 ⇒ 194**；
 /// **B08（memory 面）新增 14 ⇒ 208**；
 /// **B09（session + controller + runner + tools）新增 13 ⇒ 221**；
-/// **B10（agents 补面 + context + common）新增 7 ⇒ 228**。
-const EXPECTED_EXPORT_COUNT: usize = 228;
+/// **B10（agents 补面 + context + common）新增 7 ⇒ 228**；
+/// **B11（plugin + remoteAgentAccess）新增 17 ⇒ 245**。
+const EXPECTED_EXPORT_COUNT: usize = 245;
 
 /// B 类错误码常量的**唯一**定义处（spec §7.4 集中化）。
 const B_CLASS_CENTRAL_MODULE: &str = "napi_error_codes.rs";
@@ -120,6 +121,12 @@ const VERBS: &[&str] = &[
     // `parse`（`toolParseCard`：把一份 `cardJson` 解析成规范化后的 ToolCard 字段
     // 面；`get` / `read` 都不是这个 JSON→struct 动作的词）。
     "update", "parse",
+    // B11（plugin 面）补入的两个完整动词——上下文插件的两个 ABI 调用，沿 core
+    // `ContextEngineRef::compact` / `assemble` 的同名方法（`plugin_sdk` 的
+    // `ContextEngineVTable` 也如此命名）。`compress`
+    // （`contextCompress` 在用）不是它们的同义词——那是会话上下文的压缩，
+    // 这里是插件 ABI 的「压紧稳定前缀 / 组装可变段」两步。
+    "compact", "assemble",
 ];
 
 /// **名词打头**的豁免名单——`context*` 四个取值器（`Size`/`Id`/`Statistic`/

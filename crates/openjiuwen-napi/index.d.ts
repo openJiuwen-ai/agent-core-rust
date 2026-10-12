@@ -597,3 +597,55 @@ export function sessionMarkSuperseded(
 export function toolParseCard(cardJson: string): string;
 export function toolBuildOpenaiTool(cardJson: string): string;
 export function toolGetTaskSupport(toolMapJson: string): string;
+
+// ---- plugin (B11) ----
+// The host-side dylib plugin runtime: read `plugin.json` config → dlopen the
+// .so → create an instance → init → call its context-engine / tool-search
+// face. jni has no plugin natives (the OHOS app loads the .so), so this whole
+// surface is napi-originated. All calls are synchronous; JSON is the boundary
+// format. A `0` handle means the create failed.
+export function pluginGetAbiVersion(): number;
+export function pluginCreateManager(pathsJson: string): number;
+export function pluginLoadSlots(managerHandle: number, slotsJson: string): string;
+export function pluginGetExternalLibrary(managerHandle: number, slot: string): string;
+export function pluginDestroyManager(managerHandle: number): void;
+export function pluginCreateInstance(managerHandle: number, slot: string): number;
+export function pluginInitializeInstance(
+  instanceHandle: number,
+  sessionId: string,
+  modelPolicyJson: string,
+  userDataRoot: string,
+): string;
+export function pluginCompact(instanceHandle: number, input: string): string;
+export function pluginAssemble(instanceHandle: number, input: string): string;
+export function pluginSearchTool(instanceHandle: number, query: string): string;
+export function pluginDestroyInstance(instanceHandle: number): void;
+
+// ---- remoteAgentAccess (B11) ----
+// The six natives jni exposes over `StreamingRemoteAgent`. Divergence: jni's
+// `nativeCreate` resolves the endpoint by calling back into Java; napi has no
+// per-thread attach, so the endpoint is passed as data (a `RemoteClientConfig`
+// JSON + an optional baseUrl) and the transport provider is built natively.
+// `remoteAgentAccessInvokeStreaming` is form A — it returns
+// `{"result_type":"started"}` immediately; each `RemoteStreamFrame` arrives via
+// `onFrame(frameJson)`, and a terminal `{"result_type":"stream_end","data":…}`
+// frame closes the stream.
+export function remoteAgentAccessCreate(
+  agentId: string,
+  streamingEnabled: boolean,
+  clientConfigJson: string,
+  baseUrl?: string,
+): number;
+export function remoteAgentAccessInvoke(
+  handle: number,
+  inputsJson: string,
+  timeoutSeconds: number,
+): string;
+export function remoteAgentAccessInvokeStreaming(
+  handle: number,
+  inputsJson: string,
+  onFrame: (frameJson: string) => void,
+): string;
+export function remoteAgentAccessCancel(handle: number, taskId: string): number;
+export function remoteAgentAccessStop(handle: number): void;
+export function remoteAgentAccessDestroy(handle: number): void;
