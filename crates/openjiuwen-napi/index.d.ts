@@ -96,10 +96,10 @@ export function sysOperationCreate(configJson: string): number;
 export function sysOperationDestroy(handle: number): void;
 export function sysOperationReadFile(handle: number, path: string, encoding?: string): string;
 export function sysOperationWriteFile(handle: number, path: string, content: string): string;
-export function sysOperationListFiles(handle: number, dir: string, pattern: string): string;
-export function sysOperationSearchFiles(handle: number, path: string, pattern: string, recursive?: boolean, depth?: number): string;
-export function sysOperationExecuteCode(handle: number, language: string, code: string): string;
-export function sysOperationExecuteCmd(handle: number, command: string, cwd: string, timeoutMs: number): string;
+export function sysOperationListFiles(handle: number, path: string, recursive?: boolean, maxDepth?: number): string;
+export function sysOperationSearchFiles(handle: number, path: string, pattern: string): string;
+export function sysOperationExecuteCode(handle: number, code: string, language: string, timeoutSeconds?: number): string;
+export function sysOperationExecuteCmd(handle: number, command: string, cwd?: string, timeoutMs?: number): string;
 
 // ---- model (LLM invoke/stream/generate + call-id) ----
 export function modelCreate(clientConfigJson: string, requestConfigJson?: string): string;
@@ -108,8 +108,8 @@ export function modelStream(handle: string, messagesJson: string, toolsJson?: st
 export function modelDestroy(handle: string): void;
 export function modelGenerateImage(handle: string, messagesJson: string, modelName?: string, size?: string, negativePrompt?: string, n?: string, promptExtend?: string, watermark?: string, seed?: string): string;
 export function modelGenerateSpeech(handle: string, messagesJson: string, modelName?: string, voice?: string, languageType?: string): string;
-export function modelGenerateVideo(handle: string, messagesJson: string, imgUrl?: string, audioUrl?: string, modelName?: string, size?: string, resolution?: string, negativePrompt?: string): string;
-export function modelCallIdSet(handle: string, callId: string): void;
+export function modelGenerateVideo(handle: string, messagesJson: string, imgUrl?: string, audioUrl?: string, modelName?: string, size?: string, resolution?: string, duration?: number, promptExtend?: boolean, watermark?: boolean, negativePrompt?: string, seed?: number): string;
+export function modelCallIdSet(callId: string): void;
 export function modelCallIdGet(handle: string): string;
 export function modelCallIdClear(handle: string): void;
 
@@ -149,17 +149,17 @@ export function commonSetLogLevel(level: number): void;
 export function mcpCreate(configJson: string): number;
 export function mcpConnect(handle: number, retry?: number, timeout?: number): number;
 export function mcpDisconnect(handle: number, timeout?: number): number;
-export function mcpListTools(handle: number): string;
-export function mcpCallTool(handle: number, toolName: string, argsJson: string): string;
-export function mcpSendCustomRequest(handle: number, method: string, paramsJson: string): string;
+export function mcpListTools(handle: number, timeoutSeconds?: number): string;
+export function mcpCallTool(handle: number, toolName: string, argsJson?: string, timeoutSeconds?: number): string;
+export function mcpSendCustomRequest(handle: number, method: string, paramsJson?: string, timeoutSeconds?: number): string;
 export function mcpDestroy(handle: number): void;
 // One-shot: connect an MCP client + register all its tools onto a ReAct agent
 // so the LLM can call them. Returns JSON {server_id, attached:[{name,description}]}.
 export function mcpAttachToAgent(handle: number, agentId: string, retry?: number, timeout?: number): string;
-export function mcpAttachToAgentAsync(handle: number, agentId: string, retry: number, timeout: number, onDone: (summaryJson: string) => void): string;
+export function mcpAttachToAgentAsync(handle: number, agentId: string, retry?: number, timeout?: number, onDone: (summaryJson: string) => void): string;
 
 // ---- controller ----
-export function controllerCreate(cardJson: string, configJson: string): string;
+export function controllerCreate(id: string, name: string, description: string, configJson?: string): string;
 export function controllerInvoke(agentId: string, inputsJson: string, conversationId?: string): string;
 export function controllerStream(agentId: string, inputsJson: string, conversationId?: string): string;
 export function controllerGetCard(agentId: string): string;
@@ -177,9 +177,9 @@ export function contextCreate(
   handle: string,
   contextId: string,
   sessionId: string,
-  processorsJson: string,
-  historyJson: string,
-  tokenCounterJson: string,
+  processorsJson?: string,
+  historyJson?: string,
+  tokenCounterJson?: string,
 ): string;
 export function contextGet(handle: string, contextId: string, sessionId: string): string;
 export function contextSave(handle: string, sessionId: string, contextIdsJson: string): void;
@@ -188,19 +188,19 @@ export function contextGetMessages(handle: string): string;
 export function contextAddMessages(handle: string, messagesJson: string): string;
 export function contextSetMessages(handle: string, messagesJson: string): void;
 export function contextPopMessages(handle: string, size: number, withHistory: boolean): string;
-export function contextClearMessages(handle: string, withHistory: boolean): void;
+export function contextClearMessages(handle: string): void;
 export function contextSessionId(handle: string): string;
 export function contextId(handle: string): string;
 export function contextStatistic(handle: string): string;
 export function contextGetWindow(
   handle: string,
-  systemMsgsJson: string,
-  toolsJson: string,
-  windowSizeJson: string,
-  dialogueRoundJson: string,
-  kwargsJson: string,
+  systemMsgsJson?: string,
+  toolsJson?: string,
+  windowSizeJson?: string,
+  dialogueRoundJson?: string,
+  kwargsJson?: string,
 ): string;
-export function contextCompress(handle: string, processorTypesJson: string, kwargsJson: string): string;
+export function contextCompress(handle: string, processorTypesJson?: string, kwargsJson?: string): string;
 
 // ---- B10 context 补面 — 进程级处理器表查询 ----
 // contextHasProcessor reports (1/0) whether a ContextProcessor is registered
@@ -212,13 +212,13 @@ export function contextHasProcessor(processorType: string): number;
 // ---- M4 a2a client (pull-mode streaming — the one sanctioned poll exception) ----
 export function a2aCreate(configJson: string): number;
 export function a2aDestroy(handle: number): void;
-export function a2aSendMessage(handle: number, requestJson: string, timeout: number): string;
-export function a2aGetTask(handle: number, taskId: string, timeout: number): string;
-export function a2aCancelTask(handle: number, taskId: string, timeout: number): string;
-export function a2aSendStreamingStart(handle: number, requestJson: string, timeout: number): number;
-export function a2aPollEvent(streamHandle: number, timeoutMs: number): string | null;
+export function a2aSendMessage(handle: number, requestJson: string, timeout?: number): string;
+export function a2aGetTask(handle: number, taskId: string, timeout?: number): string;
+export function a2aCancelTask(handle: number, taskId: string, timeout?: number): string;
+export function a2aSendStreamingStart(handle: number, requestJson: string, timeout?: number): number;
+export function a2aPollEvent(streamHandle: number, timeoutMs?: number): string | null;
 export function a2aSendStreamingStop(streamHandle: number): void;
-export function a2aFetchAgentCard(baseUrl: string, path: string, authHeadersJson: string, timeoutSecs: number): string;
+export function a2aFetchAgentCard(baseUrl: string, path?: string, authHeadersJson?: string, timeoutSecs?: number): string;
 export function a2aMergeEvents(eventsJson: string): string;
 export function a2aFromA2aResponse(responseJson: string): string;
 export function a2aResolveServiceBaseUrl(cardJson: string): string;
@@ -257,7 +257,7 @@ export function a2aAppendJsonRpcPath(baseUrl: string): string;
 // terminal status also settles the task with the first text as the reply. If the
 // handler produces no terminal status, the library appends a `completed` task so
 // the A2A client is never left waiting.
-export function a2aServerStart(agentCardJson: string, configJson: string): number;
+export function a2aServerStart(agentCardJson: string, configJson?: string): number;
 export function a2aServerStop(handle: number): void;
 export function a2aServerIsRunning(handle: number): number;
 export function a2aServerRegisterHandler(
@@ -274,13 +274,13 @@ export function a2aServerSetTaskStoreRedis(agentId: string, redisUrl: string): s
 export function a2aServerHandleRequest(
   agentId: string,
   body: string,
-  headersJson: string,
+  headersJson?: string,
   onEvent?: (type: string, payloadJson: string) => void,
 ): string;
 export function a2aServerCancelTaskExecution(taskId: string): number;
 export function a2aServerBuildJsonRpcCard(inputsJson: string): string;
-export function a2aServerBuildRequestContext(taskId: string, sessionId: string, metadataJson: string, headersJson: string): string;
-export function a2aServerConvertMessage(messageJson: string, taskId: string, contextId: string): string;
+export function a2aServerBuildRequestContext(taskId: string, sessionId?: string, metadataJson?: string, headersJson?: string): string;
+export function a2aServerConvertMessage(messageJson: string, taskId?: string, contextId?: string): string;
 
 // ---------------------------------------------------------------------------
 // B03 — duplexagent 基座 (`duplexAgent*`)
@@ -342,7 +342,7 @@ export function duplexAgentInvoke(agentId: string, inputsJson: string, conversat
 export function duplexAgentStream(
   agentId: string,
   inputsJson: string,
-  conversationId: string | undefined,
+  conversationId?: string,
   onChunk: (type: string, payloadJson: string) => void,
 ): string;
 export function duplexAgentReleaseSession(agentId: string, sessionId: string): void;
@@ -518,7 +518,7 @@ export function multiAgentSendAsync(
   sender: string,
   sessionId?: string,
   timeoutSecs?: number,
-  onDone?: (resultJson: string) => void,
+  onDone: (resultJson: string) => void,
 ): string;
 export function multiAgentPublish(
   handle: number,
@@ -639,7 +639,7 @@ export function remoteAgentAccessCreate(
 export function remoteAgentAccessInvoke(
   handle: number,
   inputsJson: string,
-  timeoutSeconds: number,
+  timeoutSeconds?: number,
 ): string;
 export function remoteAgentAccessInvokeStreaming(
   handle: number,

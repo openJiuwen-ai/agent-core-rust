@@ -80,6 +80,9 @@ struct Chat {
       // whose worker swallows errors with `let _ =`). This surfaces the exact
       // Rust-side failure (e.g. reqwest Client::build TLS error) as a string.
       this.probeModelCreate();
+      // B12 — reachability smoke: one representative face per NAPI capability
+      // domain (B02–B11). See probeCapabilities() below.
+      this.probeCapabilities();
     } catch (e) {
       const msg = e instanceof Error ? `${e.name}: ${e.message}` : String(e);
       this.status = '初始化失败';
@@ -195,6 +198,88 @@ struct Chat {
   private nowTs(): number {
     // ArkTS allows Date.now(); used as a ForEach key component + ordering hint.
     return Date.now();
+  }
+
+  // B12 — capability smoke. Exercises one representative face per NAPI
+  // capability domain added in B02–B11 so a device run prints proof that each
+  // domain is reachable through the HAR. Every call is side-effect-free and
+  // needs no network / LLM (faces that need a live remote — a2aClient,
+  // a2aServer, remoteAgentAccess, the mem0 provider — are exercised by their
+  // own flows, not here). Each call is isolated so one failure can't abort the
+  // rest. Messages land in hilog under tag JiuwenNapiChat with a `smoke[...]`.
+  private probeCapabilities(): void {
+    const log = (domain: string, detail: string): void => {
+      hilog.info(DOMAIN, TAG, 'smoke[%{public}s] %{public}s', domain, detail);
+    };
+    // runner — lifecycle probe + config read (B09).
+    try {
+      log('runner', `isStarted=${jiuwen.runnerIsStarted()} config=${jiuwen.runnerGetConfig().slice(0, 80)}`);
+    } catch (e) { log('runner', `ERR ${e}`); }
+    // plugin — ABI version (B11, pure; no .so loaded ⇒ version is the constant).
+    try {
+      log('plugin', `abiVersion=${jiuwen.pluginGetAbiVersion()}`);
+    } catch (e) { log('plugin', `ERR ${e}`); }
+    // duplexagent — process-level stream-bridge probes (B03).
+    try {
+      log('duplex', `list=${jiuwen.duplexAgentList().slice(0, 80)} hasEmitter=${jiuwen.duplexAgentHasEmitter()}`);
+    } catch (e) { log('duplex', `ERR ${e}`); }
+    // tools — ToolCard → OpenAI function declaration (B09/B10).
+    const cardJson: string =
+      '{"name":"demo_echo","description":"echo tool","input_params":{"q":{"type":"string"}}}';
+    try {
+      log('tools', `openaiTool=${jiuwen.toolBuildOpenaiTool(cardJson).slice(0, 120)}`);
+    } catch (e) { log('tools', `ERR ${e}`); }
+    // common — log level (B10).
+    try {
+      jiuwen.commonSetLogLevel(20);
+      log('common', 'setLogLevel(20) ok');
+    } catch (e) { log('common', `ERR ${e}`); }
+    // context — engine handle lifecycle (B01/B10).
+    try {
+      const ce: string = jiuwen.contextEngineCreate('');
+      jiuwen.contextEngineDispose(ce);
+      log('context', `engineCreate+dispose ok handle=${ce}`);
+    } catch (e) { log('context', `ERR ${e}`); }
+    // sysOperation — runtime lifecycle (B01 面).
+    try {
+      const h: number = jiuwen.sysOperationCreate('{}');
+      jiuwen.sysOperationDestroy(h);
+      log('sysOperation', `create+destroy ok handle=${h}`);
+    } catch (e) { log('sysOperation', `ERR ${e}`); }
+    // store/kv — in-process backend round-trip (B06).
+    try {
+      const h: number = jiuwen.kvConnect('{"type":"in_process"}');
+      jiuwen.kvPut(h, 'demo', '{"n":1}');
+      const got: string = jiuwen.kvGet(h, 'demo');
+      jiuwen.kvDispose(h);
+      log('kv', `put/get ok value=${got}`);
+    } catch (e) { log('kv', `ERR ${e}`); }
+    // store/checkpoint — in-memory save/load round-trip (B06).
+    try {
+      const h: number = jiuwen.checkpointCreate('{"type":"in_memory"}');
+      jiuwen.checkpointSave(h, 'demo-session', '{"k":1}');
+      const back: string = jiuwen.checkpointLoad(h, 'demo-session');
+      jiuwen.checkpointDispose(h);
+      log('checkpoint', `save/load ok value=${back}`);
+    } catch (e) { log('checkpoint', `ERR ${e}`); }
+    // workflow — create/destroy handle (B05).
+    try {
+      const h: number = jiuwen.workflowCreate(
+        '{"id":"demo_wf","name":"DemoWorkflow","description":"B12 smoke"}');
+      jiuwen.workflowDestroy(h);
+      log('workflow', `create+destroy ok handle=${h}`);
+    } catch (e) { log('workflow', `ERR ${e}`); }
+    // multiAgent — handoff team create/destroy (B07).
+    try {
+      const h: number = jiuwen.multiAgentCreate(
+        '{"kind":"handoff","card":{"id":"demo_team","name":"DemoTeam","description":"B12 smoke"}}');
+      jiuwen.multiAgentDestroy(h);
+      log('multiAgent', `create+destroy ok handle=${h}`);
+    } catch (e) { log('multiAgent', `ERR ${e}`); }
+    // session — process-level state read; missing key ⇒ "null" (B09).
+    try {
+      log('session', `getState=${jiuwen.sessionGetState('demo-session', 'deviceId')}`);
+    } catch (e) { log('session', `ERR ${e}`); }
   }
 
   private send(): void {
