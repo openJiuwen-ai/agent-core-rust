@@ -491,3 +491,44 @@ export function multiAgentSubscribe(handle: number, agentId: string, topic: stri
 export function multiAgentUnsubscribe(handle: number, agentId: string, topic: string): string;
 export function multiAgentListSubscriptions(handle: number, agentId?: string): string;
 export function multiAgentGetSubscriptionCount(handle: number): number;
+
+// --- memory::external (B08) ---
+// The only reachable memory surface: the concrete mem0 provider. The three
+// engines (long_term / graph / lite) and `dreaming` are not constructible
+// outside openjiuwen-core, so they are deliberately not exposed.
+export function memoryCreateMem0Provider(
+  apiKey: string,
+  userId?: string,
+  agentId?: string,
+  rerank?: boolean,
+): number;
+export function memoryDestroyMem0Provider(handle: number): void;
+export function memoryInitializeMem0Provider(handle: number, contextJson?: string): string;
+export function memoryGetMem0ProviderName(handle: number): string;
+export function memoryIsMem0ProviderAvailable(handle: number): number;
+export function memoryIsMem0ProviderInitialized(handle: number): number;
+export function memoryGetMem0ProviderToolSchemas(handle: number): string;
+export function memoryGetMem0ProviderSystemPromptBlock(handle: number): string;
+export function memoryHandleMem0ProviderToolCall(
+  handle: number,
+  toolName: string,
+  argsJson?: string,
+): string;
+export function memoryPrefetchMem0Provider(
+  handle: number,
+  query: string,
+  contextJson?: string,
+): string;
+export function memorySyncMem0ProviderTurn(
+  handle: number,
+  userMessage: string,
+  assistantMessage: string,
+  contextJson?: string,
+): string;
+export function memoryNotifyMem0ProviderSessionEnd(handle: number, messagesJson: string): string;
+export function memoryShutdownMem0Provider(handle: number): string;
+export function memoryQueueMem0ProviderPrefetch(
+  handle: number,
+  query: string,
+  topK?: number,
+): string;

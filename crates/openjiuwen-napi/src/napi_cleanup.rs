@@ -84,6 +84,10 @@ pub unsafe extern "C" fn env_cleanup_cb(_arg: *mut std::ffi::c_void) {
     // provider closures and the bus subscription table. All sync drops; the
     // registries hold no tsfn, so no `block_on` is needed (or allowed) here.
     let _ = crate::napi_multi_agent::clear_multi_agent_registry();
+    // B08: the memory-provider handles — dropping each `Arc<Mem0MemoryProvider>`
+    // drops its `prefetch_task` join handle and its lazy client slot. All sync
+    // drops; the registry holds no tsfn, so no `block_on` is needed (or allowed).
+    let _ = crate::napi_memory::clear_memory_registry();
     let _ = crate::napi_sysop::clear_sysop_registry();
     let _ = crate::napi_custom_model::clear_custom_model_bridge();
     // The Runner is process-global state in core; its `release()` is the

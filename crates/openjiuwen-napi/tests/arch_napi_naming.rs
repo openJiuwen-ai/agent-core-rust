@@ -29,8 +29,9 @@ use std::path::{Path, PathBuf};
 /// **B04（duplexagent 交互面）新增 25 ⇒ 140**；
 /// **B05（workflow 面）新增 14 ⇒ 154**；
 /// **B06（store 面）新增 20 ⇒ 174**；
-/// **B07（multi_agent 面）新增 20 ⇒ 194**。
-const EXPECTED_EXPORT_COUNT: usize = 194;
+/// **B07（multi_agent 面）新增 20 ⇒ 194**；
+/// **B08（memory 面）新增 14 ⇒ 208**。
+const EXPECTED_EXPORT_COUNT: usize = 208;
 
 /// B 类错误码常量的**唯一**定义处（spec §7.4 集中化）。
 const B_CLASS_CENTRAL_MODULE: &str = "napi_error_codes.rs";
@@ -98,6 +99,18 @@ const VERBS: &[&str] = &[
     // unsubscribe`、Python 同名）。三者都是消息中间件的领域词，`set`/`add` 都不是
     // 它们的同义词（订阅是「按主题登记」，不是「给对象加成员」）。
     "publish", "subscribe", "unsubscribe",
+    // B08（memory 面）补入的六个完整动词——mem0 provider 的方法名逐一沿 core
+    // `MemoryProvider` 的同名方法，不另造字面量：
+    // `initialize`（`memoryInitializeMem0Provider`：core `initialize`，建连接 /
+    // 置 `is_initialized`）、`prefetch`（`memoryPrefetchMem0Provider`：core
+    // `prefetch`，取一段预热文本）、`sync`（`memorySyncMem0ProviderTurn`：core
+    // `sync_turn`，把一轮问答写回）、`notify`（`memoryNotifyMem0ProviderSessionEnd`：
+    // core `on_session_end`，会话收尾通知）、`shutdown`
+    // （`memoryShutdownMem0Provider`：core `shutdown`，取消 warm-up / 丢客户端）、
+    // `queue`（`memoryQueueMem0ProviderPrefetch`：core `queue_prefetch`，火忘预热）。
+    // 六个都是**完整动词**，`set` / `call` / `start` / `stop` / `send` 都不是它们的
+    // 同义词（`initialize` ≠ `start`：它建连接并置初始化位，core 里是独立方法名）。
+    "initialize", "prefetch", "sync", "notify", "shutdown", "queue",
 ];
 
 /// **名词打头**的豁免名单——`context*` 四个取值器（`Size`/`Id`/`Statistic`/

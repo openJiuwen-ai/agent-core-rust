@@ -68,6 +68,7 @@ mod napi_duplex_agent_interaction;
 mod napi_workflow;
 mod napi_store;
 mod napi_multi_agent;
+mod napi_memory;
 mod napi_cleanup;
 mod napi_log;
 mod napi_custom_model;
@@ -543,6 +544,12 @@ pub(crate) unsafe extern "C" fn module_init(env: napi_env, exports: napi_value) 
     // execution (invokeAsync / stream / sendAsync / publish) + the
     // subscription faces.
     props.extend(crate::napi_multi_agent::multi_agent_property_descriptors());
+    // B08 memory — the one reachable `memory::external` surface: the concrete
+    // mem0 provider (handle lifecycle + initialize / introspection / tool
+    // dispatch / prefetch / turn sync / session end / shutdown / warm-up).
+    // The three engines (long_term / graph / lite) and `dreaming` are not
+    // constructible outside the crate — see `napi_memory`'s module note.
+    props.extend(crate::napi_memory::memory_property_descriptors());
     // Custom model bridge — ArkTS submit/cancel callbacks + event ingress.
     props.extend(crate::napi_custom_model::custom_model_property_descriptors());
     let _ = napi_define_properties(env, exports, props.len(), props.as_ptr());

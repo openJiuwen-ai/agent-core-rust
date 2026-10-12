@@ -22,7 +22,7 @@
 //! | `120500`–`120599` | duplexAgent | 已用 `120500` / `120501`（B03）/ `120502`（B04） |
 //! | `120600`–`120699` | multiAgent | 已用 `120600`–`120603`（B07） |
 //! | `120700`–`120799` | workflow | 已用 `120700` / `120701` / `120702`（B05）；`120703` 预留（busy） |
-//! | `120800`–`120899` | memory | 预留 |
+//! | `120800`–`120899` | memory | 已用 `120800` / `120801`（B08） |
 //! | `120900`–`120999` | checkpoint / kv（store） | 已用 `120900` / `120901` / `120902` / `120903`（B06） |
 //! | `121000`–`121099` | session | 预留 |
 //! | `121100`–`121199` | model / mcp / tool | 在用（`ERR_MCP_HANDLE`） |
@@ -204,6 +204,24 @@ pub const ERR_MULTI_AGENT_BUSY: i32 = 120602;
 #[cfg_attr(not(target_env = "ohos"), allow(dead_code))]
 pub const ERR_MULTI_AGENT_CREATE: i32 = 120603;
 
+/// B-class: a memory provider handle has no live entry in the napi-local
+/// registry. napi-originated (B08); the mem0 face is the only reachable one, so
+/// the whole memory segment currently serves that single provider.
+#[cfg_attr(not(target_env = "ohos"), allow(dead_code))]
+pub const ERR_MEMORY_HANDLE: i32 = 120800;
+
+/// B-class: a memory argument was missing, or its JSON could not be parsed /
+/// was the wrong shape (`contextJson` / `argsJson` / `messagesJson`, or a
+/// required positional argument absent). napi-originated (B08).
+///
+/// **There is no `CREATE` code in this segment, on purpose**: building a mem0
+/// provider is infallible (`Mem0MemoryProvider::new` is a plain constructor) and
+/// a missing API key is core's own A-class `MemorySetConfigExecutionError`
+/// (158007), which passes through unchanged. Only these two conditions are
+/// minted at the boundary.
+#[cfg_attr(not(target_env = "ohos"), allow(dead_code))]
+pub const ERR_MEMORY_PAYLOAD: i32 = 120801;
+
 /// B-class: an MCP client handle has no live entry.
 ///
 /// **Was `120100` before B01** — that collided with [`ERR_AGENT_NOT_FOUND`].
@@ -247,6 +265,8 @@ mod tests {
             ERR_MULTI_AGENT_PAYLOAD,
             ERR_MULTI_AGENT_BUSY,
             ERR_MULTI_AGENT_CREATE,
+            ERR_MEMORY_HANDLE,
+            ERR_MEMORY_PAYLOAD,
             ERR_MCP_HANDLE,
         ];
         let mut sorted = all.to_vec();
@@ -279,6 +299,8 @@ mod tests {
         assert!((120600..120700).contains(&ERR_MULTI_AGENT_PAYLOAD));
         assert!((120600..120700).contains(&ERR_MULTI_AGENT_BUSY));
         assert!((120600..120700).contains(&ERR_MULTI_AGENT_CREATE));
+        assert!((120800..120900).contains(&ERR_MEMORY_HANDLE));
+        assert!((120800..120900).contains(&ERR_MEMORY_PAYLOAD));
         assert!((121100..121200).contains(&ERR_MCP_HANDLE));
     }
 
@@ -312,6 +334,8 @@ mod tests {
             ERR_MULTI_AGENT_PAYLOAD,
             ERR_MULTI_AGENT_BUSY,
             ERR_MULTI_AGENT_CREATE,
+            ERR_MEMORY_HANDLE,
+            ERR_MEMORY_PAYLOAD,
             ERR_MCP_HANDLE,
         ];
         assert!(!codes.contains(&120200));
