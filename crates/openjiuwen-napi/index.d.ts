@@ -349,3 +349,53 @@ export function duplexAgentCancelAsyncTask(mcpTaskId: string): number;
 export function duplexAgentResolveAsyncTaskProgress(mcpTaskId: string): string;
 export function duplexAgentEmitAsyncTaskProgressSettled(mcpTaskId: string, stage: string): void;
 export function duplexAgentSetAsyncTaskDelegationId(mcpTaskId: string, a2aTaskId: string): number;
+
+// ---------------------------------------------------------------------------
+// B05 — workflow：句柄生命周期（5）/ 构图含宿主节点与条件路由（7）/ 异步执行（2）。
+// 执行面只有异步形态（`workflowInvokeAsync` / `workflowStream`）——同步 invoke 在
+// ArkTS 主线程上必然死锁（引擎 await 宿主节点回调、回调却只能在主线程跑）。
+// ---------------------------------------------------------------------------
+export function workflowCreate(cardJson: string): number;
+export function workflowDestroy(handle: number): void;
+export function workflowGetCard(handle: number): string;
+export function workflowIsStreaming(handle: number): number;
+export function workflowGetEndCompId(handle: number): string;
+export function workflowSetStartComp(
+  handle: number,
+  compId: string,
+  nodeBody: (inputsJson: string) => string,
+  argsJson?: string,
+): string;
+export function workflowAddComponent(
+  handle: number,
+  compId: string,
+  nodeBody: (inputsJson: string) => string,
+  argsJson?: string,
+): string;
+export function workflowSetEndComp(
+  handle: number,
+  compId: string,
+  nodeBody: (inputsJson: string) => string,
+  argsJson?: string,
+): string;
+export function workflowAddConnection(handle: number, sourceJson: string, targetCompId: string): string;
+export function workflowAddStreamConnection(handle: number, sourceCompId: string, targetCompId: string): string;
+export function workflowAddConditionalConnection(
+  handle: number,
+  sourceCompId: string,
+  router: (sourceOutputJson: string) => string,
+): string;
+export function workflowDraw(handle: number, title: string, expandSubgraphJson?: string): string;
+export function workflowInvokeAsync(
+  handle: number,
+  inputsJson: string,
+  sessionId: string | undefined,
+  onDone: (outputJson: string) => void,
+): string;
+export function workflowStream(
+  handle: number,
+  inputsJson: string,
+  sessionId: string | undefined,
+  streamModesJson: string | undefined,
+  onChunk: (type: string, payloadJson: string) => void,
+): string;

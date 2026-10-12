@@ -65,6 +65,7 @@ mod napi_a2a;
 mod napi_a2a_server;
 mod napi_duplex_agent;
 mod napi_duplex_agent_interaction;
+mod napi_workflow;
 mod napi_cleanup;
 mod napi_log;
 mod napi_custom_model;
@@ -528,6 +529,9 @@ pub(crate) unsafe extern "C" fn module_init(env: napi_env, exports: napi_value) 
     // / reply-id bind / stream-task bind, 3), tool-exposure policy (1) and the
     // MCP async-task ops (4).
     props.extend(crate::napi_duplex_agent_interaction::duplex_agent_interaction_property_descriptors());
+    // B05 workflow — handle lifecycle + the builder (host node bodies and
+    // conditional routers) + draw + the two async execution faces.
+    props.extend(crate::napi_workflow::workflow_property_descriptors());
     // Custom model bridge — ArkTS submit/cancel callbacks + event ingress.
     props.extend(crate::napi_custom_model::custom_model_property_descriptors());
     let _ = napi_define_properties(env, exports, props.len(), props.as_ptr());

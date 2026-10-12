@@ -21,7 +21,7 @@
 //! | `120400`–`120499` | a2a（client + server） | 已用 `120400` / `120401` / `120403` / `120404` |
 //! | `120500`–`120599` | duplexAgent | 已用 `120500` / `120501`（B03）/ `120502`（B04） |
 //! | `120600`–`120699` | multiAgent | 预留 |
-//! | `120700`–`120799` | workflow | 预留 |
+//! | `120700`–`120799` | workflow | 已用 `120700` / `120701` / `120702`（B05）；`120703` 预留（busy） |
 //! | `120800`–`120899` | memory | 预留 |
 //! | `120900`–`120999` | checkpoint / kv | 预留 |
 //! | `121000`–`121099` | session | 预留 |
@@ -131,6 +131,25 @@ pub const ERR_DUPLEX_STREAM: i32 = 120501;
 #[cfg_attr(not(target_env = "ohos"), allow(dead_code))]
 pub const ERR_DUPLEX_HANDLER: i32 = 120502;
 
+/// B-class: a workflow handle has no live entry in the napi-local registry
+/// (`workflowGetCard` / `workflowDestroy` / the builder faces / the two async
+/// execution faces). napi-originated (B05).
+#[cfg_attr(not(target_env = "ohos"), allow(dead_code))]
+pub const ERR_WORKFLOW_NOT_FOUND: i32 = 120700;
+
+/// B-class: a workflow argument was missing or unusable — a bad `cardJson`, an
+/// invalid `argsJson` / `sourceJson` / `inputsJson`, or a required argument
+/// absent. napi-originated (B05).
+#[cfg_attr(not(target_env = "ohos"), allow(dead_code))]
+pub const ERR_WORKFLOW_PAYLOAD: i32 = 120701;
+
+/// B-class: a required host callback (node body / conditional router) could not
+/// be installed, or a synchronous builder call arrived while the workflow held
+/// the lock (a run in flight — see the module's lock discipline note).
+/// napi-originated (B05).
+#[cfg_attr(not(target_env = "ohos"), allow(dead_code))]
+pub const ERR_WORKFLOW_HANDLER: i32 = 120702;
+
 /// B-class: an MCP client handle has no live entry.
 ///
 /// **Was `120100` before B01** — that collided with [`ERR_AGENT_NOT_FOUND`].
@@ -163,6 +182,9 @@ mod tests {
             ERR_DUPLEX_CREATE,
             ERR_DUPLEX_STREAM,
             ERR_DUPLEX_HANDLER,
+            ERR_WORKFLOW_NOT_FOUND,
+            ERR_WORKFLOW_PAYLOAD,
+            ERR_WORKFLOW_HANDLER,
             ERR_MCP_HANDLE,
         ];
         let mut sorted = all.to_vec();
@@ -184,6 +206,9 @@ mod tests {
         assert!((120500..120600).contains(&ERR_DUPLEX_CREATE));
         assert!((120500..120600).contains(&ERR_DUPLEX_STREAM));
         assert!((120500..120600).contains(&ERR_DUPLEX_HANDLER));
+        assert!((120700..120800).contains(&ERR_WORKFLOW_NOT_FOUND));
+        assert!((120700..120800).contains(&ERR_WORKFLOW_PAYLOAD));
+        assert!((120700..120800).contains(&ERR_WORKFLOW_HANDLER));
         assert!((121100..121200).contains(&ERR_MCP_HANDLE));
     }
 
@@ -206,6 +231,9 @@ mod tests {
             ERR_DUPLEX_CREATE,
             ERR_DUPLEX_STREAM,
             ERR_DUPLEX_HANDLER,
+            ERR_WORKFLOW_NOT_FOUND,
+            ERR_WORKFLOW_PAYLOAD,
+            ERR_WORKFLOW_HANDLER,
             ERR_MCP_HANDLE,
         ];
         assert!(!codes.contains(&120200));

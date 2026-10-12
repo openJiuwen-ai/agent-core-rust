@@ -71,6 +71,10 @@ pub unsafe extern "C" fn env_cleanup_cb(_arg: *mut std::ffi::c_void) {
     // handlers (remote-cancel / reply-id / stream-task; dropping each releases
     // its tsfn) plus the deferred-handoff settle tables.
     let _ = crate::napi_duplex_agent_interaction::clear_duplex_agent_interaction_state();
+    // B05: the workflow handles — dropping each `WorkflowEntry` drops the
+    // `CallbackComponent` / router Arcs inside it, which releases the tsfns
+    // wrapping the ArkTS node-body and router callbacks.
+    let _ = crate::napi_workflow::clear_workflow_registry();
     let _ = crate::napi_sysop::clear_sysop_registry();
     let _ = crate::napi_custom_model::clear_custom_model_bridge();
     // The Runner is process-global state in core; its `release()` is the
