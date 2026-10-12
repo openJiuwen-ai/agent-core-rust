@@ -23,7 +23,7 @@
 //! | `120600`–`120699` | multiAgent | 预留 |
 //! | `120700`–`120799` | workflow | 已用 `120700` / `120701` / `120702`（B05）；`120703` 预留（busy） |
 //! | `120800`–`120899` | memory | 预留 |
-//! | `120900`–`120999` | checkpoint / kv | 预留 |
+//! | `120900`–`120999` | checkpoint / kv（store） | 已用 `120900` / `120901` / `120902` / `120903`（B06） |
 //! | `121000`–`121099` | session | 预留 |
 //! | `121100`–`121199` | model / mcp / tool | 在用（`ERR_MCP_HANDLE`） |
 //! | `121200`–`121299` | plugin / remoteAgentAccess | 预留 |
@@ -150,6 +150,33 @@ pub const ERR_WORKFLOW_PAYLOAD: i32 = 120701;
 #[cfg_attr(not(target_env = "ohos"), allow(dead_code))]
 pub const ERR_WORKFLOW_HANDLER: i32 = 120702;
 
+/// B-class: a store handle (KV or checkpoint) has no live entry in the
+/// napi-local registry. napi-originated (B06); the two faces share one number
+/// because the condition is identical (jni keeps its handles as strings and has
+/// no boundary code for it).
+#[cfg_attr(not(target_env = "ohos"), allow(dead_code))]
+pub const ERR_STORE_HANDLE: i32 = 120900;
+
+/// B-class: a store argument was missing, or its JSON could not be parsed / was
+/// the wrong shape (`configJson` / `valueJson` / `keysJson` / `snapshotJson` /
+/// `sessionId`). napi-originated (B06).
+#[cfg_attr(not(target_env = "ohos"), allow(dead_code))]
+pub const ERR_STORE_PAYLOAD: i32 = 120901;
+
+/// B-class: a store backend could not be constructed — an unknown/unusable
+/// backend `type`, or the sqlite file could not be opened
+/// (`kvConnect` / `checkpointCreate`). napi-originated (B06).
+#[cfg_attr(not(target_env = "ohos"), allow(dead_code))]
+pub const ERR_STORE_BACKEND: i32 = 120902;
+
+/// B-class: a store **operation** failed (`kv::StoreError` — backend IO or an
+/// unsupported op). It is B-class rather than A-class because `StoreError` is
+/// **not** a `BaseError`: it carries no core `to_code()` number to pass through,
+/// and A-class numbers must never be minted by the FFI (spec §7.1). Hence the
+/// store segment (spec §7.3). napi-originated (B06).
+#[cfg_attr(not(target_env = "ohos"), allow(dead_code))]
+pub const ERR_STORE_OPERATION: i32 = 120903;
+
 /// B-class: an MCP client handle has no live entry.
 ///
 /// **Was `120100` before B01** — that collided with [`ERR_AGENT_NOT_FOUND`].
@@ -185,6 +212,10 @@ mod tests {
             ERR_WORKFLOW_NOT_FOUND,
             ERR_WORKFLOW_PAYLOAD,
             ERR_WORKFLOW_HANDLER,
+            ERR_STORE_HANDLE,
+            ERR_STORE_PAYLOAD,
+            ERR_STORE_BACKEND,
+            ERR_STORE_OPERATION,
             ERR_MCP_HANDLE,
         ];
         let mut sorted = all.to_vec();
@@ -209,6 +240,10 @@ mod tests {
         assert!((120700..120800).contains(&ERR_WORKFLOW_NOT_FOUND));
         assert!((120700..120800).contains(&ERR_WORKFLOW_PAYLOAD));
         assert!((120700..120800).contains(&ERR_WORKFLOW_HANDLER));
+        assert!((120900..121000).contains(&ERR_STORE_HANDLE));
+        assert!((120900..121000).contains(&ERR_STORE_PAYLOAD));
+        assert!((120900..121000).contains(&ERR_STORE_BACKEND));
+        assert!((120900..121000).contains(&ERR_STORE_OPERATION));
         assert!((121100..121200).contains(&ERR_MCP_HANDLE));
     }
 
@@ -234,6 +269,10 @@ mod tests {
             ERR_WORKFLOW_NOT_FOUND,
             ERR_WORKFLOW_PAYLOAD,
             ERR_WORKFLOW_HANDLER,
+            ERR_STORE_HANDLE,
+            ERR_STORE_PAYLOAD,
+            ERR_STORE_BACKEND,
+            ERR_STORE_OPERATION,
             ERR_MCP_HANDLE,
         ];
         assert!(!codes.contains(&120200));

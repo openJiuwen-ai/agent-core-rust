@@ -26,8 +26,10 @@ use std::path::{Path, PathBuf};
 ///
 /// 沿革：B01 重写批落地后 86；**B02（a2a server 面）新增 15 ⇒ 101**；
 /// **B03（duplexagent 基座）新增 14 ⇒ 115**；
-/// **B04（duplexagent 交互面）新增 25 ⇒ 140**。
-const EXPECTED_EXPORT_COUNT: usize = 154;
+/// **B04（duplexagent 交互面）新增 25 ⇒ 140**；
+/// **B05（workflow 面）新增 14 ⇒ 154**；
+/// **B06（store 面）新增 20 ⇒ 174**。
+const EXPECTED_EXPORT_COUNT: usize = 174;
 
 /// B 类错误码常量的**唯一**定义处（spec §7.4 集中化）。
 const B_CLASS_CENTRAL_MODULE: &str = "napi_error_codes.rs";
@@ -81,6 +83,13 @@ const VERBS: &[&str] = &[
     "park", "approve", "mark", "complete",
     // B05（workflow 面）补入的完整动词——`workflowDraw` 的 Mermaid 渲染
     "draw",
+    // B06（store 面）补入的完整动词——KV 面的三个存储动词
+    // `put`（`kvPut`：写一个键；HTTP/Redis 一致的领域词，`set` 在 KV 面已用于
+    // `kvSetExclusive` 的限定词位置）、`delete`（`kvDelete` / `kvDeleteByPrefix` /
+    // `kvDeleteBatch` / `checkpointDelete`；core 与 jni 两端都叫 `delete`）、
+    // `exists`（`kvExists` / `checkpointExists`；沿 core `is_exists` 与 redis
+    // `EXISTS` 的领域词，取代 `is`/`has` 以免与 §2-5 的布尔谓词位混淆）。
+    "put", "delete", "exists",
 ];
 
 /// **名词打头**的豁免名单——`context*` 四个取值器（`Size`/`Id`/`Statistic`/

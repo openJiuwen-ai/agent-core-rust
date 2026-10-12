@@ -75,6 +75,10 @@ pub unsafe extern "C" fn env_cleanup_cb(_arg: *mut std::ffi::c_void) {
     // `CallbackComponent` / router Arcs inside it, which releases the tsfns
     // wrapping the ArkTS node-body and router callbacks.
     let _ = crate::napi_workflow::clear_workflow_registry();
+    // B06: the store handles — dropping a checkpoint handle drops the
+    // checkpointer, which for `persistence` drops its `Arc<dyn BaseKVStore>`
+    // (the sqlite connection closes here). All sync drops; no `block_on`.
+    let _ = crate::napi_store::clear_store_registries();
     let _ = crate::napi_sysop::clear_sysop_registry();
     let _ = crate::napi_custom_model::clear_custom_model_bridge();
     // The Runner is process-global state in core; its `release()` is the

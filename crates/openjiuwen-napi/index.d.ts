@@ -399,3 +399,46 @@ export function workflowStream(
   streamModesJson: string | undefined,
   onChunk: (type: string, payloadJson: string) => void,
 ): string;
+
+// ============================================================
+// B06 — store: `store::kv` (11) + `store::checkpoint` (9)
+//
+// Two domain prefixes (spec §3): `kv*` and `checkpoint*`. Handles are plain
+// `number`s. Complex args/returns are JSON strings (spec §4); the KV value
+// encoding matches jni's `RedisValue` rules (Null/Bool/number/string/array/
+// object; binary reads back as lossy UTF-8).
+//
+// Boolean/number-returning faces (`kvExists`, `kvSetExclusive`,
+// `checkpointExists`, `kvDeleteBatch`) follow the crate's M2 convention: they
+// return a plain number and collapse a failure to `0` — there is no error
+// channel on those shapes (`kvGet` / `kvGetByPrefix` do have one).
+// ============================================================
+
+// --- store::kv ---
+export function kvConnect(configJson: string): number;
+export function kvDispose(handle: number): void;
+export function kvPut(handle: number, key: string, valueJson: string): string;
+export function kvGet(handle: number, key: string): string;
+export function kvExists(handle: number, key: string): number;
+export function kvDelete(handle: number, key: string): string;
+export function kvSetExclusive(
+  handle: number,
+  key: string,
+  valueJson: string,
+  expirySecs?: number,
+): number;
+export function kvGetByPrefix(handle: number, prefix: string): string;
+export function kvDeleteByPrefix(handle: number, prefix: string, batchSize?: number): string;
+export function kvGetBatch(handle: number, keysJson: string): string;
+export function kvDeleteBatch(handle: number, keysJson: string, batchSize?: number): number;
+
+// --- store::checkpoint ---
+export function checkpointCreate(configJson: string): number;
+export function checkpointDispose(handle: number): void;
+export function checkpointSave(handle: number, sessionId: string, snapshotJson: string): string;
+export function checkpointLoad(handle: number, sessionId: string): string;
+export function checkpointExists(handle: number, sessionId: string): number;
+export function checkpointDelete(handle: number, sessionId: string): string;
+export function checkpointRelease(handle: number, sessionId: string): string;
+export function checkpointSetDefault(handle: number): string;
+export function checkpointGetDefault(): number;
