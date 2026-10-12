@@ -67,6 +67,7 @@ mod napi_duplex_agent;
 mod napi_duplex_agent_interaction;
 mod napi_workflow;
 mod napi_store;
+mod napi_multi_agent;
 mod napi_cleanup;
 mod napi_log;
 mod napi_custom_model;
@@ -538,6 +539,10 @@ pub(crate) unsafe extern "C" fn module_init(env: napi_env, exports: napi_value) 
     // `store::checkpoint` (handle + backend builder + the five session faces +
     // the process-default install/fetch pair).
     props.extend(crate::napi_store::store_property_descriptors());
+    // B07 multi_agent — team handle lifecycle + member registration +
+    // execution (invokeAsync / stream / sendAsync / publish) + the
+    // subscription faces.
+    props.extend(crate::napi_multi_agent::multi_agent_property_descriptors());
     // Custom model bridge — ArkTS submit/cancel callbacks + event ingress.
     props.extend(crate::napi_custom_model::custom_model_property_descriptors());
     let _ = napi_define_properties(env, exports, props.len(), props.as_ptr());

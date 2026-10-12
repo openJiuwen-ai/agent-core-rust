@@ -28,8 +28,9 @@ use std::path::{Path, PathBuf};
 /// **B03（duplexagent 基座）新增 14 ⇒ 115**；
 /// **B04（duplexagent 交互面）新增 25 ⇒ 140**；
 /// **B05（workflow 面）新增 14 ⇒ 154**；
-/// **B06（store 面）新增 20 ⇒ 174**。
-const EXPECTED_EXPORT_COUNT: usize = 174;
+/// **B06（store 面）新增 20 ⇒ 174**；
+/// **B07（multi_agent 面）新增 20 ⇒ 194**。
+const EXPECTED_EXPORT_COUNT: usize = 194;
 
 /// B 类错误码常量的**唯一**定义处（spec §7.4 集中化）。
 const B_CLASS_CENTRAL_MODULE: &str = "napi_error_codes.rs";
@@ -90,6 +91,13 @@ const VERBS: &[&str] = &[
     // `exists`（`kvExists` / `checkpointExists`；沿 core `is_exists` 与 redis
     // `EXISTS` 的领域词，取代 `is`/`has` 以免与 §2-5 的布尔谓词位混淆）。
     "put", "delete", "exists",
+    // B07（multi_agent 面）补入的三个完整动词——队内通信与订阅面。
+    // `publish`（`multiAgentPublish`：总线主题发布；core `TeamRuntime::publish`、
+    // Python 同名）、`subscribe` / `unsubscribe`（`multiAgentSubscribe` /
+    // `multiAgentUnsubscribe`：订阅表增删；core `TeamRuntime::subscribe/
+    // unsubscribe`、Python 同名）。三者都是消息中间件的领域词，`set`/`add` 都不是
+    // 它们的同义词（订阅是「按主题登记」，不是「给对象加成员」）。
+    "publish", "subscribe", "unsubscribe",
 ];
 
 /// **名词打头**的豁免名单——`context*` 四个取值器（`Size`/`Id`/`Statistic`/
@@ -601,9 +609,11 @@ fn every_registry_is_drained_by_cleanup() {
         .unwrap_or_else(|e| panic!("读 {}: {e}", cleanup_path.display()));
 
     let drains = clear_fn_names();
+    // 下界只是「扫描面没走偏」的下限（B01 时 8 个；B07 起 14 个）。真正的不变量是
+    // 下面那条：每个排空函数都必须被 napi_cleanup.rs 调用。
     assert!(
         drains.len() >= 8,
-        "扫描面自检失败：只找到 {} 个 `fn clear_*`（预期 8 个注册表排空函数）",
+        "扫描面自检失败：只找到 {} 个 `fn clear_*`（远少于各模块已注册的排空函数）",
         drains.len()
     );
     let undrained: Vec<_> = drains

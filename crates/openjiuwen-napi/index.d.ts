@@ -442,3 +442,52 @@ export function checkpointDelete(handle: number, sessionId: string): string;
 export function checkpointRelease(handle: number, sessionId: string): string;
 export function checkpointSetDefault(handle: number): string;
 export function checkpointGetDefault(): number;
+
+// --- multi_agent ---
+// 团队句柄：create 收 `{kind, card, config?}`（kind = "handoff" | "hierarchical" |
+// "hierarchical_tools"；后两者各自要求 config.supervisor_agent / config.root_agent）。
+// addAgent 收 `{kind:"react"|"supervisor", card, …}`；成员登记前须 runnerStart()。
+// 执行面一律异步：invokeAsync / stream / sendAsync 立即回 `{"result_type":"started"}`，
+// 结果经回调送回；publish 是同步面（只入队）。
+export function multiAgentCreate(configJson: string): number;
+export function multiAgentDestroy(handle: number): void;
+export function multiAgentGetCard(handle: number): string;
+export function multiAgentConfigure(handle: number, configJson: string): string;
+export function multiAgentStart(handle: number): string;
+export function multiAgentStop(handle: number): string;
+export function multiAgentIsRunning(handle: number): number;
+export function multiAgentAddAgent(handle: number, providerJson: string): string;
+export function multiAgentRemoveAgent(handle: number, agentId: string): string;
+export function multiAgentListAgents(handle: number): string;
+export function multiAgentGetAgentCount(handle: number): number;
+export function multiAgentGetAgentCard(handle: number, agentId: string): string;
+export function multiAgentInvokeAsync(
+  handle: number,
+  messageJson: string,
+  onDone: (resultJson: string) => void,
+): string;
+export function multiAgentStream(
+  handle: number,
+  messageJson: string,
+  onChunk: (type: string, payloadJson: string) => void,
+): string;
+export function multiAgentSendAsync(
+  handle: number,
+  messageJson: string,
+  recipient: string,
+  sender: string,
+  sessionId?: string,
+  timeoutSecs?: number,
+  onDone?: (resultJson: string) => void,
+): string;
+export function multiAgentPublish(
+  handle: number,
+  messageJson: string,
+  topicId: string,
+  sender: string,
+  sessionId?: string,
+): string;
+export function multiAgentSubscribe(handle: number, agentId: string, topic: string): string;
+export function multiAgentUnsubscribe(handle: number, agentId: string, topic: string): string;
+export function multiAgentListSubscriptions(handle: number, agentId?: string): string;
+export function multiAgentGetSubscriptionCount(handle: number): number;

@@ -20,7 +20,7 @@
 //! | `120300`–`120303` | context 引擎（引擎/上下文/序列化/JSON） | 冻结（jni + napi 一致） |
 //! | `120400`–`120499` | a2a（client + server） | 已用 `120400` / `120401` / `120403` / `120404` |
 //! | `120500`–`120599` | duplexAgent | 已用 `120500` / `120501`（B03）/ `120502`（B04） |
-//! | `120600`–`120699` | multiAgent | 预留 |
+//! | `120600`–`120699` | multiAgent | 已用 `120600`–`120603`（B07） |
 //! | `120700`–`120799` | workflow | 已用 `120700` / `120701` / `120702`（B05）；`120703` 预留（busy） |
 //! | `120800`–`120899` | memory | 预留 |
 //! | `120900`–`120999` | checkpoint / kv（store） | 已用 `120900` / `120901` / `120902` / `120903`（B06） |
@@ -177,6 +177,33 @@ pub const ERR_STORE_BACKEND: i32 = 120902;
 #[cfg_attr(not(target_env = "ohos"), allow(dead_code))]
 pub const ERR_STORE_OPERATION: i32 = 120903;
 
+/// B-class: a multi-agent team handle has no live entry in the napi-local
+/// registry. napi-originated (B07).
+#[cfg_attr(not(target_env = "ohos"), allow(dead_code))]
+pub const ERR_MULTI_AGENT_HANDLE: i32 = 120600;
+
+/// B-class: a multi-agent argument was missing, or its JSON could not be parsed
+/// / was the wrong shape (`configJson` / `providerJson` / `messageJson`, or a
+/// required positional argument absent). napi-originated (B07).
+#[cfg_attr(not(target_env = "ohos"), allow(dead_code))]
+pub const ERR_MULTI_AGENT_PAYLOAD: i32 = 120601;
+
+/// B-class: a synchronous team mutation (add / remove member, configure)
+/// arrived while a run held the team lock — rejected rather than queued (B05's
+/// lock discipline: never block the ArkTS main thread on a lock a host callback
+/// may be waiting behind). napi-originated (B07).
+#[cfg_attr(not(target_env = "ohos"), allow(dead_code))]
+pub const ERR_MULTI_AGENT_BUSY: i32 = 120602;
+
+/// B-class: a multi-agent team or member could not be built at the FFI
+/// boundary — the threadsafe function wrapping a host callback could not be
+/// created (`multiAgentInvokeAsync` / `multiAgentStream` / `multiAgentSendAsync`),
+/// or the config had no usable kind. Core-side build failures (missing global
+/// registry, `SupervisorAgent::create` error) are A-class and pass through
+/// unchanged. napi-originated (B07).
+#[cfg_attr(not(target_env = "ohos"), allow(dead_code))]
+pub const ERR_MULTI_AGENT_CREATE: i32 = 120603;
+
 /// B-class: an MCP client handle has no live entry.
 ///
 /// **Was `120100` before B01** — that collided with [`ERR_AGENT_NOT_FOUND`].
@@ -216,6 +243,10 @@ mod tests {
             ERR_STORE_PAYLOAD,
             ERR_STORE_BACKEND,
             ERR_STORE_OPERATION,
+            ERR_MULTI_AGENT_HANDLE,
+            ERR_MULTI_AGENT_PAYLOAD,
+            ERR_MULTI_AGENT_BUSY,
+            ERR_MULTI_AGENT_CREATE,
             ERR_MCP_HANDLE,
         ];
         let mut sorted = all.to_vec();
@@ -244,6 +275,10 @@ mod tests {
         assert!((120900..121000).contains(&ERR_STORE_PAYLOAD));
         assert!((120900..121000).contains(&ERR_STORE_BACKEND));
         assert!((120900..121000).contains(&ERR_STORE_OPERATION));
+        assert!((120600..120700).contains(&ERR_MULTI_AGENT_HANDLE));
+        assert!((120600..120700).contains(&ERR_MULTI_AGENT_PAYLOAD));
+        assert!((120600..120700).contains(&ERR_MULTI_AGENT_BUSY));
+        assert!((120600..120700).contains(&ERR_MULTI_AGENT_CREATE));
         assert!((121100..121200).contains(&ERR_MCP_HANDLE));
     }
 
@@ -273,6 +308,10 @@ mod tests {
             ERR_STORE_PAYLOAD,
             ERR_STORE_BACKEND,
             ERR_STORE_OPERATION,
+            ERR_MULTI_AGENT_HANDLE,
+            ERR_MULTI_AGENT_PAYLOAD,
+            ERR_MULTI_AGENT_BUSY,
+            ERR_MULTI_AGENT_CREATE,
             ERR_MCP_HANDLE,
         ];
         assert!(!codes.contains(&120200));
