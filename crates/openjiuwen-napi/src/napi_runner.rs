@@ -876,6 +876,18 @@ pub unsafe extern "C" fn runner_remove_resource_cb(
     let payload = serde_json::json!({"kind": kind, "id": id, "removed": removed});
     napi_ok_json(env, &payload)
 }
+
+/// `runnerGetConfig() -> JSON`.
+///
+/// The effective global `RunnerConfig` document (`Runner::get_config`),
+/// serialized as-is. The read-back companion to `runnerSetConfig`; before any
+/// `runnerSetConfig` it returns the process defaults, so a host can diff what
+/// it set against what is live.
+pub unsafe extern "C" fn runner_get_config_cb(env: napi_env, _info: napi_callback_info) -> napi_value {
+    let config = Runner::get_config();
+    let v = serde_json::to_value(&config).unwrap_or(serde_json::Value::Null);
+    napi_ok_json(env, &v)
+}
 } // end mod napi_runner_surface (ohos-gated)
 
 /// Build the runner property descriptors so `module_init` can register them.
@@ -906,6 +918,8 @@ pub fn runner_property_descriptors() -> Vec<crate::napi_property_descriptor> {
         ),
         method!("runnerRelease", napi_runner_surface::runner_release_cb),
         method!("runnerSetConfig", napi_runner_surface::runner_set_config_cb),
+        // B10 补面: `runnerSetConfig` 的对称读回（core `Runner::get_config`）。
+        method!("runnerGetConfig", napi_runner_surface::runner_get_config_cb),
         method!("runnerRunAgent", napi_runner_surface::runner_run_agent_cb),
         method!(
             "runnerRunAgentStreaming",

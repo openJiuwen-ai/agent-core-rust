@@ -16,6 +16,7 @@
 //! |---|---|---|
 //! | `120100` | agent 句柄不存在 | 冻结（jni 既有，26+ 处） |
 //! | `120101`–`120102` | duplexagent 专用 | 冻结（jni 既有；napi 自 **B03** 起在用） |
+//! | `120103` | agent 入参（skill path 非法） | B10 新增（napi 独有） |
 //! | `120200` | —— A 类占用（`AgentToolNotFound`）⇒ **B 类禁占** | 禁占 |
 //! | `120300`–`120303` | context 引擎（引擎/上下文/序列化/JSON） | 冻结（jni + napi 一致） |
 //! | `120400`–`120499` | a2a（client + server） | 已用 `120400` / `120401` / `120403` / `120404` |
@@ -62,6 +63,15 @@ pub const ERR_DUPLEX_SESSION_ID: i32 = 120101;
 /// (`crates/openjiuwen-jni/src/duplex_react_agent.rs`, invalid/missing payload).
 #[cfg_attr(not(target_env = "ohos"), allow(dead_code))]
 pub const ERR_DUPLEX_PAYLOAD: i32 = 120102;
+
+/// B-class: an `agent` argument was missing or unusable — the `skillPathJson`
+/// passed to `agentRegisterSkill` was not a non-empty JSON string or an array
+/// of non-empty strings (the shapes core's `SkillUtil::register_skills`
+/// accepts). napi-originated (B10); jni has no agent-skill face. Minted into
+/// the agent band rather than reusing the context-segment `ERR_INVALID_JSON`,
+/// so a host can tell which domain rejected the argument.
+#[cfg_attr(not(target_env = "ohos"), allow(dead_code))]
+pub const ERR_AGENT_PAYLOAD: i32 = 120103;
 
 /// B-class: a context-engine handle has no live entry.
 /// Frozen — matches jni `jni_context_engine.rs:164`.
@@ -279,6 +289,7 @@ mod tests {
             ERR_AGENT_NOT_FOUND,
             ERR_DUPLEX_SESSION_ID,
             ERR_DUPLEX_PAYLOAD,
+            ERR_AGENT_PAYLOAD,
             ERR_ENGINE_NOT_FOUND,
             ERR_CONTEXT_NOT_FOUND,
             ERR_SERIALIZE,
@@ -317,6 +328,7 @@ mod tests {
         assert_eq!(ERR_AGENT_NOT_FOUND, 120100);
         assert_eq!(ERR_DUPLEX_SESSION_ID, 120101);
         assert_eq!(ERR_DUPLEX_PAYLOAD, 120102);
+        assert_eq!(ERR_AGENT_PAYLOAD, 120103);
         assert!((120300..120400).contains(&ERR_ENGINE_NOT_FOUND));
         assert!((120300..120400).contains(&ERR_CONTEXT_NOT_FOUND));
         assert!((120300..120400).contains(&ERR_SERIALIZE));
@@ -356,6 +368,7 @@ mod tests {
             ERR_AGENT_NOT_FOUND,
             ERR_DUPLEX_SESSION_ID,
             ERR_DUPLEX_PAYLOAD,
+            ERR_AGENT_PAYLOAD,
             ERR_ENGINE_NOT_FOUND,
             ERR_CONTEXT_NOT_FOUND,
             ERR_SERIALIZE,

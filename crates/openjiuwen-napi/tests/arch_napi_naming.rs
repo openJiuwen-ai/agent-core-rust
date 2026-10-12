@@ -31,8 +31,9 @@ use std::path::{Path, PathBuf};
 /// **B06（store 面）新增 20 ⇒ 174**；
 /// **B07（multi_agent 面）新增 20 ⇒ 194**；
 /// **B08（memory 面）新增 14 ⇒ 208**；
-/// **B09（session + controller + runner + tools）新增 13 ⇒ 221**。
-const EXPECTED_EXPORT_COUNT: usize = 221;
+/// **B09（session + controller + runner + tools）新增 13 ⇒ 221**；
+/// **B10（agents 补面 + context + common）新增 7 ⇒ 228**。
+const EXPECTED_EXPORT_COUNT: usize = 228;
 
 /// B 类错误码常量的**唯一**定义处（spec §7.4 集中化）。
 const B_CLASS_CENTRAL_MODULE: &str = "napi_error_codes.rs";

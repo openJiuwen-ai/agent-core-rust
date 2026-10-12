@@ -74,6 +74,7 @@ mod napi_tools;
 mod napi_cleanup;
 mod napi_log;
 mod napi_custom_model;
+mod napi_common;
 
 // ============================================================
 // Global tokio runtime for running async agent operations.
@@ -564,6 +565,13 @@ pub(crate) unsafe extern "C" fn module_init(env: napi_env, exports: napi_value) 
     props.extend(crate::napi_tools::tools_property_descriptors());
     // Custom model bridge — ArkTS submit/cancel callbacks + event ingress.
     props.extend(crate::napi_custom_model::custom_model_property_descriptors());
+    // B10 common — the one process-level base face reachable on its own: the
+    // global log level. (The other B10 补面 — agentGetConfig / agentListTools /
+    // agentRemoveTool / agentRegisterSkill — ride the react_agent descriptor
+    // table above; contextHasProcessor rides the context-engine table; and
+    // runnerGetConfig rides the runner table. All three are extended in place,
+    // so no new `extend` line for them.)
+    props.extend(crate::napi_common::common_property_descriptors());
     let _ = napi_define_properties(env, exports, props.len(), props.as_ptr());
     // M5 / 7.4 — register the env-teardown cleanup hook so the global
     // registries (agents / contexts / mcp / a2a / sysop / model) are drained

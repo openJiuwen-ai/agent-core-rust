@@ -53,6 +53,17 @@ export function agentGetCard(agentId: string): string;
 export function agentDestroy(agentId: string): void;
 export function agentAddTool(agentId: string, toolCardJson: string): string;
 
+// ---- B10 agent 补面 — config read-back + tool manage/list + skill registration ----
+// agentGetConfig returns the agent's full config document (agentConfigure's
+// symmetry). agentListTools returns a JSON array of tool names; agentRemoveTool
+// returns 1/0 (idempotent — 0 when no such tool). agentRegisterSkill takes a JSON
+// path string (one) or array of strings (many); a shape core's skill registrar
+// would silently ignore is a boundary payload error (120103) here.
+export function agentGetConfig(agentId: string): string;
+export function agentListTools(agentId: string): string;
+export function agentRemoveTool(agentId: string, toolName: string): number;
+export function agentRegisterSkill(agentId: string, skillPathJson: string): void;
+
 // ---- agent (streaming, tsfn) — agentStream + agentAddCallbackTool ----
 export function agentStream(
   agentId: string,
@@ -123,6 +134,17 @@ export function runnerListResources(): string;
 export function runnerGetResource(kind: string, id: string): string;
 export function runnerRemoveResource(kind: string, id: string): string;
 
+// ---- B10 runner 补面 — the runnerSetConfig read-back ----
+// Returns the effective global RunnerConfig JSON (the process defaults before
+// any runnerSetConfig, so a host can diff what it set against what is live).
+export function runnerGetConfig(): string;
+
+// ---- B10 common — the one process-level base face ----
+// commonSetLogLevel sets the process-wide max log level from a numeric level
+// (core bands: >=50 Error / >=40 Warn / >=20 Info / else Debug). Any integer is
+// legal, so the call is total (never a boundary error).
+export function commonSetLogLevel(level: number): void;
+
 // ---- M4 mcp (MCP client) ----
 export function mcpCreate(configJson: string): number;
 export function mcpConnect(handle: number, retry?: number, timeout?: number): number;
@@ -179,6 +201,13 @@ export function contextGetWindow(
   kwargsJson: string,
 ): string;
 export function contextCompress(handle: string, processorTypesJson: string, kwargsJson: string): string;
+
+// ---- B10 context 补面 — 进程级处理器表查询 ----
+// contextHasProcessor reports (1/0) whether a ContextProcessor is registered
+// under `processorType`. Not handle-scoped — the registry is global, mirroring
+// register_processor's install point. (Registration stays C-class: it needs a
+// host-supplied Rust closure factory, which cannot cross NAPI.)
+export function contextHasProcessor(processorType: string): number;
 
 // ---- M4 a2a client (pull-mode streaming — the one sanctioned poll exception) ----
 export function a2aCreate(configJson: string): number;

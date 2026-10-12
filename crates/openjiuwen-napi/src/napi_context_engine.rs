@@ -722,6 +722,32 @@ pub unsafe extern "C" fn ce_context_compress_cb(
     let v = serde_json::to_value(&result).unwrap_or(serde_json::Value::Null);
     crate::helpers::napi_ok_json(env, &v)
 }
+
+/// `contextHasProcessor(processorType) -> 1|0`.
+///
+/// Whether a `ContextProcessor` is registered under `processorType` in the
+/// process-wide factory table (core `context::has_processor`). Not
+/// handle-scoped — the registry is global, mirroring `register_processor`'s
+/// install point. Returns `1`/`0` (the int-bool convention).
+pub unsafe extern "C" fn context_has_processor_cb(
+    env: napi_env,
+    info: napi_callback_info,
+) -> napi_value {
+    let mut argv: [napi_value; 1] = [std::ptr::null_mut(); 1];
+    let argc = read_args(env, info, &mut argv);
+    if argc < 1 {
+        return crate::helpers::napi_error_json(
+            env,
+            "contextHasProcessor requires (processorType)",
+            ERR_CONTEXT_NOT_FOUND,
+        );
+    }
+    let processor_type = extract_string(env, argv[0]);
+    let present = openjiuwen_core::context::has_processor(&processor_type);
+    let mut out: napi_value = std::ptr::null_mut();
+    let _ = crate::napi_create_int64(env, if present { 1 } else { 0 }, &mut out);
+    out
+}
 } // end mod napi_context_engine_surface (ohos-gated)
 
 /// Build the context-engine property descriptors so `module_init` can register
@@ -762,5 +788,9 @@ pub fn context_engine_property_descriptors() -> Vec<crate::napi_property_descrip
         method!("contextStatistic", napi_context_engine_surface::ce_context_statistic_cb),
         method!("contextGetWindow", napi_context_engine_surface::ce_context_get_context_window_cb),
         method!("contextCompress", napi_context_engine_surface::ce_context_compress_cb),
+        // B10 补面: 进程级处理器表的只读查询（core `has_processor`）。注册面
+        // （`register_processor`）需要宿主传入 Rust 闭包工厂 —— NAPI 无法传递，
+        // 记为 C 类（规范 §11）。
+        method!("contextHasProcessor", napi_context_engine_surface::context_has_processor_cb),
     ]
 }

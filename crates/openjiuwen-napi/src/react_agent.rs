@@ -61,7 +61,7 @@ use crate::{
 // `react_agent.rs:143` so the three bindings report identical codes. B-class
 // codes live in one place (spec §7): `napi_error_codes`.
 #[cfg_attr(not(target_env = "ohos"), allow(unused_imports))]
-use crate::napi_error_codes::ERR_AGENT_NOT_FOUND;
+use crate::napi_error_codes::{ERR_AGENT_NOT_FOUND, ERR_AGENT_PAYLOAD};
 
 // ============================================================
 // Pure-logic helpers (host-testable, no NAPI FFI)
@@ -122,6 +122,27 @@ pub(crate) fn card_json(agent: &ReActAgent) -> serde_json::Value {
         "name": card.name(),
         "description": card.description(),
     })
+}
+
+/// Parse the `agentRegisterSkill` skill-path JSON into the value core's
+/// `SkillUtil::register_skills` accepts — a JSON **string** (one path) or a
+/// JSON **array of strings** (many). `None` on invalid JSON, an empty string,
+/// or any other shape (object / number / null / an array holding a non-string
+/// or blank item) — the strictness a host wants from a validation face, since
+/// core would otherwise silently register nothing.
+#[cfg_attr(not(target_env = "ohos"), allow(dead_code))]
+pub(crate) fn parse_skill_path(raw: &str) -> Option<serde_json::Value> {
+    let value: serde_json::Value = serde_json::from_str(raw).ok()?;
+    let non_blank = |v: &serde_json::Value| {
+        v.as_str().map(|s| !s.trim().is_empty()).unwrap_or(false)
+    };
+    match &value {
+        serde_json::Value::String(_) if non_blank(&value) => Some(value),
+        serde_json::Value::Array(items) if !items.is_empty() && items.iter().all(non_blank) => {
+            Some(value)
+        }
+        _ => None,
+    }
 }
 
 // ============================================================
@@ -354,6 +375,132 @@ unsafe fn undefined(env: napi_env) -> napi_value {
     undef
 }
 
+/// `agentGetConfig(agentId) -> JSON`.
+///
+/// The agent's own config document (core `ReActAgentConfig` serialized by
+/// `BaseAgent::get_config`) — the read-back for `agentConfigure`. Distinct
+/// from `agentGetCard` (which returns only `{id,name,description}`): this
+/// carries the whole config the agent is running with.
+pub unsafe extern "C" fn get_config_cb(env: napi_env, info: napi_callback_info) -> napi_value {
+    let mut argv: [napi_value; 1] = [std::ptr::null_mut(); 1];
+    let argc = read_args(env, info, &mut argv);
+    if argc < 1 {
+        return napi_error_json(env, "agentGetConfig requires (agentId)", ERR_AGENT_NOT_FOUND);
+    }
+    let agent_id = extract_string(env, argv[0]);
+    let Some(agent_arc) = get_react_agent(&agent_id) else {
+        return napi_error_json(
+            env,
+            &format!("Agent {} not found", agent_id),
+            ERR_AGENT_NOT_FOUND,
+        );
+    };
+    let agent = agent_arc.blocking_lock();
+    napi_ok_json(env, &agent.get_config())
+}
+
+/// `agentListTools(agentId) -> JSON array of names`.
+///
+/// The names of every tool currently registered on the agent
+/// (`BaseAbilityManager::list`). Read-only companion to `agentAddTool` /
+/// `agentRemoveTool`.
+pub unsafe extern "C" fn list_tools_cb(env: napi_env, info: napi_callback_info) -> napi_value {
+    let mut argv: [napi_value; 1] = [std::ptr::null_mut(); 1];
+    let argc = read_args(env, info, &mut argv);
+    if argc < 1 {
+        return napi_error_json(env, "agentListTools requires (agentId)", ERR_AGENT_NOT_FOUND);
+    }
+    let agent_id = extract_string(env, argv[0]);
+    let Some(agent_arc) = get_react_agent(&agent_id) else {
+        return napi_error_json(
+            env,
+            &format!("Agent {} not found", agent_id),
+            ERR_AGENT_NOT_FOUND,
+        );
+    };
+    let agent = agent_arc.blocking_lock();
+    let names: Vec<String> = agent
+        .ability_manager()
+        .list()
+        .into_iter()
+        .cloned()
+        .collect();
+    napi_ok_json(env, &serde_json::json!(names))
+}
+
+/// `agentRemoveTool(agentId, toolName) -> 1|0`.
+///
+/// Remove a tool from the agent's ability manager
+/// (`BaseAbilityManager::remove`). Returns `1` if a tool by that name was
+/// present and removed, `0` otherwise (idempotent — mirrors
+/// `controllerDestroy`'s missing-handle behaviour, no boundary error). The
+/// companion to `agentAddTool`.
+pub unsafe extern "C" fn remove_tool_cb(env: napi_env, info: napi_callback_info) -> napi_value {
+    let mut argv: [napi_value; 2] = [std::ptr::null_mut(); 2];
+    let argc = read_args(env, info, &mut argv);
+    if argc < 2 {
+        return napi_error_json(
+            env,
+            "agentRemoveTool requires (agentId, toolName)",
+            ERR_AGENT_NOT_FOUND,
+        );
+    }
+    let agent_id = extract_string(env, argv[0]);
+    let tool_name = extract_string(env, argv[1]);
+    let Some(agent_arc) = get_react_agent(&agent_id) else {
+        return napi_error_json(
+            env,
+            &format!("Agent {} not found", agent_id),
+            ERR_AGENT_NOT_FOUND,
+        );
+    };
+    let mut agent = agent_arc.blocking_lock();
+    let removed = agent.ability_manager_mut().remove(&tool_name);
+    let mut out: napi_value = std::ptr::null_mut();
+    let _ = crate::napi_create_int64(env, if removed { 1 } else { 0 }, &mut out);
+    out
+}
+
+/// `agentRegisterSkill(agentId, skillPathJson) -> void`.
+///
+/// Register skills on the agent from a JSON **path** (one string) or **array
+/// of strings** (core `BaseAgent::register_skill` → `SkillUtil::register_skills`).
+/// A `skillPathJson` that is not a non-empty string / array-of-strings is a
+/// boundary payload error rather than a silent no-op.
+pub unsafe extern "C" fn register_skill_cb(
+    env: napi_env,
+    info: napi_callback_info,
+) -> napi_value {
+    let mut argv: [napi_value; 2] = [std::ptr::null_mut(); 2];
+    let argc = read_args(env, info, &mut argv);
+    if argc < 1 {
+        return napi_error_json(env, "agentRegisterSkill requires (agentId, skillPathJson)", ERR_AGENT_NOT_FOUND);
+    }
+    let agent_id = extract_string(env, argv[0]);
+    let raw = if argc >= 2 {
+        extract_string(env, argv[1])
+    } else {
+        String::new()
+    };
+    let Some(skill_path) = parse_skill_path(&raw) else {
+        return napi_error_json(
+            env,
+            "agentRegisterSkill: skillPathJson must be a non-empty string or an array of non-empty strings",
+            ERR_AGENT_PAYLOAD,
+        );
+    };
+    let Some(agent_arc) = get_react_agent(&agent_id) else {
+        return napi_error_json(
+            env,
+            &format!("Agent {} not found", agent_id),
+            ERR_AGENT_NOT_FOUND,
+        );
+    };
+    let mut agent = agent_arc.blocking_lock();
+    agent.register_skill(&skill_path);
+    undefined(env)
+}
+
 // Re-export the callbacks at module scope so lib.rs can name them as
 // `react_agent::napi_callbacks::create_react_agent_cb` etc. when building the
 // property-descriptor table. (Kept behind the ohos gate because the fns
@@ -403,6 +550,14 @@ pub fn m2_property_descriptors() -> Vec<napi_property_descriptor> {
         method!("agentGetCard", napi_callbacks::get_card_cb as crate::napi_callback),
         method!("agentDestroy", napi_callbacks::destroy_cb as crate::napi_callback),
         method!("agentAddTool", napi_callbacks::add_tool_cb as crate::napi_callback),
+        // B10 补面: config read-back + the tool manage/list pair + agent-scoped
+        // skill registration (the reachable `agents` faces; the rail-writeback
+        // helpers stay C-class — they need a synchronous foreign rail callback,
+        // the same cut as B04 — and there is no agent registry to expose).
+        method!("agentGetConfig", napi_callbacks::get_config_cb as crate::napi_callback),
+        method!("agentListTools", napi_callbacks::list_tools_cb as crate::napi_callback),
+        method!("agentRemoveTool", napi_callbacks::remove_tool_cb as crate::napi_callback),
+        method!("agentRegisterSkill", napi_callbacks::register_skill_cb as crate::napi_callback),
     ]
 }
 
@@ -489,5 +644,43 @@ mod tests {
         // Confirm the tool name flows through the format the callback uses.
         let expected = format!("added_{}", tc.name());
         assert_eq!(expected, "added_calculator");
+    }
+
+    #[test]
+    fn parse_skill_path_accepts_string_and_array() {
+        assert_eq!(
+            parse_skill_path("\"@skills/foo\"").unwrap(),
+            serde_json::json!("@skills/foo")
+        );
+        assert_eq!(
+            parse_skill_path(r#"["a","b"]"#).unwrap(),
+            serde_json::json!(["a", "b"])
+        );
+    }
+
+    #[test]
+    fn parse_skill_path_rejects_blank_and_wrong_shape() {
+        assert!(parse_skill_path("not json").is_none());
+        assert!(parse_skill_path("\"\"").is_none());
+        assert!(parse_skill_path("\"   \"").is_none());
+        assert!(parse_skill_path("[]").is_none());
+        assert!(parse_skill_path(r#"["a",""]"#).is_none());
+        assert!(parse_skill_path(r#"["a",3]"#).is_none());
+        assert!(parse_skill_path(r#"{"path":"a"}"#).is_none());
+        assert!(parse_skill_path("null").is_none());
+    }
+
+    #[test]
+    fn get_config_returns_a_json_document() {
+        // `BaseAgent::get_config` serializes the agent config; it must be a
+        // JSON object (never a panic / null) for a freshly-built agent.
+        let agent = ReActAgent::new(AgentCard::new("a1", "T", "d"));
+        assert!(agent.get_config().is_object());
+    }
+
+    #[test]
+    fn fresh_agent_has_no_tools() {
+        let agent = ReActAgent::new(AgentCard::new("a1", "T", "d"));
+        assert!(agent.ability_manager().list().is_empty());
     }
 }
