@@ -45,7 +45,8 @@ use crate::napi_env;
 ///
 /// Drains, in order: ReAct agent registry, controller-agent registry, model
 /// registry, mcp registry, context-engine registries, a2a client + stream
-/// registries, sysop registry, runner. Each `clear()` releases the `Arc`s;
+/// registries, a2a server tables, the duplex agents + live-push handler, sysop
+/// registry, runner. Each `clear()` releases the `Arc`s;
 /// whichever agent drop impls need the runtime will find it still alive (it's
 /// process-global). We do NOT `block_on` here — see the module safety note.
 pub unsafe extern "C" fn env_cleanup_cb(_arg: *mut std::ffi::c_void) {
@@ -62,6 +63,10 @@ pub unsafe extern "C" fn env_cleanup_cb(_arg: *mut std::ffi::c_void) {
     // handlers / in-flight stream sinks). Dropping a host handler releases the
     // tsfns wrapping its ArkTS callbacks.
     let _ = crate::napi_a2a_server::clear_a2a_server_registries();
+    // B03: the duplex agents (core's `duplexagent::agent_registry`) plus the
+    // process-level live-push handler — clearing the handler releases the tsfn
+    // wrapping the ArkTS callback (the closure owns it).
+    let _ = crate::napi_duplex_agent::clear_duplex_agent_state();
     let _ = crate::napi_sysop::clear_sysop_registry();
     let _ = crate::napi_custom_model::clear_custom_model_bridge();
     // The Runner is process-global state in core; its `release()` is the

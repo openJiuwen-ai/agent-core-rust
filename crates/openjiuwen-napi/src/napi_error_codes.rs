@@ -15,11 +15,11 @@
 //! | 号段 | 域 | 状态 |
 //! |---|---|---|
 //! | `120100` | agent 句柄不存在 | 冻结（jni 既有，26+ 处） |
-//! | `120101`–`120102` | duplexagent 专用 | 冻结（jni 既有；napi 尚未用） |
+//! | `120101`–`120102` | duplexagent 专用 | 冻结（jni 既有；napi 自 **B03** 起在用） |
 //! | `120200` | —— A 类占用（`AgentToolNotFound`）⇒ **B 类禁占** | 禁占 |
 //! | `120300`–`120303` | context 引擎（引擎/上下文/序列化/JSON） | 冻结（jni + napi 一致） |
 //! | `120400`–`120499` | a2a（client + server） | 已用 `120400` / `120401` / `120403` / `120404` |
-//! | `120500`–`120599` | duplexAgent | 预留 |
+//! | `120500`–`120599` | duplexAgent | 已用 `120500` / `120501`（B03） |
 //! | `120600`–`120699` | multiAgent | 预留 |
 //! | `120700`–`120799` | workflow | 预留 |
 //! | `120800`–`120899` | memory | 预留 |
@@ -45,6 +45,23 @@
 /// bindings stay in lockstep (spec §7.3).
 #[cfg_attr(not(target_env = "ohos"), allow(dead_code))]
 pub const ERR_AGENT_NOT_FOUND: i32 = 120100;
+
+/// B-class: a duplex-agent call was missing its `sessionId` (or was passed a
+/// blank one).
+///
+/// **Value frozen at `120101`** — the jni condition is identical
+/// (`crates/openjiuwen-jni/src/duplex_react_agent.rs`, "sessionId is required"),
+/// so the number is shared rather than re-minted (spec §7.3).
+#[cfg_attr(not(target_env = "ohos"), allow(dead_code))]
+pub const ERR_DUPLEX_SESSION_ID: i32 = 120101;
+
+/// B-class: a duplex-agent call had a missing / invalid payload — a required
+/// argument was absent, or a JSON argument could not be used.
+///
+/// **Value frozen at `120102`** — matches jni
+/// (`crates/openjiuwen-jni/src/duplex_react_agent.rs`, invalid/missing payload).
+#[cfg_attr(not(target_env = "ohos"), allow(dead_code))]
+pub const ERR_DUPLEX_PAYLOAD: i32 = 120102;
 
 /// B-class: a context-engine handle has no live entry.
 /// Frozen — matches jni `jni_context_engine.rs:164`.
@@ -92,6 +109,20 @@ pub const ERR_A2A_SERVER_START: i32 = 120403;
 #[cfg_attr(not(target_env = "ohos"), allow(dead_code))]
 pub const ERR_A2A_TASK_STORE: i32 = 120404;
 
+/// B-class: constructing a duplex agent failed — a bad card / runtime config /
+/// context-engine config, or the async `DuplexReActAgent::new` returned a core
+/// error and there was no agent id to hand back (`duplexAgentCreate`).
+/// napi-originated (jni logs the same condition but keeps no code for it).
+#[cfg_attr(not(target_env = "ohos"), allow(dead_code))]
+pub const ERR_DUPLEX_CREATE: i32 = 120500;
+
+/// B-class: a duplex-agent stream could not be set up or ended abnormally — a
+/// missing `onChunk` callback, a failed threadsafe-function creation, or an
+/// error surfaced mid-drain (which also rides the terminal `stream_end` frame).
+/// napi-originated (`duplexAgentStream`, `duplexAgentSetLivePushHandler`).
+#[cfg_attr(not(target_env = "ohos"), allow(dead_code))]
+pub const ERR_DUPLEX_STREAM: i32 = 120501;
+
 /// B-class: an MCP client handle has no live entry.
 ///
 /// **Was `120100` before B01** — that collided with [`ERR_AGENT_NOT_FOUND`].
@@ -111,6 +142,8 @@ mod tests {
     fn boundary_codes_are_unique_and_in_their_segments() {
         let all = [
             ERR_AGENT_NOT_FOUND,
+            ERR_DUPLEX_SESSION_ID,
+            ERR_DUPLEX_PAYLOAD,
             ERR_ENGINE_NOT_FOUND,
             ERR_CONTEXT_NOT_FOUND,
             ERR_SERIALIZE,
@@ -119,6 +152,8 @@ mod tests {
             ERR_A2A_ENV,
             ERR_A2A_SERVER_START,
             ERR_A2A_TASK_STORE,
+            ERR_DUPLEX_CREATE,
+            ERR_DUPLEX_STREAM,
             ERR_MCP_HANDLE,
         ];
         let mut sorted = all.to_vec();
@@ -127,6 +162,8 @@ mod tests {
         assert_eq!(sorted.len(), all.len(), "B-class codes must be unique");
 
         assert_eq!(ERR_AGENT_NOT_FOUND, 120100);
+        assert_eq!(ERR_DUPLEX_SESSION_ID, 120101);
+        assert_eq!(ERR_DUPLEX_PAYLOAD, 120102);
         assert!((120300..120400).contains(&ERR_ENGINE_NOT_FOUND));
         assert!((120300..120400).contains(&ERR_CONTEXT_NOT_FOUND));
         assert!((120300..120400).contains(&ERR_SERIALIZE));
@@ -135,6 +172,8 @@ mod tests {
         assert!((120400..120500).contains(&ERR_A2A_ENV));
         assert!((120400..120500).contains(&ERR_A2A_SERVER_START));
         assert!((120400..120500).contains(&ERR_A2A_TASK_STORE));
+        assert!((120500..120600).contains(&ERR_DUPLEX_CREATE));
+        assert!((120500..120600).contains(&ERR_DUPLEX_STREAM));
         assert!((121100..121200).contains(&ERR_MCP_HANDLE));
     }
 
@@ -144,6 +183,8 @@ mod tests {
     fn b_class_avoids_the_a_class_reserved_slot() {
         let codes = [
             ERR_AGENT_NOT_FOUND,
+            ERR_DUPLEX_SESSION_ID,
+            ERR_DUPLEX_PAYLOAD,
             ERR_ENGINE_NOT_FOUND,
             ERR_CONTEXT_NOT_FOUND,
             ERR_SERIALIZE,
@@ -152,6 +193,8 @@ mod tests {
             ERR_A2A_ENV,
             ERR_A2A_SERVER_START,
             ERR_A2A_TASK_STORE,
+            ERR_DUPLEX_CREATE,
+            ERR_DUPLEX_STREAM,
             ERR_MCP_HANDLE,
         ];
         assert!(!codes.contains(&120200));

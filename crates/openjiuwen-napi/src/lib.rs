@@ -63,6 +63,7 @@ mod controller_agent;
 mod napi_context_engine;
 mod napi_a2a;
 mod napi_a2a_server;
+mod napi_duplex_agent;
 mod napi_cleanup;
 mod napi_log;
 mod napi_custom_model;
@@ -516,6 +517,11 @@ pub(crate) unsafe extern "C" fn module_init(env: napi_env, exports: napi_value) 
     // + the transport path (RegisterExecutor/SetTaskStoreInMemory|Redis/
     // HandleRequest/CancelTaskExecution) + BuildJsonRpcCard/ConvertMessage.
     props.extend(crate::napi_a2a_server::a2a_server_property_descriptors());
+    // B03 duplexagent 基座 — duplexAgent{Create,Configure,GetConfig,GetCard,
+    // AddTool,Invoke,Stream,ReleaseSession,List,Destroy} (the main type +
+    // agent_registry) and the four process-level stream-bridge faces
+    // (HasEmitter/SetLivePushHandler/ForwardHostEvent/FlushFinalOutput).
+    props.extend(crate::napi_duplex_agent::duplex_agent_property_descriptors());
     // Custom model bridge — ArkTS submit/cancel callbacks + event ingress.
     props.extend(crate::napi_custom_model::custom_model_property_descriptors());
     let _ = napi_define_properties(env, exports, props.len(), props.as_ptr());
