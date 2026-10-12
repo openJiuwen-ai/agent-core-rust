@@ -71,7 +71,7 @@ typedef struct openjiuwen_prompt_hook openjiuwen_prompt_hook;
 typedef struct openjiuwen_a2a_server openjiuwen_a2a_server;
 typedef struct openjiuwen_a2a_client openjiuwen_a2a_client;
 typedef struct openjiuwen_duplex_agent openjiuwen_duplex_agent;
-typedef struct openjiuwen_duplex_agent_stream openjiuwen_duplex_agent_stream;
+typedef struct openjiuwen_duplex_stream openjiuwen_duplex_stream;
 
 typedef struct openjiuwen_runtime_options {
     uint32_t struct_size;
@@ -231,15 +231,15 @@ OPENJIUWEN_API void openjiuwen_react_agent_free(openjiuwen_react_agent* agent);
  * modified afterwards, so there is no separate `configure` call.
  *
  * `new` config JSON fields (all optional):
- *   {"model_provider": "OpenAI",           // default "openai"
- *    "api_key": "sk-...",                  // default ""
- *    "api_base": "https://api.example.com",// default ""
- *    "model_name": "gpt-4",                // default ""
- *    "verify_ssl": true,                   // default true
- *    "system_prompt": "You are ...",       // default ""
- *    "max_iterations": 5,                  // default 5
- *    "llm_streaming": false,               // default false
- *    "context_engine": { ... }}            // optional ContextEngineConfig
+ *   model_provider: string, default "openai"
+ *   api_key:        string, default ""
+ *   api_base:       string, default ""
+ *   model_name:     string, default ""
+ *   verify_ssl:     bool,   default true
+ *   system_prompt:  string, default ""
+ *   max_iterations: u32,    default 5
+ *   llm_streaming:  bool,   default false
+ *   context_engine: object, optional ContextEngineConfig
  *
  * `invoke` returns the ControllerOutput JSON (free with
  * openjiuwen_owned_json_free). `stream` returns a stream handle; poll events
@@ -262,17 +262,17 @@ OPENJIUWEN_API openjiuwen_status openjiuwen_duplex_agent_stream(
     openjiuwen_duplex_agent* agent,
     openjiuwen_json_view inputs,
     const openjiuwen_invoke_options* options,
-    openjiuwen_duplex_agent_stream** output,
+    openjiuwen_duplex_stream** output,
     openjiuwen_error* error);
 OPENJIUWEN_API void openjiuwen_duplex_agent_free(openjiuwen_duplex_agent* agent);
 
 OPENJIUWEN_API openjiuwen_status openjiuwen_duplex_agent_stream_poll(
-    openjiuwen_duplex_agent_stream* stream,
+    openjiuwen_duplex_stream* stream,
     uint64_t timeout_ms,
     openjiuwen_stream_event* output,
     openjiuwen_error* error);
 OPENJIUWEN_API void openjiuwen_duplex_agent_stream_free(
-    openjiuwen_duplex_agent_stream* stream);
+    openjiuwen_duplex_stream* stream);
 
 OPENJIUWEN_API openjiuwen_status openjiuwen_agent_stream_poll(
     openjiuwen_agent_stream* stream,
