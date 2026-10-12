@@ -7,7 +7,11 @@ license.workspace = true
 description = "JNI bindings for openjiuwen-core"
 
 [dependencies]
-openjiuwen-core = { path = "../openjiuwen-core", default-features = false }
+# `duplex` 必须显式开启：core 的 `default` 含它，而本 crate 为了 log 级别唯一走
+# `default-features = false`，会把 duplex 一并关掉 —— 而该刀尚未落地（定义被
+# `#[cfg(feature = "duplex")]` 门在 single_agent/rail/mod.rs，duplexagent 内 7 个
+# 调用点未 cfg）⇒ E0599。待该刀做完整（见《jiuwen-core-feature切分》）后回退本行。
+openjiuwen-core = { path = "../openjiuwen-core", default-features = false, features = ["duplex"] }
 jni = { workspace = true }
 tokio = { workspace = true }
 tokio-stream = { workspace = true }
