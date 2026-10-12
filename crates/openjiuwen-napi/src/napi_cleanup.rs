@@ -58,6 +58,10 @@ pub unsafe extern "C" fn env_cleanup_cb(_arg: *mut std::ffi::c_void) {
     let _ = crate::napi_mcp::clear_mcp_registry();
     let _ = crate::napi_context_engine::clear_context_engine_registries();
     let _ = crate::napi_a2a::clear_a2a_registries();
+    // B02: the a2a server tables (servers / host handlers / cached transport
+    // handlers / in-flight stream sinks). Dropping a host handler releases the
+    // tsfns wrapping its ArkTS callbacks.
+    let _ = crate::napi_a2a_server::clear_a2a_server_registries();
     let _ = crate::napi_sysop::clear_sysop_registry();
     let _ = crate::napi_custom_model::clear_custom_model_bridge();
     // The Runner is process-global state in core; its `release()` is the

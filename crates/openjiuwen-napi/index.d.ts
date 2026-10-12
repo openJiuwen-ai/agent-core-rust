@@ -169,7 +169,7 @@ export function contextGetWindow(
 ): string;
 export function contextCompress(handle: string, processorTypesJson: string, kwargsJson: string): string;
 
-// ---- M4 a2a client (pull-mode streaming; server deferred to M5) ----
+// ---- M4 a2a client (pull-mode streaming — the one sanctioned poll exception) ----
 export function a2aCreate(configJson: string): number;
 export function a2aDestroy(handle: number): void;
 export function a2aSendMessage(handle: number, requestJson: string, timeout: number): string;
@@ -188,3 +188,56 @@ export function a2aBuildSendMessageRequest(inputsJson: string): string;
 export function a2aFromA2aMessage(messageJson: string): string;
 export function a2aExtractTextFromParts(valueJson: string): string;
 export function a2aAppendJsonRpcPath(baseUrl: string): string;
+
+// ---- B02 a2a server — run an A2A endpoint from ArkTS ----
+//
+// Two paths. (1) axum: `a2aServerStart` binds a real TCP listener; the agent
+// behind it is either the core registry (by `configJson.agentId`) or the ArkTS
+// callbacks from `a2aServerRegisterHandler`. (2) transport: the host owns HTTP
+// and dispatches one JSON-RPC body at a time through `a2aServerHandleRequest`
+// against a cached handler (`a2aServerRegisterExecutor` /
+// `a2aServerSetTaskStoreInMemory|Redis`).
+//
+// Streaming pushes only — there is no server-side poll (the client's
+// `a2aPollEvent` remains the sole poll exception). Rust → ArkTS frames arrive on
+// the `onEvent(type, payloadJson)` callback (`"a2a_event"` per response, then
+// `"stream_end"`); ArkTS → Rust frames are pushed with
+// `a2aServerEmitStreamFrame(sinkHandle, …)` and closed with
+// `a2aServerEmitStreamEnd(sinkHandle[, errorMessage])`, where `sinkHandle` is the
+// third argument of the registered `streamFn`.
+//
+// Handler shapes: `invokeFn(inputsJson, contextJson) -> resultJson`, where
+// `inputsJson` is `{query, conversation_id, message}` and `contextJson` is
+// `{taskId, sessionId, metadata, httpHeaders}` (the same shape
+// `a2aServerBuildRequestContext` builds). `resultJson` is an AgentResult:
+// `{"status": "completed", "artifacts": [{"artifactId": …, "parts": [{"text": …}]}]}`.
+// `status` alone is read (`completed` / `failed` / `canceled` / `input-required` /
+// `submitted` / `working` / `rejected` / `auth-required`; unknown → the task is
+// still settled, see below). Each text artifact becomes one artifact update; a
+// terminal status also settles the task with the first text as the reply. If the
+// handler produces no terminal status, the library appends a `completed` task so
+// the A2A client is never left waiting.
+export function a2aServerStart(agentCardJson: string, configJson: string): number;
+export function a2aServerStop(handle: number): void;
+export function a2aServerIsRunning(handle: number): number;
+export function a2aServerRegisterHandler(
+  agentId: string,
+  invokeFn: (inputsJson: string, contextJson: string) => string,
+  streamFn?: (inputsJson: string, contextJson: string, sinkHandle: number) => void,
+): string;
+export function a2aServerUnregisterHandler(agentId: string): void;
+export function a2aServerEmitStreamFrame(sinkHandle: number, frameJson: string): void;
+export function a2aServerEmitStreamEnd(sinkHandle: number, errorMessage?: string): void;
+export function a2aServerRegisterExecutor(agentId: string): string;
+export function a2aServerSetTaskStoreInMemory(agentId: string): string;
+export function a2aServerSetTaskStoreRedis(agentId: string, redisUrl: string): string;
+export function a2aServerHandleRequest(
+  agentId: string,
+  body: string,
+  headersJson: string,
+  onEvent?: (type: string, payloadJson: string) => void,
+): string;
+export function a2aServerCancelTaskExecution(taskId: string): number;
+export function a2aServerBuildJsonRpcCard(inputsJson: string): string;
+export function a2aServerBuildRequestContext(taskId: string, sessionId: string, metadataJson: string, headersJson: string): string;
+export function a2aServerConvertMessage(messageJson: string, taskId: string, contextId: string): string;

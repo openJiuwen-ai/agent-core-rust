@@ -62,6 +62,7 @@ mod napi_mcp;
 mod controller_agent;
 mod napi_context_engine;
 mod napi_a2a;
+mod napi_a2a_server;
 mod napi_cleanup;
 mod napi_log;
 mod napi_custom_model;
@@ -507,9 +508,14 @@ pub(crate) unsafe extern "C" fn module_init(env: napi_env, exports: napi_value) 
     // M4 context-engine — contextEngine{Create,Dispose} + context* (sixteen methods).
     props.extend(crate::napi_context_engine::context_engine_property_descriptors());
     // M4 a2a client — a2aCreate/SendMessage/GetTask/CancelTask/Destroy +
-    // SendStreamingStart/PollEvent/SendStreamingStop (pull-mode) + 10
-    // transformer/URL helpers (eighteen methods; server DEFERRED to M5).
+    // SendStreamingStart/PollEvent/SendStreamingStop (pull-mode) + the
+    // transformer/URL/card-resolver helpers.
     props.extend(crate::napi_a2a::a2a_property_descriptors());
+    // B02 a2a server — a2aServerStart/Stop/IsRunning + the host-callback
+    // executor (RegisterHandler/UnregisterHandler/EmitStreamFrame/EmitStreamEnd)
+    // + the transport path (RegisterExecutor/SetTaskStoreInMemory|Redis/
+    // HandleRequest/CancelTaskExecution) + BuildJsonRpcCard/ConvertMessage.
+    props.extend(crate::napi_a2a_server::a2a_server_property_descriptors());
     // Custom model bridge — ArkTS submit/cancel callbacks + event ingress.
     props.extend(crate::napi_custom_model::custom_model_property_descriptors());
     let _ = napi_define_properties(env, exports, props.len(), props.as_ptr());

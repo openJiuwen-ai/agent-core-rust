@@ -18,7 +18,7 @@
 //! | `120101`–`120102` | duplexagent 专用 | 冻结（jni 既有；napi 尚未用） |
 //! | `120200` | —— A 类占用（`AgentToolNotFound`）⇒ **B 类禁占** | 禁占 |
 //! | `120300`–`120303` | context 引擎（引擎/上下文/序列化/JSON） | 冻结（jni + napi 一致） |
-//! | `120400`–`120499` | a2a（client + server） | 已用 `120400` / `120401` |
+//! | `120400`–`120499` | a2a（client + server） | 已用 `120400` / `120401` / `120403` / `120404` |
 //! | `120500`–`120599` | duplexAgent | 预留 |
 //! | `120600`–`120699` | multiAgent | 预留 |
 //! | `120700`–`120799` | workflow | 预留 |
@@ -72,11 +72,25 @@ pub const ERR_INVALID_JSON: i32 = 120303;
 pub const ERR_A2A: i32 = 120400;
 
 /// B-class: creating the a2a client failed (env / config).
-/// napi-originated. **预留** — no current caller; the a2a server face (B02)
-/// will consume it (the original `handleRequest` envelope path).
+/// napi-originated. Consumed since **B02** by the a2a server face — wrapping a
+/// host callback in a threadsafe function failed
+/// (`a2aServerRegisterHandler` / `a2aServerHandleRequest`).
 #[allow(dead_code)]
 #[cfg_attr(not(target_env = "ohos"), allow(dead_code))]
 pub const ERR_A2A_ENV: i32 = 120401;
+
+/// B-class: starting an a2a server failed — a bad card / config / address, or a
+/// missing required argument (`a2aServerStart`, `a2aServerRegisterHandler`).
+/// napi-originated.
+#[allow(dead_code)]
+#[cfg_attr(not(target_env = "ohos"), allow(dead_code))]
+pub const ERR_A2A_SERVER_START: i32 = 120403;
+
+/// B-class: building the a2a task store failed (bad / unreachable redis url).
+/// napi-originated (`a2aServerSetTaskStoreRedis`).
+#[allow(dead_code)]
+#[cfg_attr(not(target_env = "ohos"), allow(dead_code))]
+pub const ERR_A2A_TASK_STORE: i32 = 120404;
 
 /// B-class: an MCP client handle has no live entry.
 ///
@@ -103,6 +117,8 @@ mod tests {
             ERR_INVALID_JSON,
             ERR_A2A,
             ERR_A2A_ENV,
+            ERR_A2A_SERVER_START,
+            ERR_A2A_TASK_STORE,
             ERR_MCP_HANDLE,
         ];
         let mut sorted = all.to_vec();
@@ -117,6 +133,8 @@ mod tests {
         assert!((120300..120400).contains(&ERR_INVALID_JSON));
         assert!((120400..120500).contains(&ERR_A2A));
         assert!((120400..120500).contains(&ERR_A2A_ENV));
+        assert!((120400..120500).contains(&ERR_A2A_SERVER_START));
+        assert!((120400..120500).contains(&ERR_A2A_TASK_STORE));
         assert!((121100..121200).contains(&ERR_MCP_HANDLE));
     }
 
@@ -132,6 +150,8 @@ mod tests {
             ERR_INVALID_JSON,
             ERR_A2A,
             ERR_A2A_ENV,
+            ERR_A2A_SERVER_START,
+            ERR_A2A_TASK_STORE,
             ERR_MCP_HANDLE,
         ];
         assert!(!codes.contains(&120200));

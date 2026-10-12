@@ -37,6 +37,13 @@ futures = { workspace = true }
 async-trait = { workspace = true }
 log = { workspace = true }
 env_logger = { workspace = true }
+# B02: the a2a **server** transport path (`a2aServerHandleRequest`) dispatches a
+# raw JSON-RPC body through `a2a::server::json_rpc_transport_wrapper::
+# handle_jsonrpc_request`, which takes an `axum::http::HeaderMap` — the same
+# header type the SDK's axum dispatch uses — so the bridge needs axum in scope to
+# build one from the host's `headersJson`. Same reason the jni crate carries it
+# (crates/openjiuwen-jni/Cargo.toml:26-30).
+axum = { workspace = true }
 
 [lib]
 name = "jiuwenrust_napi"
