@@ -1,6 +1,6 @@
 {
   "modelVersion": "5.0.0",
-  "description": "openjiuwen-napi M1 toolchain-spike HAP — loads libjiuwenrust_napi.so and calls add(a,b) from ArkTS.",
+  "description": "openjiuwen-napi demo HAP — depends on the openjiuwen HAR, which bundles libjiuwenrust_napi.so; drives agentCreate/agentConfigure/agentStream from ArkTS.",
   "dependencies": {
   },
   "devDependencies": {

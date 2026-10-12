@@ -57,11 +57,11 @@ use crate::{
     napi_callback_info, napi_env, napi_get_cb_info, napi_value, napi_property_descriptor,
 };
 
-/// "Agent not found" error code — matches jni `react_agent.rs:143` so the
-/// three bindings report identical error codes to clients. Only consumed by
-/// the ohos-gated callbacks.
-#[cfg_attr(not(target_env = "ohos"), allow(dead_code))]
-const ERR_AGENT_NOT_FOUND: i32 = 120100;
+// "Agent not found" boundary code — value `120100`, matching jni
+// `react_agent.rs:143` so the three bindings report identical codes. B-class
+// codes live in one place (spec §7): `napi_error_codes`.
+#[cfg_attr(not(target_env = "ohos"), allow(unused_imports))]
+use crate::napi_error_codes::ERR_AGENT_NOT_FOUND;
 
 // ============================================================
 // Pure-logic helpers (host-testable, no NAPI FFI)
@@ -394,12 +394,15 @@ pub fn m2_property_descriptors() -> Vec<napi_property_descriptor> {
     }
 
     vec![
-        method!("createReActAgent", napi_callbacks::create_react_agent_cb as crate::napi_callback),
-        method!("configure", napi_callbacks::configure_cb as crate::napi_callback),
-        method!("invoke", napi_callbacks::invoke_cb as crate::napi_callback),
-        method!("getCard", napi_callbacks::get_card_cb as crate::napi_callback),
-        method!("destroy", napi_callbacks::destroy_cb as crate::napi_callback),
-        method!("addTool", napi_callbacks::add_tool_cb as crate::napi_callback),
+        // B01: unprefixed names (`createReActAgent`/`configure`/… ) renamed to the
+        // `agent` domain prefix (spec《openjiuwen-napi 接口规范》§3 `single_agent`
+        // 门面 `agents` ⇒ 前缀 `agent`); spec §2-2 bans the old bare forms.
+        method!("agentCreate", napi_callbacks::create_react_agent_cb as crate::napi_callback),
+        method!("agentConfigure", napi_callbacks::configure_cb as crate::napi_callback),
+        method!("agentInvoke", napi_callbacks::invoke_cb as crate::napi_callback),
+        method!("agentGetCard", napi_callbacks::get_card_cb as crate::napi_callback),
+        method!("agentDestroy", napi_callbacks::destroy_cb as crate::napi_callback),
+        method!("agentAddTool", napi_callbacks::add_tool_cb as crate::napi_callback),
     ]
 }
 

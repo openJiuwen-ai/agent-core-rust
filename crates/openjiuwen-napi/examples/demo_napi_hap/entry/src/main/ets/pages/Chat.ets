@@ -1,11 +1,11 @@
 // Main chat page — a豆包/千问-style streaming agent chat.
 //
 // On aboutToAppear: create + configure a ReAct agent (openjiuwen-napi
-// createReActAgent/configure; the config embeds a DashScope OpenAI-compatible
+// agentCreate/configure; the config embeds a DashScope OpenAI-compatible
 // LLM client so the agent can really answer — see config/LocalConfig.ets).
 //
 // On send: push a user bubble + an empty streaming assistant bubble, call
-// `jiuwen.stream(...)`. The native tsfn invokes `onChunk(type, payloadJson)`
+// `jiuwen.agentStream(...)`. The native tsfn invokes `onChunk(type, payloadJson)`
 // on the ArkTS main thread per token; we accumulate text into the last bubble
 // for a typing effect. `stream_end` marks completion; `error` surfaces failures.
 
@@ -34,13 +34,14 @@ struct Chat {
   aboutToAppear(): void {
     hilog.info(DOMAIN, TAG, 'Chat aboutToAppear');
     try {
-      // createReActAgent(id, name, description) returns the agent id (raw string).
-      const returnedId: string = jiuwen.createReActAgent(AGENT_ID, AGENT_NAME, AGENT_DESC);
-      hilog.info(DOMAIN, TAG, 'createReActAgent -> %{public}s', returnedId);
+      // agentCreate(id, name, description) returns the agent id (raw string).
+      const returnedId: string = jiuwen.agentCreate(AGENT_ID, AGENT_NAME, AGENT_DESC);
+      hilog.info(DOMAIN, TAG, 'agentCreate -> %{public}s', returnedId);
 
-      // configure(agentId, configJson) — embeds the LLM client; agent lazily
-      // builds the Model on first invoke/stream (ensure_llm in react_agent.rs).
-      jiuwen.configure(AGENT_ID, buildAgentConfig());
+      // agentConfigure(agentId, configJson) — embeds the LLM client; the agent
+      // lazily builds the Model on first agentInvoke/agentStream (ensure_llm in
+      // react_agent.rs).
+      jiuwen.agentConfigure(AGENT_ID, buildAgentConfig());
       // Attach MCP tools. Each streamable_http server: mcpCreate (sync, no
       // I/O) → mcpAttachToAgentAsync(connects + lists tools + registers each
       // as a McpTool on the agent's ability manager, on a tokio worker, NOT
@@ -52,7 +53,7 @@ struct Chat {
       setTimeout(() => { this.attachMcpTools(); }, 0);
       // Register the ArkTS-implemented device-info callback tool. Unlike MCP
       // tools (which proxy to remote HTTP servers), this tool's logic executes
-      // IN ArkTS — `addCallbackTool` wraps an ArkTS fn as a Rust `Tool`; when
+      // IN ArkTS — `agentAddCallbackTool` wraps an ArkTS fn as a Rust `Tool`; when
       // the agent calls it, the fn runs on the main thread (must return a JSON
       // string synchronously). Reads bluetooth state / wifi / storage / device
       // / battery via sync OHOS APIs; location switch is sync, real coords are
@@ -210,12 +211,12 @@ struct Chat {
     this.inputText = '';
     this.scrollToEnd();
 
-    // stream(agentId, inputsJson, conversationId, onChunk) -> "started" (tsfn
+    // agentStream(agentId, inputsJson, conversationId, onChunk) -> "started" (tsfn
     // async; chunk data flows via onChunk on the main thread). conversation_id
     // empty -> core generates a UUID.
     const inputs: string = JSON.stringify({ query: q });
     try {
-      const started: string = jiuwen.stream(AGENT_ID, inputs, '',
+      const started: string = jiuwen.agentStream(AGENT_ID, inputs, '',
         (type_: string, payloadJson: string) => {
           this.handleChunk(type_, payloadJson);
         });

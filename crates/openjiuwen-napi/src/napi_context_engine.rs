@@ -242,10 +242,11 @@ use crate::{
 use crate::helpers::{extract_string, napi_error_json, new_string};
 use crate::TOKIO_RUNTIME;
 
-const ERR_ENGINE_NOT_FOUND: i32 = 120300;
-const ERR_CONTEXT_NOT_FOUND: i32 = 120301;
-const ERR_SERIALIZE: i32 = 120302;
-const ERR_INVALID_JSON: i32 = 120303;
+// B-class boundary codes (spec §7): single home is `napi_error_codes`.
+#[cfg_attr(not(target_env = "ohos"), allow(unused_imports))]
+use crate::napi_error_codes::{
+    ERR_CONTEXT_NOT_FOUND, ERR_ENGINE_NOT_FOUND, ERR_INVALID_JSON, ERR_SERIALIZE,
+};
 
 /// Read up to `N` positional args from cb_info (same helper as sysop).
 unsafe fn read_args(env: napi_env, info: napi_callback_info, argv: &mut [napi_value]) -> usize {
@@ -743,21 +744,23 @@ pub fn context_engine_property_descriptors() -> Vec<crate::napi_property_descrip
         };
     }
     vec![
-        method!("ceCreate", napi_context_engine_surface::ce_create_cb),
-        method!("ceDispose", napi_context_engine_surface::ce_dispose_cb),
-        method!("ceCreateContext", napi_context_engine_surface::ce_create_context_cb),
-        method!("ceGetContext", napi_context_engine_surface::ce_get_context_cb),
-        method!("ceSaveContexts", napi_context_engine_surface::ce_save_contexts_cb),
-        method!("ceContextSize", napi_context_engine_surface::ce_context_size_cb),
-        method!("ceGetMessages", napi_context_engine_surface::ce_context_get_messages_cb),
-        method!("ceAddMessages", napi_context_engine_surface::ce_context_add_messages_cb),
-        method!("ceSetMessages", napi_context_engine_surface::ce_context_set_messages_cb),
-        method!("ceContextPopMessages", napi_context_engine_surface::ce_context_pop_messages_cb),
-        method!("ceClearMessages", napi_context_engine_surface::ce_context_clear_messages_cb),
-        method!("ceContextSessionId", napi_context_engine_surface::ce_context_session_id_cb),
-        method!("ceContextContextId", napi_context_engine_surface::ce_context_context_id_cb),
-        method!("ceContextStatistic", napi_context_engine_surface::ce_context_statistic_cb),
-        method!("ceGetContextWindow", napi_context_engine_surface::ce_context_get_context_window_cb),
-        method!("ceContextCompress", napi_context_engine_surface::ce_context_compress_cb),
+        // B01: `ce*` (= context engine 首字母缩写) → 双层前缀（spec §3 + §2-3）：
+        // 引擎句柄层 `contextEngine*`（2 个），上下文对象层 `context*`（14 个）。
+        method!("contextEngineCreate", napi_context_engine_surface::ce_create_cb),
+        method!("contextEngineDispose", napi_context_engine_surface::ce_dispose_cb),
+        method!("contextCreate", napi_context_engine_surface::ce_create_context_cb),
+        method!("contextGet", napi_context_engine_surface::ce_get_context_cb),
+        method!("contextSave", napi_context_engine_surface::ce_save_contexts_cb),
+        method!("contextSize", napi_context_engine_surface::ce_context_size_cb),
+        method!("contextGetMessages", napi_context_engine_surface::ce_context_get_messages_cb),
+        method!("contextAddMessages", napi_context_engine_surface::ce_context_add_messages_cb),
+        method!("contextSetMessages", napi_context_engine_surface::ce_context_set_messages_cb),
+        method!("contextPopMessages", napi_context_engine_surface::ce_context_pop_messages_cb),
+        method!("contextClearMessages", napi_context_engine_surface::ce_context_clear_messages_cb),
+        method!("contextSessionId", napi_context_engine_surface::ce_context_session_id_cb),
+        method!("contextId", napi_context_engine_surface::ce_context_context_id_cb),
+        method!("contextStatistic", napi_context_engine_surface::ce_context_statistic_cb),
+        method!("contextGetWindow", napi_context_engine_surface::ce_context_get_context_window_cb),
+        method!("contextCompress", napi_context_engine_surface::ce_context_compress_cb),
     ]
 }

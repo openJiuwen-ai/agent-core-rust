@@ -396,16 +396,17 @@ pub fn custom_model_property_descriptors() -> Vec<crate::napi_property_descripto
         };
     }
     vec![
+        // B01: 自定义模型桥属 `models` 域 ⇒ 加 `model` 前缀（spec §3）。
         method!(
-            "registerCustomModel",
+            "modelRegisterCustom",
             napi_custom_model_surface::register_custom_model_cb
         ),
         method!(
-            "emitCustomModelEvent",
+            "modelEmitCustomEvent",
             napi_custom_model_surface::emit_custom_model_event_cb
         ),
         method!(
-            "unregisterCustomModel",
+            "modelUnregisterCustom",
             napi_custom_model_surface::unregister_custom_model_cb
         ),
     ]

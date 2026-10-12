@@ -187,7 +187,9 @@ use crate::{
 use crate::helpers::{extract_optional_string, extract_string, napi_error_json, napi_result_or_error, new_string};
 use crate::TOKIO_RUNTIME;
 
-const ERR_AGENT_NOT_FOUND: i32 = 120100;
+// B-class boundary code (spec §7): single home is `napi_error_codes`.
+#[cfg_attr(not(target_env = "ohos"), allow(unused_imports))]
+use crate::napi_error_codes::ERR_AGENT_NOT_FOUND;
 
 /// Read up to `N` positional args from cb_info (same helper as react_agent).
 unsafe fn read_args(env: napi_env, info: napi_callback_info, argv: &mut [napi_value]) -> usize {
@@ -403,8 +405,10 @@ pub fn controller_agent_property_descriptors() -> Vec<crate::napi_property_descr
         };
     }
     vec![
+        // B01: `createControllerAgent` → `controllerCreate` (spec §3, `controller` 域 —
+        // 与既有 controllerInvoke/Stream/GetCard/Destroy 并齐).
         method!(
-            "createControllerAgent",
+            "controllerCreate",
             controller_agent_surface::controller_create_cb
         ),
         method!(

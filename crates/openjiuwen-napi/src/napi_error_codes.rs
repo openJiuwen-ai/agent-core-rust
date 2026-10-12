@@ -1,0 +1,139 @@
+//! FFI **boundary** error codes — the single home for every B-class code the
+//! napi surface emits.
+//!
+//! # Two error classes (spec《openjiuwen-napi 接口规范》§7)
+//!
+//! * **A 类「核心域错误」** —— core 返回 `Err(BaseError)`，经 `napi_result_or_error`
+//!   透传 `BaseError::to_dict()`，号 = core `common/exception.rs` 的 `to_code()`
+//!   映射。**本模块不定义 A 类号，FFI 也不得重编。**
+//! * **B 类「FFI 边界错误」** —— FFI 自身条件失败（句柄不存在 / 入参 JSON 非法 /
+//!   引擎未创建 / env 失败），core 无对位。**本文所有常量都是 B 类**，与 jni 共用
+//!   同一份号表。
+//!
+//! # 号段（spec §7.3）
+//!
+//! | 号段 | 域 | 状态 |
+//! |---|---|---|
+//! | `120100` | agent 句柄不存在 | 冻结（jni 既有，26+ 处） |
+//! | `120101`–`120102` | duplexagent 专用 | 冻结（jni 既有；napi 尚未用） |
+//! | `120200` | —— A 类占用（`AgentToolNotFound`）⇒ **B 类禁占** | 禁占 |
+//! | `120300`–`120303` | context 引擎（引擎/上下文/序列化/JSON） | 冻结（jni + napi 一致） |
+//! | `120400`–`120499` | a2a（client + server） | 已用 `120400` / `120401` |
+//! | `120500`–`120599` | duplexAgent | 预留 |
+//! | `120600`–`120699` | multiAgent | 预留 |
+//! | `120700`–`120799` | workflow | 预留 |
+//! | `120800`–`120899` | memory | 预留 |
+//! | `120900`–`120999` | checkpoint / kv | 预留 |
+//! | `121000`–`121099` | session | 预留 |
+//! | `121100`–`121199` | model / mcp / tool | 在用（`ERR_MCP_HANDLE`） |
+//! | `121200`–`121299` | plugin / remoteAgentAccess | 预留 |
+//! | `121300`–`121399` | common / runner | 预留 |
+//!
+//! # B01 note — the one renumber
+//!
+//! `napi_mcp.rs` previously carried its own `ERR_HANDLE = 120100`, which
+//! **collided** with 「agent 句柄不存在」(same number, different semantics;
+//! jni uses `120100` for agent-not-found only). B01 moved it here as
+//! [`ERR_MCP_HANDLE`] = `121100` (the model/mcp/tool segment). All B-class
+//! codes now live in this one module so a future collision is a compile error
+//! rather than a silent alias (spec §7.4).
+
+/// B-class: the agent id has no live entry in the ReAct/controller registry.
+///
+/// **Value frozen at `120100`** — matches jni exactly
+/// (`crates/openjiuwen-jni/src/react_agent.rs:143`, 26+ call sites), so the two
+/// bindings stay in lockstep (spec §7.3).
+#[cfg_attr(not(target_env = "ohos"), allow(dead_code))]
+pub const ERR_AGENT_NOT_FOUND: i32 = 120100;
+
+/// B-class: a context-engine handle has no live entry.
+/// Frozen — matches jni `jni_context_engine.rs:164`.
+#[cfg_attr(not(target_env = "ohos"), allow(dead_code))]
+pub const ERR_ENGINE_NOT_FOUND: i32 = 120300;
+
+/// B-class: a `Context` object has no live entry for (contextId, sessionId).
+/// Frozen — matches jni `jni_context_engine.rs:261`.
+#[cfg_attr(not(target_env = "ohos"), allow(dead_code))]
+pub const ERR_CONTEXT_NOT_FOUND: i32 = 120301;
+
+/// B-class: serializing a core value to JSON failed.
+/// Frozen — matches jni `jni_context_engine.rs:268`.
+#[cfg_attr(not(target_env = "ohos"), allow(dead_code))]
+pub const ERR_SERIALIZE: i32 = 120302;
+
+/// B-class: an argument JSON string failed to parse.
+/// Frozen — matches jni `jni_context_engine.rs:283`.
+#[cfg_attr(not(target_env = "ohos"), allow(dead_code))]
+pub const ERR_INVALID_JSON: i32 = 120303;
+
+/// B-class: an a2a call failed (transport / protocol / timeout).
+/// napi-originated (jni has no a2a boundary codes).
+#[cfg_attr(not(target_env = "ohos"), allow(dead_code))]
+pub const ERR_A2A: i32 = 120400;
+
+/// B-class: creating the a2a client failed (env / config).
+/// napi-originated. **预留** — no current caller; the a2a server face (B02)
+/// will consume it (the original `handleRequest` envelope path).
+#[allow(dead_code)]
+#[cfg_attr(not(target_env = "ohos"), allow(dead_code))]
+pub const ERR_A2A_ENV: i32 = 120401;
+
+/// B-class: an MCP client handle has no live entry.
+///
+/// **Was `120100` before B01** — that collided with [`ERR_AGENT_NOT_FOUND`].
+/// Moved into the model/mcp/tool segment (spec §7.4); the HAR had never been
+/// distributed, so the change costs nothing.
+#[cfg_attr(not(target_env = "ohos"), allow(dead_code))]
+pub const ERR_MCP_HANDLE: i32 = 121100;
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// The B-class codes must stay in their assigned segments (spec §7.3) and
+    /// must never alias each other — the pre-B01 `120100` collision is exactly
+    /// what this guards against.
+    #[test]
+    fn boundary_codes_are_unique_and_in_their_segments() {
+        let all = [
+            ERR_AGENT_NOT_FOUND,
+            ERR_ENGINE_NOT_FOUND,
+            ERR_CONTEXT_NOT_FOUND,
+            ERR_SERIALIZE,
+            ERR_INVALID_JSON,
+            ERR_A2A,
+            ERR_A2A_ENV,
+            ERR_MCP_HANDLE,
+        ];
+        let mut sorted = all.to_vec();
+        sorted.sort_unstable();
+        sorted.dedup();
+        assert_eq!(sorted.len(), all.len(), "B-class codes must be unique");
+
+        assert_eq!(ERR_AGENT_NOT_FOUND, 120100);
+        assert!((120300..120400).contains(&ERR_ENGINE_NOT_FOUND));
+        assert!((120300..120400).contains(&ERR_CONTEXT_NOT_FOUND));
+        assert!((120300..120400).contains(&ERR_SERIALIZE));
+        assert!((120300..120400).contains(&ERR_INVALID_JSON));
+        assert!((120400..120500).contains(&ERR_A2A));
+        assert!((120400..120500).contains(&ERR_A2A_ENV));
+        assert!((121100..121200).contains(&ERR_MCP_HANDLE));
+    }
+
+    /// `120200` is A-class territory (core `AgentToolNotFound`) — a B-class
+    /// code must never land there (spec §7.3 「禁占」).
+    #[test]
+    fn b_class_avoids_the_a_class_reserved_slot() {
+        let codes = [
+            ERR_AGENT_NOT_FOUND,
+            ERR_ENGINE_NOT_FOUND,
+            ERR_CONTEXT_NOT_FOUND,
+            ERR_SERIALIZE,
+            ERR_INVALID_JSON,
+            ERR_A2A,
+            ERR_A2A_ENV,
+            ERR_MCP_HANDLE,
+        ];
+        assert!(!codes.contains(&120200));
+    }
+}
