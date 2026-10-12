@@ -69,6 +69,8 @@ mod napi_workflow;
 mod napi_store;
 mod napi_multi_agent;
 mod napi_memory;
+mod napi_session;
+mod napi_tools;
 mod napi_cleanup;
 mod napi_log;
 mod napi_custom_model;
@@ -550,6 +552,16 @@ pub(crate) unsafe extern "C" fn module_init(env: napi_env, exports: napi_value) 
     // The three engines (long_term / graph / lite) and `dreaming` are not
     // constructible outside the crate — see `napi_memory`'s module note.
     props.extend(crate::napi_memory::memory_property_descriptors());
+    // B09 session — the live-session bridges (write an output frame, read env /
+    // state, merge state, mark a barge-in supersede). Sessions are addressed by
+    // business id and resolved against the live duplex-agent registry, exactly
+    // as jni's `JniAgentSessionApi` does; the handle-based reserve natives are
+    // not ported.
+    props.extend(crate::napi_session::session_property_descriptors());
+    // B09 tools — the pure metadata face (card parse/normalize + the LLM
+    // function declaration + MCP task-support read). Register / dispatch / list
+    // live on the agent and `runner` faces; `tools::service_api` is `pub(crate)`.
+    props.extend(crate::napi_tools::tools_property_descriptors());
     // Custom model bridge — ArkTS submit/cancel callbacks + event ingress.
     props.extend(crate::napi_custom_model::custom_model_property_descriptors());
     let _ = napi_define_properties(env, exports, props.len(), props.as_ptr());

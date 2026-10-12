@@ -24,10 +24,10 @@
 //! | `120700`–`120799` | workflow | 已用 `120700` / `120701` / `120702`（B05）；`120703` 预留（busy） |
 //! | `120800`–`120899` | memory | 已用 `120800` / `120801`（B08） |
 //! | `120900`–`120999` | checkpoint / kv（store） | 已用 `120900` / `120901` / `120902` / `120903`（B06） |
-//! | `121000`–`121099` | session | 预留 |
-//! | `121100`–`121199` | model / mcp / tool | 在用（`ERR_MCP_HANDLE`） |
+//! | `121000`–`121099` | session | 已用 `121000` / `121001`（B09） |
+//! | `121100`–`121199` | model / mcp / tool | 已用 `121100`（`ERR_MCP_HANDLE`）/ `121101`（`ERR_TOOL_PAYLOAD`，B09） |
 //! | `121200`–`121299` | plugin / remoteAgentAccess | 预留 |
-//! | `121300`–`121399` | common / runner | 预留 |
+//! | `121300`–`121399` | common / runner | 已用 `121300`（`ERR_RUNNER_RESOURCE`，B09） |
 //!
 //! # B01 note — the one renumber
 //!
@@ -230,6 +230,42 @@ pub const ERR_MEMORY_PAYLOAD: i32 = 120801;
 #[cfg_attr(not(target_env = "ohos"), allow(dead_code))]
 pub const ERR_MCP_HANDLE: i32 = 121100;
 
+/// B-class: a `session` call named a `sessionId` that no live duplex session
+/// answers to — the id is unknown, or its agent has already released the
+/// session (`sessionWriteStream` / `sessionGetEnv` / `sessionGetState` /
+/// `sessionUpdateState`). napi-originated (B09); jni logs the same condition
+/// ("no live duplex session for sessionId=…") and keeps no code for it.
+#[cfg_attr(not(target_env = "ohos"), allow(dead_code))]
+pub const ERR_SESSION_HANDLE: i32 = 121000;
+
+/// B-class: a `session` argument was missing or unusable — an empty
+/// `sessionId` / `key`, a `dataJson` that is not an `OutputSchema` object, or a
+/// `stateJson` that is not a non-empty object (`sessionWriteStream` /
+/// `sessionGetEnv` / `sessionGetState` / `sessionUpdateState`).
+///
+/// `sessionMarkSuperseded` has **no** payload error on purpose: it synthesizes
+/// an id-carrying `AgentSessionApi` itself, so it is a total function that
+/// returns `void` (mirrors jni `native_mark_superseded`). napi-originated (B09).
+#[cfg_attr(not(target_env = "ohos"), allow(dead_code))]
+pub const ERR_SESSION_PAYLOAD: i32 = 121001;
+
+/// B-class: a `tool` argument was missing or unusable — a `cardJson` that does
+/// not map onto a `ToolCard`, or a `toolMapJson` that is not valid JSON
+/// (`toolParseCard` / `toolBuildOpenaiTool` / `toolGetTaskSupport`).
+/// napi-originated (B09). Shares the model/mcp/tool segment with
+/// [`ERR_MCP_HANDLE`] — the two never collide because `tool*` and `mcp*` faces
+/// have disjoint argument shapes.
+#[cfg_attr(not(target_env = "ohos"), allow(dead_code))]
+pub const ERR_TOOL_PAYLOAD: i32 = 121101;
+
+/// B-class: a `runner` resource call named an unknown resource `kind`
+/// (`runnerGetResource` / `runnerRemoveResource` — the vocabulary is
+/// `tool` / `model` / `agent` / `prompt` / `agentGroup` / `sysOperation`).
+/// A missing **id** is not an error: it reports `found:false` / `removed:false`,
+/// the same idempotence `controllerDestroy` has. napi-originated (B09).
+#[cfg_attr(not(target_env = "ohos"), allow(dead_code))]
+pub const ERR_RUNNER_RESOURCE: i32 = 121300;
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -268,6 +304,10 @@ mod tests {
             ERR_MEMORY_HANDLE,
             ERR_MEMORY_PAYLOAD,
             ERR_MCP_HANDLE,
+            ERR_SESSION_HANDLE,
+            ERR_SESSION_PAYLOAD,
+            ERR_TOOL_PAYLOAD,
+            ERR_RUNNER_RESOURCE,
         ];
         let mut sorted = all.to_vec();
         sorted.sort_unstable();
@@ -302,6 +342,10 @@ mod tests {
         assert!((120800..120900).contains(&ERR_MEMORY_HANDLE));
         assert!((120800..120900).contains(&ERR_MEMORY_PAYLOAD));
         assert!((121100..121200).contains(&ERR_MCP_HANDLE));
+        assert!((121000..121100).contains(&ERR_SESSION_HANDLE));
+        assert!((121000..121100).contains(&ERR_SESSION_PAYLOAD));
+        assert!((121100..121200).contains(&ERR_TOOL_PAYLOAD));
+        assert!((121300..121400).contains(&ERR_RUNNER_RESOURCE));
     }
 
     /// `120200` is A-class territory (core `AgentToolNotFound`) — a B-class
@@ -337,6 +381,10 @@ mod tests {
             ERR_MEMORY_HANDLE,
             ERR_MEMORY_PAYLOAD,
             ERR_MCP_HANDLE,
+            ERR_SESSION_HANDLE,
+            ERR_SESSION_PAYLOAD,
+            ERR_TOOL_PAYLOAD,
+            ERR_RUNNER_RESOURCE,
         ];
         assert!(!codes.contains(&120200));
     }

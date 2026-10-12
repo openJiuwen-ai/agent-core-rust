@@ -30,8 +30,9 @@ use std::path::{Path, PathBuf};
 /// **B05（workflow 面）新增 14 ⇒ 154**；
 /// **B06（store 面）新增 20 ⇒ 174**；
 /// **B07（multi_agent 面）新增 20 ⇒ 194**；
-/// **B08（memory 面）新增 14 ⇒ 208**。
-const EXPECTED_EXPORT_COUNT: usize = 208;
+/// **B08（memory 面）新增 14 ⇒ 208**；
+/// **B09（session + controller + runner + tools）新增 13 ⇒ 221**。
+const EXPECTED_EXPORT_COUNT: usize = 221;
 
 /// B 类错误码常量的**唯一**定义处（spec §7.4 集中化）。
 const B_CLASS_CENTRAL_MODULE: &str = "napi_error_codes.rs";
@@ -111,6 +112,13 @@ const VERBS: &[&str] = &[
     // 六个都是**完整动词**，`set` / `call` / `start` / `stop` / `send` 都不是它们的
     // 同义词（`initialize` ≠ `start`：它建连接并置初始化位，core 里是独立方法名）。
     "initialize", "prefetch", "sync", "notify", "shutdown", "queue",
+    // B09（session + controller + runner + tools 面）补入的两个完整动词：
+    // `update`（`sessionUpdateState`：把一段 JSON 合并进会话的全局状态；jni
+    // `nativeUpdateStateBySessionId`、core `AgentSessionApi::update_state` 同名，
+    // `set` 不是它的同义词——它 merge 而不 replace）、
+    // `parse`（`toolParseCard`：把一份 `cardJson` 解析成规范化后的 ToolCard 字段
+    // 面；`get` / `read` 都不是这个 JSON→struct 动作的词）。
+    "update", "parse",
 ];
 
 /// **名词打头**的豁免名单——`context*` 四个取值器（`Size`/`Id`/`Statistic`/

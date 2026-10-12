@@ -184,7 +184,7 @@ use crate::registry::{get_controller_agent, register_controller_agent, remove_co
 use crate::{
     napi_get_cb_info, napi_status, napi_callback_info, napi_env, napi_value,
 };
-use crate::helpers::{extract_optional_string, extract_string, napi_error_json, napi_result_or_error, new_string};
+use crate::helpers::{extract_optional_string, extract_string, napi_error_json, napi_ok_json, napi_result_or_error, new_string};
 use crate::TOKIO_RUNTIME;
 
 // B-class boundary code (spec §7): single home is `napi_error_codes`.
@@ -383,6 +383,69 @@ pub unsafe extern "C" fn controller_destroy_cb(env: napi_env, info: napi_callbac
     let _ = crate::napi_get_undefined(env, &mut undef);
     undef
 }
+
+// ------------------------------------------------------------
+// B09 — the answer reducer.
+//
+// `controllerInvoke` hands back the RAW `ControllerOutput` JSON and
+// `controllerStream` a raw chunk array; `runnerRunAgent` /
+// `runnerRunAgentStreaming` reduce those to `{output, result_type}` internally.
+// These two faces expose that same reducer — core's chunk-walking logic
+// (`task_completion` payloads, prefer a Json DataFrame carrying `output`, else
+// the first non-blank Text DataFrame) is not something a host can faithfully
+// reimplement, so it crosses the boundary instead of being re-derived per host.
+//
+// Both are **total functions**: unparsable / answer-less input degrades to the
+// same terminal value the internal reducer returns (`{output:"", result_type:
+// "answer"}` for a whole output, `null` for one chunk that carries no answer) —
+// there is no failure mode left to mint a B-class code for.
+// ------------------------------------------------------------
+
+/// `controllerExtractAnswer(outputJson) -> {output,result_type}`.
+///
+/// Reduces a raw `ControllerOutput` JSON (as returned by `controllerInvoke`) to
+/// the answer map, using the identical logic `runnerRunAgent` applies.
+pub unsafe extern "C" fn controller_extract_answer_cb(
+    env: napi_env,
+    info: napi_callback_info,
+) -> napi_value {
+    let mut argv: [napi_value; 1] = [std::ptr::null_mut(); 1];
+    let argc = read_args(env, info, &mut argv);
+    if argc < 1 {
+        return new_string(env, r#"{"output":"","result_type":"answer"}"#);
+    }
+    let raw = extract_string(env, argv[0]);
+    // Unparsable input becomes `Value::Null`, which the reducer already treats
+    // as "no answer" — no separate error path needed.
+    let value: serde_json::Value = serde_json::from_str(&raw).unwrap_or(serde_json::Value::Null);
+    napi_ok_json(env, &crate::napi_runner::extract_controller_answer(&value))
+}
+
+/// `controllerExtractChunkAnswer(chunkJson) -> answerJson | null`.
+///
+/// Per-chunk sibling of [`controller_extract_answer_cb`]: reduces ONE raw
+/// `ControllerOutputChunk` JSON (an element of `controllerStream`'s array) and
+/// returns `null` when that chunk carries no answer (so a host can filter the
+/// stream the way the internal reducer does).
+pub unsafe extern "C" fn controller_extract_chunk_answer_cb(
+    env: napi_env,
+    info: napi_callback_info,
+) -> napi_value {
+    let mut argv: [napi_value; 1] = [std::ptr::null_mut(); 1];
+    let argc = read_args(env, info, &mut argv);
+    if argc < 1 {
+        return new_string(env, "null");
+    }
+    let raw = extract_string(env, argv[0]);
+    let Ok(chunk) = serde_json::from_str::<openjiuwen_core::controller::ControllerOutputChunk>(&raw)
+    else {
+        return new_string(env, "null");
+    };
+    napi_ok_json(
+        env,
+        &crate::napi_runner::extract_controller_chunk_answer(&chunk),
+    )
+}
 } // end mod controller_agent_surface (ohos-gated)
 
 /// Build the controller-agent property descriptors so `module_init` can
@@ -426,6 +489,15 @@ pub fn controller_agent_property_descriptors() -> Vec<crate::napi_property_descr
         method!(
             "controllerDestroy",
             controller_agent_surface::controller_destroy_cb
+        ),
+        // B09 — the answer reducer (whole output / single chunk).
+        method!(
+            "controllerExtractAnswer",
+            controller_agent_surface::controller_extract_answer_cb
+        ),
+        method!(
+            "controllerExtractChunkAnswer",
+            controller_agent_surface::controller_extract_chunk_answer_cb
         ),
     ]
 }

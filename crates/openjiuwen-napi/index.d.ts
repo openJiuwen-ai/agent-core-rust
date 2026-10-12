@@ -116,6 +116,12 @@ export function runnerAddCallbackTool(
   toolCardJson: string,
   tag: string,
 ): string;
+// B09 — the read/remove side of the same process-wide registry
+// `runnerAddCallbackTool` writes into. `kind` is one of `tool` / `model` /
+// `agent` / `prompt` / `agentGroup` / `sysOperation`.
+export function runnerListResources(): string;
+export function runnerGetResource(kind: string, id: string): string;
+export function runnerRemoveResource(kind: string, id: string): string;
 
 // ---- M4 mcp (MCP client) ----
 export function mcpCreate(configJson: string): number;
@@ -136,6 +142,11 @@ export function controllerInvoke(agentId: string, inputsJson: string, conversati
 export function controllerStream(agentId: string, inputsJson: string, conversationId?: string): string;
 export function controllerGetCard(agentId: string): string;
 export function controllerDestroy(agentId: string): void;
+// B09 — the answer reducer `runnerRunAgent` applies internally, exposed so a
+// host holding a raw `ControllerOutput` (from `controllerInvoke`) or a raw
+// chunk (an element of `controllerStream`'s array) can reduce it identically.
+export function controllerExtractAnswer(outputJson: string): string;
+export function controllerExtractChunkAnswer(chunkJson: string): string;
 
 // ---- context (engine handle + context objects) ----
 export function contextEngineCreate(configJson: string): string;
@@ -532,3 +543,28 @@ export function memoryQueueMem0ProviderPrefetch(
   query: string,
   topK?: number,
 ): string;
+
+// ---- session (B09) ----
+// Live-session bridges, addressed by the SESSION ID the host already passed to
+// `duplexAgentInvoke` / `agentStream` (a session is created by the scheduler
+// during a run — the host never constructs one). Mirrors jni's five wired
+// `JniAgentSessionApi` natives; jni's handle-based reserve methods are not
+// ported. Env / state reads return the value as a JSON document, `"null"` when
+// the key is unset.
+export function sessionWriteStream(sessionId: string, dataJson: string): string;
+export function sessionGetEnv(sessionId: string, key: string): string;
+export function sessionGetState(sessionId: string, key: string): string;
+export function sessionUpdateState(sessionId: string, stateJson: string): string;
+export function sessionMarkSuperseded(
+  sessionId: string,
+  hostTaskId?: string,
+  abandonedCallId?: string,
+): void;
+
+// ---- tools (B09) ----
+// The pure metadata face. Register / dispatch / list live on the agent and
+// `runner` faces (`agentAddTool` / `agentInvoke` / `runnerAddCallbackTool` /
+// `runnerListResources`); `tools::service_api` is not exposed by core.
+export function toolParseCard(cardJson: string): string;
+export function toolBuildOpenaiTool(cardJson: string): string;
+export function toolGetTaskSupport(toolMapJson: string): string;
