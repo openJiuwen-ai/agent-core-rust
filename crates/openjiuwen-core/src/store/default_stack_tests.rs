@@ -25,7 +25,7 @@
 
 use std::sync::Arc;
 
-use openjiuwen_core::store::{
+use crate::store::{
     db::{BaseDbStore, DbStatement, DbValue, SqliteDbStore},
     embedding::{Embedding, EmbeddingConfig, OpenAiCompatibleEmbedding},
     index::{

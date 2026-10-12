@@ -7,7 +7,7 @@ use std::ffi::{CStr, CString};
 use std::os::raw::{c_char, c_int, c_void};
 use std::sync::atomic::{AtomicU64, Ordering};
 
-use openjiuwen_core::plugin::plugin_sdk::{
+use openjiuwen_core::plugin::{
     PluginHandle, PluginKind, PluginMeta, PluginStatus, ToolSearchVTable, PLUGIN_ABI_VERSION,
 };
 

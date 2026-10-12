@@ -191,3 +191,35 @@ mod tests {
         assert_eq!(parsed, ControllerType::WorkflowController);
     }
 }
+
+/// 迁移自 `CommonModuleSystemTest.java` 的 ConstantsTests（`ControllerType` /
+/// `TaskType` 枚举值）。
+///
+/// 原位于 `src/tests/rust/tests/migrate/common/constants.rs`（独立测试 crate
+/// `openjiuwen-tests`，只能经 `openjiuwen_core::common::constants::…` 公开路径访问）。
+/// 2026-10-11（C01 门面收窄）`common::constants` 转 `pub(crate)` 后按既定口径
+/// （`src/tests/rust` **不纳入**扫描面 ⇒ 相关用例挪进对应模块内部）内迁至此。
+#[cfg(test)]
+mod migrate_tests {
+    use super::*;
+
+    /// Java testControllerType
+    #[test]
+    fn controller_type_enum_values() {
+        assert_eq!(ControllerType::ReactController.value(), "react");
+        assert_eq!(ControllerType::WorkflowController.value(), "workflow");
+        assert_ne!(
+            ControllerType::ReactController,
+            ControllerType::WorkflowController
+        );
+    }
+
+    /// Java testTaskType
+    #[test]
+    fn task_type_enum_values() {
+        assert_eq!(TaskType::Plugin.value(), "plugin");
+        assert_eq!(TaskType::Workflow.value(), "workflow");
+        assert_eq!(TaskType::Mcp.value(), "mcp");
+        assert_eq!(TaskType::from_value("mcp"), TaskType::Mcp);
+    }
+}

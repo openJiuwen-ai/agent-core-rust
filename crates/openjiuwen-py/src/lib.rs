@@ -777,7 +777,7 @@ impl PyExecuteCodeData {
 /// above. `.shell()` is wired for completeness but jiuwen_sa doesn't use it.
 #[pyclass(name = "SysOperation")]
 pub struct PySysOperation {
-    runtime: std::sync::Arc<openjiuwen_core::sys_operation::runtime::SysOperationRuntime>,
+    runtime: std::sync::Arc<openjiuwen_core::sys_operation::SysOperationRuntime>,
     mode: PyOperationMode,
 }
 
@@ -822,7 +822,7 @@ impl PySysOperation {
 /// error returns `{code: <StatusCode.code>, message: <err>, data: None}`.
 #[pyclass(name = "FsOperation")]
 pub struct PyFsOperation {
-    runtime: std::sync::Arc<openjiuwen_core::sys_operation::runtime::SysOperationRuntime>,
+    runtime: std::sync::Arc<openjiuwen_core::sys_operation::SysOperationRuntime>,
 }
 
 #[pymethods]
@@ -867,7 +867,7 @@ impl PyFsOperation {
 /// `data.exit_code`, exactly like the Python contract CodeTool reads.
 #[pyclass(name = "CodeOperation")]
 pub struct PyCodeOperation {
-    runtime: std::sync::Arc<openjiuwen_core::sys_operation::runtime::SysOperationRuntime>,
+    runtime: std::sync::Arc<openjiuwen_core::sys_operation::SysOperationRuntime>,
 }
 
 #[pymethods]
@@ -924,7 +924,7 @@ impl PyCodeOperation {
 /// `await shell.execute_cmd(command, cwd=, timeout=)` → `ExecuteCmdResult`.
 #[pyclass(name = "ShellOperation")]
 pub struct PyShellOperation {
-    runtime: std::sync::Arc<openjiuwen_core::sys_operation::runtime::SysOperationRuntime>,
+    runtime: std::sync::Arc<openjiuwen_core::sys_operation::SysOperationRuntime>,
 }
 
 #[pymethods]
@@ -1732,14 +1732,14 @@ impl PyResourceMgr {
     /// Rust registry (`Runner::global()`). jiuwen_sa calls this with a
     /// `SysOperationCard(mode=OperationMode.LOCAL, work_config=LocalWorkConfig(work_dir=None))`.
     fn add_sys_operation(&self, card: &PySysOperationCard) -> PyResult<String> {
-        let rust_card = openjiuwen_core::sys_operation::card::SysOperationCard {
+        let rust_card = openjiuwen_core::sys_operation::SysOperationCard {
             id: card.id.clone(),
             mode: match card.mode {
                 PyOperationMode::LOCAL => {
-                    openjiuwen_core::sys_operation::card::OperationMode::Local
+                    openjiuwen_core::sys_operation::OperationMode::Local
                 }
                 PyOperationMode::SANDBOX => {
-                    openjiuwen_core::sys_operation::card::OperationMode::Sandbox
+                    openjiuwen_core::sys_operation::OperationMode::Sandbox
                 }
             },
             work_config: card.work_config.to_work_config_json(),

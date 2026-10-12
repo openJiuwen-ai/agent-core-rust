@@ -74,6 +74,30 @@
 //! Y22–Y24 added the "X 适配层": the [`dreaming`] scheduler and [`external`]'s
 //! two providers.
 
+// ===========================================================================
+//  对外面（2026-10-11，C12 门面收窄）
+// ===========================================================================
+//
+// 形态：**5 个引擎级分组命名空间 + 根 3 项**（清单文档 §3.2 ⑤ 门面形态建议）。
+// 各组**内部子模块一律 `pub(crate)`、组内平铺**（平铺清单写在各组 `mod.rs`）——
+// 这是 `agents::rail` / `agents::skills` 那种「保留分组」形态的放大版：全平铺到
+// `memory::` 根不现实（Python 消费面跨 40+ 子模块、~150 符号），按引擎分组既收窄
+// 深路径，又与 Python 消费侧的心智模型一致。
+//
+// 本模块**零 FFI 消费方**（`openjiuwen_core::memory` 在全仓非 core 目录零命中，
+// harness / workspace 测试亦零），故这是「按 Python 消费面**预防性**收口」，
+// 不是被动响应某个真实 crate；对外项只增不减地按 §3.2 ⑤ 表推导。
+//
+// | 对外路径 | 形态 | 内含 |
+// |---|---|---|
+// | `memory::long_term` | 分组（组内平铺） | 长期记忆引擎 |
+// | `memory::graph` | 分组（组内平铺） | 知识图谱记忆引擎 |
+// | `memory::lite` | 分组（组内平铺；`memory_tools` / `coding_memory_tools` 两模块保留） | 文件式编码记忆引擎 |
+// | `memory::external` | 分组（组内平铺） | 可插拔外部记忆后端（2/6 已移植） |
+// | `memory::dreaming` | 分组（组内平铺） | 空闲期后台调度 |
+// | `memory::long_term_memory_contract` | 根项 | 与 workflow 资源组件共用的契约面 |
+// | `memory::memory_events` | 根项 | 记忆事件回调面 |
+// | `memory::errors` | 根项 | 记忆错误面 |
 pub mod dreaming;
 pub mod errors;
 pub mod external;

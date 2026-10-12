@@ -1,7 +1,7 @@
 //! `LegacyLLMCallTest` 迁移（`LegacyLLMCallReactiveTest` 跳过）。
 //!
 //! 迁移自 `openjiuwen_src/.../operator/legacy/llm_call/LegacyLLMCallTest.java`，
-//! 被测对象为 `openjiuwen_core::operator::legacy::llm_call::LLMCall`。
+//! 被测对象为 `crate::operator::legacy::llm_call::LLMCall`。
 //!
 //! ## 迁移说明 / 差异
 //! - Java 用 `mock(Model.class)` + `ArgumentCaptor` 校验消息；Rust 用 [`FakeLlmClient`]
@@ -28,10 +28,10 @@ use std::sync::{Arc, Mutex};
 use async_trait::async_trait;
 use serde_json::Value;
 
-use openjiuwen_core::common::exception::BaseError;
-use openjiuwen_core::models::{AssistantMessage, BaseMessage};
-use openjiuwen_core::operator::legacy::llm_call::llm_call::LLMCall;
-use openjiuwen_core::operator::legacy::llm_call::LegacyOptimizerCallback;
+use crate::common::exception::BaseError;
+use crate::models::{AssistantMessage, BaseMessage};
+use crate::operator::legacy::llm_call::llm_call::LLMCall;
+use crate::operator::legacy::llm_call::LegacyOptimizerCallback;
 
 use super::base::{FakeLlmClient, TrackingSession, make_fake_model};
 
@@ -47,7 +47,7 @@ impl LegacyOptimizerCallback for RecordingCallback {
         _llm_call_id: &str,
         _inputs: &HashMap<String, Value>,
         response: Value,
-        _session: &dyn openjiuwen_core::session::SessionApi,
+        _session: &dyn crate::session::SessionApi,
     ) -> Result<(), BaseError> {
         *self.sink.lock().unwrap() = Some(response);
         Ok(())

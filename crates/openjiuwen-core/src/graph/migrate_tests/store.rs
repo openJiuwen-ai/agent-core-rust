@@ -16,7 +16,7 @@
 
 use serde_json::json;
 
-use openjiuwen_core::store::checkpoint::{GraphStore, inmemory::InMemoryStore};
+use crate::store::checkpoint::{GraphStore, inmemory::InMemoryStore};
 
 // ---- InMemoryStore 基本 CRUD（Java testSaveGetDelete / testGetNotFound / testDeleteNonExistent / testOverwrite / testIsolation） ----
 

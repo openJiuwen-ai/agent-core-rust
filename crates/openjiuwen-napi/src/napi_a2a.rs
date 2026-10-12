@@ -49,7 +49,7 @@ use tokio::sync::mpsc;
 use tokio::task::JoinHandle;
 
 #[cfg_attr(not(target_env = "ohos"), allow(unused_imports))]
-use openjiuwen_core::a2a::{A2aClient, A2aClientConfig, A2aEvent, A2aEventStream};
+use openjiuwen_core::a2a::client::{A2aClient, A2aClientConfig, A2aEvent, A2aEventStream};
 
 // ============================================================
 // Registry + pure-logic helpers (host-testable — no NAPI FFI)
@@ -210,7 +210,7 @@ mod tests {
     #[test]
     fn stream_channel_bridge_pull_mode() {
         use openjiuwen_core::common::exception::BaseError;
-        use openjiuwen_core::a2a::A2aEvent;
+        use openjiuwen_core::a2a::client::A2aEvent;
         use serde_json::json;
 
         // A mock driver loop identical to spawn_stream_driver's body, run on
@@ -344,7 +344,7 @@ pub unsafe extern "C" fn a2a_create_cb(env: napi_env, info: napi_callback_info) 
             return int64_value(env, 0);
         }
     };
-    let client = openjiuwen_core::a2a::build_client(config);
+    let client = openjiuwen_core::a2a::client::build_client(config);
     int64_value(env, register(client) as i64)
 }
 
@@ -567,7 +567,7 @@ pub unsafe extern "C" fn a2a_poll_event_cb(env: napi_env, info: napi_callback_in
             // transformer::client_event_to_map (so ArkTS doesn't need the
             // SDK's ClientEvent mapper — the native poll already returns the
             // mapped form).
-            let mapped = openjiuwen_core::a2a::transformer::client_event_to_map(&ev);
+            let mapped = openjiuwen_core::a2a::client::client_event_to_map(&ev);
             ok_or_err(env, &mapped)
         }
         PollOutcome::Event(Err(msg)) => napi_error_json(env, &msg, ERR_A2A),
@@ -641,7 +641,7 @@ pub unsafe extern "C" fn a2a_fetch_agent_card_cb(
         let _ = napi_get_value_int64(env, argv[3], &mut tsecs);
     }
     let result = TOKIO_RUNTIME.block_on(async {
-        openjiuwen_core::a2a::discovery::fetch_well_known_agent_card(
+        openjiuwen_core::a2a::client::discovery::fetch_well_known_agent_card(
             &base,
             path.as_deref(),
             auth_headers.as_ref(),
@@ -675,7 +675,7 @@ pub unsafe extern "C" fn a2a_merge_events_cb(env: napi_env, info: napi_callback_
             }
         }
     };
-    let merged = openjiuwen_core::a2a::transformer::merge_raw_events(&events);
+    let merged = openjiuwen_core::a2a::client::merge_raw_events(&events);
     ok_or_err(env, &merged)
 }
 

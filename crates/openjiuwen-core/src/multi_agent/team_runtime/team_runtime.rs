@@ -197,7 +197,7 @@ impl TeamRuntime {
     /// Build a runtime with explicit routing ports (the bridge slots are
     /// process-global one-shot `OnceLock`s, so tests inject their `Runner`
     /// stand-ins here — same seam as [`MessageBus::new_with_ports`]).
-    pub fn new_with_ports(
+    pub(crate) fn new_with_ports(
         config: Option<RuntimeConfig>,
         executor: Option<Arc<dyn TeamAgentExecutor>>,
         events: Option<Arc<dyn TeamEvents>>,

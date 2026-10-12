@@ -1,7 +1,7 @@
 //! `LLMCallOperatorTest` 迁移。
 //!
 //! 迁移自 `openjiuwen_src/.../operator/llm_call/LLMCallOperatorTest.java`，
-//! 被测对象为 `openjiuwen_core::operator::llm_call::LLMCallOperator`。
+//! 被测对象为 `crate::operator::llm_call::LLMCallOperator`。
 //!
 //! ## 迁移说明 / 差异
 //! - Java 用 Mockito mock `Model` 并 stub `invoke/stream`；Rust 用 [`FakeLlmClient`]
@@ -19,10 +19,10 @@ use std::collections::HashMap;
 use futures::StreamExt;
 use serde_json::{Value, json};
 
-use openjiuwen_core::models::AssistantMessageChunk;
-use openjiuwen_core::models::AssistantMessage;
-use openjiuwen_core::operator::llm_call::LLMCallOperator;
-use openjiuwen_core::operator::Operator;
+use crate::models::AssistantMessageChunk;
+use crate::models::AssistantMessage;
+use crate::operator::llm_call::LLMCallOperator;
+use crate::operator::Operator;
 
 use super::base::{FakeLlmClient, TrackingSession, make_fake_model};
 

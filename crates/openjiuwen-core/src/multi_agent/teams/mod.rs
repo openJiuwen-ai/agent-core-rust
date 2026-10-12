@@ -31,13 +31,28 @@
 //!
 //! 层位：第 4 层（随 `multi_agent`）。
 
-pub mod handoff;
+// —— 2026-10-11（C13 门面收窄）：组内平铺 ——
+//
+// `handoff` / `utils` 降 `pub(crate)`，其项平铺到本组（清单文档 §3.2 ⑨ 表：
+// `multi_agent.teams.handoff.*` / `…teams.utils.*` 的消费符号）。
+//
+// **`hierarchical_msgbus` / `hierarchical_tools` 保留 `pub mod`**（两处对施工方案
+// C13「组内子模块一律降 `pub(crate)`」的例外，理由是硬约束）：
+// 两个包各自定义了**同名不同型**的 `HierarchicalTeamConfig` 与 `HierarchicalTeam`
+// （`herarchical_{msgbus,tools}/hierarchical_{config,team}.rs` 各一份），平铺到组根
+// 会撞名 ⇒ 只能二选一而不新造别名，故按 Python 的包形状保留这两个模块名。
+pub(crate) mod handoff;
 pub mod hierarchical_msgbus;
 pub mod hierarchical_tools;
-pub mod utils;
+pub(crate) mod utils;
 
 pub use handoff::{
-    HandoffConfig, HandoffRoute, HandoffSignal, HandoffTeamConfig, TeamInterruptSignal,
+    extract_handoff_signal, extract_handoff_signal_from_state, extract_interrupt_signal,
+    extract_interrupt_signal_from_error, flush_team_session, interrupt_from_error, ContainerAgent,
+    CoordinatorLookup, HandoffCompletion, HandoffConfig, HandoffOrchestrator, HandoffOutcome,
+    HandoffRequest, HandoffRoute, HandoffSignal, HandoffTeam, HandoffTeamConfig, HandoffTool,
+    TeamInterruptSignal, COORDINATOR_STATE_KEY, HANDOFF_HISTORY_KEY, HANDOFF_MESSAGE_KEY,
+    HANDOFF_REASON_KEY, HANDOFF_TARGET_KEY,
 };
 pub use hierarchical_msgbus::{HierarchicalMsgbusTeam, HierarchicalTeamConfig, SupervisorAgent};
 pub use hierarchical_tools::HierarchicalToolsTeam;

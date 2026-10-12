@@ -1,14 +1,14 @@
 //! 迁移自 `pregel/PregelTest.java` 的 `InterruptAndConstantsTests`。
 //!
-//! Rust 侧 `openjiuwen_core::graph::pregel` 仅下沉了 `Interrupt` / `GraphInterrupt` 与
+//! Rust 侧 `crate::graph::pregel` 仅下沉了 `Interrupt` / `GraphInterrupt` 与
 //! `PregelConstants` 常量；`Pregel` 图执行引擎、`PregelBuilder`、`PregelConfig`、
 //! `PregelNode`、各类 `Router`、`Channel` / `ChannelManager`、`TaskExecutorPool` 等
 //! 未随图引擎下沉（详见 `mod.rs` 跳过说明）。故仅迁移 Interrupt / 常量相关用例。
 
 use serde_json::json;
 
-use openjiuwen_core::graph::pregel::{GraphInterrupt, Interrupt};
-use openjiuwen_core::graph::{
+use crate::graph::pregel::{GraphInterrupt, Interrupt};
+use crate::graph::{
     END, MAX_RECURSIVE_LIMIT, NS_SEPARATOR, NS, PARENT_NS, SESSION_ID, START,
     TASK_STATUS_ERROR, TASK_STATUS_INTERRUPT,
 };

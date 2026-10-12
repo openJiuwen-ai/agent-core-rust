@@ -165,36 +165,38 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
 
 use crate::common::exception::{BaseError, StatusCode, StatusCodeTemplate};
-use crate::memory::long_term::codec::aes_storage_codec::AesStorageCodec;
-use crate::memory::long_term::common::distributed_lock::DistributedLock;
+pub use crate::memory::long_term::codec::aes_storage_codec::AesStorageCodec;
+pub use crate::memory::long_term::common::distributed_lock::DistributedLock;
 use crate::memory::long_term::common::kv_prefix_registry::KvPrefixRegistry;
-use crate::memory::long_term::config::{MemoryEngineConfig, MemoryScopeConfig};
+pub use crate::memory::long_term::config::{MemoryEngineConfig, MemoryScopeConfig};
 use crate::memory::long_term::manage::index::base_memory_manager::{
     AddMemoriesRequest, MemoryManager,
 };
-use crate::memory::long_term::manage::index::fragment_memory_manager::FragmentMemoryManager;
-use crate::memory::long_term::manage::index::summary_manager::SummaryManager;
-use crate::memory::long_term::manage::index::variable_manager::VariableManager;
-use crate::memory::long_term::manage::index::write_manager::WriteManager;
-use crate::memory::long_term::manage::mem_model::data_id_manager::DataIdManager;
-use crate::memory::long_term::manage::mem_model::db_model::create_tables;
-use crate::memory::long_term::manage::mem_model::memory_unit::{
+pub use crate::memory::long_term::manage::index::fragment_memory_manager::FragmentMemoryManager;
+pub use crate::memory::long_term::manage::index::summary_manager::SummaryManager;
+pub use crate::memory::long_term::manage::index::variable_manager::VariableManager;
+pub use crate::memory::long_term::manage::index::write_manager::WriteManager;
+pub use crate::memory::long_term::manage::mem_model::data_id_manager::DataIdManager;
+pub use crate::memory::long_term::manage::mem_model::db_model::create_tables;
+pub use crate::memory::long_term::manage::mem_model::memory_unit::{
     BaseMemoryUnit, FragmentMemoryUnit, SummaryUnit, VariableUnit,
 };
-use crate::memory::long_term::manage::mem_model::message_manager::{
-    MessageAddRequest, MessageManager,
-};
-use crate::memory::long_term::manage::mem_model::scope_user_mapping_manager::{
+use crate::memory::long_term::manage::mem_model::message_manager::MessageAddRequest;
+pub use crate::memory::long_term::manage::mem_model::message_manager::MessageManager;
+pub use crate::memory::long_term::manage::mem_model::scope_user_mapping_manager::{
     KvScopeUserMappingManager, ScopeUserMappingManager,
 };
-use crate::memory::long_term::manage::mem_model::sql_db_store::SqlDbStore;
-use crate::memory::long_term::manage::mem_model::sql_message_store::SqlMessageStore;
-use crate::memory::long_term::manage::search::search_manager::{SearchManager, SearchParams};
-use crate::memory::long_term::process::extract::generation::{GenAllMemoryRequest, Generator};
-use crate::memory::long_term::prompts::prompt_applier::PromptApplier;
+pub use crate::memory::long_term::manage::mem_model::sql_db_store::SqlDbStore;
+pub use crate::memory::long_term::manage::mem_model::sql_message_store::SqlMessageStore;
+pub use crate::memory::long_term::manage::search::search_manager::{SearchManager, SearchParams};
+use crate::memory::long_term::process::extract::generation::GenAllMemoryRequest;
+pub use crate::memory::long_term::process::extract::generation::Generator;
+pub use crate::memory::long_term::prompts::prompt_applier::PromptApplier;
+// 注：`MemoryType` 不再从本行私有导入——下方 `pub use …::memory_unit::MemoryType;` 转出的
+// 就是**同一个项**（`memory_unit.rs` 对契约的 `pub use`），故同名解析不变。
 use crate::memory::long_term_memory_contract::{
     AddMessagesRequest, LongTermMemory as LongTermMemoryContract, MemInfo, MemResult,
-    MemorySearchRequest, MemoryType,
+    MemorySearchRequest,
 };
 use crate::memory::memory_events::{MemoryEvent, MemoryEventPayload, MemoryEventSink};
 use crate::models::message::BaseMessage;
@@ -207,12 +209,34 @@ use crate::store::kv::value::RedisValue;
 use crate::store::kv::BaseKVStore;
 use crate::store::message::BaseMessageStore;
 
-pub mod codec;
-pub mod common;
-pub mod config;
-pub mod manage;
-pub mod process;
-pub mod prompts;
+// —— 2026-10-11（C12 门面收窄）：六个内层子模块转 `pub(crate)`，**组内平铺** ——
+//    对外只走下方 `pub use` 清单（按清单文档 §3.2 ⑤ 表的 Python 消费项）；
+//    引擎自身定义在本文件顶层的项（`LongTermMemory` / `AddMemResult` /
+//    `UserMemPageRequest` / `RecentMessagesRequest` / `UpdateMemRequest` /
+//    `VariableNames` / `ScopeEmbeddingFactory` / `SCOPE_CONFIG_KEY`）本就在组根，
+//    不受影响。crate 内深路径（`crate::memory::long_term::manage::…` 等）不变。
+pub(crate) mod codec;
+pub(crate) mod common;
+pub(crate) mod config;
+pub(crate) mod manage;
+pub(crate) mod process;
+pub(crate) mod prompts;
+
+// —— 组内平铺（Python 消费面：`openjiuwen.core.memory.long_term.*`） ——
+//
+// 一处**落点更正**：清单文档 §3.2 ⑤ 表把 `EpisodeType` / `AddMemStrategy` /
+// `SearchConfig` / `default_strategy` 记在 `memory::long_term::config`，
+// 实测这四个定义在 `memory::graph::config`（图谱引擎的取数策略）⇒ 平铺落在
+// `memory::graph` 组（见 `graph/mod.rs`），本组不给对外名。
+pub use common::memory_naming::parse_memtype_from_idx_name;
+pub use config::AgentMemoryConfig;
+pub use manage::mem_model::memory_unit::{
+    MemoryType, OperationType, SupportMemoryType,
+};
+pub use manage::update::mem_update_checker::{MemUpdateChecker, MemoryStatus};
+pub use process::extract::extract_params::{ExtractMemoryParams, MemoryOperationParams};
+pub use process::extract::long_term_memory_extractor::LongTermMemoryExtractor;
+pub use process::extract::memory_analyzer::{MemoryAnalyzer, VariableResult};
 
 // ---- LongTermMemory's class constants (`:80-81`) ----
 

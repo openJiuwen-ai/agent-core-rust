@@ -7,8 +7,8 @@
 //! work_config，且 `OperationMode` 是无值枚举（无 `getValue` / `fromString`）。
 //! 因此仅迁移与 card/mode 自身状态相关的语义，其余跳过（详见 `mod.rs`）。
 
-use openjiuwen_core::sys_operation::card::{OperationMode, SysOperationCard};
-use openjiuwen_core::sys_operation::config::LocalWorkConfig;
+// —— 2026-10-11（C02 门面收窄）：子模块转 `pub(crate)`，四个类型改为根平铺路径 ——
+use openjiuwen_core::sys_operation::{LocalWorkConfig, OperationMode, SysOperationCard};
 
 // ==================== SysOperationCard ====================
 

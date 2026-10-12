@@ -1,7 +1,7 @@
 //! `graph` 模块测试（迁移自
 //! `openjiuwen_src/src/test/java/com/openjiuwen/core/graph`）。
 //!
-//! Rust 侧 `openjiuwen_core::graph` 的下沉进度（graph/workflow Rust 化，2026-10）：
+//! Rust 侧 `crate::graph` 的下沉进度（graph/workflow Rust 化，2026-10）：
 //! `pregel` 包（`Interrupt` / `GraphInterrupt` / `ChannelManager` /
 //! `TriggerChannel` / `BarrierChannel` / `TaskExecutorPool` / `Pregel` /
 //! `PregelBuilder` 等，阶段 0+1 C01–C11）、`store`（`GraphStore` /
