@@ -70,6 +70,8 @@ typedef struct openjiuwen_component openjiuwen_component;
 typedef struct openjiuwen_prompt_hook openjiuwen_prompt_hook;
 typedef struct openjiuwen_a2a_server openjiuwen_a2a_server;
 typedef struct openjiuwen_a2a_client openjiuwen_a2a_client;
+typedef struct openjiuwen_duplex_agent openjiuwen_duplex_agent;
+typedef struct openjiuwen_duplex_agent_stream openjiuwen_duplex_agent_stream;
 
 typedef struct openjiuwen_runtime_options {
     uint32_t struct_size;
@@ -210,6 +212,67 @@ OPENJIUWEN_API openjiuwen_status openjiuwen_react_agent_stream(
     openjiuwen_agent_stream** output,
     openjiuwen_error* error);
 OPENJIUWEN_API void openjiuwen_react_agent_free(openjiuwen_react_agent* agent);
+
+/* ---- DuplexReActAgent (A2A 互联场景) ----
+ *
+ * Threading: all functions run on the calling thread; internally async work
+ * is `block_on`ed on the runtime's tokio runtime. None of these may be called
+ * from a tokio runtime worker thread (e.g. inside a tool invoke callback) —
+ * the internal block_on panics there.
+ *
+ * Lifecycle: new -> invoke/stream/add_tool -> free.
+ * `new` registers the agent into the core duplex registry (keyed by card id);
+ * `free` removes it. The handle is owned by the caller and must be freed
+ * exactly once with `openjiuwen_duplex_agent_free`.
+ *
+ * Configuration (model / system_prompt / max_iterations / llm_streaming) must
+ * be supplied in full via the `config` JSON at `new` time — the core
+ * ReactRuntimeConfig is baked into the agent at construction and cannot be
+ * modified afterwards, so there is no separate `configure` call.
+ *
+ * `new` config JSON fields (all optional):
+ *   {"model_provider": "OpenAI",           // default "openai"
+ *    "api_key": "sk-...",                  // default ""
+ *    "api_base": "https://api.example.com",// default ""
+ *    "model_name": "gpt-4",                // default ""
+ *    "verify_ssl": true,                   // default true
+ *    "system_prompt": "You are ...",       // default ""
+ *    "max_iterations": 5,                  // default 5
+ *    "llm_streaming": false,               // default false
+ *    "context_engine": { ... }}            // optional ContextEngineConfig
+ *
+ * `invoke` returns the ControllerOutput JSON (free with
+ * openjiuwen_owned_json_free). `stream` returns a stream handle; poll events
+ * with `openjiuwen_duplex_agent_stream_poll` (same event contract as
+ * `openjiuwen_agent_stream_poll`), free with
+ * `openjiuwen_duplex_agent_stream_free`. */
+OPENJIUWEN_API openjiuwen_status openjiuwen_duplex_agent_new(
+    openjiuwen_runtime* runtime,
+    const openjiuwen_agent_card* card,
+    openjiuwen_json_view config,
+    openjiuwen_duplex_agent** output,
+    openjiuwen_error* error);
+OPENJIUWEN_API openjiuwen_status openjiuwen_duplex_agent_invoke(
+    openjiuwen_duplex_agent* agent,
+    openjiuwen_json_view inputs,
+    const openjiuwen_invoke_options* options,
+    openjiuwen_owned_json* output,
+    openjiuwen_error* error);
+OPENJIUWEN_API openjiuwen_status openjiuwen_duplex_agent_stream(
+    openjiuwen_duplex_agent* agent,
+    openjiuwen_json_view inputs,
+    const openjiuwen_invoke_options* options,
+    openjiuwen_duplex_agent_stream** output,
+    openjiuwen_error* error);
+OPENJIUWEN_API void openjiuwen_duplex_agent_free(openjiuwen_duplex_agent* agent);
+
+OPENJIUWEN_API openjiuwen_status openjiuwen_duplex_agent_stream_poll(
+    openjiuwen_duplex_agent_stream* stream,
+    uint64_t timeout_ms,
+    openjiuwen_stream_event* output,
+    openjiuwen_error* error);
+OPENJIUWEN_API void openjiuwen_duplex_agent_stream_free(
+    openjiuwen_duplex_agent_stream* stream);
 
 OPENJIUWEN_API openjiuwen_status openjiuwen_agent_stream_poll(
     openjiuwen_agent_stream* stream,
@@ -582,6 +645,65 @@ OPENJIUWEN_API openjiuwen_status openjiuwen_a2a_client_discover_card(
 /* Releases the handle ONLY — never detaches. An attached remote agent
  * outlives the handle; call openjiuwen_a2a_client_detach to remove it. */
 OPENJIUWEN_API void openjiuwen_a2a_client_free(openjiuwen_a2a_client* client);
+
+/* ---- A2A remote ability exposure (方案一线 C) ----
+ *
+ * Threading: both functions BLOCK the calling thread until the core call
+ * returns; the same no-runtime-worker-thread rule as the A2A server/client
+ * surface applies (the internal block_on panics on a tokio worker thread).
+ *
+ * `local_agent_id` must name an agent already registered in the core duplex
+ * registry — i.e. created via `openjiuwen_duplex_agent_new` and not yet freed.
+ * `remote_agent_id` must name an already-attached remote agent (see
+ * `openjiuwen_a2a_client_attach`).
+ *
+ * `openjiuwen_a2a_expose_ability` registers the remote agent's card on the
+ * local agent's ability manager so the local planner can see and select the
+ * remote capability; it is idempotent (a repeated expose refreshes the card).
+ * `openjiuwen_a2a_remove_ability` removes a previously exposed card; an
+ * unknown (local, remote) pair fails with OPENJIUWEN_STATUS_NOT_FOUND.
+ * Detaching the remote agent cascades the removal automatically. */
+OPENJIUWEN_API openjiuwen_status openjiuwen_a2a_expose_ability(
+    openjiuwen_string_view local_agent_id,
+    openjiuwen_string_view remote_agent_id,
+    openjiuwen_error* error);
+OPENJIUWEN_API openjiuwen_status openjiuwen_a2a_remove_ability(
+    openjiuwen_string_view local_agent_id,
+    openjiuwen_string_view remote_agent_id,
+    openjiuwen_error* error);
+
+/* ---- A2A remote message (direct invoke / streaming invoke) ----
+ *
+ * Direct invocation of an attached remote agent, bypassing any local-agent
+ * planner. `agent_id` must name an already-attached remote agent (see
+ * openjiuwen_a2a_client_attach); an unknown id fails with
+ * OPENJIUWEN_STATUS_NOT_FOUND.
+ *
+ * `inputs` must be a JSON object (the A2A message key/value shape);
+ * `openjiuwen_a2a_remote_invoke` blocks the calling thread until the remote
+ * call returns (same no-runtime-worker-thread rule as the rest of the A2A
+ * surface) and writes the merged result object to `output` (free with
+ * openjiuwen_owned_json_free). `timeout_seconds <= 0` selects the core
+ * client default.
+ *
+ * `openjiuwen_a2a_remote_invoke_streaming` spawns the streaming task and
+ * returns immediately with a stream handle. The handle is the SAME type as
+ * `openjiuwen_react_agent_stream`'s: poll events with
+ * `openjiuwen_agent_stream_poll`, cancel with
+ * `openjiuwen_agent_stream_cancel`, free with `openjiuwen_agent_stream_free`.
+ * Event contract: CHUNK events carry the host-transformed A2A event payloads;
+ * the terminal event is COMPLETED (with the merged result object) or ERROR. */
+OPENJIUWEN_API openjiuwen_status openjiuwen_a2a_remote_invoke(
+    openjiuwen_string_view agent_id,
+    openjiuwen_json_view inputs,
+    double timeout_seconds,
+    openjiuwen_owned_json* output,
+    openjiuwen_error* error);
+OPENJIUWEN_API openjiuwen_status openjiuwen_a2a_remote_invoke_streaming(
+    openjiuwen_string_view agent_id,
+    openjiuwen_json_view inputs,
+    openjiuwen_agent_stream** output,
+    openjiuwen_error* error);
 
 #ifdef __cplusplus
 }

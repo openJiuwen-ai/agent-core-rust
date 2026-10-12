@@ -13,13 +13,12 @@ crate-type = ["cdylib", "staticlib", "rlib"]
 [dependencies]
 openjiuwen-core = { path = "../openjiuwen-core", default-features = false }
 async-trait = { workspace = true }
+# The A2A remote-invoke streaming bridge names `futures::channel::mpsc` types
+# (the core `A2aCapableRemoteAgent::invoke_streaming` sink) and drives the
+# receiver with `futures::StreamExt`.
+futures = { workspace = true }
 serde_json = { workspace = true }
 tokio = { workspace = true }
-
-[dev-dependencies]
-# Test-only: the prompt-hook end-to-end test stubs a
-# `BaseModelClient`, which needs the `Stream` trait.
-futures = { workspace = true }
 
 [features]
 default = ["max_level_debug"]

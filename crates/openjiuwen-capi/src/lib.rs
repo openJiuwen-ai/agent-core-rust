@@ -1,11 +1,14 @@
 //! Stable C ABI for `openjiuwen-core` plus header-only C++ wrappers.
 
+mod a2a_ability;
 mod a2a_client;
+mod a2a_message;
 mod a2a_server;
 mod abi;
 mod agent;
 mod callback_tool;
 mod component;
+mod duplex_agent;
 mod prompt_hook;
 mod registry;
 mod resource;
@@ -18,6 +21,7 @@ pub use a2a_server::OpenJiuwenA2aServer;
 pub use abi::*;
 pub use agent::{OpenJiuwenAgentStream, OpenJiuwenReactAgent};
 pub use component::OpenJiuwenComponent;
+pub use duplex_agent::{OpenJiuwenDuplexAgent, OpenJiuwenDuplexAgentStream};
 pub use prompt_hook::OpenJiuwenPromptHook;
 pub use runtime::OpenJiuwenRuntime;
 pub use workflow::OpenJiuwenWorkflow;
@@ -996,6 +1000,147 @@ mod tests {
             openjiuwen_error_free(&mut error);
         }
     }
+
+    #[test]
+    fn a2a_expose_ability_rejects_blank_and_unknown() {
+        unsafe {
+            let mut error = OpenJiuwenError::default();
+            let blank = b"  ";
+            let local = b"capi-abi-local-x";
+            let remote_missing = b"capi-abi-remote-missing";
+            let blank_view = OpenJiuwenStringView {
+                data: blank.as_ptr(),
+                size: blank.len(),
+            };
+            let local_view = OpenJiuwenStringView {
+                data: local.as_ptr(),
+                size: local.len(),
+            };
+            let missing_view = OpenJiuwenStringView {
+                data: remote_missing.as_ptr(),
+                size: remote_missing.len(),
+            };
+            // Blank ids are rejected with INVALID_ARGUMENT.
+            assert_eq!(
+                openjiuwen_a2a_expose_ability(blank_view, missing_view, &mut error),
+                STATUS_INVALID_ARGUMENT
+            );
+            assert_eq!(
+                openjiuwen_a2a_expose_ability(local_view, blank_view, &mut error),
+                STATUS_INVALID_ARGUMENT
+            );
+            assert_eq!(
+                openjiuwen_a2a_remove_ability(blank_view, missing_view, &mut error),
+                STATUS_INVALID_ARGUMENT
+            );
+            assert_eq!(
+                openjiuwen_a2a_remove_ability(local_view, blank_view, &mut error),
+                STATUS_INVALID_ARGUMENT
+            );
+            // Unknown remote / unknown pair: NOT_FOUND.
+            assert_eq!(
+                openjiuwen_a2a_expose_ability(local_view, missing_view, &mut error),
+                STATUS_NOT_FOUND
+            );
+            assert_eq!(
+                openjiuwen_a2a_remove_ability(local_view, missing_view, &mut error),
+                STATUS_NOT_FOUND
+            );
+            openjiuwen_error_free(&mut error);
+        }
+    }
+
+    #[test]
+    fn a2a_remote_invoke_rejects_blank_and_unknown() {
+        unsafe {
+            let mut error = OpenJiuwenError::default();
+            let blank = b"  ";
+            let missing = b"capi-abi-remote-missing";
+            let inputs = br#"{"query":"hi"}"#;
+            let blank_view = OpenJiuwenStringView {
+                data: blank.as_ptr(),
+                size: blank.len(),
+            };
+            let missing_view = OpenJiuwenStringView {
+                data: missing.as_ptr(),
+                size: missing.len(),
+            };
+            let inputs_view = OpenJiuwenJsonView {
+                data: inputs.as_ptr(),
+                size: inputs.len(),
+            };
+            let mut output = OpenJiuwenOwnedJson::default();
+            // Blank agent id: INVALID_ARGUMENT.
+            assert_eq!(
+                openjiuwen_a2a_remote_invoke(blank_view, inputs_view, 0.0, &mut output, &mut error),
+                STATUS_INVALID_ARGUMENT
+            );
+            // Unknown (not attached) agent id: NOT_FOUND.
+            assert_eq!(
+                openjiuwen_a2a_remote_invoke(missing_view, inputs_view, 0.0, &mut output, &mut error),
+                STATUS_NOT_FOUND
+            );
+            assert!(output.data.is_null());
+            // Non-object inputs: INVALID_ARGUMENT.
+            let array = br#"[1,2]"#;
+            let array_view = OpenJiuwenJsonView {
+                data: array.as_ptr(),
+                size: array.len(),
+            };
+            assert_eq!(
+                openjiuwen_a2a_remote_invoke(missing_view, array_view, 0.0, &mut output, &mut error),
+                STATUS_NOT_FOUND,
+                "not-attached check runs before the inputs shape check"
+            );
+            openjiuwen_error_free(&mut error);
+        }
+    }
+
+    #[test]
+    fn a2a_remote_invoke_streaming_rejects_blank_and_unknown() {
+        unsafe {
+            let mut error = OpenJiuwenError::default();
+            let blank = b"  ";
+            let missing = b"capi-abi-remote-missing";
+            let inputs = br#"{"query":"hi"}"#;
+            let blank_view = OpenJiuwenStringView {
+                data: blank.as_ptr(),
+                size: blank.len(),
+            };
+            let missing_view = OpenJiuwenStringView {
+                data: missing.as_ptr(),
+                size: missing.len(),
+            };
+            let inputs_view = OpenJiuwenJsonView {
+                data: inputs.as_ptr(),
+                size: inputs.len(),
+            };
+            let mut stream = ptr::null_mut();
+            // Blank agent id: INVALID_ARGUMENT.
+            assert_eq!(
+                openjiuwen_a2a_remote_invoke_streaming(
+                    blank_view,
+                    inputs_view,
+                    &mut stream,
+                    &mut error
+                ),
+                STATUS_INVALID_ARGUMENT
+            );
+            assert!(stream.is_null());
+            // Unknown (not attached) agent id: NOT_FOUND.
+            assert_eq!(
+                openjiuwen_a2a_remote_invoke_streaming(
+                    missing_view,
+                    inputs_view,
+                    &mut stream,
+                    &mut error
+                ),
+                STATUS_NOT_FOUND
+            );
+            assert!(stream.is_null());
+            openjiuwen_error_free(&mut error);
+        }
+    }
 }
 
 // ---------------------------------------------------------------------------
@@ -1483,6 +1628,133 @@ pub unsafe extern "C" fn openjiuwen_workflow_run_stream(
 }
 
 // ---------------------------------------------------------------------------
+// DuplexReActAgent (A2A 互联场景)
+//
+// Handle over the core duplex agent: `new` builds + registers the agent into
+// the duplex registry, `invoke`/`stream` drive the controller, `free` removes
+// from the registry. Configuration (model / system_prompt / max_iterations /
+// llm_streaming) is baked in at `new` time via the config JSON — the core
+// ReactRuntimeConfig has no post-construction entry point, so there is no
+// separate `configure` call.
+// ---------------------------------------------------------------------------
+
+#[no_mangle]
+pub unsafe extern "C" fn openjiuwen_duplex_agent_new(
+    runtime: *mut OpenJiuwenRuntime,
+    card: *const OpenJiuwenAgentCard,
+    config: OpenJiuwenJsonView,
+    output: *mut *mut OpenJiuwenDuplexAgent,
+    error: *mut OpenJiuwenError,
+) -> i32 {
+    boundary(error, || {
+        let runtime = runtime.as_ref().ok_or_else(|| invalid("runtime is null"))?;
+        let card = card.as_ref().ok_or_else(|| invalid("agent card is null"))?;
+        let output = output
+            .as_mut()
+            .ok_or_else(|| invalid("duplex agent output is null"))?;
+        *output = ptr::null_mut();
+        let agent = duplex_agent::new(&runtime.inner, card, config)
+            .map_err(|e| (STATUS_INVALID_ARGUMENT, e))?;
+        *output = Box::into_raw(Box::new(agent));
+        Ok(STATUS_OK)
+    })
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn openjiuwen_duplex_agent_invoke(
+    agent: *mut OpenJiuwenDuplexAgent,
+    inputs: OpenJiuwenJsonView,
+    options: *const OpenJiuwenInvokeOptions,
+    output: *mut OpenJiuwenOwnedJson,
+    error: *mut OpenJiuwenError,
+) -> i32 {
+    boundary(error, || {
+        let agent = agent.as_ref().ok_or_else(|| invalid("agent is null"))?;
+        let value = duplex_agent::invoke(agent, inputs, options.as_ref())
+            .map_err(|message| (STATUS_INTERNAL_ERROR, message))?;
+        write_json(output, &value).map_err(|e| (STATUS_INTERNAL_ERROR, e))?;
+        Ok(STATUS_OK)
+    })
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn openjiuwen_duplex_agent_stream(
+    agent: *mut OpenJiuwenDuplexAgent,
+    inputs: OpenJiuwenJsonView,
+    options: *const OpenJiuwenInvokeOptions,
+    output: *mut *mut OpenJiuwenDuplexAgentStream,
+    error: *mut OpenJiuwenError,
+) -> i32 {
+    boundary(error, || {
+        let agent = agent.as_ref().ok_or_else(|| invalid("agent is null"))?;
+        let output = output
+            .as_mut()
+            .ok_or_else(|| invalid("stream output is null"))?;
+        *output = ptr::null_mut();
+        let stream = duplex_agent::stream(agent, inputs, options.as_ref())
+            .map_err(|e| (STATUS_INVALID_JSON, e))?;
+        *output = Box::into_raw(Box::new(stream));
+        Ok(STATUS_OK)
+    })
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn openjiuwen_duplex_agent_free(agent: *mut OpenJiuwenDuplexAgent) {
+    if !agent.is_null() {
+        let agent = *Box::from_raw(agent);
+        duplex_agent::free(agent);
+    }
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn openjiuwen_duplex_agent_stream_poll(
+    stream: *mut OpenJiuwenDuplexAgentStream,
+    timeout_ms: u64,
+    output: *mut OpenJiuwenStreamEvent,
+    error: *mut OpenJiuwenError,
+) -> i32 {
+    boundary(error, || {
+        let stream = stream.as_ref().ok_or_else(|| invalid("stream is null"))?;
+        let output = output
+            .as_mut()
+            .ok_or_else(|| invalid("event output is null"))?;
+        free_owned_json(&mut output.payload);
+        let receiver = stream.receiver.lock().map_err(|_| {
+            (
+                STATUS_INTERNAL_ERROR,
+                "stream receiver lock poisoned".to_string(),
+            )
+        })?;
+        let message = if timeout_ms == 0 {
+            receiver
+                .recv()
+                .map_err(|_| (STATUS_CLOSED, "stream closed".to_string()))?
+        } else {
+            match receiver.recv_timeout(Duration::from_millis(timeout_ms)) {
+                Ok(message) => message,
+                Err(std::sync::mpsc::RecvTimeoutError::Timeout) => return Ok(STATUS_TIMEOUT),
+                Err(std::sync::mpsc::RecvTimeoutError::Disconnected) => {
+                    return Ok(STATUS_CLOSED)
+                }
+            }
+        };
+        output.struct_size = std::mem::size_of::<OpenJiuwenStreamEvent>() as u32;
+        output.type_ = message.type_;
+        output.payload = owned_json(&message.payload).map_err(|e| (STATUS_INTERNAL_ERROR, e))?;
+        Ok(STATUS_OK)
+    })
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn openjiuwen_duplex_agent_stream_free(
+    stream: *mut OpenJiuwenDuplexAgentStream,
+) {
+    if !stream.is_null() {
+        drop(Box::from_raw(stream));
+    }
+}
+
+// ---------------------------------------------------------------------------
 // A2A server (SoftBus + HTTP A2A 方案一, 线 B)
 //
 // Thin wrapper over the core axum A2A server: `new` validates/stores config,
@@ -1643,6 +1915,141 @@ pub unsafe extern "C" fn openjiuwen_a2a_client_discover_card(
         let body =
             a2a_client::discover_card(&endpoint).map_err(|message| (STATUS_INTERNAL_ERROR, message))?;
         write_json_bytes(output, &body).map_err(|message| (STATUS_INVALID_JSON, message))?;
+        Ok(STATUS_OK)
+    })
+}
+
+// ---------------------------------------------------------------------------
+// A2A remote ability exposure (方案一线 C)
+//
+// Handle-less wrappers over the core expose/remove entries: `local_agent_id`
+// must name an agent already registered in the duplex registry (created via
+// `openjiuwen_duplex_agent_new`), `remote_agent_id` must name an
+// already-attached remote agent (see `openjiuwen_a2a_client_attach`). Both
+// block the calling thread on the shared runtime; the same
+// no-runtime-worker-thread rule as the rest of the A2A surface applies.
+// ---------------------------------------------------------------------------
+
+#[no_mangle]
+pub unsafe extern "C" fn openjiuwen_a2a_expose_ability(
+    local_agent_id: OpenJiuwenStringView,
+    remote_agent_id: OpenJiuwenStringView,
+    error: *mut OpenJiuwenError,
+) -> i32 {
+    boundary(error, || {
+        let local_agent_id = string_from_view(local_agent_id)
+            .map_err(|message| (STATUS_INVALID_ARGUMENT, message))?;
+        let remote_agent_id = string_from_view(remote_agent_id)
+            .map_err(|message| (STATUS_INVALID_ARGUMENT, message))?;
+        if local_agent_id.trim().is_empty() {
+            return Err(invalid("a2a expose_ability: local_agent_id must not be empty"));
+        }
+        if remote_agent_id.trim().is_empty() {
+            return Err(invalid("a2a expose_ability: remote_agent_id must not be empty"));
+        }
+        a2a_ability::expose_ability(&local_agent_id, &remote_agent_id)
+            .map_err(|message| (STATUS_NOT_FOUND, message))?;
+        Ok(STATUS_OK)
+    })
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn openjiuwen_a2a_remove_ability(
+    local_agent_id: OpenJiuwenStringView,
+    remote_agent_id: OpenJiuwenStringView,
+    error: *mut OpenJiuwenError,
+) -> i32 {
+    boundary(error, || {
+        let local_agent_id = string_from_view(local_agent_id)
+            .map_err(|message| (STATUS_INVALID_ARGUMENT, message))?;
+        let remote_agent_id = string_from_view(remote_agent_id)
+            .map_err(|message| (STATUS_INVALID_ARGUMENT, message))?;
+        if local_agent_id.trim().is_empty() {
+            return Err(invalid("a2a remove_ability: local_agent_id must not be empty"));
+        }
+        if remote_agent_id.trim().is_empty() {
+            return Err(invalid("a2a remove_ability: remote_agent_id must not be empty"));
+        }
+        a2a_ability::remove_ability(&local_agent_id, &remote_agent_id)
+            .map_err(|message| (STATUS_NOT_FOUND, message))?;
+        Ok(STATUS_OK)
+    })
+}
+
+// ---------------------------------------------------------------------------
+// A2A remote message (direct invoke / streaming invoke)
+//
+// Handle-less entry points over the core remote-agent registry
+// (`get_remote_agent`): `agent_id` must name an already-attached remote agent.
+// `remote_invoke` blocks the calling thread on the shared runtime (same
+// no-runtime-worker-thread rule as the rest of the A2A surface);
+// `remote_invoke_streaming` spawns the streaming task and returns
+// immediately, so it is callable from any thread. The streaming handle is the
+// existing `OpenJiuwenAgentStream`: poll with `openjiuwen_agent_stream_poll`,
+// cancel with `openjiuwen_agent_stream_cancel`, free with
+// `openjiuwen_agent_stream_free`.
+// ---------------------------------------------------------------------------
+
+#[no_mangle]
+pub unsafe extern "C" fn openjiuwen_a2a_remote_invoke(
+    agent_id: OpenJiuwenStringView,
+    inputs: OpenJiuwenJsonView,
+    timeout_seconds: f64,
+    output: *mut OpenJiuwenOwnedJson,
+    error: *mut OpenJiuwenError,
+) -> i32 {
+    boundary(error, || {
+        let agent_id =
+            string_from_view(agent_id).map_err(|message| (STATUS_INVALID_ARGUMENT, message))?;
+        if agent_id.trim().is_empty() {
+            return Err(invalid("a2a remote_invoke: agent_id must not be empty"));
+        }
+        let inputs = json_from_view(inputs).map_err(|message| (STATUS_INVALID_JSON, message))?;
+        let value = a2a_message::remote_invoke(&agent_id, inputs, timeout_seconds)
+            .map_err(|message| {
+                let status = if message.contains("is not attached") {
+                    STATUS_NOT_FOUND
+                } else if message.contains("must be a JSON object") {
+                    STATUS_INVALID_ARGUMENT
+                } else {
+                    STATUS_INTERNAL_ERROR
+                };
+                (status, message)
+            })?;
+        write_json(output, &value).map_err(|message| (STATUS_INTERNAL_ERROR, message))?;
+        Ok(STATUS_OK)
+    })
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn openjiuwen_a2a_remote_invoke_streaming(
+    agent_id: OpenJiuwenStringView,
+    inputs: OpenJiuwenJsonView,
+    output: *mut *mut OpenJiuwenAgentStream,
+    error: *mut OpenJiuwenError,
+) -> i32 {
+    boundary(error, || {
+        let agent_id =
+            string_from_view(agent_id).map_err(|message| (STATUS_INVALID_ARGUMENT, message))?;
+        if agent_id.trim().is_empty() {
+            return Err(invalid("a2a remote_invoke_streaming: agent_id must not be empty"));
+        }
+        let output = output
+            .as_mut()
+            .ok_or_else(|| invalid("stream output is null"))?;
+        *output = ptr::null_mut();
+        let inputs = json_from_view(inputs).map_err(|message| (STATUS_INVALID_JSON, message))?;
+        let stream = a2a_message::remote_invoke_streaming(&agent_id, inputs).map_err(|message| {
+            let status = if message.contains("is not attached") {
+                STATUS_NOT_FOUND
+            } else if message.contains("must be a JSON object") {
+                STATUS_INVALID_ARGUMENT
+            } else {
+                STATUS_INTERNAL_ERROR
+            };
+            (status, message)
+        })?;
+        *output = Box::into_raw(Box::new(stream));
         Ok(STATUS_OK)
     })
 }
