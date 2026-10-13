@@ -144,7 +144,7 @@ mod napi_duplex_interaction_surface {
 #![allow(dead_code)]
 
 use super::*;
-use crate::helpers::{extract_string, napi_error_json, napi_ok_json};
+use crate::napi_helpers::{extract_string, napi_error_json, napi_ok_json};
 use crate::napi_error_codes::{ERR_DUPLEX_HANDLER, ERR_DUPLEX_PAYLOAD};
 use crate::{
     napi_callback_info, napi_env, napi_get_cb_info, napi_get_undefined, napi_status, napi_value,
@@ -321,8 +321,8 @@ unsafe extern "C" fn cancel_push_call_js_cb(
     }
     let push = Box::from_raw(data as *mut CancelPush);
     let argv = [
-        crate::helpers::new_string(env, &push.remote_agent_id),
-        crate::helpers::new_string(env, &push.a2a_task_id),
+        crate::napi_helpers::new_string(env, &push.remote_agent_id),
+        crate::napi_helpers::new_string(env, &push.a2a_task_id),
     ];
     call_cb_with(env, js_callback, &argv);
 }
@@ -346,14 +346,14 @@ unsafe extern "C" fn reply_bind_call_js_cb(
     }
     let push = Box::from_raw(data as *mut ReplyBindPush);
     let second = match &push.react_task_id {
-        Some(s) => crate::helpers::new_string(env, s),
+        Some(s) => crate::napi_helpers::new_string(env, s),
         None => {
             let mut u: napi_value = std::ptr::null_mut();
             let _ = napi_get_undefined(env, &mut u);
             u
         }
     };
-    let argv = [crate::helpers::new_string(env, &push.reply_id), second];
+    let argv = [crate::napi_helpers::new_string(env, &push.reply_id), second];
     call_cb_with(env, js_callback, &argv);
 }
 
@@ -373,7 +373,7 @@ unsafe extern "C" fn stream_task_call_js_cb(
         return;
     }
     let push = Box::from_raw(data as *mut StreamTaskPush);
-    let argv = [crate::helpers::new_string(env, &push.stream_task_id)];
+    let argv = [crate::napi_helpers::new_string(env, &push.stream_task_id)];
     call_cb_with(env, js_callback, &argv);
 }
 

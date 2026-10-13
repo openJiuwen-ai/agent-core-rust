@@ -116,7 +116,7 @@ pub(crate) fn clear_custom_model_bridge() -> usize {
 #[cfg(target_env = "ohos")]
 mod napi_custom_model_surface {
     use super::*;
-    use crate::helpers::{extract_string, napi_error_json, new_string};
+    use crate::napi_helpers::{extract_string, napi_error_json, new_string};
     use crate::{
         c_void, napi_call_function, napi_call_threadsafe_function, napi_create_int32,
         napi_create_string_utf8, napi_create_threadsafe_function, napi_env, napi_get_global,

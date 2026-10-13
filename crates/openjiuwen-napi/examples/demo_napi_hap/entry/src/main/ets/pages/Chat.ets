@@ -40,7 +40,7 @@ struct Chat {
 
       // agentConfigure(agentId, configJson) — embeds the LLM client; the agent
       // lazily builds the Model on first agentInvoke/agentStream (ensure_llm in
-      // react_agent.rs).
+      // napi_react_agent.rs).
       jiuwen.agentConfigure(AGENT_ID, buildAgentConfig());
       // Attach MCP tools. Each streamable_http server: mcpCreate (sync, no
       // I/O) → mcpAttachToAgentAsync(connects + lists tools + registers each

@@ -1,4 +1,5 @@
-//! True streaming bridge (M3): Rust pushes `OutputSchema` chunks into ArkTS
+//! Agent stream NAPI surface (M3): the true streaming bridge — Rust pushes
+//! `OutputSchema` chunks into ArkTS
 //! incrementally via a `napi_threadsafe_function`, instead of collecting them
 //! all and returning once (M2's `invoke` style).
 //!
@@ -66,9 +67,9 @@ use openjiuwen_core::session::OutputSchema;
 // ohos-gated `stream_cb`; the host build compiles them out, so conditional
 // allow. `get_react_agent` is likewise only in the ohos-gated surface.
 #[cfg_attr(not(target_env = "ohos"), allow(unused_imports))]
-use crate::helpers::{extract_optional_string, extract_string, napi_error_json, new_string};
+use crate::napi_helpers::{extract_optional_string, extract_string, napi_error_json, new_string};
 #[cfg_attr(not(target_env = "ohos"), allow(unused_imports))]
-use crate::registry::get_react_agent;
+use crate::napi_registry::get_react_agent;
 #[cfg_attr(not(target_env = "ohos"), allow(unused_imports))]
 use crate::TOKIO_RUNTIME;
 
@@ -113,7 +114,7 @@ impl StreamChunk {
 
 /// Parse the `stream`/`invoke` inputs JSON `{"query":"..."}` and return the
 /// query string. Lenient — bad JSON → empty object, missing `query` → `""`.
-/// (Shared shape with `react_agent::parse_query`; kept here so the stream path
+/// (Shared shape with `napi_react_agent::parse_query`; kept here so the stream path
 /// is self-contained. Mirrors jni `react_agent.rs:249-251`.)
 #[cfg_attr(not(target_env = "ohos"), allow(dead_code))]
 pub(crate) fn parse_stream_query(inputs_str: &str) -> String {
@@ -173,7 +174,7 @@ mod tests {
 // ============================================================
 
 #[cfg(target_env = "ohos")]
-mod napi_stream_surface {
+mod agent_stream_surface {
 #![allow(dead_code)]
 
 use super::*;
@@ -414,7 +415,7 @@ async fn enqueue_nonblocking(tsfn: NapiThreadsafeFunction, chunk: StreamChunk) {
 /// handle itself between threads is safe — it is just an address.
 struct SendPtr(*mut c_void);
 unsafe impl Send for SendPtr {}
-} // end mod napi_stream_surface (ohos-gated)
+} // end mod agent_stream_surface (ohos-gated)
 
 /// Build the `napi_property_descriptor` for `stream` so `module_init` can
 /// register it alongside the M2 methods. Only meaningful under OHOS (the
@@ -425,7 +426,7 @@ pub fn stream_property_descriptor() -> crate::napi_property_descriptor {
         // B01: `stream` → `agentStream` (spec §3: `single_agent` 门面域前缀 `agent`).
         utf8name: b"agentStream\0".as_ptr() as *const c_char,
         name: std::ptr::null_mut(),
-        method: Some(napi_stream_surface::stream_cb),
+        method: Some(agent_stream_surface::stream_cb),
         getter: None,
         setter: None,
         value: std::ptr::null_mut(),

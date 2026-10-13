@@ -192,7 +192,7 @@ use crate::{
     napi_create_int64, napi_get_cb_info, napi_get_value_int32, napi_callback_info, napi_env,
     napi_value, napi_status,
 };
-use crate::helpers::{extract_string, new_string};
+use crate::napi_helpers::{extract_string, new_string};
 use crate::TOKIO_RUNTIME;
 
 /// Read up to `N` positional args from cb_info (same helper as sysop).
@@ -458,7 +458,7 @@ pub unsafe extern "C" fn mcp_attach_to_agent_cb(
     let Some(client) = mcp_get(h) else {
         return new_string(env, &mcp_err_json("MCP client not found"));
     };
-    let Some(agent_arc) = crate::registry::get_react_agent(&agent_id) else {
+    let Some(agent_arc) = crate::napi_registry::get_react_agent(&agent_id) else {
         return new_string(
             env,
             &mcp_err_json_with(
@@ -601,7 +601,7 @@ pub unsafe extern "C" fn mcp_attach_to_agent_async_cb(
         );
         return new_string(env, r#"{"result_type":"started"}"#);
     };
-    let Some(agent_arc) = crate::registry::get_react_agent(&agent_id) else {
+    let Some(agent_arc) = crate::napi_registry::get_react_agent(&agent_id) else {
         let err = mcp_err_json_with(
             &format!("Agent {} not found", agent_id),
             crate::napi_error_codes::ERR_AGENT_NOT_FOUND,
@@ -652,7 +652,7 @@ pub unsafe extern "C" fn mcp_attach_to_agent_async_cb(
     // Uses async `lock().await` so no thread is blocked — critical to stay off
     // the OHOS ANR threshold. The tsfn handle is `Copy` + `Send`; it crosses the
     // `.await` boundary ONLY via the `deliver_mcp_summary` helper (which wraps
-    // the raw pointer in a `SendPtr`, exactly like `napi_stream::enqueue_nonblock-
+    // the raw pointer in a `SendPtr`, exactly like `napi_agent_stream::enqueue_nonblock-
     // ing`), so the spawn future stays `Send`. The raw `tsfn.0` is touched solely
     // in the non-`await` release call below (mirrors the stream path).
     crate::TOKIO_RUNTIME.spawn(async move {
@@ -671,7 +671,7 @@ pub unsafe extern "C" fn mcp_attach_to_agent_async_cb(
 
 /// Deliver the summary JSON to `onDone` via the tsfn without blocking the
 /// worker: nonblocking call, retry on queue-full (yields to let the main
-/// thread drain). Mirrors `napi_stream::enqueue_nonblocking` (the only legal
+/// thread drain). Mirrors `napi_agent_stream::enqueue_nonblocking` (the only legal
 /// way to touch a raw tsfn pointer across an `.await` is to wrap it in a
 /// `Send` newtype like `SendPtr`). The heap `Box<String>` transfers to the
 /// tsfn machinery on success (freed by `mcp_attach_call_js_cb`); on queue-full
@@ -704,7 +704,7 @@ async fn deliver_mcp_summary(tsfn: crate::NapiThreadsafeFunction, summary: Strin
 /// `String` in-flight to the tsfn. The pointer is moved into the tsfn machinery
 /// on a successful `napi_call_threadsafe_function` (freed by
 /// `mcp_attach_call_js_cb`); until then it stays privately owned and may cross
-/// an `.await` in the retry loop. Mirrors `napi_stream::SendPtr`.
+/// an `.await` in the retry loop. Mirrors `napi_agent_stream::SendPtr`.
 #[cfg(target_env = "ohos")]
 struct SendPtr(*mut c_void);
 #[cfg(target_env = "ohos")]

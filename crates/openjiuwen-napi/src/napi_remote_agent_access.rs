@@ -280,7 +280,7 @@ use crate::{
     napi_threadsafe_function_call_mode, napi_threadsafe_function_release_mode, napi_value,
     NapiThreadsafeFunction, NAPI_AUTO_LENGTH,
 };
-use crate::helpers::{extract_optional_string, extract_string, new_string};
+use crate::napi_helpers::{extract_optional_string, extract_string, new_string};
 use crate::TOKIO_RUNTIME;
 
 unsafe fn read_args(env: napi_env, info: napi_callback_info, argv: &mut [napi_value]) -> usize {

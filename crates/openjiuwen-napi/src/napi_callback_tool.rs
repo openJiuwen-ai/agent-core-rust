@@ -64,9 +64,9 @@ pub(crate) struct ToolInvokePayload {
 }
 
 /// Parse a tool-call JSON string into a `ToolCard` (shared shape with M2's
-/// `react_agent::parse_tool_card` — factored here so `addCallbackTool` and
+/// `napi_react_agent::parse_tool_card` — factored here so `addCallbackTool` and
 /// `addTool` build cards identically). Field defaults mirror jni
-/// `react_agent.rs:449-456`: `name`→"", `id`→defaults to `name`,
+/// `napi_react_agent.rs:449-456`: `name`→"", `id`→defaults to `name`,
 /// `description`→"", `input_params`→`{}`.
 #[cfg_attr(not(target_env = "ohos"), allow(dead_code))]
 pub(crate) fn parse_callback_tool_card(tc_str: &str) -> ToolCard {
@@ -109,8 +109,8 @@ use crate::{
 };
 use std::os::raw::c_char;
 
-use crate::helpers::{extract_string, napi_error_json, new_string};
-use crate::registry::get_react_agent;
+use crate::napi_helpers::{extract_string, napi_error_json, new_string};
+use crate::napi_registry::get_react_agent;
 // `ability_manager_mut` comes from the `BaseAgent` trait — must be in scope.
 use openjiuwen_core::agents::BaseAgent;
 
@@ -205,7 +205,7 @@ unsafe extern "C" fn tool_call_js_cb(
 
     // Extract the result: ArkTS returns a JSON string of the tool result.
     let result_value = if call_st == crate::napi_status::ok && !result.is_null() {
-        let result_str = crate::helpers::extract_string(env, result);
+        let result_str = crate::napi_helpers::extract_string(env, result);
         serde_json::from_str(&result_str).unwrap_or(serde_json::Value::Null)
     } else {
         serde_json::Value::Null

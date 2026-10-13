@@ -50,15 +50,15 @@ use crate::napi_env;
 /// whichever agent drop impls need the runtime will find it still alive (it's
 /// process-global). We do NOT `block_on` here — see the module safety note.
 pub unsafe extern "C" fn env_cleanup_cb(_arg: *mut std::ffi::c_void) {
-    // ReAct + controller agent registries (registry.rs). `clear` drops the
+    // ReAct + controller agent registries (napi_registry.rs). `clear` drops the
     // stored Arc<tokio::Mutex<...>> — the agent's Drop runs here (sync drop).
-    let _ = crate::registry::clear_react_agent_registry();
-    let _ = crate::registry::clear_controller_agent_registry();
+    let _ = crate::napi_registry::clear_react_agent_registry();
+    let _ = crate::napi_registry::clear_controller_agent_registry();
     // The M4 module registries. Each exposes a `clear_*` that drops its map.
     let _ = crate::napi_model::clear_model_registry();
     let _ = crate::napi_mcp::clear_mcp_registry();
     let _ = crate::napi_context_engine::clear_context_engine_registries();
-    let _ = crate::napi_a2a::clear_a2a_registries();
+    let _ = crate::napi_a2a_client::clear_a2a_registries();
     // B02: the a2a server tables (servers / host handlers / cached transport
     // handlers / in-flight stream sinks). Dropping a host handler releases the
     // tsfns wrapping its ArkTS callbacks.

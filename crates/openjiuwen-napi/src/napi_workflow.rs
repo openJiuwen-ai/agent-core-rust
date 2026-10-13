@@ -18,7 +18,7 @@
 //!
 //! # ⚠ 执行形态：B05 只暴露**异步**形态（本批最要紧的一条）
 //!
-//! `controller_agent.rs` 的模块注记已经把这条约束写死：控制器/agent 的同步 `invoke`
+//! `napi_controller_agent.rs` 的模块注记已经把这条约束写死：控制器/agent 的同步 `invoke`
 //! 在主线程 `block_on`，**此时主线程被占，tsfn 的 `call_js_cb` 永远不会触发**
 //! ⇒ 任何「引擎 await 宿主回调」的流程在同步 `invoke` 下**必然死锁**。
 //!
@@ -429,7 +429,7 @@ mod napi_workflow_surface {
 #![allow(dead_code)]
 
 use super::*;
-use crate::helpers::{
+use crate::napi_helpers::{
     extract_optional_string, extract_string, napi_error_json, napi_ok_json, napi_result_or_error,
     new_string,
 };

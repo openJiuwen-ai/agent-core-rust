@@ -180,11 +180,11 @@ mod controller_agent_surface {
 #![allow(dead_code)]
 
 use super::*;
-use crate::registry::{get_controller_agent, register_controller_agent, remove_controller_agent};
+use crate::napi_registry::{get_controller_agent, register_controller_agent, remove_controller_agent};
 use crate::{
     napi_get_cb_info, napi_status, napi_callback_info, napi_env, napi_value,
 };
-use crate::helpers::{extract_optional_string, extract_string, napi_error_json, napi_ok_json, napi_result_or_error, new_string};
+use crate::napi_helpers::{extract_optional_string, extract_string, napi_error_json, napi_ok_json, napi_result_or_error, new_string};
 use crate::TOKIO_RUNTIME;
 
 // B-class boundary code (spec §7): single home is `napi_error_codes`.
@@ -367,7 +367,7 @@ pub unsafe extern "C" fn controller_get_card_cb(env: napi_env, info: napi_callba
         "name": card.name(),
         "description": card.description(),
     });
-    crate::helpers::napi_ok_json(env, &card_json)
+    crate::napi_helpers::napi_ok_json(env, &card_json)
 }
 
 /// `controllerDestroy(agentId) -> void`. Idempotent (remove is idempotent).

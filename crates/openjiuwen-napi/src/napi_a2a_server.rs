@@ -636,7 +636,7 @@ mod napi_a2a_server_surface {
 #![allow(dead_code)]
 
 use super::*;
-use crate::helpers::{extract_string, napi_error_json, new_string};
+use crate::napi_helpers::{extract_string, napi_error_json, new_string};
 use crate::napi_error_codes::{
     ERR_A2A, ERR_A2A_ENV, ERR_A2A_SERVER_START, ERR_A2A_TASK_STORE, ERR_INVALID_JSON,
 };
