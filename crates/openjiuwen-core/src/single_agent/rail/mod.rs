@@ -38,10 +38,13 @@ use std::collections::HashMap;
 use async_trait::async_trait;
 use serde::{Deserialize, Serialize};
 
-use crate::tools::tool_card::ToolCard;
+use crate::single_agent::prompt_builder::PromptSection;
+use crate::tools::tool_card::{Tool, ToolCard};
 
+mod memory_rail;
 mod tool_call_inputs_with_meta;
 
+pub use memory_rail::MemoryRail;
 pub use tool_call_inputs_with_meta::ToolCallInputsWithMeta;
 
 // ---------------------------------------------------------------------------
@@ -459,6 +462,24 @@ pub trait AgentRail: Send + Sync {
     /// Mirrors Java `getTools()`.
     fn tools(&self) -> Vec<ToolCard> {
         Vec::new()
+    }
+
+    /// Executable tool instances owned by this rail.
+    fn tool_instances(&self) -> Vec<std::sync::Arc<dyn Tool>> {
+        Vec::new()
+    }
+
+    /// Static prompt sections contributed by this rail at registration time.
+    fn prompt_sections(&self) -> Vec<PromptSection> {
+        Vec::new()
+    }
+
+    /// Section names to remove when this rail is unregistered.
+    fn prompt_section_names(&self) -> Vec<String> {
+        self.prompt_sections()
+            .into_iter()
+            .map(|section| section.name)
+            .collect()
     }
 
     /// Lifecycle hook invoked on registration. Mirrors Java `init(agent)`.

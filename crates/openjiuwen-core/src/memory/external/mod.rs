@@ -5,9 +5,10 @@
 //! implement it. This batch ports two of the six (D8, §1.4.4): the
 //! self-provider [`OpenJiuwenMemoryProvider`], which drives this crate's own
 //! engine, and [`Mem0MemoryProvider`], which drives the mem0 service over REST.
-//! The other four (`agentarts` / `lakebase` / `openviking` / `jiuwen_memory`)
-//! bind vendor services and specialised SDKs and are out of scope; the
-//! interface is kept so a same-shaped batch can add them later.
+//! `agentarts` / `lakebase` / `openviking` stay out of scope.
+//! [`PluginMemoryProvider`] loads the dynamic `jiuwen_memory` plugin through
+//! `crate::plugin`. [`InMemoryMemoryProvider`] and [`HttpMemoryProvider`] are
+//! the in-process and generic HTTP backends used by the same agent rail.
 //!
 //! # Layout
 //!
@@ -26,11 +27,17 @@
 //! each file for its divergences.
 
 // —— 2026-10-11（C12 门面收窄）：组内子模块降 `pub(crate)`，沿用下方既有的平铺清单。 ——
+pub(crate) mod http_provider;
+pub(crate) mod in_memory_provider;
+pub(crate) mod plugin_provider;
 pub(crate) mod mem0_client;
 pub(crate) mod mem0_provider;
 pub(crate) mod openjiuwen_memory_provider;
 pub(crate) mod provider;
 
+pub use http_provider::HttpMemoryProvider;
+pub use in_memory_provider::InMemoryMemoryProvider;
+pub use plugin_provider::PluginMemoryProvider;
 pub use mem0_client::{HttpMem0Client, Mem0Client};
 pub use mem0_provider::Mem0MemoryProvider;
 pub use openjiuwen_memory_provider::OpenJiuwenMemoryProvider;

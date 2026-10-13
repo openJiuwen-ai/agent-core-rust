@@ -5,12 +5,15 @@ use libloading::Library;
 
 use super::super::builtin::{BuiltinContextEngine, BuiltinToolSearch};
 use super::super::plugin_sdk::{
-    ContextEngineVTable, ModelPolicySnapshot, PluginHandle, PluginKind, PluginStatus,
+    ContextEngineVTable, MemoryVTable, ModelPolicySnapshot, PluginHandle, PluginKind, PluginStatus,
     ToolSearchVTable,
 };
 use super::config::ContextResult;
 use super::error::PluginError;
-use super::external::{call_context_io, call_string_io, dispose_external};
+use super::external::{
+    call_context_io, call_memory_init, call_memory_output, call_memory_schemas, call_memory_sync,
+    call_memory_tool, call_string_io, dispose_external,
+};
 use std::ffi::CString;
 use std::os::raw::c_int;
 
@@ -168,6 +171,31 @@ impl LoadedPlugin {
             _ => None,
         }
     }
+
+    pub fn as_memory(&self) -> Option<MemoryPluginRef<'_>> {
+        match &self.inner {
+            LoadedPluginInner::External {
+                name,
+                kind,
+                handle,
+                call_lock,
+                ..
+            } if *kind == PluginKind::Memory => {
+                let handle_ref = unsafe { &**handle };
+                let vtable = handle_ref.vtable as *const MemoryVTable;
+                if vtable.is_null() {
+                    return None;
+                }
+                Some(MemoryPluginRef::External {
+                    name: name.as_str(),
+                    handle: handle_ref,
+                    vtable: unsafe { &*vtable },
+                    call_lock,
+                })
+            }
+            _ => None,
+        }
+    }
 }
 
 impl Drop for LoadedPlugin {
@@ -285,5 +313,107 @@ impl ToolSearchRef<'_> {
                 .tool_search(session_id, query)
                 .map_err(PluginError::Internal),
         }
+    }
+}
+
+pub enum MemoryPluginRef<'a> {
+    External {
+        name: &'a str,
+        handle: &'a PluginHandle,
+        vtable: &'a MemoryVTable,
+        call_lock: &'a Mutex<()>,
+    },
+}
+
+impl MemoryPluginRef<'_> {
+    pub fn initialize(
+        &self,
+        user_id: &str,
+        scope_id: &str,
+        session_id: &str,
+    ) -> Result<(), PluginError> {
+        let Self::External {
+            name,
+            handle,
+            vtable,
+            call_lock,
+        } = self;
+        let Some(init) = vtable.initialize else {
+            return Ok(());
+        };
+        let _guard = call_lock
+            .lock()
+            .map_err(|e| PluginError::Internal(e.to_string()))?;
+        call_memory_init(name, handle, init, user_id, scope_id, session_id)
+    }
+
+    pub fn prefetch(&self, query: &str) -> Result<String, PluginError> {
+        let Self::External {
+            name,
+            handle,
+            vtable,
+            call_lock,
+        } = self;
+        let _guard = call_lock
+            .lock()
+            .map_err(|e| PluginError::Internal(e.to_string()))?;
+        call_memory_output(name, handle, "prefetch", vtable.prefetch, query)
+    }
+
+    pub fn sync_turn(&self, user_msg: &str, assistant_msg: &str) -> Result<(), PluginError> {
+        let Self::External {
+            name,
+            handle,
+            vtable,
+            call_lock,
+        } = self;
+        let _guard = call_lock
+            .lock()
+            .map_err(|e| PluginError::Internal(e.to_string()))?;
+        call_memory_sync(
+            name,
+            handle,
+            "sync_turn",
+            vtable.sync_turn,
+            user_msg,
+            assistant_msg,
+        )
+    }
+
+    pub fn handle_tool_call(
+        &self,
+        tool_name: &str,
+        args: &serde_json::Value,
+    ) -> Result<String, PluginError> {
+        let Self::External {
+            name,
+            handle,
+            vtable,
+            call_lock,
+        } = self;
+        let _guard = call_lock
+            .lock()
+            .map_err(|e| PluginError::Internal(e.to_string()))?;
+        call_memory_tool(
+            name,
+            handle,
+            "handle_tool_call",
+            vtable.handle_tool_call,
+            tool_name,
+            &serde_json::to_string(args).map_err(|e| PluginError::Internal(e.to_string()))?,
+        )
+    }
+
+    pub fn tool_schemas(&self) -> Result<String, PluginError> {
+        let Self::External {
+            name,
+            handle,
+            vtable,
+            call_lock,
+        } = self;
+        let _guard = call_lock
+            .lock()
+            .map_err(|e| PluginError::Internal(e.to_string()))?;
+        call_memory_schemas(name, handle, "tool_schemas", vtable.tool_schemas)
     }
 }

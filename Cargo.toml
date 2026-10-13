@@ -11,6 +11,7 @@ members = [
     "plugins/context/other",
     "plugins/context/jiuwen",
     "plugins/tool_search/jiuwen",
+    "plugins/memory/jiuwen",
 ]
 
 [workspace.package]

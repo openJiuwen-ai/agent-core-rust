@@ -54,5 +54,5 @@ pub use config::{
 };
 pub use error::PluginError;
 pub use external::LoadedPluginLibrary;
-pub use instance::{ContextEngineRef, LoadedPlugin, ToolSearchRef};
+pub use instance::{ContextEngineRef, LoadedPlugin, MemoryPluginRef, ToolSearchRef};
 pub use manager::PluginManager;
