@@ -484,6 +484,7 @@ impl Embedding for DeterministicEmbedding {
 
 // ---- face 5: the SQL handle ----
 
+#[cfg(feature = "store-sqlite")]
 pub use super::db::sqlite::SqliteDbStore;
 
 // ---- face 6: the message store ----

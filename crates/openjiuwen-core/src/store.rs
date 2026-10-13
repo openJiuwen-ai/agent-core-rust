@@ -79,5 +79,5 @@ pub(crate) mod vector;
 /// 2026-10-11（C07 门面收窄）：本文件是**集成测试**（只能见 `pub` 项），而它用的
 /// 七个面已转 `pub(crate)` ⇒ 按 §7 的同类处置整文件内迁为单元测试模块。
 /// 文件内容一行未改，仅 import 前缀 `openjiuwen_core::store::` → `crate::store::`。
-#[cfg(test)]
+#[cfg(all(test, feature = "store-sqlite"))]
 mod default_stack_tests;

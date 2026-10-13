@@ -41,8 +41,10 @@
 //!    all-or-nothing shape but passes the statements in one call so the
 //!    implementation can hold one connection.
 
+#[cfg(feature = "store-sqlite")]
 pub mod sqlite;
 
+#[cfg(feature = "store-sqlite")]
 pub use sqlite::SqliteDbStore;
 
 use std::collections::BTreeMap;

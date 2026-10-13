@@ -48,7 +48,8 @@
 //! the storage mechanism is — `structure-rules` §7.2. `memory` consumes them
 //! from there (L2 → L1).
 //! The other two edges stay here: [`memory_events`] and
-//! [`lite::workspace_view`].
+//! `lite::workspace_view`（`lite` 随 `memory-lite` 刀出图，故此处用代码体
+//! 而非 intra-doc 链接）。
 //!
 //! Two faces are *not* in `crate::store`, deliberately: the graph engine's
 //! `MemoryGraphStore` is graph-only vocabulary and stays in [`graph`] (W batch
@@ -102,6 +103,11 @@ pub mod dreaming;
 pub mod errors;
 pub mod external;
 pub mod graph;
+// 随 `memory-lite` 刀（§3.2）：本模块是 `rusqlite` 的**独立**生产落点
+// （`lite/manager.rs` 自建 sqlite 索引，不经 `store` 面），故随本刀进图——
+// 这一条是 P2 把 `rusqlite` optional 化的必要条件（L0/L1 都不带本刀）。
+// 与 `plugin` 同款：能力面在 crate 内零生产消费方，随刀出图不动任何调用点。
+#[cfg(feature = "memory-lite")]
 pub mod lite;
 pub mod long_term;
 pub mod long_term_memory_contract;

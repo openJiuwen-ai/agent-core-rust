@@ -41,6 +41,7 @@ pub mod real_redis_backend;
 pub mod redis_client_factory;
 pub mod redis_kv_text_util;
 pub mod redis_store;
+#[cfg(feature = "store-sqlite")]
 pub mod sqlite;
 pub mod value;
 
@@ -50,5 +51,6 @@ pub use in_process::{Clock, InProcessRedisClient, ManualClock, SystemClock};
 pub use pipeline::{KvOp, KvPipelineExecutor, KvStorePipeline};
 pub use real_redis_backend::{BackendError, RealRedisBackend, RedisBackend};
 pub use redis_store::RedisStore;
+#[cfg(feature = "store-sqlite")]
 pub use sqlite::{SqliteKVStore, SqliteKVStoreProvider};
 pub use value::RedisValue;

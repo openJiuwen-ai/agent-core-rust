@@ -75,7 +75,12 @@ base64 = "0.22"
 # rusqlite: SQLite KV store backend for the persistence checkpointer
 # (session/checkpointer). `bundled` libsqlite3-sys is compiled in via the
 # workspace dep so the host needs no system libsqlite3.
-rusqlite = { workspace = true }
+# **随 `store-sqlite` 刀 optional 化（§4.4 修订七）**：L0 的 128MB 预算要求
+# 把 `libsqlite3_sys` 整块移出依赖图。生产落点六处（另有 `memory-lite` 一处，
+# 见 memory 组）——`store/kv/sqlite.rs`、`store/db/sqlite.rs`、
+# `store/checkpoint/persistence.rs` 的 sqlite tier、`single_agent/runtime/store.rs`
+# 的 `SqliteSessionStore`（已拆 `store_sqlite.rs`），合作启用本刀。
+rusqlite = { workspace = true, optional = true }
 # notify / fs2: the two local facilities of the lite memory engine
 # (memory/lite/manager.rs, D12) — a file watcher for `sync.watch` and an
 # advisory file lock for the cross-process rebuild. See the workspace manifest.
@@ -128,7 +133,13 @@ tokio = { workspace = true, features = ["test-util"] }
 # PyO3 (maturin):
 #   maturin develop --release --no-default-features --features max_level_info
 # Runtime override (default debug):  RUST_LOG=info | warn | error | off | trace
-default = ["max_level_debug", "duplex"]
+#
+# `store-sqlite`（二级刀）列在此**不是**把它变成用户档位，而是**保持今天的行为**：
+# P2 起 `rusqlite` 随该刀 optional，而 `memory/long_term`、`memory/external` 的一批
+# **单元测试**直接构造 sqlite 后端（`#[cfg(all(test, feature = "store-sqlite"))]`）。
+# 不列它，默认档 `cargo test` 会静默跳过这批测试。**P8 把 `default` 改为 `full` 后
+# 此行由 `full → store → store-sqlite` 覆盖，届时删掉。**
+default = ["max_level_debug", "duplex", "store-sqlite"]
 # ═════════════════════════════════════════════════════════════════════════════
 # 两级 feature 体系（《jiuwen-core-feature切分-方案与计划》§3；P0 底座定调，§6）
 #
@@ -147,8 +158,9 @@ default = ["max_level_debug", "duplex"]
 # 故不在此声明（§3.1 注②）。`graph` 同样不声明——它折进 `workflow` 的闭包
 # （§3.1 表内唯一「消费方只 1 刀」的折叠案例）。
 #
-# 与今天的行为关系：`default = ["max_level_debug", "duplex"]` **原样保留** ⇒ 默认
-# 档语义不变（debug 日志上限 + duplex 面）。`duplex` 沿用**现名**：§3.1 注③ 已决
+# 与今天的行为关系：`default` **原样保留**（P2 起另加 `store-sqlite`，见该行注释
+# —— 同样为保持今天的行为）⇒ 默认档语义不变（debug 日志上限 + duplex 面）。
+# `duplex` 沿用**现名**：§3.1 注③ 已决
 # 改名 `duplex_agent`，但 §6 把改名连同那 9 处调用点排在 **P5 同一批**，此处不动。
 # ═════════════════════════════════════════════════════════════════════════════
 
@@ -225,14 +237,16 @@ tools-rest = ["tools-core"]
 # store 组（§3.2 双轴：面 × 后端）
 store-core = []
 store-inmemory = ["store-core"]
-store-sqlite = ["store-core"]
+store-sqlite = ["store-core", "dep:rusqlite"]
 store-redis = ["store-core"]
 store-net = ["store-core"]
 # memory 组（§3.2；组内依赖是 §3.3 的样例边）
 memory-core = []
 memory-longterm = ["memory-core"]
 memory-graph = ["memory-core"]
-memory-lite = ["memory-core", "memory-longterm"]  # coding_memory_tool_ops.rs:66 真取 long_term
+# memory-lite 另带 `dep:rusqlite`：`lite/manager.rs` 是 rusqlite 的**独立**生产
+# 落点（自建 sqlite 索引，不经 `store` 面）。不带它则本刀单独选中时缺 rusqlite。
+memory-lite = ["memory-core", "memory-longterm", "dep:rusqlite"]  # coding_memory_tool_ops.rs:66 真取 long_term
 memory-external = ["memory-core"]
 memory-external-openjiuwen = ["memory-external", "memory-longterm"]
 memory-dreaming = ["memory-core"]
