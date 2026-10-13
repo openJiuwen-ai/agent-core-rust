@@ -340,7 +340,7 @@ use crate::{
     napi_callback_info, napi_create_int64, napi_env, napi_get_cb_info, napi_get_value_int64,
     napi_status, napi_value,
 };
-use crate::helpers::{extract_string, new_string};
+use crate::napi_helpers::{extract_string, new_string};
 
 unsafe fn read_args(
     env: napi_env,

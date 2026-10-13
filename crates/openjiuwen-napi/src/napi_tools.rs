@@ -52,7 +52,7 @@ pub(crate) fn parse_tool_card(card_json: &str) -> Option<ToolCard> {
 }
 
 /// Apply the two fallbacks the host-facing registration path applies
-/// (`react_agent::parse_tool_card`): a blank `id` falls back to `name`, and an
+/// (`napi_react_agent::parse_tool_card`): a blank `id` falls back to `name`, and an
 /// absent (`null`) `input_params` becomes `{}`. The result is exactly the card
 /// core would hold after `agentAddTool`, which is what makes this face a
 /// faithful preview rather than a second, divergent parser.
@@ -175,7 +175,7 @@ mod napi_tools_surface {
 
 use super::*;
 
-use crate::helpers::{extract_string, napi_error_json, napi_ok_json};
+use crate::napi_helpers::{extract_string, napi_error_json, napi_ok_json};
 use crate::napi_error_codes::ERR_TOOL_PAYLOAD;
 use crate::{napi_env, napi_status, napi_value};
 

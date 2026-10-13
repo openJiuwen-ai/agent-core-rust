@@ -46,12 +46,12 @@ use openjiuwen_core::agents::ReActAgent;
 use openjiuwen_core::agents::ReActAgentConfig;
 
 #[cfg_attr(not(target_env = "ohos"), allow(unused_imports))]
-use crate::helpers::{
+use crate::napi_helpers::{
     extract_optional_string, extract_string, napi_error_json, napi_ok_json, napi_result_or_error,
     new_string,
 };
 #[cfg_attr(not(target_env = "ohos"), allow(unused_imports))]
-use crate::registry::{get_react_agent, register_react_agent, remove_react_agent};
+use crate::napi_registry::{get_react_agent, register_react_agent, remove_react_agent};
 #[cfg_attr(not(target_env = "ohos"), allow(unused_imports))]
 use crate::{
     napi_callback_info, napi_env, napi_get_cb_info, napi_value, napi_property_descriptor,
@@ -197,7 +197,7 @@ pub unsafe extern "C" fn create_react_agent_cb(
         // Not enough args — return empty string (create can't express a
         // structured error to ArkTS without a JSON contract; the caller
         // treats an empty id as failure).
-        return crate::helpers::new_string(env, "");
+        return crate::napi_helpers::new_string(env, "");
     }
     let id_str = extract_string(env, argv[0]);
     let name_str = extract_string(env, argv[1]);
@@ -307,12 +307,12 @@ pub unsafe extern "C" fn get_card_cb(env: napi_env, info: napi_callback_info) ->
     let mut argv: [napi_value; 1] = [std::ptr::null_mut(); 1];
     let argc = read_args(env, info, &mut argv);
     if argc < 1 {
-        return crate::helpers::new_string(env, "{}");
+        return crate::napi_helpers::new_string(env, "{}");
     }
     let agent_id = extract_string(env, argv[0]);
     let agent_arc = get_react_agent(&agent_id);
     if agent_arc.is_none() {
-        return crate::helpers::new_string(env, "{}");
+        return crate::napi_helpers::new_string(env, "{}");
     }
     let agent_arc = agent_arc.unwrap();
     let agent = agent_arc.blocking_lock();
@@ -502,7 +502,7 @@ pub unsafe extern "C" fn register_skill_cb(
 }
 
 // Re-export the callbacks at module scope so lib.rs can name them as
-// `react_agent::napi_callbacks::create_react_agent_cb` etc. when building the
+// `napi_react_agent::napi_callbacks::create_react_agent_cb` etc. when building the
 // property-descriptor table. (Kept behind the ohos gate because the fns
 // reference NAPI symbols.)
 } // end mod napi_callbacks (ohos-gated)

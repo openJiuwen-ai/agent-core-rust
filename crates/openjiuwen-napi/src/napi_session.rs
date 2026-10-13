@@ -148,7 +148,7 @@ use openjiuwen_core::duplexagent::delegation::SupersededHostTaskStore;
 use openjiuwen_core::duplexagent::stream::agent_stream_session_support::ensure_stream_modes;
 use openjiuwen_core::session::{AgentSessionApi, StreamMode, TaskScopedAgentSessionApi};
 
-use crate::helpers::{
+use crate::napi_helpers::{
     extract_optional_string, extract_string, napi_error_json, napi_ok_json, napi_result_or_error,
     new_string,
 };

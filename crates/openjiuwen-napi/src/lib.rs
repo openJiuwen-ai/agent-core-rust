@@ -49,17 +49,17 @@
 // for host `cargo check`/`cargo test`. Mirrors the jni crate's module layout
 // (`crates/openjiuwen-jni/src/lib.rs:7-20`), minus the M3+/M4+ modules.
 // ============================================================
-mod registry;
-mod helpers;
+mod napi_registry;
+mod napi_helpers;
 mod napi_error_codes;
-mod react_agent;
+mod napi_react_agent;
 mod napi_agent_stream;
 mod napi_callback_tool;
 mod napi_sysop;
 mod napi_model;
 mod napi_runner;
 mod napi_mcp;
-mod controller_agent;
+mod napi_controller_agent;
 mod napi_context_engine;
 mod napi_a2a_client;
 mod napi_a2a_server;
@@ -83,7 +83,7 @@ mod napi_remote_agent_access;
 // ArkTS callers expect synchronous return, so every NAPI method that drives
 // a core async fn (`invoke`/`stream`) `block_on`s against this runtime.
 // Mirrors `crates/openjiuwen-jni/src/lib.rs:55-58` (TOKIO_RUNTIME) exactly.
-// `pub` so `react_agent::invoke_cb` can reach it via `crate::TOKIO_RUNTIME`.
+// `pub` so `napi_react_agent::invoke_cb` can reach it via `crate::TOKIO_RUNTIME`.
 // ============================================================
 lazy_static::lazy_static! {
     pub static ref TOKIO_RUNTIME: tokio::runtime::Runtime =
@@ -297,7 +297,7 @@ extern "C" {
     /// Read a UTF-8 string value into a buffer. Two-pass: pass `buf=null,
     /// bufsize=0` to query the byte length (incl. NUL) via `result`; then
     /// allocate and pass `bufsize=len`, get bytes-written (excl. NUL) in
-    /// `result`. M2 uses this in `helpers::extract_string`.
+    /// `result`. M2 uses this in `napi_helpers::extract_string`.
     pub fn napi_get_value_string_utf8(
         env: napi_env,
         value: napi_value,
@@ -484,7 +484,7 @@ use super::*;
 /// `napi_module` static + constructor stay explicit and auditable.
 ///
 /// Agent surface: `agentCreate`, `agentConfigure`, `agentInvoke`, `agentGetCard`,
-/// `agentDestroy`, `agentAddTool` (from `react_agent::m2_property_descriptors()`),
+/// `agentDestroy`, `agentAddTool` (from `napi_react_agent::m2_property_descriptors()`),
 /// `agentStream` (`napi_agent_stream`), `agentAddCallbackTool` (`napi_callback_tool`).
 ///
 /// napi surface names follow《openjiuwen-napi 接口规范》§2/§3 (`<域前缀><动词><名词>`,
@@ -502,7 +502,7 @@ pub(crate) unsafe extern "C" fn module_init(env: napi_env, exports: napi_value) 
     crate::napi_log::register_hilog_logger();
     // Agent domain — sync ReAct surface (six descriptors).
     let mut props: Vec<napi_property_descriptor> =
-        crate::react_agent::m2_property_descriptors();
+        crate::napi_react_agent::m2_property_descriptors();
     // tsfn-backed async agent surface: agentStream + agentAddCallbackTool.
     props.push(crate::napi_agent_stream::stream_property_descriptor());
     props.push(crate::napi_callback_tool::add_callback_tool_property_descriptor());
@@ -515,7 +515,7 @@ pub(crate) unsafe extern "C" fn module_init(env: napi_env, exports: napi_value) 
     // M4 mcp — MCP client lifecycle + tool calls (nine methods).
     props.extend(crate::napi_mcp::mcp_property_descriptors());
     // M4 controller-agent — controllerCreate/invoke/stream/getCard/destroy (five methods).
-    props.extend(crate::controller_agent::controller_agent_property_descriptors());
+    props.extend(crate::napi_controller_agent::controller_agent_property_descriptors());
     // M4 context-engine — contextEngine{Create,Dispose} + context* (sixteen methods).
     props.extend(crate::napi_context_engine::context_engine_property_descriptors());
     // M4 a2a client — a2aCreate/SendMessage/GetTask/CancelTask/Destroy +

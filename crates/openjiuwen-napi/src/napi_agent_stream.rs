@@ -67,9 +67,9 @@ use openjiuwen_core::session::OutputSchema;
 // ohos-gated `stream_cb`; the host build compiles them out, so conditional
 // allow. `get_react_agent` is likewise only in the ohos-gated surface.
 #[cfg_attr(not(target_env = "ohos"), allow(unused_imports))]
-use crate::helpers::{extract_optional_string, extract_string, napi_error_json, new_string};
+use crate::napi_helpers::{extract_optional_string, extract_string, napi_error_json, new_string};
 #[cfg_attr(not(target_env = "ohos"), allow(unused_imports))]
-use crate::registry::get_react_agent;
+use crate::napi_registry::get_react_agent;
 #[cfg_attr(not(target_env = "ohos"), allow(unused_imports))]
 use crate::TOKIO_RUNTIME;
 
@@ -114,7 +114,7 @@ impl StreamChunk {
 
 /// Parse the `stream`/`invoke` inputs JSON `{"query":"..."}` and return the
 /// query string. Lenient — bad JSON → empty object, missing `query` → `""`.
-/// (Shared shape with `react_agent::parse_query`; kept here so the stream path
+/// (Shared shape with `napi_react_agent::parse_query`; kept here so the stream path
 /// is self-contained. Mirrors jni `react_agent.rs:249-251`.)
 #[cfg_attr(not(target_env = "ohos"), allow(dead_code))]
 pub(crate) fn parse_stream_query(inputs_str: &str) -> String {

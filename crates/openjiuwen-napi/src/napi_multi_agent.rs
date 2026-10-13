@@ -60,7 +60,7 @@
 //!
 //! * **会** ⇒ 只能 form A（spawn-后-立即返回，规范 §6.2）：`multiAgentInvokeAsync`
 //!   / `multiAgentStream` / `multiAgentSendAsync`。napi 没有 `AttachCurrentThread`
-//!   （见 `controller_agent.rs:39-49` 的死锁注记），主线程 `block_on` 时 tsfn 的
+//!   （见 `napi_controller_agent.rs:39-49` 的死锁注记），主线程 `block_on` 时 tsfn 的
 //!   `call_js_cb` 永不触发——团队里每个 agent 的模型调用都可能是宿主注册的自定义模型。
 //! * **不会** ⇒ 同步面可安全 `block_on`：`Create`（建实例 + 登记成员）、`Start`/`Stop`
 //!   （总线起停）、`Subscribe`/`Unsubscribe`（订阅表插入/删除）、`Publish`（入队即返回，
@@ -646,7 +646,7 @@ mod napi_multi_agent_surface {
 #![allow(dead_code)]
 
 use super::*;
-use crate::helpers::{
+use crate::napi_helpers::{
     extract_optional_string, extract_string, napi_error_json, napi_ok_json, napi_result_or_error,
     new_string,
 };

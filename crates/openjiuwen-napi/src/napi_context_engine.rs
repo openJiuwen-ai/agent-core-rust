@@ -52,7 +52,7 @@ pub(crate) struct ContextEntry {
     /// held across the `.await` while they run (processors may call
     /// `Model::invoke`). A std mutex held across an `await` that yields
     /// would deadlock or panic. Mirrors the two-stage locking documented in
-    /// `registry.rs` (the agent registries use the same tokio-Mutex pattern).
+    /// `napi_registry.rs` (the agent registries use the same tokio-Mutex pattern).
     #[cfg_attr(not(target_env = "ohos"), allow(dead_code))]
     pub context: Arc<tokio::sync::Mutex<ModelContext>>,
     pub session_id: String,
@@ -239,7 +239,7 @@ use crate::{
     napi_get_cb_info, napi_get_value_bool, napi_get_value_int32, napi_status,
     napi_callback_info, napi_env, napi_value,
 };
-use crate::helpers::{extract_string, napi_error_json, new_string};
+use crate::napi_helpers::{extract_string, napi_error_json, new_string};
 use crate::TOKIO_RUNTIME;
 
 // B-class boundary codes (spec §7): single home is `napi_error_codes`.
@@ -461,7 +461,7 @@ pub unsafe extern "C" fn ce_context_get_messages_cb(
     };
     let msgs = entry.context.blocking_lock().get_messages().to_vec();
     let v = serde_json::to_value(&msgs).unwrap_or(serde_json::Value::Null);
-    crate::helpers::napi_ok_json(env, &v)
+    crate::napi_helpers::napi_ok_json(env, &v)
 }
 
 /// `ceAddMessages(handle, messagesJson) -> JSON string` (the appended msgs).
@@ -556,7 +556,7 @@ pub unsafe extern "C" fn ce_context_pop_messages_cb(
         ctx.pop_messages(n, with_history)
     };
     let v = serde_json::to_value(&popped).unwrap_or(serde_json::Value::Null);
-    crate::helpers::napi_ok_json(env, &v)
+    crate::napi_helpers::napi_ok_json(env, &v)
 }
 
 /// `ceClearMessages(handle, withHistory) -> void`.
@@ -624,7 +624,7 @@ pub unsafe extern "C" fn ce_context_statistic_cb(
         build_stats(&ctx)
     };
     let v = serde_json::to_value(&stats).unwrap_or(serde_json::Value::Null);
-    crate::helpers::napi_ok_json(env, &v)
+    crate::napi_helpers::napi_ok_json(env, &v)
 }
 
 /// `ceGetContextWindow(handle, systemMsgsJson, toolsJson, windowSizeJson,
@@ -720,7 +720,7 @@ pub unsafe extern "C" fn ce_context_compress_cb(
         ctx.compress_context(pt_ref, &mut kwargs).await
     });
     let v = serde_json::to_value(&result).unwrap_or(serde_json::Value::Null);
-    crate::helpers::napi_ok_json(env, &v)
+    crate::napi_helpers::napi_ok_json(env, &v)
 }
 
 /// `contextHasProcessor(processorType) -> 1|0`.
@@ -736,7 +736,7 @@ pub unsafe extern "C" fn context_has_processor_cb(
     let mut argv: [napi_value; 1] = [std::ptr::null_mut(); 1];
     let argc = read_args(env, info, &mut argv);
     if argc < 1 {
-        return crate::helpers::napi_error_json(
+        return crate::napi_helpers::napi_error_json(
             env,
             "contextHasProcessor requires (processorType)",
             ERR_CONTEXT_NOT_FOUND,

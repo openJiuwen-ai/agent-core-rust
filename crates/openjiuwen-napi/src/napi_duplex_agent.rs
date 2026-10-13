@@ -13,7 +13,7 @@
 //!
 //! # Why the **core** registry, not a napi-local one
 //!
-//! `single_agent` / `controller` have napi-local registries in `registry.rs`
+//! `single_agent` / `controller` have napi-local registries in `napi_registry.rs`
 //! (they were the first two surfaces and predate the sunk core registry). The
 //! duplex agent registers into **core's** `duplexagent::agent_registry`
 //! instead, for two reasons:
@@ -286,7 +286,7 @@ mod napi_duplex_surface {
 #![allow(dead_code)]
 
 use super::*;
-use crate::helpers::{
+use crate::napi_helpers::{
     extract_optional_string, extract_string, napi_error_json, napi_ok_json, napi_result_or_error,
     new_string,
 };
@@ -454,8 +454,8 @@ unsafe extern "C" fn frame_call_js_cb(
         return;
     }
     let frame = Box::from_raw(data as *mut Frame);
-    let type_val = crate::helpers::new_string(env, &frame.type_);
-    let payload_val = crate::helpers::new_string(env, &frame.payload);
+    let type_val = crate::napi_helpers::new_string(env, &frame.type_);
+    let payload_val = crate::napi_helpers::new_string(env, &frame.payload);
     let mut global: napi_value = std::ptr::null_mut();
     let mut result: napi_value = std::ptr::null_mut();
     let _ = crate::napi_get_global(env, &mut global);
@@ -496,12 +496,12 @@ unsafe extern "C" fn live_push_call_js_cb(
         return;
     }
     let push = Box::from_raw(data as *mut LivePush);
-    let s = crate::helpers::new_string(env, &push.session_id);
-    let c = crate::helpers::new_string(env, &push.tool_call_id);
-    let n = crate::helpers::new_string(env, &push.tool_name);
-    let d = crate::helpers::new_string(env, &push.delta);
+    let s = crate::napi_helpers::new_string(env, &push.session_id);
+    let c = crate::napi_helpers::new_string(env, &push.tool_call_id);
+    let n = crate::napi_helpers::new_string(env, &push.tool_name);
+    let d = crate::napi_helpers::new_string(env, &push.delta);
     let style = match &push.display_style {
-        Some(st) => crate::helpers::new_string(env, st),
+        Some(st) => crate::napi_helpers::new_string(env, st),
         None => {
             let mut u: napi_value = std::ptr::null_mut();
             let _ = napi_get_undefined(env, &mut u);
@@ -661,7 +661,7 @@ pub unsafe extern "C" fn duplex_add_tool_cb(env: napi_env, info: napi_callback_i
         );
     }
     let agent_id = extract_string(env, argv[0]);
-    let card = crate::react_agent::parse_tool_card(&extract_string(env, argv[1]));
+    let card = crate::napi_react_agent::parse_tool_card(&extract_string(env, argv[1]));
     let tool_name = card.name().to_string();
 
     let Some(arc) = get_duplex_react_agent(&agent_id) else {

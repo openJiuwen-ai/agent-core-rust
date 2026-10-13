@@ -262,7 +262,7 @@ mod napi_memory_surface {
 
 use super::*;
 
-use crate::helpers::{extract_string, napi_error_json, napi_ok_json, napi_result_or_error};
+use crate::napi_helpers::{extract_string, napi_error_json, napi_ok_json, napi_result_or_error};
 use crate::napi_error_codes::{ERR_MEMORY_HANDLE, ERR_MEMORY_PAYLOAD};
 use crate::{napi_env, napi_status, napi_value};
 

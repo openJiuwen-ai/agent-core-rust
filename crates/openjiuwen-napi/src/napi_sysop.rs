@@ -189,7 +189,7 @@ use crate::{
     napi_create_int64, napi_get_cb_info, napi_get_value_bool, napi_get_value_int32,
     napi_get_value_int64, napi_callback_info, napi_env, napi_value, napi_status,
 };
-use crate::helpers::{extract_string, new_string};
+use crate::napi_helpers::{extract_string, new_string};
 use crate::TOKIO_RUNTIME;
 
 /// Read up to `N` positional args from cb_info (same helper as react_agent).

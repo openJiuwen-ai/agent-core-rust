@@ -7,7 +7,7 @@
 //! - Outer `Arc<Mutex<HashMap<…>>>` — the registry handle, lockable cheaply.
 //! - Inner value `Arc<tokio::sync::Mutex<ReActAgent>>` — a **tokio** mutex, NOT
 //!   `std::sync::Mutex`. The agent is locked inside `.await` calls in
-//!   `invoke` (`react_agent.rs`); a std mutex would deadlock or panic across
+//!   `invoke` (`napi_react_agent.rs`); a std mutex would deadlock or panic across
 //!   an `.await` boundary. Sync methods (`configure`/`getCard`/`addTool`) use
 //!   `blocking_lock()` on this same tokio mutex, which is safe from a
 //!   non-async context.
@@ -40,7 +40,7 @@ lazy_static::lazy_static! {
 /// `Arc<tokio::sync::Mutex<…>>`. Overwrites any prior entry with the same id.
 ///
 /// `dead_code` on non-ohos: the only non-test consumer is the ohos-gated
-/// `react_agent::napi_callbacks` module; host tests exercise the roundtrip.
+/// `napi_react_agent::napi_callbacks` module; host tests exercise the roundtrip.
 #[cfg_attr(not(target_env = "ohos"), allow(dead_code))]
 pub fn register_react_agent(id: &str, agent: ReActAgent) {
     let mut registry = REACT_AGENT_REGISTRY.lock().unwrap();

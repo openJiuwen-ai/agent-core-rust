@@ -97,7 +97,7 @@ pub(crate) fn generate_workflow_key(workflow_id: &str, workflow_version: &str) -
 }
 
 /// Parse a tool-card JSON into a `ToolCard` (shared shape with
-/// `react_agent::parse_tool_card`). Host-testable.
+/// `napi_react_agent::parse_tool_card`). Host-testable.
 #[cfg_attr(not(target_env = "ohos"), allow(dead_code))]
 pub(crate) fn parse_runner_tool_card(tc_str: &str) -> ToolCard {
     let tc_value: serde_json::Value = serde_json::from_str(tc_str)
@@ -345,11 +345,11 @@ use openjiuwen_core::agents::BaseAgent;
 use crate::napi_callback_tool::napi_callback_tool_surface::{
     create_tsfn, NapiCallbackTool,
 };
-use crate::registry::{get_controller_agent, get_react_agent};
+use crate::napi_registry::{get_controller_agent, get_react_agent};
 use crate::{
     napi_get_cb_info, napi_get_value_bool, napi_status, napi_callback_info, napi_env, napi_value,
 };
-use crate::helpers::{extract_optional_string, extract_string, napi_error_json, napi_ok_json, napi_result_or_error, new_string};
+use crate::napi_helpers::{extract_optional_string, extract_string, napi_error_json, napi_ok_json, napi_result_or_error, new_string};
 use crate::TOKIO_RUNTIME;
 
 // B-class boundary code (spec §7): single home is `napi_error_codes`.
@@ -703,7 +703,7 @@ unsafe fn get_bool(env: napi_env, v: napi_value) -> bool {
 // and retire what it registered. All three read `Runner::global()`'s
 // `ResourceMgr` behind its `tokio::sync::RwLock` — a pure storage lock with no
 // host callback behind it, so the sync form is deadlock-free (the same criterion
-// B06/B08 used; see `controller_agent.rs:39-49` for the rule).
+// B06/B08 used; see `napi_controller_agent.rs:39-49` for the rule).
 //
 // `runnerAddResource` is deliberately **not** ported: adding a model / agent /
 // team needs a live Rust object (a `Model`, an `AgentFactory`), which no JSON

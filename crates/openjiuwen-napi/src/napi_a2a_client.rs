@@ -62,7 +62,7 @@ static NEXT_ID: AtomicU64 = AtomicU64::new(1);
 lazy_static::lazy_static! {
     /// Client registry: handle → `Arc<dyn A2aClient>`. Std `Mutex` (clone the
     /// Arc out, drop the lock before any `.await` — mirrors the crate's
-    /// handle-registry convention; see `registry.rs` / `napi_mcp.rs`).
+    /// handle-registry convention; see `napi_registry.rs` / `napi_mcp.rs`).
     #[cfg_attr(not(target_env = "ohos"), allow(dead_code))]
     static ref A2A_REGISTRY: Arc<std::sync::Mutex<HashMap<u64, Arc<dyn A2aClient>>>> =
         Arc::new(std::sync::Mutex::new(HashMap::new()));
@@ -267,7 +267,7 @@ use crate::{
     napi_callback_info, napi_env, napi_get_cb_info, napi_get_value_double,
     napi_get_value_int64, napi_status, napi_value,
 };
-use crate::helpers::{extract_string, napi_error_json, new_string};
+use crate::napi_helpers::{extract_string, napi_error_json, new_string};
 use crate::TOKIO_RUNTIME;
 
 // A2A boundary error code — `120400`. B-class codes live in one place
@@ -394,7 +394,7 @@ pub unsafe extern "C" fn a2a_send_message_cb(env: napi_env, info: napi_callback_
         Ok(text) => {
             // {"output": text} — matches Java A2aEventResultMerger's output field.
             let v = serde_json::json!({ "output": text });
-            crate::helpers::napi_ok_json(env, &v)
+            crate::napi_helpers::napi_ok_json(env, &v)
         }
         Err(e) => napi_error_json(env, &format!("sendMessage failed: {}", e.message()), ERR_A2A),
     }
