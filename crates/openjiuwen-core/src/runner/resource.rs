@@ -21,7 +21,9 @@ use crate::tools::tool_card::Tool;
 use crate::tools::tool_info::ToolInfo;
 use crate::common::result::{Error as RError, Ok as ROk, Result as RResult};
 use crate::common::{tags_match, TagMatchStrategy};
+#[cfg(feature = "multi_agent")]
 use crate::multi_agent::schema::TeamCard;
+#[cfg(feature = "multi_agent")]
 use crate::multi_agent::team::BaseTeam;
 use crate::single_agent::agent_card::AgentCard;
 use crate::single_agent::base::BaseAgent;
@@ -239,7 +241,7 @@ impl AgentEntry {
 }
 
 // ---------------------------------------------------------------------------
-// Team factory + entry (M21)
+// Team factory + entry (M21)  —— 整块随 `multi_agent` 刀（§4.1）
 // ---------------------------------------------------------------------------
 
 /// Factory that produces a fresh team instance (Python `AgentTeamProvider` —
@@ -248,6 +250,7 @@ impl AgentEntry {
 /// Sibling of [`AgentFactory`] and defined the same way: in `multi_agent::team`
 /// (next to [`BaseTeam`](crate::multi_agent::BaseTeam)), re-exported here so
 /// `runner`'s existing team paths keep working.
+#[cfg(feature = "multi_agent")]
 pub use crate::multi_agent::team::TeamFactory;
 
 /// A registered team: its identity card + the factory that builds instances
@@ -256,12 +259,14 @@ pub use crate::multi_agent::team::TeamFactory;
 /// Note the card is a [`TeamCard`] (a *team*), which is what the Java facade
 /// calls an "agent group" — see the multi_agent plan §9.1; it is unrelated to
 /// the per-agent `GlobalAgentRegistry`.
+#[cfg(feature = "multi_agent")]
 #[derive(Clone)]
 pub struct TeamEntry {
     pub card: TeamCard,
     pub factory: TeamFactory,
 }
 
+#[cfg(feature = "multi_agent")]
 impl TeamEntry {
     pub fn new(card: TeamCard, factory: TeamFactory) -> Self {
         Self { card, factory }
@@ -327,6 +332,7 @@ pub struct ResourceMgr {
     /// Python `ResourceMgr.add_agent_team` (the Java facade name is
     /// `addAgentGroup`, hence the method names below; plan §9.1). Holds a
     /// [`TeamCard`] + a [`TeamFactory`], exactly like the `agents` slot.
+    #[cfg(feature = "multi_agent")]
     teams: TaggedRegistry<TeamEntry>,
     /// Model registry (mirrors Java `ResourceMgr` model registry). Dormant - no
     /// current Rust caller; `Model` is sunk to `models`, so the
@@ -352,6 +358,7 @@ impl ResourceMgr {
             tools: TaggedRegistry::new(),
             sys_operations: TaggedRegistry::new(),
             agents: TaggedRegistry::new(),
+            #[cfg(feature = "multi_agent")]
             teams: TaggedRegistry::new(),
             models: TaggedRegistry::new(),
             prompts: TaggedRegistry::new(),
@@ -694,15 +701,21 @@ impl ResourceMgr {
         ))
     }
 
-    // ---- Agent groups (teams) -------------------------------------------
-    //
-    // "Agent group" is the Java-facade name for a team; the metadata type is
-    // `TeamCard` (sunken with the multi_agent batch), so the three former
-    // `ConfigError` stubs became a real `TaggedRegistry<TeamEntry>` — the same
-    // shape as the `agents` slot, per the plan §9.1 writing precedent ("no
-    // net-new dormant types": only `TeamCard` + a team factory, both consumed
-    // by `Runner::run_agent_group*`).
+}
 
+// ---- Agent groups (teams) — 整块随 `multi_agent` 刀（§4.1）-----------------
+//
+// "Agent group" is the Java-facade name for a team; the metadata type is
+// `TeamCard` (sunken with the multi_agent batch), so the three former
+// `ConfigError` stubs became a real `TaggedRegistry<TeamEntry>` — the same
+// shape as the `agents` slot, per the plan §9.1 writing precedent ("no
+// net-new dormant types": only `TeamCard` + a team factory, both consumed
+// by `Runner::run_agent_group*`).
+//
+// 单独 `impl` 块以便一次性 cfg（同下方 MCP 面）：关掉 `multi_agent` 后
+// `Runner`/`ResourceMgr` 不再有团队面，L0/L1 出图。FFI 与集成测试走 `l2`/`full`。
+#[cfg(feature = "multi_agent")]
+impl ResourceMgr {
     /// Register a team factory under its card id with `tag` (mirrors Java
     /// `addAgentGroup(card, supplier, tag)` / Python `add_agent_team`).
     /// `tag` may be empty for the global bucket.
@@ -1145,6 +1158,7 @@ impl ResourceMgr {
         self.tools.clear();
         self.sys_operations.clear();
         self.agents.clear();
+        #[cfg(feature = "multi_agent")]
         self.teams.clear();
         self.models.clear();
         self.prompts.clear();

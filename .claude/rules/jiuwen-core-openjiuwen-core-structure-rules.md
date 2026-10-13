@@ -145,7 +145,7 @@ runner        --> multi_agent_bridge
 
 | 边 | 允许范围 / 边界 |
 |---|---|
-| 第 4 层**带内边** `duplexagent → single_agent`、`multi_agent → single_agent` | 第 4 层视为一个带，带内互引合法；**仅限编排必需的类型面**（编排方**自建 / 包装**实例，非经注册表取实例）。**尽量少、后续逐步收敛**。**判据按字面执行**：「端口消不掉类型依赖」——纯常量与便利包装一律走下沉或用本层自持，**不得**再援引本行。`multi_agent` 侧不横向再连 `duplexagent`。**带边界不外溢**：`duplexagent` / `single_agent` 不得引用 `multi_agent`（§6 断言九）；`single_agent` 也不得引用 `duplexagent`（§6 断言十六，**例外为文件级**：`single_agent/rail/mod.rs` 整文件除名——其中的 `AgentRef::as_duplex_host_agent` 随 `#[cfg(feature = "duplex")]` 门控，粗口径 grep 不剥 cfg） |
+| 第 4 层**带内边** `duplexagent → single_agent`、`multi_agent → single_agent` | 第 4 层视为一个带，带内互引合法；**仅限编排必需的类型面**（编排方**自建 / 包装**实例，非经注册表取实例）。**尽量少、后续逐步收敛**。**判据按字面执行**：「端口消不掉类型依赖」——纯常量与便利包装一律走下沉或用本层自持，**不得**再援引本行。`multi_agent` 侧不横向再连 `duplexagent`。**带边界不外溢**：`duplexagent` / `single_agent` 不得引用 `multi_agent`（§6 断言九）；`single_agent` 也不得引用 `duplexagent`（§6 断言十六，**例外为文件级**：`single_agent/rail/mod.rs` 整文件除名——其中的 `AgentRef::as_duplex_host_agent` 随 `#[cfg(feature = "duplex_agent")]` 门控，粗口径 grep 不剥 cfg） |
 | 第 1 层组内 `models → tools::tool_info` | **仅** `ToolInfo` / `McpToolInfo` 两型（模型侧必绑工具 schema：`ToolInfo` 即送给 LLM 的函数声明 `to_openai_tool()`）。这两个 schema 型按上游 Java 归属（`com.openjiuwen.core.foundation.tool.schema`）**留在 `tools`**，故不走"面下沉"。`crate::tools` 的其余面（`ToolCard` / `Tool` trait / `service_api` / `mcp`）**仍不得被 `models` 命名**；反向 `tools → models` 零，此边**不构成环** |
 | 第 2 层组内 `context → session` | **单向、无环**，且消费的是**接口**而非实现（`BaseSession` / `AgentSessionApi`）。依据「领域内必绑」——上下文引擎的执行面就是会话。反向 `session → context` 不允许。**边界**：`context → memory` 不在此豁免内 |
 | 第 1–2 层**基建面引用** `store → models`、`session → models` | 合法（`models` 属基建数据面：`BaseMessage` 等） |
@@ -292,9 +292,9 @@ grep -rnE "crate::single_agent" controller \
 
 # 断言十六：single_agent 不得命名 duplexagent
 # 例外为文件级：`single_agent/rail/mod.rs` 整文件除名——其中的 AgentRef::as_duplex_host_agent
-# 及其 override 随 `duplex` feature 门控（`#[cfg(feature = "duplex")]`），本层粗口径 grep 不剥 cfg。
-# 已知粗糙面：该文件内其余位置若出现 `crate::duplexagent` 亦不会被拦（留白——cfg 感知门禁待
-# P4 关 `duplexagent` 模块时一并做）。
+# 及其 override 随 `duplex_agent` feature 门控（`#[cfg(feature = "duplex_agent")]`），本层粗口径
+# grep 不剥 cfg。已知粗糙面：该文件内其余位置若出现 `crate::duplexagent` 亦不会被拦（留白——
+# P5 已把 `pub mod duplexagent;` 整模块门控，本文件的两处命中随之消失；cfg 感知门禁仍待需要时再做）。
 grep -rn 'crate::duplexagent' single_agent | grep -v -e 'single_agent/rail/mod.rs'
 
 # 断言十七：single_agent 不得命名 remote_agent_access

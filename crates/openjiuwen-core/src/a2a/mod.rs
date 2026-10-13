@@ -21,8 +21,9 @@
 //!   `*_chunk` artifact-id filtering convention nav/pc rely on).
 //! - [`server`]: axum-backed A2A server (for future agents that expose
 //!   themselves as A2A endpoints, like jiuwen_nav/pc).
-//! - [`stream_mapper`]: pure controller/react chunk → [`server::StreamResponse`]
-//!   mapping used by host A2A executors (JNI `RustA2aExecutor`).
+//! - `stream_mapper`（`pub(crate)` 别名，随 `a2a_server` 刀）：pure
+//!   controller/react chunk → [`server::StreamResponse`] mapping used by host A2A
+//!   executors (JNI `RustA2aExecutor`).
 //!
 //! ## Host bindings (same pattern as `tools::mcp`)
 //! - PyO3: `openjiuwen-py/src/a2a.rs` (`PyA2aClient` pyclass).
@@ -93,6 +94,8 @@ pub(crate) use client::merge::a2a_event_result_merger as event_merger;
 //    等）不变。 ——
 pub(crate) use server::a2a_agent_card_builder;
 pub(crate) use server::a2a_agent_card_builder as agent_card_builder;
+// 下面四组是 a2a server 的 duplex 宿主执行器一簇（随 `a2a_server` 刀，§4.6）。
+#[cfg(feature = "a2a_server")]
 pub(crate) use server::a2a_agent_handler;
 pub(crate) use server::a2a_request_context;
 pub(crate) use server::tasks::a2a_task_store;
@@ -100,13 +103,21 @@ pub(crate) use server::tasks::a2a_task_store as task_store;
 pub(crate) use server::tasks::redis_a2a_task_store;
 pub(crate) use server::registry::agent_registry_service;
 pub(crate) use server::transport::json_rpc_transport_wrapper;
+#[cfg(feature = "a2a_server")]
 pub(crate) use server::openjiuwen_a2a_agent_executor;
+#[cfg(feature = "a2a_server")]
 pub(crate) use server::openjiuwen_a2a_agent_executor as executor;
+#[cfg(feature = "a2a_server")]
 pub(crate) use server::runner_a2a_agent_handler;
+#[cfg(feature = "a2a_server")]
 pub(crate) use server::runner_a2a_agent_handler as duplex_agent_handler;
+#[cfg(feature = "a2a_server")]
 pub(crate) use server::stream::openjiuwen_a2a_agent_executor_mapper;
+#[cfg(feature = "a2a_server")]
 pub(crate) use server::stream::openjiuwen_a2a_agent_executor_mapper as stream_mapper;
+#[cfg(feature = "a2a_server")]
 pub(crate) use server::stream::openjiuwen_a2a_agent_executor_settle;
+#[cfg(feature = "a2a_server")]
 pub(crate) use server::stream::openjiuwen_a2a_agent_executor_settle as stream_settle;
 
 // —— 2026-10-11（C09 门面收窄）：client 面的五个根定义

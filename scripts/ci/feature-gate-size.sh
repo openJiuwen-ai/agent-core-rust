@@ -9,10 +9,11 @@
 #   这就是设备侧主口径（§2.4(b)），也是 §7.3「每档 × 每宿主」里「宿主」那一维。
 #
 #   本脚本当前钉的是**默认档**（各宿主 manifest 各自声明的 core features——
-#   四家一律 `default-features = false, features = ["duplex"]`，P8 起改为显式 `full`）。
-#   这是今天能编出来的线：**L0/L1 要到 P5 才能编过**（`duplex` 半刀尚缺 7 处调用点
-#   cfg，见 §6 P0 行的已知红），故 §8-7 原定的「先钉 `l0` 单线」改为先钉默认档、
-#   P5 后再补 L0/L1/L2 的线（回填待办记在 §8-7）。
+#   四家一律 `default-features = false, features = ["full"]`，P1.0 起；P8 再把档位显式化）。
+#   **L0/L1 自 P5 起已能编过**（`duplex_agent` 刀收口：`pub mod duplexagent;` 整模块门控 +
+#   runner 的 team 面随 `multi_agent` + a2a/server 的宿主执行器一簇随 `a2a_server`），
+#   故 §8-7 原定的「先钉 `l0` 单线」可续做——本脚本仍只钉默认档，L0/L1/L2 的线为后续回填
+#   （待办记在 §8-7）。
 #
 #   体积**不含符号表**：`[profile.release] strip = "symbols"`（P0.1）已在 profile 里，
 #   所以本线是 strip 后的线。strip 前的历史值见 §2.4(b) 第 4 条——

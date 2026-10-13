@@ -32,6 +32,12 @@ pub mod common;
 /// tree (`context/`, `pub(crate)` submodules).
 pub mod context;
 pub mod controller;
+// —— 分层 feature 刀（§3.1）：`duplexagent` 整模块随 `duplex_agent` 刀出图。
+//    provider 侧 `single_agent::rail::AgentRef::as_duplex_host_agent` 的定义/override
+//    同行门控（E 批 2026-10-10 落，见 `single_agent/rail/mod.rs`）；`duplexagent/`
+//    内 9 个调用点随本行消失，无需各自 cfg。关刀后 a2a/server 的宿主执行器一族
+//    也随之出图（`a2a_server` 声明式闭包带本刀）。 ——
+#[cfg(feature = "duplex_agent")]
 pub mod duplexagent;
 pub mod graph;
 // —— 2026-10-11（C06 门面收窄）：两个**进程级端口**不对外（清单文档 Q10）。
@@ -45,6 +51,10 @@ pub(crate) use global_resource_registry::tools as global_tool_registry;
 pub(crate) use global_resource_registry::models as global_model_registry;
 pub mod memory;
 pub mod models;
+// —— 分层 feature 刀（§3.1）：`multi_agent` 整模块随 `multi_agent` 刀出图。
+//    `runner` 的团队面（`ResourceMgr` 的 agent-group 注册表、`Runner::run_agent_group*`）
+//    同行门控（§4.1），关刀后 L0/L1 不再带团队编排。 ——
+#[cfg(feature = "multi_agent")]
 pub mod multi_agent;
 // —— 2026-10-11（C06 门面收窄）：B 类端口同 `global_resource_registry` 不对外
 //    ——安装自 `Runner::global()`，消费方只有 multi_agent 与 runner（皆 crate 内）。 ——

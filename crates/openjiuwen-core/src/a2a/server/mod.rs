@@ -1,23 +1,33 @@
 //! A2A server — mirrors Java `com.openjiuwen.extensions.a2a.server`.
 
 pub mod a2a_agent_card_builder;
+// —— 分层 feature 刀（§3.1 注③ / §4.6）：下面这一簇是 **a2a server 的 duplex 宿主
+//    agent 执行器**（`RustA2aExecutor` 的驱动链 + 它的流式 settle/map 助手 + 处理器
+//    抽象），直连 `crate::duplexagent`，故随 `a2a_server` 刀门控——`a2a_server` 的声明式
+//    闭包带 `duplex_agent`（Cargo.toml），故"有 server 必有 duplexagent"，不会出现残缺态。
+//    L0/L1 两刀皆无 ⇒ 整簇出图；L2/`full` 恒在。 ——
+#[cfg(feature = "a2a_server")]
 pub mod a2a_agent_handler;
 pub mod a2a_request_context;
 pub mod a2a_task_execution_registry;
 /// LF SDK axum listen/serve (`nativeServe`); no Spring/`OpenJiuwenA2aServer` twin.
 pub mod lf_axum_server;
 pub mod main_event_bus_processor_support;
+#[cfg(feature = "a2a_server")]
 pub mod openjiuwen_a2a_agent_executor;
 pub mod openjiuwen_a2a_request_handler;
 pub mod openjiuwen_a2a_server;
 pub mod registry;
+#[cfg(feature = "a2a_server")]
 pub mod runner_a2a_agent_handler;
 pub mod server_message_convert_util;
+#[cfg(feature = "a2a_server")]
 pub mod stream;
 pub mod tasks;
 pub mod transport;
 
 pub use lf_axum_server::*;
+#[cfg(feature = "a2a_server")]
 pub use a2a_agent_handler::A2aAgentHandler;
 pub use a2a_request_context::A2aRequestContext;
 
@@ -37,6 +47,7 @@ pub use a2a_request_context::A2aRequestContext;
 // C09/C10 的措辞：「现有 `a2a::server::…` 不变」；本轮对 `a2a` 的收窄是「拆命名空间
 // + `common` 下沉」，不含 client/server 子模块下沉。
 
+#[cfg(feature = "a2a_server")]
 pub use openjiuwen_a2a_agent_executor::RustA2aExecutor;
 pub use tasks::redis_a2a_task_store::RedisA2aTaskStore;
 pub use transport::json_rpc_transport_wrapper;

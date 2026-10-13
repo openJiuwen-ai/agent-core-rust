@@ -149,10 +149,11 @@ tokio = { workspace = true, features = ["test-util"] }
 # 不列它们则默认档的**库构建**会少掉 `LocalFunction` / `RestfulApi` 面，与今天不同、
 # 也与 `cargo test` 不一致（后者恒在 `full` 下——见下条注）。**P8 把 `default` 改为
 # `full` 后这两行由 `full → tools` 覆盖，届时删掉。**
-# （`tools-mcp` 不在此列——`full`/`default` 都经 `duplex` 的声明式闭包带入它。）
-# `models`（一级刀）同理：P4 落刀后**没有任何别的刀闭包会带它**（`duplex` → `react_agent`
-# → `controller`/`operator`/`global_resource_registry` 都不含 `models` 的 provider 面），
-# 不列它则默认档的库构建会丢掉全部 LLM provider 客户端。**P8 起由 `full → models` 覆盖。**
+# （`tools-mcp` 不在此列——`full`/`default` 都经 `duplex_agent` 的声明式闭包带入它。）
+# `models`（一级刀）同理：P4 落刀后**没有任何别的刀闭包会带它**（`duplex_agent` →
+# `react_agent` → `controller`/`operator`/`global_resource_registry` 都不含 `models`
+# 的 provider 面），不列它则默认档的库构建会丢掉全部 LLM provider 客户端。
+# **P8 起由 `full → models` 覆盖。**
 #
 # ⚠ **注（2026-10-13 P3 实测，与 P2 的初判不同）**：本 crate 的 **test 构建恒是 `full`**
 # ——dev-dependency `jiuwen_ctx`（`[dev-dependencies]`）依赖本 crate 且钉 `features =
@@ -163,15 +164,18 @@ tokio = { workspace = true, features = ["test-util"] }
 #   ② 刀矩阵验证**一律用 `cargo check --lib` / `cargo tree`**，`--tests` 不作数；
 #   ③ P2 在 10 个文件上加的 `#[cfg(all(test, feature = "store-sqlite"))]` 因此是**冗余但
 #      无害**的防御（真跑不到关刀态），保留。
-default = ["max_level_debug", "duplex", "store-sqlite", "tools-local", "tools-rest", "models"]
+default = ["max_level_debug", "duplex_agent", "store-sqlite", "tools-local", "tools-rest", "models"]
 # ═════════════════════════════════════════════════════════════════════════════
 # 两级 feature 体系（《jiuwen-core-feature切分-方案与计划》§3；P0 底座定调，§6）
 #
-# **P0 只落名字与骨架：本批新增的刀全是空的 `= [...]`，零 `#[cfg]`、零 optional
-# 化、零源码改动。** 它们开或不开都不改变编译图与产物，只是让刀名先可用、可进
-# `--each-feature` 组合校验。逐刀真门控从 P1 起按 §6 的表分批落（每批自带编译
-# 验证）；`default` 到 P8 才改写为 `full`（§8-4）。
-# **唯一例外是 `duplex`**——它已是 E 批落下的半刀，见该行注释。
+# **P0 只落名字与骨架：那批新增的刀当时全是空的 `= [...]`，零 `#[cfg]`、零 optional
+# 化、零源码改动。** 逐刀真门控从 P1 起按 §6 的表分批落（每批自带编译验证）；
+# `default` 到 P8 才改写为 `full`（§8-4）。**进度**：P1–P4 已落（tokenizer-tiktoken /
+# plugin / store / tools / models 各组），**P5 已落**（`duplex_agent` 收口并改名 +
+# 其整模块门控、runner 的 team 面随 `multi_agent`、a2a/server 宿主执行器一簇随
+# `a2a_server`）——两件旧事随之关单：① 旧名 `duplex` 全 crate 不复存在（§3.1 注③）；
+# ② `--no-default-features --features l0|l1` 自 P0 起的 7 处 E0599 已知红已消。
+# 下一个是 P6（workflow/graph + memory 组 + store-net/redis）。
 #
 # 三层结构（§3.1 / §3.2 / §3.4）：
 #   ① 一级刀（模块刀）——档位可见，见「一级刀」段；
@@ -183,10 +187,11 @@ default = ["max_level_debug", "duplex", "store-sqlite", "tools-local", "tools-re
 # （§3.1 表内唯一「消费方只 1 刀」的折叠案例）。
 #
 # 与今天的行为关系：`default` **原样保留**（P2 起另加 `store-sqlite`、P3 起另加
-# `tools-local`/`tools-rest`，见该行注释——都是为保持今天的行为）⇒ 默认档语义不变
-# （debug 日志上限 + duplex 面 + 三个"恒在档位里"的二级刀）。
-# `duplex` 沿用**现名**：§3.1 注③ 已决
-# 改名 `duplex_agent`，但 §6 把改名连同那 9 处调用点排在 **P5 同一批**，此处不动。
+# `tools-local`/`tools-rest`、P4 起另加 `models`，见该行注释——都是为保持今天的行为）
+# ⇒ 默认档语义不变（debug 日志上限 + duplex_agent 面 + 三个"恒在档位里"的二级刀
+# + 全部 LLM provider 客户端）。
+# `duplex_agent` 的**改名与整刀已随 P5 落地**（§3.1 注③）：旧名 `duplex` 全 crate
+# 不复存在；`pub mod duplexagent;` 与 runner 的 team 面连同门控。
 # ═════════════════════════════════════════════════════════════════════════════
 
 # ── 一级刀：切片 = 同名源码目录（§3.1 表） ───────────────────────────────────
@@ -214,20 +219,30 @@ workflow = ["react_agent"]
 # react_agent 带入三把隐含刀（§3.4 L0 闭包段明写；§8-5 已决）。
 react_agent = ["controller", "operator", "global_resource_registry"]
 controller_agent = ["controller"]
-# duplex 现名；P5 连同 `lib.rs` 与 9 处调用点改名 `duplex_agent`（§3.1 注③）。
-# ⚠ 本刀是**半刀**（E 批 2026-10-10 落）：只门控了 provider 侧
-# `single_agent/rail/mod.rs` 里 `AgentRef::as_duplex_host_agent` 的**定义**，
-# `duplexagent/` 内 7 个**调用点**尚未随刀 cfg ⇒ 今天关掉它（`--no-default-features
-# --features l0|l1`）会报 7 个 E0599。**这是改动前就有的账**（同一条编译图上
-# `--no-default-features` 不开任何 feature 时同样是这 7 个），不是 P0 引入的；
-# P5 收口（§6）。故 L0/L1 在 P0 之后仍红，L2/`full`/默认绿。
+# duplex_agent（P5 起为**整刀**；旧名 `duplex` 已删，§3.1 注③）。
+# 本刀门控：`lib.rs` 的 `pub mod duplexagent;`（P5 落，此前是**半刀**——E 批
+# 2026-10-10 只落了下面这一处 cfg，`duplexagent/` 整模块未门控，故 P0 之后
+# L0/L1 仍报 7 个 E0599，P5 一并收口）；provider 侧
+# `single_agent/rail/mod.rs` 里 `AgentRef::as_duplex_host_agent` 的**定义**
+# （E 批落）与其在 `duplexagent/` 内的 9 个调用点（随整模块门控，无需各自 cfg）；
+# `a2a/server` 侧 4 个直连 `crate::duplexagent` 的文件（随 `a2a_server` 闭包）。
 # 闭包里的 `a2a_client` 是**硬闭包**（§4.6：3 个 Java 镜像文件非叶子）；`tools-mcp`
 # 对应 §3.1 行的 `tools::mcp`；`remote_agent_access::remoteclient` 的 A2A 半边按
 # §8-12 随本刀，但它无 feature 名，故不在此列。
-duplex = ["react_agent", "controller", "tools-mcp", "a2a_client"]
-# runner 是聚合入口，必须逐段 cfg（§4.1/§4.2/§3.1）；闭包留空，P7 落。
+duplex_agent = ["react_agent", "controller", "tools-mcp", "a2a_client"]
+# runner 是聚合入口，**逐段 cfg**（§4.1/§4.2/§3.1）：team 面
+# （`runner/resource.rs`、`runner/runner.rs` 的 `BaseTeam`/`TeamRuntime` 一族）随
+# `multi_agent`（P5 落）；mcp 面随 `tools-mcp`（P3 已落）；mq 面按 §8-12 随 `runner` 自持。
+# **闭包留空**：`runner` 模块本身与其 A/B 类端口消费（`global_resource_registry` /
+# `multi_agent_bridge`）都还没门控——两端口文件只依赖 `common` + `session`（恒在），
+# 出图收益为零，故 P5 不动它们（待 P7/P8 收 `runner`/`session` 时一并处理）。
 runner = []
-a2a_server = []
+# a2a_server 的 agent executor 本就是**跑 duplex 宿主 agent** 的执行器
+# （`openjiuwen_a2a_agent_executor{,_mapper,_settle}.rs` / `runner_a2a_agent_handler.rs`
+# 直连 `crate::duplexagent`）⇒ 声明式闭包带 `duplex_agent`，判据同
+# `duplex_agent ⇒ a2a_client`：**非叶子、且没有任何档位是"有 server 无 duplex_agent"**
+# （§4.6 —— L0/L1 两者皆无、L2/`full` 两者皆有）。P7a 只管 axum/a2a-server-lf 出图。
+a2a_server = ["duplex_agent"]
 a2a_client = []
 multi_agent = ["react_agent", "multi_agent_bridge", "global_resource_registry"]
 # tokenizer-tiktoken：门控 `single_agent/runtime/budget.rs` 的 `BpeTokenCounter`
@@ -302,7 +317,7 @@ l2 = ["full"]
 # full：全部模块刀（= 今天的默认行为，也是 CI `--all-features` 的对照线）。
 # 不含 `max_level_*`（正交的另一轴，由 `default` 另带 `max_level_debug`）。
 # 四把隐含刀不列——`react_agent` / `multi_agent` 的闭包已带全（§3.1 注④）。
-full = ["models", "tools", "store", "memory", "plugin", "session", "context", "workflow", "react_agent", "controller_agent", "duplex", "runner", "a2a_server", "a2a_client", "multi_agent", "tokenizer-tiktoken"]
+full = ["models", "tools", "store", "memory", "plugin", "session", "context", "workflow", "react_agent", "controller_agent", "duplex_agent", "runner", "a2a_server", "a2a_client", "multi_agent", "tokenizer-tiktoken"]
 
 # ── 日志上限轴（与切刀正交；见文件头注释） ───────────────────────────────────
 max_level_off = ["log/max_level_off"]

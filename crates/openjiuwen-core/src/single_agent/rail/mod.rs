@@ -210,11 +210,11 @@ pub trait AgentRef: Send + Sync {
     ///
     /// 2026-10-10（`E3/C1`）：本方法是 `AgentRef` 上**唯一**让第 4 层
     /// `single_agent` 命名 `crate::duplexagent` 的地方——9 个调用点全在
-    /// duplexagent 内，并与 `DuplexHostAgent::as_agent_ref` 互为 Java
-    /// `instanceof` 的两半。门在 `duplex` feature 之后：关掉这一刀时本方法连同
-    /// 其唯一 override 一起消失，本层不再出现 `duplexagent` 的名字。默认开启，
-    /// 因此调用点零改动。
-    #[cfg(feature = "duplex")]
+    /// duplexagent 内（P5 起随 `pub mod duplexagent;` 整模块门控，无需各自 cfg），
+    /// 并与 `DuplexHostAgent::as_agent_ref` 互为 Java `instanceof` 的两半。门在
+    /// `duplex_agent` feature 之后：关掉这一刀时本方法连同其唯一 override 一起消失，
+    /// 本层不再出现 `duplexagent` 的名字。默认开启，因此调用点零改动。
+    #[cfg(feature = "duplex_agent")]
     fn as_duplex_host_agent(&self) -> Option<&dyn crate::duplexagent::base::DuplexHostAgent> {
         None
     }
