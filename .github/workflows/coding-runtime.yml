@@ -10,3 +10,19 @@ jobs:
       - uses: dtolnay/rust-toolchain@stable
       - name: Core and harness checks
         run: bash scripts/check-coding.sh
+
+  # 设备侧体积线（《jiuwen-core-feature切分-方案与计划》§7.3 ② / §8-7）
+  # 单列一个 job：它要出 release 的四宿主 `.so`，比 contracts 那套重，不该拖住它。
+  #
+  # 首版**非阻断**（continue-on-error）：基线是本机（x86_64-linux / rustc 1.95.0）
+  # 记录的，CI 的 ubuntu-latest 工具链与 binutils 未必逐字节一致。先用几轮把 CI 的
+  # 实测值打出来对基线，确认漂移在 2% 回归线内之后再撤掉这一行、并加 `--strict`。
+  # 基线文件：scripts/ci/feature-gate-size.baseline（口径见脚本头与 §7.3）。
+  device-size:
+    runs-on: ubuntu-latest
+    continue-on-error: true
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - name: Device-side .so size (default profile x four hosts)
+        run: bash scripts/ci/feature-gate-size.sh

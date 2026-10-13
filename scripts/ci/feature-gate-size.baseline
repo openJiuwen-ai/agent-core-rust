@@ -1,0 +1,15 @@
+# scripts/ci/feature-gate-size.baseline — 由 feature-gate-size.sh --record 生成
+#
+# 口径：四宿主 release cdylib（设备真实产物），[profile.release] strip = "symbols"（P0.1）
+#       ——即 **strip 后**的线；strip 前的历史值见方案 §2.4(b) 第 4 条，两者不可混算。
+# 宿主档位：默认（各宿主 manifest 声明 default-features = false, features = ["duplex"]；P8 起为 full）
+# 记录于：2026-10-13T14:23:01Z  host=x86_64-unknown-linux-gnu
+# rustc：rustc 1.95.0 (59807616e 2026-04-14)
+# 行格式：host<TAB>bytes<TAB>.text<TAB>.rodata<TAB>.gcc_except_table<TAB>.eh_frame<TAB>.bss
+#
+# 版本漂移提醒：换 rustc / 换 binutils 都可能让数字小幅变动。2% 只告警、10% 才失败（见脚本头），
+# 就是为了让这类漂移不误伤；确认漂移无害后跑一次 --record 把基线抬到新工具链上。
+capi	14134968	8989720	1167132	1727016	969432	1672
+py	24351352	16727560	1906240	1869004	1833596	13176
+jni	34546992	25265527	2120240	2165724	2603480	13136
+napi	310184	230003	17872	10944	18564	118
