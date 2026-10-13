@@ -53,6 +53,10 @@ pub(crate) mod multi_agent_bridge;
 //    （实测零 in-scope 外部消费方；crate 内唯一消费者是 `single_agent/ability.rs`）。
 //    子模块的 `pub mod` 与 crate 内深路径全部不变。 ——
 pub(crate) mod operator;
+// —— 分层 feature 刀（§3.1）：`plugin` 是宿主侧动态库插件管理器，唯一 crate 内消费方
+//    是 `memory/external/plugin_provider.rs`（同刀门控）。无 plugin 的档位（L0/L1）
+//    不加载动态库插件，该 memory provider 也就不存在。 ——
+#[cfg(feature = "plugin")]
 pub mod plugin;
 pub mod remote_agent_access;
 pub mod runner;

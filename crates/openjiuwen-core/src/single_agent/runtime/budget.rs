@@ -27,6 +27,11 @@ impl TokenCounter for ByteTokenCounter {
 /// Real BPE tokenization for a configured OpenAI tokenizer. Text counts are
 /// exact for this encoding; request framing is an explicit conservative reserve,
 /// not a claim to reproduce a provider's private billed prompt representation.
+///
+/// Gated by `tokenizer-tiktoken`（§4.4）：本类型是全 crate 唯一的 `tiktoken-rs`
+/// 使用面，且只经 `ReactRuntimeConfig::for_model` 暴露——关掉刀即整块出图，
+/// 默认走 `ByteTokenCounter` 的启发式估算。
+#[cfg(feature = "tokenizer-tiktoken")]
 pub struct BpeTokenCounter {
     model: String,
     bpe: Arc<tiktoken_rs::CoreBPE>,
@@ -39,10 +44,12 @@ pub struct BpeTokenCounter {
 /// (o200k) each. Keying by name (rather than hard-coding a cl100k/o200k list)
 /// keeps `get_bpe_from_model`'s arbitrary-model-name semantics, so a provider
 /// swap needs no change here; N counters then cost one table instead of N.
+#[cfg(feature = "tokenizer-tiktoken")]
 static BPE_CACHE: std::sync::OnceLock<
     std::sync::Mutex<std::collections::HashMap<String, Arc<tiktoken_rs::CoreBPE>>>,
 > = std::sync::OnceLock::new();
 
+#[cfg(feature = "tokenizer-tiktoken")]
 fn shared_bpe(model: &str) -> Option<Arc<tiktoken_rs::CoreBPE>> {
     let cache = BPE_CACHE.get_or_init(Default::default);
     let mut cache = cache.lock().unwrap_or_else(|e| e.into_inner());
@@ -54,6 +61,7 @@ fn shared_bpe(model: &str) -> Option<Arc<tiktoken_rs::CoreBPE>> {
     Some(bpe)
 }
 
+#[cfg(feature = "tokenizer-tiktoken")]
 impl BpeTokenCounter {
     pub fn for_model(model: &str) -> Result<Self> {
         let bpe = shared_bpe(model).ok_or_else(|| {
@@ -68,6 +76,7 @@ impl BpeTokenCounter {
         })
     }
 }
+#[cfg(feature = "tokenizer-tiktoken")]
 impl TokenCounter for BpeTokenCounter {
     fn count(&self, text: &str, model: &str) -> u32 {
         if !model.is_empty() && model != self.model {
@@ -182,6 +191,7 @@ mod tests {
     /// same tokenizer name must reuse the first one's table, not build another
     /// (+28.6 MB each for cl100k). Asserted on the `Arc` identity, which is the
     /// deterministic proxy for "one table" — an RSS delta would be flaky.
+    #[cfg(feature = "tokenizer-tiktoken")]
     #[test]
     fn bpe_table_is_shared_per_tokenizer_name() {
         let first = BpeTokenCounter::for_model("gpt-4").unwrap();
@@ -195,6 +205,7 @@ mod tests {
         assert!(!Arc::ptr_eq(&first.bpe, &other_name.bpe));
     }
 
+    #[cfg(feature = "tokenizer-tiktoken")]
     #[test]
     fn bpe_counts_real_tokens_and_all_wire_fields() {
         let counter = BpeTokenCounter::for_model("gpt-4").unwrap();

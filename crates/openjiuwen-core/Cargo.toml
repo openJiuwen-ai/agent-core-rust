@@ -88,8 +88,15 @@ fs2 = { workspace = true }
 # primitive directly (D9: no injected trait, this is real local crypto).
 aes-gcm = "0.10"
 # libloading: dynamic plugin loading (plugin external cdylib path).
-libloading = "0.8"
-tiktoken-rs = "=0.6.0"
+# libloading: 只被 `plugin/` 的 `plugin_mgr` 用（external.rs / instance.rs /
+# manager.rs / error.rs）⇒ 随 `plugin` 刀 optional 化（§3.1 plugin 行）。
+libloading = { version = "0.8", optional = true }
+# tiktoken-rs: real BPE counting, gated by `tokenizer-tiktoken`（§4.4）。全 crate 唯一
+# 真实使用点 = `single_agent/runtime/budget.rs` 的 `BpeTokenCounter`，而它只被
+# `ReactRuntimeConfig::for_model` 构造、`for_model` 本身**零调用方**（实测 2026-10-13）
+# ⇒ 一刀切到底、零 API 影响。关掉后 `ReactRuntimeConfig::default()` 走
+# `ByteTokenCounter` 启发式估算（本就是默认值）。
+tiktoken-rs = { version = "=0.6.0", optional = true }
 # pest / pest_derive: the ExpressionCondition dialect grammar
 # (workflow/components/condition/expression.pest) — design D8, replacing
 # Python's ast pipeline. The pin was originally forced by MSRV (2.9 needs rustc
@@ -155,8 +162,11 @@ models = ["models-core", "models-openai", "models-dashscope", "models-inference-
 tools = ["tools-core", "tools-local", "tools-mcp", "tools-rest"]
 store = ["store-core", "store-inmemory", "store-sqlite", "store-redis", "store-net"]
 memory = ["memory-core", "memory-longterm", "memory-graph", "memory-lite", "memory-external", "memory-external-openjiuwen", "memory-dreaming"]
-# plugin：673 行、零消费方（规则 §1 ‡），保留不删——故是一把「空刀」，无闭包。
-plugin = []
+# plugin：保留不删（规则 §1 ‡）。规则原记「零消费方」，**2026-10-13 实测更正**：
+# 唯一消费方是 `memory/external/plugin_provider.rs`（`feat/external-memory-plugin`
+# 合并后新增，规则与 §3.2 memory-external 行都还是旧账）。该文件随本刀门控——插件的
+# 语义就是「宿主能加载动态库」，没有 plugin 的档位不该有插件型 memory provider。
+plugin = ["dep:libloading"]
 session = []
 # context 的闭包（§3.1）里 `session` 之外的项都在底座（`store::checkpoint` 面、
 # `sys_operation`、`tools`/`models` 的 `*-core`）⇒ 只需显式带 `session`。
@@ -186,7 +196,7 @@ multi_agent = ["react_agent", "multi_agent_bridge", "global_resource_registry"]
 # tokenizer-tiktoken：门控 `single_agent/runtime/budget.rs` 的 `BpeTokenCounter`
 # 并把 `tiktoken-rs` 改 optional（§4.4：全 crate 唯一真实使用点，v1 的「不可切」
 # 已证伪）。L0 默认不开它，走 `ByteTokenCounter`/`SimpleTokenCounter` 启发式。
-tokenizer-tiktoken = []
+tokenizer-tiktoken = ["dep:tiktoken-rs"]
 
 # ── 隐含刀：有名、可单独选中，但不进任何档位的用户可见清单（§3.1 注④） ──────
 # 判据是**消费方计数**：1 个消费方 ⇒ 折叠（如 `graph` 进 `workflow`）；≥2 个 ⇒

@@ -6,8 +6,9 @@
 //! self-provider [`OpenJiuwenMemoryProvider`], which drives this crate's own
 //! engine, and [`Mem0MemoryProvider`], which drives the mem0 service over REST.
 //! `agentarts` / `lakebase` / `openviking` stay out of scope.
-//! [`PluginMemoryProvider`] loads the dynamic `jiuwen_memory` plugin through
-//! `crate::plugin`. [`InMemoryMemoryProvider`] and [`HttpMemoryProvider`] are
+//! `PluginMemoryProvider` (feature `plugin`) loads the dynamic `jiuwen_memory`
+//! plugin through `crate::plugin`.
+//! [`InMemoryMemoryProvider`] and [`HttpMemoryProvider`] are
 //! the in-process and generic HTTP backends used by the same agent rail.
 //!
 //! # Layout
@@ -29,6 +30,10 @@
 // —— 2026-10-11（C12 门面收窄）：组内子模块降 `pub(crate)`，沿用下方既有的平铺清单。 ——
 pub(crate) mod http_provider;
 pub(crate) mod in_memory_provider;
+// 随 `plugin` 刀门控（§3.1）：本文件是 `crate::plugin` 的**唯一** crate 内消费方。
+// 关掉 plugin（L0/L1）时它整块出图；`plugin` on 而 `memory-external` 关（L2 之外
+// 也没有这种组合）时由 §3.2 的 memory 组门控负责，两者是 `and` 关系。
+#[cfg(feature = "plugin")]
 pub(crate) mod plugin_provider;
 pub(crate) mod mem0_client;
 pub(crate) mod mem0_provider;
@@ -37,6 +42,7 @@ pub(crate) mod provider;
 
 pub use http_provider::HttpMemoryProvider;
 pub use in_memory_provider::InMemoryMemoryProvider;
+#[cfg(feature = "plugin")]
 pub use plugin_provider::PluginMemoryProvider;
 pub use mem0_client::{HttpMem0Client, Mem0Client};
 pub use mem0_provider::Mem0MemoryProvider;
