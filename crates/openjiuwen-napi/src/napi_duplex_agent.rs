@@ -400,7 +400,7 @@ unsafe fn create_tsfn(
 
 /// `napi_queue_full` — the crate mirrors only the HEAD of `napi_status`
 /// (`lib.rs`: `ok = 0` … `cancelled = 11`), so the tail value is named here as
-/// `napi_stream.rs` documents it (js_native_api_types.h: queue_full = 25,
+/// `napi_agent_stream.rs` documents it (js_native_api_types.h: queue_full = 25,
 /// closing = 26).
 const NAPI_STATUS_QUEUE_FULL: i32 = 25;
 

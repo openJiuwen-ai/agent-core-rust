@@ -58,7 +58,7 @@ pub unsafe extern "C" fn env_cleanup_cb(_arg: *mut std::ffi::c_void) {
     let _ = crate::napi_model::clear_model_registry();
     let _ = crate::napi_mcp::clear_mcp_registry();
     let _ = crate::napi_context_engine::clear_context_engine_registries();
-    let _ = crate::napi_a2a::clear_a2a_registries();
+    let _ = crate::napi_a2a_client::clear_a2a_registries();
     // B02: the a2a server tables (servers / host handlers / cached transport
     // handlers / in-flight stream sinks). Dropping a host handler releases the
     // tsfns wrapping its ArkTS callbacks.

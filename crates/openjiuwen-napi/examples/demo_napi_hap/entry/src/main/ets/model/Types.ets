@@ -13,7 +13,7 @@
 //   answer          — final complete answer,    payload.output
 //   error           — LLM/max-iter failure,      payload.output
 //   llm_usage       — token usage,              payload.{total_tokens,...}  (ignored here)
-//   stream_end      — NAPI terminal frame,      payload {}                   (napi_stream.rs)
+//   stream_end      — NAPI terminal frame,      payload {}                   (napi_agent_stream.rs)
 
 export type ChatRole = 'user' | 'assistant';
 

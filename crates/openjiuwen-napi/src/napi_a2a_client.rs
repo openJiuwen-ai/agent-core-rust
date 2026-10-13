@@ -10,7 +10,7 @@
 //!
 //! # Streaming: pull-mode, NOT M3 tsfn
 //!
-//! The M3 streaming bridge (`napi_stream`) pushes chunks from a tokio worker
+//! The M3 streaming bridge (`napi_agent_stream`) pushes chunks from a tokio worker
 //! to the ArkTS main thread via a `napi_threadsafe_function` (`call_js_cb`
 //! runs on the main thread). That path is RIGHT for ReAct loop emission: the
 //! loop owns the stream and the ArkTS `onChunk` is a passive sink.

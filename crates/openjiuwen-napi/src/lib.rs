@@ -53,7 +53,7 @@ mod registry;
 mod helpers;
 mod napi_error_codes;
 mod react_agent;
-mod napi_stream;
+mod napi_agent_stream;
 mod napi_callback_tool;
 mod napi_sysop;
 mod napi_model;
@@ -61,7 +61,7 @@ mod napi_runner;
 mod napi_mcp;
 mod controller_agent;
 mod napi_context_engine;
-mod napi_a2a;
+mod napi_a2a_client;
 mod napi_a2a_server;
 mod napi_duplex_agent;
 mod napi_duplex_agent_interaction;
@@ -131,7 +131,7 @@ pub type napi_threadsafe_function = *mut napi_threadsafe_function__;
 /// underlying object refcounts its own lifetime, and a release on any thread
 /// is legal.
 ///
-/// Used by `napi_stream`/`napi_callback_tool` so the handle can move across
+/// Used by `napi_agent_stream`/`napi_callback_tool` so the handle can move across
 /// the tokio worker / ArkTS-main-thread boundary.
 #[cfg_attr(not(target_env = "ohos"), allow(dead_code))]
 #[derive(Copy, Clone)]
@@ -485,7 +485,7 @@ use super::*;
 ///
 /// Agent surface: `agentCreate`, `agentConfigure`, `agentInvoke`, `agentGetCard`,
 /// `agentDestroy`, `agentAddTool` (from `react_agent::m2_property_descriptors()`),
-/// `agentStream` (`napi_stream`), `agentAddCallbackTool` (`napi_callback_tool`).
+/// `agentStream` (`napi_agent_stream`), `agentAddCallbackTool` (`napi_callback_tool`).
 ///
 /// napi surface names follow《openjiuwen-napi 接口规范》§2/§3 (`<域前缀><动词><名词>`,
 /// 域前缀 = core 模块全名，禁简写). B01 renamed the original unprefixed M1–M3
@@ -504,7 +504,7 @@ pub(crate) unsafe extern "C" fn module_init(env: napi_env, exports: napi_value) 
     let mut props: Vec<napi_property_descriptor> =
         crate::react_agent::m2_property_descriptors();
     // tsfn-backed async agent surface: agentStream + agentAddCallbackTool.
-    props.push(crate::napi_stream::stream_property_descriptor());
+    props.push(crate::napi_agent_stream::stream_property_descriptor());
     props.push(crate::napi_callback_tool::add_callback_tool_property_descriptor());
     // M4 sysop — local fs/code/shell execution (eight methods).
     props.extend(crate::napi_sysop::sysop_property_descriptors());
@@ -521,7 +521,7 @@ pub(crate) unsafe extern "C" fn module_init(env: napi_env, exports: napi_value) 
     // M4 a2a client — a2aCreate/SendMessage/GetTask/CancelTask/Destroy +
     // SendStreamingStart/PollEvent/SendStreamingStop (pull-mode) + the
     // transformer/URL/card-resolver helpers.
-    props.extend(crate::napi_a2a::a2a_property_descriptors());
+    props.extend(crate::napi_a2a_client::a2a_property_descriptors());
     // B02 a2a server — a2aServerStart/Stop/IsRunning + the host-callback
     // executor (RegisterHandler/UnregisterHandler/EmitStreamFrame/EmitStreamEnd)
     // + the transport path (RegisterExecutor/SetTaskStoreInMemory|Redis/

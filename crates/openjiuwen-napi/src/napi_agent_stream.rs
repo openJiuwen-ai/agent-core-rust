@@ -1,4 +1,5 @@
-//! True streaming bridge (M3): Rust pushes `OutputSchema` chunks into ArkTS
+//! Agent stream NAPI surface (M3): the true streaming bridge — Rust pushes
+//! `OutputSchema` chunks into ArkTS
 //! incrementally via a `napi_threadsafe_function`, instead of collecting them
 //! all and returning once (M2's `invoke` style).
 //!
@@ -173,7 +174,7 @@ mod tests {
 // ============================================================
 
 #[cfg(target_env = "ohos")]
-mod napi_stream_surface {
+mod agent_stream_surface {
 #![allow(dead_code)]
 
 use super::*;
@@ -414,7 +415,7 @@ async fn enqueue_nonblocking(tsfn: NapiThreadsafeFunction, chunk: StreamChunk) {
 /// handle itself between threads is safe — it is just an address.
 struct SendPtr(*mut c_void);
 unsafe impl Send for SendPtr {}
-} // end mod napi_stream_surface (ohos-gated)
+} // end mod agent_stream_surface (ohos-gated)
 
 /// Build the `napi_property_descriptor` for `stream` so `module_init` can
 /// register it alongside the M2 methods. Only meaningful under OHOS (the
@@ -425,7 +426,7 @@ pub fn stream_property_descriptor() -> crate::napi_property_descriptor {
         // B01: `stream` → `agentStream` (spec §3: `single_agent` 门面域前缀 `agent`).
         utf8name: b"agentStream\0".as_ptr() as *const c_char,
         name: std::ptr::null_mut(),
-        method: Some(napi_stream_surface::stream_cb),
+        method: Some(agent_stream_surface::stream_cb),
         getter: None,
         setter: None,
         value: std::ptr::null_mut(),
