@@ -1,6 +1,6 @@
 use crate::{
     runtime::*,
-    services::workspace::{error, io, revision, WorkspaceService},
+    services::workspace::{error, io, revision, sync_directory, WorkspaceService},
 };
 use serde::{Deserialize, Serialize};
 use std::{
@@ -200,6 +200,8 @@ impl FileService {
         }
         f.write_all(content.as_bytes()).map_err(io)?;
         f.sync_all().map_err(io)?;
+        // Windows refuses hard_link while this handle is still open.
+        drop(f);
         self.workspace.resolve(ctx, &path, true)?;
         let current = if path.exists() {
             Some(revision(&self.bytes(ctx, &path)?.1))
@@ -223,14 +225,12 @@ impl FileService {
         } else {
             fs::rename(&temp.0, &path).map_err(io)?;
         }
-        File::open(path.parent().unwrap())
-            .and_then(|f| f.sync_all())
-            .map_err(|_| {
-                error(
-                    ErrorKind::RecoveryRequired,
-                    "file published but directory sync failed",
-                )
-            })?;
+        sync_directory(path.parent().unwrap()).map_err(|_| {
+            error(
+                ErrorKind::RecoveryRequired,
+                "file published but directory sync failed",
+            )
+        })?;
         let change = FileChange {
             path,
             before,

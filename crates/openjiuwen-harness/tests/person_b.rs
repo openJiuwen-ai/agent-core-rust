@@ -1,3 +1,7 @@
+//! Unix process-tree, file-lock, and POSIX shell coverage. The harness
+//! backends these tests drive report Unsupported on Windows.
+#![cfg(unix)]
+
 use openjiuwen_harness::{
     runtime::*,
     services::git::*,
@@ -89,18 +93,22 @@ impl Fixture {
         FileService::new(self.ws.clone())
     }
     fn git(&self) -> GitService {
-        GitService::new(self.process.clone(), "/usr/bin/git".into()).unwrap()
+        GitService::new(self.process.clone(), git_program()).unwrap()
     }
     fn shell(&self, command: &str) -> ProcessRequest {
         ProcessRequest::argv(
-            "/bin/sh",
+            posix_shell(),
             vec!["-c".into(), command.into()],
             self.ctx.workspace.cwd.clone(),
         )
     }
     fn lsp_config(&self) -> LspConfig {
         LspConfig {
-            executable: "/usr/bin/python3".into(),
+            executable: if cfg!(windows) {
+                program_on_path("python").unwrap_or_else(|| PathBuf::from("python.exe"))
+            } else {
+                PathBuf::from("/usr/bin/python3")
+            },
             args: vec![format!(
                 "{}/tests/fixtures/b_lsp.py",
                 env!("CARGO_MANIFEST_DIR")
@@ -114,14 +122,16 @@ impl Fixture {
     }
     fn rg(&self) -> SearchService {
         let source = std::env::var("JIUWEN_TEST_RG").unwrap_or_else(|_| {
-            std::env::split_paths(&std::env::var_os("PATH").unwrap_or_default())
-                .map(|p| p.join("rg"))
-                .find(|p| p.is_file())
+            program_on_path("rg")
                 .expect("provide JIUWEN_TEST_RG")
                 .to_string_lossy()
                 .into()
         });
-        let path = self.dir.join("rg-sidecar");
+        let path = self.dir.join(if cfg!(windows) {
+            "rg-sidecar.exe"
+        } else {
+            "rg-sidecar"
+        });
         fs::copy(source, &path).expect("provide JIUWEN_TEST_RG absolute executable");
         let version = std::process::Command::new(&path)
             .arg("--version")
@@ -154,11 +164,54 @@ impl Drop for Fixture {
         let _ = fs::remove_dir_all(&self.dir);
     }
 }
+fn program_on_path(name: &str) -> Option<PathBuf> {
+    let path = std::env::var_os("PATH")?;
+    let candidates = if cfg!(windows) {
+        vec![format!("{name}.exe"), name.to_string()]
+    } else {
+        vec![name.to_string()]
+    };
+    std::env::split_paths(&path).find_map(|dir| {
+        candidates.iter().find_map(|file| {
+            let candidate = dir.join(file);
+            candidate.is_file().then(|| candidate)
+        })
+    })
+}
+
+fn git_program() -> PathBuf {
+    if cfg!(windows) {
+        program_on_path("git").unwrap_or_else(|| PathBuf::from("git.exe"))
+    } else {
+        PathBuf::from("/usr/bin/git")
+    }
+}
+
+/// POSIX shell. On Windows this is Git's `sh.exe`, not `cmd` and not the WSL stub.
+fn posix_shell() -> PathBuf {
+    if cfg!(not(windows)) {
+        return PathBuf::from("/bin/sh");
+    }
+    if let Some(git) = program_on_path("git") {
+        if let Some(dir) = git.parent() {
+            for relative in ["../usr/bin/sh.exe", "../bin/sh.exe", "sh.exe"] {
+                let candidate = dir.join(relative);
+                if candidate.is_file() {
+                    return candidate;
+                }
+            }
+        }
+    }
+    program_on_path("sh").unwrap_or_else(|| PathBuf::from("sh.exe"))
+}
+
 fn git_cmd(root: &Path, args: &[&str]) -> String {
-    let output = std::process::Command::new("/usr/bin/git")
+    let null = if cfg!(windows) { "NUL" } else { "/dev/null" };
+    let output = std::process::Command::new(git_program())
         .current_dir(root)
         .args(args)
-        .env("GIT_CONFIG_GLOBAL", "/dev/null")
+        .env("GIT_CONFIG_GLOBAL", null)
+        .env("GIT_CONFIG_SYSTEM", null)
         .output()
         .unwrap();
     assert!(
