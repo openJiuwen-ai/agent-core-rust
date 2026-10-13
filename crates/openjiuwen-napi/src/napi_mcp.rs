@@ -506,14 +506,14 @@ pub unsafe extern "C" fn mcp_attach_to_agent_cb(
         } else {
             card.server_name.clone()
         };
-        let tool_id = format!("{}.{}.{}", sid, card.server_name, card.name);
+        let tool_id = format!("{}.{}.{}", sid, card.server_name, card.name());
         let mcp_tool = McpTool::new(Arc::clone(&client), card.clone(), tool_id, None);
         let mut agent = agent_arc.blocking_lock();
         agent.ability_manager_mut().add_tool(Arc::new(mcp_tool) as Arc<dyn Tool>);
         drop(agent);
         attached.push(serde_json::json!({
-            "name": card.name,
-            "description": card.description,
+            "name": card.name(),
+            "description": card.description(),
         }));
     }
 
@@ -742,7 +742,7 @@ async fn attach_mcp_tools_async(
         } else {
             card.server_name.clone()
         };
-        let tool_id = format!("{}.{}.{}", sid, card.server_name, card.name);
+        let tool_id = format!("{}.{}.{}", sid, card.server_name, card.name());
         let mcp_tool = McpTool::new(Arc::clone(&client), card.clone(), tool_id, None);
         // Async lock — does NOT block any thread (vs the sync path's
         // blocking_lock, which would freeze the ArkTS main thread).
@@ -750,8 +750,8 @@ async fn attach_mcp_tools_async(
         agent.ability_manager_mut().add_tool(Arc::new(mcp_tool) as Arc<dyn Tool>);
         drop(agent);
         attached.push(serde_json::json!({
-            "name": card.name,
-            "description": card.description,
+            "name": card.name(),
+            "description": card.description(),
         }));
     }
     let summary = serde_json::json!({ "server_id": server_id, "attached": attached });

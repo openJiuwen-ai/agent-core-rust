@@ -1,0 +1,57 @@
+# Cross-compilation override for openjiuwen-napi — LINUX host (OHOS / HarmonyOS target).
+#
+# This file is NOT auto-loaded by Cargo (only `.cargo/config.toml` is). Use it
+# explicitly, from the workspace root:
+#
+#   cargo --config crates/openjiuwen-napi/.cargo/config.ohos-linux.toml \
+#         build -p openjiuwen-napi --target aarch64-unknown-linux-ohos --release
+#
+# Building from the workspace root matters: Cargo discovers config by walking up
+# from the CWD, so `.cargo/config.toml` inside this crate (Windows/DevEco paths)
+# is NOT read — this file is the only OHOS target config in play. No conflict.
+#
+# Why a separate file instead of extending `.cargo/config.toml`: that one hard-codes
+# DevEco Studio paths (`C:/ProgramFiles/Huawei/DevEcoStudio/...`), which are correct
+# on the Windows dev box and wrong here. Cargo config has no host-conditional syntax,
+# so the two hosts get two files.
+#
+# NDK: OpenHarmony public SDK **6.1-LTS**, `native` component **6.1.0.35-Release**
+#      (downloaded from repo.huaweicloud.com/openharmony/os/6.1-LTS/).
+#      The repo's shipping line is DevEco's HarmonyOS SDK at NDK 6.1.1.125 — same
+#      6.1 family, so sizes are comparable, but the two SDKs are not byte-identical
+#      (OpenHarmony public SDK ≠ HarmonyOS SDK). Label any number with its source.
+#
+# Difference vs. the Windows config: there we point the linker straight at
+# `clang.exe` and replicate the NDK wrapper's three flags by hand, because the
+# wrapper (`aarch64-unknown-linux-ohos-clang`) is a POSIX `#!/bin/sh` script that
+# Windows cannot exec (os error 193). Linux execs it natively, so here we just use
+# the wrapper — it injects `-target aarch64-linux-ohos --sysroot=<ndk>/sysroot
+# -D__MUSL__` itself. `panic=abort` and the `--undefined=` GC roots are still
+# required: those are about OHOS musl (not the host), see `.cargo/config.toml`.
+#
+# Paths below are machine-specific — edit OHOS_NDK if the SDK moves.
+
+OHOS_NDK = "/home/liwei/ohos-sdk-6.1-lts/native"
+
+[target.aarch64-unknown-linux-ohos]
+linker = "/home/liwei/ohos-sdk-6.1-lts/native/llvm/bin/aarch64-unknown-linux-ohos-clang"
+ar = "/home/liwei/ohos-sdk-6.1-lts/native/llvm/bin/llvm-ar"
+rustflags = [
+  # Drop libunwind + the eh_frame-registration `.init_array` constructor. OHOS musl
+  # does not export `__register_frame_info` (it stays weak-UND in the .so), so the
+  # constructor jumps through a zero GOT entry and SIGSEGVs at dlopen — before
+  # `napi_module_register` runs. Mirrors the Windows config; host-independent.
+  "-C", "panic=abort",
+  # Keep our frame-info no-op stubs as GC roots so a later `llvm-strip --gc-sections`
+  # cannot drop them (same rationale as Windows; harmless in a plain cargo build).
+  "-C", "link-arg=-Wl,--undefined=__register_frame_info",
+  "-C", "link-arg=-Wl,--undefined=__deregister_frame_info",
+]
+
+[env]
+# C dependencies (libsqlite3-sys, ..., anything with a build.rs invoking `cc`) need
+# the same cross toolchain. The wrapper carries -target/--sysroot/-D__MUSL__, so no
+# extra flags are required here (unlike dist.ps1, which must pass them explicitly).
+CC_aarch64_unknown_linux_ohos = "/home/liwei/ohos-sdk-6.1-lts/native/llvm/bin/aarch64-unknown-linux-ohos-clang"
+CXX_aarch64_unknown_linux_ohos = "/home/liwei/ohos-sdk-6.1-lts/native/llvm/bin/aarch64-unknown-linux-ohos-clang++"
+AR_aarch64_unknown_linux_ohos = "/home/liwei/ohos-sdk-6.1-lts/native/llvm/bin/llvm-ar"
