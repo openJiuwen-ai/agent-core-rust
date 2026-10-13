@@ -2,12 +2,23 @@
 
 pub mod a2a_client_spec_mapper;
 pub mod a2a_client_task_support;
+// —— 2026-10-14（P7b）：以下三块是本模块内**唯一**命名 `a2a_client`（LF SDK crate）的
+//    落点，连同其 `a2a-client-lf` / `reqwest-sdk` 两个依赖随 `a2a_client` 刀出图
+//    （P7b；闭包见 `Cargo.toml`）。其余子模块（spec_mapper / client_stream / merge /
+//    discovery）**零 SDK 依赖**、恒在——它们是协议面（值类型 + 事件合并），L0 也在。
+//    消费方：`duplexagent` 的三个 Java 镜像文件（其闭包硬带 `a2a_client`）、
+//    `remote_agent_access/remoteclient` 的 A2A 半边（随 `duplex_agent`）、
+//    `a2a/server/**`（随 `a2a_server`）、FFI 四桥（钉 `full`）。 ——
+#[cfg(feature = "a2a_client")]
 pub mod a2a_remote_client;
 pub mod discovery;
+#[cfg(feature = "a2a_client")]
 pub mod http;
+#[cfg(feature = "a2a_client")]
 pub mod jiuwen_a2a_remote_client_factory;
 pub mod merge;
 
+#[cfg(feature = "a2a_client")]
 pub use a2a_remote_client::LfA2aClient;
 
 // ===========================================================================
@@ -59,8 +70,9 @@ use crate::common::exception::BaseError;
 /// `sslCert` / `authHeaders`), which the Java A2A client threads through
 /// `A2aTransportHttpClientSupport.buildClientBuilder` (TLS, via
 /// `SslUtils.configureHttpClientSsl`) and `A2aDynamicAuthHttpClient` (headers,
-/// re-read per request). Applied here by [`http::build_http_client`] and
-/// [`http::AuthHeaderInterceptor`].
+/// re-read per request). Applied here by `http::build_http_client` and
+/// `http::AuthHeaderInterceptor`（写 plain code span：该模块随 `a2a_client` 刀门控，
+/// 关刀时裸 intra-doc link 会报 unresolved）。
 #[derive(Debug, Clone, Deserialize)]
 pub struct A2aClientConfig {
     pub endpoint: String,
@@ -193,6 +205,9 @@ pub trait A2aClient: Send + Sync {
 /// [`LfA2aClient`]; kept as a function (not `LfA2aClient::new` direct)
 /// to mirror `tools::mcp::create_client` and leave room for future
 /// transport dispatch.
+///
+/// 随 `a2a_client` 刀（P7b）：返回的 `LfA2aClient` 是 SDK 落点，故本函数同刀门控。
+#[cfg(feature = "a2a_client")]
 pub fn build_client(config: A2aClientConfig) -> Arc<dyn A2aClient> {
     Arc::new(LfA2aClient::new(config))
 }

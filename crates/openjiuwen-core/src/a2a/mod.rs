@@ -3,12 +3,14 @@
 //! Mirrors Python `openjiuwen.extensions.a2a` and the Java
 //! `com.openjiuwen.extensions.a2a` package, but sinks the protocol layer into
 //! Rust on top of the official a2aproject LF SDK:
-//! - `a2a-client-lf` (`a2a_client_lf`) — wire client: JSON-RPC over HTTP, SSE streaming.
+//! - `a2a-client-lf` (`a2a_client_lf`, **随 `a2a_client` 刀 optional，P7b**) — wire
+//!   client: JSON-RPC over HTTP, SSE streaming. 关刀态下本模块只剩协议面
+//!   （`client` 的 trait / 配置 / 事件 / spec_mapper / merge / discovery）+ `common`。
 //! - `a2a-server-lf` (`a2a_server_lf`, **随 `a2a_server` 刀 optional，P7a**) — wire
 //!   server: axum JSON-RPC + REST + agent-card routes.
 //!
-//! （上面两处写 plain code span 而非 intra-doc link：`a2a_server` 关刀时裸链接会
-//! 在 `cargo doc`（默认档不含该刀）下报 unresolved link。）
+//! （上面两处写 plain code span 而非 intra-doc link：该刀关掉时裸链接会在
+//! `cargo doc`（默认档不含对应刀）下报 unresolved link。）
 //!
 //! Wire compatibility: the LF SDK uses A2A v1 spec method names
 //! (`message/send`, `message/stream`, `tasks/get`, `tasks/cancel`). The
@@ -18,8 +20,9 @@
 //! Java SDKs currently send. So a Rust LF client interops with nav/pc as-is.
 //!
 //! ## Modules
-//! - [`client`]: [`LfA2aClient`] wraps `a2a_client_lf::A2AClient` — sends a
-//!   streaming message and surfaces events as [`A2aEvent`].
+//! - [`client`]: `LfA2aClient`（**随 `a2a_client` 刀 optional，P7b**）wraps
+//!   `a2a_client_lf::A2AClient` — sends a streaming message and surfaces events as
+//!   [`A2aEvent`]（裸链接同前：关刀态下 `LfA2aClient` 不存在）。
 //! - [`transformer`]: dict ↔ A2A message conversion, aligned with Python
 //!   `A2ATransformer` (`to_a2a_request`, `collect_final_text` with the
 //!   `*_chunk` artifact-id filtering convention nav/pc rely on).
@@ -93,9 +96,13 @@ pub(crate) use client::a2a_client_spec_mapper;
 pub(crate) use client::a2a_client_spec_mapper as spec_mapper;
 pub(crate) use client::a2a_client_task_support;
 pub(crate) use client::a2a_client_task_support as client_stream;
+// —— 2026-10-14（P7b）：`a2a_remote_client` 与 `http` 两个子树随 `a2a_client` 刀
+//    （SDK 落点，见 `client/mod.rs` 的模块说明）。 ——
+#[cfg(feature = "a2a_client")]
 pub(crate) use client::a2a_remote_client;
 pub(crate) use client::discovery as discovery;
 pub(crate) use client::discovery::card::agent_card_resolver;
+#[cfg(feature = "a2a_client")]
 pub(crate) use client::http as http;
 pub(crate) use client::merge::a2a_event_result_merger;
 pub(crate) use client::merge::a2a_event_result_merger as event_merger;
@@ -150,7 +157,11 @@ pub(crate) use server::stream::openjiuwen_a2a_agent_executor_settle as stream_se
 //    （`A2aEvent` / `A2aClient` / `A2aClientConfig` / `A2aEventStream` / `build_client`）
 //    已迁至 `a2a/client/mod.rs`，对外走 `a2a::client::…`；此处只留 crate 内旧路径的
 //    薄壳（`crate::a2a::A2aClient` 等不变）。 ——
-pub(crate) use client::{build_client, A2aClient, A2aClientConfig, A2aEvent, A2aEventStream};
+// —— 2026-10-14（P7b）：`build_client`（SDK 落点，返回 `LfA2aClient`）**不再在根留
+//    薄壳**——crate 内零 `crate::a2a::build_client` 命名（`--features full` 实测），
+//    只有对外路径 `a2a::client::build_client`（随 `a2a_client` 刀门控）。四个**类型**
+//    （trait + 配置 + 事件 + 流）零 SDK 依赖、恒在。 ——
+pub(crate) use client::{A2aClient, A2aClientConfig, A2aEvent, A2aEventStream};
 
 // —— 2026-10-11（C11 门面收窄）：`common::a2a_constants` 的四个常量在根上转
 //    `pub(crate) use`。其中 `DEFAULT_TIMEOUT` / `NO_TIMEOUT` **有外部消费者**

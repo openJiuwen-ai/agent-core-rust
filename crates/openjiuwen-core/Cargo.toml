@@ -32,7 +32,12 @@ tokio-util = { workspace = true }
 reqwest = { workspace = true }
 # 0.13, alias — only extension::a2a::http uses it (SDK-facing client). See the
 # workspace manifest for why the two versions coexist.
-reqwest-sdk = { workspace = true }
+# **随 `a2a_client` / `tools-mcp` 两刀 optional 化（P7b）**：全 crate 真实使用点恰
+# 两处——`a2a/client/http/a2a_http_clients.rs`（随 `a2a_client`）与
+# `tools/mcp/client/mcp_transport_http_client_support.rs`（随 `tools-mcp`）；
+# 两刀皆不带 `reqwest-sdk` 的档位（L0）即出图。**注意 0.12 那份 `reqwest` 是另一条
+# 线**（core 直接依赖，L0 恒在），两版本互不干扰（§4.6 v4 更正 / 修订十二）。
+reqwest-sdk = { workspace = true, optional = true }
 uuid = { workspace = true }
 indexmap = { workspace = true }
 thiserror = { workspace = true }
@@ -50,7 +55,13 @@ env_logger = { workspace = true }
 # 单刀 rlib 20.6M，是本方案体积口径最大的一刀；L0（`tools{core,local}`）出图。
 rmcp = { workspace = true, optional = true }
 a2a-lf = { workspace = true }
-a2a-client-lf = { workspace = true }
+# a2a-client-lf: the LF wire client SDK. **随 `a2a_client` 刀 optional 化（P7b）**：
+# 它的传递闭包是本方案最大的一笔间接依赖——`a2a-client-lf → a2a-pb → tonic →
+# axum`（+ `prost`/`pbjson`/`h2`/`rustls`/`aws-lc` 栈）。P7a 时它仍是**非 optional**
+# ⇒ 上述整条链**每个 feature 状态都在图里（含空集）**（修订二十六实测）。本刀把它
+# 挂上 `a2a_client`，L0 侧整条链出图；**L1 保留 `a2a_client`（修订四）⇒ 这笔是 L1
+# 的永久成本**（§5.4）。
+a2a-client-lf = { workspace = true, optional = true }
 # a2a-server-lf: the LF wire server. **随 `a2a_server` 刀 optional 化（P7a）**：
 # 全 crate 真实使用点只有 `a2a/server/**`（随本刀整块出图）+ `a2a/mod.rs` 的文档链接。
 # rlib 2.7M。
@@ -202,8 +213,14 @@ default = ["max_level_debug", "duplex_agent", "store-sqlite", "tools-local", "to
 # `a2a-client-lf → a2a-pb → tonic → axum`，而 `a2a-client-lf` 至今是**非 optional**
 # 依赖 ⇒ 这两个（连同 tonic）**每个 feature 状态都在图里（含空集）**，要等 **P7b** 把
 # `a2a-client-lf` 挂上 `a2a_client` 刀才出 L0 的图（L1 保留 `a2a_client`，故 L1 永久
-# 承担这笔）。下一个是 P7b（`a2a_client` 出 L0 + `remote_agent_access` 按面拆 +
-# L0 卸 `reqwest-sdk`）。
+# 承担这笔）。
+# **P7b 已落**（`a2a-client-lf`/`reqwest-sdk` 两处 optional 化 ⇒ `a2a_client` 刀有了
+# 实体；`a2a/client` 三个 SDK 叶子模块 + `LfA2aClient`/`build_client` 同刀门控；
+# `remote_agent_access` 按面拆——`remoteclient` 模块 `any(runner, duplex_agent)`、
+# 其 A2A 半边随 `duplex_agent`、MQ 半边随 `runner`（连带
+# `runner/server_adapter` 与 `remote_agent_access::dmq` 同刀——见 `runner` 段））——`axum`/`a2a-pb`/`tonic`/
+# `prost`/`h2`/`a2a-client-lf`/`reqwest 0.13` 整条链**出 L0 的图**（P7a 未兑现的
+# 那一半同时兑现）。下一个是 P8（`default = ["full"]` + FFI/插件显式档位 + CI 矩阵 + 体积门禁）。
 #
 # 三层结构（§3.1 / §3.2 / §3.4）：
 #   ① 一级刀（模块刀）——档位可见，见「一级刀」段；
@@ -263,7 +280,10 @@ controller_agent = ["controller"]
 duplex_agent = ["react_agent", "controller", "tools-mcp", "a2a_client"]
 # runner 是聚合入口，**逐段 cfg**（§4.1/§4.2/§3.1）：team 面
 # （`runner/resource.rs`、`runner/runner.rs` 的 `BaseTeam`/`TeamRuntime` 一族）随
-# `multi_agent`（P5 落）；mcp 面随 `tools-mcp`（P3 已落）；mq 面按 §8-12 随 `runner` 自持。
+# `multi_agent`（P5 落）；mcp 面随 `tools-mcp`（P3 已落）；mq 面按 §8-12 随 `runner` 自持
+# **（P7b 落：`runner/server_adapter` 整块 + `remote_agent_access::dmq` +
+# `remoteclient::mq_remote_client` 三处同刀门控——`dmq` 的唯一生产消费方就在
+# `server_adapter` 内，故两者必须同门控，否则关 `runner` 的档不编译）。**
 # **闭包留空**：`runner` 模块本身与其 A/B 类端口消费（`global_resource_registry` /
 # `multi_agent_bridge`）都还没门控——两端口文件只依赖 `common` + `session`（恒在），
 # 出图收益为零，故 P5 不动它们（待 P7/P8 收 `runner`/`session` 时一并处理）。
@@ -282,7 +302,16 @@ runner = []
 # `a2a-lf` / `a2a-client-lf` **不在此刀**：前者被 `a2a/common` 用（L0 恒在），后者
 # 属 P7b 的 `a2a_client` 刀）。
 a2a_server = ["duplex_agent", "store-redis", "dep:a2a-server-lf", "dep:axum", "dep:a2a-pb"]
-a2a_client = []
+# a2a_client：**LF SDK 客户端面**（P7b 落）。两个 `dep:` 即本刀的全部内容——
+# `a2a-client-lf`（wire client SDK）+ `reqwest-sdk`（0.13，其 HTTP 客户端）；
+# 源码侧同刀门控 `a2a/client/{a2a_remote_client,http,jiuwen_a2a_remote_client_factory}.rs`
+# 三模块 + `client/mod.rs` 的 `LfA2aClient` / `build_client`（唯一 SDK 落点）。
+# **不带 `remote_agent_access` 任何部分**（§8-12：MQ 半边随 `runner`、A2A 半边随
+# `duplex_agent`；`LfA2aClient` 的三个消费方分属这两刀 ⇒ 无档位是"有 `a2a_client`
+# 无二者之一"），故本刀**无源码消费方**，纯依赖面落点。
+# L0 不含（`l0` 的闭包表）；L1/L2/`full` 含。`duplex_agent` 的闭包硬带它（§4.6：
+# 3 个 Java 镜像文件非叶子）。
+a2a_client = ["dep:a2a-client-lf", "dep:reqwest-sdk"]
 multi_agent = ["react_agent", "multi_agent_bridge", "global_resource_registry"]
 # tokenizer-tiktoken：门控 `single_agent/runtime/budget.rs` 的 `BpeTokenCounter`
 # 并把 `tiktoken-rs` 改 optional（§4.4：全 crate 唯一真实使用点，v1 的「不可切」
@@ -320,7 +349,9 @@ tools-core = []
 tools-local = ["tools-core"]
 # tools-mcp：`tools/mcp/**` 整块 + `tools.rs` 的 mcp 门面项 + `Tool` 的两个 mcp 钩子
 # （§4.3 走方案②）+ `runner/resource.rs` 的 MCP 注册面（§4.2）。`rmcp` 随本刀。
-tools-mcp = ["tools-core", "dep:rmcp"]
+# `reqwest-sdk`（0.13）同带（P7b）：`tools/mcp/client/mcp_transport_http_client_support.rs`
+# 是它在 crate 内的第二个落点（另一个随 `a2a_client`）。
+tools-mcp = ["tools-core", "dep:rmcp", "dep:reqwest-sdk"]
 # tools-rest：`tools/service_api/**`（RestfulApi / RestfulApiCard / parser）。crate 内
 # 零生产消费方，`Tool::is_restful_api` 这个 bool 开关留在 `tools-core`。
 tools-rest = ["tools-core"]
