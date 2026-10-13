@@ -122,12 +122,129 @@ tokio = { workspace = true, features = ["test-util"] }
 #   maturin develop --release --no-default-features --features max_level_info
 # Runtime override (default debug):  RUST_LOG=info | warn | error | off | trace
 default = ["max_level_debug", "duplex"]
-# —— 分层 feature（2026-10-10 起，按《jiuwen-core-feature切分-方案与计划》§4 逐刀落地）。
-#    每刀对应用户副本的第 4 层 `duplexagent` 子树；关闭它即从编译图里摘掉整个
-#    duplex 面（含 a2a 远程委托侧的重依赖）。**当前仅 `duplex` 一刀**，其余刀待 P
-#    批实施；关掉后尚不能整体通过编译——`lib.rs` 的 `pub mod duplexagent` 与 9 处
-#    调用点还未随刀门控，须待本刀全量落地（见 §7 实施计划）。
-duplex = []
+# ═════════════════════════════════════════════════════════════════════════════
+# 两级 feature 体系（《jiuwen-core-feature切分-方案与计划》§3；P0 底座定调，§6）
+#
+# **P0 只落名字与骨架：本批新增的刀全是空的 `= [...]`，零 `#[cfg]`、零 optional
+# 化、零源码改动。** 它们开或不开都不改变编译图与产物，只是让刀名先可用、可进
+# `--each-feature` 组合校验。逐刀真门控从 P1 起按 §6 的表分批落（每批自带编译
+# 验证）；`default` 到 P8 才改写为 `full`（§8-4）。
+# **唯一例外是 `duplex`**——它已是 E 批落下的半刀，见该行注释。
+#
+# 三层结构（§3.1 / §3.2 / §3.4）：
+#   ① 一级刀（模块刀）——档位可见，见「一级刀」段；
+#   ② 二级刀（provider / 后端粒度）——只被一级刀与 bundle 引用，不直接面向用户，
+#      见「二级刀」段；
+#   ③ bundle——设备画像 `l0`/`l1`/`l2` + 全量 `full`，见段末。
+# 底座（`common` / `sys_operation` / 各 `*-core` 面）**没有独立专名、恒在**，
+# 故不在此声明（§3.1 注②）。`graph` 同样不声明——它折进 `workflow` 的闭包
+# （§3.1 表内唯一「消费方只 1 刀」的折叠案例）。
+#
+# 与今天的行为关系：`default = ["max_level_debug", "duplex"]` **原样保留** ⇒ 默认
+# 档语义不变（debug 日志上限 + duplex 面）。`duplex` 沿用**现名**：§3.1 注③ 已决
+# 改名 `duplex_agent`，但 §6 把改名连同那 9 处调用点排在 **P5 同一批**，此处不动。
+# ═════════════════════════════════════════════════════════════════════════════
+
+# ── 一级刀：切片 = 同名源码目录（§3.1 表） ───────────────────────────────────
+# 「= [二级并集]」直接表达 §3.1 表头的「= `models-core` + 全部 provider 刀」。
+# 跨刀的闭包只落 §3.1 表里**不成环**的边；成环的成对边（`controller ↔
+# react_agent`，规则 §3 记的全局唯一双向边）与聚合入口 `runner` 的「第 2–4 层」
+# 闭包**都不在此声明**——它们须与各自的 `#[cfg]` 同批落（P5/P7），否则等于先用
+# 名字把未来的环写死。`tools::mcp` 一类的面依赖按其二级刀名落（`tools-mcp`）。
+models = ["models-core", "models-openai", "models-dashscope", "models-inference-affinity", "models-custom"]
+tools = ["tools-core", "tools-local", "tools-mcp", "tools-rest"]
+store = ["store-core", "store-inmemory", "store-sqlite", "store-redis", "store-net"]
+memory = ["memory-core", "memory-longterm", "memory-graph", "memory-lite", "memory-external", "memory-external-openjiuwen", "memory-dreaming"]
+# plugin：673 行、零消费方（规则 §1 ‡），保留不删——故是一把「空刀」，无闭包。
+plugin = []
+session = []
+# context 的闭包（§3.1）里 `session` 之外的项都在底座（`store::checkpoint` 面、
+# `sys_operation`、`tools`/`models` 的 `*-core`）⇒ 只需显式带 `session`。
+context = ["session"]
+# workflow 的 `graph` 是折叠（无名字，随本刀 cfg）；`react_agent` 一项按 §3 的
+# **组件级豁免**只对 `workflow/components/` 成立，P6 落 cfg 时复核这条边是否该收窄。
+workflow = ["react_agent"]
+# react_agent 带入三把隐含刀（§3.4 L0 闭包段明写；§8-5 已决）。
+react_agent = ["controller", "operator", "global_resource_registry"]
+controller_agent = ["controller"]
+# duplex 现名；P5 连同 `lib.rs` 与 9 处调用点改名 `duplex_agent`（§3.1 注③）。
+# ⚠ 本刀是**半刀**（E 批 2026-10-10 落）：只门控了 provider 侧
+# `single_agent/rail/mod.rs` 里 `AgentRef::as_duplex_host_agent` 的**定义**，
+# `duplexagent/` 内 7 个**调用点**尚未随刀 cfg ⇒ 今天关掉它（`--no-default-features
+# --features l0|l1`）会报 7 个 E0599。**这是改动前就有的账**（同一条编译图上
+# `--no-default-features` 不开任何 feature 时同样是这 7 个），不是 P0 引入的；
+# P5 收口（§6）。故 L0/L1 在 P0 之后仍红，L2/`full`/默认绿。
+# 闭包里的 `a2a_client` 是**硬闭包**（§4.6：3 个 Java 镜像文件非叶子）；`tools-mcp`
+# 对应 §3.1 行的 `tools::mcp`；`remote_agent_access::remoteclient` 的 A2A 半边按
+# §8-12 随本刀，但它无 feature 名，故不在此列。
+duplex = ["react_agent", "controller", "tools-mcp", "a2a_client"]
+# runner 是聚合入口，必须逐段 cfg（§4.1/§4.2/§3.1）；闭包留空，P7 落。
+runner = []
+a2a_server = []
+a2a_client = []
+multi_agent = ["react_agent", "multi_agent_bridge", "global_resource_registry"]
+# tokenizer-tiktoken：门控 `single_agent/runtime/budget.rs` 的 `BpeTokenCounter`
+# 并把 `tiktoken-rs` 改 optional（§4.4：全 crate 唯一真实使用点，v1 的「不可切」
+# 已证伪）。L0 默认不开它，走 `ByteTokenCounter`/`SimpleTokenCounter` 启发式。
+tokenizer-tiktoken = []
+
+# ── 隐含刀：有名、可单独选中，但不进任何档位的用户可见清单（§3.1 注④） ──────
+# 判据是**消费方计数**：1 个消费方 ⇒ 折叠（如 `graph` 进 `workflow`）；≥2 个 ⇒
+# 给名，把 N 元 `any(feature = ...)` 收敛成一个符号、一处定义。这些名字只出现在
+# 各消费方刀的 `= [...]` 里。三把（`operator`/`global_resource_registry`/
+# `multi_agent_bridge`）在门面收窄后已是 `pub(crate) mod`，做刀不改变对外面。
+controller = []
+operator = []
+global_resource_registry = []
+multi_agent_bridge = []
+
+# ── 二级刀：四组，组内依赖按 §3.3 第 2 条「只准同模块内单向」写死 ─────────────
+# models 组（§3.2；前置重构 `client.rs` 拆「面 + openai 后端」待 P 批）
+models-core = []
+models-openai = []
+models-dashscope = ["models-openai"]  # chat 委托 OpenAIModelClient
+models-inference-affinity = []
+models-custom = []
+# tools 组（§3.2；前置重构 `Tool` trait 的 mcp 钩子拆出，§4.3）
+# 注：`tools-skill` 一刀**已决不建**（§8 待决 1 走 (a)）——技能在 `single_agent/skills.rs`，
+#     随 `react_agent` 出图，不进本组。
+tools-core = []
+tools-local = ["tools-core"]
+tools-mcp = ["tools-core"]
+tools-rest = ["tools-core"]
+# store 组（§3.2 双轴：面 × 后端）
+store-core = []
+store-inmemory = ["store-core"]
+store-sqlite = ["store-core"]
+store-redis = ["store-core"]
+store-net = ["store-core"]
+# memory 组（§3.2；组内依赖是 §3.3 的样例边）
+memory-core = []
+memory-longterm = ["memory-core"]
+memory-graph = ["memory-core"]
+memory-lite = ["memory-core", "memory-longterm"]  # coding_memory_tool_ops.rs:66 真取 long_term
+memory-external = ["memory-core"]
+memory-external-openjiuwen = ["memory-external", "memory-longterm"]
+memory-dreaming = ["memory-core"]
+
+# ── bundle：设备画像三档 + 全量（§3.4） ──────────────────────────────────────
+# 构建形态固定：cargo build -p openjiuwen-core --release --no-default-features --features l0
+# 一级名与二级名混用是有意的——L0/L1 要的是 `tools{core,local}` 这种**面粒度**，
+# 写一级名 `tools` 会把 mcp/rest 一起带上（§3.4 表内即按二级名展开）。
+# L0：128MB RAM 预算（§5.4）。三条硬约束见 §3.4——不带 store-sqlite、不开
+# tokenizer-tiktoken、不带任何 a2a 面。
+l0 = ["models-core", "models-openai", "tools-core", "tools-local", "store-core", "store-inmemory", "session", "context", "react_agent", "runner"]
+# L1：L0 + 全部 provider + tools{mcp,rest} + store 全部后端 + memory{external,longterm}
+# （修订七：由 `lite` 换为 `longterm`）+ a2a_client（修订四）。
+l1 = ["l0", "models-dashscope", "models-inference-affinity", "models-custom", "tools-mcp", "tools-rest", "store-sqlite", "store-redis", "store-net", "memory-longterm", "memory-external", "a2a_client"]
+# L2：全量面；**清单暂与 `full` 相同**（修订八），后续可单独调整。
+l2 = ["full"]
+# full：全部模块刀（= 今天的默认行为，也是 CI `--all-features` 的对照线）。
+# 不含 `max_level_*`（正交的另一轴，由 `default` 另带 `max_level_debug`）。
+# 四把隐含刀不列——`react_agent` / `multi_agent` 的闭包已带全（§3.1 注④）。
+full = ["models", "tools", "store", "memory", "plugin", "session", "context", "workflow", "react_agent", "controller_agent", "duplex", "runner", "a2a_server", "a2a_client", "multi_agent", "tokenizer-tiktoken"]
+
+# ── 日志上限轴（与切刀正交；见文件头注释） ───────────────────────────────────
 max_level_off = ["log/max_level_off"]
 max_level_error = ["log/max_level_error"]
 max_level_warn = ["log/max_level_warn"]
