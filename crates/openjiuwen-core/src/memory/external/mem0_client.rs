@@ -315,8 +315,9 @@ mod tests {
             request.starts_with("POST /v1/memories/search/ HTTP/1.1"),
             "{request}"
         );
+        let headers = request.to_ascii_lowercase();
         assert!(
-            request.contains("authorization: Token sk-secret"),
+            headers.contains("authorization: token sk-secret"),
             "{request}"
         );
         assert!(request.contains(r#""query":"who am I""#), "{request}");

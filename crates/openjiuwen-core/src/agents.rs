@@ -12,6 +12,7 @@
 // —— 核心 5 类（平铺）——
 pub use crate::single_agent::base::BaseAgent;
 pub use crate::single_agent::react_agent::ReActAgent;
+pub use crate::single_agent::rail::MemoryRail;
 pub use crate::single_agent::ability::{AbilityManager, BaseAbilityManager};
 pub use crate::single_agent::agent_card::AgentCard;
 pub use crate::single_agent::react_agent_config::ReActAgentConfig;

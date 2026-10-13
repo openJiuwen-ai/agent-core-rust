@@ -19,6 +19,13 @@
           "version": "0.1.0",
           "description": "External tool-search plugin (Java-style demo)"
         }
+      },
+      "memory": {
+        "jiuwen_memory": {
+          "installPath": "target/release/jiuwen_memory.dll",
+          "version": "0.1.0",
+          "description": "External memory provider plugin"
+        }
       }
     }
   }

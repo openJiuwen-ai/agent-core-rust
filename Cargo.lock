@@ -1415,6 +1415,14 @@ dependencies = [
 ]
 
 [[package]]
+name = "jiuwen_memory"
+version = "0.1.0"
+dependencies = [
+ "openjiuwen-core",
+ "serde_json",
+]
+
+[[package]]
 name = "jiuwen_search"
 version = "0.1.0"
 dependencies = [

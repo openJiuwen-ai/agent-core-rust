@@ -23,6 +23,21 @@ pub(crate) fn io(e: std::io::Error) -> RuntimeError {
         "filesystem operation failed",
     )
 }
+
+/// Flush a directory entry. Windows cannot `File::open` a directory for
+/// `sync_all` (that returns access denied). File contents are already flushed
+/// by the caller, and NTFS commits the directory entry with the file flush.
+pub(crate) fn sync_directory(path: &Path) -> std::io::Result<()> {
+    #[cfg(windows)]
+    {
+        let _ = path;
+        Ok(())
+    }
+    #[cfg(not(windows))]
+    {
+        fs::File::open(path)?.sync_all()
+    }
+}
 pub fn revision(bytes: &[u8]) -> String {
     digest(&SHA256, bytes)
         .as_ref()

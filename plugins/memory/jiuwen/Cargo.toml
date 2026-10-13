@@ -1,0 +1,14 @@
+[package]
+name = "jiuwen_memory"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "External memory provider plugin (cdylib)"
+
+[lib]
+crate-type = ["cdylib"]
+
+[dependencies]
+# 与 tool_search 插件相同：关掉 default 会连带关掉尚未拆干净的 duplex，单包构建会失败。
+openjiuwen-core = { path = "../../../crates/openjiuwen-core", default-features = false, features = ["duplex"] }
+serde_json = "1"
