@@ -150,6 +150,9 @@ tokio = { workspace = true, features = ["test-util"] }
 # 也与 `cargo test` 不一致（后者恒在 `full` 下——见下条注）。**P8 把 `default` 改为
 # `full` 后这两行由 `full → tools` 覆盖，届时删掉。**
 # （`tools-mcp` 不在此列——`full`/`default` 都经 `duplex` 的声明式闭包带入它。）
+# `models`（一级刀）同理：P4 落刀后**没有任何别的刀闭包会带它**（`duplex` → `react_agent`
+# → `controller`/`operator`/`global_resource_registry` 都不含 `models` 的 provider 面），
+# 不列它则默认档的库构建会丢掉全部 LLM provider 客户端。**P8 起由 `full → models` 覆盖。**
 #
 # ⚠ **注（2026-10-13 P3 实测，与 P2 的初判不同）**：本 crate 的 **test 构建恒是 `full`**
 # ——dev-dependency `jiuwen_ctx`（`[dev-dependencies]`）依赖本 crate 且钉 `features =
@@ -160,7 +163,7 @@ tokio = { workspace = true, features = ["test-util"] }
 #   ② 刀矩阵验证**一律用 `cargo check --lib` / `cargo tree`**，`--tests` 不作数；
 #   ③ P2 在 10 个文件上加的 `#[cfg(all(test, feature = "store-sqlite"))]` 因此是**冗余但
 #      无害**的防御（真跑不到关刀态），保留。
-default = ["max_level_debug", "duplex", "store-sqlite", "tools-local", "tools-rest"]
+default = ["max_level_debug", "duplex", "store-sqlite", "tools-local", "tools-rest", "models"]
 # ═════════════════════════════════════════════════════════════════════════════
 # 两级 feature 体系（《jiuwen-core-feature切分-方案与计划》§3；P0 底座定调，§6）
 #
@@ -243,12 +246,17 @@ global_resource_registry = []
 multi_agent_bridge = []
 
 # ── 二级刀：四组，组内依赖按 §3.3 第 2 条「只准同模块内单向」写死 ─────────────
-# models 组（§3.2；前置重构 `client.rs` 拆「面 + openai 后端」待 P 批）
+# models 组（§3.2；前置重构已落——`client.rs` 拆「面 + `openai_client.rs`」）
+# 面（`client.rs` + `model_call_id_build_request_params.rs` + 注册器）＝ `models-core`，
+# 恒在；四个 provider 各随一刀。`models-openai` 是本组体量主项（`OpenAIModelClient`
+# 整块 + 它的 HTTP 错误分类助手）。
 models-core = []
-models-openai = []
-models-dashscope = ["models-openai"]  # chat 委托 OpenAIModelClient
-models-inference-affinity = []
-models-custom = []
+# 命名注意：注册名 `"DashScope"`（文本 chat）随 `models-openai`；`models-dashscope`
+# 只管多模态客户端 🡒 `DashScopeMultimodalFactory`。
+models-openai = ["models-core"]
+models-dashscope = ["models-core", "models-openai"]  # chat 委托 OpenAIModelClient
+models-inference-affinity = ["models-core"]
+models-custom = ["models-core"]
 # tools 组（§3.2；§4.3 的钩子拆分已落——`Tool` 的两个 mcp 钩子随 `tools-mcp` 门控）
 # 注：`tools-skill` 一刀**已决不建**（§8 待决 1 走 (a)）——技能在 `single_agent/skills.rs`，
 #     随 `react_agent` 出图，不进本组。

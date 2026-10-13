@@ -18,7 +18,9 @@ use std::time::Duration;
 
 use crate::common::exception::{build_error, build_error_with_cause, BaseError, StatusCode};
 use crate::models::chunk::AssistantMessageChunk;
-use crate::models::client::{BaseModelClient, ModelClientFactory, OpenAIModelClient};
+use crate::models::client::{BaseModelClient, ModelClientFactory};
+// chat 半边委托 OpenAI 兼容客户端（组内单向边：`models-dashscope → models-openai`）
+use crate::models::openai_client::OpenAIModelClient;
 use crate::models::generation::{
     AudioGenerationResponse, ImageGenerationResponse, VideoGenerationResponse,
 };
