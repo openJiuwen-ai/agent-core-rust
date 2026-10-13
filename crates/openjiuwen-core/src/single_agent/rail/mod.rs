@@ -41,9 +41,14 @@ use serde::{Deserialize, Serialize};
 use crate::single_agent::prompt_builder::PromptSection;
 use crate::tools::tool_card::{Tool, ToolCard};
 
+// 随 `memory-external` 刀（§3.2）：本 rail 的构造子收 `Arc<dyn MemoryProvider>`，
+// 而该 trait 在 `crate::memory::external`（即 `memory-external` 刀）。关刀后
+// `MemoryRail` 整块出图（L0 无 memory，故无此 rail）。
+#[cfg(feature = "memory-external")]
 mod memory_rail;
 mod tool_call_inputs_with_meta;
 
+#[cfg(feature = "memory-external")]
 pub use memory_rail::MemoryRail;
 pub use tool_call_inputs_with_meta::ToolCallInputsWithMeta;
 

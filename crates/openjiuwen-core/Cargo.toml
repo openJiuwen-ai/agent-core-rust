@@ -66,7 +66,12 @@ urlencoding = { workspace = true }
 # redis: Rust RedisA2aTaskStore backend (cross-pod task resume). Implements
 # a2a_server::TaskStore over a minimal RedisBackend trait — real impl uses
 # the redis crate, tests use an in-memory HashMap backend (CI needs no redis).
-redis = { workspace = true }
+# **随 `store-redis` 刀 optional 化（§3.2 store 组，P6）**：`redis` crate 全
+# crate 只有**两个**真实落点——`store/kv/real_redis_backend.rs` 与
+# `a2a/server/tasks/redis_a2a_task_store.rs`，两者同行门控；前者是面/后端的
+# 后端（`store-redis`），后者由 `a2a_server` 的闭包带 `store-redis` 覆盖。
+# rlib 21M（§3.4：L0 相对 full 的省项之一）。
+redis = { workspace = true, optional = true }
 # chrono: DateTime for A2A Task.status.timestamp (mirrors the a2a crate's own
 # use). Used by task_store tests to exercise the sort-by-timestamp path.
 chrono = { workspace = true }
@@ -113,8 +118,13 @@ tiktoken-rs = { version = "=0.6.0", optional = true }
 # 1.83, workspace was 1.75); since the workspace MSRV is now 1.86 that reason no
 # longer binds, but 2.8 is kept as-is — bumping the grammar crate is a separate
 # change with its own regression surface (dialect grammar + derive expansion).
-pest = "2.8"
-pest_derive = "2.8"
+# **随 `workflow` 刀 optional 化（§3.2/§6 P6）**：pest 在 crate 内只有**一个**
+# 消费点——`workflow/components/condition/expression.rs`（`#[derive(Parser)]` +
+# `pair::Pair`），随 `workflow` 整模块出图。rlib 12.2M（§3.4）。`pest_derive` 的
+# build-dep 链（`pest_meta`/`pest_generator`）会带来一份 host 侧 pest 单元——那是
+# `pest_derive` 的固有行为、删不掉（§2.3 注），本刀只保证 L0/L1 不编它。
+pest = { version = "2.8", optional = true }
+pest_derive = { version = "2.8", optional = true }
 
 [dev-dependencies]
 # serial_test: tests that mutate global singletons (RemoteClientFactory /
@@ -175,7 +185,9 @@ default = ["max_level_debug", "duplex_agent", "store-sqlite", "tools-local", "to
 # 其整模块门控、runner 的 team 面随 `multi_agent`、a2a/server 宿主执行器一簇随
 # `a2a_server`）——两件旧事随之关单：① 旧名 `duplex` 全 crate 不复存在（§3.1 注③）；
 # ② `--no-default-features --features l0|l1` 自 P0 起的 7 处 E0599 已知红已消。
-# 下一个是 P6（workflow/graph + memory 组 + store-net/redis）。
+# **P6 已落**（`workflow`+折进的 `graph` 整模块门控、memory 五把引擎刀、
+# `store-redis`/`store-net` 两个后端刀；`pest`/`pest_derive`/`redis` 三处 optional 化）
+# ——l0 的依赖图得 `pest` ×4 与 `redis` 出图。下一个是 P7a（`a2a_server` 出图）。
 #
 # 三层结构（§3.1 / §3.2 / §3.4）：
 #   ① 一级刀（模块刀）——档位可见，见「一级刀」段；
@@ -214,8 +226,11 @@ session = []
 # `sys_operation`、`tools`/`models` 的 `*-core`）⇒ 只需显式带 `session`。
 context = ["session"]
 # workflow 的 `graph` 是折叠（无名字，随本刀 cfg）；`react_agent` 一项按 §3 的
-# **组件级豁免**只对 `workflow/components/` 成立，P6 落 cfg 时复核这条边是否该收窄。
-workflow = ["react_agent"]
+# **组件级豁免**只对 `workflow/components/` 成立（P6 已复核：实测 `crate::workflow`
+# 内对 `single_agent` 的命名全在 `components/` 下，engine / 门面 / base / config
+# 零命名 —— 断言八同口径）。`pest`/`pest_derive` 随本刀 optional（唯一消费点
+# `components/condition/expression.rs`）。
+workflow = ["react_agent", "dep:pest", "dep:pest_derive"]
 # react_agent 带入三把隐含刀（§3.4 L0 闭包段明写；§8-5 已决）。
 react_agent = ["controller", "operator", "global_resource_registry"]
 controller_agent = ["controller"]
@@ -242,7 +257,9 @@ runner = []
 # 直连 `crate::duplexagent`）⇒ 声明式闭包带 `duplex_agent`，判据同
 # `duplex_agent ⇒ a2a_client`：**非叶子、且没有任何档位是"有 server 无 duplex_agent"**
 # （§4.6 —— L0/L1 两者皆无、L2/`full` 两者皆有）。P7a 只管 axum/a2a-server-lf 出图。
-a2a_server = ["duplex_agent"]
+# `store-redis` 一并带上：`RedisA2aTaskStore`（`a2a/server/tasks/`）是 `redis`
+# crate 在 `a2a` 内的唯一落点，属服务端托管能力的一部分（P6 落）。
+a2a_server = ["duplex_agent", "store-redis"]
 a2a_client = []
 multi_agent = ["react_agent", "multi_agent_bridge", "global_resource_registry"]
 # tokenizer-tiktoken：门控 `single_agent/runtime/budget.rs` 的 `BpeTokenCounter`
@@ -289,7 +306,14 @@ tools-rest = ["tools-core"]
 store-core = []
 store-inmemory = ["store-core"]
 store-sqlite = ["store-core", "dep:rusqlite"]
-store-redis = ["store-core"]
+# store-redis：`store/kv/{jedis_standalone_redis_client, real_redis_backend,
+# redis_client_factory, redis_kv_text_util, redis_store}.rs` 五文件 + `redis`
+# crate（§3.2；P6 落）。`kv/client.rs` 的三个 trait/错误型**不在此刀**——它们是
+# `store-core` 的面（`InProcessRedisClient` 与 `StoreError` 转换都用）。
+store-redis = ["store-core", "dep:redis"]
+# store-net：两个 HTTP 型后端（`embedding/openai_compatible.rs`、
+# `reranker/http.rs`，§3.2；P6 落）。`reqwest` 不随本刀 optional——
+# 它在 L0 恒在（`models`/`tools` 都走 HTTPS，§4.6 v3 更正）。
 store-net = ["store-core"]
 # memory 组（§3.2；组内依赖是 §3.3 的样例边）
 memory-core = []

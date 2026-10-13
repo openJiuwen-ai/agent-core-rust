@@ -100,6 +100,7 @@ pub(crate) use server::a2a_agent_handler;
 pub(crate) use server::a2a_request_context;
 pub(crate) use server::tasks::a2a_task_store;
 pub(crate) use server::tasks::a2a_task_store as task_store;
+#[cfg(feature = "store-redis")]
 pub(crate) use server::tasks::redis_a2a_task_store;
 pub(crate) use server::registry::agent_registry_service;
 pub(crate) use server::transport::json_rpc_transport_wrapper;

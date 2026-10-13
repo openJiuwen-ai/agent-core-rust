@@ -19,10 +19,15 @@ pub use a2a_server::TaskStore as A2aTaskStore;
 
 /// The redis-backed implementation Java's factory returns (Java
 /// `RedisA2aTaskStore`).
+///
+/// 随 `store-redis` 刀门控（§3.2，P6）：SDK 的 `A2aTaskStore` 面（上）恒在，
+/// 只有 redis 后端随之出图。
+#[cfg(feature = "store-redis")]
 pub use super::redis_a2a_task_store::RedisA2aTaskStore;
 
 /// Redis-backed store for multi-instance A2A task resume — mirrors Java
 /// `A2aTaskStore.redis(String)`.
+#[cfg(feature = "store-redis")]
 pub fn redis(redis_url: &str) -> Result<RedisA2aTaskStore, BaseError> {
     RedisA2aTaskStore::from_redis_url(redis_url)
 }

@@ -39,6 +39,11 @@ pub mod controller;
 //    也随之出图（`a2a_server` 声明式闭包带本刀）。 ——
 #[cfg(feature = "duplex_agent")]
 pub mod duplexagent;
+// —— 分层 feature 刀（§3.1）：`graph` **折进 `workflow` 的闭包**（表中唯一
+//    「消费方只 1 刀」的折叠案例——实测 `crate::graph` 生产只被 `workflow` 命名），
+//    故与 `workflow` 同行门控、不单列 feature 名。crate 内其余对 `graph` 的命名
+//    全在注释或 `#[cfg(test)]` 内（规则 §5 在案 #2/#5），随本行一并出图。 ——
+#[cfg(feature = "workflow")]
 pub mod graph;
 // —— 2026-10-11（C06 门面收窄）：两个**进程级端口**不对外（清单文档 Q10）。
 //    安装点在 `Runner::global()`，消费方全在 crate 内（agent 编排层 / runner /
@@ -74,6 +79,11 @@ pub mod session;
 pub mod store;
 pub mod sys_operation;
 pub mod tools;
+// —— 分层 feature 刀（§3.1）：`workflow` 整模块随本刀出图，`graph`（折进本刀，
+//    见上）随之。闭包里的 `react_agent` 一项按 §3 的**组件级豁免**只对
+//    `workflow/components/` 成立（L4 带内边，规则 §3 注记）；`memory`（薄壳）
+//    与 `store::checkpoint` 是下行边、由底座与本刀闭包分别保证。 ——
+#[cfg(feature = "workflow")]
 pub mod workflow;
 
 /// Public agent facade — the only external access to `single_agent`.

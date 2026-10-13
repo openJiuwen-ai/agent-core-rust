@@ -49,6 +49,7 @@ pub use a2a_request_context::A2aRequestContext;
 
 #[cfg(feature = "a2a_server")]
 pub use openjiuwen_a2a_agent_executor::RustA2aExecutor;
+#[cfg(feature = "store-redis")]
 pub use tasks::redis_a2a_task_store::RedisA2aTaskStore;
 pub use transport::json_rpc_transport_wrapper;
 pub use crate::a2a::common::a2a_sdk_agent_card_factory::build_json_rpc_card_from_json;

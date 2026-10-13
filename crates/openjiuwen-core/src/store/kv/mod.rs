@@ -35,11 +35,20 @@
 pub mod base;
 pub mod client;
 pub mod in_process;
+// —— 分层 feature 刀（§3.2 store 组，P6 落）：redis 一簇随 `store-redis` 出图。
+//    `client.rs`（`RedisClient`/`RedisPipeline`/`RedisStoreError` 三个 trait/错误型）
+//    **不门控**——`in_process.rs` 的 `InProcessRedisClient` 与
+//    `base.rs` 的 `StoreError` 转换都靠它，属 `store-core` 的面。 ——
+#[cfg(feature = "store-redis")]
 pub mod jedis_standalone_redis_client;
 pub mod pipeline;
+#[cfg(feature = "store-redis")]
 pub mod real_redis_backend;
+#[cfg(feature = "store-redis")]
 pub mod redis_client_factory;
+#[cfg(feature = "store-redis")]
 pub mod redis_kv_text_util;
+#[cfg(feature = "store-redis")]
 pub mod redis_store;
 #[cfg(feature = "store-sqlite")]
 pub mod sqlite;
@@ -49,7 +58,9 @@ pub use base::{BaseKVStore, KVStoreProvider, StoreError};
 pub use client::{RedisClient, RedisPipeline, RedisStoreError};
 pub use in_process::{Clock, InProcessRedisClient, ManualClock, SystemClock};
 pub use pipeline::{KvOp, KvPipelineExecutor, KvStorePipeline};
+#[cfg(feature = "store-redis")]
 pub use real_redis_backend::{BackendError, RealRedisBackend, RedisBackend};
+#[cfg(feature = "store-redis")]
 pub use redis_store::RedisStore;
 #[cfg(feature = "store-sqlite")]
 pub use sqlite::{SqliteKVStore, SqliteKVStoreProvider};

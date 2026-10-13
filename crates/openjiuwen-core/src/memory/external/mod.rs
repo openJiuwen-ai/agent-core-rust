@@ -37,6 +37,10 @@ pub(crate) mod in_memory_provider;
 pub(crate) mod plugin_provider;
 pub(crate) mod mem0_client;
 pub(crate) mod mem0_provider;
+// 双门控（§3.2/§4.5，修订七）：本文件把 long_term 引擎包成 provider，是本组
+// **唯一**触碰 `memory-longterm` 的 external 文件 ⇒ 单列 `memory-external-openjiuwen`
+// 刀。不真做这道门控的话，L1 的 `memory-external` 会独立地把 long_term 拖进来。
+#[cfg(feature = "memory-external-openjiuwen")]
 pub(crate) mod openjiuwen_memory_provider;
 pub(crate) mod provider;
 
@@ -46,5 +50,6 @@ pub use in_memory_provider::InMemoryMemoryProvider;
 pub use plugin_provider::PluginMemoryProvider;
 pub use mem0_client::{HttpMem0Client, Mem0Client};
 pub use mem0_provider::Mem0MemoryProvider;
+#[cfg(feature = "memory-external-openjiuwen")]
 pub use openjiuwen_memory_provider::OpenJiuwenMemoryProvider;
 pub use provider::{MemoryProvider, ProviderCallContext, SystemPromptBlock};

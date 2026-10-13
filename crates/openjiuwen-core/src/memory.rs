@@ -99,9 +99,18 @@
 // | `memory::long_term_memory_contract` | 根项 | 与 workflow 资源组件共用的契约面 |
 // | `memory::memory_events` | 根项 | 记忆事件回调面 |
 // | `memory::errors` | 根项 | 记忆错误面 |
+// —— 分层 feature 刀（§3.2 memory 组，P6 落）：**五个引擎块各随一刀出图**，
+//    留在根上的三项（`errors` / `long_term_memory_contract` / `memory_events`）
+//    即 `memory-core`（隐式恒开，§3.2 表内标注）——`memory` 门面本身不门控，
+//    故任何档位都留一个只有契约面的 `crate::memory`。组内依赖按 §3.3 第 2 条
+//    写死在 Cargo.toml（`memory-lite ⇒ memory-longterm`、
+//    `memory-external-openjiuwen ⇒ {memory-external, memory-longterm}`）。 ——
+#[cfg(feature = "memory-dreaming")]
 pub mod dreaming;
 pub mod errors;
+#[cfg(feature = "memory-external")]
 pub mod external;
+#[cfg(feature = "memory-graph")]
 pub mod graph;
 // 随 `memory-lite` 刀（§3.2）：本模块是 `rusqlite` 的**独立**生产落点
 // （`lite/manager.rs` 自建 sqlite 索引，不经 `store` 面），故随本刀进图——
@@ -109,6 +118,7 @@ pub mod graph;
 // 与 `plugin` 同款：能力面在 crate 内零生产消费方，随刀出图不动任何调用点。
 #[cfg(feature = "memory-lite")]
 pub mod lite;
+#[cfg(feature = "memory-longterm")]
 pub mod long_term;
 pub mod long_term_memory_contract;
 pub mod memory_events;
