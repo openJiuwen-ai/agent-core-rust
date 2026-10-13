@@ -107,3 +107,14 @@ rusqlite = { version = "0.32", features = ["bundled"] }
 # config-change index rebuild across processes sharing one memory.db.
 notify = "6"
 fs2 = "0.4"
+
+[profile.release]
+# ─────────────────────────────────────────────────────────────────────────────
+# 设备侧体积（《jiuwen-core-feature切分-方案与计划》§6 P0.1，v5 零风险前置项）
+#
+# 最终产物剥掉符号表与调试段。这张表**不加载进内存**、不参与执行，纯 flash 浪费：
+# 实测未 strip 的部分占 `.so` 的 **21–23%**（capi −3.93 MiB、core −6.56、jni −8.57，
+# 见方案 §2.4(b) 第 4 条）。`.dynsym`（动态符号表）不受影响——`dlopen` 解析与
+# 导出面照旧。**先做它，再评估切刀在 `.so` 上的真实收益**，免得把 strip 的收益
+# 误记到 feature 头上。
+strip = "symbols"
