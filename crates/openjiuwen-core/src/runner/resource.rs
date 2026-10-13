@@ -5,13 +5,18 @@ use std::time::{SystemTime, UNIX_EPOCH};
 use crate::common::exception::{build_error, BaseError, StatusCode};
 use crate::models::Model;
 use crate::models::prompt_template::PromptTemplate;
+// —— MCP 注册面随 `tools-mcp` 刀（§4.2）——`runner` 是 L0 档内 `tools::mcp` 的**唯一**
+//    刀外消费方（另一处 `duplexagent` 随 `duplex_agent`，其声明式闭包含本刀）。关刀时
+//    本文件的整块 MCP 面出图（类型 `McpServerResource` + 16 个 `ResourceMgr` 方法 +
+//    `GlobalToolRegistry::get_mcp_tool` 覆写），`rmcp` 亦随刀出图。
+#[cfg(feature = "tools-mcp")]
 use crate::tools::mcp::task::McpTaskClientCapabilities;
+#[cfg(feature = "tools-mcp")]
 use crate::tools::mcp::{
     create_client_with_task_view, McpClient, McpServerConfig, McpTool, NO_TIMEOUT,
 };
-use crate::tools::mcp::mcp_server_config_utils::{
-    normalize_identity, same_connection_config,
-};
+#[cfg(feature = "tools-mcp")]
+use crate::tools::mcp::mcp_server_config_utils::{normalize_identity, same_connection_config};
 use crate::tools::tool_card::Tool;
 use crate::tools::tool_info::ToolInfo;
 use crate::common::result::{Error as RError, Ok as ROk, Result as RResult};
@@ -273,6 +278,7 @@ impl TeamEntry {
 
 /// A registered MCP server: its config, live client, discovered tool ids, and
 /// refresh timing. Mirrors Java `ToolMgr.McpServerResource` record.
+#[cfg(feature = "tools-mcp")]
 pub struct McpServerResource {
     pub config: McpServerConfig,
     pub client: Arc<dyn McpClient>,
@@ -332,9 +338,11 @@ pub struct ResourceMgr {
     /// MCP server resources keyed by `server_id` (mirrors Java
     /// `ToolMgr.mcpServerResources`). Holds the live client + discovered tool
     /// ids + refresh timing.
+    #[cfg(feature = "tools-mcp")]
     mcp_server_resources: HashMap<String, McpServerResource>,
     /// `server_name` -> list of `server_id`s (mirrors Java
     /// `ToolMgr.mcpServerNameToIds`), for name-based lookup.
+    #[cfg(feature = "tools-mcp")]
     mcp_server_name_to_ids: HashMap<String, Vec<String>>,
 }
 
@@ -347,7 +355,9 @@ impl ResourceMgr {
             teams: TaggedRegistry::new(),
             models: TaggedRegistry::new(),
             prompts: TaggedRegistry::new(),
+            #[cfg(feature = "tools-mcp")]
             mcp_server_resources: HashMap::new(),
+            #[cfg(feature = "tools-mcp")]
             mcp_server_name_to_ids: HashMap::new(),
         }
     }
@@ -747,9 +757,12 @@ impl ResourceMgr {
     pub fn list_agent_groups(&self) -> Vec<&str> {
         self.teams.list_ids()
     }
+}
 
-    // ---- MCP servers (mirrors Java ToolMgr + ResourceMgr MCP facade) ----
-
+// ---- MCP servers (mirrors Java ToolMgr + ResourceMgr MCP facade) ----
+// 整块随 `tools-mcp` 刀（§4.2）：单独 `impl` 块以便一次性 cfg，关刀即全部出图。
+#[cfg(feature = "tools-mcp")]
+impl ResourceMgr {
     /// Composite MCP tool id: `serverId.serverName.toolName` (mirrors Java
     /// `ToolMgr.generateMcpToolId`).
     pub fn generate_mcp_tool_id(server_id: &str, server_name: &str, tool_name: &str) -> String {
@@ -1116,7 +1129,9 @@ impl ResourceMgr {
         }
         self.mcp_server_name_to_ids.clear();
     }
+}
 
+impl ResourceMgr {
     /// Clear all in-memory registries (mirrors Java `ResourceMgr.release()`).
     ///
     /// Java `release()` clears the resource registry + tag manager + id->card
@@ -1159,6 +1174,7 @@ impl crate::global_resource_registry::GlobalToolRegistry for ResourceMgr {
         ResourceMgr::get_tool_with_tag(self, name, query_tags, strategy)
     }
 
+    #[cfg(feature = "tools-mcp")]
     fn get_mcp_tool(&self, tool_name: &str, server_id: &str) -> Option<Arc<dyn Tool>> {
         ResourceMgr::get_mcp_tool(self, tool_name, server_id)
     }

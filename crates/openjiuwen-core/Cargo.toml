@@ -43,7 +43,12 @@ async-trait = { workspace = true }
 async-stream = { workspace = true }
 log = { workspace = true }
 env_logger = { workspace = true }
-rmcp = { workspace = true }
+# rmcp: the MCP client SDK. **随 `tools-mcp` 刀 optional 化（§3.2 tools 组）**。
+# 全 crate 真实使用点只有 `tools/mcp/**`（随本刀整块出图）+ 一个 duplexagent 文件
+# （`async_tasks/progress/mcp_async_task_poll_failures.rs:8` 的 `rmcp::ServiceError`，
+# 而 `duplex_agent` 的声明式闭包已含 `tools-mcp`，恒同进同出）——实测 2026-10-13。
+# 单刀 rlib 20.6M，是本方案体积口径最大的一刀；L0（`tools{core,local}`）出图。
+rmcp = { workspace = true, optional = true }
 a2a-lf = { workspace = true }
 a2a-client-lf = { workspace = true }
 a2a-server-lf = { workspace = true }
@@ -139,7 +144,23 @@ tokio = { workspace = true, features = ["test-util"] }
 # **单元测试**直接构造 sqlite 后端（`#[cfg(all(test, feature = "store-sqlite"))]`）。
 # 不列它，默认档 `cargo test` 会静默跳过这批测试。**P8 把 `default` 改为 `full` 后
 # 此行由 `full → store → store-sqlite` 覆盖，届时删掉。**
-default = ["max_level_debug", "duplex", "store-sqlite"]
+# `tools-local` / `tools-rest`（二级刀）同理列在此**不是**把它们变成用户档位，而是
+# **保持默认档的下游能力面与今天一致**：`cargo check`（不带参数）走的正是这个清单，
+# 不列它们则默认档的**库构建**会少掉 `LocalFunction` / `RestfulApi` 面，与今天不同、
+# 也与 `cargo test` 不一致（后者恒在 `full` 下——见下条注）。**P8 把 `default` 改为
+# `full` 后这两行由 `full → tools` 覆盖，届时删掉。**
+# （`tools-mcp` 不在此列——`full`/`default` 都经 `duplex` 的声明式闭包带入它。）
+#
+# ⚠ **注（2026-10-13 P3 实测，与 P2 的初判不同）**：本 crate 的 **test 构建恒是 `full`**
+# ——dev-dependency `jiuwen_ctx`（`[dev-dependencies]`）依赖本 crate 且钉 `features =
+# ["full"]`（P1.0），resolver 2 在构建测试目标时会把 dev-dep 的 feature demand 并进来
+# ⇒ `cargo test`/`--tests` 的 feature 面**永远是全量**（实测：`--no-default-features
+# --features duplex` 下 `memory::lite` 仍有 129 个用例在跑）。故：
+#   ① `default` 的这几项是为**默认档库构建 + 下游 `cargo add`** 而列，不是为测试；
+#   ② 刀矩阵验证**一律用 `cargo check --lib` / `cargo tree`**，`--tests` 不作数；
+#   ③ P2 在 10 个文件上加的 `#[cfg(all(test, feature = "store-sqlite"))]` 因此是**冗余但
+#      无害**的防御（真跑不到关刀态），保留。
+default = ["max_level_debug", "duplex", "store-sqlite", "tools-local", "tools-rest"]
 # ═════════════════════════════════════════════════════════════════════════════
 # 两级 feature 体系（《jiuwen-core-feature切分-方案与计划》§3；P0 底座定调，§6）
 #
@@ -158,8 +179,9 @@ default = ["max_level_debug", "duplex", "store-sqlite"]
 # 故不在此声明（§3.1 注②）。`graph` 同样不声明——它折进 `workflow` 的闭包
 # （§3.1 表内唯一「消费方只 1 刀」的折叠案例）。
 #
-# 与今天的行为关系：`default` **原样保留**（P2 起另加 `store-sqlite`，见该行注释
-# —— 同样为保持今天的行为）⇒ 默认档语义不变（debug 日志上限 + duplex 面）。
+# 与今天的行为关系：`default` **原样保留**（P2 起另加 `store-sqlite`、P3 起另加
+# `tools-local`/`tools-rest`，见该行注释——都是为保持今天的行为）⇒ 默认档语义不变
+# （debug 日志上限 + duplex 面 + 三个"恒在档位里"的二级刀）。
 # `duplex` 沿用**现名**：§3.1 注③ 已决
 # 改名 `duplex_agent`，但 §6 把改名连同那 9 处调用点排在 **P5 同一批**，此处不动。
 # ═════════════════════════════════════════════════════════════════════════════
@@ -227,12 +249,18 @@ models-openai = []
 models-dashscope = ["models-openai"]  # chat 委托 OpenAIModelClient
 models-inference-affinity = []
 models-custom = []
-# tools 组（§3.2；前置重构 `Tool` trait 的 mcp 钩子拆出，§4.3）
+# tools 组（§3.2；§4.3 的钩子拆分已落——`Tool` 的两个 mcp 钩子随 `tools-mcp` 门控）
 # 注：`tools-skill` 一刀**已决不建**（§8 待决 1 走 (a)）——技能在 `single_agent/skills.rs`，
 #     随 `react_agent` 出图，不进本组。
 tools-core = []
+# tools-local：`tools/function.rs`（`LocalFunction`）。六处 crate 内单元测试构造它，
+# 故并入 `default`（见上）。
 tools-local = ["tools-core"]
-tools-mcp = ["tools-core"]
+# tools-mcp：`tools/mcp/**` 整块 + `tools.rs` 的 mcp 门面项 + `Tool` 的两个 mcp 钩子
+# （§4.3 走方案②）+ `runner/resource.rs` 的 MCP 注册面（§4.2）。`rmcp` 随本刀。
+tools-mcp = ["tools-core", "dep:rmcp"]
+# tools-rest：`tools/service_api/**`（RestfulApi / RestfulApiCard / parser）。crate 内
+# 零生产消费方，`Tool::is_restful_api` 这个 bool 开关留在 `tools-core`。
 tools-rest = ["tools-core"]
 # store 组（§3.2 双轴：面 × 后端）
 store-core = []
