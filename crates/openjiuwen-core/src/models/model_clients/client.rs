@@ -433,9 +433,14 @@ impl OpenAIModelClient {
         // SslUtils so cert-path validation + rustls TLS 1.2+ floor stay uniform
         // across HTTP clients (previously this was a reqwest-only
         // danger_accept_invalid_certs shortcut that skipped `ssl_cert`).
-        let builder = reqwest::Client::builder().timeout(std::time::Duration::from_secs(
+        let mut builder = reqwest::Client::builder().timeout(std::time::Duration::from_secs(
             model_client_config.timeout as u64,
         ));
+        // A machine-wide proxy returns 502 for 127.0.0.1 instead of a local
+        // connection error. Loopback stays direct.
+        if api_base_is_loopback(&model_client_config.api_base) {
+            builder = builder.no_proxy();
+        }
         let builder = configure_http_client_ssl(
             builder,
             &model_client_config.api_base,
@@ -827,6 +832,17 @@ async fn provider_response_error(mut response: reqwest::Response) -> BaseError {
     let body = serde_json::from_slice(&bytes).unwrap_or(serde_json::Value::Null);
     classify_provider_http_error(status, &body)
 }
+fn api_base_is_loopback(api_base: &str) -> bool {
+    let Ok(url) = url::Url::parse(api_base) else {
+        return false;
+    };
+    match url.host_str() {
+        Some("localhost") | Some("::1") => true,
+        Some(host) => host == "127.0.0.1" || host.starts_with("127."),
+        None => false,
+    }
+}
+
 fn provider_transport_error(error: &reqwest::Error) -> BaseError {
     crate::common::exception::build_error_with_params(
         StatusCode::ModelCallFailed,

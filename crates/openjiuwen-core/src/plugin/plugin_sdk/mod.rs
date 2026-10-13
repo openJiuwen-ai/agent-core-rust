@@ -57,6 +57,7 @@ pub const PLUGIN_ENTRY_SYMBOL: &[u8] = b"plugin_entry";
 pub enum PluginKind {
     ContextEngine = 1,
     ToolSearch = 2,
+    Memory = 3,
 }
 
 /// 插件函数返回的状态码。
@@ -135,6 +136,35 @@ pub struct ContextEngineVTable {
 pub struct ToolSearchVTable {
     pub tool_search:
         extern "C" fn(instance: *mut c_void, input: *const c_char, out: *mut *mut c_char) -> c_int,
+}
+
+/// External memory provider vtable. Payloads are UTF-8 strings allocated by
+/// the plugin and released with `PluginHandle::free_string`.
+#[repr(C)]
+pub struct MemoryVTable {
+    pub initialize: Option<
+        extern "C" fn(
+            instance: *mut c_void,
+            user_id: *const c_char,
+            scope_id: *const c_char,
+            session_id: *const c_char,
+        ) -> c_int,
+    >,
+    pub prefetch:
+        extern "C" fn(instance: *mut c_void, query: *const c_char, out: *mut *mut c_char) -> c_int,
+    pub sync_turn: extern "C" fn(
+        instance: *mut c_void,
+        user_msg: *const c_char,
+        assistant_msg: *const c_char,
+    ) -> c_int,
+    pub handle_tool_call: extern "C" fn(
+        instance: *mut c_void,
+        tool_name: *const c_char,
+        args_json: *const c_char,
+        out: *mut *mut c_char,
+    ) -> c_int,
+    pub tool_schemas: extern "C" fn(instance: *mut c_void, out: *mut *mut c_char) -> c_int,
+    pub dispose: Option<extern "C" fn(instance: *mut c_void)>,
 }
 
 /// 插件顶层句柄（`plugin_entry` 的返回值）。

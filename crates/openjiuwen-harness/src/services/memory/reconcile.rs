@@ -28,14 +28,16 @@ impl CodingMemory {
         }
         let temporary = self.root.join(format!(".{}.tmp", uuid::Uuid::new_v4()));
         let result = (|| {
-            let mut f = std::fs::OpenOptions::new()
-                .write(true)
-                .create_new(true)
-                .open(&temporary)
-                .map_err(|_| storage())?;
-            f.write_all(&bytes)
-                .and_then(|_| f.sync_all())
-                .map_err(|_| storage())?;
+            {
+                let mut f = std::fs::OpenOptions::new()
+                    .write(true)
+                    .create_new(true)
+                    .open(&temporary)
+                    .map_err(|_| storage())?;
+                f.write_all(&bytes)
+                    .and_then(|_| f.sync_all())
+                    .map_err(|_| storage())?;
+            }
             match std::fs::hard_link(&temporary, &path) {
                 Ok(()) => (),
                 Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => {
@@ -45,9 +47,7 @@ impl CodingMemory {
                 }
                 Err(_) => return Err(storage()),
             }
-            std::fs::File::open(&self.root)
-                .and_then(|f| f.sync_all())
-                .map_err(|_| storage())
+            crate::services::workspace::sync_directory(&self.root).map_err(|_| storage())
         })();
         let _ = std::fs::remove_file(temporary);
         result

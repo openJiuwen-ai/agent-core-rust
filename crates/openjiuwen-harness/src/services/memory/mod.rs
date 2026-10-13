@@ -424,15 +424,18 @@ impl CodingMemory {
         let temporary = self.root.join(format!(".{}.tmp", uuid::Uuid::new_v4()));
         use std::io::Write;
         let result = (|| {
-            let mut file = std::fs::OpenOptions::new()
-                .write(true)
-                .create_new(true)
-                .open(&temporary)
-                .map_err(|_| storage())?;
-            file.write_all(content.as_bytes())
-                .and_then(|_| file.sync_all())
-                .map_err(|_| storage())?;
+            {
+                let mut file = std::fs::OpenOptions::new()
+                    .write(true)
+                    .create_new(true)
+                    .open(&temporary)
+                    .map_err(|_| storage())?;
+                file.write_all(content.as_bytes())
+                    .and_then(|_| file.sync_all())
+                    .map_err(|_| storage())?;
+            }
             // Atomic no-clobber publication: a concurrent editor's file is never replaced.
+            // The temp handle is closed first; Windows rejects hard_link on an open file.
             match std::fs::hard_link(&temporary, &target) {
                 Ok(()) => (),
                 Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => {
@@ -442,9 +445,7 @@ impl CodingMemory {
                 }
                 Err(_) => return Err(storage()),
             }
-            std::fs::File::open(&self.root)
-                .and_then(|d| d.sync_all())
-                .map_err(|_| storage())
+            crate::services::workspace::sync_directory(&self.root).map_err(|_| storage())
         })();
         let _ = std::fs::remove_file(temporary);
         result?;
