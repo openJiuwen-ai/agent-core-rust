@@ -51,14 +51,22 @@ env_logger = { workspace = true }
 rmcp = { workspace = true, optional = true }
 a2a-lf = { workspace = true }
 a2a-client-lf = { workspace = true }
-a2a-server-lf = { workspace = true }
+# a2a-server-lf: the LF wire server. **随 `a2a_server` 刀 optional 化（P7a）**：
+# 全 crate 真实使用点只有 `a2a/server/**`（随本刀整块出图）+ `a2a/mod.rs` 的文档链接。
+# rlib 2.7M。
+a2a-server-lf = { workspace = true, optional = true }
 # a2a-pb: protojson_conv (protojson ↔ serde_json::Value) used by
 # extension::a2a::json_rpc_dispatch to (de)serialize the A2A-spec request/response
 # payloads the SDK's own jsonrpc dispatch uses. Same version a2a-server-lf pins.
 # `=` 精确钉版，理由见 workspace Cargo.toml 的 a2a 家族注释（宽松区间会让外部
 # 全新解析拉进第二份 a2a-lf / a2a-pb，core 的 a2a 模块随即编译失败）。
-a2a-pb = "=0.1.8"
-axum = { workspace = true }
+# **随 `a2a_server` 刀 optional 化（P7a）**：唯一使用点
+# `a2a/server/transport/json_rpc_transport_wrapper.rs`。
+a2a-pb = { version = "=0.1.8", optional = true }
+# axum: the HTTP framework `a2a-server-lf` serves through; core 自身只在
+# `a2a/server/{lf_axum_server,transport/json_rpc_transport_wrapper}.rs` 直接命名它。
+# **随 `a2a_server` 刀 optional 化（P7a）**（rlib 6.1M，本刀体积主项）。
+axum = { workspace = true, optional = true }
 flate2 = { workspace = true }
 serde_yaml = { workspace = true }
 url = { workspace = true }
@@ -187,7 +195,15 @@ default = ["max_level_debug", "duplex_agent", "store-sqlite", "tools-local", "to
 # ② `--no-default-features --features l0|l1` 自 P0 起的 7 处 E0599 已知红已消。
 # **P6 已落**（`workflow`+折进的 `graph` 整模块门控、memory 五把引擎刀、
 # `store-redis`/`store-net` 两个后端刀；`pest`/`pest_derive`/`redis` 三处 optional 化）
-# ——l0 的依赖图得 `pest` ×4 与 `redis` 出图。下一个是 P7a（`a2a_server` 出图）。
+# ——l0 的依赖图得 `pest` ×4 与 `redis` 出图。
+# **P7a 已落**（`a2a/mod.rs` 的 `pub mod server;` 整块随本刀 + 该面 18 条根别名同刀
+# 门控；`a2a-server-lf`/`axum`/`a2a-pb` 三处 optional 化）——`a2a-server-lf`（2.67 MiB
+# rlib）出 L0/L1 图；**`axum`（6.15 MiB）/`a2a-pb`（6.0 MiB）未出图**：其父链条是
+# `a2a-client-lf → a2a-pb → tonic → axum`，而 `a2a-client-lf` 至今是**非 optional**
+# 依赖 ⇒ 这两个（连同 tonic）**每个 feature 状态都在图里（含空集）**，要等 **P7b** 把
+# `a2a-client-lf` 挂上 `a2a_client` 刀才出 L0 的图（L1 保留 `a2a_client`，故 L1 永久
+# 承担这笔）。下一个是 P7b（`a2a_client` 出 L0 + `remote_agent_access` 按面拆 +
+# L0 卸 `reqwest-sdk`）。
 #
 # 三层结构（§3.1 / §3.2 / §3.4）：
 #   ① 一级刀（模块刀）——档位可见，见「一级刀」段；
@@ -259,7 +275,13 @@ runner = []
 # （§4.6 —— L0/L1 两者皆无、L2/`full` 两者皆有）。P7a 只管 axum/a2a-server-lf 出图。
 # `store-redis` 一并带上：`RedisA2aTaskStore`（`a2a/server/tasks/`）是 `redis`
 # crate 在 `a2a` 内的唯一落点，属服务端托管能力的一部分（P6 落）。
-a2a_server = ["duplex_agent", "store-redis"]
+# **P7a 落**：本刀另带三个 `dep:`——`a2a-server-lf`（wire server）+ `axum`（其 HTTP
+# 框架，本刀体积主项 6.1M）+ `a2a-pb`（protojson 转换，唯一使用点
+# `a2a/server/transport/json_rpc_transport_wrapper.rs`）。三者在 crate 内的使用点
+# **全部落在 `a2a/server/**`**，故随 `pub mod server;` 整块出图（L0/L1 皆无。
+# `a2a-lf` / `a2a-client-lf` **不在此刀**：前者被 `a2a/common` 用（L0 恒在），后者
+# 属 P7b 的 `a2a_client` 刀）。
+a2a_server = ["duplex_agent", "store-redis", "dep:a2a-server-lf", "dep:axum", "dep:a2a-pb"]
 a2a_client = []
 multi_agent = ["react_agent", "multi_agent_bridge", "global_resource_registry"]
 # tokenizer-tiktoken：门控 `single_agent/runtime/budget.rs` 的 `BpeTokenCounter`

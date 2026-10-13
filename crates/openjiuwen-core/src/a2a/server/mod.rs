@@ -1,4 +1,12 @@
 //! A2A server — mirrors Java `com.openjiuwen.extensions.a2a.server`.
+//!
+//! **整块随 `a2a_server` 刀（P7a，2026-10-14）**：本模块的 `pub mod server;` 在
+//! `a2a/mod.rs` 上门控，`axum` / `a2a-server-lf` / `a2a-pb` 三个依赖同刀 optional 化。
+//! 因此**本文件内原有的 `#[cfg(feature = "a2a_server")]`（6 处）与
+//! `#[cfg(feature = "store-redis")]`（本文件 1 处 + `tasks/` 3 处）在编译意义上恒真**——它们不再起
+//! 屏蔽作用，**保留**作各该项「归属何刀」的标记（`store-redis` 一侧的真依赖由
+//! `a2a_server = [..., "store-redis"]` 的闭包保证）。新增项**不必**再加本地 cfg，
+//! 除非它确实属另一把刀。
 
 pub mod a2a_agent_card_builder;
 // —— 分层 feature 刀（§3.1 注③ / §4.6）：下面这一簇是 **a2a server 的 duplex 宿主

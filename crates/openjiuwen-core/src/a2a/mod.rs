@@ -3,8 +3,12 @@
 //! Mirrors Python `openjiuwen.extensions.a2a` and the Java
 //! `com.openjiuwen.extensions.a2a` package, but sinks the protocol layer into
 //! Rust on top of the official a2aproject LF SDK:
-//! - [`a2a_client_lf`] (wire client: JSON-RPC over HTTP, SSE streaming)
-//! - [`a2a_server_lf`] (wire server: axum JSON-RPC + REST + agent-card routes)
+//! - `a2a-client-lf` (`a2a_client_lf`) — wire client: JSON-RPC over HTTP, SSE streaming.
+//! - `a2a-server-lf` (`a2a_server_lf`, **随 `a2a_server` 刀 optional，P7a**) — wire
+//!   server: axum JSON-RPC + REST + agent-card routes.
+//!
+//! （上面两处写 plain code span 而非 intra-doc link：`a2a_server` 关刀时裸链接会
+//! 在 `cargo doc`（默认档不含该刀）下报 unresolved link。）
 //!
 //! Wire compatibility: the LF SDK uses A2A v1 spec method names
 //! (`message/send`, `message/stream`, `tasks/get`, `tasks/cancel`). The
@@ -19,10 +23,10 @@
 //! - [`transformer`]: dict ↔ A2A message conversion, aligned with Python
 //!   `A2ATransformer` (`to_a2a_request`, `collect_final_text` with the
 //!   `*_chunk` artifact-id filtering convention nav/pc rely on).
-//! - [`server`]: axum-backed A2A server (for future agents that expose
-//!   themselves as A2A endpoints, like jiuwen_nav/pc).
+//! - `server`（**整块随 `a2a_server` 刀，P7a**）：axum-backed A2A server (for
+//!   future agents that expose themselves as A2A endpoints, like jiuwen_nav/pc).
 //! - `stream_mapper`（`pub(crate)` 别名，随 `a2a_server` 刀）：pure
-//!   controller/react chunk → [`server::StreamResponse`] mapping used by host A2A
+//!   controller/react chunk → `server::StreamResponse` mapping used by host A2A
 //!   executors (JNI `RustA2aExecutor`).
 //!
 //! ## Host bindings (same pattern as `tools::mcp`)
@@ -37,6 +41,12 @@
 //    `a2a::server`；归类不明的一族（`a2a_transformer`，双面共用）留在根。 ——
 pub(crate) mod common;
 pub mod client;
+// —— 2026-10-14（P7a）：`server` **整块**随 `a2a_server` 刀出图——`axum` /
+//    `a2a-server-lf` / `a2a-pb` 三个依赖在 crate 内的使用点全在本目录内，故同刀
+//    optional 化；L0/L1 皆无（`l0`/`l1` 不含本刀，见 `Cargo.toml` 段末）。core 内
+//    对 `crate::a2a::server::…` 的命名**全部在本目录内**；外部消费方（py / napi /
+//    jni / examples）一律钉 `full`。下方根别名一簇同刀门控。 ——
+#[cfg(feature = "a2a_server")]
 pub mod server;
 
 // —— 以下为 `common` 面上在根的别名：**零外部消费者** ⇒ 一律转 `pub(crate) use`
@@ -54,6 +64,8 @@ pub(crate) use common::a2a_map_utils as map_utils;
 //    `a2a::server::build_json_rpc_card_from_json`（项级），根上转 `pub(crate) use`。 ——
 pub(crate) use common::a2a_sdk_agent_card_factory;
 pub(crate) use common::a2a_sdk_agent_card_factory as sdk_agent_card_factory;
+// 随 `a2a_server` 刀（P7a）：`server` 面别名（该模块整块门控）。
+#[cfg(feature = "a2a_server")]
 pub(crate) use server::server_message_convert_util;
 pub(crate) use common::a2a_task_state;
 pub(crate) use common::a2a_transformer;
@@ -92,17 +104,30 @@ pub(crate) use client::merge::a2a_event_result_merger as event_merger;
 //    json_rpc_transport_wrapper::…, build_json_rpc_card_from_json, …}`（见
 //    `a2a/server/mod.rs` 的对外清单）；crate 内旧路径（`crate::a2a::stream_mapper`
 //    等）不变。 ——
+// —— 2026-10-14（P7a）：`server` 模块整块随 `a2a_server` 刀（见上方 `pub mod server;`），
+//    故本簇 alias 一律同刀门控——原先只给「duplex 宿主执行器一簇」加的 9 处 cfg 现
+//    扩到全簇（§4.6）。`redis_a2a_task_store` 一项**原按 `store-redis` 门控，改随
+//    `a2a_server`**：闭包 `a2a_server = [..., "store-redis"]` 已含后端刀，模块既在则
+//    该后端必在，单按 `store-redis` 门控反会在「只开 store-redis」时指向不存在的模块。
+//    模块内的原有 cfg（`a2a/server/mod.rs` 6 处 + `tasks/` 2 处）在模块整体门控后恒
+//    真，**保留**作各该项「归属何刀」的标记，不再起屏蔽作用。 ——
+#[cfg(feature = "a2a_server")]
 pub(crate) use server::a2a_agent_card_builder;
+#[cfg(feature = "a2a_server")]
 pub(crate) use server::a2a_agent_card_builder as agent_card_builder;
-// 下面四组是 a2a server 的 duplex 宿主执行器一簇（随 `a2a_server` 刀，§4.6）。
 #[cfg(feature = "a2a_server")]
 pub(crate) use server::a2a_agent_handler;
+#[cfg(feature = "a2a_server")]
 pub(crate) use server::a2a_request_context;
+#[cfg(feature = "a2a_server")]
 pub(crate) use server::tasks::a2a_task_store;
+#[cfg(feature = "a2a_server")]
 pub(crate) use server::tasks::a2a_task_store as task_store;
-#[cfg(feature = "store-redis")]
+#[cfg(feature = "a2a_server")]
 pub(crate) use server::tasks::redis_a2a_task_store;
+#[cfg(feature = "a2a_server")]
 pub(crate) use server::registry::agent_registry_service;
+#[cfg(feature = "a2a_server")]
 pub(crate) use server::transport::json_rpc_transport_wrapper;
 #[cfg(feature = "a2a_server")]
 pub(crate) use server::openjiuwen_a2a_agent_executor;
