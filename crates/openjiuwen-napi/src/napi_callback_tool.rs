@@ -363,7 +363,8 @@ unsafe impl Send for SendPtr {}
 #[cfg(target_env = "ohos")]
 pub fn add_callback_tool_property_descriptor() -> crate::napi_property_descriptor {
     crate::napi_property_descriptor {
-        utf8name: b"addCallbackTool\0".as_ptr() as *const std::os::raw::c_char,
+        // B01: `addCallbackTool` → `agentAddCallbackTool` (spec §3, `agent` 域).
+        utf8name: b"agentAddCallbackTool\0".as_ptr() as *const std::os::raw::c_char,
         name: std::ptr::null_mut(),
         method: Some(napi_callback_tool_surface::add_callback_tool_cb),
         getter: None,

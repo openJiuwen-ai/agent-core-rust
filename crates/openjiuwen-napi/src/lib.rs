@@ -17,12 +17,18 @@
 //! hand-written register" approach (cf. `crates/openjiuwen-jni/src/lib.rs:60`
 //! `JNI_OnLoad`).
 //!
-//! # Milestone 1 (toolchain spike)
+//! # Surface
 //!
-//! This file proves the OHOS cross-compile toolchain end-to-end with the
-//! smallest possible surface: a single `add(i32, i32) -> i32` exposed to
-//! ArkTS. openjiuwen-core is NOT yet a dependency. M2 adds the core dep +
-//! registry + tokio runtime + JSON helpers + the real ReAct agent surface.
+//! The crate registers one flat set of free functions on the `jiuwenrust_napi`
+//! module (see `module_registration::module_init`). Naming follows
+//! 《openjiuwen-napi 接口规范》: `<域前缀><动词><名词>`, 域前缀 = core 模块全名
+//! (禁简写), 协议 = 位置化入参 + JSON 字符串返回, 错误码分核心域(透传)与
+//! FFI 边界(自持)两类。`index.d.ts` / `sdk/.../Index.ets` 与本文件的注册名
+//! 三者必须逐名一致。
+//!
+//! (History: the original M1 toolchain spike exposed a single
+//! `add(i32, i32) -> i32`; it was deleted in B01 — the interface-normalization
+//! batch — because a bare unprefixed name violates spec §2-2.)
 
 // ============================================================
 // FFI declarations — hand-mirrored from
@@ -45,6 +51,7 @@
 // ============================================================
 mod registry;
 mod helpers;
+mod napi_error_codes;
 mod react_agent;
 mod napi_stream;
 mod napi_callback_tool;
@@ -55,9 +62,21 @@ mod napi_mcp;
 mod controller_agent;
 mod napi_context_engine;
 mod napi_a2a;
+mod napi_a2a_server;
+mod napi_duplex_agent;
+mod napi_duplex_agent_interaction;
+mod napi_workflow;
+mod napi_store;
+mod napi_multi_agent;
+mod napi_memory;
+mod napi_session;
+mod napi_tools;
 mod napi_cleanup;
 mod napi_log;
 mod napi_custom_model;
+mod napi_common;
+mod napi_plugin;
+mod napi_remote_agent_access;
 
 // ============================================================
 // Global tokio runtime for running async agent operations.
@@ -384,7 +403,7 @@ extern "C" {
 
     // hilog/log.h — native logging to the same buffer `hdc hilog` reads, so
     // M1 trace lands in the device log without a separate channel. Link target
-    // is libhilog_ndk.z.so (sysroot). Used only in the ohos-gated m1_surface.
+    // is libhilog_ndk.z.so (sysroot). Used only in the ohos-gated module_registration.
     pub fn OH_LOG_Print(
         type_: c_int,
         level: c_int,
@@ -409,7 +428,7 @@ extern "C" {
 // `lib<name>.z.so`, so `name="ace_napi.z"` → `libace_napi.z.so` (matches).
 // This mirrors the CNapi CMake template's `target_link_libraries(... libace_napi.z.so)`.
 //
-// Both attributes are inert on a non-ohos host build (the whole m1_surface is
+// Both attributes are inert on a non-ohos host build (the whole module_registration is
 // gated), and on host these extern blocks are decl-only with no link demand
 // anyway — but to keep host builds from emitting a `-lace_napi.z` the linker
 // can't satisfy, the attributes are attached to *all-target* extern blocks yet
@@ -424,10 +443,10 @@ extern "C" {}
 #[link(name = "hilog_ndk.z", kind = "dylib")]
 extern "C" {}
 
-// NOTE: no hilog trace calls in the M1 surface. An earlier draft called
+// NOTE: no hilog trace calls in the module-init surface. An earlier draft called
 // `OH_LOG_Print` from the `.init_array` constructor — that segfaults because
 // the constructor runs at dlopen time before the app's hilog channel is
-// attached. Calling it from `module_init`/`add_cb` also crashed (the OHOS
+// attached. Calling it from `module_init` also crashed (the OHOS
 // NAPI module init path is stricter than a typical app about what's callable
 // there). The qwen-audio reference's `napi_init.cpp` ships zero hilog calls,
 // and it runs fine — so we follow that: trace-free M1. `OH_LOG_Print` stays
@@ -437,14 +456,14 @@ extern "C" {}
 /// Sentinel for "string is null-terminated"; mirror of node-api `NAPI_AUTO_LENGTH`.
 /// Defined here (not pulled from a header) since the headers `#define` it and
 /// we hand-write FFI. Value is `usize::MAX` (node-api convention).
-#[allow(dead_code)] // used only in the ohos-gated m1_surface
+#[allow(dead_code)] // used only in the ohos-gated module_registration
 const NAPI_AUTO_LENGTH: usize = !0;
 
 // ============================================================
-// M1 surface: add(i32, i32) -> i32
+// NAPI module registration (module_init + MODULE static)
 // ============================================================
 //
-// The whole call path (add_cb -> module_init -> MODULE -> register_module) is
+// The whole call path (module_init -> MODULE -> register_module) is
 // gated to `target_env = "ohos"`: it references NAPI symbols that live only in
 // `libace_napi.z.so` (absent on a Windows host). A host build (`cargo check`
 // / `cargo test`) therefore emits an *empty* lib — the FFI type/decl block above
@@ -452,57 +471,10 @@ const NAPI_AUTO_LENGTH: usize = !0;
 // cross-compile (which links the sysroot where libace_napi.z.so lives) compiles
 // this whole block and produces the real .so.
 #[cfg(target_env = "ohos")]
-mod m1_surface {
+mod module_registration {
 #![allow(dead_code)]
 
 use super::*;
-
-/// Native callback for `add(a, b)`. Reads two int32 args off cb_info, returns
-/// their sum as an ArkTS number. On arg-count mismatch returns undefined (the
-/// node-api convention for a no-value return).
-///
-/// `allow(dead_code)`: only reachable via the NAPI runtime (registered in
-/// `module_init` → `MODULE` → `.init_array`); the Rust dead-code analyzer
-/// can't see that FFI call path.
-#[allow(dead_code)]
-unsafe extern "C" fn add_cb(env: napi_env, info: napi_callback_info) -> napi_value {
-    let mut argv: [napi_value; 2] = [std::ptr::null_mut(); 2];
-    let mut argc: usize = 2;
-
-    let info_st = napi_get_cb_info(
-        env,
-        info,
-        &mut argc,
-        argv.as_mut_ptr(),
-        std::ptr::null_mut(),
-        std::ptr::null_mut(),
-    );
-    if info_st != napi_status::ok {
-        let mut undef = std::ptr::null_mut();
-        napi_get_undefined(env, &mut undef);
-        return undef;
-    }
-
-    if argc < 2 {
-        let mut undef = std::ptr::null_mut();
-        napi_get_undefined(env, &mut undef);
-        return undef;
-    }
-
-    let mut a: i32 = 0;
-    let mut b: i32 = 0;
-    if napi_get_value_int32(env, argv[0], &mut a) != napi_status::ok
-        || napi_get_value_int32(env, argv[1], &mut b) != napi_status::ok
-    {
-        let mut undef = std::ptr::null_mut();
-        napi_get_undefined(env, &mut undef);
-        return undef;
-    }
-
-    let mut result = std::ptr::null_mut();
-    let _ = napi_create_int32(env, a.wrapping_add(b), &mut result);
-    result
-}
 
 /// Module init: called by the NAPI runtime on `import`. Defines the module's
 /// methods on the exports object via `napi_define_properties` — the batch
@@ -511,33 +483,27 @@ unsafe extern "C" fn add_cb(env: napi_env, info: napi_callback_info) -> napi_val
 /// both are spec-legal). Written by hand (no `NAPI_MODULE` macro) so the
 /// `napi_module` static + constructor stay explicit and auditable.
 ///
-/// M1 surface: `add`.
-/// M2 surface: `createReActAgent`, `configure`, `invoke`, `getCard`,
-/// `destroy`, `addTool` (from `react_agent::m2_property_descriptors()`).
-/// M3 surface: `stream`, `addCallbackTool` (from `napi_stream` /
-/// `napi_callback_tool`).
+/// Agent surface: `agentCreate`, `agentConfigure`, `agentInvoke`, `agentGetCard`,
+/// `agentDestroy`, `agentAddTool` (from `react_agent::m2_property_descriptors()`),
+/// `agentStream` (`napi_stream`), `agentAddCallbackTool` (`napi_callback_tool`).
+///
+/// napi surface names follow《openjiuwen-napi 接口规范》§2/§3 (`<域前缀><动词><名词>`,
+/// 域前缀 = core 模块全名，禁简写). B01 renamed the original unprefixed M1–M3
+/// names (`add`/`createReActAgent`/`configure`/`invoke`/`getCard`/`destroy`/
+/// `addTool`/`stream`/`addCallbackTool`) into their domain prefixes; the M1
+/// toolchain-spike `add(a, b)` was deleted outright (spec §13.4 / 方案 §3.3.3 ③).
 #[allow(dead_code)]
 pub(crate) unsafe extern "C" fn module_init(env: napi_env, exports: napi_value) -> napi_value {
     // Install the Rust `log` facade → hilog bridge BEFORE any other code runs,
-    // so core/reqwest records during createReActAgent/configure/stream land in
+    // so core/reqwest records during agentCreate/agentConfigure/agentStream land in
     // `hdc hilog` (otherwise a failed HTTP call inside the stream worker is
     // silent — only a `stream_end` frame reaches ArkTS). Safe to call from
     // module_init (hilog channel is up by import time — see note at lib.rs:588).
     crate::napi_log::register_hilog_logger();
-    // M1 `add` — static descriptor (the toolchain-spike surface).
-    let mut props: Vec<napi_property_descriptor> = vec![napi_property_descriptor {
-        utf8name: b"add\0".as_ptr() as *const c_char,
-        name: std::ptr::null_mut(),
-        method: Some(add_cb),
-        getter: None,
-        setter: None,
-        value: std::ptr::null_mut(),
-        attributes: 0, // napi_default
-        data: std::ptr::null_mut(),
-    }];
-    // M2 ReAct methods — six descriptors for the sync ReAct surface.
-    props.extend(crate::react_agent::m2_property_descriptors());
-    // M3 stream + callback tool — tsfn-backed async surface.
+    // Agent domain — sync ReAct surface (six descriptors).
+    let mut props: Vec<napi_property_descriptor> =
+        crate::react_agent::m2_property_descriptors();
+    // tsfn-backed async agent surface: agentStream + agentAddCallbackTool.
     props.push(crate::napi_stream::stream_property_descriptor());
     props.push(crate::napi_callback_tool::add_callback_tool_property_descriptor());
     // M4 sysop — local fs/code/shell execution (eight methods).
@@ -546,18 +512,79 @@ pub(crate) unsafe extern "C" fn module_init(env: napi_env, exports: napi_value) 
     props.extend(crate::napi_model::model_property_descriptors());
     // M4 runner — Runner lifecycle + agent execution + tool dispatch (nine methods).
     props.extend(crate::napi_runner::runner_property_descriptors());
-    // M4 mcp — MCP client lifecycle + tool calls (seven methods).
+    // M4 mcp — MCP client lifecycle + tool calls (nine methods).
     props.extend(crate::napi_mcp::mcp_property_descriptors());
-    // M4 controller-agent — createControllerAgent/invoke/stream/getCard/destroy (five methods).
+    // M4 controller-agent — controllerCreate/invoke/stream/getCard/destroy (five methods).
     props.extend(crate::controller_agent::controller_agent_property_descriptors());
-    // M4 context-engine — ceCreate/ceCreateContext/ceContext* (sixteen methods).
+    // M4 context-engine — contextEngine{Create,Dispose} + context* (sixteen methods).
     props.extend(crate::napi_context_engine::context_engine_property_descriptors());
     // M4 a2a client — a2aCreate/SendMessage/GetTask/CancelTask/Destroy +
-    // SendStreamingStart/PollEvent/SendStreamingStop (pull-mode) + 10
-    // transformer/URL helpers (eighteen methods; server DEFERRED to M5).
+    // SendStreamingStart/PollEvent/SendStreamingStop (pull-mode) + the
+    // transformer/URL/card-resolver helpers.
     props.extend(crate::napi_a2a::a2a_property_descriptors());
+    // B02 a2a server — a2aServerStart/Stop/IsRunning + the host-callback
+    // executor (RegisterHandler/UnregisterHandler/EmitStreamFrame/EmitStreamEnd)
+    // + the transport path (RegisterExecutor/SetTaskStoreInMemory|Redis/
+    // HandleRequest/CancelTaskExecution) + BuildJsonRpcCard/ConvertMessage.
+    props.extend(crate::napi_a2a_server::a2a_server_property_descriptors());
+    // B03 duplexagent 基座 — duplexAgent{Create,Configure,GetConfig,GetCard,
+    // AddTool,Invoke,Stream,ReleaseSession,List,Destroy} (the main type +
+    // agent_registry) and the four process-level stream-bridge faces
+    // (HasEmitter/SetLivePushHandler/ForwardHostEvent/FlushFinalOutput).
+    props.extend(crate::napi_duplex_agent::duplex_agent_property_descriptors());
+    // B04 duplexagent 交互面 — the gated-tool-call registry (15), deferred
+    // handoff settle (2), the three process-level host handlers (remote cancel
+    // / reply-id bind / stream-task bind, 3), tool-exposure policy (1) and the
+    // MCP async-task ops (4).
+    props.extend(crate::napi_duplex_agent_interaction::duplex_agent_interaction_property_descriptors());
+    // B05 workflow — handle lifecycle + the builder (host node bodies and
+    // conditional routers) + draw + the two async execution faces.
+    props.extend(crate::napi_workflow::workflow_property_descriptors());
+    // B06 store — the two externally nameable storage faces: `store::kv`
+    // (handle + nine read/write ops + prefix scan + batch) and
+    // `store::checkpoint` (handle + backend builder + the five session faces +
+    // the process-default install/fetch pair).
+    props.extend(crate::napi_store::store_property_descriptors());
+    // B07 multi_agent — team handle lifecycle + member registration +
+    // execution (invokeAsync / stream / sendAsync / publish) + the
+    // subscription faces.
+    props.extend(crate::napi_multi_agent::multi_agent_property_descriptors());
+    // B08 memory — the one reachable `memory::external` surface: the concrete
+    // mem0 provider (handle lifecycle + initialize / introspection / tool
+    // dispatch / prefetch / turn sync / session end / shutdown / warm-up).
+    // The three engines (long_term / graph / lite) and `dreaming` are not
+    // constructible outside the crate — see `napi_memory`'s module note.
+    props.extend(crate::napi_memory::memory_property_descriptors());
+    // B09 session — the live-session bridges (write an output frame, read env /
+    // state, merge state, mark a barge-in supersede). Sessions are addressed by
+    // business id and resolved against the live duplex-agent registry, exactly
+    // as jni's `JniAgentSessionApi` does; the handle-based reserve natives are
+    // not ported.
+    props.extend(crate::napi_session::session_property_descriptors());
+    // B09 tools — the pure metadata face (card parse/normalize + the LLM
+    // function declaration + MCP task-support read). Register / dispatch / list
+    // live on the agent and `runner` faces; `tools::service_api` is `pub(crate)`.
+    props.extend(crate::napi_tools::tools_property_descriptors());
     // Custom model bridge — ArkTS submit/cancel callbacks + event ingress.
     props.extend(crate::napi_custom_model::custom_model_property_descriptors());
+    // B10 common — the one process-level base face reachable on its own: the
+    // global log level. (The other B10 补面 — agentGetConfig / agentListTools /
+    // agentRemoveTool / agentRegisterSkill — ride the react_agent descriptor
+    // table above; contextHasProcessor rides the context-engine table; and
+    // runnerGetConfig rides the runner table. All three are extended in place,
+    // so no new `extend` line for them.)
+    props.extend(crate::napi_common::common_property_descriptors());
+    // B11 plugin — the host-side dylib plugin runtime: manager lifecycle
+    // (create / loadSlots / externalLibrary / destroy) + instance lifecycle
+    // (create / initialize / destroy) + the two context-engine calls
+    // (compact / assemble) and the tool-search call. All sync, JSON-driven.
+    props.extend(crate::napi_plugin::plugin_property_descriptors());
+    // B11 remoteAgentAccess — the six natives jni exposes over
+    // `StreamingRemoteAgent` (create / invoke / invokeStreaming / cancel /
+    // stop / destroy); the endpoint is passed as a `RemoteClientConfig` JSON
+    // rather than resolved through a host callback (napi has no per-thread
+    // attach — see the module divergence note).
+    props.extend(crate::napi_remote_agent_access::remote_agent_access_property_descriptors());
     let _ = napi_define_properties(env, exports, props.len(), props.as_ptr());
     // M5 / 7.4 — register the env-teardown cleanup hook so the global
     // registries (agents / contexts / mcp / a2a / sysop / model) are drained
@@ -598,7 +625,7 @@ extern "C" fn register_module() {
     // NOTE: no hilog trace here on purpose. This constructor runs in the
     // `.init_array` phase at dlopen time, BEFORE the app process's hilog
     // channel is attached — calling OH_LOG_Print here segfaults
-    // (SIGSEGV/SEGV_ACCERR). Trace lives in module_init / add_cb instead,
+    // (SIGSEGV/SEGV_ACCERR). Trace lives in module_init instead,
     // which run later (at ArkTS import / call time) when hilog is ready.
     unsafe { napi_module_register(&raw mut MODULE as *mut napi_module) };
 }
@@ -627,23 +654,16 @@ pub extern "C" fn __register_frame_info(_begin: *const u8, _ob: *mut u8) {}
 #[no_mangle]
 pub extern "C" fn __deregister_frame_info(_begin: *const u8) {}
 
-} // end mod m1_surface
+} // end mod module_registration
 
 // ============================================================
 // Sanity tests (host, no NAPI runtime) — pure logic only.
-// M1's real validation is cross-compiling + loading in DevEco.
+// Real validation is cross-compiling + loading in DevEco.
 // ============================================================
 
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn wrapping_add_matches_rust_semantics() {
-        // The add_cb path uses i32::wrapping_add; pin its behavior so a future
-        // refactor can't silently swap to overflowing add (which would panic).
-        assert_eq!(i32::MAX.wrapping_add(1), i32::MIN);
-    }
 
     #[test]
     fn napi_status_ok_is_zero() {
@@ -654,7 +674,7 @@ mod tests {
     }
 
     /// `module_descriptor_fields_populated` is gated to `target_env = "ohos"`
-    /// because it touches `m1_surface::MODULE`, which references the NAPI FFI
+    /// because it touches `module_registration::MODULE`, which references the NAPI FFI
     /// surface (`module_init` → `napi_create_function` etc.). Those symbols
     /// only exist in `libace_napi.z.so` — absent on a Windows host, so a host
     /// test build would fail to link. The OHOS cross-compiled test build
@@ -670,13 +690,13 @@ mod tests {
             // raw pointer — assert it's non-null (a null modname silently
             // no-loads).
             assert_eq!(
-                m1_surface::MODULE.nm_register_func as usize,
-                m1_surface::module_init as usize,
+                module_registration::MODULE.nm_register_func as usize,
+                module_registration::module_init as usize,
                 "nm_register_func must point at module_init"
             );
-            assert!(!m1_surface::MODULE.nm_modname.is_null());
-            assert_eq!(m1_surface::MODULE.nm_version, 1);
-            assert_eq!(m1_surface::MODULE.nm_flags, 0);
+            assert!(!module_registration::MODULE.nm_modname.is_null());
+            assert_eq!(module_registration::MODULE.nm_version, 1);
+            assert_eq!(module_registration::MODULE.nm_flags, 0);
         }
     }
 }

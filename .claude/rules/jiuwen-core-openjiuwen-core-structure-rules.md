@@ -50,8 +50,8 @@
 | `workflow` | 4 | 流程编排；**与 agent 带平行、不在带内**（故不适用带内豁免） |
 | `a2a/server` / `runner` | 5 | 协议端点与入口 |
 
-★ `multi_agent` **尚未落地**（方案见《jiuwen-core-multiagent-方案与计划》），层位与依赖先按本文生效
-——规则先行，代码随后（§7.3）。
+★ `multi_agent` **已落地**（2026-10-04，M00–M22 全量；方案见《jiuwen-core-multiagent-方案与计划》）
+——层位与依赖**照本文生效**，不再有"规则先行"的过渡态。（原注记「尚未落地」于 2026-10-12 复核更正。）
 
 **第 4 层视为一个带**：`duplexagent` / `single_agent` / `multi_agent` **带内互引合法**，但**尽量少相互引用**、
 仅限编排必需的类型面，后续重构逐步消灭。**带边界不外溢**——`duplexagent` / `single_agent` 不得引用
@@ -172,7 +172,7 @@ runner        --> multi_agent_bridge
 | operator（**第 3 层**） | 第 0–2 层全部；**不得**命名同层 `controller` / `graph`、第 4 层及以上、旁路端口、`jiuwen_`。被第 4 层 `single_agent` 消费（`ability.rs` 的工具执行面）。与 `controller` / `graph` 平行互不引用 |
 | remote_agent_access | `a2a/client` + `a2a/common` 的共用面（§2 规则二清单；`a2a/server` 禁）；**不得**命名第 4 层及以上（不回指 `duplexagent`——末段 flush hook 走依赖倒置）。**消费方只有两个**（§2 规则二）：`duplexagent`（两半都取）与 `runner/server_adapter`（只取 `dmq` 半边）；**`single_agent` 零命名**。另见 §3 的 `duplexagent` 三文件成文例外 |
 | duplexagent / single_agent | 第 2、3 层全部 + `remote_agent_access`（**仅 `duplexagent`**）+ `global_resource_registry`（工具视图）+ **带内** `single_agent`（§3）；**反向 `single_agent → duplexagent` 不得存在**（§6 断言十六）；与第 3 层 `controller` 另有**成对例外**（§3）；`duplexagent` 的三个远程 A2A 文件另可直连 `a2a/client` + `a2a/common`（§3；其余文件仍受断言三约束） |
-| multi_agent（**未落地**，方案先行） | 第 2、3 层全部 + common + **带内 `single_agent`**（§3）+ `global_resource_registry` / `multi_agent_bridge` 两个端口（§3）；**不得** `use crate::duplexagent` / `crate::runner::`（断言见方案 §3.3） |
+| multi_agent（**第 4 层**，2026-10-04 已落地） | 第 2、3 层全部 + common + **带内 `single_agent`**（§3）+ `global_resource_registry` / `multi_agent_bridge` 两个端口（§3）；**不得** `use crate::duplexagent` / `crate::runner::`（断言见方案 §3.3） |
 | a2a/server / runner | 第 2–4 层全部（经规则二旁路访问 `a2a/client`）；runner 另按规则四消费 `global_resource_registry`、按规则四之二消费 `multi_agent_bridge` |
 | global_resource_registry | **合法依赖逐项列明**：`common`（`TagMatchStrategy`）+ 工具视图类型 `tools::Tool` + 模型视图类型 `models::model::Model` + **`single_agent` 三型** `AgentCard` / `BaseAgent` / `AgentFactory`（白名单在 `arch_multi_agent_layers.rs`）+ 测试内 `session` 类型（§5 在案）；其余第 2 层及以上**一律禁名**（断言四 + 门禁）。**已零 `crate::runner`**；旧路径为 re-export 别名。**A 类读端口族**：三视图同一份 `ResourceMgr`；合法消费方：agent 编排层 + runner + workflow/components 的模型视图 |
 | multi_agent_bridge | —（**B 类端口**：`TeamAgentExecutor` 跑 agent + `TeamEvents` 触发回调；只命名 `common` / `session` 类型，**无 `single_agent` 例外**）。安装自 `Runner::global()`，未安装 = `None`。runner 侧实现在 `runner/agent_team_bridge.rs`（规则四之二） |
@@ -261,7 +261,11 @@ grep -rnE "crate::(single_agent|agents)" workflow | grep -v "^workflow/component
 
 # 断言九：第 4 层带内边不得反向外溢
 # （§3 注记第 1 行：multi_agent 可 → single_agent，但 single_agent/duplexagent 不得 → multi_agent；
-#   multi_agent 也不得横向 → duplexagent。multi_agent 落地前二者零命中，本断言即其落地后的边界。）
+#   multi_agent 也不得横向 → duplexagent。multi_agent 已于 2026-10-04 落地，本断言即其落地后的边界。
+#   当前状态（2026-10-12 实测）：**门禁口径**（`tests/arch_multi_agent_layers.rs`，剥注释 + 截断
+#   #[cfg(test)]）两条**均零命中**；**本粗口径 grep** 第二条第 5 命中全是 `//!` doc 散文
+#   （communicable_agent.rs:33 / hierarchical_msgbus/mod.rs:28 / team.rs:53 /
+#   supervisor_agent.rs:72 / hierarchical_team.rs:67），不入违例。）
 grep -rnE "crate::multi_agent" single_agent duplexagent
 grep -rnE "crate::duplexagent" multi_agent
 

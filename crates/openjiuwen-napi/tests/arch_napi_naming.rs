@@ -1,0 +1,657 @@
+//! Architecture gate — openjiuwen-napi 对外命名与「三处契约」同步。
+//!
+//! 权威口径：《openjiuwen-napi 接口规范》（`~/code/hupii_docs/`）§2（命名铁律）/
+//! §3（域前缀白名单）/ §7（错误码两类与号段）/ §9（三处契约同步）/ §10.4（本门禁
+//! 断言清单）。本文件是该规范 §10.4 的机器落地。
+//!
+//! 口径与 openjiuwen-core 的五件门禁同形——**剥注释 + 首个 `#[cfg(test)]` 截断 +
+//! 扫描面自检**；粗口径 `grep`（不剥注释、不截断）不参与判定，故文档散文里的旧名
+//! 不会误报，而生产代码里的旧名一定会被拦。
+//!
+//! 断言（spec §10.4）：
+//!   1. 每个注册名的域前缀在白名单内（最长匹配 + 词边界），且动词合法；
+//!   2. `index.d.ts` 的 `export function` 名集合 == Rust 注册名集合；
+//!   3. `sdk/openjiuwen/src/main/ets/Index.ets` 的 re-export 名集合 == 同一集合；
+//!   4. 导出总数 == [`EXPECTED_EXPORT_COUNT`]（增删接口须同步改此常量）；
+//!   5. B01 前的历史遗留名（37 个）零残留；
+//!   6. B 类错误码常量只在单一常量模块（[`B_CLASS_CENTRAL_MODULE`]）定义；
+//!   7. 每个注册表排空函数（`fn clear_*`）都被 `napi_cleanup.rs` 调用。
+
+use std::collections::BTreeSet;
+use std::fs;
+use std::path::{Path, PathBuf};
+
+/// 当前接口总数（spec §9：三处契约同数）。**增删接口必须改这里**——这正是本断言的
+/// 意义：接口面变动不可能悄悄溜过评审。
+///
+/// 沿革：B01 重写批落地后 86；**B02（a2a server 面）新增 15 ⇒ 101**；
+/// **B03（duplexagent 基座）新增 14 ⇒ 115**；
+/// **B04（duplexagent 交互面）新增 25 ⇒ 140**；
+/// **B05（workflow 面）新增 14 ⇒ 154**；
+/// **B06（store 面）新增 20 ⇒ 174**；
+/// **B07（multi_agent 面）新增 20 ⇒ 194**；
+/// **B08（memory 面）新增 14 ⇒ 208**；
+/// **B09（session + controller + runner + tools）新增 13 ⇒ 221**；
+/// **B10（agents 补面 + context + common）新增 7 ⇒ 228**；
+/// **B11（plugin + remoteAgentAccess）新增 17 ⇒ 245**。
+const EXPECTED_EXPORT_COUNT: usize = 245;
+
+/// B 类错误码常量的**唯一**定义处（spec §7.4 集中化）。
+const B_CLASS_CENTRAL_MODULE: &str = "napi_error_codes.rs";
+
+/// 域前缀白名单（spec §3）。**最长匹配优先**，故 `contextEngine` 胜过 `context`、
+/// `a2aServer` 胜过 `a2a`。不在表内的前缀即违例——新增模块须先补 §3（§10.5）。
+///
+/// 这条断言同时替 §3「反例对照」表兜底：`sess*` / `wf*` / `wkf*` / `mem*` / `ce*` /
+/// `sys*` / `team*` / `duplex*` / `ctx*` 没有一个能匹配上表内前缀，故一律拦下；
+/// 而 `sysOperation*` 因「前缀 + 大写词边界」的要求，不会被误判成 `sys*`。
+const DOMAIN_PREFIXES: &[&str] = &[
+    "a2aServer",
+    "a2a",
+    "duplexAgent",
+    "multiAgent",
+    "agent",
+    "workflow",
+    "controller",
+    "session",
+    "contextEngine",
+    "context",
+    "memory",
+    "checkpoint",
+    "kv",
+    "tool",
+    "mcp",
+    "model",
+    "sysOperation",
+    "plugin",
+    "runner",
+    "remoteAgentAccess",
+    "common",
+];
+
+/// 动词词表（spec §2-4，全小写；§2-4 明言「可扩充」）。取名字里**首个驼峰词**
+/// 小写后比对。含 §2-5 的布尔谓词 `is`/`has`/`can`（`runnerIsStarted`）。
+const VERBS: &[&str] = &[
+    // spec §2-4 原始词表
+    "get", "set", "create", "destroy", "dispose", "list", "add", "remove", "invoke", "stream",
+    "register", "unregister", "emit", "start", "stop", "load", "connect", "disconnect", "run",
+    "match", "send", "poll",
+    // §2-5 布尔谓词
+    "is", "has", "can",
+    // 本批实际用到、按 §2-4「可扩充」补入的完整动词
+    "configure", "generate", "release", "call", "attach", "read", "write", "execute", "search",
+    "save", "compress", "pop", "clear", "cancel", "fetch", "merge", "from", "resolve",
+    "normalize", "build", "extract", "append", "convert", "handle",
+    // B03（duplexagent 基座）补入的完整动词——流桥的两张推送面
+    "forward", "flush",
+    // B04（duplexagent 交互面）补入的完整动词——门控工具登记表的生命周期
+    "park", "approve", "mark", "complete",
+    // B05（workflow 面）补入的完整动词——`workflowDraw` 的 Mermaid 渲染
+    "draw",
+    // B06（store 面）补入的完整动词——KV 面的三个存储动词
+    // `put`（`kvPut`：写一个键；HTTP/Redis 一致的领域词，`set` 在 KV 面已用于
+    // `kvSetExclusive` 的限定词位置）、`delete`（`kvDelete` / `kvDeleteByPrefix` /
+    // `kvDeleteBatch` / `checkpointDelete`；core 与 jni 两端都叫 `delete`）、
+    // `exists`（`kvExists` / `checkpointExists`；沿 core `is_exists` 与 redis
+    // `EXISTS` 的领域词，取代 `is`/`has` 以免与 §2-5 的布尔谓词位混淆）。
+    "put", "delete", "exists",
+    // B07（multi_agent 面）补入的三个完整动词——队内通信与订阅面。
+    // `publish`（`multiAgentPublish`：总线主题发布；core `TeamRuntime::publish`、
+    // Python 同名）、`subscribe` / `unsubscribe`（`multiAgentSubscribe` /
+    // `multiAgentUnsubscribe`：订阅表增删；core `TeamRuntime::subscribe/
+    // unsubscribe`、Python 同名）。三者都是消息中间件的领域词，`set`/`add` 都不是
+    // 它们的同义词（订阅是「按主题登记」，不是「给对象加成员」）。
+    "publish", "subscribe", "unsubscribe",
+    // B08（memory 面）补入的六个完整动词——mem0 provider 的方法名逐一沿 core
+    // `MemoryProvider` 的同名方法，不另造字面量：
+    // `initialize`（`memoryInitializeMem0Provider`：core `initialize`，建连接 /
+    // 置 `is_initialized`）、`prefetch`（`memoryPrefetchMem0Provider`：core
+    // `prefetch`，取一段预热文本）、`sync`（`memorySyncMem0ProviderTurn`：core
+    // `sync_turn`，把一轮问答写回）、`notify`（`memoryNotifyMem0ProviderSessionEnd`：
+    // core `on_session_end`，会话收尾通知）、`shutdown`
+    // （`memoryShutdownMem0Provider`：core `shutdown`，取消 warm-up / 丢客户端）、
+    // `queue`（`memoryQueueMem0ProviderPrefetch`：core `queue_prefetch`，火忘预热）。
+    // 六个都是**完整动词**，`set` / `call` / `start` / `stop` / `send` 都不是它们的
+    // 同义词（`initialize` ≠ `start`：它建连接并置初始化位，core 里是独立方法名）。
+    "initialize", "prefetch", "sync", "notify", "shutdown", "queue",
+    // B09（session + controller + runner + tools 面）补入的两个完整动词：
+    // `update`（`sessionUpdateState`：把一段 JSON 合并进会话的全局状态；jni
+    // `nativeUpdateStateBySessionId`、core `AgentSessionApi::update_state` 同名，
+    // `set` 不是它的同义词——它 merge 而不 replace）、
+    // `parse`（`toolParseCard`：把一份 `cardJson` 解析成规范化后的 ToolCard 字段
+    // 面；`get` / `read` 都不是这个 JSON→struct 动作的词）。
+    "update", "parse",
+    // B11（plugin 面）补入的两个完整动词——上下文插件的两个 ABI 调用，沿 core
+    // `ContextEngineRef::compact` / `assemble` 的同名方法（`plugin_sdk` 的
+    // `ContextEngineVTable` 也如此命名）。`compress`
+    // （`contextCompress` 在用）不是它们的同义词——那是会话上下文的压缩，
+    // 这里是插件 ABI 的「压紧稳定前缀 / 组装可变段」两步。
+    "compact", "assemble",
+];
+
+/// **名词打头**的豁免名单——`context*` 四个取值器（`Size`/`Id`/`Statistic`/
+/// `SessionId` 是名词不是动词）。它们是 Q13 拍板保留的 getter 简写（对照
+/// `ceContextContextId` → `contextId`「去冗余」），故不按 `<动词><名词>` 判。
+///
+/// 注意 `modelCallId{Set,Get,Clear}` **不在此列**：其首词提取落在 `Call`，按
+/// `<域>CallId<动词>` 读即合规，门禁自然放行。
+const NOUN_FIRST_ALLOWED: &[&str] = &["contextSize", "contextId", "contextStatistic", "contextSessionId"];
+
+/// B01 前的历史遗留名（`git show HEAD:crates/openjiuwen-napi/index.d.ts` 与当前
+/// 集合之差）。命名规范化后**一个都不许回来**——这是本门禁对「重构即规范化」
+/// 这条用户指令的机器保证。
+const FORBIDDEN_LEGACY_NAMES: &[&str] = &[
+    "add",
+    "addCallbackTool",
+    "addTool",
+    "ceAddMessages",
+    "ceClearMessages",
+    "ceContextCompress",
+    "ceContextContextId",
+    "ceContextPopMessages",
+    "ceContextSessionId",
+    "ceContextSize",
+    "ceContextStatistic",
+    "ceCreate",
+    "ceCreateContext",
+    "ceDispose",
+    "ceGetContext",
+    "ceGetContextWindow",
+    "ceGetMessages",
+    "ceSaveContexts",
+    "ceSetMessages",
+    "configure",
+    "createControllerAgent",
+    "createReActAgent",
+    "destroy",
+    "emitCustomModelEvent",
+    "getCard",
+    "invoke",
+    "registerCustomModel",
+    "stream",
+    "sysCreate",
+    "sysDestroy",
+    "sysExecuteCmd",
+    "sysExecuteCode",
+    "sysListFiles",
+    "sysReadFile",
+    "sysSearchFiles",
+    "sysWriteFile",
+    "unregisterCustomModel",
+];
+
+// ---------------------------------------------------------------
+// 扫描基建（与 core 五件门禁同形）
+// ---------------------------------------------------------------
+
+fn crate_root() -> PathBuf {
+    PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+}
+
+fn rs_files(dir: &Path, out: &mut Vec<PathBuf>) {
+    for entry in fs::read_dir(dir).unwrap_or_else(|e| panic!("read_dir {}: {e}", dir.display())) {
+        let path = entry.expect("dir entry").path();
+        if path.is_dir() {
+            rs_files(&path, out);
+        } else if path.extension().map(|e| e == "rs").unwrap_or(false) {
+            out.push(path);
+        }
+    }
+}
+
+/// 剥掉 `//` 行注释与 `/* */` 块注释，**保留字符串字面量**（故 `b"agentStream\0"`
+/// 原样存活，而字面量里的 `//` 不会误截断）。这是 core 门禁「剥注释」口径的等价物，
+/// 目的是让 doc 散文里的名字不参与判定。
+fn strip_comments(src: &str) -> String {
+    #[derive(PartialEq)]
+    enum St {
+        Normal,
+        Line,
+        Block,
+        Str,
+    }
+    let b = src.as_bytes();
+    let mut out = String::with_capacity(src.len());
+    let mut st = St::Normal;
+    let mut i = 0usize;
+    while i < b.len() {
+        let c = b[i];
+        match st {
+            St::Normal => {
+                if c == b'/' && i + 1 < b.len() && b[i + 1] == b'/' {
+                    st = St::Line;
+                    i += 2;
+                } else if c == b'/' && i + 1 < b.len() && b[i + 1] == b'*' {
+                    st = St::Block;
+                    i += 2;
+                } else if c == b'"' {
+                    out.push('"');
+                    st = St::Str;
+                    i += 1;
+                } else {
+                    out.push(c as char);
+                    i += 1;
+                }
+            }
+            St::Line => {
+                if c == b'\n' {
+                    out.push('\n');
+                    st = St::Normal;
+                }
+                i += 1;
+            }
+            St::Block => {
+                if c == b'*' && i + 1 < b.len() && b[i + 1] == b'/' {
+                    st = St::Normal;
+                    i += 2;
+                } else {
+                    if c == b'\n' {
+                        out.push('\n');
+                    }
+                    i += 1;
+                }
+            }
+            St::Str => {
+                out.push(c as char);
+                if c == b'\\' && i + 1 < b.len() {
+                    out.push(b[i + 1] as char);
+                    i += 2;
+                    continue;
+                }
+                if c == b'"' {
+                    st = St::Normal;
+                }
+                i += 1;
+            }
+        }
+    }
+    out
+}
+
+/// 剔除 `#[cfg(test)]` 项：测试代码不属于对外接口面。
+///
+/// **与 core 五件门禁的「首个 `#[cfg(test)]` 截断」不同**——那里测试段落在文件尾部，
+/// 截断即可；本 crate 的 `#[cfg(test)] mod tests` 大多排在**注册表函数之前**
+/// （如 `napi_mcp.rs`：tests 在 112 行、ohos 注册面在 152 行），截断会把整张
+/// 注册表一起切掉。故此处按**项**剔除：逐行跟踪大括号深度，跳过该测试项的整块。
+/// 跳块时跳过字符串字面量，故 `r#"{"id":"sys1"}"#` 里的花括号不影响配平。
+fn production_part(src: &str) -> String {
+    let mut out = String::with_capacity(src.len());
+    let mut skipping = false; // 正在跳过某个 #[cfg(test)] 项
+    let mut started = false; // 该项已见到开括号
+    let mut depth: i32 = 0;
+    for line in src.split_inclusive('\n') {
+        if !skipping {
+            if line.trim_start().starts_with("#[cfg(test)]") {
+                // 单行项（`#[cfg(test)] use …;`）直接丢这一行即可。
+                if line.contains(';') {
+                    continue;
+                }
+                skipping = true;
+                started = false;
+                depth = 0;
+                // 落到下面同一行继续数括号（属性行通常不含花括号）。
+            } else {
+                out.push_str(line);
+                continue;
+            }
+        }
+        let mut in_str = false;
+        let mut escaped = false;
+        for c in line.chars() {
+            if in_str {
+                if escaped {
+                    escaped = false;
+                } else if c == '\\' {
+                    escaped = true;
+                } else if c == '"' {
+                    in_str = false;
+                }
+                continue;
+            }
+            match c {
+                '"' => in_str = true,
+                '{' => {
+                    depth += 1;
+                    started = true;
+                }
+                '}' => depth -= 1,
+                _ => {}
+            }
+        }
+        if started && depth <= 0 {
+            skipping = false;
+            out.push('\n'); // 占位换行，保持行号大致对应
+        }
+    }
+    out
+}
+
+/// 从 `from` 起读下一个 `"…"` 字面量内容（NAPI 名字不含 `\`，无需处理转义）。
+fn read_string_literal(hay: &str, from: usize) -> Option<String> {
+    let b = hay.as_bytes();
+    let mut i = from;
+    while i < b.len() && b[i] != b'"' {
+        i += 1;
+    }
+    if i >= b.len() {
+        return None;
+    }
+    let start = i + 1;
+    let mut j = start;
+    while j < b.len() && b[j] != b'"' {
+        j += 1;
+    }
+    if j >= b.len() {
+        return None;
+    }
+    Some(hay[start..j].to_string())
+}
+
+/// 收集 `needle` 之后紧跟的字符串字面量。
+fn literals_after(hay: &str, needle: &str) -> Vec<String> {
+    let mut out = Vec::new();
+    let mut from = 0usize;
+    while let Some(rel) = hay[from..].find(needle) {
+        let start = from + rel + needle.len();
+        if let Some(lit) = read_string_literal(hay, start) {
+            out.push(lit);
+        }
+        from = start;
+    }
+    out
+}
+
+/// Rust 侧**实际注册**的对外名字（`method!("name", …)` + 显式
+/// `utf8name: b"name\0"` 两种形态）。
+fn rust_registered_names() -> BTreeSet<String> {
+    let src_dir = crate_root().join("src");
+    let mut files = Vec::new();
+    rs_files(&src_dir, &mut files);
+    assert!(
+        files.len() >= 15,
+        "扫描面自检失败：src/ 下只找到 {} 个 .rs，远少于预期（路径错了？）",
+        files.len()
+    );
+
+    let mut names = BTreeSet::new();
+    for f in &files {
+        let raw = fs::read_to_string(f).unwrap_or_else(|e| panic!("读 {}: {e}", f.display()));
+        let code = production_part(&strip_comments(&raw));
+        // `method!(` 出现在调用点；宏定义体是 `macro_rules! method {`，不含 `method!(`。
+        for n in literals_after(&code, "method!(") {
+            names.insert(n);
+        }
+        // 显式描述符：`utf8name: b"agentStream\0"`（`concat!` 形态不含 `utf8name: b`）。
+        // 剥掉 C 串尾的 NUL —— 源码里写的是两个字符 `\` `0`。
+        for n in literals_after(&code, "utf8name: b") {
+            names.insert(n.trim_end_matches("\\0").trim_end_matches('\0').to_string());
+        }
+    }
+    assert!(
+        names.len() >= 80,
+        "扫描面自检失败：只解析出 {} 个注册名，远少于预期（注册形态变了？）",
+        names.len()
+    );
+    names
+}
+
+/// `index.d.ts` 的 `export function` 名（跳过 `export type`）。
+fn dts_names() -> BTreeSet<String> {
+    let path = crate_root().join("index.d.ts");
+    let src = fs::read_to_string(&path).unwrap_or_else(|e| panic!("读 {}: {e}", path.display()));
+    src.lines()
+        .filter_map(|l| l.strip_prefix("export function "))
+        .filter_map(|rest| rest.split('(').next())
+        .map(|n| n.trim().to_string())
+        .filter(|n| !n.is_empty())
+        .collect()
+}
+
+/// HAR 门面 `Index.ets` 的 re-export 名（`export {a,b,c} from 'libjiuwenrust_napi.so'`）。
+fn ets_reexport_names() -> BTreeSet<String> {
+    let path = crate_root().join("sdk/openjiuwen/src/main/ets/Index.ets");
+    let src = fs::read_to_string(&path).unwrap_or_else(|e| panic!("读 {}: {e}", path.display()));
+    let open = src
+        .find("export {")
+        .unwrap_or_else(|| panic!("{} 里找不到 `export {{` 行", path.display()));
+    let close = src[open..]
+        .find("} from")
+        .map(|i| open + i)
+        .unwrap_or_else(|| panic!("{} 里找不到 `}} from`", path.display()));
+    src[open + "export {".len()..close]
+        .split(',')
+        .map(|s| s.trim().to_string())
+        .filter(|s| !s.is_empty())
+        .collect()
+}
+
+/// 最长匹配取域前缀；要求前缀之后紧跟**大写**（词边界），否则不算命中。
+fn split_domain_prefix(name: &str) -> Option<(&'static str, &str)> {
+    let mut best: Option<&'static str> = None;
+    for p in DOMAIN_PREFIXES {
+        let Some(rest) = name.strip_prefix(p) else { continue };
+        let boundary = rest.chars().next().map(|c| c.is_ascii_uppercase()).unwrap_or(false);
+        if !boundary {
+            continue;
+        }
+        if best.map(|b| p.len() > b.len()).unwrap_or(true) {
+            best = Some(p);
+        }
+    }
+    best.map(|p| (p, &name[p.len()..]))
+}
+
+/// 取驼峰首词（`GetMessages` → `Get`；`IsStarted` → `Is`；`FromA2aResponse` → `From`）。
+fn leading_camel_word(rest: &str) -> String {
+    let mut end = rest.len();
+    let mut prev = ' ';
+    for (i, c) in rest.char_indices() {
+        if i == 0 {
+            if !c.is_ascii_uppercase() {
+                return rest.to_string();
+            }
+            prev = c;
+            continue;
+        }
+        if c.is_ascii_uppercase() && prev.is_ascii_lowercase() {
+            end = i;
+            break;
+        }
+        prev = c;
+    }
+    rest[..end].to_string()
+}
+
+/// 词表比对用的小写键。
+fn verb_key(rest: &str) -> String {
+    leading_camel_word(rest).to_ascii_lowercase()
+}
+
+/// 收集 `fn clear_*` 的声明名（注册表排空函数，spec §8.3）。
+fn clear_fn_names() -> BTreeSet<String> {
+    let src_dir = crate_root().join("src");
+    let mut files = Vec::new();
+    rs_files(&src_dir, &mut files);
+    let mut out = BTreeSet::new();
+    for f in &files {
+        let raw = fs::read_to_string(f).unwrap_or_else(|e| panic!("读 {}: {e}", f.display()));
+        let code = production_part(&strip_comments(&raw));
+        let mut from = 0usize;
+        while let Some(rel) = code[from..].find("fn clear_") {
+            let start = from + rel + "fn ".len();
+            let rest = &code[start..];
+            let name: String = rest
+                .chars()
+                .take_while(|c| c.is_ascii_alphanumeric() || *c == '_')
+                .collect();
+            if let Some(paren) = rest[name.len()..].chars().next() {
+                if paren == '(' {
+                    out.insert(name);
+                }
+            }
+            from = start + 1;
+        }
+    }
+    out
+}
+
+// ---------------------------------------------------------------
+// 断言 1：命名铁律（spec §2 / §3）
+// ---------------------------------------------------------------
+
+#[test]
+fn names_follow_domain_prefix_and_verb_rule() {
+    let mut violations = Vec::new();
+    for name in rust_registered_names() {
+        if name.is_empty() {
+            continue;
+        }
+        let Some((prefix, rest)) = split_domain_prefix(&name) else {
+            violations.push(format!("`{name}`：域前缀不在 §3 白名单内（或前缀后无大写词边界）"));
+            continue;
+        };
+        if NOUN_FIRST_ALLOWED.contains(&name.as_str()) {
+            continue;
+        }
+        let verb = verb_key(rest);
+        if !VERBS.contains(&verb.as_str()) {
+            violations.push(format!(
+                "`{name}`：前缀 `{prefix}` 合法，但首词 `{}` 不在动词词表（§2-4）里",
+                leading_camel_word(rest)
+            ));
+        }
+    }
+    assert!(
+        violations.is_empty(),
+        "命名违例 {} 处（spec §2/§3）:\n  {}",
+        violations.len(),
+        violations.join("\n  ")
+    );
+}
+
+// ---------------------------------------------------------------
+// 断言 5：历史遗留名零残留
+// ---------------------------------------------------------------
+
+#[test]
+fn legacy_names_never_return() {
+    let mut hits = Vec::new();
+    let rust = rust_registered_names();
+    for legacy in FORBIDDEN_LEGACY_NAMES {
+        if rust.contains(*legacy) {
+            hits.push(format!("Rust 注册名 `{legacy}`"));
+        }
+        if dts_names().contains(*legacy) {
+            hits.push(format!("index.d.ts `{legacy}`"));
+        }
+        if ets_reexport_names().contains(*legacy) {
+            hits.push(format!("Index.ets `{legacy}`"));
+        }
+    }
+    assert!(
+        hits.is_empty(),
+        "B01 前的遗留名回归 {} 处：\n  {}",
+        hits.len(),
+        hits.join("\n  ")
+    );
+}
+
+// ---------------------------------------------------------------
+// 断言 2 / 3 / 4：三处契约同步
+// ---------------------------------------------------------------
+
+#[test]
+fn rust_and_typescript_declaration_agree() {
+    let rust = rust_registered_names();
+    let dts = dts_names();
+    let missing_in_dts: Vec<_> = rust.difference(&dts).cloned().collect();
+    let extra_in_dts: Vec<_> = dts.difference(&rust).cloned().collect();
+    assert!(
+        missing_in_dts.is_empty() && extra_in_dts.is_empty(),
+        "三处契约不同步（spec §9）：\n  只在 Rust 注册、.d.ts 缺: {missing_in_dts:?}\n  只在 .d.ts、Rust 缺: {extra_in_dts:?}"
+    );
+}
+
+#[test]
+fn har_reexport_agrees_with_rust() {
+    let rust = rust_registered_names();
+    let ets = ets_reexport_names();
+    // 按名 re-export 的代价：漏一个名，应用层拿到的是 `undefined`（不是编译错）。
+    let missing: Vec<_> = rust.difference(&ets).cloned().collect();
+    let extra: Vec<_> = ets.difference(&rust).cloned().collect();
+    assert!(
+        missing.is_empty() && extra.is_empty(),
+        "HAR 门面 Index.ets 与 Rust 注册面不同步：\n  漏 export: {missing:?}\n  多 export: {extra:?}"
+    );
+}
+
+#[test]
+fn export_count_is_expected() {
+    let rust = rust_registered_names();
+    assert_eq!(
+        rust.len(),
+        EXPECTED_EXPORT_COUNT,
+        "接口总数变了（{EXPECTED_EXPORT_COUNT} → {}）。增删接口属对外面变更，须同步改 EXPECTED_EXPORT_COUNT 并复核 .d.ts / Index.ets / 规范 §9",
+        rust.len()
+    );
+}
+
+// ---------------------------------------------------------------
+// 断言 6：B 类错误码常量集中
+// ---------------------------------------------------------------
+
+#[test]
+fn b_class_codes_live_only_in_the_central_module() {
+    let src_dir = crate_root().join("src");
+    let mut files = Vec::new();
+    rs_files(&src_dir, &mut files);
+    let mut stray = Vec::new();
+    for f in &files {
+        let fname = f.file_name().and_then(|n| n.to_str()).unwrap_or_default();
+        if fname == B_CLASS_CENTRAL_MODULE {
+            continue;
+        }
+        let raw = fs::read_to_string(f).unwrap_or_else(|e| panic!("读 {}: {e}", f.display()));
+        let code = production_part(&strip_comments(&raw));
+        for needle in ["const ERR_", "static ERR_"] {
+            if code.contains(needle) {
+                stray.push(format!("{} 出现 `{needle}`", f.display()));
+            }
+        }
+    }
+    assert!(
+        stray.is_empty(),
+        "B 类错误码常量必须只定义在 `{B_CLASS_CENTRAL_MODULE}`（spec §7.4）:\n  {}",
+        stray.join("\n  ")
+    );
+}
+
+// ---------------------------------------------------------------
+// 断言 7：注册表排空（spec §8.3）
+// ---------------------------------------------------------------
+
+#[test]
+fn every_registry_is_drained_by_cleanup() {
+    let cleanup_path = crate_root().join("src").join("napi_cleanup.rs");
+    let cleanup = fs::read_to_string(&cleanup_path)
+        .unwrap_or_else(|e| panic!("读 {}: {e}", cleanup_path.display()));
+
+    let drains = clear_fn_names();
+    // 下界只是「扫描面没走偏」的下限（B01 时 8 个；B07 起 14 个）。真正的不变量是
+    // 下面那条：每个排空函数都必须被 napi_cleanup.rs 调用。
+    assert!(
+        drains.len() >= 8,
+        "扫描面自检失败：只找到 {} 个 `fn clear_*`（远少于各模块已注册的排空函数）",
+        drains.len()
+    );
+    let undrained: Vec<_> = drains
+        .iter()
+        .filter(|n| !cleanup.contains(n.as_str()))
+        .cloned()
+        .collect();
+    assert!(
+        undrained.is_empty(),
+        "以下注册表排空函数未被 napi_cleanup.rs 调用（env 析构时不会释放）: {undrained:?}"
+    );
+}

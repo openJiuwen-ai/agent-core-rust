@@ -45,7 +45,8 @@ use crate::napi_env;
 ///
 /// Drains, in order: ReAct agent registry, controller-agent registry, model
 /// registry, mcp registry, context-engine registries, a2a client + stream
-/// registries, sysop registry, runner. Each `clear()` releases the `Arc`s;
+/// registries, a2a server tables, the duplex agents + live-push handler, sysop
+/// registry, runner. Each `clear()` releases the `Arc`s;
 /// whichever agent drop impls need the runtime will find it still alive (it's
 /// process-global). We do NOT `block_on` here — see the module safety note.
 pub unsafe extern "C" fn env_cleanup_cb(_arg: *mut std::ffi::c_void) {
@@ -58,8 +59,44 @@ pub unsafe extern "C" fn env_cleanup_cb(_arg: *mut std::ffi::c_void) {
     let _ = crate::napi_mcp::clear_mcp_registry();
     let _ = crate::napi_context_engine::clear_context_engine_registries();
     let _ = crate::napi_a2a::clear_a2a_registries();
+    // B02: the a2a server tables (servers / host handlers / cached transport
+    // handlers / in-flight stream sinks). Dropping a host handler releases the
+    // tsfns wrapping its ArkTS callbacks.
+    let _ = crate::napi_a2a_server::clear_a2a_server_registries();
+    // B03: the duplex agents (core's `duplexagent::agent_registry`) plus the
+    // process-level live-push handler — clearing the handler releases the tsfn
+    // wrapping the ArkTS callback (the closure owns it).
+    let _ = crate::napi_duplex_agent::clear_duplex_agent_state();
+    // B04: the duplex-agent *interaction* face — the three process-level bind
+    // handlers (remote-cancel / reply-id / stream-task; dropping each releases
+    // its tsfn) plus the deferred-handoff settle tables.
+    let _ = crate::napi_duplex_agent_interaction::clear_duplex_agent_interaction_state();
+    // B05: the workflow handles — dropping each `WorkflowEntry` drops the
+    // `CallbackComponent` / router Arcs inside it, which releases the tsfns
+    // wrapping the ArkTS node-body and router callbacks.
+    let _ = crate::napi_workflow::clear_workflow_registry();
+    // B06: the store handles — dropping a checkpoint handle drops the
+    // checkpointer, which for `persistence` drops its `Arc<dyn BaseKVStore>`
+    // (the sqlite connection closes here). All sync drops; no `block_on`.
+    let _ = crate::napi_store::clear_store_registries();
+    // B07: the team handles — dropping each `TeamEntry` drops its live team
+    // instance and its `Arc<TeamRuntime>`, which releases the members'
+    // provider closures and the bus subscription table. All sync drops; the
+    // registries hold no tsfn, so no `block_on` is needed (or allowed) here.
+    let _ = crate::napi_multi_agent::clear_multi_agent_registry();
+    // B08: the memory-provider handles — dropping each `Arc<Mem0MemoryProvider>`
+    // drops its `prefetch_task` join handle and its lazy client slot. All sync
+    // drops; the registry holds no tsfn, so no `block_on` is needed (or allowed).
+    let _ = crate::napi_memory::clear_memory_registry();
     let _ = crate::napi_sysop::clear_sysop_registry();
     let _ = crate::napi_custom_model::clear_custom_model_bridge();
+    // B11: the plugin manager + instance handles. Dropping a manager releases
+    // its `Arc<Library>` dylibs (`dlclose`); dropping an instance runs the
+    // plugin's `dispose`/`destroy` vtable. All sync drops — no `block_on`.
+    let _ = crate::napi_plugin::clear_plugin_registries();
+    // B11: the remote-agent handles. Dropping each `Arc<dyn A2aCapableRemoteAgent>`
+    // releases the agent + its a2a client. All sync drops — no `block_on`.
+    let _ = crate::napi_remote_agent_access::clear_remote_agent_registry();
     // The Runner is process-global state in core; its `release()` is the
     // documented teardown path. We leave the Runner itself alone (core owns
     // its lifetime); only the per-handle registries above are ours to clear.

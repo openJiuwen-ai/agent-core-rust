@@ -1,11 +1,11 @@
 // Main chat page — a豆包/千问-style streaming agent chat.
 //
 // On aboutToAppear: create + configure a ReAct agent (openjiuwen-napi
-// createReActAgent/configure; the config embeds a DashScope OpenAI-compatible
+// agentCreate/configure; the config embeds a DashScope OpenAI-compatible
 // LLM client so the agent can really answer — see config/LocalConfig.ets).
 //
 // On send: push a user bubble + an empty streaming assistant bubble, call
-// `jiuwen.stream(...)`. The native tsfn invokes `onChunk(type, payloadJson)`
+// `jiuwen.agentStream(...)`. The native tsfn invokes `onChunk(type, payloadJson)`
 // on the ArkTS main thread per token; we accumulate text into the last bubble
 // for a typing effect. `stream_end` marks completion; `error` surfaces failures.
 
@@ -34,13 +34,14 @@ struct Chat {
   aboutToAppear(): void {
     hilog.info(DOMAIN, TAG, 'Chat aboutToAppear');
     try {
-      // createReActAgent(id, name, description) returns the agent id (raw string).
-      const returnedId: string = jiuwen.createReActAgent(AGENT_ID, AGENT_NAME, AGENT_DESC);
-      hilog.info(DOMAIN, TAG, 'createReActAgent -> %{public}s', returnedId);
+      // agentCreate(id, name, description) returns the agent id (raw string).
+      const returnedId: string = jiuwen.agentCreate(AGENT_ID, AGENT_NAME, AGENT_DESC);
+      hilog.info(DOMAIN, TAG, 'agentCreate -> %{public}s', returnedId);
 
-      // configure(agentId, configJson) — embeds the LLM client; agent lazily
-      // builds the Model on first invoke/stream (ensure_llm in react_agent.rs).
-      jiuwen.configure(AGENT_ID, buildAgentConfig());
+      // agentConfigure(agentId, configJson) — embeds the LLM client; the agent
+      // lazily builds the Model on first agentInvoke/agentStream (ensure_llm in
+      // react_agent.rs).
+      jiuwen.agentConfigure(AGENT_ID, buildAgentConfig());
       // Attach MCP tools. Each streamable_http server: mcpCreate (sync, no
       // I/O) → mcpAttachToAgentAsync(connects + lists tools + registers each
       // as a McpTool on the agent's ability manager, on a tokio worker, NOT
@@ -52,7 +53,7 @@ struct Chat {
       setTimeout(() => { this.attachMcpTools(); }, 0);
       // Register the ArkTS-implemented device-info callback tool. Unlike MCP
       // tools (which proxy to remote HTTP servers), this tool's logic executes
-      // IN ArkTS — `addCallbackTool` wraps an ArkTS fn as a Rust `Tool`; when
+      // IN ArkTS — `agentAddCallbackTool` wraps an ArkTS fn as a Rust `Tool`; when
       // the agent calls it, the fn runs on the main thread (must return a JSON
       // string synchronously). Reads bluetooth state / wifi / storage / device
       // / battery via sync OHOS APIs; location switch is sync, real coords are
@@ -79,6 +80,9 @@ struct Chat {
       // whose worker swallows errors with `let _ =`). This surfaces the exact
       // Rust-side failure (e.g. reqwest Client::build TLS error) as a string.
       this.probeModelCreate();
+      // B12 — reachability smoke: one representative face per NAPI capability
+      // domain (B02–B11). See probeCapabilities() below.
+      this.probeCapabilities();
     } catch (e) {
       const msg = e instanceof Error ? `${e.name}: ${e.message}` : String(e);
       this.status = '初始化失败';
@@ -196,6 +200,88 @@ struct Chat {
     return Date.now();
   }
 
+  // B12 — capability smoke. Exercises one representative face per NAPI
+  // capability domain added in B02–B11 so a device run prints proof that each
+  // domain is reachable through the HAR. Every call is side-effect-free and
+  // needs no network / LLM (faces that need a live remote — a2aClient,
+  // a2aServer, remoteAgentAccess, the mem0 provider — are exercised by their
+  // own flows, not here). Each call is isolated so one failure can't abort the
+  // rest. Messages land in hilog under tag JiuwenNapiChat with a `smoke[...]`.
+  private probeCapabilities(): void {
+    const log = (domain: string, detail: string): void => {
+      hilog.info(DOMAIN, TAG, 'smoke[%{public}s] %{public}s', domain, detail);
+    };
+    // runner — lifecycle probe + config read (B09).
+    try {
+      log('runner', `isStarted=${jiuwen.runnerIsStarted()} config=${jiuwen.runnerGetConfig().slice(0, 80)}`);
+    } catch (e) { log('runner', `ERR ${e}`); }
+    // plugin — ABI version (B11, pure; no .so loaded ⇒ version is the constant).
+    try {
+      log('plugin', `abiVersion=${jiuwen.pluginGetAbiVersion()}`);
+    } catch (e) { log('plugin', `ERR ${e}`); }
+    // duplexagent — process-level stream-bridge probes (B03).
+    try {
+      log('duplex', `list=${jiuwen.duplexAgentList().slice(0, 80)} hasEmitter=${jiuwen.duplexAgentHasEmitter()}`);
+    } catch (e) { log('duplex', `ERR ${e}`); }
+    // tools — ToolCard → OpenAI function declaration (B09/B10).
+    const cardJson: string =
+      '{"name":"demo_echo","description":"echo tool","input_params":{"q":{"type":"string"}}}';
+    try {
+      log('tools', `openaiTool=${jiuwen.toolBuildOpenaiTool(cardJson).slice(0, 120)}`);
+    } catch (e) { log('tools', `ERR ${e}`); }
+    // common — log level (B10).
+    try {
+      jiuwen.commonSetLogLevel(20);
+      log('common', 'setLogLevel(20) ok');
+    } catch (e) { log('common', `ERR ${e}`); }
+    // context — engine handle lifecycle (B01/B10).
+    try {
+      const ce: string = jiuwen.contextEngineCreate('');
+      jiuwen.contextEngineDispose(ce);
+      log('context', `engineCreate+dispose ok handle=${ce}`);
+    } catch (e) { log('context', `ERR ${e}`); }
+    // sysOperation — runtime lifecycle (B01 面).
+    try {
+      const h: number = jiuwen.sysOperationCreate('{}');
+      jiuwen.sysOperationDestroy(h);
+      log('sysOperation', `create+destroy ok handle=${h}`);
+    } catch (e) { log('sysOperation', `ERR ${e}`); }
+    // store/kv — in-process backend round-trip (B06).
+    try {
+      const h: number = jiuwen.kvConnect('{"type":"in_process"}');
+      jiuwen.kvPut(h, 'demo', '{"n":1}');
+      const got: string = jiuwen.kvGet(h, 'demo');
+      jiuwen.kvDispose(h);
+      log('kv', `put/get ok value=${got}`);
+    } catch (e) { log('kv', `ERR ${e}`); }
+    // store/checkpoint — in-memory save/load round-trip (B06).
+    try {
+      const h: number = jiuwen.checkpointCreate('{"type":"in_memory"}');
+      jiuwen.checkpointSave(h, 'demo-session', '{"k":1}');
+      const back: string = jiuwen.checkpointLoad(h, 'demo-session');
+      jiuwen.checkpointDispose(h);
+      log('checkpoint', `save/load ok value=${back}`);
+    } catch (e) { log('checkpoint', `ERR ${e}`); }
+    // workflow — create/destroy handle (B05).
+    try {
+      const h: number = jiuwen.workflowCreate(
+        '{"id":"demo_wf","name":"DemoWorkflow","description":"B12 smoke"}');
+      jiuwen.workflowDestroy(h);
+      log('workflow', `create+destroy ok handle=${h}`);
+    } catch (e) { log('workflow', `ERR ${e}`); }
+    // multiAgent — handoff team create/destroy (B07).
+    try {
+      const h: number = jiuwen.multiAgentCreate(
+        '{"kind":"handoff","card":{"id":"demo_team","name":"DemoTeam","description":"B12 smoke"}}');
+      jiuwen.multiAgentDestroy(h);
+      log('multiAgent', `create+destroy ok handle=${h}`);
+    } catch (e) { log('multiAgent', `ERR ${e}`); }
+    // session — process-level state read; missing key ⇒ "null" (B09).
+    try {
+      log('session', `getState=${jiuwen.sessionGetState('demo-session', 'deviceId')}`);
+    } catch (e) { log('session', `ERR ${e}`); }
+  }
+
   private send(): void {
     const q: string = this.inputText.trim();
     if (q.length === 0 || this.busy || !this.agentReady) {
@@ -210,12 +296,12 @@ struct Chat {
     this.inputText = '';
     this.scrollToEnd();
 
-    // stream(agentId, inputsJson, conversationId, onChunk) -> "started" (tsfn
+    // agentStream(agentId, inputsJson, conversationId, onChunk) -> "started" (tsfn
     // async; chunk data flows via onChunk on the main thread). conversation_id
     // empty -> core generates a UUID.
     const inputs: string = JSON.stringify({ query: q });
     try {
-      const started: string = jiuwen.stream(AGENT_ID, inputs, '',
+      const started: string = jiuwen.agentStream(AGENT_ID, inputs, '',
         (type_: string, payloadJson: string) => {
           this.handleChunk(type_, payloadJson);
         });

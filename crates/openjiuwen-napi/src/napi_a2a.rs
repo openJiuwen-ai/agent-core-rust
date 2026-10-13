@@ -270,13 +270,11 @@ use crate::{
 use crate::helpers::{extract_string, napi_error_json, new_string};
 use crate::TOKIO_RUNTIME;
 
-/// A2A boundary error code (matches the jni crate's client-error shape; the
-/// napi crate uses one per subsystem — 120400 for A2A, continuing the 1201xx/
-/// 1202xx/1203xx series).
-const ERR_A2A: i32 = 120400;
-/// `handleRequest` envelope error code (matches jni's
-/// `{"kind":"error","message":...}` shape).
-const ERR_A2A_ENV: i32 = 120401;
+// A2A boundary error code — `120400`. B-class codes live in one place
+// (spec §7). jni has no a2a boundary codes, so this one is napi-originated;
+// its sibling `120401` is reserved for the a2a server face (B02).
+#[cfg_attr(not(target_env = "ohos"), allow(unused_imports))]
+use crate::napi_error_codes::ERR_A2A;
 
 /// Read up to `N` positional args from cb_info.
 unsafe fn read_args(env: napi_env, info: napi_callback_info, argv: &mut [napi_value]) -> usize {

@@ -94,18 +94,32 @@ pub(crate) fn clear_mcp_registry() -> usize {
     n
 }
 
-/// Map a `BaseError` to the boundary-error JSON string the helpers emit, so
-/// the ohos callbacks return a uniform shape. (Host-testable — the contract
-/// ArkTS parses.) `code` is `120100` (handle-not-found / call-failed — in
-/// lockstep with sysop/runner).
+/// Build the boundary-error JSON string the MCP callbacks emit, so the ohos
+/// surface returns a uniform shape. (Host-testable — the contract ArkTS parses.)
+///
+/// `code` is `ERR_MCP_HANDLE` (`121100`, the model/mcp/tool segment). **Before
+/// B01 this helper hard-coded `120100`**, which aliased 「agent 句柄不存在」 —
+/// the renumber recorded in spec §7.4 lives here, since every MCP error path
+/// funnels through this one function.
 #[cfg_attr(not(target_env = "ohos"), allow(dead_code))]
 pub(crate) fn mcp_err_json(msg: &str) -> String {
+    mcp_err_json_with(msg, crate::napi_error_codes::ERR_MCP_HANDLE)
+}
+
+/// [`mcp_err_json`] with an explicit B-class code — for the two MCP paths whose
+/// failure is **agent**-domain (`mcpAttachToAgent` looking up the ReAct agent):
+/// those must report `120100`, not the MCP segment's `121100`.
+#[cfg_attr(not(target_env = "ohos"), allow(dead_code))]
+pub(crate) fn mcp_err_json_with(msg: &str, code: i32) -> String {
     let error = serde_json::json!({
-        "code": 120100,
+        "code": code,
         "message": msg,
         "result_type": "error",
     });
-    serde_json::to_string(&error).unwrap_or_else(|_| r#"{"code":120100,"message":"","result_type":"error"}"#.to_string())
+    // Fallback mirrors the shape with the same code (serde on a flat object
+    // cannot realistically fail, but the branch must not lie about the code).
+    serde_json::to_string(&error)
+        .unwrap_or_else(|_| format!(r#"{{"code":{code},"message":"","result_type":"error"}}"#))
 }
 
 // ============================================================
@@ -157,7 +171,7 @@ mod tests {
     fn mcp_err_json_has_three_keys() {
         let json = mcp_err_json("boom");
         let v: serde_json::Value = serde_json::from_str(&json).unwrap();
-        assert_eq!(v["code"], 120100);
+        assert_eq!(v["code"], 121100);
         assert_eq!(v["result_type"], "error");
         assert_eq!(v["message"], "boom");
         assert_eq!(v.as_object().unwrap().len(), 3);
@@ -180,8 +194,6 @@ use crate::{
 };
 use crate::helpers::{extract_string, new_string};
 use crate::TOKIO_RUNTIME;
-
-const ERR_HANDLE: i32 = 120100;
 
 /// Read up to `N` positional args from cb_info (same helper as sysop).
 unsafe fn read_args(env: napi_env, info: napi_callback_info, argv: &mut [napi_value]) -> usize {
@@ -447,7 +459,13 @@ pub unsafe extern "C" fn mcp_attach_to_agent_cb(
         return new_string(env, &mcp_err_json("MCP client not found"));
     };
     let Some(agent_arc) = crate::registry::get_react_agent(&agent_id) else {
-        return new_string(env, &mcp_err_json(&format!("Agent {} not found", agent_id)));
+        return new_string(
+            env,
+            &mcp_err_json_with(
+                &format!("Agent {} not found", agent_id),
+                crate::napi_error_codes::ERR_AGENT_NOT_FOUND,
+            ),
+        );
     };
 
     // Phase 1 (async, on the runtime): connect + list tools. We collect the
@@ -584,7 +602,10 @@ pub unsafe extern "C" fn mcp_attach_to_agent_async_cb(
         return new_string(env, r#"{"result_type":"started"}"#);
     };
     let Some(agent_arc) = crate::registry::get_react_agent(&agent_id) else {
-        let err = mcp_err_json(&format!("Agent {} not found", agent_id));
+        let err = mcp_err_json_with(
+            &format!("Agent {} not found", agent_id),
+            crate::napi_error_codes::ERR_AGENT_NOT_FOUND,
+        );
         let _ = crate::napi_call_function(
             env,
             {

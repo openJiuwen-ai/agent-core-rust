@@ -422,7 +422,8 @@ unsafe impl Send for SendPtr {}
 #[cfg(target_env = "ohos")]
 pub fn stream_property_descriptor() -> crate::napi_property_descriptor {
     crate::napi_property_descriptor {
-        utf8name: b"stream\0".as_ptr() as *const c_char,
+        // B01: `stream` → `agentStream` (spec §3: `single_agent` 门面域前缀 `agent`).
+        utf8name: b"agentStream\0".as_ptr() as *const c_char,
         name: std::ptr::null_mut(),
         method: Some(napi_stream_surface::stream_cb),
         getter: None,
