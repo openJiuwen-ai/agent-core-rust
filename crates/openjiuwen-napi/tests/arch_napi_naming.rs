@@ -974,6 +974,144 @@ fn repo_artifacts_are_the_full_tier_output() {
 }
 
 // ---------------------------------------------------------------
+// 断言 11：底座定盘（§15.1 / §16.2）——底座模块恒在、不随档裁剪
+//
+// "底座"= `[modules]` 里标 `base` 的 8 个文件（helpers / error_codes / log /
+// common / cleanup / sysop / tools / context_engine）。它们只触及 core 底座面，
+// **任何档位都启用**，故三条：体内无 feature 门控、只依赖底座、注册行不挂 cfg。
+// 这三条合起来就是"`l0` 档能编过"的结构性保证。
+// ---------------------------------------------------------------
+
+/// `[modules]` 里标 `base` 的文件名词干（已断言恰好 8 个）。
+fn base_modules(m: &Manifest) -> BTreeSet<String> {
+    let base: BTreeSet<String> = m
+        .modules
+        .iter()
+        .filter(|(_, k)| k.as_str() == BASE_KNIFE)
+        .map(|(f, _)| f.clone())
+        .collect();
+    assert_eq!(
+        base.len(),
+        8,
+        "底座应是 8 个文件（§16.2），实测 {} 个: {base:?}——底座增删须同步改 §16.2 与本断言",
+        base.len()
+    );
+    base
+}
+
+/// 底座文件体内零 `#[cfg(feature …)]`。
+///
+/// **`napi_cleanup.rs` 是唯一的例外**：它自己是底座（env 析构钩子恒要注册），但
+/// 内容里逐刀 cfg 那 15 行 `clear_*` 调用（§15.3）——调用的排空函数随刀走，不 cfg
+/// 就会在 `l0` 档引用不存在的模块。
+#[test]
+fn base_files_have_no_feature_cfg() {
+    let m = read_manifest();
+    let mut bad = Vec::new();
+    for f in base_modules(&m) {
+        if f == "napi_cleanup" {
+            continue; // §15.3 的例外，见上
+        }
+        let path = crate_root().join("src").join(format!("{f}.rs"));
+        let raw = fs::read_to_string(&path).unwrap_or_else(|e| panic!("读 {}: {e}", path.display()));
+        let code = production_part(&strip_comments(&raw));
+        if code.contains("cfg(feature") {
+            bad.push(format!("{f}.rs：底座不得按档门控（任何档位都启用）"));
+        }
+    }
+    assert!(bad.is_empty(), "{}", bad.join("\n"));
+}
+
+/// 底座文件不依赖任何**刀模块**（`crate::<刀模块>::`），唯一例外仍是
+/// `napi_cleanup.rs`——它按 §15.3 逐刀 cfg 那些调用。
+#[test]
+fn base_files_only_depend_on_base() {
+    let m = read_manifest();
+    let base = base_modules(&m);
+    let knives: Vec<&String> = m
+        .modules
+        .iter()
+        .filter(|(_, k)| k.as_str() != BASE_KNIFE)
+        .map(|(f, _)| f)
+        .collect();
+
+    let mut bad = Vec::new();
+    for f in &base {
+        if f == "napi_cleanup" {
+            continue;
+        }
+        let path = crate_root().join("src").join(format!("{f}.rs"));
+        let raw = fs::read_to_string(&path).unwrap_or_else(|e| panic!("读 {}: {e}", path.display()));
+        let code = production_part(&strip_comments(&raw));
+        for k in &knives {
+            let needle = format!("crate::{k}::");
+            if code.contains(&needle) {
+                bad.push(format!("{f}.rs 引用了刀模块 `{k}`（{needle}）"));
+            }
+        }
+    }
+    assert!(
+        bad.is_empty(),
+        "底座不得依赖刀模块（否则非该档时编不过）：\n  {}\n\
+         注：`napi_cleanup.rs` 的逐刀 `clear_*` 调用是 §15.3 的成文例外。",
+        bad.join("\n  ")
+    );
+}
+
+/// `lib.rs` 里底座模块的 `mod` 声明与注册行都不挂 `#[cfg(feature …)]`。
+///
+/// 判据是**紧邻上一行**：本仓的门控风格约定为"属性独占一行、紧贴被门控项"
+/// （NB4–NB6 照此施工），故"上一行是不是 cfg 属性"就是"这一项是否被门控"。
+#[test]
+fn base_modules_are_registered_unconditionally() {
+    let m = read_manifest();
+    let path = crate_root().join("src").join("lib.rs");
+    let src = fs::read_to_string(&path).unwrap_or_else(|e| panic!("读 {}: {e}", path.display()));
+    let lines: Vec<&str> = src.lines().collect();
+    // `#[cfg(feature = …)]` 属性的上一行判据
+    let is_cfg_attr = |i: usize| -> bool {
+        let mut j = i;
+        while j > 0 {
+            j -= 1;
+            let t = lines[j].trim();
+            if t.is_empty() {
+                continue;
+            }
+            return t.starts_with("#[") && t.contains("cfg(feature");
+        }
+        false
+    };
+
+    let mut bad = Vec::new();
+    for f in base_modules(&m) {
+        // ① `mod X;` 声明行
+        for (i, l) in lines.iter().enumerate() {
+            if l.trim() == format!("mod {f};") && is_cfg_attr(i) {
+                bad.push(format!("lib.rs:{} `mod {f};` 被 cfg 门控（底座恒在）", i + 1));
+            }
+        }
+        // ② 注册语句行（`props.extend(` / `props.push(`，其后三行内出现 `crate::X::`）
+        for (i, l) in lines.iter().enumerate() {
+            let t = l.trim_start();
+            if !(t.starts_with("props.extend(") || t.starts_with("props.push(")) {
+                continue;
+            }
+            let window: String = lines[i..(i + 3).min(lines.len())].join("\n");
+            if !window.contains(&format!("crate::{f}::")) {
+                continue;
+            }
+            if is_cfg_attr(i) {
+                bad.push(format!(
+                    "lib.rs:{} 底座 `{f}` 的注册语句被 cfg 门控（底座恒在）",
+                    i + 1
+                ));
+            }
+        }
+    }
+    assert!(bad.is_empty(), "{}", bad.join("\n"));
+}
+
+// ---------------------------------------------------------------
 // 断言 6：B 类错误码常量集中
 // ---------------------------------------------------------------
 
