@@ -168,32 +168,35 @@ tokio = { workspace = true, features = ["test-util"] }
 #   maturin develop --release --no-default-features --features max_level_info
 # Runtime override (default debug):  RUST_LOG=info | warn | error | off | trace
 #
-# `store-sqlite`（二级刀）列在此**不是**把它变成用户档位，而是**保持今天的行为**：
-# P2 起 `rusqlite` 随该刀 optional，而 `memory/long_term`、`memory/external` 的一批
-# **单元测试**直接构造 sqlite 后端（`#[cfg(all(test, feature = "store-sqlite"))]`）。
-# 不列它，默认档 `cargo test` 会静默跳过这批测试。**P8 把 `default` 改为 `full` 后
-# 此行由 `full → store → store-sqlite` 覆盖，届时删掉。**
-# `tools-local` / `tools-rest`（二级刀）同理列在此**不是**把它们变成用户档位，而是
-# **保持默认档的下游能力面与今天一致**：`cargo check`（不带参数）走的正是这个清单，
-# 不列它们则默认档的**库构建**会少掉 `LocalFunction` / `RestfulApi` 面，与今天不同、
-# 也与 `cargo test` 不一致（后者恒在 `full` 下——见下条注）。**P8 把 `default` 改为
-# `full` 后这两行由 `full → tools` 覆盖，届时删掉。**
-# （`tools-mcp` 不在此列——`full`/`default` 都经 `duplex_agent` 的声明式闭包带入它。）
-# `models`（一级刀）同理：P4 落刀后**没有任何别的刀闭包会带它**（`duplex_agent` →
-# `react_agent` → `controller`/`operator`/`global_resource_registry` 都不含 `models`
-# 的 provider 面），不列它则默认档的库构建会丢掉全部 LLM provider 客户端。
-# **P8 起由 `full → models` 覆盖。**
+# ── 默认档（P8 定稿，§8-4）：`default = ["max_level_debug", "full"]` ─────────
+# **兼容优先**：`cargo add openjiuwen-core` / 不带参数 `cargo build|check|test` 的行为
+# 与切分前**完全一致**（全量模块面 + debug 日志上限）。
+#
+# P2–P4 期间 `default` 曾另列五条**临时项**（`duplex`/`duplex_agent`、`store-sqlite`、
+# `tools-local`、`tools-rest`、`models`），每条的理由同一个：**刀刚落时没有别的闭包带
+# 这些面，不列则默认档的库构建相对今天静默缩水**（见 P2/P3/P4 各行注）。P8 起 `full`
+# 是**全部模块刀**（bundle 段），五条面**全在其传递闭包里**，临时项**已全部删除**：
+#   `duplex_agent` / `models` ← `full` 直列；
+#   `store-sqlite` ← `full → store`；`tools-local` / `tools-rest` ← `full → tools`
+#   （`tools-mcp` 另经 `duplex_agent` 的声明式闭包带入）。
+# **判据机器可验**：`full` 的传递闭包 == 除六个 `max_level_*` 外的**全部** feature
+# （`scripts/ci/feature-matrix.sh` 的 `full` 覆盖断言；P8 落，§7.2）。
+#
+# ⚠ 日志轴另说：`max_level_*` 与切刀正交（六项互斥、**不入 `full`**，否则 docs.rs 的
+# `--all-features` 与 `full` 都会撞 `log` 的 `compile_error!`），故 `default` 仍显式带
+# `max_level_debug`。quiet release 的老配方（`--no-default-features --features
+# max_level_info`）**语义不变**——它关掉的本来就是全部模块面、只留日志轴。
 #
 # ⚠ **注（2026-10-13 P3 实测，与 P2 的初判不同）**：本 crate 的 **test 构建恒是 `full`**
 # ——dev-dependency `jiuwen_ctx`（`[dev-dependencies]`）依赖本 crate 且钉 `features =
 # ["full"]`（P1.0），resolver 2 在构建测试目标时会把 dev-dep 的 feature demand 并进来
 # ⇒ `cargo test`/`--tests` 的 feature 面**永远是全量**（实测：`--no-default-features
 # --features duplex` 下 `memory::lite` 仍有 129 个用例在跑）。故：
-#   ① `default` 的这几项是为**默认档库构建 + 下游 `cargo add`** 而列，不是为测试；
+#   ① `default` 是为**默认档库构建 + 下游 `cargo add`** 而列，不是为测试；
 #   ② 刀矩阵验证**一律用 `cargo check --lib` / `cargo tree`**，`--tests` 不作数；
 #   ③ P2 在 10 个文件上加的 `#[cfg(all(test, feature = "store-sqlite"))]` 因此是**冗余但
-#      无害**的防御（真跑不到关刀态），保留。
-default = ["max_level_debug", "duplex_agent", "store-sqlite", "tools-local", "tools-rest", "models"]
+#      无害**的防御（真跑不到关刀态），P8 后**仍保留**（改 `default` 不改这条口径）。
+default = ["max_level_debug", "full"]
 # ═════════════════════════════════════════════════════════════════════════════
 # 两级 feature 体系（《jiuwen-core-feature切分-方案与计划》§3；P0 底座定调，§6）
 #
@@ -231,10 +234,9 @@ default = ["max_level_debug", "duplex_agent", "store-sqlite", "tools-local", "to
 # 故不在此声明（§3.1 注②）。`graph` 同样不声明——它折进 `workflow` 的闭包
 # （§3.1 表内唯一「消费方只 1 刀」的折叠案例）。
 #
-# 与今天的行为关系：`default` **原样保留**（P2 起另加 `store-sqlite`、P3 起另加
-# `tools-local`/`tools-rest`、P4 起另加 `models`，见该行注释——都是为保持今天的行为）
-# ⇒ 默认档语义不变（debug 日志上限 + duplex_agent 面 + 三个"恒在档位里"的二级刀
-# + 全部 LLM provider 客户端）。
+# 与今天的行为关系：**P8 已把 `default` 定稿为 `["max_level_debug", "full"]`**
+# （§8-4；P2–P4 期间那五条临时项已删，理由见该行注释）⇒ 默认档语义与切分前**逐面一致**
+# （全量模块面 + debug 日志上限）。`full` 不含 `max_level_*`，故日志轴单独列。
 # `duplex_agent` 的**改名与整刀已随 P5 落地**（§3.1 注③）：旧名 `duplex` 全 crate
 # 不复存在；`pub mod duplexagent;` 与 runner 的 team 面连同门控。
 # ═════════════════════════════════════════════════════════════════════════════

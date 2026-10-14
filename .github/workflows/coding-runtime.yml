@@ -26,3 +26,39 @@ jobs:
       - uses: dtolnay/rust-toolchain@stable
       - name: Device-side .so size (default profile x four hosts)
         run: bash scripts/ci/feature-gate-size.sh
+
+  # feature 组合的 CI 矩阵（《jiuwen-core-feature切分-方案与计划》§7.2；P8 落地）
+  # 三段：① `full` 覆盖断言（零编译）② 四档/底座/默认档逐个 `cargo check --lib`
+  # ④ FFI 四桥。**阻断**——纯编译断言，不依赖任何基线/工具链漂移。
+  feature-matrix:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - name: Tiers + base + default + FFI four bridges
+        run: bash scripts/ci/feature-matrix.sh --quick
+
+  # 逐刀单独开（§7.2 ③；O(n) = 42 个配置，每个都重建一次 core lib）。
+  # **首版非阻断**：这一条是纯编译断言（不影响正确性判定），但成本是 O(n) 次重编；
+  # 先跑几轮看 CI 上的真实耗时，再决定是加缓存转阻断、还是并入 device-size 那类
+  # 长跑 job。口径与理由同 `--quick` 那条（一律 `--lib`，`--tests` 恒在 full 不作数）。
+  feature-knives:
+    runs-on: ubuntu-latest
+    continue-on-error: true
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - name: Each feature alone
+        run: bash scripts/ci/feature-matrix.sh --no-ffi
+
+  # L0 门禁（§7.3 ①③④ / §8-7 四项；② 的"每档 × 每宿主 .so"待第二阶段 napi NB7）。
+  # 这里跑 `--no-size`——② 的默认档体积线已由上面的 device-size job 负责，不重复出图。
+  # ③ 要 release 出一次 l0 的探针（≈1–2min），④ 跑 core 内的 tiktoken 单例用例。
+  feature-gate-l0:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - name: L0 dep graph + RSS + tiktoken singleton
+        run: bash scripts/ci/feature-gate-l0.sh --no-size
+
