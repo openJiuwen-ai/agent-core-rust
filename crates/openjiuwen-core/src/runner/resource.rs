@@ -5,18 +5,25 @@ use std::time::{SystemTime, UNIX_EPOCH};
 use crate::common::exception::{build_error, BaseError, StatusCode};
 use crate::models::Model;
 use crate::models::prompt_template::PromptTemplate;
+// —— MCP 注册面随 `tools-mcp` 刀（§4.2）——`runner` 是 L0 档内 `tools::mcp` 的**唯一**
+//    刀外消费方（另一处 `duplexagent` 随 `duplex_agent`，其声明式闭包含本刀）。关刀时
+//    本文件的整块 MCP 面出图（类型 `McpServerResource` + 16 个 `ResourceMgr` 方法 +
+//    `GlobalToolRegistry::get_mcp_tool` 覆写），`rmcp` 亦随刀出图。
+#[cfg(feature = "tools-mcp")]
 use crate::tools::mcp::task::McpTaskClientCapabilities;
+#[cfg(feature = "tools-mcp")]
 use crate::tools::mcp::{
     create_client_with_task_view, McpClient, McpServerConfig, McpTool, NO_TIMEOUT,
 };
-use crate::tools::mcp::mcp_server_config_utils::{
-    normalize_identity, same_connection_config,
-};
+#[cfg(feature = "tools-mcp")]
+use crate::tools::mcp::mcp_server_config_utils::{normalize_identity, same_connection_config};
 use crate::tools::tool_card::Tool;
 use crate::tools::tool_info::ToolInfo;
 use crate::common::result::{Error as RError, Ok as ROk, Result as RResult};
 use crate::common::{tags_match, TagMatchStrategy};
+#[cfg(feature = "multi_agent")]
 use crate::multi_agent::schema::TeamCard;
+#[cfg(feature = "multi_agent")]
 use crate::multi_agent::team::BaseTeam;
 use crate::single_agent::agent_card::AgentCard;
 use crate::single_agent::base::BaseAgent;
@@ -234,7 +241,7 @@ impl AgentEntry {
 }
 
 // ---------------------------------------------------------------------------
-// Team factory + entry (M21)
+// Team factory + entry (M21)  —— 整块随 `multi_agent` 刀（§4.1）
 // ---------------------------------------------------------------------------
 
 /// Factory that produces a fresh team instance (Python `AgentTeamProvider` —
@@ -243,6 +250,7 @@ impl AgentEntry {
 /// Sibling of [`AgentFactory`] and defined the same way: in `multi_agent::team`
 /// (next to [`BaseTeam`](crate::multi_agent::BaseTeam)), re-exported here so
 /// `runner`'s existing team paths keep working.
+#[cfg(feature = "multi_agent")]
 pub use crate::multi_agent::team::TeamFactory;
 
 /// A registered team: its identity card + the factory that builds instances
@@ -251,12 +259,14 @@ pub use crate::multi_agent::team::TeamFactory;
 /// Note the card is a [`TeamCard`] (a *team*), which is what the Java facade
 /// calls an "agent group" — see the multi_agent plan §9.1; it is unrelated to
 /// the per-agent `GlobalAgentRegistry`.
+#[cfg(feature = "multi_agent")]
 #[derive(Clone)]
 pub struct TeamEntry {
     pub card: TeamCard,
     pub factory: TeamFactory,
 }
 
+#[cfg(feature = "multi_agent")]
 impl TeamEntry {
     pub fn new(card: TeamCard, factory: TeamFactory) -> Self {
         Self { card, factory }
@@ -273,6 +283,7 @@ impl TeamEntry {
 
 /// A registered MCP server: its config, live client, discovered tool ids, and
 /// refresh timing. Mirrors Java `ToolMgr.McpServerResource` record.
+#[cfg(feature = "tools-mcp")]
 pub struct McpServerResource {
     pub config: McpServerConfig,
     pub client: Arc<dyn McpClient>,
@@ -321,6 +332,7 @@ pub struct ResourceMgr {
     /// Python `ResourceMgr.add_agent_team` (the Java facade name is
     /// `addAgentGroup`, hence the method names below; plan §9.1). Holds a
     /// [`TeamCard`] + a [`TeamFactory`], exactly like the `agents` slot.
+    #[cfg(feature = "multi_agent")]
     teams: TaggedRegistry<TeamEntry>,
     /// Model registry (mirrors Java `ResourceMgr` model registry). Dormant - no
     /// current Rust caller; `Model` is sunk to `models`, so the
@@ -332,9 +344,11 @@ pub struct ResourceMgr {
     /// MCP server resources keyed by `server_id` (mirrors Java
     /// `ToolMgr.mcpServerResources`). Holds the live client + discovered tool
     /// ids + refresh timing.
+    #[cfg(feature = "tools-mcp")]
     mcp_server_resources: HashMap<String, McpServerResource>,
     /// `server_name` -> list of `server_id`s (mirrors Java
     /// `ToolMgr.mcpServerNameToIds`), for name-based lookup.
+    #[cfg(feature = "tools-mcp")]
     mcp_server_name_to_ids: HashMap<String, Vec<String>>,
 }
 
@@ -344,10 +358,13 @@ impl ResourceMgr {
             tools: TaggedRegistry::new(),
             sys_operations: TaggedRegistry::new(),
             agents: TaggedRegistry::new(),
+            #[cfg(feature = "multi_agent")]
             teams: TaggedRegistry::new(),
             models: TaggedRegistry::new(),
             prompts: TaggedRegistry::new(),
+            #[cfg(feature = "tools-mcp")]
             mcp_server_resources: HashMap::new(),
+            #[cfg(feature = "tools-mcp")]
             mcp_server_name_to_ids: HashMap::new(),
         }
     }
@@ -684,15 +701,21 @@ impl ResourceMgr {
         ))
     }
 
-    // ---- Agent groups (teams) -------------------------------------------
-    //
-    // "Agent group" is the Java-facade name for a team; the metadata type is
-    // `TeamCard` (sunken with the multi_agent batch), so the three former
-    // `ConfigError` stubs became a real `TaggedRegistry<TeamEntry>` — the same
-    // shape as the `agents` slot, per the plan §9.1 writing precedent ("no
-    // net-new dormant types": only `TeamCard` + a team factory, both consumed
-    // by `Runner::run_agent_group*`).
+}
 
+// ---- Agent groups (teams) — 整块随 `multi_agent` 刀（§4.1）-----------------
+//
+// "Agent group" is the Java-facade name for a team; the metadata type is
+// `TeamCard` (sunken with the multi_agent batch), so the three former
+// `ConfigError` stubs became a real `TaggedRegistry<TeamEntry>` — the same
+// shape as the `agents` slot, per the plan §9.1 writing precedent ("no
+// net-new dormant types": only `TeamCard` + a team factory, both consumed
+// by `Runner::run_agent_group*`).
+//
+// 单独 `impl` 块以便一次性 cfg（同下方 MCP 面）：关掉 `multi_agent` 后
+// `Runner`/`ResourceMgr` 不再有团队面，L0/L1 出图。FFI 与集成测试走 `l2`/`full`。
+#[cfg(feature = "multi_agent")]
+impl ResourceMgr {
     /// Register a team factory under its card id with `tag` (mirrors Java
     /// `addAgentGroup(card, supplier, tag)` / Python `add_agent_team`).
     /// `tag` may be empty for the global bucket.
@@ -747,9 +770,12 @@ impl ResourceMgr {
     pub fn list_agent_groups(&self) -> Vec<&str> {
         self.teams.list_ids()
     }
+}
 
-    // ---- MCP servers (mirrors Java ToolMgr + ResourceMgr MCP facade) ----
-
+// ---- MCP servers (mirrors Java ToolMgr + ResourceMgr MCP facade) ----
+// 整块随 `tools-mcp` 刀（§4.2）：单独 `impl` 块以便一次性 cfg，关刀即全部出图。
+#[cfg(feature = "tools-mcp")]
+impl ResourceMgr {
     /// Composite MCP tool id: `serverId.serverName.toolName` (mirrors Java
     /// `ToolMgr.generateMcpToolId`).
     pub fn generate_mcp_tool_id(server_id: &str, server_name: &str, tool_name: &str) -> String {
@@ -1116,7 +1142,9 @@ impl ResourceMgr {
         }
         self.mcp_server_name_to_ids.clear();
     }
+}
 
+impl ResourceMgr {
     /// Clear all in-memory registries (mirrors Java `ResourceMgr.release()`).
     ///
     /// Java `release()` clears the resource registry + tag manager + id->card
@@ -1130,6 +1158,7 @@ impl ResourceMgr {
         self.tools.clear();
         self.sys_operations.clear();
         self.agents.clear();
+        #[cfg(feature = "multi_agent")]
         self.teams.clear();
         self.models.clear();
         self.prompts.clear();
@@ -1159,6 +1188,7 @@ impl crate::global_resource_registry::GlobalToolRegistry for ResourceMgr {
         ResourceMgr::get_tool_with_tag(self, name, query_tags, strategy)
     }
 
+    #[cfg(feature = "tools-mcp")]
     fn get_mcp_tool(&self, tool_name: &str, server_id: &str) -> Option<Arc<dyn Tool>> {
         ResourceMgr::get_mcp_tool(self, tool_name, server_id)
     }

@@ -202,15 +202,16 @@ fn intra_band_edge_must_not_leak_backwards() {
 ///
 /// 第 4 层带内**反向**边此前**无任何门禁**——它靠规则 §1「带内互引合法」笼统
 /// 覆盖，故断言 4（只守 `crate::multi_agent`）与 `arch_*.rs` 其余各件都不拦它。
-/// E 批（`54a5746`）把 4 处生产命中清成「3 处彻底消除 + 1 处随 `duplex` feature
-/// 门控」，本断言即那道边界。
+/// E 批（`54a5746`）把 4 处生产命中清成「3 处彻底消除 + 1 处随 `duplex_agent`
+/// feature 门控」，本断言即那道边界。
 ///
 /// **例外为文件级**（形状同规则 §6 断言三的三个 Java 镜像文件）：
 /// `src/single_agent/rail/mod.rs` 整文件除名——其中的
 /// `AgentRef::as_duplex_host_agent` 及其唯一 override 随
-/// `#[cfg(feature = "duplex")]` 门控，而 `code_lines()` 只截 `#[cfg(test)]`、
+/// `#[cfg(feature = "duplex_agent")]` 门控，而 `code_lines()` 只截 `#[cfg(test)]`、
 /// 不剥 feature cfg。已知粗糙面：该文件内其余位置若出现 `crate::duplexagent`
-/// 亦不会被拦（留白——cfg 感知门禁待 P4 关 `duplexagent` 模块时一并做）。
+/// 亦不会被拦（留白——P5 已把 `pub mod duplexagent;` 整模块门控，本文件的两处
+/// 命中随之消失；cfg 感知门禁仍待后续需要时再做）。
 #[test]
 fn single_agent_must_not_name_duplexagent() {
     /// 例外：`AgentRef::as_duplex_host_agent` 的声明所在文件（见上）。

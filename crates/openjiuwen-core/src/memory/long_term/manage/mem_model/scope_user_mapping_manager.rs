@@ -182,7 +182,9 @@ fn scope_prefix(scope_id: &str) -> String {
     format!("{SCOPE_USER_MAPPING_PREFIX}/{scope_id}/")
 }
 
-#[cfg(test)]
+// 本模块用例直接构造 sqlite 后端（`SqliteKVStore` / `SqliteDbStore`）⇒ 随
+// `store-sqlite` 刀出图（§4.4）：关刀时该后端类型不存在，本模块无编译单元。
+#[cfg(all(test, feature = "store-sqlite"))]
 mod tests {
     use super::*;
     use crate::memory::long_term::manage::mem_model::db_model::create_tables;

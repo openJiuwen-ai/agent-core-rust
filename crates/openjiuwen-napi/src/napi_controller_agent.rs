@@ -53,6 +53,8 @@
 // value), so the import is gone.
 
 use openjiuwen_core::controller::ControllerConfig;
+use openjiuwen_core::controller::{ControllerOutput, ControllerOutputChunk, ControllerOutputPayload};
+use openjiuwen_core::controller::DataFrame;
 // `ControllerAgent`/`AgentCard`/`InputEvent`/`create_agent_session`/`ReactTaskExecutor`/
 // `TaskExecutor` deps are consumed only by the ohos-gated surface.
 #[cfg_attr(not(target_env = "ohos"), allow(unused_imports))]
@@ -126,7 +128,83 @@ pub(crate) fn react_executor_builder(
 }
 
 // ============================================================
-// Host tests — pure logic (config parsing + executor builder wiring)
+// Controller answer extraction
+//
+// **NB5 从 `napi_runner` 搬来**：这三支原住在 runner 文件里，被 runner 的
+// `runnerRunAgent`/`runnerRunAgentStreaming` 与**本文件的 `controllerExtractAnswer`/
+// `controllerExtractChunkAnswer` 两个对外面**共同消费。放在 runner 里会造出一条
+// `controller_agent → runner` 的刀间引用，而反向的 `runner → controller_agent` 同时
+// 存在（runner 用 controller 注册表）——两条一起就得让两把刀的 feature 互相依赖，
+// 把刀界拉平。搬进本文件后：机制跟着接口走（§7.2，两个对外面本就登记在
+// controller_agent 刀下），且引用方向统一成 runner → controller_agent 单向。
+// ============================================================
+
+/// Reduce a `ControllerOutput` JSON value to a `{output, result_type}` answer
+/// map. Mirrors `ControllerOutputUtil.toAnswerMap`: walk the `task_completion`
+/// chunk payloads, prefer a Json DataFrame whose `data` object carries an
+/// `output` key, else the first non-blank Text DataFrame. Falls back to
+/// `{output: "", result_type: "answer"}`.
+#[cfg_attr(not(target_env = "ohos"), allow(dead_code))]
+pub(crate) fn extract_controller_answer(output_json: &serde_json::Value) -> serde_json::Value {
+    let output: ControllerOutput = match serde_json::from_value(output_json.clone()) {
+        Ok(o) => o,
+        Err(_) => return serde_json::json!({"output": "", "result_type": "answer"}),
+    };
+    if let Some(chunks) = output.data_as_chunks() {
+        for chunk in chunks {
+            if let Some(v) = extract_answer_from_payload(&chunk.controller_payload) {
+                return v;
+            }
+        }
+    }
+    serde_json::json!({"output": "", "result_type": "answer"})
+}
+
+/// Per-chunk variant of [`extract_controller_answer`]; returns `Null` when the
+/// chunk carries no answer so the streaming path can filter it out.
+#[cfg_attr(not(target_env = "ohos"), allow(dead_code))]
+pub(crate) fn extract_controller_chunk_answer(chunk: &ControllerOutputChunk) -> serde_json::Value {
+    extract_answer_from_payload(&chunk.controller_payload).unwrap_or(serde_json::Value::Null)
+}
+
+/// Extract a `{output, result_type}` answer from a controller payload. Only
+/// `task_completion` payloads carry the final answer; other payload types
+/// (processing / task_interaction / task_failed / all_tasks_processed) are
+/// skipped so they don't shadow the real answer.
+#[cfg_attr(not(target_env = "ohos"), allow(dead_code))]
+fn extract_answer_from_payload(payload: &ControllerOutputPayload) -> Option<serde_json::Value> {
+    if payload.type_ != "task_completion" {
+        return None;
+    }
+    for df in &payload.data {
+        match df {
+            DataFrame::Json { data } => {
+                if let Some(obj) = data.as_object() {
+                    if let Some(out) = obj.get("output") {
+                        return Some(serde_json::json!({
+                            "output": out,
+                            "result_type": obj
+                                .get("result_type")
+                                .cloned()
+                                .unwrap_or(serde_json::json!("answer")),
+                        }));
+                    }
+                }
+            }
+            DataFrame::Text { text } => {
+                if !text.trim().is_empty() {
+                    return Some(serde_json::json!({"output": text, "result_type": "answer"}));
+                }
+            }
+            _ => {}
+        }
+    }
+    None
+}
+
+// ============================================================
+// Host tests — pure logic (config parsing + executor builder wiring
+// + controller answer extraction)
 // ============================================================
 
 #[cfg(test)]
@@ -169,6 +247,72 @@ mod tests {
         // ReAct executor. Gold ControllerConfig has no default_task_type.
         assert_eq!(DEFAULT_TASK_TYPE, "react");
     }
+
+    // ---- controller answer extraction (moved from `napi_runner` at NB5) ----
+
+    #[test]
+    fn extract_controller_answer_prefers_json_output() {
+        // ControllerOutput serde shape: `{"type":"controller_output","data":[...]}`
+        // where each chunk is `{"index","type":"controller_output",
+        // "controller_payload":{...},"last_chunk"}` and a DataFrame is
+        // `{"type":"json","data":{...}}` (tag="type", lowercase) — matches core
+        // `controller_output.rs` / `data_frame.rs`.
+        let json = serde_json::json!({
+            "type": "controller_output",
+            "data": [{
+                "index": 0,
+                "type": "controller_output",
+                "controller_payload": {
+                    "type": "task_completion",
+                    "data": [{ "type": "json", "data": { "output": "final answer", "result_type": "answer" } }]
+                },
+                "last_chunk": false
+            }]
+        });
+        let ans = extract_controller_answer(&json);
+        assert_eq!(ans["output"], "final answer");
+        assert_eq!(ans["result_type"], "answer");
+    }
+
+    #[test]
+    fn extract_controller_answer_skips_non_completion_payloads() {
+        // A processing payload must not shadow the real task_completion answer.
+        let json = serde_json::json!({
+            "type": "controller_output",
+            "data": [
+                { "index": 0, "type": "controller_output", "controller_payload": { "type": "processing", "data": [] }, "last_chunk": false },
+                { "index": 1, "type": "controller_output", "controller_payload": {
+                    "type": "task_completion",
+                    "data": [{ "type": "text", "text": "the answer here" }]
+                }, "last_chunk": true }
+            ]
+        });
+        let ans = extract_controller_answer(&json);
+        assert_eq!(ans["output"], "the answer here");
+    }
+
+    #[test]
+    fn extract_controller_answer_falls_back_to_empty() {
+        let ans = extract_controller_answer(&serde_json::json!({}));
+        assert_eq!(ans["output"], "");
+        assert_eq!(ans["result_type"], "answer");
+    }
+
+    #[test]
+    fn extract_controller_chunk_answer_null_when_no_answer() {
+        let payload = ControllerOutputPayload {
+            type_: "processing".to_string(),
+            data: vec![],
+            metadata: None,
+        };
+        let chunk = ControllerOutputChunk {
+            index: 0,
+            type_: ControllerOutputChunk::CONTROLLER_OUTPUT_TYPE.to_string(),
+            controller_payload: payload,
+            last_chunk: false,
+        };
+        assert!(extract_controller_chunk_answer(&chunk).is_null());
+    }
 }
 
 // ============================================================
@@ -180,7 +324,7 @@ mod controller_agent_surface {
 #![allow(dead_code)]
 
 use super::*;
-use crate::napi_registry::{get_controller_agent, register_controller_agent, remove_controller_agent};
+use crate::napi_registry_controller::{get_controller_agent, register_controller_agent, remove_controller_agent};
 use crate::{
     napi_get_cb_info, napi_status, napi_callback_info, napi_env, napi_value,
 };
@@ -418,7 +562,7 @@ pub unsafe extern "C" fn controller_extract_answer_cb(
     // Unparsable input becomes `Value::Null`, which the reducer already treats
     // as "no answer" — no separate error path needed.
     let value: serde_json::Value = serde_json::from_str(&raw).unwrap_or(serde_json::Value::Null);
-    napi_ok_json(env, &crate::napi_runner::extract_controller_answer(&value))
+    napi_ok_json(env, &extract_controller_answer(&value))
 }
 
 /// `controllerExtractChunkAnswer(chunkJson) -> answerJson | null`.
@@ -443,7 +587,7 @@ pub unsafe extern "C" fn controller_extract_chunk_answer_cb(
     };
     napi_ok_json(
         env,
-        &crate::napi_runner::extract_controller_chunk_answer(&chunk),
+        &extract_controller_chunk_answer(&chunk),
     )
 }
 } // end mod controller_agent_surface (ohos-gated)

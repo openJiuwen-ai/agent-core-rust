@@ -110,7 +110,7 @@ use crate::{
 use std::os::raw::c_char;
 
 use crate::napi_helpers::{extract_string, napi_error_json, new_string};
-use crate::napi_registry::get_react_agent;
+use crate::napi_registry_react::get_react_agent;
 // `ability_manager_mut` comes from the `BaseAgent` trait — must be in scope.
 use openjiuwen_core::agents::BaseAgent;
 

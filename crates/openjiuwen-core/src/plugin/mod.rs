@@ -5,7 +5,7 @@
 //!
 //! 2026-10-11（C03 门面收窄）：`plugin_mgr` / `plugin_sdk` 降 `pub(crate)`
 //! （`builtin` 本就是私有 `mod`），对外只走下方根平铺清单；crate 内深路径
-//! `crate::plugin::plugin_sdk::…` 不变。消费方是 workspace 里的三个 `plugins/` crate
+//! `crate::plugin::plugin_sdk::…` 不变。消费方是 workspace 里的四个 `plugins/` crate
 //! （`plugins/context/other`、`plugins/context/jiuwen`、`plugins/tool_search/jiuwen`、
 //! `plugins/memory/jiuwen`）
 //! 与 `examples/plugin_demo.rs`——本仓仅有的 plugin ABI 外部消费者。

@@ -51,7 +51,7 @@ use crate::napi_helpers::{
     new_string,
 };
 #[cfg_attr(not(target_env = "ohos"), allow(unused_imports))]
-use crate::napi_registry::{get_react_agent, register_react_agent, remove_react_agent};
+use crate::napi_registry_react::{get_react_agent, register_react_agent, remove_react_agent};
 #[cfg_attr(not(target_env = "ohos"), allow(unused_imports))]
 use crate::{
     napi_callback_info, napi_env, napi_get_cb_info, napi_value, napi_property_descriptor,

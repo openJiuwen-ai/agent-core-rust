@@ -1,7 +1,12 @@
-//! Agent registry — maps agent-id strings to live agent handles.
+//! ReAct agent registry — maps agent-id strings to live ReAct agent handles.
 //!
-//! Mirrors `crates/openjiuwen-jni/src/registry.rs:8-30` verbatim (M2 scope:
-//! ReAct only — the controller/duplex registries are M4+). The shape is
+//! One half of the M2 file that used to be `napi_registry.rs`; split at NB5 so
+//! that **one file carries one knife** (§15.4 (a)): this file rides the
+//! `react_agent` knife, its sibling `napi_registry_controller.rs` rides
+//! `controller_agent`. Both are `#[cfg(feature = …)]`-gated in `lib.rs`, so a
+//! narrow profile only compiles the half it can name.
+//!
+//! Mirrors `crates/openjiuwen-jni/src/registry.rs:8-30`. The shape is
 //! load-bearing:
 //!
 //! - Outer `Arc<Mutex<HashMap<…>>>` — the registry handle, lockable cheaply.
@@ -19,20 +24,12 @@
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex};
 
-use openjiuwen_core::agents::ControllerAgent;
 use openjiuwen_core::agents::ReActAgent;
 
 lazy_static::lazy_static! {
     /// ReAct agent registry. Keyed by agent id (the string returned by
     /// `createReActAgent`). One entry per live agent; `destroy` removes it.
     pub static ref REACT_AGENT_REGISTRY: Arc<Mutex<HashMap<String, Arc<tokio::sync::Mutex<ReActAgent>>>>> =
-        Arc::new(Mutex::new(HashMap::new()));
-
-    /// Controller agent registry (M4). Same keying/shape as the ReAct registry —
-    /// the controller agent is also locked across `.await` in `invoke`, so the
-    /// inner lock is a `tokio::sync::Mutex` (not `std`). Mirrors
-    /// `crates/openjiuwen-jni/src/registry.rs:11-12`.
-    pub static ref CONTROLLER_AGENT_REGISTRY: Arc<Mutex<HashMap<String, Arc<tokio::sync::Mutex<ControllerAgent>>>>> =
         Arc::new(Mutex::new(HashMap::new()));
 }
 
@@ -64,27 +61,6 @@ pub fn remove_react_agent(id: &str) -> bool {
     registry.remove(id).is_some()
 }
 
-/// Register a controller agent under `id`.
-#[cfg_attr(not(target_env = "ohos"), allow(dead_code))]
-pub fn register_controller_agent(id: &str, agent: ControllerAgent) {
-    let mut registry = CONTROLLER_AGENT_REGISTRY.lock().unwrap();
-    registry.insert(id.to_string(), Arc::new(tokio::sync::Mutex::new(agent)));
-}
-
-/// Look up a controller agent by id.
-#[cfg_attr(not(target_env = "ohos"), allow(dead_code))]
-pub fn get_controller_agent(id: &str) -> Option<Arc<tokio::sync::Mutex<ControllerAgent>>> {
-    let registry = CONTROLLER_AGENT_REGISTRY.lock().unwrap();
-    registry.get(id).cloned()
-}
-
-/// Remove a controller agent by id.
-#[cfg_attr(not(target_env = "ohos"), allow(dead_code))]
-pub fn remove_controller_agent(id: &str) -> bool {
-    let mut registry = CONTROLLER_AGENT_REGISTRY.lock().unwrap();
-    registry.remove(id).is_some()
-}
-
 /// Clear every ReAct agent from the registry (env-teardown cleanup hook,
 /// 7.4). Drops the stored `Arc<tokio::sync::Mutex<ReActAgent>>` values — the
 /// agent `Drop` impls run here (sync drop; the tokio runtime is process-
@@ -93,16 +69,6 @@ pub fn remove_controller_agent(id: &str) -> bool {
 #[cfg_attr(not(target_env = "ohos"), allow(dead_code))]
 pub fn clear_react_agent_registry() -> usize {
     let mut registry = REACT_AGENT_REGISTRY.lock().unwrap();
-    let n = registry.len();
-    registry.clear();
-    n
-}
-
-/// Clear every controller agent from the registry (env-teardown cleanup hook,
-/// 7.4). Same drop semantics as `clear_react_agent_registry`.
-#[cfg_attr(not(target_env = "ohos"), allow(dead_code))]
-pub fn clear_controller_agent_registry() -> usize {
-    let mut registry = CONTROLLER_AGENT_REGISTRY.lock().unwrap();
     let n = registry.len();
     registry.clear();
     n

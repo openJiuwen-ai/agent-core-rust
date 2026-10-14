@@ -62,7 +62,7 @@ static NEXT_ID: AtomicU64 = AtomicU64::new(1);
 lazy_static::lazy_static! {
     /// Client registry: handle → `Arc<dyn A2aClient>`. Std `Mutex` (clone the
     /// Arc out, drop the lock before any `.await` — mirrors the crate's
-    /// handle-registry convention; see `napi_registry.rs` / `napi_mcp.rs`).
+    /// handle-registry convention; see `napi_registry_react.rs` / `napi_mcp.rs`).
     #[cfg_attr(not(target_env = "ohos"), allow(dead_code))]
     static ref A2A_REGISTRY: Arc<std::sync::Mutex<HashMap<u64, Arc<dyn A2aClient>>>> =
         Arc::new(std::sync::Mutex::new(HashMap::new()));

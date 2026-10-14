@@ -36,8 +36,12 @@
 //!   for an OpenAI-compatible endpoint (Z04). The double in
 //!   `store/testing.rs` stays for the tests that only need the shape.
 
+// 随 `store-net` 刀（§3.2 store 组，P6 落）：HTTP 型后端（走 reqwest）。
+// 面（本文件）留在 `store-core`，故不注入后端时仍可用 `Embedding` trait。
+#[cfg(feature = "store-net")]
 pub mod openai_compatible;
 
+#[cfg(feature = "store-net")]
 pub use openai_compatible::OpenAiCompatibleEmbedding;
 
 use async_trait::async_trait;

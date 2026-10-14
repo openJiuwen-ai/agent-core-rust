@@ -40,7 +40,9 @@ use super::{
 };
 use crate::common::constants::INTERACTIVE_INPUT;
 use crate::common::exception::{build_error, build_error_with_kv, BaseError, StatusCode};
-use crate::store::kv::{BaseKVStore, RedisValue, SqliteKVStore, StoreError};
+use crate::store::kv::{BaseKVStore, RedisValue, StoreError};
+#[cfg(feature = "store-sqlite")]
+use crate::store::kv::SqliteKVStore;
 
 // ---- dump-type marker + blob-name constants (Java parity) ----
 
@@ -940,6 +942,10 @@ fn build_kv_store_from_conf(
     let kv_store_type = conf.get("kv_store_type").and_then(|v| v.as_str());
     let store_type = db_type.or(kv_store_type);
     match store_type {
+        // sqlite tier 随 `store-sqlite` 刀（§4.4）：不含该刀的档位（L0）没有
+        // SQLite 后端，`db_type: "sqlite"` 因而落到下方的「未识别类型」分支，
+        // warn 后回落到 InMemoryCheckpointer —— 注入路径与内存路径都保留。
+        #[cfg(feature = "store-sqlite")]
         Some(t) if t.eq_ignore_ascii_case("sqlite") => {
             let path = conf
                 .get("db_path")
@@ -1481,7 +1487,11 @@ mod tests {
     }
 
     // ---- declarative conf dispatch (tier 2: db_type/db_path → SqliteKVStore) ----
+    // 以下三条随 `store-sqlite` 刀（§4.4）：`db_type: "sqlite"` 的 tier 2 分支
+    // 本身即该刀的一部分，关刀时 sqlite 是「未识别类型」⇒ 语义不同（回落内存），
+    // 故三条一并出图（含那条断言「无 db_path 必须报错」的用例）。
 
+    #[cfg(feature = "store-sqlite")]
     fn sqlite_conf(path: &str) -> HashMap<String, Value> {
         let mut conf = HashMap::new();
         conf.insert("db_type".to_string(), Value::String("sqlite".to_string()));
@@ -1489,6 +1499,7 @@ mod tests {
         conf
     }
 
+    #[cfg(feature = "store-sqlite")]
     #[test]
     fn provider_conf_sqlite_persists_across_instances() {
         // Two separate checkpointer instances built from the same db_path must
@@ -1532,6 +1543,7 @@ mod tests {
         let _ = std::fs::remove_file(&path);
     }
 
+    #[cfg(feature = "store-sqlite")]
     #[test]
     fn provider_conf_injection_takes_priority_over_sqlite_conf() {
         // Tier 1 (with_kv_store) must win over tier 2 (conf). Build a provider
@@ -1557,6 +1569,7 @@ mod tests {
         assert!(got.is_some());
     }
 
+    #[cfg(feature = "store-sqlite")]
     #[test]
     fn provider_conf_sqlite_missing_db_path_is_error() {
         // An explicit db_type=sqlite with no db_path must error — surfacing the

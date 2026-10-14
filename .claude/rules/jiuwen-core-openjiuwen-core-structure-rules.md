@@ -145,7 +145,7 @@ runner        --> multi_agent_bridge
 
 | 边 | 允许范围 / 边界 |
 |---|---|
-| 第 4 层**带内边** `duplexagent → single_agent`、`multi_agent → single_agent` | 第 4 层视为一个带，带内互引合法；**仅限编排必需的类型面**（编排方**自建 / 包装**实例，非经注册表取实例）。**尽量少、后续逐步收敛**。**判据按字面执行**：「端口消不掉类型依赖」——纯常量与便利包装一律走下沉或用本层自持，**不得**再援引本行。`multi_agent` 侧不横向再连 `duplexagent`。**带边界不外溢**：`duplexagent` / `single_agent` 不得引用 `multi_agent`（§6 断言九）；`single_agent` 也不得引用 `duplexagent`（§6 断言十六，**例外为文件级**：`single_agent/rail/mod.rs` 整文件除名——其中的 `AgentRef::as_duplex_host_agent` 随 `#[cfg(feature = "duplex")]` 门控，粗口径 grep 不剥 cfg） |
+| 第 4 层**带内边** `duplexagent → single_agent`、`multi_agent → single_agent` | 第 4 层视为一个带，带内互引合法；**仅限编排必需的类型面**（编排方**自建 / 包装**实例，非经注册表取实例）。**尽量少、后续逐步收敛**。**判据按字面执行**：「端口消不掉类型依赖」——纯常量与便利包装一律走下沉或用本层自持，**不得**再援引本行。`multi_agent` 侧不横向再连 `duplexagent`。**带边界不外溢**：`duplexagent` / `single_agent` 不得引用 `multi_agent`（§6 断言九）；`single_agent` 也不得引用 `duplexagent`（§6 断言十六，**例外为文件级**：`single_agent/rail/mod.rs` 整文件除名——其中的 `AgentRef::as_duplex_host_agent` 随 `#[cfg(feature = "duplex_agent")]` 门控，粗口径 grep 不剥 cfg） |
 | 第 1 层组内 `models → tools::tool_info` | **仅** `ToolInfo` / `McpToolInfo` 两型（模型侧必绑工具 schema：`ToolInfo` 即送给 LLM 的函数声明 `to_openai_tool()`）。这两个 schema 型按上游 Java 归属（`com.openjiuwen.core.foundation.tool.schema`）**留在 `tools`**，故不走"面下沉"。`crate::tools` 的其余面（`ToolCard` / `Tool` trait / `service_api` / `mcp`）**仍不得被 `models` 命名**；反向 `tools → models` 零，此边**不构成环** |
 | 第 2 层组内 `context → session` | **单向、无环**，且消费的是**接口**而非实现（`BaseSession` / `AgentSessionApi`）。依据「领域内必绑」——上下文引擎的执行面就是会话。反向 `session → context` 不允许。**边界**：`context → memory` 不在此豁免内 |
 | 第 1–2 层**基建面引用** `store → models`、`session → models` | 合法（`models` 属基建数据面：`BaseMessage` 等） |
@@ -164,7 +164,7 @@ runner        --> multi_agent_bridge
 | common | —（无） |
 | tools / models / store（**第 1 层**） | common；`models` 另可命名 `tools::tool_info::{ToolInfo, McpToolInfo}`（§3）+ `store → models` / `session → models` 类基建面引用（§3）；store 另有测试内 session 引用（§5 在案）；**三者均不得命名 `graph` / `operator`**（第 3 层）、**不得**命名第 2 层及以上任何模块、**也不得**命名同层 `sys_operation` / `plugin`；**store 另持存储面与默认实现同层存放**（§3；`reqwest` / `rusqlite` 属外部 crate，不在本表口径内） |
 | sys_operation（**第 1 层**） | common；**不得**命名第 2 层及以上，也不得命名同层 `tools` / `models` / `store` / `plugin`。被第 2 层 `context` 与第 5 层 `runner` 消费，皆下行 |
-| plugin（**第 1 层**，保留不删） | —（**零 crate 内出边、全 crate 零消费方**；行为面只经自身 ABI 类型）。定层后任何上层可合法消费它；它自身若要命名第 1 层同层模块，须先补规则（§7.3） |
+| plugin（**第 1 层**，保留不删） | —（**零 crate 内出边**；行为面只经自身 ABI 类型）。**消费方口径 2026-10-13 实测更正**：crate 内唯一消费方是第 2 层 `memory/external/plugin_provider.rs`（`use crate::plugin::{LoadedPlugin, OpenJiuwenConfig, PluginManager}`，随 `feat/external-memory-plugin` 合入；旧记「全 crate 零消费方」已失效）——L2→L1 下行合法；另有 workspace 四个 `plugins/` cdylib 经 `openjiuwen_core::plugin::…` 消费。定层后任何上层可合法消费它；它自身若要命名第 1 层同层模块，须先补规则（§7.3） |
 | session / context（**第 2 层**） | 第 1 层全部 + common；**不得**命名 `graph` / `operator`（第 3 层）及以上任何模块；**两者之间的单向边 `context → session` 合法**（§3），反向 `session → context` 仍为零且不允许 |
 | memory（**第 2 层**） | 第 1 层全部 + common；**不得**依赖任何第 3 层及以上（controller / `graph` / `operator` / workflow / single_agent / duplexagent / multi_agent / runner / a2a / remote_agent_access）或两个端口（`global_resource_registry` / `multi_agent_bridge`）——断言十/十三；**不得**依赖 `openjiuwen-harness` crate（断言十一，core→harness 成环禁止）。与同层 `session` / `context` **互不引用**（`memory` 的 `session_id` 只作字符串参数，不命名 `crate::session` 类型）。**七个存储面已上收 `crate::store`**（§3）——memory 侧改为消费 `crate::store` 的面，方向 L2→L1 合法 |
 | controller（**第 3 层**） | 第 2 层全部 + common；**不得**命名同层 `graph` / `operator`，也不得命名 `duplexagent` / `multi_agent` / `workflow` / `agents` / `runner` / `a2a` / 旁路端口 / `jiuwen_`；**唯一例外**：`single_agent` 侧白名单**四型**（§3 成对例外）。**门禁** `tests/arch_controller_layers.rs`（黑名单 + 白名单双判）。`graph` / `operator` 也不得反向命名 `controller` |
@@ -292,9 +292,9 @@ grep -rnE "crate::single_agent" controller \
 
 # 断言十六：single_agent 不得命名 duplexagent
 # 例外为文件级：`single_agent/rail/mod.rs` 整文件除名——其中的 AgentRef::as_duplex_host_agent
-# 及其 override 随 `duplex` feature 门控（`#[cfg(feature = "duplex")]`），本层粗口径 grep 不剥 cfg。
-# 已知粗糙面：该文件内其余位置若出现 `crate::duplexagent` 亦不会被拦（留白——cfg 感知门禁待
-# P4 关 `duplexagent` 模块时一并做）。
+# 及其 override 随 `duplex_agent` feature 门控（`#[cfg(feature = "duplex_agent")]`），本层粗口径
+# grep 不剥 cfg。已知粗糙面：该文件内其余位置若出现 `crate::duplexagent` 亦不会被拦（留白——
+# P5 已把 `pub mod duplexagent;` 整模块门控，本文件的两处命中随之消失；cfg 感知门禁仍待需要时再做）。
 grep -rn 'crate::duplexagent' single_agent | grep -v -e 'single_agent/rail/mod.rs'
 
 # 断言十七：single_agent 不得命名 remote_agent_access
@@ -317,6 +317,9 @@ grep -rn 'crate::remote_agent_access' single_agent agents.rs
 3. **规则未覆盖的模块**之间新增依赖时，**先在本文件补规则条目，再动代码**——规则先行，代码随后。
 4. 修复 §5 在案项时，同步更新本表与《…依赖收紧-方案与计划》。
 5. **feature 拓扑必须与 §1 层图同向**；二级 feature 只准同模块内单向。
+   **可复跑核查**（2026-10-14 P8 落地）：`scripts/ci/feature-matrix.sh`（组合矩阵 +
+   `full` 覆盖断言）与 `scripts/ci/feature-gate-l0.sh`（L0 依赖图 / 体积 / RSS / tiktoken
+   单例四项）；口径与预算见《jiuwen-core-feature切分-方案与计划》§7.2 / §7.3 / §8-4。
 
 ## §8 模块归类与范围外
 

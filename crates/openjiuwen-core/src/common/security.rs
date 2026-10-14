@@ -70,7 +70,8 @@ pub fn create_strict_ssl_context(ssl_cert_path: Option<&str>) -> Result<ClientBu
 /// Validate that the cert path is inside `SAFE_CERT_DIR` and within size limits.
 ///
 /// `pub` so TLS setup outside this module can reuse the same sandbox check —
-/// notably [`crate::a2a::http`], which builds its client with the
+/// notably `crate::a2a::http`（**随 `a2a_client` 刀 optional，P7b**；写 plain span
+/// 以免关刀时 rustdoc 报 unresolved link），which builds its client with the
 /// reqwest version the A2A SDK expects and therefore cannot go through
 /// [`configure_http_client_ssl`] (different `ClientBuilder` type).
 pub fn validate_cert_path(cert_path: &str) -> Result<PathBuf, BaseError> {

@@ -16,34 +16,57 @@
 //! - the agent registry (JNI-side `register_remote_agent` / `get_remote_agent`
 //!   bridge) lives in [`remote_agent_registry`]
 
+// —— 2026-10-14（P7b）：本模块**两半分属两把刀**（§8-12）。
+//    A2A 半边（本文件下半 + 下表三文件）随 `duplex_agent`；MQ 半边随 `runner`；
+//    之上的共享抽象（`ProtocolEnum` / 配置 / 三个 trait / `RemoteClientFactory` /
+//    `RemoteAgent` 一族）两半都用 ⇒ 恒在。模块本体在 `remote_agent_access/mod.rs`
+//    按 `any(runner, duplex_agent)` 门控。 ——
+#[cfg(feature = "duplex_agent")]
 mod a2a_capable_remote_agent;
+#[cfg(feature = "runner")]
 pub mod mq_remote_client;
+#[cfg(feature = "duplex_agent")]
 mod remote_agent_registry;
+#[cfg(feature = "duplex_agent")]
 mod streaming_remote_agent;
 
+#[cfg(feature = "duplex_agent")]
 pub use a2a_capable_remote_agent::A2aCapableRemoteAgent;
+#[cfg(feature = "runner")]
 pub use mq_remote_client::{MqRemoteClient, MqRemoteClientProvider};
+#[cfg(feature = "duplex_agent")]
 pub use remote_agent_registry::{
     get_remote_agent, register_remote_agent, unregister_remote_agent,
 };
+#[cfg(feature = "duplex_agent")]
 pub use streaming_remote_agent::{A2aTransportProvider, ResolvedTransport, StreamingRemoteAgent};
 
-use std::collections::{BTreeMap, HashMap};
+use std::collections::HashMap;
 use std::sync::{Arc, Mutex, OnceLock};
 
-use futures::StreamExt;
 use serde::{Deserialize, Serialize};
 
 use crate::common::exception::{build_error, BaseError, StatusCode};
+use crate::common::{tags_match, TagMatchStrategy};
+// —— A2A 半边专用（P7b）——关刀态下这些依赖整个消失（`LfA2aClient` 随 `a2a_client`
+//    刀，`duplex_agent` 的闭包硬带它）。 ——
+#[cfg(feature = "duplex_agent")]
+use std::collections::BTreeMap;
+#[cfg(feature = "duplex_agent")]
+use futures::StreamExt;
+#[cfg(feature = "duplex_agent")]
 use crate::common::pending_remote_delegation_keys::PendingRemoteDelegationKeys;
+#[cfg(feature = "duplex_agent")]
 use crate::a2a::client::LfA2aClient;
+#[cfg(feature = "duplex_agent")]
 use crate::a2a::common::a2a_json_trace_log;
+#[cfg(feature = "duplex_agent")]
 use crate::a2a::common::a2a_timing_log;
+#[cfg(feature = "duplex_agent")]
 use crate::a2a::{
     client_stream, event_merger, spec_mapper, transformer, A2aClient, A2aClientConfig,
     DEFAULT_TIMEOUT as A2A_DEFAULT_TIMEOUT,
 };
-use crate::common::{tags_match, TagMatchStrategy};
 
 // ---------------------------------------------------------------------------
 // Final-output flush hook（依赖倒置：本模块不回指 duplexagent）
@@ -55,12 +78,16 @@ use crate::common::{tags_match, TagMatchStrategy};
 /// `RemoteClientFactory::global()` OnceLock pattern). This inverts the former
 /// direct call into `duplexagent`, keeping `remote_agent_access` free of any
 /// upward dependency.
+#[cfg(feature = "duplex_agent")]
 static FINAL_OUTPUT_FLUSH_HOOK: OnceLock<
     Arc<dyn Fn(&serde_json::Value, &str, Option<&str>) + Send + Sync>,
 > =
     OnceLock::new();
 
 /// Install the final-output flush hook (idempotent; first installation wins).
+/// 随 `duplex_agent` 刀（P7b）：安装方（`duplexagent/remote_a2a_stream_bridge.rs`）
+/// 与读者（本文件的 A2A invoke 路径）都只在该刀内。
+#[cfg(feature = "duplex_agent")]
 pub fn set_final_output_flush_hook(
     hook: Arc<dyn Fn(&serde_json::Value, &str, Option<&str>) + Send + Sync>,
 ) {
@@ -355,6 +382,11 @@ impl RemoteClientFactory {
         // `JiuwenA2aRemoteClientProvider` overrides "a2a" via `register` once
         // the JNI bridge wires it; this Rust default is the fallback when no
         // Java provider is registered.
+        // 随 `duplex_agent` 刀（P7b）：预注册的是 A2A provider，且**关刀态下没有任何
+        // provider 会被预注册**（MQ provider 在 Java/Rust 两侧都靠扩展方 `register`，
+        // 见 `mq_remote_client.rs` 的文件头）⇒ 工厂在关刀态是一张空表，行为与今天
+        // 「A2A provider 挂着但从不被 MQ 配置命中」在 MQ 路径上完全一致。
+        #[cfg(feature = "duplex_agent")]
         let _ = factory.register_internal("a2a", Arc::new(A2aRemoteClientProvider));
         factory
     }
@@ -423,6 +455,9 @@ impl RemoteClientFactory {
 
 // ---------------------------------------------------------------------------
 // A2aRemoteClient - RemoteClient backed by the A2A LF SDK
+// —— 以下至 `A2aRemoteClientProvider` 的 impl 结束，整段是 **A2A 半边**（P7b）：
+//    凡命名 `LfA2aClient` / `client_stream` / `event_merger` / `spec_mapper` /
+//    `transformer` / 两个 a2a 日志面或 flush hook 的项，一律随 `duplex_agent` 刀。 ——
 // ---------------------------------------------------------------------------
 
 /// A [`RemoteClient`] backed by the A2A protocol, delegating to an internal
@@ -438,6 +473,7 @@ impl RemoteClientFactory {
 /// merges). This client is the pure-Rust transport — the JNI host resolves the
 /// per-invoke endpoint (dynamic `agentCardResolver` discovery) and supplies it
 /// via the config, so no Java client object is wrapped on the hot path.
+#[cfg(feature = "duplex_agent")]
 pub struct A2aRemoteClient {
     config: RemoteClientConfig,
     client: Arc<LfA2aClient>,
@@ -448,6 +484,7 @@ pub struct A2aRemoteClient {
     started: Mutex<bool>,
 }
 
+#[cfg(feature = "duplex_agent")]
 impl A2aRemoteClient {
     /// Build an A2A remote client from a config (requires a non-empty `url`).
     /// Mirrors Java `A2ARemoteClient(RemoteClientConfig)`, which throws
@@ -520,6 +557,7 @@ impl A2aRemoteClient {
 /// Build the client timing correlation extras from the outbound request —
 /// mirrors Java `A2aTimingLog.messageCorrelation(taskId, contextId, messageId)`
 /// resolved from the assembled outbound message.
+#[cfg(feature = "duplex_agent")]
 fn outbound_message_correlation(request: &serde_json::Value) -> BTreeMap<String, serde_json::Value> {
     a2a_timing_log::message_correlation(
         outbound_task_id(request).as_deref(),
@@ -528,6 +566,7 @@ fn outbound_message_correlation(request: &serde_json::Value) -> BTreeMap<String,
     )
 }
 
+#[cfg(feature = "duplex_agent")]
 fn outbound_task_id(request: &serde_json::Value) -> Option<String> {
     request
         .as_object()?
@@ -538,6 +577,7 @@ fn outbound_task_id(request: &serde_json::Value) -> Option<String> {
         .map(String::from)
 }
 
+#[cfg(feature = "duplex_agent")]
 fn outbound_context_id(request: &serde_json::Value) -> Option<String> {
     request
         .as_object()?
@@ -548,6 +588,7 @@ fn outbound_context_id(request: &serde_json::Value) -> Option<String> {
         .map(String::from)
 }
 
+#[cfg(feature = "duplex_agent")]
 fn outbound_message_id(request: &serde_json::Value) -> Option<String> {
     request
         .as_object()?
@@ -558,6 +599,7 @@ fn outbound_message_id(request: &serde_json::Value) -> Option<String> {
         .map(String::from)
 }
 
+#[cfg(feature = "duplex_agent")]
 fn event_count_fields(
     task_id: Option<&str>,
     event_count: usize,
@@ -571,6 +613,7 @@ fn event_count_fields(
 }
 
 #[async_trait::async_trait]
+#[cfg(feature = "duplex_agent")]
 impl RemoteClient for A2aRemoteClient {
     fn protocol(&self) -> ProtocolEnum {
         ProtocolEnum::A2a
@@ -819,6 +862,7 @@ impl RemoteClient for A2aRemoteClient {
 
 /// Convert a merged event `Value` into an invoke result map. A non-object
 /// merged value degrades to an empty map (Java `merge(List.of())` → `Map`).
+#[cfg(feature = "duplex_agent")]
 fn value_to_invoke_result(value: serde_json::Value) -> RemoteInvokeResult {
     match value {
         serde_json::Value::Object(obj) => obj.into_iter().collect(),
@@ -830,6 +874,7 @@ fn value_to_invoke_result(value: serde_json::Value) -> RemoteInvokeResult {
 /// enrichment for both unary and streaming invocation before writing the
 /// `SA-merged` trace; keeping it in one helper prevents the two Rust paths
 /// from drifting again.
+#[cfg(feature = "duplex_agent")]
 fn enrich_assembled_result(
     merged: serde_json::Value,
     task_id: Option<&str>,
@@ -861,8 +906,10 @@ fn enrich_assembled_result(
 /// `A2ARemoteClientProvider` (`typeName="A2A"`). Registered under `"a2a"` (the
 /// [`ProtocolEnum::A2a`] string) so `RemoteClientFactory::create` picks it up
 /// for A2A-protocol configs when no Java provider is registered.
+#[cfg(feature = "duplex_agent")]
 pub struct A2aRemoteClientProvider;
 
+#[cfg(feature = "duplex_agent")]
 impl RemoteClientProvider for A2aRemoteClientProvider {
     fn type_name(&self) -> &'static str {
         "a2a"
@@ -1055,6 +1102,7 @@ mod tests {
     }
 
     #[test]
+    #[cfg(feature = "duplex_agent")]
     fn factory_a2a_provider_registered_by_default() {
         // The A2A default provider is auto-registered under "a2a".
         assert!(RemoteClientFactory::has_provider("a2a"));
@@ -1062,6 +1110,7 @@ mod tests {
     }
 
     #[test]
+    #[cfg(feature = "duplex_agent")]
     fn a2a_remote_client_requires_url() {
         let cfg = RemoteClientConfig::builder()
             .id("a2a-1")
@@ -1072,6 +1121,7 @@ mod tests {
     }
 
     #[test]
+    #[cfg(feature = "duplex_agent")]
     fn a2a_remote_client_lifecycle() {
         let cfg = RemoteClientConfig::builder()
             .id("a2a-2")
@@ -1096,6 +1146,7 @@ mod tests {
     }
 
     #[test]
+    #[cfg(feature = "duplex_agent")]
     fn a2a_provider_create_returns_client() {
         let cfg = RemoteClientConfig::builder()
             .id("a2a-3")
@@ -1108,6 +1159,7 @@ mod tests {
     }
 
     #[test]
+    #[cfg(feature = "duplex_agent")]
     fn assembled_result_has_java_client_fields() {
         let result = enrich_assembled_result(
             serde_json::json!({

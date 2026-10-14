@@ -15,7 +15,7 @@
 //! * `toolGetTaskSupport` — read the `execution.taskSupport` an MCP tool map
 //!   declares, using core's own parser (wire strings `required` / `optional` /
 //!   `forbidden`; anything else, including a blank, collapses to `forbidden`
-//!   exactly as core does).
+//!   exactly as core does). **NB7 起住在 `napi_mcp.rs`**（见文末说明）。
 //!
 //! Deliberately **not** ported (recorded in 规范 §11):
 //!
@@ -29,9 +29,13 @@
 //! * task-support *registration* (`register_task_support`) — populated by core
 //!   itself during MCP discovery (`tools/mcp/stdio_client.rs` /
 //!   `streamable_http_client.rs` call it while listing tools), so a host never
-//!   needs to write it; only the read side crosses the boundary.
+//!   needs to write it.
+//!
+//! **NB7**：task-support 的**读**面（`toolGetTaskSupport`）已移入
+//! `napi_mcp.rs`——它经 `task_support_from_tool_map` 触及 core 的 `tools-mcp`
+//! 面，而本文件属**底座**（恒在、无 cfg）⇒ 留在底座会把 MCP 栈钉进每一档。
 
-use openjiuwen_core::tools::{task_support_from_tool_map, ToolCard};
+use openjiuwen_core::tools::ToolCard;
 use serde_json::Value;
 
 // ============================================================
@@ -90,13 +94,6 @@ pub(crate) fn openai_tool_from_card(card: &ToolCard) -> Value {
     normalized_card(card).tool_info().to_openai_tool()
 }
 
-/// The task-support mode an MCP tool map declares — core's own parser, whose
-/// wire strings are `required` / `optional` / `forbidden`.
-#[cfg_attr(not(target_env = "ohos"), allow(dead_code))]
-pub(crate) fn task_support_str(tool_map: &Value) -> &'static str {
-    task_support_from_tool_map(tool_map).as_str()
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -142,27 +139,8 @@ mod tests {
         assert_eq!(openai["function"]["parameters"], serde_json::json!({}));
     }
 
-    #[test]
-    fn task_support_reads_execution_task_support() {
-        assert_eq!(
-            task_support_str(&serde_json::json!({"execution": {"taskSupport": "optional"}})),
-            "optional"
-        );
-        assert_eq!(
-            task_support_str(&serde_json::json!({"execution": {"task_support": "REQUIRED"}})),
-            "required"
-        );
-        // Blank / absent / nonsense all collapse to `forbidden` (core's rule).
-        assert_eq!(task_support_str(&serde_json::json!({})), "forbidden");
-        assert_eq!(
-            task_support_str(&serde_json::json!({"execution": {"taskSupport": ""}})),
-            "forbidden"
-        );
-        assert_eq!(
-            task_support_str(&serde_json::json!({"execution": {"taskSupport": "weird"}})),
-            "forbidden"
-        );
-    }
+    // NB7：`task_support_reads_execution_task_support` 随面移入 `napi_mcp.rs`
+    // （该面归 `tools` 刀），此文件的用例集相应减一。
 }
 
 // ============================================================
@@ -227,7 +205,7 @@ unsafe fn card_arg(
 }
 
 // ============================================================
-// 工具面（3）
+// 工具面（2）——`toolGetTaskSupport` 已于 NB7 移入 `napi_mcp.rs`（随 `tools` 刀）
 // ============================================================
 
 /// `toolParseCard(cardJson) -> {id,name,description,input_params}`.
@@ -266,27 +244,6 @@ pub unsafe extern "C" fn tool_build_openai_tool_cb(
     napi_ok_json(env, &openai_tool_from_card(&card))
 }
 
-/// `toolGetTaskSupport(toolMapJson) -> "required"|"optional"|"forbidden"`.
-///
-/// Reads the `execution.taskSupport` an MCP server declares for a tool, using
-/// core's parser (which also accepts the `task_support` spelling and the
-/// `_meta.execution` nesting). A blank / absent / unrecognized value yields
-/// `"forbidden"`, exactly as core does.
-pub unsafe extern "C" fn tool_get_task_support_cb(
-    env: napi_env,
-    info: crate::napi_callback_info,
-) -> napi_value {
-    let mut argv: [napi_value; 1] = [std::ptr::null_mut(); 1];
-    let argc = read_args(env, info, &mut argv);
-    if argc < 1 {
-        return payload_error(env, "toolGetTaskSupport requires (toolMapJson)");
-    }
-    let raw = extract_string(env, argv[0]);
-    let Ok(tool_map) = serde_json::from_str::<Value>(&raw) else {
-        return payload_error(env, "toolGetTaskSupport: toolMapJson is not valid JSON");
-    };
-    napi_ok_json(env, &Value::String(task_support_str(&tool_map).to_string()))
-}
 } // end mod napi_tools_surface (ohos-gated)
 
 /// Build the tools property descriptors so `module_init` can register them.
@@ -313,10 +270,6 @@ pub fn tools_property_descriptors() -> Vec<crate::napi_property_descriptor> {
         method!(
             "toolBuildOpenaiTool",
             napi_tools_surface::tool_build_openai_tool_cb
-        ),
-        method!(
-            "toolGetTaskSupport",
-            napi_tools_surface::tool_get_task_support_cb
         ),
     ]
 }

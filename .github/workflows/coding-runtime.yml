@@ -10,3 +10,80 @@ jobs:
       - uses: dtolnay/rust-toolchain@stable
       - name: Core and harness checks
         run: bash scripts/check-coding.sh
+
+  # 设备侧体积线（《jiuwen-core-feature切分-方案与计划》§7.3 ② / §8-7）
+  # 单列一个 job：它要出 release 的四宿主 `.so`，比 contracts 那套重，不该拖住它。
+  #
+  # 首版**非阻断**（continue-on-error）：基线是本机（x86_64-linux / rustc 1.95.0）
+  # 记录的，CI 的 ubuntu-latest 工具链与 binutils 未必逐字节一致。先用几轮把 CI 的
+  # 实测值打出来对基线，确认漂移在 2% 回归线内之后再撤掉这一行、并加 `--strict`。
+  # 基线文件：scripts/ci/feature-gate-size.baseline（口径见脚本头与 §7.3）。
+  device-size:
+    runs-on: ubuntu-latest
+    continue-on-error: true
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - name: Device-side .so size (default profile x four hosts)
+        run: bash scripts/ci/feature-gate-size.sh
+
+  # feature 组合的 CI 矩阵（《jiuwen-core-feature切分-方案与计划》§7.2；P8 落地）
+  # 三段：① `full` 覆盖断言（零编译）② 四档/底座/默认档逐个 `cargo check --lib`
+  # ④ FFI 四桥。**阻断**——纯编译断言，不依赖任何基线/工具链漂移。
+  feature-matrix:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - name: Tiers + base + default + FFI four bridges
+        run: bash scripts/ci/feature-matrix.sh --quick
+
+  # 逐刀单独开（§7.2 ③；O(n) = 42 个配置，每个都重建一次 core lib）。
+  # **首版非阻断**：这一条是纯编译断言（不影响正确性判定），但成本是 O(n) 次重编；
+  # 先跑几轮看 CI 上的真实耗时，再决定是加缓存转阻断、还是并入 device-size 那类
+  # 长跑 job。口径与理由同 `--quick` 那条（一律 `--lib`，`--tests` 恒在 full 不作数）。
+  feature-knives:
+    runs-on: ubuntu-latest
+    continue-on-error: true
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - name: Each feature alone
+        run: bash scripts/ci/feature-matrix.sh --no-ffi
+
+  # napi 四档 + 生成物对账（《jiuwen-core-feature切分-方案与计划》§13 / §16.2；NB7 落地）
+  # `--quick` = ① 四档 host `cargo check --lib` + ③ 名字门禁（含 `generated_surfaces_match_
+  # every_tier` 逐档对账）。**阻断**——纯编译/静态断言，无限漂移风险。
+  # 注：注册表整体 OHOS-gated，host 这步拦不住注册行的 cfg 错（§18 ① 为发布前手工线）。
+  napi-tiers:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - name: napi tiers + surface artifacts
+        run: bash scripts/ci/napi-tiers.sh --quick
+
+  # napi 逐刀 = `l0` + 单刀（13 配置；napi 底座要 core `l0`，故「刀单独开」非法）。
+  # 非阻断口径同 core `feature-knives`：O(n) 次重编，先看 CI 真实耗时。
+  napi-knives:
+    runs-on: ubuntu-latest
+    continue-on-error: true
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - name: napi knife matrix
+        run: bash scripts/ci/napi-tiers.sh
+
+  # L0 门禁（§7.3 ①③④ / §8-7 四项）。NB7 已把 ② 的 napi 侧四档 `.so` 基线做实
+  # （§18 ④，本机实测记录）；**仍缺**的是「每档 × 每宿主（py / capi / jni）`.so` 透传」
+  # ——它要改三个宿主 manifest，属 napi 边界外，待决策（见 §18 ⑤）。
+  # 这里跑 `--no-size`——② 的默认档体积线已由上面的 device-size job 负责，不重复出图。
+  # ③ 要 release 出一次 l0 的探针（≈1–2min），④ 跑 core 内的 tiktoken 单例用例。
+  feature-gate-l0:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - name: L0 dep graph + RSS + tiktoken singleton
+        run: bash scripts/ci/feature-gate-l0.sh --no-size
+
