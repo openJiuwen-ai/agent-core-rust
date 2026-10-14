@@ -69,6 +69,7 @@ pub unsafe extern "C" fn env_cleanup_cb(_arg: *mut std::ffi::c_void) {
     // B02: the a2a server tables (servers / host handlers / cached transport
     // handlers / in-flight stream sinks). Dropping a host handler releases the
     // tsfns wrapping its ArkTS callbacks.
+    #[cfg(feature = "a2a_server")]
     let _ = crate::napi_a2a_server::clear_a2a_server_registries();
     // B03: the duplex agents (core's `duplexagent::agent_registry`) plus the
     // process-level live-push handler — clearing the handler releases the tsfn
@@ -88,6 +89,7 @@ pub unsafe extern "C" fn env_cleanup_cb(_arg: *mut std::ffi::c_void) {
     // B06: the store handles — dropping a checkpoint handle drops the
     // checkpointer, which for `persistence` drops its `Arc<dyn BaseKVStore>`
     // (the sqlite connection closes here). All sync drops; no `block_on`.
+    #[cfg(feature = "store")]
     let _ = crate::napi_store::clear_store_registries();
     // B07: the team handles — dropping each `TeamEntry` drops its live team
     // instance and its `Arc<TeamRuntime>`, which releases the members'

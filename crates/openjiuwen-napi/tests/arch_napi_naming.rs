@@ -1145,8 +1145,9 @@ fn gated_above(lines: &[&str], i: usize, k: &str) -> bool {
 /// （react_agent / controller_agent / models / tools / workflow / multi_agent +
 /// **runner / duplex_agent**——后两把不是"重"在闭包上，而是**引用图强制**：它们
 /// 引用了 NB5 已门控的 react/controller 刀，不同批门控会让 `l0` 编不过，见 §19 注）；
-/// 余 `store` / `a2a_server` 两把（零刀间引用）留给 NB6 收口。
-const PENDING_KNIVES: &[&str] = &["store", "a2a_server"];
+/// **NB6 落最后两把**（`store` / `a2a_server`，零刀间引用）⇒ **名单已空**，
+/// 13 把刀全部落地，此后本断言回到"单向判"（名单外的刀三处全挂）。
+const PENDING_KNIVES: &[&str] = &[];
 
 #[test]
 fn knife_modules_are_gated_by_their_knife() {

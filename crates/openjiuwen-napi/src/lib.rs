@@ -97,6 +97,7 @@ mod napi_custom_model;
 mod napi_mcp;
 
 // ── store ───────────────────────────────────────────────────
+#[cfg(feature = "store")]
 mod napi_store;
 
 // ── plugin ──────────────────────────────────────────────────
@@ -122,6 +123,7 @@ mod napi_runner;
 mod napi_a2a_client;
 
 // ── a2a_server ──────────────────────────────────────────────
+#[cfg(feature = "a2a_server")]
 mod napi_a2a_server;
 
 // ── duplex_agent（含 session / remote_agent_access 两个子面） ──
@@ -599,6 +601,7 @@ pub(crate) unsafe extern "C" fn module_init(env: napi_env, exports: napi_value) 
     // executor (RegisterHandler/UnregisterHandler/EmitStreamFrame/EmitStreamEnd)
     // + the transport path (RegisterExecutor/SetTaskStoreInMemory|Redis/
     // HandleRequest/CancelTaskExecution) + BuildJsonRpcCard/ConvertMessage.
+    #[cfg(feature = "a2a_server")]
     props.extend(crate::napi_a2a_server::a2a_server_property_descriptors());
     // B03 duplexagent 基座 — duplexAgent{Create,Configure,GetConfig,GetCard,
     // AddTool,Invoke,Stream,ReleaseSession,List,Destroy} (the main type +
@@ -620,6 +623,7 @@ pub(crate) unsafe extern "C" fn module_init(env: napi_env, exports: napi_value) 
     // (handle + nine read/write ops + prefix scan + batch) and
     // `store::checkpoint` (handle + backend builder + the five session faces +
     // the process-default install/fetch pair).
+    #[cfg(feature = "store")]
     props.extend(crate::napi_store::store_property_descriptors());
     // B07 multi_agent — team handle lifecycle + member registration +
     // execution (invokeAsync / stream / sendAsync / publish) + the
