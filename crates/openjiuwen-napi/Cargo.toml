@@ -62,3 +62,52 @@ max_level_warn = ["openjiuwen-core/max_level_warn"]
 max_level_info = ["openjiuwen-core/max_level_info"]
 max_level_debug = ["openjiuwen-core/max_level_debug"]
 max_level_trace = ["openjiuwen-core/max_level_trace"]
+
+# ── 能力刀（13 把，与 core §3.1 严格同名；《jiuwen-core-feature切分-方案与计划》
+#    §13.1 / §14）。**本批（NB1）只声明、不接线**：core 依赖此刻仍硬钉
+#    `features = ["full"]`（见 [dependencies] 注），故这些 feature 开与不开都不改变
+#    任何编译产物——它们的存在只为两件事：
+#      ① `scripts/gen_napi_surfaces.py` 能把档位展开成刀名集（生成 d.ts/ets）；
+#      ② `tests/arch_napi_naming.rs` 能按档算期望名字集。
+#    真正的 `#[cfg(feature = "F")]` 落刀施工在 NB4–NB6（§15），档位定稿在 NB7。
+#
+#    底座不是一把刀：8 个底座文件（helpers / error_codes / log / common / cleanup /
+#    sysop / tools / context_engine）恒在、无 cfg，故任何档位的名字集 = 底座 29 面
+#    ∪ 该档启用刀的面的并集。
+react_agent = ["openjiuwen-core/react_agent"]
+controller_agent = ["openjiuwen-core/controller_agent"]
+models = ["openjiuwen-core/models"]
+tools = ["openjiuwen-core/tools"]
+store = ["openjiuwen-core/store"]
+plugin = ["openjiuwen-core/plugin"]
+memory = ["openjiuwen-core/memory"]
+workflow = ["openjiuwen-core/workflow"]
+runner = ["openjiuwen-core/runner"]
+a2a_client = ["openjiuwen-core/a2a_client"]
+a2a_server = ["openjiuwen-core/a2a_server"]
+duplex_agent = ["openjiuwen-core/duplex_agent"]
+multi_agent = ["openjiuwen-core/multi_agent"]
+
+# ── 四档（与 core 同名同序，§13.2）。**成员清单是初议**——§13.2 明言「以 core §3.4
+#    定稿为准」，core 已于 P8 定稿（`l0`/`l1`/`l2 = ["full"]`/`full`），故 NB7 须按
+#    §13.4 的方向规则（napi 刀 F 开 ⇒ core 刀 F 必开；档位 X 的成员刀所需 core 面 ⊆
+#    core 的 X 闭包）重推一遍 l1/l2 的成员。**`default` 本批不动**（仍是
+#    `["max_level_debug"]`，行为零变化）；NB7 才改成 `["max_level_debug", "full"]`。
+l0 = []
+l1 = ["l0", "react_agent", "controller_agent", "models", "tools", "store"]
+l2 = ["l1", "a2a_server", "duplex_agent", "memory", "workflow", "multi_agent"]
+full = [
+    "react_agent",
+    "controller_agent",
+    "models",
+    "tools",
+    "store",
+    "plugin",
+    "memory",
+    "workflow",
+    "runner",
+    "a2a_client",
+    "a2a_server",
+    "duplex_agent",
+    "multi_agent",
+]
