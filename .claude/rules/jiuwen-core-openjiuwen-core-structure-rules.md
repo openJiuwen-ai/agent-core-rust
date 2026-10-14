@@ -317,6 +317,9 @@ grep -rn 'crate::remote_agent_access' single_agent agents.rs
 3. **规则未覆盖的模块**之间新增依赖时，**先在本文件补规则条目，再动代码**——规则先行，代码随后。
 4. 修复 §5 在案项时，同步更新本表与《…依赖收紧-方案与计划》。
 5. **feature 拓扑必须与 §1 层图同向**；二级 feature 只准同模块内单向。
+   **可复跑核查**（2026-10-14 P8 落地）：`scripts/ci/feature-matrix.sh`（组合矩阵 +
+   `full` 覆盖断言）与 `scripts/ci/feature-gate-l0.sh`（L0 依赖图 / 体积 / RSS / tiktoken
+   单例四项）；口径与预算见《jiuwen-core-feature切分-方案与计划》§7.2 / §7.3 / §8-4。
 
 ## §8 模块归类与范围外
 
