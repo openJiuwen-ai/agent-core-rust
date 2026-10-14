@@ -458,7 +458,7 @@ pub unsafe extern "C" fn mcp_attach_to_agent_cb(
     let Some(client) = mcp_get(h) else {
         return new_string(env, &mcp_err_json("MCP client not found"));
     };
-    let Some(agent_arc) = crate::napi_registry::get_react_agent(&agent_id) else {
+    let Some(agent_arc) = crate::napi_registry_react::get_react_agent(&agent_id) else {
         return new_string(
             env,
             &mcp_err_json_with(
@@ -601,7 +601,7 @@ pub unsafe extern "C" fn mcp_attach_to_agent_async_cb(
         );
         return new_string(env, r#"{"result_type":"started"}"#);
     };
-    let Some(agent_arc) = crate::napi_registry::get_react_agent(&agent_id) else {
+    let Some(agent_arc) = crate::napi_registry_react::get_react_agent(&agent_id) else {
         let err = mcp_err_json_with(
             &format!("Agent {} not found", agent_id),
             crate::napi_error_codes::ERR_AGENT_NOT_FOUND,

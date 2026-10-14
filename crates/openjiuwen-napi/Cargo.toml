@@ -81,18 +81,32 @@ max_level_trace = ["openjiuwen-core/max_level_trace"]
 #    底座不是一把刀：8 个底座文件（helpers / error_codes / log / common / cleanup /
 #    sysop / tools / context_engine）恒在、无 cfg，故任何档位的名字集 = 底座 29 面
 #    ∪ 该档启用刀的面的并集。
+#
+#    **刀间引用（NB5 起，门禁断言 13 逐条核）**：某刀的文件体里 `use` 了别刀的
+#    模块时，引用方的 feature 必须把它带上——否则"只开引用方"的档位编不过。
+#    实测四条边，三条用 feature 依赖表达、一条用搬文件消掉：
+#      * `tools → react_agent`：`napi_mcp` 的 `mcpAttachToAgent{,Async}` 要
+#        `napi_registry_react::get_react_agent`；
+#      * `runner → react_agent, controller_agent`：`napi_runner` 要两个注册表 +
+#        `napi_callback_tool`（其 `runnerRunAgent` 双路解析）；
+#      * `duplex_agent → react_agent`：`napi_duplex_agent` 的
+#        `duplexAgentAddTool` 用 react 侧那支宽松 `parse_tool_card`；
+#      * **`controller_agent → runner`**：反向那条**不用 feature 依赖解**（会与
+#        `runner → controller_agent` 成对把两刀拉平），改把
+#        `extract_controller_answer` / `…chunk_answer` 两函数从 `napi_runner`
+#        **搬进 `napi_controller_agent.rs`**（机制跟接口走，§7.2）。
 react_agent = ["openjiuwen-core/react_agent"]
 controller_agent = ["openjiuwen-core/controller_agent"]
 models = ["openjiuwen-core/models"]
-tools = ["openjiuwen-core/tools"]
+tools = ["openjiuwen-core/tools", "react_agent"]
 store = ["openjiuwen-core/store"]
 plugin = ["openjiuwen-core/plugin"]
 memory = ["openjiuwen-core/memory"]
 workflow = ["openjiuwen-core/workflow"]
-runner = ["openjiuwen-core/runner"]
+runner = ["openjiuwen-core/runner", "react_agent", "controller_agent"]
 a2a_client = ["openjiuwen-core/a2a_client"]
 a2a_server = ["openjiuwen-core/a2a_server"]
-duplex_agent = ["openjiuwen-core/duplex_agent"]
+duplex_agent = ["openjiuwen-core/duplex_agent", "react_agent"]
 multi_agent = ["openjiuwen-core/multi_agent"]
 
 # ── 四档（与 core 同名同序，§13.2）。**成员清单是初议**——§13.2 明言「以 core §3.4

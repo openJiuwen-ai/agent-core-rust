@@ -52,7 +52,7 @@ pub(crate) struct ContextEntry {
     /// held across the `.await` while they run (processors may call
     /// `Model::invoke`). A std mutex held across an `await` that yields
     /// would deadlock or panic. Mirrors the two-stage locking documented in
-    /// `napi_registry.rs` (the agent registries use the same tokio-Mutex pattern).
+    /// `napi_registry_react.rs` (the agent registries use the same tokio-Mutex pattern).
     #[cfg_attr(not(target_env = "ohos"), allow(dead_code))]
     pub context: Arc<tokio::sync::Mutex<ModelContext>>,
     pub session_id: String,

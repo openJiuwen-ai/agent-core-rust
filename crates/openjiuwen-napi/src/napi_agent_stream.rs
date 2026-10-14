@@ -69,7 +69,7 @@ use openjiuwen_core::session::OutputSchema;
 #[cfg_attr(not(target_env = "ohos"), allow(unused_imports))]
 use crate::napi_helpers::{extract_optional_string, extract_string, napi_error_json, new_string};
 #[cfg_attr(not(target_env = "ohos"), allow(unused_imports))]
-use crate::napi_registry::get_react_agent;
+use crate::napi_registry_react::get_react_agent;
 #[cfg_attr(not(target_env = "ohos"), allow(unused_imports))]
 use crate::TOKIO_RUNTIME;
 

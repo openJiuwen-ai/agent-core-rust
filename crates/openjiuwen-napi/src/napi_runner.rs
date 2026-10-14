@@ -6,8 +6,6 @@
 //! `runnerRunAgentStreaming` for agent execution, `runnerGenerateWorkflowKey`
 //! and `runnerAddCallbackTool` for tool dispatch.
 
-use openjiuwen_core::controller::{ControllerOutput, ControllerOutputChunk, ControllerOutputPayload};
-use openjiuwen_core::controller::DataFrame;
 use openjiuwen_core::tools::ToolCard;
 // `RustRunnerConfig` is consumed only by the ohos-gated `runner_set_config_cb`.
 #[cfg_attr(not(target_env = "ohos"), allow(unused_imports))]
@@ -17,69 +15,6 @@ use openjiuwen_core::runner::Runner;
 // ============================================================
 // Pure-logic helpers (host-testable — no NAPI FFI)
 // ============================================================
-
-/// Reduce a `ControllerOutput` JSON value to a `{output, result_type}` answer
-/// map. Mirrors `ControllerOutputUtil.toAnswerMap`: walk the `task_completion`
-/// chunk payloads, prefer a Json DataFrame whose `data` object carries an
-/// `output` key, else the first non-blank Text DataFrame. Falls back to
-/// `{output: "", result_type: "answer"}`.
-#[cfg_attr(not(target_env = "ohos"), allow(dead_code))]
-pub(crate) fn extract_controller_answer(output_json: &serde_json::Value) -> serde_json::Value {
-    let output: ControllerOutput = match serde_json::from_value(output_json.clone()) {
-        Ok(o) => o,
-        Err(_) => return serde_json::json!({"output": "", "result_type": "answer"}),
-    };
-    if let Some(chunks) = output.data_as_chunks() {
-        for chunk in chunks {
-            if let Some(v) = extract_answer_from_payload(&chunk.controller_payload) {
-                return v;
-            }
-        }
-    }
-    serde_json::json!({"output": "", "result_type": "answer"})
-}
-
-/// Per-chunk variant of [`extract_controller_answer`]; returns `Null` when the
-/// chunk carries no answer so the streaming path can filter it out.
-#[cfg_attr(not(target_env = "ohos"), allow(dead_code))]
-pub(crate) fn extract_controller_chunk_answer(chunk: &ControllerOutputChunk) -> serde_json::Value {
-    extract_answer_from_payload(&chunk.controller_payload).unwrap_or(serde_json::Value::Null)
-}
-
-/// Extract a `{output, result_type}` answer from a controller payload. Only
-/// `task_completion` payloads carry the final answer; other payload types
-/// (processing / task_interaction / task_failed / all_tasks_processed) are
-/// skipped so they don't shadow the real answer.
-#[cfg_attr(not(target_env = "ohos"), allow(dead_code))]
-fn extract_answer_from_payload(payload: &ControllerOutputPayload) -> Option<serde_json::Value> {
-    if payload.type_ != "task_completion" {
-        return None;
-    }
-    for df in &payload.data {
-        match df {
-            DataFrame::Json { data } => {
-                if let Some(obj) = data.as_object() {
-                    if let Some(out) = obj.get("output") {
-                        return Some(serde_json::json!({
-                            "output": out,
-                            "result_type": obj
-                                .get("result_type")
-                                .cloned()
-                                .unwrap_or(serde_json::json!("answer")),
-                        }));
-                    }
-                }
-            }
-            DataFrame::Text { text } => {
-                if !text.trim().is_empty() {
-                    return Some(serde_json::json!({"output": text, "result_type": "answer"}));
-                }
-            }
-            _ => {}
-        }
-    }
-    None
-}
 
 /// Build the workflow cache key (mirrors `Runner::generate_workflow_key`). A
 /// null/empty `workflow_version` collapses to `None`, yielding `"{workflowId}_"`.
@@ -128,70 +63,6 @@ pub(crate) fn parse_runner_tool_card(tc_str: &str) -> ToolCard {
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn extract_controller_answer_prefers_json_output() {
-        // ControllerOutput serde shape: `{"type":"controller_output","data":[...]}`
-        // where each chunk is `{"index","type":"controller_output",
-        // "controller_payload":{...},"last_chunk"}` and a DataFrame is
-        // `{"type":"json","data":{...}}` (tag="type", lowercase) — matches core
-        // `controller_output.rs` / `data_frame.rs`.
-        let json = serde_json::json!({
-            "type": "controller_output",
-            "data": [{
-                "index": 0,
-                "type": "controller_output",
-                "controller_payload": {
-                    "type": "task_completion",
-                    "data": [{ "type": "json", "data": { "output": "final answer", "result_type": "answer" } }]
-                },
-                "last_chunk": false
-            }]
-        });
-        let ans = extract_controller_answer(&json);
-        assert_eq!(ans["output"], "final answer");
-        assert_eq!(ans["result_type"], "answer");
-    }
-
-    #[test]
-    fn extract_controller_answer_skips_non_completion_payloads() {
-        // A processing payload must not shadow the real task_completion answer.
-        let json = serde_json::json!({
-            "type": "controller_output",
-            "data": [
-                { "index": 0, "type": "controller_output", "controller_payload": { "type": "processing", "data": [] }, "last_chunk": false },
-                { "index": 1, "type": "controller_output", "controller_payload": {
-                    "type": "task_completion",
-                    "data": [{ "type": "text", "text": "the answer here" }]
-                }, "last_chunk": true }
-            ]
-        });
-        let ans = extract_controller_answer(&json);
-        assert_eq!(ans["output"], "the answer here");
-    }
-
-    #[test]
-    fn extract_controller_answer_falls_back_to_empty() {
-        let ans = extract_controller_answer(&serde_json::json!({}));
-        assert_eq!(ans["output"], "");
-        assert_eq!(ans["result_type"], "answer");
-    }
-
-    #[test]
-    fn extract_controller_chunk_answer_null_when_no_answer() {
-        let payload = ControllerOutputPayload {
-            type_: "processing".to_string(),
-            data: vec![],
-            metadata: None,
-        };
-        let chunk = ControllerOutputChunk {
-            index: 0,
-            type_: ControllerOutputChunk::CONTROLLER_OUTPUT_TYPE.to_string(),
-            controller_payload: payload,
-            last_chunk: false,
-        };
-        assert!(extract_controller_chunk_answer(&chunk).is_null());
-    }
 
     #[test]
     fn workflow_key_collapses_empty_version() {
@@ -345,7 +216,8 @@ use openjiuwen_core::agents::BaseAgent;
 use crate::napi_callback_tool::napi_callback_tool_surface::{
     create_tsfn, NapiCallbackTool,
 };
-use crate::napi_registry::{get_controller_agent, get_react_agent};
+use crate::napi_registry_controller::get_controller_agent;
+use crate::napi_registry_react::get_react_agent;
 use crate::{
     napi_get_cb_info, napi_get_value_bool, napi_status, napi_callback_info, napi_env, napi_value,
 };
@@ -492,7 +364,7 @@ pub unsafe extern "C" fn runner_run_agent_cb(env: napi_env, info: napi_callback_
             let mut agent = arc.lock().await;
             let session = create_agent_session(session_id.as_deref(), Some(&agent_id));
             let output_json = agent.invoke(inputs_value, Some(session)).await?;
-            Ok(extract_controller_answer(&output_json))
+            Ok(crate::napi_controller_agent::extract_controller_answer(&output_json))
         });
         return napi_result_or_error(env, result);
     }
@@ -562,7 +434,7 @@ pub unsafe extern "C" fn runner_run_agent_streaming_cb(
             let (chunks, _session) = agent.controller().stream(input_event, session).await?;
             let arr: Vec<serde_json::Value> = chunks
                 .iter()
-                .map(extract_controller_chunk_answer)
+                .map(crate::napi_controller_agent::extract_controller_chunk_answer)
                 .filter(|v| !v.is_null())
                 .collect();
             Ok(serde_json::Value::Array(arr))

@@ -43,43 +43,101 @@
 #![allow(non_camel_case_types, non_snake_case)]
 
 // ============================================================
-// M2 modules — registry, JSON-over-boundary helpers, ReAct surface.
-// All three are pure Rust + `openjiuwen-core` deps on the host (the NAPI
-// FFI callbacks inside `react_agent` are ohos-gated); they link cleanly
-// for host `cargo check`/`cargo test`. Mirrors the jni crate's module layout
-// (`crates/openjiuwen-jni/src/lib.rs:7-20`), minus the M3+/M4+ modules.
+// 模块声明——**按刀分组，一刀一文件**（§15.4；`napi_registry` 于 NB5 拆成两半）。
+//
+// 底座（`base`，8 个，恒在、无 cfg，§16.2）：helpers / error_codes / log /
+// common / cleanup / sysop / tools / context_engine——core 的 `l0` 就给得起它们，
+// 故任何档位都有；底座文件体内也不得出现任何 `#[cfg(feature …)]`（唯一例外是
+// `napi_cleanup.rs` 逐刀 cfg 的 15 行 `clear_*`，§15.3）。
+//
+// 其余每个文件随它所属的刀门控：窄档（`l0`/`l1`/`l2`）只编它能命名的那些文件，
+// `full` 与默认档编全部。**漏挂一处的症状在 host 上完全看不出来**——`module_init`
+// 整体是 `#[cfg(target_env = "ohos")]`，注册点漏挂既不报错也不警告（只是照旧编译、
+// 照旧注册）。故由门禁 `arch_napi_naming.rs::knife_modules_are_gated_by_their_knife`
+// 逐刀核对「mod 声明 / 注册点 / 清理点」三处（§15.1–15.3），配 `PENDING_KNIVES`
+// 双向判（未落刀的刀三处都不许挂、已落刀的三处全挂），中间批次据此保持全绿。
 // ============================================================
-mod napi_registry;
+
+// ── base（底座 8 个） ───────────────────────────────────────
 mod napi_helpers;
 mod napi_error_codes;
-mod napi_react_agent;
-mod napi_agent_stream;
-mod napi_callback_tool;
-mod napi_sysop;
-mod napi_model;
-mod napi_runner;
-mod napi_mcp;
-mod napi_controller_agent;
-mod napi_context_engine;
-#[cfg(feature = "a2a_client")]
-mod napi_a2a_client;
-mod napi_a2a_server;
-mod napi_duplex_agent;
-mod napi_duplex_agent_interaction;
-mod napi_workflow;
-mod napi_store;
-mod napi_multi_agent;
-#[cfg(feature = "memory")]
-mod napi_memory;
-mod napi_session;
-mod napi_tools;
-mod napi_cleanup;
 mod napi_log;
-mod napi_custom_model;
 mod napi_common;
+mod napi_cleanup;
+mod napi_sysop;
+mod napi_tools;
+mod napi_context_engine;
+
+// ── react_agent ─────────────────────────────────────────────
+// `napi_agent_stream` / `napi_callback_tool` 同属这把刀：它们的注册是 agent 域
+// 块内的两行 `props.push`（§15.5），故与块头一起 cfg。
+#[cfg(feature = "react_agent")]
+mod napi_registry_react;
+#[cfg(feature = "react_agent")]
+mod napi_react_agent;
+#[cfg(feature = "react_agent")]
+mod napi_agent_stream;
+#[cfg(feature = "react_agent")]
+mod napi_callback_tool;
+
+// ── controller_agent ────────────────────────────────────────
+#[cfg(feature = "controller_agent")]
+mod napi_registry_controller;
+#[cfg(feature = "controller_agent")]
+mod napi_controller_agent;
+
+// ── models ──────────────────────────────────────────────────
+#[cfg(feature = "models")]
+mod napi_model;
+#[cfg(feature = "models")]
+mod napi_custom_model;
+
+// ── tools ───────────────────────────────────────────────────
+#[cfg(feature = "tools")]
+mod napi_mcp;
+
+// ── store ───────────────────────────────────────────────────
+mod napi_store;
+
+// ── plugin ──────────────────────────────────────────────────
 #[cfg(feature = "plugin")]
 mod napi_plugin;
+
+// ── memory ──────────────────────────────────────────────────
+#[cfg(feature = "memory")]
+mod napi_memory;
+
+// ── workflow ────────────────────────────────────────────────
+#[cfg(feature = "workflow")]
+mod napi_workflow;
+
+// ── runner ──────────────────────────────────────────────────
+// `napi_runner` 引用 react / controller 两刀的模块（两个注册表 + `napi_callback_tool`），
+// 故它必须与它们同批门控——否则窄档里「runner 在、reAct 不在」直接编不过（NB5 实测）。
+#[cfg(feature = "runner")]
+mod napi_runner;
+
+// ── a2a_client ──────────────────────────────────────────────
+#[cfg(feature = "a2a_client")]
+mod napi_a2a_client;
+
+// ── a2a_server ──────────────────────────────────────────────
+mod napi_a2a_server;
+
+// ── duplex_agent（含 session / remote_agent_access 两个子面） ──
+// 同 runner 的道理：`napi_duplex_agent` 用 react 侧的 `parse_tool_card`。
+#[cfg(feature = "duplex_agent")]
+mod napi_duplex_agent;
+#[cfg(feature = "duplex_agent")]
+mod napi_duplex_agent_interaction;
+#[cfg(feature = "duplex_agent")]
+mod napi_session;
+#[cfg(feature = "duplex_agent")]
 mod napi_remote_agent_access;
+
+// ── multi_agent ─────────────────────────────────────────────
+#[cfg(feature = "multi_agent")]
+mod napi_multi_agent;
 
 // ============================================================
 // Global tokio runtime for running async agent operations.
@@ -503,21 +561,32 @@ pub(crate) unsafe extern "C" fn module_init(env: napi_env, exports: napi_value) 
     // silent — only a `stream_end` frame reaches ArkTS). Safe to call from
     // module_init (hilog channel is up by import time — see note at lib.rs:588).
     crate::napi_log::register_hilog_logger();
-    // Agent domain — sync ReAct surface (six descriptors).
+    // Agent domain (`react_agent` 刀) — 同步 ReAct 六面（agentCreate/Configure/
+    // Invoke/GetCard/Destroy/AddTool）+ 两个 tsfn 异步面（agentStream /
+    // agentAddCallbackTool）。§15.5：后两面的注册就在**本块内**（两行
+    // `props.push`），故与块头**一起 cfg**——只 grep `props.extend` 找注册点会漏。
+    #[cfg(feature = "react_agent")]
     let mut props: Vec<napi_property_descriptor> =
         crate::napi_react_agent::m2_property_descriptors();
-    // tsfn-backed async agent surface: agentStream + agentAddCallbackTool.
+    #[cfg(not(feature = "react_agent"))]
+    let mut props: Vec<napi_property_descriptor> = Vec::new();
+    #[cfg(feature = "react_agent")]
     props.push(crate::napi_agent_stream::stream_property_descriptor());
+    #[cfg(feature = "react_agent")]
     props.push(crate::napi_callback_tool::add_callback_tool_property_descriptor());
     // M4 sysop — local fs/code/shell execution (eight methods).
     props.extend(crate::napi_sysop::sysop_property_descriptors());
     // M4 model — LLM invoke/stream/generate + model-call-id (ten methods).
+    #[cfg(feature = "models")]
     props.extend(crate::napi_model::model_property_descriptors());
     // M4 runner — Runner lifecycle + agent execution + tool dispatch (nine methods).
+    #[cfg(feature = "runner")]
     props.extend(crate::napi_runner::runner_property_descriptors());
     // M4 mcp — MCP client lifecycle + tool calls (nine methods).
+    #[cfg(feature = "tools")]
     props.extend(crate::napi_mcp::mcp_property_descriptors());
     // M4 controller-agent — controllerCreate/invoke/stream/getCard/destroy (five methods).
+    #[cfg(feature = "controller_agent")]
     props.extend(crate::napi_controller_agent::controller_agent_property_descriptors());
     // M4 context-engine — contextEngine{Create,Dispose} + context* (sixteen methods).
     props.extend(crate::napi_context_engine::context_engine_property_descriptors());
@@ -535,14 +604,17 @@ pub(crate) unsafe extern "C" fn module_init(env: napi_env, exports: napi_value) 
     // AddTool,Invoke,Stream,ReleaseSession,List,Destroy} (the main type +
     // agent_registry) and the four process-level stream-bridge faces
     // (HasEmitter/SetLivePushHandler/ForwardHostEvent/FlushFinalOutput).
+    #[cfg(feature = "duplex_agent")]
     props.extend(crate::napi_duplex_agent::duplex_agent_property_descriptors());
     // B04 duplexagent 交互面 — the gated-tool-call registry (15), deferred
     // handoff settle (2), the three process-level host handlers (remote cancel
     // / reply-id bind / stream-task bind, 3), tool-exposure policy (1) and the
     // MCP async-task ops (4).
+    #[cfg(feature = "duplex_agent")]
     props.extend(crate::napi_duplex_agent_interaction::duplex_agent_interaction_property_descriptors());
     // B05 workflow — handle lifecycle + the builder (host node bodies and
     // conditional routers) + draw + the two async execution faces.
+    #[cfg(feature = "workflow")]
     props.extend(crate::napi_workflow::workflow_property_descriptors());
     // B06 store — the two externally nameable storage faces: `store::kv`
     // (handle + nine read/write ops + prefix scan + batch) and
@@ -552,6 +624,7 @@ pub(crate) unsafe extern "C" fn module_init(env: napi_env, exports: napi_value) 
     // B07 multi_agent — team handle lifecycle + member registration +
     // execution (invokeAsync / stream / sendAsync / publish) + the
     // subscription faces.
+    #[cfg(feature = "multi_agent")]
     props.extend(crate::napi_multi_agent::multi_agent_property_descriptors());
     // B08 memory — the one reachable `memory::external` surface: the concrete
     // mem0 provider (handle lifecycle + initialize / introspection / tool
@@ -565,12 +638,14 @@ pub(crate) unsafe extern "C" fn module_init(env: napi_env, exports: napi_value) 
     // business id and resolved against the live duplex-agent registry, exactly
     // as jni's `JniAgentSessionApi` does; the handle-based reserve natives are
     // not ported.
+    #[cfg(feature = "duplex_agent")]
     props.extend(crate::napi_session::session_property_descriptors());
     // B09 tools — the pure metadata face (card parse/normalize + the LLM
     // function declaration + MCP task-support read). Register / dispatch / list
     // live on the agent and `runner` faces; `tools::service_api` is `pub(crate)`.
     props.extend(crate::napi_tools::tools_property_descriptors());
     // Custom model bridge — ArkTS submit/cancel callbacks + event ingress.
+    #[cfg(feature = "models")]
     props.extend(crate::napi_custom_model::custom_model_property_descriptors());
     // B10 common — the one process-level base face reachable on its own: the
     // global log level. (The other B10 补面 — agentGetConfig / agentListTools /
@@ -590,6 +665,7 @@ pub(crate) unsafe extern "C" fn module_init(env: napi_env, exports: napi_value) 
     // stop / destroy); the endpoint is passed as a `RemoteClientConfig` JSON
     // rather than resolved through a host callback (napi has no per-thread
     // attach — see the module divergence note).
+    #[cfg(feature = "duplex_agent")]
     props.extend(crate::napi_remote_agent_access::remote_agent_access_property_descriptors());
     let _ = napi_define_properties(env, exports, props.len(), props.as_ptr());
     // M5 / 7.4 — register the env-teardown cleanup hook so the global

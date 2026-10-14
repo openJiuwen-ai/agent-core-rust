@@ -18,7 +18,11 @@
 //!   7. 每个注册表排空函数（`fn clear_*`）都被 `napi_cleanup.rs` 调用；
 //!   8. `surfaces.toml` 的名集 == Rust 注册名集（**双满射**：漏登记 / 登记陈旧都拦）；
 //!   9. `surfaces.toml` 里每个名字的刀 == 它所在文件的刀（[`Manifest::modules`] 对账）；
-//!  10. 仓内 `index.d.ts` / `Index.ets` == `full` 档的生成物（跑生成脚本 `--check`）。
+//!  10. 仓内 `index.d.ts` / `Index.ets` == `full` 档的生成物（跑生成脚本 `--check`）；
+//!  11. 底座文件（8 个）恒在：(a) 文件体内零 `#[cfg(feature …)]`、(b) 不引用任何刀
+//!      模块、(c) `lib.rs` 里其 `mod` 声明与注册点都不挂 cfg；
+//!  12. 随刀出图的模块**三处都挂该刀的 cfg**（§15.1–15.3；配 [`PENDING_KNIVES`] 双向判）；
+//!  13. 刀 → 刀的引用必须落在**引用方的 feature 闭包**内（否则窄档编不过）。
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
@@ -1090,14 +1094,15 @@ fn base_modules_are_registered_unconditionally() {
                 bad.push(format!("lib.rs:{} `mod {f};` 被 cfg 门控（底座恒在）", i + 1));
             }
         }
-        // ② 注册语句行（`props.extend(` / `props.push(`，其后三行内出现 `crate::X::`）
+        // ② 注册语句行（`props.extend(crate::X::…)` / `props.push(crate::X::…)`）
+        //    判据取**同一行**：底座各注册都是一行一句，而用"后三行窗口"会把
+        //    上一刀的注册行当成下一刀的注册点（NB5 实测过这个假阳性）。
         for (i, l) in lines.iter().enumerate() {
             let t = l.trim_start();
             if !(t.starts_with("props.extend(") || t.starts_with("props.push(")) {
                 continue;
             }
-            let window: String = lines[i..(i + 3).min(lines.len())].join("\n");
-            if !window.contains(&format!("crate::{f}::")) {
+            if !l.contains(&format!("crate::{f}::")) {
                 continue;
             }
             if is_cfg_attr(i) {
@@ -1135,18 +1140,13 @@ fn gated_above(lines: &[&str], i: usize, k: &str) -> bool {
 /// 之所以要这张"待办清单"而不是"只查已落刀的集合"：**部分挂 cfg 才是真 bug**——
 /// 一处挂、两处不挂，host check 全绿（`module_init` 是 ohos-gated），OHOS 窄档却编不过。
 /// 故两个方向都断言：名单内的刀**三处都不许挂**（挂了就该划掉），名单外的一律**三处全挂**。
-const PENDING_KNIVES: &[&str] = &[
-    "react_agent",
-    "controller_agent",
-    "models",
-    "tools",
-    "store",
-    "workflow",
-    "runner",
-    "a2a_server",
-    "duplex_agent",
-    "multi_agent",
-];
+///
+/// 沿革：NB4 落三把叶子刀（plugin / memory / a2a_client）；**NB5 落八把**
+/// （react_agent / controller_agent / models / tools / workflow / multi_agent +
+/// **runner / duplex_agent**——后两把不是"重"在闭包上，而是**引用图强制**：它们
+/// 引用了 NB5 已门控的 react/controller 刀，不同批门控会让 `l0` 编不过，见 §19 注）；
+/// 余 `store` / `a2a_server` 两把（零刀间引用）留给 NB6 收口。
+const PENDING_KNIVES: &[&str] = &["store", "a2a_server"];
 
 #[test]
 fn knife_modules_are_gated_by_their_knife() {
@@ -1158,25 +1158,25 @@ fn knife_modules_are_gated_by_their_knife() {
     let cln = fs::read_to_string(&cln_path).unwrap_or_else(|e| panic!("读 {}: {e}", cln_path.display()));
     let cln_lines: Vec<&str> = cln.lines().collect();
 
-    // 跨刀文件只允许 §15.4 那一处（`napi_registry`，NB5 拆）。这条自我兜底：禁止
-    // 新的跨刀文件悄悄出现。
+    // 一刀一文件：`[modules]` 里任何 "A+B" 形态的刀值都是跨刀文件，一律报（§15.4）——
+    // NB5 已把当时唯一的跨刀文件 `napi_registry` 拆成 react / controller 两半。
     let multi: Vec<&String> = m
         .modules
         .iter()
-        .filter(|(f, k)| k.contains('+') && *f != "napi_registry")
+        .filter(|(_, k)| k.contains('+'))
         .map(|(f, _)| f)
         .collect();
     assert!(
         multi.is_empty(),
-        "出现新的跨刀文件 {multi:?}——按 §15.4 做文件内细分，别让一个文件属于两把刀"
+        "出现跨刀文件 {multi:?}——按 §15.4 做文件内细分，别让一个文件属于两把刀"
     );
 
     let mut bad = Vec::new();
     let mut checked_mods = 0usize;
     let mut checked_regs = 0usize;
     for (module, knife) in &m.modules {
-        if knife.as_str() == BASE_KNIFE || module == "napi_registry" {
-            continue; // 底座不门控；跨刀文件在 NB5 拆（见上）
+        if knife.as_str() == BASE_KNIFE {
+            continue; // 底座恒在，不门控
         }
         let k = knife.as_str();
         let pending = PENDING_KNIVES.contains(&k);
@@ -1257,10 +1257,79 @@ fn knife_modules_are_gated_by_their_knife() {
 
     // 扫描面自检：别在空集上"通过"。
     assert!(
-        checked_mods >= 19 && checked_regs >= 19,
+        checked_mods >= 21 && checked_regs >= 19,
         "扫描面自检失败：只核了 {checked_mods} 个 mod 声明 / {checked_regs} 个注册点"
     );
     assert!(bad.is_empty(), "随刀出图的模块三处都须挂该刀的 cfg：\n  {}", bad.join("\n  "));
+}
+
+// ---------------------------------------------------------------
+// 断言 13：刀 → 刀的引用必须落在引用方的 feature 闭包内
+//
+// 为什么必须由门禁钉：`#[cfg]` 只把**注册与 mod 声明**切干净还不够——A 刀的文件体
+// 里若 `use` 了 B 刀的模块，那么"只开 A 不开 B"的档位就编不过。这不是假设：
+// NB5 实测出四条（`tools → react_agent` / `runner → react_agent, controller_agent`
+// / `duplex_agent → react_agent`），另有反向一条 `controller_agent → runner`——
+// 后者不是"补一条 feature 依赖"能解的（会与 `runner → controller_agent` 成对拉平
+// 两把刀的边界），故把 `extract_controller_answer` / `…chunk_answer` 两函数
+// **移进 `napi_controller_agent.rs`**：它们的两个对外面本就登记在
+// controller_agent 刀下（`controllerExtractAnswer` / `controllerExtractChunkAnswer`），
+// 机制跟着接口走（§7.2）。
+//
+// 判据：对每个**刀文件**，扫描它引用的其它刀模块；引用方开则该被引刀必须已在
+// `Cargo.toml` 的 `[features]` 里随它一起打开（含传递）。
+// ---------------------------------------------------------------
+
+#[test]
+fn knife_references_stay_inside_the_referencing_knife_closure() {
+    let m = read_manifest();
+    let features = read_features();
+    let src_dir = crate_root().join("src");
+
+    // 文件 → 刀（底座文件不在刀图里，天然恒在）。
+    let knife_of: BTreeMap<&str, &str> = m
+        .modules
+        .iter()
+        .filter(|(_, k)| k.as_str() != BASE_KNIFE)
+        .map(|(f, k)| (f.as_str(), k.as_str()))
+        .collect();
+
+    // 每个模块文件引用的其它刀模块（剥注释 + 截断 test 段，防散文误报）。
+    let mut refs: BTreeMap<String, BTreeSet<String>> = BTreeMap::new(); // 被引文件 → 引用方文件
+    for (file, _) in &knife_of {
+        let path = src_dir.join(format!("{file}.rs"));
+        let raw = fs::read_to_string(&path).unwrap_or_else(|e| panic!("读 {}: {e}", path.display()));
+        let code = production_part(&strip_comments(&raw));
+        for (other, _) in &knife_of {
+            if other != file && code.contains(&format!("crate::{other}::")) {
+                refs.entry((*other).to_string()).or_default().insert((*file).to_string());
+            }
+        }
+    }
+
+    let mut bad = Vec::new();
+    for (target, users) in &refs {
+        let target_knife = knife_of[target.as_str()];
+        for user in users {
+            let user_knife = knife_of[user.as_str()];
+            // 刀内互引（如 react_agent 的三个文件互用）永远合法。
+            if user_knife == target_knife {
+                continue;
+            }
+            let closure = enabled_knives(&features, user_knife);
+            if !closure.contains(target_knife) {
+                bad.push(format!(
+                    "`{user}.rs`（刀 `{user_knife}`）引用了 `{target}.rs`（刀 `{target_knife}`），\
+                     但 `{user_knife}` 的 feature 闭包不含 `{target_knife}`——窄档只开 `{user_knife}` 时编不过。\
+                     解法：`Cargo.toml` 里 `{user_knife} = [ …, \"{target_knife}\" ]`，\
+                     或把这些类型搬进底座 / 引用方自己的刀"
+                ));
+            }
+        }
+    }
+    // 扫描面自检：至少应看到 `runner → callback_tool` 这类已知边，别在空图上通过。
+    assert!(!refs.is_empty(), "扫描面自检失败：一条刀间引用都没扫到");
+    assert!(bad.is_empty(), "刀间引用越出闭包：\n  {}", bad.join("\n  "));
 }
 
 // ---------------------------------------------------------------

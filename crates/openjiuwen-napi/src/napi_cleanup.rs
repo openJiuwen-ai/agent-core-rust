@@ -50,12 +50,18 @@ use crate::napi_env;
 /// whichever agent drop impls need the runtime will find it still alive (it's
 /// process-global). We do NOT `block_on` here — see the module safety note.
 pub unsafe extern "C" fn env_cleanup_cb(_arg: *mut std::ffi::c_void) {
-    // ReAct + controller agent registries (napi_registry.rs). `clear` drops the
-    // stored Arc<tokio::Mutex<...>> — the agent's Drop runs here (sync drop).
-    let _ = crate::napi_registry::clear_react_agent_registry();
-    let _ = crate::napi_registry::clear_controller_agent_registry();
+    // ReAct + controller agent registries (`napi_registry_react.rs` /
+    // `napi_registry_controller.rs`, split at NB5 — one file one knife). `clear`
+    // drops the stored Arc<tokio::Mutex<...>> — the agent's Drop runs here
+    // (sync drop). Each call rides its own knife (§15.3).
+    #[cfg(feature = "react_agent")]
+    let _ = crate::napi_registry_react::clear_react_agent_registry();
+    #[cfg(feature = "controller_agent")]
+    let _ = crate::napi_registry_controller::clear_controller_agent_registry();
     // The M4 module registries. Each exposes a `clear_*` that drops its map.
+    #[cfg(feature = "models")]
     let _ = crate::napi_model::clear_model_registry();
+    #[cfg(feature = "tools")]
     let _ = crate::napi_mcp::clear_mcp_registry();
     let _ = crate::napi_context_engine::clear_context_engine_registries();
     #[cfg(feature = "a2a_client")]
@@ -67,14 +73,17 @@ pub unsafe extern "C" fn env_cleanup_cb(_arg: *mut std::ffi::c_void) {
     // B03: the duplex agents (core's `duplexagent::agent_registry`) plus the
     // process-level live-push handler — clearing the handler releases the tsfn
     // wrapping the ArkTS callback (the closure owns it).
+    #[cfg(feature = "duplex_agent")]
     let _ = crate::napi_duplex_agent::clear_duplex_agent_state();
     // B04: the duplex-agent *interaction* face — the three process-level bind
     // handlers (remote-cancel / reply-id / stream-task; dropping each releases
     // its tsfn) plus the deferred-handoff settle tables.
+    #[cfg(feature = "duplex_agent")]
     let _ = crate::napi_duplex_agent_interaction::clear_duplex_agent_interaction_state();
     // B05: the workflow handles — dropping each `WorkflowEntry` drops the
     // `CallbackComponent` / router Arcs inside it, which releases the tsfns
     // wrapping the ArkTS node-body and router callbacks.
+    #[cfg(feature = "workflow")]
     let _ = crate::napi_workflow::clear_workflow_registry();
     // B06: the store handles — dropping a checkpoint handle drops the
     // checkpointer, which for `persistence` drops its `Arc<dyn BaseKVStore>`
@@ -84,6 +93,7 @@ pub unsafe extern "C" fn env_cleanup_cb(_arg: *mut std::ffi::c_void) {
     // instance and its `Arc<TeamRuntime>`, which releases the members'
     // provider closures and the bus subscription table. All sync drops; the
     // registries hold no tsfn, so no `block_on` is needed (or allowed) here.
+    #[cfg(feature = "multi_agent")]
     let _ = crate::napi_multi_agent::clear_multi_agent_registry();
     // B08: the memory-provider handles — dropping each `Arc<Mem0MemoryProvider>`
     // drops its `prefetch_task` join handle and its lazy client slot. All sync
@@ -91,6 +101,7 @@ pub unsafe extern "C" fn env_cleanup_cb(_arg: *mut std::ffi::c_void) {
     #[cfg(feature = "memory")]
     let _ = crate::napi_memory::clear_memory_registry();
     let _ = crate::napi_sysop::clear_sysop_registry();
+    #[cfg(feature = "models")]
     let _ = crate::napi_custom_model::clear_custom_model_bridge();
     // B11: the plugin manager + instance handles. Dropping a manager releases
     // its `Arc<Library>` dylibs (`dlclose`); dropping an instance runs the
@@ -99,6 +110,7 @@ pub unsafe extern "C" fn env_cleanup_cb(_arg: *mut std::ffi::c_void) {
     let _ = crate::napi_plugin::clear_plugin_registries();
     // B11: the remote-agent handles. Dropping each `Arc<dyn A2aCapableRemoteAgent>`
     // releases the agent + its a2a client. All sync drops — no `block_on`.
+    #[cfg(feature = "duplex_agent")]
     let _ = crate::napi_remote_agent_access::clear_remote_agent_registry();
     // The Runner is process-global state in core; its `release()` is the
     // documented teardown path. We leave the Runner itself alone (core owns
