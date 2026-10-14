@@ -977,6 +977,51 @@ fn repo_artifacts_are_the_full_tier_output() {
     );
 }
 
+/// **逐档**校验生成器与门禁算出的是**同一个名字集**（§16.2 方案 A 的第二半：
+/// `expected(档) == gen(档)`）。上一条只钉 `full`，这条钉四档——档位定义改了而
+/// 生成脚本（`enabled_knives` 的闭包展开）没跟上、或反之，都会在这里红。
+///
+/// 生成脚本用 `names --profile X` 打印它算出的名字集（每行一个，按 d.ts 顺序），
+/// 这里与 [`expected_names`] 比**集合相等**（顺序由 d.ts 定，不在本断言口径内）。
+#[test]
+fn generated_surfaces_match_every_tier() {
+    let m = read_manifest();
+    let f = read_features();
+    let mut bad = Vec::new();
+    for tier in TIERS {
+        let out = std::process::Command::new("python3")
+            .arg(GEN_SCRIPT)
+            .arg("names")
+            .arg("--profile")
+            .arg(tier)
+            .current_dir(crate_root())
+            .output()
+            .unwrap_or_else(|e| panic!("跑不了 `python3 {GEN_SCRIPT} names --profile {tier}`：{e}"));
+        assert!(
+            out.status.success(),
+            "`{GEN_SCRIPT} names --profile {tier}` rc={:?}：\n{}",
+            out.status.code(),
+            String::from_utf8_lossy(&out.stderr),
+        );
+        let gen: BTreeSet<String> = String::from_utf8_lossy(&out.stdout)
+            .lines()
+            .map(|l| l.trim().to_string())
+            .filter(|l| !l.is_empty())
+            .collect();
+        let exp = expected_names(&m, &f, tier);
+        if gen != exp {
+            let only_gen: Vec<_> = gen.difference(&exp).cloned().collect();
+            let only_exp: Vec<_> = exp.difference(&gen).cloned().collect();
+            bad.push(format!(
+                "`{tier}`: 生成器 {} 面 / 门禁期望 {} 面。仅生成器有 {only_gen:?}；仅期望有 {only_exp:?}",
+                gen.len(),
+                exp.len()
+            ));
+        }
+    }
+    assert!(bad.is_empty(), "逐档「期望集 == 生成集」不成立：\n  {}", bad.join("\n  "));
+}
+
 // ---------------------------------------------------------------
 // 断言 11：底座定盘（§15.1 / §16.2）——底座模块恒在、不随档裁剪
 //

@@ -51,7 +51,32 @@ jobs:
       - name: Each feature alone
         run: bash scripts/ci/feature-matrix.sh --no-ffi
 
-  # L0 门禁（§7.3 ①③④ / §8-7 四项；② 的"每档 × 每宿主 .so"待第二阶段 napi NB7）。
+  # napi 四档 + 生成物对账（《jiuwen-core-feature切分-方案与计划》§13 / §16.2；NB7 落地）
+  # `--quick` = ① 四档 host `cargo check --lib` + ③ 名字门禁（含 `generated_surfaces_match_
+  # every_tier` 逐档对账）。**阻断**——纯编译/静态断言，无限漂移风险。
+  # 注：注册表整体 OHOS-gated，host 这步拦不住注册行的 cfg 错（§18 ① 为发布前手工线）。
+  napi-tiers:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - name: napi tiers + surface artifacts
+        run: bash scripts/ci/napi-tiers.sh --quick
+
+  # napi 逐刀 = `l0` + 单刀（13 配置；napi 底座要 core `l0`，故「刀单独开」非法）。
+  # 非阻断口径同 core `feature-knives`：O(n) 次重编，先看 CI 真实耗时。
+  napi-knives:
+    runs-on: ubuntu-latest
+    continue-on-error: true
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - name: napi knife matrix
+        run: bash scripts/ci/napi-tiers.sh
+
+  # L0 门禁（§7.3 ①③④ / §8-7 四项）。NB7 已把 ② 的 napi 侧四档 `.so` 基线做实
+  # （§18 ④，本机实测记录）；**仍缺**的是「每档 × 每宿主（py / capi / jni）`.so` 透传」
+  # ——它要改三个宿主 manifest，属 napi 边界外，待决策（见 §18 ⑤）。
   # 这里跑 `--no-size`——② 的默认档体积线已由上面的 device-size job 负责，不重复出图。
   # ③ 要 release 出一次 l0 的探针（≈1–2min），④ 跑 core 内的 tiktoken 单例用例。
   feature-gate-l0:

@@ -22,11 +22,18 @@ description = "NAPI bindings for openjiuwen-core — HarmonyOS/ArkTS native modu
 # crates/openjiuwen-jni/Cargo.toml) so the three bindings stay in lockstep.
 
 [dependencies]
-# 本 crate 为管 log 级别走 `default-features = false`，feature 面**暂钉 `full`**
-# （P1.0，2026-10-13）。P0 起 core 的刀逐个落地，钉住 `full` 可让每次落刀都不破本
-# workspace（`full` 目前仍是空壳、行为等价于旧默认）。P8 定稿后再按各宿主实际需要
-# 收窄为显式档位——见《jiuwen-core-feature切分-方案与计划》§6 P1.0 / P8。
-openjiuwen-core = { path = "../openjiuwen-core", default-features = false, features = ["full"] }
+# 本 crate 为管 log 级别走 `default-features = false`。**NB7 摘掉了 P1.0 的
+# `features = ["full"]` 硬钉**：core 的面**全部经本 crate 的刀/档位按需带出**
+# （每刀 `F = ["openjiuwen-core/F"]`；每档 `X = ["openjiuwen-core/X", …]`）
+# ——见《jiuwen-core-feature切分-方案与计划》§13.4 / §17.1。
+#
+# **行为保真**：默认档 `default = ["max_level_debug", "full"]` ⇒ `full` 直列
+# `openjiuwen-core/full` ⇒ core 面**与 P1.0 时逐项相同**（故默认档 `.so` 不变）。
+# 收窄的只是**窄档**：`--no-default-features --features l0` 现在真的让 core 也只编
+# `l0` 的闭包（P1.0–NB6 期间它拿到的是 core `full`——受益于链接期 DCE，`.so` 一样小，
+# 但**依赖图与编译时长**是 full 的量级）。这正是 P8「每档 × 每宿主 `.so` 透传线」的
+# 前置件（§7.3 ② / §8-7）。
+openjiuwen-core = { path = "../openjiuwen-core", default-features = false }
 tokio = { workspace = true }
 tokio-stream = { workspace = true }
 serde_json = { workspace = true }
@@ -43,7 +50,9 @@ env_logger = { workspace = true }
 # header type the SDK's axum dispatch uses — so the bridge needs axum in scope to
 # build one from the host's `headersJson`. Same reason the jni crate carries it
 # (crates/openjiuwen-jni/Cargo.toml:26-30).
-axum = { workspace = true }
+# NB7: `optional = true`，挂 `a2a_server` 刀（§17.1「napi 唯一可裁的重依赖」）——
+# 全 crate 唯一使用点是 `src/napi_a2a_server.rs:1232,1235`（`HeaderMap`/`HeaderName`）。
+axum = { workspace = true, optional = true }
 
 [lib]
 name = "jiuwenrust_napi"
@@ -105,18 +114,27 @@ memory = ["openjiuwen-core/memory"]
 workflow = ["openjiuwen-core/workflow"]
 runner = ["openjiuwen-core/runner", "react_agent", "controller_agent"]
 a2a_client = ["openjiuwen-core/a2a_client"]
-a2a_server = ["openjiuwen-core/a2a_server"]
+a2a_server = ["openjiuwen-core/a2a_server", "dep:axum"]
 duplex_agent = ["openjiuwen-core/duplex_agent", "react_agent"]
 multi_agent = ["openjiuwen-core/multi_agent"]
 
-# ── 四档（与 core 同名同序，§13.2）。**成员清单是初议**——§13.2 明言「以 core §3.4
-#    定稿为准」，core 已于 P8 定稿（`l0`/`l1`/`l2 = ["full"]`/`full`），故 NB7 须按
-#    §13.4 的方向规则（napi 刀 F 开 ⇒ core 刀 F 必开；档位 X 的成员刀所需 core 面 ⊆
-#    core 的 X 闭包）重推一遍 l1/l2 的成员。
-l0 = []
-l1 = ["l0", "react_agent", "controller_agent", "models", "tools", "store"]
-l2 = ["l1", "a2a_server", "duplex_agent", "memory", "workflow", "multi_agent"]
+# ── 四档（与 core 同名同序，§13.2）。**NB7 定稿**：每档**透传 core 的同名档位**
+#    （`l0 = ["openjiuwen-core/l0"]` …），再叠加本档的刀。
+#
+#    为什么档位要透传 core 档位（§13.4 的方向规则落地）：napi 的 **底座 8 文件**
+#    要 core 的底座面（`session` / `context` / `models-core` / `tools-core` /
+#    `store-core`），而**「底座」在 core 里没有专名、是 `l0` 的成员**（§3.1 注②）。
+#    `l0 = []` 若不透传，默认档之外的任何档都会因缺这些面而编不过。透传后，
+#    §13.4 的判据「档位 X 的成员刀所需 core 面 ⊆ core 的 X 闭包」**由构造保证**
+#    （core `l0 ⊆ l1 ⊆ l2 ⊆ full` 本就成立）。
+#
+#    **`full` 直列 `openjiuwen-core/full`**：这是默认档与切分前**逐面一致**的根据
+#    （`full` 含 `tokenizer-tiktoken` 等无一级刀归属的面，光靠 13 把刀带不出来）。
+l0 = ["openjiuwen-core/l0"]
+l1 = ["l0", "openjiuwen-core/l1", "react_agent", "controller_agent", "models", "tools", "store"]
+l2 = ["l1", "openjiuwen-core/l2", "a2a_server", "duplex_agent", "memory", "workflow", "multi_agent"]
 full = [
+    "openjiuwen-core/full",
     "react_agent",
     "controller_agent",
     "models",

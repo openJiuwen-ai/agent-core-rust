@@ -47,7 +47,7 @@ napi_workflow = "workflow"
 
 [surfaces]
 
-# ---- base (29) ----
+# ---- base (28)——NB7 起 `toolGetTaskSupport` 随 `tools` 刀 ----
 sysOperationCreate = "base"
 sysOperationDestroy = "base"
 sysOperationReadFile = "base"
@@ -76,7 +76,6 @@ contextCompress = "base"
 contextHasProcessor = "base"
 toolParseCard = "base"
 toolBuildOpenaiTool = "base"
-toolGetTaskSupport = "base"
 
 # ---- react_agent (12) ----
 agentCreate = "react_agent"
@@ -116,7 +115,9 @@ modelCallIdSet = "models"
 modelCallIdGet = "models"
 modelCallIdClear = "models"
 
-# ---- tools (9) ----
+# ---- tools (10) ----
+# NB7：本面随 `tools` 刀从底座搬来（它读 core 的 `tools-mcp` 面）。
+toolGetTaskSupport = "tools"
 mcpCreate = "tools"
 mcpConnect = "tools"
 mcpDisconnect = "tools"

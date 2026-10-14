@@ -23,6 +23,11 @@ use std::sync::{Arc, Mutex};
 // read as i32 from ArkTS then cast to f32).
 #[cfg_attr(not(target_env = "ohos"), allow(unused_imports))]
 use openjiuwen_core::tools::{McpClient, McpServerConfig};
+// `task_support_from_tool_map` 是 core **`tools-mcp` 刀**的门面项（`tools.rs:57`
+// 随该刀 `#[cfg]`）——**NB7 把 `toolGetTaskSupport` 从底座文件 `napi_tools.rs`
+// 移到本文件**，正是因为底座不该带 `tools-mcp`（否则每一档都要背 MCP 栈）。
+#[cfg_attr(not(target_env = "ohos"), allow(unused_imports))]
+use openjiuwen_core::tools::task_support_from_tool_map;
 // `McpTool` is consumed only by the ohos-gated `mcp_attach_to_agent_cb` to
 // wrap each listed MCP tool as a `Tool` and register it on the agent.
 #[cfg_attr(not(target_env = "ohos"), allow(unused_imports))]
@@ -122,6 +127,18 @@ pub(crate) fn mcp_err_json_with(msg: &str, code: i32) -> String {
         .unwrap_or_else(|_| format!(r#"{{"code":{code},"message":"","result_type":"error"}}"#))
 }
 
+/// The task-support mode an MCP tool map declares — core's own parser, whose
+/// wire strings are `required` / `optional` / `forbidden`.
+///
+/// **NB7 移入本文件**（随 `tools` 刀）：它读的 `task_support_from_tool_map` 是
+/// core 的 `tools-mcp` 面；留在底座 `napi_tools.rs` 会让**每一档**都必须带
+/// core `tools-mcp`（`l0` 的语义是「不带 MCP」）。面名/签名不动，只换归属刀
+/// （`surfaces.toml` 同步改 `toolGetTaskSupport = "tools"`）。
+#[cfg_attr(not(target_env = "ohos"), allow(dead_code))]
+pub(crate) fn task_support_str(tool_map: &serde_json::Value) -> &'static str {
+    task_support_from_tool_map(tool_map).as_str()
+}
+
 // ============================================================
 // Host tests — pure logic (registry roundtrip + error shape)
 // ============================================================
@@ -176,6 +193,29 @@ mod tests {
         assert_eq!(v["message"], "boom");
         assert_eq!(v.as_object().unwrap().len(), 3);
     }
+
+    /// NB7 从 `napi_tools.rs` 随面搬来（同一组用例，判定不变）。
+    #[test]
+    fn task_support_reads_execution_task_support() {
+        assert_eq!(
+            task_support_str(&serde_json::json!({"execution": {"taskSupport": "optional"}})),
+            "optional"
+        );
+        assert_eq!(
+            task_support_str(&serde_json::json!({"execution": {"task_support": "REQUIRED"}})),
+            "required"
+        );
+        // Blank / absent / nonsense all collapse to `forbidden` (core's rule).
+        assert_eq!(task_support_str(&serde_json::json!({})), "forbidden");
+        assert_eq!(
+            task_support_str(&serde_json::json!({"execution": {"taskSupport": ""}})),
+            "forbidden"
+        );
+        assert_eq!(
+            task_support_str(&serde_json::json!({"execution": {"taskSupport": "weird"}})),
+            "forbidden"
+        );
+    }
 }
 
 // ============================================================
@@ -192,8 +232,14 @@ use crate::{
     napi_create_int64, napi_get_cb_info, napi_get_value_int32, napi_callback_info, napi_env,
     napi_value, napi_status,
 };
-use crate::napi_helpers::{extract_string, new_string};
+use crate::napi_helpers::{extract_string, napi_error_json, napi_ok_json, new_string};
 use crate::TOKIO_RUNTIME;
+
+/// Standard payload error (missing / unusable argument) — tools-segment code
+/// `121101`，与它原来的宿主 `napi_tools.rs` 同一码（NB7 随面搬来）。
+unsafe fn payload_error(env: napi_env, message: &str) -> napi_value {
+    napi_error_json(env, message, crate::napi_error_codes::ERR_TOOL_PAYLOAD)
+}
 
 /// Read up to `N` positional args from cb_info (same helper as sysop).
 unsafe fn read_args(env: napi_env, info: napi_callback_info, argv: &mut [napi_value]) -> usize {
@@ -757,6 +803,30 @@ async fn attach_mcp_tools_async(
     let summary = serde_json::json!({ "server_id": server_id, "attached": attached });
     serde_json::to_string(&summary).unwrap_or_else(|_| "{}".to_string())
 }
+
+/// `toolGetTaskSupport(toolMapJson) -> "required"|"optional"|"forbidden"`.
+///
+/// Reads the `execution.taskSupport` an MCP server declares for a tool, using
+/// core's parser (which also accepts the `task_support` spelling and the
+/// `_meta.execution` nesting). A blank / absent / unrecognized value yields
+/// `"forbidden"`, exactly as core does.
+///
+/// **NB7 从 `napi_tools.rs` 移入**（面名与签名不变，归属刀由底座改为 `tools`）。
+pub unsafe extern "C" fn tool_get_task_support_cb(
+    env: napi_env,
+    info: crate::napi_callback_info,
+) -> napi_value {
+    let mut argv: [napi_value; 1] = [std::ptr::null_mut(); 1];
+    let argc = read_args(env, info, &mut argv);
+    if argc < 1 {
+        return payload_error(env, "toolGetTaskSupport requires (toolMapJson)");
+    }
+    let raw = extract_string(env, argv[0]);
+    let Ok(tool_map) = serde_json::from_str::<serde_json::Value>(&raw) else {
+        return payload_error(env, "toolGetTaskSupport: toolMapJson is not valid JSON");
+    };
+    napi_ok_json(env, &serde_json::Value::String(task_support_str(&tool_map).to_string()))
+}
 } // end mod napi_mcp_surface (ohos-gated)
 
 /// Build the MCP property descriptors so `module_init` can register them.
@@ -788,5 +858,10 @@ pub fn mcp_property_descriptors() -> Vec<crate::napi_property_descriptor> {
         method!("mcpDestroy", napi_mcp_surface::mcp_destroy_cb),
         method!("mcpAttachToAgent", napi_mcp_surface::mcp_attach_to_agent_cb),
         method!("mcpAttachToAgentAsync", napi_mcp_surface::mcp_attach_to_agent_async_cb),
+        // NB7：本面随 `tools` 刀从 `napi_tools.rs`（底座）搬来。
+        method!(
+            "toolGetTaskSupport",
+            napi_mcp_surface::tool_get_task_support_cb
+        ),
     ]
 }
