@@ -58,6 +58,7 @@ pub unsafe extern "C" fn env_cleanup_cb(_arg: *mut std::ffi::c_void) {
     let _ = crate::napi_model::clear_model_registry();
     let _ = crate::napi_mcp::clear_mcp_registry();
     let _ = crate::napi_context_engine::clear_context_engine_registries();
+    #[cfg(feature = "a2a_client")]
     let _ = crate::napi_a2a_client::clear_a2a_registries();
     // B02: the a2a server tables (servers / host handlers / cached transport
     // handlers / in-flight stream sinks). Dropping a host handler releases the
@@ -87,12 +88,14 @@ pub unsafe extern "C" fn env_cleanup_cb(_arg: *mut std::ffi::c_void) {
     // B08: the memory-provider handles — dropping each `Arc<Mem0MemoryProvider>`
     // drops its `prefetch_task` join handle and its lazy client slot. All sync
     // drops; the registry holds no tsfn, so no `block_on` is needed (or allowed).
+    #[cfg(feature = "memory")]
     let _ = crate::napi_memory::clear_memory_registry();
     let _ = crate::napi_sysop::clear_sysop_registry();
     let _ = crate::napi_custom_model::clear_custom_model_bridge();
     // B11: the plugin manager + instance handles. Dropping a manager releases
     // its `Arc<Library>` dylibs (`dlclose`); dropping an instance runs the
     // plugin's `dispose`/`destroy` vtable. All sync drops — no `block_on`.
+    #[cfg(feature = "plugin")]
     let _ = crate::napi_plugin::clear_plugin_registries();
     // B11: the remote-agent handles. Dropping each `Arc<dyn A2aCapableRemoteAgent>`
     // releases the agent + its a2a client. All sync drops — no `block_on`.

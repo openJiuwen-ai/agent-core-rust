@@ -61,6 +61,7 @@ mod napi_runner;
 mod napi_mcp;
 mod napi_controller_agent;
 mod napi_context_engine;
+#[cfg(feature = "a2a_client")]
 mod napi_a2a_client;
 mod napi_a2a_server;
 mod napi_duplex_agent;
@@ -68,6 +69,7 @@ mod napi_duplex_agent_interaction;
 mod napi_workflow;
 mod napi_store;
 mod napi_multi_agent;
+#[cfg(feature = "memory")]
 mod napi_memory;
 mod napi_session;
 mod napi_tools;
@@ -75,6 +77,7 @@ mod napi_cleanup;
 mod napi_log;
 mod napi_custom_model;
 mod napi_common;
+#[cfg(feature = "plugin")]
 mod napi_plugin;
 mod napi_remote_agent_access;
 
@@ -521,6 +524,7 @@ pub(crate) unsafe extern "C" fn module_init(env: napi_env, exports: napi_value) 
     // M4 a2a client — a2aCreate/SendMessage/GetTask/CancelTask/Destroy +
     // SendStreamingStart/PollEvent/SendStreamingStop (pull-mode) + the
     // transformer/URL/card-resolver helpers.
+    #[cfg(feature = "a2a_client")]
     props.extend(crate::napi_a2a_client::a2a_property_descriptors());
     // B02 a2a server — a2aServerStart/Stop/IsRunning + the host-callback
     // executor (RegisterHandler/UnregisterHandler/EmitStreamFrame/EmitStreamEnd)
@@ -554,6 +558,7 @@ pub(crate) unsafe extern "C" fn module_init(env: napi_env, exports: napi_value) 
     // dispatch / prefetch / turn sync / session end / shutdown / warm-up).
     // The three engines (long_term / graph / lite) and `dreaming` are not
     // constructible outside the crate — see `napi_memory`'s module note.
+    #[cfg(feature = "memory")]
     props.extend(crate::napi_memory::memory_property_descriptors());
     // B09 session — the live-session bridges (write an output frame, read env /
     // state, merge state, mark a barge-in supersede). Sessions are addressed by
@@ -578,6 +583,7 @@ pub(crate) unsafe extern "C" fn module_init(env: napi_env, exports: napi_value) 
     // (create / loadSlots / externalLibrary / destroy) + instance lifecycle
     // (create / initialize / destroy) + the two context-engine calls
     // (compact / assemble) and the tool-search call. All sync, JSON-driven.
+    #[cfg(feature = "plugin")]
     props.extend(crate::napi_plugin::plugin_property_descriptors());
     // B11 remoteAgentAccess — the six natives jni exposes over
     // `StreamingRemoteAgent` (create / invoke / invokeStreaming / cancel /

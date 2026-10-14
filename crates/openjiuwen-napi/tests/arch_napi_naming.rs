@@ -1112,6 +1112,158 @@ fn base_modules_are_registered_unconditionally() {
 }
 
 // ---------------------------------------------------------------
+// 断言 12：随刀出图的模块**三处都挂该刀的 cfg**（§15.1 的第 1/2/3 点）
+//
+// 为什么必须由门禁钉：漏挂一处**在 host check 上完全看不出来**——`module_init` 是
+// `#[cfg(target_env = "ohos")]`，而"某刀没被 cfg 掉"既不报错也不报警告（它只是照旧
+// 编译、照旧注册）。只有真编 OHOS 窄档、或把"三处都挂了"写成断言，才拦得住。
+//
+// 风格约定（NB4 起施工照此）：**门控属性独占一行、紧贴被门控项**（≤3 行内），
+// 且**一刀一模块**（跨两刀的文件须文件内细分，§15.4）。断言据此判"这一项是否被门控"。
+// ---------------------------------------------------------------
+
+/// `lines[i]` 之上 ≤3 行内是否出现 `#[cfg(feature = "k")]`。
+fn gated_above(lines: &[&str], i: usize, k: &str) -> bool {
+    let lo = i.saturating_sub(3);
+    lines[lo..i]
+        .iter()
+        .any(|l| l.contains(&format!("cfg(feature = \"{k}\")")))
+}
+
+/// **尚未落 cfg 的刀**（NB4–NB6 逐批从这里划掉，NB6 后应为空）。
+///
+/// 之所以要这张"待办清单"而不是"只查已落刀的集合"：**部分挂 cfg 才是真 bug**——
+/// 一处挂、两处不挂，host check 全绿（`module_init` 是 ohos-gated），OHOS 窄档却编不过。
+/// 故两个方向都断言：名单内的刀**三处都不许挂**（挂了就该划掉），名单外的一律**三处全挂**。
+const PENDING_KNIVES: &[&str] = &[
+    "react_agent",
+    "controller_agent",
+    "models",
+    "tools",
+    "store",
+    "workflow",
+    "runner",
+    "a2a_server",
+    "duplex_agent",
+    "multi_agent",
+];
+
+#[test]
+fn knife_modules_are_gated_by_their_knife() {
+    let m = read_manifest();
+    let lib_path = crate_root().join("src").join("lib.rs");
+    let lib = fs::read_to_string(&lib_path).unwrap_or_else(|e| panic!("读 {}: {e}", lib_path.display()));
+    let lib_lines: Vec<&str> = lib.lines().collect();
+    let cln_path = crate_root().join("src").join("napi_cleanup.rs");
+    let cln = fs::read_to_string(&cln_path).unwrap_or_else(|e| panic!("读 {}: {e}", cln_path.display()));
+    let cln_lines: Vec<&str> = cln.lines().collect();
+
+    // 跨刀文件只允许 §15.4 那一处（`napi_registry`，NB5 拆）。这条自我兜底：禁止
+    // 新的跨刀文件悄悄出现。
+    let multi: Vec<&String> = m
+        .modules
+        .iter()
+        .filter(|(f, k)| k.contains('+') && *f != "napi_registry")
+        .map(|(f, _)| f)
+        .collect();
+    assert!(
+        multi.is_empty(),
+        "出现新的跨刀文件 {multi:?}——按 §15.4 做文件内细分，别让一个文件属于两把刀"
+    );
+
+    let mut bad = Vec::new();
+    let mut checked_mods = 0usize;
+    let mut checked_regs = 0usize;
+    for (module, knife) in &m.modules {
+        if knife.as_str() == BASE_KNIFE || module == "napi_registry" {
+            continue; // 底座不门控；跨刀文件在 NB5 拆（见上）
+        }
+        let k = knife.as_str();
+        let pending = PENDING_KNIVES.contains(&k);
+
+        // ① `mod X;` 声明
+        let needle = format!("mod {module};");
+        let hits: Vec<usize> = lib_lines
+            .iter()
+            .enumerate()
+            .filter(|(_, l)| l.trim() == needle)
+            .map(|(i, _)| i)
+            .collect();
+        assert_eq!(hits.len(), 1, "lib.rs 里 `{needle}` 出现 {} 次", hits.len());
+        checked_mods += 1;
+        let gated_mod = gated_above(&lib_lines, hits[0], k);
+
+        // ② 注册语句（`crate::X::…` 在 lib.rs 的每一次出现都必须是注册点）
+        let reg_lines: Vec<usize> = lib_lines
+            .iter()
+            .enumerate()
+            .filter(|(_, l)| l.contains(&format!("crate::{module}::")))
+            .map(|(i, _)| i)
+            .collect();
+        checked_regs += reg_lines.len();
+        let gated_regs: Vec<usize> = reg_lines
+            .iter()
+            .copied()
+            .filter(|&i| !gated_above(&lib_lines, i, k))
+            .collect();
+
+        // ③ 清理语句
+        let cln_lines_of: Vec<usize> = cln_lines
+            .iter()
+            .enumerate()
+            .filter(|(_, l)| l.contains(&format!("crate::{module}::")))
+            .map(|(i, _)| i)
+            .collect();
+        let gated_cln: Vec<usize> = cln_lines_of
+            .iter()
+            .copied()
+            .filter(|&i| !gated_above(&cln_lines, i, k))
+            .collect();
+
+        let all_gated = gated_mod && gated_regs.is_empty() && gated_cln.is_empty();
+        let none_gated = !gated_mod && gated_regs.len() == reg_lines.len() && gated_cln.len() == cln_lines_of.len();
+
+        if pending {
+            if !none_gated {
+                bad.push(format!(
+                    "`{k}` 已在 `PENDING_KNIVES` 里，但 {module} 已经有了 cfg（lib.rs:{} / 注册 {} 处 / 清理 {} 处）\
+                     ——落刀就把这把刀从名单里划掉",
+                    hits[0] + 1,
+                    reg_lines.len() - gated_regs.len(),
+                    cln_lines_of.len() - gated_cln.len(),
+                ));
+            }
+        } else if !all_gated {
+            if !gated_mod {
+                bad.push(format!(
+                    "lib.rs:{} `mod {module};` 未挂 `#[cfg(feature = \"{k}\")]`",
+                    hits[0] + 1
+                ));
+            }
+            for i in &gated_regs {
+                bad.push(format!(
+                    "lib.rs:{} 注册点 `crate::{module}::…` 未挂 `#[cfg(feature = \"{k}\")]`（漏挂 = 该刀在窄档里照样注册）",
+                    i + 1
+                ));
+            }
+            for i in &gated_cln {
+                bad.push(format!(
+                    "napi_cleanup.rs:{} 的 `{module}` 排空调用未挂 `#[cfg(feature = \"{k}\")]`",
+                    i + 1
+                ));
+            }
+        }
+    }
+
+    // 扫描面自检：别在空集上"通过"。
+    assert!(
+        checked_mods >= 19 && checked_regs >= 19,
+        "扫描面自检失败：只核了 {checked_mods} 个 mod 声明 / {checked_regs} 个注册点"
+    );
+    assert!(bad.is_empty(), "随刀出图的模块三处都须挂该刀的 cfg：\n  {}", bad.join("\n  "));
+}
+
+// ---------------------------------------------------------------
 // 断言 6：B 类错误码常量集中
 // ---------------------------------------------------------------
 
