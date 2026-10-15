@@ -1,25 +1,21 @@
 //! 插件加载与管理 — 宿主侧核心模块。
 //!
-//! # 插件生命周期（五个阶段）
+//! # 插件生命周期
 //!
 //! ```text
 //! 阶段 1：读配置（不加载 dylib）
 //!   PluginManager::from_config_files([plugin.json, ...])
 //!   → 解析并合并 installs，将 installPath 解析为绝对路径
 //!
-//! 阶段 2：注册 builtin（可选）
-//!   register_builtin_context_engine(Arc::new(...))
+//! 阶段 2：激活 slot
+//!   PluginManager::load_slots(&{ "context_engine" => "other", ... })
+//!   → dlopen + plugin_entry 探测
 //!
-//! 阶段 3：激活 slot
-//!   PluginManager::load_slots(&{ "context_engine" => "jiuwen", ... })
-//!   → external: dlopen + plugin_entry 探测
-//!   → builtin: 校验注册表
-//!
-//! 阶段 4：创建实例 + 调用
-//!   create_plugin_instance / create_builtin_instance
+//! 阶段 3：创建实例 + 调用
+//!   create_plugin_instance
 //!   → compact / assemble / tool_search
 //!
-//! 阶段 5：销毁
+//! 阶段 4：销毁
 //!   LoadedPlugin Drop → dispose? → destroy → dlclose
 //! ```
 //!
@@ -48,10 +44,7 @@ mod external;
 mod instance;
 mod manager;
 
-pub use config::{
-    ContextResult, OpenJiuwenConfig, PluginConfig, PluginHostServices, PluginInstall,
-    PluginsSection,
-};
+pub use config::{ContextResult, OpenJiuwenConfig, PluginConfig, PluginInstall, PluginsSection};
 pub use error::PluginError;
 pub use external::LoadedPluginLibrary;
 pub use instance::{ContextEngineRef, LoadedPlugin, MemoryPluginRef, ToolSearchRef};

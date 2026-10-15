@@ -9,14 +9,13 @@ members = [
     "crates/openjiuwen-napi",
     "src/tests/rust",
     "plugins/context/other",
-    "plugins/context/jiuwen",
     "plugins/tool_search/jiuwen",
     "plugins/memory/jiuwen",
 ]
 # 有意排除（《jiuwen-core-feature切分-方案与计划》§7.3 ③ / §8-7）：
 # `scripts/ci/l0-rss-probe` 是**门禁用的独立探针包**——它 path-depend 本仓 core 并钉
 # `features = ["l0"]`，必须**自成 workspace** 才能量到**真 l0 的常驻内存**：
-# 一旦被本 workspace 收养，root 的 dev-dep `jiuwen_ctx`（钉 `full`）等口径会一并压过来。
+# 一旦被本 workspace 收养，workspace 里钉 `full` 的依赖口径会一并压过来。
 exclude = ["scripts/ci/l0-rss-probe"]
 
 [workspace.package]

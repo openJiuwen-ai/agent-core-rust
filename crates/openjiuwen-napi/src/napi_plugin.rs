@@ -43,13 +43,6 @@
 //!
 //! # Deliberately **not** exposed (recorded in 规范 §11)
 //!
-//! * `PluginManager::register_builtin_context_engine` /
-//!   `register_builtin_tool_search` — both take `Arc<dyn Builtin*>` (a Rust
-//!   trait object the host cannot implement across FFI); and
-//!   `create_builtin_instance` only works for a *pre-registered* builtin, so a
-//!   builtin plugin is Rust-only by construction. The external (`.so`) path —
-//!   the whole point of the module — is fully reachable and is what these faces
-//!   drive.
 //! * `PluginManager::from_installs` — subsumed by `pluginCreateManager`: the
 //!   installs map is exactly what `from_config_files` parses out of a
 //!   `plugin.json`, which the host writes (阶段 1 of the lifecycle doc).

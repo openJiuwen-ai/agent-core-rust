@@ -8,9 +8,7 @@
 
 use std::path::{Path, PathBuf};
 use std::process::exit;
-use std::sync::Arc;
 
-use jiuwen_ctx::create_jiuwen_builtin;
 use openjiuwen_core::plugin::{ModelPolicySnapshot, OpenJiuwenConfig, PluginConfig, PluginManager};
 
 fn main() {
@@ -35,7 +33,6 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
     patch_workspace_install_paths(&root, &mut plugin_cfg);
 
     let mut manager = PluginManager::from_installs(plugin_cfg.plugins.installs);
-    manager.register_builtin_context_engine(Arc::new(create_jiuwen_builtin()));
 
     let failures = manager.load_slots(&config.plugins);
     if !failures.is_empty() {
@@ -60,13 +57,8 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
     let session_id = "demo-session";
     let user_data_root = root.join("data");
 
-    let context_plugin = if manager.external_library("context_engine").is_some() {
-        let mut instance = manager.create_plugin_instance("context_engine")?;
-        instance.init_external(session_id, &policy, &user_data_root)?;
-        instance
-    } else {
-        manager.create_builtin_instance("context_engine", session_id, &policy, &user_data_root)?
-    };
+    let mut context_plugin = manager.create_plugin_instance("context_engine")?;
+    context_plugin.init_external(session_id, &policy, &user_data_root)?;
 
     let context_engine = context_plugin
         .as_context_engine()

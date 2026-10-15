@@ -56,10 +56,6 @@ impl OpenJiuwenConfig {
     }
 }
 
-/// Host capabilities injected into trusted builtin plugins.
-#[derive(Debug, Clone, Default)]
-pub struct PluginHostServices {}
-
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub struct ContextResult {
     pub stable_prefix: String,

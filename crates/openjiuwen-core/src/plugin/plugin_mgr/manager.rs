@@ -7,16 +7,14 @@
 //!
 //! ```text
 //! 1. PluginManager::from_config_files(&["plugin.json"])   // 或 from_installs
-//! 2. register_builtin_context_engine(...)                  // builtin 可选
-//! 3. load_slots(&openjiuwen_cfg.plugins)                   // 激活 slot
-//! 4. create_plugin_instance("context_engine")              // external
-//!    或 create_builtin_instance("context_engine", ...)   // builtin
-//! 5. LoadedPlugin Drop                                     // 自动销毁
+//! 2. load_slots(&openjiuwen_cfg.plugins)                   // 激活 slot
+//! 3. create_plugin_instance("context_engine")              // 每个 session 一份
+//! 4. LoadedPlugin Drop                                     // 自动销毁
 //! ```
 //!
 //! # 两份配置的分工
 //!
-//! - `plugin.json` → 写入 `installs`：系统**安装了**哪些插件（含 installPath / builtin 标记）
+//! - `plugin.json` → 写入 `installs`：系统**安装了**哪些插件（含 installPath）
 //! - `.openjiuwen.json` → 传入 `load_slots`：每个 slot **当前启用**哪个 alias
 //!
 
@@ -26,45 +24,24 @@ use std::sync::{Arc, Mutex};
 
 use libloading::Library;
 
-use super::super::builtin::{BuiltinContextEngine, BuiltinToolSearch};
-use super::super::plugin_sdk::{ModelPolicySnapshot, PluginKind};
-use super::config::{PluginConfig, PluginHostServices, PluginInstall};
+use super::super::plugin_sdk::PluginKind;
+use super::config::{PluginConfig, PluginInstall};
 use super::error::PluginError;
 use super::external::{plugin_kind_from_u32, probe_library, slot_to_kind, LoadedPluginLibrary};
 use super::instance::{LoadedPlugin, LoadedPluginInner};
 
-/// 阶段 2 注册的 builtin 插件条目。
-///
-/// 按 `plugin.json` 中的 **alias**（如 `"jiuwen"`）索引，与 external 的 dylib 名无关。
-enum RegisteredBuiltin {
-    ContextEngine(Arc<dyn BuiltinContextEngine>),
-    ToolSearch(Arc<dyn BuiltinToolSearch>),
-}
-
 /// 插件宿主管理器。
-///
-/// 维护四类状态，对应生命周期阶段 1～3：
 ///
 /// | 字段 | 阶段 | 含义 |
 /// |------|------|------|
 /// | `installs` | 1 | `plugin.json` 合并后的安装清单 |
-/// | `builtins` | 2 | 宿主静态注册的 builtin 实现 |
-/// | `external_libraries` | 3 | 已 dlopen 的 external dylib（按 slot 索引） |
-/// | `active_slots` / `slot_kinds` | 3 | 当前激活的 slot → alias / PluginKind |
+/// | `external_libraries` | 2 | 已 dlopen 的 dylib（按 slot 索引，含 alias 与 PluginKind） |
 pub struct PluginManager {
     /// `plugin.json` → `plugins.installs`，结构为 `slot → alias → PluginInstall`。
     /// 相对 `installPath` 在 `merge_config_file` 时已解析为绝对路径。
     installs: HashMap<String, HashMap<String, PluginInstall>>,
-    /// 阶段 2：`register_builtin_*` 写入。key = alias（须与 `plugin.json` 及 `BuiltinPlugin::name()` 一致）。
-    builtins: HashMap<String, RegisteredBuiltin>,
-    /// 阶段 3（external）：slot → 已加载的 dylib 包装。`Arc<Library>` 保证 dylib 在进程内不被卸载。
+    /// 阶段 2：slot → 已加载的 dylib。alias 与 [`PluginKind`] 记在 [`LoadedPluginLibrary`] 上。
     external_libraries: HashMap<String, LoadedPluginLibrary>,
-    /// 阶段 3：`load_slots` 成功后记录 `slot → alias`，供 `create_*_instance` 查找。
-    active_slots: HashMap<String, String>,
-    /// 阶段 3：slot 期望的插件类型，用于创建实例时的二次校验。
-    slot_kinds: HashMap<String, PluginKind>,
-    /// 注入 builtin 插件的宿主能力（DB、HTTP 等）；demo 阶段为空结构体。
-    host_services: PluginHostServices,
 }
 
 impl Default for PluginManager {
@@ -78,11 +55,7 @@ impl PluginManager {
     pub fn new() -> Self {
         Self {
             installs: HashMap::new(),
-            builtins: HashMap::new(),
             external_libraries: HashMap::new(),
-            active_slots: HashMap::new(),
-            slot_kinds: HashMap::new(),
-            host_services: PluginHostServices::default(),
         }
     }
 
@@ -101,11 +74,7 @@ impl PluginManager {
     pub fn from_installs(installs: HashMap<String, HashMap<String, PluginInstall>>) -> Self {
         Self {
             installs,
-            builtins: HashMap::new(),
-            external_libraries: HashMap::new(),
-            active_slots: HashMap::new(),
-            slot_kinds: HashMap::new(),
-            host_services: PluginHostServices::default(),
+            ..Self::new()
         }
     }
 
@@ -135,41 +104,15 @@ impl PluginManager {
         &self.installs
     }
 
-    /// 设置注入 builtin 插件的宿主服务能力（builder 风格）。
-    pub fn with_host_services(mut self, services: PluginHostServices) -> Self {
-        self.host_services = services;
-        self
-    }
-
-    /// 阶段 2：注册静态链入的 Context Engine 实现。
-    ///
-    /// `engine.name()` 必须与 `plugin.json` 里对应 alias 一致（如 `"jiuwen"`）。
-    /// 若 `plugin.json` 声明了 `"builtin": true` 但未调用本方法，`load_slots` 会报
-    /// [`PluginError::UnregisteredBuiltin`]。
-    pub fn register_builtin_context_engine(&mut self, engine: Arc<dyn BuiltinContextEngine>) {
-        self.builtins.insert(
-            engine.name().to_string(),
-            RegisteredBuiltin::ContextEngine(engine),
-        );
-    }
-
-    /// 阶段 2：注册静态链入的 Tool Search 实现。
-    pub fn register_builtin_tool_search(&mut self, search: Arc<dyn BuiltinToolSearch>) {
-        self.builtins.insert(
-            search.name().to_string(),
-            RegisteredBuiltin::ToolSearch(search),
-        );
-    }
-
-    /// 阶段 3：按 `.openjiuwen.json` 的 `plugins` map 激活各 slot。
+    /// 阶段 2：按 `.openjiuwen.json` 的 `plugins` map 激活各 slot。
     ///
     /// 示例配置：
     /// ```json
     /// { "plugins": { "context_engine": "jiuwen", "tool_search": "jiuwen" } }
     /// ```
     ///
-    /// - **builtin**：校验 `builtins` 注册表 + 类型匹配 + `bind_host_services`
-    /// - **external**：dlopen → `plugin_entry` 探测 ABI/kind → 缓存 `LoadedPluginLibrary`
+    /// dlopen → `plugin_entry` 探测 ABI/kind → 缓存 `LoadedPluginLibrary`。
+    /// `plugin.json` 里 `"builtin": true` 的安装项会失败。
     ///
     /// 返回 `(slot, error)` 列表；调用方应决定是否因部分失败而中止启动。
     /// 单个 slot 失败不影响其他 slot 的激活尝试。
@@ -184,66 +127,23 @@ impl PluginManager {
         failures
     }
 
-    /// 激活单个 slot：查 installs → 推断期望类型 → 分 builtin / external 路径。
+    /// 激活单个 slot：查 installs → 推断期望类型 → dlopen。
     fn activate_slot(&mut self, slot: &str, alias: &str) -> Result<(), PluginError> {
         let install = self.lookup_install(slot, alias)?.clone();
+        if install.builtin {
+            return Err(PluginError::UnsupportedBuiltin {
+                slot: slot.to_string(),
+                name: alias.to_string(),
+            });
+        }
         let expected = slot_to_kind(slot).ok_or_else(|| PluginError::UnknownCategory {
             slot: slot.to_string(),
         })?;
 
-        if install.builtin {
-            return self.activate_builtin_slot(slot, alias, expected);
-        }
-
         self.activate_external_slot(slot, alias, &install, expected)
     }
 
-    /// builtin 激活：不 dlopen，只校验注册表与类型，并注入宿主服务。
-    ///
-    /// 此时**不**创建 session 实例；`init(session_id, ...)` 推迟到
-    /// [`Self::create_builtin_instance`]。
-    fn activate_builtin_slot(
-        &mut self,
-        slot: &str,
-        alias: &str,
-        expected: PluginKind,
-    ) -> Result<(), PluginError> {
-        let registered =
-            self.builtins
-                .get(alias)
-                .ok_or_else(|| PluginError::UnregisteredBuiltin {
-                    name: alias.to_string(),
-                })?;
-        let actual = match registered {
-            RegisteredBuiltin::ContextEngine(_) => PluginKind::ContextEngine,
-            RegisteredBuiltin::ToolSearch(_) => PluginKind::ToolSearch,
-        };
-        if actual != expected {
-            return Err(PluginError::WrongType {
-                slot: slot.to_string(),
-                name: alias.to_string(),
-                expected,
-                actual,
-            });
-        }
-        // runtime-scoped：激活时注入一次，所有 session 共享同一 Arc<dyn Builtin*>。
-        if let RegisteredBuiltin::ContextEngine(engine) = registered {
-            engine
-                .bind_host_services(&self.host_services)
-                .map_err(PluginError::Internal)?;
-        }
-        if let RegisteredBuiltin::ToolSearch(search) = registered {
-            search
-                .bind_host_services(&self.host_services)
-                .map_err(PluginError::Internal)?;
-        }
-        self.active_slots
-            .insert(slot.to_string(), alias.to_string());
-        self.slot_kinds.insert(slot.to_string(), expected);
-        Ok(())
-    }
-
-    /// external 激活：dlopen + 探测后立即 destroy 探测 handle，仅保留 `Arc<Library>`。
+    /// dlopen + 探测后立即 destroy 探测 handle，仅保留 `Arc<Library>`。
     ///
     /// 真正的 `PluginHandle` 在 [`Self::create_plugin_instance`] 时通过
     /// `plugin_entry()` 再次创建（每个 session 一份 instance）。
@@ -286,9 +186,6 @@ impl PluginManager {
                 call_lock: Arc::new(Mutex::new(())),
             },
         );
-        self.active_slots
-            .insert(slot.to_string(), alias.to_string());
-        self.slot_kinds.insert(slot.to_string(), kind);
         Ok(())
     }
 
@@ -297,13 +194,13 @@ impl PluginManager {
         self.external_libraries.get(slot)
     }
 
-    /// 阶段 4（external）：为已激活的 slot 创建 session 级插件实例。
+    /// 阶段 3：为已激活的 slot 创建 session 级插件实例。
     ///
     /// - 调用 `plugin_entry()` 得到新的 `PluginHandle`
     /// - 返回的 `LoadedPlugin` 在 Drop 时会 `dispose? → destroy`
     /// - Context Engine 还须调用 [`LoadedPlugin::init_external`] 完成 ABI v3 的 session init
     ///
-    /// 若 slot 当前是 builtin，返回 [`PluginError::ExternalSlot`]。
+    /// 若 slot 尚未加载 dylib，返回 [`PluginError::ExternalSlot`]。
     ///
     /// [Java 类比] `PluginFactory.create(PluginContext)` — 每个 session 调一次。
     pub fn create_plugin_instance(&self, slot: &str) -> Result<LoadedPlugin, PluginError> {
@@ -330,81 +227,6 @@ impl PluginManager {
                 session_id: None,
             },
         })
-    }
-
-    /// 阶段 4（builtin）：为已激活的 slot 创建 session 级 wrapper。
-    ///
-    /// - 调用 `BuiltinPlugin::init(session_id, model_policy, user_data_root)`
-    /// - 返回的 `LoadedPlugin` Drop 时会 `dispose_session(session_id)`
-    ///
-    /// 若 slot 当前是 external，返回 [`PluginError::ExternalSlot`]。
-    pub fn create_builtin_instance(
-        &self,
-        slot: &str,
-        session_id: &str,
-        model_policy: &ModelPolicySnapshot,
-        user_data_root: &Path,
-    ) -> Result<LoadedPlugin, PluginError> {
-        let alias = self
-            .active_slots
-            .get(slot)
-            .ok_or_else(|| PluginError::SlotNotActive {
-                slot: slot.to_string(),
-            })?;
-        if self.external_libraries.contains_key(slot) {
-            return Err(PluginError::ExternalSlot {
-                slot: slot.to_string(),
-            });
-        }
-        let expected =
-            self.slot_kinds
-                .get(slot)
-                .copied()
-                .ok_or_else(|| PluginError::SlotNotActive {
-                    slot: slot.to_string(),
-                })?;
-        let registered =
-            self.builtins
-                .get(alias)
-                .ok_or_else(|| PluginError::UnregisteredBuiltin {
-                    name: alias.clone(),
-                })?;
-        match (expected, registered) {
-            (PluginKind::ContextEngine, RegisteredBuiltin::ContextEngine(engine)) => {
-                engine
-                    .init(session_id, model_policy, user_data_root)
-                    .map_err(PluginError::Internal)?;
-                Ok(LoadedPlugin {
-                    inner: LoadedPluginInner::BuiltinContextEngine {
-                        engine: Arc::clone(engine),
-                        session_id: session_id.to_string(),
-                    },
-                })
-            }
-            (PluginKind::ToolSearch, RegisteredBuiltin::ToolSearch(search)) => {
-                search
-                    .init(session_id, model_policy, user_data_root)
-                    .map_err(PluginError::Internal)?;
-                Ok(LoadedPlugin {
-                    inner: LoadedPluginInner::BuiltinToolSearch {
-                        search: Arc::clone(search),
-                        session_id: session_id.to_string(),
-                    },
-                })
-            }
-            (expected, registered) => {
-                let actual = match registered {
-                    RegisteredBuiltin::ContextEngine(_) => PluginKind::ContextEngine,
-                    RegisteredBuiltin::ToolSearch(_) => PluginKind::ToolSearch,
-                };
-                Err(PluginError::WrongType {
-                    slot: slot.to_string(),
-                    name: alias.clone(),
-                    expected,
-                    actual,
-                })
-            }
-        }
     }
 
     fn lookup_install(&self, slot: &str, alias: &str) -> Result<&PluginInstall, PluginError> {
