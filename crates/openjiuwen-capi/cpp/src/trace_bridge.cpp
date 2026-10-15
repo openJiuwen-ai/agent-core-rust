@@ -7,14 +7,83 @@
  *   （Rust 引擎落 span 时唤醒本地 flusher）；
  * - RecordExternalSpan → 本地登记 + 转发 capi（steady → epoch 换算）；
  * - ListTaskIds / GetTaskTracesAsSpanViews → 本地 + capi span 合并导出。
- * SummarizeTask 的 LLM token 统计在骨架中省略（LLMTrace 未跨 ABI，
- * token 用量由 Rust 内核侧 span JSON 承载，后续迭代解析）。
+ * LLM token 统计：LLMTrace 不跨 ABI，token 用量由 Rust 内核以 llm_usage
+ * chunk 透传，agent_bridge.cpp 记入下方 shim 账本，SummarizeTask 读取快照。
  */
 #include "shim_detail.h"
 
 #include <algorithm>
 #include <chrono>
 #include <cstdio>
+
+namespace jiuwen {
+namespace shim {
+
+// ============================================================
+// LLM token 用量账本（键 = task_id = requestId）
+// 每次 LLM 调用一个 llm_usage chunk：累加为任务总量，单次值取 max，
+// 对齐旧 LLMTrace 的统计口径。
+// ============================================================
+
+namespace {
+
+struct LlmUsageEntry {
+    int64_t promptTokens = 0;
+    int64_t completionTokens = 0;
+    int64_t promptTokensMax = 0;
+    int64_t completionTokensMax = 0;
+};
+
+std::mutex& LlmUsageMutex()
+{
+    static std::mutex mutex;
+    return mutex;
+}
+
+std::unordered_map<std::string, LlmUsageEntry>& LlmUsageLedger()
+{
+    static std::unordered_map<std::string, LlmUsageEntry> ledger;
+    return ledger;
+}
+
+} // namespace
+
+void RecordLlmUsage(const std::string& taskId, int64_t promptTokens, int64_t completionTokens)
+{
+    if (taskId.empty() || (promptTokens <= 0 && completionTokens <= 0)) {
+        return;
+    }
+    std::lock_guard<std::mutex> lock(LlmUsageMutex());
+    LlmUsageEntry& entry = LlmUsageLedger()[taskId];
+    entry.promptTokens += promptTokens;
+    entry.completionTokens += completionTokens;
+    entry.promptTokensMax = std::max(entry.promptTokensMax, promptTokens);
+    entry.completionTokensMax = std::max(entry.completionTokensMax, completionTokens);
+}
+
+LlmUsageStats TakeLlmUsage(const std::string& taskId)
+{
+    std::lock_guard<std::mutex> lock(LlmUsageMutex());
+    const auto it = LlmUsageLedger().find(taskId);
+    if (it == LlmUsageLedger().end()) {
+        return LlmUsageStats{};
+    }
+    LlmUsageStats stats;
+    stats.promptTokens = it->second.promptTokens;
+    stats.completionTokens = it->second.completionTokens;
+    stats.promptTokensMax = it->second.promptTokensMax;
+    stats.completionTokensMax = it->second.completionTokensMax;
+    return stats;
+}
+
+void ClearLlmUsage(const std::string& taskId)
+{
+    std::lock_guard<std::mutex> lock(LlmUsageMutex());
+    LlmUsageLedger().erase(taskId);
+}
+
+} // namespace shim
+} // namespace jiuwen
 
 namespace common {
 
@@ -168,6 +237,7 @@ void TaskTraceManager::ClearTask(const std::string& taskId)
         taskTraces_.erase(taskId);
         externalSpans_.erase(taskId);
     }
+    jiuwen::shim::ClearLlmUsage(taskId);
     jiuwen::shim::ErrorSlot err;
     (void)openjiuwen_trace_clear_task(jiuwen::shim::Sv(taskId), err.ptr());
 }
@@ -372,6 +442,13 @@ TaskTraceManager::TaskSummary TaskTraceManager::SummarizeTask(const std::string&
     summary.observeAvgMs =
         summary.observeCount > 0 ? static_cast<double>(summary.observeTimeMs) / summary.observeCount : 0.0;
     summary.toolAvgMs = summary.toolCount > 0 ? static_cast<double>(summary.toolTimeMs) / summary.toolCount : 0.0;
+    // token 统计：读取流事件面账本的快照（llm_usage chunk 累计，见文件头）。
+    const jiuwen::shim::LlmUsageStats usage = jiuwen::shim::TakeLlmUsage(taskId);
+    summary.promptTokens = usage.promptTokens;
+    summary.completionTokens = usage.completionTokens;
+    summary.totalTokens = usage.TotalTokens();
+    summary.promptTokensMax = usage.promptTokensMax;
+    summary.completionTokensMax = usage.completionTokensMax;
     return summary;
 }
 

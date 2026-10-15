@@ -48,8 +48,11 @@ pub use tool_call::ToolCall;
 pub use model::Model;
 pub use model_request_config::{ModelClientConfig, ModelRequestConfig, ProviderType};
 
-// 模型客户端（OpenAIModelClient 同出 client 组；custom-model 注册面经 function_client）
-pub use model_clients::client::{BaseModelClient, OpenAIModelClient};
+// 模型客户端（OpenAIModelClient 同出 client 组；custom-model 注册面经 function_client；
+// factory 注册面供 capi 等外部绑定实现宿主模型 provider，get_factory 供绑定层查询）
+pub use model_clients::client::{
+    get_factory, register_factory, BaseModelClient, ModelClientFactory, OpenAIModelClient,
+};
 pub use model_clients::function_client::{
     clear_custom_models, register_custom_model, unregister_custom_model, CancelOutcome,
     CustomModelEvent, CustomModelEventSink, CustomModelHandler, CustomModelRequest,

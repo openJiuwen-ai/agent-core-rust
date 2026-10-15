@@ -3,6 +3,7 @@
 
 #include <stddef.h>
 #include <stdint.h>
+#include <stdbool.h>
 
 #if defined(_WIN32)
 #  if defined(OPENJIUWEN_CAPI_STATIC)
@@ -196,6 +197,17 @@ OPENJIUWEN_API openjiuwen_status openjiuwen_react_agent_add_registered_tool(
     openjiuwen_react_agent* agent,
     openjiuwen_string_view name,
     openjiuwen_error* error);
+/* Clear an idle agent's in-memory session context. Running agents return an error. */
+OPENJIUWEN_API openjiuwen_status openjiuwen_react_agent_clear_context(
+    openjiuwen_react_agent* agent, openjiuwen_string_view session_id, openjiuwen_error* error);
+OPENJIUWEN_API openjiuwen_status openjiuwen_react_agent_remove_tool(
+    openjiuwen_react_agent* agent, openjiuwen_string_view name, openjiuwen_error* error);
+/* Wake the registered waiter as CANCELLED; safe from an emit callback. */
+OPENJIUWEN_API openjiuwen_status openjiuwen_interaction_cancel(
+    openjiuwen_string_view request_id, openjiuwen_error* error);
+OPENJIUWEN_API openjiuwen_status openjiuwen_interaction_submit(
+    openjiuwen_string_view request_id, openjiuwen_string_view session_id,
+    openjiuwen_json_view response, openjiuwen_error* error);
 OPENJIUWEN_API openjiuwen_status openjiuwen_react_agent_cancel(
     openjiuwen_react_agent* agent,
     openjiuwen_string_view task_id,
@@ -205,6 +217,62 @@ OPENJIUWEN_API openjiuwen_status openjiuwen_react_agent_submit_user_input_respon
     openjiuwen_react_agent* agent,
     openjiuwen_string_view session_id,
     openjiuwen_json_view response,
+    openjiuwen_error* error);
+
+/* Blocking wait for a host-side user reply from inside a C/C++ tool callback.
+ * Only valid on the callback thread of a session-scoped tool invocation (a
+ * tool registered via openjiuwen_react_agent_add_tool /
+ * openjiuwen_resource_register_tool and dispatched during an agent run).
+ * request: {"feedback": string, "inputType": int (0 TEXT/1 CHOICE/2 NUMERIC/
+ * 3 PHOTO), "timeoutMs": int, "options": [string], "agentId"?: string}
+ * output:  {"responseType": int (0 SUCCESS/1 TIMEOUT/2 CANCELLED/3 ERROR),
+ * "userInput": string, "errorMessage": string} — responseType mirrors the
+ * legacy jiuwen::UserResponseType enum. */
+OPENJIUWEN_API openjiuwen_status openjiuwen_tool_wait_for_user_input(
+    openjiuwen_json_view request,
+    openjiuwen_owned_json* output,
+    openjiuwen_error* error);
+
+/* Emit one stream chunk on the session channel of the tool invocation
+ * currently running on this thread — the C++ agent-delegate trampoline
+ * forwards sub-agent stream events (partial content / interactions) to the
+ * parent session through it. payload is the chunk body (e.g. {"content":
+ * string} for "llm_output", the interaction object for "interaction").
+ * Status: OK on delivery; NOT_FOUND when no session-scoped invocation is
+ * active on this thread; CLOSED when the consumer is gone (parent agent
+ * run cancelled) — the caller should treat only CLOSED as a cancel
+ * signal. */
+OPENJIUWEN_API openjiuwen_status openjiuwen_tool_emit_stream_chunk(
+    openjiuwen_string_view chunk_type,
+    uint32_t index,
+    openjiuwen_json_view payload,
+    openjiuwen_error* error);
+
+/* Session id of the tool invocation currently running on this thread — the
+ * agent-delegate trampoline registers its cancellation entry under it.
+ * Empty view when no session-scoped invocation is active. The view points
+ * at thread-local storage inside the library and stays valid until the
+ * next call on the same thread — copy it immediately. */
+OPENJIUWEN_API openjiuwen_string_view openjiuwen_tool_invocation_session(void);
+
+typedef int32_t (*openjiuwen_interaction_emit_fn)(void* userdata, openjiuwen_json_view event);
+
+/* Component-side user-input wait (no tool TLS slot on this path): the
+ * session/agent ids come from the host RuntimeContext and the interaction
+ * event is delivered through `emit` — return 0 on success, non-zero fails
+ * the wait. Call from the host workflow thread (the engine keeps node
+ * callbacks on the caller's thread).
+ * request: {"feedback": string, "inputType": int, "timeoutMs": int,
+ * "options": [string]}
+ * output:  {"responseType": int, "userInput": string, "errorMessage": string} */
+OPENJIUWEN_API openjiuwen_status openjiuwen_interaction_wait(
+    openjiuwen_runtime* runtime,
+    openjiuwen_string_view session_id,
+    openjiuwen_string_view agent_id,
+    openjiuwen_json_view request,
+    openjiuwen_interaction_emit_fn emit,
+    void* userdata,
+    openjiuwen_owned_json* output,
     openjiuwen_error* error);
 OPENJIUWEN_API openjiuwen_status openjiuwen_react_agent_stream(
     openjiuwen_react_agent* agent,
@@ -238,6 +306,115 @@ OPENJIUWEN_API openjiuwen_status openjiuwen_resource_unregister_tool(
 OPENJIUWEN_API openjiuwen_status openjiuwen_resource_list_tools(
     openjiuwen_runtime* runtime,
     openjiuwen_owned_json* output,
+    openjiuwen_error* error);
+
+/* Skill tool-ization (legacy SkillLoader/DynamicSkillTool parity).
+ * register: config = {"skillDirs": [string], "skillNames": [string]}
+ * (skillNames is accepted but reserved); scans SKILL.md/skill.md files and
+ * registers one skill_<name> tool per skill into the process-global
+ * ResourceMgr. output (may be null): {"skillCount": int,
+ * "registeredToolCount": int}.
+ * list:  output = [{"name": string, "description": string, "enabled": bool}].
+ * set_enabled: a skill_ prefix on the name is accepted; a disabled skill's
+ * tool stays registered but its body reads as empty. */
+OPENJIUWEN_API openjiuwen_status openjiuwen_skill_register(
+    openjiuwen_runtime* runtime,
+    openjiuwen_json_view config,
+    openjiuwen_owned_json* output,
+    openjiuwen_error* error);
+OPENJIUWEN_API openjiuwen_status openjiuwen_skill_list(
+    openjiuwen_owned_json* output,
+    openjiuwen_error* error);
+/* Enabled skill tool names (skill_<name>), JSON array of strings — the
+ * legacy SkillLoader::MergeSkillTools input: Agent::AddTools merges them
+ * into its tool list so configuring skillDirs is enough for agents to see
+ * the skill tools. */
+OPENJIUWEN_API openjiuwen_status openjiuwen_skill_enabled_tool_names(
+    openjiuwen_owned_json* output,
+    openjiuwen_error* error);
+OPENJIUWEN_API openjiuwen_status openjiuwen_skill_set_enabled(
+    openjiuwen_string_view name,
+    int32_t enabled,
+    openjiuwen_error* error);
+
+/* Register an MCP server (mirror of the legacy RegisterMCPServer): config
+ * JSON deserializes into the kernel McpServerConfig, the client is created
+ * and its tools are registered as global resources. */
+OPENJIUWEN_API openjiuwen_status openjiuwen_resource_register_mcp_server(
+    openjiuwen_runtime* runtime,
+    openjiuwen_json_view config,
+    openjiuwen_error* error);
+
+/* Host-side synchronous JSON call: takes a request JSON view and returns a
+ * response JSON string view. data = NULL (or an empty view) signals
+ * failure. The returned view only needs to stay valid until the call
+ * returns. Registered for the process lifetime. */
+typedef openjiuwen_string_view (*openjiuwen_json_call_fn)(
+    void* userdata, openjiuwen_json_view request);
+
+/* Register a host model provider (mirror of the legacy RegisterModel):
+ * implements the kernel ModelClientFactory SPI with a host callback.
+ * Agents reference the provider through the client_provider field of
+ * their model config. Callback wire: request {"model", "apiKey",
+ * "baseUrl", "messages", "tools"?} -> response AssistantMessage JSON. */
+OPENJIUWEN_API openjiuwen_status openjiuwen_resource_register_model_provider(
+    openjiuwen_string_view name,
+    openjiuwen_json_call_fn invoke,
+    void* userdata,
+    openjiuwen_error* error);
+
+/* Incremental-emit callback for the streaming model provider below.
+ * `content` is one UTF-8 delta; `index` is the host chunk index (carried,
+ * currently unused by the kernel); `code` mirrors jiuwen::StreamCode
+ * (0 = PARTIAL_CONTENT, 1 = MESSAGE_END). The view is only valid for the
+ * duration of the call, which happens synchronously inside the stream
+ * call below. */
+typedef void (*openjiuwen_stream_emit_fn)(
+    void* userdata, openjiuwen_string_view content, int32_t index, int32_t code);
+
+/* Streaming variant of openjiuwen_json_call_fn: same request wire and the
+ * same final AssistantMessage JSON return, plus incremental delivery
+ * through `emit` while the call runs (synchronously, on the calling
+ * thread). */
+typedef openjiuwen_string_view (*openjiuwen_json_stream_call_fn)(
+    void* userdata, openjiuwen_json_view request,
+    openjiuwen_stream_emit_fn emit, void* emit_userdata);
+
+/* Streaming model provider registration (legacy BaseModel::Invoke(content,
+ * callback) parity): `stream` mirrors the C++ Invoke stream callback — the
+ * kernel forwards every host-emitted delta as its own output chunk, while
+ * the call's return value lands on the closing chunk (tool calls / usage /
+ * finish reason, without replaying streamed content). `stream` may be null
+ * to keep the single-shot degradation; `invoke` may be null when the host
+ * only streams (non-streaming calls then fail). */
+OPENJIUWEN_API openjiuwen_status openjiuwen_resource_register_model_provider_stream(
+    openjiuwen_string_view name,
+    openjiuwen_json_call_fn invoke,
+    openjiuwen_json_stream_call_fn stream,
+    void* userdata,
+    openjiuwen_error* error);
+
+/* Register host-declared intent tools (mirror of the legacy
+ * RegisterIntent): one tool per intent ({"intentName", "description",
+ * "intentParam", "bundleName", "displayId", "uris", "flags"} array);
+ * invocation forwards the assembled payload to the callback (the OHOS shim
+ * bridges it to ArktsWrapper::invoke("intentExecute", ...)). */
+OPENJIUWEN_API openjiuwen_status openjiuwen_resource_register_intents(
+    openjiuwen_runtime* runtime,
+    openjiuwen_json_view config,
+    openjiuwen_json_call_fn execute,
+    void* userdata,
+    openjiuwen_error* error);
+
+/* Register a sub-agent delegate tool from a legacy agent card (mirror of
+ * RegisterAgent): the tool name equals the agent name, so the legacy
+ * Agent::AddAgents attaches it through the regular tool path. The callback
+ * receives the invoke inputs and returns the sub-agent's response JSON. */
+OPENJIUWEN_API openjiuwen_status openjiuwen_resource_register_agent_delegate(
+    openjiuwen_runtime* runtime,
+    openjiuwen_json_view card,
+    openjiuwen_json_call_fn execute,
+    void* userdata,
     openjiuwen_error* error);
 
 /* WorkflowConfig/WorkflowSpec builder + capi-side execution engine.
@@ -379,6 +556,17 @@ typedef struct openjiuwen_workflow_run_callbacks {
     openjiuwen_workflow_event_fn on_event;
     openjiuwen_userdata_destroy_fn destroy;
 } openjiuwen_workflow_run_callbacks;
+
+/* Owned invocation channel; safe to use from joined host worker threads.
+ * free only after every user of this handle has finished. */
+typedef struct openjiuwen_tool_channel openjiuwen_tool_channel;
+OPENJIUWEN_API openjiuwen_tool_channel* openjiuwen_tool_channel_capture(void);
+OPENJIUWEN_API void openjiuwen_tool_channel_free(openjiuwen_tool_channel* channel);
+OPENJIUWEN_API bool openjiuwen_tool_channel_cancelled(const openjiuwen_tool_channel* channel);
+OPENJIUWEN_API openjiuwen_status openjiuwen_tool_channel_identity(
+    const openjiuwen_tool_channel* channel, openjiuwen_owned_json* output, openjiuwen_error* error);
+OPENJIUWEN_API openjiuwen_status openjiuwen_tool_channel_emit(
+    const openjiuwen_tool_channel* channel, openjiuwen_json_view payload, openjiuwen_error* error);
 
 /* ---- Component lifecycle ---- */
 

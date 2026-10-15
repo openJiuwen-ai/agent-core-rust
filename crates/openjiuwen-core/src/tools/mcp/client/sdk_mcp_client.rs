@@ -156,6 +156,9 @@ impl SdkMcpClient {
     /// Java only applies its SDK request timeout when the operation does not
     /// carry an explicit positive timeout.
     fn effective_timeout(&self, requested: f32) -> f32 {
+        if let Some(timeout) = super::mcp_transport_http_client_support::configured_timeout(&self.config) {
+            return if requested > 0.0 { requested.min(timeout.as_secs_f32()) } else { timeout.as_secs_f32() };
+        }
         if requested <= 0.0 || requested == NO_TIMEOUT {
             self.request_timeout_secs()
         } else {
@@ -247,7 +250,8 @@ impl McpClient for SdkMcpClient {
 
     async fn connect(&self, retry_times: u32, timeout: f32) -> Result<bool, BaseError> {
         let _guard = self.lock.lock().await;
-        self.inner.connect(retry_times, timeout).await
+        let timeout = self.effective_timeout(timeout);
+        self.with_timeout(timeout, self.inner.connect(retry_times, timeout)).await
     }
 
     async fn disconnect(&self, timeout: f32) -> Result<bool, BaseError> {

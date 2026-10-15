@@ -41,7 +41,7 @@ use serde_json::Value;
 
 use openjiuwen_core::agents::rail::{AgentCallbackContext, AgentRail};
 use openjiuwen_core::agents::BaseAgent;
-use openjiuwen_core::agents::{apply_pending_inputs, stash_inputs};
+use openjiuwen_core::agents::stash_inputs;
 
 use crate::abi::{
     clear_error, free_owned_json, take_owned_json, OpenJiuwenError, OpenJiuwenJsonView,
@@ -49,6 +49,8 @@ use crate::abi::{
     OpenJiuwenUserdataDestroyFn, STATUS_OK,
 };
 use crate::agent::OpenJiuwenReactAgent;
+
+tokio::task_local! { pub(crate) static REQUEST_ID: String; }
 
 /// Shared state behind an [`OpenJiuwenPromptHook`] handle.
 pub struct PromptHookState {
@@ -286,6 +288,9 @@ impl AgentRail for PromptHookRail {
         }
 
         let mut current = ctx.inputs.clone();
+        if let Ok(id) = REQUEST_ID.try_with(Clone::clone) {
+            if let Some(object) = current.as_object_mut() { object.insert("request_id".into(), Value::String(id)); }
+        }
         let mut modified = false;
         for state in matching {
             match invoke_hook(&state, &current) {
@@ -358,6 +363,7 @@ fn invoke_hook(state: &PromptHookState, current: &Value) -> Result<Option<Value>
 mod tests {
     use super::*;
     use crate::abi::owned_json;
+    use openjiuwen_core::agents::apply_pending_inputs;
     use std::sync::atomic::AtomicUsize;
 
     struct TestState {
@@ -419,15 +425,31 @@ mod tests {
 
     /// Drive the rail directly — a full ReAct agent needs a model, so the unit
     /// test exercises the dispatch contract (invoke + writeback) in isolation.
+    ///
+    /// `stash_inputs` / `apply_pending_inputs` are keyed by the react task id
+    /// (`rail_writeback::scope_key`); an unbound round shares the `""` bucket,
+    /// so parallel tests would cross-consume each other's writeback. Bind a
+    /// unique task scope per fire — exactly what the production react loop
+    /// does per round — and keep the stash → apply pair inside it (the scope's
+    /// cleanup drops leftovers on exit).
     fn fire(rail: &PromptHookRail, inputs: Value) -> Value {
+        static NEXT_SCOPE: AtomicU64 = AtomicU64::new(1);
+        let scope_id = NEXT_SCOPE.fetch_add(1, Ordering::SeqCst);
         let mut ctx = AgentCallbackContext::default();
         ctx.inputs = inputs;
         let rt = tokio::runtime::Runtime::new().unwrap();
-        rt.block_on(rail.before_model_call(&ctx));
-        // `apply_pending_inputs` is what the callback manager runs right after
-        // the rail returns; reproduce it here to observe the effect.
-        let mut ctx = ctx;
-        apply_pending_inputs(&mut ctx);
+        rt.block_on(
+            openjiuwen_core::duplexagent::schema::react_round_context::bind_task_scope(
+                Some(format!("prompt-hook-test-{scope_id}")),
+                async {
+                    rail.before_model_call(&ctx).await;
+                    // `apply_pending_inputs` is what the callback manager runs
+                    // right after the rail returns; reproduce it here to
+                    // observe the effect.
+                    apply_pending_inputs(&mut ctx);
+                },
+            ),
+        );
         ctx.inputs
     }
 

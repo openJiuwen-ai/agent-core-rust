@@ -303,6 +303,12 @@ impl ReActAgent {
         self
     }
 
+    /// Forget the in-process conversation state for a session. Storage-backed
+    /// memory is owned by its configured port and must be cleared separately.
+    pub fn clear_session_context(&mut self, session_id: &str) {
+        self.context_engine.clear_context(session_id);
+    }
+
     /// Return the active LLM instance, or `None` when it has not been
     /// initialized. Mirrors java `peekLlm()`. Does NOT lazy-create (use
     /// [`Self::ensure_llm`] for the lazy-create path).

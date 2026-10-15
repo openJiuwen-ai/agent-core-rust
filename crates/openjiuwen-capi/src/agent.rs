@@ -281,7 +281,7 @@ pub unsafe fn configure(
     } else {
         serde_json::from_value(config).map_err(|e| e.to_string())?
     };
-    let mut agent = agent.agent.blocking_lock();
+    let mut agent = agent.agent.try_lock().map_err(|_| "agent is running".to_string())?;
     agent.configure(config);
     Ok(())
 }
@@ -305,10 +305,11 @@ pub unsafe fn invoke(
 
     agent.runtime.runtime.block_on(async move {
         let session_key = session_id.clone().unwrap_or_default();
+        let request_id = task_id.clone();
         let mut task = tokio::spawn(async move {
             let mut guard = agent_ref.lock().await;
             let session = create_agent_session(session_id.as_deref(), Some(&agent_id));
-            BaseAgent::invoke(&mut *guard, inputs, Some(session))
+            crate::prompt_hook::REQUEST_ID.scope(request_id, BaseAgent::invoke(&mut *guard, inputs, Some(session)))
                 .await
                 .map_err(|e| e.message().to_string())
         });
@@ -345,8 +346,8 @@ pub unsafe fn add_tool(
     callbacks: OpenJiuwenToolCallbacks,
 ) -> Result<(), String> {
     let card = build_tool_card(card)?;
+    let mut agent = agent.agent.try_lock().map_err(|_| "agent is running".to_string())?;
     let tool = CallbackTool::new(card, callbacks)?;
-    let mut agent = agent.agent.blocking_lock();
     agent.ability_manager_mut().add_tool(Arc::new(tool));
     Ok(())
 }
@@ -363,7 +364,7 @@ pub fn add_registered_tool(agent: &OpenJiuwenReactAgent, name: &str) -> Result<(
         .ok_or_else(|| format!("registered tool '{name}' not found"))?;
     agent
         .agent
-        .blocking_lock()
+        .try_lock().map_err(|_| "agent is running".to_string())?
         .ability_manager_mut()
         .add_tool(tool);
     Ok(())
@@ -451,7 +452,7 @@ pub fn add_interaction_tool(agent: &OpenJiuwenReactAgent) -> Result<(), String> 
     }));
     agent
         .agent
-        .blocking_lock()
+        .try_lock().map_err(|_| "agent is running".to_string())?
         .ability_manager_mut()
         .add_tool(Arc::new(InteractionTool {
             card,
@@ -489,6 +490,7 @@ pub unsafe fn stream(
     let run_id = agent.next_run_id.fetch_add(1, Ordering::Relaxed);
     let session_key = session_id.clone().unwrap_or_default();
     let active_for_task = active_runs.clone();
+    let request_id = task_id.clone();
 
     let task = agent.runtime.runtime.spawn(async move {
         let mut session = create_agent_session(session_id.as_deref(), Some(&agent_id));
@@ -505,7 +507,7 @@ pub unsafe fn stream(
 
         let agent_task = tokio::spawn(async move {
             let mut agent = agent_ref.lock().await;
-            agent.react_loop_stream(&mut session, &query).await
+            crate::prompt_hook::REQUEST_ID.scope(request_id, agent.react_loop_stream(&mut session, &query)).await
         });
         forward_stream(stream_rx, agent_task, &sender_for_task).await;
         remove_run(&active_for_task, run_id);

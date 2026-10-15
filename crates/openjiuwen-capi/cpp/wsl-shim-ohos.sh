@@ -78,10 +78,13 @@ cp -a "$STAGE/../include/." "$INC/"
 cp "$STAGE/../capi_include/openjiuwen/openjiuwen.h" "$INC/openjiuwen/"
 
 CXXFLAGS=(--target=aarch64-linux-ohos "--sysroot=$NDK/sysroot" -std=c++17 -fPIC
-  -fvisibility=hidden -O1 -stdlib=libc++ "-I$INC")
+  -fvisibility=hidden -O1 -stdlib=libc++ "-I$INC" -DPLATFORM_CODE=1)
+# arkts_bridge.cpp（ArktsWrapper 真实现）需要 PLATFORM_CODE=1 才产出符号；
+# NAPI 符号由 app 进程的 libace_napi.z.so 提供（原版 os_adapters 同款链接）。
 SRCS=("$STAGE/src/anyvalue.cpp" "$STAGE/src/message.cpp" "$STAGE/src/tool_bridge.cpp"
       "$STAGE/src/component_bridge.cpp" "$STAGE/src/workflow_bridge.cpp" "$STAGE/src/registry.cpp"
-      "$STAGE/src/agent_bridge.cpp" "$STAGE/src/prompt_hook_bridge.cpp" "$STAGE/src/trace_bridge.cpp")
+      "$STAGE/src/agent_bridge.cpp" "$STAGE/src/prompt_hook_bridge.cpp" "$STAGE/src/trace_bridge.cpp"
+      "$STAGE/src/arkts_bridge.cpp")
 # capi 静态合入：--exclude-libs,ALL 隐藏静态库符号（含 openjiuwen_* 与 Rust
 # std），导出面只剩 shim 头文件经 SET_VISIBLE 显式导出的部分；-ldl/-lm/-lpthread
 # 是 Rust staticlib 的系统库需求（musl 下为兼容空档，链上无害）。
@@ -89,7 +92,8 @@ set +e
 "$LLVM/clang++" "${CXXFLAGS[@]}" -shared "${SRCS[@]}" -o "$OUT/lib/libjiuwen_core.z.so" \
     -Wl,-soname,libjiuwen_core.z.so \
     "$OUT/lib/libopenjiuwen_capi.a" -Wl,--exclude-libs,ALL \
-    -lc++ -lc++abi -ldl -lm -lpthread >"$OUT/clang.log" 2>&1
+    -lc++ -lc++abi -lace_napi.z -ldl -lm -lpthread \
+    -Wl,--no-as-needed -ltime_service_ndk -Wl,--as-needed >"$OUT/clang.log" 2>&1
 RC=$?
 set -e
 sed -n '1,30p' "$OUT/clang.log"
