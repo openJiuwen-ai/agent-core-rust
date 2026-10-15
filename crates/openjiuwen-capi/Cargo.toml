@@ -17,13 +17,11 @@ crate-type = ["cdylib", "staticlib", "rlib"]
 # 收窄为显式档位——见《jiuwen-core-feature切分-方案与计划》§6 P1.0 / P8。
 openjiuwen-core = { path = "../openjiuwen-core", default-features = false, features = ["full"] }
 async-trait = { workspace = true }
+futures = { workspace = true }
 serde_json = { workspace = true }
 tokio = { workspace = true }
 
 [dev-dependencies]
-# Test-only: the prompt-hook end-to-end test stubs a
-# `BaseModelClient`, which needs the `Stream` trait.
-futures = { workspace = true }
 
 [features]
 default = ["max_level_debug"]

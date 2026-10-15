@@ -26,6 +26,7 @@ ohos_shared_library("jiuwen_core") {
   sources = [
     "src/agent_bridge.cpp",
     "src/anyvalue.cpp",
+    "src/arkts_bridge.cpp",
     "src/component_bridge.cpp",
     "src/message.cpp",
     "src/prompt_hook_bridge.cpp",
@@ -36,6 +37,8 @@ ohos_shared_library("jiuwen_core") {
   ]
 
   public_configs = [ ":jiuwen_core_public_config" ]
+  defines = [ "PLATFORM_CODE=1" ]
+  external_deps = [ "napi:ace_napi" ]
 
   # 与原 libjiuwen_core.z.so 一致：默认隐藏，仅 SET_VISIBLE 符号导出
   cflags_cc = [

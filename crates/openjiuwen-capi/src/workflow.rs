@@ -43,7 +43,7 @@
 //! # Divergences from the pre-C38.2 walk (documented)
 //!
 //! 1. **Node bodies run on the capi's single-threaded workflow runtime**
-//!    ([`crate::runtime::RuntimeInner::workflow_runtime`]), not inline on the
+//!    (a separate executor for each invocation), not inline on the
 //!    caller's stack. The engine schedules every node through `tokio::spawn`
 //!    (`graph/pregel/task.rs:81`), and the C++ shim's node trampolines read a
 //!    **thread-local** `RunState` (`shim/src/component_bridge.cpp:114`) that
@@ -977,17 +977,17 @@ impl OpenJiuwenWorkflow {
     /// by the config's `workflow_max_nesting_depth`.
     pub fn run(
         &self,
-        runtime: &RuntimeInner,
+        _runtime: &RuntimeInner,
         input: Value,
         on_event: Option<EventSink>,
     ) -> Result<Value, String> {
         let plan = self.plan_snapshot()?;
         let cell = Arc::new(RunCell::root(input, plan.max_depth, on_event));
-        // The single-threaded runtime is what keeps the engine's `tokio::spawn`
-        // on this thread (divergence 1).
-        let result = runtime
-            .workflow_runtime
-            .block_on(run_plan(&plan, cell.clone()));
+        // Each invocation owns its executor. Sharing a current-thread runtime
+        // lets concurrent block_on callers poll each other's C++ TLS callbacks.
+        let executor = tokio::runtime::Builder::new_current_thread()
+            .enable_all().build().map_err(|e| e.to_string())?;
+        let result = executor.block_on(run_plan(&plan, cell.clone()));
         if cell.is_cancelled() {
             return Err(format!(
                 "{CANCELLED}: workflow run cancelled by event callback"

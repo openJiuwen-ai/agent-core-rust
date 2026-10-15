@@ -66,6 +66,9 @@ impl AbstractHttpMcpClient {
         timeout: f32,
     ) -> Result<serde_json::Value, BaseError> {
         self.ensure_connected()?;
+        let timeout = super::client::mcp_transport_http_client_support::configured_timeout(&self.config)
+            .map(|configured| if timeout > 0.0 { timeout.min(configured.as_secs_f32()) } else { configured.as_secs_f32() })
+            .unwrap_or(timeout);
         let id = self.request_counter.fetch_add(1, Ordering::SeqCst);
         let body = serde_json::json!({
             "jsonrpc": "2.0",

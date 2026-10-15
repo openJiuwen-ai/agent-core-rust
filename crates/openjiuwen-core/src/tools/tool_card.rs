@@ -72,6 +72,7 @@ impl ToolCard {
 pub trait ToolSessionChannel: Send + Sync {
     /// The owning session's identifier (mirrors `Session::get_session_id`).
     fn channel_session_id(&self) -> &str;
+    fn channel_agent_id(&self) -> Option<&str> { None }
 
     /// Emit one chunk into the owning session's output stream (mirrors
     /// `Session::write_stream`).

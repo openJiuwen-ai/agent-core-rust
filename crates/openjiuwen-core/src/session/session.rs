@@ -367,6 +367,7 @@ impl Session {
 /// `&dyn ToolSessionChannel`; everything else never sees the session.
 #[async_trait::async_trait]
 impl crate::tools::ToolSessionChannel for Session {
+    fn channel_agent_id(&self) -> Option<&str> { self.agent_id() }
     fn channel_session_id(&self) -> &str {
         self.get_session_id()
     }

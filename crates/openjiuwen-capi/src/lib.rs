@@ -2,13 +2,17 @@
 
 mod abi;
 mod agent;
+mod agent_delegate;
 mod callback_tool;
 mod component;
+mod intent;
 mod interaction;
+mod model_provider;
 mod prompt_hook;
 mod registry;
 mod resource;
 mod runtime;
+mod skill;
 mod trace;
 mod workflow;
 
@@ -24,6 +28,7 @@ use std::panic::{catch_unwind, AssertUnwindSafe};
 use std::ptr;
 use std::sync::Arc;
 use std::time::Duration;
+use openjiuwen_core::agents::BaseAgent;
 
 fn panic_message(payload: Box<dyn std::any::Any + Send>) -> String {
     if let Some(message) = payload.downcast_ref::<&str>() {
@@ -313,6 +318,171 @@ pub unsafe extern "C" fn openjiuwen_resource_list_tools(
     })
 }
 
+/* ===== Skill tool-ization (legacy SkillLoader/DynamicSkillTool parity) ===== */
+
+/// Scan `config.skillDirs` for SKILL.md files and register one
+/// `skill_<name>` tool per skill into the process-global ResourceMgr.
+/// `config`: `{"skillDirs": [string], "skillNames": [string]}` — skillNames
+/// is accepted but reserved (legacy field). Re-registering with different
+/// dirs re-scans and swaps the registered tool set. `output` (optional):
+/// `{"skillCount": int, "registeredToolCount": int}`.
+#[no_mangle]
+pub unsafe extern "C" fn openjiuwen_skill_register(
+    runtime: *mut OpenJiuwenRuntime,
+    config: OpenJiuwenJsonView,
+    output: *mut OpenJiuwenOwnedJson,
+    error: *mut OpenJiuwenError,
+) -> i32 {
+    boundary(error, || {
+        let runtime = runtime.as_ref().ok_or_else(|| invalid("runtime is null"))?;
+        let config = json_from_view(config).map_err(|message| (STATUS_INVALID_JSON, message))?;
+        let summary = skill::register(&runtime.inner, &config)
+            .map_err(|message| (STATUS_INVALID_ARGUMENT, message))?;
+        if !output.is_null() {
+            write_json(output, &summary).map_err(|message| (STATUS_INTERNAL_ERROR, message))?;
+        }
+        Ok(STATUS_OK)
+    })
+}
+
+/// List loaded skills: `[{"name": string, "description": string, "enabled":
+/// bool}]` (mirror of SkillLoader::ListSkills).
+#[no_mangle]
+pub unsafe extern "C" fn openjiuwen_skill_list(
+    output: *mut OpenJiuwenOwnedJson,
+    error: *mut OpenJiuwenError,
+) -> i32 {
+    boundary(error, || {
+        let value = skill::list();
+        write_json(output, &value).map_err(|message| (STATUS_INTERNAL_ERROR, message))?;
+        Ok(STATUS_OK)
+    })
+}
+
+/// Enabled skill tool names (`skill_<name>`), JSON array — the C++
+/// `Agent::AddTools` merges them into its tool list (legacy
+/// `SkillLoader::MergeSkillTools` parity: configuring skillDirs is then
+/// enough for agents to see the skill tools).
+#[no_mangle]
+pub unsafe extern "C" fn openjiuwen_skill_enabled_tool_names(
+    output: *mut OpenJiuwenOwnedJson,
+    error: *mut OpenJiuwenError,
+) -> i32 {
+    boundary(error, || {
+        let names = skill::enabled_tool_names();
+        write_json(output, &serde_json::json!(names))
+            .map_err(|message| (STATUS_INTERNAL_ERROR, message))?;
+        Ok(STATUS_OK)
+    })
+}
+
+/// Enable/disable a skill by name (a `skill_` prefix is accepted). A disabled
+/// skill's tool stays registered but its body reads as empty — same as the
+/// legacy SetSkillEnabled + GetSkillBodyByName behavior.
+#[no_mangle]
+pub unsafe extern "C" fn openjiuwen_skill_set_enabled(
+    name: OpenJiuwenStringView,
+    enabled: i32,
+    error: *mut OpenJiuwenError,
+) -> i32 {
+    boundary(error, || {
+        let name = string_from_view(name).map_err(|message| (STATUS_INVALID_ARGUMENT, message))?;
+        skill::set_enabled(&name, enabled != 0).map_err(|message| (STATUS_NOT_FOUND, message))?;
+        Ok(STATUS_OK)
+    })
+}
+
+/// Register a host model provider (mirror of the legacy
+/// `ResourceManager::RegisterModel`): implements the kernel
+/// `ModelClientFactory` SPI with a host callback. Agents reference the
+/// provider through the `client_provider` field of their model config.
+///
+/// Callback wire: request `{"model", "apiKey", "baseUrl", "messages",
+/// "tools"?}` → response `AssistantMessage` JSON (`data = null` on failure).
+#[no_mangle]
+pub unsafe extern "C" fn openjiuwen_resource_register_model_provider(
+    name: OpenJiuwenStringView,
+    invoke: OpenJiuwenJsonCallFn,
+    userdata: *mut c_void,
+    error: *mut OpenJiuwenError,
+) -> i32 {
+    boundary(error, || {
+        let name = string_from_view(name).map_err(|message| (STATUS_INVALID_ARGUMENT, message))?;
+        model_provider::register_model_provider(&name, invoke, userdata)
+            .map_err(|message| (STATUS_INVALID_ARGUMENT, message))?;
+        Ok(STATUS_OK)
+    })
+}
+
+/// Streaming variant of `openjiuwen_resource_register_model_provider`
+/// (legacy `BaseModel::Invoke(content, callback)` parity): `stream` gets the
+/// same request wire, emits incremental content deltas through its `emit`
+/// parameter while the call runs (synchronously, on the calling thread), and
+/// returns the final AssistantMessage JSON — its tool calls / usage land on
+/// the closing chunk instead of being replayed as content. Either callback
+/// may be null: a null `stream` keeps the single-shot degradation, a null
+/// `invoke` fails non-streaming calls.
+#[no_mangle]
+pub unsafe extern "C" fn openjiuwen_resource_register_model_provider_stream(
+    name: OpenJiuwenStringView,
+    invoke: Option<OpenJiuwenJsonCallFn>,
+    stream: Option<OpenJiuwenJsonStreamCallFn>,
+    userdata: *mut c_void,
+    error: *mut OpenJiuwenError,
+) -> i32 {
+    boundary(error, || {
+        let name = string_from_view(name).map_err(|message| (STATUS_INVALID_ARGUMENT, message))?;
+        model_provider::register_model_provider_stream(&name, invoke, stream, userdata)
+            .map_err(|message| (STATUS_INVALID_ARGUMENT, message))?;
+        Ok(STATUS_OK)
+    })
+}
+
+/// Register host-declared intent tools (mirror of the legacy
+/// `ResourceManager::RegisterIntent`): one tool per intent
+/// (`{"intentName", "description", "intentParam", "bundleName", "displayId",
+/// "uris", "flags"}` array); invocation forwards the assembled payload to
+/// the host callback (the OHOS shim bridges it to
+/// `ArktsWrapper::invoke("intentExecute", …)`).
+#[no_mangle]
+pub unsafe extern "C" fn openjiuwen_resource_register_intents(
+    runtime: *mut OpenJiuwenRuntime,
+    config: OpenJiuwenJsonView,
+    execute: OpenJiuwenJsonCallFn,
+    userdata: *mut c_void,
+    error: *mut OpenJiuwenError,
+) -> i32 {
+    boundary(error, || {
+        let runtime = runtime.as_ref().ok_or_else(|| invalid("runtime is null"))?;
+        let config = json_from_view(config).map_err(|message| (STATUS_INVALID_JSON, message))?;
+        intent::register_intents(&runtime.inner, config, execute, userdata)
+            .map_err(|message| (STATUS_INVALID_ARGUMENT, message))?;
+        Ok(STATUS_OK)
+    })
+}
+
+/// Register a sub-agent delegate tool from a legacy agent card (mirror of
+/// `ResourceManager::RegisterAgent`): the tool name equals the agent name,
+/// so the legacy `Agent::AddAgents` attaches it through the regular tool
+/// path. The callback receives the invoke inputs and returns the
+/// sub-agent's response JSON (the shim runs the C++-created sub-agent).
+#[no_mangle]
+pub unsafe extern "C" fn openjiuwen_resource_register_agent_delegate(
+    runtime: *mut OpenJiuwenRuntime,
+    card: OpenJiuwenJsonView,
+    execute: OpenJiuwenJsonCallFn,
+    userdata: *mut c_void,
+    error: *mut OpenJiuwenError,
+) -> i32 {
+    boundary(error, || {
+        let runtime = runtime.as_ref().ok_or_else(|| invalid("runtime is null"))?;
+        let card = json_from_view(card).map_err(|message| (STATUS_INVALID_JSON, message))?;
+        agent_delegate::register_agent_delegate(&runtime.inner, card, execute, userdata)
+            .map_err(|message| (STATUS_INVALID_ARGUMENT, message))?;
+        Ok(STATUS_OK)
+    })
+}
+
 #[no_mangle]
 pub unsafe extern "C" fn openjiuwen_react_agent_add_registered_tool(
     agent: *mut OpenJiuwenReactAgent,
@@ -323,6 +493,95 @@ pub unsafe extern "C" fn openjiuwen_react_agent_add_registered_tool(
         let agent = agent.as_ref().ok_or_else(|| invalid("agent is null"))?;
         let name = string_from_view(name).map_err(|message| (STATUS_INVALID_ARGUMENT, message))?;
         agent::add_registered_tool(agent, &name).map_err(|message| (STATUS_NOT_FOUND, message))?;
+        Ok(STATUS_OK)
+    })
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn openjiuwen_react_agent_clear_context(
+    agent: *mut OpenJiuwenReactAgent,
+    session_id: OpenJiuwenStringView,
+    error: *mut OpenJiuwenError,
+) -> i32 {
+    boundary(error, || {
+        let agent = agent.as_ref().ok_or_else(|| invalid("agent is null"))?;
+        let session = string_from_view(session_id).map_err(|message| invalid(&message))?;
+        if session.is_empty() { return Err(invalid("session_id is empty")); }
+        // Never wait for an executing agent here: callers can clear memory
+        // from a stream callback, while that very execution holds the lock.
+        let mut guard = agent.agent.try_lock().map_err(|_| invalid("agent is running"))?;
+        // Session::new installs this checkpointer even when no external store
+        // was configured. Clear it too or recover_context resurrects history.
+        let checkpointer = openjiuwen_core::store::checkpoint::get_default_checkpointer();
+        // Runtime::block_on panics inside an async execution context — e.g.
+        // DeleteMemory called from a workflow component / stream callback,
+        // which runs on the workflow's current-thread executor thread. When a
+        // runtime context is present, drive the clear on the process-shared
+        // multi-thread runtime and wait synchronously instead (spawning onto
+        // the *current* handle would deadlock a current-thread executor whose
+        // only driver is this very thread; the shared runtime's workers can
+        // run the task while this thread blocks).
+        let clear_result = if tokio::runtime::Handle::try_current().is_ok() {
+            let handle = agent.runtime.runtime.handle().clone();
+            let (tx, rx) = std::sync::mpsc::channel();
+            let session_for_task = session.clone();
+            handle.spawn(async move {
+                let _ = tx.send(checkpointer.clear(&session_for_task).await);
+            });
+            rx.recv().map_err(|_| {
+                (STATUS_INTERNAL_ERROR, "checkpointer clear task was dropped".to_string())
+            })?
+        } else {
+            agent.runtime.runtime.block_on(checkpointer.clear(&session))
+        };
+        clear_result
+            .map_err(|error| (STATUS_INTERNAL_ERROR, error.message().to_string()))?;
+        guard.clear_session_context(&session);
+        Ok(STATUS_OK)
+    })
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn openjiuwen_react_agent_remove_tool(
+    agent: *mut OpenJiuwenReactAgent,
+    name: OpenJiuwenStringView,
+    error: *mut OpenJiuwenError,
+) -> i32 {
+    boundary(error, || {
+        let agent = agent.as_ref().ok_or_else(|| invalid("agent is null"))?;
+        let name = string_from_view(name).map_err(|message| invalid(&message))?;
+        let mut guard = agent.agent.try_lock().map_err(|_| invalid("agent is running"))?;
+        guard.ability_manager_mut().remove(&name);
+        Ok(STATUS_OK)
+    })
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn openjiuwen_interaction_cancel(
+    request_id: OpenJiuwenStringView,
+    error: *mut OpenJiuwenError,
+) -> i32 {
+    boundary(error, || {
+        let id = string_from_view(request_id).map_err(|message| invalid(&message))?;
+        if id.is_empty() { return Err(invalid("request_id is empty")); }
+        interaction::broker().cancel(&id);
+        Ok(STATUS_OK)
+    })
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn openjiuwen_interaction_submit(
+    request_id: OpenJiuwenStringView,
+    session_id: OpenJiuwenStringView,
+    response: OpenJiuwenJsonView,
+    error: *mut OpenJiuwenError,
+) -> i32 {
+    boundary(error, || {
+        let id = string_from_view(request_id).map_err(invalid)?;
+        let session = string_from_view(session_id).map_err(invalid)?;
+        let response = json_from_view(response).map_err(invalid)?;
+        interaction::broker().submit(&id, &session, None, response)
+            .map_err(|message| (STATUS_NOT_FOUND, message))?;
         Ok(STATUS_OK)
     })
 }
@@ -368,6 +627,147 @@ pub unsafe extern "C" fn openjiuwen_react_agent_submit_user_input_response(
             json_from_view(response).map_err(|message| (STATUS_INVALID_JSON, message))?;
         agent::submit_user_input_response(agent, &session_id, response)
             .map_err(|message| (STATUS_INTERNAL_ERROR, message))?;
+        Ok(STATUS_OK)
+    })
+}
+
+/// Blocking wait for a host-side user reply from inside a C/C++ tool
+/// callback (see `callback_tool::wait_for_user_input`). Must be called on
+/// the callback thread of a session-scoped tool invocation.
+#[no_mangle]
+pub unsafe extern "C" fn openjiuwen_tool_wait_for_user_input(
+    request: OpenJiuwenJsonView,
+    output: *mut OpenJiuwenOwnedJson,
+    error: *mut OpenJiuwenError,
+) -> i32 {
+    boundary(error, || {
+        let request = json_from_view(request).map_err(|message| (STATUS_INVALID_JSON, message))?;
+        let response = callback_tool::wait_for_user_input(request)
+            .map_err(|message| (STATUS_INVALID_ARGUMENT, message))?;
+        write_json(output, &response).map_err(|message| (STATUS_INTERNAL_ERROR, message))?;
+        Ok(STATUS_OK)
+    })
+}
+
+/// Emit one stream chunk on the session channel of the tool invocation
+/// currently running on this thread — the C++ agent-delegate trampoline
+/// forwards sub-agent stream events (partial content / interactions) to the
+/// parent session through it (check.md P6).
+///
+/// Status: OK on delivery; NOT_FOUND when no session-scoped invocation is
+/// active on this thread; CLOSED when the consumer is gone (parent agent
+/// run cancelled) — the C++ side treats only CLOSED as a cancel signal.
+#[no_mangle]
+pub unsafe extern "C" fn openjiuwen_tool_emit_stream_chunk(
+    chunk_type: OpenJiuwenStringView,
+    index: u32,
+    payload: OpenJiuwenJsonView,
+    error: *mut OpenJiuwenError,
+) -> i32 {
+    boundary(error, || {
+        let chunk_type =
+            string_from_view(chunk_type).map_err(|message| (STATUS_INVALID_ARGUMENT, message))?;
+        let payload = json_from_view(payload).map_err(|message| (STATUS_INVALID_JSON, message))?;
+        match callback_tool::emit_stream_chunk(&chunk_type, index, payload) {
+            Ok(()) => Ok(STATUS_OK),
+            Err(callback_tool::EmitChunkError::NoInvocation) => Err((
+                STATUS_NOT_FOUND,
+                "no session-scoped tool invocation on this thread".to_string(),
+            )),
+            Err(callback_tool::EmitChunkError::Closed) => Err((
+                STATUS_CLOSED,
+                "session stream closed (agent run cancelled?)".to_string(),
+            )),
+        }
+    })
+}
+
+/// Session id of the tool invocation currently running on this thread — the
+/// C++ agent-delegate trampoline registers its cancellation entry under it
+/// (check.md P6). Empty view when no session-scoped invocation is active.
+/// The view points at thread-local storage inside the library and stays
+/// valid until the next call on the same thread — copy it immediately.
+#[no_mangle]
+pub unsafe extern "C" fn openjiuwen_tool_invocation_session() -> OpenJiuwenStringView {
+    match callback_tool::current_invocation_session() {
+        Some(session) => {
+            thread_local! {
+                static BUFFER: std::cell::RefCell<String> =
+                    const { std::cell::RefCell::new(String::new()) };
+            }
+            BUFFER.with(|cell| {
+                *cell.borrow_mut() = session;
+                let stored = cell.borrow();
+                OpenJiuwenStringView {
+                    data: stored.as_ptr(),
+                    size: stored.len(),
+                }
+            })
+        }
+        None => OpenJiuwenStringView {
+            data: ptr::null(),
+            size: 0,
+        },
+    }
+}
+
+/// Component-side user-input wait: unlike the tool entry point there is no
+/// TLS session slot, so the session/agent ids come from the C++ host's
+/// `RuntimeContext` and the interaction event is delivered through `emit`
+/// (the host typically forwards it to the workflow stream callback).
+///
+/// `request`: `{"feedback": string, "inputType": int, "timeoutMs": int,
+/// "options": [string]}` — `output`: `{"responseType": int (0 SUCCESS/1
+/// TIMEOUT/2 CANCELLED/3 ERROR), "userInput": string, "errorMessage":
+/// string}`. The event handed to `emit` is wrapped as
+/// `{"type":"interaction","data":{...}}` (legacy tvservice shape). Safe from
+/// any thread — component callbacks may run on the engine's async node
+/// execution (tokio workers); the timed wait rides a dedicated OS thread.
+#[no_mangle]
+pub unsafe extern "C" fn openjiuwen_interaction_wait(
+    runtime: *mut OpenJiuwenRuntime,
+    session_id: OpenJiuwenStringView,
+    agent_id: OpenJiuwenStringView,
+    request: OpenJiuwenJsonView,
+    emit: OpenJiuwenInteractionEmitFn,
+    userdata: *mut c_void,
+    output: *mut OpenJiuwenOwnedJson,
+    error: *mut OpenJiuwenError,
+) -> i32 {
+    boundary(error, || {
+        let runtime = runtime.as_ref().ok_or_else(|| invalid("runtime is null"))?;
+        let session_id =
+            string_from_view(session_id).map_err(|message| (STATUS_INVALID_ARGUMENT, message))?;
+        let agent_id = string_from_view(agent_id).unwrap_or_default();
+        let request = json_from_view(request).map_err(|message| (STATUS_INVALID_JSON, message))?;
+        let response = callback_tool::wait_for_user_input_with_emit(
+            &runtime.inner.runtime.handle(),
+            &session_id,
+            &agent_id,
+            request,
+            |event| {
+                // tvservice 需要旧协议的 interaction 事件包装（与
+                // agent_bridge.cpp EmitStream 的 interaction 分支同形，
+                // check.md P2）。
+                let wrapped = serde_json::json!({
+                    "type": "interaction",
+                    "data": event,
+                });
+                let text = wrapped.to_string();
+                let view = OpenJiuwenJsonView {
+                    data: text.as_ptr(),
+                    size: text.len(),
+                };
+                let rc = emit(userdata, view);
+                if rc == 0 {
+                    Ok(())
+                } else {
+                    Err(format!("interaction emit callback failed with {rc}"))
+                }
+            },
+        )
+        .map_err(|message| (STATUS_INVALID_ARGUMENT, message))?;
+        write_json(output, &response).map_err(|message| (STATUS_INTERNAL_ERROR, message))?;
         Ok(STATUS_OK)
     })
 }
@@ -720,6 +1120,63 @@ mod tests {
             let bytes = take_owned_json(&mut card_json);
             let value: serde_json::Value = serde_json::from_slice(&bytes).unwrap();
             assert_eq!(value["id"], "test-agent");
+
+            openjiuwen_react_agent_free(agent);
+            openjiuwen_runtime_stop(runtime);
+            openjiuwen_runtime_free(runtime);
+            openjiuwen_error_free(&mut error);
+        }
+    }
+
+    #[test]
+    fn clear_context_inside_runtime_context_does_not_panic_or_deadlock() {
+        // 回归：工作流组件 / InvokeWorkflow 流回调在 current-thread executor
+        // 的驱动线程上同步执行，DeleteMemory(SHORT_TERM) 从该上下文调用时不得
+        // panic（block_on within a runtime）也不得死锁——修复前本测试必挂。
+        unsafe {
+            let mut error = OpenJiuwenError::default();
+            let mut runtime = ptr::null_mut();
+            assert_eq!(
+                openjiuwen_runtime_new(ptr::null(), &mut runtime, &mut error),
+                STATUS_OK
+            );
+            assert_eq!(openjiuwen_runtime_start(runtime, &mut error), STATUS_OK);
+
+            let id = b"clear-in-runtime";
+            let name = b"ClearInRuntime";
+            let card = OpenJiuwenAgentCard {
+                struct_size: std::mem::size_of::<OpenJiuwenAgentCard>() as u32,
+                id: OpenJiuwenStringView {
+                    data: id.as_ptr(),
+                    size: id.len(),
+                },
+                name: OpenJiuwenStringView {
+                    data: name.as_ptr(),
+                    size: name.len(),
+                },
+                description: OpenJiuwenStringView::default(),
+                input_params: OpenJiuwenJsonView::default(),
+                output_params: OpenJiuwenJsonView::default(),
+            };
+            let mut agent = ptr::null_mut();
+            assert_eq!(
+                openjiuwen_react_agent_new(runtime, &card, &mut agent, &mut error),
+                STATUS_OK
+            );
+
+            let session = b"clear-inside-runtime-session";
+            let executor = tokio::runtime::Builder::new_current_thread().build().unwrap();
+            let status = executor.block_on(async {
+                openjiuwen_react_agent_clear_context(
+                    agent,
+                    OpenJiuwenStringView {
+                        data: session.as_ptr(),
+                        size: session.len(),
+                    },
+                    &mut error,
+                )
+            });
+            assert_eq!(status, STATUS_OK);
 
             openjiuwen_react_agent_free(agent);
             openjiuwen_runtime_stop(runtime);
@@ -1196,6 +1653,41 @@ pub unsafe extern "C" fn openjiuwen_resource_list_workflows(
                 .collect(),
         );
         write_json(output, &workflows).map_err(|message| (STATUS_INTERNAL_ERROR, message))?;
+        Ok(STATUS_OK)
+    })
+}
+
+/// Register an MCP server (mirror of the legacy `RegisterMCPServer`): the
+/// `config` JSON deserializes into the kernel `McpServerConfig`, the client
+/// is created, its tools are discovered and registered as global resources
+/// (empty tag, like every other capi registration).
+#[no_mangle]
+pub unsafe extern "C" fn openjiuwen_resource_register_mcp_server(
+    runtime: *mut OpenJiuwenRuntime,
+    config: OpenJiuwenJsonView,
+    error: *mut OpenJiuwenError,
+) -> i32 {
+    boundary(error, || {
+        let runtime = runtime.as_ref().ok_or_else(|| invalid("runtime is null"))?;
+        let config = json_from_view(config).map_err(|message| (STATUS_INVALID_JSON, message))?;
+        let config: openjiuwen_core::tools::McpServerConfig =
+            serde_json::from_value(config).map_err(|error| {
+                (STATUS_INVALID_ARGUMENT, format!("invalid mcp server config: {error}"))
+            })?;
+        let manager = openjiuwen_core::runner::Runner::resource_mgr();
+        let results = runtime
+            .inner
+            .runtime
+            .block_on(async move { manager.write().await.add_mcp_server(config, "", None).await });
+        for result in results {
+            if result.is_error() {
+                let message = result
+                    .get_error()
+                    .map(|error| error.to_string())
+                    .unwrap_or_else(|| "mcp server registration failed".to_string());
+                return Err((STATUS_INTERNAL_ERROR, message));
+            }
+        }
         Ok(STATUS_OK)
     })
 }

@@ -10,7 +10,10 @@
  *     （非直连前驱，依赖 RunState）都被正确解析；
  *  4. jiuwen.switchCase 分支表达式（==/||/default）→ 条件边正确点火；
  *  5. Agent::InvokeWorkflow 全链路（public API 入口）；
- *  6. 周边：AnyValue type/typeName、消息构造、ToolInfo::createToolInfo、
+ *  6. RegisterModel 全链路：宿主 BaseModel 经 trampoline 实现内核
+ *     ModelClientFactory SPI（Agent.Invoke → react 引擎 → 宿主模型回调）；
+ *  7. RegisterIntent / RegisterAgent + AddAgents（委派工具挂载）；
+ *  8. 周边：AnyValue type/typeName、消息构造、ToolInfo::createToolInfo、
  *     RegisterTool/AddTools、PromptHook 注册表、TaskTraceManager。
  */
 #include "Agent.h"
@@ -168,6 +171,43 @@ public:
     }
 };
 
+// ===== 模拟宿主模型（RegisterModel 注入的 BaseModel 实现） =====
+
+int g_hostModelInvokes = 0;
+std::string g_hostModelLastUserQuery;
+
+class DemoHostModel : public jiuwen::BaseModel {
+public:
+    explicit DemoHostModel(const jiuwen::ModelConfig& config) : BaseModel(config) {}
+
+    std::shared_ptr<jiuwen::AIMessage> Invoke(
+        const std::map<std::string, jiuwen::AnyValue>& content,
+        const std::function<void(const std::string&, int, jiuwen::StreamCode)>& callback) override
+    {
+        (void)callback;
+        g_hostModelInvokes += 1;
+        // 原版 wire：content["messages"] 持 vector<shared_ptr<BaseMessage>>。
+        std::string lastUserQuery;
+        if (auto messages = content.at("messages")
+                                .get<std::vector<std::shared_ptr<jiuwen::BaseMessage>>>()) {
+            for (const std::shared_ptr<jiuwen::BaseMessage>& message : *messages) {
+                if (message != nullptr && message->role == "user") {
+                    lastUserQuery = message->content;
+                }
+            }
+        }
+        g_hostModelLastUserQuery = lastUserQuery;
+        auto reply = std::make_shared<jiuwen::AIMessage>("host-model-ok: " + lastUserQuery);
+        jiuwen::UsageMetadata usage;
+        usage.promptTokens = 7;
+        usage.completionTokens = 5;
+        usage.totalTokens = 12;
+        usage.modelName = "shim_demo_host";
+        reply->usageMetadata = usage;
+        return reply;
+    }
+};
+
 // ===== 模拟 tvservice 建图（o_x → s_sw → 分支 → o_end 模式） =====
 
 // AnyValue 的构造函数全部为 explicit，绑定表达式需显式构造（tvservice 侧同）。
@@ -315,16 +355,19 @@ int main()
           "second InvokeWorkflow rebuilds graph (fresh component instance)");
 
     // ---- 7) 工具注册 + 挂载 ----
+    // params tuple 顺序与原版 ToolInfoBuilder 一致：（名称、描述、类型、必填）。
     jiuwen::ToolInfo toolInfo = jiuwen::ToolInfo::createToolInfo(
         "demo_echo", "echo tool",
-        {{"text", "string", "text to echo", true}});
+        {{"text", "text to echo", "string", true}});
     const jiuwen::ErrorCode rt = jiuwen::ResourceManager::RegisterTool(
         toolInfo, []() -> std::shared_ptr<jiuwen::Tool> { return nullptr; }); // 惰性创建走注册表回查
     (void)rt;
-    Check(jiuwen::ToolInfo::createToolInfo("demo_echo", "echo tool",
-                                           {{"text", "string", "text to echo", true}})
-              .parametersSchema.isRequired,
-          "createToolInfo marks required param");
+    const jiuwen::ToolInfo paramOrder = jiuwen::ToolInfo::createToolInfo(
+        "demo_echo", "echo tool", {{"text", "text to echo", "string", true}});
+    Check(paramOrder.parametersSchema.isRequired, "createToolInfo marks required param");
+    // 回归（check.md P3）：schema 的 type 必须取类型字段，而不是描述文本。
+    Check(paramOrder.parametersSchema.param.find("\"type\":\"string\"") != std::string::npos,
+          "createToolInfo maps param type (not description) into schema");
     const jiuwen::ErrorCode at = agent.AddTools({"demo_wf"}); // workflow 以工具形态挂载
     Check(at == jiuwen::ErrorCode::SUCCESS, "AddTools(workflow-as-tool)");
     // 设备回归案例 2026-09-24：tvservice GetOrCreateAgent 会 AddTools 8 个工具名，
@@ -332,7 +375,66 @@ int main()
     const jiuwen::ErrorCode atBuiltin = agent.AddTools({"InteractionTool", "demo_echo"});
     Check(atBuiltin == jiuwen::ErrorCode::SUCCESS, "AddTools built-in InteractionTool (device case)");
 
-    // ---- 8) PromptHook 注册表 ----
+    // ---- 8) RegisterModel：宿主 BaseModel 经 trampoline 实现内核模型 SPI ----
+    // 全链路闭环：Agent.Invoke → Rust react 引擎 → HostModelClient →
+    // ModelInvokeTrampoline → DemoHostModel::Invoke → AIMessage JSON 回内核。
+    const jiuwen::ErrorCode rm = jiuwen::ResourceManager::GetInstance().RegisterModel(
+        "shim_demo_host",
+        [](const jiuwen::ModelConfig& cfg) -> std::unique_ptr<jiuwen::BaseModel> {
+            return std::make_unique<DemoHostModel>(cfg);
+        });
+    Check(rm == jiuwen::ErrorCode::SUCCESS, "RegisterModel returns SUCCESS");
+
+    auto hostAgentConfig = std::make_shared<jiuwen::AgentConfig>();
+    hostAgentConfig->id = "host_model_agent";
+    hostAgentConfig->name = "host_model_agent";
+    hostAgentConfig->description = "shim selftest host-model agent";
+    hostAgentConfig->modelConfig.conf.emplace(
+        "model_provider", jiuwen::AnyValue(std::string("shim_demo_host")));
+    jiuwen::Agent hostAgent(hostAgentConfig);
+
+    auto hostRequest = std::make_shared<jiuwen::Request>();
+    hostRequest->sessionId = "session-host";
+    hostRequest->requestId = "request-host";
+    hostRequest->query = "hello from host";
+    std::string hostStreamText;
+    const jiuwen::Response hostResponse = hostAgent.Invoke(
+        hostRequest, jiuwen::StreamFilter{jiuwen::StreamMode::OUTPUT, {}},
+        [&](const std::shared_ptr<jiuwen::StreamData>& data) {
+            if (data->code == static_cast<int>(jiuwen::StreamCode::PARTIAL_CONTENT)) {
+                hostStreamText += data->payload;
+            }
+        });
+    Check(hostResponse.errorCode == jiuwen::ErrorCode::SUCCESS, "host-model agent Invoke SUCCESS");
+    Check(hostResponse.status == jiuwen::TaskStatus::SUCCESS, "host-model agent task SUCCESS");
+    Check(g_hostModelInvokes >= 1, "host BaseModel::Invoke actually reached");
+    Check(g_hostModelLastUserQuery == "hello from host",
+          "host model received the user query via content[messages]");
+    Check(hostStreamText.find("host-model-ok: hello from host") != std::string::npos,
+          "host model reply streamed back through the react engine");
+
+    // ---- 9) RegisterIntent：意图配置转发 capi（一个意图一个工具） ----
+    const jiuwen::ErrorCode ri = jiuwen::ResourceManager::GetInstance().RegisterIntent(
+        R"([{"intentName":"demo_intent","description":"open demo page","bundleName":"com.example.demo"}])");
+    Check(ri == jiuwen::ErrorCode::SUCCESS, "RegisterIntent returns SUCCESS");
+    const jiuwen::ErrorCode riBad =
+        jiuwen::ResourceManager::GetInstance().RegisterIntent(R"([{"description":"no name"}])");
+    Check(riBad == jiuwen::ErrorCode::INVALID_PARAM, "RegisterIntent rejects missing intentName");
+
+    // ---- 10) RegisterAgent + AddAgents：子智能体挂成委派工具 ----
+    jiuwen::AgentCard subCard;
+    subCard.name = "demo_sub_agent";
+    subCard.description = "demo sub agent";
+    const jiuwen::ErrorCode ra = jiuwen::ResourceManager::GetInstance().RegisterAgent(
+        subCard, []() -> std::shared_ptr<jiuwen::Agent> { return nullptr; });
+    Check(ra == jiuwen::ErrorCode::SUCCESS, "RegisterAgent returns SUCCESS");
+    const jiuwen::ErrorCode aa = hostAgent.AddAgents({"demo_sub_agent"});
+    Check(aa == jiuwen::ErrorCode::SUCCESS, "AddAgents attaches registered agent (delegate tool)");
+    const jiuwen::ErrorCode aaBad = hostAgent.AddAgents({"missing_agent"});
+    Check(aaBad == jiuwen::ErrorCode::GET_AGENT_INFO_FAILED,
+          "AddAgents rejects unregistered agent (legacy GET_AGENT_INFO_FAILED)");
+
+    // ---- 11) PromptHook 注册表 ----
     jiuwen::RegisterPromptHook(std::make_shared<DemoHook>());
     Check(jiuwen::GetPromptHooks().size() == 1, "RegisterPromptHook / GetPromptHooks");
     jiuwen::ClearPromptHooks();

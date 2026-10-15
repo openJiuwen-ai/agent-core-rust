@@ -30,6 +30,7 @@ endif()
 set(SHIM_SOURCES
   src/agent_bridge.cpp
   src/anyvalue.cpp
+  src/arkts_bridge.cpp
   src/component_bridge.cpp
   src/message.cpp
   src/prompt_hook_bridge.cpp
@@ -81,3 +82,12 @@ endif()
 
 enable_testing()
 add_test(NAME shim_selftest COMMAND shim_selftest)
+
+add_executable(api_regression tools/api_regression.cpp)
+target_link_libraries(api_regression PRIVATE jiuwen_core)
+if(WIN32)
+  target_compile_definitions(api_regression PRIVATE _CRT_SECURE_NO_WARNINGS NOMINMAX)
+  target_compile_options(api_regression PRIVATE /utf-8)
+endif()
+add_test(NAME api_regression COMMAND api_regression)
+set_tests_properties(api_regression PROPERTIES TIMEOUT 60)

@@ -13,6 +13,29 @@ use crate::common::exception::{build_error, BaseError, StatusCode};
 use crate::common::security::{create_strict_ssl_context, validate_cert_path};
 use crate::tools::mcp::McpServerConfig;
 
+pub fn configured_timeout(config: &McpServerConfig) -> Option<std::time::Duration> {
+    config.params.get("request_timeout_seconds").and_then(|v| v.as_f64().or_else(|| v.as_str()?.parse().ok()))
+        .filter(|s| s.is_finite() && *s > 0.0)
+        .and_then(|s| std::time::Duration::try_from_secs_f64(s).ok())
+}
+
+fn client_identity_pem(config: &McpServerConfig) -> Result<Option<Vec<u8>>, BaseError> {
+    let cert = config.params.get("client_certificate").and_then(|v| v.as_str()).filter(|s| !s.is_empty());
+    let key = config.params.get("client_private_key").and_then(|v| v.as_str()).filter(|s| !s.is_empty());
+    match (cert, key) {
+        (None, None) => Ok(None),
+        (Some(cert), Some(key)) => {
+            validate_cert_path(cert)?;
+            validate_cert_path(key)?;
+            let mut pem = std::fs::read(cert).map_err(|e| build_error(StatusCode::CommonSslContextInitFailed, e.to_string()))?;
+            pem.push(b'\n');
+            pem.extend(std::fs::read(key).map_err(|e| build_error(StatusCode::CommonSslContextInitFailed, e.to_string()))?);
+            Ok(Some(pem))
+        }
+        _ => Err(build_error(StatusCode::CommonSslContextInitFailed, "client certificate and private key must both be configured")),
+    }
+}
+
 /// Build a reqwest client builder configured from an MCP server config.
 ///
 /// Mirrors Java `McpTransportHttpClientSupport.buildClientBuilder`:
@@ -22,7 +45,8 @@ use crate::tools::mcp::McpServerConfig;
 /// - a non-empty `sslCert` path loads an explicit CA cert via the same
 ///   `SAFE_CERT_DIR` sandbox checks as Java.
 pub fn build_client_builder(config: &McpServerConfig) -> Result<ClientBuilder, BaseError> {
-    let builder = ClientBuilder::new().http1_only();
+    let mut builder = ClientBuilder::new().http1_only();
+    if let Some(timeout) = configured_timeout(config) { builder = builder.timeout(timeout).connect_timeout(timeout); }
 
     let target_url = config.server_path.trim();
     if target_url.is_empty() {
@@ -38,9 +62,9 @@ pub fn build_client_builder(config: &McpServerConfig) -> Result<ClientBuilder, B
     }
 
     if !config.verify_ssl {
-        return Ok(builder
+        builder = builder
             .danger_accept_invalid_certs(true)
-            .danger_accept_invalid_hostnames(true));
+            .danger_accept_invalid_hostnames(true);
     }
 
     let ssl_cert_path = config.ssl_cert.as_deref().filter(|s| !s.trim().is_empty());
@@ -48,7 +72,14 @@ pub fn build_client_builder(config: &McpServerConfig) -> Result<ClientBuilder, B
         // Same strict checks as Java `createStrictSslContext`: SAFE_CERT_DIR
         // containment + cert size before reading the PEM.
         validate_cert_path(cert_path)?;
-        return create_strict_ssl_context(Some(cert_path)).map(|b| b.http1_only());
+        builder = create_strict_ssl_context(Some(cert_path))?.http1_only();
+        if !config.verify_ssl { builder = builder.danger_accept_invalid_certs(true).danger_accept_invalid_hostnames(true); }
+        if let Some(timeout) = configured_timeout(config) { builder = builder.timeout(timeout).connect_timeout(timeout); }
+    }
+
+    if let Some(pem) = client_identity_pem(config)? {
+        builder = builder.identity(reqwest::Identity::from_pem(&pem)
+            .map_err(|e| build_error(StatusCode::CommonSslContextInitFailed, e.to_string()))?);
     }
 
     Ok(builder)
@@ -75,6 +106,7 @@ pub fn build_rmcp_http_client(
     config: &McpServerConfig,
 ) -> Result<SdkClient, BaseError> {
     let mut builder = reqwest_sdk::ClientBuilder::new().http1_only();
+    if let Some(timeout) = configured_timeout(config) { builder = builder.timeout(timeout).connect_timeout(timeout); }
 
     let target_url = config.server_path.trim();
     if !target_url.is_empty() {
@@ -84,6 +116,10 @@ pub fn build_rmcp_http_client(
             .unwrap_or("")
             .to_ascii_lowercase();
         if scheme == "https" {
+            if let Some(pem) = client_identity_pem(config)? {
+                builder = builder.identity(reqwest_sdk::Identity::from_pem(&pem)
+                    .map_err(|e| build_error(StatusCode::CommonSslContextInitFailed, e.to_string()))?);
+            }
             if !config.verify_ssl {
                 builder = builder
                     .danger_accept_invalid_certs(true)
@@ -157,5 +193,29 @@ mod tests {
     #[test]
     fn insecure_https_is_ok() {
         assert!(build_client_builder(&cfg("https://host/mcp", false, None)).is_ok());
+    }
+
+    #[test]
+    fn client_identity_requires_both_files_even_without_server_verification() {
+        let mut config = cfg("https://host/mcp", false, None);
+        config.params.insert("client_private_key".into(), serde_json::json!("private.pem"));
+        assert!(build_client_builder(&config).is_err());
+        assert!(build_rmcp_http_client(&config).is_err());
+    }
+
+    #[tokio::test]
+    async fn configured_timeout_bounds_http_wait() {
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let mut config = cfg(&format!("http://{}/mcp", listener.local_addr().unwrap()), true, None);
+        config.params.insert("request_timeout_seconds".into(), serde_json::json!(0.05));
+        let server = tokio::spawn(async move {
+            let (_stream, _) = listener.accept().await.unwrap();
+            tokio::time::sleep(std::time::Duration::from_secs(2)).await;
+        });
+        let start = std::time::Instant::now();
+        let response = build_http_client(&config).unwrap().get(&config.server_path).send().await;
+        server.abort();
+        assert!(response.unwrap_err().is_timeout());
+        assert!(start.elapsed() < std::time::Duration::from_secs(1));
     }
 }

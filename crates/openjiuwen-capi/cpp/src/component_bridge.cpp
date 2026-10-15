@@ -12,8 +12,11 @@
  */
 #include "shim_detail.h"
 
+#include <atomic>
 #include <cstdlib>
 #include <sstream>
+#include <future>
+#include <thread>
 
 namespace jiuwen {
 
@@ -39,7 +42,9 @@ void Component::NotifyCancel() {}
 void Component::ProcessStreamInput(const std::shared_ptr<StreamData>& data,
                                     const std::shared_ptr<RuntimeContext>& context)
 {
-    // 旧基类默认体向流队列投递（StreamApi）；shim 无流队列，保持“空处理”。
+    // 与旧基类对齐的默认体：旧内核把流输入投到组件自身的输入队列（引擎流
+    // 总线驱动，仅子工作流组件有实际消费方）；capi 引擎是单次输入执行，
+    // 没有持续投递的流数据源，因此默认体保持空处理——子类覆写不受影响。
     (void)data;
     (void)context;
 }
@@ -59,15 +64,52 @@ UserResponse Component::WaitForUserInput(const std::shared_ptr<RuntimeContext>& 
                                          UserInputType inputType, uint64_t timeoutMs,
                                          const std::vector<std::string>& options)
 {
-    (void)context;
-    (void)feedback;
-    (void)inputType;
-    (void)timeoutMs;
-    (void)options;
-    // 桩：tvservice 现有组件未调用本入口；人机交互走内建 InteractionTool。
+    // 真实现：经 capi InteractionBroker（openjiuwen_interaction_wait）阻塞等待
+    // 消费方调 SubmitUserInputResponse 回填。interaction 事件通过组件流作用域
+    // （InvokeWorkflow 的 stream callback）送出引擎，因此只有带流回调的
+    // workflow 执行上下文可用；组件独立调用时显式 ERROR。
     UserResponse response;
     response.responseType = UserResponseType::ERROR;
-    response.errorMessage = "shim stub: use InteractionTool for user interaction";
+    if (context == nullptr || context->sessionId.empty()) {
+        response.errorMessage = "shim: WaitForUserInput requires a RuntimeContext with a session id";
+        return response;
+    }
+    auto ownedScope = shim::ContextStreamScope(context);
+    const shim::ComponentStreamScope* scope = ownedScope ? ownedScope.get() : shim::CurrentComponentStreamScope();
+    if (scope == nullptr || !scope->emitter) {
+        response.errorMessage = "shim: no interaction channel (the workflow run has no stream callback)";
+        return response;
+    }
+    openjiuwen_runtime* runtime = shim::EnsureRuntime();
+    if (runtime == nullptr) {
+        response.errorMessage = "shim: runtime is not initialized";
+        return response;
+    }
+    nlohmann::json request = nlohmann::json::object();
+    request["feedback"] = feedback;
+    request["inputType"] = static_cast<int>(inputType);
+    request["timeoutMs"] = timeoutMs;
+    request["options"] = options;
+    shim::OwnedJsonRef out;
+    shim::ErrorSlot err;
+    // userdata 只在 trampoline 内读取（sessionId/agentId/emitter），不修改。
+    if (openjiuwen_interaction_wait(runtime, shim::Sv(context->sessionId), shim::Sv(context->agentId),
+                                    shim::Jv(request.dump()), &shim::InteractionEmitTrampoline,
+                                    const_cast<shim::ComponentStreamScope*>(scope), out.ptr(),
+                                    err.ptr())
+        != OPENJIUWEN_STATUS_OK) {
+        response.errorMessage = err.Message().empty() ? "shim: interaction wait failed" : err.Message();
+        return response;
+    }
+    const nlohmann::json reply = out.Parse();
+    int responseType = reply.value("responseType", static_cast<int>(UserResponseType::ERROR));
+    if (responseType < static_cast<int>(UserResponseType::SUCCESS)
+        || responseType > static_cast<int>(UserResponseType::ERROR)) {
+        responseType = static_cast<int>(UserResponseType::ERROR);
+    }
+    response.responseType = static_cast<UserResponseType>(responseType);
+    response.userInput = reply.value("userInput", std::string());
+    response.errorMessage = reply.value("errorMessage", std::string());
     return response;
 }
 
@@ -78,61 +120,145 @@ ComponentResult Component::RemoteExecute(const std::unordered_map<std::string, A
 {
     (void)input;
     (void)messageName;
-    (void)context;
     (void)callback;
-    // 桩：shim 未接 CloudEdgeCollab（端云协同远程执行通道）。
+    // Preserve the supplied original CloudEdgeCollab's empty result.
     ComponentResult result;
-    result.code = -1;
-    result.message = "shim stub: remote execute is not wired";
+    if (!context) {
+        result.code = -1;
+        result.message = "[runner] context is nullptr";
+    }
     return result;
 }
 
 bool Component::StreamOutput(const std::shared_ptr<StreamData>& data,
                              const std::shared_ptr<RuntimeContext>& context) const
 {
-    // 桩：无流队列可写。返回 true 让组件侧不因投递失败而中断（见 README 桩清单）。
-    (void)data;
-    (void)context;
+    // 真实现：读 workflow 执行线程的组件流作用域（InvokeWorkflow 的 stream
+    // callback）投递；调用方未传回调时丢弃 + 一次性 WARN 留痕。旧内核把数据
+    // 写进全局流总线（按 mode 分队列），capi 引擎的对应终点就是消费方回调。
+    if (data == nullptr || context == nullptr) {
+        shim::DeviceLog(6, "[jiuwen-shim] Component::StreamOutput: data or context is nullptr");
+        return false;
+    }
+    auto ownedScope = shim::ContextStreamScope(context);
+    const shim::ComponentStreamScope* scope = ownedScope ? ownedScope.get() : shim::CurrentComponentStreamScope();
+    if (scope == nullptr || !scope->emitter) {
+        // 可能被高频调用，仅进程内首次打一次 WARN。
+        static std::atomic<bool> warned{false};
+        if (!warned.exchange(true)) {
+            shim::DeviceLog(5, "[jiuwen-shim] Component::StreamOutput drops data: the current"
+                                " workflow run has no stream callback");
+        }
+        return true;
+    }
+    if (scope->execution && scope->execution->cancelled) return false;
+    auto event = std::make_shared<StreamData>(*data);
+    event->headers.emplace("componentId", compConfig_.id);
+    event->headers.emplace("workflowId", context->workflowConfig.id);
+    event->headers.emplace("agentId", context->agentId);
+    event->headers.emplace("sessionId", context->sessionId);
+    try { scope->emitter(event); } catch (...) { return false; }
     return true;
 }
 
 bool Component::RecordAdditionalInfo(const std::shared_ptr<RuntimeContext>& context,
                                      const std::string& debugInfo) const
 {
-    (void)context;
-    (void)debugInfo;
+    // 与旧内核语义对齐：默认体为 no-op（DEBUG_OFF 直接返回 true，调试模式
+    // 也不落任何存储）；这里在非 DEBUG_OFF 时额外打一条 debug 日志留痕，比
+    // 旧内核多做一点可观测性，不改变对外契约。
+    if (context == nullptr) {
+        shim::DeviceLog(6, "[jiuwen-shim] Component::RecordAdditionalInfo: context is nullptr");
+        return false;
+    }
+    if (context->debugMode != DebugMode::DEBUG_OFF) {
+        shim::DeviceLog(3, "[jiuwen-shim] component debug info: " + debugInfo);
+    }
     return true;
 }
 
 namespace shim {
+
+std::shared_ptr<ComponentStreamScope> ContextStreamScope(const std::shared_ptr<RuntimeContext>& context)
+{
+    if (!context) return {};
+    auto it = context->context.find("_shim_stream_scope");
+    if (it == context->context.end()) return {};
+    const auto* value = std::get_if<std::shared_ptr<std::any>>(&it->second.getValue());
+    if (!value || !*value) return {};
+    auto scope = std::any_cast<std::shared_ptr<ComponentStreamScope>>(value->get());
+    return scope ? *scope : nullptr;
+}
 
 // ============================================================
 // RunState：thread_local 运行栈
 // ============================================================
 
 namespace {
-thread_local std::vector<RunState*>* g_runStack = nullptr;
-} // namespace
-
-RunState* CurrentRun()
-{
-    return (g_runStack != nullptr && !g_runStack->empty()) ? g_runStack->back() : nullptr;
+thread_local std::vector<RunState*> g_runStack;
+thread_local std::vector<ComponentStreamScope> g_componentStreamStack;
 }
 
-void PushRunState(RunState* state)
-{
-    if (g_runStack == nullptr) {
-        g_runStack = new std::vector<RunState*>();
-    }
-    g_runStack->push_back(state);
-}
+RunState* CurrentRun() { return g_runStack.empty() ? nullptr : g_runStack.back(); }
+void PushRunState(RunState* state) { g_runStack.push_back(state); }
+void PopRunState() { if (!g_runStack.empty()) g_runStack.pop_back(); }
 
-void PopRunState()
+const ComponentStreamScope* CurrentComponentStreamScope()
 {
-    if (g_runStack != nullptr && !g_runStack->empty()) {
-        g_runStack->pop_back();
+    return g_componentStreamStack.empty() ? nullptr : &g_componentStreamStack.back();
+}
+void PushComponentStreamScope(ComponentStreamScope scope) { g_componentStreamStack.push_back(std::move(scope)); }
+void PopComponentStreamScope()
+{
+    if (!g_componentStreamStack.empty()) {
+        ErasePendingInteractions(g_componentStreamStack.back().pendingInteractions);
+        g_componentStreamStack.pop_back();
     }
 }
+
+int32_t InteractionEmitTrampoline(void* userdata, openjiuwen_json_view event) try
+{
+    // userdata = 当前 ComponentStreamScope（WaitForUserInput 传入）。
+    // 事件已由 capi 侧包成旧协议形状 {"type":"interaction","data":{...}}
+    //（lib.rs openjiuwen_interaction_wait，inputType 已是数字字符串）。
+    // 这里：
+    // 1) 取 data.interactionId 登记 PendingInteractions —— SubmitUserInputResponse
+    //    据表路由回填，否则返回 13001（check.md P2c）；
+    // 2) 包成 StreamData（PARTIAL_CONTENT）投给消费方回调，对齐旧内核
+    //    “人机交互请求经流总线送达 UI”的通路。
+    const auto* scope = static_cast<const ComponentStreamScope*>(userdata);
+    if (scope == nullptr || !scope->emitter) {
+        return -1;
+    }
+    const std::string payload = ToString(event);
+    std::string interactionId;
+    try {
+        const nlohmann::json parsed = nlohmann::json::parse(payload);
+        if (parsed.is_object() && parsed.value("type", std::string()) == "interaction" &&
+            parsed.contains("data") && parsed["data"].is_object()) {
+            interactionId = parsed["data"].value("interactionId", std::string());
+        }
+    } catch (const std::exception&) {
+        // 非 JSON / 缺字段：不登记，事件仍按原样转发。
+    }
+    if (!interactionId.empty()) {
+        RegisterPendingInteraction(interactionId, scope->controller, scope->sessionId);
+        if (scope->execution) scope->execution->AddPending(interactionId);
+        else scope->pendingInteractions.push_back(interactionId);
+        if (scope->execution && scope->execution->cancelled) return 0;
+    }
+    auto data = std::make_shared<StreamData>();
+    data->modes = {StreamMode::OUTPUT};
+    data->code = static_cast<int>(StreamCode::PARTIAL_CONTENT);
+    data->payload = payload;
+    data->headers["sessionId"] = scope->sessionId;
+    if (!scope->agentId.empty()) {
+        data->headers["agentId"] = scope->agentId;
+    }
+    scope->emitter(data);
+    return 0;
+}
+catch (...) { return -1; }
 
 // ============================================================
 // AnyValue <-> JSON 编解码
@@ -497,11 +623,97 @@ static bool EvalBranchExpr(const std::string& rawExpr, const RunState& run)
     return false;
 }
 
+// 整串恰为一个 ${...} 引用（无第二个 ${）才解析；含引用字面量拼接的字符串
+// 不是绑定（对齐原版 ReferenceUtils::IsVariableReference 的整串匹配口径）。
+bool IsSingleReference(const std::string& expr)
+{
+    return expr.size() > 3 && expr.compare(0, 2, "${") == 0 && expr.back() == '}' &&
+           expr.find("${", 2) == std::string::npos;
+}
+
+// 容器内是否含引用（决定是否走重建路径；无引用的输入原 AnyValue 原样透传，
+// 避免类型折衷）。
+bool ContainsReference(const nlohmann::json& value)
+{
+    if (value.is_string()) {
+        return IsSingleReference(value.get_ref<const std::string&>());
+    }
+    if (value.is_array()) {
+        for (const auto& item : value) {
+            if (ContainsReference(item)) {
+                return true;
+            }
+        }
+        return false;
+    }
+    if (value.is_object()) {
+        for (auto it = value.begin(); it != value.end(); ++it) {
+            if (ContainsReference(it.value())) {
+                return true;
+            }
+        }
+        return false;
+    }
+    return false;
+}
+
+// 递归解析容器内的引用（原版 ReferenceUtils::ProcessAnyValue/ProcessMap/
+// ProcessVector 语义）：map/vector 下钻，字符串叶子整串是单个 ${...} 引用才
+// 按引用取值（保类型），其余叶子原样保留。例：{"params":{"id":"${previous.id}"}}
+// 的内层引用会被解析，而不是把引用字符串原样递给组件。
+nlohmann::json ResolveBindingJson(const nlohmann::json& value, const RunState& run)
+{
+    if (value.is_string()) {
+        const std::string& expr = value.get_ref<const std::string&>();
+        if (IsSingleReference(expr)) {
+            return ResolveRefJson(expr.substr(2, expr.size() - 3), run);
+        }
+        return value;
+    }
+    if (value.is_array()) {
+        nlohmann::json array = nlohmann::json::array();
+        for (const auto& item : value) {
+            array.push_back(ResolveBindingJson(item, run));
+        }
+        return array;
+    }
+    if (value.is_object()) {
+        nlohmann::json object = nlohmann::json::object();
+        for (auto it = value.begin(); it != value.end(); ++it) {
+            object[it.key()] = ResolveBindingJson(it.value(), run);
+        }
+        return object;
+    }
+    return value;
+}
+
+// 含引用容器解析后的重建：对象/数组回到原版生态容器类型（StringUnorderedMap /
+// VectorAnyValue，对齐原版 ProcessMap/ProcessVector 的重建口径），标量沿用
+// 既有 JsonToAnyValue。
+AnyValue JsonToTypedAnyValue(const nlohmann::json& value)
+{
+    if (value.is_object()) {
+        StringUnorderedMap map;
+        for (auto it = value.begin(); it != value.end(); ++it) {
+            map[it.key()] = JsonToTypedAnyValue(it.value());
+        }
+        return AnyValue(std::move(map));
+    }
+    if (value.is_array()) {
+        VectorAnyValue items;
+        items.reserve(value.size());
+        for (const auto& item : value) {
+            items.push_back(JsonToTypedAnyValue(item));
+        }
+        return AnyValue(std::move(items));
+    }
+    return JsonToAnyValue(value);
+}
+
 // 声明式输入的取值：单个 ${...} 引用按类型解析，其余按字面量字符串。
 static AnyValue ResolveBindingValue(const std::string& expr, const RunState& run)
 {
-    if (expr.size() > 3 && expr.compare(0, 2, "${") == 0 && expr.back() == '}' &&
-        expr.find("${", 2) == std::string::npos) {
+    if (IsSingleReference(expr)) {
         return JsonToAnyValue(ResolveRefJson(expr.substr(2, expr.size() - 3), run));
     }
     return AnyValue(expr);
@@ -519,7 +731,92 @@ struct ComponentTrampoline {
     std::string type; // 懒查 ComponentCreators()
     ComponentConfig config;
     std::mutex mutex;
-    std::unique_ptr<Component> instance; // 首次 run 创建，图内复用（对齐旧引擎）
+    std::shared_ptr<Component> instance;
+};
+
+class SubWorkflowComponent final : public Component {
+public:
+    explicit SubWorkflowComponent(const ComponentConfig& config) : Component(config) {}
+    ComponentResult Run(const ComponentIOInfos& inputs, const std::shared_ptr<RuntimeContext>& context) override
+    {
+        auto reference = AnyValueToJson(compConfig_.configs.fields.at("reference"));
+        auto id = reference.value("id", std::string());
+        std::function<std::shared_ptr<Workflow>()> creator;
+        {
+            std::lock_guard<std::mutex> lock(ShimMutex());
+            auto it = WorkflowCreators().find(id);
+            if (it != WorkflowCreators().end()) creator = it->second.creator;
+        }
+        if (!creator) return {-1, "sub-workflow is not registered: " + id, {}};
+        auto child = creator();
+        if (!child) return {-1, "sub-workflow creator returned null", {}};
+        auto version = reference.value("version", std::string());
+        if (!version.empty() && version != child->GetWorkflowConfig().version)
+            return {-1, "sub-workflow version is not registered", {}};
+        nlohmann::json userInputs = nlohmann::json::object();
+        for (const auto& entry : inputs) userInputs[entry.first] = AnyValueToJson(entry.second);
+        auto scope = *CurrentComponentStreamScope();
+        auto execution = CurrentRun()->execution;
+        auto depth = CurrentRun()->depth + 1;
+        // A nested Tokio runtime cannot be entered on the current runtime's
+        // thread. The child owns its graph, context and executor until joined.
+        auto result = std::async(std::launch::async, [=] {
+            return RunWorkflowShim(child, userInputs, context->agentId, context->agentName,
+                context->sessionId, scope.emitter, scope.controller, execution, depth, context);
+        }).get();
+        if (!result.ok) return {-1, result.error, {}};
+        ComponentResult output;
+        if (result.output.is_object()) {
+            for (auto it = result.output.begin(); it != result.output.end(); ++it)
+                output.componentOutput[it.key()] = JsonToAnyValue(it.value());
+        }
+        return output;
+    }
+};
+
+// Notify a cooperative host on timeout while its Run remains on the owning
+// thread. Always join the timer; never detach borrowed C++ callback state.
+class ComponentAttempt {
+public:
+    std::atomic<bool> timedOut{false};
+    ComponentAttempt(std::shared_ptr<Component> component, std::shared_ptr<WorkflowExecution> execution,
+                     double seconds, int attempt) : component_(std::move(component)), execution_(std::move(execution))
+    {
+        {
+            std::lock_guard<std::mutex> lock(execution_->mutex);
+            execution_->active.push_back(component_);
+        }
+        if (seconds > 0) timer_ = std::thread([this, seconds, attempt] {
+            std::unique_lock<std::mutex> lock(mutex_);
+            if (cv_.wait_for(lock, std::chrono::duration<double>(seconds), [this] { return done_; })) return;
+            timedOut = true;
+            lock.unlock();
+            try { component_->NotifyTimeout(attempt); } catch (...) { DeviceLog(5, "[jiuwen-shim] NotifyTimeout threw"); }
+            std::vector<std::string> requests;
+            { std::lock_guard<std::mutex> guard(execution_->mutex); requests = execution_->pending; }
+            for (const auto& id : requests) { ErrorSlot error; openjiuwen_interaction_cancel(Sv(id), error.ptr()); }
+        });
+    }
+    ~ComponentAttempt()
+    {
+        Finish();
+        std::lock_guard<std::mutex> lock(execution_->mutex);
+        auto& active = execution_->active;
+        active.erase(std::remove(active.begin(), active.end(), component_), active.end());
+    }
+    void Finish()
+    {
+        { std::lock_guard<std::mutex> lock(mutex_); done_ = true; }
+        cv_.notify_all();
+        if (timer_.joinable()) timer_.join();
+    }
+private:
+    std::shared_ptr<Component> component_;
+    std::shared_ptr<WorkflowExecution> execution_;
+    std::thread timer_;
+    std::mutex mutex_;
+    std::condition_variable cv_;
+    bool done_{false};
 };
 
 struct SwitchTrampoline {
@@ -542,35 +839,46 @@ openjiuwen_status ComponentRunTrampoline(void* userdata, openjiuwen_json_view in
                  "shim: component '" + self->nodeId + "' executed outside of a workflow run");
         return OPENJIUWEN_STATUS_CALLBACK_ERROR;
     }
-    // 1) 懒建组件实例（运行期才查注册表，对齐旧引擎“建图成功、缺类型跑时失败”）
-    if (self->instance == nullptr) {
-        ComponentCreatorFn creator;
-        {
-            std::lock_guard<std::mutex> lock(ShimMutex());
-            const auto it = ComponentCreators().find(self->type);
-            if (it != ComponentCreators().end()) {
-                creator = it->second.creator;
-            }
-        }
-        if (!creator) {
-            SetError(error, OPENJIUWEN_STATUS_CALLBACK_ERROR,
-                     "shim: component type '" + self->type + "' is not registered");
-            return OPENJIUWEN_STATUS_CALLBACK_ERROR;
-        }
-        self->instance = creator(self->config);
-        if (self->instance == nullptr) {
-            SetError(error, OPENJIUWEN_STATUS_CALLBACK_ERROR,
-                     "shim: creator for component type '" + self->type + "' returned null");
-            return OPENJIUWEN_STATUS_CALLBACK_ERROR;
-        }
-    }
-    // 2) 声明式输入解析
+    auto instance = run->components.at(self->nodeId);
+    // 2) 声明式输入解析（原版递归语义：顶层字符串与嵌套容器内的引用都解析；
+    //    无引用的容器原 AnyValue 原样透传，避免类型折衷）
     ComponentIOInfos ioInfos;
     for (const auto& entry : self->config.inputs) {
-        ioInfos[entry.first] = ResolveBindingValue(AnyValueToString(entry.second), *run);
+        auto value = AnyValueToJson(entry.second);
+        if (value.is_string()) {
+            ioInfos[entry.first] = ResolveBindingValue(value.get<std::string>(), *run);
+        } else if (ContainsReference(value)) {
+            ioInfos[entry.first] = JsonToTypedAnyValue(ResolveBindingJson(value, *run));
+        } else {
+            ioInfos[entry.first] = entry.second;
+        }
     }
     // 3) 执行 Run（RuntimeContext 来自本轮 RunState）
-    ComponentResult result = self->instance->Run(ioInfos, run->context);
+    ComponentResult result;
+    const auto& policy = self->config.configs.exceptionConfig;
+    for (int attempt = 0; attempt <= std::max(0, policy.retryTime); ++attempt) {
+        ComponentAttempt timer(instance, run->execution, policy.timeout, attempt + 1);
+        if (run->execution->cancelled) { result = {-1, "workflow cancelled", {}}; break; }
+        try { result = instance->Run(ioInfos, run->context); }
+        catch (const std::exception& ex) { result = {-1, ex.what(), {}}; }
+        catch (...) { result = {-1, "component callback threw", {}}; }
+        timer.Finish();
+        if (timer.timedOut) result = {-1, "component timed out", {}};
+        if (result.code == 0 || run->execution->cancelled) break;
+    }
+    const bool succeeded = result.code == 0;
+    if (run->execution->cancelled) result = {-1, "workflow cancelled", {}};
+    else if (result.code != 0 && policy.type == ExceptionHandleType::RETURN_DEFAULT) {
+        result.code = 0;
+        result.componentOutput = policy.defaultOutputs;
+    }
+    else if (result.code != 0 && policy.type == ExceptionHandleType::EXCEPTION_BRANCH)
+        result.code = 0;
+    if (policy.type != ExceptionHandleType::INTERRUPT) {
+        result.componentOutput["isSuccess"] = AnyValue(succeeded);
+        result.componentOutput["errorBody"] = JsonToAnyValue(nlohmann::json{
+            {"errorMessage", result.message}, {"errorCode", std::to_string(result.code)}});
+    }
     if (result.code != 0) {
         SetError(error, OPENJIUWEN_STATUS_CALLBACK_ERROR,
                  result.message.empty() ? ("shim: component '" + self->nodeId + "' Run failed") : result.message);
@@ -661,6 +969,29 @@ void DestroySwitchTrampoline(void* userdata)
 // 节点注册：ComponentConfig → capi workflow 节点 + trampoline 组件
 // ============================================================
 
+bool PrepareRunComponents(const std::vector<ComponentConfig>& configs, RunState& state, std::string& error)
+{
+    try {
+        for (const auto& config : configs) {
+            if (config.type == "jiuwen.switchCase" || config.type == "switchCase") continue;
+            ComponentCreatorFn creator;
+            if (config.type == "jiuwen.workflowComposite" || config.type == "workflowComposite") {
+                creator = [](const auto& cfg) { return std::make_unique<SubWorkflowComponent>(cfg); };
+            } else {
+                std::lock_guard<std::mutex> lock(ShimMutex());
+                auto it = ComponentCreators().find(config.type);
+                if (it != ComponentCreators().end()) creator = it->second.creator;
+            }
+            if (!creator) { error = "component type is not registered: " + config.type; return false; }
+            auto instance = creator(config);
+            if (!instance) { error = "component creator returned null: " + config.type; return false; }
+            state.components[config.id] = std::move(instance);
+        }
+        return true;
+    } catch (const std::exception& ex) { error = ex.what(); return false; }
+    catch (...) { error = "component creator threw"; return false; }
+}
+
 bool RegisterWorkflowNode(openjiuwen_workflow* workflow, const std::string& workflowId,
                           const ComponentConfig& config, std::vector<std::string>* registeredKeys,
                           std::string* error)
@@ -678,7 +1009,35 @@ bool RegisterWorkflowNode(openjiuwen_workflow* workflow, const std::string& work
         return fail("shim: component config has an empty id");
     }
     const bool isSwitch = (config.type == "jiuwen.switchCase" || config.type == "switchCase");
+    const bool isSubWorkflow =
+        (config.type == "jiuwen.workflowComposite" || config.type == "workflowComposite");
     const std::string registryKey = workflowId + "/" + config.id;
+
+    if (isSubWorkflow) {
+        // 子工作流节点（check.md P8）：原版 GraphEngine::CreateSubWorkflowComp
+        // 建的是 SubWorkflowComponent；capi 引擎对应 type=workflow 节点（按
+        // ref 从 workflow registry 递归执行）。子图 id 取
+        // configs.fields["reference"]["id"]（原版 SubWorkflowUtils 同款路径）。
+        std::string subWorkflowId;
+        const auto referenceIt = config.configs.fields.find("reference");
+        if (referenceIt != config.configs.fields.end()) {
+            const nlohmann::json reference = AnyValueToJson(referenceIt->second);
+            if (reference.is_object()) {
+                subWorkflowId = reference.value("id", std::string());
+            }
+        }
+        if (subWorkflowId.empty()) {
+            return fail("shim: sub-workflow component '" + config.id + "' has no reference.id");
+        }
+        // 子图可达性（AddSubWorkflow 同款语义：已注册通过 / 本地定义补
+        // 注册 / 未知 id 显式失败）。
+        if (!EnsureSubWorkflowRegistered(subWorkflowId)) {
+            return fail("shim: sub-workflow '" + subWorkflowId + "' referenced by '" + config.id +
+                        "' is not registered");
+        }
+        // Composite nodes use the C++ binding trampoline too: it creates a
+        // child context and records its output under the parent's node ID.
+    }
 
     openjiuwen_component_callbacks callbacks{};
     callbacks.struct_size = sizeof(callbacks);

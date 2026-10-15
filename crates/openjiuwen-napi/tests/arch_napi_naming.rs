@@ -209,6 +209,25 @@ fn crate_root() -> PathBuf {
     PathBuf::from(env!("CARGO_MANIFEST_DIR"))
 }
 
+/// 生成脚本的解释器：按 `python3` → `python` → `py` 探测第一个满足脚本需求的。
+/// 脚本 import tomllib（Python 3.11+ 才入 stdlib），故探测直接验证该依赖可导入
+/// ——只看 `--version` 会误选 3.10（能出版本号但跑脚本必挂），还会挡住后面
+/// 可用的高版本候选。Windows 的真实安装只提供 `python.exe`/`py.exe`，`python3`
+/// 是微软商店的别名占位 stub（rc=9009）；Linux/macOS 的 `python3` 排首位。
+fn python_command() -> std::process::Command {
+    for candidate in ["python3", "python", "py"] {
+        if let Ok(out) = std::process::Command::new(candidate)
+            .args(["-c", "import tomllib"])
+            .output()
+        {
+            if out.status.success() {
+                return std::process::Command::new(candidate);
+            }
+        }
+    }
+    std::process::Command::new("python3")
+}
+
 fn rs_files(dir: &Path, out: &mut Vec<PathBuf>) {
     for entry in fs::read_dir(dir).unwrap_or_else(|e| panic!("read_dir {}: {e}", dir.display())) {
         let path = entry.expect("dir entry").path();
@@ -957,7 +976,7 @@ fn manifest_knives_match_their_module_file() {
 /// 两份文件逐字节比对。**生成逻辑只有一份实现**（脚本里），本门禁只认它的退出码。
 #[test]
 fn repo_artifacts_are_the_full_tier_output() {
-    let out = std::process::Command::new("python3")
+    let out = python_command()
         .arg(GEN_SCRIPT)
         .arg("generate")
         .arg("--profile")
@@ -989,7 +1008,7 @@ fn generated_surfaces_match_every_tier() {
     let f = read_features();
     let mut bad = Vec::new();
     for tier in TIERS {
-        let out = std::process::Command::new("python3")
+        let out = python_command()
             .arg(GEN_SCRIPT)
             .arg("names")
             .arg("--profile")

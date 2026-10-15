@@ -68,8 +68,12 @@ impl InteractionBroker {
         if pending.session_id != session_id {
             return Err("interaction response session mismatch".to_string());
         }
+        // Agent match is enforced only when both sides carry an agent id.
+        // Tool-mediated waits (openjiuwen_tool_wait_for_user_input) register
+        // with an empty agent id because the C++ tool site cannot know it,
+        // while the reply always goes through the agent entry point.
         if let Some(agent_id) = agent_id {
-            if !agent_id.is_empty() && pending.agent_id != agent_id {
+            if !agent_id.is_empty() && !pending.agent_id.is_empty() && pending.agent_id != agent_id {
                 return Err("interaction response agent mismatch".to_string());
             }
         }

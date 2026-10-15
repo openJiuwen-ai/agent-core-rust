@@ -95,6 +95,45 @@ pub type OpenJiuwenToolInvokeFn = unsafe extern "C" fn(
 
 pub type OpenJiuwenUserdataDestroyFn = unsafe extern "C" fn(userdata: *mut c_void);
 
+/// Delivers one interaction event (JSON) back to the host during
+/// `openjiuwen_interaction_wait`. Return 0 on success, non-zero to fail the
+/// wait. The view is only valid for the duration of the call.
+pub type OpenJiuwenInteractionEmitFn =
+    unsafe extern "C" fn(userdata: *mut c_void, event: OpenJiuwenJsonView) -> i32;
+
+/// Host-side synchronous JSON call used by the model-provider / intent /
+/// agent-delegate registrations: takes a request JSON view and returns a
+/// response JSON string view. `data = null` (or an empty view) signals
+/// failure. The returned view only needs to stay valid until the call
+/// returns — the caller copies immediately. The binding is registered for
+/// the process lifetime (the kernel registries have no unregister path),
+/// which is also the safety contract for the raw `userdata`.
+pub type OpenJiuwenJsonCallFn =
+    unsafe extern "C" fn(userdata: *mut c_void, request: OpenJiuwenJsonView) -> OpenJiuwenStringView;
+
+/// Incremental-emit callback for the streaming model-provider entry.
+/// `content` is one UTF-8 delta, `index` the host chunk index (carried,
+/// currently unused by the kernel), `code` mirrors `jiuwen::StreamCode`
+/// (0 = PARTIAL_CONTENT, 1 = MESSAGE_END). The view is only valid for the
+/// duration of the call, which happens synchronously inside the host stream
+/// call on the calling thread.
+pub type OpenJiuwenStreamEmitFn = unsafe extern "C" fn(
+    userdata: *mut c_void,
+    content: OpenJiuwenStringView,
+    index: i32,
+    code: i32,
+);
+
+/// Streaming variant of [`OpenJiuwenJsonCallFn`]: same request wire and the
+/// same final `AssistantMessage` JSON return, plus incremental delivery via
+/// `emit` while the call runs (synchronously, on the calling thread).
+pub type OpenJiuwenJsonStreamCallFn = unsafe extern "C" fn(
+    userdata: *mut c_void,
+    request: OpenJiuwenJsonView,
+    emit: OpenJiuwenStreamEmitFn,
+    emit_userdata: *mut c_void,
+) -> OpenJiuwenStringView;
+
 pub type OpenJiuwenTraceFlushFn = unsafe extern "C" fn(
     userdata: *mut c_void,
     task_id: OpenJiuwenStringView,
