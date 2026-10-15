@@ -209,6 +209,21 @@ fn crate_root() -> PathBuf {
     PathBuf::from(env!("CARGO_MANIFEST_DIR"))
 }
 
+/// 生成脚本的解释器：按 `python3` → `python` → `py` 探测第一个真实可用的。
+/// Windows 的真实安装只提供 `python.exe`/`py.exe`，`python3` 是微软商店的
+/// 别名占位 stub（执行即 "Python was not found"，rc=9009）；Linux/macOS 的
+/// `python3` 排首位保证行为不变。
+fn python_command() -> std::process::Command {
+    for candidate in ["python3", "python", "py"] {
+        if let Ok(out) = std::process::Command::new(candidate).arg("--version").output() {
+            if out.status.success() {
+                return std::process::Command::new(candidate);
+            }
+        }
+    }
+    std::process::Command::new("python3")
+}
+
 fn rs_files(dir: &Path, out: &mut Vec<PathBuf>) {
     for entry in fs::read_dir(dir).unwrap_or_else(|e| panic!("read_dir {}: {e}", dir.display())) {
         let path = entry.expect("dir entry").path();
@@ -957,7 +972,7 @@ fn manifest_knives_match_their_module_file() {
 /// 两份文件逐字节比对。**生成逻辑只有一份实现**（脚本里），本门禁只认它的退出码。
 #[test]
 fn repo_artifacts_are_the_full_tier_output() {
-    let out = std::process::Command::new("python3")
+    let out = python_command()
         .arg(GEN_SCRIPT)
         .arg("generate")
         .arg("--profile")
@@ -989,7 +1004,7 @@ fn generated_surfaces_match_every_tier() {
     let f = read_features();
     let mut bad = Vec::new();
     for tier in TIERS {
-        let out = std::process::Command::new("python3")
+        let out = python_command()
             .arg(GEN_SCRIPT)
             .arg("names")
             .arg("--profile")
