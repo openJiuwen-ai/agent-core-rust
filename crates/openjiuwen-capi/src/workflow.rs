@@ -88,9 +88,7 @@ use std::sync::{Arc, Mutex};
 
 use async_trait::async_trait;
 use openjiuwen_core::common::exception::{build_error, BaseError, StatusCode};
-use openjiuwen_core::graph::executable::Router;
-use openjiuwen_core::graph::pregel::router::Selector;
-use openjiuwen_core::graph::EdgeSource;
+use openjiuwen_core::graph::{EdgeSource, Router, Selector};
 use openjiuwen_core::runner::Runner;
 use openjiuwen_core::workflow::{
     AddWorkflowCompArgs, CallbackComponent, Workflow, WorkflowCard, WorkflowNodeBody,

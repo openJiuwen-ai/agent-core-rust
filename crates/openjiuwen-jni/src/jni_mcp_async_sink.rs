@@ -11,7 +11,7 @@ use std::sync::Arc;
 use jni::objects::{GlobalRef, JObject, JValue};
 use jni::JNIEnv;
 use openjiuwen_core::common::exception::BaseError;
-use openjiuwen_core::duplexagent::async_tasks::api::mcp_async_task_result_sink::McpAsyncTaskResultSink;
+use openjiuwen_core::duplexagent::async_tasks::McpAsyncTaskResultSink;
 use serde_json::Value;
 
 use openjiuwen_core::duplexagent::agent_registry::get_duplex_react_agent;

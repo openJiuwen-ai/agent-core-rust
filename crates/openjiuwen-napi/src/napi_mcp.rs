@@ -23,6 +23,11 @@ use std::sync::{Arc, Mutex};
 // read as i32 from ArkTS then cast to f32).
 #[cfg_attr(not(target_env = "ohos"), allow(unused_imports))]
 use openjiuwen_core::tools::{McpClient, McpServerConfig};
+// `task_support_from_tool_map` 是 core **`tools-mcp` 刀**的门面项（`tools.rs:57`
+// 随该刀 `#[cfg]`）——**NB7 把 `toolGetTaskSupport` 从底座文件 `napi_tools.rs`
+// 移到本文件**，正是因为底座不该带 `tools-mcp`（否则每一档都要背 MCP 栈）。
+#[cfg_attr(not(target_env = "ohos"), allow(unused_imports))]
+use openjiuwen_core::tools::task_support_from_tool_map;
 // `McpTool` is consumed only by the ohos-gated `mcp_attach_to_agent_cb` to
 // wrap each listed MCP tool as a `Tool` and register it on the agent.
 #[cfg_attr(not(target_env = "ohos"), allow(unused_imports))]
@@ -94,18 +99,44 @@ pub(crate) fn clear_mcp_registry() -> usize {
     n
 }
 
-/// Map a `BaseError` to the boundary-error JSON string the helpers emit, so
-/// the ohos callbacks return a uniform shape. (Host-testable — the contract
-/// ArkTS parses.) `code` is `120100` (handle-not-found / call-failed — in
-/// lockstep with sysop/runner).
+/// Build the boundary-error JSON string the MCP callbacks emit, so the ohos
+/// surface returns a uniform shape. (Host-testable — the contract ArkTS parses.)
+///
+/// `code` is `ERR_MCP_HANDLE` (`121100`, the model/mcp/tool segment). **Before
+/// B01 this helper hard-coded `120100`**, which aliased 「agent 句柄不存在」 —
+/// the renumber recorded in spec §7.4 lives here, since every MCP error path
+/// funnels through this one function.
 #[cfg_attr(not(target_env = "ohos"), allow(dead_code))]
 pub(crate) fn mcp_err_json(msg: &str) -> String {
+    mcp_err_json_with(msg, crate::napi_error_codes::ERR_MCP_HANDLE)
+}
+
+/// [`mcp_err_json`] with an explicit B-class code — for the two MCP paths whose
+/// failure is **agent**-domain (`mcpAttachToAgent` looking up the ReAct agent):
+/// those must report `120100`, not the MCP segment's `121100`.
+#[cfg_attr(not(target_env = "ohos"), allow(dead_code))]
+pub(crate) fn mcp_err_json_with(msg: &str, code: i32) -> String {
     let error = serde_json::json!({
-        "code": 120100,
+        "code": code,
         "message": msg,
         "result_type": "error",
     });
-    serde_json::to_string(&error).unwrap_or_else(|_| r#"{"code":120100,"message":"","result_type":"error"}"#.to_string())
+    // Fallback mirrors the shape with the same code (serde on a flat object
+    // cannot realistically fail, but the branch must not lie about the code).
+    serde_json::to_string(&error)
+        .unwrap_or_else(|_| format!(r#"{{"code":{code},"message":"","result_type":"error"}}"#))
+}
+
+/// The task-support mode an MCP tool map declares — core's own parser, whose
+/// wire strings are `required` / `optional` / `forbidden`.
+///
+/// **NB7 移入本文件**（随 `tools` 刀）：它读的 `task_support_from_tool_map` 是
+/// core 的 `tools-mcp` 面；留在底座 `napi_tools.rs` 会让**每一档**都必须带
+/// core `tools-mcp`（`l0` 的语义是「不带 MCP」）。面名/签名不动，只换归属刀
+/// （`surfaces.toml` 同步改 `toolGetTaskSupport = "tools"`）。
+#[cfg_attr(not(target_env = "ohos"), allow(dead_code))]
+pub(crate) fn task_support_str(tool_map: &serde_json::Value) -> &'static str {
+    task_support_from_tool_map(tool_map).as_str()
 }
 
 // ============================================================
@@ -157,10 +188,33 @@ mod tests {
     fn mcp_err_json_has_three_keys() {
         let json = mcp_err_json("boom");
         let v: serde_json::Value = serde_json::from_str(&json).unwrap();
-        assert_eq!(v["code"], 120100);
+        assert_eq!(v["code"], 121100);
         assert_eq!(v["result_type"], "error");
         assert_eq!(v["message"], "boom");
         assert_eq!(v.as_object().unwrap().len(), 3);
+    }
+
+    /// NB7 从 `napi_tools.rs` 随面搬来（同一组用例，判定不变）。
+    #[test]
+    fn task_support_reads_execution_task_support() {
+        assert_eq!(
+            task_support_str(&serde_json::json!({"execution": {"taskSupport": "optional"}})),
+            "optional"
+        );
+        assert_eq!(
+            task_support_str(&serde_json::json!({"execution": {"task_support": "REQUIRED"}})),
+            "required"
+        );
+        // Blank / absent / nonsense all collapse to `forbidden` (core's rule).
+        assert_eq!(task_support_str(&serde_json::json!({})), "forbidden");
+        assert_eq!(
+            task_support_str(&serde_json::json!({"execution": {"taskSupport": ""}})),
+            "forbidden"
+        );
+        assert_eq!(
+            task_support_str(&serde_json::json!({"execution": {"taskSupport": "weird"}})),
+            "forbidden"
+        );
     }
 }
 
@@ -178,10 +232,14 @@ use crate::{
     napi_create_int64, napi_get_cb_info, napi_get_value_int32, napi_callback_info, napi_env,
     napi_value, napi_status,
 };
-use crate::helpers::{extract_string, new_string};
+use crate::napi_helpers::{extract_string, napi_error_json, napi_ok_json, new_string};
 use crate::TOKIO_RUNTIME;
 
-const ERR_HANDLE: i32 = 120100;
+/// Standard payload error (missing / unusable argument) — tools-segment code
+/// `121101`，与它原来的宿主 `napi_tools.rs` 同一码（NB7 随面搬来）。
+unsafe fn payload_error(env: napi_env, message: &str) -> napi_value {
+    napi_error_json(env, message, crate::napi_error_codes::ERR_TOOL_PAYLOAD)
+}
 
 /// Read up to `N` positional args from cb_info (same helper as sysop).
 unsafe fn read_args(env: napi_env, info: napi_callback_info, argv: &mut [napi_value]) -> usize {
@@ -446,8 +504,14 @@ pub unsafe extern "C" fn mcp_attach_to_agent_cb(
     let Some(client) = mcp_get(h) else {
         return new_string(env, &mcp_err_json("MCP client not found"));
     };
-    let Some(agent_arc) = crate::registry::get_react_agent(&agent_id) else {
-        return new_string(env, &mcp_err_json(&format!("Agent {} not found", agent_id)));
+    let Some(agent_arc) = crate::napi_registry_react::get_react_agent(&agent_id) else {
+        return new_string(
+            env,
+            &mcp_err_json_with(
+                &format!("Agent {} not found", agent_id),
+                crate::napi_error_codes::ERR_AGENT_NOT_FOUND,
+            ),
+        );
     };
 
     // Phase 1 (async, on the runtime): connect + list tools. We collect the
@@ -488,14 +552,14 @@ pub unsafe extern "C" fn mcp_attach_to_agent_cb(
         } else {
             card.server_name.clone()
         };
-        let tool_id = format!("{}.{}.{}", sid, card.server_name, card.name);
+        let tool_id = format!("{}.{}.{}", sid, card.server_name, card.name());
         let mcp_tool = McpTool::new(Arc::clone(&client), card.clone(), tool_id, None);
         let mut agent = agent_arc.blocking_lock();
         agent.ability_manager_mut().add_tool(Arc::new(mcp_tool) as Arc<dyn Tool>);
         drop(agent);
         attached.push(serde_json::json!({
-            "name": card.name,
-            "description": card.description,
+            "name": card.name(),
+            "description": card.description(),
         }));
     }
 
@@ -583,8 +647,11 @@ pub unsafe extern "C" fn mcp_attach_to_agent_async_cb(
         );
         return new_string(env, r#"{"result_type":"started"}"#);
     };
-    let Some(agent_arc) = crate::registry::get_react_agent(&agent_id) else {
-        let err = mcp_err_json(&format!("Agent {} not found", agent_id));
+    let Some(agent_arc) = crate::napi_registry_react::get_react_agent(&agent_id) else {
+        let err = mcp_err_json_with(
+            &format!("Agent {} not found", agent_id),
+            crate::napi_error_codes::ERR_AGENT_NOT_FOUND,
+        );
         let _ = crate::napi_call_function(
             env,
             {
@@ -631,7 +698,7 @@ pub unsafe extern "C" fn mcp_attach_to_agent_async_cb(
     // Uses async `lock().await` so no thread is blocked — critical to stay off
     // the OHOS ANR threshold. The tsfn handle is `Copy` + `Send`; it crosses the
     // `.await` boundary ONLY via the `deliver_mcp_summary` helper (which wraps
-    // the raw pointer in a `SendPtr`, exactly like `napi_stream::enqueue_nonblock-
+    // the raw pointer in a `SendPtr`, exactly like `napi_agent_stream::enqueue_nonblock-
     // ing`), so the spawn future stays `Send`. The raw `tsfn.0` is touched solely
     // in the non-`await` release call below (mirrors the stream path).
     crate::TOKIO_RUNTIME.spawn(async move {
@@ -650,7 +717,7 @@ pub unsafe extern "C" fn mcp_attach_to_agent_async_cb(
 
 /// Deliver the summary JSON to `onDone` via the tsfn without blocking the
 /// worker: nonblocking call, retry on queue-full (yields to let the main
-/// thread drain). Mirrors `napi_stream::enqueue_nonblocking` (the only legal
+/// thread drain). Mirrors `napi_agent_stream::enqueue_nonblocking` (the only legal
 /// way to touch a raw tsfn pointer across an `.await` is to wrap it in a
 /// `Send` newtype like `SendPtr`). The heap `Box<String>` transfers to the
 /// tsfn machinery on success (freed by `mcp_attach_call_js_cb`); on queue-full
@@ -683,7 +750,7 @@ async fn deliver_mcp_summary(tsfn: crate::NapiThreadsafeFunction, summary: Strin
 /// `String` in-flight to the tsfn. The pointer is moved into the tsfn machinery
 /// on a successful `napi_call_threadsafe_function` (freed by
 /// `mcp_attach_call_js_cb`); until then it stays privately owned and may cross
-/// an `.await` in the retry loop. Mirrors `napi_stream::SendPtr`.
+/// an `.await` in the retry loop. Mirrors `napi_agent_stream::SendPtr`.
 #[cfg(target_env = "ohos")]
 struct SendPtr(*mut c_void);
 #[cfg(target_env = "ohos")]
@@ -721,7 +788,7 @@ async fn attach_mcp_tools_async(
         } else {
             card.server_name.clone()
         };
-        let tool_id = format!("{}.{}.{}", sid, card.server_name, card.name);
+        let tool_id = format!("{}.{}.{}", sid, card.server_name, card.name());
         let mcp_tool = McpTool::new(Arc::clone(&client), card.clone(), tool_id, None);
         // Async lock — does NOT block any thread (vs the sync path's
         // blocking_lock, which would freeze the ArkTS main thread).
@@ -729,12 +796,36 @@ async fn attach_mcp_tools_async(
         agent.ability_manager_mut().add_tool(Arc::new(mcp_tool) as Arc<dyn Tool>);
         drop(agent);
         attached.push(serde_json::json!({
-            "name": card.name,
-            "description": card.description,
+            "name": card.name(),
+            "description": card.description(),
         }));
     }
     let summary = serde_json::json!({ "server_id": server_id, "attached": attached });
     serde_json::to_string(&summary).unwrap_or_else(|_| "{}".to_string())
+}
+
+/// `toolGetTaskSupport(toolMapJson) -> "required"|"optional"|"forbidden"`.
+///
+/// Reads the `execution.taskSupport` an MCP server declares for a tool, using
+/// core's parser (which also accepts the `task_support` spelling and the
+/// `_meta.execution` nesting). A blank / absent / unrecognized value yields
+/// `"forbidden"`, exactly as core does.
+///
+/// **NB7 从 `napi_tools.rs` 移入**（面名与签名不变，归属刀由底座改为 `tools`）。
+pub unsafe extern "C" fn tool_get_task_support_cb(
+    env: napi_env,
+    info: crate::napi_callback_info,
+) -> napi_value {
+    let mut argv: [napi_value; 1] = [std::ptr::null_mut(); 1];
+    let argc = read_args(env, info, &mut argv);
+    if argc < 1 {
+        return payload_error(env, "toolGetTaskSupport requires (toolMapJson)");
+    }
+    let raw = extract_string(env, argv[0]);
+    let Ok(tool_map) = serde_json::from_str::<serde_json::Value>(&raw) else {
+        return payload_error(env, "toolGetTaskSupport: toolMapJson is not valid JSON");
+    };
+    napi_ok_json(env, &serde_json::Value::String(task_support_str(&tool_map).to_string()))
 }
 } // end mod napi_mcp_surface (ohos-gated)
 
@@ -767,5 +858,10 @@ pub fn mcp_property_descriptors() -> Vec<crate::napi_property_descriptor> {
         method!("mcpDestroy", napi_mcp_surface::mcp_destroy_cb),
         method!("mcpAttachToAgent", napi_mcp_surface::mcp_attach_to_agent_cb),
         method!("mcpAttachToAgentAsync", napi_mcp_surface::mcp_attach_to_agent_async_cb),
+        // NB7：本面随 `tools` 刀从 `napi_tools.rs`（底座）搬来。
+        method!(
+            "toolGetTaskSupport",
+            napi_mcp_surface::tool_get_task_support_cb
+        ),
     ]
 }

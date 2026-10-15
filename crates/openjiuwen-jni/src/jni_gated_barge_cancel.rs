@@ -12,8 +12,8 @@ use jni::sys::jstring;
 use jni::JNIEnv;
 use serde_json::Value;
 
-use openjiuwen_core::duplexagent::schema::gated_tool_call::GatedToolCall;
-use openjiuwen_core::duplexagent::schema::gated_tool_call_registry::default_registry;
+use openjiuwen_core::duplexagent::schema::GatedToolCall;
+use openjiuwen_core::duplexagent::schema::default_registry;
 
 use crate::helpers::*;
 use crate::jni_context_engine::lookup_context;
@@ -276,7 +276,7 @@ pub extern "system" fn gb_native_remote_delegation_progress_query(
     stage: JString,
     mcp_task_id: JString,
 ) -> jstring {
-    use openjiuwen_core::duplexagent::schema::remote_delegation_progress_payload::RemoteDelegationProgressPayload;
+    use openjiuwen_core::duplexagent::schema::RemoteDelegationProgressPayload;
     let tool_name = extract_jstring(&mut env, tool_name);
     let message = extract_jstring(&mut env, message);
     let stage = extract_jstring(&mut env, stage);
@@ -302,7 +302,7 @@ pub extern "system" fn gb_native_mcp_async_task_progress_query(
     stage: JString,
     mcp_task_id: JString,
 ) -> jstring {
-    use openjiuwen_core::duplexagent::async_tasks::api::mcp_async_task_progress_payload::McpAsyncTaskProgressPayload;
+    use openjiuwen_core::duplexagent::async_tasks::McpAsyncTaskProgressPayload;
     let message = extract_jstring(&mut env, message);
     let stage = extract_jstring(&mut env, stage);
     let mcp_task_id = extract_jstring(&mut env, mcp_task_id);
@@ -357,7 +357,9 @@ pub extern "system" fn gb_native_close_call_with_cancel_mock(
 /// Register native methods on `JNI_OnLoad`.
 fn gb_native_set_release_timeout_ms(_env: &mut JNIEnv, _obj: JObject, timeout_ms: jlong) {
     if timeout_ms >= 0 {
-        openjiuwen_core::duplexagent::schema::gated_tool_call_keys::GatedToolCallKeys::set_release_timeout_override_ms(timeout_ms as u64);
+        openjiuwen_core::duplexagent::schema::GatedToolCallKeys::set_release_timeout_override_ms(
+            timeout_ms as u64,
+        );
     }
 }
 
@@ -493,8 +495,8 @@ fn close_call_with_cancel_mock(
         Some(e) => e,
         None => return false,
     };
-    use openjiuwen_core::duplexagent::schema::in_flight_delegation_keys::InFlightDelegationKeys;
-    use openjiuwen_core::duplexagent::ua::ua_commit_helper::commit_ta_pair;
+    use openjiuwen_core::duplexagent::schema::InFlightDelegationKeys;
+    use openjiuwen_core::duplexagent::ua::commit_ta_pair;
     use openjiuwen_core::models::BaseMessage;
     // Mirror Java `GatedToolBargeCancelSupport.GATED_CANCEL_METADATA_KEY`.
     const GATED_CANCEL_METADATA_KEY: &str = "gated_cancel";

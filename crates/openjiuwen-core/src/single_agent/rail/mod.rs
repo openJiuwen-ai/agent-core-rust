@@ -38,10 +38,18 @@ use std::collections::HashMap;
 use async_trait::async_trait;
 use serde::{Deserialize, Serialize};
 
-use crate::tools::tool_card::ToolCard;
+use crate::single_agent::prompt_builder::PromptSection;
+use crate::tools::tool_card::{Tool, ToolCard};
 
+// 随 `memory-external` 刀（§3.2）：本 rail 的构造子收 `Arc<dyn MemoryProvider>`，
+// 而该 trait 在 `crate::memory::external`（即 `memory-external` 刀）。关刀后
+// `MemoryRail` 整块出图（L0 无 memory，故无此 rail）。
+#[cfg(feature = "memory-external")]
+mod memory_rail;
 mod tool_call_inputs_with_meta;
 
+#[cfg(feature = "memory-external")]
+pub use memory_rail::MemoryRail;
 pub use tool_call_inputs_with_meta::ToolCallInputsWithMeta;
 
 // ---------------------------------------------------------------------------
@@ -204,6 +212,14 @@ pub trait AgentRef: Send + Sync {
     /// `agent instanceof DuplexHostAgent host ? host : null`. The
     /// background-delegation publisher uses this to resolve the host's
     /// `DuplexControllerApi` from `ctx.agent`.
+    ///
+    /// 2026-10-10（`E3/C1`）：本方法是 `AgentRef` 上**唯一**让第 4 层
+    /// `single_agent` 命名 `crate::duplexagent` 的地方——9 个调用点全在
+    /// duplexagent 内（P5 起随 `pub mod duplexagent;` 整模块门控，无需各自 cfg），
+    /// 并与 `DuplexHostAgent::as_agent_ref` 互为 Java `instanceof` 的两半。门在
+    /// `duplex_agent` feature 之后：关掉这一刀时本方法连同其唯一 override 一起消失，
+    /// 本层不再出现 `duplexagent` 的名字。默认开启，因此调用点零改动。
+    #[cfg(feature = "duplex_agent")]
     fn as_duplex_host_agent(&self) -> Option<&dyn crate::duplexagent::base::DuplexHostAgent> {
         None
     }
@@ -451,6 +467,24 @@ pub trait AgentRail: Send + Sync {
     /// Mirrors Java `getTools()`.
     fn tools(&self) -> Vec<ToolCard> {
         Vec::new()
+    }
+
+    /// Executable tool instances owned by this rail.
+    fn tool_instances(&self) -> Vec<std::sync::Arc<dyn Tool>> {
+        Vec::new()
+    }
+
+    /// Static prompt sections contributed by this rail at registration time.
+    fn prompt_sections(&self) -> Vec<PromptSection> {
+        Vec::new()
+    }
+
+    /// Section names to remove when this rail is unregistered.
+    fn prompt_section_names(&self) -> Vec<String> {
+        self.prompt_sections()
+            .into_iter()
+            .map(|section| section.name)
+            .collect()
     }
 
     /// Lifecycle hook invoked on registration. Mirrors Java `init(agent)`.

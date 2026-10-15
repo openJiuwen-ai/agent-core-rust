@@ -42,20 +42,54 @@
 //! | [`workspace_view`] | harness `workspace.py` (face 9, mirrored) |
 //! | `testing` | `tests/unit_tests/core/memory/lite/conftest.py` (test-only) |
 
-pub mod coding_memory_tool_context;
-pub mod coding_memory_tool_ops;
+// —— 2026-10-11（C12 门面收窄）：**组内平铺** ——
+//
+// 十五个子模块转 `pub(crate)`，对外只走下方 `pub use` 清单（按清单文档 §3.2 ⑤
+// 表的 Python 消费项，`openjiuwen.core.memory.lite.*`）。crate 内深路径不变。
+//
+// 唯一保留 `pub mod` 的两个是 `memory_tools` / `coding_memory_tools`：两族**各有一个
+// 同名入口** `init_memory_manager_async`（Python 侧就是两个不同模块的入口
+// `memory_tools.init_memory_manager_async` / `coding_memory_tools.init_memory_manager_async`），
+// 平铺到组根会撞名 ⇒ 按 Python 的形状保留这两个模块名（即这两族的消费面本就是
+// 「模块 + 函数集」，不适用平铺）。
+pub(crate) mod coding_memory_tool_context;
+pub(crate) mod coding_memory_tool_ops;
 pub mod coding_memory_tools;
-pub mod config;
-pub mod conflict_types;
-pub mod embeddings;
-pub mod frontmatter;
-pub mod internal;
-pub mod manager;
-pub mod memory_tool_context;
-pub mod memory_tool_context_base;
-pub mod memory_tool_ops;
+pub(crate) mod config;
+pub(crate) mod conflict_types;
+pub(crate) mod embeddings;
+pub(crate) mod frontmatter;
+pub(crate) mod internal;
+pub(crate) mod manager;
+pub(crate) mod memory_tool_context;
+pub(crate) mod memory_tool_context_base;
+pub(crate) mod memory_tool_ops;
 pub mod memory_tools;
 #[cfg(test)]
-pub mod testing;
-pub mod types;
-pub mod workspace_view;
+pub(crate) mod testing;
+pub(crate) mod types;
+pub(crate) mod workspace_view;
+
+// —— 组内平铺 ——
+pub use coding_memory_tool_context::CodingMemoryToolContext;
+pub use coding_memory_tool_ops::{validate_coding_memory_path, MAX_INDEX_LINES};
+pub use config::{
+    is_memory_enabled, CacheSettings, ChunkingSettings, HybridSettings, MemorySettings,
+    QuerySettings, StoreSettings, StoreToggle, SyncSettings,
+};
+pub use conflict_types::{WriteMode, WriteResult};
+pub use embeddings::{
+    resolve_embedding_config_from_env, EmbeddingProvider, OpenAICompatibleEmbeddingProvider,
+};
+pub use frontmatter::{
+    enrich_frontmatter, parse_frontmatter, rebuild_content_with_frontmatter, validate_frontmatter,
+    Frontmatter,
+};
+pub use manager::{
+    MemoryIndexManager, MemoryManagerCache, MemoryManagerParams, SearchOptions, SearchResult,
+};
+pub use memory_tool_context::MemoryToolContext;
+pub use memory_tool_context_base::LiteMemoryToolContextBase;
+pub use memory_tool_ops::validate_memory_path;
+pub use types::MemoryChunk;
+pub use workspace_view::WorkspaceView;

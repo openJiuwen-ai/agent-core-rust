@@ -8,9 +8,9 @@ use jni::JNIEnv;
 use serde_json::{json, Map, Value};
 
 use openjiuwen_core::controller::Task;
-use openjiuwen_core::duplexagent::matcher::match_context::MatchContext;
-use openjiuwen_core::duplexagent::matcher::match_result::MatchResult;
-use openjiuwen_core::duplexagent::matcher::task_matcher::TaskMatcher;
+use openjiuwen_core::duplexagent::matcher::MatchContext;
+use openjiuwen_core::duplexagent::matcher::MatchResult;
+use openjiuwen_core::duplexagent::matcher::TaskMatcher;
 use openjiuwen_core::models::ToolCall;
 use openjiuwen_core::session::AgentSessionApi;
 

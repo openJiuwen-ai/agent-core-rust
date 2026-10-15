@@ -17,8 +17,11 @@ use crate::common::runner_config::{get_runner_config, set_runner_config, RunnerC
 use crate::store::checkpoint::{
     get_default_checkpointer, set_default_checkpointer, CheckpointerFactory,
 };
+#[cfg(feature = "multi_agent")]
 use crate::multi_agent::team::BaseTeam;
+#[cfg(feature = "multi_agent")]
 use crate::multi_agent::team_runtime::TeamRuntime;
+#[cfg(feature = "multi_agent")]
 use crate::session::agent_team::TeamSession;
 use crate::session::session::Session;
 use crate::session::stream::OutputSchema;
@@ -423,6 +426,14 @@ impl Runner {
         ))
     }
 
+}
+
+// ---- Team dispatch — 整块随 `multi_agent` 刀（§4.1）------------------------
+//
+// 单独 `impl` 块以便一次性 cfg（同 `resource.rs` 的团队面与 MCP 面）。关刀后
+// `Runner` 不再有团队面，L0/L1 出图；FFI 与集成测试走 `l2`/`full`，不受影响。
+#[cfg(feature = "multi_agent")]
+impl Runner {
     // ---- Team dispatch (mirrors Runner.runAgentTeam(base=True)) -----------
     //
     // Replaces the two `ConfigError` stubs (plan §9.2). The names stay
@@ -527,6 +538,7 @@ impl Runner {
 
 /// How a `run_agent_group*` call identifies the team to run (Python
 /// `Union[str, BaseTeam]`, mirrors [`AgentRef`]).
+#[cfg(feature = "multi_agent")]
 pub enum TeamRef {
     /// Registered team id (resolved via the `ResourceMgr` agent-group slot).
     Id(String),
@@ -534,6 +546,7 @@ pub enum TeamRef {
     Instance(Box<dyn BaseTeam>),
 }
 
+#[cfg(feature = "multi_agent")]
 impl TeamRef {
     /// Python `_prepare_base_team`: a `str` resolves through the resource
     /// manager, a `BaseTeam` is returned as-is, anything else raises
@@ -562,6 +575,7 @@ impl TeamRef {
 /// How a `run_agent_group*` call identifies the session to run under (Python
 /// `_create_agent_team_session`'s `None | str | AgentTeamSession | AgentSession`
 /// union,提成显式枚举).
+#[cfg(feature = "multi_agent")]
 pub enum TeamSessionRef {
     /// A caller-owned team session, reused as-is.
     Team(Arc<TeamSession>),
@@ -585,6 +599,7 @@ pub enum TeamSessionRef {
 /// the reused session keeps whatever flag it was built with; the default from
 /// [`create_agent_team_session`](crate::session::create_agent_team_session) is
 /// already `true`, so this only differs for a caller-built `false` session.
+#[cfg(feature = "multi_agent")]
 fn runner_team_session(session: Option<TeamSessionRef>) -> Arc<TeamSession> {
     match session {
         Some(TeamSessionRef::Team(session)) => session,
@@ -614,6 +629,7 @@ fn runner_team_session(session: Option<TeamSessionRef>) -> Arc<TeamSession> {
 /// Python guards both with `getattr(team, "runtime", None)`; a Rust team always
 /// owns a `TeamCore` and therefore always has a runtime, so the guard has no
 /// counterpart.
+#[cfg(feature = "multi_agent")]
 async fn start_team_session(
     runtime: &Arc<TeamRuntime>,
     session: &Arc<TeamSession>,

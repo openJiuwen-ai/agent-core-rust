@@ -14,7 +14,7 @@ use std::sync::Arc;
 use jni::objects::{JObject, JString, JValue};
 use jni::JNIEnv;
 use openjiuwen_core::context::SessionHistoryLoader;
-use openjiuwen_core::duplexagent::schema::synthetic_ta_content::{
+use openjiuwen_core::duplexagent::schema::{
     DefaultInFlightPlaceholderFormatter, InFlightPlaceholderContent, InFlightPlaceholderFormatter,
 };
 use openjiuwen_core::models::BaseMessage;

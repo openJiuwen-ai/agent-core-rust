@@ -48,7 +48,8 @@
 //! the storage mechanism is — `structure-rules` §7.2. `memory` consumes them
 //! from there (L2 → L1).
 //! The other two edges stay here: [`memory_events`] and
-//! [`lite::workspace_view`].
+//! `lite::workspace_view`（`lite` 随 `memory-lite` 刀出图，故此处用代码体
+//! 而非 intra-doc 链接）。
 //!
 //! Two faces are *not* in `crate::store`, deliberately: the graph engine's
 //! `MemoryGraphStore` is graph-only vocabulary and stays in [`graph`] (W batch
@@ -74,11 +75,50 @@
 //! Y22–Y24 added the "X 适配层": the [`dreaming`] scheduler and [`external`]'s
 //! two providers.
 
+// ===========================================================================
+//  对外面（2026-10-11，C12 门面收窄）
+// ===========================================================================
+//
+// 形态：**5 个引擎级分组命名空间 + 根 3 项**（清单文档 §3.2 ⑤ 门面形态建议）。
+// 各组**内部子模块一律 `pub(crate)`、组内平铺**（平铺清单写在各组 `mod.rs`）——
+// 这是 `agents::rail` / `agents::skills` 那种「保留分组」形态的放大版：全平铺到
+// `memory::` 根不现实（Python 消费面跨 40+ 子模块、~150 符号），按引擎分组既收窄
+// 深路径，又与 Python 消费侧的心智模型一致。
+//
+// 本模块**零 FFI 消费方**（`openjiuwen_core::memory` 在全仓非 core 目录零命中，
+// harness / workspace 测试亦零），故这是「按 Python 消费面**预防性**收口」，
+// 不是被动响应某个真实 crate；对外项只增不减地按 §3.2 ⑤ 表推导。
+//
+// | 对外路径 | 形态 | 内含 |
+// |---|---|---|
+// | `memory::long_term` | 分组（组内平铺） | 长期记忆引擎 |
+// | `memory::graph` | 分组（组内平铺） | 知识图谱记忆引擎 |
+// | `memory::lite` | 分组（组内平铺；`memory_tools` / `coding_memory_tools` 两模块保留） | 文件式编码记忆引擎 |
+// | `memory::external` | 分组（组内平铺） | 可插拔外部记忆后端（2/6 已移植） |
+// | `memory::dreaming` | 分组（组内平铺） | 空闲期后台调度 |
+// | `memory::long_term_memory_contract` | 根项 | 与 workflow 资源组件共用的契约面 |
+// | `memory::memory_events` | 根项 | 记忆事件回调面 |
+// | `memory::errors` | 根项 | 记忆错误面 |
+// —— 分层 feature 刀（§3.2 memory 组，P6 落）：**五个引擎块各随一刀出图**，
+//    留在根上的三项（`errors` / `long_term_memory_contract` / `memory_events`）
+//    即 `memory-core`（隐式恒开，§3.2 表内标注）——`memory` 门面本身不门控，
+//    故任何档位都留一个只有契约面的 `crate::memory`。组内依赖按 §3.3 第 2 条
+//    写死在 Cargo.toml（`memory-lite ⇒ memory-longterm`、
+//    `memory-external-openjiuwen ⇒ {memory-external, memory-longterm}`）。 ——
+#[cfg(feature = "memory-dreaming")]
 pub mod dreaming;
 pub mod errors;
+#[cfg(feature = "memory-external")]
 pub mod external;
+#[cfg(feature = "memory-graph")]
 pub mod graph;
+// 随 `memory-lite` 刀（§3.2）：本模块是 `rusqlite` 的**独立**生产落点
+// （`lite/manager.rs` 自建 sqlite 索引，不经 `store` 面），故随本刀进图——
+// 这一条是 P2 把 `rusqlite` optional 化的必要条件（L0/L1 都不带本刀）。
+// 与 `plugin` 同款：能力面在 crate 内零生产消费方，随刀出图不动任何调用点。
+#[cfg(feature = "memory-lite")]
 pub mod lite;
+#[cfg(feature = "memory-longterm")]
 pub mod long_term;
 pub mod long_term_memory_contract;
 pub mod memory_events;

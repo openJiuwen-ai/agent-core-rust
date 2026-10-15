@@ -1,6 +1,6 @@
 # OpenJiuwen Rust API 文档
 
-本文面向直接依赖 `openjiuwen-core` 的 Rust 应用。文中的路径均为 Rust 模块路径，接口以当前仓库的公开项为准。示例默认使用 Rust 1.75、Tokio 异步运行时和 `serde_json`。
+本文面向直接依赖 `openjiuwen-core` 的 Rust 应用。文中的路径均为 Rust 模块路径，接口以当前仓库的公开项为准。示例默认使用 Rust 1.86、Tokio 异步运行时和 `serde_json`。
 
 依赖示例：
 

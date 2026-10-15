@@ -237,17 +237,7 @@ fn sync_tree(path: &Path) -> Result<()> {
 }
 
 fn sync_directory(path: &Path) -> std::io::Result<()> {
-    #[cfg(windows)]
-    {
-        // Windows does not support opening a directory as a regular File for
-        // sync_all(); file contents are already flushed individually above.
-        let _ = path;
-        Ok(())
-    }
-    #[cfg(not(windows))]
-    {
-        fs::File::open(path)?.sync_all()
-    }
+    crate::services::workspace::sync_directory(path)
 }
 
 /// Validate, extract, and atomically publish one uploaded ZIP Skill package.

@@ -285,7 +285,7 @@ impl MessageBus {
     /// Build a bus with explicit routing ports. The bridge slots are
     /// process-global one-shot `OnceLock`s (see [`MessageRouter::with_ports`]),
     /// so tests and embedders inject their own `Runner` stand-ins here.
-    pub fn new_with_ports(
+    pub(crate) fn new_with_ports(
         config: Option<MessageBusConfig>,
         runtime: Option<Arc<dyn TeamSessionLookup>>,
         executor: Option<Arc<dyn TeamAgentExecutor>>,

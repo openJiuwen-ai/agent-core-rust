@@ -11,13 +11,22 @@ members = [
     "plugins/context/other",
     "plugins/context/jiuwen",
     "plugins/tool_search/jiuwen",
+    "plugins/memory/jiuwen",
 ]
+# 有意排除（《jiuwen-core-feature切分-方案与计划》§7.3 ③ / §8-7）：
+# `scripts/ci/l0-rss-probe` 是**门禁用的独立探针包**——它 path-depend 本仓 core 并钉
+# `features = ["l0"]`，必须**自成 workspace** 才能量到**真 l0 的常驻内存**：
+# 一旦被本 workspace 收养，root 的 dev-dep `jiuwen_ctx`（钉 `full`）等口径会一并压过来。
+exclude = ["scripts/ci/l0-rss-probe"]
 
 [workspace.package]
 version = "0.1.0"
 edition = "2021"
 license = "MIT"
-rust-version = "1.75"
+# 1.86 起 trait upcasting coercion 稳定——core 有真依赖：
+# `controller/modules/event_handler.rs:28`（`&dyn EventHandler` → `&dyn Any`，
+# `EventHandler: Any`）与 `duplexagent/duplex_controller_ua_support.rs:78`。
+rust-version = "1.86"
 
 [workspace.dependencies]
 serde = { version = "1", features = ["derive"] }
@@ -64,9 +73,17 @@ rmcp = { version = "1.8", features = ["client", "transport-child-process", "tran
 # a2a-pb (tonic/prost/protoc-bin-vendored) as a hard dep; that stack is added once
 # and shared. client uses rustls-tls (matches workspace style); server keeps
 # default-features off (axum is a hard dep regardless; we don't need axum-server TLS).
-a2a-lf = { version = "0.3.0" }
-a2a-client-lf = { version = "0.2.0", default-features = false, features = ["rustls-tls"] }
-a2a-server-lf = { version = "0.4.0", default-features = false }
+#
+# 四个包一律用 `=` 精确钉版，**不要放宽成 "0.3" / "^0.3"**：a2a-client-lf 在
+# **0.2.x 内**把自己的 a2a-lf 依赖从 0.3 提到了 0.4（0.2.7 起），所以任何
+# 宽松区间都会让全新解析（外部消费者 / 无 Cargo.lock 的环境）同时拉进 a2a-lf
+# 0.3 与 0.4 两份——`a2a::A2AError` 一类的同名类型来自两个 crate 实例，core 的
+# a2a 模块会以 11 个 E0308/E0053 编译失败。仓内有 Cargo.lock 才看不出问题，
+# `cargo package` 的校验构建也用仓内锁文件，同样照不出来。
+# 上游 SDK 给出内自洽的一组（含 a2a-pb，见 core 的 Cargo.toml）之后再整组升级。
+a2a-lf = { version = "=0.3.0" }
+a2a-client-lf = { version = "=0.2.0", default-features = false, features = ["rustls-tls"] }
+a2a-server-lf = { version = "=0.4.0", default-features = false }
 # axum is a hard dep of a2a-server-lf; pin at the same major for our serve() helper.
 axum = "0.8"
 # flate2: gzip/deflate response decompression for foundation/tool/service_api parser.
@@ -95,3 +112,14 @@ rusqlite = { version = "0.32", features = ["bundled"] }
 # config-change index rebuild across processes sharing one memory.db.
 notify = "6"
 fs2 = "0.4"
+
+[profile.release]
+# ─────────────────────────────────────────────────────────────────────────────
+# 设备侧体积（《jiuwen-core-feature切分-方案与计划》§6 P0.1，v5 零风险前置项）
+#
+# 最终产物剥掉符号表与调试段。这张表**不加载进内存**、不参与执行，纯 flash 浪费：
+# 实测未 strip 的部分占 `.so` 的 **21–23%**（capi −3.93 MiB、core −6.56、jni −8.57，
+# 见方案 §2.4(b) 第 4 条）。`.dynsym`（动态符号表）不受影响——`dlopen` 解析与
+# 导出面照旧。**先做它，再评估切刀在 `.so` 上的真实收益**，免得把 strip 的收益
+# 误记到 feature 头上。
+strip = "symbols"

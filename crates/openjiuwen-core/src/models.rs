@@ -11,9 +11,13 @@
 //! 用法：`models::model_call_id_context::set(&id)`。
 
 // —— 子模块声明（pub(crate)：crate 内深路径可达；对外只走下方门面清单）——
+// —— 二级刀门控（《jiuwen-core-feature切分-方案与计划》§3.2 models 组）——
+// 面（`model` / `message` / `model_request_config` / …）＝ `models-core`，恒在；
+// provider 面各随一刀：`models-{openai,dashscope,inference-affinity,custom}`。
 pub(crate) mod base_model_info;
 pub(crate) mod chunk;
 pub(crate) mod generation;
+#[cfg(feature = "models-inference-affinity")]
 pub(crate) mod inference_affinity_model;
 pub(crate) mod json_output_parser;
 pub(crate) mod markdown;
@@ -35,7 +39,14 @@ pub(crate) mod usage;
 pub mod model_call_id_context;
 
 // —— crate 内浅路径/深别名（原 llm 根 backward-compat 组；仅保留实际使用者）——
-pub(crate) use model_clients::{client, dash_scope_client, inference_affinity_client};
+// `client` 是 provider 无关的**面**（恒在）；三个 provider 别名各随自己那一刀。
+pub(crate) use model_clients::client;
+#[cfg(feature = "models-dashscope")]
+pub(crate) use model_clients::dash_scope_client;
+#[cfg(feature = "models-inference-affinity")]
+pub(crate) use model_clients::inference_affinity_client;
+#[cfg(feature = "models-openai")]
+pub(crate) use model_clients::openai_client;
 
 // —— 公开门面清单（对外 API；原 foundation 时代 models.rs 门面逐条平移）——
 
@@ -48,17 +59,21 @@ pub use tool_call::ToolCall;
 pub use model::Model;
 pub use model_request_config::{ModelClientConfig, ModelRequestConfig, ProviderType};
 
-// 模型客户端（OpenAIModelClient 同出 client 组；custom-model 注册面经 function_client；
-// factory 注册面供 capi 等外部绑定实现宿主模型 provider，get_factory 供绑定层查询）
-pub use model_clients::client::{
-    get_factory, register_factory, BaseModelClient, ModelClientFactory, OpenAIModelClient,
-};
+// 模型客户端面（provider 无关，恒在；factory 注册面供 capi 等外部绑定实现宿主
+// 模型 provider，get_factory 供绑定层查询）
+pub use model_clients::client::{get_factory, register_factory, BaseModelClient, ModelClientFactory};
+// OpenAI 兼容客户端（随 `models-openai`）
+#[cfg(feature = "models-openai")]
+pub use model_clients::openai_client::OpenAIModelClient;
+// custom-model 注册面（宿主回调式接入，随 `models-custom`）
+#[cfg(feature = "models-custom")]
 pub use model_clients::function_client::{
     clear_custom_models, register_custom_model, unregister_custom_model, CancelOutcome,
     CustomModelEvent, CustomModelEventSink, CustomModelHandler, CustomModelRequest,
 };
 
-// 请求日志（model_clients 深路径；src-tauri bbp_demo_logging 消费）
+// 请求日志（model_clients 深路径；src-tauri bbp_demo_logging 消费；随 `models-openai`）
+#[cfg(feature = "models-openai")]
 pub use model_clients::model_call_id_aware_openai_compatible_model_client::log_before_request_ready;
 
 // 输出解析

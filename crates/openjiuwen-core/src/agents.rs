@@ -12,6 +12,10 @@
 // —— 核心 5 类（平铺）——
 pub use crate::single_agent::base::BaseAgent;
 pub use crate::single_agent::react_agent::ReActAgent;
+// 随 `memory-external` 刀（§3.2 memory 组）：`MemoryRail` 的 provider 面即
+// `crate::memory::external::MemoryProvider`，与 `rail/mod.rs` 的 `mod` 门控同行。
+#[cfg(feature = "memory-external")]
+pub use crate::single_agent::rail::MemoryRail;
 pub use crate::single_agent::ability::{AbilityManager, BaseAbilityManager};
 pub use crate::single_agent::agent_card::AgentCard;
 pub use crate::single_agent::react_agent_config::ReActAgentConfig;

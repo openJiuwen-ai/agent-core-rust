@@ -5,6 +5,10 @@ pub mod executor;
 pub mod lease;
 pub mod react;
 pub mod store;
+// 随 `store-sqlite` 刀（§4.4）：`store.rs` 的 sqlite 后端已拆到此处——关刀即出图，
+// 与 `store` 面上的 `kv/sqlite.rs` / `db/sqlite.rs` 同进同出。
+#[cfg(feature = "store-sqlite")]
+pub mod store_sqlite;
 use crate::models::{message::BaseMessage, tool_call::ToolCall};
 use async_trait::async_trait;
 use serde::{Deserialize, Serialize};

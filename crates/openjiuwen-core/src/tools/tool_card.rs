@@ -149,6 +149,12 @@ pub trait Tool: Send + Sync {
     /// `AsyncMcpTool` wrapper. Non-`Any` (avoids the `'static`/TypeId downcast
     /// traps) - same pattern as `SessionRef::as_agent_session_api` /
     /// `AgentRef::as_duplex_host_agent`.
+    ///
+    /// **随 `tools-mcp` 刀门控**（§4.3 走方案②：`Tool` 的公开形状随 feature 变，
+    /// 与 §4.1 的 `Runner` 同款代价）。关刀时本方法不存在——刀外覆写点只有
+    /// `mcp::McpTool`（同刀）与 `duplexagent::AsyncMcpTool`（随 `duplex_agent`，
+    /// 其声明式闭包含 `tools-mcp`），调用点同在 `duplexagent`，故关刀即整条链出图。
+    #[cfg(feature = "tools-mcp")]
     fn as_mcp_tool(&self) -> Option<&crate::tools::mcp::McpTool> {
         None
     }
@@ -162,6 +168,7 @@ pub trait Tool: Send + Sync {
     /// `duplexagent::async_tasks::tool::async_mcp_tool::invoke_mcp_task_tool`,
     /// so the hook stays a data view (no upward edge into duplexagent;
     /// 2026-09-30 §5.3).
+    #[cfg(feature = "tools-mcp")]
     fn as_mcp_task_tool(&self) -> Option<&crate::tools::mcp::McpTaskToolHandle> {
         None
     }

@@ -11,7 +11,7 @@ use std::sync::Arc;
 
 use futures::StreamExt;
 
-use openjiuwen_core::a2a::{build_client, A2aClient, A2aClientConfig};
+use openjiuwen_core::a2a::client::{build_client, A2aClient, A2aClientConfig};
 
 #[tokio::main]
 async fn main() -> Result<(), Box<dyn std::error::Error>> {
@@ -43,12 +43,12 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
             Ok(ev) => {
                 event_count += 1;
                 let kind = match &ev {
-                    openjiuwen_core::a2a::A2aEvent::Task { .. } => "Task",
-                    openjiuwen_core::a2a::A2aEvent::Message { .. } => "Message",
-                    openjiuwen_core::a2a::A2aEvent::StatusUpdate { .. } => {
+                    openjiuwen_core::a2a::client::A2aEvent::Task { .. } => "Task",
+                    openjiuwen_core::a2a::client::A2aEvent::Message { .. } => "Message",
+                    openjiuwen_core::a2a::client::A2aEvent::StatusUpdate { .. } => {
                         "StatusUpdate"
                     }
-                    openjiuwen_core::a2a::A2aEvent::ArtifactUpdate { .. } => {
+                    openjiuwen_core::a2a::client::A2aEvent::ArtifactUpdate { .. } => {
                         "ArtifactUpdate"
                     }
                 };

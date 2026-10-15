@@ -23,9 +23,12 @@
 //! 允许 `multi_agent → single_agent`（D9 豁免），禁止横向连 `duplexagent`、
 //! 禁止回指 `runner`；另两个方向由 `tests/arch_multi_agent_layers.rs` 把守。
 
-pub mod config;
-pub mod schema;
-pub mod team;
+// —— 2026-10-11（C13 门面收窄）：`config` / `schema` / `team` 三子模块转
+//    `pub(crate)`；`team_runtime` / `teams` **保留分组**（组内平铺，见各自
+//    mod.rs）。crate 内深路径（`crate::multi_agent::schema::…` 等）不变。 ——
+pub(crate) mod config;
+pub(crate) mod schema;
+pub(crate) mod team;
 pub mod team_runtime;
 pub mod teams;
 

@@ -34,6 +34,15 @@ pub use operator_stream::{OperatorStream, ValueStream};
 pub use tool_call::ToolExecutionResult;
 pub use tunable_spec::TunableSpec;
 
+/// Java-parity 迁移用例（原 `src/tests/rust/tests/migrate/operator/`）。
+///
+/// 2026-10-11（C05 门面收窄）：本模块整模块转 `pub(crate)`、对外零项，外部测试
+/// crate 不再可达 ⇒ 按既定口径（`src/tests/rust` 不纳入消费面，相关用例挪进对应
+/// 模块内部）整目录内迁至此。用例内容与原文件一一对应，导入路径改
+/// `openjiuwen_core::…` → `crate::…`，其余逐字未动。
+#[cfg(test)]
+mod migrate_tests;
+
 use std::collections::HashMap;
 
 use async_trait::async_trait;

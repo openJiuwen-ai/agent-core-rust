@@ -64,6 +64,12 @@ pub trait GlobalToolRegistry: Send + Sync {
     /// `ToolMgr.getMcpTool`). Composes the id via `generate_mcp_tool_id`
     /// against the server's registered name, so it stays on the port rather
     /// than being inlined by callers.
+    ///
+    /// **随 `tools-mcp` 刀门控**（§4.2）：本方法本身只命名 `Arc<dyn Tool>`，但它读的
+    /// 是 `ResourceMgr` 的 MCP 注册槽——关刀时该槽不存在，唯一实现方
+    /// （`runner/resource.rs`）随之出图；唯一消费方 `duplexagent` 的 mcp 面随
+    /// `duplex_agent`（其闭包含 `tools-mcp`）。故两边同刀，形状随 feature 增减。
+    #[cfg(feature = "tools-mcp")]
     fn get_mcp_tool(&self, tool_name: &str, server_id: &str) -> Option<Arc<dyn Tool>>;
 
     /// Register `tool` under `tag` (empty = global bucket) — the one write the

@@ -14,7 +14,7 @@ use std::sync::{Mutex, OnceLock};
 use serde_json::Value;
 
 use super::rail::AgentCallbackContext;
-use crate::duplexagent::schema::in_flight_delegation_keys::InFlightDelegationKeys;
+use crate::common::in_flight_delegation_keys::InFlightDelegationKeys;
 
 #[derive(Debug, Clone, Default)]
 pub struct RailWriteback {
@@ -48,12 +48,12 @@ fn by_call() -> &'static Mutex<HashMap<(String, String), RailWriteback>> {
 /// both. Observed as the 北大 round's `poi_search` receiving the background
 /// round's `notify_sa_msg` result (and committing its call id).
 ///
-/// `ReactRoundContext` is a `task_local!`, so the react task id is visible on
-/// both the stash side (JNI rails run synchronously inside the round) and the
-/// drain side. Rounds outside a bound scope share the `""` bucket, which is
-/// the previous single-slot behaviour.
+/// `common::llm_task_scope` is a `task_local!`, so the react task id is visible
+/// on both the stash side (JNI rails run synchronously inside the round) and
+/// the drain side. Rounds outside a bound scope share the `""` bucket, which
+/// is the previous single-slot behaviour.
 fn scope_key() -> String {
-    crate::duplexagent::schema::react_round_context::current_task_id().unwrap_or_default()
+    crate::common::llm_task_scope::current_task_id().unwrap_or_default()
 }
 
 fn parent_force_finish() -> &'static Mutex<HashMap<String, Value>> {
@@ -330,9 +330,9 @@ pub fn apply_model_call_force_finish(ctx: &mut AgentCallbackContext<'_>) {
     ctx.request_force_finish(ff);
 }
 
-/// Drop every task-keyed slot for `task_id`. Called by
-/// `ReactRoundContext::bind_task_scope` when the round unwinds, so a round
-/// that force-finishes without draining its channels does not leak an entry.
+/// Drop every task-keyed slot for `task_id`. Called by [`bind_task_scope`] when
+/// the round unwinds, so a round that force-finishes without draining its
+/// channels does not leak an entry.
 pub fn clear_scope(task_id: &str) {
     if task_id.trim().is_empty() {
         return;
@@ -357,6 +357,34 @@ pub fn clear_scope(task_id: &str) {
     }
 }
 
+/// Enter the react task scope for the duration of `future`, reaping the
+/// round's write-back slots on unwind.
+///
+/// 2026-10-10：调用方（`single_agent::runtime::react`）原先直接借用
+/// `duplexagent::schema::react_round_context::bind_task_scope`，让本层反向命名了
+/// `duplexagent`——一处 `duplex` feature 关不掉的上行边。本函数是它在本层的
+/// 等价物：只进 `common::llm_task_scope` 的 task id 作用域（`ReactRoundContext`
+/// 那套 round 私有槽本层从来不读），退出时按 [`clear_scope`] 清本轮遗留。
+///
+/// `task_id` 为空/空白时不着作用域，与借用方的过滤一致——空 id 的轮次共用
+/// `""` 桶（见 [`scope_key`]）。
+pub async fn bind_task_scope<R, F>(task_id: Option<String>, future: F) -> R
+where
+    F: std::future::Future<Output = R>,
+{
+    let task_id = task_id.filter(|s| !s.trim().is_empty());
+    struct Cleanup(Option<String>);
+    impl Drop for Cleanup {
+        fn drop(&mut self) {
+            if let Some(id) = &self.0 {
+                clear_scope(id);
+            }
+        }
+    }
+    let _cleanup = Cleanup(task_id.clone());
+    crate::common::llm_task_scope::bind_scope(task_id, future).await
+}
+
 /// Best-effort call id from a tool-call inputs JSON value.
 pub fn call_id_from_inputs(inputs: &Value) -> String {
     inputs
@@ -374,7 +402,7 @@ mod tests {
 
     #[tokio::test]
     async fn pending_inputs_writeback_replaces_ctx_inputs() {
-        crate::duplexagent::schema::react_round_context::bind_task_scope(Some("test:pending_inputs_writeback_replaces_ctx_inputs".into()), async {
+        bind_task_scope(Some("test:pending_inputs_writeback_replaces_ctx_inputs".into()), async {
         let mut ctx = AgentCallbackContext::default();
         ctx.inputs = serde_json::json!({"messages": [], "response": null});
         stash_inputs(serde_json::json!({
@@ -405,7 +433,7 @@ mod tests {
     /// drain it first — a sibling test may have left a value behind.
     #[tokio::test]
     async fn pending_extra_writeback_merges_onto_ctx_and_preserves_rust_keys() {
-        crate::duplexagent::schema::react_round_context::bind_task_scope(
+        bind_task_scope(
             Some("test:pending_extra_writeback_merges_onto_ctx_and_preserves_rust_keys".into()),
             async {
                 let mut ctx = AgentCallbackContext::default();
@@ -444,7 +472,7 @@ mod tests {
     /// writeback must not be gated behind the per-call map.
     #[tokio::test]
     async fn stash_for_call_routes_extra_even_without_a_call_id() {
-        crate::duplexagent::schema::react_round_context::bind_task_scope(
+        bind_task_scope(
             Some("test:stash_for_call_routes_extra_even_without_a_call_id".into()),
             async {
                 let mut ctx = AgentCallbackContext::default();
@@ -487,9 +515,8 @@ mod tests {
     /// (run202608082358: six `navi-agent` calls after 「第一个」).
     #[tokio::test]
     async fn model_call_force_finish_reaches_ctx_without_a_call_id() {
-        use crate::duplexagent::schema::react_round_context as rrc;
 
-        rrc::bind_task_scope(Some("task-navi-poi".to_string()), async {
+        bind_task_scope(Some("task-navi-poi".to_string()), async {
             let mut ctx = AgentCallbackContext::default();
             stash_for_call(
                 "",
@@ -532,14 +559,13 @@ mod tests {
     /// Keying by the react task id keeps them apart.
     #[tokio::test]
     async fn concurrent_rounds_do_not_share_pending_slots() {
-        use crate::duplexagent::schema::react_round_context as rrc;
 
-        let bg = rrc::bind_task_scope(Some("task-background".to_string()), async {
+        let bg = bind_task_scope(Some("task-background".to_string()), async {
             stash_inputs(serde_json::json!({"tool_result": "notify_sa_msg: ok"}));
             stash_extra(HashMap::from([("who".to_string(), Value::from("bg"))]));
             stash_context_messages(serde_json::json!([{"role": "assistant", "content": "bg"}]));
             // The sibling round stashes in between — it must not clobber ours.
-            rrc::bind_task_scope(Some("task-ua".to_string()), async {
+            bind_task_scope(Some("task-ua".to_string()), async {
                 stash_inputs(serde_json::json!({"tool_result": "poi_search: 北京大学"}));
                 stash_extra(HashMap::from([("who".to_string(), Value::from("ua"))]));
                 stash_context_messages(serde_json::json!([{"role": "assistant", "content": "ua"}]));
@@ -577,9 +603,7 @@ mod tests {
     /// behind: `bind_task_scope` reaps them on unwind.
     #[tokio::test]
     async fn scope_exit_reaps_undrained_slots() {
-        use crate::duplexagent::schema::react_round_context as rrc;
-
-        rrc::bind_task_scope(Some("task-abandoned".to_string()), async {
+        bind_task_scope(Some("task-abandoned".to_string()), async {
             stash_inputs(serde_json::json!({"tool_result": "never drained"}));
             stash_extra(HashMap::from([("who".to_string(), Value::from("gone"))]));
         })
@@ -596,10 +620,9 @@ mod tests {
     }
     #[tokio::test]
     async fn cancelled_scope_reaps_undrained_writebacks() {
-        use crate::duplexagent::schema::react_round_context as rrc;
         let result = tokio::time::timeout(
             std::time::Duration::from_millis(10),
-            rrc::bind_task_scope(Some("task-cancelled-writeback".into()), async {
+            bind_task_scope(Some("task-cancelled-writeback".into()), async {
                 stash_extra(HashMap::from([("left".into(), Value::Bool(true))]));
                 std::future::pending::<()>().await;
             }),
@@ -613,8 +636,7 @@ mod tests {
     }
     #[tokio::test]
     async fn identical_tool_call_ids_are_isolated_by_run_scope() {
-        use crate::duplexagent::schema::react_round_context as rrc;
-        rrc::bind_task_scope(Some("tool-owner-a".into()), async {
+        bind_task_scope(Some("tool-owner-a".into()), async {
             stash_for_call(
                 "same-call",
                 RailWriteback {
@@ -622,7 +644,7 @@ mod tests {
                     ..Default::default()
                 },
             );
-            rrc::bind_task_scope(Some("tool-owner-b".into()), async {
+            bind_task_scope(Some("tool-owner-b".into()), async {
                 stash_for_call(
                     "same-call",
                     RailWriteback {

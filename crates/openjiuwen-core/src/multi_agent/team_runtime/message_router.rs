@@ -52,7 +52,9 @@ use super::subscription_manager::SubscriptionManager;
 /// Implemented by `TeamRuntime` (M12); kept a trait so the router does not
 /// depend on the runtime's storage, and so tests can stub the lookup the way
 /// the Python tests stub `Runner`.
-pub trait TeamSessionLookup: Send + Sync {
+// —— 2026-10-11（C06 门面收窄）：本 trait 与 `with_ports` 的注入缝属 crate 内旁路
+//    （调用点只在 multi_agent 与 runner 的 `#[cfg(test)]`），故下沉 `pub(crate)`。 ——
+pub(crate) trait TeamSessionLookup: Send + Sync {
     /// Python `TeamRuntime.get_team_session`: `None` for an unknown id and for
     /// `session_id == None`.
     fn get_team_session(&self, session_id: Option<&str>) -> Option<Arc<TeamSession>>;
@@ -92,7 +94,7 @@ impl MessageRouter {
     /// Override both ports explicitly. The slots are process-global `OnceLock`s
     /// that a test cannot rewrite, so tests (and embedders running their own
     /// runtime) inject stubs here instead.
-    pub fn with_ports(
+    pub(crate) fn with_ports(
         mut self,
         executor: Option<Arc<dyn TeamAgentExecutor>>,
         events: Option<Arc<dyn TeamEvents>>,

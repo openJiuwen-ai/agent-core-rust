@@ -1044,6 +1044,21 @@ impl ReActAgent {
         session: &mut Session,
         query: &str,
     ) -> Result<serde_json::Value, BaseError> {
+        if crate::common::llm_task_scope::current_task_id().is_some() {
+            return self.react_loop_invoke_scoped(session, query).await;
+        }
+        crate::common::llm_task_scope::bind_scope(
+            Some(uuid::Uuid::new_v4().to_string()),
+            self.react_loop_invoke_scoped(session, query),
+        )
+        .await
+    }
+
+    async fn react_loop_invoke_scoped(
+        &mut self,
+        session: &mut Session,
+        query: &str,
+    ) -> Result<serde_json::Value, BaseError> {
         self.init_memory_scope();
 
         let mut context = self.context_engine.create_context(session.get_session_id());
@@ -1282,6 +1297,14 @@ impl ReActAgent {
             }
         }
 
+        // Memory rails read the original query and the completed answer.
+        ctx.inputs = serde_json::to_value(InvokeInputs {
+            query: Some(query.to_string()),
+            query_payload: None,
+            conversation_id: Some(session.get_session_id().to_string()),
+            result: loop_result.clone(),
+        })
+        .unwrap_or(serde_json::Value::Null);
         // AfterInvoke (java fires AFTER_INVOKE in a finally block).
         ctx.fire(
             AgentCallbackEvent::AfterInvoke,
@@ -1303,6 +1326,21 @@ impl ReActAgent {
 
     /// Core ReAct loop - stream mode.
     pub async fn react_loop_stream(
+        &mut self,
+        session: &mut Session,
+        query: &str,
+    ) -> Result<serde_json::Value, BaseError> {
+        if crate::common::llm_task_scope::current_task_id().is_some() {
+            return self.react_loop_stream_scoped(session, query).await;
+        }
+        crate::common::llm_task_scope::bind_scope(
+            Some(uuid::Uuid::new_v4().to_string()),
+            self.react_loop_stream_scoped(session, query),
+        )
+        .await
+    }
+
+    async fn react_loop_stream_scoped(
         &mut self,
         session: &mut Session,
         query: &str,
@@ -1572,6 +1610,14 @@ impl ReActAgent {
             }
         }
 
+        // Memory rails read the original query and the completed answer.
+        ctx.inputs = serde_json::to_value(InvokeInputs {
+            query: Some(query.to_string()),
+            query_payload: None,
+            conversation_id: Some(session.get_session_id().to_string()),
+            result: loop_result.clone(),
+        })
+        .unwrap_or(serde_json::Value::Null);
         // AfterInvoke (java fires AFTER_INVOKE in a finally block).
         ctx.fire(
             AgentCallbackEvent::AfterInvoke,
@@ -1845,6 +1891,9 @@ impl BaseAgent for ReActAgent {
             for tool in r.tools() {
                 self.ability_manager.remove(tool.name());
             }
+            for section_name in r.prompt_section_names() {
+                self.prompt_builder.remove_section(&section_name);
+            }
         }
         Ok(())
     }
@@ -1871,6 +1920,12 @@ impl BaseAgent for ReActAgent {
         // loops `rail.tools()` into `abilityManager.add`).
         for tool in rail.tools() {
             self.ability_manager.add(tool);
+        }
+        for tool in rail.tool_instances() {
+            self.ability_manager.add_tool(tool);
+        }
+        for section in rail.prompt_sections() {
+            self.prompt_builder.add_section(section);
         }
         self.callback_manager.register_rail(rail);
         Ok(())

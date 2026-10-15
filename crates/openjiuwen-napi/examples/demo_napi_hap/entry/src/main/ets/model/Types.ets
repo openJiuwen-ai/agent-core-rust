@@ -1,6 +1,6 @@
 // Chat message + stream chunk types and parsing.
 //
-// The NAPI `stream(agentId, inputsJson, convId?, onChunk)` callback invokes
+// The NAPI `agentStream(agentId, inputsJson, convId?, onChunk)` callback invokes
 // `onChunk(type: string, payloadJson: string)` on the ArkTS main thread for
 // each OutputSchema chunk the ReAct loop emits (see
 // openjiuwen-core session/stream.rs + single_agent/react_agent.rs).
@@ -13,7 +13,7 @@
 //   answer          — final complete answer,    payload.output
 //   error           — LLM/max-iter failure,      payload.output
 //   llm_usage       — token usage,              payload.{total_tokens,...}  (ignored here)
-//   stream_end      — NAPI terminal frame,      payload {}                   (napi_stream.rs)
+//   stream_end      — NAPI terminal frame,      payload {}                   (napi_agent_stream.rs)
 
 export type ChatRole = 'user' | 'assistant';
 

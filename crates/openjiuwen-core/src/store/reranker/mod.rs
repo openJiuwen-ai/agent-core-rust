@@ -60,8 +60,12 @@
 //! - [`http`] — [`HttpReranker`], the HTTP backend for a vLLM-style `/rerank`
 //!   endpoint (Z05).
 
+// 随 `store-net` 刀（§3.2 store 组，P6 落）：HTTP 型后端（走 reqwest）。
+// 面（本文件）留在 `store-core`，故不注入后端时仍可用 `Reranker` trait。
+#[cfg(feature = "store-net")]
 pub mod http;
 
+#[cfg(feature = "store-net")]
 pub use http::HttpReranker;
 
 use std::collections::BTreeMap;

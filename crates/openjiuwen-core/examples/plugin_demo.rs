@@ -11,8 +11,7 @@ use std::process::exit;
 use std::sync::Arc;
 
 use jiuwen_ctx::create_jiuwen_builtin;
-use openjiuwen_core::plugin::plugin_sdk::ModelPolicySnapshot;
-use openjiuwen_core::plugin::{OpenJiuwenConfig, PluginConfig, PluginManager};
+use openjiuwen_core::plugin::{ModelPolicySnapshot, OpenJiuwenConfig, PluginConfig, PluginManager};
 
 fn main() {
     if let Err(error) = run() {

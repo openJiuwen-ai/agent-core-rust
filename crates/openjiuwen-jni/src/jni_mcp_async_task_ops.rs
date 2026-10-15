@@ -5,10 +5,10 @@
 use jni::objects::{JClass, JString};
 use jni::sys::{jboolean, jstring};
 use jni::JNIEnv;
-use openjiuwen_core::duplexagent::async_tasks::api::mcp_async_task_progress_support::{
+use openjiuwen_core::duplexagent::async_tasks::{
     after_progress_settled, resolve_progress_payload,
 };
-use openjiuwen_core::duplexagent::async_tasks::runner::mcp_async_task_context::McpAsyncTaskContext;
+use openjiuwen_core::duplexagent::async_tasks::McpAsyncTaskContext;
 
 use crate::helpers::extract_jstring;
 use crate::TOKIO_RUNTIME;

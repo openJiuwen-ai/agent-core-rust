@@ -38,16 +38,16 @@ use openjiuwen_core::common::exception::BaseError;
 use openjiuwen_core::context::ContextEngineConfig;
 use openjiuwen_core::controller::ControllerOutputChunk;
 use openjiuwen_core::controller::ControllerOutputConverter;
-use openjiuwen_core::duplexagent::async_tasks::api::mcp_async_task_progress_payload::McpAsyncTaskProgressPayload;
+use openjiuwen_core::duplexagent::async_tasks::McpAsyncTaskProgressPayload;
 use openjiuwen_core::duplexagent::base::{DuplexControllerApi, DuplexHostAgent};
-use openjiuwen_core::duplexagent::duplex_controller::StreamFrame;
-use openjiuwen_core::duplexagent::duplex_react_agent::DuplexReActAgent;
-use openjiuwen_core::duplexagent::react::background_completion_policy::BackgroundCompletionPolicy;
-use openjiuwen_core::duplexagent::react::react_runtime_config::ReactRuntimeConfig;
-use openjiuwen_core::duplexagent::react::react_task_executor::ReActTaskExecutor;
-use openjiuwen_core::duplexagent::scheduler::duplex_task_executor::PendingFirstDuplexTaskExecutor;
-use openjiuwen_core::duplexagent::schema::background_delegation_completion_payload::BackgroundDelegationCompletionPayload;
-use openjiuwen_core::duplexagent::schema::remote_delegation_progress_payload::RemoteDelegationProgressPayload;
+use openjiuwen_core::duplexagent::StreamFrame;
+use openjiuwen_core::duplexagent::DuplexReActAgent;
+use openjiuwen_core::duplexagent::react::BackgroundCompletionPolicy;
+use openjiuwen_core::duplexagent::react::ReactRuntimeConfig;
+use openjiuwen_core::duplexagent::react::ReActTaskExecutor;
+use openjiuwen_core::duplexagent::scheduler::PendingFirstDuplexTaskExecutor;
+use openjiuwen_core::duplexagent::schema::BackgroundDelegationCompletionPayload;
+use openjiuwen_core::duplexagent::schema::RemoteDelegationProgressPayload;
 use openjiuwen_core::models::ToolCall;
 use openjiuwen_core::tools::ToolCard;
 use openjiuwen_core::session::{AgentCard as SessionAgentCard, AgentSessionApi, TaskScopedAgentSessionApi};
@@ -1011,7 +1011,7 @@ pub extern "system" fn duplex_native_add_task_executor(
     let task_manager = agent_arc.controller().task_manager();
     let bridge = Arc::new(JniDuplexTaskExecutorBridge::new(global_ref, task_manager));
     let executor: Arc<
-        dyn openjiuwen_core::duplexagent::scheduler::duplex_task_executor::DuplexTaskExecutor,
+        dyn openjiuwen_core::duplexagent::scheduler::DuplexTaskExecutor,
     > = if tt_str == ReActTaskExecutor::TASK_TYPE {
         let native = agent_arc.make_react_task_executor();
         Arc::new(PendingFirstDuplexTaskExecutor::new(native, bridge))

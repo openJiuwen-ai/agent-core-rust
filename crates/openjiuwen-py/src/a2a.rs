@@ -32,7 +32,7 @@ use pyo3::prelude::*;
 use pyo3::types::PyDict;
 use tokio::sync::mpsc;
 
-use openjiuwen_core::a2a::{
+use openjiuwen_core::a2a::client::{
     A2aClient, A2aClientConfig, A2aEvent, A2aEventStream, DEFAULT_TIMEOUT, NO_TIMEOUT,
 };
 
@@ -55,7 +55,7 @@ impl PyA2aClient {
             PyRuntimeError::new_err(format!("PyA2aClient: parse config failed: {}", e))
         })?;
         let endpoint = config.endpoint.clone();
-        let client = openjiuwen_core::a2a::build_client(config);
+        let client = openjiuwen_core::a2a::client::build_client(config);
         Ok(Self { client, endpoint })
     }
 

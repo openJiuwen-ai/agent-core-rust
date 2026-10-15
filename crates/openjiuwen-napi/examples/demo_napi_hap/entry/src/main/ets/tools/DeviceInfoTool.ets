@@ -3,7 +3,7 @@
 // `getDeviceInfo` reads a snapshot of HarmonyOS device basics — bluetooth
 // state, wi-fi connection, storage free/total, location switch (+ cached
 // coordinates), device model/brand, battery — and returns it as a JSON
-// string. The Rust side (`napi_callback_tool.rs` → `addCallbackTool`) wraps
+// string. The Rust side (`napi_callback_tool.rs` → `agentAddCallbackTool`) wraps
 // this ArkTS function as a `Tool`; during the ReAct loop the agent calls it
 // via the tsfn, and this callback runs on the ArkTS main thread.
 //
@@ -61,7 +61,7 @@ let cachedLocation: CachedLocation | null = null;
 let locationNote: string = '尚未定位'; // human reason for null coords
 let refreshTimerId: number = -1;
 
-/// The ToolCard JSON handed to `addCallbackTool`. `input_params` is empty —
+/// The ToolCard JSON handed to `agentAddCallbackTool`. `input_params` is empty —
 /// this tool takes no arguments; the agent just calls it. `description` is
 /// what the LLM sees in tool_info, so it spells out what it returns and the
 /// freshness caveat on coordinates.
@@ -236,15 +236,15 @@ function deviceInfoCallback(inputsJson: string, storagePath: string): string {
 /// component context) and closed over by the callback so it doesn't need a
 /// context at call time.
 ///
-/// Called from `Chat.aboutToAppear` after `configure`. `addCallbackTool`
+/// Called from `Chat.aboutToAppear` after `configure`. `agentAddCallbackTool`
 /// returns `"added_callback_getDeviceInfo"` on success.
 export function registerDeviceInfoTool(agentId: string, storagePath: string): void {
   try {
     const cardJson: string = deviceInfoToolCard();
-    jiuwen.addCallbackTool(agentId, cardJson, (inputsJson: string): string => {
+    jiuwen.agentAddCallbackTool(agentId, cardJson, (inputsJson: string): string => {
       return deviceInfoCallback(inputsJson, storagePath);
     });
-    hilog.info(DOMAIN, TAG, 'addCallbackTool -> added_callback_%{public}s', DEVICE_INFO_TOOL_NAME);
+    hilog.info(DOMAIN, TAG, 'agentAddCallbackTool -> added_callback_%{public}s', DEVICE_INFO_TOOL_NAME);
   } catch (e) {
     hilog.error(DOMAIN, TAG, 'registerDeviceInfoTool threw: %{public}s',
       `${e instanceof Error ? e.name + ': ' + e.message : String(e)}`);

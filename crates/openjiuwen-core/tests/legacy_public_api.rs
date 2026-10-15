@@ -178,7 +178,11 @@ async fn ordinary_provider_errors_keep_legacy_messages_and_runtime_is_opt_in() {
     )
     .unwrap();
     let error = client.invoke("legacy", &[], None).await.unwrap_err();
-    assert!(error.message().starts_with("LLM invoke request failed:"));
+    assert!(
+        error.message().starts_with("LLM invoke request failed:"),
+        "{}",
+        error.message()
+    );
     let error = client
         .stream("legacy", &[], None)
         .next()

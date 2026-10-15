@@ -138,7 +138,7 @@ use super::*;
 use crate::{
     napi_get_cb_info, napi_callback_info, napi_env, napi_value, napi_status,
 };
-use crate::helpers::{extract_string, napi_error_json, napi_ok_json, napi_result_or_error, new_string};
+use crate::napi_helpers::{extract_string, napi_error_json, napi_ok_json, napi_result_or_error, new_string};
 use crate::TOKIO_RUNTIME;
 
 /// Read up to `N` positional args from cb_info (same helper as react_agent).

@@ -116,7 +116,7 @@ pub(crate) fn clear_custom_model_bridge() -> usize {
 #[cfg(target_env = "ohos")]
 mod napi_custom_model_surface {
     use super::*;
-    use crate::helpers::{extract_string, napi_error_json, new_string};
+    use crate::napi_helpers::{extract_string, napi_error_json, new_string};
     use crate::{
         c_void, napi_call_function, napi_call_threadsafe_function, napi_create_int32,
         napi_create_string_utf8, napi_create_threadsafe_function, napi_env, napi_get_global,
@@ -396,16 +396,17 @@ pub fn custom_model_property_descriptors() -> Vec<crate::napi_property_descripto
         };
     }
     vec![
+        // B01: 自定义模型桥属 `models` 域 ⇒ 加 `model` 前缀（spec §3）。
         method!(
-            "registerCustomModel",
+            "modelRegisterCustom",
             napi_custom_model_surface::register_custom_model_cb
         ),
         method!(
-            "emitCustomModelEvent",
+            "modelEmitCustomEvent",
             napi_custom_model_surface::emit_custom_model_event_cb
         ),
         method!(
-            "unregisterCustomModel",
+            "modelUnregisterCustom",
             napi_custom_model_surface::unregister_custom_model_cb
         ),
     ]

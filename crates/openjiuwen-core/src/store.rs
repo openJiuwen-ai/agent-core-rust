@@ -58,12 +58,26 @@
 //! Its `session` references all sit inside `#[cfg(test)]` blocks (rules §5 #7),
 //! so nothing here reaches up to layer 2 in production code.
 
+// —— 2026-10-11（C07 门面收窄）：**只保 `checkpoint` 与 `kv` 两个面**对外
+//    （jni 三条路径——`checkpoint::{set_default_checkpointer, …}` /
+//    `kv::base::BaseKVStore` / `kv::in_process::InProcessRedisClient` /
+//    `kv::value::RedisValue`——全在这两面内，故 FFI 侧零 sweep）；
+//    其余七个面转 `pub(crate)`：crate 内深路径不变，对外只经 `kv::` / `checkpoint::`。 ——
 pub mod checkpoint;
-pub mod db;
-pub mod embedding;
-pub mod index;
+pub(crate) mod db;
+pub(crate) mod embedding;
+pub(crate) mod index;
 pub mod kv;
-pub mod message;
-pub mod reranker;
-pub mod testing;
-pub mod vector;
+pub(crate) mod message;
+pub(crate) mod reranker;
+pub(crate) mod testing;
+pub(crate) mod vector;
+
+/// Z 批收口冒烟：把七个默认实现装配成完整 stack 端到端跑一遍（原
+/// `crates/openjiuwen-core/tests/store_default_stack.rs`，Z06）。
+///
+/// 2026-10-11（C07 门面收窄）：本文件是**集成测试**（只能见 `pub` 项），而它用的
+/// 七个面已转 `pub(crate)` ⇒ 按 §7 的同类处置整文件内迁为单元测试模块。
+/// 文件内容一行未改，仅 import 前缀 `openjiuwen_core::store::` → `crate::store::`。
+#[cfg(all(test, feature = "store-sqlite"))]
+mod default_stack_tests;

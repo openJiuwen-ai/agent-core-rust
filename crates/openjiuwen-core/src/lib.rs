@@ -32,18 +32,46 @@ pub mod common;
 /// tree (`context/`, `pub(crate)` submodules).
 pub mod context;
 pub mod controller;
+// —— 分层 feature 刀（§3.1）：`duplexagent` 整模块随 `duplex_agent` 刀出图。
+//    provider 侧 `single_agent::rail::AgentRef::as_duplex_host_agent` 的定义/override
+//    同行门控（E 批 2026-10-10 落，见 `single_agent/rail/mod.rs`）；`duplexagent/`
+//    内 9 个调用点随本行消失，无需各自 cfg。关刀后 a2a/server 的宿主执行器一族
+//    也随之出图（`a2a_server` 声明式闭包带本刀）。 ——
+#[cfg(feature = "duplex_agent")]
 pub mod duplexagent;
+// —— 分层 feature 刀（§3.1）：`graph` **折进 `workflow` 的闭包**（表中唯一
+//    「消费方只 1 刀」的折叠案例——实测 `crate::graph` 生产只被 `workflow` 命名），
+//    故与 `workflow` 同行门控、不单列 feature 名。crate 内其余对 `graph` 的命名
+//    全在注释或 `#[cfg(test)]` 内（规则 §5 在案 #2/#5），随本行一并出图。 ——
+#[cfg(feature = "workflow")]
 pub mod graph;
-pub mod global_resource_registry;
+// —— 2026-10-11（C06 门面收窄）：两个**进程级端口**不对外（清单文档 Q10）。
+//    安装点在 `Runner::global()`，消费方全在 crate 内（agent 编排层 / runner /
+//    workflow components 的模型视图）⇒ 转 `pub(crate)`，对外零项。
+//    两个旧路径别名同降 `pub(crate) use`——crate 内旧路径不变，crate 外一并消失。 ——
+pub(crate) mod global_resource_registry;
 /// 旧路径别名（零调用点 churn）：`crate::global_tool_registry::global()`。
-pub use global_resource_registry::tools as global_tool_registry;
+pub(crate) use global_resource_registry::tools as global_tool_registry;
 /// 旧路径别名（零调用点 churn）：`crate::global_model_registry::global()`。
-pub use global_resource_registry::models as global_model_registry;
+pub(crate) use global_resource_registry::models as global_model_registry;
 pub mod memory;
 pub mod models;
+// —— 分层 feature 刀（§3.1）：`multi_agent` 整模块随 `multi_agent` 刀出图。
+//    `runner` 的团队面（`ResourceMgr` 的 agent-group 注册表、`Runner::run_agent_group*`）
+//    同行门控（§4.1），关刀后 L0/L1 不再带团队编排。 ——
+#[cfg(feature = "multi_agent")]
 pub mod multi_agent;
-pub mod multi_agent_bridge;
-pub mod operator;
+// —— 2026-10-11（C06 门面收窄）：B 类端口同 `global_resource_registry` 不对外
+//    ——安装自 `Runner::global()`，消费方只有 multi_agent 与 runner（皆 crate 内）。 ——
+pub(crate) mod multi_agent_bridge;
+// —— 2026-10-11（C05 门面收窄）：`operator` 整模块转 `pub(crate)`，对外零项
+//    （实测零 in-scope 外部消费方；crate 内唯一消费者是 `single_agent/ability.rs`）。
+//    子模块的 `pub mod` 与 crate 内深路径全部不变。 ——
+pub(crate) mod operator;
+// —— 分层 feature 刀（§3.1）：`plugin` 是宿主侧动态库插件管理器，唯一 crate 内消费方
+//    是 `memory/external/plugin_provider.rs`（同刀门控）。无 plugin 的档位（L0/L1）
+//    不加载动态库插件，该 memory provider 也就不存在。 ——
+#[cfg(feature = "plugin")]
 pub mod plugin;
 pub mod remote_agent_access;
 pub mod runner;
@@ -51,6 +79,11 @@ pub mod session;
 pub mod store;
 pub mod sys_operation;
 pub mod tools;
+// —— 分层 feature 刀（§3.1）：`workflow` 整模块随本刀出图，`graph`（折进本刀，
+//    见上）随之。闭包里的 `react_agent` 一项按 §3 的**组件级豁免**只对
+//    `workflow/components/` 成立（L4 带内边，规则 §3 注记）；`memory`（薄壳）
+//    与 `store::checkpoint` 是下行边、由底座与本刀闭包分别保证。 ——
+#[cfg(feature = "workflow")]
 pub mod workflow;
 
 /// Public agent facade — the only external access to `single_agent`.

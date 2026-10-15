@@ -9,5 +9,9 @@ description = "External tool-search plugin (cdylib, Java-style demo)"
 crate-type = ["cdylib"]
 
 [dependencies]
-openjiuwen-core = { path = "../../../crates/openjiuwen-core", default-features = false }
+# 本 crate 为管 log 级别走 `default-features = false`，feature 面**暂钉 `full`**
+# （P1.0，2026-10-13）。P0 起 core 的刀逐个落地，钉住 `full` 可让每次落刀都不破本
+# workspace（`full` 目前仍是空壳、行为等价于旧默认）。P8 定稿后再按各宿主实际需要
+# 收窄为显式档位——见《jiuwen-core-feature切分-方案与计划》§6 P1.0 / P8。
+openjiuwen-core = { path = "../../../crates/openjiuwen-core", default-features = false, features = ["full"] }
 serde_json = "1"

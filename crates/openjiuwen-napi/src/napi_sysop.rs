@@ -14,8 +14,7 @@ use std::collections::HashMap;
 use std::sync::{Arc, Mutex};
 
 use openjiuwen_core::common::exception::StatusCode;
-use openjiuwen_core::sys_operation::card::{OperationMode, SysOperationCard};
-use openjiuwen_core::sys_operation::runtime::SysOperationRuntime;
+use openjiuwen_core::sys_operation::{OperationMode, SysOperationCard, SysOperationRuntime};
 
 // ============================================================
 // Registry (host-testable — no NAPI FFI)
@@ -190,7 +189,7 @@ use crate::{
     napi_create_int64, napi_get_cb_info, napi_get_value_bool, napi_get_value_int32,
     napi_get_value_int64, napi_callback_info, napi_env, napi_value, napi_status,
 };
-use crate::helpers::{extract_string, new_string};
+use crate::napi_helpers::{extract_string, new_string};
 use crate::TOKIO_RUNTIME;
 
 /// Read up to `N` positional args from cb_info (same helper as react_agent).
@@ -446,13 +445,15 @@ pub fn sysop_property_descriptors() -> Vec<crate::napi_property_descriptor> {
         };
     }
     vec![
-        method!("sysCreate", napi_sysop_surface::sysop_create_cb),
-        method!("sysDestroy", napi_sysop_surface::sysop_destroy_cb),
-        method!("sysReadFile", napi_sysop_surface::sysop_read_file_cb),
-        method!("sysWriteFile", napi_sysop_surface::sysop_write_file_cb),
-        method!("sysListFiles", napi_sysop_surface::sysop_list_files_cb),
-        method!("sysSearchFiles", napi_sysop_surface::sysop_search_files_cb),
-        method!("sysExecuteCode", napi_sysop_surface::sysop_execute_code_cb),
-        method!("sysExecuteCmd", napi_sysop_surface::sysop_execute_cmd_cb),
+        // B01: `sys*` → `sysOperation*` (spec §3: `sys` 是模块名 `sys_operation`
+        // 的截断，§2-2 禁简写).
+        method!("sysOperationCreate", napi_sysop_surface::sysop_create_cb),
+        method!("sysOperationDestroy", napi_sysop_surface::sysop_destroy_cb),
+        method!("sysOperationReadFile", napi_sysop_surface::sysop_read_file_cb),
+        method!("sysOperationWriteFile", napi_sysop_surface::sysop_write_file_cb),
+        method!("sysOperationListFiles", napi_sysop_surface::sysop_list_files_cb),
+        method!("sysOperationSearchFiles", napi_sysop_surface::sysop_search_files_cb),
+        method!("sysOperationExecuteCode", napi_sysop_surface::sysop_execute_code_cb),
+        method!("sysOperationExecuteCmd", napi_sysop_surface::sysop_execute_cmd_cb),
     ]
 }

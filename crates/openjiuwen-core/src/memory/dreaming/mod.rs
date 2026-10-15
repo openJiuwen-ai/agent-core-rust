@@ -20,7 +20,8 @@
 //! Nothing here is re-exported by [`crate::memory`]. See the module header of
 //! [`orchestrator`] for the divergences from upstream.
 
-pub mod orchestrator;
+// —— 2026-10-11（C12 门面收窄）：组内子模块降 `pub(crate)`，沿用下方既有的平铺清单。 ——
+pub(crate) mod orchestrator;
 
 pub use orchestrator::{
     BusyChecker, DreamingHealth, DreamingOrchestrator, SweepFn, DEFAULT_NAME,

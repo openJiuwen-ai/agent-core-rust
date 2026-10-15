@@ -45,6 +45,14 @@ show() {
 #   ③ 第二轮：operator 定第 3 层、sys_operation / plugin 定第 1 层；
 #      #8/#9/#10 三条存量边全部收编（§3 注记），断言三除名、断言六加白名单，
 #      新增断言十五（controller 层界，配套 tests/arch_controller_layers.rs）。
+# ---- 2026-10-10 修订（E 批 54a5746）：
+#   新增断言十六（single_agent 不得命名 duplexagent，文件级除名
+#   single_agent/rail/mod.rs）——补齐第 4 层带内【反向】边此前的门禁空白；
+#   配套 tests/arch_multi_agent_layers.rs::single_agent_must_not_name_duplexagent。
+# ---- 2026-10-11 修订（规则二第二轮）：
+#   新增断言十七（single_agent 不得命名 remote_agent_access）——规则二的消费方
+#   由 {duplexagent, single_agent} 收窄为 {duplexagent, runner/server_adapter}；
+#   配套 tests/arch_multi_agent_layers.rs::single_agent_must_not_name_remote_agent_access。
 
 echo "== 断言一 第1层(tools/models/store/sys_operation/plugin)不得依赖第2层及以上"
 show 断言一 \
@@ -120,8 +128,28 @@ show 断言十五 \
   'crate::(graph|operator|duplexagent|multi_agent|workflow|agents|a2a|runner|remote_agent_access|global_(tool|resource|model)_registry|multi_agent_bridge|jiuwen_)' \
   controller
 
+echo "== 断言十六 single_agent 不得命名 duplexagent（2026-10-10 E 批；"
+echo "   机器门禁 tests/arch_multi_agent_layers.rs::single_agent_must_not_name_duplexagent）"
+echo "   ——第4层带内【反向】边，此前无任何断言把守（断言九只守 multi_agent、"
+echo "   断言三只守 duplexagent→a2a）。E 批消除 4 处生产命中（3 处彻底消除、"
+echo "   1 处随 duplex feature 门控）；唯一例外为文件级除名 single_agent/rail/mod.rs"
+echo "   （其中的 AgentRef::as_duplex_host_agent 随 #[cfg(feature=\"duplex\")] 门控，"
+echo "   本粗口径 grep 不剥 feature cfg——已知粗糙面，留白见规则 §6 断言十六）。"
+XRE='single_agent/rail/mod.rs' \
+  show 断言十六 'crate::duplexagent' single_agent
+
+echo "== 断言十七 single_agent 不得命名 remote_agent_access（2026-10-11；"
+echo "   机器门禁 tests/arch_multi_agent_layers.rs::single_agent_must_not_name_remote_agent_access）"
+echo "   ——规则 §2 规则二本轮把该栈消费方收窄为两个：duplexagent（两半都取）与"
+echo "   runner/server_adapter（只取 dmq 半边）。原写的 {duplexagent, single_agent} 里"
+echo "   single_agent 是把【允许方向】写成了【现存边】，runner 则被漏记，两处一并更正。"
+echo "   single_agent 对 a2a 面因此零接触（断言三禁其直连、本断言断掉经旁路）；"
+echo "   日后要接入须先补 §2 规则二（§7.3 规则先行）。期望零命中（无例外文件）。"
+show 断言十七 'crate::remote_agent_access' single_agent agents.rs
+
 echo "完成。PROD>0 的断言即违例；TEST 命中核对规则文档 §5 是否在案；"
 echo "拍板合法边（§3 注记）：session→store、session→models、store→models、"
 echo "models→tools::tool_info::{ToolInfo,McpToolInfo}、controller↔single_agent（四型）、"
 echo "duplexagent 三文件的 a2a client 面、workflow/components→single_agent（仅 components/）。"
 echo "graph 的上行边已于 2026-10-08 作废；#8/#9/#10 同日全部收编关单（规则 §5）。"
+echo "single_agent→duplexagent 的反向带内边已于 2026-10-10（E 批）消除，见断言十六。"

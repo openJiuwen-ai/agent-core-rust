@@ -17,8 +17,7 @@ use jni::sys::{jlong, jstring};
 use jni::JNIEnv;
 
 use openjiuwen_core::common::exception::StatusCode;
-use openjiuwen_core::sys_operation::card::{OperationMode, SysOperationCard};
-use openjiuwen_core::sys_operation::runtime::SysOperationRuntime;
+use openjiuwen_core::sys_operation::{OperationMode, SysOperationCard, SysOperationRuntime};
 
 use crate::helpers::{extract_jstring, new_jstring};
 
