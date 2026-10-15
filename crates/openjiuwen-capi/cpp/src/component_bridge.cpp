@@ -623,11 +623,97 @@ static bool EvalBranchExpr(const std::string& rawExpr, const RunState& run)
     return false;
 }
 
+// 整串恰为一个 ${...} 引用（无第二个 ${）才解析；含引用字面量拼接的字符串
+// 不是绑定（对齐原版 ReferenceUtils::IsVariableReference 的整串匹配口径）。
+bool IsSingleReference(const std::string& expr)
+{
+    return expr.size() > 3 && expr.compare(0, 2, "${") == 0 && expr.back() == '}' &&
+           expr.find("${", 2) == std::string::npos;
+}
+
+// 容器内是否含引用（决定是否走重建路径；无引用的输入原 AnyValue 原样透传，
+// 避免类型折衷）。
+bool ContainsReference(const nlohmann::json& value)
+{
+    if (value.is_string()) {
+        return IsSingleReference(value.get_ref<const std::string&>());
+    }
+    if (value.is_array()) {
+        for (const auto& item : value) {
+            if (ContainsReference(item)) {
+                return true;
+            }
+        }
+        return false;
+    }
+    if (value.is_object()) {
+        for (auto it = value.begin(); it != value.end(); ++it) {
+            if (ContainsReference(it.value())) {
+                return true;
+            }
+        }
+        return false;
+    }
+    return false;
+}
+
+// 递归解析容器内的引用（原版 ReferenceUtils::ProcessAnyValue/ProcessMap/
+// ProcessVector 语义）：map/vector 下钻，字符串叶子整串是单个 ${...} 引用才
+// 按引用取值（保类型），其余叶子原样保留。例：{"params":{"id":"${previous.id}"}}
+// 的内层引用会被解析，而不是把引用字符串原样递给组件。
+nlohmann::json ResolveBindingJson(const nlohmann::json& value, const RunState& run)
+{
+    if (value.is_string()) {
+        const std::string& expr = value.get_ref<const std::string&>();
+        if (IsSingleReference(expr)) {
+            return ResolveRefJson(expr.substr(2, expr.size() - 3), run);
+        }
+        return value;
+    }
+    if (value.is_array()) {
+        nlohmann::json array = nlohmann::json::array();
+        for (const auto& item : value) {
+            array.push_back(ResolveBindingJson(item, run));
+        }
+        return array;
+    }
+    if (value.is_object()) {
+        nlohmann::json object = nlohmann::json::object();
+        for (auto it = value.begin(); it != value.end(); ++it) {
+            object[it.key()] = ResolveBindingJson(it.value(), run);
+        }
+        return object;
+    }
+    return value;
+}
+
+// 含引用容器解析后的重建：对象/数组回到原版生态容器类型（StringUnorderedMap /
+// VectorAnyValue，对齐原版 ProcessMap/ProcessVector 的重建口径），标量沿用
+// 既有 JsonToAnyValue。
+AnyValue JsonToTypedAnyValue(const nlohmann::json& value)
+{
+    if (value.is_object()) {
+        StringUnorderedMap map;
+        for (auto it = value.begin(); it != value.end(); ++it) {
+            map[it.key()] = JsonToTypedAnyValue(it.value());
+        }
+        return AnyValue(std::move(map));
+    }
+    if (value.is_array()) {
+        VectorAnyValue items;
+        items.reserve(value.size());
+        for (const auto& item : value) {
+            items.push_back(JsonToTypedAnyValue(item));
+        }
+        return AnyValue(std::move(items));
+    }
+    return JsonToAnyValue(value);
+}
+
 // 声明式输入的取值：单个 ${...} 引用按类型解析，其余按字面量字符串。
 static AnyValue ResolveBindingValue(const std::string& expr, const RunState& run)
 {
-    if (expr.size() > 3 && expr.compare(0, 2, "${") == 0 && expr.back() == '}' &&
-        expr.find("${", 2) == std::string::npos) {
+    if (IsSingleReference(expr)) {
         return JsonToAnyValue(ResolveRefJson(expr.substr(2, expr.size() - 3), run));
     }
     return AnyValue(expr);
@@ -754,11 +840,18 @@ openjiuwen_status ComponentRunTrampoline(void* userdata, openjiuwen_json_view in
         return OPENJIUWEN_STATUS_CALLBACK_ERROR;
     }
     auto instance = run->components.at(self->nodeId);
-    // 2) 声明式输入解析
+    // 2) 声明式输入解析（原版递归语义：顶层字符串与嵌套容器内的引用都解析；
+    //    无引用的容器原 AnyValue 原样透传，避免类型折衷）
     ComponentIOInfos ioInfos;
     for (const auto& entry : self->config.inputs) {
         auto value = AnyValueToJson(entry.second);
-        ioInfos[entry.first] = value.is_string() ? ResolveBindingValue(value.get<std::string>(), *run) : entry.second;
+        if (value.is_string()) {
+            ioInfos[entry.first] = ResolveBindingValue(value.get<std::string>(), *run);
+        } else if (ContainsReference(value)) {
+            ioInfos[entry.first] = JsonToTypedAnyValue(ResolveBindingJson(value, *run));
+        } else {
+            ioInfos[entry.first] = entry.second;
+        }
     }
     // 3) 执行 Run（RuntimeContext 来自本轮 RunState）
     ComponentResult result;

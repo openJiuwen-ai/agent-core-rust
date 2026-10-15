@@ -143,6 +143,30 @@ struct Receive final : Component {
         if (data->payload=="custom-data") ++received;
     }
 };
+std::atomic<int> nestedTyped{0}, nestedResolved{0};
+struct Nested final : Component {
+    using Component::Component;
+    ComponentResult Run(const ComponentIOInfos& input, const std::shared_ptr<RuntimeContext>&) override {
+        ComponentResult r;
+        // 嵌套引用回归：容器内的 ${...} 必须被解析（而非原样透传引用字符串），
+        // 且含引用容器按原版 ProcessMap/ProcessVector 口径重建为
+        // StringUnorderedMap / VectorAnyValue（字面量叶子原样存活）。
+        if (auto map = input.at("value").get<StringUnorderedMap>()) {
+            ++nestedTyped;
+            if (map->at("id").get<std::string>().value_or("") == "mapped" &&
+                map->at("literal").get<std::string>().value_or("") == "keep" &&
+                map->at("count").get<int64_t>().value_or(0) == 7) {
+                ++nestedResolved;
+            }
+            if (auto items = map->at("tags").get<VectorAnyValue>()) {
+                if (items->size() == 2 && (*items)[0].get<std::string>().value_or("") == "mapped" &&
+                    (*items)[1].get<std::string>().value_or("") == "fixed") ++nestedResolved;
+            }
+        }
+        r.componentOutput = input;
+        return r;
+    }
+};
 void Register(const std::string& id, std::function<std::shared_ptr<Workflow>()> creator) {
     if (ResourceManager::GetInstance().RegisterWorkflow(ToolInfo::createToolInfo(id,id,{}),creator)!=ErrorCode::SUCCESS)
         throw std::runtime_error("register workflow " + id);
@@ -182,6 +206,7 @@ try {
     resources.RegisterComponent("reg.timeout","1",[](const auto& cfg){return std::make_unique<Timeout>(cfg);});
     resources.RegisterComponent("reg.emit","1",[](const auto& cfg){return std::make_unique<Emit>(cfg);});
     resources.RegisterComponent("reg.receive","1",[](const auto& cfg){return std::make_unique<Receive>(cfg);});
+    resources.RegisterComponent("reg.nested","1",[](const auto& cfg){return std::make_unique<Nested>(cfg);});
     auto config=Config("reg-agent");
     auto temp=std::filesystem::temp_directory_path()/("jiuwen-api-regression-"+std::to_string(std::chrono::steady_clock::now().time_since_epoch().count()));
     std::filesystem::create_directories(temp/"demo");
@@ -241,6 +266,21 @@ try {
     };
     auto one=std::async(std::launch::async,nested,"mapped-one"); auto two=std::async(std::launch::async,nested,"mapped-two");
     Check(one.get() && two.get(),"concurrent nested workflows isolate bindings, context and outputs");
+    Register("reg.nested",[]{
+        auto w=std::make_shared<Workflow>(WorkflowConfig{"reg.nested","nested","v1",""});
+        ComponentConfig c; c.id="leaf"; c.name="leaf"; c.type="reg.nested";
+        c.inputs["value"]=AnyValue(StringUnorderedMap{
+            {"id",AnyValue(std::string("${user.inputs.value}"))},
+            {"literal",AnyValue(std::string("keep"))},
+            {"count",AnyValue(int32_t(7))},
+            {"tags",AnyValue(VectorAnyValue{AnyValue(std::string("${user.inputs.value}")),AnyValue(std::string("fixed"))})}});
+        if (!w->AddComponent(c)) throw std::runtime_error("add component"); return w; });
+    auto nestedReq=RequestFor("reg.nested"); nestedReq->inputs["value"]=AnyValue(std::string("mapped"));
+    reply=agent.InvokeWorkflow(nestedReq,{StreamMode::OUTPUT,{}},{});
+    Check(reply.errorCode==ErrorCode::SUCCESS && nestedTyped==1 && nestedResolved==2 &&
+          Json::parse(reply.message)["value"]["id"]=="mapped" &&
+          Json::parse(reply.message)["value"]["tags"][0]=="mapped",
+          "nested container inputs resolve references and keep typed containers");
     Register("reg.retry",[]{ExceptionHandleConfig policy; policy.retryTime=2; policy.type=ExceptionHandleType::RETURN_DEFAULT;
         policy.defaultOutputs["fallback"]=AnyValue(std::string("default")); return Single("reg.retry","reg.retry",policy);});
     reply=agent.InvokeWorkflow(RequestFor("reg.retry"),{StreamMode::OUTPUT,{}},{});

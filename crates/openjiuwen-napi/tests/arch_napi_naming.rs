@@ -209,13 +209,17 @@ fn crate_root() -> PathBuf {
     PathBuf::from(env!("CARGO_MANIFEST_DIR"))
 }
 
-/// 生成脚本的解释器：按 `python3` → `python` → `py` 探测第一个真实可用的。
-/// Windows 的真实安装只提供 `python.exe`/`py.exe`，`python3` 是微软商店的
-/// 别名占位 stub（执行即 "Python was not found"，rc=9009）；Linux/macOS 的
-/// `python3` 排首位保证行为不变。
+/// 生成脚本的解释器：按 `python3` → `python` → `py` 探测第一个满足脚本需求的。
+/// 脚本 import tomllib（Python 3.11+ 才入 stdlib），故探测直接验证该依赖可导入
+/// ——只看 `--version` 会误选 3.10（能出版本号但跑脚本必挂），还会挡住后面
+/// 可用的高版本候选。Windows 的真实安装只提供 `python.exe`/`py.exe`，`python3`
+/// 是微软商店的别名占位 stub（rc=9009）；Linux/macOS 的 `python3` 排首位。
 fn python_command() -> std::process::Command {
     for candidate in ["python3", "python", "py"] {
-        if let Ok(out) = std::process::Command::new(candidate).arg("--version").output() {
+        if let Ok(out) = std::process::Command::new(candidate)
+            .args(["-c", "import tomllib"])
+            .output()
+        {
             if out.status.success() {
                 return std::process::Command::new(candidate);
             }
