@@ -9,8 +9,10 @@ import org.a2aproject.sdk.spec.AgentCard;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
+import java.util.Collections;
 import java.util.List;
 import java.util.Set;
+import java.util.stream.Collectors;
 
 /**
  * Registers an agent into all configured registries when the server endpoint is ready.
@@ -30,7 +32,11 @@ public class AgentRegistryService {
             return;
         }
         LOG.info("Start to auto register agent {} into registries.", agentCard.name());
-        List<TransportProperties> transportList = transportProperties.stream().toList();
+        // Stream.toList() is API 34; an unmodifiable view over a freshly collected
+        // list keeps the same "unmodifiable, null-tolerant" contract on minSdk 26.
+        List<TransportProperties> transportList =
+                Collections.unmodifiableList(
+                        transportProperties.stream().collect(Collectors.toList()));
         for (AgentRegistry registry : agentRegistries) {
             register(agentCard, transportList, registry);
         }

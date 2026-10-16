@@ -18,9 +18,11 @@ import org.slf4j.LoggerFactory;
 
 import java.time.OffsetDateTime;
 import java.util.ArrayList;
+import java.util.Collections;
 import java.util.Comparator;
 import java.util.List;
 import java.util.Map;
+import java.util.stream.Collectors;
 
 /**
  * Redis-backed A2A {@link A2aTaskStore} for multi-instance Navi deployments.
@@ -124,11 +126,14 @@ public final class RedisA2aTaskStore implements A2aTaskStore, TaskStateProvider 
     @Override
     public ListTasksResult list(ListTasksParams params) {
         ListTasksParams effectiveParams = params != null ? params : ListTasksParams.builder().build();
-        List<Task> tasks = loadAllTasks().stream()
-                .filter(task -> matchesContextId(task, effectiveParams))
-                .filter(task -> matchesStatus(task, effectiveParams))
-                .sorted(taskComparator())
-                .toList();
+        // Stream.toList() is API 34; collect + an unmodifiable view keeps both the
+        // "unmodifiable" contract and the unmodifiable subList handed out below.
+        List<Task> tasks = Collections.unmodifiableList(
+                loadAllTasks().stream()
+                        .filter(task -> matchesContextId(task, effectiveParams))
+                        .filter(task -> matchesStatus(task, effectiveParams))
+                        .sorted(taskComparator())
+                        .collect(Collectors.toList()));
         int pageSize = effectiveParams.getEffectivePageSize();
         int offset = 0;
         if (effectiveParams.pageToken() != null && !effectiveParams.pageToken().isBlank()) {

@@ -1,5 +1,6 @@
 package com.openjiuwen.jni;
 
+import java.io.ByteArrayOutputStream;
 import java.io.IOException;
 import java.io.InputStream;
 import java.nio.file.Files;
@@ -90,7 +91,7 @@ public final class NativeLibLoader {
                 System.loadLibrary(LIB_NAME);
                 return;
             }
-            byte[] buf = in.readAllBytes();
+            byte[] buf = readAll(in);
             String hash = sha1Hex(buf);
             Path dir = Paths.get(
                 System.getProperty("user.home", "."),
@@ -135,6 +136,23 @@ public final class NativeLibLoader {
         } catch (ClassNotFoundException | LinkageError e) {
             return false;
         }
+    }
+
+    /**
+     * Drain an {@link InputStream} into a byte array — same contract as
+     * {@link InputStream#readAllBytes()}, which is API 33 on Android and is covered
+     * by neither D8's synthetic backports nor core library desugaring. Only the
+     * API-1 {@code read(byte[], int, int)} primitive is used, so the desktop path
+     * behaves exactly as before on every API level.
+     */
+    private static byte[] readAll(InputStream in) throws IOException {
+        ByteArrayOutputStream out = new ByteArrayOutputStream();
+        byte[] chunk = new byte[8192];
+        int read;
+        while ((read = in.read(chunk)) != -1) {
+            out.write(chunk, 0, read);
+        }
+        return out.toByteArray();
     }
 
     /** Map os.name → the directory name used under native/. Lower-case to

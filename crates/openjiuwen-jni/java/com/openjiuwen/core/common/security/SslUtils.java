@@ -13,6 +13,7 @@ import java.net.URI;
 import java.net.http.HttpClient;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.nio.file.Paths;
 import java.security.KeyStore;
 import java.security.SecureRandom;
 import java.security.cert.CertificateFactory;
@@ -49,9 +50,9 @@ public final class SslUtils {
                         "SAFE_CERT_DIR is not set", null, null, null);
                 }
 
-                Path certPath = Path.of(sslCertPath).toRealPath();
+                Path certPath = Paths.get(sslCertPath).toRealPath();
 
-                Path safePrefix = Path.of(safeCertDir).toRealPath();
+                Path safePrefix = Paths.get(safeCertDir).toRealPath();
                 if (!certPath.startsWith(safePrefix)) {
                     throw ErrorHelper.buildError(StatusCode.COMMON_SSL_CONTEXT_INIT_FAILED,
                         "certificate path is outside the allowed directory", null, null, null);

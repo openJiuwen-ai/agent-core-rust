@@ -17,10 +17,12 @@ import com.openjiuwen.core.sysop.result.WriteFileResult;
 import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.nio.file.Paths;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.UUID;
+import java.util.stream.Collectors;
 
 /**
  * Abstract base class for all context-processing plug-ins.
@@ -277,11 +279,11 @@ public abstract class ContextProcessor {
   protected static String generateOffloadPath(
       String workspaceDir, String sessionId, String offloadHandle) {
     if (workspaceDir != null && !workspaceDir.isBlank()) {
-      return Path.of(
+      return Paths.get(
               workspaceDir, "context", sessionId + "_context", "offload", offloadHandle + ".json")
           .toString();
     }
-    return Path.of("memory", "offloads", sessionId, offloadHandle + ".json").toString();
+    return Paths.get("memory", "offloads", sessionId, offloadHandle + ".json").toString();
   }
 
   /** Auto-generated for codecheck compliance. */
@@ -293,11 +295,11 @@ public abstract class ContextProcessor {
       SysOperation sysOperation) {
     Map<String, Object> payload = new HashMap<>();
     payload.put("offload_handle", offloadHandle);
-    payload.put("messages", messages.stream().map(this::messageToMap).toList());
+    payload.put("messages", messages.stream().map(this::messageToMap).collect(Collectors.toList()));
     try {
       String contentJson = MAPPER.writeValueAsString(payload);
       if (sysOperation == null) {
-        Path path = Path.of(offloadPath);
+        Path path = Paths.get(offloadPath);
         if (!path.isAbsolute()) {
           return false;
         }
