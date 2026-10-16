@@ -90,7 +90,7 @@ axum = "0.8"
 flate2 = "1.0"
 # serde_yaml: OpenAPI spec (YAML) parsing for foundation/tool/mcp OpenApiClient.
 serde_yaml = "0.9"
-zip = { version = "2", default-features = false, features = ["deflate"] }
+zip = { version = "9", default-features = false, features = ["deflate"] }
 # url: URL parsing for common/url_utils SSRF checks and RestfulApi URL building.
 url = "2"
 # urlencoding: percent-encoding for auth query params in mcp AbstractHttpMcpClient.
