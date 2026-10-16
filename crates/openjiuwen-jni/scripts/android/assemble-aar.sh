@@ -10,6 +10,9 @@
 #   2. mvn -Pandroid package -> crates/openjiuwen-jni/target/android/classes  (--release 17)
 #   3. zip those two into an AAR — plain `zip`, no AGP, no Gradle
 #
+# Before packaging, the .so is checked with assert-elf.sh (same script the CI job
+# runs): ARM aarch64, every LOAD segment >= 16 KB aligned, JNI_OnLoad exported.
+#
 # Output goes to crates/openjiuwen-jni/target/android-dist/ (git-ignored, **/target/):
 #
 #   agent-core-rust-android-<version>.aar
@@ -81,30 +84,9 @@ if [ -z "$skip_native" ]; then
 fi
 [ -f "$so" ] || fail "native library not found: $so (run without --skip-native)"
 
-case "$(file -b "$so")" in
-*"ARM aarch64"*) ;;
-*) fail "$so is not an ARM aarch64 binary: $(file -b "$so")" ;;
-esac
-
-# 16 KB page size: every LOAD segment must be at least 0x4000-aligned, or devices
-# with 16 KB pages refuse to load it. r28c does this by default (NDK <= r27 needed
-# -Wl,-z,max-page-size=16384); assert it rather than trust it.
-for align in $(readelf -lW "$so" | awk '/LOAD/ {print $NF}'); do
-    case "$align" in
-    0x*) ;;
-    *) fail "unexpected LOAD alignment field '$align' in $so" ;;
-    esac
-    [ $((align)) -ge 16384 ] ||
-        fail "$so has a LOAD segment aligned to $align (< 0x4000) — 16 KB page devices would reject it"
-done
-
-# The JNI entry points are registered dynamically (JNI_OnLoad + RegisterNatives), so
-# JNI_OnLoad must be exported and the Java_* count is 0 by design (see the layering
-# note in the README / A01): R8 must therefore keep com.openjiuwen.jni.** in consumers.
-nm -D --defined-only "$so" | grep -q " T JNI_OnLoad" ||
-    fail "JNI_OnLoad is not exported from $so"
-java_syms=$(nm -D --defined-only "$so" | grep -c ' T Java_' || true)
-echo "      .so: $(file -b "$so" | cut -d, -f1-3), $(wc -c <"$so") bytes, Java_* exports: $java_syms"
+# Device-side correctness of the .so (ELF machine, 16 KB page alignment, JNI_OnLoad)
+# lives in one place, shared with the CI job scripts/ci/android-arm64.sh.
+sh "$here/assert-elf.sh" "$so"
 
 # ── 2. classes ──────────────────────────────────────────────────────────────
 if [ -z "$skip_java" ]; then
