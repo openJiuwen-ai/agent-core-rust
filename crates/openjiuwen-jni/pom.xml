@@ -77,6 +77,65 @@
                 <native.target.dir>${env.CARGO_TARGET_DIR}/debug</native.target.dir>
             </properties>
         </profile>
+        <!-- Android variant. Same sources, three differences:
+
+             1) Java 17 bytecode instead of 21. The AAR ships classes.jar, which
+                the CONSUMER's AGP dexes, so the bytecode level sets a floor on
+                their build tooling. Measured 2026-10-17 by dexing this module's
+                real class tree (536 classes, min-api 26) with six R8 releases:
+                  R8 3.0.73 (AGP 7.x) rejects v61 outright:
+                            "Unsupported class file major version 61"
+                  R8 3.3.75 (AGP 7.3) reads v61 but rejects a sealed class used as
+                            a program class (Result is a sealed interface) — a
+                            property of the code, not of the bytecode level
+                  R8 4.0.63 (AGP 7.4) and up: fine at v61
+                  v65 (Java 21) classes need R8 8.3.36 (AGP 8.3) or newer; R8
+                            8.0.34 and below reject them on sight.
+                So 17 buys the AGP 7.4 ... 8.2 range, which 21 rules out. The tree
+                is 17-legal (records, sealed types and instanceof patterns are all
+                Java 17 features); the one unconditional instanceof pattern that
+                needed 21 was rewritten in DuplexAbilityManager.
+
+             2) javac gets -parameters. Without it javac writes MethodParameters
+                entries with an empty name for the synthetic constructor
+                parameters of every anonymous class (this$0), and R8 up to 8.0.34
+                NPEs on those while dexing the tree ("Cannot invoke
+                String.length() because <parameter1> is null", origin
+                JniMcpClient$1). With -parameters the names are present and R8
+                4.0.63 and 8.0.34 dex the whole tree; R8 8.3.36 and up are fine
+                either way. Desktop keeps javac's default (its jar is never
+                dexed, so its bytecode stays as it was).
+
+             3) the whole build directory moves to target/android/, so the android
+                classes (target/android/classes) never collide with the desktop
+                ones (target/classes) and a desktop package can be rebuilt from
+                the same checkout at any time. A profile's build block accepts
+                directory but not outputDirectory, hence the move rather than a
+                single redirected output path. The native resource copy step
+                follows the output directory, so it also lands under
+                target/android/classes/native/; scripts/android/assemble-aar.sh
+                takes com/ only (the AAR's .so comes from the cargo cross-build,
+                not from that copy).
+
+             Usage: mvn -Pandroid package (java-test/ compiles and runs at 17 too,
+             which is a free extra check). -->
+        <profile>
+            <id>android</id>
+            <properties>
+                <maven.compiler.release>17</maven.compiler.release>
+            </properties>
+            <build>
+                <directory>${project.basedir}/target/android</directory>
+                <plugins>
+                    <plugin>
+                        <artifactId>maven-compiler-plugin</artifactId>
+                        <configuration>
+                            <parameters>true</parameters>
+                        </configuration>
+                    </plugin>
+                </plugins>
+            </build>
+        </profile>
     </profiles>
 
     <dependencyManagement>
@@ -266,7 +325,7 @@
                 <artifactId>maven-compiler-plugin</artifactId>
                 <version>3.11.0</version>
                 <configuration>
-                    <release>21</release>
+                    <release>${maven.compiler.release}</release>
                     <annotationProcessorPaths>
                         <path>
                             <groupId>org.projectlombok</groupId>

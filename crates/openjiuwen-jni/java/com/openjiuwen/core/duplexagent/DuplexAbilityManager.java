@@ -619,7 +619,13 @@ public class DuplexAbilityManager extends AbilityManager {
                 kwargs.put(
                         McpAsyncTaskContracts.MCP_ASYNC_TASK_DUPLEX_API_KWARG,
                         duplexAgent.getController());
-                if (duplexAgent.getController() instanceof Controller controller) {
+                // NOT `instanceof Controller c`: getController() returns
+                // DuplexController extends Controller, so that is an
+                // unconditional pattern — legal from Java 21 only. The android
+                // profile compiles with --release 17; the null check is the whole
+                // semantics (an unconditional pattern does not match null).
+                Controller controller = duplexAgent.getController();
+                if (controller != null) {
                     kwargs.put(McpAsyncTaskContracts.MCP_ASYNC_TASK_CONTROLLER_KWARG, controller);
                 }
             } else if (ctx.getAgent() instanceof com.openjiuwen.core.singleagent.BaseAgent baseAgent) {
