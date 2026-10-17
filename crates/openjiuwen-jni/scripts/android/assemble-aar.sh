@@ -4,11 +4,13 @@
 #
 #   crates/openjiuwen-jni/scripts/android/assemble-aar.sh [--skip-native] [--skip-java]
 #
-# Three steps, in order:
+# Four steps, in order:
 #   1. cargo cross-build -> <workspace>/target/aarch64-linux-android/release/libjiuwenrust_jni.so
 #      (build-android.sh, NDK toolchain only — no Android Studio, no Gradle, no SDK)
 #   2. mvn -Pandroid package -> crates/openjiuwen-jni/target/android/classes  (--release 17)
 #   3. zip those two into an AAR — plain `zip`, no AGP, no Gradle
+#   4. copy Android-接入说明.md next to them, so whoever gets target/android-dist/
+#      has the usage guide beside the binaries
 #
 # Before packaging, the .so is checked with assert-elf.sh (same script the CI job
 # runs): ARM aarch64, every LOAD segment >= 16 KB aligned, JNI_OnLoad exported.
@@ -24,6 +26,8 @@
 #
 #   agent-core-rust-android-<version>-jniLibs.zip
 #     arm64-v8a/libjiuwenrust_jni.so   drop into a project's jniLibs/ instead
+#
+#   Android-接入说明.md              the guide, copied verbatim from the crate root
 #
 # The desktop jar is a separate line (the pom's default profile) and is not touched
 # here. Consumers need AGP >= 7.4: the AAR is dexed by their build, and 7.4 / R8
@@ -79,7 +83,7 @@ jni_zip=$out/agent-core-rust-android-$version-jniLibs.zip
 
 # ── 1. native ───────────────────────────────────────────────────────────────
 if [ -z "$skip_native" ]; then
-    echo "[1/3] building libjiuwenrust_jni.so for aarch64-linux-android ..."
+    echo "[1/4] building libjiuwenrust_jni.so for aarch64-linux-android ..."
     sh "$crate/build-android.sh"
 fi
 [ -f "$so" ] || fail "native library not found: $so (run without --skip-native)"
@@ -90,7 +94,7 @@ sh "$here/assert-elf.sh" "$so"
 
 # ── 2. classes ──────────────────────────────────────────────────────────────
 if [ -z "$skip_java" ]; then
-    echo "[2/3] building android classes (--release 17) ..."
+    echo "[2/4] building android classes (--release 17) ..."
     # -o (offline) is deliberate: this repo builds its Java side from the local
     # repository. native.target.dir points at a path that does not exist so the
     # native resource copy step is a no-op — the .so travels in jni/ instead, and
@@ -101,7 +105,7 @@ fi
 [ -d "$classes/com" ] || fail "no compiled classes in $classes (run without --skip-java)"
 
 # ── 3. AAR ──────────────────────────────────────────────────────────────────
-echo "[3/3] assembling $aar ..."
+echo "[3/4] assembling $aar ..."
 rm -rf "$work" "$aar" "$jni_zip"
 mkdir -p "$work/jni/arm64-v8a" "$out"
 
@@ -140,9 +144,19 @@ cp "$so" "$work/libs/arm64-v8a/"
 (cd "$work/libs" && zip -q -X -r "$jni_zip" arm64-v8a)
 rm -rf "$work"
 
+# ── 4. docs ─────────────────────────────────────────────────────────────────
+# The crate root holds the single source of the guide; target/android-dist/ gets a
+# verbatim copy so the guide travels with the binaries. Missing means the repo lost
+# the file, which makes the dist directory incomplete — stop rather than ship it.
+doc=$crate/Android-接入说明.md
+echo "[4/4] copying the guide next to the artifacts ..."
+[ -f "$doc" ] || fail "guide not found: $doc (tracked in the repo — restore it)"
+cp "$doc" "$out/"
+
 echo
 echo "done."
 echo "  $aar ($(wc -c <"$aar") bytes)"
 echo "  $jni_zip ($(wc -c <"$jni_zip") bytes)"
+echo "  $out/Android-接入说明.md ($(wc -c <"$doc") bytes)"
 echo
 unzip -l "$aar"

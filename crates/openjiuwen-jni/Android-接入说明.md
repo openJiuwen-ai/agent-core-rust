@@ -1,27 +1,118 @@
-# openjiuwen-core Java 接入说明
+# openjiuwen-core 接入说明（Android AAR / 桌面 jar）
 
-面向使用 `agent-core-rust-<version>.jar`（桌面 / 服务器）与
-`agent-core-rust-android-<version>.aar`（Android，arm64-v8a / minSdk 26）的 Java 开发者。
+面向使用本库的 Java 开发者。两个产物来自**同一份 Java 源码 + 同一个 Rust 库**：
 
-两个产物来自**同一份 Java 源码 + 同一个 Rust 库**，API 完全一致——本文所有示例在桌面与手机上
-都成立，差异只在 §11 列出的那几项。
+| 产物 | 消费方 |
+|---|---|
+| `agent-core-rust-<version>.jar` | 桌面 / 服务器侧 Java agent |
+| `agent-core-rust-android-<version>.aar` | Android 应用（arm64-v8a，minSdk 26） |
+
+**API 两条产物完全一致**，代码不用改。本文前半（§1–§2）是 Android 侧的接入与打包，
+便于先把依赖接上；§3 起是 API 用法与完整示例，桌面与手机通用；两者的环境差异集中在 §13。
 
 > **本文的口径**：文中每个类名、方法签名、JSON 键名都对着仓内源码逐条核对过，不是凭记忆写的。
-> 核对过的文件在每节末尾以 `<small>源码：…</small>` 给出，便于你读到与文档不符的版本时自查。
->
-> 与之配套：`README.md`（英文，Android 产物结构 / Gradle 接入 / R8 规则 / 已知限制）、
-> `examples/`（可运行的 smoke）、`build-jar.sh`（桌面 jar 构建）、`scripts/android/assemble-aar.sh`（AAR 构建）。
+> 每节末尾以 `<small>源码：…</small>` 给出依据，便于你读到与文档不符的版本时自查。
+> §3 起的示例代码整体过一次 `javac`（0 errors，`-Xlint:unchecked` 零警告）。
 
 ---
 
-## 0. 依赖与最小可运行骨架
+## 1. 产物与 AAR 结构
+
+产物两个，按需取一个：
+
+| 文件 | 用途 |
+|---|---|
+| `agent-core-rust-android-<version>.aar` | **推荐**，直接作为 AAR 依赖 |
+| `agent-core-rust-android-<version>-jniLibs.zip` | 自己管 `.so` 的项目：解出 `arm64-v8a/` 放进 `jniLibs/` |
+
+AAR 内容：
+
+```
+AndroidManifest.xml                     package=com.openjiuwen.android, minSdkVersion 26
+classes.jar                             536 个类，Java 17 字节码（主版本 61），不含 native/
+jni/arm64-v8a/libjiuwenrust_jni.so      约 29.4 MiB（已 strip），16 KB 页对齐
+proguard.txt                            消费方 R8 规则，AGP 会自动应用
+R.txt                                   空（本 AAR 无资源）
+```
+
+**不声明任何权限**。agent 要访问模型或远端 agent，请自行加 `INTERNET`。
+
+### 内容指纹（确定性，可用来核对内容有没有换过）
+
+zip 的校验和**不是**稳定指纹：AAR 与 jniLibs.zip 都由脚本用 `zip` 直接打，zip 头里带打包
+时间戳，每次重打校验和都会变（字节数浮动 ±数十字节）。要核对**内容**，看这几个确定值：
+
+| 项 | 值 |
+|---|---|
+| `classes.jar` | 536 个类，主版本 61，不含 `native/` |
+| `jni/arm64-v8a/libjiuwenrust_jni.so` | sha256 `e4fd667a…`（AAR 内那份与 `-jniLibs.zip` 内那份**逐字节相同**） |
+| `proguard.txt` | 与仓内 `scripts/android/proguard.txt` 逐字节一致 |
+
+包级校验和在你收到交付包时随附（它只对那一份包有效）。
+
+<small>源码：`scripts/android/assemble-aar.sh`（打包口径）、`scripts/android/proguard.txt`</small>
+
+---
+
+## 2. Gradle 接入
+
+```gradle
+android {
+  defaultConfig {
+    minSdk 26                              // 本 AAR 按 minSdk 26 切
+    ndk { abiFilters 'arm64-v8a' }         // 只出了这一个 ABI
+  }
+  // 不要开 coreLibraryDesugaringEnabled —— 本 AAR 不需要：
+  //   isBlank/strip、List.of/Map.of 等由 D8 自己内联（不挂 desugar 库），
+  //   java.time 是 API 26（正好是 minSdk），
+  //   record 在 min-api 26 下由 D8/R8 自动反糖。
+  packaging { jniLibs { useLegacyPackaging = false } }   // 默认值，保持不动：.so 从 APK 里 mmap
+  buildTypes { release { minifyEnabled true } }          // AAR 的 proguard.txt 会自动生效
+}
+
+dependencies {
+  implementation files('libs/agent-core-rust-android-<version>.aar')
+
+  // AAR 不带 POM（它是脚本打的，不是 Gradle 打的），用到什么加什么：
+  implementation 'com.google.code.gson:gson:2.11.0'                    // streamEvents 适配
+  implementation 'com.fasterxml.jackson.core:jackson-databind:2.17.0'  // 状态序列化
+  implementation 'io.projectreactor:reactor-core:3.6.2'                // Runner 的 Flux/Mono 面
+  implementation 'org.slf4j:slf4j-api:2.0.9'                           // 或你们自己的 Android 日志绑定
+}
+```
+
+### 构建工具下限：AGP 7.4（R8 4.0.63）
+
+AAR 里是 Java 17 字节码，消费方的 R8 要先读进来才能 dex。拿本模块真实的 536 个类实测过：
+R8 3.0.73 直接拒绝 v61；3.3.75 能读 v61 但不支持把 sealed 类当程序类（`Result` 是 sealed 接口）；
+**4.0.63 起没问题**。这也正是 Android 变体用 `--release 17` 编译的原因——用 21（v65）就得要求 AGP 8.3。
+
+### 不要自己再加 `com.openjiuwen.**` 的 keep 规则
+
+AAR 里的 `proguard.txt` 已经整包 keep 了，而且**必须**整包 keep：
+
+- Rust 侧通过 `JNI_OnLoad` **按名**注册 native 方法（`.so` 里 `Java_*` 导出数是 0）；
+- Rust 侧硬编码了 30 个类路径，还按名字读 `agentId` 这类字段；
+- Java 侧按名字反射自己的**私有**成员（`ControllerAccess`、`TaskScopedAgentSessionApi`、
+  `LogManager` 按类名 `Class.forName("…DefaultLogger")`、`StatusCode.valueOf(<名字来自 Rust>)`）；
+- JSON 的 key 来自字段名和注解，改了名就是静默改协议。
+
+这些规则用 R8 全模式（shrink + obfuscate + optimize）直接压过这份 `classes.jar`：
+R8 4.0.63 与 8.10.21 **都 exit 0**，536 个类全在、名字未变；作为对照，**去掉 keep 规则后
+`com.openjiuwen` 的类是 0 个**。要收窄规则是可能的，但**必须在真机上重新验证**。
+
+<small>源码：`scripts/android/proguard.txt`、`pom.xml` 的 android profile</small>
+
+---
+
+## 3. 五分钟上手：最小可运行骨架
 
 ```java
 import com.openjiuwen.jni.JniReActAgent;
 import com.openjiuwen.core.runner.Runner;
 
 JniReActAgent agent = new JniReActAgent("my-agent", "MyReAct", "一句话描述这个 agent");
-agent.configure(reactConfigJson);                 // §2 / §6
+agent.configure(reactConfigJson);                 // §4 / §8
 Object result = Runner.runAgent("my-agent", Map.of("query", "你好"), null, null);
 agent.destroy();
 ```
@@ -34,15 +125,15 @@ agent.destroy();
 1. **没有 `Runner.destroy()`**。进程级收尾是 `Runner.stop()`；单个会话的清理是
    `Runner.release(sessionId)`。单个 agent 用 `agent.destroy()` 从注册表摘除。
 2. **配置一律显式传**。不要依赖环境变量取 `api_base` / `api_key`——在 Android 上
-   `System.getenv` 是空的、`~` / `HOME` 不存在（见 §11）。
+   `System.getenv` 是空的、`~` / `HOME` 不存在（见 §13）。
 3. **`Runner.runAgent` 的返回是一个 `Map<String,Object>`**，成功时含 `output` 键。流式接口
-   返回 `Iterator<Object>`，每个元素也是 `Map<String,Object>`（见 §8）。
+   返回 `Iterator<Object>`，每个元素也是 `Map<String,Object>`（见 §10）。
 
 <small>源码：`java/com/openjiuwen/jni/JniReActAgent.java`、`java/com/openjiuwen/core/runner/Runner.java`、`examples/RunnerAgentSmoke.java`</small>
 
 ---
 
-## 1. 配置模型
+## 4. 配置模型
 
 模型配置分两层，**两层都要给**：
 
@@ -51,7 +142,7 @@ agent.destroy();
 | 连接层 | `ModelClientConfig` | 走哪个服务商、`api_base`、`api_key`、超时、重试、TLS |
 | 请求层 | `ModelRequestConfig` | `model_name`、`temperature`、`top_p`、`max_tokens`… |
 
-### 1.1 用 Builder（推荐）
+### 4.1 用 Builder（推荐）
 
 ```java
 import com.openjiuwen.core.foundation.llm.schema.ModelClientConfig;
@@ -81,7 +172,7 @@ ModelRequestConfig request = ModelRequestConfig.builder()
 服务商字符串按 Rust 侧枚举取值：`openai`、`openrouter`、`siliconflow`、`deepseek`、`dashscope`、
 `intelli_router`、`inference_affinity`、`dashscope_multimodal`。
 
-### 1.2 装配进 agent
+### 4.2 装配进 agent
 
 ```java
 import com.openjiuwen.core.singleagent.agents.ReActAgentConfig;
@@ -96,7 +187,7 @@ ReActAgentConfig config = ReActAgentConfig.builder()
         .maxIterations(5)                                 // 默认 5
         .build();
 
-agent.configure(JSON.writeValueAsString(config));         // ← 注意：必须用 SNAKE mapper，见下
+agent.configure(BridgeMappers.SNAKE.writeValueAsString(config));   // ← 必须用 SNAKE mapper，见下
 ```
 
 **这里有个容易踩的坑。** `JniReActAgent.configure(String)` 收的 JSON 会直接喂给 Rust 的
@@ -114,7 +205,7 @@ agent.configure(BridgeMappers.SNAKE.writeValueAsString(config));   // 正确
 进而丢掉 `model_client_config` 并报 `model_client_config is required`。**别把
 NON_NULL 包含策略改掉。**
 
-### 1.3 手写 JSON 时（等价形式）
+### 4.3 手写 JSON 时（等价形式）
 
 `examples/RunnerAgentSmoke.java` 走的就是这条路：
 
@@ -154,7 +245,7 @@ NON_NULL 包含策略改掉。**
 
 ---
 
-## 2. 配置工具
+## 5. 配置工具
 
 工具有两个层次，按需要选：
 
@@ -164,7 +255,7 @@ NON_NULL 包含策略改掉。**
 | `agent.addCallbackTool(callback, cardJson)` | **回调回你的 Java 代码** | 你的 Java |
 | `Runner.resourceMgr().addTool(tool, tag)` | 已构造好的 `Tool` 实例（如 `LocalFunction`） | 你的 Java |
 
-### 2.1 回调工具（最常用）
+### 5.1 回调工具（最常用）
 
 ```java
 import com.openjiuwen.jni.JniToolCallback;
@@ -203,18 +294,16 @@ agent.addCallbackTool(callback, BridgeMappers.SNAKE.writeValueAsString(card));
 ```
 
 `JniToolCallback` 只有一个方法：`String invoke(String inputsJson)`——**收 JSON 字符串、
-返回 JSON 字符串**。回调运行在 Rust 的 tokio 工作线程上（见 §10），实现要短、要线程安全。
+返回 JSON 字符串**。回调运行在 Rust 的 tokio 工作线程上（见 §12），实现要短、要线程安全。
 
 > ⚠️ **`invoke` 不声明 `throws`**，而 Jackson 的 `readValue` / `writeValueAsString` 抛的是
 > **检查异常**（`JsonProcessingException`）。所以 lambda 体里**必须自己 try/catch**，
-> 否则编译不过。同理，`Consumer<AgentCallbackContext>`（§4）里也不能直接写不捕获的检查异常。
-
-`addTool` / `addCallbackTool` 返回状态字符串（如 `added_callback_tool_get_weather`），可用于断言。
+> 否则编译不过。同理，`Consumer<AgentCallbackContext>`（§7）里也不能直接写不捕获的检查异常。
 
 工具卡片的 `inputParams` 就是送给 LLM 的函数声明参数表（JSON Schema 形状），
 它会经 `ToolCard.toolInfo()` 变成 `ToolInfo`。**描述写清楚**——模型只看得见这里。
 
-### 2.2 用 `Tool` 实例 + 资源管理器注册
+### 5.2 用 `Tool` 实例 + 资源管理器注册
 
 需要工具在**全网关**可见（不只属于某个 agent）时用它：
 
@@ -235,7 +324,7 @@ Runner.resourceMgr().addTool(tool, "my-agent");   // 第二参是 owner tag，�
 
 ---
 
-## 3. 配置 MCP
+## 6. 配置 MCP
 
 MCP server 由 Java 侧声明、由 Rust 侧连接并发现工具。
 
@@ -279,7 +368,7 @@ List<Result<String>> results = Runner.resourceMgr().addMcpServer(mcp, "my-agent"
 
 1. **`clientType` 的默认值是 `"sse"`——也就是最不能用的那个。** 忘了给 `clientType`，你会拿到一个
    不报错、但一个工具都没有的 stub。
-2. **`stdio` 在 Android 上不可用**（要起子进程，见 §11），手机上只能用 `streamable_http`。
+2. **`stdio` 在 Android 上不可用**（要起子进程，见 §13），手机上只能用 `streamable_http`。
 
 `addMcpServer(serverConfig, tag, expiryTime)` 的第三个参数是过期时间（秒），
 `null` 表示不过期。返回 `List<Result<String>>`——**逐个检查**，连接失败会以 `Error` 形式
@@ -294,11 +383,11 @@ RunnerConfig cfg = RunnerConfig.builder()
 Runner.setConfig(cfg);
 ```
 
-<small>源码：`java/com/openjiuwen/core/foundation/tool/mcp/McpServerConfig.java`、`java/com/openjiuwen/core/runner/resourcemanager/ResourceMgr.java:564`、`java/com/openjiuwen/core/runner/RunnerConfig.java`</small>
+<small>源码：`java/com/openjiuwen/core/foundation/tool/mcp/McpServerConfig.java`、`java/com/openjiuwen/core/runner/resourcemanager/ResourceMgr.java:564`、`java/com/openjiuwen/core/runner/RunnerConfig.java`、`crates/openjiuwen-core/src/tools/mcp/{streamable_http_client,stdio_client}.rs`</small>
 
 ---
 
-## 4. 增加自定义 rail（回调）
+## 7. 增加自定义 rail（回调）
 
 **这一节最容易踩坑，先读这张表**：
 
@@ -314,7 +403,7 @@ Runner.setConfig(cfg);
 
 也就是说：**给 `JniReActAgent` 调 `registerRail` 不会生效**。Rust 路径请用 `registerCallback`。
 
-### 4.1 Rust 路径：`registerCallback`
+### 7.1 Rust 路径：`registerCallback`
 
 ```java
 import com.openjiuwen.core.singleagent.rail.AgentCallbackEvent;
@@ -355,7 +444,7 @@ agent.registerCallback(
         50);
 ```
 
-### 4.2 Java 路径：`registerRail`
+### 7.2 Java 路径：`registerRail`
 
 ```java
 import com.openjiuwen.core.singleagent.rail.AgentRail;
@@ -389,7 +478,7 @@ agent.registerRail(new LogRail());
 
 ---
 
-## 5. 开发一个 ReAct agent（完整示例）
+## 8. 开发一个 ReAct agent（完整示例）
 
 ```java
 import com.openjiuwen.core.common.schema.BridgeMappers;
@@ -484,7 +573,7 @@ public class WeatherAgent {
 ```java
 String out = agent.invoke(inputsJson, "conversation-1");              // 返回 JSON 字符串
 String s   = agent.stream(inputsJson, "conversation-1");              // 一次性拿全量分片
-String s2  = agent.streamCb(inputsJson, "conversation-1", callback);  // 真流式，见 §8
+String s2  = agent.streamCb(inputsJson, "conversation-1", callback);  // 真流式，见 §10
 String cardJson = agent.getCard();
 ```
 
@@ -492,7 +581,7 @@ String cardJson = agent.getCard();
 
 ---
 
-## 6. 提示词构建
+## 9. 提示词构建
 
 **没有 Java 侧的 `PromptBuilder` 类。** 提示词只有两个口子：
 
@@ -501,7 +590,7 @@ String cardJson = agent.getCard();
 | `prompt_template` | `List<Map<String,String>>` | 系统提示词内容 |
 | `prompt_mode` | `String` | 要不要拼上框架自带的其余段落 |
 
-### 6.1 系统提示词怎么进去
+### 9.1 系统提示词怎么进去
 
 配置里的 `prompt_template` 里**只有 `"role": "system"` 的条目会被取用**：它们的 `"content"`
 以 `"\n\n"` 连接，拼成一个名叫 `identity` 的段落（权重 10），再交给
@@ -519,7 +608,7 @@ ReActAgentConfig config = ReActAgentConfig.builder()
 
 上面两条会拼成一段：`"你是一名严谨的气象播报员。\n\n回答只给结论，不要解释过程。"`
 
-### 6.2 `prompt_mode` 的三个取值
+### 9.2 `prompt_mode` 的三个取值
 
 | 值 | 含义 |
 |---|---|
@@ -538,11 +627,11 @@ ReActAgentConfig config = ReActAgentConfig.builder()
 
 ---
 
-## 7. 接受流式输出
+## 10. 接受流式输出
 
 流式有**两种**接口，用途不同。
 
-### 7.1 拉取式：`Runner.runAgentStreaming`
+### 10.1 拉取式：`Runner.runAgentStreaming`
 
 返回一个 `Iterator<Object>`，每个元素是普通的 `Map<String,Object>`，键为 `type` / `payload`：
 
@@ -556,10 +645,10 @@ while (it.hasNext()) {
 }
 ```
 
-> `RunAgentStreaming` 的第 5 个参数（`List<StreamMode>`）**Rust sink 不使用**，传 `List.of()` 即可，
+> `runAgentStreaming` 的第 5 个参数（`List<StreamMode>`）**Rust sink 不使用**，传 `List.of()` 即可，
 > 它的存在只是为了与 Java API 对齐。
 
-### 7.2 推送式（真流式）：`streamCb` + `JniStreamCallback`
+### 10.2 推送式（真流式）：`streamCb` + `JniStreamCallback`
 
 模型边生成边回调，适合做打字机效果：
 
@@ -595,9 +684,9 @@ agent.streamCb(inputsJson, "conversation-1", cb);
 
 ---
 
-## 8. 上下文持久化
+## 11. 上下文持久化
 
-### 8.1 会话 id
+### 11.1 会话 id
 
 `Runner.runAgent(agent, inputs, session, context)` 的 `session` 参数**可以就是一个
 `String` 会话 id**（也可以是一个 `Session` 实例）。用同一个 id 连续调用，就是在同一段会话里跑：
@@ -609,7 +698,7 @@ Runner.release("session-1");        // 清掉该会话的检查点状态（幂�
 
 `Runner.release(sessionId)` 委托给 Rust 的 `Runner::release(sessionId)`。
 
-### 8.2 装一个检查点后端
+### 11.2 装一个检查点后端
 
 进程级只有一个检查点器，在跑任何 agent 之前装一次：
 
@@ -622,7 +711,7 @@ JniCheckpointer.setDefault(new RedisStore());     // 进程默认检查点存储
 
 不调用的话，会话回落到内存检查点器。传 `null` 等同于不装。
 
-### 8.3 ⚠️ 关于「能持久化到哪」的实话
+### 11.3 ⚠️ 关于「能持久化到哪」的实话
 
 **仓内目前唯一自带的 `BaseKVStore` 实现是 `RedisStore`，而它背后不是真 Redis**——它是 Rust 侧
 进程内 map 存储（`JniRedisStore` → `InProcessRedisClient`）的薄壳，`RedisStore` 的构造参数
@@ -653,7 +742,7 @@ JniCheckpointer.setDefault(new MySqliteKVStore());     // 启动时一次
 也可以经 `RunnerConfig` 的 SPI 映射下发（`checkpointerConfig` / `kvStoreConfig` /
 `vectorStoreConfig` / `objectStorageConfig`），由 `Runner.setConfig(cfg)` 交给 Rust 运行时。
 
-### 8.4 直接操作消息（上下文引擎）
+### 11.4 直接操作消息（上下文引擎）
 
 需要在会话里手工读写历史消息时，用 `ContextEngine` + `ModelContext`：
 
@@ -684,7 +773,7 @@ ctx.clearMessages(true);
 
 ---
 
-## 9. 生命周期
+## 12. 生命周期与线程模型
 
 ```java
 Runner.start();                    // 进程级标志位翻转，幂等（可重复调）
@@ -696,45 +785,73 @@ agent.destroy();                   // 单个 agent，从注册表摘除
 
 `start()` / `stop()` 在 Rust 侧都是**幂等的进程级标志位翻转**。注意
 `examples/RunnerAgentSmoke.java` **并没有**调 `start()`——建好 agent 直接 `runAgent` 就跑通了，
-所以别把它当成必须的前置步骤；当调用返回 `true` 即可（两个方法恒返回 `true`，不反映 Rust 侧结果）。
+所以别把它当成必须的前置步骤；两个方法恒返回 `true`，不反映 Rust 侧结果。
 
 再强调一次：**`Runner` 上没有 `destroy()`**，只有 `stop()` 与 `release(String)`。
 
----
-
-## 10. 线程模型
+### 线程
 
 - **Java → Rust**：任意线程都可调原生方法。
 - **Rust → Java**（流式回调、事件、任务结果）：Rust 先把当前线程 attach 到 JVM，再回调。
   - `JniStreamCallback.onChunk`、`JniToolCallback.invoke` 都跑在 **tokio 工作线程**上。
   - 实现要**短**、要**线程安全**；不要在回调里做重活或长时间阻塞。
 
+回调接口集中在 `com.openjiuwen.jni`：`JniStreamCallback`、`JniToolCallback`、`JniTaskExecutor`、
+`JniTaskMatcher`、`JniDuplexTaskExecutor`、`JniWorkflowComponent`、`JniWorkflowRouter`、
+`JniEventHandler`。
+
 Rust 在多处使用 `attach_current_thread_permanently`。ART 把「已 attach 的线程退出」视为致命错误，
-这是目前最大的运行时未知项——**首次上真机时请把长跑 soak 列入必测**（见 `README.md` 的 Status 节）。
+这是目前最大的运行时未知项——**首次上真机时请把长跑 soak 列入必测**（见 §14）。
+
+<small>源码：`java/com/openjiuwen/core/runner/Runner.java`、`java/com/openjiuwen/jni/JniStreamCallback.java`</small>
 
 ---
 
-## 11. 桌面与 Android 的差异
+## 13. 手机上不能用的能力
 
-API 完全一致，差异只在环境能力：
+API 在桌面与手机完全一致，差异只在环境能力：
 
-| 能力 | 桌面 jar | Android AAR |
-|---|---|---|
-| 工具 / MCP(HTTP) / rail / 流式 / 上下文 | ✅ | ✅ |
-| MCP **stdio**（起 `npx`/`uvx` 子进程） | ✅ | ❌ 不能起子进程 |
-| `SysOperation` 本地 shell / 代码执行 | ✅ | ❌ 应用不能 exec 任意程序 |
-| 动态库插件（`JniPluginManager`） | ✅ | ❌ API 29+ 禁从应用私有目录 dlopen |
-| `~` / `HOME` / `System.getenv` 取配置 | ✅ | ❌ 都不存在，**显式传配置** |
-| Java 侧 HTTP 模型客户端（`java.net.http`） | ✅ | ❌ `android.jar` 里没有（产品路径不走它，见 README） |
-| 日志 | JUL / stderr | 把 stderr 重定向到 logcat |
+| 能力 | 桌面 | Android | 原因 |
+|---|---|---|---|
+| 工具 / rail / 流式 / 上下文 / MCP(HTTP) | ✅ | ✅ | — |
+| MCP **stdio**（起 `npx` / `uvx` 子进程） | ✅ | ❌ | 没有子进程 |
+| `SysOperation` 本地 shell / 代码执行 | ✅ | ❌ | App 不能 exec 任意程序 |
+| `plugin` 动态库插件（`JniPluginManager`） | ✅ | ❌ | API 29 起禁止从应用私有目录 dlopen `.so` |
+| `~` / `HOME` 展开、`System.getenv` 取配置 | ✅ | ❌ | 都不存在，**请显式传配置** |
+| Java 侧 HTTP model client（`java.net.http`） | ✅ | ❌ | `android.jar` 里没有这个包（见下） |
+| JUL / `env_logger` 的 stderr 输出 | ✅ | ❌ | 把 stderr 重定向到 logcat 才能看到 |
 
-Android 侧的构建下限、R8 keep 规则、Gradle 接入片段见 `README.md`——**不要自己再加
-`com.openjiuwen.**` 的 keep 规则**，AAR 的 `proguard.txt` 已经整包保留，且必须整包保留
-（原生方法按名注册、Rust 侧按名反射、JSON 键来自字段名）。
+### 已知限制：`java.net.http`
+
+有 5 个类引用 `java.net.http`（`BaseModelClient` / `OpenAiCompatibleModelClient` /
+`DashScopeModelClient` / `InferenceAffinityModelClient` / `SslUtils`），Android 没有这个包。
+它们**没有接进产品路径**：Java 侧 model-client 工厂注册是 no-op，模型调用走 `JniModelClient`
+进 Rust（reqwest）。所以框架不会去实例化它们；只有宿主自己 `new` 一个才会撞 `NoClassDefFoundError`。
+AAR 的 `proguard.txt` 里对它们做了 `-dontwarn`，R8 不会因此报错。
+真需要 Java 侧 model client，得改写成 OkHttp / `HttpURLConnection`。
 
 ---
 
-## 12. 坑位速查
+## 14. 验证状态（重要）
+
+**还没有在真机上跑过。** 已经验证的：
+
+- AAR 结构、536 个类、v61 字节码、`.so` 与 cargo 产物 sha256 一致；
+- ELF 是 ARM aarch64、每条 `PT_LOAD` 段 ≥ 16 KB 对齐（Android 15+ 的 16 KB 页设备能 mmap）、
+  `JNI_OnLoad` 已导出；
+- 消费方 R8 全模式（4.0.63 / 8.10.21）对这份 `classes.jar` 均 exit 0；
+- Java 侧独立 lint：0 errors（minSdk 26）；
+- 本文 §3 起的示例代码整体过了一次 javac（0 errors，含 `-Xlint:unchecked` 零警告）。
+
+**没验证的**：真机运行。首次上机建议覆盖四项：一次 ReAct 调用、一次双工流式回调、
+一次 A2A 或 MCP 异步回调、一轮长跑。Rust 在多处 `attach_current_thread_permanently` 把线程
+永久 attach 到 JVM，而 ART 对已 attach 线程退出是致命的——这是目前最大的运行期未知。
+
+有结果随时反馈，我们按需出一版修正。
+
+---
+
+## 15. 坑位速查
 
 | 症状 | 原因 | 处理 |
 |---|---|---|
