@@ -8,6 +8,7 @@ import java.io.File;
 import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.nio.file.Paths;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -53,7 +54,7 @@ public class SkillManager {
             return;
         }
         try {
-            registerRoot(Path.of(skillPath), sessionId, overwrite);
+            registerRoot(Paths.get(skillPath), sessionId, overwrite);
         } catch (IllegalArgumentException error) {
             if (isDuplicateSkillError(error) && !overwrite) {
                 return;

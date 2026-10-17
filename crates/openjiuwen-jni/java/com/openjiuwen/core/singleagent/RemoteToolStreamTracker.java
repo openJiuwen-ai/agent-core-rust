@@ -50,13 +50,14 @@ public final class RemoteToolStreamTracker {
             return false;
         }
         StringBuilder buffer = buffers.get(streamKey);
-        return buffer != null && !buffer.isEmpty();
+        // CharSequence.isEmpty() is API 35 on Android; length() == 0 is its body.
+        return buffer != null && buffer.length() != 0;
     }
 
     /** Whether any track has already streamed visible text. */
     public boolean hasAnyAccumulated() {
         for (StringBuilder buffer : buffers.values()) {
-            if (buffer != null && !buffer.isEmpty()) {
+            if (buffer != null && buffer.length() != 0) {
                 return true;
             }
         }

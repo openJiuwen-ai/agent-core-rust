@@ -175,7 +175,9 @@ public final class ControllerOutputConverter {
             }
             builder.append(content);
         }
-        return builder.isEmpty() ? null : builder.toString();
+        // CharSequence.isEmpty() is a Java 15 default method, API 35 on Android;
+        // StringBuilder.length() == 0 is what that default method does.
+        return builder.length() == 0 ? null : builder.toString();
     }
 
     private static Map<String, Object> emptyAnswer() {

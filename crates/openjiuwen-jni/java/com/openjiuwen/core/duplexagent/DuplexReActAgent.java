@@ -36,9 +36,9 @@ import com.openjiuwen.core.session.stream.StreamMode;
 import com.openjiuwen.core.singleagent.schema.AgentCard;
 import com.openjiuwen.core.duplexagent.async.api.McpAsyncTaskContracts;
 
-import java.beans.Introspector;
-import java.beans.PropertyDescriptor;
+import java.lang.reflect.Method;
 import java.util.ArrayList;
+import java.util.HashMap;
 import java.util.Iterator;
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -783,22 +783,29 @@ public class DuplexReActAgent extends BaseAgent {
         copyControllerConfig(this.config, merged);
 
         try {
-            Map<String, PropertyDescriptor> descriptors = new java.util.HashMap<>();
-            for (PropertyDescriptor descriptor : Introspector.getBeanInfo(DuplexControllerConfig.class)
-                    .getPropertyDescriptors()) {
-                descriptors.put(descriptor.getName(), descriptor);
+            // Property names come from the public setters rather than
+            // java.beans.Introspector, which does not exist on Android. The set is
+            // the same one Introspector reports for this class: every writable
+            // property here (own and inherited) has a matching getter.
+            Map<String, Method> setters = new HashMap<>();
+            for (Method method : DuplexControllerConfig.class.getMethods()) {
+                String name = method.getName();
+                if (name.length() > 3 && name.startsWith("set") && method.getParameterCount() == 1) {
+                    setters.put(decapitalize(name.substring(3)), method);
+                }
             }
 
             for (Map.Entry<?, ?> entry : configMap.entrySet()) {
                 String propertyName = String.valueOf(entry.getKey());
-                PropertyDescriptor descriptor = descriptors.get(propertyName);
-                if (descriptor == null || descriptor.getWriteMethod() == null) {
+                Method setter = setters.get(propertyName);
+                if (setter == null) {
                     Loggers.AGENT.warning("Ignoring unknown ControllerConfig property: " + propertyName);
                     continue;
                 }
 
-                Object convertedValue = MAPPER.convertValue(entry.getValue(), descriptor.getPropertyType());
-                descriptor.getWriteMethod().invoke(merged, convertedValue);
+                Object convertedValue =
+                        MAPPER.convertValue(entry.getValue(), setter.getParameterTypes()[0]);
+                setter.invoke(merged, convertedValue);
             }
         } catch (IllegalArgumentException e) {
             throw e;
@@ -807,6 +814,23 @@ public class DuplexReActAgent extends BaseAgent {
         }
 
         return merged;
+    }
+
+    /**
+     * Bean property name for a setter, per {@code java.beans.Introspector.decapitalize}:
+     * lower-case the first character unless the first two are both upper-case.
+     * Reimplemented locally because {@code java.beans.Introspector} is absent on Android.
+     */
+    private static String decapitalize(String name) {
+        if (name.isEmpty()) {
+            return name;
+        }
+        if (name.length() > 1
+                && Character.isUpperCase(name.charAt(0))
+                && Character.isUpperCase(name.charAt(1))) {
+            return name;
+        }
+        return Character.toLowerCase(name.charAt(0)) + name.substring(1);
     }
 
     private static void copyControllerConfig(ControllerConfig source, ControllerConfig target) {

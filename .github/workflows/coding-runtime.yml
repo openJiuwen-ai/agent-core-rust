@@ -87,3 +87,39 @@ jobs:
       - name: L0 dep graph + RSS + tiktoken singleton
         run: bash scripts/ci/feature-gate-l0.sh --no-size
 
+  # Android 交叉编译 + 设备侧断言（《jiuwen-core-jni-Android交付-方案与计划》§2-8；A08）
+  # 为什么单列一个 job：Android 目标由本机不用的工具链（NDK clang）+ 另一个 libc（bionic）
+  # 编出，坏了在仓里看不见——本仓 OHOS 那条交叉线就曾静默断了两周才被发现。本 job 真编
+  # `.so`，并对产物复跑三条**只能在设备侧生效的**断言：ELF machine 为 ARM aarch64、
+  # 每条 PT_LOAD 段 ≥ 16 KB 对齐（Android 15+ 的 16 KB 页设备）、`JNI_OnLoad` 已导出
+  # （脚本：crates/openjiuwen-jni/scripts/android/assert-elf.sh，与 assemble-aar.sh 共用）。
+  #
+  # 首版**非阻断**（continue-on-error）：成本 = NDK ~700 MB 下载 + 一次 release 交叉编译，
+  # 且 NDK 走网络下载是新增的失败源。跑几轮确认稳定（下载不抖、耗时可控）后撤掉这一行；
+  # 若要长期保留非阻断，至少先给 NDK 目录加 actions/cache。
+  # 口径：**不编 AAR**——那一步要 `mvn -o` 打本地 ~/.m2（assemble-aar.sh 的口径），CI 没有；
+  # `.so` + 三条断言正是"离机不可验"的那部分。Java 侧的 Android 兼容性另有 lint 线（A03）。
+  android-arm64:
+    runs-on: ubuntu-latest
+    continue-on-error: true
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: aarch64-linux-android
+      - name: Provision Android NDK r28c
+        run: |
+          set -eu
+          ndk_root=$HOME/Android/Sdk/ndk
+          mkdir -p "$ndk_root"
+          # 与本机安装同一个 revision（28.2.13676358 / r28c）；--fail 让下载失败即失败，
+          # 而不是把半截 zip 交给 unzip。
+          curl -fsSL --retry 3 -o /tmp/android-ndk.zip \
+            https://dl.google.com/android/repository/android-ndk-r28c-linux.zip
+          unzip -q /tmp/android-ndk.zip -d "$ndk_root"
+          # 目录名由 zip 决定（android-ndk-r28c），别猜。
+          ndk=$(ls -d "$ndk_root"/android-ndk-* | head -1)
+          test -x "$ndk/toolchains/llvm/prebuilt/linux-x86_64/bin/aarch64-linux-android26-clang"
+          echo "ANDROID_NDK_HOME=$ndk" >> "$GITHUB_ENV"
+      - name: Cross-compile for aarch64 + device-side assertions
+        run: bash scripts/ci/android-arm64.sh

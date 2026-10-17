@@ -1,5 +1,6 @@
 package com.openjiuwen.jni;
 
+import java.io.ByteArrayOutputStream;
 import java.io.IOException;
 import java.io.InputStream;
 import java.nio.file.Files;
@@ -31,6 +32,15 @@ import java.security.NoSuchAlgorithmException;
  * has no binary bundled), we fall back to {@link System#loadLibrary(String)}
  * with {@code jiuwenrust_jni} — i.e. the classic {@code java.library.path}
  * lookup — so dev workflows that set the property still work.
+ *
+ * <p><b>Android:</b> the extraction path above cannot work there. {@code user.home}
+ * is typically {@code /} (not writable), and since API 29 {@code System.load}
+ * refuses a library that lives outside the APK's own {@code lib/<abi>/} directory
+ * (W^X), so both steps of that path fail. On Android we therefore skip extraction
+ * entirely and go straight to {@link System#loadLibrary(String)}, which resolves
+ * the AAR's {@code jni/arm64-v8a/libjiuwenrust_jni.so} after AGP has packaged it
+ * into {@code lib/arm64-v8a/}. Only the entry point below branches — the desktop
+ * logic is byte-for-byte what it was.
  */
 public final class NativeLibLoader {
 
@@ -55,6 +65,15 @@ public final class NativeLibLoader {
     }
 
     private static void doLoad() {
+        // Android resolves the binary from the APK, never from a jar resource:
+        // user.home there is typically "/" and API 29+ rejects System.load() on
+        // anything outside the APK's own lib/<abi>/ (W^X). This also keeps us off
+        // InputStream.readAllBytes() (API 33+) and saves the extract-and-copy.
+        if (isAndroid()) {
+            System.loadLibrary(LIB_NAME);
+            return;
+        }
+
         String osName = System.getProperty("os.name", "").toLowerCase();
         String osArch = System.getProperty("os.arch", "");
         String osDir = classifyOs(osName);
@@ -72,7 +91,7 @@ public final class NativeLibLoader {
                 System.loadLibrary(LIB_NAME);
                 return;
             }
-            byte[] buf = in.readAllBytes();
+            byte[] buf = readAll(in);
             String hash = sha1Hex(buf);
             Path dir = Paths.get(
                 System.getProperty("user.home", "."),
@@ -94,6 +113,46 @@ public final class NativeLibLoader {
             // bundled load failed for some reason.
             System.loadLibrary(LIB_NAME);
         }
+    }
+
+    /**
+     * True when running on Android's ART/Dalvik runtime — detected with no
+     * compile-time dependency on {@code android.*}, so this class keeps compiling
+     * (and keeps its desktop behaviour) on a plain JDK, which is also what makes
+     * it testable off-device.
+     *
+     * <p>Three signals, cheapest first: the VM name is {@code "Dalvik"} on both
+     * Dalvik and ART (ART kept the name for compatibility); the runtime name is
+     * {@code "Android Runtime"}; and, as a last resort, the platform-only class
+     * {@code android.os.Build} resolves on the boot classpath. Any one is decisive
+     * — on a desktop JVM all three come up absent.
+     */
+    private static boolean isAndroid() {
+        if (System.getProperty("java.vm.name", "").contains("Dalvik")) return true;
+        if (System.getProperty("java.runtime.name", "").contains("Android")) return true;
+        try {
+            Class.forName("android.os.Build");
+            return true;
+        } catch (ClassNotFoundException | LinkageError e) {
+            return false;
+        }
+    }
+
+    /**
+     * Drain an {@link InputStream} into a byte array — same contract as
+     * {@link InputStream#readAllBytes()}, which is API 33 on Android and is covered
+     * by neither D8's synthetic backports nor core library desugaring. Only the
+     * API-1 {@code read(byte[], int, int)} primitive is used, so the desktop path
+     * behaves exactly as before on every API level.
+     */
+    private static byte[] readAll(InputStream in) throws IOException {
+        ByteArrayOutputStream out = new ByteArrayOutputStream();
+        byte[] chunk = new byte[8192];
+        int read;
+        while ((read = in.read(chunk)) != -1) {
+            out.write(chunk, 0, read);
+        }
+        return out.toByteArray();
     }
 
     /** Map os.name → the directory name used under native/. Lower-case to
