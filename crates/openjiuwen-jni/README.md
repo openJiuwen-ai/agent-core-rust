@@ -91,18 +91,25 @@ away. Narrowing the rules is possible but **must** be re-verified on a device.
 
 ## Android: calling in
 
-The API is the same as on the desktop — no code changes:
+The API is the same as on the desktop — no code changes. **Application code uses
+`com.openjiuwen.core` and `com.openjiuwen.extensions` only.** `com.openjiuwen.jni`
+is the internal Rust-linking bridge and is not part of the public surface; the
+examples below never touch it.
 
 ```java
-JniReActAgent agent = new JniReActAgent("my-agent", "MyReAct", "desc");
-agent.configure(reactConfigJson);                 // ReActAgentConfig JSON, incl. model_client_config
-Object result = Runner.runAgent("my-agent", inputs, null, null);
-Iterator<Object> stream = Runner.runAgentStreaming("my-agent", inputs, null, null, List.of());
+AgentCard card = AgentCard.builder().id("my-agent").name("MyReAct").description("desc").build();
+ReActAgent agent = new ReActAgent(card);          // registers itself on construction
+agent.configure(config);                          // a ReActAgentConfig POJO
+agent.registerTool(tool);                         // com.openjiuwen.core.foundation.tool.Tool
+Object result = Runner.runAgent(agent, Map.of("query", "hi"), "session-1", null);
+Iterator<Object> stream = agent.stream(Map.of("query", "hi"), null, List.of());
 agent.destroy();
 ```
 
-See `examples/RunnerAgentSmoke.java` and `examples/RunnerLifecycleSmoke.java`
-(desktop examples; the calls are identical on Android).
+Note `session` must not be `null` when you pass an agent *instance*
+(`Runner.runAgent` throws `IllegalArgumentException`); with the public
+`ReActAgent` the conversation identity actually comes from `inputs`'
+`"conversation_id"`. See the Chinese guide for the full walkthrough.
 
 **Pass configuration explicitly.** Do not rely on environment variables for
 `api_base` / `api_key`: `System.getenv` is empty for apps, and `~` / `HOME` do
@@ -111,13 +118,14 @@ not exist.
 ### Threads
 
 - Java → Rust: call the native methods from any thread.
-- Rust → Java (stream callbacks, events, task results): Rust attaches to the JVM
-  first, then calls back. Callbacks run on Rust's tokio worker threads — keep
-  your `JniStreamCallback` / `JniToolCallback` implementations short.
+- Rust → Java (tool execution, rail callbacks, stream chunks): Rust attaches to
+  the JVM first, then calls back. Callbacks run on Rust's tokio worker threads —
+  keep the lambdas you pass to `LocalFunction`, `registerCallback` and the
+  streaming consumer short.
 
-  The callback interfaces are `com.openjiuwen.jni.{JniStreamCallback,
-  JniToolCallback, JniTaskExecutor, JniTaskMatcher, JniDuplexTaskExecutor,
-  JniWorkflowComponent, JniWorkflowRouter, JniEventHandler}`.
+  Rails are registered with `agent.registerCallback(AgentCallbackEvent, Consumer,
+  priority)`; `registerRail(AgentRail)` is inert on this path (there is no Java
+  ReactLoop driving it). Only the tool-boundary events fire.
 
 ## Android: what does not work on a phone
 

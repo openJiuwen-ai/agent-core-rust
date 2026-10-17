@@ -10,9 +10,14 @@
 **API 两条产物完全一致**，代码不用改。本文前半（§1–§2）是 Android 侧的接入与打包，
 便于先把依赖接上；§3 起是 API 用法与完整示例，桌面与手机通用；两者的环境差异集中在 §13。
 
-> **本文的口径**：文中每个类名、方法签名、JSON 键名都对着仓内源码逐条核对过，不是凭记忆写的。
-> 每节末尾以 `<small>源码：…</small>` 给出依据，便于你读到与文档不符的版本时自查。
-> §3 起的示例代码整体过一次 `javac`（0 errors，`-Xlint:unchecked` 零警告）。
+> **只用公开面包**：应用代码只应依赖 `com.openjiuwen.core` 与 `com.openjiuwen.extensions`。
+> `com.openjiuwen.jni` 是**内部桥**（只为连 Rust 而存在），不属于对外接口，本文示例一律不用它。
+> `com.openjiuwen.spi` 是给扩展实现者的接口面（如自实现存储后端），`com.openjiuwen.harness`
+> 是工具基类。§14 有边界现状的交代。
+
+> **本文的口径**：文中每个类名、方法签名、异常行为都对着仓内源码逐条核对过，不是凭记忆写的。
+> 每节末尾以 `<small>源码：…</small>` 给出依据。§3 起的示例代码整体过一次 `javac`
+> （0 errors，`-Xlint:unchecked` 零警告）。
 
 ---
 
@@ -74,8 +79,8 @@ dependencies {
   implementation files('libs/agent-core-rust-android-<version>.aar')
 
   // AAR 不带 POM（它是脚本打的，不是 Gradle 打的），用到什么加什么：
-  implementation 'com.google.code.gson:gson:2.11.0'                    // streamEvents 适配
-  implementation 'com.fasterxml.jackson.core:jackson-databind:2.17.0'  // 状态序列化
+  implementation 'com.google.code.gson:gson:2.11.0'                    // 内部 JSON 适配
+  implementation 'com.fasterxml.jackson.core:jackson-databind:2.17.0'  // 配置序列化
   implementation 'io.projectreactor:reactor-core:3.6.2'                // Runner 的 Flux/Mono 面
   implementation 'org.slf4j:slf4j-api:2.0.9'                           // 或你们自己的 Android 日志绑定
 }
@@ -92,7 +97,7 @@ R8 3.0.73 直接拒绝 v61；3.3.75 能读 v61 但不支持把 sealed 类当程�
 AAR 里的 `proguard.txt` 已经整包 keep 了，而且**必须**整包 keep：
 
 - Rust 侧通过 `JNI_OnLoad` **按名**注册 native 方法（`.so` 里 `Java_*` 导出数是 0）；
-- Rust 侧硬编码了 30 个类路径，还按名字读 `agentId` 这类字段；
+- Rust 侧硬编码了 33 个内部类路径，还按名字读 `agentId` 这类字段；
 - Java 侧按名字反射自己的**私有**成员（`ControllerAccess`、`TaskScopedAgentSessionApi`、
   `LogManager` 按类名 `Class.forName("…DefaultLogger")`、`StatusCode.valueOf(<名字来自 Rust>)`）；
 - JSON 的 key 来自字段名和注解，改了名就是静默改协议。
@@ -108,28 +113,55 @@ R8 4.0.63 与 8.10.21 **都 exit 0**，536 个类全在、名字未变；作为�
 ## 3. 五分钟上手：最小可运行骨架
 
 ```java
-import com.openjiuwen.jni.JniReActAgent;
 import com.openjiuwen.core.runner.Runner;
+import com.openjiuwen.core.singleagent.ReActAgent;
+import com.openjiuwen.core.singleagent.schema.AgentCard;
 
-JniReActAgent agent = new JniReActAgent("my-agent", "MyReAct", "一句话描述这个 agent");
-agent.configure(reactConfigJson);                 // §4 / §8
-Object result = Runner.runAgent("my-agent", Map.of("query", "你好"), null, null);
+// 1) 名片
+AgentCard card = AgentCard.builder()
+        .id("weather")
+        .name("WeatherAgent")
+        .description("查天气的 agent")
+        .build();
+
+// 2) 建 agent —— 构造即注册进 Rust 全局注册表，之后按 id 或按实例都能跑
+ReActAgent agent = new ReActAgent(card);
+
+// 3) 配置（§4）
+agent.configure(config);
+
+// 4) 跑
+Object result = Runner.runAgent(
+        agent, Map.of("query", "北京现在多少度？"), "session-1", null);
+
+// 5) 收尾
 agent.destroy();
 ```
 
-`new JniReActAgent(id, name, description)` 会在内部把 agent 注册进 Rust 侧的全局注册表，
-所以后续 `Runner.runAgent` **按 id 字符串**取它即可（也可以直接传 agent 实例）。
+五个必须知道的约定：
 
-三个必须知道的约定：
+1. **`Runner.runAgent(agent, inputs, session, context)` 里的 `session` 不能传 `null`**。
+   走 agent 实例这条路径时，Runner 会把它转成 `Session`，而它只认「`Session` 实例」或
+   「字符串 id」两种（`Runner.java:583`），`null` 直接抛
+   `IllegalArgumentException: Unsupported session for Java agent invocation: null`。
+   传一个字符串 id 即可（见第 3 条，这个值在公开 `ReActAgent` 上其实不参与执行）。
+2. **`inputs` 必须是 `Map`**，键 `"query"`；**会话身份靠 `inputs` 里的 `"conversation_id"`**
+   （`ReActAgent.java:117`、`:158`），不是靠 `session` 参数。同一个 `conversation_id` 就是同一段会话。
+3. 也可以绕过 Runner 直接调 agent —— 这条路不校验 session：
+   ```java
+   Object out = agent.invoke(Map.of("query", "北京现在多少度？"), null);
+   ```
+   或者用 id 字符串走 Rust 注册表（此时 `session` 参数真的生效）：
+   ```java
+   Runner.runAgent("weather", Map.of("query", "北京现在多少度？"), "session-1", null);
+   ```
+4. **没有 `Runner.destroy()`**。进程级收尾是 `Runner.stop()`；单个会话的清理是
+   `Runner.release(sessionId)`；单个 agent 用 `agent.destroy()`。
+5. **执行失败不抛异常，而是返回一个 `Map`**。比如模型配置没给全时，`invoke` 返回的是
+   `{code=181000.0, status=MODEL_SERVICE_CONFIG_ERROR, message=model_client_config is required}`
+   而不是抛错。**跑完请检查 `status` / `message`**，不要把非空返回值一律当成成功。
 
-1. **没有 `Runner.destroy()`**。进程级收尾是 `Runner.stop()`；单个会话的清理是
-   `Runner.release(sessionId)`。单个 agent 用 `agent.destroy()` 从注册表摘除。
-2. **配置一律显式传**。不要依赖环境变量取 `api_base` / `api_key`——在 Android 上
-   `System.getenv` 是空的、`~` / `HOME` 不存在（见 §13）。
-3. **`Runner.runAgent` 的返回是一个 `Map<String,Object>`**，成功时含 `output` 键。流式接口
-   返回 `Iterator<Object>`，每个元素也是 `Map<String,Object>`（见 §10）。
-
-<small>源码：`java/com/openjiuwen/jni/JniReActAgent.java`、`java/com/openjiuwen/core/runner/Runner.java`、`examples/RunnerAgentSmoke.java`</small>
+<small>源码：`java/com/openjiuwen/core/singleagent/ReActAgent.java:44,57,72,105`、`java/com/openjiuwen/core/runner/Runner.java:112-124,536-590`、`java/com/openjiuwen/core/singleagent/schema/AgentCard.java:122`</small>
 
 ---
 
@@ -178,90 +210,61 @@ ModelRequestConfig request = ModelRequestConfig.builder()
 import com.openjiuwen.core.singleagent.agents.ReActAgentConfig;
 
 ReActAgentConfig config = ReActAgentConfig.builder()
-        .modelName("qwen-max")
+        .modelName("qwen-max")                            // 下面这组是给 agent 的快捷字段
         .modelProvider("dashscope")
         .apiKey(apiKey)
         .apiBase(apiBase)
-        .modelClientConfig(client)
-        .modelConfigObj(request)
+        .modelClientConfig(client)                        // 连接层
+        .modelConfigObj(request)                          // 请求层
         .maxIterations(5)                                 // 默认 5
         .build();
 
-agent.configure(BridgeMappers.SNAKE.writeValueAsString(config));   // ← 必须用 SNAKE mapper，见下
+agent.configure(config);                                  // 直接传 POJO
 ```
 
-**这里有个容易踩的坑。** `JniReActAgent.configure(String)` 收的 JSON 会直接喂给 Rust 的
-`serde_json`，**键名必须是 snake_case**（`model_client_config`，不是 `modelClientConfig`）。
-而 Jackson 默认是 camelCase。所以要用仓内提供的共享 mapper：
+`ReActAgent.configure(Object)` 只接受 `ReActAgentConfig`（传别的类型抛
+`IllegalArgumentException`），内部会自己序列化成 Rust 要的形状——**你不需要手搓 JSON**。
+
+> ⚠️ 手写 JSON 拼接配置的做法**不要用**。Rust 侧只认 snake_case 键，手工拼很容易拼错、
+> 也很容易漏掉 `verify_ssl`（漏掉就是静默**关掉**证书校验）。走 Builder + `configure(POJO)`
+> 不会有这两个问题。
+
+### 4.3 链式写法（等价）
+
+不想用 Builder 的话，`ReActAgentConfig` 的每个 `configure*` 都返回自身，可以链起来：
 
 ```java
-import com.openjiuwen.core.common.schema.BridgeMappers;
-
-agent.configure(BridgeMappers.SNAKE.writeValueAsString(config));   // 正确
+ReActAgentConfig config = new ReActAgentConfig()
+        .configureModel("qwen-max")
+        .configureModelProvider("dashscope", apiKey, apiBase)
+        .configureModelClient("dashscope", apiKey, apiBase, "qwen-max", true)
+        .configureMaxIterations(5);
 ```
 
-`ReActAgentConfig` 自带 `@JsonInclude(NON_NULL)`，这一点是 JNI 桥的硬要求：Rust 侧
-`Vec<ProcessorSpec>` 之类的非 `Option` 字段收到显式 `null` 会让整个 `from_value` 失败，
-进而丢掉 `model_client_config` 并报 `model_client_config is required`。**别把
-NON_NULL 包含策略改掉。**
+可链的还有：`configurePrompt(String)`（按名字选内置提示词模板）、
+`configurePromptTemplate(List<Map<String,String>>)`、`configureMemScope(String)`、
+`configureCustomHeaders(Map<String,?>)`、`configureContextEngine(...)`、
+`configureContextProcessors(List<Object>)`。
 
-### 4.3 手写 JSON 时（等价形式）
-
-`examples/RunnerAgentSmoke.java` 走的就是这条路：
-
-```json
-{
-  "model_name": "qwen-max",
-  "model_provider": "dashscope",
-  "api_key": "sk-...",
-  "api_base": "https://dashscope.aliyuncs.com/compatible-mode/v1",
-  "max_iterations": 5,
-  "model_client_config": {
-    "client_id": "dashscope-default",
-    "client_provider": "dashscope",
-    "api_key": "sk-...",
-    "api_base": "https://dashscope.aliyuncs.com/compatible-mode/v1",
-    "timeout": 60.0,
-    "max_retries": 2,
-    "verify_ssl": true
-  },
-  "model_config_obj": { "model_name": "qwen-max", "temperature": 0.95, "top_p": 0.1 }
-}
-```
-
-`model_client_config` 里 **`client_id` / `client_provider` / `api_key` / `api_base` 四项是必填的**
-（Rust 侧这四个字段没有 `#[serde(default)]`，缺一个整个反序列化就失败）；`timeout` /
-`max_retries` / `verify_ssl` 可省。
-
-> ⚠️ 手写 JSON 时若省略 `verify_ssl`，Rust 侧拿到的是 **`false`**（bool 的 serde 默认值），
-> 而 Java Builder 的默认值是 `true`。**手写就明确写上 `"verify_ssl": true`**，否则等于静默关掉
-> 证书校验。走 Builder + `BridgeMappers.SNAKE` 不会有这个问题（字段总会序列化出来）。
-
-`model_config_obj` 可省，Rust 侧缺省时用 `ModelRequestConfig::default()`；但
-**`model_client_config` 不能省**，否则 `Runner.runAgent` 会以
-`model_client_config is required` 失败。
-
-<small>源码：`java/com/openjiuwen/core/foundation/llm/schema/ModelClientConfig.java`、`ModelRequestConfig.java`、`java/com/openjiuwen/core/singleagent/agents/ReActAgentConfig.java`、`java/com/openjiuwen/core/common/schema/BridgeMappers.java`、`crates/openjiuwen-core/src/models/model_request_config.rs`、`crates/openjiuwen-core/src/single_agent/react_agent.rs:335-341`</small>
+<small>源码：`java/com/openjiuwen/core/foundation/llm/schema/ModelClientConfig.java`、`ModelRequestConfig.java`、`java/com/openjiuwen/core/singleagent/agents/ReActAgentConfig.java:66,170,208-320`、`java/com/openjiuwen/core/singleagent/ReActAgent.java:72-94`、`crates/openjiuwen-core/src/models/model_request_config.rs`、`crates/openjiuwen-core/src/single_agent/react_agent.rs:335-341`</small>
 
 ---
 
 ## 5. 配置工具
 
-工具有两个层次，按需要选：
+两条路，选一条即可（`registerTool` 自己会把工具塞进 `Runner.resourceMgr()`，所以两者不冲突）：
 
-| 方式 | 适用 | 执行体在哪 |
-|---|---|---|
-| `agent.addTool(cardJson)` | 只给元数据，实现由系统侧提供（如 MCP 已发现工具） | Rust / 远端 |
-| `agent.addCallbackTool(callback, cardJson)` | **回调回你的 Java 代码** | 你的 Java |
-| `Runner.resourceMgr().addTool(tool, tag)` | 已构造好的 `Tool` 实例（如 `LocalFunction`） | 你的 Java |
+| 方式 | 适用 |
+|---|---|
+| `agent.registerTool(tool)` | 工具属于某个 agent（**最常用**） |
+| `Runner.resourceMgr().addTool(tool, tag)` | 工具在**全网关**共享；`tag` 是归属标记 |
 
-### 5.1 回调工具（最常用）
+### 5.1 用 `LocalFunction` 回调（最常用）
 
 ```java
-import com.openjiuwen.jni.JniToolCallback;
+import com.openjiuwen.core.foundation.tool.Tool;
 import com.openjiuwen.core.foundation.tool.ToolCard;
-import com.openjiuwen.core.common.schema.BridgeMappers;
-import com.fasterxml.jackson.core.type.TypeReference;
+import com.openjiuwen.core.foundation.tool.function.LocalFunction;
 
 // 1) 工具卡片：告诉模型这个工具叫什么、干什么、要什么参数
 ToolCard card = ToolCard.builder()
@@ -275,52 +278,40 @@ ToolCard card = ToolCard.builder()
                 "required", List.of("city")))
         .build();
 
-// 2) 实现：入参 JSON 进、结果 JSON 出
-JniToolCallback callback = inputsJson -> {
-    try {
-        Map<String, Object> inputs = BridgeMappers.SNAKE.readValue(
-                inputsJson, new TypeReference<Map<String, Object>>() {});
-        String city = String.valueOf(inputs.get("city"));
-        return BridgeMappers.SNAKE.writeValueAsString(
-                Map.of("city", city, "temp_c", 21, "sky", "clear"));
-    } catch (Exception e) {
-        // 工具异常在这里变成一段 JSON 回给模型，而不是抛穿 JNI 边界
-        throw new RuntimeException("get_weather failed: " + e.getMessage(), e);
-    }
-};
+// 2) 实现：入参 Map 进、结果对象出
+Tool weather = new LocalFunction(card, inputs -> {
+    String city = String.valueOf(inputs.get("city"));
+    return Map.of("city", city, "temp_c", 21, "sky", "clear");
+});
 
 // 3) 挂到 agent 上
-agent.addCallbackTool(callback, BridgeMappers.SNAKE.writeValueAsString(card));
+agent.registerTool(weather);
 ```
 
-`JniToolCallback` 只有一个方法：`String invoke(String inputsJson)`——**收 JSON 字符串、
-返回 JSON 字符串**。回调运行在 Rust 的 tokio 工作线程上（见 §12），实现要短、要线程安全。
+要点：
 
-> ⚠️ **`invoke` 不声明 `throws`**，而 Jackson 的 `readValue` / `writeValueAsString` 抛的是
-> **检查异常**（`JsonProcessingException`）。所以 lambda 体里**必须自己 try/catch**，
-> 否则编译不过。同理，`Consumer<AgentCallbackContext>`（§7）里也不能直接写不捕获的检查异常。
+- `LocalFunction(ToolCard card, Function<Map<String,Object>,Object>)` —— **入参已经是 `Map`**，
+  不用自己解 JSON；返回值可以是 `Map` 或任何可序列化对象。
+- 想自己控制执行逻辑就实现 `Tool` 抽象类：`getCard()` / `invoke(Map,Map)` / `stream(Map,Map)`。
+- 工具卡片的 `inputParams` 就是送给 LLM 的函数声明参数表（JSON Schema 形状）。**描述写清楚**
+  ——模型只看得见这里。
+- 回调运行在 Rust 的 tokio 工作线程上（见 §12），实现要短、要线程安全。
 
-工具卡片的 `inputParams` 就是送给 LLM 的函数声明参数表（JSON Schema 形状），
-它会经 `ToolCard.toolInfo()` 变成 `ToolInfo`。**描述写清楚**——模型只看得见这里。
-
-### 5.2 用 `Tool` 实例 + 资源管理器注册
+### 5.2 交给资源管理器注册
 
 需要工具在**全网关**可见（不只属于某个 agent）时用它：
 
 ```java
-import com.openjiuwen.core.foundation.tool.function.LocalFunction;
-import com.openjiuwen.core.foundation.tool.Tool;
-
-Tool tool = new LocalFunction(card, inputs -> Map.of("city", inputs.get("city"), "temp_c", 21));
-
-Runner.resourceMgr().addTool(tool, "my-agent");   // 第二参是 owner tag，通常给 agent 的 card id
+Runner.resourceMgr().addTool(weather, "weather");     // 第二参：owner tag，通常给 agent 的 card id
 ```
 
 `addTool(Tool tool, String tag)` 会同时按 **tool id** 和 **tool name** 建索引，并在给了 tag 时
-额外建一份 `tag:toolId` 索引，最后把 Java 实例下沉给 Rust 的 `Runner::global()` 资源管理器。
-`tag` 用于 `getTool(toolId, tag)` 这类带归属的查找；**只给 id 或只给 name 的查找不需要 tag**。
+额外建一份 `tag:toolId` 索引；同时把工具实例下沉给 Rust 的全局资源管理器。
 
-<small>源码：`java/com/openjiuwen/jni/JniToolCallback.java`、`java/com/openjiuwen/core/foundation/tool/ToolCard.java`、`java/com/openjiuwen/core/foundation/tool/function/LocalFunction.java`、`java/com/openjiuwen/core/runner/resourcemanager/ResourceMgr.java:119`、`java/com/openjiuwen/core/foundation/tool/Tool.java`</small>
+> 小贴士：`agent.registerTool(tool)` 内部也会调 `Runner.resourceMgr().addTool(tool, card.getId())`，
+> 并在每次 `invoke` / `stream` 前把资源管理器里**新增**的工具推给 Rust agent——所以两条路可以混用。
+
+<small>源码：`java/com/openjiuwen/core/foundation/tool/Tool.java:18,37,42,52`、`ToolCard.java:27`、`function/LocalFunction.java:20,30`、`java/com/openjiuwen/core/singleagent/ReActAgent.java:368-381,249-265`、`java/com/openjiuwen/core/runner/resourcemanager/ResourceMgr.java:119,139-152`</small>
 
 ---
 
@@ -342,14 +333,18 @@ McpServerConfig mcp = McpServerConfig.builder()
         .build();
 
 // 连接 + 发现工具。第二参 tag 传 agent id —— 这就是「让这个 agent 看得见这些工具」的机制。
-List<Result<String>> results = Runner.resourceMgr().addMcpServer(mcp, "my-agent", null);
+// 注意：签名声明的有受检异常，必须 try/catch 或往上抛。
+List<Result<String>> results;
+try {
+    results = Runner.resourceMgr().addMcpServer(mcp, "weather", null);
+} catch (Exception e) {
+    throw new IllegalStateException("MCP 建连失败: " + e.getMessage(), e);
+}
 ```
 
-**注意：Rust 路径下不要再调 `agent.getAbilityManager().add(mcp)`。**
-`getAbilityManager()` 只存在于 Java 门面（`BaseAgent` / `DuplexReActAgent`）上，`JniReActAgent`
-没有这个方法。`addMcpServer` 内部已经为每个发现的工具调了 `addTool(tool, tag)` 并
-`sinkMcpToolsToRust(...)`——**"这些工具属于哪个 agent"这件事靠的就是 `tag`**，
-传 agent id 即可（`addTool` 的 javadoc 原话："optional owner tag (e.g. agent card id)"）。
+`addMcpServer(serverConfig, tag, expiryTime)` 内部会为每个发现的工具调 `addTool(tool, tag)`
+并把工具下沉给 Rust——**"这些工具属于哪个 agent"靠的就是 `tag`**（`addTool` 的 javadoc 原话：
+"optional owner tag (e.g. agent card id)"）。传 agent 的 card id 即可，不用再手动逐个挂工具。
 
 `McpServerConfig` 的字段：`serverId`、`serverName`、`serverPath`、`clientType`、`params`、
 `authHeaders`、`authQueryParams`、`verifySsl`、`sslCert`。
@@ -370,9 +365,9 @@ List<Result<String>> results = Runner.resourceMgr().addMcpServer(mcp, "my-agent"
    不报错、但一个工具都没有的 stub。
 2. **`stdio` 在 Android 上不可用**（要起子进程，见 §13），手机上只能用 `streamable_http`。
 
-`addMcpServer(serverConfig, tag, expiryTime)` 的第三个参数是过期时间（秒），
-`null` 表示不过期。返回 `List<Result<String>>`——**逐个检查**，连接失败会以 `Error` 形式
-（而不是抛异常）返回：`client.connect()` 返回 false 或 `listTools()` 抛错，都会包成 `Error`。
+第三个参数是过期时间（秒），`null` 表示不过期。返回 `List<Result<String>>`——**逐个检查**，
+建连/发现失败会以 `Error` 形式（而不是抛异常）返回；但方法签名声明了受检异常，调用处必须
+`try/catch` 或往上抛。
 
 也可以在 `RunnerConfig` 里批量声明，让 `Runner.start()` 时统一建连：
 
@@ -383,7 +378,7 @@ RunnerConfig cfg = RunnerConfig.builder()
 Runner.setConfig(cfg);
 ```
 
-<small>源码：`java/com/openjiuwen/core/foundation/tool/mcp/McpServerConfig.java`、`java/com/openjiuwen/core/runner/resourcemanager/ResourceMgr.java:564`、`java/com/openjiuwen/core/runner/RunnerConfig.java`、`crates/openjiuwen-core/src/tools/mcp/{streamable_http_client,stdio_client}.rs`</small>
+<small>源码：`java/com/openjiuwen/core/foundation/tool/mcp/McpServerConfig.java:27`、`java/com/openjiuwen/core/runner/resourcemanager/ResourceMgr.java:564,158-176`、`java/com/openjiuwen/core/runner/RunnerConfig.java:54,63,70,77,84`、`crates/openjiuwen-core/src/tools/mcp/{streamable_http_client,stdio_client}.rs`</small>
 
 ---
 
@@ -391,116 +386,86 @@ Runner.setConfig(cfg);
 
 **这一节最容易踩坑，先读这张表**：
 
-| 你手上的 agent | 走哪条执行路径 | 该用哪个 API |
+| 你想挂的东西 | 该用哪个 API | 在这条（Rust）路径上生不生效 |
 |---|---|---|
-| `JniReActAgent`（或 `Runner.runAgent("id", …)`） | Rust `react_loop_stream` | `agent.registerCallback(event.ordinal(), ctx -> …, priority)` |
-| `agents.ReActAgent` / `DuplexReActAgent` **实例** | Java `ReactLoop` | `agent.registerRail(new MyRail())` |
+| 按事件回调（工具边界、异常） | `agent.registerCallback(AgentCallbackEvent, Consumer<AgentCallbackContext>, int)` | ✅ **生效** |
+| `AgentRail` 子类 | `agent.registerRail(AgentRail)` | ❌ **不生效**（见下） |
 
-两套机制**互不相通**，`BaseAgent` 的 javadoc 原文写得很直白：
-
-> Rails registered here drive the Java `ReactLoop` path; the Rust `react_loop_stream` path is
-> separate and not affected.
-
-也就是说：**给 `JniReActAgent` 调 `registerRail` 不会生效**。Rust 路径请用 `registerCallback`。
-
-### 7.1 Rust 路径：`registerCallback`
+### 7.1 用 `registerCallback`（唯一有效的挂法）
 
 ```java
 import com.openjiuwen.core.singleagent.rail.AgentCallbackEvent;
 import com.openjiuwen.core.singleagent.rail.AgentCallbackContext;
 import com.openjiuwen.core.singleagent.rail.ToolCallInputs;
-import java.util.function.Consumer;
 
-agent.registerCallback(
-        AgentCallbackEvent.BEFORE_TOOL_CALL.ordinal(),
-        (Consumer<AgentCallbackContext>) ctx -> {
-            if (ctx.getInputs() instanceof ToolCallInputs tc) {
-                System.out.println("[rail] 要调工具了: " + tc.getToolName()
-                        + " 参数=" + tc.getToolArgs());
-            }
-        },
-        50);                                  // priority，小的先跑
+agent.registerCallback(AgentCallbackEvent.BEFORE_TOOL_CALL, ctx -> {
+    if (ctx.getInputs() instanceof ToolCallInputs tc) {
+        System.out.println("[rail] 要调工具了: " + tc.getToolName()
+                + " 参数=" + tc.getToolArgs());
+    }
+}, 50);                                   // priority，小的先跑
 ```
 
 约定：
 
-- 第二个参数在 Java 里是 `Consumer<AgentCallbackContext>`，在 JNI 边界上是 `Object`
-  （`jni` 包刻意不依赖 `Consumer` 类型）。
+- 第二个参数是 `Consumer<AgentCallbackContext>`，**类型是显式的**——不用 cast、不用传 ordinal。
 - `ctx.getInputs()` 在工具事件里是 `ToolCallInputs`，字段
   `toolName` / `toolArgs` / `toolResult` / `toolCall` / `toolMsg`（Lombok `@Data`，有 getter）。
-- **Rust 路径只触发工具类事件**：`BEFORE_TOOL_CALL` / `AFTER_TOOL_CALL` / `ON_TOOL_EXCEPTION`。
-  其余事件（`BEFORE_INVOKE`、`BEFORE_MODEL_CALL` …）由 Java `ReactLoop` 路径驱动。
-- 想提前收尾，用 `ctx.requestForceFinish(Map<String,Object> result)`——这是 Rust 路径的终止机制。
+- **只触发工具类事件**：`BEFORE_TOOL_CALL` / `AFTER_TOOL_CALL` / `ON_TOOL_EXCEPTION`。
+  其余枚举值（`BEFORE_INVOKE`、`BEFORE_MODEL_CALL` …）在这条路径上不会触发。
+- 想提前收尾，用 `ctx.requestForceFinish(Map<String,Object> result)`：
 
 ```java
-agent.registerCallback(
-        AgentCallbackEvent.AFTER_TOOL_CALL.ordinal(),
-        (Consumer<AgentCallbackContext>) ctx -> {
-            if (ctx.getInputs() instanceof ToolCallInputs tc) {
-                // 例如：某个工具返回了终态，就别再让模型继续绕
-                ctx.requestForceFinish(Map.of("output", tc.getToolResult(), "done", true));
-            }
-        },
-        50);
+agent.registerCallback(AgentCallbackEvent.AFTER_TOOL_CALL, ctx -> {
+    if (ctx.getInputs() instanceof ToolCallInputs tc) {
+        ctx.requestForceFinish(Map.of("output", tc.getToolResult(), "done", true));
+    }
+}, 50);
 ```
 
-### 7.2 Java 路径：`registerRail`
+### 7.2 ⚠️ `registerRail` 在这条路径上是死路
 
-```java
-import com.openjiuwen.core.singleagent.rail.AgentRail;
+`BaseAgent` 上确实有 `registerRail(AgentRail)`，但它只把 rail 存进列表、由
+`fireCallbackEvent(...)` 派发——而**本仓里没有任何东西会调 `fireCallbackEvent`**：驱动它的
+Java 侧 `ReactLoop` 并不存在于本仓（`ReactLoop` 只出现在注释里），Java 侧多工具执行循环
+`AbilityManager.execute(...)` 是明确未接线的骨架（`throw new UnsupportedOperationException(
+"execute not wired until Phase 3d")`）。`BaseAgent` 的 javadoc 自己写明了这一点：
 
-public class LogRail extends AgentRail {
-    @Override
-    public void beforeModelCall(AgentCallbackContext ctx) { /* … */ }
+> Rails registered here drive the Java `ReactLoop` path; the Rust `react_loop_stream` path is
+> separate and not affected.
 
-    @Override
-    public void afterToolCall(AgentCallbackContext ctx) { /* … */ }
-
-    @Override
-    public int getPriority() { return 50; }
-}
-
-// 只有对 agents.ReActAgent / DuplexReActAgent 的实例才有效
-agent.registerRail(new LogRail());
-```
-
-`AgentRail` 的十个钩子：`init(Object)`、`uninit(Object)`、`beforeInvoke`、`afterInvoke`、
-`beforeModelCall`、`afterModelCall`、`onModelException`、`beforeToolCall`、`afterToolCall`、
-`onToolException`。**只覆写你要用的方法**——`getCallbacks()` 会通过反射挑出被覆写的那些；
-`priority` 默认 50，越小越先执行。
+**结论：给 `ReActAgent` 调 `registerRail` 不会报错，也不会生效。请用 §7.1 的 `registerCallback`。**
 
 `AgentCallbackContext` 的常用成员：`getInputs()`、`getAgent()`、`getSession()`、`getContext()`、
 `getException()`、`getExtra()`，以及 `requestRetry(double)` / `consumeRetryRequest()`、
-`requestForceFinish(Map)` / `consumeForceFinish()` / `hasForceFinishRequest()`、
-`bindSteeringQueue` / `pushSteering` / `drainSteering` / `hasPendingSteering`。
+`requestForceFinish(Map)` / `consumeForceFinish()` / `hasForceFinishRequest()`。
 
-<small>源码：`java/com/openjiuwen/core/singleagent/rail/{AgentRail,AgentCallbackEvent,AgentCallbackContext,ToolCallInputs}.java`、`java/com/openjiuwen/jni/JniReActAgent.java:70-92`、`java/com/openjiuwen/core/singleagent/BaseAgent.java:123-135`、`java/com/openjiuwen/core/singleagent/ReActAgent.java:398`、`java/com/openjiuwen/core/duplexagent/DuplexReActAgent.java:387`</small>
+<small>源码：`java/com/openjiuwen/core/singleagent/ReActAgent.java:397-404`、`java/com/openjiuwen/core/singleagent/BaseAgent.java:121-175`、`java/com/openjiuwen/core/singleagent/AbilityManager.java:371`、`java/com/openjiuwen/core/singleagent/rail/{AgentCallbackEvent,AgentCallbackContext,ToolCallInputs}.java`</small>
 
 ---
 
 ## 8. 开发一个 ReAct agent（完整示例）
 
 ```java
-import com.openjiuwen.core.common.schema.BridgeMappers;
 import com.openjiuwen.core.foundation.llm.schema.ModelClientConfig;
 import com.openjiuwen.core.foundation.llm.schema.ModelRequestConfig;
+import com.openjiuwen.core.foundation.tool.Tool;
 import com.openjiuwen.core.foundation.tool.ToolCard;
+import com.openjiuwen.core.foundation.tool.function.LocalFunction;
 import com.openjiuwen.core.runner.Runner;
+import com.openjiuwen.core.singleagent.ReActAgent;
 import com.openjiuwen.core.singleagent.agents.ReActAgentConfig;
 import com.openjiuwen.core.singleagent.rail.AgentCallbackEvent;
 import com.openjiuwen.core.singleagent.rail.AgentCallbackContext;
 import com.openjiuwen.core.singleagent.rail.ToolCallInputs;
-import com.openjiuwen.jni.JniReActAgent;
-import com.openjiuwen.jni.JniToolCallback;
-import com.fasterxml.jackson.core.type.TypeReference;
+import com.openjiuwen.core.singleagent.schema.AgentCard;
 
 import java.util.List;
 import java.util.Map;
-import java.util.function.Consumer;
 
 public class WeatherAgent {
 
-    public static void main(String[] args) throws Exception {
+    public static void main(String[] args) {
         // ---- 1. 模型 ----
         ModelClientConfig client = ModelClientConfig.builder()
                 .clientProvider("dashscope")
@@ -522,11 +487,14 @@ public class WeatherAgent {
                 .build();
 
         // ---- 3. 建 agent（构造即注册进 Rust 全局注册表）----
-        JniReActAgent agent = new JniReActAgent("weather", "WeatherAgent", "查天气的 agent");
-        agent.configure(BridgeMappers.SNAKE.writeValueAsString(config));
+        AgentCard card = AgentCard.builder()
+                .id("weather").name("WeatherAgent").description("查天气的 agent")
+                .build();
+        ReActAgent agent = new ReActAgent(card);
+        agent.configure(config);
 
         // ---- 4. 挂工具 ----
-        ToolCard card = ToolCard.builder()
+        ToolCard toolCard = ToolCard.builder()
                 .id("get_weather").name("get_weather").description("查询指定城市的天气")
                 .inputParams(Map.of(
                         "type", "object",
@@ -534,50 +502,42 @@ public class WeatherAgent {
                         "required", List.of("city")))
                 .build();
 
-        JniToolCallback weather = inputsJson -> {
-            try {
-                Map<String, Object> in = BridgeMappers.SNAKE.readValue(
-                        inputsJson, new TypeReference<Map<String, Object>>() {});
-                return BridgeMappers.SNAKE.writeValueAsString(
-                        Map.of("city", in.get("city"), "temp_c", 21, "sky", "clear"));
-            } catch (Exception e) {
-                throw new RuntimeException(e);        // invoke 不声明 throws，必须自己捕获
-            }
-        };
-        agent.addCallbackTool(weather, BridgeMappers.SNAKE.writeValueAsString(card));
+        Tool weather = new LocalFunction(toolCard,
+                inputs -> Map.of("city", inputs.get("city"), "temp_c", 21, "sky", "clear"));
+        agent.registerTool(weather);
 
         // ---- 5. 挂一个 rail 看看过程 ----
-        agent.registerCallback(
-                AgentCallbackEvent.AFTER_TOOL_CALL.ordinal(),
-                (Consumer<AgentCallbackContext>) ctx -> {
-                    if (ctx.getInputs() instanceof ToolCallInputs tc) {
-                        System.out.println("[tool] " + tc.getToolName() + " -> " + tc.getToolResult());
-                    }
-                },
-                50);
+        agent.registerCallback(AgentCallbackEvent.AFTER_TOOL_CALL, ctx -> {
+            if (ctx.getInputs() instanceof ToolCallInputs tc) {
+                System.out.println("[tool] " + tc.getToolName() + " -> " + tc.getToolResult());
+            }
+        }, 50);
 
         // ---- 6. 跑 ----
         Object result = Runner.runAgent(
-                "weather", Map.of("query", "北京现在多少度？"), "session-1", null);
+                agent,
+                Map.of("query", "北京现在多少度？", "conversation_id", "c-1"),
+                "c-1",                       // session 参数不能是 null（见 §3 第 1 条）
+                null);
         System.out.println(result);          // Map，含 output 键
 
         // ---- 7. 收尾 ----
-        Runner.release("session-1");
+        Runner.release("c-1");
         agent.destroy();
     }
 }
 ```
 
-要 `invoke` / `stream` 自己直接调（不经 Runner）也可以用 `JniReActAgent` 上的原生方法：
+也可以直接调 agent 的方法（不经 Runner）：
 
 ```java
-String out = agent.invoke(inputsJson, "conversation-1");              // 返回 JSON 字符串
-String s   = agent.stream(inputsJson, "conversation-1");              // 一次性拿全量分片
-String s2  = agent.streamCb(inputsJson, "conversation-1", callback);  // 真流式，见 §10
-String cardJson = agent.getCard();
+Object out = agent.invoke(Map.of("query", "你好"), null);              // 返回 Map
+Iterator<Object> it = agent.stream(Map.of("query", "你好"), null, List.of());   // 见 §10
+AgentCard c = agent.getCard();
+agent.getAbilityManager();                                            // 工具元数据管理
 ```
 
-<small>源码：`examples/RunnerAgentSmoke.java`、`java/com/openjiuwen/jni/JniReActAgent.java`、`java/com/openjiuwen/core/singleagent/agents/ReActAgentConfig.java`</small>
+<small>源码：`java/com/openjiuwen/core/singleagent/ReActAgent.java:57,72,105,146,368,386`、`java/com/openjiuwen/core/singleagent/BaseAgent.java:60-68`</small>
 
 ---
 
@@ -629,58 +589,49 @@ ReActAgentConfig config = ReActAgentConfig.builder()
 
 ## 10. 接受流式输出
 
-流式有**两种**接口，用途不同。
+流式接口统一返回 **`Iterator<Object>`**，每个元素是一个 `Map<String,Object>`，键为 `type` / `payload`。
 
-### 10.1 拉取式：`Runner.runAgentStreaming`
-
-返回一个 `Iterator<Object>`，每个元素是普通的 `Map<String,Object>`，键为 `type` / `payload`：
+### 10.1 agent 级
 
 ```java
-Iterator<Object> it = Runner.runAgentStreaming(
-        "weather", Map.of("query", "北京现在多少度？"), "session-1", null, List.of());
+Iterator<Object> it = agent.stream(
+        Map.of("query", "北京现在多少度？", "conversation_id", "c-1"),
+        null,                       // session：公开 ReActAgent 上不使用
+        List.of());                 // streamModes：被忽略（分片由 Rust 决定）
 
 while (it.hasNext()) {
     Map<String, Object> chunk = (Map<String, Object>) it.next();
-    System.out.println(chunk.get("type") + " :: " + chunk.get("payload"));
+    String type = (String) chunk.get("type");
+    Map<String, Object> payload = (Map<String, Object>) chunk.get("payload");
+    System.out.println(type + " :: " + payload);
 }
 ```
 
-> `runAgentStreaming` 的第 5 个参数（`List<StreamMode>`）**Rust sink 不使用**，传 `List.of()` 即可，
-> 它的存在只是为了与 Java API 对齐。
-
-### 10.2 推送式（真流式）：`streamCb` + `JniStreamCallback`
-
-模型边生成边回调，适合做打字机效果：
+### 10.2 Runner 级
 
 ```java
-import com.openjiuwen.jni.JniStreamCallback;
-
-JniStreamCallback cb = (type, payloadJson) -> {
-    switch (type) {
-        case "llm_output" -> System.out.print(extractContent(payloadJson));   // 正文增量
-        case "llm_reasoning" -> System.out.print("[思考]");                    // 思维链
-        case "tool_call" -> System.out.println("\n[tool_call] " + payloadJson);
-        case "tool_result" -> System.out.println("[tool_result] " + payloadJson);
-        case "answer" -> System.out.println("\n[最终答案] " + payloadJson);
-        case "error" -> System.err.println("[error] " + payloadJson);
-        default -> { /* llm_usage 等 */ }
-    }
-};
-
-agent.streamCb(inputsJson, "conversation-1", cb);
+Iterator<Object> it = Runner.runAgentStreaming(
+        agent,
+        Map.of("query", "北京现在多少度？"),
+        "c-1",                      // 同样不能传 null
+        null,                       // ModelContext
+        List.of());
 ```
 
-要点：
+想要反应式接口，用 `Runner.runAgentStreamingAsync(...)` → `Flux<Object>`，
+或 `Runner.runAgentAsync(...)` → `Mono<Object>`。
 
-- `onChunk(String type, String payloadJson)` 的 `type` 取值是
-  `llm_output` / `llm_reasoning` / `llm_usage` / `tool_call` / `tool_result` / `answer` / `error`。
-- **`payloadJson` 是分片 payload 的 JSON 字符串，要再解析一次**。例如 `llm_output` 的 payload 形如
-  `{"content":"poi","display_style":"result"}`——`content` 是**增量片段**，要自己追加拼接，
-  不要当整句覆盖写。
-- `onChunk` 跑在 **Rust 的 tokio 工作线程**上，不是调用 `streamCb` 的那个线程。
-  实现必须线程安全（例如对输出 sink 加锁）。
+### 三个要点
 
-<small>源码：`java/com/openjiuwen/jni/JniStreamCallback.java`、`java/com/openjiuwen/core/runner/Runner.java:185-215`、`crates/openjiuwen-jni/src/jni_agent_session.rs:296`</small>
+- **`type` 取值**：`llm_output` / `llm_reasoning` / `llm_usage` / `tool_call` / `tool_result` /
+  `answer` / `error`。
+- **`payload` 已经是解析好的 `Map`**（不是 JSON 字符串），拿 `payload.get("content")` 之类的键即可。
+  `llm_output` 的 `content` 是**增量片段**，要自己追加拼接，不要当整句覆盖写。
+- **别用 `AgentStreamEvents.cast(...)`**：`core.singleagent.stream` 里那套 `AgentStreamEvent`
+  是 Java 事件路径的类型，而这条路径吐的是裸 `Map`，`cast` 会把它们**静默过滤掉**（它的实现是
+  `if (item instanceof AgentStreamEvent)`，不是就跳过），你会拿到一个空迭代器。
+
+<small>源码：`java/com/openjiuwen/core/singleagent/ReActAgent.java:146-227`、`java/com/openjiuwen/core/runner/Runner.java:199-217,240-261`、`java/com/openjiuwen/core/singleagent/stream/AgentStreamEvents.java:18-47`</small>
 
 ---
 
@@ -688,61 +639,48 @@ agent.streamCb(inputsJson, "conversation-1", cb);
 
 ### 11.1 会话 id
 
-`Runner.runAgent(agent, inputs, session, context)` 的 `session` 参数**可以就是一个
-`String` 会话 id**（也可以是一个 `Session` 实例）。用同一个 id 连续调用，就是在同一段会话里跑：
+会话身份在**公开 `ReActAgent`** 上取自 `inputs` 里的 `"conversation_id"`：
 
 ```java
-Runner.runAgent("weather", Map.of("query", "北京呢？"), "session-1", null);
-Runner.release("session-1");        // 清掉该会话的检查点状态（幂等）
+Map<String, Object> in = Map.of("query", "北京呢？", "conversation_id", "c-1");
+agent.invoke(in, null);                       // 与上一句同会话
+Runner.release("c-1");                        // 清掉该会话的检查点状态（幂等）
 ```
 
-`Runner.release(sessionId)` 委托给 Rust 的 `Runner::release(sessionId)`。
+> 如果改用 `Runner.runAgent("weather", inputs, session, ctx)` 的**字符串 id** 形式，
+> 那 `session` 参数才参与会话解析（`Runner.java:590`）。
 
-### 11.2 装一个检查点后端
+### 11.2 ⚠️ 关于「能持久化到哪」的实话
 
-进程级只有一个检查点器，在跑任何 agent 之前装一次：
+这一块目前是**半成品**，据实说明：
+
+- **核心路径上的检查点是 stub。** `core.session.checkpointer.CheckpointerFactory` 的
+  `setDefaultCheckpointer(Checkpointer)` 存在，但默认实现是 `NoopCheckpointer`，
+  javadoc 自己写着 "no-op until a real Rust checkpointer is plumbed"。
+  `Checkpointer` 的 javadoc 提到 `new PersistenceCheckpointer(kvStore)`——**本仓没有这个类**。
+- **声明式配置可以，传实例不行。** `RunnerConfig` 上有四个 `Map<String,Object>` 槽位
+  （`checkpointerConfig` / `kvStoreConfig` / `vectorStoreConfig` / `objectStorageConfig`），
+  `Runner.setConfig(cfg)` 会把它们序列化后交给 Rust 运行时；但它们是**配置**，不是实例——
+  Java 侧构造的存储对象塞不进去。
+- **自带的存储后端目前没有公开安装点。** `com.openjiuwen.extensions.store.kv.RedisStore`
+  是公开类（实现 `com.openjiuwen.spi.store.BaseKVStore`），但把它装上去的方法
+  （`JniCheckpointer.setDefault(BaseKVStore)`）在**内部包** `com.openjiuwen.jni` 里——
+  也就是说，用公开 API **装不上**它。Android 上还多一层：`RedisStore` 背后是 Rust 侧的
+  **进程内 map**（不是真 Redis），进程退出即丢。
 
 ```java
-import com.openjiuwen.jni.JniCheckpointer;
-import com.openjiuwen.extensions.store.kv.RedisStore;
-
-JniCheckpointer.setDefault(new RedisStore());     // 进程默认检查点存储
+// 目前唯一的口径：走配置声明，交给 Rust
+RunnerConfig cfg = RunnerConfig.builder()
+        .kvStoreConfig(Map.of("type", "…", "conf", Map.of(/* … */)))
+        .checkpointerConfig(Map.of("type", "…", "conf", Map.of(/* … */)))
+        .build();
+Runner.setConfig(cfg);          // 需在任何 agent 运行之前
 ```
 
-不调用的话，会话回落到内存检查点器。传 `null` 等同于不装。
+**要跨进程重启保留上下文，现在得靠自实现存储 + 一条公开的安装通道——后者本仓还没有。**
+这一条我们已记为待补的对外接口缺口（见文末）。
 
-### 11.3 ⚠️ 关于「能持久化到哪」的实话
-
-**仓内目前唯一自带的 `BaseKVStore` 实现是 `RedisStore`，而它背后不是真 Redis**——它是 Rust 侧
-进程内 map 存储（`JniRedisStore` → `InProcessRedisClient`）的薄壳，`RedisStore` 的构造参数
-（那个 `Object redisClient`）会被接受但不用于真实连接；真实 Redis 客户端（Jedis/Lettuce）接线
-是已知的遗留缺口。
-
-**结论：`RedisStore` 提供的是进程内持久，进程退出即丢。** 要跨进程重启保留上下文，
-需要你自己实现 `BaseKVStore`（例如 Android 上基于 SQLite / Room 实现一份）再传给
-`JniCheckpointer.setDefault(...)`。`JniCheckpointer` 的 javadoc 里提到的 `SqliteKVStore`
-是**示例名，仓内并没有这个类**——那正是留给你实现的扩展点。
-
-```java
-// 你自己的实现（示意）
-public class MySqliteKVStore extends BaseKVStore {
-    @Override public void set(String key, Object value) { /* … */ }
-    @Override public boolean exclusiveSet(String key, Object value, Integer expiry) { /* … */ }
-    @Override public Object get(String key) { /* … */ }
-    @Override public boolean exists(String key) { /* … */ }
-    @Override public void delete(String key) { /* … */ }
-    @Override public Map<String, Object> getByPrefix(String prefix) { /* … */ }
-    @Override public void deleteByPrefix(String prefix, Integer batchSize) { /* … */ }
-    @Override public List<Object> mget(List<String> keys) { /* … */ }
-}
-
-JniCheckpointer.setDefault(new MySqliteKVStore());     // 启动时一次
-```
-
-也可以经 `RunnerConfig` 的 SPI 映射下发（`checkpointerConfig` / `kvStoreConfig` /
-`vectorStoreConfig` / `objectStorageConfig`），由 `Runner.setConfig(cfg)` 交给 Rust 运行时。
-
-### 11.4 直接操作消息（上下文引擎）
+### 11.3 直接操作消息（上下文引擎）
 
 需要在会话里手工读写历史消息时，用 `ContextEngine` + `ModelContext`：
 
@@ -766,10 +704,10 @@ ctx.clearMessages(true);
 // ctx.sessionId() / ctx.contextId() / ctx.statistic() / ctx.getContextWindow()…
 ```
 
-`ModelContext` 上的 `withHistory` 布尔量表示是否连带历史一起取/改；
+`ModelContext` 上的布尔参数表示是否连带历史一起取/改；
 `ContextEngine.saveContexts(session, contextIds)` 可把上下文写回会话。
 
-<small>源码：`java/com/openjiuwen/jni/JniCheckpointer.java`、`java/com/openjiuwen/jni/JniRedisStore.java`、`java/com/openjiuwen/extensions/store/kv/RedisStore.java`、`java/com/openjiuwen/spi/store/BaseKVStore.java`、`java/com/openjiuwen/core/context/{ContextEngine,ModelContext}.java`、`examples/ContextEngineRedisSmoke.java`、`java/com/openjiuwen/core/runner/RunnerConfig.java`</small>
+<small>源码：`java/com/openjiuwen/core/session/checkpointer/CheckpointerFactory.java:28,36,41`、`java/com/openjiuwen/extensions/store/kv/RedisStore.java:35`、`java/com/openjiuwen/spi/store/BaseKVStore.java:14`、`java/com/openjiuwen/core/runner/RunnerConfig.java:54,70,77,84`、`java/com/openjiuwen/core/singleagent/ReActAgent.java:117,158`、`java/com/openjiuwen/core/context/{ContextEngine,ModelContext}.java`</small>
 
 ---
 
@@ -779,31 +717,32 @@ ctx.clearMessages(true);
 Runner.start();                    // 进程级标志位翻转，幂等（可重复调）
 // … 跑业务 …
 Runner.stop();                     // 进程级收尾，同样幂等
-Runner.release("session-1");       // 单个会话
+Runner.release("c-1");             // 单个会话
 agent.destroy();                   // 单个 agent，从注册表摘除
 ```
 
-`start()` / `stop()` 在 Rust 侧都是**幂等的进程级标志位翻转**。注意
-`examples/RunnerAgentSmoke.java` **并没有**调 `start()`——建好 agent 直接 `runAgent` 就跑通了，
-所以别把它当成必须的前置步骤；两个方法恒返回 `true`，不反映 Rust 侧结果。
+`start()` / `stop()` 在 Rust 侧都是**幂等的进程级标志位翻转**。注意示例里**并没有**依赖
+`start()`——建好 agent 直接 `runAgent` 就跑通了，所以别把它当成必须的前置步骤；两个方法恒返回
+`true`，不反映 Rust 侧结果。
 
 再强调一次：**`Runner` 上没有 `destroy()`**，只有 `stop()` 与 `release(String)`。
+另外 `ReActAgent.getConfig()` 在本实现里是**未覆写的桩**，调用会抛
+`UnsupportedOperationException("getConfig() must be called on the top-level ReActAgent subclass")`
+——配置对象你自己留着即可。
 
 ### 线程
 
 - **Java → Rust**：任意线程都可调原生方法。
-- **Rust → Java**（流式回调、事件、任务结果）：Rust 先把当前线程 attach 到 JVM，再回调。
-  - `JniStreamCallback.onChunk`、`JniToolCallback.invoke` 都跑在 **tokio 工作线程**上。
+- **Rust → Java**（rail 回调、工具执行、流式取数）：Rust 先把当前线程 attach 到 JVM，再回调。
+  - `registerCallback` 注册的 `Consumer<AgentCallbackContext>`、以及 `LocalFunction` 的函数体，
+    都跑在 **tokio 工作线程**上。
   - 实现要**短**、要**线程安全**；不要在回调里做重活或长时间阻塞。
-
-回调接口集中在 `com.openjiuwen.jni`：`JniStreamCallback`、`JniToolCallback`、`JniTaskExecutor`、
-`JniTaskMatcher`、`JniDuplexTaskExecutor`、`JniWorkflowComponent`、`JniWorkflowRouter`、
-`JniEventHandler`。
+  - `agent.stream(...)` 内部另起一个 daemon 线程喂队列，迭代器在**你的线程**上消费。
 
 Rust 在多处使用 `attach_current_thread_permanently`。ART 把「已 attach 的线程退出」视为致命错误，
 这是目前最大的运行时未知项——**首次上真机时请把长跑 soak 列入必测**（见 §14）。
 
-<small>源码：`java/com/openjiuwen/core/runner/Runner.java`、`java/com/openjiuwen/jni/JniStreamCallback.java`</small>
+<small>源码：`java/com/openjiuwen/core/runner/Runner.java:83-96,461`、`java/com/openjiuwen/core/singleagent/ReActAgent.java:181-195,386`、`java/com/openjiuwen/core/singleagent/agents/ReActAgent.java:36`</small>
 
 ---
 
@@ -813,10 +752,10 @@ API 在桌面与手机完全一致，差异只在环境能力：
 
 | 能力 | 桌面 | Android | 原因 |
 |---|---|---|---|
-| 工具 / rail / 流式 / 上下文 / MCP(HTTP) | ✅ | ✅ | — |
+| 工具 / rail 回调 / 流式 / 上下文 / MCP(HTTP) | ✅ | ✅ | — |
 | MCP **stdio**（起 `npx` / `uvx` 子进程） | ✅ | ❌ | 没有子进程 |
 | `SysOperation` 本地 shell / 代码执行 | ✅ | ❌ | App 不能 exec 任意程序 |
-| `plugin` 动态库插件（`JniPluginManager`） | ✅ | ❌ | API 29 起禁止从应用私有目录 dlopen `.so` |
+| `plugin` 动态库插件 | ✅ | ❌ | API 29 起禁止从应用私有目录 dlopen `.so` |
 | `~` / `HOME` 展开、`System.getenv` 取配置 | ✅ | ❌ | 都不存在，**请显式传配置** |
 | Java 侧 HTTP model client（`java.net.http`） | ✅ | ❌ | `android.jar` 里没有这个包（见下） |
 | JUL / `env_logger` 的 stderr 输出 | ✅ | ❌ | 把 stderr 重定向到 logcat 才能看到 |
@@ -825,8 +764,8 @@ API 在桌面与手机完全一致，差异只在环境能力：
 
 有 5 个类引用 `java.net.http`（`BaseModelClient` / `OpenAiCompatibleModelClient` /
 `DashScopeModelClient` / `InferenceAffinityModelClient` / `SslUtils`），Android 没有这个包。
-它们**没有接进产品路径**：Java 侧 model-client 工厂注册是 no-op，模型调用走 `JniModelClient`
-进 Rust（reqwest）。所以框架不会去实例化它们；只有宿主自己 `new` 一个才会撞 `NoClassDefFoundError`。
+它们**没有接进产品路径**：Java 侧 model-client 工厂注册是 no-op，模型调用走 Rust
+（reqwest）。所以框架不会去实例化它们；只有宿主自己 `new` 一个才会撞 `NoClassDefFoundError`。
 AAR 的 `proguard.txt` 里对它们做了 `-dontwarn`，R8 不会因此报错。
 真需要 Java 侧 model client，得改写成 OkHttp / `HttpURLConnection`。
 
@@ -841,13 +780,34 @@ AAR 的 `proguard.txt` 里对它们做了 `-dontwarn`，R8 不会因此报错。
   `JNI_OnLoad` 已导出；
 - 消费方 R8 全模式（4.0.63 / 8.10.21）对这份 `classes.jar` 均 exit 0；
 - Java 侧独立 lint：0 errors（minSdk 26）；
-- 本文 §3 起的示例代码整体过了一次 javac（0 errors，含 `-Xlint:unchecked` 零警告）。
+- 本文 §3 起的示例代码整体过了一次 javac（0 errors，含 `-Xlint:unchecked` 零警告）；
+- 本文几条**硬断言在桌面 `.so` 上实跑复核过**（不是读代码推的）：`Runner.runAgent(agent, …,
+  session=null, …)` 抛的异常类与消息、`agent.invoke(inputs, null)` 可用、
+  `Runner.start()` / `stop()` 幂等且恒返回 `true`、`Runner.release(<未知 id>)` 不抛、
+  `agent.getConfig()` 抛 `UnsupportedOperationException`、以及失败返回
+  `{code=…, status=…, message=…}` 这个形状。
 
-**没验证的**：真机运行。首次上机建议覆盖四项：一次 ReAct 调用、一次双工流式回调、
-一次 A2A 或 MCP 异步回调、一轮长跑。Rust 在多处 `attach_current_thread_permanently` 把线程
-永久 attach 到 JVM，而 ART 对已 attach 线程退出是致命的——这是目前最大的运行期未知。
+**没验证的**：真机运行。首次上机建议覆盖四项：一次 ReAct 调用、一次流式消费、
+一次 MCP 工具调用、一轮长跑。Rust 在多处 `attach_current_thread_permanently` 把线程永久
+attach 到 JVM，而 ART 对已 attach 线程退出是致命的——这是目前最大的运行期未知。
 
 有结果随时反馈，我们按需出一版修正。
+
+### 边界现状（内部包与公开包）
+
+本库目前**没有编译期的可见性隔离**——`com.openjiuwen.jni` 等内部包也在 jar/AAR 里，应用代码
+技术上能 import。本文示例已全部改用公开面，但"能不能被误用"这件事还没有门禁拦住：
+
+| 包 | 定位 |
+|---|---|
+| `com.openjiuwen.core` | **公开**——应用接口 |
+| `com.openjiuwen.extensions` | **公开**——随库分发的实现（A2A、存储后端） |
+| `com.openjiuwen.spi` | **公开（给实现者）**——如 `spi.store.BaseKVStore` |
+| `com.openjiuwen.harness` | 工具基类（`AbstractHarnessTool` 等），当前仓内零消费方 |
+| `com.openjiuwen.jni` | **内部**——连 Rust 的桥，不属于对外接口 |
+
+**应用请不要 import 它们**——尤其 `com.openjiuwen.jni`：它是连 Rust 的桥，签名跟实现绑定、
+随时可能变。维护侧正在把这条边界用门禁固定下来。
 
 ---
 
@@ -855,14 +815,16 @@ AAR 的 `proguard.txt` 里对它们做了 `-dontwarn`，R8 不会因此报错。
 
 | 症状 | 原因 | 处理 |
 |---|---|---|
-| `model_client_config is required` | 配置 JSON 里没有它，或被显式 `null` 冲掉了 | 用 `BridgeMappers.SNAKE` 序列化 `ReActAgentConfig`（它带 `@JsonInclude(NON_NULL)`）；手写 JSON 时四必填键齐全 |
-| 配置「怎么改都不生效」 | 用了 camelCase 的 Jackson 默认 mapper | 用 `BridgeMappers.SNAKE`；Rust 只认 snake_case 键 |
-| TLS 校验被莫名关掉 | 手写 JSON 省了 `verify_ssl`，bool serde 默认为 `false` | 显式写 `"verify_ssl": true` |
-| `registerRail` 没反应 | 用的是 `JniReActAgent`（Rust 路径） | 改 `registerCallback(…ordinal(), Consumer<AgentCallbackContext>, priority)` |
-| `registerCallback` 只收到工具事件 | Rust `react_loop_stream` 只发工具边界事件 | 模型/生命周期类事件要走 Java `ReactLoop` 路径 |
-| `getAbilityManager()` 找不到符号 | `JniReActAgent` 上没这个方法 | Rust 路径靠 `addMcpServer` / `addTool` 的 **tag** 归属，不需要它 |
-| MCP 连上了但没工具 | `clientType` 没给，默认 `"sse"` 未接通 → `StubMcpClient` | 显式给 `"streamable_http"`（手机）或 `"stdio"`（桌面） |
-| 工具 lambda 编译不过（未报告的异常） | `JniToolCallback.invoke` 不声明 `throws` | lambda 体里自己 try/catch 包住 Jackson 调用 |
-| 上下文重启后没了 | `RedisStore` 是进程内 map，不是真 Redis | 自实现 `BaseKVStore`（如 SQLite）传给 `JniCheckpointer.setDefault` |
-| 流式文字重复/错乱 | 把 `llm_output.payload.content` 当整句覆盖写 | 它是**增量**，要追加拼接 |
+| `Unsupported session for Java agent invocation: null` | `Runner.runAgent(agent 实例, …, session=null, …)` | `session` 传字符串 id（如 `"c-1"`）或 `Session` 实例；或直接调 `agent.invoke(inputs, null)` |
+| 多轮对话没接上上下文 | 会话身份取自 `inputs` 的 `conversation_id`，不是 `session` 参数 | 每轮把同一个 `conversation_id` 放进 `inputs` |
+| `registerRail` 没反应 | 本实现没有 Java `ReactLoop`，rail 无人派发 | 改用 `agent.registerCallback(事件, Consumer, priority)` |
+| `registerCallback` 只收到工具事件 | 这条路径只发工具边界事件 | 模型/生命周期类事件在本实现里不触发 |
+| 流式迭代器一个元素都没有 | 用 `AgentStreamEvents.cast(...)` 包了裸 `Map` 流 | 直接消费 `Map`（`{type, payload}`），`cast` 会静默过滤 |
+| MCP 连上了但没工具 | `clientType` 没给，默认 `"sse"` 未接通 | 显式给 `"streamable_http"`（手机）或 `"stdio"`（桌面） |
+| 上下文重启后没了 | 核心路径的 checkpointer 是 no-op stub；`RedisStore` 还是进程内 map | 见 §11.2——当前需等公开安装通道，或走 `RunnerConfig` 声明式配置 |
+| `getConfig()` 抛 `UnsupportedOperationException` | 公开 `ReActAgent` 未覆写它 | 自己持有 config 对象，别从 agent 上取 |
+| `configure(...)` 抛 `IllegalArgumentException` | 传的不是 `ReActAgentConfig` | 用 `ReActAgentConfig.builder()` 构造 |
+| 手工拼配置 JSON 后 TLS 校验被关掉 | Rust 侧 `verify_ssl` 缺省是 `false` | 别手拼，走 `configure(POJO)` |
+| 流式文字重复/错乱 | 把 `llm_output` 的 `payload.content` 当整句覆盖写 | 它是**增量**，要追加拼接 |
 | `Runner.destroy()` 编译不过 | 没有这个方法 | `Runner.stop()` / `Runner.release(sessionId)` / `agent.destroy()` |
+| 拿到的结果里没有 `output`，只有 `status`/`message` | 执行失败是以 `Map` 返回的，不是抛异常 | 检查 `status`；`MODEL_SERVICE_CONFIG_ERROR` 就是模型配置没给全 |
