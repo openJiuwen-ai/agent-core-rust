@@ -390,10 +390,17 @@ Runner.setConfig(cfg);
 
 | 你想挂的东西 | 该用哪个 API | 在这条（Rust）路径上生不生效 |
 |---|---|---|
-| 按事件回调（工具边界、异常） | `agent.registerCallback(AgentCallbackEvent, Consumer<AgentCallbackContext>, int)` | ✅ **生效** |
-| `AgentRail` 子类 | `agent.registerRail(AgentRail)` | ❌ **不生效**（见下） |
+| 按事件回调 | `agent.registerCallback(AgentCallbackEvent, Consumer<AgentCallbackContext>, int)` | ✅ **生效**（10 个事件里 8 个能到，见 §7.1） |
+| `AgentRail` 子类挂在**单 agent** `ReActAgent` 上 | `agent.registerRail(AgentRail)` | ❌ **不生效**（见 §7.2） |
+| `AgentRail` 子类挂在**双工** `DuplexReActAgent` 上 | `agent.registerRail(AgentRail)` | ✅ **生效**（它 override 了这个方法，逐事件桥到 Rust） |
 
-### 7.1 用 `registerCallback`（唯一有效的挂法）
+> **先分清你用的是哪个 agent。** 本节示例全部是**单 agent** `ReActAgent`（`com.openjiuwen.core.singleagent.ReActAgent`），
+> 它没有 override `registerRail`，所以 rail 挂不上。**双工** `DuplexReActAgent`
+> （`com.openjiuwen.core.duplexagent.DuplexReActAgent`，应用侧的典型形态是继承它）**override 了**
+> `registerRail`：它把 rail 里每个被覆盖的 hook 反射出来、逐个包成 Rust rail 注册进去，
+> 所以在双工 agent 上 `registerRail` 是**正常工作**的——**jiuwen-bbp 的 demo 就是这么用的**。
+
+### 7.1 用 `registerCallback`（单 agent 上唯一有效的挂法）
 
 ```java
 import com.openjiuwen.core.singleagent.rail.AgentCallbackEvent;
@@ -413,8 +420,13 @@ agent.registerCallback(AgentCallbackEvent.BEFORE_TOOL_CALL, ctx -> {
 - 第二个参数是 `Consumer<AgentCallbackContext>`，**类型是显式的**——不用 cast、不用传 ordinal。
 - `ctx.getInputs()` 在工具事件里是 `ToolCallInputs`，字段
   `toolName` / `toolArgs` / `toolResult` / `toolCall` / `toolMsg`（Lombok `@Data`，有 getter）。
-- **只触发工具类事件**：`BEFORE_TOOL_CALL` / `AFTER_TOOL_CALL` / `ON_TOOL_EXCEPTION`。
-  其余枚举值（`BEFORE_INVOKE`、`BEFORE_MODEL_CALL` …）在这条路径上不会触发。
+- **触发的事件（实测）**：`BEFORE_INVOKE` / `AFTER_INVOKE` / `BEFORE_MODEL_CALL` /
+  `AFTER_MODEL_CALL` / `ON_MODEL_EXCEPTION` 和三个工具类事件都会触发，**不止工具边界**。
+  实跑一次「模型连不上」的 invoke，收到的序列是
+  `BEFORE_INVOKE → BEFORE_MODEL_CALL → ON_MODEL_EXCEPTION → AFTER_MODEL_CALL → AFTER_INVOKE`
+  （失败也会补 `AFTER_MODEL_CALL` / `AFTER_INVOKE`，与 Java 侧 finally 语义一致）。
+- **只有两个事件到不了**：`BEFORE_TASK_ITERATION` / `AFTER_TASK_ITERATION`。它们在这条路径上
+  注册了也不会回调——Rust 单 agent 循环没有这两个边界。
 - 想提前收尾，用 `ctx.requestForceFinish(Map<String,Object> result)`：
 
 ```java
@@ -425,18 +437,27 @@ agent.registerCallback(AgentCallbackEvent.AFTER_TOOL_CALL, ctx -> {
 }, 50);
 ```
 
-### 7.2 ⚠️ `registerRail` 在这条路径上是死路
+### 7.2 ⚠️ 单 agent `ReActAgent` 上 `registerRail` 是死路
 
 `BaseAgent` 上确实有 `registerRail(AgentRail)`，但它只把 rail 存进列表、由
-`fireCallbackEvent(...)` 派发——而**本仓里没有任何东西会调 `fireCallbackEvent`**：驱动它的
-Java 侧 `ReactLoop` 并不存在于本仓（`ReactLoop` 只出现在注释里），Java 侧多工具执行循环
+`fireCallbackEvent(...)` 派发——而**本仓里没有任何东西会调 `fireCallbackEvent`**：
+`singleagent.ReActAgent` 把副作用全交给了 Rust（只 override 了 `registerCallback`），
+Java 侧的派发器（`BaseAgent.fireCallbackEvent`）在单 agent 路径上无人调用——
+Rust 侧回调时走的是 `JniReActAgent.dispatchCallback(...)`，它**直接 `consumer.accept(ctx)`**，
+不经 `ctx.fire(event)`，所以那条 rail 列表永远读不到。驱动 Java 侧派发的
+`ReactLoop` 并不存在于本仓（只出现在注释里），Java 侧多工具执行循环
 `AbilityManager.execute(...)` 是明确未接线的骨架（`throw new UnsupportedOperationException(
 "execute not wired until Phase 3d")`）。`BaseAgent` 的 javadoc 自己写明了这一点：
 
 > Rails registered here drive the Java `ReactLoop` path; the Rust `react_loop_stream` path is
 > separate and not affected.
 
-**结论：给 `ReActAgent` 调 `registerRail` 不会报错，也不会生效。请用 §7.1 的 `registerCallback`。**
+**结论（只对单 agent `ReActAgent`）：调 `registerRail` 不报错、也不生效，请用 §7.1 的
+`registerCallback`。** 实测：同一个 rail 覆盖全部 8 个 hook，挂上去跑一次 invoke，**一个 hook 都没回调**。
+
+**双工 `DuplexReActAgent` 不是这个结论**——它 override 了 `registerRail`，把 rail 的每个 hook
+经 `JniDuplexReActAgent.registerCallback(ordinal, consumer, this, priority)` 桥进 Rust，
+是**能生效**的。这也是为什么同一个 rail 代码在 jiuwen-bbp 的 demo 里工作正常。
 
 `AgentCallbackContext` 的常用成员：`getInputs()`、`getAgent()`、`getSession()`、`getContext()`、
 `getException()`、`getExtra()`，以及 `requestRetry(double)` / `consumeRetryRequest()`、
@@ -819,8 +840,9 @@ attach 到 JVM，而 ART 对已 attach 线程退出是致命的——这是目�
 |---|---|---|
 | `Unsupported session for Java agent invocation: null` | `Runner.runAgent(agent 实例, …, session=null, …)` | `session` 传字符串 id（如 `"c-1"`）或 `Session` 实例；或直接调 `agent.invoke(inputs, null)` |
 | 多轮对话没接上上下文 | 会话身份取自 `inputs` 的 `conversation_id`，不是 `session` 参数 | 每轮把同一个 `conversation_id` 放进 `inputs` |
-| `registerRail` 没反应 | 本实现没有 Java `ReactLoop`，rail 无人派发 | 改用 `agent.registerCallback(事件, Consumer, priority)` |
-| `registerCallback` 只收到工具事件 | 这条路径只发工具边界事件 | 模型/生命周期类事件在本实现里不触发 |
+| 单 agent 上 `registerRail` 没反应 | `singleagent.ReActAgent` 没 override 它，rail 只留在 Java 列表里、无人派发 | 改用 `agent.registerCallback(事件, Consumer, priority)`；**双工 `DuplexReActAgent` 上 `registerRail` 是生效的** |
+| `registerCallback` 收不到 `BEFORE/AFTER_TASK_ITERATION` | 这两个事件在 Rust 单 agent 循环里没有对应边界 | 用 invoke / model / tool 三类事件替代 |
+| `registerCallback` 没有工具事件 | 任务全在模型调用阶段就失败了（如模型连不上） | 先看 `status` / `message`，工具事件只在真的走到工具调用时才发 |
 | 流式迭代器一个元素都没有 | 用 `AgentStreamEvents.cast(...)` 包了裸 `Map` 流 | 直接消费 `Map`（`{type, payload}`），`cast` 会静默过滤 |
 | MCP 连上了但没工具 | `clientType` 没给，默认 `"sse"` 未接通 | 显式给 `"streamable_http"`（手机）或 `"stdio"`（桌面） |
 | 上下文重启后没了 | 核心路径的 checkpointer 是 no-op stub；`RedisStore` 还是进程内 map | 见 §11.2——当前需等公开安装通道，或走 `RunnerConfig` 声明式配置 |

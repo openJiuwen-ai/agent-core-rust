@@ -126,9 +126,14 @@ not exist.
   keep the lambdas you pass to `LocalFunction`, `registerCallback` and the
   streaming consumer short.
 
-  Rails are registered with `agent.registerCallback(AgentCallbackEvent, Consumer,
-  priority)`; `registerRail(AgentRail)` is inert on this path (there is no Java
-  ReactLoop driving it). Only the tool-boundary events fire.
+  Callbacks are registered with `agent.registerCallback(AgentCallbackEvent,
+  Consumer, priority)`. On the top-level `ReActAgent`, `registerRail(AgentRail)`
+  is inert (it is never overridden there, so the rail only lands in the Java-side
+  list that the Rust path never reads); `DuplexReActAgent` does override it and
+  bridges each rail hook into Rust, so rails work there. Eight of the ten events
+  are delivered (invoke / model / tool, incl. their exception hooks);
+  `BEFORE_TASK_ITERATION` / `AFTER_TASK_ITERATION` have no boundary in the
+  single-agent Rust loop.
 
 ## Android: what does not work on a phone
 
