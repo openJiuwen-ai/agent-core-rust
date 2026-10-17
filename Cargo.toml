@@ -123,3 +123,36 @@ fs2 = "0.4"
 # 导出面照旧。**先做它，再评估切刀在 `.so` 上的真实收益**，免得把 strip 的收益
 # 误记到 feature 头上。
 strip = "symbols"
+
+[profile.size]
+# ─────────────────────────────────────────────────────────────────────────────
+# 体积优先档（capi 的 `openjiuwen-capi-*.so` 基线，脚本见
+# `crates/openjiuwen-capi/build-so.sh`）。**不改** `release`——设备侧默认档仍是
+# `release`（opt-level=3 + thin-local LTO 默认值 + strip="symbols"）。
+#
+# 各旋钮的作用与取舍（2026-10-17 实测，l0 strip 后字节）：
+#   opt-level = "z"     —— 以**体积**而非速度为优化目标（LLVM 关闭不会减少体积的
+#                          展开/向量化），比 "s" 再小一档。**保留**：
+#                          改回 "3" 实测 +1.18 MB（5,939,344），且不拖编译。
+#   ~~lto = "fat"~~     —— **已注释**（排障期）。实测 fat 相对 thin 只多省 **1.3 KB**
+#                          （4,755,688 vs 4,754,408），却把单档重编拉到 3–10 分钟、
+#                          并让回溯帧被跨 crate 内联掉。留给最终出包时再打开。
+#   ~~codegen-units = 1~~ —— **已注释**（排障期）。实测 cgu=1 → 16 只多 351 KB
+#                          （5,105,960），但 1 会显著拉长编译。它是 fat LTO 的配套项，
+#                          与 lto 同批恢复。
+#   ~~panic = "abort"~~ —— **已注释**（排障期）。体积主项（−1.4 MiB），且**改语义**：
+#                          `boundary()` 的 `catch_unwind` 会失效、panic 直接终止进程
+#                          （见 `crates/openjiuwen-capi/build-so.sh` 里配对项
+#                          `force-unwind-tables=no`，两者必须同开同关）。
+#                          排障期必须关：panic 要能被捕获并转成 `STATUS_INTERNAL_ERROR`。
+#   strip = "none"      —— **保留**：本档要产出"strip 前/后"两个数字（方案 §7.3 ②
+#                          的口径），strip 由脚本对拷贝出的产物单独执行；同时
+#                          保留 `.symtab` 便于 `nm`/`addr2line` 定位问题。
+#   incremental = false —— profile 里不可设（cargo 只认 release/dev 的增量），
+#                          release 系 profile 默认即关。
+inherits = "release"
+opt-level = "z"
+# lto = "fat"
+# codegen-units = 1
+# panic = "abort"
+strip = "none"
