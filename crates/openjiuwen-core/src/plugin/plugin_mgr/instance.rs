@@ -3,7 +3,6 @@ use std::sync::{Arc, Mutex};
 
 use libloading::Library;
 
-use super::super::builtin::{BuiltinContextEngine, BuiltinToolSearch};
 use super::super::plugin_sdk::{
     ContextEngineVTable, MemoryVTable, ModelPolicySnapshot, PluginHandle, PluginKind, PluginStatus,
     ToolSearchVTable,
@@ -27,14 +26,6 @@ pub(crate) enum LoadedPluginInner {
         call_lock: Arc<Mutex<()>>,
         session_id: Option<String>,
     },
-    BuiltinContextEngine {
-        engine: Arc<dyn BuiltinContextEngine>,
-        session_id: String,
-    },
-    BuiltinToolSearch {
-        search: Arc<dyn BuiltinToolSearch>,
-        session_id: String,
-    },
 }
 
 /// Session-scoped plugin wrapper.
@@ -47,11 +38,8 @@ unsafe impl Sync for LoadedPlugin {}
 
 impl LoadedPlugin {
     pub fn session_id(&self) -> Option<&str> {
-        match &self.inner {
-            LoadedPluginInner::External { session_id, .. } => session_id.as_deref(),
-            LoadedPluginInner::BuiltinContextEngine { session_id, .. } => Some(session_id.as_str()),
-            LoadedPluginInner::BuiltinToolSearch { session_id, .. } => Some(session_id.as_str()),
-        }
+        let LoadedPluginInner::External { session_id, .. } = &self.inner;
+        session_id.as_deref()
     }
 
     pub fn init_external(
@@ -67,10 +55,7 @@ impl LoadedPlugin {
             call_lock,
             session_id: stored,
             ..
-        } = &mut self.inner
-        else {
-            return Ok(());
-        };
+        } = &mut self.inner;
         if *kind != PluginKind::ContextEngine {
             *stored = Some(session_id.to_string());
             return Ok(());
@@ -131,12 +116,6 @@ impl LoadedPlugin {
                     call_lock,
                 })
             }
-            LoadedPluginInner::BuiltinContextEngine { engine, session_id } => {
-                Some(ContextEngineRef::Builtin {
-                    engine: Arc::clone(engine),
-                    session_id: session_id.clone(),
-                })
-            }
             _ => None,
         }
     }
@@ -160,12 +139,6 @@ impl LoadedPlugin {
                     handle: handle_ref,
                     vtable: unsafe { &*vtable },
                     call_lock,
-                })
-            }
-            LoadedPluginInner::BuiltinToolSearch { search, session_id } => {
-                Some(ToolSearchRef::Builtin {
-                    search: Arc::clone(search),
-                    session_id: session_id.clone(),
                 })
             }
             _ => None,
@@ -200,30 +173,21 @@ impl LoadedPlugin {
 
 impl Drop for LoadedPlugin {
     fn drop(&mut self) {
-        match &self.inner {
-            LoadedPluginInner::External {
-                kind,
-                handle,
-                call_lock,
-                ..
-            } => {
-                if handle.is_null() {
-                    return;
-                }
-                if let Ok(_guard) = call_lock.lock() {
-                    unsafe {
-                        let handle_ptr = *handle;
-                        dispose_external(*kind, handle_ptr);
-                        let destroy = (*handle_ptr).destroy;
-                        destroy(handle_ptr);
-                    }
-                }
-            }
-            LoadedPluginInner::BuiltinContextEngine { engine, session_id } => {
-                let _ = engine.dispose_session(session_id);
-            }
-            LoadedPluginInner::BuiltinToolSearch { search, session_id } => {
-                let _ = search.dispose_session(session_id);
+        let LoadedPluginInner::External {
+            kind,
+            handle,
+            call_lock,
+            ..
+        } = &self.inner;
+        if handle.is_null() {
+            return;
+        }
+        if let Ok(_guard) = call_lock.lock() {
+            unsafe {
+                let handle_ptr = *handle;
+                dispose_external(*kind, handle_ptr);
+                let destroy = (*handle_ptr).destroy;
+                destroy(handle_ptr);
             }
         }
     }
@@ -235,10 +199,6 @@ pub enum ContextEngineRef<'a> {
         handle: &'a PluginHandle,
         vtable: &'a ContextEngineVTable,
         call_lock: &'a Mutex<()>,
-    },
-    Builtin {
-        engine: Arc<dyn BuiltinContextEngine>,
-        session_id: String,
     },
 }
 
@@ -256,9 +216,6 @@ impl ContextEngineRef<'_> {
                     .map_err(|e| PluginError::Internal(e.to_string()))?;
                 call_context_io(name, handle, "compact", vtable.compact, input)
             }
-            Self::Builtin { engine, session_id } => engine
-                .compact(session_id, input)
-                .map_err(PluginError::Internal),
         }
     }
 
@@ -275,9 +232,6 @@ impl ContextEngineRef<'_> {
                     .map_err(|e| PluginError::Internal(e.to_string()))?;
                 call_context_io(name, handle, "assemble", vtable.assemble, input)
             }
-            Self::Builtin { engine, session_id } => engine
-                .assemble(session_id, input)
-                .map_err(PluginError::Internal),
         }
     }
 }
@@ -288,10 +242,6 @@ pub enum ToolSearchRef<'a> {
         handle: &'a PluginHandle,
         vtable: &'a ToolSearchVTable,
         call_lock: &'a Mutex<()>,
-    },
-    Builtin {
-        search: Arc<dyn BuiltinToolSearch>,
-        session_id: String,
     },
 }
 
@@ -309,9 +259,6 @@ impl ToolSearchRef<'_> {
                     .map_err(|e| PluginError::Internal(e.to_string()))?;
                 call_string_io(name, handle, "tool_search", vtable.tool_search, query)
             }
-            Self::Builtin { search, session_id } => search
-                .tool_search(session_id, query)
-                .map_err(PluginError::Internal),
         }
     }
 }

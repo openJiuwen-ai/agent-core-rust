@@ -150,7 +150,6 @@ pest_derive = { version = "2.8", optional = true }
 # MessageQueueFactory Pulsar registry / DistributedRunner static holder) must
 # not run concurrently with each other. `#[serial]` gates them.
 serial_test = "3"
-jiuwen_ctx = { path = "../../plugins/context/jiuwen" }
 # tokio(test-util): #[tokio::test(start_paused = true)] 虚拟时钟 —— dreaming
 # orchestrator 的循环测试用虚拟时间替代墙钟等待，确定性且瞬时（features 并集
 # 仅作用于本 crate 的测试构建，生产产物不含 test-util）。
@@ -187,11 +186,9 @@ tokio = { workspace = true, features = ["test-util"] }
 # `max_level_debug`。quiet release 的老配方（`--no-default-features --features
 # max_level_info`）**语义不变**——它关掉的本来就是全部模块面、只留日志轴。
 #
-# ⚠ **注（2026-10-13 P3 实测，与 P2 的初判不同）**：本 crate 的 **test 构建恒是 `full`**
-# ——dev-dependency `jiuwen_ctx`（`[dev-dependencies]`）依赖本 crate 且钉 `features =
-# ["full"]`（P1.0），resolver 2 在构建测试目标时会把 dev-dep 的 feature demand 并进来
-# ⇒ `cargo test`/`--tests` 的 feature 面**永远是全量**（实测：`--no-default-features
-# --features duplex` 下 `memory::lite` 仍有 129 个用例在跑）。故：
+# ⚠ **注**：原先 dev-dependency `jiuwen_ctx` 钉 `features = ["full"]`，resolver 2 会把
+# 这个 demand 并进测试构建，使 `cargo test` 恒为全量。该 crate 已删除，这条抬升不再发生。
+# 刀矩阵验证仍以 `cargo check --lib` / `cargo tree` 为准。历史上因此留下的结论：
 #   ① `default` 是为**默认档库构建 + 下游 `cargo add`** 而列，不是为测试；
 #   ② 刀矩阵验证**一律用 `cargo check --lib` / `cargo tree`**，`--tests` 不作数；
 #   ③ P2 在 10 个文件上加的 `#[cfg(all(test, feature = "store-sqlite"))]` 因此是**冗余但

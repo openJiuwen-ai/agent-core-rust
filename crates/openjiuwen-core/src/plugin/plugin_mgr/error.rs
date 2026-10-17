@@ -59,12 +59,10 @@ pub enum PluginError {
     InputHasNul(#[from] std::ffi::NulError),
     #[error("slot `{slot}` is not activated")]
     SlotNotActive { slot: String },
-    #[error("slot `{slot}` is builtin; use create_builtin_instance")]
-    BuiltinSlot { slot: String },
     #[error("slot `{slot}` is external; use create_plugin_instance")]
     ExternalSlot { slot: String },
-    #[error("builtin plugin `{name}` is not registered")]
-    UnregisteredBuiltin { name: String },
+    #[error("builtin plugin `{name}` on slot `{slot}` is not supported")]
+    UnsupportedBuiltin { slot: String, name: String },
     #[error("internal error: {0}")]
     Internal(String),
 }

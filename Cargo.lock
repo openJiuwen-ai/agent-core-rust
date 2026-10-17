@@ -1408,13 +1408,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "jiuwen_ctx"
-version = "0.1.0"
-dependencies = [
- "openjiuwen-core",
-]
-
-[[package]]
 name = "jiuwen_memory"
 version = "0.1.0"
 dependencies = [
@@ -1791,7 +1784,6 @@ dependencies = [
  "fs2",
  "futures",
  "indexmap",
- "jiuwen_ctx",
  "libloading",
  "log",
  "notify",
