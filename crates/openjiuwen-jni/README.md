@@ -11,6 +11,11 @@ of this crate, from the same Java sources and the same Rust library:
 The desktop jar keeps its `native/<os>/<arch>/libjiuwenrust_jni.<ext>` layout and
 is loaded by `NativeLibLoader` at runtime. The Android AAR is documented below.
 
+**Writing Java against this library?** Read [`接入说明.md`](接入说明.md) (Chinese) — it is the
+API guide, covering model/tool/MCP configuration, custom rails, building a ReAct agent, prompt
+construction, streaming, and context persistence, with runnable examples. The API is identical
+on desktop and Android; this README covers the Android-specific packaging details.
+
 ---
 
 ## Android: what you get
