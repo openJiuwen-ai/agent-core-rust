@@ -1,5 +1,5 @@
 # Consumer ProGuard/R8 rules for the openjiuwen-jni Android artifact
-# (agent-core-rust-android-<version>.aar).
+# (agent-core-rust-<version>.aar).
 #
 # AARs carry this file at their root and AGP applies it automatically for the
 # consumer's minifyEnabled build — nothing has to be copied into the app's own

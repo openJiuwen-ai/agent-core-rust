@@ -5,7 +5,9 @@
 | 产物 | 消费方 |
 |---|---|
 | `agent-core-rust-<version>.jar` | 桌面 / 服务器侧 Java agent |
-| `agent-core-rust-android-<version>.aar` | Android 应用（arm64-v8a，minSdk 26） |
+| `agent-core-rust-<version>.aar` | Android 应用（arm64-v8a，minSdk 26） |
+
+两个产物**同名不同后缀**（同一个 `<version>`、同一份 Java 源码与 Rust 库）。
 
 **API 两条产物完全一致**，代码不用改。本文前半（§1–§2）是 Android 侧的接入与打包，
 便于先把依赖接上；§3 起是 API 用法与完整示例，桌面与手机通用；两者的环境差异集中在 §13。
@@ -27,7 +29,7 @@
 
 | 文件 | 用途 |
 |---|---|
-| `agent-core-rust-android-<version>.aar` | **推荐**，直接作为 AAR 依赖 |
+| `agent-core-rust-<version>.aar` | **推荐**，直接作为 AAR 依赖 |
 | `agent-core-rust-android-<version>-jniLibs.zip` | 自己管 `.so` 的项目：解出 `arm64-v8a/` 放进 `jniLibs/` |
 
 AAR 内容：
@@ -76,7 +78,7 @@ android {
 }
 
 dependencies {
-  implementation files('libs/agent-core-rust-android-<version>.aar')
+  implementation files('libs/agent-core-rust-<version>.aar')
 
   // AAR 不带 POM（它是脚本打的，不是 Gradle 打的），用到什么加什么：
   implementation 'com.google.code.gson:gson:2.11.0'                    // 内部 JSON 适配

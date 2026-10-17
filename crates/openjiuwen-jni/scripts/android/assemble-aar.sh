@@ -17,7 +17,7 @@
 #
 # Output goes to crates/openjiuwen-jni/target/android-dist/ (git-ignored, **/target/):
 #
-#   agent-core-rust-android-<version>.aar
+#   agent-core-rust-<version>.aar
 #     AndroidManifest.xml      package + <uses-sdk android:minSdkVersion="26"/>
 #     classes.jar              the android-profile classes; no native/ resources
 #     jni/arm64-v8a/libjiuwenrust_jni.so
@@ -28,6 +28,11 @@
 #     arm64-v8a/libjiuwenrust_jni.so   drop into a project's jniLibs/ instead
 #
 #   Android-接入说明.md              the guide, copied verbatim from the crate root
+#
+# The AAR carries no "-android" infix: it is this module's artifact for <version>,
+# the Android counterpart of the desktop agent-core-rust-<version>.jar, and the two
+# never collide (different extension, different directory — the jar is built into
+# the crate's target/, the AAR into target/android-dist/).
 #
 # The desktop jar is a separate line (the pom's default profile) and is not touched
 # here. Consumers need AGP >= 7.4: the AAR is dexed by their build, and 7.4 / R8
@@ -78,7 +83,7 @@ so=$target_dir/aarch64-linux-android/release/libjiuwenrust_jni.so
 classes=$crate/target/android/classes
 out=$crate/target/android-dist
 work=$out/.stage
-aar=$out/agent-core-rust-android-$version.aar
+aar=$out/agent-core-rust-$version.aar
 jni_zip=$out/agent-core-rust-android-$version-jniLibs.zip
 
 # ── 1. native ───────────────────────────────────────────────────────────────

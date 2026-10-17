@@ -6,7 +6,10 @@ of this crate, from the same Java sources and the same Rust library:
 | Artifact | Consumer |
 |---|---|
 | `agent-core-rust-<version>.jar` | desktop / server-side Java agents (unchanged) |
-| `agent-core-rust-android-<version>.aar` | Android apps (arm64-v8a, minSdk 26) |
+| `agent-core-rust-<version>.aar` | Android apps (arm64-v8a, minSdk 26) |
+
+Same name, different extension — the AAR is this module's artifact for `<version>`,
+the Android counterpart of the desktop jar.
 
 The desktop jar keeps its `native/<os>/<arch>/libjiuwenrust_jni.<ext>` layout and
 is loaded by `NativeLibLoader` at runtime. The Android AAR is documented below.
@@ -24,7 +27,7 @@ English counterpart for the Android packaging details.
 ## Android: what you get
 
 ```
-agent-core-rust-android-0.1.12.aar
+agent-core-rust-0.1.12.aar
 ├── AndroidManifest.xml               package=com.openjiuwen.android, minSdkVersion 26
 ├── classes.jar                       536 classes, Java 17 bytecode (major version 61), no native/
 ├── jni/arm64-v8a/libjiuwenrust_jni.so   30,796,360 B (29.4 MiB, stripped), 16 KB-page aligned
@@ -60,7 +63,7 @@ android {
 }
 
 dependencies {
-  implementation files('libs/agent-core-rust-android-0.1.12.aar')
+  implementation files('libs/agent-core-rust-0.1.12.aar')
 
   // The AAR ships no POM (it is assembled by a script, not by Gradle), so add
   // what you use. All of these are Android-compatible:
@@ -161,7 +164,7 @@ rewritten (OkHttp / `HttpURLConnection`).
 
 # Android full artifact: .so + android classes + AAR and jniLibs.zip
 ./scripts/android/assemble-aar.sh            # --skip-native / --skip-java / --help
-# -> target/android-dist/agent-core-rust-android-<version>.aar
+# -> target/android-dist/agent-core-rust-<version>.aar
 ```
 
 Prerequisites for the Android track: an Android NDK (r28 or newer; r28 aligns
