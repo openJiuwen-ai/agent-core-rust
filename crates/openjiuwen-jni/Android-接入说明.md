@@ -52,10 +52,14 @@ zip 的校验和**不是**稳定指纹：AAR 与 jniLibs.zip 都由脚本用 `zi
 | 项 | 值 |
 |---|---|
 | `classes.jar` | 536 个类，主版本 61，不含 `native/` |
-| `jni/arm64-v8a/libjiuwenrust_jni.so` | sha256 `e4fd667a…`（AAR 内那份与 `-jniLibs.zip` 内那份**逐字节相同**） |
+| `jni/arm64-v8a/libjiuwenrust_jni.so` | sha256 `c7bd8f83…`（30,803,984 B；AAR 内那份与 `-jniLibs.zip` 内那份**逐字节相同**） |
 | `proguard.txt` | 与仓内 `scripts/android/proguard.txt` 逐字节一致 |
 
 包级校验和在你收到交付包时随附（它只对那一份包有效）。
+
+> 本轮内容变了什么：core 侧的持久化修复（§11.2 —— `invoke` 维护会话历史、checkpointer
+> `type` 名解析、未接线槽位发声）。Java 侧**零改动**，所以 `classes.jar` 仍是同样的 536 个类；
+> 变的只有 `libjiuwenrust_jni.so`（指纹由 `e4fd667a…` 变为 `c7bd8f83…`）。
 
 <small>源码：`scripts/android/assemble-aar.sh`（打包口径）、`scripts/android/proguard.txt`</small>
 
