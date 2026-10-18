@@ -212,6 +212,22 @@ impl Runner {
             }
         }
 
+        // The remaining SPI slots are declared but unconsumed — say so once per
+        // start rather than letting an operator believe they took effect.
+        // (Implementing the kv / vector / object-storage consumers is a separate
+        // piece of work; only `checkpointer_config` is wired today.)
+        for (name, slot) in [
+            ("kvStoreConfig", config.kv_store_config.as_ref()),
+            ("vectorStoreConfig", config.vector_store_config.as_ref()),
+            ("objectStorageConfig", config.object_storage_config.as_ref()),
+        ] {
+            if slot.is_some() {
+                log::warn!(
+                    "Runner::start: RunnerConfig.{name} has no consumer yet and is ignored \
+                     (only checkpointerConfig is wired)"
+                );
+            }
+        }
         // Distributed message-queue branch (java start() under
         // isDistributedMode()) is deferred to Step 2 (drunner/).
     }
