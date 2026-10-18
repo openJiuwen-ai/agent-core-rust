@@ -182,10 +182,17 @@ name from `JNI_OnLoad`).
 
 ## Status
 
-As of 2026-10-17 the Android track is complete through AAR packaging and
-consumer R8 rules, but **has not been run on a device yet**. The first on-device
-pass should cover: a ReAct call, a duplex streaming callback, one A2A/MCP async
-callback, and a long-running soak — Rust attaches to the JVM permanently
+As of 2026-10-18 the Android track is complete through AAR packaging and
+consumer R8 rules, but **has not been run on a device yet**. Persistence is
+available declaratively — `checkpointerConfig = {"type": "persistence", "conf":
+{"db_type": "sqlite", "db_path": <absolute path>}}` before `Runner.start()`;
+on Android pass `new File(getFilesDir(), "agent-context.db").getAbsolutePath()`
+(there is no writable CWD and no `~`/`HOME`). The `redis` /
+`redis_checkpointer_cluster` type names resolve as aliases of `persistence`,
+but a `conf` without `db_type`/`db_path` falls back to the in-process
+in-memory checkpointer with a warning — nothing survives a restart. The first
+on-device pass should cover: a ReAct call, a duplex streaming callback, one
+A2A/MCP async callback, and a long-running soak — Rust attaches to the JVM permanently
 (`attach_current_thread_permanently`) in several places, and ART treats an
 attached thread that exits as fatal, which is the largest remaining runtime
 unknown.
