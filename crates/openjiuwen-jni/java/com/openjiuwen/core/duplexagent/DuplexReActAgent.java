@@ -47,6 +47,7 @@ import com.openjiuwen.core.singleagent.AbilityManager;
 import com.openjiuwen.core.singleagent.BaseAgent;
 import com.openjiuwen.core.singleagent.rail.AgentCallbackContext;
 import com.openjiuwen.core.singleagent.rail.AgentCallbackEvent;
+import com.openjiuwen.core.foundation.tool.ToolCard;
 import com.openjiuwen.core.singleagent.rail.AgentRail;
 import com.openjiuwen.jni.JniDuplexReActAgent;
 
@@ -407,7 +408,76 @@ public class DuplexReActAgent extends BaseAgent {
                         + event + ": " + e.getMessage());
             }
         }
+        bridgeRailTools(rail);
         return this;
+    }
+
+    /**
+     * Add a rail's carried {@link ToolCard}s to the duplex ability manager.
+     *
+     * <p>{@link DuplexAbilityManager#add(Object)} already double-writes tool
+     * cards into the Rust agent ({@code jniAgent.addTool}), so one call both
+     * keeps the Java registry in parity with the pure-Java kernel and makes the
+     * tools visible to the Rust loop. Unlike the single-agent path there is no
+     * {@code addCallbackTool} on {@code JniDuplexReActAgent}, so rail-carried
+     * cards are metadata-only here unless an executable instance is registered
+     * elsewhere.</p>
+     */
+    private void bridgeRailTools(AgentRail rail) {
+        List<ToolCard> cards = rail.getTools();
+        if (cards == null || cards.isEmpty()) {
+            return;
+        }
+        for (ToolCard card : cards) {
+            if (card == null) {
+                continue;
+            }
+            try {
+                getAbilityManager().add(card);
+            } catch (RuntimeException e) {
+                Loggers.AGENT.warning("registerRail: duplex abilityManager.add failed for rail tool '"
+                        + railToolKey(card) + "': " + e.getMessage());
+            }
+        }
+    }
+
+    /**
+     * Unregister a rail and drop its carried tools from both the Java ability
+     * manager and the Rust agent's shared card inbox ({@code removeTool}), so
+     * the LLM's tool list stops advertising them.
+     */
+    @Override
+    public BaseAgent unregisterRail(AgentRail rail) {
+        List<ToolCard> cards = rail != null ? rail.getTools() : null;
+        if (cards != null) {
+            for (ToolCard card : cards) {
+                if (card == null) {
+                    continue;
+                }
+                String key = railToolKey(card);
+                try {
+                    getAbilityManager().remove(key);
+                } catch (RuntimeException e) {
+                    Loggers.AGENT.warning("unregisterRail: duplex abilityManager.remove failed for '"
+                            + key + "': " + e.getMessage());
+                }
+                if (jniAgent != null) {
+                    try {
+                        jniAgent.removeTool(key);
+                    } catch (UnsatisfiedLinkError | RuntimeException e) {
+                        Loggers.AGENT.warning("unregisterRail: rust removeTool failed for '"
+                                + key + "': " + e.getMessage());
+                    }
+                }
+            }
+        }
+        super.unregisterRail(rail);
+        return this;
+    }
+
+    /** Ability-manager key: name when present, else id (matches AbilityManager). */
+    private static String railToolKey(ToolCard card) {
+        return (card.getName() == null || card.getName().isBlank()) ? card.getId() : card.getName();
     }
 
     public DuplexController getController() {

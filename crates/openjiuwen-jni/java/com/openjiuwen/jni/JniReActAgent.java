@@ -83,7 +83,24 @@ public class JniReActAgent {
      *                      native boundary; the Rust side calls its {@code accept(Object)} method)
      * @param priority      lower runs first (currently unused)
      */
-    public native void registerCallback(int eventOrdinal, Object callback, int priority);
+    /**
+     * Register a Java {@code Consumer<AgentCallbackContext>} as a Rust rail.
+     *
+     * @param eventOrdinal {@code AgentCallbackEvent.ordinal()}
+     * @param callback     the Java consumer (kept alive via a JNI GlobalRef)
+     * @param priority     higher runs first
+     * @return the rail's opaque key (0 when registration failed); pass it to
+     *         {@link #unregisterCallback(long)} to remove the rail
+     */
+    public native long registerCallback(int eventOrdinal, Object callback, int priority);
+
+    /**
+     * Remove a rail previously registered via
+     * {@link #registerCallback(int, Object, int)}, by its returned key.
+     *
+     * @param key the value returned by {@code registerCallback}; 0 is ignored
+     */
+    public native void unregisterCallback(long key);
 
     /**
      * Destroy the agent — removes it from the registry.
@@ -97,6 +114,15 @@ public class JniReActAgent {
      * @return status string like "added_toolName"
      */
     public native String addTool(String toolCardJson);
+
+    /**
+     * Remove a tool (by name) from the Rust agent's ability manager.
+     * <p>Counterpart of {@link #addTool(String)}; used when a rail carrying the
+     * tool is unregistered so the LLM stops seeing it.</p>
+     *
+     * @param toolName the tool's name (the key used by {@code addTool})
+     */
+    public native void removeTool(String toolName);
 
     /**
      * Add a callback tool — both metadata AND a Java callable.

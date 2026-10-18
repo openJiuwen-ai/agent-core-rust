@@ -15,6 +15,7 @@ import com.openjiuwen.core.singleagent.schema.AgentCard;
 import com.openjiuwen.jni.JniReActAgent;
 import com.openjiuwen.jni.JniStreamCallback;
 
+import java.util.ArrayList;
 import java.util.Iterator;
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -49,6 +50,13 @@ public class ReActAgent extends com.openjiuwen.core.singleagent.agents.ReActAgen
     private final AbilityManager abilityManager;
     private final AgentCard card;
     private ReActAgentConfig config;
+    /**
+     * Rust-side rail keys produced by {@code registerRail} (one per bridged
+     * hook), so {@code unregisterRail} can actually stop them. The Rust agent
+     * owns the rails after registration; the key is the only handle left.
+     */
+    private final Map<com.openjiuwen.core.singleagent.rail.AgentRail, List<Long>> railBridgeKeys =
+            new LinkedHashMap<>();
 
     /**
      * Create a ReActAgent with the given card metadata.
@@ -400,6 +408,191 @@ public class ReActAgent extends com.openjiuwen.core.singleagent.agents.ReActAgen
             java.util.function.Consumer<com.openjiuwen.core.singleagent.rail.AgentCallbackContext> callback,
             int priority) {
         jniAgent.registerCallback(event.ordinal(), callback, priority);
+        return this;
+    }
+
+    /**
+     * Register an {@link com.openjiuwen.core.singleagent.rail.AgentRail} on this agent.
+     *
+     * <p>Mirrors {@code DuplexReActAgent#registerRail}: the rail is stored on the
+     * Java side first (dual-track, keeps the pure-Java fallback path working) and
+     * then every overridden hook is bridged to the Rust agent as a per-event
+     * callback, so the Rust {@code react_loop_stream} fires it at the matching
+     * lifecycle boundary.</p>
+     *
+     * <p>Unlike the duplex variant, the single-agent JNI bridge does not inject
+     * {@code ctx.agent} (see {@code jni_callback_rail.rs}: single-agent rails are
+     * not expected to depend on {@code ctx.getAgent()}).</p>
+     *
+     * @param rail the rail to register
+     * @return this agent
+     */
+    @Override
+    public com.openjiuwen.core.singleagent.BaseAgent registerRail(
+            com.openjiuwen.core.singleagent.rail.AgentRail rail) {
+        super.registerRail(rail);
+        if (rail == null) {
+            return this;
+        }
+        Map<com.openjiuwen.core.singleagent.rail.AgentCallbackEvent,
+                java.util.function.Consumer<com.openjiuwen.core.singleagent.rail.AgentCallbackContext>>
+                callbacks = rail.getCallbacks();
+        if (callbacks == null || callbacks.isEmpty()) {
+            // Silent no-op is what made this bug hard to spot; say something.
+            com.openjiuwen.core.common.logging.Loggers.AGENT.warning(
+                    "registerRail: " + rail.getClass().getName()
+                            + " exposes no overridden hook (getCallbacks() is empty);"
+                            + " nothing was bridged to the Rust agent");
+            return this;
+        }
+        int priority = rail.getPriority();
+        List<Long> keys = new ArrayList<>();
+        for (Map.Entry<com.openjiuwen.core.singleagent.rail.AgentCallbackEvent,
+                java.util.function.Consumer<com.openjiuwen.core.singleagent.rail.AgentCallbackContext>>
+                entry : callbacks.entrySet()) {
+            long key = jniAgent.registerCallback(entry.getKey().ordinal(), entry.getValue(), priority);
+            if (key != 0L) {
+                keys.add(key);
+            }
+        }
+        if (!keys.isEmpty()) {
+            railBridgeKeys.put(rail, keys);
+        }
+        bridgeRailTools(rail);
+        return this;
+    }
+
+    /**
+     * Bridge a rail's carried {@link ToolCard}s into both the Java ability
+     * manager and the Rust agent.
+     *
+     * <p>The pure-Java kernel adds {@code rail.getTools()} to the agent's
+     * ability manager on registration. The JNI {@code BaseAgent.registerRail}
+     * does not, and {@code AbilityManager.add(ToolCard)} only writes locally,
+     * so without this the Rust loop never sees the tools. When a matching
+     * {@link Tool} instance exists in {@code Runner.resourceMgr()} we register
+     * it as a callback tool (executable); otherwise only the metadata is
+     * bridged and the tool stays non-executable.</p>
+     */
+    private void bridgeRailTools(com.openjiuwen.core.singleagent.rail.AgentRail rail) {
+        List<ToolCard> cards = rail.getTools();
+        if (cards == null || cards.isEmpty()) {
+            return;
+        }
+        for (ToolCard card : cards) {
+            if (card == null) {
+                continue;
+            }
+            String key = railToolKey(card);
+            try {
+                // Java-side parity with the pure-Java kernel.
+                getAbilityManager().add(card);
+            } catch (RuntimeException e) {
+                com.openjiuwen.core.common.logging.Loggers.AGENT.warning(
+                        "registerRail: java abilityManager.add failed for rail tool '"
+                                + key + "': " + e.getMessage());
+            }
+            try {
+                Tool instance = findToolInstance(card);
+                if (instance != null) {
+                    jniAgent.addCallbackTool(toJniCallback(instance), cardJsonFor(instance));
+                } else {
+                    jniAgent.addTool(cardJsonFor(card));
+                    com.openjiuwen.core.common.logging.Loggers.AGENT.warning(
+                            "registerRail: rail tool '" + key + "' has no Tool instance in"
+                                    + " Runner.resourceMgr(); bridged metadata only — the Rust"
+                                    + " loop cannot execute it");
+                }
+            } catch (UnsatisfiedLinkError | RuntimeException e) {
+                com.openjiuwen.core.common.logging.Loggers.AGENT.warning(
+                        "registerRail: rust tool bridge failed for '" + key + "': "
+                                + e.getMessage());
+            }
+        }
+    }
+
+    /** Undo {@link #bridgeRailTools}: drop the rail's tools from both sides. */
+    private void unbridgeRailTools(com.openjiuwen.core.singleagent.rail.AgentRail rail) {
+        List<ToolCard> cards = rail.getTools();
+        if (cards == null || cards.isEmpty()) {
+            return;
+        }
+        for (ToolCard card : cards) {
+            if (card == null) {
+                continue;
+            }
+            String key = railToolKey(card);
+            try {
+                getAbilityManager().remove(key);
+            } catch (RuntimeException e) {
+                com.openjiuwen.core.common.logging.Loggers.AGENT.warning(
+                        "unregisterRail: java abilityManager.remove failed for '" + key + "': "
+                                + e.getMessage());
+            }
+            try {
+                jniAgent.removeTool(key);
+            } catch (UnsatisfiedLinkError | RuntimeException e) {
+                com.openjiuwen.core.common.logging.Loggers.AGENT.warning(
+                        "unregisterRail: rust removeTool failed for '" + key + "': "
+                                + e.getMessage());
+            }
+        }
+    }
+
+    /** Ability-manager key: name when present, else id (matches AbilityManager). */
+    private static String railToolKey(ToolCard card) {
+        return (card.getName() == null || card.getName().isBlank()) ? card.getId() : card.getName();
+    }
+
+    /** Look up an executable instance for a rail-carried card, by id then name. */
+    private Tool findToolInstance(ToolCard card) {
+        try {
+            com.openjiuwen.core.runner.resourcemanager.ResourceMgr mgr =
+                    com.openjiuwen.core.runner.Runner.resourceMgr();
+            Tool tool = mgr.getTool(card.getId());
+            if (tool == null && card.getName() != null && !card.getName().isBlank()) {
+                tool = mgr.getTool(card.getName());
+            }
+            return tool;
+        } catch (RuntimeException e) {
+            return null;
+        }
+    }
+
+    /** Card JSON descriptor for {@code native addTool} (metadata-only bridge). */
+    private String cardJsonFor(ToolCard card) {
+        Map<String, Object> json = new LinkedHashMap<>();
+        json.put("id", card.getId());
+        json.put("name", card.getName());
+        json.put("description", card.getDescription());
+        json.put("input_params", card.getInputParams() != null
+                ? card.getInputParams() : new LinkedHashMap<String, Object>());
+        return GSON.toJson(json);
+    }
+
+    /**
+     * Unregister a rail previously registered via
+     * {@link #registerRail(com.openjiuwen.core.singleagent.rail.AgentRail)}.
+     *
+     * <p>Removes the Rust-side rails first (by the keys returned when they were
+     * registered), then delegates to {@code super} for the Java-side storage,
+     * {@code uninit}, and tool removal. Without the Rust-side removal the
+     * bridged {@code JniCallbackRail}s would keep firing after unregistering.</p>
+     *
+     * @param rail the rail to unregister
+     * @return this agent
+     */
+    @Override
+    public com.openjiuwen.core.singleagent.BaseAgent unregisterRail(
+            com.openjiuwen.core.singleagent.rail.AgentRail rail) {
+        List<Long> keys = railBridgeKeys.remove(rail);
+        if (keys != null) {
+            for (Long key : keys) {
+                jniAgent.unregisterCallback(key);
+            }
+        }
+        unbridgeRailTools(rail);
+        super.unregisterRail(rail);
         return this;
     }
 }
