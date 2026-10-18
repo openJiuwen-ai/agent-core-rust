@@ -590,19 +590,31 @@ impl CheckpointerFactory {
         TYPE_CHECKPOINTERS.get_or_init(|| std::sync::Mutex::new(HashMap::new()))
     }
 
-    /// Register a provider under `name` (Java `register` - overwrites).
+    /// Register a provider under `name` (Java `register` - overwrites), filling
+    /// the redis alias slots (see [`fill_redis_aliases`]).
     pub fn register(name: &str, provider: Arc<dyn CheckpointerProvider>) {
         if let Ok(mut reg) = Self::registry().lock() {
-            reg.insert(name.to_string(), provider);
-            // Java's static init aliases redis -> redis_checkpointer_cluster.
-            // Mirror for the persistence type: a `redis_checkpointer_cluster`
-            // alias pointing at the persistence provider when only one is set.
-            if name == TYPE_PERSISTENCE && !reg.contains_key(TYPE_REDIS_CLUSTER) {
-                if let Some(p) = reg.get(TYPE_PERSISTENCE).cloned() {
-                    reg.insert(TYPE_REDIS_CLUSTER.to_string(), p);
-                }
-            }
+            reg.insert(name.to_string(), Arc::clone(&provider));
+            fill_redis_aliases(&mut reg, name);
         }
+    }
+
+    /// Register `provider` under `name` only when the slot is still empty —
+    /// first registration wins. Returns whether the provider was installed.
+    ///
+    /// [`Runner::start`](crate::runner::Runner::start) uses this for the
+    /// built-in providers: a host that registered its own provider (or a
+    /// `with_kv_store`-injected persistence provider) before starting keeps it.
+    pub(crate) fn register_if_absent(name: &str, provider: Arc<dyn CheckpointerProvider>) -> bool {
+        let Ok(mut reg) = Self::registry().lock() else {
+            return false;
+        };
+        if reg.contains_key(name) {
+            return false;
+        }
+        reg.insert(name.to_string(), Arc::clone(&provider));
+        fill_redis_aliases(&mut reg, name);
+        true
     }
 
     /// Create a checkpointer from a [`CheckpointerConfig`] (Java `create(config)`).
@@ -677,6 +689,34 @@ impl CheckpointerFactory {
 
 /// Alias for the redis-cluster checkpointer (Java static-init alias of `redis`).
 pub const TYPE_REDIS_CLUSTER: &str = "redis_checkpointer_cluster";
+
+/// `"redis"` — Java's static init registers the redis-cluster provider under
+/// this name too, and the two are the same store type. Accepting it here keeps
+/// a config written as `{"type": "redis"}` (the shape the Java demo ships)
+/// resolving instead of failing with "no provider registered".
+pub const TYPE_REDIS: &str = "redis";
+
+/// Populate the redis alias slots after `name` was (re)registered.
+///
+/// Java's static init treats `redis` and `redis_checkpointer_cluster` as one
+/// store type and points both at whichever provider it registered (today: the
+/// persistence provider). Same rule here, applied to all three names so a
+/// registration under any of them fills the other two; a slot that is already
+/// taken is left alone, so an explicitly registered provider is never
+/// clobbered by an alias fill.
+fn fill_redis_aliases(reg: &mut HashMap<String, Arc<dyn CheckpointerProvider>>, name: &str) {
+    if !matches!(name, TYPE_PERSISTENCE | TYPE_REDIS | TYPE_REDIS_CLUSTER) {
+        return;
+    }
+    let Some(provider) = reg.get(name).cloned() else {
+        return;
+    };
+    for alias in [TYPE_REDIS, TYPE_REDIS_CLUSTER] {
+        if alias != name && !reg.contains_key(alias) {
+            reg.insert(alias.to_string(), Arc::clone(&provider));
+        }
+    }
+}
 
 /// Shared in-memory singleton (Java `DEFAULT_INMEMORY_CHECKPOINTER`) - a single
 /// `InMemoryCheckpointer` reused across `get_checkpointer("in_memory")` calls so

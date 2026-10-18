@@ -37,7 +37,7 @@ AAR 内容：
 ```
 AndroidManifest.xml                     package=com.openjiuwen.android, minSdkVersion 26
 classes.jar                             536 个类，Java 17 字节码（主版本 61），不含 native/
-jni/arm64-v8a/libjiuwenrust_jni.so      约 29.4 MiB（已 strip），16 KB 页对齐
+jni/arm64-v8a/libjiuwenrust_jni.so      约 29.3 MiB（已 strip），16 KB 页对齐
 proguard.txt                            消费方 R8 规则，AGP 会自动应用
 R.txt                                   空（本 AAR 无资源）
 ```
@@ -52,10 +52,17 @@ zip 的校验和**不是**稳定指纹：AAR 与 jniLibs.zip 都由脚本用 `zi
 | 项 | 值 |
 |---|---|
 | `classes.jar` | 536 个类，主版本 61，不含 `native/` |
-| `jni/arm64-v8a/libjiuwenrust_jni.so` | sha256 `e4fd667a…`（AAR 内那份与 `-jniLibs.zip` 内那份**逐字节相同**） |
+| `jni/arm64-v8a/libjiuwenrust_jni.so` | sha256 `356f814b…`（30,700,712 B；AAR 内那份与 `-jniLibs.zip` 内那份**逐字节相同**） |
 | `proguard.txt` | 与仓内 `scripts/android/proguard.txt` 逐字节一致 |
 
 包级校验和在你收到交付包时随附（它只对那一份包有效）。
+
+> 本轮内容变了什么：相对上一份产物（`c7bd8f83…`，含持久化修复），本份是在上游刚合并的
+> `!40` / `!42`（`9e00c42`「去掉静态 builtin 插件，C ABI 头文件改用 Jiuwen 前缀」）之上重出的。
+> Java 侧**零改动**，`classes.jar` 仍是同样的 536 个类；变的只有 `libjiuwenrust_jni.so`
+> ——少了静态 builtin 插件那部分代码（30,803,984 → 30,700,712 B），指纹 `e4fd667a…` →
+> `c7bd8f83…` → `356f814b…`。插件 ABI 的导出符号前缀随之由 `Taichu*` 改为 `Jiuwen*`
+> （ABI 版本仍是 3）；手机上插件本就不加载（见 §13），对 Java 消费方无影响。
 
 <small>源码：`scripts/android/assemble-aar.sh`（打包口径）、`scripts/android/proguard.txt`</small>
 
@@ -390,10 +397,17 @@ Runner.setConfig(cfg);
 
 | 你想挂的东西 | 该用哪个 API | 在这条（Rust）路径上生不生效 |
 |---|---|---|
-| 按事件回调（工具边界、异常） | `agent.registerCallback(AgentCallbackEvent, Consumer<AgentCallbackContext>, int)` | ✅ **生效** |
-| `AgentRail` 子类 | `agent.registerRail(AgentRail)` | ❌ **不生效**（见下） |
+| 按事件回调 | `agent.registerCallback(AgentCallbackEvent, Consumer<AgentCallbackContext>, int)` | ✅ **生效**（10 个事件里 8 个能到，见 §7.1） |
+| `AgentRail` 子类挂在**单 agent** `ReActAgent` 上 | `agent.registerRail(AgentRail)` | ❌ **不生效**（见 §7.2） |
+| `AgentRail` 子类挂在**双工** `DuplexReActAgent` 上 | `agent.registerRail(AgentRail)` | ✅ **生效**（它 override 了这个方法，逐事件桥到 Rust） |
 
-### 7.1 用 `registerCallback`（唯一有效的挂法）
+> **先分清你用的是哪个 agent。** 本节示例全部是**单 agent** `ReActAgent`（`com.openjiuwen.core.singleagent.ReActAgent`），
+> 它没有 override `registerRail`，所以 rail 挂不上。**双工** `DuplexReActAgent`
+> （`com.openjiuwen.core.duplexagent.DuplexReActAgent`，应用侧的典型形态是继承它）**override 了**
+> `registerRail`：它把 rail 里每个被覆盖的 hook 反射出来、逐个包成 Rust rail 注册进去，
+> 所以在双工 agent 上 `registerRail` 是**正常工作**的——**jiuwen-bbp 的 demo 就是这么用的**。
+
+### 7.1 用 `registerCallback`（单 agent 上唯一有效的挂法）
 
 ```java
 import com.openjiuwen.core.singleagent.rail.AgentCallbackEvent;
@@ -413,8 +427,13 @@ agent.registerCallback(AgentCallbackEvent.BEFORE_TOOL_CALL, ctx -> {
 - 第二个参数是 `Consumer<AgentCallbackContext>`，**类型是显式的**——不用 cast、不用传 ordinal。
 - `ctx.getInputs()` 在工具事件里是 `ToolCallInputs`，字段
   `toolName` / `toolArgs` / `toolResult` / `toolCall` / `toolMsg`（Lombok `@Data`，有 getter）。
-- **只触发工具类事件**：`BEFORE_TOOL_CALL` / `AFTER_TOOL_CALL` / `ON_TOOL_EXCEPTION`。
-  其余枚举值（`BEFORE_INVOKE`、`BEFORE_MODEL_CALL` …）在这条路径上不会触发。
+- **触发的事件（实测）**：`BEFORE_INVOKE` / `AFTER_INVOKE` / `BEFORE_MODEL_CALL` /
+  `AFTER_MODEL_CALL` / `ON_MODEL_EXCEPTION` 和三个工具类事件都会触发，**不止工具边界**。
+  实跑一次「模型连不上」的 invoke，收到的序列是
+  `BEFORE_INVOKE → BEFORE_MODEL_CALL → ON_MODEL_EXCEPTION → AFTER_MODEL_CALL → AFTER_INVOKE`
+  （失败也会补 `AFTER_MODEL_CALL` / `AFTER_INVOKE`，与 Java 侧 finally 语义一致）。
+- **只有两个事件到不了**：`BEFORE_TASK_ITERATION` / `AFTER_TASK_ITERATION`。它们在这条路径上
+  注册了也不会回调——Rust 单 agent 循环没有这两个边界。
 - 想提前收尾，用 `ctx.requestForceFinish(Map<String,Object> result)`：
 
 ```java
@@ -425,18 +444,27 @@ agent.registerCallback(AgentCallbackEvent.AFTER_TOOL_CALL, ctx -> {
 }, 50);
 ```
 
-### 7.2 ⚠️ `registerRail` 在这条路径上是死路
+### 7.2 ⚠️ 单 agent `ReActAgent` 上 `registerRail` 是死路
 
 `BaseAgent` 上确实有 `registerRail(AgentRail)`，但它只把 rail 存进列表、由
-`fireCallbackEvent(...)` 派发——而**本仓里没有任何东西会调 `fireCallbackEvent`**：驱动它的
-Java 侧 `ReactLoop` 并不存在于本仓（`ReactLoop` 只出现在注释里），Java 侧多工具执行循环
+`fireCallbackEvent(...)` 派发——而**本仓里没有任何东西会调 `fireCallbackEvent`**：
+`singleagent.ReActAgent` 把副作用全交给了 Rust（只 override 了 `registerCallback`），
+Java 侧的派发器（`BaseAgent.fireCallbackEvent`）在单 agent 路径上无人调用——
+Rust 侧回调时走的是 `JniReActAgent.dispatchCallback(...)`，它**直接 `consumer.accept(ctx)`**，
+不经 `ctx.fire(event)`，所以那条 rail 列表永远读不到。驱动 Java 侧派发的
+`ReactLoop` 并不存在于本仓（只出现在注释里），Java 侧多工具执行循环
 `AbilityManager.execute(...)` 是明确未接线的骨架（`throw new UnsupportedOperationException(
 "execute not wired until Phase 3d")`）。`BaseAgent` 的 javadoc 自己写明了这一点：
 
 > Rails registered here drive the Java `ReactLoop` path; the Rust `react_loop_stream` path is
 > separate and not affected.
 
-**结论：给 `ReActAgent` 调 `registerRail` 不会报错，也不会生效。请用 §7.1 的 `registerCallback`。**
+**结论（只对单 agent `ReActAgent`）：调 `registerRail` 不报错、也不生效，请用 §7.1 的
+`registerCallback`。** 实测：同一个 rail 覆盖全部 8 个 hook，挂上去跑一次 invoke，**一个 hook 都没回调**。
+
+**双工 `DuplexReActAgent` 不是这个结论**——它 override 了 `registerRail`，把 rail 的每个 hook
+经 `JniDuplexReActAgent.registerCallback(ordinal, consumer, this, priority)` 桥进 Rust，
+是**能生效**的。这也是为什么同一个 rail 代码在 jiuwen-bbp 的 demo 里工作正常。
 
 `AgentCallbackContext` 的常用成员：`getInputs()`、`getAgent()`、`getSession()`、`getContext()`、
 `getException()`、`getExtra()`，以及 `requestRetry(double)` / `consumeRetryRequest()`、
@@ -652,35 +680,53 @@ Runner.release("c-1");                        // 清掉该会话的检查点状�
 > 如果改用 `Runner.runAgent("weather", inputs, session, ctx)` 的**字符串 id** 形式，
 > 那 `session` 参数才参与会话解析（`Runner.java:590`）。
 
-### 11.2 ⚠️ 关于「能持久化到哪」的实话
+### 11.2 能持久化到哪（实测口径）
 
-这一块目前是**半成品**，据实说明：
-
-- **核心路径上的检查点是 stub。** `core.session.checkpointer.CheckpointerFactory` 的
-  `setDefaultCheckpointer(Checkpointer)` 存在，但默认实现是 `NoopCheckpointer`，
-  javadoc 自己写着 "no-op until a real Rust checkpointer is plumbed"。
-  `Checkpointer` 的 javadoc 提到 `new PersistenceCheckpointer(kvStore)`——**本仓没有这个类**。
-- **声明式配置可以，传实例不行。** `RunnerConfig` 上有四个 `Map<String,Object>` 槽位
-  （`checkpointerConfig` / `kvStoreConfig` / `vectorStoreConfig` / `objectStorageConfig`），
-  `Runner.setConfig(cfg)` 会把它们序列化后交给 Rust 运行时；但它们是**配置**，不是实例——
-  Java 侧构造的存储对象塞不进去。
-- **自带的存储后端目前没有公开安装点。** `com.openjiuwen.extensions.store.kv.RedisStore`
-  是公开类（实现 `com.openjiuwen.spi.store.BaseKVStore`），但把它装上去的方法
-  （`JniCheckpointer.setDefault(BaseKVStore)`）在**内部包** `com.openjiuwen.jni` 里——
-  也就是说，用公开 API **装不上**它。Android 上还多一层：`RedisStore` 背后是 Rust 侧的
-  **进程内 map**（不是真 Redis），进程退出即丢。
+**声明式配置就是可用通道，Android 上直接就能落盘：**
 
 ```java
-// 目前唯一的口径：走配置声明，交给 Rust
-RunnerConfig cfg = RunnerConfig.builder()
-        .kvStoreConfig(Map.of("type", "…", "conf", Map.of(/* … */)))
-        .checkpointerConfig(Map.of("type", "…", "conf", Map.of(/* … */)))
-        .build();
-Runner.setConfig(cfg);          // 需在任何 agent 运行之前
+// Application.onCreate，或任何 agent 起来之前
+String dbPath = new File(getFilesDir(), "agent-context.db").getAbsolutePath();  // 必须绝对路径
+Runner.setConfig(RunnerConfig.builder()
+        .distributedMode(false)
+        .checkpointerConfig(Map.of(
+                "type", "persistence",
+                "conf", Map.of("db_type", "sqlite", "db_path", dbPath)))
+        .build());
+Runner.start();          // 必须在 setConfig 之后
 ```
 
-**要跨进程重启保留上下文，现在得靠自实现存储 + 一条公开的安装通道——后者本仓还没有。**
-这一条我们已记为待补的对外接口缺口（见文末）。
+配好之后，`conversation_id` 就是**跨进程**的会话身份：杀掉进程 / 换一个 JVM，同一个 id 的
+下一轮仍然看得到前面的历史（`invoke` 与 `stream` 两条路径都已实测，见 §14）。
+`Runner.release("c-1")` 清掉某个会话的检查点状态。
+
+**四条边界：**
+
+1. **`type` 认四个名字**：`in_memory`、`persistence`、`redis`、`redis_checkpointer_cluster`。
+   后两个是**别名**（Java 静态初始化里 `redis` 与 `redis_checkpointer_cluster` 同义），
+   Rust 侧把它们指向 `persistence` provider。**Rust 侧没有真的 Redis 检查点**——
+   名字能解析不等于会去连 Redis。
+2. **`persistence` 是否真落盘取决于 `conf`**：有 `db_type` + `db_path` 才落盘；`conf` 里没有
+   （例如只给 `{"connection": {"url": …}}`）时，Rust 打一条 WARN 后**回落进程内 InMemory——
+   重启即丢**。这条 WARN（`falling back to the in-process InMemory checkpointer`）是判断
+   "到底落没落盘"的唯一可靠依据。
+3. **`db_path` 必须绝对路径**：Android 没有可写的 CWD，也没有 `~`/`HOME`；用 `getFilesDir()`
+   （app 私有目录）或 `getExternalFilesDir(null)`。SQLite 的 `-wal` / `-shm` 旁文件落在同目录。
+4. **`kvStoreConfig` / `vectorStoreConfig` / `objectStorageConfig` 当前无效**：Rust 侧没有消费方，
+   `Runner::start` 会对"配置里真给了"的槽位打一条 WARN 说明已被忽略。只有 `checkpointerConfig` 生效。
+
+**Java 侧那几个 stub 与本节的关系**：`com.openjiuwen.core.session.checkpointer.CheckpointerFactory`
+（默认实现 `NoopCheckpointer`，javadoc 写着 "no-op until a real Rust checkpointer is plumbed"）是
+**Java 侧的另一套类，Rust 运行时不看它们**——Rust 有自己的检查点工厂与进程默认检查点，由
+`Runner.start()` 按上面的配置装配。另外 `com.openjiuwen.extensions.store.kv.RedisStore` 背后是
+Rust 侧的**进程内 map**（不是真 Redis），而装它的入口
+`com.openjiuwen.jni.JniCheckpointer.setDefault(BaseKVStore)` 在**内部包**——用公开 API
+**装不上**（把 Java 侧存储实例公开地装进去这条缺口见文末）。
+
+> **历史注记（本文件 0.1.12 版及以前）**：本节曾写"要跨进程重启保留上下文，现在得靠自实现存储 +
+> 一条公开的安装通道——后者本仓还没有"。那是**错的**：声明式配置这条路一直是通的，缺的只是它没被
+> 写进文档。同一版本里还有第二处错——**非流式 `invoke` 完全不维护历史**（同进程第二轮就丢），
+> 已经修掉，两条路径行为现在一致。
 
 ### 11.3 直接操作消息（上下文引擎）
 
@@ -706,8 +752,13 @@ ctx.clearMessages(true);
 // ctx.sessionId() / ctx.contextId() / ctx.statistic() / ctx.getContextWindow()…
 ```
 
-`ModelContext` 上的布尔参数表示是否连带历史一起取/改；
-`ContextEngine.saveContexts(session, contextIds)` 可把上下文写回会话。
+`ModelContext` 上的布尔参数表示是否连带历史一起取/改。
+
+**注意**：这个 Java `ContextEngine` 与 agent 内部那个上下文引擎**不是同一个实例**，而且
+`ContextEngine.saveContexts(session, contextIds)` 在 JNI 绑定里是 **no-op**
+（`nativeSaveContexts` 什么都不做，`ContextEngine.java:31` 的 javadoc 也是这么写的）——
+**不要指望在这里把历史写回去**。要让会话记住某段历史，走 §11.2 的检查点配置，下一轮
+`invoke` / `stream` 会自动 `recover`。
 
 <small>源码：`java/com/openjiuwen/core/session/checkpointer/CheckpointerFactory.java:28,36,41`、`java/com/openjiuwen/extensions/store/kv/RedisStore.java:35`、`java/com/openjiuwen/spi/store/BaseKVStore.java:14`、`java/com/openjiuwen/core/runner/RunnerConfig.java:54,70,77,84`、`java/com/openjiuwen/core/singleagent/ReActAgent.java:117,158`、`java/com/openjiuwen/core/context/{ContextEngine,ModelContext}.java`</small>
 
@@ -740,6 +791,10 @@ agent.destroy();                   // 单个 agent，从注册表摘除
     都跑在 **tokio 工作线程**上。
   - 实现要**短**、要**线程安全**；不要在回调里做重活或长时间阻塞。
   - `agent.stream(...)` 内部另起一个 daemon 线程喂队列，迭代器在**你的线程**上消费。
+- ⚠️ **跑过一次流式之后，JVM 不会自己退出**：Rust 侧 `attach_current_thread_permanently`
+  把线程永久 attach 到 JVM，这个线程是**非 daemon** 的（只跑 `invoke` 的进程 1.2 s 内正常退出，
+  跑过 `stream` 的进程会一直挂着）。桌面 / CI 里用 `System.exit(0)` 或 `timeout` 收尾；
+  真机上是 app 进程，正常的 `onDestroy`/进程回收不受影响——但**别在单元测试里等它自然退出**。
 
 Rust 在多处使用 `attach_current_thread_permanently`。ART 把「已 attach 的线程退出」视为致命错误，
 这是目前最大的运行时未知项——**首次上真机时请把长跑 soak 列入必测**（见 §14）。
@@ -789,6 +844,13 @@ AAR 的 `proguard.txt` 里对它们做了 `-dontwarn`，R8 不会因此报错。
   `agent.getConfig()` 抛 `UnsupportedOperationException`、以及失败返回
   `{code=…, status=…, message=…}` 这个形状。
 
+- **持久化在桌面 JVM 上端到端跑过（假模型服务 + 两轮对话）**：`persistence` + sqlite 的
+  `checkpointerConfig` 能跨进程恢复（第二轮请求里带上了第一轮的 user/assistant）；
+  `type` 写 `redis` 或 `redis_checkpointer_cluster` 的名字能解析、`conf` 里没有
+  `db_type`/`db_path` 时按 §11.2 打 WARN 并回落；`kvStoreConfig` 等三个槽位被忽略时有 WARN。
+  同一批探针还实测出：**非流式 `invoke` 曾经同进程就丢历史**（已修，现在与 `stream` 一致）、
+  跑过流式后 JVM 不退出（见 §12）。
+
 **没验证的**：真机运行。首次上机建议覆盖四项：一次 ReAct 调用、一次流式消费、
 一次 MCP 工具调用、一轮长跑。Rust 在多处 `attach_current_thread_permanently` 把线程永久
 attach 到 JVM，而 ART 对已 attach 线程退出是致命的——这是目前最大的运行期未知。
@@ -818,15 +880,31 @@ attach 到 JVM，而 ART 对已 attach 线程退出是致命的——这是目�
 | 症状 | 原因 | 处理 |
 |---|---|---|
 | `Unsupported session for Java agent invocation: null` | `Runner.runAgent(agent 实例, …, session=null, …)` | `session` 传字符串 id（如 `"c-1"`）或 `Session` 实例；或直接调 `agent.invoke(inputs, null)` |
-| 多轮对话没接上上下文 | 会话身份取自 `inputs` 的 `conversation_id`，不是 `session` 参数 | 每轮把同一个 `conversation_id` 放进 `inputs` |
-| `registerRail` 没反应 | 本实现没有 Java `ReactLoop`，rail 无人派发 | 改用 `agent.registerCallback(事件, Consumer, priority)` |
-| `registerCallback` 只收到工具事件 | 这条路径只发工具边界事件 | 模型/生命周期类事件在本实现里不触发 |
+| 多轮对话没接上上下文 | ①会话身份取自 `inputs` 的 `conversation_id`，不是 `session` 参数；②0.1.12 及以前**非流式 `invoke` 完全不维护历史**（同进程第二轮就丢，已修） | 每轮把同一个 `conversation_id` 放进 `inputs`；升级到修复后的版本 |
+| 单 agent 上 `registerRail` 没反应 | `singleagent.ReActAgent` 没 override 它，rail 只留在 Java 列表里、无人派发 | 改用 `agent.registerCallback(事件, Consumer, priority)`；**双工 `DuplexReActAgent` 上 `registerRail` 是生效的** |
+| `registerCallback` 收不到 `BEFORE/AFTER_TASK_ITERATION` | 这两个事件在 Rust 单 agent 循环里没有对应边界 | 用 invoke / model / tool 三类事件替代 |
+| `registerCallback` 没有工具事件 | 任务全在模型调用阶段就失败了（如模型连不上） | 先看 `status` / `message`，工具事件只在真的走到工具调用时才发 |
 | 流式迭代器一个元素都没有 | 用 `AgentStreamEvents.cast(...)` 包了裸 `Map` 流 | 直接消费 `Map`（`{type, payload}`），`cast` 会静默过滤 |
 | MCP 连上了但没工具 | `clientType` 没给，默认 `"sse"` 未接通 | 显式给 `"streamable_http"`（手机）或 `"stdio"`（桌面） |
-| 上下文重启后没了 | 核心路径的 checkpointer 是 no-op stub；`RedisStore` 还是进程内 map | 见 §11.2——当前需等公开安装通道，或走 `RunnerConfig` 声明式配置 |
+| 上下文重启后没了 | 三种可能：`type` 名不在四个合法名里、`conf` 里没有 `db_type`/`db_path`、`db_path` 是相对路径 | 按 §11.2 配 `persistence` + sqlite + **绝对** `db_path`；看日志里有没有 `falling back to the in-process InMemory checkpointer` |
+| 配了 `kvStoreConfig` / `vectorStoreConfig` / `objectStorageConfig` 没反应 | Rust 侧没有这三个槽位的消费方 | 只有 `checkpointerConfig` 生效；日志里有对应 WARN |
+| 跑过流式后进程不退出 | `attach_current_thread_permanently` 留下的非 daemon 线程 | 桌面/CI 用 `System.exit(0)` / `timeout`；真机进程回收不受影响（见 §12） |
 | `getConfig()` 抛 `UnsupportedOperationException` | 公开 `ReActAgent` 未覆写它 | 自己持有 config 对象，别从 agent 上取 |
 | `configure(...)` 抛 `IllegalArgumentException` | 传的不是 `ReActAgentConfig` | 用 `ReActAgentConfig.builder()` 构造 |
 | 手工拼配置 JSON 后 TLS 校验被关掉 | Rust 侧 `verify_ssl` 缺省是 `false` | 别手拼，走 `configure(POJO)` |
 | 流式文字重复/错乱 | 把 `llm_output` 的 `payload.content` 当整句覆盖写 | 它是**增量**，要追加拼接 |
 | `Runner.destroy()` 编译不过 | 没有这个方法 | `Runner.stop()` / `Runner.release(sessionId)` / `agent.destroy()` |
 | 拿到的结果里没有 `output`，只有 `status`/`message` | 执行失败是以 `Map` 返回的，不是抛异常 | 检查 `status`；`MODEL_SERVICE_CONFIG_ERROR` 就是模型配置没给全 |
+
+---
+
+## 16. 已知对外接口缺口（登记在案）
+
+这些是"现在用公开 API 做不到"的事，不是用法问题；逐条都有成因与处置方向：
+
+| # | 缺口 | 现状 | 备注 |
+|---|---|---|---|
+| 1 | 把 **Java 侧存储实例**（`BaseKVStore`，如 `RedisStore`）装成默认检查点 | `JniCheckpointer.setDefault(BaseKVStore)` 在内部包，公开 API 装不上 | 需要走"门面收窄"那套流程新增公开面；当前替代方案是 §11.2 的声明式配置 |
+| 2 | **真 Redis** 检查点 | Rust 侧 `redis` 只是 `persistence` 的**别名**，没有 Redis 协议栈 | 需要宿主注入 KV 客户端（Android 上优先级低） |
+| 3 | Java `ContextEngine` 与 agent 内部引擎是**两个实例**，`saveContexts` 为 no-op | 要引入"按 session 找 agent 引擎"的语义 | 当前请走检查点 + `recover`（§11.3） |
+| 4 | 跑过流式后 **JVM 不退出** | `attach_current_thread_permanently` 留下非 daemon 线程 | 待首次真机结果后再决定是否改成 daemon attach（见 §12、§14） |

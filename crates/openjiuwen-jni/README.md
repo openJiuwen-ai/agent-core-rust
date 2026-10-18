@@ -30,7 +30,7 @@ English counterpart for the Android packaging details.
 agent-core-rust-0.1.12.aar
 ├── AndroidManifest.xml               package=com.openjiuwen.android, minSdkVersion 26
 ├── classes.jar                       536 classes, Java 17 bytecode (major version 61), no native/
-├── jni/arm64-v8a/libjiuwenrust_jni.so   30,796,360 B (29.4 MiB, stripped), 16 KB-page aligned
+├── jni/arm64-v8a/libjiuwenrust_jni.so   30,700,712 B (29.3 MiB, stripped), 16 KB-page aligned
 ├── proguard.txt                      consumer R8 rules — AGP applies them automatically
 └── R.txt                             empty (this AAR declares no resources)
 
@@ -126,9 +126,14 @@ not exist.
   keep the lambdas you pass to `LocalFunction`, `registerCallback` and the
   streaming consumer short.
 
-  Rails are registered with `agent.registerCallback(AgentCallbackEvent, Consumer,
-  priority)`; `registerRail(AgentRail)` is inert on this path (there is no Java
-  ReactLoop driving it). Only the tool-boundary events fire.
+  Callbacks are registered with `agent.registerCallback(AgentCallbackEvent,
+  Consumer, priority)`. On the top-level `ReActAgent`, `registerRail(AgentRail)`
+  is inert (it is never overridden there, so the rail only lands in the Java-side
+  list that the Rust path never reads); `DuplexReActAgent` does override it and
+  bridges each rail hook into Rust, so rails work there. Eight of the ten events
+  are delivered (invoke / model / tool, incl. their exception hooks);
+  `BEFORE_TASK_ITERATION` / `AFTER_TASK_ITERATION` have no boundary in the
+  single-agent Rust loop.
 
 ## Android: what does not work on a phone
 
@@ -177,10 +182,17 @@ name from `JNI_OnLoad`).
 
 ## Status
 
-As of 2026-10-17 the Android track is complete through AAR packaging and
-consumer R8 rules, but **has not been run on a device yet**. The first on-device
-pass should cover: a ReAct call, a duplex streaming callback, one A2A/MCP async
-callback, and a long-running soak — Rust attaches to the JVM permanently
+As of 2026-10-18 the Android track is complete through AAR packaging and
+consumer R8 rules, but **has not been run on a device yet**. Persistence is
+available declaratively — `checkpointerConfig = {"type": "persistence", "conf":
+{"db_type": "sqlite", "db_path": <absolute path>}}` before `Runner.start()`;
+on Android pass `new File(getFilesDir(), "agent-context.db").getAbsolutePath()`
+(there is no writable CWD and no `~`/`HOME`). The `redis` /
+`redis_checkpointer_cluster` type names resolve as aliases of `persistence`,
+but a `conf` without `db_type`/`db_path` falls back to the in-process
+in-memory checkpointer with a warning — nothing survives a restart. The first
+on-device pass should cover: a ReAct call, a duplex streaming callback, one
+A2A/MCP async callback, and a long-running soak — Rust attaches to the JVM permanently
 (`attach_current_thread_permanently`) in several places, and ART treats an
 attached thread that exits as fatal, which is the largest remaining runtime
 unknown.

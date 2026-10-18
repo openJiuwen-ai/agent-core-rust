@@ -915,6 +915,10 @@ impl CheckpointerProvider for PersistenceCheckpointerProvider {
     ) -> Result<SharedCheckpointer, BaseError> {
         // Tier 1: injected store (JNI `with_kv_store` callers + existing tests).
         if let Some(kv) = &self.kv_store {
+            log::info!(
+                "PersistenceCheckpointerProvider: using the injected KV store \
+                 (durability is the host's)"
+            );
             return Ok(Arc::new(PersistenceCheckpointer::new(kv.clone())));
         }
         // Tier 2: declarative config (Runner::start path — demo_py + jni both
@@ -923,9 +927,22 @@ impl CheckpointerProvider for PersistenceCheckpointerProvider {
         // rather than erroring, matching the lenient spirit of Java's provider
         // (which returns an InMemoryCheckpointer when `kv_store` is absent).
         if let Some(kv) = build_kv_store_from_conf(conf)? {
+            log::info!(
+                "PersistenceCheckpointerProvider: persistent KV store installed \
+                 (db_type={:?}, db_path={:?})",
+                conf.get("db_type").or_else(|| conf.get("kv_store_type")),
+                conf.get("db_path")
+            );
             return Ok(Arc::new(PersistenceCheckpointer::new(kv)));
         }
-        // Tier 3: Java fallback — no kv_store -> InMemoryCheckpointer.
+        // Tier 3: Java fallback — no kv_store -> InMemoryCheckpointer. Say so
+        // loudly: the type name resolved, so the only visible symptom would
+        // otherwise be "state vanishes on restart".
+        log::warn!(
+            "PersistenceCheckpointerProvider: conf carries no db_type/db_path - \
+             falling back to the in-process InMemory checkpointer; conversation \
+             state will NOT survive a restart"
+        );
         Ok(Arc::new(super::inmemory::InMemoryCheckpointer::new()))
     }
 }
@@ -964,7 +981,8 @@ fn build_kv_store_from_conf(
         Some(t) => {
             log::warn!(
                 "PersistenceCheckpointerProvider: unrecognized db_type '{t}', \
-                 falling back to in-memory checkpointer"
+                 falling back to the in-process InMemory checkpointer; \
+                 conversation state will NOT survive a restart"
             );
             Ok(None)
         }
