@@ -193,21 +193,25 @@ impl Runner {
                 Ok(cp) => {
                     set_default_checkpointer(cp);
                     log::info!(
-                        "Runner::start: default checkpointer installed (type={})",
-                        type_
+                        "Runner::start: default checkpointer installed (type={}, conf={:?})",
+                        type_,
+                        conf
                     );
                 }
                 Err(e) => {
                     // java rethrows; rust keeps the default in-memory checkpointer
                     // so a misconfigured persistence backend doesn't block startup.
                     log::error!(
-                        "Runner::start: failed to init checkpointer (type={}): {}",
+                        "Runner::start: failed to init checkpointer (type={}): {} - \
+                         falling back to the in-process InMemory checkpointer; \
+                         conversation state will NOT survive a restart",
                         type_,
                         e.message()
                     );
                 }
             }
         }
+
         // Distributed message-queue branch (java start() under
         // isDistributedMode()) is deferred to Step 2 (drunner/).
     }
@@ -229,24 +233,21 @@ impl Runner {
         use crate::store::checkpoint::inmemory::InMemoryCheckpointerProvider;
         use crate::store::checkpoint::persistence::PersistenceCheckpointerProvider;
         use crate::store::checkpoint::{TYPE_IN_MEMORY, TYPE_PERSISTENCE};
-        // `register` is "first wins" — only insert if the slot is empty so a
-        // host-registered provider (e.g. an injected persistence provider with
-        // a real KV store) isn't clobbered.
-        let reg = CheckpointerFactory::registry();
-        if let Ok(mut reg) = reg.lock() {
-            if !reg.contains_key(TYPE_IN_MEMORY) {
-                reg.insert(
-                    TYPE_IN_MEMORY.to_string(),
-                    Arc::new(InMemoryCheckpointerProvider::new()),
-                );
-            }
-            if !reg.contains_key(TYPE_PERSISTENCE) {
-                reg.insert(
-                    TYPE_PERSISTENCE.to_string(),
-                    Arc::new(PersistenceCheckpointerProvider::new()),
-                );
-            }
-        }
+        // Register through the factory (not by poking the registry map) so the
+        // alias slots come along — `redis` / `redis_checkpointer_cluster` are
+        // names for the same store type as the persistence provider, and a
+        // config that uses them must resolve. `register_if_absent` keeps the
+        // "first wins" rule: a host-registered provider (e.g. an injected
+        // persistence provider with a real KV store) registered before
+        // `start()` is left alone.
+        CheckpointerFactory::register_if_absent(
+            TYPE_IN_MEMORY,
+            Arc::new(InMemoryCheckpointerProvider::new()),
+        );
+        CheckpointerFactory::register_if_absent(
+            TYPE_PERSISTENCE,
+            Arc::new(PersistenceCheckpointerProvider::new()),
+        );
         let _ = REGISTERED.set(());
     }
 
