@@ -120,14 +120,18 @@ public abstract class BaseAgent implements AgentCallbackFirer {
 
     /**
      * Register an {@link AgentRail} on this agent.
-     * <p>Mirrors agent-core-java's {@code BaseAgent.registerRail}. The rail's
-     * overridden hook methods are reflected once (via
-     * {@link AgentRail#getCallbacks()}) and dispatched from
+     * <p>Mirrors agent-core-java's {@code BaseAgent.registerRail}. This base
+     * implementation only stores the rail and dispatches it from
      * {@link #fireCallbackEvent} when the Java-side loop (e.g. the extension's
      * {@code ReactLoop}) fires an event through
-     * {@code AgentCallbackContext#fire}. Rails registered here drive the Java
-     * {@code ReactLoop} path; the Rust {@code react_loop_stream} path is
-     * separate and not affected.
+     * {@code AgentCallbackContext#fire}.</p>
+     *
+     * <p>Rust-backed subclasses override this to also bridge every overridden
+     * hook to the Rust agent: the single-agent {@code ReActAgent} and the duplex
+     * {@code DuplexReActAgent} both forward {@code rail.getCallbacks()} entries
+     * through their native {@code registerCallback}, so the Rust
+     * {@code react_loop_stream} fires them. Without that override a rail is
+     * stored here but never reached from the Rust loop.</p>
      *
      * @param rail the rail to register
      * @return this agent

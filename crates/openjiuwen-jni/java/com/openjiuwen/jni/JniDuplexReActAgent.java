@@ -249,6 +249,17 @@ public class JniDuplexReActAgent {
     public native String addTool(String toolCardJson);
 
     /**
+     * Remove a late-registered tool card (by name) from the duplex agent's
+     * shared inbox, so the LLM's tool list stops advertising it.
+     * <p>Counterpart of {@link #addTool(String)}; used when a rail carrying
+     * the card is unregistered. Executable instances live in the process-global
+     * {@code Runner.resourceMgr()} and are not touched here.</p>
+     *
+     * @param toolName the tool's name (the key used by {@code addTool})
+     */
+    public native void removeTool(String toolName);
+
+    /**
      * Execute tool calls via the rust {@code DuplexAbilityManager}
      * (thin-shell Phase-4). Request JSON:
      * {@code {tool_calls:[...], session_id?, tag?}}. Success returns a JSON

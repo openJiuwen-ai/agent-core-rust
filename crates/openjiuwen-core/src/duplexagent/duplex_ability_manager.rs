@@ -219,6 +219,21 @@ impl DuplexAbilityManager {
         shared.insert(key, card);
     }
 
+    /// Remove a late-registered tool card from the shared inbox — the `&self`
+    /// counterpart of [`Self::add_tool_shared`], used when a rail that carried
+    /// the card is unregistered. Only the shared inbox is touched (the base
+    /// registry needs `&mut self`, which the late-registration path cannot
+    /// reach); that is the store the JNI `addTool` path writes to.
+    ///
+    /// @return true when a card was present and removed
+    pub fn remove_tool_shared(&self, name: &str) -> bool {
+        let mut shared = self
+            .shared_tool_cards
+            .lock()
+            .expect("shared_tool_cards lock poisoned");
+        shared.remove(name).is_some()
+    }
+
     pub fn add_tool(&mut self, tool: Arc<dyn Tool>) -> AddAbilityResult {
         self.base.add_tool(tool)
     }

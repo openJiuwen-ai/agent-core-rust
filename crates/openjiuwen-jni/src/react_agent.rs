@@ -1,5 +1,5 @@
 use jni::objects::{JClass, JObject, JString};
-use jni::sys::{jint, jstring};
+use jni::sys::{jint, jlong, jstring};
 use jni::JNIEnv;
 
 use openjiuwen_core::tools::ToolCard;
@@ -53,8 +53,16 @@ pub fn register_react_agent_methods(env: &mut JNIEnv) {
         },
         jni::NativeMethod {
             name: jni::strings::JNIString::from("registerCallback"),
-            sig: jni::strings::JNIString::from("(ILjava/lang/Object;I)V"),
+            // Returns the registered rail's data-pointer key (0 on failure), so
+            // Java can later call unregisterCallback(key). See P1 in the plan:
+            // registerRail bridges hooks then relies on this key to undo them.
+            sig: jni::strings::JNIString::from("(ILjava/lang/Object;I)J"),
             fn_ptr: native_register_callback as *mut std::ffi::c_void,
+        },
+        jni::NativeMethod {
+            name: jni::strings::JNIString::from("unregisterCallback"),
+            sig: jni::strings::JNIString::from("(J)V"),
+            fn_ptr: native_unregister_callback as *mut std::ffi::c_void,
         },
         jni::NativeMethod {
             name: jni::strings::JNIString::from("destroy"),
@@ -65,6 +73,11 @@ pub fn register_react_agent_methods(env: &mut JNIEnv) {
             name: jni::strings::JNIString::from("addTool"),
             sig: jni::strings::JNIString::from("(Ljava/lang/String;)Ljava/lang/String;"),
             fn_ptr: native_add_tool as *mut std::ffi::c_void,
+        },
+        jni::NativeMethod {
+            name: jni::strings::JNIString::from("removeTool"),
+            sig: jni::strings::JNIString::from("(Ljava/lang/String;)V"),
+            fn_ptr: native_remove_tool as *mut std::ffi::c_void,
         },
         jni::NativeMethod {
             name: jni::strings::JNIString::from("addCallbackTool"),
@@ -349,7 +362,7 @@ pub extern "system" fn native_register_callback(
     event_ordinal: jint,
     callback: JObject,
     priority: jint,
-) {
+) -> jlong {
     use openjiuwen_core::agents::rail::AgentCallbackEvent;
 
     let agent_id = get_agent_id_from_obj(&mut env, &obj);
@@ -370,7 +383,7 @@ pub extern "system" fn native_register_callback(
         9 => AgentCallbackEvent::OnToolException,
         _ => {
             log::warn!("registerCallback: unknown event ordinal {}", event_ordinal);
-            return;
+            return 0;
         }
     };
 
@@ -379,7 +392,7 @@ pub extern "system" fn native_register_callback(
         Ok(g) => g,
         Err(e) => {
             log::error!("registerCallback: failed to create GlobalRef: {}", e);
-            return;
+            return 0;
         }
     };
 
@@ -394,16 +407,58 @@ pub extern "system" fn native_register_callback(
     let agent_arc = get_react_agent(&agent_id);
     if agent_arc.is_none() {
         log::warn!("registerCallback: agent {} not found in registry", agent_id);
-        return;
+        return 0;
     }
     let agent_arc = agent_arc.unwrap();
 
     // register_rail is async; block on the tokio runtime (same pattern as
     // native_invoke). The rail is boxed and pushed into the agent's rails vec.
+    //
+    // Compute the data-pointer identity *before* the Box moves into the
+    // manager: `unregister_rail_by_key` matches on exactly this value, and
+    // moving a Box does not change the heap allocation it points at.
     let rail_box: Box<dyn openjiuwen_core::agents::rail::AgentRail> = Box::new(rail);
-    let _ = crate::TOKIO_RUNTIME.block_on(async {
+    let key = (&*rail_box as &dyn openjiuwen_core::agents::rail::AgentRail
+        as *const dyn openjiuwen_core::agents::rail::AgentRail
+        as *const ()) as usize;
+
+    let result = crate::TOKIO_RUNTIME.block_on(async {
         let mut agent = agent_arc.lock().await;
         agent.register_rail(rail_box).await
+    });
+    match result {
+        Ok(()) => key as jlong,
+        Err(e) => {
+            log::warn!("registerCallback: register_rail failed: {}", e);
+            0
+        }
+    }
+}
+
+/// Unregister a callback registered via [`native_register_callback`], by the
+/// key that call returned. Mirrors Java `BaseAgent.unregisterRail(rail)`:
+/// removes the rail from the manager, runs `uninit`, and drops its tools /
+/// prompt sections. A key of 0 (registration failed) is ignored.
+#[no_mangle]
+pub extern "system" fn native_unregister_callback(
+    mut env: JNIEnv,
+    obj: JObject,
+    key: jlong,
+) {
+    if key <= 0 {
+        return;
+    }
+    let agent_id = get_agent_id_from_obj(&mut env, &obj);
+    let agent_arc = match get_react_agent(&agent_id) {
+        Some(arc) => arc,
+        None => {
+            log::warn!("unregisterCallback: agent {} not found in registry", agent_id);
+            return;
+        }
+    };
+    let _ = crate::TOKIO_RUNTIME.block_on(async {
+        let mut agent = agent_arc.lock().await;
+        agent.unregister_rail_by_key(key as usize).await
     });
 }
 
@@ -451,6 +506,30 @@ pub extern "system" fn native_add_tool(
     let result = agent.ability_manager_mut().add(card);
 
     new_jstring(&mut env, &format!("added_{}", result.name))
+}
+
+/// Remove a tool by name from the Rust agent's ability manager.
+///
+/// Counterpart of [`native_add_tool`], used when a rail that carried the tool
+/// is unregistered: the Java side drops the card from its own ability manager
+/// and this drops the Rust copy so the LLM no longer sees it.
+#[no_mangle]
+pub extern "system" fn native_remove_tool(
+    mut env: JNIEnv,
+    obj: JObject,
+    tool_name: JString,
+) {
+    let agent_id = get_agent_id_from_obj(&mut env, &obj);
+    let name = extract_jstring(&mut env, tool_name);
+    let agent_arc = match get_react_agent(&agent_id) {
+        Some(arc) => arc,
+        None => {
+            log::warn!("removeTool: agent {} not found in registry", agent_id);
+            return;
+        }
+    };
+    let mut agent = agent_arc.blocking_lock();
+    agent.ability_manager_mut().remove(&name);
 }
 
 #[no_mangle]

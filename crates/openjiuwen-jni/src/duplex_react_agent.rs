@@ -119,6 +119,11 @@ pub fn register_duplex_react_agent_methods(env: &mut JNIEnv) {
             fn_ptr: duplex_native_add_tool as *mut std::ffi::c_void,
         },
         jni::NativeMethod {
+            name: jni::strings::JNIString::from("removeTool"),
+            sig: jni::strings::JNIString::from("(Ljava/lang/String;)V"),
+            fn_ptr: duplex_native_remove_tool as *mut std::ffi::c_void,
+        },
+        jni::NativeMethod {
             name: jni::strings::JNIString::from("executeTools"),
             // (requestJson) -> JSON array of ToolExecutionEntry or error envelope
             sig: jni::strings::JNIString::from("(Ljava/lang/String;)Ljava/lang/String;"),
@@ -673,6 +678,33 @@ pub extern "system" fn duplex_native_add_tool(
         Ok(()) => jni_ok_json(&mut env, &serde_json::json!({ "added": tool_name })),
         Err(e) => jni_result_or_error(&mut env, Err(e)),
     }
+}
+
+/// Remove a late-registered tool card (by name) from the duplex agent's shared
+/// inbox, so `list_tool_info` stops advertising it. Counterpart of
+/// [`duplex_native_add_tool`]; used when a rail carrying the card is
+/// unregistered.
+///
+/// <p>Executable instances are not touched: they live in the process-global
+/// `Runner::global()` (Java `Runner.resourceMgr()`), which this per-agent inbox
+/// never owned.</p>
+#[no_mangle]
+pub extern "system" fn duplex_native_remove_tool(
+    mut env: JNIEnv,
+    obj: JObject,
+    tool_name: JString,
+) {
+    let agent_id = duplex_get_agent_id_from_obj(&mut env, &obj);
+    let name = extract_jstring(&mut env, tool_name);
+    let agent_arc = match get_duplex_react_agent(&agent_id) {
+        Some(a) => a,
+        None => {
+            log::warn!("removeTool: duplex agent {} not found in registry", agent_id);
+            return;
+        }
+    };
+    let removed = agent_arc.remove_tool_shared(&name);
+    log::debug!("removeTool: duplex agent {} tool '{}' removed={}", agent_id, name, removed);
 }
 
 /// Thin-shell Phase-4: leftover Java callers of {@code AbilityManager.execute}
