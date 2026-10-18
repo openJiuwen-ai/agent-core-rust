@@ -1061,7 +1061,11 @@ impl ReActAgent {
     ) -> Result<serde_json::Value, BaseError> {
         self.init_memory_scope();
 
-        let mut context = self.context_engine.create_context(session.get_session_id());
+        // Recover the session's conversation history from its checkpointer (or
+        // start a fresh context when there is none) - same entry point as the
+        // streaming loop, so a non-streaming turn continues the conversation
+        // instead of starting from an empty context every time.
+        let mut context = self.context_engine.recover_context(session).await?;
 
         context
             .add_message(BaseMessage {
@@ -1168,6 +1172,22 @@ impl ReActAgent {
                     .await;
 
                 if !ai_message.has_tool_calls() {
+                    // post_agent_execute: persist the completed conversation
+                    // (final answer included) so a restart resumes from here -
+                    // mirrors the streaming loop's save (and Python's
+                    // `context_engine.save_contexts(session)` before the answer
+                    // break). `create_context`/`recover_context` hand out a
+                    // clone, so the engine's copy is only current once we write
+                    // this one back.
+                    self.context_engine
+                        .update_context(session.get_session_id(), context);
+                    if let Err(e) = self.context_engine.save_contexts(session).await {
+                        log::warn!(
+                            "checkpointer save (answer) failed for session {}: {}",
+                            session.get_session_id(),
+                            e.message()
+                        );
+                    }
                     loop_result = Some(serde_json::json!({
                         "output": ai_message.content_str(),
                         "result_type": "answer",
@@ -1293,6 +1313,22 @@ impl ReActAgent {
                 if let Some(ff) = ctx.consume_force_finish() {
                     loop_result = Some(ff.result);
                     break;
+                }
+
+                // after_tool_call: persist conversation (assistant tool_calls +
+                // tool results) so an interrupt/crash mid-loop resumes from the
+                // last completed tool round, not from scratch - the same
+                // per-round save the streaming loop performs. Clone into the
+                // engine (the local `context` stays alive for the next
+                // iteration) - ModelContext is cheap to clone (Vec of messages).
+                self.context_engine
+                    .update_context(session.get_session_id(), context.clone());
+                if let Err(e) = self.context_engine.save_contexts(session).await {
+                    log::warn!(
+                        "checkpointer save (tool round) failed for session {}: {}",
+                        session.get_session_id(),
+                        e.message()
+                    );
                 }
             }
         }
