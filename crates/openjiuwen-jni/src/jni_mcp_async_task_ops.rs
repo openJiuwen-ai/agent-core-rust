@@ -38,7 +38,7 @@ pub fn register_mcp_async_task_ops_methods(env: &mut JNIEnv) {
             fn_ptr: mcp_async_after_progress_settled as *mut std::ffi::c_void,
         },
     ];
-    if let Ok(class) = env.find_class(CLASS_PATH) {
+    if let Ok(class) = crate::helpers::find_class(env, CLASS_PATH) {
         if let Err(e) = env.register_native_methods(class, &methods) {
             log::error!("Failed to register JniMcpAsyncTaskOps natives: {}", e);
         }

@@ -93,9 +93,7 @@ fn call_java_format(
     let vm = unsafe { jni::JavaVM::from_raw(vm_ptr) }.ok()?;
     let mut env = vm.attach_current_thread_permanently().ok()?;
 
-    let class = env
-        .find_class("com/openjiuwen/jni/JniDuplexReActAgent")
-        .ok()?;
+    let class = crate::helpers::find_class(&mut env, "com/openjiuwen/jni/JniDuplexReActAgent").ok()?;
     let payload_jstr = env.new_string(&payload_json).ok()?;
     let host_obj = host.as_obj();
     let ret = env

@@ -78,8 +78,20 @@ public class DefaultLogger implements LoggerProtocol {
         }
         String formatted = msg;
         for (Object arg : args) {
-            formatted = formatted.replaceFirst(
-                    "\\{}", java.util.regex.Matcher.quoteReplacement(String.valueOf(arg)));
+            // Literal substitution of the first "{}" — deliberately not a regex.
+            // The previous `replaceFirst("\\{}", ...)` is legal on a desktop
+            // OpenJDK, where a lone '}' is an ordinary character, but Android's
+            // ICU-backed java.util.regex rejects it ("PatternSyntaxException:
+            // Syntax error in regexp pattern near index 3"), so on-device every
+            // argument-bearing log call threw while an agent was being built.
+            // Same semantics, same one-placeholder-per-argument ordering.
+            int at = formatted.indexOf("{}");
+            if (at < 0) {
+                break;
+            }
+            formatted = formatted.substring(0, at)
+                    + String.valueOf(arg)
+                    + formatted.substring(at + 2);
         }
         return formatted;
     }

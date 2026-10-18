@@ -44,7 +44,7 @@ pub fn register_methods(env: &mut JNIEnv) {
             fn_ptr: native_flush_final_output_for_call as *mut std::ffi::c_void,
         },
     ];
-    if let Ok(class) = env.find_class(CLASS_PATH) {
+    if let Ok(class) = crate::helpers::find_class(env, CLASS_PATH) {
         if let Err(e) = env.register_native_methods(class, &methods) {
             log::error!("Failed to register JniRemoteToolColumn natives: {}", e);
         }
@@ -95,7 +95,7 @@ fn call_java_live_push(
     let Ok(j_style) = env.new_string(style) else {
         return false;
     };
-    let Ok(class) = env.find_class(LIVE_PUSH_CLASS) else {
+    let Ok(class) = crate::helpers::find_class(&mut env, LIVE_PUSH_CLASS) else {
         return false;
     };
     match env.call_static_method(

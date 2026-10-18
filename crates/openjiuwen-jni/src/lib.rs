@@ -44,7 +44,7 @@ mod react_agent;
 
 use std::sync::atomic::{AtomicPtr, Ordering};
 
-use jni::sys::{jint, JNI_VERSION_1_8};
+use jni::sys::{jint, JNI_VERSION_1_6};
 use jni::JavaVM;
 
 /// Global JVM raw pointer — stored on JNI_OnLoad.
@@ -80,6 +80,11 @@ pub extern "system" fn JNI_OnLoad(
         .get_env()
         .expect("Failed to get JNIEnv from JavaVM in JNI_OnLoad");
 
+    // Android: remember the application ClassLoader while we still run on a Java frame.
+    // Attached native threads resolve FindClass against the boot loader, which cannot
+    // see app classes — see helpers::find_class.
+    helpers::cache_class_loader(&mut env);
+
     react_agent::register_react_agent_methods(&mut env);
     controller_agent::register_controller_agent_methods(&mut env);
     duplex_react_agent::register_duplex_react_agent_methods(&mut env);
@@ -113,5 +118,7 @@ pub extern "system" fn JNI_OnLoad(
 
     log::info!("openjiuwen-jni JNI_OnLoad complete");
 
-    JNI_VERSION_1_8
+    // Android ART only accepts up to JNI_VERSION_1_6; returning 1_8 makes
+    // System.loadLibrary fail with "Bad JNI version returned from JNI_OnLoad".
+    JNI_VERSION_1_6
 }

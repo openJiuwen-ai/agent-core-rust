@@ -233,7 +233,7 @@ impl JniCallbackRail {
             // - duplex (agent_ref present): 7-arg dispatchCallback → String writeback JSON
             // - singleagent (agent_ref absent): 4-arg dispatchCallback with extraJson.
             let result: jni::errors::Result<Option<String>> = (|| {
-                let class = env.find_class(self.dispatch_class)?;
+                let class = crate::helpers::find_class(&mut env, &self.dispatch_class)?;
                 if let Some(agent_arc) = &self.agent_ref {
                     let round_jstr = env.new_string(&round_context_json)?;
                     let session_jstr = env.new_string(&session_id)?;
@@ -324,8 +324,10 @@ impl JniCallbackRail {
 /// `DuplexAsyncDelegationHandoff.bindA2aTaskId`.
 fn bind_java_deferred_a2a_task_id(env: &mut jni::JNIEnv, a2a_task_id: Option<&str>) {
     let ok = (|| -> jni::errors::Result<()> {
-        let class =
-            env.find_class("com/openjiuwen/core/duplexagent/DuplexAsyncDelegationHandoff")?;
+        let class = crate::helpers::find_class(
+            env,
+            "com/openjiuwen/core/duplexagent/DuplexAsyncDelegationHandoff",
+        )?;
         let arg = match a2a_task_id {
             Some(id) if !id.trim().is_empty() => {
                 let jstr = env.new_string(id)?;
