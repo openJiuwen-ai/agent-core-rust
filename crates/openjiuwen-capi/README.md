@@ -57,6 +57,66 @@ cmake --build target/openjiuwen-capi-cmake
 
 Use `.so` on Linux and `.dll`/the import library on Windows.
 
+### Feature tiers
+
+`openjiuwen-capi` is cut into the same feature tiers as `openjiuwen-core`
+(`l0` / `l1` / `l2` / `full`), so a binary only carries the layers it needs:
+
+```sh
+cargo build -p openjiuwen-capi --release --no-default-features --features l0
+cargo build -p openjiuwen-capi --release --no-default-features --features l1
+cargo build -p openjiuwen-capi --release --no-default-features --features l2
+cargo build -p openjiuwen-capi --release --no-default-features --features full
+```
+
+`default = ["max_level_debug", "full"]`, i.e. a plain build is unchanged.
+
+| tier | capi surface |
+|---|---|
+| `l0` | `react_agent` + the base modules (ABI/error helpers, runtime, tool callbacks & interactions, trace, host model provider) |
+| `l1` | `l0` + `tools` (`openjiuwen_resource_register_mcp_server`) |
+| `l2` / `full` | `l1` + `workflow` (`workflow` / `component` / `registry` entries) |
+
+Knife names are 1:1 with `openjiuwen-core` (`react_agent`, `tools`,
+`workflow`) and each forwards `openjiuwen-core/<same name>`. The C header is
+always the full declaration set; a given tier exports only its subset, so a
+consumer must link against a tier that contains the entry points it calls.
+
+### Size-optimized `.so` builds
+
+`build-so.sh` builds the four tiers as Linux shared objects and records
+stripped/unstripped sizes:
+
+```sh
+# from the workspace root, on Linux (or inside WSL)
+CARGO_TARGET_DIR=/path/on/local/disk \
+  crates/openjiuwen-capi/build-so.sh            # l0 l1 l2 full
+```
+
+Output goes to `target/capi-so/` as `openjiuwen-capi-<tier>.so`, plus
+`openjiuwen-capi-<tier>.stripped.so` and a `sizes.txt` report.
+
+It uses the `size` profile (workspace `Cargo.toml`): `opt-level = "z"`,
+`lto = "fat"`, `codegen-units = 1`, `strip = "none"` so strip can be measured
+separately, and `panic = "abort"` — the single largest size lever (it removes
+landing pads and most unwind metadata). Linker-side knobs are `--gc-sections`,
+`-z,noseparate-code`, `--build-id=none`, `--icf=all` (lld, which Rust already
+selects on Linux) and `-C force-unwind-tables=no`, which must stay paired with
+`panic = "abort"`.
+
+> **Behavioural change in this profile only.** With `panic = "abort"` the
+> `catch_unwind` in `boundary()` no longer catches anything: a Rust panic now
+> terminates the host process instead of surfacing as `STATUS_INTERNAL_ERROR`.
+> The `release` profile is untouched, so ordinary builds keep the old
+> contract. Use the `size` profile only for size-constrained device artifacts,
+> and only if the host tolerates process abort on panic.
+
+Measured for `l0` (x86_64-unknown-linux-gnu, stripped): 6,171,008 B with
+`panic = "unwind"` → **4,755,688 B** with `panic = "abort"` +
+`force-unwind-tables=no` (−23%). Alternative levers that are *not* enabled:
+`-Wl,--pack-dyn-relocs=relr` (a further ≈0.5 MiB, but needs runtime RELR
+support), and `-Z build-std` + `panic_immediate_abort` (nightly only).
+
 ## Boundary model
 
 - Rust structs with stable fields map to C structs.

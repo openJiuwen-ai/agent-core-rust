@@ -176,7 +176,7 @@ impl Drop for InvokeGuard {
             .ok()
             .and_then(|mut pending| pending.take())
         {
-            crate::agent::interaction_broker().cancel(&request_id);
+            crate::interaction::broker().cancel(&request_id);
         }
     }
 }
@@ -405,7 +405,7 @@ impl ToolInteractionGuard {
 impl Drop for ToolInteractionGuard {
     fn drop(&mut self) {
         if self.armed {
-            crate::agent::interaction_broker().cancel(&self.request_id);
+            crate::interaction::broker().cancel(&self.request_id);
         }
     }
 }
@@ -546,7 +546,7 @@ fn wait_core(
         "options": options,
         "timeoutMs": timeout_ms,
     });
-    let receiver = crate::agent::interaction_broker().register(
+    let receiver = crate::interaction::broker().register(
         request_id.clone(),
         session_id.to_string(),
         agent_id.to_string(),
@@ -564,7 +564,7 @@ fn wait_core(
             *pending = Some(request_id.clone());
         }
         if shared.cancelled.load(Ordering::SeqCst) {
-            crate::agent::interaction_broker().cancel(&request_id);
+            crate::interaction::broker().cancel(&request_id);
             guard.disarm();
             return Ok(serde_json::json!({
                 "responseType": 2,
@@ -740,7 +740,7 @@ mod tests {
                 .and_then(|v| v.as_str())
                 .unwrap_or_default()
                 .to_string();
-            crate::agent::interaction_broker()
+            crate::interaction::broker()
                 .submit(
                     &interaction_id,
                     "wait-test-session",
@@ -995,7 +995,7 @@ mod tests {
             .expect("interaction event emitted");
         let interaction_id = event["interactionId"].as_str().unwrap().to_string();
         assert_eq!(event["feedback"], "pick one");
-        crate::agent::interaction_broker()
+        crate::interaction::broker()
             .submit(
                 &interaction_id,
                 "sess-comp",
@@ -1039,7 +1039,7 @@ mod tests {
             .recv_timeout(Duration::from_secs(10))
             .expect("interaction event emitted");
         let interaction_id = event["interactionId"].as_str().unwrap().to_string();
-        crate::agent::interaction_broker()
+        crate::interaction::broker()
             .submit(
                 &interaction_id,
                 "sess-worker",

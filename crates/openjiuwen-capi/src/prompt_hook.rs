@@ -432,6 +432,10 @@ mod tests {
     /// unique task scope per fire — exactly what the production react loop
     /// does per round — and keep the stash → apply pair inside it (the scope's
     /// cleanup drops leftovers on exit).
+    // `duplexagent::schema::react_round_context::bind_task_scope` 是 core L2/`full`
+    // 才有的面（`duplex_agent` 刀），故这组"直接驱动 rail"的用例只在含
+    // `l2`/`full` 的档位下编。
+    #[cfg(any(feature = "l2", feature = "full"))]
     fn fire(rail: &PromptHookRail, inputs: Value) -> Value {
         static NEXT_SCOPE: AtomicU64 = AtomicU64::new(1);
         let scope_id = NEXT_SCOPE.fetch_add(1, Ordering::SeqCst);
@@ -489,6 +493,7 @@ mod tests {
         )
     }
 
+    #[cfg(any(feature = "l2", feature = "full"))]
     #[test]
     fn injects_message_into_model_call_inputs() {
         let (hook, calls, drops) = register_offline("unit-agent-inject", true);
@@ -510,6 +515,7 @@ mod tests {
         assert_eq!(drops.load(Ordering::SeqCst), 1, "free runs destroy");
     }
 
+    #[cfg(any(feature = "l2", feature = "full"))]
     #[test]
     fn non_modifying_hook_leaves_inputs_untouched() {
         let (hook, _, _) = register_offline("unit-agent-noop", false);
@@ -523,6 +529,7 @@ mod tests {
         drop(hook);
     }
 
+    #[cfg(any(feature = "l2", feature = "full"))]
     #[test]
     fn disabled_hook_is_not_consulted() {
         let (hook, calls, _) = register_offline("unit-agent-disabled", true);
@@ -536,6 +543,7 @@ mod tests {
         drop(hook);
     }
 
+    #[cfg(any(feature = "l2", feature = "full"))]
     #[test]
     fn hooks_are_scoped_per_agent() {
         let (hook, calls, _) = register_offline("unit-agent-a", true);
@@ -549,6 +557,7 @@ mod tests {
         drop(hook);
     }
 
+    #[cfg(any(feature = "l2", feature = "full"))]
     #[test]
     fn hooks_with_same_card_id_stay_scoped_to_their_agent_instance() {
         let (hook_a, calls_a, _) = register_offline("same-card-id", true);

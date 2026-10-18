@@ -1,33 +1,65 @@
 //! Stable C ABI for `openjiuwen-core` plus header-only C++ wrappers.
+//!
+//! # feature 切分（见 `Cargo.toml` 的 `[features]` 段）
+//!
+//! 画线与 core 一致：**随刀出图的模块**加 `#[cfg(feature = "…")]`（模块声明 +
+//! 它在 `lib.rs` 里的每个 `#[no_mangle]` 入口），**底座模块**恒编。
+//!
+//! | 刀 | 模块 | 主要 C ABI 前缀 |
+//! |---|---|---|
+//! | `react_agent` | `agent` / `agent_delegate` / `intent` / `prompt_hook` / `resource` / `skill` | `openjiuwen_react_agent_*` / `openjiuwen_agent_stream_*` / `openjiuwen_skill_*` / `openjiuwen_prompt_hook_*` / `openjiuwen_resource_{register_tool,unregister_tool,list_tools,register_intents,register_agent_delegate}` |
+//! | `tools` | （仅一条入口）MCP server 注册 | `openjiuwen_resource_register_mcp_server` |
+//! | `workflow` | `workflow` / `registry` / `component` | `openjiuwen_workflow_*` / `openjiuwen_component_*` / `openjiuwen_resource_{register,unregister,list}_{component,workflow}` |
+//!
+//! 底座（恒编）：`abi` / `interaction` / `trace` / `callback_tool` /
+//! `model_provider` / `runtime`。
 
 mod abi;
+#[cfg(feature = "react_agent")]
 mod agent;
+#[cfg(feature = "react_agent")]
 mod agent_delegate;
-mod callback_tool;
-mod component;
-mod intent;
 mod interaction;
 mod model_provider;
-mod prompt_hook;
-mod registry;
-mod resource;
 mod runtime;
-mod skill;
 mod trace;
+
+#[cfg(feature = "react_agent")]
+mod intent;
+#[cfg(feature = "react_agent")]
+mod prompt_hook;
+#[cfg(feature = "react_agent")]
+mod resource;
+#[cfg(feature = "react_agent")]
+mod skill;
+#[cfg(feature = "workflow")]
+mod component;
+#[cfg(feature = "workflow")]
+mod registry;
+#[cfg(feature = "workflow")]
 mod workflow;
 
+mod callback_tool;
+
 pub use abi::*;
+#[cfg(feature = "react_agent")]
 pub use agent::{OpenJiuwenAgentStream, OpenJiuwenReactAgent};
+#[cfg(feature = "workflow")]
 pub use component::OpenJiuwenComponent;
+#[cfg(feature = "react_agent")]
 pub use prompt_hook::OpenJiuwenPromptHook;
 pub use runtime::OpenJiuwenRuntime;
+#[cfg(feature = "workflow")]
 pub use workflow::OpenJiuwenWorkflow;
 
 use std::ffi::c_void;
 use std::panic::{catch_unwind, AssertUnwindSafe};
 use std::ptr;
+#[cfg(any(feature = "react_agent", feature = "workflow"))]
 use std::sync::Arc;
+#[cfg(feature = "react_agent")]
 use std::time::Duration;
+#[cfg(feature = "react_agent")]
 use openjiuwen_core::agents::BaseAgent;
 
 fn panic_message(payload: Box<dyn std::any::Any + Send>) -> String {
@@ -168,6 +200,7 @@ pub unsafe extern "C" fn openjiuwen_runtime_free(runtime: *mut OpenJiuwenRuntime
     }
 }
 
+#[cfg(feature = "react_agent")]
 #[no_mangle]
 pub unsafe extern "C" fn openjiuwen_react_agent_new(
     runtime: *mut OpenJiuwenRuntime,
@@ -202,6 +235,7 @@ pub unsafe extern "C" fn openjiuwen_react_agent_new(
     })
 }
 
+#[cfg(feature = "react_agent")]
 #[no_mangle]
 pub unsafe extern "C" fn openjiuwen_react_agent_configure(
     agent: *mut OpenJiuwenReactAgent,
@@ -215,6 +249,7 @@ pub unsafe extern "C" fn openjiuwen_react_agent_configure(
     })
 }
 
+#[cfg(feature = "react_agent")]
 #[no_mangle]
 pub unsafe extern "C" fn openjiuwen_react_agent_invoke(
     agent: *mut OpenJiuwenReactAgent,
@@ -238,6 +273,7 @@ pub unsafe extern "C" fn openjiuwen_react_agent_invoke(
     })
 }
 
+#[cfg(feature = "react_agent")]
 #[no_mangle]
 pub unsafe extern "C" fn openjiuwen_react_agent_card(
     agent: *const OpenJiuwenReactAgent,
@@ -252,6 +288,7 @@ pub unsafe extern "C" fn openjiuwen_react_agent_card(
     })
 }
 
+#[cfg(feature = "react_agent")]
 #[no_mangle]
 pub unsafe extern "C" fn openjiuwen_react_agent_add_tool(
     agent: *mut OpenJiuwenReactAgent,
@@ -270,6 +307,7 @@ pub unsafe extern "C" fn openjiuwen_react_agent_add_tool(
     })
 }
 
+#[cfg(feature = "react_agent")]
 #[no_mangle]
 pub unsafe extern "C" fn openjiuwen_resource_register_tool(
     runtime: *mut OpenJiuwenRuntime,
@@ -289,6 +327,7 @@ pub unsafe extern "C" fn openjiuwen_resource_register_tool(
     })
 }
 
+#[cfg(feature = "react_agent")]
 #[no_mangle]
 pub unsafe extern "C" fn openjiuwen_resource_unregister_tool(
     runtime: *mut OpenJiuwenRuntime,
@@ -304,6 +343,7 @@ pub unsafe extern "C" fn openjiuwen_resource_unregister_tool(
     })
 }
 
+#[cfg(feature = "react_agent")]
 #[no_mangle]
 pub unsafe extern "C" fn openjiuwen_resource_list_tools(
     runtime: *mut OpenJiuwenRuntime,
@@ -326,6 +366,7 @@ pub unsafe extern "C" fn openjiuwen_resource_list_tools(
 /// is accepted but reserved (legacy field). Re-registering with different
 /// dirs re-scans and swaps the registered tool set. `output` (optional):
 /// `{"skillCount": int, "registeredToolCount": int}`.
+#[cfg(feature = "react_agent")]
 #[no_mangle]
 pub unsafe extern "C" fn openjiuwen_skill_register(
     runtime: *mut OpenJiuwenRuntime,
@@ -347,6 +388,7 @@ pub unsafe extern "C" fn openjiuwen_skill_register(
 
 /// List loaded skills: `[{"name": string, "description": string, "enabled":
 /// bool}]` (mirror of SkillLoader::ListSkills).
+#[cfg(feature = "react_agent")]
 #[no_mangle]
 pub unsafe extern "C" fn openjiuwen_skill_list(
     output: *mut OpenJiuwenOwnedJson,
@@ -363,6 +405,7 @@ pub unsafe extern "C" fn openjiuwen_skill_list(
 /// `Agent::AddTools` merges them into its tool list (legacy
 /// `SkillLoader::MergeSkillTools` parity: configuring skillDirs is then
 /// enough for agents to see the skill tools).
+#[cfg(feature = "react_agent")]
 #[no_mangle]
 pub unsafe extern "C" fn openjiuwen_skill_enabled_tool_names(
     output: *mut OpenJiuwenOwnedJson,
@@ -379,6 +422,7 @@ pub unsafe extern "C" fn openjiuwen_skill_enabled_tool_names(
 /// Enable/disable a skill by name (a `skill_` prefix is accepted). A disabled
 /// skill's tool stays registered but its body reads as empty — same as the
 /// legacy SetSkillEnabled + GetSkillBodyByName behavior.
+#[cfg(feature = "react_agent")]
 #[no_mangle]
 pub unsafe extern "C" fn openjiuwen_skill_set_enabled(
     name: OpenJiuwenStringView,
@@ -444,6 +488,7 @@ pub unsafe extern "C" fn openjiuwen_resource_register_model_provider_stream(
 /// "uris", "flags"}` array); invocation forwards the assembled payload to
 /// the host callback (the OHOS shim bridges it to
 /// `ArktsWrapper::invoke("intentExecute", …)`).
+#[cfg(feature = "react_agent")]
 #[no_mangle]
 pub unsafe extern "C" fn openjiuwen_resource_register_intents(
     runtime: *mut OpenJiuwenRuntime,
@@ -466,6 +511,7 @@ pub unsafe extern "C" fn openjiuwen_resource_register_intents(
 /// so the legacy `Agent::AddAgents` attaches it through the regular tool
 /// path. The callback receives the invoke inputs and returns the
 /// sub-agent's response JSON (the shim runs the C++-created sub-agent).
+#[cfg(feature = "react_agent")]
 #[no_mangle]
 pub unsafe extern "C" fn openjiuwen_resource_register_agent_delegate(
     runtime: *mut OpenJiuwenRuntime,
@@ -483,6 +529,7 @@ pub unsafe extern "C" fn openjiuwen_resource_register_agent_delegate(
     })
 }
 
+#[cfg(feature = "react_agent")]
 #[no_mangle]
 pub unsafe extern "C" fn openjiuwen_react_agent_add_registered_tool(
     agent: *mut OpenJiuwenReactAgent,
@@ -497,6 +544,7 @@ pub unsafe extern "C" fn openjiuwen_react_agent_add_registered_tool(
     })
 }
 
+#[cfg(feature = "react_agent")]
 #[no_mangle]
 pub unsafe extern "C" fn openjiuwen_react_agent_clear_context(
     agent: *mut OpenJiuwenReactAgent,
@@ -541,6 +589,7 @@ pub unsafe extern "C" fn openjiuwen_react_agent_clear_context(
     })
 }
 
+#[cfg(feature = "react_agent")]
 #[no_mangle]
 pub unsafe extern "C" fn openjiuwen_react_agent_remove_tool(
     agent: *mut OpenJiuwenReactAgent,
@@ -586,6 +635,7 @@ pub unsafe extern "C" fn openjiuwen_interaction_submit(
     })
 }
 
+#[cfg(feature = "react_agent")]
 #[no_mangle]
 pub unsafe extern "C" fn openjiuwen_react_agent_cancel(
     agent: *mut OpenJiuwenReactAgent,
@@ -612,6 +662,7 @@ pub unsafe extern "C" fn openjiuwen_react_agent_cancel(
     })
 }
 
+#[cfg(feature = "react_agent")]
 #[no_mangle]
 pub unsafe extern "C" fn openjiuwen_react_agent_submit_user_input_response(
     agent: *mut OpenJiuwenReactAgent,
@@ -772,6 +823,7 @@ pub unsafe extern "C" fn openjiuwen_interaction_wait(
     })
 }
 
+#[cfg(feature = "workflow")]
 #[no_mangle]
 pub unsafe extern "C" fn openjiuwen_workflow_new(
     config: OpenJiuwenJsonView,
@@ -791,6 +843,7 @@ pub unsafe extern "C" fn openjiuwen_workflow_new(
     })
 }
 
+#[cfg(feature = "workflow")]
 #[no_mangle]
 pub unsafe extern "C" fn openjiuwen_workflow_add_component(
     workflow: *mut OpenJiuwenWorkflow,
@@ -810,6 +863,7 @@ pub unsafe extern "C" fn openjiuwen_workflow_add_component(
     })
 }
 
+#[cfg(feature = "workflow")]
 #[no_mangle]
 pub unsafe extern "C" fn openjiuwen_workflow_add_connect(
     workflow: *mut OpenJiuwenWorkflow,
@@ -832,6 +886,7 @@ pub unsafe extern "C" fn openjiuwen_workflow_add_connect(
     })
 }
 
+#[cfg(feature = "workflow")]
 #[no_mangle]
 pub unsafe extern "C" fn openjiuwen_workflow_add_condition_connect(
     workflow: *mut OpenJiuwenWorkflow,
@@ -857,6 +912,7 @@ pub unsafe extern "C" fn openjiuwen_workflow_add_condition_connect(
     })
 }
 
+#[cfg(feature = "workflow")]
 #[no_mangle]
 pub unsafe extern "C" fn openjiuwen_workflow_config(
     workflow: *const OpenJiuwenWorkflow,
@@ -875,6 +931,7 @@ pub unsafe extern "C" fn openjiuwen_workflow_config(
     })
 }
 
+#[cfg(feature = "workflow")]
 #[no_mangle]
 pub unsafe extern "C" fn openjiuwen_workflow_free(workflow: *mut OpenJiuwenWorkflow) {
     if !workflow.is_null() {
@@ -965,6 +1022,7 @@ pub unsafe extern "C" fn openjiuwen_trace_register_sidecar_flusher(
     })
 }
 
+#[cfg(feature = "react_agent")]
 #[no_mangle]
 pub unsafe extern "C" fn openjiuwen_react_agent_stream(
     agent: *mut OpenJiuwenReactAgent,
@@ -986,6 +1044,7 @@ pub unsafe extern "C" fn openjiuwen_react_agent_stream(
     })
 }
 
+#[cfg(feature = "react_agent")]
 #[no_mangle]
 pub unsafe extern "C" fn openjiuwen_agent_stream_poll(
     stream: *mut OpenJiuwenAgentStream,
@@ -1023,6 +1082,7 @@ pub unsafe extern "C" fn openjiuwen_agent_stream_poll(
     })
 }
 
+#[cfg(feature = "react_agent")]
 #[no_mangle]
 pub unsafe extern "C" fn openjiuwen_agent_stream_cancel(
     stream: *mut OpenJiuwenAgentStream,
@@ -1039,6 +1099,7 @@ pub unsafe extern "C" fn openjiuwen_agent_stream_cancel(
     })
 }
 
+#[cfg(feature = "react_agent")]
 #[no_mangle]
 pub unsafe extern "C" fn openjiuwen_agent_stream_event_free(event: *mut OpenJiuwenStreamEvent) {
     if let Some(event) = event.as_mut() {
@@ -1046,6 +1107,7 @@ pub unsafe extern "C" fn openjiuwen_agent_stream_event_free(event: *mut OpenJiuw
     }
 }
 
+#[cfg(feature = "react_agent")]
 #[no_mangle]
 pub unsafe extern "C" fn openjiuwen_agent_stream_free(stream: *mut OpenJiuwenAgentStream) {
     if !stream.is_null() {
@@ -1053,6 +1115,7 @@ pub unsafe extern "C" fn openjiuwen_agent_stream_free(stream: *mut OpenJiuwenAge
     }
 }
 
+#[cfg(feature = "react_agent")]
 #[no_mangle]
 pub unsafe extern "C" fn openjiuwen_react_agent_free(agent: *mut OpenJiuwenReactAgent) {
     if !agent.is_null() {
@@ -1076,6 +1139,7 @@ mod tests {
         assert!(owned.data.is_null());
     }
 
+    #[cfg(feature = "react_agent")]
     #[test]
     fn runtime_and_agent_lifecycle() {
         unsafe {
@@ -1128,6 +1192,7 @@ mod tests {
         }
     }
 
+    #[cfg(feature = "react_agent")]
     #[test]
     fn clear_context_inside_runtime_context_does_not_panic_or_deadlock() {
         // 回归：工作流组件 / InvokeWorkflow 流回调在 current-thread executor
@@ -1185,6 +1250,7 @@ mod tests {
         }
     }
 
+    #[cfg(feature = "react_agent")]
     #[test]
     fn stream_without_model_reports_terminal_error() {
         unsafe {
@@ -1255,6 +1321,7 @@ mod tests {
         }
     }
 
+    #[cfg(feature = "workflow")]
     #[test]
     fn workflow_and_trace_facades_roundtrip() {
         unsafe {
@@ -1346,6 +1413,7 @@ mod tests {
 // second reference without the raw-pointer reference-count dance.
 
 /// Borrow the `Arc` behind an opaque component handle.
+#[cfg(feature = "workflow")]
 unsafe fn component_arc<'a>(
     component: *const OpenJiuwenComponent,
 ) -> Option<&'a Arc<OpenJiuwenComponent>> {
@@ -1353,6 +1421,7 @@ unsafe fn component_arc<'a>(
 }
 
 /// Borrow the `Arc` behind an opaque prompt-hook handle.
+#[cfg(feature = "react_agent")]
 unsafe fn prompt_hook_arc<'a>(
     hook: *const OpenJiuwenPromptHook,
 ) -> Option<&'a Arc<OpenJiuwenPromptHook>> {
@@ -1360,6 +1429,7 @@ unsafe fn prompt_hook_arc<'a>(
 }
 
 /// Map a workflow-run failure onto a status code, unwrapping the cancel sentinel.
+#[cfg(feature = "workflow")]
 fn run_error(message: String) -> (i32, String) {
     match message.strip_prefix(workflow::CANCELLED) {
         Some(rest) => (
@@ -1371,15 +1441,19 @@ fn run_error(message: String) -> (i32, String) {
 }
 
 /// Event sink for `openjiuwen_workflow_run_stream`.
+#[cfg(feature = "workflow")]
 struct WorkflowSink {
     userdata: *mut c_void,
     on_event: Option<OpenJiuwenWorkflowEventFn>,
 }
 
 // SAFETY: the callbacks may be invoked from any thread by the ABI contract.
+#[cfg(feature = "workflow")]
 unsafe impl Send for WorkflowSink {}
+#[cfg(feature = "workflow")]
 unsafe impl Sync for WorkflowSink {}
 
+#[cfg(feature = "workflow")]
 impl WorkflowSink {
     fn new(callbacks: OpenJiuwenWorkflowRunCallbacks) -> Self {
         Self {
@@ -1405,6 +1479,7 @@ impl WorkflowSink {
     }
 }
 
+#[cfg(feature = "workflow")]
 #[no_mangle]
 pub unsafe extern "C" fn openjiuwen_component_new(
     id: OpenJiuwenStringView,
@@ -1440,6 +1515,7 @@ pub unsafe extern "C" fn openjiuwen_component_new(
     })
 }
 
+#[cfg(feature = "workflow")]
 #[no_mangle]
 pub unsafe extern "C" fn openjiuwen_component_info(
     component: *const OpenJiuwenComponent,
@@ -1456,6 +1532,7 @@ pub unsafe extern "C" fn openjiuwen_component_info(
 
 /// Execute the component's `Run` entry — the workflow-node execution path, and
 /// the virtual that concrete C++ components actually override.
+#[cfg(feature = "workflow")]
 #[no_mangle]
 pub unsafe extern "C" fn openjiuwen_component_run(
     component: *const OpenJiuwenComponent,
@@ -1474,6 +1551,7 @@ pub unsafe extern "C" fn openjiuwen_component_run(
     })
 }
 
+#[cfg(feature = "workflow")]
 #[no_mangle]
 pub unsafe extern "C" fn openjiuwen_component_process_stream_input(
     component: *const OpenJiuwenComponent,
@@ -1492,6 +1570,7 @@ pub unsafe extern "C" fn openjiuwen_component_process_stream_input(
     })
 }
 
+#[cfg(feature = "workflow")]
 #[no_mangle]
 pub unsafe extern "C" fn openjiuwen_component_get_stream_filter(
     component: *const OpenJiuwenComponent,
@@ -1508,6 +1587,7 @@ pub unsafe extern "C" fn openjiuwen_component_get_stream_filter(
     })
 }
 
+#[cfg(feature = "workflow")]
 #[no_mangle]
 pub unsafe extern "C" fn openjiuwen_component_notify_cancel(
     component: *const OpenJiuwenComponent,
@@ -1522,6 +1602,7 @@ pub unsafe extern "C" fn openjiuwen_component_notify_cancel(
     })
 }
 
+#[cfg(feature = "workflow")]
 #[no_mangle]
 pub unsafe extern "C" fn openjiuwen_component_notify_timeout(
     component: *const OpenJiuwenComponent,
@@ -1537,6 +1618,7 @@ pub unsafe extern "C" fn openjiuwen_component_notify_timeout(
     })
 }
 
+#[cfg(feature = "workflow")]
 #[no_mangle]
 pub unsafe extern "C" fn openjiuwen_component_free(component: *mut OpenJiuwenComponent) {
     if !component.is_null() {
@@ -1553,6 +1635,7 @@ pub unsafe extern "C" fn openjiuwen_component_free(component: *mut OpenJiuwenCom
 // resolving through `ResourceMgr`.
 // ---------------------------------------------------------------------------
 
+#[cfg(feature = "workflow")]
 #[no_mangle]
 pub unsafe extern "C" fn openjiuwen_resource_register_component(
     component: *const OpenJiuwenComponent,
@@ -1565,6 +1648,7 @@ pub unsafe extern "C" fn openjiuwen_resource_register_component(
     })
 }
 
+#[cfg(feature = "workflow")]
 #[no_mangle]
 pub unsafe extern "C" fn openjiuwen_resource_unregister_component(
     id: OpenJiuwenStringView,
@@ -1583,6 +1667,7 @@ pub unsafe extern "C" fn openjiuwen_resource_unregister_component(
     })
 }
 
+#[cfg(feature = "workflow")]
 #[no_mangle]
 pub unsafe extern "C" fn openjiuwen_resource_list_components(
     output: *mut OpenJiuwenOwnedJson,
@@ -1601,6 +1686,7 @@ pub unsafe extern "C" fn openjiuwen_resource_list_components(
     })
 }
 
+#[cfg(feature = "workflow")]
 #[no_mangle]
 pub unsafe extern "C" fn openjiuwen_resource_register_workflow(
     workflow_id: OpenJiuwenStringView,
@@ -1621,6 +1707,7 @@ pub unsafe extern "C" fn openjiuwen_resource_register_workflow(
     })
 }
 
+#[cfg(feature = "workflow")]
 #[no_mangle]
 pub unsafe extern "C" fn openjiuwen_resource_unregister_workflow(
     workflow_id: OpenJiuwenStringView,
@@ -1640,6 +1727,7 @@ pub unsafe extern "C" fn openjiuwen_resource_unregister_workflow(
     })
 }
 
+#[cfg(feature = "workflow")]
 #[no_mangle]
 pub unsafe extern "C" fn openjiuwen_resource_list_workflows(
     output: *mut OpenJiuwenOwnedJson,
@@ -1661,6 +1749,7 @@ pub unsafe extern "C" fn openjiuwen_resource_list_workflows(
 /// `config` JSON deserializes into the kernel `McpServerConfig`, the client
 /// is created, its tools are discovered and registered as global resources
 /// (empty tag, like every other capi registration).
+#[cfg(feature = "tools")]
 #[no_mangle]
 pub unsafe extern "C" fn openjiuwen_resource_register_mcp_server(
     runtime: *mut OpenJiuwenRuntime,
@@ -1696,6 +1785,7 @@ pub unsafe extern "C" fn openjiuwen_resource_register_mcp_server(
 // Prompt hook (C ABI counterpart of the C++ `RegisterPromptHook`)
 // ---------------------------------------------------------------------------
 
+#[cfg(feature = "react_agent")]
 #[no_mangle]
 pub unsafe extern "C" fn openjiuwen_prompt_hook_register(
     agent: *const OpenJiuwenReactAgent,
@@ -1727,6 +1817,7 @@ pub unsafe extern "C" fn openjiuwen_prompt_hook_register(
     })
 }
 
+#[cfg(feature = "react_agent")]
 #[no_mangle]
 pub unsafe extern "C" fn openjiuwen_prompt_hook_set_enabled(
     hook: *const OpenJiuwenPromptHook,
@@ -1740,6 +1831,7 @@ pub unsafe extern "C" fn openjiuwen_prompt_hook_set_enabled(
     })
 }
 
+#[cfg(feature = "react_agent")]
 #[no_mangle]
 pub unsafe extern "C" fn openjiuwen_prompt_hook_info(
     hook: *const OpenJiuwenPromptHook,
@@ -1753,6 +1845,7 @@ pub unsafe extern "C" fn openjiuwen_prompt_hook_info(
     })
 }
 
+#[cfg(feature = "react_agent")]
 #[no_mangle]
 pub unsafe extern "C" fn openjiuwen_prompt_hook_free(hook: *mut OpenJiuwenPromptHook) {
     if !hook.is_null() {
@@ -1764,6 +1857,7 @@ pub unsafe extern "C" fn openjiuwen_prompt_hook_free(hook: *mut OpenJiuwenPrompt
 // Workflow execution
 // ---------------------------------------------------------------------------
 
+#[cfg(feature = "workflow")]
 #[no_mangle]
 pub unsafe extern "C" fn openjiuwen_workflow_add_start_node(
     workflow: *mut OpenJiuwenWorkflow,
@@ -1783,6 +1877,7 @@ pub unsafe extern "C" fn openjiuwen_workflow_add_start_node(
     })
 }
 
+#[cfg(feature = "workflow")]
 #[no_mangle]
 pub unsafe extern "C" fn openjiuwen_workflow_run(
     workflow: *const OpenJiuwenWorkflow,
@@ -1805,6 +1900,7 @@ pub unsafe extern "C" fn openjiuwen_workflow_run(
     })
 }
 
+#[cfg(feature = "workflow")]
 #[no_mangle]
 pub unsafe extern "C" fn openjiuwen_workflow_run_stream(
     workflow: *const OpenJiuwenWorkflow,
