@@ -636,6 +636,15 @@ impl DuplexReActAgent {
         Ok(())
     }
 
+    /// `&self` counterpart of [`Self::add_tool_shared`]: drop a late-registered
+    /// tool card so `list_tool_info` (and therefore the LLM's tool list) stops
+    /// advertising it. Used when a rail carrying the card is unregistered.
+    ///
+    /// @return true when the card was present and removed
+    pub fn remove_tool_shared(&self, name: &str) -> bool {
+        self.duplex_ability_manager.remove_tool_shared(name)
+    }
+
     /// `&self` variant of [`BaseAgent::configure`] for the duplex JNI path.
     /// Same `Arc::get_mut` impedance as [`Self::register_rail_shared`] — the
     /// `init()`-stashed `Weak` back-refs block the trait `&mut self` configure.

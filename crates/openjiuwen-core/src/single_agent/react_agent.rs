@@ -1676,6 +1676,29 @@ impl ReActAgent {
         ctx.exception = exception.map(|s| s.to_string());
         self.callback_manager.execute(event, ctx).await;
     }
+
+    /// Unregister a rail by its raw data-pointer key — the value computed as
+    /// `&dyn AgentRail as *const dyn AgentRail as *const () as usize` for the
+    /// boxed rail *before* it was moved into the callback manager.
+    ///
+    /// This is the escape hatch for callers that transfer ownership of the
+    /// boxed rail: the JNI bridge boxes a `JniCallbackRail`, hands it to
+    /// `register_rail`, and keeps only this key to unregister it later.
+    /// Behaviour mirrors [`BaseAgent::unregister_rail`]: removes the rail from
+    /// the manager, runs `uninit`, and drops its tools / prompt sections.
+    pub async fn unregister_rail_by_key(&mut self, key: usize) -> Result<(), BaseError> {
+        let removed = self.callback_manager.unregister_rail_by_key(key);
+        if let Some(mut r) = removed {
+            r.uninit(self as &dyn crate::single_agent::rail::AgentRef);
+            for tool in r.tools() {
+                self.ability_manager.remove(tool.name());
+            }
+            for section_name in r.prompt_section_names() {
+                self.prompt_builder.remove_section(&section_name);
+            }
+        }
+        Ok(())
+    }
 }
 
 /// The ability manager the ReAct loop should ask for this iteration: the
