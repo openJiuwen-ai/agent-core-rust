@@ -30,7 +30,7 @@ English counterpart for the Android packaging details.
 agent-core-rust-0.1.12.aar
 ├── AndroidManifest.xml               package=com.openjiuwen.android, minSdkVersion 26
 ├── classes.jar                       536 classes, Java 17 bytecode (major version 61), no native/
-├── jni/arm64-v8a/libjiuwenrust_jni.so   30,803,984 B (29.4 MiB, stripped), 16 KB-page aligned
+├── jni/arm64-v8a/libjiuwenrust_jni.so   30,700,712 B (29.3 MiB, stripped), 16 KB-page aligned
 ├── proguard.txt                      consumer R8 rules — AGP applies them automatically
 └── R.txt                             empty (this AAR declares no resources)
 

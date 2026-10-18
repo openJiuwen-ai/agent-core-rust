@@ -37,7 +37,7 @@ AAR 内容：
 ```
 AndroidManifest.xml                     package=com.openjiuwen.android, minSdkVersion 26
 classes.jar                             536 个类，Java 17 字节码（主版本 61），不含 native/
-jni/arm64-v8a/libjiuwenrust_jni.so      约 29.4 MiB（已 strip），16 KB 页对齐
+jni/arm64-v8a/libjiuwenrust_jni.so      约 29.3 MiB（已 strip），16 KB 页对齐
 proguard.txt                            消费方 R8 规则，AGP 会自动应用
 R.txt                                   空（本 AAR 无资源）
 ```
@@ -52,14 +52,17 @@ zip 的校验和**不是**稳定指纹：AAR 与 jniLibs.zip 都由脚本用 `zi
 | 项 | 值 |
 |---|---|
 | `classes.jar` | 536 个类，主版本 61，不含 `native/` |
-| `jni/arm64-v8a/libjiuwenrust_jni.so` | sha256 `c7bd8f83…`（30,803,984 B；AAR 内那份与 `-jniLibs.zip` 内那份**逐字节相同**） |
+| `jni/arm64-v8a/libjiuwenrust_jni.so` | sha256 `356f814b…`（30,700,712 B；AAR 内那份与 `-jniLibs.zip` 内那份**逐字节相同**） |
 | `proguard.txt` | 与仓内 `scripts/android/proguard.txt` 逐字节一致 |
 
 包级校验和在你收到交付包时随附（它只对那一份包有效）。
 
-> 本轮内容变了什么：core 侧的持久化修复（§11.2 —— `invoke` 维护会话历史、checkpointer
-> `type` 名解析、未接线槽位发声）。Java 侧**零改动**，所以 `classes.jar` 仍是同样的 536 个类；
-> 变的只有 `libjiuwenrust_jni.so`（指纹由 `e4fd667a…` 变为 `c7bd8f83…`）。
+> 本轮内容变了什么：相对上一份产物（`c7bd8f83…`，含持久化修复），本份是在上游刚合并的
+> `!40` / `!42`（`9e00c42`「去掉静态 builtin 插件，C ABI 头文件改用 Jiuwen 前缀」）之上重出的。
+> Java 侧**零改动**，`classes.jar` 仍是同样的 536 个类；变的只有 `libjiuwenrust_jni.so`
+> ——少了静态 builtin 插件那部分代码（30,803,984 → 30,700,712 B），指纹 `e4fd667a…` →
+> `c7bd8f83…` → `356f814b…`。插件 ABI 的导出符号前缀随之由 `Taichu*` 改为 `Jiuwen*`
+> （ABI 版本仍是 3）；手机上插件本就不加载（见 §13），对 Java 消费方无影响。
 
 <small>源码：`scripts/android/assemble-aar.sh`（打包口径）、`scripts/android/proguard.txt`</small>
 
