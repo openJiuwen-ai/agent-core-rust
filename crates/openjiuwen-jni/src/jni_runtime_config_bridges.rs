@@ -60,9 +60,7 @@ fn call_java_format_in_flight(
         unsafe { jni::JavaVM::from_raw(crate::JVM_RAW.load(std::sync::atomic::Ordering::SeqCst)) }
             .ok()?;
     let mut env = vm.attach_current_thread_permanently().ok()?;
-    let class = env
-        .find_class("com/openjiuwen/jni/JniDuplexReActAgent")
-        .ok()?;
+    let class = crate::helpers::find_class(&mut env, "com/openjiuwen/jni/JniDuplexReActAgent").ok()?;
     let tool_jstr = env.new_string(tool_name.unwrap_or("")).ok()?;
     let query_jstr = env.new_string(user_query.unwrap_or("")).ok()?;
     let host_obj = host.as_obj();
@@ -120,9 +118,7 @@ fn call_java_load_history(
         unsafe { jni::JavaVM::from_raw(crate::JVM_RAW.load(std::sync::atomic::Ordering::SeqCst)) }
             .ok()?;
     let mut env = vm.attach_current_thread_permanently().ok()?;
-    let class = env
-        .find_class("com/openjiuwen/jni/JniDuplexReActAgent")
-        .ok()?;
+    let class = crate::helpers::find_class(&mut env, "com/openjiuwen/jni/JniDuplexReActAgent").ok()?;
     let agent_jstr = env.new_string(agent_id).ok()?;
     let session_jstr = env.new_string(session_id).ok()?;
     let host_obj = host.as_obj();

@@ -360,7 +360,7 @@ pub fn register_barge_mirror(env: &mut JNIEnv) {
             fn_ptr: native_handoff_force_finish_result as *mut std::ffi::c_void,
         },
     ];
-    if let Ok(class) = env.find_class(SESSION_CLASS) {
+    if let Ok(class) = crate::helpers::find_class(env, SESSION_CLASS) {
         if let Err(e) = env.register_native_methods(class, &methods) {
             log::error!("Failed to register barge query natives: {}", e);
         }

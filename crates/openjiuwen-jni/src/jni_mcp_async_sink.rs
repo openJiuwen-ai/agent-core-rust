@@ -56,7 +56,7 @@ fn call_bridge(method: &str, sink: &GlobalRef, session_id: &str, third: Option<&
     let Ok(j_session) = env.new_string(session_id) else {
         return;
     };
-    let Ok(class) = env.find_class(BRIDGE_CLASS) else {
+    let Ok(class) = crate::helpers::find_class(&mut env, BRIDGE_CLASS) else {
         log::warn!("[BARGE-ATTR] jni_sink bridge class missing");
         return;
     };

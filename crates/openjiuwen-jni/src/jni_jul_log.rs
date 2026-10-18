@@ -76,7 +76,7 @@ fn forward_to_jul(target: &str, level: Level, message: &str) {
     let Ok(mut env) = vm.attach_current_thread_permanently() else {
         return;
     };
-    let Ok(class) = env.find_class(BRIDGE_CLASS) else {
+    let Ok(class) = crate::helpers::find_class(&mut env, BRIDGE_CLASS) else {
         let _ = env.exception_clear();
         return;
     };

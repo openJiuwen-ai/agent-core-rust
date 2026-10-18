@@ -55,7 +55,7 @@ fn call_java_cancel(remote_agent_id: &str, task_id: &str) {
     let Ok(j_task) = env.new_string(task_id) else {
         return;
     };
-    let Ok(class) = env.find_class(CANCEL_CLASS) else {
+    let Ok(class) = crate::helpers::find_class(&mut env, CANCEL_CLASS) else {
         log::warn!(
             "[REMOTE-A2A] cancel class not found agentId={} taskId={}",
             remote_agent_id,
