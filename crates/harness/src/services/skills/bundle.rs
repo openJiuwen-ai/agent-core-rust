@@ -264,7 +264,10 @@ pub fn install_zip(root: &Path, zip_path: &Path, overwrite: bool) -> Result<Inst
         let item = archive
             .by_index(index)
             .map_err(|_| package_error("SKILL_INVALID_PACKAGE: unreadable ZIP entry"))?;
-        let (path, directory) = normalized_path(item.name())?;
+        let name = item
+            .name()
+            .map_err(|_| package_error("SKILL_INVALID_PACKAGE: non-UTF-8 ZIP entry name"))?;
+        let (path, directory) = normalized_path(&name)?;
         validate_mode(item.unix_mode(), directory)?;
         let key = path.to_string_lossy().to_lowercase();
         if !casefold.insert(key) {
