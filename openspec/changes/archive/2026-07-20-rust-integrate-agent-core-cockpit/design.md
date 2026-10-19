@@ -1,6 +1,6 @@
 ## Context
 
-`agent-core-rust` 的 `crates/openjiuwen-jni` 既是 cargo crate(Rust 桥 + `.so`)又是 maven 项目(`sourceDirectory=java`),`./build.sh --install` 产出 `com.openjiuwen:agent-core-rust:0.1.12`。当前 rust jar 含 366 个类:332 个从 `openjiuwen_src` 镜像的 core API + 2 个已迁 extension 类(`RedisStore` / `RedisConnectionConfig`)+ JNI 桥类。
+`agent-core-rust` 的 `crates/bindings/jni` 既是 cargo crate(Rust 桥 + `.so`)又是 maven 项目(`sourceDirectory=java`),`./build.sh --install` 产出 `com.openjiuwen:agent-core-rust:0.1.12`。当前 rust jar 含 366 个类:332 个从 `openjiuwen_src` 镜像的 core API + 2 个已迁 extension 类(`RedisStore` / `RedisConnectionConfig`)+ JNI 桥类。
 
 `agent-core-java-cockpit`(Jiuwen-BBP 的 `openjiuwen_extension` 模块)还有 **165 个待迁类**:126 个用 `com.openjiuwen.core.*` 包名(和 src 同包,属 split-package)、39 个用 `com.openjiuwen.extensions.*`,其中 36 个 a2a 类全基于 `a2a-java-sdk`。
 
@@ -23,7 +23,7 @@
 
 ## Decisions
 
-### D1: 源码落点 = `crates/openjiuwen-jni/java/com/openjiuwen/{core,extensions}/`
+### D1: 源码落点 = `crates/bindings/jni/java/com/openjiuwen/{core,extensions}/`
 
 **选择**:extension 类按原包名直落 jni crate 的 `java/` 源目录,与既有 332 个镜像 core 类同目录树共存。
 **理由**:jni crate 已是 maven `sourceDirectory=java`,`./build.sh --install` 自动把它打进 jar;包名不变避免下游 import 改动;split-package 在单一 jar 内合法(同包不同类名,无撞车)。
@@ -40,7 +40,7 @@
 
 ### D3: 镜像类 API 漂移 = 改 rust 仓库镜像类,不改 src
 
-**选择**:extension 类引用某镜像类签名与 src 不一致时,在 `crates/openjiuwen-jni/java/` 下改该镜像类使其与 src 契约对齐(已知风险点:`JniModelContext.getContextWindow` 的 `tool_calls` 丢失,见 [[rust-jnimodelcontext-tool-calls-dropped]],近期 commit `ca4b16a` 已修过一例)。
+**选择**:extension 类引用某镜像类签名与 src 不一致时,在 `crates/bindings/jni/java/` 下改该镜像类使其与 src 契约对齐(已知风险点:`JniModelContext.getContextWindow` 的 `tool_calls` 丢失,见 [[rust-jnimodelcontext-tool-calls-dropped]],近期 commit `ca4b16a` 已修过一例)。
 **理由**:约束禁止改 `openjiuwen_src`;镜像类本就是 src 的运行时镜像,对齐方向是镜像→src,不是 src→镜像。
 **备选**:在迁入的 extension 类里写 adapter 绕过漂移。否决:污染迁入源码、留下隐性不一致,且 extension 原样搬是阶段 1 的前提。
 

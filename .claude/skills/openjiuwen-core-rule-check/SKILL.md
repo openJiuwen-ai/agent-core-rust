@@ -10,7 +10,7 @@ description: 检查 openjiuwen-core/src 是否违反依赖分层规则一~四（
 > `~/code/hupii_docs/skills/openjiuwen-core-rule-check/` 是**归档副本**（勿在其中单独演进）；
 > 此处改完再整份拷一份过去，保持镜像。
 
-对 `crates/openjiuwen-core/src`（仅非 `jiuwen-` 前缀模块）执行规则一~四的
+对 `crates/core/src`（仅非 `jiuwen-` 前缀模块）执行规则一~四的
 机器断言。规则全文见仓内
 `.claude/rules/jiuwen-core-openjiuwen-core-structure-rules.md`（归档副本在
 `~/code/hupii_docs/`）。
@@ -47,7 +47,7 @@ description: 检查 openjiuwen-core/src 是否违反依赖分层规则一~四（
 bash .claude/skills/openjiuwen-core-rule-check/check.sh
 ```
 
-（脚本默认到 `~/code/jiuwen-core/crates/openjiuwen-core/src` 下执行检查，
+（脚本默认到 `~/code/jiuwen-core/crates/core/src` 下执行检查，
 仓库在别处时用 `JIUWEN_CORE_HOME` 环境变量指定。）
 
 配套**机器门禁**（`cargo test -p openjiuwen-core` 即跑，权威口径：过滤注释 +

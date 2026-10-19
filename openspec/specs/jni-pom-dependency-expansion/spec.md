@@ -2,18 +2,18 @@
 
 ## Purpose
 
-Govern the set of Maven dependencies declared in `crates/openjiuwen-jni/pom.xml` so that the migrated extension classes can resolve the third-party artifacts they depend on, and so that those dependency versions align with Jiuwen-BBP ahead of the stage-2 dependency switch.
+Govern the set of Maven dependencies declared in `crates/bindings/jni/pom.xml` so that the migrated extension classes can resolve the third-party artifacts they depend on, and so that those dependency versions align with Jiuwen-BBP ahead of the stage-2 dependency switch.
 
 ## Requirements
 
 ### Requirement: jni pom SHALL declare a2a/mcp/jedis/protobuf dependencies
 
-The `crates/openjiuwen-jni/pom.xml` SHALL add the dependencies required by the migrated extension classes: `a2a-java-sdk-client`, `a2a-java-sdk-client-transport-jsonrpc`, `a2a-java-sdk-server-common`, `a2a-java-sdk-transport-jsonrpc`, `protobuf-java`, `jedis`, and the MCP set (`mcp-bom` imported, `mcp-core`, `mcp-json-jackson2`).
+The `crates/bindings/jni/pom.xml` SHALL add the dependencies required by the migrated extension classes: `a2a-java-sdk-client`, `a2a-java-sdk-client-transport-jsonrpc`, `a2a-java-sdk-server-common`, `a2a-java-sdk-transport-jsonrpc`, `protobuf-java`, `jedis`, and the MCP set (`mcp-bom` imported, `mcp-core`, `mcp-json-jackson2`).
 
 #### Scenario: A2A classes find their SDK on the classpath
 
 - **WHEN** the 36 migrated `extensions.a2a.*` classes compile
-- **THEN** `a2a-java-sdk-client`, `a2a-java-sdk-server-common`, and the two transport artifacts SHALL be declared in `crates/openjiuwen-jni/pom.xml` and resolve successfully
+- **THEN** `a2a-java-sdk-client`, `a2a-java-sdk-server-common`, and the two transport artifacts SHALL be declared in `crates/bindings/jni/pom.xml` and resolve successfully
 
 #### Scenario: Redis-backed classes find jedis
 

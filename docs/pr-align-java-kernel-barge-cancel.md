@@ -2,9 +2,9 @@
 
 ## 概述
 
-本 PR 将 Rust 端 `agent-core` 内核(`crates/openjiuwen-core`)与 Java 内核(`openjiuwen_src`)的 **barge-cancel / 后台委派 / gate 工具调用审批** 主路径对齐,并同步补齐 JNI 过桥与 Py 侧字段命名。所有代码已 rebase 在最新 `origin/main`(`8230ba9`)之上,按目录拆分 5 个 commit。
+本 PR 将 Rust 端 `agent-core` 内核(`crates/core`)与 Java 内核(`openjiuwen_src`)的 **barge-cancel / 后台委派 / gate 工具调用审批** 主路径对齐,并同步补齐 JNI 过桥与 Py 侧字段命名。所有代码已 rebase 在最新 `origin/main`(`8230ba9`)之上,按目录拆分 5 个 commit。
 
-## 核心:crates/openjiuwen-core/src(271 文件,+10044 / -4759)
+## 核心:crates/core/src(271 文件,+10044 / -4759)
 
 ### 1. duplexagent —— gate 状态机 + barge-cancel + 后台委派(77 文件)
 
@@ -39,13 +39,13 @@
 
 | commit | 范围 | 说明 |
 |---|---|---|
-| `e531c9b` | `crates/openjiuwen-core/examples` | **test**:`probe_a2a`、`probe_a2a_roundtrip`、`test_config_parse` 探针/配置解析样例 |
-| `653c7a0` | `crates/openjiuwen-jni/src`(34) | JNI 过桥:新增 `jni_gated_barge_cancel`,barge/背景委派结果发布、JUL 日志白名单、runner/agent session 字段对齐 |
-| `5959f61` | `crates/openjiuwen-jni/java`(13) | Java 侧:新增 `GatedToolBargeCancelSupport`、`BargeGatedCancelHook`、`GatedCancelSide`、`JniGatedBargeCancel` 等,与 Rust 过桥一一对应 |
-| `3e50095` | `crates/openjiuwen-py/src`(5) | Py 侧:`ModelClientConfig` 字段访问与命名策略统一为 `SNAKE_CASE` |
+| `e531c9b` | `crates/core/examples` | **test**:`probe_a2a`、`probe_a2a_roundtrip`、`test_config_parse` 探针/配置解析样例 |
+| `653c7a0` | `crates/bindings/jni/src`(34) | JNI 过桥:新增 `jni_gated_barge_cancel`,barge/背景委派结果发布、JUL 日志白名单、runner/agent session 字段对齐 |
+| `5959f61` | `crates/bindings/jni/java`(13) | Java 侧:新增 `GatedToolBargeCancelSupport`、`BargeGatedCancelHook`、`GatedCancelSide`、`JniGatedBargeCancel` 等,与 Rust 过桥一一对应 |
+| `3e50095` | `crates/bindings/py/src`(5) | Py 侧:`ModelClientConfig` 字段访问与命名策略统一为 `SNAKE_CASE` |
 
 ## 说明
 
-- `crates/openjiuwen-py/python` 目录本批无改动(改动均在 `src/`),故 py 合并为一个 commit。
+- `crates/bindings/py/python` 目录本批无改动(改动均在 `src/`),故 py 合并为一个 commit。
 - 会话产物(`.claude/`、`.cursor/`、`docs/` 下的整理笔记)不在提交范围,由本地文件保留。
 - 首条主路径(barge-cancel)由 `cargo build` 验证;Rust 侧测试需 `cargo test --test-threads=1`(既有静态状态隔离缺陷,非本次改动引入)。

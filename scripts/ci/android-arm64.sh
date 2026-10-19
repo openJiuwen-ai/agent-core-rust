@@ -14,7 +14,7 @@
 #   2. every PT_LOAD segment is >= 16 KB aligned (16 KB-page devices, Android 15+)
 #   3. JNI_OnLoad is exported
 #
-# (all three: crates/openjiuwen-jni/scripts/android/assert-elf.sh)
+# (all three: crates/bindings/jni/scripts/android/assert-elf.sh)
 #
 # It does NOT assemble the AAR: that step builds the Java classes with `mvn -o`
 # against the developer's local ~/.m2 (see assemble-aar.sh), which CI has no
@@ -30,12 +30,12 @@ set -eu
 
 here=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)
 root=$(CDPATH= cd -- "$here/../.." && pwd)
-jni=$root/crates/openjiuwen-jni
+jni=$root/crates/bindings/jni
 
 ndk=${ANDROID_NDK_HOME:-}
 [ -n "$ndk" ] || {
     echo "android-arm64.sh: set ANDROID_NDK_HOME to the NDK root" >&2
-    echo "  (e.g. ANDROID_NDK_HOME=\$HOME/Android/Sdk/ndk/r28c, see crates/openjiuwen-jni/build-android.sh)" >&2
+    echo "  (e.g. ANDROID_NDK_HOME=\$HOME/Android/Sdk/ndk/r28c, see crates/bindings/jni/build-android.sh)" >&2
     exit 1
 }
 

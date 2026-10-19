@@ -2,17 +2,17 @@
 
 ### Requirement: Extension classes SHALL be migrated into the rust jar source tree
 
-The 165 extension classes currently in Jiuwen-BBP's `openjiuwen_extension` module SHALL be copied into `crates/openjiuwen-jni/java/com/openjiuwen/{core,extensions}/`, preserving their original package names. Classes already present in the rust jar (`AgentStreamEvent`, `AgentStreamEventType`, `RedisStore`, `RedisConnectionConfig`) SHALL be skipped to avoid duplicate same-package same-class definitions.
+The 165 extension classes currently in Jiuwen-BBP's `openjiuwen_extension` module SHALL be copied into `crates/bindings/jni/java/com/openjiuwen/{core,extensions}/`, preserving their original package names. Classes already present in the rust jar (`AgentStreamEvent`, `AgentStreamEventType`, `RedisStore`, `RedisConnectionConfig`) SHALL be skipped to avoid duplicate same-package same-class definitions.
 
 #### Scenario: Class lands under original package
 
 - **WHEN** an extension class `com.openjiuwen.core.singleagent.delegation.CockpitDelegator` is migrated
-- **THEN** the source file SHALL exist at `crates/openjiuwen-jni/java/com/openjiuwen/core/singleagent/delegation/CockpitDelegator.java` with `package com.openjiuwen.core.singleagent.delegation;` unchanged
+- **THEN** the source file SHALL exist at `crates/bindings/jni/java/com/openjiuwen/core/singleagent/delegation/CockpitDelegator.java` with `package com.openjiuwen.core.singleagent.delegation;` unchanged
 
 #### Scenario: Already-present class is not duplicated
 
 - **WHEN** `RedisStore` is encountered in the extension source set
-- **THEN** no new `RedisStore.java` SHALL be written under `crates/openjiuwen-jni/java/` because it already exists there
+- **THEN** no new `RedisStore.java` SHALL be written under `crates/bindings/jni/java/` because it already exists there
 
 #### Scenario: A2ARemoteClient carries latest working-tree content
 

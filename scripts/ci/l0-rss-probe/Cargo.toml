@@ -12,7 +12,7 @@ description = "L0 常驻内存探针（门禁用；《jiuwen-core-feature切分-
 # test/example/bench **目标**都会因此恒在全量面（§6 P3 行注 / 修订二十三），量不到真 l0。
 
 [dependencies]
-openjiuwen-core = { path = "../../../crates/openjiuwen-core", default-features = false, features = ["l0"] }
+openjiuwen-core = { path = "../../../crates/core", default-features = false, features = ["l0"] }
 # 只取 runtime：探针不跑 `#[tokio::main]`，用 `Runtime::block_on`（少一个 proc-macro 依赖，
 # 也让"探针自身"的内存占用尽可能接近零）。
 tokio = { version = "1", default-features = false, features = ["rt", "rt-multi-thread"] }

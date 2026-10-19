@@ -8,4 +8,4 @@
 //!
 //! 说明：
 //! - lib 目标为空（仅承载工程文档），实际用例全部位于 `tests/` 集成测试目录；
-//! - 执行方式见 `src/tests/rust/run-tests.ps1`。
+//! - 执行方式见 `src/tests/rust/run-migrate-tests.ps1`。

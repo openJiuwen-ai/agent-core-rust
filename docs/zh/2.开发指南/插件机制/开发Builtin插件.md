@@ -26,7 +26,7 @@ edition = "2021"
 crate-type = ["rlib"]
 
 [dependencies]
-openjiuwen-core = { path = "../../../crates/openjiuwen-core", default-features = false }
+openjiuwen-core = { path = "../../../crates/core", default-features = false }
 ```
 
 Builtin 插件**不需要** `cdylib`，也**不需要**导出 `plugin_entry`。

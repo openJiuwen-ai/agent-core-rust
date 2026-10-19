@@ -28,10 +28,10 @@
 rg -n "McpAsyncTaskContext" openjiuwen_extension openjiuwen_demo
 
 # 2) Rust core
-rg -n "McpAsyncTaskContext|mcp_async_task_context" crates/openjiuwen-core
+rg -n "McpAsyncTaskContext|mcp_async_task_context" crates/core
 
 # 3) JNI Java + 桥
-rg -n "McpAsyncTaskContext|JniMcpAsync" crates/openjiuwen-jni
+rg -n "McpAsyncTaskContext|JniMcpAsync" crates/bindings/jni
 ```
 
 Windows PowerShell 下用工具 Grep，路径分别指向两个 workspace。

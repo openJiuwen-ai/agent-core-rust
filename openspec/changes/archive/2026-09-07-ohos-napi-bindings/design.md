@@ -2,22 +2,22 @@
 
 agent-core-rust 对外已有两套语言绑定:
 
-- **JVM**:`crates/openjiuwen-jni`,`jni` crate,`crate-type=["cdylib"]`(`crates/openjiuwen-jni/Cargo.toml:28-30`),`JNI_OnLoad`(`src/lib.rs:60-108`)里一串 `register_xxx_methods` 把 NativeMethod 注册到 `com/openjiuwen/jni/*` Java 类。架构三件套:全局 `TOKIO_RUNTIME` lazy_static(`src/lib.rs:55-58`,因 Java 调用方期望同步返回,`block_on`)、agent registry(`src/registry.rs:8-15`,`Arc<Mutex<HashMap<id, Arc<tokio::sync::Mutex<ReActAgent>>>>>`)、JSON-over-boundary helper(`src/helpers.rs:7-50`,`extract_jstring`/`new_jstring`/`jni_result_or_error`/`jni_error_json`,错误用 `BaseError.to_dict()` → JSON)。
-- **CPython**:`crates/openjiuwen-py`,PyO3,`crate-type=["cdylib"]`(`crates/openjiuwen-py/Cargo.toml:22-24`),`#[pyclass]`/`#[pymethods]` 风格。
+- **JVM**:`crates/bindings/jni`,`jni` crate,`crate-type=["cdylib"]`(`crates/bindings/jni/Cargo.toml:28-30`),`JNI_OnLoad`(`src/lib.rs:60-108`)里一串 `register_xxx_methods` 把 NativeMethod 注册到 `com/openjiuwen/jni/*` Java 类。架构三件套:全局 `TOKIO_RUNTIME` lazy_static(`src/lib.rs:55-58`,因 Java 调用方期望同步返回,`block_on`)、agent registry(`src/registry.rs:8-15`,`Arc<Mutex<HashMap<id, Arc<tokio::sync::Mutex<ReActAgent>>>>>`)、JSON-over-boundary helper(`src/helpers.rs:7-50`,`extract_jstring`/`new_jstring`/`jni_result_or_error`/`jni_error_json`,错误用 `BaseError.to_dict()` → JSON)。
+- **CPython**:`crates/bindings/py`,PyO3,`crate-type=["cdylib"]`(`crates/bindings/py/Cargo.toml:22-24`),`#[pyclass]`/`#[pymethods]` 风格。
 
 HarmonyOS Next 开发者用 ArkTS,两套都消费不了:JVM 要 JVM 运行时(鸿蒙无),PyO3 要 CPython(鸿蒙无)。鸿蒙原生扩展唯一官方通道是 **NAPI**(Node-API 兼容子集,符号经 `libace_napi.z.so` 导出),ArkTS 以 `import xxx from 'libxxx.so'` 引用 native 模块。两个鸿蒙特有约束决定方案:
 
 1. **ArkTS 回调只能在 ArkTS 主线程执行**——native 子线程不能直接 `napi_call_function` 调 ArkTS 函数,唯一跨线程合法通道是 `napi_threadsafe_function`(tsfn)。
 2. **ArkTS 无 Python 的 async generator,也不支持 Node worker_threads**——流式输出用回调式(对应 jni `native_stream_cb`)最地道,第一版不做 Promise/iterator 变体。
 
-仓库已有手写 C ABI 先例(`crates/openjiuwen-core/src/plugin/plugin_sdk/mod.rs:45-72` + `include/plugin_sdk.h`,`#[repr(C)]` + `plugin_entry` 固定符号),证明「手写 FFI、不用上层框架」是本仓哲学,且 jni crate 即此打法(`jni` crate 底层绑定 + 手写 register,非 napi-rs 式框架)。
+仓库已有手写 C ABI 先例(`crates/core/src/plugin/plugin_sdk/mod.rs:45-72` + `include/plugin_sdk.h`,`#[repr(C)]` + `plugin_entry` 固定符号),证明「手写 FFI、不用上层框架」是本仓哲学,且 jni crate 即此打法(`jni` crate 底层绑定 + 手写 register,非 napi-rs 式框架)。
 
 napi-rs 至今未官方支持 `*-linux-ohos` target([napi-rs issue #1779](https://github.com/napi-rs/napi-rs/issues/1779) 未合并);要用须长期维护 fork 且改 `napi-sys` 链接目标(`libace_napi.z.so` 而非 `libnode.so`)。本方案不用 napi-rs。
 
 ## Goals / Non-Goals
 
 **Goals:**
-- 新增 `crates/openjiuwen-napi` cdylib,把 Rust core 经 NAPI 暴露给鸿蒙 ArkTS
+- 新增 `crates/bindings/napi` cdylib,把 Rust core 经 NAPI 暴露给鸿蒙 ArkTS
 - 架构镜像 jni crate(全局 tokio runtime + registry + JSON boundary + 回调桥),三套绑定风格统一
 - 同步 invoke / 流式 stream(tsfn 回调)/ 回调式工具(NapiCallbackTool via tsfn)三类核心路径可用
 - OHOS 交叉编译工具链打通(`aarch64-unknown-linux-ohos`),`.so` 能在 hap 里被 `import` 加载
@@ -35,15 +35,15 @@ napi-rs 至今未官方支持 `*-linux-ohos` target([napi-rs issue #1779](https:
 
 ### D1: 不用 napi-rs,手写 NAPI 绑定 —— 镜像 jni crate 打法
 
-新增 `crates/openjiuwen-napi`,`crate-type=["cdylib"]`,lib name `jiuwenrust_napi`,NAPI 符号用 `extern "C"` FFI 手写声明(`napi_env`/`napi_value`/`napi_callback_info`/`napi_threadsafe_function` 等),链接 `libace_napi.z.so`(`build.rs` 或 `#[link]`);模块注册用 OHOS `napi_module` + `__attribute__((constructor)) RegisterModule`(`napi_module_register`),`Init` 里 `napi_set_named_property` 暴露方法。对应 jni 的 `JNI_OnLoad`(`crates/openjiuwen-jni/src/lib.rs:60-108`)register 链。
+新增 `crates/bindings/napi`,`crate-type=["cdylib"]`,lib name `jiuwenrust_napi`,NAPI 符号用 `extern "C"` FFI 手写声明(`napi_env`/`napi_value`/`napi_callback_info`/`napi_threadsafe_function` 等),链接 `libace_napi.z.so`(`build.rs` 或 `#[link]`);模块注册用 OHOS `napi_module` + `__attribute__((constructor)) RegisterModule`(`napi_module_register`),`Init` 里 `napi_set_named_property` 暴露方法。对应 jni 的 `JNI_OnLoad`(`crates/bindings/jni/src/lib.rs:60-108`)register 链。
 
-理由:(1) napi-rs 未支持 ohos([#1779](https://github.com/napi-rs/napi-rs/issues/1779)),用框架需长期 fork;(2) 与本仓哲学一致(jni crate 即「底层绑定 + 手写 register」无框架打法,`crates/openjiuwen-jni/src/lib.rs:60`);(3) 三套绑定风格统一,鸿蒙侧无框架升级被动风险;(4) 仓库已有手写 C ABI 先例(plugin_sdk)。
+理由:(1) napi-rs 未支持 ohos([#1779](https://github.com/napi-rs/napi-rs/issues/1779)),用框架需长期 fork;(2) 与本仓哲学一致(jni crate 即「底层绑定 + 手写 register」无框架打法,`crates/bindings/jni/src/lib.rs:60`);(3) 三套绑定风格统一,鸿蒙侧无框架升级被动风险;(4) 仓库已有手写 C ABI 先例(plugin_sdk)。
 
 不选 napi-rs fork:维护成本高、升级被动、`napi-sys` 改链接目标是 fork 持续工作。
 
 ### D2: 全局 tokio runtime + agent registry —— 直接复刻 jni crate
 
-`lazy_static! TOKIO_RUNTIME`(`tokio::runtime::Runtime::new()`,对齐 `crates/openjiuwen-jni/src/lib.rs:55-58`);ArkTS 调用期望同步返回,`invoke` 等用 `TOKIO_RUNTIME.block_on`(对齐 `react_agent.rs:150`)。agent registry 用 `Arc<Mutex<HashMap<String, Arc<tokio::sync::Mutex<ReActAgent>>>>>`(对齐 `registry.rs:8-15`),`register_/get_/remove_` 三件套原样。后续 Controller/Duplex registry 同样复刻(`registry.rs:9-15` 的多 registry 模式)。
+`lazy_static! TOKIO_RUNTIME`(`tokio::runtime::Runtime::new()`,对齐 `crates/bindings/jni/src/lib.rs:55-58`);ArkTS 调用期望同步返回,`invoke` 等用 `TOKIO_RUNTIME.block_on`(对齐 `react_agent.rs:150`)。agent registry 用 `Arc<Mutex<HashMap<String, Arc<tokio::sync::Mutex<ReActAgent>>>>>`(对齐 `registry.rs:8-15`),`register_/get_/remove_` 三件套原样。后续 Controller/Duplex registry 同样复刻(`registry.rs:9-15` 的多 registry 模式)。
 
 理由:arkts 调用模型与 jvm 同步返回语义一致,运行时与 registry 结构可直接 fork,零设计风险。
 
@@ -55,7 +55,7 @@ NAPI 侧 helper:`extract_string`(`napi_get_value_string_utf8`)、`new_string`(`n
 
 ### D4: 流式 stream —— `napi_threadsafe_function` 推 chunk 回主线程(最关键)
 
-`stream(id, query, convId, onChunk)` 签名:`onChunk(type: string, payload: string)` ArkTS 函数。流程(对齐 jni `native_stream_cb`,`crates/openjiuwen-jni/src/react_agent.rs:222-294`):
+`stream(id, query, convId, onChunk)` 签名:`onChunk(type: string, payload: string)` ArkTS 函数。流程(对齐 jni `native_stream_cb`,`crates/bindings/jni/src/react_agent.rs:222-294`):
 
 1. `napi_create_threadsafe_function(env, onChunk, ..., CallJsCB, &tsfn)` 包成线程安全函数(对应 jni 的 `env.new_global_ref(callback)` + `JniStreamCallback::new`,但 tsfn 是跨线程安全句柄,无需 attach)。
 2. tokio worker(`TOKIO_RUNTIME.spawn`)跑 `react_loop_stream`(`react_agent.rs:268-271`),它把 `OutputSchema` chunk 写进 session 的 mpsc channel。
@@ -119,7 +119,7 @@ crate 兼容性预检:`reqwest`(rustls)/`rusqlite`(bundled,需 NDK clang 编 C �
 3. **M3 流式 + 回调工具**:`napi_threadsafe_function` 版 `stream(onChunk)` + `NapiCallbackTool`。核心创新点,单独写测试。
 4. **M4 补面**:Controller/Duplex agent、Model、MCP、A2A client、SysOp、ContextEngine、Runner 逐个 port。
 5. **M5 文档 + 兼容性收尾**:`docs/zh/2.开发指南/` 下加鸿蒙构建/集成页(呼应已有 Java/Rust 双版本文档树);rusqlite/libloading/redis 逐项交叉编译验证;最小包→逐步放 a2a/redis。
-6. **回滚**:纯新增 crate,core/jni/py 不变;若 NAPI 侧出问题,移除 `crates/openjiuwen-napi` + workspace members 项即可,零影响其它绑定。
+6. **回滚**:纯新增 crate,core/jni/py 不变;若 NAPI 侧出问题,移除 `crates/bindings/napi` + workspace members 项即可,零影响其它绑定。
 
 ## Open Questions
 

@@ -67,7 +67,7 @@ run() { # $1=label, 余下=cargo 参数
 echo "== ① full 覆盖断言 =="
 if python3 - <<'EOF'
 import re, sys
-txt = open('crates/openjiuwen-core/Cargo.toml').read()
+txt = open('crates/core/Cargo.toml').read()
 m = list(re.finditer(r'^\[features\]', txt, re.M))
 start = m[-1].end()
 rest = txt[start:]
@@ -123,7 +123,7 @@ else
     echo "== ③ 逐刀单独开 =="
     knifes=$(python3 - <<'EOF'
 import re
-txt = open('crates/openjiuwen-core/Cargo.toml').read()
+txt = open('crates/core/Cargo.toml').read()
 m = list(re.finditer(r'^\[features\]', txt, re.M))
 start = m[-1].end()
 rest = txt[start:]

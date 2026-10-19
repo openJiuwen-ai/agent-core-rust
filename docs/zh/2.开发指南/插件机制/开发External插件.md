@@ -19,7 +19,7 @@ edition = "2021"
 crate-type = ["cdylib"]
 
 [dependencies]
-openjiuwen-core = { path = "../../../crates/openjiuwen-core", default-features = false }
+openjiuwen-core = { path = "../../../crates/core", default-features = false }
 serde_json = "1"
 ```
 

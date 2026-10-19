@@ -6,7 +6,7 @@
 >
 > 基线 commit：`3eb37fe`（工作区应干净）。
 >
-> 审计原则：**rust 必须覆盖 java 全部逻辑；JNI 只做跨语言数据传递**。java 基准 = `/home/caoxiya/code/Jiuwen-BBP/openjiuwen_extension/src/main/java/com/openjiuwen/`（勿参考旧 review 结论，代码为准）。rust = `crates/openjiuwen-core/src/`。
+> 审计原则：**rust 必须覆盖 java 全部逻辑；JNI 只做跨语言数据传递**。java 基准 = `/home/caoxiya/code/Jiuwen-BBP/openjiuwen_extension/src/main/java/com/openjiuwen/`（勿参考旧 review 结论，代码为准）。rust = `crates/core/src/`。
 >
 > 验证：每项后 `cargo check -p openjiuwen-core --tests` + `cargo test -p openjiuwen-core --lib -- --test-threads=1`（core 并行 flaky，必须单线程）+ `cargo check -p openjiuwen-jni -p openjiuwen-napi`。改动按主题 commit。
 

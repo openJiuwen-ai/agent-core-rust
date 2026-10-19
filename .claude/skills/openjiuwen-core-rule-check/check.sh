@@ -8,8 +8,8 @@
 # 口径：本脚本剥"行首 //"注释但不截断 #[cfg(test)]（保留 TEST 计数）——是粗口径的
 #       折中；**权威口径是机器门禁** tests/arch_*.rs（剥注释 + 首个 #[cfg(test)] 截断）。
 set -u
-cd "${JIUWEN_CORE_HOME:-$HOME/code/jiuwen-core}/crates/openjiuwen-core/src" 2>/dev/null ||
-  { echo "ERR: 找不到 jiuwen-core/crates/openjiuwen-core/src（可设 JIUWEN_CORE_HOME 指定仓库路径）"; exit 1; }
+cd "${JIUWEN_CORE_HOME:-$HOME/code/jiuwen-core}/crates/core/src" 2>/dev/null ||
+  { echo "ERR: 找不到 jiuwen-core/crates/core/src（可设 JIUWEN_CORE_HOME 指定仓库路径）"; exit 1; }
 
 # 判定 file 的第 line 行是否处于 #[cfg(test)] 门控内
 gate() {

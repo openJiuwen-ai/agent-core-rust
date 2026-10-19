@@ -55,7 +55,7 @@ pub mod exception;
 pub mod logging;
 
 // —— 2026-10-11（C01 门面收窄）：`constants` / `reactive` / `security` / `utils` 四个
-//    子模块**已内迁**至 `crates/openjiuwen-core/src/common/<同名>.rs` 的
+//    子模块**已内迁**至 `crates/core/src/common/<同名>.rs` 的
 //    `#[cfg(test)] mod migrate_tests`。原因：`common` 门面收窄后这四个子模块转
 //    `pub(crate)`，本 crate（`openjiuwen-tests`）只能经公开路径访问 ⇒ 按既定口径
 //    （`src/tests/rust` **不纳入**扫描面，相关用例挪进对应模块内部）内迁。

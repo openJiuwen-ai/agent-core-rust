@@ -24,7 +24,7 @@ DuplexDelegationSession          <- 本任务：rust core 补同名门脸
 
 ## 方案
 
-在 `crates/openjiuwen-core/src/duplexagent/` 下**新建 `duplex_delegation_session.rs`**，镜像 Java 门脸全部 17 个静态方法（4 簇 + 2 组合 helper + 常量），转发到既有部件。不做移植外，只在必要处做语言适配（`Arc<TaskScopedAgentSessionApi>` vs `&AgentSessionApi`、`Option` vs null）。
+在 `crates/core/src/duplexagent/` 下**新建 `duplex_delegation_session.rs`**，镜像 Java 门脸全部 17 个静态方法（4 簇 + 2 组合 helper + 常量），转发到既有部件。不做移植外，只在必要处做语言适配（`Arc<TaskScopedAgentSessionApi>` vs `&AgentSessionApi`、`Option` vs null）。
 
 ### 1. 四簇转发（全部转发，无新逻辑）
 

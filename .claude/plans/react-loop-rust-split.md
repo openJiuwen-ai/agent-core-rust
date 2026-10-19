@@ -18,7 +18,7 @@ Java 侧把单体 `core/duplexagent/react/ReactLoop.java`（旧 1991 行重构�
 | 9 | `ReactLoopUtils` | 95 | 无状态小工具方法 |
 | — | `ReactLoop.java`（壳） | 568 | 编排：`run`/`runFromPending`/`executeLoop` + 构造/UA 原子性 |
 
-Rust 侧 `crates/openjiuwen-core/src/duplexagent/react/react_loop.rs`（4940 行）
+Rust 侧 `crates/core/src/duplexagent/react/react_loop.rs`（4940 行）
 **仍是单体**，180 个方法（≈102 功能方法 + 私有 helper + 62 测试）全部挂在
 `impl ReactLoop` 上。这是已知 rustTODO（review 报告逐卡标注 `rustTODO/missing`）。
 
@@ -36,7 +36,7 @@ Rust 侧 `crates/openjiuwen-core/src/duplexagent/react/react_loop.rs`（4940 行
 
 ## 拆分方案（react_loop.rs → react/reactloop/ 子模块）
 
-新建目录 `crates/openjiuwen-core/src/duplexagent/react/reactloop/`，`mod.rs` 导出。
+新建目录 `crates/core/src/duplexagent/react/reactloop/`，`mod.rs` 导出。
 原 `react_loop.rs` 只留**壳**：`ReactLoop` struct + 构造/`configure_ua_atomicity` +
 `run`/`run_from_pending`/`invoke_plan_model_only`/`fire_before_invoke`/`fire_after_invoke`
 + `execute_loop` + `finish_forced`。

@@ -8,7 +8,7 @@
 ## 一、背景
 
 我们（TV 设备侧）把 `tvservice` SA 从旧的 `libjiuwen_core.z.so`（C++ 实现，设备上运行中）切到新的 Rust 版核心时，
-遇到一个障碍：**C++ 胶水层 `crates/openjiuwen-capi` 目前的接口面覆盖不了 tvservice 现有调用**。
+遇到一个障碍：**C++ 胶水层 `crates/bindings/capi` 目前的接口面覆盖不了 tvservice 现有调用**。
 想和你们对齐：这是"计划内、后续会补"，还是"需要我们自己适配"。
 
 ---
@@ -70,7 +70,7 @@ comm -12 <(2) <(1) | llvm-cxxfilt | sed 's/(.*//' | sort -u
 
 ### A 类：**Rust 内核已实现，只差 C ABI 出口**（加接口即可，工作量可控）
 
-| 能力 | Rust 内核证据（相对 `crates/openjiuwen-core/src`） |
+| 能力 | Rust 内核证据（相对 `crates/core/src`） |
 |---|---|
 | 资源注册（对应 `ResourceManager`） | `runner/resource.rs:275` `pub struct ResourceMgr` |
 | 工作流（对应 `Workflow`） | `workflow/workflow_config.rs:14` `WorkflowConfig`、`workflow_spec.rs:12` `WorkflowSpec`、`workflow/mod.rs:28` `trait WorkflowChunk` |

@@ -2,7 +2,7 @@
 
 ## Why
 
-`crates/openjiuwen-core/src/{graph,workflow}` 当前合计 **458 行**，是**接口薄壳**——只下沉了 session/runner 层需要的类型面，文件头注释自陈"引擎留 Java 薄壳"（引 `core-rust-sink` R-2/R-3）。
+`crates/core/src/{graph,workflow}` 当前合计 **458 行**，是**接口薄壳**——只下沉了 session/runner 层需要的类型面，文件头注释自陈"引擎留 Java 薄壳"（引 `core-rust-sink` R-2/R-3）。
 
 两件事使这个状态需要改变：
 
@@ -22,7 +22,7 @@
 |---|---|---|---|
 | **Python（实现来源）** | `openjiuwen/core/{graph,workflow}` | v0.1.19 | 70 文件 / 11262 行 |
 | Java（交叉验证） | `openjiuwen_src/.../core/{graph,workflow}` | v0.1.12 | 202 文件 / 21005 行 |
-| Rust（目标） | `crates/openjiuwen-core/src/{graph,workflow}` | — | 458 行骨架 |
+| Rust（目标） | `crates/core/src/{graph,workflow}` | — | 458 行骨架 |
 
 **以 Python 为准**，理由是 Java 存在**正确性级别的能力丢失**（已逐项核实）：
 
@@ -58,8 +58,8 @@
 
 | 项 | 影响 |
 |---|---|
-| `crates/openjiuwen-core/src/graph/` | 304 行 → 约 5000 行（含 `pregel/` 目录化） |
-| `crates/openjiuwen-core/src/workflow/` | 154 行 → 约 6000 行 |
+| `crates/core/src/graph/` | 304 行 → 约 5000 行（含 `pregel/` 目录化） |
+| `crates/core/src/workflow/` | 154 行 → 约 6000 行 |
 | `graph` 现有消费者（9 处 session/store） | `GraphStoreState` 结构化重构（`Value` newtype → 包 `GraphState` 6 字段），波及 `store/checkpoint/{mod,inmemory,persistence}.rs` |
 | `openjiuwen-capi` | 替换 BFS 简化执行器为真引擎 |
 | `openjiuwen-jni` | 新增 graph/workflow 桥 + Java 侧薄壳化 |

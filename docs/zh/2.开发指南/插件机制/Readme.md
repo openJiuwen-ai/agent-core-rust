@@ -8,10 +8,10 @@ OpenJiuwen Rust 提供可插拔的 **Context Engine** 与 **Tool Search** 能力
 
 **第一阶段（已完成）** 已迁入插件运行时基础设施：
 
-- 运行时模块：`crates/openjiuwen-core/src/plugin/`
+- 运行时模块：`crates/core/src/plugin/`
 - 配置文件：仓库根目录 `plugin.json` + `.openjiuwen.json`
 - 示例插件：仓库根目录 `plugins/`
-- 宿主演示：`crates/openjiuwen-core/examples/plugin_demo.rs`
+- 宿主演示：`crates/core/examples/plugin_demo.rs`
 
 **尚未接入**：`ReActAgent` / 内置 `ContextEngine` 的正式调用链、PyO3 / JNI 桥接。调试 core 与 jni 时**不需要**编译插件 crate。
 
@@ -64,7 +64,7 @@ jiuwen-rust/
 │   │   └── jiuwen/             # builtin rlib（jiuwen_ctx）
 │   └── tool_search/
 │       └── jiuwen/             # external cdylib（jiuwen_search）
-└── crates/openjiuwen-core/
+└── crates/core/
     ├── Cargo.toml              # dev-dependencies: jiuwen_ctx（仅 demo 用）
     ├── examples/plugin_demo.rs
     └── src/plugin/

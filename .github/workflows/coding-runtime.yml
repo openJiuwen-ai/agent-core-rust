@@ -92,7 +92,7 @@ jobs:
   # 编出，坏了在仓里看不见——本仓 OHOS 那条交叉线就曾静默断了两周才被发现。本 job 真编
   # `.so`，并对产物复跑三条**只能在设备侧生效的**断言：ELF machine 为 ARM aarch64、
   # 每条 PT_LOAD 段 ≥ 16 KB 对齐（Android 15+ 的 16 KB 页设备）、`JNI_OnLoad` 已导出
-  # （脚本：crates/openjiuwen-jni/scripts/android/assert-elf.sh，与 assemble-aar.sh 共用）。
+  # （脚本：crates/bindings/jni/scripts/android/assert-elf.sh，与 assemble-aar.sh 共用）。
   #
   # 首版**非阻断**（continue-on-error）：成本 = NDK ~700 MB 下载 + 一次 release 交叉编译，
   # 且 NDK 走网络下载是新增的失败源。跑几轮确认稳定（下载不抖、耗时可控）后撤掉这一行；

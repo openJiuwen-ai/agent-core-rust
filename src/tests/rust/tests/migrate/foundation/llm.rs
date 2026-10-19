@@ -477,7 +477,7 @@ mod model_config_tests {
     fn config_custom_headers() {
         // 生码演进适配：ModelClientConfig 的 custom_headers / with_custom_headers 已
         // 重命名为 headers / with_headers（1566c65 统一 wire 契约为 snake_case，
-        // 见 crates/openjiuwen-core/src/foundation/llm/model_request_config.rs）。
+        // 见 crates/core/src/models/model_request_config.rs）。
         let headers = serde_json::json!({"X-Test": "1", "X-Trace": "demo"});
         let cfg = ModelClientConfig::new("OpenAI", "sk-test", "http://localhost")
             .with_headers(headers);

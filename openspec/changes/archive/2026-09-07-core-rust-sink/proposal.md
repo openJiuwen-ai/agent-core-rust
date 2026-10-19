@@ -2,7 +2,7 @@
 
 ## Why
 
-`agent-core-rust` 的 `com.openjiuwen.core` 包(9 个模块 ~45k 行 java)当前是 Stage 1 从 cockpit 迁移的**纯 java 实现混合少量 rust JNI 桥接**:仅 9 个核心入口类(`Controller`/`Runner`/`ContextEngine`/`AgentSession`/`TaskScheduler`/`EventQueue`/`SysOperation`/`AgentSessionApi`/`AssistantMessageChunk`)通过 native 方法下沉 rust,其余 ~340 个类仍是 java 核心逻辑(`ReactLoop`/`AbilityManager`/`delegation`/`tool`/`rail`/`stream` 等)。而 rust 仓 `crates/openjiuwen-core/src` 已有 ~28k 行实现(`context_engine` 4661 / `foundation` 3628 / `session` 3447 / `runner` 2806 / `single_agent` 2337 / `controller` 2409 / `extension` 4663 / `sys_operation` 473 / `common` 625),与 java **双实现并存**。
+`agent-core-rust` 的 `com.openjiuwen.core` 包(9 个模块 ~45k 行 java)当前是 Stage 1 从 cockpit 迁移的**纯 java 实现混合少量 rust JNI 桥接**:仅 9 个核心入口类(`Controller`/`Runner`/`ContextEngine`/`AgentSession`/`TaskScheduler`/`EventQueue`/`SysOperation`/`AgentSessionApi`/`AssistantMessageChunk`)通过 native 方法下沉 rust,其余 ~340 个类仍是 java 核心逻辑(`ReactLoop`/`AbilityManager`/`delegation`/`tool`/`rail`/`stream` 等)。而 rust 仓 `crates/core/src` 已有 ~28k 行实现(`context_engine` 4661 / `foundation` 3628 / `session` 3447 / `runner` 2806 / `single_agent` 2337 / `controller` 2409 / `extension` 4663 / `sys_operation` 473 / `common` 625),与 java **双实现并存**。
 
 这与 "agent-core-rust = rust 核心 + java 薄接口" 的目标矛盾:java 侧保留大量核心逻辑,rust 侧已有对应实现却未通过 JNI 暴露给 java 调用。下沉 core 到 rust 可:消除双实现、**全部 java 能力(含 demo 当前未用的)收敛到 rust 作为唯一来源**、降低 jar 维护面、为后续 `com.openjiuwen.extensions` 下沉铺路(extensions 依赖 core)。
 
@@ -16,7 +16,7 @@
 
 ### 下沉模式
 
-参考已有 9 个 native 类(`JniRunner`/`JniController`/`JniContextEngine` bridge 模式):java 类保留 public API(方法签名/字段不变),方法体改调 native(rust 实现),通过 JNI bridge 类(`crates/openjiuwen-jni/src/jni_*.rs`)。POJO/数据类(如 `llm.schema` 消息类 `AssistantMessage`/`UserMessage`/`ToolCall`)**保留 java**(用户决策:不下沉 native,rust 侧通过 JNI 转换 java POJO <-> rust struct,见 design.md R-3)。
+参考已有 9 个 native 类(`JniRunner`/`JniController`/`JniContextEngine` bridge 模式):java 类保留 public API(方法签名/字段不变),方法体改调 native(rust 实现),通过 JNI bridge 类(`crates/bindings/jni/src/jni_*.rs`)。POJO/数据类(如 `llm.schema` 消息类 `AssistantMessage`/`UserMessage`/`ToolCall`)**保留 java**(用户决策:不下沉 native,rust 侧通过 JNI 转换 java POJO <-> rust struct,见 design.md R-3)。
 
 ### 下沉顺序(依赖底层先 + 循环依赖协调 + demo 用类保留接口)
 
@@ -62,9 +62,9 @@ rust 实现 + java native 桥接 + `mvn clean install -DskipTests`(rust jar 重�
 ## Impact
 
 - **agent-core-rust**(本仓唯一改动):
-  - `crates/openjiuwen-core/src/`:补全各模块 rust 实现(已有 ~28k 行基础,补 java 侧未桥接的核心逻辑)
-  - `crates/openjiuwen-jni/src/`:新增/扩展 JNI bridge(`JniCommon`/`JniFoundation`/`JniSingleAgent` 等,参考已有 `JniRunner`/`JniController`)
-  - `crates/openjiuwen-jni/java/com/openjiuwen/core/`:~340 个 java 类从纯实现改薄接口(保留 demo 105 类 public API);demo 不用的类(`sysop` 23 / `workflow` 2)保留 java 薄壳(不删,public API 委托 rust)
+  - `crates/core/src/`:补全各模块 rust 实现(已有 ~28k 行基础,补 java 侧未桥接的核心逻辑)
+  - `crates/bindings/jni/src/`:新增/扩展 JNI bridge(`JniCommon`/`JniFoundation`/`JniSingleAgent` 等,参考已有 `JniRunner`/`JniController`)
+  - `crates/bindings/jni/java/com/openjiuwen/core/`:~340 个 java 类从纯实现改薄接口(保留 demo 105 类 public API);demo 不用的类(`sysop` 23 / `workflow` 2)保留 java 薄壳(不删,public API 委托 rust)
 - **不在范围**:
   - `openjiuwen_demo`(不修改,仅 e2e 验证)
   - `com.openjiuwen.extensions`(依赖 core,core 下沉完成后独立 proposal)

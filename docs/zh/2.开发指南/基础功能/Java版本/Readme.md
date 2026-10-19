@@ -18,4 +18,4 @@ Java 门面位于 `com.openjiuwen.core.*` 包中。模型请求、流式合并�
 </dependency>
 ```
 
-开发仓库内的版本可能继续演进，请以 `crates/openjiuwen-jni/pom.xml` 中的当前版本为准。自行构建时，应先构建 Rust JNI 动态库，再通过 Maven 打包或安装 Java artifact；打包完整的 jar 会在运行时自动提取并加载其中的原生库。
+开发仓库内的版本可能继续演进，请以 `crates/bindings/jni/pom.xml` 中的当前版本为准。自行构建时，应先构建 Rust JNI 动态库，再通过 Maven 打包或安装 Java artifact；打包完整的 jar 会在运行时自动提取并加载其中的原生库。

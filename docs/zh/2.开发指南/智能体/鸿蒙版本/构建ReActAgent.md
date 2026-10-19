@@ -4,7 +4,7 @@
 
 本文以“天气查询助手”为例，展示在 HarmonyOS 应用里从 import 原生模块、创建 ReActAgent、注册工具到同步/流式调用的完整 ArkTS 组装过程。完成本示例后，你可以把天气工具替换为知识库检索、数据库查询或业务 HTTP 服务。
 
-> 本文面向的桥接层是 `crates/openjiuwen-napi`（NAPI 模块 `libjiuwenrust_napi.so`）。ArkTS 与 Rust 之间以 JSON 字符串为边界协议；所有方法都是同步阻塞返回。Rust 原生异步接口的写法请参见 [Rust 原生版本 构建ReActAgent](../Rust原生版本/构建ReActAgent.md)。
+> 本文面向的桥接层是 `crates/bindings/napi`（NAPI 模块 `libjiuwenrust_napi.so`）。ArkTS 与 Rust 之间以 JSON 字符串为边界协议；所有方法都是同步阻塞返回。Rust 原生异步接口的写法请参见 [Rust 原生版本 构建ReActAgent](../Rust原生版本/构建ReActAgent.md)。
 
 ## 应用设计流程
 
