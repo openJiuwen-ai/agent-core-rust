@@ -17,8 +17,7 @@
 //! `BaseWorkflow::auto_complete_abilities` needs the `LoopNodes` seam
 //! (`loop_comp.py:150`).
 //!
-//! The sub-package split is 1:1 with the Python files (same names) so the
-//! alignment table in `docs/align/graph_workflow_pairs.tsv` maps row for row.
+//! The sub-package split is 1:1 with the Python files (same names).
 
 pub mod callback;
 pub mod loop_comp;

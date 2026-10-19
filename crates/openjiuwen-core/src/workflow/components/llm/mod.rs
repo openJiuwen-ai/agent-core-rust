@@ -20,8 +20,7 @@
 //!   / [`ReActAgentCompConfig`] — a thin `ReActAgent` facade (the crate's only
 //!   `workflow → single_agent` consumer; see the structure rules §3/§4).
 //!
-//! The sub-package split is 1:1 with the Python files (same names) so the
-//! alignment table in `docs/align/graph_workflow_pairs.tsv` maps row for row.
+//! The sub-package split is 1:1 with the Python files (same names).
 
 pub mod intent_detection_comp;
 pub mod llm_comp;

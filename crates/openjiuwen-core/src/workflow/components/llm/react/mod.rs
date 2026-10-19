@@ -6,8 +6,7 @@
 //! [`ReActAgent`](crate::single_agent::react_agent::ReActAgent) as a workflow
 //! node, delegating both abilities to it.
 //!
-//! The sub-package split is 1:1 with the Python files (same names), so the
-//! alignment table in `docs/align/graph_workflow_pairs.tsv` maps row for row.
+//! The sub-package split is 1:1 with the Python files (same names).
 //!
 //! # Dependency note
 //!
