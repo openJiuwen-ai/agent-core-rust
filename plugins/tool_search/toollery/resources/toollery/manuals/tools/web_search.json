@@ -1,0 +1,31 @@
+{
+  "tool_name": "web_search",
+  "domain": "web",
+  "restricted": false,
+  "prompt_snippet": "Search the web for real-time information.",
+  "guidelines": [
+    "Include the current year in queries when looking for up-to-date documentation or events."
+  ],
+  "verified_proxy_queries": [
+    {
+      "proxy_id": "tool:web_search:q0",
+      "query_text": "search the internet for recent API documentation",
+      "verification_score": 0.94,
+      "passed_round_trip": true
+    },
+    {
+      "proxy_id": "tool:web_search:q1",
+      "query_text": "look up the latest version of a library",
+      "verification_score": 0.91,
+      "passed_round_trip": true
+    },
+    {
+      "proxy_id": "tool:web_search:q2",
+      "query_text": "find information about a specific error message online",
+      "verification_score": 0.89,
+      "passed_round_trip": true
+    }
+  ],
+  "manual_version": "1.0",
+  "source_hash": "c3d4e5f6a7b8"
+}

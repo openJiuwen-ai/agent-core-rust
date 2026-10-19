@@ -1,0 +1,36 @@
+{
+  "skill_name": "local-code-search",
+  "description": "Semantic search over the local codebase using indexed AST and grep.",
+  "when_to_use": "When the user asks to find code, locate definitions, or search for patterns in the workspace.",
+  "triggers": [
+    "find code",
+    "search function",
+    "locate class definition",
+    "where is this implemented"
+  ],
+  "runs_on": ["pc"],
+  "depends_on_tools": ["grep"],
+  "scope": "Local",
+  "verified_proxy_queries": [
+    {
+      "proxy_id": "skill:local-code-search:q0",
+      "query_text": "find where a function is defined in the project",
+      "verification_score": 0.93,
+      "passed_round_trip": true
+    },
+    {
+      "proxy_id": "skill:local-code-search:q1",
+      "query_text": "search for all usages of a class",
+      "verification_score": 0.90,
+      "passed_round_trip": true
+    },
+    {
+      "proxy_id": "skill:local-code-search:q2",
+      "query_text": "locate the implementation of an interface",
+      "verification_score": 0.88,
+      "passed_round_trip": true
+    }
+  ],
+  "manual_version": "1.0",
+  "source_hash": "f6a7b8c9d0e1"
+}
