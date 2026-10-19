@@ -13,6 +13,11 @@
           "installPath": "target/release/jiuwen_search.dll",
           "version": "0.1.0",
           "description": "External tool-search plugin (Java-style demo)"
+        },
+        "toollery": {
+          "installPath": "plugins/tool_search/toollery/target/release/toollery_search.dll",
+          "version": "0.1.0",
+          "description": "Toollery skill/tool shortlisting plugin (ported from TaiChu)"
         }
       },
       "memory": {

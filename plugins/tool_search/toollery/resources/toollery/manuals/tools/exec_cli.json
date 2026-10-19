@@ -1,0 +1,38 @@
+{
+  "tool_name": "exec_cli",
+  "domain": "device",
+  "restricted": true,
+  "prompt_snippet": "Execute a CLI command on the user's device.",
+  "guidelines": [
+    "This tool is restricted; it requires skill authorisation before use.",
+    "Always confirm destructive device operations with the user."
+  ],
+  "verified_proxy_queries": [
+    {
+      "proxy_id": "tool:exec_cli:q0",
+      "query_text": "run a command on the user phone",
+      "verification_score": 0.92,
+      "passed_round_trip": true
+    },
+    {
+      "proxy_id": "tool:exec_cli:q1",
+      "query_text": "execute an adb command on the connected device",
+      "verification_score": 0.89,
+      "passed_round_trip": true
+    },
+    {
+      "proxy_id": "tool:exec_cli:q2",
+      "query_text": "launch an application on the device via command line",
+      "verification_score": 0.87,
+      "passed_round_trip": true
+    },
+    {
+      "proxy_id": "tool:exec_cli:q3",
+      "query_text": "install an APK on the phone",
+      "verification_score": 0.85,
+      "passed_round_trip": true
+    }
+  ],
+  "manual_version": "1.0",
+  "source_hash": "e5f6a7b8c9d0"
+}
