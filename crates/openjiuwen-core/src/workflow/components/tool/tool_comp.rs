@@ -558,12 +558,12 @@ mod tests {
     #[async_trait]
     impl Tool for FakeTool {
         fn card(&self) -> &ToolCard {
-            // A card is required by the trait but never read by the component
-            // (the port's `Tool::invoke` carries no card interpolation).
-            unimplemented!("the component never reads the card")
+            // The timeout wrapper reads the card for the tool name/timeout.
+            static CARD: std::sync::OnceLock<ToolCard> = std::sync::OnceLock::new();
+            CARD.get_or_init(|| ToolCard::new("fake-tool", "fake", "fake tool"))
         }
 
-        async fn invoke(&self, inputs: Value) -> Result<Value, BaseError> {
+        async fn invoke_inner(&self, inputs: Value) -> Result<Value, BaseError> {
             *self.seen.lock().expect("lock") = Some(inputs);
             match self.result.lock().expect("lock").take() {
                 Some(result) => result,

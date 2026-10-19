@@ -433,7 +433,7 @@ impl Tool for McpTool {
         Some(self)
     }
 
-    async fn invoke(&self, inputs: serde_json::Value) -> Result<serde_json::Value, BaseError> {
+    async fn invoke_inner(&self, inputs: serde_json::Value) -> Result<serde_json::Value, BaseError> {
         // Schema-validate/format inputs against the card's input_params when
         // non-empty — mirrors Java McpTool.invoke's
         // SchemaUtils.formatWithSchema(arguments, inputParams).
@@ -467,7 +467,7 @@ impl Tool for McpTool {
         Ok(serde_json::json!({ "result": result.into_string() }))
     }
 
-    async fn invoke_as_stream(
+    async fn invoke_as_stream_inner(
         &self,
         _inputs: serde_json::Value,
     ) -> Vec<Result<serde_json::Value, BaseError>> {

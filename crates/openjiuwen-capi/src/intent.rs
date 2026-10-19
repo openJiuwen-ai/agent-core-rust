@@ -59,7 +59,7 @@ impl Tool for IntentTool {
         &self.card
     }
 
-    async fn invoke(&self, inputs: serde_json::Value) -> Result<serde_json::Value, BaseError> {
+    async fn invoke_inner(&self, inputs: serde_json::Value) -> Result<serde_json::Value, BaseError> {
         // Mirror IntentCustomClient::InvokeTool: intentName + intentParam,
         // then only the optional fields that were present at registration.
         let mut payload = serde_json::json!({});

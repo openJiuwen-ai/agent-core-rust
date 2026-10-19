@@ -45,3 +45,21 @@ cargo test --locked -p openjiuwen-core context_engine::
 cargo test --locked -p openjiuwen-harness --features test-support
 (cd ../jiuwenswarm-rust && cargo test --locked -p swarm-app --features dev-fixtures)
 ```
+
+## 2026-10-19：Tool trait 统一超时（有意 breaking）
+
+为消除回调工具（尤其是 NAPI/Promise）永不 settle 导致的挂起，`Tool` trait 改为：
+
+- 新增必需方法 `invoke_inner`；`invoke` 变为有默认实现的超时包装。
+- `invoke_as_stream` 拆分为 `invoke_as_stream_inner` + 超时包装。
+- `ToolCard` 新增可选字段 `timeout_ms`（`0` 表示不限时）。
+- 新增 `StatusCode::ToolExecutionTimeout`（182012）、`DEFAULT_TOOL_TIMEOUT`（600s）、
+  `with_tool_timeout`。
+
+本次 `public-api-audit` 结果：24 项 breaking（集中在各 `impl Tool::invoke` /
+`invoke_as_stream` 改名、`ToolCard` 字段与 `Tool::invoke` 由 required 变 provided）和
+27 项 additions（`invoke_inner` / `invoke_as_stream_inner` / `invoke_timeout` /
+`with_tool_timeout` / `DEFAULT_TOOL_TIMEOUT`）。
+
+影响面：Java / NAPI / C / Python 的 FFI 接口与导出符号不变；仅 Rust 侧 `Tool` 实现方需要把
+`invoke` 改名为 `invoke_inner`（流式实现改 `invoke_as_stream_inner`）。`jiuwen-va` 已同批更新。

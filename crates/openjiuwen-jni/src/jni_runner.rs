@@ -402,7 +402,12 @@ pub extern "system" fn runner_native_add_callback_tool(
         .get("input_params")
         .cloned()
         .unwrap_or(serde_json::Value::Object(serde_json::Map::new()));
+    let timeout_ms = tc_value.get("timeout_ms").and_then(|v| v.as_u64());
     let card = ToolCard::new(tool_id, tool_name, tool_desc).with_params(params);
+    let card = match timeout_ms {
+        Some(ms) => card.with_timeout_ms(ms),
+        None => card,
+    };
 
     let gref = match env.new_global_ref(&callback) {
         Ok(g) => g,
@@ -555,7 +560,7 @@ mod tests {
         fn card(&self) -> &ToolCard {
             &self.card
         }
-        async fn invoke(&self, inputs: serde_json::Value) -> Result<serde_json::Value, BaseError> {
+        async fn invoke_inner(&self, inputs: serde_json::Value) -> Result<serde_json::Value, BaseError> {
             Ok(inputs)
         }
     }

@@ -74,7 +74,7 @@ export function agentStream(
 export function agentAddCallbackTool(
   agentId: string,
   toolCardJson: string,
-  arkTsFn: (inputsJson: string) => string,
+  arkTsFn: (inputsJson: string) => string | Promise<string>,
 ): string;
 
 // ---- model (custom-model callback bridge) ----
@@ -123,7 +123,7 @@ export function runnerRunAgent(agentId: string, inputsJson: string, sessionId?: 
 export function runnerRunAgentStreaming(agentId: string, inputsJson: string, sessionId?: string): string;
 export function runnerGenerateWorkflowKey(workflowId: string, workflowVersion?: string): string;
 export function runnerAddCallbackTool(
-  arkTsFn: (inputsJson: string) => string,
+  arkTsFn: (inputsJson: string) => string | Promise<string>,
   toolCardJson: string,
   tag: string,
 ): string;

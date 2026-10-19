@@ -259,6 +259,7 @@ pub enum StatusCode {
     ToolCardInvalid,
     ToolStreamNotSupported,
     ToolInvokeNotSupported,
+    ToolExecutionTimeout,
     ToolExecutionError,
     ToolRestfulApiCardConfigInvalid,
     ToolRestfulApiExecutionTimeout,
@@ -551,6 +552,7 @@ impl StatusCode {
             StatusCode::ToolCardInvalid => 182000,
             StatusCode::ToolStreamNotSupported => 182010,
             StatusCode::ToolInvokeNotSupported => 182011,
+            StatusCode::ToolExecutionTimeout => 182012,
             StatusCode::ToolExecutionError => 182100,
             StatusCode::ToolRestfulApiCardConfigInvalid => 182100,
             StatusCode::ToolRestfulApiExecutionTimeout => 182101,
@@ -983,6 +985,7 @@ impl StatusCode {
             StatusCode::ToolCardInvalid => "TOOL_CARD_INVALID",
             StatusCode::ToolStreamNotSupported => "TOOL_STREAM_NOT_SUPPORTED",
             StatusCode::ToolInvokeNotSupported => "TOOL_INVOKE_NOT_SUPPORTED",
+            StatusCode::ToolExecutionTimeout => "TOOL_EXECUTION_TIMEOUT",
             StatusCode::ToolExecutionError => "TOOL_EXECUTION_ERROR",
             StatusCode::ToolRestfulApiCardConfigInvalid => "TOOL_RESTFUL_API_CARD_CONFIG_INVALID",
             StatusCode::ToolRestfulApiExecutionTimeout => "TOOL_RESTFUL_API_EXECUTION_TIMEOUT",
@@ -1283,6 +1286,7 @@ impl StatusCode {
             StatusCode::ToolCardInvalid => "card is invalid, card={card}, error='{reason}'",
             StatusCode::ToolStreamNotSupported => "stream is not support, card={card}",
             StatusCode::ToolInvokeNotSupported => "invoke is not support, card={card}",
+            StatusCode::ToolExecutionTimeout => "tool execution timed out, tool card={card}, timeout={timeout_ms}ms",
             StatusCode::ToolExecutionError => "tool execution error, tool card={card}, reason={reason}",
             StatusCode::ToolRestfulApiCardConfigInvalid => "config failed, {reason}",
             StatusCode::ToolRestfulApiExecutionTimeout => "execute {method} failed, request is timeout, timeout={timeout}s, card=[{card}]",
@@ -1355,6 +1359,7 @@ impl StatusCode {
                 | StatusCode::AgentControllerEventHandlerError
                 | StatusCode::ModelCallFailed
                 | StatusCode::ToolExecutionError
+                | StatusCode::ToolExecutionTimeout
                 | StatusCode::SysOperationError
                 | StatusCode::RunnerRunAgentError
                 | StatusCode::RemoteAgentExecutionError
@@ -1994,6 +1999,7 @@ mod tests {
         assert_eq!(StatusCode::Error.code(), -1);
         assert_eq!(StatusCode::ModelServiceConfigError.code(), 181000);
         assert_eq!(StatusCode::ToolExecutionError.code(), 182100);
+        assert_eq!(StatusCode::ToolExecutionTimeout.code(), 182012);
     }
 
     #[test]
@@ -2003,6 +2009,10 @@ mod tests {
             StatusCode::ModelProviderInvalid.name(),
             "MODEL_PROVIDER_INVALID"
         );
+        assert_eq!(
+            StatusCode::ToolExecutionTimeout.name(),
+            "TOOL_EXECUTION_TIMEOUT"
+        );
     }
 
     #[test]
@@ -2011,6 +2021,7 @@ mod tests {
         assert!(!StatusCode::Success.errmsg().is_empty());
         assert!(!StatusCode::ModelCallFailed.errmsg().is_empty());
         assert!(!StatusCode::ToolExecutionError.errmsg().is_empty());
+        assert!(!StatusCode::ToolExecutionTimeout.errmsg().is_empty());
         // rust-only variants carry the short descriptions we assigned
         assert_eq!(StatusCode::RunnerError.errmsg(), "runner error");
         assert_eq!(StatusCode::ConfigError.errmsg(), "configuration error");

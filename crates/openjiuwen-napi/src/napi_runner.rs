@@ -53,7 +53,12 @@ pub(crate) fn parse_runner_tool_card(tc_str: &str) -> ToolCard {
         .get("input_params")
         .cloned()
         .unwrap_or(serde_json::Value::Object(serde_json::Map::new()));
-    ToolCard::new(tool_id, tool_name, tool_desc).with_params(params)
+    let timeout_ms = tc_value.get("timeout_ms").and_then(|v| v.as_u64());
+    let card = ToolCard::new(tool_id, tool_name, tool_desc).with_params(params);
+    match timeout_ms {
+        Some(ms) => card.with_timeout_ms(ms),
+        None => card,
+    }
 }
 
 // ============================================================
@@ -129,7 +134,7 @@ mod register_callback_tool_tests {
         fn card(&self) -> &ToolCard {
             &self.card
         }
-        async fn invoke(&self, inputs: serde_json::Value) -> Result<serde_json::Value, BaseError> {
+        async fn invoke_inner(&self, inputs: serde_json::Value) -> Result<serde_json::Value, BaseError> {
             Ok(inputs)
         }
     }

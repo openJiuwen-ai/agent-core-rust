@@ -560,14 +560,14 @@ impl Tool for AsyncMcpTool {
         Some(&self.handle)
     }
 
-    async fn invoke(&self, inputs: Value) -> Result<Value, BaseError> {
+    async fn invoke_inner(&self, inputs: Value) -> Result<Value, BaseError> {
         // No-kwargs path == direct tools/call (mirrors java invoke with an
         // empty kwargs map: no task config -> `requiresTaskMode` checks the
         // card + `force_mcp_tasks` only).
         invoke_mcp_task_tool(&self.handle, inputs, AsyncTaskKwargs::default()).await
     }
 
-    async fn invoke_as_stream(&self, _inputs: Value) -> Vec<Result<Value, BaseError>> {
+    async fn invoke_as_stream_inner(&self, _inputs: Value) -> Vec<Result<Value, BaseError>> {
         vec![Err(build_error(
             StatusCode::ToolStreamNotSupported,
             format!("card={}", self.handle.card.base.name()),

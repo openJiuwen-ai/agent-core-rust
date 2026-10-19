@@ -79,7 +79,7 @@ impl Tool for JniCallbackTool {
         &self.card
     }
 
-    async fn invoke(&self, inputs: serde_json::Value) -> Result<serde_json::Value, BaseError> {
+    async fn invoke_inner(&self, inputs: serde_json::Value) -> Result<serde_json::Value, BaseError> {
         // Use spawn_blocking (not block_in_place): A2A / remote tools can hold
         // the Java callback for many seconds. block_in_place pins the current
         // tokio worker, so duplex_native_stream_cb's drain task cannot pull
