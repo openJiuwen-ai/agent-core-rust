@@ -11,6 +11,7 @@
 | 使用方式 | 入口文档 | 适用读者 | 接口形式 |
 | --- | --- | --- | --- |
 | 原生 Rust | [OpenJiuwen Rust API 文档](<OpenJiuwen Rust API 文档.md>) | 直接依赖 `openjiuwen-core` 的 Rust 应用开发者 | Rust 模块、结构体、trait、异步函数和 Stream |
+| 全量索引 | [OpenJiuwen Rust API 对外接口完整索引](<OpenJiuwen Rust API 对外接口完整索引.md>) | 需要按当前源码位置查找全部外部接口/数据结构的开发者 | 由 `docs/api` 的 84 条外部条目整理（源码位置 + 说明） |
 | Java/JNI | [OpenJiuwen Rust API（JNI）文档](<OpenJiuwen Rust API (JNI) 文档.md>) | Java、Android 或其他 JVM 宿主开发者 | `com.openjiuwen.*` Java 类、公开方法及跨语言调用约定 |
 
 两份文档描述同一个 Rust Core，但面向不同调用边界，接口名称、所有权模型和生命周期管理方式不能直接混用。

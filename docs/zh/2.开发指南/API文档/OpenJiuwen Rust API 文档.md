@@ -2,6 +2,8 @@
 
 本文面向直接依赖 `openjiuwen-core` 的 Rust 应用。文中的路径均为 Rust 模块路径，接口以当前仓库的公开项为准。示例默认使用 Rust 1.86、Tokio 异步运行时和 `serde_json`。
 
+> 完整的外部接口 / 数据结构索引见 [OpenJiuwen Rust API 对外接口完整索引](<OpenJiuwen Rust API 对外接口完整索引.md>)（由 `docs/api` 的 84 条外部条目整理，源码位置按当前代码对齐）。
+
 依赖示例：
 
 ```toml
