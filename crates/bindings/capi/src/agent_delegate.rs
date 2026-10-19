@@ -20,7 +20,7 @@ use async_trait::async_trait;
 use openjiuwen_core::common::TagMatchStrategy;
 use openjiuwen_core::common::exception::{build_error, BaseError, StatusCode};
 use openjiuwen_core::runner::Runner;
-use openjiuwen_core::tools::{Tool, ToolCard, ToolSessionChannel};
+use openjiuwen_core::tools::{with_tool_timeout, Tool, ToolCard, ToolSessionChannel};
 
 use crate::abi::OpenJiuwenJsonCallFn;
 
@@ -41,7 +41,7 @@ impl Tool for AgentDelegateTool {
         &self.card
     }
 
-    async fn invoke(&self, inputs: serde_json::Value) -> Result<serde_json::Value, BaseError> {
+    async fn invoke_inner(&self, inputs: serde_json::Value) -> Result<serde_json::Value, BaseError> {
         let execute_fn = self.execute_fn;
         let userdata = crate::model_provider::SendUserData(self.userdata);
         let text = tokio::task::spawn_blocking(move || {
@@ -72,12 +72,18 @@ impl Tool for AgentDelegateTool {
     ) -> Result<serde_json::Value, BaseError> {
         let execute_fn = self.execute_fn;
         let userdata = crate::model_provider::SendUserData(self.userdata);
-        let text = crate::callback_tool::run_blocking_with_channel(channel, move || {
-            crate::model_provider::call_host_blocking(execute_fn, userdata, &inputs).map_err(
-                |message| {
-                    build_error(StatusCode::Error, format!("sub-agent delegation failed: {message}"))
-                },
-            )
+        let text = with_tool_timeout(self.invoke_timeout(), self.card().name(), async move {
+            crate::callback_tool::run_blocking_with_channel(channel, move || {
+                crate::model_provider::call_host_blocking(execute_fn, userdata, &inputs).map_err(
+                    |message| {
+                        build_error(
+                            StatusCode::Error,
+                            format!("sub-agent delegation failed: {message}"),
+                        )
+                    },
+                )
+            })
+            .await
         })
         .await?;
         match serde_json::from_str::<serde_json::Value>(&text) {

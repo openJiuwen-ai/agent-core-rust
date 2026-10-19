@@ -6,6 +6,17 @@
 //! the same reverse-wait (Rust waits for ArkTS) that the stream path uses in
 //! the forward direction.
 //!
+//! # Return contract
+//!
+//! The ArkTS callback may return either:
+//! - a **JSON string** (the original contract), consumed synchronously, or
+//! - a **`Promise<string>`** — native `then(onFulfilled, onRejected)` handlers
+//!   are attached and the awaiting `invoke` resolves when the promise settles.
+//!
+//! A promise only settles once the ArkTS event loop turns, so the D5 constraint
+//! below still applies: this works on the asynchronous `stream` path, not on
+//! the synchronous `invoke` path (where the main thread sits in `block_on`).
+//!
 //! # Why tsfn + oneshot (and what that means for the caller)
 //!
 //! JNI lets a worker thread `attach` to the JVM and synchronously call the
@@ -88,7 +99,12 @@ pub(crate) fn parse_callback_tool_card(tc_str: &str) -> ToolCard {
         .get("input_params")
         .cloned()
         .unwrap_or(serde_json::Value::Object(serde_json::Map::new()));
-    ToolCard::new(tool_id, tool_name, tool_desc).with_params(params)
+    let timeout_ms = tc_value.get("timeout_ms").and_then(|v| v.as_u64());
+    let card = ToolCard::new(tool_id, tool_name, tool_desc).with_params(params);
+    match timeout_ms {
+        Some(ms) => card.with_timeout_ms(ms),
+        None => card,
+    }
 }
 
 // ============================================================
@@ -101,9 +117,10 @@ pub(crate) mod napi_callback_tool_surface {
 
 use super::*;
 use crate::{
-    napi_call_function, napi_call_threadsafe_function, napi_create_threadsafe_function,
-    napi_create_string_utf8, napi_get_global, napi_status,
-    napi_threadsafe_function_call_mode, napi_value, napi_env, c_void,
+    napi_call_function, napi_call_threadsafe_function, napi_create_function,
+    napi_create_threadsafe_function, napi_create_string_utf8, napi_get_cb_info,
+    napi_get_global, napi_get_named_property, napi_get_undefined, napi_is_promise,
+    napi_status, napi_threadsafe_function_call_mode, napi_value, napi_env, c_void,
     napi_release_threadsafe_function, napi_threadsafe_function_release_mode, napi_callback_info,
     NapiThreadsafeFunction, NAPI_AUTO_LENGTH,
 };
@@ -179,9 +196,13 @@ pub unsafe extern "C" fn add_callback_tool_cb(
 }
 
 /// The tsfn `call_js_cb`: runs on the ArkTS main thread. Rebuilds the
-/// `ToolInvokePayload` from `data`, calls ArkTS `callback(inputsJson)`, parses
-/// the returned JSON string, and sends it back through the oneshot. Frees the
-/// box (single owner).
+/// `ToolInvokePayload` from `data`, calls ArkTS `callback(inputsJson)`, and
+/// resolves the oneshot with the result. Frees the box (single owner).
+///
+/// The callback may return either a JSON string (the original contract) or a
+/// `Promise<string>`. A promise is settled asynchronously: native handlers are
+/// attached via `promise.then(...)` and the oneshot resolves when it settles,
+/// so a long-running ArkTS callback does not need the Rust side to block.
 unsafe extern "C" fn tool_call_js_cb(
     env: napi_env,
     js_callback: napi_value,
@@ -191,10 +212,11 @@ unsafe extern "C" fn tool_call_js_cb(
     if data.is_null() {
         return;
     }
-    let payload = Box::from_raw(data as *mut ToolInvokePayload);
+    let ToolInvokePayload { inputs_json, tx } =
+        *Box::from_raw(data as *mut ToolInvokePayload);
 
     // Build the inputs string arg.
-    let inputs_val = make_string(env, &payload.inputs_json);
+    let inputs_val = make_string(env, &inputs_json);
 
     // Call ArkTS `callback(inputsJson)`. `recv` = global object.
     let mut global: napi_value = std::ptr::null_mut();
@@ -203,16 +225,173 @@ unsafe extern "C" fn tool_call_js_cb(
     let argv = [inputs_val];
     let call_st = napi_call_function(env, global, js_callback, argv.len(), argv.as_ptr(), &mut result);
 
-    // Extract the result: ArkTS returns a JSON string of the tool result.
-    let result_value = if call_st == crate::napi_status::ok && !result.is_null() {
-        let result_str = crate::napi_helpers::extract_string(env, result);
-        serde_json::from_str(&result_str).unwrap_or(serde_json::Value::Null)
+    if call_st != napi_status::ok || result.is_null() {
+        let _ = tx.send(Ok(serde_json::Value::Null));
+        return;
+    }
+
+    // Promise-returning callback: resolve the oneshot when it settles.
+    let mut is_promise = false;
+    if napi_is_promise(env, result, &mut is_promise) == napi_status::ok && is_promise {
+        attach_promise_handlers(env, result, tx);
+        return;
+    }
+
+    // Plain string-returning callback (the original contract).
+    let result_str = crate::napi_helpers::extract_string(env, result);
+    let result_value = serde_json::from_str(&result_str).unwrap_or(serde_json::Value::Null);
+    let _ = tx.send(Ok(result_value));
+}
+
+/// Heap payload shared by the two Promise settlement handlers. A Promise
+/// settles exactly once, so exactly one handler runs and reclaims this box.
+struct PromiseCompletion {
+    tx: tokio::sync::oneshot::Sender<Result<serde_json::Value, BaseError>>,
+}
+
+/// Attach native `then(onFulfilled, onRejected)` handlers to `promise`.
+///
+/// If attaching fails, the box is still ours: reclaim it and resolve the
+/// sender with an error, so the awaiting `invoke` never hangs.
+unsafe fn attach_promise_handlers(
+    env: napi_env,
+    promise: napi_value,
+    tx: tokio::sync::oneshot::Sender<Result<serde_json::Value, BaseError>>,
+) {
+    let completion = Box::into_raw(Box::new(PromiseCompletion { tx }));
+
+    let mut on_ok: napi_value = std::ptr::null_mut();
+    let mut on_err: napi_value = std::ptr::null_mut();
+    let created_ok = napi_create_function(
+        env,
+        b"openjiuwenOnFulfilled\0".as_ptr() as *const c_char,
+        NAPI_AUTO_LENGTH,
+        promise_on_fulfilled,
+        completion as *mut c_void,
+        &mut on_ok,
+    );
+    let created_err = napi_create_function(
+        env,
+        b"openjiuwenOnRejected\0".as_ptr() as *const c_char,
+        NAPI_AUTO_LENGTH,
+        promise_on_rejected,
+        completion as *mut c_void,
+        &mut on_err,
+    );
+
+    let mut then_fn: napi_value = std::ptr::null_mut();
+    let got_then = napi_get_named_property(
+        env,
+        promise,
+        b"then\0".as_ptr() as *const c_char,
+        &mut then_fn,
+    );
+
+    let attached = created_ok == napi_status::ok
+        && created_err == napi_status::ok
+        && got_then == napi_status::ok
+        && {
+            let mut ignored: napi_value = std::ptr::null_mut();
+            let args = [on_ok, on_err];
+            napi_call_function(env, promise, then_fn, args.len(), args.as_ptr(), &mut ignored)
+                == napi_status::ok
+        };
+
+    if !attached {
+        // Neither handler can run; we still own the box.
+        let recovered = Box::from_raw(completion);
+        let _ = recovered.tx.send(Err(build_error(
+            StatusCode::ToolExecutionError,
+            "Callback tool: failed to attach promise handlers",
+        )));
+    }
+}
+
+/// `promise.then` onFulfilled: parse the resolved JSON string and resolve the
+/// awaiting `invoke`. Reclaims the shared completion box.
+unsafe extern "C" fn promise_on_fulfilled(
+    env: napi_env,
+    info: napi_callback_info,
+) -> napi_value {
+    let (data, argv, argc) = read_callback_args(env, info, 1);
+    if data.is_null() {
+        return undefined_value(env);
+    }
+    let completion = Box::from_raw(data as *mut PromiseCompletion);
+    let value = if argc >= 1 && !argv[0].is_null() {
+        let resolved = crate::napi_helpers::extract_string(env, argv[0]);
+        serde_json::from_str(&resolved).unwrap_or(serde_json::Value::Null)
     } else {
         serde_json::Value::Null
     };
+    let _ = completion.tx.send(Ok(value));
+    undefined_value(env)
+}
 
-    let _ = payload.tx.send(Ok(result_value));
-    // payload dropped here — frees tx + inputs_json.
+/// `promise.then` onRejected: surface the rejection as a tool execution error
+/// so the awaiting `invoke` fails instead of hanging.
+unsafe extern "C" fn promise_on_rejected(
+    env: napi_env,
+    info: napi_callback_info,
+) -> napi_value {
+    let (data, argv, argc) = read_callback_args(env, info, 1);
+    if data.is_null() {
+        return undefined_value(env);
+    }
+    let completion = Box::from_raw(data as *mut PromiseCompletion);
+    let mut message = String::new();
+    if argc >= 1 && !argv[0].is_null() {
+        // A string rejection is used verbatim; an `Error` object is not a
+        // string, so fall back to its `message` property.
+        message = crate::napi_helpers::extract_string(env, argv[0]);
+        if message.is_empty() {
+            let mut message_val: napi_value = std::ptr::null_mut();
+            let got_message = napi_get_named_property(
+                env,
+                argv[0],
+                b"message\0".as_ptr() as *const c_char,
+                &mut message_val,
+            );
+            if got_message == napi_status::ok && !message_val.is_null() {
+                message = crate::napi_helpers::extract_string(env, message_val);
+            }
+        }
+    }
+    if message.is_empty() {
+        message = "ArkTS callback promise rejected".to_string();
+    }
+    let _ = completion
+        .tx
+        .send(Err(build_error(StatusCode::ToolExecutionError, message)));
+    undefined_value(env)
+}
+
+/// Read `(data, argv, argc)` out of a NAPI callback invocation.
+unsafe fn read_callback_args(
+    env: napi_env,
+    info: napi_callback_info,
+    max_args: usize,
+) -> (*mut c_void, Vec<napi_value>, usize) {
+    let mut data: *mut c_void = std::ptr::null_mut();
+    let mut argv: Vec<napi_value> = vec![std::ptr::null_mut(); max_args];
+    let mut argc: usize = max_args;
+    let mut this_arg: napi_value = std::ptr::null_mut();
+    let _ = napi_get_cb_info(
+        env,
+        info,
+        &mut argc,
+        argv.as_mut_ptr(),
+        &mut this_arg,
+        &mut data,
+    );
+    (data, argv, argc)
+}
+
+/// Return the JS `undefined` value (callback handlers must return something).
+unsafe fn undefined_value(env: napi_env) -> napi_value {
+    let mut out: napi_value = std::ptr::null_mut();
+    let _ = napi_get_undefined(env, &mut out);
+    out
 }
 
 /// Create a NAPI string value (thin wrapper — returns null on failure).
@@ -303,7 +482,7 @@ impl Tool for NapiCallbackTool {
         &self.card
     }
 
-    async fn invoke(&self, inputs: serde_json::Value) -> Result<serde_json::Value, BaseError> {
+    async fn invoke_inner(&self, inputs: serde_json::Value) -> Result<serde_json::Value, BaseError> {
         // Enqueue the call on the tsfn and wait for the main thread to invoke
         // ArkTS. `await` on the oneshot yields the current tokio worker (does
         // NOT pin it) — this is the reverse direction of the stream path.

@@ -58,7 +58,7 @@ A `NapiCallbackTool` SHALL implement `openjiuwen_core::foundation::tool::Tool`, 
 #### Scenario: callback tool invoke returns the ArkTS result
 
 - **WHEN** the ReAct loop executes a callback tool whose ArkTS function returns `{"result": 42}`
-- **THEN** `NapiCallbackTool::invoke` SHALL resolve to that JSON value, routed via the threadsafe function + oneshot round-trip
+- **THEN** `NapiCallbackTool::invoke_inner` SHALL resolve to that JSON value, routed via the threadsafe function + oneshot round-trip; the provided `Tool::invoke` wrapper enforces the tool timeout (default 600s, `timeout_ms` configurable)
 
 #### Scenario: no agent lock held across the callback round-trip
 

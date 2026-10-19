@@ -86,6 +86,47 @@ impl LocalFunction {
         }
         Ok(inputs)
     }
+
+    /// Run the synchronous handler on the blocking pool so the async wrapper
+    /// can enforce a timeout. Falls back to inline execution when no Tokio
+    /// runtime is available (non-Tokio tests/hosts).
+    async fn run_handler(
+        &self,
+        validated: serde_json::Value,
+    ) -> Result<serde_json::Value, BaseError> {
+        match &self.handler {
+            LocalFunctionHandler::Simple(h) => {
+                let h = Arc::clone(h);
+                match tokio::runtime::Handle::try_current() {
+                    Ok(handle) => handle
+                        .spawn_blocking(move || h(validated))
+                        .await
+                        .map_err(|e| {
+                            build_error(
+                                StatusCode::ToolExecutionError,
+                                format!("LocalFunction handler join failed: {e}"),
+                            )
+                        })?,
+                    Err(_) => h(validated),
+                }
+            }
+            LocalFunctionHandler::Context(h) => {
+                let h = Arc::clone(h);
+                match tokio::runtime::Handle::try_current() {
+                    Ok(handle) => handle
+                        .spawn_blocking(move || h(validated, serde_json::Value::Null))
+                        .await
+                        .map_err(|e| {
+                            build_error(
+                                StatusCode::ToolExecutionError,
+                                format!("LocalFunction handler join failed: {e}"),
+                            )
+                        })?,
+                    Err(_) => h(validated, serde_json::Value::Null),
+                }
+            }
+        }
+    }
 }
 
 /// Human-readable kind name for a serde_json::Value (for error messages).
@@ -106,19 +147,16 @@ impl Tool for LocalFunction {
         &self.card
     }
 
-    async fn invoke(&self, inputs: serde_json::Value) -> Result<serde_json::Value, BaseError> {
+    async fn invoke_inner(&self, inputs: serde_json::Value) -> Result<serde_json::Value, BaseError> {
         let validated = self.validate_inputs(inputs)?;
-        match &self.handler {
-            LocalFunctionHandler::Simple(h) => h(validated),
-            LocalFunctionHandler::Context(h) => h(validated, serde_json::Value::Null),
-        }
+        self.run_handler(validated).await
     }
 
     /// Streaming dispatch — mirrors Java `LocalFunction.stream`:
     /// - array result -> one chunk per element
     /// - non-array result -> `ToolStreamNotSupported` (the handler is not a
     ///   streaming function)
-    async fn invoke_as_stream(
+    async fn invoke_as_stream_inner(
         &self,
         inputs: serde_json::Value,
     ) -> Vec<Result<serde_json::Value, BaseError>> {
@@ -126,10 +164,7 @@ impl Tool for LocalFunction {
             Ok(v) => v,
             Err(e) => return vec![Err(e)],
         };
-        let result = match &self.handler {
-            LocalFunctionHandler::Simple(h) => h(validated),
-            LocalFunctionHandler::Context(h) => h(validated, serde_json::Value::Null),
-        };
+        let result = self.run_handler(validated).await;
         match result {
             Ok(serde_json::Value::Array(items)) => items.into_iter().map(Ok).collect(),
             Ok(other) => vec![Err(build_error(

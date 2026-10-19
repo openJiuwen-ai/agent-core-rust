@@ -60,12 +60,12 @@ impl Tool for StubTool {
         &self.card
     }
 
-    async fn invoke(&self, inputs: Value) -> Result<Value, BaseError> {
+    async fn invoke_inner(&self, inputs: Value) -> Result<Value, BaseError> {
         self.recorded_inputs.lock().unwrap().push(inputs.clone());
         Ok(self.invoke_result.lock().unwrap().clone())
     }
 
-    async fn invoke_as_stream(&self, _inputs: Value) -> Vec<Result<Value, BaseError>> {
+    async fn invoke_as_stream_inner(&self, _inputs: Value) -> Vec<Result<Value, BaseError>> {
         if let Some(e) = self.stream_error.lock().unwrap().clone() {
             return vec![Err(build_error(StatusCode::Error, e))];
         }

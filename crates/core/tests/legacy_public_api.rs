@@ -22,7 +22,7 @@ impl Tool for LegacyTool {
     fn card(&self) -> &ToolCard {
         &self.0
     }
-    async fn invoke(&self, value: Value) -> Result<Value, BaseError> {
+    async fn invoke_inner(&self, value: Value) -> Result<Value, BaseError> {
         Ok(value)
     }
 }

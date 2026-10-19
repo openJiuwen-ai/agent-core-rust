@@ -2854,7 +2854,7 @@ mod coding_execution_tests {
         fn card(&self) -> &ToolCard {
             &self.card
         }
-        async fn invoke(&self, args: serde_json::Value) -> Result<serde_json::Value, BaseError> {
+        async fn invoke_inner(&self, args: serde_json::Value) -> Result<serde_json::Value, BaseError> {
             self.writes.lock().unwrap().push(args.clone());
             Ok(args)
         }

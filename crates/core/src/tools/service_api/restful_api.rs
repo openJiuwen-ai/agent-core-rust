@@ -354,7 +354,7 @@ impl Tool for RestfulApi {
         &self.card.card
     }
 
-    async fn invoke(&self, inputs: Value) -> Result<Value, BaseError> {
+    async fn invoke_inner(&self, inputs: Value) -> Result<Value, BaseError> {
         // Empty URL fails at invoke (Python parity).
         if self.url.is_empty() {
             return Err(build_error(
@@ -383,7 +383,7 @@ impl Tool for RestfulApi {
         self.format_response(status, &headers, &body)
     }
 
-    async fn invoke_as_stream(&self, _inputs: Value) -> Vec<Result<Value, BaseError>> {
+    async fn invoke_as_stream_inner(&self, _inputs: Value) -> Vec<Result<Value, BaseError>> {
         vec![Err(build_error(
             StatusCode::ToolStreamNotSupported,
             format!("card.url={}", self.url),

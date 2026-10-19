@@ -107,7 +107,7 @@ impl Tool for HandoffTool {
     }
 
     /// 返回 `extract_handoff_signal` 认的三键载荷（Python `invoke`）。
-    async fn invoke(&self, inputs: Value) -> Result<Value, BaseError> {
+    async fn invoke_inner(&self, inputs: Value) -> Result<Value, BaseError> {
         let args = normalize_inputs(inputs);
         Ok(json!({
             HANDOFF_TARGET_KEY: self.target_id,

@@ -29,7 +29,7 @@ use crate::models::tool_call::ToolCall;
 use crate::tools::mcp::task::{
     upgrade, McpTaskClient, McpTaskClientCapabilities,
 };
-use crate::tools::tool_card::{Tool, ToolCard};
+use crate::tools::tool_card::{with_tool_timeout, Tool, ToolCard};
 use crate::tools::tool_info::ToolInfo;
 use crate::common::TagMatchStrategy;
 use crate::session::agent_session::TaskScopedAgentSessionApi;
@@ -434,11 +434,14 @@ pub async fn invoke_tool_direct(
     kwargs: AsyncTaskKwargs,
 ) -> Result<Value, BaseError> {
     let inputs = tool_args.clone();
-    if let Some(handle) = tool.as_mcp_task_tool() {
-        invoke_mcp_task_tool(handle, inputs, kwargs).await
-    } else {
-        tool.invoke(inputs).await
-    }
+    with_tool_timeout(tool.invoke_timeout(), tool.card().name(), async move {
+        if let Some(handle) = tool.as_mcp_task_tool() {
+            invoke_mcp_task_tool(handle, inputs, kwargs).await
+        } else {
+            tool.invoke_inner(inputs).await
+        }
+    })
+    .await
 }
 
 /// Mirror Java `getToolFromResourceMgr`.

@@ -369,6 +369,21 @@ extern "C" {
         result: *mut usize,
     ) -> napi_status;
     pub fn napi_get_undefined(env: napi_env, result: *mut napi_value) -> napi_status;
+    /// `napi_is_promise(env, value, bool* is_promise)` — used by the callback
+    /// tool to accept ArkTS callbacks that return a `Promise<string>`.
+    pub fn napi_is_promise(
+        env: napi_env,
+        value: napi_value,
+        is_promise: *mut bool,
+    ) -> napi_status;
+    /// `napi_get_named_property(env, object, utf8name, napi_value* result)` —
+    /// used to read `promise.then` before attaching the settlement handlers.
+    pub fn napi_get_named_property(
+        env: napi_env,
+        object: napi_value,
+        utf8name: *const c_char,
+        result: *mut napi_value,
+    ) -> napi_status;
     pub fn napi_set_named_property(
         env: napi_env,
         object: napi_value,
