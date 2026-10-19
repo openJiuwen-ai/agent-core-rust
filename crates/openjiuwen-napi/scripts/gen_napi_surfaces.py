@@ -38,7 +38,17 @@ import argparse
 import os
 import re
 import sys
-import tomllib
+
+try:
+    import tomllib
+except ModuleNotFoundError:  # Python < 3.11 — use the `tomli` backport.
+    try:
+        import tomli as tomllib
+    except ModuleNotFoundError:
+        raise SystemExit(
+            "gen_napi_surfaces.py requires Python 3.11+ (tomllib) "
+            "or the `tomli` backport (pip install tomli)"
+        )
 
 CRATE = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 MANIFEST = os.path.join(CRATE, "surfaces.toml")

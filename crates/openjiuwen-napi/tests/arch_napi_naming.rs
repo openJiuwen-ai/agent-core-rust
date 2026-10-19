@@ -209,23 +209,36 @@ fn crate_root() -> PathBuf {
     PathBuf::from(env!("CARGO_MANIFEST_DIR"))
 }
 
-/// 生成脚本的解释器：按 `python3` → `python` → `py` 探测第一个满足脚本需求的。
-/// 脚本 import tomllib（Python 3.11+ 才入 stdlib），故探测直接验证该依赖可导入
-/// ——只看 `--version` 会误选 3.10（能出版本号但跑脚本必挂），还会挡住后面
-/// 可用的高版本候选。Windows 的真实安装只提供 `python.exe`/`py.exe`，`python3`
-/// 是微软商店的别名占位 stub（rc=9009）；Linux/macOS 的 `python3` 排首位。
-fn python_command() -> std::process::Command {
-    for candidate in ["python3", "python", "py"] {
+/// 生成脚本的解释器：优先找能 `import tomllib`（Python 3.11+）的候选；
+/// 找不到时接受带 `tomli` backport 的 Python 3.10。版本化候选（`python3.11` 等）
+/// 排在无版本候选之后——无版本名在 PATH 里通常已指向用户默认解释器，只有它太旧
+/// 时才回落到明确的版本名。
+fn python_with_module(module: &str) -> Option<std::process::Command> {
+    for candidate in [
+        "python3",
+        "python",
+        "py",
+        "python3.13",
+        "python3.12",
+        "python3.11",
+        "python3.10",
+    ] {
         if let Ok(out) = std::process::Command::new(candidate)
-            .args(["-c", "import tomllib"])
+            .args(["-c", &format!("import {module}")])
             .output()
         {
             if out.status.success() {
-                return std::process::Command::new(candidate);
+                return Some(std::process::Command::new(candidate));
             }
         }
     }
-    std::process::Command::new("python3")
+    None
+}
+
+fn python_command() -> std::process::Command {
+    python_with_module("tomllib")
+        .or_else(|| python_with_module("tomli"))
+        .unwrap_or_else(|| std::process::Command::new("python3"))
 }
 
 fn rs_files(dir: &Path, out: &mut Vec<PathBuf>) {
