@@ -10,6 +10,9 @@ pub mod registry;
 pub mod runtime;
 pub mod task;
 
+#[cfg(test)]
+mod tests;
+
 pub use events::{
     AsyncToolEventSink, LocalAsyncToolEvent, LocalAsyncToolEventType,
 };
