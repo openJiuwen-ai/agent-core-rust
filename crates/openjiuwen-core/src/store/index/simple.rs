@@ -43,7 +43,7 @@
 //!    find no payload behind its hits, this port does not enumerate it at all
 //!    (same answer on the read path — upstream skips those hits at `:341`) but
 //!    also, unlike upstream, does not delete it from
-//!    `delete_by_user_and_scope`. The `store_pairs.tsv` row records this.
+//!    `delete_by_user_and_scope`.
 //! 2. **`delete_memories` / `delete_by_user_and_scope` enumerate before they
 //!    wipe.** Upstream reads the collection names from the vector store
 //!    (`:376`, `:415`), which the KV wipe does not touch; deriving the set from

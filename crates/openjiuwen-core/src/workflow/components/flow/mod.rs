@@ -27,8 +27,7 @@
 //! - [`workflow_comp`] (C33) — `workflow_comp.py`: [`SubWorkflowComponent`] +
 //!   [`SubWorkflowStreamState`] — a workflow that runs as one node of another.
 //!
-//! The sub-package split is 1:1 with the Python files (same names) so the
-//! alignment table in `docs/align/graph_workflow_pairs.tsv` maps row for row.
+//! The sub-package split is 1:1 with the Python files (same names).
 
 pub mod branch_comp;
 pub mod branch_router;
