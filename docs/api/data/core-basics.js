@@ -6,7 +6,7 @@ const DOC_CORE_BASICS = [
     module: '外部接口',
     name: 'Runner::global()',
     method: '实例化',
-    path: 'crates/openjiuwen-core/src/runner/runner.rs:85',
+    path: 'crates/openjiuwen-core/src/runner/runner.rs:93',
     summary: '进程全局 Runner 单例的懒初始化入口：global() / resource_mgr() / callback_framework() / pubsub()。',
     detail: 'Rust 侧 Runner 为零大小单例结构体（pub struct Runner），无显式构造函数；进程全局组件在首次访问时经 OnceLock 懒初始化：\n\n'
       + '1. global()（resource_mgr() 为其别名）：返回 Arc<RwLock<ResourceMgr>>，首次调用创建 ResourceMgr::new()，所有调用方（含 JNI/PyO3 绑定与运行时调度路径）共享同一实例；\n'
@@ -20,7 +20,7 @@ const DOC_CORE_BASICS = [
       { name: 'pubsub()', type: 'LocalMessageQueue', link: 'type-local-message-queue', desc: '进程全局本地消息队列（no-op 门面），懒创建' },
       { name: 'get_config()', type: 'RunnerConfig', link: 'type-runner-config', desc: '全局配置；未经 set_config 时为默认值' },
     ],
-    example: '// 真实调用点：jiuwen-va/src-tauri/src/bbp_demo.rs:919（注册 Media 工具）\n'
+    example: '// 真实调用点：jiuwen-va/src-tauri/src/bbp_demo.rs:1566（注册 Media 工具）\n'
       + '{\n'
       + '    let manager = Runner::global();\n'
       + '    let mut manager = manager.write().await;\n'
@@ -30,7 +30,7 @@ const DOC_CORE_BASICS = [
       + '    }\n'
       + '}\n'
       + '\n'
-      + '// 另一处：bbp_demo.rs:1061（注册 System 的 record_delegation_result 工具）\n'
+      + '// 另一处：bbp_demo.rs:1945（注册 System 的 record_delegation_result 工具）\n'
       + '// Python 侧等价用法（PyO3 绑定，jiuwen_sa 使用）：\n'
       + '# Runner.resource_mgr.add_tool(tool_instance, refresh=True)',
     java: {
@@ -46,7 +46,7 @@ const DOC_CORE_BASICS = [
     module: '外部接口',
     name: 'Runner::start()',
     method: '启动',
-    path: 'crates/openjiuwen-core/src/runner/runner.rs:144',
+    path: 'crates/openjiuwen-core/src/runner/runner.rs:161',
     summary: '启动全局 Runner：置启动标志、注册内置 checkpointer 并初始化默认 checkpointer。',
     detail: 'Runner 生命周期入口，幂等，可重复调用。启动时依次执行：\n\n'
       + '1. 将全局 started 标志置为 true（AtomicBool，SeqCst 顺序）；\n'
@@ -58,7 +58,7 @@ const DOC_CORE_BASICS = [
 
     request: [],
     response: [],
-    example: '// 真实调用点：jiuwen-va/src-tauri/src/bbp_demo.rs:766（build_runtime() 开头第一条语句）\n'
+    example: '// 真实调用点：jiuwen-va/src-tauri/src/bbp_demo.rs:1277（build_runtime() 开头第一条语句）\n'
       + 'async fn build_runtime(\n'
       + '    config: &crate::config::AppConfig,\n'
       + '    _tools: &[Arc<dyn Tool>],\n'
@@ -86,7 +86,7 @@ const DOC_CORE_BASICS = [
     module: '外部接口',
     name: 'ResourceMgr（资源管理器）',
     method: '类型',
-    path: 'crates/openjiuwen-core/src/runner/resource.rs:275',
+    path: 'crates/openjiuwen-core/src/runner/resource.rs:327',
     summary: '进程全局注册表：tool / sys_operation / agent / model / prompt / workflow / agent_group 与 MCP server 资源的注册与查询。',
     detail: 'Rust 侧 ResourceMgr 是 struct（结构体）+ impl 方法块：字段 + 方法，无继承。'
       + '它不是 Runner 的成员：Runner 是零大小单例，ResourceMgr 实例独立存在，由 Runner::global() 以 Arc<RwLock<ResourceMgr>> 全局共享一份'
@@ -174,43 +174,43 @@ const DOC_CORE_BASICS = [
     defs: [
       {
         name: 'TaggedRegistry<T>',
-        path: 'runner/resource.rs:55',
+        path: 'crates/openjiuwen-core/src/runner/resource.rs:63',
         desc: '框架自定义的 id+tag 注册容器（非 Rust 原生类型，底层 std HashMap）。agent / tool / sys_operation 三类注册表都由它承载。',
         code: 'pub struct TaggedRegistry<T> {\n    entries: HashMap<String, TaggedEntry<T>>, // id → 资源+标签\n}',
       },
       {
         name: 'TaggedEntry<T>',
-        path: 'runner/resource.rs:48',
+        path: 'crates/openjiuwen-core/src/runner/resource.rs:56',
         desc: '注册表单个条目：资源值 + 标签集合（私有，仅 TaggedRegistry 内部使用）。',
         code: 'struct TaggedEntry<T> {\n    value: T,\n    tags: HashSet<String>,\n}',
       },
       {
         name: 'RemoveOutcome<T>',
-        path: 'runner/resource.rs:39',
+        path: 'crates/openjiuwen-core/src/runner/resource.rs:47',
         desc: '带标签移除操作的三态结果，区分"id 不存在"与"存在但标签不匹配"，调用方可自定 skip_missing_tag 语义。',
         code: 'pub enum RemoveOutcome<T> {\n    Removed(T),   // 已移除并返回旧值\n    NotFound,     // 该 id 下无资源\n    TagMismatch,  // 资源存在但标签不匹配\n}',
       },
       {
         name: 'TagUpdateStrategy',
-        path: 'runner/base/tag_match_strategy.rs:63',
+        path: 'crates/openjiuwen-core/src/common/tag_match_strategy.rs:63',
         desc: '更新标签策略：Merge = 合并，Replace = 替换。注意 Replace 的字符串值是 "isReplace"，默认 Merge。',
         code: 'pub enum TagUpdateStrategy { Merge, Replace }  // as_str: "merge" / "isReplace"',
       },
       {
         name: 'tag 常量',
-        path: 'runner/base/tag_match_strategy.rs:10',
+        path: 'crates/openjiuwen-core/src/common/tag_match_strategy.rs:10',
         desc: '标签常量模块。',
         code: 'pub mod tag {\n    pub const ALL: &str = "*";            // 匹配所有资源\n    pub const GLOBAL: &str = "__global__"; // 无标签资源的默认标签\n    pub const ACTIVE: &str = "__active__";\n    pub const INACTIVE: &str = "__inactive__";\n}',
       },
       {
         name: 'tags_match()',
-        path: 'runner/base/tag_match_strategy.rs:103',
+        path: 'crates/openjiuwen-core/src/common/tag_match_strategy.rs:103',
         desc: '标签匹配规则的唯一实现点（resource-manager 与 remote-client 都走这里）：query_tags 为空恒匹配；All 要求全命中，Any 命中其一。',
         code: 'pub fn tags_match(\n    resource_tags: &[String],\n    query_tags: &[String],\n    strategy: TagMatchStrategy,\n) -> bool',
       },
       {
         name: 'AgentEntry',
-        path: 'runner/resource.rs:214',
+        path: 'crates/openjiuwen-core/src/runner/resource.rs:228',
         desc: '注册表里的 Agent 条目：身份卡 + 实例工厂。',
         code: 'pub struct AgentEntry {\n    pub card: AgentCard,\n    pub factory: AgentFactory,\n}\n// build() -> Box<dyn BaseAgent>：调用工厂构造新实例',
       },
@@ -352,7 +352,7 @@ const DOC_CORE_BASICS = [
       {
         text: 'Builder 可以同时注册 attrs、StreamMode 和 pre_run hook；绑定 task writer 后，write_stream 会根据 current_task_id 路由本 task 的 OutputSchema。',
         links: { TaskScopedAgentSessionApi: 'type-task-scoped-agent-session-api', StreamMode: 'type-stream-mode', OutputSchema: 'type-output-schema', 'pre_run hook': 'type-task-scoped-agent-session-api' },
-        code: 'use std::sync::{Arc, atomic::{AtomicBool, Ordering}};\nuse openjiuwen_core::session::TaskScopedAgentSessionApi;\nuse openjiuwen_core::session::stream::{OutputSchema, StreamMode};\nuse serde_json::json;\n\nlet hook_called = Arc::new(AtomicBool::new(false));\nlet hook_flag = Arc::clone(&hook_called);\nlet session = TaskScopedAgentSessionApi::builder()\n    .session_id("conversation-001")\n    .stream_modes(vec![StreamMode::Output])\n    .attr("deviceId", json!("device-01"))\n    .on_pre_run(Arc::new(move |session, _inputs| {\n        if session.has_attr("deviceId") {\n            hook_flag.store(true, Ordering::SeqCst);\n        }\n    }))\n    .build();\n\nlet mut receiver = session\n    .take_stream_receiver()\n    .expect("receiver can only be taken once");\nsession.bind_stream_task_writer("task-001");\nsession.set_current_task(Some("task-001"));\n\nlet inputs = json!({"query": "查询天气"});\nlet first_pre_run = session.pre_run(Some(&inputs)).await?;\nassert!(first_pre_run);\nassert!(hook_called.load(Ordering::SeqCst));\n\nsession\n    .write_stream(OutputSchema::answer("任务 001 的回答"))\n    .await?;\nsession.clear_current_task();\nsession.unbind_task_writer("task-001");\n\nlet frame = receiver.recv().await.expect("one task frame");\nprintln!("{frame:?}");',
+        code: 'use std::sync::{Arc, atomic::{AtomicBool, Ordering}};\nuse openjiuwen_core::session::TaskScopedAgentSessionApi;\nuse openjiuwen_core::session::{OutputSchema, StreamMode};\nuse serde_json::json;\n\nlet hook_called = Arc::new(AtomicBool::new(false));\nlet hook_flag = Arc::clone(&hook_called);\nlet session = TaskScopedAgentSessionApi::builder()\n    .session_id("conversation-001")\n    .stream_modes(vec![StreamMode::Output])\n    .attr("deviceId", json!("device-01"))\n    .on_pre_run(Arc::new(move |session, _inputs| {\n        if session.has_attr("deviceId") {\n            hook_flag.store(true, Ordering::SeqCst);\n        }\n    }))\n    .build();\n\nlet mut receiver = session\n    .take_stream_receiver()\n    .expect("receiver can only be taken once");\nsession.bind_stream_task_writer("task-001");\nsession.set_current_task(Some("task-001"));\n\nlet inputs = json!({"query": "查询天气"});\nlet first_pre_run = session.pre_run(Some(&inputs)).await?;\nassert!(first_pre_run);\nassert!(hook_called.load(Ordering::SeqCst));\n\nsession\n    .write_stream(OutputSchema::answer("任务 001 的回答"))\n    .await?;\nsession.clear_current_task();\nsession.unbind_task_writer("task-001");\n\nlet frame = receiver.recv().await.expect("one task frame");\nprintln!("{frame:?}");',
       },
     ],
     java: {
@@ -387,7 +387,7 @@ const DOC_CORE_BASICS = [
     defs: [
       {
         name: 'OperationMode',
-        path: 'sys_operation/card.rs:8',
+        path: 'crates/openjiuwen-core/src/sys_operation/card.rs:8',
         desc: '操作模式枚举：Local / Sandbox。',
         code: 'pub enum OperationMode {\n    Local,\n    Sandbox,\n}',
       },
@@ -484,7 +484,7 @@ const DOC_CORE_BASICS = [
       {
         text: '构造身份卡并声明输入、输出 schema。schema 是描述信息，业务实现仍需自行校验输入；tool_info 只采用输入 schema。',
         links: { ToolInfo: 'type-tool-info', '构造 AgentCard': 'fn-chain-build-agent-card' },
-        code: 'use openjiuwen_core::single_agent::agent_card::AgentCard;\nuse serde_json::json;\n\nlet mut card = AgentCard::new(\n    "weather-agent",\n    "Weather Agent",\n    "查询指定城市的天气",\n);\ncard.set_input_params(Some(json!({\n    "type": "object",\n    "properties": {\n        "city": { "type": "string" }\n    },\n    "required": ["city"]\n})));\ncard.set_output_params(Some(json!({\n    "type": "object",\n    "properties": {\n        "summary": { "type": "string" }\n    }\n})));\n\nlet callable = card.tool_info();\nassert_eq!(callable.name, "Weather Agent");\nassert_eq!(card.id(), "weather-agent");',
+        code: 'use openjiuwen_core::agents::AgentCard;\nuse serde_json::json;\n\nlet mut card = AgentCard::new(\n    "weather-agent",\n    "Weather Agent",\n    "查询指定城市的天气",\n);\ncard.set_input_params(Some(json!({\n    "type": "object",\n    "properties": {\n        "city": { "type": "string" }\n    },\n    "required": ["city"]\n})));\ncard.set_output_params(Some(json!({\n    "type": "object",\n    "properties": {\n        "summary": { "type": "string" }\n    }\n})));\n\nlet callable = card.tool_info();\nassert_eq!(callable.name, "Weather Agent");\nassert_eq!(card.id(), "weather-agent");',
       },
     ],
     java: {
@@ -500,7 +500,7 @@ const DOC_CORE_BASICS = [
     module: '内部类',
     name: 'Model（统一 LLM 调用入口）',
     method: '类型',
-    path: 'crates/openjiuwen-core/src/foundation/llm/model.rs:24',
+    path: 'crates/openjiuwen-core/src/models/model.rs:24',
     summary: '统一 LLM 调用入口：按配置创建 ModelClient，提供 invoke（批量）与 stream 接口。',
     detail: '统一 LLM 调用入口：\n'
       + '1. 按 ModelClientConfig 创建 BaseModelClient（create_model_client）；\n'
@@ -536,7 +536,7 @@ const DOC_CORE_BASICS = [
     module: '内部数据结构',
     name: 'PromptTemplate（提示词模板）',
     method: '类型',
-    path: 'crates/openjiuwen-core/src/foundation/prompt/template.rs:7',
+    path: 'crates/openjiuwen-core/src/models/prompt_template.rs:7',
     summary: '带 {占位符} 的提示词模板：format 用值映射替换占位，缺失保留原样。',
     detail: '带 {key} 占位符的提示词模板。\n\n'
       + 'format 规则：values 为 JSON object 时逐 key 替换 {key}；缺失的 key 保留原样（不报错）；非字符串值 to_string 后替换。\n\n'
@@ -565,7 +565,7 @@ const DOC_CORE_BASICS = [
     module: '内部数据结构',
     name: 'TagMatchStrategy（标签匹配策略）',
     method: '类型',
-    path: 'crates/openjiuwen-core/src/runner/base/tag_match_strategy.rs:27',
+    path: 'crates/openjiuwen-core/src/common/tag_match_strategy.rs:27',
     summary: '查询多标签匹配策略枚举：All（须全部命中）/ Any（命中其一）；tags_match 的唯一规则点。',
     detail: '查询时多标签匹配策略枚举：\n'
       + '1. All：资源必须包含全部查询标签；\n'
@@ -586,7 +586,7 @@ const DOC_CORE_BASICS = [
     module: '内部数据结构',
     name: 'AgentFactory（agent 实例工厂）',
     method: '类型',
-    path: 'crates/openjiuwen-core/src/runner/resource.rs:210',
+    path: 'crates/openjiuwen-core/src/single_agent/base.rs:26',
     summary: '类型别名：Arc<dyn Fn() -> Box<dyn BaseAgent>>——每次 runAgent 调用工厂取全新实例。',
     detail: 'agent 实例工厂的类型别名：闭包每次调用产出全新 Box<dyn BaseAgent>。\n\n'
       + '语义：\n'
@@ -598,7 +598,7 @@ const DOC_CORE_BASICS = [
     defs: [
       {
         name: 'AgentFactory（类型别名）',
-        path: 'runner/resource.rs:210',
+        path: 'crates/openjiuwen-core/src/single_agent/base.rs:26',
         desc: '闭包式工厂：Arc 共享 + Send + Sync。',
         code: 'pub type AgentFactory = Arc<dyn Fn() -> Box<dyn BaseAgent> + Send + Sync>;',
       },
@@ -610,7 +610,7 @@ const DOC_CORE_BASICS = [
     module: '外部数据结构',
     name: 'BaseError（框架统一错误）',
     method: '类型',
-    path: 'crates/openjiuwen-core/src/common/exception.rs:1379',
+    path: 'crates/openjiuwen-core/src/common/exception.rs:1444',
     summary: '框架自定义错误枚举（thiserror）：5 个变体按控制流语义分级，StatusCode 是主语义标识。',
     detail: '框架自定义的错误类型（thiserror 派生的 enum，不是 Rust 标准库类型）。5 个变体编码控制流语义：\n'
       + '1. Framework：致命、不可恢复（基础设施损坏）；\n'
@@ -649,14 +649,14 @@ const DOC_CORE_BASICS = [
     defs: [
       {
         name: 'build_error(status, message)',
-        path: 'common/exception.rs:1581',
+        path: 'crates/openjiuwen-core/src/common/exception.rs:1646',
         desc: '错误构造辅助（status 的 errmsg 作模板）；另有 build_error_with_cause 带底层原因。外部构造错误的唯一入口。',
         codeLinks: { StatusCode: 'type-status-code', BaseError: 'type-base-error' },
         code: 'pub fn build_error(status: StatusCode, message: impl Into<String>) -> BaseError',
       },
       {
         name: 'format_template(template, params)',
-        path: 'common/exception.rs',
+        path: 'crates/openjiuwen-core/src/common/exception.rs',
         desc: '渲染 {key} 模板；缺 key 回退 <missing:key>。',
         code: 'pub fn format_template(template: &str, params: &HashMap<String, Value>) -> String',
       },
@@ -696,26 +696,26 @@ const DOC_CORE_BASICS = [
     defs: [
       {
         name: 'StatusCodeTemplate',
-        path: 'common/exception.rs:1875',
+        path: 'crates/openjiuwen-core/src/common/exception.rs:1952',
         desc: 'Builder 式错误构造辅助：携带 StatusCode + params，new(status) + with(key, value) + build(message) 生成带模板参数的 BaseError。',
         code: 'pub struct StatusCodeTemplate {\n    pub status: StatusCode,\n    pub params: HashMap<String, Value>,\n}\n\nimpl StatusCodeTemplate {\n    pub fn new(status: StatusCode) -> Self {\n        Self { status, params: HashMap::new() }\n    }\n    pub fn with(mut self, key: impl Into<String>, value: Value) -> Self {\n        self.params.insert(key.into(), value);\n        self\n    }\n    pub fn build(self, message: impl Into<String>) -> BaseError {\n        build_error_with_params(self.status, message, self.params)\n    }\n}',
       },
       {
         name: 'StatusCodeSpec',
-        path: 'common/exception.rs:1906',
+        path: 'crates/openjiuwen-core/src/common/exception.rs:1976',
         desc: '状态码数据 spec（code + name + errmsg），StatusCodeSpec::from(status) 从枚举提取三元组（inherent 方法，非 From trait，不能 .into()）。定位：工具/代码生成的对齐辅助（配合 migrate 测试的 codegen 模板对齐）；当前生产代码无调用方，仅 exception.rs 自身测试使用。',
         code: 'pub struct StatusCodeSpec {\n    pub code: i32,\n    pub name: &\'static str,\n    pub errmsg: &\'static str,\n}\n\nimpl StatusCodeSpec {\n    pub fn from(status: StatusCode) -> Self {\n        Self {\n            code: status.code(),\n            name: status.name(),\n            errmsg: status.errmsg(),\n        }\n    }\n}',
       },
       {
         name: 'build_error(status, message)',
-        path: 'common/exception.rs:1581',
+        path: 'crates/openjiuwen-core/src/common/exception.rs:1646',
         desc: '错误构造辅助：errmsg 存为模板（template_message / raw_message），message 参数存为错误的 message 字段——两者并列存储，message 不填进模板；返回 BaseError（不是字符串）。外部构造错误的唯一入口。',
         codeLinks: { BaseError: 'type-base-error' },
         code: 'pub fn build_error(status: StatusCode, message: impl Into<String>) -> BaseError',
       },
       {
         name: 'build_error_with_cause(status, message, cause)',
-        path: 'common/exception.rs:1587',
+        path: 'crates/openjiuwen-core/src/common/exception.rs:1652',
         desc: '带底层原因的构造：cause 装箱为 source（错误链），其余同 build_error。',
         codeLinks: { BaseError: 'type-base-error' },
         code: 'pub fn build_error_with_cause(\n    status: StatusCode,\n    message: impl Into<String>,\n    cause: impl std::error::Error + Send + Sync + \'static,\n) -> BaseError',
@@ -789,7 +789,7 @@ const DOC_CORE_BASICS = [
     module: '内部类',
     name: 'LocalMessageQueue（本地消息队列桩）',
     method: '类型',
-    path: 'crates/openjiuwen-core/src/runner/mq/queue.rs:320',
+    path: 'crates/openjiuwen-core/src/common/message_queue/queue.rs:335',
     summary: 'no-op 本地消息队列桩（零大小 Copy 结构体，start / stop 恒 true）；Runner::pubsub() 的门面。',
     detail: 'no-op 本地消息队列桩：零大小单元结构体（Copy），start / stop 都是空操作返回 true。\n\n'
       + '分布式变体由宿主绑定层按 RunnerConfig.distributed_config 接线；rust core 暴露 MessageQueueInMemory 供内存 pub-sub。'
@@ -808,7 +808,7 @@ const DOC_CORE_BASICS = [
     module: '内部数据结构',
     name: 'RunnerConfig（Runner 全局配置）',
     method: '类型',
-    path: 'crates/openjiuwen-core/src/runner/runner_config.rs:190',
+    path: 'crates/openjiuwen-core/src/common/runner_config.rs:190',
     summary: '进程全局 Runner 配置：分布式开关 / 实例 id / checkpointer / MCP servers / KV / 向量 / 对象存储。',
     detail: '进程全局 Runner 配置（Runner::set_config / get_config 读写）。\n\n'
       + '关键消费点：\n'
@@ -836,7 +836,7 @@ const DOC_CORE_BASICS = [
     module: '内部类',
     name: 'CheckpointerFactory（checkpointer 工厂）',
     method: '类型',
-    path: 'crates/openjiuwen-core/src/session/checkpointer/mod.rs:460',
+    path: 'crates/openjiuwen-core/src/store/checkpoint/mod.rs:572',
     summary: 'checkpointer 工厂（单元结构体 + 静态注册表）：register 注册 provider，create 按类型创建。',
     detail: 'checkpointer 工厂（单元结构体，静态注册表）：\n'
       + '1. register(name, provider)：注册 provider（覆盖语义；redis 别名 redis_checkpointer_cluster）；\n'
@@ -973,7 +973,7 @@ const DOC_CORE_BASICS = [
     module: '外部数据结构',
     name: 'Session（基础调用会话结构体）',
     method: '类型',
-    path: 'crates/openjiuwen-core/src/session/session.rs:22',
+    path: 'crates/openjiuwen-core/src/session/session.rs:28',
     summary: 'Runner 与 BaseAgent 使用的具体会话结构体：保存会话标识、状态、流通道和 checkpointer。',
     detail: 'Session 是 Rust 的具体 struct，不是基类，也不是 AgentSessionApi 的父类型。它是 Runner、BaseAgent 和普通 ReActAgent 调用链传递的轻量会话容器；SessionApi trait 才是其实现的最小通用接口。\n\n'
       + '创建与状态：\n'
@@ -1058,14 +1058,14 @@ const DOC_CORE_BASICS = [
     defs: [
       {
         name: 'SessionApi（最小会话接口 trait）',
-        path: 'crates/openjiuwen-core/src/session/session_api.rs:15',
+        path: 'crates/openjiuwen-core/src/session/session_api.rs:18',
         desc: '面向 ContextEngine、回调、tracer 和 operator 的最小会话协议：会话 id、状态读写、流写入以及当前 operator id。Session 是其一个具体实现；它不是 Session 的父结构体。',
         descLinks: { ContextEngine: 'type-context-engine', Session: 'type-session' },
         code: 'pub trait SessionApi: Send + Sync {\n    fn get_session_id(&self) -> &str;\n    fn get_state(&self, key: &str) -> Option<Value>;\n    fn update_state(&self, state: &HashMap<String, Value>) -> Result<(), BaseError>;\n    // write_stream / current_operator_id 有默认实现\n}',
       },
       {
         name: 'CheckpointSession 实现关系',
-        path: 'crates/openjiuwen-core/src/session/session.rs:39',
+        path: 'crates/openjiuwen-core/src/store/checkpoint/mod.rs:109',
         desc: 'Session 适配 checkpointer 所需的最小视图。agent_id 未设置时回退为 session_id，使保存和恢复仍有稳定作用域。',
         descLinks: { Session: 'type-session', checkpointer: 'type-shared-checkpointer' },
         code: 'impl CheckpointSession for Session {\n    // session_id / state / config / agent_id\n}',
@@ -1097,7 +1097,7 @@ const DOC_CORE_BASICS = [
     module: '外部接口',
     name: 'AgentSessionApi（agent 会话门面）',
     method: '类型',
-    path: 'crates/openjiuwen-core/src/session/agent_session.rs:349',
+    path: 'crates/openjiuwen-core/src/session/agent_session.rs:361',
     summary: '基础 agent 会话门面：session id + 底层 AgentSession + 身份卡 + 运行态与交互上下文。',
     detail: '基础 agent 会话门面（TaskScopedAgentSessionApi 的内嵌底层）：\n'
       + '1. inner：底层 AgentSession（pre_run / 流通道等基础能力）；\n'
@@ -1137,7 +1137,7 @@ const DOC_CORE_BASICS = [
       {
         text: 'AgentSessionApi 提供状态、流和一次性生命周期入口：第一次 pre_run / post_run 返回 true，重复调用返回 false；实际资源保存在内部 AgentSession。',
         links: { AgentSessionApi: 'type-agent-session-api', AgentSession: 'type-agent-session', SessionSnapshot: 'type-session-snapshot', OutputSchema: 'type-output-schema', StreamMode: 'type-stream-mode' },
-        code: 'use std::collections::HashMap;\nuse std::sync::Arc;\nuse openjiuwen_core::session::agent_session::{AgentCard, AgentSessionApi};\nuse openjiuwen_core::session::checkpointer::SessionSnapshot;\nuse openjiuwen_core::session::stream::{OutputSchema, StreamMode};\nuse serde_json::json;\n\nlet envs = HashMap::from([(\n    "region".to_string(),\n    json!("cn-east"),\n)]);\nlet session = AgentSessionApi::with_envs_card_modes(\n    Some("conversation-001"),\n    Some(&envs),\n    AgentCard::Opaque(json!({\n        "id": "weather-agent",\n        "name": "Weather Agent"\n    })),\n    Some(vec![StreamMode::Output, StreamMode::Trace]),\n);\n\nlet mut receiver = session\n    .take_stream_receiver()\n    .expect("receiver can only be taken once");\nlet inputs = json!({"query": "查询天气"});\nassert!(session.pre_run(Some(&inputs)).await?);\nassert!(!session.pre_run(Some(&inputs)).await?);\n\nsession\n    .write_stream(OutputSchema::answer("上海明天有雨"))\n    .await?;\n\nlet snapshot_builder: Arc<dyn Fn() -> SessionSnapshot + Send + Sync> =\n    Arc::new(|| SessionSnapshot::from_messages(&[]));\nassert!(session.post_run(Arc::clone(&snapshot_builder)).await?);\nassert!(!session.post_run(snapshot_builder).await?);\n\nwhile let Some(frame) = receiver.recv().await {\n    println!("{frame:?}");\n}',
+        code: 'use std::collections::HashMap;\nuse std::sync::Arc;\nuse openjiuwen_core::session::{AgentCard, AgentSessionApi};\nuse openjiuwen_core::store::checkpoint::SessionSnapshot;\nuse openjiuwen_core::session::{OutputSchema, StreamMode};\nuse serde_json::json;\n\nlet envs = HashMap::from([(\n    "region".to_string(),\n    json!("cn-east"),\n)]);\nlet session = AgentSessionApi::with_envs_card_modes(\n    Some("conversation-001"),\n    Some(&envs),\n    AgentCard::Opaque(json!({\n        "id": "weather-agent",\n        "name": "Weather Agent"\n    })),\n    Some(vec![StreamMode::Output, StreamMode::Trace]),\n);\n\nlet mut receiver = session\n    .take_stream_receiver()\n    .expect("receiver can only be taken once");\nlet inputs = json!({"query": "查询天气"});\nassert!(session.pre_run(Some(&inputs)).await?);\nassert!(!session.pre_run(Some(&inputs)).await?);\n\nsession\n    .write_stream(OutputSchema::answer("上海明天有雨"))\n    .await?;\n\nlet snapshot_builder: Arc<dyn Fn() -> SessionSnapshot + Send + Sync> =\n    Arc::new(|| SessionSnapshot::from_messages(&[]));\nassert!(session.post_run(Arc::clone(&snapshot_builder)).await?);\nassert!(!session.post_run(snapshot_builder).await?);\n\nwhile let Some(frame) = receiver.recv().await {\n    println!("{frame:?}");\n}',
       },
     ],
   },
@@ -1147,7 +1147,7 @@ const DOC_CORE_BASICS = [
     module: '外部接口',
     name: 'ContextEngine（上下文引擎）',
     method: '类型',
-    path: 'crates/openjiuwen-core/src/context_engine/engine.rs:162',
+    path: 'crates/openjiuwen-core/src/context/context_engine.rs:162',
     summary: '会话级模型工作记忆管理器：创建/查找 ModelContext，装配处理器，并通过 checkpointer 恢复与保存消息。',
     detail: 'ContextEngine 管理“模型在每个会话中记得什么”，但不直接调用模型、执行工具或调度 Task。它持有 ContextEngineConfig、按 key 保存 ModelContext，并把 ProcessorSpec 实例化为上下文处理器。\n\n'
       + '一次典型生命周期：\n'
@@ -1195,7 +1195,7 @@ const DOC_CORE_BASICS = [
     defs: [
       {
         name: '内置处理器类型',
-        path: 'crates/openjiuwen-core/src/context_engine/engine.rs:118',
+        path: 'crates/openjiuwen-core/src/context/context_engine.rs:118',
         desc: 'ContextEngine::new 注册下列 factory；只有 ProcessorSpec 声明的处理器才会实例化并附加到新 ModelContext。',
         descLinks: { ContextEngine: 'type-context-engine', ProcessorSpec: 'type-processor-spec', ModelContext: 'type-model-context' },
         code: 'CurrentRoundCompressor\nDialogueCompressor\nFullCompactProcessor\nMicroCompactProcessor\nMessageOffloader\nMessageSummaryOffloader\nToolResultBudgetProcessor\nRoundLevelCompressor',
@@ -1239,7 +1239,7 @@ const DOC_CORE_BASICS = [
     module: '内部数据结构',
     name: 'CheckpointerConfig（checkpointer 配置）',
     method: '类型',
-    path: 'crates/openjiuwen-core/src/session/checkpointer/mod.rs:390',
+    path: 'crates/openjiuwen-core/src/store/checkpoint/mod.rs:502',
     summary: 'checkpointer 配置：type（"in_memory" / "persistence"）+ conf 泛型 map。',
     detail: 'checkpointer 配置：type + conf 两个字段。\n\n'
       + '1. new() 缺省：type "in_memory"、空 conf；\n'

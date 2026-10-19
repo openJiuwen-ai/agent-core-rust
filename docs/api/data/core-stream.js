@@ -120,7 +120,7 @@ const DOC_CORE_STREAM = [
     defs: [
       {
         name: 'CheckpointSession（持久化最小会话视图 trait）',
-        path: 'crates/openjiuwen-core/src/session/checkpointer/mod.rs:86',
+        path: 'crates/openjiuwen-core/src/store/checkpoint/mod.rs:109',
         desc: '向 checkpointer 暴露 session_id、state 和 config；workflow_id 与 agent_id 默认回退为 session_id。AgentSession 的实现只提供三个必需访问器，因此沿用这两个默认回退。',
         descLinks: { checkpointer: 'type-checkpointer', AgentSession: 'type-agent-session' },
         code: 'pub trait CheckpointSession: Send + Sync {\n    fn session_id(&self) -> &str;\n    fn state(&self) -> &dyn State;\n    fn config(&self) -> &Config;\n    fn workflow_id(&self) -> &str { self.session_id() }\n    fn agent_id(&self) -> &str { self.session_id() }\n}',
@@ -128,7 +128,7 @@ const DOC_CORE_STREAM = [
       },
       {
         name: 'BaseSession（内部基础会话 trait）',
-        path: 'crates/openjiuwen-core/src/session/internal.rs:54',
+        path: 'crates/openjiuwen-core/src/session/internal.rs:59',
         desc: '继承 CheckpointSession，并补充 tracer、StreamWriterManager、CallbackManager、checkpointer、共享 state 与当前 span 等运行期能力。AgentSession 实现它后，可被 workflow、节点会话和 tracing 基础设施统一当作内部基础会话使用。',
         descLinks: { CheckpointSession: { id: 'type-agent-session', def: 'CheckpointSession（持久化最小会话视图 trait）' }, StreamWriterManager: 'type-stream-writer-manager', CallbackManager: 'type-callback-manager', AgentSession: 'type-agent-session' },
         code: 'pub trait BaseSession: CheckpointSession {\n    fn tracer(&self) -> Option<&Tracer>;\n    fn stream_writer_manager(&self) -> Option<&StreamWriterManager>;\n    fn callback_manager(&self) -> &CallbackManager;\n    fn checkpointer(&self) -> Option<&SharedCheckpointer>;\n    fn shared_state(&self) -> Arc<dyn State>;\n    // 另有 workflow / node / tracing 默认方法\n}',
@@ -181,7 +181,7 @@ const DOC_CORE_STREAM = [
     module: '内部数据结构',
     name: 'InvokeInputs（invoke 事件输入）',
     method: '类型',
-    path: 'crates/openjiuwen-core/src/single_agent/rail/mod.rs:89',
+    path: 'crates/openjiuwen-core/src/single_agent/rail/mod.rs:97',
     summary: 'invoke 事件输入（EventInputs 实现）：query / query_payload / conversation_id / result。',
     detail: 'invoke 事件输入（BeforeInvoke / AfterInvoke hook 的 inputs）：\n'
       + '1. query：查询文本；query_payload：原始查询 payload（JSON 透明）；\n'
@@ -199,7 +199,7 @@ const DOC_CORE_STREAM = [
     defs: [
       {
         name: 'EventInputs',
-        path: 'crates/openjiuwen-core/src/single_agent/rail/mod.rs:85',
+        path: 'crates/openjiuwen-core/src/single_agent/rail/mod.rs:93',
         desc: '事件输入载荷的 marker trait（Java EventInputs 空接口镜像）：InvokeInputs / ModelCallInputs / ToolCallInputs 三类事件输入都实现它；跨 rail / JNI 边界统一序列化为 serde_json::Value，三个类型化结构体是 serde (de)serializable 辅助。',
         code: 'pub trait EventInputs: Serialize {}',
       },
@@ -211,7 +211,7 @@ const DOC_CORE_STREAM = [
     module: '外部数据结构',
     name: 'ModelCallInputs（model 调用输入）',
     method: '类型',
-    path: 'crates/openjiuwen-core/src/single_agent/rail/mod.rs:102',
+    path: 'crates/openjiuwen-core/src/single_agent/rail/mod.rs:110',
     summary: 'model 调用事件输入：messages + tools + model_context + response。',
     detail: 'model 调用事件输入（BeforeModelCall / AfterModelCall hook 的 inputs，jiuwen-va rails 使用）：\n'
       + '1. messages：消息列表（JSON）；tools：工具列表（可选）；\n'
@@ -232,7 +232,7 @@ const DOC_CORE_STREAM = [
     module: '内部类',
     name: 'Checkpointer（checkpointer 协议）',
     method: '类型',
-    path: 'crates/openjiuwen-core/src/session/checkpointer/mod.rs:193',
+    path: 'crates/openjiuwen-core/src/store/checkpoint/mod.rs:275',
     summary: 'checkpointer trait：会话快照 save / recover / clear + workflow 快照（缺省 no-op）。',
     detail: 'checkpointer 协议 trait（SharedCheckpointer 的 trait object）：\n'
       + '1. save / recover / clear：会话快照存 / 取 / 清（中断 / 执行前后调用）；\n'
@@ -275,18 +275,18 @@ const DOC_CORE_STREAM = [
     defs: [
       {
         name: 'BackgroundDelegationCompletionPayload',
-        path: 'duplexagent/schema/background_delegation_completion_payload.rs:23',
+        path: 'crates/openjiuwen-core/src/duplexagent/schema/background_delegation_completion_payload.rs:23',
         desc: '后台委派完成载荷（publish_background_delegation_complete 的入参）：完成事件经控制器折叠回宿主 ReAct 循环的合成 InputEvent 载荷。',
       },
       {
         name: 'RemoteDelegationProgressPayload',
-        path: 'duplexagent/schema/remote_delegation_progress_payload.rs:22',
+        path: 'crates/openjiuwen-core/src/duplexagent/schema/remote_delegation_progress_payload.rs:22',
         desc: '远程委派增量进度载荷（publish_remote_delegation_progress 的入参）；其 STAGE_* 常量族（WORKING / INPUT_REQUIRED / COMPLETED / CANCELLED / FAILED）被 McpAsyncTaskProgressPayload 的阶段判定复用。',
         descLinks: { McpAsyncTaskProgressPayload: 'type-mcp-async-task-progress-payload' },
       },
       {
         name: 'ProgressQueryFormatterSource',
-        path: 'duplexagent/schema/progress_query_formatter_source.rs:14',
+        path: 'crates/openjiuwen-core/src/duplexagent/schema/progress_query_formatter_source.rs:14',
         desc: 'U* 文案格式化器的窄 SPI（不依赖 react::ReactRuntimeConfig）：由 ReactRuntimeConfig 实现，发布面经它解析 remote / mcp 两种进度格式化器（无宿主时 resolver 回退 Default）。',
         code: 'pub trait ProgressQueryFormatterSource {\n    fn remote_delegation_progress_query_formatter(&self) -> &dyn RemoteDelegationProgressQueryFormatter;\n    fn mcp_async_task_progress_query_formatter(&self) -> &dyn McpAsyncTaskProgressQueryFormatter;\n}',
       },
@@ -330,20 +330,20 @@ const DOC_CORE_STREAM = [
     ],
     privateMethodsTitle: '模块函数（2）',
     privateMethods: [
-      { name: 'invoke_tool_direct(executable, tool_call, tool_args, session, invoke_kwargs)', params: '&Arc<dyn Tool>, &ToolCall, &Value, Option<&Session>, &AsyncTaskKwargs', paramsLinks: { Tool: 'type-tool-trait', ToolCall: 'type-tool-call', Session: 'type-session', AsyncTaskKwargs: { id: 'type-async-mcp-tool', def: 'AsyncTaskKwargs' } }, returns: 'ToolExecutionEntry', returnsLinks: { ToolExecutionEntry: { id: 'type-duplex-mcp-tool-adapter', def: 'ToolExecutionEntry' } }, desc: '（async，模块级自由函数）直接执行工具并收集 ToolExecutionEntry', descLinks: { ToolExecutionEntry: { id: 'type-duplex-mcp-tool-adapter', def: 'ToolExecutionEntry' } } },
+      { name: 'invoke_tool_direct(executable, tool_call, tool_args, session, invoke_kwargs)', params: '&Arc<dyn Tool>, &ToolCall, &Value, Option<&Session>, &AsyncTaskKwargs', paramsLinks: { Tool: 'type-tool-trait', ToolCall: 'type-tool-call', Session: 'type-session', AsyncTaskKwargs: { id: 'type-async-mcp-tool', def: 'AsyncTaskKwargs' } }, returns: 'ToolExecutionEntry', returnsLinks: { ToolExecutionEntry: { id: 'type-duplex-mcp-tool-adapter', def: 'ToolExecutionEntry' } }, desc: '（async，模块级自由函数）直接执行工具并收集 ToolExecutionEntry；整体按 tool.invoke_timeout() 包超时（MCP-task 分支同样）', descLinks: { ToolExecutionEntry: { id: 'type-duplex-mcp-tool-adapter', def: 'ToolExecutionEntry' } } },
       { name: 'get_tool_from_resource_mgr(tool_id, tag)', params: '&str, Option<&str>', returns: 'Option<Arc<dyn Tool>>', returnsLinks: { Tool: 'type-tool-trait' }, desc: '（async，模块级）从 Runner::global() ResourceMgr 按 id 查工具', descLinks: { ResourceMgr: 'type-resource-mgr' } },
     ],
     defsTitle: '相关定义',
     defs: [
       {
         name: 'Ability',
-        path: 'crates/openjiuwen-core/src/single_agent/ability.rs:28',
+        path: 'crates/openjiuwen-core/src/single_agent/ability.rs:27',
         desc: '能力条目枚举（BaseAbilityManager 注册表元素）：Tool(ToolCard) / Workflow(JSON) / Agent(AgentCard) / Mcp(McpServerConfig JSON)。MCP 分支的分发以 Mcp 变体里的 server 配置为解析依据。',
         code: 'pub enum Ability {\n    Tool(ToolCard),\n    Workflow(serde_json::Value),\n    Agent(AgentCard),\n    Mcp(serde_json::Value),\n}',
       },
       {
         name: 'ToolExecutionEntry',
-        path: 'crates/openjiuwen-core/src/single_agent/ability.rs:562',
+        path: 'crates/openjiuwen-core/src/single_agent/ability.rs:640',
         desc: '单工具执行结果条目（invoke_resolved_tool / invoke_registered_tool / execute_single_tool_call 的返回）：result = 工具结果 JSON；tool_message = 可选的 ToolMessage（供上下文回填）。',
         descLinks: { ToolMessage: 'type-tool-message' },
         code: 'pub struct ToolExecutionEntry {\n    pub result: serde_json::Value,\n    pub tool_message: Option<ToolMessage>,\n}',
@@ -357,7 +357,7 @@ const DOC_CORE_STREAM = [
     module: '内部类',
     name: 'AgentCallbackManager（rail 回调管理器）',
     method: '类型',
-    path: 'crates/openjiuwen-core/src/single_agent/agent_callback_manager.rs:91',
+    path: 'crates/openjiuwen-core/src/single_agent/agent_callback_manager.rs:97',
     summary: 'Agent 生命周期 hook 的注册和分发中心：统一管理 AgentRail、单事件 callback 与运行后迟注册 rail。',
     detail: 'AgentCallbackManager 是 DuplexReActAgent / BaseAgent 的进程内 rail 回调注册表。ReactLoop 和 DuplexAbilityManager 在 invoke、model、tool 的前后及异常节点触发 AgentCallbackEvent，最终由 execute(event, ctx) 将事件分发给已注册扩展。它只负责存储和分发；rail.init/uninit 以及 rail.tools() 对 BaseAbilityManager / DuplexAbilityManager 的安装或清理由 Agent 层注册/注销入口按各自实现处理。\n\n'
       + '三类存储：\n'
@@ -423,7 +423,7 @@ const DOC_CORE_STREAM = [
     module: '内部类',
     name: 'StreamWriter（流写入器）',
     method: '类型',
-    path: 'crates/openjiuwen-core/src/session/stream_emitter.rs:293',
+    path: 'crates/openjiuwen-core/src/session/stream_emitter.rs:298',
     summary: '流写入器：按流模式绑定 emitter + 可选 validator 强转帧（Clone）。',
     detail: '流写入器（TaskScopedAgentSessionApi.task_writers 的元素）：\n'
       + '1. mode：流模式（StreamMode）；emitter：共享的流发射器；\n'
@@ -444,7 +444,7 @@ const DOC_CORE_STREAM = [
     module: '内部类',
     name: 'StreamWriterManager（流写入器管理）',
     method: '类型',
-    path: 'crates/openjiuwen-core/src/session/stream_emitter.rs:453',
+    path: 'crates/openjiuwen-core/src/session/stream_emitter.rs:458',
     summary: '流写入器管理：emitter + 默认模式集 + 按模式的写入器表 + 接收端。',
     detail: '流写入器管理（AgentSession.stream_writer_manager）：\n'
       + '1. writers：模式 → StreamWriter 表；default_modes：缺省模式集（None 用 Output / Trace / Custom）；\n'
@@ -532,7 +532,7 @@ const DOC_CORE_STREAM = [
     module: '内部数据结构',
     name: 'MessageQueueInMemory（内存消息队列）',
     method: '类型',
-    path: 'crates/openjiuwen-core/src/runner/mq/queue.rs:102',
+    path: 'crates/openjiuwen-core/src/common/message_queue/queue.rs:104',
     summary: '内存消息队列（MessageQueueBase 实现）：rust core 的 pub-sub 实现。',
     detail: '内存消息队列（MessageQueueBase 实现）：\n'
       + 'rust core 暴露的内存 pub-sub 实现（LocalMessageQueue 是 no-op 桩；分布式变体由宿主按 RunnerConfig.distributed_config 接线）。',
@@ -660,7 +660,7 @@ const DOC_CORE_STREAM = [
       {
         text: '推荐从 new 开始，用完整模型方法建立可运行 client，再配置 prompt、迭代数与处理器。ContextEngineConfig 是公开嵌套字段，扩展设置后应显式校验。',
         links: { ModelClientConfig: 'type-model-client-config', ModelRequestConfig: 'type-model-request-config', ContextEngineConfig: 'type-context-engine-config', ProcessorSpec: 'type-processor-spec' },
-        code: 'use openjiuwen_core::context_engine::schema::ProcessorSpec;\nuse openjiuwen_core::single_agent::react_agent_config::ReActAgentConfig;\nuse serde_json::json;\n\nlet mut config = ReActAgentConfig::new();\nconfig\n    .configure_model_client_full(\n        "openai",\n        "${API_KEY}",\n        "https://api.example.com/v1",\n        "your-model",\n        true,\n        None,\n        Some(json!({"X-Trace-Source": "travel-agent"})),\n    )\n    .configure_prompt_template(vec![json!({\n        "role": "system",\n        "content": "你是一个严谨的出行助手。"\n    })])\n    .configure_prompt_mode("minimal")\n    .configure_max_iterations(8)\n    .configure_context_processors(vec![ProcessorSpec::new(\n        "ToolResultBudgetProcessor",\n        json!({}),\n    )]);\n\nconfig.context_engine_config.max_context_message_num = 300;\nconfig.context_engine_config.default_window_round_num = Some(8);\nconfig.context_engine_config.validate()?;',
+        code: 'use openjiuwen_core::context::ProcessorSpec;\nuse openjiuwen_core::agents::ReActAgentConfig;\nuse serde_json::json;\n\nlet mut config = ReActAgentConfig::new();\nconfig\n    .configure_model_client_full(\n        "openai",\n        "${API_KEY}",\n        "https://api.example.com/v1",\n        "your-model",\n        true,\n        None,\n        Some(json!({"X-Trace-Source": "travel-agent"})),\n    )\n    .configure_prompt_template(vec![json!({\n        "role": "system",\n        "content": "你是一个严谨的出行助手。"\n    })])\n    .configure_prompt_mode("minimal")\n    .configure_max_iterations(8)\n    .configure_context_processors(vec![ProcessorSpec::new(\n        "ToolResultBudgetProcessor",\n        json!({}),\n    )]);\n\nconfig.context_engine_config.max_context_message_num = 300;\nconfig.context_engine_config.default_window_round_num = Some(8);\nconfig.context_engine_config.validate()?;',
       },
       {
         text: '单 agent 若要让 prompt_template 立即进入 SystemPromptBuilder，应调用 ReActAgent::configure。duplex 则把本配置放入 ReactRuntimeConfig，并单独提供 system prompt 与 ContextEngineConfig。',
@@ -675,7 +675,7 @@ const DOC_CORE_STREAM = [
     module: '外部数据结构',
     name: 'BaseMessage（基础消息）',
     method: '类型',
-    path: 'crates/openjiuwen-core/src/foundation/llm/message.rs:12',
+    path: 'crates/openjiuwen-core/src/models/message.rs:12',
     summary: '模型输入与上下文持久化使用的统一消息结构：承载四类角色、JSON 内容、工具调用关联及内部元数据。',
     detail: 'BaseMessage 是 Rust 侧模型调用、ModelContext 消息缓冲和 SessionSnapshot 持久化共同使用的标准消息载体。Model 的 invoke/stream 接收 &[BaseMessage]；ReAct 循环把用户输入、AssistantMessage 响应和 ToolMessage 结果投影为本类型后写入上下文。\n\n'
       + '角色与字段约定：\n'
@@ -716,7 +716,7 @@ const DOC_CORE_STREAM = [
     defs: [
       {
         name: '常用角色与专属字段',
-        path: 'crates/openjiuwen-core/src/foundation/llm/message.rs:12',
+        path: 'crates/openjiuwen-core/src/models/message.rs:12',
         desc: '这些是协议语义约定，不是 Rust 类型系统强制的组合；BaseMessage 本身允许任意 role 和任意可选字段组合。',
         code: 'system    → role + content\nuser      → role + content (+ name/metadata)\nassistant → role + content (+ tool_calls/reasoning_content)\ntool      → role + content + tool_call_id (+ name/metadata)',
       },
@@ -752,7 +752,7 @@ const DOC_CORE_STREAM = [
     module: '外部数据结构',
     name: 'AssistantMessage（助手消息）',
     method: '类型',
-    path: 'crates/openjiuwen-core/src/foundation/llm/message.rs:40',
+    path: 'crates/openjiuwen-core/src/models/message.rs:40',
     summary: 'LLM 响应消息：role（"assistant"）+ content + tool_calls + usage + finish_reason。',
     highlight: true,
     top: 2,
@@ -788,7 +788,7 @@ const DOC_CORE_STREAM = [
     module: '内部类',
     name: 'ContextMessageBuffer（上下文消息缓冲）',
     method: '类型',
-    path: 'crates/openjiuwen-core/src/context_engine/context_message_buffer.rs:31',
+    path: 'crates/openjiuwen-core/src/context/context_message_buffer.rs:31',
     summary: '上下文消息缓冲：max 上限 + 消息列表 + 历史尺寸（ModelContext.message_buffer）。',
     detail: '上下文消息缓冲（ModelContext.message_buffer）：\n'
       + '1. new：无上限空缓冲（plain Vec 语义）；\n'
@@ -866,7 +866,7 @@ const DOC_CORE_STREAM = [
     module: '外部接口',
     name: 'AgentRail（agent rail trait）',
     method: '类型',
-    path: 'crates/openjiuwen-core/src/single_agent/rail/mod.rs:459',
+    path: 'crates/openjiuwen-core/src/single_agent/rail/mod.rs:460',
     summary: 'Agent 执行轨道的可插拔拦截器协议：在 invoke、model、tool 的前后与异常节点运行成套 hook。',
     detail: 'AgentRail 定义一组可选的 Agent 生命周期 hook。它不替代 ReactLoop、模型或工具，也不会自行运行；注册到 BaseAgent / DuplexReActAgent 后，由 AgentCallbackManager 在对应 AgentCallbackEvent 到达时调用。Rust 通过 trait 默认空方法表达 Java 反射扫描“只注册被子类覆盖的方法”的语义。\n\n'
       + '八个有效 hook 分为三族：\n'
@@ -918,7 +918,7 @@ const DOC_CORE_STREAM = [
           register_rail_shared: 'fn-chain-register-rails',
           AgentCallbackManager: 'type-agent-callback-manager',
         },
-        code: 'use async_trait::async_trait;\nuse openjiuwen_core::single_agent::rail::{\n    AgentCallbackContext, AgentRail,\n};\n\nstruct ToolAuditRail {\n    label: String,\n    order: i32,\n}\n\nimpl ToolAuditRail {\n    fn new(label: impl Into<String>, order: i32) -> Self {\n        Self {\n            label: label.into(),\n            order,\n        }\n    }\n}\n\n#[async_trait]\nimpl AgentRail for ToolAuditRail {\n    fn priority(&self) -> i32 {\n        self.order\n    }\n\n    async fn before_tool_call(\n        &self,\n        ctx: &AgentCallbackContext<\'_>,\n    ) {\n        println!("[{}] tool inputs = {}", self.label, ctx.inputs);\n    }\n}\n\nlet rail: Box<dyn AgentRail> = Box::new(\n    ToolAuditRail::new("business-audit", 80),\n);\n\nagent.register_rail_shared(rail).await?;',
+        code: 'use async_trait::async_trait;\nuse openjiuwen_core::agents::rail::{\n    AgentCallbackContext, AgentRail,\n};\n\nstruct ToolAuditRail {\n    label: String,\n    order: i32,\n}\n\nimpl ToolAuditRail {\n    fn new(label: impl Into<String>, order: i32) -> Self {\n        Self {\n            label: label.into(),\n            order,\n        }\n    }\n}\n\n#[async_trait]\nimpl AgentRail for ToolAuditRail {\n    fn priority(&self) -> i32 {\n        self.order\n    }\n\n    async fn before_tool_call(\n        &self,\n        ctx: &AgentCallbackContext<\'_>,\n    ) {\n        println!("[{}] tool inputs = {}", self.label, ctx.inputs);\n    }\n}\n\nlet rail: Box<dyn AgentRail> = Box::new(\n    ToolAuditRail::new("business-audit", 80),\n);\n\nagent.register_rail_shared(rail).await?;',
       },
     ],
   },
@@ -928,7 +928,7 @@ const DOC_CORE_STREAM = [
     module: '内部类',
     name: 'EventInputs（事件输入协议）',
     method: '类型',
-    path: 'crates/openjiuwen-core/src/single_agent/rail/mod.rs:85',
+    path: 'crates/openjiuwen-core/src/single_agent/rail/mod.rs:93',
     summary: '事件输入标记 trait（Serialize）：InvokeInputs / ModelCallInputs / ToolCallInputs 三种实现。',
     detail: '事件输入标记 trait（Serialize）：\n'
       + '实现者：InvokeInputs / ModelCallInputs / ToolCallInputs（WithMeta 变体）。\n\n'
@@ -970,7 +970,7 @@ const DOC_CORE_STREAM = [
     module: '内部类',
     name: 'StreamEmitter（流发射器）',
     method: '类型',
-    path: 'crates/openjiuwen-core/src/session/stream_emitter.rs:179',
+    path: 'crates/openjiuwen-core/src/session/stream_emitter.rs:184',
     summary: '流发射器：OutputSchema 的发送端（StreamWriter / StreamWriterManager 共享）。',
     detail: '流发射器（StreamWriter / StreamWriterManager 共享的发送端）：\n'
       + '把 OutputSchema 帧发往流的统一出口；写入器持有 Arc 共享。',
@@ -984,7 +984,7 @@ const DOC_CORE_STREAM = [
     module: '外部数据结构',
     name: 'SessionSnapshot（会话快照）',
     method: '类型',
-    path: 'crates/openjiuwen-core/src/session/checkpointer/mod.rs:118',
+    path: 'crates/openjiuwen-core/src/store/checkpoint/mod.rs:200',
     summary: '会话快照：schema 版本 + 顺序消息列表（Checkpointer.save / recover 的载荷）。',
     detail: '会话快照（Checkpointer.save / recover 的载荷，jiuwen-va 使用）：\n'
       + '1. version：schema 版本（字段变更时递增，recover 拒绝不匹配版本；当前 VERSION=1）；\n'
@@ -1007,7 +1007,7 @@ const DOC_CORE_STREAM = [
     module: '内部数据结构',
     name: 'AssistantMessageChunk（助手消息流块）',
     method: '类型',
-    path: 'crates/openjiuwen-core/src/foundation/llm/chunk.rs:8',
+    path: 'crates/openjiuwen-core/src/models/chunk.rs:8',
     summary: '助手消息流式增量块（Model.stream 的元素）。',
     highlight: true,
     top: true,
@@ -1098,7 +1098,7 @@ const DOC_CORE_STREAM = [
     module: '外部数据结构',
     name: 'ModelRequestConfig（模型请求配置）',
     method: '类型',
-    path: 'crates/openjiuwen-core/src/foundation/llm/model_request_config.rs:147',
+    path: 'crates/openjiuwen-core/src/models/model_request_config.rs:147',
     summary: '模型请求配置：model + temperature / top_p / max_tokens / stop / user / seed + 扩展字段。',
     detail: '模型请求配置（Model 的请求参数，jiuwen-va 直接构造）：\n'
       + '1. model_name（serde alias "model"）：模型名；\n'
@@ -1121,7 +1121,7 @@ const DOC_CORE_STREAM = [
     module: '外部数据结构',
     name: 'ModelClientConfig（模型 client 配置）',
     method: '类型',
-    path: 'crates/openjiuwen-core/src/foundation/llm/model_request_config.rs:41',
+    path: 'crates/openjiuwen-core/src/models/model_request_config.rs:41',
     summary: '模型连接层配置：用 provider 选择 ModelClientFactory，并携带 endpoint、凭据、超时、TLS、HTTP headers 与连接扩展字段。',
     detail: 'ModelClientConfig 描述“怎样连接模型服务”，是 Model::new 与 create_model_client 的连接层入参；它不描述 temperature、top_p、max_tokens 或模型名，这些请求级参数属于 ModelRequestConfig。Model::new 保存两份配置，并根据 client_provider 从进程级 ModelClientFactory 注册表创建 BaseModelClient。构造 client 通常只建立 HTTP client，不会立即向模型服务发请求。\n\n'
       + 'provider 分发以工厂注册表为准：先精确匹配 client_provider，再做不区分大小写匹配。默认注册 OpenAI、OpenRouter、SiliconFlow、DeepSeek、DashScope、intelli_router、InferenceAffinity / inference_affinity 和 DashScopeMultimodal；前六个使用 OpenAI-compatible chat client，InferenceAffinity 使用 vLLM 风格 client，DashScopeMultimodal 使用多模态 client。宿主还可用 register_factory 注册新 provider 或以相同 canonical 名称覆盖内置工厂。找不到工厂时 create_model_client 返回 ModelProviderInvalid。\n\n'
@@ -1172,20 +1172,20 @@ const DOC_CORE_STREAM = [
     defs: [
       {
         name: 'ProviderType（内置 provider 枚举）',
-        path: 'crates/openjiuwen-core/src/foundation/llm/model_request_config.rs:9',
+        path: 'crates/openjiuwen-core/src/models/model_request_config.rs:9',
         desc: 'validate_provider 的返回类型。serde 名称通常为 PascalCase；IntelliRouter 的 Display / as_str 特例为 intelli_router。工厂注册表还支持该枚举以外的别名和自定义名称。',
         code: 'OpenAI\nOpenRouter\nSiliconFlow\nDashScope\nDeepSeek\nInferenceAffinity\nIntelliRouter  → as_str() = "intelli_router"',
       },
       {
         name: '工厂解析与具体 client',
-        path: 'crates/openjiuwen-core/src/foundation/llm/model_clients/client.rs:388',
+        path: 'crates/openjiuwen-core/src/models/model_clients/client.rs:388',
         desc: 'provider 名称决定实现类型；配置内容随后由选中的 factory clone 给具体 client。',
         descLinks: { provider: 'type-model-client-factory', factory: 'type-model-client-factory', client: 'type-base-model-client' },
         code: 'client_provider\n  → 精确查 ModelClientFactory\n  → 未命中则大小写不敏感查找\n  → factory.create(ModelRequestConfig, ModelClientConfig)\n  → Box<dyn BaseModelClient>\n\nOpenAI / OpenRouter / SiliconFlow / DeepSeek / DashScope / intelli_router\n  → OpenAI-compatible chat client\nInferenceAffinity / inference_affinity\n  → InferenceAffinity client\nDashScopeMultimodal\n  → DashScope multimodal client\nCustom（调用 register_custom_model 后）\n  → 已注册的 FunctionModelClient handler',
       },
       {
         name: '默认值与必填字段',
-        path: 'crates/openjiuwen-core/src/foundation/llm/model_request_config.rs:74',
+        path: 'crates/openjiuwen-core/src/models/model_request_config.rs:74',
         desc: 'new 会生成四个直接反序列化必填字段中的 client_id；从 JSON 构造时调用方必须自己提供这四项。',
         code: '直接 JSON 必填：\n  client_id / client_provider / api_key / api_base\n\n缺失时默认：\n  timeout      = 60.0\n  max_retries  = 3\n  verify_ssl   = false\n  ssl_cert     = None\n  headers      = None\n  extra_fields = None（new 路径）',
       },
@@ -1197,7 +1197,7 @@ const DOC_CORE_STREAM = [
       },
       {
         name: 'headers 与 extra_fields 的 JSON 形态',
-        path: 'crates/openjiuwen-core/src/foundation/llm/model_request_config.rs:54',
+        path: 'crates/openjiuwen-core/src/models/model_request_config.rs:54',
         desc: 'headers 是有名字段；其他未知键由 extra_fields 捕获并在再次序列化时保持顶层形态。',
         code: '{\n  "client_id": "...",\n  "client_provider": "OpenAI",\n  "api_key": "...",\n  "api_base": "https://api.example.com/v1",\n  "headers": {"X-Trace": "agent-1"},\n  "proxy_url": "http://proxy:8080",  // extra_fields\n  "region": "cn-east-1"              // extra_fields\n}\n\n// 不会序列化为："extra_fields": {...}',
       },
@@ -1206,12 +1206,12 @@ const DOC_CORE_STREAM = [
       {
         text: '推荐通过链式方法显式开启 TLS 校验，并使用 object<string,string> 设置 header；再与 ModelRequestConfig 一起交给 Model::new 完成 provider 查找及具体校验。Model::new 不会在这里发起模型请求。',
         links: { Model: 'type-model', ModelRequestConfig: 'type-model-request-config', BaseModelClient: 'type-base-model-client' },
-        code: 'use openjiuwen_core::foundation::llm::{\n    Model, ModelClientConfig, ModelRequestConfig,\n};\nuse serde_json::json;\n\nlet client_config = ModelClientConfig::new(\n    "OpenAI",\n    "${API_KEY}",\n    "https://api.example.com/v1",\n)\n.with_verify_ssl(true)\n.with_headers(json!({\n    "X-Trace-Source": "travel-agent"\n}));\n\nlet request_config = ModelRequestConfig::new("your-model");\nlet model = Model::new(client_config, Some(request_config))?;',
+        code: 'use openjiuwen_core::models::{\n    Model, ModelClientConfig, ModelRequestConfig,\n};\nuse serde_json::json;\n\nlet client_config = ModelClientConfig::new(\n    "OpenAI",\n    "${API_KEY}",\n    "https://api.example.com/v1",\n)\n.with_verify_ssl(true)\n.with_headers(json!({\n    "X-Trace-Source": "travel-agent"\n}));\n\nlet request_config = ModelRequestConfig::new("your-model");\nlet model = Model::new(client_config, Some(request_config))?;',
       },
       {
         text: '反序列化 provider 专属连接字段时，headers 进入专用字段，未声明的 proxy_url / region 进入 flatten 的 extra_fields；这只保证配置不丢失，不表示内置 client 会自动启用代理。',
         links: { ModelClientConfig: 'type-model-client-config' },
-        code: 'use openjiuwen_core::foundation::llm::ModelClientConfig;\nuse serde_json::json;\n\nlet config: ModelClientConfig = serde_json::from_value(json!({\n    "client_id": "client-1",\n    "client_provider": "OpenAI",\n    "api_key": "${API_KEY}",\n    "api_base": "https://api.example.com/v1",\n    "timeout": 90.0,\n    "verify_ssl": true,\n    "headers": {"X-Tenant": "tenant-a"},\n    "proxy_url": "http://proxy.internal:8080",\n    "region": "cn-east-1"\n}))?;\n\nassert!(config.headers.is_some());\nassert_eq!(config.extra_fields.as_ref().unwrap()["region"], "cn-east-1");',
+        code: 'use openjiuwen_core::models::ModelClientConfig;\nuse serde_json::json;\n\nlet config: ModelClientConfig = serde_json::from_value(json!({\n    "client_id": "client-1",\n    "client_provider": "OpenAI",\n    "api_key": "${API_KEY}",\n    "api_base": "https://api.example.com/v1",\n    "timeout": 90.0,\n    "verify_ssl": true,\n    "headers": {"X-Tenant": "tenant-a"},\n    "proxy_url": "http://proxy.internal:8080",\n    "region": "cn-east-1"\n}))?;\n\nassert!(config.headers.is_some());\nassert_eq!(config.extra_fields.as_ref().unwrap()["region"], "cn-east-1");',
       },
     ],
   },
@@ -1221,7 +1221,7 @@ const DOC_CORE_STREAM = [
     module: '内部类',
     name: 'BaseModelClient（模型 client 协议）',
     method: '类型',
-    path: 'crates/openjiuwen-core/src/foundation/llm/model_clients/client.rs:137',
+    path: 'crates/openjiuwen-core/src/models/model_clients/client.rs:146',
     summary: '模型 client trait：invoke / stream 的底层实现协议（Model 代理目标）。',
     detail: '模型 client 协议（Model.client 的 trait object）：\n'
       + 'invoke / stream 的底层实现（按 provider 有不同的实现；Model 统一代理）。',
@@ -1326,7 +1326,7 @@ const DOC_CORE_STREAM = [
     module: '内部数据结构',
     name: 'WorkflowSnapshot（workflow 快照）',
     method: '类型',
-    path: 'crates/openjiuwen-core/src/session/checkpointer/mod.rs:149',
+    path: 'crates/openjiuwen-core/src/store/checkpoint/mod.rs:231',
     summary: 'workflow 快照：schema 版本 + 组装状态（分区 JSON）+ 待提交更新。',
     detail: 'workflow 快照（Checkpointer.save_workflow 的载荷）：\n'
       + '1. version：schema 版本（当前 1）；\n'
@@ -1360,25 +1360,25 @@ const DOC_CORE_STREAM = [
     defs: [
       {
         name: 'TaskCompletionEvent',
-        path: 'controller/schema/event.rs:84',
+        path: 'crates/openjiuwen-core/src/controller/schema/event.rs:84',
         desc: '任务完成事件载荷。',
         code: 'pub struct TaskCompletionEvent { /* 事件基座 + 任务结果 */ }',
       },
       {
         name: 'TaskInteractionEvent',
-        path: 'controller/schema/event.rs:111',
+        path: 'crates/openjiuwen-core/src/controller/schema/event.rs:111',
         desc: '任务交互事件载荷。',
         code: 'pub struct TaskInteractionEvent { /* 事件基座 + 交互数据 */ }',
       },
       {
         name: 'TaskFailedEvent',
-        path: 'controller/schema/event.rs:146',
+        path: 'crates/openjiuwen-core/src/controller/schema/event.rs:146',
         desc: '任务失败事件载荷。',
         code: 'pub struct TaskFailedEvent { /* 事件基座 + 失败原因 */ }',
       },
       {
         name: 'FollowUpEvent',
-        path: 'controller/schema/event.rs:174',
+        path: 'crates/openjiuwen-core/src/controller/schema/event.rs:174',
         desc: '追问事件载荷。',
         code: 'pub struct FollowUpEvent { /* 事件基座 + 追问数据 */ }',
       },
@@ -1427,7 +1427,7 @@ const DOC_CORE_STREAM = [
     module: '内部数据结构',
     name: 'UsageMetadata（用量元数据）',
     method: '类型',
-    path: 'crates/openjiuwen-core/src/foundation/llm/usage.rs:17',
+    path: 'crates/openjiuwen-core/src/models/usage.rs:17',
     summary: 'LLM 用量元数据（AssistantMessage.usage_metadata）。',
     highlight: true,
     top: true,
@@ -1482,7 +1482,7 @@ const DOC_CORE_STREAM = [
     module: '内部类',
     name: 'SessionRef（会话引用协议）',
     method: '类型',
-    path: 'crates/openjiuwen-core/src/single_agent/rail/mod.rs:242',
+    path: 'crates/openjiuwen-core/src/session/session_ref.rs:19',
     summary: '会话引用 trait（受控下转）：rail 上下文里统一访问会话的协议。',
     detail: '会话引用协议（AgentCallbackContext.session 的元素）：\n'
       + '受控下转（as_agent_session_api 返回 Some(self) 等模式），rail / parser 经它触达会话状态面。',

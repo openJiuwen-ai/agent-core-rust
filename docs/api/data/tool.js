@@ -6,13 +6,13 @@ const DOC_TOOL = [
     module: '外部接口',
     name: 'Tool（工具 trait）',
     method: '类型',
-    path: 'crates/openjiuwen-core/src/foundation/tool/tool_card.rs:70',
-    summary: '工具执行的核心契约：card 身份卡 + invoke 批执行 + invoke_as_stream 流执行 + 受控类型下转钩子。',
+    path: 'crates/openjiuwen-core/src/tools/tool_card.rs:154',
+    summary: '工具执行的核心契约：card 身份卡 + invoke 统一超时包装 + invoke_inner 批执行 + invoke_as_stream 流执行 + 受控类型下转钩子。',
     detail: 'Rust 侧 Tool 不是数据结构，而是 trait（行为契约）：只约定方法签名，不定义数据布局。'
       + 'Arc<dyn Tool> 是指向任意 Tool 实现类型的共享指针（trait object，动态分发），ResourceMgr 的 tools 注册表存的就是它。\n\n'
       + '每个 Tool 实现分两个层次：\n'
-      + '1. card() 返回 ToolCard 身份卡（id / name / description / 输入参数 schema）；\n'
-      + '2. invoke 批量执行返回最终结果；invoke_as_stream 流式执行（默认实现 = 调用一次 invoke 产出单元素结果，支持增量输出的工具可覆写）。\n\n'
+      + '1. card() 返回 ToolCard 身份卡（id / name / description / 输入参数 schema / timeout_ms）；\n'
+      + '2. invoke_inner 批量执行返回最终结果；invoke 是带默认实现的统一入口，按 invoke_timeout() 包 tokio::time::timeout（默认 600s，ToolCard.timeout_ms=0 表示不限时）。invoke_as_stream_inner 流式执行，invoke_as_stream 同样带超时包装。\n\n'
       + '另有两个受控下转钩子：as_mcp_tool / as_async_mcp_tool，默认 None，由 McpTool / AsyncMcpTool 各自覆写；供 duplex ability manager 的 mcp.task 直连链路解析 MCP client、构建 AsyncMcpTool 包装与按 task 能力直调。\n\n'
       + '框架内实现：LocalFunction（本地闭包工具）、RestfulApi（HTTP 工具）、McpTool（MCP 工具）、AsyncMcpTool（task-capable MCP 工具）。',
     request: [],
@@ -20,13 +20,16 @@ const DOC_TOOL = [
     highlight: true,
     detailLinks: { ToolCard: 'type-tool-card', McpTool: 'type-mcp-tool', AsyncMcpTool: 'type-async-mcp-tool', ResourceMgr: 'type-resource-mgr', LocalFunction: 'type-local-function', RestfulApi: 'type-restful-api' },
     methods: [
-      { name: 'card()', params: '无', returns: '&ToolCard', returnsLinks: { ToolCard: 'type-tool-card' }, desc: '【无默认实现，必须提供】工具身份卡：id / name / description / 输入参数 schema' },
-      { name: 'invoke(inputs)', params: 'serde_json::Value', returns: 'Result<serde_json::Value, BaseError>', desc: '【无默认实现，必须提供】批量执行，返回最终结果（async）' },
-      { name: 'invoke_as_stream(inputs)', params: 'serde_json::Value', returns: 'Vec<Result<serde_json::Value, BaseError>>', desc: '【有默认实现】流式执行；默认 = invoke 一次产出单元素，增量输出工具可覆写' },
+      { name: 'card()', params: '无', returns: '&ToolCard', returnsLinks: { ToolCard: 'type-tool-card' }, desc: '【无默认实现，必须提供】工具身份卡：id / name / description / 输入参数 schema / timeout_ms' },
+      { name: 'invoke_inner(inputs)', params: 'serde_json::Value', returns: 'Result<serde_json::Value, BaseError>', desc: '【无默认实现，必须提供】批量执行的实际实现（async）' },
+      { name: 'invoke(inputs)', params: 'serde_json::Value', returns: 'Result<serde_json::Value, BaseError>', desc: '【有默认实现】统一入口，按 invoke_timeout() 包超时；实现方不应覆写，覆写 invoke_inner 即可' },
+      { name: 'invoke_timeout()', params: '无', returns: 'Option<Duration>', desc: '【有默认实现】ToolCard.timeout_ms 优先（0=不限时），缺省 600s；长任务工具可覆写返回 None' },
+      { name: 'invoke_as_stream_inner(inputs)', params: 'serde_json::Value', returns: 'Vec<Result<serde_json::Value, BaseError>>', desc: '【有默认实现】流式执行的实际实现；默认 = invoke_inner 一次产出单元素，增量输出工具可覆写' },
+      { name: 'invoke_as_stream(inputs)', params: 'serde_json::Value', returns: 'Vec<Result<serde_json::Value, BaseError>>', desc: '【有默认实现】流式统一入口，按 invoke_timeout() 包超时；超时返回单条 Err(ToolExecutionTimeout)' },
       { name: 'as_mcp_tool()', params: '无', returns: 'Option<&McpTool>', returnsLinks: { McpTool: 'type-mcp-tool' }, desc: '【有默认实现】受控下转到 McpTool，默认 None，McpTool 覆写', descLinks: { McpTool: 'type-mcp-tool' } },
       { name: 'as_async_mcp_tool()', params: '无', returns: 'Option<&AsyncMcpTool>', returnsLinks: { AsyncMcpTool: 'type-async-mcp-tool' }, desc: '【有默认实现】受控下转到 AsyncMcpTool，默认 None，AsyncMcpTool 覆写', descLinks: { AsyncMcpTool: 'type-async-mcp-tool' } },
     ],
-    methodsNote: '实现契约：card() 与 invoke() 无默认实现，实现者必须提供；invoke_as_stream / as_mcp_tool / as_async_mcp_tool 有默认实现，覆写可选。',
+    methodsNote: '实现契约：card() 与 invoke_inner() 无默认实现，实现者必须提供；invoke / invoke_timeout / invoke_as_stream / invoke_as_stream_inner / as_mcp_tool / as_async_mcp_tool 有默认实现。实现方不应覆写 invoke / invoke_as_stream，否则会绕过统一超时。',
     java: {
       name: 'Tool（抽象类）',
       location: 'ResourceMgr.addTool(Tool, tag) 等注册路径',
@@ -41,7 +44,7 @@ const DOC_TOOL = [
     module: '外部数据结构',
     name: 'McpTaskToolCard（MCP task 扩展卡）',
     method: '类型',
-    path: 'crates/openjiuwen-core/src/foundation/tool/mcp/task/mcp_task_tool_card.rs:15',
+    path: 'crates/openjiuwen-core/src/tools/mcp/task/mcp_task_tool_card.rs:15',
     summary: 'MCP task 扩展卡：flatten 内嵌 McpToolCard + task_support（execution.taskSupport）。',
     detail: 'MCP task 扩展卡：flatten 内嵌 McpToolCard 的全部字段，另加 task_support。\n\n'
       + 'task_support 对应 MCP 协议工具声明里的 execution.taskSupport 属性：服务器用它声明该工具对"任务模式"（task-augmented tool call：创建任务、分步轮询状态、提交结果）的支持程度。取值语义：\n'
@@ -62,7 +65,7 @@ const DOC_TOOL = [
     defs: [
       {
         name: 'McpTaskSupportMode',
-        path: 'foundation/tool/mcp/task/mcp_task_support_mode.rs:8',
+        path: 'crates/openjiuwen-core/src/tools/mcp/task/mcp_task_support_mode.rs:8',
         desc: 'task_support 的类型化枚举（镜像 Java McpTaskSupportMode）——对协议 execution.taskSupport 字符串的类型化解析视图，不是协议属性的原生类型。三层关系：协议字符串（MCP spec）→ rmcp TaskSupport 枚举（Tool.execution / ToolExecution.task_support，serde lowercase）→ 本枚举（from_value 解析，as_str 与 from_value 互逆）。from_value：空/空白 → Forbidden；trim + 小写后匹配 "required" / "optional"，其余 → Forbidden。',
         descLinks: { ToolExecution: { id: 'type-rmcp-tool-execution', def: 'ToolExecution' }, TaskSupport: { id: 'type-rmcp-tool-execution', def: 'TaskSupport' } },
         code: 'pub enum McpTaskSupportMode {\n    Required,\n    Optional,\n    Forbidden,\n}\n// from_value(raw: &str) -> Self\n// as_str() 与 from_value 互逆',
@@ -70,12 +73,12 @@ const DOC_TOOL = [
     ],
     examples: [
       {
-        text: '真实调用点：jiuwen-va/src-tauri/src/bbp_demo.rs:780-783（build_runtime 内）。构造 Media MCP server 条目（streamable_http 传输），经 build_mcp_tools 注册工具——内部并发 connect_one（create_client → connect → list_tools → 逐工具包装 McpTool，见 McpTool 页示例）。',
+        text: '真实调用点：jiuwen-va/src-tauri/src/bbp_demo.rs:1292-1300（build_runtime 内）。构造 Media MCP server 条目（streamable_http 传输），经 build_mcp_tools 注册工具——内部并发 connect_one（create_client → connect → list_tools → 逐工具包装 McpTool，见 McpTool 页示例）。',
         links: { McpTool: 'type-mcp-tool' },
         code: 'let media_server = crate::config::McpServerEntry {\n    server_id: "media-agent-mcp".into(),\n    server_name: "media-agent-mcp".into(),\n    server_path: String::new(),\n    client_type: "streamable_http".into(),\n    params: json!({"url": media_mcp_url}),\n    enabled: true,\n};\nlet tools = crate::tools::mcp::build_mcp_tools(&[media_server]).await;',
       },
       {
-        text: '注册完成后（bbp_demo.rs:795-800），校验 ui_agent 的 task 模式声明——防止 task-only 工具静默降级成同步 tools/call 直连。链上各步：as_mcp_tool 把 Arc<dyn Tool> 下转成 &McpTool；mcp_card() 取原始 McpToolCard；upgrade_mcp_task_card——demo 起的别名（use ... as upgrade_mcp_task_card），本体即 McpTaskToolCards 的 upgrade(base)：base.id 非空则查 TASK_SUPPORT_BY_TOOL_ID 注册表回填 task_support（无登记为 None），组出 McpTaskToolCard。',
+        text: '注册完成后（bbp_demo.rs:1301-1316），校验 ui_agent 的 task 模式声明——防止 task-only 工具静默降级成同步 tools/call 直连。链上各步：as_mcp_tool 把 Arc<dyn Tool> 下转成 &McpTool；mcp_card() 取原始 McpToolCard；upgrade_mcp_task_card——demo 起的别名（use ... as upgrade_mcp_task_card），本体即 McpTaskToolCards 的 upgrade(base)：base.id 非空则查 TASK_SUPPORT_BY_TOOL_ID 注册表回填 task_support（无登记为 None），组出 McpTaskToolCard。',
         links: { Tool: 'type-tool-trait', McpTool: 'type-mcp-tool', McpToolCard: 'type-mcp-tool-card', McpTaskToolCard: 'type-mcp-task-tool-card', 'upgrade(base)': { id: 'type-mcp-task-tool-cards', method: 'upgrade(base)' }, TASK_SUPPORT_BY_TOOL_ID: { id: 'type-mcp-task-tool-cards', def: 'TASK_SUPPORT_BY_TOOL_ID' } },
         code: 'let ui_agent_task_support = tools\n    .iter()\n    .find(|tool| tool.card().name() == "ui_agent")\n    .and_then(|tool| tool.as_mcp_tool())\n    .and_then(|tool| upgrade_mcp_task_card(tool.mcp_card().clone()).task_support);',
       },
@@ -93,7 +96,7 @@ const DOC_TOOL = [
     module: '外部数据结构',
     name: 'ToolCard（工具元数据卡）',
     method: '类型',
-    path: 'crates/openjiuwen-core/src/foundation/tool/tool_card.rs:10',
+    path: 'crates/openjiuwen-core/src/tools/tool_card.rs:15',
     summary: '工具元数据卡：BaseCard 身份字段 + 输入参数 JSON Schema + 附加属性；Tool trait 的 card() 返回值类型。',
     detail: '工具元数据卡，Tool trait 的 card() 返回值类型：内嵌 BaseCard 作为身份字段，另带输入参数 JSON Schema 与附加属性。\n\n'
       + '序列化约定：base 字段带 serde(flatten)，JSON 中 id / name / description 与 input_params、properties 平铺在同一层。\n\n'
@@ -207,7 +210,7 @@ const DOC_TOOL = [
     module: '内部数据结构',
     name: 'ToolInfo（工具 function 描述）',
     method: '类型',
-    path: 'crates/openjiuwen-core/src/foundation/tool/tool_info.rs:10',
+    path: 'crates/openjiuwen-core/src/tools/tool_info.rs:10',
     summary: '发送给 LLM 的工具列表条目（function 定义）：type / name / description / parameters。',
     detail: '模型工具调用视角的 function 描述——LLM 看到的工具列表条目。\n\n'
       + '字段语义：\n'
@@ -233,7 +236,7 @@ const DOC_TOOL = [
     defs: [
       {
         name: 'McpToolInfo',
-        path: 'foundation/tool/tool_info.rs:56',
+        path: 'crates/openjiuwen-core/src/tools/tool_info.rs:56',
         desc: 'MCP 工具的 function 描述：平铺复制 ToolInfo 的 4 个字段 + server_name（MCP server 标识）。Rust 无继承，与 ToolInfo 无类型关联（不内嵌、无转换函数），仅 JSON 形态为超集；由 McpToolCard::tool_info() 生成——McpToolCard 是 MCP client list_tools() 返回的原始卡片，走 JNI nativeListTools 路径。注意 ResourceMgr::get_mcp_tool_infos 返回的是 ToolInfo 而非本类型。（struct = 数据布局；impl = 构造器与方法块——Rust 把数据与行为分块书写，new 是关联函数，McpToolInfo::new(...) 调用）',
         descLinks: { McpToolCard: 'type-mcp-tool-card' },
         code: 'pub struct McpToolInfo {\n    pub type_: String,       // "function"\n    pub name: String,\n    pub description: String,\n    pub parameters: serde_json::Value,\n    pub server_name: String, // rename "server_name"\n}',
@@ -287,13 +290,13 @@ const DOC_TOOL = [
     module: '内部类',
     name: 'LocalFunction（本地闭包工具）',
     method: '类型',
-    path: 'crates/openjiuwen-core/src/foundation/tool/function.rs:34',
+    path: 'crates/openjiuwen-core/src/tools/function.rs:34',
     summary: 'Tool trait 的本地闭包实现：把同步函数（单参 / 带上下文两种）包装成标准 Tool。',
     detail: 'Tool trait 的本地闭包实现：把同步处理器包装成标准 Tool。\n\n'
       + '两种处理器（LocalFunctionHandler 枚举）：\n'
       + '1. Simple：单参同步函数（入参 JSON、返回 Result<Value, BaseError>）；\n'
       + '2. Context：带 AgentCallbackContext 的上下文函数。\n\n'
-      + 'invoke 走同步处理器；invoke_as_stream 默认单元素（未覆写）。',
+      + 'invoke_inner 把同步处理器放到 spawn_blocking 执行（便于外层超时生效）；invoke_as_stream_inner 按数组结果拆分为多个 chunk；invoke / invoke_as_stream 是 Tool 提供的超时包装。',
     fresh: true,
     detailLinks: { AgentCallbackContext: 'type-agent-callback-context' },
     request: [],
@@ -313,7 +316,7 @@ const DOC_TOOL = [
     module: '内部类',
     name: 'RestfulApi（HTTP 服务工具）',
     method: '类型',
-    path: 'crates/openjiuwen-core/src/foundation/tool/service_api/restful_api.rs:28',
+    path: 'crates/openjiuwen-core/src/tools/service_api/restful_api.rs:28',
     summary: 'Tool trait 的 HTTP 服务实现：RestfulApiCard 定义 URL / 方法 / 参数映射，经 HTTP 调用。',
     detail: 'Tool trait 的 HTTP 服务实现（由 RestfulApiCard 驱动）：\n'
       + '1. new：校验卡、method 转大写、构建 ApiParamMapper（input_params / queries / headers / paths 四路参数映射）；\n'
@@ -339,7 +342,7 @@ const DOC_TOOL = [
     module: '内部数据结构',
     name: 'RestfulApiCard（HTTP 服务卡）',
     method: '类型',
-    path: 'crates/openjiuwen-core/src/foundation/tool/service_api/restful_api_card.rs:20',
+    path: 'crates/openjiuwen-core/src/tools/service_api/restful_api_card.rs:20',
     summary: 'RestfulApi 的服务定义卡：内嵌 ToolCard + url / method / headers / queries / paths / 超时与大小限制。',
     detail: 'RestfulApi 的服务定义卡：\n'
       + '1. card：内嵌 ToolCard（身份 + 输入参数 schema，输入参数驱动参数映射）；\n'

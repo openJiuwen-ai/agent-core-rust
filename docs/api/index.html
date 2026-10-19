@@ -107,12 +107,16 @@
   .badge.get { background: #ecfdf3; color: #067647; }
   .badge.post { background: #fffaeb; color: #b54708; }
   .badge.other { background: var(--accent-soft); color: var(--accent); }
-  /* 页面类别徽章：外部接口 / 外部数据结构 / 内部类 / 内部数据结构 */
+  /* 页面类别徽章：与 MODULE_ORDER 下标一一对应（c0..c6） */
   .badge.cat.c0 { background: #ecfdf3; color: #067647; }
   .badge.cat.c1 { background: #eff4ff; color: #2459bd; }
   .badge.cat.c2 { background: #fffaeb; color: #985b00; }
   .badge.cat.c3 { background: #f5f0fa; color: #7040a0; }
   .badge.cat.c4 { background: #fdf2f8; color: #c11574; }
+  .badge.cat.c5 { background: #fef3f2; color: #b42318; }
+  .badge.cat.c6 { background: #ecfeff; color: #0e7490; }
+  /* 未登记进 MODULE_ORDER 的模块：中性灰兜底（此前会渲染成因 indexOf===-1 产生的 c-1 而完全无样式） */
+  .badge.cat.cx { background: #f2f4f7; color: #475467; }
 
   /* ---------- 详情页 ---------- */
   .detail-title-row { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; margin-bottom: 6px; }
@@ -139,6 +143,11 @@
     font-family: "SFMono-Regular", Consolas, monospace; font-size: 12px;
     white-space: normal; word-break: break-word; min-width: 120px; max-width: 240px;
     color: var(--text);
+  }
+  /* 分组表第五列（Java BBP 对应接口）：等宽小字，可换行 */
+  td.java-cell {
+    font-family: "SFMono-Regular", Consolas, monospace; font-size: 11.5px;
+    white-space: normal; word-break: break-word; color: var(--text-2);
   }
   .type-chip {
     font-family: "SFMono-Regular", Consolas, monospace; font-size: 11.5px;
@@ -217,6 +226,7 @@
 <script src="data/core-a2a.js"></script>
 <script src="data/tool.js"></script>
 <script src="data/mcp.js"></script>
+<script src="data/demo.js"></script>
 <script>
 /* =========================================================================
  * ★ 接口数据：在此添加 / 修改接口。
@@ -270,6 +280,7 @@ const API_DOCS = [
   ...DOC_CORE_A2A,
   ...DOC_TOOL,
   ...DOC_MCP,
+  ...DOC_DEMO,
 ];
 
 /* ================= 渲染逻辑（一般无需修改） ================= */
@@ -347,7 +358,7 @@ function badgeHtml(method) {
 }
 
 // 首页模块展示顺序（按类别固定，未知模块排在最后）
-const MODULE_ORDER = ['外部接口', '外部数据结构', '三方库类型', '内部类', '内部数据结构', '问题点'];
+const MODULE_ORDER = ['外部接口', '外部数据结构', '三方库类型', '内部类', '内部数据结构', '问题点', 'Demo 调用'];
 
 function renderHome() {
   const kw = (document.getElementById('search').value || '').trim().toLowerCase();
@@ -386,8 +397,10 @@ function renderHome() {
   el.innerHTML = html;
 }
 
-// 链接目标：entry id 字符串（跳页面顶部），或 { id, def }（跳 def 块），或 { id, method }（跳方法表行）
+// 链接目标：entry id 字符串（跳页面顶部），或 { id, def }（跳 def 块），或 { id, method }（跳方法表行），
+// 或 { url }（外部文件链接，如 Java 对照报告，直接原样返回）
 function linkHref(target) {
+  if (typeof target === 'object' && target.url !== undefined) return target.url;
   if (typeof target === 'string') return `#/api/${encodeURIComponent(target)}`;
   if (target.def !== undefined) return `#/api/${encodeURIComponent(target.id)}?d=${encodeURIComponent(target.def)}`;
   if (target.ex !== undefined) return `#/api/${encodeURIComponent(target.id)}?x=${encodeURIComponent(target.ex)}`;
@@ -469,7 +482,7 @@ function renderDetail(id) {
   // 类型页（有 fields/methods 且无入参/出参）不渲染请求/返回参数区块
   const skipParams = ((api.fields || api.methods || api.methodsGroups || api.defs) && !hasReq && !(api.response && api.response.length)) || api.noIo;
   el.innerHTML = `
-    <div class="detail-title-row"><span class="detail-title${api.reviewed ? ' reviewed' : ''}${api.highlight ? ' hl' : ''}${api.hot ? ' hot' : ''}">${esc(api.name)}</span>${badgeHtml(api.method)}<span class="badge cat c${MODULE_ORDER.indexOf(api.module)}">${esc(api.module)}</span></div>
+    <div class="detail-title-row"><span class="detail-title${api.reviewed ? ' reviewed' : ''}${api.highlight ? ' hl' : ''}${api.hot ? ' hot' : ''}">${esc(api.name)}</span>${badgeHtml(api.method)}<span class="badge cat c${MODULE_ORDER.indexOf(api.module) < 0 ? 'x' : MODULE_ORDER.indexOf(api.module)}">${esc(api.module)}</span></div>
     ${api.path ? `<div class="detail-path">${esc(api.path)}</div>` : ''}
     <section>
       <h2>功能介绍</h2>
@@ -504,13 +517,20 @@ function renderDetail(id) {
       </table>
       ${api.methodsNote ? `<p class="methods-note">${linkifyText(api.methodsNote, api.methodsNoteLinks)}</p>` : ''}
     </section>` : ''}
-    ${api.methodsGroups ? api.methodsGroups.map(g => `<section>
+    ${api.methodsGroups ? api.methodsGroups.map(g => {
+      const hdrs = g.headers || ['方法', '入参', '返回', '说明'];
+      // 5 列表头时行尾多渲染一列 java（如 Demo 调用面的「Java BBP 对应接口」列）
+      const cell = m => (hdrs.length > 4
+        ? `<td class="method-name">${linkifyText(m.name, m.nameLinks)}</td><td class="method-params">${linkifyText(m.params || '—', m.paramsLinks)}</td><td>${linkifyText(m.returns || '—', m.returnsLinks)}</td><td>${linkifyText(m.desc || '', m.descLinks)}</td><td class="java-cell">${linkifyText(m.java || '—', m.javaLinks)}</td>`
+        : `<td class="method-name">${linkifyText(m.name, m.nameLinks)}</td><td class="method-params">${linkifyText(m.params || '—', m.paramsLinks)}</td><td>${linkifyText(m.returns || '—', m.returnsLinks)}</td><td>${linkifyText(m.desc || '', m.descLinks)}</td>`);
+      return `<section>
       <h2>${esc(g.title)}</h2>
       <table>
-        <thead><tr><th>方法</th><th>入参</th><th>返回</th><th>说明</th></tr></thead>
-        <tbody>${(g.rows || []).map((m, i) => `<tr id="method-${defSlug(m.name) || i}"><td class="method-name">${linkifyText(m.name, m.nameLinks)}</td><td class="method-params">${linkifyText(m.params || '—', m.paramsLinks)}</td><td>${linkifyText(m.returns || '—', m.returnsLinks)}</td><td>${linkifyText(m.desc || '', m.descLinks)}</td></tr>`).join('')}</tbody>
+        <thead><tr>${hdrs.map(h => `<th>${esc(h)}</th>`).join('')}</tr></thead>
+        <tbody>${(g.rows || []).map((m, i) => `<tr id="method-${defSlug(m.name) || i}">${cell(m)}</tr>`).join('')}</tbody>
       </table>
-    </section>`).join('') : ''}
+    </section>`;
+    }).join('') : ''}
     ${api.privateMethods ? `<section>
       <h2>${esc(api.privateMethodsTitle || '私有辅助')}</h2>
       <table>
