@@ -1178,7 +1178,7 @@ async fn file_tool_synchronizes_lsp_and_child_resources_release() {
 async fn durable_suspend_restart_original_file_call_once() {
     use async_trait::async_trait;
     use openjiuwen_core::models::ToolCall;
-    use openjiuwen_harness::runtime::{executor::DurableToolExecutor, store::SqliteSessionStore};
+    use openjiuwen_harness::runtime::{executor::DurableToolExecutor, store_sqlite::SqliteSessionStore};
     struct Suspend;
     #[async_trait]
     impl ToolGate for Suspend {
