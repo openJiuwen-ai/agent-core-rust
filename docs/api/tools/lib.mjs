@@ -11,7 +11,7 @@ import { fileURLToPath } from 'url';
 const HERE = path.dirname(fileURLToPath(import.meta.url));   // docs/api/tools
 export const REPO_ROOT = path.resolve(HERE, '../../..');
 export const DATA_DIR = path.resolve(HERE, '../data');
-export const SRC = 'crates/openjiuwen-core/src/';
+export const SRC = 'crates/core/src/';
 export const SUBMODULE = 'jiuwen-a2x';   // 内含一份 a2a/mcp 的旧快照副本，不是权威实现
 
 // ---------------------------------------------------------------------------
@@ -57,6 +57,8 @@ export const WHITELIST = [
 
 // 旧前缀残留检查用的模式（check.mjs）
 export const STALE_PREFIXES = [
+  'crates/openjiuwen-core/', 'crates/openjiuwen-jni/', 'crates/openjiuwen-napi/',
+  'crates/openjiuwen-capi/', 'crates/openjiuwen-py/', 'crates/openjiuwen-harness/',
   'foundation/', 'extension/a2a/', 'extension/store/', 'session/checkpointer/',
   'runner/drunner/', 'runner/base/', 'runner/mq/', 'context_engine/',
 ];
@@ -101,8 +103,17 @@ walkRs(path.join(REPO_ROOT, SRC), p => {
 // 路径映射
 // ---------------------------------------------------------------------------
 export function mapFile(fp) {
-  const cands = [fp];
-  // 文档里存在省略 crates/openjiuwen-core/src/ 前缀的简写
+  // 2026-10-19 crates 目录按职责重排：先把旧 crate 前缀归一到新路径，
+  // 再走下面的 src 内部规则。
+  const normalizeCrate = s => s
+    .replace(/^crates\/openjiuwen-core\//, 'crates/core/')
+    .replace(/^crates\/openjiuwen-jni\//, 'crates/bindings/jni/')
+    .replace(/^crates\/openjiuwen-napi\//, 'crates/bindings/napi/')
+    .replace(/^crates\/openjiuwen-capi\//, 'crates/bindings/capi/')
+    .replace(/^crates\/openjiuwen-py\//, 'crates/bindings/py/')
+    .replace(/^crates\/openjiuwen-harness\//, 'crates/harness/');
+  const cands = [normalizeCrate(fp)];
+  // 文档里存在省略 crates/core/src/ 前缀的简写
   if (!fp.startsWith('crates/') && !fp.startsWith('/') && /\.rs$/.test(fp)) cands.push(SRC + fp);
 
   // 1) 规则映射（补前缀前后都试），要求结果真实存在

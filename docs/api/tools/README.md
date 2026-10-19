@@ -203,7 +203,7 @@ node docs/api/tools/check-java-map.mjs [报告html路径]
 - `path` 有三类取值，校验口径不同：
   | 类型 | 形态 | 处理 |
   |---|---|---|
-  | 真坐标 | 以 `crates/openjiuwen-core/src/` 开头 | 必须文件存在、行号在范围内 |
+  | 真坐标 | 以 `crates/core/src/` 开头 | 必须文件存在、行号在范围内 |
   | 白名单 | 三方 crate / Java 侧 / `jiuwen-va/` | 原样保留 |
   | 描述性文本 | `AsyncMcpTool → … → DuplexController` 这类说明 | 原样保留 |
 - 坐标还可能是多行引用 `file.rs:71/90/91` 或目录 `some/dir/`，`parseCoord()` 统一处理。

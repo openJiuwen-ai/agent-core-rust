@@ -6,7 +6,7 @@ const DOC_CORE_REACT = [
     module: '外部数据结构',
     name: 'ToolCall（工具调用）',
     method: '类型',
-    path: 'crates/openjiuwen-core/src/models/tool_call.rs:5',
+    path: 'crates/core/src/models/tool_call.rs:5',
     summary: '模型产出的工具调用：id + type（"function"）+ name + arguments（JSON 字符串）。',
     highlight: true,
     top: true,
@@ -31,7 +31,7 @@ const DOC_CORE_REACT = [
     module: '外部数据结构',
     name: 'AgentCallbackContext（rail 回调上下文）',
     method: '类型',
-    path: 'crates/openjiuwen-core/src/single_agent/rail/mod.rs:295',
+    path: 'crates/core/src/single_agent/rail/mod.rs:295',
     summary: 'rail hook 回调上下文：agent / event / inputs / session / extra / 重试与 force-finish 请求。',
     detailLinks: { AgentRail: 'type-agent-rail', ModelCall: 'type-model-call-inputs', ToolCall: 'type-tool-call', AgentCallbackEvent: 'type-agent-callback-event' },
     detail: 'rail hook 回调上下文（AgentRail hook 的入参）：\n'
@@ -78,7 +78,7 @@ const DOC_CORE_REACT = [
     module: '内部数据结构',
     name: 'ToolMessage（工具结果消息）',
     method: '类型',
-    path: 'crates/openjiuwen-core/src/models/message.rs:232',
+    path: 'crates/core/src/models/message.rs:232',
     summary: '工具执行结果消息：role（"tool"）+ content + tool_call_id + 可选 name / metadata。',
     highlight: true,
     top: 4,
@@ -116,7 +116,7 @@ const DOC_CORE_REACT = [
     module: '内部数据结构',
     name: 'StreamMode（流模式）',
     method: '类型',
-    path: 'crates/openjiuwen-core/src/session/stream.rs:38',
+    path: 'crates/core/src/session/stream.rs:38',
     summary: '流模式枚举：Output / Trace / Custom（mode() 输出线缆值）。',
     detail: '流模式枚举：\n'
       + '1. Output：常规输出流；\n'
@@ -136,7 +136,7 @@ const DOC_CORE_REACT = [
     module: '内部类',
     name: 'TaskManager（任务管理器）',
     method: '类型',
-    path: 'crates/openjiuwen-core/src/controller/modules/task_manager.rs:13',
+    path: 'crates/core/src/controller/modules/task_manager.rs:13',
     summary: '任务管理器：任务表 + 优先级索引 + 父子关系索引 + 提交回调。',
     detail: '任务管理器（AsyncTaskManager 的内包类型）：\n'
       + '1. tasks：任务表；priority_index：优先级 → 任务 id 索引；\n'
@@ -162,7 +162,7 @@ const DOC_CORE_REACT = [
     module: '内部类',
     name: 'ApiParamMapper（API 参数映射器）',
     method: '类型',
-    path: 'crates/openjiuwen-core/src/tools/service_api/api_param.rs:65',
+    path: 'crates/core/src/tools/service_api/api_param.rs:65',
     summary: 'RestfulApi 的四路参数映射器：input_params / queries / headers / paths → 请求组装。',
     detail: 'RestfulApi 的四路参数映射器：\n'
       + '1. input_params：工具输入参数 schema（驱动参数取值）；\n'
@@ -181,7 +181,7 @@ const DOC_CORE_REACT = [
     module: '内部类',
     name: 'CheckpointerProvider（checkpointer provider）',
     method: '类型',
-    path: 'crates/openjiuwen-core/src/store/checkpoint/mod.rs:551',
+    path: 'crates/core/src/store/checkpoint/mod.rs:551',
     summary: 'checkpointer provider trait：按名称 + conf 构建 Checkpointer 的 SPI。',
     detail: 'checkpointer provider SPI（CheckpointerFactory 的注册表元素）：\n'
       + '提供类型名（"in_memory" / "persistence"）并按 conf 构建 Checkpointer。\n\n'
@@ -199,7 +199,7 @@ const DOC_CORE_REACT = [
     module: '内部数据结构',
     name: 'SharedCheckpointer（checkpointer 共享句柄）',
     method: '类型',
-    path: 'crates/openjiuwen-core/src/store/checkpoint/mod.rs:420',
+    path: 'crates/core/src/store/checkpoint/mod.rs:420',
     summary: '类型别名：Arc<dyn Checkpointer>——checkpointer 的统一共享句柄。',
     detail: '类型别名：checkpointer 的统一共享句柄。\n\n'
       + 'CheckpointerFactory 的 create / get_checkpointer / get_default 与进程默认 checkpointer（get_default_checkpointer / set_default_checkpointer）都用本类型传递。',
@@ -208,7 +208,7 @@ const DOC_CORE_REACT = [
     defs: [
       {
         name: 'SharedCheckpointer（类型别名）',
-        path: 'crates/openjiuwen-core/src/store/checkpoint/mod.rs:420',
+        path: 'crates/core/src/store/checkpoint/mod.rs:420',
         desc: 'Arc 共享 + trait object。',
         code: 'pub type SharedCheckpointer = Arc<dyn Checkpointer>;',
       },
@@ -219,7 +219,7 @@ const DOC_CORE_REACT = [
     module: '外部数据结构',
     name: 'ControllerConfig（控制器基础配置）',
     method: '类型',
-    path: 'crates/openjiuwen-core/src/controller/config.rs:14',
+    path: 'crates/core/src/controller/config.rs:14',
     summary: 'Controller 通用基础配置：控制任务并发与优先级、调度/执行超时、事件队列、持久化、完成信号和意图识别参数。',
     detail: 'ControllerConfig 是 Controller 调度基础设施的通用配置，不是运行中的 Controller，也不包含 duplex 委托、UA 原子性或模型推理参数。DuplexControllerConfig 通过 base 字段组合本类型；DuplexController 构造时再把快照交给 AsyncTaskManager、ParallelEventQueue 和 DuplexTaskScheduler。\n\n'
       + '任务调度：max_concurrent_tasks 是 Controller 全局运行 task 上限，0 表示无限制；schedule_interval 是调度循环检查待执行 task 的间隔；task_timeout 是单个 task 执行看门狗；default_task_priority 会写入没有显式优先级的新 task。它们与“同一 session 是否允许并行查询”不是同一层配置。\n\n'
@@ -271,13 +271,13 @@ const DOC_CORE_REACT = [
     defs: [
       {
         name: '默认配置',
-        path: 'crates/openjiuwen-core/src/controller/config.rs:103',
+        path: 'crates/core/src/controller/config.rs:103',
         desc: 'default() 与 default_config() 返回相同值。',
         code: 'max_concurrent_tasks = 5\nschedule_interval = 1.0\ntask_timeout = None\ndefault_task_priority = 1\nenable_task_persistence = false\nevent_queue_size = 10000\nevent_timeout = 300.0\nenable_intent_recognition = false\nsuppress_completion_signal = false\nstream_first_frame_timeout = 30.0\nintent_llm_id = None\nintent_confidence_threshold = 0.7\nintent_type_list = [create_task, pause_task, resume_task, cancel_task, unknown_task]',
       },
       {
         name: 'validate() 检查范围',
-        path: 'crates/openjiuwen-core/src/controller/config.rs:130',
+        path: 'crates/core/src/controller/config.rs:130',
         desc: 'serde 和公开字段不会自动执行这些规则。',
         code: 'schedule_interval >= 0.1\ntask_timeout == None || task_timeout >= 600.0\nevent_queue_size >= 1\nevent_timeout >= 100.0\n0.0 <= intent_confidence_threshold <= 1.0',
       },
@@ -296,7 +296,7 @@ const DOC_CORE_REACT = [
     module: '外部数据结构',
     name: 'ContextEngineConfig（上下文引擎配置）',
     method: '类型',
-    path: 'crates/openjiuwen-core/src/context/context_engine_config.rs:12',
+    path: 'crates/core/src/context/context_engine_config.rs:12',
     summary: '控制 ModelContext 的历史保留上限、默认模型窗口切片、reload 提示及兼容性开关；默认保留 200 条、取最近 10 轮。',
     detail: 'ContextEngineConfig 是 ContextEngine 的基础配置快照。ContextEngine 创建 fresh ModelContext 时会 clone 整份配置，因此它主要影响随后新建的上下文；直接修改调用方手中的原配置，不会反向改变已存在的 ContextEngine 或 ModelContext。DuplexReActAgent::new 传 None 时使用 default()，并不代表关闭上下文引擎。\n\n'
       + '有两类不同的“限制”：max_context_message_num 是持久消息缓冲的保留上限，add_message / add_messages 超过它时从最旧消息开始删除；default_window_round_num 与 default_window_message_num 是每次 get_context_window 的默认读取窗口，只决定本次送给模型的切片，不删除缓冲中的消息。切片顺序是先保留最近 N 个对话轮，再应用消息总预算；消息总预算包含 system messages。调用 get_context_window 时显式传入 Some 值会覆盖对应默认值。\n\n'
@@ -336,13 +336,13 @@ const DOC_CORE_REACT = [
     defs: [
       {
         name: '默认配置',
-        path: 'crates/openjiuwen-core/src/context/context_engine_config.rs:68',
+        path: 'crates/core/src/context/context_engine_config.rs:68',
         desc: '“字段缺失”和“字段显式为 null”对 default_window_round_num 的含义不同。',
         code: 'max_context_message_num       = 200      // 缺失或 null → 200\ndefault_window_round_num     = Some(10) // 缺失 → Some(10)，null → None\ndefault_window_message_num   = None     // 缺失或 null → None\nenable_reload                = false\nenable_kv_cache_release      = false    // 当前预留\nenable_tiktoken_counter      = false    // 当前 serde 兼容\ncontext_window_tokens        = None\nmodel_name                    = None\nmodel_context_window_tokens  = None',
       },
       {
         name: '窗口处理顺序',
-        path: 'crates/openjiuwen-core/src/context/model_context.rs:305',
+        path: 'crates/core/src/context/model_context.rs:305',
         desc: '配置影响的是缓冲保留和模型窗口两个不同阶段。',
         code: 'add_messages\n  → 处理器链\n  → 写入消息缓冲\n  → 按 max_context_message_num 删除最旧消息\n\nget_context_window\n  → 追加可选 reload system prompt\n  → 按 dialogue round 切片\n  → 按 message budget 切片\n  → 处理器链与窗口修正\n  → 返回 ContextWindow',
       },
@@ -361,7 +361,7 @@ const DOC_CORE_REACT = [
     module: '外部数据结构',
     name: 'ProcessorSpec（上下文处理器 spec）',
     method: '类型',
-    path: 'crates/openjiuwen-core/src/context/schema.rs:29',
+    path: 'crates/core/src/context/schema.rs:29',
     summary: '上下文处理器的可序列化安装声明：用类型名选择工厂，用 JSON 配置创建并附加运行时处理器实例。',
     detail: 'ProcessorSpec 是“处理器类型名 + 创建配置”的声明，不是 ContextProcessor 实例，也不会自行处理消息。它把可跨 JSON/JNI 边界传递的配置与 Rust 运行时 trait object 分开：ReActAgentConfig 或 ReactRuntimeConfig 保存 Vec<ProcessorSpec>，ContextEngine 在新建 ModelContext 时才把每个 spec 解析为具体处理器。\n\n'
       + '安装链路：\n'
@@ -406,21 +406,21 @@ const DOC_CORE_REACT = [
     defs: [
       {
         name: 'ProcessorFactory（处理器工厂）',
-        path: 'crates/openjiuwen-core/src/context/context_engine.rs:33',
+        path: 'crates/core/src/context/context_engine.rs:33',
         desc: '进程级工厂表的值类型。工厂接收 spec.config 的所有权副本，返回一个新的 ContextProcessor trait object。',
         descLinks: { ProcessorSpec: 'type-processor-spec' },
         code: 'pub type ProcessorFactory = Arc<\n    dyn Fn(serde_json::Value)\n        -> Box<dyn ContextProcessor + Send>\n        + Send\n        + Sync\n>;',
       },
       {
         name: '从声明到运行时实例',
-        path: 'crates/openjiuwen-core/src/context/context_engine.rs:184',
+        path: 'crates/core/src/context/context_engine.rs:184',
         desc: '声明保存在 ContextEngine，只有 fresh_context 才解析；安装后的 SharedProcessor 由 ModelContext 的异步处理管线调用。',
         descLinks: { ContextEngine: 'type-context-engine', ModelContext: 'type-model-context' },
         code: 'Vec<ProcessorSpec>\n  → ContextEngine::set_processor_specs\n  → fresh_context / build_processors\n  → PROCESSOR_FACTORY_MAP[processor_type](config)\n  → Arc<Mutex<Box<dyn ContextProcessor>>>\n  → ModelContext.processors',
       },
       {
         name: '三个影响阶段',
-        path: 'crates/openjiuwen-core/src/context/model_context.rs:120',
+        path: 'crates/core/src/context/model_context.rs:120',
         desc: '自动加入消息、自动构造窗口和主动压缩三条路径；是否介入及如何修改由具体 ContextProcessor 决定。',
         descLinks: { get_context_window: 'fn-model-context-get-context-window', ModelContext: 'type-model-context' },
         code: 'add_message(s)      → trigger_add_messages → on_add_messages\nget_context_window → trigger_get_context_window → on_get_context_window\ncompress_context    → 选压缩处理器 → on_add_messages(empty batch)',
@@ -444,7 +444,7 @@ const DOC_CORE_REACT = [
     java: {
       name: 'ContextEngine.ProcessorSpec（record）',
       location: 'Java ContextEngine.createContext 的 processors 参数；经 JniContextEngine 序列化传给 Rust',
-      def: 'crates/openjiuwen-jni/java/com/openjiuwen/core/context/ContextEngine.java:152',
+      def: 'crates/bindings/jni/java/com/openjiuwen/core/context/ContextEngine.java:152',
       note: 'Java 字段名为 processorType/config；Rust 用 serde alias 接收 processorType，并以 processor_type 作为本地序列化字段名。两侧都把 config 作为开放结构，由对应处理器工厂解释。',
     },
   },
@@ -454,7 +454,7 @@ const DOC_CORE_REACT = [
     module: '外部数据结构',
     name: 'RailRole（rail 捆绑角色）',
     method: '类型',
-    path: 'crates/openjiuwen-core/src/duplexagent/base/duplex_controller_config.rs:24',
+    path: 'crates/core/src/duplexagent/base/duplex_controller_config.rs:24',
     summary: '内置 duplex rail 捆绑角色枚举：None / Host（SA）/ Worker（DA）。',
     detail: '内置 duplex rail 捆绑角色（DuplexControllerConfig.rail_role）：\n'
       + '1. None：不自动安装 host/worker 委派 rails（缺省）；\n'
@@ -473,7 +473,7 @@ const DOC_CORE_REACT = [
     module: '外部数据结构',
     name: 'WorkerBgHistoryMode（worker 后台历史模式）',
     method: '类型',
-    path: 'crates/openjiuwen-core/src/duplexagent/base/duplex_controller_config.rs:44',
+    path: 'crates/core/src/duplexagent/base/duplex_controller_config.rs:44',
     summary: 'worker 后台历史模式枚举：Isolated / FullSession / SincePlaceholder（SCREAMING_SNAKE 序列化）。',
     detail: 'worker 后台历史模式（DuplexControllerConfig.worker_bg_history_mode）：\n'
       + '1. Isolated：隔离（缺省）；\n'
@@ -489,7 +489,7 @@ const DOC_CORE_REACT = [
     module: '内部类',
     name: 'ModelContext（模型上下文）',
     method: '类型',
-    path: 'crates/openjiuwen-core/src/context/model_context.rs:43',
+    path: 'crates/core/src/context/model_context.rs:43',
     summary: '单个上下文 key 的模型工作记忆：保存消息/工具，运行处理器，并构造受轮次、消息数和压缩策略约束的 ContextWindow。',
     detail: 'ModelContext 是 ContextEngine.contexts 中的单个可变工作上下文。它保存 user / assistant / tool 消息、当前工具、处理器及 offload 数据；它不是模型客户端，也不负责 session 流、Task 调度或 checkpoint 生命周期。\n\n'
       + '加入消息：add_message / add_messages 先按注册顺序执行处理器的 on_add_messages，再追加处理后的 batch；超过 ContextEngineConfig.max_context_message_num 时从最旧消息开始删除。set_messages 则整批替换并绕过该上限，供快照恢复使用。\n\n'
@@ -544,7 +544,7 @@ const DOC_CORE_REACT = [
     defs: [
       {
         name: 'ContextWindow（模型调用窗口）',
-        path: 'crates/openjiuwen-core/src/context/schema.rs:77',
+        path: 'crates/core/src/context/schema.rs:77',
         desc: 'get_context_window 的返回值；get_messages() 按 system_messages + context_messages 合并，作为模型调用的消息列表。',
         descLinks: { get_context_window: 'fn-model-context-get-context-window' },
         code: 'pub struct ContextWindow {\n    pub system_messages: Vec<BaseMessage>,\n    pub context_messages: Vec<BaseMessage>,\n    pub tools: Vec<ToolInfo>,\n    pub statistic: ContextStats,\n}',
@@ -552,7 +552,7 @@ const DOC_CORE_REACT = [
       },
       {
         name: 'ContextStats（窗口统计）',
-        path: 'crates/openjiuwen-core/src/context/schema.rs:50',
+        path: 'crates/core/src/context/schema.rs:50',
         desc: '统计窗口内 system/user/assistant/tool 消息数、对话轮数、工具数及各类 token；没有 token_counter 时消息与工具 token 均为 0。',
         code: 'pub struct ContextStats {\n    pub total_messages: i32,\n    pub total_tokens: i32,\n    pub total_dialogues: i32,\n    pub system_messages: i32,\n    pub user_messages: i32,\n    pub assistant_messages: i32,\n    pub tool_messages: i32,\n    pub tools: i32,\n    // 另有各角色 message_tokens 与 tool_tokens\n}',
       },
@@ -567,7 +567,7 @@ const DOC_CORE_REACT = [
     java: {
       name: 'ModelContext（abstract class）/ JniModelContext / SessionModelContext',
       location: 'Java 调用抽象接口，JniModelContext 将操作经 JniContextEngine 委托给 Rust ModelContext',
-      def: 'crates/openjiuwen-jni/java/com/openjiuwen/core/context/ModelContext.java:24',
+      def: 'crates/bindings/jni/java/com/openjiuwen/core/context/ModelContext.java:24',
       note: 'Java API 为同步方法；JNI 实现以 contextHandle 指向 Rust 侧共享上下文。Java 的 statistic/reloaderTool 等表面比当前原生 Rust struct 更宽，其中 reloaderTool 在 JNI 类中当前返回 null，而压缩、消息和窗口操作已下沉到 Rust。',
     },
   },
@@ -577,7 +577,7 @@ const DOC_CORE_REACT = [
     module: '内部类',
     name: 'ModelContext::get_context_window（构造模型上下文窗口）',
     method: '函数',
-    path: 'crates/openjiuwen-core/src/context/model_context.rs:305',
+    path: 'crates/core/src/context/model_context.rs:305',
     summary: '从完整消息缓冲派生一次模型调用窗口：加入系统提示、按轮次和消息预算切片、执行处理器、修复消息序列并统计用量。',
     detail: '方法签名：async fn get_context_window(&mut self, system_messages: Vec<BaseMessage>, tools: Vec<ToolInfo>, window_size: Option<u32>, dialogue_round: Option<u32>, kwargs: &mut HashMap<String, Value>) -> ContextWindow。它负责“从完整 ModelContext 派生本次要交给 Model 的窗口”，不负责调用模型，也不会把普通切片结果覆盖回 message_buffer。\n\n'
       + '执行顺序：\n'
@@ -635,13 +635,13 @@ const DOC_CORE_REACT = [
     defs: [
       {
         name: '窗口切片顺序',
-        path: 'crates/openjiuwen-core/src/context/model_context.rs:365',
+        path: 'crates/core/src/context/model_context.rs:365',
         desc: '轮次筛选先执行，消息预算后执行；预算优先保留最后的 system 消息，再用剩余容量保留最后的 context 消息。',
         code: '完整 message_buffer\n    ↓ 最近 dialogue_round 轮\n轮次筛选后的 context_messages\n    ↓ window_size - 保留的 system 消息数\n最后若干条 context_messages\n    ↓ ContextProcessor → 去除开头孤立 tool → 统计\nContextWindow',
       },
       {
         name: '对话轮边界',
-        path: 'crates/openjiuwen-core/src/context/context_utils.rs:96',
+        path: 'crates/core/src/context/context_utils.rs:96',
         desc: '一轮从 user 消息或连续 user 消息组开始，以第一条不含 tool_calls 的终态 assistant 消息结束；尚无终态 assistant 的尾部 user 输入也可形成未完成轮。',
         descLinks: { BaseMessage: 'type-base-message', ToolCall: 'type-tool-call' },
         code: 'user → assistant                         // 一轮\nuser → assistant(tool_calls) → tool → assistant // 一轮\nuser                                      // 未完成的一轮',
@@ -661,7 +661,7 @@ const DOC_CORE_REACT = [
     java: {
       name: 'ModelContext#getContextWindow（抽象方法）',
       location: 'JniModelContext.getContextWindow 将参数序列化后调用 JniContextEngine.nativeContextGetContextWindow',
-      def: 'crates/openjiuwen-jni/java/com/openjiuwen/core/context/ModelContext.java:133',
+      def: 'crates/bindings/jni/java/com/openjiuwen/core/context/ModelContext.java:133',
       note: 'Java 抽象声明实际位于 com.openjiuwen.core.context.ModelContext；JniModelContext 只负责 JSON 往返和按 role 恢复具体消息子类，窗口选择、处理器和统计行为由 Rust 本方法执行。',
     },
   },
@@ -671,7 +671,7 @@ const DOC_CORE_REACT = [
     module: '内部类',
     name: 'ReactLoop（ReAct 循环）',
     method: '类型',
-    path: 'crates/openjiuwen-core/src/duplexagent/react/react_loop.rs:92',
+    path: 'crates/core/src/duplexagent/react/react_loop.rs:92',
     summary: 'duplex ReAct 的实际执行体：准备上下文，循环调用模型与能力，处理 rail、流输出、UA 提交和后台轮策略。',
     detail: 'ReactLoop 是 ReActTaskExecutor 委托的实际 ReAct 执行体；它不负责调度 Task，而负责把一次已开始的 react Task 跑出结果。\n\n'
       + '一次普通 run 的主流程：\n'
@@ -724,7 +724,7 @@ const DOC_CORE_REACT = [
     module: '外部数据结构',
     name: 'ToolCallInputs（rail 工具调用输入）',
     method: '类型',
-    path: 'crates/openjiuwen-core/src/single_agent/rail/mod.rs:120',
+    path: 'crates/core/src/single_agent/rail/mod.rs:120',
     highlight: true,
     top: 6,
     summary: 'rail 工具调用事件输入（EventInputs 实现）：tool_call / tool_name / tool_args / tool_result / tool_msg。',
@@ -762,7 +762,7 @@ const DOC_CORE_REACT = [
     module: '外部数据结构',
     name: 'ReactRuntimeConfig（ReAct 运行配置）',
     method: '类型',
-    path: 'crates/openjiuwen-core/src/duplexagent/react/react_runtime_config.rs:30',
+    path: 'crates/core/src/duplexagent/react/react_runtime_config.rs:30',
     summary: 'Duplex ReAct 循环的运行时快照：组合模型配置、场景 prompt、U* formatter、工具策略、上下文种子与模型流式开关。',
     detail: 'ReactRuntimeConfig 是 DuplexReActAgent 交给 ReactLoop 的运行时配置快照。ReActAgentConfig 负责模型 client、模型请求参数、max_iterations 等基础 ReAct 设置；本类型在其上增加 duplex 场景需要的 prompt 选择、进度查询格式化、后台完成与工具暴露策略、上下文处理器和历史种子。Controller 的事件队列、matcher、task 并发与 UA 原子性不归它管理，而由 DuplexControllerConfig 控制。\n\n'
       + 'system prompt 选择按轮次类型发生：普通前台轮使用 system_prompt；后台完成轮使用非空的 background_completion_system_prompt，未提供时不生成 system message；远端委派进度轮使用 remote_delegation_progress_system_prompt，未提供或空白时回退内置默认文案。这里只有两个可选场景 system prompt。MCP 异步任务进度通过 mcp_async_task_progress_query_formatter 生成 U* 查询；某些 MCP 终态续跑可适用后台完成策略，但不存在独立的 MCP system prompt 字段。\n\n'
@@ -827,32 +827,32 @@ const DOC_CORE_REACT = [
     defs: [
       {
         name: 'Builder 缺省行为',
-        path: 'crates/openjiuwen-core/src/duplexagent/react/react_runtime_config.rs:312',
+        path: 'crates/core/src/duplexagent/react/react_runtime_config.rs:312',
         desc: 'react_config 是唯一必须显式设置的字段；其他缺省项在 build 时补齐。',
         code: 'react_config                  = 必填，缺失时 panic\nsystem_prompt                 = ""\n两个场景 system prompt        = None\n四个 formatter                = 各自 Default*Formatter\ngated_barge_cancel_handler    = None\nbackground_completion_policy  = BackgroundCompletionPolicyBuilder 默认值\nforeground_tool_policy        = 从后台 allow-list 派生兼容隐藏规则\ncontext_processors / history  = []\nagent_id / history_loader     = None\nllm_streaming                 = false',
       },
       {
         name: '上下文种子与处理器优先级',
-        path: 'crates/openjiuwen-core/src/duplexagent/react/reactloop/react_round_policy.rs:203',
+        path: 'crates/core/src/duplexagent/react/reactloop/react_round_policy.rs:203',
         desc: '运行时配置只在适用的初始化节点消费这些列表，不会每轮重复写入。',
         code: '处理器：\n  runtime.context_processors 非空 → 使用 runtime 列表\n  否则 react_config.context_processors 非空 → 使用基础配置列表\n  否则 → 不安装\n\n空的前台上下文历史：\n  history_messages\n  → session_history_loader.load_with_session(agent_id, session_id, session)\n  → 当前用户消息\n\n已有持久消息或后台完成轮 → 跳过历史播种',
       },
       {
         name: 'Formatter 来源 trait',
-        path: 'crates/openjiuwen-core/src/duplexagent/react/react_runtime_config.rs:139',
+        path: 'crates/core/src/duplexagent/react/react_runtime_config.rs:139',
         desc: 'ReactRuntimeConfig 实现两个窄接口，让发布器无需依赖完整配置类型。',
         code: 'BackgroundCompletionQueryFormatterSource\n  → background_completion_query_formatter()\n\nProgressQueryFormatterSource\n  → remote_delegation_progress_query_formatter()\n  → mcp_async_task_progress_query_formatter()',
       },
       {
         name: 'SessionHistoryLoader（会话历史加载器）',
-        path: 'crates/openjiuwen-core/src/context/session_history_loader.rs:16',
+        path: 'crates/core/src/context/session_history_loader.rs:16',
         desc: '同步历史种子 SPI。load(agent_id, session_id) 返回 BaseMessage 列表；load_with_session 还能读取 AgentSessionApi，默认委托给 load。约定只返回 user / assistant / tool 消息，不返回 system。',
         descLinks: { BaseMessage: 'type-base-message', AgentSessionApi: 'type-agent-session-api' },
         code: 'pub trait SessionHistoryLoader: Send + Sync {\n    fn load(&self, agent_id: &str, session_id: &str)\n        -> Vec<BaseMessage>;\n\n    fn load_with_session(\n        &self,\n        agent_id: &str,\n        session_id: &str,\n        session: &AgentSessionApi,\n    ) -> Vec<BaseMessage>;\n}',
       },
       {
         name: 'GatedBargeCancelHandler（抢话取消处理器）',
-        path: 'crates/openjiuwen-core/src/duplexagent/schema/gated_tool_barge_cancel_support.rs:70',
+        path: 'crates/core/src/duplexagent/schema/gated_tool_barge_cancel_support.rs:70',
         desc: '当新用户轮到来时，RoutingEventHandler 可调用 on_new_user_turn 取消旧的 gated/sticky park；返回 true 表示确有旧等待被关闭。cancel_ta_formatter 可覆盖取消时写入的合成 T*A* 文案。',
         descLinks: { RoutingEventHandler: 'type-routing-event-handler' },
         code: 'pub trait GatedBargeCancelHandler: Send + Sync {\n    fn on_new_user_turn(\n        &self,\n        context_engine: &mut ContextEngine,\n        host_session: &AgentSessionApi,\n        new_user_query: &str,\n    ) -> bool;\n\n    fn cancel_ta_formatter(&self) -> &dyn CancelTaFormatter;\n}',
@@ -878,7 +878,7 @@ const DOC_CORE_REACT = [
     module: '外部接口',
     name: 'DuplexReActAgent（duplex ReAct agent）',
     method: '类型',
-    path: 'crates/openjiuwen-core/src/duplexagent/duplex_react_agent.rs:74',
+    path: 'crates/core/src/duplexagent/duplex_react_agent.rs:74',
     summary: 'duplex ReAct 宿主 Agent：组装事件路由、task 调度、ReAct 循环、能力执行与 rail 回调。',
     detail: 'DuplexReActAgent 是 duplex 子系统的对外 Agent 与宿主装配根，不是只封装一次模型调用的普通 ReActAgent。\n\n'
       + '它同时承担三种协议角色：BaseAgent 面向 Runner 和通用 Agent 调用方；DuplexHostAgent 向 duplex 内部组件暴露 DuplexController、DuplexAbilityManager、策略和 formatter；AgentRef 为 rail 提供受控下转入口。\n\n'
@@ -980,7 +980,7 @@ const DOC_CORE_REACT = [
     ],
     java: {
       name: 'DuplexReActAgent（extends BaseAgent implements DuplexHostAgent）',
-      location: 'crates/openjiuwen-jni/java/com/openjiuwen/core/duplexagent/DuplexReActAgent.java',
+      location: 'crates/bindings/jni/java/com/openjiuwen/core/duplexagent/DuplexReActAgent.java',
       def: 'DuplexReActAgent.java:68',
       note: 'Java 通过继承组合基类能力；Rust 通过持有 DuplexController / ReactLoop / DuplexAbilityManager 并实现 BaseAgent + DuplexHostAgent + AgentRef 表达同样的角色。',
       noteLinks: { DuplexController: 'type-duplex-controller', ReactLoop: 'type-react-loop', DuplexAbilityManager: 'type-duplex-ability-manager', BaseAgent: 'type-base-agent', DuplexHostAgent: 'type-duplex-host-agent', AgentRef: 'type-agent-ref' },
@@ -992,7 +992,7 @@ const DOC_CORE_REACT = [
     module: '外部接口',
     name: 'DuplexReActAgent::stream（流式执行）',
     method: '函数',
-    path: 'crates/openjiuwen-core/src/duplexagent/duplex_react_agent.rs:289',
+    path: 'crates/core/src/duplexagent/duplex_react_agent.rs:289',
     summary: 'DuplexReActAgent 的主要实时入口：提交输入事件，返回可逐块消费的 ParallelControllerStream。',
     detail: '方法签名：stream(self: &Arc<Self>, inputs: Value, session: Arc<TaskScopedAgentSessionApi>, stream_modes: Option<Vec<StreamMode>>) -> Result<ParallelControllerStream, BaseError>。\n\n'
       + '执行步骤：\n'
@@ -1106,7 +1106,7 @@ const DOC_CORE_REACT = [
     module: '外部接口',
     name: 'DuplexReActAgent::invoke_controller（批量执行）',
     method: '函数',
-    path: 'crates/openjiuwen-core/src/duplexagent/duplex_react_agent.rs:268',
+    path: 'crates/core/src/duplexagent/duplex_react_agent.rs:268',
     summary: '把一次输入交给 DuplexController，等待流结束并收集为 ControllerOutput。',
     detail: '方法签名：invoke_controller(&self, inputs: Value, session: &Session) -> Result<ControllerOutput, BaseError>。\n\n'
       + '该方法是 BaseAgent::invoke 的核心实现：先把 inputs 转成 InputEvent，再根据普通 Session 的 session_id 和 Agent 的 BaseCard 创建新的 TaskScopedAgentSessionApi，并从 inputs 把 deviceId 写入新会话的 env / state，最后调用 DuplexController::invoke。Controller::invoke 实际会打开并行流、读完全部 chunk，并构造 task_completion ControllerOutput。\n\n'
@@ -1152,7 +1152,7 @@ const DOC_CORE_REACT = [
     module: '内部类',
     name: 'DuplexAbilityManager（duplex 能力管理器）',
     method: '类型',
-    path: 'crates/openjiuwen-core/src/duplexagent/duplex_ability_manager.rs:88',
+    path: 'crates/core/src/duplexagent/duplex_ability_manager.rs:88',
     summary: 'duplex 的统一能力目录和执行入口：在基础注册表上增加 rail、并行工具调用、A2A 与 MCP 异步任务分发。',
     detail: 'DuplexAbilityManager 是 DuplexReActAgent 持有的真实 AbilityManager，也是 ReactLoop 执行模型 ToolCall 时使用的统一入口；Controller、执行器和循环共享同一实例。\n\n'
       + '能力管理：\n'
@@ -1207,7 +1207,7 @@ const DOC_CORE_REACT = [
     module: '内部数据结构',
     name: 'MatchContext（匹配上下文）',
     method: '类型',
-    path: 'crates/openjiuwen-core/src/duplexagent/matcher/match_context.rs:23',
+    path: 'crates/core/src/duplexagent/matcher/match_context.rs:23',
     summary: 'TaskMatcher 的匹配上下文：session + 模型上下文 + 历史查询/消息 + extra + UA 开关。',
     detail: 'TaskMatcher.match_query 的 context 参数：\n'
       + '1. session / model_context：会话与模型上下文；\n'
@@ -1230,7 +1230,7 @@ const DOC_CORE_REACT = [
     module: '内部数据结构',
     name: 'MatchResult（匹配结果）',
     method: '类型',
-    path: 'crates/openjiuwen-core/src/duplexagent/matcher/match_result.rs:13',
+    path: 'crates/core/src/duplexagent/matcher/match_result.rs:13',
     summary: 'TaskMatcher 的匹配结果：matched + matcher_id + 优先级 + task_type + params + 预设答案。',
     detail: 'TaskMatcher.match_query 的返回：\n'
       + '1. matched：是否命中；matcher_id / priority：来源 matcher；\n'
@@ -1254,7 +1254,7 @@ const DOC_CORE_REACT = [
     module: '内部数据结构',
     name: 'EventHandlerInput（事件处理器输入）',
     method: '类型',
-    path: 'crates/openjiuwen-core/src/controller/modules/event_handler.rs:13',
+    path: 'crates/core/src/controller/modules/event_handler.rs:13',
     summary: 'EventHandler 五入口的统一入参：ControllerEvent + session_id。',
     detail: 'EventHandler 五个处理入口的统一入参：\n'
       + '1. event：控制器事件（ControllerEvent）；\n'
@@ -1273,7 +1273,7 @@ const DOC_CORE_REACT = [
     module: '内部类',
     name: 'AgentRef（agent 引用 trait）',
     method: '类型',
-    path: 'crates/openjiuwen-core/src/single_agent/rail/mod.rs:209',
+    path: 'crates/core/src/single_agent/rail/mod.rs:209',
     summary: 'agent 引用 trait：rail 上下文里统一访问 agent 的协议（受控下转）。',
     detail: 'agent 引用 trait（AgentCallbackContext.agent 的元素）：\n'
       + '提供 rail 上下文里统一访问 agent 的协议，含受控下转（as_agent_session_api / as_duplex_host_agent 等模式，无 Any 下转）。',
@@ -1286,7 +1286,7 @@ const DOC_CORE_REACT = [
     module: '外部接口',
     name: 'BaseAbilityManager（基础能力管理器）',
     method: '类型',
-    path: 'crates/openjiuwen-core/src/single_agent/ability.rs:150',
+    path: 'crates/core/src/single_agent/ability.rs:150',
     summary: '基础能力注册表及 AbilityManager 默认实现：保存四类能力，向模型暴露工具 schema，并串行执行本地工具。',
     detail: 'BaseAbilityManager 同时承担“能力元数据目录”和 AbilityManager 的基础执行实现，也是 DuplexAbilityManager.base 的内嵌基础。\n\n'
       + '注册表分为五部分：tools 保存 ToolCard；tool_instances 保存当前 Agent 私有的可执行 Tool；workflows 保存 opaque workflow 描述；agents 保存子 AgentCard；mcp_servers 保存 opaque MCP server 配置。Ability 枚举统一表示 Tool / Workflow / Agent / Mcp 四类注册项，键名优先取 name，空时回退 id。\n\n'
@@ -1333,7 +1333,7 @@ const DOC_CORE_REACT = [
     module: '外部数据结构',
     name: 'ToolCallInputsWithMeta（带 _meta 的工具调用输入）',
     method: '类型',
-    path: 'crates/openjiuwen-core/src/single_agent/rail/tool_call_inputs_with_meta.rs:31',
+    path: 'crates/core/src/single_agent/rail/tool_call_inputs_with_meta.rs:31',
     summary: '带 MCP _meta 的工具调用输入：flatten ToolCallInputs + tool_request_meta / tool_response_meta。',
     detail: '带 MCP _meta 的工具调用输入（EventInputs 实现）：\n'
       + '1. base：flatten 的 ToolCallInputs；\n'
@@ -1354,7 +1354,7 @@ const DOC_CORE_REACT = [
     module: '内部数据结构',
     name: 'AgentCallbackEvent（rail 回调事件）',
     method: '类型',
-    path: 'crates/openjiuwen-core/src/single_agent/rail/mod.rs:66',
+    path: 'crates/core/src/single_agent/rail/mod.rs:66',
     summary: 'rail 回调事件枚举：invoke / model / tool 三族共 10 个事件点（其中 8 个有 AgentRail hook）。',
     detail: 'rail 回调事件枚举（AgentCallbackContext.event 的取值，fire 逐事件触发注册 rails）：\n'
       + '三族 10 个事件点：invoke 族（BeforeInvoke / AfterInvoke）、model 族（BeforeModelCall / AfterModelCall / OnModelException）、tool 族（BeforeToolCall / AfterToolCall / OnToolException）、附加 2 个无 AgentRail hook 的任务迭代事件（BeforeTaskIteration / AfterTaskIteration——只用于内部循环节奏，rail 收不到）。\n\n'
@@ -1380,7 +1380,7 @@ const DOC_CORE_REACT = [
     module: '内部数据结构',
     name: 'RetryRequest（重试请求）',
     method: '类型',
-    path: 'crates/openjiuwen-core/src/single_agent/rail/mod.rs:136',
+    path: 'crates/core/src/single_agent/rail/mod.rs:136',
     summary: 'rail 重试指令：下次尝试前睡眠秒数（负值钳为 0）。',
     detail: 'rail 重试指令（on_*_exception rail 产出，AgentCallbackContext.retry_request 承载）：\n'
       + 'delay_seconds：下次尝试前睡眠秒数（new 把负值钳为 0）。\n\n'
@@ -1401,7 +1401,7 @@ const DOC_CORE_REACT = [
     module: '内部数据结构',
     name: 'ForceFinishRequest（force-finish 请求）',
     method: '类型',
-    path: 'crates/openjiuwen-core/src/single_agent/rail/mod.rs:156',
+    path: 'crates/core/src/single_agent/rail/mod.rs:156',
     summary: 'rail 强制结束指令：终结结果 payload（JSON map）。',
     detail: 'rail 强制结束指令（AgentCallbackContext.force_finish_request 承载）：\n'
       + 'result：终结结果 payload（JSON map）。\n\n'
@@ -1422,7 +1422,7 @@ const DOC_CORE_REACT = [
     module: '内部类',
     name: 'SteeringQueue（转向队列）',
     method: '类型',
-    path: 'crates/openjiuwen-core/src/single_agent/rail/mod.rs:170',
+    path: 'crates/core/src/single_agent/rail/mod.rs:170',
     summary: 'rail 上下文运行时转向的队列契约 trait。',
     detail: 'rail 上下文运行时转向的队列契约 trait（AgentCallbackContext.steering 的元素）：\n'
       + 'bind_steering_queue 绑定 / 解绑，绑定后 rail 可向队列投递转向指令。',
