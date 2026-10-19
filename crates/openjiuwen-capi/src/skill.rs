@@ -286,7 +286,7 @@ impl Tool for SkillTool {
         &self.card
     }
 
-    async fn invoke(&self, inputs: serde_json::Value) -> Result<serde_json::Value, BaseError> {
+    async fn invoke_inner(&self, inputs: serde_json::Value) -> Result<serde_json::Value, BaseError> {
         let relative_path = inputs
             .get("relativePath")
             .and_then(|v| v.as_str())

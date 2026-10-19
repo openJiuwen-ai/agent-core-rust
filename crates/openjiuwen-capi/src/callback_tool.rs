@@ -7,7 +7,7 @@ use std::time::Duration;
 
 use async_trait::async_trait;
 use openjiuwen_core::common::exception::{build_error, BaseError, StatusCode};
-use openjiuwen_core::tools::{Tool, ToolCard, ToolSessionChannel};
+use openjiuwen_core::tools::{with_tool_timeout, Tool, ToolCard, ToolSessionChannel};
 
 use crate::abi::{
     take_owned_json, OpenJiuwenError, OpenJiuwenJsonView, OpenJiuwenOwnedJson,
@@ -187,8 +187,20 @@ impl Tool for CallbackTool {
         &self.card
     }
 
-    async fn invoke(&self, inputs: serde_json::Value) -> Result<serde_json::Value, BaseError> {
-        call_c(&self.state, inputs)
+    async fn invoke_inner(&self, inputs: serde_json::Value) -> Result<serde_json::Value, BaseError> {
+        let state = Arc::clone(&self.state);
+        match tokio::runtime::Handle::try_current() {
+            Ok(handle) => handle
+                .spawn_blocking(move || call_c(&state, inputs))
+                .await
+                .map_err(|error| {
+                    build_error(
+                        StatusCode::ToolExecutionError,
+                        format!("C tool callback join failed: {error}"),
+                    )
+                })?,
+            Err(_) => call_c(&self.state, inputs),
+        }
     }
 
     async fn invoke_with_channel(
@@ -197,7 +209,10 @@ impl Tool for CallbackTool {
         inputs: serde_json::Value,
     ) -> Result<serde_json::Value, BaseError> {
         let state = self.state.clone();
-        run_blocking_with_channel(channel, move || call_c(&state, inputs)).await
+        with_tool_timeout(self.invoke_timeout(), self.card().name(), async move {
+            run_blocking_with_channel(channel, move || call_c(&state, inputs)).await
+        })
+        .await
     }
 }
 

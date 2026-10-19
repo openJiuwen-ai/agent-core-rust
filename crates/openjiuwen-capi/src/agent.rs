@@ -9,7 +9,7 @@ use openjiuwen_core::agents::ReActAgentConfig;
 use openjiuwen_core::common::exception::BaseError;
 use openjiuwen_core::session::create_agent_session;
 use openjiuwen_core::session::OutputSchema;
-use openjiuwen_core::tools::ToolCard;
+use openjiuwen_core::tools::{with_tool_timeout, ToolCard};
 
 use crate::abi::{
     json_from_view, string_from_view, OpenJiuwenAgentCard, OpenJiuwenInvokeOptions,
@@ -75,7 +75,7 @@ impl openjiuwen_core::tools::Tool for InteractionTool {
         &self.card
     }
 
-    async fn invoke(&self, _inputs: serde_json::Value) -> Result<serde_json::Value, BaseError> {
+    async fn invoke_inner(&self, _inputs: serde_json::Value) -> Result<serde_json::Value, BaseError> {
         Err(openjiuwen_core::common::exception::build_error(
             openjiuwen_core::common::exception::StatusCode::ToolExecutionError,
             "InteractionTool requires an agent session",
@@ -87,6 +87,7 @@ impl openjiuwen_core::tools::Tool for InteractionTool {
         channel: &dyn openjiuwen_core::tools::ToolSessionChannel,
         inputs: serde_json::Value,
     ) -> Result<serde_json::Value, BaseError> {
+        with_tool_timeout(self.invoke_timeout(), self.card().name(), async move {
         let feedback = inputs
             .get("feedback")
             .and_then(|v| v.as_str())
@@ -181,6 +182,8 @@ impl openjiuwen_core::tools::Tool for InteractionTool {
                 Ok(serde_json::json!({"status":"FAILED","output":"用户输入超时"}))
             }
         }
+        })
+        .await
     }
 }
 
