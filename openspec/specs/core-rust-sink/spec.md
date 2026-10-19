@@ -2,17 +2,17 @@
 
 ### Requirement: core module logic SHALL sink to rust native with java thin interface
 
-Each `com.openjiuwen.core` module's core logic SHALL be sunk to rust native via JNI bridge, while the java class retains its public API (class name, package, method signatures, fields) unchanged for `openjiuwen_demo` consumption. The java method body SHALL call native methods backed by rust implementations in `crates/openjiuwen-core/src/`.
+Each `com.openjiuwen.core` module's core logic SHALL be sunk to rust native via JNI bridge, while the java class retains its public API (class name, package, method signatures, fields) unchanged for `openjiuwen_demo` consumption. The java method body SHALL call native methods backed by rust implementations in `crates/core/src/`.
 
 #### Scenario: demo-used class becomes thin interface
 
 - **WHEN** a demo-used core class (e.g. `foundation.tool.Tool`, `controller.react.ReactLoop`) is sunk
-- **THEN** the java class SHALL keep its public method signatures and fields unchanged, and its method bodies SHALL delegate to `private native` methods backed by a `Jni*` bridge in `crates/openjiuwen-jni/src/`
+- **THEN** the java class SHALL keep its public method signatures and fields unchanged, and its method bodies SHALL delegate to `private native` methods backed by a `Jni*` bridge in `crates/bindings/jni/src/`
 
 #### Scenario: rust implementation is the single source of core logic
 
 - **WHEN** a core class is sunk to rust
-- **THEN** the rust crate `crates/openjiuwen-core/src/` SHALL hold the authoritative core logic, and the java class SHALL contain no remaining core logic (only thin delegation)
+- **THEN** the rust crate `crates/core/src/` SHALL hold the authoritative core logic, and the java class SHALL contain no remaining core logic (only thin delegation)
 
 ### Requirement: Sinking order SHALL follow dependency-bottom-first with foundation before session/context
 

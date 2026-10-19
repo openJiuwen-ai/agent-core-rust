@@ -1,18 +1,18 @@
 ## 1. 基线与版本核对
 
-- [x] 1.1 在 agent-core-rust 仓库 `git status` 确认 `crates/openjiuwen-jni` 起点干净,记录当前 rust jar 类数基线(`jar tf` 数 `com/openjiuwen/*.class` ≈366) — 已确认:jni crate 干净(仅 `.claude/`/`docs/`/`openspec/` 未跟踪);rust jar 现有 **366** 个 `com/openjiuwen` 类;注意 jar 已含 `core/runner/drunner/remoteclient`(6 类,多于计划文档的 2)。
+- [x] 1.1 在 agent-core-rust 仓库 `git status` 确认 `crates/bindings/jni` 起点干净,记录当前 rust jar 类数基线(`jar tf` 数 `com/openjiuwen/*.class` ≈366) — 已确认:jni crate 干净(仅 `.claude/`/`docs/`/`openspec/` 未跟踪);rust jar 现有 **366** 个 `com/openjiuwen` 类;注意 jar 已含 `core/runner/drunner/remoteclient`(6 类,多于计划文档的 2)。
 - [x] 1.2 核对 Jiuwen-BBP `openjiuwen_extension/pom.xml` 与 demo 根 pom 的 a2a-sdk / mcp / jedis / protobuf 版本,记录对齐版本表(若不一致取 demo 根 pom 为准) — 对齐表:extension pom 用 parent 管理版本(自身无 version),版本来自 Jiuwen-BBP 根 pom dependencyManagement。`a2a.sdk.version=1.0.0.Final`(经 `a2a-java-sdk-bom` import 管理 4 件)、`mcp.sdk.version=2.0.0`(经 `mcp-bom` import 管理 mcp-core/mcp-json-jackson2)、`protobuf.version=4.33.2`、`jedis.version=5.2.0`、`gson.version=2.11.0`(已在 rust pom)、`logback.version=1.5.3`、`junit.version=5.10.2`、`assertj.version=3.25.3`。rust jni pom 现为独立(无 parent),用内联版本,需照搬这些版本号 + 两个 BOM import。
 - [x] 1.3 从 `openjiuwen_extension` 源树枚举 165 个待迁类清单,标注 4 个跳过类(`AgentStreamEvent` / `AgentStreamEventType` / `RedisStore` / `RedisConnectionConfig`),确认净增 ≈161 — 实测 extension 源树共 **167** `.java` 文件,4 个已在 rust jar(已逐一 `unzip -l` 确认),净增 **163**。包分布与计划文档 §3.2 完全一致。额外发现:`core/runner/drunner/remoteclient` extension 2 类(`A2aCapableRemoteAgent`/`StreamingRemoteAgent`)与 rust jar 已有 6 类**同名零冲突**(不同类名),可共存迁移;`core/singleagent/stream` extension 5 文件中 2 个跳过,其余 3 个(`AgentStreamEventEmitter`/`AgentStreamEvents`/`AgentStreamSessionSupport`)迁移。
 
 ## 2. 第 1 批搬迁:store.kv
 
-- [x] 2.1 复制 `extensions/store/kv/` 下除 `RedisStore` 外的类到 `crates/openjiuwen-jni/java/com/openjiuwen/extensions/store/kv/`,保持包名 — 已写入 3 文件(`JedisStandaloneRedisClient` / `RedisClientFactory` / `RedisKvTextUtil`)。**顺序调整**:这 3 个类直接 `import redis.clients.jedis.*`,而 rust pom 当前无 jedis(rust jar 既有的 `RedisStore` 是 JNI 薄壳不依赖 jedis),所以必须先把 jedis 加入 pom。已在 pom 加 `jedis.version=5.2.0` 属性 + jedis 依赖(BBP 对齐);同时预置 a2a/mcp/protobuf/gson 版本属性供第 3 批用。原计划 4.1 的 jedis 子项移到本批完成。
+- [x] 2.1 复制 `extensions/store/kv/` 下除 `RedisStore` 外的类到 `crates/bindings/jni/java/com/openjiuwen/extensions/store/kv/`,保持包名 — 已写入 3 文件(`JedisStandaloneRedisClient` / `RedisClientFactory` / `RedisKvTextUtil`)。**顺序调整**:这 3 个类直接 `import redis.clients.jedis.*`,而 rust pom 当前无 jedis(rust jar 既有的 `RedisStore` 是 JNI 薄壳不依赖 jedis),所以必须先把 jedis 加入 pom。已在 pom 加 `jedis.version=5.2.0` 属性 + jedis 依赖(BBP 对齐);同时预置 a2a/mcp/protobuf/gson 版本属性供第 3 批用。原计划 4.1 的 jedis 子项移到本批完成。
 - [x] 2.2 `./build.sh --clean --install` 编译,修当批暴露的镜像类 API 漂移(改 jni java 镜像类,不动 src) — 编译成功,无错误(仅既有 Rust warning);本批 3 个 store/kv 类零镜像类漂移(它们只依赖 jedis + 已在 rust jar 的 `RedisConnectionConfig`)。
 - [x] 2.3 确认本批编译零错误、`jar tf` 类数正确增加 — jar 类数 366 → **372**(+6:3 顶层类 `JedisStandaloneRedisClient`/`RedisClientFactory`/`RedisKvTextUtil` + 3 内部类 `JedisPipelineAdapter`/`InMemoryClusterRedisClient`/`InMemoryPipeline`)。store/kv 共 8 个 `.class`(含既有 `RedisStore`)。
 
 ## 3. 第 2 批搬迁:core.* (126 类)
 
-- [x] 3.1 复制 `core/singleagent/delegation/`(29)→ `crates/openjiuwen-jni/java/com/openjiuwen/core/singleagent/delegation/`,保持包名
+- [x] 3.1 复制 `core/singleagent/delegation/`(29)→ `crates/bindings/jni/java/com/openjiuwen/core/singleagent/delegation/`,保持包名
 - [x] 3.2 复制 `core/foundation/tool/mcp/tasks/`(26)→ 对应目录
 - [x] 3.3 复制其余 `core.*` 包:react(11)、matcher.coordinator(10)、matcher(8)、mcp(7)、controller(6)、stream(5,跳过 `AgentStreamEvent` 系列)、modules.ua(5)、singleagent(4)、mcp.sdk(3)、modules(3)、context(3)、session(2)、runner.drunner.remoteclient(2)、rail/async/schema/modules.executor(各1) — 整树 `cp -rn src/. dst/` 一次性复制,净增 **126** 文件(精确匹配计划);2 个跳过类保持 rust 版本未覆盖。
 
@@ -24,9 +24,9 @@
 ## 4. 第 3 批搬迁:extensions.a2a.* (36 类)
 
 > 注:第 3 批与第 2 批合并执行(见 3.4 关键发现)。4.1-4.5 已在 3.4 编译前完成。
-- [x] 4.1 在 `crates/openjiuwen-jni/pom.xml` 加 a2a-sdk 4 件(`a2a-java-sdk-client` / `a2a-java-sdk-client-transport-jsonrpc` / `a2a-java-sdk-server-common` / `a2a-java-sdk-transport-jsonrpc`)+ `protobuf-java` + `jedis`,版本用 1.2 对齐表 — 已加(版本经 BOM 管理 + `<dependencyManagement>` import a2a-bom/mcp-bom;protobuf 内联 4.33.2)。jedis 已在 2.1 提前加。
+- [x] 4.1 在 `crates/bindings/jni/pom.xml` 加 a2a-sdk 4 件(`a2a-java-sdk-client` / `a2a-java-sdk-client-transport-jsonrpc` / `a2a-java-sdk-server-common` / `a2a-java-sdk-transport-jsonrpc`)+ `protobuf-java` + `jedis`,版本用 1.2 对齐表 — 已加(版本经 BOM 管理 + `<dependencyManagement>` import a2a-bom/mcp-bom;protobuf 内联 4.33.2)。jedis 已在 2.1 提前加。
 - [x] 4.2 在 pom 加 MCP 依赖:`mcp-bom`(import scope)+ `mcp-core` + `mcp-json-jackson2` — 已加(mcp-bom 在 dependencyManagement import,mcp-core/mcp-json-jackson2 在 dependencies 无版本)。
-- [x] 4.3 复制 `extensions/a2a/` 全部 36 类到 `crates/openjiuwen-jni/java/com/openjiuwen/extensions/a2a/`,其中 `client/A2ARemoteClient.java` 带 Jiuwen-BBP 当前工作树最新内容 — 36 文件全复制(零冲突,`diff` 确认 `A2ARemoteClient` 与工作树 IDENTICAL;Jiuwen-BBP git 工作树当前干净,无未提交改动)。
+- [x] 4.3 复制 `extensions/a2a/` 全部 36 类到 `crates/bindings/jni/java/com/openjiuwen/extensions/a2a/`,其中 `client/A2ARemoteClient.java` 带 Jiuwen-BBP 当前工作树最新内容 — 36 文件全复制(零冲突,`diff` 确认 `A2ARemoteClient` 与工作树 IDENTICAL;Jiuwen-BBP git 工作树当前干净,无未提交改动)。
 - [x] 4.4 `./build.sh --clean --install` 编译;修 a2a 类与镜像类漂移、对齐 transitive 版本冲突 — 合并编译成功,零漂移,零 transitive 冲突(BOM 版本对齐生效)。
 - [x] 4.5 确认本批编译零错误、`jar tf` 类数正确增加 — a2a 36 + delegation 29 + mcp.tasks 26 等全部到位,见 5.1。
 

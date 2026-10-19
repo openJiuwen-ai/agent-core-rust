@@ -18,7 +18,7 @@ Java 侧 `DuplexAbilityManager` 已把 JSON / A2A / MCP 能力逻辑拆到
 
 ## 重构:抽模块(组织性,先做)
 
-以 `crates/openjiuwen-core/src/duplexagent/ability/` 新建,`mod.rs` 导出:
+以 `crates/core/src/duplexagent/ability/` 新建,`mod.rs` 导出:
 
 1. **`tool_call_json_support.rs`** — 从当前 helper 迁移:
    - `unwrap_tool_result` / `format_tool_result_content` / `build_tool_message_content` / `value_to_str`

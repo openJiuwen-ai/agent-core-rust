@@ -2,7 +2,7 @@
 
 ### Requirement: Rust a2a server SHALL be exposed to Java via JNI
 
-The Rust native a2a server (`crates/openjiuwen-core/src/extension/a2a/server.rs`, axum + `a2a-server-lf`) SHALL be exposed to the JVM via two JNI functions registered on a Java bridge class: `nativeServe(agentCardJson, configJson) -> long handle` (starts the axum server, mounts `POST /a2a/jsonrpc/` and `GET /.well-known/agent-card.json`, returns a handle stored in a server registry) and `nativeShutdown(handle)` (stops the server and drops the handle).
+The Rust native a2a server (`crates/core/src/extension/a2a/server.rs`, axum + `a2a-server-lf`) SHALL be exposed to the JVM via two JNI functions registered on a Java bridge class: `nativeServe(agentCardJson, configJson) -> long handle` (starts the axum server, mounts `POST /a2a/jsonrpc/` and `GET /.well-known/agent-card.json`, returns a handle stored in a server registry) and `nativeShutdown(handle)` (stops the server and drops the handle).
 
 #### Scenario: nativeServe starts the a2a JSON-RPC endpoint
 
@@ -44,7 +44,7 @@ The Rust native a2a server (`crates/openjiuwen-core/src/extension/a2a/server.rs`
 
 ### Requirement: Rust transformer.rs SHALL cover the sunk client-mapping capabilities
 
-`crates/openjiuwen-core/src/extension/a2a/transformer.rs` SHALL be extended to cover the capabilities currently in Java `A2aClientSpecMapper` / `A2aClientTaskSupport` / `A2aEventResultMerger`, so the Java helpers can be deleted. The Rust module SHALL provide: (1) Map↔`AgentCard` bidirectional translation; (2) structured event→Map normalization producing `{task|message|status_update|artifact_update:{task_id,context_id,status,artifact,final,metadata}}`; (3) Map→`Message` granular translation (role / multi-Part / task_id / metadata); (4) `is_terminal_client_event` / `is_terminal_task` public APIs based on the LF SDK `TaskState::is_terminal()`; (5) `extract_task_id` over both event and Map shapes (multi-path: `task.id` / `task.task_id` / `status_update.task_id` / `artifact_update.task_id`); (6) `describe_mapped_event_kind`; (7) URL normalization (`normalize_json_rpc_url` / `resolve_service_base_url` / `strip_json_rpc_path`); (8) structured merge result producing `{status, result_type, task_id}` distinguishing `input_required` vs `completed` with display-status noise filtering. The existing `is_terminal_state` lowercase-match bug (vs LF SDK `SCREAMING_SNAKE_CASE` serialization) SHALL be fixed.
+`crates/core/src/extension/a2a/transformer.rs` SHALL be extended to cover the capabilities currently in Java `A2aClientSpecMapper` / `A2aClientTaskSupport` / `A2aEventResultMerger`, so the Java helpers can be deleted. The Rust module SHALL provide: (1) Map↔`AgentCard` bidirectional translation; (2) structured event→Map normalization producing `{task|message|status_update|artifact_update:{task_id,context_id,status,artifact,final,metadata}}`; (3) Map→`Message` granular translation (role / multi-Part / task_id / metadata); (4) `is_terminal_client_event` / `is_terminal_task` public APIs based on the LF SDK `TaskState::is_terminal()`; (5) `extract_task_id` over both event and Map shapes (multi-path: `task.id` / `task.task_id` / `status_update.task_id` / `artifact_update.task_id`); (6) `describe_mapped_event_kind`; (7) URL normalization (`normalize_json_rpc_url` / `resolve_service_base_url` / `strip_json_rpc_path`); (8) structured merge result producing `{status, result_type, task_id}` distinguishing `input_required` vs `completed` with display-status noise filtering. The existing `is_terminal_state` lowercase-match bug (vs LF SDK `SCREAMING_SNAKE_CASE` serialization) SHALL be fixed.
 
 #### Scenario: sunk capabilities behave as the Java helpers did
 
@@ -63,7 +63,7 @@ The `com.openjiuwen.extensions.a2a.*` package SHALL retain only the 13 classes c
 #### Scenario: no org.a2aproject.sdk imports remain
 
 - **WHEN** the jni jar is compiled
-- **THEN** `grep -r "import org.a2aproject" crates/openjiuwen-jni/java/` SHALL return zero matches
+- **THEN** `grep -r "import org.a2aproject" crates/bindings/jni/java/` SHALL return zero matches
 
 #### Scenario: openjiuwen_demo consumed classes preserved
 

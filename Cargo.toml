@@ -1,12 +1,12 @@
 [workspace]
 resolver = "2"
 members = [
-    "crates/openjiuwen-core",
-    "crates/openjiuwen-harness",
-    "crates/openjiuwen-capi",
-    "crates/openjiuwen-py",
-    "crates/openjiuwen-jni",
-    "crates/openjiuwen-napi",
+    "crates/core",
+    "crates/harness",
+    "crates/bindings/capi",
+    "crates/bindings/py",
+    "crates/bindings/jni",
+    "crates/bindings/napi",
     "src/tests/rust",
     "plugins/context/other",
     "plugins/tool_search/jiuwen",
@@ -125,8 +125,8 @@ strip = "symbols"
 
 [profile.size]
 # ─────────────────────────────────────────────────────────────────────────────
-# 体积优先档（capi 的 `openjiuwen-capi-*.so` 基线，脚本见
-# `crates/openjiuwen-capi/build-so.sh`）。**不改** `release`——设备侧默认档仍是
+# 体积优先档（capi 可用 `cargo build -p openjiuwen-capi --profile size` 构建）。
+# **不改** `release`——设备侧默认档仍是
 # `release`（opt-level=3 + thin-local LTO 默认值 + strip="symbols"）。
 #
 # 各旋钮的作用与取舍（2026-10-17 实测，l0 strip 后字节）：
@@ -141,8 +141,8 @@ strip = "symbols"
 #                          与 lto 同批恢复。
 #   ~~panic = "abort"~~ —— **已注释**（排障期）。体积主项（−1.4 MiB），且**改语义**：
 #                          `boundary()` 的 `catch_unwind` 会失效、panic 直接终止进程
-#                          （见 `crates/openjiuwen-capi/build-so.sh` 里配对项
-#                          `force-unwind-tables=no`，两者必须同开同关）。
+#                          （与 CAPI 构建中的 `force-unwind-tables=no` 配对，
+#                          两者必须同开同关）。
 #                          排障期必须关：panic 要能被捕获并转成 `STATUS_INTERNAL_ERROR`。
 #   strip = "none"      —— **保留**：本档要产出"strip 前/后"两个数字（方案 §7.3 ②
 #                          的口径），strip 由脚本对拷贝出的产物单独执行；同时

@@ -39,8 +39,8 @@ set -o pipefail
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 WORKSPACE_DIR="$SCRIPT_DIR"                         # Cargo workspace root
-PYO3_DIR="$SCRIPT_DIR/crates/openjiuwen-py"          # maturin crate
-JNI_DIR="$SCRIPT_DIR/crates/openjiuwen-jni"          # cargo -p + mvn crate
+PYO3_DIR="$SCRIPT_DIR/crates/bindings/py"          # maturin crate
+JNI_DIR="$SCRIPT_DIR/crates/bindings/jni"          # cargo -p + mvn crate
 LOG_DIR="$SCRIPT_DIR/logs"
 LOG_FILE="$LOG_DIR/build.log"
 
@@ -141,7 +141,7 @@ else
 fi
 
 # Verify the native .so landed where start.sh expects it. The .so name comes
-# from the [lib] name in crates/openjiuwen-jni/Cargo.toml (currently
+# from the [lib] name in crates/bindings/jni/Cargo.toml (currently
 # "jiuwenrust_jni" → libjiuwenrust_jni.so), NOT the crate package name. Java
 # loads it via System.loadLibrary("jiuwenrust_jni") with -Djava.library.path
 # pointing at this target/debug dir.

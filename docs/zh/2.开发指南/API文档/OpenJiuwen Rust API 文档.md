@@ -6,7 +6,7 @@
 
 ```toml
 [dependencies]
-openjiuwen-core = { path = "../../crates/openjiuwen-core" }
+openjiuwen-core = { path = "../../../../crates/core" }
 tokio = { version = "1", features = ["full"] }
 serde_json = "1"
 futures = "0.3"

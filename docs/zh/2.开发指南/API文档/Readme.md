@@ -17,7 +17,7 @@
 
 - 原生 Rust 项目以 Rust 文档和 `openjiuwen-core` 公开源码为准。
 - Java 项目以 Java/JNI 文档和 Java 对外类为准，不应直接套用 Rust 函数签名。
-- Python 使用 `openjiuwenrust` 扩展包；当前目录暂未提供独立 Python API 文档，具体接口以 `crates/openjiuwen-py` 的源码和包配置为准。
+- Python 使用 `openjiuwenrust` 扩展包；当前目录暂未提供独立 Python API 文档，具体接口以 `crates/bindings/py` 的源码和包配置为准。
 
 ## 2. 模块导航
 

@@ -1,8 +1,8 @@
 ## ADDED Requirements
 
-### Requirement: A new crates/openjiuwen-napi cdylib SHALL expose Rust core to HarmonyOS ArkTS via NAPI
+### Requirement: A new crates/bindings/napi cdylib SHALL expose Rust core to HarmonyOS ArkTS via NAPI
 
-A new crate `crates/openjiuwen-napi` (`crate-type = ["cdylib"]`, lib name `jiuwenrust_napi`) SHALL be added to the workspace. It SHALL depend on `openjiuwen-core` (path, `default-features = false`) and forward the `max_level_*` log-ceiling features (mirroring `crates/openjiuwen-jni/Cargo.toml`). It SHALL NOT depend on `napi-rs` or `napi-sys`; NAPI symbols (`napi_env` / `napi_value` / `napi_callback_info` / `napi_threadsafe_function` / etc.) SHALL be declared via hand-written `extern "C"` FFI and linked against `libace_napi.z.so`. The crate SHALL register its module via the OHOS `napi_module` + `napi_module_register` constructor, exposing methods on the ArkTS surface `import jiuwen from 'libjiuwenrust_napi.so'`. The workspace `Cargo.toml` members list SHALL include `crates/openjiuwen-napi`.
+A new crate `crates/bindings/napi` (`crate-type = ["cdylib"]`, lib name `jiuwenrust_napi`) SHALL be added to the workspace. It SHALL depend on `openjiuwen-core` (path, `default-features = false`) and forward the `max_level_*` log-ceiling features (mirroring `crates/bindings/jni/Cargo.toml`). It SHALL NOT depend on `napi-rs` or `napi-sys`; NAPI symbols (`napi_env` / `napi_value` / `napi_callback_info` / `napi_threadsafe_function` / etc.) SHALL be declared via hand-written `extern "C"` FFI and linked against `libace_napi.z.so`. The crate SHALL register its module via the OHOS `napi_module` + `napi_module_register` constructor, exposing methods on the ArkTS surface `import jiuwen from 'libjiuwenrust_napi.so'`. The workspace `Cargo.toml` members list SHALL include `crates/bindings/napi`.
 
 #### Scenario: cdylib builds for aarch64-unknown-linux-ohos
 
@@ -16,7 +16,7 @@ A new crate `crates/openjiuwen-napi` (`crate-type = ["cdylib"]`, lib name `jiuwe
 
 ### Requirement: The NAPI bridge SHALL mirror the jni crate architecture (global tokio runtime + agent registry + JSON boundary)
 
-The crate SHALL provide a global `lazy_static! TOKIO_RUNTIME` (`tokio::runtime::Runtime`) used via `block_on` for synchronous return to ArkTS callers (mirroring `crates/openjiuwen-jni/src/lib.rs`). It SHALL maintain an agent registry keyed by agent id (`Arc<Mutex<HashMap<String, Arc<tokio::sync::Mutex<ReActAgent>>>>>` with `register_` / `get_` / `remove_` helpers, mirroring `crates/openjiuwen-jni/src/registry.rs`). It SHALL provide JSON-over-boundary helpers (`extract_string` / `new_string` / `result_or_error` / `error_json`) mirroring `crates/openjiuwen-jni/src/helpers.rs`, including the error protocol where `BaseError::to_dict()` is serialized to a JSON string with `result_type: "error"`.
+The crate SHALL provide a global `lazy_static! TOKIO_RUNTIME` (`tokio::runtime::Runtime`) used via `block_on` for synchronous return to ArkTS callers (mirroring `crates/bindings/jni/src/lib.rs`). It SHALL maintain an agent registry keyed by agent id (`Arc<Mutex<HashMap<String, Arc<tokio::sync::Mutex<ReActAgent>>>>>` with `register_` / `get_` / `remove_` helpers, mirroring `crates/bindings/jni/src/registry.rs`). It SHALL provide JSON-over-boundary helpers (`extract_string` / `new_string` / `result_or_error` / `error_json`) mirroring `crates/bindings/jni/src/helpers.rs`, including the error protocol where `BaseError::to_dict()` is serialized to a JSON string with `result_type: "error"`.
 
 #### Scenario: synchronous invoke blocks on the global runtime
 
@@ -30,7 +30,7 @@ The crate SHALL provide a global `lazy_static! TOKIO_RUNTIME` (`tokio::runtime::
 
 ### Requirement: The synchronous ReAct agent surface SHALL be exposed via NAPI
 
-The ArkTS surface SHALL expose `createReActAgent` / `configure` / `invoke` / `getCard` / `destroy` / `addTool` / `addCallbackTool` (mirroring the `JniReActAgent` NativeMethod set in `crates/openjiuwen-jni/src/react_agent.rs`). `createReActAgent` SHALL build an `AgentCard` + `ReActAgent` and register it, returning the agent id; `invoke` SHALL create an agent session and call `react_loop_invoke`; `getCard` SHALL return the card JSON. Method names and JSON argument shapes SHALL align field-for-field with the jni bridge so the ArkTS usage mirrors the Java usage.
+The ArkTS surface SHALL expose `createReActAgent` / `configure` / `invoke` / `getCard` / `destroy` / `addTool` / `addCallbackTool` (mirroring the `JniReActAgent` NativeMethod set in `crates/bindings/jni/src/react_agent.rs`). `createReActAgent` SHALL build an `AgentCard` + `ReActAgent` and register it, returning the agent id; `invoke` SHALL create an agent session and call `react_loop_invoke`; `getCard` SHALL return the card JSON. Method names and JSON argument shapes SHALL align field-for-field with the jni bridge so the ArkTS usage mirrors the Java usage.
 
 #### Scenario: createReActAgent + invoke round-trip
 

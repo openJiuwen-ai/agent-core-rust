@@ -263,8 +263,8 @@ mod mcp_tests {
             auth_headers: HashMap::new(),
             auth_query_params: HashMap::new(),
             // 生码演进适配：McpServerConfig 新增 verify_ssl / ssl_cert 字段
-            // （对齐 Java wire 契约，见 crates/openjiuwen-core/src/foundation/
-            // tool/mcp/mcp_server_config.rs），补默认值：verify_ssl=true、ssl_cert=None。
+            // （对齐 Java wire 契约，见 crates/core/src/tools/mcp/mcp_server_config.rs），
+            // 补默认值：verify_ssl=true、ssl_cert=None。
             verify_ssl: true,
             ssl_cert: None,
         }
@@ -448,4 +448,4 @@ mod mcp_tests {
 // 原 `api_param_mapper_tests` / `restful_api_tests` / `response_parser_tests` 三个模块
 // （迁移自 Java `ApiParamMapperTest` / `RestfulApiTest` / `ResponseParserTest`）已随
 // service_api 子树收缩为 crate 私有而整体移除（2026-09-25，方案见 docs §12）；
-// 对应行为由 crates/openjiuwen-core/src/foundation/tool/service_api/ 内部单测覆盖。
+// 对应行为由 crates/core/src/tools/service_api/ 内部单测覆盖。

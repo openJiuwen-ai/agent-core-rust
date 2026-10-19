@@ -6,7 +6,7 @@
 
 ## What Changes
 
-- **迁入 165 个 extension 类源码** 到 `crates/openjiuwen-jni/java/com/openjiuwen/{core,extensions}/`,保持包名。跳过已在 rust jar 的 4 个(`AgentStreamEvent` / `AgentStreamEventType` / `RedisStore` / `RedisConnectionConfig`)。实际净增约 161 个类。
+- **迁入 165 个 extension 类源码** 到 `crates/bindings/jni/java/com/openjiuwen/{core,extensions}/`,保持包名。跳过已在 rust jar 的 4 个(`AgentStreamEvent` / `AgentStreamEventType` / `RedisStore` / `RedisConnectionConfig`)。实际净增约 161 个类。
 - **jni pom 扩充外部依赖**:新增 `a2a-java-sdk`(4 个 artifact)+ `protobuf-java` + `jedis` + `mcp-bom`(import)/`mcp-core`/`mcp-json-jackson2`,版本与 Jiuwen-BBP 的 extension pom 及 demo 根 pom 对齐。
 - **镜像类 API 漂移修复**:extension 类引用的 rust jar 镜像类签名若与 src 不一致(已知风险点如 `tool_calls` 丢失,见 [[rust-jnimodelcontext-tool-calls-dropped]]),逐个在 rust 仓库改镜像类使其编译通过。
 - rust jar 由"轻 jar"(366 类 + .so)变为"重 jar"(≈531 类 + .so + a2a/mcp/jedis transitive)。
@@ -22,7 +22,7 @@
 
 ### New Capabilities
 
-- `extension-class-migration`: 把 `agent-core-java-cockpit` 的 165 个待迁类源码并入 `crates/openjiuwen-jni/java`,与已镜像的 core API 共存,产出单一 rust jar。
+- `extension-class-migration`: 把 `agent-core-java-cockpit` 的 165 个待迁类源码并入 `crates/bindings/jni/java`,与已镜像的 core API 共存,产出单一 rust jar。
 - `jni-pom-dependency-expansion`: rust jar 的 maven pom 从极简依赖扩展为含 a2a-java-sdk / mcp / jedis / protobuf 的完整依赖,版本与 Jiuwen-BBP 对齐。
 - `mirror-class-api-alignment`: 镜像类签名与 `openjiuwen_src` 契约源对齐,使迁入的 extension 类能编译通过(修复 API 漂移如 `tool_calls`)。
 
@@ -32,7 +32,7 @@
 
 ## Impact
 
-- **代码**:`crates/openjiuwen-jni/java/com/openjiuwen/{core,extensions}/` 新增约 161 个 `.java` 文件;`crates/openjiuwen-jni/pom.xml` 依赖块扩充;可能改动 `crates/openjiuwen-jni/java/` 下既有镜像类的签名(修 API 漂移)。
+- **代码**:`crates/bindings/jni/java/com/openjiuwen/{core,extensions}/` 新增约 161 个 `.java` 文件;`crates/bindings/jni/pom.xml` 依赖块扩充;可能改动 `crates/bindings/jni/java/` 下既有镜像类的签名(修 API 漂移)。
 - **构建产物**:`agent-core-rust:0.1.12` jar 由 366 类增至 ≈531 类,体积变大,新增 a2a/mcp/jedis transitive 依赖。`./build.sh --clean --install` 仍是产出途径。
 - **API/契约**:对外 Java API 扩展(原只在 cockpit jar 的类现在 rust jar 也有),包名不变(`com.openjiuwen.core.*` / `com.openjiuwen.extensions.*`),无破坏性签名变更。
 - **依赖**:rust jar 的 maven 依赖图扩张,需核对 a2a-sdk / mcp 版本与 Jiuwen-BBP demo 根 pom 一致,避免 transitive 冲突。

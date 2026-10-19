@@ -2,7 +2,7 @@
 
 `ControllerAgent` 在 ReActAgent 之上加了事件队列、任务调度和任务执行器：它把一次请求拆成多个可并行的子任务，交给 `TaskExecutor` 执行，再把各子任务结果汇成最终输出。典型场景是多步规划、工具并行、外部 Agent 委派。
 
-本文面向 `crates/openjiuwen-napi`（NAPI 模块 `libjiuwenrust_napi.so`）的 ArkTS 调用面。Rust 原生异步接口写法请参见 [Rust 原生版本 构建ControllerAgent](../Rust原生版本/构建ControllerAgent.md)。
+本文面向 `crates/bindings/napi`（NAPI 模块 `libjiuwenrust_napi.so`）的 ArkTS 调用面。Rust 原生异步接口写法请参见 [Rust 原生版本 构建ControllerAgent](../Rust原生版本/构建ControllerAgent.md)。
 
 ## 创建 ControllerAgent
 

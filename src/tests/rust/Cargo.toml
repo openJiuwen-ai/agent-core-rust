@@ -10,7 +10,7 @@ description = "openjiuwen-core 迁移测试（自 openjiuwen_src Java 测试迁�
 # （tests/migrate.rs + tests/migrate/）。与根目录 src/tests/ 下的 Python QA-SDD
 # 测试框架（pytest）共存。通过 `cargo test -p openjiuwen-tests` 执行。
 [dev-dependencies]
-openjiuwen-core = { path = "../../../crates/openjiuwen-core" }
+openjiuwen-core = { path = "../../../crates/core" }
 futures = { workspace = true }
 serde_json = { workspace = true }
 tokio = { workspace = true }

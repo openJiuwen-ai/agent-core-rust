@@ -19,8 +19,8 @@
 
 | 侧 | 位置 | 规模 | 状态 |
 |----|------|------|------|
-| java | `crates/openjiuwen-jni/java/com/openjiuwen/core/` | ~45k 行,~340 类 | 9 类 native,其余纯 java 核心逻辑 |
-| rust | `crates/openjiuwen-core/src/` | ~28k 行 | 已有完整模块实现,未通过 JNI 全暴露 |
+| java | `crates/bindings/jni/java/com/openjiuwen/core/` | ~45k 行,~340 类 | 9 类 native,其余纯 java 核心逻辑 |
+| rust | `crates/core/src/` | ~28k 行 | 已有完整模块实现,未通过 JNI 全暴露 |
 
 9 个已 native 入口类(阶段 0):`Controller`/`Runner`/`ContextEngine`/`AgentSession`/`TaskScheduler`/`EventQueue`/`SysOperation`/`AgentSessionApi`/`AssistantMessageChunk`。
 
@@ -266,8 +266,8 @@ java 类(薄接口)              JNI bridge(rust)           rust 实现
 ```
 
 - **java 侧**:类/方法签名/字段不变,方法体改 `private native ...` + `System.loadLibrary` 已在 JniRunner 静态块完成
-- **JNI bridge**(`crates/openjiuwen-jni/src/jni_*.rs`):`#[no_mangle] pub extern "system" fn Java_com_openjiuwen_core_...`,参数 `JNIEnv`/`JClass`/`JObject`,通过 `JNIEnv` 读 java 字段/调 java 方法(回调),转 rust 调用
-- **rust 实现**(`crates/openjiuwen-core/src/`):核心逻辑,接收 rust struct(由 java 对象转换),返回 rust struct(转回 java)
+- **JNI bridge**(`crates/bindings/jni/src/jni_*.rs`):`#[no_mangle] pub extern "system" fn Java_com_openjiuwen_core_...`,参数 `JNIEnv`/`JClass`/`JObject`,通过 `JNIEnv` 读 java 字段/调 java 方法(回调),转 rust 调用
+- **rust 实现**(`crates/core/src/`):核心逻辑,接收 rust struct(由 java 对象转换),返回 rust struct(转回 java)
 
 ### 3.2 已有 bridge 参考
 
@@ -379,7 +379,7 @@ rust `BaseMessage`/`AssistantMessage`/`ToolCall` 结构已与 java 对齐:
 
 ### 7.3 JniMessageCodec
 
-新增 `crates/openjiuwen-jni/src/jni_message_codec.rs`:
+新增 `crates/bindings/jni/src/jni_message_codec.rs`:
 - `jobject_to_message(env, jobj) -> Result<BaseMessage>`:读 java POJO 字段 -> JSON -> serde 反序列化(或直接读字段逐个转)
 - `message_to_jobject(env, msg) -> Result<JObject>`:rust struct -> serde 序列化 -> JSON -> java `new AssistantMessage(json)` 或逐字段 set
 - 优先 JSON 中转(简单、字段完备性由 serde 保证);性能敏感路径(如 chunk 流)可逐字段转换

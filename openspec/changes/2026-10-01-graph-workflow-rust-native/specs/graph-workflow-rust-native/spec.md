@@ -54,7 +54,7 @@ these; they are required for correct streaming and node-level fault tolerance.)
 (`ComponentAbility`, `CompIOConfig`) SHALL live in `crate::graph::io`; workflow-side
 stream topology SHALL reach graph through the `StreamTopology` trait.
 
-This SHALL be enforced by `crates/openjiuwen-core/tests/arch_graph_independence.rs`.
+This SHALL be enforced by `crates/core/tests/arch_graph_independence.rs`.
 
 #### Scenario: architecture gate detects a violation
 
@@ -71,15 +71,3 @@ to a single `Interrupt`, losing information when concurrent nodes request input.
 
 - **WHEN** two nodes in the same super-step both raise interrupts
 - **THEN** both SHALL be present in the propagated `GraphError::Interrupt`
-
-### Requirement: porting parity SHALL be tracked
-
-A machine-checkable mapping from Python source files to Rust targets SHALL be
-maintained at `docs/align/graph_workflow_pairs.tsv`, with a validator
-(`docs/align/validate_graph_workflow_pairs.sh`) that checks the table's shape,
-Python-side existence, and Rust-side status consistency.
-
-#### Scenario: validator catches a status inconsistency
-
-- **WHEN** a row is marked `aligned` but the Rust target file does not exist
-- **THEN** the validator SHALL exit non-zero and name the row

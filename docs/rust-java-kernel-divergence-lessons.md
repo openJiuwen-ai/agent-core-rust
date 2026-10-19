@@ -4,8 +4,8 @@
 
 | Commit | 范围 | 体量 |
 |---|---|---|
-| `b7905bf` | `crates/openjiuwen-core/**` | +6160 / -612（42 文件） |
-| `c28c515` | `crates/openjiuwen-jni/**` + `Cargo.lock` | +5009 / -718（47 文件） |
+| `b7905bf` | `crates/core/**` | +6160 / -612（42 文件） |
+| `c28c515` | `crates/bindings/jni/**` + `Cargo.lock` | +5009 / -718（47 文件） |
 
 基准：`Jiuwen-BBP/openjiuwen_src` + `openjiuwen_extension` 为**唯一**参照。
 
@@ -150,7 +150,7 @@ assert!(v.get("type_").is_none(), "must not emit rust field name type_");
 
 ### 问题
 
-`crates/openjiuwen-jni/src/a2a_server_executor.rs` 无条件注册 deferred settle 槽位：
+`crates/bindings/jni/src/a2a_server_executor.rs` 无条件注册 deferred settle 槽位：
 
 ```rust
 -    let _ = deferred_a2a_settle::register(task_id);

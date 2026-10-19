@@ -10,7 +10,7 @@
 
 ```toml
 [dependencies]
-openjiuwen-core = { path = "../openjiuwen-core" }
+openjiuwen-core = { path = "../core" }
 serde_json = "1"
 tokio = { version = "1", features = ["full"] }
 futures = "0.3"

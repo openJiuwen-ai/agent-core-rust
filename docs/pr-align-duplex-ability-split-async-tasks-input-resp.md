@@ -2,19 +2,19 @@
 
 ## 概述
 
-本 PR 在 barge-cancel/后台委派主路径(见 `pr-align-java-kernel-barge-cancel.md`)之上,继续对齐 Rust `agent-core`(`crates/openjiuwen-core`)与 Java 内核(`openjiuwen_src`):把 `DuplexAbilityManager` 里混杂的 MCP 能力拆成独立的 `ability/` 模块,并补上 MCP 异步任务的 **input_resp (Path C)** 续答 rail,随后镜像到 JNI 的 Java 侧与 Rust 过桥层。全部 rebase 在 `origin/main` 之上,拆 3 个 commit。
+本 PR 在 barge-cancel/后台委派主路径(见 `pr-align-java-kernel-barge-cancel.md`)之上,继续对齐 Rust `agent-core`(`crates/core`)与 Java 内核(`openjiuwen_src`):把 `DuplexAbilityManager` 里混杂的 MCP 能力拆成独立的 `ability/` 模块,并补上 MCP 异步任务的 **input_resp (Path C)** 续答 rail,随后镜像到 JNI 的 Java 侧与 Rust 过桥层。全部 rebase 在 `origin/main` 之上,拆 3 个 commit。
 
 | Commit | 范围 | 体量 |
 |---|---|---|
-| `91c5a27` | `crates/openjiuwen-core/src/**`(duplexagent + single_agent) | +1221 / -943(25 文件) |
-| `a988dc4` | `crates/openjiuwen-jni/java/**`(duplexagent) | +51 / -7(3 文件) |
-| `a3d2a83` | `crates/openjiuwen-jni/src/**` | 2 文件(过桥字段对齐) |
+| `91c5a27` | `crates/core/src/**`(duplexagent + single_agent) | +1221 / -943(25 文件) |
+| `a988dc4` | `crates/bindings/jni/java/**`(duplexagent) | +51 / -7(3 文件) |
+| `a3d2a83` | `crates/bindings/jni/src/**` | 2 文件(过桥字段对齐) |
 
 三个 commit 是一件事的三层:内核(91c5a27)先落地能力拆分与 rail;JNI Java 侧(a988dc4)做 API 形状镜像并移除占位告警;JNI Rust 过桥(a3d2a83)把会话/发布路径对齐成 delegation rails 需要的 `TaskScopedAgentSessionApi`。
 
 ---
 
-## 核心:crates/openjiuwen-core/src(91c5a27)
+## 核心:crates/core/src(91c5a27)
 
 ### 1. `ability/` —— 把 MCP 能力从 manager 拆出来(4 新增 + 1 大幅改写)
 

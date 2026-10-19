@@ -6,7 +6,7 @@
 
 ## 决策（已由用户确认）
 
-1. **新建** `crates/openjiuwen-core/src/extension/a2a/common/a2a_sdk_agent_card_factory.rs`（对标 Java 位于 `extensions/a2a/common/`）。
+1. **新建** `crates/core/src/extension/a2a/common/a2a_sdk_agent_card_factory.rs`（对标 Java 位于 `extensions/a2a/common/`）。
 2. **`agent_card_to_map` 镜像 Java wire shape**：顶层 `{name, description, version, url, preferred_transport, default_input_modes, default_output_modes, supported_interfaces:[{protocolBinding, url, protocolVersion}]}`。rust `a2a::AgentCard` 无 `url`/`preferredTransport` 顶层字段 → 从首个 `supported_interfaces[0]` 派生 `url` + 从 protocol_binding 派生 `preferred_transport`（"JSONRPC"）。
 
 ## Java gold 方法面（已核实）

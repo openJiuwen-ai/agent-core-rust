@@ -1,29 +1,29 @@
 ## 分阶段说明
 
-本变更纯新增 `crates/openjiuwen-napi` crate,不改 core/jni/py。分 5 个里程碑,每里程碑可独立验证闭环。M1(工具链)最易卡,单独验证;M3(流式 + 回调工具)是核心创新点,单独写测试;M4 补面逐模块 port;M5 文档 + 兼容性收尾。详见 `design.md`「Decisions / Migration Plan」。
+本变更纯新增 `crates/bindings/napi` crate,不改 core/jni/py。分 5 个里程碑,每里程碑可独立验证闭环。M1(工具链)最易卡,单独验证;M3(流式 + 回调工具)是核心创新点,单独写测试;M4 补面逐模块 port;M5 文档 + 兼容性收尾。详见 `design.md`「Decisions / Migration Plan」。
 
 ## 1. crate 骨架与 workspace
 
-- [x] 1.1 新建 `crates/openjiuwen-napi/Cargo.toml`(`crate-type=["cdylib"]`,lib name `jiuwenrust_napi`,dep `openjiuwen-core={path="..",default-features=false}` + `max_level_*` features 透传,对齐 `crates/openjiuwen-jni/Cargo.toml:9-44`;不依赖 napi-rs/napi-sys)
-- [x] 1.2 `Cargo.toml`(workspace root `:2-11`)members 增列 `crates/openjiuwen-napi`;`cargo check -p openjiuwen-napi`(host)通过(空 lib 即可)
-- [x] 1.3 `src/lib.rs` 骨架:全局 `TOKIO_RUNTIME` lazy_static(对齐 `crates/openjiuwen-jni/src/lib.rs:55-58`)+ NAPI 符号 `extern "C"` FFI 声明(`napi_env`/`napi_value`/`napi_callback_info`/`napi_threadsafe_function` 等)+ `#[no_mangle]` 模块注册函数(`napi_module` + `napi_module_register`,对应 jni `JNI_OnLoad` `lib.rs:60-108`)
+- [x] 1.1 新建 `crates/bindings/napi/Cargo.toml`(`crate-type=["cdylib"]`,lib name `jiuwenrust_napi`,dep `openjiuwen-core={path="..",default-features=false}` + `max_level_*` features 透传,对齐 `crates/bindings/jni/Cargo.toml:9-44`;不依赖 napi-rs/napi-sys)
+- [x] 1.2 `Cargo.toml`(workspace root `:2-11`)members 增列 `crates/bindings/napi`;`cargo check -p openjiuwen-napi`(host)通过(空 lib 即可)
+- [x] 1.3 `src/lib.rs` 骨架:全局 `TOKIO_RUNTIME` lazy_static(对齐 `crates/bindings/jni/src/lib.rs:55-58`)+ NAPI 符号 `extern "C"` FFI 声明(`napi_env`/`napi_value`/`napi_callback_info`/`napi_threadsafe_function` 等)+ `#[no_mangle]` 模块注册函数(`napi_module` + `napi_module_register`,对应 jni `JNI_OnLoad` `lib.rs:60-108`)
 
 ## 2. registry + JSON helper(M2 同步路径基础)
 
-- [x] 2.1 `src/registry.rs`:`REACT_AGENT_REGISTRY`(`Arc<Mutex<HashMap<String, Arc<tokio::sync::Mutex<ReActAgent>>>>>`)+ `register_/get_/remove_`,对齐 `crates/openjiuwen-jni/src/registry.rs:8-30`
-- [x] 2.2 `src/helpers.rs`:`extract_string`/`new_string`/`result_or_error`/`error_json`,对齐 `crates/openjiuwen-jni/src/helpers.rs:7-50`(错误协议 `BaseError::to_dict()` → JSON,`result_type:"error"`)
+- [x] 2.1 `src/registry.rs`:`REACT_AGENT_REGISTRY`(`Arc<Mutex<HashMap<String, Arc<tokio::sync::Mutex<ReActAgent>>>>>`)+ `register_/get_/remove_`,对齐 `crates/bindings/jni/src/registry.rs:8-30`
+- [x] 2.2 `src/helpers.rs`:`extract_string`/`new_string`/`result_or_error`/`error_json`,对齐 `crates/bindings/jni/src/helpers.rs:7-50`(错误协议 `BaseError::to_dict()` → JSON,`result_type:"error"`)
 - [x] 2.3 单元测试:registry roundtrip + JSON helper 纯逻辑测试(对齐 `helpers.rs:68-90` 无 JVM 的纯 Rust 测试打法)
 
 ## 3. 同步 ReAct 路径(M2)
 
-- [x] 3.1 `src/react_agent.rs`:`createReActAgent`/`configure`/`invoke`/`getCard`/`destroy`/`addTool`,对齐 `crates/openjiuwen-jni/src/react_agent.rs:20-76,82-159`;`invoke` 内 `TOKIO_RUNTIME.block_on` 调 `react_loop_invoke`(对齐 `react_agent.rs:150-156`)
+- [x] 3.1 `src/react_agent.rs`:`createReActAgent`/`configure`/`invoke`/`getCard`/`destroy`/`addTool`,对齐 `crates/bindings/jni/src/react_agent.rs:20-76,82-159`;`invoke` 内 `TOKIO_RUNTIME.block_on` 调 `react_loop_invoke`(对齐 `react_agent.rs:150-156`)
 - [x] 3.2 NAPI `Init` 里 `napi_set_named_property` 暴露上述方法;arkts 侧 `createReActAgent`/`invoke` 等 JSON string 入参/出参(实际走 `napi_define_properties` + `m2_property_descriptors()`,与 M1 `module_init` 同路径,比逐属性 `napi_set_named_property` 在 OHOS 上更 battle-tested)
 - [x] 3.3 M2 验证:host 单元测试(create→configure→invoke JSON 协议);ohos 交叉编译空跑(NAPI 符号链接 `libace_napi.z.so`;`aws-lc-sys` 经 DevEco cmake+ninja+NDK clang,需 `CC`/`CXX`/`CMAKE`/`NINJA` env)
 
 ## 4. 流式 + 回调工具(M3,核心)
 
 - [x] 4.1 `src/napi_stream.rs`:`stream(id, query, convId, onChunk)` 用 `napi_create_threadsafe_function` 包 `onChunk`;tokio worker drain `ReceiverStream<OutputSchema>`(对齐 `react_agent.rs:277-283`)经 `napi_call_threadsafe_function` 推回主线程 `CallJsCB`;chunk JSON `{"type","payload"}`(对齐 `react_agent.rs:200-205`);完成 `napi_release_threadsafe_function`
-- [x] 4.2 `src/napi_callback_tool.rs`:`NapiCallbackTool` impl `Tool`,持 tsfn;`invoke` 经 tsfn 抛回主线程调 ArkTS 函数 + `oneshot` 回送结果;**约束:不在持 agent lock 临界区内 await**(对齐 jni `JniCallbackTool` `spawn_blocking` 思路,`crates/openjiuwen-jni/src/jni_callback_tool.rs:67-103`,但 OHOS 走 tsfn 非 attach)
+- [x] 4.2 `src/napi_callback_tool.rs`:`NapiCallbackTool` impl `Tool`,持 tsfn;`invoke` 经 tsfn 抛回主线程调 ArkTS 函数 + `oneshot` 回送结果;**约束:不在持 agent lock 临界区内 await**(对齐 jni `JniCallbackTool` `spawn_blocking` 思路,`crates/bindings/jni/src/jni_callback_tool.rs:67-103`,但 OHOS 走 tsfn 非 attach)
 - [x] 4.3 `addCallbackTool(id, toolCardJson, arkTsFn)` 暴露到 NAPI surface
 - [x] 4.4 M3 验证:`napi_stream` / `napi_callback_tool` 单测(主线程 tsfn 往返 + oneshot 回送 + 死锁约束)
 
@@ -41,14 +41,14 @@
 
 ## 6. 补面 port(M4,逐模块)
 
-- [x] 6.1 `src/controller_agent.rs`:对齐 `crates/openjiuwen-jni/src/controller_agent.rs`(ControllerAgent registry + register chain)
+- [x] 6.1 `src/controller_agent.rs`:对齐 `crates/bindings/jni/src/controller_agent.rs`(ControllerAgent registry + register chain)
 - [x] ~~6.2 `src/duplex_react_agent.rs`~~ **决策：不移植** — duplex / `openjiuwen-core` 下 `duplexagent` 目录本里程碑不移植(用户 2026-08-25 决定；任务关闭)。
-- [x] 6.3 `src/napi_model.rs`:对齐 `crates/openjiuwen-jni/src/jni_model.rs`(Model/ModelCallId;modelCreate/modelInvoke/modelStream/modelDestroy/modelGenerateImage/Speech/Video + modelCallIdSet/Get/Clear)
-- [x] 6.4 `src/napi_mcp.rs`:对齐 `crates/openjiuwen-jni/src/jni_mcp.rs`(MCP client)
-- [x] 6.5 `src/napi_a2a.rs`(client):对齐 `crates/openjiuwen-jni/src/jni_a2a.rs` 的 client 部分 — 8 client 方法(a2aCreate/Destroy/SendMessage/GetTask/CancelTask/SendStreamingStart/PollEvent/SendStreamingStop)+ 10 transformer/URL helper(FetchAgentCard/MergeEvents/FromA2aResponse/ResolveServiceBaseUrl/NormalizeJsonRpcUrl/FromAgentCard/BuildSendMessageRequest/FromA2aMessage/ExtractTextFromParts/AppendJsonRpcPath)。streaming 走 **pull-mode**(mpsc+timeout 轮询,非 M3 tsfn)——ArkTS 调用方是主动 poller;idle 用空串/结束用 null 区分(防 SA→DA 首 token 30s 空档误判结束)。**A2A server(serve/shutdown/handleRequest/setTaskStore)后置 M5**(依赖 RustA2aExecutor + axum + redis 交叉编译验证 7.2)。host 纯逻辑测试(registry + pull-mode 通道桥)2 项 + ohos .so 通过
-- [x] 6.6 `src/napi_sysop.rs`:对齐 `crates/openjiuwen-jni/src/jni_sysop.rs`(sysCreate/sysDestroy/sysReadFile/sysWriteFile/sysListFiles/sysSearchFiles/sysExecuteCode/sysExecuteCmd)
-- [x] 6.7 `src/napi_context_engine.rs`:对齐 `crates/openjiuwen-jni/src/jni_context_engine.rs` — 16 方法(ceCreate/ceDispose/ceCreateContext/ceGetContext/ceSaveContexts[no-op]/ceContextSize/ceGetMessages/ceAddMessages/ceSetMessages/ceContextPopMessages/ceClearMessages/ceContextSessionId/ceContextContextId/ceContextStatistic/ceGetContextWindow/ceContextCompress);`tokio::sync::Mutex` 持 context 锁跨 await;错误码 120300-120303;host 纯逻辑测试(context_key 折叠/parse_json/build_stats 角色计数)4 项 + ohos 交叉编译 .so 通过
-- [x] 6.8 `src/napi_runner.rs`:对齐 `crates/openjiuwen-jni/src/jni_runner.rs`
+- [x] 6.3 `src/napi_model.rs`:对齐 `crates/bindings/jni/src/jni_model.rs`(Model/ModelCallId;modelCreate/modelInvoke/modelStream/modelDestroy/modelGenerateImage/Speech/Video + modelCallIdSet/Get/Clear)
+- [x] 6.4 `src/napi_mcp.rs`:对齐 `crates/bindings/jni/src/jni_mcp.rs`(MCP client)
+- [x] 6.5 `src/napi_a2a.rs`(client):对齐 `crates/bindings/jni/src/jni_a2a.rs` 的 client 部分 — 8 client 方法(a2aCreate/Destroy/SendMessage/GetTask/CancelTask/SendStreamingStart/PollEvent/SendStreamingStop)+ 10 transformer/URL helper(FetchAgentCard/MergeEvents/FromA2aResponse/ResolveServiceBaseUrl/NormalizeJsonRpcUrl/FromAgentCard/BuildSendMessageRequest/FromA2aMessage/ExtractTextFromParts/AppendJsonRpcPath)。streaming 走 **pull-mode**(mpsc+timeout 轮询,非 M3 tsfn)——ArkTS 调用方是主动 poller;idle 用空串/结束用 null 区分(防 SA→DA 首 token 30s 空档误判结束)。**A2A server(serve/shutdown/handleRequest/setTaskStore)后置 M5**(依赖 RustA2aExecutor + axum + redis 交叉编译验证 7.2)。host 纯逻辑测试(registry + pull-mode 通道桥)2 项 + ohos .so 通过
+- [x] 6.6 `src/napi_sysop.rs`:对齐 `crates/bindings/jni/src/jni_sysop.rs`(sysCreate/sysDestroy/sysReadFile/sysWriteFile/sysListFiles/sysSearchFiles/sysExecuteCode/sysExecuteCmd)
+- [x] 6.7 `src/napi_context_engine.rs`:对齐 `crates/bindings/jni/src/jni_context_engine.rs` — 16 方法(ceCreate/ceDispose/ceCreateContext/ceGetContext/ceSaveContexts[no-op]/ceContextSize/ceGetMessages/ceAddMessages/ceSetMessages/ceContextPopMessages/ceClearMessages/ceContextSessionId/ceContextContextId/ceContextStatistic/ceGetContextWindow/ceContextCompress);`tokio::sync::Mutex` 持 context 锁跨 await;错误码 120300-120303;host 纯逻辑测试(context_key 折叠/parse_json/build_stats 角色计数)4 项 + ohos 交叉编译 .so 通过
+- [x] 6.8 `src/napi_runner.rs`:对齐 `crates/bindings/jni/src/jni_runner.rs`
 
 ## 7. 兼容性收尾 + 文档(M5)
 
@@ -65,7 +65,7 @@
 
 ## 8. SDK HAR 分发(milestone:SDK 目录结构调整)
 
-- [x] 8.1 权威 `index.d.ts` 移出 examples → **crate root**(`crates/openjiuwen-napi/index.d.ts`,82 方法声明 = 注册零差异),作为 ArkTS 类型面唯一真源
+- [x] 8.1 权威 `index.d.ts` 移出 examples → **crate root**(`crates/bindings/napi/index.d.ts`,82 方法声明 = 注册零差异),作为 ArkTS 类型面唯一真源
 - [x] 8.2 `sdk/` 独立 DevEco project(A2):`build-profile.json5`(无 signingConfigs,HAR 是库非可运行 app)、`hvigorfile.ts`(appTasks)、`hvigor/hvigor-config.json5`、`openjiuwen/` 模块(`module.json5` type:`har`、`hvigorfile.ts` harTasks、`build-profile.json5` 无 externalNativeOptions、`oh-package.json5` main:`Index.ets` + `libjiuwenrust_napi.so` file: dep、`src/main/ets/Index.ets` `export * from 'libjiuwenrust_napi.so'`、`src/main/cpp/types/libjiuwenrust_napi/oh-package.json5` + `index.d.ts`、`src/main/libs/arm64-v8a/libjiuwenrust_napi.so`)
 - [x] 8.3 `dist.ps1` — 单命令打包:cargo cross-compile(workspace root `target/`,非 member target;`--manifest-path` 定 member)→ stage `.so` 到 `sdk/openjiuwen/libs/arm64-v8a/` → stage `index.d.ts` 到 `sdk/.../cpp/types/.../` → (可选)`-Har` 跑 `assembleHar` 产 `openjiuwen.har`。`-SkipBuild` 复用已编 `.so`
 - [x] 8.4 gitignore:`sdk/.gitignore` 忽略 staged `src/main/cpp/types/.../index.d.ts` + `openjiuwen/libs/` + `*.har`;crate `.gitignore` 忽略 `*.har`/`*.so`
@@ -79,4 +79,4 @@
 - [x] 8.1 M2:host 单元测试(create→configure→invoke JSON 协议全过)
 - [x] 8.2 M3:`napi_stream` / `napi_callback_tool` 单测全过(tsfn 往返 + oneshot + 死锁约束)
 - [x] 8.3 M5:DevEco hap 内 `import jiuwen from 'libjiuwenrust_napi.so'`,arkts 跑通 NAPI 全链路 — **已真机验证通过**。签名走 DevEco UI 自动签名(本机 `~/.ohos/config/` 材料含加密 keystore/profile 密码,命令行 `hap-sign-tool` 取不到明文,只能 DevEco 解密),签名配置快照存 `build-profile.json5.signed`(`.gitignore` 忽略,含加密密码块,本地复用);`products[0].signingConfig="default"` 已补;`SignHap` 真正执行(1s,非跳过)。重建流程:`rm -rf entry/build/default/intermediates/{libs,stripped_native_libs}` → `hvigorw assembleHap --mode module -p product=default -p buildMode debug`(PowerShell 设 DEVECO_SDK_HOME/JAVA_HOME)→ 产出 `entry-default-signed.hap`(29.5MB,hap 内 `libs/arm64-v8a/libjiuwenrust_napi.so` stripped 29.15MB)→ `hdc shell bm uninstall -n com.openjiuwen.napi.example` → `hdc install <signed.hap>` → `hdc shell aa start -a EntryAbility -b com.openjiuwen.napi.example` → `hdc shell hilog -x | grep JiuwenNapiAdd`。真机日志(PID 48044,tag `JiuwenNapiAdd`):`add(2, 3) = 5`,无 FaultLogger/SigSegv 崩溃。`.d.ts` 对齐全部 **82 个方法**(声明 = 注册,零差异)。M1 基础链路(ArkTS→libace_napi.z.so→libjiuwenrust_napi.so→Rust)在重签重装后完整跑通
-- [x] 8.4 回滚验证:移除 `crates/openjiuwen-napi` + workspace members 项,core/jni/py 编译不受影响 — `grep -rn openjiuwen-napi crates/*/Cargo.toml crates/*/src/`(排除自身)为空,**无任何 crate 反向依赖 napi**(napi 只单向依赖 core,是 workspace 叶子)。`cargo build -p openjiuwen-core -p openjiuwen-jni` 通过(仅各自既有 warning,与 napi 无关);`openjiuwen-py` 失败仅因缺 Python 解释器(pyo3 build.rs,与 napi 无关)。回滚=删 `crates/openjiuwen-napi/` + 从 `Cargo.toml` members 去掉那行,core/jni/py 不受影响
+- [x] 8.4 回滚验证:移除 `crates/bindings/napi` + workspace members 项,core/jni/py 编译不受影响 — `grep -rn openjiuwen-napi crates/*/Cargo.toml crates/*/src/`(排除自身)为空,**无任何 crate 反向依赖 napi**(napi 只单向依赖 core,是 workspace 叶子)。`cargo build -p openjiuwen-core -p openjiuwen-jni` 通过(仅各自既有 warning,与 napi 无关);`openjiuwen-py` 失败仅因缺 Python 解释器(pyo3 build.rs,与 napi 无关)。回滚=删 `crates/bindings/napi/` + 从 `Cargo.toml` members 去掉那行,core/jni/py 不受影响

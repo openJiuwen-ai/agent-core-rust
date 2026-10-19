@@ -13,7 +13,7 @@ graph + workflow 完整 Rust 化。**9 个阶段 / 39 个 commit**，按依赖�
 
 | 阶段 | commit | 内容 | milestone |
 |---|---|---|---|
-| 0 准备 | C01–C02 | 架构门禁 + 注释修正 + align 扩展 + StatusCode 补齐 | 门禁绿 |
+| 0 准备 | C01–C02 | 架构门禁 + 注释修正 + StatusCode 补齐 | 门禁绿 |
 | 1 store 类型 + pregel | C03–C11 | 类型 → channel/router → builder → task → engine | **36 用例** ★ |
 | 2 store 落地 | C12–C13 | `GraphState` 结构化重构 | — |
 | 3 Vertex | C14–C17 | executable → init/call → 重试 → IO/流式 | **16 retry 用例** ★ |
@@ -25,7 +25,7 @@ graph + workflow 完整 Rust 化。**9 个阶段 / 39 个 commit**，按依赖�
 
 ## 阶段 0 任务（本变更当前进度）
 
-- [x] **C01** 架构门禁（`tests/arch_graph_independence.rs`）+ `graph/mod.rs`/`workflow/mod.rs` 头注释修正（R-2/R-3 澄清）+ `docs/align/graph_workflow_pairs.tsv` + 校验脚本 + 本 openspec 变更包
+- [x] **C01** 架构门禁（`tests/arch_graph_independence.rs`）+ `graph/mod.rs`/`workflow/mod.rs` 头注释修正（R-2/R-3 澄清）+ 本 openspec 变更包
 - [x] **C02** `StatusCode` 补 `PregelGraphSuperStepExecutionError`（`common/exception.rs` 4 处编辑：变体声明 / `code()` 映射 `112104` / 名称映射 / 消息模板）
 
 ## 阶段 1 任务

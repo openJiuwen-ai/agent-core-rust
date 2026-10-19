@@ -30,9 +30,13 @@
 .
 ├── Cargo.toml
 ├── crates/
-│   ├── openjiuwen-core/       # Rust 核心库
-│   ├── openjiuwen-py/         # PyO3 Python 扩展 openjiuwenrust
-│   └── openjiuwen-jni/        # JNI 原生库与 Java 包装类
+│   ├── core/                  # Rust 核心库（Cargo 包名 openjiuwen-core）
+│   ├── harness/               # 开发与测试宿主（Cargo 包名 openjiuwen-harness）
+│   └── bindings/              # 语言和平台绑定
+│       ├── capi/              # C ABI（Cargo 包名 openjiuwen-capi）
+│       ├── jni/               # Java/JNI（Cargo 包名 openjiuwen-jni）
+│       ├── napi/              # HarmonyOS NAPI（Cargo 包名 openjiuwen-napi）
+│       └── py/                # Python/PyO3（Cargo 包名 openjiuwen-py）
 ├── docs/                      # 设计、数据结构和集成文档
 └── build.sh                   # Python 扩展、JNI 库和 Java 包装包构建脚本
 ```
@@ -67,7 +71,7 @@ cargo build -p openjiuwen-core
 在已激活的 Python 虚拟环境中安装 `maturin`，然后执行：
 
 ```bash
-cd crates/openjiuwen-py
+cd crates/bindings/py
 maturin develop --release
 ```
 
@@ -79,7 +83,7 @@ maturin develop --release
 
 ```bash
 cargo build -p openjiuwen-jni
-cd crates/openjiuwen-jni
+cd crates/bindings/jni
 mvn -DskipTests package
 ```
 
@@ -171,7 +175,7 @@ $env:API_KEY = "your_api_key"
 $env:MODEL_NAME = "gpt-4o-mini"
 ```
 
-将代码保存到 `crates/openjiuwen-core/examples/react_agent.rs` 后运行：
+将代码保存到 `crates/core/examples/react_agent.rs` 后运行：
 
 ```bash
 cargo run -p openjiuwen-core --example react_agent
@@ -323,7 +327,7 @@ cargo test --workspace
 Java 包测试（默认排除需要外部服务和原生运行环境的 spike 测试）：
 
 ```bash
-cd crates/openjiuwen-jni
+cd crates/bindings/jni
 mvn test
 ```
 

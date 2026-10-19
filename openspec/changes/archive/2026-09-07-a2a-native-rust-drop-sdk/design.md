@@ -1,10 +1,10 @@
 ## Context
 
-agent-core-rust 的 a2a 能力当前双实现:Java 侧 `OpenJiuwenA2aServer.build()`(`server/OpenJiuwenA2aServer.java:143-171`)装配 `a2a-java-sdk` 构造 JSON-RPC server(19 个 sdk 类);Rust 侧 `crates/openjiuwen-core/src/extension/a2a/server.rs` 已有完整原生 a2a server(axum + `a2a-server-lf`,`serve()`/`serve_with_shutdown()` 挂载 `POST /a2a/jsonrpc/` 与 `GET /.well-known/agent-card.json`),但 JNI 仅暴露 client 4 个方法(`jni_a2a.rs`),server 桥接缺失(`server.rs:70-72,103-112` 预留位置未实现)。
+agent-core-rust 的 a2a 能力当前双实现:Java 侧 `OpenJiuwenA2aServer.build()`(`server/OpenJiuwenA2aServer.java:143-171`)装配 `a2a-java-sdk` 构造 JSON-RPC server(19 个 sdk 类);Rust 侧 `crates/core/src/extension/a2a/server.rs` 已有完整原生 a2a server(axum + `a2a-server-lf`,`serve()`/`serve_with_shutdown()` 挂载 `POST /a2a/jsonrpc/` 与 `GET /.well-known/agent-card.json`),但 JNI 仅暴露 client 4 个方法(`jni_a2a.rs`),server 桥接缺失(`server.rs:70-72,103-112` 预留位置未实现)。
 
 `openjiuwen_demo` 经 `openjiuwen-a2a-spring-boot-starter` 消费 13 个 `com.openjiuwen.extensions.a2a.*` 类(其中 4 个深度依赖 sdk)+ 7 个 `org.a2aproject.sdk.*` 类(starter/服务直接引用,仅为 `AgentCard`/`TaskStore`/`JsonUtil` 等类型签名)。36 个 a2a 类中 19 个直接 import sdk,6 个文件(`JsonRpcTransportWrapper` 34 import 等)占 76% sdk import;`org.a2aproject` import 严格封闭在 `extensions/a2a/` 子目录,但 `core.*` 3 个类(`StreamingRemoteAgent`/`RemoteA2aStreamBridge`/`RemoteA2aProgressSpeakBridge`)经本地 wrapper(`A2aMapUtils`/`A2ARemoteClient`/`JiuwenA2aRemoteClientFactory`)间接依赖。
 
-a2a-sdk 依赖全在 `crates/openjiuwen-jni/pom.xml`(agent-core-rust 无根 pom):BOM(`:55-61`)+ 4 个直接 dep(`:94-109`)+ property(`:27`)。`pom.xml:89-93,157-159` 注释已过时(声称无 sdk 依赖,与显式 dep 矛盾)。
+a2a-sdk 依赖全在 `crates/bindings/jni/pom.xml`(agent-core-rust 无根 pom):BOM(`:55-61`)+ 4 个直接 dep(`:94-109`)+ property(`:27`)。`pom.xml:89-93,157-159` 注释已过时(声称无 sdk 依赖,与显式 dep 矛盾)。
 
 ## Goals / Non-Goals
 
@@ -14,7 +14,7 @@ a2a-sdk 依赖全在 `crates/openjiuwen-jni/pom.xml`(agent-core-rust 无根 pom)
 - a2a client(`A2ARemoteClient`)去 sdk,委托 Rust `JniA2aClient`
 - Java 仅保留 `openjiuwen_demo` 消费的 13 个薄接口类,删除 23 个 sdk 耦合/未消费类
 - starter 的 7 处 `org.a2aproject.sdk.*` 引用改本地 POJO/接口
-- `crates/openjiuwen-jni/pom.xml` 移除 a2a-java-sdk-bom + 4 个 sdk dep + property;5 个服务 pom 移除 sdk 直接 dep
+- `crates/bindings/jni/pom.xml` 移除 a2a-java-sdk-bom + 4 个 sdk dep + property;5 个服务 pom 移除 sdk 直接 dep
 
 **Non-Goals:**
 - 不删除 `openjiuwen_extension` 模块(java core 模式仍需要,Stage 3 取消)

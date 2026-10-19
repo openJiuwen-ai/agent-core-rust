@@ -14,12 +14,12 @@ duplex `ReActControllerAgent` 已是 JNI 薄壳,委托 rust-native agent。demo 
 
 ## 1. 硬约束(用户钦定,全程不变)
 
-1. **只改 `agent-core-rust`**,不改 `Jiuwen-BBP`(含 `openjiuwen_demo`)一行。`agent-core-rust/crates/openjiuwen-jni/java/` 下的 java 源码**可改**(它在 agent-core-rust 仓库内,是下沉版的 java 接口层)。
+1. **只改 `agent-core-rust`**,不改 `Jiuwen-BBP`(含 `openjiuwen_demo`)一行。`agent-core-rust/crates/bindings/jni/java/` 下的 java 源码**可改**(它在 agent-core-rust 仓库内,是下沉版的 java 接口层)。
 2. **demo 8 agent 源码零修改**,直接基于 agent-core-rust 运行。
 3. **每个 chunk 过 4-gate**:
    - `cargo check -p openjiuwen-core -p openjiuwen-jni` 0 error
    - `cargo test -p openjiuwen-core -p openjiuwen-jni` 0 fail(core 现 2302,jni rust 28)
-   - `cd crates/openjiuwen-jni && mvn clean install` BUILD SUCCESS
+   - `cd crates/bindings/jni && mvn clean install` BUILD SUCCESS
    - `cd /path/to/Jiuwen-BBP && mvn clean install -DskipTests` BUILD SUCCESS
 4. **commit on main**,带 `Co-Authored-By: Claude Fable 5 <noreply@anthropic.com>`。
 5. **回复中文**。
@@ -38,13 +38,13 @@ cd agent-core-rust
 cargo check -p openjiuwen-core -p openjiuwen-jni                    # gate 1
 cargo test  -p openjiuwen-core -p openjiuwen-jni 2>&1 | grep "test result"  # gate 2
 cargo build -p openjiuwen-jni                                        # 重建 .so(每次改 rust 都要)
-cd crates/openjiuwen-jni && mvn clean install                       # gate 3
+cd crates/bindings/jni && mvn clean install                       # gate 3
 cd $BBP && mvn clean install -DskipTests                             # gate 4
 ```
 
 **spike 验证**(real DeepSeek,key 走环境变量,**绝不硬编码进源码或任何被 commit 的文件**):
 ```bash
-cd crates/openjiuwen-jni
+cd crates/bindings/jni
 DEEPSEEK_API_KEY="<向用户私下索取的真实 key>" \
   mvn test -Dtest=NaviAgentRustSpikeTest \
     -Dsurefire.excludedGroups= -Dsurefire.groups=spike
@@ -77,8 +77,8 @@ key 来源:向用户私下索取(不要写进文档/源码/commit message)。源
 
 ### 4.1 双轨现状(路 C 阶段,java 仍是 schema 主干)
 
-- **java 侧**(`crates/openjiuwen-jni/java/com/openjiuwen/core/`):下沉版 java 类(`ReActControllerAgent` 薄壳、`DuplexAbilityManager`、`AbilityManager`、`ReActAgent` 等),demo 依赖这些。它们**有完整 java 实现**(java 注册表、java listToolInfo、java dispatch),不是纯 native stub。
-- **rust 侧**(`crates/openjiuwen-core/`):rust-native agent(`ReActControllerAgent`、`DuplexAbilityManager`、`ReactLoop`、`Runner` 等)。jni 构造 rust agent 为主干,但部分子系统的注册表仍 java/rust 双轨。
+- **java 侧**(`crates/bindings/jni/java/com/openjiuwen/core/`):下沉版 java 类(`ReActControllerAgent` 薄壳、`DuplexAbilityManager`、`AbilityManager`、`ReActAgent` 等),demo 依赖这些。它们**有完整 java 实现**(java 注册表、java listToolInfo、java dispatch),不是纯 native stub。
+- **rust 侧**(`crates/core/`):rust-native agent(`ReActControllerAgent`、`DuplexAbilityManager`、`ReactLoop`、`Runner` 等)。jni 构造 rust agent 为主干,但部分子系统的注册表仍 java/rust 双轨。
 
 ### 4.2 `Arc::get_mut` 阻抗 + 路 W-narrow(已固化模式,后续 chunk 照搬)
 
@@ -145,18 +145,18 @@ spike step7:`agent.stream` → rust `duplex_native_stream` collect-all,两查询
 
 | 文件 | 作用 |
 |---|---|
-| `crates/openjiuwen-core/src/duplexagent/react/react_controller_agent.rs` | rust duplex agent 主体;`register_rail_shared`/`configure_shared`/`add_tool_shared` inherent impl 在此(行 ~440 起的 `impl ReActControllerAgent` 块) |
-| `crates/openjiuwen-core/src/duplexagent/duplex_ability_manager.rs` | rust ability manager;`shared_tool_cards` + `add_tool_shared` + `list_tool_info` 合并(行 ~150/651);`dispatch_with_kwargs`(行 ~326)+ `get_tool_from_resource_mgr`(行 ~712)是 2c-β-6 主战场 |
-| `crates/openjiuwen-core/src/duplexagent/react/react_loop.rs` | ReactLoop;`execute_loop`(行 ~2488)+ `invoke_model_body`(行 ~1975)+ `fire_before_invoke`(行 784)是 2c-β-5 消息序列调查点 |
-| `crates/openjiuwen-core/src/single_agent/agent_callback_manager.rs` | `shared_rails` + `execute`(入口 `ctx.set_event` 别删) |
-| `crates/openjiuwen-jni/src/duplex_react_agent.rs` | jni duplex 绑定;`duplex_native_*` 系列(create/invoke/stream/configure/get_config/add_tool/register_callback/destroy);`register_duplex_react_agent_methods` 注册 native 方法表 |
-| `crates/openjiuwen-jni/src/jni_callback_rail.rs` | JniCallbackRail(java Consumer → rust AgentRail);`dispatch` 守卫 `ctx.event != Some(self.event)` |
-| `crates/openjiuwen-jni/src/jni_callback_tool.rs` | **JniCallbackTool(java JniToolCallback → rust Tool)**,singleagent 先例,2c-β-6 方向 A 复用 |
-| `crates/openjiuwen-jni/src/react_agent.rs` | singleagent jni;`native_add_tool`(行 403)/`native_add_callback_tool`(行 435)是 duplex 照搬的先例 |
-| `crates/openjiuwen-jni/java/com/openjiuwen/core/duplexagent/ReActControllerAgent.java` | java duplex 薄壳;`BridgingDuplexAbilityManager` 内部类(行 ~659)双写下沉;`registerRail`(行 270)双写 callback 下沉 |
-| `crates/openjiuwen-jni/java/com/openjiuwen/jni/JniReActControllerAgent.java` | java native 方法声明;`addTool`/`registerCallback`/`configure`/`invoke`/`stream`/`getConfig`/`destroy`/`nativeCreate` |
-| `crates/openjiuwen-jni/java-test/com/openjiuwen/jni/NaviAgentRustSpikeTest.java` | spike test;step1-6 端到端验证(构造/registerRail/add toolCard/invoke normal/invoke tool-call/查 rails fired) |
-| `crates/openjiuwen-jni/pom.xml` | test 基建;`surefire.excludedGroups=spike` 默认排除 spike,跑 spike 要 `-Dsurefire.excludedGroups= -Dsurefire.groups=spike` |
+| `crates/core/src/duplexagent/react/react_controller_agent.rs` | rust duplex agent 主体;`register_rail_shared`/`configure_shared`/`add_tool_shared` inherent impl 在此(行 ~440 起的 `impl ReActControllerAgent` 块) |
+| `crates/core/src/duplexagent/duplex_ability_manager.rs` | rust ability manager;`shared_tool_cards` + `add_tool_shared` + `list_tool_info` 合并(行 ~150/651);`dispatch_with_kwargs`(行 ~326)+ `get_tool_from_resource_mgr`(行 ~712)是 2c-β-6 主战场 |
+| `crates/core/src/duplexagent/react/react_loop.rs` | ReactLoop;`execute_loop`(行 ~2488)+ `invoke_model_body`(行 ~1975)+ `fire_before_invoke`(行 784)是 2c-β-5 消息序列调查点 |
+| `crates/core/src/single_agent/agent_callback_manager.rs` | `shared_rails` + `execute`(入口 `ctx.set_event` 别删) |
+| `crates/bindings/jni/src/duplex_react_agent.rs` | jni duplex 绑定;`duplex_native_*` 系列(create/invoke/stream/configure/get_config/add_tool/register_callback/destroy);`register_duplex_react_agent_methods` 注册 native 方法表 |
+| `crates/bindings/jni/src/jni_callback_rail.rs` | JniCallbackRail(java Consumer → rust AgentRail);`dispatch` 守卫 `ctx.event != Some(self.event)` |
+| `crates/bindings/jni/src/jni_callback_tool.rs` | **JniCallbackTool(java JniToolCallback → rust Tool)**,singleagent 先例,2c-β-6 方向 A 复用 |
+| `crates/bindings/jni/src/react_agent.rs` | singleagent jni;`native_add_tool`(行 403)/`native_add_callback_tool`(行 435)是 duplex 照搬的先例 |
+| `crates/bindings/jni/java/com/openjiuwen/core/duplexagent/ReActControllerAgent.java` | java duplex 薄壳;`BridgingDuplexAbilityManager` 内部类(行 ~659)双写下沉;`registerRail`(行 270)双写 callback 下沉 |
+| `crates/bindings/jni/java/com/openjiuwen/jni/JniReActControllerAgent.java` | java native 方法声明;`addTool`/`registerCallback`/`configure`/`invoke`/`stream`/`getConfig`/`destroy`/`nativeCreate` |
+| `crates/bindings/jni/java-test/com/openjiuwen/jni/NaviAgentRustSpikeTest.java` | spike test;step1-6 端到端验证(构造/registerRail/add toolCard/invoke normal/invoke tool-call/查 rails fired) |
+| `crates/bindings/jni/pom.xml` | test 基建;`surefire.excludedGroups=spike` 默认排除 spike,跑 spike 要 `-Dsurefire.excludedGroups= -Dsurefire.groups=spike` |
 | `openspec/changes/core-rust-sink/.plan-phase2d-spike-results.md` | **完整调研日志**(每个 chunk 的根因+修法+spike 结果),接手必读 |
 | `openspec/changes/core-rust-sink/.plan-2c-beta-tool-schema-bridge.md` | 2c-β-4 的实现计划(含路 C 方案对比) |
 | `openspec/changes/core-rust-sink/HANDOFF-2c-beta-tool-bridge.md` | 本文件 |
@@ -180,7 +180,7 @@ spike step7:`agent.stream` → rust `duplex_native_stream` collect-all,两查询
 - **`AddAbilityResult` 是 `AbilityManager` 的 nested record**,java 里要用 `AbilityManager.AddAbilityResult` 全限定(或单独 import),裸名编译不过。
 - **初始化顺序**:`duplexAbilityManager` 字段初始化早于 `jniAgent` 赋值(都在构造体里),所以 `BridgingDuplexAbilityManager` 用 `setJniAgentSink` 在构造末尾注入 sink;sink 为 null 时 add 只加 java 不下沉(防御性)。
 - **DeepSeek key 走环境变量**,绝不硬编码。曾因硬编码被 Bash 分类器无条件拦截。
-- **改 `agent-core-rust/crates/openjiuwen-jni/java/` 下的 java 是允许的**(在仓库内);改 `Jiuwen-BBP/` 下的任何东西**禁止**。
+- **改 `agent-core-rust/crates/bindings/jni/java/` 下的 java 是允许的**(在仓库内);改 `Jiuwen-BBP/` 下的任何东西**禁止**。
 - **cursor 环境三坑**(2c-β-5 实证):① `CARGO_TARGET_DIR` 被劫持到 /tmp 沙箱缓存,`cargo build` 的 .so 不落 `target/debug/` → mvn 加载旧 .so 报 UnsatisfiedLinkError,必须 `env -u CARGO_TARGET_DIR`;② 沙箱注入代理 env + DNS 限制致 4 个环境敏感测试假失败(url_utils/restful_api),沙箱外剥离全部代理变量后 2302/0;③ BBP 在本机 `/home/liwei/code/Jiuwen-BBP`。
 - **勿跑 `cargo fix --lib` 清 unused import**(2026-08-02 实证):本 repo 有 62 条 unused import/dead_code warning,`cargo fix --lib` 一键降到 8 条看似成功,但它**误删了 27 处 `#[cfg(test)]` 模块的 import**(典型 `serde_json::json`、还有 `Arc`/`Value`/`StatusCode`/`build_error`/`SessionState`/`AgentSessionApi`/`ControllerConfig`/`BTreeMap` 等),cascade 出 **86 个测试编译错,gate 2 直接破**。根因:`cargo check` 的 lib 构建对 `#[cfg(test)]` 代码不可见,把 test-only import 判为 unused,`cargo fix` 据此删除,但 `cargo test` 编译 test 代码时就缺了。**正确清法**(若真要清):不用 `cargo fix`,逐文件手工——对每个被报 unused 的 import,grep 同文件 `#[cfg(test)]` 区有无使用,有则 `#[cfg(test)]` gate(不删)、无则删,每改一个文件跑 `cargo test --no-run -p openjiuwen-core -p openjiuwen-jni` 验证 0 新错。结论:这批 warning 对功能零影响,4-gate 全绿即可,不值得为纯卫生冒险破 gate。已回滚保留。
 - **demo 运维两坑**(β-8/10 实证):① curl 必须剥代理 env + `--noproxy '*'`,否则沙箱外运行时继承 Cursor 代理 env 连不可达代理**挂起无超时假象**;② .so 变更后多服务**串行**重启 —— 并发解包同名新 .so 到 `~/.hupii_agent/native/<hash>/` 会映射到写了一半的文件,JVM `SIGBUS in ld-linux`(exit 134)。

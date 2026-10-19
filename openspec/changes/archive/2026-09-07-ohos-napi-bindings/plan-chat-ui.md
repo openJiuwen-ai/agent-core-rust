@@ -15,7 +15,7 @@
 - 同步 fallback：`invoke` → `{"output":"完整文本","result_type":"answer"}`（流式失败时可降级，但默认走流式）。
 - DashScope 配置：`model_provider:"DashScope"`、`api_base:"https://dashscope.aliyuncs.com/compatible-mode/v1"`、`model_name:"qwen-plus"`、`model_client_config:{client_provider:"DashSeek",api_key,api_base}`、`max_iterations:8`、`prompt_template:[{role:"system",content:"你是 JiuwenNapi 助手…"}]`。
 
-## 文件改动清单（全在 `crates/openjiuwen-napi/examples/demo_napi_hap/`，openjiuwen-napi 范围，无需批准）
+## 文件改动清单（全在 `crates/bindings/napi/examples/demo_napi_hap/`，openjiuwen-napi 范围，无需批准）
 
 ### 新增文件
 1. **`entry/src/main/ets/config/LocalConfig.ets`**（gitignore，含 api_key）
@@ -96,7 +96,7 @@
 2. **`ModelClientConfig.client_id` 必填** — core 的 `ModelClientConfig.client_id` 是 `pub client_id: String`（**无 `#[serde(default)]`**），JSON 缺该字段 serde 报 `missing field 'client_id'`（截断修复后错误从 EOF 变成此）。core 不改（用户约束），在 `LocalConfig.ets` 的 `clientConfig`/`model_client_config` 内补 `client_id: AGENT_ID+'-client'`。`probeModelCreate` 返回 `{"handle":"model_1"}` 即成功。
 
 ### Rust→hilog 桥
-- `crates/openjiuwen-napi/src/napi_log.rs`（新增，`target_env="ohos"` 门控）— `register_hilog_logger()` 在 `module_init` 调，`log::Log` impl 经 `OH_LOG_Print`（libhilog_ndk.z.so）转发。tag `JiuwenNapiRust`（区别 ArkTS 的 `JiuwenNapiChat`），`set_max_level(Trace)`。之前 Rust 侧错（如 react_loop_stream Err）无 hilog 可见，全靠 `modelCreate` 探针回传错误才定位到根因。
+- `crates/bindings/napi/src/napi_log.rs`（新增，`target_env="ohos"` 门控）— `register_hilog_logger()` 在 `module_init` 调，`log::Log` impl 经 `OH_LOG_Print`（libhilog_ndk.z.so）转发。tag `JiuwenNapiRust`（区别 ArkTS 的 `JiuwenNapiChat`），`set_max_level(Trace)`。之前 Rust 侧错（如 react_loop_stream Err）无 hilog 可见，全靠 `modelCreate` 探针回传错误才定位到根因。
 
 ### .so 重建（Windows）
 - 之前误判"Windows 应用策略阻止 .so 重编"实为缺 `AR`/`CMAKE` 环境变量。完整 env 见 `memory/ohos-napi-so-recompile.md`。`cargo build --target aarch64-unknown-linux-ohos --release` ~2m12s 产出 22MB .so → cp 进 `entry/libs/arm64-v8a/` → 清 `intermediates/{libs,stripped_native_libs}` → `hvigorw assembleHap`。

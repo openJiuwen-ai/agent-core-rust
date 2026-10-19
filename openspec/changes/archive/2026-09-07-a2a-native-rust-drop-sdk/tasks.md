@@ -60,10 +60,10 @@
 
 ### 阶段 A(本轮)
 
-- [x] 3.1a 从 `crates/openjiuwen-jni/pom.xml` 移除 client 侧 sdk dep:✅已移除 `a2a-java-sdk-client-transport-jsonrpc`(client transport 0 引用)+ `a2a-java-sdk-client`(client.* 0 引用:删 `A2aClientTaskSupport`/`A2aClientSpecMapper` dead SDK `ClientEvent` 方法 + `WellKnownAgentCardResolver` 改本地 `HttpClient` fetch + `JsonUtil` 解析);✅显式加 `a2a-java-sdk-spec`(spec.* 48 引用 server+client 共用,原由 client 传递);保留 `a2a-java-sdk-server-common` + `a2a-java-sdk-transport-jsonrpc`(server 侧,Stage B);property `a2a.sdk.version` 保留(BOM + server deps,Stage B 全清)。mvn compile EXIT=0。
+- [x] 3.1a 从 `crates/bindings/jni/pom.xml` 移除 client 侧 sdk dep:✅已移除 `a2a-java-sdk-client-transport-jsonrpc`(client transport 0 引用)+ `a2a-java-sdk-client`(client.* 0 引用:删 `A2aClientTaskSupport`/`A2aClientSpecMapper` dead SDK `ClientEvent` 方法 + `WellKnownAgentCardResolver` 改本地 `HttpClient` fetch + `JsonUtil` 解析);✅显式加 `a2a-java-sdk-spec`(spec.* 48 引用 server+client 共用,原由 client 传递);保留 `a2a-java-sdk-server-common` + `a2a-java-sdk-transport-jsonrpc`(server 侧,Stage B);property `a2a.sdk.version` 保留(BOM + server deps,Stage B 全清)。mvn compile EXIT=0。
 - [x] 3.2 验证 `protobuf-java`:java/ 零直接引用(`com.google.protobuf` count 0),仅 SDK 间接用(spec/server-common/transport-jsonrpc 序列化);client SDK 已移除(3.1a),protobuf 留阶段 B 随 server SDK 移除
 - [x] 3.3 清理 `pom.xml` 过时注释:`pom:89-93`(原 "36 classes... a2a clients")3.1a 已改为 spec types 描述;`pom:157-159`(原 "No org.a2aproject.sdk dependency")改为 "client SDK removed in 3.1a, server SDK remain until Stage B"
-- [x] 3.4 `./build.sh --clean --install` 验证:✅ EXIT=0(Rust .so `libjiuwenrust_jni.so` + Java jar `agent-core-rust-0.1.12.jar` install ~/.m2);✅ `grep "import org.a2aproject.sdk.client" crates/openjiuwen-jni/java/` 0 匹配(client 侧);✅ mvn compile + cargo check EXIT=0
+- [x] 3.4 `./build.sh --clean --install` 验证:✅ EXIT=0(Rust .so `libjiuwenrust_jni.so` + Java jar `agent-core-rust-0.1.12.jar` install ~/.m2);✅ `grep "import org.a2aproject.sdk.client" crates/bindings/jni/java/` 0 匹配(client 侧);✅ mvn compile + cargo check EXIT=0
 
 ### 阶段 B(TODO,下阶段实施)
 

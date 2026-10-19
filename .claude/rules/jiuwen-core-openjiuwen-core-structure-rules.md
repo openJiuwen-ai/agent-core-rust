@@ -220,7 +220,7 @@ runner        --> multi_agent_bridge
 > **当前基线**：各断言在**除名 / 白名单判定之后**生产零命中；测试命中见 §5 在案表。
 
 ```bash
-cd ~/code/jiuwen-core/crates/openjiuwen-core/src
+cd ~/code/jiuwen-core/crates/core/src
 
 # 断言一：第 1 层不依赖第 2 层及以上（生产口径）
 # 注：不覆盖**同层互引**（models → tools::tool_info 收编边、sys_operation / plugin 与三兄弟之间的
