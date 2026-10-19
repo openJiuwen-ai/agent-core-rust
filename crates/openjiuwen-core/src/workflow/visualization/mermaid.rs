@@ -944,7 +944,7 @@ mod tests {
             &self.card
         }
 
-        async fn invoke(&self, _inputs: Value) -> Result<Value, BaseError> {
+        async fn invoke_inner(&self, _inputs: Value) -> Result<Value, BaseError> {
             Ok(json!({}))
         }
     }

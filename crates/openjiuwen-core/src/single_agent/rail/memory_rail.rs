@@ -190,7 +190,7 @@ impl Tool for MemoryTool {
         &self.card
     }
 
-    async fn invoke(&self, inputs: Value) -> Result<Value, BaseError> {
+    async fn invoke_inner(&self, inputs: Value) -> Result<Value, BaseError> {
         let args = inputs.as_object().cloned().unwrap_or_else(Map::new);
         let result = self
             .provider

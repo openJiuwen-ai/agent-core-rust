@@ -234,6 +234,11 @@ impl ToolCallOperator {
                                 }
                             }
                             Err(e) => {
+                                // A timeout is terminal: retrying would
+                                // multiply the tool timeout by max_retries.
+                                if e.status() == StatusCode::ToolExecutionTimeout {
+                                    return Err(e);
+                                }
                                 last = None;
                                 if attempt >= self.max_retries {
                                     return Err(e);
@@ -261,6 +266,11 @@ impl ToolCallOperator {
             match tool.invoke(input_value.clone()).await {
                 Ok(v) => return Ok(v),
                 Err(e) => {
+                    // A timeout is terminal: retrying would multiply the
+                    // tool timeout by max_retries.
+                    if e.status() == StatusCode::ToolExecutionTimeout {
+                        return Err(e);
+                    }
                     // `BaseError` is not `Clone`; on the final attempt we return
                     // the error directly, otherwise stash it for the post-loop
                     // fallback (the loop continues to retry).
@@ -307,7 +317,7 @@ mod tests {
         fn card(&self) -> &ToolCard {
             &self.card
         }
-        async fn invoke(&self, _inputs: Value) -> Result<Value, BaseError> {
+        async fn invoke_inner(&self, _inputs: Value) -> Result<Value, BaseError> {
             let n = self.calls.fetch_add(1, Ordering::SeqCst) + 1;
             if n <= self.fail_until.load(Ordering::SeqCst) {
                 Err(build_error(StatusCode::Error, "flaky tool"))
@@ -315,6 +325,46 @@ mod tests {
                 Ok(Value::String("ok".into()))
             }
         }
+    }
+
+    /// Tool that always returns a timeout error; the operator must not retry it.
+    struct TimeoutTool {
+        card: ToolCard,
+        calls: AtomicU32,
+    }
+    #[async_trait]
+    impl Tool for TimeoutTool {
+        fn card(&self) -> &ToolCard {
+            &self.card
+        }
+        async fn invoke_inner(&self, _inputs: Value) -> Result<Value, BaseError> {
+            self.calls.fetch_add(1, Ordering::SeqCst);
+            Err(build_error(StatusCode::ToolExecutionTimeout, "timed out"))
+        }
+    }
+
+    #[tokio::test]
+    async fn direct_mode_does_not_retry_timeouts() {
+        let tool = Arc::new(TimeoutTool {
+            card: ToolCard::new("t1", "timeout", ""),
+            calls: AtomicU32::new(0),
+        });
+        let mut op = ToolCallOperator::with_tool(tool.clone());
+        let mut state = HashMap::new();
+        state.insert("max_retries".to_string(), Value::Number(3.into()));
+        op.load_state(&state);
+        let res = op
+            .invoke(&HashMap::new(), &StubSession, &HashMap::new())
+            .await;
+        assert_eq!(
+            res.unwrap_err().status(),
+            StatusCode::ToolExecutionTimeout
+        );
+        assert_eq!(
+            tool.calls.load(Ordering::SeqCst),
+            1,
+            "a timeout must not be retried"
+        );
     }
 
     #[tokio::test]
