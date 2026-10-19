@@ -23,6 +23,7 @@ mod jni_event_queue;
 mod jni_gated_barge_cancel;
 mod jni_inmemory_checkpointer;
 mod jni_jul_log;
+mod jni_local_async_tool;
 mod jni_mcp;
 mod jni_mcp_async_prompt;
 mod jni_mcp_async_sink;
@@ -106,6 +107,7 @@ pub extern "system" fn JNI_OnLoad(
     jni_task_manager::register_task_manager_methods(&mut env);
     jni_event_queue::register_event_queue_methods(&mut env);
     jni_task_scheduler::register_task_scheduler_methods(&mut env);
+    jni_local_async_tool::register_local_async_tool_methods(&mut env);
     jni_remote_tool_column::register_methods(&mut env);
     jni_mcp_async_task_ops::register_mcp_async_task_ops_methods(&mut env);
     jni_mcp_async_sink::register_mcp_async_sink_methods(&mut env);

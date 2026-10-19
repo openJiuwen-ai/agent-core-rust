@@ -40,6 +40,7 @@ pub mod ability;
 pub mod async_tasks;
 pub mod base;
 pub mod delegation;
+pub mod local_async;
 pub mod matcher;
 pub mod react;
 pub mod remote_a2a_stream_bridge;
