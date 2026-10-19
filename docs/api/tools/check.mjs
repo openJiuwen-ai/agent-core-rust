@@ -39,7 +39,7 @@ ok(paths.length > 0, `path 总数 ${paths.length}`);
 
 // ---------------------------------------------------------------------------
 // path 字段有三类取值，校验口径不同：
-//   ① 真坐标      —— 指向 core 源码，必须以 crates/openjiuwen-core/src/ 开头，且文件/行号有效
+//   ① 真坐标      —— 指向 core 源码，必须以 crates/core/src/ 开头，且文件/行号有效
 //   ② 白名单      —— 三方 crate / Java 侧 / jiuwen-va，本就不该指向 core
 //   ③ 描述性文本  —— 如「AsyncMcpTool → … → DuplexController」这类说明，不是坐标
 console.log('\n=== 源码坐标 ===');
@@ -49,7 +49,7 @@ for (const raw of paths) {
   const c = parseCoord(raw);
   if (!c) { descriptive++; continue; }                      // ③ 描述性文本
 
-  if (!c.file.startsWith('crates/openjiuwen-core/src/')) {  // ② 三方 / Java / jiuwen-va
+  if (!c.file.startsWith('crates/core/src/')) {  // ② 三方 / Java / jiuwen-va
     if (WHITELIST.some(re => re.test(c.file))) external++;
     else descriptive++;
     continue;

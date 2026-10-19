@@ -17,7 +17,7 @@ const norm = s => String(s).toLowerCase().replace(/_/g, '');
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 const REPO_ROOT = path.resolve(HERE, '../../..');
-const SRC = 'crates/openjiuwen-core/src/';
+const SRC = 'crates/core/src/';
 const SUBMODULE = 'jiuwen-a2x';   // 内含 a2a/mcp 的旧快照副本，索引时要跳过
 const DEFAULT_TABLE = '/home/caoxiya/code/Jiuwen-BBP/reports/jiuwen-core-对外全量API表.md';
 const TABLE = process.argv[2] || DEFAULT_TABLE;

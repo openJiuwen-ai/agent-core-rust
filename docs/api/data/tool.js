@@ -6,7 +6,7 @@ const DOC_TOOL = [
     module: '外部接口',
     name: 'Tool（工具 trait）',
     method: '类型',
-    path: 'crates/openjiuwen-core/src/tools/tool_card.rs:154',
+    path: 'crates/core/src/tools/tool_card.rs:154',
     summary: '工具执行的核心契约：card 身份卡 + invoke 统一超时包装 + invoke_inner 批执行 + invoke_as_stream 流执行 + 受控类型下转钩子。',
     detail: 'Rust 侧 Tool 不是数据结构，而是 trait（行为契约）：只约定方法签名，不定义数据布局。'
       + 'Arc<dyn Tool> 是指向任意 Tool 实现类型的共享指针（trait object，动态分发），ResourceMgr 的 tools 注册表存的就是它。\n\n'
@@ -44,7 +44,7 @@ const DOC_TOOL = [
     module: '外部数据结构',
     name: 'McpTaskToolCard（MCP task 扩展卡）',
     method: '类型',
-    path: 'crates/openjiuwen-core/src/tools/mcp/task/mcp_task_tool_card.rs:15',
+    path: 'crates/core/src/tools/mcp/task/mcp_task_tool_card.rs:15',
     summary: 'MCP task 扩展卡：flatten 内嵌 McpToolCard + task_support（execution.taskSupport）。',
     detail: 'MCP task 扩展卡：flatten 内嵌 McpToolCard 的全部字段，另加 task_support。\n\n'
       + 'task_support 对应 MCP 协议工具声明里的 execution.taskSupport 属性：服务器用它声明该工具对"任务模式"（task-augmented tool call：创建任务、分步轮询状态、提交结果）的支持程度。取值语义：\n'
@@ -65,7 +65,7 @@ const DOC_TOOL = [
     defs: [
       {
         name: 'McpTaskSupportMode',
-        path: 'crates/openjiuwen-core/src/tools/mcp/task/mcp_task_support_mode.rs:8',
+        path: 'crates/core/src/tools/mcp/task/mcp_task_support_mode.rs:8',
         desc: 'task_support 的类型化枚举（镜像 Java McpTaskSupportMode）——对协议 execution.taskSupport 字符串的类型化解析视图，不是协议属性的原生类型。三层关系：协议字符串（MCP spec）→ rmcp TaskSupport 枚举（Tool.execution / ToolExecution.task_support，serde lowercase）→ 本枚举（from_value 解析，as_str 与 from_value 互逆）。from_value：空/空白 → Forbidden；trim + 小写后匹配 "required" / "optional"，其余 → Forbidden。',
         descLinks: { ToolExecution: { id: 'type-rmcp-tool-execution', def: 'ToolExecution' }, TaskSupport: { id: 'type-rmcp-tool-execution', def: 'TaskSupport' } },
         code: 'pub enum McpTaskSupportMode {\n    Required,\n    Optional,\n    Forbidden,\n}\n// from_value(raw: &str) -> Self\n// as_str() 与 from_value 互逆',
@@ -96,7 +96,7 @@ const DOC_TOOL = [
     module: '外部数据结构',
     name: 'ToolCard（工具元数据卡）',
     method: '类型',
-    path: 'crates/openjiuwen-core/src/tools/tool_card.rs:15',
+    path: 'crates/core/src/tools/tool_card.rs:15',
     summary: '工具元数据卡：BaseCard 身份字段 + 输入参数 JSON Schema + 附加属性；Tool trait 的 card() 返回值类型。',
     detail: '工具元数据卡，Tool trait 的 card() 返回值类型：内嵌 BaseCard 作为身份字段，另带输入参数 JSON Schema 与附加属性。\n\n'
       + '序列化约定：base 字段带 serde(flatten)，JSON 中 id / name / description 与 input_params、properties 平铺在同一层。\n\n'
@@ -132,7 +132,7 @@ const DOC_TOOL = [
     module: '内部数据结构',
     name: 'McpAsyncTaskPromptConfig（异步任务提示词模板）',
     method: '类型',
-    path: 'crates/openjiuwen-core/src/duplexagent/async_tasks/api/mcp_async_task_prompt_config.rs:25',
+    path: 'crates/core/src/duplexagent/async_tasks/api/mcp_async_task_prompt_config.rs:25',
     summary: 'MCP 异步任务生命周期各轮的 LLM 提示词模板（完成/取消/失败/续答提示），四个默认模板 + 空值拒绝 setter。',
     detail: 'MCP 异步任务生命周期各轮的 LLM 提示词模板配置。'
       + 'prompt 组装（build_xxx）在 runner 内部的 McpAsyncTaskPromptBuilder，本结构只持有原始模板。\n\n'
@@ -167,7 +167,7 @@ const DOC_TOOL = [
     module: '内部数据结构',
     name: 'AsyncDelegationBridge（异步委派桥）',
     method: '类型',
-    path: 'crates/openjiuwen-core/src/duplexagent/schema/async_delegation_bridge.rs:20',
+    path: 'crates/core/src/duplexagent/schema/async_delegation_bridge.rs:20',
     summary: '委派身份映射值对象：宿主会话 ↔ 委派会话 ↔ 远程 agent ↔ A2A 任务 ↔ MCP 任务；进程级注册表登记，进度/结果沿正确 A2A 通道回流。',
     detail: '不可变值对象：登记"这个委派会话属于哪个宿主、对应哪个远程 agent、对哪个 A2A 任务"的身份映射；进程级注册表在兄弟模块 async_delegation_bridge_registry，后台 MCP 任务的进度/结果靠桥沿正确 A2A 通道回流宿主。\n\n'
       + '值语义三类：身份值（sa / delegate / remote，bind 后不变）；任务身份（mcp_task_id，创建后补写）；路由指针（a2a_task_id，随流重指向）；预留槽（delegate_call_id，生产恒 None）。详解见下方示例块。\n\n'
@@ -210,7 +210,7 @@ const DOC_TOOL = [
     module: '内部数据结构',
     name: 'ToolInfo（工具 function 描述）',
     method: '类型',
-    path: 'crates/openjiuwen-core/src/tools/tool_info.rs:10',
+    path: 'crates/core/src/tools/tool_info.rs:10',
     summary: '发送给 LLM 的工具列表条目（function 定义）：type / name / description / parameters。',
     detail: '模型工具调用视角的 function 描述——LLM 看到的工具列表条目。\n\n'
       + '字段语义：\n'
@@ -236,7 +236,7 @@ const DOC_TOOL = [
     defs: [
       {
         name: 'McpToolInfo',
-        path: 'crates/openjiuwen-core/src/tools/tool_info.rs:56',
+        path: 'crates/core/src/tools/tool_info.rs:56',
         desc: 'MCP 工具的 function 描述：平铺复制 ToolInfo 的 4 个字段 + server_name（MCP server 标识）。Rust 无继承，与 ToolInfo 无类型关联（不内嵌、无转换函数），仅 JSON 形态为超集；由 McpToolCard::tool_info() 生成——McpToolCard 是 MCP client list_tools() 返回的原始卡片，走 JNI nativeListTools 路径。注意 ResourceMgr::get_mcp_tool_infos 返回的是 ToolInfo 而非本类型。（struct = 数据布局；impl = 构造器与方法块——Rust 把数据与行为分块书写，new 是关联函数，McpToolInfo::new(...) 调用）',
         descLinks: { McpToolCard: 'type-mcp-tool-card' },
         code: 'pub struct McpToolInfo {\n    pub type_: String,       // "function"\n    pub name: String,\n    pub description: String,\n    pub parameters: serde_json::Value,\n    pub server_name: String, // rename "server_name"\n}',
@@ -255,7 +255,7 @@ const DOC_TOOL = [
     module: '内部数据结构',
     name: 'BaseCard（身份基卡）',
     method: '类型',
-    path: 'crates/openjiuwen-core/src/common/schema.rs:9',
+    path: 'crates/core/src/common/schema.rs:9',
     summary: '所有 Card 类型共享的身份/元数据基卡：id / name / description，可序列化、跨进程传输。',
     detail: '所有 Card 类型（ToolCard / AgentCard / SysOperationCard 等）共享的身份与元数据基卡：'
       + '可序列化、可跨进程传输，不含运行时状态——运行时行为归属 Config / Manager / Resource，卡片只负责身份与元数据。\n\n'
@@ -290,7 +290,7 @@ const DOC_TOOL = [
     module: '内部类',
     name: 'LocalFunction（本地闭包工具）',
     method: '类型',
-    path: 'crates/openjiuwen-core/src/tools/function.rs:34',
+    path: 'crates/core/src/tools/function.rs:34',
     summary: 'Tool trait 的本地闭包实现：把同步函数（单参 / 带上下文两种）包装成标准 Tool。',
     detail: 'Tool trait 的本地闭包实现：把同步处理器包装成标准 Tool。\n\n'
       + '两种处理器（LocalFunctionHandler 枚举）：\n'
@@ -316,7 +316,7 @@ const DOC_TOOL = [
     module: '内部类',
     name: 'RestfulApi（HTTP 服务工具）',
     method: '类型',
-    path: 'crates/openjiuwen-core/src/tools/service_api/restful_api.rs:28',
+    path: 'crates/core/src/tools/service_api/restful_api.rs:28',
     summary: 'Tool trait 的 HTTP 服务实现：RestfulApiCard 定义 URL / 方法 / 参数映射，经 HTTP 调用。',
     detail: 'Tool trait 的 HTTP 服务实现（由 RestfulApiCard 驱动）：\n'
       + '1. new：校验卡、method 转大写、构建 ApiParamMapper（input_params / queries / headers / paths 四路参数映射）；\n'
@@ -342,7 +342,7 @@ const DOC_TOOL = [
     module: '内部数据结构',
     name: 'RestfulApiCard（HTTP 服务卡）',
     method: '类型',
-    path: 'crates/openjiuwen-core/src/tools/service_api/restful_api_card.rs:20',
+    path: 'crates/core/src/tools/service_api/restful_api_card.rs:20',
     summary: 'RestfulApi 的服务定义卡：内嵌 ToolCard + url / method / headers / queries / paths / 超时与大小限制。',
     detail: 'RestfulApi 的服务定义卡：\n'
       + '1. card：内嵌 ToolCard（身份 + 输入参数 schema，输入参数驱动参数映射）；\n'

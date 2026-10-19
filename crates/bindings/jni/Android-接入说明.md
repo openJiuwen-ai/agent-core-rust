@@ -569,6 +569,266 @@ agent.getAbilityManager();                                            // 工具�
 
 <small>源码：`java/com/openjiuwen/core/singleagent/ReActAgent.java:57,72,105,146,368,386`、`java/com/openjiuwen/core/singleagent/BaseAgent.java:60-68`</small>
 
+### 8.1 变体：DuplexReActAgent（system-local 样例）
+
+`DuplexReActAgent` 是 `ReActAgent` 的多会话/控制器版本。**API 与 ReAct 有三处关键差异**，照抄上面的 ReAct 写法会踩坑：
+
+| 差异 | `ReActAgent` | `DuplexReActAgent` |
+|---|---|---|
+| 配置 | `new ReActAgent(card)` + `agent.configure(config)` | `new DuplexReActAgent(card, runtimeConfig)`，模型/提示词放进 `ReactRuntimeConfig` |
+| 挂工具 | `agent.registerTool(tool)` | `Runner.resourceMgr().addTool(tool, agentId)` + `agent.getAbilityManager().add(tool.getCard())` |
+| 运行 | `Runner.runAgent(agent, ...)` 或按 id | **必须传 agent 实例**；`runAgent(agentId, ...)` 走 `jni_runner` 注册表，会报 `Agent ... not found in any registry` |
+
+下面这个例子对应 `Jiuwen-BBP/mock_services/system-local-android` 的实现（端侧系统 Agent：两个本地工具 + 云上模型）。
+
+#### 1) 装配 Agent
+
+```java
+import com.openjiuwen.core.duplexagent.DuplexReActAgent;
+import com.openjiuwen.core.duplexagent.react.ReactRuntimeConfig;
+import com.openjiuwen.core.foundation.llm.schema.ModelClientConfig;
+import com.openjiuwen.core.foundation.llm.schema.ModelRequestConfig;
+import com.openjiuwen.core.foundation.tool.Tool;
+import com.openjiuwen.core.foundation.tool.ToolCard;
+import com.openjiuwen.core.foundation.tool.function.LocalFunction;
+import com.openjiuwen.core.runner.Runner;
+import com.openjiuwen.core.singleagent.agents.ReActAgentConfig;
+import com.openjiuwen.core.singleagent.schema.AgentCard;
+
+import java.util.ArrayList;
+import java.util.List;
+import java.util.Map;
+
+public final class SystemLocalAgent {
+
+    public static final String AGENT_ID = "system-local";
+
+    private static final String PROMPT = """
+            你是端侧系统 Agent。只处理设备状态查询与控制。
+            查询设备状态用 deviceStatus；调整音量/亮度/屏幕用 deviceControl。
+            工具返回后用一句简洁中文回答，不要复述 JSON。
+            """;
+
+    public static DuplexReActAgent create(String apiBase, String apiKey, String modelName) {
+        ModelClientConfig client = ModelClientConfig.builder()
+                .clientProvider("openai")          // 兼容端点按实际服务商改
+                .apiKey(apiKey)
+                .apiBase(apiBase)
+                .timeout(60.0)
+                .maxRetries(2)
+                .verifySsl(true)
+                .build();
+
+        ModelRequestConfig request = ModelRequestConfig.builder()
+                .modelName(modelName)
+                .temperature(0.0)
+                .topP(1.0)
+                .maxTokens(1024)
+                .build();
+
+        ReActAgentConfig react = ReActAgentConfig.builder()
+                .promptTemplate(List.of(Map.of("role", "system", "content", PROMPT)))
+                .maxIterations(4)
+                .modelName(modelName)
+                .modelProvider("openai")
+                .apiKey(apiKey)
+                .apiBase(apiBase)
+                .modelClientConfig(client)
+                .modelConfigObj(request)
+                .build();
+
+        ReactRuntimeConfig runtime = ReactRuntimeConfig.builder()
+                .reactConfig(react)
+                .systemPrompt(PROMPT)
+                .agentId(AGENT_ID)
+                .llmStreaming(true)
+                .build();
+
+        AgentCard card = AgentCard.builder()
+                .id(AGENT_ID).name(AGENT_ID)
+                .description("端侧系统 Agent")
+                .build();
+
+        return new DuplexReActAgent(card, runtime);   // 构造即创建 Rust duplex agent
+    }
+}
+```
+
+#### 2) 挂两个本地工具
+
+```java
+// DeviceStatePort 是独立顶层接口；registerTools / fields 放在 SystemLocalAgent 内。
+public interface DeviceStatePort {
+    Map<String, Object> read(List<String> fields);
+
+    Map<String, Object> control(String action, String value);
+}
+
+public static void registerTools(DuplexReActAgent agent, DeviceStatePort device) {
+    Tool status = new LocalFunction(ToolCard.builder()
+            .id("deviceStatus").name("deviceStatus")
+            .description("查询设备电量、音量、亮度、屏幕与本地时间")
+            .inputParams(Map.of(
+                    "type", "object",
+                    "properties", Map.of("fields", Map.of(
+                            "type", "array",
+                            "items", Map.of("type", "string",
+                                    "enum", List.of("battery", "volume", "brightness", "screen", "time")),
+                            "description", "要查询的字段；不填返回全部"))))
+            .build(),
+            inputs -> device.read(fields(inputs.get("fields"))));
+
+    Tool control = new LocalFunction(ToolCard.builder()
+            .id("deviceControl").name("deviceControl")
+            .description("控制设备：setVolume / setBrightness 传 0-100，setScreen 传 on/off")
+            .inputParams(Map.of(
+                    "type", "object",
+                    "required", List.of("action", "value"),
+                    "properties", Map.of(
+                            "action", Map.of("type", "string",
+                                    "enum", List.of("setVolume", "setBrightness", "setScreen")),
+                            "value", Map.of("type", "string"))))
+            .build(),
+            inputs -> device.control(String.valueOf(inputs.get("action")),
+                    String.valueOf(inputs.get("value"))));
+
+    for (Tool tool : List.of(status, control)) {
+        Runner.resourceMgr().addTool(tool, AGENT_ID);   // 可执行体
+        agent.getAbilityManager().add(tool.getCard());  // schema → Java + Rust
+    }
+}
+
+private static List<String> fields(Object raw) {
+    List<String> values = new ArrayList<>();
+    if (raw instanceof Iterable<?> iterable) {
+        iterable.forEach(item -> values.add(String.valueOf(item)));
+    }
+    return values;
+}
+```
+
+> `DuplexReActAgent` 没有 `registerTool`。`Runner.resourceMgr().addTool` 放可执行体，`getAbilityManager().add(card)` 把工具卡片同步给 Rust 的工具列表，两个动作缺一不可。
+
+#### 3) 运行
+
+```java
+DuplexReActAgent agent = SystemLocalAgent.create(API_BASE, API_KEY, "qwen3.5-122b-a10b");
+SystemLocalAgent.registerTools(agent, new AndroidDeviceStatePort(context));
+
+Object result = Runner.runAgent(
+        agent,                                         // 必须传实例，不能传 "system-local"
+        Map.of("query", "现在电量和音量是多少",
+                "conversation_id", "android-1"),        // 会话身份
+        "session-1",                                   // 实例路径下 session 不能为 null
+        null);
+System.out.println(result);                            // Map；可能嵌套 ControllerOutput
+
+Runner.stop();                                         // 进程退出
+```
+
+#### 4) Android 侧：真实设备端口 + 后台执行
+
+`AndroidDeviceStatePort` 的最小实现（完整版见样例）：
+
+```java
+// imports 省略：android.content.Context / android.media.AudioManager / android.provider.Settings
+public final class AndroidDeviceStatePort implements DeviceStatePort {
+
+    private final Context context;
+    private final AudioManager audio;
+
+    public AndroidDeviceStatePort(Context context) {
+        this.context = context.getApplicationContext();
+        this.audio = context.getSystemService(AudioManager.class);
+    }
+
+    @Override
+    public Map<String, Object> read(List<String> fields) {
+        int max = audio.getStreamMaxVolume(AudioManager.STREAM_MUSIC);
+        int volume = Math.round(audio.getStreamVolume(AudioManager.STREAM_MUSIC) * 100f / max);
+        int brightness = Math.round(Settings.System.getInt(
+                context.getContentResolver(), Settings.System.SCREEN_BRIGHTNESS, 0) * 100f / 255f);
+        return Map.of("name", "deviceStatus",
+                "result", Map.of("volume", volume, "brightness", brightness));
+    }
+
+    @Override
+    public Map<String, Object> control(String action, String value) {
+        if ("setVolume".equals(action)) {
+            int percent = Integer.parseInt(value);
+            int max = audio.getStreamMaxVolume(AudioManager.STREAM_MUSIC);
+            audio.setStreamVolume(AudioManager.STREAM_MUSIC,
+                    Math.round(percent * max / 100f), 0);
+            return Map.of("name", "deviceControl",
+                    "result", Map.of("ok", true, "action", action, "value", percent));
+        }
+        if ("setBrightness".equals(action)) {
+            if (!Settings.System.canWrite(context)) {
+                return Map.of("name", "deviceControl",
+                        "result", Map.of("ok", false, "error", "需要 WRITE_SETTINGS 权限"));
+            }
+            int percent = Integer.parseInt(value);
+            Settings.System.putInt(context.getContentResolver(),
+                    Settings.System.SCREEN_BRIGHTNESS, Math.round(percent * 255f / 100f));
+            return Map.of("name", "deviceControl",
+                    "result", Map.of("ok", true, "action", action, "value", percent));
+        }
+        return Map.of("name", "deviceControl",
+                "result", Map.of("ok", false, "error", "unsupported action: " + action));
+    }
+}
+```
+
+> 上面的端口是最小版，只演示音量和亮度；完整样例还实现了电量、充电、网络、屏幕状态，`setScreen` 在普通应用里返回不支持。
+
+Agent 的构建和 `runAgent` 都是阻塞调用，放到后台线程；工具回调运行在 Rust 的 tokio 工作线程上，**更新 UI 必须 post 回主线程**：
+
+```java
+// MainActivity 节选
+executor.submit(() -> {
+    try {
+        Object result = Runner.runAgent(agent, inputs, "session-1", null);
+        String text = extractText(result);              // 递归找 output / text / content
+        runOnUiThread(() -> logView.append(text + "\n"));
+    } catch (Throwable failure) {
+        runOnUiThread(() -> logView.append("error: " + failure + "\n"));
+    }
+});
+
+// onDestroy
+executor.shutdownNow();
+Runner.stop();
+```
+
+#### 5) 定义文件
+
+样例把定义放在 `assets/agents/system-local-definition.json`，用 `SystemLocalDefinition.load(InputStream)` 读取：
+
+```json
+{
+  "agent_id": "system-local",
+  "system_prompt": "你是端侧系统 Agent ...",
+  "react": {
+    "max_iterations": 4,
+    "temperature": 0.0,
+    "top_p": 1.0,
+    "max_tokens": 1024,
+    "llm_streaming": true
+  }
+}
+```
+
+#### 6) 这几个坑要注意
+
+- **不要用 `Runner.runAgent(agentId, ...)` 跑 `DuplexReActAgent`**：它只注册在 Rust duplex registry，不在 `jni_runner` 注册表；传 agent 实例才会走 `invokeJavaAgent`。
+- **传实例时 `session` 不能是 `null`**：可以传字符串 id（`resolveJavaSession` 会转成 `AgentSessionApi`），也可以传 `Session` 实例。
+- **`DuplexReActAgent` 没有 `destroy()`**：进程级收尾用 `Runner.stop()`；单会话释放用 `Runner.release(sessionId)`。
+- **只使用公开包**：`com.openjiuwen.core.*` / `com.openjiuwen.extensions.*`，不要 import `com.openjiuwen.jni.*`。
+- **Android 权限**：`INTERNET`、`ACCESS_NETWORK_STATE`、`MODIFY_AUDIO_SETTINGS`；`setBrightness` 还需要 `WRITE_SETTINGS` 特殊授权；普通应用无法直接 `setScreen`。
+- **AAR 只有 `arm64-v8a`**：需要 arm64 真机或 arm64 模拟器。
+
+<small>样例：`Jiuwen-BBP/mock_services/system-local-android`（`MainActivity` / `AndroidDeviceStatePort` / `app/build.gradle.kts`）与 `mock_services/system-local`（`SystemLocalAgentFactory` / `DeviceStatusTool` / `DeviceControlTool`）。源码：`java/com/openjiuwen/core/duplexagent/DuplexReActAgent.java`、`java/com/openjiuwen/core/runner/Runner.java:112-138,536-593`、`java/com/openjiuwen/core/singleagent/ReActAgent.java:368`。</small>
+
 ---
 
 ## 9. 提示词构建

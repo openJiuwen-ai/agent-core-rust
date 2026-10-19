@@ -6,7 +6,7 @@ const DOC_CORE_BASICS = [
     module: '外部接口',
     name: 'Runner::global()',
     method: '实例化',
-    path: 'crates/openjiuwen-core/src/runner/runner.rs:93',
+    path: 'crates/core/src/runner/runner.rs:93',
     summary: '进程全局 Runner 单例的懒初始化入口：global() / resource_mgr() / callback_framework() / pubsub()。',
     detail: 'Rust 侧 Runner 为零大小单例结构体（pub struct Runner），无显式构造函数；进程全局组件在首次访问时经 OnceLock 懒初始化：\n\n'
       + '1. global()（resource_mgr() 为其别名）：返回 Arc<RwLock<ResourceMgr>>，首次调用创建 ResourceMgr::new()，所有调用方（含 JNI/PyO3 绑定与运行时调度路径）共享同一实例；\n'
@@ -46,7 +46,7 @@ const DOC_CORE_BASICS = [
     module: '外部接口',
     name: 'Runner::start()',
     method: '启动',
-    path: 'crates/openjiuwen-core/src/runner/runner.rs:161',
+    path: 'crates/core/src/runner/runner.rs:161',
     summary: '启动全局 Runner：置启动标志、注册内置 checkpointer 并初始化默认 checkpointer。',
     detail: 'Runner 生命周期入口，幂等，可重复调用。启动时依次执行：\n\n'
       + '1. 将全局 started 标志置为 true（AtomicBool，SeqCst 顺序）；\n'
@@ -86,7 +86,7 @@ const DOC_CORE_BASICS = [
     module: '外部接口',
     name: 'ResourceMgr（资源管理器）',
     method: '类型',
-    path: 'crates/openjiuwen-core/src/runner/resource.rs:327',
+    path: 'crates/core/src/runner/resource.rs:327',
     summary: '进程全局注册表：tool / sys_operation / agent / model / prompt / workflow / agent_group 与 MCP server 资源的注册与查询。',
     detail: 'Rust 侧 ResourceMgr 是 struct（结构体）+ impl 方法块：字段 + 方法，无继承。'
       + '它不是 Runner 的成员：Runner 是零大小单例，ResourceMgr 实例独立存在，由 Runner::global() 以 Arc<RwLock<ResourceMgr>> 全局共享一份'
@@ -166,7 +166,7 @@ const DOC_CORE_BASICS = [
     module: '内部数据结构',
     name: '零碎自定义数据结构（合集）',
     method: '类型',
-    path: 'crates/openjiuwen-core/src/runner/',
+    path: 'crates/core/src/runner/',
     summary: '资源注册表相关的配套小结构合集：TaggedRegistry / TagMatchStrategy / AgentEntry / McpServerResource 等，每项一段简短定义。',
     detail: '存放零碎的自定义数据结构（多与资源注册表配套），每项给出结构名、定义位置、一句话用途与代码骨架。后续新发现的零碎结构按需追加到本页。',
     request: [],
@@ -174,43 +174,43 @@ const DOC_CORE_BASICS = [
     defs: [
       {
         name: 'TaggedRegistry<T>',
-        path: 'crates/openjiuwen-core/src/runner/resource.rs:63',
+        path: 'crates/core/src/runner/resource.rs:63',
         desc: '框架自定义的 id+tag 注册容器（非 Rust 原生类型，底层 std HashMap）。agent / tool / sys_operation 三类注册表都由它承载。',
         code: 'pub struct TaggedRegistry<T> {\n    entries: HashMap<String, TaggedEntry<T>>, // id → 资源+标签\n}',
       },
       {
         name: 'TaggedEntry<T>',
-        path: 'crates/openjiuwen-core/src/runner/resource.rs:56',
+        path: 'crates/core/src/runner/resource.rs:56',
         desc: '注册表单个条目：资源值 + 标签集合（私有，仅 TaggedRegistry 内部使用）。',
         code: 'struct TaggedEntry<T> {\n    value: T,\n    tags: HashSet<String>,\n}',
       },
       {
         name: 'RemoveOutcome<T>',
-        path: 'crates/openjiuwen-core/src/runner/resource.rs:47',
+        path: 'crates/core/src/runner/resource.rs:47',
         desc: '带标签移除操作的三态结果，区分"id 不存在"与"存在但标签不匹配"，调用方可自定 skip_missing_tag 语义。',
         code: 'pub enum RemoveOutcome<T> {\n    Removed(T),   // 已移除并返回旧值\n    NotFound,     // 该 id 下无资源\n    TagMismatch,  // 资源存在但标签不匹配\n}',
       },
       {
         name: 'TagUpdateStrategy',
-        path: 'crates/openjiuwen-core/src/common/tag_match_strategy.rs:63',
+        path: 'crates/core/src/common/tag_match_strategy.rs:63',
         desc: '更新标签策略：Merge = 合并，Replace = 替换。注意 Replace 的字符串值是 "isReplace"，默认 Merge。',
         code: 'pub enum TagUpdateStrategy { Merge, Replace }  // as_str: "merge" / "isReplace"',
       },
       {
         name: 'tag 常量',
-        path: 'crates/openjiuwen-core/src/common/tag_match_strategy.rs:10',
+        path: 'crates/core/src/common/tag_match_strategy.rs:10',
         desc: '标签常量模块。',
         code: 'pub mod tag {\n    pub const ALL: &str = "*";            // 匹配所有资源\n    pub const GLOBAL: &str = "__global__"; // 无标签资源的默认标签\n    pub const ACTIVE: &str = "__active__";\n    pub const INACTIVE: &str = "__inactive__";\n}',
       },
       {
         name: 'tags_match()',
-        path: 'crates/openjiuwen-core/src/common/tag_match_strategy.rs:103',
+        path: 'crates/core/src/common/tag_match_strategy.rs:103',
         desc: '标签匹配规则的唯一实现点（resource-manager 与 remote-client 都走这里）：query_tags 为空恒匹配；All 要求全命中，Any 命中其一。',
         code: 'pub fn tags_match(\n    resource_tags: &[String],\n    query_tags: &[String],\n    strategy: TagMatchStrategy,\n) -> bool',
       },
       {
         name: 'AgentEntry',
-        path: 'crates/openjiuwen-core/src/runner/resource.rs:228',
+        path: 'crates/core/src/runner/resource.rs:228',
         desc: '注册表里的 Agent 条目：身份卡 + 实例工厂。',
         code: 'pub struct AgentEntry {\n    pub card: AgentCard,\n    pub factory: AgentFactory,\n}\n// build() -> Box<dyn BaseAgent>：调用工厂构造新实例',
       },
@@ -222,7 +222,7 @@ const DOC_CORE_BASICS = [
     module: '内部类',
     name: 'DuplexController（duplex 控制器）',
     method: '类型',
-    path: 'crates/openjiuwen-core/src/duplexagent/duplex_controller.rs:83',
+    path: 'crates/core/src/duplexagent/duplex_controller.rs:83',
     summary: 'duplex 控制器组合器：以 stream 提供实时执行，以 invoke 收集流并返回批量结果。',
     detail: 'duplex 控制器：组装 scheduler 三件套（ParallelEventQueue / DuplexTaskScheduler / RoutingEventHandler），'
       + '暴露 matcher registry、实时流式入口和批量收集入口。\n\n'
@@ -314,7 +314,7 @@ const DOC_CORE_BASICS = [
     module: '外部接口',
     name: 'TaskScopedAgentSessionApi（task 级 session 门面）',
     method: '类型',
-    path: 'crates/openjiuwen-core/src/session/task_scoped_agent_session_api.rs:25',
+    path: 'crates/core/src/session/task_scoped_agent_session_api.rs:25',
     summary: 'AgentSessionApi 之上的扩展层 session 门面：task 级流路由、attrs KV、preRun hooks、Builder 构造。',
     detail: 'AgentSessionApi 之上的扩展层 session 门面：task 级流路由（task_writers 按 task_id 绑定 StreamWriter）、'
       + '延迟 checkpoint、attrs KV、preRun hooks、Builder/create 构造与流重开。\n\n'
@@ -368,7 +368,7 @@ const DOC_CORE_BASICS = [
     module: '内部数据结构',
     name: 'SysOperationCard（系统操作卡）',
     method: '类型',
-    path: 'crates/openjiuwen-core/src/sys_operation/card.rs:15',
+    path: 'crates/core/src/sys_operation/card.rs:15',
     summary: '系统操作的配置元数据卡：id + 操作模式（Local/Sandbox）+ work_config 工作目录配置。',
     detail: '系统操作的配置元数据卡。\n\n'
       + 'work_config 为 JSON 配置（常用 key：work_dir——Runtime 构造时从中解析工作目录）。\n\n'
@@ -387,7 +387,7 @@ const DOC_CORE_BASICS = [
     defs: [
       {
         name: 'OperationMode',
-        path: 'crates/openjiuwen-core/src/sys_operation/card.rs:8',
+        path: 'crates/core/src/sys_operation/card.rs:8',
         desc: '操作模式枚举：Local / Sandbox。',
         code: 'pub enum OperationMode {\n    Local,\n    Sandbox,\n}',
       },
@@ -405,7 +405,7 @@ const DOC_CORE_BASICS = [
     module: '内部类',
     name: 'SysOperationRuntime（系统操作运行时）',
     method: '类型',
-    path: 'crates/openjiuwen-core/src/sys_operation/runtime.rs:73',
+    path: 'crates/core/src/sys_operation/runtime.rs:73',
     summary: '系统操作运行时：持卡 + 解析后的 work_dir，提供文件读写/列举/搜索/代码命令执行。',
     detail: '系统操作运行时：持有 SysOperationCard 与解析出的 work_dir。\n\n'
       + 'PyO3 桥的 SysOperation.fs().read_file() 直接调本运行时的异步方法——ResourceMgr.sys_operations 存的就是 Arc<SysOperationRuntime> 存活句柄（不只 card JSON）。\n\n'
@@ -434,7 +434,7 @@ const DOC_CORE_BASICS = [
     module: '外部数据结构',
     name: 'AgentCard（agent 身份卡）',
     method: '类型',
-    path: 'crates/openjiuwen-core/src/single_agent/agent_card.rs:34',
+    path: 'crates/core/src/single_agent/agent_card.rs:34',
     summary: '可序列化的 agent 身份与能力契约：保存稳定 id、展示信息及输入/输出 schema，并可转换为 ToolInfo。',
     detail: 'AgentCard 是 agent 的“身份与能力说明书”，不是会调用模型或执行工具的 Agent 实例。它把身份元数据 BaseCard 与可选输入/输出参数描述放在一起，供 Runner 注册与查找、Controller 标识宿主、Session 保存 agent 信息以及 A2A / 工具化能力暴露等路径复用。\n\n'
       + '身份字段分工：id 是运行时稳定标识，应在同一资源域内唯一且不要随展示文案变化；name 是面向调用方和模型展示的名称；description 说明能力。Rust 通过 base 字段组合 BaseCard，而不是继承它；#[serde(flatten)] 会把 id、name、description 序列化到 AgentCard 顶层，不会产生 base 子对象。\n\n'
@@ -475,7 +475,7 @@ const DOC_CORE_BASICS = [
     defs: [
       {
         name: '身份与能力映射',
-        path: 'crates/openjiuwen-core/src/single_agent/agent_card.rs:48',
+        path: 'crates/core/src/single_agent/agent_card.rs:48',
         desc: '同一张卡同时服务于运行时身份与工具能力描述，但各消费者读取的字段不同。',
         code: '运行时注册 / 路由  → id（并可读取整张 card）\n界面与模型展示      → name + description\nToolInfo.parameters → input_params object\nAgentCard JSON      → id/name/description + 可选 input_params/output_params\nToolInfo            → 不包含 id、output_params',
       },
@@ -500,7 +500,7 @@ const DOC_CORE_BASICS = [
     module: '内部类',
     name: 'Model（统一 LLM 调用入口）',
     method: '类型',
-    path: 'crates/openjiuwen-core/src/models/model.rs:24',
+    path: 'crates/core/src/models/model.rs:24',
     summary: '统一 LLM 调用入口：按配置创建 ModelClient，提供 invoke（批量）与 stream 接口。',
     detail: '统一 LLM 调用入口：\n'
       + '1. 按 ModelClientConfig 创建 BaseModelClient（create_model_client）；\n'
@@ -536,7 +536,7 @@ const DOC_CORE_BASICS = [
     module: '内部数据结构',
     name: 'PromptTemplate（提示词模板）',
     method: '类型',
-    path: 'crates/openjiuwen-core/src/models/prompt_template.rs:7',
+    path: 'crates/core/src/models/prompt_template.rs:7',
     summary: '带 {占位符} 的提示词模板：format 用值映射替换占位，缺失保留原样。',
     detail: '带 {key} 占位符的提示词模板。\n\n'
       + 'format 规则：values 为 JSON object 时逐 key 替换 {key}；缺失的 key 保留原样（不报错）；非字符串值 to_string 后替换。\n\n'
@@ -565,7 +565,7 @@ const DOC_CORE_BASICS = [
     module: '内部数据结构',
     name: 'TagMatchStrategy（标签匹配策略）',
     method: '类型',
-    path: 'crates/openjiuwen-core/src/common/tag_match_strategy.rs:27',
+    path: 'crates/core/src/common/tag_match_strategy.rs:27',
     summary: '查询多标签匹配策略枚举：All（须全部命中）/ Any（命中其一）；tags_match 的唯一规则点。',
     detail: '查询时多标签匹配策略枚举：\n'
       + '1. All：资源必须包含全部查询标签；\n'
@@ -586,7 +586,7 @@ const DOC_CORE_BASICS = [
     module: '内部数据结构',
     name: 'AgentFactory（agent 实例工厂）',
     method: '类型',
-    path: 'crates/openjiuwen-core/src/single_agent/base.rs:26',
+    path: 'crates/core/src/single_agent/base.rs:26',
     summary: '类型别名：Arc<dyn Fn() -> Box<dyn BaseAgent>>——每次 runAgent 调用工厂取全新实例。',
     detail: 'agent 实例工厂的类型别名：闭包每次调用产出全新 Box<dyn BaseAgent>。\n\n'
       + '语义：\n'
@@ -598,7 +598,7 @@ const DOC_CORE_BASICS = [
     defs: [
       {
         name: 'AgentFactory（类型别名）',
-        path: 'crates/openjiuwen-core/src/single_agent/base.rs:26',
+        path: 'crates/core/src/single_agent/base.rs:26',
         desc: '闭包式工厂：Arc 共享 + Send + Sync。',
         code: 'pub type AgentFactory = Arc<dyn Fn() -> Box<dyn BaseAgent> + Send + Sync>;',
       },
@@ -610,7 +610,7 @@ const DOC_CORE_BASICS = [
     module: '外部数据结构',
     name: 'BaseError（框架统一错误）',
     method: '类型',
-    path: 'crates/openjiuwen-core/src/common/exception.rs:1444',
+    path: 'crates/core/src/common/exception.rs:1444',
     summary: '框架自定义错误枚举（thiserror）：5 个变体按控制流语义分级，StatusCode 是主语义标识。',
     detail: '框架自定义的错误类型（thiserror 派生的 enum，不是 Rust 标准库类型）。5 个变体编码控制流语义：\n'
       + '1. Framework：致命、不可恢复（基础设施损坏）；\n'
@@ -649,14 +649,14 @@ const DOC_CORE_BASICS = [
     defs: [
       {
         name: 'build_error(status, message)',
-        path: 'crates/openjiuwen-core/src/common/exception.rs:1646',
+        path: 'crates/core/src/common/exception.rs:1646',
         desc: '错误构造辅助（status 的 errmsg 作模板）；另有 build_error_with_cause 带底层原因。外部构造错误的唯一入口。',
         codeLinks: { StatusCode: 'type-status-code', BaseError: 'type-base-error' },
         code: 'pub fn build_error(status: StatusCode, message: impl Into<String>) -> BaseError',
       },
       {
         name: 'format_template(template, params)',
-        path: 'crates/openjiuwen-core/src/common/exception.rs',
+        path: 'crates/core/src/common/exception.rs',
         desc: '渲染 {key} 模板；缺 key 回退 <missing:key>。',
         code: 'pub fn format_template(template: &str, params: &HashMap<String, Value>) -> String',
       },
@@ -674,7 +674,7 @@ const DOC_CORE_BASICS = [
     module: '外部数据结构',
     name: 'StatusCode（框架状态码枚举）',
     method: '类型',
-    path: 'crates/openjiuwen-core/src/common/exception.rs:7',
+    path: 'crates/core/src/common/exception.rs:7',
     highlight: true,
     top: 9,
     summary: '框架状态码枚举（约 270 个变体按模块分段）：code() 数字码 + name() 变体名 + errmsg() 默认错误文案模板。',
@@ -696,26 +696,26 @@ const DOC_CORE_BASICS = [
     defs: [
       {
         name: 'StatusCodeTemplate',
-        path: 'crates/openjiuwen-core/src/common/exception.rs:1952',
+        path: 'crates/core/src/common/exception.rs:1952',
         desc: 'Builder 式错误构造辅助：携带 StatusCode + params，new(status) + with(key, value) + build(message) 生成带模板参数的 BaseError。',
         code: 'pub struct StatusCodeTemplate {\n    pub status: StatusCode,\n    pub params: HashMap<String, Value>,\n}\n\nimpl StatusCodeTemplate {\n    pub fn new(status: StatusCode) -> Self {\n        Self { status, params: HashMap::new() }\n    }\n    pub fn with(mut self, key: impl Into<String>, value: Value) -> Self {\n        self.params.insert(key.into(), value);\n        self\n    }\n    pub fn build(self, message: impl Into<String>) -> BaseError {\n        build_error_with_params(self.status, message, self.params)\n    }\n}',
       },
       {
         name: 'StatusCodeSpec',
-        path: 'crates/openjiuwen-core/src/common/exception.rs:1976',
+        path: 'crates/core/src/common/exception.rs:1976',
         desc: '状态码数据 spec（code + name + errmsg），StatusCodeSpec::from(status) 从枚举提取三元组（inherent 方法，非 From trait，不能 .into()）。定位：工具/代码生成的对齐辅助（配合 migrate 测试的 codegen 模板对齐）；当前生产代码无调用方，仅 exception.rs 自身测试使用。',
         code: 'pub struct StatusCodeSpec {\n    pub code: i32,\n    pub name: &\'static str,\n    pub errmsg: &\'static str,\n}\n\nimpl StatusCodeSpec {\n    pub fn from(status: StatusCode) -> Self {\n        Self {\n            code: status.code(),\n            name: status.name(),\n            errmsg: status.errmsg(),\n        }\n    }\n}',
       },
       {
         name: 'build_error(status, message)',
-        path: 'crates/openjiuwen-core/src/common/exception.rs:1646',
+        path: 'crates/core/src/common/exception.rs:1646',
         desc: '错误构造辅助：errmsg 存为模板（template_message / raw_message），message 参数存为错误的 message 字段——两者并列存储，message 不填进模板；返回 BaseError（不是字符串）。外部构造错误的唯一入口。',
         codeLinks: { BaseError: 'type-base-error' },
         code: 'pub fn build_error(status: StatusCode, message: impl Into<String>) -> BaseError',
       },
       {
         name: 'build_error_with_cause(status, message, cause)',
-        path: 'crates/openjiuwen-core/src/common/exception.rs:1652',
+        path: 'crates/core/src/common/exception.rs:1652',
         desc: '带底层原因的构造：cause 装箱为 source（错误链），其余同 build_error。',
         codeLinks: { BaseError: 'type-base-error' },
         code: 'pub fn build_error_with_cause(\n    status: StatusCode,\n    message: impl Into<String>,\n    cause: impl std::error::Error + Send + Sync + \'static,\n) -> BaseError',
@@ -759,7 +759,7 @@ const DOC_CORE_BASICS = [
     module: '内部类',
     name: 'CallbackFramework（回调框架）',
     method: '类型',
-    path: 'crates/openjiuwen-core/src/runner/callback/framework.rs:72',
+    path: 'crates/core/src/runner/callback/framework.rs:72',
     summary: '进程全局回调框架：回调 / 链 / 过滤器 / hook / 熔断 / 指标 / 历史的注册与分发。',
     detail: '进程全局回调框架（Runner::callback_framework() 的单例）：\n'
       + '1. callbacks / chains / filters / hooks：事件回调与钩子的注册表；\n'
@@ -789,7 +789,7 @@ const DOC_CORE_BASICS = [
     module: '内部类',
     name: 'LocalMessageQueue（本地消息队列桩）',
     method: '类型',
-    path: 'crates/openjiuwen-core/src/common/message_queue/queue.rs:335',
+    path: 'crates/core/src/common/message_queue/queue.rs:335',
     summary: 'no-op 本地消息队列桩（零大小 Copy 结构体，start / stop 恒 true）；Runner::pubsub() 的门面。',
     detail: 'no-op 本地消息队列桩：零大小单元结构体（Copy），start / stop 都是空操作返回 true。\n\n'
       + '分布式变体由宿主绑定层按 RunnerConfig.distributed_config 接线；rust core 暴露 MessageQueueInMemory 供内存 pub-sub。'
@@ -808,7 +808,7 @@ const DOC_CORE_BASICS = [
     module: '内部数据结构',
     name: 'RunnerConfig（Runner 全局配置）',
     method: '类型',
-    path: 'crates/openjiuwen-core/src/common/runner_config.rs:190',
+    path: 'crates/core/src/common/runner_config.rs:190',
     summary: '进程全局 Runner 配置：分布式开关 / 实例 id / checkpointer / MCP servers / KV / 向量 / 对象存储。',
     detail: '进程全局 Runner 配置（Runner::set_config / get_config 读写）。\n\n'
       + '关键消费点：\n'
@@ -836,7 +836,7 @@ const DOC_CORE_BASICS = [
     module: '内部类',
     name: 'CheckpointerFactory（checkpointer 工厂）',
     method: '类型',
-    path: 'crates/openjiuwen-core/src/store/checkpoint/mod.rs:572',
+    path: 'crates/core/src/store/checkpoint/mod.rs:572',
     summary: 'checkpointer 工厂（单元结构体 + 静态注册表）：register 注册 provider，create 按类型创建。',
     detail: 'checkpointer 工厂（单元结构体，静态注册表）：\n'
       + '1. register(name, provider)：注册 provider（覆盖语义；redis 别名 redis_checkpointer_cluster）；\n'
@@ -858,7 +858,7 @@ const DOC_CORE_BASICS = [
     module: '外部数据结构',
     name: 'DuplexControllerConfig（duplex 控制器配置）',
     method: '类型',
-    path: 'crates/openjiuwen-core/src/duplexagent/base/duplex_controller_config.rs:58',
+    path: 'crates/core/src/duplexagent/base/duplex_controller_config.rs:58',
     summary: 'DuplexController 的控制面配置：在 ControllerConfig 之上控制 matcher 协调、同 session 并发、UA 原子提交、委托恢复与内置 rail。',
     detail: 'DuplexControllerConfig 是 DuplexController 的控制面配置，不是 Controller 实例，也不保存 session、task 或模型上下文。Rust 没有 Java 的类继承，因此这里用组合表达“扩展 ControllerConfig”：base 保存通用调度配置，其余字段保存 duplex 专属行为。ReactRuntimeConfig 决定模型、prompt、迭代和工具暴露；本类型决定输入与 task 如何路由、并发、提交和恢复。\n\n'
       + '三个并发维度彼此独立：\n'
@@ -937,13 +937,13 @@ const DOC_CORE_BASICS = [
     defs: [
       {
         name: '并发开关不是同一个层级',
-        path: 'crates/openjiuwen-core/src/duplexagent/base/duplex_controller_config.rs:58',
+        path: 'crates/core/src/duplexagent/base/duplex_controller_config.rs:58',
         desc: '调整吞吐或排查乱序时，应先判断问题发生在全局 task、同 session 请求，还是单条输入协调阶段。',
         code: 'base.max_concurrent_tasks       → Controller 全局 task 并发上限\nallow_parallel_session_queries → 同一 session 的请求是否重叠\nenable_parallel_coordination   → 单条输入内 matcher / planner 是否并行',
       },
       {
         name: '自动 rail 组合',
-        path: 'crates/openjiuwen-core/src/duplexagent/duplex_delegation_rails.rs:105',
+        path: 'crates/core/src/duplexagent/duplex_delegation_rails.rs:105',
         desc: 'configure_with_config 根据这些条件重建框架自动安装的 rails。',
         descLinks: { configure_with_config: 'fn-chain-configure-controller', rails: 'type-agent-rail' },
         code: 'rail_role = HOST                         → HostDelegationRail\nrail_role = WORKER + UA atomicity        → InFlightLocalToolInterruptRail + BackgroundHistoryRail\nenable_mcp_input_resp                    → McpInputRespRail\nallow_parallel_session_queries           → TaskScopedModelFilterRail',
@@ -973,7 +973,7 @@ const DOC_CORE_BASICS = [
     module: '外部数据结构',
     name: 'Session（基础调用会话结构体）',
     method: '类型',
-    path: 'crates/openjiuwen-core/src/session/session.rs:28',
+    path: 'crates/core/src/session/session.rs:28',
     summary: 'Runner 与 BaseAgent 使用的具体会话结构体：保存会话标识、状态、流通道和 checkpointer。',
     detail: 'Session 是 Rust 的具体 struct，不是基类，也不是 AgentSessionApi 的父类型。它是 Runner、BaseAgent 和普通 ReActAgent 调用链传递的轻量会话容器；SessionApi trait 才是其实现的最小通用接口。\n\n'
       + '创建与状态：\n'
@@ -1058,14 +1058,14 @@ const DOC_CORE_BASICS = [
     defs: [
       {
         name: 'SessionApi（最小会话接口 trait）',
-        path: 'crates/openjiuwen-core/src/session/session_api.rs:18',
+        path: 'crates/core/src/session/session_api.rs:18',
         desc: '面向 ContextEngine、回调、tracer 和 operator 的最小会话协议：会话 id、状态读写、流写入以及当前 operator id。Session 是其一个具体实现；它不是 Session 的父结构体。',
         descLinks: { ContextEngine: 'type-context-engine', Session: 'type-session' },
         code: 'pub trait SessionApi: Send + Sync {\n    fn get_session_id(&self) -> &str;\n    fn get_state(&self, key: &str) -> Option<Value>;\n    fn update_state(&self, state: &HashMap<String, Value>) -> Result<(), BaseError>;\n    // write_stream / current_operator_id 有默认实现\n}',
       },
       {
         name: 'CheckpointSession 实现关系',
-        path: 'crates/openjiuwen-core/src/store/checkpoint/mod.rs:109',
+        path: 'crates/core/src/store/checkpoint/mod.rs:109',
         desc: 'Session 适配 checkpointer 所需的最小视图。agent_id 未设置时回退为 session_id，使保存和恢复仍有稳定作用域。',
         descLinks: { Session: 'type-session', checkpointer: 'type-shared-checkpointer' },
         code: 'impl CheckpointSession for Session {\n    // session_id / state / config / agent_id\n}',
@@ -1085,8 +1085,8 @@ const DOC_CORE_BASICS = [
     ],
     java: {
       name: 'Session（interface；非一一对应的具体类）',
-      location: 'crates/openjiuwen-jni/java/com/openjiuwen/core/session/Session.java',
-      def: 'crates/openjiuwen-jni/java/com/openjiuwen/core/session/Session.java:18',
+      location: 'crates/bindings/jni/java/com/openjiuwen/core/session/Session.java',
+      def: 'crates/bindings/jni/java/com/openjiuwen/core/session/Session.java:18',
       note: 'Java 的 Session 是接口，不是与 Rust Session struct 一一对应的具体类。Java BaseSession 是抽象基类；AgentSessionApi 直接实现 Session 接口，TaskScopedAgentSessionApi 再继承 AgentSessionApi。',
       noteLinks: { AgentSessionApi: 'type-agent-session-api', TaskScopedAgentSessionApi: 'type-task-scoped-agent-session-api' },
     },
@@ -1097,7 +1097,7 @@ const DOC_CORE_BASICS = [
     module: '外部接口',
     name: 'AgentSessionApi（agent 会话门面）',
     method: '类型',
-    path: 'crates/openjiuwen-core/src/session/agent_session.rs:361',
+    path: 'crates/core/src/session/agent_session.rs:361',
     summary: '基础 agent 会话门面：session id + 底层 AgentSession + 身份卡 + 运行态与交互上下文。',
     detail: '基础 agent 会话门面（TaskScopedAgentSessionApi 的内嵌底层）：\n'
       + '1. inner：底层 AgentSession（pre_run / 流通道等基础能力）；\n'
@@ -1126,7 +1126,7 @@ const DOC_CORE_BASICS = [
     defs: [
       {
         name: 'AgentCard（会话层枚举）',
-        path: 'crates/openjiuwen-core/src/session/agent_session.rs:56',
+        path: 'crates/core/src/session/agent_session.rs:56',
         desc: 'AgentSessionApi 与底层 AgentSession 实际持有的会话身份卡兼容类型；不同于 single_agent::agent_card::AgentCard 完整数据结构。Base 保存 id / name / description，Opaque 兼容宿主传入的任意 JSON 卡片，None 表示未提供身份卡。',
         descLinks: { 'single_agent::agent_card::AgentCard': 'type-agent-card' },
         code: 'pub enum AgentCard {\n    Base(BaseCard),\n    Opaque(serde_json::Value),\n    None,\n}',
@@ -1147,7 +1147,7 @@ const DOC_CORE_BASICS = [
     module: '外部接口',
     name: 'ContextEngine（上下文引擎）',
     method: '类型',
-    path: 'crates/openjiuwen-core/src/context/context_engine.rs:162',
+    path: 'crates/core/src/context/context_engine.rs:162',
     summary: '会话级模型工作记忆管理器：创建/查找 ModelContext，装配处理器，并通过 checkpointer 恢复与保存消息。',
     detail: 'ContextEngine 管理“模型在每个会话中记得什么”，但不直接调用模型、执行工具或调度 Task。它持有 ContextEngineConfig、按 key 保存 ModelContext，并把 ProcessorSpec 实例化为上下文处理器。\n\n'
       + '一次典型生命周期：\n'
@@ -1195,7 +1195,7 @@ const DOC_CORE_BASICS = [
     defs: [
       {
         name: '内置处理器类型',
-        path: 'crates/openjiuwen-core/src/context/context_engine.rs:118',
+        path: 'crates/core/src/context/context_engine.rs:118',
         desc: 'ContextEngine::new 注册下列 factory；只有 ProcessorSpec 声明的处理器才会实例化并附加到新 ModelContext。',
         descLinks: { ContextEngine: 'type-context-engine', ProcessorSpec: 'type-processor-spec', ModelContext: 'type-model-context' },
         code: 'CurrentRoundCompressor\nDialogueCompressor\nFullCompactProcessor\nMicroCompactProcessor\nMessageOffloader\nMessageSummaryOffloader\nToolResultBudgetProcessor\nRoundLevelCompressor',
@@ -1211,7 +1211,7 @@ const DOC_CORE_BASICS = [
     java: {
       name: 'ContextEngine（类）',
       location: 'Java agent 创建/取得 ModelContext；行为经 JniContextEngine 下沉到 Rust',
-      def: 'crates/openjiuwen-jni/java/com/openjiuwen/core/context/ContextEngine.java:28',
+      def: 'crates/bindings/jni/java/com/openjiuwen/core/context/ContextEngine.java:28',
       note: 'Java contextPool 使用 sessionId + contextId 复合 key，并返回共享的 JniModelContext；Rust 本类型使用一个 String key 且返回 ModelContext clone，因此 Rust 调用链多出显式 update_context 写回步骤。',
       noteLinks: { ModelContext: 'type-model-context' },
     },
@@ -1222,7 +1222,7 @@ const DOC_CORE_BASICS = [
     module: '内部类',
     name: 'AsyncTaskManager（异步任务管理器）',
     method: '类型',
-    path: 'crates/openjiuwen-core/src/controller/modules/task_manager.rs:133',
+    path: 'crates/core/src/controller/modules/task_manager.rs:133',
     summary: '异步任务管理器：TaskManager 的互斥包装（元组结构体）。',
     detail: '异步任务管理器：TaskManager 的 Mutex 包装（元组结构体 pub struct AsyncTaskManager(pub Mutex<TaskManager>)。\n\n'
       + 'DuplexController.task_manager 即本类型（Arc 共享）：任务登记、状态推进与完成后台回调都经它。',
@@ -1239,7 +1239,7 @@ const DOC_CORE_BASICS = [
     module: '内部数据结构',
     name: 'CheckpointerConfig（checkpointer 配置）',
     method: '类型',
-    path: 'crates/openjiuwen-core/src/store/checkpoint/mod.rs:502',
+    path: 'crates/core/src/store/checkpoint/mod.rs:502',
     summary: 'checkpointer 配置：type（"in_memory" / "persistence"）+ conf 泛型 map。',
     detail: 'checkpointer 配置：type + conf 两个字段。\n\n'
       + '1. new() 缺省：type "in_memory"、空 conf；\n'
@@ -1261,7 +1261,7 @@ const DOC_CORE_BASICS = [
     module: '内部类',
     name: 'ParallelEventQueue（并行事件队列）',
     method: '类型',
-    path: 'crates/openjiuwen-core/src/duplexagent/scheduler/parallel_event_queue.rs:42',
+    path: 'crates/core/src/duplexagent/scheduler/parallel_event_queue.rs:42',
     summary: '并行事件队列：主题订阅 / 事件分发 / 运行开关（调度三件套之一）。',
     detail: '并行事件队列（DuplexController.event_queue）：\n'
       + '1. subscriptions：主题 → TopicRegistration（refs 计数 + active 标志，stop 后在途分发短路）；\n'
@@ -1284,7 +1284,7 @@ const DOC_CORE_BASICS = [
     module: '内部类',
     name: 'DuplexTaskScheduler（任务调度器）',
     method: '类型',
-    path: 'crates/openjiuwen-core/src/duplexagent/scheduler/duplex_task_scheduler.rs:104',
+    path: 'crates/core/src/duplexagent/scheduler/duplex_task_scheduler.rs:104',
     summary: '任务调度器：任务执行管线 / 执行器与会话注册表 / 后台完成 pin 策略 / 生命周期发布（调度三件套之一）。',
     detail: '任务调度器（DuplexController.task_scheduler，调度三件套之一）：\n'
       + '1. executor_registry / session_registry：任务执行器与会话注册表；\n'
@@ -1313,7 +1313,7 @@ const DOC_CORE_BASICS = [
     module: '内部类',
     name: 'MatcherRegistry（matcher 注册表）',
     method: '类型',
-    path: 'crates/openjiuwen-core/src/duplexagent/matcher/matcher_registry.rs:20',
+    path: 'crates/core/src/duplexagent/matcher/matcher_registry.rs:20',
     summary: 'task matcher 注册表：按优先级有序的 matcher 列表 + id 索引。',
     detail: 'task matcher 注册表（DuplexController.matcher_registry）：\n'
       + '1. matchers：按优先级有序的 matcher 列表（低值先跑）；\n'
@@ -1333,7 +1333,7 @@ const DOC_CORE_BASICS = [
     module: '内部类',
     name: 'SessionUaGate（会话 UA 闸门）',
     method: '类型',
-    path: 'crates/openjiuwen-core/src/duplexagent/ua/session_ua_gate.rs:22',
+    path: 'crates/core/src/duplexagent/ua/session_ua_gate.rs:22',
     summary: '会话级 UA 原子性闸门：按轮次序号协调 User+Assistant 对的提交。',
     detail: '会话级 UA 原子性闸门（DuplexController.session_ua_gate）：\n'
       + '1. sessions：会话 → SessionState（next_turn / last_completed_turn / skipped_turns 轮次簿记 + watch 通知）；\n'
@@ -1351,7 +1351,7 @@ const DOC_CORE_BASICS = [
     module: '内部类',
     name: 'EventHandler（路由事件处理器）',
     method: '类型',
-    path: 'crates/openjiuwen-core/src/controller/modules/event_handler.rs:33',
+    path: 'crates/core/src/controller/modules/event_handler.rs:33',
     summary: '路由事件处理器 trait（Any 下转）：input / task 交互 / 完成 / 失败 / follow-up 五类事件。',
     detail: '路由事件处理器 trait（带 Any 下转）：\n'
       + '五个处理入口：handle_input / handle_task_interaction / handle_task_completion / handle_task_failed / handle_follow_up，入参 EventHandlerInput、返回可选 JSON。\n\n'
@@ -1373,7 +1373,7 @@ const DOC_CORE_BASICS = [
     module: '内部类',
     name: 'UaCommitListener（UA 提交监听器）',
     method: '类型',
-    path: 'crates/openjiuwen-core/src/duplexagent/ua/ua_commit_listener.rs:8',
+    path: 'crates/core/src/duplexagent/ua/ua_commit_listener.rs:8',
     summary: 'UA 提交监听器 trait：UA 对提交后的回调（session + 轮次序号）。',
     detail: 'UA 提交监听器 trait：UA 对（User+Assistant）提交成功后回调 on_ua_pair_committed(session_id, ua_turn_seq)。\n\n'
       + 'DuplexController.ua_commit_listener 持有（Arc<RwLock<...>> 读写；NoOpUaCommitListener 为缺省空实现）。',
@@ -1390,7 +1390,7 @@ const DOC_CORE_BASICS = [
     module: '内部数据结构',
     name: 'InputEvent（输入事件）',
     method: '类型',
-    path: 'crates/openjiuwen-core/src/controller/schema/event.rs:35',
+    path: 'crates/core/src/controller/schema/event.rs:35',
     summary: '输入事件：flatten Event 基座 + 输入数据帧列表（DuplexController.stream 的入参）。',
     highlight: true,
     top: 7,
@@ -1417,7 +1417,7 @@ const DOC_CORE_BASICS = [
     module: '内部类',
     name: 'TaskMatcher（任务匹配器）',
     method: '类型',
-    path: 'crates/openjiuwen-core/src/duplexagent/matcher/task_matcher.rs:24',
+    path: 'crates/core/src/duplexagent/matcher/task_matcher.rs:24',
     summary: '任务匹配器 trait：优先级 + 稳定 id + 查询匹配 + 工具调用构建。',
     detail: '任务匹配器 trait（MatcherRegistry 的元素）：\n'
       + '1. get_priority：优先级（低值先跑）；get_matcher_id：稳定标识（日志与注册表查找）；\n'
