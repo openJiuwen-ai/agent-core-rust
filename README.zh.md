@@ -33,8 +33,6 @@
 │   ├── openjiuwen-core/       # Rust 核心库
 │   ├── openjiuwen-py/         # PyO3 Python 扩展 openjiuwenrust
 │   └── openjiuwen-jni/        # JNI 原生库与 Java 包装类
-├── demo_py/                   # Python 多 Agent 示例
-├── tests/                     # Python 绑定测试
 ├── docs/                      # 设计、数据结构和集成文档
 └── build.sh                   # Python 扩展、JNI 库和 Java 包装包构建脚本
 ```
@@ -74,12 +72,6 @@ maturin develop --release
 ```
 
 安装后可以使用 `openjiuwenrust` 包。该包镜像 openJiuwen Python API 的常用导入路径，底层实现来自 Rust `_rust` 扩展模块。
-
-运行 Python 绑定测试：
-
-```bash
-pytest tests/test_bindings.py
-```
 
 ### 构建 Java/JNI 绑定
 
@@ -316,7 +308,7 @@ ReActAgent 输出结果 >>> 冰箱辞职了，因为它心太冷。
 
 ### Python 与 Java 绑定
 
-- `openjiuwen-py`：通过 PyO3 生成 `openjiuwenrust` Python 扩展，适合 Python Agent 和 `demo_py` 使用；
+- `openjiuwen-py`：通过 PyO3 生成 `openjiuwenrust` Python 扩展，供 Python Agent 使用。多 Agent 示例 `demo_py` 已迁出本仓库，单独维护；
 - `openjiuwen-jni`：通过 JNI 暴露 Rust 核心，并打包 `com.openjiuwen` Java API 和原生库。
 
 ## 测试与检查
@@ -326,12 +318,6 @@ cargo fmt --all -- --check
 cargo check --workspace
 cargo test -p openjiuwen-core
 cargo test --workspace
-```
-
-Python 绑定构建完成后：
-
-```bash
-pytest tests/test_bindings.py
 ```
 
 Java 包测试（默认排除需要外部服务和原生运行环境的 spike 测试）：
