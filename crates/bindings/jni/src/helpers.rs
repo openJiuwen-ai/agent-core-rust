@@ -10,51 +10,41 @@ use openjiuwen_core::common::exception::BaseError;
 /// a thread that entered the VM through `AttachCurrentThread` — on Android that loader
 /// cannot see application classes, ART leaves a pending `ClassNotFoundException`, and
 /// the next JNI call aborts the process with
-/// `No pending exception expected: java.lang.ClassNotFoundException`. Desktop JVMs use
-/// the application loader as the system loader, so the same code has always worked
-/// there and this trap only appears on Android.
+/// `No pending exception expected: java.lang.ClassNotFoundException`. Desktop JVMs
+/// usually use the application loader as the system loader, so the plain lookup works
+/// there — but not when the application is loaded by a custom loader (Maven
+/// `exec:java`, application servers, OSGi).
 ///
-/// [`cache_class_loader`] records the application `ClassLoader` during `JNI_OnLoad`,
-/// where `find_class` still runs on a Java frame. On Android this function prefers that
-/// cached loader and falls back to the plain lookup; on every other target it *is* the
-/// plain lookup, so behaviour outside Android is unchanged.
+/// [`cache_class_loader`] records the `ClassLoader` that resolved the bridge classes
+/// during `JNI_OnLoad`, where `find_class` still runs on a Java frame. This function
+/// prefers that cached loader and falls back to the plain lookup when the cache is
+/// unavailable or the lookup fails.
 pub fn find_class<'local>(
     env: &mut JNIEnv<'local>,
     name: &str,
 ) -> jni::errors::Result<JClass<'local>> {
-    #[cfg(target_os = "android")]
-    {
-        if let Some(class) = android::find_class_via_cached_loader(env, name) {
-            return Ok(class);
-        }
-        // A pending ClassNotFoundException aborts the VM on the next JNI entry
-        // ("No pending exception expected"), and every caller here treats a miss as a
-        // soft failure, so report Err with a clean environment.
-        let result = env.find_class(name);
-        if result.is_err() {
-            let _ = env.exception_clear();
-        }
-        return result;
+    if let Some(class) = app_loader::find_class_via_cached_loader(env, name) {
+        return Ok(class);
     }
-    #[cfg(not(target_os = "android"))]
-    env.find_class(name)
+    let result = env.find_class(name);
+    if result.is_err() {
+        // A pending ClassNotFoundException aborts the VM on the next JNI entry
+        // ("No pending exception expected"), and every caller here treats a
+        // miss as a soft failure, so report Err with a clean environment.
+        let _ = env.exception_clear();
+    }
+    result
 }
 
-/// Cache the application class loader (Android only; a no-op elsewhere).
+/// Cache the application class loader.
 ///
 /// Must be called from `JNI_OnLoad`: at that point the current thread still has a Java
 /// frame, so `find_class` resolves through the loader that called `System.loadLibrary`.
 pub fn cache_class_loader(env: &mut JNIEnv) {
-    #[cfg(target_os = "android")]
-    android::cache_class_loader(env);
-    #[cfg(not(target_os = "android"))]
-    {
-        let _ = env;
-    }
+    app_loader::cache_class_loader(env);
 }
 
-#[cfg(target_os = "android")]
-mod android {
+mod app_loader {
     use jni::objects::{GlobalRef, JClass, JObject, JValue};
     use jni::JNIEnv;
     use std::sync::OnceLock;
@@ -128,7 +118,6 @@ mod android {
         }
     }
 }
-
 
 pub fn extract_jstring(env: &mut JNIEnv, js: JString) -> String {
     env.get_string(&js).map(|s| s.into()).unwrap_or_default()

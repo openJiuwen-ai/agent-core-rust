@@ -9,6 +9,7 @@ mod duplex_react_agent;
 mod helpers;
 mod jni_a2a;
 mod jni_agent_session;
+mod jni_agent_team_runtime;
 mod jni_barge_mirror;
 mod jni_bg_completion_formatter;
 mod jni_callback_duplex_task_executor;
@@ -29,6 +30,7 @@ mod jni_mcp_async_prompt;
 mod jni_mcp_async_sink;
 mod jni_mcp_async_task_ops;
 mod jni_model;
+mod jni_multi_agent;
 mod jni_redis_store;
 mod jni_remote_a2a_cancel;
 mod jni_remote_tool_column;
@@ -108,6 +110,11 @@ pub extern "system" fn JNI_OnLoad(
     jni_event_queue::register_event_queue_methods(&mut env);
     jni_task_scheduler::register_task_scheduler_methods(&mut env);
     jni_local_async_tool::register_local_async_tool_methods(&mut env);
+    jni_multi_agent::register_multi_agent_methods(&mut env);
+    jni_agent_team_runtime::register_agent_team_runtime_methods(&mut env);
+    // The async team ledger is only useful when the runner executor reports
+    // agent lifecycle; install once per process (idempotent).
+    openjiuwen_core::multi_agent::execution::install_global_observer();
     jni_remote_tool_column::register_methods(&mut env);
     jni_mcp_async_task_ops::register_mcp_async_task_ops_methods(&mut env);
     jni_mcp_async_sink::register_mcp_async_sink_methods(&mut env);
