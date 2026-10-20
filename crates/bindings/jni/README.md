@@ -127,13 +127,21 @@ not exist.
   streaming consumer short.
 
   Callbacks are registered with `agent.registerCallback(AgentCallbackEvent,
-  Consumer, priority)`. On the top-level `ReActAgent`, `registerRail(AgentRail)`
-  is inert (it is never overridden there, so the rail only lands in the Java-side
-  list that the Rust path never reads); `DuplexReActAgent` does override it and
-  bridges each rail hook into Rust, so rails work there. Eight of the ten events
-  are delivered (invoke / model / tool, incl. their exception hooks);
-  `BEFORE_TASK_ITERATION` / `AFTER_TASK_ITERATION` have no boundary in the
-  single-agent Rust loop.
+  Consumer, priority)`; a whole rail goes in with `agent.registerRail(AgentRail)`.
+  Both work on both agents: `ReActAgent` and `DuplexReActAgent` each override
+  `registerRail` and bridge every overridden hook into Rust (the single-agent
+  bridge goes through `JniReActAgent.registerCallback`, which returns a key that
+  `unregisterRail` later removes — the duplex path returns no key, so
+  `unregisterRail` there only drops tool cards). Rails carrying tools also
+  register those tools with the agent (see the Chinese guide §7.2/§7.3 for the
+  boundaries). Eight of the ten events are delivered (invoke / model / tool,
+  incl. their exception hooks); `BEFORE_TASK_ITERATION` /
+  `AFTER_TASK_ITERATION` have no boundary in the single-agent Rust loop.
+  Priority is a *descending* sort — higher runs first.
+
+- The JVM does not exit on its own after `stream`, or after any duplex
+  `runAgent` round (even with `llmStreaming(false)`): `attach_current_thread_permanently`
+  leaves a non-daemon thread attached.
 
 ## Android: what does not work on a phone
 
