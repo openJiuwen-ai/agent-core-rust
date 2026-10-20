@@ -38,6 +38,46 @@ use crate::single_agent::agent_card::AgentCard;
 /// Python `HierarchicalTeamConfig` 的 `timeout` 缺省（秒）。
 pub const DEFAULT_P2P_TIMEOUT_SECONDS: f64 = 1800.0;
 
+/// Agent runtime selected for a hierarchical team.
+///
+/// `React` is the default and keeps the existing `SupervisorAgent`/`ReActAgent`
+/// behavior. `Duplex` selects the DuplexReActAgent adapters and is only
+/// meaningful for `kind: hierarchical`; provider construction/validation lives
+/// in the host layer (JNI/assembly) so this enum stays free of duplexagent
+/// types.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize)]
+#[serde(rename_all = "lowercase")]
+pub enum AgentRuntime {
+    #[default]
+    React,
+    Duplex,
+}
+
+impl AgentRuntime {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::React => "react",
+            Self::Duplex => "duplex",
+        }
+    }
+}
+
+impl<'de> Deserialize<'de> for AgentRuntime {
+    fn deserialize<D>(deserializer: D) -> Result<Self, D::Error>
+    where
+        D: serde::Deserializer<'de>,
+    {
+        let raw = String::deserialize(deserializer)?;
+        match raw.trim().to_ascii_lowercase().as_str() {
+            "react" => Ok(Self::React),
+            "duplex" => Ok(Self::Duplex),
+            other => Err(serde::de::Error::custom(format!(
+                "unsupported agentRuntime `{other}` (expected `react` | `duplex`)"
+            ))),
+        }
+    }
+}
+
 /// `HierarchicalTeam` 的完整配置（Python `HierarchicalTeamConfig`）。
 ///
 /// Python 侧是 `TeamConfig` 的子类（`model_config = {"extra": "allow"}`），
@@ -54,6 +94,11 @@ pub struct HierarchicalTeamConfig {
     /// P2P 消息通信超时（秒）。缺省 `Some(1800.0)`；`None` 表示**不**把它推给
     /// 运行时（Python 显式 `timeout=None`）。
     pub timeout: Option<f64>,
+    /// Agent runtime for this team. Defaults to [`AgentRuntime::React`]; both
+    /// `agentRuntime` (Java spec) and `agent_runtime` (Rust config) are
+    /// accepted. Provider selection lives in the host layer.
+    #[serde(default, rename = "agentRuntime", alias = "agent_runtime")]
+    pub agent_runtime: AgentRuntime,
 }
 
 impl HierarchicalTeamConfig {
@@ -64,6 +109,7 @@ impl HierarchicalTeamConfig {
             base: TeamConfig::new(),
             supervisor_agent,
             timeout: Some(DEFAULT_P2P_TIMEOUT_SECONDS),
+            agent_runtime: AgentRuntime::React,
         }
     }
 
@@ -74,7 +120,19 @@ impl HierarchicalTeamConfig {
             base,
             supervisor_agent,
             timeout: Some(DEFAULT_P2P_TIMEOUT_SECONDS),
+            agent_runtime: AgentRuntime::React,
         }
+    }
+
+    /// Select the agent runtime (`react` default / `duplex` opt-in).
+    pub fn with_agent_runtime(mut self, runtime: AgentRuntime) -> Self {
+        self.agent_runtime = runtime;
+        self
+    }
+
+    /// The selected agent runtime.
+    pub fn agent_runtime(&self) -> AgentRuntime {
+        self.agent_runtime
     }
 
     /// 监督者卡 + 显式超时（Python `HierarchicalTeamConfig(
@@ -190,5 +248,43 @@ mod tests {
         assert_eq!(back["custom_knob"], "on");
         assert_eq!(back["timeout"], 42.0);
         assert_eq!(back["supervisor_agent"]["name"], "SV");
+    }
+
+    #[test]
+    fn agent_runtime_defaults_to_react() {
+        let cfg = HierarchicalTeamConfig::new(agent_card("sv"));
+        assert_eq!(cfg.agent_runtime(), AgentRuntime::React);
+        assert_eq!(cfg.agent_runtime().as_str(), "react");
+    }
+
+    #[test]
+    fn agent_runtime_accepts_java_and_snake_case() {
+        let card = json!({"id": "sv-1", "name": "SV", "description": "supervisor"});
+        let java: HierarchicalTeamConfig = serde_json::from_value(json!({
+            "supervisor_agent": card,
+            "agentRuntime": "duplex"
+        }))
+        .expect("agentRuntime");
+        assert_eq!(java.agent_runtime(), AgentRuntime::Duplex);
+
+        let snake: HierarchicalTeamConfig = serde_json::from_value(json!({
+            "supervisor_agent": {"id": "sv-2", "name": "SV", "description": "supervisor"},
+            "agent_runtime": "react"
+        }))
+        .expect("agent_runtime");
+        assert_eq!(snake.agent_runtime(), AgentRuntime::React);
+    }
+
+    #[test]
+    fn unsupported_agent_runtime_is_rejected() {
+        let error = serde_json::from_value::<HierarchicalTeamConfig>(json!({
+            "supervisor_agent": {"id": "sv", "name": "SV", "description": "supervisor"},
+            "agentRuntime": "grpc"
+        }))
+        .expect_err("unsupported runtime must fail");
+        assert!(
+            error.to_string().contains("unsupported agentRuntime"),
+            "{error}"
+        );
     }
 }

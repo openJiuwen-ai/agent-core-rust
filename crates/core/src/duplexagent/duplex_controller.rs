@@ -2661,4 +2661,73 @@ mod tests {
         let flattened = StreamFrame::Raw(raw.clone()).into_chunk();
         assert_eq!(flattened.controller_payload.type_, raw.type_);
     }
+
+    /// P0.4: the duplex controller can process two invokes on distinct
+    /// sessions concurrently (the team maps each turn to its own session id).
+    #[tokio::test]
+    async fn concurrent_invokes_on_distinct_sessions_are_isolated() {
+        struct RecordingEcho {
+            sessions: Arc<StdMutex<Vec<String>>>,
+        }
+        #[async_trait]
+        impl crate::duplexagent::scheduler::duplex_task_executor::DuplexTaskExecutor
+            for RecordingEcho
+        {
+            async fn execute_ability(
+                &self,
+                _task_id: &str,
+                session: Arc<TaskScopedAgentSessionApi>,
+            ) -> Result<Vec<ControllerOutputChunk>, String> {
+                self.sessions
+                    .lock()
+                    .expect("sessions lock")
+                    .push(session.session_id().to_string());
+                tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+                Ok(vec![ControllerOutputChunk::new(
+                    0,
+                    crate::controller::schema::controller_output::ControllerOutputPayload::task_completion(
+                        vec![crate::controller::schema::data_frame::DataFrame::text("echo")],
+                    ),
+                )
+                .with_last_chunk()])
+            }
+        }
+
+        let ctrl = Arc::new(make_controller().await);
+        let seen = Arc::new(StdMutex::new(Vec::new()));
+        ctrl.add_task_executor(
+            "react",
+            Arc::new(RecordingEcho {
+                sessions: Arc::clone(&seen),
+            }),
+        )
+        .await;
+        let (handler, _react_loop) = make_routing_handler(&ctrl).await;
+        ctrl.set_event_handler(Arc::new(handler)).await;
+        ctrl.start().await;
+
+        let first = Arc::new(TaskScopedAgentSessionApi::from_inner(Arc::new(
+            AgentSessionApi::with_id(Some("turn-1")),
+        )));
+        let second = Arc::new(TaskScopedAgentSessionApi::from_inner(Arc::new(
+            AgentSessionApi::with_id(Some("turn-2")),
+        )));
+        let left = Arc::clone(&ctrl);
+        let right = Arc::clone(&ctrl);
+        let (first_out, second_out) = tokio::join!(
+            left.invoke(InputEvent::from_text("q1"), first),
+            right.invoke(InputEvent::from_text("q2"), second),
+        );
+        assert!(first_out.is_ok(), "first turn completes");
+        assert!(second_out.is_ok(), "second turn completes");
+
+        let mut sessions = seen.lock().expect("sessions lock").clone();
+        sessions.sort();
+        assert_eq!(
+            sessions,
+            vec!["turn-1".to_string(), "turn-2".to_string()],
+            "each concurrent invoke must stay on its own session"
+        );
+        ctrl.stop().await;
+    }
 }

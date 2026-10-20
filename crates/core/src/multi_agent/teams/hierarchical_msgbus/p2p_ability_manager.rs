@@ -72,11 +72,13 @@ use std::sync::Arc;
 
 use async_trait::async_trait;
 use futures::future::join_all;
+use serde_json::Value;
 use tokio::sync::Semaphore;
 
 use crate::models::message::ToolMessage;
 use crate::models::tool_call::ToolCall;
 use crate::multi_agent::team_runtime::CommunicableAgent;
+use crate::multi_agent_bridge::team_metadata;
 use crate::session::session::Session;
 use crate::single_agent::ability::{
     parse_tool_args, AbilityManager, AddAbilityResult, BaseAbilityManager, ToolExecutionEntry,
@@ -311,15 +313,46 @@ impl AbilityManager for P2PAbilityManager {
         let session_id = session.map(|session| session.get_session_id().to_string());
         let timeout = self.p2p_timeout();
 
+        // P3.4: correlate the worker execution with the supervisor tool call
+        // and (when known) the team turn. Metadata rides on the envelope;
+        // the router copies it onto the worker session state.
+        let mut metadata = HashMap::new();
+        metadata.insert(
+            team_metadata::WORKER_TASK_ID.to_string(),
+            Value::String(uuid::Uuid::new_v4().to_string()),
+        );
+        if let Some(parent) = tool_call.id.as_deref().filter(|id| !id.is_empty()) {
+            metadata.insert(
+                team_metadata::PARENT_TOOL_CALL_ID.to_string(),
+                Value::String(parent.to_string()),
+            );
+        }
+        if let Some(turn_id) = session
+            .and_then(|session| session.get_state(team_metadata::TURN_ID))
+            .and_then(|value| value.as_str().map(str::to_string))
+            .filter(|id| !id.is_empty())
+        {
+            metadata.insert(
+                team_metadata::TURN_ID.to_string(),
+                Value::String(turn_id),
+            );
+        }
+
         log::debug!(
             "[P2PAbilityManager] P2P dispatch tool='{tool_name}' agent_id='{}' \
-             session_id={session_id:?} timeout={timeout}s",
+             session_id={session_id:?} timeout={timeout}s metadata={metadata:?}",
             card.id()
         );
 
         let result = match self
             .link
-            .send(tool_args, card.id(), session_id.as_deref(), Some(timeout))
+            .send_with_metadata(
+                tool_args,
+                card.id(),
+                session_id.as_deref(),
+                Some(timeout),
+                metadata,
+            )
             .await
         {
             Ok(result) => result,

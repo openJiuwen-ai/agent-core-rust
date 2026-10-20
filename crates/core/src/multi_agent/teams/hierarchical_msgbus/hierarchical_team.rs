@@ -77,7 +77,9 @@ use crate::common::exception::{build_error_with_kv, BaseError, StatusCode};
 use crate::multi_agent::schema::TeamCard;
 use crate::multi_agent::team::{BaseTeam, TeamCore};
 use crate::multi_agent::team_runtime::TeamRuntime;
-use crate::multi_agent::teams::hierarchical_msgbus::hierarchical_config::HierarchicalTeamConfig;
+use crate::multi_agent::teams::hierarchical_msgbus::hierarchical_config::{
+    AgentRuntime, HierarchicalTeamConfig,
+};
 use crate::multi_agent::teams::utils::{
     with_standalone_invoke_context, with_standalone_stream_context,
 };
@@ -132,6 +134,13 @@ impl HierarchicalTeam {
         &self.config
     }
 
+    /// Agent runtime selected in the team config (`react` default / `duplex`
+    /// opt-in). Provider construction is host-owned; this accessor is the
+    /// stable seam the JNI/assembly reads.
+    pub fn agent_runtime(&self) -> AgentRuntime {
+        self.config.agent_runtime
+    }
+
     /// Python `self._supervisor_id`（差异 2）。
     pub fn supervisor_id(&self) -> Option<&str> {
         self.supervisor_id.as_deref()
@@ -158,6 +167,21 @@ impl HierarchicalTeam {
     /// `timeout` 走具名方法；差异 8：没有 `**kwargs`）。
     pub async fn invoke_with_timeout(
         &mut self,
+        message: Value,
+        session: Option<Arc<TeamSession>>,
+        timeout: Option<f64>,
+    ) -> Result<Value, BaseError> {
+        self.invoke_shared(message, session, timeout).await
+    }
+
+    /// `&self` invoke used by concurrent-turn hosts (Duplex team P0).
+    ///
+    /// The body only reads `core.runtime()`, `core.card()`, `supervisor_id`
+    /// and the config; it does not mutate the team. The `&mut self` trait
+    /// entry above keeps the existing `BaseTeam` contract while this method
+    /// lets the runtime issue independent turns concurrently.
+    pub async fn invoke_shared(
+        &self,
         message: Value,
         session: Option<Arc<TeamSession>>,
         timeout: Option<f64>,
@@ -924,5 +948,47 @@ mod tests {
 
         assert_eq!(frames.len(), 1);
         assert_eq!(frames[0]["payload"]["output"], json!({ "ok": 1 }));
+    }
+
+    /// P0.5: `invoke_shared(&self)` can run two independent turns concurrently;
+    /// each message's `conversation_id` becomes its own team session, and the
+    /// dispatches must not cross sessions.
+    #[tokio::test]
+    async fn concurrent_invokes_keep_sessions_isolated() {
+        let (mut team, executor, _events) = team_with_delay(
+            "sv_concurrent",
+            "t_concurrent",
+            json!({ "ok": true }),
+            config("sv_concurrent"),
+            Some(StdDuration::from_millis(150)),
+        );
+        add_supervisor(&mut team, "sv_concurrent").await;
+        let team = Arc::new(team);
+
+        let run = |conversation_id: &'static str| {
+            let team = Arc::clone(&team);
+            async move {
+                team.invoke_shared(
+                    json!({ "conversation_id": conversation_id }),
+                    None,
+                    Some(5.0),
+                )
+                .await
+            }
+        };
+        let (first, second) = tokio::join!(run("conv-a"), run("conv-b"));
+        first.expect("first concurrent turn");
+        second.expect("second concurrent turn");
+
+        let mut sessions: Vec<String> = dispatches(&executor)
+            .into_iter()
+            .filter_map(|(_, _, session_id)| session_id)
+            .collect();
+        sessions.sort();
+        assert_eq!(
+            sessions,
+            vec!["conv-a".to_string(), "conv-b".to_string()],
+            "each turn must stay on its own team session"
+        );
     }
 }

@@ -54,7 +54,9 @@ pub use handoff::{
     TeamInterruptSignal, COORDINATOR_STATE_KEY, HANDOFF_HISTORY_KEY, HANDOFF_MESSAGE_KEY,
     HANDOFF_REASON_KEY, HANDOFF_TARGET_KEY,
 };
-pub use hierarchical_msgbus::{HierarchicalMsgbusTeam, HierarchicalTeamConfig, SupervisorAgent};
+pub use hierarchical_msgbus::{
+    AgentRuntime, HierarchicalMsgbusTeam, HierarchicalTeamConfig, SupervisorAgent,
+};
 pub use hierarchical_tools::HierarchicalToolsTeam;
 pub use utils::{
     make_team_session, with_standalone_invoke_context, with_standalone_stream_context,

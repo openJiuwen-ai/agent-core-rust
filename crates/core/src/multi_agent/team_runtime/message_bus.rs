@@ -458,10 +458,33 @@ impl MessageBus {
         session_id: Option<&str>,
         timeout: Option<f64>,
     ) -> Result<Value, BaseError> {
+        self.send_with_metadata(
+            message,
+            recipient,
+            sender,
+            session_id,
+            timeout,
+            HashMap::new(),
+        )
+        .await
+    }
+
+    /// [`Self::send`] carrying envelope metadata (P3.4 task correlation).
+    /// Metadata rides on the envelope, never on the agent-facing payload.
+    pub async fn send_with_metadata(
+        &self,
+        message: Value,
+        recipient: &str,
+        sender: Option<&str>,
+        session_id: Option<&str>,
+        timeout: Option<f64>,
+        metadata: HashMap<String, Value>,
+    ) -> Result<Value, BaseError> {
         let topic = self.p2p_topic(session_id);
         self.ensure_subscription(&topic).await?;
 
-        let envelope = self.build_envelope(message, sender, None, recipient, session_id);
+        let mut envelope = self.build_envelope(message, sender, None, recipient, session_id);
+        envelope.metadata = metadata;
         let (queue_msg, response_rx) = InvokeQueueMessage::with_payload(
             envelope.message_id.clone(),
             serialize_envelope(&envelope)?,

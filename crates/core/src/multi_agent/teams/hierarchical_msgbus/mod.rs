@@ -35,7 +35,7 @@ pub mod hierarchical_team;
 pub mod p2p_ability_manager;
 pub mod supervisor_agent;
 
-pub use hierarchical_config::HierarchicalTeamConfig;
+pub use hierarchical_config::{AgentRuntime, HierarchicalTeamConfig};
 pub use hierarchical_team::HierarchicalTeam;
 pub use p2p_ability_manager::P2PAbilityManager;
 pub use supervisor_agent::SupervisorAgent;

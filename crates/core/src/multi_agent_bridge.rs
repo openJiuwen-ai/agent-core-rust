@@ -49,6 +49,27 @@ pub mod events {
     /// 一个 agent 经 Pub-Sub 收到了广播
     /// （Python `AgentTeamEvents.AGENT_PUBSUB_RECEIVED`，`message_router.py:140`）。
     pub const AGENT_PUBSUB_RECEIVED: &str = "_framework:agent_pubsub_received";
+    /// Duplex worker 的细粒度进度（token / tool / status）。P3 新增；载荷
+    /// 结构见 `runner::duplex_team` 的 `AGENT_PROGRESS` 事件。
+    pub const AGENT_PROGRESS: &str = "_framework:agent_progress";
+    /// Duplex turn 生命周期事件（P4；载荷见 `runner::duplex_turns`）。
+    pub const TURN_STARTED: &str = "_framework:turn_started";
+    pub const TURN_MERGED: &str = "_framework:turn_merged";
+    pub const TURN_COMPLETED: &str = "_framework:turn_completed";
+    pub const TURN_FAILED: &str = "_framework:turn_failed";
+    pub const TURN_CANCELLED: &str = "_framework:turn_cancelled";
+}
+
+/// P2P 任务关联键（P3.4）。同一组键既用作 `MessageEnvelope.metadata` 的
+/// wire key，也被 `MessageRouter` 复制进 worker session 的 state，供 duplex
+/// worker 适配器读回（`runner` 层读 state，`multi_agent` 层写 metadata）。
+pub mod team_metadata {
+    /// 团队 turn id（P4 的 turn registry 写入；P3 可缺省）。
+    pub const TURN_ID: &str = "team.turnId";
+    /// 单次 P2P worker 调用 id（`P2PAbilityManager` 每次派发生成）。
+    pub const WORKER_TASK_ID: &str = "team.workerTaskId";
+    /// 触发本次 P2P 派发的 supervisor tool_call id。
+    pub const PARENT_TOOL_CALL_ID: &str = "team.parentToolCallId";
 }
 
 /// multi_agent 要触发的 team 事件（[`events`] 的强类型入口，免去字符串拼写）。
@@ -58,6 +79,18 @@ pub enum TeamEvent {
     P2pReceived,
     /// 见 [`events::AGENT_PUBSUB_RECEIVED`]。
     PubSubReceived,
+    /// 见 [`events::AGENT_PROGRESS`]。
+    AgentProgress,
+    /// 见 [`events::TURN_STARTED`]。
+    TurnStarted,
+    /// 见 [`events::TURN_MERGED`]。
+    TurnMerged,
+    /// 见 [`events::TURN_COMPLETED`]。
+    TurnCompleted,
+    /// 见 [`events::TURN_FAILED`]。
+    TurnFailed,
+    /// 见 [`events::TURN_CANCELLED`]。
+    TurnCancelled,
 }
 
 impl TeamEvent {
@@ -66,6 +99,12 @@ impl TeamEvent {
         match self {
             TeamEvent::P2pReceived => events::AGENT_P2P_RECEIVED,
             TeamEvent::PubSubReceived => events::AGENT_PUBSUB_RECEIVED,
+            TeamEvent::AgentProgress => events::AGENT_PROGRESS,
+            TeamEvent::TurnStarted => events::TURN_STARTED,
+            TeamEvent::TurnMerged => events::TURN_MERGED,
+            TeamEvent::TurnCompleted => events::TURN_COMPLETED,
+            TeamEvent::TurnFailed => events::TURN_FAILED,
+            TeamEvent::TurnCancelled => events::TURN_CANCELLED,
         }
     }
 }
@@ -177,6 +216,12 @@ mod tests {
             TeamEvent::PubSubReceived.as_str(),
             events::AGENT_PUBSUB_RECEIVED
         );
+        assert_eq!(TeamEvent::AgentProgress.as_str(), events::AGENT_PROGRESS);
+        assert_eq!(TeamEvent::TurnStarted.as_str(), events::TURN_STARTED);
+        assert_eq!(TeamEvent::TurnMerged.as_str(), events::TURN_MERGED);
+        assert_eq!(TeamEvent::TurnCompleted.as_str(), events::TURN_COMPLETED);
+        assert_eq!(TeamEvent::TurnFailed.as_str(), events::TURN_FAILED);
+        assert_eq!(TeamEvent::TurnCancelled.as_str(), events::TURN_CANCELLED);
         // 字面值钉死：`EventBase.get_event` = f"_framework:{name}"。
         assert_eq!(
             events::AGENT_P2P_RECEIVED,
@@ -188,6 +233,12 @@ mod tests {
             "_framework:agent_pubsub_received",
             "must match Python AgentTeamEvents.AGENT_PUBSUB_RECEIVED"
         );
+        assert_eq!(events::AGENT_PROGRESS, "_framework:agent_progress");
+        assert_eq!(events::TURN_STARTED, "_framework:turn_started");
+        assert_eq!(events::TURN_MERGED, "_framework:turn_merged");
+        assert_eq!(events::TURN_COMPLETED, "_framework:turn_completed");
+        assert_eq!(events::TURN_FAILED, "_framework:turn_failed");
+        assert_eq!(events::TURN_CANCELLED, "_framework:turn_cancelled");
     }
 
     /// 替身实现能经 trait 对象使用：执行器传值/报错、事件端收到 (事件, 载荷)。

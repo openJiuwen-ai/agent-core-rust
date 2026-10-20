@@ -5,6 +5,8 @@
 
 use crate::models::message::{BaseMessage, ToolMessage};
 use crate::models::tool_call::ToolCall;
+use crate::session::session::Session;
+use crate::session::SessionApi;
 use crate::tools::tool_info::ToolInfo;
 use crate::single_agent::rail::AgentCallbackContext;
 
@@ -62,8 +64,28 @@ pub(crate) async fn invoke_tools(
             &tool_call.name,
         );
     }
+    // P5: `AbilityManager` takes the single-agent `Session`; build one from
+    // the task-scoped session (id + `team.turnId`) so P2P dispatch can carry
+    // the turn id on the envelope metadata.
+    let dispatch_session = session.map(|agent_session| {
+        let dispatch = Session::with_agent(
+            Some(agent_session.session_id()),
+            agent_tag.unwrap_or_default(),
+        );
+        if let Some(turn_id) = agent_session.get_state(
+            crate::duplexagent::duplex_react_agent::TEAM_TURN_ID_STATE_KEY,
+        ) {
+            let mut state = std::collections::HashMap::new();
+            state.insert(
+                crate::duplexagent::duplex_react_agent::TEAM_TURN_ID_STATE_KEY.to_string(),
+                turn_id,
+            );
+            let _ = dispatch.update_state(&state);
+        }
+        dispatch
+    });
     let entries = ability_manager
-        .execute(ctx, tool_calls, None, agent_tag)
+        .execute(ctx, tool_calls, dispatch_session.as_ref(), agent_tag)
         .await;
     // Mirror Java `DuplexAbilityManager.mergeExtra(toolCtx, parentCtx)`: the
     // execute path stashed the tool ctx's extra onto rail_writeback; merge it
@@ -205,6 +227,97 @@ mod tests_moved {
                 "search the web",
                 serde_json::json!({}),
             )],
+        );
+    }
+
+    /// P5: the tool-dispatch session carries the task-scoped `team.turnId`, so
+    /// `P2PAbilityManager` can put it on the envelope metadata.
+    #[tokio::test]
+    async fn tool_dispatch_carries_turn_id_from_the_task_session() {
+        use std::any::Any;
+        use std::sync::Mutex;
+
+        use crate::session::agent_session::AgentSessionApi;
+        use crate::single_agent::ability::{AbilityManager, ToolExecutionEntry};
+        use crate::single_agent::ability_execution_error::AbilityExecutionError;
+        use crate::single_agent::agent_card::AgentCard;
+        use crate::models::message::ToolMessage;
+
+        struct RecordingManager {
+            seen: Mutex<Option<(String, Option<Value>)>>,
+        }
+
+        #[async_trait::async_trait]
+        impl AbilityManager for RecordingManager {
+            fn as_any(&self) -> &dyn Any {
+                self
+            }
+
+            fn as_any_mut(&mut self) -> &mut dyn Any {
+                self
+            }
+
+            fn list_tool_info(&self) -> Vec<ToolInfo> {
+                Vec::new()
+            }
+
+            async fn execute(
+                &self,
+                _ctx: &AgentCallbackContext<'_>,
+                _tool_calls: &[ToolCall],
+                session: Option<&Session>,
+                _tag: Option<&str>,
+            ) -> Vec<ToolExecutionEntry> {
+                *self.seen.lock().expect("seen lock") = session.map(|session| {
+                    (
+                        session.get_session_id().to_string(),
+                        session.get_state("team.turnId"),
+                    )
+                });
+                Vec::new()
+            }
+
+            async fn execute_single_tool_call(
+                &self,
+                _tool_call: &ToolCall,
+                _session: Option<&Session>,
+                _tag: Option<&str>,
+            ) -> Result<ToolExecutionEntry, AbilityExecutionError> {
+                Err(AbilityExecutionError::new(
+                    crate::common::exception::StatusCode::Error,
+                    "unused",
+                    ToolMessage::new("", "unused"),
+                ))
+            }
+        }
+
+        let agent_session = AgentSessionApi::new(
+            Some("turn-sess"),
+            None,
+            crate::session::agent_session::AgentCard::from_base(Some(
+                AgentCard::new("agent-1", "agent-1", "test").base,
+            )),
+        );
+        let mut state = std::collections::HashMap::new();
+        state.insert("team.turnId".to_string(), Value::String("turn-1".into()));
+        agent_session.update_state(state);
+
+        let manager = RecordingManager {
+            seen: Mutex::new(None),
+        };
+        let mut ctx = AgentCallbackContext::new();
+        invoke_tools(
+            &mut ctx,
+            &manager,
+            &[],
+            Some(&agent_session),
+            Some("agent-1"),
+        )
+        .await;
+
+        assert_eq!(
+            manager.seen.lock().expect("seen lock").clone(),
+            Some(("turn-sess".to_string(), Some(Value::String("turn-1".into()))))
         );
     }
 }

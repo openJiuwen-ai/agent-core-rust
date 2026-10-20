@@ -4,10 +4,19 @@
 //! models / tools / …）读工具/模型/agent 走
 //! [`crate::global_resource_registry`]，读会话走 `session`，**不回指本模块**
 //! （cfg(test) 除外）。子模块均 pub(crate)，对外仅平铺
-//! [`Runner`] / [`AgentRef`] / [`ResourceMgr`]。
+//! [`Runner`] / [`AgentRef`] / [`ResourceMgr`]；`duplex_team` 例外——FFI
+//! 宿主需要构造 duplex team agent（P2），故公开为 `pub mod`。
 
 pub(crate) mod agent_team_bridge;
 pub(crate) mod callback;
+// P2: duplex agent adapters. runner is the only layer allowed to name both
+// `duplexagent` and `multi_agent` (arch gates forbid both directions).
+// Public: FFI hosts pre-build the async agent and wrap it in a sync factory.
+#[cfg(all(feature = "duplex_agent", feature = "multi_agent"))]
+pub mod duplex_team;
+// P4: duplex turn ledger (concurrent turns, output policy, TURN_* events).
+#[cfg(all(feature = "duplex_agent", feature = "multi_agent"))]
+pub mod duplex_turns;
 pub(crate) mod resource;
 pub(crate) mod runner;
 // —— 2026-10-14（P7b）：**mq 面**随 `runner`（§8-12「MQ 半边与 `dmq` 同侧」）。

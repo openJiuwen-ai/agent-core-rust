@@ -42,6 +42,7 @@ use crate::common::exception::{build_error_with_kv, BaseError, StatusCode};
 use crate::multi_agent_bridge::{self, TeamAgentExecutor, TeamEvent, TeamEventPayload, TeamEvents};
 use crate::session::agent_team::TeamSession;
 use crate::session::session::Session;
+use crate::session::SessionApi;
 
 use super::envelope::MessageEnvelope;
 use super::subscription_manager::SubscriptionManager;
@@ -128,6 +129,10 @@ impl MessageRouter {
             "session_id".to_string(),
             Value::from(envelope.session_id.clone()),
         );
+        // P3.4: surface task-correlation metadata to event listeners.
+        for (key, value) in &envelope.metadata {
+            payload.insert(key.clone(), value.clone());
+        }
         self.emit(TeamEvent::P2pReceived, payload).await;
 
         let Some(recipient) = envelope.recipient.as_deref() else {
@@ -151,6 +156,7 @@ impl MessageRouter {
         let executor = self.executor_for(recipient)?;
 
         let session = self.build_agent_session(envelope.session_id.as_deref(), recipient);
+        let session = self.attach_metadata(session, envelope);
         match executor
             .run_agent(recipient, envelope.message.clone(), session)
             .await
@@ -239,6 +245,7 @@ impl MessageRouter {
         };
 
         let session = self.build_agent_session(envelope.session_id.as_deref(), subscriber);
+        let session = self.attach_metadata(session, envelope);
         if let Err(e) = executor
             .run_agent(subscriber, envelope.message.clone(), session)
             .await
@@ -278,6 +285,28 @@ impl MessageRouter {
         // Fallback: Python passes the bare id through and the runner builds an
         // agent session under it - the Rust port builds that session here.
         session_id.map(|id| Session::with_agent(Some(id), agent_id))
+    }
+
+    /// Copy envelope metadata onto the agent session state (P3.4). The duplex
+    /// worker adapter reads `team.turnId` / `team.workerTaskId` /
+    /// `team.parentToolCallId` back from `Session::get_state`.
+    fn attach_metadata(
+        &self,
+        session: Option<Session>,
+        envelope: &MessageEnvelope,
+    ) -> Option<Session> {
+        let session = session?;
+        if envelope.metadata.is_empty() {
+            return Some(session);
+        }
+        if let Err(error) = session.update_state(&envelope.metadata) {
+            log::warn!(
+                "[MessageRouter] failed to attach P2P metadata to session {}: {}",
+                session.get_session_id(),
+                error.message()
+            );
+        }
+        Some(session)
     }
 
     /// Read the matching subscribers without holding the lock across an await.
