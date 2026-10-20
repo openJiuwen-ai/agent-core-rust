@@ -26,6 +26,12 @@ public final class JniMultiAgent {
     /** Create a team from {@code {"apiVersion":1,"kind":...,"card":...,"config":...}}. */
     public static native String nativeCreate(String specJson);
 
+    /**
+     * Selected agent runtime for a team ({@code {"result_type":"ok",
+     * "agentRuntime":"react"|"duplex"}}).
+     */
+    public static native String nativeAgentRuntime(long handle);
+
     /** Add a {@code react} or {@code supervisor} member. */
     public static native String nativeAddAgent(long handle, String memberJson);
 
