@@ -28,8 +28,8 @@ use jni::objects::JValue;
 
 use openjiuwen_core::common::exception::{build_error, BaseError, StatusCode};
 use openjiuwen_core::controller::ControllerOutputChunk;
-use openjiuwen_core::duplexagent::stream::AgentStreamEvent;
 use openjiuwen_core::duplexagent::stream::agent_stream_session_support as stream_support;
+use openjiuwen_core::duplexagent::stream::AgentStreamEvent;
 use openjiuwen_core::session::OutputSchema;
 
 /// Tokio task-local owning streamCb id for the in-flight duplex stream future.
@@ -308,6 +308,12 @@ impl JniStreamCallback {
     /// Attaches to the JVM and invokes `onChunk(String type, String payloadJson)`.
     pub fn send_chunk(&self, schema: &OutputSchema) -> Result<(), BaseError> {
         self.send_raw(&schema.type_, schema.payload.to_string().as_str())
+    }
+
+    /// Generic push for bridges whose frames are already `{type, payload}`
+    /// pairs (e.g. the multi-agent team stream).
+    pub fn send_event(&self, type_: &str, payload_json: &str) -> Result<(), BaseError> {
+        self.send_raw(type_, payload_json)
     }
 
     /// Duplex variant of [`Self::send_chunk`]: sends the *whole* `OutputSchema`
