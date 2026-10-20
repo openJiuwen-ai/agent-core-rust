@@ -27,6 +27,7 @@
 //    `pub(crate)`；`team_runtime` / `teams` **保留分组**（组内平铺，见各自
 //    mod.rs）。crate 内深路径（`crate::multi_agent::schema::…` 等）不变。 ——
 pub(crate) mod config;
+pub mod execution;
 pub(crate) mod schema;
 pub(crate) mod team;
 pub mod team_runtime;
