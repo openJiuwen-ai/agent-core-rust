@@ -58,9 +58,10 @@
 //! 5. **Retries cover what `requests.exceptions.RequestException` covers**, as
 //!    upstream: a transport failure and a non-success status are repeated up to
 //!    `max_retries` times and, if the last attempt fails too, reported as
-//!    [`RETRIEVAL_EMBEDDING_REQUEST_CALL_FAILED`] with the `APIEmbedding`
-//!    message (`:283`) — the `OpenAIEmbedding` twin's message
-//!    (`openai_embedding.py:159`) names an SDK error the port does not have.
+//!    [`RETRIEVAL_EMBEDDING_REQUEST_CALL_FAILED`] with the final transport
+//!    error or HTTP status and a bounded, credential-redacted response body.
+//!    The `OpenAIEmbedding` twin's message (`openai_embedding.py:159`) names
+//!    an SDK error the port does not have.
 //!    A body that is not JSON, or one in no known shape, is **not** retried
 //!    (upstream's `json.JSONDecodeError` and its `build_error`s are not
 //!    `RequestException`s) and is reported as
@@ -112,6 +113,8 @@ use crate::common::exception::{BaseError, StatusCode, StatusCodeTemplate};
 const DEFAULT_TIMEOUT: Duration = Duration::from_secs(60);
 /// `max_retries: int = 3` (`api_embedding.py:43`).
 const DEFAULT_MAX_RETRIES: u32 = 3;
+/// Keep provider diagnostics useful without forwarding unbounded error bodies.
+const MAX_ERROR_BODY_BYTES: usize = 1024;
 /// `max_batch_size: int = 8` (`api_embedding.py:45`).
 const DEFAULT_MAX_BATCH_SIZE: i64 = 8;
 /// `max_concurrent: int = 50` (`api_embedding.py:46`).
@@ -267,15 +270,15 @@ impl OpenAiCompatibleEmbedding {
                 Err(Failure::Retryable(error)) => {
                     if attempt == self.max_retries - 1 {
                         return Err(call_failed(format!(
-                            "Failed to get embedding after {} attempts",
-                            self.max_retries
+                            "Failed to get embedding after {} attempts: {}",
+                            self.max_retries,
+                            error.message()
                         )));
                     }
                     log::warn!(
-                        "Embedding request failed (attempt {}/{}): {}",
+                        "Embedding request failed (attempt {}/{})",
                         attempt + 1,
-                        self.max_retries,
-                        error.message()
+                        self.max_retries
                     );
                 }
             }
@@ -295,16 +298,20 @@ impl OpenAiCompatibleEmbedding {
             .body(payload.to_string())
             .send()
             .await
-            .map_err(|error| Failure::Retryable(call_failed(error.to_string())))?;
+            .map_err(|error| {
+                let message = self.redact_diagnostic(&error.without_url().to_string());
+                Failure::Retryable(call_failed(format!("Embedding request transport error: {message}")))
+            })?;
 
         let status = response.status();
         if !status.is_success() {
             // `resp.raise_for_status()` (`:247`) — an HTTP error is an
             // `HTTPError`, and so a `RequestException`: retried like a
             // transport failure.
-            let body = response.text().await.unwrap_or_default();
+            let body = self.redact_diagnostic(&response_error_body(response).await);
             return Err(Failure::Retryable(call_failed(format!(
-                "Embedding API failed: HTTP {status}: {body}"
+                "Embedding API failed: HTTP {}: {body}",
+                status.as_u16()
             ))));
         }
 
@@ -315,6 +322,19 @@ impl OpenAiCompatibleEmbedding {
         })?;
 
         parse_response(&result).map_err(Failure::Fatal)
+    }
+
+    fn redact_diagnostic(&self, message: &str) -> String {
+        let mut message = message.to_string();
+        for secret in self
+            .api_key
+            .iter()
+            .chain(self.extra_headers.iter().map(|(_, value)| value))
+            .filter(|secret| !secret.is_empty())
+        {
+            message = message.replace(secret, "[REDACTED]");
+        }
+        message
     }
 
     /// `if self._dimension is None and embeddings and embeddings[0]` (`:274`).
@@ -406,6 +426,36 @@ enum Failure {
     Retryable(BaseError),
     /// A malformed reply — returned on the first occurrence.
     Fatal(BaseError),
+}
+
+async fn response_error_body(mut response: reqwest::Response) -> String {
+    let mut bytes = Vec::with_capacity(MAX_ERROR_BODY_BYTES);
+    let mut truncated = false;
+    loop {
+        match response.chunk().await {
+            Ok(Some(chunk)) => {
+                let remaining = MAX_ERROR_BODY_BYTES.saturating_add(1).saturating_sub(bytes.len());
+                let count = chunk.len().min(remaining);
+                bytes.extend_from_slice(&chunk[..count]);
+                if bytes.len() > MAX_ERROR_BODY_BYTES {
+                    bytes.truncate(MAX_ERROR_BODY_BYTES);
+                    truncated = true;
+                    break;
+                }
+            }
+            Ok(None) | Err(_) => break,
+        }
+    }
+
+    let mut body = String::from_utf8_lossy(&bytes).trim().to_string();
+    if truncated {
+        body.push_str(" ... [truncated]");
+    }
+    if body.is_empty() {
+        "(empty response body)".to_string()
+    } else {
+        body
+    }
 }
 
 /// The base URL in the form the request uses: one trailing `/`, then a
@@ -867,7 +917,8 @@ mod tests {
     async fn a_non_success_status_is_retried_and_then_reported() {
         // api_embedding.py:247-285 — raise_for_status is retried, then
         // REQUEST_CALL_FAILED.
-        let (base_url, requests, server) = serve(3, 500, r#"{"error": "boom"}"#);
+        let (base_url, requests, server) =
+            serve(3, 500, r#"{"error": "boom", "echo": "sk-secret"}"#);
         let embedding = OpenAiCompatibleEmbedding::new(&config(&base_url));
 
         let error = embedding.embed_query("hello").await.unwrap_err();
@@ -877,7 +928,11 @@ mod tests {
             155004,
             "RETRIEVAL_EMBEDDING_REQUEST_CALL_FAILED"
         );
-        assert_eq!(error.message(), "Failed to get embedding after 3 attempts");
+        assert!(error.message().contains("Failed to get embedding after 3 attempts"));
+        assert!(error.message().contains("HTTP 500"));
+        assert!(error.message().contains("boom"));
+        assert!(error.message().contains("[REDACTED]"));
+        assert!(!error.message().contains("sk-secret"));
         for _ in 0..3 {
             requests.recv().expect("an attempt");
         }
@@ -901,7 +956,9 @@ mod tests {
             155004,
             "RETRIEVAL_EMBEDDING_REQUEST_CALL_FAILED"
         );
-        assert_eq!(error.message(), "Failed to get embedding after 3 attempts");
+        assert!(error.message().contains("Failed to get embedding after 3 attempts"));
+        assert!(error.message().contains("transport error"));
+        assert!(!error.message().contains("127.0.0.1"));
     }
 
     #[tokio::test]

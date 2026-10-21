@@ -5,6 +5,14 @@ pub mod agent_card;
 pub mod base;
 pub mod controller_agent;
 pub mod interrupt;
+#[cfg(feature = "llm_agent")]
+pub mod llm_agent;
+#[cfg(feature = "llm_agent")]
+pub mod llm_agent_config;
+#[cfg(feature = "llm_agent")]
+pub mod llm_agent_memory;
+#[cfg(feature = "llm_agent")]
+pub mod llm_controller;
 pub mod prompt_builder;
 pub mod rail;
 pub mod rail_writeback;

@@ -43,6 +43,7 @@ mod jni_task_manager;
 mod jni_task_scheduler;
 mod jni_token_counter;
 mod jni_workflow;
+mod llm_agent;
 mod react_agent;
 
 use std::sync::atomic::{AtomicPtr, Ordering};
@@ -89,6 +90,7 @@ pub extern "system" fn JNI_OnLoad(
     helpers::cache_class_loader(&mut env);
 
     react_agent::register_react_agent_methods(&mut env);
+    llm_agent::register_llm_agent_methods(&mut env);
     controller_agent::register_controller_agent_methods(&mut env);
     duplex_react_agent::register_duplex_react_agent_methods(&mut env);
     jni_sysop::register_sysop_methods(&mut env);

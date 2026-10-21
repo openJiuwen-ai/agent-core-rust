@@ -336,6 +336,13 @@ Runner.resourceMgr().addTool(weather, "weather");     // 第二参：owner tag�
 
 MCP server 由 Java 侧声明、由 Rust 侧连接并发现工具。
 
+Android HTTPS MCP 还需显式配置受信任的 PEM CA bundle。可在应用启动时通过
+`KeyStore.getInstance("AndroidCAStore")` 枚举 `system:` 根证书，按 PEM 格式写入应用私有
+`files/certs/android-system-roots.pem`，并用 `android.system.Os.setenv("SAFE_CERT_DIR", certDirectory, true)`
+设置证书目录的规范绝对路径。`sslCert` 必须位于该目录内，文件非空且不超过 1 MB。
+Rust 会加载 bundle 中的全部根证书，并继续校验证书链及域名。reqwest 0.13 默认 Android
+平台验证器需要额外的 JVM 初始化；本实现用显式系统 CA 避免该依赖，未提供 bundle 时返回配置错误。
+
 ```java
 import com.openjiuwen.core.foundation.tool.mcp.McpServerConfig;
 import com.openjiuwen.core.runner.base.Result;
@@ -347,6 +354,7 @@ McpServerConfig mcp = McpServerConfig.builder()
         .params(Map.of("url", "https://example.com/mcp"))      // 传输参数，键随 clientType 而定
         .authHeaders(Map.of("Authorization", "Bearer " + token))
         .verifySsl(true)
+        .sslCert(caBundlePath)                                 // 上述私有 PEM bundle 的绝对路径
         .build();
 
 // 连接 + 发现工具。第二参 tag 传 agent id —— 这就是「让这个 agent 看得见这些工具」的机制。

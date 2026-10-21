@@ -5,14 +5,14 @@ use std::sync::Arc;
 use crate::common::exception::{build_error, BaseError, StatusCode};
 use crate::models::message::ToolMessage;
 use crate::models::tool_call::ToolCall;
-use crate::tools::tool_card::{Tool, ToolCard};
-use crate::tools::tool_info::ToolInfo;
 use crate::operator::tool_call::{ToolExecutionResult, ToolExecutor, ToolRegistry};
 use crate::session::session::Session;
 use crate::session::session_api::SessionApi;
 use crate::single_agent::ability_execution_error::AbilityExecutionError;
 use crate::single_agent::agent_card::AgentCard;
 use crate::single_agent::rail::AgentCallbackContext;
+use crate::tools::tool_card::{Tool, ToolCard};
+use crate::tools::tool_info::ToolInfo;
 
 /// Ability type — a union of tool, workflow, agent, or mcp-server cards.
 ///
@@ -150,6 +150,7 @@ pub trait AbilityManager: Send + Sync {
 pub struct BaseAbilityManager {
     tools: HashMap<String, ToolCard>,
     allow_global_tools: bool,
+    inject_host_tool_call_id: bool,
     tool_instances: HashMap<String, Arc<dyn Tool>>,
     /// Workflow descriptors (java `WorkflowCard`). Stored as opaque `Value`
     /// pending a rust `WorkflowCard`; the workflow-execute branch dispatches
@@ -166,6 +167,7 @@ impl BaseAbilityManager {
         Self {
             tools: HashMap::new(),
             allow_global_tools: true,
+            inject_host_tool_call_id: true,
             tool_instances: HashMap::new(),
             workflows: HashMap::new(),
             agents: HashMap::new(),
@@ -176,6 +178,12 @@ impl BaseAbilityManager {
     /// Existing managers retain global-tool fallback; isolated coding sessions disable it explicitly.
     pub fn allow_global_tools(&mut self, allow: bool) {
         self.allow_global_tools = allow;
+    }
+
+    /// Legacy host adapters consume the call id as an internal argument.
+    /// Disable this for Python-compatible tools with strict input schemas.
+    pub fn inject_host_tool_call_id(&mut self, inject: bool) {
+        self.inject_host_tool_call_id = inject;
     }
 
     /// Add a tool card to the manager.
@@ -398,7 +406,11 @@ impl AbilityManager for BaseAbilityManager {
             };
             // Host tool_call id for A2A mid-flight tool-column routing (Java
             // AbilityManager LocalFunction → JniRemoteToolColumn.forCall).
-            if let Some(id) = tc.id.as_deref().filter(|s| !s.trim().is_empty()) {
+            if let Some(id) = tc
+                .id
+                .as_deref()
+                .filter(|s| self.inject_host_tool_call_id && !s.trim().is_empty())
+            {
                 if let Some(obj) = args.as_object_mut() {
                     obj.insert(
                         "_ojw_host_tool_call_id".to_string(),
@@ -510,7 +522,11 @@ impl AbilityManager for BaseAbilityManager {
                 build_execution_error(tool_call, "Tool arguments must be a JSON object")
             })?
         };
-        if let Some(id) = tool_call.id.as_deref().filter(|s| !s.trim().is_empty()) {
+        if let Some(id) = tool_call
+            .id
+            .as_deref()
+            .filter(|s| self.inject_host_tool_call_id && !s.trim().is_empty())
+        {
             if let Some(obj) = args.as_object_mut() {
                 obj.insert(
                     "_ojw_host_tool_call_id".to_string(),

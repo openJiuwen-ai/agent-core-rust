@@ -499,6 +499,70 @@ impl LongTermMemory {
         }
     }
 
+    /// Build a usable local memory engine without assembling private storage
+    /// implementation types. Requires the `store-sqlite` feature.
+    ///
+    /// Variables, messages and memory payloads are stored in the SQLite file
+    /// (`":memory:"` creates an isolated temporary database). Semantic search
+    /// uses the supplied embedding model and the existing in-memory vector
+    /// backend. Since that backend is process-local, startup rehydrates its
+    /// vectors from the durable SQLite/KV payloads before returning the engine.
+    #[cfg(feature = "store-sqlite")]
+    pub async fn with_sqlite_store(
+        path: &str,
+        llm: Model,
+        embedding: Arc<dyn Embedding>,
+    ) -> Result<Self, BaseError> {
+        Self::with_sqlite_store_inner(path, llm, Some(embedding)).await
+    }
+
+    /// Build a SQLite-backed engine for variable/message memory only.
+    ///
+    /// This mode deliberately does not construct an embedding client or
+    /// rehydrate the process-local vector index.  Variable extraction and
+    /// message persistence still use the same SQLite/KV stores, while semantic
+    /// searches return an empty result and therefore never issue an embedding
+    /// HTTP request.
+    #[cfg(feature = "store-sqlite")]
+    pub async fn with_sqlite_store_without_embedding(
+        path: &str,
+        llm: Model,
+    ) -> Result<Self, BaseError> {
+        Self::with_sqlite_store_inner(path, llm, None).await
+    }
+
+    #[cfg(feature = "store-sqlite")]
+    async fn with_sqlite_store_inner(
+        path: &str,
+        llm: Model,
+        embedding: Option<Arc<dyn Embedding>>,
+    ) -> Result<Self, BaseError> {
+        use crate::store::db::sqlite::SqliteDbStore;
+        use crate::store::index::SimpleMemoryIndex;
+        use crate::store::kv::SqliteKVStore;
+        use crate::store::vector::InMemoryVectorStore;
+
+        let kv = Arc::new(
+            SqliteKVStore::new(path).map_err(|error| store_error("kv store", error.to_string()))?,
+        );
+        let db = Arc::new(SqliteDbStore::open(path)?);
+        let index = Arc::new(SimpleMemoryIndex::new(
+            kv.clone(),
+            Arc::new(InMemoryVectorStore::new()),
+        ));
+        let mut memory = Self::new();
+        memory.set_memory_index(index.clone());
+        memory
+            .register_store(kv, Some(db), embedding.clone(), None)
+            .await?;
+        if let Some(embedding) = embedding {
+            index.set_embedding_model(embedding);
+            index.rehydrate_from_kv().await?;
+        }
+        memory.set_base_llm(llm);
+        Ok(memory)
+    }
+
     /// Install the prompt applier the generator uses (D6; upstream reaches a
     /// process-wide singleton).
     pub fn with_prompt_applier(mut self, prompt_applier: Arc<PromptApplier>) -> Self {
@@ -1648,25 +1712,28 @@ impl LongTermMemory {
         None
     }
 
-    /// `_get_scope_llm` (`:1454-1500`) — the scope's model, the engine's
-    /// default, or the cached one.
-    ///
-    /// The outer `try/except` (`:1494-1500`) is kept: a failure anywhere in the
-    /// lookup logs and falls back to `self._base_llm`, as upstream.
+    /// 按 `scope_id` 选出这次记忆抽取要使用的大模型。
+    /// 同一套 LongTermMemory 会同时服务多个 scope_id。
+    /// 记忆数据按 scope 分开存，抽取用的模型也按 scope 分开配，所以写入时必须先用 scope_id 查出这一份配置对应的模型。
     async fn get_scope_llm(&self, scope_id: &str) -> Option<ScopeLlm<'_>> {
+        // 查找scope的LLM模型
         match self.scope_llm_lookup(scope_id).await {
+            // 如果查找成功，则返回LLM模型
             Ok(llm) => llm,
+            // 如果查找失败，则记录错误日志，并返回引擎默认模型
             Err(error) => {
                 log::error!(
                     "[memory] Failed to get scope LLM, scope_id={scope_id}, exception={error}"
                 );
+                // 如果查找失败，则返回引擎默认模型
                 self.base_llm.as_ref().map(ScopeLlm::Shared)
             }
         }
     }
 
-    /// The `try` body of `_get_scope_llm` (`:1462-1492`).
+    /// 查找scope的LLM模型
     async fn scope_llm_lookup(&self, scope_id: &str) -> Result<Option<ScopeLlm<'_>>, BaseError> {
+        // 获取scope的配置
         let config = self.get_scope_config_cached(scope_id).await?;
 
         // `if config and config.model_cfg and config.model_client_cfg` (`:1464-1465`).

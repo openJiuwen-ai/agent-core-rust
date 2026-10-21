@@ -178,6 +178,7 @@ pub(crate) fn build_callback_context<'a>(
         session: Some(session),
         context: Some(model_context),
         extra,
+        invocation_state: None,
         exception: None,
         retry_attempt: 0,
         retry_request: None,

@@ -265,6 +265,8 @@ context = ["session"]
 workflow = ["react_agent", "dep:pest", "dep:pest_derive"]
 # react_agent 带入三把隐含刀（§3.4 L0 闭包段明写；§8-5 已决）。
 react_agent = ["controller", "operator", "global_resource_registry"]
+# Python application LLMAgent/LLMController with direct LongTermMemory wiring.
+llm_agent = ["react_agent", "memory-longterm", "models-openai"]
 controller_agent = ["controller"]
 # duplex_agent（P5 起为**整刀**；旧名 `duplex` 已删，§3.1 注③）。
 # 本刀门控：`lib.rs` 的 `pub mod duplexagent;`（P5 落，此前是**半刀**——E 批
@@ -393,7 +395,7 @@ l2 = ["full"]
 # full：全部模块刀（= 今天的默认行为，也是 CI `--all-features` 的对照线）。
 # 不含 `max_level_*`（正交的另一轴，由 `default` 另带 `max_level_debug`）。
 # 四把隐含刀不列——`react_agent` / `multi_agent` 的闭包已带全（§3.1 注④）。
-full = ["models", "tools", "store", "memory", "plugin", "session", "context", "workflow", "react_agent", "controller_agent", "duplex_agent", "runner", "a2a_server", "a2a_client", "multi_agent", "tokenizer-tiktoken"]
+full = ["models", "tools", "store", "memory", "plugin", "session", "context", "workflow", "react_agent", "llm_agent", "controller_agent", "duplex_agent", "runner", "a2a_server", "a2a_client", "multi_agent", "tokenizer-tiktoken"]
 
 # ── 日志上限轴（与切刀正交；见文件头注释） ───────────────────────────────────
 max_level_off = ["log/max_level_off"]
