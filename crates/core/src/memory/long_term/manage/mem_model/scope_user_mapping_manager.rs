@@ -37,8 +37,8 @@ use super::sql_db_store::{DbCondition, SqlDbStore};
 use crate::common::exception::BaseError;
 use crate::memory::long_term::common::kv_prefix_registry::KvPrefixRegistry;
 use crate::store::db::{DbRow, DbValue};
-use crate::store::kv::value::RedisValue;
 use crate::store::kv::BaseKVStore;
+use crate::store::kv::value::RedisValue;
 
 /// `self.meta_table = "scope_user_mapping"` (`:14`).
 pub const MAPPING_TABLE: &str = "scope_user_mapping";
@@ -322,8 +322,10 @@ mod tests {
         let kv_store: Arc<dyn BaseKVStore> =
             Arc::new(SqliteKVStore::new(":memory:").expect("in-memory sqlite"));
         let _manager = KvScopeUserMappingManager::new(kv_store, &registry);
-        assert!(registry
-            .get_all_prefixes()
-            .contains(SCOPE_USER_MAPPING_PREFIX));
+        assert!(
+            registry
+                .get_all_prefixes()
+                .contains(SCOPE_USER_MAPPING_PREFIX)
+        );
     }
 }

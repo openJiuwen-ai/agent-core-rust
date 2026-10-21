@@ -64,7 +64,7 @@ use std::sync::{Arc, Mutex, MutexGuard};
 
 use serde_json::Value;
 
-use crate::common::exception::{build_error, BaseError, StatusCode};
+use crate::common::exception::{BaseError, StatusCode, build_error};
 use crate::models::prompt::{PromptContent, PromptTemplate};
 
 // ---- the shipped templates (prompts/*.md) ----
@@ -389,9 +389,10 @@ mod tests {
             .map(|_| ())
             .expect_err("get_template");
         assert_eq!(err.code(), 180003);
-        assert!(err
-            .to_string()
-            .contains("Prompt file not found: no_such_template.md"));
+        assert!(
+            err.to_string()
+                .contains("Prompt file not found: no_such_template.md")
+        );
 
         let err = applier
             .apply("no_such_template", &json!({}))

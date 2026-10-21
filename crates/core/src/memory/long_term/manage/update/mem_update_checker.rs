@@ -46,7 +46,7 @@
 
 use indexmap::IndexMap;
 use serde::{Deserialize, Serialize};
-use serde_json::{json, Value};
+use serde_json::{Value, json};
 
 use crate::common::exception::BaseError;
 use crate::memory::long_term::prompts::prompt_applier::PromptApplier;
@@ -347,10 +347,10 @@ fn new_content(new_memories: &IndexMap<String, String>, check_item: &MemCheckIte
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::models::client::BaseModelClient;
-    use crate::models::message::AssistantMessage;
     use crate::models::AssistantMessageChunk;
     use crate::models::ModelClientConfig;
+    use crate::models::client::BaseModelClient;
+    use crate::models::message::AssistantMessage;
     use crate::tools::tool_info::ToolInfo;
     use futures::Stream;
     use std::pin::Pin;

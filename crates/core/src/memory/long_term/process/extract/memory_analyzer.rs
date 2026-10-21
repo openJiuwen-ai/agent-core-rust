@@ -48,7 +48,7 @@
 //!    are kept as `log::warn!` / `log::error!`.
 
 use serde::{Deserialize, Serialize};
-use serde_json::{json, Value};
+use serde_json::{Value, json};
 
 use crate::common::exception::BaseError;
 use crate::memory::long_term::config::{AgentMemoryConfig, MemoryScopeConfig};
@@ -332,10 +332,10 @@ mod tests {
         assert!(serde_json::from_value::<MemoryAnalyzerResult>(Value::Null).is_err());
         assert!(serde_json::from_value::<MemoryAnalyzerResult>(json!([1, 2])).is_err());
         // A field of the wrong type is the `ValidationError` upstream raises.
-        assert!(serde_json::from_value::<MemoryAnalyzerResult>(
-            json!({"has_key_information": "yes"})
-        )
-        .is_err());
+        assert!(
+            serde_json::from_value::<MemoryAnalyzerResult>(json!({"has_key_information": "yes"}))
+                .is_err()
+        );
     }
 
     #[test]

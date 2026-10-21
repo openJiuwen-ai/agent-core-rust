@@ -67,8 +67,8 @@ use serde_json::{Map, Value};
 use crate::common::exception::{BaseError, StatusCode, StatusCodeTemplate};
 use crate::memory::errors::kv_store_error;
 use crate::memory::long_term::common::kv_prefix_registry::KvPrefixRegistry;
-use crate::store::kv::value::RedisValue;
 use crate::store::kv::BaseKVStore;
+use crate::store::kv::value::RedisValue;
 
 /// `BYTE_NUM_PER_ID` (`:15`) — the width of one id in an index string (and,
 /// per divergence 5, the character width).
@@ -665,10 +665,12 @@ mod tests {
     async fn write_refuses_empty_data_and_a_taken_id() {
         // `:39-47` and `:49-57`.
         let store = store();
-        assert!(!store
-            .write("test_user", "test_scope", &make_id(1), &BTreeMap::new())
-            .await
-            .expect("empty"));
+        assert!(
+            !store
+                .write("test_user", "test_scope", &make_id(1), &BTreeMap::new())
+                .await
+                .expect("empty")
+        );
 
         assert!(write(&store, &make_id(1), "summary").await);
         assert!(
@@ -683,10 +685,12 @@ mod tests {
         let store = store();
         let mut data = document(&make_id(1), "summary");
         data.remove(MEM_TYPE_FIELD_KEY);
-        assert!(store
-            .write("test_user", "test_scope", &make_id(1), &data)
-            .await
-            .expect("write"));
+        assert!(
+            store
+                .write("test_user", "test_scope", &make_id(1), &data)
+                .await
+                .expect("write")
+        );
 
         // The scope index still has it; the summary index does not exist.
         assert_eq!(
@@ -715,10 +719,12 @@ mod tests {
 
         let mut patch = BTreeMap::new();
         patch.insert("mem".to_string(), json!("Alice likes Rust"));
-        assert!(store
-            .update("test_user", "test_scope", &make_id(1), &patch)
-            .await
-            .expect("update"));
+        assert!(
+            store
+                .update("test_user", "test_scope", &make_id(1), &patch)
+                .await
+                .expect("update")
+        );
 
         let document = store
             .get("test_user", "test_scope", &make_id(1))
@@ -733,10 +739,12 @@ mod tests {
         );
 
         // An update of an id that was never written answers false (`:85-93`).
-        assert!(!store
-            .update("test_user", "test_scope", &make_id(9), &patch)
-            .await
-            .expect("update"));
+        assert!(
+            !store
+                .update("test_user", "test_scope", &make_id(9), &patch)
+                .await
+                .expect("update")
+        );
     }
 
     #[tokio::test]
@@ -839,11 +847,13 @@ mod tests {
         assert_eq!(documents.len(), 2, "the missing middle id is skipped");
 
         // An empty id list answers an empty list, not None (`:122-123`).
-        assert!(store
-            .batch_get("test_user", "test_scope", &[])
-            .await
-            .expect("batch_get")
-            .is_empty());
+        assert!(
+            store
+                .batch_get("test_user", "test_scope", &[])
+                .await
+                .expect("batch_get")
+                .is_empty()
+        );
     }
 
     #[tokio::test]
@@ -872,12 +882,14 @@ mod tests {
                 .len(),
             4
         );
-        assert!(store
-            .get_in_range("test_user", "test_scope", 3, 3, None)
-            .await
-            .expect("get_in_range")
-            .expect("some")
-            .is_empty());
+        assert!(
+            store
+                .get_in_range("test_user", "test_scope", 3, 3, None)
+                .await
+                .expect("get_in_range")
+                .expect("some")
+                .is_empty()
+        );
     }
 
     #[tokio::test]
