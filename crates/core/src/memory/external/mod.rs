@@ -28,6 +28,10 @@
 //! each file for its divergences.
 
 // —— 2026-10-11（C12 门面收窄）：组内子模块降 `pub(crate)`，沿用下方既有的平铺清单。 ——
+// 生命周期扩展：宿主能力对象与钩子值类型（方案 §3 C1/C3）。
+// 两者只命名 `crate::common` 与 `serde`，不新增模块边（`arch_memory_layers.rs` 白名单不变）。
+pub(crate) mod capabilities;
+pub(crate) mod lifecycle_types;
 pub(crate) mod http_provider;
 pub(crate) mod in_memory_provider;
 // 随 `plugin` 刀门控（§3.1）：本文件是 `crate::plugin` 的**唯一** crate 内消费方。
@@ -44,6 +48,10 @@ pub(crate) mod mem0_provider;
 pub(crate) mod openjiuwen_memory_provider;
 pub(crate) mod provider;
 
+pub use capabilities::{HostCapabilities, HostDatabase, MemoryModelPolicy};
+pub use lifecycle_types::{
+    DestroyReport, Injection, InlineImage, InteractionInput, InteractionSource, TurnInput,
+};
 pub use http_provider::HttpMemoryProvider;
 pub use in_memory_provider::InMemoryMemoryProvider;
 #[cfg(feature = "plugin")]
