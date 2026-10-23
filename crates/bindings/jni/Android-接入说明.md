@@ -256,9 +256,13 @@ ReActAgentConfig config = new ReActAgentConfig()
 ```
 
 可链的还有：`configurePrompt(String)`（按名字选内置提示词模板）、
-`configurePromptTemplate(List<Map<String,String>>)`、`configureMemScope(String)`、
+`configurePromptTemplate(List<Map<String,String>>)`、
 `configureCustomHeaders(Map<String,?>)`、`configureContextEngine(...)`、
 `configureContextProcessors(List<Object>)`。
+
+长期记忆不属于 `ReActAgentConfig`。需要记忆时，构造
+`ReActAgentMemoryRail(memory, scopeId)` 并调用 `agent.registerRail(rail)`；
+调用 `agent.unregisterRail(rail)` 可卸载该 rail。
 
 <small>源码：`java/com/openjiuwen/core/foundation/llm/schema/ModelClientConfig.java`、`ModelRequestConfig.java`、`java/com/openjiuwen/core/singleagent/agents/ReActAgentConfig.java:66,170,208-320`、`java/com/openjiuwen/core/singleagent/ReActAgent.java:72-94`、`crates/core/src/models/model_request_config.rs`、`crates/core/src/single_agent/react_agent.rs:335-341`</small>
 

@@ -11,14 +11,16 @@ import com.openjiuwen.core.common.schema.BridgeMappers;
  */
 public class JniReActAgent {
 
-    private String agentId;
+    private final String agentId;
+    private final String instanceId;
 
     static {
         NativeLibLoader.load();
     }
 
     public JniReActAgent(String id, String name, String description) {
-        this.agentId = nativeCreate(id, name, description);
+        this.agentId = id;
+        this.instanceId = nativeCreate(id, name, description);
     }
 
     private native String nativeCreate(String id, String name, String description);
@@ -33,7 +35,7 @@ public class JniReActAgent {
      * Invoke the agent (non-streaming) with JSON inputs.
      * Returns JSON result string: {"output": "...", "result_type": "answer|error"}
      *
-     * @param inputsJson JSON with "query" and optional "conversation_id"
+     * @param inputsJson JSON with "query" and optional "conversation_id"; other fields are passed to registered rails
      * @param conversationId optional conversation ID (null if none)
      * @return JSON result string
      */
@@ -42,7 +44,7 @@ public class JniReActAgent {
     /**
      * Stream the agent output — returns JSON array of output chunks.
      *
-     * @param inputsJson JSON with "query" and optional "conversation_id"
+     * @param inputsJson JSON with "query" and optional "conversation_id"; other fields are passed to registered rails
      * @param conversationId optional conversation ID (null if none)
      * @return JSON array of {"type": "...", "payload": {...}} chunks
      */
@@ -54,7 +56,7 @@ public class JniReActAgent {
      * as the ReAct loop produces it, rather than collecting all chunks and
      * returning them at once. Returns when the loop completes (or errors).
      *
-     * @param inputsJson JSON with "query" and optional "conversation_id"
+     * @param inputsJson JSON with "query" and optional "conversation_id"; other fields are passed to registered rails
      * @param conversationId optional conversation ID (null if none)
      * @param callback receiver for each chunk; invoked on a tokio worker thread
      * @return JSON status string ({"result_type":"streamed"}) on success,
@@ -102,6 +104,9 @@ public class JniReActAgent {
      */
     public native void unregisterCallback(long key);
 
+    /** Wait until asynchronous work submitted by registered rails has completed. */
+    public native void waitForRails();
+
     /**
      * Destroy the agent — removes it from the registry.
      */
@@ -135,6 +140,11 @@ public class JniReActAgent {
 
     public String getAgentId() {
         return agentId;
+    }
+
+    /** Opaque identity for operations scoped to this native agent instance. */
+    public String getInstanceId() {
+        return instanceId;
     }
 
     /**

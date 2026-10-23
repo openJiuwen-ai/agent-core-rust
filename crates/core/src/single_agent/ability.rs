@@ -162,6 +162,15 @@ pub struct BaseAbilityManager {
     mcp_servers: HashMap<String, serde_json::Value>,
 }
 
+/// ReAct rail registration may temporarily replace a tool with the same name.
+/// Keep both halves together so the owning agent can restore the previous
+/// registration when that rail is removed.
+#[derive(Clone, Default)]
+pub(crate) struct ToolRegistrationState {
+    card: Option<ToolCard>,
+    instance: Option<Arc<dyn Tool>>,
+}
+
 impl BaseAbilityManager {
     pub fn new() -> Self {
         Self {
@@ -215,6 +224,37 @@ impl BaseAbilityManager {
             name,
             added: true,
             reason: String::new(),
+        }
+    }
+
+    pub(crate) fn tool_registration_state(&self, name: &str) -> ToolRegistrationState {
+        ToolRegistrationState {
+            card: self.tools.get(name).cloned(),
+            instance: self.tool_instances.get(name).cloned(),
+        }
+    }
+
+    pub(crate) fn set_tool_registration_state(
+        &mut self,
+        name: &str,
+        state: &ToolRegistrationState,
+    ) {
+        match &state.card {
+            Some(card) => {
+                self.tools.insert(name.to_owned(), card.clone());
+            }
+            None => {
+                self.tools.remove(name);
+            }
+        }
+        match &state.instance {
+            Some(instance) => {
+                self.tool_instances
+                    .insert(name.to_owned(), Arc::clone(instance));
+            }
+            None => {
+                self.tool_instances.remove(name);
+            }
         }
     }
 

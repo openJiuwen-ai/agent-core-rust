@@ -26,6 +26,8 @@ pub use crate::single_agent::llm_controller::{
 };
 #[cfg(feature = "llm_agent")]
 pub use crate::single_agent::rail::LLMAgentMemoryRail;
+#[cfg(feature = "memory-longterm")]
+pub use crate::single_agent::rail::ReActAgentMemoryRail;
 pub use crate::single_agent::react_agent::ReActAgent;
 // 随 `memory-external` 刀（§3.2 memory 组）：`MemoryRail` 的 provider 面即
 // `crate::memory::external::MemoryProvider`，与 `rail/mod.rs` 的 `mod` 门控同行。
@@ -61,10 +63,13 @@ pub use crate::single_agent::rail_writeback::{
 pub mod rail {
     #[cfg(feature = "llm_agent")]
     pub use crate::single_agent::rail::LLMAgentMemoryRail;
+    #[cfg(feature = "memory-longterm")]
+    pub use crate::single_agent::rail::ReActAgentMemoryRail;
     pub use crate::single_agent::rail::{
         fire_rail_event, AgentCallbackContext, AgentCallbackEvent, AgentCallbackFirer, AgentRail,
-        AgentRef, ForceFinishRequest, InvokeInputs, ModelCallInputs, RailError, RailExecutor,
-        RailOutcome, RetryRequest, SessionRef, ToolCallInputs, ToolCallInputsWithMeta,
+        AgentRef, ForceFinishRequest, InvocationContext, InvokeInputs, ModelCallInputs, RailError,
+        RailExecutor, RailOutcome, RetryRequest, SessionRef, ToolCallInputs,
+        ToolCallInputsWithMeta,
     };
 }
 pub mod skills {

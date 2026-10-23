@@ -13,7 +13,6 @@ fn main() {
           "role": "system"
         }
       ],
-      "mem_scope_id": "",
       "model_client_config": {
         "client_id": "sa_java_test",
         "client_provider": "OpenAI",

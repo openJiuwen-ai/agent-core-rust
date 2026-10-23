@@ -33,11 +33,14 @@
 //! subsystem cargo-tests without a real `Session`/`BaseAgent` — same pattern
 //! the 1a context-processor subsystem uses.
 
+use std::any::Any;
 use std::collections::HashMap;
+use std::sync::Arc;
 
 use async_trait::async_trait;
 use serde::{Deserialize, Serialize};
 
+use crate::common::exception::BaseError;
 use crate::single_agent::prompt_builder::PromptSection;
 use crate::tools::tool_card::{Tool, ToolCard};
 
@@ -48,12 +51,18 @@ use crate::tools::tool_card::{Tool, ToolCard};
 mod llm_agent_memory_rail;
 #[cfg(feature = "memory-external")]
 mod memory_rail;
+#[cfg(feature = "memory-longterm")]
+mod react_agent_memory_rail;
 mod tool_call_inputs_with_meta;
 
+#[cfg(feature = "llm_agent")]
+pub(crate) use llm_agent_memory_rail::LLMAgentMemoryInvocation;
 #[cfg(feature = "llm_agent")]
 pub use llm_agent_memory_rail::LLMAgentMemoryRail;
 #[cfg(feature = "memory-external")]
 pub use memory_rail::MemoryRail;
+#[cfg(feature = "memory-longterm")]
+pub use react_agent_memory_rail::ReActAgentMemoryRail;
 pub use tool_call_inputs_with_meta::ToolCallInputsWithMeta;
 
 // ---------------------------------------------------------------------------
@@ -80,6 +89,8 @@ pub enum AgentCallbackEvent {
     BeforeTaskIteration,
     /// Extra (no `AgentRail` hook): after a task-iteration step.
     AfterTaskIteration,
+    /// The invocation result is final, after all result-overriding callbacks.
+    InvokeCompleted,
 }
 
 // ---------------------------------------------------------------------------
@@ -112,6 +123,9 @@ impl EventInputs for InvokeInputs {}
 /// Data for BEFORE/AFTER_MODEL_CALL events.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct ModelCallInputs {
+    /// Messages for the current model request. A rail may mark injected
+    /// messages with `metadata.rail_transient = true`; core budget compaction
+    /// excludes those messages when saving durable conversation history.
     pub messages: Vec<serde_json::Value>,
     pub tools: Option<Vec<serde_json::Value>>,
     pub model_context: Option<serde_json::Value>,
@@ -280,21 +294,35 @@ impl crate::single_agent::rail::ModelContextRef for crate::context::model_contex
 // AgentCallbackContext
 // ---------------------------------------------------------------------------
 
+/// Stable request metadata and independent extension state for one invocation.
+///
+/// Clones share extension values through `Arc`, while new invocations start
+/// with empty state. Extension keys should be namespaced by their owner.
+#[derive(Clone, Default)]
+pub struct InvocationContext {
+    pub query: Option<String>,
+    pub conversation_id: Option<String>,
+    pub query_payload: Option<serde_json::Value>,
+    extensions: HashMap<String, Arc<dyn Any + Send + Sync>>,
+}
+
+impl InvocationContext {
+    pub fn insert<T: Any + Send + Sync>(&mut self, key: impl Into<String>, value: Arc<T>) {
+        self.extensions.insert(key.into(), value);
+    }
+
+    pub fn get<T: Any + Send + Sync>(&self, key: &str) -> Option<Arc<T>> {
+        self.extensions.get(key)?.clone().downcast().ok()
+    }
+}
+
 /// Unified context object passed to rail/callback hooks. Rust port of Java
 /// `AgentCallbackContext`.
 ///
-/// Mutability: Java's `@Data` class is mutable; rails and the executor mutate
-/// `retry_request`/`force_finish_request`/`exception`/`retry_attempt`. Rust
-/// holds the context behind `&mut` for the fire/retry/force-finish mutators
-/// and `&` for read-only hook invocation; the retry/force-finish fields are
-/// `Option<...>` swapped via `Option::take` in the `consume_*` methods.
-///
-/// The lifetime `'a` borrows the agent/session/context/steering references
-/// (Java holds them by reference too — they outlive the context).
-///
-/// `Debug` is hand-implemented (not derived) because the trait-object fields
-/// (`&dyn AgentRef` etc.) are not `Debug`; printing them as opaque refs is
-/// enough for diagnostics.
+/// Mutable rails can update event inputs, invocation extensions, retry and
+/// force-finish requests. Existing observational hooks receive a shared view.
+/// The lifetime `'a` borrows the agent/session/context/steering references.
+/// `Debug` is implemented manually because those trait objects are opaque.
 #[derive(Default)]
 pub struct AgentCallbackContext<'a> {
     pub agent: Option<&'a dyn AgentRef>,
@@ -309,9 +337,13 @@ pub struct AgentCallbackContext<'a> {
     pub context: Option<&'a dyn ModelContextRef>,
     /// Cross-rail communication map.
     pub extra: HashMap<String, serde_json::Value>,
+    /// Stable metadata and rail-owned state, separate from per-event inputs.
+    pub invocation: InvocationContext,
     /// Typed state owned by one invocation. Hosts may share this across that
     /// invocation's callbacks; it is never a process-wide or per-user cache.
     pub invocation_state: Option<std::sync::Arc<dyn std::any::Any + Send + Sync>>,
+    /// First callback failure awaiting consumption by the invoking host.
+    pub callback_error: Option<BaseError>,
     pub exception: Option<String>,
     pub retry_attempt: u32,
     /// Pending retry request (set by `request_retry`, cleared by
@@ -370,6 +402,16 @@ impl<'a> AgentCallbackContext<'a> {
         if let Some(f) = firer {
             f.fire_callback_event(event, self).await;
         }
+    }
+
+    /// Dispatch an event and propagate a rail failure to the invoking host.
+    pub async fn fire_checked(
+        &mut self,
+        event: AgentCallbackEvent,
+        firer: Option<&dyn AgentCallbackFirer>,
+    ) -> Result<(), BaseError> {
+        self.fire(event, firer).await;
+        self.callback_error.take().map_or(Ok(()), Err)
     }
 
     /// Request the wrapped rail method to retry once more.
@@ -507,6 +549,22 @@ pub trait AgentRail: Send + Sync {
     /// Lifecycle hook invoked on unregistration. Mirrors Java `uninit(agent)`.
     fn uninit(&mut self, _agent: &dyn AgentRef) {}
 
+    /// Mutable native hook entry point. Existing immutable hooks retain their
+    /// behavior through this default implementation.
+    async fn fire_mut(
+        &self,
+        event: AgentCallbackEvent,
+        ctx: &mut AgentCallbackContext<'_>,
+    ) -> Result<(), BaseError> {
+        fire_rail_event(self, event, ctx).await;
+        Ok(())
+    }
+
+    /// Wait for background work owned by this rail.
+    async fn drain(&self) -> Result<(), BaseError> {
+        Ok(())
+    }
+
     async fn before_invoke(&self, _ctx: &AgentCallbackContext<'_>) {}
     async fn after_invoke(&self, _ctx: &AgentCallbackContext<'_>) {}
     async fn before_model_call(&self, _ctx: &AgentCallbackContext<'_>) {}
@@ -515,6 +573,7 @@ pub trait AgentRail: Send + Sync {
     async fn before_tool_call(&self, _ctx: &AgentCallbackContext<'_>) {}
     async fn after_tool_call(&self, _ctx: &AgentCallbackContext<'_>) {}
     async fn on_tool_exception(&self, _ctx: &AgentCallbackContext<'_>) {}
+    async fn on_invoke_completed(&self, _ctx: &AgentCallbackContext<'_>) {}
 }
 
 /// Dispatch a callback event to the matching rail hook.
@@ -523,8 +582,8 @@ pub trait AgentRail: Send + Sync {
 /// chain: instead of building a `Map<Event, Consumer>` via reflection, the
 /// event is matched directly to the trait method. `TaskIteration` events
 /// have no hook (Java `EVENT_METHOD_MAP` omits them) → no-op.
-pub async fn fire_rail_event(
-    rail: &dyn AgentRail,
+pub async fn fire_rail_event<R: AgentRail + ?Sized>(
+    rail: &R,
     event: AgentCallbackEvent,
     ctx: &AgentCallbackContext<'_>,
 ) {
@@ -537,6 +596,7 @@ pub async fn fire_rail_event(
         AgentCallbackEvent::BeforeToolCall => rail.before_tool_call(ctx).await,
         AgentCallbackEvent::AfterToolCall => rail.after_tool_call(ctx).await,
         AgentCallbackEvent::OnToolException => rail.on_tool_exception(ctx).await,
+        AgentCallbackEvent::InvokeCompleted => rail.on_invoke_completed(ctx).await,
         AgentCallbackEvent::BeforeTaskIteration | AgentCallbackEvent::AfterTaskIteration => {}
     }
 }
@@ -712,6 +772,55 @@ mod tests {
     use std::sync::Mutex;
 
     use super::*;
+
+    #[test]
+    fn invocation_extensions_are_keyed_typed_and_isolated_between_requests() {
+        let mut invocation = InvocationContext::default();
+        let state = Arc::new(Mutex::new(1usize));
+        invocation.insert("test.first", state.clone());
+        invocation.insert("test.second", Arc::new("independent".to_string()));
+        let cloned = invocation.clone();
+        assert!(Arc::ptr_eq(
+            &cloned.get::<Mutex<usize>>("test.first").unwrap(),
+            &state
+        ));
+        *state.lock().unwrap() = 2;
+        assert_eq!(
+            *cloned
+                .get::<Mutex<usize>>("test.first")
+                .unwrap()
+                .lock()
+                .unwrap(),
+            2
+        );
+        assert_eq!(
+            invocation.get::<String>("test.second").unwrap().as_str(),
+            "independent"
+        );
+        assert!(invocation.get::<String>("test.first").is_none());
+        assert!(InvocationContext::default()
+            .get::<Mutex<usize>>("test.first")
+            .is_none());
+    }
+
+    #[tokio::test]
+    async fn mutable_dispatch_preserves_completed_hook_compatibility() {
+        struct CompletionRail(Arc<Mutex<Vec<serde_json::Value>>>);
+        #[async_trait]
+        impl AgentRail for CompletionRail {
+            async fn on_invoke_completed(&self, ctx: &AgentCallbackContext<'_>) {
+                self.0.lock().unwrap().push(ctx.inputs.clone());
+            }
+        }
+        let results = Arc::new(Mutex::new(Vec::new()));
+        let rail = CompletionRail(results.clone());
+        let mut ctx = AgentCallbackContext::new();
+        ctx.inputs = serde_json::json!({"result": "final result"});
+        rail.fire_mut(AgentCallbackEvent::InvokeCompleted, &mut ctx)
+            .await
+            .unwrap();
+        assert_eq!(results.lock().unwrap().as_slice(), &[ctx.inputs]);
+    }
 
     /// A rail that records the events it receives.
     struct RecordingRail {

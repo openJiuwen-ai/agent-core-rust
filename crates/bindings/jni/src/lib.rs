@@ -4,9 +4,11 @@
 //! loadable by the JVM. Java classes in `com.openjiuwen.jni` declare
 //! native methods that are registered via `JNI_OnLoad`.
 
+mod agent_memory;
 mod controller_agent;
 mod duplex_react_agent;
 mod helpers;
+mod jni_agent_lifecycle;
 mod jni_a2a;
 mod jni_agent_session;
 mod jni_agent_team_runtime;
@@ -44,7 +46,9 @@ mod jni_task_scheduler;
 mod jni_token_counter;
 mod jni_workflow;
 mod llm_agent;
+mod long_term_memory;
 mod react_agent;
+mod react_memory_rail;
 
 use std::sync::atomic::{AtomicPtr, Ordering};
 
@@ -91,6 +95,8 @@ pub extern "system" fn JNI_OnLoad(
 
     react_agent::register_react_agent_methods(&mut env);
     llm_agent::register_llm_agent_methods(&mut env);
+    long_term_memory::register_long_term_memory_methods(&mut env);
+    react_memory_rail::register_react_agent_memory_rail_methods(&mut env);
     controller_agent::register_controller_agent_methods(&mut env);
     duplex_react_agent::register_duplex_react_agent_methods(&mut env);
     jni_sysop::register_sysop_methods(&mut env);

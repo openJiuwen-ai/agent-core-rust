@@ -14,8 +14,6 @@ use crate::models::model_request_config::{ModelClientConfig, ModelRequestConfig}
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct ReActAgentConfig {
     #[serde(default)]
-    pub mem_scope_id: String,
-    #[serde(default)]
     pub model_name: String,
     #[serde(default = "default_model_provider")]
     pub model_provider: String,
@@ -68,7 +66,6 @@ fn default_prompt_mode() -> String {
 impl ReActAgentConfig {
     pub fn new() -> Self {
         Self {
-            mem_scope_id: String::new(),
             model_name: String::new(),
             model_provider: default_model_provider(),
             api_key: String::new(),
@@ -214,13 +211,6 @@ impl ReActAgentConfig {
         self
     }
 
-    /// Set the memory scope identifier. Mirrors java
-    /// `configureMemScope(memScopeId)`.
-    pub fn configure_mem_scope(&mut self, mem_scope_id: &str) -> &mut Self {
-        self.mem_scope_id = mem_scope_id.to_string();
-        self
-    }
-
     /// Configure additional headers sent with each LLM request. Mirrors java
     /// `configureCustomHeaders(Map)` (gold ReActAgentConfig.java:237-253):
     /// java stores the headers on `customHeaders` AND, when a model client
@@ -303,7 +293,6 @@ mod tests {
         assert_eq!(c.model_provider, "openai");
         assert_eq!(c.max_iterations, 5);
         assert_eq!(c.prompt_mode, "full");
-        assert_eq!(c.mem_scope_id, "");
     }
 
     #[test]
@@ -323,7 +312,6 @@ mod tests {
         c.configure_model("gpt-4o")
             .configure_model_provider("openai", "key", "https://api")
             .configure_prompt("tpl")
-            .configure_mem_scope("scope-1")
             .configure_prompt_mode("min")
             .configure_max_iterations(10);
         assert_eq!(c.model_name, "gpt-4o");
@@ -331,7 +319,6 @@ mod tests {
         assert_eq!(c.api_key, "key");
         assert_eq!(c.api_base, "https://api");
         assert_eq!(c.prompt_template_name, "tpl");
-        assert_eq!(c.mem_scope_id, "scope-1");
         assert_eq!(c.prompt_mode, "min");
         assert_eq!(c.max_iterations, 10);
     }
