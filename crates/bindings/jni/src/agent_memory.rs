@@ -11,28 +11,9 @@ use openjiuwen_core::store::{EmbeddingConfig, OpenAiCompatibleEmbedding};
 use serde::Deserialize;
 use serde_json::{json, Value};
 
-#[derive(Clone, Copy, Debug, Default, Deserialize, PartialEq, Eq)]
-#[serde(rename_all = "snake_case")]
-pub(crate) enum MemoryAssembly {
-    #[default]
-    Direct,
-    Rail,
-}
-
-impl MemoryAssembly {
-    pub(crate) fn as_str(self) -> &'static str {
-        match self {
-            Self::Direct => "direct",
-            Self::Rail => "rail",
-        }
-    }
-}
-
 #[derive(Deserialize)]
 pub(crate) struct MemoryConfig {
     pub(crate) sqlite_path: String,
-    #[serde(default)]
-    pub(crate) assembly_mode: MemoryAssembly,
     /// 缺省时仅持久化变量和消息，不创建 embedding 客户端。
     #[serde(default)]
     pub(crate) embedding: Option<EmbeddingSettings>,

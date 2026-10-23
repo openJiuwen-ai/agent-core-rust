@@ -12,20 +12,6 @@
 // —— 核心 5 类（平铺）——
 pub use crate::common::constants::{ControllerType, TaskType};
 pub use crate::single_agent::base::BaseAgent;
-#[cfg(feature = "llm_agent")]
-pub use crate::single_agent::llm_agent::{create_llm_agent, LLMAgent};
-#[cfg(feature = "llm_agent")]
-pub use crate::single_agent::llm_agent_config::{
-    create_llm_agent_config, LLMAgentConfig, LLMConstrainConfig, LLMPluginSchema, LLMWorkflowSchema,
-};
-#[cfg(feature = "llm_agent")]
-pub use crate::single_agent::llm_agent_memory::LLMAgentMemory;
-#[cfg(feature = "llm_agent")]
-pub use crate::single_agent::llm_controller::{
-    LLMAgentWorkflow, LLMController, LLMTask, LLMWorkflowOutput, TaskInterruptionState,
-};
-#[cfg(feature = "llm_agent")]
-pub use crate::single_agent::rail::LLMAgentMemoryRail;
 #[cfg(feature = "memory-longterm")]
 pub use crate::single_agent::rail::ReActAgentMemoryRail;
 pub use crate::single_agent::react_agent::ReActAgent;
@@ -61,8 +47,6 @@ pub use crate::single_agent::rail_writeback::{
 
 // —— 保留分组的两组 ——
 pub mod rail {
-    #[cfg(feature = "llm_agent")]
-    pub use crate::single_agent::rail::LLMAgentMemoryRail;
     #[cfg(feature = "memory-longterm")]
     pub use crate::single_agent::rail::ReActAgentMemoryRail;
     pub use crate::single_agent::rail::{

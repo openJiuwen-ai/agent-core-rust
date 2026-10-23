@@ -47,18 +47,12 @@ use crate::tools::tool_card::{Tool, ToolCard};
 // 随 `memory-external` 刀（§3.2）：本 rail 的构造子收 `Arc<dyn MemoryProvider>`，
 // 而该 trait 在 `crate::memory::external`（即 `memory-external` 刀）。关刀后
 // `MemoryRail` 整块出图（L0 无 memory，故无此 rail）。
-#[cfg(feature = "llm_agent")]
-mod llm_agent_memory_rail;
 #[cfg(feature = "memory-external")]
 mod memory_rail;
 #[cfg(feature = "memory-longterm")]
 mod react_agent_memory_rail;
 mod tool_call_inputs_with_meta;
 
-#[cfg(feature = "llm_agent")]
-pub(crate) use llm_agent_memory_rail::LLMAgentMemoryInvocation;
-#[cfg(feature = "llm_agent")]
-pub use llm_agent_memory_rail::LLMAgentMemoryRail;
 #[cfg(feature = "memory-external")]
 pub use memory_rail::MemoryRail;
 #[cfg(feature = "memory-longterm")]
@@ -507,13 +501,6 @@ impl<'a> AgentCallbackContext<'a> {
 /// steering). The [`RailExecutor`] awaits each.
 #[async_trait]
 pub trait AgentRail: Send + Sync {
-    /// Identify the application agent's memory rail without string tags or
-    /// unchecked downcasts. Other rails keep the default implementation.
-    #[cfg(feature = "llm_agent")]
-    fn as_llm_agent_memory_rail(&self) -> Option<&LLMAgentMemoryRail> {
-        None
-    }
-
     /// Priority — higher runs first on execute. Mirrors Java `priority` (default 50).
     fn priority(&self) -> i32 {
         50

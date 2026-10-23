@@ -1,7 +1,6 @@
 //! Long-term memory for `ReActAgent`, implemented as a standalone rail.
 //!
-//! This module intentionally does not reuse the `LLMAgent` memory adapter or
-//! its rail. The rail owns request scope, recall, prompt injection and writes.
+//! The rail owns request scope, recall, prompt injection and writes.
 
 use std::collections::BTreeMap;
 use std::future::Future;

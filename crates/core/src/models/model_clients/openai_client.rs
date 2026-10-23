@@ -193,9 +193,8 @@ impl OpenAIModelClient {
             }
         }
 
-        // Python's optional sampling fields are absent when configured as None.
-        // LLMAgent preserves that intent as null extras because the shared
-        // Java-compatible request config uses non-optional numeric fields.
+        // Optional sampling fields are absent when configured as null.
+        // The shared request config can still carry those keys as JSON null.
         for name in ["temperature", "top_p"] {
             if body.get(name).is_some_and(serde_json::Value::is_null) {
                 body.as_object_mut()

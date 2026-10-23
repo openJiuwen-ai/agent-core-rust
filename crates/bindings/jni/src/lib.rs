@@ -45,7 +45,6 @@ mod jni_task_manager;
 mod jni_task_scheduler;
 mod jni_token_counter;
 mod jni_workflow;
-mod llm_agent;
 mod long_term_memory;
 mod react_agent;
 mod react_memory_rail;
@@ -94,7 +93,6 @@ pub extern "system" fn JNI_OnLoad(
     helpers::cache_class_loader(&mut env);
 
     react_agent::register_react_agent_methods(&mut env);
-    llm_agent::register_llm_agent_methods(&mut env);
     long_term_memory::register_long_term_memory_methods(&mut env);
     react_memory_rail::register_react_agent_memory_rail_methods(&mut env);
     controller_agent::register_controller_agent_methods(&mut env);
