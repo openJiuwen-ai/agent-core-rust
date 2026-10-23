@@ -2,22 +2,69 @@ use jni::objects::{JClass, JObject, JString};
 use jni::sys::{jint, jlong, jstring};
 use jni::JNIEnv;
 
-use openjiuwen_core::tools::ToolCard;
-use openjiuwen_core::session::create_agent_session;
 use openjiuwen_core::agents::AgentCard;
 use openjiuwen_core::agents::BaseAgent;
 use openjiuwen_core::agents::ReActAgent;
 use openjiuwen_core::agents::ReActAgentConfig;
+use openjiuwen_core::common::exception::{build_error, BaseError, StatusCode};
+use openjiuwen_core::session::create_agent_session;
+use openjiuwen_core::tools::ToolCard;
 
 use crate::helpers::*;
 use crate::jni_callback_rail::JniCallbackRail;
 use crate::jni_callback_tool::JniCallbackTool;
 use crate::jni_stream_callback::JniStreamCallback;
 use openjiuwen_core::duplexagent::agent_registry::{
-    get_react_agent, register_react_agent, remove_react_agent,
+    get_react_agent_instance, register_react_agent, take_react_agent_instance,
 };
 
 const CLASS_PATH: &str = "com/openjiuwen/jni/JniReActAgent";
+
+fn config_error(message: &str) -> BaseError {
+    build_error(StatusCode::ConfigError, message)
+}
+
+fn agent_response(env: &mut JNIEnv, result: Result<serde_json::Value, BaseError>) -> jstring {
+    if env.exception_check().unwrap_or(false) {
+        let _ = env.exception_clear();
+        return jni_error_json(env, "Agent JNI argument conversion failed", 120100);
+    }
+    let value = result.unwrap_or_else(|error| {
+        serde_json::json!({"code":error.code(), "status":error.status().name(),
+            "message":error.message(), "result_type":"error"})
+    });
+    new_jstring(env, &value.to_string())
+}
+
+fn parse_invoke_inputs(
+    raw: &str,
+    conversation: Option<String>,
+) -> Result<serde_json::Value, BaseError> {
+    let mut inputs: serde_json::Value =
+        serde_json::from_str(raw).map_err(|_| config_error("Invalid invoke inputs JSON"))?;
+    let fields = inputs
+        .as_object_mut()
+        .ok_or_else(|| config_error("Invoke inputs must be an object"))?;
+    if let Some(conversation) = conversation {
+        fields.insert(
+            "conversation_id".into(),
+            serde_json::Value::String(conversation),
+        );
+    }
+    Ok(inputs)
+}
+
+fn drain_and_cleanup_agent(handle: &std::sync::Arc<tokio::sync::Mutex<ReActAgent>>, reason: &str) {
+    let result =
+        crate::TOKIO_RUNTIME.block_on(async { handle.lock().await.wait_for_rails().await });
+    if let Err(error) = result {
+        log::error!(
+            "ReActAgent rail drain failed during {reason}: {}",
+            error.message()
+        );
+    }
+    crate::jni_agent_lifecycle::run_agent_cleanups(handle);
+}
 
 pub fn register_react_agent_methods(env: &mut JNIEnv) {
     let methods = [
@@ -65,6 +112,11 @@ pub fn register_react_agent_methods(env: &mut JNIEnv) {
             fn_ptr: native_unregister_callback as *mut std::ffi::c_void,
         },
         jni::NativeMethod {
+            name: jni::strings::JNIString::from("waitForRails"),
+            sig: jni::strings::JNIString::from("()V"),
+            fn_ptr: native_wait_for_rails as *mut std::ffi::c_void,
+        },
+        jni::NativeMethod {
             name: jni::strings::JNIString::from("destroy"),
             sig: jni::strings::JNIString::from("()V"),
             fn_ptr: native_destroy as *mut std::ffi::c_void,
@@ -90,8 +142,20 @@ pub fn register_react_agent_methods(env: &mut JNIEnv) {
         .unwrap_or_else(|e| log::error!("Failed to register ReActAgent native methods: {}", e));
 }
 
-fn get_agent_id_from_obj(env: &mut JNIEnv, obj: &JObject) -> String {
+pub(crate) fn get_agent_id_from_obj(env: &mut JNIEnv, obj: &JObject) -> String {
     get_field_string(env, obj, "agentId")
+}
+
+pub(crate) fn get_agent_instance_id_from_obj(env: &mut JNIEnv, obj: &JObject) -> String {
+    get_field_string(env, obj, "instanceId")
+}
+
+fn get_react_agent_from_obj(
+    env: &mut JNIEnv,
+    obj: &JObject,
+) -> Option<std::sync::Arc<tokio::sync::Mutex<ReActAgent>>> {
+    let instance_id = get_agent_instance_id_from_obj(env, obj);
+    get_react_agent_instance(&instance_id)
 }
 
 #[no_mangle]
@@ -109,32 +173,41 @@ pub extern "system" fn native_create(
     let card = AgentCard::new(&id_str, &name_str, &desc_str);
     let agent = ReActAgent::new(card);
     let agent_id = agent.card().id().to_string();
-    register_react_agent(&agent_id, agent);
-
-    new_jstring(&mut env, &agent_id)
+    match register_react_agent(&agent_id, agent) {
+        Ok((instance_id, _)) => new_jstring(&mut env, &instance_id),
+        Err(()) => {
+            let _ = env.throw_new(
+                "java/lang/IllegalStateException",
+                format!("ReActAgent id is already registered: {agent_id}"),
+            );
+            new_jstring(&mut env, "")
+        }
+    }
 }
 
 #[no_mangle]
 pub extern "system" fn native_configure(mut env: JNIEnv, obj: JObject, config_json: JString) {
-    let agent_id = get_agent_id_from_obj(&mut env, &obj);
+    let instance_id = get_agent_instance_id_from_obj(&mut env, &obj);
     let config_str = extract_jstring(&mut env, config_json);
 
-    let agent_arc = get_react_agent(&agent_id);
+    let agent_arc = get_react_agent_instance(&instance_id);
     if agent_arc.is_none() {
-        log::error!("Agent {} not found in registry", agent_id);
+        log::error!("ReActAgent instance {} not found in registry", instance_id);
         return;
     }
 
-    let config_result: Result<ReActAgentConfig, _> = serde_json::from_str(&config_str);
-    match config_result {
-        Ok(config) => {
-            let agent_arc = agent_arc.unwrap();
-            let mut agent = agent_arc.blocking_lock();
-            agent.configure(config);
-        }
-        Err(e) => {
-            log::error!("Failed to parse config JSON: {}", e);
-        }
+    let result = crate::TOKIO_RUNTIME.block_on(async {
+        let agent_arc = agent_arc.unwrap();
+        let mut agent = agent_arc.lock().await;
+        let value: serde_json::Value = serde_json::from_str(&config_str)
+            .map_err(|_| config_error("Invalid ReActAgent config JSON"))?;
+        let config: ReActAgentConfig = serde_json::from_value(value)
+            .map_err(|_| config_error("Invalid ReActAgent configuration fields"))?;
+        agent.configure(config);
+        Ok::<_, BaseError>(())
+    });
+    if let Err(error) = result {
+        log::error!("Failed to configure ReActAgent: {}", error.message());
     }
 }
 
@@ -149,28 +222,25 @@ pub extern "system" fn native_invoke(
     let inputs_str = extract_jstring(&mut env, inputs_json);
     let conv_id_str = extract_optional_jstring(&mut env, conversation_id);
 
-    let agent_arc = get_react_agent(&agent_id);
+    let agent_arc = get_react_agent_from_obj(&mut env, &obj);
     if agent_arc.is_none() {
         return jni_error_json(&mut env, &format!("Agent {} not found", agent_id), 120100);
     }
 
-    let inputs_value: serde_json::Value = serde_json::from_str(&inputs_str)
-        .unwrap_or(serde_json::Value::Object(serde_json::Map::new()));
-    let query = inputs_value
-        .get("query")
-        .and_then(|q| q.as_str())
-        .unwrap_or("")
-        .to_string();
+    let inputs = match parse_invoke_inputs(&inputs_str, conv_id_str) {
+        Ok(inputs) => inputs,
+        Err(error) => return agent_response(&mut env, Err(error)),
+    };
 
     let result = crate::TOKIO_RUNTIME.block_on(async {
         let agent_arc = agent_arc.unwrap();
         let mut agent = agent_arc.lock().await;
 
-        let mut session = create_agent_session(conv_id_str.as_deref(), Some(&agent_id));
-        agent.react_loop_invoke(&mut session, &query).await
+        // Preserve request identity for the native invocation and its rails.
+        agent.invoke(inputs, None).await
     });
 
-    jni_result_or_error(&mut env, result)
+    agent_response(&mut env, result)
 }
 
 #[no_mangle]
@@ -184,13 +254,19 @@ pub extern "system" fn native_stream(
     let inputs_str = extract_jstring(&mut env, inputs_json);
     let conv_id_str = extract_optional_jstring(&mut env, conversation_id);
 
-    let agent_arc = get_react_agent(&agent_id);
+    let agent_arc = get_react_agent_from_obj(&mut env, &obj);
     if agent_arc.is_none() {
         return jni_error_json(&mut env, &format!("Agent {} not found", agent_id), 120100);
     }
 
-    let inputs_value: serde_json::Value = serde_json::from_str(&inputs_str)
-        .unwrap_or(serde_json::Value::Object(serde_json::Map::new()));
+    let inputs_value = match parse_invoke_inputs(&inputs_str, conv_id_str) {
+        Ok(inputs) => inputs,
+        Err(error) => return agent_response(&mut env, Err(error)),
+    };
+    let conv_id_str = inputs_value
+        .get("conversation_id")
+        .and_then(|value| value.as_str())
+        .map(str::to_owned);
     let query = inputs_value
         .get("query")
         .and_then(|q| q.as_str())
@@ -208,10 +284,14 @@ pub extern "system" fn native_stream(
 
         let query_clone = query.clone();
         let agent_arc_clone = agent_arc.clone();
+        let mut invocation = openjiuwen_core::agents::rail::InvocationContext::default();
+        invocation.query_payload = Some(inputs_value);
 
         let agent_task = tokio::spawn(async move {
             let mut agent = agent_arc_clone.lock().await;
-            let _ = agent.react_loop_stream(&mut session, &query_clone).await;
+            let _ = agent
+                .react_loop_stream_with_context(&mut session, &query_clone, invocation)
+                .await;
         });
 
         use futures::StreamExt;
@@ -235,7 +315,7 @@ pub extern "system" fn native_stream(
         Ok(serde_json::Value::Array(chunks))
     });
 
-    jni_result_or_error(&mut env, result)
+    agent_response(&mut env, result)
 }
 
 /// True streaming variant: invokes `JniStreamCallback.onChunk(type, payloadJson)`
@@ -254,7 +334,7 @@ pub extern "system" fn native_stream_cb(
     let inputs_str = extract_jstring(&mut env, inputs_json);
     let conv_id_str = extract_optional_jstring(&mut env, conversation_id);
 
-    let agent_arc = get_react_agent(&agent_id);
+    let agent_arc = get_react_agent_from_obj(&mut env, &obj);
     if agent_arc.is_none() {
         return jni_error_json(&mut env, &format!("Agent {} not found", agent_id), 120100);
     }
@@ -273,8 +353,14 @@ pub extern "system" fn native_stream_cb(
     };
     let stream_cb = JniStreamCallback::new(cb_ref);
 
-    let inputs_value: serde_json::Value = serde_json::from_str(&inputs_str)
-        .unwrap_or(serde_json::Value::Object(serde_json::Map::new()));
+    let inputs_value = match parse_invoke_inputs(&inputs_str, conv_id_str) {
+        Ok(inputs) => inputs,
+        Err(error) => return agent_response(&mut env, Err(error)),
+    };
+    let conv_id_str = inputs_value
+        .get("conversation_id")
+        .and_then(|value| value.as_str())
+        .map(str::to_owned);
     let query = inputs_value
         .get("query")
         .and_then(|q| q.as_str())
@@ -292,13 +378,17 @@ pub extern "system" fn native_stream_cb(
 
         let query_clone = query.clone();
         let agent_arc_clone = agent_arc.clone();
+        let mut invocation = openjiuwen_core::agents::rail::InvocationContext::default();
+        invocation.query_payload = Some(inputs_value);
 
         // Run the ReAct loop on a worker task; it writes OutputSchema chunks
         // into the session's stream channel as they arrive (LLM tokens, tool
         // calls/results, reasoning, usage, final answer).
         let agent_task = tokio::spawn(async move {
             let mut agent = agent_arc_clone.lock().await;
-            let _ = agent.react_loop_stream(&mut session, &query_clone).await;
+            let _ = agent
+                .react_loop_stream_with_context(&mut session, &query_clone, invocation)
+                .await;
         });
 
         // Consume the channel on this thread and push each chunk straight to
@@ -323,13 +413,12 @@ pub extern "system" fn native_stream_cb(
         Ok(serde_json::json!({ "result_type": "streamed", "output": "" }))
     });
 
-    jni_result_or_error(&mut env, result)
+    agent_response(&mut env, result)
 }
 
 #[no_mangle]
 pub extern "system" fn native_get_card(mut env: JNIEnv, obj: JObject) -> jstring {
-    let agent_id = get_agent_id_from_obj(&mut env, &obj);
-    let agent_arc = get_react_agent(&agent_id);
+    let agent_arc = get_react_agent_from_obj(&mut env, &obj);
 
     if agent_arc.is_none() {
         return new_jstring(&mut env, "{}");
@@ -351,10 +440,11 @@ pub extern "system" fn native_get_card(mut env: JNIEnv, obj: JObject) -> jstring
 /// Register a Java `Consumer<AgentCallbackContext>` as a Rust `AgentRail`.
 ///
 /// Java calls `jniAgent.registerCallback(eventOrdinal, callback, priority)`
-/// where `eventOrdinal` is `AgentCallbackEvent.ordinal()` (0=BEFORE_INVOKE,
-/// ..., 7=BEFORE_TOOL_CALL, 8=AFTER_TOOL_CALL, 9=ON_TOOL_EXCEPTION per the
-/// Java enum order). We wrap the callback in a `JniCallbackRail` bound to
-/// the matching Rust `AgentCallbackEvent` and call `register_rail`.
+/// where `eventOrdinal` is the Java enum ordinal. Keep this mapping explicit:
+/// Java currently exposes 10 events (0..9), while Rust also has the internal
+/// `InvokeCompleted` internal lifecycle event. Java cannot register it;
+/// unknown ordinals are rejected below. Valid
+/// callbacks are wrapped in a `JniCallbackRail` and registered generically.
 #[no_mangle]
 pub extern "system" fn native_register_callback(
     mut env: JNIEnv,
@@ -365,7 +455,7 @@ pub extern "system" fn native_register_callback(
 ) -> jlong {
     use openjiuwen_core::agents::rail::AgentCallbackEvent;
 
-    let agent_id = get_agent_id_from_obj(&mut env, &obj);
+    let instance_id = get_agent_instance_id_from_obj(&mut env, &obj);
     let event = match event_ordinal {
         0 => AgentCallbackEvent::BeforeInvoke,
         1 => AgentCallbackEvent::AfterInvoke,
@@ -404,9 +494,12 @@ pub extern "system" fn native_register_callback(
         None,
     );
 
-    let agent_arc = get_react_agent(&agent_id);
+    let agent_arc = get_react_agent_instance(&instance_id);
     if agent_arc.is_none() {
-        log::warn!("registerCallback: agent {} not found in registry", agent_id);
+        log::warn!(
+            "registerCallback: agent instance {} not found in registry",
+            instance_id
+        );
         return 0;
     }
     let agent_arc = agent_arc.unwrap();
@@ -419,8 +512,7 @@ pub extern "system" fn native_register_callback(
     // moving a Box does not change the heap allocation it points at.
     let rail_box: Box<dyn openjiuwen_core::agents::rail::AgentRail> = Box::new(rail);
     let key = (&*rail_box as &dyn openjiuwen_core::agents::rail::AgentRail
-        as *const dyn openjiuwen_core::agents::rail::AgentRail
-        as *const ()) as usize;
+        as *const dyn openjiuwen_core::agents::rail::AgentRail as *const ()) as usize;
 
     let result = crate::TOKIO_RUNTIME.block_on(async {
         let mut agent = agent_arc.lock().await;
@@ -440,19 +532,18 @@ pub extern "system" fn native_register_callback(
 /// removes the rail from the manager, runs `uninit`, and drops its tools /
 /// prompt sections. A key of 0 (registration failed) is ignored.
 #[no_mangle]
-pub extern "system" fn native_unregister_callback(
-    mut env: JNIEnv,
-    obj: JObject,
-    key: jlong,
-) {
+pub extern "system" fn native_unregister_callback(mut env: JNIEnv, obj: JObject, key: jlong) {
     if key <= 0 {
         return;
     }
-    let agent_id = get_agent_id_from_obj(&mut env, &obj);
-    let agent_arc = match get_react_agent(&agent_id) {
+    let instance_id = get_agent_instance_id_from_obj(&mut env, &obj);
+    let agent_arc = match get_react_agent_instance(&instance_id) {
         Some(arc) => arc,
         None => {
-            log::warn!("unregisterCallback: agent {} not found in registry", agent_id);
+            log::warn!(
+                "unregisterCallback: agent instance {} not found in registry",
+                instance_id
+            );
             return;
         }
     };
@@ -463,9 +554,32 @@ pub extern "system" fn native_unregister_callback(
 }
 
 #[no_mangle]
+pub extern "system" fn native_wait_for_rails(mut env: JNIEnv, obj: JObject) {
+    let instance_id = get_agent_instance_id_from_obj(&mut env, &obj);
+    let Some(agent_arc) = get_react_agent_instance(&instance_id) else {
+        let _ = env.throw_new(
+            "java/lang/IllegalStateException",
+            format!("Agent instance {instance_id} not found"),
+        );
+        return;
+    };
+
+    let result =
+        crate::TOKIO_RUNTIME.block_on(async { agent_arc.lock().await.wait_for_rails().await });
+    if let Err(error) = result {
+        let _ = env.throw_new(
+            "java/lang/IllegalStateException",
+            format!("Failed to wait for ReActAgent rails: {}", error.message()),
+        );
+    }
+}
+
+#[no_mangle]
 pub extern "system" fn native_destroy(mut env: JNIEnv, obj: JObject) {
-    let agent_id = get_agent_id_from_obj(&mut env, &obj);
-    remove_react_agent(&agent_id);
+    let instance_id = get_agent_instance_id_from_obj(&mut env, &obj);
+    if let Some(handle) = take_react_agent_instance(&instance_id) {
+        drain_and_cleanup_agent(&handle, "destroy");
+    }
 }
 
 #[no_mangle]
@@ -474,12 +588,16 @@ pub extern "system" fn native_add_tool(
     obj: JObject,
     tool_card_json: JString,
 ) -> jstring {
-    let agent_id = get_agent_id_from_obj(&mut env, &obj);
+    let instance_id = get_agent_instance_id_from_obj(&mut env, &obj);
     let tc_str = extract_jstring(&mut env, tool_card_json);
 
-    let agent_arc = get_react_agent(&agent_id);
+    let agent_arc = get_react_agent_instance(&instance_id);
     if agent_arc.is_none() {
-        return jni_error_json(&mut env, &format!("Agent {} not found", agent_id), 120100);
+        return jni_error_json(
+            &mut env,
+            &format!("Agent instance {} not found", instance_id),
+            120100,
+        );
     }
 
     let tc_value: serde_json::Value =
@@ -519,17 +637,16 @@ pub extern "system" fn native_add_tool(
 /// is unregistered: the Java side drops the card from its own ability manager
 /// and this drops the Rust copy so the LLM no longer sees it.
 #[no_mangle]
-pub extern "system" fn native_remove_tool(
-    mut env: JNIEnv,
-    obj: JObject,
-    tool_name: JString,
-) {
-    let agent_id = get_agent_id_from_obj(&mut env, &obj);
+pub extern "system" fn native_remove_tool(mut env: JNIEnv, obj: JObject, tool_name: JString) {
+    let instance_id = get_agent_instance_id_from_obj(&mut env, &obj);
     let name = extract_jstring(&mut env, tool_name);
-    let agent_arc = match get_react_agent(&agent_id) {
+    let agent_arc = match get_react_agent_instance(&instance_id) {
         Some(arc) => arc,
         None => {
-            log::warn!("removeTool: agent {} not found in registry", agent_id);
+            log::warn!(
+                "removeTool: agent instance {} not found in registry",
+                instance_id
+            );
             return;
         }
     };
@@ -544,12 +661,16 @@ pub extern "system" fn native_add_callback_tool(
     callback: JObject,
     tool_card_json: JString,
 ) -> jstring {
-    let agent_id = get_agent_id_from_obj(&mut env, &obj);
+    let instance_id = get_agent_instance_id_from_obj(&mut env, &obj);
     let tc_str = extract_jstring(&mut env, tool_card_json);
 
-    let agent_arc = get_react_agent(&agent_id);
+    let agent_arc = get_react_agent_instance(&instance_id);
     if agent_arc.is_none() {
-        return jni_error_json(&mut env, &format!("Agent {} not found", agent_id), 120100);
+        return jni_error_json(
+            &mut env,
+            &format!("Agent instance {} not found", instance_id),
+            120100,
+        );
     }
 
     let tc_value: serde_json::Value =
@@ -597,5 +718,29 @@ pub extern "system" fn native_add_callback_tool(
                 182100,
             )
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn invoke_inputs_preserve_rail_metadata_and_fallback_conversation_id() {
+        let value = parse_invoke_inputs(
+            r#"{"query":"hello","metadata":{"tenant":"alice"},"conversation_id":"from-input"}"#,
+            None,
+        )
+        .unwrap();
+        assert_eq!(value["metadata"]["tenant"], "alice");
+        assert_eq!(value["conversation_id"], "from-input");
+
+        let value = parse_invoke_inputs(
+            r#"{"query":"weather","metadata":{"tenant":"alice"},"conversation_id":"from-input"}"#,
+            Some("from-argument".into()),
+        )
+        .unwrap();
+        assert_eq!(value["metadata"]["tenant"], "alice");
+        assert_eq!(value["conversation_id"], "from-argument");
     }
 }

@@ -682,6 +682,29 @@ impl ReactRuntime {
                 if s.state == RunState::Queued {
                     continue;
                 }
+                // `save("completed")` is the acceptance boundary. A rail may
+                // have requested continuation while inspecting this candidate,
+                // so InvokeCompleted must only run after the runtime has
+                // committed a terminal state. Persist callback write-back in a
+                // separate event; if the hook fails, retain a durable failure
+                // marker rather than reporting a successful invocation.
+                let accepted_output = s
+                    .react
+                    .as_ref()
+                    .unwrap()
+                    .output
+                    .clone()
+                    .unwrap_or(Value::Null);
+                if let Err(error) = agent
+                    .durable_invoke_completed(&mut s, &accepted_output)
+                    .await
+                {
+                    s.state = RunState::Failed;
+                    s.react.as_mut().unwrap().output = Some(serde_json::json!({"error":error}));
+                    self.save(store.as_ref(), &mut s, "completion_hook_failed")?;
+                    return Ok(s);
+                }
+                self.save(store.as_ref(), &mut s, "completion_hook_completed")?;
                 return Ok(s);
             }
             s.prepared_calls = calls;
@@ -781,6 +804,11 @@ impl AgentRuntime for ReactRuntime {
         }
         let mut s = ExecutionSnapshot::new(&self.context, vec![]);
         s.react = Some(ReactPosition::default());
+        {
+            let request = s.react.as_mut().unwrap();
+            request.query = Some(query.to_owned());
+            request.query_payload = Some(input.clone());
+        }
         s.messages = self
             .factory
             .create(&self.context)?
@@ -803,7 +831,7 @@ impl AgentRuntime for ReactRuntime {
             s.revision = old.revision;
             // Only completed histories have a guaranteed closed tool exchange.
             // Preserve rules/state separately; rebuild current system prompt and
-            // remove previous run's transient recall attachments.
+            // remove previous run's system messages.
             if old.state == RunState::Completed && old.react.is_some() {
                 let user = s.messages.pop().unwrap();
                 let previous_run_id = old.identity.run_id.clone();
@@ -826,13 +854,7 @@ impl AgentRuntime for ReactRuntime {
                             }
                             message
                         })
-                        .filter(|m| {
-                            m.role != "system"
-                                && !m
-                                    .metadata
-                                    .as_ref()
-                                    .is_some_and(|v| v.get("coding_memory_attachment").is_some())
-                        }),
+                        .filter(|m| m.role != "system"),
                 );
                 s.messages.push(user);
                 s.product_state = old.product_state;

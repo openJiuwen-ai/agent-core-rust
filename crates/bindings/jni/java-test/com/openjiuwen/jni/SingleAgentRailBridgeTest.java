@@ -13,6 +13,7 @@ import com.openjiuwen.core.singleagent.agents.ReActAgentConfig;
 import com.openjiuwen.core.singleagent.rail.AgentCallbackContext;
 import com.openjiuwen.core.singleagent.rail.AgentCallbackEvent;
 import com.openjiuwen.core.singleagent.rail.AgentRail;
+import com.openjiuwen.core.singleagent.rail.NativeRailBinding;
 import com.openjiuwen.core.singleagent.schema.AgentCard;
 
 import com.sun.net.httpserver.HttpServer;
@@ -33,6 +34,7 @@ import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
+import static org.junit.jupiter.api.Assertions.assertThrows;
 
 /**
  * Single-agent {@code registerRail(AgentRail)} bridge regression.
@@ -254,6 +256,7 @@ class SingleAgentRailBridgeTest {
             agent.registerRail(rail);
 
             agent.invoke(inputs("say hi", "rail-bridge-conv-1"), null);
+            agent.waitForRails();
 
             // Model + tool + invoke events all came back through the JNI bridge.
             assertTrue(rail.count(AgentCallbackEvent.BEFORE_INVOKE) >= 1,
@@ -281,6 +284,7 @@ class SingleAgentRailBridgeTest {
             int invokeBefore = rail.count(AgentCallbackEvent.BEFORE_INVOKE);
 
             agent.invoke(inputs("again", "rail-bridge-conv-2"), null);
+            agent.waitForRails();
 
             assertEquals(modelBefore, rail.count(AgentCallbackEvent.BEFORE_MODEL_CALL),
                     "after unregisterRail the bridged rail must not fire (model)");
@@ -376,6 +380,70 @@ class SingleAgentRailBridgeTest {
             if (agent != null) {
                 agent.destroy();
             }
+        }
+    }
+
+    @Test
+    void repeated_registration_is_identity_idempotent_and_destroy_uninitializes_plain_rails() {
+        AtomicInteger initCalls = new AtomicInteger();
+        AtomicInteger uninitCalls = new AtomicInteger();
+        AgentCard card = new AgentCard();
+        card.setName("rail_lifecycle_identity");
+        ReActAgent agent = new ReActAgent(card);
+        AgentRail rail = new AgentRail() {
+            @Override
+            public void init(Object owner) {
+                initCalls.incrementAndGet();
+            }
+
+            @Override
+            public void uninit(Object owner) {
+                uninitCalls.incrementAndGet();
+            }
+        };
+
+        agent.registerRail(rail);
+        agent.registerRail(rail);
+        assertEquals(1, initCalls.get(), "one rail instance must initialize once");
+
+        agent.destroy();
+        assertEquals(1, uninitCalls.get(), "destroy must uninitialize plain rails without hooks");
+    }
+
+    @Test
+    void failed_native_attach_is_compensated_and_uninitialized() {
+        AtomicInteger attachCalls = new AtomicInteger();
+        AtomicInteger detachCalls = new AtomicInteger();
+        AtomicInteger uninitCalls = new AtomicInteger();
+        AgentCard card = new AgentCard();
+        card.setName("rail_lifecycle_attach_rollback");
+        ReActAgent agent = new ReActAgent(card);
+        class BindingRail extends AgentRail implements NativeRailBinding {
+            @Override
+            public void uninit(Object owner) {
+                uninitCalls.incrementAndGet();
+            }
+
+            @Override
+            public void attach(String agentId) {
+                attachCalls.incrementAndGet();
+                throw new IllegalStateException("attach failed after partial native setup");
+            }
+
+            @Override
+            public void detach(String agentId) {
+                detachCalls.incrementAndGet();
+            }
+        }
+        AgentRail rail = new BindingRail();
+
+        try {
+            assertThrows(IllegalStateException.class, () -> agent.registerRail(rail));
+            assertEquals(1, attachCalls.get());
+            assertEquals(1, detachCalls.get(), "failed attach must trigger compensating detach");
+            assertEquals(1, uninitCalls.get(), "failed registration must still uninitialize the rail");
+        } finally {
+            agent.destroy();
         }
     }
 }

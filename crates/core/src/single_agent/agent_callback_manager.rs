@@ -22,7 +22,7 @@
 //! callback. Rust has no reflection; an `AgentRail` impl's overridden hook
 //! methods ARE the callbacks (trait dispatch runs overridden bodies, skips
 //! no-op defaults). So `register_rail` simply stores the rail; at fire time
-//! [`fire_rail_event`] dispatches the event to the rail's matching method
+//! [`AgentRail::fire_mut`] dispatches the event to the rail's matching method
 //! (no-op if not overridden). No `EVENT_METHOD_MAP`, no `isBaseMethod`.
 //!
 //! ## init / uninit / tool registration
@@ -50,8 +50,9 @@ use std::sync::Arc;
 use async_trait::async_trait;
 use tokio::sync::Mutex;
 
+use crate::common::exception::BaseError;
 use crate::single_agent::rail::{
-    fire_rail_event, AgentCallbackContext, AgentCallbackEvent, AgentCallbackFirer, AgentRail,
+    AgentCallbackContext, AgentCallbackEvent, AgentCallbackFirer, AgentRail,
 };
 use std::future::Future;
 use std::pin::Pin;
@@ -102,7 +103,7 @@ pub struct AgentCallbackManager {
     #[allow(dead_code)]
     agent_id: String,
     /// Registered rails, in registration order. Each rail is fired for every
-    /// event via [`fire_rail_event`]; unoverridden hooks are no-ops.
+    /// event via [`AgentRail::fire_mut`]; unoverridden hooks are no-ops.
     rails: Vec<Box<dyn AgentRail>>,
     /// Registered standalone callbacks, in registration order.
     callbacks: Vec<RegisteredCallback>,
@@ -310,10 +311,10 @@ impl AgentCallbackManager {
     ///
     /// Builds a snapshot of (priority, fire-kind), sorts it, then fires each
     /// entry sequentially (Java's `Consumer.accept` loop is also sequential).
-    /// Rail failures are swallowed by `fire_rail_event` (a rail returns `()`);
-    /// standalone-callback failures are swallowed here (a callback must never
-    /// break the dispatch loop — mirroring Java's `Consumer.accept` not
-    /// propagating checked exceptions).
+    /// A rail failure stops the current event and is retained in
+    /// `ctx.callback_error`; hosts can propagate it with
+    /// [`AgentCallbackContext::fire_checked`]. Legacy immutable hooks remain
+    /// compatible through the default mutable dispatch.
     pub async fn execute<'a, 'b>(
         &'b self,
         event: AgentCallbackEvent,
@@ -329,10 +330,13 @@ impl AgentCallbackManager {
         // `fire`), so without this stamp the ctx.event would be stale/None and
         // event-guarded rails would no-op. Idempotent for the `fire` path.
         ctx.set_event(event);
+        if ctx.callback_error.is_some() {
+            return;
+        }
 
         // Collect a snapshot of entries to fire, tagged by kind. Each entry
-        // carries its priority for the sort. Rails fire via `fire_rail_event`;
-        // callbacks fire via `AgentCallback::fire`. The snapshot decouples the
+        // carries its priority for the sort. Rails and callbacks fire via
+        // their mutable dispatch methods. The snapshot decouples the
         // sort/iteration from the (mutable) `ctx` borrow so the awaited fire
         // calls can reborrow `ctx` per iteration.
         //
@@ -375,29 +379,70 @@ impl AgentCallbackManager {
         });
 
         for entry in entries {
-            match entry {
-                Entry::Rail(rail, _) => {
-                    // fire_rail_event takes `&AgentCallbackContext`; `ctx` is
-                    // `&mut`, reborrowed immutably here. JNI rails mutate a
-                    // Java-side copy and stash writeback (force-finish /
-                    // EventInputs); apply that onto the live Rust ctx before
-                    // the next rail so priority order matches in-process Java
-                    // (shared mutable ctx).
-                    fire_rail_event(rail, event, ctx).await;
-                    crate::single_agent::rail_writeback::apply_pending_inputs(ctx);
-                    crate::single_agent::rail_writeback::apply_pending_extra(ctx);
-                }
-                Entry::RailShared(rail_arc, _) => {
-                    fire_rail_event(rail_arc.as_ref(), event, ctx).await;
-                    crate::single_agent::rail_writeback::apply_pending_inputs(ctx);
-                    crate::single_agent::rail_writeback::apply_pending_extra(ctx);
-                }
+            let result = match entry {
+                Entry::Rail(rail, _) => rail.fire_mut(event, ctx).await,
+                Entry::RailShared(rail_arc, _) => rail_arc.fire_mut(event, ctx).await,
                 Entry::Callback(cb, _) => {
                     cb.fire_mut(ctx).await;
-                    crate::single_agent::rail_writeback::apply_pending_inputs(ctx);
-                    crate::single_agent::rail_writeback::apply_pending_extra(ctx);
+                    Ok(())
                 }
+            };
+            // Foreign rails stash mutations on a Java-side copy. Apply those
+            // writes before the next callback observes the shared context.
+            crate::single_agent::rail_writeback::apply_pending_inputs(ctx);
+            crate::single_agent::rail_writeback::apply_pending_extra(ctx);
+            if let Err(error) = result {
+                ctx.callback_error.get_or_insert(error);
             }
+            if ctx.callback_error.is_some() {
+                break;
+            }
+        }
+    }
+
+    /// Wait for all registered rails' background work. All rails are drained
+    /// even when one fails; the first failure is returned after the rest finish.
+    pub async fn drain(&self) -> Result<(), BaseError> {
+        let shared = self.shared_rails.lock().await.clone();
+        let mut first_error = None;
+        for rail in &self.rails {
+            if let Err(error) = rail.drain().await {
+                first_error.get_or_insert(error);
+            }
+        }
+        for rail in shared {
+            if let Err(error) = rail.drain().await {
+                first_error.get_or_insert(error);
+            }
+        }
+        first_error.map_or(Ok(()), Err)
+    }
+
+    /// Drain one registered rail without removing it. The caller can then
+    /// unregister it while preserving the rail if draining fails.
+    pub async fn drain_rail_by_key(&self, key: usize) -> Result<bool, BaseError> {
+        let rail = self.rails.iter().find_map(|rail| {
+            let stored: &dyn AgentRail = rail.as_ref();
+            ((stored as *const dyn AgentRail as *const () as usize) == key).then_some(stored)
+        });
+        if let Some(rail) = rail {
+            rail.drain().await?;
+            return Ok(true);
+        }
+
+        let shared_rail = {
+            let shared = self.shared_rails.lock().await;
+            shared.iter().find_map(|rail| {
+                let stored: &dyn AgentRail = rail.as_ref();
+                ((stored as *const dyn AgentRail as *const () as usize) == key)
+                    .then(|| Arc::clone(rail))
+            })
+        };
+        if let Some(rail) = shared_rail {
+            rail.drain().await?;
+            Ok(true)
+        } else {
+            Ok(false)
         }
     }
 }
@@ -418,6 +463,7 @@ impl AgentCallbackFirer for AgentCallbackManager {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::common::exception::{build_error, StatusCode};
     use crate::single_agent::rail::{AgentCallbackContext, AgentCallbackEvent};
     use async_trait::async_trait;
     use std::sync::atomic::{AtomicUsize, Ordering};
@@ -543,6 +589,154 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn mutable_rail_changes_are_visible_to_later_shared_rails() {
+        struct UpdateRail;
+        #[async_trait]
+        impl AgentRail for UpdateRail {
+            fn priority(&self) -> i32 {
+                100
+            }
+
+            async fn fire_mut(
+                &self,
+                _event: AgentCallbackEvent,
+                ctx: &mut AgentCallbackContext<'_>,
+            ) -> Result<(), BaseError> {
+                ctx.inputs = serde_json::json!({"messages": ["updated"]});
+                ctx.invocation.insert("test.state", Arc::new(42usize));
+                Ok(())
+            }
+        }
+
+        struct ObserveRail(Arc<AtomicUsize>);
+        #[async_trait]
+        impl AgentRail for ObserveRail {
+            async fn before_model_call(&self, ctx: &AgentCallbackContext<'_>) {
+                assert_eq!(ctx.inputs["messages"][0], "updated");
+                assert_eq!(ctx.invocation.query.as_deref(), Some("original query"));
+                assert_eq!(*ctx.invocation.get::<usize>("test.state").unwrap(), 42);
+                self.0.fetch_add(1, Ordering::SeqCst);
+            }
+        }
+
+        let observed = Arc::new(AtomicUsize::new(0));
+        let mut mgr = AgentCallbackManager::new("agent-1");
+        mgr.register_rail(Box::new(UpdateRail));
+        mgr.register_rail_shared(Box::new(ObserveRail(observed.clone())))
+            .await;
+        let mut ctx = make_ctx(AgentCallbackEvent::BeforeModelCall);
+        ctx.invocation.query = Some("original query".to_string());
+        ctx.fire_checked(AgentCallbackEvent::BeforeModelCall, Some(&mgr))
+            .await
+            .unwrap();
+        assert_eq!(observed.load(Ordering::SeqCst), 1);
+    }
+
+    #[tokio::test]
+    async fn checked_dispatch_propagates_failure_and_stops_later_hooks() {
+        struct FailingRail;
+        #[async_trait]
+        impl AgentRail for FailingRail {
+            fn priority(&self) -> i32 {
+                100
+            }
+
+            async fn fire_mut(
+                &self,
+                _event: AgentCallbackEvent,
+                _ctx: &mut AgentCallbackContext<'_>,
+            ) -> Result<(), BaseError> {
+                Err(build_error(StatusCode::Error, "rail failed"))
+            }
+        }
+
+        let events = Arc::new(Mutex::new(Vec::new()));
+        let mut mgr = AgentCallbackManager::new("agent-1");
+        mgr.register_rail(Box::new(FailingRail));
+        mgr.register_rail_shared(Box::new(RecordingRail::new(events.clone(), 50)))
+            .await;
+        mgr.register_callback(
+            AgentCallbackEvent::BeforeToolCall,
+            Arc::new(RecordingCallback::new(
+                AgentCallbackEvent::BeforeToolCall,
+                events.clone(),
+                10,
+            )),
+            10,
+        );
+        let mut ctx = make_ctx(AgentCallbackEvent::BeforeToolCall);
+        let error = ctx
+            .fire_checked(AgentCallbackEvent::BeforeToolCall, Some(&mgr))
+            .await
+            .unwrap_err();
+        assert_eq!(error.message(), "rail failed");
+        assert!(ctx.callback_error.is_none());
+        assert!(events.lock().unwrap().is_empty());
+    }
+
+    #[tokio::test]
+    async fn pending_error_is_preserved_until_checked_dispatch_consumes_it() {
+        let events = Arc::new(Mutex::new(Vec::new()));
+        let mut mgr = AgentCallbackManager::new("agent-1");
+        mgr.register_rail(Box::new(RecordingRail::new(events.clone(), 50)));
+        let mut ctx = make_ctx(AgentCallbackEvent::BeforeToolCall);
+        ctx.callback_error = Some(build_error(StatusCode::Error, "first failure"));
+        let error = ctx
+            .fire_checked(AgentCallbackEvent::BeforeToolCall, Some(&mgr))
+            .await
+            .unwrap_err();
+        assert_eq!(error.message(), "first failure");
+        assert!(events.lock().unwrap().is_empty());
+        ctx.fire_checked(AgentCallbackEvent::BeforeToolCall, Some(&mgr))
+            .await
+            .unwrap();
+        assert_eq!(events.lock().unwrap().len(), 1);
+    }
+
+    #[tokio::test]
+    async fn drain_waits_all_regular_and_shared_rails_after_failure() {
+        struct DrainRail {
+            label: &'static str,
+            fail: bool,
+            order: Arc<Mutex<Vec<&'static str>>>,
+        }
+        #[async_trait]
+        impl AgentRail for DrainRail {
+            async fn drain(&self) -> Result<(), BaseError> {
+                tokio::task::yield_now().await;
+                self.order.lock().unwrap().push(self.label);
+                if self.fail {
+                    Err(build_error(StatusCode::Error, self.label))
+                } else {
+                    Ok(())
+                }
+            }
+        }
+
+        let order = Arc::new(Mutex::new(Vec::new()));
+        let mut mgr = AgentCallbackManager::new("agent-1");
+        for (label, fail) in [("first failure", true), ("regular", false)] {
+            mgr.register_rail(Box::new(DrainRail {
+                label,
+                fail,
+                order: order.clone(),
+            }));
+        }
+        mgr.register_rail_shared(Box::new(DrainRail {
+            label: "later failure",
+            fail: true,
+            order: order.clone(),
+        }))
+        .await;
+        let error = mgr.drain().await.unwrap_err();
+        assert_eq!(error.message(), "first failure");
+        assert_eq!(
+            order.lock().unwrap().as_slice(),
+            &["first failure", "regular", "later failure"]
+        );
+    }
+
+    #[tokio::test]
     async fn execute_fires_rail_overridden_hook_only() {
         let events = Arc::new(Mutex::new(Vec::new()));
         let rail = RecordingRail::new(events.clone(), 50);
@@ -656,6 +850,33 @@ mod tests {
         mgr.execute(AgentCallbackEvent::BeforeToolCall, &mut ctx)
             .await;
         assert!(events.lock().unwrap().is_empty());
+    }
+
+    #[tokio::test]
+    async fn drain_rail_by_key_only_drains_the_selected_registered_rail() {
+        struct DrainCounter(Arc<AtomicUsize>);
+
+        #[async_trait]
+        impl AgentRail for DrainCounter {
+            async fn drain(&self) -> Result<(), BaseError> {
+                self.0.fetch_add(1, Ordering::SeqCst);
+                Ok(())
+            }
+        }
+
+        let first_count = Arc::new(AtomicUsize::new(0));
+        let second_count = Arc::new(AtomicUsize::new(0));
+        let mut manager = AgentCallbackManager::new("agent-1");
+        let first_key = {
+            let rail = manager.register_rail(Box::new(DrainCounter(first_count.clone())));
+            rail as *const dyn AgentRail as *const () as usize
+        };
+        manager.register_rail(Box::new(DrainCounter(second_count.clone())));
+
+        assert!(manager.drain_rail_by_key(first_key).await.unwrap());
+        assert_eq!(first_count.load(Ordering::SeqCst), 1);
+        assert_eq!(second_count.load(Ordering::SeqCst), 0);
+        assert_eq!(manager.rails.len(), 2);
     }
 
     #[tokio::test]

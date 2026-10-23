@@ -47,18 +47,18 @@ use std::sync::Arc;
 use async_trait::async_trait;
 use chrono::Utc;
 use indexmap::IndexMap;
-use serde_json::{json, Value};
+use serde_json::{Value, json};
 
 use super::base_memory_manager::{
-    parse_timestamp, sort_by_score_desc, truncate_like_python_slice, validate_required_params,
-    AddMemoriesRequest, ManagerSearchRequest, MemoryManager,
+    AddMemoriesRequest, ManagerSearchRequest, MemoryManager, parse_timestamp, sort_by_score_desc,
+    truncate_like_python_slice, validate_required_params,
 };
 use crate::common::exception::{BaseError, StatusCode};
 use crate::memory::long_term::manage::mem_model::memory_unit::{
     BaseMemoryUnit, FragmentMemoryUnit, MemoryType, OperationType,
 };
 use crate::memory::long_term::manage::update::mem_update_checker::{
-    MemUpdateChecker, MemoryStatus, DEFAULT_RETRIES,
+    DEFAULT_RETRIES, MemUpdateChecker, MemoryStatus,
 };
 use crate::models::model::Model;
 use crate::store::index::{
@@ -627,8 +627,8 @@ mod tests {
     use super::*;
     use std::sync::{Arc, Mutex};
 
-    use crate::models::model::Model;
     use crate::models::ModelClientConfig;
+    use crate::models::model::Model;
     use crate::store::testing::{DeterministicEmbedding, InMemoryMemoryIndex};
     use crate::tools::tool_info::ToolInfo;
 
@@ -771,11 +771,13 @@ mod tests {
 
         let added = add(&manager, &batch, Some(&model)).await.expect("add");
         assert_eq!(added.len(), 2);
-        assert!(index
-            .get_by_id("u1", "s1", "m2")
-            .await
-            .expect("get")
-            .is_some());
+        assert!(
+            index
+                .get_by_id("u1", "s1", "m2")
+                .await
+                .expect("get")
+                .is_some()
+        );
     }
 
     #[tokio::test]
@@ -793,11 +795,13 @@ mod tests {
 
         let result = add(&manager, &delete_only, None).await.expect("delete");
         assert_eq!(result.len(), 1);
-        assert!(index
-            .get_by_id("u1", "s1", "m0")
-            .await
-            .expect("get")
-            .is_none());
+        assert!(
+            index
+                .get_by_id("u1", "s1", "m0")
+                .await
+                .expect("get")
+                .is_none()
+        );
     }
 
     #[tokio::test]
@@ -851,11 +855,13 @@ mod tests {
         // id was deleted, so the result holds the update unit while the index
         // does not.
         assert_eq!(result.len(), 1);
-        assert!(index
-            .get_by_id("u1", "s1", "m1")
-            .await
-            .expect("get")
-            .is_none());
+        assert!(
+            index
+                .get_by_id("u1", "s1", "m1")
+                .await
+                .expect("get")
+                .is_none()
+        );
         assert!(matches!(result[0].as_fragment(), Some(unit) if unit.content == "likes coffee"));
     }
 
@@ -1018,11 +1024,13 @@ mod tests {
             manager.delete_by_user_id("u1", "s1").await.expect("delete"),
             Some(true)
         );
-        assert!(index
-            .get_by_id("u1", "s1", "m1")
-            .await
-            .expect("get")
-            .is_none());
+        assert!(
+            index
+                .get_by_id("u1", "s1", "m1")
+                .await
+                .expect("get")
+                .is_none()
+        );
     }
 
     #[tokio::test]

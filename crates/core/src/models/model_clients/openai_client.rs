@@ -186,11 +186,20 @@ impl OpenAIModelClient {
         // Flatten extra provider-specific params (frequency_penalty /
         // presence_penalty / logit_bias / ...) to top-level keys, matching
         // java `ModelRequestConfig` `@JsonAnyGetter` flattening. Keys already
-        // set above (model/messages/temperature/top_p/stream/max_tokens/stop/
-        // user/seed/tools) take precedence - extra_fields only adds new keys.
+        // set above can be overridden by extra_fields, as in Python kwargs.
         if let Some(serde_json::Value::Object(extra)) = &request_config.extra_fields {
             for (key, value) in extra {
                 body[key] = value.clone();
+            }
+        }
+
+        // Optional sampling fields are absent when configured as null.
+        // The shared request config can still carry those keys as JSON null.
+        for name in ["temperature", "top_p"] {
+            if body.get(name).is_some_and(serde_json::Value::is_null) {
+                body.as_object_mut()
+                    .expect("request body is an object")
+                    .remove(name);
             }
         }
 
@@ -632,7 +641,13 @@ impl BaseModelClient for OpenAIModelClient {
                     let line = buffer[..pos].trim().to_string();
                     buffer = buffer[pos + 1..].to_string();
 
-                    if line.is_empty() || line == "data: [DONE]" {
+                    if line == "data: [DONE]" {
+                        // The SSE protocol is complete even when a proxy keeps
+                        // the HTTP body open. Waiting for transport EOF here
+                        // can turn a finished response into a later body error.
+                        return;
+                    }
+                    if line.is_empty() {
                         continue;
                     }
 
@@ -894,6 +909,35 @@ mod tests {
             body.get("tool_choice").is_none(),
             "no tool_choice without tools"
         );
+    }
+
+    #[test]
+    fn build_request_body_omits_null_optional_sampling() {
+        let cc = ModelClientConfig::new("OpenAI", "key", "https://x/v1");
+        let mut request = ModelRequestConfig::new("gpt-4");
+        request.temperature = 0.4;
+        request.top_p = 0.8;
+        let client = OpenAIModelClient::new(request.clone(), cc).unwrap();
+        let default_body = client.build_request_body("gpt-4", &[], None, false);
+        assert_eq!(default_body["temperature"], 0.4);
+        assert_eq!(default_body["top_p"], 0.8);
+
+        request.extra_fields = Some(serde_json::json!({
+            "temperature": null,
+            "top_p": null,
+            "vendor_option": null,
+        }));
+        for stream in [false, true] {
+            let body = client.build_request_body_with_config("gpt-4", &[], None, stream, &request);
+            assert!(body.get("temperature").is_none());
+            assert!(body.get("top_p").is_none());
+            assert_eq!(body.get("vendor_option"), Some(&serde_json::Value::Null));
+        }
+
+        request.extra_fields = Some(serde_json::json!({"temperature": null}));
+        let body = client.build_request_body_with_config("gpt-4", &[], None, false, &request);
+        assert!(body.get("temperature").is_none());
+        assert_eq!(body["top_p"], 0.8);
     }
 
     #[test]

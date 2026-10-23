@@ -7,14 +7,13 @@
 //! - `configure_context_processors`：Java 用 `List<String>`，Rust 用
 //!   `Vec<ProcessorSpec>`。
 
-use openjiuwen_core::context::ProcessorSpec;
 use openjiuwen_core::agents::ReActAgentConfig;
+use openjiuwen_core::context::ProcessorSpec;
 
 #[test]
 fn default_values() {
     // Java `testDefaultValues`。
     let config = ReActAgentConfig::new();
-    assert_eq!(config.mem_scope_id, "");
     assert_eq!(config.model_name, "");
     assert_eq!(config.model_provider, "openai");
     assert_eq!(config.api_key, "");
@@ -58,7 +57,9 @@ fn configure_prompt() {
 fn configure_prompt_template() {
     // Java `testConfigurePromptTemplate`。
     let mut config = ReActAgentConfig::new();
-    config.configure_prompt_template(vec![serde_json::json!({"role": "system", "content": "You are a helper"})]);
+    config.configure_prompt_template(vec![
+        serde_json::json!({"role": "system", "content": "You are a helper"}),
+    ]);
     assert_eq!(config.prompt_template.len(), 1);
     assert_eq!(config.prompt_template[0]["role"], "system");
 }
@@ -69,16 +70,23 @@ fn configure_context_engine() {
     let mut config = ReActAgentConfig::new();
     config.configure_context_engine(Some(100), Some(5), true);
     assert_eq!(config.context_engine_config.max_context_message_num, 100);
-    assert_eq!(config.context_engine_config.default_window_round_num, Some(5));
+    assert_eq!(
+        config.context_engine_config.default_window_round_num,
+        Some(5)
+    );
     assert!(config.context_engine_config.enable_reload);
 }
 
 #[test]
-fn configure_mem_scope() {
-    // Java `testConfigureMemScope`。
-    let mut config = ReActAgentConfig::new();
-    config.configure_mem_scope("scope-1");
-    assert_eq!(config.mem_scope_id, "scope-1");
+fn legacy_memory_scope_is_ignored_by_agent_config() {
+    let config: ReActAgentConfig = serde_json::from_value(serde_json::json!({
+        "model_name": "gpt-4o",
+        "mem_scope_id": "scope-1"
+    }))
+    .unwrap();
+    assert_eq!(config.model_name, "gpt-4o");
+    let serialized = serde_json::to_value(config).unwrap();
+    assert!(serialized.get("mem_scope_id").is_none());
 }
 
 #[test]
@@ -107,10 +115,14 @@ fn configure_model_client() {
 fn configure_model_client_updates_existing_model_config() {
     // Java `testConfigureModelClientUpdatesExistingModelConfig`。
     let mut config = ReActAgentConfig::new();
-    config.model_config_obj =
-        Some(openjiuwen_core::models::ModelRequestConfig::new("old-model"));
+    config.model_config_obj = Some(openjiuwen_core::models::ModelRequestConfig::new(
+        "old-model",
+    ));
     config.configure_model_client("openai", "key", "url", "new-model", true);
-    let mc = config.model_config_obj.as_ref().expect("model config present");
+    let mc = config
+        .model_config_obj
+        .as_ref()
+        .expect("model config present");
     assert_eq!(mc.model_name, "new-model");
 }
 
@@ -130,9 +142,16 @@ fn configure_custom_headers() {
     // Java `testConfigureCustomHeadersBeforeModelClient`（Rust 只存 custom_headers，
     // 不传播到 model client）。
     let mut config = ReActAgentConfig::new();
-    config.configure_custom_headers(serde_json::json!({"token": "token-123", "userId": "user-456"}));
-    assert_eq!(config.custom_headers.as_ref().unwrap()["token"], "token-123");
-    assert_eq!(config.custom_headers.as_ref().unwrap()["userId"], "user-456");
+    config
+        .configure_custom_headers(serde_json::json!({"token": "token-123", "userId": "user-456"}));
+    assert_eq!(
+        config.custom_headers.as_ref().unwrap()["token"],
+        "token-123"
+    );
+    assert_eq!(
+        config.custom_headers.as_ref().unwrap()["userId"],
+        "user-456"
+    );
 }
 
 #[test]
@@ -144,23 +163,19 @@ fn builder_full_config_fields() {
     config.api_key = "key".to_string();
     config.api_base = "url".to_string();
     config.configure_max_iterations(8);
-    config.configure_mem_scope("scope");
-    config.configure_prompt_template(vec![serde_json::json!({"role": "system", "content": "hello"})]);
+    config.configure_prompt_template(vec![
+        serde_json::json!({"role": "system", "content": "hello"}),
+    ]);
     assert_eq!(config.model_name, "gpt-4");
     assert_eq!(config.max_iterations, 8);
-    assert_eq!(config.mem_scope_id, "scope");
 }
 
 #[test]
 fn chaining_returns_self() {
     // Java `testChainingReturnsSelf`：`&mut Self` 链式调用。
     let mut config = ReActAgentConfig::new();
-    config
-        .configure_model("x")
-        .configure_mem_scope("s")
-        .configure_max_iterations(3);
+    config.configure_model("x").configure_max_iterations(3);
     assert_eq!(config.model_name, "x");
-    assert_eq!(config.mem_scope_id, "s");
     assert_eq!(config.max_iterations, 3);
 }
 

@@ -11,6 +11,7 @@ import com.openjiuwen.core.foundation.tool.ToolCard;
 import com.openjiuwen.core.session.Session;
 import com.openjiuwen.core.session.stream.StreamMode;
 import com.openjiuwen.core.singleagent.agents.ReActAgentConfig;
+import com.openjiuwen.core.singleagent.rail.NativeRailBinding;
 import com.openjiuwen.core.singleagent.schema.AgentCard;
 import com.openjiuwen.jni.JniReActAgent;
 import com.openjiuwen.jni.JniStreamCallback;
@@ -50,13 +51,20 @@ public class ReActAgent extends com.openjiuwen.core.singleagent.agents.ReActAgen
     private final AbilityManager abilityManager;
     private final AgentCard card;
     private ReActAgentConfig config;
+    private boolean destroyed;
+    private boolean destroying;
+    /** All attempted registrations, including plain rails with no native hooks. */
+    private final List<com.openjiuwen.core.singleagent.rail.AgentRail> registeredRails = new ArrayList<>();
     /**
      * Rust-side rail keys produced by {@code registerRail} (one per bridged
      * hook), so {@code unregisterRail} can actually stop them. The Rust agent
      * owns the rails after registration; the key is the only handle left.
      */
     private final Map<com.openjiuwen.core.singleagent.rail.AgentRail, List<Long>> railBridgeKeys =
-            new LinkedHashMap<>();
+            new java.util.IdentityHashMap<>();
+    /** Rails that own an opaque native attachment, keyed by Java rail identity. */
+    private final Map<com.openjiuwen.core.singleagent.rail.AgentRail, NativeRailBinding> railBindings =
+            new java.util.IdentityHashMap<>();
 
     /**
      * Create a ReActAgent with the given card metadata.
@@ -105,7 +113,8 @@ public class ReActAgent extends com.openjiuwen.core.singleagent.agents.ReActAgen
      * Run the agent in non-streaming mode.
      * <p>Mirrors agent-core-java's {@code BaseAgent.invoke(Object, Session)}.</p>
      *
-     * @param inputs invoke inputs (Map with "query" and "conversation_id")
+     * @param inputs invoke inputs (Map with "query" and optional "conversation_id");
+     *                other fields are passed through to registered rails
      * @param session null (not used in agent-core-rust)
      * @return invoke result (Map with "output" and "result_type")
      */
@@ -145,7 +154,8 @@ public class ReActAgent extends com.openjiuwen.core.singleagent.agents.ReActAgen
      * by the cockpit layer (which has its own {@code AgentStreamEvent} type); this
      * core mirror stays a thin relay and does not construct cockpit stream events.</p>
      *
-     * @param inputs invoke inputs (Map with "query" and "conversation_id")
+     * @param inputs invoke inputs (Map with "query" and optional "conversation_id");
+     *                other fields are passed through to registered rails
      * @param session null (not used in agent-core-rust)
      * @param streamModes stream modes (ignored - Rust controls chunking)
      * @return iterator over raw chunk maps of shape {type, payload}
@@ -389,10 +399,53 @@ public class ReActAgent extends com.openjiuwen.core.singleagent.agents.ReActAgen
     }
 
     /**
+     * Wait until asynchronous work submitted by registered rails has completed.
+     *
+     * <p>This is a generic rail lifecycle operation. It does not depend on any
+     * particular rail implementation.</p>
+     */
+    public synchronized void waitForRails() {
+        requireAgentOpen();
+        jniAgent.waitForRails();
+    }
+
+    /**
      * Destroy the agent — clean up JNI resources.
      */
-    public void destroy() {
-        jniAgent.destroy();
+    public synchronized void destroy() {
+        if (destroyed || destroying) return;
+        destroying = true;
+        Throwable failures = null;
+        try {
+            List<com.openjiuwen.core.singleagent.rail.AgentRail> rails = new ArrayList<>(registeredRails);
+            for (int i = rails.size() - 1; i >= 0; i--) {
+                com.openjiuwen.core.singleagent.rail.AgentRail rail = rails.get(i);
+                try {
+                    failures = appendFailure(failures, cleanupRail(rail));
+                } catch (RuntimeException | Error error) {
+                    failures = appendFailure(failures, error);
+                }
+            }
+            try {
+                jniAgent.destroy();
+            } catch (RuntimeException | Error error) {
+                failures = appendFailure(failures, error);
+            }
+        } finally {
+            registeredRails.clear();
+            railBindings.clear();
+            railBridgeKeys.clear();
+            destroyed = true;
+            destroying = false;
+        }
+        if (failures != null) {
+            com.openjiuwen.core.common.logging.Loggers.AGENT.warning(
+                    "destroy: rail cleanup completed with errors: " + failures);
+        }
+    }
+
+    private void requireAgentOpen() {
+        if (destroyed || destroying) throw new IllegalStateException("ReActAgent has been destroyed");
     }
 
     /**
@@ -428,38 +481,130 @@ public class ReActAgent extends com.openjiuwen.core.singleagent.agents.ReActAgen
      * @return this agent
      */
     @Override
-    public com.openjiuwen.core.singleagent.BaseAgent registerRail(
+    public synchronized ReActAgent registerRail(
             com.openjiuwen.core.singleagent.rail.AgentRail rail) {
-        super.registerRail(rail);
+        requireAgentOpen();
         if (rail == null) {
             return this;
         }
-        Map<com.openjiuwen.core.singleagent.rail.AgentCallbackEvent,
-                java.util.function.Consumer<com.openjiuwen.core.singleagent.rail.AgentCallbackContext>>
-                callbacks = rail.getCallbacks();
-        if (callbacks == null || callbacks.isEmpty()) {
-            // Silent no-op is what made this bug hard to spot; say something.
-            com.openjiuwen.core.common.logging.Loggers.AGENT.warning(
-                    "registerRail: " + rail.getClass().getName()
-                            + " exposes no overridden hook (getCallbacks() is empty);"
-                            + " nothing was bridged to the Rust agent");
-            return this;
+        if (containsRailIdentity(rail)) return this;
+
+        NativeRailBinding binding = rail instanceof NativeRailBinding nativeBinding ? nativeBinding : null;
+        registeredRails.add(rail);
+        if (binding != null) {
+            // Register before attach so a partially successful attach is compensated.
+            railBindings.put(rail, binding);
         }
-        int priority = rail.getPriority();
         List<Long> keys = new ArrayList<>();
-        for (Map.Entry<com.openjiuwen.core.singleagent.rail.AgentCallbackEvent,
-                java.util.function.Consumer<com.openjiuwen.core.singleagent.rail.AgentCallbackContext>>
-                entry : callbacks.entrySet()) {
-            long key = jniAgent.registerCallback(entry.getKey().ordinal(), entry.getValue(), priority);
-            if (key != 0L) {
-                keys.add(key);
+        railBridgeKeys.put(rail, keys);
+        boolean toolsBridgeAttempted = false;
+        try {
+            super.registerRail(rail);
+            if (binding != null) {
+                binding.attach(jniAgent.getInstanceId());
+            }
+
+            Map<com.openjiuwen.core.singleagent.rail.AgentCallbackEvent,
+                    java.util.function.Consumer<com.openjiuwen.core.singleagent.rail.AgentCallbackContext>>
+                    callbacks = rail.getCallbacks();
+            if (callbacks == null || callbacks.isEmpty()) {
+                if (binding == null) {
+                    com.openjiuwen.core.common.logging.Loggers.AGENT.warning(
+                            "registerRail: " + rail.getClass().getName()
+                                    + " exposes no overridden hook (getCallbacks() is empty);"
+                                    + " nothing was bridged to the Rust agent");
+                }
+            } else {
+                int priority = rail.getPriority();
+                for (Map.Entry<com.openjiuwen.core.singleagent.rail.AgentCallbackEvent,
+                        java.util.function.Consumer<com.openjiuwen.core.singleagent.rail.AgentCallbackContext>>
+                        entry : callbacks.entrySet()) {
+                    long key = jniAgent.registerCallback(entry.getKey().ordinal(), entry.getValue(), priority);
+                    if (key == 0L) {
+                        throw new IllegalStateException("Failed to register rail callback " + entry.getKey());
+                    }
+                    keys.add(key);
+                }
+            }
+
+            toolsBridgeAttempted = true;
+            bridgeRailTools(rail);
+        } catch (RuntimeException | Error failure) {
+            Throwable cleanupFailure = cleanupRail(rail, toolsBridgeAttempted);
+            if (cleanupFailure != null) failure.addSuppressed(cleanupFailure);
+            throw failure;
+        }
+        return this;
+    }
+
+    private boolean containsRailIdentity(com.openjiuwen.core.singleagent.rail.AgentRail rail) {
+        for (com.openjiuwen.core.singleagent.rail.AgentRail registered : registeredRails) {
+            if (registered == rail) return true;
+        }
+        return false;
+    }
+
+    private void removeRailIdentity(com.openjiuwen.core.singleagent.rail.AgentRail rail) {
+        registeredRails.removeIf(registered -> registered == rail);
+    }
+
+    private static Throwable appendFailure(Throwable first, Throwable next) {
+        if (next == null) return first;
+        if (first == null) return next;
+        first.addSuppressed(next);
+        return first;
+    }
+
+    /** Run every cleanup action; failed handles remain tracked for a retry. */
+    private Throwable cleanupRail(com.openjiuwen.core.singleagent.rail.AgentRail rail) {
+        return cleanupRail(rail, true);
+    }
+
+    private Throwable cleanupRail(
+            com.openjiuwen.core.singleagent.rail.AgentRail rail, boolean cleanupTools) {
+        Throwable failures = null;
+
+        NativeRailBinding binding = railBindings.get(rail);
+        if (binding != null) {
+            try {
+                binding.detach(jniAgent.getInstanceId());
+                railBindings.remove(rail);
+            } catch (RuntimeException | Error error) {
+                failures = appendFailure(failures, error);
             }
         }
-        if (!keys.isEmpty()) {
-            railBridgeKeys.put(rail, keys);
+
+        List<Long> keys = railBridgeKeys.get(rail);
+        if (keys != null) {
+            List<Long> remaining = new ArrayList<>();
+            for (Long key : keys) {
+                try {
+                    jniAgent.unregisterCallback(key);
+                } catch (RuntimeException | Error error) {
+                    remaining.add(key);
+                    failures = appendFailure(failures, error);
+                }
+            }
+            if (remaining.isEmpty()) railBridgeKeys.remove(rail);
+            else railBridgeKeys.put(rail, remaining);
         }
-        bridgeRailTools(rail);
-        return this;
+
+        if (cleanupTools) {
+            try {
+                unbridgeRailTools(rail);
+            } catch (RuntimeException | Error error) {
+                failures = appendFailure(failures, error);
+            }
+        }
+
+        try {
+            super.unregisterRail(rail);
+        } catch (RuntimeException | Error error) {
+            failures = appendFailure(failures, error);
+        }
+
+        if (failures == null) removeRailIdentity(rail);
+        return failures;
     }
 
     /**
@@ -517,6 +662,7 @@ public class ReActAgent extends com.openjiuwen.core.singleagent.agents.ReActAgen
         if (cards == null || cards.isEmpty()) {
             return;
         }
+        Throwable failures = null;
         for (ToolCard card : cards) {
             if (card == null) {
                 continue;
@@ -524,18 +670,17 @@ public class ReActAgent extends com.openjiuwen.core.singleagent.agents.ReActAgen
             String key = railToolKey(card);
             try {
                 getAbilityManager().remove(key);
-            } catch (RuntimeException e) {
-                com.openjiuwen.core.common.logging.Loggers.AGENT.warning(
-                        "unregisterRail: java abilityManager.remove failed for '" + key + "': "
-                                + e.getMessage());
+            } catch (RuntimeException | Error error) {
+                failures = appendFailure(failures, error);
             }
             try {
                 jniAgent.removeTool(key);
-            } catch (UnsatisfiedLinkError | RuntimeException e) {
-                com.openjiuwen.core.common.logging.Loggers.AGENT.warning(
-                        "unregisterRail: rust removeTool failed for '" + key + "': "
-                                + e.getMessage());
+            } catch (RuntimeException | Error error) {
+                failures = appendFailure(failures, error);
             }
+        }
+        if (failures != null) {
+            throw new IllegalStateException("Failed to remove one or more rail tools", failures);
         }
     }
 
@@ -583,16 +728,15 @@ public class ReActAgent extends com.openjiuwen.core.singleagent.agents.ReActAgen
      * @return this agent
      */
     @Override
-    public com.openjiuwen.core.singleagent.BaseAgent unregisterRail(
+    public synchronized ReActAgent unregisterRail(
             com.openjiuwen.core.singleagent.rail.AgentRail rail) {
-        List<Long> keys = railBridgeKeys.remove(rail);
-        if (keys != null) {
-            for (Long key : keys) {
-                jniAgent.unregisterCallback(key);
-            }
+        if (rail == null) return this;
+        requireAgentOpen();
+        if (!containsRailIdentity(rail)) return this;
+        Throwable failure = cleanupRail(rail);
+        if (failure != null) {
+            throw new IllegalStateException("Failed to unregister rail " + rail.getClass().getName(), failure);
         }
-        unbridgeRailTools(rail);
-        super.unregisterRail(rail);
         return this;
     }
 }

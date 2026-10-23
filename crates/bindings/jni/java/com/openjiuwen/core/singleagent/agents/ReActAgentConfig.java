@@ -42,7 +42,6 @@ import java.util.UUID;
 @JsonInclude(JsonInclude.Include.NON_NULL)
 public class ReActAgentConfig {
 
-    private String memScopeId = "";
     private String modelName = "";
     private String modelProvider = "openai";
     private String apiKey = "";
@@ -68,7 +67,6 @@ public class ReActAgentConfig {
     }
 
     public static class Builder {
-        private String memScopeId = "";
         private String modelName = "";
         private String modelProvider = "openai";
         private String apiKey = "";
@@ -86,11 +84,6 @@ public class ReActAgentConfig {
                 .maxContextMessageNum(200)
                 .defaultWindowRoundNum(10)
                 .build();
-
-        public Builder memScopeId(String memScopeId) {
-            this.memScopeId = memScopeId;
-            return this;
-        }
 
         public Builder modelName(String modelName) {
             this.modelName = modelName;
@@ -171,7 +164,6 @@ public class ReActAgentConfig {
     }
 
     private ReActAgentConfig(Builder b) {
-        this.memScopeId = b.memScopeId;
         this.modelName = b.modelName;
         this.modelProvider = b.modelProvider;
         this.apiKey = b.apiKey;
@@ -237,11 +229,6 @@ public class ReActAgentConfig {
                 .defaultWindowRoundNum(defaultWindowRoundNum != null ? defaultWindowRoundNum : 10)
                 .enableReload(enableReload)
                 .build();
-        return this;
-    }
-
-    public ReActAgentConfig configureMemScope(String memScopeId) {
-        this.memScopeId = memScopeId;
         return this;
     }
 
@@ -339,10 +326,6 @@ public class ReActAgentConfig {
     }
 
     // ========== Getters / JNI extras ==========
-
-    public String getMemScopeId() {
-        return memScopeId;
-    }
 
     public String getModelName() {
         return modelName;

@@ -30,7 +30,7 @@
 use std::collections::BTreeMap;
 use std::sync::Arc;
 
-use super::base_memory_manager::{unique_managers, AddMemoriesRequest, MemoryManager};
+use super::base_memory_manager::{AddMemoriesRequest, MemoryManager, unique_managers};
 use crate::common::exception::BaseError;
 use crate::memory::long_term::manage::mem_model::memory_unit::BaseMemoryUnit;
 use crate::store::index::BaseMemoryIndex;

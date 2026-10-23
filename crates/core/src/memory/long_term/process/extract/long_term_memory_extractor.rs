@@ -43,7 +43,7 @@
 //! [`BaseMessage::content_str`]: crate::models::message::BaseMessage::content_str
 
 use chrono::Datelike;
-use serde_json::{json, Value};
+use serde_json::{Value, json};
 
 use crate::common::exception::BaseError;
 use crate::memory::long_term::config::MemoryScopeConfig;

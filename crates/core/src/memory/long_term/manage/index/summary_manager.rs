@@ -37,11 +37,11 @@ use std::sync::Arc;
 
 use async_trait::async_trait;
 use chrono::Utc;
-use serde_json::{json, Value};
+use serde_json::{Value, json};
 
 use super::base_memory_manager::{
-    parse_timestamp, validate_required_params, AddMemoriesRequest, ManagerSearchRequest,
-    MemoryManager,
+    AddMemoriesRequest, ManagerSearchRequest, MemoryManager, parse_timestamp,
+    validate_required_params,
 };
 use crate::common::exception::{BaseError, StatusCode};
 use crate::memory::long_term::manage::mem_model::memory_unit::{BaseMemoryUnit, SummaryUnit};
@@ -450,11 +450,13 @@ mod tests {
             },
         )]);
 
-        assert!(manager
-            .add_memories(request(&units))
-            .await
-            .expect("add")
-            .is_empty());
+        assert!(
+            manager
+                .add_memories(request(&units))
+                .await
+                .expect("add")
+                .is_empty()
+        );
     }
 
     #[tokio::test]

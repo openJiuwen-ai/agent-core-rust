@@ -51,7 +51,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::{Arc, Mutex};
 
-use serde_json::{json, Value};
+use serde_json::{Value, json};
 
 use crate::common::exception::{BaseError, StatusCode, StatusCodeTemplate};
 use crate::memory::long_term::common::memory_naming::parse_memtype_from_idx_name;
@@ -521,10 +521,12 @@ mod tests {
     async fn add_docs_creates_the_collection_and_stores_the_vectors() {
         // `:107-159` + `:52-105`.
         let (store, vector_store) = store_with(Arc::new(FakeEmbedding::new(8)));
-        assert!(store
-            .add_docs(&docs(), TABLE, Some("test_scope"))
-            .await
-            .expect("add"));
+        assert!(
+            store
+                .add_docs(&docs(), TABLE, Some("test_scope"))
+                .await
+                .expect("add")
+        );
 
         assert_eq!(vector_store.doc_count(TABLE), Some(3));
 
@@ -587,21 +589,25 @@ mod tests {
         // `:161-169` and `:256-264` (divergence 3).
         let (store, _) = store_with(Arc::new(BrokenEmbedding));
         assert!(!store.add_docs(&docs(), TABLE, None).await.expect("add"));
-        assert!(store
-            .search("Alice", TABLE, None, 3)
-            .await
-            .expect("search")
-            .is_empty());
+        assert!(
+            store
+                .search("Alice", TABLE, None, 3)
+                .await
+                .expect("search")
+                .is_empty()
+        );
     }
 
     #[tokio::test]
     async fn a_length_mismatch_swallows_into_false() {
         // `:138-143` — the validation error is caught by `:161`.
         let (store, vector_store) = store_with(Arc::new(ShortEmbedding));
-        assert!(!store
-            .add_docs(&docs(), TABLE, Some("test_scope"))
-            .await
-            .expect("add"));
+        assert!(
+            !store
+                .add_docs(&docs(), TABLE, Some("test_scope"))
+                .await
+                .expect("add")
+        );
         assert_eq!(
             vector_store.doc_count(TABLE),
             None,
@@ -631,11 +637,13 @@ mod tests {
     async fn search_on_a_missing_collection_answers_nothing() {
         // `:242-244`.
         let (store, _) = store_with(Arc::new(FakeEmbedding::new(8)));
-        assert!(store
-            .search("anything", TABLE, None, 3)
-            .await
-            .expect("search")
-            .is_empty());
+        assert!(
+            store
+                .search("anything", TABLE, None, 3)
+                .await
+                .expect("search")
+                .is_empty()
+        );
     }
 
     #[tokio::test]
@@ -683,10 +691,12 @@ mod tests {
         // The double fails on creating an existing collection, so a second
         // add that tried to create it would answer `false` (divergence 3 of
         // `InMemoryVectorStore`).
-        assert!(store
-            .add_docs(&docs(), TABLE, None)
-            .await
-            .expect("add again"));
+        assert!(
+            store
+                .add_docs(&docs(), TABLE, None)
+                .await
+                .expect("add again")
+        );
         // The doc count is deliberately not asserted: the double appends
         // (divergence 3 of `InMemoryVectorStore`), where a live store upserts
         // by primary key. What the cache buys is that the second add reused
@@ -715,10 +725,12 @@ mod tests {
         let vector_store = Arc::new(InMemoryVectorStore::new());
         let mut store =
             SemanticStore::new(Arc::clone(&vector_store) as Arc<dyn BaseVectorStore>, None);
-        assert!(!store
-            .add_docs(&docs(), TABLE, None)
-            .await
-            .expect("no model"));
+        assert!(
+            !store
+                .add_docs(&docs(), TABLE, None)
+                .await
+                .expect("no model")
+        );
 
         store.initialize_embedding_model(Arc::new(FakeEmbedding::new(8)));
         assert!(store.add_docs(&docs(), TABLE, None).await.expect("model"));

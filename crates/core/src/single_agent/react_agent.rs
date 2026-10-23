@@ -1,5 +1,6 @@
 use async_trait::async_trait;
 use futures::Stream;
+use std::collections::HashMap;
 use std::pin::Pin;
 use std::sync::Arc;
 
@@ -7,22 +8,37 @@ use crate::common::exception::{build_error, BaseError, StatusCode};
 use crate::context::context_engine::ContextEngine;
 use crate::context::model_context::ModelContext;
 use crate::models::chunk::AssistantMessageChunk;
-use crate::models::message::{AssistantMessage, BaseMessage, SystemMessage, ToolMessage};
+use crate::models::message::{AssistantMessage, BaseMessage, ToolMessage};
 use crate::models::model::Model;
 use crate::session::session::{create_agent_session, Session};
 use crate::session::stream::OutputSchema;
-use crate::single_agent::ability::{AbilityManager, BaseAbilityManager};
+use crate::single_agent::ability::{AbilityManager, BaseAbilityManager, ToolRegistrationState};
 use crate::single_agent::agent_callback_manager::{AgentCallback, AgentCallbackManager};
 use crate::single_agent::agent_card::AgentCard;
 use crate::single_agent::base::BaseAgent;
 use crate::single_agent::prompt_builder::{PromptSection, SystemPromptBuilder};
 use crate::single_agent::rail::{
-    AgentCallbackContext, AgentCallbackEvent, AgentCallbackFirer, AgentRail, InvokeInputs,
-    ModelCallInputs,
+    AgentCallbackContext, AgentCallbackEvent, AgentCallbackFirer, AgentRail, InvocationContext,
+    InvokeInputs, ModelCallInputs,
 };
 use crate::single_agent::react_agent_config::ReActAgentConfig;
 use crate::single_agent::skills::{GitHubTree, SkillUtil};
 use crate::tools::tool_info::ToolInfo;
+
+#[derive(Default)]
+struct RailResourceLayer {
+    tool_cards: Vec<crate::tools::tool_card::ToolCard>,
+    tool_instances: Vec<Arc<dyn crate::tools::tool_card::Tool>>,
+    prompt_sections: Vec<PromptSection>,
+}
+
+#[derive(Default)]
+struct RailResourceRegistry {
+    order: Vec<usize>,
+    layers: HashMap<usize, RailResourceLayer>,
+    tool_baselines: HashMap<String, ToolRegistrationState>,
+    prompt_baselines: HashMap<String, Option<PromptSection>>,
+}
 
 // Checkpoints are browser-visible. Preserve only known diagnostic categories,
 // never arbitrary provider text, response bodies, or credential-bearing URLs.
@@ -60,18 +76,6 @@ fn durable_model_error_message(error: &BaseError) -> String {
     format!("model request failed ({}){detail}{reason}", error.code())
 }
 
-/// Long-term memory scope port - a thin seam for java's `LongTermMemory`
-/// singleton. The memory module (`com.openjiuwen.core.memory`) is a separate
-/// proposal and is NOT sunk this round; this trait lets `init_memory_scope`
-/// compile with java parity (java calls
-/// `LongTermMemory.getInstance().setScopeConfig(scopeId, new MemoryScopeConfig())`)
-/// while defaulting to a no-op. A concrete impl is wired when the memory module
-/// is sunk. Mirrors the `AgentCallbackFirer` / `SessionRef` seam pattern.
-pub trait LongTermMemoryPort: Send + Sync {
-    /// Mirror java `setScopeConfig(scopeId, cfg)`. Default no-op.
-    fn set_scope_config(&self, _scope_id: &str) {}
-}
-
 /// ReActAgent - Reasoning + Acting paradigm agent implementation.
 ///
 /// ReAct loop: Reasoning -> Acting -> Observation -> Repeat
@@ -94,10 +98,11 @@ pub struct ReActAgent {
     /// Lazy-initialized skill registry. `None` until `lazy_init_skill` runs with
     /// a non-empty `sys_operation_id` (mirrors java `BaseAgent.skillUtil`).
     skill_util: Option<SkillUtil>,
-    /// Long-term memory scope port (java `LongTermMemory` singleton seam).
-    /// `None` (the default) leaves `init_memory_scope` a no-op; a host wires a
-    /// concrete [`LongTermMemoryPort`] when the memory module is sunk.
-    memory_port: Option<Arc<dyn LongTermMemoryPort>>,
+    /// Rail-owned resources are stacked by registration order so unregistering
+    /// one rail restores the next owner instead of deleting a same-name item.
+    rail_resources: RailResourceRegistry,
+    /// Process-local invocation extensions rebuilt through hooks after recovery.
+    durable_invocation: Option<InvocationContext>,
     /// Optional custom tool dispatcher (python `self._ability_manager` when a
     /// subclass replaces it — e.g. `SupervisorAgent`'s `P2PAbilityManager`).
     ///
@@ -130,7 +135,8 @@ impl ReActAgent {
             context_engine,
             callback_manager: AgentCallbackManager::new(card.id()),
             skill_util: None,
-            memory_port: None,
+            rail_resources: RailResourceRegistry::default(),
+            durable_invocation: None,
             tool_dispatch: None,
         };
         // java `BaseAgent` ctor calls `lazyInitSkill()`; with the default config
@@ -152,7 +158,8 @@ impl ReActAgent {
             context_engine,
             callback_manager: AgentCallbackManager::new(card.id()),
             skill_util: None,
-            memory_port: None,
+            rail_resources: RailResourceRegistry::default(),
+            durable_invocation: None,
             tool_dispatch: None,
         };
         // Parity with java ctor: lazy-init the skill registry if the config
@@ -195,8 +202,7 @@ impl ReActAgent {
     /// when the model provider/key/base changes, rebuilds the context engine
     /// when its config changes, (re)inits the skill registry when
     /// `sys_operation_id` changes, and rebuilds the prompt builder from the
-    /// new config. `initMemoryScope` (LongTermMemory) is deferred - see
-    /// [`Self::init_memory_scope`].
+    /// new config.
     pub fn configure(&mut self, config: ReActAgentConfig) -> &mut Self {
         let old_config = std::mem::replace(&mut self.config, config);
 
@@ -216,11 +222,6 @@ impl ReActAgent {
         // effect on subsequently-created contexts.
         self.context_engine
             .set_processor_specs(self.config.context_processors.clone());
-
-        // Re-init memory scope if changed (deferred - LongTermMemory not ported).
-        if old_config.mem_scope_id != self.config.mem_scope_id {
-            self.init_memory_scope();
-        }
 
         // Reset skill registry if sys_operation_id changed.
         if old_config.sys_operation_id != self.config.sys_operation_id {
@@ -282,29 +283,7 @@ impl ReActAgent {
         }
     }
 
-    /// Initialize the long-term memory scope. Mirrors java
-    /// `initMemoryScope()` -> `LongTermMemory.getInstance().setScopeConfig(
-    /// memScopeId, new MemoryScopeConfig())`. The memory module is NOT sunk
-    /// this round, so this delegates to an optional [`LongTermMemoryPort`]
-    /// (default `None` -> no-op). A host wires the port via
-    /// [`Self::set_memory_port`] when the memory module lands.
-    fn init_memory_scope(&self) {
-        if let Some(port) = &self.memory_port {
-            if !self.config.mem_scope_id.is_empty() {
-                port.set_scope_config(&self.config.mem_scope_id);
-            }
-        }
-    }
-
-    /// Wire a long-term memory port (java `LongTermMemory` singleton seam).
-    /// `None` (the default) keeps `init_memory_scope` a no-op.
-    pub fn set_memory_port(&mut self, port: Option<Arc<dyn LongTermMemoryPort>>) -> &mut Self {
-        self.memory_port = port;
-        self
-    }
-
-    /// Forget the in-process conversation state for a session. Storage-backed
-    /// memory is owned by its configured port and must be cleared separately.
+    /// Forget the in-process conversation state for a session.
     pub fn clear_session_context(&mut self, session_id: &str) {
         self.context_engine.clear_context(session_id);
     }
@@ -423,8 +402,9 @@ impl ReActAgent {
     async fn fire_after_model(
         ctx: &mut AgentCallbackContext<'_>,
         firer: Option<&dyn AgentCallbackFirer>,
-    ) {
-        ctx.fire(AgentCallbackEvent::AfterModelCall, firer).await;
+    ) -> Result<(), BaseError> {
+        ctx.fire_checked(AgentCallbackEvent::AfterModelCall, firer)
+            .await
     }
 
     fn effective_model_inputs(
@@ -497,13 +477,14 @@ impl ReActAgent {
             ctx.retry_attempt = attempt;
             ctx.exception = None;
 
-            ctx.fire(AgentCallbackEvent::BeforeModelCall, firer).await;
+            ctx.fire_checked(AgentCallbackEvent::BeforeModelCall, firer)
+                .await?;
             // Drain a model-call rail's write-back force-finish (rails receive
             // `&ctx` and cannot request one directly — see
             // [`rail_writeback::stash_model_call_force_finish`]).
             crate::single_agent::rail_writeback::apply_model_call_force_finish(ctx);
             if ctx.has_force_finish_request() {
-                Self::fire_after_model(ctx, firer).await;
+                Self::fire_after_model(ctx, firer).await?;
                 return Ok(None); // Skipped (force-finish before body).
             }
             let (mut messages, tools) = Self::effective_model_inputs(ctx, messages, tools)?;
@@ -517,7 +498,20 @@ impl ReActAgent {
                     .map_err(|e| build_error(StatusCode::AgentPromptParamError, e.message))?;
                 ctx.extra.insert(
                     "coding.compacted_messages".into(),
-                    serde_json::to_value(&messages).unwrap(),
+                    serde_json::to_value(
+                        messages
+                            .iter()
+                            .filter(|message| {
+                                message
+                                    .metadata
+                                    .as_ref()
+                                    .and_then(|metadata| metadata.get("rail_transient"))
+                                    .and_then(serde_json::Value::as_bool)
+                                    != Some(true)
+                            })
+                            .collect::<Vec<_>>(),
+                    )
+                    .unwrap(),
                 );
                 ctx.extra
                     .insert("coding.removed_messages".into(), serde_json::json!(removed));
@@ -546,15 +540,16 @@ impl ReActAgent {
             match result {
                 Ok(ai_message) => {
                     Self::stash_model_response(ctx, &ai_message);
-                    Self::fire_after_model(ctx, firer).await;
+                    Self::fire_after_model(ctx, firer).await?;
                     return Self::effective_model_response(ctx, ai_message).map(Some);
                 }
                 Err(e) => {
                     ctx.exception = Some(e.message().to_string());
-                    ctx.fire(AgentCallbackEvent::OnModelException, firer).await;
+                    ctx.fire_checked(AgentCallbackEvent::OnModelException, firer)
+                        .await?;
                     match ctx.consume_retry_request() {
                         None => {
-                            Self::fire_after_model(ctx, firer).await;
+                            Self::fire_after_model(ctx, firer).await?;
                             return Err(e);
                         }
                         Some(req) => {
@@ -567,7 +562,7 @@ impl ReActAgent {
                             attempt += 1;
                             // after fires at the end of THIS attempt (parity
                             // with java's finally running per iteration).
-                            Self::fire_after_model(ctx, firer).await;
+                            Self::fire_after_model(ctx, firer).await?;
                             continue;
                         }
                     }
@@ -630,12 +625,13 @@ impl ReActAgent {
             ctx.retry_attempt = attempt;
             ctx.exception = None;
 
-            ctx.fire(AgentCallbackEvent::BeforeModelCall, firer).await;
+            ctx.fire_checked(AgentCallbackEvent::BeforeModelCall, firer)
+                .await?;
             // Drain a model-call rail's write-back force-finish (see
             // `railed_model_call`).
             crate::single_agent::rail_writeback::apply_model_call_force_finish(ctx);
             if ctx.has_force_finish_request() {
-                Self::fire_after_model(ctx, firer).await;
+                Self::fire_after_model(ctx, firer).await?;
                 return Ok(None);
             }
             // Body: drain the chunk stream, writing each to the session stream
@@ -652,7 +648,20 @@ impl ReActAgent {
                     .map_err(|e| build_error(StatusCode::AgentPromptParamError, e.message))?;
                 ctx.extra.insert(
                     "coding.compacted_messages".into(),
-                    serde_json::to_value(&messages).unwrap(),
+                    serde_json::to_value(
+                        messages
+                            .iter()
+                            .filter(|message| {
+                                message
+                                    .metadata
+                                    .as_ref()
+                                    .and_then(|metadata| metadata.get("rail_transient"))
+                                    .and_then(serde_json::Value::as_bool)
+                                    != Some(true)
+                            })
+                            .collect::<Vec<_>>(),
+                    )
+                    .unwrap(),
                 );
                 ctx.extra
                     .insert("coding.removed_messages".into(), serde_json::json!(removed));
@@ -719,15 +728,16 @@ impl ReActAgent {
                     }
                     let ai_message = Self::assistant_from_accumulated(accumulated);
                     Self::stash_model_response(ctx, &ai_message);
-                    Self::fire_after_model(ctx, firer).await;
+                    Self::fire_after_model(ctx, firer).await?;
                     return Self::effective_model_response(ctx, ai_message).map(Some);
                 }
                 Some(e) => {
                     ctx.exception = Some(e.message().to_string());
-                    ctx.fire(AgentCallbackEvent::OnModelException, firer).await;
+                    ctx.fire_checked(AgentCallbackEvent::OnModelException, firer)
+                        .await?;
                     match ctx.consume_retry_request() {
                         None => {
-                            Self::fire_after_model(ctx, firer).await;
+                            Self::fire_after_model(ctx, firer).await?;
                             return Err(e);
                         }
                         Some(req) => {
@@ -738,7 +748,7 @@ impl ReActAgent {
                                 .await;
                             }
                             attempt += 1;
-                            Self::fire_after_model(ctx, firer).await;
+                            Self::fire_after_model(ctx, firer).await?;
                             continue;
                         }
                     }
@@ -811,30 +821,95 @@ impl ReActAgent {
     /// Terminal success boundary. A callback may request continuation; failures,
     /// cancellations and interrupted tools do not emit this success event.
     pub(crate) async fn durable_after_invoke(
-        &self,
+        &mut self,
         snapshot: &mut crate::single_agent::runtime::ExecutionSnapshot,
         output: &serde_json::Value,
     ) -> crate::single_agent::runtime::Result<Option<serde_json::Value>> {
-        let mut ctx = AgentCallbackContext::new();
-        ctx.extra = snapshot.react.as_ref().unwrap().callback_state.clone();
-        ctx.inputs = serde_json::json!({"result":output});
-        ctx.fire(
+        use crate::single_agent::runtime::{ErrorKind, RuntimeError};
+        let mut ctx = self.durable_callback_context(snapshot).await?;
+        ctx.inputs = serde_json::json!({"result": output});
+        ctx.fire_checked(
             AgentCallbackEvent::AfterInvoke,
             Some(&self.callback_manager),
         )
-        .await;
+        .await
+        .map_err(|error| RuntimeError::new(ErrorKind::Provider, error.message().to_owned()))?;
         let decision = ctx.consume_force_finish();
-        snapshot.react.as_mut().unwrap().callback_state = ctx.extra;
-        if let Some(decision) = decision {
-            if let Some(error) = decision.result.get("error") {
-                if let Ok(error) = serde_json::from_value(error.clone()) {
-                    return Err(error);
-                }
+        let result = decision.as_ref().map(|d| &d.result).unwrap_or(output);
+        if let Some(error) = result.get("error") {
+            if let Ok(error) = serde_json::from_value(error.clone()) {
+                return Err(error);
             }
-            Ok(Some(decision.result))
-        } else {
-            Ok(None)
         }
+        // Durable AfterInvoke callbacks may return feedback that asks the
+        // runtime for another model step. This candidate is not a completed
+        // invocation; the runtime emits InvokeCompleted only after it has
+        // persisted an accepted terminal result.
+        self.durable_invocation = Some(ctx.invocation);
+        snapshot.react.as_mut().unwrap().callback_state = ctx.extra;
+        Ok(decision.map(|d| d.result))
+    }
+
+    /// Emit the terminal completion hook for a result that the durable runtime
+    /// has accepted and persisted as `Completed`.
+    pub(crate) async fn durable_invoke_completed(
+        &mut self,
+        snapshot: &mut crate::single_agent::runtime::ExecutionSnapshot,
+        output: &serde_json::Value,
+    ) -> crate::single_agent::runtime::Result<()> {
+        use crate::single_agent::runtime::{ErrorKind, RuntimeError};
+        let mut ctx = self.durable_callback_context(snapshot).await?;
+        ctx.inputs = serde_json::json!({"result": output});
+        ctx.fire_checked(
+            AgentCallbackEvent::InvokeCompleted,
+            Some(&self.callback_manager),
+        )
+        .await
+        .map_err(|error| RuntimeError::new(ErrorKind::Provider, error.message().to_owned()))?;
+        self.durable_invocation = Some(ctx.invocation);
+        snapshot.react.as_mut().unwrap().callback_state = ctx.extra;
+        Ok(())
+    }
+
+    /// Recreate generic run-local hook bindings whenever a worker is rebuilt.
+    async fn durable_callback_context(
+        &mut self,
+        snapshot: &crate::single_agent::runtime::ExecutionSnapshot,
+    ) -> crate::single_agent::runtime::Result<AgentCallbackContext<'static>> {
+        use crate::single_agent::runtime::{ErrorKind, RuntimeError};
+        let position = snapshot.react.as_ref().unwrap();
+        let mut ctx = AgentCallbackContext::new();
+        ctx.extra = position.callback_state.clone();
+        ctx.config = Some(serde_json::to_value(&self.config).unwrap_or_default());
+        if let Some(invocation) = &self.durable_invocation {
+            ctx.invocation = invocation.clone();
+        } else {
+            ctx.invocation.query = position.query.clone().or_else(|| {
+                snapshot
+                    .messages
+                    .iter()
+                    .rev()
+                    .find(|m| m.role == "user")
+                    .map(BaseMessage::content_str)
+            });
+            ctx.invocation.conversation_id = Some(snapshot.identity.session_id.clone());
+            ctx.invocation.query_payload = position.query_payload.clone();
+            ctx.inputs = serde_json::to_value(InvokeInputs {
+                query: ctx.invocation.query.clone(),
+                query_payload: ctx.invocation.query_payload.clone(),
+                conversation_id: ctx.invocation.conversation_id.clone(),
+                result: None,
+            })
+            .unwrap();
+            ctx.fire_checked(
+                AgentCallbackEvent::BeforeInvoke,
+                Some(&self.callback_manager),
+            )
+            .await
+            .map_err(|error| RuntimeError::new(ErrorKind::Provider, error.message().to_owned()))?;
+            self.durable_invocation = Some(ctx.invocation.clone());
+        }
+        Ok(ctx)
     }
 
     pub(crate) fn isolate_runtime_tools(&mut self) {
@@ -897,32 +972,7 @@ impl ReActAgent {
         self.ensure_llm()
             .map_err(|_| RuntimeError::new(ErrorKind::Provider, "model initialization failed"))?;
         self.llm.as_mut().unwrap().enable_runtime_diagnostics();
-        let mut ctx = AgentCallbackContext::new();
-        ctx.extra = snapshot.react.as_ref().unwrap().callback_state.clone();
-        ctx.config = Some(serde_json::to_value(&self.config).unwrap_or_default());
-        // Rebinding after a pause/restart creates fresh run-local callback objects.
-        // BeforeInvoke refreshes memory and budget bindings for this operation.
-        if !ctx.extra.contains_key("coding.operation_initialized") {
-            ctx.inputs = serde_json::to_value(InvokeInputs {
-                query: snapshot
-                    .messages
-                    .iter()
-                    .rev()
-                    .find(|m| m.role == "user")
-                    .map(BaseMessage::content_str),
-                query_payload: None,
-                conversation_id: Some(snapshot.identity.session_id.clone()),
-                result: None,
-            })
-            .unwrap();
-            ctx.fire(
-                AgentCallbackEvent::BeforeInvoke,
-                Some(&self.callback_manager),
-            )
-            .await;
-            ctx.extra
-                .insert("coding.operation_initialized".into(), true.into());
-        }
+        let mut ctx = self.durable_callback_context(snapshot).await?;
         if ctx.consume_force_finish().is_some() {
             return Err(RuntimeError::new(
                 ErrorKind::Conflict,
@@ -984,6 +1034,7 @@ impl ReActAgent {
                 "model callback stopped run",
             ));
         }
+        self.durable_invocation = Some(ctx.invocation);
         snapshot.react.as_mut().unwrap().callback_state = ctx.extra;
         result
             .map_err(|e| RuntimeError {
@@ -1044,12 +1095,25 @@ impl ReActAgent {
         session: &mut Session,
         query: &str,
     ) -> Result<serde_json::Value, BaseError> {
+        self.react_loop_invoke_with_context(session, query, InvocationContext::default())
+            .await
+    }
+
+    /// Invoke with stable caller metadata exposed to all rails.
+    pub async fn react_loop_invoke_with_context(
+        &mut self,
+        session: &mut Session,
+        query: &str,
+        invocation: InvocationContext,
+    ) -> Result<serde_json::Value, BaseError> {
         if crate::common::llm_task_scope::current_task_id().is_some() {
-            return self.react_loop_invoke_scoped(session, query).await;
+            return self
+                .react_loop_invoke_scoped(session, query, invocation)
+                .await;
         }
         crate::common::llm_task_scope::bind_scope(
             Some(uuid::Uuid::new_v4().to_string()),
-            self.react_loop_invoke_scoped(session, query),
+            self.react_loop_invoke_scoped(session, query, invocation),
         )
         .await
     }
@@ -1058,9 +1122,8 @@ impl ReActAgent {
         &mut self,
         session: &mut Session,
         query: &str,
+        mut invocation: InvocationContext,
     ) -> Result<serde_json::Value, BaseError> {
-        self.init_memory_scope();
-
         // Recover the session's conversation history from its checkpointer (or
         // start a fresh context when there is none) - same entry point as the
         // streaming loop, so a non-streaming turn continues the conversation
@@ -1089,23 +1152,27 @@ impl ReActAgent {
         // them on this path - `JniCallbackRail` dispatches only `inputs` +
         // `exception` to Java. `steering` is unbound until a production
         // `SteeringQueue` exists (none today).
+        invocation.query = Some(query.to_owned());
+        invocation.conversation_id = Some(session.get_session_id().to_owned());
+        let query_payload = invocation.query_payload.clone();
         let mut ctx = AgentCallbackContext::new();
         ctx.config = Some(serde_json::to_value(&self.config).unwrap_or(serde_json::Value::Null));
         ctx.inputs = serde_json::to_value(&InvokeInputs {
             query: Some(query.to_string()),
-            query_payload: None,
+            query_payload: query_payload.clone(),
             conversation_id: Some(session.get_session_id().to_string()),
             result: None,
         })
         .unwrap_or(serde_json::Value::Null);
+        ctx.invocation = invocation;
         ctx.bind_steering_queue(None);
 
         // BeforeInvoke (java fires BEFORE_INVOKE before the loop).
-        ctx.fire(
+        ctx.fire_checked(
             AgentCallbackEvent::BeforeInvoke,
             Some(&self.callback_manager as &dyn AgentCallbackFirer),
         )
-        .await;
+        .await?;
 
         // Early force-finish: a BeforeInvoke rail may short-circuit the invoke.
         let mut loop_result: Option<serde_json::Value> =
@@ -1129,11 +1196,11 @@ impl ReActAgent {
                 let model_outcome = match self.call_model(&mut ctx, &context, &tools).await {
                     Ok(o) => o,
                     Err(e) => {
-                        ctx.fire(
+                        ctx.fire_checked(
                             AgentCallbackEvent::AfterInvoke,
                             Some(&self.callback_manager as &dyn AgentCallbackFirer),
                         )
-                        .await;
+                        .await?;
                         return Err(e);
                     }
                 };
@@ -1218,7 +1285,7 @@ impl ReActAgent {
                         None,
                         None,
                     )
-                    .await;
+                    .await?;
                     // Check immediately: later calls must never run after a stop.
                     if ctx.has_force_finish_request() {
                         break;
@@ -1285,7 +1352,7 @@ impl ReActAgent {
                         tool_msg.as_ref().map(tool_msg_to_rail_json),
                         exception_msg.as_deref(),
                     )
-                    .await;
+                    .await?;
 
                     // A rail may have replaced the ToolMessage (content and/or
                     // metadata). Java rails mutate the same in-process object;
@@ -1333,31 +1400,38 @@ impl ReActAgent {
             }
         }
 
-        // Memory rails read the original query and the completed answer.
+        // Expose the invocation result to lifecycle callbacks.
         ctx.inputs = serde_json::to_value(InvokeInputs {
             query: Some(query.to_string()),
-            query_payload: None,
+            query_payload,
             conversation_id: Some(session.get_session_id().to_string()),
             result: loop_result.clone(),
         })
         .unwrap_or(serde_json::Value::Null);
         // AfterInvoke (java fires AFTER_INVOKE in a finally block).
-        ctx.fire(
+        ctx.fire_checked(
             AgentCallbackEvent::AfterInvoke,
             Some(&self.callback_manager as &dyn AgentCallbackFirer),
         )
-        .await;
+        .await?;
         // An AfterInvoke rail may override the result with a force-finish.
-        if let Some(ff) = ctx.consume_force_finish() {
-            return Ok(ff.result);
-        }
-
-        Ok(loop_result.unwrap_or_else(|| {
-            serde_json::json!({
-                "output": "Max iterations reached without completion",
-                "result_type": "error",
+        let result = if let Some(ff) = ctx.consume_force_finish() {
+            ff.result
+        } else {
+            loop_result.unwrap_or_else(|| {
+                serde_json::json!({
+                    "output": "Max iterations reached without completion",
+                    "result_type": "error",
+                })
             })
-        }))
+        };
+        ctx.inputs["result"] = result.clone();
+        ctx.fire_checked(
+            AgentCallbackEvent::InvokeCompleted,
+            Some(&self.callback_manager),
+        )
+        .await?;
+        Ok(result)
     }
 
     /// Core ReAct loop - stream mode.
@@ -1366,12 +1440,25 @@ impl ReActAgent {
         session: &mut Session,
         query: &str,
     ) -> Result<serde_json::Value, BaseError> {
+        self.react_loop_stream_with_context(session, query, InvocationContext::default())
+            .await
+    }
+
+    /// Stream a request with stable caller metadata exposed to all rails.
+    pub async fn react_loop_stream_with_context(
+        &mut self,
+        session: &mut Session,
+        query: &str,
+        invocation: InvocationContext,
+    ) -> Result<serde_json::Value, BaseError> {
         if crate::common::llm_task_scope::current_task_id().is_some() {
-            return self.react_loop_stream_scoped(session, query).await;
+            return self
+                .react_loop_stream_scoped(session, query, invocation)
+                .await;
         }
         crate::common::llm_task_scope::bind_scope(
             Some(uuid::Uuid::new_v4().to_string()),
-            self.react_loop_stream_scoped(session, query),
+            self.react_loop_stream_scoped(session, query, invocation),
         )
         .await
     }
@@ -1380,9 +1467,8 @@ impl ReActAgent {
         &mut self,
         session: &mut Session,
         query: &str,
+        mut invocation: InvocationContext,
     ) -> Result<serde_json::Value, BaseError> {
-        self.init_memory_scope();
-
         // Recover prior conversation history from the checkpointer (if any).
         // On a fresh session this is a no-op; on a resumed session it loads
         // prior messages into the context so the LLM sees the full history.
@@ -1405,23 +1491,27 @@ impl ReActAgent {
         // Invoke-scoped callback context (see react_loop_invoke for rationale:
         // agent/session/context left None due to borrow constraints; JniCallbackRail
         // dispatches only inputs + exception to Java).
+        invocation.query = Some(query.to_owned());
+        invocation.conversation_id = Some(session.get_session_id().to_owned());
+        let query_payload = invocation.query_payload.clone();
         let mut ctx = AgentCallbackContext::new();
         ctx.config = Some(serde_json::to_value(&self.config).unwrap_or(serde_json::Value::Null));
         ctx.inputs = serde_json::to_value(&InvokeInputs {
             query: Some(query.to_string()),
-            query_payload: None,
+            query_payload: query_payload.clone(),
             conversation_id: Some(session.get_session_id().to_string()),
             result: None,
         })
         .unwrap_or(serde_json::Value::Null);
+        ctx.invocation = invocation;
         ctx.bind_steering_queue(None);
 
         // BeforeInvoke (java fires BEFORE_INVOKE before the loop).
-        ctx.fire(
+        ctx.fire_checked(
             AgentCallbackEvent::BeforeInvoke,
             Some(&self.callback_manager as &dyn AgentCallbackFirer),
         )
-        .await;
+        .await?;
 
         // Early force-finish: a BeforeInvoke rail may short-circuit the invoke.
         let mut loop_result: Option<serde_json::Value> =
@@ -1444,11 +1534,11 @@ impl ReActAgent {
                 {
                     Ok(o) => o,
                     Err(e) => {
-                        ctx.fire(
+                        ctx.fire_checked(
                             AgentCallbackEvent::AfterInvoke,
                             Some(&self.callback_manager as &dyn AgentCallbackFirer),
                         )
-                        .await;
+                        .await?;
                         return Err(e);
                     }
                 };
@@ -1528,7 +1618,7 @@ impl ReActAgent {
                         None,
                         None,
                     )
-                    .await;
+                    .await?;
                     // Check immediately: later calls must never run after a stop.
                     if ctx.has_force_finish_request() {
                         break;
@@ -1598,7 +1688,7 @@ impl ReActAgent {
                         tool_msg.as_ref().map(tool_msg_to_rail_json),
                         exception_msg.as_deref(),
                     )
-                    .await;
+                    .await?;
 
                     // A rail may have replaced the ToolMessage (content and/or
                     // metadata). Java rails mutate the same in-process object;
@@ -1646,37 +1736,44 @@ impl ReActAgent {
             }
         }
 
-        // Memory rails read the original query and the completed answer.
+        // Expose the invocation result to lifecycle callbacks.
         ctx.inputs = serde_json::to_value(InvokeInputs {
             query: Some(query.to_string()),
-            query_payload: None,
+            query_payload,
             conversation_id: Some(session.get_session_id().to_string()),
             result: loop_result.clone(),
         })
         .unwrap_or(serde_json::Value::Null);
         // AfterInvoke (java fires AFTER_INVOKE in a finally block).
-        ctx.fire(
+        ctx.fire_checked(
             AgentCallbackEvent::AfterInvoke,
             Some(&self.callback_manager as &dyn AgentCallbackFirer),
         )
-        .await;
+        .await?;
         // An AfterInvoke rail may override the result with a force-finish.
-        if let Some(ff) = ctx.consume_force_finish() {
-            return Ok(ff.result);
-        }
-
-        match loop_result {
-            Some(result) => Ok(result),
-            None => {
-                let _ = session
-                    .write_stream(OutputSchema::error("Max iterations reached"))
-                    .await;
-                Ok(serde_json::json!({
+        let result = if let Some(ff) = ctx.consume_force_finish() {
+            ff.result
+        } else {
+            match loop_result {
+                Some(result) => result,
+                None => {
+                    let _ = session
+                        .write_stream(OutputSchema::error("Max iterations reached"))
+                        .await;
+                    serde_json::json!({
                     "output": "Max iterations reached without completion",
                     "result_type": "error",
-                }))
+                    })
+                }
             }
-        }
+        };
+        ctx.inputs["result"] = result.clone();
+        ctx.fire_checked(
+            AgentCallbackEvent::InvokeCompleted,
+            Some(&self.callback_manager),
+        )
+        .await?;
+        Ok(result)
     }
 
     /// Fire a tool-call lifecycle event to all registered rails.
@@ -1688,7 +1785,7 @@ impl ReActAgent {
     /// execution in `react_loop_stream` so Java-side `registerCallback` hooks
     /// (which JiuwenSaAgent relies on to emit tool_call/tool_result cards) fire.
     ///
-    /// Exceptions swallowed: a rail failure must never break the ReAct loop.
+    /// Propagate explicit Rail failures to the invocation owner.
     async fn fire_tool_event(
         &self,
         ctx: &mut AgentCallbackContext<'_>,
@@ -1699,7 +1796,7 @@ impl ReActAgent {
         tool_result: Option<&serde_json::Value>,
         tool_msg: Option<serde_json::Value>,
         exception: Option<&str>,
-    ) {
+    ) -> Result<(), BaseError> {
         let inputs = serde_json::json!({
             "tool_call": tool_call,
             "tool_name": tool_name,
@@ -1710,7 +1807,13 @@ impl ReActAgent {
         ctx.event = Some(event);
         ctx.inputs = inputs;
         ctx.exception = exception.map(|s| s.to_string());
-        self.callback_manager.execute(event, ctx).await;
+        ctx.fire_checked(event, Some(&self.callback_manager)).await
+    }
+
+    /// Wait for background work owned by all currently registered rails.
+    /// Owners of removed rails can drain their retained handles separately.
+    pub async fn wait_for_rails(&self) -> Result<(), BaseError> {
+        self.callback_manager.drain().await
     }
 
     /// Unregister a rail by its raw data-pointer key — the value computed as
@@ -1723,17 +1826,192 @@ impl ReActAgent {
     /// Behaviour mirrors [`BaseAgent::unregister_rail`]: removes the rail from
     /// the manager, runs `uninit`, and drops its tools / prompt sections.
     pub async fn unregister_rail_by_key(&mut self, key: usize) -> Result<(), BaseError> {
-        let removed = self.callback_manager.unregister_rail_by_key(key);
-        if let Some(mut r) = removed {
-            r.uninit(self as &dyn crate::single_agent::rail::AgentRef);
-            for tool in r.tools() {
-                self.ability_manager.remove(tool.name());
-            }
-            for section_name in r.prompt_section_names() {
-                self.prompt_builder.remove_section(&section_name);
-            }
+        if self.callback_manager.drain_rail_by_key(key).await? {
+            self.unregister_drained_rail_by_key(key);
         }
         Ok(())
+    }
+
+    fn unregister_drained_rail_by_key(&mut self, key: usize) {
+        let removed = self.callback_manager.unregister_rail_by_key(key);
+        if let Some(mut rail) = removed {
+            rail.uninit(self as &dyn crate::single_agent::rail::AgentRef);
+            self.restore_rail_resources(key);
+        }
+    }
+
+    fn register_rail_resources(
+        &mut self,
+        key: usize,
+        tool_cards: Vec<crate::tools::tool_card::ToolCard>,
+        tool_instances: Vec<Arc<dyn crate::tools::tool_card::Tool>>,
+        prompt_sections: Vec<PromptSection>,
+    ) {
+        let mut declared_tools = std::collections::HashSet::new();
+        for card in &tool_cards {
+            declared_tools.insert(card.name().to_owned());
+        }
+        for tool in &tool_instances {
+            declared_tools.insert(tool.card().name().to_owned());
+        }
+        let mut declared_sections = std::collections::HashSet::new();
+        for section in &prompt_sections {
+            if !section.name().trim().is_empty() {
+                declared_sections.insert(section.name().to_owned());
+            }
+        }
+
+        for name in declared_tools {
+            self.rail_resources
+                .tool_baselines
+                .entry(name.clone())
+                .or_insert_with(|| self.ability_manager.tool_registration_state(&name));
+        }
+        for name in declared_sections {
+            self.rail_resources
+                .prompt_baselines
+                .entry(name.clone())
+                .or_insert_with(|| self.prompt_builder.get_section(&name).cloned());
+        }
+
+        for card in &tool_cards {
+            self.ability_manager.add(card.clone());
+        }
+        for tool in &tool_instances {
+            self.ability_manager.add_tool(Arc::clone(tool));
+        }
+        for section in &prompt_sections {
+            self.prompt_builder.add_section(section.clone());
+        }
+
+        self.rail_resources
+            .order
+            .retain(|existing| *existing != key);
+        self.rail_resources.layers.insert(
+            key,
+            RailResourceLayer {
+                tool_cards,
+                tool_instances,
+                prompt_sections,
+            },
+        );
+        self.rail_resources.order.push(key);
+    }
+
+    fn restore_rail_resources(&mut self, key: usize) {
+        let Some(layer) = self.rail_resources.layers.remove(&key) else {
+            return;
+        };
+        self.rail_resources
+            .order
+            .retain(|registered| *registered != key);
+
+        let mut tool_names = std::collections::HashSet::new();
+        for card in &layer.tool_cards {
+            tool_names.insert(card.name().to_owned());
+        }
+        for tool in &layer.tool_instances {
+            tool_names.insert(tool.card().name().to_owned());
+        }
+        for name in tool_names {
+            let baseline = self
+                .rail_resources
+                .tool_baselines
+                .get(&name)
+                .cloned()
+                .unwrap_or_default();
+            self.ability_manager
+                .set_tool_registration_state(&name, &baseline);
+
+            for owner in &self.rail_resources.order {
+                let Some(active_layer) = self.rail_resources.layers.get(owner) else {
+                    continue;
+                };
+                for card in active_layer
+                    .tool_cards
+                    .iter()
+                    .filter(|card| card.name() == name)
+                {
+                    self.ability_manager.add(card.clone());
+                }
+                for tool in active_layer
+                    .tool_instances
+                    .iter()
+                    .filter(|tool| tool.card().name() == name)
+                {
+                    self.ability_manager.add_tool(Arc::clone(tool));
+                }
+            }
+
+            let still_declared = self.rail_resources.order.iter().any(|owner| {
+                self.rail_resources
+                    .layers
+                    .get(owner)
+                    .is_some_and(|active_layer| {
+                        active_layer
+                            .tool_cards
+                            .iter()
+                            .any(|card| card.name() == name)
+                            || active_layer
+                                .tool_instances
+                                .iter()
+                                .any(|tool| tool.card().name() == name)
+                    })
+            });
+            if !still_declared {
+                self.rail_resources.tool_baselines.remove(&name);
+            }
+        }
+
+        let mut section_names = std::collections::HashSet::new();
+        for section in &layer.prompt_sections {
+            if !section.name().trim().is_empty() {
+                section_names.insert(section.name().to_owned());
+            }
+        }
+        for name in section_names {
+            let baseline = self
+                .rail_resources
+                .prompt_baselines
+                .get(&name)
+                .cloned()
+                .unwrap_or(None);
+            match baseline {
+                Some(section) => {
+                    self.prompt_builder.add_section(section);
+                }
+                None => {
+                    self.prompt_builder.remove_section(&name);
+                }
+            }
+
+            for owner in &self.rail_resources.order {
+                if let Some(active_layer) = self.rail_resources.layers.get(owner) {
+                    for section in active_layer
+                        .prompt_sections
+                        .iter()
+                        .filter(|section| section.name() == name)
+                    {
+                        self.prompt_builder.add_section(section.clone());
+                    }
+                }
+            }
+
+            let still_declared = self.rail_resources.order.iter().any(|owner| {
+                self.rail_resources
+                    .layers
+                    .get(owner)
+                    .is_some_and(|active_layer| {
+                        active_layer
+                            .prompt_sections
+                            .iter()
+                            .any(|section| section.name() == name)
+                    })
+            });
+            if !still_declared {
+                self.rail_resources.prompt_baselines.remove(&name);
+            }
+        }
     }
 }
 
@@ -1943,17 +2221,7 @@ impl BaseAgent for ReActAgent {
     /// (rust has no `Object.equals`).
     async fn unregister_rail(&mut self, rail: &dyn AgentRail) -> Result<(), BaseError> {
         let key = rail as *const dyn AgentRail as *const () as usize;
-        let removed = self.callback_manager.unregister_rail_by_key(key);
-        if let Some(mut r) = removed {
-            r.uninit(self as &dyn crate::single_agent::rail::AgentRef);
-            // Drop the rail's tools from the ability manager (java parity).
-            for tool in r.tools() {
-                self.ability_manager.remove(tool.name());
-            }
-            for section_name in r.prompt_section_names() {
-                self.prompt_builder.remove_section(&section_name);
-            }
-        }
+        self.unregister_rail_by_key(key).await?;
         Ok(())
     }
 
@@ -1972,20 +2240,17 @@ impl BaseAgent for ReActAgent {
     }
 
     async fn register_rail(&mut self, mut rail: Box<dyn AgentRail>) -> Result<(), BaseError> {
+        let key = {
+            let rail_ref: &dyn AgentRail = rail.as_ref();
+            rail_ref as *const dyn AgentRail as *const () as usize
+        };
         // `init` receives the agent as an opaque `AgentRef` (Java: `init(Object
         // agent)`). ReActAgent implements the empty AgentRef marker trait.
         rail.init(self as &dyn crate::single_agent::rail::AgentRef);
-        // Add the rail's tools to the ability manager (java `BaseAgent.registerRail`
-        // loops `rail.tools()` into `abilityManager.add`).
-        for tool in rail.tools() {
-            self.ability_manager.add(tool);
-        }
-        for tool in rail.tool_instances() {
-            self.ability_manager.add_tool(tool);
-        }
-        for section in rail.prompt_sections() {
-            self.prompt_builder.add_section(section);
-        }
+        let tool_cards = rail.tools();
+        let tool_instances = rail.tool_instances();
+        let prompt_sections = rail.prompt_sections();
+        self.register_rail_resources(key, tool_cards, tool_instances, prompt_sections);
         self.callback_manager.register_rail(rail);
         Ok(())
     }
@@ -2007,7 +2272,10 @@ impl BaseAgent for ReActAgent {
             None => create_agent_session(conversation_id, Some(self.card.id())),
         };
 
-        self.react_loop_invoke(&mut session, &query).await
+        let mut invocation = InvocationContext::default();
+        invocation.query_payload = Some(inputs);
+        self.react_loop_invoke_with_context(&mut session, &query, invocation)
+            .await
     }
 
     fn stream(
@@ -2032,6 +2300,8 @@ impl BaseAgent for ReActAgent {
             let (_, rx) = tokio::sync::mpsc::channel(1);
             rx
         });
+        let mut invocation = InvocationContext::default();
+        invocation.query_payload = Some(inputs);
 
         // Move the owned agent + session into a worker task that drives the
         // ReAct streaming loop. The loop writes OutputSchema chunks into the
@@ -2043,7 +2313,19 @@ impl BaseAgent for ReActAgent {
         // owned, not shared across calls).
         tokio::spawn(async move {
             let mut agent = *self;
-            let _ = agent.react_loop_stream(&mut session, &query).await;
+            if let Err(error) = agent
+                .react_loop_stream_with_context(&mut session, &query, invocation)
+                .await
+            {
+                let _ = session
+                    .write_stream(OutputSchema::error(error.message()))
+                    .await;
+            }
+            if let Err(error) = agent.wait_for_rails().await {
+                let _ = session
+                    .write_stream(OutputSchema::error(error.message()))
+                    .await;
+            }
         });
 
         Box::pin(tokio_stream::wrappers::ReceiverStream::new(rx))
@@ -2227,6 +2509,44 @@ mod tests {
         }
     }
 
+    struct ResourceRail {
+        instances: Vec<Arc<dyn crate::tools::tool_card::Tool>>,
+        sections: Vec<PromptSection>,
+    }
+
+    #[async_trait]
+    impl AgentRail for ResourceRail {
+        fn tool_instances(&self) -> Vec<Arc<dyn crate::tools::tool_card::Tool>> {
+            self.instances.clone()
+        }
+
+        fn prompt_sections(&self) -> Vec<PromptSection> {
+            self.sections.clone()
+        }
+
+        fn prompt_section_names(&self) -> Vec<String> {
+            vec!["changed-after-registration".to_owned()]
+        }
+    }
+
+    struct ResourceTestTool {
+        card: ToolCard,
+    }
+
+    #[async_trait]
+    impl crate::tools::tool_card::Tool for ResourceTestTool {
+        fn card(&self) -> &ToolCard {
+            &self.card
+        }
+
+        async fn invoke_inner(
+            &self,
+            args: serde_json::Value,
+        ) -> Result<serde_json::Value, BaseError> {
+            Ok(args)
+        }
+    }
+
     #[tokio::test]
     async fn register_rail_adds_rail_tools_to_ability_manager() {
         let mut agent = ReActAgent::new(AgentCard::new("a1", "A", ""));
@@ -2237,6 +2557,176 @@ mod tests {
         agent.register_rail(rail).await.unwrap();
         let infos = agent.ability_manager().list_tool_info();
         assert!(infos.iter().any(|t| t.name == "search"));
+    }
+
+    #[tokio::test]
+    async fn unregister_rail_replays_shadowed_same_name_tool_cards() {
+        let mut agent = ReActAgent::new(AgentCard::new("a1", "A", ""));
+        let first_rail: Box<dyn AgentRail> = Box::new(ToolRail {
+            tools: vec![ToolCard::new("first", "shared", "first rail tool")],
+            events: Arc::new(Mutex::new(vec![])),
+        });
+        let first_key = {
+            let rail: &dyn AgentRail = first_rail.as_ref();
+            rail as *const dyn AgentRail as *const () as usize
+        };
+        agent.register_rail(first_rail).await.unwrap();
+
+        let second_rail: Box<dyn AgentRail> = Box::new(ToolRail {
+            tools: vec![ToolCard::new("second", "shared", "second rail tool")],
+            events: Arc::new(Mutex::new(vec![])),
+        });
+        let second_key = {
+            let rail: &dyn AgentRail = second_rail.as_ref();
+            rail as *const dyn AgentRail as *const () as usize
+        };
+        agent.register_rail(second_rail).await.unwrap();
+
+        let first_card = match agent.ability_manager().get_ability("shared").unwrap() {
+            crate::single_agent::ability::Ability::Tool(card) => card,
+            other => panic!("expected tool card, got {other:?}"),
+        };
+        assert_eq!(first_card.id(), "first");
+
+        agent.unregister_rail_by_key(first_key).await.unwrap();
+        let remaining_card = match agent.ability_manager().get_ability("shared").unwrap() {
+            crate::single_agent::ability::Ability::Tool(card) => card,
+            other => panic!("expected tool card, got {other:?}"),
+        };
+        assert_eq!(remaining_card.id(), "second");
+
+        agent.unregister_rail_by_key(second_key).await.unwrap();
+        assert!(agent.ability_manager().get_ability("shared").is_none());
+    }
+
+    #[tokio::test]
+    async fn unregister_rail_replays_mixed_card_and_instance_declarations() {
+        use crate::operator::tool_call::ToolRegistry;
+
+        let mut agent = ReActAgent::new(AgentCard::new("a1", "A", ""));
+        let first_tool: Arc<dyn crate::tools::tool_card::Tool> = Arc::new(ResourceTestTool {
+            card: ToolCard::new("first", "shared", "first rail tool"),
+        });
+        let first_rail: Box<dyn AgentRail> = Box::new(ResourceRail {
+            instances: vec![first_tool.clone()],
+            sections: vec![],
+        });
+        let first_key = {
+            let rail: &dyn AgentRail = first_rail.as_ref();
+            rail as *const dyn AgentRail as *const () as usize
+        };
+        agent.register_rail(first_rail).await.unwrap();
+
+        let card_rail: Box<dyn AgentRail> = Box::new(ToolRail {
+            tools: vec![ToolCard::new("card-only", "shared", "card-only rail tool")],
+            events: Arc::new(Mutex::new(vec![])),
+        });
+        let card_key = {
+            let rail: &dyn AgentRail = card_rail.as_ref();
+            rail as *const dyn AgentRail as *const () as usize
+        };
+        agent.register_rail(card_rail).await.unwrap();
+
+        let last_tool: Arc<dyn crate::tools::tool_card::Tool> = Arc::new(ResourceTestTool {
+            card: ToolCard::new("last", "shared", "last rail tool"),
+        });
+        let last_rail: Box<dyn AgentRail> = Box::new(ResourceRail {
+            instances: vec![last_tool.clone()],
+            sections: vec![],
+        });
+        let last_key = {
+            let rail: &dyn AgentRail = last_rail.as_ref();
+            rail as *const dyn AgentRail as *const () as usize
+        };
+        agent.register_rail(last_rail).await.unwrap();
+
+        assert!(Arc::ptr_eq(
+            agent.ability_manager().get_tools().get("shared").unwrap(),
+            &last_tool
+        ));
+        agent.unregister_rail_by_key(last_key).await.unwrap();
+        assert!(Arc::ptr_eq(
+            agent.ability_manager().get_tools().get("shared").unwrap(),
+            &first_tool
+        ));
+
+        agent.unregister_rail_by_key(first_key).await.unwrap();
+        let remaining_card = match agent.ability_manager().get_ability("shared").unwrap() {
+            crate::single_agent::ability::Ability::Tool(card) => card,
+            other => panic!("expected tool card, got {other:?}"),
+        };
+        assert_eq!(remaining_card.id(), "card-only");
+
+        agent.unregister_rail_by_key(card_key).await.unwrap();
+        assert!(agent.ability_manager().get_ability("shared").is_none());
+    }
+
+    #[tokio::test]
+    async fn unregister_rail_restores_previous_same_name_resources() {
+        use crate::operator::tool_call::ToolRegistry;
+
+        let mut agent = ReActAgent::new(AgentCard::new("a1", "A", ""));
+        let base_tool: Arc<dyn crate::tools::tool_card::Tool> = Arc::new(ResourceTestTool {
+            card: ToolCard::new("base", "shared", "base tool"),
+        });
+        agent.ability_manager.add_tool(base_tool.clone());
+        agent
+            .prompt_builder
+            .add_section(PromptSection::single("cn", "shared", "base section", 1));
+
+        let first_tool: Arc<dyn crate::tools::tool_card::Tool> = Arc::new(ResourceTestTool {
+            card: ToolCard::new("first", "shared", "first rail tool"),
+        });
+        let first_rail: Box<dyn AgentRail> = Box::new(ResourceRail {
+            instances: vec![first_tool],
+            sections: vec![PromptSection::single("cn", "shared", "first section", 1)],
+        });
+        let first_key = {
+            let rail: &dyn AgentRail = first_rail.as_ref();
+            rail as *const dyn AgentRail as *const () as usize
+        };
+        agent.register_rail(first_rail).await.unwrap();
+
+        let second_tool: Arc<dyn crate::tools::tool_card::Tool> = Arc::new(ResourceTestTool {
+            card: ToolCard::new("second", "shared", "second rail tool"),
+        });
+        let second_rail: Box<dyn AgentRail> = Box::new(ResourceRail {
+            instances: vec![second_tool.clone()],
+            sections: vec![PromptSection::single("cn", "shared", "second section", 1)],
+        });
+        let second_key = {
+            let rail: &dyn AgentRail = second_rail.as_ref();
+            rail as *const dyn AgentRail as *const () as usize
+        };
+        agent.register_rail(second_rail).await.unwrap();
+
+        agent.unregister_rail_by_key(first_key).await.unwrap();
+        assert!(Arc::ptr_eq(
+            agent.ability_manager().get_tools().get("shared").unwrap(),
+            &second_tool
+        ));
+        assert_eq!(
+            agent
+                .prompt_builder
+                .get_section("shared")
+                .unwrap()
+                .render("cn"),
+            "second section"
+        );
+
+        agent.unregister_rail_by_key(second_key).await.unwrap();
+        assert!(Arc::ptr_eq(
+            agent.ability_manager().get_tools().get("shared").unwrap(),
+            &base_tool
+        ));
+        assert_eq!(
+            agent
+                .prompt_builder
+                .get_section("shared")
+                .unwrap()
+                .render("cn"),
+            "base section"
+        );
     }
 
     #[tokio::test]
@@ -2260,7 +2750,8 @@ mod tests {
                 None,
                 None,
             )
-            .await;
+            .await
+            .unwrap();
         assert!(events
             .lock()
             .unwrap()
@@ -2283,7 +2774,8 @@ mod tests {
                 None,
                 None,
             )
-            .await;
+            .await
+            .unwrap();
     }
 
     // --- ToolMessage metadata round-trip across the rail boundary -----------
@@ -2762,6 +3254,105 @@ mod tests {
         );
     }
 
+    struct DurableCompletionRail {
+        events: Arc<Mutex<Vec<AgentCallbackEvent>>>,
+        continuation: bool,
+    }
+
+    #[async_trait]
+    impl AgentRail for DurableCompletionRail {
+        async fn fire_mut(
+            &self,
+            event: AgentCallbackEvent,
+            ctx: &mut AgentCallbackContext<'_>,
+        ) -> Result<(), BaseError> {
+            self.events.lock().unwrap().push(event);
+            if self.continuation && event == AgentCallbackEvent::AfterInvoke {
+                // In the durable runtime this is feedback for another model
+                // step, not an accepted final answer.
+                ctx.request_force_finish(serde_json::json!({
+                    "result_type": "continuation",
+                    "output": "please continue",
+                }));
+            }
+            Ok(())
+        }
+    }
+
+    fn durable_test_context() -> crate::single_agent::runtime::ToolExecutionContext {
+        use crate::single_agent::runtime::{
+            Cancellation, ExecutionBackend, RunIdentity, ToolExecutionContext, WorkspaceBinding,
+        };
+        let root = std::env::temp_dir();
+        ToolExecutionContext {
+            identity: RunIdentity {
+                session_id: "durable-hook-session".into(),
+                run_id: "durable-hook-run".into(),
+                agent_id: "durable-hook-agent".into(),
+                parent_run_id: None,
+            },
+            workspace: WorkspaceBinding {
+                backend: ExecutionBackend::LocalControlled,
+                project_id: "durable-hook-project".into(),
+                repo_id: None,
+                worktree_id: None,
+                root: root.clone(),
+                cwd: root.clone(),
+                data_dir: root.clone(),
+                temp_dir: root,
+                branch: None,
+            },
+            allowed_tools: std::collections::BTreeSet::new(),
+            deadline: None,
+            cancel: Cancellation::default(),
+            events: None,
+        }
+    }
+
+    #[tokio::test]
+    async fn durable_after_invoke_does_not_complete_a_continuation_candidate() {
+        use crate::single_agent::runtime::{ExecutionSnapshot, ReactPosition};
+
+        let events = Arc::new(Mutex::new(Vec::new()));
+        let mut agent = ReActAgent::new(AgentCard::new("durable-hook-agent", "A", ""));
+        agent
+            .register_rail(Box::new(DurableCompletionRail {
+                events: events.clone(),
+                continuation: true,
+            }))
+            .await
+            .unwrap();
+        let context = durable_test_context();
+        let mut snapshot = ExecutionSnapshot::new(&context, vec![]);
+        snapshot.react = Some(ReactPosition::default());
+
+        let continuation = agent
+            .durable_after_invoke(&mut snapshot, &serde_json::json!("candidate"))
+            .await
+            .unwrap();
+        assert_eq!(continuation.unwrap()["result_type"], "continuation");
+        assert_eq!(
+            *events.lock().unwrap(),
+            vec![
+                AgentCallbackEvent::BeforeInvoke,
+                AgentCallbackEvent::AfterInvoke
+            ]
+        );
+
+        agent
+            .durable_invoke_completed(&mut snapshot, &serde_json::json!("final"))
+            .await
+            .unwrap();
+        assert_eq!(
+            *events.lock().unwrap(),
+            vec![
+                AgentCallbackEvent::BeforeInvoke,
+                AgentCallbackEvent::AfterInvoke,
+                AgentCallbackEvent::InvokeCompleted,
+            ]
+        );
+    }
+
     fn plain_message(role: &str, content: &str) -> BaseMessage {
         BaseMessage {
             role: role.to_string(),
@@ -2854,7 +3445,10 @@ mod coding_execution_tests {
         fn card(&self) -> &ToolCard {
             &self.card
         }
-        async fn invoke_inner(&self, args: serde_json::Value) -> Result<serde_json::Value, BaseError> {
+        async fn invoke_inner(
+            &self,
+            args: serde_json::Value,
+        ) -> Result<serde_json::Value, BaseError> {
             self.writes.lock().unwrap().push(args.clone());
             Ok(args)
         }

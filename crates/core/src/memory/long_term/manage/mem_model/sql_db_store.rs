@@ -50,7 +50,7 @@ use std::sync::Arc;
 
 use serde_json::Value;
 
-use super::db_model::{table_def, TableDef};
+use super::db_model::{TableDef, table_def};
 use crate::common::exception::{BaseError, StatusCode, StatusCodeTemplate};
 use crate::store::db::{BaseDbStore, DbRow, DbValue};
 
@@ -577,47 +577,57 @@ mod tests {
         let store = store().await;
         seed(&store).await;
 
-        assert!(store
-            .exist(
-                "user_message",
-                &BTreeMap::from([("message_id".to_string(), DbValue::from("m1"))])
-            )
-            .await
-            .expect("exist"));
-        assert!(!store
-            .exist(
-                "user_message",
-                &BTreeMap::from([("message_id".to_string(), DbValue::from("not_exist"))])
-            )
-            .await
-            .expect("exist"));
-        assert!(store
-            .exist(
-                "user_message",
-                &BTreeMap::from([
-                    ("user_id".to_string(), DbValue::from("u1")),
-                    ("content".to_string(), DbValue::from("Hello")),
-                ])
-            )
-            .await
-            .expect("exist"));
-        assert!(!store
-            .exist(
-                "user_message",
-                &BTreeMap::from([
-                    ("user_id".to_string(), DbValue::from("uX")),
-                    ("content".to_string(), DbValue::from("bar")),
-                ])
-            )
-            .await
-            .expect("exist"));
+        assert!(
+            store
+                .exist(
+                    "user_message",
+                    &BTreeMap::from([("message_id".to_string(), DbValue::from("m1"))])
+                )
+                .await
+                .expect("exist")
+        );
+        assert!(
+            !store
+                .exist(
+                    "user_message",
+                    &BTreeMap::from([("message_id".to_string(), DbValue::from("not_exist"))])
+                )
+                .await
+                .expect("exist")
+        );
+        assert!(
+            store
+                .exist(
+                    "user_message",
+                    &BTreeMap::from([
+                        ("user_id".to_string(), DbValue::from("u1")),
+                        ("content".to_string(), DbValue::from("Hello")),
+                    ])
+                )
+                .await
+                .expect("exist")
+        );
+        assert!(
+            !store
+                .exist(
+                    "user_message",
+                    &BTreeMap::from([
+                        ("user_id".to_string(), DbValue::from("uX")),
+                        ("content".to_string(), DbValue::from("bar")),
+                    ])
+                )
+                .await
+                .expect("exist")
+        );
 
         // With no conditions `and_()` is empty, so `SELECT 1 FROM t` answers a
         // row per stored row (`:106-111`).
-        assert!(store
-            .exist("user_message", &BTreeMap::new())
-            .await
-            .expect("exist"));
+        assert!(
+            store
+                .exist("user_message", &BTreeMap::new())
+                .await
+                .expect("exist")
+        );
     }
 
     #[tokio::test]
@@ -710,18 +720,24 @@ mod tests {
                 .write("no_such_table", &message_row("m1", "u1", "x", "t"))
                 .await
         );
-        assert!(store
-            .exist("no_such_table", &BTreeMap::new())
-            .await
-            .is_err());
-        assert!(store
-            .get_with_sort("no_such_table", &BTreeMap::new(), "timestamp", "ASC", 1)
-            .await
-            .is_empty());
-        assert!(store
-            .condition_get("no_such_table", &BTreeMap::new(), None)
-            .await
-            .is_none());
+        assert!(
+            store
+                .exist("no_such_table", &BTreeMap::new())
+                .await
+                .is_err()
+        );
+        assert!(
+            store
+                .get_with_sort("no_such_table", &BTreeMap::new(), "timestamp", "ASC", 1)
+                .await
+                .is_empty()
+        );
+        assert!(
+            store
+                .condition_get("no_such_table", &BTreeMap::new(), None)
+                .await
+                .is_none()
+        );
     }
 
     #[tokio::test]
@@ -748,16 +764,18 @@ mod tests {
                 )
                 .await
         );
-        assert!(store
-            .exist(
-                "scope_user_mapping",
-                &BTreeMap::from([
-                    ("user_id".to_string(), DbValue::from("u1")),
-                    ("scope_id".to_string(), DbValue::from("s1")),
-                ]),
-            )
-            .await
-            .expect("exist"));
+        assert!(
+            store
+                .exist(
+                    "scope_user_mapping",
+                    &BTreeMap::from([
+                        ("user_id".to_string(), DbValue::from("u1")),
+                        ("scope_id".to_string(), DbValue::from("s1")),
+                    ]),
+                )
+                .await
+                .expect("exist")
+        );
         let rows = store
             .condition_get(
                 "scope_user_mapping",

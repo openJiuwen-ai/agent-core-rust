@@ -220,6 +220,91 @@ impl SimpleMemoryIndex {
         }
     }
 
+    /// Rebuild the process-local vector collections from durable KV payloads.
+    ///
+    /// The default vector backend is intentionally in memory, while SQLite
+    /// persists the document payloads and id tracking. A newly-created agent
+    /// therefore calls this once after its embedding model and codec are set.
+    /// The normal codec-aware list/add paths preserve user, scope and memory
+    /// type isolation and leave the durable payload unchanged.
+    pub async fn rehydrate_from_kv(&self) -> Result<usize, BaseError> {
+        let Some(embedding) = self.embedding_model() else {
+            // Variable/message-only memory intentionally has no embedding
+            // provider.  Its durable KV payloads remain available through the
+            // variable/message managers; there is simply no vector index to
+            // rebuild and, consequently, no network request to make.
+            return Ok(0);
+        };
+        let scopes = <Self as BaseMemoryIndex>::list_user_scopes(self).await?;
+        let mut rebuilt = 0usize;
+        for (user_id, scope_id) in scopes {
+            let mut offset = 0i64;
+            const BATCH_SIZE: i64 = 100;
+            loop {
+                let documents = <Self as BaseMemoryIndex>::list_memories(
+                    self,
+                    MemoryIndexListRequest {
+                        user_id: &user_id,
+                        scope_id: &scope_id,
+                        offset,
+                        limit: BATCH_SIZE,
+                        mem_types: None,
+                    },
+                )
+                .await?;
+                if documents.is_empty() {
+                    break;
+                }
+                rebuilt += documents.len();
+                // Rehydration only rebuilds the process-local vector half.  The
+                // payloads and id lists already exist in KV; routing through
+                // `add_memories` would append the same ids again on every
+                // reopen and make a second reopen observable in SQLite.
+                let mut by_type: Vec<(String, Vec<&MemoryDoc>)> = Vec::new();
+                for document in &documents {
+                    match by_type
+                        .iter_mut()
+                        .find(|(mem_type, _)| *mem_type == document.type_)
+                    {
+                        Some((_, grouped)) => grouped.push(document),
+                        None => by_type.push((document.type_.clone(), vec![document])),
+                    }
+                }
+                for (mem_type, grouped) in by_type {
+                    let texts: Vec<String> = grouped
+                        .iter()
+                        .map(|document| document.text.clone())
+                        .collect();
+                    let vectors = embedding.embed_documents(&texts, None).await?;
+                    let Some(first) = vectors.first() else {
+                        continue;
+                    };
+                    let collection = Self::collection_name(&user_id, &scope_id, &mem_type);
+                    self.ensure_collection(&collection, first.len() as i64)
+                        .await?;
+                    let ids: Vec<String> =
+                        grouped.iter().map(|document| document.id.clone()).collect();
+                    // Make the operation idempotent for callers that invoke
+                    // rehydration more than once on the same engine.
+                    self.vector.delete_docs_by_ids(&ids, &collection).await?;
+                    let vector_docs: Vec<Value> = grouped
+                        .iter()
+                        .zip(vectors.iter())
+                        .map(|(document, vector)| {
+                            serde_json::json!({ "id": document.id, "embedding": vector })
+                        })
+                        .collect();
+                    self.vector.add_docs(&collection, &vector_docs).await?;
+                }
+                offset += BATCH_SIZE;
+                if documents.len() < BATCH_SIZE as usize {
+                    break;
+                }
+            }
+        }
+        Ok(rebuilt)
+    }
+
     /// The injected embedding model, cloned out so no lock is held across an
     /// `await`.
     fn embedding_model(&self) -> Option<Arc<dyn Embedding>> {
@@ -1406,6 +1491,30 @@ mod tests {
             .expect("present");
         assert_eq!(fetched.text, "new");
         assert_eq!(fetched.timestamp, at(2));
+        assert_eq!(vector.doc_count("uid_u_gid_s_mtype_fragment"), Some(1));
+    }
+
+    #[tokio::test]
+    async fn rehydrate_rebuilds_vectors_without_duplicating_durable_ids() {
+        let scope = Scope::new("u", "s");
+        let vector = Arc::new(InMemoryVectorStore::new());
+        let kv_store = kv();
+        let index = SimpleMemoryIndex::new(Arc::clone(&kv_store), face(&vector));
+        index.set_embedding_model(Arc::new(FixedEmbedding::new(&[("note", vec![1.0, 0.0])])));
+        let document = scope.doc("m1", "note", "fragment", 1);
+        index
+            .add_memories(&scope.user_id, &scope.scope_id, &[document])
+            .await
+            .expect("write");
+
+        assert_eq!(ids_list(&kv_store, &scope.ids_key()), mem_id("m1"));
+        assert_eq!(index.rehydrate_from_kv().await.expect("rehydrate"), 1);
+        assert_eq!(index.rehydrate_from_kv().await.expect("rehydrate again"), 1);
+        assert_eq!(ids_list(&kv_store, &scope.ids_key()), mem_id("m1"));
+        assert_eq!(
+            ids_list(&kv_store, &scope.type_ids_key("fragment")),
+            mem_id("m1")
+        );
         assert_eq!(vector.doc_count("uid_u_gid_s_mtype_fragment"), Some(1));
     }
 

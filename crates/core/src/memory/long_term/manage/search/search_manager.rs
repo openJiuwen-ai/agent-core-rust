@@ -42,15 +42,15 @@ use std::collections::BTreeMap;
 use std::sync::Arc;
 
 use serde::{Deserialize, Serialize};
-use serde_json::{json, Map, Value};
+use serde_json::{Map, Value, json};
 
 use crate::common::exception::{BaseError, StatusCode};
 use crate::memory::long_term::manage::index::base_memory_manager::{
-    manager_error, sort_by_score_desc, truncate_like_python_slice, unique_managers,
-    ManagerSearchRequest, MemoryManager,
+    ManagerSearchRequest, MemoryManager, manager_error, sort_by_score_desc,
+    truncate_like_python_slice, unique_managers,
 };
 use crate::memory::long_term::manage::index::fragment_memory_manager::{
-    FragmentMemoryManager, DEFAULT_LIST_BATCH_SIZE, DEFAULT_LIST_OFFSET, FRAGMENT_MEMORY_TYPE,
+    DEFAULT_LIST_BATCH_SIZE, DEFAULT_LIST_OFFSET, FRAGMENT_MEMORY_TYPE, FragmentMemoryManager,
 };
 use crate::memory::long_term::manage::index::summary_manager::SummaryManager;
 use crate::memory::long_term::manage::index::variable_manager::VariableManager;
@@ -465,8 +465,8 @@ mod tests {
     use crate::memory::long_term::manage::mem_model::memory_unit::{
         BaseMemoryUnit, FragmentMemoryUnit, SummaryUnit, VariableUnit,
     };
-    use crate::store::kv::sqlite::SqliteKVStore;
     use crate::store::kv::BaseKVStore;
+    use crate::store::kv::sqlite::SqliteKVStore;
     use crate::store::testing::{DeterministicEmbedding, InMemoryMemoryIndex};
 
     use crate::memory::long_term::common::kv_prefix_registry::KvPrefixRegistry;
@@ -841,9 +841,10 @@ mod tests {
             .list_user_profile("u1", "s1")
             .await
             .expect_err("not inited");
-        assert!(err
-            .to_string()
-            .contains("fragment memory manager not inited"));
+        assert!(
+            err.to_string()
+                .contains("fragment memory manager not inited")
+        );
     }
 
     #[tokio::test]
