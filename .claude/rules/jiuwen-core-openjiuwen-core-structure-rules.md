@@ -53,6 +53,12 @@
 ★ `multi_agent` **已落地**（2026-10-04，M00–M22 全量；方案见《jiuwen-core-multiagent-方案与计划》）
 ——层位与依赖**照本文生效**，不再有"规则先行"的过渡态。（原注记「尚未落地」于 2026-10-12 复核更正。）
 
+> **团队编排 crate 已迁出本仓（2026-11-01）**：原 `crates/agent-teams` 整体移至
+> `jiuwen-swarm/crates/agent-teams`，core 侧不再有编排层、也不再有任何团队概念（`store::team`
+> 与 `store::db::BaseDbStore::execute_batch` 一并删除）。本文件的跨 crate 条款与 §2 规则五随之撤销；
+> 新位置的依赖方向由该 crate 自己的 `tests/arch_dependency_direction.rs` 把守。迁出清单见
+> `docs/jiuwenswarm-rust-team-work/09-agent-teams-relocation.md`。
+
 **第 4 层视为一个带**：`duplexagent` / `single_agent` / `multi_agent` **带内互引合法**，但**尽量少相互引用**、
 仅限编排必需的类型面，后续重构逐步消灭。**带边界不外溢**——`duplexagent` / `single_agent` 不得引用
 `multi_agent`，`single_agent` 也不得引用 `duplexagent`（§6 断言九 / 断言十六）。
@@ -138,6 +144,9 @@ runner        --> multi_agent_bridge
 （`Runner::global()` 的 `get_or_init`，`OnceLock` 幂等）；未安装一律 `None`（「没起 runner」是合法状态）。
 **本端口无 `single_agent` 例外**（它只命名 `session::Session`）；runner 侧两个 `impl` 落在
 `runner/agent_team_bridge.rs`。反向（端口 → runner）不存在。
+
+~~**规则五（团队编排 crate 的单向依赖）**~~ —— **2026-11-01 撤销**：编排 crate 已迁至
+`jiuwen-swarm/crates/agent-teams`，core 不再有跨 crate 的编排边。见 §1 的迁出注记。
 
 ## §3 规则注记（既有拍板的合法边）
 
@@ -303,6 +312,10 @@ grep -rn 'crate::duplexagent' single_agent | grep -v -e 'single_agent/rail/mod.r
 # 与断言三一起读：single_agent 对 a2a 面**零接触**（断言三禁其直连，本断言断掉经旁路）；
 # 日后要接入须先补 §2 规则二（§7.3 规则先行）。
 grep -rn 'crate::remote_agent_access' single_agent agents.rs
+
+# 断言十八：~~团队编排 crate 的单向依赖~~ —— 2026-11-01 撤销（规则五随迁出作废）。
+# 编排 crate 已移至 jiuwen-swarm/crates/agent-teams，本仓不再有该断言；
+# 新门禁：cargo test -p jiuwenswarm-agent-teams --test arch_dependency_direction
 ```
 
 门禁 `tests/arch_controller_layers.rs`（controller 层界，黑名单 + **白名单逐行判定**）与
@@ -331,6 +344,7 @@ grep -rn 'crate::remote_agent_access' single_agent agents.rs
 | `workflow/components/` 子面 | 归 `workflow` 自身，**不单列层位**；含 `→ single_agent` 的组件级豁免（§3） |
 | `agents`（门面文件） | `single_agent` 的公开门面（`pub mod agents;`），**层位随 `single_agent` 定第 4 层**；已进入 store / memory / graph 三件门禁的黑名单（`crate::agents`）与断言八 / 十的口径 |
 | `models.rs` / `tools.rs` / `store.rs` | 与同名目录共同构成模块根（2018 布局），按所属模块归类，**非独立模块** |
+| ~~`openjiuwen-agent-teams`~~ | **已迁出**（2026-11-01，至 `jiuwen-swarm/crates/agent-teams`），本仓不再归类 |
 
 **范围外**（`jiuwen-` 前缀，暂不约束、暂不归类，**不读不写**）：`jiuwen-a2x`、`jiuwen-adf`、
 `jiuwen-awareness`、`jiuwen-context`、`jiuwen-memory`、`jiuwen-model-router`。

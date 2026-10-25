@@ -1,12 +1,21 @@
 //! Complete request budgeting after callback edits. A caller supplies the model's
-//! tokenizer; the default byte counter is a conservative text estimate, not usage.
+//! tokenizer; the default counter is a conservative text estimate, not usage.
 use super::*;
 use crate::{context::token::TokenCounter, tools::tool_info::ToolInfo};
 
+/// 无 tokenizer 时的文本估算器。
+///
+/// 口径对齐 Python `StringLengthCounter`（`ref/openjiuwen/core/context_engine/
+/// token/string_length_counter.py:28`）：`len(text) // 3`。名字里的「Byte」是历史
+/// 遗留，现行单位是 **Unicode 码点数除以 3**，不再按 UTF-8 字节计。
+///
+/// 除 3 这一层不能省：把码点数直接当 token 数，`context_tokens` 就变成一个比真实
+/// 窗口小三倍的预算，压缩会被提前三倍触发。成员轮实测过代价——单次任务 33 次压缩、
+/// 20 分钟，占模型耗时的 27%，其中大部分是「压掉原文 → 成员重读 → 再压缩」的循环。
 pub struct ByteTokenCounter;
 impl TokenCounter for ByteTokenCounter {
     fn count(&self, text: &str, _: &str) -> u32 {
-        u32::try_from(text.len()).unwrap_or(u32::MAX)
+        u32::try_from(text.chars().count() / 3).unwrap_or(u32::MAX)
     }
     fn count_messages(&self, messages: &[BaseMessage], model: &str) -> u32 {
         self.count(&serde_json::to_string(messages).unwrap_or_default(), model)
@@ -153,6 +162,36 @@ impl RequestBudget {
                 })
                 .map(|(i, _)| i);
             let Some(index) = candidate else {
+                // 走到这里说明「能丢的都丢完了还是超」——受保护的是 system、
+                // 最新一问一答，以及**全部** tool 消息（tool 消息从不是候选）。
+                // 只报一句 120004 分不清是单条工具输出太大、工具太多还是历史
+                // 太长，把当时的规模记下来。
+                let measured = self.measure(messages, tools, model);
+                // 总数说不出是谁超的：可能是一条工具输出、也可能是一整套工具
+                // schema。把每条消息与工具面的规模一并记下，下次直接指认。
+                let per_message: Vec<String> = messages
+                    .iter()
+                    .map(|m| {
+                        format!(
+                            "{}={}",
+                            m.role,
+                            self.counter.count_messages(std::slice::from_ref(m), model)
+                        )
+                    })
+                    .collect();
+                log::warn!(
+                    target: "openjiuwen.budget",
+                    "context cannot fit: measured_tokens={measured} context_tokens={} \
+                     output_reserve={} messages={} tool_messages={} removed={removed} \
+                     tools={} tool_tokens={} per_message=[{}]",
+                    self.context_tokens,
+                    self.output_tokens,
+                    messages.len(),
+                    messages.iter().filter(|m| m.role == "tool").count(),
+                    tools.len(),
+                    self.counter.count_tools(tools, model),
+                    per_message.join(",")
+                );
                 return Err(RuntimeError::new(
                     ErrorKind::InvalidInput,
                     "protected context and output reserve exceed token budget",
@@ -169,6 +208,15 @@ impl RequestBudget {
                 .iter()
                 .any(|id| !messages.iter().any(|m| m.tool_call_id.as_ref() == Some(id)))
             {
+                // 同一族失败的另一个出口：工具调用与结果配不成对，连丢都不能丢。
+                let measured = self.measure(messages, tools, model);
+                log::warn!(
+                    target: "openjiuwen.budget",
+                    "context cannot compact incomplete tool exchange: measured_tokens={measured} \
+                     context_tokens={} messages={} removed={removed}",
+                    self.context_tokens,
+                    messages.len()
+                );
                 return Err(RuntimeError::new(
                     ErrorKind::InvalidInput,
                     "cannot compact incomplete tool exchange",

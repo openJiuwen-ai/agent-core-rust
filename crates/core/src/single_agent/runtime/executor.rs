@@ -397,6 +397,15 @@ impl DurableToolExecutor {
             RecoveryResolution::Abort => {
                 s.in_flight = None;
                 s.state = RunState::Failed;
+                // 与其它失败出口一致：原因写进 `react.output`，宿主只读这一处。
+                // 非 ReAct 运行没有这个位置，跳过即可。
+                if let Some(position) = s.react.as_mut() {
+                    position.output = Some(serde_json::json!({"error":{
+                        "kind":"RecoveryRequired",
+                        "message":format!("recovery aborted for uncertain call {id}"),
+                        "retriable":false
+                    }}));
+                }
             }
         }
         s.recovery_resolutions.push(request);
@@ -704,6 +713,9 @@ impl DurableToolExecutor {
             s.in_flight = Some(id.clone());
             // Commit intent before any side effect. CAS excludes a second worker.
             self.save(&mut s, ctx, "tool_started", Some(id.clone()))?;
+            let started = std::time::Instant::now();
+            let args_bytes = call.arguments.len();
+            let target = tool_target(&call.arguments);
             let deadline = async {
                 match ctx.deadline {
                     Some(d) => tokio::time::sleep_until(d).await,
@@ -716,12 +728,41 @@ impl DurableToolExecutor {
                 _ = deadline => None,
                 result = tool.invoke(ctx, serde_json::from_str(&call.arguments).unwrap()) => Some(result),
             };
+            // 一次工具调用的规模与耗时。模型的一「步」可以是若干个工具调用，
+            // 只有工具层能回答这些步是必需动作还是原地打转（反复读同一文件、
+            // 写完又自检又改）。只记规模，不记参数与结果正文——那里可能有文件
+            // 内容与用户数据。
+            {
+                let (outcome, result_bytes) = match &result {
+                    Some(Ok(v)) => (
+                        "success".to_string(),
+                        serde_json::to_string(v).map_or(0, |s| s.len()),
+                    ),
+                    // 只记 kind 的话，同一个 RecoveryRequired 到底来自哪一处
+                    // 无从分辨；message 是固定文案，不带参数与用户数据。
+                    Some(Err(e)) => (format!("error:{:?}:{}", e.kind, e.message), 0),
+                    None => ("cancelled".to_string(), 0),
+                };
+                log::info!(
+                    target: "openjiuwen.tool",
+                    "tool call: name={} target={target} args_bytes={args_bytes} elapsed_ms={} \
+                     outcome={outcome} result_bytes={result_bytes}",
+                    call.name,
+                    started.elapsed().as_millis()
+                );
+            }
             let outcome = match result {
                 Some(Ok(v)) => ToolOutcome::Success(v),
                 Some(Err(e)) if e.kind == ErrorKind::RecoveryRequired => {
                     // An adapter may have completed a side effect before its receipt failed.
                     // Preserve the intent for host reconciliation; do not finish or replay it.
                     s.state = RunState::RecoveryRequired;
+                    // 与其它失败出口一致：原因写进 `react.output`，宿主只读这一处。
+                    // 不写的话，产品层拼出来的收尾原因永远是空的，用户只能看到
+                    // 状态名，排查时无从下手。
+                    if let Some(position) = s.react.as_mut() {
+                        position.output = Some(serde_json::json!({"error": e}));
+                    }
                     self.save(&mut s, ctx, "recovery_required", Some(id))?;
                     return Ok(s);
                 }

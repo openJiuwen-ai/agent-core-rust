@@ -472,14 +472,95 @@ fn api_base_is_loopback(api_base: &str) -> bool {
     }
 }
 
+/// 把 reqwest 的失败归成几类，供日志与界面共用。
+///
+/// 超时说明请求预算给少了，拒连说明端点在挡或网断了，读取中断说明响应传到
+/// 一半没了——三种残局的修法完全不同，混成一句 `connection or timeout error`
+/// 就分不清。
+fn transport_kind(error: &reqwest::Error) -> &'static str {
+    if error.is_timeout() {
+        "timeout"
+    } else if error.is_connect() {
+        "connect"
+    } else if error.is_body() {
+        "body"
+    } else if error.is_decode() {
+        "decode"
+    } else if error.is_request() {
+        "request"
+    } else {
+        "unknown"
+    }
+}
+
+/// 一次请求的日志序号，让「发出」与「返回 / 失败」两行能在日志里配对。
+static TRANSPORT_SEQ: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
+
+/// 请求发出前记一行：规模、是否流式、超时预算，不碰提示词与请求体。
+fn log_request_start(
+    model: &str,
+    stream: bool,
+    messages: usize,
+    tools: usize,
+    timeout_seconds: f64,
+) -> (u64, std::time::Instant) {
+    let seq = TRANSPORT_SEQ.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+    log::info!(
+        target: "openjiuwen.transport",
+        "LLM request start: seq={seq} model={model} stream={stream} messages={messages} \
+         tools={tools} timeout_seconds={timeout_seconds}"
+    );
+    (seq, std::time::Instant::now())
+}
+
+/// 拿到响应头就记一行。非流式请求在响应头到达时模型已经写完，`elapsed_ms`
+/// 就是这一轮的生成耗时；与 `timeout_seconds` 一比便知是不是撞了超时。
+fn log_request_done(seq: u64, model: &str, status: u16, started: std::time::Instant) {
+    log::info!(
+        target: "openjiuwen.transport",
+        "LLM response: seq={seq} model={model} status={status} elapsed_ms={}",
+        started.elapsed().as_millis()
+    );
+}
+
+/// 传输层失败：带上类别与耗时，事后不用再猜是慢还是断。
+fn log_request_failed(seq: u64, model: &str, kind: &str, started: std::time::Instant) {
+    log::warn!(
+        target: "openjiuwen.transport",
+        "LLM request failed: seq={seq} model={model} kind={kind} elapsed_ms={}",
+        started.elapsed().as_millis()
+    );
+}
+
 fn provider_transport_error(error: &reqwest::Error) -> BaseError {
+    // 这里只承载传输层的失败（连接、超时、读取响应体中断）；HTTP 状态错误
+    // 走 `response_error`。传输层失败一律可重试：reqwest 的
+    // `is_timeout`/`is_connect`/`is_body` 覆盖不到丢包后连接被重置这类真实
+    // 中断形态，按它判定会让一次抖动把整轮判死。
+    //
+    // 代价是界面上只剩一句 `181002 connection or timeout error`。分类随错误
+    // 一起上浮（界面显示 `(timeout)` 这类后缀），日志侧由调用点记录耗时。
+    // 只带类别，不带 URL、请求体与响应体。
+    let kind = transport_kind(error);
     crate::common::exception::build_error_with_params(
         StatusCode::ModelCallFailed,
         "LLM transport failed",
-        std::collections::HashMap::from([(
-            "retriable".into(),
-            serde_json::json!(error.is_timeout() || error.is_connect() || error.is_body()),
-        )]),
+        std::collections::HashMap::from([
+            ("retriable".into(), serde_json::json!(true)),
+            ("transport_kind".into(), serde_json::json!(kind)),
+        ]),
+    )
+}
+
+/// HTTP 成功但响应体不是合法 JSON：网关截断、空响应或代理错误页。与传输层
+/// 中断同类——重试一次往往就能拿到正常响应，不该一次判死整轮（成员一轮可能
+/// 已经跑了几十分钟）。
+fn provider_parse_error(error: impl std::fmt::Display) -> BaseError {
+    log::error!("Failed to parse LLM response: {}", error);
+    crate::common::exception::build_error_with_params(
+        StatusCode::ModelCallFailed,
+        format!("Failed to parse LLM response: {}", error),
+        std::collections::HashMap::from([("retriable".into(), serde_json::json!(true))]),
     )
 }
 
@@ -526,24 +607,26 @@ impl BaseModelClient for OpenAIModelClient {
     ) -> Result<AssistantMessage, BaseError> {
         let body = self.build_request_body(model, messages, tools, false);
         let request = self.build_request(&body);
+        let (seq, started) = log_request_start(
+            model,
+            false,
+            messages.len(),
+            tools.map_or(0, <[ToolInfo]>::len),
+            self.model_client_config.timeout,
+        );
 
-        let response = request
-            .send()
-            .await
-            .map_err(|e| transport_error(e, self.runtime_diagnostics, "invoke request failed"))?;
+        let response = request.send().await.map_err(|e| {
+            log_request_failed(seq, model, transport_kind(&e), started);
+            transport_error(e, self.runtime_diagnostics, "invoke request failed")
+        })?;
+        log_request_done(seq, model, response.status().as_u16(), started);
 
         if !response.status().is_success() {
             return Err(response_error(response, self.runtime_diagnostics, false).await);
         }
 
-        let response_json: serde_json::Value = response.json().await.map_err(|e| {
-            log::error!("Failed to parse LLM response: {}", e);
-            build_error_with_cause(
-                StatusCode::ModelCallFailed,
-                format!("Failed to parse LLM response: {}", e),
-                e,
-            )
-        })?;
+        let response_json: serde_json::Value =
+            response.json().await.map_err(provider_parse_error)?;
 
         Self::parse_invoke_response(&response_json)
     }
@@ -568,24 +651,26 @@ impl BaseModelClient for OpenAIModelClient {
         let body =
             self.build_request_body_with_config(model, messages, tools, false, &request_config);
         let request = self.build_request(&body);
+        let (seq, started) = log_request_start(
+            model,
+            false,
+            messages.len(),
+            tools.map_or(0, <[ToolInfo]>::len),
+            self.model_client_config.timeout,
+        );
 
-        let response = request
-            .send()
-            .await
-            .map_err(|e| transport_error(e, self.runtime_diagnostics, "invoke request failed"))?;
+        let response = request.send().await.map_err(|e| {
+            log_request_failed(seq, model, transport_kind(&e), started);
+            transport_error(e, self.runtime_diagnostics, "invoke request failed")
+        })?;
+        log_request_done(seq, model, response.status().as_u16(), started);
 
         if !response.status().is_success() {
             return Err(response_error(response, self.runtime_diagnostics, false).await);
         }
 
-        let response_json: serde_json::Value = response.json().await.map_err(|e| {
-            log::error!("Failed to parse LLM response: {}", e);
-            build_error_with_cause(
-                StatusCode::ModelCallFailed,
-                format!("Failed to parse LLM response: {}", e),
-                e,
-            )
-        })?;
+        let response_json: serde_json::Value =
+            response.json().await.map_err(provider_parse_error)?;
 
         Self::parse_invoke_response(&response_json)
     }
@@ -603,12 +688,26 @@ impl BaseModelClient for OpenAIModelClient {
         let request = self.build_request(&body);
 
         let runtime_diagnostics = self.runtime_diagnostics;
+        // 流式请求的耗时只能在这里量：`send` 在流内部才发生，返回的流形参要求
+        // `'static`，所以模型名要拷一份带进去。
+        let (seq, started) = log_request_start(
+            model,
+            true,
+            messages.len(),
+            tools.map_or(0, <[ToolInfo]>::len),
+            self.model_client_config.timeout,
+        );
+        let model_for_log = model.to_string();
         // Use reqwest's built-in SSE stream support via bytes_stream
         let stream = async_stream::stream! {
             let response = request.send().await;
             let response = match response {
-                Ok(r) => r,
+                Ok(r) => {
+                    log_request_done(seq, &model_for_log, r.status().as_u16(), started);
+                    r
+                }
                 Err(e) => {
+                    log_request_failed(seq, &model_for_log, transport_kind(&e), started);
                     yield Err(transport_error(e, runtime_diagnostics, "stream request failed"));
                     return;
                 }
@@ -630,6 +729,15 @@ impl BaseModelClient for OpenAIModelClient {
                 let bytes = match chunk_result {
                     Ok(b) => b,
                     Err(e) => {
+                        // 流已开、读到一半断掉：耗时从请求发出算起，能看出是哪
+                        // 一步断的（订阅头之前缩在几秒内，长时间后断则是整体超时）。
+                        log::warn!(
+                            target: "openjiuwen.transport",
+                            "LLM stream read failed: seq={seq} model={} kind={} elapsed_ms={}",
+                            model_for_log,
+                            transport_kind(&e),
+                            started.elapsed().as_millis()
+                        );
                         yield Err(transport_error(e, runtime_diagnostics, "stream read error"));
                         return;
                     }
@@ -1041,6 +1149,17 @@ mod coding_provider_errors {
         assert!(!error.params().contains_key("provider_reason"));
         assert_eq!(error.params()["retriable"], serde_json::json!(false));
     }
+    #[test]
+    fn unparseable_responses_are_retriable() {
+        // 200 但 body 不是 JSON（网关错误页 / 空响应）是传输层中断，不是请求
+        // 本身有问题；判成不可重试会让一次抖动把整轮判死。
+        let error = provider_parse_error(
+            serde_json::from_str::<serde_json::Value>("<html>gateway</html>").unwrap_err(),
+        );
+        assert_eq!(error.params()["retriable"], serde_json::json!(true));
+        assert!(error.message().starts_with("Failed to parse LLM response:"));
+    }
+
     #[test]
     fn http_errors_classify_retry_without_response_bodies() {
         for (status, retry) in [
