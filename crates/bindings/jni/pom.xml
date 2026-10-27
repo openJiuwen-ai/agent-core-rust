@@ -20,10 +20,15 @@
         <jackson.version>2.17.0</jackson.version>
         <slf4j.version>2.0.9</slf4j.version>
         <reactor.version>3.6.2</reactor.version>
-        <!-- Versions aligned with Jiuwen-BBP root pom (dependencyManagement),
-             so the stage-2 dependency switch produces no transitive conflicts.
-             a2a.sdk.version / mcp.sdk.version / protobuf.version are used via
-             their respective BOMs (import scope, see dependencyManagement below). -->
+        <!-- Versions aligned with Jiuwen-BBP root pom, so the stage-2 dependency
+             switch produces no transitive conflicts. Each a2a-java-sdk-* /
+             mcp-* dependency carries its version explicitly (see <dependencies>);
+             no BOM is imported. The a2a-java-sdk-bom would drag in its parent's
+             dependencyManagement — quarkus-bom, grpc-bom, testcontainers-bom and
+             slf4j-bom — which silently re-pins unrelated third-party versions
+             (jackson-core/byte-buddy/junit to the Quarkus platform's picks) and
+             split jackson-databind 2.17.0 from jackson-core 2.21.4. Keeping the
+             versions local keeps this library's tree predictable. -->
         <a2a.sdk.version>1.0.0.Final</a2a.sdk.version>
         <mcp.sdk.version>2.0.0</mcp.sdk.version>
         <protobuf.version>4.33.2</protobuf.version>
@@ -138,29 +143,6 @@
         </profile>
     </profiles>
 
-    <dependencyManagement>
-        <dependencies>
-            <!-- A2A SDK BOM - manages the 4 a2a-java-sdk-* artifacts' versions.
-                 Aligned with Jiuwen-BBP root pom (a2a.sdk.version=1.0.0.Final). -->
-            <dependency>
-                <groupId>org.a2aproject.sdk</groupId>
-                <artifactId>a2a-java-sdk-bom</artifactId>
-                <version>${a2a.sdk.version}</version>
-                <type>pom</type>
-                <scope>import</scope>
-            </dependency>
-            <!-- MCP SDK BOM - manages mcp-core / mcp-json-jackson2 versions.
-                 Aligned with Jiuwen-BBP (mcp.sdk.version=2.0.0). -->
-            <dependency>
-                <groupId>io.modelcontextprotocol.sdk</groupId>
-                <artifactId>mcp-bom</artifactId>
-                <version>${mcp.sdk.version}</version>
-                <type>pom</type>
-                <scope>import</scope>
-            </dependency>
-        </dependencies>
-    </dependencyManagement>
-
     <dependencies>
         <!-- Gson for JSON serialization (used by streamEvents adapter) -->
         <dependency>
@@ -178,10 +160,11 @@
         </dependency>
         <!-- A2A Protocol SDK - spec types (AgentCard/Task/Message/Part/...) shared
              by extensions.a2a.* (48 references, server+client) and core.* a2a
-             bridge classes. Versions managed via the BOM (a2a.sdk.version). -->
+             bridge classes. Version pinned via a2a.sdk.version. -->
         <dependency>
             <groupId>org.a2aproject.sdk</groupId>
             <artifactId>a2a-java-sdk-spec</artifactId>
+            <version>${a2a.sdk.version}</version>
         </dependency>
         <!-- a2a-java-sdk-client + a2a-java-sdk-client-transport-jsonrpc removed
              (3.1a): A2ARemoteClient moved to native Rust streaming/cancel
@@ -192,10 +175,12 @@
         <dependency>
             <groupId>org.a2aproject.sdk</groupId>
             <artifactId>a2a-java-sdk-server-common</artifactId>
+            <version>${a2a.sdk.version}</version>
         </dependency>
         <dependency>
             <groupId>org.a2aproject.sdk</groupId>
             <artifactId>a2a-java-sdk-transport-jsonrpc</artifactId>
+            <version>${a2a.sdk.version}</version>
         </dependency>
         <!-- Protobuf - used by A2A SDK serialization. -->
         <dependency>
@@ -205,15 +190,17 @@
         </dependency>
         <!-- MCP SDK - used by core.foundation.tool.mcp.{tasks,sdk} classes
              migrated from agent-core-java-cockpit (McpSyncClient / McpSchema /
-             McpClientTransport). Versions managed via mcp-bom
-             (mcp.sdk.version=2.0.0), aligned with Jiuwen-BBP. -->
+             McpClientTransport). Versions pinned via mcp.sdk.version,
+             aligned with Jiuwen-BBP. -->
         <dependency>
             <groupId>io.modelcontextprotocol.sdk</groupId>
             <artifactId>mcp-core</artifactId>
+            <version>${mcp.sdk.version}</version>
         </dependency>
         <dependency>
             <groupId>io.modelcontextprotocol.sdk</groupId>
             <artifactId>mcp-json-jackson2</artifactId>
+            <version>${mcp.sdk.version}</version>
         </dependency>
         <!-- Lombok - used by most POJOs (ToolCall, McpServerConfig, Skill, LocalWorkConfig,
              SysOperationCard, AgentCallbackContext, ToolCallInputs, ...). Provided scope:
