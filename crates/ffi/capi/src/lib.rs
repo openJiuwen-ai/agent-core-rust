@@ -2236,6 +2236,7 @@ pub unsafe extern "C" fn openjiuwen_workflow_run_stream(
 // separate `configure` call.
 // ---------------------------------------------------------------------------
 
+#[cfg(feature = "duplex_agent")]
 #[no_mangle]
 pub unsafe extern "C" fn openjiuwen_duplex_agent_new(
     runtime: *mut OpenJiuwenRuntime,
@@ -2258,6 +2259,7 @@ pub unsafe extern "C" fn openjiuwen_duplex_agent_new(
     })
 }
 
+#[cfg(feature = "duplex_agent")]
 #[no_mangle]
 pub unsafe extern "C" fn openjiuwen_duplex_agent_invoke(
     agent: *mut OpenJiuwenDuplexAgent,
@@ -2275,6 +2277,7 @@ pub unsafe extern "C" fn openjiuwen_duplex_agent_invoke(
     })
 }
 
+#[cfg(feature = "duplex_agent")]
 #[no_mangle]
 pub unsafe extern "C" fn openjiuwen_duplex_agent_stream(
     agent: *mut OpenJiuwenDuplexAgent,
@@ -2296,6 +2299,7 @@ pub unsafe extern "C" fn openjiuwen_duplex_agent_stream(
     })
 }
 
+#[cfg(feature = "duplex_agent")]
 #[no_mangle]
 pub unsafe extern "C" fn openjiuwen_duplex_agent_free(agent: *mut OpenJiuwenDuplexAgent) {
     if !agent.is_null() {
@@ -2304,6 +2308,33 @@ pub unsafe extern "C" fn openjiuwen_duplex_agent_free(agent: *mut OpenJiuwenDupl
     }
 }
 
+/// Attach a callback-driven tool to a duplex agent: the card's schema is
+/// added to the agent's late-registration tool inbox (LLM-visible, resolved
+/// by duplex dispatch) and the tool instance registers into the
+/// process-global resource manager, which is where duplex dispatch resolves
+/// instances by card id (name fallback). Call after
+/// `openjiuwen_duplex_agent_new` and before `openjiuwen_duplex_agent_free`.
+#[cfg(feature = "duplex_agent")]
+#[no_mangle]
+pub unsafe extern "C" fn openjiuwen_duplex_agent_add_tool(
+    agent: *mut OpenJiuwenDuplexAgent,
+    card: *const OpenJiuwenToolCard,
+    callbacks: *const OpenJiuwenToolCallbacks,
+    error: *mut OpenJiuwenError,
+) -> i32 {
+    boundary(error, || {
+        let agent = agent.as_ref().ok_or_else(|| invalid("agent is null"))?;
+        let card = card.as_ref().ok_or_else(|| invalid("tool card is null"))?;
+        let callbacks = callbacks
+            .as_ref()
+            .ok_or_else(|| invalid("tool callbacks are null"))?;
+        duplex_agent::add_tool(agent, card, *callbacks)
+            .map_err(|e| (STATUS_INVALID_ARGUMENT, e))?;
+        Ok(STATUS_OK)
+    })
+}
+
+#[cfg(feature = "duplex_agent")]
 #[no_mangle]
 pub unsafe extern "C" fn openjiuwen_duplex_agent_stream_poll(
     stream: *mut OpenJiuwenDuplexAgentStream,
@@ -2343,6 +2374,7 @@ pub unsafe extern "C" fn openjiuwen_duplex_agent_stream_poll(
     })
 }
 
+#[cfg(feature = "duplex_agent")]
 #[no_mangle]
 pub unsafe extern "C" fn openjiuwen_duplex_agent_stream_free(
     stream: *mut OpenJiuwenDuplexAgentStream,
@@ -2360,6 +2392,7 @@ pub unsafe extern "C" fn openjiuwen_duplex_agent_stream_free(
 // shutdown and awaits the serve task, `free` stops implicitly.
 // ---------------------------------------------------------------------------
 
+#[cfg(feature = "duplex_agent")]
 #[no_mangle]
 pub unsafe extern "C" fn openjiuwen_a2a_server_new(
     bind_address: OpenJiuwenStringView,
@@ -2383,6 +2416,7 @@ pub unsafe extern "C" fn openjiuwen_a2a_server_new(
     })
 }
 
+#[cfg(feature = "duplex_agent")]
 #[no_mangle]
 pub unsafe extern "C" fn openjiuwen_a2a_server_start(
     server: *mut OpenJiuwenA2aServer,
@@ -2400,6 +2434,7 @@ pub unsafe extern "C" fn openjiuwen_a2a_server_start(
     })
 }
 
+#[cfg(feature = "duplex_agent")]
 #[no_mangle]
 pub unsafe extern "C" fn openjiuwen_a2a_server_stop(
     server: *mut OpenJiuwenA2aServer,
@@ -2414,6 +2449,7 @@ pub unsafe extern "C" fn openjiuwen_a2a_server_stop(
     })
 }
 
+#[cfg(feature = "duplex_agent")]
 #[no_mangle]
 pub unsafe extern "C" fn openjiuwen_a2a_server_free(server: *mut OpenJiuwenA2aServer) {
     if !server.is_null() {
@@ -2429,6 +2465,7 @@ pub unsafe extern "C" fn openjiuwen_a2a_server_free(server: *mut OpenJiuwenA2aSe
 // handle-less.
 // ---------------------------------------------------------------------------
 
+#[cfg(feature = "duplex_agent")]
 #[no_mangle]
 pub unsafe extern "C" fn openjiuwen_a2a_client_new(
     config: OpenJiuwenJsonView,
@@ -2450,6 +2487,7 @@ pub unsafe extern "C" fn openjiuwen_a2a_client_new(
     })
 }
 
+#[cfg(feature = "duplex_agent")]
 #[no_mangle]
 pub unsafe extern "C" fn openjiuwen_a2a_client_attach(
     client: *mut OpenJiuwenA2aClient,
@@ -2469,6 +2507,7 @@ pub unsafe extern "C" fn openjiuwen_a2a_client_attach(
     })
 }
 
+#[cfg(feature = "duplex_agent")]
 #[no_mangle]
 pub unsafe extern "C" fn openjiuwen_a2a_client_free(client: *mut OpenJiuwenA2aClient) {
     if !client.is_null() {
@@ -2476,6 +2515,7 @@ pub unsafe extern "C" fn openjiuwen_a2a_client_free(client: *mut OpenJiuwenA2aCl
     }
 }
 
+#[cfg(feature = "duplex_agent")]
 #[no_mangle]
 pub unsafe extern "C" fn openjiuwen_a2a_client_detach(
     agent_id: OpenJiuwenStringView,
@@ -2498,6 +2538,7 @@ pub unsafe extern "C" fn openjiuwen_a2a_client_detach(
     })
 }
 
+#[cfg(feature = "duplex_agent")]
 #[no_mangle]
 pub unsafe extern "C" fn openjiuwen_a2a_client_discover_card(
     endpoint: OpenJiuwenStringView,
@@ -2528,6 +2569,7 @@ pub unsafe extern "C" fn openjiuwen_a2a_client_discover_card(
 // no-runtime-worker-thread rule as the rest of the A2A surface applies.
 // ---------------------------------------------------------------------------
 
+#[cfg(feature = "duplex_agent")]
 #[no_mangle]
 pub unsafe extern "C" fn openjiuwen_a2a_expose_ability(
     local_agent_id: OpenJiuwenStringView,
@@ -2551,6 +2593,7 @@ pub unsafe extern "C" fn openjiuwen_a2a_expose_ability(
     })
 }
 
+#[cfg(feature = "duplex_agent")]
 #[no_mangle]
 pub unsafe extern "C" fn openjiuwen_a2a_remove_ability(
     local_agent_id: OpenJiuwenStringView,
@@ -2588,6 +2631,7 @@ pub unsafe extern "C" fn openjiuwen_a2a_remove_ability(
 // `openjiuwen_agent_stream_free`.
 // ---------------------------------------------------------------------------
 
+#[cfg(feature = "duplex_agent")]
 #[no_mangle]
 pub unsafe extern "C" fn openjiuwen_a2a_remote_invoke(
     agent_id: OpenJiuwenStringView,
@@ -2619,6 +2663,7 @@ pub unsafe extern "C" fn openjiuwen_a2a_remote_invoke(
     })
 }
 
+#[cfg(feature = "duplex_agent")]
 #[no_mangle]
 pub unsafe extern "C" fn openjiuwen_a2a_remote_invoke_streaming(
     agent_id: OpenJiuwenStringView,
