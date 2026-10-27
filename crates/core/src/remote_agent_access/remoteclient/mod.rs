@@ -34,6 +34,8 @@ pub mod card_adapter;
 #[cfg(feature = "runner")]
 pub mod mq_remote_client;
 #[cfg(feature = "duplex_agent")]
+mod photo_attachment;
+#[cfg(feature = "duplex_agent")]
 mod remote_agent_registry;
 #[cfg(feature = "duplex_agent")]
 mod streaming_remote_agent;
@@ -732,7 +734,10 @@ impl RemoteClient for A2aRemoteClient {
             &raw_events,
         );
         let merged = event_merger::merge_raw_events(&raw_events);
-        let map = enrich_assembled_result(merged, task_id.as_deref(), self.base_url.as_deref());
+        let mut map = enrich_assembled_result(merged, task_id.as_deref(), self.base_url.as_deref());
+        // Photo attachments (remote camera results): structured data parts
+        // lifted into the invoke result + output hint for the caller planner.
+        photo_attachment::apply_photo_attachments(&mut map, &raw_events);
         let merged_value = serde_json::Value::Object(
             map.iter().map(|(k, v)| (k.clone(), v.clone())).collect(),
         );
@@ -841,8 +846,11 @@ impl RemoteClient for A2aRemoteClient {
         // DA→SA trace.  Keep the streaming frames untouched for the caller,
         // but log the same final structure (task id + remote endpoint) that
         // the host receives after StreamingRemoteAgent's merge.
-        let assembled =
+        let mut assembled =
             enrich_assembled_result(merged, task_id.as_deref(), self.base_url.as_deref());
+        // Keep the assembled trace consistent with the invoke path (photo
+        // attachments + output hint).
+        photo_attachment::apply_photo_attachments(&mut assembled, &raw_values);
         let assembled = serde_json::Value::Object(assembled.into_iter().collect());
         let merged_task_id = assembled
             .get("task_id")

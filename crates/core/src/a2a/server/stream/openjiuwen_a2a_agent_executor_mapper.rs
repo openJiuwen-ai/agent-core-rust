@@ -121,6 +121,12 @@ pub fn map_controller_chunk(
             v
         }
         "task_failed" => vec![task_state(TaskState::Failed, task_id, context_id)],
+        // Photo-bearing tool results (camera): lift the relative photo URL
+        // into a structured data-part artifact so the caller receives it as
+        // data, never as LLM-retyped text. Other tool results keep the
+        // previous dropped-chunk behavior — tool detail belongs to the
+        // agent's own context, not the A2A wire.
+        "tool_result" => tool_result_photo_artifact(payload, task_id, context_id),
         // Mid-flight token deltas — non-terminal artifact only (must NOT
         // complete). 2c-β-9 made the duplex stream preserve the `llm_output`
         // frame type, and the streamed-answer completion intentionally omits
@@ -164,6 +170,74 @@ pub fn parse_agent_stream_event(payload: &ControllerOutputPayload) -> Option<Age
         }
     }
     None
+}
+
+/// Lift a photo-bearing `tool_result` OutputSchema chunk into a structured
+/// (non-text) A2A artifact.
+///
+/// The camera tool result is JSON `{"photo_path":…,"status":"ok","photo_url":
+/// "/photos/<name>"}` (relative URL — the caller completes the host from its
+/// own service discovery). The URL must reach the caller as data
+/// (`Part::data`), so the caller's client can inject it into its planner
+/// context and UI channel without any LLM retyping it. `artifact_id` stays
+/// `"photo"`: `collect_final_text` only lifts text parts, so this artifact
+/// never disturbs client-side final-text assembly.
+fn tool_result_photo_artifact(
+    payload: &ControllerOutputPayload,
+    task_id: &str,
+    context_id: &str,
+) -> Vec<StreamResponse> {
+    let url = payload.data.iter().find_map(|df| match df {
+        DataFrame::Json { data } => photo_url_from_tool_result(data),
+        _ => None,
+    });
+    match url {
+        Some(url) => vec![photo_artifact_update(&url, task_id, context_id)],
+        None => Vec::new(),
+    }
+}
+
+/// Extract the relative photo URL from a tool-result payload when the result
+/// carries one. Marker-first: results without `/photos/` never produce an
+/// artifact, so non-photo tools keep the dropped-chunk behavior.
+fn photo_url_from_tool_result(data: &Value) -> Option<String> {
+    let result = data.get("tool_result")?;
+    let url = match result {
+        // OutputSchema::tool_result serializes the result as a JSON string.
+        Value::String(s) => {
+            if !s.contains("/photos/") {
+                return None;
+            }
+            serde_json::from_str::<Value>(s)
+                .ok()
+                .and_then(|v| v.get("photo_url").and_then(Value::as_str).map(str::to_string))
+        }
+        Value::Object(o) => o.get("photo_url").and_then(Value::as_str).map(str::to_string),
+        _ => None,
+    };
+    url.filter(|u| !u.trim().is_empty())
+}
+
+/// The photo attachment artifact: `Part::data {"photo_url": …}` with
+/// `media_type = application/json`. Non-terminal (`last_chunk=false`) so it
+/// never completes the task.
+pub fn photo_artifact_update(photo_url: &str, task_id: &str, context_id: &str) -> StreamResponse {
+    StreamResponse::ArtifactUpdate(TaskArtifactUpdateEvent {
+        task_id: task_id.to_string(),
+        context_id: context_id.to_string(),
+        artifact: Artifact {
+            artifact_id: "photo".to_string(),
+            name: Some("photo".to_string()),
+            description: None,
+            parts: vec![Part::data(serde_json::json!({ "photo_url": photo_url }))
+                .with_media_type("application/json")],
+            metadata: None,
+            extensions: None,
+        },
+        append: Some(false),
+        last_chunk: Some(false),
+        metadata: None,
+    })
 }
 
 /// Lift text-bearing AgentStreamEvents into non-terminal ArtifactUpdates with
@@ -607,6 +681,53 @@ mod tests {
         let c = chunk(ControllerOutputPayload {
             type_: "llm_output".to_string(),
             data: vec![DataFrame::json(json!({"content": ""}))],
+            metadata: None,
+        });
+        assert!(map_controller_chunk(&c, "t1", "c1").is_empty());
+    }
+
+    #[test]
+    fn map_controller_tool_result_photo_yields_data_artifact() {
+        // OutputSchema::tool_result shape: the result is a JSON string.
+        let c = chunk(ControllerOutputPayload {
+            type_: "tool_result".to_string(),
+            data: vec![DataFrame::json(json!({
+                "tool_name": "camera",
+                "tool_result": "{\"photo_path\":\"/data/local/tmp/a.jpg\",\"status\":\"ok\",\"photo_url\":\"/photos/a.jpg\"}",
+                "tool_args": {},
+                "tool_call_id": "tc1"
+            }))],
+            metadata: None,
+        });
+        let rs = map_controller_chunk(&c, "t1", "c1");
+        assert_eq!(rs.len(), 1);
+        let StreamResponse::ArtifactUpdate(a) = &rs[0] else {
+            panic!("expected artifact");
+        };
+        assert_eq!(a.artifact.artifact_id, "photo");
+        assert_eq!(a.last_chunk, Some(false));
+        assert_eq!(a.artifact.parts.len(), 1);
+        match &a.artifact.parts[0].content {
+            PartContent::Data(d) => assert_eq!(
+                d.get("photo_url").and_then(|v| v.as_str()),
+                Some("/photos/a.jpg")
+            ),
+            other => panic!("expected data part, got {other:?}"),
+        }
+        // Photo attachments never complete the task on their own.
+        assert!(!rs.iter().any(|r| matches!(r, StreamResponse::Task(_))));
+    }
+
+    #[test]
+    fn map_controller_tool_result_without_photo_is_dropped() {
+        let c = chunk(ControllerOutputPayload {
+            type_: "tool_result".to_string(),
+            data: vec![DataFrame::json(json!({
+                "tool_name": "poi_search",
+                "tool_result": "{\"results\":[\"陆家嘴\",\"东昌路\"]}",
+                "tool_args": {},
+                "tool_call_id": "tc2"
+            }))],
             metadata: None,
         });
         assert!(map_controller_chunk(&c, "t1", "c1").is_empty());
