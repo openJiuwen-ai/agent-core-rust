@@ -30,6 +30,8 @@ def render(manifest_path: Path, output: Path) -> None:
             except ValueError:  # Windows paths on different drives cannot be relative.
                 href = path.resolve().as_uri()
             result.append(f'<a href="{escape(href, quote=True)}">{esc(path.name)}</a>')
+            if path.suffix.lower() == ".png":
+                result[-1] += f'<br><img src="{escape(href, quote=True)}" alt="{esc(path.stem)}" loading="lazy" style="display:block;max-width:760px;width:100%;height:auto;margin:16px 0;border:1px solid #dbe6e8;border-radius:10px">'
         return " · ".join(result)
 
     rows, details = [], []
@@ -49,6 +51,8 @@ def render(manifest_path: Path, output: Path) -> None:
     checks = "".join(f'<tr><td>{esc(item["name"])}</td><td>{esc(item["result"])}</td><td>{links(item.get("evidence", []))}</td></tr>' for item in data.get("checks", []))
     resource_rows = "".join(f'<tr><td>{esc(item["name"])}</td><td>{esc(item["value"])}</td><td>{esc(item.get("note", ""))}</td></tr>' for item in data.get("resources", []))
     resources = (f'<section><h2>真实 Host 资源观察</h2><p>以下为当前采样窗口，包含空闲和实际操作时段；短时稳定不代表长期或设备验收。</p><div class="wrap"><table><thead><tr><th>指标</th><th>观测值</th><th>含义 / 限制</th></tr></thead><tbody>{resource_rows}</tbody></table></div></section>' if resource_rows else "")
+    milestones = "".join(f'<tr><td>{esc(item["time"])}</td><td>{esc(item["action"])}</td><td>{esc(item["proof"])}</td></tr>' for item in data.get("milestones", []))
+    timeline = (f'<section><h2>真实联网链路：本次实际发生了什么</h2><p>消息由已授权的当前账号在飞书桌面发送。表中结论核对持久化工作、Core 工具记录与投递回执；示例日报未连接生产业务。</p><div class="wrap"><table><thead><tr><th>本地时间</th><th>操作 / 触发</th><th>证据结论</th></tr></thead><tbody>{milestones}</tbody></table></div></section>' if milestones else "")
     css = """
     :root{--ink:#18383f;--muted:#61747a;--line:#dbe6e8;--teal:#11787b}*{box-sizing:border-box}
     body{margin:0;background:#f3f6f7;color:var(--ink);font:15px/1.8 'Segoe UI','Microsoft YaHei',sans-serif}
@@ -76,7 +80,7 @@ def render(manifest_path: Path, output: Path) -> None:
     <section><h2>证据分层与架构边界</h2><div class="legend"><div><b>本地集成</b>可控协议 / 模型，运行真实 Channel、Cron、Core 与磁盘 Store。</div><div><b>真实平台</b>真实飞书事件 / API 与真实模型；Host 注入输入另行标明。</div><div><b>独立进程</b>实际终止、重启 OS 进程；不以编辑状态文件替代崩溃。</div></div>
     <div class="flow"><b>Feishu WS / Webhook</b> → <b>Channel 入站 / Core</b> → <b>Outbox / Feishu API</b><br><b>Cron scheduler</b> → <b>独立 Core Run</b> → <b>同一 Outbox</b></div>
     <p class="muted">Host 决定生命周期。计划创建、业务执行与结果投递分别记账；发送重试不重跑业务；不确定副作用保留待核查。</p></section>
-    <section><h2>场景矩阵</h2><div><button data-filter="all" aria-pressed="true">全部</button><button data-filter="passed" aria-pressed="false">通过</button><button data-filter="open" aria-pressed="false">查看缺口</button></div>
+    {timeline}<section><h2>场景矩阵</h2><div><button data-filter="all" aria-pressed="true">全部</button><button data-filter="passed" aria-pressed="false">通过</button><button data-filter="open" aria-pressed="false">查看缺口</button></div>
     <div class="wrap"><table><thead><tr><th>ID</th><th>场景</th><th>结论</th><th>本地集成</th><th>真实平台</th><th>独立进程</th></tr></thead><tbody>{''.join(rows)}</tbody></table></div></section>
     <section><h2>本轮发现与修改</h2><ul>{findings}</ul><table><thead><tr><th>Git 提交</th><th>内容</th></tr></thead><tbody>{changes}</tbody></table></section>
     <section><h2>构建与回归</h2><div class="wrap"><table><thead><tr><th>检查</th><th>结果</th><th>证据</th></tr></thead><tbody>{checks}</tbody></table></div></section>

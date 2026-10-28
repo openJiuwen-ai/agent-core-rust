@@ -2,13 +2,15 @@ param(
     [Parameter(Mandatory=$true)][string]$ConfigPath,
     [ValidateSet('Probe','Model','Feishu','Pair','Host')][string]$Mode = 'Probe',
     [switch]$SendTestMessage,
-    [string]$ExecutablePath
+    [string]$ExecutablePath,
+    [ValidateRange(1,3600)][int]$HostRunSeconds = 0
 )
 $ErrorActionPreference = 'Stop'
 if ($SendTestMessage -and $Mode -notin @('Probe','Feishu')) { throw 'SendTestMessage requires Probe or Feishu mode.' }
+if ($HostRunSeconds -and $Mode -ne 'Host') { throw 'HostRunSeconds requires Host mode.' }
 $resolvedConfigPath = (Resolve-Path -LiteralPath $ConfigPath).Path
 $config = Get-Content -LiteralPath $resolvedConfigPath -Raw | ConvertFrom-Json
-$allowed = @('MODEL_API_BASE','MODEL_NAME','MODEL_API_KEY','FEISHU_APP_ID','FEISHU_APP_SECRET','FEISHU_VERIFICATION_TOKEN','FEISHU_ENCRYPT_KEY','FEISHU_TENANT_ID','FEISHU_USER_OPEN_ID','FEISHU_TEST_CHAT_ID','JIUWEN_OWNER','FEISHU_LISTEN','JIUWEN_ACCESS_FILE','FEISHU_RECEIVE_MODE','FEISHU_BINDING_FILE')
+$allowed = @('MODEL_API_BASE','MODEL_NAME','MODEL_API_KEY','FEISHU_APP_ID','FEISHU_APP_SECRET','FEISHU_VERIFICATION_TOKEN','FEISHU_ENCRYPT_KEY','FEISHU_TENANT_ID','FEISHU_USER_OPEN_ID','FEISHU_TEST_CHAT_ID','JIUWEN_OWNER','FEISHU_LISTEN','JIUWEN_ACCESS_FILE','FEISHU_RECEIVE_MODE','FEISHU_BINDING_FILE','FEISHU_API_BASE')
 $required = @()
 if ($Mode -in @('Probe','Model','Host')) { $required += @('MODEL_API_BASE','MODEL_NAME','MODEL_API_KEY') }
 if ($Mode -in @('Probe','Feishu','Pair','Host')) {
@@ -41,12 +43,14 @@ try {
     if ($Mode -eq 'Model') { $cargoArgs += '--model-only' }
     if ($Mode -eq 'Feishu') { $cargoArgs += '--feishu-only' }
     if ($SendTestMessage) { $cargoArgs += '--send' }
+    if ($HostRunSeconds) { $cargoArgs += @('--shutdown-after-seconds', [string]$HostRunSeconds) }
     if ($ExecutablePath) {
         $binary = (Resolve-Path -LiteralPath $ExecutablePath).Path
         $binaryArgs = @()
         if ($Mode -eq 'Model') { $binaryArgs += '--model-only' }
         if ($Mode -eq 'Feishu') { $binaryArgs += '--feishu-only' }
         if ($SendTestMessage) { $binaryArgs += '--send' }
+        if ($HostRunSeconds) { $binaryArgs += @('--shutdown-after-seconds', [string]$HostRunSeconds) }
         & $binary @binaryArgs
     } else {
         & cargo @cargoArgs

@@ -24,6 +24,9 @@ pub fn binding_path() -> Result<PathBuf> {
 pub fn config(require_binding: bool) -> Result<FeishuConfig> {
     let required = |name| optional(name).ok_or_else(|| Error::Invalid(format!("set {name}")));
     let mut cfg = FeishuConfig::new(required("FEISHU_APP_ID")?, required("FEISHU_APP_SECRET")?);
+    if let Some(base) = optional("FEISHU_API_BASE") {
+        cfg.api_base = base;
+    }
     // Preserve existing instance IDs so persisted jobs keep their destination.
     cfg.instance_id = "bot-A".into();
     cfg.receive_mode = match optional("FEISHU_RECEIVE_MODE")

@@ -93,6 +93,25 @@ fn env(name: &str) -> Result<String> {
 
 #[tokio::main]
 async fn main() -> Result<()> {
+    let args: Vec<_> = std::env::args().skip(1).collect();
+    let shutdown_after = match args.as_slice() {
+        [] => None,
+        [flag, seconds] if flag == "--shutdown-after-seconds" => {
+            let seconds = seconds
+                .parse::<u64>()
+                .ok()
+                .filter(|s| (1..=3600).contains(s))
+                .ok_or_else(|| {
+                    Error::Invalid("shutdown duration must be 1..3600 seconds".into())
+                })?;
+            Some(Duration::from_secs(seconds))
+        }
+        _ => {
+            return Err(Error::Invalid(
+                "usage: feishu_host [--shutdown-after-seconds 1..3600]".into(),
+            ))
+        }
+    };
     let feishu = feishu_support::config(true)?;
     let instance = feishu.instance_id.clone();
     let tenant = feishu.tenant_id.clone();
@@ -208,7 +227,15 @@ async fn main() -> Result<()> {
             path.display()
         ),
     }
-    let outcome = tokio::select! {r=tokio::signal::ctrl_c()=>r.map_err(Error::Io),r=ch.wait_terminated()=>r,r=cr.wait_terminated()=>r};
+    // A finite Host run exercises the same drain path without relying on a
+    // terminal wrapper to forward Ctrl+C without terminating the child process.
+    let timed_stop = async {
+        match shutdown_after {
+            Some(duration) => tokio::time::sleep(duration).await,
+            None => std::future::pending::<()>().await,
+        }
+    };
+    let outcome = tokio::select! {r=tokio::signal::ctrl_c()=>r.map_err(Error::Io),r=ch.wait_terminated()=>r,r=cr.wait_terminated()=>r,_=timed_stop=>Ok(())};
     println!("Host shutdown requested; stopping ingress, triggers and new runs.");
     let deadline = tokio::time::Instant::now() + Duration::from_secs(30);
     ch.stop_ingress();

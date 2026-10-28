@@ -67,6 +67,44 @@ powershell.exe -NoProfile -ExecutionPolicy RemoteSigned -File .\crates\access\sc
 
 `disconnect-test-host.ps1` 是精确限定本轮 Host 进程的 Windows TCP 中断诊断工具，默认 dry-run。当前机器执行 `SetTcpEntry` 返回 Win32 317，尚不能据此证明真实断线恢复；不能以全机断网或更改防火墙自动替代。真实第二用户授权隔离同样保留为待验证，本轮只有一个用户账号。
 
+## 真实私聊与受控断线复现
+
+以下消息发送到已配对的机器人私聊。需要真实模型配置、已发布的飞书长连接事件订阅和发送消息权限；测试发送须经聊天参与者授权。以持久化 Work、当前 Run 的 Core 工具记录和 Delivered 回执为准，不能仅凭机器人文字确认工具成功。
+
+1. 发送“请记住标记 CORE-1028-A17”，再问“刚才的标记是什么”；同一 session 应能回忆。
+2. 单独发送两次完全相同的文本；应有两个不同事件、两个 Run 和两条回复。同一事件重投去重另有本地集成测试。
+3. 请模型创建 `*/10 * * * *`、`Asia/Shanghai` 的示例计划；记录返回的 job ID。先查询、读取 revision，再修改 prompt、暂停和恢复，均使用当前版本。创建阶段不应调用 `daily_task`。
+4. 在下次触发前停止、重启 Host；检查 job ID、revision、规则、prompt 和 next_fire 不变。到点检查独立 Cron session / Run 实际调用一次 `daily_task`，结果送回原私聊。
+5. 收到首个定时结果后，只暂停并删除本次新 job；旧计划和已完成工作保留。
+
+为避免终端 wrapper 的 Ctrl+C 提前终止子进程，验证 Host 可显式限时运行，默认仍不限时：
+
+```powershell
+powershell.exe -NoProfile -ExecutionPolicy RemoteSigned -File .\crates\access\scripts\live-validation.ps1 `
+  -ConfigPath "$env:USERPROFILE\.jiuwen-core\live-validation\config.json" -Mode Host -HostRunSeconds 120
+```
+
+计时从组件启动并就绪后开始。预期退出码 0，并输出 `Host shutdown drained: ingress=true, channel_runs=true, cron_runs=true, outbound=true`。仍需结合负载停机测试核查 Pending / NeedsReview，不能用空闲清理通过替代有负载的恢复语义。
+
+真实拒绝测试可以用隔离的测试配置与状态目录，将当前账号临时排除在该测试 Host 的 `owners` 映射外；原授权文件不得覆盖。发送普通文本后应记录 `sender is not mapped`，隔离 JSON 与 Core SQLite 中均无 Run / Job / Delivery。它证明真实未授权入站拒绝，**不等同两个真实用户同时使用时的隔离验收**。
+
+`feishu_fault_proxy` 是可选的本机故障测试桥，默认 Host 不经过它。它仅监听 127.0.0.1，固定转发到真实飞书 API，把本轮发现的 WSS 连接地址仅保存在内存中；不记录凭据、事件体或临时 WSS 地址。不要作为部署组件。
+
+```powershell
+# 仓库根目录；先退出同应用的正常 Host，使用独立测试状态目录。
+cargo run -p openjiuwen-access --example feishu_fault_proxy --locked -- `
+  "$env:USERPROFILE\.jiuwen-core\live-validation\disconnect-trigger"
+```
+
+桥输出一个 `http://127.0.0.1:<临时端口>`。在仓库外新建测试 config，复制原配置并设置 `FEISHU_API_BASE` 为该本机地址、`JIUWEN_ACCESS_FILE` 为独立的 `reconnect-test/cron_jobs.json`；保留原 `FEISHU_BINDING_FILE`。以该 config 启动限时 Host。`FEISHU_API_BASE` 是高级可选项，省略仍直连 `https://open.feishu.cn`，普通配置无需填写。
+
+1. 发送断线前标记消息，核对 Completed、Delivered 和飞书回复。
+2. 在**另一个 PowerShell** 中执行 `New-Item -ItemType File "$env:USERPROFILE\.jiuwen-core\live-validation\disconnect-trigger"`。桥只丢弃该测试连接，触发文件随后移除。
+3. Host 应记录 `disconnected; reconnecting with backoff`，之后再次连接并收到心跳；PID 保持不变。
+4. 再发送一条询问标记的消息，核对同 session 的新 Run、真实模型回复和 Delivered。结束时等待限时退出，停止测试桥，恢复原配置的正常 Host。
+
+这项验证真实服务上的客户端传输故障恢复；断线通过本机桥注入。没有在断线期间发消息，也不证明飞书离线补送保证、提供方大面积故障或真实事件重复投递。
+
 ## 生成可离线复制的汇报
 
 ```powershell

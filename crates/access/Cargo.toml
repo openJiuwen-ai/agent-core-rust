@@ -49,3 +49,7 @@ required-features = ["feishu", "openai"]
 [[example]]
 name = "feishu_setup"
 required-features = ["feishu"]
+
+[[example]]
+name = "feishu_fault_proxy"
+required-features = ["feishu"]
