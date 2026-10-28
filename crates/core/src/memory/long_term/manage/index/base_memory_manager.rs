@@ -425,13 +425,15 @@ mod tests {
     #[test]
     fn both_ids_present_pass_the_guard() {
         // `:53-58` — the index check has no port counterpart (divergence 3).
-        assert!(validate_required_params(
-            "user",
-            "scope",
-            StatusCode::MemoryAddMemoryExecutionError,
-            "summary",
-        )
-        .is_ok());
+        assert!(
+            validate_required_params(
+                "user",
+                "scope",
+                StatusCode::MemoryAddMemoryExecutionError,
+                "summary",
+            )
+            .is_ok()
+        );
     }
 
     #[test]

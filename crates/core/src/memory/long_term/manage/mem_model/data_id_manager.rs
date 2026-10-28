@@ -41,8 +41,8 @@
 //!    nonce generation already does). [`DataIdManager::generate_next_id`] is
 //!    therefore infallible.
 
-use aes_gcm::aead::rand_core::RngCore;
 use aes_gcm::aead::OsRng;
+use aes_gcm::aead::rand_core::RngCore;
 use chrono::Utc;
 
 /// Python `DataIdManager` (`data_id_manager.py:8`).

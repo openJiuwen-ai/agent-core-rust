@@ -290,6 +290,11 @@ pub struct ReactPosition {
     pub queued_inputs: Vec<Value>,
     #[serde(default)]
     pub applied_inputs: usize,
+    /// Original request identity and payload, stable across steering and recovery.
+    #[serde(default)]
+    pub query: Option<String>,
+    #[serde(default)]
+    pub query_payload: Option<Value>,
     pub output: Option<Value>,
 }
 #[async_trait]

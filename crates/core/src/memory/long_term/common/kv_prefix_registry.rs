@@ -32,7 +32,7 @@
 use std::collections::BTreeSet;
 use std::sync::Mutex;
 
-use crate::common::exception::{build_error, BaseError, StatusCode};
+use crate::common::exception::{BaseError, StatusCode, build_error};
 
 /// The registry's two sets, under one lock (divergence 2).
 #[derive(Default)]

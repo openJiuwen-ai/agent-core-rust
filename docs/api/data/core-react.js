@@ -444,7 +444,7 @@ const DOC_CORE_REACT = [
     java: {
       name: 'ContextEngine.ProcessorSpec（record）',
       location: 'Java ContextEngine.createContext 的 processors 参数；经 JniContextEngine 序列化传给 Rust',
-      def: 'crates/bindings/jni/java/com/openjiuwen/core/context/ContextEngine.java:152',
+      def: 'crates/ffi/jni/java/com/openjiuwen/core/context/ContextEngine.java:152',
       note: 'Java 字段名为 processorType/config；Rust 用 serde alias 接收 processorType，并以 processor_type 作为本地序列化字段名。两侧都把 config 作为开放结构，由对应处理器工厂解释。',
     },
   },
@@ -567,7 +567,7 @@ const DOC_CORE_REACT = [
     java: {
       name: 'ModelContext（abstract class）/ JniModelContext / SessionModelContext',
       location: 'Java 调用抽象接口，JniModelContext 将操作经 JniContextEngine 委托给 Rust ModelContext',
-      def: 'crates/bindings/jni/java/com/openjiuwen/core/context/ModelContext.java:24',
+      def: 'crates/ffi/jni/java/com/openjiuwen/core/context/ModelContext.java:24',
       note: 'Java API 为同步方法；JNI 实现以 contextHandle 指向 Rust 侧共享上下文。Java 的 statistic/reloaderTool 等表面比当前原生 Rust struct 更宽，其中 reloaderTool 在 JNI 类中当前返回 null，而压缩、消息和窗口操作已下沉到 Rust。',
     },
   },
@@ -661,7 +661,7 @@ const DOC_CORE_REACT = [
     java: {
       name: 'ModelContext#getContextWindow（抽象方法）',
       location: 'JniModelContext.getContextWindow 将参数序列化后调用 JniContextEngine.nativeContextGetContextWindow',
-      def: 'crates/bindings/jni/java/com/openjiuwen/core/context/ModelContext.java:133',
+      def: 'crates/ffi/jni/java/com/openjiuwen/core/context/ModelContext.java:133',
       note: 'Java 抽象声明实际位于 com.openjiuwen.core.context.ModelContext；JniModelContext 只负责 JSON 往返和按 role 恢复具体消息子类，窗口选择、处理器和统计行为由 Rust 本方法执行。',
     },
   },
@@ -980,7 +980,7 @@ const DOC_CORE_REACT = [
     ],
     java: {
       name: 'DuplexReActAgent（extends BaseAgent implements DuplexHostAgent）',
-      location: 'crates/bindings/jni/java/com/openjiuwen/core/duplexagent/DuplexReActAgent.java',
+      location: 'crates/ffi/jni/java/com/openjiuwen/core/duplexagent/DuplexReActAgent.java',
       def: 'DuplexReActAgent.java:68',
       note: 'Java 通过继承组合基类能力；Rust 通过持有 DuplexController / ReactLoop / DuplexAbilityManager 并实现 BaseAgent + DuplexHostAgent + AgentRef 表达同样的角色。',
       noteLinks: { DuplexController: 'type-duplex-controller', ReactLoop: 'type-react-loop', DuplexAbilityManager: 'type-duplex-ability-manager', BaseAgent: 'type-base-agent', DuplexHostAgent: 'type-duplex-host-agent', AgentRef: 'type-agent-ref' },

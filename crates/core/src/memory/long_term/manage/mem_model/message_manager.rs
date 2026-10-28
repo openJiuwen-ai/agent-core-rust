@@ -384,18 +384,24 @@ mod tests {
         let (manager, _) = manager();
         manager.add(&request("hello", at(1))).await.expect("add");
 
-        assert!(manager
-            .delete_by_user_and_scope("u1", "s1")
-            .await
-            .expect("delete"));
-        assert!(!manager
-            .delete_by_user_and_scope("u1", "s1")
-            .await
-            .expect("delete again"));
-        assert!(!manager
-            .delete_by_user_and_scope("other", "scope")
-            .await
-            .expect("nothing to delete"));
+        assert!(
+            manager
+                .delete_by_user_and_scope("u1", "s1")
+                .await
+                .expect("delete")
+        );
+        assert!(
+            !manager
+                .delete_by_user_and_scope("u1", "s1")
+                .await
+                .expect("delete again")
+        );
+        assert!(
+            !manager
+                .delete_by_user_and_scope("other", "scope")
+                .await
+                .expect("nothing to delete")
+        );
     }
 
     #[tokio::test]

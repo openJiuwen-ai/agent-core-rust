@@ -134,22 +134,22 @@ impl MemoryEngineConfig {
 /// (`long_term_memory.py:438`), hence the serde derives.
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct MemoryScopeConfig {
-    /// `model_cfg`, default `None` (divergence 3).
+    /// `model_cfg`, default `None` (divergence 3).模型名、温度等。要和 model_client_cfg 一起配才生效
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub model_cfg: Option<ModelRequestConfig>,
-    /// `model_client_cfg`, default `None` (divergence 3).
+    /// `model_client_cfg`, default `None` (divergence 3).抽取模型的供应商、密钥、地址。密钥入库前会加密
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub model_client_cfg: Option<ModelClientConfig>,
-    /// `embedding_cfg`, default `None`.
+    /// `embedding_cfg`, default `None`.这个 scope 自己的向量模型。密钥同样会加密
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub embedding_cfg: Option<EmbeddingConfig>,
-    /// `user_profile_definition` — the default is upstream's Chinese text.
+    /// `user_profile_definition` — the default is upstream's Chinese text.用户本人的身份、兴趣、人际关系等；告诉抽取模型什么算用户画像
     #[serde(default = "default_user_profile_definition")]
     pub user_profile_definition: String,
-    /// `semantic_memory_definition` — the default is upstream's Chinese text.
+    /// `semantic_memory_definition` — the default is upstream's Chinese text.与时间无关的事实，什么算语义记忆
     #[serde(default = "default_semantic_memory_definition")]
     pub semantic_memory_definition: String,
-    /// `episodic_memory_definition` — the default is upstream's Chinese text.
+    /// `episodic_memory_definition` — the default is upstream's Chinese text.与时间有关的事实，什么算叙事记忆
     #[serde(default = "default_episodic_memory_definition")]
     pub episodic_memory_definition: String,
 }

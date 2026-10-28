@@ -1085,8 +1085,8 @@ const DOC_CORE_BASICS = [
     ],
     java: {
       name: 'Session（interface；非一一对应的具体类）',
-      location: 'crates/bindings/jni/java/com/openjiuwen/core/session/Session.java',
-      def: 'crates/bindings/jni/java/com/openjiuwen/core/session/Session.java:18',
+      location: 'crates/ffi/jni/java/com/openjiuwen/core/session/Session.java',
+      def: 'crates/ffi/jni/java/com/openjiuwen/core/session/Session.java:18',
       note: 'Java 的 Session 是接口，不是与 Rust Session struct 一一对应的具体类。Java BaseSession 是抽象基类；AgentSessionApi 直接实现 Session 接口，TaskScopedAgentSessionApi 再继承 AgentSessionApi。',
       noteLinks: { AgentSessionApi: 'type-agent-session-api', TaskScopedAgentSessionApi: 'type-task-scoped-agent-session-api' },
     },
@@ -1211,7 +1211,7 @@ const DOC_CORE_BASICS = [
     java: {
       name: 'ContextEngine（类）',
       location: 'Java agent 创建/取得 ModelContext；行为经 JniContextEngine 下沉到 Rust',
-      def: 'crates/bindings/jni/java/com/openjiuwen/core/context/ContextEngine.java:28',
+      def: 'crates/ffi/jni/java/com/openjiuwen/core/context/ContextEngine.java:28',
       note: 'Java contextPool 使用 sessionId + contextId 复合 key，并返回共享的 JniModelContext；Rust 本类型使用一个 String key 且返回 ModelContext clone，因此 Rust 调用链多出显式 update_context 写回步骤。',
       noteLinks: { ModelContext: 'type-model-context' },
     },

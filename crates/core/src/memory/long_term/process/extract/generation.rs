@@ -82,7 +82,7 @@
 use std::collections::BTreeMap;
 use std::sync::Arc;
 
-use serde_json::{json, Value};
+use serde_json::{Value, json};
 
 use crate::common::exception::{BaseError, StatusCode};
 use crate::memory::long_term::config::{AgentMemoryConfig, MemoryScopeConfig};
@@ -98,10 +98,10 @@ use crate::memory::long_term::process::extract::extract_params::{
     ExtractMemoryParams, MemoryOperationParams,
 };
 use crate::memory::long_term::process::extract::long_term_memory_extractor::{
-    LongTermMemoryExtractor, DEFAULT_RETRIES,
+    DEFAULT_RETRIES, LongTermMemoryExtractor,
 };
 use crate::memory::long_term::process::extract::memory_analyzer::{
-    MemoryAnalyzer, VariableResult, DEFAULT_RETRIES as ANALYZE_RETRIES,
+    DEFAULT_RETRIES as ANALYZE_RETRIES, MemoryAnalyzer, VariableResult,
 };
 use crate::memory::long_term::prompts::prompt_applier::PromptApplier;
 use crate::models::message::BaseMessage;

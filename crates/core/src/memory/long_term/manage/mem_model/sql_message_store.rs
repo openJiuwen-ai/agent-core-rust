@@ -617,10 +617,12 @@ mod tests {
             .await
             .expect("add");
 
-        assert!(store
-            .update_message(&id, "Updated content")
-            .await
-            .expect("update"));
+        assert!(
+            store
+                .update_message(&id, "Updated content")
+                .await
+                .expect("update")
+        );
 
         let (message, _) = store.get_message_by_id(&id).await.expect("get");
         assert_eq!(

@@ -175,10 +175,12 @@ mod tests {
         // `:32-36`.
         let manager = manager().await;
         manager.add("user_message", "3").await.expect("add");
-        assert!(manager
-            .delete_by_table_name("user_message")
-            .await
-            .expect("delete"));
+        assert!(
+            manager
+                .delete_by_table_name("user_message")
+                .await
+                .expect("delete")
+        );
         assert_eq!(
             manager
                 .get_by_table_name("user_message")

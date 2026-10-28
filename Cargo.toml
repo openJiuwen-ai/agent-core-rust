@@ -3,10 +3,10 @@ resolver = "2"
 members = [
     "crates/core",
     "crates/harness",
-    "crates/bindings/capi",
-    "crates/bindings/py",
-    "crates/bindings/jni",
-    "crates/bindings/napi",
+    "crates/ffi/capi",
+    "crates/ffi/py",
+    "crates/ffi/jni",
+    "crates/ffi/napi",
     "src/tests/rust",
     "plugins/context/other",
     "plugins/tool_search/jiuwen",
@@ -83,8 +83,8 @@ rmcp = { version = "1.8", features = ["client", "transport-child-process", "tran
 a2a-lf = { version = "=0.3.0" }
 a2a-client-lf = { version = "=0.2.0", default-features = false, features = ["rustls-tls"] }
 a2a-server-lf = { version = "=0.4.0", default-features = false }
-# axum is a hard dep of a2a-server-lf; pin at the same major for our serve() helper.
-axum = "0.8"
+# axum is a hard dep of a2a-server-lf; keep the reviewed version for our serve() helper.
+axum = "=0.8.4"
 # flate2: gzip/deflate response decompression for foundation/tool/service_api parser.
 flate2 = "1.0"
 # serde_yaml: OpenAPI spec (YAML) parsing for foundation/tool/mcp OpenApiClient.
@@ -96,7 +96,7 @@ url = "2"
 urlencoding = "2"
 # redis: minimal Redis client for the a2a RedisA2aTaskStore sink (cross-pod task
 # resume). default-features off + tokio-comp only — smallest footprint.
-redis = { version = "0.27", default-features = false, features = ["tokio-comp"] }
+redis = { version = "=0.25.4", default-features = false, features = ["tokio-comp"] }
 # chrono: DateTime for A2A Task.status.timestamp (the a2a crate uses it; declared
 # directly so task_store + tests can name the type without relying on a transitive).
 chrono = { version = "0.4", default-features = false, features = ["clock", "std"] }

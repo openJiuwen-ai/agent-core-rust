@@ -137,8 +137,8 @@ const DOC_CORE_STREAM = [
     ],
     java: {
       name: 'AgentSession（extends BaseSession）',
-      location: 'crates/bindings/jni/java/com/openjiuwen/core/session/internal/AgentSession.java',
-      def: 'crates/bindings/jni/java/com/openjiuwen/core/session/internal/AgentSession.java:32',
+      location: 'crates/ffi/jni/java/com/openjiuwen/core/session/internal/AgentSession.java',
+      def: 'crates/ffi/jni/java/com/openjiuwen/core/session/internal/AgentSession.java:32',
       note: 'Java 使用抽象类继承承载 BaseSession 能力；Rust AgentSession 分别实现 BaseSession 与 CheckpointSession trait，并由 Arc 共享。',
       noteLinks: { BaseSession: { id: 'type-agent-session', def: 'BaseSession（内部基础会话 trait）' }, CheckpointSession: { id: 'type-agent-session', def: 'CheckpointSession（持久化最小会话视图 trait）' } },
     },
@@ -566,7 +566,7 @@ const DOC_CORE_STREAM = [
       + 'prompt_template 是 Vec<JSON>。ReActAgent::configure 只提取 role="system" 且 content 为字符串的条目，按原顺序用空行拼接成 SystemPromptBuilder 的 identity section；其他角色、缺失字段或非字符串 content 会被忽略。prompt_mode 在应用时规范化为 full、minimal 或 none：full 保留全部 section，minimal 只保留 identity/safety/skills/tools/runtime/memory，none 只保留 identity，空值及未知值按 full。prompt_template_name 当前不会触发模板查找，只作为兼容元数据保存。ReActAgent::with_config 不会重建 prompt builder，若希望模板立即生效，应对 Agent 调用 configure。\n\n'
       + '上下文配置也因执行体而异：ReActAgent 用 context_engine_config 创建 ContextEngine，并把 context_processors 安装到随后 fresh 的 ModelContext；duplex ReactLoop 只把 context_processors 当作 ReactRuntimeConfig.context_processors 为空时的后备来源，而 DuplexReActAgent 的 ContextEngineConfig 来自 new 的第三个独立参数。因此在 duplex 场景修改本类型的 context_engine_config 不会改变 Controller 所持的 ContextEngine。\n\n'
       + 'max_iterations 控制单 agent 的 invoke/stream 循环和 duplex 的前台轮；duplex 后台完成轮改用 BackgroundCompletionPolicy.max_iterations。该字段没有正数或上限校验：0 会直接得到“达到最大迭代数”错误；duplex 会把 u32 转为 i32，因而配置值应保持在 1..=i32::MAX。\n\n'
-      + 'mem_scope_id 仅在宿主为 ReActAgent 注入 LongTermMemoryPort 后用于初始化长期记忆作用域；默认没有 port，因此是 no-op。sys_operation_id 用于 ReActAgent 懒初始化 SkillUtil。workspace 当前没有运行时消费者。上述字段在 duplex ReactLoop 中都不参与模型循环。\n\n'
+      + '长期记忆不属于 ReActAgentConfig；需要记忆时，应把长期记忆能力装配为独立 AgentRail，并通过 ReActAgent 的通用 rail 注册接口安装。sys_operation_id 用于 ReActAgent 懒初始化 SkillUtil。workspace 当前没有运行时消费者。上述配置字段在 duplex ReactLoop 中都不参与模型循环。\n\n'
       + 'serde 与安全边界：所有字段都有 serde default，因此缺失字段使用默认值；非 Option 字段显式传 null 仍会反序列化失败，未知顶层字段会被忽略。线缆字段名是 snake_case。类型派生 Debug、Clone、Serialize、Deserialize，api_key 以及嵌套连接凭据不会自动脱敏，避免直接记录 Debug 输出或把 get_config 结果写入日志。',
     detailLinks: {
       ReActAgent: 'type-react-agent',
@@ -593,7 +593,6 @@ const DOC_CORE_STREAM = [
     request: [],
     response: [],
     fields: [
-      { name: 'mem_scope_id', type: 'String', desc: '长期记忆作用域 id，默认空串；仅 ReActAgent 接有 LongTermMemoryPort 且值非空时生效，duplex 不读取' },
       { name: 'model_name', type: 'String', desc: '每次模型调用显式传入的模型名，默认空串；configure_model_client 会与 ModelRequestConfig.model_name 同步', descLinks: { ModelRequestConfig: 'type-model-request-config' } },
       { name: 'model_provider', type: 'String', desc: '顶层 provider 标识，默认 "openai"；兼容字段，实际 client 类型由 model_client_config.client_provider 决定', descLinks: { model_client_config: 'type-model-client-config' } },
       { name: 'api_key', type: 'String', desc: '顶层 provider 凭据，默认空串；不会脱敏，也不会仅凭该字段自动创建 client' },
@@ -624,7 +623,6 @@ const DOC_CORE_STREAM = [
       { name: 'configure_context_engine(max_messages, default_rounds, enable_reload)', params: 'Option<u32>, Option<u32>, bool', returns: '&mut Self', desc: '先新建完整 ContextEngineConfig::default()，再写入三项；None 分别回退 200 / 10。该方法会覆盖并重置原有 message budget、KV/tiktoken、model token map 等其他上下文字段', descLinks: { ContextEngineConfig: 'type-context-engine-config' } },
       { name: 'configure_context_processors(processors)', params: 'Vec<ProcessorSpec>', paramsLinks: { ProcessorSpec: 'type-processor-spec' }, returns: '&mut Self', desc: '整体替换处理器声明列表，不立即实例化；新建 ModelContext 时才由 ContextEngine 解析', descLinks: { ContextEngine: 'type-context-engine', ModelContext: 'type-model-context' } },
       { name: 'configure_custom_headers(custom_headers)', params: 'serde_json::Value', returns: '&mut Self', desc: '替换顶层 custom_headers；若 model_client_config 已存在，还把 object 键合并进其 headers，新值覆盖同名键。非 object 不会被 schema 校验' },
-      { name: 'configure_mem_scope(mem_scope_id)', params: '&str', returns: '&mut Self', desc: '设置长期记忆作用域 id；真正副作用发生在 ReActAgent 初始化记忆作用域时' },
     ],
     methodsNote: '所有 configure_* 都返回 &mut Self，支持链式调用，但它们不是统一的校验 Builder：部分方法只写顶层兼容字段，部分会同时创建嵌套配置。需要可运行模型时，以 configure_model_client(_full) 为准，并在交给 Agent 前单独调用 context_engine_config.validate()。',
     methodsNoteLinks: { 'configure_model_client(_full)': { id: 'type-react-agent-config', method: 'configure_model_client(provider, api_key, api_base, model_name, verify_ssl)' }, 'context_engine_config.validate()': { id: 'type-context-engine-config', method: 'validate()' } },
@@ -634,14 +632,14 @@ const DOC_CORE_STREAM = [
         name: '默认配置',
         path: 'crates/core/src/single_agent/react_agent_config.rs:68',
         desc: '默认值便于部分 JSON 反序列化，但缺少 model_client_config，尚不能执行模型调用。',
-        code: 'mem_scope_id / model_name       = ""\nmodel_provider                   = "openai"\napi_key / api_base               = ""\ncustom_headers                   = None\nprompt_template_name             = ""\nprompt_template                  = []\nprompt_mode                      = "full"\nmax_iterations                   = 5\nmodel_client_config              = None\nmodel_config_obj                 = None\nsys_operation_id                = None\ncontext_engine_config            = ContextEngineConfig::default()\ncontext_processors               = []\nworkspace                        = None',
+        code: 'model_name                       = ""\nmodel_provider                   = "openai"\napi_key / api_base               = ""\ncustom_headers                   = None\nprompt_template_name             = ""\nprompt_template                  = []\nprompt_mode                      = "full"\nmax_iterations                   = 5\nmodel_client_config              = None\nmodel_config_obj                 = None\nsys_operation_id                 = None\ncontext_engine_config            = ContextEngineConfig::default()\ncontext_processors               = []\nworkspace                        = None',
       },
       {
         name: '两条消费路径',
         path: 'crates/core/src/single_agent/react_agent.rs:92',
         desc: '同一字段在单 agent 与 duplex 中不一定具有相同作用。',
         descLinks: { Agent: 'type-react-agent', duplex: 'type-duplex-react-agent' },
-        code: '字段                         ReActAgent                 Duplex ReactLoop\n────────────────────────────────────────────────────────────────────\nmodel_client_config            必需，首次调用建 Model     必需，ReactLoop::new 建 Model\nmodel_config_obj / model_name  模型请求                   模型请求\nmax_iterations                 invoke/stream 上限         仅前台轮上限\nprompt_template / mode         configure 时建 system      不读取；用 runtime.system_prompt\ncontext_engine_config          创建 ContextEngine         不读取；用 Agent::new 第三参\ncontext_processors             直接安装                   runtime 列表为空时后备\nmem_scope_id / sys_operation  memory / skill             不读取\nworkspace                      当前不读取                 当前不读取',
+        code: '字段                         ReActAgent                 Duplex ReactLoop\n────────────────────────────────────────────────────────────────────\nmodel_client_config            必需，首次调用建 Model     必需，ReactLoop::new 建 Model\nmodel_config_obj / model_name  模型请求                   模型请求\nmax_iterations                 invoke/stream 上限         仅前台轮上限\nprompt_template / mode         configure 时建 system      不读取；用 runtime.system_prompt\ncontext_engine_config          创建 ContextEngine         不读取；用 Agent::new 第三参\ncontext_processors             直接安装                   runtime 列表为空时后备\nsys_operation_id               skill 初始化               不读取\nmemory                         独立 AgentRail             不属于此配置\nworkspace                      当前不读取                 当前不读取',
       },
       {
         name: 'Prompt 应用规则',
@@ -742,7 +740,7 @@ const DOC_CORE_STREAM = [
     java: {
       name: 'BaseMessage（class implements Serializable）',
       location: 'Java LLM schema；JNI 往返时按 role 恢复 User/Assistant/System/Tool 子类',
-      def: 'crates/bindings/jni/java/com/openjiuwen/core/foundation/llm/schema/BaseMessage.java:24',
+      def: 'crates/ffi/jni/java/com/openjiuwen/core/foundation/llm/schema/BaseMessage.java:24',
       note: 'Java BaseMessage 基类只有 role/content/name/metadata，tool_calls 与 tool_call_id 位于具体子类；Rust 为统一存储把它们平铺到同一个 BaseMessage。Java 提供构造器与 Builder，Rust 只有 struct literal。两侧非字符串 content 都会字符串化，但 Java null 返回空串，Rust serde_json::Value::Null 返回 "null"。',
     },
   },

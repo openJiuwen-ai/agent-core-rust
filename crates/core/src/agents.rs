@@ -10,18 +10,21 @@
 //!   narrow it once it stabilises.
 
 // —— 核心 5 类（平铺）——
+pub use crate::common::constants::{ControllerType, TaskType};
 pub use crate::single_agent::base::BaseAgent;
+#[cfg(feature = "memory-longterm")]
+pub use crate::single_agent::rail::ReActAgentMemoryRail;
 pub use crate::single_agent::react_agent::ReActAgent;
 // 随 `memory-external` 刀（§3.2 memory 组）：`MemoryRail` 的 provider 面即
 // `crate::memory::external::MemoryProvider`，与 `rail/mod.rs` 的 `mod` 门控同行。
-#[cfg(feature = "memory-external")]
-pub use crate::single_agent::rail::MemoryRail;
 pub use crate::single_agent::ability::{AbilityManager, BaseAbilityManager};
 pub use crate::single_agent::agent_card::AgentCard;
+#[cfg(feature = "memory-external")]
+pub use crate::single_agent::rail::MemoryRail;
 pub use crate::single_agent::react_agent_config::ReActAgentConfig;
 
 // —— 支撑类型（拍平，直接挂 agents:: 根）——
-pub use crate::single_agent::ability::{Ability, normalize_python_like_json, parse_tool_args};
+pub use crate::single_agent::ability::{normalize_python_like_json, parse_tool_args, Ability};
 pub use crate::single_agent::ability_execution_error::AbilityExecutionError;
 pub use crate::single_agent::agent_callback_manager::{AgentCallback, AgentCallbackManager};
 pub use crate::single_agent::agent_card::{AgentResult, Artifact, Part};
@@ -44,11 +47,13 @@ pub use crate::single_agent::rail_writeback::{
 
 // —— 保留分组的两组 ——
 pub mod rail {
+    #[cfg(feature = "memory-longterm")]
+    pub use crate::single_agent::rail::ReActAgentMemoryRail;
     pub use crate::single_agent::rail::{
-        fire_rail_event, ForceFinishRequest, AgentCallbackContext, AgentCallbackEvent,
-        AgentCallbackFirer, AgentRail, AgentRef, InvokeInputs, ModelCallInputs, RailError,
-        RailExecutor, RailOutcome,
-        RetryRequest, SessionRef, ToolCallInputs, ToolCallInputsWithMeta,
+        fire_rail_event, AgentCallbackContext, AgentCallbackEvent, AgentCallbackFirer, AgentRail,
+        AgentRef, ForceFinishRequest, InvocationContext, InvokeInputs, ModelCallInputs, RailError,
+        RailExecutor, RailOutcome, RetryRequest, SessionRef, ToolCallInputs,
+        ToolCallInputsWithMeta,
     };
 }
 pub mod skills {

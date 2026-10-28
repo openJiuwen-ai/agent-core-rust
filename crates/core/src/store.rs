@@ -73,6 +73,12 @@ pub(crate) mod reranker;
 pub(crate) mod testing;
 pub(crate) mod vector;
 
+// Long-term memory's local-stack constructor accepts an embedding implementation
+// without requiring callers to name the private storage implementation modules.
+#[cfg(feature = "store-net")]
+pub use embedding::OpenAiCompatibleEmbedding;
+pub use embedding::{Embedding, EmbeddingConfig};
+
 /// Z 批收口冒烟：把七个默认实现装配成完整 stack 端到端跑一遍（原
 /// `crates/core/tests/store_default_stack.rs`，Z06）。
 ///

@@ -26,14 +26,14 @@
    - `cancel(ctx)`:CancellationToken 基础(完整 cancel 留 B-2)
    - 对齐 Java `OpenJiuwenA2aAgentExecutor` 的 streaming/blocking 语义(input-required -> `Task(InputRequired)`;completed -> `Task(Completed)` + artifact;chunk -> `artifact_update`)
 
-2. **nativeServe/nativeShutdown JNI 桥**(`crates/bindings/jni/src/jni_a2a.rs`)
+2. **nativeServe/nativeShutdown JNI 桥**(`crates/ffi/jni/src/jni_a2a.rs`)
    - `a2a_native_serve(agent_card_json, config_json) -> jlong handle`:调 `server::serve::<RustA2aExecutor>(...)`,handle 存 server registry(对称 client `A2A_REGISTRY`)
    - `a2a_native_shutdown(handle)`:停 axum + tokio task(`serve_with_shutdown`)
    - `JniA2aServer.java` wrapper(nativeServe/nativeShutdown 声明)+ register JNI 方法
 
 3. **build_card_from_json 14 字段扩展**(`server.rs:113`):对齐本地 spec POJO 序列化的 JSON(camelCase 14 字段),供 nativeServe 构造 `AgentCard`
 
-4. **OpenJiuwenA2aServer 重构**(`crates/bindings/jni/java/.../server/OpenJiuwenA2aServer.java`)
+4. **OpenJiuwenA2aServer 重构**(`crates/ffi/jni/java/.../server/OpenJiuwenA2aServer.java`)
    - `build()` 构造 agentCard JSON(本地 spec POJO 序列化)+ config JSON -> 调 `nativeServe` 拿 handle
    - `start()`/`stop()` 调 `nativeShutdown`
    - **保留类名**(starter `@ConditionalOnClass` 契约不变)
@@ -65,5 +65,5 @@
 ## 验证命令
 - `cargo check -p openjiuwen-core -p openjiuwen-jni`
 - `./build.sh --clean --install`(jar + .so)
-- `mvn -f crates/bindings/jni/pom.xml clean compile`
+- `mvn -f crates/ffi/jni/pom.xml clean compile`
 - navi e2e:`curl -X POST localhost:8082/api/chat -d '{"message":"帮我导航到陆家嘴"}'`(system -> navi Rust server)+ `curl navi /.well-known/agent-card.json`

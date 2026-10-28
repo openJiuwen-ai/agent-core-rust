@@ -50,7 +50,7 @@ use async_trait::async_trait;
 use serde_json::Value;
 
 use super::base_memory_manager::{
-    validate_required_params, AddMemoriesRequest, ManagerSearchRequest, MemoryManager,
+    AddMemoriesRequest, ManagerSearchRequest, MemoryManager, validate_required_params,
 };
 use crate::common::exception::{BaseError, StatusCode};
 use crate::memory::errors::kv_store_error;
@@ -58,8 +58,8 @@ use crate::memory::long_term::codec::aes_storage_codec::AesStorageCodec;
 use crate::memory::long_term::common::kv_prefix_registry::KvPrefixRegistry;
 use crate::memory::long_term::manage::mem_model::memory_unit::BaseMemoryUnit;
 use crate::store::index::StorageCodec;
-use crate::store::kv::value::RedisValue;
 use crate::store::kv::BaseKVStore;
+use crate::store::kv::value::RedisValue;
 
 /// `MemoryType.VARIABLE.value` (`variable_manager.py:25`) — the wire string for
 /// this manager's type.
@@ -227,7 +227,9 @@ impl VariableManager {
         let (key, value) = match session_id {
             // `1) user_var` (`:179-186`).
             None => (
-                format!("{USER_VAR_PREFIX}{SEPARATOR}{usr_id}{SEPARATOR}{scope_id}{SEPARATOR}{var_name}"),
+                format!(
+                    "{USER_VAR_PREFIX}{SEPARATOR}{usr_id}{SEPARATOR}{scope_id}{SEPARATOR}{var_name}"
+                ),
                 user_var_value,
             ),
             // `2) session_var` (`:187-193`).
@@ -505,11 +507,13 @@ mod tests {
             .await
             .expect("add");
         assert!(added.is_empty());
-        assert!(manager
-            .query_variable("u1", "s1", None, None)
-            .await
-            .expect("query")
-            .is_empty());
+        assert!(
+            manager
+                .query_variable("u1", "s1", None, None)
+                .await
+                .expect("query")
+                .is_empty()
+        );
     }
 
     #[tokio::test]
@@ -646,11 +650,13 @@ mod tests {
             manager.delete_by_user_id("u1", "s1").await.expect("delete"),
             None
         );
-        assert!(manager
-            .query_variable("u1", "s1", None, None)
-            .await
-            .expect("query")
-            .is_empty());
+        assert!(
+            manager
+                .query_variable("u1", "s1", None, None)
+                .await
+                .expect("query")
+                .is_empty()
+        );
         assert_eq!(
             manager
                 .query_variable("u1", "s2", None, None)
