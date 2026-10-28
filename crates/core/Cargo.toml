@@ -133,23 +133,21 @@ libloading = { version = "0.8", optional = true }
 tiktoken-rs = { version = "=0.6.0", optional = true }
 # pest / pest_derive: the ExpressionCondition dialect grammar
 # (workflow/components/condition/expression.pest) — design D8, replacing
-# Python's ast pipeline. The pin was originally forced by MSRV (2.9 needs rustc
-# 1.83, workspace was 1.75); since the workspace MSRV is now 1.86 that reason no
-# longer binds, but 2.8 is kept as-is — bumping the grammar crate is a separate
-# change with its own regression surface (dialect grammar + derive expansion).
+# Python's ast pipeline. Keep the runtime and derive on the same reviewed
+# version: a "2.8" requirement also permits Cargo to select 2.9 or later.
 # **随 `workflow` 刀 optional 化（§3.2/§6 P6）**：pest 在 crate 内只有**一个**
 # 消费点——`workflow/components/condition/expression.rs`（`#[derive(Parser)]` +
 # `pair::Pair`），随 `workflow` 整模块出图。rlib 12.2M（§3.4）。`pest_derive` 的
 # build-dep 链（`pest_meta`/`pest_generator`）会带来一份 host 侧 pest 单元——那是
 # `pest_derive` 的固有行为、删不掉（§2.3 注），本刀只保证 L0/L1 不编它。
-pest = { version = "2.8", optional = true }
-pest_derive = { version = "2.8", optional = true }
+pest = { version = "=2.8.6", optional = true }
+pest_derive = { version = "=2.8.6", optional = true }
 
 [dev-dependencies]
 # serial_test: tests that mutate global singletons (RemoteClientFactory /
 # MessageQueueFactory Pulsar registry / DistributedRunner static holder) must
 # not run concurrently with each other. `#[serial]` gates them.
-serial_test = "3"
+serial_test = "=2.0.0"
 # tokio(test-util): #[tokio::test(start_paused = true)] 虚拟时钟 —— dreaming
 # orchestrator 的循环测试用虚拟时间替代墙钟等待，确定性且瞬时（features 并集
 # 仅作用于本 crate 的测试构建，生产产物不含 test-util）。

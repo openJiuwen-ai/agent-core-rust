@@ -125,7 +125,9 @@ where
     // POST endpoint is /a2a/jsonrpc/ (trailing slash, matching the nav/pc
     // convention and the client's endpoint URL). axum's nest matches both
     // /a2a/jsonrpc and /a2a/jsonrpc/ when the inner router has route "/".
-    let jsonrpc = axum::Router::new().nest("/a2a/jsonrpc/", jsonrpc_router(handler));
+    let jsonrpc =
+        jsonrpc_router(handler).route_layer(axum::middleware::map_request(require_complete_json));
+    let jsonrpc = axum::Router::new().nest("/a2a/jsonrpc/", jsonrpc);
     let card_router = agent_card_router(Arc::new(StaticAgentCard::new(card)));
     let mut app = jsonrpc.merge(card_router);
     if let Some(body) = health_json {
@@ -149,6 +151,35 @@ where
     Ok(())
 }
 
+/// axum 0.8.4's Json extractor accepts a valid JSON prefix followed by garbage.
+/// Validate the entire body before the SDK can dispatch a request with side effects.
+async fn require_complete_json(
+    request: axum::extract::Request,
+) -> Result<axum::extract::Request, axum::response::Response> {
+    use axum::extract::FromRequest;
+    use axum::response::IntoResponse;
+
+    let (parts, body) = request.into_parts();
+    // Use the extractor to retain axum's configured/default request body limit.
+    let bytes = axum::body::Bytes::from_request(
+        axum::extract::Request::from_parts(parts.clone(), body),
+        &(),
+    )
+    .await
+    .map_err(IntoResponse::into_response)?;
+    serde_json::from_slice::<serde::de::IgnoredAny>(&bytes).map_err(|error| {
+        (
+            axum::http::StatusCode::BAD_REQUEST,
+            format!("Failed to parse the request body as JSON: {error}"),
+        )
+            .into_response()
+    })?;
+    Ok(axum::extract::Request::from_parts(
+        parts,
+        axum::body::Body::from(bytes),
+    ))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -161,6 +192,70 @@ mod tests {
         assert_eq!(card.supported_interfaces.len(), 1);
         assert_eq!(card.supported_interfaces[0].protocol_binding, "JSONRPC");
         assert_eq!(card.capabilities.streaming, Some(true));
+    }
+
+    #[tokio::test]
+    async fn jsonrpc_validates_complete_body() {
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let endpoint = format!("http://{}/a2a/jsonrpc/", listener.local_addr().unwrap());
+        let card = echo_agent_card(&endpoint);
+        let (shutdown_tx, shutdown_rx) = tokio::sync::oneshot::channel::<()>();
+        let server = tokio::spawn(serve_with_listener(
+            card,
+            EchoExecutor,
+            listener,
+            async move {
+                let _ = shutdown_rx.await;
+            },
+            None,
+        ));
+        let client = reqwest::Client::builder().no_proxy().build().unwrap();
+        let envelope = r#"{"jsonrpc":"2.0","id":1,"method":"unknown"}"#;
+        for suffix in ["{}", " true", " trailing"] {
+            let response = client
+                .post(&endpoint)
+                .header("content-type", "application/json")
+                .body(format!("{envelope}{suffix}"))
+                .send()
+                .await
+                .unwrap();
+            assert_eq!(response.status(), 400, "accepted suffix: {suffix}");
+        }
+        // Whitespace after a complete value remains valid and reaches SDK dispatch.
+        let response = client
+            .post(&endpoint)
+            .header("content-type", "application/json")
+            .body(format!("{envelope} \r\n\t"))
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(response.status(), 200);
+        let body: serde_json::Value = response.json().await.unwrap();
+        assert_eq!(body["error"]["code"], -32601);
+        assert_eq!(body["id"], 1);
+
+        // The guard must not bypass the SDK's size or envelope checks.
+        for (body, content_type, expected) in [
+            ("{".to_string(), "application/json", 400),
+            ("{}".to_string(), "application/json", 422),
+            (envelope.to_string(), "text/plain", 415),
+            (
+                format!("\"{}\"", "x".repeat(2 * 1024 * 1024)),
+                "application/json",
+                413,
+            ),
+        ] {
+            let response = client
+                .post(&endpoint)
+                .header("content-type", content_type)
+                .body(body)
+                .send()
+                .await
+                .unwrap();
+            assert_eq!(response.status(), expected);
+        }
+        let _ = shutdown_tx.send(());
+        server.await.unwrap().unwrap();
     }
 
     /// End-to-end round-trip: bind a server on an OS-assigned port, send a
