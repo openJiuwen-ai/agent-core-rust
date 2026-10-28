@@ -138,18 +138,21 @@ Core 对话、工具调用与未决状态仍归 `SessionStore`。用 InMemorySes
 
 ## 飞书接入示例
 
-初版支持文本消息 Webhook、URL challenge、明文 token 验证、配置 encrypt key 时的时间窗口/签名/AES-CBC 解密、租户与 app 校验、open_id → owner 白名单、tenant token 缓存、文本发送。没有实现长连接、卡片/图片/附件或线程回复。
+支持文本消息 WebSocket（默认）、Webhook（显式选择）、私聊配对、租户与 app 校验、open_id → owner 白名单、tenant token 缓存和文本发送。Adapter 持有连接、心跳与重连，Host 决定启动和退出。Webhook 保留 URL challenge、Token、时间窗口/签名/AES-CBC 解密。暂不支持卡片/图片/附件或线程回复。首次配置按 [LIVE_VALIDATION.md](LIVE_VALIDATION.md) 操作，普通用户只填飞书应用凭据和 Host 的模型配置。
 
 在**运行 Host 的机器**设置以下环境变量（均由部署方提供，示例值不是凭据）：
 
 | 变量 | 含义 |
 |---|---|
 | `FEISHU_APP_ID`, `FEISHU_APP_SECRET` | 同一个自建应用凭据 |
-| `FEISHU_TENANT_ID` | 预期事件租户 tenant_key |
-| `FEISHU_VERIFICATION_TOKEN` | 事件订阅验证 token |
-| `FEISHU_ENCRYPT_KEY`（可选） | 若配置，要求签名并验证 ±300 秒时间窗口；支持加密请求体 |
-| `FEISHU_USER_OPEN_ID`, `JIUWEN_OWNER` | 示例映射一个允许的飞书用户到业务 owner；生产 Host 可配置多用户映射 |
-| `FEISHU_LISTEN`（可选） | 默认 `127.0.0.1:8088`，不硬编码对外地址 |
+| `FEISHU_RECEIVE_MODE`（可选） | 默认 `websocket`；回调部署显式选 `webhook` |
+| `FEISHU_BINDING_FILE`（可选） | Pair 保存的身份绑定；不需要手填租户、用户与聊天 ID |
+| `FEISHU_TENANT_ID`, `FEISHU_USER_OPEN_ID` | 兼容旧 Host 手工配置身份；已有配对记录时以记录为准 |
+| `JIUWEN_OWNER`（可选） | Host 本地业务身份，默认 `local`；保持既有身份不变 |
+| `FEISHU_VERIFICATION_TOKEN` | 仅 Webhook 必填 |
+| `FEISHU_ENCRYPT_KEY`（可选） | 仅 Webhook；若配置，要求签名并验证 ±300 秒时间窗口，支持加密请求体 |
+| `FEISHU_LISTEN`（可选） | 仅 Webhook，默认 `127.0.0.1:8088`；WebSocket 不监听 HTTP |
+| `FEISHU_API_BASE`（高级可选） | 默认直连 `https://open.feishu.cn`；本机故障测试桥可显式覆盖，普通配置省略 |
 | `JIUWEN_ACCESS_FILE`（可选） | 覆盖用户目录 JSON 路径 |
 | `MODEL_API_BASE`, `MODEL_API_KEY`, `MODEL_NAME` | OpenAI 兼容模型配置，示例启用 TLS 证书校验 |
 
@@ -159,10 +162,10 @@ Core 对话、工具调用与未决状态仍归 `SessionStore`。用 InMemorySes
 cargo run -p openjiuwen-access --example feishu_host --features openai,sqlite --locked
 ```
 
-预期输出 `Webhook listening at .../feishu/events; state: ...`。部署方用 HTTPS 反向代理把飞书回调指向 `/feishu/events`，在飞书后台开通机器人和所需消息权限、订阅 `im.message.receive_v1`，并验证 challenge。应用凭据不写入 JSON。
+默认依次输出 `Feishu WebSocket connected`、`heartbeat confirmed`、`ready; no HTTP listener`。飞书后台选择“使用长连接接收事件”，订阅 `im.message.receive_v1` 并发布应用。显式选 Webhook 时输出 `Webhook listening at .../feishu/events`，部署方才需要 HTTPS 回调和 challenge 验证。凭据不写入业务状态 JSON。
 
-向机器人发送“每个工作日 10 点生成示例日报，并回到这个群”。预期：事件落盘后 ACK；模型调用 schedule_create 后 Job 出现在 JSON；到点新 Run 调用示例 daily_task；结果发回原群。HTTP ready 只证明 listener 已启动，不证明飞书后台权限或真实模型工具调用已经验收。
+向已配对机器人私聊发送“每个工作日 10 点生成示例日报，并回复这个聊天”。预期：事件落盘后 ACK；模型调用 schedule_create 后 Job 出现在 JSON；到点独立 Run 调用示例 daily_task；结果发回原聊天。ready 只证明传输就绪，不代替真实消息、工具记录和发送回执验收。
 
-错误定位：401 检查 token/签名/key/系统时钟；403 检查 app、tenant、用户映射与 Policy；503 表示 Inbox 未提交，检查磁盘/文件上限；后台错误通过 wait_terminated 返回；unknown send / unknown tool effect 保留 NeedsReview，不自动重试业务。
+Webhook 错误定位：401 检查 token/签名/key/系统时钟；403 检查 app、tenant、用户映射与 Policy；503 表示 Inbox 未提交。WebSocket 的明确授权拒绝会记录原因并以协议200消费丢弃；格式/冲突错误仍返回400，落盘I/O等临时失败返回500，不能误确认为已接纳。传输成功不代表授权通过。后台错误通过 wait_terminated 返回；unknown send / unknown tool effect 保留 NeedsReview，不自动重试业务。
 
 新增平台实现 `ChannelAdapter::{capabilities,run,send}`。每个稳定实例单独注册；Adapter 必须在 `accept` 提交后 ACK，平台能力与错误要如实映射。飞书虽然发送稳定 uuid，去重窗口有限，因此本实现不声明无限期幂等发送；网络结果不确定时进入核查。

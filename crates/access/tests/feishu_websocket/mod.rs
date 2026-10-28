@@ -253,8 +253,22 @@ async fn websocket_reconnect_fragments_share_webhook_dedup_and_core_execution() 
     ] {
         let mut bad = event("denied");
         *bad.pointer_mut(path).unwrap() = json!("other");
-        assert_eq!(push(&mut peer, &bad).await, 403);
+        // Transport success consumes this permanently rejected delivery; it
+        // must not authorize the sender or persist a Run/Job for later execution.
+        assert_eq!(push(&mut peer, &bad).await, 200);
     }
+    let mut malformed = event("malformed");
+    malformed["event"]["message"]["content"] = json!("not json");
+    assert_eq!(push(&mut peer, &malformed).await, 400);
+    let rejected = f.store.snapshot().unwrap();
+    assert_eq!(
+        rejected.work.len(),
+        1,
+        "only the earlier valid event exists"
+    );
+    assert!(rejected.jobs.is_empty());
+    assert!(rejected.deliveries.is_empty());
+    assert_eq!(f.business.load(Ordering::SeqCst), 0);
     stop.cancel();
     tokio::time::timeout(Duration::from_secs(2), run)
         .await

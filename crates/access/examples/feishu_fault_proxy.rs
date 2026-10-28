@@ -9,10 +9,35 @@ use axum::{
     Router,
 };
 use futures::{SinkExt, StreamExt};
+use prost::Message;
 use serde_json::{json, Value};
 use std::{collections::HashMap, path::PathBuf, sync::Arc, time::Duration};
 use tokio::{net::TcpListener, sync::Mutex};
 use tokio_tungstenite::connect_async;
+
+#[derive(Clone, PartialEq, Message)]
+struct AckInspection {
+    #[prost(int32, tag = "4")]
+    method: i32,
+    #[prost(bytes = "vec", optional, tag = "8")]
+    payload: Option<Vec<u8>>,
+}
+
+fn observe_ack(message: &tokio_tungstenite::tungstenite::Message) {
+    if let tokio_tungstenite::tungstenite::Message::Binary(bytes) = message {
+        if let Ok(frame) = AckInspection::decode(bytes.as_ref()) {
+            if frame.method == 1 {
+                if let Ok(payload) =
+                    serde_json::from_slice::<Value>(frame.payload.as_deref().unwrap_or_default())
+                {
+                    if let Some(code) = payload["code"].as_i64() {
+                        println!("validation event ACK code: {code}");
+                    }
+                }
+            }
+        }
+    }
+}
 
 #[derive(Clone)]
 struct Bridge {
@@ -130,7 +155,10 @@ async fn socket(bridge: Bridge, stream: tokio::net::TcpStream) -> Result<(), ()>
     loop {
         tokio::select! {
             message = local.next() => match message {
-                Some(Ok(message)) => remote.send(message).await.map_err(|_| ())?,
+                Some(Ok(message)) => {
+                    observe_ack(&message);
+                    remote.send(message).await.map_err(|_| ())?;
+                },
                 _ => return Ok(()),
             },
             message = remote.next() => match message {

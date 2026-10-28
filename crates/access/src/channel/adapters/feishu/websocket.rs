@@ -381,12 +381,22 @@ async fn run_socket(
                 }
                 let code = match result {
                     Ok(()) => 200,
-                    Err(Error::Denied(_)) => 403,
+                    Err(Error::Denied(_)) => {
+                        // Feishu treats non-200 as a delivery failure and may retry
+                        // much later, including after authorization has changed.
+                        // A deliberate business rejection is terminal: consume the
+                        // event without creating work, while retaining the log above.
+                        println!("Feishu WebSocket permanent rejection acknowledged; no work accepted.");
+                        200
+                    },
+                    // Invalid/Conflict may also originate from Store capacity
+                    // or revision limits, so never consume them as success.
                     Err(Error::Invalid(_) | Error::Conflict(_) | Error::Json(_)) => 400,
                     Err(_) => 500,
                 };
-                // ACK only after full reassembly AND durable accept. A retry
-                // uses Channel's persisted event key, including after reconnect.
+                // Successful work is ACKed only after durable accept. Permanent
+                // rejections are consumed; transient commit failures still NACK.
+                // Retried accepted work uses the persisted event key.
                 frame.payload = Some(serde_json::to_vec(&json!({"code":code,"headers":{},"data":[]}))?);
                 frame.headers.retain(|h| h.key != "biz_rt");
                 frame.headers.push(Header { key: "biz_rt".into(), value: started.elapsed().as_millis().to_string() });

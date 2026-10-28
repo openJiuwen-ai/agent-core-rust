@@ -63,6 +63,16 @@ powershell.exe -NoProfile -ExecutionPolicy RemoteSigned -File .\crates\access\sc
 
 资源采样发现并修正空队列轮询的整份状态序列化开销：Channel claim、Outbox 和 Cron tick 先做同步内存投影，无可执行工作时直接返回；有候选时仍在写事务内重新检查并持久化。不是在内存中替代持久化。真实 Host 修改前后的单核 CPU、工作集、采样时长分开记录，避免将短时空闲样本解释为生产容量测试。
 
+资源采样脚本也可复现。在运行Host的Windows机器上，将进程ID替换为本次Host实际PID，状态路径与该Host配置保持一致，输出文件须尚不存在：
+
+```powershell
+powershell.exe -NoProfile -ExecutionPolicy RemoteSigned -File .\crates\access\scripts\sample-host-resources.ps1 `
+  -ProcessId 12345 -StatePath "$env:USERPROFILE\.jiuwen-core\live-validation\state\cron_jobs.json" `
+  -OutputPath .\host-resources.jsonl -DurationSeconds 300 -IntervalSeconds 15
+```
+
+脚本固定本次PID及进程启动时间；进程退出或PID复用时停止，不混算重启前后CPU。单核CPU百分比为同一进程的 `Δcpu_seconds / (Δelapsed_ms / 1000) × 100`，不除以逻辑核数。JSONL只记录计数、资源和时间，不导出消息、凭据或身份绑定。
+
 真实模型管理测试曾复跑失败一次：Cron 业务工具调用数为 0。该次旧装配没有保存完整 Run 细节，不能确定是模型未调工具还是执行失败。对比发现测试向 Cron 使用了通用管理提示词，与真实 Host 的专用执行提示词不同；对齐后两次复跑通过，但不据此宣称已证明唯一根因或长期成功率。现已保存每次 opt-in 管理测试的人工输入、结果、状态和业务调用数（无凭据和用户绑定），后续失败也会保存，本次旧失败保留控制台日志。生产业务若要求“必须执行某工具”，应以业务后置条件 / 工具记录验收，不能只看模型的最终文本。
 
 `disconnect-test-host.ps1` 是精确限定本轮 Host 进程的 Windows TCP 中断诊断工具，默认 dry-run。当前机器执行 `SetTcpEntry` 返回 Win32 317，尚不能据此证明真实断线恢复；不能以全机断网或更改防火墙自动替代。真实第二用户授权隔离同样保留为待验证，本轮只有一个用户账号。
@@ -104,6 +114,14 @@ cargo run -p openjiuwen-access --example feishu_fault_proxy --locked -- `
 4. 再发送一条询问标记的消息，核对同 session 的新 Run、真实模型回复和 Delivered。结束时等待限时退出，停止测试桥，恢复原配置的正常 Host。
 
 这项验证真实服务上的客户端传输故障恢复；断线通过本机桥注入。没有在断线期间发消息，也不证明飞书离线补送保证、提供方大面积故障或真实事件重复投递。
+
+### 拒绝事件的传输确认与恢复授权
+
+本轮真实测试发现：WebSocket 对未授权消息返回403后，该消息约15分钟后再次到达；此时恢复原授权的Host把它当作新事件执行了一个无工具Run。拒绝时“零Run”不足以覆盖恢复授权后的延迟重投，必须单独观察。
+
+修复后的WebSocket对明确的授权拒绝记录原因，并以协议code200确认“已处理并丢弃”，避免请求平台重试；**不创建工作或放宽授权**。格式/冲突错误仍返回400（该错误类型也可能来自Store容量，不能统一当成功），落盘I/O等临时故障仍返回500；已接纳事件重投后按持久化事件键去重。Webhook继续保留HTTP鉴权状态码，此次修改不改变Webhook鉴权。
+
+复现时通过本机桥观察`validation event ACK code: 200`，隔离JSON和Core SQLite应为零；随后恢复原授权Host，在至少覆盖本次发现的约15分钟窗口内检查拒绝文本没有进入工作队列。桥仅记录ACK数值，不打印事件内容。有限观察不是平台永不重投保证：如果成功ACK丢失，后续事件仍按接收时的授权重新判定；当前MVP不持久化拒绝事件的永久黑名单。
 
 ## 生成可离线复制的汇报
 
