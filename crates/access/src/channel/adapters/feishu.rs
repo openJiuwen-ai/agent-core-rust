@@ -3,7 +3,7 @@
 mod pairing;
 mod websocket;
 use crate::{
-    channel::{ChannelAdapter, ChannelCapabilities, InboundSink, SendFailure},
+    channel::{Accepted, ChannelAdapter, ChannelCapabilities, InboundSink, SendFailure},
     model::*,
     Error, Result,
 };
@@ -370,9 +370,13 @@ impl EventReceiver {
                 };
                 let sink = sink.clone();
                 // The awaited commit is the same for BOTH transports; never ACK first.
-                tokio::task::spawn_blocking(move || sink.accept(message))
+                let accepted = tokio::task::spawn_blocking(move || sink.accept(message))
                     .await
                     .map_err(|_| Error::Service("inbound commit worker failed".into()))??;
+                match accepted {
+                    Accepted::New(id) => println!("Feishu event committed; work_id={id}"),
+                    Accepted::Duplicate(id) => println!("Feishu duplicate event; work_id={id}"),
+                }
                 Ok(())
             }
             EventTarget::Pairing(pairing) => {
@@ -485,11 +489,19 @@ impl ChannelAdapter for FeishuAdapter {
             .await
             .map_err(|_| failure("send transport outcome unknown", true, true))?;
         if !response.status().is_success() {
-            return Err(failure(
+            let retry_after_secs = response
+                .headers()
+                .get("retry-after")
+                .and_then(|v| v.to_str().ok())
+                .and_then(|s| s.parse::<u64>().ok())
+                .map(|seconds| seconds.min(86400));
+            let mut error = failure(
                 "message HTTP failure",
                 response.status().is_server_error() || response.status().as_u16() == 429,
                 response.status().is_server_error(),
-            ));
+            );
+            error.retry_after_secs = retry_after_secs;
+            return Err(error);
         }
         let value: Value = response
             .json()

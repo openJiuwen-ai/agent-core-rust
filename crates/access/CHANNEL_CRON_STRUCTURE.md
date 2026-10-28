@@ -66,7 +66,7 @@ crates/access/
 |---|---|---|
 | `cron/mod.rs` | 公共类型重导出 | 导出 `JobService`、`CronService`、`CronConfig`、`CronHandle`、`ScheduleCreateTool`。 |
 | `cron/jobs.rs` | `JobService` | 创建、查询、修改、启停与删除计划；校验 owner、版本、创建幂等键和目标能力；为当前聊天 Run 提供可信绑定。 |
-| `cron/tools.rs` | `ScheduleCreateTool` | 实现 Core 的 `ContextualTool`；校验模型参数，通过当前 Run 取得 owner 和回复目标，再调用 `JobService` 保存计划。创建阶段不执行未来业务。 |
+| `cron/tools.rs` | `ScheduleCreateTool`、`schedule_tools` | 实现创建、列表、读取、修改、启停、删除六个 ContextualTool；从当前活动 Run 获取可信聊天作用域，修改要求版本号。创建阶段不执行未来业务；删除不取消既有工作。 |
 | `cron/scheduler.rs` | `CronService::tick` | 检查到期计划；在同一存储事务里创建本次执行记录并推进 `next_fire`；处理错过时间、重复与同任务重叠。 |
 | `cron/worker.rs` | `CronService::run_one` | 领取到期工作，使用独立 session/run 调用现有 Core，保存结果并加入 Channel Outbox。 |
 | `cron/service.rs` | `CronConfig`、`CronService::new / start / reconcile` | 接受 Host 提供的依赖和调度配置，启动恢复、调度循环与执行循环。 |

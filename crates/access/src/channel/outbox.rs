@@ -96,7 +96,7 @@ impl ChannelOutbox {
                 }
                 Err(e) => {
                     d.error = Some(e.message);
-                    d.status = if e.uncertain && !idempotent {
+                    d.status = if e.uncertain && (!idempotent || !e.retryable || d.attempts >= 8) {
                         DeliveryStatus::NeedsReview
                     } else if e.retryable && d.attempts < 8 {
                         DeliveryStatus::Pending

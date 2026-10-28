@@ -101,7 +101,10 @@ impl JobService {
                 return Err(Error::Conflict("job revision".into()));
             }
             j.spec = spec;
-            j.revision += 1;
+            j.revision = j
+                .revision
+                .checked_add(1)
+                .ok_or_else(|| Error::Conflict("job revision exhausted".into()))?;
             j.next_fire = next;
             Ok(j.clone())
         })
@@ -118,7 +121,10 @@ impl JobService {
                 return Err(Error::Conflict("job revision".into()));
             }
             j.enabled = enabled;
-            j.revision += 1;
+            j.revision = j
+                .revision
+                .checked_add(1)
+                .ok_or_else(|| Error::Conflict("job revision exhausted".into()))?;
             if enabled {
                 j.next_fire = next;
             }
@@ -151,7 +157,7 @@ impl JobService {
             || w.status != WorkStatus::Running
         {
             return Err(Error::Denied(
-                "only an active chat run may create a schedule".into(),
+                "only an active chat run may manage schedules".into(),
             ));
         }
         Ok(w.binding.clone())

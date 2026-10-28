@@ -9,4 +9,4 @@ mod worker;
 pub use handle::CronHandle;
 pub use jobs::JobService;
 pub use service::{CronConfig, CronService};
-pub use tools::ScheduleCreateTool;
+pub use tools::{schedule_tools, ScheduleCreateTool};

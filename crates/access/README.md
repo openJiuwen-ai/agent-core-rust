@@ -2,7 +2,7 @@
 
 `openjiuwen-access` 是 Host 托管的可选适配 crate。没有 Gateway，也没有独立的 DeliveryService；原 Core 的 API、默认 feature 和旧调用链保持不变。
 
-开发基线：2026-10-27 拉取 `origin/main` 后的 `bdbda10c283597c17518b823b514837d536d0583`，分支 `feat/channel-cron`。
+开发分支 `feat/channel-cron`：原始基线 `bdbda10`；2026-10-28 以 `bdbbdcd` 保存已有实现后，合入最新主线 `cdb3f1f`。场景验收计划见 [VALIDATION_SCENARIOS.md](VALIDATION_SCENARIOS.md)。
 
 实现目录与职责划分见 [Channel / Cron 代码分层说明](CHANNEL_CRON_STRUCTURE.md)，可用于架构 review。
 
@@ -24,7 +24,9 @@ Cron tick
   → 可重试发送错误只修改 Delivery，不重新执行 Agent
 ```
 
-每个 Runtime 绑定一次 Run。聊天 session 按 `owner + instance + tenant + conversation + thread` 隔离；事件按持久化接纳顺序处理。Cron 每次新 session，禁止 `schedule_create`，不继承创建对话。Host 的 `AccessPolicy` 在创建、执行和发送时检查权限；模型不能指定 owner / 回发目标。
+每个 Runtime 绑定一次 Run。聊天 session 按 `owner + instance + tenant + conversation + thread` 隔离；事件按持久化接纳顺序处理。Cron 每次新 session，禁止 `schedule_*` 管理工具，不继承创建对话。Host 的 `AccessPolicy` 在创建、执行和发送时检查权限；模型不能指定 owner / 回发目标。
+
+`cron::schedule_tools(jobs)` 返回创建、查询、读取、修改、启停与删除六个工具，供 Host 注册到 Chat。操作范围来自当前活动 Run 的可信 binding；修改 / 启停 / 删除必须传查询所得的 expected_revision。仅影响未来触发，已产生工作与历史保留。旧 `ScheduleCreateTool` 入口仍兼容。
 
 初版每个 Channel / Cron 各有一个执行 worker，分别串行；可注入同一个 `CoreDeps.capacity` 限制设备总并发。独占文件锁限制一个 Host；同一 Store 内也禁止同时启动两个同类服务。此版本不是多 Host 分布式调度系统。
 

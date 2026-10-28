@@ -1,7 +1,8 @@
 param(
     [Parameter(Mandatory=$true)][string]$ConfigPath,
     [ValidateSet('Probe','Model','Feishu','Pair','Host')][string]$Mode = 'Probe',
-    [switch]$SendTestMessage
+    [switch]$SendTestMessage,
+    [string]$ExecutablePath
 )
 $ErrorActionPreference = 'Stop'
 if ($SendTestMessage -and $Mode -notin @('Probe','Feishu')) { throw 'SendTestMessage requires Probe or Feishu mode.' }
@@ -40,7 +41,16 @@ try {
     if ($Mode -eq 'Model') { $cargoArgs += '--model-only' }
     if ($Mode -eq 'Feishu') { $cargoArgs += '--feishu-only' }
     if ($SendTestMessage) { $cargoArgs += '--send' }
-    & cargo @cargoArgs
+    if ($ExecutablePath) {
+        $binary = (Resolve-Path -LiteralPath $ExecutablePath).Path
+        $binaryArgs = @()
+        if ($Mode -eq 'Model') { $binaryArgs += '--model-only' }
+        if ($Mode -eq 'Feishu') { $binaryArgs += '--feishu-only' }
+        if ($SendTestMessage) { $binaryArgs += '--send' }
+        & $binary @binaryArgs
+    } else {
+        & cargo @cargoArgs
+    }
     if ($LASTEXITCODE -ne 0) { throw "Live validation exited with code $LASTEXITCODE. Configuration values have not been printed." }
 } finally {
     foreach ($name in $saved.Keys) { [Environment]::SetEnvironmentVariable($name, $saved[$name], 'Process') }

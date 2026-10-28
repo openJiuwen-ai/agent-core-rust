@@ -43,7 +43,7 @@ impl CoreDeps {
     pub fn validate_scheduled_policy(&self, binding: &Binding) -> Result<()> {
         self.policy.check_binding(binding)?;
         let allowed = self.policy.allowed_tools(binding, RunKind::Cron)?;
-        if allowed.contains("schedule_create")
+        if allowed.iter().any(|name| name.starts_with("schedule_"))
             || allowed
                 .iter()
                 .any(|n| !self.tools.iter().any(|t| t.tool.name() == n))
@@ -62,8 +62,8 @@ impl CoreDeps {
             RunKind::Cron
         };
         let allowed = self.policy.allowed_tools(&work.binding, kind)?;
-        if kind == RunKind::Cron && allowed.contains("schedule_create") {
-            return Err(Error::Denied("Cron cannot create schedules".into()));
+        if kind == RunKind::Cron && allowed.iter().any(|name| name.starts_with("schedule_")) {
+            return Err(Error::Denied("Cron cannot manage schedules".into()));
         }
         let mut registered = self.tools.clone();
         if kind == RunKind::Chat {

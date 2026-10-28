@@ -36,8 +36,16 @@ use tokio::sync::oneshot;
 
 const FIRE: i64 = 1792980000;
 #[cfg(feature = "feishu")]
+#[path = "feishu_faults/mod.rs"]
+mod feishu_faults;
+#[cfg(feature = "feishu")]
 #[path = "feishu_websocket/mod.rs"]
 mod feishu_websocket;
+#[path = "management/mod.rs"]
+mod management;
+#[cfg(feature = "sqlite")]
+#[path = "process_scenarios/mod.rs"]
+mod process_scenarios;
 struct TestClock(AtomicI64);
 impl Clock for TestClock {
     fn now(&self) -> i64 {

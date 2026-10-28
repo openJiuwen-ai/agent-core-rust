@@ -346,6 +346,7 @@ async fn run_socket(
                 if frame.method == 0 {
                     if frame.header("type") == Some("pong") {
                         last_received = Instant::now();
+                        println!("Feishu WebSocket heartbeat received.");
                         if let Some(ready) = ready.take() {
                             println!("Feishu WebSocket heartbeat confirmed.");
                             let _ = ready.send(());
@@ -374,6 +375,10 @@ async fn run_socket(
                         Err(e) => Err(Error::Json(e)),
                     }
                 } else { Ok(()) };
+                if let Err(error) = &result {
+                    // Parser / persistence errors contain no event body or transport credentials.
+                    eprintln!("Feishu WebSocket event rejected: {error}");
+                }
                 let code = match result {
                     Ok(()) => 200,
                     Err(Error::Denied(_)) => 403,

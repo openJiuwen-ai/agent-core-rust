@@ -8,7 +8,7 @@ use openjiuwen_access::{
         ChannelService,
     },
     core_run::{AccessPolicy, CoreDeps, RegisteredTool, RunKind},
-    cron::{CronConfig, CronService, JobService, ScheduleCreateTool},
+    cron::{schedule_tools, CronConfig, CronService, JobService},
     model::{Binding, SystemClock},
     store::FileAccessStore,
     Error, Result,
@@ -49,12 +49,20 @@ impl AccessPolicy for Policy {
     }
     fn allowed_tools(&self, b: &Binding, kind: RunKind) -> Result<BTreeSet<String>> {
         self.check_binding(b)?;
-        Ok([match kind {
-            RunKind::Chat => "schedule_create",
-            RunKind::Cron => "daily_task",
-        }
-        .to_owned()]
-        .into())
+        Ok(match kind {
+            RunKind::Chat => [
+                "schedule_create",
+                "schedule_list",
+                "schedule_get",
+                "schedule_update",
+                "schedule_set_enabled",
+                "schedule_delete",
+            ]
+            .into_iter()
+            .map(str::to_owned)
+            .collect(),
+            RunKind::Cron => ["daily_task".to_owned()].into(),
+        })
     }
 }
 struct Gate;
@@ -115,6 +123,12 @@ async fn main() -> Result<()> {
         let mut agent = ReActAgent::new(AgentCard::new(&ctx.identity.agent_id, "access-host", ""));
         agent.configure(openjiuwen_core::agents::ReActAgentConfig {
             model_name: request.model_name.clone(),
+            prompt_template: vec![json!({"role":"system","content":
+                if ctx.identity.agent_id == "cron" {
+                    "你正在执行已获授权的定时任务。只执行本次任务，业务示例工具为 daily_task，不修改或创建其他计划。"
+                } else {
+                    "你是 Jiuwen Core 的飞书助手。以本轮实际工具为准。可创建、查询、修改、暂停、恢复及删除当前聊天的定时任务；修改前先读取当前 revision。创建阶段只保存计划，未来 Cron 独立运行且由 Host 提供 daily_task 示例工具，因此不能因本轮聊天没有 daily_task 就断言定时执行缺少工具。只有实际工具成功才确认操作成功。暂停或删除只影响未来触发，已产生的执行继续。回复简洁，用户要求记住的信息保留在会话中。"
+                }})],
             ..Default::default()
         });
         let model = Model::new(model_config.clone(), Some(request.clone()))
@@ -170,7 +184,9 @@ async fn main() -> Result<()> {
         core.clone(),
         clock.clone(),
     ));
-    channels.register_run_tool(ScheduleCreateTool::registered(jobs))?;
+    for tool in schedule_tools(jobs) {
+        channels.register_run_tool(tool)?;
+    }
     let cron = CronService::new(state, core, channels.outbox(), clock, CronConfig::default())?;
     channels.reconcile()?;
     cron.reconcile()?;

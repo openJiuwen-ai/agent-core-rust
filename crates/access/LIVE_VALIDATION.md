@@ -94,9 +94,11 @@ Host 创建和停止 Adapter；Adapter 的一个运行 future 持有连接、心
 
 > 请调用 schedule_create 创建一个测试任务：cron 为 * * * * *，时区 Asia/Shanghai，任务内容为“调用 daily_task 一次并返回示例日报”。创建后告诉我任务 ID。
 
-先收到 Job ID，再等真实时钟到点收到日报。Chat 与 Cron 是独立 Core Run / session；daily_task 是示例工具，未连接真实业务系统。Chat 工具当前只有 schedule_create，Cron 工具只有 daily_task；任务查询、修改、删除的模型工具不属于本次传输改造。
+先收到 Job ID，再等真实时钟到点收到日报。Chat 与 Cron 是独立 Core Run / session；daily_task 是示例工具，未连接真实业务系统。Chat 挂载 schedule_create / schedule_list / schedule_get / schedule_update / schedule_set_enabled / schedule_delete；Cron 只有 daily_task，不能管理计划。
 
-分钟级计划会重复。测完停止 Host 并暂停测试 Job；暂停/删除应通过 JobService 或已停止 Host 时的测试收尾工具，不能修改运行中的状态文件。
+测试后可在私聊要求“查询当前任务，然后暂停刚才的 Job ID”；删除、修改和启停工具必须使用查询到的 expected_revision。工具从当前活动聊天 Run 取得可信 owner / 目标，只能访问同一聊天的计划。暂停或删除不取消已产生的执行。
+
+分钟级计划会重复。测完用聊天工具或 JobService 暂停 / 删除测试 Job；离线收尾工具仅用于 Host 已停止时，不能修改运行中的状态文件。
 
 ## 7. 从现有 Webhook 环境迁移
 
