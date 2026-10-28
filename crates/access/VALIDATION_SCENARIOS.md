@@ -47,6 +47,8 @@ cargo clippy -p openjiuwen-access --all-targets --all-features --no-deps -- -D w
 
 独立进程测试会在临时目录中启动、终止测试子进程并二次恢复，不终止用户 Host。`runtime_scenarios` 覆盖历史、同文本独立事件、模型失败、阻塞模型取消、120 条消息积压，以及实际慢工具执行中的重叠和停机。慢工具测试通过注入时钟跨过下一计划时间，不声称是分钟级真实时间等待。
 
+积压时延从每条消息进入 `accept` 前计时，到观察到 Completed / Delivered 为止，包含排队等待，使用本地 Echo 模型和本地发送端，25ms 观察间隔；不代表模型提供方或飞书网络时延。另有停机积压测试，检查 7 条 Pending 原样保留、1 条不确定 Run 待核查，同一会话阻止续跑，其他会话可以继续。
+
 真实模型测试显式选择执行，不属于默认测试；会消耗模型 API 用量。以下脚本仅从仓库外配置读取模型字段，恢复调用进程环境，不发送飞书消息、不修改用户计划：
 
 ```powershell
@@ -64,3 +66,17 @@ powershell.exe -NoProfile -ExecutionPolicy RemoteSigned -File .\crates\access\sc
 真实模型管理测试曾复跑失败一次：Cron 业务工具调用数为 0。该次旧装配没有保存完整 Run 细节，不能确定是模型未调工具还是执行失败。对比发现测试向 Cron 使用了通用管理提示词，与真实 Host 的专用执行提示词不同；对齐后两次复跑通过，但不据此宣称已证明唯一根因或长期成功率。现已保存每次 opt-in 管理测试的人工输入、结果、状态和业务调用数（无凭据和用户绑定），后续失败也会保存，本次旧失败保留控制台日志。生产业务若要求“必须执行某工具”，应以业务后置条件 / 工具记录验收，不能只看模型的最终文本。
 
 `disconnect-test-host.ps1` 是精确限定本轮 Host 进程的 Windows TCP 中断诊断工具，默认 dry-run。当前机器执行 `SetTcpEntry` 返回 Win32 317，尚不能据此证明真实断线恢复；不能以全机断网或更改防火墙自动替代。真实第二用户授权隔离同样保留为待验证，本轮只有一个用户账号。
+
+## 生成可离线复制的汇报
+
+```powershell
+python .\crates\access\scripts\render-validation-report.py `
+  --manifest ..\outputs\access-validation-20261028\manifest.json `
+  --output '..\outputs\Jiuwen Core 验证汇报：Channel、Cron 与故障恢复.html'
+
+python .\crates\access\scripts\bundle-validation-report.py `
+  --manifest ..\outputs\access-validation-20261028\manifest.json `
+  --destination '..\outputs\Jiuwen Core 验证证据包：20261028'
+```
+
+`python` 为本机 Python 3.10+ 可执行程序；无第三方包依赖。证据包目录必须尚不存在。目录及同名 ZIP 内含相对链接的 HTML、manifest、明确引用的证据、复现步骤和 SHA-256 清单，不复制凭据、配对授权、原运行状态或数据库备份。包内复现命令仍须在相应 Git 版本的仓库运行。未验证项和失败历史会原样保留，打包不等于验收通过。

@@ -4,7 +4,9 @@ from collections import Counter
 from datetime import datetime
 from html import escape
 import json
+from os.path import relpath
 from pathlib import Path
+from urllib.parse import quote
 
 
 def render(manifest_path: Path, output: Path) -> None:
@@ -23,7 +25,11 @@ def render(manifest_path: Path, output: Path) -> None:
             path = Path(name)
             if not path.is_absolute():
                 path = manifest_path.parent / path
-            result.append(f'<a href="{escape(path.resolve().as_uri(), quote=True)}">{esc(path.name)}</a>')
+            try:
+                href = quote(Path(relpath(path.resolve(), output.parent.resolve())).as_posix(), safe="/")
+            except ValueError:  # Windows paths on different drives cannot be relative.
+                href = path.resolve().as_uri()
+            result.append(f'<a href="{escape(href, quote=True)}">{esc(path.name)}</a>')
         return " · ".join(result)
 
     rows, details = [], []

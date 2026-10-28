@@ -222,18 +222,45 @@ async fn sustained_backlog_drains_without_loss_and_retains_per_conversation_hist
         .unwrap();
     let sink = channel.inbound("bot-A").unwrap();
     let started = std::time::Instant::now();
+    let mut accepted_at = std::collections::BTreeMap::new();
+    let mut completed_latency = std::collections::BTreeMap::new();
+    let mut delivered_latency = std::collections::BTreeMap::new();
     for i in 0..N {
         let mut msg = event();
         msg.event_id = format!("load-{i}");
         msg.text = format!("load message {i}");
         msg.binding.target.conversation_id = format!("chat-{}", i % 12);
-        sink.accept(msg).unwrap();
+        let at = std::time::Instant::now();
+        let Accepted::New(id) = sink.accept(msg).unwrap() else {
+            panic!("unique load event")
+        };
+        accepted_at.insert(id, at);
     }
     let accepted_ms = started.elapsed().as_millis();
     let mut handle = channel.start().await.unwrap();
     tokio::time::timeout(Duration::from_secs(45), async {
         loop {
             let state = f.store.snapshot().unwrap();
+            let observed = std::time::Instant::now();
+            for work in state
+                .work
+                .values()
+                .filter(|w| w.status == WorkStatus::Completed)
+            {
+                completed_latency
+                    .entry(work.id.clone())
+                    .or_insert_with(|| observed.duration_since(accepted_at[&work.id]).as_millis());
+            }
+            for delivery in state
+                .deliveries
+                .values()
+                .filter(|d| d.status == DeliveryStatus::Delivered)
+            {
+                let id = delivery.key.strip_prefix("result:").unwrap();
+                delivered_latency
+                    .entry(id.to_owned())
+                    .or_insert_with(|| observed.duration_since(accepted_at[id]).as_millis());
+            }
             if state
                 .work
                 .values()
@@ -261,8 +288,16 @@ async fn sustained_backlog_drains_without_loss_and_retains_per_conversation_hist
     assert_eq!(state.sessions.len(), 12);
     assert_eq!(state.work.len(), N);
     assert_eq!(state.deliveries.len(), N);
+    let percentiles = |latencies: &std::collections::BTreeMap<String, u128>| {
+        assert_eq!(latencies.len(), N);
+        let mut sorted = latencies.values().copied().collect::<Vec<_>>();
+        sorted.sort();
+        json!({"p50_ms":sorted[N.div_ceil(2)-1],"p95_ms":sorted[(N*95).div_ceil(100)-1],"max_ms":sorted[N-1]})
+    };
     let result = json!({"messages":N,"conversations":12,"accept_ms":accepted_ms,"total_ms":started.elapsed().as_millis(),
-        "state_bytes":std::fs::metadata(f.store.path()).unwrap().len(),"completed":N,"delivered":N,"model":"local echo fixture"});
+        "state_bytes":std::fs::metadata(f.store.path()).unwrap().len(),"completed":N,"delivered":N,"model":"local echo fixture",
+        "completion_latency":percentiles(&completed_latency),"delivery_latency":percentiles(&delivered_latency),
+        "latency_definition":"from immediately before durable accept to first observed terminal state; 25ms observation interval; includes backlog wait; local adapter, not Feishu latency"});
     if let Some(path) = std::env::var_os("JIUWEN_VALIDATION_EVIDENCE_DIR") {
         let path = std::path::PathBuf::from(path);
         std::fs::create_dir_all(&path).unwrap();
@@ -273,6 +308,92 @@ async fn sustained_backlog_drains_without_loss_and_retains_per_conversation_hist
         .unwrap();
     }
     println!("{result}");
+}
+
+#[tokio::test]
+async fn shutdown_preserves_pending_backlog_and_review_blocks_only_its_own_session() {
+    let f = Fixture::new();
+    let (blocked_core, _, active) = core_with(&f, Mode::Block);
+    let mut channel = ChannelService::new(f.store.clone(), blocked_core, f.clock.clone());
+    channel.register("bot-A", f.adapter.clone()).unwrap();
+    channel
+        .register_run_tool(ScheduleCreateTool::registered(f.jobs.clone()))
+        .unwrap();
+    let sink = channel.inbound("bot-A").unwrap();
+    for i in 0..8 {
+        let mut msg = event();
+        msg.event_id = format!("queued-{i}");
+        msg.text = format!("queued {i}");
+        sink.accept(msg).unwrap();
+    }
+    let original_ids = f
+        .store
+        .snapshot()
+        .unwrap()
+        .work
+        .into_keys()
+        .collect::<BTreeSet<_>>();
+    let mut handle = channel.start().await.unwrap();
+    eventually(|| active.load(Ordering::SeqCst) == 1).await;
+    assert!(handle.shutdown(Duration::from_millis(30)).await.is_err());
+    assert_eq!(active.load(Ordering::SeqCst), 0);
+    let (core, requests, _) = core_with(&f, Mode::Echo);
+    let mut resumed = ChannelService::new(f.store.clone(), core, f.clock.clone());
+    resumed.register("bot-A", f.adapter.clone()).unwrap();
+    resumed
+        .register_run_tool(ScheduleCreateTool::registered(f.jobs.clone()))
+        .unwrap();
+    resumed.reconcile().unwrap();
+    assert!(
+        !resumed.run_one().await.unwrap(),
+        "same session waits for uncertain prior Run"
+    );
+    let state = f.store.snapshot().unwrap();
+    assert_eq!(
+        state.work.keys().cloned().collect::<BTreeSet<_>>(),
+        original_ids
+    );
+    assert_eq!(
+        state
+            .work
+            .values()
+            .filter(|w| w.status == WorkStatus::Pending)
+            .count(),
+        7
+    );
+    assert_eq!(
+        state
+            .work
+            .values()
+            .filter(|w| w.status == WorkStatus::NeedsReview)
+            .count(),
+        1
+    );
+    let mut other = event();
+    other.event_id = "other-chat-after-stop".into();
+    other.text = "independent conversation".into();
+    other.binding.target.conversation_id = "other-chat".into();
+    resumed.inbound("bot-A").unwrap().accept(other).unwrap();
+    assert!(resumed.run_one().await.unwrap());
+    assert_eq!(requests.lock().unwrap().len(), 1);
+    let state = f.store.snapshot().unwrap();
+    assert_eq!(
+        state
+            .work
+            .values()
+            .filter(|w| w.status == WorkStatus::Completed)
+            .count(),
+        1
+    );
+    assert_eq!(
+        state
+            .work
+            .values()
+            .filter(|w| w.status == WorkStatus::Pending)
+            .count(),
+        7
+    );
+    assert!(!resumed.run_one().await.unwrap());
 }
 
 struct SlowBusiness {
