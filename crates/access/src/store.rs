@@ -104,11 +104,15 @@ impl FileAccessStore {
         &self.path
     }
     pub fn snapshot(&self) -> Result<State> {
-        Ok(self
+        self.read(Clone::clone)
+    }
+    /// A short, synchronous projection; never hold this lock across IO or await.
+    pub(crate) fn read<T>(&self, f: impl FnOnce(&State) -> T) -> Result<T> {
+        let guard = self
             .state
             .lock()
-            .map_err(|_| Error::Service("state mutex poisoned".into()))?
-            .clone())
+            .map_err(|_| Error::Service("state mutex poisoned".into()))?;
+        Ok(f(&guard))
     }
     pub(crate) fn update<T>(&self, f: impl FnOnce(&mut State) -> Result<T>) -> Result<T> {
         let mut guard = self

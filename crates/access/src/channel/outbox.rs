@@ -54,6 +54,13 @@ impl ChannelOutbox {
         Ok(())
     }
     pub async fn send_one(&self, now: i64) -> Result<bool> {
+        if !self.store.read(|s| {
+            s.deliveries
+                .values()
+                .any(|d| d.status == DeliveryStatus::Pending && d.next_retry <= now)
+        })? {
+            return Ok(false);
+        }
         let item = self.store.update(|s| {
             let d = s
                 .deliveries

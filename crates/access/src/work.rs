@@ -9,28 +9,33 @@ use crate::{
 };
 
 pub(crate) fn claim_work(store: &FileAccessStore, cron: bool) -> Result<Option<WorkItem>> {
+    if !store.read(|s| next_work(s, cron).is_some())? {
+        return Ok(None);
+    }
     store.update(|s| {
-        let id = s
-            .work
-            .values()
-            .filter(|w| {
-                w.status == WorkStatus::Pending
-                    && matches!(w.source, WorkSource::Cron { .. }) == cron
-            })
-            .filter(|w| {
-                !s.work.values().any(|other| {
-                    other.identity.session_id == w.identity.session_id
-                        && matches!(other.status, WorkStatus::Running | WorkStatus::NeedsReview)
-                })
-            })
-            .min_by_key(|w| (w.sequence, w.id.clone()))
-            .map(|w| w.id.clone());
+        // Recheck in the mutation transaction: another caller may have claimed it.
+        let id = next_work(s, cron);
         Ok(id.map(|id| {
             let w = s.work.get_mut(&id).expect("selected");
             w.status = WorkStatus::Running;
             w.clone()
         }))
     })
+}
+fn next_work(s: &State, cron: bool) -> Option<String> {
+    s.work
+        .values()
+        .filter(|w| {
+            w.status == WorkStatus::Pending && matches!(w.source, WorkSource::Cron { .. }) == cron
+        })
+        .filter(|w| {
+            !s.work.values().any(|other| {
+                other.identity.session_id == w.identity.session_id
+                    && matches!(other.status, WorkStatus::Running | WorkStatus::NeedsReview)
+            })
+        })
+        .min_by_key(|w| (w.sequence, w.id.clone()))
+        .map(|w| w.id.clone())
 }
 pub(crate) fn finish_work(
     store: &FileAccessStore,

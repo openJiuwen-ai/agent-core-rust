@@ -7,6 +7,12 @@ impl CronService {
     /// Single-owner transaction: occurrence identity + claim + next calendar time.
     /// Missed slots skip, same-job overlap skips. No burst catch-up after restart.
     pub fn tick(&self, now: i64) -> Result<Vec<String>> {
+        if !self
+            .store
+            .read(|s| s.jobs.values().any(|j| j.enabled && j.next_fire <= now))?
+        {
+            return Ok(Vec::new());
+        }
         self.store.update(|s| {
             let due: Vec<_> = s
                 .jobs
