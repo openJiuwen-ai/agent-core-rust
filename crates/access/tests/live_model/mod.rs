@@ -47,6 +47,7 @@ impl ContextualTool for AuditTool {
 #[ignore = "Requires explicitly supplied real model credentials; incurs provider usage"]
 async fn real_provider_manages_schedules_and_cron_executes_in_isolated_state() {
     let f = Fixture::new();
+    let _evidence = AttemptEvidence(f.store.clone(), f.business.clone());
     let core = real_core(&f);
     management_case(&f, core).await;
 }
@@ -76,7 +77,11 @@ fn real_core(f: &Fixture) -> CoreDeps {
         ));
         a.configure(openjiuwen_core::agents::ReActAgentConfig {
             model_name: request.model_name.clone(),
-            prompt_template: vec![json!({"role":"system","content":"You are validating scheduling tools. Execute the requested tool operation, do not merely describe it. Read current revision before mutations. Do not create extra jobs. Chat creates plans only; a separate cron agent has daily_task. Reply concisely only after actual tool success."})],
+            prompt_template: vec![json!({"role":"system","content": if ctx.identity.agent_id == "cron" {
+                "你正在执行已获授权的定时任务。只执行本次任务，业务示例工具为 daily_task，不修改或创建其他计划。请实际调用工具，根据工具结果简洁回复。"
+            } else {
+                "You are validating scheduling tools. Execute the requested tool operation, do not merely describe it. Read current revision before mutations. Do not create extra jobs. Chat creates plans only; a separate cron agent has daily_task. Reply concisely only after actual tool success."
+            }})],
             ..Default::default()
         });
         a.set_llm(Some(
@@ -87,6 +92,28 @@ fn real_core(f: &Fixture) -> CoreDeps {
         Ok(a)
     });
     core
+}
+
+// Persist every opt-in management attempt, including provider/model failures.
+// Only synthetic probe prompts/results are included; never credentials or bindings.
+struct AttemptEvidence(Arc<FileAccessStore>, Arc<AtomicUsize>);
+impl Drop for AttemptEvidence {
+    fn drop(&mut self) {
+        if let (Some(root), Ok(state)) = (
+            std::env::var_os("JIUWEN_VALIDATION_EVIDENCE_DIR"),
+            self.0.snapshot(),
+        ) {
+            let result = json!({"test_panicked":std::thread::panicking(),"business_calls":self.1.load(Ordering::SeqCst),
+                "jobs_remaining":state.jobs.len(),"work":state.work.values().map(|w|json!({"agent":w.identity.agent_id,"status":w.status,"prompt":w.prompt,"result":w.result,"error":w.error})).collect::<Vec<_>>()});
+            if let Ok(bytes) = serde_json::to_vec_pretty(&result) {
+                let _ = std::fs::write(
+                    std::path::PathBuf::from(root)
+                        .join(format!("real-model-attempt-{}.json", new_id())),
+                    bytes,
+                );
+            }
+        }
+    }
 }
 
 async fn management_case(f: &Fixture, core: CoreDeps) {
