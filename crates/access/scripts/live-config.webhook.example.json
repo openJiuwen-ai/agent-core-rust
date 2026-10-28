@@ -1,0 +1,11 @@
+{
+  "MODEL_API_BASE": "",
+  "MODEL_NAME": "",
+  "MODEL_API_KEY": "",
+  "FEISHU_APP_ID": "",
+  "FEISHU_APP_SECRET": "",
+  "FEISHU_RECEIVE_MODE": "webhook",
+  "FEISHU_VERIFICATION_TOKEN": "",
+  "FEISHU_ENCRYPT_KEY": "",
+  "FEISHU_LISTEN": "127.0.0.1:8088"
+}

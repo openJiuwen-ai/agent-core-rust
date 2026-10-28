@@ -1,0 +1,73 @@
+//! Calendar due checks and atomic occurrence creation; no Agent invocation.
+use super::CronService;
+use crate::{model::*, Result};
+use openjiuwen_core::agents::runtime::RunIdentity;
+
+impl CronService {
+    /// Single-owner transaction: occurrence identity + claim + next calendar time.
+    /// Missed slots skip, same-job overlap skips. No burst catch-up after restart.
+    pub fn tick(&self, now: i64) -> Result<Vec<String>> {
+        self.store.update(|s| {
+            let due: Vec<_> = s
+                .jobs
+                .values()
+                .filter(|j| j.enabled && j.next_fire <= now)
+                .cloned()
+                .collect();
+            let mut ids = vec![];
+            for job in due {
+                let planned = job.next_fire;
+                let overlaps = s.work.values().any(|w| {
+                    matches!(&w.source, WorkSource::Cron { job_id, .. } if job_id == &job.id)
+                        && matches!(
+                            w.status,
+                            WorkStatus::Pending | WorkStatus::Running | WorkStatus::NeedsReview
+                        )
+                });
+                let duplicate = s.work.values().any(|w| {
+                    matches!(&w.source, WorkSource::Cron { job_id, revision, planned_at }
+                        if job_id == &job.id && *revision == job.revision && *planned_at == planned)
+                });
+                s.jobs.get_mut(&job.id).expect("due job").next_fire =
+                    job.spec.schedule.next_after(now)?;
+                if duplicate {
+                    continue;
+                }
+                let skip = overlaps || now.saturating_sub(planned) > self.config.misfire_grace_secs;
+                let id = new_id();
+                let work = WorkItem {
+                    sequence: s.revision + 1,
+                    id: id.clone(),
+                    identity: RunIdentity {
+                        session_id: new_id(),
+                        run_id: id.clone(),
+                        agent_id: "cron".into(),
+                        parent_run_id: None,
+                    },
+                    binding: job.binding,
+                    source: WorkSource::Cron {
+                        job_id: job.id,
+                        revision: job.revision,
+                        planned_at: planned,
+                    },
+                    prompt: job.spec.prompt,
+                    created_at: now,
+                    status: if skip {
+                        WorkStatus::Skipped
+                    } else {
+                        WorkStatus::Pending
+                    },
+                    result: None,
+                    error: if skip {
+                        Some(if overlaps { "overlap" } else { "misfire" }.into())
+                    } else {
+                        None
+                    },
+                };
+                s.work.insert(id.clone(), work);
+                ids.push(id);
+            }
+            Ok(ids)
+        })
+    }
+}

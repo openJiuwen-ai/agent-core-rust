@@ -2,6 +2,7 @@
 resolver = "2"
 members = [
     "crates/core",
+    "crates/access",
     "crates/harness",
     "crates/bindings/capi",
     "crates/bindings/py",
