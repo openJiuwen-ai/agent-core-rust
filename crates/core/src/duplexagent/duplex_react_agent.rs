@@ -64,6 +64,13 @@ use crate::single_agent::base::BaseAgent;
 use crate::single_agent::prompt_builder::SystemPromptBuilder;
 use crate::single_agent::rail::{AgentCallbackEvent, AgentRail, AgentRef};
 
+/// Session-state key carrying the duplex team turn id (`team.turnId`).
+///
+/// Kept as a literal in `duplexagent` (architecture gates forbid naming
+/// `multi_agent`/`multi_agent_bridge` here); `runner::duplex_team` and the
+/// P2P manager use the same wire key.
+pub(crate) const TEAM_TURN_ID_STATE_KEY: &str = "team.turnId";
+
 /// ReAct controller agent - Matcher-routed, [`ReactLoop`]-executed host.
 ///
 /// Mirrors java `DuplexReActAgent extends BaseAgent implements
@@ -426,6 +433,14 @@ impl DuplexReActAgent {
     fn to_agent_session(&self, session: &Session) -> Arc<TaskScopedAgentSessionApi> {
         let session_card = SessionAgentCard::Base(self.card.base.clone());
         let asa = AgentSessionApi::new(Some(session.get_session_id()), None, session_card);
+        // P5: carry the team turn id onto the task-scoped session so the
+        // ReactLoop's tool dispatch can put it on P2P envelopes. The source
+        // session is the one `DuplexTeamAgent`/`MessageRouter` seeded.
+        if let Some(turn_id) = session.get_state(TEAM_TURN_ID_STATE_KEY) {
+            let mut state = std::collections::HashMap::new();
+            state.insert(TEAM_TURN_ID_STATE_KEY.to_string(), turn_id);
+            asa.update_state(state);
+        }
         Arc::new(TaskScopedAgentSessionApi::from_inner(Arc::new(asa)))
     }
 
@@ -1061,8 +1076,13 @@ impl AgentRef for DuplexReActAgent {
 mod tests {
     use super::*;
     use crate::duplexagent::react::background_completion_policy::ResultDelivery;
+    use crate::duplexagent::duplex_ability_manager::{DuplexAgentToolDispatch, DuplexAbilityManager};
+    use crate::models::tool_call::ToolCall;
+    use crate::session::session::Session;
+    use crate::single_agent::ability::{AbilityManager, ToolExecutionEntry};
     use crate::single_agent::agent_card::AgentCard;
     use crate::single_agent::react_agent_config::ReActAgentConfig;
+    use serde_json::json;
 
     fn test_card() -> AgentCard {
         AgentCard::new("react-ctrl-1", "DuplexReActAgent", "test host")
@@ -1081,6 +1101,67 @@ mod tests {
         DuplexReActAgent::new(test_card(), test_runtime_config(), None)
             .await
             .expect("agent builds")
+    }
+
+    /// P5: the task-scoped session keeps the source session's `team.turnId`.
+    #[tokio::test]
+    async fn to_agent_session_carries_turn_id() {
+        let agent = build_agent().await;
+        let session = Session::new(Some("turn-sess"));
+        let mut state = std::collections::HashMap::new();
+        state.insert(
+            TEAM_TURN_ID_STATE_KEY.to_string(),
+            serde_json::json!("turn-1"),
+        );
+        crate::session::SessionApi::update_state(&session, &state).expect("state");
+        let agent_session = agent.to_agent_session(&session);
+        assert_eq!(
+            agent_session.inner_arc().get_state(TEAM_TURN_ID_STATE_KEY),
+            Some(serde_json::json!("turn-1"))
+        );
+    }
+
+    /// P0.2/P0.1 on a real DuplexReActAgent: its shared DuplexAbilityManager
+    /// can host P2P worker cards and route them through the agent dispatch
+    /// hook after the agent is Arc-shared.
+    #[tokio::test]
+    async fn duplex_agent_hosts_worker_cards_and_dispatch_hook() {
+        let agent = build_agent().await;
+        let manager: &DuplexAbilityManager = agent.duplex_ability_manager();
+        manager.add_agent_card(AgentCard::new("worker", "worker", "worker"));
+
+        let infos = AbilityManager::list_tool_info(manager);
+        assert!(
+            infos.iter().any(|info| info.name == "worker"),
+            "worker card must be visible to the duplex LLM loop"
+        );
+
+        struct Hook;
+        #[async_trait]
+        impl DuplexAgentToolDispatch for Hook {
+            async fn dispatch_agent_tool(
+                &self,
+                _tool_call: &ToolCall,
+                _session: Option<&Session>,
+                _tag: Option<&str>,
+            ) -> Option<ToolExecutionEntry> {
+                Some(ToolExecutionEntry {
+                    result: json!({"output": "p2p-ok"}),
+                    tool_message: None,
+                })
+            }
+        }
+        manager.set_agent_dispatch(Some(Arc::new(Hook)));
+
+        let entry = AbilityManager::execute_single_tool_call(
+            manager,
+            &ToolCall::new("c1", "worker", "{}"),
+            None,
+            None,
+        )
+        .await
+        .expect("agent-card dispatch");
+        assert_eq!(entry.result["output"], "p2p-ok");
     }
 
     #[tokio::test]

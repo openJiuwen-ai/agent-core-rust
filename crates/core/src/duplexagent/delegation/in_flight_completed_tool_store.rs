@@ -12,13 +12,41 @@ use std::sync::{Mutex, OnceLock};
 
 use crate::models::message::BaseMessage;
 
+/// Outcome of parking a completed tool result.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ParkOutcome {
+    /// Stored; a later placeholder scan / dispatch can consume it.
+    Stored,
+    /// The call was already closed with a synthetic placeholder; this is the
+    /// first real result for that call and should become a background U*.
+    Late,
+    /// A late result for this call was already delivered; drop the duplicate.
+    DuplicateLate,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum ClosedState {
+    /// A placeholder scan claimed the call and wrote synthetic T/A.
+    Synthetic,
+    /// The real late result was already handed to the background path.
+    LateDelivered,
+}
+
+#[derive(Default)]
+struct SessionTools {
+    tools: HashMap<String, BaseMessage>,
+    /// Calls whose in-flight T/A pair was already closed synthetically. A
+    /// later real result must not be replayed into the foreground context.
+    closed: HashMap<String, ClosedState>,
+}
+
 /// Process-wide store; all access is via associated functions.
 pub struct InFlightCompletedToolStore {
     _private: (),
 }
 
-fn tools_by_session() -> &'static Mutex<HashMap<String, HashMap<String, BaseMessage>>> {
-    static STORE: OnceLock<Mutex<HashMap<String, HashMap<String, BaseMessage>>>> = OnceLock::new();
+fn sessions() -> &'static Mutex<HashMap<String, SessionTools>> {
+    static STORE: OnceLock<Mutex<HashMap<String, SessionTools>>> = OnceLock::new();
     STORE.get_or_init(|| Mutex::new(HashMap::new()))
 }
 
@@ -30,18 +58,28 @@ fn partial_a_by_session() -> &'static Mutex<HashMap<String, HashMap<String, Stri
 impl InFlightCompletedToolStore {
     /// Store a completed tool message keyed by its `tool_call_id` - mirrors
     /// Java `putTool`. No-op when the id is blank.
-    pub fn put_tool(session_id: &str, tool_message: BaseMessage) {
+    ///
+    /// If a placeholder scan already claimed the call (synthetic T/A written),
+    /// the message is *not* stored; [`ParkOutcome::Late`] tells the caller to
+    /// deliver it as a background completion instead.
+    pub fn put_tool(session_id: &str, tool_message: BaseMessage) -> ParkOutcome {
         let call_id = match tool_message.tool_call_id.as_deref() {
             Some(id) if !id.trim().is_empty() => id.to_string(),
-            _ => return,
+            _ => return ParkOutcome::Stored,
         };
-        let mut by_session = tools_by_session()
-            .lock()
-            .expect("tools store mutex poisoned");
-        by_session
-            .entry(session_id.to_string())
-            .or_default()
-            .insert(call_id, tool_message);
+        let mut sessions = sessions().lock().expect("tools store mutex poisoned");
+        let entry = sessions.entry(session_id.to_string()).or_default();
+        match entry.closed.get(&call_id).copied() {
+            Some(ClosedState::Synthetic) => {
+                entry.closed.insert(call_id, ClosedState::LateDelivered);
+                ParkOutcome::Late
+            }
+            Some(ClosedState::LateDelivered) => ParkOutcome::DuplicateLate,
+            None => {
+                entry.tools.insert(call_id, tool_message);
+                ParkOutcome::Stored
+            }
+        }
     }
 
     /// Store a batch of completed tool messages - mirrors Java `putTools`.
@@ -51,15 +89,43 @@ impl InFlightCompletedToolStore {
         }
     }
 
+    /// Atomically mark a call as closed by a synthetic placeholder unless a
+    /// real result is already parked.
+    ///
+    /// Returns `true` when the caller won the claim and should write the
+    /// synthetic T/A. Returns `false` when a real result is present (close with
+    /// the real T instead) or the call is already closed.
+    pub fn claim_synthetic_close(session_id: &str, call_id: &str) -> bool {
+        if call_id.trim().is_empty() {
+            return false;
+        }
+        let mut sessions = sessions().lock().expect("tools store mutex poisoned");
+        let entry = sessions.entry(session_id.to_string()).or_default();
+        if entry.closed.contains_key(call_id) || entry.tools.contains_key(call_id) {
+            return false;
+        }
+        entry
+            .closed
+            .insert(call_id.to_string(), ClosedState::Synthetic);
+        true
+    }
+
     /// Fetch a completed tool message by call id - mirrors Java `getTool`.
     pub fn get_tool(session_id: &str, call_id: &str) -> Option<BaseMessage> {
         if call_id.trim().is_empty() {
             return None;
         }
-        let by_session = tools_by_session()
-            .lock()
-            .expect("tools store mutex poisoned");
-        by_session.get(session_id)?.get(call_id).cloned()
+        let sessions = sessions().lock().expect("tools store mutex poisoned");
+        sessions.get(session_id)?.tools.get(call_id).cloned()
+    }
+
+    /// Remove and return a completed tool message atomically.
+    pub fn take_tool(session_id: &str, call_id: &str) -> Option<BaseMessage> {
+        if call_id.trim().is_empty() {
+            return None;
+        }
+        let mut sessions = sessions().lock().expect("tools store mutex poisoned");
+        sessions.get_mut(session_id)?.tools.remove(call_id)
     }
 
     /// Remove a completed tool message - mirrors Java `removeTool`.
@@ -67,11 +133,9 @@ impl InFlightCompletedToolStore {
         if call_id.trim().is_empty() {
             return;
         }
-        let mut by_session = tools_by_session()
-            .lock()
-            .expect("tools store mutex poisoned");
-        if let Some(map) = by_session.get_mut(session_id) {
-            map.remove(call_id);
+        let mut sessions = sessions().lock().expect("tools store mutex poisoned");
+        if let Some(entry) = sessions.get_mut(session_id) {
+            entry.tools.remove(call_id);
         }
     }
 
@@ -123,10 +187,8 @@ impl InFlightCompletedToolStore {
 
     /// Drop all state for a session - mirrors Java `clearSession`.
     pub fn clear_session(session_id: &str) {
-        let mut tools = tools_by_session()
-            .lock()
-            .expect("tools store mutex poisoned");
-        tools.remove(session_id);
+        let mut sessions = sessions().lock().expect("tools store mutex poisoned");
+        sessions.remove(session_id);
         let mut partial = partial_a_by_session()
             .lock()
             .expect("partial-a store mutex poisoned");
@@ -194,6 +256,38 @@ mod tests {
             InFlightCompletedToolStore::get_partial_assistant(&sid, "task-1"),
             ""
         );
+    }
+
+    #[test]
+    fn result_after_synthetic_close_is_late_once() {
+        let sid = unique("sid");
+        assert!(InFlightCompletedToolStore::claim_synthetic_close(
+            &sid, "c1"
+        ));
+        assert_eq!(
+            InFlightCompletedToolStore::put_tool(&sid, tool_msg("c1", "late")),
+            ParkOutcome::Late
+        );
+        // The late result is not replayed into the foreground store.
+        assert!(InFlightCompletedToolStore::get_tool(&sid, "c1").is_none());
+        assert_eq!(
+            InFlightCompletedToolStore::put_tool(&sid, tool_msg("c1", "late again")),
+            ParkOutcome::DuplicateLate
+        );
+    }
+
+    #[test]
+    fn parked_real_result_blocks_the_synthetic_claim() {
+        let sid = unique("sid");
+        assert_eq!(
+            InFlightCompletedToolStore::put_tool(&sid, tool_msg("c1", "real")),
+            ParkOutcome::Stored
+        );
+        assert!(!InFlightCompletedToolStore::claim_synthetic_close(
+            &sid, "c1"
+        ));
+        assert!(InFlightCompletedToolStore::take_tool(&sid, "c1").is_some());
+        assert!(InFlightCompletedToolStore::get_tool(&sid, "c1").is_none());
     }
 
     #[test]

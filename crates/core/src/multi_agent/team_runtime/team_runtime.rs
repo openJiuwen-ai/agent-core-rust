@@ -486,6 +486,28 @@ impl TeamRuntime {
         session_id: Option<&str>,
         timeout: Option<f64>,
     ) -> Result<Value, BaseError> {
+        self.send_with_metadata(
+            message,
+            recipient,
+            sender,
+            session_id,
+            timeout,
+            HashMap::new(),
+        )
+        .await
+    }
+
+    /// [`Self::send`] with envelope metadata (P3.4 task correlation). The
+    /// router copies these keys onto the worker session state.
+    pub async fn send_with_metadata(
+        &self,
+        message: Value,
+        recipient: &str,
+        sender: &str,
+        session_id: Option<&str>,
+        timeout: Option<f64>,
+        metadata: HashMap<String, Value>,
+    ) -> Result<Value, BaseError> {
         if sender.is_empty() {
             return Err(execution_error("sender is required for message tracing"));
         }
@@ -500,7 +522,14 @@ impl TeamRuntime {
 
         self.ensure_started().await;
         self.message_bus
-            .send(message, recipient, Some(sender), session_id, timeout)
+            .send_with_metadata(
+                message,
+                recipient,
+                Some(sender),
+                session_id,
+                timeout,
+                metadata,
+            )
             .await
             .map_err(|error| {
                 // Python 分 TimeoutError / Exception 两条文案，码值同为 132002；

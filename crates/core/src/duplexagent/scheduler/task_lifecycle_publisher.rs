@@ -20,6 +20,8 @@ use crate::controller::task::{Task, TaskFilter, TaskStatus};
 use crate::duplexagent::base::duplex_controller_config::DuplexControllerConfig;
 use crate::duplexagent::base::duplex_controller_config_support as config_support;
 use crate::duplexagent::base::duplex_controller_parallel_support as parallel_support;
+use crate::duplexagent::base::ua_turn_seq_support;
+use crate::duplexagent::ua::session_ua_gate::SessionUaGate;
 use crate::duplexagent::scheduler::parallel_event_queue::ParallelEventQueue;
 use crate::duplexagent::scheduler::scheduler_session_registry::SchedulerSessionRegistry;
 use crate::session::agent_session::TaskScopedAgentSessionApi;
@@ -32,6 +34,8 @@ pub struct TaskLifecyclePublisher {
     event_queue: Arc<ParallelEventQueue>,
     card: AgentCard,
     session_registry: Arc<SchedulerSessionRegistry>,
+    /// Shared with the scheduler; set after construction by the controller.
+    session_ua_gate: Arc<RwLock<Option<Arc<SessionUaGate>>>>,
 }
 
 impl TaskLifecyclePublisher {
@@ -41,6 +45,7 @@ impl TaskLifecyclePublisher {
         event_queue: Arc<ParallelEventQueue>,
         card: AgentCard,
         session_registry: Arc<SchedulerSessionRegistry>,
+        session_ua_gate: Arc<RwLock<Option<Arc<SessionUaGate>>>>,
     ) -> Self {
         Self {
             config,
@@ -48,6 +53,7 @@ impl TaskLifecyclePublisher {
             event_queue,
             card,
             session_registry,
+            session_ua_gate,
         }
     }
 
@@ -85,6 +91,33 @@ impl TaskLifecyclePublisher {
         chunk: &ControllerOutputChunk,
     ) {
         self.publish(task_id, session, chunk).await;
+        // A round that ends without committing its first A (empty/error
+        // answer) must not leave the next UA turn blocked on the gate.
+        if !matches!(
+            chunk.controller_payload.type_.as_str(),
+            "task_completion" | "task_failed" | "task_interaction"
+        ) {
+            return;
+        }
+        let gate = self.session_ua_gate.read().await.clone();
+        let Some(gate) = gate else {
+            return;
+        };
+        if !config_support::is_session_ua_atomicity_enabled(Some(&*self.config.read().await)) {
+            return;
+        }
+        if let Ok(tasks) = self
+            .task_manager
+            .get_task(&TaskFilter::by_task_id(task_id))
+            .await
+        {
+            if let Some(task) = tasks.first() {
+                let turn_seq = ua_turn_seq_support::resolve_ua_turn_seq_task(task);
+                if turn_seq >= 0 {
+                    gate.mark_skipped(&task.session_id, turn_seq, "terminal_without_first_a");
+                }
+            }
+        }
     }
 
     /// Mirrors Java `publishTaskEvent(taskId, session, chunk)`: resolves the

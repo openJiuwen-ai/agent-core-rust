@@ -6,9 +6,11 @@
 use serde_json::{Map, Value};
 
 use crate::duplexagent::delegation::superseded_host_task_store::SupersededHostTaskStore;
+use crate::duplexagent::react::late_tool_result_merge_rail::{LateToolResult, LateToolResultStore};
 use crate::duplexagent::schema::gated_tool_call_registry::default_registry as gated_registry;
 use crate::duplexagent::schema::react_round_context as rrc;
 use crate::models::message::{AssistantMessage, ToolMessage};
+use crate::runner::duplex_turns::{DuplexLateResultPolicy, DuplexTurnRegistry};
 use crate::session::agent_session::AgentSessionApi;
 use crate::single_agent::rail::AgentCallbackContext;
 
@@ -147,14 +149,22 @@ pub(crate) fn publish_staging_as_background_completion(
     use crate::duplexagent::schema::deferred_a2a_handoff_settle;
     let host = ctx.agent.and_then(|a| a.as_duplex_host_agent());
     let mut last_finish: Option<Value> = None;
+    // A running successor foreground turn may still hold the dangling
+    // `A(tool_calls)` (or the synthetic placeholder) for these results. The
+    // merge rail inserts the real T before its next model call, so the
+    // successor's answer includes it instead of "still in progress".
+    let successor = {
+        let registry = DuplexTurnRegistry::global();
+        registry
+            .running_foreground_turn(session.session_id())
+            .map(|turn_id| {
+                let policy = registry.late_result_policy(Some(&turn_id));
+                (turn_id, policy)
+            })
+    };
     for tool_message in staging_t {
         let call_id = &tool_message.tool_call_id;
         if call_id.is_empty() {
-            continue;
-        }
-        if !SupersededHostTaskStore::is_abandoned_call(session, call_id)
-            && !InFlightDelegationRegistry::had_placeholder(session, call_id)
-        {
             continue;
         }
         let tool_name = resolve_tool_name_for_call(Some(session), call_id, tool_message);
@@ -170,11 +180,47 @@ pub(crate) fn publish_staging_as_background_completion(
             "result_type".to_string(),
             Value::String("answer".to_string()),
         );
-        normalized.insert("output".to_string(), Value::String(output));
+        normalized.insert("output".to_string(), Value::String(output.clone()));
         let existing = InFlightDelegationRegistry::get(session, call_id);
         let user_query = existing
             .as_ref()
             .and_then(|d| d.user_query().map(|s| s.to_string()));
+        let queued_for_successor = match &successor {
+            Some((successor_id, policy))
+                if matches!(
+                    policy,
+                    DuplexLateResultPolicy::Auto | DuplexLateResultPolicy::Merge
+                ) =>
+            {
+                LateToolResultStore::put(LateToolResult {
+                    session_id: session.session_id().to_string(),
+                    call_id: call_id.clone(),
+                    tool_name: tool_name.clone(),
+                    user_query: user_query.clone(),
+                    output: output.clone(),
+                    source_turn_id: successor_id.clone(),
+                    background_on_miss: matches!(policy, DuplexLateResultPolicy::Auto),
+                });
+                log::info!(
+                    "[BARGE-STAGING-MERGE] queued real T for running successor \
+                     session={} callId={}",
+                    session.session_id(),
+                    call_id
+                );
+                true
+            }
+            _ => false,
+        };
+        if queued_for_successor {
+            InFlightDelegationRegistry::complete(session, call_id);
+            last_finish = Some(background_staging_handoff_finish());
+            continue;
+        }
+        if !SupersededHostTaskStore::is_abandoned_call(session, call_id)
+            && !InFlightDelegationRegistry::had_placeholder(session, call_id)
+        {
+            continue;
+        }
         let a2a_task_id = resolve_deferred_a2a_task_id(Some(session));
         if let Some(ref a2a) = a2a_task_id {
             if !a2a.trim().is_empty() {

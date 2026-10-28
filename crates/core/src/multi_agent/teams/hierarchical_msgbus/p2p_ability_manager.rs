@@ -72,11 +72,13 @@ use std::sync::Arc;
 
 use async_trait::async_trait;
 use futures::future::join_all;
+use serde_json::Value;
 use tokio::sync::Semaphore;
 
 use crate::models::message::ToolMessage;
 use crate::models::tool_call::ToolCall;
 use crate::multi_agent::team_runtime::CommunicableAgent;
+use crate::multi_agent_bridge::team_metadata;
 use crate::session::session::Session;
 use crate::single_agent::ability::{
     parse_tool_args, AbilityManager, AddAbilityResult, BaseAbilityManager, ToolExecutionEntry,
@@ -311,17 +313,96 @@ impl AbilityManager for P2PAbilityManager {
         let session_id = session.map(|session| session.get_session_id().to_string());
         let timeout = self.p2p_timeout();
 
+        // P3.4: correlate the worker execution with the supervisor tool call
+        // and (when known) the team turn. Metadata rides on the envelope;
+        // the router copies it onto the worker session state.
+        let mut metadata = HashMap::new();
+        metadata.insert(
+            team_metadata::WORKER_TASK_ID.to_string(),
+            Value::String(uuid::Uuid::new_v4().to_string()),
+        );
+        if let Some(parent) = tool_call.id.as_deref().filter(|id| !id.is_empty()) {
+            metadata.insert(
+                team_metadata::PARENT_TOOL_CALL_ID.to_string(),
+                Value::String(parent.to_string()),
+            );
+        }
+        metadata.insert(
+            team_metadata::TOOL_NAME.to_string(),
+            Value::String(tool_name.to_string()),
+        );
+        if let Some(turn_id) = session
+            .and_then(|session| session.get_state(team_metadata::TURN_ID))
+            .and_then(|value| value.as_str().map(str::to_string))
+            .filter(|id| !id.is_empty())
+        {
+            metadata.insert(
+                team_metadata::TURN_ID.to_string(),
+                Value::String(turn_id),
+            );
+        }
+        // The worker parks its result under the supervisor's stable agent
+        // session so the placeholder scan can close with the real T.
+        if let Some(agent_session) = session
+            .and_then(|session| session.get_state(team_metadata::AGENT_SESSION_ID))
+            .and_then(|value| value.as_str().map(str::to_string))
+            .filter(|id| !id.is_empty())
+        {
+            metadata.insert(
+                team_metadata::AGENT_SESSION_ID.to_string(),
+                Value::String(agent_session),
+            );
+        }
+
+        // Workers run on their own per-dispatch session (`workerTaskId`):
+        // sharing the supervisor's base session or the team session made
+        // parallel P2P dispatches serialize behind the same controller/stream.
+        // The `team.agentSessionId` metadata above still points at the base
+        // session, which is where the worker result is parked for the
+        // supervisor's placeholder scan.
+        let worker_session_id = metadata
+            .get(team_metadata::WORKER_TASK_ID)
+            .and_then(Value::as_str)
+            .filter(|id| !id.is_empty())
+            .map(str::to_string)
+            .or_else(|| match (
+                session_id.as_deref(),
+                metadata.get(team_metadata::TURN_ID).and_then(Value::as_str),
+            ) {
+                (Some(base), Some(turn))
+                    if !base.is_empty() && !turn.is_empty() && !base.contains('#') =>
+                {
+                    Some(format!("{base}#{turn}"))
+                }
+                _ => session_id.clone(),
+            });
+
         log::debug!(
             "[P2PAbilityManager] P2P dispatch tool='{tool_name}' agent_id='{}' \
-             session_id={session_id:?} timeout={timeout}s",
+             session_id={worker_session_id:?} timeout={timeout}s metadata={metadata:?}",
             card.id()
         );
 
-        let result = match self
+        let send_result = self
             .link
-            .send(tool_args, card.id(), session_id.as_deref(), Some(timeout))
-            .await
-        {
+            .send_with_metadata(
+                tool_args,
+                card.id(),
+                worker_session_id.as_deref(),
+                Some(timeout),
+                metadata,
+            )
+            .await;
+        // The per-dispatch worker session is not a team session, so the
+        // team-session lifecycle will not clean its P2P topic. Deactivate it
+        // here once the response (or error) has arrived; otherwise each
+        // dispatch leaves a subscription behind.
+        if let Some(worker_session_id) = worker_session_id.as_deref() {
+            if let Ok(runtime) = self.link.runtime() {
+                runtime.cleanup_session(worker_session_id).await;
+            }
+        }
+        let result = match send_result {
             Ok(result) => result,
             Err(error) => {
                 let message = format!("P2P dispatch to '{tool_name}' failed: {}", error.message());
@@ -392,6 +473,7 @@ mod tests {
     use crate::multi_agent_bridge::TeamAgentExecutor;
     use crate::runner::ResourceMgr;
     use crate::session::create_agent_session;
+    use crate::session::SessionApi;
     use crate::tools::function::LocalFunction;
     use crate::tools::tool_card::{Tool, ToolCard};
     use tokio::sync::RwLock;
@@ -746,9 +828,11 @@ mod tests {
         assert_eq!(dispatches(&executor)[0].0, "agent_b");
     }
 
-    /// Python `test_agent_call_passes_session_id`。
+    /// Python `test_agent_call_passes_session_id`, adapted for the duplex
+    /// runtime: each worker gets its own per-dispatch session so parallel
+    /// dispatches do not share the supervisor's controller/stream.
     #[tokio::test]
-    async fn the_dispatch_carries_the_session_id() {
+    async fn the_dispatch_uses_a_distinct_worker_session() {
         let (mut manager, executor, _runtime) =
             manager_with(StubExecutor::new(json!({})), &["agent_c"], 10).await;
         manager.add(sub_card("agent_c"));
@@ -757,7 +841,34 @@ mod tests {
         let calls = vec![tool_call("agent_c", "tc1")];
         manager.execute(&ctx(), &calls, Some(&session), None).await;
 
-        assert_eq!(dispatches(&executor)[0].2.as_deref(), Some("sess-42"));
+        let dispatched = dispatches(&executor)[0].2.clone().expect("session id");
+        assert_ne!(dispatched, "sess-42", "must not share the supervisor session");
+        assert!(uuid::Uuid::parse_str(&dispatched).is_ok(), "{dispatched}");
+    }
+
+    /// Even with a turn-scoped supervisor session, workers get their own
+    /// per-dispatch session instead of sharing the team session's controller.
+    #[tokio::test]
+    async fn the_dispatch_does_not_use_the_team_session_for_workers() {
+        let (mut manager, executor, _runtime) =
+            manager_with(StubExecutor::new(json!({})), &["agent_t"], 10).await;
+        manager.add(sub_card("agent_t"));
+
+        let session = create_agent_session(Some("sess-42"), None);
+        let mut state = std::collections::HashMap::new();
+        state.insert(
+            crate::multi_agent_bridge::team_metadata::TURN_ID.to_string(),
+            Value::from("turn_1"),
+        );
+        session.update_state(&state).expect("session state");
+
+        let calls = vec![tool_call("agent_t", "tc1")];
+        manager.execute(&ctx(), &calls, Some(&session), None).await;
+
+        let dispatched = dispatches(&executor)[0].2.clone().expect("session id");
+        assert_ne!(dispatched, "sess-42");
+        assert_ne!(dispatched, "sess-42#turn_1");
+        assert!(uuid::Uuid::parse_str(&dispatched).is_ok(), "{dispatched}");
     }
 
     /// Python `test_agent_call_returns_result_and_tool_message` + 差异 6：结果是

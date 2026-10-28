@@ -12,6 +12,7 @@ mod jni_agent_lifecycle;
 mod jni_a2a;
 mod jni_agent_session;
 mod jni_agent_team_runtime;
+mod jni_duplex_turns;
 mod jni_barge_mirror;
 mod jni_bg_completion_formatter;
 mod jni_callback_duplex_task_executor;
@@ -118,6 +119,7 @@ pub extern "system" fn JNI_OnLoad(
     jni_local_async_tool::register_local_async_tool_methods(&mut env);
     jni_multi_agent::register_multi_agent_methods(&mut env);
     jni_agent_team_runtime::register_agent_team_runtime_methods(&mut env);
+    jni_duplex_turns::register_duplex_turn_methods(&mut env);
     // The async team ledger is only useful when the runner executor reports
     // agent lifecycle; install once per process (idempotent).
     openjiuwen_core::multi_agent::execution::install_global_observer();

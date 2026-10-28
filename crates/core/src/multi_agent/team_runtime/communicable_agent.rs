@@ -32,6 +32,7 @@
 //! 层位：第 4 层（随 `multi_agent`）；只依赖同层的 [`TeamRuntime`] 与
 //! `common::exception`，不命名 `crate::runner` / `crate::duplexagent`。
 
+use std::collections::HashMap;
 use std::sync::{Arc, Weak};
 
 use serde_json::Value;
@@ -121,10 +122,32 @@ impl CommunicableAgent {
         session_id: Option<&str>,
         timeout: Option<f64>,
     ) -> Result<Value, BaseError> {
+        self.send_with_metadata(message, recipient, session_id, timeout, HashMap::new())
+            .await
+    }
+
+    /// [`Self::send`] carrying P2P task-correlation metadata (P3.4). The
+    /// runtime puts the map on the envelope; the router copies it onto the
+    /// worker session.
+    pub async fn send_with_metadata(
+        &self,
+        message: Value,
+        recipient: &str,
+        session_id: Option<&str>,
+        timeout: Option<f64>,
+        metadata: HashMap<String, Value>,
+    ) -> Result<Value, BaseError> {
         let runtime = self.runtime()?;
         let agent_id = self.agent_id()?.to_string();
         runtime
-            .send(message, recipient, &agent_id, session_id, timeout)
+            .send_with_metadata(
+                message,
+                recipient,
+                &agent_id,
+                session_id,
+                timeout,
+                metadata,
+            )
             .await
     }
 

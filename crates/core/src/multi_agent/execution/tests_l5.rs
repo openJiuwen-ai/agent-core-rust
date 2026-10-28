@@ -452,7 +452,8 @@ async fn team_soak_30min() {
         .ok()
         .and_then(|value| value.parse::<u64>().ok())
         .unwrap_or(30 * 60);
-    let (svc, _sink) = service();
+    // No recorder sink: the soak must measure the ledger, not the observer.
+    let svc = Arc::new(TeamExecutionService::new());
     let started = Instant::now();
     let mut turns: u64 = 0;
     let mut last_report = Instant::now();

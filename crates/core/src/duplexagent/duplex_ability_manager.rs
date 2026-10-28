@@ -83,6 +83,19 @@ use crate::single_agent::rail::{
 /// `_skip_tool` extra key (java `ctx.getExtra().get("_skip_tool")`).
 const SKIP_TOOL_EXTRA_KEY: &str = "_skip_tool";
 
+/// Host hook for agent-card tools (P0 spike): route a tool call that names a
+/// team worker to the team's P2P dispatcher instead of the local tool/MCP
+/// chain. `None` means "not an agent card" — dispatch falls through unchanged.
+#[async_trait]
+pub trait DuplexAgentToolDispatch: Send + Sync {
+    async fn dispatch_agent_tool(
+        &self,
+        tool_call: &ToolCall,
+        session: Option<&Session>,
+        tag: Option<&str>,
+    ) -> Option<ToolExecutionEntry>;
+}
+
 /// Duplex `AbilityManager` with optional parallel tool execution and the
 /// mcp.task direct-connection chain.
 pub struct DuplexAbilityManager {
@@ -106,6 +119,14 @@ pub struct DuplexAbilityManager {
     /// a snapshot by [`list_tool_info`] (merged with `base`). Tool *instances*
     /// stay on the java `Runner.resourceMgr()`; dispatch bridge is a later cut.
     shared_tool_cards: Mutex<HashMap<String, ToolCard>>,
+    /// Agent-card registry for duplex supervisor mode. Empty by default; the
+    /// duplex supervisor registers its P2P worker cards here so they appear in
+    /// `list_tool_info` (the LLM's tool list) and can be routed through
+    /// [`DuplexAgentToolDispatch`].
+    agent_cards: Mutex<HashMap<String, AgentCard>>,
+    /// Optional host hook for agent-card dispatch (P2P). `None` keeps the
+    /// existing local tool/MCP path byte-for-byte unchanged.
+    agent_dispatch: std::sync::RwLock<Option<Arc<dyn DuplexAgentToolDispatch>>>,
 }
 
 impl DuplexAbilityManager {
@@ -118,7 +139,52 @@ impl DuplexAbilityManager {
             parallel_tool_execution_enabled: std::sync::atomic::AtomicBool::new(false),
             mcp_tool_adapter: DuplexMcpToolAdapter::new(),
             shared_tool_cards: Mutex::new(HashMap::new()),
+            agent_cards: Mutex::new(HashMap::new()),
+            agent_dispatch: std::sync::RwLock::new(None),
         }
+    }
+
+    /// Register a P2P worker card (duplex supervisor mode). `&self` so the
+    /// card can be added after `DuplexReActAgent` is `Arc`-shared.
+    pub fn add_agent_card(&self, card: AgentCard) -> AddAbilityResult {
+        let key = card.id().to_string();
+        let mut cards = self
+            .agent_cards
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        if cards.contains_key(&key) {
+            return AddAbilityResult {
+                name: key,
+                added: false,
+                reason: "already exists".to_string(),
+            };
+        }
+        cards.insert(key.clone(), card);
+        AddAbilityResult {
+            name: key,
+            added: true,
+            reason: String::new(),
+        }
+    }
+
+    /// P2P worker cards, sorted by id for deterministic LLM tool ordering.
+    pub fn list_agent_cards(&self) -> Vec<AgentCard> {
+        let cards = self
+            .agent_cards
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        let mut cards: Vec<AgentCard> = cards.values().cloned().collect();
+        cards.sort_by(|a, b| a.id().cmp(b.id()));
+        cards
+    }
+
+    /// Install (or clear) the agent-card dispatch hook used by duplex
+    /// supervisor mode. `None` restores the default local-tool/MCP behavior.
+    pub fn set_agent_dispatch(&self, dispatch: Option<Arc<dyn DuplexAgentToolDispatch>>) {
+        *self
+            .agent_dispatch
+            .write()
+            .unwrap_or_else(|poisoned| poisoned.into_inner()) = dispatch;
     }
 
     pub fn set_mcp_async_task_result_sink(&self, sink: Option<Arc<dyn McpAsyncTaskResultSink>>) {
@@ -498,6 +564,23 @@ impl DuplexAbilityManager {
         tag: Option<&str>,
         invoke_kwargs: &AsyncTaskKwargs,
     ) -> ToolExecutionEntry {
+        // P0 seam: agent-card tools (P2P workers) go through the host hook
+        // first. The hook is `None` by default, so the local tool/MCP path is
+        // unchanged for every existing duplex user.
+        let agent_dispatch = self
+            .agent_dispatch
+            .read()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .clone();
+        if let Some(dispatch) = agent_dispatch {
+            if let Some(entry) = dispatch
+                .dispatch_agent_tool(tool_call, session, tag)
+                .await
+            {
+                return entry;
+            }
+        }
+
         let tool_name = tool_call.name.clone();
         let tool_args = parse_tool_args(&tool_call.arguments);
         let ability = self.base.get_ability(&tool_name);
@@ -619,6 +702,16 @@ impl AbilityManager for DuplexAbilityManager {
                 .lock()
                 .expect("shared_tool_cards lock poisoned");
             for card in shared.values() {
+                infos.push(card.tool_info());
+            }
+        }
+        {
+            // P2P worker cards (duplex supervisor mode; empty by default).
+            let cards = self
+                .agent_cards
+                .lock()
+                .unwrap_or_else(|poisoned| poisoned.into_inner());
+            for card in cards.values() {
                 infos.push(card.tool_info());
             }
         }
@@ -1286,6 +1379,79 @@ mod tests {
             kwargs.session.as_ref().map(|s| s.session_id()),
             Some("direct-sid"),
             "session must be injected from the param even with ctx==None"
+        );
+    }
+
+    struct RecordingAgentDispatch {
+        calls: Mutex<Vec<String>>,
+    }
+
+    #[async_trait]
+    impl DuplexAgentToolDispatch for RecordingAgentDispatch {
+        async fn dispatch_agent_tool(
+            &self,
+            tool_call: &ToolCall,
+            _session: Option<&Session>,
+            _tag: Option<&str>,
+        ) -> Option<ToolExecutionEntry> {
+            if tool_call.name == "worker" {
+                self.calls
+                    .lock()
+                    .unwrap_or_else(|poisoned| poisoned.into_inner())
+                    .push(tool_call.name.clone());
+                Some(ToolExecutionEntry {
+                    result: json!({"output": "p2p-ok"}),
+                    tool_message: None,
+                })
+            } else {
+                None
+            }
+        }
+    }
+
+    /// P0 seam: a duplex supervisor's agent-card tool calls must reach the
+    /// host's P2P dispatcher, while regular tools keep the local path.
+    #[tokio::test]
+    async fn agent_card_dispatch_hook_routes_worker_tools() {
+        let mgr = DuplexAbilityManager::new();
+        mgr.add_agent_card(AgentCard::new("worker", "worker", "worker"));
+        let hook = Arc::new(RecordingAgentDispatch {
+            calls: Mutex::new(Vec::new()),
+        });
+        mgr.set_agent_dispatch(Some(hook.clone()));
+
+        let entry = AbilityManager::execute_single_tool_call(
+            &mgr,
+            &ToolCall::new("c1", "worker", "{}"),
+            None,
+            None,
+        )
+        .await
+        .expect("agent dispatch");
+        assert_eq!(entry.result["output"], "p2p-ok");
+        assert_eq!(
+            hook.calls
+                .lock()
+                .unwrap_or_else(|poisoned| poisoned.into_inner())
+                .as_slice(),
+            ["worker".to_string()]
+        );
+
+        // Regular tools are not intercepted by the agent hook.
+        let plain = AbilityManager::execute_single_tool_call(
+            &mgr,
+            &ToolCall::new("c2", "plain", "{}"),
+            None,
+            None,
+        )
+        .await
+        .expect("plain dispatch returns an error entry, not the hook result");
+        assert_ne!(plain.result["output"], "p2p-ok");
+
+        let infos = mgr.list_tool_info();
+        assert!(
+            infos.iter().any(|info| info.name == "worker"),
+            "worker card must be visible in the LLM tool list"
         );
     }
 }
