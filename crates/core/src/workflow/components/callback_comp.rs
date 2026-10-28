@@ -9,7 +9,7 @@
 //! `GraphStream` — so **no crate outside `openjiuwen-core` can implement a
 //! component**. Before this file the external FFI layers therefore could not
 //! register *any* node with the real engine and had to run their graphs on a
-//! private executor (see `crates/bindings/capi/src/workflow.rs`'s
+//! private executor (see `crates/ffi/capi/src/workflow.rs`'s
 //! pre-C38.2 comment: "the actual workflow execution engine is not part of the
 //! Rust core yet").
 //!

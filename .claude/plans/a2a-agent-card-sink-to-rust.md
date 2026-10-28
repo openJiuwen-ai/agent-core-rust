@@ -27,29 +27,29 @@
 - `cargo build -p openjiuwen-core` + 单测。
 
 ### Step 2 — JNI rust：新增 `nativeToA2aAgentCardMap` native
-文件：`crates/bindings/jni/src/jni_a2a.rs`
+文件：`crates/ffi/jni/src/jni_a2a.rs`
 - 新增 `a2a_native_to_a2a_agent_card_map`（`extern "system"`）：入参 `cardJson`、`endpoint`，解析后调 `crate::extension::a2a::transformer::openjiuwen_agent_card_to_a2a`，`Some` → `serde_json::to_string` 返回 A2A 卡 JSON；`None` → 错误 envelope。
 - 注册进 native 方法表（`nativeToA2aAgentCardMap`，参照 `nativeFromAgentCard` 注册写法）。
 - `cargo build -p openjiuwen-jni`。
 
 ### Step 3 — 薄壳 JniA2aClient：新增 `toA2aAgentCardMap` 包装
-文件：`crates/bindings/jni/java/com/openjiuwen/jni/JniA2aClient.java`
+文件：`crates/ffi/jni/java/com/openjiuwen/jni/JniA2aClient.java`
 - 新增 `private static native String nativeToA2aAgentCardMap(String cardJson, String endpoint);`
 - 新增 `public static Map<String, Object> toA2aAgentCardMap(String cardJson, String endpoint)` 包装（参照 `fromAgentCard` 的错误处理：native 异常 → log + null；parse → map）。
 
 ### Step 4 — 薄壳 A2ARemoteClient：构造改用 native
-文件：`crates/bindings/jni/java/com/openjiuwen/extensions/a2a/client/A2ARemoteClient.java`
+文件：`crates/ffi/jni/java/com/openjiuwen/extensions/a2a/client/A2ARemoteClient.java`
 - 新增私有 helper `private static Map<String, Object> convertToA2aCardMap(AgentCard card, String endpoint)`：把 openjiuwen `AgentCard` 用既有 `MAPPER` 序列化成 JSON，调 `JniA2aClient.toA2aAgentCardMap(json, jsonRpcUrl)`，parse 返回 map。
 - 构造（两处 `:82` `:98`）：`this.card = convertToA2aCardMap(card, endpoint)`（不再走 `A2aAgentCard.toMap()`）。
 - 删 `convertToA2aCard`（:507-517）与 `import com.openjiuwen.extensions.a2a.common.A2AAgentCardAdapter`（:12）。
 - `resolveEffectiveCard`/`invokeStreamingViaNative`/`a2aCardMap()` 保持不变（`this.card` 仍是 A2A 形态 map，仅来源变为 native）。
 
 ### Step 5 — 删除薄壳 A2AAgentCardAdapter
-文件：`crates/bindings/jni/java/com/openjiuwen/extensions/a2a/common/A2AAgentCardAdapter.java`
+文件：`crates/ffi/jni/java/com/openjiuwen/extensions/a2a/common/A2AAgentCardAdapter.java`
 - 整文件删除（Step 4 后已无引用；Step 6 若 a2aCardMap 无消费者则一并处理引用）。
 
 ### Step 6 — 薄壳 StreamingRemoteAgent：transportConfig["card"] 改 openjiuwen 形态
-文件：`crates/bindings/jni/java/com/openjiuwen/core/runner/drunner/remoteclient/StreamingRemoteAgent.java`
+文件：`crates/ffi/jni/java/com/openjiuwen/core/runner/drunner/remoteclient/StreamingRemoteAgent.java`
 - `transportConfig.put("card", ...)` 从 `a2a.a2aCardMap()`（A2A 形态）改为：序列化构造时持有的 openjiuwen `AgentCard`（`card instanceof AgentCard ? card : builder`），即把 `AgentCard` 对象 `MAPPER.writeValueAsString` 后放入 —— 满足「openjiuwen 形态输入」。
 - 检查 `A2ARemoteClient.a2aCardMap()` 是否还有其他消费者；若无则删该方法（属于薄壳逻辑收口）。若 `a2aCardMap` 仍被引用，保留但文档注明「失效依赖，随薄壳删」。
 - 确认 nativeCreate 后 rust `LfA2aClient` 收到的是 openjiuwen JSON → `openjiuwen_agent_card_to_a2a` 直接消费（Step 1 已兼容 camel）。

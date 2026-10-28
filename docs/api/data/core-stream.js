@@ -137,8 +137,8 @@ const DOC_CORE_STREAM = [
     ],
     java: {
       name: 'AgentSession（extends BaseSession）',
-      location: 'crates/bindings/jni/java/com/openjiuwen/core/session/internal/AgentSession.java',
-      def: 'crates/bindings/jni/java/com/openjiuwen/core/session/internal/AgentSession.java:32',
+      location: 'crates/ffi/jni/java/com/openjiuwen/core/session/internal/AgentSession.java',
+      def: 'crates/ffi/jni/java/com/openjiuwen/core/session/internal/AgentSession.java:32',
       note: 'Java 使用抽象类继承承载 BaseSession 能力；Rust AgentSession 分别实现 BaseSession 与 CheckpointSession trait，并由 Arc 共享。',
       noteLinks: { BaseSession: { id: 'type-agent-session', def: 'BaseSession（内部基础会话 trait）' }, CheckpointSession: { id: 'type-agent-session', def: 'CheckpointSession（持久化最小会话视图 trait）' } },
     },
@@ -740,7 +740,7 @@ const DOC_CORE_STREAM = [
     java: {
       name: 'BaseMessage（class implements Serializable）',
       location: 'Java LLM schema；JNI 往返时按 role 恢复 User/Assistant/System/Tool 子类',
-      def: 'crates/bindings/jni/java/com/openjiuwen/core/foundation/llm/schema/BaseMessage.java:24',
+      def: 'crates/ffi/jni/java/com/openjiuwen/core/foundation/llm/schema/BaseMessage.java:24',
       note: 'Java BaseMessage 基类只有 role/content/name/metadata，tool_calls 与 tool_call_id 位于具体子类；Rust 为统一存储把它们平铺到同一个 BaseMessage。Java 提供构造器与 Builder，Rust 只有 struct literal。两侧非字符串 content 都会字符串化，但 Java null 返回空串，Rust serde_json::Value::Null 返回 "null"。',
     },
   },

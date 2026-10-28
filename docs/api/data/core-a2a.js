@@ -509,7 +509,7 @@ const DOC_CORE_A2A = [
     java: {
       name: 'BaseAgent（abstract class）',
       location: 'Java singleagent 公共 Agent 基类',
-      def: 'crates/bindings/jni/java/com/openjiuwen/core/singleagent/BaseAgent.java:32',
+      def: 'crates/ffi/jni/java/com/openjiuwen/core/singleagent/BaseAgent.java:32',
       note: 'Java 用抽象类同时承载字段和默认行为；Rust 用 object-safe trait + 各实现自有字段表达同一多态边界。',
     },
   },

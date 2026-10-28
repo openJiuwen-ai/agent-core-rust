@@ -32,7 +32,7 @@
 ├── crates/
 │   ├── core/                  # Rust 核心库（Cargo 包名 openjiuwen-core）
 │   ├── harness/               # 开发与测试宿主（Cargo 包名 openjiuwen-harness）
-│   └── bindings/              # 语言和平台绑定
+│   └── ffi/                   # 语言和平台绑定（FFI 层）
 │       ├── capi/              # C ABI（Cargo 包名 openjiuwen-capi）
 │       ├── jni/               # Java/JNI（Cargo 包名 openjiuwen-jni）
 │       ├── napi/              # HarmonyOS NAPI（Cargo 包名 openjiuwen-napi）
@@ -71,7 +71,7 @@ cargo build -p openjiuwen-core
 在已激活的 Python 虚拟环境中安装 `maturin`，然后执行：
 
 ```bash
-cd crates/bindings/py
+cd crates/ffi/py
 maturin develop --release
 ```
 
@@ -83,7 +83,7 @@ maturin develop --release
 
 ```bash
 cargo build -p openjiuwen-jni
-cd crates/bindings/jni
+cd crates/ffi/jni
 mvn -DskipTests package
 ```
 
@@ -327,7 +327,7 @@ cargo test --workspace
 Java 包测试（默认排除需要外部服务和原生运行环境的 spike 测试）：
 
 ```bash
-cd crates/bindings/jni
+cd crates/ffi/jni
 mvn test
 ```
 

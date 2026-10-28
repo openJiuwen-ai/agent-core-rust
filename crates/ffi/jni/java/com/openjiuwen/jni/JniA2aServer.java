@@ -1,0 +1,149 @@
+package com.openjiuwen.jni;
+
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
+
+/**
+ * JNI-backed A2A server - bridges to the Rust axum A2A server
+ * ({@code openjiuwen_core::extension::a2a::server::serve_with_shutdown}) via
+ * native methods on {@code com.openjiuwen.jni}.
+ *
+ * <p>Stage B-1: replaces the SDK server transport ({@code JSONRPCHandler} /
+ * {@code JsonRpcTransportWrapper}) with a Rust-native axum server started by
+ * {@code nativeServe}. The executor on the Rust side
+ * ({@code RustA2aExecutor}) resolves {@code agent_id} against the Rust agent
+ * registry (controller first, then react) - the same path
+ * {@code JniRunner.nativeRunAgent} uses - so agent execution already runs in
+ * Rust without going back through Java.
+ *
+ * <p>JSON at the boundary:
+ * <ul>
+ *   <li>{@code nativeServe(agentCardJson, configJson)} -> {@code long handle} (0 on error)</li>
+ *   <li>{@code nativeShutdown(handle)} -> {@code void}</li>
+ * </ul>
+ *
+ * <p>{@code agentCardJson}: the local spec
+ * {@code com.openjiuwen.extensions.a2a.spec.AgentCard} POJO serialized camelCase
+ * (14 fields). {@code configJson}: {@code {"agent_id":"navi","host":"0.0.0.0",
+ * "port":8083}}.
+ *
+ * <p>Lifecycle: {@link #shutdown()} (or JVM shutdown hook) sends the axum
+ * graceful-shutdown signal and awaits the serve task's exit.
+ */
+public class JniA2aServer {
+
+    private static final Logger log = LoggerFactory.getLogger(JniA2aServer.class);
+
+    static {
+        NativeLibLoader.load();
+    }
+
+    private final long handle;
+
+    public JniA2aServer(String agentCardJson, String configJson) {
+        this.handle = nativeServe(agentCardJson, configJson);
+        if (this.handle == 0) {
+            throw new RuntimeException(
+                    "JniA2aServer.nativeServe returned 0 (Rust setup failed - see Rust logs for "
+                            + "card/config parse or bind error)");
+        }
+        log.info("JniA2aServer started: handle={}", handle);
+    }
+
+    // --- native methods (registered by Rust JNI_OnLoad) ---
+
+    private native long nativeServe(String agentCardJson, String configJson);
+
+    private native void nativeShutdown(long handle);
+
+    // --- Chunk C: server transport dispatch over JNI (no axum) ---
+    //
+    // These mirror the Rust `a2a_native_handle_request` family
+    // (`crates/ffi/jni/src/jni_a2a.rs`): dispatch a JSON-RPC body
+    // against a cached `DefaultRequestHandler<RustA2aExecutor, InMemoryTaskStore>`
+    // for the given agent id — the same dispatch the SDK's axum `jsonrpc_router`
+    // does, but returned to Java as a wire envelope so a thin
+    // `JsonRpcTransportWrapper.handleRequest` shell can frame it (unary JSON-RPC
+    // response or an SSE stream of JSON-RPC responses).
+    //
+    // Envelope returned by `nativeHandleRequest`:
+    //   - unary : {"kind":"unary","response":<JsonRpcResponse json>}
+    //   - stream: {"kind":"stream","handle":<streamHandle>}
+    //   - error : {"kind":"error","message":"..."}
+    //
+    // `nativeHandleRequestPollEvent(streamHandle, timeoutMs)` returns the next
+    // stream event as a `JsonRpcResponse` json string (one SSE `data:` payload),
+    // or null when the stream ended / timed out.
+    private static native String nativeHandleRequest(
+            String agentId, String body, String headersJson);
+
+    private static native String nativeHandleRequestPollEvent(
+            long streamHandle, long timeoutMs);
+
+    private static native void nativeHandleRequestStop(long streamHandle);
+
+    // Chunk F: swap the cached handler's task store to a Redis-backed one for
+    // cross-pod task resume. Called by OpenJiuwenA2aServer when the demo injects
+    // a RedisA2aTaskStore via builder.taskStore(...).
+    private static native boolean nativeSetTaskStore(String agentId, String redisUrl);
+
+    /**
+     * Dispatch a JSON-RPC body to the Rust transport dispatch
+     * ({@code openjiuwen_core::extension::a2a::json_rpc_dispatch::handle_jsonrpc_request})
+     * over JNI. Returns a wire envelope the thin {@code JsonRpcTransportWrapper}
+     * shell branches on:
+     * {@code {"kind":"unary","response":<JsonRpcResponse>}} /
+     * {@code {"kind":"stream","handle":<h>}} /
+     * {@code {"kind":"error","message":...}}.
+     *
+     * <p>Static — the cached Rust {@code DefaultRequestHandler} is keyed by
+     * {@code agentId}, so no instance is needed.
+     */
+    public static String handleRequest(String agentId, String body, String headersJson) {
+        return nativeHandleRequest(agentId, body, headersJson);
+    }
+
+    /**
+     * Pull the next {@code JsonRpcResponse} JSON (one SSE {@code data:} payload)
+     * from a server-transport stream handle returned by {@link #handleRequest}.
+     * Returns {@code null} when the stream ended / timed out.
+     */
+    public static String handleRequestPollEvent(long streamHandle, long timeoutMs) {
+        return nativeHandleRequestPollEvent(streamHandle, timeoutMs);
+    }
+
+    /**
+     * Abort a server-transport stream handle (drop the receiver + abort the
+     * driver task). Safe to call with an unknown / already-stopped handle.
+     */
+    public static void handleRequestStop(long streamHandle) {
+        nativeHandleRequestStop(streamHandle);
+    }
+
+    /**
+     * Swap the cached Rust {@code DefaultRequestHandler} for {@code agentId} to
+     * one backed by a {@code RedisA2aTaskStore} built from {@code redisUrl}
+     * (enables cross-pod task resume). Returns {@code true} on success,
+     * {@code false} on failure (the handler keeps the in-memory store; caller
+     * should log and continue).
+     */
+    public static boolean setTaskStore(String agentId, String redisUrl) {
+        return nativeSetTaskStore(agentId, redisUrl);
+    }
+
+    /** The Rust server handle (non-zero for a live server). */
+    public long getHandle() {
+        return handle;
+    }
+
+    /**
+     * Stop the Rust axum server: signals graceful-shutdown (drains in-flight
+     * requests) and awaits the serve task's exit. Idempotent.
+     */
+    public void shutdown() {
+        if (handle != 0) {
+            nativeShutdown(handle);
+            log.info("JniA2aServer shutdown: handle={}", handle);
+        }
+    }
+}

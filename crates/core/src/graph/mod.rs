@@ -8,10 +8,8 @@
 //! That was recorded in `core-rust-sink` as R-2/R-3, but the scope of that
 //! requirement was narrower than it reads: it covered the **JNI-side Java tree's
 //! two POJO classes** (`WorkflowCard` + `WorkflowChunk`), not the engine.
-//! See `openspec/changes/archive/2026-09-07-core-rust-sink/specs/core-rust-sink/spec.md`.
 //!
-//! This module is now being grown into the full engine (see
-//! `openspec/changes/<date>-graph-workflow-rust-native/`). The upstream source of
+//! This module is now being grown into the full engine. The upstream source of
 //! truth is the **Python** implementation (`openjiuwen/core/graph`, v0.1.19);
 //! the Java port (`com.openjiuwen.core.graph`, v0.1.12) is a *lossy* downstream
 //! copy — it dropped CNF barrier groups, `_resolve_barrier_groups`, vertex
