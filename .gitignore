@@ -50,9 +50,9 @@ venv/
 # Local Cargo env overrides (e.g. PYO3_PYTHON absolute path)
 .cargo/config.toml
 
-# ── C++ shim build droppings (crates/bindings/capi/cpp) ─────────────────
+# ── C++ shim build droppings (crates/ffi/capi/cpp) ─────────────────
 # build-host.sh / wsl-shim-ohos.sh / wsl-shim-diff.sh output dirs
-crates/bindings/capi/cpp/build-host/
-crates/bindings/capi/cpp/build-ohos/
-crates/bindings/capi/cpp/build-windows/
-crates/bindings/capi/cpp/build-windows-*/
+crates/ffi/capi/cpp/build-host/
+crates/ffi/capi/cpp/build-ohos/
+crates/ffi/capi/cpp/build-windows/
+crates/ffi/capi/cpp/build-windows-*/

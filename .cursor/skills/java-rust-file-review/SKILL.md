@@ -22,9 +22,9 @@ description: >-
 | Java 真相源（BBP） | `Jiuwen-BBP/openjiuwen_extension/src/main/java/com/openjiuwen/` |
 | Review HTML | `jiuwen-core/代码梳理/review-extension-{a\|b\|c}.html` |
 | Rust 核心 | `jiuwen-core/crates/core/src/` |
-| Java 薄壳 | `jiuwen-core/crates/bindings/jni/java/com/openjiuwen/` |
-| JNI 桥（Rust） | `jiuwen-core/crates/bindings/jni/src/` |
-| JNI 门脸（Java） | `jiuwen-core/crates/bindings/jni/java/com/openjiuwen/jni/` |
+| Java 薄壳 | `jiuwen-core/crates/ffi/jni/java/com/openjiuwen/` |
+| JNI 桥（Rust） | `jiuwen-core/crates/ffi/jni/src/` |
+| JNI 门脸（Java） | `jiuwen-core/crates/ffi/jni/java/com/openjiuwen/jni/` |
 
 该工作流依赖 BBP 源仓、`learn/` 对照资料和 `代码梳理/` HTML 输出区；这些属于外部工作区输入，不在本仓库内。使用前需确认它们的实际路径，不能假定都位于 `jiuwen-core/` 下。
 

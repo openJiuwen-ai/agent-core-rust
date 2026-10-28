@@ -2,7 +2,7 @@
 
 ## 背景
 
-用户要求:`crates/bindings/jni/java/com/openjiuwen/core/duplexagent/base/` 下只保留 `DuplexControllerConfig.java`(唯一对外接口),其余 java 文件删除;若不能删,则改调用方走 rust core 而非 JNI。
+用户要求:`crates/ffi/jni/java/com/openjiuwen/core/duplexagent/base/` 下只保留 `DuplexControllerConfig.java`(唯一对外接口),其余 java 文件删除;若不能删,则改调用方走 rust core 而非 JNI。
 
 当前 base/ 下有 5 个文件:`DuplexControllerConfig.java`(保留)+ `DuplexControllerApi.java` / `DuplexHostAgent.java` / `DuplexControllerApiProxy.java` / `DuplexControllerConfigSupport.java`(待删)。
 
@@ -103,7 +103,7 @@ c) import 清理:`DuplexControllerApi` / `DuplexHostAgent` / `base.*` 移除未�
 
 | # | 检查 | 通过标准 |
 |---|---|---|
-| 1 | `grep -rn "DuplexControllerApi\b\|DuplexHostAgent\b\|DuplexControllerApiProxy\|DuplexControllerConfigSupport" crates/bindings/jni/java` | 仅剩 javadoc 注释可清理项,无 import/类型引用 |
+| 1 | `grep -rn "DuplexControllerApi\b\|DuplexHostAgent\b\|DuplexControllerApiProxy\|DuplexControllerConfigSupport" crates/ffi/jni/java` | 仅剩 javadoc 注释可清理项,无 import/类型引用 |
 | 2 | `mvn clean compile` | BUILD SUCCESS |
 | 3 | `mvn test-compile` | BUILD SUCCESS |
 | 4 | `cargo build` | 通过 |

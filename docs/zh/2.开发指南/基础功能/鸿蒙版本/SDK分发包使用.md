@@ -26,7 +26,7 @@ package/
 
 ### 1. 拿到 .har
 
-到 `crates/bindings/napi/sdk/openjiuwen/build/default/outputs/default/openjiuwen.har`。自行构建见本文末尾「SDK 方如何产出 .har」。
+到 `crates/ffi/napi/sdk/openjiuwen/build/default/outputs/default/openjiuwen.har`。自行构建见本文末尾「SDK 方如何产出 .har」。
 
 ### 2. 声明依赖
 
@@ -117,7 +117,7 @@ hvigor 的 `ProcessLibs` 会从依赖的 HAR 里收集 `libs/<abi>/*.so` 打进 
 
 ## SDK 方如何产出 .har
 
-在 `crates/bindings/napi/` 下（Windows，PowerShell）：
+在 `crates/ffi/napi/` 下（Windows，PowerShell）：
 
 ```powershell
 # 1) 交叉编译 + 现编译好的 .so + index.d.ts 到 sdk/ 的 libs/、types/（不需重编用 -SkipBuild）
@@ -128,6 +128,6 @@ hvigor 的 `ProcessLibs` 会从依赖的 HAR 里收集 `libs/<abi>/*.so` 打进 
 # 产物：sdk/openjiuwen/build/default/outputs/default/openjiuwen.har
 ```
 
-`dist.ps1` 内部的 env-var 块（`CC`/`CXX`/`AR`/`CMAKE`/`NINJA`/`CMAKE_GENERATOR`）与交叉编译要点见[集成与构建](集成与构建.md)。注意：仓库是 cargo workspace，`target/` 在**仓库根**，不在 `crates/bindings/napi/target/`；`dist.ps1` 已按此定位。
+`dist.ps1` 内部的 env-var 块（`CC`/`CXX`/`AR`/`CMAKE`/`NINJA`/`CMAKE_GENERATOR`）与交叉编译要点见[集成与构建](集成与构建.md)。注意：仓库是 cargo workspace，`target/` 在**仓库根**，不在 `crates/ffi/napi/target/`；`dist.ps1` 已按此定位。
 
 改了 Rust 侧代码后完整重建：`.\dist.ps1`（重编 + stage 新 `.so`/`.d.ts`）→ `.\dist.ps1 -Har -SkipBuild`（重打 HAR）→ 消费方重新 `ohpm install` 再 `assembleHap`。
