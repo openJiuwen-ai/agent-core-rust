@@ -20,12 +20,9 @@
 //! 末值（③）即门禁断言项：**≤ 128MB**（§5.4 / §8-11 拍板）。超线即退出码 1；
 //! `L0_PROBE_NO_ASSERT=1` 只打印不断言（用于采基线）。
 //!
-//! # 有意不做的两件事（说清楚边界，不假装覆盖）
+//! # 模型往返的边界（说清楚边界，不假装覆盖）
 //!   * **一轮 ReAct 的模型往返**：需要真 LLM 端点，CI 离线跑不了。故 `reqwest`/`rustls`
 //!     的连接池与缓冲（§5.4 的「数 MB」项）**不在**本探针内。
-//!   * **tiktoken**：l0 档**不含** `tokenizer-tiktoken`（§3.4 硬约束 2），本探针按设计
-//!     量不到它；单例化回归由 core 内既有用例 `bpe_table_is_shared_per_tokenizer_name`
-//!     （`single_agent/runtime/budget.rs`，P0.5）把守，门禁脚本另跑它（§7.3 ④）。
 
 use std::env;
 

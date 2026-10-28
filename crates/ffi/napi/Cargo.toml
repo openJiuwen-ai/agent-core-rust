@@ -128,8 +128,7 @@ multi_agent = ["openjiuwen-core/multi_agent"]
 #    §13.4 的判据「档位 X 的成员刀所需 core 面 ⊆ core 的 X 闭包」**由构造保证**
 #    （core `l0 ⊆ l1 ⊆ l2 ⊆ full` 本就成立）。
 #
-#    **`full` 直列 `openjiuwen-core/full`**：这是默认档与切分前**逐面一致**的根据
-#    （`full` 含 `tokenizer-tiktoken` 等无一级刀归属的面，光靠 13 把刀带不出来）。
+#    `full` 直列 `openjiuwen-core/full`，确保默认档包含 core 全量模块面。
 l0 = ["openjiuwen-core/l0"]
 l1 = ["l0", "openjiuwen-core/l1", "react_agent", "controller_agent", "models", "tools", "store"]
 l2 = ["l1", "openjiuwen-core/l2", "a2a_server", "duplex_agent", "memory", "workflow", "multi_agent"]

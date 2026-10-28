@@ -5,8 +5,8 @@
 //! - `SimpleTokenCounter` (heuristic estimator, no tiktoken dependency)
 //!
 //! These estimate token counts from character length (≈4 chars/token, CJK
-//! weighted ×8). For production tiktoken-accurate counts, swap in a
-//! jtokkit-backed counter later; the API is stable.
+//! weighted ×8). For model-specific counts, supply an implementation of
+//! `TokenCounter` that includes the provider framing and tool schemas.
 
 use crate::models::message::BaseMessage;
 use crate::tools::tool_info::ToolInfo;
