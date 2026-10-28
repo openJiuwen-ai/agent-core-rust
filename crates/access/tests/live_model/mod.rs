@@ -47,6 +47,11 @@ impl ContextualTool for AuditTool {
 #[ignore = "Requires explicitly supplied real model credentials; incurs provider usage"]
 async fn real_provider_manages_schedules_and_cron_executes_in_isolated_state() {
     let f = Fixture::new();
+    let core = real_core(&f);
+    management_case(&f, core).await;
+}
+
+fn real_core(f: &Fixture) -> CoreDeps {
     let mut config = ModelClientConfig::new(
         "OpenAI",
         &std::env::var("MODEL_API_KEY").unwrap(),
@@ -81,6 +86,10 @@ async fn real_provider_manages_schedules_and_cron_executes_in_isolated_state() {
         ));
         Ok(a)
     });
+    core
+}
+
+async fn management_case(f: &Fixture, core: CoreDeps) {
     let adapter = Arc::new(FakeAdapter::new(0));
     let mut channel = ChannelService::new(f.store.clone(), core.clone(), f.clock.clone());
     channel.register("bot-A", adapter).unwrap();
@@ -168,6 +177,151 @@ async fn real_provider_manages_schedules_and_cron_executes_in_isolated_state() {
     if let Some(path) = std::env::var_os("JIUWEN_VALIDATION_EVIDENCE_DIR") {
         std::fs::write(
             std::path::PathBuf::from(path).join("real-model-management.json"),
+            serde_json::to_vec_pretty(&evidence).unwrap(),
+        )
+        .unwrap();
+    }
+    println!("{evidence}");
+}
+
+#[cfg(feature = "feishu")]
+#[path = "../../examples/support/feishu.rs"]
+mod feishu_support;
+
+#[cfg(feature = "feishu")]
+struct ExactPolicy(Binding);
+#[cfg(feature = "feishu")]
+impl AccessPolicy for ExactPolicy {
+    fn check_binding(&self, b: &Binding) -> Result<()> {
+        if b == &self.0 {
+            Ok(())
+        } else {
+            Err(Error::Denied("outside live probe binding".into()))
+        }
+    }
+    fn allowed_tools(&self, b: &Binding, _: RunKind) -> Result<BTreeSet<String>> {
+        self.check_binding(b)?;
+        Ok(["daily_task".into()].into())
+    }
+}
+
+/// No inbound listener. Host-created plan, real clock/model/Feishu outbound only.
+#[cfg(feature = "feishu")]
+#[tokio::test]
+#[ignore = "Sends one real scheduled Feishu message; requires explicit opt-in and paired credentials"]
+async fn real_clock_persisted_cron_delivers_once_and_skips_late_slot() {
+    assert_eq!(
+        std::env::var("JIUWEN_ALLOW_FEISHU_SEND").as_deref(),
+        Ok("1")
+    );
+    let f = Fixture::new();
+    let cfg = feishu_support::config(true).unwrap();
+    let binding = Binding {
+        owner: feishu_support::owner(),
+        target: Target {
+            instance_id: cfg.instance_id.clone(),
+            tenant_id: cfg.tenant_id.clone(),
+            conversation_id: feishu_support::test_chat_id(&cfg.app_id).unwrap(),
+            thread_id: None,
+        },
+    };
+    let mut core = real_core(&f);
+    core.policy = Arc::new(ExactPolicy(binding.clone()));
+    let clock = Arc::new(SystemClock);
+    let adapter =
+        Arc::new(openjiuwen_access::feishu::FeishuAdapter::new(cfg, clock.clone()).unwrap());
+    let path = f.dir.path().join("live-cron.json");
+    let assemble = || {
+        let store = Arc::new(FileAccessStore::open_exclusive(&path).unwrap());
+        let mut ch = ChannelService::new(store.clone(), core.clone(), clock.clone());
+        ch.register(&binding.target.instance_id, adapter.clone())
+            .unwrap();
+        let jobs = JobService::new(
+            store.clone(),
+            ch.capabilities(),
+            core.clone(),
+            clock.clone(),
+        );
+        let cron = CronService::new(
+            store.clone(),
+            core.clone(),
+            ch.outbox(),
+            clock.clone(),
+            CronConfig::default(),
+        )
+        .unwrap();
+        (store, ch, jobs, cron)
+    };
+    let started = clock.now();
+    let (store, ch, jobs, cron) = assemble();
+    let job = jobs.create(JobSpec { schedule:Schedule {expression:"* * * * *".into(),timezone:"Asia/Shanghai".into()},
+        prompt:"调用 daily_task 恰好一次。根据实际工具结果用中文简要回复，开头写【Cron联网验证】。这是隔离测试的示例结果，不是真实业务日报。".into()}, binding.clone(), "real-clock-first".into()).unwrap();
+    assert!(store.snapshot().unwrap().work.is_empty());
+    drop((cron, jobs, ch, store));
+    // All access services and the exclusive JSON owner are recreated from disk.
+    let (store, ch, jobs, cron) = assemble();
+    let restored = jobs.get(&job.id, &binding.owner).unwrap();
+    assert_eq!(
+        serde_json::to_value(&restored).unwrap(),
+        serde_json::to_value(&job).unwrap()
+    );
+    let wait = (job.next_fire - clock.now()).max(0) as u64;
+    tokio::time::sleep(Duration::from_secs(wait)).await;
+    assert_eq!(cron.tick(clock.now()).unwrap().len(), 1);
+    // Stop future triggers before model/network work, even if the provider fails.
+    let paused = jobs
+        .set_enabled(&job.id, &binding.owner, job.revision, false)
+        .unwrap();
+    tokio::time::timeout(Duration::from_secs(150), cron.run_one())
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(f.business.load(Ordering::SeqCst), 1);
+    assert!(ch.outbox().send_one(clock.now()).await.unwrap());
+    let snapshot = store.snapshot().unwrap();
+    assert_eq!(snapshot.deliveries.len(), 1);
+    let delivery = snapshot.deliveries.values().next().unwrap();
+    assert_eq!(delivery.status, DeliveryStatus::Delivered);
+    assert!(delivery.receipt.as_deref().is_some_and(|s| !s.is_empty()));
+    jobs.remove(&job.id, &binding.owner, paused.revision)
+        .unwrap();
+    // A separate plan misses an actual minute boundary by more than the grace.
+    let late = jobs
+        .create(
+            JobSpec {
+                schedule: Schedule {
+                    expression: "* * * * *".into(),
+                    timezone: "Asia/Shanghai".into(),
+                },
+                prompt: "must skip after downtime".into(),
+            },
+            binding.clone(),
+            "real-clock-misfire".into(),
+        )
+        .unwrap();
+    drop((cron, jobs, ch, store));
+    let wait = (late.next_fire + 62 - clock.now()).max(0) as u64;
+    tokio::time::sleep(Duration::from_secs(wait)).await;
+    let (store, ch, jobs, cron) = assemble();
+    assert_eq!(cron.tick(clock.now()).unwrap().len(), 1);
+    assert!(!cron.run_one().await.unwrap());
+    assert_eq!(f.business.load(Ordering::SeqCst), 1);
+    assert!(!ch.outbox().send_one(clock.now()).await.unwrap());
+    let state = store.snapshot().unwrap();
+    assert!(state
+        .work
+        .values()
+        .any(|w| w.status == WorkStatus::Skipped && w.error.as_deref() == Some("misfire")));
+    let current = jobs.get(&late.id, &binding.owner).unwrap();
+    jobs.remove(&late.id, &binding.owner, current.revision)
+        .unwrap();
+    assert!(store.snapshot().unwrap().jobs.is_empty());
+    let evidence = json!({"layer":"Host-created plan + real wall clock + real model + real Feishu outbound", "feishu_inbound":false,
+        "services_recreated_from_json":true,"separate_os_process":false,"scheduled_slot":job.next_fire,"started_at":started,"finished_at":clock.now(),
+        "completed_runs":state.work.values().filter(|w|w.status==WorkStatus::Completed).count(),"misfire_skipped":1,"business_calls":1,"feishu_delivered":1,"receipt_present":true,"jobs_remaining":0});
+    if let Some(path) = std::env::var_os("JIUWEN_VALIDATION_EVIDENCE_DIR") {
+        std::fs::write(
+            std::path::PathBuf::from(path).join("real-clock-feishu-cron.json"),
             serde_json::to_vec_pretty(&evidence).unwrap(),
         )
         .unwrap();

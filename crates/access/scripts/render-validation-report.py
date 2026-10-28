@@ -41,6 +41,8 @@ def render(manifest_path: Path, output: Path) -> None:
     limits = "".join(f"<li>{esc(item)}</li>" for item in data.get("limitations", []))
     changes = "".join(f'<tr><td><code>{esc(item["commit"])}</code></td><td>{esc(item["description"])}</td></tr>' for item in data.get("commits", []))
     checks = "".join(f'<tr><td>{esc(item["name"])}</td><td>{esc(item["result"])}</td><td>{links(item.get("evidence", []))}</td></tr>' for item in data.get("checks", []))
+    resource_rows = "".join(f'<tr><td>{esc(item["name"])}</td><td>{esc(item["value"])}</td><td>{esc(item.get("note", ""))}</td></tr>' for item in data.get("resources", []))
+    resources = (f'<section><h2>真实 Host 资源观察</h2><p>以下为当前采样窗口，包含空闲和实际操作时段；短时稳定不代表长期或设备验收。</p><div class="wrap"><table><thead><tr><th>指标</th><th>观测值</th><th>含义 / 限制</th></tr></thead><tbody>{resource_rows}</tbody></table></div></section>' if resource_rows else "")
     css = """
     :root{--ink:#18383f;--muted:#61747a;--line:#dbe6e8;--teal:#11787b}*{box-sizing:border-box}
     body{margin:0;background:#f3f6f7;color:var(--ink);font:15px/1.8 'Segoe UI','Microsoft YaHei',sans-serif}
@@ -72,7 +74,7 @@ def render(manifest_path: Path, output: Path) -> None:
     <div class="wrap"><table><thead><tr><th>ID</th><th>场景</th><th>结论</th><th>本地集成</th><th>真实平台</th><th>独立进程</th></tr></thead><tbody>{''.join(rows)}</tbody></table></div></section>
     <section><h2>本轮发现与修改</h2><ul>{findings}</ul><table><thead><tr><th>Git 提交</th><th>内容</th></tr></thead><tbody>{changes}</tbody></table></section>
     <section><h2>构建与回归</h2><div class="wrap"><table><thead><tr><th>检查</th><th>结果</th><th>证据</th></tr></thead><tbody>{checks}</tbody></table></div></section>
-    {''.join(details)}<section><h2>限制与后续</h2><ul>{limits}</ul></section></main>
+    {resources}{''.join(details)}<section><h2>限制与后续</h2><ul>{limits}</ul></section></main>
     <footer>凭据与用户身份保存在仓库外；本页不包含密钥。证据链接指向本机文件。失败和待验证项不计入通过。</footer>
     <script>document.querySelectorAll('[data-filter]').forEach(b=>b.addEventListener('click',()=>{{document.querySelectorAll('[data-filter]').forEach(x=>x.setAttribute('aria-pressed',String(x===b)));document.querySelectorAll('tr[data-status]').forEach(r=>{{r.hidden=b.dataset.filter==='open'?r.dataset.status==='passed':b.dataset.filter!=='all'&&r.dataset.status!==b.dataset.filter}})}}));</script></body></html>"""
     output.parent.mkdir(parents=True, exist_ok=True)

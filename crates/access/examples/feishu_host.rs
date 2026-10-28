@@ -209,6 +209,7 @@ async fn main() -> Result<()> {
         ),
     }
     let outcome = tokio::select! {r=tokio::signal::ctrl_c()=>r.map_err(Error::Io),r=ch.wait_terminated()=>r,r=cr.wait_terminated()=>r};
+    println!("Host shutdown requested; stopping ingress, triggers and new runs.");
     let deadline = tokio::time::Instant::now() + Duration::from_secs(30);
     ch.stop_ingress();
     cr.stop_triggers();
@@ -219,5 +220,12 @@ async fn main() -> Result<()> {
     let b = ch.drain_runs(deadline).await;
     let c = cr.drain_runs(deadline).await;
     let d = ch.drain_outbound(deadline).await;
+    println!(
+        "Host shutdown drained: ingress={}, channel_runs={}, cron_runs={}, outbound={}",
+        a.is_ok(),
+        b.is_ok(),
+        c.is_ok(),
+        d.is_ok()
+    );
     outcome.and(a).and(b).and(c).and(d)
 }

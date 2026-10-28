@@ -379,3 +379,60 @@ async fn running_slow_tool_skips_overlapping_occurrence_and_completes_once() {
 async fn shutdown_drops_slow_tool_and_recovery_requires_review_without_reexecution() {
     slow_business_case(true).await;
 }
+
+#[cfg(all(feature = "openai", feature = "feishu"))]
+#[tokio::test]
+async fn actual_model_http_timeout_is_terminal_and_does_not_run_business() {
+    let f = Fixture::new();
+    let hits = Arc::new(AtomicUsize::new(0));
+    let h = hits.clone();
+    let app = axum::Router::new().fallback(axum::routing::post(move || {
+        let hits = h.clone();
+        async move {
+            hits.fetch_add(1, Ordering::SeqCst);
+            std::future::pending::<String>().await
+        }
+    }));
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let endpoint = format!("http://{}/v1", listener.local_addr().unwrap());
+    let server = tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
+    let mut core = f.core.clone();
+    core.config.max_model_retries = 0;
+    core.factory = Arc::new(move |ctx: &ToolExecutionContext| {
+        let mut cfg = ModelClientConfig::new("OpenAI", "local-test-key", &endpoint);
+        cfg.timeout = 1.0;
+        cfg.max_retries = 0;
+        let mut a = ReActAgent::new(AgentCard::new(&ctx.identity.agent_id, "http-timeout", ""));
+        a.set_llm(Some(
+            Model::new(
+                cfg,
+                Some(openjiuwen_core::models::ModelRequestConfig::new(
+                    "local-test",
+                )),
+            )
+            .map_err(|e| runtime::RuntimeError::new(runtime::ErrorKind::Provider, e.to_string()))?,
+        ));
+        Ok(a)
+    });
+    let mut channel = ChannelService::new(f.store.clone(), core, f.clock.clone());
+    channel.register("bot-A", f.adapter.clone()).unwrap();
+    channel
+        .register_run_tool(ScheduleCreateTool::registered(f.jobs.clone()))
+        .unwrap();
+    channel.inbound("bot-A").unwrap().accept(event()).unwrap();
+    tokio::time::timeout(Duration::from_secs(8), channel.run_one())
+        .await
+        .unwrap()
+        .unwrap();
+    server.abort();
+    let _ = server.await;
+    assert_eq!(hits.load(Ordering::SeqCst), 1);
+    let state = f.store.snapshot().unwrap();
+    let work = state.work.values().next().unwrap();
+    assert_eq!(work.status, WorkStatus::Failed);
+    assert!(work.error.is_some());
+    assert!(state.jobs.is_empty());
+    assert!(state.deliveries.is_empty());
+    assert_eq!(f.business.load(Ordering::SeqCst), 0);
+    assert!(!channel.run_one().await.unwrap());
+}
