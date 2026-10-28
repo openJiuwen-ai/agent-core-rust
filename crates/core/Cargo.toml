@@ -125,12 +125,6 @@ aes-gcm = "0.10"
 # libloading: 只被 `plugin/` 的 `plugin_mgr` 用（external.rs / instance.rs /
 # manager.rs / error.rs）⇒ 随 `plugin` 刀 optional 化（§3.1 plugin 行）。
 libloading = { version = "0.8", optional = true }
-# tiktoken-rs: real BPE counting, gated by `tokenizer-tiktoken`（§4.4）。全 crate 唯一
-# 真实使用点 = `single_agent/runtime/budget.rs` 的 `BpeTokenCounter`，而它只被
-# `ReactRuntimeConfig::for_model` 构造、`for_model` 本身**零调用方**（实测 2026-10-13）
-# ⇒ 一刀切到底、零 API 影响。关掉后 `ReactRuntimeConfig::default()` 走
-# `ByteTokenCounter` 启发式估算（本就是默认值）。
-tiktoken-rs = { version = "=0.6.0", optional = true }
 # pest / pest_derive: the ExpressionCondition dialect grammar
 # (workflow/components/condition/expression.pest) — design D8, replacing
 # Python's ast pipeline. Keep the runtime and derive on the same reviewed
@@ -197,8 +191,8 @@ default = ["max_level_debug", "full"]
 #
 # **P0 只落名字与骨架：那批新增的刀当时全是空的 `= [...]`，零 `#[cfg]`、零 optional
 # 化、零源码改动。** 逐刀真门控从 P1 起按 §6 的表分批落（每批自带编译验证）；
-# `default` 到 P8 才改写为 `full`（§8-4）。**进度**：P1–P4 已落（tokenizer-tiktoken /
-# plugin / store / tools / models 各组），**P5 已落**（`duplex_agent` 收口并改名 +
+# `default` 到 P8 才改写为 `full`（§8-4）。**进度**：P1–P4 已落（plugin / store /
+# tools / models 各组），**P5 已落**（`duplex_agent` 收口并改名 +
 # 其整模块门控、runner 的 team 面随 `multi_agent`、a2a/server 宿主执行器一簇随
 # `a2a_server`）——两件旧事随之关单：① 旧名 `duplex` 全 crate 不复存在（§3.1 注③）；
 # ② `--no-default-features --features l0|l1` 自 P0 起的 7 处 E0599 已知红已消。
@@ -310,11 +304,6 @@ a2a_server = ["duplex_agent", "store-redis", "dep:a2a-server-lf", "dep:axum", "d
 # 3 个 Java 镜像文件非叶子）。
 a2a_client = ["dep:a2a-client-lf", "dep:reqwest-sdk"]
 multi_agent = ["react_agent", "multi_agent_bridge", "global_resource_registry"]
-# tokenizer-tiktoken：门控 `single_agent/runtime/budget.rs` 的 `BpeTokenCounter`
-# 并把 `tiktoken-rs` 改 optional（§4.4：全 crate 唯一真实使用点，v1 的「不可切」
-# 已证伪）。L0 默认不开它，走 `ByteTokenCounter`/`SimpleTokenCounter` 启发式。
-tokenizer-tiktoken = ["dep:tiktoken-rs"]
-
 # ── 隐含刀：有名、可单独选中，但不进任何档位的用户可见清单（§3.1 注④） ──────
 # 判据是**消费方计数**：1 个消费方 ⇒ 折叠（如 `graph` 进 `workflow`）；≥2 个 ⇒
 # 给名，把 N 元 `any(feature = ...)` 收敛成一个符号、一处定义。这些名字只出现在
@@ -380,8 +369,7 @@ memory-dreaming = ["memory-core"]
 # 构建形态固定：cargo build -p openjiuwen-core --release --no-default-features --features l0
 # 一级名与二级名混用是有意的——L0/L1 要的是 `tools{core,local}` 这种**面粒度**，
 # 写一级名 `tools` 会把 mcp/rest 一起带上（§3.4 表内即按二级名展开）。
-# L0：128MB RAM 预算（§5.4）。三条硬约束见 §3.4——不带 store-sqlite、不开
-# tokenizer-tiktoken、不带任何 a2a 面。
+# L0：128MB RAM 预算（§5.4）。不带 store-sqlite 或任何 a2a 面；token 计数使用估算。
 l0 = ["models-core", "models-openai", "tools-core", "tools-local", "store-core", "store-inmemory", "session", "context", "react_agent", "runner"]
 # L1：L0 + 全部 provider + tools{mcp,rest} + store 全部后端 + memory{external,longterm}
 # （修订七：由 `lite` 换为 `longterm`）+ a2a_client（修订四）。
@@ -391,7 +379,7 @@ l2 = ["full"]
 # full：全部模块刀（= 今天的默认行为，也是 CI `--all-features` 的对照线）。
 # 不含 `max_level_*`（正交的另一轴，由 `default` 另带 `max_level_debug`）。
 # 四把隐含刀不列——`react_agent` / `multi_agent` 的闭包已带全（§3.1 注④）。
-full = ["models", "tools", "store", "memory", "plugin", "session", "context", "workflow", "react_agent", "controller_agent", "duplex_agent", "runner", "a2a_server", "a2a_client", "multi_agent", "tokenizer-tiktoken"]
+full = ["models", "tools", "store", "memory", "plugin", "session", "context", "workflow", "react_agent", "controller_agent", "duplex_agent", "runner", "a2a_server", "a2a_client", "multi_agent"]
 
 # ── 日志上限轴（与切刀正交；见文件头注释） ───────────────────────────────────
 max_level_off = ["log/max_level_off"]
