@@ -4,10 +4,13 @@ package com.openjiuwen.core.multiagent;
 public enum TeamTurnStatus {
     ACCEPTED,
     RUNNING,
+    SUPERSEDING,
     INPUT_REQUIRED,
     COMPLETED,
     FAILED,
-    CANCELLED;
+    CANCELLED,
+    /** Replaced by a newer foreground user turn; output suppressed. */
+    SUPERSEDED;
 
     /** Parse the wire spelling ({@code ACCEPTED}/{@code INPUT_REQUIRED}/…). */
     public static TeamTurnStatus fromWire(String value) {
@@ -22,6 +25,7 @@ public enum TeamTurnStatus {
     }
 
     public boolean isTerminal() {
-        return this == COMPLETED || this == FAILED || this == CANCELLED;
+        return this == COMPLETED || this == FAILED || this == CANCELLED
+                || this == SUPERSEDED;
     }
 }

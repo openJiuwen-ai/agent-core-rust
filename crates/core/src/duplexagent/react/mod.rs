@@ -20,6 +20,7 @@ pub(crate) mod mcp_continue_react_a2a_settle_support;
 pub mod cockpit_xml_aligner;
 pub(crate) mod context_commit_policy;
 pub(crate) mod context_write_phase;
+pub(crate) mod late_tool_result_merge_rail;
 pub(crate) mod provider_history_sanitize_rail;
 pub(crate) mod react_loop;
 pub(crate) mod react_runtime_config;

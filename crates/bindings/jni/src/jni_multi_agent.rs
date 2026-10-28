@@ -42,7 +42,7 @@ use openjiuwen_core::multi_agent::{BaseTeam, TeamCard};
 use openjiuwen_core::runner::duplex_team::{
     supervisor_runtime_config, DuplexProgressMode, DuplexTeamAgent,
 };
-use openjiuwen_core::runner::duplex_turns::{DuplexOutputPolicy, DuplexTurnConfig};
+use openjiuwen_core::runner::duplex_turns::{DuplexLateResultPolicy, DuplexTurnConfig};
 use openjiuwen_core::tools::ToolCard;
 
 use crate::helpers::{extract_jstring, new_jstring};
@@ -189,6 +189,7 @@ impl TeamEntry {
             .lock()
             .unwrap_or_else(|poisoned| poisoned.into_inner())
             .duplex
+            .clone()
     }
 
     pub(crate) fn team_id(&self) -> String {
@@ -344,21 +345,39 @@ pub(crate) fn parse_team_spec(raw: &str) -> Result<TeamSpec, String> {
 }
 
 /// P5: parse `config.duplex` (camelCase wire keys). Absent → defaults
-/// (4 concurrent turns, queue, 10min TTL, 1024 retained).
+/// (single foreground, merge late results, 10min TTL, 1024 retained).
 fn parse_duplex_config(config: Option<&Value>) -> Result<DuplexTurnConfig, String> {
     let mut duplex = DuplexTurnConfig::default();
     let Some(raw) = config.and_then(|config| config.get("duplex")) else {
         return Ok(duplex);
     };
-    if let Some(value) = raw.get("maxConcurrentTurns").and_then(Value::as_u64) {
-        duplex.max_concurrent_turns = value as usize;
+    if raw.get("maxConcurrentTurns").is_some() || raw.get("outputPolicy").is_some() {
+        log::warn!(
+            "[duplex] maxConcurrentTurns/outputPolicy are no longer supported; \
+             the duplex runtime uses a single foreground turn"
+        );
     }
-    if let Some(value) = raw.get("outputPolicy").and_then(Value::as_str) {
-        duplex.output_policy = DuplexOutputPolicy::parse(value).ok_or_else(|| {
+    if let Some(value) = raw.get("lateResultPolicy").and_then(Value::as_str) {
+        duplex.late_result_policy = DuplexLateResultPolicy::parse(value).ok_or_else(|| {
             format!(
-                "`duplex.outputPolicy` is invalid: `{value}` (expected `queue` | `drop` | `interleave`)"
+                "`duplex.lateResultPolicy` is invalid: `{value}` (expected `auto` | `merge` | `background` | `drop`)"
             )
         })?;
+    }
+    if let Some(value) = raw.get("uaBoundaryWaitMs").and_then(Value::as_u64) {
+        duplex.ua_boundary_wait_ms = value;
+    }
+    if let Some(value) = raw.get("lateMergeGraceMs").and_then(Value::as_u64) {
+        duplex.late_merge_grace_ms = value;
+    }
+    if let Some(values) = raw.get("interruptOnSupersede").and_then(Value::as_array) {
+        duplex.interrupt_on_supersede = values
+            .iter()
+            .filter_map(Value::as_str)
+            .map(str::trim)
+            .filter(|value| !value.is_empty())
+            .map(str::to_string)
+            .collect();
     }
     if let Some(value) = raw.get("ttlMs").and_then(Value::as_i64) {
         duplex.ttl_ms = value;
@@ -367,6 +386,34 @@ fn parse_duplex_config(config: Option<&Value>) -> Result<DuplexTurnConfig, Strin
         duplex.max_retained_turns = value as usize;
     }
     Ok(duplex)
+}
+
+/// P5: configure a duplex agent for the single-foreground model.
+///
+/// This is the Rust counterpart of the cloud SDK's
+/// `FullDuplexIngressSupport.applySingleForegroundSlot`: one foreground React
+/// per session, UA atomicity + in-flight placeholders + background completion.
+/// The supervisor is the host; workers are workers.
+///
+/// The controller's parallel session streams stay enabled: a steer input opens
+/// a follow-up round on the same session while the first round hands off. The
+/// turn registry still enforces one foreground *turn*.
+async fn configure_single_foreground(
+    agent: &DuplexReActAgent,
+    supervisor: bool,
+) -> Result<(), String> {
+    let config = json!({
+        "enable_session_ua_atomicity": true,
+        "enable_in_flight_delegation_placeholder": true,
+        "enable_background_completion_event": true,
+        "rail_role": if supervisor { "NONE" } else { "WORKER" },
+    });
+    agent.configure_shared(config).await.map_err(|error| {
+        format!(
+            "duplex single-foreground config failed: {}",
+            error.message()
+        )
+    })
 }
 
 pub(crate) async fn parse_member_spec(raw: &str) -> Result<Member, String> {
@@ -460,6 +507,7 @@ pub(crate) async fn parse_member_spec(raw: &str) -> Result<Member, String> {
                 )
             })?;
             let inner = Arc::clone(template.inner());
+            configure_single_foreground(template.inner(), true).await?;
             let p2p = template.p2p_handle();
             let handle = DuplexSupervisorHandle {
                 agent: Arc::clone(&inner),
@@ -513,6 +561,7 @@ pub(crate) async fn parse_member_spec(raw: &str) -> Result<Member, String> {
                     .await
                     .map_err(|e| format!("duplex worker tool card failed: {}", e.message()))?;
             }
+            configure_single_foreground(worker.inner(), false).await?;
             let inner = Arc::clone(worker.inner());
             let provider: Provider = Arc::new(move || {
                 Box::new(

@@ -90,6 +90,15 @@ use super::in_flight_delegation_tool_call_filter::InFlightDelegationToolCallFilt
 use super::interrupted_assistant_xml_closer::close_open_tags;
 use super::superseded_host_task_store::SupersededHostTaskStore;
 
+/// One call closed with its real parked `T` during the scan.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct RealTClose {
+    pub call_id: String,
+    pub tool_name: String,
+    pub user_query: Option<String>,
+    pub content: String,
+}
+
 /// Host React task ids that should cooperatively hand off planned toolCalls
 /// then force-finish after placeholders were committed for this user turn (no
 /// hard interrupt cancel). Mirrors Java `CommitResult` record.
@@ -97,6 +106,11 @@ use super::superseded_host_task_store::SupersededHostTaskStore;
 pub struct CommitResult {
     pub superseded_host_task_ids: HashSet<String>,
     pub abandoned_call_ids: HashSet<String>,
+    /// Calls closed with the real parked T (not a synthetic placeholder).
+    /// The supersede driver queues these so a successor turn already holding
+    /// the dangling `A(tool_calls)` can merge the real result before its next
+    /// model call.
+    pub real_t_closes: Vec<RealTClose>,
 }
 
 impl CommitResult {
@@ -140,6 +154,25 @@ impl InFlightPlaceholderService {
         .await
     }
 
+    /// Commit placeholders with an explicit merge window. A parked real T that
+    /// arrives within `grace_ms` is consumed by the placeholder scan instead
+    /// of being replaced by a synthetic placeholder.
+    pub async fn commit_placeholders_for_new_user_turn_with_grace(
+        context_engine: &mut ContextEngine,
+        session: &AgentSessionApi,
+        new_ua_turn_seq: i32,
+        grace_ms: u64,
+    ) -> CommitResult {
+        Self::commit_placeholders_for_new_user_turn_with_formatter_and_grace(
+            context_engine,
+            session,
+            new_ua_turn_seq,
+            None,
+            grace_ms,
+        )
+        .await
+    }
+
     /// Commit synthetic TA pairs for in-flight tool calls with an explicit
     /// placeholder formatter (`None` falls back to the default formatter).
     /// Mirrors Java
@@ -149,6 +182,26 @@ impl InFlightPlaceholderService {
         session: &AgentSessionApi,
         new_ua_turn_seq: i32,
         formatter: Option<&dyn InFlightPlaceholderFormatter>,
+    ) -> CommitResult {
+        Self::commit_placeholders_for_new_user_turn_with_formatter_and_grace(
+            context_engine,
+            session,
+            new_ua_turn_seq,
+            formatter,
+            0,
+        )
+        .await
+    }
+
+    /// [`Self::commit_placeholders_for_new_user_turn_with_formatter`] carrying
+    /// the merge-window grace (milliseconds). `0` preserves the legacy
+    /// immediate scan.
+    pub async fn commit_placeholders_for_new_user_turn_with_formatter_and_grace(
+        context_engine: &mut ContextEngine,
+        session: &AgentSessionApi,
+        new_ua_turn_seq: i32,
+        formatter: Option<&dyn InFlightPlaceholderFormatter>,
+        grace_ms: u64,
     ) -> CommitResult {
         // `None` (or a Java `null` formatter) falls back to the default
         // formatter - mirrors Java `InFlightPlaceholderFormatter.DEFAULT`.
@@ -207,8 +260,31 @@ impl InFlightPlaceholderService {
         // Also emit via log so RUST_LOG / JNI stderr captures early-barge scans
         // when JUL bridging is incomplete.
         log::info!("{scan_msg}");
+
+        // Merge window: give the old workers a short grace to park their real
+        // T before we commit a synthetic placeholder. This is the difference
+        // between "the old result arrived just after the barge" (merge it)
+        // and "it is still running" (placeholder now, background later).
+        if grace_ms > 0 {
+            let mut call_ids: HashSet<String> =
+                dangling_by_call_id.keys().cloned().collect();
+            call_ids.extend(needing.iter().map(|d| d.call_id().to_string()));
+            if !call_ids.is_empty() {
+                let deadline = std::time::Instant::now()
+                    + std::time::Duration::from_millis(grace_ms);
+                while std::time::Instant::now() < deadline {
+                    if call_ids.iter().all(|call_id| {
+                        InFlightCompletedToolStore::get_tool(&session_id, call_id).is_some()
+                    }) {
+                        break;
+                    }
+                    tokio::time::sleep(std::time::Duration::from_millis(10)).await;
+                }
+            }
+        }
         let mut superseded_hosts: HashSet<String> = HashSet::new();
         let mut abandoned_calls: HashSet<String> = HashSet::new();
+        let mut real_t_closes: Vec<RealTClose> = Vec::new();
 
         // Java calls `listNeedingPlaceholder` once and reuses the snapshot for
         // both the scan log and the loop — reuse `needing` instead of re-querying.
@@ -230,7 +306,7 @@ impl InFlightPlaceholderService {
                 continue;
             };
             let with_host = Self::ensure_host_task_id(delegation, &dangling);
-            if Self::try_commit_real_tool_result_closing(
+            if let Some(close) = Self::try_commit_real_tool_result_closing(
                 &mut model_context,
                 session,
                 &session_id,
@@ -239,6 +315,7 @@ impl InFlightPlaceholderService {
             )
             .await
             {
+                real_t_closes.push(close);
                 Self::remember_supersede(
                     session,
                     &mut superseded_hosts,
@@ -248,15 +325,36 @@ impl InFlightPlaceholderService {
                 );
                 continue;
             }
-            Self::commit_placeholder(&mut model_context, session, &with_host, resolved_formatter)
-                .await;
-            Self::remember_supersede(
+            if Self::commit_placeholder(&mut model_context, session, &with_host, resolved_formatter)
+                .await
+            {
+                Self::remember_supersede(
+                    session,
+                    &mut superseded_hosts,
+                    &mut abandoned_calls,
+                    &with_host,
+                    true,
+                );
+            } else if let Some(close) = Self::try_commit_real_tool_result_closing(
+                &mut model_context,
                 session,
-                &mut superseded_hosts,
-                &mut abandoned_calls,
+                &session_id,
                 &with_host,
-                true,
-            );
+                &dangling,
+            )
+            .await
+            {
+                // A real T parked between the first check and the synthetic
+                // claim. Close with the real result instead of synthesizing.
+                real_t_closes.push(close);
+                Self::remember_supersede(
+                    session,
+                    &mut superseded_hosts,
+                    &mut abandoned_calls,
+                    &with_host,
+                    false,
+                );
+            }
         }
         for dangling in dangling_by_call_id.values() {
             if default_registry().is_gated(&session_id, &dangling.call_id) {
@@ -289,7 +387,7 @@ impl InFlightPlaceholderService {
                     .build()
                     .expect("dangling call yields a valid delegation"),
             };
-            if Self::try_commit_real_tool_result_closing(
+            if let Some(close) = Self::try_commit_real_tool_result_closing(
                 &mut model_context,
                 session,
                 &session_id,
@@ -298,6 +396,7 @@ impl InFlightPlaceholderService {
             )
             .await
             {
+                real_t_closes.push(close);
                 Self::remember_supersede(
                     session,
                     &mut superseded_hosts,
@@ -315,15 +414,39 @@ impl InFlightPlaceholderService {
                 }
                 _ => {}
             }
-            Self::commit_placeholder(&mut model_context, session, &delegation, resolved_formatter)
-                .await;
-            Self::remember_supersede(
+            if Self::commit_placeholder(
+                &mut model_context,
                 session,
-                &mut superseded_hosts,
-                &mut abandoned_calls,
                 &delegation,
-                true,
-            );
+                resolved_formatter,
+            )
+            .await
+            {
+                Self::remember_supersede(
+                    session,
+                    &mut superseded_hosts,
+                    &mut abandoned_calls,
+                    &delegation,
+                    true,
+                );
+            } else if let Some(close) = Self::try_commit_real_tool_result_closing(
+                &mut model_context,
+                session,
+                &session_id,
+                &delegation,
+                dangling,
+            )
+            .await
+            {
+                real_t_closes.push(close);
+                Self::remember_supersede(
+                    session,
+                    &mut superseded_hosts,
+                    &mut abandoned_calls,
+                    &delegation,
+                    false,
+                );
+            }
         }
 
         // Do not supersede a host that still has WAITING gated toolCalls (same-callId park).
@@ -352,6 +475,7 @@ impl InFlightPlaceholderService {
         CommitResult {
             superseded_host_task_ids: superseded_hosts,
             abandoned_call_ids: abandoned_calls,
+            real_t_closes,
         }
     }
 
@@ -406,13 +530,15 @@ impl InFlightPlaceholderService {
         session_id: &str,
         delegation: &InFlightDelegation,
         dangling: &DanglingCall,
-    ) -> bool {
+    ) -> Option<RealTClose> {
         let call_id = delegation.call_id();
         // Java only null-checks (`delegation == null || delegation.getCallId()
         // == null`): an empty call id still proceeds (and simply misses the
-        // completed-tool store lookup).
-        let Some(real_t) = InFlightCompletedToolStore::get_tool(session_id, call_id) else {
-            return false;
+        // completed-tool store lookup). `take_tool` is atomic with the
+        // synthetic claim, so a result parked between the scan's two checks is
+        // consumed exactly once.
+        let Some(real_t) = InFlightCompletedToolStore::take_tool(session_id, call_id) else {
+            return None;
         };
         // Java: delegation host -> dangling host -> null (unusable). A blank
         // task id is passed as "" so stamping skips TASK_REF (Java passes null
@@ -450,7 +576,6 @@ impl InFlightPlaceholderService {
             0,
         )
         .await;
-        InFlightCompletedToolStore::remove_tool(session_id, call_id);
         InFlightDelegationRegistry::complete(_session, call_id);
         // Java logs the raw (possibly null) host task id — an unusable id
         // prints as "null".
@@ -471,7 +596,12 @@ impl InFlightPlaceholderService {
             partial_a.len(),
             closed_partial_a.len(),
         ));
-        true
+        Some(RealTClose {
+            call_id: call_id.to_string(),
+            tool_name: delegation.tool_name().to_string(),
+            user_query: delegation.user_query().map(str::to_string),
+            content: real_t.content_str(),
+        })
     }
 
     fn ensure_host_task_id(
@@ -500,13 +630,23 @@ impl InFlightPlaceholderService {
             .expect("ensure_host_task_id preserves a valid delegation")
     }
 
+    /// Commit a synthetic T/A pair for `delegation`.
+    ///
+    /// Returns `false` without writing anything when a real result is already
+    /// parked or the call was closed by another scan; the caller then retries
+    /// the real-T close. This claim is atomic with
+    /// [`InFlightCompletedToolStore::put_tool`], so a worker result can never
+    /// slip between the store check and the synthetic commit.
     async fn commit_placeholder(
         model_context: &mut ModelContext,
         session: &AgentSessionApi,
         delegation: &InFlightDelegation,
         formatter: &dyn InFlightPlaceholderFormatter,
-    ) {
+    ) -> bool {
         let call_id = delegation.call_id().to_string();
+        if !InFlightCompletedToolStore::claim_synthetic_close(session.session_id(), &call_id) {
+            return false;
+        }
         let tool_name = delegation.tool_name().to_string();
         // Java nulls an unusable host task id (MessageStamper then skips
         // TASK_REF); "" has the same skip effect in rust stamping. The raw
@@ -588,6 +728,7 @@ impl InFlightPlaceholderService {
              A:{},rail=in_flight_a",
             call_id, tool_name, host_task_id_log, call_id, t_content, a_content
         ));
+        true
     }
 
     fn one_line(text: &str) -> String {
@@ -1076,6 +1217,10 @@ mod tests {
             InFlightCompletedToolStore::get_tool(&sid, &call_id).is_none(),
             "real T should have been consumed by the real-T closing branch"
         );
+        assert_eq!(result.real_t_closes.len(), 1, "{result:?}");
+        assert_eq!(result.real_t_closes[0].call_id, call_id);
+        assert_eq!(result.real_t_closes[0].tool_name, "poi_search");
+        assert_eq!(result.real_t_closes[0].content, "陆家嘴 POI 列表");
         let messages = engine
             .get_context(&sid)
             .map(|c| c.get_messages().to_vec())
@@ -1162,6 +1307,10 @@ mod tests {
             InFlightCompletedToolStore::get_tool(&sid, &call_id).is_none(),
             "real T should have been consumed by the real-T closing branch"
         );
+        assert_eq!(result.real_t_closes.len(), 1, "{result:?}");
+        assert_eq!(result.real_t_closes[0].call_id, call_id);
+        assert_eq!(result.real_t_closes[0].tool_name, "poi_search");
+        assert_eq!(result.real_t_closes[0].content, "陆家嘴 POI 列表");
         let messages = engine
             .get_context(&sid)
             .map(|c| c.get_messages().to_vec())

@@ -25,11 +25,12 @@ use openjiuwen_core::common::exception::BaseError;
 use openjiuwen_core::multi_agent::teams::AgentRuntime;
 use openjiuwen_core::runner::duplex_team::{
     cancel_duplex_workers_for_turn, forward_progress_event_to_team_events,
-    send_input_to_duplex_agent, set_global_progress_sink, DuplexProgressSink,
+    set_global_progress_sink, supersede_duplex_turn, DuplexProgressSink,
 };
 use openjiuwen_core::runner::duplex_turns::{
     forward_turn_event_to_team_events, DuplexTurnContext, DuplexTurnEventSink, DuplexTurnExecutor,
-    DuplexTurnRegistry, DuplexTurnSnapshot, DuplexTurnStartRequest, TEAM_TURN_ID_KEY,
+    DuplexTurnRegistry, DuplexTurnSnapshot, DuplexTurnStartRequest, SupersedeAck, SupersedeRequest,
+    TurnCancelReason, TurnKind, TEAM_AGENT_SESSION_ID_KEY, TEAM_TURN_ID_KEY,
 };
 
 use crate::helpers::{extract_jstring, find_class, new_jstring};
@@ -95,29 +96,116 @@ fn handle_from(raw: jlong) -> Option<u64> {
 // Turn executor
 // ---------------------------------------------------------------------------
 
+/// Steer inputs queued on this turn.
+///
+/// `send_input` only enqueues the text; `run_turn` drains the queue after its
+/// current round and runs one merged follow-up round. The follow-up is a
+/// normal supervisor invocation on the same turn/context, so it never races
+/// the running round's controller stream or UA gate.
+#[derive(Default)]
+struct SteerCapture {
+    pending: tokio::sync::Mutex<Vec<String>>,
+}
+
+impl SteerCapture {
+    async fn push(&self, query: String) {
+        self.pending.lock().await.push(query);
+    }
+
+    async fn take(&self) -> Vec<String> {
+        std::mem::take(&mut *self.pending.lock().await)
+    }
+}
+
 /// Runs one duplex turn through the live team handle. Read-locks the team so
 /// concurrent turns share it; react teams are rejected before this point.
 struct JniDuplexTurnExecutor {
     entry: Arc<TeamEntry>,
     supervisor: DuplexSupervisorHandle,
     timeout: Option<f64>,
+    steer: Arc<SteerCapture>,
 }
 
 #[async_trait]
 impl DuplexTurnExecutor for JniDuplexTurnExecutor {
     async fn run_turn(&self, context: DuplexTurnContext) -> Result<Value, BaseError> {
-        let mut message = context.message;
-        if let Some(object) = message.as_object_mut() {
-            object.insert(
-                "conversation_id".to_string(),
-                Value::String(context.turn_session_id.clone()),
+        let original_query = context
+            .message
+            .get("query")
+            .and_then(Value::as_str)
+            .unwrap_or("")
+            .trim()
+            .to_string();
+        let mut round = 0u32;
+        let mut last_answer = self
+            .entry
+            .invoke_shared(turn_message(&context, None, round), self.timeout)
+            .await;
+        // Same-turn steer: run one merged follow-up round per batch of steer
+        // texts. The follow-up is a normal supervisor invocation on the same
+        // turn/context (the first round has returned), so it cannot race the
+        // running round's controller stream or UA gate.
+        loop {
+            let steers = self.steer.take().await;
+            if steers.is_empty() {
+                break;
+            }
+            let steer_text = steers.join("；");
+            let merged_query = if original_query.is_empty() {
+                format!("（插话）{steer_text}。请在最终回答中涵盖插话内容，用一句简洁的中文回答。")
+            } else {
+                format!(
+                    "（插话）{steer_text}。请在最终回答中同时涵盖原始请求“{original_query}”和插话内容，用一句简洁的中文回答。"
+                )
+            };
+            round += 1;
+            log::info!(
+                "[duplex-turn] steer follow-up turn={} round={} steers={:?}",
+                context.turn_id,
+                round,
+                steers
             );
-            object.insert(
-                TEAM_TURN_ID_KEY.to_string(),
-                Value::String(context.turn_id.clone()),
-            );
+            match self
+                .entry
+                .invoke_shared(
+                    turn_message(&context, Some(merged_query), round),
+                    self.timeout,
+                )
+                .await
+            {
+                Ok(answer) if has_visible_answer(&answer) && !is_handoff_result(&answer) => {
+                    last_answer = Ok(answer);
+                }
+                Ok(answer) => {
+                    // Handoff/blank follow-up: keep an earlier real answer.
+                    if last_answer
+                        .as_ref()
+                        .map(|value| !has_visible_answer(value))
+                        .unwrap_or(true)
+                    {
+                        last_answer = Ok(answer);
+                    }
+                }
+                Err(error) => {
+                    log::warn!(
+                        "[duplex-turn] steer follow-up failed turn={}: {}",
+                        context.turn_id,
+                        error.message()
+                    );
+                    if last_answer.is_err() {
+                        return Err(error);
+                    }
+                }
+            }
         }
-        self.entry.invoke_shared(message, self.timeout).await
+        match last_answer {
+            // Never expose the internal sentinel to the host.
+            Ok(value) if is_handoff_result(&value) => Ok(json!({
+                "result_type": "answer",
+                "output": "本轮未生成可播报的回答，请重试。",
+            })),
+            other => other,
+        }
     }
 
     async fn send_input(
@@ -125,31 +213,138 @@ impl DuplexTurnExecutor for JniDuplexTurnExecutor {
         context: &DuplexTurnContext,
         message: Value,
     ) -> Result<(), BaseError> {
-        let mut message = message;
-        if let Some(object) = message.as_object_mut() {
-            object.insert(
-                TEAM_TURN_ID_KEY.to_string(),
-                Value::String(context.turn_id.clone()),
-            );
+        let query = message
+            .get("query")
+            .and_then(Value::as_str)
+            .unwrap_or("")
+            .trim()
+            .to_string();
+        if query.is_empty() {
+            return Err(openjiuwen_core::common::exception::build_error(
+                openjiuwen_core::common::exception::StatusCode::Error,
+                "steer query is required",
+            ));
         }
-        send_input_to_duplex_agent(
-            &self.supervisor.agent,
-            &self.supervisor.agent_id,
-            &context.turn_session_id,
-            Some(&context.turn_id),
-            message,
-        )
-        .await
+        self.steer.push(query.clone()).await;
+        log::info!(
+            "[duplex-turn] steer queued turn={} text={}",
+            context.turn_id,
+            query
+        );
+        Ok(())
     }
 
-    async fn cancel_turn(&self, context: &DuplexTurnContext) {
-        let cancelled = cancel_duplex_workers_for_turn(&context.turn_id).await;
-        log::info!(
-            "[duplex-turn] cancelled {} worker(s) for turn {}",
-            cancelled,
-            context.turn_id
+    async fn supersede_turn(
+        &self,
+        context: &DuplexTurnContext,
+        request: SupersedeRequest,
+    ) -> Result<SupersedeAck, BaseError> {
+        Ok(supersede_duplex_turn(&self.supervisor.agent, &context.session_id, &request).await)
+    }
+
+    async fn cancel_turn(&self, context: &DuplexTurnContext, reason: TurnCancelReason) {
+        match reason {
+            TurnCancelReason::Explicit => {
+                let cancelled = cancel_duplex_workers_for_turn(&context.turn_id).await;
+                log::info!(
+                    "[duplex-turn] cancelled {} worker(s) for turn {}",
+                    cancelled,
+                    context.turn_id
+                );
+            }
+            TurnCancelReason::Superseded => {
+                // M1: leave the workers running; M2 routes their results as
+                // merge/U* instead of dropping them.
+                log::info!(
+                    "[duplex-turn] superseded turn {}; workers detached",
+                    context.turn_id
+                );
+            }
+        }
+    }
+}
+
+/// Build a team message for this turn, optionally replacing the query (the
+/// steer follow-up round keeps the same turn session / agent session / turn
+/// id so worker results and context stay scoped to the same turn).
+fn turn_message(context: &DuplexTurnContext, query: Option<String>, round: u32) -> Value {
+    let mut message = context.message.clone();
+    if let Some(query) = query {
+        match message.as_object_mut() {
+            Some(object) => {
+                object.insert("query".to_string(), Value::String(query));
+            }
+            None => message = json!({"query": query}),
+        }
+    }
+    if let Some(object) = message.as_object_mut() {
+        // Each round needs a fresh team session: the team runtime cleans up
+        // the previous round's session on invoke end. The supervisor's agent
+        // session (below) stays the base session, so history is shared.
+        let conversation_id = if round == 0 {
+            context.turn_session_id.clone()
+        } else {
+            format!("{}-r{round}", context.turn_session_id)
+        };
+        object.insert(
+            "conversation_id".to_string(),
+            Value::String(conversation_id),
+        );
+        object.insert(
+            TEAM_AGENT_SESSION_ID_KEY.to_string(),
+            Value::String(context.session_id.clone()),
+        );
+        object.insert(
+            TEAM_TURN_ID_KEY.to_string(),
+            Value::String(context.turn_id.clone()),
         );
     }
+    message
+}
+
+/// Whether an invoke result carries user-visible answer text.
+fn has_visible_answer(value: &Value) -> bool {
+    match value {
+        Value::String(text) => !text.trim().is_empty(),
+        Value::Array(items) => items.iter().any(has_visible_answer),
+        Value::Object(map) => {
+            for key in ["output", "response", "answer", "text", "content"] {
+                if let Some(found) = map.get(key) {
+                    if has_visible_answer(found) {
+                        return true;
+                    }
+                }
+            }
+            false
+        }
+        _ => false,
+    }
+}
+
+/// Whether an invoke result is the internal non-settling handoff sentinel.
+fn is_handoff_result(value: &Value) -> bool {
+    fn walk(value: &Value, depth: u8) -> bool {
+        if depth > 8 {
+            return false;
+        }
+        match value {
+            Value::String(text) => text.eq_ignore_ascii_case("background_delegation_handoff"),
+            Value::Array(items) => items.iter().any(|item| walk(item, depth + 1)),
+            Value::Object(map) => {
+                if map
+                    .get("result_type")
+                    .and_then(Value::as_str)
+                    .map(|text| text.eq_ignore_ascii_case("background_delegation_handoff"))
+                    .unwrap_or(false)
+                {
+                    return true;
+                }
+                map.values().any(|item| walk(item, depth + 1))
+            }
+            _ => false,
+        }
+    }
+    walk(value, 0)
 }
 
 // ---------------------------------------------------------------------------
@@ -226,12 +421,14 @@ pub extern "system" fn duplex_turn_native_start(
         entry: Arc::clone(&entry),
         supervisor,
         timeout: None,
+        steer: Arc::new(SteerCapture::default()),
     });
     let request = DuplexTurnStartRequest {
         session_id,
         message,
         turn_id: None,
-        config: Some(entry.duplex_config()),
+        kind: TurnKind::Foreground,
+        config: Some(Arc::new(entry.duplex_config())),
     };
     let registry = DuplexTurnRegistry::global();
     match TOKIO_RUNTIME.block_on(async move { registry.start_turn(executor, request) }) {
@@ -500,4 +697,34 @@ pub fn register_duplex_turn_methods(env: &mut JNIEnv) {
                 error
             )
         });
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[tokio::test]
+    async fn steer_capture_queues_and_drains_text() {
+        let capture = SteerCapture::default();
+        capture.push("set AC to 24".to_string()).await;
+        capture.push("open the window".to_string()).await;
+        assert_eq!(
+            capture.take().await,
+            vec!["set AC to 24".to_string(), "open the window".to_string()]
+        );
+        assert!(capture.take().await.is_empty());
+    }
+
+    #[test]
+    fn handoff_detection_is_recursive() {
+        assert!(is_handoff_result(
+            &json!({"result_type": "background_delegation_handoff"})
+        ));
+        assert!(is_handoff_result(&json!({
+            "output": {"result_type": "BACKGROUND_DELEGATION_HANDOFF"}
+        })));
+        assert!(!is_handoff_result(
+            &json!({"result_type": "answer", "output": "done"})
+        ));
+    }
 }

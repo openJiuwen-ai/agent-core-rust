@@ -23,9 +23,12 @@ import java.util.List;
  * runtime.close();
  * }</pre>
  *
- * <p>Several turns may run concurrently per session (bounded by
- * {@code duplex.maxConcurrentTurns}); a new turn never cancels the old one.
- * {@code TURN_MERGED} events carry the per-turn output and the worker list.
+ * <p>The duplex runtime keeps <b>one foreground turn per session</b>. A new
+ * {@link #startTurn} supersedes the current foreground turn: the old turn is
+ * force-finished silently and emits {@code TURN_SUPERSEDED}; the new turn
+ * starts after the old one retires. {@code TURN_MERGED} events carry the
+ * per-turn output and the worker list. {@link #cancelTurn} is an explicit hard
+ * stop and never produces a late-result background round.
  * The team instance itself is owned by {@link MultiAgentTeam}; this facade
  * only owns the listener registration.
  */
@@ -54,12 +57,12 @@ public final class DuplexTeamRuntime implements AutoCloseable {
     }
 
     /**
-     * Admit a turn and return immediately. Introduces a new turn and a
-     * per-turn session id ({@code sessionId#turnId}); the old turns keep
-     * running.
+     * Admit a foreground turn and return immediately. If another foreground
+     * turn is active for the session, it is superseded (silently force-finished)
+     * and this turn starts after it retires.
      *
      * @throws MultiAgentException {@code TEAM_DUPLEX_DISABLED},
-     *         {@code TURN_CAPACITY_EXCEEDED}, {@code TURN_INVALID_REQUEST}
+     *         {@code TURN_INVALID_REQUEST}
      */
     public TeamTurnHandle startTurn(String sessionId, String messageJson) {
         ensureOpen();
@@ -148,21 +151,27 @@ public final class DuplexTeamRuntime implements AutoCloseable {
     }
 
     private static TeamTurnSnapshot snapshot(JsonNode root) {
-        List<String> workers = new ArrayList<>();
-        JsonNode array = root.path("workerTaskIds");
-        if (array.isArray()) {
-            for (JsonNode worker : array) {
-                workers.add(worker.asText(""));
-            }
-        }
         return new TeamTurnSnapshot(
                 root.path("turnId").asText(""),
                 root.path("sessionId").asText(""),
                 root.path("turnSessionId").asText(""),
                 TeamTurnStatus.fromWire(root.path("status").asText(null)),
-                workers,
+                root.path("kind").asText("foreground"),
+                root.path("supersededBy").asText(null),
+                strings(root.path("hostTaskIds")),
+                strings(root.path("workerTaskIds")),
                 root.path("startedAtMs").asLong(0L),
                 root.path("updatedAtMs").asLong(0L));
+    }
+
+    private static List<String> strings(JsonNode array) {
+        List<String> values = new ArrayList<>();
+        if (array.isArray()) {
+            for (JsonNode value : array) {
+                values.add(value.asText(""));
+            }
+        }
+        return values;
     }
 
     private static JsonNode requireOk(String json) {

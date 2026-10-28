@@ -83,6 +83,7 @@ use crate::multi_agent::teams::hierarchical_msgbus::hierarchical_config::{
 use crate::multi_agent::teams::utils::{
     with_standalone_invoke_context, with_standalone_stream_context,
 };
+use crate::multi_agent_bridge::team_metadata;
 use crate::session::stream::OutputSchema;
 use crate::session::TeamSession;
 use crate::single_agent::agent_card::AgentCard;
@@ -194,6 +195,23 @@ impl HierarchicalTeam {
         // `assert_ready` 刚查过，这里必然有值。
         let recipient = self.supervisor_id.clone().expect("assert_ready 刚查过");
         let sender = card.id().to_string();
+        // The supervisor's agent session is the stable base session, while the
+        // team session stays per-turn. Extract the reserved key before the
+        // message reaches the model.
+        let mut message = message;
+        let mut metadata = std::collections::HashMap::new();
+        if let Some(object) = message.as_object_mut() {
+            if let Some(Value::String(agent_session)) =
+                object.remove(team_metadata::AGENT_SESSION_ID)
+            {
+                if !agent_session.trim().is_empty() {
+                    metadata.insert(
+                        team_metadata::AGENT_SESSION_ID.to_string(),
+                        Value::String(agent_session),
+                    );
+                }
+            }
+        }
         let sent = message.clone();
         let team: &HierarchicalTeam = self;
         with_standalone_invoke_context(
@@ -209,7 +227,7 @@ impl HierarchicalTeam {
                 // 发送方是团队卡，它不是运行时里的成员，队内成员校验会把它拦下。
                 let result = team
                     .runtime()
-                    .send(sent, &recipient, &sender, Some(&sid), timeout)
+                    .send_with_metadata(sent, &recipient, &sender, Some(&sid), timeout, metadata)
                     .await?;
                 log::debug!("[HierarchicalTeam] invoke end session_id={sid}");
                 Ok(result)

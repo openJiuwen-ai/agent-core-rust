@@ -13,8 +13,9 @@ import com.fasterxml.jackson.databind.ObjectMapper;
  * {@link #dispatchEvent(String)} enqueues on a single-thread daemon executor.
  *
  * <p>Unlike {@link JniAgentTeamRuntime} (one in-flight turn per session,
- * {@code TEAM_BUSY}), the duplex runtime allows several concurrent turns per
- * session (bounded by {@code duplex.maxConcurrentTurns}).
+ * {@code TEAM_BUSY}), the duplex runtime keeps one <b>foreground</b> turn per
+ * session and admits background completion rounds (`U*`) outside that slot.
+ * A new foreground turn supersedes the current one.
  */
 public final class JniDuplexTurnRuntime {
 

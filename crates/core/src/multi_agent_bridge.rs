@@ -58,6 +58,10 @@ pub mod events {
     pub const TURN_COMPLETED: &str = "_framework:turn_completed";
     pub const TURN_FAILED: &str = "_framework:turn_failed";
     pub const TURN_CANCELLED: &str = "_framework:turn_cancelled";
+    /// A newer user turn replaced the foreground turn (single-foreground model).
+    pub const TURN_SUPERSEDED: &str = "_framework:turn_superseded";
+    /// A worker result arrived after its turn ended (merge queued / background / dropped).
+    pub const TURN_LATE_RESULT: &str = "_framework:turn_late_result";
 }
 
 /// P2P 任务关联键（P3.4）。同一组键既用作 `MessageEnvelope.metadata` 的
@@ -70,6 +74,11 @@ pub mod team_metadata {
     pub const WORKER_TASK_ID: &str = "team.workerTaskId";
     /// 触发本次 P2P 派发的 supervisor tool_call id。
     pub const PARENT_TOOL_CALL_ID: &str = "team.parentToolCallId";
+    /// 触发本次 P2P 派发的 supervisor 工具名（如 `car_agent`）。
+    pub const TOOL_NAME: &str = "team.toolName";
+    /// Supervisor agent session id (the stable base session). The team session
+    /// stays per-turn; the supervisor's controller/UA gate is shared.
+    pub const AGENT_SESSION_ID: &str = "team.agentSessionId";
 }
 
 /// multi_agent 要触发的 team 事件（[`events`] 的强类型入口，免去字符串拼写）。
@@ -91,6 +100,10 @@ pub enum TeamEvent {
     TurnFailed,
     /// 见 [`events::TURN_CANCELLED`]。
     TurnCancelled,
+    /// 见 [`events::TURN_SUPERSEDED`]。
+    TurnSuperseded,
+    /// 见 [`events::TURN_LATE_RESULT`]。
+    TurnLateResult,
 }
 
 impl TeamEvent {
@@ -105,6 +118,8 @@ impl TeamEvent {
             TeamEvent::TurnCompleted => events::TURN_COMPLETED,
             TeamEvent::TurnFailed => events::TURN_FAILED,
             TeamEvent::TurnCancelled => events::TURN_CANCELLED,
+            TeamEvent::TurnSuperseded => events::TURN_SUPERSEDED,
+            TeamEvent::TurnLateResult => events::TURN_LATE_RESULT,
         }
     }
 }

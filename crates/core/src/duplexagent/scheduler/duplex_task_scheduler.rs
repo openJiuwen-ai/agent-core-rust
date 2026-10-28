@@ -142,6 +142,8 @@ impl DuplexTaskScheduler {
             Arc::new(Mutex::new(HashMap::new()));
 
         let session_registry = Arc::new(SchedulerSessionRegistry::new());
+        let session_ua_gate: Arc<RwLock<Option<Arc<SessionUaGate>>>> =
+            Arc::new(RwLock::new(None));
         let pin_policy = Arc::new(BackgroundCompletionPinPolicy::new(
             Arc::clone(&task_manager),
             Arc::clone(&running_tasks),
@@ -152,6 +154,7 @@ impl DuplexTaskScheduler {
             Arc::clone(&event_queue),
             card.clone(),
             Arc::clone(&session_registry),
+            Arc::clone(&session_ua_gate),
         ));
         let execute_pipeline = Arc::new(TaskExecutePipeline::new(
             Arc::clone(&config),
@@ -175,7 +178,7 @@ impl DuplexTaskScheduler {
             lifecycle_publisher,
             execute_pipeline,
             running_tasks,
-            session_ua_gate: Arc::new(RwLock::new(None)),
+            session_ua_gate,
             running: Arc::new(AtomicBool::new(false)),
         }
     }

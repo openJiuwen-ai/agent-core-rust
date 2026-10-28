@@ -50,6 +50,8 @@ fn classify_jul_target(msg: &str) -> Option<&'static str> {
         Some("openjiuwen.tool")
     } else if msg.contains("[CHECKPOINT-")
         || msg.contains("[BARGE-")
+        || msg.contains("[LATE-MERGE]")
+        || msg.contains("[duplex-turn]")
         || msg.contains("[RAIL-LINK]")
         || msg.contains("[DEFERRED-SETTLE]")
         || msg.contains("RustA2aExecutor:")

@@ -255,8 +255,7 @@ class MultiAgentBridgeTest {
         ObjectNode supervisorCard = card("sup-duplex-turn-" + suffix);
         config.set("supervisor_agent", supervisorCard);
         ObjectNode duplex = config.putObject("duplex");
-        duplex.put("maxConcurrentTurns", 2);
-        duplex.put("outputPolicy", "queue");
+        duplex.put("lateResultPolicy", "merge");
 
         try (MultiAgentTeam team = MultiAgentTeam.create(spec.toString())) {
             team.addAgent(duplexSupervisorMember(supervisorCard,

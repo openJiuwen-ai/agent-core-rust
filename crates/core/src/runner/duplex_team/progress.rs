@@ -93,6 +93,23 @@ pub(super) fn default_progress_sink() -> Arc<dyn DuplexProgressSink> {
         .unwrap_or_else(|| Arc::new(BridgeProgressSink))
 }
 
+/// Preserve the original payload shape (top-level `tool_name`, ...) while
+/// adding the underlying stream event type, so consumers can distinguish
+/// `TOOL_CALL_START` from `TOOL_CALL_END` instead of seeing two identical
+/// `tool_call` lines.
+fn with_event(event_type: &str, payload: Value) -> Value {
+    match payload {
+        Value::Object(mut map) => {
+            map.insert(
+                "event".to_string(),
+                Value::String(event_type.to_string()),
+            );
+            Value::Object(map)
+        }
+        other => json!({"event": event_type, "payload": other}),
+    }
+}
+
 /// Map one controller stream frame to an `AGENT_PROGRESS` stage/payload pair
 /// (P3.3). `Steps` drops token deltas; `Tokens` keeps them.
 pub(super) fn progress_for_frame(
@@ -112,8 +129,12 @@ pub(super) fn progress_for_frame(
                     .cloned()
                     .unwrap_or(Value::Null);
                 match event_type {
-                    "TOOL_CALL_START" | "TOOL_CALL_END" => Some(("tool_call", payload)),
-                    "TOOL_RESULT_START" | "TOOL_RESULT_END" => Some(("tool_result", payload)),
+                    "TOOL_CALL_START" | "TOOL_CALL_END" => {
+                        Some(("tool_call", with_event(event_type, payload)))
+                    }
+                    "TOOL_RESULT_START" | "TOOL_RESULT_END" => {
+                        Some(("tool_result", with_event(event_type, payload)))
+                    }
                     "MODEL_CALL_START" | "MODEL_CALL_END" | "AGENT_START" | "AGENT_END" => {
                         Some(("status", json!({"event": event_type, "payload": payload})))
                     }
@@ -139,13 +160,17 @@ pub(super) fn progress_for_frame(
         StreamFrame::Chunk(chunk) => {
             let payload = serde_json::to_value(&chunk.controller_payload).unwrap_or(Value::Null);
             match chunk.controller_payload.type_.as_str() {
-                "task_completion" => Some(("terminal", json!({"status": "completed"}))),
-                "task_failed" => {
-                    Some(("terminal", json!({"status": "failed", "payload": payload})))
-                }
+                "task_completion" => Some((
+                    "terminal",
+                    json!({"event": "TASK_COMPLETION", "status": "completed"}),
+                )),
+                "task_failed" => Some((
+                    "terminal",
+                    json!({"event": "TASK_FAILED", "status": "failed", "payload": payload}),
+                )),
                 "task_interaction" => Some((
                     "terminal",
-                    json!({"status": "input_required", "payload": payload}),
+                    json!({"event": "TASK_INTERACTION", "status": "input_required", "payload": payload}),
                 )),
                 "processing" => Some(("partial", payload)),
                 "llm_output" | "llm_reasoning" if mode == DuplexProgressMode::Tokens => {

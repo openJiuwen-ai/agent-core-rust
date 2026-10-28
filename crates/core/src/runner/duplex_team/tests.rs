@@ -3,6 +3,7 @@
 use super::progress::progress_for_frame;
 use super::*;
 use std::collections::HashMap;
+use std::sync::atomic::AtomicU64;
 use std::sync::Mutex;
 use std::time::Duration;
 
@@ -353,7 +354,7 @@ async fn p2p_dispatch_adapter_routes_agent_cards_through_the_team_runtime() {
     let mut p2p = P2PAbilityManager::with_max_parallel_sub_agents(comm, 2);
     p2p.add(card("worker"));
     let dispatch = P2PDuplexDispatch {
-        p2p: Arc::new(tokio::sync::Mutex::new(p2p)),
+        p2p: Arc::new(tokio::sync::RwLock::new(p2p)),
     };
 
     let session = Session::with_agent(Some("sess-1"), "supervisor");
@@ -362,10 +363,17 @@ async fn p2p_dispatch_adapter_routes_agent_cards_through_the_team_runtime() {
         .await
         .expect("agent-card dispatch");
     assert_eq!(entry.result["output"], "worker-ok");
-    assert_eq!(
-        executor.calls.lock().expect("calls lock").as_slice(),
-        [("worker".to_string(), Some("sess-1".to_string()))],
-        "P2P dispatch reaches the worker executor on the team session"
+    let calls = executor.calls.lock().expect("calls lock");
+    assert_eq!(calls.len(), 1);
+    assert_eq!(calls[0].0, "worker");
+    let worker_session = calls[0].1.as_deref().expect("worker session id");
+    assert_ne!(
+        worker_session, "sess-1",
+        "worker must not share the supervisor session"
+    );
+    assert!(
+        uuid::Uuid::parse_str(worker_session).is_ok(),
+        "{worker_session}"
     );
 }
 
@@ -436,11 +444,11 @@ async fn prebuilt_supervisor_keeps_p2p_dispatch_through_the_sync_factory() {
         )
         .await;
     assert!(
-        p2p.lock().await.has_agent_card("worker"),
+        p2p.read().await.has_agent_card("worker"),
         "worker card is registered with the P2P manager"
     );
     assert!(
-        !p2p.lock().await.has_agent_card("plain"),
+        !p2p.read().await.has_agent_card("plain"),
         "ordinary tools are not agent cards"
     );
     inner
@@ -472,7 +480,7 @@ async fn prebuilt_supervisor_keeps_p2p_dispatch_through_the_sync_factory() {
         .expect("supervisor turn");
 
     let entry = p2p
-        .lock()
+        .read()
         .await
         .execute_single_tool_call(
             &ToolCall::new("c1", "worker", "{}"),
@@ -504,13 +512,25 @@ async fn prebuilt_supervisor_keeps_p2p_dispatch_through_the_sync_factory() {
         entries[1].result["output"], "worker-ok",
         "ordinary tools must not be routed through the P2P hook"
     );
-    assert_eq!(
-        executor.calls.lock().expect("calls lock").as_slice(),
-        [
-            ("worker".to_string(), Some("worker-sess".to_string())),
-            ("worker".to_string(), Some("agent-sess".to_string())),
-        ],
-        "the runtime-bound wrapper's link reaches the worker executor"
+    let calls = executor.calls.lock().expect("calls lock").clone();
+    assert_eq!(calls.len(), 2);
+    assert!(
+        calls.iter().all(|(agent, _)| agent == "worker"),
+        "only agent-card calls reach the P2P hook: {calls:?}"
+    );
+    let session_ids: Vec<&str> = calls
+        .iter()
+        .map(|(_, session)| session.as_deref().expect("worker session id"))
+        .collect();
+    assert!(
+        session_ids
+            .iter()
+            .all(|id| uuid::Uuid::parse_str(id).is_ok()),
+        "{session_ids:?}"
+    );
+    assert_ne!(
+        session_ids[0], session_ids[1],
+        "each dispatch gets its own session"
     );
 }
 
@@ -675,12 +695,13 @@ fn progress_mapping_filters_tokens_for_steps() {
         0,
         json!({"type": "TOOL_CALL_START", "payload": {"tool_name": "car_control"}}),
     ));
-    assert_eq!(
-        progress_for_frame(DuplexProgressMode::Steps, &tool_call)
-            .expect("tool_call progress")
-            .0,
-        "tool_call"
-    );
+    let (stage, payload) = progress_for_frame(DuplexProgressMode::Steps, &tool_call)
+        .expect("tool_call progress");
+    assert_eq!(stage, "tool_call");
+    // The underlying stream event stays visible alongside the original
+    // payload fields, so START and END are distinguishable.
+    assert_eq!(payload["event"], "TOOL_CALL_START");
+    assert_eq!(payload["tool_name"], "car_control");
     assert!(progress_for_frame(DuplexProgressMode::Off, &tool_call).is_none());
 
     let delta = StreamFrame::Raw(OutputSchema::new(
@@ -1032,6 +1053,7 @@ async fn worker_registration_notes_its_turn() {
                 session_id: "conv-link".to_string(),
                 message: json!({"query": "go"}),
                 turn_id: Some(turn_id.clone()),
+                kind: crate::runner::duplex_turns::TurnKind::Foreground,
                 config: None,
             },
         )
@@ -1127,4 +1149,194 @@ async fn cancel_worker_does_not_cross_talk() {
             .all(|worker| worker.worker_task_id != "wt-cancel-1"),
         "cancelled worker unregisters after its invoke returns: {live:?}"
     );
+}
+
+/// Executor that holds each turn until a permit is released.
+struct GateTurnExecutor {
+    gate: Arc<tokio::sync::Semaphore>,
+}
+
+#[async_trait]
+impl DuplexTurnExecutor for GateTurnExecutor {
+    async fn run_turn(&self, context: DuplexTurnContext) -> Result<Value, BaseError> {
+        let permit = self.gate.acquire().await.map_err(|error| {
+            crate::common::exception::build_error(
+                crate::common::exception::StatusCode::Error,
+                error.to_string(),
+            )
+        })?;
+        permit.forget();
+        Ok(json!({"turn": context.turn_id}))
+    }
+
+    async fn send_input(
+        &self,
+        _context: &DuplexTurnContext,
+        _message: Value,
+    ) -> Result<(), BaseError> {
+        Ok(())
+    }
+}
+
+async fn wait_turn_status(registry: &DuplexTurnRegistry, turn_id: &str, want: &str) {
+    for _ in 0..1_000 {
+        if registry
+            .turn_status(turn_id)
+            .map(|snapshot| snapshot.status == want)
+            .unwrap_or(false)
+        {
+            return;
+        }
+        tokio::time::sleep(Duration::from_millis(2)).await;
+    }
+    panic!(
+        "turn {turn_id} did not reach {want}: {:?}",
+        registry.turn_status(turn_id)
+    );
+}
+
+/// AUTO: a worker result that parked after the placeholder scan closed its call
+/// synthetically becomes one background completion turn (and is not replayed
+/// into the foreground context).
+#[tokio::test]
+async fn parked_result_after_synthetic_close_becomes_a_background_turn() {
+    let registry = DuplexTurnRegistry::global();
+    let session_id = format!("late-{}", uuid::Uuid::new_v4());
+    let gate = Arc::new(tokio::sync::Semaphore::new(0));
+    let turn = registry
+        .start_turn(
+            Arc::new(GateTurnExecutor {
+                gate: Arc::clone(&gate),
+            }),
+            DuplexTurnStartRequest::new(session_id.clone(), json!({"query": "check battery"})),
+        )
+        .expect("foreground turn");
+    wait_turn_status(&registry, &turn.turn_id, "RUNNING").await;
+
+    // The barge placeholder scan closes the call before the worker returns.
+    let call_id = format!("call-{}", uuid::Uuid::new_v4());
+    assert!(
+        crate::duplexagent::delegation::in_flight_completed_tool_store::InFlightCompletedToolStore::claim_synthetic_close(
+            &session_id,
+            &call_id
+        )
+    );
+
+    let context = WorkerContext {
+        worker_task_id: "wt-late".to_string(),
+        turn_id: Some(turn.turn_id.clone()),
+        parent_tool_call_id: Some(call_id.clone()),
+        agent_id: "device-agent".to_string(),
+        tool_name: "device_agent".to_string(),
+        user_query: Some("check battery".to_string()),
+        session_id: "worker-late-session".to_string(),
+        agent_session_id: Some(session_id.clone()),
+        started_at_ms: 0,
+        progress: DuplexProgressMode::Off,
+        sink: Arc::new(RecordingProgressSink::default()),
+        seq: AtomicU64::new(0),
+    };
+
+    assert_eq!(
+        park_worker_result(&context, &json!({"output": "100%"})),
+        crate::runner::duplex_turns::LateDelivery::Background
+    );
+    assert!(
+        crate::duplexagent::delegation::in_flight_completed_tool_store::InFlightCompletedToolStore::get_tool(
+            &session_id,
+            &call_id
+        )
+        .is_none(),
+        "a late result must not be replayed into the foreground context"
+    );
+
+    let background = registry
+        .list_turns(Some(&session_id))
+        .into_iter()
+        .find(|turn| turn.kind == "background_completion")
+        .expect("background completion turn admitted");
+    wait_turn_status(&registry, &background.turn_id, "RUNNING").await;
+
+    gate.add_permits(2);
+    wait_turn_status(&registry, &background.turn_id, "COMPLETED").await;
+    wait_turn_status(&registry, &turn.turn_id, "COMPLETED").await;
+}
+
+/// AUTO late result with a running successor: queue for the merge rail; if the
+/// successor commits without consuming it, fall back to one U* round.
+#[tokio::test]
+async fn late_result_queues_for_running_successor_then_backgrounds_on_miss() {
+    let registry = DuplexTurnRegistry::global();
+    let session_id = format!("merge-{}", uuid::Uuid::new_v4());
+    let gate = Arc::new(tokio::sync::Semaphore::new(0));
+    let executor = Arc::new(GateTurnExecutor {
+        gate: Arc::clone(&gate),
+    });
+
+    let first = registry
+        .start_turn(
+            executor.clone(),
+            DuplexTurnStartRequest::new(session_id.clone(), json!({"query": "check battery"})),
+        )
+        .expect("first turn");
+    wait_turn_status(&registry, &first.turn_id, "RUNNING").await;
+    gate.add_permits(1);
+    wait_turn_status(&registry, &first.turn_id, "COMPLETED").await;
+
+    let second = registry
+        .start_turn(
+            executor.clone(),
+            DuplexTurnStartRequest::new(session_id.clone(), json!({"query": "set AC to 24"})),
+        )
+        .expect("successor turn");
+    wait_turn_status(&registry, &second.turn_id, "RUNNING").await;
+
+    // The placeholder scan closed the old call; the real result arrives while
+    // the successor is running.
+    let call_id = format!("call-{}", uuid::Uuid::new_v4());
+    assert!(
+        crate::duplexagent::delegation::in_flight_completed_tool_store::InFlightCompletedToolStore::claim_synthetic_close(
+            &session_id,
+            &call_id
+        )
+    );
+    let context = WorkerContext {
+        worker_task_id: "wt-merge".to_string(),
+        turn_id: Some(first.turn_id.clone()),
+        parent_tool_call_id: Some(call_id.clone()),
+        agent_id: "device-agent".to_string(),
+        tool_name: "device_agent".to_string(),
+        user_query: Some("check battery".to_string()),
+        session_id: "worker-merge-session".to_string(),
+        agent_session_id: Some(session_id.clone()),
+        started_at_ms: 0,
+        progress: DuplexProgressMode::Off,
+        sink: Arc::new(RecordingProgressSink::default()),
+        seq: AtomicU64::new(0),
+    };
+    assert_eq!(
+        park_worker_result(&context, &json!({"output": "100%"})),
+        crate::runner::duplex_turns::LateDelivery::MergeQueued
+    );
+    assert_eq!(LateToolResultStore::pending(&session_id), 1);
+    assert!(
+        registry
+            .list_turns(Some(&session_id))
+            .iter()
+            .all(|turn| turn.kind != "background_completion"),
+        "a queued merge must not start U* before the successor commits"
+    );
+
+    // No model call consumed it: commit-time fallback publishes one U*.
+    gate.add_permits(1);
+    wait_turn_status(&registry, &second.turn_id, "COMPLETED").await;
+    assert_eq!(LateToolResultStore::pending(&session_id), 0);
+    let background = registry
+        .list_turns(Some(&session_id))
+        .into_iter()
+        .find(|turn| turn.kind == "background_completion")
+        .expect("commit-time U* fallback");
+    wait_turn_status(&registry, &background.turn_id, "RUNNING").await;
+    gate.add_permits(1);
+    wait_turn_status(&registry, &background.turn_id, "COMPLETED").await;
 }

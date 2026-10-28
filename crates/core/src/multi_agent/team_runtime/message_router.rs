@@ -39,7 +39,9 @@ use std::sync::{Arc, RwLock};
 use serde_json::Value;
 
 use crate::common::exception::{build_error_with_kv, BaseError, StatusCode};
-use crate::multi_agent_bridge::{self, TeamAgentExecutor, TeamEvent, TeamEventPayload, TeamEvents};
+use crate::multi_agent_bridge::{
+    self, team_metadata, TeamAgentExecutor, TeamEvent, TeamEventPayload, TeamEvents,
+};
 use crate::session::agent_team::TeamSession;
 use crate::session::session::Session;
 use crate::session::SessionApi;
@@ -155,7 +157,31 @@ impl MessageRouter {
         };
         let executor = self.executor_for(recipient)?;
 
-        let session = self.build_agent_session(envelope.session_id.as_deref(), recipient);
+        // Worker P2P dispatches carry `team.agentSessionId` purely so the
+        // worker can park its completed result under the supervisor's stable
+        // base session. They must keep the per-turn team session for execution;
+        // overriding it would put every worker on the supervisor's session and
+        // serialize parallel dispatches.
+        let is_worker_dispatch = envelope
+            .metadata
+            .contains_key(team_metadata::WORKER_TASK_ID)
+            || envelope
+                .metadata
+                .contains_key(team_metadata::PARENT_TOOL_CALL_ID);
+        let agent_session_override = if is_worker_dispatch {
+            None
+        } else {
+            envelope
+                .metadata
+                .get(team_metadata::AGENT_SESSION_ID)
+                .and_then(Value::as_str)
+                .filter(|value| !value.trim().is_empty())
+        };
+        let session = self.build_agent_session(
+            envelope.session_id.as_deref(),
+            agent_session_override,
+            recipient,
+        );
         let session = self.attach_metadata(session, envelope);
         match executor
             .run_agent(recipient, envelope.message.clone(), session)
@@ -244,7 +270,7 @@ impl MessageRouter {
             return;
         };
 
-        let session = self.build_agent_session(envelope.session_id.as_deref(), subscriber);
+        let session = self.build_agent_session(envelope.session_id.as_deref(), None, subscriber);
         let session = self.attach_metadata(session, envelope);
         if let Err(e) = executor
             .run_agent(subscriber, envelope.message.clone(), session)
@@ -277,7 +303,20 @@ impl MessageRouter {
 
     /// Build the child session the agent runs under (Python
     /// `_build_agent_session`).
-    fn build_agent_session(&self, session_id: Option<&str>, agent_id: &str) -> Option<Session> {
+    ///
+    /// `agent_session_override` comes from the `team.agentSessionId` envelope
+    /// metadata: the supervisor uses the stable base session while the team
+    /// session stays per-turn. Worker dispatches carry the key for result
+    /// parking but keep the turn session id, so they never take the override.
+    fn build_agent_session(
+        &self,
+        session_id: Option<&str>,
+        agent_session_override: Option<&str>,
+        agent_id: &str,
+    ) -> Option<Session> {
+        if let Some(agent_session_id) = agent_session_override {
+            return Some(Session::with_agent(Some(agent_session_id), agent_id));
+        }
         if let Some(team_session) = self.runtime.get_team_session(session_id) {
             // Shares the team's stream and carries the `source_*` tags.
             return Some(team_session.create_agent_session(Some(agent_id)));
@@ -509,6 +548,49 @@ mod tests {
 
         router
             .route_p2p_message(&p2p_envelope(Some("sess-team")))
+            .await
+            .expect("stub executor succeeds");
+
+        let calls = executor.recorded();
+        assert_eq!(calls[0].session_id.as_deref(), Some("sess-team"));
+        assert_eq!(calls[0].agent_id, "agent_b");
+    }
+
+    /// Worker dispatches carry `team.agentSessionId` only for result parking.
+    /// Execution stays on the per-turn team session instead of the
+    /// supervisor's stable base session.
+    #[tokio::test]
+    async fn route_p2p_ignores_the_agent_session_override_for_workers() {
+        let executor = StubExecutor::new(&[]);
+        let team_session = Arc::new(create_agent_team_session(
+            Some("sess-team"),
+            None,
+            Some("team-1"),
+            false,
+        ));
+        let mut runtime = StubLookup::default();
+        runtime
+            .sessions
+            .insert("sess-team".to_string(), team_session);
+        let router = MessageRouter::new(manager(), Arc::new(runtime))
+            .with_ports(Some(executor.clone()), None);
+
+        let mut envelope = p2p_envelope(Some("sess-team"));
+        envelope.metadata.insert(
+            crate::multi_agent_bridge::team_metadata::AGENT_SESSION_ID.to_string(),
+            Value::from("base-session"),
+        );
+        envelope.metadata.insert(
+            crate::multi_agent_bridge::team_metadata::WORKER_TASK_ID.to_string(),
+            Value::from("wt-1"),
+        );
+        envelope.metadata.insert(
+            crate::multi_agent_bridge::team_metadata::PARENT_TOOL_CALL_ID.to_string(),
+            Value::from("call-1"),
+        );
+
+        router
+            .route_p2p_message(&envelope)
             .await
             .expect("stub executor succeeds");
 
