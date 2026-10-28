@@ -36,3 +36,25 @@
 4. 在剩余预算内观察运行与负载，整理带证据、限制和复现步骤的 HTML。
 
 正式用户状态与故障测试状态隔离。分钟测试计划观察首次结果后暂停 / 删除，结束时检查无遗留启用计划。故障注入仅针对本轮命名的测试进程和目录。
+
+## 可复现命令（Windows PowerShell，在仓库根目录）
+
+```powershell
+cargo test -p openjiuwen-access --all-features --locked
+cargo test -p openjiuwen-access --no-default-features --locked
+cargo clippy -p openjiuwen-access --all-targets --all-features --no-deps -- -D warnings
+```
+
+独立进程测试会在临时目录中启动、终止测试子进程并二次恢复，不终止用户 Host。`runtime_scenarios` 覆盖历史、同文本独立事件、模型失败、阻塞模型取消、120 条消息积压，以及实际慢工具执行中的重叠和停机。慢工具测试通过注入时钟跨过下一计划时间，不声称是分钟级真实时间等待。
+
+真实模型测试显式选择执行，不属于默认测试；会消耗模型 API 用量。以下脚本仅从仓库外配置读取模型字段，恢复调用进程环境，不发送飞书消息、不修改用户计划：
+
+```powershell
+powershell.exe -NoProfile -ExecutionPolicy RemoteSigned -File .\crates\access\scripts\live-model-scenarios.ps1 `
+  -ConfigPath "$env:USERPROFILE\.jiuwen-core\live-validation\config.json" `
+  -EvidenceDirectory ..\outputs\access-validation-20261028\evidence
+```
+
+通过条件：真实模型实际成功调用六种 `schedule_*` 工具；创建、修改、暂停和恢复期间业务工具调用为零；注入时钟到点后独立 Cron Run 调用 `daily_task` 一次；最后删除测试计划。证据 `real-model-management.json` 只包含工具名称、计数和耗时，不包含凭据、模型地址或用户身份。本测试采用 Host 注入的可信输入和本地发送端，**不算真实飞书入站 / 投递通过**。
+
+`disconnect-test-host.ps1` 是精确限定本轮 Host 进程的 Windows TCP 中断诊断工具，默认 dry-run。当前机器执行 `SetTcpEntry` 返回 Win32 317，尚不能据此证明真实断线恢复；不能以全机断网或更改防火墙自动替代。真实第二用户授权隔离同样保留为待验证，本轮只有一个用户账号。

@@ -41,11 +41,16 @@ mod feishu_faults;
 #[cfg(feature = "feishu")]
 #[path = "feishu_websocket/mod.rs"]
 mod feishu_websocket;
+#[cfg(feature = "openai")]
+#[path = "live_model/mod.rs"]
+mod live_model;
 #[path = "management/mod.rs"]
 mod management;
 #[cfg(feature = "sqlite")]
 #[path = "process_scenarios/mod.rs"]
 mod process_scenarios;
+#[path = "runtime_scenarios/mod.rs"]
+mod runtime_scenarios;
 struct TestClock(AtomicI64);
 impl Clock for TestClock {
     fn now(&self) -> i64 {
