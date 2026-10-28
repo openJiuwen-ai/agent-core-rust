@@ -40,12 +40,15 @@ pub struct ReactRuntimeConfig {
     pub budget: RequestBudget,
 }
 impl ReactRuntimeConfig {
-    /// Choose a real BPE tokenizer matching the agent's configured model name.
+    /// Use a caller-supplied counter for the configured model's complete request.
     ///
-    /// Gated by `tokenizer-tiktoken`（§4.4）——它是 `BpeTokenCounter` 的**唯一**构造
-    /// 入口，故随该刀一起出图；`default()` 给的 `ByteTokenCounter` 是不需要它的默认路径。
-    #[cfg(feature = "tokenizer-tiktoken")]
-    pub fn for_model(model: &str, context_tokens: u32, output_tokens: u32) -> Result<Self> {
+    /// The counter must account for messages, tool schemas and provider framing.
+    /// Without one, use the default byte estimate; it is not billed token usage.
+    pub fn with_counter(
+        counter: Arc<dyn crate::context::TokenCounter>,
+        context_tokens: u32,
+        output_tokens: u32,
+    ) -> Result<Self> {
         if output_tokens == 0 || output_tokens >= context_tokens {
             return Err(RuntimeError::new(
                 ErrorKind::InvalidInput,
@@ -55,7 +58,7 @@ impl ReactRuntimeConfig {
         let mut config = Self::default();
         config.budget.context_tokens = context_tokens;
         config.budget.output_tokens = output_tokens;
-        config.budget.counter = Arc::new(super::budget::BpeTokenCounter::for_model(model)?);
+        config.budget.counter = counter;
         Ok(config)
     }
 }

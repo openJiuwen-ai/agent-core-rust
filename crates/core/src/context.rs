@@ -43,3 +43,5 @@ pub use schema::{ContextStats, ContextWindow, ProcessorSpec};
 // 签名闭合所需。
 pub use schema::{OffloadCapableContext, StatefulContext};
 pub use session_history_loader::SessionHistoryLoader;
+/// Contract for caller-supplied model token counters.
+pub use token::TokenCounter;

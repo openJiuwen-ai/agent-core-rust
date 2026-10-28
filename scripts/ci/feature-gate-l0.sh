@@ -4,7 +4,7 @@
 #
 # 四项断言（编号沿用 §8-7）
 #   ① **依赖图断言**：l0 的 `cargo tree -e normal` 里不得出现"不该在的重物"——
-#      `rmcp`（tools-mcp）/ `tiktoken-rs`（tokenizer-tiktoken）/ `rusqlite` +
+#      `rmcp`（tools-mcp）/ `tiktoken-rs`（已移除）/ `rusqlite` +
 #      `libsqlite3-sys`（store-sqlite）/ `redis`（store-redis），以及 P7a/P7b 出的
 #      a2a 整链（`a2a-client-lf` / `a2a-server-lf` / `tonic` / `axum` / `h2` /
 #      `prost` / `pbjson` / `aws-lc-*` / `reqwest v0.13`）。
@@ -21,11 +21,7 @@
 #      回归线（`feature-gate-l0.baseline`）。
 #   ③ **RSS 线**：l0 空跑 + 一段合成对话（真 l0 链接，见 `l0-rss-probe/`），
 #      `VmRSS` **≤ 128MB**（§5.4 绝对上限）。
-#   ④ **tiktoken 单例回归**（P0.5）：跑 core 内既有用例
-#      `single_agent::runtime::budget::tests::bpe_table_is_shared_per_tokenizer_name`
-#      ——钉住"同名共享一份表"（两份 o200k = 105MB，单这一项即击穿 128MB）。注意它
-#      **不在 l0 档内**（l0 默认不开 `tokenizer-tiktoken`，§3.4 硬约束 2），故这一条按
-#      `full`（= 测试口径，dev-dep 恒全量）跑，钉的是**行为**而非 L0 产物。
+#   ④ **移除依赖回归**：workspace 全 feature 依赖图不得重新引入已删除的分词依赖。
 #
 # 用法
 #   scripts/ci/feature-gate-l0.sh                # 四项全跑
@@ -162,14 +158,17 @@ else
 fi
 
 echo
-echo "== ④ tiktoken 单例回归（P0.5 的行为线；按 full 跑，见脚本头）=="
-t_out=$(cargo test -p openjiuwen-core --lib --quiet \
-    single_agent::runtime::budget::tests::bpe_table_is_shared_per_tokenizer_name 2>&1)
-if printf '%s' "$t_out" | grep -q "test result: ok"; then
-    printf '%s\n' "$t_out" | grep -E "test result" | sed 's/^/  ✓ /'
+echo "== ④ 已移除分词依赖回归（workspace 全 feature）=="
+if all_graph=$(cargo tree --locked --workspace --all-features -e normal,build,dev --prefix none 2>&1); then
+    if printf '%s\n' "$all_graph" | grep -E '^tiktoken-rs v' >/dev/null; then
+        echo "  ✗ 依赖图重新引入 tiktoken-rs"
+        fail=1
+    else
+        echo "  ✓ workspace 全 feature 依赖图不含 tiktoken-rs"
+    fi
 else
-    echo "  ✗ 用例未通过："
-    printf '%s\n' "$t_out" | tail -12 | sed 's/^/      /'
+    echo "  ✗ 无法读取 workspace 依赖图："
+    printf '%s\n' "$all_graph" | tail -12 | sed 's/^/      /'
     fail=1
 fi
 
