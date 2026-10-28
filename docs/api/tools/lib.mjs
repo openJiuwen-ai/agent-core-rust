@@ -107,10 +107,10 @@ export function mapFile(fp) {
   // 再走下面的 src 内部规则。
   const normalizeCrate = s => s
     .replace(/^crates\/openjiuwen-core\//, 'crates/core/')
-    .replace(/^crates\/openjiuwen-jni\//, 'crates/bindings/jni/')
-    .replace(/^crates\/openjiuwen-napi\//, 'crates/bindings/napi/')
-    .replace(/^crates\/openjiuwen-capi\//, 'crates/bindings/capi/')
-    .replace(/^crates\/openjiuwen-py\//, 'crates/bindings/py/')
+    .replace(/^crates\/openjiuwen-jni\//, 'crates/ffi/jni/')
+    .replace(/^crates\/openjiuwen-napi\//, 'crates/ffi/napi/')
+    .replace(/^crates\/openjiuwen-capi\//, 'crates/ffi/capi/')
+    .replace(/^crates\/openjiuwen-py\//, 'crates/ffi/py/')
     .replace(/^crates\/openjiuwen-harness\//, 'crates/harness/');
   const cands = [normalizeCrate(fp)];
   // 文档里存在省略 crates/core/src/ 前缀的简写

@@ -1249,8 +1249,24 @@ async fn queued_input_during_final_model_is_applied_before_completed_event() {
     assert!(saved.outbox.iter().any(|e| e.kind == "input_pending"));
 }
 
+#[test]
+fn injected_counter_rejects_invalid_request_limits() {
+    use openjiuwen_core::agents::runtime::budget::ByteTokenCounter;
+
+    for (context_tokens, output_tokens) in [(0, 0), (512, 0), (512, 512), (512, 513)] {
+        let result = ReactRuntimeConfig::with_counter(
+            Arc::new(ByteTokenCounter),
+            context_tokens,
+            output_tokens,
+        );
+        assert!(matches!(result, Err(error) if error.kind == ErrorKind::InvalidInput));
+    }
+}
+
 #[tokio::test]
-async fn native_runtime_uses_bpe_tokens_instead_of_character_limit() {
+async fn native_runtime_uses_injected_token_counter_for_messages_and_tools() {
+    use openjiuwen_core::agents::ReActAgentConfig;
+
     let temp = Temp::new();
     let ctx = context(&temp.0);
     let script = ScriptedModel::new(vec![AssistantMessage::new("done")]);
@@ -1260,7 +1276,47 @@ async fn native_runtime_uses_bpe_tokens_instead_of_character_limit() {
         Arc::new(AtomicUsize::new(0)),
         false,
     );
-    a.config = ReactRuntimeConfig::for_model("gpt-4", 512, 100).unwrap();
+    let model = script.clone();
+    a.set_agent_factory(Arc::new(move |ctx: &ToolExecutionContext| {
+        let mut agent = ReActAgent::with_config(
+            AgentCard::new(&ctx.identity.agent_id, "test", ""),
+            ReActAgentConfig {
+                model_name: "fixture".into(),
+                ..Default::default()
+            },
+        );
+        agent.set_llm(Some(Model::with_client(
+            Box::new(model.clone()),
+            ModelClientConfig::new("OpenAI", "fixture", "http://localhost"),
+            None,
+        )));
+        Ok(agent)
+    }));
+    // Fixture counter: whitespace counts distinguish tokens from byte length.
+    // Production callers supply their model's tokenizer and framing rules.
+    struct FixtureCounter {
+        messages: AtomicUsize,
+        tools: AtomicUsize,
+    }
+    impl openjiuwen_core::context::TokenCounter for FixtureCounter {
+        fn count(&self, text: &str, model: &str) -> u32 {
+            assert_eq!(model, "fixture");
+            text.split_whitespace().count() as u32
+        }
+        fn count_messages(&self, messages: &[BaseMessage], model: &str) -> u32 {
+            self.messages.fetch_add(1, Ordering::SeqCst);
+            self.count(&serde_json::to_string(messages).unwrap(), model) + 16
+        }
+        fn count_tools(&self, tools: &[ToolInfo], model: &str) -> u32 {
+            self.tools.fetch_add(1, Ordering::SeqCst);
+            self.count(&serde_json::to_string(tools).unwrap(), model) + 32
+        }
+    }
+    let counter = Arc::new(FixtureCounter {
+        messages: AtomicUsize::new(0),
+        tools: AtomicUsize::new(0),
+    });
+    a.config = ReactRuntimeConfig::with_counter(counter.clone(), 512, 100).unwrap();
     let query = "hello ".repeat(200);
     assert!(query.len() > 512);
     let done = a
@@ -1271,6 +1327,8 @@ async fn native_runtime_uses_bpe_tokens_instead_of_character_limit() {
         .unwrap();
     assert_eq!(done.state, RunState::Completed);
     assert_eq!(script.requests.lock().unwrap().len(), 1);
+    assert!(counter.messages.load(Ordering::SeqCst) > 0);
+    assert!(counter.tools.load(Ordering::SeqCst) > 0);
 }
 
 #[tokio::test]

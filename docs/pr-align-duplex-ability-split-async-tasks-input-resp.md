@@ -7,8 +7,8 @@
 | Commit | 范围 | 体量 |
 |---|---|---|
 | `91c5a27` | `crates/core/src/**`(duplexagent + single_agent) | +1221 / -943(25 文件) |
-| `a988dc4` | `crates/bindings/jni/java/**`(duplexagent) | +51 / -7(3 文件) |
-| `a3d2a83` | `crates/bindings/jni/src/**` | 2 文件(过桥字段对齐) |
+| `a988dc4` | `crates/ffi/jni/java/**`(duplexagent) | +51 / -7(3 文件) |
+| `a3d2a83` | `crates/ffi/jni/src/**` | 2 文件(过桥字段对齐) |
 
 三个 commit 是一件事的三层:内核(91c5a27)先落地能力拆分与 rail;JNI Java 侧(a988dc4)做 API 形状镜像并移除占位告警;JNI Rust 过桥(a3d2a83)把会话/发布路径对齐成 delegation rails 需要的 `TaskScopedAgentSessionApi`。
 
