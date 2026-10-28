@@ -106,12 +106,12 @@ impl RedisBackend for RealRedisBackend {
             .get_async_connection()
             .await
             .map_err(|e| BackendError::Redis(e.to_string()))?;
-        // SET key value NX → returns Some(()) if set, None if key existed.
-        let res: Option<()> = conn
+        // SETNX returns integer 1/0, unlike SET ... NX's OK/nil response.
+        let res: bool = conn
             .set_nx(key, value)
             .await
             .map_err(|e| BackendError::Redis(e.to_string()))?;
-        Ok(res.is_some())
+        Ok(res)
     }
 
     async fn get(&self, key: &str) -> Result<Option<String>, BackendError> {
@@ -181,5 +181,49 @@ impl RedisBackend for RealRedisBackend {
             cursor = next_cursor;
         }
         Ok(out)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Run against a disposable Redis instance, e.g.:
+    /// REDIS_TEST_URL=redis://127.0.0.1:6379/ cargo test -p openjiuwen-core real_redis_round_trip -- --ignored
+    #[tokio::test]
+    #[ignore = "requires a Redis instance configured via REDIS_TEST_URL"]
+    async fn real_redis_round_trip() {
+        let url = std::env::var("REDIS_TEST_URL").expect("set REDIS_TEST_URL");
+        let backend = RealRedisBackend::new(redis::Client::open(url).unwrap());
+        let prefix = format!("openjiuwen-test:{}:", uuid::Uuid::new_v4());
+        let first = format!("{prefix}a");
+        let second = format!("{prefix}b");
+
+        assert_eq!(backend.get(&first).await.unwrap(), None);
+        backend.set(&first, "one").await.unwrap();
+        assert_eq!(backend.get(&first).await.unwrap().as_deref(), Some("one"));
+        backend.set(&first, "two").await.unwrap();
+        assert!(backend.set_nx(&second, "three").await.unwrap());
+        let duplicate = backend.set_nx(&second, "overwrite").await.unwrap();
+        let unchanged = backend.get(&second).await.unwrap();
+        let mut values = backend.scan_prefix(&prefix).await.unwrap();
+        values.sort();
+        backend.del(&first).await.unwrap();
+        backend.del(&second).await.unwrap();
+
+        assert!(
+            !duplicate,
+            "an existing key must not be reported as created"
+        );
+        assert_eq!(unchanged.as_deref(), Some("three"));
+        assert_eq!(
+            values,
+            vec![
+                (first.clone(), "two".into()),
+                (second.clone(), "three".into())
+            ]
+        );
+        assert_eq!(backend.get(&first).await.unwrap(), None);
+        assert_eq!(backend.get(&second).await.unwrap(), None);
     }
 }
