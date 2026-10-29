@@ -90,6 +90,11 @@ impl SqliteDbStore {
     /// the mode is logged and the connection still runs statements.
     pub fn open(path: &str) -> Result<Self, BaseError> {
         let conn = Connection::open(path).map_err(sql_error)?;
+        // The long-term-memory engine opens this store and `SqliteKVStore`
+        // against the same file, each with its own connection. Retry a locked
+        // writer for a few seconds instead of failing the operation at once.
+        conn.busy_timeout(std::time::Duration::from_secs(5))
+            .map_err(sql_error)?;
         // `PRAGMA journal_mode=WAL` returns the mode it settled on, so it is a
         // query rather than an `execute` (rusqlite rejects row-returning
         // statements in `execute`).
@@ -443,6 +448,13 @@ mod tests {
             .await
             .expect("query");
         assert_eq!(rows[0].get_text("journal_mode"), Some("wal"));
+
+        // A writer must retry for a few seconds before reporting a lock.
+        let rows = store
+            .query("PRAGMA busy_timeout", &[])
+            .await
+            .expect("query");
+        assert_eq!(rows[0].get("timeout").and_then(DbValue::as_integer), Some(5000));
 
         cleanup(&path);
     }

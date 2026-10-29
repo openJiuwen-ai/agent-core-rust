@@ -38,6 +38,13 @@ use super::base::{BaseKVStore, KVStoreProvider, StoreError};
 use super::pipeline::{KvOp, KvPipelineExecutor, KvStorePipeline};
 use super::value::RedisValue;
 
+/// How long a writer waits for another process's lock before reporting
+/// `database is locked`. Matches `SqliteDbStore::open`; the long-term-memory
+/// engine opens both stores against the same file, so a slow writer in one
+/// connection must not fail an unrelated write immediately (D9 second line of
+/// defense).
+const BUSY_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(5);
+
 /// SQLite-backed `BaseKVStore`. Owns one connection guarded by a `Mutex`.
 ///
 /// Schema: `kv(key TEXT PRIMARY KEY, value BLOB)`. `CREATE TABLE IF NOT EXISTS`
@@ -53,6 +60,26 @@ impl SqliteKVStore {
     pub fn new(db_path: &str) -> Result<Self, StoreError> {
         let conn = Connection::open(db_path)
             .map_err(|e| StoreError::operation("open", format!("sqlite open {db_path}: {e}")))?;
+        conn.busy_timeout(BUSY_TIMEOUT).map_err(|e| {
+            StoreError::operation(
+                "busy_timeout",
+                format!("sqlite busy_timeout {db_path}: {e}"),
+            )
+        })?;
+        // WAL lets readers proceed while a writer holds the lock. `:memory:`
+        // and read-only files refuse it — keep the connection either way, as
+        // `SqliteDbStore::open` does.
+        match conn.query_row("PRAGMA journal_mode=WAL", [], |row| row.get::<_, String>(0)) {
+            Ok(mode) if mode.eq_ignore_ascii_case("wal") => {}
+            Ok(mode) => log::debug!(
+                "SqliteKVStore: {db_path} kept journal_mode={mode}, not wal; \
+                 concurrent readers and the single writer will serialize"
+            ),
+            Err(error) => log::warn!(
+                "SqliteKVStore: could not set journal_mode=WAL on {db_path}: {error}; \
+                 continuing with the default journal"
+            ),
+        }
         conn.execute(
             "CREATE TABLE IF NOT EXISTS kv (key TEXT PRIMARY KEY, value BLOB)",
             [],
@@ -553,5 +580,70 @@ mod tests {
         let s = SqliteKVStore::new(path.to_str().unwrap()).unwrap();
         assert_eq!(s.get("k").unwrap(), RedisValue::String("persisted".into()));
         let _ = std::fs::remove_file(&path);
+    }
+
+    /// A per-test database path plus a remover that also drops the WAL side
+    /// files.
+    fn temp_db(tag: &str) -> std::path::PathBuf {
+        std::env::temp_dir().join(format!(
+            "jiuwen_kv_{}_{}.db",
+            std::process::id(),
+            tag
+        ))
+    }
+
+    fn cleanup(path: &std::path::Path) {
+        for suffix in ["", "-wal", "-shm"] {
+            let mut side = path.as_os_str().to_os_string();
+            side.push(suffix);
+            let _ = std::fs::remove_file(std::path::PathBuf::from(side));
+        }
+    }
+
+    #[test]
+    fn file_backed_store_uses_wal_and_busy_timeout() {
+        let path = temp_db("wal_timeout");
+        cleanup(&path);
+        let store = SqliteKVStore::new(path.to_str().unwrap()).unwrap();
+        let conn = store.conn.lock().unwrap();
+        let mode: String = conn
+            .query_row("PRAGMA journal_mode", [], |row| row.get(0))
+            .unwrap();
+        assert_eq!(mode.to_ascii_lowercase(), "wal");
+        let timeout: i64 = conn
+            .query_row("PRAGMA busy_timeout", [], |row| row.get(0))
+            .unwrap();
+        assert_eq!(timeout, BUSY_TIMEOUT.as_millis() as i64);
+        drop(conn);
+        drop(store);
+        cleanup(&path);
+    }
+
+    #[test]
+    fn a_locked_writer_waits_instead_of_failing() {
+        let path = temp_db("busy_retry");
+        cleanup(&path);
+        let path_str = path.to_str().unwrap();
+        let writer = SqliteKVStore::new(path_str).unwrap();
+        let reader = SqliteKVStore::new(path_str).unwrap();
+
+        // Hold the write lock briefly on another connection. Without
+        // busy_timeout the second store's `set` fails immediately with
+        // "database is locked"; with it, the write waits and succeeds.
+        let handle = std::thread::spawn(move || {
+            let conn = writer.conn.lock().unwrap();
+            conn.execute_batch("BEGIN IMMEDIATE").expect("begin");
+            std::thread::sleep(std::time::Duration::from_millis(150));
+            conn.execute_batch("COMMIT").expect("commit");
+        });
+        std::thread::sleep(std::time::Duration::from_millis(20));
+
+        reader
+            .set("k", &RedisValue::String("v".into()))
+            .expect("second writer waits for the lock instead of failing");
+        handle.join().expect("writer thread");
+
+        assert_eq!(reader.get("k").unwrap(), RedisValue::String("v".into()));
+        cleanup(&path);
     }
 }
