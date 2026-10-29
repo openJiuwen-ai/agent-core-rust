@@ -11,8 +11,8 @@
 //    `remoteclient` 是一包两面的 Java 镜像（`com.openjiuwen.core.runner.drunner.remoteclient`）：
 //      · **A2A 半边**（`mod.rs` 的 `A2aRemoteClient` 一族 + `a2a_capable_remote_agent` /
 //        `streaming_remote_agent` / `remote_agent_registry` 三文件）——SDK 落点，
-//        随 **`a2a_remote`**（2026-10-28 起从 `duplex_agent` 拆出独立刀：消费方为
-//        `duplex_agent`（闭包透传）与 `react_agent` 组合场景，见 §2 规则二 2026-10-28 扩展）；
+//        随 **`a2a_remote`**（独立刀：消费方为 `duplex_agent`（闭包透传）
+//        与 `react_agent` 组合场景）；
 //      · **MQ 半边**（`mq_remote_client.rs`）——零 `crate::a2a`、只用 `dmq`，随 **`runner`**；
 //      · 两者之间的**共享抽象**（`ProtocolEnum` / `RemoteClientConfig` / `RemoteClient` /
 //        `RemoteClientProvider` / `RemoteClientFactory` / `RemoteStreamFrame` /
@@ -45,9 +45,9 @@ pub use remoteclient::{
     A2aTransportProvider, ResolvedTransport, StreamingRemoteAgent,
 };
 
-// 方案一线 A/C 增量：远端 A2A attach/detach 入口（线 A，供 capi 薄封装调用）与
-// Card 适配、ability 生命周期 hook（线 C；expose/remove 入口在 duplexagent 侧
-// —— 单向依赖规则禁止本模块回指 duplexagent）。A2A 半边，随 `a2a_remote`。
+// 远端 A2A 接入增量：attach/detach 入口（供 capi 薄封装调用）与 Card 适配、
+// ability 生命周期 hook（expose/remove 入口在 duplexagent 侧——单向依赖
+// 规则禁止本模块回指 duplexagent）。A2A 半边，随 `a2a_remote`。
 #[cfg(feature = "a2a_remote")]
 pub use remoteclient::{
     attach_remote_a2a_agent, attached_agent_id_by_device, attached_remote_agent_ids,

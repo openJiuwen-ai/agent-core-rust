@@ -51,7 +51,7 @@ default = ["max_level_debug", "full"]
 react_agent = ["openjiuwen-core/react_agent"]
 tools = ["openjiuwen-core/tools"]
 workflow = ["openjiuwen-core/workflow"]
-# A2A/duplex 刀（方案一线 A/B/C 接入面）：`a2a_client` / `a2a_server` /
+# A2A/duplex 刀（A2A 接入面）：`a2a_client` / `a2a_server` /
 # `a2a_ability` / `a2a_message` / `duplex_agent` 五模块，依赖 core 的
 # `duplex_agent` 刀（remote_agent_access A2A 半边 + duplexagent + a2a server）。
 duplex_agent = ["openjiuwen-core/duplex_agent"]

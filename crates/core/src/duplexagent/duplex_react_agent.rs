@@ -660,7 +660,7 @@ impl DuplexReActAgent {
         self.duplex_ability_manager.remove_tool_shared(name)
     }
 
-    /// `&self` exposure entries for 方案一线 C remote-agent cards — same
+    /// `&self` exposure entries for late remote-agent cards — same
     /// `Arc::get_mut` impedance as [`Self::add_tool_shared`]. The card lands in
     /// the ability manager's shared agent-card inbox, which (unlike the tool
     /// inbox) is bridged into dispatch: `Ability::Agent(card)` resolves

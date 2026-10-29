@@ -447,6 +447,18 @@ pub fn map_react_schema(
             v
         }
         "error" => vec![task_state(TaskState::Failed, task_id, context_id)],
+        "tool_result" => {
+            // Photo-bearing tool results (camera): lift the relative
+            // photo_url into a structured data-part artifact — the react
+            // counterpart of the controller path's
+            // `tool_result_photo_artifact` (same extraction: the payload
+            // carries `tool_result` as a stringified JSON result). Non-photo
+            // tool results keep the dropped-chunk behavior (tool detail
+            // belongs to the agent's own context, not the A2A wire).
+            photo_url_from_tool_result(&schema.payload)
+                .map(|url| vec![photo_artifact_update(&url, task_id, context_id)])
+                .unwrap_or_default()
+        }
         _ => {
             // No `type_` signal — settle purely on `result_type` (covers the
             // `delegation_progress` and `input_required` chunks the react loop
@@ -1299,6 +1311,46 @@ mod tests {
             "llm_output delta must emit one artifact, not settle"
         );
         assert!(matches!(&rs[0], StreamResponse::ArtifactUpdate(_)));
+    }
+
+    /// React-path photo lift: a camera `tool_result` frame
+    /// must produce the structured photo data-part artifact — the react
+    /// counterpart of the controller-path `tool_result_photo_artifact`.
+    #[test]
+    fn map_react_tool_result_photo_yields_data_artifact() {
+        let schema = OutputSchema::new(
+            "tool_result",
+            0,
+            json!({
+                "tool_name": "camera",
+                "tool_result": "{\"photo_path\":\"/data/local/tmp/x.jpg\",\"status\":\"ok\",\"photo_url\":\"/photos/x.jpg\"}",
+            }),
+        );
+        let rs = map_react_schema(&schema, "t1", "c1");
+        assert_eq!(rs.len(), 1, "photo-bearing tool result lifts one artifact");
+        match &rs[0] {
+            StreamResponse::ArtifactUpdate(ev) => {
+                assert_eq!(ev.artifact.artifact_id, "photo");
+                assert_eq!(ev.artifact.parts.len(), 1);
+            }
+            other => panic!("expected ArtifactUpdate, got {other:?}"),
+        }
+    }
+
+    /// Non-photo react tool results stay unsurfaced (same dropped-chunk
+    /// behavior as the controller path).
+    #[test]
+    fn map_react_tool_result_without_photo_stays_dropped() {
+        let schema = OutputSchema::new(
+            "tool_result",
+            0,
+            json!({
+                "tool_name": "torch",
+                "tool_result": "{\"ok\":true,\"supported\":true,\"mode\":\"off\"}",
+            }),
+        );
+        let rs = map_react_schema(&schema, "t1", "c1");
+        assert!(rs.is_empty(), "non-photo tool result must not surface");
     }
 
     #[test]

@@ -128,8 +128,8 @@ pub(crate) async fn invoke_tools(
             // tool results loop-internal, so the photo URL could never cross
             // the A2A boundary (the server mapper lifts it into a structured
             // data artifact) nor reach the SA pump (convert.rs resolves
-            // [photo:N] placeholders from it). Marker-gated: other tools keep
-            // the previous no-frame behavior.
+            // [photo:N] placeholders from it). Marker-gated so unrelated
+            // tools stay loop-internal.
             if preview_text.contains("/photos/") {
                 if let Some(session) = session {
                     let args: serde_json::Value =

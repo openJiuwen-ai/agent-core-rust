@@ -446,14 +446,14 @@ int main(int argc, char** argv) {
         invoke_options.timeout_ms = 0;  // no capi-side timeout
         std::cout << "[6] caller stream: " << query << '\n';
         openjiuwen_duplex_agent_stream* stream = nullptr;
-        if (openjiuwen_duplex_agent_stream(caller, json_view(inputs), &invoke_options, &stream,
+        if (openjiuwen_duplex_agent_stream_start(caller, json_view(inputs), &invoke_options, &stream,
                                            &error.inner) == OPENJIUWEN_STATUS_OK) {
             if (!drive_duplex_stream(stream, error)) {
                 ++failures;
             }
             openjiuwen_duplex_agent_stream_free(stream);
         } else {
-            error.print("openjiuwen_duplex_agent_stream");
+            error.print("openjiuwen_duplex_agent_stream_start");
             ++failures;
         }
     } else {

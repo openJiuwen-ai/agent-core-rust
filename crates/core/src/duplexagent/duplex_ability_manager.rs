@@ -300,15 +300,15 @@ impl DuplexAbilityManager {
         shared.remove(name).is_some()
     }
 
-    /// `&self` variant of [`Self::add_agent`] for 方案一线 C (remote-agent
-    /// ability exposure after the agent is `Arc`-shared). Mirrors
+    /// `&self` variant of [`Self::add_agent`] for late remote-agent exposure
+    /// (the agent is `Arc`-shared by then). Mirrors
     /// [`Self::add_tool_shared`]'s inbox pattern, but agent cards are bridged
     /// into dispatch too: [`Self::get_ability`] consults this inbox so the
     /// `Ability::Agent` branch can drive the direct A2A path.
     pub fn add_agent_shared(&self, card: AgentCard) {
-        // 方案一线 C remote exposure rides the upstream agent-card registry
-        // (duplex supervisor mode): same `&self` late-registration seam, keyed
-        // by card id like [`Self::add_agent_card`]. Idempotent refresh is
+        // Remote-agent exposure rides the agent-card registry (duplex
+        // supervisor mode): same `&self` late-registration seam, keyed by card
+        // id like [`Self::add_agent_card`]. Idempotent refresh is
         // remove-then-add by the caller (capi exposure orchestration).
         let key = card.id().to_string();
         let mut cards = self
@@ -353,9 +353,9 @@ impl DuplexAbilityManager {
     }
     pub fn get_ability(&self, name: &str) -> Option<Ability> {
         // The construction-time base registry wins; late-registered agent
-        // cards (supervisor P2P workers + 方案一线 C remote exposure) are the
+        // cards (supervisor P2P workers + exposed remote agents) are the
         // fallback so dispatch reaches the `Ability::Agent` branch for them.
-        // The registry is id-keyed (upstream `add_agent_card`) while the LLM
+        // The registry is id-keyed ([`Self::add_agent_card`]) while the LLM
         // calls by card name, so match either form.
         self.base.get_ability(name).or_else(|| {
             let cards = self
@@ -368,6 +368,23 @@ impl DuplexAbilityManager {
                 .cloned()
                 .map(Ability::Agent)
         })
+        // Late-registered local tool cards (shared inbox) project the same
+        // way: dispatch resolves the instance through the resource manager
+        // by the card's id/name (see `invoke_registered_tool`), so the card
+        // alone closes the loop.
+        .or_else(|| self.late_tool_ability(name))
+    }
+
+    /// Schema-only projection of a late-registered local tool (the
+    /// `shared_tool_cards` inbox). The instance is not carried here — it
+    /// lives in the process-global resource manager.
+    fn late_tool_ability(&self, name: &str) -> Option<Ability> {
+        self.shared_tool_cards
+            .lock()
+            .expect("shared_tool_cards lock poisoned")
+            .get(name)
+            .cloned()
+            .map(Ability::Tool)
     }
     pub fn list_all(&self) -> Vec<Ability> {
         self.base.list_all()
@@ -638,14 +655,13 @@ impl DuplexAbilityManager {
         let tool_args = parse_tool_args(&tool_call.arguments);
         // Ability resolution order (all inboxes): construction-time base
         // registry → late-registered agent cards (supervisor P2P workers +
-        // 方案一线 C remote exposure: `Ability::Agent` → the adapter's
+        // exposed remote agents: `Ability::Agent` → the adapter's
         // direct-drive A2A branch — WITHOUT this the tool falls into the
         // MCP/resource_mgr fallback and the call never leaves the local
         // machine) → late-registered local tool cards (`Ability::Tool` →
         // resource_mgr instance). The duplex `get_ability` override must be
-        // the resolver here; going straight to `self.base.get_ability` (the
-        // upstream seam shape) silently bypasses them — the demo regression
-        // found while rebasing onto the !65 duplex-runtime merge.
+        // the resolver here; going straight to `self.base.get_ability`
+        // silently bypasses every late-registered card.
         let ability = self.get_ability(&tool_name);
         self.mcp_tool_adapter
             .execute_single_tool_call(
@@ -769,8 +785,8 @@ impl AbilityManager for DuplexAbilityManager {
             }
         }
         {
-            // Agent cards (duplex supervisor mode + 方案一线 C remote exposure
-            // both register here; empty by default).
+            // Agent cards (duplex supervisor mode + remote exposure both
+            // register here; empty by default).
             let cards = self
                 .agent_cards
                 .lock()
@@ -1010,7 +1026,7 @@ mod tests {
         assert!(m.list_tool_info().is_empty());
     }
 
-    /// 线 C: the shared agent-card inbox is bridged both ways — projected into
+    /// The shared agent-card inbox is bridged both ways — projected into
     /// `list_tool_info` (LLM visibility) and resolved by `get_ability` (the
     /// `Ability::Agent` dispatch branch), with the base registry winning on a
     /// key collision.
@@ -1556,13 +1572,13 @@ mod tests {
 
     #[test]
     fn late_agent_card_resolves_as_ability_agent() {
-        // 方案一线 C: expose 把远端 card 经 add_agent_shared 放进
-        // agent_cards 注册表（upstream 的 supervisor 卡注册表，key =
-        // card.id()；LLM 按卡名调用，get_ability 双匹配）。
-        // dispatch_with_kwargs 经 get_ability 解析到 Ability::Agent 后才
-        // 走 adapter 的 A2A 直接驱动分支——此前 dispatch 只查 base +
-        // tool 收件箱，远端调用掉进 MCP/resource_mgr 兜底，报
-        // "Ability not found in resource_mgr"，请求从未出网。
+        // Expose puts a remote card into the agent_cards registry via
+        // add_agent_shared (key = card.id(); the LLM calls by card name, so
+        // get_ability matches both). dispatch_with_kwargs must resolve it as
+        // Ability::Agent through get_ability to reach the adapter's A2A
+        // direct-drive branch — a card that misses that resolution falls into
+        // the MCP/resource_mgr fallback and the call never leaves the local
+        // machine.
         let manager = DuplexAbilityManager::new();
         assert!(manager.get_ability("Jiuwen Camera Agent-agent").is_none());
 

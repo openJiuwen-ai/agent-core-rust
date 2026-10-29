@@ -32,6 +32,7 @@ mod agent_delegate;
 mod duplex_agent;
 mod interaction;
 mod model_provider;
+mod platform_logger;
 mod runtime;
 mod trace;
 
@@ -178,6 +179,10 @@ pub unsafe extern "C" fn openjiuwen_runtime_new(
     error: *mut OpenJiuwenError,
 ) -> i32 {
     boundary(error, || {
+        // 进程级日志后端（SA 场景的第一个 Rust 调用）：安装后 core/capi/
+        // bridge 的所有 log:: 输出进入 hilog（OHOS）或 stderr（桌面）。
+        // 幂等；见 platform_logger 模块文档。
+        platform_logger::install();
         let output = output
             .as_mut()
             .ok_or_else(|| invalid("runtime output is null"))?;
@@ -241,10 +246,19 @@ pub unsafe extern "C" fn openjiuwen_react_agent_new(
         // executor's third resolution arm and the expose/remove react C ABI
         // both look the agent up by this public id. The registered handle IS
         // the per-agent execution lock the invoke path uses — one lock, shared
-        // through the registry.
-        let (_, handle) =
-            openjiuwen_core::duplexagent::agent_registry::register_react_agent(&id, agent)
-                .map_err(|_| invalid("react agent id already registered"))?;
+        // through the registry. The registry module physically lives under
+        // `duplexagent` (rides the duplex_agent feature); without that feature
+        // there is no A2A consumer to resolve this agent, so the registration
+        // — and the registry sharing — is compiled out and the handle stays
+        // private to this capi wrapper.
+        #[cfg(feature = "duplex_agent")]
+        let (_, handle) = {
+            use openjiuwen_core::agents::agent_registry::register_react_agent;
+            register_react_agent(&id, agent)
+                .map_err(|_| invalid("react agent id already registered"))?
+        };
+        #[cfg(not(feature = "duplex_agent"))]
+        let handle = std::sync::Arc::new(tokio::sync::Mutex::new(agent));
         *output = Box::into_raw(Box::new(OpenJiuwenReactAgent {
             runtime: runtime.inner.clone(),
             agent: handle,
@@ -2288,7 +2302,7 @@ pub unsafe extern "C" fn openjiuwen_duplex_agent_invoke(
 
 #[cfg(feature = "duplex_agent")]
 #[no_mangle]
-pub unsafe extern "C" fn openjiuwen_duplex_agent_stream(
+pub unsafe extern "C" fn openjiuwen_duplex_agent_stream_start(
     agent: *mut OpenJiuwenDuplexAgent,
     inputs: OpenJiuwenJsonView,
     options: *const OpenJiuwenInvokeOptions,
@@ -2394,7 +2408,7 @@ pub unsafe extern "C" fn openjiuwen_duplex_agent_stream_free(
 }
 
 // ---------------------------------------------------------------------------
-// A2A server (SoftBus + HTTP A2A 方案一, 线 B)
+// A2A server (SoftBus + HTTP A2A)
 //
 // Thin wrapper over the core axum A2A server: `new` validates/stores config,
 // `start` spawns the serve task on the shared runtime, `stop` signals graceful
@@ -2467,7 +2481,7 @@ pub unsafe extern "C" fn openjiuwen_a2a_server_free(server: *mut OpenJiuwenA2aSe
 }
 
 // ---------------------------------------------------------------------------
-// A2A client (线 B): the opaque handle is a config carrier — `new` parses +
+// A2A client: the opaque handle is a config carrier — `new` parses +
 // validates + stores the attach config (no network, no registry), `attach`
 // runs the core attach flow with the stored config, `free` releases the
 // handle only (never detaches; see the header). detach/discover_card stay
@@ -2568,7 +2582,7 @@ pub unsafe extern "C" fn openjiuwen_a2a_client_discover_card(
 }
 
 // ---------------------------------------------------------------------------
-// A2A remote ability exposure (方案一线 C)
+// A2A remote ability exposure
 //
 // Handle-less wrappers over the core expose/remove entries: `local_agent_id`
 // must name an agent already registered in the duplex registry (created via
@@ -2626,7 +2640,7 @@ pub unsafe extern "C" fn openjiuwen_a2a_remove_ability(
     })
 }
 
-// react 变体（方案六 §3/§4-c）：挂载目标为 react agent registry。任务间
+// react 变体：挂载目标为 react agent registry。任务间
 // 挂载语义——fire-and-forget（spawn 拿执行锁后走现有 `&mut` 注册方法），
 // 不阻塞调用线程；detachment 摘卡由宿主在 detach/offline 编排里显式调用
 // `openjiuwen_a2a_remove_react_ability`。

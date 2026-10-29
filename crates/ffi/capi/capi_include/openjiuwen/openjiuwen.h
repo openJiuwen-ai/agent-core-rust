@@ -331,7 +331,7 @@ OPENJIUWEN_API openjiuwen_status openjiuwen_duplex_agent_invoke(
     const openjiuwen_invoke_options* options,
     openjiuwen_owned_json* output,
     openjiuwen_error* error);
-OPENJIUWEN_API openjiuwen_status openjiuwen_duplex_agent_stream(
+OPENJIUWEN_API openjiuwen_status openjiuwen_duplex_agent_stream_start(
     openjiuwen_duplex_agent* agent,
     openjiuwen_json_view inputs,
     const openjiuwen_invoke_options* options,
@@ -738,7 +738,7 @@ OPENJIUWEN_API openjiuwen_status openjiuwen_workflow_run_stream(
     openjiuwen_owned_json* output,
     openjiuwen_error* error);
 
-/* ---- A2A server (SoftBus + HTTP A2A 方案一, 线 B) ----
+/* ---- A2A server (SoftBus + HTTP A2A) ----
  *
  * Threading: all four functions run on the calling thread; internally the
  * serve task lives on a process-shared tokio runtime. `stop`/`free` BLOCK the
@@ -777,7 +777,7 @@ OPENJIUWEN_API openjiuwen_status openjiuwen_a2a_server_stop(
     openjiuwen_error* error);
 OPENJIUWEN_API void openjiuwen_a2a_server_free(openjiuwen_a2a_server* server);
 
-/* ---- A2A client (线 B) ----
+/* ---- A2A client ----
  *
  * The opaque client handle is a CONFIG CARRIER: `new` parses + validates +
  * stores the attach config without touching the network or any registry;
@@ -839,7 +839,7 @@ OPENJIUWEN_API openjiuwen_status openjiuwen_a2a_client_discover_card(
  * outlives the handle; call openjiuwen_a2a_client_detach to remove it. */
 OPENJIUWEN_API void openjiuwen_a2a_client_free(openjiuwen_a2a_client* client);
 
-/* ---- A2A remote ability exposure (方案一线 C) ----
+/* ---- A2A remote ability exposure ----
  *
  * Threading: both functions BLOCK the calling thread until the core call
  * returns; the same no-runtime-worker-thread rule as the A2A server/client
@@ -865,7 +865,7 @@ OPENJIUWEN_API openjiuwen_status openjiuwen_a2a_remove_ability(
     openjiuwen_string_view remote_agent_id,
     openjiuwen_error* error);
 
-/* react variants (方案六 §3/§4-c): same contract as the two entries above,
+/* react variants: same contract as the two entries above,
  * but the mount target is the react agent registry (agents created via
  * openjiuwen_react_agent_new). Mounting is fire-and-forget with the
  * per-agent execution lock: it completes immediately between tasks and

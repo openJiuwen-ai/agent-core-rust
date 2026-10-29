@@ -9,7 +9,5 @@
 
 pub mod duplex_mcp_tool_adapter;
 pub mod remote_a2a_tool_executor;
-/// 方案一线 C: remote A2A ability exposure on local duplex agents (no Java gold).
-pub mod remote_ability_exposure;
 pub mod tool_call_json_support;
 pub mod tool_info_list_support;

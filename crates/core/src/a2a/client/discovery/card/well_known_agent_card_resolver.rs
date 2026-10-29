@@ -274,8 +274,8 @@ mod tests {
 
     #[test]
     fn card_url_strips_jsonrpc_path_from_base() {
-        // Regression: the SA attach config carries the full JSON-RPC URL as
-        // the endpoint; the card fetch must strip that path before joining.
+        // The SA attach config carries the full JSON-RPC URL as the endpoint;
+        // the card fetch must strip that path before joining.
         assert_eq!(
             card_url("http://host:8083/a2a/jsonrpc/", "/.well-known/agent-card.json"),
             "http://host:8083/.well-known/agent-card.json"

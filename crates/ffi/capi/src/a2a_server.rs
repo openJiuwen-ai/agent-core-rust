@@ -16,7 +16,7 @@ use std::sync::Mutex;
 use tokio::sync::oneshot;
 use tokio::task::JoinHandle;
 
-use openjiuwen_core::a2a::executor::RustA2aExecutor;
+use openjiuwen_core::a2a::server::RustA2aExecutor;
 use openjiuwen_core::a2a::server::{build_card_from_json, serve_with_shutdown};
 
 use crate::runtime::shared_runtime;

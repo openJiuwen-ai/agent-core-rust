@@ -15,10 +15,10 @@
 //!   [`mq_remote_client`]
 //! - the agent registry (JNI-side `register_remote_agent` / `get_remote_agent`
 //!   bridge) lives in [`remote_agent_registry`]
-//! - [`attach`]: unified remote A2A attach/detach entry (SoftBus + HTTP A2A
-//!   方案一 §4.3 minimal cut; no Java gold)
+//! - [`attach`]: unified remote A2A attach/detach entry (SoftBus discovery +
+//!   HTTP A2A; no Java counterpart)
 //! - [`card_adapter`]: remote A2A Agent Card → core `AgentCard` metadata
-//!   adapter (方案一线 C; no Java gold)
+//!   adapter (no Java counterpart)
 
 // —— 2026-10-14（P7b）：本模块**两半分属两把刀**（§8-12）。
 //    A2A 半边（本文件下半 + 下表三文件）随 `a2a_remote`；MQ 半边随 `runner`；

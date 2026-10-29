@@ -9,18 +9,19 @@
 
 use std::sync::{mpsc, Arc};
 
-use openjiuwen_core::agents::ReActAgentConfig;
+use openjiuwen_core::agents::ReActConfig;
 use openjiuwen_core::context::ContextEngineConfig;
 use openjiuwen_core::duplexagent::agent_registry;
-use openjiuwen_core::duplexagent::duplex_react_agent::DuplexReActAgent;
-use openjiuwen_core::duplexagent::react::react_runtime_config::ReactRuntimeConfig;
+use openjiuwen_core::duplexagent::DuplexReActAgent;
+use openjiuwen_core::duplexagent::react::ReactRuntimeConfig;
 use openjiuwen_core::session::{create_agent_session, StreamMode};
 
 use crate::abi::{
     json_from_view, string_from_view, OpenJiuwenAgentCard, OpenJiuwenInvokeOptions,
-    OpenJiuwenStreamEventType,
+    OpenJiuwenStreamEventType, OpenJiuwenToolCard, OpenJiuwenToolCallbacks,
 };
-use crate::agent::{build_agent_card, StreamMessage};
+use crate::agent::{build_agent_card, build_tool_card, StreamMessage};
+use crate::callback_tool::CallbackTool;
 use crate::runtime::RuntimeInner;
 
 pub struct OpenJiuwenDuplexAgent {
@@ -43,7 +44,7 @@ impl Drop for OpenJiuwenDuplexAgentStream {
 
 /// Parsed duplex-agent configuration from the JSON blob.
 struct DuplexConfig {
-    react_config: ReActAgentConfig,
+    react_config: ReActConfig,
     system_prompt: String,
     llm_streaming: bool,
     context_engine_config: Option<ContextEngineConfig>,
@@ -53,7 +54,7 @@ struct DuplexConfig {
 ///
 /// Supported keys (all optional unless noted):
 /// - `model_provider` / `api_key` / `api_base` / `model_name` — model client
-///   settings forwarded to `ReActAgentConfig::configure_model_client`.
+///   settings forwarded to `ReActConfig::configure_model_client`.
 /// - `verify_ssl` — boolean, default `true`.
 /// - `system_prompt` — string, default `""`.
 /// - `max_iterations` — u32, default `5` (core default).
@@ -61,7 +62,7 @@ struct DuplexConfig {
 /// - `context_engine` — object, parsed as `ContextEngineConfig`.
 fn parse_duplex_config(config: serde_json::Value) -> Result<DuplexConfig, String> {
     if config.is_null() {
-        let mut react_config = ReActAgentConfig::new();
+        let mut react_config = ReActConfig::new();
         react_config.configure_model_client("", "", "", "", true);
         return Ok(DuplexConfig {
             react_config,
@@ -115,7 +116,7 @@ fn parse_duplex_config(config: serde_json::Value) -> Result<DuplexConfig, String
         _ => None,
     };
 
-    let mut react_config = ReActAgentConfig::new();
+    let mut react_config = ReActConfig::new();
     react_config
         .configure_model_client(model_provider, api_key, api_base, model_name, verify_ssl)
         .configure_max_iterations(max_iterations);
@@ -375,7 +376,7 @@ mod tests {
 
     #[test]
     fn build_runtime_config_maps_fields() {
-        let mut react_config = ReActAgentConfig::new();
+        let mut react_config = ReActConfig::new();
         react_config
             .configure_model_client("OpenAI", "key", "https://api.example.com", "gpt-4", true)
             .configure_max_iterations(8);
@@ -543,7 +544,9 @@ mod tests {
             Err(message) => message,
         };
         assert!(
-            message.contains("api_key") || message.contains("api_base"),
+            message.contains("api_key")
+                || message.contains("api_base")
+                || message.contains("provider"),
             "expected a model-config validation error, got: {message}"
         );
         // 失败路径上 agent 未注册进 duplex registry，无需 free。

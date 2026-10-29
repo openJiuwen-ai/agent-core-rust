@@ -283,7 +283,41 @@ async fn drive_agent(
             let _ = agent.react_loop_stream(&mut session, &q).await;
         });
         let mut s = ReceiverStream::new(rx);
+        // Accumulated llm_output deltas. The react loop's streamed answer
+        // omits `output` (core `streaming_completion_payload`: no duplicate
+        // replay), so the terminal artifact would carry no text — and the
+        // caller's merge resolves the envelope to the LAST token delta,
+        // truncating the answer to a fragment. Emit the accumulated text as
+        // a full-text terminal artifact before the Completed state goes out
+        // (duplex parity: its task_completion artifact carries the full
+        // text, which is why the duplex path never truncated).
+        let mut delta_text = String::new();
         while let Some(schema) = s.next().await {
+            if schema.type_ == "llm_output" {
+                if let Some(t) = schema.payload.get("content").and_then(Value::as_str) {
+                    delta_text.push_str(t);
+                }
+            }
+            if schema.type_ == "answer"
+                && !schema
+                    .payload
+                    .get("output")
+                    .and_then(Value::as_str)
+                    .map(|t| !t.trim().is_empty())
+                    .unwrap_or(false)
+                && !delta_text.trim().is_empty()
+            {
+                let full = artifact_update_with_meta(
+                    &delta_text,
+                    task_id,
+                    context_id,
+                    true,
+                    None,
+                );
+                if tx.send(Ok(full)).await.is_err() {
+                    break;
+                }
+            }
             for resp in map_react_schema(&schema, task_id, context_id) {
                 if tx.send(Ok(resp)).await.is_err() {
                     break;

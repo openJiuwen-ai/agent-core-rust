@@ -279,14 +279,38 @@ pub unsafe fn configure(
     config: crate::abi::OpenJiuwenJsonView,
 ) -> Result<(), String> {
     let config = json_from_view(config)?;
-    let config: ReActConfig = if config.is_null() {
+    let mut config: ReActConfig = if config.is_null() {
         ReActConfig::default()
     } else {
         serde_json::from_value(config).map_err(|e| e.to_string())?
     };
+    derive_model_client_config(&mut config);
     let mut agent = agent.agent.try_lock().map_err(|_| "agent is running".to_string())?;
     agent.configure(config);
     Ok(())
+}
+
+/// Derive the model client config from the top-level quartet when the caller
+/// supplied one but no explicit `model_client_config` — the same derivation
+/// the duplex config parser performs, so hosts can keep passing the plain
+/// `model_provider`/`api_key`/`api_base`/`model_name` JSON. Without this the
+/// agent's lazy LLM init rejects with "model client_config is required"
+/// (`ReActAgent::ensure_llm` reads only `config.model_client_config`; the
+/// plain `configure` replacement never derives it).
+pub(crate) fn derive_model_client_config(config: &mut ReActConfig) {
+    if config.model_client_config.is_some() {
+        return;
+    }
+    let (provider, api_key, api_base, model_name) = (
+        config.model_provider.clone(),
+        config.api_key.clone(),
+        config.api_base.clone(),
+        config.model_name.clone(),
+    );
+    if provider.trim().is_empty() {
+        return;
+    }
+    config.configure_model_client(&provider, &api_key, &api_base, &model_name, true);
 }
 
 pub unsafe fn invoke(
@@ -476,11 +500,19 @@ pub unsafe fn stream(
 ) -> Result<OpenJiuwenAgentStream, String> {
     let inputs = json_from_view(inputs)?;
     let task_id = task_id_from_inputs(&inputs);
-    let query = inputs
-        .get("query")
-        .and_then(|v| v.as_str())
-        .unwrap_or("")
-        .to_string();
+    // Accept both the canonical `{"query": "…"}` object and a bare JSON string
+    // — the same input tolerance as `ReActAgent::invoke` and the duplex
+    // `InputEvent::from_user_input` contract, so hosts written against any
+    // agent shape behave identically (this is the streaming path's own query
+    // extraction; the invoke path resolves it independently in core).
+    let query = match &inputs {
+        serde_json::Value::String(text) => text.clone(),
+        _ => inputs
+            .get("query")
+            .and_then(|v| v.as_str())
+            .unwrap_or("")
+            .to_string(),
+    };
     let session_id = options
         .map(|o| string_from_view(o.session_id))
         .transpose()?
@@ -638,6 +670,57 @@ mod tests {
     use super::*;
     use openjiuwen_core::common::exception::{build_error, StatusCode};
     use serde_json::json;
+
+    #[test]
+    fn configure_derives_model_client_config_from_quartet() {
+        // The plain quartet JSON (what the SA host passes) must derive the
+        // client config the lazy LLM init requires, plus the model config
+        // backfill — same derivation the duplex config parser performs.
+        let mut cfg = ReActConfig::default();
+        cfg.model_provider = "OpenAI".to_string();
+        cfg.api_key = "key".to_string();
+        cfg.api_base = "https://x/v1".to_string();
+        cfg.model_name = "m".to_string();
+        assert!(cfg.model_client_config.is_none());
+        derive_model_client_config(&mut cfg);
+        assert!(
+            cfg.model_client_config.is_some(),
+            "quartet must derive the model client config"
+        );
+        assert!(
+            cfg.model_config_obj.is_some(),
+            "model config must be backfilled with the model name"
+        );
+    }
+
+    #[test]
+    fn configure_keeps_explicit_model_client_config() {
+        let mut cfg = ReActConfig::default();
+        cfg.model_provider = "OpenAI".to_string();
+        cfg.model_client_config = Some(openjiuwen_core::models::ModelClientConfig::new(
+            "Explicit", "k", "https://y",
+        ));
+        derive_model_client_config(&mut cfg);
+        assert_eq!(
+            cfg.model_client_config.as_ref().unwrap().client_provider, "Explicit",
+            "an explicit client config must not be overwritten"
+        );
+    }
+
+    #[test]
+    fn configure_skips_derivation_without_provider() {
+        // Note: the config's default provider is "openai" (non-blank), so this
+        // guard only fires for an explicitly blank provider — matching the
+        // duplex parser, which also configures the default provider on a null
+        // config rather than leaving the client config absent.
+        let mut cfg = ReActConfig::default();
+        cfg.model_provider = "  ".to_string();
+        derive_model_client_config(&mut cfg);
+        assert!(
+            cfg.model_client_config.is_none(),
+            "a blank provider means nothing to derive"
+        );
+    }
 
     async fn finish_after_channel_close(
         result: Result<serde_json::Value, BaseError>,

@@ -302,6 +302,53 @@ impl BaseAbilityManager {
         self.add_ability(Ability::Agent(card))
     }
 
+    /// Remote-agent card dispatch — the base
+    /// counterpart of the duplex manager's `Ability::Agent` override, shared
+    /// by the batch `AbilityManager::execute` and `execute_single_tool_call`
+    /// implementations below.
+    ///
+    /// `None` = the name is not a sub-agent card, or the card id is not in
+    /// the process-wide remote-agent registry — the caller falls through to
+    /// local tool resolution. `Some(Ok(entry))` = the direct A2A batch
+    /// invoke succeeded (photo extraction happens inside
+    /// `A2aRemoteClient::invoke`, so the photo_url hint rides the result).
+    /// `Some(Err(e))` = the remote invocation failed.
+    #[cfg(feature = "a2a_remote")]
+    async fn dispatch_remote_agent_card(
+        &self,
+        tool_call: &ToolCall,
+        args: &serde_json::Value,
+        session: Option<&Session>,
+    ) -> Option<Result<ToolExecutionEntry, AbilityExecutionError>> {
+        let card = match self.get_ability(&tool_call.name) {
+            Some(Ability::Agent(card)) => card,
+            _ => return None,
+        };
+        let agent = resolve_remote_agent_by_card(&card)?;
+        let mut inputs: std::collections::HashMap<String, serde_json::Value> = args
+            .as_object()
+            .map(|o| o.iter().map(|(k, v)| (k.clone(), v.clone())).collect())
+            .unwrap_or_default();
+        apply_remote_invoke_defaults(&mut inputs, tool_call, session);
+        // 0.0 selects the client's default timeout (Java `null`).
+        let result_map = match agent.invoke(inputs, 0.0).await {
+            Ok(map) => map,
+            Err(e) => {
+                return Some(Err(build_execution_error(
+                    tool_call,
+                    &format!("Remote A2A agent invocation failed: {}", e.message()),
+                )))
+            }
+        };
+        let result = serde_json::Value::Object(result_map.into_iter().collect());
+        let content = serde_json::to_string(&result).unwrap_or_default();
+        let tool_message = ToolMessage::new(tool_call.id.as_deref().unwrap_or(""), &content);
+        Some(Ok(ToolExecutionEntry {
+            result,
+            tool_message: Some(tool_message),
+        }))
+    }
+
     /// Add an MCP server config (java `McpServerConfig`).
     pub fn add_mcp_server(&mut self, config: serde_json::Value) -> AddAbilityResult {
         self.add_ability(Ability::Mcp(config))
@@ -407,6 +454,16 @@ impl AbilityManager for BaseAbilityManager {
             .iter()
             .map(|(key, card)| (key, card.tool_info()))
             .collect();
+        // Sub-agent cards: exposed remote capabilities live in
+        // the agents map and must be visible to the LLM the same way the
+        // duplex inbox cards are — a card invisible here can never be
+        // selected. A same-name local tool wins (matching get_ability's
+        // tools-first lookup order and the dispatch fall-through).
+        for (key, card) in &self.agents {
+            if !self.tools.contains_key(key) {
+                tools.push((key, card.tool_info()));
+            }
+        }
         // Blank card names may fall back to IDs. Keep existing entries intact
         // and use the unique registry key to break projected-name ties.
         tools.sort_by(|(key_a, a), (key_b, b)| a.name.cmp(&b.name).then_with(|| key_a.cmp(key_b)));
@@ -468,6 +525,30 @@ impl AbilityManager for BaseAbilityManager {
             // via `agent.ability_manager.add(tool.card)` (per-agent), so the
             // fallback is the path that actually finds the instance.
             //
+            // Remote-agent card dispatch: runs
+            // BEFORE local tool resolution — the react loop drives the batch
+            // `execute` (not `execute_single_tool_call`), so an exposed
+            // remote capability must be dispatchable on this path too. A
+            // registry miss returns None and falls through to the local
+            // resolution below (same-name local tool still wins).
+            #[cfg(feature = "a2a_remote")]
+            if let Some(outcome) = self.dispatch_remote_agent_card(tc, &args, _session).await {
+                match outcome {
+                    Ok(entry) => results.push(entry),
+                    Err(e) => {
+                        let message = e.inner().message().to_string();
+                        results.push(ToolExecutionEntry {
+                            result: serde_json::json!({"error": message}),
+                            tool_message: Some(ToolMessage::new(
+                                tc.id.as_deref().unwrap_or(""),
+                                &message,
+                            )),
+                        });
+                    }
+                }
+                continue;
+            }
+
             // per-agent stores `Box<dyn Tool>`, global registry stores
             // `Arc<dyn Tool>`; we unify on `Arc<dyn Tool>` here so the invoke
             // path is single-trunk.
@@ -575,63 +656,17 @@ impl AbilityManager for BaseAbilityManager {
             }
         }
 
-        // Remote-agent card dispatch (方案一线 C react 承载): a name that
-        // resolves to a sub-agent card whose id is present in the
-        // process-wide remote-agent registry drives the direct A2A batch
-        // invoke — the base counterpart of the duplex manager's
-        // `Ability::Agent` override. Photo extraction happens inside
-        // `A2aRemoteClient::invoke`, so the photo_url hint rides the result.
-        // A registry miss falls through to the tool resolution below, so a
-        // local tool registered under the same name still wins and a plain
-        // (non-remote) sub-agent card keeps the not-found error.
+        // Remote-agent card dispatch: see
+        // [`Self::dispatch_remote_agent_card`] — a registry miss falls
+        // through to the tool resolution below, so a local tool registered
+        // under the same name still wins and a plain (non-remote) sub-agent
+        // card keeps the not-found error.
         #[cfg(feature = "a2a_remote")]
-        if let Some(Ability::Agent(card)) = self.get_ability(tool_name) {
-            let agent_id = if !card.id().trim().is_empty() {
-                card.id()
-            } else {
-                card.name()
-            };
-            if let Some(agent) = crate::remote_agent_access::get_remote_agent(agent_id) {
-                let mut inputs: std::collections::HashMap<String, serde_json::Value> = args
-                    .as_object()
-                    .map(|o| o.iter().map(|(k, v)| (k.clone(), v.clone())).collect())
-                    .unwrap_or_default();
-                // Mirror the duplex direct path: putIfAbsent `conversation_id`
-                // as "<session_id>:<tool_call_id>" so multi-turn remote
-                // conversations stay sticky (Java null call id concats as the
-                // literal "null").
-                let has_conversation_id = inputs
-                    .get("conversation_id")
-                    .and_then(|v| v.as_str())
-                    .map(|s| !s.trim().is_empty())
-                    .unwrap_or(false);
-                if !has_conversation_id {
-                    if let Some(session_id) = session
-                        .map(|s| s.get_session_id().to_string())
-                        .filter(|s| !s.trim().is_empty())
-                    {
-                        let call_id = tool_call.id.as_deref().unwrap_or("null");
-                        inputs.insert(
-                            "conversation_id".to_string(),
-                            serde_json::Value::String(format!("{session_id}:{call_id}")),
-                        );
-                    }
-                }
-                // 0.0 selects the client's default timeout (Java `null`).
-                let result_map = agent.invoke(inputs, 0.0).await.map_err(|e| {
-                    build_execution_error(
-                        tool_call,
-                        &format!("Remote A2A agent invocation failed: {}", e.message()),
-                    )
-                })?;
-                let result = serde_json::Value::Object(result_map.into_iter().collect());
-                let content = serde_json::to_string(&result).unwrap_or_default();
-                let tool_message = ToolMessage::new(tool_call.id.as_deref().unwrap_or(""), &content);
-                return Ok(ToolExecutionEntry {
-                    result,
-                    tool_message: Some(tool_message),
-                });
-            }
+        if let Some(outcome) = self
+            .dispatch_remote_agent_card(tool_call, &args, session)
+            .await
+        {
+            return outcome;
         }
 
         // Resolve the tool instance: per-agent first, then global registry.
@@ -695,6 +730,60 @@ fn checked_tool_args(raw: &str) -> Option<serde_json::Value> {
     serde_json::from_str::<serde_json::Value>(raw)
         .ok()
         .filter(|v| v.is_object())
+}
+
+/// The remote-agent id a sub-agent card dispatches to: the card
+/// id when non-blank, else the card name. Single authority for the routing
+/// key — the base dispatch branch and the duplex override both resolve
+/// through it, so the rule cannot drift between the two agents.
+#[cfg(feature = "a2a_remote")]
+pub(crate) fn remote_agent_id_for_card(card: &AgentCard) -> &str {
+    if !card.id().trim().is_empty() {
+        card.id()
+    } else {
+        card.name()
+    }
+}
+
+/// Resolve the process-wide remote-agent facade for a sub-agent card, if one
+/// is attached under the card's agent id. A miss is the caller's cue to fall
+/// through to local tool resolution.
+#[cfg(feature = "a2a_remote")]
+pub(crate) fn resolve_remote_agent_by_card(
+    card: &AgentCard,
+) -> Option<std::sync::Arc<dyn crate::remote_agent_access::A2aCapableRemoteAgent>> {
+    crate::remote_agent_access::get_remote_agent(remote_agent_id_for_card(card))
+}
+
+/// Fill missing remote-agent invoke args shared by every dispatch path:
+/// `conversation_id` as "<session_id>:<tool_call_id>" so multi-turn
+/// remote conversations stay sticky. Mirrors Java `RemoteA2aToolExecutor`'s
+/// `putIfAbsent("conversation_id", sessionId:callId)`; a Java null call id
+/// concats as the literal "null".
+#[cfg(feature = "a2a_remote")]
+pub(crate) fn apply_remote_invoke_defaults(
+    inputs: &mut std::collections::HashMap<String, serde_json::Value>,
+    tool_call: &ToolCall,
+    session: Option<&Session>,
+) {
+    let has_conversation_id = inputs
+        .get("conversation_id")
+        .and_then(|v| v.as_str())
+        .map(|s| !s.trim().is_empty())
+        .unwrap_or(false);
+    if has_conversation_id {
+        return;
+    }
+    if let Some(session_id) = session
+        .map(|s| s.get_session_id().to_string())
+        .filter(|s| !s.trim().is_empty())
+    {
+        let call_id = tool_call.id.as_deref().unwrap_or("null");
+        inputs.insert(
+            "conversation_id".to_string(),
+            serde_json::Value::String(format!("{session_id}:{call_id}")),
+        );
+    }
 }
 
 /// Parse a tool-call arguments string into a JSON value. Mirrors java
@@ -902,6 +991,27 @@ mod tests {
         assert_eq!(results[0].result["msg"], "hello");
     }
 
+    /// Batch-path fall-through: the react loop drives
+    /// the batch `execute`, so the remote-card dispatch must fall through on
+    /// a registry miss there too — same not-found error as the single-call
+    /// path, never silently swallowed.
+    #[tokio::test]
+    async fn execute_batch_remote_card_registry_miss_falls_through() {
+        Runner::global();
+        let mut mgr = BaseAbilityManager::new();
+        mgr.add_agent(AgentCard::new("a2a-test-remote-miss", "a2a-test-agent", ""));
+        let tc = ToolCall::new("tc3", "a2a-test-agent", "{}");
+        let ctx = AgentCallbackContext::new();
+        let results = AbilityManager::execute(&mgr, &ctx, &[tc], None, None).await;
+        assert_eq!(results.len(), 1);
+        let error = results[0]
+            .result
+            .get("error")
+            .and_then(|e| e.as_str())
+            .unwrap_or_default();
+        assert!(error.contains("not found"), "got: {error}");
+    }
+
     #[tokio::test]
     async fn ability_manager_execute_tool_not_found() {
         // 全局工具注册表为显式初始化（不再随 Runner::global() 惰性创建），
@@ -979,6 +1089,33 @@ mod tests {
             Some(Ability::Workflow(_))
         ));
         assert!(matches!(mgr.get_ability("github"), Some(Ability::Mcp(_))));
+    }
+
+    /// Sub-agent cards must surface in the LLM tool list: an
+    /// exposed remote capability invisible to `list_tool_info` can never be
+    /// selected — this is the base counterpart of the duplex inbox listing.
+    #[test]
+    fn list_tool_info_includes_agent_cards() {
+        let mut mgr = BaseAbilityManager::new();
+        mgr.add(ToolCard::new("t1", "local_tool", "a local tool"));
+        mgr.add_agent(AgentCard::new("a1", "remote-agent-x", "a remote capability"));
+        let infos = AbilityManager::list_tool_info(&mgr);
+        let names: Vec<&str> = infos.iter().map(|i| i.name.as_str()).collect();
+        assert!(names.contains(&"local_tool"), "local tool listed: {names:?}");
+        assert!(names.contains(&"remote-agent-x"), "agent card listed: {names:?}");
+    }
+
+    /// A same-name local tool shadows the agent card in the listing —
+    /// matching `get_ability`'s tools-first lookup and the dispatch
+    /// fall-through semantics.
+    #[test]
+    fn list_tool_info_same_name_local_tool_wins() {
+        let mut mgr = BaseAbilityManager::new();
+        mgr.add(ToolCard::new("x", "clash", "local"));
+        mgr.add_agent(AgentCard::new("a1", "clash", "remote"));
+        let infos = AbilityManager::list_tool_info(&mgr);
+        assert_eq!(infos.len(), 1, "same name listed once: {infos:?}");
+        assert_eq!(infos[0].description, "local");
     }
 
     #[test]
@@ -1083,7 +1220,7 @@ mod tests {
         assert_eq!(err.tool_message().tool_call_id, "tc1");
     }
 
-    /// Remote-agent card dispatch fall-through (方案一线 C react 承载): a
+    /// Remote-agent card dispatch fall-through: a
     /// sub-agent card whose id is NOT in the remote-agent registry must fall
     /// through to the tool resolution below and surface the same not-found
     /// error — the dispatch branch never swallows a local-name miss.

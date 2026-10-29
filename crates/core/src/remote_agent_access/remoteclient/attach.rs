@@ -1,9 +1,8 @@
-//! Unified remote A2A agent attach/detach entry — the `openjiuwen-core` side of
-//! the SoftBus-discovery + HTTP-A2A solution (方案一 §4.3 items 1–2, minimal
-//! cut). No Java gold: this module is new for the HarmonyOS SA flow. The capi
-//! crate wraps these entry points as a thin C ABI; every parameter (endpoint,
-//! TLS, auth, device id) arrives via [`RemoteA2aAttachConfig`], so this module
-//! stays free of any SoftBus types.
+//! Unified remote A2A agent attach/detach entry — the `openjiuwen-core` side
+//! of the SoftBus-discovery + HTTP-A2A flow (new module, no Java counterpart).
+//! The capi crate wraps these entry points as a thin C ABI; every parameter
+//! (endpoint, TLS, auth, device id) arrives via [`RemoteA2aAttachConfig`], so
+//! this module stays free of any SoftBus types.
 //!
 //! [`attach_remote_a2a_agent`] flow: proactively fetch the remote Agent Card
 //! from the Well-Known URI ([`fetch_well_known_agent_card_with_tls`]) → build a
@@ -115,7 +114,7 @@ impl RemoteA2aAttachConfig {
 struct AttachState {
     device_agents: HashMap<String, String>,
     attached: HashSet<String>,
-    /// agent_id → fetched Agent Card JSON (线 C: the exposure path re-reads the
+    /// agent_id → fetched Agent Card JSON (the exposure path re-reads the
     /// cached card to build local ability metadata without a network round-trip).
     cards: HashMap<String, Value>,
 }
@@ -125,7 +124,7 @@ fn attach_state() -> &'static Mutex<AttachState> {
     STATE.get_or_init(|| Mutex::new(AttachState::default()))
 }
 
-/// 线 C lifecycle hook for remote-ability exposure bookkeeping. The exposure
+/// Lifecycle hook for remote-ability exposure bookkeeping. The exposure
 /// registry lives in `duplexagent` (the one-way dependency rule forbids
 /// `remote_agent_access` from naming it); the host installs this hook and
 /// attach/detach drive it. Mirrors [`set_final_output_flush_hook`] (process-wide,
@@ -155,7 +154,7 @@ pub fn set_remote_ability_lifecycle_hook(hook: Arc<dyn RemoteAbilityLifecycle>) 
     let _ = REMOTE_ABILITY_LIFECYCLE_HOOK.set(hook);
 }
 
-/// The Agent Card JSON cached at attach time, for the 线 C exposure path.
+/// The Agent Card JSON cached at attach time, for the exposure path.
 pub fn attached_remote_card(agent_id: &str) -> Option<Value> {
     let key = agent_id.trim();
     if key.is_empty() {
@@ -275,7 +274,7 @@ pub async fn attach_remote_a2a_agent(config: RemoteA2aAttachConfig) -> Result<St
         state.attached.insert(agent_id.clone());
         state.cards.insert(agent_id.clone(), card.clone());
     }
-    // 线 C update 联动: refresh the exposed ability metadata with the new card.
+    // Update 联动: refresh the exposed ability metadata with the new card.
     if previous_agent_id.is_some() {
         if let Some(hook) = REMOTE_ABILITY_LIFECYCLE_HOOK.get() {
             hook.on_remote_updated(previous_agent_id.as_deref(), &agent_id, &card)
@@ -303,7 +302,7 @@ pub async fn detach_remote_a2a_agent(agent_id: &str) -> Result<(), BaseError> {
             format!("remote a2a detach: agent '{id}' is not registered"),
         ));
     };
-    // 线 C: pull the exposed metadata out of every local ability manager BEFORE
+    // Pull the exposed metadata out of every local ability manager BEFORE
     // unregistering, so the LLM stops seeing the capability first.
     if let Some(hook) = REMOTE_ABILITY_LIFECYCLE_HOOK.get() {
         hook.on_remote_detached(id).await;

@@ -301,7 +301,7 @@ fn react_agent_must_not_name_duplexagent() {
 fn react_agent_must_not_name_remote_agent_access() {
     // `a2a_remote` feature 下 `ability.rs` 承载远端派发分支，文件级除名。
     const EXCEPTED: &[&str] = &["src/agent_base/ability.rs"];
-)
+
     let mut files = Vec::new();
     for dir in ["src/react_agent", "src/agent_base", "src/controller_agent"] {
         rust_files(&manifest().join(dir), &mut files);

@@ -1,6 +1,6 @@
 //! A2A client C ABI surface — config-carrier handle over the core attach entry.
 //!
-//! After 线 A, the remote-agent lifecycle (card discovery, client construction,
+//! The remote-agent lifecycle (card discovery, client construction,
 //! device-id dedup/update, registration) lives inside the core attach entry
 //! (`remote_agent_access::attach_remote_a2a_agent`). The opaque
 //! [`OpenJiuwenA2aClient`] handle is therefore a **config carrier only**:

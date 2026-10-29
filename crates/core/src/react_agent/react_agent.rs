@@ -2260,11 +2260,19 @@ impl BaseAgent for ReActAgent {
         inputs: serde_json::Value,
         session: Option<Session>,
     ) -> Result<serde_json::Value, BaseError> {
-        let query = inputs
-            .get("query")
-            .and_then(|q| q.as_str())
-            .unwrap_or("")
-            .to_string();
+        // Accept both the canonical `{"query": "…"}` object and a bare JSON
+        // string — the same input tolerance as the duplex
+        // `InputEvent::from_user_input` contract, so a host written against
+        // either agent shape behaves identically (a bare string with no
+        // `.get()` would otherwise silently degrade to an empty query).
+        let query = match &inputs {
+            serde_json::Value::String(text) => text.clone(),
+            _ => inputs
+                .get("query")
+                .and_then(|q| q.as_str())
+                .unwrap_or("")
+                .to_string(),
+        };
         let conversation_id = inputs.get("conversation_id").and_then(|c| c.as_str());
 
         let mut session = match session {

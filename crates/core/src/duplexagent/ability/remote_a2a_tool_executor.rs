@@ -185,27 +185,18 @@ pub async fn execute_remote_a2a_streaming(
     // Java `executeSingleToolCallWithA2a`: parseToolArgs + putIfAbsent
     // `conversation_id` (the rail defaults — subtask→query / deviceId — were
     // already applied at the manager level before dispatch), then streaming
-    // invoke.
+    // invoke. The conversation_id default itself is the shared base helper —
+    // one rule for both the duplex streaming path and the react batch path.
     let mut tc = tool_call.clone();
     let mut args = parse_tool_args(&tc.arguments);
-    if let Some(obj) = args.as_object_mut() {
-        if !obj
-            .get("conversation_id")
-            .and_then(|v| v.as_str())
-            .map(|s| !s.trim().is_empty())
-            .unwrap_or(false)
-        {
-            if let Some(session_id) = session
-                .map(|s| s.get_session_id().to_string())
-                .filter(|s| !s.trim().is_empty())
-            {
-                // Java null call id concats as the literal "null".
-                let call_id = tc.id.as_deref().unwrap_or("null");
-                obj.insert(
-                    "conversation_id".to_string(),
-                    Value::String(format!("{session_id}:{call_id}")),
-                );
-            }
+    {
+        let mut inputs: std::collections::HashMap<String, Value> = args
+            .as_object()
+            .map(|o| o.iter().map(|(k, v)| (k.clone(), v.clone())).collect())
+            .unwrap_or_default();
+        crate::agent_base::ability::apply_remote_invoke_defaults(&mut inputs, &tc, session);
+        if !inputs.is_empty() {
+            args = Value::Object(inputs.into_iter().collect());
         }
     }
     if let Some(id) = tc.id.as_deref().filter(|s| !s.trim().is_empty()) {

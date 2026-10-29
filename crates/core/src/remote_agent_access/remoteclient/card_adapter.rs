@@ -1,9 +1,8 @@
-//! Remote A2A Agent Card → core `AgentCard` metadata adapter — 方案一线 C.
+//! Remote A2A Agent Card → core `AgentCard` metadata adapter.
 //!
-//! No Java gold: the Java demo registers remote agents through
-//! `ResourceMgr.addAgent` with hand-written cards; here the card comes from the
-//! fetched A2A Agent Card JSON cached by [`super::attach`] at attach time
-//! (`kwargs["remote_agent_card"]`).
+//! The card comes from the fetched A2A Agent Card JSON cached by
+//! [`super::attach`] at attach time (`kwargs["remote_agent_card"]`) — no
+//! hand-written cards.
 //!
 //! Field alignment with the execution path (read carefully before changing):
 //! - `id` ← the attach-resolved remote agent id (the `fallback_id` argument).
@@ -26,7 +25,7 @@
 use serde_json::Value;
 
 use crate::common::exception::{build_error, BaseError, StatusCode};
-use crate::single_agent::agent_card::AgentCard;
+use crate::agent_base::agent_card::AgentCard;
 
 /// Compute the LLM-visible tool name for a remote agent: the
 /// remote-delegation rails (`is_remote_agent_tool`) only fire for `*-agent`

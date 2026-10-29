@@ -1,5 +1,4 @@
-//! Photo attachments on merged A2A invoke results (方案一 extension; no Java
-//! gold).
+//! Photo attachments on merged A2A invoke results (no Java counterpart).
 //!
 //! The remote (B-side) executor lifts camera tool results into a structured
 //! A2A artifact (`artifact_id = "photo"`, `Part::data { photo_url }`). This
