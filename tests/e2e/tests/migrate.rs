@@ -6,7 +6,7 @@
 //! 每个子模块的 `mod.rs` 提供该模块迁移说明；未迁移清单统一记录在
 //! `tests/migrate/README.md` 中。
 //!
-//! 执行方式（见 `src/tests/rust/run-migrate-tests.ps1`）：
+//! 执行方式（见 `tests/e2e/run-migrate-tests.ps1`）：
 //! - 全部迁移用例：`cargo test -p openjiuwen-tests --test migrate`
 //! - 单个模块：`cargo test -p openjiuwen-tests --test migrate migrate::<module>`
 

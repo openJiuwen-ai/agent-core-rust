@@ -7,7 +7,7 @@ members = [
     "crates/bindings/py",
     "crates/bindings/jni",
     "crates/bindings/napi",
-    "src/tests/rust",
+    "tests/e2e",
     "plugins/context/other",
     "plugins/tool_search/jiuwen",
     "plugins/memory/jiuwen",
