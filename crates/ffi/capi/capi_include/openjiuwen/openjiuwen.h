@@ -865,6 +865,22 @@ OPENJIUWEN_API openjiuwen_status openjiuwen_a2a_remove_ability(
     openjiuwen_string_view remote_agent_id,
     openjiuwen_error* error);
 
+/* react variants (方案六 §3/§4-c): same contract as the two entries above,
+ * but the mount target is the react agent registry (agents created via
+ * openjiuwen_react_agent_new). Mounting is fire-and-forget with the
+ * per-agent execution lock: it completes immediately between tasks and
+ * queues behind a running task. Detachment removal is NOT automatic — the
+ * host must call openjiuwen_a2a_remove_react_ability in its detach/offline
+ * orchestration. */
+OPENJIUWEN_API openjiuwen_status openjiuwen_a2a_expose_react_ability(
+    openjiuwen_string_view local_agent_id,
+    openjiuwen_string_view remote_agent_id,
+    openjiuwen_error* error);
+OPENJIUWEN_API openjiuwen_status openjiuwen_a2a_remove_react_ability(
+    openjiuwen_string_view local_agent_id,
+    openjiuwen_string_view remote_agent_id,
+    openjiuwen_error* error);
+
 /* ---- A2A remote message (direct invoke / streaming invoke) ----
  *
  * Direct invocation of an attached remote agent, bypassing any local-agent

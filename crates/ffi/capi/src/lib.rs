@@ -236,9 +236,18 @@ pub unsafe extern "C" fn openjiuwen_react_agent_new(
         let agent = openjiuwen_core::agents::ReActAgent::new(card);
         use openjiuwen_core::agents::BaseAgent;
         let id = agent.card().id().to_string();
+        // Register in the core react registry (mirrors what
+        // `openjiuwen_duplex_agent_new` does for its agents): the A2A server
+        // executor's third resolution arm and the expose/remove react C ABI
+        // both look the agent up by this public id. The registered handle IS
+        // the per-agent execution lock the invoke path uses — one lock, shared
+        // through the registry.
+        let (_, handle) =
+            openjiuwen_core::duplexagent::agent_registry::register_react_agent(&id, agent)
+                .map_err(|_| invalid("react agent id already registered"))?;
         *output = Box::into_raw(Box::new(OpenJiuwenReactAgent {
             runtime: runtime.inner.clone(),
-            agent: std::sync::Arc::new(tokio::sync::Mutex::new(agent)),
+            agent: handle,
             id,
             prompt_hook_rail_installed: std::sync::atomic::AtomicBool::new(false),
             prompt_hook_rail_lock: std::sync::Mutex::new(()),
@@ -2612,6 +2621,66 @@ pub unsafe extern "C" fn openjiuwen_a2a_remove_ability(
             return Err(invalid("a2a remove_ability: remote_agent_id must not be empty"));
         }
         a2a_ability::remove_ability(&local_agent_id, &remote_agent_id)
+            .map_err(|message| (STATUS_NOT_FOUND, message))?;
+        Ok(STATUS_OK)
+    })
+}
+
+// react 变体（方案六 §3/§4-c）：挂载目标为 react agent registry。任务间
+// 挂载语义——fire-and-forget（spawn 拿执行锁后走现有 `&mut` 注册方法），
+// 不阻塞调用线程；detachment 摘卡由宿主在 detach/offline 编排里显式调用
+// `openjiuwen_a2a_remove_react_ability`。
+#[cfg(feature = "duplex_agent")]
+#[no_mangle]
+pub unsafe extern "C" fn openjiuwen_a2a_expose_react_ability(
+    local_agent_id: OpenJiuwenStringView,
+    remote_agent_id: OpenJiuwenStringView,
+    error: *mut OpenJiuwenError,
+) -> i32 {
+    boundary(error, || {
+        let local_agent_id = string_from_view(local_agent_id)
+            .map_err(|message| (STATUS_INVALID_ARGUMENT, message))?;
+        let remote_agent_id = string_from_view(remote_agent_id)
+            .map_err(|message| (STATUS_INVALID_ARGUMENT, message))?;
+        if local_agent_id.trim().is_empty() {
+            return Err(invalid(
+                "a2a expose_react_ability: local_agent_id must not be empty",
+            ));
+        }
+        if remote_agent_id.trim().is_empty() {
+            return Err(invalid(
+                "a2a expose_react_ability: remote_agent_id must not be empty",
+            ));
+        }
+        a2a_ability::expose_ability_react(&local_agent_id, &remote_agent_id)
+            .map_err(|message| (STATUS_NOT_FOUND, message))?;
+        Ok(STATUS_OK)
+    })
+}
+
+#[cfg(feature = "duplex_agent")]
+#[no_mangle]
+pub unsafe extern "C" fn openjiuwen_a2a_remove_react_ability(
+    local_agent_id: OpenJiuwenStringView,
+    remote_agent_id: OpenJiuwenStringView,
+    error: *mut OpenJiuwenError,
+) -> i32 {
+    boundary(error, || {
+        let local_agent_id = string_from_view(local_agent_id)
+            .map_err(|message| (STATUS_INVALID_ARGUMENT, message))?;
+        let remote_agent_id = string_from_view(remote_agent_id)
+            .map_err(|message| (STATUS_INVALID_ARGUMENT, message))?;
+        if local_agent_id.trim().is_empty() {
+            return Err(invalid(
+                "a2a remove_react_ability: local_agent_id must not be empty",
+            ));
+        }
+        if remote_agent_id.trim().is_empty() {
+            return Err(invalid(
+                "a2a remove_react_ability: remote_agent_id must not be empty",
+            ));
+        }
+        a2a_ability::remove_ability_react(&local_agent_id, &remote_agent_id)
             .map_err(|message| (STATUS_NOT_FOUND, message))?;
         Ok(STATUS_OK)
     })

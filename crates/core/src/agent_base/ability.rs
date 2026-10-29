@@ -575,6 +575,65 @@ impl AbilityManager for BaseAbilityManager {
             }
         }
 
+        // Remote-agent card dispatch (方案一线 C react 承载): a name that
+        // resolves to a sub-agent card whose id is present in the
+        // process-wide remote-agent registry drives the direct A2A batch
+        // invoke — the base counterpart of the duplex manager's
+        // `Ability::Agent` override. Photo extraction happens inside
+        // `A2aRemoteClient::invoke`, so the photo_url hint rides the result.
+        // A registry miss falls through to the tool resolution below, so a
+        // local tool registered under the same name still wins and a plain
+        // (non-remote) sub-agent card keeps the not-found error.
+        #[cfg(feature = "a2a_remote")]
+        if let Some(Ability::Agent(card)) = self.get_ability(tool_name) {
+            let agent_id = if !card.id().trim().is_empty() {
+                card.id()
+            } else {
+                card.name()
+            };
+            if let Some(agent) = crate::remote_agent_access::get_remote_agent(agent_id) {
+                let mut inputs: std::collections::HashMap<String, serde_json::Value> = args
+                    .as_object()
+                    .map(|o| o.iter().map(|(k, v)| (k.clone(), v.clone())).collect())
+                    .unwrap_or_default();
+                // Mirror the duplex direct path: putIfAbsent `conversation_id`
+                // as "<session_id>:<tool_call_id>" so multi-turn remote
+                // conversations stay sticky (Java null call id concats as the
+                // literal "null").
+                let has_conversation_id = inputs
+                    .get("conversation_id")
+                    .and_then(|v| v.as_str())
+                    .map(|s| !s.trim().is_empty())
+                    .unwrap_or(false);
+                if !has_conversation_id {
+                    if let Some(session_id) = session
+                        .map(|s| s.get_session_id().to_string())
+                        .filter(|s| !s.trim().is_empty())
+                    {
+                        let call_id = tool_call.id.as_deref().unwrap_or("null");
+                        inputs.insert(
+                            "conversation_id".to_string(),
+                            serde_json::Value::String(format!("{session_id}:{call_id}")),
+                        );
+                    }
+                }
+                // 0.0 selects the client's default timeout (Java `null`).
+                let result_map = agent.invoke(inputs, 0.0).await.map_err(|e| {
+                    build_execution_error(
+                        tool_call,
+                        &format!("Remote A2A agent invocation failed: {}", e.message()),
+                    )
+                })?;
+                let result = serde_json::Value::Object(result_map.into_iter().collect());
+                let content = serde_json::to_string(&result).unwrap_or_default();
+                let tool_message = ToolMessage::new(tool_call.id.as_deref().unwrap_or(""), &content);
+                return Ok(ToolExecutionEntry {
+                    result,
+                    tool_message: Some(tool_message),
+                });
+            }
+        }
+
         // Resolve the tool instance: per-agent first, then global registry.
         let tool: Option<Arc<dyn Tool>> = if let Some(t) = self.tool_instances.get(tool_name) {
             Some(Arc::clone(t))
@@ -1022,6 +1081,24 @@ mod tests {
         assert!(err.inner().message().contains("not found"));
         // The error carries a ToolMessage with the matching tool_call_id.
         assert_eq!(err.tool_message().tool_call_id, "tc1");
+    }
+
+    /// Remote-agent card dispatch fall-through (方案一线 C react 承载): a
+    /// sub-agent card whose id is NOT in the remote-agent registry must fall
+    /// through to the tool resolution below and surface the same not-found
+    /// error — the dispatch branch never swallows a local-name miss.
+    #[tokio::test]
+    async fn execute_single_tool_call_remote_card_registry_miss_falls_through() {
+        Runner::global();
+        let mut mgr = BaseAbilityManager::new();
+        mgr.add_agent(AgentCard::new("a2a-test-remote-miss", "a2a-test-agent", ""));
+        let tc = ToolCall::new("tc2", "a2a-test-agent", "{}");
+        let err = mgr
+            .execute_single_tool_call(&tc, None, None)
+            .await
+            .unwrap_err();
+        assert!(err.inner().message().contains("not found"));
+        assert_eq!(err.tool_message().tool_call_id, "tc2");
     }
 
     /// `impl ToolRegistry` returns the per-agent instances from `get_tools`.

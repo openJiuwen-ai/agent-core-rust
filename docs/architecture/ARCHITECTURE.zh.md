@@ -70,13 +70,13 @@
 | `controller` | 第 2 层全部、`common`；仅限 `agent_base` 的 `AgentCard`、`BaseAbilityManager` | 不得依赖 `graph`、`operator`、`react_agent`、`controller_agent`、`duplexagent`、`multi_agent`、`workflow`、`runner`、`a2a` 或桥接/注册表端口。 |
 | `graph` | 第 0 至第 2 层 | 不得依赖同层模块、第 4/5 层、`a2a`、`runner` 或进程级端口。主要由 `workflow` 消费。 |
 | `operator` | 第 0 至第 2 层 | 不得依赖同层模块、第 4/5 层、桥接/注册表端口。可由 `agent_base` 消费。 |
-| `agent_base` | 第 0 至第 2 层全部、`common`、`operator`；`global_resource_registry` 的工具视图；仅 `controller::task::TaskStatus` 一型 | 不得依赖 `controller` 的其余部分、`react_agent`、`controller_agent`、`duplexagent`（下文登记的 cfg 例外除外）、`multi_agent`、`workflow`、`runner`、`a2a`、`remote_agent_access`、`agents`。 |
+| `agent_base` | 第 0 至第 2 层全部、`common`、`operator`；`global_resource_registry` 的工具视图；仅 `controller::task::TaskStatus` 一型；`remote_agent_access` 的 A2A 半边（仅 `a2a_remote` feature 下的 `ability.rs` 远端派发分支） | 不得依赖 `controller` 的其余部分、`react_agent`、`controller_agent`、`duplexagent`（下文登记的 cfg 例外除外）、`multi_agent`、`workflow`、`runner`、`a2a`、`agents`；`remote_agent_access` 仅限上述刀控分支，`crate::a2a` 直连仍禁。 |
 | `react_agent` | 第 2、3 层、`common`；`agent_base`；`global_resource_registry` 的工具视图 | 不得依赖 `controller_agent`、`duplexagent`、`multi_agent`、`remote_agent_access`、`a2a` 或 `runner`。整块随 `react_agent` 刀门控，注册表与运行时同进同出。 |
 | `controller_agent` | 第 2、3 层、`common`；`agent_base` | 不得依赖 `react_agent`、`duplexagent`、`multi_agent`、`workflow`、`runner`、`a2a` 或 `agents`。整块随 `controller_agent` 刀门控，注册表同进同出。 |
 | `duplexagent` | 第 2、3 层、`common`；`agent_base`；`remote_agent_access`；`global_resource_registry` 的工具视图 | 不得依赖 `react_agent`、`controller_agent`、`multi_agent`、`runner` 或 `a2a/server`。直接访问 `a2a/client` / `a2a/common` 仅限下文列出的三个文件。 |
 | `multi_agent` | 第 2、3 层、`common`；`agent_base`；`react_agent::ReActAgent`（supervisor 一型）；`global_resource_registry`、`multi_agent_bridge` | 不得依赖 `duplexagent` 或 `runner`。 |
 | `workflow` | 第 0 至第 2 层、`graph`；`agent_base`；`global_resource_registry` 的模型视图 | 只有 `workflow/components/` 可依赖 `react_agent`；`workflow` 其他部分不得依赖 Agent 编排模块。 |
-| `remote_agent_access` | `a2a/client`、`a2a/common` 的共用接口 | 不得依赖 `a2a/server` 或第 4 层及以上模块。消费方限 `duplexagent` 与 `runner/server_adapter`。 |
+| `remote_agent_access` | `a2a/client`、`a2a/common` 的共用接口 | 不得依赖 `a2a/server` 或第 4 层及以上模块。消费方限 `duplexagent`（两半都取）、`runner/server_adapter`（只取 `dmq` 面）与 `agent_base`（只取 A2A 半边，随 `a2a_remote` feature）。 |
 | `a2a/client` | 仅下层接口 | 不得依赖 `a2a/server`、`runner`、Agent 编排层或其他上层模块。 |
 | `a2a/server`、`runner` | 第 2 至第 4 层；按需经 `remote_agent_access` 使用客户端接口 | `global_resource_registry` 和 `multi_agent_bridge` 不得反向依赖 `runner`。 |
 
@@ -108,7 +108,7 @@
 
 ### 端口与远程访问
 
-- `remote_agent_access` 是 Agent 远程访问到 `a2a/client` / `a2a/common` 的下沉接口面。唯一消费方为 `duplexagent` 和 `runner/server_adapter`；后者只消费 `dmq` 面。`agent_base` / `react_agent` / `controller_agent` 对 A2A 面零接触。
+- `remote_agent_access` 是 Agent 远程访问到 `a2a/client` / `a2a/common` 的下沉接口面。消费方为 `duplexagent`（两半都取）、`runner/server_adapter`（只消费 `dmq` 面）与 `agent_base`（只消费 A2A 半边，随 `a2a_remote` feature；`crate::a2a` 直连仍禁，仅经 `ability.rs` 的远端派发分支消费）。`react_agent` / `controller_agent` 对 A2A 面零接触。
 - `global_resource_registry` 是进程级 A 类资源端口。`tools`、`models`、`agents` 三个视图来自同一个 `ResourceMgr`，在 `Runner::global()` 初始化。合法消费方是 Agent 编排层、`runner`，以及 `workflow/components/` 中的模型视图使用方。
 - 端口自身允许依赖 `common`、工具视图 `tools::Tool`、模型视图 `models::model::Model` 和 `agent_base` 的 `AgentCard`、`BaseAgent`、`AgentFactory`。其他第 2 层及以上依赖禁止；不得反向依赖 `runner`。旧名 `global_tool_registry`、`global_model_registry` 是 re-export 别名，仍按同一端口黑名单检查。
 - `multi_agent_bridge` 是 B 类运行时端口，只承载 `TeamAgentExecutor` 和 `TeamEvents` 两类依赖运行时单例的能力。由 `multi_agent` 和 `runner` 消费；端口只使用 `common` / `session` 类型，不存在 Agent 编排层例外。未安装 runner 时返回 `None` 是合法状态，端口不得反向依赖 `runner`。
