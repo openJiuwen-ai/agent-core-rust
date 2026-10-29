@@ -375,18 +375,28 @@ async fn recall(
         return Ok(keywords);
     }
     if !config.mem_variables.is_empty() {
-        let variables = engine
+        // Fail-open: a variable read failure (bad scope, storage error) must
+        // not abort the turn. Degrade to no variables, like the semantic and
+        // summary searches below.
+        match engine
             .get_variables(VariableNames::All, user_id, scope_id)
-            .await?;
-        if !variables.is_empty() {
-            let filtered: BTreeMap<_, _> = variables
-                .into_iter()
-                .filter(|(name, _)| config.mem_variables.iter().any(|p| p.name == *name))
-                .collect();
-            keywords.insert(
-                "sys_memory_variables".into(),
-                Value::String(serde_json::to_string(&filtered).expect("string map serializes")),
-            );
+            .await
+        {
+            Ok(variables) if !variables.is_empty() => {
+                let filtered: BTreeMap<_, _> = variables
+                    .into_iter()
+                    .filter(|(name, _)| config.mem_variables.iter().any(|p| p.name == *name))
+                    .collect();
+                keywords.insert(
+                    "sys_memory_variables".into(),
+                    Value::String(serde_json::to_string(&filtered).expect("string map serializes")),
+                );
+            }
+            Ok(_) => {}
+            Err(error) => log::warn!(
+                "[LongTermMemory] failed to load memory variables, continuing without them: \
+                 {error}"
+            ),
         }
     }
     if !config.enable_long_term_mem {
@@ -395,7 +405,9 @@ async fn recall(
     let contents = match recall_contents(engine, query, user_id, scope_id, config).await {
         Ok(contents) => contents,
         Err(error) => {
-            log::error!("[LongTermMemory] failed to search mem: {error}");
+            // Recall is best-effort: log and continue with no memory rather
+            // than failing the turn.
+            log::warn!("[LongTermMemory] failed to search mem, continuing without it: {error}");
             Vec::new()
         }
     };
@@ -499,5 +511,62 @@ fn memory_message(role: &str, content: &str) -> BaseMessage {
         tool_calls: None,
         reasoning_content: None,
         metadata: None,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::common::schema::Param;
+
+    /// A configured variable makes `recall()` take the variable-read path.
+    fn config_with_variable() -> AgentMemoryConfig {
+        AgentMemoryConfig {
+            mem_variables: vec![Param::string("称谓", "用户希望被如何称呼", false)],
+            ..AgentMemoryConfig::default()
+        }
+    }
+
+    fn invocation_context() -> AgentCallbackContext<'static> {
+        let mut ctx = AgentCallbackContext::new();
+        ctx.invocation.query = Some("你好".into());
+        ctx.invocation.conversation_id = Some("conv-1".into());
+        ctx.invocation.query_payload = Some(serde_json::json!({ "user_id": "user-1" }));
+        ctx
+    }
+
+    #[tokio::test]
+    async fn variable_recall_failure_does_not_abort_the_turn() {
+        // An engine with no stores makes `get_variables` fail deterministically.
+        let rail = ReActAgentMemoryRail::new(Arc::new(LongTermMemory::new()))
+            .with_config("test-scope", config_with_variable());
+        let mut ctx = invocation_context();
+
+        rail.fire_mut(AgentCallbackEvent::BeforeInvoke, &mut ctx)
+            .await
+            .expect("variable read failure must not fail the turn");
+
+        // Recall still completed and recorded its per-invocation state.
+        assert!(ctx
+            .invocation
+            .get::<ReActMemoryInvocation>(&rail.state_key)
+            .is_some());
+    }
+
+    #[tokio::test]
+    async fn semantic_recall_failure_does_not_abort_the_turn() {
+        // No vector index behind the engine: long-term search fails, and the
+        // turn must continue with an empty memory block.
+        let rail = ReActAgentMemoryRail::new(Arc::new(LongTermMemory::new()))
+            .with_config("test-scope", AgentMemoryConfig::default());
+        let mut ctx = invocation_context();
+
+        rail.fire_mut(AgentCallbackEvent::BeforeInvoke, &mut ctx)
+            .await
+            .expect("semantic recall failure must not fail the turn");
+        assert!(ctx
+            .invocation
+            .get::<ReActMemoryInvocation>(&rail.state_key)
+            .is_some());
     }
 }
