@@ -1,6 +1,5 @@
-//! 架构门禁：`controller`（第 3 层）的层界（规则
-//! `jiuwen-core-openjiuwen-core-structure-rules.md` §4 `controller` 行 + §3 注记的
-//! `controller ↔ single_agent` 成对例外）。
+//! 架构门禁：`controller`（第 3 层）的层界（见
+//! `docs/architecture/ARCHITECTURE.zh.md` 的按模块依赖表和明确允许的例外）。
 //!
 //! 来历：2026-09-30 规则一修订把 `controller` 归入第 3 层后，规则检查命中
 //! `controller → single_agent` 上行 ×10（§5 #9）——它同时有反向的
@@ -19,7 +18,7 @@
 use std::fs;
 use std::path::{Path, PathBuf};
 
-/// `controller` 不得命名的路径（规则 §4 `controller` 行）。
+/// `controller` 不得命名的路径（见架构文档的按模块依赖表）。
 const FORBIDDEN_IN_CONTROLLER: &[&str] = &[
     // 第 3 层同层：`controller` / `graph` / `operator` 三者平行、互不引用
     "crate::graph",
@@ -135,8 +134,8 @@ fn controller_must_not_depend_on_upper_layers() {
 
     assert!(
         violations.is_empty(),
-        "controller 命名了被禁的上层（规则 §4 `controller` 行，{} 处）：\n{}\n\
-         任务执行所需的 agent 面只有 §3 注记的成对例外四型；其余诉求先补规则再动代码。",
+        "controller 命名了被禁的上层（架构文档依赖规则，{} 处）：\n{}\n\
+         任务执行所需的 agent 面只有明确例外中的四型；其余诉求先补规则再动代码。",
         violations.len(),
         violations.join("\n")
     );

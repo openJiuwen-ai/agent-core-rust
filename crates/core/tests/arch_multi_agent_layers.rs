@@ -1,5 +1,6 @@
 //! 架构门禁：multi_agent 批次的边界（方案 `jiuwen-core-multiagent-方案与计划.md`
 //! §3.3 断言 1–4）。
+//! 架构约束见 `docs/architecture/ARCHITECTURE.zh.md`。
 //!
 //! 为什么是源码扫描而不是编译期检查：`use crate::runner::…` 这类反向边在本
 //! crate 内**照样能编过**（模块环是允许的），它只违反分层约定——所以要用
@@ -15,14 +16,14 @@
 //! 4. 带内边的边界：`multi_agent/**` 可引用 `crate::single_agent` / `crate::agents`，
 //!    但不得横向引用 `crate::duplexagent`；反向（`single_agent` / `duplexagent`
 //!    引用 `crate::multi_agent`）同样禁止——即「带内只留一条边」。
-//! 5. （2026-10-10 E 批新增 = 规则 §6 断言十六）`single_agent/**` 不得命名
+//! 5. （2026-10-10 新增门禁）`single_agent/**` 不得命名
 //!    `crate::duplexagent`——例外仅 `src/single_agent/rail/mod.rs` 整文件除名
 //!    （其中的 `AgentRef::as_duplex_host_agent` 随 `duplex` feature 门控，
 //!    粗口径扫描不剥 feature cfg）。
-//! 6. （2026-10-11 新增 = 规则 §6 断言十七）`single_agent/**` + `src/agents.rs`
-//!    不得命名 `crate::remote_agent_access`——规则 §2 规则二本轮把该栈的消费方
+//! 6. （2026-10-11 新增门禁）`single_agent/**` + `src/agents.rs`
+//!    不得命名 `crate::remote_agent_access`——架构文档将该栈的消费方
 //!    收窄为两个（`duplexagent` 两半都取 / `runner/server_adapter` 只取 `dmq`
-//!    半边），`single_agent` 实测零命名并已从规则二关系图移出；当前应零命中。
+//!    半边），`single_agent` 实测零命名并已从架构文档的允许依赖表移出；当前应零命中。
 
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -132,7 +133,7 @@ fn ports_must_not_depend_on_upper_layers() {
 
     assert!(
         violations.is_empty(),
-        "端口依赖了上层（方案 §3.3 断言 3，{} 处）：\n{}",
+        "端口依赖了上层（架构门禁：端口依赖边界，{} 处）：\n{}",
         violations.len(),
         violations.join("\n")
     );
@@ -163,13 +164,13 @@ fn multi_agent_must_not_reach_runner_or_duplexagent() {
 
     assert!(
         violations.is_empty(),
-        "multi_agent 出现被禁的依赖（方案 §3.3 断言 1/4，{} 处）：\n{}",
+        "multi_agent 出现被禁的依赖（架构门禁：Agent 编排依赖边界，{} 处）：\n{}",
         violations.len(),
         violations.join("\n")
     );
 }
 
-/// 断言 4（反向，= 规则 §6 断言九）：带内边不得反向外溢——`single_agent` /
+/// 断言 4（反向）：带内边不得反向外溢——`single_agent` /
 /// `duplexagent` 不得引用 `crate::multi_agent`。
 #[test]
 fn intra_band_edge_must_not_leak_backwards() {
@@ -191,21 +192,21 @@ fn intra_band_edge_must_not_leak_backwards() {
 
     assert!(
         violations.is_empty(),
-        "带内边反向外溢（规则 §6 断言九，{} 处）：\n{}",
+        "带内边反向外溢（架构门禁：Agent 编排允许边界，{} 处）：\n{}",
         violations.len(),
         violations.join("\n")
     );
 }
 
-/// 断言 5（= 规则 §6 断言十六，2026-10-10 E 批）：`single_agent` 不得命名
+/// 断言 5（2026-10-10 新增）：`single_agent` 不得命名
 /// `crate::duplexagent`。
 ///
-/// 第 4 层带内**反向**边此前**无任何门禁**——它靠规则 §1「带内互引合法」笼统
+/// 第 4 层带内**反向**边此前**无任何门禁**——旧说明曾笼统写作“带内互引合法”，
 /// 覆盖，故断言 4（只守 `crate::multi_agent`）与 `arch_*.rs` 其余各件都不拦它。
 /// E 批（`54a5746`）把 4 处生产命中清成「3 处彻底消除 + 1 处随 `duplex_agent`
 /// feature 门控」，本断言即那道边界。
 ///
-/// **例外为文件级**（形状同规则 §6 断言三的三个 Java 镜像文件）：
+/// **例外为文件级**（与远程访问门禁中的文件级例外采用相同方式）：
 /// `src/single_agent/rail/mod.rs` 整文件除名——其中的
 /// `AgentRef::as_duplex_host_agent` 及其唯一 override 随
 /// `#[cfg(feature = "duplex_agent")]` 门控，而 `code_lines()` 只截 `#[cfg(test)]`、
@@ -232,7 +233,10 @@ fn single_agent_must_not_name_duplexagent() {
                 .replace('\\', "/")
         })
         .collect();
-    for anchor in ["src/single_agent/rail_writeback.rs", "src/single_agent/rail/mod.rs"] {
+    for anchor in [
+        "src/single_agent/rail_writeback.rs",
+        "src/single_agent/rail/mod.rs",
+    ] {
         assert!(
             rels.iter().any(|r| r == anchor),
             "扫描面异常：{anchor} 未落在扫描集内（实得 {} 个 .rs），门禁失去意义",
@@ -261,7 +265,7 @@ fn single_agent_must_not_name_duplexagent() {
 
     assert!(
         violations.is_empty(),
-        "single_agent 命名了 duplexagent（规则 §6 断言十六，{} 处；\
+        "single_agent 命名了 duplexagent（架构门禁：Agent 编排允许边界，{} 处；\
          例外仅 {}）：\n{}",
         violations.len(),
         EXCEPTED.join(" / "),
@@ -269,22 +273,21 @@ fn single_agent_must_not_name_duplexagent() {
     );
 }
 
-/// 断言 6（2026-10-11 = 规则 §6 断言十七）：`single_agent` 不得命名
+/// 断言 6（2026-10-11 新增）：`single_agent` 不得命名
 /// `crate::remote_agent_access`。
 ///
-/// 规则 §2 规则二本轮把该栈的消费方**收窄为两个**——`duplexagent`（两半都取：
+/// 架构文档将该栈的消费方**限定为两个**——`duplexagent`（两半都取：
 /// A2A 半边 + `set_final_output_flush_hook`）与 `runner/server_adapter`（只取
-/// `dmq` 半边、零 `crate::a2a`）。`single_agent` 实测**零命名**，本轮已从规则二
-/// 的关系图与 §4 速查表移出；本断言即那道边界，**当前为空集**（留给未来回归）。
+/// `dmq` 半边、零 `crate::a2a`）。`single_agent` 实测**零命名**，已从架构文档的
+/// 消费方列表中移出；本断言即那道边界，**当前为空集**（留给未来回归）。
 ///
 /// 读法须与断言三一起：`single_agent` 对 a2a 面**零接触**——断言三禁其直连
-/// `crate::a2a`，本断言又断掉经旁路；日后确需接入须**先补 §2 规则二**再动代码
-/// （§7.3 规则先行）。
+/// `crate::a2a`，本断言又断掉经旁路；日后确需接入须**先更新架构文档和门禁**再动代码。
 #[test]
 fn single_agent_must_not_name_remote_agent_access() {
     let mut files = Vec::new();
     rust_files(&manifest().join("src/single_agent"), &mut files);
-    // 门面文件是 `single_agent` 的对外别名（规则 §8），一并纳入扫描面。
+    // 门面文件是 `single_agent` 的对外别名，一并纳入扫描面。
     let facade = manifest().join("src/agents.rs");
     if facade.exists() {
         files.push(facade);
@@ -331,7 +334,7 @@ fn single_agent_must_not_name_remote_agent_access() {
 
     assert!(
         violations.is_empty(),
-        "single_agent 命名了 remote_agent_access（规则 §6 断言十七，{} 处）：\n{}",
+        "single_agent 命名了 remote_agent_access（架构门禁：远程访问边界，{} 处）：\n{}",
         violations.len(),
         violations.join("\n")
     );
@@ -367,7 +370,7 @@ fn agent_team_session_must_not_depend_on_upper_layers() {
 
     assert!(
         violations.is_empty(),
-        "session/agent_team.rs 依赖了上层（方案 §3.3 断言 2，{} 处）：\n{}",
+        "session/agent_team.rs 依赖了上层（架构门禁：会话层依赖边界，{} 处）：\n{}",
         violations.len(),
         violations.join("\n")
     );

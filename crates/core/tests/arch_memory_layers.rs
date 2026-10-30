@@ -1,5 +1,6 @@
 //! 架构门禁：memory 批次的分层边界（方案 `jiuwen-core-memory-rust化-方案与计划.md`
 //! §3.3 断言 十~十三）。
+//! 架构约束见 `docs/architecture/ARCHITECTURE.zh.md`。
 //!
 //! 为什么是源码扫描而不是编译期检查：`use crate::workflow::…` 这类**上行**边在
 //! 本 crate 内照样能编过（模块环允许），它只违反分层约定——所以要用 grep 式的
@@ -7,7 +8,7 @@
 //!
 //! 覆盖（Y03 起生效；`memory/**` 随各 Y 提交长出更多文件，本门禁自动覆盖）：
 //! - 断言十：`memory/**` 与 `memory.rs` 不得命名第 3 层及以上（黑名单）；另加
-//!   `crate::jiuwen_`（规则 §8 边界，与 `arch_multi_agent_layers.rs` 同款）；
+//!   `crate::jiuwen_`（架构文档规定的范围外模块边界）；
 //! - 断言十一：memory 不得依赖 harness crate（源码无 `openjiuwen_harness`，
 //!   且 `openjiuwen-core` 的 `Cargo.toml` 不列 `openjiuwen-harness` ——
 //!   harness 依赖 core，反向引用成环）；
@@ -17,7 +18,7 @@
 //! - 断言十三：memory 不经端口取运行时单例（`global_*_registry` /
 //!   `multi_agent_bridge`）。
 //!
-//! 同带边（memory 与 `session` / `context_engine` 互不引用，规则 §3）不在此
+//! 同带边（memory 与 `session` / `context_engine` 互不引用）不在此
 //! 文件中设断言：黑名单已含 `crate::session` / `crate::context`，反向
 //! （`session` 命名 `crate::memory`）由既有 `arch_multi_agent_layers.rs` 的
 //! `FORBIDDEN_IN_PORTS` 把守其端口，其余路径本批不改。
@@ -25,7 +26,7 @@
 use std::fs;
 use std::path::{Path, PathBuf};
 
-/// 第 3 层及以上 + 同带模块（断言十）。与方案 §3.3 的 bash 黑名单逐项一致。
+/// 第 3 层及以上 + 同带模块（断言十）。
 const FORBIDDEN_IN_MEMORY: &[&str] = &[
     "crate::session",
     "crate::context",
@@ -134,7 +135,7 @@ fn crate_roots(line: &str) -> Vec<String> {
 }
 
 /// 断言十：`memory/**` 与 `memory.rs` 不得命名第 3 层及以上（也不得命名同带的
-/// `session` / `context_engine`——同层不互引，规则 §3）。
+/// `session` / `context_engine`——同层不互引）。
 #[test]
 fn memory_must_not_depend_on_upper_layers() {
     let mut violations = Vec::new();
@@ -152,7 +153,7 @@ fn memory_must_not_depend_on_upper_layers() {
 
     assert!(
         violations.is_empty(),
-        "memory 命名了上层（方案 §3.3 断言十，{} 处）：\n{}",
+        "memory 命名了上层（架构门禁：memory 依赖边界，{} 处）：\n{}",
         violations.len(),
         violations.join("\n")
     );
@@ -189,7 +190,7 @@ fn memory_must_not_depend_on_the_harness_crate() {
 
     assert!(
         violations.is_empty(),
-        "memory 依赖了 harness crate（方案 §3.3 断言十一，{} 处）：\n{}",
+        "memory 依赖了 harness crate（架构门禁：memory 依赖边界，{} 处）：\n{}",
         violations.len(),
         violations.join("\n")
     );
@@ -218,7 +219,7 @@ fn memory_may_only_name_allowed_sibling_modules() {
 
     assert!(
         violations.is_empty(),
-        "memory 命名了白名单外的 crate 模块（方案 §3.3 断言十二，期望 ⊆ {:?}，{} 处）：\n{}",
+        "memory 命名了白名单外的 crate 模块（架构门禁：memory 允许依赖，期望 ⊆ {:?}，{} 处）：\n{}",
         ALLOWED_IN_MEMORY,
         violations.len(),
         violations.join("\n")
@@ -244,7 +245,7 @@ fn memory_must_not_reach_the_global_ports() {
 
     assert!(
         violations.is_empty(),
-        "memory 经端口取单例（方案 §3.3 断言十三，{} 处）：\n{}",
+        "memory 经端口取单例（架构门禁：memory 依赖边界，{} 处）：\n{}",
         violations.len(),
         violations.join("\n")
     );
