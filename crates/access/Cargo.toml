@@ -8,6 +8,7 @@ description = "Host-owned Channel and Cron adapters for Jiuwen Core"
 
 [features]
 default = ["feishu"]
+wechat = ["dep:reqwest", "dep:ring", "dep:base64", "dep:qrcode"]
 feishu = ["dep:axum", "dep:reqwest", "dep:ring", "dep:aes", "dep:cbc", "dep:base64", "dep:prost", "dep:tokio-tungstenite"]
 sqlite = ["openjiuwen-core/store-sqlite"]
 openai = ["openjiuwen-core/models-openai"]
@@ -33,10 +34,23 @@ aes = { version = "0.8", optional = true }
 cbc = { version = "0.1", features = ["alloc"], optional = true }
 base64 = { version = "0.22", optional = true }
 prost = { version = "0.14", optional = true }
+qrcode = { version = "0.14", default-features = false, features = ["svg"], optional = true }
 tokio-tungstenite = { version = "0.29", default-features = false, features = ["connect", "rustls-tls-webpki-roots"], optional = true }
 
 [dev-dependencies]
-futures.workspace = true
+axum.workspace = true
+
+[[example]]
+name = "wechat_setup"
+required-features = ["wechat"]
+
+[[example]]
+name = "wechat_embed"
+required-features = ["wechat"]
+
+[[example]]
+name = "wechat_host"
+required-features = ["wechat", "openai"]
 
 [[example]]
 name = "feishu_host"

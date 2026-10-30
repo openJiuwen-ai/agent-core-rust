@@ -1,10 +1,14 @@
-# Jiuwen Core Channel / Cron MVP
+# Jiuwen Core Access
 
 `openjiuwen-access` 是 Host 托管的可选适配 crate。没有 Gateway，也没有独立的 DeliveryService；原 Core 的 API、默认 feature 和旧调用链保持不变。
 
-开发分支 `feat/channel-cron`：原始基线 `bdbda10`；2026-10-28 以 `bdbbdcd` 保存已有实现后，合入最新主线 `cdb3f1f`。场景验收计划见 [VALIDATION_SCENARIOS.md](VALIDATION_SCENARIOS.md)。
+本地验证方法见 [VALIDATION.md](VALIDATION.md)，场景验收标准见 [VALIDATION_SCENARIOS.md](VALIDATION_SCENARIOS.md)。
 
 实现目录与职责划分见 [Channel / Cron 代码分层说明](CHANNEL_CRON_STRUCTURE.md)，可用于架构 review。
+
+Host 接入与完整接口说明见独立的 [Access API 文档](docs/api/index.html)：按用途浏览接口、参数和返回值，并查看最小 Host 样例。该文档与仓库 `docs/api/index.html` 的 Core API 条目分开维护。
+
+个人微信新增可选 `wechat` feature：扫码登录、私聊授权、iLink 长轮询、条件投递和分段恢复。配置步骤、接口及后续 JiuwenVA 接入边界见 [WECHAT.md](WECHAT.md)。现有飞书默认配置不变。
 
 ## 已实现的两条链路
 
@@ -49,6 +53,7 @@ feature：
 |---|---|
 | 无默认 feature | Channel trait、文件状态、Cron、Core 适配；没有飞书 HTTP/WebSocket/AES 依赖 |
 | `feishu`（默认） | 飞书 WebSocket / Webhook、配对与发送 API |
+| `wechat`（可选） | 个人微信 iLink 扫码、长轮询、授权与条件投递；不自动启用飞书或模型 provider |
 | `openai` | Host 示例使用 Core 已有 OpenAI 模型客户端 |
 | `sqlite` | Host 示例使用 Core 已有 SqliteSessionStore；Cron 仍使用 JSON |
 
@@ -56,7 +61,7 @@ feature：
 
 ## Host 接口与装配
 
-可编译示例：[examples/feishu_host.rs](examples/feishu_host.rs)。业务工具 `daily_task` 故意只返回示例日报；接入真实业务时替换它，并实现参数检查、业务授权与外部幂等契约。
+可编译示例：[飞书 Host](examples/feishu_host.rs)、[微信 Host](examples/wechat_host.rs)。两个入口的示例策略、Core 依赖和停机逻辑共用 [support/host.rs](examples/support/host.rs)，平台配置与服务装配在各自入口中。业务工具 `daily_task` 故意只返回示例日报；接入真实业务时替换它，并实现参数检查、业务授权与外部幂等契约。
 
 | 范围 | 接口 | 语义 |
 |---|---|---|
@@ -129,7 +134,14 @@ Core 对话、工具调用与未决状态仍归 `SessionStore`。用 InMemorySes
 
 ### 调度语义
 
-- 五字段表达式，示例 `0 10 * * 1-5`，`Asia/Shanghai`；秒固定为 0，星期使用 Unix `0=周日`。
+- 三类规则：`at` 指定时间执行一次；`every` 固定秒数间隔循环；`cron` 日历循环。模型的创建和修改工具共用带 `kind` 的 schema。
+- `at`: `{"kind":"at","delay_seconds":600}`（10 分钟后）或 `{"kind":"at","at":"2030-01-02T09:00:00+08:00"}`。必须二选一；精确到整秒且时间在未来。延迟在第一次保存事务中解析为绝对时间；幂等重试不重新起算。
+- `every`: `{"kind":"every","every_seconds":1}`，最小 1 秒。首次保存/恢复后等待一个间隔；后续沿计划时间推进，不随执行耗时或检查延迟漂移。
+- `cron`: `{"kind":"cron","expression":"0 0 9 * * *","timezone":"Asia/Shanghai"}`，六字段为秒/分/时/日/月/周。兼容旧五字段及不带 `kind` 的 JSON，秒默认为 0。两种字段数均使用 Unix `0=周日`。
+- `at` / `every` 的可选 `timezone` 默认为 UTC，仅用于展示（绝对时间的偏移由 RFC3339 指定，间隔按真实秒计算）。`cron` 要求显式 IANA 时区。
+- 一次性计划的 `finished=true`、`enabled=false` 与唯一 occurrence 在同一事务落盘。`finished` 只表示未来不再触发，不代表执行成功；已接受的 Core 工作、outbox 继续独立处理。超出默认 60 秒容忍窗口则记录 Skipped 并结束，不补跑、不失败重做。结束任务不能恢复或编辑重启；需要显式创建新任务。
+- 秒级是时间规则与默认一秒检查周期的精度，不是实时系统保证。重叠触发跳过；停机不积压补跑。高频长期运行仍受当前 JSON 存储容量和单 worker 吞吐限制。
+- Rust 原有 `Schedule { expression, timezone }`、`JobSpec`、JobService 方法签名保留；新增 `Schedule::at/after/every` 及 `ScheduleRule`。兼容结构体内部用 `@at/@after/@every` 表示非日历规则，新的 JSON 始终使用明确 `kind`。`Job` 增加 `finished`（旧文件默认 false；直接构造 Job 的 Rust 调用方需补此字段）。新数据不支持用旧二进制降级读取，应保留升级前备份。
 - 星期支持 `*`、0..6 的数字、列表、升序范围；暂不支持星期步进/名称或 Sunday=7。其他字段由 cron 库解析。
 - 暂拒绝同时指定 day-of-month 和 day-of-week，避免 Unix OR 与底层 AND 语义混淆。
 - 默认到点允许 60 秒延迟；超过记为 misfire/Skipped，不集中补跑；同 Job 未完成则记 overlap/Skipped。

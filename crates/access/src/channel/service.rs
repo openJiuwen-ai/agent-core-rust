@@ -109,6 +109,7 @@ impl ChannelService {
         let mut outbound_tasks = Tasks::new();
         let adapters = service.registry.adapters()?;
         for (id, a) in adapters {
+            let startup_timeout = a.startup_timeout();
             let (tx, rx) = oneshot::channel();
             let sink = service.inbound(&id)?;
             let stop = ingress.clone();
@@ -119,10 +120,7 @@ impl ChannelService {
                 }
                 Ok(())
             });
-            if !matches!(
-                tokio::time::timeout(Duration::from_secs(15), rx).await,
-                Ok(Ok(()))
-            ) {
+            if !matches!(tokio::time::timeout(startup_timeout, rx).await, Ok(Ok(()))) {
                 ingress.cancel();
                 let _ = adapters_tasks
                     .join(Instant::now() + Duration::from_secs(2))

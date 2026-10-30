@@ -51,6 +51,10 @@ mod management;
 mod process_scenarios;
 #[path = "runtime_scenarios/mod.rs"]
 mod runtime_scenarios;
+mod time_rules;
+#[cfg(feature = "wechat")]
+#[path = "wechat/mod.rs"]
+mod wechat;
 struct TestClock(AtomicI64);
 impl Clock for TestClock {
     fn now(&self) -> i64 {
@@ -100,6 +104,7 @@ impl ContextualTool for Business {
     }
 }
 struct FixtureModel {
+    chat_schedule: JobSpec,
     calls: AtomicUsize,
     cron: bool,
     history: Arc<Mutex<Vec<Vec<String>>>>,
@@ -120,7 +125,10 @@ impl BaseModelClient for FixtureModel {
             let (name, args) = if self.cron {
                 ("daily_task", json!({}))
             } else {
-                ("schedule_create", serde_json::to_value(spec()).unwrap())
+                (
+                    "schedule_create",
+                    serde_json::to_value(&self.chat_schedule).unwrap(),
+                )
             };
             Ok(AssistantMessage::with_tool_calls(
                 "",
@@ -233,6 +241,9 @@ struct Fixture {
 }
 impl Fixture {
     fn new() -> Self {
+        Self::with_schedule(spec())
+    }
+    fn with_schedule(chat_schedule: JobSpec) -> Self {
         let dir = tempfile::tempdir().unwrap();
         let root = dir.path().to_path_buf();
         let store = Arc::new(FileAccessStore::open_exclusive(root.join("cron_jobs.json")).unwrap());
@@ -244,6 +255,7 @@ impl Fixture {
             let mut a = ReActAgent::new(AgentCard::new(&ctx.identity.agent_id, "fixture", ""));
             a.set_llm(Some(Model::with_client(
                 Box::new(FixtureModel {
+                    chat_schedule: chat_schedule.clone(),
                     calls: AtomicUsize::new(0),
                     cron: ctx.identity.agent_id == "cron",
                     history: h.clone(),
@@ -413,7 +425,7 @@ fn schedule_calendar_and_validation() {
     .next_after(FIRE)
     .is_err());
     assert!(Schedule {
-        expression: "* * * * * *".into(),
+        expression: "* * * * * * * *".into(),
         timezone: "UTC".into()
     }
     .next_after(FIRE)

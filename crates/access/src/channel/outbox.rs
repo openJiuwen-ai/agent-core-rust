@@ -1,5 +1,5 @@
 //! Durable outbound delivery and retries, independent of Agent execution.
-use super::{ChannelRegistry, SendFailure};
+use super::{ChannelRegistry, DeliveryOutcome, SendFailure};
 use crate::{core_run::CoreDeps, model::*, store::FileAccessStore, Error, Result};
 use std::sync::Arc;
 
@@ -78,10 +78,10 @@ impl ChannelOutbox {
         let (result, idempotent) = match (adapter, policy) {
             (Ok(a), Ok(())) => {
                 let idem = a.capabilities().idempotent_send;
-                (a.send(&item).await, idem)
+                (a.deliver(&item).await, idem)
             }
             (Err(e), _) | (_, Err(e)) => (
-                Err(SendFailure {
+                DeliveryOutcome::Failed(SendFailure {
                     message: e.to_string(),
                     retryable: false,
                     uncertain: false,
@@ -96,12 +96,21 @@ impl ChannelOutbox {
                 .get_mut(&item.id)
                 .ok_or_else(|| Error::NotFound(item.id.clone()))?;
             match result {
-                Ok(receipt) => {
+                DeliveryOutcome::Sent(receipt) => {
                     d.status = DeliveryStatus::Delivered;
                     d.receipt = Some(receipt);
                     d.error = None;
                 }
-                Err(e) => {
+                DeliveryOutcome::Deferred {
+                    reason,
+                    retry_after_secs,
+                } => {
+                    d.status = DeliveryStatus::Pending;
+                    d.attempts = d.attempts.saturating_sub(1);
+                    d.error = Some(reason);
+                    d.next_retry = now.saturating_add(retry_after_secs.clamp(1, 86400) as i64);
+                }
+                DeliveryOutcome::Failed(e) => {
                     d.error = Some(e.message);
                     d.status = if e.uncertain && (!idempotent || !e.retryable || d.attempts >= 8) {
                         DeliveryStatus::NeedsReview

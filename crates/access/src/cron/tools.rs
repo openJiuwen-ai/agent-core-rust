@@ -26,21 +26,14 @@ impl ScheduleCreateTool {
             "type": "object", "additionalProperties": false,
             "required": ["schedule", "prompt"],
             "properties": {
-                "schedule": {
-                    "type": "object", "additionalProperties": false,
-                    "required": ["expression", "timezone"],
-                    "properties": {
-                        "expression": {"type": "string", "description": "Five fields, e.g. 0 10 * * 1-5; weekdays 0=Sunday"},
-                        "timezone": {"type": "string", "description": "IANA name, e.g. Asia/Shanghai"}
-                    }
-                },
+                "schedule": crate::schedule::schedule_schema(),
                 "prompt": {"type": "string"}
             }
         });
         RegisteredTool {
             tool: Arc::new(Self::new(jobs)),
             schema: ToolInfo::new("schedule_create",
-                "Save a scheduled task without executing it. Owner and reply target come from trusted Host bindings.", schema),
+                "Save a task: at runs once (ten minutes later: delay_seconds=600); every repeats at fixed seconds; cron repeats by calendar (daily 9:00: 0 0 9 * * *). Do not use every for a one-time request. Owner and reply target come from trusted Host bindings.", schema),
         }
     }
 }
@@ -94,8 +87,8 @@ pub fn schedule_tools(jobs: Arc<JobService>) -> Vec<RegisteredTool> {
 
 fn job_view(job: &Job, status: &str) -> Value {
     json!({"job_id":job.id,"revision":job.revision,"enabled":job.enabled,
-        "status":status,"schedule":job.spec.schedule,"prompt":job.spec.prompt,
-        "next_fire":job.next_fire,"timezone":job.spec.schedule.timezone})
+        "finished":job.finished,"status":status,"schedule":job.spec.schedule,"prompt":job.spec.prompt,
+        "next_fire":(job.enabled && !job.finished).then_some(job.next_fire),"timezone":job.spec.schedule.timezone})
 }
 
 #[derive(Clone, Copy)]
@@ -137,10 +130,7 @@ impl Operation {
             required.push("expected_revision");
         }
         if matches!(self, Self::Update) {
-            properties["schedule"] = json!({"type":"object","additionalProperties":false,
-                "required":["expression","timezone"],"properties":{
-                    "expression":{"type":"string","description":"Five cron fields; Sunday=0"},
-                    "timezone":{"type":"string","description":"IANA timezone, e.g. Asia/Shanghai"}}});
+            properties["schedule"] = crate::schedule::schedule_schema();
             properties["prompt"] = json!({"type":"string"});
             required.extend(["schedule", "prompt"]);
         }

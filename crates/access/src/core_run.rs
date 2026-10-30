@@ -1,12 +1,12 @@
-//! Ordinary construction/state helpers; not a shared execution service.
+//! Core construction and single-run helpers; no background execution ownership.
 use crate::{model::*, Error, Result};
 use openjiuwen_core::{
     agents::runtime::{
         self,
         react::{ReactAgentFactory, ReactRuntime, ReactRuntimeConfig},
         store::SessionStore,
-        Cancellation, ContextualTool, ExecutionSnapshot, RunState, ToolExecutionContext, ToolGate,
-        WorkspaceBinding,
+        AgentRuntime, Cancellation, ContextualTool, ExecutionSnapshot, RunState,
+        ToolExecutionContext, ToolGate, WorkspaceBinding,
     },
     tools::ToolInfo,
 };
@@ -94,6 +94,31 @@ impl CoreDeps {
         )?)
     }
 }
+/// Run one claimed item in the caller's worker; the Host still owns lifecycle.
+pub(crate) async fn execute_work(
+    core: &CoreDeps,
+    work: &WorkItem,
+    extra: &[RegisteredTool],
+) -> Result<ExecutionSnapshot> {
+    let _permit = if let Some(capacity) = &core.capacity {
+        Some(
+            capacity
+                .acquire()
+                .await
+                .map_err(|_| Error::Service("capacity closed".into()))?,
+        )
+    } else {
+        None
+    };
+    let runtime = core.build_runtime(work, extra)?;
+    Ok(runtime
+        .start(
+            work.identity.clone(),
+            serde_json::json!({"query": work.prompt}),
+        )
+        .await?)
+}
+
 pub(crate) fn snapshot_result(
     s: &ExecutionSnapshot,
 ) -> (WorkStatus, Option<String>, Option<String>) {

@@ -30,7 +30,6 @@ impl JobService {
         self.core.validate_scheduled_policy(&binding)?;
         self.core.policy.check_binding(&binding)?;
         self.registry.check_scheduled_target(&binding.target)?;
-        let next = spec.validate(self.clock.now())?;
         if key.is_empty() || key.len() > 65536 {
             return Err(Error::Invalid("invalid creation key".into()));
         }
@@ -47,12 +46,17 @@ impl JobService {
                     .cloned()
                     .ok_or_else(|| Error::Conflict("idempotent job was deleted".into()));
             }
+            let now = self.clock.now();
+            let next = spec.validate(now)?;
+            let mut resolved = spec.clone();
+            resolved.schedule = spec.schedule.resolve(now)?;
             let id = new_id();
             let job = Job {
                 id: id.clone(),
                 revision: 1,
                 enabled: true,
-                spec: spec.clone(),
+                finished: false,
+                spec: resolved,
                 binding: binding.clone(),
                 next_fire: next,
             };
@@ -91,7 +95,10 @@ impl JobService {
         let j = self.get(id, owner)?;
         self.core.validate_scheduled_policy(&j.binding)?;
         self.registry.check_scheduled_target(&j.binding.target)?;
-        let next = spec.validate(self.clock.now())?;
+        let now = self.clock.now();
+        let next = spec.validate(now)?;
+        let mut spec = spec;
+        spec.schedule = spec.schedule.resolve(now)?;
         self.store.update(|s| {
             let j = s
                 .jobs
@@ -99,6 +106,11 @@ impl JobService {
                 .ok_or_else(|| Error::NotFound(id.into()))?;
             if j.revision != expected {
                 return Err(Error::Conflict("job revision".into()));
+            }
+            if j.finished {
+                return Err(Error::Conflict(
+                    "finished task cannot be rearmed; create a new task".into(),
+                ));
             }
             j.spec = spec;
             j.revision = j
@@ -111,7 +123,14 @@ impl JobService {
     }
     pub fn set_enabled(&self, id: &str, owner: &str, expected: u64, enabled: bool) -> Result<Job> {
         let j = self.get(id, owner)?;
-        let next = j.spec.validate(self.clock.now())?;
+        if enabled && j.finished {
+            return Err(Error::Conflict("finished task cannot be resumed".into()));
+        }
+        let next = if enabled {
+            Some(j.spec.validate(self.clock.now())?)
+        } else {
+            None
+        };
         self.store.update(|s| {
             let j = s
                 .jobs
@@ -120,12 +139,15 @@ impl JobService {
             if j.revision != expected {
                 return Err(Error::Conflict("job revision".into()));
             }
+            if enabled && j.finished {
+                return Err(Error::Conflict("finished task cannot be resumed".into()));
+            }
             j.enabled = enabled;
             j.revision = j
                 .revision
                 .checked_add(1)
                 .ok_or_else(|| Error::Conflict("job revision exhausted".into()))?;
-            if enabled {
+            if let Some(next) = next {
                 j.next_fire = next;
             }
             Ok(j.clone())

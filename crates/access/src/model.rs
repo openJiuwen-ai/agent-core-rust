@@ -56,20 +56,24 @@ pub struct VerifiedMessage {
     pub binding: Binding,
     pub text: String,
 }
-#[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)]
-#[serde(deny_unknown_fields)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Schedule {
-    /// Five-field Unix calendar expression. Seconds are always zero.
+    /// Legacy calendar expression (5/6 fields), or @at/@every/@after created
+    /// by typed constructors. JSON uses explicit at/every/cron rules.
     pub expression: String,
     pub timezone: String,
 }
 impl Schedule {
     pub fn next_after(&self, now: i64) -> Result<i64> {
+        if let Some(next) = self.non_calendar_next(now)? {
+            return Ok(next);
+        }
         if self.expression.len() > 256 {
             return Err(Error::Invalid("schedule expression too long".into()));
         }
-        if self.expression.split_whitespace().count() != 5 {
-            return Err(Error::Invalid("expected five cron fields".into()));
+        let count = self.expression.split_whitespace().count();
+        if count != 5 && count != 6 {
+            return Err(Error::Invalid("expected five or six cron fields".into()));
         }
         // The cron crate uses Sunday=1, whereas Unix cron uses Sunday=0.
         // Restrict day-of-week to '*' or numeric Unix lists/ranges and translate.
@@ -78,6 +82,11 @@ impl Schedule {
             .split_whitespace()
             .map(str::to_owned)
             .collect();
+        let second = if count == 6 {
+            fields.remove(0)
+        } else {
+            "0".into()
+        };
         if fields[4] != "*" {
             let mut days = std::collections::BTreeSet::new();
             for part in fields[4].split(',') {
@@ -113,7 +122,7 @@ impl Schedule {
             .timezone
             .parse()
             .map_err(|_| Error::Invalid("invalid IANA timezone".into()))?;
-        let rule = cron::Schedule::from_str(&format!("0 {} *", fields.join(" ")))
+        let rule = cron::Schedule::from_str(&format!("{second} {} *", fields.join(" ")))
             .map_err(|e| Error::Invalid(e.to_string()))?;
         let now = Utc
             .timestamp_opt(now, 0)
@@ -144,6 +153,9 @@ pub struct Job {
     pub id: String,
     pub revision: u64,
     pub enabled: bool,
+    /// Trigger is exhausted; execution/delivery may still be pending or failed.
+    #[serde(default)]
+    pub finished: bool,
     pub spec: JobSpec,
     pub binding: Binding,
     pub next_fire: i64,

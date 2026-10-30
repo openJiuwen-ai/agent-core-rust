@@ -338,7 +338,7 @@ fn job_revision_exhaustion_and_invalid_updates_preserve_disk_state() {
         .unwrap();
     let before = std::fs::read(f.store.path()).unwrap();
     let mut invalid = spec();
-    invalid.schedule.expression = "* * * * * *".into();
+    invalid.schedule.expression = "* * * * * * * *".into();
     assert!(f.jobs.update(&job.id, "owner", 1, invalid).is_err());
     assert_eq!(before, std::fs::read(f.store.path()).unwrap());
     assert!(f.jobs.remove(&job.id, "other-owner", 1).is_err());

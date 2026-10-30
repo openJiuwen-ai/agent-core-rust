@@ -1,0 +1,1225 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Access 接口文档 · Jiuwen Core</title>
+<style>
+  :root {
+    --bg: #f6f7f9;
+    --card: #ffffff;
+    --border: #e4e7ec;
+    --text: #1d2939;
+    --text-2: #667085;
+    --accent: #2563eb;
+    --accent-soft: #eff4ff;
+    --code-bg: #f8fafc;
+    --required: #d92d20;
+    --optional: #98a2b3;
+  }
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  body {
+    font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC",
+      "Hiragino Sans GB", "Microsoft YaHei", sans-serif;
+    background: var(--bg);
+    color: var(--text);
+    line-height: 1.6;
+  }
+  /* ---------- 顶栏 ---------- */
+  header {
+    position: sticky; top: 0; z-index: 10;
+    background: var(--card);
+    border-bottom: 1px solid var(--border);
+    padding: 12px 32px;
+    display: flex; align-items: center; gap: 16px;
+  }
+  header .logo { font-size: 18px; font-weight: 600; color: var(--text); cursor: pointer; }
+  header .logo:hover { color: var(--accent); }
+  header .crumb { color: var(--text-2); font-size: 14px; }
+  header .crumb a { color: var(--accent); text-decoration: none; }
+  main { max-width: 1080px; margin: 0 auto; padding: 32px; }
+  .hidden { display: none !important; }
+
+  /* ---------- 首页 ---------- */
+  .page-title { font-size: 26px; font-weight: 700; margin-bottom: 8px; }
+  .page-sub { color: var(--text-2); margin-bottom: 24px; }
+  .search-box {
+    width: 100%; max-width: 420px; padding: 10px 14px;
+    border: 1px solid var(--border); border-radius: 8px;
+    font-size: 14px; margin-bottom: 28px; background: var(--card);
+  }
+  .search-box:focus { outline: none; border-color: var(--accent); box-shadow: 0 0 0 3px var(--accent-soft); }
+  .module { margin-bottom: 32px; }
+  .module-title {
+    font-size: 16px; font-weight: 600; margin-bottom: 10px;
+    padding-left: 10px; border-left: 3px solid var(--accent);
+  }
+  .module-count { color: var(--text-2); font-weight: 400; font-size: 12px; margin-left: 8px; }
+  .module-title { cursor: pointer; user-select: none; }
+  .module-title .chev { display: inline-block; width: 14px; color: var(--text-2); }
+  /* 模块快捷跳转 */
+  .module-nav { display: flex; flex-wrap: wrap; gap: 8px; margin: -12px 0 24px; }
+  .module-chip {
+    display: inline-block; font-size: 12px; padding: 3px 12px; border: 1px solid var(--border);
+    border-radius: 999px; background: var(--card); color: var(--text-2); cursor: pointer;
+    text-decoration: none;
+  }
+  .module-chip:hover { color: var(--accent); border-color: var(--accent); }
+  .back-chip-row { display: flex; flex-wrap: wrap; gap: 8px; }
+  /* 锚点定位后的高亮闪烁 */
+  .anchor-flash { animation: anchor-flash 1.8s ease-out; }
+  @keyframes anchor-flash {
+    0% { background-color: #dbeafe; }
+    100% { background-color: transparent; }
+  }
+  /* 首页高密度接口列表 */
+  .table-wrap {
+    background: var(--card); border: 1px solid var(--border);
+    border-radius: 10px; overflow: hidden;
+  }
+  .table-wrap table { width: 100%; border-collapse: collapse; font-size: 13px; }
+  .api-row { cursor: pointer; }
+  .api-row:hover td { background: var(--accent-soft); }
+  .api-row td { border-bottom: 1px solid var(--border); padding: 6px 12px; vertical-align: middle; }
+  .api-row:last-child td { border-bottom: none; }
+  td.api-name {
+    font-family: "SFMono-Regular", Consolas, monospace; font-size: 12.5px;
+    color: var(--accent); white-space: nowrap;
+  }
+  /* 本轮新建条目：首页灰色区分（fresh: true） */
+  td.api-name.fresh { color: var(--text-2); }
+  td.api-name.fresh:hover { color: var(--accent); }
+  /* 已审视条目：首页黄色区分（reviewed: true） */
+  td.api-name.reviewed { color: #b7791f; font-weight: 600; }
+  td.api-name.reviewed:hover { color: #8a5b16; }
+  /* 重点条目：首页绿色高亮（highlight: true） */
+  td.api-name.hl { color: #067647; }
+  td.api-name.hl:hover { color: #055d3a; }
+  /* 问题点条目：首页红色高亮（hot: true） */
+  td.api-name.hot { color: #b42318; }
+  td.api-name.hot:hover { color: #912018; }
+  td.api-summary { color: var(--text-2); font-size: 12.5px; width: 100%; }
+  td.api-tag { text-align: right; white-space: nowrap; }
+  .badge {
+    font-size: 11px; font-weight: 600; padding: 2px 8px; border-radius: 4px;
+    white-space: nowrap; flex-shrink: 0;
+  }
+  .badge.get { background: #ecfdf3; color: #067647; }
+  .badge.post { background: #fffaeb; color: #b54708; }
+  .badge.other { background: var(--accent-soft); color: var(--accent); }
+  /* 页面类别徽章：与 MODULE_ORDER 下标一一对应（c0..c6） */
+  .badge.cat.c0 { background: #ecfdf3; color: #067647; }
+  .badge.cat.c1 { background: #eff4ff; color: #2459bd; }
+  .badge.cat.c2 { background: #fffaeb; color: #985b00; }
+  .badge.cat.c3 { background: #f5f0fa; color: #7040a0; }
+  .badge.cat.c4 { background: #fdf2f8; color: #c11574; }
+  .badge.cat.c5 { background: #fef3f2; color: #b42318; }
+  .badge.cat.c6 { background: #ecfeff; color: #0e7490; }
+  /* 未登记进 MODULE_ORDER 的模块：中性灰兜底（此前会渲染成因 indexOf===-1 产生的 c-1 而完全无样式） */
+  .badge.cat.cx { background: #f2f4f7; color: #475467; }
+
+  /* ---------- 详情页 ---------- */
+  .detail-title-row { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; margin-bottom: 6px; }
+  .detail-title { font-size: 24px; font-weight: 700; }
+  .detail-title.reviewed { color: #b7791f; }
+  .detail-title.hl { color: #067647; }
+  .detail-title.hot { color: #b42318; }
+  .detail-path { font-family: "SFMono-Regular", Consolas, monospace; font-size: 13px; color: var(--text-2); margin-bottom: 20px; }
+  section { background: var(--card); border: 1px solid var(--border); border-radius: 10px; padding: 20px 24px; margin-bottom: 20px; }
+  section h2 { font-size: 16px; font-weight: 600; margin-bottom: 12px; padding-bottom: 8px; border-bottom: 1px solid var(--border); }
+  .detail-intro { font-size: 14px; color: var(--text); white-space: pre-wrap; }
+  table { width: 100%; border-collapse: collapse; font-size: 13px; }
+  th, td { text-align: left; padding: 8px 10px; border-bottom: 1px solid var(--border); vertical-align: top; }
+  th { background: var(--code-bg); font-weight: 600; color: var(--text-2); font-size: 12px; white-space: nowrap; }
+  tr:last-child td { border-bottom: none; }
+  td.param-name { font-family: "SFMono-Regular", Consolas, monospace; font-size: 12.5px; white-space: nowrap; }
+  /* 主要方法表：长方法名/长入参允许换行，保持排版整齐 */
+  td.method-name {
+    font-family: "SFMono-Regular", Consolas, monospace; font-size: 12.5px;
+    white-space: normal; word-break: break-word; min-width: 200px; max-width: 420px;
+  }
+  .methods-note { font-size: 13px; color: var(--text-2); margin-top: 12px; }
+  td.method-params {
+    font-family: "SFMono-Regular", Consolas, monospace; font-size: 12px;
+    white-space: normal; word-break: break-word; min-width: 120px; max-width: 240px;
+    color: var(--text);
+  }
+  /* 分组表第五列（Java BBP 对应接口）：等宽小字，可换行 */
+  td.java-cell {
+    font-family: "SFMono-Regular", Consolas, monospace; font-size: 11.5px;
+    white-space: normal; word-break: break-word; color: var(--text-2);
+  }
+  .type-chip {
+    font-family: "SFMono-Regular", Consolas, monospace; font-size: 11.5px;
+    padding: 1px 6px; border-radius: 4px; background: var(--accent-soft); color: var(--accent);
+    white-space: nowrap;
+  }
+  a.type-link { text-decoration: none; }
+  a.type-link:hover .type-chip { background: var(--accent); color: #fff; }
+  .type-chip a.type-link { text-decoration: underline; text-underline-offset: 2px; font-weight: 600; }
+  .type-chip a.type-link:hover { color: #1d4ed8; }
+  .req { color: var(--required); font-weight: 600; font-size: 12px; }
+  .opt { color: var(--optional); font-size: 12px; }
+  /* 嵌套字段缩进 */
+  tr.nested td:first-child { padding-left: 28px; position: relative; }
+  tr.nested td:first-child::before { content: "└"; position: absolute; left: 16px; color: var(--optional); }
+  tr.nested td { background: #fcfcfd; }
+  pre.code {
+    background: var(--code-bg); border: 1px solid var(--border); border-radius: 8px;
+    padding: 14px 16px; font-family: "SFMono-Regular", Consolas, monospace;
+    font-size: 12.5px; overflow-x: auto; position: relative;
+  }
+  .copy-btn, .fold-btn {
+    position: absolute; top: 8px; right: 8px; font-size: 12px;
+    border: 1px solid var(--border); background: var(--card); border-radius: 6px;
+    padding: 3px 10px; cursor: pointer; color: var(--text-2);
+  }
+  .copy-btn:hover, .fold-btn:hover { color: var(--accent); border-color: var(--accent); }
+  .code-text.hidden { display: none; }
+  /* 示例区块：框外说明文字（examples 数组的 text 项） */
+  .example-note { color: var(--text-2); font-size: 14px; margin: 16px 0 8px; line-height: 1.7; white-space: pre-line; }
+  .example-box { scroll-margin-top: 72px; }
+  /* **…** 段标记为红色强调 */
+  .note-red { color: var(--required); font-weight: 600; }
+  .back-link { display: inline-block; margin-bottom: 16px; color: var(--accent); text-decoration: none; font-size: 14px; }
+  .back-link:hover { text-decoration: underline; }
+  .empty { color: var(--text-2); text-align: center; padding: 40px 0; }
+  /* 结构定义合集（零碎数据结构页面） */
+  .def-block { padding: 14px 0 16px; border-bottom: 1px dashed var(--border); }
+  .def-block:last-child { border-bottom: none; padding-bottom: 4px; }
+  .def-head { display: flex; align-items: baseline; gap: 10px; margin-bottom: 4px; flex-wrap: wrap; }
+  .def-name {
+    font-family: "SFMono-Regular", Consolas, monospace; font-size: 13.5px;
+    font-weight: 600; color: var(--accent);
+  }
+  .def-path { font-size: 11px; color: var(--text-2); font-family: "SFMono-Regular", Consolas, monospace; }
+  .def-desc { font-size: 13px; color: var(--text-2); margin-bottom: 8px; }
+  .def-desc a.def-link { color: var(--accent); text-decoration: underline; text-underline-offset: 2px; }
+  .def-desc a.def-link:hover { color: #1d4ed8; }
+  .code a.def-link { color: var(--accent); text-decoration: underline; text-underline-offset: 2px; }
+  .code a.def-link:hover { color: #1d4ed8; }
+  .def-block pre.code { margin-top: 0; }
+
+  .table-wrap { overflow-x: auto; }
+  .detail-title, .detail-path { overflow-wrap: anywhere; }
+  section { overflow-x: auto; }
+  .api-name { max-width: 360px; }
+  .code { font-size: 12px; line-height: 1.8; }
+  @media (max-width: 700px) {
+    header { padding: 12px 16px; gap: 8px; flex-wrap: wrap; }
+    header .crumb { order: 3; width: 100%; overflow-wrap: anywhere; }
+    main { padding: 22px 14px; }
+    .page-title { font-size: 23px; }
+    .detail-title { font-size: 21px; }
+    section { padding: 16px; }
+    td.api-name { white-space: normal; min-width: 150px; }
+    td.api-summary { min-width: 180px; }
+    td.param-name { white-space: normal; overflow-wrap: anywhere; }
+    .type-chip { white-space: normal; overflow-wrap: anywhere; }
+  }
+</style>
+</head>
+<body>
+<header>
+  <span class="logo" onclick="location.hash = '#/'">Access 接口文档</span>
+  <span class="crumb" id="crumb"></span><a href="../../../../docs/api/index.html" style="margin-left:auto;color:var(--accent);font-size:13px;text-decoration:none">← Core 接口文档</a>
+</header>
+<main>
+  <div id="view-home">
+    <div class="page-title">Access：Host 接入与接口说明</div>
+    <div class="page-sub">先读最小 Host，再按需查接口。每页说明用途、参数、返回值与调用边界。<br><small>随 Access 源码维护 · 单文件离线可读 · 普通 Host 无需实现平台协议</small></div>
+    <input class="search-box" id="search" type="text" placeholder="搜索接口、方法或用途，例如 create、微信、关闭…" aria-label="搜索 Access 接口" oninput="renderHome()">
+    <div class="module-nav" id="module-nav"></div>
+    <div id="home-content"></div>
+  </div>
+  <div id="view-detail" class="hidden">
+    <a class="back-link" href="#/">← 返回首页</a>
+    <div id="detail-content"></div>
+  </div>
+</main>
+
+<script>
+// Generated by tools/build-access.mjs from examples/access-host.
+const ACCESS_HOST_LIB = "//! Current public API only: Host owns dependencies, supervision and shutdown.\nuse openjiuwen_access::{\n    channel::{ChannelAdapter, ChannelService},\n    core_run::CoreDeps,\n    cron::{schedule_tools, CronConfig, CronService, JobService},\n    model::SystemClock,\n    store::FileAccessStore,\n    Error, Result,\n};\nuse std::{future::Future, path::Path, sync::Arc, time::Duration};\nuse tokio::time::Instant;\n\n/// `adapter` must already be configured/authorized. The Host supplies its\n/// existing Core dependencies and an explicit stop future (e.g. Ctrl+C).\n/// Runs inside the caller's Tokio runtime; does not create a process or runtime.\npub async fn serve(\n    core: CoreDeps,\n    state_file: &Path,\n    instance_id: &str,\n    adapter: Arc<dyn ChannelAdapter>,\n    stop: impl Future<Output = Result<()>>,\n) -> Result<()> {\n    let store = Arc::new(FileAccessStore::open_exclusive(state_file)?);\n    let clock = Arc::new(SystemClock);\n    let mut channels = ChannelService::new(store.clone(), core.clone(), clock.clone());\n    channels.register(instance_id, adapter)?;\n    let jobs = Arc::new(JobService::new(\n        store.clone(),\n        channels.capabilities(),\n        core.clone(),\n        clock.clone(),\n    ));\n    // Registering tools is separate from granting them through AccessPolicy.\n    for tool in schedule_tools(jobs) {\n        channels.register_run_tool(tool)?;\n    }\n    let cron = CronService::new(\n        store.clone(),\n        core,\n        channels.outbox(),\n        clock,\n        CronConfig::default(),\n    )?;\n    // Recover both domains before accepting new traffic. start() also reconciles.\n    channels.reconcile()?;\n    cron.reconcile()?;\n    let mut channel = channels.start().await?;\n    let mut cron = match cron.start().await {\n        Ok(handle) => handle,\n        Err(start_error) => {\n            let cleanup = channel.shutdown(Duration::from_secs(10)).await;\n            return match cleanup {\n                Ok(()) => Err(start_error),\n                Err(cleanup_error) => Err(Error::Service(format!(\n                    \"Cron startup failed: {start_error}; Channel cleanup failed: {cleanup_error}\"\n                ))),\n            };\n        }\n    };\n    println!(\"Access ready: Channel + Cron started; model/message delivery not yet verified.\");\n    let outcome = tokio::select! {\n        result = stop => result,\n        result = channel.wait_terminated() => result,\n        result = cron.wait_terminated() => result,\n    };\n    channel.stop_ingress();\n    cron.stop_triggers();\n    channel.stop_runs();\n    cron.stop_runs();\n    let deadline = Instant::now() + Duration::from_secs(15);\n    // Await every cleanup step before combining errors. One shared deadline.\n    let ingress = channel.drain_ingress(deadline).await;\n    let chat = channel.drain_runs(deadline).await;\n    let scheduled = cron.drain_runs(deadline).await;\n    let outbound = channel.drain_outbound(deadline).await;\n    println!(\n        \"Access drained: ingress={}, chat={}, cron={}, outbound={}\",\n        ingress.is_ok(),\n        chat.is_ok(),\n        scheduled.is_ok(),\n        outbound.is_ok()\n    );\n    outcome.and(ingress).and(chat).and(scheduled).and(outbound)\n}\n";
+const ACCESS_HOST_MAIN = "//! Standalone real-Core/Feishu bootstrap for the small embedding function.\nuse openjiuwen_access::{\n    channel::adapters::feishu::{FeishuAdapter, FeishuConfig, FeishuPairingRecord},\n    core_run::{AccessPolicy, CoreDeps, RunKind},\n    model::{Binding, SystemClock, Target},\n    Error, Result,\n};\nuse openjiuwen_core::{\n    agents::{\n        runtime::{\n            self, react::ReactRuntimeConfig, store_sqlite::SqliteSessionStore, ExecutionBackend,\n            ToolDecision, ToolExecutionContext, ToolGate, WorkspaceBinding,\n        },\n        AgentCard, ReActAgent, ReActAgentConfig,\n    },\n    models::{Model, ModelClientConfig, ModelRequestConfig, ToolCall},\n};\nuse std::{collections::BTreeSet, path::PathBuf, sync::Arc};\n\nstruct Policy(Binding);\nimpl AccessPolicy for Policy {\n    fn check_binding(&self, binding: &Binding) -> Result<()> {\n        if binding == &self.0 {\n            Ok(())\n        } else {\n            Err(Error::Denied(\n                \"outside this Host's authorized private chat\".into(),\n            ))\n        }\n    }\n    fn allowed_tools(&self, binding: &Binding, kind: RunKind) -> Result<BTreeSet<String>> {\n        self.check_binding(binding)?;\n        Ok(match kind {\n            RunKind::Chat => [\n                \"schedule_create\",\n                \"schedule_list\",\n                \"schedule_get\",\n                \"schedule_update\",\n                \"schedule_set_enabled\",\n                \"schedule_delete\",\n            ]\n            .into_iter()\n            .map(str::to_owned)\n            .collect(),\n            RunKind::Cron => BTreeSet::new(), // Model-only scheduled tasks in this demo.\n        })\n    }\n}\nstruct Gate;\n#[async_trait::async_trait]\nimpl ToolGate for Gate {\n    async fn decide(\n        &self,\n        ctx: &ToolExecutionContext,\n        call: &ToolCall,\n    ) -> runtime::Result<ToolDecision> {\n        if ctx.allowed_tools.contains(&call.name) {\n            Ok(ToolDecision::Allow)\n        } else {\n            Err(runtime::RuntimeError::new(\n                runtime::ErrorKind::Tool,\n                \"tool not granted\",\n            ))\n        }\n    }\n}\nfn required(name: &str) -> Result<String> {\n    std::env::var(name)\n        .ok()\n        .filter(|v| !v.trim().is_empty())\n        .ok_or_else(|| Error::Invalid(format!(\"set {name}\")))\n}\n\n#[tokio::main]\nasync fn main() -> Result<()> {\n    match std::env::args().skip(1).collect::<Vec<_>>().as_slice() {\n        [] => {}\n        [arg] if arg == \"--help\" => {\n            println!(\n                \"Set ACCESS_DEMO_ROOT (dedicated absolute directory), ACCESS_DEMO_OWNER, \\\n                ACCESS_DEMO_INSTANCE, FEISHU_APP_ID, FEISHU_APP_SECRET, FEISHU_BINDING_FILE, \\\n                MODEL_API_BASE, MODEL_API_KEY, MODEL_NAME. Requires prior Feishu private-chat \\\n                pairing. Starts WebSocket + Cron with real Core; Ctrl+C drains services. \\\n                No business tools granted. See ../README.md.\"\n            );\n            return Ok(());\n        }\n        _ => {\n            return Err(Error::Invalid(\n                \"usage: access-host-minimal-review [--help]\".into(),\n            ))\n        }\n    }\n    let root = PathBuf::from(required(\"ACCESS_DEMO_ROOT\")?);\n    if !root.is_absolute() {\n        return Err(Error::Invalid(\"ACCESS_DEMO_ROOT must be absolute\".into()));\n    }\n    let owner = required(\"ACCESS_DEMO_OWNER\")?;\n    let instance = required(\"ACCESS_DEMO_INSTANCE\")?;\n    let mut platform =\n        FeishuConfig::new(required(\"FEISHU_APP_ID\")?, required(\"FEISHU_APP_SECRET\")?);\n    let paired = FeishuPairingRecord::load(required(\"FEISHU_BINDING_FILE\")?, &platform.app_id)?;\n    platform.instance_id = instance.clone();\n    platform.tenant_id = paired.tenant_key.clone();\n    platform.owners.insert(paired.open_id, owner.clone());\n    let binding = Binding {\n        owner,\n        target: Target {\n            instance_id: instance.clone(),\n            tenant_id: paired.tenant_key,\n            conversation_id: paired.chat_id,\n            thread_id: None,\n        },\n    };\n    binding.validate()?;\n    let model_config = ModelClientConfig::new(\n        \"OpenAI\",\n        &required(\"MODEL_API_KEY\")?,\n        &required(\"MODEL_API_BASE\")?,\n    )\n    .with_verify_ssl(true);\n    let request = ModelRequestConfig::new(&required(\"MODEL_NAME\")?);\n    let adapter = Arc::new(FeishuAdapter::new(platform, Arc::new(SystemClock))?);\n    std::fs::create_dir_all(&root)?;\n    let core = CoreDeps {\n        store: Arc::new(SqliteSessionStore::open(root.join(\"core_sessions.db\"))?),\n        factory: Arc::new(move |ctx: &ToolExecutionContext| {\n            let mut agent =\n                ReActAgent::new(AgentCard::new(&ctx.identity.agent_id, \"minimal-host\", \"\"));\n            agent.configure(ReActAgentConfig {\n                model_name: request.model_name.clone(),\n                prompt_template: vec![serde_json::json!({\"role\": \"system\", \"content\":\n                    \"你是消息助手，以本轮实际工具为准。只在工具成功后确认任务变更。定时任务可生成文本，但没有业务查询或操作工具；不要编造实时数据。\"})],\n                ..Default::default()\n            });\n            agent.set_llm(Some(\n                Model::new(model_config.clone(), Some(request.clone())).map_err(|_| {\n                    runtime::RuntimeError::new(\n                        runtime::ErrorKind::Provider,\n                        \"model initialization failed\",\n                    )\n                })?,\n            ));\n            Ok(agent)\n        }),\n        gate: Arc::new(Gate),\n        workspace: WorkspaceBinding {\n            backend: ExecutionBackend::LocalControlled,\n            project_id: \"access-minimal-host\".into(),\n            repo_id: None,\n            worktree_id: None,\n            branch: None,\n            root: root.clone(),\n            cwd: root.clone(),\n            data_dir: root.clone(),\n            temp_dir: root.clone(),\n        },\n        tools: vec![],\n        policy: Arc::new(Policy(binding)),\n        config: ReactRuntimeConfig {\n            max_iterations: 8,\n            streaming: false,\n            context_processing: false,\n            ..Default::default()\n        },\n        capacity: Some(Arc::new(tokio::sync::Semaphore::new(1))),\n    };\n    access_host_minimal_review::serve(\n        core,\n        &root.join(\"cron_jobs.json\"),\n        &instance,\n        adapter,\n        async { tokio::signal::ctrl_c().await.map_err(Error::Io) },\n    )\n    .await\n}\n";
+const ACCESS_HOST_CARGO = "[package]\nname = \"access-host-minimal-review\"\nversion = \"0.1.0\"\nedition = \"2021\"\npublish = false\n\n[workspace]\n\n[dependencies]\nopenjiuwen-access = { path = \"../../../..\", default-features = false, features = [\"feishu\", \"openai\", \"sqlite\"] }\nopenjiuwen-core = { path = \"../../../../../core\", default-features = false, features = [\"react_agent\", \"models-openai\", \"store-sqlite\"] }\ntokio = { version = \"1\", features = [\"rt-multi-thread\", \"macros\", \"signal\", \"sync\", \"time\"] }\nasync-trait = \"0.1\"\nserde_json = \"1\"\n";
+
+// Access 接口文档。使用 index.html 的条目格式；独立页由 tools/build-access.mjs 生成。
+// 只描述现有公开契约。源码中的私有实现与未来接口建议不列为可用 API。
+const DOC_ACCESS = (() => {
+  const groups = ['Access · 从这里开始', 'Access · Host 装配', 'Access · 任务管理',
+    'Access · 生命周期', 'Access · 平台接入', 'Access · 数据与状态', 'Access · 高级扩展'];
+  const links = {
+    CoreDeps: 'access-core-deps', AccessPolicy: 'access-policy', RunKind: 'access-policy',
+    RegisteredTool: 'access-tools', ChannelService: 'access-channel', ChannelHandle: 'access-channel-handle',
+    CronService: 'access-cron', CronHandle: 'access-cron-handle', CronConfig: 'access-cron',
+    FileAccessStore: 'access-store', Binding: 'access-binding', Target: 'access-binding',
+    JobService: 'access-jobs', JobSpec: 'access-job', Job: 'access-job',
+    Schedule: 'access-schedule', ScheduleRule: 'access-schedule',
+    ChannelAdapter: 'access-adapter', InboundSink: 'access-inbound', VerifiedMessage: 'access-inbound',
+    Accepted: 'access-inbound', ChannelOutbox: 'access-outbox', ChannelRegistry: 'access-registry',
+    ChannelCapabilities: 'access-capabilities', ScheduledDelivery: 'access-capabilities',
+    SendFailure: 'access-send-result', DeliveryOutcome: 'access-send-result',
+    FeishuAdapter: 'access-feishu', FeishuConfig: 'access-feishu', FeishuReceiveMode: 'access-feishu',
+    FeishuPairing: 'access-feishu-pair', FeishuPairingRecord: 'access-feishu-pair',
+    WechatAdapter: 'access-wechat', WechatConfig: 'access-wechat', WechatStatus: 'access-wechat',
+    WechatPairing: 'access-wechat-login', WechatLoginQr: 'access-wechat-login',
+    WechatAccountInfo: 'access-wechat-login', Clock: 'access-clock', SystemClock: 'access-clock',
+    State: 'access-state', WorkItem: 'access-work', WorkSource: 'access-work', WorkStatus: 'access-work',
+    Delivery: 'access-delivery', DeliveryStatus: 'access-delivery',
+    schedule_tools: 'access-schedule-tools', ScheduleCreateTool: 'access-schedule-tools',
+  };
+  const refs = text => Object.fromEntries(Object.entries(links).filter(([key]) =>
+    new RegExp('(^|[^A-Za-z0-9_])' + key + '($|[^A-Za-z0-9_])').test(text || '')));
+  const field = (name, type, desc) => ({name, type, desc, typeLinks: refs(type), descLinks: refs(desc)});
+  const input = (name, type, desc) => ({...field(name, type, desc), required: true});
+  const method = (name, params, returns, desc) => ({name, params, returns, desc,
+    paramsLinks: refs(params), returnsLinks: refs(returns), descLinks: refs(desc)});
+  const sample = (text, code) => ({text, code, links: refs(text)});
+  const entry = (slug, group, name, path, summary, detail, extra = {}) => ({
+    id: 'access-' + slug, module: groups[group], name, path, summary, detail,
+    method: 'Rust', request: [], response: [], noIo: true, detailLinks: refs(detail), ...extra,
+  });
+  return [
+    entry('overview', 0, 'Access：先理解四个角色', 'crates/access/src/lib.rs',
+      'Host 决定配置与授权，Channel 收发消息，Cron 触发任务，Core 执行 Agent。',
+      'Access 是嵌入 Host 进程的 Rust 库，crate 名为 openjiuwen-access，导入路径为 openjiuwen_access。它不另起网关或独立执行引擎。\n\n'
+      + '举例：用户在飞书里说“每天 9 点给我一条提醒”。Channel 接收并保存消息，真实 Core Agent 调用计划工具保存 Job；每天到点，Cron 创建一次新的 Run，Core 生成结果，Channel 负责发回原会话。\n\n'
+      + 'Host 提供模型、工具、业务身份与工作目录，并持有运行句柄。Access 负责去重、计划触发、工作记录和投递重试。\n\n'
+      + '建议阅读顺序：最小 Host → CoreDeps / AccessPolicy → ChannelService → JobService / Schedule → 生命周期。只有新增平台时才需要实现 ChannelAdapter。', {
+        method: '入门', top: 10,
+        fieldsTitle: '先分清这四件事',
+        fields: [field('Host', '应用进程', '决定给谁服务、使用哪个模型、允许哪些工具、何时停止。'),
+          field('Channel', '消息接入与投递', '平台事件被可靠保存后才确认；模型执行和出站发送在后台进行。'),
+          field('Cron', '计划触发与执行', '每次触发有独立 session/run，不继承创建计划时的聊天历史。'),
+          field('Core', '真实 Agent Runtime', '运行模型和业务工具，保存实际对话与执行快照。')],
+        examples: [sample('三个对象不要混淆：计划保存成功，不代表已经执行；执行成功，也不代表消息已经送达。',
+          'Job（每天 9 点的计划）\n  └─ WorkItem（今天 9 点这一次执行）\n       └─ Delivery（把这一次结果发回原会话）'),
+          {text: '下一步：阅读最小 Host，了解从依赖装配到正常退出的完整代码。', links: {'最小 Host': 'access-quickstart'}}],
+      }),
+    entry('quickstart', 0, '最小 Host：从装配到退出', 'crates/access/docs/api/examples/access-host/src/lib.rs',
+      '已有 CoreDeps 和已授权 adapter 时，用一个函数启动 Channel + Cron。',
+      '先准备三个条件：① 当前进程已有 Tokio runtime；② Host 已提供 CoreDeps；③ 平台 adapter 已配置并完成授权。\n\n'
+      + '示例中的 serve 是本页配套样例定义的 Host 函数，不是 Access SDK 新增接口。它先打开 FileAccessStore，再装配 ChannelService、JobService 和 CronService。\n\n'
+      + 'schedule_tools 只注册聊天计划工具，是否可用仍由 AccessPolicy 决定。两域恢复后开始接收事件；Host 同时等待退出信号和两个服务的失败通知。\n\n'
+      + '没有现成 CoreDeps？请继续看“完整入口”，那里包含真实模型工厂、SQLite、飞书配对记录及精确会话授权。', {
+        method: '示例', top: 9,
+        request: [input('core', 'CoreDeps', '真实 Core 执行依赖；不是模拟 Runtime。'),
+          input('state_file', '&Path', '当前 Host 专用状态路径；与其他正在运行的 Host 分开。'),
+          input('instance_id', '&str', '稳定实例 ID，必须与 adapter 内配置一致。'),
+          input('adapter', 'Arc<dyn ChannelAdapter>', '已经配置、登录/配对的适配器。'),
+          input('stop', 'Future<Output = Result<()>>', 'Host 退出信号，如 Ctrl+C；不是页面关闭事件。')],
+        response: [field('serve().await', 'Result<()>', '正常退出返回 Ok；启动、后台或排空错误返回 Err。')], noIo: false,
+        examples: [sample('完整装配代码。复用 Host 的 Tokio runtime；所有清理都 await 后才组合错误。', ACCESS_HOST_LIB)],
+        analysisTitle: '启动成功意味着什么',
+        analysis: 'Access ready 表示服务和 adapter 达到启动契约，不代表模型调用或真实消息链路已经验收。共享 deadline 的 drain 等待当前任务，并不保证在平台不可用时发完所有积压。',
+      }),
+    entry('complete-host', 0, '完整入口：真实模型与飞书 Host', 'crates/access/docs/api/examples/access-host/src/main.rs',
+      '不依赖 VA/Tauri，展示模型、SQLite、授权和 Ctrl+C 的完整接线。',
+      '这个可运行例子读取已完成的飞书私聊配对记录，启动飞书 WebSocket 和 Cron。Host 只允许该 owner、该机器人和该私聊组合。\n\n'
+      + 'Chat 可管理计划；Cron 没有业务工具，只能执行模型文本任务。若要查询天气或操作设备，需要 Host 显式注册对应工具并授予 Cron。\n\n'
+      + '目录：crates/access/docs/api/examples/access-host。Cargo.toml 直接依赖本仓库 Access 与 Core；可离线阅读此页，但编译需要已有 Rust 工具链和依赖缓存。', {
+        method: '示例', top: 8,
+        examples: [sample('在 jiuwen-core 仓库根目录运行。--help 不读取凭据、不建业务状态、不联网。',
+          'cargo check --manifest-path crates/access/docs/api/examples/access-host/Cargo.toml --locked --offline --all-targets --target-dir target\n'
+          + 'cargo run --manifest-path crates/access/docs/api/examples/access-host/Cargo.toml --locked --offline --target-dir target -- --help'),
+          sample('在运行 Host 的 Windows 机器上设置；尖括号必须替换。新环境尚未缓存依赖时，移除 --offline。使用专用测试机器人，或先正常停止消费同一机器人事件的旧 Host。',
+            "$env:ACCESS_DEMO_ROOT = 'D:\\jiuwen-access-demo-state'\n$env:ACCESS_DEMO_OWNER = 'demo-local'\n$env:ACCESS_DEMO_INSTANCE = 'feishu-demo'\n"
+            + "$env:FEISHU_BINDING_FILE = '<已完成私聊配对的记录绝对路径>'\n$env:FEISHU_APP_ID = '<应用 ID>'\n$env:FEISHU_APP_SECRET = '<应用密钥>'\n"
+            + "$env:MODEL_API_BASE = '<OpenAI 兼容 API base URL>'\n$env:MODEL_API_KEY = '<模型密钥>'\n$env:MODEL_NAME = '<模型名称>'\n"
+            + 'cargo run --manifest-path crates/access/docs/api/examples/access-host/Cargo.toml --locked --offline --target-dir target'),
+          sample('完整入口源码。私聊配对文件可由现有 feishu_setup 示例生成；具体步骤见 crates/access/LIVE_VALIDATION.md。', ACCESS_HOST_MAIN),
+          sample('样例依赖。access 本身不是 VA 的一部分。', ACCESS_HOST_CARGO)],
+        analysisTitle: '预期结果与失败处理',
+        analysis: '启动后看到 Access ready；手工向配对私聊发送消息后才验证模型和回复。Ctrl+C 后看到 ingress/chat/cron/outbound 四项排空结果。\n'
+          + '缺环境变量：补齐指定变量。状态被占用：检查另一个 Host，不删除锁文件绕过。配对身份不匹配：使用属于当前应用的记录。\n'
+          + '本例的编译与帮助入口已本地验证；真实平台、模型和设备验收需在实际环境另做。',
+      }),
+    entry('features', 0, '依赖与 feature：按平台启用', 'crates/access/Cargo.toml',
+      '选择飞书、个人微信及模型/会话存储扩展，避免误开不需要的平台。',
+      '如果 Host 自己装配模型和 SessionStore，只需要启用实际使用的功能。Access 依赖真实 Core react_agent；禁用默认 feature 不会移除 Core。\n\n'
+      + '根路径 feishu、schedule、tools 是兼容重导出，规范路径分别是 channel::adapters::feishu、cron::schedule、cron::tools。lifecycle 模块虽然公开，但内部 Tasks/pause 不是 Host API。', {
+        fields: [field('default', 'feishu', '默认启用飞书。只使用微信时建议 default-features = false。'),
+          field('feishu', '可选平台', '飞书 WebSocket/Webhook、配对与文本发送。'),
+          field('wechat', '可选平台', '个人微信 iLink 登录、长轮询、配对和条件投递；不会自动启用飞书。'),
+          field('openai', 'Core provider', '转开 Core models-openai，供 OpenAI 兼容模型入口使用。'),
+          field('sqlite', 'Core SessionStore', '转开 Core store-sqlite；Access 计划状态仍是 JSON。')],
+        examples: [sample('从同级业务仓库的 Cargo.toml 引用时，按实际目录调整 path。',
+          '[dependencies]\nopenjiuwen-access = { path = "../jiuwen-core/crates/access", default-features = false, features = ["wechat"] }')],
+      }),
+    entry('core-deps', 1, 'CoreDeps：把真实 Core 交给 Access', 'crates/access/src/core_run.rs',
+      '一次装配模型工厂、会话存储、工具、授权与并发限额。',
+      '导入：openjiuwen_access::core_run::CoreDeps。\n\n'
+      + 'CoreDeps 是一组依赖，不是另一个 Runtime。Channel 和 Cron 收到工作后，使用这些依赖建立每次运行的真实 ReactRuntime。Host 负责模型和业务工具，Access 负责什么时候执行、如何记录与回发。\n\n'
+      + 'store 保存 Core session/run 快照；FileAccessStore 保存计划、接纳工作和投递状态。两个 store 的用途不同。', {
+        fields: [field('store', 'Arc<dyn SessionStore>', 'Core 会话存储。生产重启恢复应使用持久化后端；内存后端不保存跨重启快照。'),
+          field('factory', 'Arc<dyn ReactAgentFactory>', '按 ToolExecutionContext 创建 ReActAgent，选择模型、系统提示词和模型参数。'),
+          field('gate', 'Arc<dyn ToolGate>', 'Host 工具执行决策。和工具名称白名单共同工作。'),
+          field('workspace', 'WorkspaceBinding', 'Host 的执行目录和工作区身份；声明路径不等于建立操作系统沙箱。'),
+          field('tools', 'Vec<RegisteredTool>', '业务工具及其 schema。注册不等于授权。'),
+          field('policy', 'Arc<dyn AccessPolicy>', '决定谁可以执行和接收，以及 Chat/Cron 各自允许哪些工具。'),
+          field('config', 'ReactRuntimeConfig', '真实 Core Runtime 的运行参数，例如 max_iterations。'),
+          field('capacity', 'Option<Arc<Semaphore>>', '可选的共享并发限制。只有使用同一 semaphore 的运行路径才会共同受限。')],
+        methods: [method('validate_scheduled_policy(&self, binding)', 'binding: &Binding', 'Result<()>', '验证 Cron 不被授予 schedule_* 或未注册工具；JobService 自动调用相关验证。'),
+          method('build_runtime(&self, work, extra)', 'work: &WorkItem, extra: &[RegisteredTool]', 'Result<ReactRuntime>', '高级入口：按 work 创建 Runtime。普通 Host 交给 worker 驱动，不需自己读取 WorkItem 再运行。')],
+        examples: [{text: '完整构造可以直接查看完整入口；其中 factory 返回真实 ReActAgent，没有模拟执行器。', links: {'完整入口': 'access-complete-host'}}],
+      }),
+    entry('policy', 1, 'AccessPolicy：身份与工具授权', 'crates/access/src/core_run.rs',
+      'Host 实现两个方法，分别回答“能否服务此会话”和“本轮能用哪些工具”。',
+      '导入：openjiuwen_access::core_run::{AccessPolicy, RunKind}。trait 要求 Send + Sync。\n\n'
+      + 'check_binding 在接纳、执行、发送等关键位置检查业务授权。allowed_tools 按 RunKind::Chat / Cron 返回名称集合。不要直接相信模型传入的 owner 或目标；Binding 来自可信 Host/adapter。\n\n'
+      + '例如 Chat 可用 schedule_create 来保存提醒；Cron 执行提醒时不能再创建另一条计划。自动运行需要的业务工具，必须由 Host 单独授权给 Cron。', {
+        methods: [method('check_binding(&self, binding)', 'binding: &Binding', 'Result<()>', '允许返回 Ok；不允许返回 Error::Denied。可比较精确的 owner/instance/tenant/conversation/thread。'),
+          method('allowed_tools(&self, binding, kind)', 'binding: &Binding, kind: RunKind', 'Result<BTreeSet<String>>', '返回本轮授权名称。名称必须已有对应工具；Cron 禁止 schedule_*。')],
+        fieldsTitle: '运行类型', fields: [field('RunKind::Chat', '聊天', '来自当前可信聊天的运行，可以按策略授予计划管理工具。'),
+          field('RunKind::Cron', '定时任务', '独立 session/run，不可授予计划管理工具。')],
+        examples: [sample('典型授权结果，不是所有应用必须采用的默认配置。',
+          'Chat -> { schedule_create, schedule_list, schedule_get,\n          schedule_update, schedule_set_enabled, schedule_delete }\nCron -> { read_authorized_sensor }  // 需另外注册真实业务工具')],
+        analysisTitle: '常见误用', analysis: '不要把桌面全部工具自动视为外部聊天和无人值守任务的允许集合。工具注册清单表示“实现存在”，allowed_tools 表示“本轮允许调用”。',
+      }),
+    entry('tools', 1, 'RegisteredTool：工具实现与 schema', 'crates/access/src/core_run.rs',
+      '把一个真实业务工具及参数描述注册到 Core 运行依赖。',
+      '导入：openjiuwen_access::core_run::RegisteredTool。\n\n'
+      + 'tool 是可带执行上下文的 ContextualTool，schema 是模型可见的 ToolInfo。schema.name 必须等于 tool.name()。\n\n'
+      + '通常把业务工具放入 CoreDeps.tools，再由 Policy 分别授予 Chat 和 Cron。聊天专有工具可经 ChannelService::register_run_tool 注册，例如 schedule_tools 返回的计划工具。', {
+        fields: [field('tool', 'Arc<dyn ContextualTool>', '真实业务调用，接收 ToolExecutionContext；业务幂等、权限及取消契约仍需工具实现保证。'),
+          field('schema', 'ToolInfo', '模型可见的名称、说明与参数 schema。不要用 prompt 替代参数/业务检查。')],
+        examples: [sample('接线片段：business_tool 和 schema 由 Host 提供。还需在 AccessPolicy 中授予对应名字。',
+          'let registered = RegisteredTool {\n    tool: business_tool,\n    schema,\n};\ncore.tools.push(registered);')],
+      }),
+    entry('binding', 1, 'Binding / Target：谁的任务，发到哪里', 'crates/access/src/model.rs',
+      '将本地业务身份与一个稳定的平台会话绑定；计划创建后不能随便换目标。',
+      '导入：openjiuwen_access::model::{Binding, Target}。\n\n'
+      + 'owner 是 Host 的业务身份；Target 是平台定位信息。例如飞书 tenant_id 是租户标识、conversation_id 是聊天 ID；微信 tenant_id 使用 bot_id、conversation_id 使用私聊用户标识。\n\n'
+      + '任务、工作与投递都携带可信 Binding。session 按完整 Binding 隔离，不把另一用户、实例或线程的聊天历史混用。', {
+        fields: [field('Binding.owner', 'String', '本地业务身份；不能让模型自由指定。'),
+          field('Binding.target', 'Target', '该身份获准使用的平台会话。'),
+          field('Target.instance_id', 'String', 'Host 注册的稳定机器人实例 ID；必须与 adapter 配置匹配，不能复用于另一个机器人。'),
+          field('Target.tenant_id', 'String', '平台租户或账号隔离标识。'),
+          field('Target.conversation_id', 'String', '回发的聊天/用户标识。'),
+          field('Target.thread_id', 'Option<String>', '线程维度；具体 adapter 是否支持线程回复另看平台能力。')],
+        methods: [method('validate(&self)', '无', 'Result<()>', '检查 owner/instance/tenant/conversation 非空且不超过 512 字节；不验证平台身份真实性。'),
+          method('session_key(&self)', '无', 'String', '当前实现为 Binding 的 JSON 编码，供会话映射使用；Host 不应解析或固定其格式。')],
+        examples: [sample('结构示意。实际字段来自配对记录/可信身份映射，不从用户输入照抄。',
+          'Binding {\n    owner: "local-user".into(),\n    target: Target {\n        instance_id: "feishu-reminder".into(),\n        tenant_id: verified_tenant,\n        conversation_id: verified_chat,\n        thread_id: None,\n    },\n}')],
+      }),
+    entry('store', 1, 'FileAccessStore：打开并持有状态', 'crates/access/src/store.rs',
+      '可靠保存计划、工作和投递；同一文件只允许一个 Host 持有。',
+      '导入：openjiuwen_access::store::FileAccessStore。\n\n'
+      + 'open_exclusive 会创建目录与锁文件，打开或初始化 JSON。Host 用 Arc 让 Channel、Cron、JobService 共享它；最后一个引用释放后才释放独占锁。\n\n'
+      + '当前后端是单文件存储，不支持多个 Host 分布式共同调度。状态上限 16 MiB；损坏或不认识的 schema 会报错并保留原文件。', {
+        methods: [method('open_exclusive(path)', 'path: impl AsRef<Path>', 'Result<Self>', '打开/初始化状态并拿独占锁。锁冲突返回 Conflict；损坏 JSON 返回 Json；不支持的 schema 返回 Invalid。'),
+          method('default_path()', '无', 'Result<PathBuf>', '用户目录下 .jiuwen-core/cron_jobs.json。产品 Host 通常传自己的路径。'),
+          method('path(&self)', '无', '&Path', '读取该 store 的绝对路径。'),
+          method('snapshot(&self)', '无', 'Result<State>', '全量只读副本；不按 owner 自动过滤，适合可信诊断，不能原样暴露给 UI/远程调用者。')],
+        examples: [sample('已有 Host 选定的独立路径；所有服务共用同一个 Arc。',
+          'let store = Arc::new(FileAccessStore::open_exclusive(state_file)?);')],
+        analysisTitle: '恢复边界', analysis: 'Access JSON 不保存完整 Core 对话。若 Core 使用 InMemorySessionStore，重启会丢失 Core 快照；只保留 JSON 不能保证断点续跑。不要手改正在运行的 JSON，也不要把未知执行状态改回 Pending 来强制重跑。',
+      }),
+    entry('channel', 1, 'ChannelService：接入消息并启动后台工作', 'crates/access/src/channel/service.rs',
+      '注册平台实例，启动接收、聊天 worker 与 outbox。',
+      '导入：openjiuwen_access::channel::ChannelService。\n\n'
+      + 'new 只装配，不监听网络。先 register 平台实例及 register_run_tool，再 start().await。start 消费 Service，返回 ChannelHandle 供 Host 监督和关闭。\n\n'
+      + '接收路径先保存消息，再 ACK；模型执行不阻塞协议确认。发送失败仅由 outbox 处理，不重新执行已经完成的业务。', {
+        methods: [method('new(store, core, clock)', 'Arc<FileAccessStore>, CoreDeps, Arc<dyn Clock>', 'Self', '装配共享状态、Core 依赖及时间源。'),
+          method('register(&mut self, id, adapter)', 'id: impl Into<String>, adapter: Arc<dyn ChannelAdapter>', 'Result<()>', '启动前注册实例。空 ID 为 Invalid；重复 ID 为 Conflict。'),
+          method('register_run_tool(&mut self, tool)', 'tool: RegisteredTool', 'Result<()>', '只加入聊天的额外工具；校验名称一致且无重复；Policy 仍需授权。'),
+          method('capabilities(&self)', '无', 'ChannelRegistry', '传给 JobService 验证目标计划发送能力。'),
+          method('outbox(&self)', '无', 'ChannelOutbox', '传给 CronService 保存和发送运行结果。'),
+          method('inbound(&self, instance_id)', 'instance_id: &str', 'Result<InboundSink>', '高级接入入口，要求实例已注册；一般由框架传给 adapter。'),
+          method('reconcile(&self)', '无', 'Result<usize>', '启动前恢复分类和补结果关联；start 自动调用。不是全部重做未完成任务。'),
+          method('start(self).await', '无', 'Result<ChannelHandle>', '获取本域 lease，恢复状态，等待 adapter ready 并启动后台任务。'),
+          method('run_one(&self).await', '无', 'Result<bool>', '高级确定性驱动：执行一条已接受工作；没有可领取工作返回 false。普通 Host 不另开循环。')],
+        examples: [sample('这段只启动 Channel。需要定时任务时按最小 Host 示例同时装配 JobService/CronService。',
+          'let mut channel = ChannelService::new(store, core, clock);\nchannel.register(instance_id, authorized_adapter)?;\nlet mut handle = channel.start().await?;\n// 持有 handle，监督后台失败；退出时显式 await shutdown。')],
+        analysisTitle: '常见误用', analysis: '不要丢弃返回的 handle。Channel 启动等待的是 adapter 的 ready 契约，并不保证模型密钥正确或每条消息都能发送成功。',
+      }),
+    entry('jobs', 2, 'JobService：管理计划的入口', 'crates/access/src/cron/jobs.rs',
+      '创建、查询、编辑、启停与删除任务；不负责运行后台循环。',
+      '导入：openjiuwen_access::cron::JobService。\n\n'
+      + 'Host 管理 UI 通常调用这里。create 时提供可信 Binding；后续方法由 Host 提供 owner，不能直接透传模型提交的身份。\n\n'
+      + 'Job 是计划，修改计划不会撤销已产生的运行和投递。需要自然语言管理时，注册 schedule_tools，它会自动使用当前聊天的可信 binding。', {
+        methods: [method('new(store, registry, core, clock)', 'Arc<FileAccessStore>, ChannelRegistry, CoreDeps, Arc<dyn Clock>', 'Self', '装配管理服务；registry 来自 channel.capabilities()。'),
+          method('create(&self, spec, binding, key)', 'JobSpec, Binding, String', 'Result<Job>', '幂等创建，详见 create 页面。'),
+          method('list(&self, owner)', 'owner: &str', 'Result<Vec<Job>>', '按 owner 选取后逐项检查 Policy；任何一条被拒绝时整个查询返回错误。'),
+          method('get(&self, id, owner)', 'id: &str, owner: &str', 'Result<Job>', '任务不存在为 NotFound；owner 不匹配或 Policy 拒绝为 Denied。'),
+          method('update(&self, id, owner, expected, spec)', '&str, &str, u64, JobSpec', 'Result<Job>', '替换完整 schedule/prompt，保留身份与目标；详见编辑页面。'),
+          method('set_enabled(&self, id, owner, expected, enabled)', '&str, &str, u64, bool', 'Result<Job>', '暂停/恢复未来触发；不取消已产生工作。'),
+          method('remove(&self, id, owner, expected)', '&str, &str, u64', 'Result<()>', '删除未来计划，保留历史和幂等关联。'),
+          method('binding_for_run(&self, run)', 'run: &RunIdentity', 'Result<Binding>', '给计划工具使用：只接受 identity 完全匹配、仍 Running 的聊天 Inbox Run。')],
+        examples: [sample('装配后可保留 Arc<JobService> 供 Host 管理操作和 schedule 工具共用。',
+          'let jobs = Arc::new(JobService::new(\n    store.clone(), channel.capabilities(), core.clone(), clock.clone(),\n));')],
+      }),
+    entry('job-create', 2, 'JobService::create：保存一条提醒', 'crates/access/src/cron/jobs.rs',
+      '同一个请求重试不会重复创建；身份与回发目标由 Host 固定。',
+      '签名：create(&self, spec: JobSpec, binding: Binding, key: String) -> Result<Job>。同步调用，不 await。\n\n'
+      + '保存前检查 Binding、业务授权、Cron 工具白名单与目标发送能力；保存时计算 next_fire。延迟规则在第一次成功保存时转成绝对时间。\n\n'
+      + 'key 是应用请求幂等键，需对同一次重试保持不变。同 key 同 spec/binding 返回原任务；同 key 改参数返回 Conflict。已删除的 key 也不会悄悄复建。', {
+        noIo: false, method: '同步',
+        request: [input('spec', 'JobSpec', 'schedule + prompt；不包含 owner、平台目标。'),
+          input('binding', 'Binding', '可信 Host 授权后的回发目标。'),
+          input('key', 'String', '1..65536 字节，整个 store 内区分请求；Host 应加自己的业务命名空间。')],
+        response: [field('Ok(job)', 'Job', '新任务通常 revision=1、enabled=true、finished=false；幂等重试返回已存在任务的当前值。'),
+          field('Err', 'Error', '规则/文本非法为 Invalid，授权/能力不允许为 Denied，幂等键冲突为 Conflict，另可能有存储错误。')],
+        examples: [sample('调用片段：jobs 与 binding 已由可信 Host 装配。相同请求重试继续使用这个 key。',
+          'let job = jobs.create(\n    JobSpec {\n        schedule: Schedule::after(600)?,\n        prompt: "给我一句休息提醒".into(),\n    },\n    binding,\n    "my-host:request-42".into(),\n)?;\n// job.next_fire：实际保存的 UTC Unix 秒。')],
+      }),
+    entry('job-edit', 2, '编辑、暂停、恢复、删除：带上 revision', 'crates/access/src/cron/jobs.rs',
+      '先读取任务，再用当前 revision 更新，避免覆盖另一处刚修改的内容。',
+      '读取 get/list 得到 Job.revision。update、set_enabled、remove 的 expected 参数必须等于该值；每次成功更新会推进 revision，旧值再提交返回 Conflict。\n\n'
+      + 'update 全量替换 schedule 和 prompt，不是部分字段 patch；不改变 Binding。暂停/删除只影响未来触发，已经产生的工作继续保留。恢复会重新计算下一次时间。\n\n'
+      + '一次性计划 finished 后不能靠编辑或 enabled=true 再次执行，应创建新计划。', {
+        methods: [method('update(id, owner, expected, spec)', '任务 ID、可信 owner、已读取 revision、完整 JobSpec', 'Result<Job>', '成功后返回新 revision 与新 next_fire；finished 不能编辑重启。'),
+          method('set_enabled(id, owner, expected, enabled)', '任务 ID、可信 owner、revision、bool', 'Result<Job>', 'false 暂停；true 恢复。已产生的运行/投递不撤销。'),
+          method('remove(id, owner, expected)', '任务 ID、可信 owner、revision', 'Result<()>', '删除未来触发，历史工作、投递和创建幂等关联继续保存。')],
+        examples: [sample('暂停以后要使用返回的新 revision；发生 Conflict 时重新读取并让调用方确认变更。',
+          'let current = jobs.get(&job_id, &owner)?;\nlet paused = jobs.set_enabled(&job_id, &owner, current.revision, false)?;\n// 删除这条已暂停的计划：\njobs.remove(&job_id, &owner, paused.revision)?;')],
+      }),
+    entry('schedule', 2, 'Schedule / ScheduleRule：三种时间规则', 'crates/access/src/cron/schedule.rs',
+      '一次性用 at；固定间隔用 every；每天或每周的日历时间用 cron。',
+      '导入 Schedule：openjiuwen_access::model::Schedule；ScheduleRule：openjiuwen_access::cron::schedule::ScheduleRule。\n\n'
+      + '“10 分钟后”是一次性 at + delay_seconds；“每 10 分钟”是 every；“每天上海时间 9 点”是 cron。这三种意图不要混用。\n\n'
+      + 'Rust 兼容结构仍有 expression/timezone 两个字段；序列化 JSON 使用显式 kind。不要自己拼 @at/@after/@every 内部字符串，用类型化构造函数。', {
+        fieldsTitle: 'JSON 规则字段', fields: [field('At.at / At.delay_seconds', 'Option<String> / Option<u64>', '必须二选一。at 为带时区偏移的 RFC3339 整秒；delay_seconds 为相对秒数，保存时固定成绝对时间。'),
+          field('Every.every_seconds', 'u64', '固定间隔秒数，至少 1 秒。'),
+          field('Cron.expression', 'String', '五字段 分/时/日/月/周 或六字段 秒/分/时/日/月/周。'),
+          field('timezone', 'String', 'cron 要求显式 IANA 时区；at/every 默认 UTC，用于展示，不改变绝对偏移或真实秒间隔。')],
+        methods: [method('Schedule::at(unix_seconds)', 'i64', 'Result<Schedule>', '由 UTC Unix 秒构造一次性规则；是否在未来由 next_after/JobSpec 验证。'),
+          method('Schedule::after(delay_seconds)', 'u64', 'Result<Schedule>', '从首次成功保存起延迟指定秒数执行一次。'),
+          method('Schedule::every(every_seconds)', 'u64', 'Result<Schedule>', '固定间隔循环。'),
+          method('Schedule::next_after(&self, now)', 'now: i64', 'Result<i64>', '计算下次时间；可预览规则，不创建任务。'),
+          method('Schedule::rule(&self)', '无', 'Result<ScheduleRule>', '读出类型化规则。'),
+          method('Schedule::is_once(&self)', '无', 'bool', '是否是一次性规则。'),
+          method('schedule_schema()', '无', 'serde_json::Value', '位于 cron::schedule；返回供工具使用的 schedule JSON schema。')],
+        examples: [sample('一次性：10 分钟后。', '{"kind":"at","delay_seconds":600}'),
+          sample('循环：每隔 10 分钟。', '{"kind":"every","every_seconds":600}'),
+          sample('每天上海时间 9 点。五字段也兼容，秒默认 0。', '{"kind":"cron","expression":"0 0 9 * * *","timezone":"Asia/Shanghai"}'),
+          sample('Rust 中的日历规则与相对规则。', 'let daily = Schedule {\n    expression: "0 0 9 * * *".into(),\n    timezone: "Asia/Shanghai".into(),\n};\nlet once = Schedule::after(600)?;\nlet repeated = Schedule::every(600)?;')],
+        analysisTitle: '时间语义', analysis: '星期采用 Unix 0=周日，只支持 *、0..6 数字、列表与升序范围；不支持星期名、星期步进或 7。暂不允许同时指定日和周，避免 OR/AND 歧义。\n'
+          + '同一任务已有未决工作时跳过重叠触发；超出默认 60 秒容忍窗口记 Skipped，不集中补跑。默认每秒检查，但不是实时系统保证。',
+      }),
+    entry('schedule-tools', 2, 'schedule_tools：让聊天管理计划', 'crates/access/src/cron/tools.rs',
+      '一次取得六个工具；模型只传任务内容和 revision，不能选择 owner/回发目标。',
+      '导入：openjiuwen_access::cron::{schedule_tools, ScheduleCreateTool}。\n\n'
+      + 'schedule_tools(Arc<JobService>) 返回 Vec<RegisteredTool>，交给 ChannelService::register_run_tool。Host 的 Chat Policy 还需授予对应名称。\n\n'
+      + '工具根据当前 Running 聊天 Run 找到可信 Binding，将列表和修改限制到当前聊天。Cron 不允许调用这些工具，避免计划运行递归创建计划。', {
+        methodsTitle: '模型可调用的六个工具',
+        methods: [method('schedule_create', 'schedule, prompt', '任务视图 JSON', '保存计划；创建成功不表示已经执行。'),
+          method('schedule_list', '{}', '{ jobs: [...] }', '当前聊天 Binding 下的任务。'),
+          method('schedule_get', 'job_id', '任务视图 JSON', '读取规则、prompt、revision、enabled、finished 等。'),
+          method('schedule_update', 'job_id, expected_revision, schedule, prompt', '更新后任务视图', '完整替换未来计划，目标不变。'),
+          method('schedule_set_enabled', 'job_id, expected_revision, enabled', '任务视图', '暂停或恢复未来触发。'),
+          method('schedule_delete', 'job_id, expected_revision', '删除状态 JSON', '移除未来计划；已有工作保留。')],
+        examples: [sample('注册所有计划工具。注册后再由 Policy 选择实际允许的子集。',
+          'for tool in schedule_tools(jobs.clone()) {\n    channel.register_run_tool(tool)?;\n}')],
+        analysisTitle: '兼容入口与幂等', analysis: 'ScheduleCreateTool::new(jobs) 构造单个创建工具，::registered(jobs) 返回 RegisteredTool；新接入一般用 schedule_tools。工具创建 key 由当前 run_id 和完整 spec 生成，不是每次重试都生成随机 key。',
+      }),
+    entry('cron', 3, 'CronService / CronConfig：启动定时执行', 'crates/access/src/cron/service.rs',
+      '后台到点产生工作，再通过真实 Core 执行；结果交给 Channel outbox。',
+      '导入：openjiuwen_access::cron::{CronService, CronConfig}。\n\n'
+      + 'new 只装配；start 启动 scheduler 和 worker，并返回 CronHandle。每次 occurrence 创建新的 session/run，不继承创建计划的聊天对话。\n\n'
+      + '执行完成后只生成投递记录；平台暂时失败时重试发送，不重新运行模型或业务工具。', {
+        fields: [field('CronConfig.tick_interval', 'Duration', '默认 1 秒，不能为零。'),
+          field('CronConfig.misfire_grace_secs', 'i64', '默认 60 秒，不能为负；过期触发记 Skipped。')],
+        methods: [method('new(store, core, outbox, clock, config)', 'Arc<FileAccessStore>, CoreDeps, ChannelOutbox, Arc<dyn Clock>, CronConfig', 'Result<Self>', '校验调度配置，不启动后台任务。'),
+          method('reconcile(&self)', '无', 'Result<usize>', '同步恢复本域；start 自动调用。'),
+          method('start(self).await', '无', 'Result<CronHandle>', '获取本域 lease、恢复状态，启动 scheduler 与 worker。'),
+          method('tick(&self, now)', 'now: i64', 'Result<Vec<String>>', '高级确定性驱动：创建到期 occurrence/推进计划，返回新工作 ID（可能含 Skipped），不调用模型。'),
+          method('run_one(&self).await', '无', 'Result<bool>', '高级确定性驱动：执行一条已接受工作，没有可领取项返回 false。')],
+        examples: [sample('调用片段，Channel 和 Cron 共用状态与 outbox。完整启动回滚见最小 Host。',
+          'let cron = CronService::new(\n    store.clone(), core, channel.outbox(), clock, CronConfig::default(),\n)?;\nlet mut cron_handle = cron.start().await?;')],
+      }),
+    entry('channel-handle', 3, 'ChannelHandle：监督并关闭消息服务', 'crates/access/src/channel/handle.rs',
+      '停止接收、停止领取新 Run、排空当前工作，最后停止发送。',
+      '由 ChannelService::start().await 返回，没有公开构造函数。Host 应保留它直到退出。\n\n'
+      + 'stop_* 只发停止信号；drain_* 会发信号并等待对应任务。deadline 是 tokio::time::Instant 的绝对截止时间。\n\n'
+      + 'wait_terminated 用于发现后台错误/崩溃，不是“保持平台在线”的探针。正常运行将它与 Host 退出信号一起 select。', {
+        methods: [method('wait_terminated(&mut self).await', '无', 'Result<()>', '报告后台任务终止/失败，Host 决定退出或恢复动作。'),
+          method('stop_ingress(&self)', '无', '()', '停止新的平台接收。'),
+          method('stop_runs(&self)', '无', '()', '停止领取新的聊天工作；不撤销已经发生的副作用。'),
+          method('stop_outbound(&self)', '无', '()', '停止新的发送领取。'),
+          method('drain_ingress(&mut self, deadline).await', 'Instant', 'Result<()>', '停止并等接收任务退出。'),
+          method('drain_runs(&mut self, deadline).await', 'Instant', 'Result<()>', '停止新领取并等当前聊天任务退出。'),
+          method('drain_outbound(&mut self, deadline).await', 'Instant', 'Result<()>', '停止新发送并等当前发送退出，不保证清空待发送队列。'),
+          method('shutdown(&mut self, grace).await', 'Duration', 'Result<()>', '便捷关闭本 Channel：所有阶段都执行后再返回错误。')],
+        analysisTitle: '超时与 Drop', analysis: '到 deadline 会中止未结束 future，保留未决记录。Drop 是中止兜底，不能代替正常 shutdown().await。多个服务一起关闭应共享 deadline，并先停两边的新流量/触发，见联合关闭。',
+        examples: [{text: '同时启动 Cron 时，使用联合关闭所示顺序。', links: {'联合关闭': 'access-shutdown'}}],
+      }),
+    entry('cron-handle', 3, 'CronHandle：停止新触发并排空运行', 'crates/access/src/cron/handle.rs',
+      'Host 控制 scheduler 与 worker 的退出，不用自行管理后台 task。',
+      '由 CronService::start().await 返回。stop_triggers 让 scheduler 停止产生新工作，stop_runs 停止 worker 领取新工作。\n\n'
+      + 'drain_runs 会同时停止并等待 scheduler 和 worker；使用与 Channel 相同的 deadline，避免多个独立 grace 累加延迟退出。', {
+        methods: [method('wait_terminated(&mut self).await', '无', 'Result<()>', '报告 scheduler/worker 的后台失败。'),
+          method('stop_triggers(&self)', '无', '()', '停止未来调度触发。'),
+          method('stop_runs(&self)', '无', '()', '停止领取新工作。'),
+          method('drain_runs(&mut self, deadline).await', 'Instant', 'Result<()>', '停止并等待 trigger 与 worker。'),
+          method('shutdown(&mut self, grace).await', 'Duration', 'Result<()>', '以 now + grace 为 deadline 排空本域。')],
+        analysisTitle: '不等同于取消业务', analysis: '停止调度不是回滚已经执行的工具。如果中止时外部效果不确定，后续恢复将保留 NeedsReview，Host 需要核查后再决定处理。',
+      }),
+    entry('shutdown', 3, '联合关闭与重启恢复', 'crates/access/src/work.rs',
+      '先停止新接收/触发，再等待两域当前 Run，最后停止出站。',
+      'Host 同时拥有 Channel 与 Cron，应把它们作为一次运行生命周期管理。先阻止新工作，然后排空已运行任务；两个阶段之间保持 outbox 可用，让运行结果正常入队。\n\n'
+      + '下面的片段假设已经获得 ch/cr。先 await 所有清理，再组合 Result；不能在第一处错误后用 ? 跳过其他服务清理。完整样例还处理 Cron 启动失败时关闭已启动的 Channel。', {
+        method: '流程',
+        examples: [sample('同一个截止时间，而不是四次各等 15 秒。',
+          'ch.stop_ingress();\ncr.stop_triggers();\nch.stop_runs();\ncr.stop_runs();\nlet deadline = tokio::time::Instant::now() + Duration::from_secs(15);\nlet a = ch.drain_ingress(deadline).await;\nlet b = ch.drain_runs(deadline).await;\nlet c = cr.drain_runs(deadline).await;\nlet d = ch.drain_outbound(deadline).await;\na.and(b).and(c).and(d)')],
+        fieldsTitle: '重启后会怎样', fields: [field('Pending', '尚未领取', '下次启动继续处理。'),
+          field('Running + Core 已完成', '可确认结果', '从 Core 快照补结果及 outbox，不重新执行。'),
+          field('Running + Core 未决或缺失', 'NeedsReview', '保留未知结果，不换 run_id 盲目重跑。'),
+          field('Sending 时中断', 'NeedsReview', '需核对平台回执，不盲目补发。'),
+          field('结果已存、缺投递记录', '补 outbox', '按已有结果补入投递，不再调用模型/工具。')],
+      }),
+    entry('feishu', 4, 'FeishuAdapter / FeishuConfig：飞书接入', 'crates/access/src/channel/adapters/feishu.rs',
+      '默认长连接；Host 配置应用与可信身份，adapter 管理接收和发送。',
+      'feature：feishu。导入：openjiuwen_access::channel::adapters::feishu。\n\n'
+      + 'FeishuConfig::new(app_id, app_secret) 默认 WebSocket；不需要回调 URL 或 HTTP 监听。Host 配对后填 tenant_id、owners，并使用稳定 instance_id 注册到 Channel。\n\n'
+      + '显式选 Webhook 才使用 listen、verification_token、encrypt_key；新建 adapter 不启动接收。启动和发送通过 ChannelAdapter 契约交给 ChannelService。', {
+        fields: [field('receive_mode', 'FeishuReceiveMode', 'WebSocket（默认）或 Webhook。'),
+          field('instance_id', 'String', '默认 feishu；与 Channel 注册 ID 一致。'),
+          field('tenant_id', 'String', '配对确认的可信租户。new 默认空，普通接收前由 Host 填入。'),
+          field('app_id / app_secret', 'String', '同一个自建应用凭据。不要写入 UI 返回值或日志。'),
+          field('owners', 'BTreeMap<String, String>', '平台 open_id → Host owner 的授权表；未知用户拒绝。'),
+          field('verification_token', 'String', '仅 Webhook 必填。'),
+          field('encrypt_key', 'Option<String>', 'Webhook 可选加密/签名配置。'),
+          field('listen', 'SocketAddr', '仅 Webhook 使用，默认 127.0.0.1:8088。'),
+          field('api_base', 'String', '默认 https://open.feishu.cn；普通应用无需改写。')],
+        methods: [method('FeishuConfig::new(app_id, app_secret)', 'impl Into<String>, impl Into<String>', 'FeishuConfig', '只填应用连接配置；tenant/owners 需授权后补齐。'),
+          method('FeishuAdapter::new(config, clock)', 'FeishuConfig, Arc<dyn Clock>', 'Result<Self>', '校验配置、创建 HTTP client，不登录/配对、不开始接收。'),
+          method('check_credentials(&self).await', '无', 'std::result::Result<(), SendFailure>', '验证应用凭据，不发送聊天消息。'),
+          method('decode_webhook(&self, headers, body)', '&HeaderMap, &[u8]', 'Result<Value>', '高级验证/解码入口，不等于事件已被 InboundSink 接纳。'),
+          method('run_pairing(&self, pairing, stop, ready).await', 'Arc<FeishuPairing>, Cancellation, oneshot::Sender<()>', 'Result<()>', '设置阶段专用接收器，详见配对页面。')],
+        examples: [sample('paired 为已经验证的 FeishuPairingRecord，owner 由 Host 决定。',
+          'let mut config = FeishuConfig::new(app_id, app_secret);\nconfig.instance_id = "feishu-reminder".into();\nconfig.tenant_id = paired.tenant_key.clone();\nconfig.owners.insert(paired.open_id.clone(), owner);\nlet adapter = Arc::new(FeishuAdapter::new(config, clock)?);')],
+      }),
+    entry('feishu-pair', 4, 'FeishuPairing：首次私聊授权', 'crates/access/src/channel/adapters/feishu/pairing.rs',
+      '用一次性私聊配对码取得真实身份，不要求用户手填租户和聊天 ID。',
+      '导入路径同 FeishuAdapter。设置阶段先生成足够随机的配对码，再创建 FeishuPairing；用 FeishuAdapter::run_pairing 接收用户私聊。\n\n'
+      + '接收器验证应用事件与配对码，把身份写入一个全新的记录文件，不执行 Core 或发聊天回复。Host 观察 is_paired()，取消并等待设置接收器退出，再加载记录并启动普通 Channel。不要让两个接收器同时消费同一实例。', {
+        methods: [method('FeishuPairing::new(code, path)', 'code: String, path: PathBuf', 'Result<Self>', 'code 长 24..512 字节；path 必须是尚不存在的绝对路径。Host 负责生成难猜的配对码。'),
+          method('is_paired(&self)', '无', 'bool', '查看是否已保存配对结果；不是 await 通知。'),
+          method('FeishuPairingRecord::load(path, expected_app)', 'impl AsRef<Path>, &str', 'Result<Self>', '核验记录大小、必填身份与 app 匹配。')],
+        fieldsTitle: 'FeishuPairingRecord 字段', fields: [field('app_id', 'String', '记录所属应用，与当前配置核对。'),
+          field('tenant_key / open_id / chat_id', 'String', '租户、发送用户、私聊会话；Host 据此建立 Binding。'),
+          field('event_id / paired_at', 'String / i64', '来源事件与配对时刻，便于追踪。')],
+        examples: [sample('设置流程结束后加载；随后构造平台配置与 Host Binding。',
+          'let paired = FeishuPairingRecord::load(binding_path, &app_id)?;')],
+      }),
+    entry('wechat', 4, 'WechatAdapter / WechatConfig：个人微信', 'crates/access/src/channel/adapters/wechat.rs',
+      'iLink 扫码、长轮询与条件投递；不是企业微信接口。',
+      'feature：wechat。导入：openjiuwen_access::channel::adapters::wechat。\n\n'
+      + 'WechatConfig::new(state_dir) 要求 Host 给出私有绝对目录。WechatAdapter::new 会打开并锁定 adapter 自己的账户/游标/投递状态；它不自动扫码。\n\n'
+      + '首次接入要先扫码登录，再完成私聊授权。普通 run 交给 ChannelService。计划结果可能等待新的私聊上下文，不应把等待发送等同于服务断开。', {
+        fields: [field('instance_id', 'String', '默认 wechat；稳定且与 Channel 注册一致。'),
+          field('state_dir', 'PathBuf', 'Host 指定的私有绝对目录，不与另一实例/账户混用。'),
+          field('api_base', 'String', '默认 https://ilinkai.weixin.qq.com。'),
+          field('poll_timeout_secs', 'u64', '默认 45 秒，允许 1..120；启动等待默认是此值 + 10 秒。'),
+          field('context_max_age_secs', 'u64', '默认 86400 秒，允许 1..604800；本地保守策略，不是平台保证。'),
+          field('delivery_ttl_secs', 'u64', '默认 86400 秒，允许 1..604800。'),
+          field('messages_per_inbound', 'u32', '默认 10，允许 1..10。')],
+        methods: [method('WechatConfig::new(state_dir)', 'impl Into<PathBuf>', 'WechatConfig', '生成默认配置；路径由 Host 控制。'),
+          method('WechatAdapter::new(config, clock)', 'WechatConfig, Arc<dyn Clock>', 'Result<Self>', '校验、打开私有状态并建客户端；可能有文件/锁副作用。'),
+          method('subscribe_status(&self)', '无', 'watch::Receiver<WechatStatus>', '订阅接收状态，不暴露平台 token。'),
+          method('bindings(&self)', '无', 'Result<BTreeMap<String, String>>', '已授权的平台用户 → 业务 owner。'),
+          method('account_info(&self)', '无', 'Result<Option<WechatAccountInfo>>', '读取非敏感账户状态；没有账号返回 None。')],
+        defsTitle: '接收状态', defs: [{name: 'WechatStatus', path: 'crates/access/src/channel/adapters/wechat.rs',
+          desc: 'Ready 表示接收状态就绪；不保证所有积压投递都可以立即发送。',
+          code: 'LoggedOut / AwaitingAuthorization / Connecting / Ready\nReconnecting / LoginRequired / Stopped'}],
+      }),
+    entry('wechat-login', 4, '微信登录与配对：先扫码，再私聊授权', 'crates/access/src/channel/adapters/wechat/login.rs',
+      '登录解决账号连接；配对解决哪个用户获准调用 Host。两步不能混为一谈。',
+      '导入路径同 WechatAdapter。登录和配对均是显式设置动作，不在 Channel 启动时偷偷发起。Host 负责展示二维码、授权码和取消入口。\n\n'
+      + '1. request_login 返回 WechatLoginQr，用 display 展示二维码内容。\n2. finish_login 等待用户在官方客户端扫码确认，保存账户。\n3. WechatPairing::new(owner) 生成短期授权码，用户私聊发送后由 pair 保存绑定。\n4. 设置接收退出后再启动普通 Channel。\n\n'
+      + '同一实例不允许把旧任务悄悄换绑到另一个微信账号；不同账号使用新实例和新目录。', {
+        methods: [method('request_login(&self, stop).await', 'stop: &Cancellation', 'Result<WechatLoginQr>', '申请二维码；可取消。'),
+          method('finish_login(&self, qr, stop).await', '&WechatLoginQr, &Cancellation', 'Result<WechatAccountInfo>', '等待确认并保存账户；二维码约 300 秒窗口，超时需要重新申请。'),
+          method('WechatPairing::new(owner)', 'impl Into<String>', 'Result<WechatPairing>', '生成约 300 秒有效的私聊配对码；owner 由可信 Host 指定。'),
+          method('WechatPairing::code(&self)', '无', '&str', '把配对码展示给当前操作者，不当作永久凭据。'),
+          method('pair(&self, pairing, stop).await', '&WechatPairing, Cancellation', 'Result<()>', '等待配对私聊并保存绑定，取消或过期返回错误。')],
+        fields: [field('WechatLoginQr.display', 'String', '公开的二维码展示内容；内部 code/创建时间不向 Host 开放。'),
+          field('WechatAccountInfo.bot_id', 'String', '当前 bot 账户标识，用于可信 Binding。'),
+          field('WechatAccountInfo.needs_login', 'bool', '需重新登录时为 true；不包含 token。')],
+        examples: [sample('交互伪代码：ui_show_qr/ui_show_pairing_code 由产品 UI 实现。不要在正常 Host 启动函数中自动执行。',
+          'let qr = adapter.request_login(&stop).await?;\nui_show_qr(&qr.display);\nlet account = adapter.finish_login(&qr, &stop).await?;\nlet pairing = WechatPairing::new(owner)?;\nui_show_pairing_code(pairing.code());\nadapter.pair(&pairing, stop.clone()).await?;')],
+      }),
+    entry('job', 5, 'JobSpec / Job：任务内容与保存结果', 'crates/access/src/model.rs',
+      'JobSpec 是用户想做的事；Job 是带身份、版本与下次时间的已保存计划。',
+      '导入：openjiuwen_access::model::{JobSpec, Job}。\n\n'
+      + 'JobSpec 只有 schedule 和 prompt。JobService 保存后返回 Job，增加 id/revision/binding/next_fire 等系统信息。\n\n'
+      + 'finished=true 表示一次性计划已经耗尽，不会再触发；这时运行可能仍 Pending、失败或等待发送。查看执行结果要看 WorkItem，再查看 Delivery。', {
+        fields: [field('JobSpec.schedule', 'Schedule', '一次性、间隔或日历规则。'),
+          field('JobSpec.prompt', 'String', '实际执行任务的指令；去空白后非空，总长度不超过 32768 字节。'),
+          field('Job.id / revision', 'String / u64', '任务标识和乐观并发版本；编辑时提交当前 revision。'),
+          field('Job.enabled / finished', 'bool / bool', '是否允许未来触发 / 是否已耗尽。'),
+          field('Job.spec', 'JobSpec', '实际保存的规则和任务指令；相对延迟已解析为绝对时间。'),
+          field('Job.binding', 'Binding', '可信身份和回发目标。'),
+          field('Job.next_fire', 'i64', 'UTC Unix 秒；判断是否会再触发需同时看 enabled/finished。')],
+        methods: [method('JobSpec::validate(&self, now)', 'now: i64', 'Result<i64>', '验证 prompt 和时间规则，返回下次触发时刻；不写入状态。')],
+      }),
+    entry('work', 5, 'WorkItem / WorkStatus：一次执行的记录', 'crates/access/src/model.rs',
+      '描述一条已接受消息或一次计划触发，不等于计划本身。',
+      '导入：openjiuwen_access::model::{WorkItem, WorkSource, WorkStatus}。\n\n'
+      + 'WorkSource::Inbox 来自平台消息；WorkSource::Cron 来自某个 job/revision/planned_at。每次 Cron 使用独立 session/run。\n\n'
+      + '这是当前持久化读模型。可信 Host 可用于诊断，但业务 UI 应裁剪并做 owner/目标过滤；不要把内部 ID/key 格式变成自己的接口契约。', {
+        fields: [field('sequence / id', 'u64 / String', '持久化接纳顺序 / 本次工作 ID；sequence 不是秒时间戳。'),
+          field('identity', 'RunIdentity', 'Core session/run/agent 身份。'),
+          field('binding', 'Binding', '本次工作的可信身份与目标快照。'),
+          field('source', 'WorkSource', 'Inbox {event_key} 或 Cron {job_id, revision, planned_at}。'),
+          field('prompt / created_at', 'String / i64', '本次执行指令 / 接纳时间 UTC 秒。'),
+          field('status', 'WorkStatus', '见下方状态说明。'),
+          field('result / error', 'Option<String>', '执行结果 / 诊断原因；不能把错误文本当稳定业务枚举。')],
+        methodsTitle: '状态如何理解', methods: [method('Pending', '已接受', '等待领取', '已可靠落盘，尚未开始执行。'),
+          method('Running', '已领取', '执行中', '可能涉及模型和外部工具。'),
+          method('Completed', '执行完成', '可生成投递', '不代表平台已接受消息。'),
+          method('Failed', '执行失败', '记录错误', '不能据此认定所有外部效果均未发生。'),
+          method('NeedsReview', '结果不确定', '需要核查', '不会自动换 run_id 重跑。'),
+          method('Skipped', '未执行', '跳过触发', '例如 overlap 或 misfire。')],
+      }),
+    entry('delivery', 5, 'Delivery / DeliveryStatus：一次投递的记录', 'crates/access/src/model.rs',
+      '发送结果与 Agent 执行分开；投递重试不会重新运行任务。',
+      '导入：openjiuwen_access::model::{Delivery, DeliveryStatus}。\n\n'
+      + 'Agent 完成后，Channel outbox 保存文本与目标，并在可发送时调用 adapter。Delivered 只表示平台接受，不代表对方已读。\n\n'
+      + 'Deferred 当前保存在 Pending/next_retry/error 中，不是单独持久化枚举。Host 不应通过匹配错误字符串发明自己的稳定状态契约。', {
+        fields: [field('id / key', 'String', '投递 ID / 幂等键；普通 Host 不应依赖自动结果投递键的拼接格式。'),
+          field('binding / text', 'Binding / String', '固定回发目标及发送内容。'),
+          field('status', 'DeliveryStatus', 'Pending、Sending、Delivered、Failed、NeedsReview。'),
+          field('attempts', 'u32', '网络发送尝试次数；Deferred 不消耗普通重试预算。'),
+          field('next_retry', 'i64', '下次可尝试时间，UTC Unix 秒。'),
+          field('receipt / error', 'Option<String>', '平台回执 / 诊断原因。')],
+        analysisTitle: '状态边界', analysis: '平台明确暂时失败可退避重试；永久错误为 Failed；发送结果不确定且无法安全重试时为 NeedsReview。不要看到执行 Completed 就向用户说“消息已送达”。',
+      }),
+    entry('state', 5, 'State：当前文件存储快照', 'crates/access/src/model.rs',
+      '用于可信诊断的全量状态，不是已按用户授权过滤的管理 API。',
+      'FileAccessStore::snapshot 返回 State 的副本。修改该副本不会写回 store；read/update 事务函数是 crate 私有。\n\n'
+      + 'State 暴露当前存储布局，包含不同 owner 的数据。对外返回前需要过滤、裁剪与脱敏。普通 Host 不应解析 sessions/creation_keys/event_key 或结果投递键来复制内部状态机。', {
+        fields: [field('schema_version / revision', 'u32 / u64', '文件 schema / 提交版本。'),
+          field('jobs', 'BTreeMap<String, Job>', '任务 ID 到计划。'),
+          field('work', 'BTreeMap<String, WorkItem>', '工作 ID 到 Inbox/Occurrence。'),
+          field('deliveries', 'BTreeMap<String, Delivery>', '投递 ID 到出站记录。'),
+          field('sessions', 'BTreeMap<String, String>', '外部聊天作用域到 Core session 的内部映射。'),
+          field('creation_keys', 'BTreeMap<String, (String, JobSpec, Binding)>', '幂等创建关联，删除任务后仍可能保留。')],
+      }),
+    entry('errors', 5, 'Error / Result：调用失败后怎么处理', 'crates/access/src/lib.rs',
+      '先区分输入、并发版本、授权、存储和服务错误，再决定是否重试。',
+      '导入：openjiuwen_access::{Error, Result}。Result<T> 是 std::result::Result<T, Error>。大部分 Rust API 使用它；adapter.send 与飞书凭据检查使用 SendFailure。\n\n'
+      + '不要把所有错误都当“稍后重试”。例如 revision 冲突应先刷新任务，权限失败需检查授权；外部发送结果未知则需要核对回执。', {
+        fieldsTitle: '错误种类与调用方动作',
+        fields: [field('Invalid(String)', '输入非法', '检查时间规则、字段长度和配置；不要原样自动重试。'),
+          field('Conflict(String)', '并发/占用/幂等冲突', '可能是 revision 变化、状态锁占用或复用 key 改参数；按原因刷新或协调持有者。'),
+          field('Denied(String)', '授权不允许', '检查可信 Binding、Policy 和平台能力，不应绕过检查。'),
+          field('NotFound(String)', '记录不存在', '刷新列表或确认 ID 是否属于当前上下文。'),
+          field('Io(std::io::Error)', '文件/系统 I/O', '检查目录权限、磁盘和进程；不要覆盖原状态文件。'),
+          field('Json(serde_json::Error)', '序列化/解析', '检查输入或状态格式；保留失败现场。'),
+          field('Core(RuntimeError)', '执行层错误', '按 Core 运行状态/快照处理，不只按字符串猜测。'),
+          field('Service(String)', '后台/启动/停止失败', 'Host 监督并处理，排空其他任务后再退出。')],
+      }),
+    entry('adapter', 6, 'ChannelAdapter：新增平台时实现的契约', 'crates/access/src/channel/adapter.rs',
+      '只在扩展平台时实现；使用现成飞书/微信不需要重写接收与发送。',
+      '导入：openjiuwen_access::channel::ChannelAdapter。trait 要求 Send + Sync，异步方法使用 async_trait。\n\n'
+      + 'run 负责平台协议鉴权、身份映射、事件接收；把 VerifiedMessage 交给 InboundSink，提交成功后才 ACK。deliver 负责平台发送结果映射，不能在不确定时谎报 Sent。\n\n'
+      + '连接/重连和平台 token 属于 adapter；何时启动/停止和业务授权属于 Host。', {
+        methods: [method('capabilities(&self)', '无', 'ChannelCapabilities', '必须实现，声明计划文本和幂等发送能力。'),
+          method('startup_timeout(&self)', '无', 'Duration', '默认 15 秒，Channel 用来等 ready；平台可覆盖。'),
+          method('scheduled_delivery(&self)', '无', 'ScheduledDelivery', '默认由 proactive_text 映射为 Unsupported/Unconditional；条件平台应覆盖。'),
+          method('run(&self, sink, stop, ready).await', 'InboundSink, Cancellation, oneshot::Sender<()>', 'Result<()>', '必须实现；可用时发 ready，取消时退出，非取消意外退出会使服务报错。'),
+          method('send(&self, delivery).await', '&Delivery', 'std::result::Result<String, SendFailure>', '必须实现的兼容发送入口，成功返回真实平台回执。'),
+          method('deliver(&self, delivery).await', '&Delivery', 'DeliveryOutcome', '默认包装 send；条件投递可覆盖并返回 Deferred。outbox 使用此方法。')],
+        analysisTitle: '协议确认顺序', analysis: '先平台鉴权与身份映射 → sink.accept 成功落盘 → 协议 ACK。ACK 不能等模型执行，也不能先于可靠接纳。',
+      }),
+    entry('inbound', 6, 'InboundSink::accept：可靠接纳一条消息', 'crates/access/src/channel/inbound.rs',
+      '校验、去重并保存工作，返回新接纳或重复事件的工作 ID。',
+      '导入：openjiuwen_access::channel::{InboundSink, Accepted}；VerifiedMessage 位于 model。\n\n'
+      + 'accept 是同步提交，不调用模型。adapter 必须先证明来源并完成身份映射；VerifiedMessage 只是类型名称，不会替 adapter 自动完成平台鉴权。\n\n'
+      + '同实例/tenant/event_id 的重复消息返回 Duplicate；同事件 ID 改文本或 Binding 则为 Conflict。', {
+        noIo: false,
+        request: [input('message.event_id', 'String', '平台事件 ID，去空白后非空，不超过 512 字节。'),
+          input('message.binding', 'Binding', '已验证身份；instance_id 必须和 sink 所属实例一致。'),
+          input('message.text', 'String', '原始消息文本，去空白后非空，不超过 32768 字节。')],
+        response: [field('Accepted::New(id)', 'String', '首次成功接纳的工作 ID。'),
+          field('Accepted::Duplicate(id)', 'String', '原工作 ID；不重复创建运行。'),
+          field('Err', 'Error', 'Invalid/Denied/Conflict 或存储错误；不能把暂时提交失败当已接纳确认。')],
+        examples: [sample('适配器内部片段；平台确认动作由具体 adapter 实现。',
+          'let accepted = sink.accept(VerifiedMessage {\n    event_id, binding: verified_binding, text: original_text,\n})?;\n// accept 成功后才给平台 ACK；不等待模型。')],
+      }),
+    entry('capabilities', 6, 'ChannelCapabilities / ScheduledDelivery', 'crates/access/src/channel/adapter.rs',
+      '区分“支持计划文本”和“此刻可以无条件主动发送”。',
+      'ChannelCapabilities 是兼容的两个布尔能力；ScheduledDelivery 补充计划投递的条件。两者当前都存在，Host 不应仅看 proactive_text=true 就承诺随时送达。\n\n'
+      + '例如微信支持计划文本，但需要可用私聊上下文，所以 scheduled_delivery 返回 RequiresConversationContext；其 idempotent_send 为 false。', {
+        fields: [field('proactive_text', 'bool', '是否允许计划文本目标；当前 ChannelRegistry 的准入检查使用它。'),
+          field('idempotent_send', 'bool', '平台发送能否安全幂等；决定不确定发送是否可以重试。'),
+          field('ScheduledDelivery::Unsupported', '不支持', '不可作为计划文本投递目标。'),
+          field('ScheduledDelivery::Unconditional', '无会话上下文条件', '仍可能遇到网络、权限或目标失效，不是送达保证。'),
+          field('ScheduledDelivery::RequiresConversationContext', '条件发送', '等待最近会话上下文等条件，结果可能 Deferred。')],
+      }),
+    entry('send-result', 6, 'DeliveryOutcome / SendFailure：如实报告发送', 'crates/access/src/channel/adapter.rs',
+      '区分成功、等待条件、明确失败与结果未知，避免重复发送。',
+      'adapter.deliver 返回 DeliveryOutcome。Sent 表示平台接受并返回回执；Deferred 表示等待外部条件；Failed 携带可重试与不确定标记。\n\n'
+      + 'outbox 保存状态并独立重试，最多 8 次普通网络尝试。Deferred 会恢复为 Pending 并设置 next_retry，不消耗网络重试预算。', {
+        fields: [field('DeliveryOutcome::Sent(receipt)', 'String', '平台真实回执。不要在仅发起请求时提前报告成功。'),
+          field('DeliveryOutcome::Deferred', '{ reason: String, retry_after_secs: u64 }', '等待外部条件，不重新执行 Agent。'),
+          field('DeliveryOutcome::Failed', 'SendFailure', '明确失败或结果不确定。'),
+          field('SendFailure.message', 'String', '诊断原因，不应作为跨层稳定枚举。'),
+          field('SendFailure.retryable', 'bool', '平台语义允许再尝试；不代表可重复执行业务。'),
+          field('SendFailure.uncertain', 'bool', '这次可能已经产生平台效果，需结合幂等能力处理。'),
+          field('SendFailure.retry_after_secs', 'Option<u64>', '平台建议等待秒数；无值时 outbox 使用退避策略。')],
+      }),
+    entry('outbox', 6, 'ChannelOutbox：提交出站文本', 'crates/access/src/channel/outbox.rs',
+      '普通 Host 交给 Channel/Cron 使用；业务扩展可显式入队。',
+      '由 channel.outbox() 获得。enqueue 只持久化，不保证已发送；send_one 才会在目标实例存在且 Policy 允许时发送。\n\n'
+      + '同 key 同 binding/text 幂等返回原投递 ID；同 key 改内容/目标为 Conflict。发送重试只操作投递记录，不重新调用业务 Agent。', {
+        methods: [method('enqueue(&self, key, binding, text, now)', 'String, Binding, String, i64', 'Result<String>', '返回投递 ID；校验 Binding 和非空 key/text。业务授权在发送时再次检查。'),
+          method('send_one(&self, now).await', 'now: i64', 'Result<bool>', '高级确定性驱动：处理一个到期 Pending；无可发送项返回 false。不要与服务 outbox 循环并行驱动。')],
+        analysisTitle: '使用边界', analysis: '不要直接调用 adapter.send 绕过持久化、授权和重试语义。普通任务结果由 Access 自动入队，Host 不需自己拼 result: 前缀。',
+      }),
+    entry('registry', 6, 'ChannelRegistry：已注册实例与能力', 'crates/access/src/channel/registry.rs',
+      '由 ChannelService 提供给 JobService；不需要 Host 另建一份注册表。',
+      '通过 channel.capabilities() 取得。ChannelRegistry 可以 Clone，clone 共享内部实例注册表。\n\n'
+      + 'Default 创建空表；注册入口在 ChannelService::register，不是 registry 的公开方法。', {
+        methods: [method('get(&self, id)', 'id: &str', 'Result<Arc<dyn ChannelAdapter>>', '取得实例 adapter；不存在为 NotFound。用于可信扩展/诊断，不建议普通 UI 越层调用。'),
+          method('check_scheduled_target(&self, target)', 'target: &Target', 'Result<()>', '当前检查注册实例是否 proactive_text=true；不能据此保证条件投递立即可用。')],
+      }),
+    entry('clock', 6, 'Clock / SystemClock / new_id', 'crates/access/src/model.rs',
+      '时间与标识辅助：生产用系统时钟，确定性测试可注入自己的时钟。',
+      '导入：openjiuwen_access::model::{Clock, SystemClock, new_id}。Clock 要求 Send + Sync。\n\n'
+      + 'Clock::now 返回 UTC Unix 秒，不是毫秒。SystemClock 读取系统 UTC 时间。new_id 返回 UUID 字符串，普通 Host 通常无需自己生成 Access 工作 ID。', {
+        methods: [method('Clock::now(&self)', '无', 'i64', '由注入时钟返回当前 UTC 秒。'),
+          method('new_id()', '无', 'String', '生成 UUID v4 字符串。')],
+      }),
+    entry('prompt', 6, '提示词辅助：平台规则与轮次信息', 'crates/access/src/channel/context.rs',
+      '格式化 Host 提供的文本，不读取平台状态，也不改变授权或路由。',
+      '导入：openjiuwen_access::channel::{build_channel_system_prompt, build_channel_turn_context_preamble}。\n\n'
+      + 'system_prompt 用来拼接稳定的平台规则，避免把每轮时间/用户标识混入稳定前缀。turn_context_preamble 用来格式化 Host 已验证的每轮元数据；函数不会自动读取时间，也不会自动注入 Runtime。\n\n'
+      + '授权和回发目标仍在 Binding/Policy 中执行。提示词里写“只发给当前用户”不能替代代码检查。', {
+        methods: [method('build_channel_system_prompt(base_prompt, platform_rules)', '&str, &str', 'String', '两段均非空时用空行拼接；规则为空返回 base。'),
+          method('build_channel_turn_context_preamble(fields)', '&[(&str, &str)]', 'String', 'JSON 转义字段，加 turn-context 前缀；空列表返回空串，重复 key 后值覆盖。')],
+        examples: [sample('纯格式辅助，可在 Host 的工厂/输入构建中选择使用。保留用于去重的原始用户文本。',
+          'let system = build_channel_system_prompt("你是消息助手。", "通过飞书简洁回复。");\nlet preamble = build_channel_turn_context_preamble(&[\n    ("timezone", "Asia/Shanghai"),\n    ("channel", "feishu"),\n]);\nlet query = format!("{preamble}{original_text}");')],
+      }),
+  ];
+})();
+
+/* =========================================================================
+ * ★ 接口数据：在此添加 / 修改接口。
+ *
+ * 每个接口对象字段说明：
+ *   id       唯一标识（英文，用于 #/api/{id} 链接）
+ *   module   所属模块名（首页按模块分组）
+ *   name     接口名称（卡片标题 / 详情页大标题）
+ *   method   方法标签：get / post / other（控制卡片徽章颜色）
+ *   path     接口路径或标识，详情页小字展示（可选）
+ *   summary  一句话功能说明（首页卡片副标题）
+ *   detail   详细功能介绍（详情页正文，支持 \n 换行）
+ *   reviewed 是否已审视；true 时首页名称和详情页标题显示为黄色（可选）
+ *   request  入参列表：[{ name, type, required, desc, children? }]
+ *   response 出参列表：同上，required 可不写
+ *   example  示例 JSON 字符串（可选，展示在"示例"区块单框内）
+ *   examples 示例多框（可选）：[{ text, code, links }] 数组——text 为框外说明文字（\n 换行，
+ *            其中 **…** 段标红强调），code 为框内代码（纯文本不链接化），
+ *            links = { 文本片段: 链接目标 }（仅 text 内片段成为链接）；
+ *            存在时取代 example 单框渲染，示例章节可拆多个框
+ *   java     Java 对应接口信息（可选，展示在"Java 对应接口"区块）：
+ *              { name, location, def, returns?, note?, noteLinks? }
+ *   fields   类型页字段列表（可选）：[{ name, type, desc }]，展示在"字段"区块；
+ *            存在 fields/methods 且 request/response 均为空时，隐藏请求/返回参数区块
+ *   methods  类型页方法列表（可选）：[{ name, params, returns, desc }]，展示在"主要方法"区块；
+ *   methodsTitle 方法区块标题（可选，默认"主要方法"；函数页可用"相关函数"）
+ *   privateMethods / privateMethodsTitle 私有辅助表（可选）：结构与 methods 相同，单独成表（标题默认"私有辅助"）
+ *   methodsGroups 分组方法表（可选）：[{ title, rows }] 数组，rows 结构与 methods 行相同；
+ *            存在时取代 methods 渲染，每个分组一个独立表格（标题取自 title）
+ *   defs     结构定义合集（可选）：[{ name, path, code, desc, descLinks?, codeLinks? }]，用于零碎数据结构合集页，
+ *            每个元素渲染为一个简短定义块；descLinks / codeLinks = { 文本片段: 链接目标 }，desc / code 内片段成为链接
+ *   defsTitle 结构定义区块标题（可选，默认"结构定义"；放相关类型时可用"相关结构定义"）
+ *   analysis 设计分析（可选，展示在页面最底部"设计分析"区块，在所有其他区块之后）：
+ *            analysis 为文本（\n 换行，白描样式同功能介绍），analysisLinks = { 文本片段: 链接目标 }；
+ *            analysisTitle 区块标题（可选，默认"设计分析"）
+ *
+ * 链接目标（link / typeLinks / descLinks / detailLinks / returnsLinks 通用）：
+ *   - 字符串：entry id，跳对应页面顶部（#/api/{id}）
+ *   - 对象 { id, def }：跳对应页面某个 def 块（#/api/{id}?d={def}，路由自动滚动定位）
+ *   - 对象 { id, method }：跳对应页面方法表的某一行（#/api/{id}?m={method}）
+ *   其他支持链接的字段：detailLinks（功能介绍文本）、methods 行的 paramsLinks / returnsLinks / descLinks
+ *
+ * 嵌套字段：给某个参数加 children 数组，子行会缩进展示在它下面。
+ * 行可选字段：link = 类型跳转目标的 entry id（类型 chip 变为可点击链接）；
+ *            typeLinks = { 类型片段: entry id }，chip 内多个片段各自成为链接（与 link 二选一）。
+ * ========================================================================= */
+const API_DOCS = DOC_ACCESS;
+
+/* ================= 渲染逻辑（一般无需修改） ================= */
+function esc(s) { return String(s).replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c])); }
+
+// 全局默认链接：这些类型名出现在任何文本单元格里都自动挂链接（条目自身声明的链接优先覆盖）。
+// 新类型建页后加一行即可全站生效。
+const GLOBAL_LINKS = {};
+
+// 反向链接索引：扫描所有条目声明的链接（link/typeLinks/descLinks/detailLinks/returnsLinks），
+// 自动生成 目标 entry id → { 来源 entry id → 被引用的 def 名集合 }。
+// 原则：A 能跳到 B，B 的"被引用自"区块就列出 A（含引用的具体结构名）。
+function buildBackLinks() {
+  const map = new Map();
+  const add = (target, srcId, def) => {
+    const id = typeof target === 'string' ? target : target.id;
+    if (!id) return;
+    if (!map.has(id)) map.set(id, new Map());
+    const perSrc = map.get(id);
+    if (!perSrc.has(srcId)) perSrc.set(srcId, new Set());
+    if (def) perSrc.get(srcId).add(def);
+  };
+  const walkRows = rows => {
+    for (const r of (rows || [])) {
+      if (r.link) add(r.link, srcId, null);
+      if (r.typeLinks) for (const t of Object.values(r.typeLinks)) add(t, srcId, null);
+      if (r.descLinks) for (const t of Object.values(r.descLinks)) add(t, srcId, null);
+      if (r.children) walkRows(r.children);
+    }
+  };
+  let srcId;
+  for (const a of API_DOCS) {
+    srcId = a.id;
+    if (a.detailLinks) for (const t of Object.values(a.detailLinks)) add(t, srcId, null);
+    if (a.analysisLinks) for (const t of Object.values(a.analysisLinks)) add(t, srcId, null);
+    walkRows(a.request); walkRows(a.response); walkRows(a.fields);
+    for (const m of (a.methods || [])) {
+      if (m.nameLinks) for (const t of Object.values(m.nameLinks)) add(t, srcId, null);
+      if (m.paramsLinks) for (const t of Object.values(m.paramsLinks)) add(t, srcId, null);
+      if (m.returnsLinks) for (const t of Object.values(m.returnsLinks)) add(t, srcId, null);
+      if (m.descLinks) for (const t of Object.values(m.descLinks)) add(t, srcId, null);
+    }
+    for (const g of (a.methodsGroups || [])) {
+      for (const m of (g.rows || [])) {
+        if (m.nameLinks) for (const t of Object.values(m.nameLinks)) add(t, srcId, null);
+        if (m.paramsLinks) for (const t of Object.values(m.paramsLinks)) add(t, srcId, null);
+        if (m.returnsLinks) for (const t of Object.values(m.returnsLinks)) add(t, srcId, null);
+        if (m.descLinks) for (const t of Object.values(m.descLinks)) add(t, srcId, null);
+      }
+    }
+    for (const d of (a.defs || [])) {
+      if (d.descLinks) for (const t of Object.values(d.descLinks)) add(t, srcId, null);
+      if (d.codeLinks) for (const t of Object.values(d.codeLinks)) add(t, srcId, null);
+    }
+    // 示例块（examples / 详解）的文本链接同样构成引用关系
+    for (const x of (a.examples || [])) {
+      if (x.links) for (const t of Object.values(x.links)) add(t, srcId, null);
+    }
+  }
+  // 全局默认链接的引用扫描：条目文本里出现全局键即视为引用该类型
+  for (const key of Object.keys(GLOBAL_LINKS)) {
+    for (const a of API_DOCS) {
+      const hay = JSON.stringify({ m: a.methods, r: a.request, s: a.response, f: a.fields });
+      if (hay.includes(key)) add(GLOBAL_LINKS[key], a.id, null);
+    }
+  }
+  return map;
+}
+const BACK_LINKS = buildBackLinks();
+
+function badgeHtml(method) {
+  const cls = method === 'get' ? 'get' : method === 'post' ? 'post' : 'other';
+  const label = method === 'get' ? 'GET' : method === 'post' ? 'POST' : method;
+  return `<span class="badge ${cls}">${esc(label)}</span>`;
+}
+
+// 首页模块展示顺序（按类别固定，未知模块排在最后）
+const MODULE_ORDER = ["Access · 从这里开始","Access · Host 装配","Access · 任务管理","Access · 生命周期","Access · 平台接入","Access · 数据与状态","Access · 高级扩展"];
+
+function renderHome() {
+  const kw = (document.getElementById('search').value || '').trim().toLowerCase();
+  const byModule = {};
+  for (const api of API_DOCS) {
+    if (kw && !JSON.stringify([api.name, api.summary, api.detail, api.methods, api.fields]).toLowerCase().includes(kw)) continue;
+    (byModule[api.module] = byModule[api.module] || []).push(api);
+  }
+  const el = document.getElementById('home-content');
+  const nav = document.getElementById('module-nav');
+  // 模块内排序：top 置顶 → 重点（highlight/hot）→ 其余（保持数据序）
+  for (const apis of Object.values(byModule)) apis.sort((a, b) => ((b.top ? +b.top : 0) - (a.top ? +a.top : 0)) || ((b.highlight || b.hot) ? 1 : 0) - ((a.highlight || a.hot) ? 1 : 0));
+  const mods = Object.entries(byModule).sort((a, b) => {
+    const ia = MODULE_ORDER.indexOf(a[0]);
+    const ib = MODULE_ORDER.indexOf(b[0]);
+    return (ia === -1 ? 99 : ia) - (ib === -1 ? 99 : ib);
+  });
+  if (!mods.length) {
+    nav.innerHTML = '';
+    el.innerHTML = '<div class="empty">没有匹配的接口</div>';
+    return;
+  }
+  const rowHtml = a => `<tr class="api-row" onclick="location.hash='#/api/${encodeURIComponent(a.id)}'">
+        <td class="api-name${a.fresh ? ' fresh' : ''}${a.reviewed ? ' reviewed' : ''}${a.highlight ? ' hl' : ''}${a.hot ? ' hot' : ''}">${esc(a.name)}</td>
+        <td class="api-summary">${esc(a.summary)}</td>
+        <td class="api-tag">${badgeHtml(a.method)}</td>
+      </tr>`;
+  nav.innerHTML = mods.map(([m, apis], i) =>
+    `<span class="module-chip" onclick="document.getElementById('mod-${i}').scrollIntoView({behavior:'smooth'})">${esc(m)} ${apis.length}</span>`).join('');
+  let html = '';
+  for (const [i, [mod, apis]] of mods.entries()) {
+    html += `<div class="module" id="mod-${i}"><div class="module-title" onclick="toggleModule('mod-${i}')"><span class="chev">▾</span>${esc(mod)}<span class="module-count">${apis.length} 个接口</span></div><div class="table-wrap" id="body-mod-${i}"><table><tbody>`;
+    html += apis.map(rowHtml).join('');
+    html += '</tbody></table></div></div>';
+  }
+  el.innerHTML = html;
+}
+
+// 链接目标：entry id 字符串（跳页面顶部），或 { id, def }（跳 def 块），或 { id, method }（跳方法表行），
+// 或 { url }（外部文件链接，如 Java 对照报告，直接原样返回）
+function linkHref(target) {
+  if (typeof target === 'object' && target.url !== undefined) return target.url;
+  if (typeof target === 'string') return `#/api/${encodeURIComponent(target)}`;
+  if (target.def !== undefined) return `#/api/${encodeURIComponent(target.id)}?d=${encodeURIComponent(target.def)}`;
+  if (target.ex !== undefined) return `#/api/${encodeURIComponent(target.id)}?x=${encodeURIComponent(target.ex)}`;
+  return `#/api/${encodeURIComponent(target.id)}?m=${encodeURIComponent(target.method)}`;
+}
+
+// 文本片段链接化：links = { 片段: 链接目标 }，按片段拆分后各自成为链接。
+// 自动并入 GLOBAL_LINKS（条目声明的链接优先）；命中前后是字母/数字/下划线时
+// 视为单词内部命中（如 McpToolCard 里的 ToolCard），跳过。
+function linkifyText(text, links) {
+  if (text === undefined || text === null) return '';
+  const all = { ...GLOBAL_LINKS, ...(links || {}) };
+  if (!Object.keys(all).length) return esc(text);
+  const keys = Object.keys(all).sort((a, b) => b.length - a.length);
+  const re = new RegExp('(' + keys.map(k => k.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')).join('|') + ')', 'g');
+  const s = String(text);
+  const isWord = c => c !== undefined && /[A-Za-z0-9_]/.test(c);
+  let out = '';
+  let last = 0;
+  let m;
+  while ((m = re.exec(s)) !== null) {
+    if (isWord(s[m.index - 1]) || isWord(s[m.index + m[0].length])) continue;
+    out += esc(s.slice(last, m.index));
+    out += `<a class="def-link" href="${linkHref(all[m[1]])}">${esc(m[1])}</a>`;
+    last = m.index + m[1].length;
+  }
+  out += esc(s.slice(last));
+  return out;
+}
+
+// def 块锚点 slug（非 ASCII 字符剔除，空则回退索引）
+function defSlug(name) {
+  return String(name).replace(/[^A-Za-z0-9_-]/g, '');
+}
+
+// 类型 chip 渲染：typeLinks = { 类型片段: 链接目标 }，chip 内多个片段各自成为链接
+function typeChip(type, link, typeLinks) {
+  if (typeLinks) return `<span class="type-chip">${linkifyText(type, typeLinks)}</span>`;
+  if (link) return `<a class="type-link" href="${linkHref(link)}"><span class="type-chip">${esc(type)}</span></a>`;
+  return `<span class="type-chip">${esc(type)}</span>`;
+}
+
+function rowsHtml(rows, depth = 0) {
+  if (!rows || !rows.length) return '<tr><td colspan="3" class="empty" style="padding:16px">无</td></tr>';
+  let html = '';
+  for (const r of rows) {
+    const cls = depth > 0 ? ' class="nested"' : '';
+    const req = r.required === undefined ? '' : (r.required ? '<span class="req">必填</span>' : '<span class="opt">可选</span>');
+    const chip = typeChip(r.type, r.link, r.typeLinks);
+    const descCell = linkifyText(r.desc || '', r.descLinks);
+    const cols = req
+      ? `<td class="param-name">${esc(r.name)}</td><td>${chip}</td><td>${req}</td><td>${descCell}</td>`
+      : `<td class="param-name">${esc(r.name)}</td><td>${chip}</td><td>${descCell}</td>`;
+    html += `<tr${cls}>${cols}</tr>`;
+    if (r.children) html += rowsHtml(r.children, depth + 1);
+  }
+  return html;
+}
+
+// 示例说明文字：**…** 段标红强调（其余照常链接化）
+function markupExampleText(text, links) {
+  return String(text).split('**').map((p, i) =>
+    i % 2 === 1 ? `<span class="note-red">${linkifyText(p, links)}</span>` : linkifyText(p, links)
+  ).join('');
+}
+
+function renderDetail(id) {
+  const api = API_DOCS.find(a => a.id === id);
+  const el = document.getElementById('detail-content');
+  document.getElementById('crumb').innerHTML = api
+    ? ` / <a href="#/">首页</a> / ${esc(api.module)} / ${esc(api.name)}`
+    : '';
+  if (!api) {
+    el.innerHTML = '<div class="empty">接口不存在：' + esc(id) + '</div>';
+    return;
+  }
+  const hasReq = api.request && api.request.length;
+  const reqCols = hasReq ? '参数名 / 类型 / 必填 / 说明' : '';
+  // 类型页（有 fields/methods 且无入参/出参）不渲染请求/返回参数区块
+  const skipParams = ((api.fields || api.methods || api.methodsGroups || api.defs) && !hasReq && !(api.response && api.response.length)) || api.noIo;
+  el.innerHTML = `
+    <div class="detail-title-row"><span class="detail-title${api.reviewed ? ' reviewed' : ''}${api.highlight ? ' hl' : ''}${api.hot ? ' hot' : ''}">${esc(api.name)}</span>${badgeHtml(api.method)}<span class="badge cat c${MODULE_ORDER.indexOf(api.module) < 0 ? 'x' : MODULE_ORDER.indexOf(api.module)}">${esc(api.module)}</span></div>
+    ${api.path ? `<div class="detail-path">${esc(api.path)}</div>` : ''}
+    <section>
+      <h2>功能介绍</h2>
+      <div class="detail-intro">${linkifyText(api.detail, api.detailLinks)}</div>
+    </section>
+    ${skipParams ? '' : `<section>
+      <h2>请求参数</h2>
+      <table>
+        ${reqCols ? `<thead><tr><th>参数名</th><th>类型</th><th>必填</th><th>说明</th></tr></thead><tbody>${rowsHtml(api.request)}</tbody>`
+                  : `<tbody><tr><td colspan="4" class="empty" style="padding:16px">无请求参数</td></tr></tbody>`}
+      </table>
+    </section>
+    <section>
+      <h2>返回参数</h2>
+      <table>
+        <thead><tr><th>参数名</th><th>类型</th><th>说明</th></tr></thead>
+        <tbody>${rowsHtml(api.response)}</tbody>
+      </table>
+    </section>`}
+    ${api.fields ? `<section>
+      <h2>${esc(api.fieldsTitle || '字段')}</h2>
+      <table>
+        <thead><tr><th>字段名</th><th>类型</th><th>说明</th></tr></thead>
+        <tbody>${rowsHtml(api.fields)}</tbody>
+      </table>
+    </section>` : ''}
+    ${api.methods ? `<section>
+      <h2>${esc(api.methodsTitle || '主要方法')}</h2>
+      <table>
+        <thead><tr><th>方法</th><th>入参</th><th>返回</th><th>说明</th></tr></thead>
+        <tbody>${api.methods.map((m, i) => `<tr id="method-${defSlug(m.name) || i}"><td class="method-name">${linkifyText(m.name, m.nameLinks)}</td><td class="method-params">${linkifyText(m.params || '—', m.paramsLinks)}</td><td>${linkifyText(m.returns || '—', m.returnsLinks)}</td><td>${linkifyText(m.desc || '', m.descLinks)}</td></tr>`).join('')}</tbody>
+      </table>
+      ${api.methodsNote ? `<p class="methods-note">${linkifyText(api.methodsNote, api.methodsNoteLinks)}</p>` : ''}
+    </section>` : ''}
+    ${api.methodsGroups ? api.methodsGroups.map(g => {
+      const hdrs = g.headers || ['方法', '入参', '返回', '说明'];
+      // 5 列表头时行尾多渲染一列 java（如 Demo 调用面的「Java BBP 对应接口」列）
+      const cell = m => (hdrs.length > 4
+        ? `<td class="method-name">${linkifyText(m.name, m.nameLinks)}</td><td class="method-params">${linkifyText(m.params || '—', m.paramsLinks)}</td><td>${linkifyText(m.returns || '—', m.returnsLinks)}</td><td>${linkifyText(m.desc || '', m.descLinks)}</td><td class="java-cell">${linkifyText(m.java || '—', m.javaLinks)}</td>`
+        : `<td class="method-name">${linkifyText(m.name, m.nameLinks)}</td><td class="method-params">${linkifyText(m.params || '—', m.paramsLinks)}</td><td>${linkifyText(m.returns || '—', m.returnsLinks)}</td><td>${linkifyText(m.desc || '', m.descLinks)}</td>`);
+      return `<section>
+      <h2>${esc(g.title)}</h2>
+      <table>
+        <thead><tr>${hdrs.map(h => `<th>${esc(h)}</th>`).join('')}</tr></thead>
+        <tbody>${(g.rows || []).map((m, i) => `<tr id="method-${defSlug(m.name) || i}">${cell(m)}</tr>`).join('')}</tbody>
+      </table>
+    </section>`;
+    }).join('') : ''}
+    ${api.privateMethods ? `<section>
+      <h2>${esc(api.privateMethodsTitle || '私有辅助')}</h2>
+      <table>
+        <thead><tr><th>方法</th><th>入参</th><th>返回</th><th>说明</th></tr></thead>
+        <tbody>${api.privateMethods.map((m, i) => `<tr id="method-${defSlug(m.name) || ('p' + i)}"><td class="method-name">${linkifyText(m.name, m.nameLinks)}</td><td class="method-params">${linkifyText(m.params || '—', m.paramsLinks)}</td><td>${linkifyText(m.returns || '—', m.returnsLinks)}</td><td>${linkifyText(m.desc || '', m.descLinks)}</td></tr>`).join('')}</tbody>
+      </table>
+    </section>` : ''}
+    ${api.defs ? `<section>
+      <h2>${esc(api.defsTitle || '结构定义')}</h2>
+      ${api.defs.map((d, i) => `<div class="def-block" id="def-${defSlug(d.name) || i}">
+        <div class="def-head"><span class="def-name">${esc(d.name)}</span><span class="def-path">${esc(d.path || '')}</span></div>
+        <div class="def-desc">${linkifyText(d.desc || '', d.descLinks)}</div>
+        ${d.code ? `<pre class="code">${linkifyText(d.code, d.codeLinks)}</pre>` : ''}
+      </div>`).join('')}
+    </section>` : ''}
+    ${(BACK_LINKS.get(api.id) && BACK_LINKS.get(api.id).size) ? `<section>
+      <h2>被引用自</h2>
+      <div class="back-chip-row">${[...BACK_LINKS.get(api.id).entries()]
+        .filter(([src]) => src !== api.id)
+        .map(([src, defs]) => {
+          const s = API_DOCS.find(x => x.id === src);
+          const label = (s ? s.name : src) + (defs.size ? '（引用：' + [...defs].join(' / ') + '）' : '');
+          return `<a class="module-chip" href="#/api/${encodeURIComponent(src)}">${esc(label)}</a>`;
+        }).join('')}</div>
+    </section>` : ''}
+    ${(api.examples || api.example) ? `<section>
+      <h2>${esc(api.examplesTitle || '示例')}</h2>
+      ${(api.examples || [{ code: api.example }]).map(x =>
+        `${x.exId ? `<div class="example-box" id="ex-${esc(x.exId)}">` : ''}${x.text ? `<p class="example-note">${markupExampleText(x.text, x.links)}</p>` : ''}${x.code ? (api.foldCode
+          ? `<pre class="code"><button class="fold-btn" onclick="toggleCode(this)">折叠</button><span class="code-text">${esc(x.code)}</span></pre>`
+          : `<pre class="code"><span class="code-text">${esc(x.code)}</span><button class="copy-btn" onclick="copyExample(this)">复制</button></pre>`) : ''}${x.exId ? '</div>' : ''}`
+      ).join('')}
+    </section>` : ''}
+    ${api.java ? `<section>
+      <h2>Java 对应接口</h2>
+      <table>
+        <tbody>
+          <tr><td class="param-name">接口名称</td><td><code style="background:var(--code-bg);padding:1px 6px;border-radius:4px">${esc(api.java.name)}</code></td></tr>
+          <tr><td class="param-name">调用位置</td><td>${esc(api.java.location)}</td></tr>
+          <tr><td class="param-name">定义位置</td><td>${esc(api.java.def)}</td></tr>
+          ${api.java.returns ? `<tr><td class="param-name">返回类型</td><td>${esc(api.java.returns)}</td></tr>` : ''}
+          ${api.java.note ? `<tr><td class="param-name">说明</td><td>${api.java.noteLinks ? linkifyText(api.java.note, api.java.noteLinks) : esc(api.java.note)}</td></tr>` : ''}
+        </tbody>
+      </table>
+    </section>` : ''}
+    ${api.analysis ? `<section>
+      <h2>${esc(api.analysisTitle || '设计分析')}</h2>
+      <div class="detail-intro">${linkifyText(api.analysis, api.analysisLinks)}</div>
+    </section>` : ''}
+  `;
+}
+
+function toggleModule(id) {
+  const body = document.getElementById('body-' + id);
+  if (!body) return;
+  const hidden = body.style.display === 'none';
+  body.style.display = hidden ? '' : 'none';
+  const chev = document.getElementById(id).querySelector('.chev');
+  if (chev) chev.textContent = hidden ? '▾' : '▸';
+}
+
+function toggleCode(btn) {
+  const text = btn.parentElement.querySelector('.code-text');
+  const hidden = text.classList.toggle('hidden');
+  btn.textContent = hidden ? '展开' : '折叠';
+}
+
+function copyExample(btn) {
+  const text = btn.parentElement.querySelector('.code-text').textContent;
+  const done = () => {
+    btn.textContent = '已复制';
+    setTimeout(() => btn.textContent = '复制', 1500);
+  };
+  // 兼容 file:// 等非安全上下文：navigator.clipboard 不可用时回退 execCommand
+  const fallback = () => {
+    const ta = document.createElement('textarea');
+    ta.value = text;
+    ta.style.position = 'fixed';
+    ta.style.opacity = '0';
+    document.body.appendChild(ta);
+    ta.select();
+    let ok = false;
+    try { ok = document.execCommand('copy'); } catch (e) { /* 忽略 */ }
+    document.body.removeChild(ta);
+    return ok;
+  };
+  if (navigator.clipboard && window.isSecureContext) {
+    navigator.clipboard.writeText(text).then(done).catch(() => { if (fallback()) done(); });
+  } else if (fallback()) {
+    done();
+  } else {
+    btn.textContent = '复制失败';
+    setTimeout(() => btn.textContent = '复制', 1500);
+  }
+}
+
+function route() {
+  const h = location.hash || '#/';
+  const m = h.match(/^#\/api\/([^?]+)(?:\?(d|m|x)=(.+))?$/);
+  if (m) {
+    document.getElementById('view-home').classList.add('hidden');
+    document.getElementById('view-detail').classList.remove('hidden');
+    renderDetail(decodeURIComponent(m[1]));
+    if (m[2]) {
+      const anchorId = decodeURIComponent(m[3]);
+      const slug = defSlug(anchorId) || '0';
+      const prefix = m[2] === 'd' ? 'def-' : (m[2] === 'x' ? 'ex-' : 'method-');
+      // 方法行 id 由完整方法名（含参数）slug 化，锚点常是方法名本身——前缀匹配兜底
+      const anchor = document.getElementById(prefix + slug)
+        || (m[2] === 'm' ? document.querySelector(`[id^="${prefix}${slug}"]`) : null);
+      if (anchor) {
+        anchor.scrollIntoView({ block: 'start' });
+        anchor.classList.add('anchor-flash');
+        setTimeout(() => anchor.classList.remove('anchor-flash'), 2000);
+        return;
+      }
+    }
+    window.scrollTo(0, 0);
+  } else {
+    document.getElementById('view-home').classList.remove('hidden');
+    document.getElementById('view-detail').classList.add('hidden');
+    document.getElementById('crumb').innerHTML = '';
+    renderHome();
+  }
+}
+
+window.addEventListener('hashchange', route);
+route();
+</script>
+</body>
+</html>

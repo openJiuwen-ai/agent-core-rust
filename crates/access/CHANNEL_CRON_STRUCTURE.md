@@ -23,6 +23,14 @@ crates/access/
     │   └── adapters/
     │       ├── mod.rs          # 平台实现导出与 feature 控制
     │       ├── feishu.rs       # 双模式选择、共用解析 / 授权、Webhook 与发送
+    │       ├── wechat.rs       # 微信 Adapter、配置、状态与生命周期契约
+    │       ├── wechat/
+    │       │   ├── client.rs   # iLink HTTP、鉴权与响应错误分类
+    │       │   ├── login.rs    # 二维码登录、凭据保存与账号隔离
+    │       │   ├── pairing.rs  # 显式私聊授权，绑定 Host owner
+    │       │   ├── receiver.rs # 长轮询、解析、去重接入、落盘后推进游标
+    │       │   ├── sender.rs   # 上下文检查、限额、分段进度与不确定结果
+    │       │   └── state.rs    # 独立账号状态、文件锁与原子替换
     │       └── feishu/
     │           ├── websocket.rs # endpoint 发现、WS 心跳 / 重连 / 分片 / ACK
     │           └── pairing.rs   # 私聊随机码配对与独立授权记录
@@ -58,7 +66,7 @@ crates/access/
 | `channel/adapters/feishu/websocket.rs` | 内部传输实现 | 凭据发现 endpoint、WSS、心跳、重连、分片重组；收到 pong 后 ready，完整事件持久化后 ACK。生命周期由 Adapter 的 run future 持有。 |
 | `channel/adapters/feishu/pairing.rs` | `FeishuPairing`、`FeishuPairingRecord` | 私聊随机码配对，独立保存租户 / 用户 / 会话授权；拒绝覆盖已有记录，不执行 Core 或发消息。 |
 
-未来 QQ、微信等平台在 `channel/adapters/` 下增加对应实现，实现 `ChannelAdapter`，由 Host 注册实例。通用收发、聊天执行、持久化投递与 Cron 不绑定飞书协议。当前已实现的平台为飞书。
+微信 iLink 已作为独立可选 Adapter 加入，配置及接口见 [WECHAT.md](WECHAT.md)。未来 QQ、企业微信等平台在 `channel/adapters/` 下增加实现，由 Host 注册实例。通用收发、聊天执行、持久化投递与 Cron 不绑定飞书协议。
 
 ## Cron：任务管理、调度与执行分开
 
@@ -81,7 +89,7 @@ crates/access/
 | `lib.rs` | 模块入口与统一 `Error / Result`；兼容旧的 `feishu`、`tools` 导入路径。 |
 | `model.rs` | 定义 `Binding / Target`、`Schedule / Job`、`WorkItem`、`Delivery`、`State` 和时钟。定时表达式与时区校验当前也位于此文件。 |
 | `store.rs` | `FileAccessStore` 保存任务、待执行消息、投递和会话关联；提供独占文件锁、服务租约与原子更新。默认文件为用户目录 `.jiuwen-core/cron_jobs.json`。Core 完整运行快照由已有 `SessionStore` 保存。 |
-| `core_run.rs` | `CoreDeps`、`AccessPolicy` 与工具注册信息；构造现有 `ReactRuntime` 并转换执行结果。 |
+| `core_run.rs` | `CoreDeps`、`AccessPolicy` 与工具注册信息；构造现有 `ReactRuntime`；内部 `execute_work` 统一容量等待与单次执行，转换执行结果。该函数在调用方 worker 内运行，不持有后台循环。 |
 | `work.rs` | 内部函数 `claim_work / finish_work / reconcile_work`：领取工作、保存终态、检查 Core 快照及补入 Outbox。自身不启动 Runtime 或后台循环。 |
 | `lifecycle.rs` | 后台任务错误观察、取消、截止时间等待和超时中止；生命周期决策由 Host 持有的 Channel / Cron Handle 承接。 |
 
@@ -110,3 +118,5 @@ Host 生命周期
 ```
 
 此次拆分落实的是代码组织与模块边界，既有 `channel::*`、`cron::*` 公共接口继续可用。平台实现推荐从 `channel::adapters::feishu` 导入，创建任务工具推荐从 `cron::ScheduleCreateTool` 导入；旧路径由 `lib.rs` 重导出兼容。共享文件提供数据和协作函数，Agent 执行仍由两条独立 worker 链路调用现有 Core。
+
+`src/cron/schedule.rs` 提供 at/every/cron 规则、旧 Schedule 的兼容转换及模型工具共享 schema；`model.rs` 的日历计算支持五/六字段，Job 增加持久化 finished 状态。

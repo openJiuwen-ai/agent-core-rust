@@ -8,6 +8,7 @@ pub mod cron;
 pub use channel::adapters::feishu;
 pub mod lifecycle;
 pub mod model;
+pub use cron::schedule;
 pub mod store;
 pub use cron::tools;
 mod work;
