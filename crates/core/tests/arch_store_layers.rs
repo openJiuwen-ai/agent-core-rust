@@ -1,5 +1,4 @@
-//! 架构门禁：`store` 的第 1 层边界（规则 `jiuwen-core-openjiuwen-core-structure-rules.md`
-//! §6 断言一）。
+//! 架构门禁：`store` 的第 1 层边界（见 `docs/architecture/ARCHITECTURE.zh.md`）。
 //!
 //! 为什么是源码扫描：`use crate::memory::…` 这类**上行**边在本 crate 内照样编得过
 //! （模块环允许），只违反分层约定——所以用 grep 式门禁拦在提交前。写法镜像
@@ -10,15 +9,15 @@
 //!   只有 bash 口径，且黑名单**漏了 `memory`**——存储面归位后 `store` 命名
 //!   `crate::memory` 的诱惑真实存在（七个面刚从 `memory/storage/` 搬来），故补入
 //!   `memory` 与 `multi_agent_bridge` 并机器化。
-//! - 断言一·白名单：`store` 只允许命名 `{common, models, store}`（规则 §4：
+//! - 断言一·白名单：`store` 只允许命名 `{common, models, store}`（架构文档：
 //!   第 1 层基建只依赖 `common` + `models`）。`graph` 于 2026-10-08 从白名单
 //!   移除——graph-store 面下沉到 `store::checkpoint` 后，`store → graph` 生产
-//!   引用归零（规则 §3 注记里"`store → graph` 合法"那条同日作废）。
+//!   引用归零（旧的 `store → graph` 例外已作废）。
 //! - 边界：不得命名 `crate::jiuwen_`（范围外外部代码仓）。
 //!
 //! `#[cfg(test)]` 段落整体跳过（`code_lines` 从首个 `#[cfg(test)]` 起停止扫描）——
 //! 门禁考察**生产代码**。`store/checkpoint/**` 的 12 处测试内 `crate::session` 引用
-//! 是规则 §5 已登记的现状（#7，test-gated，维持"生产零"口径），故不入违例。
+//! 是架构文档“测试代码记录项”已登记的现状，维持"生产零"口径，故不入违例。
 
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -44,7 +43,7 @@ const FORBIDDEN_IN_STORE: &[&str] = &[
     "crate::jiuwen_",
 ];
 
-/// `store` 允许命名的兄弟模块（规则 §4 第 1 层行；`graph` 2026-10-08 移除）。
+/// `store` 允许命名的兄弟模块（见架构文档的按模块依赖表；`graph` 2026-10-08 移除）。
 const ALLOWED_IN_STORE: &[&str] = &["common", "models", "store"];
 
 fn manifest() -> PathBuf {
@@ -136,7 +135,7 @@ fn store_must_not_depend_on_upper_layers() {
 
     assert!(
         violations.is_empty(),
-        "store 命名了上层（规则 §6 断言一，{} 处）：\n{}",
+        "store 命名了上层（架构分层门禁，{} 处）：\n{}",
         violations.len(),
         violations.join("\n")
     );
@@ -164,7 +163,7 @@ fn store_may_only_name_allowed_sibling_modules() {
 
     assert!(
         violations.is_empty(),
-        "store 命名了白名单外的 crate 模块（规则 §4，期望 ⊆ {:?}，{} 处）：\n{}",
+        "store 命名了白名单外的 crate 模块（期望 ⊆ {:?}，{} 处）：\n{}",
         ALLOWED_IN_STORE,
         violations.len(),
         violations.join("\n")
