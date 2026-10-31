@@ -24,13 +24,39 @@ impl TokenCounter for ByteTokenCounter {
         )
     }
 }
+/// ÷3 estimate counter — the production default. Measurement scope mirrors
+/// `ByteTokenCounter` (full JSON serialization of messages/tools); only the
+/// divisor changes (1 → 3), delegating to
+/// [`crate::context::context_utils::estimate_str`] so the whole crate shares
+/// one formula definition point.
+pub struct EstimateTokenCounter;
+impl TokenCounter for EstimateTokenCounter {
+    fn count(&self, text: &str, _: &str) -> u32 {
+        crate::context::context_utils::estimate_str(text)
+    }
+    fn count_messages(&self, messages: &[BaseMessage], model: &str) -> u32 {
+        self.count(&serde_json::to_string(messages).unwrap_or_default(), model)
+    }
+    fn count_tools(&self, tools: &[ToolInfo], model: &str) -> u32 {
+        self.count(
+            &serde_json::to_string(
+                &tools
+                    .iter()
+                    .map(ToolInfo::to_openai_tool)
+                    .collect::<Vec<_>>(),
+            )
+            .unwrap_or_default(),
+            model,
+        )
+    }
+}
 /// Real BPE tokenization for a configured OpenAI tokenizer. Text counts are
 /// exact for this encoding; request framing is an explicit conservative reserve,
 /// not a claim to reproduce a provider's private billed prompt representation.
 ///
 /// Gated by `tokenizer-tiktoken`（§4.4）：本类型是全 crate 唯一的 `tiktoken-rs`
 /// 使用面，且只经 `ReactRuntimeConfig::for_model` 暴露——关掉刀即整块出图，
-/// 默认走 `ByteTokenCounter` 的启发式估算。
+/// 默认走 `EstimateTokenCounter` 的启发式估算。
 #[cfg(feature = "tokenizer-tiktoken")]
 pub struct BpeTokenCounter {
     model: String,
