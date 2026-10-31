@@ -1,6 +1,6 @@
 package com.openjiuwen.jni;
 
-/** Native ownership boundary for independently constructed long-term memory. */
+/** 独立创建的长期记忆对象与原生资源之间的所有权边界。 */
 public final class JniLongTermMemory {
     static {
         NativeLibLoader.load();
@@ -8,10 +8,15 @@ public final class JniLongTermMemory {
 
     private JniLongTermMemory() {}
 
+    /** 根据模型和后端 JSON 配置创建长期记忆句柄。 */
     public static native String create(String modelClientJson, String modelRequestJson, String memoryJson);
 
+    /** 查询指定用户与 scope 的记忆、变量及总数。 */
     public static native String search(String memoryId, String query, String userId, String scopeId, int limit);
 
-    /** Releases this Java owner's handle; attached agents retain their own native reference. */
+    /** 使用 snake_case JSON 请求执行一项公开的长期记忆操作。 */
+    public static native String operate(String memoryId, String requestJson);
+
+    /** 释放当前 Java 对象持有的句柄；已绑定的 Agent 仍保留各自的原生引用。 */
     public static native String destroy(String memoryId);
 }

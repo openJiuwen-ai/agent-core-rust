@@ -11,7 +11,7 @@
 | 使用方式 | 入口文档 | 适用读者 | 接口形式 |
 | --- | --- | --- | --- |
 | 原生 Rust | [OpenJiuwen Rust API 文档](<OpenJiuwen Rust API 文档.md>) | 直接依赖 `openjiuwen-core` 的 Rust 应用开发者 | Rust 模块、结构体、trait、异步函数和 Stream |
-| 全量索引 | [OpenJiuwen Rust API 对外接口完整索引](<OpenJiuwen Rust API 对外接口完整索引.md>) | 需要按当前源码位置查找全部外部接口/数据结构的开发者 | 由 `docs/api` 的 84 条外部条目整理（源码位置 + 说明） |
+| 全量索引 | [OpenJiuwen Rust API 对外接口完整索引](<OpenJiuwen Rust API 对外接口完整索引.md>) | 需要按当前源码位置查找外部接口/数据结构的开发者 | `docs/api` 外部条目与长期记忆公开 API 补充（源码位置 + 说明） |
 | Java/JNI | [OpenJiuwen Rust API（JNI）文档](<OpenJiuwen Rust API (JNI) 文档.md>) | Java、Android 或其他 JVM 宿主开发者 | `com.openjiuwen.*` Java 类、公开方法及跨语言调用约定 |
 
 两份文档描述同一个 Rust Core，但面向不同调用边界，接口名称、所有权模型和生命周期管理方式不能直接混用。
@@ -32,6 +32,7 @@
 | Controller | 任务、事件、TaskExecutor、TaskManager 和 TaskScheduler | [Rust 2.5](<OpenJiuwen Rust API 文档.md#25-controllertaskexecutor-与-dataframe>) / [Java/JNI 2.5](<OpenJiuwen Rust API (JNI) 文档.md#25-controllertaskexecutor-与-dataframe>) |
 | Tool / MCP | 本地函数 Tool、MCP 客户端、Provider 和资源访问 | [Rust 2.6](<OpenJiuwen Rust API 文档.md#26-tool-与-mcp>) / [Rust Tool 示例](<OpenJiuwen Rust API 文档.md#41-注册-tool-并执行>) / [Rust MCP 示例](<OpenJiuwen Rust API 文档.md#44-mcp-客户端调用>) / [Java/JNI 2.6](<OpenJiuwen Rust API (JNI) 文档.md#26-tool-与-mcp>) |
 | AgentRail | Agent、模型和 Tool 生命周期回调 | [Rust 2.7](<OpenJiuwen Rust API 文档.md#27-agentrail日志与异常>) / [Rust 示例](<OpenJiuwen Rust API 文档.md#45-agentrail-回调>) / [Java/JNI 2.7](<OpenJiuwen Rust API (JNI) 文档.md#27-agentrail日志与异常>) |
+| LongTermMemory | Rust 后端注入、Java/JNI 记忆管理、消息历史和 scope 配置 | [长期记忆公开 API](LongTermMemory.md) / [English](../../../en/2.开发指南/API文档/LongTermMemory.md) |
 | Duplex Agent | 双工 Controller、并行任务、Matcher、流事件和异步任务 | [Rust 第 3 章](<OpenJiuwen Rust API 文档.md#3-duplex-agent-扩展模块-api>) / [Java/JNI 第 3 章](<OpenJiuwen Rust API (JNI) 文档.md#3-duplex-agent-扩展模块-api>) / [Java/JNI 示例](<OpenJiuwen Rust API (JNI) 文档.md#47-duplex-agent-使用说明>) |
 | A2A | 远程 Agent 客户端、服务端和流式协议数据 | [Rust 扩展接口](<OpenJiuwen Rust API 文档.md#112-扩展模块>) / [Java/JNI 扩展接口](<OpenJiuwen Rust API (JNI) 文档.md#112-扩展模块>) |
 | Logging / Error | 日志初始化、`BaseError` 和 `StatusCode` | [Rust 2.7.2](<OpenJiuwen Rust API 文档.md#272-日志与异常>) / [Java/JNI 2.7.2](<OpenJiuwen Rust API (JNI) 文档.md#272-loggersbaseerror-与-errorhelper>) |

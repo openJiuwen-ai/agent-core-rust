@@ -338,6 +338,12 @@ AgentRail 是允许继承的回调扩展点，用于在 Agent、模型和工具�
 | `ErrorHelper` | `raiseError(status[, details])` | 不返回 | 立即抛出 BaseError。 |
 | `ErrorHelper` | `systemError` / `validateError` / `terminate` | 不返回 | 分别抛出 FrameworkError、ValidationError 或 Termination。 |
 
+### 2.8 长期记忆
+
+应用入口为 `com.openjiuwen.core.memory.LongTermMemory`，实现 `AutoCloseable`。通过 builder 选择 SQLite 或 `inMemory()`，配置模型和可选 embedding；实例提供用户记忆与摘要检索、分页、计数、变量管理、记忆删除与更新、消息历史和 scope 配置管理。
+
+完整签名、返回语义、参数边界、脱敏规则、SQLite/向量索引持久化边界和资源释放约定见 [长期记忆公开 API](LongTermMemory.md#2-javajni)。低层 JSON 入口 `JniLongTermMemory.operate(...)` 供绑定实现使用；旧版 SDK 的 `create/search/destroy` 继续兼容。
+
 ## 3. Duplex Agent 扩展模块 API
 
 本章重点说明 Duplex Agent、异步 MCP、A2A 委派和双工流式交互使用的扩展接口。覆盖当前 Demo 使用的 31 个公开类型：Duplex/core 功能接口 14 个、A2A 功能接口 4 个、数据结构 13 个。

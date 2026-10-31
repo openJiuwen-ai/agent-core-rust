@@ -644,11 +644,8 @@ pub(crate) unsafe extern "C" fn module_init(env: napi_env, exports: napi_value) 
     // subscription faces.
     #[cfg(feature = "multi_agent")]
     props.extend(crate::napi_multi_agent::multi_agent_property_descriptors());
-    // B08 memory — the one reachable `memory::external` surface: the concrete
-    // mem0 provider (handle lifecycle + initialize / introspection / tool
-    // dispatch / prefetch / turn sync / session end / shutdown / warm-up).
-    // The three engines (long_term / graph / lite) and `dreaming` are not
-    // constructible outside the crate — see `napi_memory`'s module note.
+    // memory 绑定目前只注册 Mem0 provider 的宿主接口。
+    // Rust 长期记忆已支持外部构建，但本模块尚未提供对应的 NAPI 绑定。
     #[cfg(feature = "memory")]
     props.extend(crate::napi_memory::memory_property_descriptors());
     // B09 session — the live-session bridges (write an output frame, read env /
