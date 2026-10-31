@@ -43,7 +43,7 @@ impl ReactRuntimeConfig {
     /// Choose a real BPE tokenizer matching the agent's configured model name.
     ///
     /// Gated by `tokenizer-tiktoken`（§4.4）——它是 `BpeTokenCounter` 的**唯一**构造
-    /// 入口，故随该刀一起出图；`default()` 给的 `ByteTokenCounter` 是不需要它的默认路径。
+    /// 入口，故随该刀一起出图；`default()` 给的 `EstimateTokenCounter` 是不需要它的默认路径。
     #[cfg(feature = "tokenizer-tiktoken")]
     pub fn for_model(model: &str, context_tokens: u32, output_tokens: u32) -> Result<Self> {
         if output_tokens == 0 || output_tokens >= context_tokens {
@@ -70,7 +70,7 @@ impl Default for ReactRuntimeConfig {
             budget: RequestBudget {
                 context_tokens: 128000,
                 output_tokens: 4096,
-                counter: Arc::new(super::budget::ByteTokenCounter),
+                counter: Arc::new(super::budget::EstimateTokenCounter),
             },
         }
     }
