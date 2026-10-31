@@ -1,14 +1,14 @@
 # Unified migrate-test build & run script (openjiuwen-core migrated tests).
 #
 # Builds and runs the migrated tests under
-#   src/tests/rust/tests/migrate   (workspace 独立测试工程 openjiuwen-tests，
+#   tests/e2e/migrate         (workspace 独立测试工程 openjiuwen-tests，
 #                                  Cargo 集成测试 target 名：migrate)
 #
-# Usage (run from src/tests/rust 或仓库根目录)：
-#   .\src\tests\rust\run-migrate-tests.ps1                 # build + run all migrated tests
-#   .\src\tests\rust\run-migrate-tests.ps1 -Module session # run a single module (see $MODULES)
-#   .\src\tests\rust\run-migrate-tests.ps1 -TestName context::  # run tests matching name
-#   .\src\tests\rust\run-migrate-tests.ps1 -ListOnly       # print per-module test counts only
+# Usage (run from tests/e2e 或仓库根目录)：
+#   .\tests\e2e\run-migrate-tests.ps1                 # build + run all migrated tests
+#   .\tests\e2e\run-migrate-tests.ps1 -Module session # run a single module (see $MODULES)
+#   .\tests\e2e\run-migrate-tests.ps1 -TestName context::  # run tests matching name
+#   .\tests\e2e\run-migrate-tests.ps1 -ListOnly       # print per-module test counts only
 #
 # Notes:
 #   - Requires a Rust toolchain (cargo). First run compiles dependencies.
