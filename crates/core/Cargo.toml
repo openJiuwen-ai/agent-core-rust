@@ -129,7 +129,7 @@ libloading = { version = "0.8", optional = true }
 # 真实使用点 = `single_agent/runtime/budget.rs` 的 `BpeTokenCounter`，而它只被
 # `ReactRuntimeConfig::for_model` 构造、`for_model` 本身**零调用方**（实测 2026-10-13）
 # ⇒ 一刀切到底、零 API 影响。关掉后 `ReactRuntimeConfig::default()` 走
-# `ByteTokenCounter` 启发式估算（本就是默认值）。
+# `EstimateTokenCounter` 启发式估算（本就是默认值）。
 tiktoken-rs = { version = "=0.6.0", optional = true }
 # pest / pest_derive: the ExpressionCondition dialect grammar
 # (workflow/components/condition/expression.pest) — design D8, replacing
@@ -314,7 +314,7 @@ a2a_client = ["dep:a2a-client-lf", "dep:reqwest-sdk"]
 multi_agent = ["react_agent", "multi_agent_bridge", "global_resource_registry"]
 # tokenizer-tiktoken：门控 `single_agent/runtime/budget.rs` 的 `BpeTokenCounter`
 # 并把 `tiktoken-rs` 改 optional（§4.4：全 crate 唯一真实使用点，v1 的「不可切」
-# 已证伪）。L0 默认不开它，走 `ByteTokenCounter`/`SimpleTokenCounter` 启发式。
+# 已证伪）。L0 默认不开它，走 `EstimateTokenCounter`/`SimpleTokenCounter` 启发式。
 tokenizer-tiktoken = ["dep:tiktoken-rs"]
 
 # ── 隐含刀：有名、可单独选中，但不进任何档位的用户可见清单（§3.1 注④） ──────
