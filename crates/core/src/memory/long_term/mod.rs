@@ -198,7 +198,7 @@ use crate::memory::long_term_memory_contract::{
     AddMessagesRequest, LongTermMemory as LongTermMemoryContract, MemInfo, MemResult,
     MemorySearchRequest,
 };
-use crate::memory::memory_events::{MemoryEvent, MemoryEventPayload, MemoryEventSink};
+pub use crate::memory::memory_events::{MemoryEvent, MemoryEventPayload, MemoryEventSink};
 use crate::models::message::BaseMessage;
 use crate::models::model::Model;
 use crate::models::model_request_config::{ModelClientConfig, ModelRequestConfig};
@@ -230,9 +230,7 @@ pub(crate) mod prompts;
 // `memory::graph` 组（见 `graph/mod.rs`），本组不给对外名。
 pub use common::memory_naming::parse_memtype_from_idx_name;
 pub use config::AgentMemoryConfig;
-pub use manage::mem_model::memory_unit::{
-    MemoryType, OperationType, SupportMemoryType,
-};
+pub use manage::mem_model::memory_unit::{MemoryType, OperationType, SupportMemoryType};
 pub use manage::update::mem_update_checker::{MemUpdateChecker, MemoryStatus};
 pub use process::extract::extract_params::{ExtractMemoryParams, MemoryOperationParams};
 pub use process::extract::long_term_memory_extractor::LongTermMemoryExtractor;
@@ -463,6 +461,116 @@ pub struct LongTermMemory {
     prompt_applier: Arc<PromptApplier>,
 }
 
+/// 用于构建完整配置的 [`LongTermMemory`]，且不依赖特定后端。
+///
+/// KV 存储和记忆索引为必需项。必须通过 [`model`](Self::model) 提供模型，
+/// 或在 [`MemoryEngineConfig`] 中同时配置模型请求和客户端配置。数据库、
+/// embedding 和消息存储均为可选项，可根据启用的功能按需提供。
+#[derive(Default)]
+pub struct LongTermMemoryBuilder {
+    kv_store: Option<Arc<dyn BaseKVStore>>,
+    db_store: Option<Arc<dyn BaseDbStore>>,
+    embedding: Option<Arc<dyn Embedding>>,
+    message_store: Option<Arc<dyn BaseMessageStore>>,
+    memory_index: Option<Arc<dyn BaseMemoryIndex>>,
+    model: Option<Model>,
+    config: Option<MemoryEngineConfig>,
+}
+
+impl LongTermMemoryBuilder {
+    /// 设置引擎使用的键值存储。通常也会将同一个存储传给 [`SimpleMemoryIndex`]，
+    /// 使引擎和索引共享持久化的记忆数据。
+    pub fn kv_store(mut self, store: Arc<dyn BaseKVStore>) -> Self {
+        self.kv_store = Some(store);
+        self
+    }
+
+    /// 设置记忆文档索引实现。
+    pub fn memory_index(mut self, index: Arc<dyn BaseMemoryIndex>) -> Self {
+        self.memory_index = Some(index);
+        self
+    }
+
+    /// 设置默认大语言模型。若未设置，builder 会使用 [`MemoryEngineConfig`] 中
+    /// 完整的默认模型请求与客户端配置创建模型。
+    pub fn model(mut self, model: Model) -> Self {
+        self.model = Some(model);
+        self
+    }
+
+    /// 设置默认 embedding 实现。执行记忆操作时，仍可由 scope 专属的 embedding
+    /// 配置覆盖此默认值。
+    pub fn embedding(mut self, embedding: Arc<dyn Embedding>) -> Self {
+        self.embedding = Some(embedding);
+        self
+    }
+
+    /// 设置可选的 SQL 数据库后端。若省略，则 scope 与用户的映射信息存储在已注册的
+    /// 键值存储中。
+    pub fn db_store(mut self, store: Arc<dyn BaseDbStore>) -> Self {
+        self.db_store = Some(store);
+        self
+    }
+
+    /// 设置可选的消息历史后端。若省略但已提供数据库后端，引擎会创建内置 SQL 消息存储。
+    pub fn message_store(mut self, store: Arc<dyn BaseMessageStore>) -> Self {
+        self.message_store = Some(store);
+        self
+    }
+
+    /// 设置引擎级记忆配置。
+    pub fn config(mut self, config: MemoryEngineConfig) -> Self {
+        self.config = Some(config);
+        self
+    }
+
+    /// 校验必需依赖、注册所提供的后端，并返回可直接使用的记忆引擎。
+    ///
+    /// # Errors
+    /// 缺少 KV 存储、记忆索引或模型，配置无效，或存储初始化失败时返回错误。
+    pub async fn build(self) -> Result<LongTermMemory, BaseError> {
+        let kv_store = self
+            .kv_store
+            .ok_or_else(|| config_error("kv_store", "kv_store is required"))?;
+        let memory_index = self
+            .memory_index
+            .ok_or_else(|| config_error("memory_index", "memory_index is required"))?;
+        let config = self.config.unwrap_or_default();
+        let has_configured_model =
+            config.default_model_cfg.is_some() && config.default_model_client_cfg.is_some();
+        if self.model.is_none() && !has_configured_model {
+            return Err(config_error(
+                "model",
+                "a model is required; supply .model(...) or configure both default_model_cfg and default_model_client_cfg",
+            ));
+        }
+
+        let mut memory = LongTermMemory::new();
+        memory.set_memory_index(Arc::clone(&memory_index));
+        memory
+            .register_store_with_config(
+                kv_store,
+                self.db_store,
+                self.embedding,
+                self.message_store,
+                config,
+            )
+            .await?;
+
+        if let Some(model) = self.model {
+            memory.set_base_llm(model);
+        }
+
+        // `register_store` 会保留引擎默认 embedding，供各 scope 选择使用。
+        // 此处也将其设置到索引中，使调用方可以立即直接使用或从 KV 恢复该索引。
+        if let Some(embedding) = &memory.base_embed {
+            memory_index.set_embedding_model(Arc::clone(embedding));
+        }
+
+        Ok(memory)
+    }
+}
+
 impl Default for LongTermMemory {
     fn default() -> Self {
         Self::new()
@@ -470,6 +578,11 @@ impl Default for LongTermMemory {
 }
 
 impl LongTermMemory {
+    /// 创建与后端无关的 builder，用于构造可直接使用的记忆引擎。
+    pub fn builder() -> LongTermMemoryBuilder {
+        LongTermMemoryBuilder::default()
+    }
+
     /// The `__init__` product (`:83-112`) — an engine with nothing registered.
     pub fn new() -> Self {
         Self {
@@ -609,6 +722,24 @@ impl LongTermMemory {
         embedding_model: Option<Arc<dyn Embedding>>,
         message_store: Option<Arc<dyn BaseMessageStore>>,
     ) -> Result<(), BaseError> {
+        self.register_store_with_config(
+            kv_store,
+            db_store,
+            embedding_model,
+            message_store,
+            MemoryEngineConfig::default(),
+        )
+        .await
+    }
+
+    async fn register_store_with_config(
+        &mut self,
+        kv_store: Arc<dyn BaseKVStore>,
+        db_store: Option<Arc<dyn BaseDbStore>>,
+        embedding_model: Option<Arc<dyn Embedding>>,
+        message_store: Option<Arc<dyn BaseMessageStore>>,
+        config: MemoryEngineConfig,
+    ) -> Result<(), BaseError> {
         self.kv_store = Some(kv_store);
         self.db_store = db_store;
         self.base_embed = embedding_model;
@@ -620,7 +751,7 @@ impl LongTermMemory {
         }
 
         // `self.set_config(MemoryEngineConfig())` (`:203`).
-        self.set_config(MemoryEngineConfig::default())
+        self.set_config(config)
     }
 
     /// `migrate_between_indices` (`:218-264`) — copy every document from one
@@ -971,6 +1102,14 @@ impl LongTermMemory {
         &self,
         request: AddMessagesRequest<'_>,
     ) -> Result<AddMemResult, BaseError> {
+        // 0 表示不读取历史；负数不是有效的历史窗口，必须在写入消息前拒绝。
+        if request.gen_mem_with_history_msg_num < 0 {
+            return Err(engine_error(
+                StatusCode::MemoryAddMemoryExecutionError,
+                "message",
+                "history message count must not be negative",
+            ));
+        }
         // `@_fw.emit_before(MemoryEvents.MEMORY_ADDED)` (`:550`).
         self.emit(MemoryEvent::Added, add_event_payload(&request))
             .await;
@@ -1794,6 +1933,10 @@ impl LongTermMemory {
         session_id: &str,
         history_window_size: i64,
     ) -> Result<Vec<BaseMessage>, BaseError> {
+        // 显式选择零条历史时，不调用要求正数上限的消息读取接口。
+        if history_window_size == 0 {
+            return Ok(Vec::new());
+        }
         let Some(message_manager) = &self.message_manager else {
             return Ok(Vec::new());
         };
@@ -2579,7 +2722,7 @@ mod tests {
                 session_id: "sess1",
                 timestamp: None,
                 gen_mem: false,
-                gen_mem_with_history_msg_num: 2,
+                gen_mem_with_history_msg_num: 0,
             })
             .await
             .expect("add messages");
@@ -2607,6 +2750,37 @@ mod tests {
             .await
             .expect("user ids");
         assert_eq!(user_ids, vec!["u1".to_string()]);
+    }
+
+    #[tokio::test]
+    async fn negative_history_window_is_rejected_before_messages_are_stored() {
+        // 公共写入接口应在产生副作用前拒绝无效历史窗口。
+        let engine = engine().await;
+        let messages = vec![message("user", "must not be stored")];
+        let agent_config = AgentMemoryConfig::default();
+        let result = engine
+            .add_messages_full(AddMessagesRequest {
+                messages: &messages,
+                agent_config: &agent_config,
+                user_id: "u1",
+                scope_id: "scope1",
+                session_id: "sess1",
+                timestamp: None,
+                gen_mem: false,
+                gen_mem_with_history_msg_num: -1,
+            })
+            .await;
+        assert!(result.is_err());
+        let recent = engine
+            .get_recent_messages(RecentMessagesRequest {
+                user_id: "u1",
+                scope_id: "scope1",
+                session_id: "sess1",
+                num: 10,
+            })
+            .await
+            .expect("recent");
+        assert!(recent.is_empty());
     }
 
     #[tokio::test]

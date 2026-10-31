@@ -58,11 +58,9 @@
 //! Its `session` references all sit inside `#[cfg(test)]` blocks (rules §5 #7),
 //! so nothing here reaches up to layer 2 in production code.
 
-// —— 2026-10-11（C07 门面收窄）：**只保 `checkpoint` 与 `kv` 两个面**对外
-//    （jni 三条路径——`checkpoint::{set_default_checkpointer, …}` /
-//    `kv::base::BaseKVStore` / `kv::in_process::InProcessRedisClient` /
-//    `kv::value::RedisValue`——全在这两面内，故 FFI 侧零 sweep）；
-//    其余七个面转 `pub(crate)`：crate 内深路径不变，对外只经 `kv::` / `checkpoint::`。 ——
+// KV/checkpoint 模块继续直接公开，以兼容现有调用方。
+// 仅供记忆模块使用的存储模块仍保持私有；下方通过精选导出项公开稳定的依赖注入接口，
+// 包括 trait、DTO 和部分内置后端。
 pub mod checkpoint;
 pub(crate) mod db;
 pub(crate) mod embedding;
@@ -73,8 +71,23 @@ pub(crate) mod reranker;
 pub(crate) mod testing;
 pub(crate) mod vector;
 
-// Long-term memory's local-stack constructor accepts an embedding implementation
-// without requiring callers to name the private storage implementation modules.
+// 记忆后端 SPI：实现模块保持私有，仅公开应用构建 LongTermMemory 所需的 trait、
+// 请求/值类型及默认后端，避免调用方依赖内部 manager。
+#[cfg(feature = "store-sqlite")]
+pub use db::SqliteDbStore;
+pub use db::{BaseDbStore, DbRow, DbStatement, DbValue};
+pub use index::{
+    BaseMemoryIndex, MemoryDoc, MemoryIndexListRequest, MemoryIndexSearchRequest,
+    SimpleMemoryIndex, StorageCodec,
+};
+pub use kv::{BaseKVStore, KvOp, KvPipelineExecutor, KvStorePipeline, RedisValue, StoreError};
+pub use message::{BaseMessageStore, MessageAdd, MessageFilter, MessageMetadata};
+pub use vector::{
+    BaseVectorStore, CollectionSchema, FieldSchema, InMemoryVectorStore, VectorDataType,
+    VectorSearchRequest, VectorSearchResult,
+};
+
+// 仅重新导出 Embedding 实现，不公开其内部模块结构。
 #[cfg(feature = "store-net")]
 pub use embedding::OpenAiCompatibleEmbedding;
 pub use embedding::{Embedding, EmbeddingConfig};

@@ -2,49 +2,24 @@
 //!
 //! # 可达面：`memory::external` 的**具体 provider**，共 **14** 个接口
 //!
-//! `memory.rs` 的门面（2026-10-11 的 C12 收窄）对外给的是**五个引擎级分组**
-//! （`long_term` / `graph` / `lite` / `external` / `dreaming`）+ 三个根项
-//! （`long_term_memory_contract` / `memory_events` / `errors`）。开批前按 B06/B07
-//! 的定式 `grep '^pub use\|^pub mod'` 定边界，逐组验**「构造得出来吗」**，结论如下
-//! ——**四个引擎组在 crate 外一律不可构造**，因构造参数是 `pub(crate)` 的注入面：
+//! core 已通过 `LongTermMemory::builder()` 和 `store` 的精选 SPI 导出，
+//! 支持 Rust 外部调用方构建长期记忆引擎。Rust 可构造性不代表存在对应的 NAPI
+//! 宿主接口；本模块仍只绑定 [`Mem0MemoryProvider`] 的 14 个接口，
+//! 未增加长期记忆引擎、其他引擎或 `OpenJiuwenMemoryProvider` 的宿主构造入口。
 //!
-//! | 组 | 不可构造的构造参数 | 实现在哪 |
-//! |---|---|---|
-//! | `long_term` | `Arc<dyn BaseMemoryIndex>` / `Arc<dyn BaseDbStore>` / `Arc<dyn Embedding>` | `store::index` / `store::db` / `store::embedding`（皆 `pub(crate)`） |
-//! | `graph` | `Arc<dyn MemoryGraphStore>` | `memory/graph/`（`graph` 组自身，未转出实现） |
-//! | `lite` | `Arc<dyn WorkspaceView>` | `memory/lite/workspace_view.rs`（注入面） |
-//! | `dreaming` | `SweepFn` / `BusyChecker` 闭包 | 注入面 |
-//!
-//! **要害**：`LongTermMemory::set_config` **硬要求 `self.memory_index`**
-//! （缺则报 `memory_index must be provided (via set_memory_index or register_store)`），
-//! 而 `BaseMemoryIndex` 的全部实现（`store::index::simple::SimpleMemoryIndex`、
-//! `store::testing::InMemoryMemoryIndex`）都在 `pub(crate)` 模块里 ⇒ **外部 crate
-//! 连名字都命名不出**（不能 `use`、不能构造、不能实现）。`Embedding` / `BaseDbStore`
-//! 同理。这不是本文自行收窄的边界，是 **core 结构给的**（同 B06 的结论）。
-//!
-//! 根项也不可用：`long_term_memory_contract` 是与 workflow 资源组件共用的**契约镜像**
-//! + 注入 trait（实现即引擎，不可达）；`memory_events` 是**注入 sink**（引擎回调它，
-//! 而引擎不可达）；`errors` 只造 `BaseError`（**故本批不需要任何 memory 专属 A 类号**）。
-//!
-//! ⇒ 真正**可达且可构造**的只有 [`memory::external`] 的两个具体 provider：
-//! [`Mem0MemoryProvider`]（经 mem0 REST，**本批全部 14 面都在它上面**）与
-//! `OpenJiuwenMemoryProvider`（`new` 要四个不可达句柄，`empty()` 造出来 `is_available`
-//! 恒 `false`、`initialize` 直接放弃 ⇒ **不给宿主**）。接口 trait [`MemoryProvider`]
-//! 与三个值类型（`ProviderCallContext` / `SystemPromptBlock`）随之一并可达。
-//!
-//! **本批只有 mem0 一个 provider** ⇒ 命名把这一点写进名词（`Mem0Provider`），
-//! 不假装存在一个通用的 `memoryCreate`（那会承诺三个做不到的引擎）。
+//! [`MemoryProvider`]、`ProviderCallContext` 和 `SystemPromptBlock` 用于当前
+//! Mem0 绑定。接口以 `Mem0Provider` 命名，准确表达其实际后端。
 //!
 //! # 语义未跨边界的项（写进规范 §11 C 类）
 //!
-//! * 三个引擎（`long_term` / `graph` / `lite`）+ `dreaming` —— 见上表。
-//! * `OpenJiuwenMemoryProvider` —— 不可构造 / 造出来是空壳（见上）。
+//! * `long_term` / `graph` / `lite` / `dreaming` —— 本模块未提供宿主绑定。
+//! * `OpenJiuwenMemoryProvider` —— 本模块未提供宿主构造入口。
 //! * `HttpMem0Client` + `Mem0Client` trait —— 是 provider 的**默认后端**与
 //!   **测试替身缝**（`Mem0MemoryProvider::with_client`）。napi 侧**没有任何注入自定义
 //!   `Mem0Client` 的通道**（那需要一个 Rust trait 实现，宿主写不了），单独暴露一个
 //!   裸 client 也没有消费方 ⇒ 不跨边界。
-//! * `memory_events` 的 `MemoryEventSink` —— 宿主实现不了（Rust trait），引擎也不可达。
-//! * `long_term_memory_contract` 的 `LongTermMemory` trait —— 实现即引擎（不可达）。
+//! * `memory_events` 的 `MemoryEventSink` —— 未提供将宿主回调适配为 Rust trait 的通道。
+//! * `long_term_memory_contract` 的 `LongTermMemory` trait —— 未提供对应的宿主适配。
 //!
 //! # 同步 / 异步（B05 的死锁判据：**本批没有任何宿主回调**）
 //!

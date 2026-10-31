@@ -31,3 +31,4 @@
     - [开发 Builtin 插件](2.开发指南/插件机制/开发Builtin插件.md)
     - [编译与验证](2.开发指南/插件机制/编译与验证.md)
   - [API 文档](2.开发指南/API文档/Readme.md)
+    - [长期记忆公开 API](2.开发指南/API文档/LongTermMemory.md)
