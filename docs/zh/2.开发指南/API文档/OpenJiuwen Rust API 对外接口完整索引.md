@@ -1,6 +1,6 @@
 # OpenJiuwen Rust API 对外接口完整索引
 
-本文档以 `docs/api/` 的 `外部接口` / `外部数据结构` 条目为来源，按当前源码位置整理。[docs/api HTML](../../../api/index.html) 提供每个条目的方法、字段与调用示例；[OpenJiuwen Rust API 文档](<OpenJiuwen Rust API 文档.md>) 第 1 章是高频接口速览，本文档是完整索引。
+本文档以 `docs/api/` 的 `外部接口` / `外部数据结构` 条目为来源，并补充当前源码新增的长期记忆公开接口，按模块整理。[docs/api HTML](../../../api/index.html) 提供原有条目的方法、字段与调用示例；[OpenJiuwen Rust API 文档](<OpenJiuwen Rust API 文档.md>) 第 1 章是高频接口速览。
 
 源码位置为 `crates/core/src/...:行号`，Rust 模块路径见 Rust API 文档第 1 章或 Rustdoc。
 
@@ -218,3 +218,15 @@
 | 名称 | 源码位置 | 说明 |
 | --- | --- | --- |
 | ToolCard（工具元数据卡） | `crates/core/src/tools/tool_card.rs:15` | 工具元数据卡：BaseCard 身份字段 + 输入参数 JSON Schema + 附加属性；Tool trait 的 card() 返回值类型。 |
+
+## 14. LongTermMemory
+
+本节使用源码路径与符号定位，避免新增接口导致行号漂移。完整签名和使用约定见 [长期记忆公开 API](LongTermMemory.md)。
+
+| 名称 | 源码位置与符号 | 说明 |
+| --- | --- | --- |
+| `LongTermMemory::builder()` / `LongTermMemoryBuilder` | `crates/core/src/memory/long_term/mod.rs` | KV、索引、模型、embedding、DB、消息存储和配置的 builder 装配入口；异步 `build()` 校验依赖。 |
+| 存储 SPI 精选导出 | `crates/core/src/store.rs` 的 `pub use` | 公开 DB、KV、Message、MemoryIndex、Vector 的 trait、DTO 和默认后端；不公开内部实现模块。完整类型清单见专页 §1.1。 |
+| 记忆事件重导出 | `crates/core/src/memory/long_term/mod.rs` 的 `MemoryEvent` / `MemoryEventPayload` / `MemoryEventSink` | 在长期记忆入口增加便利路径，保留 `memory::memory_events` 旧路径。 |
+| Java `LongTermMemory` / `Builder.inMemory()` | `crates/ffi/jni/java/com/openjiuwen/core/memory/LongTermMemory.java` | 增加 17 个实例方法和内存后端选择；保持既有 SQLite 与检索接口。完整方法表见专页 §2.1。 |
+| JNI `operate` | `crates/ffi/jni/java/com/openjiuwen/jni/JniLongTermMemory.java`；`crates/ffi/jni/src/long_term_memory.rs` | JSON 操作分发；保留旧类不含 `operate` 时的三方法注册兼容性。 |

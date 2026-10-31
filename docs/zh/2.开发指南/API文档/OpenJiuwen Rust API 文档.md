@@ -299,6 +299,12 @@ async-trait = "0.1"
 | `StatusCode` | 区分参数、模型、Tool、Controller、上下文等错误类别。 |
 | `build_error(status, message)` | 构造统一 `BaseError`。 |
 
+### 2.8 长期记忆
+
+入口为 `openjiuwen_core::memory::long_term::{LongTermMemory, LongTermMemoryBuilder}`，需要 `memory-longterm`。通过 `LongTermMemory::builder()` 注入 KV、记忆索引和模型，并按需设置数据库、消息存储、embedding 与配置；存储 SPI 从 `openjiuwen_core::store` 的精选门面导入。
+
+完整的方法清单、feature、可编译装配示例、事件导出和历史消息语义见 [长期记忆公开 API](LongTermMemory.md#1-rust-构建与公开路径)。既有分步装配接口和公开路径保留。
+
 ## 3. Duplex Agent 扩展模块 API
 
 ### 3.1 场景与接口组合

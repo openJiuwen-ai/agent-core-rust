@@ -1,22 +1,31 @@
-//! Shared memory configuration and diagnostics for the JSON agent boundaries.
+//! 供 Agent 的 JSON 调用边界共用的记忆配置与诊断逻辑。
 
 use std::sync::Arc;
 
 use jni::{sys::jstring, JNIEnv};
 use openjiuwen_core::common::exception::{build_error, BaseError, StatusCode};
-use openjiuwen_core::memory::long_term::{LongTermMemory, VariableNames};
+use openjiuwen_core::memory::long_term::{LongTermMemory, LongTermMemoryBuilder, VariableNames};
 use openjiuwen_core::memory::long_term_memory_contract::MemorySearchRequest;
 use openjiuwen_core::models::Model;
-use openjiuwen_core::store::{EmbeddingConfig, OpenAiCompatibleEmbedding};
+use openjiuwen_core::store::{Embedding, EmbeddingConfig, OpenAiCompatibleEmbedding};
 use serde::Deserialize;
 use serde_json::{json, Value};
 
 #[derive(Deserialize)]
 pub(crate) struct MemoryConfig {
+    /// `sqlite` 保持原有 JNI 行为；`in_memory` 使用与后端无关的 Rust builder，
+    /// 并装配进程内 KV、向量存储及内存 SQLite 消息存储。
+    #[serde(default = "default_backend")]
+    pub(crate) backend: String,
+    #[serde(default)]
     pub(crate) sqlite_path: String,
     /// 缺省时仅持久化变量和消息，不创建 embedding 客户端。
     #[serde(default)]
     pub(crate) embedding: Option<EmbeddingSettings>,
+}
+
+fn default_backend() -> String {
+    "sqlite".to_string()
 }
 
 #[derive(Deserialize)]
@@ -30,7 +39,10 @@ pub(crate) struct EmbeddingSettings {
 
 impl MemoryConfig {
     pub(crate) fn validate(&self) -> Result<(), BaseError> {
-        if self.sqlite_path.trim().is_empty() {
+        if !matches!(self.backend.as_str(), "sqlite" | "in_memory" | "in-memory") {
+            return Err(config_error("memory backend must be sqlite or in_memory"));
+        }
+        if self.backend == "sqlite" && self.sqlite_path.trim().is_empty() {
             return Err(config_error("memory requires sqlite_path"));
         }
         if let Some(embedding) = &self.embedding {
@@ -51,26 +63,52 @@ impl MemoryConfig {
         extraction_model: Model,
     ) -> Result<Arc<LongTermMemory>, BaseError> {
         self.validate()?;
-        let memory = match self.embedding {
-            Some(settings) => {
-                let config = EmbeddingConfig {
-                    model_name: settings.model_name,
-                    base_url: settings.base_url,
-                    api_key: settings.api_key,
-                };
-                let embedding = Arc::new(
-                    OpenAiCompatibleEmbedding::new(&config).with_dimension(settings.dimension),
-                );
-                LongTermMemory::with_sqlite_store(&self.sqlite_path, extraction_model, embedding)
+        let embedding = self.embedding.map(|settings| {
+            let config = EmbeddingConfig {
+                model_name: settings.model_name,
+                base_url: settings.base_url,
+                api_key: settings.api_key,
+            };
+            Arc::new(OpenAiCompatibleEmbedding::new(&config).with_dimension(settings.dimension))
+                as Arc<dyn Embedding>
+        });
+        let memory = if self.backend == "sqlite" {
+            match embedding {
+                Some(embedding) => {
+                    LongTermMemory::with_sqlite_store(
+                        &self.sqlite_path,
+                        extraction_model,
+                        embedding,
+                    )
                     .await?
+                }
+                None => {
+                    LongTermMemory::with_sqlite_store_without_embedding(
+                        &self.sqlite_path,
+                        extraction_model,
+                    )
+                    .await?
+                }
             }
-            None => {
-                LongTermMemory::with_sqlite_store_without_embedding(
-                    &self.sqlite_path,
-                    extraction_model,
-                )
-                .await?
+        } else {
+            use openjiuwen_core::store::{
+                BaseKVStore, InMemoryVectorStore, SimpleMemoryIndex, SqliteDbStore,
+            };
+            let kv: Arc<dyn BaseKVStore> =
+                Arc::new(openjiuwen_core::store::kv::InProcessRedisClient::new());
+            let index = Arc::new(SimpleMemoryIndex::new(
+                Arc::clone(&kv),
+                Arc::new(InMemoryVectorStore::new()),
+            ));
+            let mut builder: LongTermMemoryBuilder = LongTermMemory::builder()
+                .kv_store(kv)
+                .memory_index(index)
+                .db_store(Arc::new(SqliteDbStore::new()));
+            builder = builder.model(extraction_model);
+            if let Some(embedding) = embedding {
+                builder = builder.embedding(embedding);
             }
+            builder.build().await?
         };
         Ok(Arc::new(memory))
     }
@@ -112,8 +150,8 @@ pub(crate) async fn search_memory(
     )
 }
 
-pub(crate) fn config_error(message: &str) -> BaseError {
-    build_error(StatusCode::ConfigError, message)
+pub(crate) fn config_error(message: impl AsRef<str>) -> BaseError {
+    build_error(StatusCode::ConfigError, message.as_ref())
 }
 
 pub(crate) fn response(
@@ -159,5 +197,43 @@ pub(crate) fn collect_secrets(value: &Value, secrets: &mut Vec<String>) {
             .iter()
             .for_each(|value| collect_secrets(value, secrets)),
         _ => {}
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn backend_validation_allows_sqlite_and_process_local_presets() {
+        for backend in ["sqlite", "in_memory", "in-memory"] {
+            let config = MemoryConfig {
+                backend: backend.to_string(),
+                sqlite_path: if backend == "sqlite" {
+                    "memory.sqlite".to_string()
+                } else {
+                    String::new()
+                },
+                embedding: None,
+            };
+            assert!(config.validate().is_ok(), "{backend}");
+        }
+    }
+
+    #[test]
+    fn backend_validation_rejects_unknown_backend_and_missing_sqlite_path() {
+        let unknown = MemoryConfig {
+            backend: "postgres".to_string(),
+            sqlite_path: String::new(),
+            embedding: None,
+        };
+        assert!(unknown.validate().is_err());
+
+        let missing_path = MemoryConfig {
+            backend: "sqlite".to_string(),
+            sqlite_path: String::new(),
+            embedding: None,
+        };
+        assert!(missing_path.validate().is_err());
     }
 }
