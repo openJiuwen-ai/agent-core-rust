@@ -1,5 +1,5 @@
-//! 架构门禁：`graph`（第 3 层）不得依赖**第 3 层及以上**（规则
-//! `jiuwen-core-openjiuwen-core-structure-rules.md` §4 `graph` 行）。
+//! 架构门禁：`graph`（第 3 层）不得依赖**第 3 层及以上**（见
+//! `docs/architecture/ARCHITECTURE.zh.md` 的按模块依赖表）。
 //!
 //! 来历：本门禁原为「`graph` 不得依赖 `workflow`」的**单边**守护——上游 Python 树有
 //! `graph -> workflow` 反向边（4 文件，皆为薄引用：`ComponentAbility` 枚举、流拓扑
@@ -25,7 +25,7 @@
 use std::fs;
 use std::path::{Path, PathBuf};
 
-/// 第 3 层及以上 + 旁路/端口模块 + 范围外目录（规则 §4 `graph` 行；2026-10-08 扩面）。
+/// 第 3 层及以上 + 旁路/端口模块 + 范围外目录（见架构文档的按模块依赖表；2026-10-08 扩面）。
 const FORBIDDEN_IN_GRAPH: &[&str] = &[
     // 第 3 层（同层，graph 侧不得回指）：controller 与本轮定层的 operator
     "crate::controller",
@@ -138,7 +138,7 @@ fn graph_must_not_depend_on_upper_layers() {
 
     assert!(
         violations.is_empty(),
-        "graph 命名了第 3 层及以上（规则 §4 `graph` 行，{} 处）：\n{}\n\
+        "graph 命名了第 3 层及以上（架构文档依赖规则，{} 处）：\n{}\n\
          共享执行面类型应落 `crate::graph::io`；流拓扑经 `StreamTopology` trait 抵达 \
          graph。见《jiuwen-core-graph-workflow层位判定-分析》§5.4 步 3。",
         violations.len(),

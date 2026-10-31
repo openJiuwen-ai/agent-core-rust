@@ -1,9 +1,7 @@
 #!/usr/bin/env bash
-# openjiuwen-core 依赖分层规则一~四 机器断言（评审 / CI 可复跑）
-# 过线标准：PROD 零命中；TEST 命中须在规则文档 §5 显式记录。
-# 正本：本文件即唯一权威（jiuwen-core/.claude/skills/openjiuwen-core-rule-check/，
-#       2026-10-08 起）；~/code/hupii_docs/skills/openjiuwen-core-rule-check/check.sh
-#       是归档副本，改完此处再整份拷过去
+# openjiuwen-core 架构依赖检查辅助扫描（评审可复跑）
+# 架构约束唯一权威正文：docs/architecture/ARCHITECTURE.zh.md
+# 过线标准：PROD 零命中；TEST 命中须在架构文档“测试代码记录项”中登记。
 # 用法：bash .claude/skills/openjiuwen-core-rule-check/check.sh
 # 口径：本脚本剥"行首 //"注释但不截断 #[cfg(test)]（保留 TEST 计数）——是粗口径的
 #       折中；**权威口径是机器门禁** tests/arch_*.rs（剥注释 + 首个 #[cfg(test)] 截断）。
@@ -43,7 +41,7 @@ show() {
 #   ② graph 定第 3 层、workflow 定第 4 层；旧名 global_tool_registry /
 #      global_model_registry 仍为 lib.rs re-export 的活路径，两个名字都列；
 #   ③ 第二轮：operator 定第 3 层、sys_operation / plugin 定第 1 层；
-#      #8/#9/#10 三条存量边全部收编（§3 注记），断言三除名、断言六加白名单，
+#      #8/#9/#10 三条存量边全部收编（架构文档“明确允许的例外”），断言三除名、断言六加白名单，
 #      新增断言十五（controller 层界，配套 tests/arch_controller_layers.rs）。
 # ---- 2026-10-10 修订（E 批 54a5746）：
 #   新增断言十六（single_agent 不得命名 duplexagent，文件级除名
@@ -65,7 +63,7 @@ show 断言二 \
   session context
 
 echo "== 断言三 agent编排层(duplexagent/single_agent)不得直连 a2a（须经 remote_agent_access，规则二）"
-echo "   （2026-10-08 例外：duplexagent 三个 Java 镜像文件成文除名，见规则 §3 注记）"
+echo "   （例外文件及允许的 A2A 面见架构文档“明确允许的例外”）"
 XRE='duplexagent/(remote_a2a_stream_bridge\.rs|delegation/(remote_a2a_progress_event_parser|remote_agent_delegation_rail)\.rs)' \
   show 断言三 'crate::a2a' duplexagent single_agent agents.rs
 echo "   断言三·边界：例外文件只许 client 面（a2a::client / a2a::common / 顶层 client 别名）"
@@ -84,7 +82,7 @@ show 断言五 \
   a2a/client
 
 echo "== 断言六 第3层controller不得依赖同层(graph/operator)与第4层及以上"
-echo "   （唯一例外：§3 注记的成对边四型 BaseAbilityManager / AgentCard / ReActAgent / ReActAgentConfig）"
+echo "   （唯一例外：架构文档“明确允许的例外”登记的四型成对边 BaseAbilityManager / AgentCard / ReActAgent / ReActAgentConfig）"
 show 断言六 \
   'crate::(graph|operator|duplexagent|multi_agent|workflow|agents|runner|a2a|remote_agent_access|global_(tool|resource|model)_registry|multi_agent_bridge)' \
   controller
@@ -134,22 +132,21 @@ echo "   ——第4层带内【反向】边，此前无任何断言把守（断�
 echo "   断言三只守 duplexagent→a2a）。E 批消除 4 处生产命中（3 处彻底消除、"
 echo "   1 处随 duplex feature 门控）；唯一例外为文件级除名 single_agent/rail/mod.rs"
 echo "   （其中的 AgentRef::as_duplex_host_agent 随 #[cfg(feature=\"duplex\")] 门控，"
-echo "   本粗口径 grep 不剥 feature cfg——已知粗糙面，留白见规则 §6 断言十六）。"
+echo "   本粗口径 grep 不剥 feature cfg；精确边界由配套 Rust 架构门禁检查。"
 XRE='single_agent/rail/mod.rs' \
   show 断言十六 'crate::duplexagent' single_agent
 
 echo "== 断言十七 single_agent 不得命名 remote_agent_access（2026-10-11；"
 echo "   机器门禁 tests/arch_multi_agent_layers.rs::single_agent_must_not_name_remote_agent_access）"
-echo "   ——规则 §2 规则二本轮把该栈消费方收窄为两个：duplexagent（两半都取）与"
+echo "   ——架构文档“按模块允许的依赖”将该栈消费方限定为两个：duplexagent（两半都取）与"
 echo "   runner/server_adapter（只取 dmq 半边）。原写的 {duplexagent, single_agent} 里"
 echo "   single_agent 是把【允许方向】写成了【现存边】，runner 则被漏记，两处一并更正。"
 echo "   single_agent 对 a2a 面因此零接触（断言三禁其直连、本断言断掉经旁路）；"
-echo "   日后要接入须先补 §2 规则二（§7.3 规则先行）。期望零命中（无例外文件）。"
+echo "   日后如需接入，先按架构文档“修改流程”更新规则和门禁。期望零命中（无例外文件）。"
 show 断言十七 'crate::remote_agent_access' single_agent agents.rs
 
-echo "完成。PROD>0 的断言即违例；TEST 命中核对规则文档 §5 是否在案；"
-echo "拍板合法边（§3 注记）：session→store、session→models、store→models、"
+echo "完成。PROD>0 的断言即违例；TEST 命中核对架构文档“测试代码记录项”是否在案；"
+echo "允许依赖边见架构文档“明确允许的例外”：session→store、session→models、store→models、"
 echo "models→tools::tool_info::{ToolInfo,McpToolInfo}、controller↔single_agent（四型）、"
 echo "duplexagent 三文件的 a2a client 面、workflow/components→single_agent（仅 components/）。"
-echo "graph 的上行边已于 2026-10-08 作废；#8/#9/#10 同日全部收编关单（规则 §5）。"
 echo "single_agent→duplexagent 的反向带内边已于 2026-10-10（E 批）消除，见断言十六。"
