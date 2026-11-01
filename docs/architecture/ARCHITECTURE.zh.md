@@ -14,10 +14,10 @@
 
 ```text
 第 5 层 入口与协议端点       a2a/server、runner
-第 4 层 Agent 与流程编排     duplexagent、single_agent、multi_agent、workflow
+第 4 层 Agent 与流程编排     agent_base、react_agent、controller_agent、duplexagent、multi_agent、workflow
 第 3 层 编排控制与执行内核   controller、graph、operator
 第 2 层 会话与领域状态       session、context、memory
-第 1 层 基础设施与领域数据   tools、models、store、sys_operation、plugin
+第 1 层 基础设施与领域数据   tools、models、store、sys_operation、plugin、skills
 第 0 层 基础原语             common
 ```
 
@@ -29,13 +29,16 @@
 | `tools`、`models`、`store` | 1 | 工具接口与 schema、模型接口与数据、存储接口与默认实现。存储面和默认实现按接口分文件，放在同一 `store` 模块内。 |
 | `sys_operation` | 1 | 系统操作卡片及本地执行运行时。 |
 | `plugin` | 1 | 宿主侧动态库插件管理和插件 ABI；通过自身 ABI 类型表达边界，不依赖 `context`、`tools` 或 `models`。保留此模块及其分层归属。 |
+| `skills` | 1 | 技能知识与资产面：`SKILL.md` 注册表、frontmatter 解析、GitHub 远程拉取与技能提示词文本。不是执行面（不含 `Tool::invoke`），因此不并入 `tools`。恒在，无 feature 刀。对外路径仍只经 `agents::skills::*` 转发（历史公开路径兼容），`skills` 本体不属于第 4 层。 |
 | `session`、`context`、`memory` | 2 | 会话、上下文引擎和记忆引擎。三者默认互不依赖，`context → session` 是唯一例外。 |
 | `controller`、`graph`、`operator` | 3 | 任务调度、图执行内核、原子执行与优化。三者平行，彼此不依赖。 |
-| `duplexagent`、`single_agent`、`multi_agent` | 4 | Agent 编排。允许的带内依赖仅限本文明确列出的类型边。 |
+| `agent_base`、`react_agent`、`controller_agent`、`duplexagent`、`multi_agent` | 4 | Agent 编排。`agent_base` 是所有 agent 的基础契约且恒在；`react_agent` 是 `ReActAgent` 及其持久化运行时，整块随 `#[cfg(feature = "react_agent")]` 门控；`controller_agent` 是 `controller` 的 `BaseAgent` 适配器，整块随 `#[cfg(feature = "controller_agent")]` 门控；`duplexagent` 整块随 `#[cfg(feature = "duplex_agent")]` 门控。允许的带内依赖仅限本文明确列出的类型边。 |
 | `workflow` | 4 | 流程编排，与 Agent 编排带平行，不享有 Agent 带内依赖例外。 |
 | `a2a/server`、`runner` | 5 | 协议服务端点和运行入口。 |
 
-`models.rs`、`tools.rs`、`store.rs` 是对应目录模块的模块根，不是独立分层模块。`agents` 是 `single_agent` 的公开门面，分层随 `single_agent`。
+`models.rs`、`tools.rs`、`store.rs` 是对应目录模块的模块根，不是独立分层模块。`agents` 是 `agent_base` / `react_agent` / `controller_agent` 三个模块的共同公开门面，分层随第 4 层 Agent 编排；`ReactTaskExecutor` 也经 `agents` 对外。
+
+`skills` 的模块根是 `src/skills/mod.rs`（不新增 `src/` 根 `.rs`）。`agents::skills::*` 只是历史公开路径的转发命名空间，**不代表 `skills` 属于第 4 层**；crate 内消费方一律写 `crate::skills`。
 
 ## 依赖规则
 
@@ -55,21 +58,24 @@
 | 模块 | 允许的 crate 内依赖 | 主要禁止项 |
 | --- | --- | --- |
 | `common` | 无 | 不得依赖任何同仓模块。 |
-| `tools` | `common` | 不得依赖同层 `models`、`store`、`sys_operation`、`plugin`，以及第 2 层及以上模块。 |
+| `tools` | `common` | 不得依赖同层 `models`、`store`、`sys_operation`、`plugin`、`skills`，以及第 2 层及以上模块。 |
 | `models` | `common`；仅可从 `tools::tool_info` 使用 `ToolInfo`、`McpToolInfo` | 不得依赖 `tools` 的其他接口、同层其他模块，或第 2 层及以上模块。 |
 | `store` | `common`、`models` | 不得依赖 `memory` 或其他同层模块及第 2 层以上模块。测试代码中的既有例外按“测试代码记录项”处理。 |
 | `sys_operation` | `common` | 不得依赖其他第 1 层模块或第 2 层及以上模块。 |
 | `plugin` | 无 crate 内依赖 | 插件行为边界通过自身 ABI 类型表达；不得依赖其他第 1 层模块。 |
+| `skills` | `common` | 不得依赖其他第 1 层模块或第 2 层及以上模块。消费方为 `agent_base`、`react_agent`、`multi_agent`（均为下行）与 `agents` 门面。 |
 | `session` | 第 1 层全部、`common`；另允许 `models`、`store` 面 | 不得依赖 `context`、`memory`、第 3 层及以上模块。 |
 | `context` | 第 1 层全部、`common`；可依赖 `session` 接口 `BaseSession`、`AgentSessionApi` | 不得依赖 `memory`、第 3 层及以上模块；`session` 不得反向依赖 `context`。 |
 | `memory` | 第 1 层全部、`common` | 不得依赖 `session`、`context`、第 3 层及以上模块、进程级端口或 `openjiuwen-harness`。存储接口使用 `crate::store`。 |
-| `controller` | 第 2 层全部、`common`；仅限 `single_agent` 的 `BaseAbilityManager`、`AgentCard`、`ReActAgent`、`ReActAgentConfig` | 不得依赖 `graph`、`operator`、`duplexagent`、`multi_agent`、`workflow`、`runner`、`a2a` 或桥接/注册表端口。 |
+| `controller` | 第 2 层全部、`common`；仅限 `agent_base` 的 `AgentCard`、`BaseAbilityManager` | 不得依赖 `graph`、`operator`、`react_agent`、`controller_agent`、`duplexagent`、`multi_agent`、`workflow`、`runner`、`a2a` 或桥接/注册表端口。 |
 | `graph` | 第 0 至第 2 层 | 不得依赖同层模块、第 4/5 层、`a2a`、`runner` 或进程级端口。主要由 `workflow` 消费。 |
-| `operator` | 第 0 至第 2 层 | 不得依赖同层模块、第 4/5 层、桥接/注册表端口。可由 `single_agent` 消费。 |
-| `duplexagent` | 第 2、3 层、`common`；`remote_agent_access`；`global_resource_registry` 的工具视图；可依赖 `single_agent` 的编排必需类型 | 不得依赖 `multi_agent`、`runner` 或 `a2a/server`。直接访问 `a2a/client` / `a2a/common` 仅限下文列出的三个文件。 |
-| `single_agent` | 第 2、3 层、`common`；`global_resource_registry` 的工具视图 | 不得依赖 `duplexagent`、`multi_agent`、`remote_agent_access`、`a2a` 或 `runner`。 |
-| `multi_agent` | 第 2、3 层、`common`；`single_agent` 的编排必需类型；`global_resource_registry`、`multi_agent_bridge` | 不得依赖 `duplexagent` 或 `runner`。 |
-| `workflow` | 第 0 至第 2 层、`graph`；`global_resource_registry` 的模型视图 | 只有 `workflow/components/` 可依赖 `single_agent`；`workflow` 其他部分不得依赖 Agent 编排模块。 |
+| `operator` | 第 0 至第 2 层 | 不得依赖同层模块、第 4/5 层、桥接/注册表端口。可由 `agent_base` 消费。 |
+| `agent_base` | 第 0 至第 2 层全部、`common`、`operator`；`global_resource_registry` 的工具视图；仅 `controller::task::TaskStatus` 一型 | 不得依赖 `controller` 的其余部分、`react_agent`、`controller_agent`、`duplexagent`（下文登记的 cfg 例外除外）、`multi_agent`、`workflow`、`runner`、`a2a`、`remote_agent_access`、`agents`。 |
+| `react_agent` | 第 2、3 层、`common`；`agent_base`；`global_resource_registry` 的工具视图 | 不得依赖 `controller_agent`、`duplexagent`、`multi_agent`、`remote_agent_access`、`a2a` 或 `runner`。整块随 `react_agent` 刀门控，注册表与运行时同进同出。 |
+| `controller_agent` | 第 2、3 层、`common`；`agent_base` | 不得依赖 `react_agent`、`duplexagent`、`multi_agent`、`workflow`、`runner`、`a2a` 或 `agents`。整块随 `controller_agent` 刀门控，注册表同进同出。 |
+| `duplexagent` | 第 2、3 层、`common`；`agent_base`；`remote_agent_access`；`global_resource_registry` 的工具视图 | 不得依赖 `react_agent`、`controller_agent`、`multi_agent`、`runner` 或 `a2a/server`。直接访问 `a2a/client` / `a2a/common` 仅限下文列出的三个文件。 |
+| `multi_agent` | 第 2、3 层、`common`；`agent_base`；`react_agent::ReActAgent`（supervisor 一型）；`global_resource_registry`、`multi_agent_bridge` | 不得依赖 `duplexagent` 或 `runner`。 |
+| `workflow` | 第 0 至第 2 层、`graph`；`agent_base`；`global_resource_registry` 的模型视图 | 只有 `workflow/components/` 可依赖 `react_agent`；`workflow` 其他部分不得依赖 Agent 编排模块。 |
 | `remote_agent_access` | `a2a/client`、`a2a/common` 的共用接口 | 不得依赖 `a2a/server` 或第 4 层及以上模块。消费方限 `duplexagent` 与 `runner/server_adapter`。 |
 | `a2a/client` | 仅下层接口 | 不得依赖 `a2a/server`、`runner`、Agent 编排层或其他上层模块。 |
 | `a2a/server`、`runner` | 第 2 至第 4 层；按需经 `remote_agent_access` 使用客户端接口 | `global_resource_registry` 和 `multi_agent_bridge` 不得反向依赖 `runner`。 |
@@ -78,23 +84,34 @@
 
 以下依赖边是经过评审确认的规则组成部分。例外不能类推到相邻模块、相似类型或新文件。
 
+> 状态注记（2026-11-01，规则先行）：`agent_base` / `react_agent` / `controller_agent` 三模块、
+> 三个实现模块的整块 feature 门控、`ReactTaskExecutor` 的公开路径以及上文各表已按**四分解后的
+> 目标状态**书写；代码与机器门禁随《jiuwen-core-agent基础能力抽取-方案与计划》C02–C08
+> （含 C03b / C04b / C04c / C05a）逐 commit 对齐。其中 C03b 把 `skills` 从 agent 侧下沉为
+> 第 1 层模块 `src/skills/`；C04c 只重组 `agent_base/rail/` 内部文件（薄门面 + `builtin/` 分家），
+> 上面登记的 cfg 例外路径随之从 `rail/mod.rs` 收窄到 `rail/agent_ref.rs`。
+> 在该计划落地前，实现中仍使用旧名 `single_agent`、
+> `react_agent` / `controller_agent` 模块尚无 `cfg`，以本文为目标口径。
+
 | 依赖边 | 允许范围 |
 | --- | --- |
 | `models → tools` | 仅 `tools::tool_info::{ToolInfo, McpToolInfo}`。`models` 不得依赖 `tools` 的其他类型或接口。 |
 | `store → models`、`session → models` | 仅作为基建数据面使用，例如模型消息类型；不构成同层模块之间任意互引的许可。 |
 | `context → session` | 单向使用 `BaseSession`、`AgentSessionApi` 接口。`session → context` 和 `context → memory` 均不允许。 |
 | `session → store` | Session 持有检查点句柄并实现 `CheckpointSession` 数据视图；这是第 2 层到第 1 层之间明确登记的边。 |
-| `duplexagent → single_agent`、`multi_agent → single_agent` | 仅限编排必须的类型面，且由调用方自建或包装实例，不得借此经注册表取得实例。纯常量或便利包装不适用此例外。反向 `single_agent → duplexagent`、`duplexagent → multi_agent`、`multi_agent → duplexagent` 均不允许。 |
-| `controller ↔ single_agent` | 全局唯一的第 3/4 层双向边。`controller` 侧使用 `single_agent` 的 `BaseAbilityManager`、`AgentCard`、`ReActAgent`、`ReActAgentConfig`；`controller` 对其他第 4 层及以上模块仍禁止依赖。由 `arch_controller_layers.rs` 逐项校验。 |
+| `duplexagent → agent_base`、`multi_agent → agent_base`、`controller_agent → agent_base` | 仅限编排必须的类型面，且由调用方自建或包装实例，不得借此经注册表取得实例。纯常量或便利包装不适用此例外。反向 `agent_base → duplexagent`（仅下表 cfg 例外）、`duplexagent → multi_agent`、`multi_agent → duplexagent` 均不允许。 |
+| `multi_agent → react_agent` | 仅 `react_agent::ReActAgent`（`supervisor_agent.rs` 镜像 Python 多重继承）。`multi_agent` 不得依赖 `react_agent` 的其他类型。 |
+| `controller ↔ agent_base` | 全局唯一的第 3/4 层双向边。`controller` 侧只使用 `agent_base` 的 `AgentCard`、`BaseAbilityManager`；`controller` 对其他第 4 层及以上模块仍禁止依赖（含 `react_agent` / `controller_agent`）。由 `arch_controller_layers.rs` 逐项校验。 |
+| `agent_base → duplexagent` | 仅 `agent_base/rail/agent_ref.rs`（原 `rail/mod.rs`）的 `AgentRef::as_duplex_host_agent`，且随 `#[cfg(feature = "duplex_agent")]` 门控——`duplex_agent` 刀关闭时该边与唯一 override 一并出图。其他任何位置、类型或文件均不允许。 |
 | `duplexagent → a2a/client`、`duplexagent → a2a/common` | 仅 `duplexagent/remote_a2a_stream_bridge.rs`、`duplexagent/delegation/remote_a2a_progress_event_parser.rs`、`duplexagent/delegation/remote_agent_delegation_rail.rs`。只能使用 client/common 面，禁止使用 `a2a/server`。同类新文件须先更新权威规则和门禁。 |
-| `workflow/components → single_agent` | 仅 `workflow/components/` 下的组件。`workflow` 的 engine、门面、base、config 等其他部分不得依赖 Agent 编排层。 |
+| `workflow/components → react_agent`、`workflow/components → agent_base` | 仅 `workflow/components/` 下的组件。`workflow` 的 engine、门面、base、config 等其他部分不得依赖 Agent 编排层。 |
 
 ### 端口与远程访问
 
-- `remote_agent_access` 是 Agent 远程访问到 `a2a/client` / `a2a/common` 的下沉接口面。唯一消费方为 `duplexagent` 和 `runner/server_adapter`；后者只消费 `dmq` 面。`single_agent` 对 A2A 面零接触。
+- `remote_agent_access` 是 Agent 远程访问到 `a2a/client` / `a2a/common` 的下沉接口面。唯一消费方为 `duplexagent` 和 `runner/server_adapter`；后者只消费 `dmq` 面。`agent_base` / `react_agent` / `controller_agent` 对 A2A 面零接触。
 - `global_resource_registry` 是进程级 A 类资源端口。`tools`、`models`、`agents` 三个视图来自同一个 `ResourceMgr`，在 `Runner::global()` 初始化。合法消费方是 Agent 编排层、`runner`，以及 `workflow/components/` 中的模型视图使用方。
-- 端口自身允许依赖 `common`、工具视图 `tools::Tool`、模型视图 `models::model::Model` 和 `single_agent` 的 `AgentCard`、`BaseAgent`、`AgentFactory`。其他第 2 层及以上依赖禁止；不得反向依赖 `runner`。旧名 `global_tool_registry`、`global_model_registry` 是 re-export 别名，仍按同一端口黑名单检查。
-- `multi_agent_bridge` 是 B 类运行时端口，只承载 `TeamAgentExecutor` 和 `TeamEvents` 两类依赖运行时单例的能力。由 `multi_agent` 和 `runner` 消费；端口只使用 `common` / `session` 类型，不存在 `single_agent` 例外。未安装 runner 时返回 `None` 是合法状态，端口不得反向依赖 `runner`。
+- 端口自身允许依赖 `common`、工具视图 `tools::Tool`、模型视图 `models::model::Model` 和 `agent_base` 的 `AgentCard`、`BaseAgent`、`AgentFactory`。其他第 2 层及以上依赖禁止；不得反向依赖 `runner`。旧名 `global_tool_registry`、`global_model_registry` 是 re-export 别名，仍按同一端口黑名单检查。
+- `multi_agent_bridge` 是 B 类运行时端口，只承载 `TeamAgentExecutor` 和 `TeamEvents` 两类依赖运行时单例的能力。由 `multi_agent` 和 `runner` 消费；端口只使用 `common` / `session` 类型，不存在 Agent 编排层例外。未安装 runner 时返回 `None` 是合法状态，端口不得反向依赖 `runner`。
 - 不能为了规避分层约束，将依赖包装进全局注册表、`multi_agent_bridge`、re-export 或新的桥接模块。
 
 ## 外部子系统与存储面
@@ -132,6 +149,8 @@ cargo test -p openjiuwen-core --locked --test arch_store_layers
 bash scripts/ci/feature-matrix.sh
 bash scripts/ci/feature-gate-l0.sh
 ```
+
+模块整块门控（`react_agent` / `controller_agent` / `duplexagent`）时，引用方必须**蕴含**被门控模块的 feature；`feature-matrix.sh` ③ 逐刀单独开是硬验收，任何引用方漏补蕴含关系都会在那里变红。已登记的蕴含缺口只有一处：`a2a_server` 闭包显式带 `controller_agent`（A2A executor 的 controller 分支）。门面 `agents.rs` 必须对每个跨刀导出逐项挂同名 `cfg`，不得依赖"模块恒在"的旧口径。
 
 架构门禁会剥除注释并按生产代码口径扫描；遇到与简单 grep 不一致时，以门禁测试为准。不得通过删除断言、扩大白名单、缩小扫描面或把生产引用移入测试模块来规避门禁。
 
