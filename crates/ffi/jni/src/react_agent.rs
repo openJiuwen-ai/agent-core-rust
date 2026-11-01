@@ -14,7 +14,7 @@ use crate::helpers::*;
 use crate::jni_callback_rail::JniCallbackRail;
 use crate::jni_callback_tool::JniCallbackTool;
 use crate::jni_stream_callback::JniStreamCallback;
-use openjiuwen_core::duplexagent::agent_registry::{
+use openjiuwen_core::agents::agent_registry::{
     get_react_agent_instance, register_react_agent, take_react_agent_instance,
 };
 

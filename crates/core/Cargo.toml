@@ -292,7 +292,7 @@ runner = []
 # **全部落在 `a2a/server/**`**，故随 `pub mod server;` 整块出图（L0/L1 皆无。
 # `a2a-lf` / `a2a-client-lf` **不在此刀**：前者被 `a2a/common` 用（L0 恒在），后者
 # 属 P7b 的 `a2a_client` 刀）。
-a2a_server = ["duplex_agent", "store-redis", "dep:a2a-server-lf", "dep:axum", "dep:a2a-pb"]
+a2a_server = ["duplex_agent", "controller_agent", "store-redis", "dep:a2a-server-lf", "dep:axum", "dep:a2a-pb"]
 # a2a_client：**LF SDK 客户端面**（P7b 落）。两个 `dep:` 即本刀的全部内容——
 # `a2a-client-lf`（wire client SDK）+ `reqwest-sdk`（0.13，其 HTTP 客户端）；
 # 源码侧同刀门控 `a2a/client/{a2a_remote_client,http,jiuwen_a2a_remote_client_factory}.rs`

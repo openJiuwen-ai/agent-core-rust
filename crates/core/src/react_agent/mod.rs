@@ -5,8 +5,10 @@
 //! 而来（C05），只剩 `react_agent` 与 `runtime`，对外仍只经 `agents::*` 门面。
 //!
 //! 本文件补两条短路径 `crate::react_agent::{ReActAgent, ReactTaskExecutor}`
-//! （后者 C05a 自 `controller` 迁入）；C06 再加 `pub(crate) mod agent_registry;`。
+//! （后者 C05a 自 `controller` 迁入）；`pub(crate) mod agent_registry;` 是 C06
+//! 三拆出的 ReAct 半边注册表，对外经 `agents::agent_registry`。
 
+pub(crate) mod agent_registry;
 pub mod react_agent;
 mod react_task_executor;
 pub mod runtime;

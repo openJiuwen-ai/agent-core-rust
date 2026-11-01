@@ -17,7 +17,7 @@ use crate::jni_agent_lifecycle::{
     agent_instance_key, register_agent_cleanup, unregister_agent_cleanup,
 };
 use crate::long_term_memory::MemoryHandle;
-use openjiuwen_core::duplexagent::agent_registry::get_react_agent_instance;
+use openjiuwen_core::agents::agent_registry::get_react_agent_instance;
 
 const CLASS_PATH: &str = "com/openjiuwen/jni/JniReActAgentMemoryRail";
 
@@ -442,7 +442,7 @@ mod tests {
         let id = "react-memory-instance-cleanup-test";
         let first = ReActAgent::new(openjiuwen_core::agents::AgentCard::new(id, "first", "test"));
         let (old_instance_id, old_handle) =
-            openjiuwen_core::duplexagent::agent_registry::register_react_agent(id, first)
+            openjiuwen_core::agents::agent_registry::register_react_agent(id, first)
                 .expect("first agent registered");
         let old_key = agent_instance_key(&old_handle);
         assert!(is_current_agent(&old_instance_id, &old_handle));
@@ -458,7 +458,7 @@ mod tests {
             remove_metadata(cleanup_key);
         });
 
-        let removed = openjiuwen_core::duplexagent::agent_registry::take_react_agent_instance(
+        let removed = openjiuwen_core::agents::agent_registry::take_react_agent_instance(
             &old_instance_id,
         )
         .expect("first agent removed");
@@ -469,7 +469,7 @@ mod tests {
             id, "second", "test",
         ));
         let (new_instance_id, new_handle) =
-            openjiuwen_core::duplexagent::agent_registry::register_react_agent(id, second)
+            openjiuwen_core::agents::agent_registry::register_react_agent(id, second)
                 .expect("second agent registered");
         let new_key = agent_instance_key(&new_handle);
         store_metadata(
@@ -484,7 +484,7 @@ mod tests {
         assert_eq!(metadata(new_key).secrets, ["new"]);
         assert!(metadata(old_key).secrets.is_empty());
         unregister_agent_cleanup(&removed, cleanup_id);
-        openjiuwen_core::duplexagent::agent_registry::take_react_agent_instance(&new_instance_id);
+        openjiuwen_core::agents::agent_registry::take_react_agent_instance(&new_instance_id);
         remove_metadata(new_key);
     }
 }

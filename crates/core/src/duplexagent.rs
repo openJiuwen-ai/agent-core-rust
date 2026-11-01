@@ -17,7 +17,7 @@
 // | 类别 | 名字 | 说明 |
 // |---|---|---|
 // | 目录组（9，组内平铺） | `schema` / `stream` / `scheduler` / `delegation` / `matcher` / `react` / `async_tasks` / `base` / `ua` | 各组 `mod.rs` 以 `pub use` 外露目标项，子文件 `pub(crate)` |
-// | 单文件命名空间（2，整模块保留） | `agent_registry`（10 注册/查询函数）、`remote_a2a_stream_bridge`（6 进程级桥函数） | 已是成组的对外面 |
+// | 单文件命名空间（2，整模块保留） | `agent_registry`（5 注册/查询函数，C06 三拆后只余 duplex 半边）、`remote_a2a_stream_bridge`（6 进程级桥函数） | 已是成组的对外面 |
 // | 根平铺 6 型 | `DuplexReActAgent` / `StreamFrame` / `DuplexDelegationSession` / `DuplexAgentStream` / `DuplexAsyncDelegationHandoff` / `DuplexGatedToolKeys` | 源文件转 `pub(crate) mod`，模块名不再对外；后三型由 Q14 第四轮从「下沉」上移（jiuwen-va 在用） |
 // | 下沉 5 模块 | `ability`* / `duplex_ability_manager` / `duplex_controller_ua_support` / `duplex_delegation_rails` / `duplex_round_context` | 零外部消费（`ability` 见下） |
 //
@@ -34,6 +34,9 @@
 // `stream::agent_stream_session_support` / `delegation::remote_a2a_progress_speak_bridge`
 // / `react::cockpit_xml_aligner`。
 
+// —— C06 三拆：注册表随所存类型归属——ReAct 半边迁 `react_agent::agent_registry`、
+//    controller 半边迁 `controller_agent::agent_registry`；本模块只留 duplex 5 函数。
+//    既有外部路径 `duplexagent::agent_registry::{…}` 不变。 ——
 pub mod agent_registry;
 // —— 偏离：清单文档列在「下沉」，实测 jiuwen-va 测试仍在用（见上）⇒ 保留。 ——
 pub mod ability;

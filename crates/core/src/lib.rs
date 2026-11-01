@@ -41,7 +41,9 @@ pub mod common;
 pub mod context;
 pub mod controller;
 // —— 2026-11-01（C03）：`controller` 的 `BaseAgent` 适配器独立成模块，与
-//    `react_agent` 的 ReAct 实现无共享；对外仍只经 `agents::ControllerAgent`。 ——
+//    `react_agent` 的 ReAct 实现无共享；对外仍只经 `agents::ControllerAgent`。
+//    C06：整块随 `controller_agent` 刀出图（含其注册表；`a2a_server` 闭包已补）。 ——
+#[cfg(feature = "controller_agent")]
 mod controller_agent;
 // —— 分层 feature 刀（§3.1）：`duplexagent` 整模块随 `duplex_agent` 刀出图。
 //    provider 侧 `agent_base::rail::AgentRef::as_duplex_host_agent` 的定义/override
@@ -106,5 +108,7 @@ pub mod workflow;
 /// (`agent_base` / `react_agent` / `controller_agent` / `duplexagent`).
 pub mod agents;
 // —— 2026-11-01（C05）：原 agent 实现模块整体改名 `react_agent`（ReAct 实现 +
-//    运行时）；模块门面短路径 `crate::react_agent::ReActAgent` 见其 `mod.rs`。 ——
+//    运行时）；模块门面短路径 `crate::react_agent::ReActAgent` 见其 `mod.rs`。
+//    C06：整块随 `react_agent` 刀出图（含其注册表半边）。 ——
+#[cfg(feature = "react_agent")]
 mod react_agent;

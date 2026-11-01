@@ -56,7 +56,9 @@ use crate::a2a::stream_settle::{
 use crate::session::session::create_agent_session;
 use crate::session::stream::StreamMode;
 
-use crate::duplexagent::agent_registry::{get_controller_agent, get_duplex_react_agent, get_react_agent};
+use crate::controller_agent::agent_registry::get_controller_agent;
+use crate::duplexagent::agent_registry::get_duplex_react_agent;
+use crate::react_agent::agent_registry::get_react_agent;
 use crate::a2a::duplex_agent_handler::{
     drive_duplex_react_agent, is_deferred_input_required_type, is_settling_complete_type,
     settle_duplex_stream_end,

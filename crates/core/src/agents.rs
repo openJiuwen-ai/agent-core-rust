@@ -15,7 +15,10 @@ pub use crate::common::constants::{ControllerType, TaskType};
 pub use crate::agent_base::base_agent::BaseAgent;
 #[cfg(feature = "memory-longterm")]
 pub use crate::agent_base::rail::ReActAgentMemoryRail;
-pub use crate::react_agent::{ReactTaskExecutor, ReActAgent};
+#[cfg(feature = "react_agent")]
+pub use crate::react_agent::ReActAgent;
+#[cfg(feature = "react_agent")]
+pub use crate::react_agent::ReactTaskExecutor;
 // 随 `memory-external` 刀（§3.2 memory 组）：`MemoryRail` 的 provider 面即
 // `crate::memory::external::MemoryProvider`，与 `rail/mod.rs` 的 `mod` 门控同行。
 pub use crate::agent_base::ability::{AbilityManager, BaseAbilityManager};
@@ -33,6 +36,7 @@ pub use crate::agent_base::ability::{normalize_python_like_json, parse_tool_args
 pub use crate::agent_base::ability_execution_error::AbilityExecutionError;
 pub use crate::agent_base::agent_callback_manager::{AgentCallback, AgentCallbackManager};
 pub use crate::agent_base::agent_card::{AgentResult, Artifact, Part};
+#[cfg(feature = "controller_agent")]
 pub use crate::controller_agent::ControllerAgent;
 pub use crate::agent_base::interrupt::{
     InterruptRequest, ToolCallInterruptRequest, ToolInterruptEntry, ToolInterruptError,
@@ -65,5 +69,19 @@ pub mod skills {
     pub use crate::skills::{GitHubTree, Skill, SkillManager, SkillUtil};
 }
 
-// —— runtime 整组放行 ——
+// —— runtime 整组放行（随 `react_agent` 刀） ——
+#[cfg(feature = "react_agent")]
 pub use crate::react_agent::runtime;
+
+// —— 注册表（C06 三拆；模块声明恒在，条目逐组随刀） ——
+pub mod agent_registry {
+    #[cfg(feature = "controller_agent")]
+    pub use crate::controller_agent::agent_registry::{
+        get_controller_agent, register_controller_agent, remove_controller_agent,
+    };
+    #[cfg(feature = "react_agent")]
+    pub use crate::react_agent::agent_registry::{
+        get_react_agent, get_react_agent_instance, register_react_agent, remove_react_agent,
+        take_react_agent, take_react_agent_if_matches, take_react_agent_instance,
+    };
+}
