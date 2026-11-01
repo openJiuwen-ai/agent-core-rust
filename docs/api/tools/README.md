@@ -180,7 +180,8 @@ node docs/api/tools/check.mjs --table=<对外全量API表.md>  # 加校验 use �
 > 判据：引用要么在表内，要么**是表内某条目的前缀**（说明它是个包含公开条目的模块）。
 >
 > 实例：`lib.rs` 里 `mod single_agent;` 已私有，`pub mod agents;` 才是门面。
-> 文档里 25 处 `openjiuwen_core::single_agent::*` 全部失效，坐标校验查不出来。
+> 该实例的 25 处 `openjiuwen_core::single_agent::*` 已在《agent 基础能力抽取》C08
+> 改指 `agents::*`；同批还订正了源码锚点（`agent_base/` / `react_agent/`）。
 
 ### check-java-map.mjs
 

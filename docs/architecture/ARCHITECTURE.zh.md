@@ -84,14 +84,14 @@
 
 以下依赖边是经过评审确认的规则组成部分。例外不能类推到相邻模块、相似类型或新文件。
 
-> 状态注记（2026-11-01，规则先行）：`agent_base` / `react_agent` / `controller_agent` 三模块、
-> 三个实现模块的整块 feature 门控、`ReactTaskExecutor` 的公开路径以及上文各表已按**四分解后的
-> 目标状态**书写；代码与机器门禁随《jiuwen-core-agent基础能力抽取-方案与计划》C02–C08
-> （含 C03b / C04b / C04c / C05a）逐 commit 对齐。其中 C03b 把 `skills` 从 agent 侧下沉为
-> 第 1 层模块 `src/skills/`；C04c 只重组 `agent_base/rail/` 内部文件（薄门面 + `builtin/` 分家），
-> 上面登记的 cfg 例外路径随之从 `rail/mod.rs` 收窄到 `rail/agent_ref.rs`。
-> 在该计划落地前，实现中仍使用旧名 `single_agent`、
-> `react_agent` / `controller_agent` 模块尚无 `cfg`，以本文为目标口径。
+> 状态注记（2026-11-01，《jiuwen-core-agent基础能力抽取-方案与计划》C01–C08 已落地）：
+> `agent_base` / `react_agent` / `controller_agent` 三模块已独立，三个实现模块整块随同名
+> feature 刀门控，`ReactTaskExecutor` 经 `agents` 对外，上文各表与实现一致。其中 C03b 把
+> `skills` 从 agent 侧下沉为第 1 层模块 `src/skills/`；C04c 只重组 `agent_base/rail/` 内部
+> 文件（薄门面 + `builtin/` 分家），上面登记的 cfg 例外路径随之从 `rail/mod.rs` 收窄到
+> `rail/agent_ref.rs`。旧名 `single_agent` 作为模块路径已全仓归零，仅余 4 处非模块字面量：
+> `common/runner_config.rs` 的默认 topic 模板（与 Java `DistributedConfig` 逐字对齐的 wire
+> protocol）、dmq 测试断言，以及两处镜像 Python 用例名。
 
 | 依赖边 | 允许范围 |
 | --- | --- |
@@ -125,7 +125,7 @@
 
 架构目标是生产代码零违例。架构门禁扫描生产代码时会忽略 `#[cfg(test)]` 后的测试代码；测试中的跨层引用不能因此被当作生产依赖，但新增测试例外也必须明确记录在权威规则中。
 
-当前测试代码中的登记项包括：`store/checkpoint` 测试对 `session` 的引用、`session` 测试对 `graph::GraphInterrupt` 的引用、`global_resource_registry` 测试对 `runner` 的引用，以及 `models/model_call_id_context.rs` 测试对 `duplexagent` 的引用。修改或清理这些项目时同步更新权威规则的在案表。注释或文档中的路径说明不是代码依赖，机器门禁结果优先于粗略 grep 结果。
+当前测试代码中的登记项包括：`store/checkpoint` 测试对 `session` 的引用、`session` 测试对 `graph::GraphInterrupt` 的引用、`global_resource_registry` 测试对 `runner` 的引用，以及 `models/model_call_id_context.rs` 测试对 `duplexagent` 的引用、`agent_base/rail/builtin/memory_rail.rs` 测试对 `react_agent::ReActAgent` 的引用。修改或清理这些项目时同步更新权威规则的在案表。注释或文档中的路径说明不是代码依赖，机器门禁结果优先于粗略 grep 结果。
 
 ## 架构门禁与验证
 
@@ -136,6 +136,8 @@
 - `crates/core/tests/arch_multi_agent_layers.rs`
 - `crates/core/tests/arch_graph_independence.rs`
 - `crates/core/tests/arch_controller_layers.rs`
+- `crates/core/tests/arch_skills_layers.rs`
+- `crates/core/tests/arch_agent_base_layers.rs`
 
 从仓库根目录运行与改动模块对应的测试，例如：
 

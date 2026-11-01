@@ -27,23 +27,23 @@
 
 | 名称 | 源码位置 | 说明 |
 | --- | --- | --- |
-| BaseAgent（基础 agent 协议） | `crates/core/src/single_agent/base.rs:46` | 所有 Agent 的对象安全统一协议：身份、能力、rail、配置以及批量/流式执行入口。 |
-| 构造 AgentCard（AgentCard::new + set_input_params） | `crates/core/src/single_agent/agent_card.rs:34` | 先建立 agent 的稳定身份卡，再附加输入参数 JSON Schema，供宿主构造、能力暴露和 A2A 注册复用。 |
-| rail_writeback（rail 回写暂存） | `crates/core/src/single_agent/rail_writeback.rs:20` | rail 对 inputs / extra / force-finish 的暂存回写通道——hook 持 &AgentCallbackContext 不能直接改，先 stash、Manager 在下一项执行前 apply。 |
-| BaseAbilityManager（基础能力管理器） | `crates/core/src/single_agent/ability.rs:150` | 基础能力注册表及 AbilityManager 默认实现：保存四类能力，向模型暴露工具 schema，并串行执行本地工具。 |
-| AgentRail（agent rail trait） | `crates/core/src/single_agent/rail/mod.rs:460` | Agent 执行轨道的可插拔拦截器协议：在 invoke、model、tool 的前后与异常节点运行成套 hook。 |
+| BaseAgent（基础 agent 协议） | `crates/core/src/agent_base/base_agent.rs:46` | 所有 Agent 的对象安全统一协议：身份、能力、rail、配置以及批量/流式执行入口。 |
+| 构造 AgentCard（AgentCard::new + set_input_params） | `crates/core/src/agent_base/agent_card.rs:48` | 先建立 agent 的稳定身份卡，再附加输入参数 JSON Schema，供宿主构造、能力暴露和 A2A 注册复用。 |
+| rail_writeback（rail 回写暂存） | `crates/core/src/agent_base/rail_writeback.rs:20` | rail 对 inputs / extra / force-finish 的暂存回写通道——hook 持 &AgentCallbackContext 不能直接改，先 stash、Manager 在下一项执行前 apply。 |
+| BaseAbilityManager（基础能力管理器） | `crates/core/src/agent_base/ability.rs:150` | 基础能力注册表及 AbilityManager 默认实现：保存四类能力，向模型暴露工具 schema，并串行执行本地工具。 |
+| AgentRail（agent rail trait） | `crates/core/src/agent_base/rail/agent_rail.rs:34` | Agent 执行轨道的可插拔拦截器协议：在 invoke、model、tool 的前后与异常节点运行成套 hook。 |
 
 ### 数据结构
 
 | 名称 | 源码位置 | 说明 |
 | --- | --- | --- |
-| AbilityExecutionError（能力执行统一错误） | `crates/core/src/single_agent/ability_execution_error.rs:32` | 能力执行失败的统一错误：BaseError + 伴随 ToolMessage（镜像 Java AbilityExecutionError extends AgentError）。 |
-| AgentCard（agent 身份卡） | `crates/core/src/single_agent/agent_card.rs:34` | 可序列化的 agent 身份与能力契约：保存稳定 id、展示信息及输入/输出 schema，并可转换为 ToolInfo。 |
-| AgentCallbackContext（rail 回调上下文） | `crates/core/src/single_agent/rail/mod.rs:295` | rail hook 回调上下文：agent / event / inputs / session / extra / 重试与 force-finish 请求。 |
-| ToolCallInputs（rail 工具调用输入） | `crates/core/src/single_agent/rail/mod.rs:120` | rail 工具调用事件输入（EventInputs 实现）：tool_call / tool_name / tool_args / tool_result / tool_msg。 |
-| ToolCallInputsWithMeta（带 _meta 的工具调用输入） | `crates/core/src/single_agent/rail/tool_call_inputs_with_meta.rs:31` | 带 MCP _meta 的工具调用输入：flatten ToolCallInputs + tool_request_meta / tool_response_meta。 |
-| ModelCallInputs（model 调用输入） | `crates/core/src/single_agent/rail/mod.rs:110` | model 调用事件输入：messages + tools + model_context + response。 |
-| ReActAgentConfig（ReAct agent 配置） | `crates/core/src/single_agent/react_agent_config.rs:15` | ReAct 的基础配置载体：组合模型连接与请求参数、prompt 模板、迭代上限、上下文策略、处理器及 skill/memory 兼容字段。 |
+| AbilityExecutionError（能力执行统一错误） | `crates/core/src/agent_base/ability_execution_error.rs:32` | 能力执行失败的统一错误：BaseError + 伴随 ToolMessage（镜像 Java AbilityExecutionError extends AgentError）。 |
+| AgentCard（agent 身份卡） | `crates/core/src/agent_base/agent_card.rs:48` | 可序列化的 agent 身份与能力契约：保存稳定 id、展示信息及输入/输出 schema，并可转换为 ToolInfo。 |
+| AgentCallbackContext（rail 回调上下文） | `crates/core/src/agent_base/rail/agent_callback_context.rs:55` | rail hook 回调上下文：agent / event / inputs / session / extra / 重试与 force-finish 请求。 |
+| ToolCallInputs（rail 工具调用输入） | `crates/core/src/agent_base/rail/event_inputs.rs:47` | rail 工具调用事件输入（EventInputs 实现）：tool_call / tool_name / tool_args / tool_result / tool_msg。 |
+| ToolCallInputsWithMeta（带 _meta 的工具调用输入） | `crates/core/src/agent_base/rail/tool_call_inputs_with_meta.rs:31` | 带 MCP _meta 的工具调用输入：flatten ToolCallInputs + tool_request_meta / tool_response_meta。 |
+| ModelCallInputs（model 调用输入） | `crates/core/src/agent_base/rail/event_inputs.rs:34` | model 调用事件输入：messages + tools + model_context + response。 |
+| ReActConfig（ReAct agent 配置；旧名 `ReActAgentConfig` 为 `#[deprecated]` 别名） | `crates/core/src/agent_base/react_config.rs:21` | ReAct 的基础配置载体：组合模型连接与请求参数、prompt 模板、迭代上限、上下文策略、处理器及 skill/memory 兼容字段。 |
 
 ## 3. DuplexAgent
 

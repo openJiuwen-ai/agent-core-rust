@@ -264,7 +264,7 @@ ReActAgentConfig config = new ReActAgentConfig()
 `ReActAgentMemoryRail(memory, scopeId)` 并调用 `agent.registerRail(rail)`；
 调用 `agent.unregisterRail(rail)` 可卸载该 rail。
 
-<small>源码：`java/com/openjiuwen/core/foundation/llm/schema/ModelClientConfig.java`、`ModelRequestConfig.java`、`java/com/openjiuwen/core/singleagent/agents/ReActAgentConfig.java:66,170,208-320`、`java/com/openjiuwen/core/singleagent/ReActAgent.java:72-94`、`crates/core/src/models/model_request_config.rs`、`crates/core/src/single_agent/react_agent.rs:335-341`</small>
+<small>源码：`java/com/openjiuwen/core/foundation/llm/schema/ModelClientConfig.java`、`ModelRequestConfig.java`、`java/com/openjiuwen/core/singleagent/agents/ReActAgentConfig.java:66,170,208-320`、`java/com/openjiuwen/core/singleagent/ReActAgent.java:72-94`、`crates/core/src/models/model_request_config.rs`、`crates/core/src/react_agent/react_agent.rs:335-341`</small>
 
 ---
 
@@ -529,7 +529,7 @@ agent.unregisterRail(rail);      // 单 agent：已桥接的 hook 与 rail 自�
   不返回 key，没有可撤销的句柄，见 §16 #5）——双工上注销后 rail 的 hook **仍会继续回调**。
   真需要撤销请用单 agent，或避免在双工上注销。
 
-<small>源码：`java/com/openjiuwen/core/singleagent/ReActAgent.java:431-463,586-598`、`java/com/openjiuwen/core/duplexagent/DuplexReActAgent.java:388-413,450-476`、`java/com/openjiuwen/core/singleagent/rail/AgentRail.java:93,181`（`getPriority` / `getCallbacks` 的反射口径）、`java/com/openjiuwen/core/singleagent/BaseAgent.java:139,176`（Java 侧存储与 `fireCallbackEvent`）、`java/com/openjiuwen/jni/JniReActAgent.java:95,103`、`java/com/openjiuwen/jni/JniDuplexReActAgent.java:336`、`crates/core/src/single_agent/agent_callback_manager.rs:368-375`（降序排序）</small>
+<small>源码：`java/com/openjiuwen/core/singleagent/ReActAgent.java:431-463,586-598`、`java/com/openjiuwen/core/duplexagent/DuplexReActAgent.java:388-413,450-476`、`java/com/openjiuwen/core/singleagent/rail/AgentRail.java:93,181`（`getPriority` / `getCallbacks` 的反射口径）、`java/com/openjiuwen/core/singleagent/BaseAgent.java:139,176`（Java 侧存储与 `fireCallbackEvent`）、`java/com/openjiuwen/jni/JniReActAgent.java:95,103`、`java/com/openjiuwen/jni/JniDuplexReActAgent.java:336`、`crates/core/src/agent_base/agent_callback_manager.rs:368-375`（降序排序）</small>
 
 ### 7.3 rail 自带的工具会在 `registerRail` 时挂上 agent
 
@@ -967,7 +967,7 @@ ReActAgentConfig config = ReActAgentConfig.builder()
 `ReActAgentConfig` 上另有便捷方法：`configurePrompt(String promptName)`（按名字选内置模板，
 写入 `promptTemplateName`）与 `configurePromptTemplate(List<Map<String,String>>)`。
 
-<small>源码：`java/com/openjiuwen/core/singleagent/agents/ReActAgentConfig.java:50-52,220-226`、`crates/core/src/single_agent/react_agent.rs:237-262`、`crates/core/src/single_agent/prompt_builder.rs:98-135`</small>
+<small>源码：`java/com/openjiuwen/core/singleagent/agents/ReActAgentConfig.java:50-52,220-226`、`crates/core/src/react_agent/react_agent.rs:237-262`、`crates/core/src/agent_base/prompt_builder.rs:98-135`</small>
 
 ---
 

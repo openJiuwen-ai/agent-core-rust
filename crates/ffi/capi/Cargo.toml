@@ -38,7 +38,8 @@ default = ["max_level_debug", "full"]
 # 本 crate 只有三把刀（判据 = 模块实测 `use` 的 core 面，见各模块头注释）：
 #   `react_agent` —— ReAct agent 面（`agent.rs` / `agent_delegate.rs` /
 #                    `prompt_hook.rs` / `skill.rs` / `resource.rs` / `intent.rs`）
-#                    → core `agents`(single_agent) / `session` / `store::checkpoint`
+#                    → core `agents`(agent_base/react_agent/controller_agent) /
+#                      `session` / `store::checkpoint`
 #   `tools`       —— 唯一落点是 `openjiuwen_resource_register_mcp_server`
 #                   （`tools::McpServerConfig` 随 `tools-mcp`，L1 起）
 #   `workflow`    —— `workflow.rs` / `registry.rs` / `component.rs`

@@ -20,7 +20,8 @@ pub use crate::react_agent::ReActAgent;
 #[cfg(feature = "react_agent")]
 pub use crate::react_agent::ReactTaskExecutor;
 // 随 `memory-external` 刀（§3.2 memory 组）：`MemoryRail` 的 provider 面即
-// `crate::memory::external::MemoryProvider`，与 `rail/mod.rs` 的 `mod` 门控同行。
+// `crate::memory::external::MemoryProvider`，与 `agent_base/rail/mod.rs` 的 `mod`
+// 门控同行。
 pub use crate::agent_base::ability::{AbilityManager, BaseAbilityManager};
 pub use crate::agent_base::agent_card::AgentCard;
 #[cfg(feature = "memory-external")]
