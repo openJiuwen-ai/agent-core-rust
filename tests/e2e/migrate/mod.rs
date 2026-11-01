@@ -1,4 +1,4 @@
-//! 迁移子模块声明（模块目录 `tests/migrate/` 的 mod.rs）。
+//! 迁移子模块声明（模块目录 `migrate/` 的 mod.rs）。
 
 pub mod common;
 pub mod context;
