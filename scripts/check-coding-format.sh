@@ -2,9 +2,9 @@
 set -euo pipefail
 cd "$(dirname "$0")/.."
 rustfmt --edition 2021 --config skip_children=true --check \
-  crates/core/src/single_agent/runtime/{mod,store,executor,lease,react,budget}.rs \
-  crates/core/src/single_agent/react_agent.rs \
-  crates/core/src/single_agent/rail_writeback.rs \
+  crates/core/src/react_agent/runtime/{mod,store,executor,lease,react,budget}.rs \
+  crates/core/src/react_agent/react_agent.rs \
+  crates/core/src/agent_base/rail_writeback.rs \
   crates/core/src/duplexagent/schema/react_round_context.rs \
   crates/core/src/global_resource_registry.rs \
   crates/core/src/multi_agent_bridge.rs \

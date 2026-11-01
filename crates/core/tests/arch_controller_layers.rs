@@ -26,6 +26,10 @@ const FORBIDDEN_IN_CONTROLLER: &[&str] = &[
     "crate::graph",
     "crate::operator",
     // 第 4 层：`agent_base` 走下面的白名单例外，其余一律禁名
+    // （C05a 执行器迁走后 `controller` 对 `react_agent` 零命名；C06 模块门控后
+    // `controller_agent`（`controller` 的 BaseAgent 适配器）亦在上层，禁其回指）
+    "crate::react_agent",
+    "crate::controller_agent",
     "crate::duplexagent",
     "crate::multi_agent",
     "crate::workflow",

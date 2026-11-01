@@ -51,6 +51,13 @@ show() {
 #   新增断言十七（react_agent 不得命名 remote_agent_access）——规则二的消费方
 #   由 {duplexagent, react_agent} 收窄为 {duplexagent, runner/server_adapter}；
 #   配套 tests/arch_multi_agent_layers.rs::react_agent_must_not_name_remote_agent_access。
+# ---- 2026-11-01 修订（agent 基础能力抽取 C01–C08）：
+#   模块改名/拆分：原 agent 实现模块 → react_agent（C05）+ 底座 agent_base（C04）
+#   + controller_agent（C03）+ skills 独立第 1 层（C03b）；成对例外由
+#   controller↔react_agent（四型）收窄为 controller↔agent_base（两型：
+#   AgentCard / BaseAbilityManager）。断言六/十五加禁 react_agent / controller_agent；
+#   新增断言十八（duplexagent 不得命名两个 agent 实现模块，注册表三拆的核心验收线），
+#   配套 tests/arch_agent_base_layers.rs::duplexagent_must_not_name_agent_impl_modules。
 
 echo "== 断言一 第1层(tools/models/store/sys_operation/plugin/skills)不得依赖第2层及以上"
 show 断言一 \
@@ -84,7 +91,7 @@ show 断言五 \
 echo "== 断言六 第3层controller不得依赖同层(graph/operator)与第4层及以上"
 echo "   （唯一例外：架构文档“明确允许的例外”登记的两型成对边 BaseAbilityManager / AgentCard）"
 show 断言六 \
-  'crate::(graph|operator|duplexagent|multi_agent|workflow|agents|runner|a2a|remote_agent_access|global_(tool|resource|model)_registry|multi_agent_bridge)' \
+  'crate::(graph|operator|react_agent|controller_agent|duplexagent|multi_agent|workflow|agents|runner|a2a|remote_agent_access|global_(tool|resource|model)_registry|multi_agent_bridge)' \
   controller
 XRE='BaseAbilityManager|AgentCard' \
   show 断言六-白名单 'crate::agent_base' controller
@@ -123,7 +130,7 @@ show 断言十四 \
 echo "== 断言十五 controller 不得依赖同层(graph/operator)与第4层及以上（2026-10-08 第二轮；"
 echo "   机器门禁 tests/arch_controller_layers.rs）——唯一例外同断言六-白名单"
 show 断言十五 \
-  'crate::(graph|operator|duplexagent|multi_agent|workflow|agents|a2a|runner|remote_agent_access|global_(tool|resource|model)_registry|multi_agent_bridge|jiuwen_)' \
+  'crate::(graph|operator|react_agent|controller_agent|duplexagent|multi_agent|workflow|agents|a2a|runner|remote_agent_access|global_(tool|resource|model)_registry|multi_agent_bridge|jiuwen_)' \
   controller
 # 例外同断言六-白名单（2026-11-01 C04 底座搬到 agent_base；C05a 收窄为两型）
 XRE='BaseAbilityManager|AgentCard' \
@@ -148,8 +155,15 @@ echo "   react_agent 对 a2a 面因此零接触（断言三禁其直连、本断
 echo "   日后如需接入，先按架构文档“修改流程”更新规则和门禁。期望零命中（无例外文件）。"
 show 断言十七 'crate::remote_agent_access' react_agent agent_base controller_agent agents.rs
 
+echo "== 断言十八 duplexagent 不得命名 react_agent / controller_agent（2026-11-01 C07；"
+echo "   机器门禁 tests/arch_agent_base_layers.rs::duplexagent_must_not_name_agent_impl_modules）"
+echo "   ——本方案的核心验收线：注册表三拆后 duplex 半边只认 DuplexReActAgent，"
+echo "   不再牵动另两个 agent 实现模块。期望零命中（无例外文件）。"
+show 断言十八 'crate::(react_agent|controller_agent)' duplexagent
+
 echo "完成。PROD>0 的断言即违例；TEST 命中核对架构文档“测试代码记录项”是否在案；"
 echo "允许依赖边见架构文档“明确允许的例外”：session→store、session→models、store→models、"
-echo "models→tools::tool_info::{ToolInfo,McpToolInfo}、controller↔react_agent（四型）、"
+echo "models→tools::tool_info::{ToolInfo,McpToolInfo}、controller↔agent_base（两型："
+echo "AgentCard / BaseAbilityManager；controller 对其余第 4 层模块照旧禁名）、"
 echo "duplexagent 三文件的 a2a client 面、workflow/components→react_agent（仅 components/）。"
 echo "react_agent→duplexagent 的反向带内边已于 2026-10-10（E 批）消除，见断言十六。"
