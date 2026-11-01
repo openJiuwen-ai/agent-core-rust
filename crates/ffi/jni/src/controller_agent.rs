@@ -11,7 +11,7 @@ use futures::Stream;
 use openjiuwen_core::common::exception::BaseError;
 use openjiuwen_core::controller::ControllerConfig;
 use openjiuwen_core::controller::{EventHandler, EventHandlerInput};
-use openjiuwen_core::controller::ReactTaskExecutor;
+use openjiuwen_core::agents::ReactTaskExecutor;
 use openjiuwen_core::controller::{CancelCheckResult, PauseCheckResult, TaskExecutor, TaskExecutorDependencies};
 use openjiuwen_core::controller::ControllerOutputChunk;
 use openjiuwen_core::controller::InputEvent;

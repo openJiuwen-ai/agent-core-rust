@@ -15,7 +15,7 @@ pub use crate::common::constants::{ControllerType, TaskType};
 pub use crate::agent_base::base_agent::BaseAgent;
 #[cfg(feature = "memory-longterm")]
 pub use crate::agent_base::rail::ReActAgentMemoryRail;
-pub use crate::react_agent::ReActAgent;
+pub use crate::react_agent::{ReactTaskExecutor, ReActAgent};
 // 随 `memory-external` 刀（§3.2 memory 组）：`MemoryRail` 的 provider 面即
 // `crate::memory::external::MemoryProvider`，与 `rail/mod.rs` 的 `mod` 门控同行。
 pub use crate::agent_base::ability::{AbilityManager, BaseAbilityManager};

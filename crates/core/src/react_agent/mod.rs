@@ -4,10 +4,12 @@
 //! （C03b）、`controller_agent` 独立（C03）；本模块由原 agent 实现模块整体改名
 //! 而来（C05），只剩 `react_agent` 与 `runtime`，对外仍只经 `agents::*` 门面。
 //!
-//! 本文件补一条短路径 `crate::react_agent::ReActAgent`；C06 再加
-//! `pub(crate) mod agent_registry;`。
+//! 本文件补两条短路径 `crate::react_agent::{ReActAgent, ReactTaskExecutor}`
+//! （后者 C05a 自 `controller` 迁入）；C06 再加 `pub(crate) mod agent_registry;`。
 
 pub mod react_agent;
+mod react_task_executor;
 pub mod runtime;
 
 pub use self::react_agent::ReActAgent;
+pub use self::react_task_executor::ReactTaskExecutor;

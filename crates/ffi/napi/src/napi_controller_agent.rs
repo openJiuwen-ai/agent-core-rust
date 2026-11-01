@@ -60,7 +60,7 @@ use openjiuwen_core::controller::DataFrame;
 #[cfg_attr(not(target_env = "ohos"), allow(unused_imports))]
 use openjiuwen_core::controller::{TaskExecutor, TaskExecutorDependencies};
 #[cfg_attr(not(target_env = "ohos"), allow(unused_imports))]
-use openjiuwen_core::controller::ReactTaskExecutor;
+use openjiuwen_core::agents::ReactTaskExecutor;
 #[cfg_attr(not(target_env = "ohos"), allow(unused_imports))]
 use openjiuwen_core::controller::InputEvent;
 #[cfg_attr(not(target_env = "ohos"), allow(unused_imports))]
