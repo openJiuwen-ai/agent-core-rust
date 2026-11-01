@@ -15,7 +15,12 @@ pub(crate) mod callback;
 #[cfg(all(feature = "duplex_agent", feature = "multi_agent"))]
 pub mod duplex_team;
 // P4: duplex turn ledger (concurrent turns, output policy, TURN_* events).
-#[cfg(all(feature = "duplex_agent", feature = "multi_agent"))]
+// 门控只随 `duplex_agent`：唯一 crate 内消费方是
+// `duplexagent/react/reactloop/react_force_finish_support.rs`（随 `duplex_agent`
+// 编），本文件零 `multi_agent` 依赖。原 `all(duplex_agent, multi_agent)` 会让
+// 单开 `duplex_agent` / `a2a_server` 两把刀 E0432（README §3 刀矩阵口径），
+// 2026-11-02 收窄。
+#[cfg(feature = "duplex_agent")]
 pub mod duplex_turns;
 pub(crate) mod resource;
 pub(crate) mod runner;
