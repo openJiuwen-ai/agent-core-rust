@@ -11,7 +11,7 @@ use openjiuwen_core::{
             AgentRuntime, Cancellation, ContextualTool, ExecutionBackend, RunIdentity, RunState,
             ToolDecision, ToolExecutionContext, ToolGate, WorkspaceBinding,
         },
-        AgentCard, ReActAgent, ReActAgentConfig,
+        AgentCard, ReActAgent, ReActConfig,
     },
     models::{Model, ModelClientConfig, ModelRequestConfig, ToolCall},
     tools::ToolInfo,
@@ -69,7 +69,7 @@ async fn model_probe() -> Result<Value, String> {
     request.temperature = 0.0;
     let factory: Arc<dyn ReactAgentFactory> = Arc::new(move |ctx: &ToolExecutionContext| {
         let mut agent = ReActAgent::new(AgentCard::new(&ctx.identity.agent_id, "live-probe", ""));
-        agent.configure(ReActAgentConfig {
+        agent.configure(ReActConfig {
             model_name: request.model_name.clone(),
             ..Default::default()
         });

@@ -24,7 +24,7 @@ use crate::tools::tool_info::ToolInfo;
 use crate::session::stream::StreamMode;
 use crate::agent_base::base_agent::BaseAgent;
 use crate::agent_base::rail::{AgentCallbackContext, AgentCallbackEvent};
-use crate::agent_base::react_config::ReActAgentConfig;
+use crate::agent_base::react_config::ReActConfig;
 
 use super::react_force_finish_support as force_finish;
 use super::react_loop_stream_support as stream;
@@ -299,7 +299,7 @@ pub(crate) async fn railed_call_model<'a>(
     ctx: &mut AgentCallbackContext<'a>,
     model_context: &mut ModelContext,
     tools: &[ToolInfo],
-    config: &ReActAgentConfig,
+    config: &ReActConfig,
     session: Option<&crate::session::agent_session::AgentSessionApi>,
     event_emitter: Option<
         &crate::duplexagent::stream::agent_stream_event_emitter::AgentStreamEventEmitter,
@@ -475,7 +475,7 @@ async fn invoke_speculative_model_body(
     runtime_config: &ReactRuntimeConfig,
     model_context: &ModelContext,
     tools: &[ToolInfo],
-    config: &ReActAgentConfig,
+    config: &ReActConfig,
     ctx: &AgentCallbackContext<'_>,
 ) -> Result<AssistantMessage, crate::common::exception::BaseError> {
     let (messages, tool_list_owned) =
@@ -495,7 +495,7 @@ pub(crate) async fn invoke_model_body(
     runtime_config: &ReactRuntimeConfig,
     model_context: &ModelContext,
     tools: &[ToolInfo],
-    config: &ReActAgentConfig,
+    config: &ReActConfig,
     session: Option<&crate::session::agent_session::AgentSessionApi>,
     event_emitter: Option<
         &crate::duplexagent::stream::agent_stream_event_emitter::AgentStreamEventEmitter,

@@ -25,7 +25,7 @@ use crate::session::agent_session::AgentSessionApi;
 use crate::agent_base::ability::AbilityManager;
 use crate::agent_base::base_agent::BaseAgent;
 use crate::agent_base::rail::AgentCallbackContext;
-use crate::agent_base::react_config::ReActAgentConfig;
+use crate::agent_base::react_config::ReActConfig;
 
 use super::react_force_finish_support as force_finish;
 use super::react_gated_tool_support as gated;
@@ -74,7 +74,7 @@ impl<'a> ReactLoopStages<'a> {
         ctx: &mut AgentCallbackContext<'b>,
         model_context: &mut ModelContext,
         tools: &[ToolInfo],
-        config: &ReActAgentConfig,
+        config: &ReActConfig,
         session: Option<&AgentSessionApi>,
         event_emitter: Option<&AgentStreamEventEmitter>,
         stream_tracker: &mut RemoteToolStreamTracker,
@@ -643,7 +643,7 @@ mod tests_moved {
     use crate::duplexagent::react::react_loop::ReactLoop;
     use crate::models::message::BaseMessage;
     use crate::agent_base::rail::AgentCallbackContext;
-    use crate::agent_base::react_config::ReActAgentConfig;
+    use crate::agent_base::react_config::ReActConfig;
     use ::serde_json::Value;
 
     /// Build a `BaseMessage` literal for tests (all roles are one struct).

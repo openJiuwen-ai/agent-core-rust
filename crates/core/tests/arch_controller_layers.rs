@@ -6,7 +6,7 @@
 //! `single_agent → controller` ×7（下行，本就合法），构成**成对类型环**。该环由
 //! 上游 Java 包结构决定：`agent_base::agent_card::AgentCard`（Java
 //! `singleagent.schema`）命名 `controller::task::TaskStatus`，而 `controller` 的
-//! 任务执行器就地**自建** `ReActAgent`/`ReActAgentConfig` 并读 `AgentCard` /
+//! 任务执行器就地**自建** `ReActAgent`/`ReActConfig` 并读 `AgentCard` /
 //! `BaseAbilityManager`。2026-10-08（第二轮第 7 项）收编为**成对例外**：
 //! `controller ↔ single_agent` 互引合法，但 `single_agent` 侧**只到这四个类型**
 //! （本文件的白名单），且 `controller` 对其余一切上层照旧禁名。
@@ -46,12 +46,13 @@ const FORBIDDEN_IN_CONTROLLER: &[&str] = &[
 
 /// §3 注记的成对例外白名单：`controller` 里允许出现的 `single_agent` 类型
 /// （2026-10-08 #9 收编；实测即生产 10 处、类型四型）。
-/// 注：`ReActAgent` 是 `ReActAgentConfig` 的子串，故二型一并覆盖。
+/// 注：`ReActAgent` 是 `ReActAgentConfig`（C04b 前的旧名）的子串，历史上一并覆盖；
+/// C04b 改名 `ReActConfig` 后四型互不为子串，白名单仍按四型逐条匹配。
 const SINGLE_AGENT_WHITELIST: &[&str] = &[
     "BaseAbilityManager",
     "AgentCard",
     "ReActAgent",
-    "ReActAgentConfig",
+    "ReActConfig",
 ];
 
 /// 白名单作用的第 4 层模块路径。2026-11-01（C04）底座从 `single_agent` 拆到
@@ -177,7 +178,7 @@ fn the_scan_actually_covers_the_controller_module() {
         "use crate::agent_base::ability::BaseAbilityManager;",
         "use crate::agent_base::agent_card::AgentCard;",
         "use crate::single_agent::react_agent::ReActAgent;",
-        "use crate::agent_base::react_config::ReActAgentConfig;",
+        "use crate::agent_base::react_config::ReActConfig;",
     ] {
         assert!(
             SINGLE_AGENT_WHITELIST.iter().any(|t| line.contains(t)),

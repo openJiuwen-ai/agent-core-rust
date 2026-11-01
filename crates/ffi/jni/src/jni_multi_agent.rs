@@ -27,7 +27,7 @@ use jni::sys::{jlong, jstring};
 use jni::JNIEnv;
 use serde_json::{json, Value};
 
-use openjiuwen_core::agents::{AgentCard, BaseAgent, ReActAgent, ReActAgentConfig};
+use openjiuwen_core::agents::{AgentCard, BaseAgent, ReActAgent, ReActConfig};
 use openjiuwen_core::common::exception::{build_error, BaseError, StatusCode};
 use openjiuwen_core::duplexagent::DuplexReActAgent;
 use openjiuwen_core::models::{ModelClientConfig, ModelRequestConfig};
@@ -432,10 +432,10 @@ pub(crate) async fn parse_member_spec(raw: &str) -> Result<Member, String> {
 
     match kind {
         "react" => {
-            let config: Option<ReActAgentConfig> = match value.get("config") {
+            let config: Option<ReActConfig> = match value.get("config") {
                 Some(config) => Some(
                     serde_json::from_value(config.clone())
-                        .map_err(|e| format!("`config` is not a ReActAgentConfig: {e}"))?,
+                        .map_err(|e| format!("`config` is not a ReActConfig: {e}"))?,
                 ),
                 None => None,
             };

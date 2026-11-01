@@ -1081,7 +1081,7 @@ mod tests {
     use crate::session::session::Session;
     use crate::agent_base::ability::{AbilityManager, ToolExecutionEntry};
     use crate::agent_base::agent_card::AgentCard;
-    use crate::agent_base::react_config::ReActAgentConfig;
+    use crate::agent_base::react_config::ReActConfig;
     use serde_json::json;
 
     fn test_card() -> AgentCard {
@@ -1092,7 +1092,7 @@ mod tests {
         // ReactLoop::new requires a model_client_config (it builds a `Model`).
         // A known provider + dummy endpoint builds an offline reqwest client
         // (no network call at construction) - see `create_model_client` tests.
-        let mut rc = ReActAgentConfig::new();
+        let mut rc = ReActConfig::new();
         rc.configure_model_client("OpenAI", "key", "https://x/v1", "m", false);
         ReactRuntimeConfig::new(rc, "system prompt")
     }

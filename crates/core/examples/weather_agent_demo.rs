@@ -3,7 +3,7 @@
 //! 设置 MODEL_PROVIDER（可选）、API_KEY、API_BASE、MODEL_NAME，然后运行：
 //! cargo run --locked -p openjiuwen-core --example weather_agent_demo
 
-use openjiuwen_core::{agents::{AgentCard, BaseAgent, ReActAgent, ReActAgentConfig}, tools::{LocalFunction, ToolCard}, runner::{AgentRef, Runner}, session::create_agent_session};
+use openjiuwen_core::{agents::{AgentCard, BaseAgent, ReActAgent, ReActConfig}, tools::{LocalFunction, ToolCard}, runner::{AgentRef, Runner}, session::create_agent_session};
 use serde_json::json;
 use std::{env, sync::Arc};
 
@@ -11,7 +11,7 @@ use std::{env, sync::Arc};
 async fn main() -> Result<(), Box<dyn std::error::Error>> {
     // 1. 配置模型；服务需支持 OpenAI-compatible tool calling。
     let provider = env::var("MODEL_PROVIDER").unwrap_or_else(|_| "OpenAI".into());
-    let mut config = ReActAgentConfig::new();
+    let mut config = ReActConfig::new();
     config
         .configure_model_client(
             &provider, &env::var("API_KEY")?, &env::var("API_BASE")?,

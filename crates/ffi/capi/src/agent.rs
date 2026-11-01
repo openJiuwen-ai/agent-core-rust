@@ -5,7 +5,7 @@ use std::time::Duration;
 use openjiuwen_core::agents::AgentCard;
 use openjiuwen_core::agents::BaseAgent;
 use openjiuwen_core::agents::ReActAgent;
-use openjiuwen_core::agents::ReActAgentConfig;
+use openjiuwen_core::agents::ReActConfig;
 use openjiuwen_core::common::exception::BaseError;
 use openjiuwen_core::session::create_agent_session;
 use openjiuwen_core::session::OutputSchema;
@@ -279,8 +279,8 @@ pub unsafe fn configure(
     config: crate::abi::OpenJiuwenJsonView,
 ) -> Result<(), String> {
     let config = json_from_view(config)?;
-    let config: ReActAgentConfig = if config.is_null() {
-        ReActAgentConfig::default()
+    let config: ReActConfig = if config.is_null() {
+        ReActConfig::default()
     } else {
         serde_json::from_value(config).map_err(|e| e.to_string())?
     };

@@ -21,7 +21,7 @@ use crate::agent_base::rail::{
     AgentCallbackContext, AgentCallbackEvent, AgentCallbackFirer, AgentRail, InvocationContext,
     InvokeInputs, ModelCallInputs,
 };
-use crate::agent_base::react_config::ReActAgentConfig;
+use crate::agent_base::react_config::ReActConfig;
 use crate::skills::{GitHubTree, SkillUtil};
 use crate::tools::tool_info::ToolInfo;
 
@@ -84,7 +84,7 @@ fn durable_model_error_message(error: &BaseError) -> String {
 /// Output format: {"output": "...", "result_type": "answer|error"}
 pub struct ReActAgent {
     card: AgentCard,
-    config: ReActAgentConfig,
+    config: ReActConfig,
     ability_manager: BaseAbilityManager,
     prompt_builder: SystemPromptBuilder,
     llm: Option<Model>,
@@ -122,7 +122,7 @@ impl crate::agent_base::rail::AgentRef for ReActAgent {}
 
 impl ReActAgent {
     pub fn new(card: AgentCard) -> Self {
-        let config = ReActAgentConfig::default();
+        let config = ReActConfig::default();
         let mut context_engine = ContextEngine::new(config.context_engine_config.clone());
         context_engine.set_processor_specs(config.context_processors.clone());
 
@@ -145,7 +145,7 @@ impl ReActAgent {
         agent
     }
 
-    pub fn with_config(card: AgentCard, config: ReActAgentConfig) -> Self {
+    pub fn with_config(card: AgentCard, config: ReActConfig) -> Self {
         let mut context_engine = ContextEngine::new(config.context_engine_config.clone());
         context_engine.set_processor_specs(config.context_processors.clone());
 
@@ -203,7 +203,7 @@ impl ReActAgent {
     /// when its config changes, (re)inits the skill registry when
     /// `sys_operation_id` changes, and rebuilds the prompt builder from the
     /// new config.
-    pub fn configure(&mut self, config: ReActAgentConfig) -> &mut Self {
+    pub fn configure(&mut self, config: ReActConfig) -> &mut Self {
         let old_config = std::mem::replace(&mut self.config, config);
 
         // Reset LLM if model config changed.
@@ -2151,17 +2151,17 @@ impl BaseAgent for ReActAgent {
 
     /// Mirrors java `BaseAgent.configure(Object)`. The trait dispatch path
     /// takes a `serde_json::Value` (object-safe; java `Object`); the concrete
-    /// [`ReActAgent::configure`] (takes `ReActAgentConfig`) is the host path
+    /// [`ReActAgent::configure`] (takes `ReActConfig`) is the host path
     /// used by the PyO3 bindings. Here we deserialize the value into a
-    /// `ReActAgentConfig` and delegate.
+    /// `ReActConfig` and delegate.
     async fn configure(&mut self, config: serde_json::Value) -> Result<(), BaseError> {
-        let cfg: ReActAgentConfig = if config.is_null() {
-            ReActAgentConfig::default()
+        let cfg: ReActConfig = if config.is_null() {
+            ReActConfig::default()
         } else {
             serde_json::from_value(config).map_err(|e| {
                 build_error(
                     StatusCode::ConfigError,
-                    format!("invalid ReActAgentConfig: {}", e),
+                    format!("invalid ReActConfig: {}", e),
                 )
             })?
         };
@@ -2374,8 +2374,8 @@ mod tests {
         system_content: &str,
         prompt_mode: &str,
         sysop: Option<&str>,
-    ) -> ReActAgentConfig {
-        let mut cfg = ReActAgentConfig::default();
+    ) -> ReActConfig {
+        let mut cfg = ReActConfig::default();
         if !system_content.is_empty() {
             cfg.prompt_template = vec![serde_json::json!({
                 "role": "system",

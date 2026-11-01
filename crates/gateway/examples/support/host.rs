@@ -128,7 +128,7 @@ pub fn core(
     let request = ModelRequestConfig::new(&env("MODEL_NAME")?);
     let factory: Arc<dyn ReactAgentFactory> = Arc::new(move |ctx: &ToolExecutionContext| {
         let mut agent = ReActAgent::new(AgentCard::new(&ctx.identity.agent_id, "gateway-host", ""));
-        agent.configure(openjiuwen_core::agents::ReActAgentConfig {
+        agent.configure(openjiuwen_core::agents::ReActConfig {
             model_name: request.model_name.clone(),
             prompt_template: vec![json!({"role":"system","content":
                 if ctx.identity.agent_id == "cron" {

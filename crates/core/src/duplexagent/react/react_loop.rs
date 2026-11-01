@@ -56,7 +56,7 @@ use crate::models::usage::UsageMetadata;
 use crate::tools::tool_info::ToolInfo;
 use crate::agent_base::base_agent::BaseAgent;
 use crate::agent_base::rail::{AgentCallbackContext, AgentCallbackEvent, InvokeInputs};
-use crate::agent_base::react_config::ReActAgentConfig;
+use crate::agent_base::react_config::ReActConfig;
 // `invoke_plan_model_only` deps - the speculative plan-model path wired by
 // `RoutingEventHandler`'s parallel-coordination branch.
 use crate::controller::schema::event::InputEvent;
@@ -248,9 +248,9 @@ impl ReactLoop {
     /// FG rounds defer to the react config's `max_iterations`.
     ///
     /// Java's `config.getMaxIterations()` is `int`; rust's
-    /// `ReActAgentConfig.max_iterations` is `u32` — narrowed to `i32` to match
+    /// `ReActConfig.max_iterations` is `u32` — narrowed to `i32` to match
     /// the java return type and the policy's `i32` accessor.
-    pub fn resolve_iteration_limit(&self, config: &ReActAgentConfig) -> i32 {
+    pub fn resolve_iteration_limit(&self, config: &ReActConfig) -> i32 {
         self.round_policy().resolve_iteration_limit(config)
     }
 
@@ -541,7 +541,7 @@ impl ReactLoop {
         ability_manager: &dyn crate::agent_base::ability::AbilityManager,
         session: Option<&crate::session::agent_session::AgentSessionApi>,
         agent_tag: &str,
-        config: &ReActAgentConfig,
+        config: &ReActConfig,
         start_iteration: i32,
         first_ai_message: Option<AssistantMessage>,
         ua_pair_pre_committed: bool,
@@ -1630,7 +1630,7 @@ mod tests {
 
     /// Build a `ReactLoop` backed by a `StubPlanClient` returning `response`.
     fn loop_with_stub_model(response: AssistantMessage) -> ReactLoop {
-        let cfg = ReactRuntimeConfig::new(ReActAgentConfig::new(), "system prompt");
+        let cfg = ReactRuntimeConfig::new(ReActConfig::new(), "system prompt");
         let model = Model::with_client(
             Box::new(StubPlanClient { response }),
             ModelClientConfig::new("OpenAI", "stub", "https://stub/v1"),
@@ -1639,11 +1639,11 @@ mod tests {
         ReactLoop::with_model(cfg, model)
     }
     fn minimal_runtime_config() -> ReactRuntimeConfig {
-        use crate::agent_base::react_config::ReActAgentConfig;
+        use crate::agent_base::react_config::ReActConfig;
         // `model_client_config` is None — ctor must reject. The L2/L3 tests
         // that need a constructed `ReactLoop` build a config WITH a client
         // (see `loop_with_stub_model`).
-        ReactRuntimeConfig::new(ReActAgentConfig::new(), "system prompt")
+        ReactRuntimeConfig::new(ReActConfig::new(), "system prompt")
     }
 
     /// Build a `BaseMessage` literal for tests (rust has no
@@ -1878,7 +1878,7 @@ mod tests {
         seen: StdArc<StdMutex<Vec<BaseMessage>>>,
     ) -> ReactLoop {
         let cfg = ReactRuntimeConfig::builder()
-            .react_config(ReActAgentConfig::new())
+            .react_config(ReActConfig::new())
             .system_prompt("system prompt")
             .history_messages(history)
             .build();

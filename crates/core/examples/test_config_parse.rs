@@ -1,4 +1,4 @@
-use openjiuwen_core::agents::ReActAgentConfig;
+use openjiuwen_core::agents::ReActConfig;
 
 fn main() {
     let json = r#"{
@@ -24,7 +24,7 @@ fn main() {
         "model_name": "deepseek-v4-flash"
       }
     }"#;
-    match serde_json::from_str::<ReActAgentConfig>(json) {
+    match serde_json::from_str::<ReActConfig>(json) {
         Ok(cfg) => {
             println!("✅ Parsed OK");
             println!("  model_provider: {}", cfg.model_provider);

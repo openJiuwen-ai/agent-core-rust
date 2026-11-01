@@ -1285,7 +1285,7 @@ mod tests {
     use crate::duplexagent::duplex_react_agent::DuplexReActAgent;
     use crate::duplexagent::react::ReactRuntimeConfig;
     use crate::session::agent_session::TaskScopedAgentSessionApi;
-    use crate::agent_base::react_config::ReActAgentConfig;
+    use crate::agent_base::react_config::ReActConfig;
 
     fn sink_test_card() -> AgentCard {
         AgentCard::new("react-ctrl-1", "DuplexReActAgent", "test host")
@@ -1295,7 +1295,7 @@ mod tests {
         // ReactLoop::new requires a model_client_config (builds a `Model`). A
         // known provider + dummy endpoint builds an offline reqwest client (no
         // network at construction) - see `create_model_client` tests.
-        let mut rc = ReActAgentConfig::new();
+        let mut rc = ReActConfig::new();
         rc.configure_model_client("OpenAI", "key", "https://x/v1", "m", false);
         ReactRuntimeConfig::new(rc, "system prompt")
     }

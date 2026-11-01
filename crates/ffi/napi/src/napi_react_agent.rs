@@ -43,7 +43,7 @@ use openjiuwen_core::agents::BaseAgent;
 #[cfg_attr(not(target_env = "ohos"), allow(unused_imports))]
 use openjiuwen_core::agents::ReActAgent;
 #[cfg_attr(not(target_env = "ohos"), allow(unused_imports))]
-use openjiuwen_core::agents::ReActAgentConfig;
+use openjiuwen_core::agents::ReActConfig;
 
 #[cfg_attr(not(target_env = "ohos"), allow(unused_imports))]
 use crate::napi_helpers::{
@@ -218,7 +218,7 @@ pub unsafe extern "C" fn create_react_agent_cb(
 
 /// configure(agentId, configJson) -> void
 ///
-/// Input: agent id + a JSON string deserializing into `ReActAgentConfig`
+/// Input: agent id + a JSON string deserializing into `ReActConfig`
 /// (all fields `#[serde(default)]`, so partial JSON is fine). Output:
 /// undefined (NAPI void). Errors are swallowed with `log::error!` — mirrors
 /// jni `native_configure` (`react_agent.rs:102-128`), which is a `void`
@@ -240,7 +240,7 @@ pub unsafe extern "C" fn configure_cb(env: napi_env, info: napi_callback_info) -
         return undefined(env);
     }
 
-    let config_result: Result<ReActAgentConfig, _> = serde_json::from_str(&config_str);
+    let config_result: Result<ReActConfig, _> = serde_json::from_str(&config_str);
     match config_result {
         Ok(config) => {
             let agent_arc = agent_arc.unwrap();
@@ -382,7 +382,7 @@ unsafe fn undefined(env: napi_env) -> napi_value {
 
 /// `agentGetConfig(agentId) -> JSON`.
 ///
-/// The agent's own config document (core `ReActAgentConfig` serialized by
+/// The agent's own config document (core `ReActConfig` serialized by
 /// `BaseAgent::get_config`) — the read-back for `agentConfigure`. Distinct
 /// from `agentGetCard` (which returns only `{id,name,description}`): this
 /// carries the whole config the agent is running with.

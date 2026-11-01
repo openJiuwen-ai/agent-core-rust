@@ -22,11 +22,11 @@ use crate::runner::duplex_turns::{
 use crate::runner::ResourceMgr;
 use crate::session::stream::StreamMode;
 use crate::session::{SessionApi, TaskScopedAgentSessionApi};
-use crate::agent_base::react_config::ReActAgentConfig;
+use crate::agent_base::react_config::ReActConfig;
 use tokio::sync::RwLock as TokioRwLock;
 
 fn runtime_config() -> ReactRuntimeConfig {
-    let mut rc = ReActAgentConfig::new();
+    let mut rc = ReActConfig::new();
     rc.configure_model_client("OpenAI", "key", "https://x/v1", "m", false);
     ReactRuntimeConfig::new(rc, "system prompt")
 }

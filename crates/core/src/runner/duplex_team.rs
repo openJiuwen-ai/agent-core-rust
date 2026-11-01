@@ -71,7 +71,7 @@ use crate::agent_base::agent_card::AgentCard;
 use crate::agent_base::base_agent::BaseAgent;
 use crate::agent_base::prompt_builder::SystemPromptBuilder;
 use crate::agent_base::rail::{AgentCallbackContext, AgentCallbackEvent, AgentRail};
-use crate::agent_base::react_config::ReActAgentConfig;
+use crate::agent_base::react_config::ReActConfig;
 
 mod progress;
 
@@ -365,7 +365,7 @@ pub fn supervisor_runtime_config(
     system_prompt: &str,
     max_iterations: u32,
 ) -> ReactRuntimeConfig {
-    let mut config = ReActAgentConfig::new();
+    let mut config = ReActConfig::new();
     config.model_client_config = Some(model_client.clone());
     config.model_config_obj = Some(model_request.clone());
     config.configure_max_iterations(max_iterations);

@@ -7,12 +7,18 @@ use crate::models::model_request_config::{ModelClientConfig, ModelRequestConfig}
 /// ReActAgent configuration.
 ///
 /// Rust port of Java `com.openjiuwen.core.singleagent.agents.ReActAgentConfig`
-/// (lombok `@Data @Builder`). All fields are `#[serde(default)]` so a partial
+/// (lombok `@Data @Builder`).
+///
+/// Java parity: `com.openjiuwen.core.singleagent.agents.ReActAgentConfig`
+/// （Rust 侧 2026-11-01 C04b 改名 `ReActConfig`；旧名保留为
+/// `agents::ReActAgentConfig` 的 `#[deprecated]` 别名）。
+///
+/// All fields are `#[serde(default)]` so a partial
 /// JSON config (the common case — JNI/PyO3 pass a config map with only a few
 /// keys set) deserializes cleanly. Fields added beyond the original rust port
 /// to reach java parity: `prompt_mode` (java `promptMode`, default `"full"`).
 #[derive(Debug, Clone, Serialize, Deserialize)]
-pub struct ReActAgentConfig {
+pub struct ReActConfig {
     #[serde(default)]
     pub model_name: String,
     #[serde(default = "default_model_provider")]
@@ -63,7 +69,7 @@ fn default_prompt_mode() -> String {
     "full".to_string()
 }
 
-impl ReActAgentConfig {
+impl ReActConfig {
     pub fn new() -> Self {
         Self {
             model_name: String::new(),
@@ -277,7 +283,7 @@ impl ReActAgentConfig {
     }
 }
 
-impl Default for ReActAgentConfig {
+impl Default for ReActConfig {
     fn default() -> Self {
         Self::new()
     }
@@ -289,7 +295,7 @@ mod tests {
 
     #[test]
     fn defaults_match_java() {
-        let c = ReActAgentConfig::new();
+        let c = ReActConfig::new();
         assert_eq!(c.model_provider, "openai");
         assert_eq!(c.max_iterations, 5);
         assert_eq!(c.prompt_mode, "full");
@@ -299,7 +305,7 @@ mod tests {
     fn partial_json_deserializes_with_defaults() {
         // Only model_name set; everything else must fall back to defaults.
         let json = serde_json::json!({"model_name": "gpt-4o"});
-        let c: ReActAgentConfig = serde_json::from_value(json).unwrap();
+        let c: ReActConfig = serde_json::from_value(json).unwrap();
         assert_eq!(c.model_name, "gpt-4o");
         assert_eq!(c.model_provider, "openai");
         assert_eq!(c.prompt_mode, "full");
@@ -308,7 +314,7 @@ mod tests {
 
     #[test]
     fn builder_methods_set_fields() {
-        let mut c = ReActAgentConfig::new();
+        let mut c = ReActConfig::new();
         c.configure_model("gpt-4o")
             .configure_model_provider("openai", "key", "https://api")
             .configure_prompt("tpl")
@@ -325,7 +331,7 @@ mod tests {
 
     #[test]
     fn configure_context_engine_applies_limits() {
-        let mut c = ReActAgentConfig::new();
+        let mut c = ReActConfig::new();
         c.configure_context_engine(Some(50), Some(5), true);
         assert_eq!(c.context_engine_config.max_context_message_num, 50);
         assert_eq!(c.context_engine_config.default_window_round_num, Some(5));
@@ -334,7 +340,7 @@ mod tests {
 
     #[test]
     fn configure_custom_headers_stores_value() {
-        let mut c = ReActAgentConfig::new();
+        let mut c = ReActConfig::new();
         c.configure_custom_headers(serde_json::json!({"X-Trace": "abc"}));
         assert_eq!(c.custom_headers.unwrap()["X-Trace"], "abc");
     }

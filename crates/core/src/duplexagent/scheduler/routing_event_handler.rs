@@ -770,7 +770,7 @@ mod tests {
     use crate::tools::tool_info::ToolInfo;
     use crate::agent_base::ability::{AbilityManager, BaseAbilityManager};
     use crate::agent_base::agent_card::AgentCard;
-    use crate::agent_base::react_config::ReActAgentConfig;
+    use crate::agent_base::react_config::ReActConfig;
     use futures::stream::Stream;
     use std::pin::Pin;
 
@@ -802,7 +802,7 @@ mod tests {
     }
 
     fn loop_with_stub_model(response: AssistantMessage) -> ReactLoop {
-        let cfg = ReactRuntimeConfig::new(ReActAgentConfig::new(), "system prompt");
+        let cfg = ReactRuntimeConfig::new(ReActConfig::new(), "system prompt");
         let model = Model::with_client(
             Box::new(StubPlanClient { response }),
             ModelClientConfig::new("OpenAI", "stub", "https://stub/v1"),

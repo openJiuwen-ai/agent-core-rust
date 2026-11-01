@@ -11,7 +11,7 @@ use openjiuwen_core::{
             self, react::ReactRuntimeConfig, store_sqlite::SqliteSessionStore, ExecutionBackend,
             ToolDecision, ToolExecutionContext, ToolGate, WorkspaceBinding,
         },
-        AgentCard, ReActAgent, ReActAgentConfig,
+        AgentCard, ReActAgent, ReActConfig,
     },
     models::{Model, ModelClientConfig, ModelRequestConfig, ToolCall},
 };
@@ -131,7 +131,7 @@ async fn main() -> Result<()> {
         factory: Arc::new(move |ctx: &ToolExecutionContext| {
             let mut agent =
                 ReActAgent::new(AgentCard::new(&ctx.identity.agent_id, "minimal-host", ""));
-            agent.configure(ReActAgentConfig {
+            agent.configure(ReActConfig {
                 model_name: request.model_name.clone(),
                 prompt_template: vec![serde_json::json!({"role": "system", "content":
                     "你是消息助手，以本轮实际工具为准。只在工具成功后确认任务变更。定时任务可生成文本，但没有业务查询或操作工具；不要编造实时数据。"})],

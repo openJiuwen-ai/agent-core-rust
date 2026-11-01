@@ -5,7 +5,7 @@ use jni::JNIEnv;
 use openjiuwen_core::agents::AgentCard;
 use openjiuwen_core::agents::BaseAgent;
 use openjiuwen_core::agents::ReActAgent;
-use openjiuwen_core::agents::ReActAgentConfig;
+use openjiuwen_core::agents::ReActConfig;
 use openjiuwen_core::common::exception::{build_error, BaseError, StatusCode};
 use openjiuwen_core::session::create_agent_session;
 use openjiuwen_core::tools::ToolCard;
@@ -201,7 +201,7 @@ pub extern "system" fn native_configure(mut env: JNIEnv, obj: JObject, config_js
         let mut agent = agent_arc.lock().await;
         let value: serde_json::Value = serde_json::from_str(&config_str)
             .map_err(|_| config_error("Invalid ReActAgent config JSON"))?;
-        let config: ReActAgentConfig = serde_json::from_value(value)
+        let config: ReActConfig = serde_json::from_value(value)
             .map_err(|_| config_error("Invalid ReActAgent configuration fields"))?;
         agent.configure(config);
         Ok::<_, BaseError>(())

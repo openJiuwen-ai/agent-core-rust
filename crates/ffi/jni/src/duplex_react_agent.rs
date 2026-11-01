@@ -57,7 +57,7 @@ use openjiuwen_core::agents::AgentCard;
 use openjiuwen_core::agents::BaseAgent;
 use openjiuwen_core::agents::rail::AgentCallbackEvent;
 use openjiuwen_core::agents::rail::{AgentCallbackContext, SessionRef};
-use openjiuwen_core::agents::ReActAgentConfig;
+use openjiuwen_core::agents::ReActConfig;
 
 use crate::helpers::*;
 use crate::jni_callback_duplex_task_executor::JniDuplexTaskExecutorBridge;
@@ -228,11 +228,11 @@ pub extern "system" fn duplex_native_create(
         serde_json::from_str(&config_str).unwrap_or(serde_json::Value::Null)
     };
 
-    // `react_config` (a `ReActAgentConfig`, serde) carries the model-client
+    // `react_config` (a `ReActConfig`, serde) carries the model-client
     // config the ReactLoop uses to build its `Model`. Mirrors the
     // `controller_agent.rs` extraction.
-    let react_config: ReActAgentConfig = match config_value.get("react_config") {
-        Some(v) => match serde_json::from_value::<ReActAgentConfig>(v.clone()) {
+    let react_config: ReActConfig = match config_value.get("react_config") {
+        Some(v) => match serde_json::from_value::<ReActConfig>(v.clone()) {
             Ok(rc) => rc,
             Err(e) => {
                 log::warn!(
@@ -240,12 +240,12 @@ pub extern "system" fn duplex_native_create(
                     e,
                     v
                 );
-                ReActAgentConfig::default()
+                ReActConfig::default()
             }
         },
         None => {
             log::warn!("duplex_native_create: no react_config in blob, using default");
-            ReActAgentConfig::default()
+            ReActConfig::default()
         }
     };
 
@@ -1202,7 +1202,7 @@ mod tests {
     /// registry round-trip is a live, network-free exercise of the thin-shell
     /// rust contract.
     fn test_runtime_config() -> ReactRuntimeConfig {
-        let mut rc = ReActAgentConfig::new();
+        let mut rc = ReActConfig::new();
         rc.configure_model_client("OpenAI", "key", "https://x/v1", "m", false);
         ReactRuntimeConfig::new(rc, "system prompt")
     }

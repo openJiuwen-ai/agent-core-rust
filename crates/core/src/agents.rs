@@ -22,7 +22,11 @@ pub use crate::agent_base::ability::{AbilityManager, BaseAbilityManager};
 pub use crate::agent_base::agent_card::AgentCard;
 #[cfg(feature = "memory-external")]
 pub use crate::agent_base::rail::MemoryRail;
-pub use crate::agent_base::react_config::ReActAgentConfig;
+pub use crate::agent_base::react_config::ReActConfig;
+/// 旧名别名（2026-11-01 C04b 改名）：`ReActAgentConfig` → [`ReActConfig`]。
+/// 保留一个周期供仓外同步（下游 `jiuwen-va` 的 8 行由 V01 收口）。
+#[deprecated(note = "renamed to ReActConfig")]
+pub type ReActAgentConfig = ReActConfig;
 
 // —— 支撑类型（拍平，直接挂 agents:: 根）——
 pub use crate::agent_base::ability::{normalize_python_like_json, parse_tool_args, Ability};

@@ -49,9 +49,9 @@
 //!    被丢掉），Rust 把 `AddAbilityResult` 交回调用方（重复注册的
 //!    `duplicate_agent` 因此可查）。
 //! 4. **`configure` 收 `Option`**：Python 的 `configure(config)` 对
-//!    `ReActAgentConfig` 就应用、**其它任何对象**（含 `None`）都当无事发生。
+//!    `ReActConfig` 就应用、**其它任何对象**（含 `None`）都当无事发生。
 //!    Rust 的类型系统让"其它对象"变成不可能，故签名取
-//!    `Option<ReActAgentConfig>`（`None` = Python 的 `configure(None)`）——"传了个
+//!    `Option<ReActConfig>`（`None` = Python 的 `configure(None)`）——"传了个
 //!    非配置对象"这一用例**不移植**（编译期事实）。
 //! 5. **`create` 的非 `AgentCard` 条目校验不移植**：Python 的 `agents` 是
 //!    `List[AgentCard]` 但运行期可能混进别的对象（测试里就塞了字符串），故有一圈
@@ -90,7 +90,7 @@ use crate::agent_base::base_agent::{AgentFactory, BaseAgent};
 use crate::agent_base::prompt_builder::SystemPromptBuilder;
 use crate::agent_base::rail::{AgentCallbackContext, AgentCallbackEvent, AgentRail};
 use crate::single_agent::react_agent::ReActAgent;
-use crate::agent_base::react_config::ReActAgentConfig;
+use crate::agent_base::react_config::ReActConfig;
 use crate::skills::GitHubTree;
 
 /// Python `create` 的 `max_iterations` 缺省（5）。
@@ -112,7 +112,7 @@ impl SupervisorAgent {
     /// [`P2PAbilityManager`]。`max_parallel_sub_agents` 交给管理器时夹到 ≥ 1。
     pub fn new(
         card: AgentCard,
-        config: Option<ReActAgentConfig>,
+        config: Option<ReActConfig>,
         max_parallel_sub_agents: usize,
     ) -> Self {
         let mut inner = ReActAgent::new(card);
@@ -163,9 +163,9 @@ impl SupervisorAgent {
         result
     }
 
-    /// Python `configure(config)`：是 `ReActAgentConfig` 就应用，否则（含 `None`）
+    /// Python `configure(config)`：是 `ReActConfig` 就应用，否则（含 `None`）
     /// 什么都不做，返回 `&mut self` 支持链式（差异 4）。
-    pub fn configure(&mut self, config: Option<ReActAgentConfig>) -> &mut Self {
+    pub fn configure(&mut self, config: Option<ReActConfig>) -> &mut Self {
         if let Some(config) = config {
             self.inner.configure(config);
         }
@@ -225,7 +225,7 @@ impl SupervisorAgent {
         max_iterations: u32,
         max_parallel_sub_agents: usize,
     ) -> Self {
-        let mut cfg = ReActAgentConfig::new();
+        let mut cfg = ReActConfig::new();
         cfg.model_client_config = Some(model_client_config.clone());
         cfg.model_config_obj = Some(model_request_config.clone());
         cfg.configure_max_iterations(max_iterations);
@@ -330,16 +330,16 @@ impl BaseAgent for SupervisorAgent {
     }
 
     /// 差异 4：trait 侧的 `configure` 收 JSON（`null` = Python 的 `configure(None)`），
-    /// 解出 [`ReActAgentConfig`] 后走同名固有方法。
+    /// 解出 [`ReActConfig`] 后走同名固有方法。
     async fn configure(&mut self, config: Value) -> Result<(), BaseError> {
         let config = if config.is_null() {
             None
         } else {
             Some(
-                serde_json::from_value::<ReActAgentConfig>(config).map_err(|error| {
+                serde_json::from_value::<ReActConfig>(config).map_err(|error| {
                     crate::common::exception::build_error(
                         StatusCode::ConfigError,
-                        format!("invalid ReActAgentConfig: {error}"),
+                        format!("invalid ReActConfig: {error}"),
                     )
                 })?,
             )
@@ -515,11 +515,11 @@ mod tests {
 
     /// Python `test_is_react_agent`：Rust 侧"继承了 ReActAgent"表现为整条
     /// ReAct 面（配置、提示词、回调）都在内层那个 agent 上——这里用"配置回读"
-    /// 作见证（只有 ReAct 面的 agent 才有一套 `ReActAgentConfig`）。
+    /// 作见证（只有 ReAct 面的 agent 才有一套 `ReActConfig`）。
     #[test]
     fn it_is_backed_by_a_react_agent() {
         let mut agent = supervisor("sv_react");
-        let mut cfg = ReActAgentConfig::new();
+        let mut cfg = ReActConfig::new();
         cfg.configure_max_iterations(7);
         agent.configure(Some(cfg));
 
@@ -574,7 +574,7 @@ mod tests {
     #[test]
     fn configure_with_a_react_config_applies_it() {
         let mut agent = supervisor("sv_c");
-        let mut cfg = ReActAgentConfig::new();
+        let mut cfg = ReActConfig::new();
         cfg.configure_max_iterations(3);
         cfg.model_name = "m-1".to_string();
 
@@ -585,7 +585,7 @@ mod tests {
     }
 
     /// Python `test_configure_non_react_is_noop_returns_self`：**不移植**——Rust 的
-    /// 签名只收 `Option<ReActAgentConfig>`，"传了个非配置对象"编译不过（差异 4）。
+    /// 签名只收 `Option<ReActConfig>`，"传了个非配置对象"编译不过（差异 4）。
     /// 走 [`BaseAgent::configure`]（JSON 入参）时，非空又解不出的值落
     /// `CONFIG_ERROR` 而不是静默无事，这是类型化入参带来的另一条已知分歧，
     /// 由 `a_non_null_payload_must_deserialize` 见证。

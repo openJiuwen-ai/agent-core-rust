@@ -496,7 +496,7 @@ async fn durable_tool_drop_requires_reconciliation_and_never_replays_effect() {
 #[tokio::test]
 #[ignore = "requires JIUWEN_MODEL_API_KEY, JIUWEN_MODEL_URL, JIUWEN_MODEL_NAME and network"]
 async fn live_native_model_runtime_smoke() {
-    use openjiuwen_core::agents::ReActAgentConfig;
+    use openjiuwen_core::agents::ReActConfig;
     let key = std::env::var("JIUWEN_MODEL_API_KEY").expect("JIUWEN_MODEL_API_KEY");
     let url = std::env::var("JIUWEN_MODEL_URL").expect("JIUWEN_MODEL_URL");
     let name = std::env::var("JIUWEN_MODEL_NAME").expect("JIUWEN_MODEL_NAME");
@@ -513,7 +513,7 @@ async fn live_native_model_runtime_smoke() {
         );
         let (key, url, name) = (key.clone(), url.clone(), name.clone());
         a.agent_factory = Arc::new(move |ctx: &ToolExecutionContext| {
-            let config = ReActAgentConfig {
+            let config = ReActConfig {
                 model_name: name.clone(),
                 model_client_config: Some(ModelClientConfig::new("OpenAI", &key, &url)),
                 ..Default::default()
@@ -1265,7 +1265,7 @@ fn injected_counter_rejects_invalid_request_limits() {
 
 #[tokio::test]
 async fn native_runtime_uses_injected_token_counter_for_messages_and_tools() {
-    use openjiuwen_core::agents::ReActAgentConfig;
+    use openjiuwen_core::agents::ReActConfig;
 
     let temp = Temp::new();
     let ctx = context(&temp.0);
@@ -1280,7 +1280,7 @@ async fn native_runtime_uses_injected_token_counter_for_messages_and_tools() {
     a.set_agent_factory(Arc::new(move |ctx: &ToolExecutionContext| {
         let mut agent = ReActAgent::with_config(
             AgentCard::new(&ctx.identity.agent_id, "test", ""),
-            ReActAgentConfig {
+            ReActConfig {
                 model_name: "fixture".into(),
                 ..Default::default()
             },

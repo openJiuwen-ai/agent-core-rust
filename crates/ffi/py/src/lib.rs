@@ -964,19 +964,20 @@ impl PyShellOperation {
     }
 }
 
-/// Python-facing ReActAgentConfig.
+/// Python-facing `ReActAgentConfig`（宿主名不变；Rust 结构体随类型改名
+/// `PyReActConfig`）。
 #[pyclass(name = "ReActAgentConfig")]
 #[derive(Clone)]
-pub struct PyReActAgentConfig {
-    inner: openjiuwen_core::agents::ReActAgentConfig,
+pub struct PyReActConfig {
+    inner: openjiuwen_core::agents::ReActConfig,
 }
 
 #[pymethods]
-impl PyReActAgentConfig {
+impl PyReActConfig {
     #[new]
     fn new() -> Self {
         Self {
-            inner: openjiuwen_core::agents::ReActAgentConfig::new(),
+            inner: openjiuwen_core::agents::ReActConfig::new(),
         }
     }
 
@@ -990,14 +991,14 @@ impl PyReActAgentConfig {
     ) -> Self {
         self.inner
             .configure_model_client(provider, api_key, api_base, model_name, verify_ssl);
-        PyReActAgentConfig {
+        PyReActConfig {
             inner: self.inner.clone(),
         }
     }
 
     fn configure_max_iterations(&mut self, max_iterations: u32) -> Self {
         self.inner.configure_max_iterations(max_iterations);
-        PyReActAgentConfig {
+        PyReActConfig {
             inner: self.inner.clone(),
         }
     }
@@ -1006,7 +1007,7 @@ impl PyReActAgentConfig {
         let template_json: Vec<serde_json::Value> =
             template.iter().map(|d| pyo3_to_json(d)).collect();
         self.inner.configure_prompt_template(template_json);
-        PyReActAgentConfig {
+        PyReActConfig {
             inner: self.inner.clone(),
         }
     }
@@ -1040,7 +1041,7 @@ impl PyReActAgentConfig {
     /// `react_config.workspace = SimpleWorkspace(root_path=..., language=...)`.
     ///
     /// jiuwen_sa assigns a Python `SimpleWorkspace` object to `.workspace`. The
-    /// Rust core's `ReActAgentConfig.workspace` is `Option<serde_json::Value>`
+    /// Rust core's `ReActConfig.workspace` is `Option<serde_json::Value>`
     /// and the core never actually reads it (it's a placeholder field), so we
     /// accept any Python object and store a best-effort JSON representation
     /// (dict of its `__dict__`, or Null). The important thing is the assignment
@@ -1106,7 +1107,7 @@ impl PyReActAgent {
         Self { agent_id: id }
     }
 
-    fn configure(&mut self, config: &PyReActAgentConfig) {
+    fn configure(&mut self, config: &PyReActConfig) {
         let agent_arc = get_agent(&self.agent_id).expect("agent not found in registry");
         let mut agent = agent_arc.blocking_lock();
         agent.configure(config.inner.clone());
@@ -1906,7 +1907,7 @@ fn _rust(_py: Python<'_>, m: &PyModule) -> PyResult<()> {
     m.add_class::<PyReadFileData>()?;
     m.add_class::<PyExecuteCodeResult>()?;
     m.add_class::<PyExecuteCodeData>()?;
-    m.add_class::<PyReActAgentConfig>()?;
+    m.add_class::<PyReActConfig>()?;
     m.add_class::<PyReActAgent>()?;
     m.add_class::<PyAbilityManager>()?;
     m.add_class::<PyCallbackTool>()?;

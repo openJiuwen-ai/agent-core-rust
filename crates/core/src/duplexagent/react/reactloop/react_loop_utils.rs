@@ -15,7 +15,7 @@ use crate::models::chunk::AssistantMessageChunk;
 use crate::models::message::BaseMessage;
 use crate::models::tool_call::ToolCall;
 use crate::agent_base::rail::{AgentCallbackContext, AgentRef};
-use crate::agent_base::react_config::ReActAgentConfig;
+use crate::agent_base::react_config::ReActConfig;
 
 /// Max chars included in a log preview. Mirrors Java `ReactLoop.LOG_PREVIEW_MAX`.
 pub(crate) const LOG_PREVIEW_MAX: usize = 200;
@@ -158,7 +158,7 @@ pub(crate) fn build_usage_payload(chunk: Option<&AssistantMessageChunk>) -> Valu
 /// A non-blank task id seeds `extra` with `task_ref`.
 pub(crate) fn build_callback_context<'a>(
     agent_owner: Option<&'a dyn AgentRef>,
-    _config: &ReActAgentConfig,
+    _config: &ReActConfig,
     session: &'a crate::session::agent_session::AgentSessionApi,
     model_context: &'a ModelContext,
 ) -> AgentCallbackContext<'a> {
@@ -560,7 +560,7 @@ mod tests_moved {
         let mc = ModelContext::new("sid", 10);
         let ctx = super::super::super::reactloop::react_loop_utils::build_callback_context(
             None,
-            &crate::agent_base::react_config::ReActAgentConfig::new(),
+            &crate::agent_base::react_config::ReActConfig::new(),
             &session,
             &mc,
         );

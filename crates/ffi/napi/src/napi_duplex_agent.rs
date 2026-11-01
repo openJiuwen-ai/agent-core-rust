@@ -86,7 +86,7 @@
 // unreachable item is still reported there.
 #![cfg_attr(not(target_env = "ohos"), allow(dead_code))]
 
-use openjiuwen_core::agents::{AgentCard, BaseAgent, ReActAgentConfig};
+use openjiuwen_core::agents::{AgentCard, BaseAgent, ReActConfig};
 use openjiuwen_core::duplexagent::agent_registry::{
     list_duplex_react_agents, remove_duplex_react_agent,
 };
@@ -142,7 +142,7 @@ pub(crate) fn parse_config_json(config_str: &str) -> Value {
 /// `llm_streaming` follows jni's three-step fallback: the flat
 /// `llm_streaming` key, then `react.streaming`, then `react_config.streaming`.
 pub(crate) fn runtime_bundle(config: &Value) -> (ReactRuntimeConfig, Option<ContextEngineConfig>) {
-    let react_config: ReActAgentConfig = config
+    let react_config: ReActConfig = config
         .get("react_config")
         .and_then(|v| serde_json::from_value(v.clone()).ok())
         .unwrap_or_default();
