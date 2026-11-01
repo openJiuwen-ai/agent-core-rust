@@ -1,12 +1,12 @@
-# 迁移记录（src/tests/rust/tests/migrate）
+# 迁移记录（tests/e2e/tests/migrate）
 
 本目录是 `openjiuwen_src/src/test/java/com/openjiuwen/core/**` 到 Rust UT 的迁移结果。
 使用 Rust `#[test]` / `#[tokio::test]`，通过公开 API `use openjiuwen_core::<module>::...`
 调用真实生产代码，**不修改生产代码**。
 
 > 本目录原位于 crates 内（`crates/core/src/tests`），先后物理迁移为 workspace
-> 独立测试工程（包名 `openjiuwen-tests`，根目录 `src/tests/rust`）。当前按 Cargo 集成测试
-> 约定位于 `src/tests/rust/tests/migrate`，入口为 `src/tests/rust/tests/migrate.rs`。
+> 独立测试工程（包名 `openjiuwen-tests`，原位于根目录 `src/tests/rust`）。当前按 Cargo 集成测试
+> 约定位于 `tests/e2e/tests/migrate`，入口为 `tests/e2e/tests/migrate.rs`。
 
 ## 总览
 
