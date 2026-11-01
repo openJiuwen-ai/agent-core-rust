@@ -13,7 +13,7 @@ use crate::single_agent::prompt_builder::SystemPromptBuilder;
 use crate::single_agent::rail::{
     AgentCallbackContext, AgentCallbackEvent, AgentCallbackFirer, AgentRail,
 };
-use crate::single_agent::skills::GitHubTree;
+use crate::skills::GitHubTree;
 
 /// Factory that produces a fresh agent instance (mirrors Java
 /// `Supplier<Agent>` / Python `AgentProvider`, i.e. the zero-arg callable

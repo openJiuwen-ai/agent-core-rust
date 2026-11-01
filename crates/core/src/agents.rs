@@ -57,7 +57,7 @@ pub mod rail {
     };
 }
 pub mod skills {
-    pub use crate::single_agent::skills::{GitHubTree, Skill, SkillManager, SkillUtil};
+    pub use crate::skills::{GitHubTree, Skill, SkillManager, SkillUtil};
 }
 
 // —— runtime 整组放行 ——

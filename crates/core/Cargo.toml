@@ -327,8 +327,8 @@ models-dashscope = ["models-core", "models-openai"]  # chat 委托 OpenAIModelCl
 models-inference-affinity = ["models-core"]
 models-custom = ["models-core"]
 # tools 组（§3.2；§4.3 的钩子拆分已落——`Tool` 的两个 mcp 钩子随 `tools-mcp` 门控）
-# 注：`tools-skill` 一刀**已决不建**（§8 待决 1 走 (a)）——技能在 `single_agent/skills.rs`，
-#     随 `react_agent` 出图，不进本组。
+# 注：`tools-skill` 一刀**已决不建**（§8 待决 1 走 (a)）——2026-11-01 起技能整体在
+#     `src/skills/`（第 1 层，恒在无刀），不进本组；它没有 `Tool::invoke`，不是执行面。
 tools-core = []
 # tools-local：`tools/function.rs`（`LocalFunction`）。六处 crate 内单元测试构造它，
 # 故并入 `default`（见上）。

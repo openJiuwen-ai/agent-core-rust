@@ -52,10 +52,10 @@ show() {
 #   由 {duplexagent, single_agent} 收窄为 {duplexagent, runner/server_adapter}；
 #   配套 tests/arch_multi_agent_layers.rs::single_agent_must_not_name_remote_agent_access。
 
-echo "== 断言一 第1层(tools/models/store/sys_operation/plugin)不得依赖第2层及以上"
+echo "== 断言一 第1层(tools/models/store/sys_operation/plugin/skills)不得依赖第2层及以上"
 show 断言一 \
   'crate::(session|context|controller|graph|operator|workflow|single_agent|duplexagent|runner|a2a|remote_agent_access|global_(tool|resource)_registry|multi_agent_bridge|memory)' \
-  models models.rs tools tools.rs store store.rs sys_operation plugin
+  models models.rs tools tools.rs store store.rs sys_operation plugin skills
 
 echo "== 断言二 第2层(session/context)不得依赖第3层及以上（controller/graph/operator 均为第3层）"
 show 断言二 \
@@ -74,7 +74,7 @@ show 断言三-边界 'crate::a2a::(server|server_message_convert_util)' \
 
 echo "== 断言四 session/基建层不得读进程级端口（规则三/四）"
 show 断言四 'crate::global_(tool|resource)_registry|crate::multi_agent_bridge' \
-  session context models models.rs tools tools.rs store store.rs sys_operation plugin
+  session context models models.rs tools tools.rs store store.rs sys_operation plugin skills
 
 echo "== 断言五 a2a/client 不得反向依赖 a2a/server 或第4层及以上"
 show 断言五 \
@@ -106,7 +106,7 @@ show 断言七-旁路 \
   remote_agent_access
 echo "-- common（第0层；不得依赖任何同仓模块）"
 show 断言七-common \
-  'crate::(session|context|controller|graph|operator|workflow|single_agent|agents|duplexagent|multi_agent|runner|a2a|remote_agent_access|global_(tool|resource)_registry|multi_agent_bridge|memory|tools|models|store|sys_operation|plugin)' \
+  'crate::(session|context|controller|graph|operator|workflow|single_agent|agents|duplexagent|multi_agent|runner|a2a|remote_agent_access|global_(tool|resource)_registry|multi_agent_bridge|memory|tools|models|store|sys_operation|plugin|skills)' \
   common
 
 echo "== 断言十 memory 不得依赖第3层及以上"

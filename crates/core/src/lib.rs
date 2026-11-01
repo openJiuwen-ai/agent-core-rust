@@ -2,7 +2,8 @@
 //!
 //! # 模块分层（依赖单向，自底向上）
 //!
-//! 1. 基建：`common`（异常/配置/tag/result）、`store`（kv + checkpoint
+//! 1. 基建：`common`（异常/配置/tag/result）、`skills`（`SKILL.md` 注册表 +
+//!    GitHub 拉取 + 提示词文本；知识资产面，非执行面）、`store`（kv + checkpoint
 //!    持久化基建）、`tools`（门面）、`global_resource_registry`（进程级
 //!    `ResourceMgr` 视图族：工具/模型/agent 三端口，安装自
 //!    `Runner::global()`；旧路径 `global_tool_registry` /
@@ -79,6 +80,11 @@ pub mod plugin;
 pub mod remote_agent_access;
 pub mod runner;
 pub mod session;
+// —— 2026-11-01（C03b）：`skills` 是**第 1 层**知识/资产面（`SKILL.md` 注册表 +
+//    GitHub 拉取 + 提示词文本），crate 内依赖只有 `common`；不是执行面（无
+//    `Tool::invoke`），故不并入 `tools`。恒在，无 feature 刀。对外只经
+//    `agents::skills::*` 转发，暂无 `openjiuwen_core::skills` 根门面。 ——
+mod skills;
 pub mod store;
 pub mod sys_operation;
 pub mod tools;

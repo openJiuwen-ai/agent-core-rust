@@ -22,7 +22,7 @@ use crate::single_agent::rail::{
     InvokeInputs, ModelCallInputs,
 };
 use crate::single_agent::react_agent_config::ReActAgentConfig;
-use crate::single_agent::skills::{GitHubTree, SkillUtil};
+use crate::skills::{GitHubTree, SkillUtil};
 use crate::tools::tool_info::ToolInfo;
 
 #[derive(Default)]

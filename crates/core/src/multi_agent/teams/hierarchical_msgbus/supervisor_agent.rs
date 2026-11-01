@@ -91,7 +91,7 @@ use crate::single_agent::prompt_builder::SystemPromptBuilder;
 use crate::single_agent::rail::{AgentCallbackContext, AgentCallbackEvent, AgentRail};
 use crate::single_agent::react_agent::ReActAgent;
 use crate::single_agent::react_agent_config::ReActAgentConfig;
-use crate::single_agent::skills::GitHubTree;
+use crate::skills::GitHubTree;
 
 /// Python `create` 的 `max_iterations` 缺省（5）。
 pub const DEFAULT_MAX_ITERATIONS: u32 = 5;

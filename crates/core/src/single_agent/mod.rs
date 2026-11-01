@@ -9,6 +9,4 @@ pub mod rail;
 pub mod rail_writeback;
 pub mod react_agent;
 pub mod react_agent_config;
-pub mod skills;
-
 pub mod runtime;
