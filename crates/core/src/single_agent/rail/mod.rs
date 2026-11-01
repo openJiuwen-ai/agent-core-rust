@@ -245,14 +245,15 @@ pub trait AgentRef: Send + Sync {
         None
     }
 
-    /// Downcast this agent reference to a [`ControllerAgent`], or `None` when
-    /// the underlying agent is not a plain controller agent. Mirrors Java's
-    /// `agent instanceof ControllerAgent` branch in
+    /// Returns `true` when the underlying agent is a plain controller agent.
+    /// Mirrors Java's `agent instanceof ControllerAgent` branch in
     /// `InFlightDelegationRailSupport.resolveControllerConfig`.
-    fn as_controller_agent(
-        &self,
-    ) -> Option<&crate::single_agent::controller_agent::ControllerAgent> {
-        None
+    ///
+    /// 2026-11-01：原 `as_controller_agent() -> Option<&ControllerAgent>` 会把
+    /// `ControllerAgent`（第 4 层实现模块）的名字钉进基础契约，唯一调用点却
+    /// 只判 `is_some`——改为布尔判定后，契约为零实现依赖（C02）。
+    fn is_controller_agent(&self) -> bool {
+        false
     }
 }
 

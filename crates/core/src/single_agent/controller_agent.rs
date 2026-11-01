@@ -283,8 +283,8 @@ impl BaseAgent for ControllerAgent {
 /// (Java `InFlightDelegationRailSupport.resolveControllerConfig` has a
 /// `ControllerAgent` branch).
 impl crate::single_agent::rail::AgentRef for ControllerAgent {
-    fn as_controller_agent(&self) -> Option<&ControllerAgent> {
-        Some(self)
+    fn is_controller_agent(&self) -> bool {
+        true
     }
 }
 

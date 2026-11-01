@@ -148,7 +148,12 @@ pub fn is_background_completion_enabled(ctx: &AgentCallbackContext) -> bool {
         .and_then(|a| a.as_duplex_host_agent())
         .and_then(|h| h.get_duplex_controller())
         .map(|c| c.config().enable_background_completion_event)
-        .or_else(|| ctx.agent.and_then(|a| a.as_controller_agent()).map(|_| false))
+        .or_else(|| {
+            // Java `ControllerAgent` branch: never a `DuplexControllerApi`, so
+            // the flag resolves to `false` either way (kept explicit so the
+            // `instanceof` mirror stays visible).
+            ctx.agent.filter(|a| a.is_controller_agent()).map(|_| false)
+        })
         .unwrap_or(false)
 }
 
