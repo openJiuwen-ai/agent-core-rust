@@ -45,7 +45,7 @@ pub mod controller;
 mod controller_agent;
 // —— 分层 feature 刀（§3.1）：`duplexagent` 整模块随 `duplex_agent` 刀出图。
 //    provider 侧 `agent_base::rail::AgentRef::as_duplex_host_agent` 的定义/override
-//    同行门控（E 批 2026-10-10 落，见 `agent_base/rail/mod.rs`）；`duplexagent/`
+//    同行门控（E 批 2026-10-10 落，见 `agent_base/rail/agent_ref.rs`）；`duplexagent/`
 //    内 9 个调用点随本行消失，无需各自 cfg。关刀后 a2a/server 的宿主执行器一族
 //    也随之出图（`a2a_server` 声明式闭包带本刀）。 ——
 #[cfg(feature = "duplex_agent")]

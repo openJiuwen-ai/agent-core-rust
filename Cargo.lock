@@ -1734,34 +1734,6 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "c08d65885ee38876c4f86fa503fb49d7b507c2b62552df7c70b2fce627e06381"
 
 [[package]]
-name = "openjiuwen-gateway"
-version = "0.1.0"
-dependencies = [
- "aes",
- "async-trait",
- "axum",
- "base64",
- "cbc",
- "chrono",
- "chrono-tz",
- "cron",
- "fs2",
- "futures",
- "openjiuwen-core",
- "prost",
- "qrcode",
- "reqwest 0.12.28",
- "ring",
- "serde",
- "serde_json",
- "tempfile",
- "thiserror 2.0.18",
- "tokio",
- "tokio-tungstenite",
- "uuid",
-]
-
-[[package]]
 name = "openjiuwen-capi"
 version = "0.1.0"
 dependencies = [
@@ -1813,6 +1785,34 @@ dependencies = [
  "tokio-util",
  "url",
  "urlencoding",
+ "uuid",
+]
+
+[[package]]
+name = "openjiuwen-gateway"
+version = "0.1.0"
+dependencies = [
+ "aes",
+ "async-trait",
+ "axum",
+ "base64",
+ "cbc",
+ "chrono",
+ "chrono-tz",
+ "cron",
+ "fs2",
+ "futures",
+ "openjiuwen-core",
+ "prost",
+ "qrcode",
+ "reqwest 0.12.28",
+ "ring",
+ "serde",
+ "serde_json",
+ "tempfile",
+ "thiserror 2.0.18",
+ "tokio",
+ "tokio-tungstenite",
  "uuid",
 ]
 

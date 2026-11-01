@@ -17,7 +17,7 @@ use futures::FutureExt;
 use serde_json::{Map, Value};
 use tokio::task::{JoinError, JoinHandle};
 
-use super::{AgentCallbackContext, AgentCallbackEvent, AgentRail};
+use crate::agent_base::rail::{AgentCallbackContext, AgentCallbackEvent, AgentRail};
 use crate::common::exception::{build_error, BaseError, StatusCode};
 use crate::memory::long_term::{LongTermMemory, VariableNames};
 use crate::memory::long_term_memory_contract::{

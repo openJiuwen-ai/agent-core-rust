@@ -18,7 +18,7 @@
 //!    引用 `crate::multi_agent`）同样禁止——即「带内只留一条边」。
 //! 5. （2026-10-10 新增门禁）agent 侧（`single_agent/**` + `agent_base/**` +
 //!    `controller_agent/**`）不得命名
-//!    `crate::duplexagent`——例外仅 `src/agent_base/rail/mod.rs` 整文件除名
+//!    `crate::duplexagent`——例外仅 `src/agent_base/rail/agent_ref.rs` 整文件除名
 //!    （其中的 `AgentRef::as_duplex_host_agent` 随 `duplex` feature 门控，
 //!    粗口径扫描不剥 feature cfg）。
 //! 6. （2026-10-11 新增门禁）agent 侧（`single_agent/**` + `agent_base/**` +
@@ -218,7 +218,8 @@ fn intra_band_edge_must_not_leak_backwards() {
 /// feature 门控」，本断言即那道边界。
 ///
 /// **例外为文件级**（与远程访问门禁中的文件级例外采用相同方式）：
-/// `src/agent_base/rail/mod.rs`（原 `src/single_agent/rail/mod.rs`，C04 随底座搬家）
+/// `src/agent_base/rail/agent_ref.rs`（C04 随底座搬到 `agent_base/rail/`，C04c 把
+/// `rail/mod.rs` 拆成薄门面后例外面收窄到 `agent_ref.rs`，与架构文档一致）
 /// 整文件除名——其中的
 /// `AgentRef::as_duplex_host_agent` 及其唯一 override 随
 /// `#[cfg(feature = "duplex_agent")]` 门控，而 `code_lines()` 只截 `#[cfg(test)]`、
@@ -229,7 +230,7 @@ fn intra_band_edge_must_not_leak_backwards() {
 fn single_agent_must_not_name_duplexagent() {
     /// 例外：`AgentRef::as_duplex_host_agent` 的声明所在文件（见上）。
     /// 2026-11-01（C04）：rail 随底座搬到 `agent_base/rail/`，例外路径同步。
-    const EXCEPTED: &[&str] = &["src/agent_base/rail/mod.rs"];
+    const EXCEPTED: &[&str] = &["src/agent_base/rail/agent_ref.rs"];
 
     let mut files = Vec::new();
     for dir in ["src/single_agent", "src/agent_base", "src/controller_agent"] {
@@ -237,7 +238,7 @@ fn single_agent_must_not_name_duplexagent() {
     }
 
     // 扫描面自检：目录若被搬走或改名，本断言不得静默通过——按**名字**锚定
-    // 两个关键文件（E 批的主战场 `rail_writeback.rs` 与例外文件 `rail/mod.rs`），
+    // 两个关键文件（E 批的主战场 `rail_writeback.rs` 与例外文件 `rail/agent_ref.rs`），
     // 比按数量锚定稳。
     let rels: Vec<String> = files
         .iter()
@@ -250,7 +251,7 @@ fn single_agent_must_not_name_duplexagent() {
         .collect();
     for anchor in [
         "src/agent_base/rail_writeback.rs",
-        "src/agent_base/rail/mod.rs",
+        "src/agent_base/rail/agent_ref.rs",
     ] {
         assert!(
             rels.iter().any(|r| r == anchor),

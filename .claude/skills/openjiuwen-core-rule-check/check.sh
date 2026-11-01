@@ -82,11 +82,11 @@ show 断言五 \
   a2a/client
 
 echo "== 断言六 第3层controller不得依赖同层(graph/operator)与第4层及以上"
-echo "   （唯一例外：架构文档“明确允许的例外”登记的四型成对边 BaseAbilityManager / AgentCard / ReActAgent / ReActAgentConfig）"
+echo "   （唯一例外：架构文档“明确允许的例外”登记的四型成对边 BaseAbilityManager / AgentCard / ReActAgent / ReActConfig）"
 show 断言六 \
   'crate::(graph|operator|duplexagent|multi_agent|workflow|agents|runner|a2a|remote_agent_access|global_(tool|resource|model)_registry|multi_agent_bridge)' \
   controller
-XRE='BaseAbilityManager|AgentCard|ReActAgent|ReActAgentConfig' \
+XRE='BaseAbilityManager|AgentCard|ReActAgent|ReActConfig' \
   show 断言六-白名单 'crate::(single_agent|agent_base)' controller
 
 echo "== 断言七 端口/原语模块自身不得上行"
@@ -126,17 +126,17 @@ show 断言十五 \
   'crate::(graph|operator|duplexagent|multi_agent|workflow|agents|a2a|runner|remote_agent_access|global_(tool|resource|model)_registry|multi_agent_bridge|jiuwen_)' \
   controller
 # 例外同断言六-白名单（2026-11-01 C04：底座搬到 agent_base，两条路径同受约束）
-XRE='BaseAbilityManager|AgentCard|ReActAgent|ReActAgentConfig' \
+XRE='BaseAbilityManager|AgentCard|ReActAgent|ReActConfig' \
   show 断言十五-白名单 'crate::(single_agent|agent_base)' controller
 
 echo "== 断言十六 single_agent 不得命名 duplexagent（2026-10-10 E 批；"
 echo "   机器门禁 tests/arch_multi_agent_layers.rs::single_agent_must_not_name_duplexagent）"
 echo "   ——第4层带内【反向】边，此前无任何断言把守（断言九只守 multi_agent、"
 echo "   断言三只守 duplexagent→a2a）。E 批消除 4 处生产命中（3 处彻底消除、"
-echo "   1 处随 duplex feature 门控）；唯一例外为文件级除名 agent_base/rail/mod.rs（原 single_agent/rail/mod.rs，C04 搬家）"
+echo "   1 处随 duplex feature 门控）；唯一例外为文件级除名 agent_base/rail/agent_ref.rs（C04c 拆分后收窄，原 rail/mod.rs）"
 echo "   （其中的 AgentRef::as_duplex_host_agent 随 #[cfg(feature=\"duplex\")] 门控，"
 echo "   本粗口径 grep 不剥 feature cfg；精确边界由配套 Rust 架构门禁检查。"
-XRE='agent_base/rail/mod.rs' \
+XRE='agent_base/rail/agent_ref.rs' \
   show 断言十六 'crate::duplexagent' single_agent agent_base controller_agent
 
 echo "== 断言十七 single_agent 不得命名 remote_agent_access（2026-10-11；"
