@@ -47,7 +47,7 @@ impl Model {
 
     /// Inject a pre-built client (bypasses `create_model_client`). Used by
     /// tests inside this crate and by the external test crate
-    /// (`src/tests/rust/tests/migrate`) to stub the model invoke without a
+    /// (`tests/e2e/tests/migrate`) to stub the model invoke without a
     /// live HTTP endpoint (duplex live-layer: `ReactLoop::invoke_plan_model_only`
     /// and matcher / scheduler paths).
     pub fn with_client(
