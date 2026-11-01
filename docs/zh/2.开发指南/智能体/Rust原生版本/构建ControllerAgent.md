@@ -35,9 +35,7 @@ ControllerAgent
 
 ```rust
 use openjiuwen_core::controller::config::ControllerConfig;
-use openjiuwen_core::single_agent::agent_card::AgentCard;
-use openjiuwen_core::single_agent::base::BaseAgent;
-use openjiuwen_core::single_agent::controller_agent::ControllerAgent;
+use openjiuwen_core::agents::{AgentCard, BaseAgent, ControllerAgent};
 
 let card = AgentCard::new(
     "controller-agent",

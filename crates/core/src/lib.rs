@@ -32,6 +32,9 @@ pub mod common;
 /// tree (`context/`, `pub(crate)` submodules).
 pub mod context;
 pub mod controller;
+// —— 2026-11-01（C03）：`controller` 的 `BaseAgent` 适配器独立成模块，与
+//    `single_agent` 的 ReAct 实现无共享；对外仍只经 `agents::ControllerAgent`。 ——
+mod controller_agent;
 // —— 分层 feature 刀（§3.1）：`duplexagent` 整模块随 `duplex_agent` 刀出图。
 //    provider 侧 `single_agent::rail::AgentRef::as_duplex_host_agent` 的定义/override
 //    同行门控（E 批 2026-10-10 落，见 `single_agent/rail/mod.rs`）；`duplexagent/`

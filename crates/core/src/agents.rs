@@ -28,7 +28,7 @@ pub use crate::single_agent::ability::{normalize_python_like_json, parse_tool_ar
 pub use crate::single_agent::ability_execution_error::AbilityExecutionError;
 pub use crate::single_agent::agent_callback_manager::{AgentCallback, AgentCallbackManager};
 pub use crate::single_agent::agent_card::{AgentResult, Artifact, Part};
-pub use crate::single_agent::controller_agent::ControllerAgent;
+pub use crate::controller_agent::ControllerAgent;
 pub use crate::single_agent::interrupt::{
     InterruptRequest, ToolCallInterruptRequest, ToolInterruptEntry, ToolInterruptError,
     ToolInterruptionState,

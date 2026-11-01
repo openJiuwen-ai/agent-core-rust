@@ -306,7 +306,7 @@ fn single_agent_must_not_name_remote_agent_access() {
         .collect();
     for anchor in [
         "src/single_agent/ability.rs",
-        "src/single_agent/controller_agent.rs",
+        "src/single_agent/base.rs",
         "src/agents.rs",
     ] {
         assert!(

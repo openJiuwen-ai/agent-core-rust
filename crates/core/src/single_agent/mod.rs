@@ -3,7 +3,6 @@ pub mod ability_execution_error;
 pub mod agent_callback_manager;
 pub mod agent_card;
 pub mod base;
-pub mod controller_agent;
 pub mod interrupt;
 pub mod prompt_builder;
 pub mod rail;
