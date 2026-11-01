@@ -41,7 +41,7 @@
 //!    包装器在 agent 创建后判 `isinstance(agent, CommunicableAgent)` 再
 //!    `bind_runtime(runtime, agent_id)`。Rust 无运行时类型判断，改由
 //!    [`BaseAgent::mixin_state_mut`] 取回混入状态再 `downcast_mut` 成
-//!    [`CommunicableAgent`]（`single_agent` 不得命名本层类型，故那个口返回
+//!    [`CommunicableAgent`]（`react_agent` 不得命名本层类型，故那个口返回
 //!    `&mut dyn Any`）；不是混入 agent 的照 Python 记一条 warning。
 //!    `isinstance` 的等价物是 [`TeamRuntime::wrap_provider`]，`register_agent`
 //!    与 `register_agent_with` 都先过它。因此两个方法（连同 M12 私有缝）的接收者

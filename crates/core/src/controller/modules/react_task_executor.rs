@@ -14,7 +14,7 @@ use crate::controller::schema::data_frame::DataFrame;
 use crate::controller::task::TaskFilter;
 use crate::session::session::{create_agent_session, Session};
 use crate::agent_base::agent_card::AgentCard;
-use crate::single_agent::react_agent::ReActAgent;
+use crate::react_agent::ReActAgent;
 use crate::agent_base::react_config::ReActConfig;
 
 /// Built-in default task executor that runs a ReAct loop.

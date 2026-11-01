@@ -14,7 +14,7 @@
 //!    子模块 `pub(crate)`，见该文件的模块注释）/ `agent_base`（所有 agent
 //!    共用的契约与底座：`BaseAgent`、`AgentCard`、能力/回调管理、提示词、
 //!    中断、`ReActConfig`、通用 rail 契约与写回通道；经 `agents` 门面）/
-//!    `react_agent`（ReAct 实现 + 运行时，原 `single_agent`）/ `session`（原
+//!    `react_agent`（ReAct 实现 + 运行时，由原 agent 实现模块改名而来）/ `session`（原
 //!    `foundation` 已物理并入顶层
 //!    `models` / `tools` 门面，见《jiuwen-core-foundation拆解-方案与计划》；
 //!    原 `session/checkpointer` 已物理并入 `store/checkpoint`）/
@@ -22,8 +22,8 @@
 //!    外部存储与事件钩子走注入面，见 `memory.rs`）
 //! 3. 协议与编排：`a2a`、`remote_agent_access`（远程
 //!    agent 访问栈）、`duplexagent`、`multi_agent`（agent 团队；与
-//!    `duplexagent` / `single_agent` 同属第 4 层一个带，带内只留
-//!    `multi_agent → single_agent` 一条边，另两向由
+//!    `duplexagent` / `react_agent` 同属第 4 层一个带，带内只留
+//!    `multi_agent → react_agent` 一条边，另两向由
 //!    `tests/arch_multi_agent_layers.rs` 把守）、`controller`、`workflow`、
 //!    `graph`、`operator`、`plugin`
 //! 4. 执行入口：`runner` —— **仅 FFI（jni/napi/py/capi）、示例与集成
@@ -31,7 +31,7 @@
 //!    `global_resource_registry`，读会话走 `session`；cfg(test) 除外）。
 
 pub mod a2a;
-// —— 2026-11-01（C04）：所有 agent 共用的契约与底座（原 `single_agent` 的 base
+// —— 2026-11-01（C04）：所有 agent 共用的契约与底座（原 agent 实现模块的 base
 //    子模块一族）独立成 `agent_base`；与 `react_agent` / `controller_agent` /
 //    `duplexagent` 并列、无反向依赖。对外仍只经 `agents::*`。 ——
 mod agent_base;
@@ -41,7 +41,7 @@ pub mod common;
 pub mod context;
 pub mod controller;
 // —— 2026-11-01（C03）：`controller` 的 `BaseAgent` 适配器独立成模块，与
-//    `single_agent` 的 ReAct 实现无共享；对外仍只经 `agents::ControllerAgent`。 ——
+//    `react_agent` 的 ReAct 实现无共享；对外仍只经 `agents::ControllerAgent`。 ——
 mod controller_agent;
 // —— 分层 feature 刀（§3.1）：`duplexagent` 整模块随 `duplex_agent` 刀出图。
 //    provider 侧 `agent_base::rail::AgentRef::as_duplex_host_agent` 的定义/override
@@ -102,6 +102,9 @@ pub mod tools;
 #[cfg(feature = "workflow")]
 pub mod workflow;
 
-/// Public agent facade — the only external access to `single_agent`.
+/// Public agent facade — the only external access to the agent modules
+/// (`agent_base` / `react_agent` / `controller_agent` / `duplexagent`).
 pub mod agents;
-mod single_agent;
+// —— 2026-11-01（C05）：原 agent 实现模块整体改名 `react_agent`（ReAct 实现 +
+//    运行时）；模块门面短路径 `crate::react_agent::ReActAgent` 见其 `mod.rs`。 ——
+mod react_agent;

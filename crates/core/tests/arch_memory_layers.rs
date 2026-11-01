@@ -33,7 +33,7 @@ const FORBIDDEN_IN_MEMORY: &[&str] = &[
     "crate::controller",
     "crate::graph",
     "crate::workflow",
-    "crate::single_agent",
+    "crate::react_agent",
     "crate::agent_base",
     "crate::agents",
     "crate::duplexagent",

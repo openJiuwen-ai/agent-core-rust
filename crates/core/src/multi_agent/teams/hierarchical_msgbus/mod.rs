@@ -24,9 +24,9 @@
 //! **不是**同一个类型，两处各自保留，由 [`teams`](super) 门面按别名转出。
 //!
 //! 层位：第 4 层（随 `multi_agent.teams`）；只用同层 [`CommunicableAgent`] 与
-//! 低层（`single_agent` / `models` / `session` / `common`），**不**命名
+//! 低层（`react_agent` / `models` / `session` / `common`），**不**命名
 //! `crate::runner` / `crate::duplexagent`（D9 的
-//! `multi_agent → single_agent` 豁免除外）。
+//! `multi_agent → react_agent` 豁免除外）。
 //!
 //! [`CommunicableAgent`]: crate::multi_agent::team_runtime::CommunicableAgent
 

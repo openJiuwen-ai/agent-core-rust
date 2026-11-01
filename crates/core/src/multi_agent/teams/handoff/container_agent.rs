@@ -47,7 +47,7 @@
 //!    [`ContextEngine::save_contexts`](crate::context::ContextEngine::save_contexts)
 //!    只落检查点快照、**不写会话状态**，即当前没有任何 Rust 生产者会填
 //!    `session.state["context"]`；照搬这行等于注册一个恒不生效的钩子，且需要动
-//!    第 4 层 `single_agent`（`BaseAgent` 加 `context_engine()` 口）。故**不移植**，
+//!    第 4 层 `react_agent`（`BaseAgent` 加 `context_engine()` 口）。故**不移植**，
 //!    容器照常读会话状态——目标是"谁往会话状态里写了什么，容器就读什么"。
 //! 4. **工具注册改走 global 工具注册表**：Python 是
 //!    `Runner.resource_mgr.add_tool(tool, tag=target_agent.card.id)`（模块内

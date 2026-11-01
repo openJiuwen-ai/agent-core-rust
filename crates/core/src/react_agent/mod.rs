@@ -1,0 +1,13 @@
+//! `react_agent` 模块根：ReAct 实现与其运行时（第 4 层）。
+//!
+//! 2026-11-01 起底座契约已拆到 `agent_base`（C04）、`skills` 下沉到第 1 层
+//! （C03b）、`controller_agent` 独立（C03）；本模块由原 agent 实现模块整体改名
+//! 而来（C05），只剩 `react_agent` 与 `runtime`，对外仍只经 `agents::*` 门面。
+//!
+//! 本文件补一条短路径 `crate::react_agent::ReActAgent`；C06 再加
+//! `pub(crate) mod agent_registry;`。
+
+pub mod react_agent;
+pub mod runtime;
+
+pub use self::react_agent::ReActAgent;

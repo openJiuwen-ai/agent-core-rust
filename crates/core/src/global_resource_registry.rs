@@ -23,7 +23,7 @@
 //! 本文件**不命名 `crate::runner`**：`init` 对背靠对象泛型化，`ResourceMgr` 侧的
 //! `impl … for ResourceMgr` 落在 `runner/resource.rs`（runner → 端口方向合法）。
 //! 视图 trait 只命名 `common` / `tools` / `models` 的公开类型，以及 agent 视图
-//! 的 `single_agent` 三型（`AgentCard` / `AgentFactory` / `BaseAgent`）——后者是
+//! 的 `agent_base` 三型（`AgentCard` / `AgentFactory` / `BaseAgent`）——后者是
 //! 方案 §3.3 断言 3 的唯一白名单例外（D9：端口消不掉类型依赖）。
 
 use std::sync::{Arc, OnceLock};

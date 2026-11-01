@@ -68,7 +68,7 @@
 //! 8. **日志前缀固定 `[SupervisorAgent]`**：Python 记 `self.__class__.__name__`。
 //!
 //! 层位：第 4 层（随 `multi_agent.teams.hierarchical_msgbus`）；只用同层
-//! [`CommunicableAgent`] 与 [`P2PAbilityManager`]，以及低层 `single_agent` /
+//! [`CommunicableAgent`] 与 [`P2PAbilityManager`]，以及低层 `react_agent` /
 //! `models` / `common`，**不**命名 `crate::runner` / `crate::duplexagent`。
 
 use std::sync::Arc;
@@ -89,7 +89,7 @@ use crate::agent_base::agent_card::AgentCard;
 use crate::agent_base::base_agent::{AgentFactory, BaseAgent};
 use crate::agent_base::prompt_builder::SystemPromptBuilder;
 use crate::agent_base::rail::{AgentCallbackContext, AgentCallbackEvent, AgentRail};
-use crate::single_agent::react_agent::ReActAgent;
+use crate::react_agent::ReActAgent;
 use crate::agent_base::react_config::ReActConfig;
 use crate::skills::GitHubTree;
 

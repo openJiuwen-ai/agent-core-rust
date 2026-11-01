@@ -547,7 +547,7 @@ pub fn m2_property_descriptors() -> Vec<napi_property_descriptor> {
 
     vec![
         // B01: unprefixed names (`createReActAgent`/`configure`/… ) renamed to the
-        // `agent` domain prefix (spec《openjiuwen-napi 接口规范》§3 `single_agent`
+        // `agent` domain prefix (spec《openjiuwen-napi 接口规范》§3 `react_agent`
         // 门面 `agents` ⇒ 前缀 `agent`); spec §2-2 bans the old bare forms.
         method!("agentCreate", napi_callbacks::create_react_agent_cb as crate::napi_callback),
         method!("agentConfigure", napi_callbacks::configure_cb as crate::napi_callback),

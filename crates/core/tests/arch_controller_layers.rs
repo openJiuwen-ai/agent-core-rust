@@ -2,13 +2,13 @@
 //! `docs/architecture/ARCHITECTURE.zh.md` 的按模块依赖表和明确允许的例外）。
 //!
 //! 来历：2026-09-30 规则一修订把 `controller` 归入第 3 层后，规则检查命中
-//! `controller → single_agent` 上行 ×10（§5 #9）——它同时有反向的
-//! `single_agent → controller` ×7（下行，本就合法），构成**成对类型环**。该环由
+//! `controller → react_agent` 上行 ×10（§5 #9）——它同时有反向的
+//! `react_agent → controller` ×7（下行，本就合法），构成**成对类型环**。该环由
 //! 上游 Java 包结构决定：`agent_base::agent_card::AgentCard`（Java
 //! `singleagent.schema`）命名 `controller::task::TaskStatus`，而 `controller` 的
 //! 任务执行器就地**自建** `ReActAgent`/`ReActConfig` 并读 `AgentCard` /
 //! `BaseAbilityManager`。2026-10-08（第二轮第 7 项）收编为**成对例外**：
-//! `controller ↔ single_agent` 互引合法，但 `single_agent` 侧**只到这四个类型**
+//! `controller ↔ react_agent` 互引合法，但 `react_agent` 侧**只到这四个类型**
 //! （本文件的白名单），且 `controller` 对其余一切上层照旧禁名。
 //!
 //! 为什么是源码扫描：这些上行边在本 crate 内照样编得过（模块环允许），只违反分层
@@ -23,11 +23,11 @@ const FORBIDDEN_IN_CONTROLLER: &[&str] = &[
     // 第 3 层同层：`controller` / `graph` / `operator` 三者平行、互不引用
     "crate::graph",
     "crate::operator",
-    // 第 4 层：`agent_base` / `single_agent` 走下面的白名单例外，其余一律禁名
+    // 第 4 层：`agent_base` / `react_agent` 走下面的白名单例外，其余一律禁名
     "crate::duplexagent",
     "crate::multi_agent",
     "crate::workflow",
-    // 第 4 层门面：`src/agents.rs` 是 `single_agent` 的公开视图，层位随其母模块；
+    // 第 4 层门面：`src/agents.rs` 是 `react_agent` 的公开视图，层位随其母模块；
     // 经门面引用同一类型面仍需先补规则（实测零命中）
     "crate::agents",
     // 第 5 层（入口与协议端点）
@@ -44,7 +44,7 @@ const FORBIDDEN_IN_CONTROLLER: &[&str] = &[
     "crate::jiuwen_",
 ];
 
-/// §3 注记的成对例外白名单：`controller` 里允许出现的 `single_agent` 类型
+/// §3 注记的成对例外白名单：`controller` 里允许出现的 `react_agent` 类型
 /// （2026-10-08 #9 收编；实测即生产 10 处、类型四型）。
 /// 注：`ReActAgent` 是 `ReActAgentConfig`（C04b 前的旧名）的子串，历史上一并覆盖；
 /// C04b 改名 `ReActConfig` 后四型互不为子串，白名单仍按四型逐条匹配。
@@ -55,10 +55,10 @@ const SINGLE_AGENT_WHITELIST: &[&str] = &[
     "ReActConfig",
 ];
 
-/// 白名单作用的第 4 层模块路径。2026-11-01（C04）底座从 `single_agent` 拆到
-/// `agent_base`，四型里的三个随之搬家 ⇒ 两条路径同受白名单约束；C05 把
-/// `single_agent` 改名 `react_agent` 后这里再换成新名。
-const AGENT_SIDE_MODULES: &[&str] = &["crate::single_agent", "crate::agent_base"];
+/// 白名单作用的第 4 层模块路径。2026-11-01（C04）底座从原 agent 实现模块拆到
+/// `agent_base`，四型里的三个随之搬家 ⇒ 两条路径同受白名单约束；C05 把原模块
+/// 整体改名为 `react_agent`（仅 `ReActAgent` 仍在其下，待 C05a 迁走执行器后归零）。
+const AGENT_SIDE_MODULES: &[&str] = &["crate::react_agent", "crate::agent_base"];
 
 fn manifest() -> PathBuf {
     PathBuf::from(env!("CARGO_MANIFEST_DIR"))
@@ -103,7 +103,7 @@ fn code_lines(src: &str) -> Vec<(usize, String)> {
 }
 
 /// `controller/**` 不得命名第 3 层同层（`graph` / `operator`）与第 4 层及以上；
-/// `single_agent` 只到白名单四型（§3 注记的成对例外）。
+/// `react_agent` 只到白名单四型（§3 注记的成对例外）。
 #[test]
 fn controller_must_not_depend_on_upper_layers() {
     let dir = manifest().join("src/controller");
@@ -177,7 +177,7 @@ fn the_scan_actually_covers_the_controller_module() {
     for line in [
         "use crate::agent_base::ability::BaseAbilityManager;",
         "use crate::agent_base::agent_card::AgentCard;",
-        "use crate::single_agent::react_agent::ReActAgent;",
+        "use crate::react_agent::ReActAgent;",
         "use crate::agent_base::react_config::ReActConfig;",
     ] {
         assert!(

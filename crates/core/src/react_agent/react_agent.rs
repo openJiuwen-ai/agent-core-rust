@@ -468,7 +468,7 @@ impl ReActAgent {
         model_name: &str,
         messages: &[BaseMessage],
         tools: Option<&[ToolInfo]>,
-        budget: Option<&crate::single_agent::runtime::budget::RequestBudget>,
+        budget: Option<&crate::react_agent::runtime::budget::RequestBudget>,
     ) -> Result<Option<AssistantMessage>, BaseError> {
         let mut attempt: u32 = 0;
         loop {
@@ -606,8 +606,8 @@ impl ReActAgent {
         model_name: &str,
         messages: &[BaseMessage],
         tools: Option<&[ToolInfo]>,
-        budget: Option<&crate::single_agent::runtime::budget::RequestBudget>,
-        text_sink: Option<&dyn crate::single_agent::runtime::ModelTextSink>,
+        budget: Option<&crate::react_agent::runtime::budget::RequestBudget>,
+        text_sink: Option<&dyn crate::react_agent::runtime::ModelTextSink>,
     ) -> Result<Option<AssistantMessage>, BaseError> {
         let mut attempt: u32 = 0;
         loop {
@@ -822,10 +822,10 @@ impl ReActAgent {
     /// cancellations and interrupted tools do not emit this success event.
     pub(crate) async fn durable_after_invoke(
         &mut self,
-        snapshot: &mut crate::single_agent::runtime::ExecutionSnapshot,
+        snapshot: &mut crate::react_agent::runtime::ExecutionSnapshot,
         output: &serde_json::Value,
-    ) -> crate::single_agent::runtime::Result<Option<serde_json::Value>> {
-        use crate::single_agent::runtime::{ErrorKind, RuntimeError};
+    ) -> crate::react_agent::runtime::Result<Option<serde_json::Value>> {
+        use crate::react_agent::runtime::{ErrorKind, RuntimeError};
         let mut ctx = self.durable_callback_context(snapshot).await?;
         ctx.inputs = serde_json::json!({"result": output});
         ctx.fire_checked(
@@ -854,10 +854,10 @@ impl ReActAgent {
     /// has accepted and persisted as `Completed`.
     pub(crate) async fn durable_invoke_completed(
         &mut self,
-        snapshot: &mut crate::single_agent::runtime::ExecutionSnapshot,
+        snapshot: &mut crate::react_agent::runtime::ExecutionSnapshot,
         output: &serde_json::Value,
-    ) -> crate::single_agent::runtime::Result<()> {
-        use crate::single_agent::runtime::{ErrorKind, RuntimeError};
+    ) -> crate::react_agent::runtime::Result<()> {
+        use crate::react_agent::runtime::{ErrorKind, RuntimeError};
         let mut ctx = self.durable_callback_context(snapshot).await?;
         ctx.inputs = serde_json::json!({"result": output});
         ctx.fire_checked(
@@ -874,9 +874,9 @@ impl ReActAgent {
     /// Recreate generic run-local hook bindings whenever a worker is rebuilt.
     async fn durable_callback_context(
         &mut self,
-        snapshot: &crate::single_agent::runtime::ExecutionSnapshot,
-    ) -> crate::single_agent::runtime::Result<AgentCallbackContext<'static>> {
-        use crate::single_agent::runtime::{ErrorKind, RuntimeError};
+        snapshot: &crate::react_agent::runtime::ExecutionSnapshot,
+    ) -> crate::react_agent::runtime::Result<AgentCallbackContext<'static>> {
+        use crate::react_agent::runtime::{ErrorKind, RuntimeError};
         let position = snapshot.react.as_ref().unwrap();
         let mut ctx = AgentCallbackContext::new();
         ctx.extra = position.callback_state.clone();
@@ -918,11 +918,11 @@ impl ReActAgent {
 
     pub(crate) async fn durable_prepare_context(
         &self,
-        snapshot: &mut crate::single_agent::runtime::ExecutionSnapshot,
+        snapshot: &mut crate::react_agent::runtime::ExecutionSnapshot,
         tools: &[ToolInfo],
-        budget: &crate::single_agent::runtime::budget::RequestBudget,
-    ) -> crate::single_agent::runtime::Result<bool> {
-        crate::single_agent::runtime::context_pipeline::prepare(
+        budget: &crate::react_agent::runtime::budget::RequestBudget,
+    ) -> crate::react_agent::runtime::Result<bool> {
+        crate::react_agent::runtime::context_pipeline::prepare(
             snapshot,
             tools,
             budget,
@@ -942,11 +942,11 @@ impl ReActAgent {
 
     pub(crate) async fn durable_compact_context(
         &self,
-        snapshot: &mut crate::single_agent::runtime::ExecutionSnapshot,
+        snapshot: &mut crate::react_agent::runtime::ExecutionSnapshot,
         tools: &[ToolInfo],
-        budget: &crate::single_agent::runtime::budget::RequestBudget,
-    ) -> crate::single_agent::runtime::Result<bool> {
-        crate::single_agent::runtime::context_pipeline::compact(
+        budget: &crate::react_agent::runtime::budget::RequestBudget,
+    ) -> crate::react_agent::runtime::Result<bool> {
+        crate::react_agent::runtime::context_pipeline::compact(
             snapshot,
             tools,
             budget,
@@ -962,13 +962,13 @@ impl ReActAgent {
 
     pub(crate) async fn durable_model_step(
         &mut self,
-        snapshot: &mut crate::single_agent::runtime::ExecutionSnapshot,
+        snapshot: &mut crate::react_agent::runtime::ExecutionSnapshot,
         tools: &[ToolInfo],
         streaming: bool,
-        budget: &crate::single_agent::runtime::budget::RequestBudget,
-        text_sink: Option<&dyn crate::single_agent::runtime::ModelTextSink>,
-    ) -> crate::single_agent::runtime::Result<AssistantMessage> {
-        use crate::single_agent::runtime::{ErrorKind, RuntimeError};
+        budget: &crate::react_agent::runtime::budget::RequestBudget,
+        text_sink: Option<&dyn crate::react_agent::runtime::ModelTextSink>,
+    ) -> crate::react_agent::runtime::Result<AssistantMessage> {
+        use crate::react_agent::runtime::{ErrorKind, RuntimeError};
         self.ensure_llm()
             .map_err(|_| RuntimeError::new(ErrorKind::Provider, "model initialization failed"))?;
         self.llm.as_mut().unwrap().enable_runtime_diagnostics();
@@ -1061,7 +1061,7 @@ impl ReActAgent {
 
     pub(crate) fn durable_initial_messages(&self, query: &str) -> Vec<BaseMessage> {
         let mut context = ModelContext::new("durable", u32::MAX);
-        context.set_messages(vec![crate::single_agent::runtime::react::message(
+        context.set_messages(vec![crate::react_agent::runtime::react::message(
             "user",
             query.into(),
         )]);
@@ -3279,8 +3279,8 @@ mod tests {
         }
     }
 
-    fn durable_test_context() -> crate::single_agent::runtime::ToolExecutionContext {
-        use crate::single_agent::runtime::{
+    fn durable_test_context() -> crate::react_agent::runtime::ToolExecutionContext {
+        use crate::react_agent::runtime::{
             Cancellation, ExecutionBackend, RunIdentity, ToolExecutionContext, WorkspaceBinding,
         };
         let root = std::env::temp_dir();
@@ -3311,7 +3311,7 @@ mod tests {
 
     #[tokio::test]
     async fn durable_after_invoke_does_not_complete_a_continuation_candidate() {
-        use crate::single_agent::runtime::{ExecutionSnapshot, ReactPosition};
+        use crate::react_agent::runtime::{ExecutionSnapshot, ReactPosition};
 
         let events = Arc::new(Mutex::new(Vec::new()));
         let mut agent = ReActAgent::new(AgentCard::new("durable-hook-agent", "A", ""));

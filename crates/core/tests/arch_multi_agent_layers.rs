@@ -11,21 +11,21 @@
 //! 2. `session/agent_team.rs` 不得依赖第 3 层以上；
 //! 3. **两个**端口文件（`global_resource_registry.rs`、`multi_agent_bridge.rs`）
 //!    不得依赖第 4 层及以上——**例外（D9）**：A 类 agent 视图可命名
-//!    `single_agent` 的 `AgentCard` / `AgentFactory` / `BaseAgent` 三型，其余
-//!    `crate::single_agent` 出现即违例（B 类无例外）；
-//! 4. 带内边的边界：`multi_agent/**` 可引用 `crate::single_agent` / `crate::agents`，
-//!    但不得横向引用 `crate::duplexagent`；反向（`single_agent` / `duplexagent`
+//!    `react_agent` 的 `AgentCard` / `AgentFactory` / `BaseAgent` 三型，其余
+//!    `crate::react_agent` 出现即违例（B 类无例外）；
+//! 4. 带内边的边界：`multi_agent/**` 可引用 `crate::react_agent` / `crate::agents`，
+//!    但不得横向引用 `crate::duplexagent`；反向（`react_agent` / `duplexagent`
 //!    引用 `crate::multi_agent`）同样禁止——即「带内只留一条边」。
-//! 5. （2026-10-10 新增门禁）agent 侧（`single_agent/**` + `agent_base/**` +
+//! 5. （2026-10-10 新增门禁）agent 侧（`react_agent/**` + `agent_base/**` +
 //!    `controller_agent/**`）不得命名
 //!    `crate::duplexagent`——例外仅 `src/agent_base/rail/agent_ref.rs` 整文件除名
 //!    （其中的 `AgentRef::as_duplex_host_agent` 随 `duplex` feature 门控，
 //!    粗口径扫描不剥 feature cfg）。
-//! 6. （2026-10-11 新增门禁）agent 侧（`single_agent/**` + `agent_base/**` +
+//! 6. （2026-10-11 新增门禁）agent 侧（`react_agent/**` + `agent_base/**` +
 //!    `controller_agent/**`）+ `src/agents.rs`
 //!    不得命名 `crate::remote_agent_access`——架构文档将该栈的消费方
 //!    收窄为两个（`duplexagent` 两半都取 / `runner/server_adapter` 只取 `dmq`
-//!    半边），`single_agent` 实测零命名并已从架构文档的允许依赖表移出；当前应零命中。
+//!    半边），`react_agent` 实测零命名并已从架构文档的允许依赖表移出；当前应零命中。
 
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -45,7 +45,7 @@ const FORBIDDEN_IN_PORTS: &[&str] = &[
     "crate::jiuwen_",
 ];
 
-/// D9 例外：端口里允许出现的 `single_agent` 类型（断言 3 的白名单）。
+/// D9 例外：端口里允许出现的 `react_agent` 类型（断言 3 的白名单）。
 const SINGLE_AGENT_WHITELIST: &[&str] = &["AgentCard", "AgentFactory", "BaseAgent"];
 
 fn manifest() -> PathBuf {
@@ -122,9 +122,9 @@ fn ports_must_not_depend_on_upper_layers() {
                     violations.push(format!("{rel}:{lineno}: {line}"));
                 }
             }
-            // 2026-11-01（C04）：底座三型从 `single_agent` 搬到 `agent_base`，
-            // 两条路径同受白名单约束（C05 改名后再换新名）。
-            for module in ["crate::single_agent", "crate::agent_base"] {
+            // 2026-11-01（C04）：底座三型已搬进 `agent_base`；C05 改名后端口对
+            // `crate::react_agent` 零命名，白名单只留 `agent_base`（收窄）。
+            for module in ["crate::agent_base"] {
                 if line.contains(module) && !whitelist.iter().any(|t| line.contains(t)) {
                     let note = if whitelist.is_empty() {
                         format!("本端口无 {module} 例外")
@@ -176,13 +176,13 @@ fn multi_agent_must_not_reach_runner_or_duplexagent() {
     );
 }
 
-/// 断言 4（反向）：带内边不得反向外溢——`single_agent` /
+/// 断言 4（反向）：带内边不得反向外溢——`react_agent` /
 /// `duplexagent` 不得引用 `crate::multi_agent`。
 #[test]
 fn intra_band_edge_must_not_leak_backwards() {
     let mut files = Vec::new();
     for dir in [
-        "src/single_agent",
+        "src/react_agent",
         "src/agent_base",
         "src/controller_agent",
         "src/duplexagent",
@@ -209,7 +209,7 @@ fn intra_band_edge_must_not_leak_backwards() {
     );
 }
 
-/// 断言 5（2026-10-10 新增）：`single_agent` 不得命名
+/// 断言 5（2026-10-10 新增）：`react_agent` 不得命名
 /// `crate::duplexagent`。
 ///
 /// 第 4 层带内**反向**边此前**无任何门禁**——旧说明曾笼统写作“带内互引合法”，
@@ -227,13 +227,13 @@ fn intra_band_edge_must_not_leak_backwards() {
 /// 亦不会被拦（留白——P5 已把 `pub mod duplexagent;` 整模块门控，本文件的两处
 /// 命中随之消失；cfg 感知门禁仍待后续需要时再做）。
 #[test]
-fn single_agent_must_not_name_duplexagent() {
+fn react_agent_must_not_name_duplexagent() {
     /// 例外：`AgentRef::as_duplex_host_agent` 的声明所在文件（见上）。
     /// 2026-11-01（C04）：rail 随底座搬到 `agent_base/rail/`，例外路径同步。
     const EXCEPTED: &[&str] = &["src/agent_base/rail/agent_ref.rs"];
 
     let mut files = Vec::new();
-    for dir in ["src/single_agent", "src/agent_base", "src/controller_agent"] {
+    for dir in ["src/react_agent", "src/agent_base", "src/controller_agent"] {
         rust_files(&manifest().join(dir), &mut files);
     }
 
@@ -281,7 +281,7 @@ fn single_agent_must_not_name_duplexagent() {
 
     assert!(
         violations.is_empty(),
-        "single_agent 命名了 duplexagent（架构门禁：Agent 编排允许边界，{} 处；\
+        "react_agent 命名了 duplexagent（架构门禁：Agent 编排允许边界，{} 处；\
          例外仅 {}）：\n{}",
         violations.len(),
         EXCEPTED.join(" / "),
@@ -289,20 +289,20 @@ fn single_agent_must_not_name_duplexagent() {
     );
 }
 
-/// 断言 6（2026-10-11 新增）：`single_agent` 不得命名
+/// 断言 6（2026-10-11 新增）：`react_agent` 不得命名
 /// `crate::remote_agent_access`。
 ///
 /// 架构文档将该栈的消费方**限定为两个**——`duplexagent`（两半都取：
 /// A2A 半边 + `set_final_output_flush_hook`）与 `runner/server_adapter`（只取
-/// `dmq` 半边、零 `crate::a2a`）。`single_agent` 实测**零命名**，已从架构文档的
+/// `dmq` 半边、零 `crate::a2a`）。`react_agent` 实测**零命名**，已从架构文档的
 /// 消费方列表中移出；本断言即那道边界，**当前为空集**（留给未来回归）。
 ///
-/// 读法须与断言三一起：`single_agent` 对 a2a 面**零接触**——断言三禁其直连
+/// 读法须与断言三一起：`react_agent` 对 a2a 面**零接触**——断言三禁其直连
 /// `crate::a2a`，本断言又断掉经旁路；日后确需接入须**先更新架构文档和门禁**再动代码。
 #[test]
-fn single_agent_must_not_name_remote_agent_access() {
+fn react_agent_must_not_name_remote_agent_access() {
     let mut files = Vec::new();
-    for dir in ["src/single_agent", "src/agent_base", "src/controller_agent"] {
+    for dir in ["src/react_agent", "src/agent_base", "src/controller_agent"] {
         rust_files(&manifest().join(dir), &mut files);
     }
     // 门面文件是 agent 侧的对外别名，一并纳入扫描面。
@@ -352,7 +352,7 @@ fn single_agent_must_not_name_remote_agent_access() {
 
     assert!(
         violations.is_empty(),
-        "single_agent 命名了 remote_agent_access（架构门禁：远程访问边界，{} 处）：\n{}",
+        "react_agent 命名了 remote_agent_access（架构门禁：远程访问边界，{} 处）：\n{}",
         violations.len(),
         violations.join("\n")
     );
@@ -372,7 +372,7 @@ fn agent_team_session_must_not_depend_on_upper_layers() {
     for (lineno, line) in code_lines(&src) {
         for forbidden in [
             "crate::controller",
-            "crate::single_agent",
+            "crate::react_agent",
             "crate::agent_base",
             "crate::duplexagent",
             "crate::multi_agent",

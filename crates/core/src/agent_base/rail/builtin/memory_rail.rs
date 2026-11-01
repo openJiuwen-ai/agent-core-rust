@@ -358,7 +358,7 @@ mod tests {
     use crate::agent_base::agent_card::AgentCard;
     use crate::agent_base::base_agent::BaseAgent;
     use crate::agent_base::rail::{AgentCallbackContext, InvokeInputs, ModelCallInputs};
-    use crate::single_agent::react_agent::ReActAgent;
+    use crate::react_agent::ReActAgent;
 
     #[tokio::test]
     async fn provider_tools_prefetch_and_sync_follow_external_lifecycle() {

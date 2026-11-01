@@ -160,7 +160,7 @@ pub trait BaseAgent: Send + Sync {
     /// 由调用方 `downcast_mut` 回具体类型。
     ///
     /// 返回 `dyn Any` 而不是具体类型，是为了不把这个口的唯一消费方的类型反向
-    /// name 进第 4 层的 `single_agent`（架构门禁 §3.3 断言 4 的反向约束）。
+    /// name 进第 4 层的 `react_agent`（架构门禁 §3.3 断言 4 的反向约束）。
     /// 默认 `None`：普通 agent 没有混入状态。
     fn mixin_state_mut(&mut self) -> Option<&mut dyn std::any::Any> {
         None

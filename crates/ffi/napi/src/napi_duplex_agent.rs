@@ -13,7 +13,7 @@
 //!
 //! # Why the **core** registry, not a napi-local one
 //!
-//! `single_agent` / `controller` have napi-local registries in
+//! `react_agent` / `controller` have napi-local registries in
 //! `napi_registry_react.rs` / `napi_registry_controller.rs`
 //! (they were the first two surfaces and predate the sunk core registry). The
 //! duplex agent registers into **core's** `duplexagent::agent_registry`

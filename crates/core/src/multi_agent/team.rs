@@ -49,7 +49,7 @@
 //!    `self.card.agent_cards.append(card)`；Rust 的 [`TeamCard`] 是 [`TeamCore`]
 //!    的字段，追加要可变借用。
 //!
-//! 层位：第 4 层（随 `multi_agent`）；只向下用 `session` / `single_agent`，不命名
+//! 层位：第 4 层（随 `multi_agent`）；只向下用 `session` / `react_agent`，不命名
 //! `crate::runner` / `crate::duplexagent`（`tests/arch_multi_agent_layers.rs`）。
 
 use std::pin::Pin;

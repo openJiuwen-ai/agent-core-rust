@@ -2,12 +2,12 @@
 //! 修订六 / C03b）。
 //! 架构约束见 `docs/architecture/ARCHITECTURE.zh.md`。
 //!
-//! 为什么是源码扫描而不是编译期检查：`use crate::single_agent::…` 这类上行边在本
+//! 为什么是源码扫描而不是编译期检查：`use crate::react_agent::…` 这类上行边在本
 //! crate 内**照样能编过**（模块环是允许的），它只违反分层约定——所以要用 grep 式的
 //! 门禁把它拦在提交前。写法镜像 `tests/arch_graph_independence.rs`、
 //! `tests/arch_controller_layers.rs`。
 //!
-//! 2026-11-01（C03b）：`skills` 从 `single_agent/skills.rs` 独立为**第 1 层**
+//! 2026-11-01（C03b）：`skills` 从 agent 实现模块的 `skills.rs` 独立为**第 1 层**
 //! 顶层模块（`src/skills/`）。它是知识/资产面（`SKILL.md` 注册表 + GitHub 拉取 +
 //! 提示词文本），crate 内实际依赖只有 `common`（`BaseError` 桥接）；没有
 //! `Tool::invoke`，因此**不是 `tools` 的成员**、也不随任何 feature 刀出图。
@@ -136,8 +136,8 @@ fn skills_must_only_depend_on_lower_layers() {
     );
 }
 
-/// 断言 2：门面仍从 `crate::skills` 转发（旧路径 `crate::single_agent::skills`
-/// 必须归零——C03b 已把该文件物理下沉）。
+/// 断言 2：门面仍从 `crate::skills` 转发（原 agent 实现模块下的 `skills`
+/// 路径必须归零——C03b 已把该文件物理下沉）。
 #[test]
 fn facade_still_forwards_skills_from_new_module() {
     let path = manifest().join("src/agents.rs");
@@ -147,7 +147,7 @@ fn facade_still_forwards_skills_from_new_module() {
         "src/agents.rs 不再从 crate::skills 转发技能面（公开路径 agents::skills 断裂）"
     );
     assert!(
-        !src.contains("crate::single_agent::skills"),
-        "src/agents.rs 仍在引用已下沉的 crate::single_agent::skills"
+        !src.contains("crate::react_agent::skills"),
+        "src/agents.rs 仍在引用已下沉的原 agent 实现模块 skills 路径"
     );
 }

@@ -34,7 +34,7 @@ pub use tool_card::{with_tool_timeout, Tool, ToolCard, ToolSessionChannel, DEFAU
 pub use tool_info::{McpToolInfo, ToolInfo};
 
 // 工具执行语境（Tool::invoke_with_context / cancel_with_context 签名面；
-// 类型本体 tool_exec_context，single_agent::runtime 原路径 re-export）
+// 类型本体 tool_exec_context，react_agent::runtime 原路径 re-export）
 pub use tool_exec_context::{
     Cancellation, EventSink, ExecutionBackend, RunIdentity, RuntimeEvent, ToolExecutionContext,
     WorkspaceBinding,

@@ -358,7 +358,7 @@ mod tests {
 
     /// A `BaseModelClient` answering one canned text, or a rotating list of
     /// them (the last repeats) — enough to drive `check` without a live HTTP
-    /// endpoint (the `StubClient` pattern of `single_agent/react_agent.rs`).
+    /// endpoint (the `StubClient` pattern of `react_agent/react_agent.rs`).
     struct StubClient {
         responses: Vec<String>,
         calls: Arc<Mutex<usize>>,

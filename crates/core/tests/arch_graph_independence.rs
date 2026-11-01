@@ -34,10 +34,10 @@ const FORBIDDEN_IN_GRAPH: &[&str] = &[
     "crate::workflow",
     // 第 4 层（agent 编排带）
     "crate::duplexagent",
-    "crate::single_agent",
+    "crate::react_agent",
     "crate::agent_base",
     "crate::multi_agent",
-    // 第 4 层门面：`src/agents.rs` 是 `single_agent` 的公开视图（`lib.rs` 的
+    // 第 4 层门面：`src/agents.rs` 是 `react_agent` 的公开视图（`lib.rs` 的
     // `pub mod agents;`），层位随其母模块。
     "crate::agents",
     // 第 5 层（入口与协议端点）
@@ -171,6 +171,6 @@ fn the_scan_actually_covers_the_graph_module() {
     assert!(banned[0].1.contains("crate::workflow"));
 
     // `#[cfg(test)]` 之后不再扫描。
-    let gated = code_lines("use crate::graph::io::ComponentAbility;\n#[cfg(test)]\nmod tests {\n    use crate::single_agent::x;\n}\n");
+    let gated = code_lines("use crate::graph::io::ComponentAbility;\n#[cfg(test)]\nmod tests {\n    use crate::react_agent::x;\n}\n");
     assert_eq!(gated.len(), 1, "#[cfg(test)] 起应停止扫描");
 }

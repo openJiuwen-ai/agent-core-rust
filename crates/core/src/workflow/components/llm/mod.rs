@@ -18,7 +18,7 @@
 //!   ([`QuestionerState`]) and the `session.interact` suspension point.
 //! - [`react`] (C34.5) — `react/`: [`ReActAgentComp`] / [`ReActAgentCompExecutable`]
 //!   / [`ReActAgentCompConfig`] — a thin `ReActAgent` facade (the crate's only
-//!   `workflow → single_agent` consumer; see the structure rules §3/§4).
+//!   `workflow → react_agent` consumer; see the structure rules §3/§4).
 //!
 //! The sub-package split is 1:1 with the Python files (same names).
 

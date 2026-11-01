@@ -19,7 +19,7 @@ use std::sync::{Arc, Mutex, OnceLock};
 
 use crate::duplexagent::duplex_react_agent::DuplexReActAgent;
 use crate::controller_agent::ControllerAgent;
-use crate::single_agent::react_agent::ReActAgent;
+use crate::react_agent::ReActAgent;
 
 type ReActAgentHandle = Arc<tokio::sync::Mutex<ReActAgent>>;
 

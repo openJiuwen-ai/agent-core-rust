@@ -1,6 +1,6 @@
 //! Public agent facade — the curated entry point for the agent modules.
 //!
-//! The agent-side modules (`agent_base` / `single_agent`(→`react_agent`) /
+//! The agent-side modules (`agent_base` / `react_agent` /
 //! `controller_agent` / `duplexagent`) are crate-private (`mod …;` in lib.rs);
 //! everything below is the entire external surface.
 //!
@@ -15,7 +15,7 @@ pub use crate::common::constants::{ControllerType, TaskType};
 pub use crate::agent_base::base_agent::BaseAgent;
 #[cfg(feature = "memory-longterm")]
 pub use crate::agent_base::rail::ReActAgentMemoryRail;
-pub use crate::single_agent::react_agent::ReActAgent;
+pub use crate::react_agent::ReActAgent;
 // 随 `memory-external` 刀（§3.2 memory 组）：`MemoryRail` 的 provider 面即
 // `crate::memory::external::MemoryProvider`，与 `rail/mod.rs` 的 `mod` 门控同行。
 pub use crate::agent_base::ability::{AbilityManager, BaseAbilityManager};
@@ -66,4 +66,4 @@ pub mod skills {
 }
 
 // —— runtime 整组放行 ——
-pub use crate::single_agent::runtime;
+pub use crate::react_agent::runtime;

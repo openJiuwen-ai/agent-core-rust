@@ -1184,7 +1184,7 @@ impl ReactLoop {
         // `createContext` (prepareModelContext / resolveSharedModelContext): the
         // runtime config's processors first, falling back to the react config's.
         // The rust ContextEngine applies processor specs engine-wide via
-        // `set_processor_specs` (single_agent ReActAgent does this in its
+        // `set_processor_specs` (react_agent ReActAgent does this in its
         // constructor / recover path); the duplex agent has no such hook, so
         // apply the resolved processors here before any context is created for
         // this run. Mirrors Java `resolveProcessorSpecs` (runtime wins, else

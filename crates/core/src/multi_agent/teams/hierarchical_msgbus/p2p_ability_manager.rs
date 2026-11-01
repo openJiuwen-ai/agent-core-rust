@@ -64,7 +64,7 @@
 //!     派发异常落进 error `ToolMessage`。
 //!
 //! 层位：第 4 层（随 `multi_agent.teams.hierarchical_msgbus`）；只用同层
-//! [`CommunicableAgent`] 与低层（`single_agent` / `models` / `session`）。
+//! [`CommunicableAgent`] 与低层（`react_agent` / `models` / `session`）。
 
 use std::any::Any;
 use std::collections::HashMap;
@@ -786,7 +786,7 @@ mod tests {
             .await
             .expect("基类工具照常执行");
         // 基类执行前会给入参盖上 `_ojw_host_tool_call_id`（A2A 工具列路由用，
-        // 见 `single_agent/ability.rs`），故回显里带着它。
+        // 见 `react_agent/ability.rs`），故回显里带着它。
         assert_eq!(
             entry.result["echoed"]["_ojw_host_tool_call_id"],
             json!("pt1")
