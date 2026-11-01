@@ -12,7 +12,7 @@ use crate::duplexagent::schema::react_round_context as rrc;
 use crate::models::message::{AssistantMessage, ToolMessage};
 use crate::runner::duplex_turns::{DuplexLateResultPolicy, DuplexTurnRegistry};
 use crate::session::agent_session::AgentSessionApi;
-use crate::single_agent::rail::AgentCallbackContext;
+use crate::agent_base::rail::AgentCallbackContext;
 
 /// Mirror Java `ReactLoop.tryConsumeForceFinish(ctx)`.
 pub(crate) fn try_consume_force_finish(ctx: &mut AgentCallbackContext<'_>) -> Option<Value> {
@@ -261,7 +261,7 @@ pub(crate) fn publish_staging_as_background_completion(
 /// `SessionUaGate`.
 pub(crate) async fn maybe_commit_foreground_ua_before_force_finish(
     context: &mut crate::context::model_context::ModelContext,
-    ctx: &crate::single_agent::rail::AgentCallbackContext<'_>,
+    ctx: &crate::agent_base::rail::AgentCallbackContext<'_>,
     query: &str,
     ai_message: Option<&crate::models::message::AssistantMessage>,
     forced: Option<&serde_json::Value>,

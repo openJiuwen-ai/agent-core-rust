@@ -94,8 +94,8 @@ use crate::multi_agent::teams::utils::{
 };
 use crate::session::stream::OutputSchema;
 use crate::session::{SessionApi, TeamSession};
-use crate::single_agent::agent_card::AgentCard;
-use crate::single_agent::base::AgentFactory;
+use crate::agent_base::agent_card::AgentCard;
+use crate::agent_base::base_agent::AgentFactory;
 
 /// [`TeamSession`] → [`SessionApi`] 的薄适配（见模块文档"**M17 的 M18 须知**"）。
 ///
@@ -507,10 +507,10 @@ mod tests {
     use crate::multi_agent::teams::handoff::handoff_config::{HandoffConfig, HandoffTeamConfig};
     use crate::session::stream::OutputSchema;
     use crate::session::Session;
-    use crate::single_agent::ability::BaseAbilityManager;
-    use crate::single_agent::base::BaseAgent;
-    use crate::single_agent::prompt_builder::SystemPromptBuilder;
-    use crate::single_agent::rail::AgentRail;
+    use crate::agent_base::ability::BaseAbilityManager;
+    use crate::agent_base::base_agent::BaseAgent;
+    use crate::agent_base::prompt_builder::SystemPromptBuilder;
+    use crate::agent_base::rail::AgentRail;
 
     // ---- 夹具 ----
 

@@ -12,8 +12,8 @@ use tokio::sync::Mutex;
 use crate::common::exception::{build_error, BaseError, StatusCode};
 use crate::memory::external::{MemoryProvider, ProviderCallContext, SystemPromptBlock};
 use crate::models::message::BaseMessage;
-use crate::single_agent::prompt_builder::PromptSection;
-use crate::single_agent::rail::{
+use crate::agent_base::prompt_builder::PromptSection;
+use crate::agent_base::rail::{
     AgentCallbackContext, AgentRail, AgentRef, InvokeInputs, ModelCallInputs,
 };
 use crate::tools::tool_card::{Tool, ToolCard};
@@ -259,7 +259,7 @@ impl AgentRail for MemoryRail {
         let mut local = AgentCallbackContext::new();
         local.inputs = ctx.inputs.clone();
         self.prefetch_into_model_inputs(&mut local).await;
-        crate::single_agent::rail_writeback::stash_inputs(local.inputs);
+        crate::agent_base::rail_writeback::stash_inputs(local.inputs);
     }
 
     async fn after_invoke(&self, ctx: &AgentCallbackContext<'_>) {
@@ -354,10 +354,10 @@ mod tests {
     use super::*;
     use crate::memory::external::InMemoryMemoryProvider;
     use crate::models::tool_call::ToolCall;
-    use crate::single_agent::ability::AbilityManager;
-    use crate::single_agent::agent_card::AgentCard;
-    use crate::single_agent::base::BaseAgent;
-    use crate::single_agent::rail::{AgentCallbackContext, InvokeInputs, ModelCallInputs};
+    use crate::agent_base::ability::AbilityManager;
+    use crate::agent_base::agent_card::AgentCard;
+    use crate::agent_base::base_agent::BaseAgent;
+    use crate::agent_base::rail::{AgentCallbackContext, InvokeInputs, ModelCallInputs};
     use crate::single_agent::react_agent::ReActAgent;
 
     #[tokio::test]
@@ -396,7 +396,7 @@ mod tests {
         })
         .unwrap();
         rail.before_model_call(&ctx).await;
-        crate::single_agent::rail_writeback::apply_pending_inputs(&mut ctx);
+        crate::agent_base::rail_writeback::apply_pending_inputs(&mut ctx);
         assert!(ctx.inputs["messages"]
             .as_array()
             .unwrap()

@@ -33,7 +33,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
 use crate::multi_agent::config::TeamConfig;
-use crate::single_agent::agent_card::AgentCard;
+use crate::agent_base::agent_card::AgentCard;
 
 /// Python `HierarchicalTeamConfig` 的 `timeout` 缺省（秒）。
 pub const DEFAULT_P2P_TIMEOUT_SECONDS: f64 = 1800.0;

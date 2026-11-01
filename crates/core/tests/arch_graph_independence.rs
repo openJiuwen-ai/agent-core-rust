@@ -35,6 +35,7 @@ const FORBIDDEN_IN_GRAPH: &[&str] = &[
     // 第 4 层（agent 编排带）
     "crate::duplexagent",
     "crate::single_agent",
+    "crate::agent_base",
     "crate::multi_agent",
     // 第 4 层门面：`src/agents.rs` 是 `single_agent` 的公开视图（`lib.rs` 的
     // `pub mod agents;`），层位随其母模块。

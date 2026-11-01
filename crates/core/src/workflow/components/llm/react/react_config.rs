@@ -6,7 +6,7 @@
 
 use serde::{Deserialize, Serialize};
 
-use crate::single_agent::react_agent_config::ReActAgentConfig;
+use crate::agent_base::react_config::ReActAgentConfig;
 
 /// Python `ReActAgentCompConfig` (react_config.py:8) — a pydantic subclass of
 /// `ReActAgentConfig` whose body is `pass`.

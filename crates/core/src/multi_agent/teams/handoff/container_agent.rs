@@ -29,12 +29,12 @@
 //!    `CommunicableAgent`（拿 `_runtime` / `_agent_id` / `publish`）**和**
 //!    `BaseAgent`。Rust 里前者是字段 `communicable`，后者是 `impl BaseAgent`；
 //!    运行时的 `bind_communicable` 靠
-//!    [`BaseAgent::mixin_state_mut`](crate::single_agent::BaseAgent::mixin_state_mut)
+//!    [`BaseAgent::mixin_state_mut`](crate::agent_base::base_agent::BaseAgent::mixin_state_mut)
 //!    拿到这个字段去绑定（与团队运行时里 `StubAgent` 的约定同一套）。为保住
 //!    Python 的继承面，容器另开 [`ContainerAgent::bind_runtime`] 转发一次。
 //! 2. **会话从"引用"变成"状态手柄"**：Python 把 `agent_session` 递给目标 agent 后
 //!    还能继续读它（引用语义）；Rust 的
-//!    [`BaseAgent::invoke`](crate::single_agent::BaseAgent::invoke) **按值**收
+//!    [`BaseAgent::invoke`](crate::agent_base::base_agent::BaseAgent::invoke) **按值**收
 //!    `Option<Session>`，且 `Session` 不是 `Clone`。故容器在交接前取一份
 //!    `Arc<SessionState>` 手柄（`session/session.rs` 的 `state_handle`），交接后
 //!    用它读回目标 agent 写下的 `context`——`extract_handoff_signal` 因此多一个
@@ -58,7 +58,7 @@
 //!    恒在，故那侧没有这个分支）。因写锁是异步的，`_inject_tools_once` 在 Rust
 //!    侧是 `async fn`。
 //! 5. **`configure` 用默认实现**：Python 的容器把 `configure(config)` 覆盖成
-//!    "收下配置、返回 self"；Rust 的 [`BaseAgent::configure`](crate::single_agent::BaseAgent::configure)
+//!    "收下配置、返回 self"；Rust 的 [`BaseAgent::configure`](crate::agent_base::base_agent::BaseAgent::configure)
 //!    默认实现就是"收下配置、`Ok(())`"，语义相同，返回值形态随 Rust 惯例。
 //! 6. **`stream` 的错误形态**：Python 的 `stream` 直接 `await self.invoke(...)`，
 //!    出错就从异步生成器里抛出；Rust 的 `stream` 把 `Err` 落成一帧
@@ -102,11 +102,11 @@ use crate::session::session::Session;
 use crate::session::state::SessionState;
 use crate::session::stream::{normalize_output_stream, OutputSchema};
 use crate::session::{create_agent_session, TeamSession};
-use crate::single_agent::ability::BaseAbilityManager;
-use crate::single_agent::agent_card::AgentCard;
-use crate::single_agent::base::{AgentFactory, BaseAgent};
-use crate::single_agent::prompt_builder::SystemPromptBuilder;
-use crate::single_agent::rail::AgentRail;
+use crate::agent_base::ability::BaseAbilityManager;
+use crate::agent_base::agent_card::AgentCard;
+use crate::agent_base::base_agent::{AgentFactory, BaseAgent};
+use crate::agent_base::prompt_builder::SystemPromptBuilder;
+use crate::agent_base::rail::AgentRail;
 use crate::tools::tool_card::Tool;
 
 /// 团队会话里累积"上下文历史"的状态键（Python `_CONTEXT_HISTORY_KEY`）。

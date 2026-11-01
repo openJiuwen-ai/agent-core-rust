@@ -169,11 +169,11 @@ mod tests {
 
     use crate::runner::callback::types::Callback;
     use crate::session::stream::OutputSchema;
-    use crate::single_agent::ability::BaseAbilityManager;
-    use crate::single_agent::agent_card::AgentCard;
-    use crate::single_agent::base::{AgentFactory, BaseAgent};
-    use crate::single_agent::prompt_builder::SystemPromptBuilder;
-    use crate::single_agent::rail::AgentRail;
+    use crate::agent_base::ability::BaseAbilityManager;
+    use crate::agent_base::agent_card::AgentCard;
+    use crate::agent_base::base_agent::{AgentFactory, BaseAgent};
+    use crate::agent_base::prompt_builder::SystemPromptBuilder;
+    use crate::agent_base::rail::AgentRail;
 
     /// 最小 `BaseAgent`（同 `global_resource_registry.rs` / `runner/resource.rs`
     /// 用例里的同款夹具——三处各留一份，保持用例自足）。

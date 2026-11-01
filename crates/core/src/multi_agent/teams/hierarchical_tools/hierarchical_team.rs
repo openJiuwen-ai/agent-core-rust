@@ -56,8 +56,8 @@
 //!    （[`StatusCode::AgentGroupExecutionError`]）并把 id 放进 message。
 //! 5. **`ability_manager` 的入口**：Python `ability_manager.add(card)` 按
 //!    `isinstance` 分派（`AgentCard` → agent 能力）；Rust 用
-//!    [`Ability::Agent`](crate::single_agent::ability::Ability::Agent) 走
-//!    [`BaseAbilityManager::add_ability`](crate::single_agent::ability::BaseAbilityManager::add_ability)。
+//!    [`Ability::Agent`](crate::agent_base::ability::Ability::Agent) 走
+//!    [`BaseAbilityManager::add_ability`](crate::agent_base::ability::BaseAbilityManager::add_ability)。
 //! 6. **`configure` 也是同名固有方法**：Python 的 `configure` 继承自 `BaseTeam`
 //!    （`self.config = config`），`HierarchicalTeam` 不覆写——故换配置后
 //!    `self._root_agent_id` **仍是 `__init__` 时抓的旧值**。Rust 照此办理
@@ -93,9 +93,9 @@ use crate::multi_agent::teams::utils::{
 };
 use crate::session::stream::OutputSchema;
 use crate::session::TeamSession;
-use crate::single_agent::ability::Ability;
-use crate::single_agent::agent_card::AgentCard;
-use crate::single_agent::base::{AgentFactory, BaseAgent};
+use crate::agent_base::ability::Ability;
+use crate::agent_base::agent_card::AgentCard;
+use crate::agent_base::base_agent::{AgentFactory, BaseAgent};
 
 /// 分层团队（Python `HierarchicalTeam`）。
 pub struct HierarchicalTeam {
@@ -426,9 +426,9 @@ mod tests {
     use crate::multi_agent_bridge::{TeamAgentExecutor, TeamEvent, TeamEventPayload, TeamEvents};
     use crate::session::stream::OutputSchema;
     use crate::session::Session;
-    use crate::single_agent::ability::BaseAbilityManager;
-    use crate::single_agent::prompt_builder::SystemPromptBuilder;
-    use crate::single_agent::rail::AgentRail;
+    use crate::agent_base::ability::BaseAbilityManager;
+    use crate::agent_base::prompt_builder::SystemPromptBuilder;
+    use crate::agent_base::rail::AgentRail;
 
     // ---- 夹具 ----
 

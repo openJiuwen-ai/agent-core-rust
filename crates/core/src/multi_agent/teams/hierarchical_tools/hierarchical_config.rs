@@ -28,7 +28,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
 use crate::multi_agent::config::TeamConfig;
-use crate::single_agent::agent_card::AgentCard;
+use crate::agent_base::agent_card::AgentCard;
 
 /// `HierarchicalTeam` 的完整配置（Python `HierarchicalTeamConfig`）。
 ///

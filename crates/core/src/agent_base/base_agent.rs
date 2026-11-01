@@ -6,11 +6,11 @@ use std::sync::Arc;
 use crate::common::exception::BaseError;
 use crate::session::session::Session;
 use crate::session::stream::OutputSchema;
-use crate::single_agent::ability::BaseAbilityManager;
-use crate::single_agent::agent_callback_manager::{AgentCallback, AgentCallbackManager};
-use crate::single_agent::agent_card::AgentCard;
-use crate::single_agent::prompt_builder::SystemPromptBuilder;
-use crate::single_agent::rail::{
+use crate::agent_base::ability::BaseAbilityManager;
+use crate::agent_base::agent_callback_manager::{AgentCallback, AgentCallbackManager};
+use crate::agent_base::agent_card::AgentCard;
+use crate::agent_base::prompt_builder::SystemPromptBuilder;
+use crate::agent_base::rail::{
     AgentCallbackContext, AgentCallbackEvent, AgentCallbackFirer, AgentRail,
 };
 use crate::skills::GitHubTree;

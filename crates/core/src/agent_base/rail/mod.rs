@@ -41,7 +41,7 @@ use async_trait::async_trait;
 use serde::{Deserialize, Serialize};
 
 use crate::common::exception::BaseError;
-use crate::single_agent::prompt_builder::PromptSection;
+use crate::agent_base::prompt_builder::PromptSection;
 use crate::tools::tool_card::{Tool, ToolCard};
 
 // 随 `memory-external` 刀（§3.2）：本 rail 的构造子收 `Arc<dyn MemoryProvider>`，
@@ -241,7 +241,7 @@ pub trait AgentRef: Send + Sync {
     /// `agent instanceof BaseAgent`. The react loop uses this to resolve the
     /// before-invoke rail surface (`fireBeforeInvoke`) from the `AgentRef` it
     /// receives in `run` / `run_from_pending`.
-    fn as_base_agent(&self) -> Option<&dyn crate::single_agent::base::BaseAgent> {
+    fn as_base_agent(&self) -> Option<&dyn crate::agent_base::base_agent::BaseAgent> {
         None
     }
 
@@ -279,7 +279,7 @@ pub trait ModelContextRef: Send + Sync {
 /// `ModelContext` is a valid model-context reference; the downcast override
 /// lets `AgentCallbackContext.context` hold `&ModelContext` through the
 /// `&dyn ModelContextRef` hole and still be read back.
-impl crate::single_agent::rail::ModelContextRef for crate::context::model_context::ModelContext {
+impl crate::agent_base::rail::ModelContextRef for crate::context::model_context::ModelContext {
     fn as_model_context(&self) -> Option<&crate::context::model_context::ModelContext> {
         Some(self)
     }

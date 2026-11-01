@@ -24,7 +24,7 @@ use crate::duplexagent::delegation::remote_agent_delegation_rail::{
 };
 use crate::duplexagent::schema::react_round_context as rrc;
 use crate::session::agent_session::AgentSessionApi;
-use crate::single_agent::rail::{AgentCallbackContext, AgentRail, ToolCallInputsWithMeta};
+use crate::agent_base::rail::{AgentCallbackContext, AgentRail, ToolCallInputsWithMeta};
 
 /// WORKER-side in-flight tool interrupt rail (DA). Mirrors Java
 /// `InFlightLocalToolInterruptRail extends AgentRail` (priority 21). Wraps the

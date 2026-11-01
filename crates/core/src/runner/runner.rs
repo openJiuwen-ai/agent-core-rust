@@ -25,7 +25,7 @@ use crate::multi_agent::team_runtime::TeamRuntime;
 use crate::session::agent_team::TeamSession;
 use crate::session::session::Session;
 use crate::session::stream::OutputSchema;
-use crate::single_agent::base::BaseAgent;
+use crate::agent_base::base_agent::BaseAgent;
 
 /// Runner - the global runtime facade.
 ///
@@ -663,10 +663,10 @@ async fn start_team_session(
 mod tests {
     use super::*;
     use crate::common::runner_config::MessageQueueType;
-    use crate::single_agent::ability::BaseAbilityManager;
-    use crate::single_agent::agent_card::AgentCard;
-    use crate::single_agent::prompt_builder::SystemPromptBuilder;
-    use crate::single_agent::rail::AgentRail;
+    use crate::agent_base::ability::BaseAbilityManager;
+    use crate::agent_base::agent_card::AgentCard;
+    use crate::agent_base::prompt_builder::SystemPromptBuilder;
+    use crate::agent_base::rail::AgentRail;
     use async_trait::async_trait;
     use futures::StreamExt;
     use serde_json::Value;

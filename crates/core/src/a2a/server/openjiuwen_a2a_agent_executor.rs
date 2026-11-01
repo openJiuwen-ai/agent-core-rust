@@ -321,8 +321,8 @@ mod tests {
         use crate::duplexagent::agent_registry::{register_duplex_react_agent, remove_duplex_react_agent};
         use crate::duplexagent::duplex_react_agent::DuplexReActAgent;
         use crate::duplexagent::react::react_runtime_config::ReactRuntimeConfig;
-        use crate::single_agent::agent_card::AgentCard;
-        use crate::single_agent::react_agent_config::ReActAgentConfig;
+        use crate::agent_base::agent_card::AgentCard;
+        use crate::agent_base::react_config::ReActAgentConfig;
         use std::sync::Arc;
 
         let mut rc = ReActAgentConfig::new();

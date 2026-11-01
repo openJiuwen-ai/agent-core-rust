@@ -34,7 +34,7 @@
 //!
 //! 1. **多重继承 → 字段内嵌**：`CommunicableAgent` 是字段 [`SupervisorAgent::comm`]，
 //!    `ReActAgent` 是字段 [`SupervisorAgent::inner`]；运行时包装器靠
-//!    [`BaseAgent::mixin_state_mut`](crate::single_agent::BaseAgent::mixin_state_mut)
+//!    [`BaseAgent::mixin_state_mut`](crate::agent_base::base_agent::BaseAgent::mixin_state_mut)
 //!    拿到 `comm` 去 `bind_runtime`（与 M18 的 `ContainerAgent` 同一套约定）。
 //! 2. **"换掉能力管理器" → 加法缝 + 指到 `base`**：Python 的
 //!    `self._ability_manager` 是**唯一的**那个管理器，所以
@@ -59,7 +59,7 @@
 //!    校验照留（`AGENT_TEAM_CREATE_RUNTIME_ERROR` / 132001，Python 同码）。
 //! 6. **多一个 [`SupervisorAgent::build`]**：Python 的 provider 返回具体类型，
 //!    测试能白盒翻出 `_ability_manager`；Rust 的
-//!    [`AgentFactory`](crate::single_agent::base::AgentFactory) 返回
+//!    [`AgentFactory`](crate::agent_base::base_agent::AgentFactory) 返回
 //!    `Box<dyn BaseAgent>`，类型被抹掉，白盒检查无从下手。故把 `create` 的
 //!    provider 体抽成公开的 [`SupervisorAgent::build`]（同一份代码，`create` 只是
 //!    把它包进闭包），测试对具体实例做检查。
@@ -83,14 +83,14 @@ use crate::multi_agent::team_runtime::CommunicableAgent;
 use crate::multi_agent::teams::hierarchical_msgbus::p2p_ability_manager::P2PAbilityManager;
 use crate::session::stream::OutputSchema;
 use crate::session::Session;
-use crate::single_agent::ability::{AddAbilityResult, BaseAbilityManager};
-use crate::single_agent::agent_callback_manager::{AgentCallback, AgentCallbackManager};
-use crate::single_agent::agent_card::AgentCard;
-use crate::single_agent::base::{AgentFactory, BaseAgent};
-use crate::single_agent::prompt_builder::SystemPromptBuilder;
-use crate::single_agent::rail::{AgentCallbackContext, AgentCallbackEvent, AgentRail};
+use crate::agent_base::ability::{AddAbilityResult, BaseAbilityManager};
+use crate::agent_base::agent_callback_manager::{AgentCallback, AgentCallbackManager};
+use crate::agent_base::agent_card::AgentCard;
+use crate::agent_base::base_agent::{AgentFactory, BaseAgent};
+use crate::agent_base::prompt_builder::SystemPromptBuilder;
+use crate::agent_base::rail::{AgentCallbackContext, AgentCallbackEvent, AgentRail};
 use crate::single_agent::react_agent::ReActAgent;
-use crate::single_agent::react_agent_config::ReActAgentConfig;
+use crate::agent_base::react_config::ReActAgentConfig;
 use crate::skills::GitHubTree;
 
 /// Python `create` 的 `max_iterations` 缺省（5）。
@@ -455,7 +455,7 @@ mod tests {
 
     use crate::multi_agent::team_runtime::CommunicableAgent;
     use crate::session::session::Session;
-    use crate::single_agent::ability::AbilityManager;
+    use crate::agent_base::ability::AbilityManager;
 
     // ---- 夹具（Python `_sv_card` / `_sub_card` / `_mock_llm_configs`）----
 

@@ -86,8 +86,8 @@ use crate::multi_agent::teams::utils::{
 use crate::multi_agent_bridge::team_metadata;
 use crate::session::stream::OutputSchema;
 use crate::session::TeamSession;
-use crate::single_agent::agent_card::AgentCard;
-use crate::single_agent::base::AgentFactory;
+use crate::agent_base::agent_card::AgentCard;
+use crate::agent_base::base_agent::AgentFactory;
 
 /// 消息总线式分层团队（Python `HierarchicalTeam`）。
 pub struct HierarchicalTeam {

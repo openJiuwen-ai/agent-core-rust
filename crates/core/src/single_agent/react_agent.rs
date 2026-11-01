@@ -12,16 +12,16 @@ use crate::models::message::{AssistantMessage, BaseMessage, ToolMessage};
 use crate::models::model::Model;
 use crate::session::session::{create_agent_session, Session};
 use crate::session::stream::OutputSchema;
-use crate::single_agent::ability::{AbilityManager, BaseAbilityManager, ToolRegistrationState};
-use crate::single_agent::agent_callback_manager::{AgentCallback, AgentCallbackManager};
-use crate::single_agent::agent_card::AgentCard;
-use crate::single_agent::base::BaseAgent;
-use crate::single_agent::prompt_builder::{PromptSection, SystemPromptBuilder};
-use crate::single_agent::rail::{
+use crate::agent_base::ability::{AbilityManager, BaseAbilityManager, ToolRegistrationState};
+use crate::agent_base::agent_callback_manager::{AgentCallback, AgentCallbackManager};
+use crate::agent_base::agent_card::AgentCard;
+use crate::agent_base::base_agent::BaseAgent;
+use crate::agent_base::prompt_builder::{PromptSection, SystemPromptBuilder};
+use crate::agent_base::rail::{
     AgentCallbackContext, AgentCallbackEvent, AgentCallbackFirer, AgentRail, InvocationContext,
     InvokeInputs, ModelCallInputs,
 };
-use crate::single_agent::react_agent_config::ReActAgentConfig;
+use crate::agent_base::react_config::ReActAgentConfig;
 use crate::skills::{GitHubTree, SkillUtil};
 use crate::tools::tool_info::ToolInfo;
 
@@ -118,7 +118,7 @@ pub struct ReActAgent {
     tool_dispatch: Option<Box<dyn AbilityManager>>,
 }
 
-impl crate::single_agent::rail::AgentRef for ReActAgent {}
+impl crate::agent_base::rail::AgentRef for ReActAgent {}
 
 impl ReActAgent {
     pub fn new(card: AgentCard) -> Self {
@@ -254,7 +254,7 @@ impl ReActAgent {
             .join("\n\n");
 
         self.prompt_builder = SystemPromptBuilder::with_language_mode(
-            crate::single_agent::prompt_builder::DEFAULT_LANGUAGE,
+            crate::agent_base::prompt_builder::DEFAULT_LANGUAGE,
             &self.config.prompt_mode,
         );
         self.prompt_builder.add_section(PromptSection::single(
@@ -482,7 +482,7 @@ impl ReActAgent {
             // Drain a model-call rail's write-back force-finish (rails receive
             // `&ctx` and cannot request one directly — see
             // [`rail_writeback::stash_model_call_force_finish`]).
-            crate::single_agent::rail_writeback::apply_model_call_force_finish(ctx);
+            crate::agent_base::rail_writeback::apply_model_call_force_finish(ctx);
             if ctx.has_force_finish_request() {
                 Self::fire_after_model(ctx, firer).await?;
                 return Ok(None); // Skipped (force-finish before body).
@@ -629,7 +629,7 @@ impl ReActAgent {
                 .await?;
             // Drain a model-call rail's write-back force-finish (see
             // `railed_model_call`).
-            crate::single_agent::rail_writeback::apply_model_call_force_finish(ctx);
+            crate::agent_base::rail_writeback::apply_model_call_force_finish(ctx);
             if ctx.has_force_finish_request() {
                 Self::fire_after_model(ctx, firer).await?;
                 return Ok(None);
@@ -1835,7 +1835,7 @@ impl ReActAgent {
     fn unregister_drained_rail_by_key(&mut self, key: usize) {
         let removed = self.callback_manager.unregister_rail_by_key(key);
         if let Some(mut rail) = removed {
-            rail.uninit(self as &dyn crate::single_agent::rail::AgentRef);
+            rail.uninit(self as &dyn crate::agent_base::rail::AgentRef);
             self.restore_rail_resources(key);
         }
     }
@@ -2246,7 +2246,7 @@ impl BaseAgent for ReActAgent {
         };
         // `init` receives the agent as an opaque `AgentRef` (Java: `init(Object
         // agent)`). ReActAgent implements the empty AgentRef marker trait.
-        rail.init(self as &dyn crate::single_agent::rail::AgentRef);
+        rail.init(self as &dyn crate::agent_base::rail::AgentRef);
         let tool_cards = rail.tools();
         let tool_instances = rail.tool_instances();
         let prompt_sections = rail.prompt_sections();
@@ -2363,8 +2363,8 @@ mod tests {
     use super::*;
     use crate::models::client::BaseModelClient;
     use crate::models::model_request_config::ModelClientConfig;
-    use crate::single_agent::prompt_builder::PromptSection;
-    use crate::single_agent::rail::SteeringQueue;
+    use crate::agent_base::prompt_builder::PromptSection;
+    use crate::agent_base::rail::SteeringQueue;
     use crate::tools::tool_card::ToolCard;
     use std::sync::{Arc, Mutex};
 
@@ -2583,14 +2583,14 @@ mod tests {
         agent.register_rail(second_rail).await.unwrap();
 
         let first_card = match agent.ability_manager().get_ability("shared").unwrap() {
-            crate::single_agent::ability::Ability::Tool(card) => card,
+            crate::agent_base::ability::Ability::Tool(card) => card,
             other => panic!("expected tool card, got {other:?}"),
         };
         assert_eq!(first_card.id(), "first");
 
         agent.unregister_rail_by_key(first_key).await.unwrap();
         let remaining_card = match agent.ability_manager().get_ability("shared").unwrap() {
-            crate::single_agent::ability::Ability::Tool(card) => card,
+            crate::agent_base::ability::Ability::Tool(card) => card,
             other => panic!("expected tool card, got {other:?}"),
         };
         assert_eq!(remaining_card.id(), "second");
@@ -2652,7 +2652,7 @@ mod tests {
 
         agent.unregister_rail_by_key(first_key).await.unwrap();
         let remaining_card = match agent.ability_manager().get_ability("shared").unwrap() {
-            crate::single_agent::ability::Ability::Tool(card) => card,
+            crate::agent_base::ability::Ability::Tool(card) => card,
             other => panic!("expected tool card, got {other:?}"),
         };
         assert_eq!(remaining_card.id(), "card-only");
@@ -3367,7 +3367,7 @@ mod tests {
 
     #[test]
     fn model_call_force_finish_stash_drains_onto_ctx() {
-        use crate::single_agent::rail_writeback;
+        use crate::agent_base::rail_writeback;
         let mut ctx = AgentCallbackContext::new();
         assert!(!ctx.has_force_finish_request());
         rail_writeback::stash_model_call_force_finish(serde_json::json!({

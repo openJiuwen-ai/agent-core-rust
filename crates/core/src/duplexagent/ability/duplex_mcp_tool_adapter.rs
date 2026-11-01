@@ -34,12 +34,12 @@ use crate::tools::tool_info::ToolInfo;
 use crate::common::TagMatchStrategy;
 use crate::session::agent_session::TaskScopedAgentSessionApi;
 use crate::session::session::Session;
-use crate::single_agent::ability::{
+use crate::agent_base::ability::{
     parse_tool_args, Ability, AbilityManager, BaseAbilityManager, ToolExecutionEntry,
 };
-use crate::single_agent::ability_execution_error::AbilityExecutionError;
-use crate::single_agent::interrupt::ToolInterruptError;
-use crate::single_agent::rail::AgentCallbackContext;
+use crate::agent_base::ability_execution_error::AbilityExecutionError;
+use crate::agent_base::interrupt::ToolInterruptError;
+use crate::agent_base::rail::AgentCallbackContext;
 
 use super::tool_call_json_support::build_tool_message_content;
 
@@ -121,7 +121,7 @@ impl DuplexMcpToolAdapter {
         }
         if let Some(ctx) = ctx {
             if let Ok(inputs) = serde_json::from_value::<
-                crate::single_agent::rail::ToolCallInputsWithMeta,
+                crate::agent_base::rail::ToolCallInputsWithMeta,
             >(ctx.inputs.clone())
             {
                 if let Some(req) = inputs.tool_request_meta {

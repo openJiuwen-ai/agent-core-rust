@@ -22,7 +22,7 @@ use crate::context::context_engine::ContextEngine;
 use crate::duplexagent::schema::background_delegation_completion_payload::BackgroundDelegationCompletionPayload;
 use crate::duplexagent::schema::InFlightDelegationKeys;
 use crate::models::message::BaseMessage;
-use crate::single_agent::rail::{AgentCallbackContext, AgentRail};
+use crate::agent_base::rail::{AgentCallbackContext, AgentRail};
 
 /// One real tool result that arrived after its synthetic placeholder.
 #[derive(Debug, Clone)]
@@ -299,7 +299,7 @@ impl AgentRail for LateToolResultMergeRail {
         // Current model call.
         let mut inputs = ctx.inputs.clone();
         inputs["messages"] = Value::Array(messages.clone());
-        crate::single_agent::rail_writeback::stash_inputs(inputs);
+        crate::agent_base::rail_writeback::stash_inputs(inputs);
         // Live transcript: patch the *live* context (not the model-call view,
         // which may carry ephemeral rows) so subsequent calls and the
         // committed history see the real T, not the placeholder.
@@ -319,7 +319,7 @@ impl AgentRail for LateToolResultMergeRail {
                         apply_late_result(&mut live_messages, entry) == LateResultApply::Patched;
                 }
                 if changed {
-                    crate::single_agent::rail_writeback::stash_context_messages(Value::Array(
+                    crate::agent_base::rail_writeback::stash_context_messages(Value::Array(
                         live_messages,
                     ));
                 }
@@ -926,11 +926,11 @@ mod tests {
         let task_id = format!("rail-task-{}", uuid::Uuid::new_v4());
         let written = crate::common::llm_task_scope::bind_scope(Some(task_id), async {
             rail.before_model_call(&ctx).await;
-            let written = crate::single_agent::rail_writeback::take_context_messages();
+            let written = crate::agent_base::rail_writeback::take_context_messages();
             // Drain the sibling inputs writeback so it cannot leak into another
             // test on this thread.
             let mut drain = AgentCallbackContext::default();
-            crate::single_agent::rail_writeback::apply_pending_inputs(&mut drain);
+            crate::agent_base::rail_writeback::apply_pending_inputs(&mut drain);
             written
         })
         .await;
@@ -991,9 +991,9 @@ mod tests {
         let task_id = format!("rail-engine-task-{}", uuid::Uuid::new_v4());
         let written = crate::common::llm_task_scope::bind_scope(Some(task_id), async {
             rail.before_model_call(&ctx).await;
-            let written = crate::single_agent::rail_writeback::take_context_messages();
+            let written = crate::agent_base::rail_writeback::take_context_messages();
             let mut drain = AgentCallbackContext::default();
-            crate::single_agent::rail_writeback::apply_pending_inputs(&mut drain);
+            crate::agent_base::rail_writeback::apply_pending_inputs(&mut drain);
             written
         })
         .await;
@@ -1047,8 +1047,8 @@ mod tests {
             };
             rail.before_model_call(&ctx).await;
             let mut drain = AgentCallbackContext::default();
-            crate::single_agent::rail_writeback::apply_pending_inputs(&mut drain);
-            let _ = crate::single_agent::rail_writeback::take_context_messages();
+            crate::agent_base::rail_writeback::apply_pending_inputs(&mut drain);
+            let _ = crate::agent_base::rail_writeback::take_context_messages();
 
             // Second model call: the superseded turn's force-finish committed
             // its answer right after the merged T.
@@ -1076,7 +1076,7 @@ mod tests {
             };
             rail.before_model_call(&ctx2).await;
             let written =
-                crate::single_agent::rail_writeback::take_context_messages().expect("writeback");
+                crate::agent_base::rail_writeback::take_context_messages().expect("writeback");
             let messages = written.as_array().expect("array");
             assert!(
                 !messages.iter().any(|message| {
@@ -1087,7 +1087,7 @@ mod tests {
                 "undelivered answer must be dropped: {messages:?}"
             );
             let mut drain = AgentCallbackContext::default();
-            crate::single_agent::rail_writeback::apply_pending_inputs(&mut drain);
+            crate::agent_base::rail_writeback::apply_pending_inputs(&mut drain);
         })
         .await;
         LateToolResultStore::clear_session(session.session_id());

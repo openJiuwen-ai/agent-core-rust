@@ -1,9 +1,9 @@
 //! Session reference contract consumed by the rail subsystem.
 //!
 //! The trait lives here in `session` because its downcast target
-//! ([`AgentSessionApi`]) is session-domain; `single_agent::rail` re-exports it
+//! ([`AgentSessionApi`]) is session-domain; `agent_base::rail` re-exports it
 //! so the rail seam (`AgentCallbackContext.session`) and external consumers
-//! keep their paths (2026-09-30, moved from `single_agent::rail`).
+//! keep their paths (2026-09-30, moved from `agent_base::rail`).
 
 /// Opaque session reference. Java holds `Session session`. Abstracted so
 /// the rail subsystem cargo-tests without a real `Session`.

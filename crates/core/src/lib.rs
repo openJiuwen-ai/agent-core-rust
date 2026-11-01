@@ -11,8 +11,11 @@
 //!    （进程级团队端口：跑 agent + 触发 team 事件，同样安装自
 //!    `Runner::global()`）
 //! 2. 领域私有层：`context`（`context.rs` 门面文件 + `context/` 内部树，
-//!    子模块 `pub(crate)`，见该文件的模块注释）/ `single_agent`（经
-//!    `agents` 门面）/ `session`（原 `foundation` 已物理并入顶层
+//!    子模块 `pub(crate)`，见该文件的模块注释）/ `agent_base`（所有 agent
+//!    共用的契约与底座：`BaseAgent`、`AgentCard`、能力/回调管理、提示词、
+//!    中断、`ReActConfig`、通用 rail 契约与写回通道；经 `agents` 门面）/
+//!    `react_agent`（ReAct 实现 + 运行时，原 `single_agent`）/ `session`（原
+//!    `foundation` 已物理并入顶层
 //!    `models` / `tools` 门面，见《jiuwen-core-foundation拆解-方案与计划》；
 //!    原 `session/checkpointer` 已物理并入 `store/checkpoint`）/
 //!    `memory`（长期 / 图谱 / 文件型三块平行记忆引擎，互不依赖；
@@ -28,6 +31,10 @@
 //!    `global_resource_registry`，读会话走 `session`；cfg(test) 除外）。
 
 pub mod a2a;
+// —— 2026-11-01（C04）：所有 agent 共用的契约与底座（原 `single_agent` 的 base
+//    子模块一族）独立成 `agent_base`；与 `react_agent` / `controller_agent` /
+//    `duplexagent` 并列、无反向依赖。对外仍只经 `agents::*`。 ——
+mod agent_base;
 pub mod common;
 /// Public context facade — the only external access to the context engine
 /// tree (`context/`, `pub(crate)` submodules).
@@ -37,8 +44,8 @@ pub mod controller;
 //    `single_agent` 的 ReAct 实现无共享；对外仍只经 `agents::ControllerAgent`。 ——
 mod controller_agent;
 // —— 分层 feature 刀（§3.1）：`duplexagent` 整模块随 `duplex_agent` 刀出图。
-//    provider 侧 `single_agent::rail::AgentRef::as_duplex_host_agent` 的定义/override
-//    同行门控（E 批 2026-10-10 落，见 `single_agent/rail/mod.rs`）；`duplexagent/`
+//    provider 侧 `agent_base::rail::AgentRef::as_duplex_host_agent` 的定义/override
+//    同行门控（E 批 2026-10-10 落，见 `agent_base/rail/mod.rs`）；`duplexagent/`
 //    内 9 个调用点随本行消失，无需各自 cfg。关刀后 a2a/server 的宿主执行器一族
 //    也随之出图（`a2a_server` 声明式闭包带本刀）。 ——
 #[cfg(feature = "duplex_agent")]
@@ -69,7 +76,7 @@ pub mod multi_agent;
 //    ——安装自 `Runner::global()`，消费方只有 multi_agent 与 runner（皆 crate 内）。 ——
 pub(crate) mod multi_agent_bridge;
 // —— 2026-10-11（C05 门面收窄）：`operator` 整模块转 `pub(crate)`，对外零项
-//    （实测零 in-scope 外部消费方；crate 内唯一消费者是 `single_agent/ability.rs`）。
+//    （实测零 in-scope 外部消费方；crate 内唯一消费者是 `agent_base/ability.rs`）。
 //    子模块的 `pub mod` 与 crate 内深路径全部不变。 ——
 pub(crate) mod operator;
 // —— 分层 feature 刀（§3.1）：`plugin` 是宿主侧动态库插件管理器，唯一 crate 内消费方

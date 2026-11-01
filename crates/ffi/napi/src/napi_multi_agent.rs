@@ -176,7 +176,7 @@ use crate::napi_error_codes::{
 // 团队成员提供者（= core `AgentFactory`）
 // ============================================================
 
-/// 与 core `single_agent::base::AgentFactory` **同形**的类型别名（别名是透明的，故
+/// 与 core `agent_base::base_agent::AgentFactory` **同形**的类型别名（别名是透明的，故
 /// `SupervisorAgent::create` 的返回值可直接落进这里）。napi 侧能写出这个类型表达式，
 /// 是因为 `agents::BaseAgent` 可命名。
 pub(crate) type Provider = Arc<dyn Fn() -> Box<dyn BaseAgent> + Send + Sync>;

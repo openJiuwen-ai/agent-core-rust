@@ -38,9 +38,9 @@ use crate::remote_agent_access::{
 };
 use crate::session::session::Session;
 use crate::session::session_api::SessionApi;
-use crate::single_agent::ability::{parse_tool_args, ToolExecutionEntry};
-use crate::single_agent::ability_execution_error::AbilityExecutionError;
-use crate::single_agent::rail::SessionRef;
+use crate::agent_base::ability::{parse_tool_args, ToolExecutionEntry};
+use crate::agent_base::ability_execution_error::AbilityExecutionError;
+use crate::agent_base::rail::SessionRef;
 
 /// Fill missing remote-agent tool args that Java rails normally inject before
 /// dispatch (`DemoRemoteAgentArgsRail` subtask→query / `deviceId`,

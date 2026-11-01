@@ -175,7 +175,7 @@ pub fn remove_duplex_react_agent(id: &str) -> bool {
 mod tests {
     use super::*;
     use crate::controller::config::ControllerConfig;
-    use crate::single_agent::agent_card::AgentCard;
+    use crate::agent_base::agent_card::AgentCard;
 
     #[test]
     fn react_agent_registry_roundtrip() {

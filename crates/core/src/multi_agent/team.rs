@@ -35,7 +35,7 @@
 //! 4. **抽象方法的 Rust 形状**：`invoke` 收 `&mut self` + `Option<Arc<TeamSession>>`
 //!    （Python 注解的是 `session.agent_team.Session`，Rust 侧叫
 //!    [`TeamSession`]）；`stream` 照
-//!    [`BaseAgent::stream`](crate::single_agent::base::BaseAgent::stream) 写成
+//!    [`BaseAgent::stream`](crate::agent_base::base_agent::BaseAgent::stream) 写成
 //!    `self: Box<Self>` + `Pin<Box<dyn Stream<Item = Value> + Send>>`（Python 是
 //!    `AsyncIterator[Any]`）。
 //! 5. **`Union[str, AgentCard]` → [`AgentRef`]**：Rust 无联合类型，删除入口提成
@@ -64,8 +64,8 @@ use crate::multi_agent::schema::TeamCard;
 use crate::multi_agent::team_runtime::message_bus::MessageBusConfig;
 use crate::multi_agent::team_runtime::team_runtime::{RuntimeConfig, TeamRuntime};
 use crate::session::agent_team::TeamSession;
-use crate::single_agent::agent_card::AgentCard;
-use crate::single_agent::base::AgentFactory;
+use crate::agent_base::agent_card::AgentCard;
+use crate::agent_base::base_agent::AgentFactory;
 
 /// 删除入口的两种形态（Python `Union[str, AgentCard]`，见差异 5）。
 #[derive(Debug, Clone, Copy)]

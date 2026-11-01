@@ -88,8 +88,8 @@ use crate::multi_agent::team_runtime::message_bus::{MessageBus, MessageBusConfig
 use crate::multi_agent::team_runtime::message_router::TeamSessionLookup;
 use crate::multi_agent_bridge::{self, TeamAgentExecutor, TeamEvents};
 use crate::session::agent_team::TeamSession;
-use crate::single_agent::agent_card::AgentCard;
-use crate::single_agent::base::{AgentFactory, BaseAgent};
+use crate::agent_base::agent_card::AgentCard;
+use crate::agent_base::base_agent::{AgentFactory, BaseAgent};
 
 /// `RuntimeConfig.team_id` 的缺省值（Python `team_runtime.py:37`）。
 const DEFAULT_TEAM_ID: &str = "default";
@@ -671,9 +671,9 @@ mod tests {
     use crate::session::agent_team::create_agent_team_session;
     use crate::session::session::Session;
     use crate::session::stream::OutputSchema;
-    use crate::single_agent::ability::BaseAbilityManager;
-    use crate::single_agent::prompt_builder::SystemPromptBuilder;
-    use crate::single_agent::rail::AgentRail;
+    use crate::agent_base::ability::BaseAbilityManager;
+    use crate::agent_base::prompt_builder::SystemPromptBuilder;
+    use crate::agent_base::rail::AgentRail;
 
     /// One recorded `run_agent` call. `session_*` / `source_team` come from the
     /// built session, which is how the two session paths are told apart

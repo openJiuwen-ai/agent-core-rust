@@ -11,7 +11,7 @@ use crate::controller::modules::event_queue::EventQueue;
 use crate::controller::modules::task_manager::AsyncTaskManager;
 use crate::controller::schema::controller_output::ControllerOutputChunk;
 use crate::session::session::Session;
-use crate::single_agent::ability::BaseAbilityManager;
+use crate::agent_base::ability::BaseAbilityManager;
 
 /// Dependencies injected into every TaskExecutor instance.
 pub struct TaskExecutorDependencies {
@@ -147,7 +147,7 @@ mod migrate_tests {
     use crate::controller::modules::task_manager::AsyncTaskManager;
     use crate::controller::schema::controller_output::ControllerOutputChunk;
     use crate::session::session::Session;
-    use crate::single_agent::ability::BaseAbilityManager;
+    use crate::agent_base::ability::BaseAbilityManager;
     use tokio::sync::Mutex;
 
     /// 最小可用的 TaskExecutor 依赖（测试用一次性构造）。

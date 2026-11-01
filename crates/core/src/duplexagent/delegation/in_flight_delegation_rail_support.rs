@@ -15,7 +15,7 @@
 //!
 //! [`RemoteAgentDelegationRail`]: crate::duplexagent::delegation::remote_agent_delegation_rail::RemoteAgentDelegationRail
 //! [`InFlightLocalToolInterruptRail`]: crate::duplexagent::delegation::in_flight_local_tool_interrupt_rail::InFlightLocalToolInterruptRail
-//! [`AgentCallbackContext`]: crate::single_agent::rail::AgentCallbackContext
+//! [`AgentCallbackContext`]: crate::agent_base::rail::AgentCallbackContext
 
 use serde_json::Value;
 
@@ -27,7 +27,7 @@ use crate::duplexagent::schema::background_delegation_handoff::BackgroundDelegat
 use crate::duplexagent::schema::in_flight_delegation_keys::InFlightDelegationKeys;
 use crate::duplexagent::schema::react_round_context as rrc;
 use crate::session::agent_session::AgentSessionApi;
-use crate::single_agent::rail::{AgentCallbackContext, AgentRef};
+use crate::agent_base::rail::{AgentCallbackContext, AgentRef};
 
 /// Whether a synthetic in-flight `T*A*` placeholder has already been committed
 /// for `call_id`. Mirrors Java

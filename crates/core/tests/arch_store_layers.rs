@@ -30,6 +30,7 @@ const FORBIDDEN_IN_STORE: &[&str] = &[
     "crate::controller",
     "crate::workflow",
     "crate::single_agent",
+    "crate::agent_base",
     "crate::agents",
     "crate::duplexagent",
     "crate::multi_agent",

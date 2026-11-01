@@ -73,9 +73,9 @@ use crate::graph::executable::GraphStream;
 use crate::session::node_session_api::NodeSessionApi;
 use crate::session::session::create_agent_session;
 use crate::session::stream::OutputSchema;
-use crate::single_agent::ability::BaseAbilityManager;
-use crate::single_agent::agent_card::AgentCard;
-use crate::single_agent::base::BaseAgent;
+use crate::agent_base::ability::BaseAbilityManager;
+use crate::agent_base::agent_card::AgentCard;
+use crate::agent_base::base_agent::BaseAgent;
 use crate::single_agent::react_agent::ReActAgent;
 use crate::workflow::components::component::ComponentExecutable;
 
@@ -303,7 +303,7 @@ mod tests {
 
     use crate::common::exception::{build_error, StatusCode};
     use crate::session::internal::NodeSession;
-    use crate::single_agent::ability::AbilityManager;
+    use crate::agent_base::ability::AbilityManager;
     use crate::tools::tool_card::ToolCard;
     use crate::workflow::components::condition::testing::mock_session;
 

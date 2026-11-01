@@ -25,7 +25,7 @@ use crate::duplexagent::ua::session_ua_gate::SessionUaGate;
 use crate::duplexagent::scheduler::parallel_event_queue::ParallelEventQueue;
 use crate::duplexagent::scheduler::scheduler_session_registry::SchedulerSessionRegistry;
 use crate::session::agent_session::TaskScopedAgentSessionApi;
-use crate::single_agent::agent_card::AgentCard;
+use crate::agent_base::agent_card::AgentCard;
 
 /// Mirrors Java inner `TaskLifecyclePublisher`.
 pub struct TaskLifecyclePublisher {

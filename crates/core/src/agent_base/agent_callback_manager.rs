@@ -51,7 +51,7 @@ use async_trait::async_trait;
 use tokio::sync::Mutex;
 
 use crate::common::exception::BaseError;
-use crate::single_agent::rail::{
+use crate::agent_base::rail::{
     AgentCallbackContext, AgentCallbackEvent, AgentCallbackFirer, AgentRail,
 };
 use std::future::Future;
@@ -389,8 +389,8 @@ impl AgentCallbackManager {
             };
             // Foreign rails stash mutations on a Java-side copy. Apply those
             // writes before the next callback observes the shared context.
-            crate::single_agent::rail_writeback::apply_pending_inputs(ctx);
-            crate::single_agent::rail_writeback::apply_pending_extra(ctx);
+            crate::agent_base::rail_writeback::apply_pending_inputs(ctx);
+            crate::agent_base::rail_writeback::apply_pending_extra(ctx);
             if let Err(error) = result {
                 ctx.callback_error.get_or_insert(error);
             }
@@ -464,7 +464,7 @@ impl AgentCallbackFirer for AgentCallbackManager {
 mod tests {
     use super::*;
     use crate::common::exception::{build_error, StatusCode};
-    use crate::single_agent::rail::{AgentCallbackContext, AgentCallbackEvent};
+    use crate::agent_base::rail::{AgentCallbackContext, AgentCallbackEvent};
     use async_trait::async_trait;
     use std::sync::atomic::{AtomicUsize, Ordering};
     use std::sync::Arc;

@@ -4,7 +4,7 @@
 //! 来历：2026-09-30 规则一修订把 `controller` 归入第 3 层后，规则检查命中
 //! `controller → single_agent` 上行 ×10（§5 #9）——它同时有反向的
 //! `single_agent → controller` ×7（下行，本就合法），构成**成对类型环**。该环由
-//! 上游 Java 包结构决定：`single_agent::agent_card::AgentCard`（Java
+//! 上游 Java 包结构决定：`agent_base::agent_card::AgentCard`（Java
 //! `singleagent.schema`）命名 `controller::task::TaskStatus`，而 `controller` 的
 //! 任务执行器就地**自建** `ReActAgent`/`ReActAgentConfig` 并读 `AgentCard` /
 //! `BaseAbilityManager`。2026-10-08（第二轮第 7 项）收编为**成对例外**：
@@ -23,7 +23,7 @@ const FORBIDDEN_IN_CONTROLLER: &[&str] = &[
     // 第 3 层同层：`controller` / `graph` / `operator` 三者平行、互不引用
     "crate::graph",
     "crate::operator",
-    // 第 4 层：`single_agent` 走下面的白名单例外，其余一律禁名
+    // 第 4 层：`agent_base` / `single_agent` 走下面的白名单例外，其余一律禁名
     "crate::duplexagent",
     "crate::multi_agent",
     "crate::workflow",
@@ -53,6 +53,11 @@ const SINGLE_AGENT_WHITELIST: &[&str] = &[
     "ReActAgent",
     "ReActAgentConfig",
 ];
+
+/// 白名单作用的第 4 层模块路径。2026-11-01（C04）底座从 `single_agent` 拆到
+/// `agent_base`，四型里的三个随之搬家 ⇒ 两条路径同受白名单约束；C05 把
+/// `single_agent` 改名 `react_agent` 后这里再换成新名。
+const AGENT_SIDE_MODULES: &[&str] = &["crate::single_agent", "crate::agent_base"];
 
 fn manifest() -> PathBuf {
     PathBuf::from(env!("CARGO_MANIFEST_DIR"))
@@ -119,11 +124,11 @@ fn controller_must_not_depend_on_upper_layers() {
                     violations.push(format!("{}:{lineno}: {}", file.display(), line.trim()));
                 }
             }
-            if line.contains("crate::single_agent")
+            if AGENT_SIDE_MODULES.iter().any(|m| line.contains(m))
                 && !SINGLE_AGENT_WHITELIST.iter().any(|t| line.contains(t))
             {
                 violations.push(format!(
-                    "{}:{lineno}: {}  <- single_agent 例外只到 {}",
+                    "{}:{lineno}: {}  <- agent 侧例外只到 {}",
                     file.display(),
                     line.trim(),
                     SINGLE_AGENT_WHITELIST.join(" / ")
@@ -169,10 +174,10 @@ fn the_scan_actually_covers_the_controller_module() {
 
     // 白名单四型必须覆盖实测的四条 `use` 路径（换行前的类型名）。
     for line in [
-        "use crate::single_agent::ability::BaseAbilityManager;",
-        "use crate::single_agent::agent_card::AgentCard;",
+        "use crate::agent_base::ability::BaseAbilityManager;",
+        "use crate::agent_base::agent_card::AgentCard;",
         "use crate::single_agent::react_agent::ReActAgent;",
-        "use crate::single_agent::react_agent_config::ReActAgentConfig;",
+        "use crate::agent_base::react_config::ReActAgentConfig;",
     ] {
         assert!(
             SINGLE_AGENT_WHITELIST.iter().any(|t| line.contains(t)),

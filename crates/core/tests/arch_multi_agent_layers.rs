@@ -16,11 +16,13 @@
 //! 4. 带内边的边界：`multi_agent/**` 可引用 `crate::single_agent` / `crate::agents`，
 //!    但不得横向引用 `crate::duplexagent`；反向（`single_agent` / `duplexagent`
 //!    引用 `crate::multi_agent`）同样禁止——即「带内只留一条边」。
-//! 5. （2026-10-10 新增门禁）`single_agent/**` 不得命名
-//!    `crate::duplexagent`——例外仅 `src/single_agent/rail/mod.rs` 整文件除名
+//! 5. （2026-10-10 新增门禁）agent 侧（`single_agent/**` + `agent_base/**` +
+//!    `controller_agent/**`）不得命名
+//!    `crate::duplexagent`——例外仅 `src/agent_base/rail/mod.rs` 整文件除名
 //!    （其中的 `AgentRef::as_duplex_host_agent` 随 `duplex` feature 门控，
 //!    粗口径扫描不剥 feature cfg）。
-//! 6. （2026-10-11 新增门禁）`single_agent/**` + `src/agents.rs`
+//! 6. （2026-10-11 新增门禁）agent 侧（`single_agent/**` + `agent_base/**` +
+//!    `controller_agent/**`）+ `src/agents.rs`
 //!    不得命名 `crate::remote_agent_access`——架构文档将该栈的消费方
 //!    收窄为两个（`duplexagent` 两半都取 / `runner/server_adapter` 只取 `dmq`
 //!    半边），`single_agent` 实测零命名并已从架构文档的允许依赖表移出；当前应零命中。
@@ -120,13 +122,17 @@ fn ports_must_not_depend_on_upper_layers() {
                     violations.push(format!("{rel}:{lineno}: {line}"));
                 }
             }
-            if line.contains("crate::single_agent") && !whitelist.iter().any(|t| line.contains(t)) {
-                let note = if whitelist.is_empty() {
-                    "本端口无 single_agent 例外".to_string()
-                } else {
-                    format!("single_agent 例外只到 {}", whitelist.join(" / "))
-                };
-                violations.push(format!("{rel}:{lineno}: {line}  <- {note}"));
+            // 2026-11-01（C04）：底座三型从 `single_agent` 搬到 `agent_base`，
+            // 两条路径同受白名单约束（C05 改名后再换新名）。
+            for module in ["crate::single_agent", "crate::agent_base"] {
+                if line.contains(module) && !whitelist.iter().any(|t| line.contains(t)) {
+                    let note = if whitelist.is_empty() {
+                        format!("本端口无 {module} 例外")
+                    } else {
+                        format!("{module} 例外只到 {}", whitelist.join(" / "))
+                    };
+                    violations.push(format!("{rel}:{lineno}: {line}  <- {note}"));
+                }
             }
         }
     }
@@ -175,7 +181,12 @@ fn multi_agent_must_not_reach_runner_or_duplexagent() {
 #[test]
 fn intra_band_edge_must_not_leak_backwards() {
     let mut files = Vec::new();
-    for dir in ["src/single_agent", "src/duplexagent"] {
+    for dir in [
+        "src/single_agent",
+        "src/agent_base",
+        "src/controller_agent",
+        "src/duplexagent",
+    ] {
         rust_files(&manifest().join(dir), &mut files);
     }
 
@@ -207,7 +218,8 @@ fn intra_band_edge_must_not_leak_backwards() {
 /// feature 门控」，本断言即那道边界。
 ///
 /// **例外为文件级**（与远程访问门禁中的文件级例外采用相同方式）：
-/// `src/single_agent/rail/mod.rs` 整文件除名——其中的
+/// `src/agent_base/rail/mod.rs`（原 `src/single_agent/rail/mod.rs`，C04 随底座搬家）
+/// 整文件除名——其中的
 /// `AgentRef::as_duplex_host_agent` 及其唯一 override 随
 /// `#[cfg(feature = "duplex_agent")]` 门控，而 `code_lines()` 只截 `#[cfg(test)]`、
 /// 不剥 feature cfg。已知粗糙面：该文件内其余位置若出现 `crate::duplexagent`
@@ -216,10 +228,13 @@ fn intra_band_edge_must_not_leak_backwards() {
 #[test]
 fn single_agent_must_not_name_duplexagent() {
     /// 例外：`AgentRef::as_duplex_host_agent` 的声明所在文件（见上）。
-    const EXCEPTED: &[&str] = &["src/single_agent/rail/mod.rs"];
+    /// 2026-11-01（C04）：rail 随底座搬到 `agent_base/rail/`，例外路径同步。
+    const EXCEPTED: &[&str] = &["src/agent_base/rail/mod.rs"];
 
     let mut files = Vec::new();
-    rust_files(&manifest().join("src/single_agent"), &mut files);
+    for dir in ["src/single_agent", "src/agent_base", "src/controller_agent"] {
+        rust_files(&manifest().join(dir), &mut files);
+    }
 
     // 扫描面自检：目录若被搬走或改名，本断言不得静默通过——按**名字**锚定
     // 两个关键文件（E 批的主战场 `rail_writeback.rs` 与例外文件 `rail/mod.rs`），
@@ -234,8 +249,8 @@ fn single_agent_must_not_name_duplexagent() {
         })
         .collect();
     for anchor in [
-        "src/single_agent/rail_writeback.rs",
-        "src/single_agent/rail/mod.rs",
+        "src/agent_base/rail_writeback.rs",
+        "src/agent_base/rail/mod.rs",
     ] {
         assert!(
             rels.iter().any(|r| r == anchor),
@@ -286,8 +301,10 @@ fn single_agent_must_not_name_duplexagent() {
 #[test]
 fn single_agent_must_not_name_remote_agent_access() {
     let mut files = Vec::new();
-    rust_files(&manifest().join("src/single_agent"), &mut files);
-    // 门面文件是 `single_agent` 的对外别名，一并纳入扫描面。
+    for dir in ["src/single_agent", "src/agent_base", "src/controller_agent"] {
+        rust_files(&manifest().join(dir), &mut files);
+    }
+    // 门面文件是 agent 侧的对外别名，一并纳入扫描面。
     let facade = manifest().join("src/agents.rs");
     if facade.exists() {
         files.push(facade);
@@ -305,8 +322,8 @@ fn single_agent_must_not_name_remote_agent_access() {
         })
         .collect();
     for anchor in [
-        "src/single_agent/ability.rs",
-        "src/single_agent/base.rs",
+        "src/agent_base/ability.rs",
+        "src/agent_base/base_agent.rs",
         "src/agents.rs",
     ] {
         assert!(
@@ -355,6 +372,7 @@ fn agent_team_session_must_not_depend_on_upper_layers() {
         for forbidden in [
             "crate::controller",
             "crate::single_agent",
+            "crate::agent_base",
             "crate::duplexagent",
             "crate::multi_agent",
             "crate::runner",

@@ -759,7 +759,7 @@ impl ReactRuntime {
             }
         }
         let _active = Active(&self.active);
-        crate::single_agent::rail_writeback::bind_task_scope(
+        crate::agent_base::rail_writeback::bind_task_scope(
             Some(serde_json::to_string(&self.context.identity).unwrap()),
             guard.drive(&self.context, self.drive(guard.clone(), s)),
         )
