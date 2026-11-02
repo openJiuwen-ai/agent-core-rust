@@ -31,12 +31,6 @@ OpenJiuwen Rust 提供可插拔的 **Context Engine** 与 **Tool Search** 能力
 
 在仓库根目录执行：
 
-```powershell
-.\build-plugin.ps1 -Run
-```
-
-或手动：
-
 ```bash
 # 1. 预编译 external 插件（release cdylib，供 dlopen）
 cargo build --release -p other_ctx -p jiuwen_search
@@ -57,7 +51,6 @@ cargo run --release -p openjiuwen-core --example plugin_demo -- .
 jiuwen-rust/
 ├── plugin.json                 # 安装清单：系统安装了哪些插件
 ├── .openjiuwen.json            # 运行时选择：当前启用哪个 alias
-├── build-plugin.ps1            # 一键构建 external 插件并可选运行 demo
 ├── plugins/
 │   ├── context_engine/
 │   │   ├── other/             # external cdylib（other_ctx）

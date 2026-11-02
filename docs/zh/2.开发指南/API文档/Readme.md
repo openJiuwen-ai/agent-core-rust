@@ -11,7 +11,7 @@
 | 使用方式 | 入口文档 | 适用读者 | 接口形式 |
 | --- | --- | --- | --- |
 | 原生 Rust | [core 模块 API](core.README.md) | 直接依赖 `openjiuwen-core` 的 Rust 应用开发者 | Rust 模块、结构体、trait、异步函数和 Stream |
-| 全量索引 | [OpenJiuwen Rust API 对外接口完整索引](<OpenJiuwen Rust API 对外接口完整索引.md>) | 需要按当前源码位置查找外部接口/数据结构的开发者 | `docs/api` 外部条目与长期记忆公开 API 补充（源码位置 + 说明） |
+| 接口统计 | [Rust API Excel（0.1.0）](rust-api-0.1.0.xlsx) | 需要查找接口名称、定义文件及模块统计的开发者 | 源码文本近似统计，包含接口清单和三张统计表；不代替 API 兼容性检查 |
 | Java/JNI | [OpenJiuwen Rust API（JNI）文档](<OpenJiuwen Rust API (JNI) 文档.md>) | Java、Android 或其他 JVM 宿主开发者 | `com.openjiuwen.*` Java 类、公开方法及跨语言调用约定 |
 
 Rust 和 Java/JNI 文档描述同一个 Rust Core，但面向不同调用边界，接口名称、所有权模型和生命周期管理方式不能直接混用。
@@ -22,7 +22,7 @@ Rust 和 Java/JNI 文档描述同一个 Rust Core，但面向不同调用边界�
 
 ## 2. 模块导航
 
-原生 Rust 的模块 API 按当前 `openjiuwen-core` crate 门面组织在 `core/<模块>.README.md`（模块总览）和 `core/<模块>/`（具体接口页），模块列表和 feature 条件见[模块 API 索引](core.README.md)。旧版聚合文档已改为模块导航与路径迁移索引；Rust 接入代码应以模块页及当前 Rustdoc 为准。
+原生 Rust 的模块 API 按当前 `openjiuwen-core` crate 门面组织在 `core/<模块>.README.md`（模块总览）和 `core/<模块>/`（具体接口页），模块列表和 feature 条件见[模块 API 索引](core.README.md)。旧版聚合文档保留模块导航；Rust 接入代码应以模块页及当前 Rustdoc 为准。
 
 | 模块 | 主要能力 | 推荐查阅位置 |
 | --- | --- | --- |
@@ -46,7 +46,7 @@ Rust 和 Java/JNI 文档描述同一个 Rust Core，但面向不同调用边界�
 1. 阅读 [core 总览](core.README.md)，确认公开模块、导入路径和所需 feature。
 2. 进入 `core/<模块>.README.md`，按类型、trait 或子模块选择具体接口页。
 3. 在接口页查阅签名、参数、返回值、默认行为和示例。
-4. 按 [Runner](core/runner/runner.md)、[ResourceMgr](core/runner/resource_manager/resource_manager.md) 和 [Agents](core/agents.README.md) 完成运行装配；旧代码升级时参考 [路径迁移索引](<OpenJiuwen Rust API 文档.md#旧路径迁移>)。
+4. 按 [Runner](core/runner/runner.md)、[ResourceMgr](core/runner/resource_manager/resource_manager.md) 和 [Agents](core/agents.README.md) 完成运行装配。
 
 ### 3.2 Java/JNI 开发
 

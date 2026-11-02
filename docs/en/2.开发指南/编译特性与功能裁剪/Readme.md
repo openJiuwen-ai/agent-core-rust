@@ -1,6 +1,6 @@
 # Compilation Features and Capability Trimming
 
-This guide explains Cargo features in `openjiuwen-core`, preset tiers, actual compilation boundaries, and feature selection for language bindings. [中文](../../../zh/2.开发指南/编译特性与功能裁剪/Readme.md)
+This guide explains Cargo features in `openjiuwen-core`, preset tiers, and main dependencies. [中文](../../../zh/2.开发指南/编译特性与功能裁剪/Readme.md)
 
 ## 1. First-level and second-level features
 
@@ -19,7 +19,7 @@ There are currently 52 declared features. First-level and second-level describe 
 
 ### 1.2 Feature and tier matrix
 
-This table applies to **Rust core built on its own with default features disabled**. `Yes` means the feature on that row is enabled directly or transitively by the tier. When a second-level feature is listed, that is the feature being checked; the first-level column only identifies its group. `—` means the feature is not enabled, which does not necessarily remove its entire module; see chapter 3 for compilation boundaries.
+This table applies to **Rust core built on its own with default features disabled**. `Yes` means the feature on that row is enabled directly or transitively by the tier. When a second-level feature is listed, that is the feature being checked; the first-level column only identifies its group. `—` means the feature is not enabled, which does not necessarily remove its entire module.
 
 | Layer / module | First-level feature | Second-level feature | Capability | L0 | L1 | L2 | FULL (default capabilities) |
 | --- | --- | --- | --- | :---: | :---: | :---: | :---: |
@@ -75,8 +75,6 @@ This table applies to **Rust core built on its own with default features disable
 | `global_resource_registry` | `react_agent`, `multi_agent` | Yes | Yes | Yes | Yes |
 | `multi_agent_bridge` | `multi_agent` | — | — | Yes | Yes |
 
-These names express internal dependencies and are normally enabled by application-facing features. `controller` gates its runtime while retaining shared data; modules associated with the other three support features are currently always compiled.
-
 ## 2. Capability combinations in `l0/l1/l2/full`
 
 | Tier | Composition | Main capabilities | Selection criteria |
@@ -90,7 +88,7 @@ Core currently satisfies `l0 ⊆ l1 ⊆ l2 = full`. None of `l0/l1/l2/full` sele
 
 Cargo features are additive: enabling `l0` cannot disable an already-enabled `full`. Disable default features when trimming and check whether other consumers still request full capabilities. For example, building Python / JNI bindings that explicitly depend on core `full` can expand the effective core feature set.
 
-## 3. Dependencies and actual compilation boundaries
+## 3. Dependencies
 
 ### 3.1 Main automatic dependencies
 
@@ -113,115 +111,3 @@ Beyond the four aggregates, the following dependencies affect combined capabilit
 | `store-sqlite` / `store-redis` | `store-core`, plus `dep:rusqlite` / `dep:redis` respectively | Adds the corresponding database dependency |
 | `memory-lite` | `memory-core`, `memory-longterm`, `dep:rusqlite` | Adds long-term memory and its own SQLite index; does not enable `store-sqlite` |
 | `memory-external-openjiuwen` | `memory-external`, `memory-longterm` | Adds the two engine surfaces needed by the OpenJiuwen memory adapter |
-
-### 3.2 What disabling a feature removes
-
-| Module / capability | Current compilation boundary | Result when disabled |
-| --- | --- | --- |
-| ReAct / Controller Agent / Duplex / Multi-Agent / Plugin | Implementation modules are gated by their corresponding features | Implementation is excluded; shared Agent foundations remain |
-| Workflow / graph execution | Both are gated by `workflow`; there is no separate `graph` feature | Workflow and graph execution modules are excluded together |
-| `models` / `tools` / `store` / `memory` | Facades are always compiled; providers, tools, backends, and engines use second-level gates | Foundational interfaces remain; unselected implementations are excluded |
-| `session` / `context` | Modules are currently always compiled | Disabling the corresponding feature does not remove the entire module |
-| `controller` | `task` / `schema` / `config` and their public data APIs are always compiled; `base` / `controller_access` / `modules` and their public runtime APIs require `controller` | Disabling it removes task execution, scheduling, task management, and event queues. Shared types such as `TaskStatus` remain available for base contracts such as `AgentResult`. `controller_agent` and `duplex_agent` automatically enable `controller`; standalone `react_agent` does not |
-| `ReactTaskExecutor` | Both its implementation and the `agents::ReactTaskExecutor` export require `react_agent` and `controller` together | Available when integrating with Controller task scheduling; direct ReActAgent calls do not require the adapter |
-| `operator` / resource registry / team bridge | Internal foundation modules are currently always compiled | Modules remain compiled when support feature names are not enabled |
-| `store-inmemory` / `*-core` | Foundational implementations and interfaces are currently always compiled | Foundational code remains even without these feature names |
-| Runner | Main entry is always compiled; MQ / server adapter uses `runner`, MCP uses `tools-mcp`, teams use `multi_agent` | Disabling `runner` does not remove the `Runner` type |
-| A2A | Common types are always compiled; SDK client uses `a2a_client`, server uses `a2a_server` | Disabling client / server features does not remove all common A2A code |
-| Remote Agent access | Shared client abstractions require `runner` or `a2a_remote`; A2A attachment and wrappers require `a2a_remote`, MQ uses `runner` | Selecting `a2a_client` alone provides the SDK client without remote Agent attachment |
-| Skills and Agent contracts | `skills` and `agent_base` are always compiled | There is no `tools-skill` or separate `agent_base` feature to disable |
-
-The external memory `PluginMemoryProvider` requires both `memory-external` and `plugin`. Compiled capabilities still require runtime configuration for models, databases, remote services, or plugins; features do not perform initialization.
-
-When migrating consumers that selected only `react_agent` or `l0/l1` but used `ReactTaskExecutor` or Controller runtime APIs, explicitly add `controller`. Default builds and `full` already include it; shared data APIs remain available.
-
-L0 retains non-optional core dependencies such as `reqwest` 0.12 and the A2A common-type dependency `a2a-lf`. Even an empty selection with `--no-default-features` retains foundational modules. Measure dependency counts, artifact size, and RSS on the same platform with matching toolchains and build options; they cannot be inferred directly from the matrix.
-
-## 4. Selecting features and building
-
-Run the following commands from the repository root in PowerShell / Bash with Rust 1.86+. They use the existing `Cargo.lock`; initial dependency downloads may require network access. Compilation checks do not require model keys or running databases.
-
-| Goal | Command |
-| --- | --- |
-| Default full build with a debug logging ceiling | `cargo build -p openjiuwen-core --locked --release` |
-| L0 with an info logging ceiling | `cargo build -p openjiuwen-core --locked --release --no-default-features --features l0,max_level_info` |
-| L1 with an info logging ceiling | `cargo build -p openjiuwen-core --locked --release --no-default-features --features l1,max_level_info` |
-| L2 with an info logging ceiling | `cargo build -p openjiuwen-core --locked --release --no-default-features --features l2,max_level_info` |
-| Full capabilities with an info logging ceiling | `cargo build -p openjiuwen-core --locked --release --no-default-features --features full,max_level_info` |
-| Standalone ReAct with the OpenAI client and local tools, without the Controller runtime | `cargo build -p openjiuwen-core --locked --release --no-default-features --features react_agent,models-openai,tools-local,max_level_info` |
-| ReAct with the Controller task adapter | `cargo build -p openjiuwen-core --locked --release --no-default-features --features react_agent,controller,models-openai,tools-local,max_level_info` |
-| L0 plus MCP | `cargo check -p openjiuwen-core --lib --locked --no-default-features --features l0,tools-mcp,max_level_info` |
-| L1 plus the OpenJiuwen memory adapter | `cargo check -p openjiuwen-core --lib --locked --no-default-features --features l1,memory-external-openjiuwen,max_level_info` |
-| Check only the always-compiled foundations | `cargo check -p openjiuwen-core --lib --locked --no-default-features` |
-| Inspect normal L0 dependencies | `cargo tree -p openjiuwen-core --locked --no-default-features --features l0 -e normal` |
-
-A Rust consumer can use this dependency fragment in its `Cargo.toml`. This example assumes the consumer is located at `crates/<consumer>/`:
-
-```toml
-[dependencies]
-openjiuwen-core = { path = "../core", default-features = false, features = ["l0", "tools-mcp", "max_level_info"] }
-```
-
-| Logging feature | Compile-time ceiling |
-| --- | --- |
-| `max_level_off` | Disable all logging |
-| `max_level_error` | error |
-| `max_level_warn` | warn |
-| `max_level_info` | info |
-| `max_level_debug` | debug; selected by the default entry |
-| `max_level_trace` | trace |
-
-Logging is independent of capability tiers. Select at most one `max_level_*` feature. Selecting none applies no ceiling through these features. `RUST_LOG` can adjust runtime filtering within the compile-time ceiling. Use `full` for all capabilities; `--all-features` would enable all six mutually exclusive logging options.
-
-## 5. Language binding differences
-
-### 5.1 Supported selections
-
-| Entry | Tier selection | Binding capability features | Current limits |
-| --- | --- | --- | --- |
-| Rust `openjiuwen-core` | `l0/l1/l2/full` | 16 first-level and 21 second-level features | Direct combinations follow dependency expansion and always-compiled boundaries |
-| C / C++ `openjiuwen-capi` | `l0/l1/l2/full` | `react_agent`, `tools`, `workflow`, `duplex_agent` | Defaults to `full`; switches cover existing C ABI capabilities |
-| HarmonyOS / ArkTS `openjiuwen-napi` | `l0/l1/l2/full` | `react_agent`, `controller_agent`, `models`, `tools`, `store`, `plugin`, `memory`, `workflow`, `runner`, `a2a_client`, `a2a_server`, `duplex_agent`, `multi_agent` | Defaults to `full`; binding interfaces and core capabilities have separate gates |
-| Python `openjiuwen-py` | Fixed core `full` | Logging features only | `--no-default-features` cannot remove core `full` explicitly requested by the dependency declaration |
-| Java / JNI `openjiuwen-jni` | Fixed core `full` | Logging features only | No binding-level `l0/l1/l2` selection currently exists |
-
-### 5.2 Binding tiers versus core tiers
-
-The table lists binding capability features; foundational interfaces are always compiled. Matching tier names do not imply identical APIs across languages.
-
-| Entry / tier | Enabled binding capability features | Effect on core |
-| --- | --- | --- |
-| C ABI `l0` | `react_agent` | core `l0` |
-| C ABI `l1` | `l0` set + `tools` | core `l1`, plus the `tools` aggregate |
-| C ABI `l2` | `l1` set + `workflow` | core `l2`, meaning full capabilities |
-| C ABI `full` | `react_agent`, `tools`, `workflow`, `duplex_agent` | core `full`; adds the binding-level `duplex_agent` interface compared with C ABI `l2` |
-| NAPI `l0` | No additional capability features; foundational binding interfaces remain | core `l0`; core ReAct support does not automatically enable the NAPI `react_agent` interface |
-| NAPI `l1` | `react_agent`, `controller_agent`, `models`, `tools`, `store` | core `l1` plus `controller_agent` and three aggregates; broader than selecting core `l1` alone |
-| NAPI `l2` | `l1` set + `a2a_server`, `duplex_agent`, `memory`, `workflow`, `multi_agent` | core `l2`; binding features `plugin`, `runner`, and `a2a_client` are not enabled |
-| NAPI `full` | All 13 binding capability features | core `full`; includes those three additional binding switches compared with NAPI `l2` |
-
-NAPI `tools` and `duplex_agent` enable the binding's `react_agent`; `runner` enables `react_agent` and `controller_agent`. NAPI `controller_agent` also enables core `react_agent` for its built-in ReAct task executor without enabling the binding's ReAct interface. Selecting only NAPI `react_agent` does not enable the Controller runtime. Use `l0,<capability>` as the starting combination when extending NAPI with one capability.
-
-| Check | Repository-root command (PowerShell / Bash) |
-| --- | --- |
-| C ABI L0 | `cargo check -p openjiuwen-capi --lib --locked --no-default-features --features l0,max_level_info` |
-| NAPI L1 | `cargo check -p openjiuwen-napi --lib --locked --no-default-features --features l1,max_level_info` |
-
-NAPI host checks validate Rust feature combinations. Building actual OHOS libraries, checking registration, and running on devices require the HarmonyOS SDK and target toolchain; see the [HarmonyOS integration and build guide (Chinese)](../../../zh/2.开发指南/基础功能/鸿蒙版本/集成与构建.md).
-
-## 6. Definition, maintenance, and verification
-
-This guide is maintained manually. Cargo does not read configuration from it, and it is not automatically generated from source. Executable definitions live in manifests; actual compilation boundaries live in Rust conditional compilation.
-
-| Content | Maintenance location / evidence |
-| --- | --- |
-| Core names, defaults, dependencies, and tiers | `[features]` in [`crates/core/Cargo.toml`](../../../../crates/core/Cargo.toml) |
-| Whole-module gates | `#[cfg(feature = "...")]` in [`crates/core/src/lib.rs`](../../../../crates/core/src/lib.rs) |
-| Second-level implementations and exports | [`models.rs`](../../../../crates/core/src/models.rs), [`tools.rs`](../../../../crates/core/src/tools.rs), [`store.rs`](../../../../crates/core/src/store.rs), [`memory.rs`](../../../../crates/core/src/memory.rs), and their submodules |
-| Binding capabilities and tiers | [`capi/Cargo.toml`](../../../../crates/ffi/capi/Cargo.toml), [`napi/Cargo.toml`](../../../../crates/ffi/napi/Cargo.toml), [`py/Cargo.toml`](../../../../crates/ffi/py/Cargo.toml), [`jni/Cargo.toml`](../../../../crates/ffi/jni/Cargo.toml) |
-| Architectural dependency constraints | [`docs/architecture/ARCHITECTURE.zh.md`](../../../architecture/ARCHITECTURE.zh.md) |
-| Core combination checks | [`feature-matrix.sh`](../../../../scripts/ci/feature-matrix.sh): `full` coverage, tiers, individual features, and FFI checks |
-| L0 dependency and resource checks | [`feature-gate-l0.sh`](../../../../scripts/ci/feature-gate-l0.sh): dependencies, size, and RSS; [`feature-gate-size.sh`](../../../../scripts/ci/feature-gate-size.sh): binding artifact size |
-| NAPI combinations and interface sets | [`napi-tiers.sh`](../../../../scripts/ci/napi-tiers.sh), [`surfaces.toml`](../../../../crates/ffi/napi/surfaces.toml) |
-
-Changes to feature names, defaults, dependencies, tiers, or actual `cfg` boundaries require corresponding Chinese / English documentation, binding, and example updates. Verify trimming with a package-specific `cargo check --lib --locked --no-default-features --features <combination>`. Tests and combined workspace builds can merge features requested by other consumers, so inspect the effective dependency graph separately. Full tests verify behavior and compatibility.
