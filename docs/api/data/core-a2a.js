@@ -6,7 +6,7 @@ const DOC_CORE_A2A = [
     module: '内部类',
     name: 'ModelContextRef（模型上下文引用协议）',
     method: '类型',
-    path: 'crates/core/src/single_agent/rail/mod.rs:253',
+    path: 'crates/core/src/agent_base/rail/agent_ref.rs:57',
     summary: '模型上下文引用 trait：rail 上下文里统一访问模型上下文的协议。',
     detail: '模型上下文引用协议（AgentCallbackContext.context 的元素）：\n'
       + 'rail 经它触达模型上下文面（消息 / 工具等）。',
@@ -65,7 +65,7 @@ const DOC_CORE_A2A = [
     module: '内部类',
     name: 'ReActAgent（单 agent ReAct 执行体）',
     method: '类型',
-    path: 'crates/core/src/single_agent/react_agent.rs:81',
+    path: 'crates/core/src/react_agent/react_agent.rs:85',
     summary: '单 agent ReAct 执行体（singleagent 侧；duplex 用 ReactLoop）。',
     detail: '单 agent ReAct 执行体（singleagent 侧）：\n'
       + 'callback_manager + 能力注册表 + ReAct 循环（duplex 侧对应 ReactLoop）。',
@@ -79,7 +79,7 @@ const DOC_CORE_A2A = [
     module: '内部类',
     name: 'ControllerAgent（单 agent Controller 执行体）',
     method: '类型',
-    path: 'crates/core/src/single_agent/controller_agent.rs:26',
+    path: 'crates/core/src/controller_agent/controller_agent.rs:26',
     summary: '单 agent Controller 执行体（BaseAgent 实现）：包装 Controller 的事件驱动执行。',
     detail: '单 agent Controller 执行体（singleagent 侧，BaseAgent 实现，agent_registry 的 controller 表元素）：\n'
       + '包装 Controller（Arc 共享）处理复杂事件驱动任务（任务调度 + 事件处理），nav / pc 等 agent 的基础。\n\n'
@@ -390,7 +390,7 @@ const DOC_CORE_A2A = [
       {
         text: '分类依据：模型流式响应的每个 chunk 自带字段——content（正文增量）/ reasoning_content（推理增量，带推理能力的模型 API 单独吐这个字段）/ usage / 错误。chunk 的类型是 AssistantMessageChunk（llm.stream 的流元素，models/chunk.rs:8）：content / reasoning_content / tool_calls / usage_metadata / finish_reason（最后一个 SSE chunk 携带，stop / tool_calls / length / content_filter）等 Option 字段。消费循环按「字段非空」决定发哪类 OutputSchema，不是本地猜测。llm_usage 每轮 LLM 调用只在流关闭后统一发一次（逐 chunk 发会重复计数 MODEL_CALL_END）。',
         links: { AssistantMessageChunk: 'type-assistant-message-chunk' },
-        code: '// single_agent/react_agent.rs:440-500（模型流消费循环节选）\nwhile let Some(chunk_result) = stream.next().await {\n    match chunk_result {\n        Ok(chunk) => {\n            if let Some(content) = &chunk.content {\n                session.write_stream(OutputSchema::llm_output(content)).await;\n            }\n            if let Some(rc) = &chunk.reasoning_content {\n                session.write_stream(OutputSchema::llm_reasoning(rc)).await;\n            }\n            accumulated.add(&chunk);\n        }\n        Err(e) => {\n            session.write_stream(OutputSchema::error(e.message())).await;\n            break;\n        }\n    }\n}\n// 流关闭后：usage 聚合统一发一次\nif let Some(usage) = &accumulated.usage_metadata {\n    session.write_stream(OutputSchema::llm_usage(usage)).await;\n}',
+        code: '// react_agent/react_agent.rs（模型流消费循环节选）\nwhile let Some(chunk_result) = stream.next().await {\n    match chunk_result {\n        Ok(chunk) => {\n            if let Some(content) = &chunk.content {\n                session.write_stream(OutputSchema::llm_output(content)).await;\n            }\n            if let Some(rc) = &chunk.reasoning_content {\n                session.write_stream(OutputSchema::llm_reasoning(rc)).await;\n            }\n            accumulated.add(&chunk);\n        }\n        Err(e) => {\n            session.write_stream(OutputSchema::error(e.message())).await;\n            break;\n        }\n    }\n}\n// 流关闭后：usage 聚合统一发一次\nif let Some(usage) = &accumulated.usage_metadata {\n    session.write_stream(OutputSchema::llm_usage(usage)).await;\n}',
       },
       {
         text: '其余构造器的调用点：\n**tool_call / tool_result**：react 循环执行工具时（react_agent.rs:750/771 与 :1020/1041）——模型决定调工具 → 发 tool_call；工具返回 → 发 tool_result；\n**answer**：轮次最终回答（react_agent.rs:960）；echo 演示（runner.rs:498）、测试（agent_session.rs:1125）；\n**new**：基础构造（各构造器内部）；\n**from_map**：跨语言/持久化帧还原（JNI StreamFrame 路径）。',
@@ -446,7 +446,7 @@ const DOC_CORE_A2A = [
     module: '外部接口',
     name: 'BaseAgent（基础 agent 协议）',
     method: '类型',
-    path: 'crates/core/src/single_agent/base.rs:46',
+    path: 'crates/core/src/agent_base/base_agent.rs:46',
     summary: '所有 Agent 的对象安全统一协议：身份、能力、rail、配置以及批量/流式执行入口。',
     detail: 'BaseAgent 是 Runner 与具体 Agent 实现之间的多态边界。AgentFactory 每次产出 Box<dyn BaseAgent>，Runner 因而只依赖本 trait，不需要知道实际拿到的是 ReActAgent、ControllerAgent 还是其他实现。虽然模块路径位于 single_agent，DuplexReActAgent 同样实现了该协议。\n\n'
       + '必需实现分为三组：\n'
@@ -519,7 +519,7 @@ const DOC_CORE_A2A = [
     module: '外部接口',
     name: '构造 AgentCard（AgentCard::new + set_input_params）',
     method: '函数',
-    path: 'crates/core/src/single_agent/agent_card.rs:34',
+    path: 'crates/core/src/agent_base/agent_card.rs:34',
     summary: '先建立 agent 的稳定身份卡，再附加输入参数 JSON Schema，供宿主构造、能力暴露和 A2A 注册复用。',
     detail: '这一步构造的是 AgentCard 元数据，不是会执行模型的 Agent 实例。卡片把“它是谁、能接收什么输入”与后续的运行时对象分开。\n\n'
       + 'AgentCard::new(id, name, description) 内部调用 BaseCard::with_id：原样保存调用方指定的 id、name、description，并把 input_params / output_params 初始化为 None。id 应在同一资源域内保持稳定，因为 Runner 查找、Controller 身份和 A2A 暴露都以它标识 agent。\n\n'
@@ -616,7 +616,7 @@ const DOC_CORE_A2A = [
           ReactLoop: 'type-react-loop',
           ContextEngineConfig: 'type-context-engine-config',
         },
-        code: 'use openjiuwen_core::context::ContextEngineConfig;\nuse openjiuwen_core::duplexagent::DuplexReActAgent;\nuse openjiuwen_core::duplexagent::react::ReactRuntimeConfig;\nuse openjiuwen_core::agents::ReActAgentConfig;\n\n// card 已由前一步 AgentCard::new + set_input_params 构造。\nlet mut react_config = ReActAgentConfig::new();\nreact_config.configure_model_client(\n    "openai",\n    "${API_KEY}",\n    "https://api.example.com/v1",\n    "your-model",\n    true,\n);\n\nlet runtime_config = ReactRuntimeConfig::new(\n    react_config,\n    "你是一个严谨的出行助手。",\n);\n\nlet mut context_config = ContextEngineConfig::default();\ncontext_config.default_window_round_num = Some(10);\n\nlet agent = DuplexReActAgent::new(\n    card,\n    runtime_config,\n    Some(context_config),\n).await?;\n\n// agent: Arc<DuplexReActAgent>；构造完成，但尚未处理任何会话输入。',
+        code: 'use openjiuwen_core::context::ContextEngineConfig;\nuse openjiuwen_core::duplexagent::DuplexReActAgent;\nuse openjiuwen_core::duplexagent::react::ReactRuntimeConfig;\nuse openjiuwen_core::agents::ReActConfig;\n\n// card 已由前一步 AgentCard::new + set_input_params 构造。\nlet mut react_config = ReActConfig::new();\nreact_config.configure_model_client(\n    "openai",\n    "${API_KEY}",\n    "https://api.example.com/v1",\n    "your-model",\n    true,\n);\n\nlet runtime_config = ReactRuntimeConfig::new(\n    react_config,\n    "你是一个严谨的出行助手。",\n);\n\nlet mut context_config = ContextEngineConfig::default();\ncontext_config.default_window_round_num = Some(10);\n\nlet agent = DuplexReActAgent::new(\n    card,\n    runtime_config,\n    Some(context_config),\n).await?;\n\n// agent: Arc<DuplexReActAgent>；构造完成，但尚未处理任何会话输入。',
       },
     ],
   },
@@ -747,7 +747,7 @@ const DOC_CORE_A2A = [
     module: '外部接口',
     name: 'A2A注册机制',
     method: '函数',
-    path: 'crates/core/src/duplexagent/agent_registry.rs:72',
+    path: 'crates/core/src/duplexagent/agent_registry.rs:31',
     summary: '主调用链第 9 步：agent 按 id 登记进 registry，再包装执行器、以 Axum 起 HTTP 服务发布（发布 Media A2A 走此机制）。',
     detail: '主调用链第 9 步（bbp_demo.rs:1692/1693）：A2A 注册机制——agent 先按 id 登记进 registry（agent_registry.rs 三张表：react_registry / controller_registry / duplex_registry），再包装执行器、以 Axum 起 HTTP 服务发布（Tokio/Axum 替代 Spring 宿主）。\n\n'
       + '以发布 Media A2A 为例：\n'
@@ -968,7 +968,7 @@ const DOC_CORE_A2A = [
     module: '外部数据结构',
     name: 'AbilityExecutionError（能力执行统一错误）',
     method: '类型',
-    path: 'crates/core/src/single_agent/ability_execution_error.rs:32',
+    path: 'crates/core/src/agent_base/ability_execution_error.rs:32',
     highlight: true,
     top: 8,
     summary: '能力执行失败的统一错误：BaseError + 伴随 ToolMessage（镜像 Java AbilityExecutionError extends AgentError）。',
@@ -3419,7 +3419,7 @@ const DOC_CORE_A2A = [
     module: '外部接口',
     name: 'register_duplex_react_agent()（A2A agent 注册）',
     method: '函数',
-    path: 'crates/core/src/duplexagent/agent_registry.rs:72',
+    path: 'crates/core/src/duplexagent/agent_registry.rs:31',
     summary: '把共享的 DuplexReActAgent 按 id 写入进程内 A2A server registry，供 RustA2aExecutor 在收到协议请求后解析执行目标。',
     detail: 'register_duplex_react_agent(id, agent) 只负责本地执行目标注册：它把 Arc<DuplexReActAgent> 移入进程级 OnceLock<Mutex<HashMap<String, Arc<DuplexReActAgent>>>>。函数不启动 HTTP 服务、不生成或发布 Agent Card，也不会向外部注册中心广播。对外监听属于 serve_with_listener 的职责。\n\n'
       + 'id 按传入字符串原样作为 HashMap key，当前不 trim、不拒绝空字符串、区分大小写。相同 id 再次注册会用 HashMap::insert 替换 registry 中的旧 Arc，函数不会报告是否发生替换；旧 Agent 只有在没有其他 Arc 持有者时才会被释放。registry 持有强引用，因此即使调用方丢弃自己的 Arc，已注册 Agent 仍会存活。\n\n'
@@ -3449,7 +3449,7 @@ const DOC_CORE_A2A = [
     defs: [
       {
         name: '注册、查询与清理',
-        path: 'crates/core/src/duplexagent/agent_registry.rs:72',
+        path: 'crates/core/src/duplexagent/agent_registry.rs:31',
         desc: '这些函数操作同一个 duplex registry。get/list 克隆强引用；take/remove 都删除 key，但返回形态不同。',
         code: 'register_duplex_react_agent(id, Arc<Agent>) → 写入或替换\nget_duplex_react_agent(id)                  → Option<Arc<Agent>>\nlist_duplex_react_agents()                  → Vec<Arc<Agent>>（无顺序保证）\ntake_duplex_react_agent(id)                 → 删除并返回 Option<Arc<Agent>>\nremove_duplex_react_agent(id)               → 删除并返回 bool',
         codeLinks: { Agent: 'type-duplex-react-agent' },
@@ -3506,7 +3506,7 @@ const DOC_CORE_A2A = [
     module: '外部接口',
     name: 'rail_writeback（rail 回写暂存）',
     method: '函数',
-    path: 'crates/core/src/single_agent/rail_writeback.rs:20',
+    path: 'crates/core/src/agent_base/rail_writeback.rs:20',
     summary: 'rail 对 inputs / extra / force-finish 的暂存回写通道——hook 持 &AgentCallbackContext 不能直接改，先 stash、Manager 在下一项执行前 apply。',
     detail: 'rail 回写暂存（demo rail 修改 inputs / extra 的官方通道）：\n'
       + '1. 约束：rail hook 持 &AgentCallbackContext（不可直接改字段）——先 stash_inputs / stash_extra 暂存，AgentCallbackManager 在下一项执行前 apply_pending_inputs / apply_pending_extra；\n'

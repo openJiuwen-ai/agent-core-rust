@@ -20,13 +20,23 @@ export const SUBMODULE = 'jiuwen-a2x';   // 内含一份 a2a/mcp 的旧快照副
 // 每条规则都对应一次真实重构提交，改动前请先确认代码确实又搬家了。
 // ---------------------------------------------------------------------------
 export const RULES = [
-  // 例外：这三个不服从各自的通用规则
+  // 文件级例外优先于目录级规则。
+  [SRC + 'single_agent/base.rs', SRC + 'agent_base/base_agent.rs'],
+  [SRC + 'single_agent/react_agent_config.rs', SRC + 'agent_base/react_config.rs'],
+  [SRC + 'single_agent/react_agent.rs', SRC + 'react_agent/react_agent.rs'],
+  [SRC + 'single_agent/controller_agent.rs', SRC + 'controller_agent/controller_agent.rs'],
+  [SRC + 'single_agent/skills.rs', SRC + 'skills/mod.rs'],
+  [SRC + 'single_agent/rail/memory_rail.rs', SRC + 'agent_base/rail/builtin/memory_rail.rs'],
+  [SRC + 'single_agent/rail/react_agent_memory_rail.rs', SRC + 'agent_base/rail/builtin/react_agent_memory_rail.rs'],
   [SRC + 'extension/a2a/client/jiuwen_a2a_remote_client_provider.rs', SRC + 'remote_agent_access/remoteclient/jiuwen_a2a_remote_client_provider.rs'],
   [SRC + 'extension/a2a/server/registry/agent_registry.rs', SRC + 'duplexagent/agent_registry.rs'],
   [SRC + 'context_engine/engine.rs', SRC + 'context/context_engine.rs'],
   [SRC + 'context_engine/context.rs', SRC + 'context/model_context.rs'],
   [SRC + 'foundation/prompt/template.rs', SRC + 'models/prompt_template.rs'],
   // 目录级平移
+  [SRC + 'single_agent/runtime/', SRC + 'react_agent/runtime/'],
+  [SRC + 'single_agent/rail/', SRC + 'agent_base/rail/'],
+  [SRC + 'single_agent/', SRC + 'agent_base/'],
   [SRC + 'extension/a2a/', SRC + 'a2a/'],
   [SRC + 'runner/drunner/remoteclient/', SRC + 'remote_agent_access/remoteclient/'],
   [SRC + 'runner/drunner/dmessage_queue/', SRC + 'remote_agent_access/dmq/'],
@@ -61,6 +71,7 @@ export const STALE_PREFIXES = [
   'crates/openjiuwen-capi/', 'crates/openjiuwen-py/', 'crates/openjiuwen-harness/',
   'foundation/', 'extension/a2a/', 'extension/store/', 'session/checkpointer/',
   'runner/drunner/', 'runner/base/', 'runner/mq/', 'context_engine/',
+  'single_agent/',
 ];
 
 // ---------------------------------------------------------------------------

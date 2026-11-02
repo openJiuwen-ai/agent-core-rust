@@ -1,8 +1,8 @@
 # OpenJiuwen Rust API 对外接口完整索引
 
-本文档以 `docs/api/` 的 `外部接口` / `外部数据结构` 条目为来源，并补充当前源码新增的长期记忆公开接口，按模块整理。[docs/api HTML](../../../api/index.html) 提供原有条目的方法、字段与调用示例；[OpenJiuwen Rust API 文档](<OpenJiuwen Rust API 文档.md>) 第 1 章是高频接口速览。
+本文档以 `docs/api/` 的 `外部接口` / `外部数据结构` 条目为来源，并补充当前源码新增的长期记忆公开接口，按模块整理。[docs/api HTML](../../../api/index.html) 提供原有条目的方法、字段与调用示例；[core 模块 API](core.README.md) 提供当前公开接口、feature 与使用示例。
 
-源码位置为 `crates/core/src/...:行号`，Rust 模块路径见 Rust API 文档第 1 章或 Rustdoc。
+源码位置为 `crates/core/src/...:行号`，Rust 模块路径见 [core 模块 API](core.README.md) 或 Rustdoc；实现路径不代表公开导入路径。
 
 ## 1. Session
 
@@ -54,11 +54,11 @@
 | 构造 Agent（DuplexReActAgent::new） | `crates/core/src/duplexagent/duplex_react_agent.rs:74` | 以身份卡、ReAct 运行配置和上下文配置装配完整的 duplex Agent，并完成 Controller / Executor / Handler 的宿主回引接线。 |
 | 配置 DuplexController（configure_with_config） | `crates/core/src/duplexagent/duplex_react_agent.rs:671` | 用完整的 DuplexControllerConfig 替换 Agent / Controller 当前配置，重接 UA 原子性，并按配置重建内置 delegation rails。 |
 | 注册业务 Rail（register_rail_shared） | `crates/core/src/duplexagent/duplex_react_agent.rs:567` | 在 DuplexReActAgent 已由 Arc 共享后迟注册业务 AgentRail，使其参与 invoke、model 和 tool 生命周期，并合入 rail 声明的工具 schema。 |
-| A2A注册机制 | `crates/core/src/duplexagent/agent_registry.rs:72` | 主调用链第 9 步：agent 按 id 登记进 registry，再包装执行器、以 Axum 起 HTTP 服务发布（发布 Media A2A 走此机制）。 |
+| A2A注册机制 | `crates/core/src/duplexagent/agent_registry.rs:31` | 主调用链第 9 步：agent 按 id 登记进 registry，再包装执行器、以 Axum 起 HTTP 服务发布（发布 Media A2A 走此机制）。 |
 | 运行流（system_agent.stream） | `crates/core/src/duplexagent/duplex_react_agent.rs:289` | 主调用链第 12 步：提交 query 与 session 启动并行流式执行（ParallelControllerStream）。 |
 | 远端 A2A 执行（remote_a2a_tool_executor 四函数） | `crates/core/src/duplexagent/ability/remote_a2a_tool_executor.rs:56` | 主调用链第 13 步：远端 A2A 执行的四个函数——默认参数补齐 / 错误构造 / 流式执行 / 结果字符串化。 |
 | execute_remote_a2a_streaming()（流式执行远端 A2A） | `crates/core/src/duplexagent/ability/remote_a2a_tool_executor.rs:172` | 按 agent_id 查找已注册的流式远端 agent，直接驱动 A2A 调用、转发进度并构造工具执行结果。 |
-| register_duplex_react_agent()（A2A agent 注册） | `crates/core/src/duplexagent/agent_registry.rs:72` | 把共享的 DuplexReActAgent 按 id 写入进程内 A2A server registry，供 RustA2aExecutor 在收到协议请求后解析执行目标。 |
+| register_duplex_react_agent()（A2A agent 注册） | `crates/core/src/duplexagent/agent_registry.rs:31` | 把共享的 DuplexReActAgent 按 id 写入进程内 A2A server registry，供 RustA2aExecutor 在收到协议请求后解析执行目标。 |
 | react_round_context（React 轮上下文） | `crates/core/src/duplexagent/schema/react_round_context.rs:105` | react 轮任务级上下文（task-local 作用域）：task id / UA 序号 / 后台轮标志 / MCP 进度 payload 绑定——demo rail 读写当前轮状态。 |
 | DuplexGatedToolKeys（门控工具键常量族） | `crates/core/src/duplexagent/duplex_gated_tool_keys.rs:13` | 门控工具键常量族（单元结构体）：resume 查询 / gated 结果类型 / 输出标记 / metadata 键——demo gated rail 判定用。 |
 | DuplexAgentStream（duplex 会话流工具） | `crates/core/src/duplexagent/duplex_agent_stream.rs:47` | duplex 会话流工具（单元结构体）：流模式准备、写入、emitter 注册、AgentStreamEvent 判定——demo 会话准备与工具列渲染用。 |

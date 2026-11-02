@@ -233,16 +233,16 @@ default = ["max_level_debug", "full"]
 # ── 一级刀：切片 = 同名源码目录（§3.1 表） ───────────────────────────────────
 # 「= [二级并集]」直接表达 §3.1 表头的「= `models-core` + 全部 provider 刀」。
 # 跨刀的闭包只落 §3.1 表里**不成环**的边；成环的成对边（`controller ↔
-# react_agent`，规则 §3 记的全局唯一双向边）与聚合入口 `runner` 的「第 2–4 层」
+# agent_base`，架构文档“明确允许的例外”登记的类型边）与聚合入口 `runner` 的「第 2–4 层」
 # 闭包**都不在此声明**——它们须与各自的 `#[cfg]` 同批落（P5/P7），否则等于先用
 # 名字把未来的环写死。`tools::mcp` 一类的面依赖按其二级刀名落（`tools-mcp`）。
 models = ["models-core", "models-openai", "models-dashscope", "models-inference-affinity", "models-custom"]
 tools = ["tools-core", "tools-local", "tools-mcp", "tools-rest"]
 store = ["store-core", "store-inmemory", "store-sqlite", "store-redis", "store-net"]
 memory = ["memory-core", "memory-longterm", "memory-graph", "memory-lite", "memory-external", "memory-external-openjiuwen", "memory-dreaming"]
-# plugin：保留不删（规则 §1 ‡）。规则原记「零消费方」，**2026-10-13 实测更正**：
+# plugin：保留不删（架构边界见 `docs/architecture/ARCHITECTURE.zh.md`）。旧记录称其「零消费方」，**2026-10-13 实测更正**：
 # 唯一消费方是 `memory/external/plugin_provider.rs`（`feat/external-memory-plugin`
-# 合并后新增，规则与 §3.2 memory-external 行都还是旧账）。该文件随本刀门控——插件的
+# 合并后新增，先前的依赖记录尚未反映）。该文件随本刀门控——插件的
 # 语义就是「宿主能加载动态库」，没有 plugin 的档位不该有插件型 memory provider。
 plugin = ["dep:libloading"]
 session = []
@@ -255,8 +255,8 @@ context = ["session"]
 # 零命名 —— 断言八同口径）。`pest`/`pest_derive` 随本刀 optional（唯一消费点
 # `components/condition/expression.rs`）。
 workflow = ["react_agent", "dep:pest", "dep:pest_derive"]
-# react_agent 带入三把隐含刀（§3.4 L0 闭包段明写；§8-5 已决）。
-react_agent = ["controller", "operator", "global_resource_registry"]
+# 独立 ReAct 只带入执行和资源管理基础能力；Controller 适配器需另开 controller。
+react_agent = ["operator", "global_resource_registry"]
 controller_agent = ["controller"]
 # duplex_agent（P5 起为**整刀**；旧名 `duplex` 已删，§3.1 注③）。
 # 本刀门控：`lib.rs` 的 `pub mod duplexagent;`（P5 落，此前是**半刀**——E 批
@@ -317,6 +317,8 @@ multi_agent = ["react_agent", "multi_agent_bridge", "global_resource_registry"]
 # 给名，把 N 元 `any(feature = ...)` 收敛成一个符号、一处定义。这些名字只出现在
 # 各消费方刀的 `= [...]` 里。三把（`operator`/`global_resource_registry`/
 # `multi_agent_bridge`）在门面收窄后已是 `pub(crate) mod`，做刀不改变对外面。
+# controller 只门控 base / controller_access / modules 及其公开导出；
+# task / schema / config 恒在，保留 agent_base::AgentResult 等共享数据契约。
 controller = []
 operator = []
 global_resource_registry = []
@@ -386,7 +388,7 @@ l1 = ["l0", "models-dashscope", "models-inference-affinity", "models-custom", "t
 l2 = ["full"]
 # full：全部模块刀（= 今天的默认行为，也是 CI `--all-features` 的对照线）。
 # 不含 `max_level_*`（正交的另一轴，由 `default` 另带 `max_level_debug`）。
-# 四把隐含刀不列——`react_agent` / `multi_agent` 的闭包已带全（§3.1 注④）。
+# 四把隐含刀不列——`controller_agent` / `react_agent` / `multi_agent` 的闭包已带全（§3.1 注④）。
 full = ["models", "tools", "store", "memory", "plugin", "session", "context", "workflow", "react_agent", "controller_agent", "duplex_agent", "runner", "a2a_server", "a2a_client", "multi_agent"]
 
 # ── 日志上限轴（与切刀正交；见文件头注释） ───────────────────────────────────

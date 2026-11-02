@@ -7,11 +7,15 @@
 //! 本文件补两条短路径 `crate::react_agent::{ReActAgent, ReactTaskExecutor}`
 //! （后者 C05a 自 `controller` 迁入）；`pub(crate) mod agent_registry;` 是 C06
 //! 三拆出的 ReAct 半边注册表，对外经 `agents::agent_registry`。
+//! 独立使用 ReAct 无需 Controller 运行时；`ReactTaskExecutor` 仅在同时启用
+//! `react_agent` 和 `controller` feature 时编译并导出。
 
 pub(crate) mod agent_registry;
 pub mod react_agent;
+#[cfg(feature = "controller")]
 mod react_task_executor;
 pub mod runtime;
 
 pub use self::react_agent::ReActAgent;
+#[cfg(feature = "controller")]
 pub use self::react_task_executor::ReactTaskExecutor;

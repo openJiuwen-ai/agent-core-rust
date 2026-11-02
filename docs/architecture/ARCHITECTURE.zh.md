@@ -40,6 +40,14 @@
 
 `skills` 的模块根是 `src/skills/mod.rs`（不新增 `src/` 根 `.rs`）。`agents::skills::*` 只是历史公开路径的转发命名空间，**不代表 `skills` 属于第 4 层**；crate 内消费方一律写 `crate::skills`。
 
+`controller` 采用局部门控：`task`、`schema`、`config` 及其公开数据接口始终编译，保留
+`agent_base::AgentResult.status` 对 `TaskStatus` 的依赖；`base`、`controller_access`、
+`modules` 及其公开运行时接口随 `controller` feature 同进同出。调用方需要任务执行、
+调度、任务管理或事件队列时，其 feature 必须带入 `controller`。`controller_agent`、
+`duplex_agent` 已声明该依赖；`react_agent` 不自动启用 Controller 运行时。
+`ReactTaskExecutor` 及其 `agents` 门面导出仅在 `react_agent` 和 `controller` 同时启用时可用；
+不得为了保留共享数据而强制底座或独立 ReAct 启用运行时。
+
 ## 依赖规则
 
 ### 默认方向

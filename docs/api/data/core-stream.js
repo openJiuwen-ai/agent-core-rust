@@ -181,7 +181,7 @@ const DOC_CORE_STREAM = [
     module: '内部数据结构',
     name: 'InvokeInputs（invoke 事件输入）',
     method: '类型',
-    path: 'crates/core/src/single_agent/rail/mod.rs:97',
+    path: 'crates/core/src/agent_base/rail/event_inputs.rs:21',
     summary: 'invoke 事件输入（EventInputs 实现）：query / query_payload / conversation_id / result。',
     detail: 'invoke 事件输入（BeforeInvoke / AfterInvoke hook 的 inputs）：\n'
       + '1. query：查询文本；query_payload：原始查询 payload（JSON 透明）；\n'
@@ -199,7 +199,7 @@ const DOC_CORE_STREAM = [
     defs: [
       {
         name: 'EventInputs',
-        path: 'crates/core/src/single_agent/rail/mod.rs:93',
+        path: 'crates/core/src/agent_base/rail/event_inputs.rs:17',
         desc: '事件输入载荷的 marker trait（Java EventInputs 空接口镜像）：InvokeInputs / ModelCallInputs / ToolCallInputs 三类事件输入都实现它；跨 rail / JNI 边界统一序列化为 serde_json::Value，三个类型化结构体是 serde (de)serializable 辅助。',
         code: 'pub trait EventInputs: Serialize {}',
       },
@@ -211,7 +211,7 @@ const DOC_CORE_STREAM = [
     module: '外部数据结构',
     name: 'ModelCallInputs（model 调用输入）',
     method: '类型',
-    path: 'crates/core/src/single_agent/rail/mod.rs:110',
+    path: 'crates/core/src/agent_base/rail/event_inputs.rs:34',
     summary: 'model 调用事件输入：messages + tools + model_context + response。',
     detail: 'model 调用事件输入（BeforeModelCall / AfterModelCall hook 的 inputs，jiuwen-va rails 使用）：\n'
       + '1. messages：消息列表（JSON）；tools：工具列表（可选）；\n'
@@ -337,13 +337,13 @@ const DOC_CORE_STREAM = [
     defs: [
       {
         name: 'Ability',
-        path: 'crates/core/src/single_agent/ability.rs:27',
+        path: 'crates/core/src/agent_base/ability.rs:27',
         desc: '能力条目枚举（BaseAbilityManager 注册表元素）：Tool(ToolCard) / Workflow(JSON) / Agent(AgentCard) / Mcp(McpServerConfig JSON)。MCP 分支的分发以 Mcp 变体里的 server 配置为解析依据。',
         code: 'pub enum Ability {\n    Tool(ToolCard),\n    Workflow(serde_json::Value),\n    Agent(AgentCard),\n    Mcp(serde_json::Value),\n}',
       },
       {
         name: 'ToolExecutionEntry',
-        path: 'crates/core/src/single_agent/ability.rs:640',
+        path: 'crates/core/src/agent_base/ability.rs:640',
         desc: '单工具执行结果条目（invoke_resolved_tool / invoke_registered_tool / execute_single_tool_call 的返回）：result = 工具结果 JSON；tool_message = 可选的 ToolMessage（供上下文回填）。',
         descLinks: { ToolMessage: 'type-tool-message' },
         code: 'pub struct ToolExecutionEntry {\n    pub result: serde_json::Value,\n    pub tool_message: Option<ToolMessage>,\n}',
@@ -357,7 +357,7 @@ const DOC_CORE_STREAM = [
     module: '内部类',
     name: 'AgentCallbackManager（rail 回调管理器）',
     method: '类型',
-    path: 'crates/core/src/single_agent/agent_callback_manager.rs:97',
+    path: 'crates/core/src/agent_base/agent_callback_manager.rs:97',
     summary: 'Agent 生命周期 hook 的注册和分发中心：统一管理 AgentRail、单事件 callback 与运行后迟注册 rail。',
     detail: 'AgentCallbackManager 是 DuplexReActAgent / BaseAgent 的进程内 rail 回调注册表。ReactLoop 和 DuplexAbilityManager 在 invoke、model、tool 的前后及异常节点触发 AgentCallbackEvent，最终由 execute(event, ctx) 将事件分发给已注册扩展。它只负责存储和分发；rail.init/uninit 以及 rail.tools() 对 BaseAbilityManager / DuplexAbilityManager 的安装或清理由 Agent 层注册/注销入口按各自实现处理。\n\n'
       + '三类存储：\n'
@@ -557,16 +557,16 @@ const DOC_CORE_STREAM = [
 {
     id: 'type-react-agent-config',
     module: '外部数据结构',
-    name: 'ReActAgentConfig（ReAct agent 配置）',
+    name: 'ReActConfig（ReAct agent 配置）',
     method: '类型',
-    path: 'crates/core/src/single_agent/react_agent_config.rs:15',
+    path: 'crates/core/src/agent_base/react_config.rs:21',
     summary: 'ReAct 的基础配置载体：组合模型连接与请求参数、prompt 模板、迭代上限、上下文策略、处理器及 skill/memory 兼容字段。',
-    detail: 'ReActAgentConfig 是可序列化的基础 ReAct 配置，同时供单 agent ReActAgent 和 duplex ReactRuntimeConfig 持有。它只保存配置，不会自行创建模型、上下文或 prompt；字段何时生效取决于消费它的执行体。ReActAgent 直接读取本类型，DuplexReActAgent 则把它作为 ReactRuntimeConfig.react_config 交给 ReactLoop。\n\n'
+    detail: 'ReActConfig 是当前 Rust 配置名，ReActAgentConfig 仅作为 deprecated 别名保留；JSON 字段不变，Java/JNI 类名仍为 ReActAgentConfig。\n\nReActConfig 是可序列化的基础 ReAct 配置，同时供单 agent ReActAgent 和 duplex ReactRuntimeConfig 持有。它只保存配置，不会自行创建模型、上下文或 prompt；字段何时生效取决于消费它的执行体。ReActAgent 直接读取本类型，DuplexReActAgent 则把它作为 ReactRuntimeConfig.react_config 交给 ReactLoop。\n\n'
       + '模型配置分成三层：顶层 model_name 是每次 Model::invoke / stream 实际传入的模型名；model_client_config 决定创建哪个 provider client 以及连接参数；model_config_obj 保存 temperature、top_p、max_tokens 等请求参数。model_client_config 是实际运行必需项：单 agent 在首次模型调用时缺少它会返回 ModelServiceConfigError，duplex ReactLoop::new 会立即返回 "model_client_config is required"。仅填写顶层 model_provider、api_key、api_base 并不会自动生成嵌套 client 配置，推荐使用 configure_model_client 或 configure_model_client_full 保持这些字段同步。\n\n'
       + 'prompt_template 是 Vec<JSON>。ReActAgent::configure 只提取 role="system" 且 content 为字符串的条目，按原顺序用空行拼接成 SystemPromptBuilder 的 identity section；其他角色、缺失字段或非字符串 content 会被忽略。prompt_mode 在应用时规范化为 full、minimal 或 none：full 保留全部 section，minimal 只保留 identity/safety/skills/tools/runtime/memory，none 只保留 identity，空值及未知值按 full。prompt_template_name 当前不会触发模板查找，只作为兼容元数据保存。ReActAgent::with_config 不会重建 prompt builder，若希望模板立即生效，应对 Agent 调用 configure。\n\n'
       + '上下文配置也因执行体而异：ReActAgent 用 context_engine_config 创建 ContextEngine，并把 context_processors 安装到随后 fresh 的 ModelContext；duplex ReactLoop 只把 context_processors 当作 ReactRuntimeConfig.context_processors 为空时的后备来源，而 DuplexReActAgent 的 ContextEngineConfig 来自 new 的第三个独立参数。因此在 duplex 场景修改本类型的 context_engine_config 不会改变 Controller 所持的 ContextEngine。\n\n'
       + 'max_iterations 控制单 agent 的 invoke/stream 循环和 duplex 的前台轮；duplex 后台完成轮改用 BackgroundCompletionPolicy.max_iterations。该字段没有正数或上限校验：0 会直接得到“达到最大迭代数”错误；duplex 会把 u32 转为 i32，因而配置值应保持在 1..=i32::MAX。\n\n'
-      + '长期记忆不属于 ReActAgentConfig；需要记忆时，应把长期记忆能力装配为独立 AgentRail，并通过 ReActAgent 的通用 rail 注册接口安装。sys_operation_id 用于 ReActAgent 懒初始化 SkillUtil。workspace 当前没有运行时消费者。上述配置字段在 duplex ReactLoop 中都不参与模型循环。\n\n'
+      + '长期记忆不属于 ReActConfig；需要记忆时，应把长期记忆能力装配为独立 AgentRail，并通过 ReActAgent 的通用 rail 注册接口安装。sys_operation_id 用于 ReActAgent 懒初始化 SkillUtil。workspace 当前没有运行时消费者。上述配置字段在 duplex ReactLoop 中都不参与模型循环。\n\n'
       + 'serde 与安全边界：所有字段都有 serde default，因此缺失字段使用默认值；非 Option 字段显式传 null 仍会反序列化失败，未知顶层字段会被忽略。线缆字段名是 snake_case。类型派生 Debug、Clone、Serialize、Deserialize，api_key 以及嵌套连接凭据不会自动脱敏，避免直接记录 Debug 输出或把 get_config 结果写入日志。',
     detailLinks: {
       ReActAgent: 'type-react-agent',
@@ -630,26 +630,26 @@ const DOC_CORE_STREAM = [
     defs: [
       {
         name: '默认配置',
-        path: 'crates/core/src/single_agent/react_agent_config.rs:68',
+        path: 'crates/core/src/agent_base/react_config.rs:73',
         desc: '默认值便于部分 JSON 反序列化，但缺少 model_client_config，尚不能执行模型调用。',
         code: 'model_name                       = ""\nmodel_provider                   = "openai"\napi_key / api_base               = ""\ncustom_headers                   = None\nprompt_template_name             = ""\nprompt_template                  = []\nprompt_mode                      = "full"\nmax_iterations                   = 5\nmodel_client_config              = None\nmodel_config_obj                 = None\nsys_operation_id                 = None\ncontext_engine_config            = ContextEngineConfig::default()\ncontext_processors               = []\nworkspace                        = None',
       },
       {
         name: '两条消费路径',
-        path: 'crates/core/src/single_agent/react_agent.rs:92',
+        path: 'crates/core/src/react_agent/react_agent.rs:124',
         desc: '同一字段在单 agent 与 duplex 中不一定具有相同作用。',
         descLinks: { Agent: 'type-react-agent', duplex: 'type-duplex-react-agent' },
         code: '字段                         ReActAgent                 Duplex ReactLoop\n────────────────────────────────────────────────────────────────────\nmodel_client_config            必需，首次调用建 Model     必需，ReactLoop::new 建 Model\nmodel_config_obj / model_name  模型请求                   模型请求\nmax_iterations                 invoke/stream 上限         仅前台轮上限\nprompt_template / mode         configure 时建 system      不读取；用 runtime.system_prompt\ncontext_engine_config          创建 ContextEngine         不读取；用 Agent::new 第三参\ncontext_processors             直接安装                   runtime 列表为空时后备\nsys_operation_id               skill 初始化               不读取\nmemory                         独立 AgentRail             不属于此配置\nworkspace                      当前不读取                 当前不读取',
       },
       {
         name: 'Prompt 应用规则',
-        path: 'crates/core/src/single_agent/react_agent.rs:159',
+        path: 'crates/core/src/react_agent/react_agent.rs:206',
         desc: 'ReActAgent::configure 才执行这一转换；配置对象本身以及 with_config 构造不会主动构建 prompt。',
         code: 'prompt_template\n  → 只保留 {"role":"system", "content":"字符串"}\n  → content 按原顺序以 "\\n\\n" 拼接\n  → 建立名为 identity、priority=10 的 PromptSection\n  → SystemPromptBuilder 按 prompt_mode 过滤 section\n  → 构造最终 system BaseMessage',
       },
       {
         name: '模型字段同步关系',
-        path: 'crates/core/src/single_agent/react_agent_config.rs:94',
+        path: 'crates/core/src/agent_base/react_config.rs:97',
         desc: '推荐入口会同步三组字段；两个轻量 setter 只修改顶层值。',
         code: 'configure_model_client(_full)\n  → model_provider / api_key / api_base / model_name\n  → model_client_config\n  → model_config_obj.model_name（保留既有采样参数）\n\nconfigure_model               → 仅 model_name\nconfigure_model_provider      → 仅 model_provider / api_key / api_base',
       },
@@ -658,7 +658,7 @@ const DOC_CORE_STREAM = [
       {
         text: '推荐从 new 开始，用完整模型方法建立可运行 client，再配置 prompt、迭代数与处理器。ContextEngineConfig 是公开嵌套字段，扩展设置后应显式校验。',
         links: { ModelClientConfig: 'type-model-client-config', ModelRequestConfig: 'type-model-request-config', ContextEngineConfig: 'type-context-engine-config', ProcessorSpec: 'type-processor-spec' },
-        code: 'use openjiuwen_core::context::ProcessorSpec;\nuse openjiuwen_core::agents::ReActAgentConfig;\nuse serde_json::json;\n\nlet mut config = ReActAgentConfig::new();\nconfig\n    .configure_model_client_full(\n        "openai",\n        "${API_KEY}",\n        "https://api.example.com/v1",\n        "your-model",\n        true,\n        None,\n        Some(json!({"X-Trace-Source": "travel-agent"})),\n    )\n    .configure_prompt_template(vec![json!({\n        "role": "system",\n        "content": "你是一个严谨的出行助手。"\n    })])\n    .configure_prompt_mode("minimal")\n    .configure_max_iterations(8)\n    .configure_context_processors(vec![ProcessorSpec::new(\n        "ToolResultBudgetProcessor",\n        json!({}),\n    )]);\n\nconfig.context_engine_config.max_context_message_num = 300;\nconfig.context_engine_config.default_window_round_num = Some(8);\nconfig.context_engine_config.validate()?;',
+        code: 'use openjiuwen_core::context::ProcessorSpec;\nuse openjiuwen_core::agents::ReActConfig;\nuse serde_json::json;\n\nlet mut config = ReActConfig::new();\nconfig\n    .configure_model_client_full(\n        "openai",\n        "${API_KEY}",\n        "https://api.example.com/v1",\n        "your-model",\n        true,\n        None,\n        Some(json!({"X-Trace-Source": "travel-agent"})),\n    )\n    .configure_prompt_template(vec![json!({\n        "role": "system",\n        "content": "你是一个严谨的出行助手。"\n    })])\n    .configure_prompt_mode("minimal")\n    .configure_max_iterations(8)\n    .configure_context_processors(vec![ProcessorSpec::new(\n        "ToolResultBudgetProcessor",\n        json!({}),\n    )]);\n\nconfig.context_engine_config.max_context_message_num = 300;\nconfig.context_engine_config.default_window_round_num = Some(8);\nconfig.context_engine_config.validate()?;',
       },
       {
         text: '单 agent 若要让 prompt_template 立即进入 SystemPromptBuilder，应调用 ReActAgent::configure。duplex 则把本配置放入 ReactRuntimeConfig，并单独提供 system prompt 与 ContextEngineConfig。',
@@ -864,7 +864,7 @@ const DOC_CORE_STREAM = [
     module: '外部接口',
     name: 'AgentRail（agent rail trait）',
     method: '类型',
-    path: 'crates/core/src/single_agent/rail/mod.rs:460',
+    path: 'crates/core/src/agent_base/rail/agent_rail.rs:34',
     summary: 'Agent 执行轨道的可插拔拦截器协议：在 invoke、model、tool 的前后与异常节点运行成套 hook。',
     detail: 'AgentRail 定义一组可选的 Agent 生命周期 hook。它不替代 ReactLoop、模型或工具，也不会自行运行；注册到 BaseAgent / DuplexReActAgent 后，由 AgentCallbackManager 在对应 AgentCallbackEvent 到达时调用。Rust 通过 trait 默认空方法表达 Java 反射扫描“只注册被子类覆盖的方法”的语义。\n\n'
       + '八个有效 hook 分为三族：\n'
@@ -926,7 +926,7 @@ const DOC_CORE_STREAM = [
     module: '内部类',
     name: 'EventInputs（事件输入协议）',
     method: '类型',
-    path: 'crates/core/src/single_agent/rail/mod.rs:93',
+    path: 'crates/core/src/agent_base/rail/event_inputs.rs:17',
     summary: '事件输入标记 trait（Serialize）：InvokeInputs / ModelCallInputs / ToolCallInputs 三种实现。',
     detail: '事件输入标记 trait（Serialize）：\n'
       + '实现者：InvokeInputs / ModelCallInputs / ToolCallInputs（WithMeta 变体）。\n\n'
@@ -1140,7 +1140,7 @@ const DOC_CORE_STREAM = [
       ProviderType: { id: 'type-model-client-config', def: 'ProviderType（内置 provider 枚举）' },
       has_factory: { id: 'type-model-client-config', def: '工厂解析与具体 client' },
       ModelProviderInvalid: 'type-base-error',
-      ReActAgentConfig: 'type-react-agent-config',
+      ReActConfig: 'type-react-agent-config',
     },
     fresh: true,
     reviewed: true,
