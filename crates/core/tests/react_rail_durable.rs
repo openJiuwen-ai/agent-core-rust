@@ -224,6 +224,28 @@ fn runtime(
     observations: Arc<Observations>,
     streaming: bool,
 ) -> Arc<ReactRuntime> {
+    runtime_with(
+        context,
+        store,
+        model,
+        observations,
+        ReactRuntimeConfig {
+            streaming,
+            context_processing: false,
+            ..Default::default()
+        },
+        None,
+    )
+}
+
+fn runtime_with(
+    context: ToolExecutionContext,
+    store: Arc<InMemorySessionStore>,
+    model: Arc<ModelState>,
+    observations: Arc<Observations>,
+    config: ReactRuntimeConfig,
+    state_provider: Option<Arc<dyn runtime::ContextStateProvider>>,
+) -> Arc<ReactRuntime> {
     let rail_store = store.clone();
     let factory: Arc<dyn ReactAgentFactory> = Arc::new(move |ctx: &ToolExecutionContext| {
         let mut agent = ReActAgent::new(AgentCard::new(&ctx.identity.agent_id, "test", ""));
@@ -240,22 +262,20 @@ fn runtime(
             }));
         Ok(agent)
     });
-    Arc::new(
-        ReactRuntime::new(
-            context,
-            store,
-            factory,
-            Arc::new(AllowGate),
-            vec![],
-            vec![],
-            ReactRuntimeConfig {
-                streaming,
-                context_processing: false,
-                ..Default::default()
-            },
-        )
-        .unwrap(),
+    let mut built = ReactRuntime::new(
+        context,
+        store,
+        factory,
+        Arc::new(AllowGate),
+        vec![],
+        vec![],
+        config,
     )
+    .unwrap();
+    if let Some(provider) = state_provider {
+        built = built.with_state_provider(provider);
+    }
+    Arc::new(built)
 }
 
 fn assert_transient_messages_are_request_only(model: &ModelState, snapshot: &ExecutionSnapshot) {
@@ -477,4 +497,211 @@ async fn durable_hook_errors_are_saved_as_failures() {
             );
         }
     }
+}
+
+// ---------------------------------------------------------------------------
+// A0002-04 payload & state-message batch (C8 / C7)
+// ---------------------------------------------------------------------------
+
+/// Fixed product state — exercises the unchanged-content reuse path.
+struct StaticState;
+impl runtime::ContextStateProvider for StaticState {
+    fn snapshot(
+        &self,
+        _: &RunIdentity,
+    ) -> runtime::Result<std::collections::HashMap<String, Value>> {
+        Ok(std::collections::HashMap::from([(
+            "project_rules".to_string(),
+            json!("keep the repo tidy"),
+        )]))
+    }
+}
+
+/// Product state whose content changes every snapshot — exercises the
+/// changed-content strip-and-reappend path.
+#[derive(Default)]
+struct CountingState(std::sync::atomic::AtomicUsize);
+impl runtime::ContextStateProvider for CountingState {
+    fn snapshot(
+        &self,
+        _: &RunIdentity,
+    ) -> runtime::Result<std::collections::HashMap<String, Value>> {
+        let turn = self
+            .0
+            .fetch_add(1, std::sync::atomic::Ordering::SeqCst)
+            + 1;
+        Ok(std::collections::HashMap::from([(
+            "turn".to_string(),
+            json!(turn),
+        )]))
+    }
+}
+
+fn state_message_indexes(snapshot: &ExecutionSnapshot) -> Vec<usize> {
+    snapshot
+        .messages
+        .iter()
+        .enumerate()
+        .filter(|(_, m)| {
+            m.metadata
+                .as_ref()
+                .is_some_and(|v| v.get("coding_context_state") == Some(&json!(true)))
+        })
+        .map(|(index, _)| index)
+        .collect()
+}
+
+/// C8 (W1-4a2 / v2-R3-03): the iteration-limit Failed path must carry the
+/// same error payload shape as the other Failed exits. `continue_once` drives
+/// one blocked-completion cycle; with `max_iterations: 1` the second pass
+/// trips the limit.
+#[tokio::test]
+async fn iteration_limit_failure_carries_output_payload() {
+    let context = context();
+    let model = Arc::new(ModelState::default());
+    let observations = Arc::new(Observations {
+        continue_once: AtomicBool::new(true),
+        ..Default::default()
+    });
+    let runtime = runtime_with(
+        context.clone(),
+        Arc::new(InMemorySessionStore::default()),
+        model.clone(),
+        observations.clone(),
+        ReactRuntimeConfig {
+            streaming: false,
+            context_processing: false,
+            max_iterations: 1,
+            ..Default::default()
+        },
+        None,
+    );
+    let snapshot = runtime
+        .start(context.identity, json!("original"))
+        .await
+        .unwrap();
+    assert_eq!(snapshot.state, RunState::Failed);
+    assert_eq!(
+        snapshot.react.as_ref().unwrap().output,
+        Some(json!({"error":{
+            "kind":"InvalidInput",
+            "message":"iteration limit 1 reached",
+            "retriable":false
+        }}))
+    );
+}
+
+/// C7 (W3b ③) switch OFF (default): the state message is rebuilt at position
+/// 0 every pass — byte-identical to the pre-switch behavior.
+#[tokio::test]
+async fn state_message_tail_off_keeps_head_position() {
+    let context = context();
+    let model = Arc::new(ModelState::default());
+    let observations = Arc::new(Observations {
+        continue_once: AtomicBool::new(true),
+        ..Default::default()
+    });
+    let runtime = runtime_with(
+        context.clone(),
+        Arc::new(InMemorySessionStore::default()),
+        model.clone(),
+        observations.clone(),
+        ReactRuntimeConfig {
+            streaming: false,
+            context_processing: false,
+            state_message_tail: false,
+            ..Default::default()
+        },
+        Some(Arc::new(CountingState::default())),
+    );
+    let snapshot = runtime
+        .start(context.identity, json!("original"))
+        .await
+        .unwrap();
+    assert_eq!(snapshot.state, RunState::Completed);
+    let indexes = state_message_indexes(&snapshot);
+    assert_eq!(indexes, vec![0]);
+}
+
+/// C7 switch ON, unchanged content: the persisted state message is reused in
+/// place — exactly one instance, never rebuilt at the head nor re-appended.
+#[tokio::test]
+async fn state_message_tail_on_reuses_unchanged_content_in_place() {
+    let context = context();
+    let model = Arc::new(ModelState::default());
+    let observations = Arc::new(Observations {
+        continue_once: AtomicBool::new(true),
+        ..Default::default()
+    });
+    let runtime = runtime_with(
+        context.clone(),
+        Arc::new(InMemorySessionStore::default()),
+        model.clone(),
+        observations.clone(),
+        ReactRuntimeConfig {
+            streaming: false,
+            context_processing: false,
+            state_message_tail: true,
+            ..Default::default()
+        },
+        Some(Arc::new(StaticState)),
+    );
+    let snapshot = runtime
+        .start(context.identity, json!("original"))
+        .await
+        .unwrap();
+    assert_eq!(snapshot.state, RunState::Completed);
+    let indexes = state_message_indexes(&snapshot);
+    // Pass 1 appended the state message after the opening user message;
+    // pass 2 saw identical content and reused it in place.
+    assert_eq!(indexes, vec![1]);
+}
+
+/// C7 switch ON, changed content: the stale state message is stripped and the
+/// fresh one appended at the tail — one instance, last in the list.
+#[tokio::test]
+async fn state_message_tail_on_replaces_changed_content_at_tail() {
+    let context = context();
+    let model = Arc::new(ModelState::default());
+    let observations = Arc::new(Observations {
+        continue_once: AtomicBool::new(true),
+        ..Default::default()
+    });
+    let runtime = runtime_with(
+        context.clone(),
+        Arc::new(InMemorySessionStore::default()),
+        model.clone(),
+        observations.clone(),
+        ReactRuntimeConfig {
+            streaming: false,
+            context_processing: false,
+            state_message_tail: true,
+            ..Default::default()
+        },
+        Some(Arc::new(CountingState::default())),
+    );
+    let snapshot = runtime
+        .start(context.identity, json!("original"))
+        .await
+        .unwrap();
+    assert_eq!(snapshot.state, RunState::Completed);
+    let indexes = state_message_indexes(&snapshot);
+    assert_eq!(indexes.len(), 1);
+    let state_index = indexes[0];
+    assert!(state_index > 0, "tail mode never inserts at the head");
+    // Tail semantics: the pass-2 state message lands AFTER every message that
+    // existed when it was appended — the pass-1 feedback message included
+    // (only the terminal assistant answer may follow it).
+    let feedback_index = snapshot
+        .messages
+        .iter()
+        .position(|m| m.content_str().contains("Completion hook requires further work"))
+        .expect("pass-1 blocked-completion feedback present");
+    assert!(state_index > feedback_index);
+    let state = &snapshot.messages[state_index];
+    assert!(
+        state.content_str().contains("\"turn\":2"),
+        "state message should carry the pass-2 content: {}",
+        state.content_str()
+    );
 }
