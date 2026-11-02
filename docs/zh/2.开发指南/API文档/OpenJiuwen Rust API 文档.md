@@ -21,1162 +21,1162 @@
 依赖配置、Rustdoc 校验命令和 feature 条件见 [core 总览](core.README.md#使用前提)。
 
 
-| 序号 | 模块名称 | 外部接口 | 类型 | 中文简要说明 | 定义文件 |
-| --- | --- | --- | --- | --- | --- |
-| 1 | a2a | `openjiuwen_core::a2a::client::a2a_client_spec_mapper::is_terminal_task` | 函数 | 判断终态任务是否成立。 | `crates/core/src/a2a/client/a2a_client_spec_mapper.rs` |
-| 2 | a2a | `openjiuwen_core::a2a::client::a2a_client_spec_mapper::is_releasable_task` | 函数 | 判断releasable任务是否成立。 | `crates/core/src/a2a/client/a2a_client_spec_mapper.rs` |
-| 3 | a2a | `openjiuwen_core::a2a::client::a2a_client_spec_mapper::is_input_required_client_event` | 函数 | 判断输入required客户端事件是否成立。 | `crates/core/src/a2a/client/a2a_client_spec_mapper.rs` |
-| 4 | a2a | `openjiuwen_core::a2a::client::a2a_client_spec_mapper::is_releasable_client_event` | 函数 | 判断releasable客户端事件是否成立。 | `crates/core/src/a2a/client/a2a_client_spec_mapper.rs` |
-| 5 | a2a | `openjiuwen_core::a2a::client::a2a_client_spec_mapper::is_terminal_client_event` | 函数 | 判断终态客户端事件是否成立。 | `crates/core/src/a2a/client/a2a_client_spec_mapper.rs` |
-| 6 | a2a | `openjiuwen_core::a2a::client::a2a_client_spec_mapper::extract_task_id` | 函数 | extract任务id。 | `crates/core/src/a2a/client/a2a_client_spec_mapper.rs` |
-| 7 | a2a | `openjiuwen_core::a2a::client::a2a_client_spec_mapper::extract_task_id_from_map` | 函数 | extract任务idfrommap。 | `crates/core/src/a2a/client/a2a_client_spec_mapper.rs` |
-| 8 | a2a | `openjiuwen_core::a2a::client::a2a_client_task_support::set_host_event_forward_hook` | 函数 | 设置host事件forwardhook。 | `crates/core/src/a2a/client/a2a_client_task_support.rs` |
-| 9 | a2a | `openjiuwen_core::a2a::client::a2a_client_task_support::DEFAULT_GET_TASK_POLL_INTERVAL` | 常量 | default获取任务pollinterval常量。 | `crates/core/src/a2a/client/a2a_client_task_support.rs` |
-| 10 | a2a | `openjiuwen_core::a2a::client::a2a_client_task_support::MIN_GET_TASK_POLL_INTERVAL` | 常量 | min获取任务pollinterval常量。 | `crates/core/src/a2a/client/a2a_client_task_support.rs` |
-| 11 | a2a | `openjiuwen_core::a2a::client::a2a_client_task_support::resolve_get_task_poll_interval` | 函数 | resolve获取任务pollinterval。 | `crates/core/src/a2a/client/a2a_client_task_support.rs` |
-| 12 | a2a | `openjiuwen_core::a2a::client::a2a_client_task_support::HOST_TOOL_CALL_ID_KEY` | 常量 | host工具callidkey常量。 | `crates/core/src/a2a/client/a2a_client_task_support.rs` |
-| 13 | a2a | `openjiuwen_core::a2a::client::a2a_client_task_support::send_streaming` | 函数 | sendstreaming。 | `crates/core/src/a2a/client/a2a_client_task_support.rs` |
-| 14 | a2a | `openjiuwen_core::a2a::client::a2a_remote_client::LfA2aClient` | 结构体 | lfa2a客户端结构体。 | `crates/core/src/a2a/client/a2a_remote_client.rs` |
-| 15 | a2a | `openjiuwen_core::a2a::client::a2a_remote_client::new` | 函数 | 构造一个新实例。 | `crates/core/src/a2a/client/a2a_remote_client.rs` |
-| 16 | a2a | `openjiuwen_core::a2a::client::discovery::card` | 模块 | 公开子模块。 | `crates/core/src/a2a/client/discovery/mod.rs` |
-| 17 | a2a | `openjiuwen_core::a2a::client::http::a2a_dynamic_auth_http_client` | 模块 | 公开子模块。 | `crates/core/src/a2a/client/http/mod.rs` |
-| 18 | a2a | `openjiuwen_core::a2a::client::http::a2a_http_clients` | 模块 | 公开子模块。 | `crates/core/src/a2a/client/http/mod.rs` |
-| 19 | a2a | `openjiuwen_core::a2a::client::http::a2a_transport_http_client_support` | 模块 | 公开子模块。 | `crates/core/src/a2a/client/http/mod.rs` |
-| 20 | a2a | `openjiuwen_core::a2a::client::jiuwen_a2a_remote_client_factory::A2aClientConfig` | 结构体 | a2a客户端配置结构体。 | `crates/core/src/a2a/client/mod.rs` |
-| 21 | a2a | `openjiuwen_core::a2a::client::jiuwen_a2a_remote_client_factory::LfA2aClient` | 结构体 | lfa2a客户端结构体。 | `crates/core/src/a2a/client/a2a_remote_client.rs` |
-| 22 | a2a | `openjiuwen_core::a2a::client::jiuwen_a2a_remote_client_factory::create_a2a` | 函数 | 创建a2a。 | `crates/core/src/a2a/client/jiuwen_a2a_remote_client_factory.rs` |
-| 23 | a2a | `openjiuwen_core::a2a::client::merge::a2a_event_result_merger` | 模块 | 公开子模块。 | `crates/core/src/a2a/client/merge/mod.rs` |
-| 24 | a2a | `openjiuwen_core::a2a::client::merge::a2a_merge_event_walk` | 模块 | 公开子模块。 | `crates/core/src/a2a/client/merge/mod.rs` |
-| 25 | a2a | `openjiuwen_core::a2a::client::merge::a2a_merge_route_hints` | 模块 | 公开子模块。 | `crates/core/src/a2a/client/merge/mod.rs` |
-| 26 | a2a | `openjiuwen_core::a2a::client::merge::a2a_merge_tool_gate` | 模块 | 公开子模块。 | `crates/core/src/a2a/client/merge/mod.rs` |
-| 27 | a2a | `openjiuwen_core::a2a::client::merge::merged_a2a_result` | 模块 | 公开子模块。 | `crates/core/src/a2a/client/merge/mod.rs` |
-| 28 | a2a | `openjiuwen_core::a2a::client::LfA2aClient` | 结构体 | lfa2a客户端结构体。 | `crates/core/src/a2a/client/a2a_remote_client.rs` |
-| 29 | a2a | `openjiuwen_core::a2a::client::spec_mapper` | 模块 | specmapper模块。 | `crates/core/src/a2a/client/mod.rs` |
-| 30 | a2a | `openjiuwen_core::a2a::client::client_stream` | 模块 | 客户端流模块。 | `crates/core/src/a2a/client/mod.rs` |
-| 31 | a2a | `openjiuwen_core::a2a::client::agent_card_resolver` | 模块 | 智能体卡片resolver模块。 | `crates/core/src/a2a/client/mod.rs` |
-| 32 | a2a | `openjiuwen_core::a2a::client::event_merger` | 模块 | 事件merger模块。 | `crates/core/src/a2a/client/mod.rs` |
-| 33 | a2a | `openjiuwen_core::a2a::client::client_event_to_map` | 函数 | 客户端事件tomap。 | `crates/core/src/a2a/client/merge/a2a_event_result_merger.rs` |
-| 34 | a2a | `openjiuwen_core::a2a::client::merge_events` | 函数 | 合并events。 | `crates/core/src/a2a/client/merge/a2a_event_result_merger.rs` |
-| 35 | a2a | `openjiuwen_core::a2a::client::merge_raw_events` | 函数 | 合并rawevents。 | `crates/core/src/a2a/client/merge/a2a_event_result_merger.rs` |
-| 36 | a2a | `openjiuwen_core::a2a::client::DEFAULT_TIMEOUT` | 常量 | defaulttimeout常量。 | `crates/core/src/a2a/common/a2a_constants.rs` |
-| 37 | a2a | `openjiuwen_core::a2a::client::NO_TIMEOUT` | 常量 | notimeout常量。 | `crates/core/src/a2a/common/a2a_constants.rs` |
-| 38 | a2a | `openjiuwen_core::a2a::client::A2aClientConfig` | 结构体 | a2a客户端配置结构体。 | `crates/core/src/a2a/client/mod.rs` |
-| 39 | a2a | `openjiuwen_core::a2a::client::new` | 函数 | 构造一个新实例。 | `crates/core/src/a2a/client/mod.rs` |
-| 40 | a2a | `openjiuwen_core::a2a::client::A2aEvent` | 枚举 | a2a事件枚举。 | `crates/core/src/a2a/client/mod.rs` |
-| 41 | a2a | `openjiuwen_core::a2a::client::A2aEventStream` | 类型别名 | Boxed stream of [A2aEvent]s — what [A2aClient::send_streaming] returns. 2026-10-11（C09 门面收窄）：原定义在 a2a/mod.rs 根上，随 A2aEvent 一族 一并迁入本命名空间；对外走 a2a::client::A2aEven | `crates/core/src/a2a/client/mod.rs` |
-| 42 | a2a | `openjiuwen_core::a2a::client::A2aClient` | trait | a2a客户端trait。 | `crates/core/src/a2a/client/mod.rs` |
-| 43 | a2a | `openjiuwen_core::a2a::client::build_client` | 函数 | 创建客户端。 | `crates/core/src/a2a/client/mod.rs` |
-| 44 | a2a | `openjiuwen_core::a2a::server::a2a_agent_card_builder::build_card_from_json` | 函数 | 创建卡片fromjson。 | `crates/core/src/a2a/server/a2a_agent_card_builder.rs` |
-| 45 | a2a | `openjiuwen_core::a2a::server::a2a_agent_card_builder::serve_echo` | 函数 | serveecho。 | `crates/core/src/a2a/server/a2a_agent_card_builder.rs` |
-| 46 | a2a | `openjiuwen_core::a2a::server::a2a_agent_handler::A2aAgentHandler` | trait | a2a智能体处理器trait。 | `crates/core/src/a2a/server/a2a_agent_handler.rs` |
-| 47 | a2a | `openjiuwen_core::a2a::server::a2a_request_context::A2aRequestContext` | 结构体 | a2a请求上下文结构体。 | `crates/core/src/a2a/server/a2a_request_context.rs` |
-| 48 | a2a | `openjiuwen_core::a2a::server::a2a_request_context::task_id` | 函数 | 任务id。 | `crates/core/src/a2a/server/a2a_request_context.rs` |
-| 49 | a2a | `openjiuwen_core::a2a::server::a2a_request_context::Builder` | 结构体 | 构建器结构体。 | `crates/core/src/a2a/server/a2a_request_context.rs` |
-| 50 | a2a | `openjiuwen_core::a2a::server::a2a_task_execution_registry::RegisteredExecution` | 结构体 | registeredexecution结构体。 | `crates/core/src/a2a/server/a2a_task_execution_registry.rs` |
-| 51 | a2a | `openjiuwen_core::a2a::server::a2a_task_execution_registry::register` | 函数 | 注册。 | `crates/core/src/a2a/server/a2a_task_execution_registry.rs` |
-| 52 | a2a | `openjiuwen_core::a2a::server::a2a_task_execution_registry::unregister` | 函数 | unregister。 | `crates/core/src/a2a/server/a2a_task_execution_registry.rs` |
-| 53 | a2a | `openjiuwen_core::a2a::server::a2a_task_execution_registry::cancel` | 函数 | cancel。 | `crates/core/src/a2a/server/a2a_task_execution_registry.rs` |
-| 54 | a2a | `openjiuwen_core::a2a::server::lf_axum_server::A2AError` | 模块 | a2a错误模块。 | `crates/core/src/a2a/server/lf_axum_server.rs` |
-| 55 | a2a | `openjiuwen_core::a2a::server::lf_axum_server::AgentCapabilities` | 模块 | 智能体capabilities模块。 | `crates/core/src/a2a/server/lf_axum_server.rs` |
-| 56 | a2a | `openjiuwen_core::a2a::server::lf_axum_server::AgentCard` | 结构体 | 智能体卡片结构体。 | `crates/core/src/agent_base/agent_card.rs` |
-| 57 | a2a | `openjiuwen_core::a2a::server::lf_axum_server::AgentInterface` | 模块 | 智能体interface模块。 | `crates/core/src/a2a/server/lf_axum_server.rs` |
-| 58 | a2a | `openjiuwen_core::a2a::server::lf_axum_server::AgentProvider` | 模块 | 智能体提供者模块。 | `crates/core/src/a2a/server/lf_axum_server.rs` |
-| 59 | a2a | `openjiuwen_core::a2a::server::lf_axum_server::AgentSkill` | 模块 | 智能体skill模块。 | `crates/core/src/a2a/server/lf_axum_server.rs` |
-| 60 | a2a | `openjiuwen_core::a2a::server::lf_axum_server::Artifact` | 结构体 | artifact结构体。 | `crates/core/src/agent_base/agent_card.rs` |
-| 61 | a2a | `openjiuwen_core::a2a::server::lf_axum_server::Message` | 枚举 | 消息枚举。 | `crates/core/src/graph/pregel/message.rs` |
-| 62 | a2a | `openjiuwen_core::a2a::server::lf_axum_server::Part` | 结构体 | part结构体。 | `crates/core/src/agent_base/agent_card.rs` |
-| 63 | a2a | `openjiuwen_core::a2a::server::lf_axum_server::PartContent` | 模块 | partcontent模块。 | `crates/core/src/a2a/server/lf_axum_server.rs` |
-| 64 | a2a | `openjiuwen_core::a2a::server::lf_axum_server::Role` | 模块 | role模块。 | `crates/core/src/a2a/server/lf_axum_server.rs` |
-| 65 | a2a | `openjiuwen_core::a2a::server::lf_axum_server::StreamResponse` | 类型别名 | 流响应类型别名。 | `crates/core/src/common/message_queue/message.rs` |
-| 66 | a2a | `openjiuwen_core::a2a::server::lf_axum_server::Task` | 结构体 | 任务结构体。 | `crates/core/src/controller/task.rs` |
-| 67 | a2a | `openjiuwen_core::a2a::server::lf_axum_server::TaskArtifactUpdateEvent` | 模块 | 任务artifact更新事件模块。 | `crates/core/src/a2a/server/lf_axum_server.rs` |
-| 68 | a2a | `openjiuwen_core::a2a::server::lf_axum_server::TaskId` | 模块 | 任务id模块。 | `crates/core/src/a2a/server/lf_axum_server.rs` |
-| 69 | a2a | `openjiuwen_core::a2a::server::lf_axum_server::TaskState` | 模块 | 任务状态模块。 | `crates/core/src/a2a/server/lf_axum_server.rs` |
-| 70 | a2a | `openjiuwen_core::a2a::server::lf_axum_server::TaskStatus` | 枚举 | 任务status枚举。 | `crates/core/src/controller/task.rs` |
-| 71 | a2a | `openjiuwen_core::a2a::server::lf_axum_server::TaskStatusUpdateEvent` | 模块 | 任务status更新事件模块。 | `crates/core/src/a2a/server/lf_axum_server.rs` |
-| 72 | a2a | `openjiuwen_core::a2a::server::lf_axum_server::TRANSPORT_PROTOCOL_JSONRPC` | 模块 | transportprotocoljsonrpc模块。 | `crates/core/src/a2a/server/lf_axum_server.rs` |
-| 73 | a2a | `openjiuwen_core::a2a::server::lf_axum_server::AgentExecutor` | 模块 | 智能体执行器模块。 | `crates/core/src/a2a/server/lf_axum_server.rs` |
-| 74 | a2a | `openjiuwen_core::a2a::server::lf_axum_server::DefaultRequestHandler` | 模块 | default请求处理器模块。 | `crates/core/src/a2a/server/lf_axum_server.rs` |
-| 75 | a2a | `openjiuwen_core::a2a::server::lf_axum_server::ExecutorContext` | 模块 | 执行器上下文模块。 | `crates/core/src/a2a/server/lf_axum_server.rs` |
-| 76 | a2a | `openjiuwen_core::a2a::server::lf_axum_server::InMemoryTaskStore` | 模块 | in记忆任务存储模块。 | `crates/core/src/a2a/server/lf_axum_server.rs` |
-| 77 | a2a | `openjiuwen_core::a2a::server::lf_axum_server::StaticAgentCard` | 模块 | static智能体卡片模块。 | `crates/core/src/a2a/server/lf_axum_server.rs` |
-| 78 | a2a | `openjiuwen_core::a2a::server::lf_axum_server::build_card_from_json` | 函数 | 创建卡片fromjson。 | `crates/core/src/a2a/server/a2a_agent_card_builder.rs` |
-| 79 | a2a | `openjiuwen_core::a2a::server::lf_axum_server::serve_echo` | 函数 | serveecho。 | `crates/core/src/a2a/server/a2a_agent_card_builder.rs` |
-| 80 | a2a | `openjiuwen_core::a2a::server::lf_axum_server::serve` | 函数 | serve。 | `crates/core/src/a2a/server/lf_axum_server.rs` |
-| 81 | a2a | `openjiuwen_core::a2a::server::lf_axum_server::serve_with_shutdown` | 函数 | servewithshutdown。 | `crates/core/src/a2a/server/lf_axum_server.rs` |
-| 82 | a2a | `openjiuwen_core::a2a::server::lf_axum_server::serve_with_listener` | 函数 | servewithlistener。 | `crates/core/src/a2a/server/lf_axum_server.rs` |
-| 83 | a2a | `openjiuwen_core::a2a::server::main_event_bus_processor_support::NO_RUST_EVENT_BUS_BRIDGE` | 常量 | norust事件busbridge常量。 | `crates/core/src/a2a/server/main_event_bus_processor_support.rs` |
-| 84 | a2a | `openjiuwen_core::a2a::server::main_event_bus_processor_support::start` | 函数 | start。 | `crates/core/src/a2a/server/main_event_bus_processor_support.rs` |
-| 85 | a2a | `openjiuwen_core::a2a::server::main_event_bus_processor_support::stop` | 函数 | stop。 | `crates/core/src/a2a/server/main_event_bus_processor_support.rs` |
-| 86 | a2a | `openjiuwen_core::a2a::server::openjiuwen_a2a_agent_executor::RustA2aExecutor` | 结构体 | rusta2a执行器结构体。 | `crates/core/src/a2a/server/openjiuwen_a2a_agent_executor.rs` |
-| 87 | a2a | `openjiuwen_core::a2a::server::openjiuwen_a2a_agent_executor::new` | 函数 | 构造一个新实例。 | `crates/core/src/a2a/server/openjiuwen_a2a_agent_executor.rs` |
-| 88 | a2a | `openjiuwen_core::a2a::server::openjiuwen_a2a_request_handler::handle_jsonrpc_request` | 函数 | handlejsonrpc请求。 | `crates/core/src/a2a/server/transport/json_rpc_transport_wrapper.rs` |
-| 89 | a2a | `openjiuwen_core::a2a::server::openjiuwen_a2a_server::serve` | 函数 | serve。 | `crates/core/src/a2a/server/lf_axum_server.rs` |
-| 90 | a2a | `openjiuwen_core::a2a::server::openjiuwen_a2a_server::handle_jsonrpc_request` | 函数 | handlejsonrpc请求。 | `crates/core/src/a2a/server/transport/json_rpc_transport_wrapper.rs` |
-| 91 | a2a | `openjiuwen_core::a2a::server::registry::agent_registry_service` | 模块 | 公开子模块。 | `crates/core/src/a2a/server/registry/mod.rs` |
-| 92 | a2a | `openjiuwen_core::a2a::server::runner_a2a_agent_handler::RunnerA2aAgentHandler` | 结构体 | 运行器a2a智能体处理器结构体。 | `crates/core/src/a2a/server/runner_a2a_agent_handler.rs` |
-| 93 | a2a | `openjiuwen_core::a2a::server::runner_a2a_agent_handler::new` | 函数 | 构造一个新实例。 | `crates/core/src/a2a/server/runner_a2a_agent_handler.rs` |
-| 94 | a2a | `openjiuwen_core::a2a::server::server_message_convert_util::message_to_wire_map` | 函数 | 消息towiremap。 | `crates/core/src/a2a/server/server_message_convert_util.rs` |
-| 95 | a2a | `openjiuwen_core::a2a::server::server_message_convert_util::message_to_wire_map_with_fallback` | 函数 | 消息towiremapwithfallback。 | `crates/core/src/a2a/server/server_message_convert_util.rs` |
-| 96 | a2a | `openjiuwen_core::a2a::server::server_message_convert_util::message_to_inputs` | 函数 | 消息toinputs。 | `crates/core/src/a2a/server/server_message_convert_util.rs` |
-| 97 | a2a | `openjiuwen_core::a2a::server::stream::openjiuwen_a2a_agent_executor_mapper` | 模块 | 公开子模块。 | `crates/core/src/a2a/server/stream/mod.rs` |
-| 98 | a2a | `openjiuwen_core::a2a::server::stream::openjiuwen_a2a_agent_executor_settle` | 模块 | 公开子模块。 | `crates/core/src/a2a/server/stream/mod.rs` |
-| 99 | a2a | `openjiuwen_core::a2a::server::tasks::a2a_task_store` | 模块 | 公开子模块。 | `crates/core/src/a2a/server/tasks/mod.rs` |
-| 100 | a2a | `openjiuwen_core::a2a::server::tasks::redis_a2a_task_store` | 模块 | 公开子模块。 | `crates/core/src/a2a/server/tasks/mod.rs` |
-| 101 | a2a | `openjiuwen_core::a2a::server::transport::json_rpc_transport_wrapper` | 模块 | 公开子模块。 | `crates/core/src/a2a/server/transport/mod.rs` |
-| 102 | a2a | `openjiuwen_core::a2a::server::A2aAgentHandler` | trait | a2a智能体处理器trait。 | `crates/core/src/a2a/server/a2a_agent_handler.rs` |
-| 103 | a2a | `openjiuwen_core::a2a::server::A2aRequestContext` | 结构体 | a2a请求上下文结构体。 | `crates/core/src/a2a/server/a2a_request_context.rs` |
-| 104 | a2a | `openjiuwen_core::a2a::server::RustA2aExecutor` | 结构体 | rusta2a执行器结构体。 | `crates/core/src/a2a/server/openjiuwen_a2a_agent_executor.rs` |
-| 105 | a2a | `openjiuwen_core::a2a::server::RedisA2aTaskStore` | 结构体 | redisa2a任务存储结构体。 | `crates/core/src/a2a/server/tasks/redis_a2a_task_store.rs` |
-| 106 | a2a | `openjiuwen_core::a2a::server::json_rpc_transport_wrapper` | 模块 | jsonrpctransportwrapper模块。 | `crates/core/src/a2a/server/mod.rs` |
-| 107 | a2a | `openjiuwen_core::a2a::server::build_json_rpc_card_from_json` | 函数 | 创建jsonrpc卡片fromjson。 | `crates/core/src/a2a/common/a2a_sdk_agent_card_factory.rs` |
-| 108 | a2a | `openjiuwen_core::a2a::client_event_to_map` | 函数 | 客户端事件tomap。 | `crates/core/src/a2a/client/merge/a2a_event_result_merger.rs` |
-| 109 | a2a | `openjiuwen_core::a2a::merge_events` | 函数 | 合并events。 | `crates/core/src/a2a/client/merge/a2a_event_result_merger.rs` |
-| 110 | a2a | `openjiuwen_core::a2a::merge_raw_events` | 函数 | 合并rawevents。 | `crates/core/src/a2a/client/merge/a2a_event_result_merger.rs` |
-| 111 | common | `openjiuwen_core::common::exception::StatusCode` | 枚举 | statuscode枚举。 | `crates/core/src/common/exception.rs` |
-| 112 | common | `openjiuwen_core::common::exception::code` | 函数 | code。 | `crates/core/src/common/exception.rs` |
-| 113 | common | `openjiuwen_core::common::exception::ExceptionClass` | 枚举 | exceptionclass枚举。 | `crates/core/src/common/exception.rs` |
-| 114 | common | `openjiuwen_core::common::exception::BaseError` | 枚举 | base错误枚举。 | `crates/core/src/common/exception.rs` |
-| 115 | common | `openjiuwen_core::common::exception::status` | 函数 | status。 | `crates/core/src/common/exception.rs` |
-| 116 | common | `openjiuwen_core::common::exception::format_template` | 函数 | formattemplate。 | `crates/core/src/common/exception.rs` |
-| 117 | common | `openjiuwen_core::common::exception::render_message` | 函数 | render消息。 | `crates/core/src/common/exception.rs` |
-| 118 | common | `openjiuwen_core::common::exception::build_error` | 函数 | 创建错误。 | `crates/core/src/common/exception.rs` |
-| 119 | common | `openjiuwen_core::common::exception::build_error_with_cause` | 函数 | 创建错误withcause。 | `crates/core/src/common/exception.rs` |
-| 120 | common | `openjiuwen_core::common::exception::build_error_with_kv` | 函数 | 创建错误withkv。 | `crates/core/src/common/exception.rs` |
-| 121 | common | `openjiuwen_core::common::exception::build_error_full` | 函数 | 创建错误full。 | `crates/core/src/common/exception.rs` |
-| 122 | common | `openjiuwen_core::common::exception::system_error` | 函数 | system错误。 | `crates/core/src/common/exception.rs` |
-| 123 | common | `openjiuwen_core::common::exception::validate_error` | 函数 | 校验错误。 | `crates/core/src/common/exception.rs` |
-| 124 | common | `openjiuwen_core::common::exception::execution_error` | 函数 | execution错误。 | `crates/core/src/common/exception.rs` |
-| 125 | common | `openjiuwen_core::common::exception::raise_error` | 函数 | raise错误。 | `crates/core/src/common/exception.rs` |
-| 126 | common | `openjiuwen_core::common::exception::terminate` | 函数 | terminate。 | `crates/core/src/common/exception.rs` |
-| 127 | common | `openjiuwen_core::common::exception::runner_terminate` | 函数 | 运行器terminate。 | `crates/core/src/common/exception.rs` |
-| 128 | common | `openjiuwen_core::common::exception::resolve_exception_class` | 函数 | resolveexceptionclass。 | `crates/core/src/common/exception.rs` |
-| 129 | common | `openjiuwen_core::common::exception::resolve_exception` | 函数 | resolveexception。 | `crates/core/src/common/exception.rs` |
-| 130 | common | `openjiuwen_core::common::exception::ErrorMessageTemplate` | 结构体 | 错误消息template结构体。 | `crates/core/src/common/exception.rs` |
-| 131 | common | `openjiuwen_core::common::exception::new` | 函数 | 构造一个新实例。 | `crates/core/src/common/exception.rs` |
-| 132 | common | `openjiuwen_core::common::exception::StatusCodeTemplate` | 结构体 | statuscodetemplate结构体。 | `crates/core/src/common/exception.rs` |
-| 133 | common | `openjiuwen_core::common::exception::StatusCodeSpec` | 结构体 | statuscodespec结构体。 | `crates/core/src/common/exception.rs` |
-| 134 | common | `openjiuwen_core::common::exception::from` | 函数 | from。 | `crates/core/src/common/exception.rs` |
-| 135 | common | `openjiuwen_core::common::logging::LogLevel` | 枚举 | loglevel枚举。 | `crates/core/src/common/logging.rs` |
-| 136 | common | `openjiuwen_core::common::logging::to_level_filter` | 函数 | tolevelfilter。 | `crates/core/src/common/logging.rs` |
-| 137 | common | `openjiuwen_core::common::logging::Logger` | 结构体 | logger结构体。 | `crates/core/src/common/logging.rs` |
-| 138 | common | `openjiuwen_core::common::logging::new` | 函数 | 构造一个新实例。 | `crates/core/src/common/logging.rs` |
-| 139 | common | `openjiuwen_core::common::logging::Loggers` | 结构体 | loggers结构体。 | `crates/core/src/common/logging.rs` |
-| 140 | common | `openjiuwen_core::common::logging::common` | 函数 | common。 | `crates/core/src/common/logging.rs` |
-| 141 | common | `openjiuwen_core::common::logging::LogManager` | 结构体 | log管理器结构体。 | `crates/core/src/common/logging.rs` |
-| 142 | common | `openjiuwen_core::common::logging::initialize` | 函数 | initialize。 | `crates/core/src/common/logging.rs` |
-| 143 | common | `openjiuwen_core::common::logging::init` | 函数 | init。 | `crates/core/src/common/logging.rs` |
-| 144 | common | `openjiuwen_core::common::schema::BaseCard` | 结构体 | base卡片结构体。 | `crates/core/src/common/schema.rs` |
-| 145 | common | `openjiuwen_core::common::schema::new` | 函数 | 构造一个新实例。 | `crates/core/src/common/schema.rs` |
-| 146 | common | `openjiuwen_core::common::schema::ParamType` | 枚举 | param类型枚举。 | `crates/core/src/common/schema.rs` |
-| 147 | common | `openjiuwen_core::common::schema::Param` | 结构体 | param结构体。 | `crates/core/src/common/schema.rs` |
-| 148 | common | `openjiuwen_core::common::schema::string` | 函数 | string。 | `crates/core/src/common/schema.rs` |
-| 149 | common | `openjiuwen_core::common::runner_config::MessageQueueType` | 枚举 | 消息queue类型枚举。 | `crates/core/src/common/runner_config.rs` |
-| 150 | common | `openjiuwen_core::common::runner_config::as_str` | 函数 | asstr。 | `crates/core/src/common/runner_config.rs` |
-| 151 | common | `openjiuwen_core::common::TagMatchStrategy` | 枚举 | tagmatchstrategy枚举。 | `crates/core/src/common/tag_match_strategy.rs` |
-| 152 | context | `openjiuwen_core::context::ContextEngine` | 结构体 | 上下文engine结构体。 | `crates/core/src/context/context_engine.rs` |
-| 153 | context | `openjiuwen_core::context::ProcessorFactory` | 类型别名 | processor工厂类型别名。 | `crates/core/src/context/context_engine.rs` |
-| 154 | context | `openjiuwen_core::context::has_processor` | 函数 | 判断是否拥有processor。 | `crates/core/src/context/context_engine.rs` |
-| 155 | context | `openjiuwen_core::context::register_processor` | 函数 | 注册processor。 | `crates/core/src/context/context_engine.rs` |
-| 156 | context | `openjiuwen_core::context::ContextEngineConfig` | 结构体 | 上下文engine配置结构体。 | `crates/core/src/context/context_engine_config.rs` |
-| 157 | context | `openjiuwen_core::context::ModelContext` | 结构体 | 模型上下文结构体。 | `crates/core/src/context/model_context.rs` |
-| 158 | context | `openjiuwen_core::context::ContextProcessor` | trait | 上下文processortrait。 | `crates/core/src/context/processor/base.rs` |
-| 159 | context | `openjiuwen_core::context::ProcessResult` | 结构体 | process结果结构体。 | `crates/core/src/context/processor/base.rs` |
-| 160 | context | `openjiuwen_core::context::ProcessorContext` | trait | processor上下文trait。 | `crates/core/src/context/processor/base.rs` |
-| 161 | context | `openjiuwen_core::context::ContextStats` | 结构体 | 上下文stats结构体。 | `crates/core/src/context/schema.rs` |
-| 162 | context | `openjiuwen_core::context::ContextWindow` | 结构体 | 上下文window结构体。 | `crates/core/src/context/schema.rs` |
-| 163 | context | `openjiuwen_core::context::ProcessorSpec` | 结构体 | processorspec结构体。 | `crates/core/src/context/schema.rs` |
-| 164 | context | `openjiuwen_core::context::OffloadCapableContext` | trait | offloadcapable上下文trait。 | `crates/core/src/context/schema.rs` |
-| 165 | context | `openjiuwen_core::context::StatefulContext` | trait | stateful上下文trait。 | `crates/core/src/context/schema.rs` |
-| 166 | context | `openjiuwen_core::context::SessionHistoryLoader` | trait | 会话historyloadertrait。 | `crates/core/src/context/session_history_loader.rs` |
-| 167 | context | `openjiuwen_core::context::TokenCounter` | trait | tokencountertrait。 | `crates/core/src/context/token.rs` |
-| 168 | controller | `openjiuwen_core::controller::{EventHandler` | 模块 | {event处理器模块。 | `crates/core/src/controller/mod.rs` |
-| 169 | controller | `openjiuwen_core::controller::EventHandlerInput` | 结构体 | 事件处理器输入结构体。 | `crates/core/src/controller/modules/event_handler.rs` |
-| 170 | controller | `openjiuwen_core::controller::Task` | 结构体 | 任务结构体。 | `crates/core/src/controller/task.rs` |
-| 171 | controller | `openjiuwen_core::controller::TaskFilter` | 结构体 | 任务filter结构体。 | `crates/core/src/controller/task.rs` |
-| 172 | controller | `openjiuwen_core::controller::TaskStatus` | 枚举 | 任务status枚举。 | `crates/core/src/controller/task.rs` |
-| 173 | controller | `openjiuwen_core::controller::ControllerOutput` | 结构体 | controller输出结构体。 | `crates/core/src/controller/schema/controller_output.rs` |
-| 174 | controller | `openjiuwen_core::controller::ControllerOutputChunk` | 结构体 | controller输出chunk结构体。 | `crates/core/src/controller/schema/controller_output.rs` |
-| 175 | controller | `openjiuwen_core::controller::ControllerOutputPayload` | 结构体 | controller输出payload结构体。 | `crates/core/src/controller/schema/controller_output.rs` |
-| 176 | controller | `openjiuwen_core::controller::ControllerOutputConverter` | 结构体 | controller输出converter结构体。 | `crates/core/src/controller/schema/controller_output_converter.rs` |
-| 177 | controller | `openjiuwen_core::controller::DataFrame` | 枚举 | dataframe枚举。 | `crates/core/src/controller/schema/data_frame.rs` |
-| 178 | controller | `openjiuwen_core::controller::ControllerEvent` | 枚举 | controller事件枚举。 | `crates/core/src/controller/schema/event.rs` |
-| 179 | controller | `openjiuwen_core::controller::Event` | 结构体 | 事件结构体。 | `crates/core/src/controller/schema/event.rs` |
-| 180 | controller | `openjiuwen_core::controller::FollowUpEvent` | 结构体 | followup事件结构体。 | `crates/core/src/controller/schema/event.rs` |
-| 181 | controller | `openjiuwen_core::controller::InputEvent` | 结构体 | 输入事件结构体。 | `crates/core/src/controller/schema/event.rs` |
-| 182 | controller | `openjiuwen_core::controller::TaskCompletionEvent` | 结构体 | 任务completion事件结构体。 | `crates/core/src/controller/schema/event.rs` |
-| 183 | controller | `openjiuwen_core::controller::TaskFailedEvent` | 结构体 | 任务failed事件结构体。 | `crates/core/src/controller/schema/event.rs` |
-| 184 | controller | `openjiuwen_core::controller::TaskInteractionEvent` | 结构体 | 任务interaction事件结构体。 | `crates/core/src/controller/schema/event.rs` |
-| 185 | controller | `openjiuwen_core::controller::EventType` | 枚举 | 事件类型枚举。 | `crates/core/src/controller/schema/event_type.rs` |
-| 186 | controller | `openjiuwen_core::controller::ControllerConfig` | 结构体 | controller配置结构体。 | `crates/core/src/controller/config.rs` |
-| 187 | duplexagent | `openjiuwen_core::duplexagent::ability::duplex_mcp_tool_adapter::DuplexMcpToolAdapter` | 结构体 | duplexmcp工具adapter结构体。 | `crates/core/src/duplexagent/ability/duplex_mcp_tool_adapter.rs` |
-| 188 | duplexagent | `openjiuwen_core::duplexagent::ability::duplex_mcp_tool_adapter::new` | 函数 | 构造一个新实例。 | `crates/core/src/duplexagent/ability/duplex_mcp_tool_adapter.rs` |
-| 189 | duplexagent | `openjiuwen_core::duplexagent::ability::duplex_mcp_tool_adapter::resolve_mcp_tool_by_name` | 函数 | resolvemcp工具byname。 | `crates/core/src/duplexagent/ability/duplex_mcp_tool_adapter.rs` |
-| 190 | duplexagent | `openjiuwen_core::duplexagent::ability::duplex_mcp_tool_adapter::resolve_task_client_capabilities` | 函数 | resolve任务客户端capabilities。 | `crates/core/src/duplexagent/ability/duplex_mcp_tool_adapter.rs` |
-| 191 | duplexagent | `openjiuwen_core::duplexagent::ability::duplex_mcp_tool_adapter::execute_single_tool_call` | 函数 | executesingle工具call。 | `crates/core/src/duplexagent/ability/duplex_mcp_tool_adapter.rs` |
-| 192 | duplexagent | `openjiuwen_core::duplexagent::ability::duplex_mcp_tool_adapter::invoke_tool_direct` | 函数 | invoke工具direct。 | `crates/core/src/duplexagent/ability/duplex_mcp_tool_adapter.rs` |
-| 193 | duplexagent | `openjiuwen_core::duplexagent::ability::duplex_mcp_tool_adapter::get_tool_from_resource_mgr` | 函数 | 获取工具fromresourcemgr。 | `crates/core/src/duplexagent/ability/duplex_mcp_tool_adapter.rs` |
-| 194 | duplexagent | `openjiuwen_core::duplexagent::ability::duplex_mcp_tool_adapter::error_entry` | 函数 | 错误entry。 | `crates/core/src/duplexagent/ability/duplex_mcp_tool_adapter.rs` |
-| 195 | duplexagent | `openjiuwen_core::duplexagent::ability::remote_a2a_tool_executor::apply_remote_agent_arg_defaults` | 函数 | apply远程智能体argdefaults。 | `crates/core/src/duplexagent/ability/remote_a2a_tool_executor.rs` |
-| 196 | duplexagent | `openjiuwen_core::duplexagent::ability::remote_a2a_tool_executor::build_remote_execution_error` | 函数 | 创建远程execution错误。 | `crates/core/src/duplexagent/ability/remote_a2a_tool_executor.rs` |
-| 197 | duplexagent | `openjiuwen_core::duplexagent::ability::remote_a2a_tool_executor::execute_remote_a2a_streaming` | 函数 | execute远程a2astreaming。 | `crates/core/src/duplexagent/ability/remote_a2a_tool_executor.rs` |
-| 198 | duplexagent | `openjiuwen_core::duplexagent::ability::remote_a2a_tool_executor::stringify_remote_result` | 函数 | stringify远程结果。 | `crates/core/src/duplexagent/ability/remote_a2a_tool_executor.rs` |
-| 199 | duplexagent | `openjiuwen_core::duplexagent::ability::tool_call_json_support::parse_tool_args_to_mutable_map` | 函数 | 解析工具argstomutablemap。 | `crates/core/src/duplexagent/ability/tool_call_json_support.rs` |
-| 200 | duplexagent | `openjiuwen_core::duplexagent::ability::tool_call_json_support::normalize_tool_call_arguments_json` | 函数 | normalize工具callargumentsjson。 | `crates/core/src/duplexagent/ability/tool_call_json_support.rs` |
-| 201 | duplexagent | `openjiuwen_core::duplexagent::ability::tool_call_json_support::normalize_tool_calls_for_history` | 函数 | normalize工具callsforhistory。 | `crates/core/src/duplexagent/ability/tool_call_json_support.rs` |
-| 202 | duplexagent | `openjiuwen_core::duplexagent::ability::tool_call_json_support::unwrap_tool_result` | 函数 | unwrap工具结果。 | `crates/core/src/duplexagent/ability/tool_call_json_support.rs` |
-| 203 | duplexagent | `openjiuwen_core::duplexagent::ability::tool_call_json_support::format_tool_result_content` | 函数 | format工具结果content。 | `crates/core/src/duplexagent/ability/tool_call_json_support.rs` |
-| 204 | duplexagent | `openjiuwen_core::duplexagent::ability::tool_call_json_support::build_tool_message_content` | 函数 | 创建工具消息content。 | `crates/core/src/duplexagent/ability/tool_call_json_support.rs` |
-| 205 | duplexagent | `openjiuwen_core::duplexagent::ability::tool_call_json_support::stringify_remote_result` | 函数 | stringify远程结果。 | `crates/core/src/duplexagent/ability/tool_call_json_support.rs` |
-| 206 | duplexagent | `openjiuwen_core::duplexagent::ability::tool_call_json_support::build_error_tool_message` | 函数 | 创建错误工具消息。 | `crates/core/src/duplexagent/ability/tool_call_json_support.rs` |
-| 207 | duplexagent | `openjiuwen_core::duplexagent::ability::tool_call_json_support::value_to_str` | 函数 | valuetostr。 | `crates/core/src/duplexagent/ability/tool_call_json_support.rs` |
-| 208 | duplexagent | `openjiuwen_core::duplexagent::ability::tool_info_list_support::tool_info_schema_richness` | 函数 | 工具infoschemarichness。 | `crates/core/src/duplexagent/ability/tool_info_list_support.rs` |
-| 209 | duplexagent | `openjiuwen_core::duplexagent::ability::tool_info_list_support::dedupe_tool_infos_by_name` | 函数 | dedupe工具infosbyname。 | `crates/core/src/duplexagent/ability/tool_info_list_support.rs` |
-| 210 | duplexagent | `openjiuwen_core::duplexagent::async_tasks::McpAsyncTaskProgressPayload` | 结构体 | mcpasync任务progresspayload结构体。 | `crates/core/src/duplexagent/async_tasks/api/mcp_async_task_progress_payload.rs` |
-| 211 | duplexagent | `openjiuwen_core::duplexagent::async_tasks::McpAsyncTaskProgressQueryFormatter` | trait | mcpasync任务progressqueryformattertrait。 | `crates/core/src/duplexagent/async_tasks/api/mcp_async_task_progress_query_formatter.rs` |
-| 212 | duplexagent | `openjiuwen_core::duplexagent::async_tasks::after_progress_settled` | 函数 | afterprogresssettled。 | `crates/core/src/duplexagent/duplex_async_delegation_handoff.rs` |
-| 213 | duplexagent | `openjiuwen_core::duplexagent::async_tasks::resolve_progress_payload` | 函数 | resolveprogresspayload。 | `crates/core/src/duplexagent/duplex_async_delegation_handoff.rs` |
-| 214 | duplexagent | `openjiuwen_core::duplexagent::async_tasks::McpAsyncTaskResultSink` | trait | mcpasync任务结果sinktrait。 | `crates/core/src/duplexagent/async_tasks/api/mcp_async_task_result_sink.rs` |
-| 215 | duplexagent | `openjiuwen_core::duplexagent::async_tasks::McpAsyncTaskContext` | 结构体 | mcpasync任务上下文结构体。 | `crates/core/src/duplexagent/async_tasks/runner/mcp_async_task_context.rs` |
-| 216 | duplexagent | `openjiuwen_core::duplexagent::async_tasks::AsyncTaskKwargs` | 结构体 | async任务kwargs结构体。 | `crates/core/src/duplexagent/async_tasks/tool/async_mcp_tool.rs` |
-| 217 | duplexagent | `openjiuwen_core::duplexagent::base::DuplexControllerApi` | trait | duplexcontrollerapitrait。 | `crates/core/src/duplexagent/base/duplex_controller_api.rs` |
-| 218 | duplexagent | `openjiuwen_core::duplexagent::base::DuplexControllerConfig` | 结构体 | duplexcontroller配置结构体。 | `crates/core/src/duplexagent/base/duplex_controller_config.rs` |
-| 219 | duplexagent | `openjiuwen_core::duplexagent::base::RailRole` | 枚举 | railrole枚举。 | `crates/core/src/duplexagent/base/duplex_controller_config.rs` |
-| 220 | duplexagent | `openjiuwen_core::duplexagent::base::WorkerBgHistoryMode` | 枚举 | workerbghistory模式枚举。 | `crates/core/src/duplexagent/base/duplex_controller_config.rs` |
-| 221 | duplexagent | `openjiuwen_core::duplexagent::base::DuplexHostAgent` | trait | duplexhost智能体trait。 | `crates/core/src/duplexagent/base/duplex_host_agent.rs` |
-| 222 | duplexagent | `openjiuwen_core::duplexagent::delegation::remote_a2a_progress_speak_bridge::handle_terminal_mcp_cancelled_from_tool_result` | 函数 | handle终态mcpcancelledfrom工具结果。 | `crates/core/src/duplexagent/delegation/remote_a2a_progress_speak_bridge.rs` |
-| 223 | duplexagent | `openjiuwen_core::duplexagent::delegation::remote_a2a_progress_speak_bridge::forward` | 函数 | forward。 | `crates/core/src/duplexagent/delegation/remote_a2a_progress_speak_bridge.rs` |
-| 224 | duplexagent | `openjiuwen_core::duplexagent::delegation::InFlightDelegationRegistry` | 结构体 | inflightdelegation注册表结构体。 | `crates/core/src/duplexagent/delegation/in_flight_delegation_registry.rs` |
-| 225 | duplexagent | `openjiuwen_core::duplexagent::delegation::set_remote_a2a_cancel_handler` | 函数 | 设置远程a2acancel处理器。 | `crates/core/src/duplexagent/delegation/remote_agent_delegation_rail.rs` |
-| 226 | duplexagent | `openjiuwen_core::duplexagent::delegation::RemoteA2aCancelHandler` | 类型别名 | 远程a2acancel处理器类型别名。 | `crates/core/src/duplexagent/delegation/remote_agent_delegation_rail.rs` |
-| 227 | duplexagent | `openjiuwen_core::duplexagent::delegation::SupersededHostTaskStore` | 结构体 | supersededhost任务存储结构体。 | `crates/core/src/duplexagent/delegation/superseded_host_task_store.rs` |
-| 228 | duplexagent | `openjiuwen_core::duplexagent::local_async::events::LocalAsyncToolEventType` | 枚举 | localasync工具事件类型枚举。 | `crates/core/src/duplexagent/local_async/events.rs` |
-| 229 | duplexagent | `openjiuwen_core::duplexagent::local_async::events::LocalAsyncToolEvent` | 结构体 | localasync工具事件结构体。 | `crates/core/src/duplexagent/local_async/events.rs` |
-| 230 | duplexagent | `openjiuwen_core::duplexagent::local_async::events::AsyncToolEventSink` | trait | async工具事件sinktrait。 | `crates/core/src/duplexagent/local_async/events.rs` |
-| 231 | duplexagent | `openjiuwen_core::duplexagent::local_async::merge::MergeWindowStatus` | 枚举 | 合并windowstatus枚举。 | `crates/core/src/duplexagent/local_async/merge.rs` |
-| 232 | duplexagent | `openjiuwen_core::duplexagent::local_async::merge::MergeDecisionAction` | 枚举 | 合并decisionaction枚举。 | `crates/core/src/duplexagent/local_async/merge.rs` |
-| 233 | duplexagent | `openjiuwen_core::duplexagent::local_async::merge::MergeSettings` | 结构体 | 合并settings结构体。 | `crates/core/src/duplexagent/local_async/merge.rs` |
-| 234 | duplexagent | `openjiuwen_core::duplexagent::local_async::merge::MergeArrival` | 结构体 | 合并arrival结构体。 | `crates/core/src/duplexagent/local_async/merge.rs` |
-| 235 | duplexagent | `openjiuwen_core::duplexagent::local_async::merge::new` | 函数 | 构造一个新实例。 | `crates/core/src/duplexagent/local_async/merge.rs` |
-| 236 | duplexagent | `openjiuwen_core::duplexagent::local_async::merge::MergeEmitPlan` | 结构体 | 合并emitplan结构体。 | `crates/core/src/duplexagent/local_async/merge.rs` |
-| 237 | duplexagent | `openjiuwen_core::duplexagent::local_async::merge::MergeDecision` | 结构体 | 合并decision结构体。 | `crates/core/src/duplexagent/local_async/merge.rs` |
-| 238 | duplexagent | `openjiuwen_core::duplexagent::local_async::merge::MergeWindowSnapshot` | 结构体 | 合并windowsnapshot结构体。 | `crates/core/src/duplexagent/local_async/merge.rs` |
-| 239 | duplexagent | `openjiuwen_core::duplexagent::local_async::merge::MergePolicy` | trait | 合并policytrait。 | `crates/core/src/duplexagent/local_async/merge.rs` |
-| 240 | duplexagent | `openjiuwen_core::duplexagent::local_async::merge::DefaultMergePolicy` | 结构体 | default合并policy结构体。 | `crates/core/src/duplexagent/local_async/merge.rs` |
-| 241 | duplexagent | `openjiuwen_core::duplexagent::local_async::merge::LateResultPolicy` | 枚举 | late结果policy枚举。 | `crates/core/src/duplexagent/local_async/merge.rs` |
-| 242 | duplexagent | `openjiuwen_core::duplexagent::local_async::merge::LateResultReconciler` | 结构体 | late结果reconciler结构体。 | `crates/core/src/duplexagent/local_async/merge.rs` |
-| 243 | duplexagent | `openjiuwen_core::duplexagent::local_async::merge::LateResultDecision` | 枚举 | late结果decision枚举。 | `crates/core/src/duplexagent/local_async/merge.rs` |
-| 244 | duplexagent | `openjiuwen_core::duplexagent::local_async::merge::delivery` | 函数 | delivery。 | `crates/core/src/duplexagent/local_async/merge.rs` |
-| 245 | duplexagent | `openjiuwen_core::duplexagent::local_async::registry::MAX_TASKS` | 常量 | maxtasks常量。 | `crates/core/src/duplexagent/local_async/registry.rs` |
-| 246 | duplexagent | `openjiuwen_core::duplexagent::local_async::registry::CompletionInfo` | 结构体 | completioninfo结构体。 | `crates/core/src/duplexagent/local_async/registry.rs` |
-| 247 | duplexagent | `openjiuwen_core::duplexagent::local_async::registry::LocalAsyncToolRegistry` | 结构体 | localasync工具注册表结构体。 | `crates/core/src/duplexagent/local_async/registry.rs` |
-| 248 | duplexagent | `openjiuwen_core::duplexagent::local_async::runtime::LocalAsyncToolService` | 结构体 | localasync工具service结构体。 | `crates/core/src/duplexagent/local_async/runtime.rs` |
-| 249 | duplexagent | `openjiuwen_core::duplexagent::local_async::runtime::new` | 函数 | 构造一个新实例。 | `crates/core/src/duplexagent/local_async/runtime.rs` |
-| 250 | duplexagent | `openjiuwen_core::duplexagent::local_async::runtime::cancel` | 函数 | cancel。 | `crates/core/src/duplexagent/local_async/runtime.rs` |
-| 251 | duplexagent | `openjiuwen_core::duplexagent::local_async::runtime::cancel_by_session` | 函数 | cancelby会话。 | `crates/core/src/duplexagent/local_async/runtime.rs` |
-| 252 | duplexagent | `openjiuwen_core::duplexagent::local_async::runtime::cancel_by_call_id` | 函数 | cancelbycallid。 | `crates/core/src/duplexagent/local_async/runtime.rs` |
-| 253 | duplexagent | `openjiuwen_core::duplexagent::local_async::runtime::cancel_by_group` | 函数 | cancelbygroup。 | `crates/core/src/duplexagent/local_async/runtime.rs` |
-| 254 | duplexagent | `openjiuwen_core::duplexagent::local_async::runtime::is_cancelled` | 函数 | 判断cancelled是否成立。 | `crates/core/src/duplexagent/local_async/runtime.rs` |
-| 255 | duplexagent | `openjiuwen_core::duplexagent::local_async::runtime::status` | 函数 | status。 | `crates/core/src/duplexagent/local_async/runtime.rs` |
-| 256 | duplexagent | `openjiuwen_core::duplexagent::local_async::runtime::result` | 函数 | 结果。 | `crates/core/src/duplexagent/local_async/runtime.rs` |
-| 257 | duplexagent | `openjiuwen_core::duplexagent::local_async::runtime::list_open` | 函数 | listopen。 | `crates/core/src/duplexagent/local_async/runtime.rs` |
-| 258 | duplexagent | `openjiuwen_core::duplexagent::local_async::runtime::release_session` | 函数 | release会话。 | `crates/core/src/duplexagent/local_async/runtime.rs` |
-| 259 | duplexagent | `openjiuwen_core::duplexagent::local_async::runtime::sweep` | 函数 | sweep。 | `crates/core/src/duplexagent/local_async/runtime.rs` |
-| 260 | duplexagent | `openjiuwen_core::duplexagent::local_async::runtime::sweep_merges` | 函数 | /// Close merge windows whose wait window expired, publish one Merged /// event per window (missing results become 执行中 placeholders), and reap /// closed window | `crates/core/src/duplexagent/local_async/runtime.rs` |
-| 261 | duplexagent | `openjiuwen_core::duplexagent::local_async::task::LocalAsyncToolStatus` | 枚举 | localasync工具status枚举。 | `crates/core/src/duplexagent/local_async/task.rs` |
-| 262 | duplexagent | `openjiuwen_core::duplexagent::local_async::task::is_terminal` | 函数 | 判断终态是否成立。 | `crates/core/src/duplexagent/local_async/task.rs` |
-| 263 | duplexagent | `openjiuwen_core::duplexagent::local_async::task::LocalAsyncToolErrorCode` | 枚举 | localasync工具错误code枚举。 | `crates/core/src/duplexagent/local_async/task.rs` |
-| 264 | duplexagent | `openjiuwen_core::duplexagent::local_async::AsyncToolEventSink` | trait | async工具事件sinktrait。 | `crates/core/src/duplexagent/local_async/events.rs` |
-| 265 | duplexagent | `openjiuwen_core::duplexagent::local_async::LocalAsyncToolEvent` | 结构体 | localasync工具事件结构体。 | `crates/core/src/duplexagent/local_async/events.rs` |
-| 266 | duplexagent | `openjiuwen_core::duplexagent::local_async::LocalAsyncToolEventType` | 枚举 | localasync工具事件类型枚举。 | `crates/core/src/duplexagent/local_async/events.rs` |
-| 267 | duplexagent | `openjiuwen_core::duplexagent::local_async::DefaultMergePolicy` | 结构体 | default合并policy结构体。 | `crates/core/src/duplexagent/local_async/merge.rs` |
-| 268 | duplexagent | `openjiuwen_core::duplexagent::local_async::LateResultDecision` | 枚举 | late结果decision枚举。 | `crates/core/src/duplexagent/local_async/merge.rs` |
-| 269 | duplexagent | `openjiuwen_core::duplexagent::local_async::LateResultPolicy` | 枚举 | late结果policy枚举。 | `crates/core/src/duplexagent/local_async/merge.rs` |
-| 270 | duplexagent | `openjiuwen_core::duplexagent::local_async::LateResultReconciler` | 结构体 | late结果reconciler结构体。 | `crates/core/src/duplexagent/local_async/merge.rs` |
-| 271 | duplexagent | `openjiuwen_core::duplexagent::local_async::MergeArrival` | 结构体 | 合并arrival结构体。 | `crates/core/src/duplexagent/local_async/merge.rs` |
-| 272 | duplexagent | `openjiuwen_core::duplexagent::local_async::MergeDecision` | 结构体 | 合并decision结构体。 | `crates/core/src/duplexagent/local_async/merge.rs` |
-| 273 | duplexagent | `openjiuwen_core::duplexagent::local_async::MergeDecisionAction` | 枚举 | 合并decisionaction枚举。 | `crates/core/src/duplexagent/local_async/merge.rs` |
-| 274 | duplexagent | `openjiuwen_core::duplexagent::local_async::MergeEmitPlan` | 结构体 | 合并emitplan结构体。 | `crates/core/src/duplexagent/local_async/merge.rs` |
-| 275 | duplexagent | `openjiuwen_core::duplexagent::local_async::MergePolicy` | trait | 合并policytrait。 | `crates/core/src/duplexagent/local_async/merge.rs` |
-| 276 | duplexagent | `openjiuwen_core::duplexagent::local_async::MergeSettings` | 结构体 | 合并settings结构体。 | `crates/core/src/duplexagent/local_async/merge.rs` |
-| 277 | duplexagent | `openjiuwen_core::duplexagent::local_async::MergeWindowCoordinator` | 结构体 | 合并windowcoordinator结构体。 | `crates/core/src/duplexagent/local_async/merge.rs` |
-| 278 | duplexagent | `openjiuwen_core::duplexagent::local_async::MergeWindowSnapshot` | 结构体 | 合并windowsnapshot结构体。 | `crates/core/src/duplexagent/local_async/merge.rs` |
-| 279 | duplexagent | `openjiuwen_core::duplexagent::local_async::MergeWindowStatus` | 枚举 | 合并windowstatus枚举。 | `crates/core/src/duplexagent/local_async/merge.rs` |
-| 280 | duplexagent | `openjiuwen_core::duplexagent::local_async::CompletionInfo` | 结构体 | completioninfo结构体。 | `crates/core/src/duplexagent/local_async/registry.rs` |
-| 281 | duplexagent | `openjiuwen_core::duplexagent::local_async::LocalAsyncToolRegistry` | 结构体 | localasync工具注册表结构体。 | `crates/core/src/duplexagent/local_async/registry.rs` |
-| 282 | duplexagent | `openjiuwen_core::duplexagent::local_async::LocalAsyncToolService` | 结构体 | localasync工具service结构体。 | `crates/core/src/duplexagent/local_async/runtime.rs` |
-| 283 | duplexagent | `openjiuwen_core::duplexagent::local_async::AsyncToolCompletion` | 结构体 | async工具completion结构体。 | `crates/core/src/duplexagent/local_async/task.rs` |
-| 284 | duplexagent | `openjiuwen_core::duplexagent::local_async::AsyncToolFailure` | 结构体 | async工具failure结构体。 | `crates/core/src/duplexagent/local_async/task.rs` |
-| 285 | duplexagent | `openjiuwen_core::duplexagent::local_async::AsyncToolHandle` | 结构体 | async工具handle结构体。 | `crates/core/src/duplexagent/local_async/task.rs` |
-| 286 | duplexagent | `openjiuwen_core::duplexagent::local_async::AsyncToolProgress` | 结构体 | async工具progress结构体。 | `crates/core/src/duplexagent/local_async/task.rs` |
-| 287 | duplexagent | `openjiuwen_core::duplexagent::local_async::AsyncToolSnapshot` | 结构体 | async工具snapshot结构体。 | `crates/core/src/duplexagent/local_async/task.rs` |
-| 288 | duplexagent | `openjiuwen_core::duplexagent::local_async::CancelReason` | 枚举 | cancelreason枚举。 | `crates/core/src/duplexagent/local_async/task.rs` |
-| 289 | duplexagent | `openjiuwen_core::duplexagent::local_async::LocalAsyncToolErrorCode` | 枚举 | localasync工具错误code枚举。 | `crates/core/src/duplexagent/local_async/task.rs` |
-| 290 | duplexagent | `openjiuwen_core::duplexagent::local_async::LocalAsyncToolStatus` | 枚举 | localasync工具status枚举。 | `crates/core/src/duplexagent/local_async/task.rs` |
-| 291 | duplexagent | `openjiuwen_core::duplexagent::local_async::StartAsyncToolRequest` | 结构体 | startasync工具请求结构体。 | `crates/core/src/duplexagent/local_async/task.rs` |
-| 292 | duplexagent | `openjiuwen_core::duplexagent::matcher::MatchContext` | 结构体 | match上下文结构体。 | `crates/core/src/duplexagent/matcher/match_context.rs` |
-| 293 | duplexagent | `openjiuwen_core::duplexagent::matcher::MatchResult` | 结构体 | match结果结构体。 | `crates/core/src/duplexagent/matcher/match_result.rs` |
-| 294 | duplexagent | `openjiuwen_core::duplexagent::matcher::TaskMatcher` | trait | 任务matchertrait。 | `crates/core/src/duplexagent/matcher/task_matcher.rs` |
-| 295 | duplexagent | `openjiuwen_core::duplexagent::react::cockpit_xml_aligner::contains_cockpit_xml` | 函数 | containscockpitxml。 | `crates/core/src/duplexagent/react/cockpit_xml_aligner.rs` |
-| 296 | duplexagent | `openjiuwen_core::duplexagent::react::cockpit_xml_aligner::AlignedOutput` | 结构体 | aligned输出结构体。 | `crates/core/src/duplexagent/react/cockpit_xml_aligner.rs` |
-| 297 | duplexagent | `openjiuwen_core::duplexagent::react::cockpit_xml_aligner::align` | 函数 | align。 | `crates/core/src/duplexagent/react/cockpit_xml_aligner.rs` |
-| 298 | duplexagent | `openjiuwen_core::duplexagent::react::cockpit_xml_aligner::parse_tool_calls` | 函数 | 解析工具calls。 | `crates/core/src/duplexagent/react/cockpit_xml_aligner.rs` |
-| 299 | duplexagent | `openjiuwen_core::duplexagent::react::cockpit_xml_aligner::extract_visible_content` | 函数 | extractvisiblecontent。 | `crates/core/src/duplexagent/react/cockpit_xml_aligner.rs` |
-| 300 | duplexagent | `openjiuwen_core::duplexagent::react::cockpit_xml_aligner::align_assistant_message` | 函数 | alignassistant消息。 | `crates/core/src/duplexagent/react/cockpit_xml_aligner.rs` |
-| 301 | duplexagent | `openjiuwen_core::duplexagent::react::BackgroundCompletionPolicy` | 结构体 | backgroundcompletionpolicy结构体。 | `crates/core/src/duplexagent/react/background_completion_policy.rs` |
-| 302 | duplexagent | `openjiuwen_core::duplexagent::react::ReactRuntimeConfig` | 结构体 | ReActruntime配置结构体。 | `crates/core/src/duplexagent/react/react_runtime_config.rs` |
-| 303 | duplexagent | `openjiuwen_core::duplexagent::react::ReActTaskExecutor` | 结构体 | ReAct任务执行器结构体。 | `crates/core/src/duplexagent/react/react_task_executor.rs` |
-| 304 | duplexagent | `openjiuwen_core::duplexagent::react::ToolExposureMode` | 枚举 | 工具exposure模式枚举。 | `crates/core/src/duplexagent/react/background_completion_policy.rs` |
-| 305 | duplexagent | `openjiuwen_core::duplexagent::react::ToolExposurePolicy` | 结构体 | 工具exposurepolicy结构体。 | `crates/core/src/duplexagent/react/tool_exposure_policy.rs` |
-| 306 | duplexagent | `openjiuwen_core::duplexagent::remote_a2a_stream_bridge::LivePushHandler` | 类型别名 | livepush处理器类型别名。 | `crates/core/src/duplexagent/remote_a2a_stream_bridge.rs` |
-| 307 | duplexagent | `openjiuwen_core::duplexagent::remote_a2a_stream_bridge::clear` | 函数 | clear。 | `crates/core/src/duplexagent/remote_a2a_stream_bridge.rs` |
-| 308 | duplexagent | `openjiuwen_core::duplexagent::remote_a2a_stream_bridge::clear_all` | 函数 | clearall。 | `crates/core/src/duplexagent/remote_a2a_stream_bridge.rs` |
-| 309 | duplexagent | `openjiuwen_core::duplexagent::remote_a2a_stream_bridge::has_emitter` | 函数 | 判断是否拥有emitter。 | `crates/core/src/duplexagent/remote_a2a_stream_bridge.rs` |
-| 310 | duplexagent | `openjiuwen_core::duplexagent::remote_a2a_stream_bridge::forward_host_event` | 函数 | forwardhost事件。 | `crates/core/src/duplexagent/remote_a2a_stream_bridge.rs` |
-| 311 | duplexagent | `openjiuwen_core::duplexagent::remote_a2a_stream_bridge::forward_host_event_for_call` | 函数 | forwardhost事件forcall。 | `crates/core/src/duplexagent/remote_a2a_stream_bridge.rs` |
-| 312 | duplexagent | `openjiuwen_core::duplexagent::remote_a2a_stream_bridge::flush_final_output` | 函数 | flushfinal输出。 | `crates/core/src/duplexagent/remote_a2a_stream_bridge.rs` |
-| 313 | duplexagent | `openjiuwen_core::duplexagent::remote_a2a_stream_bridge::flush_final_output_for_call` | 函数 | flushfinal输出forcall。 | `crates/core/src/duplexagent/remote_a2a_stream_bridge.rs` |
-| 314 | duplexagent | `openjiuwen_core::duplexagent::scheduler::DuplexTaskExecutor` | trait | duplex任务执行器trait。 | `crates/core/src/duplexagent/scheduler/duplex_task_executor.rs` |
-| 315 | duplexagent | `openjiuwen_core::duplexagent::scheduler::PendingFirstDuplexTaskExecutor` | 结构体 | pendingfirstduplex任务执行器结构体。 | `crates/core/src/duplexagent/scheduler/duplex_task_executor.rs` |
-| 316 | duplexagent | `openjiuwen_core::duplexagent::schema::deferred_a2a_handoff_settle::DEFERRED_HANDOFF_TIMEOUT_PROPERTY` | 常量 | deferredhandofftimeoutproperty常量。 | `crates/core/src/duplexagent/schema/deferred_a2a_handoff_settle.rs` |
-| 317 | duplexagent | `openjiuwen_core::duplexagent::schema::deferred_a2a_handoff_settle::bind_for_host_task` | 函数 | bindforhost任务。 | `crates/core/src/duplexagent/schema/deferred_a2a_handoff_settle.rs` |
-| 318 | duplexagent | `openjiuwen_core::duplexagent::schema::deferred_a2a_handoff_settle::bind_a2a_task_id` | 函数 | binda2a任务id。 | `crates/core/src/duplexagent/schema/deferred_a2a_handoff_settle.rs` |
-| 319 | duplexagent | `openjiuwen_core::duplexagent::schema::deferred_a2a_handoff_settle::set_current_a2a_task_id` | 函数 | 设置currenta2a任务id。 | `crates/core/src/duplexagent/schema/deferred_a2a_handoff_settle.rs` |
-| 320 | duplexagent | `openjiuwen_core::duplexagent::schema::deferred_a2a_handoff_settle::clear_current_a2a_task_id` | 函数 | clearcurrenta2a任务id。 | `crates/core/src/duplexagent/schema/deferred_a2a_handoff_settle.rs` |
-| 321 | duplexagent | `openjiuwen_core::duplexagent::schema::deferred_a2a_handoff_settle::current_a2a_task_id` | 函数 | currenta2a任务id。 | `crates/core/src/duplexagent/schema/deferred_a2a_handoff_settle.rs` |
-| 322 | duplexagent | `openjiuwen_core::duplexagent::schema::deferred_a2a_handoff_settle::register` | 函数 | 注册。 | `crates/core/src/duplexagent/schema/deferred_a2a_handoff_settle.rs` |
-| 323 | duplexagent | `openjiuwen_core::duplexagent::schema::deferred_a2a_handoff_settle::has_pending` | 函数 | 判断是否拥有pending。 | `crates/core/src/duplexagent/schema/deferred_a2a_handoff_settle.rs` |
-| 324 | duplexagent | `openjiuwen_core::duplexagent::schema::deferred_a2a_handoff_settle::complete` | 函数 | complete。 | `crates/core/src/duplexagent/schema/deferred_a2a_handoff_settle.rs` |
-| 325 | duplexagent | `openjiuwen_core::duplexagent::schema::deferred_a2a_handoff_settle::fail` | 函数 | fail。 | `crates/core/src/duplexagent/schema/deferred_a2a_handoff_settle.rs` |
-| 326 | duplexagent | `openjiuwen_core::duplexagent::schema::deferred_a2a_handoff_settle::await_result` | 函数 | await结果。 | `crates/core/src/duplexagent/schema/deferred_a2a_handoff_settle.rs` |
-| 327 | duplexagent | `openjiuwen_core::duplexagent::schema::deferred_a2a_handoff_settle::clear_all` | 函数 | clearall。 | `crates/core/src/duplexagent/schema/deferred_a2a_handoff_settle.rs` |
-| 328 | duplexagent | `openjiuwen_core::duplexagent::schema::deferred_a2a_handoff_settle::is_delegation_progress_type` | 函数 | 判断delegationprogress类型是否成立。 | `crates/core/src/common/result_type_keys.rs` |
-| 329 | duplexagent | `openjiuwen_core::duplexagent::schema::deferred_a2a_handoff_settle::set_deferred_handoff_timeout_override` | 函数 | 设置deferredhandofftimeoutoverride。 | `crates/core/src/duplexagent/schema/deferred_a2a_handoff_settle.rs` |
-| 330 | duplexagent | `openjiuwen_core::duplexagent::schema::deferred_a2a_handoff_settle::resolve_deferred_handoff_timeout_seconds` | 函数 | resolvedeferredhandofftimeoutseconds。 | `crates/core/src/duplexagent/schema/deferred_a2a_handoff_settle.rs` |
-| 331 | duplexagent | `openjiuwen_core::duplexagent::schema::react_round_context::CONTEXT_ENGINE_EXTRA_KEY` | 常量 | 上下文engineextrakey常量。 | `crates/core/src/duplexagent/schema/react_round_context.rs` |
-| 332 | duplexagent | `openjiuwen_core::duplexagent::schema::react_round_context::FORCE_FINISH_TA_ASSISTANT` | 常量 | forcefinishtaassistant常量。 | `crates/core/src/duplexagent/schema/react_round_context.rs` |
-| 333 | duplexagent | `openjiuwen_core::duplexagent::schema::react_round_context::bind_task_scope` | 函数 | bind任务作用域。 | `crates/core/src/duplexagent/schema/react_round_context.rs` |
-| 334 | duplexagent | `openjiuwen_core::duplexagent::schema::react_round_context::current_task_id` | 函数 | current任务id。 | `crates/core/src/duplexagent/schema/react_round_context.rs` |
-| 335 | duplexagent | `openjiuwen_core::duplexagent::schema::react_round_context::current_host_task_id` | 函数 | currenthost任务id。 | `crates/core/src/duplexagent/schema/react_round_context.rs` |
-| 336 | duplexagent | `openjiuwen_core::duplexagent::schema::react_round_context::current_ua_turn_seq` | 函数 | currentuaturnseq。 | `crates/core/src/duplexagent/schema/react_round_context.rs` |
-| 337 | duplexagent | `openjiuwen_core::duplexagent::schema::react_round_context::current_host_ua_turn_seq` | 函数 | currenthostuaturnseq。 | `crates/core/src/duplexagent/schema/react_round_context.rs` |
-| 338 | duplexagent | `openjiuwen_core::duplexagent::schema::react_round_context::stamp_round_or_null` | 函数 | stamproundornull。 | `crates/core/src/duplexagent/schema/react_round_context.rs` |
-| 339 | duplexagent | `openjiuwen_core::duplexagent::schema::react_round_context::set_stamp_round` | 函数 | 设置stampround。 | `crates/core/src/duplexagent/schema/react_round_context.rs` |
-| 340 | duplexagent | `openjiuwen_core::duplexagent::schema::react_round_context::clear_stamp_round` | 函数 | clearstampround。 | `crates/core/src/duplexagent/schema/react_round_context.rs` |
-| 341 | duplexagent | `openjiuwen_core::duplexagent::schema::react_round_context::bind_ua_turn_seq` | 函数 | binduaturnseq。 | `crates/core/src/duplexagent/schema/react_round_context.rs` |
-| 342 | duplexagent | `openjiuwen_core::duplexagent::schema::react_round_context::bind_merge_shared_session_history` | 函数 | bind合并shared会话history。 | `crates/core/src/duplexagent/schema/react_round_context.rs` |
-| 343 | duplexagent | `openjiuwen_core::duplexagent::schema::react_round_context::should_merge_shared_session_history` | 函数 | should合并shared会话history。 | `crates/core/src/duplexagent/schema/react_round_context.rs` |
-| 344 | duplexagent | `openjiuwen_core::duplexagent::schema::react_round_context::bind_background_completion_round` | 函数 | bindbackgroundcompletionround。 | `crates/core/src/duplexagent/schema/react_round_context.rs` |
-| 345 | duplexagent | `openjiuwen_core::duplexagent::schema::react_round_context::is_background_completion_round` | 函数 | 判断backgroundcompletionround是否成立。 | `crates/core/src/duplexagent/schema/react_round_context.rs` |
-| 346 | duplexagent | `openjiuwen_core::duplexagent::schema::react_round_context::bind_remote_delegation_progress_stage` | 函数 | bind远程delegationprogressstage。 | `crates/core/src/duplexagent/schema/react_round_context.rs` |
-| 347 | duplexagent | `openjiuwen_core::duplexagent::schema::react_round_context::get_remote_delegation_progress_stage` | 函数 | 获取远程delegationprogressstage。 | `crates/core/src/duplexagent/schema/react_round_context.rs` |
-| 348 | duplexagent | `openjiuwen_core::duplexagent::schema::react_round_context::set_model_call_id` | 函数 | 设置模型callid。 | `crates/core/src/duplexagent/schema/react_round_context.rs` |
-| 349 | duplexagent | `openjiuwen_core::duplexagent::schema::react_round_context::current_model_call_id` | 函数 | current模型callid。 | `crates/core/src/duplexagent/schema/react_round_context.rs` |
-| 350 | duplexagent | `openjiuwen_core::duplexagent::schema::react_round_context::set_rail_context_messages` | 函数 | 设置rail上下文messages。 | `crates/core/src/duplexagent/schema/react_round_context.rs` |
-| 351 | duplexagent | `openjiuwen_core::duplexagent::schema::react_round_context::current_rail_context_messages` | 函数 | currentrail上下文messages。 | `crates/core/src/duplexagent/schema/react_round_context.rs` |
-| 352 | duplexagent | `openjiuwen_core::duplexagent::schema::react_round_context::clear_model_call_id` | 函数 | clear模型callid。 | `crates/core/src/duplexagent/schema/react_round_context.rs` |
-| 353 | duplexagent | `openjiuwen_core::duplexagent::schema::react_round_context::bind_remote_delegation_progress_payload` | 函数 | bind远程delegationprogresspayload。 | `crates/core/src/duplexagent/schema/react_round_context.rs` |
-| 354 | duplexagent | `openjiuwen_core::duplexagent::schema::react_round_context::get_remote_delegation_progress_payload` | 函数 | 获取远程delegationprogresspayload。 | `crates/core/src/duplexagent/schema/react_round_context.rs` |
-| 355 | duplexagent | `openjiuwen_core::duplexagent::schema::react_round_context::remote_progress_stage` | 函数 | 远程progressstage。 | `crates/core/src/duplexagent/schema/react_round_context.rs` |
-| 356 | duplexagent | `openjiuwen_core::duplexagent::schema::react_round_context::remote_progress_message` | 函数 | 远程progress消息。 | `crates/core/src/duplexagent/schema/react_round_context.rs` |
-| 357 | duplexagent | `openjiuwen_core::duplexagent::schema::react_round_context::remote_progress_mcp_task_id` | 函数 | 远程progressmcp任务id。 | `crates/core/src/duplexagent/schema/react_round_context.rs` |
-| 358 | duplexagent | `openjiuwen_core::duplexagent::schema::react_round_context::remote_progress_a2a_task_id` | 函数 | 远程progressa2a任务id。 | `crates/core/src/duplexagent/schema/react_round_context.rs` |
-| 359 | duplexagent | `openjiuwen_core::duplexagent::schema::react_round_context::remote_progress_tool_name` | 函数 | 远程progress工具name。 | `crates/core/src/duplexagent/schema/react_round_context.rs` |
-| 360 | duplexagent | `openjiuwen_core::duplexagent::schema::react_round_context::bind_mcp_async_task_progress_payload` | 函数 | bindmcpasync任务progresspayload。 | `crates/core/src/duplexagent/schema/react_round_context.rs` |
-| 361 | duplexagent | `openjiuwen_core::duplexagent::schema::react_round_context::get_mcp_async_task_progress_payload` | 函数 | 获取mcpasync任务progresspayload。 | `crates/core/src/duplexagent/schema/react_round_context.rs` |
-| 362 | duplexagent | `openjiuwen_core::duplexagent::schema::react_round_context::set_stream_event_emitter` | 函数 | 设置流事件emitter。 | `crates/core/src/duplexagent/schema/react_round_context.rs` |
-| 363 | duplexagent | `openjiuwen_core::duplexagent::schema::react_round_context::current_stream_event_emitter` | 函数 | current流事件emitter。 | `crates/core/src/duplexagent/schema/react_round_context.rs` |
-| 364 | duplexagent | `openjiuwen_core::duplexagent::schema::react_round_context::set_background_async_event_emitter` | 函数 | 设置backgroundasync事件emitter。 | `crates/core/src/duplexagent/schema/react_round_context.rs` |
-| 365 | duplexagent | `openjiuwen_core::duplexagent::schema::react_round_context::current_background_async_event_emitter` | 函数 | currentbackgroundasync事件emitter。 | `crates/core/src/duplexagent/schema/react_round_context.rs` |
-| 366 | duplexagent | `openjiuwen_core::duplexagent::schema::react_round_context::set_task_scoped_session` | 函数 | 设置任务scoped会话。 | `crates/core/src/duplexagent/schema/react_round_context.rs` |
-| 367 | duplexagent | `openjiuwen_core::duplexagent::schema::react_round_context::current_task_scoped_session` | 函数 | current任务scoped会话。 | `crates/core/src/duplexagent/schema/react_round_context.rs` |
-| 368 | duplexagent | `openjiuwen_core::duplexagent::schema::react_round_context::clear_task_scope` | 函数 | clear任务作用域。 | `crates/core/src/duplexagent/schema/react_round_context.rs` |
-| 369 | duplexagent | `openjiuwen_core::duplexagent::schema::BackgroundCompletionQueryFormatter` | trait | backgroundcompletionqueryformattertrait。 | `crates/core/src/duplexagent/schema/background_completion_query_formatter.rs` |
-| 370 | duplexagent | `openjiuwen_core::duplexagent::schema::DefaultBackgroundCompletionQueryFormatter` | 结构体 | defaultbackgroundcompletionqueryformatter结构体。 | `crates/core/src/duplexagent/schema/background_completion_query_formatter.rs` |
-| 371 | duplexagent | `openjiuwen_core::duplexagent::schema::BackgroundDelegationCompletionPayload` | 结构体 | backgrounddelegationcompletionpayload结构体。 | `crates/core/src/duplexagent/schema/background_delegation_completion_payload.rs` |
-| 372 | duplexagent | `openjiuwen_core::duplexagent::schema::GatedCancelSide` | 枚举 | gatedcancelside枚举。 | `crates/core/src/duplexagent/schema/gated_cancel_side.rs` |
-| 373 | duplexagent | `openjiuwen_core::duplexagent::schema::CancelTaFormatter` | trait | canceltaformattertrait。 | `crates/core/src/duplexagent/schema/gated_tool_barge_cancel_support.rs` |
-| 374 | duplexagent | `openjiuwen_core::duplexagent::schema::GatedBargeCancelHandler` | trait | gatedbargecancel处理器trait。 | `crates/core/src/duplexagent/schema/gated_tool_barge_cancel_support.rs` |
-| 375 | duplexagent | `openjiuwen_core::duplexagent::schema::GatedToolCall` | 结构体 | gated工具call结构体。 | `crates/core/src/duplexagent/schema/gated_tool_call.rs` |
-| 376 | duplexagent | `openjiuwen_core::duplexagent::schema::GatedToolCallKeys` | 结构体 | gated工具callkeys结构体。 | `crates/core/src/common/gated_tool_call_keys.rs` |
-| 377 | duplexagent | `openjiuwen_core::duplexagent::schema::default_registry` | 函数 | default注册表。 | `crates/core/src/duplexagent/schema/async_delegation_bridge_registry.rs` |
-| 378 | duplexagent | `openjiuwen_core::duplexagent::schema::InFlightDelegationKeys` | 结构体 | inflightdelegationkeys结构体。 | `crates/core/src/common/in_flight_delegation_keys.rs` |
-| 379 | duplexagent | `openjiuwen_core::duplexagent::schema::DefaultInFlightPlaceholderFormatter` | 结构体 | defaultinflightplaceholderformatter结构体。 | `crates/core/src/duplexagent/schema/in_flight_synthetic_ta_formatter.rs` |
-| 380 | duplexagent | `openjiuwen_core::duplexagent::schema::InFlightPlaceholderFormatter` | trait | inflightplaceholderformattertrait。 | `crates/core/src/duplexagent/schema/in_flight_synthetic_ta_formatter.rs` |
-| 381 | duplexagent | `openjiuwen_core::duplexagent::schema::RemoteDelegationProgressPayload` | 结构体 | 远程delegationprogresspayload结构体。 | `crates/core/src/duplexagent/schema/remote_delegation_progress_payload.rs` |
-| 382 | duplexagent | `openjiuwen_core::duplexagent::schema::RemoteDelegationProgressQueryFormatter` | trait | 远程delegationprogressqueryformattertrait。 | `crates/core/src/duplexagent/schema/remote_delegation_progress_query_formatter.rs` |
-| 383 | duplexagent | `openjiuwen_core::duplexagent::schema::InFlightPlaceholderContent` | 结构体 | inflightplaceholdercontent结构体。 | `crates/core/src/duplexagent/schema/synthetic_ta_content.rs` |
-| 384 | duplexagent | `openjiuwen_core::duplexagent::schema::SyntheticTaContent` | 类型别名 | synthetictacontent类型别名。 | `crates/core/src/duplexagent/schema/synthetic_ta_content.rs` |
-| 385 | duplexagent | `openjiuwen_core::duplexagent::stream::agent_stream_session_support::AgentStreamLiveDrainHandler` | 类型别名 | 智能体流livedrain处理器类型别名。 | `crates/core/src/duplexagent/stream/agent_stream_session_support.rs` |
-| 386 | duplexagent | `openjiuwen_core::duplexagent::stream::agent_stream_session_support::StreamTaskBindHandler` | 类型别名 | 流任务bind处理器类型别名。 | `crates/core/src/duplexagent/stream/agent_stream_session_support.rs` |
-| 387 | duplexagent | `openjiuwen_core::duplexagent::stream::agent_stream_session_support::set_agent_stream_live_drain_handler` | 函数 | 设置智能体流livedrain处理器。 | `crates/core/src/duplexagent/stream/agent_stream_session_support.rs` |
-| 388 | duplexagent | `openjiuwen_core::duplexagent::stream::agent_stream_session_support::set_reply_id_bind_handler` | 函数 | 设置replyidbind处理器。 | `crates/core/src/duplexagent/stream/agent_stream_session_support.rs` |
-| 389 | duplexagent | `openjiuwen_core::duplexagent::stream::agent_stream_session_support::set_stream_task_bind_handler` | 函数 | 设置流任务bind处理器。 | `crates/core/src/duplexagent/stream/agent_stream_session_support.rs` |
-| 390 | duplexagent | `openjiuwen_core::duplexagent::stream::agent_stream_session_support::notify_reply_id_bound` | 函数 | notifyreplyidbound。 | `crates/core/src/duplexagent/stream/agent_stream_session_support.rs` |
-| 391 | duplexagent | `openjiuwen_core::duplexagent::stream::agent_stream_session_support::notify_stream_task_bound` | 函数 | notify流任务bound。 | `crates/core/src/duplexagent/stream/agent_stream_session_support.rs` |
-| 392 | duplexagent | `openjiuwen_core::duplexagent::stream::agent_stream_session_support::AGENT_EVENTS_ENABLED_STATE_KEY` | 常量 | 智能体eventsenabled状态key常量。 | `crates/core/src/duplexagent/stream/agent_stream_session_support.rs` |
-| 393 | duplexagent | `openjiuwen_core::duplexagent::stream::agent_stream_session_support::ensure_stream_modes` | 函数 | ensure流modes。 | `crates/core/src/duplexagent/stream/agent_stream_session_support.rs` |
-| 394 | duplexagent | `openjiuwen_core::duplexagent::stream::agent_stream_session_support::enable_agent_events` | 函数 | enable智能体events。 | `crates/core/src/duplexagent/stream/agent_stream_session_support.rs` |
-| 395 | duplexagent | `openjiuwen_core::duplexagent::stream::agent_stream_session_support::prepare_streaming_session` | 函数 | preparestreaming会话。 | `crates/core/src/duplexagent/stream/agent_stream_session_support.rs` |
-| 396 | duplexagent | `openjiuwen_core::duplexagent::stream::agent_stream_session_support::has_agent_events` | 函数 | 判断是否拥有智能体events。 | `crates/core/src/duplexagent/stream/agent_stream_session_support.rs` |
-| 397 | duplexagent | `openjiuwen_core::duplexagent::stream::agent_stream_session_support::has_output_stream` | 函数 | 判断是否拥有输出流。 | `crates/core/src/duplexagent/stream/agent_stream_session_support.rs` |
-| 398 | duplexagent | `openjiuwen_core::duplexagent::stream::agent_stream_session_support::should_stream_model` | 函数 | should流模型。 | `crates/core/src/duplexagent/stream/agent_stream_session_support.rs` |
-| 399 | duplexagent | `openjiuwen_core::duplexagent::stream::agent_stream_session_support::write_agent_stream_event` | 函数 | write智能体流事件。 | `crates/core/src/duplexagent/stream/agent_stream_session_support.rs` |
-| 400 | duplexagent | `openjiuwen_core::duplexagent::stream::AgentStreamEvent` | 结构体 | 智能体流事件结构体。 | `crates/core/src/duplexagent/stream/agent_stream_event.rs` |
-| 401 | duplexagent | `openjiuwen_core::duplexagent::stream::AgentStreamEventEmitter` | 结构体 | 智能体流事件emitter结构体。 | `crates/core/src/duplexagent/stream/agent_stream_event_emitter.rs` |
-| 402 | duplexagent | `openjiuwen_core::duplexagent::stream::AgentStreamEventType` | 枚举 | 智能体流事件类型枚举。 | `crates/core/src/duplexagent/stream/agent_stream_event_type.rs` |
-| 403 | duplexagent | `openjiuwen_core::duplexagent::ua::commit_ta_pair` | 函数 | committapair。 | `crates/core/src/duplexagent/react/reactloop/react_context_write_support.rs` |
-| 404 | duplexagent | `openjiuwen_core::duplexagent::DuplexAgentStream` | 结构体 | duplex智能体流结构体。 | `crates/core/src/duplexagent/duplex_agent_stream.rs` |
-| 405 | duplexagent | `openjiuwen_core::duplexagent::DuplexAsyncDelegationHandoff` | 结构体 | duplexasyncdelegationhandoff结构体。 | `crates/core/src/duplexagent/duplex_async_delegation_handoff.rs` |
-| 406 | duplexagent | `openjiuwen_core::duplexagent::StreamFrame` | 枚举 | 流frame枚举。 | `crates/core/src/duplexagent/duplex_controller.rs` |
-| 407 | duplexagent | `openjiuwen_core::duplexagent::DuplexDelegationSession` | 结构体 | duplexdelegation会话结构体。 | `crates/core/src/duplexagent/duplex_delegation_session.rs` |
-| 408 | duplexagent | `openjiuwen_core::duplexagent::DuplexGatedToolKeys` | 结构体 | duplexgated工具keys结构体。 | `crates/core/src/duplexagent/duplex_gated_tool_keys.rs` |
-| 409 | duplexagent | `openjiuwen_core::duplexagent::DuplexReActAgent` | 结构体 | duplexreact智能体结构体。 | `crates/core/src/duplexagent/duplex_react_agent.rs` |
-| 410 | graph | `openjiuwen_core::graph::Router` | 类型别名 | router类型别名。 | `crates/core/src/graph/executable.rs` |
-| 411 | graph | `openjiuwen_core::graph::EdgeSource` | 枚举 | 边source枚举。 | `crates/core/src/graph/graph.rs` |
-| 412 | graph | `openjiuwen_core::graph::ComponentAbility` | 枚举 | 组件ability枚举。 | `crates/core/src/graph/io.rs` |
-| 413 | graph | `openjiuwen_core::graph::MAX_RECURSIVE_LIMIT` | 常量 | maxrecursivelimit常量。 | `crates/core/src/graph/pregel/constants.rs` |
-| 414 | graph | `openjiuwen_core::graph::DrawableBranchRouter` | 结构体 | drawablebranchrouter结构体。 | `crates/core/src/graph/pregel/router.rs` |
-| 415 | graph | `openjiuwen_core::graph::Selector` | trait | selectortrait。 | `crates/core/src/graph/pregel/router.rs` |
-| 416 | memory | `openjiuwen_core::memory::dreaming::BusyChecker` | 类型别名 | busychecker类型别名。 | `crates/core/src/memory/dreaming/orchestrator.rs` |
-| 417 | memory | `openjiuwen_core::memory::dreaming::DreamingHealth` | 结构体 | dreaminghealth结构体。 | `crates/core/src/memory/dreaming/orchestrator.rs` |
-| 418 | memory | `openjiuwen_core::memory::dreaming::DreamingOrchestrator` | 结构体 | dreamingorchestrator结构体。 | `crates/core/src/memory/dreaming/orchestrator.rs` |
-| 419 | memory | `openjiuwen_core::memory::dreaming::SweepFn` | 类型别名 | sweepfn类型别名。 | `crates/core/src/memory/dreaming/orchestrator.rs` |
-| 420 | memory | `openjiuwen_core::memory::dreaming::DEFAULT_NAME` | 常量 | defaultname常量。 | `crates/core/src/memory/dreaming/orchestrator.rs` |
-| 421 | memory | `openjiuwen_core::memory::dreaming::INITIAL_DELAY_SECONDS` | 常量 | initialdelayseconds常量。 | `crates/core/src/memory/dreaming/orchestrator.rs` |
-| 422 | memory | `openjiuwen_core::memory::dreaming::MIN_INTERVAL_SECONDS` | 常量 | minintervalseconds常量。 | `crates/core/src/memory/dreaming/orchestrator.rs` |
-| 423 | memory | `openjiuwen_core::memory::errors::kv_store_error` | 函数 | kv存储错误。 | `crates/core/src/memory/errors.rs` |
-| 424 | memory | `openjiuwen_core::memory::external::HttpMemoryProvider` | 结构体 | base_url 是接口前缀，调用时追加 /search、/sync 或 /tool。 | `crates/core/src/memory/external/http_provider.rs` |
-| 425 | memory | `openjiuwen_core::memory::external::InMemoryMemoryProvider` | 结构体 | 与 HTTP、插件 provider 使用同一套 [MemoryProvider] 生命周期。 | `crates/core/src/memory/external/in_memory_provider.rs` |
-| 426 | memory | `openjiuwen_core::memory::external::PluginMemoryProvider` | 结构体 | 持有插件句柄和动态库生命周期，并缓存注册时就能读取的工具定义。 | `crates/core/src/memory/external/plugin_provider.rs` |
-| 427 | memory | `openjiuwen_core::memory::external::HttpMem0Client` | 结构体 | httpmem0客户端结构体。 | `crates/core/src/memory/external/mem0_client.rs` |
-| 428 | memory | `openjiuwen_core::memory::external::Mem0Client` | trait | mem0客户端trait。 | `crates/core/src/memory/external/mem0_client.rs` |
-| 429 | memory | `openjiuwen_core::memory::external::Mem0MemoryProvider` | 结构体 | mem0记忆提供者结构体。 | `crates/core/src/memory/external/mem0_provider.rs` |
-| 430 | memory | `openjiuwen_core::memory::external::OpenJiuwenMemoryProvider` | 结构体 | openjiuwen记忆提供者结构体。 | `crates/core/src/memory/external/openjiuwen_memory_provider.rs` |
-| 431 | memory | `openjiuwen_core::memory::external::MemoryProvider` | trait | 记忆提供者trait。 | `crates/core/src/memory/external/provider.rs` |
-| 432 | memory | `openjiuwen_core::memory::external::ProviderCallContext` | 结构体 | 提供者call上下文结构体。 | `crates/core/src/memory/external/provider.rs` |
-| 433 | memory | `openjiuwen_core::memory::external::SystemPromptBlock` | 枚举 | system提示词block枚举。 | `crates/core/src/memory/external/provider.rs` |
-| 434 | memory | `openjiuwen_core::memory::graph::default_strategy` | 函数 | defaultstrategy。 | `crates/core/src/memory/graph/config.rs` |
-| 435 | memory | `openjiuwen_core::memory::graph::AddMemStrategy` | 结构体 | 添加memstrategy结构体。 | `crates/core/src/memory/graph/config.rs` |
-| 436 | memory | `openjiuwen_core::memory::graph::BaseStrategy` | 结构体 | basestrategy结构体。 | `crates/core/src/memory/graph/config.rs` |
-| 437 | memory | `openjiuwen_core::memory::graph::EpisodeRetrievalStrategy` | 结构体 | episoderetrievalstrategy结构体。 | `crates/core/src/memory/graph/config.rs` |
-| 438 | memory | `openjiuwen_core::memory::graph::EpisodeType` | 枚举 | episode类型枚举。 | `crates/core/src/memory/graph/config.rs` |
-| 439 | memory | `openjiuwen_core::memory::graph::RetrievalStrategy` | 结构体 | retrievalstrategy结构体。 | `crates/core/src/memory/graph/config.rs` |
-| 440 | memory | `openjiuwen_core::memory::graph::SearchConfig` | 结构体 | 检索配置结构体。 | `crates/core/src/memory/graph/config.rs` |
-| 441 | memory | `openjiuwen_core::memory::graph::LanguageStrings` | 结构体 | languagestrings结构体。 | `crates/core/src/memory/graph/extraction/base.rs` |
-| 442 | memory | `openjiuwen_core::memory::graph::LanguageTable` | 结构体 | languagetable结构体。 | `crates/core/src/memory/graph/extraction/base.rs` |
-| 443 | memory | `openjiuwen_core::memory::graph::EntityDef` | 结构体 | entitydef结构体。 | `crates/core/src/memory/graph/extraction/entity_type_definition.rs` |
-| 444 | memory | `openjiuwen_core::memory::graph::RelationDef` | 结构体 | relationdef结构体。 | `crates/core/src/memory/graph/extraction/entity_type_definition.rs` |
-| 445 | memory | `openjiuwen_core::memory::graph::EntityDeclaration` | 结构体 | entitydeclaration结构体。 | `crates/core/src/memory/graph/extraction/extraction_models.rs` |
-| 446 | memory | `openjiuwen_core::memory::graph::ensure_list` | 函数 | ensurelist。 | `crates/core/src/memory/graph/extraction/parse_response.rs` |
-| 447 | memory | `openjiuwen_core::memory::graph::parse_json` | 函数 | 解析json。 | `crates/core/src/memory/graph/extraction/parse_response.rs` |
-| 448 | memory | `openjiuwen_core::memory::graph::ensure_valid_language` | 函数 | ensurevalidlanguage。 | `crates/core/src/memory/graph/extraction/prompts/entity_extraction_base.rs` |
-| 449 | memory | `openjiuwen_core::memory::graph::format_existing_entities` | 函数 | formatexistingentities。 | `crates/core/src/memory/graph/extraction/prompts/entity_extraction_base.rs` |
-| 450 | memory | `openjiuwen_core::memory::graph::format_existing_relations` | 函数 | formatexistingrelations。 | `crates/core/src/memory/graph/extraction/prompts/entity_extraction_base.rs` |
-| 451 | memory | `openjiuwen_core::memory::graph::format_relation_definitions` | 函数 | formatrelationdefinitions。 | `crates/core/src/memory/graph/extraction/prompts/entity_extraction_base.rs` |
-| 452 | memory | `openjiuwen_core::memory::graph::format_schema_info` | 函数 | formatschemainfo。 | `crates/core/src/memory/graph/extraction/prompts/entity_extraction_base.rs` |
-| 453 | memory | `openjiuwen_core::memory::graph::format_source_description` | 函数 | formatsourcedescription。 | `crates/core/src/memory/graph/extraction/prompts/entity_extraction_base.rs` |
-| 454 | memory | `openjiuwen_core::memory::graph::get_formatting_kwargs` | 函数 | 获取formattingkwargs。 | `crates/core/src/memory/graph/extraction/prompts/entity_extraction_base.rs` |
-| 455 | memory | `openjiuwen_core::memory::graph::language_table` | 函数 | languagetable。 | `crates/core/src/memory/graph/extraction/prompts/entity_extraction_base.rs` |
-| 456 | memory | `openjiuwen_core::memory::graph::PromptManager` | 结构体 | 提示词管理器结构体。 | `crates/core/src/memory/graph/extraction/prompts/manager.rs` |
-| 457 | memory | `openjiuwen_core::memory::graph::GraphMemory` | 结构体 | 图记忆结构体。 | `crates/core/src/memory/graph/graph_memory/base.rs` |
-| 458 | memory | `openjiuwen_core::memory::graph::GraphMemoryConfig` | 结构体 | 图记忆配置结构体。 | `crates/core/src/memory/graph/graph_memory/base.rs` |
-| 459 | memory | `openjiuwen_core::memory::lite::coding_memory_tools::init_memory_manager_async` | 函数 | init记忆管理器async。 | `crates/core/src/memory/lite/coding_memory_tools.rs` |
-| 460 | memory | `openjiuwen_core::memory::lite::memory_tools::init_memory_manager_async` | 函数 | init记忆管理器async。 | `crates/core/src/memory/lite/memory_tools.rs` |
-| 461 | memory | `openjiuwen_core::memory::lite::CodingMemoryToolContext` | 结构体 | coding记忆工具上下文结构体。 | `crates/core/src/memory/lite/coding_memory_tool_context.rs` |
-| 462 | memory | `openjiuwen_core::memory::lite::validate_coding_memory_path` | 函数 | 校验coding记忆path。 | `crates/core/src/memory/lite/coding_memory_tool_ops.rs` |
-| 463 | memory | `openjiuwen_core::memory::lite::MAX_INDEX_LINES` | 常量 | max索引lines常量。 | `crates/core/src/memory/lite/coding_memory_tool_ops.rs` |
-| 464 | memory | `openjiuwen_core::memory::lite::is_memory_enabled` | 函数 | 判断记忆enabled是否成立。 | `crates/core/src/memory/lite/config.rs` |
-| 465 | memory | `openjiuwen_core::memory::lite::CacheSettings` | 结构体 | cachesettings结构体。 | `crates/core/src/memory/lite/config.rs` |
-| 466 | memory | `openjiuwen_core::memory::lite::ChunkingSettings` | 结构体 | chunkingsettings结构体。 | `crates/core/src/memory/lite/config.rs` |
-| 467 | memory | `openjiuwen_core::memory::lite::HybridSettings` | 结构体 | hybridsettings结构体。 | `crates/core/src/memory/lite/config.rs` |
-| 468 | memory | `openjiuwen_core::memory::lite::MemorySettings` | 结构体 | 记忆settings结构体。 | `crates/core/src/memory/lite/config.rs` |
-| 469 | memory | `openjiuwen_core::memory::lite::QuerySettings` | 结构体 | querysettings结构体。 | `crates/core/src/memory/lite/config.rs` |
-| 470 | memory | `openjiuwen_core::memory::lite::StoreSettings` | 结构体 | 存储settings结构体。 | `crates/core/src/memory/lite/config.rs` |
-| 471 | memory | `openjiuwen_core::memory::lite::StoreToggle` | 结构体 | 存储toggle结构体。 | `crates/core/src/memory/lite/config.rs` |
-| 472 | memory | `openjiuwen_core::memory::lite::SyncSettings` | 结构体 | syncsettings结构体。 | `crates/core/src/memory/lite/config.rs` |
-| 473 | memory | `openjiuwen_core::memory::lite::WriteMode` | 枚举 | write模式枚举。 | `crates/core/src/memory/lite/conflict_types.rs` |
-| 474 | memory | `openjiuwen_core::memory::lite::WriteResult` | 结构体 | write结果结构体。 | `crates/core/src/memory/lite/conflict_types.rs` |
-| 475 | memory | `openjiuwen_core::memory::lite::resolve_embedding_config_from_env` | 函数 | resolveembedding配置fromenv。 | `crates/core/src/memory/lite/embeddings.rs` |
-| 476 | memory | `openjiuwen_core::memory::lite::EmbeddingProvider` | trait | embedding提供者trait。 | `crates/core/src/memory/lite/embeddings.rs` |
-| 477 | memory | `openjiuwen_core::memory::lite::OpenAICompatibleEmbeddingProvider` | 结构体 | openaicompatibleembedding提供者结构体。 | `crates/core/src/memory/lite/embeddings.rs` |
-| 478 | memory | `openjiuwen_core::memory::lite::enrich_frontmatter` | 函数 | enrichfrontmatter。 | `crates/core/src/memory/lite/frontmatter.rs` |
-| 479 | memory | `openjiuwen_core::memory::lite::parse_frontmatter` | 函数 | 解析frontmatter。 | `crates/core/src/memory/lite/frontmatter.rs` |
-| 480 | memory | `openjiuwen_core::memory::lite::rebuild_content_with_frontmatter` | 函数 | rebuildcontentwithfrontmatter。 | `crates/core/src/memory/lite/frontmatter.rs` |
-| 481 | memory | `openjiuwen_core::memory::lite::validate_frontmatter` | 函数 | 校验frontmatter。 | `crates/core/src/memory/lite/frontmatter.rs` |
-| 482 | memory | `openjiuwen_core::memory::lite::Frontmatter` | 类型别名 | frontmatter类型别名。 | `crates/core/src/memory/lite/frontmatter.rs` |
-| 483 | memory | `openjiuwen_core::memory::lite::MemoryIndexManager` | 结构体 | 记忆索引管理器结构体。 | `crates/core/src/memory/lite/manager.rs` |
-| 484 | memory | `openjiuwen_core::memory::lite::MemoryManagerCache` | 结构体 | 记忆管理器cache结构体。 | `crates/core/src/memory/lite/manager.rs` |
-| 485 | memory | `openjiuwen_core::memory::lite::MemoryManagerParams` | 结构体 | 记忆管理器params结构体。 | `crates/core/src/memory/lite/manager.rs` |
-| 486 | memory | `openjiuwen_core::memory::lite::SearchOptions` | 结构体 | 检索options结构体。 | `crates/core/src/memory/lite/manager.rs` |
-| 487 | memory | `openjiuwen_core::memory::lite::SearchResult` | 结构体 | 检索结果结构体。 | `crates/core/src/memory/lite/manager.rs` |
-| 488 | memory | `openjiuwen_core::memory::lite::MemoryToolContext` | 类型别名 | 记忆工具上下文类型别名。 | `crates/core/src/memory/lite/memory_tool_context.rs` |
-| 489 | memory | `openjiuwen_core::memory::lite::LiteMemoryToolContextBase` | 结构体 | lite记忆工具上下文base结构体。 | `crates/core/src/memory/lite/memory_tool_context_base.rs` |
-| 490 | memory | `openjiuwen_core::memory::lite::validate_memory_path` | 函数 | 校验记忆path。 | `crates/core/src/memory/lite/memory_tool_ops.rs` |
-| 491 | memory | `openjiuwen_core::memory::lite::MemoryChunk` | 结构体 | 记忆chunk结构体。 | `crates/core/src/memory/lite/types.rs` |
-| 492 | memory | `openjiuwen_core::memory::lite::WorkspaceView` | trait | workspaceviewtrait。 | `crates/core/src/memory/lite/workspace_view.rs` |
-| 493 | memory | `openjiuwen_core::memory::long_term::AesStorageCodec` | 结构体 | aesstoragecodec结构体。 | `crates/core/src/memory/long_term/codec/aes_storage_codec.rs` |
-| 494 | memory | `openjiuwen_core::memory::long_term::DistributedLock` | 结构体 | distributedlock结构体。 | `crates/core/src/memory/long_term/common/distributed_lock.rs` |
-| 495 | memory | `openjiuwen_core::memory::long_term::MemoryEngineConfig` | 结构体 | 记忆engine配置结构体。 | `crates/core/src/memory/long_term/config.rs` |
-| 496 | memory | `openjiuwen_core::memory::long_term::MemoryScopeConfig` | 结构体 | 记忆作用域配置结构体。 | `crates/core/src/memory/long_term/config.rs` |
-| 497 | memory | `openjiuwen_core::memory::long_term::FragmentMemoryManager` | 结构体 | fragment记忆管理器结构体。 | `crates/core/src/memory/long_term/manage/index/fragment_memory_manager.rs` |
-| 498 | memory | `openjiuwen_core::memory::long_term::SummaryManager` | 结构体 | summary管理器结构体。 | `crates/core/src/memory/long_term/manage/index/summary_manager.rs` |
-| 499 | memory | `openjiuwen_core::memory::long_term::VariableManager` | 结构体 | variable管理器结构体。 | `crates/core/src/memory/long_term/manage/index/variable_manager.rs` |
-| 500 | memory | `openjiuwen_core::memory::long_term::WriteManager` | 结构体 | write管理器结构体。 | `crates/core/src/memory/long_term/manage/index/write_manager.rs` |
-| 501 | memory | `openjiuwen_core::memory::long_term::DataIdManager` | 结构体 | dataid管理器结构体。 | `crates/core/src/memory/long_term/manage/mem_model/data_id_manager.rs` |
-| 502 | memory | `openjiuwen_core::memory::long_term::create_tables` | 函数 | 创建tables。 | `crates/core/src/memory/long_term/manage/mem_model/db_model.rs` |
-| 503 | memory | `openjiuwen_core::memory::long_term::BaseMemoryUnit` | 枚举 | base记忆unit枚举。 | `crates/core/src/memory/long_term/manage/mem_model/memory_unit.rs` |
-| 504 | memory | `openjiuwen_core::memory::long_term::FragmentMemoryUnit` | 结构体 | fragment记忆unit结构体。 | `crates/core/src/memory/long_term/manage/mem_model/memory_unit.rs` |
-| 505 | memory | `openjiuwen_core::memory::long_term::SummaryUnit` | 结构体 | summaryunit结构体。 | `crates/core/src/memory/long_term/manage/mem_model/memory_unit.rs` |
-| 506 | memory | `openjiuwen_core::memory::long_term::VariableUnit` | 结构体 | variableunit结构体。 | `crates/core/src/memory/long_term/manage/mem_model/memory_unit.rs` |
-| 507 | memory | `openjiuwen_core::memory::long_term::MessageManager` | 结构体 | 消息管理器结构体。 | `crates/core/src/memory/long_term/manage/mem_model/message_manager.rs` |
-| 508 | memory | `openjiuwen_core::memory::long_term::KvScopeUserMappingManager` | 结构体 | kv作用域用户mapping管理器结构体。 | `crates/core/src/memory/long_term/manage/mem_model/scope_user_mapping_manager.rs` |
-| 509 | memory | `openjiuwen_core::memory::long_term::ScopeUserMappingManager` | 结构体 | 作用域用户mapping管理器结构体。 | `crates/core/src/memory/long_term/manage/mem_model/scope_user_mapping_manager.rs` |
-| 510 | memory | `openjiuwen_core::memory::long_term::SqlDbStore` | 结构体 | sqldb存储结构体。 | `crates/core/src/memory/long_term/manage/mem_model/sql_db_store.rs` |
-| 511 | memory | `openjiuwen_core::memory::long_term::SqlMessageStore` | 结构体 | sql消息存储结构体。 | `crates/core/src/memory/long_term/manage/mem_model/sql_message_store.rs` |
-| 512 | memory | `openjiuwen_core::memory::long_term::SearchManager` | 结构体 | 检索管理器结构体。 | `crates/core/src/memory/long_term/manage/search/search_manager.rs` |
-| 513 | memory | `openjiuwen_core::memory::long_term::SearchParams` | 结构体 | 检索params结构体。 | `crates/core/src/memory/long_term/manage/search/search_manager.rs` |
-| 514 | memory | `openjiuwen_core::memory::long_term::Generator` | 结构体 | generator结构体。 | `crates/core/src/memory/long_term/process/extract/generation.rs` |
-| 515 | memory | `openjiuwen_core::memory::long_term::PromptApplier` | 结构体 | 提示词applier结构体。 | `crates/core/src/memory/long_term/prompts/prompt_applier.rs` |
-| 516 | memory | `openjiuwen_core::memory::long_term::MemoryEvent` | 枚举 | 记忆事件枚举。 | `crates/core/src/memory/memory_events.rs` |
-| 517 | memory | `openjiuwen_core::memory::long_term::MemoryEventPayload` | 类型别名 | 记忆事件payload类型别名。 | `crates/core/src/memory/memory_events.rs` |
-| 518 | memory | `openjiuwen_core::memory::long_term::MemoryEventSink` | trait | 记忆事件sinktrait。 | `crates/core/src/memory/memory_events.rs` |
-| 519 | memory | `openjiuwen_core::memory::long_term::parse_memtype_from_idx_name` | 函数 | 解析memtypefromidxname。 | `crates/core/src/memory/long_term/common/memory_naming.rs` |
-| 520 | memory | `openjiuwen_core::memory::long_term::AgentMemoryConfig` | 结构体 | 智能体记忆配置结构体。 | `crates/core/src/memory/long_term_memory_contract.rs` |
-| 521 | memory | `openjiuwen_core::memory::long_term::MemoryType` | 枚举 | 记忆类型枚举。 | `crates/core/src/memory/long_term_memory_contract.rs` |
-| 522 | memory | `openjiuwen_core::memory::long_term::OperationType` | 枚举 | operation类型枚举。 | `crates/core/src/memory/long_term/manage/mem_model/memory_unit.rs` |
-| 523 | memory | `openjiuwen_core::memory::long_term::SupportMemoryType` | 枚举 | support记忆类型枚举。 | `crates/core/src/memory/long_term/manage/mem_model/memory_unit.rs` |
-| 524 | memory | `openjiuwen_core::memory::long_term::MemUpdateChecker` | 结构体 | mem更新checker结构体。 | `crates/core/src/memory/long_term/manage/update/mem_update_checker.rs` |
-| 525 | memory | `openjiuwen_core::memory::long_term::MemoryStatus` | 枚举 | 记忆status枚举。 | `crates/core/src/memory/long_term/manage/update/mem_update_checker.rs` |
-| 526 | memory | `openjiuwen_core::memory::long_term::ExtractMemoryParams` | 结构体 | extract记忆params结构体。 | `crates/core/src/memory/long_term/process/extract/extract_params.rs` |
-| 527 | memory | `openjiuwen_core::memory::long_term::MemoryOperationParams` | 结构体 | 记忆operationparams结构体。 | `crates/core/src/memory/long_term/process/extract/extract_params.rs` |
-| 528 | memory | `openjiuwen_core::memory::long_term::LongTermMemoryExtractor` | 结构体 | longterm记忆extractor结构体。 | `crates/core/src/memory/long_term/process/extract/long_term_memory_extractor.rs` |
-| 529 | memory | `openjiuwen_core::memory::long_term::MemoryAnalyzer` | 结构体 | 记忆analyzer结构体。 | `crates/core/src/memory/long_term/process/extract/memory_analyzer.rs` |
-| 530 | memory | `openjiuwen_core::memory::long_term::VariableResult` | 结构体 | variable结果结构体。 | `crates/core/src/memory/long_term/process/extract/memory_analyzer.rs` |
-| 531 | memory | `openjiuwen_core::memory::long_term::SCOPE_CONFIG_KEY` | 常量 | 作用域配置key常量。 | `crates/core/src/memory/long_term/mod.rs` |
-| 532 | memory | `openjiuwen_core::memory::long_term::ScopeEmbeddingFactory` | 类型别名 | 作用域embedding工厂类型别名。 | `crates/core/src/memory/long_term/mod.rs` |
-| 533 | memory | `openjiuwen_core::memory::long_term::AddMemResult` | 结构体 | 添加mem结果结构体。 | `crates/core/src/memory/long_term/mod.rs` |
-| 534 | memory | `openjiuwen_core::memory::long_term::UserMemPageRequest` | 结构体 | 用户mempage请求结构体。 | `crates/core/src/memory/long_term/mod.rs` |
-| 535 | memory | `openjiuwen_core::memory::long_term::LongTermMemory` | 结构体 | longterm记忆结构体。 | `crates/core/src/memory/long_term/mod.rs` |
-| 536 | memory | `openjiuwen_core::memory::long_term::LongTermMemoryBuilder` | 结构体 | longterm记忆构建器结构体。 | `crates/core/src/memory/long_term/mod.rs` |
-| 537 | memory | `openjiuwen_core::memory::long_term::kv_store` | 函数 | /// 设置引擎使用的键值存储。 | `crates/core/src/memory/long_term/mod.rs` |
-| 538 | memory | `openjiuwen_core::memory::long_term::builder` | 函数 | /// 创建与后端无关的 builder，用于构造可直接使用的记忆引擎。 | `crates/core/src/memory/long_term/mod.rs` |
-| 539 | memory | `openjiuwen_core::memory::long_term_memory_contract::LONG_TERM_MEMORY_DEFAULT_VALUE` | 常量 | longterm记忆defaultvalue常量。 | `crates/core/src/memory/long_term_memory_contract.rs` |
-| 540 | memory | `openjiuwen_core::memory::long_term_memory_contract::MemoryType` | 枚举 | 记忆类型枚举。 | `crates/core/src/memory/long_term_memory_contract.rs` |
-| 541 | memory | `openjiuwen_core::memory::long_term_memory_contract::fn` | 常量 | fn常量。 | `crates/core/src/memory/long_term_memory_contract.rs` |
-| 542 | memory | `openjiuwen_core::memory::long_term_memory_contract::MemorySearchRequest` | 结构体 | 记忆检索请求结构体。 | `crates/core/src/memory/long_term_memory_contract.rs` |
-| 543 | memory | `openjiuwen_core::memory::memory_events::MemoryEventPayload` | 类型别名 | 记忆事件payload类型别名。 | `crates/core/src/memory/memory_events.rs` |
-| 544 | memory | `openjiuwen_core::memory::memory_events::events::MEMORY_ADDED` | 常量 | 记忆added常量。 | `crates/core/src/memory/memory_events.rs` |
-| 545 | memory | `openjiuwen_core::memory::memory_events::events::MEMORY_SEARCH_STARTED` | 常量 | 记忆检索started常量。 | `crates/core/src/memory/memory_events.rs` |
-| 546 | memory | `openjiuwen_core::memory::memory_events::events::MEMORY_SEARCH_FINISHED` | 常量 | 记忆检索finished常量。 | `crates/core/src/memory/memory_events.rs` |
-| 547 | memory | `openjiuwen_core::memory::memory_events::events::MEMORY_UPDATED` | 常量 | 记忆updated常量。 | `crates/core/src/memory/memory_events.rs` |
-| 548 | memory | `openjiuwen_core::memory::memory_events::events::MEMORY_DELETED` | 常量 | 记忆deleted常量。 | `crates/core/src/memory/memory_events.rs` |
-| 549 | memory | `openjiuwen_core::memory::memory_events::MemoryEvent` | 枚举 | 记忆事件枚举。 | `crates/core/src/memory/memory_events.rs` |
-| 550 | models | `openjiuwen_core::models::model_call_id_context::EXTRA_KEY` | 常量 | extrakey常量。 | `crates/core/src/models/model_call_id_context.rs` |
-| 551 | models | `openjiuwen_core::models::model_call_id_context::set` | 函数 | 设置。 | `crates/core/src/models/model_call_id_context.rs` |
-| 552 | models | `openjiuwen_core::models::model_call_id_context::get` | 函数 | 获取。 | `crates/core/src/models/model_call_id_context.rs` |
-| 553 | models | `openjiuwen_core::models::model_call_id_context::clear` | 函数 | clear。 | `crates/core/src/models/model_call_id_context.rs` |
-| 554 | models | `openjiuwen_core::models::model_call_id_context::new_id` | 函数 | 新建id。 | `crates/core/src/models/model_call_id_context.rs` |
-| 555 | models | `openjiuwen_core::models::model_call_id_context::bind` | 函数 | bind。 | `crates/core/src/models/model_call_id_context.rs` |
-| 556 | models | `openjiuwen_core::models::model_call_id_context::ensure_bound` | 函数 | ensurebound。 | `crates/core/src/models/model_call_id_context.rs` |
-| 557 | models | `openjiuwen_core::models::AssistantMessageChunk` | 结构体 | assistant消息chunk结构体。 | `crates/core/src/models/chunk.rs` |
-| 558 | models | `openjiuwen_core::models::AssistantMessage` | 结构体 | assistant消息结构体。 | `crates/core/src/models/message.rs` |
-| 559 | models | `openjiuwen_core::models::BaseMessage` | 结构体 | base消息结构体。 | `crates/core/src/models/message.rs` |
-| 560 | models | `openjiuwen_core::models::ToolMessage` | 结构体 | 工具消息结构体。 | `crates/core/src/models/message.rs` |
-| 561 | models | `openjiuwen_core::models::UserMessage` | 结构体 | 用户消息结构体。 | `crates/core/src/models/message.rs` |
-| 562 | models | `openjiuwen_core::models::ToolCall` | 结构体 | 工具call结构体。 | `crates/core/src/models/tool_call.rs` |
-| 563 | models | `openjiuwen_core::models::BaseModelInfo` | 结构体 | base模型info结构体。 | `crates/core/src/models/base_model_info.rs` |
-| 564 | models | `openjiuwen_core::models::Model` | 结构体 | 模型结构体。 | `crates/core/src/models/model.rs` |
-| 565 | models | `openjiuwen_core::models::ModelConfig` | 结构体 | 模型配置结构体。 | `crates/core/src/models/model_config.rs` |
-| 566 | models | `openjiuwen_core::models::ModelClientConfig` | 结构体 | 模型客户端配置结构体。 | `crates/core/src/models/model_request_config.rs` |
-| 567 | models | `openjiuwen_core::models::ModelRequestConfig` | 结构体 | 模型请求配置结构体。 | `crates/core/src/models/model_request_config.rs` |
-| 568 | models | `openjiuwen_core::models::ProviderType` | 枚举 | 提供者类型枚举。 | `crates/core/src/models/model_request_config.rs` |
-| 569 | models | `openjiuwen_core::models::get_factory` | 函数 | 获取工厂。 | `crates/core/src/models/model_clients/client.rs` |
-| 570 | models | `openjiuwen_core::models::register_factory` | 函数 | 注册工厂。 | `crates/core/src/models/model.rs` |
-| 571 | models | `openjiuwen_core::models::BaseModelClient` | trait | base模型客户端trait。 | `crates/core/src/models/model_clients/client.rs` |
-| 572 | models | `openjiuwen_core::models::ModelClientFactory` | trait | 模型客户端工厂trait。 | `crates/core/src/models/model_clients/client.rs` |
-| 573 | models | `openjiuwen_core::models::OpenAIModelClient` | 结构体 | openai模型客户端结构体。 | `crates/core/src/models/model_clients/openai_client.rs` |
-| 574 | models | `openjiuwen_core::models::clear_custom_models` | 函数 | clearcustommodels。 | `crates/core/src/models/model_clients/function_client.rs` |
-| 575 | models | `openjiuwen_core::models::register_custom_model` | 函数 | 注册custom模型。 | `crates/core/src/models/model_clients/function_client.rs` |
-| 576 | models | `openjiuwen_core::models::unregister_custom_model` | 函数 | unregistercustom模型。 | `crates/core/src/models/model_clients/function_client.rs` |
-| 577 | models | `openjiuwen_core::models::CancelOutcome` | 枚举 | canceloutcome枚举。 | `crates/core/src/models/model_clients/function_client.rs` |
-| 578 | models | `openjiuwen_core::models::CustomModelEvent` | 枚举 | custom模型事件枚举。 | `crates/core/src/models/model_clients/function_client.rs` |
-| 579 | models | `openjiuwen_core::models::CustomModelEventSink` | 类型别名 | custom模型事件sink类型别名。 | `crates/core/src/models/model_clients/function_client.rs` |
-| 580 | models | `openjiuwen_core::models::CustomModelHandler` | trait | custom模型处理器trait。 | `crates/core/src/models/model_clients/function_client.rs` |
-| 581 | models | `openjiuwen_core::models::CustomModelRequest` | 结构体 | custom模型请求结构体。 | `crates/core/src/models/model_clients/function_client.rs` |
-| 582 | models | `openjiuwen_core::models::log_before_request_ready` | 函数 | logbefore请求ready。 | `crates/core/src/models/model_clients/model_call_id_aware_inference_affinity_model_client.rs` |
-| 583 | models | `openjiuwen_core::models::JsonOutputParser` | 结构体 | json输出parser结构体。 | `crates/core/src/models/json_output_parser.rs` |
-| 584 | models | `openjiuwen_core::models::BaseOutputParser` | trait | base输出parsertrait。 | `crates/core/src/models/output_parser.rs` |
-| 585 | models | `openjiuwen_core::models::merge_maps` | 函数 | 合并maps。 | `crates/core/src/models/merge_utils.rs` |
-| 586 | models | `openjiuwen_core::models::merge_parser_content` | 函数 | 合并parsercontent。 | `crates/core/src/models/merge_utils.rs` |
-| 587 | models | `openjiuwen_core::models::PromptTemplate` | 结构体 | 提示词template结构体。 | `crates/core/src/models/prompt.rs` |
-| 588 | multi_agent | `openjiuwen_core::multi_agent::execution::events::TeamExecutionEventType` | 枚举 | 团队execution事件类型枚举。 | `crates/core/src/multi_agent/execution/events.rs` |
-| 589 | multi_agent | `openjiuwen_core::multi_agent::execution::observer::TeamExecutionObserver` | trait | 团队executionobservertrait。 | `crates/core/src/multi_agent/execution/observer.rs` |
-| 590 | multi_agent | `openjiuwen_core::multi_agent::execution::service::MAX_TEAM_TASKS` | 常量 | max团队tasks常量。 | `crates/core/src/multi_agent/execution/service.rs` |
-| 591 | multi_agent | `openjiuwen_core::multi_agent::execution::service::TeamRunner` | trait | 团队运行器trait。 | `crates/core/src/multi_agent/execution/service.rs` |
-| 592 | multi_agent | `openjiuwen_core::multi_agent::execution::service::TeamExecutionService` | 结构体 | 团队executionservice结构体。 | `crates/core/src/multi_agent/execution/service.rs` |
-| 593 | multi_agent | `openjiuwen_core::multi_agent::execution::service::new` | 函数 | 构造一个新实例。 | `crates/core/src/multi_agent/execution/service.rs` |
-| 594 | multi_agent | `openjiuwen_core::multi_agent::execution::service::GlobalTeamExecutionObserver` | 结构体 | global团队executionobserver结构体。 | `crates/core/src/multi_agent/execution/service.rs` |
-| 595 | multi_agent | `openjiuwen_core::multi_agent::execution::service::install_global_observer` | 函数 | installglobalobserver。 | `crates/core/src/multi_agent/execution/service.rs` |
-| 596 | multi_agent | `openjiuwen_core::multi_agent::execution::task::TeamExecutionStatus` | 枚举 | 团队executionstatus枚举。 | `crates/core/src/multi_agent/execution/task.rs` |
-| 597 | multi_agent | `openjiuwen_core::multi_agent::execution::task::is_terminal` | 函数 | 判断终态是否成立。 | `crates/core/src/multi_agent/execution/task.rs` |
-| 598 | multi_agent | `openjiuwen_core::multi_agent::execution::task::TeamExecutionErrorCode` | 枚举 | 团队execution错误code枚举。 | `crates/core/src/multi_agent/execution/task.rs` |
-| 599 | multi_agent | `openjiuwen_core::multi_agent::execution::task::as_str` | 函数 | asstr。 | `crates/core/src/multi_agent/execution/task.rs` |
-| 600 | multi_agent | `openjiuwen_core::multi_agent::execution::task::LatePolicy` | 枚举 | latepolicy枚举。 | `crates/core/src/multi_agent/execution/task.rs` |
-| 601 | multi_agent | `openjiuwen_core::multi_agent::execution::task::TeamStartRequest` | 结构体 | 团队start请求结构体。 | `crates/core/src/multi_agent/execution/task.rs` |
-| 602 | multi_agent | `openjiuwen_core::multi_agent::execution::task::new` | 函数 | 构造一个新实例。 | `crates/core/src/multi_agent/execution/task.rs` |
-| 603 | multi_agent | `openjiuwen_core::multi_agent::execution::task::TeamExecutionHandle` | 结构体 | 团队executionhandle结构体。 | `crates/core/src/multi_agent/execution/task.rs` |
-| 604 | multi_agent | `openjiuwen_core::multi_agent::execution::task::TeamExecutionSnapshot` | 结构体 | 团队executionsnapshot结构体。 | `crates/core/src/multi_agent/execution/task.rs` |
-| 605 | multi_agent | `openjiuwen_core::multi_agent::execution::TeamEventSink` | trait | 团队事件sinktrait。 | `crates/core/src/multi_agent/execution/events.rs` |
-| 606 | multi_agent | `openjiuwen_core::multi_agent::execution::TeamExecutionEvent` | 结构体 | 团队execution事件结构体。 | `crates/core/src/multi_agent/execution/events.rs` |
-| 607 | multi_agent | `openjiuwen_core::multi_agent::execution::TeamExecutionEventType` | 枚举 | 团队execution事件类型枚举。 | `crates/core/src/multi_agent/execution/events.rs` |
-| 608 | multi_agent | `openjiuwen_core::multi_agent::execution::set_team_execution_observer` | 函数 | 设置团队executionobserver。 | `crates/core/src/multi_agent/execution/observer.rs` |
-| 609 | multi_agent | `openjiuwen_core::multi_agent::execution::team_execution_observer` | 函数 | 团队executionobserver。 | `crates/core/src/multi_agent/execution/observer.rs` |
-| 610 | multi_agent | `openjiuwen_core::multi_agent::execution::TeamExecutionObserver` | trait | 团队executionobservertrait。 | `crates/core/src/multi_agent/execution/observer.rs` |
-| 611 | multi_agent | `openjiuwen_core::multi_agent::execution::install_global_observer` | 函数 | installglobalobserver。 | `crates/core/src/multi_agent/execution/service.rs` |
-| 612 | multi_agent | `openjiuwen_core::multi_agent::execution::GlobalTeamExecutionObserver` | 结构体 | global团队executionobserver结构体。 | `crates/core/src/multi_agent/execution/service.rs` |
-| 613 | multi_agent | `openjiuwen_core::multi_agent::execution::TeamExecutionService` | 结构体 | 团队executionservice结构体。 | `crates/core/src/multi_agent/execution/service.rs` |
-| 614 | multi_agent | `openjiuwen_core::multi_agent::execution::TeamRunner` | trait | 团队运行器trait。 | `crates/core/src/multi_agent/execution/service.rs` |
-| 615 | multi_agent | `openjiuwen_core::multi_agent::execution::MAX_TEAM_TASKS` | 常量 | max团队tasks常量。 | `crates/core/src/multi_agent/execution/service.rs` |
-| 616 | multi_agent | `openjiuwen_core::multi_agent::execution::LatePolicy` | 枚举 | latepolicy枚举。 | `crates/core/src/multi_agent/execution/task.rs` |
-| 617 | multi_agent | `openjiuwen_core::multi_agent::execution::TeamCancelReason` | 枚举 | 团队cancelreason枚举。 | `crates/core/src/multi_agent/execution/task.rs` |
-| 618 | multi_agent | `openjiuwen_core::multi_agent::execution::TeamExecutionErrorCode` | 枚举 | 团队execution错误code枚举。 | `crates/core/src/multi_agent/execution/task.rs` |
-| 619 | multi_agent | `openjiuwen_core::multi_agent::execution::TeamExecutionHandle` | 结构体 | 团队executionhandle结构体。 | `crates/core/src/multi_agent/execution/task.rs` |
-| 620 | multi_agent | `openjiuwen_core::multi_agent::execution::TeamExecutionSnapshot` | 结构体 | 团队executionsnapshot结构体。 | `crates/core/src/multi_agent/execution/task.rs` |
-| 621 | multi_agent | `openjiuwen_core::multi_agent::execution::TeamExecutionStatus` | 枚举 | 团队executionstatus枚举。 | `crates/core/src/multi_agent/execution/task.rs` |
-| 622 | multi_agent | `openjiuwen_core::multi_agent::execution::TeamStartRequest` | 结构体 | 团队start请求结构体。 | `crates/core/src/multi_agent/execution/task.rs` |
-| 623 | multi_agent | `openjiuwen_core::multi_agent::team_runtime::CommunicableAgent` | 结构体 | communicable智能体结构体。 | `crates/core/src/multi_agent/team_runtime/communicable_agent.rs` |
-| 624 | multi_agent | `openjiuwen_core::multi_agent::team_runtime::MessageEnvelope` | 结构体 | 消息envelope结构体。 | `crates/core/src/multi_agent/team_runtime/envelope.rs` |
-| 625 | multi_agent | `openjiuwen_core::multi_agent::team_runtime::MessageBus` | 结构体 | 消息bus结构体。 | `crates/core/src/multi_agent/team_runtime/message_bus.rs` |
-| 626 | multi_agent | `openjiuwen_core::multi_agent::team_runtime::MessageBusConfig` | 结构体 | 消息bus配置结构体。 | `crates/core/src/multi_agent/team_runtime/message_bus.rs` |
-| 627 | multi_agent | `openjiuwen_core::multi_agent::team_runtime::MessageRouter` | 结构体 | 消息router结构体。 | `crates/core/src/multi_agent/team_runtime/message_router.rs` |
-| 628 | multi_agent | `openjiuwen_core::multi_agent::team_runtime::SubscriptionManager` | 结构体 | subscription管理器结构体。 | `crates/core/src/multi_agent/team_runtime/subscription_manager.rs` |
-| 629 | multi_agent | `openjiuwen_core::multi_agent::team_runtime::RuntimeConfig` | 结构体 | runtime配置结构体。 | `crates/core/src/multi_agent/team_runtime/team_runtime.rs` |
-| 630 | multi_agent | `openjiuwen_core::multi_agent::team_runtime::TeamRuntime` | 结构体 | 自洽的多 agent 通信运行时（Python TeamRuntime）。 | `crates/core/src/multi_agent/team_runtime/team_runtime.rs` |
-| 631 | multi_agent | `openjiuwen_core::multi_agent::teams::hierarchical_msgbus::hierarchical_config` | 模块 | 公开子模块。 | `crates/core/src/multi_agent/teams/hierarchical_msgbus/mod.rs` |
-| 632 | multi_agent | `openjiuwen_core::multi_agent::teams::hierarchical_msgbus::hierarchical_team` | 模块 | 公开子模块。 | `crates/core/src/multi_agent/teams/hierarchical_msgbus/mod.rs` |
-| 633 | multi_agent | `openjiuwen_core::multi_agent::teams::hierarchical_msgbus::p2p_ability_manager` | 模块 | 公开子模块。 | `crates/core/src/multi_agent/teams/hierarchical_msgbus/mod.rs` |
-| 634 | multi_agent | `openjiuwen_core::multi_agent::teams::hierarchical_msgbus::supervisor_agent` | 模块 | 公开子模块。 | `crates/core/src/multi_agent/teams/hierarchical_msgbus/mod.rs` |
-| 635 | multi_agent | `openjiuwen_core::multi_agent::teams::hierarchical_msgbus::AgentRuntime` | 枚举 | 智能体runtime枚举。 | `crates/core/src/multi_agent/teams/hierarchical_msgbus/hierarchical_config.rs` |
-| 636 | multi_agent | `openjiuwen_core::multi_agent::teams::hierarchical_msgbus::HierarchicalTeamConfig` | 结构体 | hierarchical团队配置结构体。 | `crates/core/src/multi_agent/teams/hierarchical_msgbus/hierarchical_config.rs` |
-| 637 | multi_agent | `openjiuwen_core::multi_agent::teams::hierarchical_msgbus::HierarchicalTeam` | 结构体 | 消息总线式分层团队（Python HierarchicalTeam）。 | `crates/core/src/multi_agent/teams/hierarchical_msgbus/hierarchical_team.rs` |
-| 638 | multi_agent | `openjiuwen_core::multi_agent::teams::hierarchical_msgbus::P2PAbilityManager` | 结构体 | 监督者的能力管理器（Python P2PAbilityManager）。 | `crates/core/src/multi_agent/teams/hierarchical_msgbus/p2p_ability_manager.rs` |
-| 639 | multi_agent | `openjiuwen_core::multi_agent::teams::hierarchical_msgbus::SupervisorAgent` | 结构体 | 默认 LLM 驱动的监督者（Python SupervisorAgent）。 | `crates/core/src/multi_agent/teams/hierarchical_msgbus/supervisor_agent.rs` |
-| 640 | multi_agent | `openjiuwen_core::multi_agent::teams::hierarchical_msgbus::HierarchicalMsgbusTeam` | 类型别名 | Python 门面别名（teams/__init__.py 的 HierarchicalTeam as HierarchicalMsgbusTeam）：Rust 里是本体 [HierarchicalTeam] 的同名类型别名。 | `crates/core/src/multi_agent/teams/hierarchical_msgbus/mod.rs` |
-| 641 | multi_agent | `openjiuwen_core::multi_agent::teams::hierarchical_tools::hierarchical_config` | 模块 | 公开子模块。 | `crates/core/src/multi_agent/teams/hierarchical_tools/mod.rs` |
-| 642 | multi_agent | `openjiuwen_core::multi_agent::teams::hierarchical_tools::hierarchical_team` | 模块 | 公开子模块。 | `crates/core/src/multi_agent/teams/hierarchical_tools/mod.rs` |
-| 643 | multi_agent | `openjiuwen_core::multi_agent::teams::hierarchical_tools::HierarchicalTeamConfig` | 结构体 | hierarchical团队配置结构体。 | `crates/core/src/multi_agent/teams/hierarchical_msgbus/hierarchical_config.rs` |
-| 644 | multi_agent | `openjiuwen_core::multi_agent::teams::hierarchical_tools::HierarchicalTeam` | 结构体 | 消息总线式分层团队（Python HierarchicalTeam）。 | `crates/core/src/multi_agent/teams/hierarchical_msgbus/hierarchical_team.rs` |
-| 645 | multi_agent | `openjiuwen_core::multi_agent::teams::hierarchical_tools::HierarchicalToolsTeam` | 类型别名 | Python 门面里的别名（teams/__init__.py 的 HierarchicalToolsTeam）。 | `crates/core/src/multi_agent/teams/hierarchical_tools/mod.rs` |
-| 646 | multi_agent | `openjiuwen_core::multi_agent::teams::extract_handoff_signal` | 函数 | Python extract_handoff_signal(result, agent_session=None)：返回值里有转手 指令就给出 [HandoffSignal]，否则 None。 | `crates/core/src/multi_agent/teams/handoff/handoff_signal.rs` |
-| 647 | multi_agent | `openjiuwen_core::multi_agent::teams::extract_handoff_signal_from_state` | 函数 | [extract_handoff_signal] 的"状态手柄"形态（M18 新增，Python 无对应）： ContainerAgent 把会话**按值**递给目标 agent 的 invoke，交接后会话值已经 不在了，它只能事先取一个 [SessionState] 手柄回来读（见 session/session. | `crates/core/src/multi_agent/teams/handoff/handoff_signal.rs` |
-| 648 | multi_agent | `openjiuwen_core::multi_agent::teams::extract_interrupt_signal` | 函数 | Python extract_interrupt_signal(result=None, exc=None)：从 agent 的返回值 或异常里认出中断；不是中断就给 None。 | `crates/core/src/multi_agent/teams/handoff/interrupt.rs` |
-| 649 | multi_agent | `openjiuwen_core::multi_agent::teams::extract_interrupt_signal_from_error` | 函数 | [interrupt_from_error] 与 [extract_interrupt_signal] 的组合形态： M18 的 catch 点一行对应 Python 的 extract_interrupt_signal(exc=exc)。 | `crates/core/src/multi_agent/teams/handoff/interrupt.rs` |
-| 650 | multi_agent | `openjiuwen_core::multi_agent::teams::flush_team_session` | 函数 | Python flush_team_session(session)：中断后把团队会话的检查点刷下去。 | `crates/core/src/multi_agent/teams/handoff/interrupt.rs` |
-| 651 | multi_agent | `openjiuwen_core::multi_agent::teams::interrupt_from_error` | 函数 | 沿 BaseError 的 source() 链借出类型化的 [AgentInterrupt] （M17 定形；即 Python isinstance(exc, AgentInterrupt) 的 Rust 对应物）。 | `crates/core/src/multi_agent/teams/handoff/interrupt.rs` |
-| 652 | multi_agent | `openjiuwen_core::multi_agent::teams::ContainerAgent` | 结构体 | 驱动壳：把 HandoffTeam 投来的每一次转手都变成"调一次真 agent、回报一次协调器"。 | `crates/core/src/multi_agent/teams/handoff/container_agent.rs` |
-| 653 | multi_agent | `openjiuwen_core::multi_agent::teams::CoordinatorLookup` | 类型别名 | 会话 id → 该会话的协调器（Python coordinator_lookup 回调）。 | `crates/core/src/multi_agent/teams/handoff/container_agent.rs` |
-| 654 | multi_agent | `openjiuwen_core::multi_agent::teams::HandoffCompletion` | 结构体 | handoffcompletion结构体。 | `crates/core/src/multi_agent/teams/handoff/handoff_orchestrator.rs` |
-| 655 | multi_agent | `openjiuwen_core::multi_agent::teams::HandoffConfig` | 结构体 | handoff配置结构体。 | `crates/core/src/multi_agent/teams/handoff/handoff_config.rs` |
-| 656 | multi_agent | `openjiuwen_core::multi_agent::teams::HandoffOrchestrator` | 结构体 | 每会话的转手协调器（Python HandoffOrchestrator）。 | `crates/core/src/multi_agent/teams/handoff/handoff_orchestrator.rs` |
-| 657 | multi_agent | `openjiuwen_core::multi_agent::teams::HandoffOutcome` | 枚举 | handoffoutcome枚举。 | `crates/core/src/multi_agent/teams/handoff/handoff_orchestrator.rs` |
-| 658 | multi_agent | `openjiuwen_core::multi_agent::teams::HandoffRequest` | 结构体 | handoff请求结构体。 | `crates/core/src/multi_agent/teams/handoff/handoff_request.rs` |
-| 659 | multi_agent | `openjiuwen_core::multi_agent::teams::HandoffRoute` | 结构体 | handoffroute结构体。 | `crates/core/src/multi_agent/teams/handoff/handoff_config.rs` |
-| 660 | multi_agent | `openjiuwen_core::multi_agent::teams::HandoffSignal` | 结构体 | handoffsignal结构体。 | `crates/core/src/multi_agent/teams/handoff/handoff_signal.rs` |
-| 661 | multi_agent | `openjiuwen_core::multi_agent::teams::HandoffTeam` | 结构体 | 转手团队（Python HandoffTeam）。 | `crates/core/src/multi_agent/teams/handoff/handoff_team.rs` |
-| 662 | multi_agent | `openjiuwen_core::multi_agent::teams::HandoffTeamConfig` | 结构体 | handoff团队配置结构体。 | `crates/core/src/multi_agent/teams/handoff/handoff_config.rs` |
-| 663 | multi_agent | `openjiuwen_core::multi_agent::teams::HandoffTool` | 结构体 | 转手工具：调用它即向 target_id 交出控制权（Python HandoffTool）。 | `crates/core/src/multi_agent/teams/handoff/handoff_tool.rs` |
-| 664 | multi_agent | `openjiuwen_core::multi_agent::teams::TeamInterruptSignal` | 结构体 | 团队interruptsignal结构体。 | `crates/core/src/multi_agent/teams/handoff/interrupt.rs` |
-| 665 | multi_agent | `openjiuwen_core::multi_agent::teams::COORDINATOR_STATE_KEY` | 常量 | 会话里存编排器快照的键（Python COORDINATOR_STATE_KEY）。 | `crates/core/src/multi_agent/teams/handoff/handoff_orchestrator.rs` |
-| 666 | multi_agent | `openjiuwen_core::multi_agent::teams::HANDOFF_HISTORY_KEY` | 常量 | 会话里存转手历史的键（Python HANDOFF_HISTORY_KEY；本模块只定义，M18 用）。 | `crates/core/src/multi_agent/teams/handoff/handoff_orchestrator.rs` |
-| 667 | multi_agent | `openjiuwen_core::multi_agent::teams::HANDOFF_MESSAGE_KEY` | 常量 | handoff消息key常量。 | `crates/core/src/multi_agent/teams/handoff/handoff_signal.rs` |
-| 668 | multi_agent | `openjiuwen_core::multi_agent::teams::HANDOFF_REASON_KEY` | 常量 | handoffreasonkey常量。 | `crates/core/src/multi_agent/teams/handoff/handoff_signal.rs` |
-| 669 | multi_agent | `openjiuwen_core::multi_agent::teams::HANDOFF_TARGET_KEY` | 常量 | HandoffTool.invoke() 写入、extract_handoff_signal 读出的三个键。 | `crates/core/src/multi_agent/teams/handoff/handoff_signal.rs` |
-| 670 | multi_agent | `openjiuwen_core::multi_agent::teams::AgentRuntime` | 枚举 | 智能体runtime枚举。 | `crates/core/src/multi_agent/teams/hierarchical_msgbus/hierarchical_config.rs` |
-| 671 | multi_agent | `openjiuwen_core::multi_agent::teams::HierarchicalMsgbusTeam` | 类型别名 | Python 门面别名（teams/__init__.py 的 HierarchicalTeam as HierarchicalMsgbusTeam）：Rust 里是本体 [HierarchicalTeam] 的同名类型别名。 | `crates/core/src/multi_agent/teams/hierarchical_msgbus/mod.rs` |
-| 672 | multi_agent | `openjiuwen_core::multi_agent::teams::HierarchicalTeamConfig` | 结构体 | hierarchical团队配置结构体。 | `crates/core/src/multi_agent/teams/hierarchical_msgbus/hierarchical_config.rs` |
-| 673 | multi_agent | `openjiuwen_core::multi_agent::teams::SupervisorAgent` | 结构体 | 默认 LLM 驱动的监督者（Python SupervisorAgent）。 | `crates/core/src/multi_agent/teams/hierarchical_msgbus/supervisor_agent.rs` |
-| 674 | multi_agent | `openjiuwen_core::multi_agent::teams::HierarchicalToolsTeam` | 类型别名 | Python 门面里的别名（teams/__init__.py 的 HierarchicalToolsTeam）。 | `crates/core/src/multi_agent/teams/hierarchical_tools/mod.rs` |
-| 675 | multi_agent | `openjiuwen_core::multi_agent::teams::make_team_session` | 函数 | Python make_team_session(card, message)：开一个全新的团队会话， message.conversation_id 存在且非空时复用它当 session id（多轮对话接续）， 否则新 uuid4。 | `crates/core/src/multi_agent/teams/utils.rs` |
-| 676 | multi_agent | `openjiuwen_core::multi_agent::teams::with_standalone_invoke_context` | 函数 | Python standalone_invoke_context：invoke() 的整段会话生命周期。 | `crates/core/src/multi_agent/teams/utils.rs` |
-| 677 | multi_agent | `openjiuwen_core::multi_agent::teams::with_standalone_stream_context` | 函数 | Python standalone_stream_context：stream() 的整段会话生命周期。 | `crates/core/src/multi_agent/teams/utils.rs` |
-| 678 | multi_agent | `openjiuwen_core::multi_agent::TeamConfig` | 结构体 | 团队配置结构体。 | `crates/core/src/multi_agent/config.rs` |
-| 679 | multi_agent | `openjiuwen_core::multi_agent::EventDrivenTeamCard` | 结构体 | 事件driven团队卡片结构体。 | `crates/core/src/multi_agent/schema/team_card.rs` |
-| 680 | multi_agent | `openjiuwen_core::multi_agent::TeamCard` | 结构体 | 团队卡片结构体。 | `crates/core/src/multi_agent/schema/team_card.rs` |
-| 681 | multi_agent | `openjiuwen_core::multi_agent::AgentRef` | trait | 智能体reftrait。 | `crates/core/src/agent_base/rail/agent_ref.rs` |
-| 682 | multi_agent | `openjiuwen_core::multi_agent::BaseTeam` | trait | base团队trait。 | `crates/core/src/multi_agent/team.rs` |
-| 683 | multi_agent | `openjiuwen_core::multi_agent::TeamCore` | 结构体 | 团队的共享状态与全部具体方法（Python BaseTeam 的字段 + 具体方法）。 | `crates/core/src/multi_agent/team.rs` |
-| 684 | multi_agent | `openjiuwen_core::multi_agent::TeamFactory` | 类型别名 | 造团队实例的工厂（Python AgentTeamProvider，即注册表里实际存的 "零参可调用"约定）。 | `crates/core/src/multi_agent/team.rs` |
-| 685 | multi_agent | `openjiuwen_core::multi_agent::make_team_session` | 函数 | Python make_team_session(card, message)：开一个全新的团队会话， message.conversation_id 存在且非空时复用它当 session id（多轮对话接续）， 否则新 uuid4。 | `crates/core/src/multi_agent/teams/utils.rs` |
-| 686 | multi_agent | `openjiuwen_core::multi_agent::with_standalone_invoke_context` | 函数 | Python standalone_invoke_context：invoke() 的整段会话生命周期。 | `crates/core/src/multi_agent/teams/utils.rs` |
-| 687 | multi_agent | `openjiuwen_core::multi_agent::with_standalone_stream_context` | 函数 | Python standalone_stream_context：stream() 的整段会话生命周期。 | `crates/core/src/multi_agent/teams/utils.rs` |
-| 688 | multi_agent | `openjiuwen_core::multi_agent::create_agent_team_session` | 函数 | 创建智能体团队会话。 | `crates/core/src/session/agent_team.rs` |
-| 689 | multi_agent | `openjiuwen_core::multi_agent::TeamSession` | 结构体 | 团队会话结构体。 | `crates/core/src/session/agent_team.rs` |
-| 690 | plugin | `openjiuwen_core::plugin::ContextEngineRef` | 枚举 | 上下文engineref枚举。 | `crates/core/src/plugin/plugin_mgr/instance.rs` |
-| 691 | plugin | `openjiuwen_core::plugin::ContextResult` | 结构体 | 上下文结果结构体。 | `crates/core/src/plugin/plugin_mgr/config.rs` |
-| 692 | plugin | `openjiuwen_core::plugin::LoadedPlugin` | 结构体 | loaded插件结构体。 | `crates/core/src/plugin/plugin_mgr/instance.rs` |
-| 693 | plugin | `openjiuwen_core::plugin::LoadedPluginLibrary` | 结构体 | loaded插件library结构体。 | `crates/core/src/plugin/plugin_mgr/external.rs` |
-| 694 | plugin | `openjiuwen_core::plugin::MemoryPluginRef` | 枚举 | 记忆插件ref枚举。 | `crates/core/src/plugin/plugin_mgr/instance.rs` |
-| 695 | plugin | `openjiuwen_core::plugin::OpenJiuwenConfig` | 结构体 | openjiuwen配置结构体。 | `crates/core/src/plugin/plugin_mgr/config.rs` |
-| 696 | plugin | `openjiuwen_core::plugin::PluginConfig` | 结构体 | 插件配置结构体。 | `crates/core/src/plugin/plugin_mgr/config.rs` |
-| 697 | plugin | `openjiuwen_core::plugin::PluginError` | 枚举 | 插件错误枚举。 | `crates/core/src/plugin/plugin_mgr/error.rs` |
-| 698 | plugin | `openjiuwen_core::plugin::PluginInstall` | 结构体 | 插件install结构体。 | `crates/core/src/plugin/plugin_mgr/config.rs` |
-| 699 | plugin | `openjiuwen_core::plugin::PluginManager` | 结构体 | 插件宿主管理器。 | `crates/core/src/plugin/plugin_mgr/manager.rs` |
-| 700 | plugin | `openjiuwen_core::plugin::PluginsSection` | 结构体 | pluginssection结构体。 | `crates/core/src/plugin/plugin_mgr/config.rs` |
-| 701 | plugin | `openjiuwen_core::plugin::ToolSearchRef` | 枚举 | 工具检索ref枚举。 | `crates/core/src/plugin/plugin_mgr/instance.rs` |
-| 702 | plugin | `openjiuwen_core::plugin::ContextEngineVTable` | 结构体 | 上下文enginevtable结构体。 | `crates/core/src/plugin/plugin_sdk/mod.rs` |
-| 703 | plugin | `openjiuwen_core::plugin::ContextOutput` | 结构体 | 上下文输出结构体。 | `crates/core/src/plugin/plugin_sdk/mod.rs` |
-| 704 | plugin | `openjiuwen_core::plugin::MemoryVTable` | 结构体 | 记忆vtable结构体。 | `crates/core/src/plugin/plugin_sdk/mod.rs` |
-| 705 | plugin | `openjiuwen_core::plugin::ModelPolicySnapshot` | 结构体 | 模型policysnapshot结构体。 | `crates/core/src/plugin/plugin_sdk/mod.rs` |
-| 706 | plugin | `openjiuwen_core::plugin::PluginHandle` | 结构体 | 插件handle结构体。 | `crates/core/src/plugin/plugin_sdk/mod.rs` |
-| 707 | plugin | `openjiuwen_core::plugin::PluginKind` | 枚举 | 插件kind枚举。 | `crates/core/src/plugin/plugin_sdk/mod.rs` |
-| 708 | plugin | `openjiuwen_core::plugin::PluginMeta` | 结构体 | 插件meta结构体。 | `crates/core/src/plugin/plugin_sdk/mod.rs` |
-| 709 | plugin | `openjiuwen_core::plugin::PluginStatus` | 枚举 | 插件status枚举。 | `crates/core/src/plugin/plugin_sdk/mod.rs` |
-| 710 | plugin | `openjiuwen_core::plugin::ToolSearchVTable` | 结构体 | 工具检索vtable结构体。 | `crates/core/src/plugin/plugin_sdk/mod.rs` |
-| 711 | plugin | `openjiuwen_core::plugin::PLUGIN_ABI_VERSION` | 常量 | 当前 ABI 版本。 | `crates/core/src/plugin/plugin_sdk/mod.rs` |
-| 712 | remote_agent_access | `openjiuwen_core::remote_agent_access::remoteclient::attach::REMOTE_CARD_KWARGS_KEY` | 常量 | 远程卡片kwargskey常量。 | `crates/core/src/remote_agent_access/remoteclient/attach.rs` |
-| 713 | remote_agent_access | `openjiuwen_core::remote_agent_access::remoteclient::attach::RemoteA2aAttachConfig` | 结构体 | 远程a2aattach配置结构体。 | `crates/core/src/remote_agent_access/remoteclient/attach.rs` |
-| 714 | remote_agent_access | `openjiuwen_core::remote_agent_access::remoteclient::attach::new` | 函数 | 构造一个新实例。 | `crates/core/src/remote_agent_access/remoteclient/attach.rs` |
-| 715 | remote_agent_access | `openjiuwen_core::remote_agent_access::remoteclient::card_adapter::remote_tool_name` | 函数 | 远程工具name。 | `crates/core/src/remote_agent_access/remoteclient/card_adapter.rs` |
-| 716 | remote_agent_access | `openjiuwen_core::remote_agent_access::remoteclient::card_adapter::remote_card_to_agent_card` | 函数 | 远程卡片to智能体卡片。 | `crates/core/src/remote_agent_access/remoteclient/card_adapter.rs` |
-| 717 | remote_agent_access | `openjiuwen_core::remote_agent_access::remoteclient::mq_remote_client::MqRemoteClient` | 结构体 | mq远程客户端结构体。 | `crates/core/src/remote_agent_access/remoteclient/mq_remote_client.rs` |
-| 718 | remote_agent_access | `openjiuwen_core::remote_agent_access::remoteclient::mq_remote_client::new` | 函数 | 构造一个新实例。 | `crates/core/src/remote_agent_access/remoteclient/mq_remote_client.rs` |
-| 719 | remote_agent_access | `openjiuwen_core::remote_agent_access::remoteclient::mq_remote_client::MqRemoteClientProvider` | 结构体 | mq远程客户端提供者结构体。 | `crates/core/src/remote_agent_access/remoteclient/mq_remote_client.rs` |
-| 720 | remote_agent_access | `openjiuwen_core::remote_agent_access::remoteclient::A2aCapableRemoteAgent` | trait | a2acapable远程智能体trait。 | `crates/core/src/remote_agent_access/remoteclient/a2a_capable_remote_agent.rs` |
-| 721 | remote_agent_access | `openjiuwen_core::remote_agent_access::remoteclient::attach_remote_a2a_agent` | 函数 | attach远程a2a智能体。 | `crates/core/src/remote_agent_access/remoteclient/attach.rs` |
-| 722 | remote_agent_access | `openjiuwen_core::remote_agent_access::remoteclient::attached_agent_id_by_device` | 函数 | attached智能体idbydevice。 | `crates/core/src/remote_agent_access/remoteclient/attach.rs` |
-| 723 | remote_agent_access | `openjiuwen_core::remote_agent_access::remoteclient::attached_remote_agent_ids` | 函数 | attached远程智能体ids。 | `crates/core/src/remote_agent_access/remoteclient/attach.rs` |
-| 724 | remote_agent_access | `openjiuwen_core::remote_agent_access::remoteclient::attached_remote_card` | 函数 | attached远程卡片。 | `crates/core/src/remote_agent_access/remoteclient/attach.rs` |
-| 725 | remote_agent_access | `openjiuwen_core::remote_agent_access::remoteclient::detach_remote_a2a_agent` | 函数 | detach远程a2a智能体。 | `crates/core/src/remote_agent_access/remoteclient/attach.rs` |
-| 726 | remote_agent_access | `openjiuwen_core::remote_agent_access::remoteclient::set_remote_ability_lifecycle_hook` | 函数 | 设置远程abilitylifecyclehook。 | `crates/core/src/remote_agent_access/remoteclient/attach.rs` |
-| 727 | remote_agent_access | `openjiuwen_core::remote_agent_access::remoteclient::RemoteA2aAttachConfig` | 结构体 | 远程a2aattach配置结构体。 | `crates/core/src/remote_agent_access/remoteclient/attach.rs` |
-| 728 | remote_agent_access | `openjiuwen_core::remote_agent_access::remoteclient::RemoteAbilityLifecycle` | trait | 远程abilitylifecycletrait。 | `crates/core/src/remote_agent_access/remoteclient/attach.rs` |
-| 729 | remote_agent_access | `openjiuwen_core::remote_agent_access::remoteclient::remote_card_to_agent_card` | 函数 | 远程卡片to智能体卡片。 | `crates/core/src/remote_agent_access/remoteclient/card_adapter.rs` |
-| 730 | remote_agent_access | `openjiuwen_core::remote_agent_access::remoteclient::remote_tool_name` | 函数 | 远程工具name。 | `crates/core/src/remote_agent_access/remoteclient/card_adapter.rs` |
-| 731 | remote_agent_access | `openjiuwen_core::remote_agent_access::remoteclient::MqRemoteClient` | 结构体 | mq远程客户端结构体。 | `crates/core/src/remote_agent_access/remoteclient/mq_remote_client.rs` |
-| 732 | remote_agent_access | `openjiuwen_core::remote_agent_access::remoteclient::MqRemoteClientProvider` | 结构体 | mq远程客户端提供者结构体。 | `crates/core/src/remote_agent_access/remoteclient/mq_remote_client.rs` |
-| 733 | remote_agent_access | `openjiuwen_core::remote_agent_access::remoteclient::get_remote_agent` | 函数 | 获取远程智能体。 | `crates/core/src/remote_agent_access/remoteclient/remote_agent_registry.rs` |
-| 734 | remote_agent_access | `openjiuwen_core::remote_agent_access::remoteclient::register_remote_agent` | 函数 | 注册远程智能体。 | `crates/core/src/remote_agent_access/remoteclient/remote_agent_registry.rs` |
-| 735 | remote_agent_access | `openjiuwen_core::remote_agent_access::remoteclient::unregister_remote_agent` | 函数 | unregister远程智能体。 | `crates/core/src/remote_agent_access/remoteclient/remote_agent_registry.rs` |
-| 736 | remote_agent_access | `openjiuwen_core::remote_agent_access::remoteclient::A2aTransportProvider` | 类型别名 | a2atransport提供者类型别名。 | `crates/core/src/remote_agent_access/remoteclient/streaming_remote_agent.rs` |
-| 737 | remote_agent_access | `openjiuwen_core::remote_agent_access::remoteclient::ResolvedTransport` | 结构体 | resolvedtransport结构体。 | `crates/core/src/remote_agent_access/remoteclient/streaming_remote_agent.rs` |
-| 738 | remote_agent_access | `openjiuwen_core::remote_agent_access::remoteclient::StreamingRemoteAgent` | 结构体 | streaming远程智能体结构体。 | `crates/core/src/remote_agent_access/remoteclient/streaming_remote_agent.rs` |
-| 739 | remote_agent_access | `openjiuwen_core::remote_agent_access::remoteclient::set_final_output_flush_hook` | 函数 | 设置final输出flushhook。 | `crates/core/src/remote_agent_access/remoteclient/mod.rs` |
-| 740 | remote_agent_access | `openjiuwen_core::remote_agent_access::remoteclient::ProtocolEnum` | 枚举 | protocolenum枚举。 | `crates/core/src/remote_agent_access/remoteclient/mod.rs` |
-| 741 | remote_agent_access | `openjiuwen_core::remote_agent_access::remoteclient::as_str` | 函数 | asstr。 | `crates/core/src/remote_agent_access/remoteclient/mod.rs` |
-| 742 | remote_agent_access | `openjiuwen_core::remote_agent_access::remoteclient::RemoteClientFactory` | 结构体 | 远程客户端工厂结构体。 | `crates/core/src/remote_agent_access/remoteclient/mod.rs` |
-| 743 | remote_agent_access | `openjiuwen_core::remote_agent_access::remoteclient::with_base_url` | 函数 | withbaseurl。 | `crates/core/src/remote_agent_access/remoteclient/mod.rs` |
-| 744 | remote_agent_access | `openjiuwen_core::remote_agent_access::remoteclient::config` | 函数 | 配置。 | `crates/core/src/remote_agent_access/remoteclient/mod.rs` |
-| 745 | remote_agent_access | `openjiuwen_core::remote_agent_access::remoteclient::A2aRemoteClientProvider` | 结构体 | a2a远程客户端提供者结构体。 | `crates/core/src/remote_agent_access/remoteclient/mod.rs` |
-| 746 | remote_agent_access | `openjiuwen_core::remote_agent_access::remoteclient::to_client_config` | 函数 | to客户端配置。 | `crates/core/src/remote_agent_access/remoteclient/mod.rs` |
-| 747 | remote_agent_access | `openjiuwen_core::remote_agent_access::remoteclient::RemoteAgent` | 结构体 | 远程智能体结构体。 | `crates/core/src/remote_agent_access/remoteclient/mod.rs` |
-| 748 | remote_agent_access | `openjiuwen_core::remote_agent_access::remoteclient::new` | 函数 | 构造一个新实例。 | `crates/core/src/remote_agent_access/remoteclient/mod.rs` |
-| 749 | remote_agent_access | `openjiuwen_core::remote_agent_access::remoteclient::remote_tags_match` | 函数 | 远程tagsmatch。 | `crates/core/src/remote_agent_access/remoteclient/mod.rs` |
-| 750 | remote_agent_access | `openjiuwen_core::remote_agent_access::RemoteClient` | trait | 远程客户端trait。 | `crates/core/src/remote_agent_access/remoteclient/mod.rs` |
-| 751 | remote_agent_access | `openjiuwen_core::remote_agent_access::RemoteClientConfig` | 结构体 | 远程客户端配置结构体。 | `crates/core/src/remote_agent_access/remoteclient/mod.rs` |
-| 752 | remote_agent_access | `openjiuwen_core::remote_agent_access::RemoteClientFactory` | 结构体 | 远程客户端工厂结构体。 | `crates/core/src/remote_agent_access/remoteclient/mod.rs` |
-| 753 | remote_agent_access | `openjiuwen_core::remote_agent_access::RemoteClientProvider` | trait | 远程客户端提供者trait。 | `crates/core/src/remote_agent_access/remoteclient/mod.rs` |
-| 754 | remote_agent_access | `openjiuwen_core::remote_agent_access::RemoteStreamFrame` | 结构体 | 远程流frame结构体。 | `crates/core/src/remote_agent_access/remoteclient/mod.rs` |
-| 755 | remote_agent_access | `openjiuwen_core::remote_agent_access::get_remote_agent` | 函数 | 获取远程智能体。 | `crates/core/src/remote_agent_access/remoteclient/remote_agent_registry.rs` |
-| 756 | remote_agent_access | `openjiuwen_core::remote_agent_access::register_remote_agent` | 函数 | 注册远程智能体。 | `crates/core/src/remote_agent_access/remoteclient/remote_agent_registry.rs` |
-| 757 | remote_agent_access | `openjiuwen_core::remote_agent_access::set_final_output_flush_hook` | 函数 | 设置final输出flushhook。 | `crates/core/src/remote_agent_access/remoteclient/mod.rs` |
-| 758 | remote_agent_access | `openjiuwen_core::remote_agent_access::unregister_remote_agent` | 函数 | unregister远程智能体。 | `crates/core/src/remote_agent_access/remoteclient/remote_agent_registry.rs` |
-| 759 | remote_agent_access | `openjiuwen_core::remote_agent_access::A2aCapableRemoteAgent` | trait | a2acapable远程智能体trait。 | `crates/core/src/remote_agent_access/remoteclient/a2a_capable_remote_agent.rs` |
-| 760 | remote_agent_access | `openjiuwen_core::remote_agent_access::A2aRemoteClient` | 结构体 | a2a远程客户端结构体。 | `crates/core/src/remote_agent_access/remoteclient/mod.rs` |
-| 761 | remote_agent_access | `openjiuwen_core::remote_agent_access::A2aTransportProvider` | 类型别名 | a2atransport提供者类型别名。 | `crates/core/src/remote_agent_access/remoteclient/streaming_remote_agent.rs` |
-| 762 | remote_agent_access | `openjiuwen_core::remote_agent_access::ResolvedTransport` | 结构体 | resolvedtransport结构体。 | `crates/core/src/remote_agent_access/remoteclient/streaming_remote_agent.rs` |
-| 763 | remote_agent_access | `openjiuwen_core::remote_agent_access::StreamingRemoteAgent` | 结构体 | streaming远程智能体结构体。 | `crates/core/src/remote_agent_access/remoteclient/streaming_remote_agent.rs` |
-| 764 | remote_agent_access | `openjiuwen_core::remote_agent_access::attach_remote_a2a_agent` | 函数 | attach远程a2a智能体。 | `crates/core/src/remote_agent_access/remoteclient/attach.rs` |
-| 765 | remote_agent_access | `openjiuwen_core::remote_agent_access::attached_agent_id_by_device` | 函数 | attached智能体idbydevice。 | `crates/core/src/remote_agent_access/remoteclient/attach.rs` |
-| 766 | remote_agent_access | `openjiuwen_core::remote_agent_access::attached_remote_agent_ids` | 函数 | attached远程智能体ids。 | `crates/core/src/remote_agent_access/remoteclient/attach.rs` |
-| 767 | remote_agent_access | `openjiuwen_core::remote_agent_access::attached_remote_card` | 函数 | attached远程卡片。 | `crates/core/src/remote_agent_access/remoteclient/attach.rs` |
-| 768 | remote_agent_access | `openjiuwen_core::remote_agent_access::detach_remote_a2a_agent` | 函数 | detach远程a2a智能体。 | `crates/core/src/remote_agent_access/remoteclient/attach.rs` |
-| 769 | remote_agent_access | `openjiuwen_core::remote_agent_access::remote_card_to_agent_card` | 函数 | 远程卡片to智能体卡片。 | `crates/core/src/remote_agent_access/remoteclient/card_adapter.rs` |
-| 770 | remote_agent_access | `openjiuwen_core::remote_agent_access::remote_tool_name` | 函数 | 远程工具name。 | `crates/core/src/remote_agent_access/remoteclient/card_adapter.rs` |
-| 771 | remote_agent_access | `openjiuwen_core::remote_agent_access::set_remote_ability_lifecycle_hook` | 函数 | 设置远程abilitylifecyclehook。 | `crates/core/src/remote_agent_access/remoteclient/attach.rs` |
-| 772 | remote_agent_access | `openjiuwen_core::remote_agent_access::RemoteA2aAttachConfig` | 结构体 | 远程a2aattach配置结构体。 | `crates/core/src/remote_agent_access/remoteclient/attach.rs` |
-| 773 | remote_agent_access | `openjiuwen_core::remote_agent_access::RemoteAbilityLifecycle` | trait | 远程abilitylifecycletrait。 | `crates/core/src/remote_agent_access/remoteclient/attach.rs` |
-| 774 | runner | `openjiuwen_core::runner::duplex_team::forward_progress_event_to_team_events` | 函数 | forwardprogress事件to团队events。 | `crates/core/src/runner/duplex_team/progress.rs` |
-| 775 | runner | `openjiuwen_core::runner::duplex_team::set_global_progress_sink` | 函数 | 设置globalprogresssink。 | `crates/core/src/runner/duplex_team/progress.rs` |
-| 776 | runner | `openjiuwen_core::runner::duplex_team::DuplexProgressMode` | 枚举 | duplexprogress模式枚举。 | `crates/core/src/runner/duplex_team/progress.rs` |
-| 777 | runner | `openjiuwen_core::runner::duplex_team::DuplexProgressSink` | trait | duplexprogresssinktrait。 | `crates/core/src/runner/duplex_team/progress.rs` |
-| 778 | runner | `openjiuwen_core::runner::duplex_team::supersede_duplex_turn` | 函数 | supersededuplexturn。 | `crates/core/src/runner/duplex_team.rs` |
-| 779 | runner | `openjiuwen_core::runner::duplex_team::supervisor_runtime_config` | 函数 | supervisorruntime配置。 | `crates/core/src/runner/duplex_team.rs` |
-| 780 | runner | `openjiuwen_core::runner::duplex_team::DuplexWorkerSnapshot` | 结构体 | duplexworkersnapshot结构体。 | `crates/core/src/runner/duplex_team.rs` |
-| 781 | runner | `openjiuwen_core::runner::duplex_team::DuplexTeamAgent` | 结构体 | duplex团队智能体结构体。 | `crates/core/src/runner/duplex_team.rs` |
-| 782 | runner | `openjiuwen_core::runner::duplex_team::new_supervisor_with_workers` | 函数 | 新建supervisorwithworkers。 | `crates/core/src/runner/duplex_team.rs` |
-| 783 | runner | `openjiuwen_core::runner::duplex_team::new_worker` | 函数 | 新建worker。 | `crates/core/src/runner/duplex_team.rs` |
-| 784 | runner | `openjiuwen_core::runner::duplex_team::from_arc` | 函数 | fromarc。 | `crates/core/src/runner/duplex_team.rs` |
-| 785 | runner | `openjiuwen_core::runner::duplex_team::from_arc_with_p2p` | 函数 | fromarcwithp2p。 | `crates/core/src/runner/duplex_team.rs` |
-| 786 | runner | `openjiuwen_core::runner::duplex_team::with_progress` | 函数 | withprogress。 | `crates/core/src/runner/duplex_team.rs` |
-| 787 | runner | `openjiuwen_core::runner::duplex_team::with_progress_sink` | 函数 | withprogresssink。 | `crates/core/src/runner/duplex_team.rs` |
-| 788 | runner | `openjiuwen_core::runner::duplex_team::p2p_handle` | 函数 | p2phandle。 | `crates/core/src/runner/duplex_team.rs` |
-| 789 | runner | `openjiuwen_core::runner::duplex_team::attach_p2p_workers` | 函数 | attachp2pworkers。 | `crates/core/src/runner/duplex_team.rs` |
-| 790 | runner | `openjiuwen_core::runner::duplex_team::inner` | 函数 | inner。 | `crates/core/src/runner/duplex_team.rs` |
-| 791 | runner | `openjiuwen_core::runner::duplex_team::invoke_shared` | 函数 | invokeshared。 | `crates/core/src/runner/duplex_team.rs` |
-| 792 | runner | `openjiuwen_core::runner::duplex_team::send_input` | 函数 | send输入。 | `crates/core/src/runner/duplex_team.rs` |
-| 793 | runner | `openjiuwen_core::runner::duplex_team::send_input_to_duplex_agent` | 函数 | send输入toduplex智能体。 | `crates/core/src/runner/duplex_team.rs` |
-| 794 | runner | `openjiuwen_core::runner::duplex_team::cancel_duplex_workers_for_turn` | 函数 | cancelduplexworkersforturn。 | `crates/core/src/runner/duplex_team.rs` |
-| 795 | runner | `openjiuwen_core::runner::duplex_turns::forward_turn_event_to_team_events` | 函数 | forwardturn事件to团队events。 | `crates/core/src/runner/duplex_turns/types.rs` |
-| 796 | runner | `openjiuwen_core::runner::duplex_turns::DuplexLateResultPolicy` | 枚举 | duplexlate结果policy枚举。 | `crates/core/src/runner/duplex_turns/types.rs` |
-| 797 | runner | `openjiuwen_core::runner::duplex_turns::DuplexTurnConfig` | 结构体 | duplexturn配置结构体。 | `crates/core/src/runner/duplex_turns/types.rs` |
-| 798 | runner | `openjiuwen_core::runner::duplex_turns::DuplexTurnContext` | 结构体 | duplexturn上下文结构体。 | `crates/core/src/runner/duplex_turns/types.rs` |
-| 799 | runner | `openjiuwen_core::runner::duplex_turns::DuplexTurnEventSink` | trait | duplexturn事件sinktrait。 | `crates/core/src/runner/duplex_turns/types.rs` |
-| 800 | runner | `openjiuwen_core::runner::duplex_turns::DuplexTurnExecutor` | trait | duplexturn执行器trait。 | `crates/core/src/runner/duplex_turns/types.rs` |
-| 801 | runner | `openjiuwen_core::runner::duplex_turns::DuplexTurnSnapshot` | 结构体 | duplexturnsnapshot结构体。 | `crates/core/src/runner/duplex_turns/types.rs` |
-| 802 | runner | `openjiuwen_core::runner::duplex_turns::DuplexTurnStartRequest` | 结构体 | duplexturnstart请求结构体。 | `crates/core/src/runner/duplex_turns/types.rs` |
-| 803 | runner | `openjiuwen_core::runner::duplex_turns::DuplexTurnStatus` | 枚举 | duplexturnstatus枚举。 | `crates/core/src/runner/duplex_turns/types.rs` |
-| 804 | runner | `openjiuwen_core::runner::duplex_turns::LateDelivery` | 枚举 | latedelivery枚举。 | `crates/core/src/runner/duplex_turns/types.rs` |
-| 805 | runner | `openjiuwen_core::runner::duplex_turns::LateWorkerResult` | 结构体 | lateworker结果结构体。 | `crates/core/src/runner/duplex_turns/types.rs` |
-| 806 | runner | `openjiuwen_core::runner::duplex_turns::SupersedeAck` | 结构体 | supersedeack结构体。 | `crates/core/src/runner/duplex_turns/types.rs` |
-| 807 | runner | `openjiuwen_core::runner::duplex_turns::SupersedeMode` | 枚举 | supersede模式枚举。 | `crates/core/src/runner/duplex_turns/types.rs` |
-| 808 | runner | `openjiuwen_core::runner::duplex_turns::SupersedeRequest` | 结构体 | supersede请求结构体。 | `crates/core/src/runner/duplex_turns/types.rs` |
-| 809 | runner | `openjiuwen_core::runner::duplex_turns::TurnCancelReason` | 枚举 | turncancelreason枚举。 | `crates/core/src/runner/duplex_turns/types.rs` |
-| 810 | runner | `openjiuwen_core::runner::duplex_turns::TurnKind` | 枚举 | turnkind枚举。 | `crates/core/src/runner/duplex_turns/types.rs` |
-| 811 | runner | `openjiuwen_core::runner::duplex_turns::DEFAULT_LATE_MERGE_GRACE_MS` | 常量 | defaultlate合并gracems常量。 | `crates/core/src/runner/duplex_turns/types.rs` |
-| 812 | runner | `openjiuwen_core::runner::duplex_turns::DEFAULT_MAX_RETAINED_TURNS` | 常量 | defaultmaxretainedturns常量。 | `crates/core/src/runner/duplex_turns/types.rs` |
-| 813 | runner | `openjiuwen_core::runner::duplex_turns::DEFAULT_TURN_TTL_MS` | 常量 | defaultturnttlms常量。 | `crates/core/src/runner/duplex_turns/types.rs` |
-| 814 | runner | `openjiuwen_core::runner::duplex_turns::DEFAULT_UA_BOUNDARY_WAIT_MS` | 常量 | defaultuaboundarywaitms常量。 | `crates/core/src/runner/duplex_turns/types.rs` |
-| 815 | runner | `openjiuwen_core::runner::duplex_turns::TEAM_AGENT_SESSION_ID_KEY` | 常量 | 团队智能体会话idkey常量。 | `crates/core/src/runner/duplex_turns/types.rs` |
-| 816 | runner | `openjiuwen_core::runner::duplex_turns::TEAM_TURN_ID_KEY` | 常量 | 团队turnidkey常量。 | `crates/core/src/runner/duplex_turns/types.rs` |
-| 817 | runner | `openjiuwen_core::runner::duplex_turns::DuplexTurnRegistry` | 结构体 | duplexturn注册表结构体。 | `crates/core/src/runner/duplex_turns.rs` |
-| 818 | runner | `openjiuwen_core::runner::duplex_turns::new` | 函数 | 构造一个新实例。 | `crates/core/src/runner/duplex_turns.rs` |
-| 819 | runner | `openjiuwen_core::runner::duplex_turns::send_input` | 函数 | send输入。 | `crates/core/src/runner/duplex_turns.rs` |
-| 820 | runner | `openjiuwen_core::runner::duplex_turns::cancel_turn` | 函数 | cancelturn。 | `crates/core/src/runner/duplex_turns.rs` |
-| 821 | runner | `openjiuwen_core::runner::duplex_turns::note_host_task` | 函数 | notehost任务。 | `crates/core/src/runner/duplex_turns.rs` |
-| 822 | runner | `openjiuwen_core::runner::duplex_turns::turn_status` | 函数 | turnstatus。 | `crates/core/src/runner/duplex_turns.rs` |
-| 823 | runner | `openjiuwen_core::runner::duplex_turns::list_turns` | 函数 | listturns。 | `crates/core/src/runner/duplex_turns.rs` |
-| 824 | runner | `openjiuwen_core::runner::duplex_turns::note_worker_task` | 函数 | noteworker任务。 | `crates/core/src/runner/duplex_turns.rs` |
-| 825 | runner | `openjiuwen_core::runner::duplex_turns::sweep` | 函数 | sweep。 | `crates/core/src/runner/duplex_turns.rs` |
-| 826 | runner | `openjiuwen_core::runner::ResourceMgr` | 结构体 | resourcemgr结构体。 | `crates/core/src/runner/resource.rs` |
-| 827 | runner | `openjiuwen_core::runner::AgentRef` | trait | 智能体reftrait。 | `crates/core/src/agent_base/rail/agent_ref.rs` |
-| 828 | runner | `openjiuwen_core::runner::Runner` | 结构体 | 运行器结构体。 | `crates/core/src/runner/Runner.rs` |
-| 829 | session | `openjiuwen_core::session::create_agent_session` | 函数 | 创建智能体会话。 | `crates/core/src/session/agent_team.rs` |
-| 830 | session | `openjiuwen_core::session::create_workflow_session` | 函数 | 创建工作流会话。 | `crates/core/src/session/agent_session.rs` |
-| 831 | session | `openjiuwen_core::session::Session` | 结构体 | 会话结构体。 | `crates/core/src/session/Session.rs` |
-| 832 | session | `openjiuwen_core::session::create_agent_team_session` | 函数 | 创建智能体团队会话。 | `crates/core/src/session/agent_team.rs` |
-| 833 | session | `openjiuwen_core::session::TeamSession` | 结构体 | 团队会话结构体。 | `crates/core/src/session/agent_team.rs` |
-| 834 | session | `openjiuwen_core::session::OutputSchema` | 结构体 | 输出schema结构体。 | `crates/core/src/session/stream.rs` |
-| 835 | session | `openjiuwen_core::session::StreamMode` | 枚举 | 流模式枚举。 | `crates/core/src/session/stream.rs` |
-| 836 | session | `openjiuwen_core::session::TraceSchema` | 结构体 | traceschema结构体。 | `crates/core/src/session/agent_session.rs` |
-| 837 | session | `openjiuwen_core::session::AgentConfigMeta` | 结构体 | 智能体配置meta结构体。 | `crates/core/src/session/config.rs` |
-| 838 | session | `openjiuwen_core::session::Config` | 结构体 | 配置结构体。 | `crates/core/src/session/config.rs` |
-| 839 | session | `openjiuwen_core::session::AgentCard` | 结构体 | 智能体卡片结构体。 | `crates/core/src/agent_base/agent_card.rs` |
-| 840 | session | `openjiuwen_core::session::AgentSession` | 结构体 | 智能体会话结构体。 | `crates/core/src/session/agent_session.rs` |
-| 841 | session | `openjiuwen_core::session::AgentSessionApi` | 结构体 | 智能体会话api结构体。 | `crates/core/src/session/agent_session.rs` |
-| 842 | session | `openjiuwen_core::session::TaskScopedAgentSessionApi` | 结构体 | 任务scoped智能体会话api结构体。 | `crates/core/src/session/task_scoped_agent_session_api.rs` |
-| 843 | session | `openjiuwen_core::session::AgentInterrupt` | 结构体 | 智能体interrupt结构体。 | `crates/core/src/session/interaction.rs` |
-| 844 | session | `openjiuwen_core::session::SessionApi` | trait | 会话apitrait。 | `crates/core/src/session/session_api.rs` |
-| 845 | session | `openjiuwen_core::session::SessionRef` | trait | 会话reftrait。 | `crates/core/src/session/session_ref.rs` |
-| 846 | session | `openjiuwen_core::session::SessionStreamRefRegistry` | 结构体 | 会话流ref注册表结构体。 | `crates/core/src/session/session_stream_ref_registry.rs` |
-| 847 | store | `openjiuwen_core::store::checkpoint::graph_store::GraphStore` | trait | 图存储trait。 | `crates/core/src/store/checkpoint/graph_store.rs` |
-| 848 | store | `openjiuwen_core::store::checkpoint::inmemory::InMemoryStore` | 结构体 | in记忆存储结构体。 | `crates/core/src/store/checkpoint/inmemory.rs` |
-| 849 | store | `openjiuwen_core::store::checkpoint::inmemory::new` | 函数 | 构造一个新实例。 | `crates/core/src/store/checkpoint/inmemory.rs` |
-| 850 | store | `openjiuwen_core::store::checkpoint::inmemory::InMemoryCheckpointer` | 结构体 | in记忆checkpointer结构体。 | `crates/core/src/store/checkpoint/inmemory.rs` |
-| 851 | store | `openjiuwen_core::store::checkpoint::inmemory::InMemoryCheckpointerProvider` | 结构体 | in记忆checkpointer提供者结构体。 | `crates/core/src/store/checkpoint/inmemory.rs` |
-| 852 | store | `openjiuwen_core::store::checkpoint::persistence::PersistenceAgentStorage` | 结构体 | persistence智能体storage结构体。 | `crates/core/src/store/checkpoint/persistence.rs` |
-| 853 | store | `openjiuwen_core::store::checkpoint::persistence::new` | 函数 | 构造一个新实例。 | `crates/core/src/store/checkpoint/persistence.rs` |
-| 854 | store | `openjiuwen_core::store::checkpoint::persistence::PersistenceAgentTeamStorage` | 结构体 | persistence智能体团队storage结构体。 | `crates/core/src/store/checkpoint/persistence.rs` |
-| 855 | store | `openjiuwen_core::store::checkpoint::persistence::PersistenceWorkflowStorage` | 结构体 | persistence工作流storage结构体。 | `crates/core/src/store/checkpoint/persistence.rs` |
-| 856 | store | `openjiuwen_core::store::checkpoint::persistence::PersistenceGraphStore` | 结构体 | persistence图存储结构体。 | `crates/core/src/store/checkpoint/persistence.rs` |
-| 857 | store | `openjiuwen_core::store::checkpoint::persistence::PersistenceCheckpointer` | 结构体 | persistencecheckpointer结构体。 | `crates/core/src/store/checkpoint/persistence.rs` |
-| 858 | store | `openjiuwen_core::store::checkpoint::persistence::PersistenceCheckpointerProvider` | 结构体 | persistencecheckpointer提供者结构体。 | `crates/core/src/store/checkpoint/persistence.rs` |
-| 859 | store | `openjiuwen_core::store::checkpoint::GraphStore` | 结构体 | 图存储结构体。 | `crates/core/src/graph/store/base.rs` |
-| 860 | store | `openjiuwen_core::store::checkpoint::SESSION_NAMESPACE_AGENT` | 常量 | 会话namespace智能体常量。 | `crates/core/src/store/checkpoint/mod.rs` |
-| 861 | store | `openjiuwen_core::store::checkpoint::SESSION_NAMESPACE_AGENT_TEAM` | 常量 | 会话namespace智能体团队常量。 | `crates/core/src/store/checkpoint/mod.rs` |
-| 862 | store | `openjiuwen_core::store::checkpoint::SESSION_NAMESPACE_WORKFLOW` | 常量 | 会话namespace工作流常量。 | `crates/core/src/store/checkpoint/mod.rs` |
-| 863 | store | `openjiuwen_core::store::checkpoint::WORKFLOW_NAMESPACE_GRAPH` | 常量 | 工作流namespace图常量。 | `crates/core/src/store/checkpoint/mod.rs` |
-| 864 | store | `openjiuwen_core::store::checkpoint::TASK_STATUS_INTERRUPT` | 常量 | 任务statusinterrupt常量。 | `crates/core/src/store/checkpoint/mod.rs` |
-| 865 | store | `openjiuwen_core::store::checkpoint::build_key` | 函数 | 创建key。 | `crates/core/src/store/checkpoint/mod.rs` |
-| 866 | store | `openjiuwen_core::store::checkpoint::build_key_with_namespace` | 函数 | 创建keywithnamespace。 | `crates/core/src/store/checkpoint/mod.rs` |
-| 867 | store | `openjiuwen_core::store::checkpoint::CheckpointSession` | trait | checkpoint会话trait。 | `crates/core/src/store/checkpoint/mod.rs` |
-| 868 | store | `openjiuwen_core::store::checkpoint::SessionSnapshot` | 结构体 | 会话snapshot结构体。 | `crates/core/src/store/checkpoint/mod.rs` |
-| 869 | store | `openjiuwen_core::store::checkpoint::VERSION` | 常量 | version常量。 | `crates/core/src/store/checkpoint/mod.rs` |
-| 870 | store | `openjiuwen_core::store::checkpoint::WorkflowSnapshot` | 结构体 | 工作流snapshot结构体。 | `crates/core/src/store/checkpoint/mod.rs` |
-| 871 | store | `openjiuwen_core::store::checkpoint::Checkpointer` | trait | checkpointertrait。 | `crates/core/src/store/checkpoint/mod.rs` |
-| 872 | store | `openjiuwen_core::store::checkpoint::SharedCheckpointer` | 类型别名 | sharedcheckpointer类型别名。 | `crates/core/src/store/checkpoint/mod.rs` |
-| 873 | store | `openjiuwen_core::store::checkpoint::default_inmemory` | 函数 | defaultinmemory。 | `crates/core/src/store/checkpoint/mod.rs` |
-| 874 | store | `openjiuwen_core::store::checkpoint::set_default_checkpointer` | 函数 | 设置defaultcheckpointer。 | `crates/core/src/store/checkpoint/mod.rs` |
-| 875 | store | `openjiuwen_core::store::checkpoint::get_default_checkpointer` | 函数 | 获取defaultcheckpointer。 | `crates/core/src/store/checkpoint/mod.rs` |
-| 876 | store | `openjiuwen_core::store::checkpoint::has_persistent_default` | 函数 | 判断是否拥有persistentdefault。 | `crates/core/src/store/checkpoint/mod.rs` |
-| 877 | store | `openjiuwen_core::store::checkpoint::CheckpointerConfig` | 结构体 | checkpointer配置结构体。 | `crates/core/src/store/checkpoint/mod.rs` |
-| 878 | store | `openjiuwen_core::store::checkpoint::new` | 函数 | 构造一个新实例。 | `crates/core/src/store/checkpoint/mod.rs` |
-| 879 | store | `openjiuwen_core::store::checkpoint::CheckpointerProvider` | trait | checkpointer提供者trait。 | `crates/core/src/store/checkpoint/mod.rs` |
-| 880 | store | `openjiuwen_core::store::checkpoint::TYPE_IN_MEMORY` | 常量 | 类型in记忆常量。 | `crates/core/src/store/checkpoint/mod.rs` |
-| 881 | store | `openjiuwen_core::store::checkpoint::TYPE_PERSISTENCE` | 常量 | 类型persistence常量。 | `crates/core/src/store/checkpoint/mod.rs` |
-| 882 | store | `openjiuwen_core::store::checkpoint::CheckpointerFactory` | 结构体 | checkpointer工厂结构体。 | `crates/core/src/store/checkpoint/mod.rs` |
-| 883 | store | `openjiuwen_core::store::checkpoint::register` | 函数 | 注册。 | `crates/core/src/store/checkpoint/mod.rs` |
-| 884 | store | `openjiuwen_core::store::checkpoint::TYPE_REDIS_CLUSTER` | 常量 | 类型rediscluster常量。 | `crates/core/src/store/checkpoint/mod.rs` |
-| 885 | store | `openjiuwen_core::store::checkpoint::TYPE_REDIS` | 常量 | 类型redis常量。 | `crates/core/src/store/checkpoint/mod.rs` |
-| 886 | store | `openjiuwen_core::store::checkpoint::Storage` | trait | storagetrait。 | `crates/core/src/store/checkpoint/mod.rs` |
-| 887 | store | `openjiuwen_core::store::kv::base::BaseKVStore` | trait | basekv存储trait。 | `crates/core/src/store/kv/base.rs` |
-| 888 | store | `openjiuwen_core::store::kv::client::RedisClient` | trait | redis客户端trait。 | `crates/core/src/store/kv/client.rs` |
-| 889 | store | `openjiuwen_core::store::kv::client::RedisPipeline` | trait | redispipelinetrait。 | `crates/core/src/store/kv/client.rs` |
-| 890 | store | `openjiuwen_core::store::kv::client::RedisStoreError` | 枚举 | redis存储错误枚举。 | `crates/core/src/store/kv/client.rs` |
-| 891 | store | `openjiuwen_core::store::kv::client::operation` | 函数 | operation。 | `crates/core/src/store/kv/client.rs` |
-| 892 | store | `openjiuwen_core::store::kv::in_process::Clock` | trait | clocktrait。 | `crates/core/src/store/kv/in_process.rs` |
-| 893 | store | `openjiuwen_core::store::kv::in_process::SystemClock` | 结构体 | systemclock结构体。 | `crates/core/src/store/kv/in_process.rs` |
-| 894 | store | `openjiuwen_core::store::kv::in_process::ManualClock` | 结构体 | manualclock结构体。 | `crates/core/src/store/kv/in_process.rs` |
-| 895 | store | `openjiuwen_core::store::kv::in_process::new` | 函数 | 构造一个新实例。 | `crates/core/src/store/kv/in_process.rs` |
-| 896 | store | `openjiuwen_core::store::kv::in_process::InProcessRedisClient` | 结构体 | inprocessredis客户端结构体。 | `crates/core/src/store/kv/in_process.rs` |
-| 897 | store | `openjiuwen_core::store::kv::jedis_standalone_redis_client::RealRedisClient` | 模块 | realredis客户端模块。 | `crates/core/src/store/kv/jedis_standalone_redis_client.rs` |
-| 898 | store | `openjiuwen_core::store::kv::jedis_standalone_redis_client::_assert_reachability` | 函数 | assertreachability。 | `crates/core/src/store/kv/jedis_standalone_redis_client.rs` |
-| 899 | store | `openjiuwen_core::store::kv::pipeline::KvOp` | 枚举 | kvop枚举。 | `crates/core/src/store/kv/pipeline.rs` |
-| 900 | store | `openjiuwen_core::store::kv::real_redis_backend::RedisBackend` | trait | redisbackendtrait。 | `crates/core/src/store/kv/real_redis_backend.rs` |
-| 901 | store | `openjiuwen_core::store::kv::real_redis_backend::BackendError` | 枚举 | backend错误枚举。 | `crates/core/src/store/kv/real_redis_backend.rs` |
-| 902 | store | `openjiuwen_core::store::kv::real_redis_backend::RealRedisBackend` | 结构体 | realredisbackend结构体。 | `crates/core/src/store/kv/real_redis_backend.rs` |
-| 903 | store | `openjiuwen_core::store::kv::real_redis_backend::new` | 函数 | 构造一个新实例。 | `crates/core/src/store/kv/real_redis_backend.rs` |
-| 904 | store | `openjiuwen_core::store::kv::redis_client_factory::create_in_process_client` | 函数 | 创建inprocess客户端。 | `crates/core/src/store/kv/redis_client_factory.rs` |
-| 905 | store | `openjiuwen_core::store::kv::redis_client_factory::create_in_memory_client` | 函数 | 创建in记忆客户端。 | `crates/core/src/store/kv/redis_client_factory.rs` |
-| 906 | store | `openjiuwen_core::store::kv::redis_client_factory::create_standalone_client` | 函数 | 创建standalone客户端。 | `crates/core/src/store/kv/redis_client_factory.rs` |
-| 907 | store | `openjiuwen_core::store::kv::redis_client_factory::RedisValue` | 枚举 | redisvalue枚举。 | `crates/core/src/store/kv/value.rs` |
-| 908 | store | `openjiuwen_core::store::kv::redis_kv_text_util::RedisValue` | 枚举 | redisvalue枚举。 | `crates/core/src/store/kv/value.rs` |
-| 909 | store | `openjiuwen_core::store::kv::redis_kv_text_util::decode_utf8_text` | 函数 | decodeutf8text。 | `crates/core/src/store/kv/redis_kv_text_util.rs` |
-| 910 | store | `openjiuwen_core::store::kv::redis_store::RedisStore` | 结构体 | redis存储结构体。 | `crates/core/src/store/kv/redis_store.rs` |
-| 911 | store | `openjiuwen_core::store::kv::redis_store::new` | 函数 | 构造一个新实例。 | `crates/core/src/store/kv/redis_store.rs` |
-| 912 | store | `openjiuwen_core::store::kv::sqlite::SqliteKVStore` | 结构体 | sqlitekv存储结构体。 | `crates/core/src/store/kv/sqlite.rs` |
-| 913 | store | `openjiuwen_core::store::kv::sqlite::new` | 函数 | 构造一个新实例。 | `crates/core/src/store/kv/sqlite.rs` |
-| 914 | store | `openjiuwen_core::store::kv::sqlite::SqlitePipelineExecutor` | 结构体 | sqlitepipeline执行器结构体。 | `crates/core/src/store/kv/sqlite.rs` |
-| 915 | store | `openjiuwen_core::store::kv::sqlite::SqliteKVStoreProvider` | 结构体 | sqlitekv存储提供者结构体。 | `crates/core/src/store/kv/sqlite.rs` |
-| 916 | store | `openjiuwen_core::store::kv::value::RedisValue` | 枚举 | redisvalue枚举。 | `crates/core/src/store/kv/value.rs` |
-| 917 | store | `openjiuwen_core::store::kv::value::JAVA_SER_MAGIC` | 常量 | javasermagic常量。 | `crates/core/src/store/kv/value.rs` |
-| 918 | store | `openjiuwen_core::store::kv::BaseKVStore` | trait | basekv存储trait。 | `crates/core/src/store/kv/base.rs` |
-| 919 | store | `openjiuwen_core::store::kv::KVStoreProvider` | trait | kv存储提供者trait。 | `crates/core/src/store/kv/base.rs` |
-| 920 | store | `openjiuwen_core::store::kv::StoreError` | 枚举 | 存储错误枚举。 | `crates/core/src/store/kv/base.rs` |
-| 921 | store | `openjiuwen_core::store::kv::RedisClient` | trait | redis客户端trait。 | `crates/core/src/store/kv/client.rs` |
-| 922 | store | `openjiuwen_core::store::kv::RedisPipeline` | trait | redispipelinetrait。 | `crates/core/src/store/kv/client.rs` |
-| 923 | store | `openjiuwen_core::store::kv::RedisStoreError` | 枚举 | redis存储错误枚举。 | `crates/core/src/store/kv/client.rs` |
-| 924 | store | `openjiuwen_core::store::kv::Clock` | trait | clocktrait。 | `crates/core/src/store/kv/in_process.rs` |
-| 925 | store | `openjiuwen_core::store::kv::InProcessRedisClient` | 结构体 | inprocessredis客户端结构体。 | `crates/core/src/store/kv/in_process.rs` |
-| 926 | store | `openjiuwen_core::store::kv::ManualClock` | 结构体 | manualclock结构体。 | `crates/core/src/store/kv/in_process.rs` |
-| 927 | store | `openjiuwen_core::store::kv::SystemClock` | 结构体 | systemclock结构体。 | `crates/core/src/store/kv/in_process.rs` |
-| 928 | store | `openjiuwen_core::store::kv::KvOp` | 枚举 | kvop枚举。 | `crates/core/src/store/kv/pipeline.rs` |
-| 929 | store | `openjiuwen_core::store::kv::KvPipelineExecutor` | trait | kvpipeline执行器trait。 | `crates/core/src/store/kv/pipeline.rs` |
-| 930 | store | `openjiuwen_core::store::kv::KvStorePipeline` | 结构体 | kv存储pipeline结构体。 | `crates/core/src/store/kv/pipeline.rs` |
-| 931 | store | `openjiuwen_core::store::kv::BackendError` | 枚举 | backend错误枚举。 | `crates/core/src/store/kv/real_redis_backend.rs` |
-| 932 | store | `openjiuwen_core::store::kv::RealRedisBackend` | 结构体 | realredisbackend结构体。 | `crates/core/src/store/kv/real_redis_backend.rs` |
-| 933 | store | `openjiuwen_core::store::kv::RedisBackend` | trait | redisbackendtrait。 | `crates/core/src/store/kv/real_redis_backend.rs` |
-| 934 | store | `openjiuwen_core::store::kv::RedisStore` | 结构体 | redis存储结构体。 | `crates/core/src/store/kv/redis_store.rs` |
-| 935 | store | `openjiuwen_core::store::kv::SqliteKVStore` | 结构体 | sqlitekv存储结构体。 | `crates/core/src/store/kv/sqlite.rs` |
-| 936 | store | `openjiuwen_core::store::kv::SqliteKVStoreProvider` | 结构体 | sqlitekv存储提供者结构体。 | `crates/core/src/store/kv/sqlite.rs` |
-| 937 | store | `openjiuwen_core::store::kv::RedisValue` | 枚举 | redisvalue枚举。 | `crates/core/src/store/kv/value.rs` |
-| 938 | store | `openjiuwen_core::store::SqliteDbStore` | 结构体 | sqlitedb存储结构体。 | `crates/core/src/store/db/sqlite.rs` |
-| 939 | store | `openjiuwen_core::store::BaseDbStore` | trait | basedb存储trait。 | `crates/core/src/store/db/mod.rs` |
-| 940 | store | `openjiuwen_core::store::DbRow` | 结构体 | dbrow结构体。 | `crates/core/src/store/db/mod.rs` |
-| 941 | store | `openjiuwen_core::store::DbStatement` | 结构体 | dbstatement结构体。 | `crates/core/src/store/db/mod.rs` |
-| 942 | store | `openjiuwen_core::store::DbValue` | 枚举 | dbvalue枚举。 | `crates/core/src/store/db/mod.rs` |
-| 943 | store | `openjiuwen_core::store::BaseMemoryIndex` | trait | base记忆索引trait。 | `crates/core/src/store/index/mod.rs` |
-| 944 | store | `openjiuwen_core::store::MemoryDoc` | 结构体 | 记忆doc结构体。 | `crates/core/src/store/index/mod.rs` |
-| 945 | store | `openjiuwen_core::store::MemoryIndexListRequest` | 结构体 | 记忆索引list请求结构体。 | `crates/core/src/store/index/mod.rs` |
-| 946 | store | `openjiuwen_core::store::MemoryIndexSearchRequest` | 结构体 | 记忆索引检索请求结构体。 | `crates/core/src/store/index/mod.rs` |
-| 947 | store | `openjiuwen_core::store::SimpleMemoryIndex` | 结构体 | simple记忆索引结构体。 | `crates/core/src/store/index/simple.rs` |
-| 948 | store | `openjiuwen_core::store::StorageCodec` | trait | storagecodectrait。 | `crates/core/src/store/index/mod.rs` |
-| 949 | store | `openjiuwen_core::store::BaseKVStore` | trait | basekv存储trait。 | `crates/core/src/store/kv/base.rs` |
-| 950 | store | `openjiuwen_core::store::KvOp` | 枚举 | kvop枚举。 | `crates/core/src/store/kv/pipeline.rs` |
-| 951 | store | `openjiuwen_core::store::KvPipelineExecutor` | trait | kvpipeline执行器trait。 | `crates/core/src/store/kv/pipeline.rs` |
-| 952 | store | `openjiuwen_core::store::KvStorePipeline` | 结构体 | kv存储pipeline结构体。 | `crates/core/src/store/kv/pipeline.rs` |
-| 953 | store | `openjiuwen_core::store::RedisValue` | 枚举 | redisvalue枚举。 | `crates/core/src/store/kv/value.rs` |
-| 954 | store | `openjiuwen_core::store::StoreError` | 枚举 | 存储错误枚举。 | `crates/core/src/store/kv/base.rs` |
-| 955 | store | `openjiuwen_core::store::BaseMessageStore` | trait | base消息存储trait。 | `crates/core/src/store/message/mod.rs` |
-| 956 | store | `openjiuwen_core::store::MessageAdd` | 结构体 | 消息添加结构体。 | `crates/core/src/store/message/mod.rs` |
-| 957 | store | `openjiuwen_core::store::MessageFilter` | 结构体 | 消息filter结构体。 | `crates/core/src/store/message/mod.rs` |
-| 958 | store | `openjiuwen_core::store::MessageMetadata` | 结构体 | 消息metadata结构体。 | `crates/core/src/store/message/mod.rs` |
-| 959 | store | `openjiuwen_core::store::BaseVectorStore` | trait | base向量存储trait。 | `crates/core/src/store/vector/mod.rs` |
-| 960 | store | `openjiuwen_core::store::CollectionSchema` | 结构体 | collectionschema结构体。 | `crates/core/src/store/vector/mod.rs` |
-| 961 | store | `openjiuwen_core::store::FieldSchema` | 结构体 | fieldschema结构体。 | `crates/core/src/store/vector/mod.rs` |
-| 962 | store | `openjiuwen_core::store::InMemoryVectorStore` | 结构体 | in记忆向量存储结构体。 | `crates/core/src/store/vector/in_memory.rs` |
-| 963 | store | `openjiuwen_core::store::VectorDataType` | 枚举 | 向量data类型枚举。 | `crates/core/src/store/vector/mod.rs` |
-| 964 | store | `openjiuwen_core::store::VectorSearchRequest` | 结构体 | 向量检索请求结构体。 | `crates/core/src/store/vector/mod.rs` |
-| 965 | store | `openjiuwen_core::store::VectorSearchResult` | 结构体 | 向量检索结果结构体。 | `crates/core/src/store/vector/mod.rs` |
-| 966 | store | `openjiuwen_core::store::OpenAiCompatibleEmbedding` | 结构体 | openaicompatibleembedding结构体。 | `crates/core/src/store/embedding/openai_compatible.rs` |
-| 967 | store | `openjiuwen_core::store::Embedding` | trait | embeddingtrait。 | `crates/core/src/store/embedding/mod.rs` |
-| 968 | store | `openjiuwen_core::store::EmbeddingConfig` | 结构体 | embedding配置结构体。 | `crates/core/src/store/embedding/mod.rs` |
-| 969 | sys_operation | `openjiuwen_core::sys_operation::OperationMode` | 枚举 | operation模式枚举。 | `crates/core/src/sys_operation/card.rs` |
-| 970 | sys_operation | `openjiuwen_core::sys_operation::SysOperationCard` | 结构体 | sysoperation卡片结构体。 | `crates/core/src/sys_operation/card.rs` |
-| 971 | sys_operation | `openjiuwen_core::sys_operation::LocalWorkConfig` | 结构体 | localwork配置结构体。 | `crates/core/src/sys_operation/config.rs` |
-| 972 | sys_operation | `openjiuwen_core::sys_operation::CmdOutcome` | 结构体 | cmdoutcome结构体。 | `crates/core/src/sys_operation/runtime.rs` |
-| 973 | sys_operation | `openjiuwen_core::sys_operation::CodeOutcome` | 结构体 | codeoutcome结构体。 | `crates/core/src/sys_operation/runtime.rs` |
-| 974 | sys_operation | `openjiuwen_core::sys_operation::FileEntry` | 结构体 | fileentry结构体。 | `crates/core/src/memory/lite/internal.rs` |
-| 975 | sys_operation | `openjiuwen_core::sys_operation::ReadFileOutcome` | 结构体 | readfileoutcome结构体。 | `crates/core/src/sys_operation/runtime.rs` |
-| 976 | sys_operation | `openjiuwen_core::sys_operation::SysOperationRuntime` | 结构体 | sysoperationruntime结构体。 | `crates/core/src/sys_operation/runtime.rs` |
-| 977 | sys_operation | `openjiuwen_core::sys_operation::WriteFileOutcome` | 结构体 | writefileoutcome结构体。 | `crates/core/src/sys_operation/runtime.rs` |
-| 978 | tools | `openjiuwen_core::tools::with_tool_timeout` | 函数 | with工具timeout。 | `crates/core/src/tools/tool_card.rs` |
-| 979 | tools | `openjiuwen_core::tools::Tool` | trait | 工具trait。 | `crates/core/src/tools/tool_card.rs` |
-| 980 | tools | `openjiuwen_core::tools::ToolCard` | 结构体 | 工具卡片结构体。 | `crates/core/src/tools/tool_card.rs` |
-| 981 | tools | `openjiuwen_core::tools::ToolSessionChannel` | trait | 工具会话channeltrait。 | `crates/core/src/tools/tool_card.rs` |
-| 982 | tools | `openjiuwen_core::tools::DEFAULT_TOOL_TIMEOUT` | 常量 | default工具timeout常量。 | `crates/core/src/tools/tool_card.rs` |
-| 983 | tools | `openjiuwen_core::tools::McpToolInfo` | 结构体 | mcp工具info结构体。 | `crates/core/src/tools/tool_info.rs` |
-| 984 | tools | `openjiuwen_core::tools::ToolInfo` | 结构体 | 工具info结构体。 | `crates/core/src/tools/tool_info.rs` |
-| 985 | tools | `openjiuwen_core::tools::Cancellation` | 结构体 | cancellation结构体。 | `crates/core/src/tools/tool_exec_context.rs` |
-| 986 | tools | `openjiuwen_core::tools::EventSink` | trait | 事件sinktrait。 | `crates/core/src/tools/tool_exec_context.rs` |
-| 987 | tools | `openjiuwen_core::tools::ExecutionBackend` | 枚举 | executionbackend枚举。 | `crates/core/src/tools/tool_exec_context.rs` |
-| 988 | tools | `openjiuwen_core::tools::RunIdentity` | 结构体 | runidentity结构体。 | `crates/core/src/tools/tool_exec_context.rs` |
-| 989 | tools | `openjiuwen_core::tools::RuntimeEvent` | 结构体 | runtime事件结构体。 | `crates/core/src/tools/tool_exec_context.rs` |
-| 990 | tools | `openjiuwen_core::tools::ToolExecutionContext` | 结构体 | 工具execution上下文结构体。 | `crates/core/src/tools/tool_exec_context.rs` |
-| 991 | tools | `openjiuwen_core::tools::WorkspaceBinding` | 结构体 | workspacebinding结构体。 | `crates/core/src/tools/tool_exec_context.rs` |
-| 992 | tools | `openjiuwen_core::tools::LocalFunction` | 结构体 | localfunction结构体。 | `crates/core/src/tools/function.rs` |
-| 993 | tools | `openjiuwen_core::tools::create_client` | 函数 | 创建客户端。 | `crates/core/src/tools/mcp/mod.rs` |
-| 994 | tools | `openjiuwen_core::tools::create_client_with_task_view` | 函数 | 创建客户端with任务view。 | `crates/core/src/tools/mcp/mod.rs` |
-| 995 | tools | `openjiuwen_core::tools::generate_mcp_tool_id` | 函数 | generatemcp工具id。 | `crates/core/src/runner/resource.rs` |
-| 996 | tools | `openjiuwen_core::tools::McpClient` | trait | mcp客户端trait。 | `crates/core/src/tools/mcp/mod.rs` |
-| 997 | tools | `openjiuwen_core::tools::McpServerConfig` | 结构体 | mcp服务端配置结构体。 | `crates/core/src/tools/mcp/mcp_server_config.rs` |
-| 998 | tools | `openjiuwen_core::tools::McpTaskToolHandle` | 结构体 | mcp任务工具handle结构体。 | `crates/core/src/tools/mcp/mcp_task_tool_handle.rs` |
-| 999 | tools | `openjiuwen_core::tools::McpTool` | 结构体 | mcp工具结构体。 | `crates/core/src/tools/mcp/mod.rs` |
-| 1000 | tools | `openjiuwen_core::tools::McpToolCard` | 结构体 | mcp工具卡片结构体。 | `crates/core/src/tools/mcp/mcp_tool_card.rs` |
-| 1001 | tools | `openjiuwen_core::tools::McpToolResult` | 枚举 | mcp工具结果枚举。 | `crates/core/src/tools/mcp/mod.rs` |
-| 1002 | tools | `openjiuwen_core::tools::NO_TIMEOUT` | 常量 | notimeout常量。 | `crates/core/src/a2a/common/a2a_constants.rs` |
-| 1003 | tools | `openjiuwen_core::tools::set_request_timeout_override_seconds` | 函数 | 设置请求timeoutoverrideseconds。 | `crates/core/src/tools/mcp/client/sdk_mcp_client.rs` |
-| 1004 | tools | `openjiuwen_core::tools::StdioMcpClient` | 结构体 | stdiomcp客户端结构体。 | `crates/core/src/tools/mcp/stdio_client.rs` |
-| 1005 | tools | `openjiuwen_core::tools::task_support_from_tool_map` | 函数 | 任务supportfrom工具map。 | `crates/core/src/tools/mcp/task/mcp_task_metadata.rs` |
-| 1006 | tools | `openjiuwen_core::tools::McpTaskSupportMode` | 枚举 | mcp任务support模式枚举。 | `crates/core/src/tools/mcp/task/mcp_task_support_mode.rs` |
-| 1007 | tools | `openjiuwen_core::tools::register_task_support` | 函数 | 注册任务support。 | `crates/core/src/tools/mcp/task/mcp_task_tool_cards.rs` |
-| 1008 | tools | `openjiuwen_core::tools::upgrade` | 函数 | upgrade。 | `crates/core/src/tools/mcp/task/mcp_task_tool_cards.rs` |
-| 1009 | tools | `openjiuwen_core::tools::McpTaskClient` | 结构体 | mcp任务客户端结构体。 | `crates/core/src/tools/mcp/task/mcp_task_client.rs` |
-| 1010 | tools | `openjiuwen_core::tools::McpTaskClientCapabilities` | trait | mcp任务客户端capabilitiestrait。 | `crates/core/src/tools/mcp/task/mcp_task_client_capabilities.rs` |
-| 1011 | tools | `openjiuwen_core::tools::McpTaskState` | 结构体 | mcp任务状态结构体。 | `crates/core/src/tools/mcp/task/mcp_task_state.rs` |
-| 1012 | workflow | `openjiuwen_core::workflow::generate_workflow_key` | 函数 | generate工作流key。 | `crates/core/src/runner/runner.rs` |
-| 1013 | workflow | `openjiuwen_core::workflow::WorkflowCard` | 结构体 | 工作流卡片结构体。 | `crates/core/src/workflow/base.rs` |
-| 1014 | workflow | `openjiuwen_core::workflow::WorkflowChunkType` | 枚举 | 工作流chunk类型枚举。 | `crates/core/src/workflow/base.rs` |
-| 1015 | workflow | `openjiuwen_core::workflow::WorkflowExecutionState` | 枚举 | 工作流execution状态枚举。 | `crates/core/src/workflow/base.rs` |
-| 1016 | workflow | `openjiuwen_core::workflow::WorkflowOutput` | 结构体 | 工作流输出结构体。 | `crates/core/src/workflow/base.rs` |
-| 1017 | workflow | `openjiuwen_core::workflow::WORKFLOW_DRAWABLE` | 常量 | 工作流drawable常量。 | `crates/core/src/workflow/base.rs` |
-| 1018 | workflow | `openjiuwen_core::workflow::with_callbacks` | 函数 | withcallbacks。 | `crates/core/src/workflow/components/component.rs` |
-| 1019 | workflow | `openjiuwen_core::workflow::CallbackComponent` | 结构体 | 回调组件结构体。 | `crates/core/src/workflow/components/callback_comp.rs` |
-| 1020 | workflow | `openjiuwen_core::workflow::ComponentAbility` | 枚举 | 组件ability枚举。 | `crates/core/src/graph/io.rs` |
-| 1021 | workflow | `openjiuwen_core::workflow::ComponentComposable` | trait | 组件composabletrait。 | `crates/core/src/workflow/components/component.rs` |
-| 1022 | workflow | `openjiuwen_core::workflow::ComponentConfig` | 结构体 | 组件配置结构体。 | `crates/core/src/workflow/components/base.rs` |
-| 1023 | workflow | `openjiuwen_core::workflow::ComponentExecutable` | trait | 组件executabletrait。 | `crates/core/src/workflow/components/component.rs` |
-| 1024 | workflow | `openjiuwen_core::workflow::ComponentHooks` | trait | 组件hookstrait。 | `crates/core/src/workflow/components/component.rs` |
-| 1025 | workflow | `openjiuwen_core::workflow::ComponentState` | 结构体 | 组件状态结构体。 | `crates/core/src/workflow/components/base.rs` |
-| 1026 | workflow | `openjiuwen_core::workflow::NoComponentHooks` | 结构体 | no组件hooks结构体。 | `crates/core/src/workflow/components/component.rs` |
-| 1027 | workflow | `openjiuwen_core::workflow::WorkflowComponent` | trait | 工作流组件trait。 | `crates/core/src/workflow/components/component.rs` |
-| 1028 | workflow | `openjiuwen_core::workflow::WorkflowComponentMetadata` | 结构体 | 工作流组件metadata结构体。 | `crates/core/src/workflow/components/base.rs` |
-| 1029 | workflow | `openjiuwen_core::workflow::WorkflowNodeBody` | trait | 工作流节点bodytrait。 | `crates/core/src/workflow/components/callback_comp.rs` |
-| 1030 | workflow | `openjiuwen_core::workflow::AlwaysTrue` | 结构体 | alwaystrue结构体。 | `crates/core/src/workflow/components/condition/condition.rs` |
-| 1031 | workflow | `openjiuwen_core::workflow::ArrayCondition` | 结构体 | arraycondition结构体。 | `crates/core/src/workflow/components/condition/array.rs` |
-| 1032 | workflow | `openjiuwen_core::workflow::Condition` | trait | conditiontrait。 | `crates/core/src/workflow/components/condition/condition.rs` |
-| 1033 | workflow | `openjiuwen_core::workflow::ExpressionCondition` | 结构体 | expressioncondition结构体。 | `crates/core/src/workflow/components/condition/expression.rs` |
-| 1034 | workflow | `openjiuwen_core::workflow::FuncCondition` | 结构体 | funccondition结构体。 | `crates/core/src/workflow/components/condition/condition.rs` |
-| 1035 | workflow | `openjiuwen_core::workflow::NumberCondition` | 结构体 | numbercondition结构体。 | `crates/core/src/workflow/components/condition/number.rs` |
-| 1036 | workflow | `openjiuwen_core::workflow::Branch` | 结构体 | branch结构体。 | `crates/core/src/workflow/components/flow/branch_router.rs` |
-| 1037 | workflow | `openjiuwen_core::workflow::BranchComponent` | 结构体 | branch组件结构体。 | `crates/core/src/workflow/components/flow/branch_comp.rs` |
-| 1038 | workflow | `openjiuwen_core::workflow::BranchCondition` | 枚举 | branchcondition枚举。 | `crates/core/src/workflow/components/flow/branch_router.rs` |
-| 1039 | workflow | `openjiuwen_core::workflow::BranchRouter` | 结构体 | branchrouter结构体。 | `crates/core/src/workflow/components/flow/branch_router.rs` |
-| 1040 | workflow | `openjiuwen_core::workflow::BranchTarget` | 枚举 | branchtarget枚举。 | `crates/core/src/workflow/components/flow/branch_router.rs` |
-| 1041 | workflow | `openjiuwen_core::workflow::End` | 结构体 | end结构体。 | `crates/core/src/workflow/components/flow/end_comp.rs` |
-| 1042 | workflow | `openjiuwen_core::workflow::EndConfig` | 结构体 | end配置结构体。 | `crates/core/src/workflow/components/flow/end_comp.rs` |
-| 1043 | workflow | `openjiuwen_core::workflow::Start` | 结构体 | start结构体。 | `crates/core/src/workflow/components/flow/start_comp.rs` |
-| 1044 | workflow | `openjiuwen_core::workflow::FieldInfo` | 结构体 | fieldinfo结构体。 | `crates/core/src/workflow/components/llm/questioner_comp.rs` |
-| 1045 | workflow | `openjiuwen_core::workflow::IntentDetectionCompConfig` | 结构体 | intentdetectioncomp配置结构体。 | `crates/core/src/workflow/components/llm/intent_detection_comp.rs` |
-| 1046 | workflow | `openjiuwen_core::workflow::IntentDetectionComponent` | 结构体 | intentdetection组件结构体。 | `crates/core/src/workflow/components/llm/intent_detection_comp.rs` |
-| 1047 | workflow | `openjiuwen_core::workflow::LLMCompConfig` | 结构体 | llmcomp配置结构体。 | `crates/core/src/workflow/components/llm/llm_comp.rs` |
-| 1048 | workflow | `openjiuwen_core::workflow::LLMComponent` | 结构体 | llm组件结构体。 | `crates/core/src/workflow/components/llm/llm_comp.rs` |
-| 1049 | workflow | `openjiuwen_core::workflow::QuestionerComponent` | 结构体 | questioner组件结构体。 | `crates/core/src/workflow/components/llm/questioner_comp.rs` |
-| 1050 | workflow | `openjiuwen_core::workflow::QuestionerConfig` | 结构体 | questioner配置结构体。 | `crates/core/src/workflow/components/llm/questioner_comp.rs` |
-| 1051 | workflow | `openjiuwen_core::workflow::ComponentKBConfig` | 结构体 | 组件kb配置结构体。 | `crates/core/src/workflow/components/resource/knowledge_retrieval_comp.rs` |
-| 1052 | workflow | `openjiuwen_core::workflow::KnowledgeRetrievalCompConfig` | 结构体 | knowledgeretrievalcomp配置结构体。 | `crates/core/src/workflow/components/resource/knowledge_retrieval_comp.rs` |
-| 1053 | workflow | `openjiuwen_core::workflow::KnowledgeRetrievalComponent` | 结构体 | knowledgeretrieval组件结构体。 | `crates/core/src/workflow/components/resource/knowledge_retrieval_comp.rs` |
-| 1054 | workflow | `openjiuwen_core::workflow::HTTPRequestComponent` | 结构体 | http请求组件结构体。 | `crates/core/src/workflow/components/tool/http/http_request_component.rs` |
-| 1055 | workflow | `openjiuwen_core::workflow::HttpAdvancedOptionsConfig` | 结构体 | httpadvancedoptions配置结构体。 | `crates/core/src/workflow/components/tool/http/http_request_component.rs` |
-| 1056 | workflow | `openjiuwen_core::workflow::HttpAuthConfig` | 结构体 | httpauth配置结构体。 | `crates/core/src/workflow/components/tool/http/http_request_component.rs` |
-| 1057 | workflow | `openjiuwen_core::workflow::HttpAuthType` | 枚举 | httpauth类型枚举。 | `crates/core/src/workflow/components/tool/http/http_request_component.rs` |
-| 1058 | workflow | `openjiuwen_core::workflow::HttpComponentConfig` | 结构体 | http组件配置结构体。 | `crates/core/src/workflow/components/tool/http/http_request_component.rs` |
-| 1059 | workflow | `openjiuwen_core::workflow::HttpContentType` | 枚举 | httpcontent类型枚举。 | `crates/core/src/workflow/components/tool/http/http_request_component.rs` |
-| 1060 | workflow | `openjiuwen_core::workflow::HttpRateLimitConfig` | 结构体 | httpratelimit配置结构体。 | `crates/core/src/workflow/components/tool/http/http_request_component.rs` |
-| 1061 | workflow | `openjiuwen_core::workflow::HttpRequestBodyConfig` | 结构体 | http请求body配置结构体。 | `crates/core/src/workflow/components/tool/http/http_request_component.rs` |
-| 1062 | workflow | `openjiuwen_core::workflow::HttpRequestParamConfig` | 结构体 | http请求param配置结构体。 | `crates/core/src/workflow/components/tool/http/http_request_component.rs` |
-| 1063 | workflow | `openjiuwen_core::workflow::HttpResponseFormat` | 枚举 | http响应format枚举。 | `crates/core/src/workflow/components/tool/http/http_request_component.rs` |
-| 1064 | workflow | `openjiuwen_core::workflow::HttpResponseHandlingConfig` | 结构体 | http响应handling配置结构体。 | `crates/core/src/workflow/components/tool/http/http_request_component.rs` |
-| 1065 | workflow | `openjiuwen_core::workflow::HttpRetryConfig` | 结构体 | httpretry配置结构体。 | `crates/core/src/workflow/components/tool/http/http_request_component.rs` |
-| 1066 | workflow | `openjiuwen_core::workflow::ToolComponent` | 结构体 | 工具组件结构体。 | `crates/core/src/workflow/components/tool/tool_comp.rs` |
-| 1067 | workflow | `openjiuwen_core::workflow::ToolComponentConfig` | 结构体 | 工具组件配置结构体。 | `crates/core/src/workflow/components/tool/tool_comp.rs` |
-| 1068 | workflow | `openjiuwen_core::workflow::CompIOConfig` | 结构体 | compio配置结构体。 | `crates/core/src/graph/io.rs` |
-| 1069 | workflow | `openjiuwen_core::workflow::ExceptionConfig` | 结构体 | exception配置结构体。 | `crates/core/src/graph/io.rs` |
-| 1070 | workflow | `openjiuwen_core::workflow::NodeSpec` | 结构体 | 节点spec结构体。 | `crates/core/src/graph/io.rs` |
-| 1071 | workflow | `openjiuwen_core::workflow::WorkflowConfig` | 结构体 | 工作流配置结构体。 | `crates/core/src/workflow/config.rs` |
-| 1072 | workflow | `openjiuwen_core::workflow::WorkflowSpec` | 结构体 | 工作流spec结构体。 | `crates/core/src/workflow/config.rs` |
-| 1073 | workflow | `openjiuwen_core::workflow::auto_complete_abilities` | 函数 | autocompleteabilities。 | `crates/core/src/workflow/engine.rs` |
-| 1074 | workflow | `openjiuwen_core::workflow::build_edge_topology` | 函数 | 创建边topology。 | `crates/core/src/workflow/engine.rs` |
-| 1075 | workflow | `openjiuwen_core::workflow::complete_stream_source_groups` | 函数 | Python _complete_stream_source_groups — **★ 漏掉就流式挂死** (skip it and every streaming consumer deadlocks waiting for its declared sources). Builds spec.stream_sour | `crates/core/src/workflow/engine.rs` |
-| 1076 | workflow | `openjiuwen_core::workflow::validate_comp_ability` | 函数 | 校验compability。 | `crates/core/src/workflow/engine.rs` |
-| 1077 | workflow | `openjiuwen_core::workflow::validate_comp_id` | 函数 | 校验compid。 | `crates/core/src/workflow/engine.rs` |
-| 1078 | workflow | `openjiuwen_core::workflow::validate_edge` | 函数 | 校验边。 | `crates/core/src/workflow/engine.rs` |
-| 1079 | workflow | `openjiuwen_core::workflow::validate_edge_nodes` | 函数 | 校验边nodes。 | `crates/core/src/workflow/engine.rs` |
-| 1080 | workflow | `openjiuwen_core::workflow::validate_schemas` | 函数 | 校验schemas。 | `crates/core/src/workflow/engine.rs` |
-| 1081 | workflow | `openjiuwen_core::workflow::AddWorkflowCompArgs` | 结构体 | 添加工作流compargs结构体。 | `crates/core/src/workflow/engine.rs` |
-| 1082 | workflow | `openjiuwen_core::workflow::BarrierGroupResolver` | trait | barriergroupresolvertrait。 | `crates/core/src/workflow/engine.rs` |
-| 1083 | workflow | `openjiuwen_core::workflow::BaseWorkflow` | 结构体 | The workflow engine state (Python BaseWorkflow, _workflow.py:144): the graph + the config/spec + the stream-actor registry, mutated **incrementally** — every co | `crates/core/src/workflow/engine.rs` |
-| 1084 | workflow | `openjiuwen_core::workflow::ConnectionType` | 枚举 | connection类型枚举。 | `crates/core/src/workflow/engine.rs` |
-| 1085 | workflow | `openjiuwen_core::workflow::EdgeTopology` | 结构体 | 边topology结构体。 | `crates/core/src/workflow/engine.rs` |
-| 1086 | workflow | `openjiuwen_core::workflow::IdentityResolver` | 结构体 | identityresolver结构体。 | `crates/core/src/workflow/engine.rs` |
-| 1087 | workflow | `openjiuwen_core::workflow::LoopNodes` | trait | loopnodestrait。 | `crates/core/src/workflow/engine.rs` |
-| 1088 | workflow | `openjiuwen_core::workflow::NoLoopNodes` | 结构体 | noloopnodes结构体。 | `crates/core/src/workflow/engine.rs` |
-| 1089 | workflow | `openjiuwen_core::workflow::Workflow` | 结构体 | A directed graph of components that process data (Python Workflow, workflow.py:98). Construction is **incremental dual-write** (增量双写): every call below writes b | `crates/core/src/workflow/Workflow.rs` |
-| 1090 | workflow | `openjiuwen_core::workflow::WorkflowChunk` | trait | 工作流chunktrait。 | `crates/core/src/session/stream.rs` |
-| 1091 | workflow | `openjiuwen_core::workflow::ExpandSubgraph` | 枚举 | expandsubgraph枚举。 | `crates/core/src/workflow/visualization/mermaid.rs` |
-| 1092 | agents | `openjiuwen_core::agents::BaseAgent` | trait | base智能体trait。 | `crates/core/src/agent_base/base_agent.rs` |
-| 1093 | agents | `openjiuwen_core::agents::ReActAgentMemoryRail` | 结构体 | ReAct智能体记忆rail结构体。 | `crates/core/src/agent_base/rail/builtin/react_agent_memory_rail.rs` |
-| 1094 | agents | `openjiuwen_core::agents::ControllerType` | 枚举 | controller类型枚举。 | `crates/core/src/common/constants.rs` |
-| 1095 | agents | `openjiuwen_core::agents::TaskType` | 枚举 | 任务类型枚举。 | `crates/core/src/common/constants.rs` |
-| 1096 | agents | `openjiuwen_core::agents::ReActAgent` | 结构体 | ReAct智能体结构体。 | `crates/core/src/react_agent/react_agent.rs` |
-| 1097 | agents | `openjiuwen_core::agents::ReactTaskExecutor` | 结构体 | Built-in default task executor that runs a ReAct loop. 需要同时启用 react_agent 和 controller feature；独立调用 [ReActAgent] 不需要此适配器或 Controller 运行时。 | `crates/core/src/react_agent/react_task_executor.rs` |
-| 1098 | agents | `openjiuwen_core::agents::AbilityManager` | trait | ability管理器trait。 | `crates/core/src/agent_base/ability.rs` |
-| 1099 | agents | `openjiuwen_core::agents::BaseAbilityManager` | 结构体 | baseability管理器结构体。 | `crates/core/src/agent_base/ability.rs` |
-| 1100 | agents | `openjiuwen_core::agents::AgentCard` | 结构体 | 智能体卡片结构体。 | `crates/core/src/agent_base/agent_card.rs` |
-| 1101 | agents | `openjiuwen_core::agents::MemoryRail` | 结构体 | 一个 rail 绑定一组固定 user/scope/session，并与它注册的工具共享 provider。 | `crates/core/src/agent_base/rail/builtin/memory_rail.rs` |
-| 1102 | agents | `openjiuwen_core::agents::ReActConfig` | 结构体 | ReAct配置结构体。 | `crates/core/src/agent_base/react_config.rs` |
-| 1103 | agents | `openjiuwen_core::agents::ReActAgentConfig` | 类型别名 | ReAct智能体配置类型别名。 | `crates/core/src/agents.rs` |
-| 1104 | agents | `openjiuwen_core::agents::normalize_python_like_json` | 函数 | normalizepythonlikejson。 | `crates/core/src/agent_base/ability.rs` |
-| 1105 | agents | `openjiuwen_core::agents::parse_tool_args` | 函数 | 解析工具args。 | `crates/core/src/agent_base/ability.rs` |
-| 1106 | agents | `openjiuwen_core::agents::Ability` | 枚举 | ability枚举。 | `crates/core/src/agent_base/ability.rs` |
-| 1107 | agents | `openjiuwen_core::agents::AbilityExecutionError` | 结构体 | abilityexecution错误结构体。 | `crates/core/src/agent_base/ability_execution_error.rs` |
-| 1108 | agents | `openjiuwen_core::agents::AgentCallback` | trait | 智能体回调trait。 | `crates/core/src/agent_base/agent_callback_manager.rs` |
-| 1109 | agents | `openjiuwen_core::agents::AgentCallbackManager` | 结构体 | 智能体回调管理器结构体。 | `crates/core/src/agent_base/agent_callback_manager.rs` |
-| 1110 | agents | `openjiuwen_core::agents::AgentResult` | 结构体 | 智能体结果结构体。 | `crates/core/src/agent_base/agent_card.rs` |
-| 1111 | agents | `openjiuwen_core::agents::Artifact` | 结构体 | artifact结构体。 | `crates/core/src/agent_base/agent_card.rs` |
-| 1112 | agents | `openjiuwen_core::agents::Part` | 结构体 | part结构体。 | `crates/core/src/agent_base/agent_card.rs` |
-| 1113 | agents | `openjiuwen_core::agents::InterruptRequest` | 结构体 | interrupt请求结构体。 | `crates/core/src/agent_base/interrupt.rs` |
-| 1114 | agents | `openjiuwen_core::agents::ToolCallInterruptRequest` | 结构体 | 工具callinterrupt请求结构体。 | `crates/core/src/agent_base/interrupt.rs` |
-| 1115 | agents | `openjiuwen_core::agents::ToolInterruptEntry` | 结构体 | 工具interruptentry结构体。 | `crates/core/src/agent_base/interrupt.rs` |
-| 1116 | agents | `openjiuwen_core::agents::ToolInterruptError` | 结构体 | 工具interrupt错误结构体。 | `crates/core/src/agent_base/interrupt.rs` |
-| 1117 | agents | `openjiuwen_core::agents::ToolInterruptionState` | 结构体 | 工具interruption状态结构体。 | `crates/core/src/agent_base/interrupt.rs` |
-| 1118 | agents | `openjiuwen_core::agents::PromptMode` | 枚举 | 提示词模式枚举。 | `crates/core/src/agent_base/prompt_builder.rs` |
-| 1119 | agents | `openjiuwen_core::agents::PromptSection` | 结构体 | 提示词section结构体。 | `crates/core/src/agent_base/prompt_builder.rs` |
-| 1120 | agents | `openjiuwen_core::agents::SystemPromptBuilder` | 结构体 | system提示词构建器结构体。 | `crates/core/src/agent_base/prompt_builder.rs` |
-| 1121 | agents | `openjiuwen_core::agents::ControllerAgent` | 结构体 | controller智能体结构体。 | `crates/core/src/controller_agent/controller_agent.rs` |
-| 1122 | agents | `openjiuwen_core::agents::apply_model_call_force_finish` | 函数 | apply模型callforcefinish。 | `crates/core/src/agent_base/rail_writeback.rs` |
-| 1123 | agents | `openjiuwen_core::agents::apply_pending_extra` | 函数 | applypendingextra。 | `crates/core/src/agent_base/rail_writeback.rs` |
-| 1124 | agents | `openjiuwen_core::agents::apply_pending_inputs` | 函数 | applypendinginputs。 | `crates/core/src/agent_base/rail_writeback.rs` |
-| 1125 | agents | `openjiuwen_core::agents::call_id_from_inputs` | 函数 | callidfrominputs。 | `crates/core/src/agent_base/rail_writeback.rs` |
-| 1126 | agents | `openjiuwen_core::agents::stash_context_messages` | 函数 | stash上下文messages。 | `crates/core/src/agent_base/rail_writeback.rs` |
-| 1127 | agents | `openjiuwen_core::agents::stash_extra` | 函数 | stashextra。 | `crates/core/src/agent_base/rail_writeback.rs` |
-| 1128 | agents | `openjiuwen_core::agents::stash_for_call` | 函数 | stashforcall。 | `crates/core/src/agent_base/rail_writeback.rs` |
-| 1129 | agents | `openjiuwen_core::agents::stash_inputs` | 函数 | stashinputs。 | `crates/core/src/agent_base/rail_writeback.rs` |
-| 1130 | agents | `openjiuwen_core::agents::stash_model_call_force_finish` | 函数 | stash模型callforcefinish。 | `crates/core/src/agent_base/rail_writeback.rs` |
-| 1131 | agents | `openjiuwen_core::agents::take_parent_force_finish` | 函数 | takeparentforcefinish。 | `crates/core/src/agent_base/rail_writeback.rs` |
-| 1132 | agents | `openjiuwen_core::agents::RailWriteback` | 结构体 | railwriteback结构体。 | `crates/core/src/agent_base/rail_writeback.rs` |
-| 1133 | agents | `openjiuwen_core::agents::fire_rail_event` | 函数 | firerail事件。 | `crates/core/src/agent_base/rail/agent_rail.rs` |
-| 1134 | agents | `openjiuwen_core::agents::AgentCallbackContext` | 结构体 | 智能体回调上下文结构体。 | `crates/core/src/agent_base/rail/agent_callback_context.rs` |
-| 1135 | agents | `openjiuwen_core::agents::AgentCallbackEvent` | 枚举 | 智能体回调事件枚举。 | `crates/core/src/agent_base/rail/agent_callback_event.rs` |
-| 1136 | agents | `openjiuwen_core::agents::AgentCallbackFirer` | trait | 智能体回调firertrait。 | `crates/core/src/agent_base/rail/agent_callback_firer.rs` |
-| 1137 | agents | `openjiuwen_core::agents::AgentRail` | trait | 智能体railtrait。 | `crates/core/src/agent_base/rail/agent_rail.rs` |
-| 1138 | agents | `openjiuwen_core::agents::AgentRef` | trait | 智能体reftrait。 | `crates/core/src/agent_base/rail/agent_ref.rs` |
-| 1139 | agents | `openjiuwen_core::agents::ForceFinishRequest` | 结构体 | forcefinish请求结构体。 | `crates/core/src/agent_base/rail/rail_directives.rs` |
-| 1140 | agents | `openjiuwen_core::agents::InvocationContext` | 结构体 | invocation上下文结构体。 | `crates/core/src/agent_base/rail/agent_callback_context.rs` |
-| 1141 | agents | `openjiuwen_core::agents::InvokeInputs` | 结构体 | invokeinputs结构体。 | `crates/core/src/agent_base/rail/event_inputs.rs` |
-| 1142 | agents | `openjiuwen_core::agents::ModelCallInputs` | 结构体 | 模型callinputs结构体。 | `crates/core/src/agent_base/rail/event_inputs.rs` |
-| 1143 | agents | `openjiuwen_core::agents::RailError` | 结构体 | rail错误结构体。 | `crates/core/src/agent_base/rail/rail_executor.rs` |
-| 1144 | agents | `openjiuwen_core::agents::RailExecutor` | 结构体 | rail执行器结构体。 | `crates/core/src/agent_base/rail/rail_executor.rs` |
-| 1145 | agents | `openjiuwen_core::agents::RailOutcome` | 枚举 | railoutcome枚举。 | `crates/core/src/agent_base/rail/rail_executor.rs` |
-| 1146 | agents | `openjiuwen_core::agents::RetryRequest` | 结构体 | retry请求结构体。 | `crates/core/src/agent_base/rail/rail_directives.rs` |
-| 1147 | agents | `openjiuwen_core::agents::SessionRef` | trait | 会话reftrait。 | `crates/core/src/session/session_ref.rs` |
-| 1148 | agents | `openjiuwen_core::agents::ToolCallInputs` | 结构体 | 工具callinputs结构体。 | `crates/core/src/agent_base/rail/event_inputs.rs` |
-| 1149 | agents | `openjiuwen_core::agents::ToolCallInputsWithMeta` | 结构体 | 工具callinputswithmeta结构体。 | `crates/core/src/agent_base/rail/tool_call_inputs_with_meta.rs` |
-| 1150 | agents | `openjiuwen_core::agents::GitHubTree` | 结构体 | githubtree结构体。 | `crates/core/src/skills/github_tree.rs` |
-| 1151 | agents | `openjiuwen_core::agents::Skill` | 结构体 | skill结构体。 | `crates/core/src/skills/Skill.rs` |
-| 1152 | agents | `openjiuwen_core::agents::SkillManager` | 结构体 | skill管理器结构体。 | `crates/core/src/skills/skill_manager.rs` |
-| 1153 | agents | `openjiuwen_core::agents::SkillUtil` | 结构体 | skillutil结构体。 | `crates/core/src/skills/skill_util.rs` |
-| 1154 | agents | `openjiuwen_core::agents::runtime` | 函数 | /// 团队的运行时（Python self.runtime）。 | `crates/core/src/multi_agent/team.rs` |
-| 1155 | agents | `openjiuwen_core::agents::get_controller_agent` | 函数 | 获取controller智能体。 | `crates/core/src/controller_agent/agent_registry.rs` |
-| 1156 | agents | `openjiuwen_core::agents::register_controller_agent` | 函数 | 注册controller智能体。 | `crates/core/src/controller_agent/agent_registry.rs` |
-| 1157 | agents | `openjiuwen_core::agents::remove_controller_agent` | 函数 | 移除controller智能体。 | `crates/core/src/controller_agent/agent_registry.rs` |
+| `序号` | `模块名称` | 外部接口 | `类型` | 中文简要说明 | 定义文件 | `版本` |
+| --- | --- | --- | --- | --- | --- | --- |
+| 1 | a2a | `openjiuwen_core::a2a::client::a2a_client_spec_mapper::is_terminal_task` | `函数` | 判断终态任务是否成立。 | `crates/core/src/a2a/client/a2a_client_spec_mapper.rs` | 0.1.0 |
+| 2 | a2a | `openjiuwen_core::a2a::client::a2a_client_spec_mapper::is_releasable_task` | `函数` | 判断releasable任务是否成立。 | `crates/core/src/a2a/client/a2a_client_spec_mapper.rs` | 0.1.0 |
+| 3 | a2a | `openjiuwen_core::a2a::client::a2a_client_spec_mapper::is_input_required_client_event` | `函数` | 判断输入required客户端事件是否成立。 | `crates/core/src/a2a/client/a2a_client_spec_mapper.rs` | 0.1.0 |
+| 4 | a2a | `openjiuwen_core::a2a::client::a2a_client_spec_mapper::is_releasable_client_event` | `函数` | 判断releasable客户端事件是否成立。 | `crates/core/src/a2a/client/a2a_client_spec_mapper.rs` | 0.1.0 |
+| 5 | a2a | `openjiuwen_core::a2a::client::a2a_client_spec_mapper::is_terminal_client_event` | `函数` | 判断终态客户端事件是否成立。 | `crates/core/src/a2a/client/a2a_client_spec_mapper.rs` | 0.1.0 |
+| 6 | a2a | `openjiuwen_core::a2a::client::a2a_client_spec_mapper::extract_task_id` | `函数` | extract任务id。 | `crates/core/src/a2a/client/a2a_client_spec_mapper.rs` | 0.1.0 |
+| 7 | a2a | `openjiuwen_core::a2a::client::a2a_client_spec_mapper::extract_task_id_from_map` | `函数` | extract任务idfrommap。 | `crates/core/src/a2a/client/a2a_client_spec_mapper.rs` | 0.1.0 |
+| 8 | a2a | `openjiuwen_core::a2a::client::a2a_client_task_support::set_host_event_forward_hook` | `函数` | 设置host事件forwardhook。 | `crates/core/src/a2a/client/a2a_client_task_support.rs` | 0.1.0 |
+| 9 | a2a | `openjiuwen_core::a2a::client::a2a_client_task_support::DEFAULT_GET_TASK_POLL_INTERVAL` | `常量` | default获取任务pollinterval常量。 | `crates/core/src/a2a/client/a2a_client_task_support.rs` | 0.1.0 |
+| 10 | a2a | `openjiuwen_core::a2a::client::a2a_client_task_support::MIN_GET_TASK_POLL_INTERVAL` | `常量` | min获取任务pollinterval常量。 | `crates/core/src/a2a/client/a2a_client_task_support.rs` | 0.1.0 |
+| 11 | a2a | `openjiuwen_core::a2a::client::a2a_client_task_support::resolve_get_task_poll_interval` | `函数` | resolve获取任务pollinterval。 | `crates/core/src/a2a/client/a2a_client_task_support.rs` | 0.1.0 |
+| 12 | a2a | `openjiuwen_core::a2a::client::a2a_client_task_support::HOST_TOOL_CALL_ID_KEY` | `常量` | host工具callidkey常量。 | `crates/core/src/a2a/client/a2a_client_task_support.rs` | 0.1.0 |
+| 13 | a2a | `openjiuwen_core::a2a::client::a2a_client_task_support::send_streaming` | `函数` | sendstreaming。 | `crates/core/src/a2a/client/a2a_client_task_support.rs` | 0.1.0 |
+| 14 | a2a | `openjiuwen_core::a2a::client::a2a_remote_client::LfA2aClient` | `结构体` | lfa2a客户端结构体。 | `crates/core/src/a2a/client/a2a_remote_client.rs` | 0.1.0 |
+| 15 | a2a | `openjiuwen_core::a2a::client::a2a_remote_client::new` | `函数` | 构造一个新实例。 | `crates/core/src/a2a/client/a2a_remote_client.rs` | 0.1.0 |
+| 16 | a2a | `openjiuwen_core::a2a::client::discovery::card` | `模块` | 公开子模块。 | `crates/core/src/a2a/client/discovery/mod.rs` | 0.1.0 |
+| 17 | a2a | `openjiuwen_core::a2a::client::http::a2a_dynamic_auth_http_client` | `模块` | 公开子模块。 | `crates/core/src/a2a/client/http/mod.rs` | 0.1.0 |
+| 18 | a2a | `openjiuwen_core::a2a::client::http::a2a_http_clients` | `模块` | 公开子模块。 | `crates/core/src/a2a/client/http/mod.rs` | 0.1.0 |
+| 19 | a2a | `openjiuwen_core::a2a::client::http::a2a_transport_http_client_support` | `模块` | 公开子模块。 | `crates/core/src/a2a/client/http/mod.rs` | 0.1.0 |
+| 20 | a2a | `openjiuwen_core::a2a::client::jiuwen_a2a_remote_client_factory::A2aClientConfig` | `结构体` | a2a客户端配置结构体。 | `crates/core/src/a2a/client/mod.rs` | 0.1.0 |
+| 21 | a2a | `openjiuwen_core::a2a::client::jiuwen_a2a_remote_client_factory::LfA2aClient` | `结构体` | lfa2a客户端结构体。 | `crates/core/src/a2a/client/a2a_remote_client.rs` | 0.1.0 |
+| 22 | a2a | `openjiuwen_core::a2a::client::jiuwen_a2a_remote_client_factory::create_a2a` | `函数` | 创建a2a。 | `crates/core/src/a2a/client/jiuwen_a2a_remote_client_factory.rs` | 0.1.0 |
+| 23 | a2a | `openjiuwen_core::a2a::client::merge::a2a_event_result_merger` | `模块` | 公开子模块。 | `crates/core/src/a2a/client/merge/mod.rs` | 0.1.0 |
+| 24 | a2a | `openjiuwen_core::a2a::client::merge::a2a_merge_event_walk` | `模块` | 公开子模块。 | `crates/core/src/a2a/client/merge/mod.rs` | 0.1.0 |
+| 25 | a2a | `openjiuwen_core::a2a::client::merge::a2a_merge_route_hints` | `模块` | 公开子模块。 | `crates/core/src/a2a/client/merge/mod.rs` | 0.1.0 |
+| 26 | a2a | `openjiuwen_core::a2a::client::merge::a2a_merge_tool_gate` | `模块` | 公开子模块。 | `crates/core/src/a2a/client/merge/mod.rs` | 0.1.0 |
+| 27 | a2a | `openjiuwen_core::a2a::client::merge::merged_a2a_result` | `模块` | 公开子模块。 | `crates/core/src/a2a/client/merge/mod.rs` | 0.1.0 |
+| 28 | a2a | `openjiuwen_core::a2a::client::LfA2aClient` | `结构体` | lfa2a客户端结构体。 | `crates/core/src/a2a/client/a2a_remote_client.rs` | 0.1.0 |
+| 29 | a2a | `openjiuwen_core::a2a::client::spec_mapper` | `模块` | specmapper模块。 | `crates/core/src/a2a/client/mod.rs` | 0.1.0 |
+| 30 | a2a | `openjiuwen_core::a2a::client::client_stream` | `模块` | 客户端流模块。 | `crates/core/src/a2a/client/mod.rs` | 0.1.0 |
+| 31 | a2a | `openjiuwen_core::a2a::client::agent_card_resolver` | `模块` | 智能体卡片resolver模块。 | `crates/core/src/a2a/client/mod.rs` | 0.1.0 |
+| 32 | a2a | `openjiuwen_core::a2a::client::event_merger` | `模块` | 事件merger模块。 | `crates/core/src/a2a/client/mod.rs` | 0.1.0 |
+| 33 | a2a | `openjiuwen_core::a2a::client::client_event_to_map` | `函数` | 客户端事件tomap。 | `crates/core/src/a2a/client/merge/a2a_event_result_merger.rs` | 0.1.0 |
+| 34 | a2a | `openjiuwen_core::a2a::client::merge_events` | `函数` | 合并events。 | `crates/core/src/a2a/client/merge/a2a_event_result_merger.rs` | 0.1.0 |
+| 35 | a2a | `openjiuwen_core::a2a::client::merge_raw_events` | `函数` | 合并rawevents。 | `crates/core/src/a2a/client/merge/a2a_event_result_merger.rs` | 0.1.0 |
+| 36 | a2a | `openjiuwen_core::a2a::client::DEFAULT_TIMEOUT` | `常量` | defaulttimeout常量。 | `crates/core/src/a2a/common/a2a_constants.rs` | 0.1.0 |
+| 37 | a2a | `openjiuwen_core::a2a::client::NO_TIMEOUT` | `常量` | notimeout常量。 | `crates/core/src/a2a/common/a2a_constants.rs` | 0.1.0 |
+| 38 | a2a | `openjiuwen_core::a2a::client::A2aClientConfig` | `结构体` | a2a客户端配置结构体。 | `crates/core/src/a2a/client/mod.rs` | 0.1.0 |
+| 39 | a2a | `openjiuwen_core::a2a::client::new` | `函数` | 构造一个新实例。 | `crates/core/src/a2a/client/mod.rs` | 0.1.0 |
+| 40 | a2a | `openjiuwen_core::a2a::client::A2aEvent` | `枚举` | a2a事件枚举。 | `crates/core/src/a2a/client/mod.rs` | 0.1.0 |
+| 41 | a2a | `openjiuwen_core::a2a::client::A2aEventStream` | `类型别名` | Boxed stream of [A2aEvent]s — what [A2aClient::send_streaming] returns. 2026-10-11（C09 门面收窄）：原定义在 a2a/mod.rs 根上，随 A2aEvent 一族 一并迁入本命名空间；对外走 a2a::client::A2aEven | `crates/core/src/a2a/client/mod.rs` | 0.1.0 |
+| 42 | a2a | `openjiuwen_core::a2a::client::A2aClient` | `trait` | a2a客户端trait。 | `crates/core/src/a2a/client/mod.rs` | 0.1.0 |
+| 43 | a2a | `openjiuwen_core::a2a::client::build_client` | `函数` | 创建客户端。 | `crates/core/src/a2a/client/mod.rs` | 0.1.0 |
+| 44 | a2a | `openjiuwen_core::a2a::server::a2a_agent_card_builder::build_card_from_json` | `函数` | 创建卡片fromjson。 | `crates/core/src/a2a/server/a2a_agent_card_builder.rs` | 0.1.0 |
+| 45 | a2a | `openjiuwen_core::a2a::server::a2a_agent_card_builder::serve_echo` | `函数` | serveecho。 | `crates/core/src/a2a/server/a2a_agent_card_builder.rs` | 0.1.0 |
+| 46 | a2a | `openjiuwen_core::a2a::server::a2a_agent_handler::A2aAgentHandler` | `trait` | a2a智能体处理器trait。 | `crates/core/src/a2a/server/a2a_agent_handler.rs` | 0.1.0 |
+| 47 | a2a | `openjiuwen_core::a2a::server::a2a_request_context::A2aRequestContext` | `结构体` | a2a请求上下文结构体。 | `crates/core/src/a2a/server/a2a_request_context.rs` | 0.1.0 |
+| 48 | a2a | `openjiuwen_core::a2a::server::a2a_request_context::task_id` | `函数` | 任务id。 | `crates/core/src/a2a/server/a2a_request_context.rs` | 0.1.0 |
+| 49 | a2a | `openjiuwen_core::a2a::server::a2a_request_context::Builder` | `结构体` | 构建器结构体。 | `crates/core/src/a2a/server/a2a_request_context.rs` | 0.1.0 |
+| 50 | a2a | `openjiuwen_core::a2a::server::a2a_task_execution_registry::RegisteredExecution` | `结构体` | registeredexecution结构体。 | `crates/core/src/a2a/server/a2a_task_execution_registry.rs` | 0.1.0 |
+| 51 | a2a | `openjiuwen_core::a2a::server::a2a_task_execution_registry::register` | `函数` | 注册。 | `crates/core/src/a2a/server/a2a_task_execution_registry.rs` | 0.1.0 |
+| 52 | a2a | `openjiuwen_core::a2a::server::a2a_task_execution_registry::unregister` | `函数` | unregister。 | `crates/core/src/a2a/server/a2a_task_execution_registry.rs` | 0.1.0 |
+| 53 | a2a | `openjiuwen_core::a2a::server::a2a_task_execution_registry::cancel` | `函数` | cancel。 | `crates/core/src/a2a/server/a2a_task_execution_registry.rs` | 0.1.0 |
+| 54 | a2a | `openjiuwen_core::a2a::server::lf_axum_server::A2AError` | `模块` | a2a错误模块。 | `crates/core/src/a2a/server/lf_axum_server.rs` | 0.1.0 |
+| 55 | a2a | `openjiuwen_core::a2a::server::lf_axum_server::AgentCapabilities` | `模块` | 智能体capabilities模块。 | `crates/core/src/a2a/server/lf_axum_server.rs` | 0.1.0 |
+| 56 | a2a | `openjiuwen_core::a2a::server::lf_axum_server::AgentCard` | `结构体` | 智能体卡片结构体。 | `crates/core/src/agent_base/agent_card.rs` | 0.1.0 |
+| 57 | a2a | `openjiuwen_core::a2a::server::lf_axum_server::AgentInterface` | `模块` | 智能体interface模块。 | `crates/core/src/a2a/server/lf_axum_server.rs` | 0.1.0 |
+| 58 | a2a | `openjiuwen_core::a2a::server::lf_axum_server::AgentProvider` | `模块` | 智能体提供者模块。 | `crates/core/src/a2a/server/lf_axum_server.rs` | 0.1.0 |
+| 59 | a2a | `openjiuwen_core::a2a::server::lf_axum_server::AgentSkill` | `模块` | 智能体skill模块。 | `crates/core/src/a2a/server/lf_axum_server.rs` | 0.1.0 |
+| 60 | a2a | `openjiuwen_core::a2a::server::lf_axum_server::Artifact` | `结构体` | artifact结构体。 | `crates/core/src/agent_base/agent_card.rs` | 0.1.0 |
+| 61 | a2a | `openjiuwen_core::a2a::server::lf_axum_server::Message` | `枚举` | 消息枚举。 | `crates/core/src/graph/pregel/message.rs` | 0.1.0 |
+| 62 | a2a | `openjiuwen_core::a2a::server::lf_axum_server::Part` | `结构体` | part结构体。 | `crates/core/src/agent_base/agent_card.rs` | 0.1.0 |
+| 63 | a2a | `openjiuwen_core::a2a::server::lf_axum_server::PartContent` | `模块` | partcontent模块。 | `crates/core/src/a2a/server/lf_axum_server.rs` | 0.1.0 |
+| 64 | a2a | `openjiuwen_core::a2a::server::lf_axum_server::Role` | `模块` | role模块。 | `crates/core/src/a2a/server/lf_axum_server.rs` | 0.1.0 |
+| 65 | a2a | `openjiuwen_core::a2a::server::lf_axum_server::StreamResponse` | `类型别名` | 流响应类型别名。 | `crates/core/src/common/message_queue/message.rs` | 0.1.0 |
+| 66 | a2a | `openjiuwen_core::a2a::server::lf_axum_server::Task` | `结构体` | 任务结构体。 | `crates/core/src/controller/task.rs` | 0.1.0 |
+| 67 | a2a | `openjiuwen_core::a2a::server::lf_axum_server::TaskArtifactUpdateEvent` | `模块` | 任务artifact更新事件模块。 | `crates/core/src/a2a/server/lf_axum_server.rs` | 0.1.0 |
+| 68 | a2a | `openjiuwen_core::a2a::server::lf_axum_server::TaskId` | `模块` | 任务id模块。 | `crates/core/src/a2a/server/lf_axum_server.rs` | 0.1.0 |
+| 69 | a2a | `openjiuwen_core::a2a::server::lf_axum_server::TaskState` | `模块` | 任务状态模块。 | `crates/core/src/a2a/server/lf_axum_server.rs` | 0.1.0 |
+| 70 | a2a | `openjiuwen_core::a2a::server::lf_axum_server::TaskStatus` | `枚举` | 任务status枚举。 | `crates/core/src/controller/task.rs` | 0.1.0 |
+| 71 | a2a | `openjiuwen_core::a2a::server::lf_axum_server::TaskStatusUpdateEvent` | `模块` | 任务status更新事件模块。 | `crates/core/src/a2a/server/lf_axum_server.rs` | 0.1.0 |
+| 72 | a2a | `openjiuwen_core::a2a::server::lf_axum_server::TRANSPORT_PROTOCOL_JSONRPC` | `模块` | transportprotocoljsonrpc模块。 | `crates/core/src/a2a/server/lf_axum_server.rs` | 0.1.0 |
+| 73 | a2a | `openjiuwen_core::a2a::server::lf_axum_server::AgentExecutor` | `模块` | 智能体执行器模块。 | `crates/core/src/a2a/server/lf_axum_server.rs` | 0.1.0 |
+| 74 | a2a | `openjiuwen_core::a2a::server::lf_axum_server::DefaultRequestHandler` | `模块` | default请求处理器模块。 | `crates/core/src/a2a/server/lf_axum_server.rs` | 0.1.0 |
+| 75 | a2a | `openjiuwen_core::a2a::server::lf_axum_server::ExecutorContext` | `模块` | 执行器上下文模块。 | `crates/core/src/a2a/server/lf_axum_server.rs` | 0.1.0 |
+| 76 | a2a | `openjiuwen_core::a2a::server::lf_axum_server::InMemoryTaskStore` | `模块` | in记忆任务存储模块。 | `crates/core/src/a2a/server/lf_axum_server.rs` | 0.1.0 |
+| 77 | a2a | `openjiuwen_core::a2a::server::lf_axum_server::StaticAgentCard` | `模块` | static智能体卡片模块。 | `crates/core/src/a2a/server/lf_axum_server.rs` | 0.1.0 |
+| 78 | a2a | `openjiuwen_core::a2a::server::lf_axum_server::build_card_from_json` | `函数` | 创建卡片fromjson。 | `crates/core/src/a2a/server/a2a_agent_card_builder.rs` | 0.1.0 |
+| 79 | a2a | `openjiuwen_core::a2a::server::lf_axum_server::serve_echo` | `函数` | serveecho。 | `crates/core/src/a2a/server/a2a_agent_card_builder.rs` | 0.1.0 |
+| 80 | a2a | `openjiuwen_core::a2a::server::lf_axum_server::serve` | `函数` | serve。 | `crates/core/src/a2a/server/lf_axum_server.rs` | 0.1.0 |
+| 81 | a2a | `openjiuwen_core::a2a::server::lf_axum_server::serve_with_shutdown` | `函数` | servewithshutdown。 | `crates/core/src/a2a/server/lf_axum_server.rs` | 0.1.0 |
+| 82 | a2a | `openjiuwen_core::a2a::server::lf_axum_server::serve_with_listener` | `函数` | servewithlistener。 | `crates/core/src/a2a/server/lf_axum_server.rs` | 0.1.0 |
+| 83 | a2a | `openjiuwen_core::a2a::server::main_event_bus_processor_support::NO_RUST_EVENT_BUS_BRIDGE` | `常量` | norust事件busbridge常量。 | `crates/core/src/a2a/server/main_event_bus_processor_support.rs` | 0.1.0 |
+| 84 | a2a | `openjiuwen_core::a2a::server::main_event_bus_processor_support::start` | `函数` | start。 | `crates/core/src/a2a/server/main_event_bus_processor_support.rs` | 0.1.0 |
+| 85 | a2a | `openjiuwen_core::a2a::server::main_event_bus_processor_support::stop` | `函数` | stop。 | `crates/core/src/a2a/server/main_event_bus_processor_support.rs` | 0.1.0 |
+| 86 | a2a | `openjiuwen_core::a2a::server::openjiuwen_a2a_agent_executor::RustA2aExecutor` | `结构体` | rusta2a执行器结构体。 | `crates/core/src/a2a/server/openjiuwen_a2a_agent_executor.rs` | 0.1.0 |
+| 87 | a2a | `openjiuwen_core::a2a::server::openjiuwen_a2a_agent_executor::new` | `函数` | 构造一个新实例。 | `crates/core/src/a2a/server/openjiuwen_a2a_agent_executor.rs` | 0.1.0 |
+| 88 | a2a | `openjiuwen_core::a2a::server::openjiuwen_a2a_request_handler::handle_jsonrpc_request` | `函数` | handlejsonrpc请求。 | `crates/core/src/a2a/server/transport/json_rpc_transport_wrapper.rs` | 0.1.0 |
+| 89 | a2a | `openjiuwen_core::a2a::server::openjiuwen_a2a_server::serve` | `函数` | serve。 | `crates/core/src/a2a/server/lf_axum_server.rs` | 0.1.0 |
+| 90 | a2a | `openjiuwen_core::a2a::server::openjiuwen_a2a_server::handle_jsonrpc_request` | `函数` | handlejsonrpc请求。 | `crates/core/src/a2a/server/transport/json_rpc_transport_wrapper.rs` | 0.1.0 |
+| 91 | a2a | `openjiuwen_core::a2a::server::registry::agent_registry_service` | `模块` | 公开子模块。 | `crates/core/src/a2a/server/registry/mod.rs` | 0.1.0 |
+| 92 | a2a | `openjiuwen_core::a2a::server::runner_a2a_agent_handler::RunnerA2aAgentHandler` | `结构体` | 运行器a2a智能体处理器结构体。 | `crates/core/src/a2a/server/runner_a2a_agent_handler.rs` | 0.1.0 |
+| 93 | a2a | `openjiuwen_core::a2a::server::runner_a2a_agent_handler::new` | `函数` | 构造一个新实例。 | `crates/core/src/a2a/server/runner_a2a_agent_handler.rs` | 0.1.0 |
+| 94 | a2a | `openjiuwen_core::a2a::server::server_message_convert_util::message_to_wire_map` | `函数` | 消息towiremap。 | `crates/core/src/a2a/server/server_message_convert_util.rs` | 0.1.0 |
+| 95 | a2a | `openjiuwen_core::a2a::server::server_message_convert_util::message_to_wire_map_with_fallback` | `函数` | 消息towiremapwithfallback。 | `crates/core/src/a2a/server/server_message_convert_util.rs` | 0.1.0 |
+| 96 | a2a | `openjiuwen_core::a2a::server::server_message_convert_util::message_to_inputs` | `函数` | 消息toinputs。 | `crates/core/src/a2a/server/server_message_convert_util.rs` | 0.1.0 |
+| 97 | a2a | `openjiuwen_core::a2a::server::stream::openjiuwen_a2a_agent_executor_mapper` | `模块` | 公开子模块。 | `crates/core/src/a2a/server/stream/mod.rs` | 0.1.0 |
+| 98 | a2a | `openjiuwen_core::a2a::server::stream::openjiuwen_a2a_agent_executor_settle` | `模块` | 公开子模块。 | `crates/core/src/a2a/server/stream/mod.rs` | 0.1.0 |
+| 99 | a2a | `openjiuwen_core::a2a::server::tasks::a2a_task_store` | `模块` | 公开子模块。 | `crates/core/src/a2a/server/tasks/mod.rs` | 0.1.0 |
+| 100 | a2a | `openjiuwen_core::a2a::server::tasks::redis_a2a_task_store` | `模块` | 公开子模块。 | `crates/core/src/a2a/server/tasks/mod.rs` | 0.1.0 |
+| 101 | a2a | `openjiuwen_core::a2a::server::transport::json_rpc_transport_wrapper` | `模块` | 公开子模块。 | `crates/core/src/a2a/server/transport/mod.rs` | 0.1.0 |
+| 102 | a2a | `openjiuwen_core::a2a::server::A2aAgentHandler` | `trait` | a2a智能体处理器trait。 | `crates/core/src/a2a/server/a2a_agent_handler.rs` | 0.1.0 |
+| 103 | a2a | `openjiuwen_core::a2a::server::A2aRequestContext` | `结构体` | a2a请求上下文结构体。 | `crates/core/src/a2a/server/a2a_request_context.rs` | 0.1.0 |
+| 104 | a2a | `openjiuwen_core::a2a::server::RustA2aExecutor` | `结构体` | rusta2a执行器结构体。 | `crates/core/src/a2a/server/openjiuwen_a2a_agent_executor.rs` | 0.1.0 |
+| 105 | a2a | `openjiuwen_core::a2a::server::RedisA2aTaskStore` | `结构体` | redisa2a任务存储结构体。 | `crates/core/src/a2a/server/tasks/redis_a2a_task_store.rs` | 0.1.0 |
+| 106 | a2a | `openjiuwen_core::a2a::server::json_rpc_transport_wrapper` | `模块` | jsonrpctransportwrapper模块。 | `crates/core/src/a2a/server/mod.rs` | 0.1.0 |
+| 107 | a2a | `openjiuwen_core::a2a::server::build_json_rpc_card_from_json` | `函数` | 创建jsonrpc卡片fromjson。 | `crates/core/src/a2a/common/a2a_sdk_agent_card_factory.rs` | 0.1.0 |
+| 108 | a2a | `openjiuwen_core::a2a::client_event_to_map` | `函数` | 客户端事件tomap。 | `crates/core/src/a2a/client/merge/a2a_event_result_merger.rs` | 0.1.0 |
+| 109 | a2a | `openjiuwen_core::a2a::merge_events` | `函数` | 合并events。 | `crates/core/src/a2a/client/merge/a2a_event_result_merger.rs` | 0.1.0 |
+| 110 | a2a | `openjiuwen_core::a2a::merge_raw_events` | `函数` | 合并rawevents。 | `crates/core/src/a2a/client/merge/a2a_event_result_merger.rs` | 0.1.0 |
+| 111 | common | `openjiuwen_core::common::exception::StatusCode` | `枚举` | statuscode枚举。 | `crates/core/src/common/exception.rs` | 0.1.0 |
+| 112 | common | `openjiuwen_core::common::exception::code` | `函数` | code。 | `crates/core/src/common/exception.rs` | 0.1.0 |
+| 113 | common | `openjiuwen_core::common::exception::ExceptionClass` | `枚举` | exceptionclass枚举。 | `crates/core/src/common/exception.rs` | 0.1.0 |
+| 114 | common | `openjiuwen_core::common::exception::BaseError` | `枚举` | base错误枚举。 | `crates/core/src/common/exception.rs` | 0.1.0 |
+| 115 | common | `openjiuwen_core::common::exception::status` | `函数` | status。 | `crates/core/src/common/exception.rs` | 0.1.0 |
+| 116 | common | `openjiuwen_core::common::exception::format_template` | `函数` | formattemplate。 | `crates/core/src/common/exception.rs` | 0.1.0 |
+| 117 | common | `openjiuwen_core::common::exception::render_message` | `函数` | render消息。 | `crates/core/src/common/exception.rs` | 0.1.0 |
+| 118 | common | `openjiuwen_core::common::exception::build_error` | `函数` | 创建错误。 | `crates/core/src/common/exception.rs` | 0.1.0 |
+| 119 | common | `openjiuwen_core::common::exception::build_error_with_cause` | `函数` | 创建错误withcause。 | `crates/core/src/common/exception.rs` | 0.1.0 |
+| 120 | common | `openjiuwen_core::common::exception::build_error_with_kv` | `函数` | 创建错误withkv。 | `crates/core/src/common/exception.rs` | 0.1.0 |
+| 121 | common | `openjiuwen_core::common::exception::build_error_full` | `函数` | 创建错误full。 | `crates/core/src/common/exception.rs` | 0.1.0 |
+| 122 | common | `openjiuwen_core::common::exception::system_error` | `函数` | system错误。 | `crates/core/src/common/exception.rs` | 0.1.0 |
+| 123 | common | `openjiuwen_core::common::exception::validate_error` | `函数` | 校验错误。 | `crates/core/src/common/exception.rs` | 0.1.0 |
+| 124 | common | `openjiuwen_core::common::exception::execution_error` | `函数` | execution错误。 | `crates/core/src/common/exception.rs` | 0.1.0 |
+| 125 | common | `openjiuwen_core::common::exception::raise_error` | `函数` | raise错误。 | `crates/core/src/common/exception.rs` | 0.1.0 |
+| 126 | common | `openjiuwen_core::common::exception::terminate` | `函数` | terminate。 | `crates/core/src/common/exception.rs` | 0.1.0 |
+| 127 | common | `openjiuwen_core::common::exception::runner_terminate` | `函数` | 运行器terminate。 | `crates/core/src/common/exception.rs` | 0.1.0 |
+| 128 | common | `openjiuwen_core::common::exception::resolve_exception_class` | `函数` | resolveexceptionclass。 | `crates/core/src/common/exception.rs` | 0.1.0 |
+| 129 | common | `openjiuwen_core::common::exception::resolve_exception` | `函数` | resolveexception。 | `crates/core/src/common/exception.rs` | 0.1.0 |
+| 130 | common | `openjiuwen_core::common::exception::ErrorMessageTemplate` | `结构体` | 错误消息template结构体。 | `crates/core/src/common/exception.rs` | 0.1.0 |
+| 131 | common | `openjiuwen_core::common::exception::new` | `函数` | 构造一个新实例。 | `crates/core/src/common/exception.rs` | 0.1.0 |
+| 132 | common | `openjiuwen_core::common::exception::StatusCodeTemplate` | `结构体` | statuscodetemplate结构体。 | `crates/core/src/common/exception.rs` | 0.1.0 |
+| 133 | common | `openjiuwen_core::common::exception::StatusCodeSpec` | `结构体` | statuscodespec结构体。 | `crates/core/src/common/exception.rs` | 0.1.0 |
+| 134 | common | `openjiuwen_core::common::exception::from` | `函数` | from。 | `crates/core/src/common/exception.rs` | 0.1.0 |
+| 135 | common | `openjiuwen_core::common::logging::LogLevel` | `枚举` | loglevel枚举。 | `crates/core/src/common/logging.rs` | 0.1.0 |
+| 136 | common | `openjiuwen_core::common::logging::to_level_filter` | `函数` | tolevelfilter。 | `crates/core/src/common/logging.rs` | 0.1.0 |
+| 137 | common | `openjiuwen_core::common::logging::Logger` | `结构体` | logger结构体。 | `crates/core/src/common/logging.rs` | 0.1.0 |
+| 138 | common | `openjiuwen_core::common::logging::new` | `函数` | 构造一个新实例。 | `crates/core/src/common/logging.rs` | 0.1.0 |
+| 139 | common | `openjiuwen_core::common::logging::Loggers` | `结构体` | loggers结构体。 | `crates/core/src/common/logging.rs` | 0.1.0 |
+| 140 | common | `openjiuwen_core::common::logging::common` | `函数` | common。 | `crates/core/src/common/logging.rs` | 0.1.0 |
+| 141 | common | `openjiuwen_core::common::logging::LogManager` | `结构体` | log管理器结构体。 | `crates/core/src/common/logging.rs` | 0.1.0 |
+| 142 | common | `openjiuwen_core::common::logging::initialize` | `函数` | initialize。 | `crates/core/src/common/logging.rs` | 0.1.0 |
+| 143 | common | `openjiuwen_core::common::logging::init` | `函数` | init。 | `crates/core/src/common/logging.rs` | 0.1.0 |
+| 144 | common | `openjiuwen_core::common::schema::BaseCard` | `结构体` | base卡片结构体。 | `crates/core/src/common/schema.rs` | 0.1.0 |
+| 145 | common | `openjiuwen_core::common::schema::new` | `函数` | 构造一个新实例。 | `crates/core/src/common/schema.rs` | 0.1.0 |
+| 146 | common | `openjiuwen_core::common::schema::ParamType` | `枚举` | param类型枚举。 | `crates/core/src/common/schema.rs` | 0.1.0 |
+| 147 | common | `openjiuwen_core::common::schema::Param` | `结构体` | param结构体。 | `crates/core/src/common/schema.rs` | 0.1.0 |
+| 148 | common | `openjiuwen_core::common::schema::string` | `函数` | string。 | `crates/core/src/common/schema.rs` | 0.1.0 |
+| 149 | common | `openjiuwen_core::common::runner_config::MessageQueueType` | `枚举` | 消息queue类型枚举。 | `crates/core/src/common/runner_config.rs` | 0.1.0 |
+| 150 | common | `openjiuwen_core::common::runner_config::as_str` | `函数` | asstr。 | `crates/core/src/common/runner_config.rs` | 0.1.0 |
+| 151 | common | `openjiuwen_core::common::TagMatchStrategy` | `枚举` | tagmatchstrategy枚举。 | `crates/core/src/common/tag_match_strategy.rs` | 0.1.0 |
+| 152 | context | `openjiuwen_core::context::ContextEngine` | `结构体` | 上下文engine结构体。 | `crates/core/src/context/context_engine.rs` | 0.1.0 |
+| 153 | context | `openjiuwen_core::context::ProcessorFactory` | `类型别名` | processor工厂类型别名。 | `crates/core/src/context/context_engine.rs` | 0.1.0 |
+| 154 | context | `openjiuwen_core::context::has_processor` | `函数` | 判断是否拥有processor。 | `crates/core/src/context/context_engine.rs` | 0.1.0 |
+| 155 | context | `openjiuwen_core::context::register_processor` | `函数` | 注册processor。 | `crates/core/src/context/context_engine.rs` | 0.1.0 |
+| 156 | context | `openjiuwen_core::context::ContextEngineConfig` | `结构体` | 上下文engine配置结构体。 | `crates/core/src/context/context_engine_config.rs` | 0.1.0 |
+| 157 | context | `openjiuwen_core::context::ModelContext` | `结构体` | 模型上下文结构体。 | `crates/core/src/context/model_context.rs` | 0.1.0 |
+| 158 | context | `openjiuwen_core::context::ContextProcessor` | `trait` | 上下文processortrait。 | `crates/core/src/context/processor/base.rs` | 0.1.0 |
+| 159 | context | `openjiuwen_core::context::ProcessResult` | `结构体` | process结果结构体。 | `crates/core/src/context/processor/base.rs` | 0.1.0 |
+| 160 | context | `openjiuwen_core::context::ProcessorContext` | `trait` | processor上下文trait。 | `crates/core/src/context/processor/base.rs` | 0.1.0 |
+| 161 | context | `openjiuwen_core::context::ContextStats` | `结构体` | 上下文stats结构体。 | `crates/core/src/context/schema.rs` | 0.1.0 |
+| 162 | context | `openjiuwen_core::context::ContextWindow` | `结构体` | 上下文window结构体。 | `crates/core/src/context/schema.rs` | 0.1.0 |
+| 163 | context | `openjiuwen_core::context::ProcessorSpec` | `结构体` | processorspec结构体。 | `crates/core/src/context/schema.rs` | 0.1.0 |
+| 164 | context | `openjiuwen_core::context::OffloadCapableContext` | `trait` | offloadcapable上下文trait。 | `crates/core/src/context/schema.rs` | 0.1.0 |
+| 165 | context | `openjiuwen_core::context::StatefulContext` | `trait` | stateful上下文trait。 | `crates/core/src/context/schema.rs` | 0.1.0 |
+| 166 | context | `openjiuwen_core::context::SessionHistoryLoader` | `trait` | 会话historyloadertrait。 | `crates/core/src/context/session_history_loader.rs` | 0.1.0 |
+| 167 | context | `openjiuwen_core::context::TokenCounter` | `trait` | tokencountertrait。 | `crates/core/src/context/token.rs` | 0.1.0 |
+| 168 | controller | `openjiuwen_core::controller::{EventHandler` | `模块` | {event处理器模块。 | `crates/core/src/controller/mod.rs` | 0.1.0 |
+| 169 | controller | `openjiuwen_core::controller::EventHandlerInput` | `结构体` | 事件处理器输入结构体。 | `crates/core/src/controller/modules/event_handler.rs` | 0.1.0 |
+| 170 | controller | `openjiuwen_core::controller::Task` | `结构体` | 任务结构体。 | `crates/core/src/controller/task.rs` | 0.1.0 |
+| 171 | controller | `openjiuwen_core::controller::TaskFilter` | `结构体` | 任务filter结构体。 | `crates/core/src/controller/task.rs` | 0.1.0 |
+| 172 | controller | `openjiuwen_core::controller::TaskStatus` | `枚举` | 任务status枚举。 | `crates/core/src/controller/task.rs` | 0.1.0 |
+| 173 | controller | `openjiuwen_core::controller::ControllerOutput` | `结构体` | controller输出结构体。 | `crates/core/src/controller/schema/controller_output.rs` | 0.1.0 |
+| 174 | controller | `openjiuwen_core::controller::ControllerOutputChunk` | `结构体` | controller输出chunk结构体。 | `crates/core/src/controller/schema/controller_output.rs` | 0.1.0 |
+| 175 | controller | `openjiuwen_core::controller::ControllerOutputPayload` | `结构体` | controller输出payload结构体。 | `crates/core/src/controller/schema/controller_output.rs` | 0.1.0 |
+| 176 | controller | `openjiuwen_core::controller::ControllerOutputConverter` | `结构体` | controller输出converter结构体。 | `crates/core/src/controller/schema/controller_output_converter.rs` | 0.1.0 |
+| 177 | controller | `openjiuwen_core::controller::DataFrame` | `枚举` | dataframe枚举。 | `crates/core/src/controller/schema/data_frame.rs` | 0.1.0 |
+| 178 | controller | `openjiuwen_core::controller::ControllerEvent` | `枚举` | controller事件枚举。 | `crates/core/src/controller/schema/event.rs` | 0.1.0 |
+| 179 | controller | `openjiuwen_core::controller::Event` | `结构体` | 事件结构体。 | `crates/core/src/controller/schema/event.rs` | 0.1.0 |
+| 180 | controller | `openjiuwen_core::controller::FollowUpEvent` | `结构体` | followup事件结构体。 | `crates/core/src/controller/schema/event.rs` | 0.1.0 |
+| 181 | controller | `openjiuwen_core::controller::InputEvent` | `结构体` | 输入事件结构体。 | `crates/core/src/controller/schema/event.rs` | 0.1.0 |
+| 182 | controller | `openjiuwen_core::controller::TaskCompletionEvent` | `结构体` | 任务completion事件结构体。 | `crates/core/src/controller/schema/event.rs` | 0.1.0 |
+| 183 | controller | `openjiuwen_core::controller::TaskFailedEvent` | `结构体` | 任务failed事件结构体。 | `crates/core/src/controller/schema/event.rs` | 0.1.0 |
+| 184 | controller | `openjiuwen_core::controller::TaskInteractionEvent` | `结构体` | 任务interaction事件结构体。 | `crates/core/src/controller/schema/event.rs` | 0.1.0 |
+| 185 | controller | `openjiuwen_core::controller::EventType` | `枚举` | 事件类型枚举。 | `crates/core/src/controller/schema/event_type.rs` | 0.1.0 |
+| 186 | controller | `openjiuwen_core::controller::ControllerConfig` | `结构体` | controller配置结构体。 | `crates/core/src/controller/config.rs` | 0.1.0 |
+| 187 | duplexagent | `openjiuwen_core::duplexagent::ability::duplex_mcp_tool_adapter::DuplexMcpToolAdapter` | `结构体` | duplexmcp工具adapter结构体。 | `crates/core/src/duplexagent/ability/duplex_mcp_tool_adapter.rs` | 0.1.0 |
+| 188 | duplexagent | `openjiuwen_core::duplexagent::ability::duplex_mcp_tool_adapter::new` | `函数` | 构造一个新实例。 | `crates/core/src/duplexagent/ability/duplex_mcp_tool_adapter.rs` | 0.1.0 |
+| 189 | duplexagent | `openjiuwen_core::duplexagent::ability::duplex_mcp_tool_adapter::resolve_mcp_tool_by_name` | `函数` | resolvemcp工具byname。 | `crates/core/src/duplexagent/ability/duplex_mcp_tool_adapter.rs` | 0.1.0 |
+| 190 | duplexagent | `openjiuwen_core::duplexagent::ability::duplex_mcp_tool_adapter::resolve_task_client_capabilities` | `函数` | resolve任务客户端capabilities。 | `crates/core/src/duplexagent/ability/duplex_mcp_tool_adapter.rs` | 0.1.0 |
+| 191 | duplexagent | `openjiuwen_core::duplexagent::ability::duplex_mcp_tool_adapter::execute_single_tool_call` | `函数` | executesingle工具call。 | `crates/core/src/duplexagent/ability/duplex_mcp_tool_adapter.rs` | 0.1.0 |
+| 192 | duplexagent | `openjiuwen_core::duplexagent::ability::duplex_mcp_tool_adapter::invoke_tool_direct` | `函数` | invoke工具direct。 | `crates/core/src/duplexagent/ability/duplex_mcp_tool_adapter.rs` | 0.1.0 |
+| 193 | duplexagent | `openjiuwen_core::duplexagent::ability::duplex_mcp_tool_adapter::get_tool_from_resource_mgr` | `函数` | 获取工具fromresourcemgr。 | `crates/core/src/duplexagent/ability/duplex_mcp_tool_adapter.rs` | 0.1.0 |
+| 194 | duplexagent | `openjiuwen_core::duplexagent::ability::duplex_mcp_tool_adapter::error_entry` | `函数` | 错误entry。 | `crates/core/src/duplexagent/ability/duplex_mcp_tool_adapter.rs` | 0.1.0 |
+| 195 | duplexagent | `openjiuwen_core::duplexagent::ability::remote_a2a_tool_executor::apply_remote_agent_arg_defaults` | `函数` | apply远程智能体argdefaults。 | `crates/core/src/duplexagent/ability/remote_a2a_tool_executor.rs` | 0.1.0 |
+| 196 | duplexagent | `openjiuwen_core::duplexagent::ability::remote_a2a_tool_executor::build_remote_execution_error` | `函数` | 创建远程execution错误。 | `crates/core/src/duplexagent/ability/remote_a2a_tool_executor.rs` | 0.1.0 |
+| 197 | duplexagent | `openjiuwen_core::duplexagent::ability::remote_a2a_tool_executor::execute_remote_a2a_streaming` | `函数` | execute远程a2astreaming。 | `crates/core/src/duplexagent/ability/remote_a2a_tool_executor.rs` | 0.1.0 |
+| 198 | duplexagent | `openjiuwen_core::duplexagent::ability::remote_a2a_tool_executor::stringify_remote_result` | `函数` | stringify远程结果。 | `crates/core/src/duplexagent/ability/remote_a2a_tool_executor.rs` | 0.1.0 |
+| 199 | duplexagent | `openjiuwen_core::duplexagent::ability::tool_call_json_support::parse_tool_args_to_mutable_map` | `函数` | 解析工具argstomutablemap。 | `crates/core/src/duplexagent/ability/tool_call_json_support.rs` | 0.1.0 |
+| 200 | duplexagent | `openjiuwen_core::duplexagent::ability::tool_call_json_support::normalize_tool_call_arguments_json` | `函数` | normalize工具callargumentsjson。 | `crates/core/src/duplexagent/ability/tool_call_json_support.rs` | 0.1.0 |
+| 201 | duplexagent | `openjiuwen_core::duplexagent::ability::tool_call_json_support::normalize_tool_calls_for_history` | `函数` | normalize工具callsforhistory。 | `crates/core/src/duplexagent/ability/tool_call_json_support.rs` | 0.1.0 |
+| 202 | duplexagent | `openjiuwen_core::duplexagent::ability::tool_call_json_support::unwrap_tool_result` | `函数` | unwrap工具结果。 | `crates/core/src/duplexagent/ability/tool_call_json_support.rs` | 0.1.0 |
+| 203 | duplexagent | `openjiuwen_core::duplexagent::ability::tool_call_json_support::format_tool_result_content` | `函数` | format工具结果content。 | `crates/core/src/duplexagent/ability/tool_call_json_support.rs` | 0.1.0 |
+| 204 | duplexagent | `openjiuwen_core::duplexagent::ability::tool_call_json_support::build_tool_message_content` | `函数` | 创建工具消息content。 | `crates/core/src/duplexagent/ability/tool_call_json_support.rs` | 0.1.0 |
+| 205 | duplexagent | `openjiuwen_core::duplexagent::ability::tool_call_json_support::stringify_remote_result` | `函数` | stringify远程结果。 | `crates/core/src/duplexagent/ability/tool_call_json_support.rs` | 0.1.0 |
+| 206 | duplexagent | `openjiuwen_core::duplexagent::ability::tool_call_json_support::build_error_tool_message` | `函数` | 创建错误工具消息。 | `crates/core/src/duplexagent/ability/tool_call_json_support.rs` | 0.1.0 |
+| 207 | duplexagent | `openjiuwen_core::duplexagent::ability::tool_call_json_support::value_to_str` | `函数` | valuetostr。 | `crates/core/src/duplexagent/ability/tool_call_json_support.rs` | 0.1.0 |
+| 208 | duplexagent | `openjiuwen_core::duplexagent::ability::tool_info_list_support::tool_info_schema_richness` | `函数` | 工具infoschemarichness。 | `crates/core/src/duplexagent/ability/tool_info_list_support.rs` | 0.1.0 |
+| 209 | duplexagent | `openjiuwen_core::duplexagent::ability::tool_info_list_support::dedupe_tool_infos_by_name` | `函数` | dedupe工具infosbyname。 | `crates/core/src/duplexagent/ability/tool_info_list_support.rs` | 0.1.0 |
+| 210 | duplexagent | `openjiuwen_core::duplexagent::async_tasks::McpAsyncTaskProgressPayload` | `结构体` | mcpasync任务progresspayload结构体。 | `crates/core/src/duplexagent/async_tasks/api/mcp_async_task_progress_payload.rs` | 0.1.0 |
+| 211 | duplexagent | `openjiuwen_core::duplexagent::async_tasks::McpAsyncTaskProgressQueryFormatter` | `trait` | mcpasync任务progressqueryformattertrait。 | `crates/core/src/duplexagent/async_tasks/api/mcp_async_task_progress_query_formatter.rs` | 0.1.0 |
+| 212 | duplexagent | `openjiuwen_core::duplexagent::async_tasks::after_progress_settled` | `函数` | afterprogresssettled。 | `crates/core/src/duplexagent/duplex_async_delegation_handoff.rs` | 0.1.0 |
+| 213 | duplexagent | `openjiuwen_core::duplexagent::async_tasks::resolve_progress_payload` | `函数` | resolveprogresspayload。 | `crates/core/src/duplexagent/duplex_async_delegation_handoff.rs` | 0.1.0 |
+| 214 | duplexagent | `openjiuwen_core::duplexagent::async_tasks::McpAsyncTaskResultSink` | `trait` | mcpasync任务结果sinktrait。 | `crates/core/src/duplexagent/async_tasks/api/mcp_async_task_result_sink.rs` | 0.1.0 |
+| 215 | duplexagent | `openjiuwen_core::duplexagent::async_tasks::McpAsyncTaskContext` | `结构体` | mcpasync任务上下文结构体。 | `crates/core/src/duplexagent/async_tasks/runner/mcp_async_task_context.rs` | 0.1.0 |
+| 216 | duplexagent | `openjiuwen_core::duplexagent::async_tasks::AsyncTaskKwargs` | `结构体` | async任务kwargs结构体。 | `crates/core/src/duplexagent/async_tasks/tool/async_mcp_tool.rs` | 0.1.0 |
+| 217 | duplexagent | `openjiuwen_core::duplexagent::base::DuplexControllerApi` | `trait` | duplexcontrollerapitrait。 | `crates/core/src/duplexagent/base/duplex_controller_api.rs` | 0.1.0 |
+| 218 | duplexagent | `openjiuwen_core::duplexagent::base::DuplexControllerConfig` | `结构体` | duplexcontroller配置结构体。 | `crates/core/src/duplexagent/base/duplex_controller_config.rs` | 0.1.0 |
+| 219 | duplexagent | `openjiuwen_core::duplexagent::base::RailRole` | `枚举` | railrole枚举。 | `crates/core/src/duplexagent/base/duplex_controller_config.rs` | 0.1.0 |
+| 220 | duplexagent | `openjiuwen_core::duplexagent::base::WorkerBgHistoryMode` | `枚举` | workerbghistory模式枚举。 | `crates/core/src/duplexagent/base/duplex_controller_config.rs` | 0.1.0 |
+| 221 | duplexagent | `openjiuwen_core::duplexagent::base::DuplexHostAgent` | `trait` | duplexhost智能体trait。 | `crates/core/src/duplexagent/base/duplex_host_agent.rs` | 0.1.0 |
+| 222 | duplexagent | `openjiuwen_core::duplexagent::delegation::remote_a2a_progress_speak_bridge::handle_terminal_mcp_cancelled_from_tool_result` | `函数` | handle终态mcpcancelledfrom工具结果。 | `crates/core/src/duplexagent/delegation/remote_a2a_progress_speak_bridge.rs` | 0.1.0 |
+| 223 | duplexagent | `openjiuwen_core::duplexagent::delegation::remote_a2a_progress_speak_bridge::forward` | `函数` | forward。 | `crates/core/src/duplexagent/delegation/remote_a2a_progress_speak_bridge.rs` | 0.1.0 |
+| 224 | duplexagent | `openjiuwen_core::duplexagent::delegation::InFlightDelegationRegistry` | `结构体` | inflightdelegation注册表结构体。 | `crates/core/src/duplexagent/delegation/in_flight_delegation_registry.rs` | 0.1.0 |
+| 225 | duplexagent | `openjiuwen_core::duplexagent::delegation::set_remote_a2a_cancel_handler` | `函数` | 设置远程a2acancel处理器。 | `crates/core/src/duplexagent/delegation/remote_agent_delegation_rail.rs` | 0.1.0 |
+| 226 | duplexagent | `openjiuwen_core::duplexagent::delegation::RemoteA2aCancelHandler` | `类型别名` | 远程a2acancel处理器类型别名。 | `crates/core/src/duplexagent/delegation/remote_agent_delegation_rail.rs` | 0.1.0 |
+| 227 | duplexagent | `openjiuwen_core::duplexagent::delegation::SupersededHostTaskStore` | `结构体` | supersededhost任务存储结构体。 | `crates/core/src/duplexagent/delegation/superseded_host_task_store.rs` | 0.1.0 |
+| 228 | duplexagent | `openjiuwen_core::duplexagent::local_async::events::LocalAsyncToolEventType` | `枚举` | localasync工具事件类型枚举。 | `crates/core/src/duplexagent/local_async/events.rs` | 0.1.0 |
+| 229 | duplexagent | `openjiuwen_core::duplexagent::local_async::events::LocalAsyncToolEvent` | `结构体` | localasync工具事件结构体。 | `crates/core/src/duplexagent/local_async/events.rs` | 0.1.0 |
+| 230 | duplexagent | `openjiuwen_core::duplexagent::local_async::events::AsyncToolEventSink` | `trait` | async工具事件sinktrait。 | `crates/core/src/duplexagent/local_async/events.rs` | 0.1.0 |
+| 231 | duplexagent | `openjiuwen_core::duplexagent::local_async::merge::MergeWindowStatus` | `枚举` | 合并windowstatus枚举。 | `crates/core/src/duplexagent/local_async/merge.rs` | 0.1.0 |
+| 232 | duplexagent | `openjiuwen_core::duplexagent::local_async::merge::MergeDecisionAction` | `枚举` | 合并decisionaction枚举。 | `crates/core/src/duplexagent/local_async/merge.rs` | 0.1.0 |
+| 233 | duplexagent | `openjiuwen_core::duplexagent::local_async::merge::MergeSettings` | `结构体` | 合并settings结构体。 | `crates/core/src/duplexagent/local_async/merge.rs` | 0.1.0 |
+| 234 | duplexagent | `openjiuwen_core::duplexagent::local_async::merge::MergeArrival` | `结构体` | 合并arrival结构体。 | `crates/core/src/duplexagent/local_async/merge.rs` | 0.1.0 |
+| 235 | duplexagent | `openjiuwen_core::duplexagent::local_async::merge::new` | `函数` | 构造一个新实例。 | `crates/core/src/duplexagent/local_async/merge.rs` | 0.1.0 |
+| 236 | duplexagent | `openjiuwen_core::duplexagent::local_async::merge::MergeEmitPlan` | `结构体` | 合并emitplan结构体。 | `crates/core/src/duplexagent/local_async/merge.rs` | 0.1.0 |
+| 237 | duplexagent | `openjiuwen_core::duplexagent::local_async::merge::MergeDecision` | `结构体` | 合并decision结构体。 | `crates/core/src/duplexagent/local_async/merge.rs` | 0.1.0 |
+| 238 | duplexagent | `openjiuwen_core::duplexagent::local_async::merge::MergeWindowSnapshot` | `结构体` | 合并windowsnapshot结构体。 | `crates/core/src/duplexagent/local_async/merge.rs` | 0.1.0 |
+| 239 | duplexagent | `openjiuwen_core::duplexagent::local_async::merge::MergePolicy` | `trait` | 合并policytrait。 | `crates/core/src/duplexagent/local_async/merge.rs` | 0.1.0 |
+| 240 | duplexagent | `openjiuwen_core::duplexagent::local_async::merge::DefaultMergePolicy` | `结构体` | default合并policy结构体。 | `crates/core/src/duplexagent/local_async/merge.rs` | 0.1.0 |
+| 241 | duplexagent | `openjiuwen_core::duplexagent::local_async::merge::LateResultPolicy` | `枚举` | late结果policy枚举。 | `crates/core/src/duplexagent/local_async/merge.rs` | 0.1.0 |
+| 242 | duplexagent | `openjiuwen_core::duplexagent::local_async::merge::LateResultReconciler` | `结构体` | late结果reconciler结构体。 | `crates/core/src/duplexagent/local_async/merge.rs` | 0.1.0 |
+| 243 | duplexagent | `openjiuwen_core::duplexagent::local_async::merge::LateResultDecision` | `枚举` | late结果decision枚举。 | `crates/core/src/duplexagent/local_async/merge.rs` | 0.1.0 |
+| 244 | duplexagent | `openjiuwen_core::duplexagent::local_async::merge::delivery` | `函数` | delivery。 | `crates/core/src/duplexagent/local_async/merge.rs` | 0.1.0 |
+| 245 | duplexagent | `openjiuwen_core::duplexagent::local_async::registry::MAX_TASKS` | `常量` | maxtasks常量。 | `crates/core/src/duplexagent/local_async/registry.rs` | 0.1.0 |
+| 246 | duplexagent | `openjiuwen_core::duplexagent::local_async::registry::CompletionInfo` | `结构体` | completioninfo结构体。 | `crates/core/src/duplexagent/local_async/registry.rs` | 0.1.0 |
+| 247 | duplexagent | `openjiuwen_core::duplexagent::local_async::registry::LocalAsyncToolRegistry` | `结构体` | localasync工具注册表结构体。 | `crates/core/src/duplexagent/local_async/registry.rs` | 0.1.0 |
+| 248 | duplexagent | `openjiuwen_core::duplexagent::local_async::runtime::LocalAsyncToolService` | `结构体` | localasync工具service结构体。 | `crates/core/src/duplexagent/local_async/runtime.rs` | 0.1.0 |
+| 249 | duplexagent | `openjiuwen_core::duplexagent::local_async::runtime::new` | `函数` | 构造一个新实例。 | `crates/core/src/duplexagent/local_async/runtime.rs` | 0.1.0 |
+| 250 | duplexagent | `openjiuwen_core::duplexagent::local_async::runtime::cancel` | `函数` | cancel。 | `crates/core/src/duplexagent/local_async/runtime.rs` | 0.1.0 |
+| 251 | duplexagent | `openjiuwen_core::duplexagent::local_async::runtime::cancel_by_session` | `函数` | cancelby会话。 | `crates/core/src/duplexagent/local_async/runtime.rs` | 0.1.0 |
+| 252 | duplexagent | `openjiuwen_core::duplexagent::local_async::runtime::cancel_by_call_id` | `函数` | cancelbycallid。 | `crates/core/src/duplexagent/local_async/runtime.rs` | 0.1.0 |
+| 253 | duplexagent | `openjiuwen_core::duplexagent::local_async::runtime::cancel_by_group` | `函数` | cancelbygroup。 | `crates/core/src/duplexagent/local_async/runtime.rs` | 0.1.0 |
+| 254 | duplexagent | `openjiuwen_core::duplexagent::local_async::runtime::is_cancelled` | `函数` | 判断cancelled是否成立。 | `crates/core/src/duplexagent/local_async/runtime.rs` | 0.1.0 |
+| 255 | duplexagent | `openjiuwen_core::duplexagent::local_async::runtime::status` | `函数` | status。 | `crates/core/src/duplexagent/local_async/runtime.rs` | 0.1.0 |
+| 256 | duplexagent | `openjiuwen_core::duplexagent::local_async::runtime::result` | `函数` | 结果。 | `crates/core/src/duplexagent/local_async/runtime.rs` | 0.1.0 |
+| 257 | duplexagent | `openjiuwen_core::duplexagent::local_async::runtime::list_open` | `函数` | listopen。 | `crates/core/src/duplexagent/local_async/runtime.rs` | 0.1.0 |
+| 258 | duplexagent | `openjiuwen_core::duplexagent::local_async::runtime::release_session` | `函数` | release会话。 | `crates/core/src/duplexagent/local_async/runtime.rs` | 0.1.0 |
+| 259 | duplexagent | `openjiuwen_core::duplexagent::local_async::runtime::sweep` | `函数` | sweep。 | `crates/core/src/duplexagent/local_async/runtime.rs` | 0.1.0 |
+| 260 | duplexagent | `openjiuwen_core::duplexagent::local_async::runtime::sweep_merges` | `函数` | /// Close merge windows whose wait window expired, publish one Merged /// event per window (missing results become 执行中 placeholders), and reap /// closed window | `crates/core/src/duplexagent/local_async/runtime.rs` | 0.1.0 |
+| 261 | duplexagent | `openjiuwen_core::duplexagent::local_async::task::LocalAsyncToolStatus` | `枚举` | localasync工具status枚举。 | `crates/core/src/duplexagent/local_async/task.rs` | 0.1.0 |
+| 262 | duplexagent | `openjiuwen_core::duplexagent::local_async::task::is_terminal` | `函数` | 判断终态是否成立。 | `crates/core/src/duplexagent/local_async/task.rs` | 0.1.0 |
+| 263 | duplexagent | `openjiuwen_core::duplexagent::local_async::task::LocalAsyncToolErrorCode` | `枚举` | localasync工具错误code枚举。 | `crates/core/src/duplexagent/local_async/task.rs` | 0.1.0 |
+| 264 | duplexagent | `openjiuwen_core::duplexagent::local_async::AsyncToolEventSink` | `trait` | async工具事件sinktrait。 | `crates/core/src/duplexagent/local_async/events.rs` | 0.1.0 |
+| 265 | duplexagent | `openjiuwen_core::duplexagent::local_async::LocalAsyncToolEvent` | `结构体` | localasync工具事件结构体。 | `crates/core/src/duplexagent/local_async/events.rs` | 0.1.0 |
+| 266 | duplexagent | `openjiuwen_core::duplexagent::local_async::LocalAsyncToolEventType` | `枚举` | localasync工具事件类型枚举。 | `crates/core/src/duplexagent/local_async/events.rs` | 0.1.0 |
+| 267 | duplexagent | `openjiuwen_core::duplexagent::local_async::DefaultMergePolicy` | `结构体` | default合并policy结构体。 | `crates/core/src/duplexagent/local_async/merge.rs` | 0.1.0 |
+| 268 | duplexagent | `openjiuwen_core::duplexagent::local_async::LateResultDecision` | `枚举` | late结果decision枚举。 | `crates/core/src/duplexagent/local_async/merge.rs` | 0.1.0 |
+| 269 | duplexagent | `openjiuwen_core::duplexagent::local_async::LateResultPolicy` | `枚举` | late结果policy枚举。 | `crates/core/src/duplexagent/local_async/merge.rs` | 0.1.0 |
+| 270 | duplexagent | `openjiuwen_core::duplexagent::local_async::LateResultReconciler` | `结构体` | late结果reconciler结构体。 | `crates/core/src/duplexagent/local_async/merge.rs` | 0.1.0 |
+| 271 | duplexagent | `openjiuwen_core::duplexagent::local_async::MergeArrival` | `结构体` | 合并arrival结构体。 | `crates/core/src/duplexagent/local_async/merge.rs` | 0.1.0 |
+| 272 | duplexagent | `openjiuwen_core::duplexagent::local_async::MergeDecision` | `结构体` | 合并decision结构体。 | `crates/core/src/duplexagent/local_async/merge.rs` | 0.1.0 |
+| 273 | duplexagent | `openjiuwen_core::duplexagent::local_async::MergeDecisionAction` | `枚举` | 合并decisionaction枚举。 | `crates/core/src/duplexagent/local_async/merge.rs` | 0.1.0 |
+| 274 | duplexagent | `openjiuwen_core::duplexagent::local_async::MergeEmitPlan` | `结构体` | 合并emitplan结构体。 | `crates/core/src/duplexagent/local_async/merge.rs` | 0.1.0 |
+| 275 | duplexagent | `openjiuwen_core::duplexagent::local_async::MergePolicy` | `trait` | 合并policytrait。 | `crates/core/src/duplexagent/local_async/merge.rs` | 0.1.0 |
+| 276 | duplexagent | `openjiuwen_core::duplexagent::local_async::MergeSettings` | `结构体` | 合并settings结构体。 | `crates/core/src/duplexagent/local_async/merge.rs` | 0.1.0 |
+| 277 | duplexagent | `openjiuwen_core::duplexagent::local_async::MergeWindowCoordinator` | `结构体` | 合并windowcoordinator结构体。 | `crates/core/src/duplexagent/local_async/merge.rs` | 0.1.0 |
+| 278 | duplexagent | `openjiuwen_core::duplexagent::local_async::MergeWindowSnapshot` | `结构体` | 合并windowsnapshot结构体。 | `crates/core/src/duplexagent/local_async/merge.rs` | 0.1.0 |
+| 279 | duplexagent | `openjiuwen_core::duplexagent::local_async::MergeWindowStatus` | `枚举` | 合并windowstatus枚举。 | `crates/core/src/duplexagent/local_async/merge.rs` | 0.1.0 |
+| 280 | duplexagent | `openjiuwen_core::duplexagent::local_async::CompletionInfo` | `结构体` | completioninfo结构体。 | `crates/core/src/duplexagent/local_async/registry.rs` | 0.1.0 |
+| 281 | duplexagent | `openjiuwen_core::duplexagent::local_async::LocalAsyncToolRegistry` | `结构体` | localasync工具注册表结构体。 | `crates/core/src/duplexagent/local_async/registry.rs` | 0.1.0 |
+| 282 | duplexagent | `openjiuwen_core::duplexagent::local_async::LocalAsyncToolService` | `结构体` | localasync工具service结构体。 | `crates/core/src/duplexagent/local_async/runtime.rs` | 0.1.0 |
+| 283 | duplexagent | `openjiuwen_core::duplexagent::local_async::AsyncToolCompletion` | `结构体` | async工具completion结构体。 | `crates/core/src/duplexagent/local_async/task.rs` | 0.1.0 |
+| 284 | duplexagent | `openjiuwen_core::duplexagent::local_async::AsyncToolFailure` | `结构体` | async工具failure结构体。 | `crates/core/src/duplexagent/local_async/task.rs` | 0.1.0 |
+| 285 | duplexagent | `openjiuwen_core::duplexagent::local_async::AsyncToolHandle` | `结构体` | async工具handle结构体。 | `crates/core/src/duplexagent/local_async/task.rs` | 0.1.0 |
+| 286 | duplexagent | `openjiuwen_core::duplexagent::local_async::AsyncToolProgress` | `结构体` | async工具progress结构体。 | `crates/core/src/duplexagent/local_async/task.rs` | 0.1.0 |
+| 287 | duplexagent | `openjiuwen_core::duplexagent::local_async::AsyncToolSnapshot` | `结构体` | async工具snapshot结构体。 | `crates/core/src/duplexagent/local_async/task.rs` | 0.1.0 |
+| 288 | duplexagent | `openjiuwen_core::duplexagent::local_async::CancelReason` | `枚举` | cancelreason枚举。 | `crates/core/src/duplexagent/local_async/task.rs` | 0.1.0 |
+| 289 | duplexagent | `openjiuwen_core::duplexagent::local_async::LocalAsyncToolErrorCode` | `枚举` | localasync工具错误code枚举。 | `crates/core/src/duplexagent/local_async/task.rs` | 0.1.0 |
+| 290 | duplexagent | `openjiuwen_core::duplexagent::local_async::LocalAsyncToolStatus` | `枚举` | localasync工具status枚举。 | `crates/core/src/duplexagent/local_async/task.rs` | 0.1.0 |
+| 291 | duplexagent | `openjiuwen_core::duplexagent::local_async::StartAsyncToolRequest` | `结构体` | startasync工具请求结构体。 | `crates/core/src/duplexagent/local_async/task.rs` | 0.1.0 |
+| 292 | duplexagent | `openjiuwen_core::duplexagent::matcher::MatchContext` | `结构体` | match上下文结构体。 | `crates/core/src/duplexagent/matcher/match_context.rs` | 0.1.0 |
+| 293 | duplexagent | `openjiuwen_core::duplexagent::matcher::MatchResult` | `结构体` | match结果结构体。 | `crates/core/src/duplexagent/matcher/match_result.rs` | 0.1.0 |
+| 294 | duplexagent | `openjiuwen_core::duplexagent::matcher::TaskMatcher` | `trait` | 任务matchertrait。 | `crates/core/src/duplexagent/matcher/task_matcher.rs` | 0.1.0 |
+| 295 | duplexagent | `openjiuwen_core::duplexagent::react::cockpit_xml_aligner::contains_cockpit_xml` | `函数` | containscockpitxml。 | `crates/core/src/duplexagent/react/cockpit_xml_aligner.rs` | 0.1.0 |
+| 296 | duplexagent | `openjiuwen_core::duplexagent::react::cockpit_xml_aligner::AlignedOutput` | `结构体` | aligned输出结构体。 | `crates/core/src/duplexagent/react/cockpit_xml_aligner.rs` | 0.1.0 |
+| 297 | duplexagent | `openjiuwen_core::duplexagent::react::cockpit_xml_aligner::align` | `函数` | align。 | `crates/core/src/duplexagent/react/cockpit_xml_aligner.rs` | 0.1.0 |
+| 298 | duplexagent | `openjiuwen_core::duplexagent::react::cockpit_xml_aligner::parse_tool_calls` | `函数` | 解析工具calls。 | `crates/core/src/duplexagent/react/cockpit_xml_aligner.rs` | 0.1.0 |
+| 299 | duplexagent | `openjiuwen_core::duplexagent::react::cockpit_xml_aligner::extract_visible_content` | `函数` | extractvisiblecontent。 | `crates/core/src/duplexagent/react/cockpit_xml_aligner.rs` | 0.1.0 |
+| 300 | duplexagent | `openjiuwen_core::duplexagent::react::cockpit_xml_aligner::align_assistant_message` | `函数` | alignassistant消息。 | `crates/core/src/duplexagent/react/cockpit_xml_aligner.rs` | 0.1.0 |
+| 301 | duplexagent | `openjiuwen_core::duplexagent::react::BackgroundCompletionPolicy` | `结构体` | backgroundcompletionpolicy结构体。 | `crates/core/src/duplexagent/react/background_completion_policy.rs` | 0.1.0 |
+| 302 | duplexagent | `openjiuwen_core::duplexagent::react::ReactRuntimeConfig` | `结构体` | ReActruntime配置结构体。 | `crates/core/src/duplexagent/react/react_runtime_config.rs` | 0.1.0 |
+| 303 | duplexagent | `openjiuwen_core::duplexagent::react::ReActTaskExecutor` | `结构体` | ReAct任务执行器结构体。 | `crates/core/src/duplexagent/react/react_task_executor.rs` | 0.1.0 |
+| 304 | duplexagent | `openjiuwen_core::duplexagent::react::ToolExposureMode` | `枚举` | 工具exposure模式枚举。 | `crates/core/src/duplexagent/react/background_completion_policy.rs` | 0.1.0 |
+| 305 | duplexagent | `openjiuwen_core::duplexagent::react::ToolExposurePolicy` | `结构体` | 工具exposurepolicy结构体。 | `crates/core/src/duplexagent/react/tool_exposure_policy.rs` | 0.1.0 |
+| 306 | duplexagent | `openjiuwen_core::duplexagent::remote_a2a_stream_bridge::LivePushHandler` | `类型别名` | livepush处理器类型别名。 | `crates/core/src/duplexagent/remote_a2a_stream_bridge.rs` | 0.1.0 |
+| 307 | duplexagent | `openjiuwen_core::duplexagent::remote_a2a_stream_bridge::clear` | `函数` | clear。 | `crates/core/src/duplexagent/remote_a2a_stream_bridge.rs` | 0.1.0 |
+| 308 | duplexagent | `openjiuwen_core::duplexagent::remote_a2a_stream_bridge::clear_all` | `函数` | clearall。 | `crates/core/src/duplexagent/remote_a2a_stream_bridge.rs` | 0.1.0 |
+| 309 | duplexagent | `openjiuwen_core::duplexagent::remote_a2a_stream_bridge::has_emitter` | `函数` | 判断是否拥有emitter。 | `crates/core/src/duplexagent/remote_a2a_stream_bridge.rs` | 0.1.0 |
+| 310 | duplexagent | `openjiuwen_core::duplexagent::remote_a2a_stream_bridge::forward_host_event` | `函数` | forwardhost事件。 | `crates/core/src/duplexagent/remote_a2a_stream_bridge.rs` | 0.1.0 |
+| 311 | duplexagent | `openjiuwen_core::duplexagent::remote_a2a_stream_bridge::forward_host_event_for_call` | `函数` | forwardhost事件forcall。 | `crates/core/src/duplexagent/remote_a2a_stream_bridge.rs` | 0.1.0 |
+| 312 | duplexagent | `openjiuwen_core::duplexagent::remote_a2a_stream_bridge::flush_final_output` | `函数` | flushfinal输出。 | `crates/core/src/duplexagent/remote_a2a_stream_bridge.rs` | 0.1.0 |
+| 313 | duplexagent | `openjiuwen_core::duplexagent::remote_a2a_stream_bridge::flush_final_output_for_call` | `函数` | flushfinal输出forcall。 | `crates/core/src/duplexagent/remote_a2a_stream_bridge.rs` | 0.1.0 |
+| 314 | duplexagent | `openjiuwen_core::duplexagent::scheduler::DuplexTaskExecutor` | `trait` | duplex任务执行器trait。 | `crates/core/src/duplexagent/scheduler/duplex_task_executor.rs` | 0.1.0 |
+| 315 | duplexagent | `openjiuwen_core::duplexagent::scheduler::PendingFirstDuplexTaskExecutor` | `结构体` | pendingfirstduplex任务执行器结构体。 | `crates/core/src/duplexagent/scheduler/duplex_task_executor.rs` | 0.1.0 |
+| 316 | duplexagent | `openjiuwen_core::duplexagent::schema::deferred_a2a_handoff_settle::DEFERRED_HANDOFF_TIMEOUT_PROPERTY` | `常量` | deferredhandofftimeoutproperty常量。 | `crates/core/src/duplexagent/schema/deferred_a2a_handoff_settle.rs` | 0.1.0 |
+| 317 | duplexagent | `openjiuwen_core::duplexagent::schema::deferred_a2a_handoff_settle::bind_for_host_task` | `函数` | bindforhost任务。 | `crates/core/src/duplexagent/schema/deferred_a2a_handoff_settle.rs` | 0.1.0 |
+| 318 | duplexagent | `openjiuwen_core::duplexagent::schema::deferred_a2a_handoff_settle::bind_a2a_task_id` | `函数` | binda2a任务id。 | `crates/core/src/duplexagent/schema/deferred_a2a_handoff_settle.rs` | 0.1.0 |
+| 319 | duplexagent | `openjiuwen_core::duplexagent::schema::deferred_a2a_handoff_settle::set_current_a2a_task_id` | `函数` | 设置currenta2a任务id。 | `crates/core/src/duplexagent/schema/deferred_a2a_handoff_settle.rs` | 0.1.0 |
+| 320 | duplexagent | `openjiuwen_core::duplexagent::schema::deferred_a2a_handoff_settle::clear_current_a2a_task_id` | `函数` | clearcurrenta2a任务id。 | `crates/core/src/duplexagent/schema/deferred_a2a_handoff_settle.rs` | 0.1.0 |
+| 321 | duplexagent | `openjiuwen_core::duplexagent::schema::deferred_a2a_handoff_settle::current_a2a_task_id` | `函数` | currenta2a任务id。 | `crates/core/src/duplexagent/schema/deferred_a2a_handoff_settle.rs` | 0.1.0 |
+| 322 | duplexagent | `openjiuwen_core::duplexagent::schema::deferred_a2a_handoff_settle::register` | `函数` | 注册。 | `crates/core/src/duplexagent/schema/deferred_a2a_handoff_settle.rs` | 0.1.0 |
+| 323 | duplexagent | `openjiuwen_core::duplexagent::schema::deferred_a2a_handoff_settle::has_pending` | `函数` | 判断是否拥有pending。 | `crates/core/src/duplexagent/schema/deferred_a2a_handoff_settle.rs` | 0.1.0 |
+| 324 | duplexagent | `openjiuwen_core::duplexagent::schema::deferred_a2a_handoff_settle::complete` | `函数` | complete。 | `crates/core/src/duplexagent/schema/deferred_a2a_handoff_settle.rs` | 0.1.0 |
+| 325 | duplexagent | `openjiuwen_core::duplexagent::schema::deferred_a2a_handoff_settle::fail` | `函数` | fail。 | `crates/core/src/duplexagent/schema/deferred_a2a_handoff_settle.rs` | 0.1.0 |
+| 326 | duplexagent | `openjiuwen_core::duplexagent::schema::deferred_a2a_handoff_settle::await_result` | `函数` | await结果。 | `crates/core/src/duplexagent/schema/deferred_a2a_handoff_settle.rs` | 0.1.0 |
+| 327 | duplexagent | `openjiuwen_core::duplexagent::schema::deferred_a2a_handoff_settle::clear_all` | `函数` | clearall。 | `crates/core/src/duplexagent/schema/deferred_a2a_handoff_settle.rs` | 0.1.0 |
+| 328 | duplexagent | `openjiuwen_core::duplexagent::schema::deferred_a2a_handoff_settle::is_delegation_progress_type` | `函数` | 判断delegationprogress类型是否成立。 | `crates/core/src/common/result_type_keys.rs` | 0.1.0 |
+| 329 | duplexagent | `openjiuwen_core::duplexagent::schema::deferred_a2a_handoff_settle::set_deferred_handoff_timeout_override` | `函数` | 设置deferredhandofftimeoutoverride。 | `crates/core/src/duplexagent/schema/deferred_a2a_handoff_settle.rs` | 0.1.0 |
+| 330 | duplexagent | `openjiuwen_core::duplexagent::schema::deferred_a2a_handoff_settle::resolve_deferred_handoff_timeout_seconds` | `函数` | resolvedeferredhandofftimeoutseconds。 | `crates/core/src/duplexagent/schema/deferred_a2a_handoff_settle.rs` | 0.1.0 |
+| 331 | duplexagent | `openjiuwen_core::duplexagent::schema::react_round_context::CONTEXT_ENGINE_EXTRA_KEY` | `常量` | 上下文engineextrakey常量。 | `crates/core/src/duplexagent/schema/react_round_context.rs` | 0.1.0 |
+| 332 | duplexagent | `openjiuwen_core::duplexagent::schema::react_round_context::FORCE_FINISH_TA_ASSISTANT` | `常量` | forcefinishtaassistant常量。 | `crates/core/src/duplexagent/schema/react_round_context.rs` | 0.1.0 |
+| 333 | duplexagent | `openjiuwen_core::duplexagent::schema::react_round_context::bind_task_scope` | `函数` | bind任务作用域。 | `crates/core/src/duplexagent/schema/react_round_context.rs` | 0.1.0 |
+| 334 | duplexagent | `openjiuwen_core::duplexagent::schema::react_round_context::current_task_id` | `函数` | current任务id。 | `crates/core/src/duplexagent/schema/react_round_context.rs` | 0.1.0 |
+| 335 | duplexagent | `openjiuwen_core::duplexagent::schema::react_round_context::current_host_task_id` | `函数` | currenthost任务id。 | `crates/core/src/duplexagent/schema/react_round_context.rs` | 0.1.0 |
+| 336 | duplexagent | `openjiuwen_core::duplexagent::schema::react_round_context::current_ua_turn_seq` | `函数` | currentuaturnseq。 | `crates/core/src/duplexagent/schema/react_round_context.rs` | 0.1.0 |
+| 337 | duplexagent | `openjiuwen_core::duplexagent::schema::react_round_context::current_host_ua_turn_seq` | `函数` | currenthostuaturnseq。 | `crates/core/src/duplexagent/schema/react_round_context.rs` | 0.1.0 |
+| 338 | duplexagent | `openjiuwen_core::duplexagent::schema::react_round_context::stamp_round_or_null` | `函数` | stamproundornull。 | `crates/core/src/duplexagent/schema/react_round_context.rs` | 0.1.0 |
+| 339 | duplexagent | `openjiuwen_core::duplexagent::schema::react_round_context::set_stamp_round` | `函数` | 设置stampround。 | `crates/core/src/duplexagent/schema/react_round_context.rs` | 0.1.0 |
+| 340 | duplexagent | `openjiuwen_core::duplexagent::schema::react_round_context::clear_stamp_round` | `函数` | clearstampround。 | `crates/core/src/duplexagent/schema/react_round_context.rs` | 0.1.0 |
+| 341 | duplexagent | `openjiuwen_core::duplexagent::schema::react_round_context::bind_ua_turn_seq` | `函数` | binduaturnseq。 | `crates/core/src/duplexagent/schema/react_round_context.rs` | 0.1.0 |
+| 342 | duplexagent | `openjiuwen_core::duplexagent::schema::react_round_context::bind_merge_shared_session_history` | `函数` | bind合并shared会话history。 | `crates/core/src/duplexagent/schema/react_round_context.rs` | 0.1.0 |
+| 343 | duplexagent | `openjiuwen_core::duplexagent::schema::react_round_context::should_merge_shared_session_history` | `函数` | should合并shared会话history。 | `crates/core/src/duplexagent/schema/react_round_context.rs` | 0.1.0 |
+| 344 | duplexagent | `openjiuwen_core::duplexagent::schema::react_round_context::bind_background_completion_round` | `函数` | bindbackgroundcompletionround。 | `crates/core/src/duplexagent/schema/react_round_context.rs` | 0.1.0 |
+| 345 | duplexagent | `openjiuwen_core::duplexagent::schema::react_round_context::is_background_completion_round` | `函数` | 判断backgroundcompletionround是否成立。 | `crates/core/src/duplexagent/schema/react_round_context.rs` | 0.1.0 |
+| 346 | duplexagent | `openjiuwen_core::duplexagent::schema::react_round_context::bind_remote_delegation_progress_stage` | `函数` | bind远程delegationprogressstage。 | `crates/core/src/duplexagent/schema/react_round_context.rs` | 0.1.0 |
+| 347 | duplexagent | `openjiuwen_core::duplexagent::schema::react_round_context::get_remote_delegation_progress_stage` | `函数` | 获取远程delegationprogressstage。 | `crates/core/src/duplexagent/schema/react_round_context.rs` | 0.1.0 |
+| 348 | duplexagent | `openjiuwen_core::duplexagent::schema::react_round_context::set_model_call_id` | `函数` | 设置模型callid。 | `crates/core/src/duplexagent/schema/react_round_context.rs` | 0.1.0 |
+| 349 | duplexagent | `openjiuwen_core::duplexagent::schema::react_round_context::current_model_call_id` | `函数` | current模型callid。 | `crates/core/src/duplexagent/schema/react_round_context.rs` | 0.1.0 |
+| 350 | duplexagent | `openjiuwen_core::duplexagent::schema::react_round_context::set_rail_context_messages` | `函数` | 设置rail上下文messages。 | `crates/core/src/duplexagent/schema/react_round_context.rs` | 0.1.0 |
+| 351 | duplexagent | `openjiuwen_core::duplexagent::schema::react_round_context::current_rail_context_messages` | `函数` | currentrail上下文messages。 | `crates/core/src/duplexagent/schema/react_round_context.rs` | 0.1.0 |
+| 352 | duplexagent | `openjiuwen_core::duplexagent::schema::react_round_context::clear_model_call_id` | `函数` | clear模型callid。 | `crates/core/src/duplexagent/schema/react_round_context.rs` | 0.1.0 |
+| 353 | duplexagent | `openjiuwen_core::duplexagent::schema::react_round_context::bind_remote_delegation_progress_payload` | `函数` | bind远程delegationprogresspayload。 | `crates/core/src/duplexagent/schema/react_round_context.rs` | 0.1.0 |
+| 354 | duplexagent | `openjiuwen_core::duplexagent::schema::react_round_context::get_remote_delegation_progress_payload` | `函数` | 获取远程delegationprogresspayload。 | `crates/core/src/duplexagent/schema/react_round_context.rs` | 0.1.0 |
+| 355 | duplexagent | `openjiuwen_core::duplexagent::schema::react_round_context::remote_progress_stage` | `函数` | 远程progressstage。 | `crates/core/src/duplexagent/schema/react_round_context.rs` | 0.1.0 |
+| 356 | duplexagent | `openjiuwen_core::duplexagent::schema::react_round_context::remote_progress_message` | `函数` | 远程progress消息。 | `crates/core/src/duplexagent/schema/react_round_context.rs` | 0.1.0 |
+| 357 | duplexagent | `openjiuwen_core::duplexagent::schema::react_round_context::remote_progress_mcp_task_id` | `函数` | 远程progressmcp任务id。 | `crates/core/src/duplexagent/schema/react_round_context.rs` | 0.1.0 |
+| 358 | duplexagent | `openjiuwen_core::duplexagent::schema::react_round_context::remote_progress_a2a_task_id` | `函数` | 远程progressa2a任务id。 | `crates/core/src/duplexagent/schema/react_round_context.rs` | 0.1.0 |
+| 359 | duplexagent | `openjiuwen_core::duplexagent::schema::react_round_context::remote_progress_tool_name` | `函数` | 远程progress工具name。 | `crates/core/src/duplexagent/schema/react_round_context.rs` | 0.1.0 |
+| 360 | duplexagent | `openjiuwen_core::duplexagent::schema::react_round_context::bind_mcp_async_task_progress_payload` | `函数` | bindmcpasync任务progresspayload。 | `crates/core/src/duplexagent/schema/react_round_context.rs` | 0.1.0 |
+| 361 | duplexagent | `openjiuwen_core::duplexagent::schema::react_round_context::get_mcp_async_task_progress_payload` | `函数` | 获取mcpasync任务progresspayload。 | `crates/core/src/duplexagent/schema/react_round_context.rs` | 0.1.0 |
+| 362 | duplexagent | `openjiuwen_core::duplexagent::schema::react_round_context::set_stream_event_emitter` | `函数` | 设置流事件emitter。 | `crates/core/src/duplexagent/schema/react_round_context.rs` | 0.1.0 |
+| 363 | duplexagent | `openjiuwen_core::duplexagent::schema::react_round_context::current_stream_event_emitter` | `函数` | current流事件emitter。 | `crates/core/src/duplexagent/schema/react_round_context.rs` | 0.1.0 |
+| 364 | duplexagent | `openjiuwen_core::duplexagent::schema::react_round_context::set_background_async_event_emitter` | `函数` | 设置backgroundasync事件emitter。 | `crates/core/src/duplexagent/schema/react_round_context.rs` | 0.1.0 |
+| 365 | duplexagent | `openjiuwen_core::duplexagent::schema::react_round_context::current_background_async_event_emitter` | `函数` | currentbackgroundasync事件emitter。 | `crates/core/src/duplexagent/schema/react_round_context.rs` | 0.1.0 |
+| 366 | duplexagent | `openjiuwen_core::duplexagent::schema::react_round_context::set_task_scoped_session` | `函数` | 设置任务scoped会话。 | `crates/core/src/duplexagent/schema/react_round_context.rs` | 0.1.0 |
+| 367 | duplexagent | `openjiuwen_core::duplexagent::schema::react_round_context::current_task_scoped_session` | `函数` | current任务scoped会话。 | `crates/core/src/duplexagent/schema/react_round_context.rs` | 0.1.0 |
+| 368 | duplexagent | `openjiuwen_core::duplexagent::schema::react_round_context::clear_task_scope` | `函数` | clear任务作用域。 | `crates/core/src/duplexagent/schema/react_round_context.rs` | 0.1.0 |
+| 369 | duplexagent | `openjiuwen_core::duplexagent::schema::BackgroundCompletionQueryFormatter` | `trait` | backgroundcompletionqueryformattertrait。 | `crates/core/src/duplexagent/schema/background_completion_query_formatter.rs` | 0.1.0 |
+| 370 | duplexagent | `openjiuwen_core::duplexagent::schema::DefaultBackgroundCompletionQueryFormatter` | `结构体` | defaultbackgroundcompletionqueryformatter结构体。 | `crates/core/src/duplexagent/schema/background_completion_query_formatter.rs` | 0.1.0 |
+| 371 | duplexagent | `openjiuwen_core::duplexagent::schema::BackgroundDelegationCompletionPayload` | `结构体` | backgrounddelegationcompletionpayload结构体。 | `crates/core/src/duplexagent/schema/background_delegation_completion_payload.rs` | 0.1.0 |
+| 372 | duplexagent | `openjiuwen_core::duplexagent::schema::GatedCancelSide` | `枚举` | gatedcancelside枚举。 | `crates/core/src/duplexagent/schema/gated_cancel_side.rs` | 0.1.0 |
+| 373 | duplexagent | `openjiuwen_core::duplexagent::schema::CancelTaFormatter` | `trait` | canceltaformattertrait。 | `crates/core/src/duplexagent/schema/gated_tool_barge_cancel_support.rs` | 0.1.0 |
+| 374 | duplexagent | `openjiuwen_core::duplexagent::schema::GatedBargeCancelHandler` | `trait` | gatedbargecancel处理器trait。 | `crates/core/src/duplexagent/schema/gated_tool_barge_cancel_support.rs` | 0.1.0 |
+| 375 | duplexagent | `openjiuwen_core::duplexagent::schema::GatedToolCall` | `结构体` | gated工具call结构体。 | `crates/core/src/duplexagent/schema/gated_tool_call.rs` | 0.1.0 |
+| 376 | duplexagent | `openjiuwen_core::duplexagent::schema::GatedToolCallKeys` | `结构体` | gated工具callkeys结构体。 | `crates/core/src/common/gated_tool_call_keys.rs` | 0.1.0 |
+| 377 | duplexagent | `openjiuwen_core::duplexagent::schema::default_registry` | `函数` | default注册表。 | `crates/core/src/duplexagent/schema/async_delegation_bridge_registry.rs` | 0.1.0 |
+| 378 | duplexagent | `openjiuwen_core::duplexagent::schema::InFlightDelegationKeys` | `结构体` | inflightdelegationkeys结构体。 | `crates/core/src/common/in_flight_delegation_keys.rs` | 0.1.0 |
+| 379 | duplexagent | `openjiuwen_core::duplexagent::schema::DefaultInFlightPlaceholderFormatter` | `结构体` | defaultinflightplaceholderformatter结构体。 | `crates/core/src/duplexagent/schema/in_flight_synthetic_ta_formatter.rs` | 0.1.0 |
+| 380 | duplexagent | `openjiuwen_core::duplexagent::schema::InFlightPlaceholderFormatter` | `trait` | inflightplaceholderformattertrait。 | `crates/core/src/duplexagent/schema/in_flight_synthetic_ta_formatter.rs` | 0.1.0 |
+| 381 | duplexagent | `openjiuwen_core::duplexagent::schema::RemoteDelegationProgressPayload` | `结构体` | 远程delegationprogresspayload结构体。 | `crates/core/src/duplexagent/schema/remote_delegation_progress_payload.rs` | 0.1.0 |
+| 382 | duplexagent | `openjiuwen_core::duplexagent::schema::RemoteDelegationProgressQueryFormatter` | `trait` | 远程delegationprogressqueryformattertrait。 | `crates/core/src/duplexagent/schema/remote_delegation_progress_query_formatter.rs` | 0.1.0 |
+| 383 | duplexagent | `openjiuwen_core::duplexagent::schema::InFlightPlaceholderContent` | `结构体` | inflightplaceholdercontent结构体。 | `crates/core/src/duplexagent/schema/synthetic_ta_content.rs` | 0.1.0 |
+| 384 | duplexagent | `openjiuwen_core::duplexagent::schema::SyntheticTaContent` | `类型别名` | synthetictacontent类型别名。 | `crates/core/src/duplexagent/schema/synthetic_ta_content.rs` | 0.1.0 |
+| 385 | duplexagent | `openjiuwen_core::duplexagent::stream::agent_stream_session_support::AgentStreamLiveDrainHandler` | `类型别名` | 智能体流livedrain处理器类型别名。 | `crates/core/src/duplexagent/stream/agent_stream_session_support.rs` | 0.1.0 |
+| 386 | duplexagent | `openjiuwen_core::duplexagent::stream::agent_stream_session_support::StreamTaskBindHandler` | `类型别名` | 流任务bind处理器类型别名。 | `crates/core/src/duplexagent/stream/agent_stream_session_support.rs` | 0.1.0 |
+| 387 | duplexagent | `openjiuwen_core::duplexagent::stream::agent_stream_session_support::set_agent_stream_live_drain_handler` | `函数` | 设置智能体流livedrain处理器。 | `crates/core/src/duplexagent/stream/agent_stream_session_support.rs` | 0.1.0 |
+| 388 | duplexagent | `openjiuwen_core::duplexagent::stream::agent_stream_session_support::set_reply_id_bind_handler` | `函数` | 设置replyidbind处理器。 | `crates/core/src/duplexagent/stream/agent_stream_session_support.rs` | 0.1.0 |
+| 389 | duplexagent | `openjiuwen_core::duplexagent::stream::agent_stream_session_support::set_stream_task_bind_handler` | `函数` | 设置流任务bind处理器。 | `crates/core/src/duplexagent/stream/agent_stream_session_support.rs` | 0.1.0 |
+| 390 | duplexagent | `openjiuwen_core::duplexagent::stream::agent_stream_session_support::notify_reply_id_bound` | `函数` | notifyreplyidbound。 | `crates/core/src/duplexagent/stream/agent_stream_session_support.rs` | 0.1.0 |
+| 391 | duplexagent | `openjiuwen_core::duplexagent::stream::agent_stream_session_support::notify_stream_task_bound` | `函数` | notify流任务bound。 | `crates/core/src/duplexagent/stream/agent_stream_session_support.rs` | 0.1.0 |
+| 392 | duplexagent | `openjiuwen_core::duplexagent::stream::agent_stream_session_support::AGENT_EVENTS_ENABLED_STATE_KEY` | `常量` | 智能体eventsenabled状态key常量。 | `crates/core/src/duplexagent/stream/agent_stream_session_support.rs` | 0.1.0 |
+| 393 | duplexagent | `openjiuwen_core::duplexagent::stream::agent_stream_session_support::ensure_stream_modes` | `函数` | ensure流modes。 | `crates/core/src/duplexagent/stream/agent_stream_session_support.rs` | 0.1.0 |
+| 394 | duplexagent | `openjiuwen_core::duplexagent::stream::agent_stream_session_support::enable_agent_events` | `函数` | enable智能体events。 | `crates/core/src/duplexagent/stream/agent_stream_session_support.rs` | 0.1.0 |
+| 395 | duplexagent | `openjiuwen_core::duplexagent::stream::agent_stream_session_support::prepare_streaming_session` | `函数` | preparestreaming会话。 | `crates/core/src/duplexagent/stream/agent_stream_session_support.rs` | 0.1.0 |
+| 396 | duplexagent | `openjiuwen_core::duplexagent::stream::agent_stream_session_support::has_agent_events` | `函数` | 判断是否拥有智能体events。 | `crates/core/src/duplexagent/stream/agent_stream_session_support.rs` | 0.1.0 |
+| 397 | duplexagent | `openjiuwen_core::duplexagent::stream::agent_stream_session_support::has_output_stream` | `函数` | 判断是否拥有输出流。 | `crates/core/src/duplexagent/stream/agent_stream_session_support.rs` | 0.1.0 |
+| 398 | duplexagent | `openjiuwen_core::duplexagent::stream::agent_stream_session_support::should_stream_model` | `函数` | should流模型。 | `crates/core/src/duplexagent/stream/agent_stream_session_support.rs` | 0.1.0 |
+| 399 | duplexagent | `openjiuwen_core::duplexagent::stream::agent_stream_session_support::write_agent_stream_event` | `函数` | write智能体流事件。 | `crates/core/src/duplexagent/stream/agent_stream_session_support.rs` | 0.1.0 |
+| 400 | duplexagent | `openjiuwen_core::duplexagent::stream::AgentStreamEvent` | `结构体` | 智能体流事件结构体。 | `crates/core/src/duplexagent/stream/agent_stream_event.rs` | 0.1.0 |
+| 401 | duplexagent | `openjiuwen_core::duplexagent::stream::AgentStreamEventEmitter` | `结构体` | 智能体流事件emitter结构体。 | `crates/core/src/duplexagent/stream/agent_stream_event_emitter.rs` | 0.1.0 |
+| 402 | duplexagent | `openjiuwen_core::duplexagent::stream::AgentStreamEventType` | `枚举` | 智能体流事件类型枚举。 | `crates/core/src/duplexagent/stream/agent_stream_event_type.rs` | 0.1.0 |
+| 403 | duplexagent | `openjiuwen_core::duplexagent::ua::commit_ta_pair` | `函数` | committapair。 | `crates/core/src/duplexagent/react/reactloop/react_context_write_support.rs` | 0.1.0 |
+| 404 | duplexagent | `openjiuwen_core::duplexagent::DuplexAgentStream` | `结构体` | duplex智能体流结构体。 | `crates/core/src/duplexagent/duplex_agent_stream.rs` | 0.1.0 |
+| 405 | duplexagent | `openjiuwen_core::duplexagent::DuplexAsyncDelegationHandoff` | `结构体` | duplexasyncdelegationhandoff结构体。 | `crates/core/src/duplexagent/duplex_async_delegation_handoff.rs` | 0.1.0 |
+| 406 | duplexagent | `openjiuwen_core::duplexagent::StreamFrame` | `枚举` | 流frame枚举。 | `crates/core/src/duplexagent/duplex_controller.rs` | 0.1.0 |
+| 407 | duplexagent | `openjiuwen_core::duplexagent::DuplexDelegationSession` | `结构体` | duplexdelegation会话结构体。 | `crates/core/src/duplexagent/duplex_delegation_session.rs` | 0.1.0 |
+| 408 | duplexagent | `openjiuwen_core::duplexagent::DuplexGatedToolKeys` | `结构体` | duplexgated工具keys结构体。 | `crates/core/src/duplexagent/duplex_gated_tool_keys.rs` | 0.1.0 |
+| 409 | duplexagent | `openjiuwen_core::duplexagent::DuplexReActAgent` | `结构体` | duplexreact智能体结构体。 | `crates/core/src/duplexagent/duplex_react_agent.rs` | 0.1.0 |
+| 410 | graph | `openjiuwen_core::graph::Router` | `类型别名` | router类型别名。 | `crates/core/src/graph/executable.rs` | 0.1.0 |
+| 411 | graph | `openjiuwen_core::graph::EdgeSource` | `枚举` | 边source枚举。 | `crates/core/src/graph/graph.rs` | 0.1.0 |
+| 412 | graph | `openjiuwen_core::graph::ComponentAbility` | `枚举` | 组件ability枚举。 | `crates/core/src/graph/io.rs` | 0.1.0 |
+| 413 | graph | `openjiuwen_core::graph::MAX_RECURSIVE_LIMIT` | `常量` | maxrecursivelimit常量。 | `crates/core/src/graph/pregel/constants.rs` | 0.1.0 |
+| 414 | graph | `openjiuwen_core::graph::DrawableBranchRouter` | `结构体` | drawablebranchrouter结构体。 | `crates/core/src/graph/pregel/router.rs` | 0.1.0 |
+| 415 | graph | `openjiuwen_core::graph::Selector` | `trait` | selectortrait。 | `crates/core/src/graph/pregel/router.rs` | 0.1.0 |
+| 416 | memory | `openjiuwen_core::memory::dreaming::BusyChecker` | `类型别名` | busychecker类型别名。 | `crates/core/src/memory/dreaming/orchestrator.rs` | 0.1.0 |
+| 417 | memory | `openjiuwen_core::memory::dreaming::DreamingHealth` | `结构体` | dreaminghealth结构体。 | `crates/core/src/memory/dreaming/orchestrator.rs` | 0.1.0 |
+| 418 | memory | `openjiuwen_core::memory::dreaming::DreamingOrchestrator` | `结构体` | dreamingorchestrator结构体。 | `crates/core/src/memory/dreaming/orchestrator.rs` | 0.1.0 |
+| 419 | memory | `openjiuwen_core::memory::dreaming::SweepFn` | `类型别名` | sweepfn类型别名。 | `crates/core/src/memory/dreaming/orchestrator.rs` | 0.1.0 |
+| 420 | memory | `openjiuwen_core::memory::dreaming::DEFAULT_NAME` | `常量` | defaultname常量。 | `crates/core/src/memory/dreaming/orchestrator.rs` | 0.1.0 |
+| 421 | memory | `openjiuwen_core::memory::dreaming::INITIAL_DELAY_SECONDS` | `常量` | initialdelayseconds常量。 | `crates/core/src/memory/dreaming/orchestrator.rs` | 0.1.0 |
+| 422 | memory | `openjiuwen_core::memory::dreaming::MIN_INTERVAL_SECONDS` | `常量` | minintervalseconds常量。 | `crates/core/src/memory/dreaming/orchestrator.rs` | 0.1.0 |
+| 423 | memory | `openjiuwen_core::memory::errors::kv_store_error` | `函数` | kv存储错误。 | `crates/core/src/memory/errors.rs` | 0.1.0 |
+| 424 | memory | `openjiuwen_core::memory::external::HttpMemoryProvider` | `结构体` | base_url 是接口前缀，调用时追加 /search、/sync 或 /tool。 | `crates/core/src/memory/external/http_provider.rs` | 0.1.0 |
+| 425 | memory | `openjiuwen_core::memory::external::InMemoryMemoryProvider` | `结构体` | 与 HTTP、插件 provider 使用同一套 [MemoryProvider] 生命周期。 | `crates/core/src/memory/external/in_memory_provider.rs` | 0.1.0 |
+| 426 | memory | `openjiuwen_core::memory::external::PluginMemoryProvider` | `结构体` | 持有插件句柄和动态库生命周期，并缓存注册时就能读取的工具定义。 | `crates/core/src/memory/external/plugin_provider.rs` | 0.1.0 |
+| 427 | memory | `openjiuwen_core::memory::external::HttpMem0Client` | `结构体` | httpmem0客户端结构体。 | `crates/core/src/memory/external/mem0_client.rs` | 0.1.0 |
+| 428 | memory | `openjiuwen_core::memory::external::Mem0Client` | `trait` | mem0客户端trait。 | `crates/core/src/memory/external/mem0_client.rs` | 0.1.0 |
+| 429 | memory | `openjiuwen_core::memory::external::Mem0MemoryProvider` | `结构体` | mem0记忆提供者结构体。 | `crates/core/src/memory/external/mem0_provider.rs` | 0.1.0 |
+| 430 | memory | `openjiuwen_core::memory::external::OpenJiuwenMemoryProvider` | `结构体` | openjiuwen记忆提供者结构体。 | `crates/core/src/memory/external/openjiuwen_memory_provider.rs` | 0.1.0 |
+| 431 | memory | `openjiuwen_core::memory::external::MemoryProvider` | `trait` | 记忆提供者trait。 | `crates/core/src/memory/external/provider.rs` | 0.1.0 |
+| 432 | memory | `openjiuwen_core::memory::external::ProviderCallContext` | `结构体` | 提供者call上下文结构体。 | `crates/core/src/memory/external/provider.rs` | 0.1.0 |
+| 433 | memory | `openjiuwen_core::memory::external::SystemPromptBlock` | `枚举` | system提示词block枚举。 | `crates/core/src/memory/external/provider.rs` | 0.1.0 |
+| 434 | memory | `openjiuwen_core::memory::graph::default_strategy` | `函数` | defaultstrategy。 | `crates/core/src/memory/graph/config.rs` | 0.1.0 |
+| 435 | memory | `openjiuwen_core::memory::graph::AddMemStrategy` | `结构体` | 添加memstrategy结构体。 | `crates/core/src/memory/graph/config.rs` | 0.1.0 |
+| 436 | memory | `openjiuwen_core::memory::graph::BaseStrategy` | `结构体` | basestrategy结构体。 | `crates/core/src/memory/graph/config.rs` | 0.1.0 |
+| 437 | memory | `openjiuwen_core::memory::graph::EpisodeRetrievalStrategy` | `结构体` | episoderetrievalstrategy结构体。 | `crates/core/src/memory/graph/config.rs` | 0.1.0 |
+| 438 | memory | `openjiuwen_core::memory::graph::EpisodeType` | `枚举` | episode类型枚举。 | `crates/core/src/memory/graph/config.rs` | 0.1.0 |
+| 439 | memory | `openjiuwen_core::memory::graph::RetrievalStrategy` | `结构体` | retrievalstrategy结构体。 | `crates/core/src/memory/graph/config.rs` | 0.1.0 |
+| 440 | memory | `openjiuwen_core::memory::graph::SearchConfig` | `结构体` | 检索配置结构体。 | `crates/core/src/memory/graph/config.rs` | 0.1.0 |
+| 441 | memory | `openjiuwen_core::memory::graph::LanguageStrings` | `结构体` | languagestrings结构体。 | `crates/core/src/memory/graph/extraction/base.rs` | 0.1.0 |
+| 442 | memory | `openjiuwen_core::memory::graph::LanguageTable` | `结构体` | languagetable结构体。 | `crates/core/src/memory/graph/extraction/base.rs` | 0.1.0 |
+| 443 | memory | `openjiuwen_core::memory::graph::EntityDef` | `结构体` | entitydef结构体。 | `crates/core/src/memory/graph/extraction/entity_type_definition.rs` | 0.1.0 |
+| 444 | memory | `openjiuwen_core::memory::graph::RelationDef` | `结构体` | relationdef结构体。 | `crates/core/src/memory/graph/extraction/entity_type_definition.rs` | 0.1.0 |
+| 445 | memory | `openjiuwen_core::memory::graph::EntityDeclaration` | `结构体` | entitydeclaration结构体。 | `crates/core/src/memory/graph/extraction/extraction_models.rs` | 0.1.0 |
+| 446 | memory | `openjiuwen_core::memory::graph::ensure_list` | `函数` | ensurelist。 | `crates/core/src/memory/graph/extraction/parse_response.rs` | 0.1.0 |
+| 447 | memory | `openjiuwen_core::memory::graph::parse_json` | `函数` | 解析json。 | `crates/core/src/memory/graph/extraction/parse_response.rs` | 0.1.0 |
+| 448 | memory | `openjiuwen_core::memory::graph::ensure_valid_language` | `函数` | ensurevalidlanguage。 | `crates/core/src/memory/graph/extraction/prompts/entity_extraction_base.rs` | 0.1.0 |
+| 449 | memory | `openjiuwen_core::memory::graph::format_existing_entities` | `函数` | formatexistingentities。 | `crates/core/src/memory/graph/extraction/prompts/entity_extraction_base.rs` | 0.1.0 |
+| 450 | memory | `openjiuwen_core::memory::graph::format_existing_relations` | `函数` | formatexistingrelations。 | `crates/core/src/memory/graph/extraction/prompts/entity_extraction_base.rs` | 0.1.0 |
+| 451 | memory | `openjiuwen_core::memory::graph::format_relation_definitions` | `函数` | formatrelationdefinitions。 | `crates/core/src/memory/graph/extraction/prompts/entity_extraction_base.rs` | 0.1.0 |
+| 452 | memory | `openjiuwen_core::memory::graph::format_schema_info` | `函数` | formatschemainfo。 | `crates/core/src/memory/graph/extraction/prompts/entity_extraction_base.rs` | 0.1.0 |
+| 453 | memory | `openjiuwen_core::memory::graph::format_source_description` | `函数` | formatsourcedescription。 | `crates/core/src/memory/graph/extraction/prompts/entity_extraction_base.rs` | 0.1.0 |
+| 454 | memory | `openjiuwen_core::memory::graph::get_formatting_kwargs` | `函数` | 获取formattingkwargs。 | `crates/core/src/memory/graph/extraction/prompts/entity_extraction_base.rs` | 0.1.0 |
+| 455 | memory | `openjiuwen_core::memory::graph::language_table` | `函数` | languagetable。 | `crates/core/src/memory/graph/extraction/prompts/entity_extraction_base.rs` | 0.1.0 |
+| 456 | memory | `openjiuwen_core::memory::graph::PromptManager` | `结构体` | 提示词管理器结构体。 | `crates/core/src/memory/graph/extraction/prompts/manager.rs` | 0.1.0 |
+| 457 | memory | `openjiuwen_core::memory::graph::GraphMemory` | `结构体` | 图记忆结构体。 | `crates/core/src/memory/graph/graph_memory/base.rs` | 0.1.0 |
+| 458 | memory | `openjiuwen_core::memory::graph::GraphMemoryConfig` | `结构体` | 图记忆配置结构体。 | `crates/core/src/memory/graph/graph_memory/base.rs` | 0.1.0 |
+| 459 | memory | `openjiuwen_core::memory::lite::coding_memory_tools::init_memory_manager_async` | `函数` | init记忆管理器async。 | `crates/core/src/memory/lite/coding_memory_tools.rs` | 0.1.0 |
+| 460 | memory | `openjiuwen_core::memory::lite::memory_tools::init_memory_manager_async` | `函数` | init记忆管理器async。 | `crates/core/src/memory/lite/memory_tools.rs` | 0.1.0 |
+| 461 | memory | `openjiuwen_core::memory::lite::CodingMemoryToolContext` | `结构体` | coding记忆工具上下文结构体。 | `crates/core/src/memory/lite/coding_memory_tool_context.rs` | 0.1.0 |
+| 462 | memory | `openjiuwen_core::memory::lite::validate_coding_memory_path` | `函数` | 校验coding记忆path。 | `crates/core/src/memory/lite/coding_memory_tool_ops.rs` | 0.1.0 |
+| 463 | memory | `openjiuwen_core::memory::lite::MAX_INDEX_LINES` | `常量` | max索引lines常量。 | `crates/core/src/memory/lite/coding_memory_tool_ops.rs` | 0.1.0 |
+| 464 | memory | `openjiuwen_core::memory::lite::is_memory_enabled` | `函数` | 判断记忆enabled是否成立。 | `crates/core/src/memory/lite/config.rs` | 0.1.0 |
+| 465 | memory | `openjiuwen_core::memory::lite::CacheSettings` | `结构体` | cachesettings结构体。 | `crates/core/src/memory/lite/config.rs` | 0.1.0 |
+| 466 | memory | `openjiuwen_core::memory::lite::ChunkingSettings` | `结构体` | chunkingsettings结构体。 | `crates/core/src/memory/lite/config.rs` | 0.1.0 |
+| 467 | memory | `openjiuwen_core::memory::lite::HybridSettings` | `结构体` | hybridsettings结构体。 | `crates/core/src/memory/lite/config.rs` | 0.1.0 |
+| 468 | memory | `openjiuwen_core::memory::lite::MemorySettings` | `结构体` | 记忆settings结构体。 | `crates/core/src/memory/lite/config.rs` | 0.1.0 |
+| 469 | memory | `openjiuwen_core::memory::lite::QuerySettings` | `结构体` | querysettings结构体。 | `crates/core/src/memory/lite/config.rs` | 0.1.0 |
+| 470 | memory | `openjiuwen_core::memory::lite::StoreSettings` | `结构体` | 存储settings结构体。 | `crates/core/src/memory/lite/config.rs` | 0.1.0 |
+| 471 | memory | `openjiuwen_core::memory::lite::StoreToggle` | `结构体` | 存储toggle结构体。 | `crates/core/src/memory/lite/config.rs` | 0.1.0 |
+| 472 | memory | `openjiuwen_core::memory::lite::SyncSettings` | `结构体` | syncsettings结构体。 | `crates/core/src/memory/lite/config.rs` | 0.1.0 |
+| 473 | memory | `openjiuwen_core::memory::lite::WriteMode` | `枚举` | write模式枚举。 | `crates/core/src/memory/lite/conflict_types.rs` | 0.1.0 |
+| 474 | memory | `openjiuwen_core::memory::lite::WriteResult` | `结构体` | write结果结构体。 | `crates/core/src/memory/lite/conflict_types.rs` | 0.1.0 |
+| 475 | memory | `openjiuwen_core::memory::lite::resolve_embedding_config_from_env` | `函数` | resolveembedding配置fromenv。 | `crates/core/src/memory/lite/embeddings.rs` | 0.1.0 |
+| 476 | memory | `openjiuwen_core::memory::lite::EmbeddingProvider` | `trait` | embedding提供者trait。 | `crates/core/src/memory/lite/embeddings.rs` | 0.1.0 |
+| 477 | memory | `openjiuwen_core::memory::lite::OpenAICompatibleEmbeddingProvider` | `结构体` | openaicompatibleembedding提供者结构体。 | `crates/core/src/memory/lite/embeddings.rs` | 0.1.0 |
+| 478 | memory | `openjiuwen_core::memory::lite::enrich_frontmatter` | `函数` | enrichfrontmatter。 | `crates/core/src/memory/lite/frontmatter.rs` | 0.1.0 |
+| 479 | memory | `openjiuwen_core::memory::lite::parse_frontmatter` | `函数` | 解析frontmatter。 | `crates/core/src/memory/lite/frontmatter.rs` | 0.1.0 |
+| 480 | memory | `openjiuwen_core::memory::lite::rebuild_content_with_frontmatter` | `函数` | rebuildcontentwithfrontmatter。 | `crates/core/src/memory/lite/frontmatter.rs` | 0.1.0 |
+| 481 | memory | `openjiuwen_core::memory::lite::validate_frontmatter` | `函数` | 校验frontmatter。 | `crates/core/src/memory/lite/frontmatter.rs` | 0.1.0 |
+| 482 | memory | `openjiuwen_core::memory::lite::Frontmatter` | `类型别名` | frontmatter类型别名。 | `crates/core/src/memory/lite/frontmatter.rs` | 0.1.0 |
+| 483 | memory | `openjiuwen_core::memory::lite::MemoryIndexManager` | `结构体` | 记忆索引管理器结构体。 | `crates/core/src/memory/lite/manager.rs` | 0.1.0 |
+| 484 | memory | `openjiuwen_core::memory::lite::MemoryManagerCache` | `结构体` | 记忆管理器cache结构体。 | `crates/core/src/memory/lite/manager.rs` | 0.1.0 |
+| 485 | memory | `openjiuwen_core::memory::lite::MemoryManagerParams` | `结构体` | 记忆管理器params结构体。 | `crates/core/src/memory/lite/manager.rs` | 0.1.0 |
+| 486 | memory | `openjiuwen_core::memory::lite::SearchOptions` | `结构体` | 检索options结构体。 | `crates/core/src/memory/lite/manager.rs` | 0.1.0 |
+| 487 | memory | `openjiuwen_core::memory::lite::SearchResult` | `结构体` | 检索结果结构体。 | `crates/core/src/memory/lite/manager.rs` | 0.1.0 |
+| 488 | memory | `openjiuwen_core::memory::lite::MemoryToolContext` | `类型别名` | 记忆工具上下文类型别名。 | `crates/core/src/memory/lite/memory_tool_context.rs` | 0.1.0 |
+| 489 | memory | `openjiuwen_core::memory::lite::LiteMemoryToolContextBase` | `结构体` | lite记忆工具上下文base结构体。 | `crates/core/src/memory/lite/memory_tool_context_base.rs` | 0.1.0 |
+| 490 | memory | `openjiuwen_core::memory::lite::validate_memory_path` | `函数` | 校验记忆path。 | `crates/core/src/memory/lite/memory_tool_ops.rs` | 0.1.0 |
+| 491 | memory | `openjiuwen_core::memory::lite::MemoryChunk` | `结构体` | 记忆chunk结构体。 | `crates/core/src/memory/lite/types.rs` | 0.1.0 |
+| 492 | memory | `openjiuwen_core::memory::lite::WorkspaceView` | `trait` | workspaceviewtrait。 | `crates/core/src/memory/lite/workspace_view.rs` | 0.1.0 |
+| 493 | memory | `openjiuwen_core::memory::long_term::AesStorageCodec` | `结构体` | aesstoragecodec结构体。 | `crates/core/src/memory/long_term/codec/aes_storage_codec.rs` | 0.1.0 |
+| 494 | memory | `openjiuwen_core::memory::long_term::DistributedLock` | `结构体` | distributedlock结构体。 | `crates/core/src/memory/long_term/common/distributed_lock.rs` | 0.1.0 |
+| 495 | memory | `openjiuwen_core::memory::long_term::MemoryEngineConfig` | `结构体` | 记忆engine配置结构体。 | `crates/core/src/memory/long_term/config.rs` | 0.1.0 |
+| 496 | memory | `openjiuwen_core::memory::long_term::MemoryScopeConfig` | `结构体` | 记忆作用域配置结构体。 | `crates/core/src/memory/long_term/config.rs` | 0.1.0 |
+| 497 | memory | `openjiuwen_core::memory::long_term::FragmentMemoryManager` | `结构体` | fragment记忆管理器结构体。 | `crates/core/src/memory/long_term/manage/index/fragment_memory_manager.rs` | 0.1.0 |
+| 498 | memory | `openjiuwen_core::memory::long_term::SummaryManager` | `结构体` | summary管理器结构体。 | `crates/core/src/memory/long_term/manage/index/summary_manager.rs` | 0.1.0 |
+| 499 | memory | `openjiuwen_core::memory::long_term::VariableManager` | `结构体` | variable管理器结构体。 | `crates/core/src/memory/long_term/manage/index/variable_manager.rs` | 0.1.0 |
+| 500 | memory | `openjiuwen_core::memory::long_term::WriteManager` | `结构体` | write管理器结构体。 | `crates/core/src/memory/long_term/manage/index/write_manager.rs` | 0.1.0 |
+| 501 | memory | `openjiuwen_core::memory::long_term::DataIdManager` | `结构体` | dataid管理器结构体。 | `crates/core/src/memory/long_term/manage/mem_model/data_id_manager.rs` | 0.1.0 |
+| 502 | memory | `openjiuwen_core::memory::long_term::create_tables` | `函数` | 创建tables。 | `crates/core/src/memory/long_term/manage/mem_model/db_model.rs` | 0.1.0 |
+| 503 | memory | `openjiuwen_core::memory::long_term::BaseMemoryUnit` | `枚举` | base记忆unit枚举。 | `crates/core/src/memory/long_term/manage/mem_model/memory_unit.rs` | 0.1.0 |
+| 504 | memory | `openjiuwen_core::memory::long_term::FragmentMemoryUnit` | `结构体` | fragment记忆unit结构体。 | `crates/core/src/memory/long_term/manage/mem_model/memory_unit.rs` | 0.1.0 |
+| 505 | memory | `openjiuwen_core::memory::long_term::SummaryUnit` | `结构体` | summaryunit结构体。 | `crates/core/src/memory/long_term/manage/mem_model/memory_unit.rs` | 0.1.0 |
+| 506 | memory | `openjiuwen_core::memory::long_term::VariableUnit` | `结构体` | variableunit结构体。 | `crates/core/src/memory/long_term/manage/mem_model/memory_unit.rs` | 0.1.0 |
+| 507 | memory | `openjiuwen_core::memory::long_term::MessageManager` | `结构体` | 消息管理器结构体。 | `crates/core/src/memory/long_term/manage/mem_model/message_manager.rs` | 0.1.0 |
+| 508 | memory | `openjiuwen_core::memory::long_term::KvScopeUserMappingManager` | `结构体` | kv作用域用户mapping管理器结构体。 | `crates/core/src/memory/long_term/manage/mem_model/scope_user_mapping_manager.rs` | 0.1.0 |
+| 509 | memory | `openjiuwen_core::memory::long_term::ScopeUserMappingManager` | `结构体` | 作用域用户mapping管理器结构体。 | `crates/core/src/memory/long_term/manage/mem_model/scope_user_mapping_manager.rs` | 0.1.0 |
+| 510 | memory | `openjiuwen_core::memory::long_term::SqlDbStore` | `结构体` | sqldb存储结构体。 | `crates/core/src/memory/long_term/manage/mem_model/sql_db_store.rs` | 0.1.0 |
+| 511 | memory | `openjiuwen_core::memory::long_term::SqlMessageStore` | `结构体` | sql消息存储结构体。 | `crates/core/src/memory/long_term/manage/mem_model/sql_message_store.rs` | 0.1.0 |
+| 512 | memory | `openjiuwen_core::memory::long_term::SearchManager` | `结构体` | 检索管理器结构体。 | `crates/core/src/memory/long_term/manage/search/search_manager.rs` | 0.1.0 |
+| 513 | memory | `openjiuwen_core::memory::long_term::SearchParams` | `结构体` | 检索params结构体。 | `crates/core/src/memory/long_term/manage/search/search_manager.rs` | 0.1.0 |
+| 514 | memory | `openjiuwen_core::memory::long_term::Generator` | `结构体` | generator结构体。 | `crates/core/src/memory/long_term/process/extract/generation.rs` | 0.1.0 |
+| 515 | memory | `openjiuwen_core::memory::long_term::PromptApplier` | `结构体` | 提示词applier结构体。 | `crates/core/src/memory/long_term/prompts/prompt_applier.rs` | 0.1.0 |
+| 516 | memory | `openjiuwen_core::memory::long_term::MemoryEvent` | `枚举` | 记忆事件枚举。 | `crates/core/src/memory/memory_events.rs` | 0.1.0 |
+| 517 | memory | `openjiuwen_core::memory::long_term::MemoryEventPayload` | `类型别名` | 记忆事件payload类型别名。 | `crates/core/src/memory/memory_events.rs` | 0.1.0 |
+| 518 | memory | `openjiuwen_core::memory::long_term::MemoryEventSink` | `trait` | 记忆事件sinktrait。 | `crates/core/src/memory/memory_events.rs` | 0.1.0 |
+| 519 | memory | `openjiuwen_core::memory::long_term::parse_memtype_from_idx_name` | `函数` | 解析memtypefromidxname。 | `crates/core/src/memory/long_term/common/memory_naming.rs` | 0.1.0 |
+| 520 | memory | `openjiuwen_core::memory::long_term::AgentMemoryConfig` | `结构体` | 智能体记忆配置结构体。 | `crates/core/src/memory/long_term_memory_contract.rs` | 0.1.0 |
+| 521 | memory | `openjiuwen_core::memory::long_term::MemoryType` | `枚举` | 记忆类型枚举。 | `crates/core/src/memory/long_term_memory_contract.rs` | 0.1.0 |
+| 522 | memory | `openjiuwen_core::memory::long_term::OperationType` | `枚举` | operation类型枚举。 | `crates/core/src/memory/long_term/manage/mem_model/memory_unit.rs` | 0.1.0 |
+| 523 | memory | `openjiuwen_core::memory::long_term::SupportMemoryType` | `枚举` | support记忆类型枚举。 | `crates/core/src/memory/long_term/manage/mem_model/memory_unit.rs` | 0.1.0 |
+| 524 | memory | `openjiuwen_core::memory::long_term::MemUpdateChecker` | `结构体` | mem更新checker结构体。 | `crates/core/src/memory/long_term/manage/update/mem_update_checker.rs` | 0.1.0 |
+| 525 | memory | `openjiuwen_core::memory::long_term::MemoryStatus` | `枚举` | 记忆status枚举。 | `crates/core/src/memory/long_term/manage/update/mem_update_checker.rs` | 0.1.0 |
+| 526 | memory | `openjiuwen_core::memory::long_term::ExtractMemoryParams` | `结构体` | extract记忆params结构体。 | `crates/core/src/memory/long_term/process/extract/extract_params.rs` | 0.1.0 |
+| 527 | memory | `openjiuwen_core::memory::long_term::MemoryOperationParams` | `结构体` | 记忆operationparams结构体。 | `crates/core/src/memory/long_term/process/extract/extract_params.rs` | 0.1.0 |
+| 528 | memory | `openjiuwen_core::memory::long_term::LongTermMemoryExtractor` | `结构体` | longterm记忆extractor结构体。 | `crates/core/src/memory/long_term/process/extract/long_term_memory_extractor.rs` | 0.1.0 |
+| 529 | memory | `openjiuwen_core::memory::long_term::MemoryAnalyzer` | `结构体` | 记忆analyzer结构体。 | `crates/core/src/memory/long_term/process/extract/memory_analyzer.rs` | 0.1.0 |
+| 530 | memory | `openjiuwen_core::memory::long_term::VariableResult` | `结构体` | variable结果结构体。 | `crates/core/src/memory/long_term/process/extract/memory_analyzer.rs` | 0.1.0 |
+| 531 | memory | `openjiuwen_core::memory::long_term::SCOPE_CONFIG_KEY` | `常量` | 作用域配置key常量。 | `crates/core/src/memory/long_term/mod.rs` | 0.1.0 |
+| 532 | memory | `openjiuwen_core::memory::long_term::ScopeEmbeddingFactory` | `类型别名` | 作用域embedding工厂类型别名。 | `crates/core/src/memory/long_term/mod.rs` | 0.1.0 |
+| 533 | memory | `openjiuwen_core::memory::long_term::AddMemResult` | `结构体` | 添加mem结果结构体。 | `crates/core/src/memory/long_term/mod.rs` | 0.1.0 |
+| 534 | memory | `openjiuwen_core::memory::long_term::UserMemPageRequest` | `结构体` | 用户mempage请求结构体。 | `crates/core/src/memory/long_term/mod.rs` | 0.1.0 |
+| 535 | memory | `openjiuwen_core::memory::long_term::LongTermMemory` | `结构体` | longterm记忆结构体。 | `crates/core/src/memory/long_term/mod.rs` | 0.1.0 |
+| 536 | memory | `openjiuwen_core::memory::long_term::LongTermMemoryBuilder` | `结构体` | longterm记忆构建器结构体。 | `crates/core/src/memory/long_term/mod.rs` | 0.1.0 |
+| 537 | memory | `openjiuwen_core::memory::long_term::kv_store` | `函数` | /// 设置引擎使用的键值存储。 | `crates/core/src/memory/long_term/mod.rs` | 0.1.0 |
+| 538 | memory | `openjiuwen_core::memory::long_term::builder` | `函数` | /// 创建与后端无关的 builder，用于构造可直接使用的记忆引擎。 | `crates/core/src/memory/long_term/mod.rs` | 0.1.0 |
+| 539 | memory | `openjiuwen_core::memory::long_term_memory_contract::LONG_TERM_MEMORY_DEFAULT_VALUE` | `常量` | longterm记忆defaultvalue常量。 | `crates/core/src/memory/long_term_memory_contract.rs` | 0.1.0 |
+| 540 | memory | `openjiuwen_core::memory::long_term_memory_contract::MemoryType` | `枚举` | 记忆类型枚举。 | `crates/core/src/memory/long_term_memory_contract.rs` | 0.1.0 |
+| 541 | memory | `openjiuwen_core::memory::long_term_memory_contract::fn` | `常量` | fn常量。 | `crates/core/src/memory/long_term_memory_contract.rs` | 0.1.0 |
+| 542 | memory | `openjiuwen_core::memory::long_term_memory_contract::MemorySearchRequest` | `结构体` | 记忆检索请求结构体。 | `crates/core/src/memory/long_term_memory_contract.rs` | 0.1.0 |
+| 543 | memory | `openjiuwen_core::memory::memory_events::MemoryEventPayload` | `类型别名` | 记忆事件payload类型别名。 | `crates/core/src/memory/memory_events.rs` | 0.1.0 |
+| 544 | memory | `openjiuwen_core::memory::memory_events::events::MEMORY_ADDED` | `常量` | 记忆added常量。 | `crates/core/src/memory/memory_events.rs` | 0.1.0 |
+| 545 | memory | `openjiuwen_core::memory::memory_events::events::MEMORY_SEARCH_STARTED` | `常量` | 记忆检索started常量。 | `crates/core/src/memory/memory_events.rs` | 0.1.0 |
+| 546 | memory | `openjiuwen_core::memory::memory_events::events::MEMORY_SEARCH_FINISHED` | `常量` | 记忆检索finished常量。 | `crates/core/src/memory/memory_events.rs` | 0.1.0 |
+| 547 | memory | `openjiuwen_core::memory::memory_events::events::MEMORY_UPDATED` | `常量` | 记忆updated常量。 | `crates/core/src/memory/memory_events.rs` | 0.1.0 |
+| 548 | memory | `openjiuwen_core::memory::memory_events::events::MEMORY_DELETED` | `常量` | 记忆deleted常量。 | `crates/core/src/memory/memory_events.rs` | 0.1.0 |
+| 549 | memory | `openjiuwen_core::memory::memory_events::MemoryEvent` | `枚举` | 记忆事件枚举。 | `crates/core/src/memory/memory_events.rs` | 0.1.0 |
+| 550 | models | `openjiuwen_core::models::model_call_id_context::EXTRA_KEY` | `常量` | extrakey常量。 | `crates/core/src/models/model_call_id_context.rs` | 0.1.0 |
+| 551 | models | `openjiuwen_core::models::model_call_id_context::set` | `函数` | 设置。 | `crates/core/src/models/model_call_id_context.rs` | 0.1.0 |
+| 552 | models | `openjiuwen_core::models::model_call_id_context::get` | `函数` | 获取。 | `crates/core/src/models/model_call_id_context.rs` | 0.1.0 |
+| 553 | models | `openjiuwen_core::models::model_call_id_context::clear` | `函数` | clear。 | `crates/core/src/models/model_call_id_context.rs` | 0.1.0 |
+| 554 | models | `openjiuwen_core::models::model_call_id_context::new_id` | `函数` | 新建id。 | `crates/core/src/models/model_call_id_context.rs` | 0.1.0 |
+| 555 | models | `openjiuwen_core::models::model_call_id_context::bind` | `函数` | bind。 | `crates/core/src/models/model_call_id_context.rs` | 0.1.0 |
+| 556 | models | `openjiuwen_core::models::model_call_id_context::ensure_bound` | `函数` | ensurebound。 | `crates/core/src/models/model_call_id_context.rs` | 0.1.0 |
+| 557 | models | `openjiuwen_core::models::AssistantMessageChunk` | `结构体` | assistant消息chunk结构体。 | `crates/core/src/models/chunk.rs` | 0.1.0 |
+| 558 | models | `openjiuwen_core::models::AssistantMessage` | `结构体` | assistant消息结构体。 | `crates/core/src/models/message.rs` | 0.1.0 |
+| 559 | models | `openjiuwen_core::models::BaseMessage` | `结构体` | base消息结构体。 | `crates/core/src/models/message.rs` | 0.1.0 |
+| 560 | models | `openjiuwen_core::models::ToolMessage` | `结构体` | 工具消息结构体。 | `crates/core/src/models/message.rs` | 0.1.0 |
+| 561 | models | `openjiuwen_core::models::UserMessage` | `结构体` | 用户消息结构体。 | `crates/core/src/models/message.rs` | 0.1.0 |
+| 562 | models | `openjiuwen_core::models::ToolCall` | `结构体` | 工具call结构体。 | `crates/core/src/models/tool_call.rs` | 0.1.0 |
+| 563 | models | `openjiuwen_core::models::BaseModelInfo` | `结构体` | base模型info结构体。 | `crates/core/src/models/base_model_info.rs` | 0.1.0 |
+| 564 | models | `openjiuwen_core::models::Model` | `结构体` | 模型结构体。 | `crates/core/src/models/model.rs` | 0.1.0 |
+| 565 | models | `openjiuwen_core::models::ModelConfig` | `结构体` | 模型配置结构体。 | `crates/core/src/models/model_config.rs` | 0.1.0 |
+| 566 | models | `openjiuwen_core::models::ModelClientConfig` | `结构体` | 模型客户端配置结构体。 | `crates/core/src/models/model_request_config.rs` | 0.1.0 |
+| 567 | models | `openjiuwen_core::models::ModelRequestConfig` | `结构体` | 模型请求配置结构体。 | `crates/core/src/models/model_request_config.rs` | 0.1.0 |
+| 568 | models | `openjiuwen_core::models::ProviderType` | `枚举` | 提供者类型枚举。 | `crates/core/src/models/model_request_config.rs` | 0.1.0 |
+| 569 | models | `openjiuwen_core::models::get_factory` | `函数` | 获取工厂。 | `crates/core/src/models/model_clients/client.rs` | 0.1.0 |
+| 570 | models | `openjiuwen_core::models::register_factory` | `函数` | 注册工厂。 | `crates/core/src/models/model.rs` | 0.1.0 |
+| 571 | models | `openjiuwen_core::models::BaseModelClient` | `trait` | base模型客户端trait。 | `crates/core/src/models/model_clients/client.rs` | 0.1.0 |
+| 572 | models | `openjiuwen_core::models::ModelClientFactory` | `trait` | 模型客户端工厂trait。 | `crates/core/src/models/model_clients/client.rs` | 0.1.0 |
+| 573 | models | `openjiuwen_core::models::OpenAIModelClient` | `结构体` | openai模型客户端结构体。 | `crates/core/src/models/model_clients/openai_client.rs` | 0.1.0 |
+| 574 | models | `openjiuwen_core::models::clear_custom_models` | `函数` | clearcustommodels。 | `crates/core/src/models/model_clients/function_client.rs` | 0.1.0 |
+| 575 | models | `openjiuwen_core::models::register_custom_model` | `函数` | 注册custom模型。 | `crates/core/src/models/model_clients/function_client.rs` | 0.1.0 |
+| 576 | models | `openjiuwen_core::models::unregister_custom_model` | `函数` | unregistercustom模型。 | `crates/core/src/models/model_clients/function_client.rs` | 0.1.0 |
+| 577 | models | `openjiuwen_core::models::CancelOutcome` | `枚举` | canceloutcome枚举。 | `crates/core/src/models/model_clients/function_client.rs` | 0.1.0 |
+| 578 | models | `openjiuwen_core::models::CustomModelEvent` | `枚举` | custom模型事件枚举。 | `crates/core/src/models/model_clients/function_client.rs` | 0.1.0 |
+| 579 | models | `openjiuwen_core::models::CustomModelEventSink` | `类型别名` | custom模型事件sink类型别名。 | `crates/core/src/models/model_clients/function_client.rs` | 0.1.0 |
+| 580 | models | `openjiuwen_core::models::CustomModelHandler` | `trait` | custom模型处理器trait。 | `crates/core/src/models/model_clients/function_client.rs` | 0.1.0 |
+| 581 | models | `openjiuwen_core::models::CustomModelRequest` | `结构体` | custom模型请求结构体。 | `crates/core/src/models/model_clients/function_client.rs` | 0.1.0 |
+| 582 | models | `openjiuwen_core::models::log_before_request_ready` | `函数` | logbefore请求ready。 | `crates/core/src/models/model_clients/model_call_id_aware_inference_affinity_model_client.rs` | 0.1.0 |
+| 583 | models | `openjiuwen_core::models::JsonOutputParser` | `结构体` | json输出parser结构体。 | `crates/core/src/models/json_output_parser.rs` | 0.1.0 |
+| 584 | models | `openjiuwen_core::models::BaseOutputParser` | `trait` | base输出parsertrait。 | `crates/core/src/models/output_parser.rs` | 0.1.0 |
+| 585 | models | `openjiuwen_core::models::merge_maps` | `函数` | 合并maps。 | `crates/core/src/models/merge_utils.rs` | 0.1.0 |
+| 586 | models | `openjiuwen_core::models::merge_parser_content` | `函数` | 合并parsercontent。 | `crates/core/src/models/merge_utils.rs` | 0.1.0 |
+| 587 | models | `openjiuwen_core::models::PromptTemplate` | `结构体` | 提示词template结构体。 | `crates/core/src/models/prompt.rs` | 0.1.0 |
+| 588 | multi_agent | `openjiuwen_core::multi_agent::execution::events::TeamExecutionEventType` | `枚举` | 团队execution事件类型枚举。 | `crates/core/src/multi_agent/execution/events.rs` | 0.1.0 |
+| 589 | multi_agent | `openjiuwen_core::multi_agent::execution::observer::TeamExecutionObserver` | `trait` | 团队executionobservertrait。 | `crates/core/src/multi_agent/execution/observer.rs` | 0.1.0 |
+| 590 | multi_agent | `openjiuwen_core::multi_agent::execution::service::MAX_TEAM_TASKS` | `常量` | max团队tasks常量。 | `crates/core/src/multi_agent/execution/service.rs` | 0.1.0 |
+| 591 | multi_agent | `openjiuwen_core::multi_agent::execution::service::TeamRunner` | `trait` | 团队运行器trait。 | `crates/core/src/multi_agent/execution/service.rs` | 0.1.0 |
+| 592 | multi_agent | `openjiuwen_core::multi_agent::execution::service::TeamExecutionService` | `结构体` | 团队executionservice结构体。 | `crates/core/src/multi_agent/execution/service.rs` | 0.1.0 |
+| 593 | multi_agent | `openjiuwen_core::multi_agent::execution::service::new` | `函数` | 构造一个新实例。 | `crates/core/src/multi_agent/execution/service.rs` | 0.1.0 |
+| 594 | multi_agent | `openjiuwen_core::multi_agent::execution::service::GlobalTeamExecutionObserver` | `结构体` | global团队executionobserver结构体。 | `crates/core/src/multi_agent/execution/service.rs` | 0.1.0 |
+| 595 | multi_agent | `openjiuwen_core::multi_agent::execution::service::install_global_observer` | `函数` | installglobalobserver。 | `crates/core/src/multi_agent/execution/service.rs` | 0.1.0 |
+| 596 | multi_agent | `openjiuwen_core::multi_agent::execution::task::TeamExecutionStatus` | `枚举` | 团队executionstatus枚举。 | `crates/core/src/multi_agent/execution/task.rs` | 0.1.0 |
+| 597 | multi_agent | `openjiuwen_core::multi_agent::execution::task::is_terminal` | `函数` | 判断终态是否成立。 | `crates/core/src/multi_agent/execution/task.rs` | 0.1.0 |
+| 598 | multi_agent | `openjiuwen_core::multi_agent::execution::task::TeamExecutionErrorCode` | `枚举` | 团队execution错误code枚举。 | `crates/core/src/multi_agent/execution/task.rs` | 0.1.0 |
+| 599 | multi_agent | `openjiuwen_core::multi_agent::execution::task::as_str` | `函数` | asstr。 | `crates/core/src/multi_agent/execution/task.rs` | 0.1.0 |
+| 600 | multi_agent | `openjiuwen_core::multi_agent::execution::task::LatePolicy` | `枚举` | latepolicy枚举。 | `crates/core/src/multi_agent/execution/task.rs` | 0.1.0 |
+| 601 | multi_agent | `openjiuwen_core::multi_agent::execution::task::TeamStartRequest` | `结构体` | 团队start请求结构体。 | `crates/core/src/multi_agent/execution/task.rs` | 0.1.0 |
+| 602 | multi_agent | `openjiuwen_core::multi_agent::execution::task::new` | `函数` | 构造一个新实例。 | `crates/core/src/multi_agent/execution/task.rs` | 0.1.0 |
+| 603 | multi_agent | `openjiuwen_core::multi_agent::execution::task::TeamExecutionHandle` | `结构体` | 团队executionhandle结构体。 | `crates/core/src/multi_agent/execution/task.rs` | 0.1.0 |
+| 604 | multi_agent | `openjiuwen_core::multi_agent::execution::task::TeamExecutionSnapshot` | `结构体` | 团队executionsnapshot结构体。 | `crates/core/src/multi_agent/execution/task.rs` | 0.1.0 |
+| 605 | multi_agent | `openjiuwen_core::multi_agent::execution::TeamEventSink` | `trait` | 团队事件sinktrait。 | `crates/core/src/multi_agent/execution/events.rs` | 0.1.0 |
+| 606 | multi_agent | `openjiuwen_core::multi_agent::execution::TeamExecutionEvent` | `结构体` | 团队execution事件结构体。 | `crates/core/src/multi_agent/execution/events.rs` | 0.1.0 |
+| 607 | multi_agent | `openjiuwen_core::multi_agent::execution::TeamExecutionEventType` | `枚举` | 团队execution事件类型枚举。 | `crates/core/src/multi_agent/execution/events.rs` | 0.1.0 |
+| 608 | multi_agent | `openjiuwen_core::multi_agent::execution::set_team_execution_observer` | `函数` | 设置团队executionobserver。 | `crates/core/src/multi_agent/execution/observer.rs` | 0.1.0 |
+| 609 | multi_agent | `openjiuwen_core::multi_agent::execution::team_execution_observer` | `函数` | 团队executionobserver。 | `crates/core/src/multi_agent/execution/observer.rs` | 0.1.0 |
+| 610 | multi_agent | `openjiuwen_core::multi_agent::execution::TeamExecutionObserver` | `trait` | 团队executionobservertrait。 | `crates/core/src/multi_agent/execution/observer.rs` | 0.1.0 |
+| 611 | multi_agent | `openjiuwen_core::multi_agent::execution::install_global_observer` | `函数` | installglobalobserver。 | `crates/core/src/multi_agent/execution/service.rs` | 0.1.0 |
+| 612 | multi_agent | `openjiuwen_core::multi_agent::execution::GlobalTeamExecutionObserver` | `结构体` | global团队executionobserver结构体。 | `crates/core/src/multi_agent/execution/service.rs` | 0.1.0 |
+| 613 | multi_agent | `openjiuwen_core::multi_agent::execution::TeamExecutionService` | `结构体` | 团队executionservice结构体。 | `crates/core/src/multi_agent/execution/service.rs` | 0.1.0 |
+| 614 | multi_agent | `openjiuwen_core::multi_agent::execution::TeamRunner` | `trait` | 团队运行器trait。 | `crates/core/src/multi_agent/execution/service.rs` | 0.1.0 |
+| 615 | multi_agent | `openjiuwen_core::multi_agent::execution::MAX_TEAM_TASKS` | `常量` | max团队tasks常量。 | `crates/core/src/multi_agent/execution/service.rs` | 0.1.0 |
+| 616 | multi_agent | `openjiuwen_core::multi_agent::execution::LatePolicy` | `枚举` | latepolicy枚举。 | `crates/core/src/multi_agent/execution/task.rs` | 0.1.0 |
+| 617 | multi_agent | `openjiuwen_core::multi_agent::execution::TeamCancelReason` | `枚举` | 团队cancelreason枚举。 | `crates/core/src/multi_agent/execution/task.rs` | 0.1.0 |
+| 618 | multi_agent | `openjiuwen_core::multi_agent::execution::TeamExecutionErrorCode` | `枚举` | 团队execution错误code枚举。 | `crates/core/src/multi_agent/execution/task.rs` | 0.1.0 |
+| 619 | multi_agent | `openjiuwen_core::multi_agent::execution::TeamExecutionHandle` | `结构体` | 团队executionhandle结构体。 | `crates/core/src/multi_agent/execution/task.rs` | 0.1.0 |
+| 620 | multi_agent | `openjiuwen_core::multi_agent::execution::TeamExecutionSnapshot` | `结构体` | 团队executionsnapshot结构体。 | `crates/core/src/multi_agent/execution/task.rs` | 0.1.0 |
+| 621 | multi_agent | `openjiuwen_core::multi_agent::execution::TeamExecutionStatus` | `枚举` | 团队executionstatus枚举。 | `crates/core/src/multi_agent/execution/task.rs` | 0.1.0 |
+| 622 | multi_agent | `openjiuwen_core::multi_agent::execution::TeamStartRequest` | `结构体` | 团队start请求结构体。 | `crates/core/src/multi_agent/execution/task.rs` | 0.1.0 |
+| 623 | multi_agent | `openjiuwen_core::multi_agent::team_runtime::CommunicableAgent` | `结构体` | communicable智能体结构体。 | `crates/core/src/multi_agent/team_runtime/communicable_agent.rs` | 0.1.0 |
+| 624 | multi_agent | `openjiuwen_core::multi_agent::team_runtime::MessageEnvelope` | `结构体` | 消息envelope结构体。 | `crates/core/src/multi_agent/team_runtime/envelope.rs` | 0.1.0 |
+| 625 | multi_agent | `openjiuwen_core::multi_agent::team_runtime::MessageBus` | `结构体` | 消息bus结构体。 | `crates/core/src/multi_agent/team_runtime/message_bus.rs` | 0.1.0 |
+| 626 | multi_agent | `openjiuwen_core::multi_agent::team_runtime::MessageBusConfig` | `结构体` | 消息bus配置结构体。 | `crates/core/src/multi_agent/team_runtime/message_bus.rs` | 0.1.0 |
+| 627 | multi_agent | `openjiuwen_core::multi_agent::team_runtime::MessageRouter` | `结构体` | 消息router结构体。 | `crates/core/src/multi_agent/team_runtime/message_router.rs` | 0.1.0 |
+| 628 | multi_agent | `openjiuwen_core::multi_agent::team_runtime::SubscriptionManager` | `结构体` | subscription管理器结构体。 | `crates/core/src/multi_agent/team_runtime/subscription_manager.rs` | 0.1.0 |
+| 629 | multi_agent | `openjiuwen_core::multi_agent::team_runtime::RuntimeConfig` | `结构体` | runtime配置结构体。 | `crates/core/src/multi_agent/team_runtime/team_runtime.rs` | 0.1.0 |
+| 630 | multi_agent | `openjiuwen_core::multi_agent::team_runtime::TeamRuntime` | `结构体` | 自洽的多 agent 通信运行时（Python TeamRuntime）。 | `crates/core/src/multi_agent/team_runtime/team_runtime.rs` | 0.1.0 |
+| 631 | multi_agent | `openjiuwen_core::multi_agent::teams::hierarchical_msgbus::hierarchical_config` | `模块` | 公开子模块。 | `crates/core/src/multi_agent/teams/hierarchical_msgbus/mod.rs` | 0.1.0 |
+| 632 | multi_agent | `openjiuwen_core::multi_agent::teams::hierarchical_msgbus::hierarchical_team` | `模块` | 公开子模块。 | `crates/core/src/multi_agent/teams/hierarchical_msgbus/mod.rs` | 0.1.0 |
+| 633 | multi_agent | `openjiuwen_core::multi_agent::teams::hierarchical_msgbus::p2p_ability_manager` | `模块` | 公开子模块。 | `crates/core/src/multi_agent/teams/hierarchical_msgbus/mod.rs` | 0.1.0 |
+| 634 | multi_agent | `openjiuwen_core::multi_agent::teams::hierarchical_msgbus::supervisor_agent` | `模块` | 公开子模块。 | `crates/core/src/multi_agent/teams/hierarchical_msgbus/mod.rs` | 0.1.0 |
+| 635 | multi_agent | `openjiuwen_core::multi_agent::teams::hierarchical_msgbus::AgentRuntime` | `枚举` | 智能体runtime枚举。 | `crates/core/src/multi_agent/teams/hierarchical_msgbus/hierarchical_config.rs` | 0.1.0 |
+| 636 | multi_agent | `openjiuwen_core::multi_agent::teams::hierarchical_msgbus::HierarchicalTeamConfig` | `结构体` | hierarchical团队配置结构体。 | `crates/core/src/multi_agent/teams/hierarchical_msgbus/hierarchical_config.rs` | 0.1.0 |
+| 637 | multi_agent | `openjiuwen_core::multi_agent::teams::hierarchical_msgbus::HierarchicalTeam` | `结构体` | 消息总线式分层团队（Python HierarchicalTeam）。 | `crates/core/src/multi_agent/teams/hierarchical_msgbus/hierarchical_team.rs` | 0.1.0 |
+| 638 | multi_agent | `openjiuwen_core::multi_agent::teams::hierarchical_msgbus::P2PAbilityManager` | `结构体` | 监督者的能力管理器（Python P2PAbilityManager）。 | `crates/core/src/multi_agent/teams/hierarchical_msgbus/p2p_ability_manager.rs` | 0.1.0 |
+| 639 | multi_agent | `openjiuwen_core::multi_agent::teams::hierarchical_msgbus::SupervisorAgent` | `结构体` | 默认 LLM 驱动的监督者（Python SupervisorAgent）。 | `crates/core/src/multi_agent/teams/hierarchical_msgbus/supervisor_agent.rs` | 0.1.0 |
+| 640 | multi_agent | `openjiuwen_core::multi_agent::teams::hierarchical_msgbus::HierarchicalMsgbusTeam` | `类型别名` | Python 门面别名（teams/__init__.py 的 HierarchicalTeam as HierarchicalMsgbusTeam）：Rust 里是本体 [HierarchicalTeam] 的同名类型别名。 | `crates/core/src/multi_agent/teams/hierarchical_msgbus/mod.rs` | 0.1.0 |
+| 641 | multi_agent | `openjiuwen_core::multi_agent::teams::hierarchical_tools::hierarchical_config` | `模块` | 公开子模块。 | `crates/core/src/multi_agent/teams/hierarchical_tools/mod.rs` | 0.1.0 |
+| 642 | multi_agent | `openjiuwen_core::multi_agent::teams::hierarchical_tools::hierarchical_team` | `模块` | 公开子模块。 | `crates/core/src/multi_agent/teams/hierarchical_tools/mod.rs` | 0.1.0 |
+| 643 | multi_agent | `openjiuwen_core::multi_agent::teams::hierarchical_tools::HierarchicalTeamConfig` | `结构体` | hierarchical团队配置结构体。 | `crates/core/src/multi_agent/teams/hierarchical_msgbus/hierarchical_config.rs` | 0.1.0 |
+| 644 | multi_agent | `openjiuwen_core::multi_agent::teams::hierarchical_tools::HierarchicalTeam` | `结构体` | 消息总线式分层团队（Python HierarchicalTeam）。 | `crates/core/src/multi_agent/teams/hierarchical_msgbus/hierarchical_team.rs` | 0.1.0 |
+| 645 | multi_agent | `openjiuwen_core::multi_agent::teams::hierarchical_tools::HierarchicalToolsTeam` | `类型别名` | Python 门面里的别名（teams/__init__.py 的 HierarchicalToolsTeam）。 | `crates/core/src/multi_agent/teams/hierarchical_tools/mod.rs` | 0.1.0 |
+| 646 | multi_agent | `openjiuwen_core::multi_agent::teams::extract_handoff_signal` | `函数` | Python extract_handoff_signal(result, agent_session=None)：返回值里有转手 指令就给出 [HandoffSignal]，否则 None。 | `crates/core/src/multi_agent/teams/handoff/handoff_signal.rs` | 0.1.0 |
+| 647 | multi_agent | `openjiuwen_core::multi_agent::teams::extract_handoff_signal_from_state` | `函数` | [extract_handoff_signal] 的"状态手柄"形态（M18 新增，Python 无对应）： ContainerAgent 把会话**按值**递给目标 agent 的 invoke，交接后会话值已经 不在了，它只能事先取一个 [SessionState] 手柄回来读（见 session/session. | `crates/core/src/multi_agent/teams/handoff/handoff_signal.rs` | 0.1.0 |
+| 648 | multi_agent | `openjiuwen_core::multi_agent::teams::extract_interrupt_signal` | `函数` | Python extract_interrupt_signal(result=None, exc=None)：从 agent 的返回值 或异常里认出中断；不是中断就给 None。 | `crates/core/src/multi_agent/teams/handoff/interrupt.rs` | 0.1.0 |
+| 649 | multi_agent | `openjiuwen_core::multi_agent::teams::extract_interrupt_signal_from_error` | `函数` | [interrupt_from_error] 与 [extract_interrupt_signal] 的组合形态： M18 的 catch 点一行对应 Python 的 extract_interrupt_signal(exc=exc)。 | `crates/core/src/multi_agent/teams/handoff/interrupt.rs` | 0.1.0 |
+| 650 | multi_agent | `openjiuwen_core::multi_agent::teams::flush_team_session` | `函数` | Python flush_team_session(session)：中断后把团队会话的检查点刷下去。 | `crates/core/src/multi_agent/teams/handoff/interrupt.rs` | 0.1.0 |
+| 651 | multi_agent | `openjiuwen_core::multi_agent::teams::interrupt_from_error` | `函数` | 沿 BaseError 的 source() 链借出类型化的 [AgentInterrupt] （M17 定形；即 Python isinstance(exc, AgentInterrupt) 的 Rust 对应物）。 | `crates/core/src/multi_agent/teams/handoff/interrupt.rs` | 0.1.0 |
+| 652 | multi_agent | `openjiuwen_core::multi_agent::teams::ContainerAgent` | `结构体` | 驱动壳：把 HandoffTeam 投来的每一次转手都变成"调一次真 agent、回报一次协调器"。 | `crates/core/src/multi_agent/teams/handoff/container_agent.rs` | 0.1.0 |
+| 653 | multi_agent | `openjiuwen_core::multi_agent::teams::CoordinatorLookup` | `类型别名` | 会话 id → 该会话的协调器（Python coordinator_lookup 回调）。 | `crates/core/src/multi_agent/teams/handoff/container_agent.rs` | 0.1.0 |
+| 654 | multi_agent | `openjiuwen_core::multi_agent::teams::HandoffCompletion` | `结构体` | handoffcompletion结构体。 | `crates/core/src/multi_agent/teams/handoff/handoff_orchestrator.rs` | 0.1.0 |
+| 655 | multi_agent | `openjiuwen_core::multi_agent::teams::HandoffConfig` | `结构体` | handoff配置结构体。 | `crates/core/src/multi_agent/teams/handoff/handoff_config.rs` | 0.1.0 |
+| 656 | multi_agent | `openjiuwen_core::multi_agent::teams::HandoffOrchestrator` | `结构体` | 每会话的转手协调器（Python HandoffOrchestrator）。 | `crates/core/src/multi_agent/teams/handoff/handoff_orchestrator.rs` | 0.1.0 |
+| 657 | multi_agent | `openjiuwen_core::multi_agent::teams::HandoffOutcome` | `枚举` | handoffoutcome枚举。 | `crates/core/src/multi_agent/teams/handoff/handoff_orchestrator.rs` | 0.1.0 |
+| 658 | multi_agent | `openjiuwen_core::multi_agent::teams::HandoffRequest` | `结构体` | handoff请求结构体。 | `crates/core/src/multi_agent/teams/handoff/handoff_request.rs` | 0.1.0 |
+| 659 | multi_agent | `openjiuwen_core::multi_agent::teams::HandoffRoute` | `结构体` | handoffroute结构体。 | `crates/core/src/multi_agent/teams/handoff/handoff_config.rs` | 0.1.0 |
+| 660 | multi_agent | `openjiuwen_core::multi_agent::teams::HandoffSignal` | `结构体` | handoffsignal结构体。 | `crates/core/src/multi_agent/teams/handoff/handoff_signal.rs` | 0.1.0 |
+| 661 | multi_agent | `openjiuwen_core::multi_agent::teams::HandoffTeam` | `结构体` | 转手团队（Python HandoffTeam）。 | `crates/core/src/multi_agent/teams/handoff/handoff_team.rs` | 0.1.0 |
+| 662 | multi_agent | `openjiuwen_core::multi_agent::teams::HandoffTeamConfig` | `结构体` | handoff团队配置结构体。 | `crates/core/src/multi_agent/teams/handoff/handoff_config.rs` | 0.1.0 |
+| 663 | multi_agent | `openjiuwen_core::multi_agent::teams::HandoffTool` | `结构体` | 转手工具：调用它即向 target_id 交出控制权（Python HandoffTool）。 | `crates/core/src/multi_agent/teams/handoff/handoff_tool.rs` | 0.1.0 |
+| 664 | multi_agent | `openjiuwen_core::multi_agent::teams::TeamInterruptSignal` | `结构体` | 团队interruptsignal结构体。 | `crates/core/src/multi_agent/teams/handoff/interrupt.rs` | 0.1.0 |
+| 665 | multi_agent | `openjiuwen_core::multi_agent::teams::COORDINATOR_STATE_KEY` | `常量` | 会话里存编排器快照的键（Python COORDINATOR_STATE_KEY）。 | `crates/core/src/multi_agent/teams/handoff/handoff_orchestrator.rs` | 0.1.0 |
+| 666 | multi_agent | `openjiuwen_core::multi_agent::teams::HANDOFF_HISTORY_KEY` | `常量` | 会话里存转手历史的键（Python HANDOFF_HISTORY_KEY；本模块只定义，M18 用）。 | `crates/core/src/multi_agent/teams/handoff/handoff_orchestrator.rs` | 0.1.0 |
+| 667 | multi_agent | `openjiuwen_core::multi_agent::teams::HANDOFF_MESSAGE_KEY` | `常量` | handoff消息key常量。 | `crates/core/src/multi_agent/teams/handoff/handoff_signal.rs` | 0.1.0 |
+| 668 | multi_agent | `openjiuwen_core::multi_agent::teams::HANDOFF_REASON_KEY` | `常量` | handoffreasonkey常量。 | `crates/core/src/multi_agent/teams/handoff/handoff_signal.rs` | 0.1.0 |
+| 669 | multi_agent | `openjiuwen_core::multi_agent::teams::HANDOFF_TARGET_KEY` | `常量` | HandoffTool.invoke() 写入、extract_handoff_signal 读出的三个键。 | `crates/core/src/multi_agent/teams/handoff/handoff_signal.rs` | 0.1.0 |
+| 670 | multi_agent | `openjiuwen_core::multi_agent::teams::AgentRuntime` | `枚举` | 智能体runtime枚举。 | `crates/core/src/multi_agent/teams/hierarchical_msgbus/hierarchical_config.rs` | 0.1.0 |
+| 671 | multi_agent | `openjiuwen_core::multi_agent::teams::HierarchicalMsgbusTeam` | `类型别名` | Python 门面别名（teams/__init__.py 的 HierarchicalTeam as HierarchicalMsgbusTeam）：Rust 里是本体 [HierarchicalTeam] 的同名类型别名。 | `crates/core/src/multi_agent/teams/hierarchical_msgbus/mod.rs` | 0.1.0 |
+| 672 | multi_agent | `openjiuwen_core::multi_agent::teams::HierarchicalTeamConfig` | `结构体` | hierarchical团队配置结构体。 | `crates/core/src/multi_agent/teams/hierarchical_msgbus/hierarchical_config.rs` | 0.1.0 |
+| 673 | multi_agent | `openjiuwen_core::multi_agent::teams::SupervisorAgent` | `结构体` | 默认 LLM 驱动的监督者（Python SupervisorAgent）。 | `crates/core/src/multi_agent/teams/hierarchical_msgbus/supervisor_agent.rs` | 0.1.0 |
+| 674 | multi_agent | `openjiuwen_core::multi_agent::teams::HierarchicalToolsTeam` | `类型别名` | Python 门面里的别名（teams/__init__.py 的 HierarchicalToolsTeam）。 | `crates/core/src/multi_agent/teams/hierarchical_tools/mod.rs` | 0.1.0 |
+| 675 | multi_agent | `openjiuwen_core::multi_agent::teams::make_team_session` | `函数` | Python make_team_session(card, message)：开一个全新的团队会话， message.conversation_id 存在且非空时复用它当 session id（多轮对话接续）， 否则新 uuid4。 | `crates/core/src/multi_agent/teams/utils.rs` | 0.1.0 |
+| 676 | multi_agent | `openjiuwen_core::multi_agent::teams::with_standalone_invoke_context` | `函数` | Python standalone_invoke_context：invoke() 的整段会话生命周期。 | `crates/core/src/multi_agent/teams/utils.rs` | 0.1.0 |
+| 677 | multi_agent | `openjiuwen_core::multi_agent::teams::with_standalone_stream_context` | `函数` | Python standalone_stream_context：stream() 的整段会话生命周期。 | `crates/core/src/multi_agent/teams/utils.rs` | 0.1.0 |
+| 678 | multi_agent | `openjiuwen_core::multi_agent::TeamConfig` | `结构体` | 团队配置结构体。 | `crates/core/src/multi_agent/config.rs` | 0.1.0 |
+| 679 | multi_agent | `openjiuwen_core::multi_agent::EventDrivenTeamCard` | `结构体` | 事件driven团队卡片结构体。 | `crates/core/src/multi_agent/schema/team_card.rs` | 0.1.0 |
+| 680 | multi_agent | `openjiuwen_core::multi_agent::TeamCard` | `结构体` | 团队卡片结构体。 | `crates/core/src/multi_agent/schema/team_card.rs` | 0.1.0 |
+| 681 | multi_agent | `openjiuwen_core::multi_agent::AgentRef` | `trait` | 智能体reftrait。 | `crates/core/src/agent_base/rail/agent_ref.rs` | 0.1.0 |
+| 682 | multi_agent | `openjiuwen_core::multi_agent::BaseTeam` | `trait` | base团队trait。 | `crates/core/src/multi_agent/team.rs` | 0.1.0 |
+| 683 | multi_agent | `openjiuwen_core::multi_agent::TeamCore` | `结构体` | 团队的共享状态与全部具体方法（Python BaseTeam 的字段 + 具体方法）。 | `crates/core/src/multi_agent/team.rs` | 0.1.0 |
+| 684 | multi_agent | `openjiuwen_core::multi_agent::TeamFactory` | `类型别名` | 造团队实例的工厂（Python AgentTeamProvider，即注册表里实际存的 "零参可调用"约定）。 | `crates/core/src/multi_agent/team.rs` | 0.1.0 |
+| 685 | multi_agent | `openjiuwen_core::multi_agent::make_team_session` | `函数` | Python make_team_session(card, message)：开一个全新的团队会话， message.conversation_id 存在且非空时复用它当 session id（多轮对话接续）， 否则新 uuid4。 | `crates/core/src/multi_agent/teams/utils.rs` | 0.1.0 |
+| 686 | multi_agent | `openjiuwen_core::multi_agent::with_standalone_invoke_context` | `函数` | Python standalone_invoke_context：invoke() 的整段会话生命周期。 | `crates/core/src/multi_agent/teams/utils.rs` | 0.1.0 |
+| 687 | multi_agent | `openjiuwen_core::multi_agent::with_standalone_stream_context` | `函数` | Python standalone_stream_context：stream() 的整段会话生命周期。 | `crates/core/src/multi_agent/teams/utils.rs` | 0.1.0 |
+| 688 | multi_agent | `openjiuwen_core::multi_agent::create_agent_team_session` | `函数` | 创建智能体团队会话。 | `crates/core/src/session/agent_team.rs` | 0.1.0 |
+| 689 | multi_agent | `openjiuwen_core::multi_agent::TeamSession` | `结构体` | 团队会话结构体。 | `crates/core/src/session/agent_team.rs` | 0.1.0 |
+| 690 | plugin | `openjiuwen_core::plugin::ContextEngineRef` | `枚举` | 上下文engineref枚举。 | `crates/core/src/plugin/plugin_mgr/instance.rs` | 0.1.0 |
+| 691 | plugin | `openjiuwen_core::plugin::ContextResult` | `结构体` | 上下文结果结构体。 | `crates/core/src/plugin/plugin_mgr/config.rs` | 0.1.0 |
+| 692 | plugin | `openjiuwen_core::plugin::LoadedPlugin` | `结构体` | loaded插件结构体。 | `crates/core/src/plugin/plugin_mgr/instance.rs` | 0.1.0 |
+| 693 | plugin | `openjiuwen_core::plugin::LoadedPluginLibrary` | `结构体` | loaded插件library结构体。 | `crates/core/src/plugin/plugin_mgr/external.rs` | 0.1.0 |
+| 694 | plugin | `openjiuwen_core::plugin::MemoryPluginRef` | `枚举` | 记忆插件ref枚举。 | `crates/core/src/plugin/plugin_mgr/instance.rs` | 0.1.0 |
+| 695 | plugin | `openjiuwen_core::plugin::OpenJiuwenConfig` | `结构体` | openjiuwen配置结构体。 | `crates/core/src/plugin/plugin_mgr/config.rs` | 0.1.0 |
+| 696 | plugin | `openjiuwen_core::plugin::PluginConfig` | `结构体` | 插件配置结构体。 | `crates/core/src/plugin/plugin_mgr/config.rs` | 0.1.0 |
+| 697 | plugin | `openjiuwen_core::plugin::PluginError` | `枚举` | 插件错误枚举。 | `crates/core/src/plugin/plugin_mgr/error.rs` | 0.1.0 |
+| 698 | plugin | `openjiuwen_core::plugin::PluginInstall` | `结构体` | 插件install结构体。 | `crates/core/src/plugin/plugin_mgr/config.rs` | 0.1.0 |
+| 699 | plugin | `openjiuwen_core::plugin::PluginManager` | `结构体` | 插件宿主管理器。 | `crates/core/src/plugin/plugin_mgr/manager.rs` | 0.1.0 |
+| 700 | plugin | `openjiuwen_core::plugin::PluginsSection` | `结构体` | pluginssection结构体。 | `crates/core/src/plugin/plugin_mgr/config.rs` | 0.1.0 |
+| 701 | plugin | `openjiuwen_core::plugin::ToolSearchRef` | `枚举` | 工具检索ref枚举。 | `crates/core/src/plugin/plugin_mgr/instance.rs` | 0.1.0 |
+| 702 | plugin | `openjiuwen_core::plugin::ContextEngineVTable` | `结构体` | 上下文enginevtable结构体。 | `crates/core/src/plugin/plugin_sdk/mod.rs` | 0.1.0 |
+| 703 | plugin | `openjiuwen_core::plugin::ContextOutput` | `结构体` | 上下文输出结构体。 | `crates/core/src/plugin/plugin_sdk/mod.rs` | 0.1.0 |
+| 704 | plugin | `openjiuwen_core::plugin::MemoryVTable` | `结构体` | 记忆vtable结构体。 | `crates/core/src/plugin/plugin_sdk/mod.rs` | 0.1.0 |
+| 705 | plugin | `openjiuwen_core::plugin::ModelPolicySnapshot` | `结构体` | 模型policysnapshot结构体。 | `crates/core/src/plugin/plugin_sdk/mod.rs` | 0.1.0 |
+| 706 | plugin | `openjiuwen_core::plugin::PluginHandle` | `结构体` | 插件handle结构体。 | `crates/core/src/plugin/plugin_sdk/mod.rs` | 0.1.0 |
+| 707 | plugin | `openjiuwen_core::plugin::PluginKind` | `枚举` | 插件kind枚举。 | `crates/core/src/plugin/plugin_sdk/mod.rs` | 0.1.0 |
+| 708 | plugin | `openjiuwen_core::plugin::PluginMeta` | `结构体` | 插件meta结构体。 | `crates/core/src/plugin/plugin_sdk/mod.rs` | 0.1.0 |
+| 709 | plugin | `openjiuwen_core::plugin::PluginStatus` | `枚举` | 插件status枚举。 | `crates/core/src/plugin/plugin_sdk/mod.rs` | 0.1.0 |
+| 710 | plugin | `openjiuwen_core::plugin::ToolSearchVTable` | `结构体` | 工具检索vtable结构体。 | `crates/core/src/plugin/plugin_sdk/mod.rs` | 0.1.0 |
+| 711 | plugin | `openjiuwen_core::plugin::PLUGIN_ABI_VERSION` | `常量` | 当前 ABI 版本。 | `crates/core/src/plugin/plugin_sdk/mod.rs` | 0.1.0 |
+| 712 | remote_agent_access | `openjiuwen_core::remote_agent_access::remoteclient::attach::REMOTE_CARD_KWARGS_KEY` | `常量` | 远程卡片kwargskey常量。 | `crates/core/src/remote_agent_access/remoteclient/attach.rs` | 0.1.0 |
+| 713 | remote_agent_access | `openjiuwen_core::remote_agent_access::remoteclient::attach::RemoteA2aAttachConfig` | `结构体` | 远程a2aattach配置结构体。 | `crates/core/src/remote_agent_access/remoteclient/attach.rs` | 0.1.0 |
+| 714 | remote_agent_access | `openjiuwen_core::remote_agent_access::remoteclient::attach::new` | `函数` | 构造一个新实例。 | `crates/core/src/remote_agent_access/remoteclient/attach.rs` | 0.1.0 |
+| 715 | remote_agent_access | `openjiuwen_core::remote_agent_access::remoteclient::card_adapter::remote_tool_name` | `函数` | 远程工具name。 | `crates/core/src/remote_agent_access/remoteclient/card_adapter.rs` | 0.1.0 |
+| 716 | remote_agent_access | `openjiuwen_core::remote_agent_access::remoteclient::card_adapter::remote_card_to_agent_card` | `函数` | 远程卡片to智能体卡片。 | `crates/core/src/remote_agent_access/remoteclient/card_adapter.rs` | 0.1.0 |
+| 717 | remote_agent_access | `openjiuwen_core::remote_agent_access::remoteclient::mq_remote_client::MqRemoteClient` | `结构体` | mq远程客户端结构体。 | `crates/core/src/remote_agent_access/remoteclient/mq_remote_client.rs` | 0.1.0 |
+| 718 | remote_agent_access | `openjiuwen_core::remote_agent_access::remoteclient::mq_remote_client::new` | `函数` | 构造一个新实例。 | `crates/core/src/remote_agent_access/remoteclient/mq_remote_client.rs` | 0.1.0 |
+| 719 | remote_agent_access | `openjiuwen_core::remote_agent_access::remoteclient::mq_remote_client::MqRemoteClientProvider` | `结构体` | mq远程客户端提供者结构体。 | `crates/core/src/remote_agent_access/remoteclient/mq_remote_client.rs` | 0.1.0 |
+| 720 | remote_agent_access | `openjiuwen_core::remote_agent_access::remoteclient::A2aCapableRemoteAgent` | `trait` | a2acapable远程智能体trait。 | `crates/core/src/remote_agent_access/remoteclient/a2a_capable_remote_agent.rs` | 0.1.0 |
+| 721 | remote_agent_access | `openjiuwen_core::remote_agent_access::remoteclient::attach_remote_a2a_agent` | `函数` | attach远程a2a智能体。 | `crates/core/src/remote_agent_access/remoteclient/attach.rs` | 0.1.0 |
+| 722 | remote_agent_access | `openjiuwen_core::remote_agent_access::remoteclient::attached_agent_id_by_device` | `函数` | attached智能体idbydevice。 | `crates/core/src/remote_agent_access/remoteclient/attach.rs` | 0.1.0 |
+| 723 | remote_agent_access | `openjiuwen_core::remote_agent_access::remoteclient::attached_remote_agent_ids` | `函数` | attached远程智能体ids。 | `crates/core/src/remote_agent_access/remoteclient/attach.rs` | 0.1.0 |
+| 724 | remote_agent_access | `openjiuwen_core::remote_agent_access::remoteclient::attached_remote_card` | `函数` | attached远程卡片。 | `crates/core/src/remote_agent_access/remoteclient/attach.rs` | 0.1.0 |
+| 725 | remote_agent_access | `openjiuwen_core::remote_agent_access::remoteclient::detach_remote_a2a_agent` | `函数` | detach远程a2a智能体。 | `crates/core/src/remote_agent_access/remoteclient/attach.rs` | 0.1.0 |
+| 726 | remote_agent_access | `openjiuwen_core::remote_agent_access::remoteclient::set_remote_ability_lifecycle_hook` | `函数` | 设置远程abilitylifecyclehook。 | `crates/core/src/remote_agent_access/remoteclient/attach.rs` | 0.1.0 |
+| 727 | remote_agent_access | `openjiuwen_core::remote_agent_access::remoteclient::RemoteA2aAttachConfig` | `结构体` | 远程a2aattach配置结构体。 | `crates/core/src/remote_agent_access/remoteclient/attach.rs` | 0.1.0 |
+| 728 | remote_agent_access | `openjiuwen_core::remote_agent_access::remoteclient::RemoteAbilityLifecycle` | `trait` | 远程abilitylifecycletrait。 | `crates/core/src/remote_agent_access/remoteclient/attach.rs` | 0.1.0 |
+| 729 | remote_agent_access | `openjiuwen_core::remote_agent_access::remoteclient::remote_card_to_agent_card` | `函数` | 远程卡片to智能体卡片。 | `crates/core/src/remote_agent_access/remoteclient/card_adapter.rs` | 0.1.0 |
+| 730 | remote_agent_access | `openjiuwen_core::remote_agent_access::remoteclient::remote_tool_name` | `函数` | 远程工具name。 | `crates/core/src/remote_agent_access/remoteclient/card_adapter.rs` | 0.1.0 |
+| 731 | remote_agent_access | `openjiuwen_core::remote_agent_access::remoteclient::MqRemoteClient` | `结构体` | mq远程客户端结构体。 | `crates/core/src/remote_agent_access/remoteclient/mq_remote_client.rs` | 0.1.0 |
+| 732 | remote_agent_access | `openjiuwen_core::remote_agent_access::remoteclient::MqRemoteClientProvider` | `结构体` | mq远程客户端提供者结构体。 | `crates/core/src/remote_agent_access/remoteclient/mq_remote_client.rs` | 0.1.0 |
+| 733 | remote_agent_access | `openjiuwen_core::remote_agent_access::remoteclient::get_remote_agent` | `函数` | 获取远程智能体。 | `crates/core/src/remote_agent_access/remoteclient/remote_agent_registry.rs` | 0.1.0 |
+| 734 | remote_agent_access | `openjiuwen_core::remote_agent_access::remoteclient::register_remote_agent` | `函数` | 注册远程智能体。 | `crates/core/src/remote_agent_access/remoteclient/remote_agent_registry.rs` | 0.1.0 |
+| 735 | remote_agent_access | `openjiuwen_core::remote_agent_access::remoteclient::unregister_remote_agent` | `函数` | unregister远程智能体。 | `crates/core/src/remote_agent_access/remoteclient/remote_agent_registry.rs` | 0.1.0 |
+| 736 | remote_agent_access | `openjiuwen_core::remote_agent_access::remoteclient::A2aTransportProvider` | `类型别名` | a2atransport提供者类型别名。 | `crates/core/src/remote_agent_access/remoteclient/streaming_remote_agent.rs` | 0.1.0 |
+| 737 | remote_agent_access | `openjiuwen_core::remote_agent_access::remoteclient::ResolvedTransport` | `结构体` | resolvedtransport结构体。 | `crates/core/src/remote_agent_access/remoteclient/streaming_remote_agent.rs` | 0.1.0 |
+| 738 | remote_agent_access | `openjiuwen_core::remote_agent_access::remoteclient::StreamingRemoteAgent` | `结构体` | streaming远程智能体结构体。 | `crates/core/src/remote_agent_access/remoteclient/streaming_remote_agent.rs` | 0.1.0 |
+| 739 | remote_agent_access | `openjiuwen_core::remote_agent_access::remoteclient::set_final_output_flush_hook` | `函数` | 设置final输出flushhook。 | `crates/core/src/remote_agent_access/remoteclient/mod.rs` | 0.1.0 |
+| 740 | remote_agent_access | `openjiuwen_core::remote_agent_access::remoteclient::ProtocolEnum` | `枚举` | protocolenum枚举。 | `crates/core/src/remote_agent_access/remoteclient/mod.rs` | 0.1.0 |
+| 741 | remote_agent_access | `openjiuwen_core::remote_agent_access::remoteclient::as_str` | `函数` | asstr。 | `crates/core/src/remote_agent_access/remoteclient/mod.rs` | 0.1.0 |
+| 742 | remote_agent_access | `openjiuwen_core::remote_agent_access::remoteclient::RemoteClientFactory` | `结构体` | 远程客户端工厂结构体。 | `crates/core/src/remote_agent_access/remoteclient/mod.rs` | 0.1.0 |
+| 743 | remote_agent_access | `openjiuwen_core::remote_agent_access::remoteclient::with_base_url` | `函数` | withbaseurl。 | `crates/core/src/remote_agent_access/remoteclient/mod.rs` | 0.1.0 |
+| 744 | remote_agent_access | `openjiuwen_core::remote_agent_access::remoteclient::config` | `函数` | 配置。 | `crates/core/src/remote_agent_access/remoteclient/mod.rs` | 0.1.0 |
+| 745 | remote_agent_access | `openjiuwen_core::remote_agent_access::remoteclient::A2aRemoteClientProvider` | `结构体` | a2a远程客户端提供者结构体。 | `crates/core/src/remote_agent_access/remoteclient/mod.rs` | 0.1.0 |
+| 746 | remote_agent_access | `openjiuwen_core::remote_agent_access::remoteclient::to_client_config` | `函数` | to客户端配置。 | `crates/core/src/remote_agent_access/remoteclient/mod.rs` | 0.1.0 |
+| 747 | remote_agent_access | `openjiuwen_core::remote_agent_access::remoteclient::RemoteAgent` | `结构体` | 远程智能体结构体。 | `crates/core/src/remote_agent_access/remoteclient/mod.rs` | 0.1.0 |
+| 748 | remote_agent_access | `openjiuwen_core::remote_agent_access::remoteclient::new` | `函数` | 构造一个新实例。 | `crates/core/src/remote_agent_access/remoteclient/mod.rs` | 0.1.0 |
+| 749 | remote_agent_access | `openjiuwen_core::remote_agent_access::remoteclient::remote_tags_match` | `函数` | 远程tagsmatch。 | `crates/core/src/remote_agent_access/remoteclient/mod.rs` | 0.1.0 |
+| 750 | remote_agent_access | `openjiuwen_core::remote_agent_access::RemoteClient` | `trait` | 远程客户端trait。 | `crates/core/src/remote_agent_access/remoteclient/mod.rs` | 0.1.0 |
+| 751 | remote_agent_access | `openjiuwen_core::remote_agent_access::RemoteClientConfig` | `结构体` | 远程客户端配置结构体。 | `crates/core/src/remote_agent_access/remoteclient/mod.rs` | 0.1.0 |
+| 752 | remote_agent_access | `openjiuwen_core::remote_agent_access::RemoteClientFactory` | `结构体` | 远程客户端工厂结构体。 | `crates/core/src/remote_agent_access/remoteclient/mod.rs` | 0.1.0 |
+| 753 | remote_agent_access | `openjiuwen_core::remote_agent_access::RemoteClientProvider` | `trait` | 远程客户端提供者trait。 | `crates/core/src/remote_agent_access/remoteclient/mod.rs` | 0.1.0 |
+| 754 | remote_agent_access | `openjiuwen_core::remote_agent_access::RemoteStreamFrame` | `结构体` | 远程流frame结构体。 | `crates/core/src/remote_agent_access/remoteclient/mod.rs` | 0.1.0 |
+| 755 | remote_agent_access | `openjiuwen_core::remote_agent_access::get_remote_agent` | `函数` | 获取远程智能体。 | `crates/core/src/remote_agent_access/remoteclient/remote_agent_registry.rs` | 0.1.0 |
+| 756 | remote_agent_access | `openjiuwen_core::remote_agent_access::register_remote_agent` | `函数` | 注册远程智能体。 | `crates/core/src/remote_agent_access/remoteclient/remote_agent_registry.rs` | 0.1.0 |
+| 757 | remote_agent_access | `openjiuwen_core::remote_agent_access::set_final_output_flush_hook` | `函数` | 设置final输出flushhook。 | `crates/core/src/remote_agent_access/remoteclient/mod.rs` | 0.1.0 |
+| 758 | remote_agent_access | `openjiuwen_core::remote_agent_access::unregister_remote_agent` | `函数` | unregister远程智能体。 | `crates/core/src/remote_agent_access/remoteclient/remote_agent_registry.rs` | 0.1.0 |
+| 759 | remote_agent_access | `openjiuwen_core::remote_agent_access::A2aCapableRemoteAgent` | `trait` | a2acapable远程智能体trait。 | `crates/core/src/remote_agent_access/remoteclient/a2a_capable_remote_agent.rs` | 0.1.0 |
+| 760 | remote_agent_access | `openjiuwen_core::remote_agent_access::A2aRemoteClient` | `结构体` | a2a远程客户端结构体。 | `crates/core/src/remote_agent_access/remoteclient/mod.rs` | 0.1.0 |
+| 761 | remote_agent_access | `openjiuwen_core::remote_agent_access::A2aTransportProvider` | `类型别名` | a2atransport提供者类型别名。 | `crates/core/src/remote_agent_access/remoteclient/streaming_remote_agent.rs` | 0.1.0 |
+| 762 | remote_agent_access | `openjiuwen_core::remote_agent_access::ResolvedTransport` | `结构体` | resolvedtransport结构体。 | `crates/core/src/remote_agent_access/remoteclient/streaming_remote_agent.rs` | 0.1.0 |
+| 763 | remote_agent_access | `openjiuwen_core::remote_agent_access::StreamingRemoteAgent` | `结构体` | streaming远程智能体结构体。 | `crates/core/src/remote_agent_access/remoteclient/streaming_remote_agent.rs` | 0.1.0 |
+| 764 | remote_agent_access | `openjiuwen_core::remote_agent_access::attach_remote_a2a_agent` | `函数` | attach远程a2a智能体。 | `crates/core/src/remote_agent_access/remoteclient/attach.rs` | 0.1.0 |
+| 765 | remote_agent_access | `openjiuwen_core::remote_agent_access::attached_agent_id_by_device` | `函数` | attached智能体idbydevice。 | `crates/core/src/remote_agent_access/remoteclient/attach.rs` | 0.1.0 |
+| 766 | remote_agent_access | `openjiuwen_core::remote_agent_access::attached_remote_agent_ids` | `函数` | attached远程智能体ids。 | `crates/core/src/remote_agent_access/remoteclient/attach.rs` | 0.1.0 |
+| 767 | remote_agent_access | `openjiuwen_core::remote_agent_access::attached_remote_card` | `函数` | attached远程卡片。 | `crates/core/src/remote_agent_access/remoteclient/attach.rs` | 0.1.0 |
+| 768 | remote_agent_access | `openjiuwen_core::remote_agent_access::detach_remote_a2a_agent` | `函数` | detach远程a2a智能体。 | `crates/core/src/remote_agent_access/remoteclient/attach.rs` | 0.1.0 |
+| 769 | remote_agent_access | `openjiuwen_core::remote_agent_access::remote_card_to_agent_card` | `函数` | 远程卡片to智能体卡片。 | `crates/core/src/remote_agent_access/remoteclient/card_adapter.rs` | 0.1.0 |
+| 770 | remote_agent_access | `openjiuwen_core::remote_agent_access::remote_tool_name` | `函数` | 远程工具name。 | `crates/core/src/remote_agent_access/remoteclient/card_adapter.rs` | 0.1.0 |
+| 771 | remote_agent_access | `openjiuwen_core::remote_agent_access::set_remote_ability_lifecycle_hook` | `函数` | 设置远程abilitylifecyclehook。 | `crates/core/src/remote_agent_access/remoteclient/attach.rs` | 0.1.0 |
+| 772 | remote_agent_access | `openjiuwen_core::remote_agent_access::RemoteA2aAttachConfig` | `结构体` | 远程a2aattach配置结构体。 | `crates/core/src/remote_agent_access/remoteclient/attach.rs` | 0.1.0 |
+| 773 | remote_agent_access | `openjiuwen_core::remote_agent_access::RemoteAbilityLifecycle` | `trait` | 远程abilitylifecycletrait。 | `crates/core/src/remote_agent_access/remoteclient/attach.rs` | 0.1.0 |
+| 774 | runner | `openjiuwen_core::runner::duplex_team::forward_progress_event_to_team_events` | `函数` | forwardprogress事件to团队events。 | `crates/core/src/runner/duplex_team/progress.rs` | 0.1.0 |
+| 775 | runner | `openjiuwen_core::runner::duplex_team::set_global_progress_sink` | `函数` | 设置globalprogresssink。 | `crates/core/src/runner/duplex_team/progress.rs` | 0.1.0 |
+| 776 | runner | `openjiuwen_core::runner::duplex_team::DuplexProgressMode` | `枚举` | duplexprogress模式枚举。 | `crates/core/src/runner/duplex_team/progress.rs` | 0.1.0 |
+| 777 | runner | `openjiuwen_core::runner::duplex_team::DuplexProgressSink` | `trait` | duplexprogresssinktrait。 | `crates/core/src/runner/duplex_team/progress.rs` | 0.1.0 |
+| 778 | runner | `openjiuwen_core::runner::duplex_team::supersede_duplex_turn` | `函数` | supersededuplexturn。 | `crates/core/src/runner/duplex_team.rs` | 0.1.0 |
+| 779 | runner | `openjiuwen_core::runner::duplex_team::supervisor_runtime_config` | `函数` | supervisorruntime配置。 | `crates/core/src/runner/duplex_team.rs` | 0.1.0 |
+| 780 | runner | `openjiuwen_core::runner::duplex_team::DuplexWorkerSnapshot` | `结构体` | duplexworkersnapshot结构体。 | `crates/core/src/runner/duplex_team.rs` | 0.1.0 |
+| 781 | runner | `openjiuwen_core::runner::duplex_team::DuplexTeamAgent` | `结构体` | duplex团队智能体结构体。 | `crates/core/src/runner/duplex_team.rs` | 0.1.0 |
+| 782 | runner | `openjiuwen_core::runner::duplex_team::new_supervisor_with_workers` | `函数` | 新建supervisorwithworkers。 | `crates/core/src/runner/duplex_team.rs` | 0.1.0 |
+| 783 | runner | `openjiuwen_core::runner::duplex_team::new_worker` | `函数` | 新建worker。 | `crates/core/src/runner/duplex_team.rs` | 0.1.0 |
+| 784 | runner | `openjiuwen_core::runner::duplex_team::from_arc` | `函数` | fromarc。 | `crates/core/src/runner/duplex_team.rs` | 0.1.0 |
+| 785 | runner | `openjiuwen_core::runner::duplex_team::from_arc_with_p2p` | `函数` | fromarcwithp2p。 | `crates/core/src/runner/duplex_team.rs` | 0.1.0 |
+| 786 | runner | `openjiuwen_core::runner::duplex_team::with_progress` | `函数` | withprogress。 | `crates/core/src/runner/duplex_team.rs` | 0.1.0 |
+| 787 | runner | `openjiuwen_core::runner::duplex_team::with_progress_sink` | `函数` | withprogresssink。 | `crates/core/src/runner/duplex_team.rs` | 0.1.0 |
+| 788 | runner | `openjiuwen_core::runner::duplex_team::p2p_handle` | `函数` | p2phandle。 | `crates/core/src/runner/duplex_team.rs` | 0.1.0 |
+| 789 | runner | `openjiuwen_core::runner::duplex_team::attach_p2p_workers` | `函数` | attachp2pworkers。 | `crates/core/src/runner/duplex_team.rs` | 0.1.0 |
+| 790 | runner | `openjiuwen_core::runner::duplex_team::inner` | `函数` | inner。 | `crates/core/src/runner/duplex_team.rs` | 0.1.0 |
+| 791 | runner | `openjiuwen_core::runner::duplex_team::invoke_shared` | `函数` | invokeshared。 | `crates/core/src/runner/duplex_team.rs` | 0.1.0 |
+| 792 | runner | `openjiuwen_core::runner::duplex_team::send_input` | `函数` | send输入。 | `crates/core/src/runner/duplex_team.rs` | 0.1.0 |
+| 793 | runner | `openjiuwen_core::runner::duplex_team::send_input_to_duplex_agent` | `函数` | send输入toduplex智能体。 | `crates/core/src/runner/duplex_team.rs` | 0.1.0 |
+| 794 | runner | `openjiuwen_core::runner::duplex_team::cancel_duplex_workers_for_turn` | `函数` | cancelduplexworkersforturn。 | `crates/core/src/runner/duplex_team.rs` | 0.1.0 |
+| 795 | runner | `openjiuwen_core::runner::duplex_turns::forward_turn_event_to_team_events` | `函数` | forwardturn事件to团队events。 | `crates/core/src/runner/duplex_turns/types.rs` | 0.1.0 |
+| 796 | runner | `openjiuwen_core::runner::duplex_turns::DuplexLateResultPolicy` | `枚举` | duplexlate结果policy枚举。 | `crates/core/src/runner/duplex_turns/types.rs` | 0.1.0 |
+| 797 | runner | `openjiuwen_core::runner::duplex_turns::DuplexTurnConfig` | `结构体` | duplexturn配置结构体。 | `crates/core/src/runner/duplex_turns/types.rs` | 0.1.0 |
+| 798 | runner | `openjiuwen_core::runner::duplex_turns::DuplexTurnContext` | `结构体` | duplexturn上下文结构体。 | `crates/core/src/runner/duplex_turns/types.rs` | 0.1.0 |
+| 799 | runner | `openjiuwen_core::runner::duplex_turns::DuplexTurnEventSink` | `trait` | duplexturn事件sinktrait。 | `crates/core/src/runner/duplex_turns/types.rs` | 0.1.0 |
+| 800 | runner | `openjiuwen_core::runner::duplex_turns::DuplexTurnExecutor` | `trait` | duplexturn执行器trait。 | `crates/core/src/runner/duplex_turns/types.rs` | 0.1.0 |
+| 801 | runner | `openjiuwen_core::runner::duplex_turns::DuplexTurnSnapshot` | `结构体` | duplexturnsnapshot结构体。 | `crates/core/src/runner/duplex_turns/types.rs` | 0.1.0 |
+| 802 | runner | `openjiuwen_core::runner::duplex_turns::DuplexTurnStartRequest` | `结构体` | duplexturnstart请求结构体。 | `crates/core/src/runner/duplex_turns/types.rs` | 0.1.0 |
+| 803 | runner | `openjiuwen_core::runner::duplex_turns::DuplexTurnStatus` | `枚举` | duplexturnstatus枚举。 | `crates/core/src/runner/duplex_turns/types.rs` | 0.1.0 |
+| 804 | runner | `openjiuwen_core::runner::duplex_turns::LateDelivery` | `枚举` | latedelivery枚举。 | `crates/core/src/runner/duplex_turns/types.rs` | 0.1.0 |
+| 805 | runner | `openjiuwen_core::runner::duplex_turns::LateWorkerResult` | `结构体` | lateworker结果结构体。 | `crates/core/src/runner/duplex_turns/types.rs` | 0.1.0 |
+| 806 | runner | `openjiuwen_core::runner::duplex_turns::SupersedeAck` | `结构体` | supersedeack结构体。 | `crates/core/src/runner/duplex_turns/types.rs` | 0.1.0 |
+| 807 | runner | `openjiuwen_core::runner::duplex_turns::SupersedeMode` | `枚举` | supersede模式枚举。 | `crates/core/src/runner/duplex_turns/types.rs` | 0.1.0 |
+| 808 | runner | `openjiuwen_core::runner::duplex_turns::SupersedeRequest` | `结构体` | supersede请求结构体。 | `crates/core/src/runner/duplex_turns/types.rs` | 0.1.0 |
+| 809 | runner | `openjiuwen_core::runner::duplex_turns::TurnCancelReason` | `枚举` | turncancelreason枚举。 | `crates/core/src/runner/duplex_turns/types.rs` | 0.1.0 |
+| 810 | runner | `openjiuwen_core::runner::duplex_turns::TurnKind` | `枚举` | turnkind枚举。 | `crates/core/src/runner/duplex_turns/types.rs` | 0.1.0 |
+| 811 | runner | `openjiuwen_core::runner::duplex_turns::DEFAULT_LATE_MERGE_GRACE_MS` | `常量` | defaultlate合并gracems常量。 | `crates/core/src/runner/duplex_turns/types.rs` | 0.1.0 |
+| 812 | runner | `openjiuwen_core::runner::duplex_turns::DEFAULT_MAX_RETAINED_TURNS` | `常量` | defaultmaxretainedturns常量。 | `crates/core/src/runner/duplex_turns/types.rs` | 0.1.0 |
+| 813 | runner | `openjiuwen_core::runner::duplex_turns::DEFAULT_TURN_TTL_MS` | `常量` | defaultturnttlms常量。 | `crates/core/src/runner/duplex_turns/types.rs` | 0.1.0 |
+| 814 | runner | `openjiuwen_core::runner::duplex_turns::DEFAULT_UA_BOUNDARY_WAIT_MS` | `常量` | defaultuaboundarywaitms常量。 | `crates/core/src/runner/duplex_turns/types.rs` | 0.1.0 |
+| 815 | runner | `openjiuwen_core::runner::duplex_turns::TEAM_AGENT_SESSION_ID_KEY` | `常量` | 团队智能体会话idkey常量。 | `crates/core/src/runner/duplex_turns/types.rs` | 0.1.0 |
+| 816 | runner | `openjiuwen_core::runner::duplex_turns::TEAM_TURN_ID_KEY` | `常量` | 团队turnidkey常量。 | `crates/core/src/runner/duplex_turns/types.rs` | 0.1.0 |
+| 817 | runner | `openjiuwen_core::runner::duplex_turns::DuplexTurnRegistry` | `结构体` | duplexturn注册表结构体。 | `crates/core/src/runner/duplex_turns.rs` | 0.1.0 |
+| 818 | runner | `openjiuwen_core::runner::duplex_turns::new` | `函数` | 构造一个新实例。 | `crates/core/src/runner/duplex_turns.rs` | 0.1.0 |
+| 819 | runner | `openjiuwen_core::runner::duplex_turns::send_input` | `函数` | send输入。 | `crates/core/src/runner/duplex_turns.rs` | 0.1.0 |
+| 820 | runner | `openjiuwen_core::runner::duplex_turns::cancel_turn` | `函数` | cancelturn。 | `crates/core/src/runner/duplex_turns.rs` | 0.1.0 |
+| 821 | runner | `openjiuwen_core::runner::duplex_turns::note_host_task` | `函数` | notehost任务。 | `crates/core/src/runner/duplex_turns.rs` | 0.1.0 |
+| 822 | runner | `openjiuwen_core::runner::duplex_turns::turn_status` | `函数` | turnstatus。 | `crates/core/src/runner/duplex_turns.rs` | 0.1.0 |
+| 823 | runner | `openjiuwen_core::runner::duplex_turns::list_turns` | `函数` | listturns。 | `crates/core/src/runner/duplex_turns.rs` | 0.1.0 |
+| 824 | runner | `openjiuwen_core::runner::duplex_turns::note_worker_task` | `函数` | noteworker任务。 | `crates/core/src/runner/duplex_turns.rs` | 0.1.0 |
+| 825 | runner | `openjiuwen_core::runner::duplex_turns::sweep` | `函数` | sweep。 | `crates/core/src/runner/duplex_turns.rs` | 0.1.0 |
+| 826 | runner | `openjiuwen_core::runner::ResourceMgr` | `结构体` | resourcemgr结构体。 | `crates/core/src/runner/resource.rs` | 0.1.0 |
+| 827 | runner | `openjiuwen_core::runner::AgentRef` | `trait` | 智能体reftrait。 | `crates/core/src/agent_base/rail/agent_ref.rs` | 0.1.0 |
+| 828 | runner | `openjiuwen_core::runner::Runner` | `结构体` | 运行器结构体。 | `crates/core/src/runner/Runner.rs` | 0.1.0 |
+| 829 | session | `openjiuwen_core::session::create_agent_session` | `函数` | 创建智能体会话。 | `crates/core/src/session/agent_team.rs` | 0.1.0 |
+| 830 | session | `openjiuwen_core::session::create_workflow_session` | `函数` | 创建工作流会话。 | `crates/core/src/session/agent_session.rs` | 0.1.0 |
+| 831 | session | `openjiuwen_core::session::Session` | `结构体` | 会话结构体。 | `crates/core/src/session/Session.rs` | 0.1.0 |
+| 832 | session | `openjiuwen_core::session::create_agent_team_session` | `函数` | 创建智能体团队会话。 | `crates/core/src/session/agent_team.rs` | 0.1.0 |
+| 833 | session | `openjiuwen_core::session::TeamSession` | `结构体` | 团队会话结构体。 | `crates/core/src/session/agent_team.rs` | 0.1.0 |
+| 834 | session | `openjiuwen_core::session::OutputSchema` | `结构体` | 输出schema结构体。 | `crates/core/src/session/stream.rs` | 0.1.0 |
+| 835 | session | `openjiuwen_core::session::StreamMode` | `枚举` | 流模式枚举。 | `crates/core/src/session/stream.rs` | 0.1.0 |
+| 836 | session | `openjiuwen_core::session::TraceSchema` | `结构体` | traceschema结构体。 | `crates/core/src/session/agent_session.rs` | 0.1.0 |
+| 837 | session | `openjiuwen_core::session::AgentConfigMeta` | `结构体` | 智能体配置meta结构体。 | `crates/core/src/session/config.rs` | 0.1.0 |
+| 838 | session | `openjiuwen_core::session::Config` | `结构体` | 配置结构体。 | `crates/core/src/session/config.rs` | 0.1.0 |
+| 839 | session | `openjiuwen_core::session::AgentCard` | `结构体` | 智能体卡片结构体。 | `crates/core/src/agent_base/agent_card.rs` | 0.1.0 |
+| 840 | session | `openjiuwen_core::session::AgentSession` | `结构体` | 智能体会话结构体。 | `crates/core/src/session/agent_session.rs` | 0.1.0 |
+| 841 | session | `openjiuwen_core::session::AgentSessionApi` | `结构体` | 智能体会话api结构体。 | `crates/core/src/session/agent_session.rs` | 0.1.0 |
+| 842 | session | `openjiuwen_core::session::TaskScopedAgentSessionApi` | `结构体` | 任务scoped智能体会话api结构体。 | `crates/core/src/session/task_scoped_agent_session_api.rs` | 0.1.0 |
+| 843 | session | `openjiuwen_core::session::AgentInterrupt` | `结构体` | 智能体interrupt结构体。 | `crates/core/src/session/interaction.rs` | 0.1.0 |
+| 844 | session | `openjiuwen_core::session::SessionApi` | `trait` | 会话apitrait。 | `crates/core/src/session/session_api.rs` | 0.1.0 |
+| 845 | session | `openjiuwen_core::session::SessionRef` | `trait` | 会话reftrait。 | `crates/core/src/session/session_ref.rs` | 0.1.0 |
+| 846 | session | `openjiuwen_core::session::SessionStreamRefRegistry` | `结构体` | 会话流ref注册表结构体。 | `crates/core/src/session/session_stream_ref_registry.rs` | 0.1.0 |
+| 847 | store | `openjiuwen_core::store::checkpoint::graph_store::GraphStore` | `trait` | 图存储trait。 | `crates/core/src/store/checkpoint/graph_store.rs` | 0.1.0 |
+| 848 | store | `openjiuwen_core::store::checkpoint::inmemory::InMemoryStore` | `结构体` | in记忆存储结构体。 | `crates/core/src/store/checkpoint/inmemory.rs` | 0.1.0 |
+| 849 | store | `openjiuwen_core::store::checkpoint::inmemory::new` | `函数` | 构造一个新实例。 | `crates/core/src/store/checkpoint/inmemory.rs` | 0.1.0 |
+| 850 | store | `openjiuwen_core::store::checkpoint::inmemory::InMemoryCheckpointer` | `结构体` | in记忆checkpointer结构体。 | `crates/core/src/store/checkpoint/inmemory.rs` | 0.1.0 |
+| 851 | store | `openjiuwen_core::store::checkpoint::inmemory::InMemoryCheckpointerProvider` | `结构体` | in记忆checkpointer提供者结构体。 | `crates/core/src/store/checkpoint/inmemory.rs` | 0.1.0 |
+| 852 | store | `openjiuwen_core::store::checkpoint::persistence::PersistenceAgentStorage` | `结构体` | persistence智能体storage结构体。 | `crates/core/src/store/checkpoint/persistence.rs` | 0.1.0 |
+| 853 | store | `openjiuwen_core::store::checkpoint::persistence::new` | `函数` | 构造一个新实例。 | `crates/core/src/store/checkpoint/persistence.rs` | 0.1.0 |
+| 854 | store | `openjiuwen_core::store::checkpoint::persistence::PersistenceAgentTeamStorage` | `结构体` | persistence智能体团队storage结构体。 | `crates/core/src/store/checkpoint/persistence.rs` | 0.1.0 |
+| 855 | store | `openjiuwen_core::store::checkpoint::persistence::PersistenceWorkflowStorage` | `结构体` | persistence工作流storage结构体。 | `crates/core/src/store/checkpoint/persistence.rs` | 0.1.0 |
+| 856 | store | `openjiuwen_core::store::checkpoint::persistence::PersistenceGraphStore` | `结构体` | persistence图存储结构体。 | `crates/core/src/store/checkpoint/persistence.rs` | 0.1.0 |
+| 857 | store | `openjiuwen_core::store::checkpoint::persistence::PersistenceCheckpointer` | `结构体` | persistencecheckpointer结构体。 | `crates/core/src/store/checkpoint/persistence.rs` | 0.1.0 |
+| 858 | store | `openjiuwen_core::store::checkpoint::persistence::PersistenceCheckpointerProvider` | `结构体` | persistencecheckpointer提供者结构体。 | `crates/core/src/store/checkpoint/persistence.rs` | 0.1.0 |
+| 859 | store | `openjiuwen_core::store::checkpoint::GraphStore` | `结构体` | 图存储结构体。 | `crates/core/src/graph/store/base.rs` | 0.1.0 |
+| 860 | store | `openjiuwen_core::store::checkpoint::SESSION_NAMESPACE_AGENT` | `常量` | 会话namespace智能体常量。 | `crates/core/src/store/checkpoint/mod.rs` | 0.1.0 |
+| 861 | store | `openjiuwen_core::store::checkpoint::SESSION_NAMESPACE_AGENT_TEAM` | `常量` | 会话namespace智能体团队常量。 | `crates/core/src/store/checkpoint/mod.rs` | 0.1.0 |
+| 862 | store | `openjiuwen_core::store::checkpoint::SESSION_NAMESPACE_WORKFLOW` | `常量` | 会话namespace工作流常量。 | `crates/core/src/store/checkpoint/mod.rs` | 0.1.0 |
+| 863 | store | `openjiuwen_core::store::checkpoint::WORKFLOW_NAMESPACE_GRAPH` | `常量` | 工作流namespace图常量。 | `crates/core/src/store/checkpoint/mod.rs` | 0.1.0 |
+| 864 | store | `openjiuwen_core::store::checkpoint::TASK_STATUS_INTERRUPT` | `常量` | 任务statusinterrupt常量。 | `crates/core/src/store/checkpoint/mod.rs` | 0.1.0 |
+| 865 | store | `openjiuwen_core::store::checkpoint::build_key` | `函数` | 创建key。 | `crates/core/src/store/checkpoint/mod.rs` | 0.1.0 |
+| 866 | store | `openjiuwen_core::store::checkpoint::build_key_with_namespace` | `函数` | 创建keywithnamespace。 | `crates/core/src/store/checkpoint/mod.rs` | 0.1.0 |
+| 867 | store | `openjiuwen_core::store::checkpoint::CheckpointSession` | `trait` | checkpoint会话trait。 | `crates/core/src/store/checkpoint/mod.rs` | 0.1.0 |
+| 868 | store | `openjiuwen_core::store::checkpoint::SessionSnapshot` | `结构体` | 会话snapshot结构体。 | `crates/core/src/store/checkpoint/mod.rs` | 0.1.0 |
+| 869 | store | `openjiuwen_core::store::checkpoint::VERSION` | `常量` | version常量。 | `crates/core/src/store/checkpoint/mod.rs` | 0.1.0 |
+| 870 | store | `openjiuwen_core::store::checkpoint::WorkflowSnapshot` | `结构体` | 工作流snapshot结构体。 | `crates/core/src/store/checkpoint/mod.rs` | 0.1.0 |
+| 871 | store | `openjiuwen_core::store::checkpoint::Checkpointer` | `trait` | checkpointertrait。 | `crates/core/src/store/checkpoint/mod.rs` | 0.1.0 |
+| 872 | store | `openjiuwen_core::store::checkpoint::SharedCheckpointer` | `类型别名` | sharedcheckpointer类型别名。 | `crates/core/src/store/checkpoint/mod.rs` | 0.1.0 |
+| 873 | store | `openjiuwen_core::store::checkpoint::default_inmemory` | `函数` | defaultinmemory。 | `crates/core/src/store/checkpoint/mod.rs` | 0.1.0 |
+| 874 | store | `openjiuwen_core::store::checkpoint::set_default_checkpointer` | `函数` | 设置defaultcheckpointer。 | `crates/core/src/store/checkpoint/mod.rs` | 0.1.0 |
+| 875 | store | `openjiuwen_core::store::checkpoint::get_default_checkpointer` | `函数` | 获取defaultcheckpointer。 | `crates/core/src/store/checkpoint/mod.rs` | 0.1.0 |
+| 876 | store | `openjiuwen_core::store::checkpoint::has_persistent_default` | `函数` | 判断是否拥有persistentdefault。 | `crates/core/src/store/checkpoint/mod.rs` | 0.1.0 |
+| 877 | store | `openjiuwen_core::store::checkpoint::CheckpointerConfig` | `结构体` | checkpointer配置结构体。 | `crates/core/src/store/checkpoint/mod.rs` | 0.1.0 |
+| 878 | store | `openjiuwen_core::store::checkpoint::new` | `函数` | 构造一个新实例。 | `crates/core/src/store/checkpoint/mod.rs` | 0.1.0 |
+| 879 | store | `openjiuwen_core::store::checkpoint::CheckpointerProvider` | `trait` | checkpointer提供者trait。 | `crates/core/src/store/checkpoint/mod.rs` | 0.1.0 |
+| 880 | store | `openjiuwen_core::store::checkpoint::TYPE_IN_MEMORY` | `常量` | 类型in记忆常量。 | `crates/core/src/store/checkpoint/mod.rs` | 0.1.0 |
+| 881 | store | `openjiuwen_core::store::checkpoint::TYPE_PERSISTENCE` | `常量` | 类型persistence常量。 | `crates/core/src/store/checkpoint/mod.rs` | 0.1.0 |
+| 882 | store | `openjiuwen_core::store::checkpoint::CheckpointerFactory` | `结构体` | checkpointer工厂结构体。 | `crates/core/src/store/checkpoint/mod.rs` | 0.1.0 |
+| 883 | store | `openjiuwen_core::store::checkpoint::register` | `函数` | 注册。 | `crates/core/src/store/checkpoint/mod.rs` | 0.1.0 |
+| 884 | store | `openjiuwen_core::store::checkpoint::TYPE_REDIS_CLUSTER` | `常量` | 类型rediscluster常量。 | `crates/core/src/store/checkpoint/mod.rs` | 0.1.0 |
+| 885 | store | `openjiuwen_core::store::checkpoint::TYPE_REDIS` | `常量` | 类型redis常量。 | `crates/core/src/store/checkpoint/mod.rs` | 0.1.0 |
+| 886 | store | `openjiuwen_core::store::checkpoint::Storage` | `trait` | storagetrait。 | `crates/core/src/store/checkpoint/mod.rs` | 0.1.0 |
+| 887 | store | `openjiuwen_core::store::kv::base::BaseKVStore` | `trait` | basekv存储trait。 | `crates/core/src/store/kv/base.rs` | 0.1.0 |
+| 888 | store | `openjiuwen_core::store::kv::client::RedisClient` | `trait` | redis客户端trait。 | `crates/core/src/store/kv/client.rs` | 0.1.0 |
+| 889 | store | `openjiuwen_core::store::kv::client::RedisPipeline` | `trait` | redispipelinetrait。 | `crates/core/src/store/kv/client.rs` | 0.1.0 |
+| 890 | store | `openjiuwen_core::store::kv::client::RedisStoreError` | `枚举` | redis存储错误枚举。 | `crates/core/src/store/kv/client.rs` | 0.1.0 |
+| 891 | store | `openjiuwen_core::store::kv::client::operation` | `函数` | operation。 | `crates/core/src/store/kv/client.rs` | 0.1.0 |
+| 892 | store | `openjiuwen_core::store::kv::in_process::Clock` | `trait` | clocktrait。 | `crates/core/src/store/kv/in_process.rs` | 0.1.0 |
+| 893 | store | `openjiuwen_core::store::kv::in_process::SystemClock` | `结构体` | systemclock结构体。 | `crates/core/src/store/kv/in_process.rs` | 0.1.0 |
+| 894 | store | `openjiuwen_core::store::kv::in_process::ManualClock` | `结构体` | manualclock结构体。 | `crates/core/src/store/kv/in_process.rs` | 0.1.0 |
+| 895 | store | `openjiuwen_core::store::kv::in_process::new` | `函数` | 构造一个新实例。 | `crates/core/src/store/kv/in_process.rs` | 0.1.0 |
+| 896 | store | `openjiuwen_core::store::kv::in_process::InProcessRedisClient` | `结构体` | inprocessredis客户端结构体。 | `crates/core/src/store/kv/in_process.rs` | 0.1.0 |
+| 897 | store | `openjiuwen_core::store::kv::jedis_standalone_redis_client::RealRedisClient` | `模块` | realredis客户端模块。 | `crates/core/src/store/kv/jedis_standalone_redis_client.rs` | 0.1.0 |
+| 898 | store | `openjiuwen_core::store::kv::jedis_standalone_redis_client::_assert_reachability` | `函数` | assertreachability。 | `crates/core/src/store/kv/jedis_standalone_redis_client.rs` | 0.1.0 |
+| 899 | store | `openjiuwen_core::store::kv::pipeline::KvOp` | `枚举` | kvop枚举。 | `crates/core/src/store/kv/pipeline.rs` | 0.1.0 |
+| 900 | store | `openjiuwen_core::store::kv::real_redis_backend::RedisBackend` | `trait` | redisbackendtrait。 | `crates/core/src/store/kv/real_redis_backend.rs` | 0.1.0 |
+| 901 | store | `openjiuwen_core::store::kv::real_redis_backend::BackendError` | `枚举` | backend错误枚举。 | `crates/core/src/store/kv/real_redis_backend.rs` | 0.1.0 |
+| 902 | store | `openjiuwen_core::store::kv::real_redis_backend::RealRedisBackend` | `结构体` | realredisbackend结构体。 | `crates/core/src/store/kv/real_redis_backend.rs` | 0.1.0 |
+| 903 | store | `openjiuwen_core::store::kv::real_redis_backend::new` | `函数` | 构造一个新实例。 | `crates/core/src/store/kv/real_redis_backend.rs` | 0.1.0 |
+| 904 | store | `openjiuwen_core::store::kv::redis_client_factory::create_in_process_client` | `函数` | 创建inprocess客户端。 | `crates/core/src/store/kv/redis_client_factory.rs` | 0.1.0 |
+| 905 | store | `openjiuwen_core::store::kv::redis_client_factory::create_in_memory_client` | `函数` | 创建in记忆客户端。 | `crates/core/src/store/kv/redis_client_factory.rs` | 0.1.0 |
+| 906 | store | `openjiuwen_core::store::kv::redis_client_factory::create_standalone_client` | `函数` | 创建standalone客户端。 | `crates/core/src/store/kv/redis_client_factory.rs` | 0.1.0 |
+| 907 | store | `openjiuwen_core::store::kv::redis_client_factory::RedisValue` | `枚举` | redisvalue枚举。 | `crates/core/src/store/kv/value.rs` | 0.1.0 |
+| 908 | store | `openjiuwen_core::store::kv::redis_kv_text_util::RedisValue` | `枚举` | redisvalue枚举。 | `crates/core/src/store/kv/value.rs` | 0.1.0 |
+| 909 | store | `openjiuwen_core::store::kv::redis_kv_text_util::decode_utf8_text` | `函数` | decodeutf8text。 | `crates/core/src/store/kv/redis_kv_text_util.rs` | 0.1.0 |
+| 910 | store | `openjiuwen_core::store::kv::redis_store::RedisStore` | `结构体` | redis存储结构体。 | `crates/core/src/store/kv/redis_store.rs` | 0.1.0 |
+| 911 | store | `openjiuwen_core::store::kv::redis_store::new` | `函数` | 构造一个新实例。 | `crates/core/src/store/kv/redis_store.rs` | 0.1.0 |
+| 912 | store | `openjiuwen_core::store::kv::sqlite::SqliteKVStore` | `结构体` | sqlitekv存储结构体。 | `crates/core/src/store/kv/sqlite.rs` | 0.1.0 |
+| 913 | store | `openjiuwen_core::store::kv::sqlite::new` | `函数` | 构造一个新实例。 | `crates/core/src/store/kv/sqlite.rs` | 0.1.0 |
+| 914 | store | `openjiuwen_core::store::kv::sqlite::SqlitePipelineExecutor` | `结构体` | sqlitepipeline执行器结构体。 | `crates/core/src/store/kv/sqlite.rs` | 0.1.0 |
+| 915 | store | `openjiuwen_core::store::kv::sqlite::SqliteKVStoreProvider` | `结构体` | sqlitekv存储提供者结构体。 | `crates/core/src/store/kv/sqlite.rs` | 0.1.0 |
+| 916 | store | `openjiuwen_core::store::kv::value::RedisValue` | `枚举` | redisvalue枚举。 | `crates/core/src/store/kv/value.rs` | 0.1.0 |
+| 917 | store | `openjiuwen_core::store::kv::value::JAVA_SER_MAGIC` | `常量` | javasermagic常量。 | `crates/core/src/store/kv/value.rs` | 0.1.0 |
+| 918 | store | `openjiuwen_core::store::kv::BaseKVStore` | `trait` | basekv存储trait。 | `crates/core/src/store/kv/base.rs` | 0.1.0 |
+| 919 | store | `openjiuwen_core::store::kv::KVStoreProvider` | `trait` | kv存储提供者trait。 | `crates/core/src/store/kv/base.rs` | 0.1.0 |
+| 920 | store | `openjiuwen_core::store::kv::StoreError` | `枚举` | 存储错误枚举。 | `crates/core/src/store/kv/base.rs` | 0.1.0 |
+| 921 | store | `openjiuwen_core::store::kv::RedisClient` | `trait` | redis客户端trait。 | `crates/core/src/store/kv/client.rs` | 0.1.0 |
+| 922 | store | `openjiuwen_core::store::kv::RedisPipeline` | `trait` | redispipelinetrait。 | `crates/core/src/store/kv/client.rs` | 0.1.0 |
+| 923 | store | `openjiuwen_core::store::kv::RedisStoreError` | `枚举` | redis存储错误枚举。 | `crates/core/src/store/kv/client.rs` | 0.1.0 |
+| 924 | store | `openjiuwen_core::store::kv::Clock` | `trait` | clocktrait。 | `crates/core/src/store/kv/in_process.rs` | 0.1.0 |
+| 925 | store | `openjiuwen_core::store::kv::InProcessRedisClient` | `结构体` | inprocessredis客户端结构体。 | `crates/core/src/store/kv/in_process.rs` | 0.1.0 |
+| 926 | store | `openjiuwen_core::store::kv::ManualClock` | `结构体` | manualclock结构体。 | `crates/core/src/store/kv/in_process.rs` | 0.1.0 |
+| 927 | store | `openjiuwen_core::store::kv::SystemClock` | `结构体` | systemclock结构体。 | `crates/core/src/store/kv/in_process.rs` | 0.1.0 |
+| 928 | store | `openjiuwen_core::store::kv::KvOp` | `枚举` | kvop枚举。 | `crates/core/src/store/kv/pipeline.rs` | 0.1.0 |
+| 929 | store | `openjiuwen_core::store::kv::KvPipelineExecutor` | `trait` | kvpipeline执行器trait。 | `crates/core/src/store/kv/pipeline.rs` | 0.1.0 |
+| 930 | store | `openjiuwen_core::store::kv::KvStorePipeline` | `结构体` | kv存储pipeline结构体。 | `crates/core/src/store/kv/pipeline.rs` | 0.1.0 |
+| 931 | store | `openjiuwen_core::store::kv::BackendError` | `枚举` | backend错误枚举。 | `crates/core/src/store/kv/real_redis_backend.rs` | 0.1.0 |
+| 932 | store | `openjiuwen_core::store::kv::RealRedisBackend` | `结构体` | realredisbackend结构体。 | `crates/core/src/store/kv/real_redis_backend.rs` | 0.1.0 |
+| 933 | store | `openjiuwen_core::store::kv::RedisBackend` | `trait` | redisbackendtrait。 | `crates/core/src/store/kv/real_redis_backend.rs` | 0.1.0 |
+| 934 | store | `openjiuwen_core::store::kv::RedisStore` | `结构体` | redis存储结构体。 | `crates/core/src/store/kv/redis_store.rs` | 0.1.0 |
+| 935 | store | `openjiuwen_core::store::kv::SqliteKVStore` | `结构体` | sqlitekv存储结构体。 | `crates/core/src/store/kv/sqlite.rs` | 0.1.0 |
+| 936 | store | `openjiuwen_core::store::kv::SqliteKVStoreProvider` | `结构体` | sqlitekv存储提供者结构体。 | `crates/core/src/store/kv/sqlite.rs` | 0.1.0 |
+| 937 | store | `openjiuwen_core::store::kv::RedisValue` | `枚举` | redisvalue枚举。 | `crates/core/src/store/kv/value.rs` | 0.1.0 |
+| 938 | store | `openjiuwen_core::store::SqliteDbStore` | `结构体` | sqlitedb存储结构体。 | `crates/core/src/store/db/sqlite.rs` | 0.1.0 |
+| 939 | store | `openjiuwen_core::store::BaseDbStore` | `trait` | basedb存储trait。 | `crates/core/src/store/db/mod.rs` | 0.1.0 |
+| 940 | store | `openjiuwen_core::store::DbRow` | `结构体` | dbrow结构体。 | `crates/core/src/store/db/mod.rs` | 0.1.0 |
+| 941 | store | `openjiuwen_core::store::DbStatement` | `结构体` | dbstatement结构体。 | `crates/core/src/store/db/mod.rs` | 0.1.0 |
+| 942 | store | `openjiuwen_core::store::DbValue` | `枚举` | dbvalue枚举。 | `crates/core/src/store/db/mod.rs` | 0.1.0 |
+| 943 | store | `openjiuwen_core::store::BaseMemoryIndex` | `trait` | base记忆索引trait。 | `crates/core/src/store/index/mod.rs` | 0.1.0 |
+| 944 | store | `openjiuwen_core::store::MemoryDoc` | `结构体` | 记忆doc结构体。 | `crates/core/src/store/index/mod.rs` | 0.1.0 |
+| 945 | store | `openjiuwen_core::store::MemoryIndexListRequest` | `结构体` | 记忆索引list请求结构体。 | `crates/core/src/store/index/mod.rs` | 0.1.0 |
+| 946 | store | `openjiuwen_core::store::MemoryIndexSearchRequest` | `结构体` | 记忆索引检索请求结构体。 | `crates/core/src/store/index/mod.rs` | 0.1.0 |
+| 947 | store | `openjiuwen_core::store::SimpleMemoryIndex` | `结构体` | simple记忆索引结构体。 | `crates/core/src/store/index/simple.rs` | 0.1.0 |
+| 948 | store | `openjiuwen_core::store::StorageCodec` | `trait` | storagecodectrait。 | `crates/core/src/store/index/mod.rs` | 0.1.0 |
+| 949 | store | `openjiuwen_core::store::BaseKVStore` | `trait` | basekv存储trait。 | `crates/core/src/store/kv/base.rs` | 0.1.0 |
+| 950 | store | `openjiuwen_core::store::KvOp` | `枚举` | kvop枚举。 | `crates/core/src/store/kv/pipeline.rs` | 0.1.0 |
+| 951 | store | `openjiuwen_core::store::KvPipelineExecutor` | `trait` | kvpipeline执行器trait。 | `crates/core/src/store/kv/pipeline.rs` | 0.1.0 |
+| 952 | store | `openjiuwen_core::store::KvStorePipeline` | `结构体` | kv存储pipeline结构体。 | `crates/core/src/store/kv/pipeline.rs` | 0.1.0 |
+| 953 | store | `openjiuwen_core::store::RedisValue` | `枚举` | redisvalue枚举。 | `crates/core/src/store/kv/value.rs` | 0.1.0 |
+| 954 | store | `openjiuwen_core::store::StoreError` | `枚举` | 存储错误枚举。 | `crates/core/src/store/kv/base.rs` | 0.1.0 |
+| 955 | store | `openjiuwen_core::store::BaseMessageStore` | `trait` | base消息存储trait。 | `crates/core/src/store/message/mod.rs` | 0.1.0 |
+| 956 | store | `openjiuwen_core::store::MessageAdd` | `结构体` | 消息添加结构体。 | `crates/core/src/store/message/mod.rs` | 0.1.0 |
+| 957 | store | `openjiuwen_core::store::MessageFilter` | `结构体` | 消息filter结构体。 | `crates/core/src/store/message/mod.rs` | 0.1.0 |
+| 958 | store | `openjiuwen_core::store::MessageMetadata` | `结构体` | 消息metadata结构体。 | `crates/core/src/store/message/mod.rs` | 0.1.0 |
+| 959 | store | `openjiuwen_core::store::BaseVectorStore` | `trait` | base向量存储trait。 | `crates/core/src/store/vector/mod.rs` | 0.1.0 |
+| 960 | store | `openjiuwen_core::store::CollectionSchema` | `结构体` | collectionschema结构体。 | `crates/core/src/store/vector/mod.rs` | 0.1.0 |
+| 961 | store | `openjiuwen_core::store::FieldSchema` | `结构体` | fieldschema结构体。 | `crates/core/src/store/vector/mod.rs` | 0.1.0 |
+| 962 | store | `openjiuwen_core::store::InMemoryVectorStore` | `结构体` | in记忆向量存储结构体。 | `crates/core/src/store/vector/in_memory.rs` | 0.1.0 |
+| 963 | store | `openjiuwen_core::store::VectorDataType` | `枚举` | 向量data类型枚举。 | `crates/core/src/store/vector/mod.rs` | 0.1.0 |
+| 964 | store | `openjiuwen_core::store::VectorSearchRequest` | `结构体` | 向量检索请求结构体。 | `crates/core/src/store/vector/mod.rs` | 0.1.0 |
+| 965 | store | `openjiuwen_core::store::VectorSearchResult` | `结构体` | 向量检索结果结构体。 | `crates/core/src/store/vector/mod.rs` | 0.1.0 |
+| 966 | store | `openjiuwen_core::store::OpenAiCompatibleEmbedding` | `结构体` | openaicompatibleembedding结构体。 | `crates/core/src/store/embedding/openai_compatible.rs` | 0.1.0 |
+| 967 | store | `openjiuwen_core::store::Embedding` | `trait` | embeddingtrait。 | `crates/core/src/store/embedding/mod.rs` | 0.1.0 |
+| 968 | store | `openjiuwen_core::store::EmbeddingConfig` | `结构体` | embedding配置结构体。 | `crates/core/src/store/embedding/mod.rs` | 0.1.0 |
+| 969 | sys_operation | `openjiuwen_core::sys_operation::OperationMode` | `枚举` | operation模式枚举。 | `crates/core/src/sys_operation/card.rs` | 0.1.0 |
+| 970 | sys_operation | `openjiuwen_core::sys_operation::SysOperationCard` | `结构体` | sysoperation卡片结构体。 | `crates/core/src/sys_operation/card.rs` | 0.1.0 |
+| 971 | sys_operation | `openjiuwen_core::sys_operation::LocalWorkConfig` | `结构体` | localwork配置结构体。 | `crates/core/src/sys_operation/config.rs` | 0.1.0 |
+| 972 | sys_operation | `openjiuwen_core::sys_operation::CmdOutcome` | `结构体` | cmdoutcome结构体。 | `crates/core/src/sys_operation/runtime.rs` | 0.1.0 |
+| 973 | sys_operation | `openjiuwen_core::sys_operation::CodeOutcome` | `结构体` | codeoutcome结构体。 | `crates/core/src/sys_operation/runtime.rs` | 0.1.0 |
+| 974 | sys_operation | `openjiuwen_core::sys_operation::FileEntry` | `结构体` | fileentry结构体。 | `crates/core/src/memory/lite/internal.rs` | 0.1.0 |
+| 975 | sys_operation | `openjiuwen_core::sys_operation::ReadFileOutcome` | `结构体` | readfileoutcome结构体。 | `crates/core/src/sys_operation/runtime.rs` | 0.1.0 |
+| 976 | sys_operation | `openjiuwen_core::sys_operation::SysOperationRuntime` | `结构体` | sysoperationruntime结构体。 | `crates/core/src/sys_operation/runtime.rs` | 0.1.0 |
+| 977 | sys_operation | `openjiuwen_core::sys_operation::WriteFileOutcome` | `结构体` | writefileoutcome结构体。 | `crates/core/src/sys_operation/runtime.rs` | 0.1.0 |
+| 978 | tools | `openjiuwen_core::tools::with_tool_timeout` | `函数` | with工具timeout。 | `crates/core/src/tools/tool_card.rs` | 0.1.0 |
+| 979 | tools | `openjiuwen_core::tools::Tool` | `trait` | 工具trait。 | `crates/core/src/tools/tool_card.rs` | 0.1.0 |
+| 980 | tools | `openjiuwen_core::tools::ToolCard` | `结构体` | 工具卡片结构体。 | `crates/core/src/tools/tool_card.rs` | 0.1.0 |
+| 981 | tools | `openjiuwen_core::tools::ToolSessionChannel` | `trait` | 工具会话channeltrait。 | `crates/core/src/tools/tool_card.rs` | 0.1.0 |
+| 982 | tools | `openjiuwen_core::tools::DEFAULT_TOOL_TIMEOUT` | `常量` | default工具timeout常量。 | `crates/core/src/tools/tool_card.rs` | 0.1.0 |
+| 983 | tools | `openjiuwen_core::tools::McpToolInfo` | `结构体` | mcp工具info结构体。 | `crates/core/src/tools/tool_info.rs` | 0.1.0 |
+| 984 | tools | `openjiuwen_core::tools::ToolInfo` | `结构体` | 工具info结构体。 | `crates/core/src/tools/tool_info.rs` | 0.1.0 |
+| 985 | tools | `openjiuwen_core::tools::Cancellation` | `结构体` | cancellation结构体。 | `crates/core/src/tools/tool_exec_context.rs` | 0.1.0 |
+| 986 | tools | `openjiuwen_core::tools::EventSink` | `trait` | 事件sinktrait。 | `crates/core/src/tools/tool_exec_context.rs` | 0.1.0 |
+| 987 | tools | `openjiuwen_core::tools::ExecutionBackend` | `枚举` | executionbackend枚举。 | `crates/core/src/tools/tool_exec_context.rs` | 0.1.0 |
+| 988 | tools | `openjiuwen_core::tools::RunIdentity` | `结构体` | runidentity结构体。 | `crates/core/src/tools/tool_exec_context.rs` | 0.1.0 |
+| 989 | tools | `openjiuwen_core::tools::RuntimeEvent` | `结构体` | runtime事件结构体。 | `crates/core/src/tools/tool_exec_context.rs` | 0.1.0 |
+| 990 | tools | `openjiuwen_core::tools::ToolExecutionContext` | `结构体` | 工具execution上下文结构体。 | `crates/core/src/tools/tool_exec_context.rs` | 0.1.0 |
+| 991 | tools | `openjiuwen_core::tools::WorkspaceBinding` | `结构体` | workspacebinding结构体。 | `crates/core/src/tools/tool_exec_context.rs` | 0.1.0 |
+| 992 | tools | `openjiuwen_core::tools::LocalFunction` | `结构体` | localfunction结构体。 | `crates/core/src/tools/function.rs` | 0.1.0 |
+| 993 | tools | `openjiuwen_core::tools::create_client` | `函数` | 创建客户端。 | `crates/core/src/tools/mcp/mod.rs` | 0.1.0 |
+| 994 | tools | `openjiuwen_core::tools::create_client_with_task_view` | `函数` | 创建客户端with任务view。 | `crates/core/src/tools/mcp/mod.rs` | 0.1.0 |
+| 995 | tools | `openjiuwen_core::tools::generate_mcp_tool_id` | `函数` | generatemcp工具id。 | `crates/core/src/runner/resource.rs` | 0.1.0 |
+| 996 | tools | `openjiuwen_core::tools::McpClient` | `trait` | mcp客户端trait。 | `crates/core/src/tools/mcp/mod.rs` | 0.1.0 |
+| 997 | tools | `openjiuwen_core::tools::McpServerConfig` | `结构体` | mcp服务端配置结构体。 | `crates/core/src/tools/mcp/mcp_server_config.rs` | 0.1.0 |
+| 998 | tools | `openjiuwen_core::tools::McpTaskToolHandle` | `结构体` | mcp任务工具handle结构体。 | `crates/core/src/tools/mcp/mcp_task_tool_handle.rs` | 0.1.0 |
+| 999 | tools | `openjiuwen_core::tools::McpTool` | `结构体` | mcp工具结构体。 | `crates/core/src/tools/mcp/mod.rs` | 0.1.0 |
+| 1000 | tools | `openjiuwen_core::tools::McpToolCard` | `结构体` | mcp工具卡片结构体。 | `crates/core/src/tools/mcp/mcp_tool_card.rs` | 0.1.0 |
+| 1001 | tools | `openjiuwen_core::tools::McpToolResult` | `枚举` | mcp工具结果枚举。 | `crates/core/src/tools/mcp/mod.rs` | 0.1.0 |
+| 1002 | tools | `openjiuwen_core::tools::NO_TIMEOUT` | `常量` | notimeout常量。 | `crates/core/src/a2a/common/a2a_constants.rs` | 0.1.0 |
+| 1003 | tools | `openjiuwen_core::tools::set_request_timeout_override_seconds` | `函数` | 设置请求timeoutoverrideseconds。 | `crates/core/src/tools/mcp/client/sdk_mcp_client.rs` | 0.1.0 |
+| 1004 | tools | `openjiuwen_core::tools::StdioMcpClient` | `结构体` | stdiomcp客户端结构体。 | `crates/core/src/tools/mcp/stdio_client.rs` | 0.1.0 |
+| 1005 | tools | `openjiuwen_core::tools::task_support_from_tool_map` | `函数` | 任务supportfrom工具map。 | `crates/core/src/tools/mcp/task/mcp_task_metadata.rs` | 0.1.0 |
+| 1006 | tools | `openjiuwen_core::tools::McpTaskSupportMode` | `枚举` | mcp任务support模式枚举。 | `crates/core/src/tools/mcp/task/mcp_task_support_mode.rs` | 0.1.0 |
+| 1007 | tools | `openjiuwen_core::tools::register_task_support` | `函数` | 注册任务support。 | `crates/core/src/tools/mcp/task/mcp_task_tool_cards.rs` | 0.1.0 |
+| 1008 | tools | `openjiuwen_core::tools::upgrade` | `函数` | upgrade。 | `crates/core/src/tools/mcp/task/mcp_task_tool_cards.rs` | 0.1.0 |
+| 1009 | tools | `openjiuwen_core::tools::McpTaskClient` | `结构体` | mcp任务客户端结构体。 | `crates/core/src/tools/mcp/task/mcp_task_client.rs` | 0.1.0 |
+| 1010 | tools | `openjiuwen_core::tools::McpTaskClientCapabilities` | `trait` | mcp任务客户端capabilitiestrait。 | `crates/core/src/tools/mcp/task/mcp_task_client_capabilities.rs` | 0.1.0 |
+| 1011 | tools | `openjiuwen_core::tools::McpTaskState` | `结构体` | mcp任务状态结构体。 | `crates/core/src/tools/mcp/task/mcp_task_state.rs` | 0.1.0 |
+| 1012 | workflow | `openjiuwen_core::workflow::generate_workflow_key` | `函数` | generate工作流key。 | `crates/core/src/runner/runner.rs` | 0.1.0 |
+| 1013 | workflow | `openjiuwen_core::workflow::WorkflowCard` | `结构体` | 工作流卡片结构体。 | `crates/core/src/workflow/base.rs` | 0.1.0 |
+| 1014 | workflow | `openjiuwen_core::workflow::WorkflowChunkType` | `枚举` | 工作流chunk类型枚举。 | `crates/core/src/workflow/base.rs` | 0.1.0 |
+| 1015 | workflow | `openjiuwen_core::workflow::WorkflowExecutionState` | `枚举` | 工作流execution状态枚举。 | `crates/core/src/workflow/base.rs` | 0.1.0 |
+| 1016 | workflow | `openjiuwen_core::workflow::WorkflowOutput` | `结构体` | 工作流输出结构体。 | `crates/core/src/workflow/base.rs` | 0.1.0 |
+| 1017 | workflow | `openjiuwen_core::workflow::WORKFLOW_DRAWABLE` | `常量` | 工作流drawable常量。 | `crates/core/src/workflow/base.rs` | 0.1.0 |
+| 1018 | workflow | `openjiuwen_core::workflow::with_callbacks` | `函数` | withcallbacks。 | `crates/core/src/workflow/components/component.rs` | 0.1.0 |
+| 1019 | workflow | `openjiuwen_core::workflow::CallbackComponent` | `结构体` | 回调组件结构体。 | `crates/core/src/workflow/components/callback_comp.rs` | 0.1.0 |
+| 1020 | workflow | `openjiuwen_core::workflow::ComponentAbility` | `枚举` | 组件ability枚举。 | `crates/core/src/graph/io.rs` | 0.1.0 |
+| 1021 | workflow | `openjiuwen_core::workflow::ComponentComposable` | `trait` | 组件composabletrait。 | `crates/core/src/workflow/components/component.rs` | 0.1.0 |
+| 1022 | workflow | `openjiuwen_core::workflow::ComponentConfig` | `结构体` | 组件配置结构体。 | `crates/core/src/workflow/components/base.rs` | 0.1.0 |
+| 1023 | workflow | `openjiuwen_core::workflow::ComponentExecutable` | `trait` | 组件executabletrait。 | `crates/core/src/workflow/components/component.rs` | 0.1.0 |
+| 1024 | workflow | `openjiuwen_core::workflow::ComponentHooks` | `trait` | 组件hookstrait。 | `crates/core/src/workflow/components/component.rs` | 0.1.0 |
+| 1025 | workflow | `openjiuwen_core::workflow::ComponentState` | `结构体` | 组件状态结构体。 | `crates/core/src/workflow/components/base.rs` | 0.1.0 |
+| 1026 | workflow | `openjiuwen_core::workflow::NoComponentHooks` | `结构体` | no组件hooks结构体。 | `crates/core/src/workflow/components/component.rs` | 0.1.0 |
+| 1027 | workflow | `openjiuwen_core::workflow::WorkflowComponent` | `trait` | 工作流组件trait。 | `crates/core/src/workflow/components/component.rs` | 0.1.0 |
+| 1028 | workflow | `openjiuwen_core::workflow::WorkflowComponentMetadata` | `结构体` | 工作流组件metadata结构体。 | `crates/core/src/workflow/components/base.rs` | 0.1.0 |
+| 1029 | workflow | `openjiuwen_core::workflow::WorkflowNodeBody` | `trait` | 工作流节点bodytrait。 | `crates/core/src/workflow/components/callback_comp.rs` | 0.1.0 |
+| 1030 | workflow | `openjiuwen_core::workflow::AlwaysTrue` | `结构体` | alwaystrue结构体。 | `crates/core/src/workflow/components/condition/condition.rs` | 0.1.0 |
+| 1031 | workflow | `openjiuwen_core::workflow::ArrayCondition` | `结构体` | arraycondition结构体。 | `crates/core/src/workflow/components/condition/array.rs` | 0.1.0 |
+| 1032 | workflow | `openjiuwen_core::workflow::Condition` | `trait` | conditiontrait。 | `crates/core/src/workflow/components/condition/condition.rs` | 0.1.0 |
+| 1033 | workflow | `openjiuwen_core::workflow::ExpressionCondition` | `结构体` | expressioncondition结构体。 | `crates/core/src/workflow/components/condition/expression.rs` | 0.1.0 |
+| 1034 | workflow | `openjiuwen_core::workflow::FuncCondition` | `结构体` | funccondition结构体。 | `crates/core/src/workflow/components/condition/condition.rs` | 0.1.0 |
+| 1035 | workflow | `openjiuwen_core::workflow::NumberCondition` | `结构体` | numbercondition结构体。 | `crates/core/src/workflow/components/condition/number.rs` | 0.1.0 |
+| 1036 | workflow | `openjiuwen_core::workflow::Branch` | `结构体` | branch结构体。 | `crates/core/src/workflow/components/flow/branch_router.rs` | 0.1.0 |
+| 1037 | workflow | `openjiuwen_core::workflow::BranchComponent` | `结构体` | branch组件结构体。 | `crates/core/src/workflow/components/flow/branch_comp.rs` | 0.1.0 |
+| 1038 | workflow | `openjiuwen_core::workflow::BranchCondition` | `枚举` | branchcondition枚举。 | `crates/core/src/workflow/components/flow/branch_router.rs` | 0.1.0 |
+| 1039 | workflow | `openjiuwen_core::workflow::BranchRouter` | `结构体` | branchrouter结构体。 | `crates/core/src/workflow/components/flow/branch_router.rs` | 0.1.0 |
+| 1040 | workflow | `openjiuwen_core::workflow::BranchTarget` | `枚举` | branchtarget枚举。 | `crates/core/src/workflow/components/flow/branch_router.rs` | 0.1.0 |
+| 1041 | workflow | `openjiuwen_core::workflow::End` | `结构体` | end结构体。 | `crates/core/src/workflow/components/flow/end_comp.rs` | 0.1.0 |
+| 1042 | workflow | `openjiuwen_core::workflow::EndConfig` | `结构体` | end配置结构体。 | `crates/core/src/workflow/components/flow/end_comp.rs` | 0.1.0 |
+| 1043 | workflow | `openjiuwen_core::workflow::Start` | `结构体` | start结构体。 | `crates/core/src/workflow/components/flow/start_comp.rs` | 0.1.0 |
+| 1044 | workflow | `openjiuwen_core::workflow::FieldInfo` | `结构体` | fieldinfo结构体。 | `crates/core/src/workflow/components/llm/questioner_comp.rs` | 0.1.0 |
+| 1045 | workflow | `openjiuwen_core::workflow::IntentDetectionCompConfig` | `结构体` | intentdetectioncomp配置结构体。 | `crates/core/src/workflow/components/llm/intent_detection_comp.rs` | 0.1.0 |
+| 1046 | workflow | `openjiuwen_core::workflow::IntentDetectionComponent` | `结构体` | intentdetection组件结构体。 | `crates/core/src/workflow/components/llm/intent_detection_comp.rs` | 0.1.0 |
+| 1047 | workflow | `openjiuwen_core::workflow::LLMCompConfig` | `结构体` | llmcomp配置结构体。 | `crates/core/src/workflow/components/llm/llm_comp.rs` | 0.1.0 |
+| 1048 | workflow | `openjiuwen_core::workflow::LLMComponent` | `结构体` | llm组件结构体。 | `crates/core/src/workflow/components/llm/llm_comp.rs` | 0.1.0 |
+| 1049 | workflow | `openjiuwen_core::workflow::QuestionerComponent` | `结构体` | questioner组件结构体。 | `crates/core/src/workflow/components/llm/questioner_comp.rs` | 0.1.0 |
+| 1050 | workflow | `openjiuwen_core::workflow::QuestionerConfig` | `结构体` | questioner配置结构体。 | `crates/core/src/workflow/components/llm/questioner_comp.rs` | 0.1.0 |
+| 1051 | workflow | `openjiuwen_core::workflow::ComponentKBConfig` | `结构体` | 组件kb配置结构体。 | `crates/core/src/workflow/components/resource/knowledge_retrieval_comp.rs` | 0.1.0 |
+| 1052 | workflow | `openjiuwen_core::workflow::KnowledgeRetrievalCompConfig` | `结构体` | knowledgeretrievalcomp配置结构体。 | `crates/core/src/workflow/components/resource/knowledge_retrieval_comp.rs` | 0.1.0 |
+| 1053 | workflow | `openjiuwen_core::workflow::KnowledgeRetrievalComponent` | `结构体` | knowledgeretrieval组件结构体。 | `crates/core/src/workflow/components/resource/knowledge_retrieval_comp.rs` | 0.1.0 |
+| 1054 | workflow | `openjiuwen_core::workflow::HTTPRequestComponent` | `结构体` | http请求组件结构体。 | `crates/core/src/workflow/components/tool/http/http_request_component.rs` | 0.1.0 |
+| 1055 | workflow | `openjiuwen_core::workflow::HttpAdvancedOptionsConfig` | `结构体` | httpadvancedoptions配置结构体。 | `crates/core/src/workflow/components/tool/http/http_request_component.rs` | 0.1.0 |
+| 1056 | workflow | `openjiuwen_core::workflow::HttpAuthConfig` | `结构体` | httpauth配置结构体。 | `crates/core/src/workflow/components/tool/http/http_request_component.rs` | 0.1.0 |
+| 1057 | workflow | `openjiuwen_core::workflow::HttpAuthType` | `枚举` | httpauth类型枚举。 | `crates/core/src/workflow/components/tool/http/http_request_component.rs` | 0.1.0 |
+| 1058 | workflow | `openjiuwen_core::workflow::HttpComponentConfig` | `结构体` | http组件配置结构体。 | `crates/core/src/workflow/components/tool/http/http_request_component.rs` | 0.1.0 |
+| 1059 | workflow | `openjiuwen_core::workflow::HttpContentType` | `枚举` | httpcontent类型枚举。 | `crates/core/src/workflow/components/tool/http/http_request_component.rs` | 0.1.0 |
+| 1060 | workflow | `openjiuwen_core::workflow::HttpRateLimitConfig` | `结构体` | httpratelimit配置结构体。 | `crates/core/src/workflow/components/tool/http/http_request_component.rs` | 0.1.0 |
+| 1061 | workflow | `openjiuwen_core::workflow::HttpRequestBodyConfig` | `结构体` | http请求body配置结构体。 | `crates/core/src/workflow/components/tool/http/http_request_component.rs` | 0.1.0 |
+| 1062 | workflow | `openjiuwen_core::workflow::HttpRequestParamConfig` | `结构体` | http请求param配置结构体。 | `crates/core/src/workflow/components/tool/http/http_request_component.rs` | 0.1.0 |
+| 1063 | workflow | `openjiuwen_core::workflow::HttpResponseFormat` | `枚举` | http响应format枚举。 | `crates/core/src/workflow/components/tool/http/http_request_component.rs` | 0.1.0 |
+| 1064 | workflow | `openjiuwen_core::workflow::HttpResponseHandlingConfig` | `结构体` | http响应handling配置结构体。 | `crates/core/src/workflow/components/tool/http/http_request_component.rs` | 0.1.0 |
+| 1065 | workflow | `openjiuwen_core::workflow::HttpRetryConfig` | `结构体` | httpretry配置结构体。 | `crates/core/src/workflow/components/tool/http/http_request_component.rs` | 0.1.0 |
+| 1066 | workflow | `openjiuwen_core::workflow::ToolComponent` | `结构体` | 工具组件结构体。 | `crates/core/src/workflow/components/tool/tool_comp.rs` | 0.1.0 |
+| 1067 | workflow | `openjiuwen_core::workflow::ToolComponentConfig` | `结构体` | 工具组件配置结构体。 | `crates/core/src/workflow/components/tool/tool_comp.rs` | 0.1.0 |
+| 1068 | workflow | `openjiuwen_core::workflow::CompIOConfig` | `结构体` | compio配置结构体。 | `crates/core/src/graph/io.rs` | 0.1.0 |
+| 1069 | workflow | `openjiuwen_core::workflow::ExceptionConfig` | `结构体` | exception配置结构体。 | `crates/core/src/graph/io.rs` | 0.1.0 |
+| 1070 | workflow | `openjiuwen_core::workflow::NodeSpec` | `结构体` | 节点spec结构体。 | `crates/core/src/graph/io.rs` | 0.1.0 |
+| 1071 | workflow | `openjiuwen_core::workflow::WorkflowConfig` | `结构体` | 工作流配置结构体。 | `crates/core/src/workflow/config.rs` | 0.1.0 |
+| 1072 | workflow | `openjiuwen_core::workflow::WorkflowSpec` | `结构体` | 工作流spec结构体。 | `crates/core/src/workflow/config.rs` | 0.1.0 |
+| 1073 | workflow | `openjiuwen_core::workflow::auto_complete_abilities` | `函数` | autocompleteabilities。 | `crates/core/src/workflow/engine.rs` | 0.1.0 |
+| 1074 | workflow | `openjiuwen_core::workflow::build_edge_topology` | `函数` | 创建边topology。 | `crates/core/src/workflow/engine.rs` | 0.1.0 |
+| 1075 | workflow | `openjiuwen_core::workflow::complete_stream_source_groups` | `函数` | Python _complete_stream_source_groups — **★ 漏掉就流式挂死** (skip it and every streaming consumer deadlocks waiting for its declared sources). Builds spec.stream_sour | `crates/core/src/workflow/engine.rs` | 0.1.0 |
+| 1076 | workflow | `openjiuwen_core::workflow::validate_comp_ability` | `函数` | 校验compability。 | `crates/core/src/workflow/engine.rs` | 0.1.0 |
+| 1077 | workflow | `openjiuwen_core::workflow::validate_comp_id` | `函数` | 校验compid。 | `crates/core/src/workflow/engine.rs` | 0.1.0 |
+| 1078 | workflow | `openjiuwen_core::workflow::validate_edge` | `函数` | 校验边。 | `crates/core/src/workflow/engine.rs` | 0.1.0 |
+| 1079 | workflow | `openjiuwen_core::workflow::validate_edge_nodes` | `函数` | 校验边nodes。 | `crates/core/src/workflow/engine.rs` | 0.1.0 |
+| 1080 | workflow | `openjiuwen_core::workflow::validate_schemas` | `函数` | 校验schemas。 | `crates/core/src/workflow/engine.rs` | 0.1.0 |
+| 1081 | workflow | `openjiuwen_core::workflow::AddWorkflowCompArgs` | `结构体` | 添加工作流compargs结构体。 | `crates/core/src/workflow/engine.rs` | 0.1.0 |
+| 1082 | workflow | `openjiuwen_core::workflow::BarrierGroupResolver` | `trait` | barriergroupresolvertrait。 | `crates/core/src/workflow/engine.rs` | 0.1.0 |
+| 1083 | workflow | `openjiuwen_core::workflow::BaseWorkflow` | `结构体` | The workflow engine state (Python BaseWorkflow, _workflow.py:144): the graph + the config/spec + the stream-actor registry, mutated **incrementally** — every co | `crates/core/src/workflow/engine.rs` | 0.1.0 |
+| 1084 | workflow | `openjiuwen_core::workflow::ConnectionType` | `枚举` | connection类型枚举。 | `crates/core/src/workflow/engine.rs` | 0.1.0 |
+| 1085 | workflow | `openjiuwen_core::workflow::EdgeTopology` | `结构体` | 边topology结构体。 | `crates/core/src/workflow/engine.rs` | 0.1.0 |
+| 1086 | workflow | `openjiuwen_core::workflow::IdentityResolver` | `结构体` | identityresolver结构体。 | `crates/core/src/workflow/engine.rs` | 0.1.0 |
+| 1087 | workflow | `openjiuwen_core::workflow::LoopNodes` | `trait` | loopnodestrait。 | `crates/core/src/workflow/engine.rs` | 0.1.0 |
+| 1088 | workflow | `openjiuwen_core::workflow::NoLoopNodes` | `结构体` | noloopnodes结构体。 | `crates/core/src/workflow/engine.rs` | 0.1.0 |
+| 1089 | workflow | `openjiuwen_core::workflow::Workflow` | `结构体` | A directed graph of components that process data (Python Workflow, workflow.py:98). Construction is **incremental dual-write** (增量双写): every call below writes b | `crates/core/src/workflow/Workflow.rs` | 0.1.0 |
+| 1090 | workflow | `openjiuwen_core::workflow::WorkflowChunk` | `trait` | 工作流chunktrait。 | `crates/core/src/session/stream.rs` | 0.1.0 |
+| 1091 | workflow | `openjiuwen_core::workflow::ExpandSubgraph` | `枚举` | expandsubgraph枚举。 | `crates/core/src/workflow/visualization/mermaid.rs` | 0.1.0 |
+| 1092 | agents | `openjiuwen_core::agents::BaseAgent` | `trait` | base智能体trait。 | `crates/core/src/agent_base/base_agent.rs` | 0.1.0 |
+| 1093 | agents | `openjiuwen_core::agents::ReActAgentMemoryRail` | `结构体` | ReAct智能体记忆rail结构体。 | `crates/core/src/agent_base/rail/builtin/react_agent_memory_rail.rs` | 0.1.0 |
+| 1094 | agents | `openjiuwen_core::agents::ControllerType` | `枚举` | controller类型枚举。 | `crates/core/src/common/constants.rs` | 0.1.0 |
+| 1095 | agents | `openjiuwen_core::agents::TaskType` | `枚举` | 任务类型枚举。 | `crates/core/src/common/constants.rs` | 0.1.0 |
+| 1096 | agents | `openjiuwen_core::agents::ReActAgent` | `结构体` | ReAct智能体结构体。 | `crates/core/src/react_agent/react_agent.rs` | 0.1.0 |
+| 1097 | agents | `openjiuwen_core::agents::ReactTaskExecutor` | `结构体` | Built-in default task executor that runs a ReAct loop. 需要同时启用 react_agent 和 controller feature；独立调用 [ReActAgent] 不需要此适配器或 Controller 运行时。 | `crates/core/src/react_agent/react_task_executor.rs` | 0.1.0 |
+| 1098 | agents | `openjiuwen_core::agents::AbilityManager` | `trait` | ability管理器trait。 | `crates/core/src/agent_base/ability.rs` | 0.1.0 |
+| 1099 | agents | `openjiuwen_core::agents::BaseAbilityManager` | `结构体` | baseability管理器结构体。 | `crates/core/src/agent_base/ability.rs` | 0.1.0 |
+| 1100 | agents | `openjiuwen_core::agents::AgentCard` | `结构体` | 智能体卡片结构体。 | `crates/core/src/agent_base/agent_card.rs` | 0.1.0 |
+| 1101 | agents | `openjiuwen_core::agents::MemoryRail` | `结构体` | 一个 rail 绑定一组固定 user/scope/session，并与它注册的工具共享 provider。 | `crates/core/src/agent_base/rail/builtin/memory_rail.rs` | 0.1.0 |
+| 1102 | agents | `openjiuwen_core::agents::ReActConfig` | `结构体` | ReAct配置结构体。 | `crates/core/src/agent_base/react_config.rs` | 0.1.0 |
+| 1103 | agents | `openjiuwen_core::agents::ReActAgentConfig` | `类型别名` | ReAct智能体配置类型别名。 | `crates/core/src/agents.rs` | 0.1.0 |
+| 1104 | agents | `openjiuwen_core::agents::normalize_python_like_json` | `函数` | normalizepythonlikejson。 | `crates/core/src/agent_base/ability.rs` | 0.1.0 |
+| 1105 | agents | `openjiuwen_core::agents::parse_tool_args` | `函数` | 解析工具args。 | `crates/core/src/agent_base/ability.rs` | 0.1.0 |
+| 1106 | agents | `openjiuwen_core::agents::Ability` | `枚举` | ability枚举。 | `crates/core/src/agent_base/ability.rs` | 0.1.0 |
+| 1107 | agents | `openjiuwen_core::agents::AbilityExecutionError` | `结构体` | abilityexecution错误结构体。 | `crates/core/src/agent_base/ability_execution_error.rs` | 0.1.0 |
+| 1108 | agents | `openjiuwen_core::agents::AgentCallback` | `trait` | 智能体回调trait。 | `crates/core/src/agent_base/agent_callback_manager.rs` | 0.1.0 |
+| 1109 | agents | `openjiuwen_core::agents::AgentCallbackManager` | `结构体` | 智能体回调管理器结构体。 | `crates/core/src/agent_base/agent_callback_manager.rs` | 0.1.0 |
+| 1110 | agents | `openjiuwen_core::agents::AgentResult` | `结构体` | 智能体结果结构体。 | `crates/core/src/agent_base/agent_card.rs` | 0.1.0 |
+| 1111 | agents | `openjiuwen_core::agents::Artifact` | `结构体` | artifact结构体。 | `crates/core/src/agent_base/agent_card.rs` | 0.1.0 |
+| 1112 | agents | `openjiuwen_core::agents::Part` | `结构体` | part结构体。 | `crates/core/src/agent_base/agent_card.rs` | 0.1.0 |
+| 1113 | agents | `openjiuwen_core::agents::InterruptRequest` | `结构体` | interrupt请求结构体。 | `crates/core/src/agent_base/interrupt.rs` | 0.1.0 |
+| 1114 | agents | `openjiuwen_core::agents::ToolCallInterruptRequest` | `结构体` | 工具callinterrupt请求结构体。 | `crates/core/src/agent_base/interrupt.rs` | 0.1.0 |
+| 1115 | agents | `openjiuwen_core::agents::ToolInterruptEntry` | `结构体` | 工具interruptentry结构体。 | `crates/core/src/agent_base/interrupt.rs` | 0.1.0 |
+| 1116 | agents | `openjiuwen_core::agents::ToolInterruptError` | `结构体` | 工具interrupt错误结构体。 | `crates/core/src/agent_base/interrupt.rs` | 0.1.0 |
+| 1117 | agents | `openjiuwen_core::agents::ToolInterruptionState` | `结构体` | 工具interruption状态结构体。 | `crates/core/src/agent_base/interrupt.rs` | 0.1.0 |
+| 1118 | agents | `openjiuwen_core::agents::PromptMode` | `枚举` | 提示词模式枚举。 | `crates/core/src/agent_base/prompt_builder.rs` | 0.1.0 |
+| 1119 | agents | `openjiuwen_core::agents::PromptSection` | `结构体` | 提示词section结构体。 | `crates/core/src/agent_base/prompt_builder.rs` | 0.1.0 |
+| 1120 | agents | `openjiuwen_core::agents::SystemPromptBuilder` | `结构体` | system提示词构建器结构体。 | `crates/core/src/agent_base/prompt_builder.rs` | 0.1.0 |
+| 1121 | agents | `openjiuwen_core::agents::ControllerAgent` | `结构体` | controller智能体结构体。 | `crates/core/src/controller_agent/controller_agent.rs` | 0.1.0 |
+| 1122 | agents | `openjiuwen_core::agents::apply_model_call_force_finish` | `函数` | apply模型callforcefinish。 | `crates/core/src/agent_base/rail_writeback.rs` | 0.1.0 |
+| 1123 | agents | `openjiuwen_core::agents::apply_pending_extra` | `函数` | applypendingextra。 | `crates/core/src/agent_base/rail_writeback.rs` | 0.1.0 |
+| 1124 | agents | `openjiuwen_core::agents::apply_pending_inputs` | `函数` | applypendinginputs。 | `crates/core/src/agent_base/rail_writeback.rs` | 0.1.0 |
+| 1125 | agents | `openjiuwen_core::agents::call_id_from_inputs` | `函数` | callidfrominputs。 | `crates/core/src/agent_base/rail_writeback.rs` | 0.1.0 |
+| 1126 | agents | `openjiuwen_core::agents::stash_context_messages` | `函数` | stash上下文messages。 | `crates/core/src/agent_base/rail_writeback.rs` | 0.1.0 |
+| 1127 | agents | `openjiuwen_core::agents::stash_extra` | `函数` | stashextra。 | `crates/core/src/agent_base/rail_writeback.rs` | 0.1.0 |
+| 1128 | agents | `openjiuwen_core::agents::stash_for_call` | `函数` | stashforcall。 | `crates/core/src/agent_base/rail_writeback.rs` | 0.1.0 |
+| 1129 | agents | `openjiuwen_core::agents::stash_inputs` | `函数` | stashinputs。 | `crates/core/src/agent_base/rail_writeback.rs` | 0.1.0 |
+| 1130 | agents | `openjiuwen_core::agents::stash_model_call_force_finish` | `函数` | stash模型callforcefinish。 | `crates/core/src/agent_base/rail_writeback.rs` | 0.1.0 |
+| 1131 | agents | `openjiuwen_core::agents::take_parent_force_finish` | `函数` | takeparentforcefinish。 | `crates/core/src/agent_base/rail_writeback.rs` | 0.1.0 |
+| 1132 | agents | `openjiuwen_core::agents::RailWriteback` | `结构体` | railwriteback结构体。 | `crates/core/src/agent_base/rail_writeback.rs` | 0.1.0 |
+| 1133 | agents | `openjiuwen_core::agents::fire_rail_event` | `函数` | firerail事件。 | `crates/core/src/agent_base/rail/agent_rail.rs` | 0.1.0 |
+| 1134 | agents | `openjiuwen_core::agents::AgentCallbackContext` | `结构体` | 智能体回调上下文结构体。 | `crates/core/src/agent_base/rail/agent_callback_context.rs` | 0.1.0 |
+| 1135 | agents | `openjiuwen_core::agents::AgentCallbackEvent` | `枚举` | 智能体回调事件枚举。 | `crates/core/src/agent_base/rail/agent_callback_event.rs` | 0.1.0 |
+| 1136 | agents | `openjiuwen_core::agents::AgentCallbackFirer` | `trait` | 智能体回调firertrait。 | `crates/core/src/agent_base/rail/agent_callback_firer.rs` | 0.1.0 |
+| 1137 | agents | `openjiuwen_core::agents::AgentRail` | `trait` | 智能体railtrait。 | `crates/core/src/agent_base/rail/agent_rail.rs` | 0.1.0 |
+| 1138 | agents | `openjiuwen_core::agents::AgentRef` | `trait` | 智能体reftrait。 | `crates/core/src/agent_base/rail/agent_ref.rs` | 0.1.0 |
+| 1139 | agents | `openjiuwen_core::agents::ForceFinishRequest` | `结构体` | forcefinish请求结构体。 | `crates/core/src/agent_base/rail/rail_directives.rs` | 0.1.0 |
+| 1140 | agents | `openjiuwen_core::agents::InvocationContext` | `结构体` | invocation上下文结构体。 | `crates/core/src/agent_base/rail/agent_callback_context.rs` | 0.1.0 |
+| 1141 | agents | `openjiuwen_core::agents::InvokeInputs` | `结构体` | invokeinputs结构体。 | `crates/core/src/agent_base/rail/event_inputs.rs` | 0.1.0 |
+| 1142 | agents | `openjiuwen_core::agents::ModelCallInputs` | `结构体` | 模型callinputs结构体。 | `crates/core/src/agent_base/rail/event_inputs.rs` | 0.1.0 |
+| 1143 | agents | `openjiuwen_core::agents::RailError` | `结构体` | rail错误结构体。 | `crates/core/src/agent_base/rail/rail_executor.rs` | 0.1.0 |
+| 1144 | agents | `openjiuwen_core::agents::RailExecutor` | `结构体` | rail执行器结构体。 | `crates/core/src/agent_base/rail/rail_executor.rs` | 0.1.0 |
+| 1145 | agents | `openjiuwen_core::agents::RailOutcome` | `枚举` | railoutcome枚举。 | `crates/core/src/agent_base/rail/rail_executor.rs` | 0.1.0 |
+| 1146 | agents | `openjiuwen_core::agents::RetryRequest` | `结构体` | retry请求结构体。 | `crates/core/src/agent_base/rail/rail_directives.rs` | 0.1.0 |
+| 1147 | agents | `openjiuwen_core::agents::SessionRef` | `trait` | 会话reftrait。 | `crates/core/src/session/session_ref.rs` | 0.1.0 |
+| 1148 | agents | `openjiuwen_core::agents::ToolCallInputs` | `结构体` | 工具callinputs结构体。 | `crates/core/src/agent_base/rail/event_inputs.rs` | 0.1.0 |
+| 1149 | agents | `openjiuwen_core::agents::ToolCallInputsWithMeta` | `结构体` | 工具callinputswithmeta结构体。 | `crates/core/src/agent_base/rail/tool_call_inputs_with_meta.rs` | 0.1.0 |
+| 1150 | agents | `openjiuwen_core::agents::GitHubTree` | `结构体` | githubtree结构体。 | `crates/core/src/skills/github_tree.rs` | 0.1.0 |
+| 1151 | agents | `openjiuwen_core::agents::Skill` | `结构体` | skill结构体。 | `crates/core/src/skills/Skill.rs` | 0.1.0 |
+| 1152 | agents | `openjiuwen_core::agents::SkillManager` | `结构体` | skill管理器结构体。 | `crates/core/src/skills/skill_manager.rs` | 0.1.0 |
+| 1153 | agents | `openjiuwen_core::agents::SkillUtil` | `结构体` | skillutil结构体。 | `crates/core/src/skills/skill_util.rs` | 0.1.0 |
+| 1154 | agents | `openjiuwen_core::agents::runtime` | `函数` | /// 团队的运行时（Python self.runtime）。 | `crates/core/src/multi_agent/team.rs` | 0.1.0 |
+| 1155 | agents | `openjiuwen_core::agents::get_controller_agent` | `函数` | 获取controller智能体。 | `crates/core/src/controller_agent/agent_registry.rs` | 0.1.0 |
+| 1156 | agents | `openjiuwen_core::agents::register_controller_agent` | `函数` | 注册controller智能体。 | `crates/core/src/controller_agent/agent_registry.rs` | 0.1.0 |
+| 1157 | agents | `openjiuwen_core::agents::remove_controller_agent` | `函数` | 移除controller智能体。 | `crates/core/src/controller_agent/agent_registry.rs` | 0.1.0 |
