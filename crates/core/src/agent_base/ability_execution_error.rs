@@ -106,7 +106,7 @@ impl From<AbilityExecutionError> for BaseError {
 
 impl From<&AbilityExecutionError> for BaseError {
     /// Borrowing bridge (parity with the `&ToolInterruptError`/`&GitHubError`
-    /// bridges used elsewhere in `single_agent`): rebuilds a `BaseError`
+    /// bridges used elsewhere in `react_agent`): rebuilds a `BaseError`
     /// from the wrapped error's status + message (the `source`/`params`/
     /// `details` of the inner are not carried across the borrow boundary,
     /// matching the `build_error` pattern used by the other bridges).

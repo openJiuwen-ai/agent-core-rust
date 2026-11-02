@@ -54,9 +54,9 @@ use crate::models::tool_call::ToolCall;
 #[cfg(test)]
 use crate::models::usage::UsageMetadata;
 use crate::tools::tool_info::ToolInfo;
-use crate::single_agent::base::BaseAgent;
-use crate::single_agent::rail::{AgentCallbackContext, AgentCallbackEvent, InvokeInputs};
-use crate::single_agent::react_agent_config::ReActAgentConfig;
+use crate::agent_base::base_agent::BaseAgent;
+use crate::agent_base::rail::{AgentCallbackContext, AgentCallbackEvent, InvokeInputs};
+use crate::agent_base::react_config::ReActConfig;
 // `invoke_plan_model_only` deps - the speculative plan-model path wired by
 // `RoutingEventHandler`'s parallel-coordination branch.
 use crate::controller::schema::event::InputEvent;
@@ -248,9 +248,9 @@ impl ReactLoop {
     /// FG rounds defer to the react config's `max_iterations`.
     ///
     /// Java's `config.getMaxIterations()` is `int`; rust's
-    /// `ReActAgentConfig.max_iterations` is `u32` — narrowed to `i32` to match
+    /// `ReActConfig.max_iterations` is `u32` — narrowed to `i32` to match
     /// the java return type and the policy's `i32` accessor.
-    pub fn resolve_iteration_limit(&self, config: &ReActAgentConfig) -> i32 {
+    pub fn resolve_iteration_limit(&self, config: &ReActConfig) -> i32 {
         self.round_policy().resolve_iteration_limit(config)
     }
 
@@ -434,8 +434,8 @@ impl ReactLoop {
         event: &InputEvent,
         session: &crate::session::agent_session::AgentSessionApi,
         context_engine: &mut ContextEngine,
-        ability_manager: &dyn crate::single_agent::ability::AbilityManager,
-        agent_owner: Option<&dyn crate::single_agent::rail::AgentRef>,
+        ability_manager: &dyn crate::agent_base::ability::AbilityManager,
+        agent_owner: Option<&dyn crate::agent_base::rail::AgentRef>,
     ) -> Result<LlmPendingResult, String> {
         let query = MatcherQueryUtils::extract_query(event)
             .map_err(|e| format!("invoke_plan_model_only failed: {}", e))?;
@@ -538,14 +538,14 @@ impl ReactLoop {
         ctx: &mut AgentCallbackContext<'a>,
         model_context: &mut ModelContext,
         mut query: String,
-        ability_manager: &dyn crate::single_agent::ability::AbilityManager,
+        ability_manager: &dyn crate::agent_base::ability::AbilityManager,
         session: Option<&crate::session::agent_session::AgentSessionApi>,
         agent_tag: &str,
-        config: &ReActAgentConfig,
+        config: &ReActConfig,
         start_iteration: i32,
         first_ai_message: Option<AssistantMessage>,
         ua_pair_pre_committed: bool,
-        agent_owner: Option<&'a dyn crate::single_agent::rail::AgentRef>,
+        agent_owner: Option<&'a dyn crate::agent_base::rail::AgentRef>,
         context_engine: Option<Arc<tokio::sync::Mutex<ContextEngine>>>,
     ) -> Result<Value, String> {
         // B5b: derive the host agent (as a `BaseAgent` firer) so rail events
@@ -1174,8 +1174,8 @@ impl ReactLoop {
         inputs: &Value,
         session: &crate::session::agent_session::AgentSessionApi,
         context_engine: Arc<tokio::sync::Mutex<ContextEngine>>,
-        ability_manager: &dyn crate::single_agent::ability::AbilityManager,
-        agent_owner: Option<&'a dyn crate::single_agent::rail::AgentRef>,
+        ability_manager: &dyn crate::agent_base::ability::AbilityManager,
+        agent_owner: Option<&'a dyn crate::agent_base::rail::AgentRef>,
         agent_tag: &str,
     ) -> Result<Value, String> {
         let query = super::reactloop::react_loop_utils::require_query(inputs)?;
@@ -1184,7 +1184,7 @@ impl ReactLoop {
         // `createContext` (prepareModelContext / resolveSharedModelContext): the
         // runtime config's processors first, falling back to the react config's.
         // The rust ContextEngine applies processor specs engine-wide via
-        // `set_processor_specs` (single_agent ReActAgent does this in its
+        // `set_processor_specs` (react_agent ReActAgent does this in its
         // constructor / recover path); the duplex agent has no such hook, so
         // apply the resolved processors here before any context is created for
         // this run. Mirrors Java `resolveProcessorSpecs` (runtime wins, else
@@ -1364,8 +1364,8 @@ impl ReactLoop {
         query: String,
         session: &crate::session::agent_session::AgentSessionApi,
         context_engine: Arc<tokio::sync::Mutex<ContextEngine>>,
-        ability_manager: &dyn crate::single_agent::ability::AbilityManager,
-        agent_owner: Option<&'a dyn crate::single_agent::rail::AgentRef>,
+        ability_manager: &dyn crate::agent_base::ability::AbilityManager,
+        agent_owner: Option<&'a dyn crate::agent_base::rail::AgentRef>,
         agent_tag: &str,
     ) -> Result<Value, String> {
         let config = self.runtime_config.react_config();
@@ -1595,7 +1595,7 @@ mod tests {
     use crate::models::client::BaseModelClient;
     use crate::models::model_request_config::ModelClientConfig;
     use crate::session::agent_session::AgentSessionApi;
-    use crate::single_agent::ability::{AbilityManager, BaseAbilityManager};
+    use crate::agent_base::ability::{AbilityManager, BaseAbilityManager};
     use async_trait::async_trait;
     use futures::Stream;
     use std::pin::Pin;
@@ -1630,7 +1630,7 @@ mod tests {
 
     /// Build a `ReactLoop` backed by a `StubPlanClient` returning `response`.
     fn loop_with_stub_model(response: AssistantMessage) -> ReactLoop {
-        let cfg = ReactRuntimeConfig::new(ReActAgentConfig::new(), "system prompt");
+        let cfg = ReactRuntimeConfig::new(ReActConfig::new(), "system prompt");
         let model = Model::with_client(
             Box::new(StubPlanClient { response }),
             ModelClientConfig::new("OpenAI", "stub", "https://stub/v1"),
@@ -1639,11 +1639,11 @@ mod tests {
         ReactLoop::with_model(cfg, model)
     }
     fn minimal_runtime_config() -> ReactRuntimeConfig {
-        use crate::single_agent::react_agent_config::ReActAgentConfig;
+        use crate::agent_base::react_config::ReActConfig;
         // `model_client_config` is None — ctor must reject. The L2/L3 tests
         // that need a constructed `ReactLoop` build a config WITH a client
         // (see `loop_with_stub_model`).
-        ReactRuntimeConfig::new(ReActAgentConfig::new(), "system prompt")
+        ReactRuntimeConfig::new(ReActConfig::new(), "system prompt")
     }
 
     /// Build a `BaseMessage` literal for tests (rust has no
@@ -1836,9 +1836,9 @@ mod tests {
     use std::sync::Mutex as StdMutex;
 
     use crate::session::stream::OutputSchema;
-    use crate::single_agent::agent_card::AgentCard;
-    use crate::single_agent::prompt_builder::SystemPromptBuilder;
-    use crate::single_agent::rail::AgentRail;
+    use crate::agent_base::agent_card::AgentCard;
+    use crate::agent_base::prompt_builder::SystemPromptBuilder;
+    use crate::agent_base::rail::AgentRail;
 
     /// `StubPlanClient` variant that records every model-input message batch,
     /// so tests can assert what the plan model actually saw (seed history /
@@ -1878,7 +1878,7 @@ mod tests {
         seen: StdArc<StdMutex<Vec<BaseMessage>>>,
     ) -> ReactLoop {
         let cfg = ReactRuntimeConfig::builder()
-            .react_config(ReActAgentConfig::new())
+            .react_config(ReActConfig::new())
             .system_prompt("system prompt")
             .history_messages(history)
             .build();
@@ -2031,7 +2031,7 @@ mod tests {
         }
     }
 
-    impl crate::single_agent::rail::AgentRef for PlanRailProbe {
+    impl crate::agent_base::rail::AgentRef for PlanRailProbe {
         fn as_base_agent(&self) -> Option<&dyn BaseAgent> {
             Some(self)
         }

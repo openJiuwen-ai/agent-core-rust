@@ -19,8 +19,8 @@
 //! `session::TeamSession`（方案 §8.1 的拍板）。`multi_agent` 门面转出
 //! `TeamSession` 本体，不另起 `Session` 别名——同名双类型会给消费方埋坑。
 //!
-//! 层位：第 4 层（`duplexagent` / `single_agent` / `multi_agent` 同带）。带内
-//! 允许 `multi_agent → single_agent`（D9 豁免），禁止横向连 `duplexagent`、
+//! 层位：第 4 层（`duplexagent` / `react_agent` / `multi_agent` 同带）。带内
+//! 允许 `multi_agent → react_agent`（D9 豁免），禁止横向连 `duplexagent`、
 //! 禁止回指 `runner`；另两个方向由 `tests/arch_multi_agent_layers.rs` 把守。
 
 // —— 2026-10-11（C13 门面收窄）：`config` / `schema` / `team` 三子模块转

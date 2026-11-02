@@ -29,15 +29,15 @@ DuplexReActAgent
 
 ## 构建运行配置
 
-### ReActAgentConfig
+### ReActConfig
 
 先配置模型和基础 ReAct 参数。`ReactRuntimeConfig` 会持有这份配置：
 
 ```rust
-use openjiuwen_core::single_agent::react_agent_config::ReActAgentConfig;
+use openjiuwen_core::agents::ReActConfig;
 use std::env;
 
-let mut react_config = ReActAgentConfig::new();
+let mut react_config = ReActConfig::new();
 react_config
     .configure_model_client(
         "OpenAI",
@@ -81,8 +81,8 @@ let runtime_config = ReactRuntimeConfig::builder()
 
 ```rust
 use openjiuwen_core::duplexagent::react::DuplexReActAgent;
-use openjiuwen_core::single_agent::base::BaseAgent;
-use openjiuwen_core::single_agent::agent_card::AgentCard;
+use openjiuwen_core::agents::BaseAgent;
+use openjiuwen_core::agents::AgentCard;
 
 let card = AgentCard::new(
     "duplex-demo",

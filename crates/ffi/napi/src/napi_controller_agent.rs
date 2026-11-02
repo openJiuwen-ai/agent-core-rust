@@ -9,7 +9,7 @@
 //! executors) rather than a single ReAct loop.
 //!
 //! `createControllerAgent` parses a `ControllerConfig` plus an optional
-//! `react_config` sub-object (`ReActAgentConfig`) and wires the built-in
+//! `react_config` sub-object (`ReActConfig`) and wires the built-in
 //! `ReactTaskExecutor` for the default `"react"` task type — so `invoke`
 //! runs a real ReAct loop on the no-matcher default path (mirrors jni
 //! `ctrl_native_create`, `controller_agent.rs:84-127`). Without this, invoke
@@ -60,7 +60,7 @@ use openjiuwen_core::controller::DataFrame;
 #[cfg_attr(not(target_env = "ohos"), allow(unused_imports))]
 use openjiuwen_core::controller::{TaskExecutor, TaskExecutorDependencies};
 #[cfg_attr(not(target_env = "ohos"), allow(unused_imports))]
-use openjiuwen_core::controller::ReactTaskExecutor;
+use openjiuwen_core::agents::ReactTaskExecutor;
 #[cfg_attr(not(target_env = "ohos"), allow(unused_imports))]
 use openjiuwen_core::controller::InputEvent;
 #[cfg_attr(not(target_env = "ohos"), allow(unused_imports))]
@@ -70,7 +70,7 @@ use openjiuwen_core::agents::AgentCard;
 #[cfg_attr(not(target_env = "ohos"), allow(unused_imports))]
 use openjiuwen_core::agents::ControllerAgent;
 #[cfg_attr(not(target_env = "ohos"), allow(unused_imports))]
-use openjiuwen_core::agents::ReActAgentConfig;
+use openjiuwen_core::agents::ReActConfig;
 #[cfg_attr(not(target_env = "ohos"), allow(unused_imports))]
 use openjiuwen_core::agents::BaseAgent;
 
@@ -78,18 +78,18 @@ use openjiuwen_core::agents::BaseAgent;
 // Pure-logic helpers (host-testable — no NAPI FFI)
 // ============================================================
 
-/// Parse a config JSON into `(ControllerConfig, Option<ReActAgentConfig>)`.
+/// Parse a config JSON into `(ControllerConfig, Option<ReActConfig>)`.
 ///
 /// The config JSON carries both `ControllerConfig` fields (flattened) and an
-/// optional `react_config` sub-object (a `ReActAgentConfig`). Parse the value
+/// optional `react_config` sub-object (a `ReActConfig`). Parse the value
 /// once and derive both: `ControllerConfig` keeps its `PartialEq` derive
-/// (ReActAgentConfig doesn't implement it), so `react_config` lives outside
+/// (ReActConfig doesn't implement it), so `react_config` lives outside
 /// it. Mirrors jni `ctrl_native_create` (`controller_agent.rs:84-100`).
 /// Lenient — bad JSON → `(ControllerConfig::default(), None)`.
 #[cfg_attr(not(target_env = "ohos"), allow(dead_code))]
 pub(crate) fn parse_controller_config(
     config_str: &str,
-) -> (ControllerConfig, Option<ReActAgentConfig>) {
+) -> (ControllerConfig, Option<ReActConfig>) {
     let config_value: serde_json::Value = if config_str.is_empty() {
         serde_json::Value::Null
     } else {
@@ -97,7 +97,7 @@ pub(crate) fn parse_controller_config(
     };
     let config: ControllerConfig =
         serde_json::from_value(config_value.clone()).unwrap_or_default();
-    let react_config: Option<ReActAgentConfig> = config_value
+    let react_config: Option<ReActConfig> = config_value
         .get("react_config")
         .and_then(|v| serde_json::from_value(v.clone()).ok());
     (config, react_config)
@@ -116,7 +116,7 @@ pub(crate) const DEFAULT_TASK_TYPE: &str = "react";
 #[cfg_attr(not(target_env = "ohos"), allow(dead_code))]
 pub(crate) fn react_executor_builder(
     card: AgentCard,
-    react_config: ReActAgentConfig,
+    react_config: ReActConfig,
 ) -> Box<dyn Fn(TaskExecutorDependencies) -> Box<dyn TaskExecutor> + Send + Sync> {
     Box::new(move |deps| {
         Box::new(ReactTaskExecutor::new(

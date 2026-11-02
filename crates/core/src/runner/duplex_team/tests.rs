@@ -22,11 +22,11 @@ use crate::runner::duplex_turns::{
 use crate::runner::ResourceMgr;
 use crate::session::stream::StreamMode;
 use crate::session::{SessionApi, TaskScopedAgentSessionApi};
-use crate::single_agent::react_agent_config::ReActAgentConfig;
+use crate::agent_base::react_config::ReActConfig;
 use tokio::sync::RwLock as TokioRwLock;
 
 fn runtime_config() -> ReactRuntimeConfig {
-    let mut rc = ReActAgentConfig::new();
+    let mut rc = ReActConfig::new();
     rc.configure_model_client("OpenAI", "key", "https://x/v1", "m", false);
     ReactRuntimeConfig::new(rc, "system prompt")
 }
@@ -147,7 +147,7 @@ async fn prebuilt_duplex_agent_fits_a_sync_agent_factory() {
     let inner = DuplexReActAgent::new(card("sup"), runtime_config(), None)
         .await
         .expect("duplex agent builds");
-    let factory: crate::single_agent::base::AgentFactory = {
+    let factory: crate::agent_base::base_agent::AgentFactory = {
         let inner = Arc::clone(&inner);
         Arc::new(move || Box::new(DuplexTeamAgent::from_arc(Arc::clone(&inner), true)))
     };
@@ -270,7 +270,7 @@ async fn duplex_supervisor_answers_a_team_turn_end_to_end() {
             }),
         )
         .await;
-    let factory: crate::single_agent::base::AgentFactory = {
+    let factory: crate::agent_base::base_agent::AgentFactory = {
         let inner = Arc::clone(&inner);
         Arc::new(move || Box::new(DuplexTeamAgent::from_arc(Arc::clone(&inner), true)))
     };
@@ -494,7 +494,7 @@ async fn prebuilt_supervisor_keeps_p2p_dispatch_through_the_sync_factory() {
     // The same split through the agent's real tool-batch entry: an agent
     // card is intercepted by the dispatch hook, an ordinary tool falls
     // through to the local (DuplexAbilityManager) path.
-    let ctx = crate::single_agent::rail::AgentCallbackContext::new();
+    let ctx = crate::agent_base::rail::AgentCallbackContext::new();
     let entries = inner
         .execute_tools(
             &ctx,
@@ -868,7 +868,7 @@ async fn p2p_metadata_reaches_the_duplex_worker_progress() {
         .await;
     let recorder = Arc::new(RecordingProgressSink::default());
     let sink: Arc<dyn DuplexProgressSink> = Arc::clone(&recorder) as Arc<dyn DuplexProgressSink>;
-    let factory: crate::single_agent::base::AgentFactory = {
+    let factory: crate::agent_base::base_agent::AgentFactory = {
         let inner = Arc::clone(&inner);
         let sink = Arc::clone(&sink);
         Arc::new(move || {

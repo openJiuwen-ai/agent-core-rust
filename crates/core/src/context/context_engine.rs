@@ -163,7 +163,7 @@ pub struct ContextEngine {
     config: ContextEngineConfig,
     contexts: HashMap<String, ModelContext>,
     /// Specs for processors to attach to each fresh context (mirrors Java
-    /// ReActAgentConfig.contextProcessors -> createContext(..., specs)).
+    /// ReActConfig.contextProcessors -> createContext(..., specs)).
     processor_specs: Vec<ProcessorSpec>,
 }
 

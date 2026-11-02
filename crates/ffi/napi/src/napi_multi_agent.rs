@@ -14,7 +14,7 @@
 //! `teams` 层转出，只能走深路径）、
 //! `multi_agent::teams::hierarchical_msgbus::{p2p_ability_manager, supervisor_agent}`
 //! 的两个缺省常量、`multi_agent::team_runtime::TeamRuntime`、
-//! `agents::{AgentCard, BaseAgent, ReActAgent, ReActAgentConfig}`、
+//! `agents::{AgentCard, BaseAgent, ReActAgent, ReActConfig}`、
 //! `models::{ModelClientConfig, ModelRequestConfig}`。
 //!
 //! # 句柄模型：一份「团队说明书」+ 一个活实例 + 一个运行时
@@ -50,7 +50,7 @@
 //! `AgentFactory = Arc<dyn Fn() -> Box<dyn BaseAgent> + Send + Sync>` 在 napi 侧**可写**
 //! （`agents::BaseAgent` 可命名），故宿主给一份 JSON 就能造出 provider：
 //!
-//! * `{"kind":"react"}` —— `ReActAgent::new(card)`（+ 可选 `ReActAgentConfig`）；
+//! * `{"kind":"react"}` —— `ReActAgent::new(card)`（+ 可选 `ReActConfig`）；
 //! * `{"kind":"supervisor"}` —— `SupervisorAgent::create(agents, modelClient, modelRequest,
 //!   card, systemPrompt, maxIterations?, maxParallelSubAgents?)`，拿回 `(AgentCard, AgentFactory)`。
 //!
@@ -142,7 +142,7 @@
 //! # JSON 边界协议（规范 §4）
 //!
 //! 全部入参/出参都是 JSON 字符串；句柄是 `number`（进程内自增 u64，与 B02 a5a server / B05 同口径）。
-//! `TeamConfig` / 三种团队配置 / `AgentCard` / `TeamCard` / `ReActAgentConfig` /
+//! `TeamConfig` / 三种团队配置 / `AgentCard` / `TeamCard` / `ReActConfig` /
 //! `ModelClientConfig` / `ModelRequestConfig` 全带 serde 派生 ⇒ 直接 `from_str`；
 //! 只有 provider 的**外层信封**（`kind` 分派 + 缺省常量回落）是手写解析（host 可测，见下）。
 
@@ -154,7 +154,7 @@ use std::sync::{Arc, Mutex};
 
 use serde_json::{json, Value};
 
-use openjiuwen_core::agents::{AgentCard, BaseAgent, ReActAgent, ReActAgentConfig};
+use openjiuwen_core::agents::{AgentCard, BaseAgent, ReActAgent, ReActConfig};
 use openjiuwen_core::common::exception::{build_error_with_kv, BaseError, StatusCode};
 use openjiuwen_core::models::{ModelClientConfig, ModelRequestConfig};
 use openjiuwen_core::multi_agent::team_runtime::TeamRuntime;
@@ -176,7 +176,7 @@ use crate::napi_error_codes::{
 // 团队成员提供者（= core `AgentFactory`）
 // ============================================================
 
-/// 与 core `single_agent::base::AgentFactory` **同形**的类型别名（别名是透明的，故
+/// 与 core `agent_base::base_agent::AgentFactory` **同形**的类型别名（别名是透明的，故
 /// `SupervisorAgent::create` 的返回值可直接落进这里）。napi 侧能写出这个类型表达式，
 /// 是因为 `agents::BaseAgent` 可命名。
 pub(crate) type Provider = Arc<dyn Fn() -> Box<dyn BaseAgent> + Send + Sync>;
@@ -522,7 +522,7 @@ pub(crate) fn parse_team_spec(raw: &str) -> Result<TeamSpec, String> {
 ///
 /// ```json
 /// // kind=react —— 一个 ReAct agent；config 可省（缺省即 core 的默认配置）
-/// { "kind": "react", "card": {…}, "config": {…ReActAgentConfig…},
+/// { "kind": "react", "card": {…}, "config": {…ReActConfig…},
 ///   "parentAgentId": "…"(仅 hierarchical_tools 用) }
 ///
 /// // kind=supervisor —— 由 core 的 SupervisorAgent::create 现造 (卡, 工厂)
@@ -554,10 +554,10 @@ pub(crate) fn parse_member_spec(raw: &str) -> Result<Member, String> {
 
     match kind {
         "react" => {
-            let config: Option<ReActAgentConfig> = match value.get("config") {
+            let config: Option<ReActConfig> = match value.get("config") {
                 Some(cfg) => Some(
                     serde_json::from_value(cfg.clone())
-                        .map_err(|e| format!("`config` is not a ReActAgentConfig: {e}"))?,
+                        .map_err(|e| format!("`config` is not a ReActConfig: {e}"))?,
                 ),
                 None => None,
             };

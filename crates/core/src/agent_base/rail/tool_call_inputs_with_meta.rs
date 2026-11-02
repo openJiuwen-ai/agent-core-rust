@@ -3,7 +3,7 @@
 //! Mirrors Java `com.openjiuwen.core.singleagent.rail.ToolCallInputsWithMeta`
 //! (its only leaf under the `rail` package). Extracted into an independent
 //! file so the rust path mirrors the Java package layout
-//! (`single_agent/rail/`).
+//! (`agent_base/rail/`).
 //!
 //! The struct flattens `ToolCallInputs` fields plus two MCP `_meta` maps into
 //! one struct (rust has no inheritance); it (de)serializes the same JSON shape

@@ -17,7 +17,8 @@ pub use modules::event_handler::{EventHandler, EventHandlerInput};
 pub use modules::task_manager::{AsyncTaskManager, TaskManagerState};
 pub use modules::task_scheduler::TaskScheduler;
 pub use modules::event_queue::EventQueue;
-pub use modules::react_task_executor::ReactTaskExecutor;
+// 2026-11-01（C05a）：内置 ReAct 任务执行器迁入 `react_agent`，对外门面改由
+// `agents` 导出（旧 `controller::…` 路径一并删除）。
 
 // 任务模型
 pub use task::{Task, TaskFilter, TaskStatus};

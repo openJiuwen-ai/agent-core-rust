@@ -19,7 +19,7 @@ use std::collections::HashMap;
 use serde::{Deserialize, Serialize};
 
 use crate::common::schema::BaseCard;
-use crate::single_agent::agent_card::AgentCard;
+use crate::agent_base::agent_card::AgentCard;
 
 /// Python `TeamCard.version` default (`schema/team_card.py:41`).
 const DEFAULT_VERSION: &str = "1.0.0";

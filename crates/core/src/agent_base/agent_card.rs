@@ -6,7 +6,7 @@
 //! - `AgentResult` (taskId/sessionId/status/artifacts/metadata)
 //! - `Artifact` (artifactId/name/description/parts/metadata)
 //! - `Part` mirrors `com.openjiuwen.core.common.schema.Part`
-//!   (type/content/metadata). Kept local to `single_agent` (Rust
+//!   (type/content/metadata). Kept local to `react_agent` (Rust
 //!   `common::schema` has no `Part`) — documented divergence.
 //!
 //! # Divergence from Java
@@ -18,7 +18,7 @@
 //! - `AgentResult.status` uses `crate::controller::task::TaskStatus`
 //!   (kebab-case serde matches java `getValue()`).
 //! - No lombok `@Builder`; construction uses `new()` / `with_*` / struct
-//!   literals, mirroring the rest of `single_agent`.
+//!   literals, mirroring the rest of `react_agent`.
 
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
@@ -169,8 +169,8 @@ impl Artifact {
 /// Part data model — a content part within an `Artifact`.
 ///
 /// Mirrors Java `com.openjiuwen.core.common.schema.Part` (type/content/
-/// metadata). Kept local to `single_agent` because Rust's
-/// `common::schema` does not define a `Part`; the single_agent module is
+/// metadata). Kept local to `react_agent` because Rust's
+/// `common::schema` does not define a `Part`; the react_agent module is
 /// the sole consumer.
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Default)]
 pub struct Part {

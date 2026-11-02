@@ -209,7 +209,7 @@ mod tests {
     use crate::multi_agent_bridge::TeamAgentExecutor;
     use crate::runner::ResourceMgr;
     use crate::session::session::Session;
-    use crate::single_agent::agent_card::AgentCard;
+    use crate::agent_base::agent_card::AgentCard;
     use tokio::sync::RwLock;
 
     /// Stand-in for `Runner.run_agent`: records the sender/target it was asked

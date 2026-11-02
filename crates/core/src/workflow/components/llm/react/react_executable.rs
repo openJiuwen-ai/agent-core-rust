@@ -23,7 +23,7 @@
 //!
 //! 1. **Lazy import dropped.** Upstream imports `ReActAgent` *inside* `__init__`
 //!    to break the `react_agent.py → base.py → ability_manager.py →
-//!    workflow/__init__.py → react_executable.py` cycle. Rust's `single_agent`
+//!    workflow/__init__.py → react_executable.py` cycle. Rust's `react_agent`
 //!    never names `crate::workflow` (its workflow-ability branch is deferred to
 //!    `Runner::run_agent` by id), so the edge here is one-way and the `use` is
 //!    plain. The edge itself is the 2026-10-03 拍板'd exemption recorded in
@@ -73,10 +73,10 @@ use crate::graph::executable::GraphStream;
 use crate::session::node_session_api::NodeSessionApi;
 use crate::session::session::create_agent_session;
 use crate::session::stream::OutputSchema;
-use crate::single_agent::ability::BaseAbilityManager;
-use crate::single_agent::agent_card::AgentCard;
-use crate::single_agent::base::BaseAgent;
-use crate::single_agent::react_agent::ReActAgent;
+use crate::agent_base::ability::BaseAbilityManager;
+use crate::agent_base::agent_card::AgentCard;
+use crate::agent_base::base_agent::BaseAgent;
+use crate::react_agent::ReActAgent;
 use crate::workflow::components::component::ComponentExecutable;
 
 use super::react_config::ReActAgentCompConfig;
@@ -303,7 +303,7 @@ mod tests {
 
     use crate::common::exception::{build_error, StatusCode};
     use crate::session::internal::NodeSession;
-    use crate::single_agent::ability::AbilityManager;
+    use crate::agent_base::ability::AbilityManager;
     use crate::tools::tool_card::ToolCard;
     use crate::workflow::components::condition::testing::mock_session;
 

@@ -13,9 +13,9 @@ use crate::controller::schema::controller_output::{
 use crate::controller::schema::data_frame::DataFrame;
 use crate::controller::task::TaskFilter;
 use crate::session::session::{create_agent_session, Session};
-use crate::single_agent::agent_card::AgentCard;
-use crate::single_agent::react_agent::ReActAgent;
-use crate::single_agent::react_agent_config::ReActAgentConfig;
+use crate::agent_base::agent_card::AgentCard;
+use crate::react_agent::ReActAgent;
+use crate::agent_base::react_config::ReActConfig;
 
 /// Built-in default task executor that runs a ReAct loop.
 ///
@@ -36,14 +36,14 @@ use crate::single_agent::react_agent_config::ReActAgentConfig;
 /// coordination and other Cockpit extras remain a 3e gap.
 pub struct ReactTaskExecutor {
     card: AgentCard,
-    react_config: ReActAgentConfig,
+    react_config: ReActConfig,
     task_manager: Arc<AsyncTaskManager>,
 }
 
 impl ReactTaskExecutor {
     pub fn new(
         card: AgentCard,
-        react_config: ReActAgentConfig,
+        react_config: ReActConfig,
         task_manager: Arc<AsyncTaskManager>,
     ) -> Self {
         Self {

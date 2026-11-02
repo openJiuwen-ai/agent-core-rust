@@ -49,7 +49,7 @@ use serde_json::Value;
 
 use crate::multi_agent::config::TeamConfig;
 use crate::multi_agent::teams::handoff::handoff_orchestrator::HandoffOrchestrator;
-use crate::single_agent::agent_card::AgentCard;
+use crate::agent_base::agent_card::AgentCard;
 
 /// Python `HandoffConfig.max_handoffs` 的默认值（Python 在 `handoff_config` 与
 /// `handoff_orchestrator` 两处各内联一个 `10`，Rust 收成一处常量）。

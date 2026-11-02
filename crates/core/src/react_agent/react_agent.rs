@@ -12,17 +12,17 @@ use crate::models::message::{AssistantMessage, BaseMessage, ToolMessage};
 use crate::models::model::Model;
 use crate::session::session::{create_agent_session, Session};
 use crate::session::stream::OutputSchema;
-use crate::single_agent::ability::{AbilityManager, BaseAbilityManager, ToolRegistrationState};
-use crate::single_agent::agent_callback_manager::{AgentCallback, AgentCallbackManager};
-use crate::single_agent::agent_card::AgentCard;
-use crate::single_agent::base::BaseAgent;
-use crate::single_agent::prompt_builder::{PromptSection, SystemPromptBuilder};
-use crate::single_agent::rail::{
+use crate::agent_base::ability::{AbilityManager, BaseAbilityManager, ToolRegistrationState};
+use crate::agent_base::agent_callback_manager::{AgentCallback, AgentCallbackManager};
+use crate::agent_base::agent_card::AgentCard;
+use crate::agent_base::base_agent::BaseAgent;
+use crate::agent_base::prompt_builder::{PromptSection, SystemPromptBuilder};
+use crate::agent_base::rail::{
     AgentCallbackContext, AgentCallbackEvent, AgentCallbackFirer, AgentRail, InvocationContext,
     InvokeInputs, ModelCallInputs,
 };
-use crate::single_agent::react_agent_config::ReActAgentConfig;
-use crate::single_agent::skills::{GitHubTree, SkillUtil};
+use crate::agent_base::react_config::ReActConfig;
+use crate::skills::{GitHubTree, SkillUtil};
 use crate::tools::tool_info::ToolInfo;
 
 #[derive(Default)]
@@ -84,7 +84,7 @@ fn durable_model_error_message(error: &BaseError) -> String {
 /// Output format: {"output": "...", "result_type": "answer|error"}
 pub struct ReActAgent {
     card: AgentCard,
-    config: ReActAgentConfig,
+    config: ReActConfig,
     ability_manager: BaseAbilityManager,
     prompt_builder: SystemPromptBuilder,
     llm: Option<Model>,
@@ -118,11 +118,11 @@ pub struct ReActAgent {
     tool_dispatch: Option<Box<dyn AbilityManager>>,
 }
 
-impl crate::single_agent::rail::AgentRef for ReActAgent {}
+impl crate::agent_base::rail::AgentRef for ReActAgent {}
 
 impl ReActAgent {
     pub fn new(card: AgentCard) -> Self {
-        let config = ReActAgentConfig::default();
+        let config = ReActConfig::default();
         let mut context_engine = ContextEngine::new(config.context_engine_config.clone());
         context_engine.set_processor_specs(config.context_processors.clone());
 
@@ -145,7 +145,7 @@ impl ReActAgent {
         agent
     }
 
-    pub fn with_config(card: AgentCard, config: ReActAgentConfig) -> Self {
+    pub fn with_config(card: AgentCard, config: ReActConfig) -> Self {
         let mut context_engine = ContextEngine::new(config.context_engine_config.clone());
         context_engine.set_processor_specs(config.context_processors.clone());
 
@@ -203,7 +203,7 @@ impl ReActAgent {
     /// when its config changes, (re)inits the skill registry when
     /// `sys_operation_id` changes, and rebuilds the prompt builder from the
     /// new config.
-    pub fn configure(&mut self, config: ReActAgentConfig) -> &mut Self {
+    pub fn configure(&mut self, config: ReActConfig) -> &mut Self {
         let old_config = std::mem::replace(&mut self.config, config);
 
         // Reset LLM if model config changed.
@@ -254,7 +254,7 @@ impl ReActAgent {
             .join("\n\n");
 
         self.prompt_builder = SystemPromptBuilder::with_language_mode(
-            crate::single_agent::prompt_builder::DEFAULT_LANGUAGE,
+            crate::agent_base::prompt_builder::DEFAULT_LANGUAGE,
             &self.config.prompt_mode,
         );
         self.prompt_builder.add_section(PromptSection::single(
@@ -468,7 +468,7 @@ impl ReActAgent {
         model_name: &str,
         messages: &[BaseMessage],
         tools: Option<&[ToolInfo]>,
-        budget: Option<&crate::single_agent::runtime::budget::RequestBudget>,
+        budget: Option<&crate::react_agent::runtime::budget::RequestBudget>,
     ) -> Result<Option<AssistantMessage>, BaseError> {
         let mut attempt: u32 = 0;
         loop {
@@ -482,7 +482,7 @@ impl ReActAgent {
             // Drain a model-call rail's write-back force-finish (rails receive
             // `&ctx` and cannot request one directly — see
             // [`rail_writeback::stash_model_call_force_finish`]).
-            crate::single_agent::rail_writeback::apply_model_call_force_finish(ctx);
+            crate::agent_base::rail_writeback::apply_model_call_force_finish(ctx);
             if ctx.has_force_finish_request() {
                 Self::fire_after_model(ctx, firer).await?;
                 return Ok(None); // Skipped (force-finish before body).
@@ -606,8 +606,8 @@ impl ReActAgent {
         model_name: &str,
         messages: &[BaseMessage],
         tools: Option<&[ToolInfo]>,
-        budget: Option<&crate::single_agent::runtime::budget::RequestBudget>,
-        text_sink: Option<&dyn crate::single_agent::runtime::ModelTextSink>,
+        budget: Option<&crate::react_agent::runtime::budget::RequestBudget>,
+        text_sink: Option<&dyn crate::react_agent::runtime::ModelTextSink>,
     ) -> Result<Option<AssistantMessage>, BaseError> {
         let mut attempt: u32 = 0;
         loop {
@@ -629,7 +629,7 @@ impl ReActAgent {
                 .await?;
             // Drain a model-call rail's write-back force-finish (see
             // `railed_model_call`).
-            crate::single_agent::rail_writeback::apply_model_call_force_finish(ctx);
+            crate::agent_base::rail_writeback::apply_model_call_force_finish(ctx);
             if ctx.has_force_finish_request() {
                 Self::fire_after_model(ctx, firer).await?;
                 return Ok(None);
@@ -822,10 +822,10 @@ impl ReActAgent {
     /// cancellations and interrupted tools do not emit this success event.
     pub(crate) async fn durable_after_invoke(
         &mut self,
-        snapshot: &mut crate::single_agent::runtime::ExecutionSnapshot,
+        snapshot: &mut crate::react_agent::runtime::ExecutionSnapshot,
         output: &serde_json::Value,
-    ) -> crate::single_agent::runtime::Result<Option<serde_json::Value>> {
-        use crate::single_agent::runtime::{ErrorKind, RuntimeError};
+    ) -> crate::react_agent::runtime::Result<Option<serde_json::Value>> {
+        use crate::react_agent::runtime::{ErrorKind, RuntimeError};
         let mut ctx = self.durable_callback_context(snapshot).await?;
         ctx.inputs = serde_json::json!({"result": output});
         ctx.fire_checked(
@@ -854,10 +854,10 @@ impl ReActAgent {
     /// has accepted and persisted as `Completed`.
     pub(crate) async fn durable_invoke_completed(
         &mut self,
-        snapshot: &mut crate::single_agent::runtime::ExecutionSnapshot,
+        snapshot: &mut crate::react_agent::runtime::ExecutionSnapshot,
         output: &serde_json::Value,
-    ) -> crate::single_agent::runtime::Result<()> {
-        use crate::single_agent::runtime::{ErrorKind, RuntimeError};
+    ) -> crate::react_agent::runtime::Result<()> {
+        use crate::react_agent::runtime::{ErrorKind, RuntimeError};
         let mut ctx = self.durable_callback_context(snapshot).await?;
         ctx.inputs = serde_json::json!({"result": output});
         ctx.fire_checked(
@@ -874,9 +874,9 @@ impl ReActAgent {
     /// Recreate generic run-local hook bindings whenever a worker is rebuilt.
     async fn durable_callback_context(
         &mut self,
-        snapshot: &crate::single_agent::runtime::ExecutionSnapshot,
-    ) -> crate::single_agent::runtime::Result<AgentCallbackContext<'static>> {
-        use crate::single_agent::runtime::{ErrorKind, RuntimeError};
+        snapshot: &crate::react_agent::runtime::ExecutionSnapshot,
+    ) -> crate::react_agent::runtime::Result<AgentCallbackContext<'static>> {
+        use crate::react_agent::runtime::{ErrorKind, RuntimeError};
         let position = snapshot.react.as_ref().unwrap();
         let mut ctx = AgentCallbackContext::new();
         ctx.extra = position.callback_state.clone();
@@ -918,11 +918,11 @@ impl ReActAgent {
 
     pub(crate) async fn durable_prepare_context(
         &self,
-        snapshot: &mut crate::single_agent::runtime::ExecutionSnapshot,
+        snapshot: &mut crate::react_agent::runtime::ExecutionSnapshot,
         tools: &[ToolInfo],
-        budget: &crate::single_agent::runtime::budget::RequestBudget,
-    ) -> crate::single_agent::runtime::Result<bool> {
-        crate::single_agent::runtime::context_pipeline::prepare(
+        budget: &crate::react_agent::runtime::budget::RequestBudget,
+    ) -> crate::react_agent::runtime::Result<bool> {
+        crate::react_agent::runtime::context_pipeline::prepare(
             snapshot,
             tools,
             budget,
@@ -942,11 +942,11 @@ impl ReActAgent {
 
     pub(crate) async fn durable_compact_context(
         &self,
-        snapshot: &mut crate::single_agent::runtime::ExecutionSnapshot,
+        snapshot: &mut crate::react_agent::runtime::ExecutionSnapshot,
         tools: &[ToolInfo],
-        budget: &crate::single_agent::runtime::budget::RequestBudget,
-    ) -> crate::single_agent::runtime::Result<bool> {
-        crate::single_agent::runtime::context_pipeline::compact(
+        budget: &crate::react_agent::runtime::budget::RequestBudget,
+    ) -> crate::react_agent::runtime::Result<bool> {
+        crate::react_agent::runtime::context_pipeline::compact(
             snapshot,
             tools,
             budget,
@@ -962,13 +962,13 @@ impl ReActAgent {
 
     pub(crate) async fn durable_model_step(
         &mut self,
-        snapshot: &mut crate::single_agent::runtime::ExecutionSnapshot,
+        snapshot: &mut crate::react_agent::runtime::ExecutionSnapshot,
         tools: &[ToolInfo],
         streaming: bool,
-        budget: &crate::single_agent::runtime::budget::RequestBudget,
-        text_sink: Option<&dyn crate::single_agent::runtime::ModelTextSink>,
-    ) -> crate::single_agent::runtime::Result<AssistantMessage> {
-        use crate::single_agent::runtime::{ErrorKind, RuntimeError};
+        budget: &crate::react_agent::runtime::budget::RequestBudget,
+        text_sink: Option<&dyn crate::react_agent::runtime::ModelTextSink>,
+    ) -> crate::react_agent::runtime::Result<AssistantMessage> {
+        use crate::react_agent::runtime::{ErrorKind, RuntimeError};
         self.ensure_llm()
             .map_err(|_| RuntimeError::new(ErrorKind::Provider, "model initialization failed"))?;
         self.llm.as_mut().unwrap().enable_runtime_diagnostics();
@@ -1061,7 +1061,7 @@ impl ReActAgent {
 
     pub(crate) fn durable_initial_messages(&self, query: &str) -> Vec<BaseMessage> {
         let mut context = ModelContext::new("durable", u32::MAX);
-        context.set_messages(vec![crate::single_agent::runtime::react::message(
+        context.set_messages(vec![crate::react_agent::runtime::react::message(
             "user",
             query.into(),
         )]);
@@ -1835,7 +1835,7 @@ impl ReActAgent {
     fn unregister_drained_rail_by_key(&mut self, key: usize) {
         let removed = self.callback_manager.unregister_rail_by_key(key);
         if let Some(mut rail) = removed {
-            rail.uninit(self as &dyn crate::single_agent::rail::AgentRef);
+            rail.uninit(self as &dyn crate::agent_base::rail::AgentRef);
             self.restore_rail_resources(key);
         }
     }
@@ -2151,17 +2151,17 @@ impl BaseAgent for ReActAgent {
 
     /// Mirrors java `BaseAgent.configure(Object)`. The trait dispatch path
     /// takes a `serde_json::Value` (object-safe; java `Object`); the concrete
-    /// [`ReActAgent::configure`] (takes `ReActAgentConfig`) is the host path
+    /// [`ReActAgent::configure`] (takes `ReActConfig`) is the host path
     /// used by the PyO3 bindings. Here we deserialize the value into a
-    /// `ReActAgentConfig` and delegate.
+    /// `ReActConfig` and delegate.
     async fn configure(&mut self, config: serde_json::Value) -> Result<(), BaseError> {
-        let cfg: ReActAgentConfig = if config.is_null() {
-            ReActAgentConfig::default()
+        let cfg: ReActConfig = if config.is_null() {
+            ReActConfig::default()
         } else {
             serde_json::from_value(config).map_err(|e| {
                 build_error(
                     StatusCode::ConfigError,
-                    format!("invalid ReActAgentConfig: {}", e),
+                    format!("invalid ReActConfig: {}", e),
                 )
             })?
         };
@@ -2246,7 +2246,7 @@ impl BaseAgent for ReActAgent {
         };
         // `init` receives the agent as an opaque `AgentRef` (Java: `init(Object
         // agent)`). ReActAgent implements the empty AgentRef marker trait.
-        rail.init(self as &dyn crate::single_agent::rail::AgentRef);
+        rail.init(self as &dyn crate::agent_base::rail::AgentRef);
         let tool_cards = rail.tools();
         let tool_instances = rail.tool_instances();
         let prompt_sections = rail.prompt_sections();
@@ -2363,8 +2363,8 @@ mod tests {
     use super::*;
     use crate::models::client::BaseModelClient;
     use crate::models::model_request_config::ModelClientConfig;
-    use crate::single_agent::prompt_builder::PromptSection;
-    use crate::single_agent::rail::SteeringQueue;
+    use crate::agent_base::prompt_builder::PromptSection;
+    use crate::agent_base::rail::SteeringQueue;
     use crate::tools::tool_card::ToolCard;
     use std::sync::{Arc, Mutex};
 
@@ -2374,8 +2374,8 @@ mod tests {
         system_content: &str,
         prompt_mode: &str,
         sysop: Option<&str>,
-    ) -> ReActAgentConfig {
-        let mut cfg = ReActAgentConfig::default();
+    ) -> ReActConfig {
+        let mut cfg = ReActConfig::default();
         if !system_content.is_empty() {
             cfg.prompt_template = vec![serde_json::json!({
                 "role": "system",
@@ -2583,14 +2583,14 @@ mod tests {
         agent.register_rail(second_rail).await.unwrap();
 
         let first_card = match agent.ability_manager().get_ability("shared").unwrap() {
-            crate::single_agent::ability::Ability::Tool(card) => card,
+            crate::agent_base::ability::Ability::Tool(card) => card,
             other => panic!("expected tool card, got {other:?}"),
         };
         assert_eq!(first_card.id(), "first");
 
         agent.unregister_rail_by_key(first_key).await.unwrap();
         let remaining_card = match agent.ability_manager().get_ability("shared").unwrap() {
-            crate::single_agent::ability::Ability::Tool(card) => card,
+            crate::agent_base::ability::Ability::Tool(card) => card,
             other => panic!("expected tool card, got {other:?}"),
         };
         assert_eq!(remaining_card.id(), "second");
@@ -2652,7 +2652,7 @@ mod tests {
 
         agent.unregister_rail_by_key(first_key).await.unwrap();
         let remaining_card = match agent.ability_manager().get_ability("shared").unwrap() {
-            crate::single_agent::ability::Ability::Tool(card) => card,
+            crate::agent_base::ability::Ability::Tool(card) => card,
             other => panic!("expected tool card, got {other:?}"),
         };
         assert_eq!(remaining_card.id(), "card-only");
@@ -3279,8 +3279,8 @@ mod tests {
         }
     }
 
-    fn durable_test_context() -> crate::single_agent::runtime::ToolExecutionContext {
-        use crate::single_agent::runtime::{
+    fn durable_test_context() -> crate::react_agent::runtime::ToolExecutionContext {
+        use crate::react_agent::runtime::{
             Cancellation, ExecutionBackend, RunIdentity, ToolExecutionContext, WorkspaceBinding,
         };
         let root = std::env::temp_dir();
@@ -3311,7 +3311,7 @@ mod tests {
 
     #[tokio::test]
     async fn durable_after_invoke_does_not_complete_a_continuation_candidate() {
-        use crate::single_agent::runtime::{ExecutionSnapshot, ReactPosition};
+        use crate::react_agent::runtime::{ExecutionSnapshot, ReactPosition};
 
         let events = Arc::new(Mutex::new(Vec::new()));
         let mut agent = ReActAgent::new(AgentCard::new("durable-hook-agent", "A", ""));
@@ -3367,7 +3367,7 @@ mod tests {
 
     #[test]
     fn model_call_force_finish_stash_drains_onto_ctx() {
-        use crate::single_agent::rail_writeback;
+        use crate::agent_base::rail_writeback;
         let mut ctx = AgentCallbackContext::new();
         assert!(!ctx.has_force_finish_request());
         rail_writeback::stash_model_call_force_finish(serde_json::json!({

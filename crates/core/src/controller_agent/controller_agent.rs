@@ -14,10 +14,10 @@ use crate::store::checkpoint::get_default_checkpointer;
 use crate::session::agent_session::AgentSessionApi;
 use crate::session::session::{create_agent_session, Session};
 use crate::session::stream::OutputSchema;
-use crate::single_agent::ability::BaseAbilityManager;
-use crate::single_agent::agent_card::AgentCard;
-use crate::single_agent::base::BaseAgent;
-use crate::single_agent::prompt_builder::SystemPromptBuilder;
+use crate::agent_base::ability::BaseAbilityManager;
+use crate::agent_base::agent_card::AgentCard;
+use crate::agent_base::base_agent::BaseAgent;
+use crate::agent_base::prompt_builder::SystemPromptBuilder;
 
 /// ControllerAgent — wraps a Controller, implements BaseAgent.
 ///
@@ -135,7 +135,7 @@ impl ControllerAgent {
     /// own invoke path.
     pub fn to_agent_session(&self, session: &Session) -> Arc<AgentSessionApi> {
         let envs: Option<&HashMap<String, serde_json::Value>> = None;
-        // Bridge the agent's `single_agent::agent_card::AgentCard` (a struct) to the
+        // Bridge the agent's `agent_base::agent_card::AgentCard` (a struct) to the
         // session layer's `session::agent_session::AgentCard` (an enum wrapping
         // `BaseCard`). The agent card flattens its `BaseCard` via `#[serde(flatten)]`,
         // so the identity (id/name/description) is the `base` field.
@@ -219,7 +219,7 @@ impl BaseAgent for ControllerAgent {
 
     async fn register_rail(
         &mut self,
-        _rail: Box<dyn crate::single_agent::rail::AgentRail>,
+        _rail: Box<dyn crate::agent_base::rail::AgentRail>,
     ) -> Result<(), BaseError> {
         Ok(())
     }
@@ -282,9 +282,9 @@ impl BaseAgent for ControllerAgent {
 /// Mirrors Java `agent instanceof ControllerAgent` for the rail subsystem
 /// (Java `InFlightDelegationRailSupport.resolveControllerConfig` has a
 /// `ControllerAgent` branch).
-impl crate::single_agent::rail::AgentRef for ControllerAgent {
-    fn as_controller_agent(&self) -> Option<&ControllerAgent> {
-        Some(self)
+impl crate::agent_base::rail::AgentRef for ControllerAgent {
+    fn is_controller_agent(&self) -> bool {
+        true
     }
 }
 

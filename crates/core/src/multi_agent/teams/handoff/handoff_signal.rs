@@ -32,7 +32,7 @@
 //! 3. **`ast.literal_eval` 兜底 → 复用 `normalize_python_like_json`**：Python 在
 //!    `json.loads` 失败后会用 `ast.literal_eval` 再解析一次 **Python repr** 形式的
 //!    字典字面量（历史消息可能是 Python 侧写下的）；Rust 侧按方案 §7 项 11 的
-//!    既定策略，直接用 `single_agent::ability::normalize_python_like_json` 归一
+//!    既定策略，直接用 `agent_base::ability::normalize_python_like_json` 归一
 //!    单引号与 `True/False/None` 后重试 `serde_json`，不新写解析器。
 //! 4. **冻结 → 不可变**：`test_frozen_prevents_target_mutation` **不移植**
 //!    （Rust 无运行时字段写保护，不可变由编译期保证）。
@@ -200,7 +200,7 @@ fn parse_tool_content(content: &str) -> Option<Map<String, Value>> {
     if let Ok(parsed) = serde_json::from_str::<Value>(content) {
         return parsed.as_object().cloned();
     }
-    let normalized = crate::single_agent::ability::normalize_python_like_json(content);
+    let normalized = crate::agent_base::ability::normalize_python_like_json(content);
     serde_json::from_str::<Value>(&normalized)
         .ok()?
         .as_object()

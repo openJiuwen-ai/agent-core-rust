@@ -74,8 +74,8 @@ use crate::session::agent_session::{
 };
 use crate::store::checkpoint::SessionSnapshot;
 use crate::session::stream::OutputSchema;
-use crate::single_agent::ability::BaseAbilityManager;
-use crate::single_agent::agent_card::AgentCard;
+use crate::agent_base::ability::BaseAbilityManager;
+use crate::agent_base::agent_card::AgentCard;
 
 /// Duplex controller - assembles the duplex scheduler trio and exposes the
 /// matcher registry + parallel streaming surface. Mirrors Java
@@ -1616,7 +1616,7 @@ mod tests {
     use crate::duplexagent::matcher::match_context::MatchContext;
     use crate::duplexagent::matcher::AbstractTaskMatcher;
     use crate::models::ToolCall;
-    use crate::single_agent::ability::AbilityManager;
+    use crate::agent_base::ability::AbilityManager;
     use async_trait::async_trait;
     use serde_json::{json, Value};
     use std::sync::Mutex as StdMutex;
@@ -1636,7 +1636,7 @@ mod tests {
         AssistantMessage, AssistantMessageChunk, BaseModelClient, Model, ModelClientConfig,
     };
     use crate::tools::tool_info::ToolInfo;
-    use crate::single_agent::react_agent_config::ReActAgentConfig;
+    use crate::agent_base::react_config::ReActConfig;
     use futures::stream::Stream;
     use std::pin::Pin;
 
@@ -2064,7 +2064,7 @@ mod tests {
     }
 
     fn loop_with_stub_model() -> ReactLoop {
-        let cfg = ReactRuntimeConfig::new(ReActAgentConfig::new(), "system prompt");
+        let cfg = ReactRuntimeConfig::new(ReActConfig::new(), "system prompt");
         let model = Model::with_client(
             Box::new(StubPlanClient {
                 response: AssistantMessage::new("stub-plan"),

@@ -45,7 +45,7 @@ use crate::duplexagent::react::background_history_rail::{
     BackgroundHistoryMode, BackgroundHistoryRail,
 };
 use crate::duplexagent::react::task_scoped_model_filter_rail::TaskScopedModelFilterRail;
-use crate::single_agent::rail::AgentRail;
+use crate::agent_base::rail::AgentRail;
 
 /// Public factory - mirrors Java `DuplexDelegationRails`.
 pub struct DuplexDelegationRails;

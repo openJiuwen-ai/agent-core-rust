@@ -37,13 +37,13 @@ openjiuwen-core = { path = "../core" }
 ## 快速上手
 
 ```rust
-use openjiuwen_core::agents::{AgentCard, ReActAgent, ReActAgentConfig};
+use openjiuwen_core::agents::{AgentCard, ReActAgent, ReActConfig};
 use openjiuwen_core::runner::{AgentRef, Runner};
 use serde_json::json;
 
 #[tokio::main]
 async fn main() -> Result<(), Box<dyn std::error::Error>> {
-    let mut config = ReActAgentConfig::new();
+    let mut config = ReActConfig::new();
     config
         .configure_model_client(
             &std::env::var("MODEL_PROVIDER").unwrap_or_else(|_| "OpenAI".into()),
@@ -90,8 +90,9 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
 `sys_operation` / `plugin`，以及 `common`。模块树具有强制的单向依赖规则，
 由 `tests/arch_*.rs` 中的分层门禁守护（`cargo test` 即跑）。
 
-注意 `single_agent` 是内部模块，其公开面经 **`agents`** 门面导出
-（如 `agents::{ReActAgent, ReActAgentConfig, AgentCard}`）；子模块路径不经门面暴露。
+注意 `agent_base` / `react_agent` / `controller_agent` / `duplexagent` 是内部模块，
+其公开面经 **`agents`** 门面导出（如 `agents::{ReActAgent, ReActConfig, AgentCard}`）；
+子模块路径不经门面暴露。`ReActAgentConfig` 是 `ReActConfig` 的 `#[deprecated]` 旧名别名。
 
 ## 编译特性：日志级别
 

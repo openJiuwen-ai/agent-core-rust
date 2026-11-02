@@ -23,7 +23,7 @@
 //! 本文件**不命名 `crate::runner`**：`init` 对背靠对象泛型化，`ResourceMgr` 侧的
 //! `impl … for ResourceMgr` 落在 `runner/resource.rs`（runner → 端口方向合法）。
 //! 视图 trait 只命名 `common` / `tools` / `models` 的公开类型，以及 agent 视图
-//! 的 `single_agent` 三型（`AgentCard` / `AgentFactory` / `BaseAgent`）——后者是
+//! 的 `agent_base` 三型（`AgentCard` / `AgentFactory` / `BaseAgent`）——后者是
 //! 方案 §3.3 断言 3 的唯一白名单例外（D9：端口消不掉类型依赖）。
 
 use std::sync::{Arc, OnceLock};
@@ -32,18 +32,18 @@ use tokio::sync::RwLock;
 
 use crate::common::TagMatchStrategy;
 use crate::models::model::Model;
-use crate::single_agent::agent_card::AgentCard;
-use crate::single_agent::base::BaseAgent;
+use crate::agent_base::agent_card::AgentCard;
+use crate::agent_base::base_agent::BaseAgent;
 use crate::tools::Tool;
 
 /// 端口消费方构造 `<dyn BaseAgent>` 工厂时用的别名（定义在
-/// [`crate::single_agent::base`]，此处转出以便 agent 编排层只 import 端口）。
-pub use crate::single_agent::base::AgentFactory;
+/// [`crate::agent_base::base_agent`]，此处转出以便 agent 编排层只 import 端口）。
+pub use crate::agent_base::base_agent::AgentFactory;
 
 /// 工具视图 —— 读写工具实例的统一入口（Java origin：
 /// `Runner.resourceMgr().getTool*` / `addTool(tool, tag)` 的静态访问习惯）。
 ///
-/// 读路径服务于 `single_agent::ability` / `duplexagent::ability`（不再回指
+/// 读路径服务于 `agent_base::ability` / `duplexagent::ability`（不再回指
 /// `runner`）；写路径只开一个口（[`add_tool_with_tag`]），供 multi_agent 的
 /// handoff 容器把 `HandoffTool` 注入到目标 agent 的 tag 下
 /// （Python `teams/handoff/container_agent.py:52`
@@ -206,9 +206,9 @@ mod tests {
     use crate::runner::{ResourceMgr, Runner};
     use crate::session::session::Session;
     use crate::session::stream::OutputSchema;
-    use crate::single_agent::ability::BaseAbilityManager;
-    use crate::single_agent::prompt_builder::SystemPromptBuilder;
-    use crate::single_agent::rail::AgentRail;
+    use crate::agent_base::ability::BaseAbilityManager;
+    use crate::agent_base::prompt_builder::SystemPromptBuilder;
+    use crate::agent_base::rail::AgentRail;
     use crate::tools::function::LocalFunction;
     use crate::tools::tool_card::ToolCard;
 

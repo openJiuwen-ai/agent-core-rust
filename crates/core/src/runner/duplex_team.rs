@@ -15,7 +15,7 @@
 //! `DuplexReActAgent`; the real progress stream is `stream_via_controller`.
 //!
 //! **Construction seam.** `DuplexReActAgent::new` is async while
-//! [`AgentFactory`](crate::single_agent::base::AgentFactory) is sync, so hosts
+//! [`AgentFactory`](crate::agent_base::base_agent::AgentFactory) is sync, so hosts
 //! pre-build the inner agent and capture it (plus the P2P dispatch state) in
 //! the factory: [`DuplexTeamAgent::from_arc_with_p2p`]. The later wrapper is
 //! what `TeamRuntime` binds, so `invoke_shared` refreshes the P2P link with
@@ -65,13 +65,13 @@ use crate::runner::duplex_turns::{
 use crate::session::session::Session;
 use crate::session::stream::OutputSchema;
 use crate::session::SessionApi;
-use crate::single_agent::ability::{AbilityManager, BaseAbilityManager, ToolExecutionEntry};
-use crate::single_agent::agent_callback_manager::AgentCallbackManager;
-use crate::single_agent::agent_card::AgentCard;
-use crate::single_agent::base::BaseAgent;
-use crate::single_agent::prompt_builder::SystemPromptBuilder;
-use crate::single_agent::rail::{AgentCallbackContext, AgentCallbackEvent, AgentRail};
-use crate::single_agent::react_agent_config::ReActAgentConfig;
+use crate::agent_base::ability::{AbilityManager, BaseAbilityManager, ToolExecutionEntry};
+use crate::agent_base::agent_callback_manager::AgentCallbackManager;
+use crate::agent_base::agent_card::AgentCard;
+use crate::agent_base::base_agent::BaseAgent;
+use crate::agent_base::prompt_builder::SystemPromptBuilder;
+use crate::agent_base::rail::{AgentCallbackContext, AgentCallbackEvent, AgentRail};
+use crate::agent_base::react_config::ReActConfig;
 
 mod progress;
 
@@ -365,7 +365,7 @@ pub fn supervisor_runtime_config(
     system_prompt: &str,
     max_iterations: u32,
 ) -> ReactRuntimeConfig {
-    let mut config = ReActAgentConfig::new();
+    let mut config = ReActConfig::new();
     config.model_client_config = Some(model_client.clone());
     config.model_config_obj = Some(model_request.clone());
     config.configure_max_iterations(max_iterations);
@@ -891,7 +891,7 @@ impl DuplexTeamAgent {
 
     /// Shared P2P dispatch state installed by [`Self::attach_p2p_workers`].
     /// Hosts capture it when pre-building a supervisor for a sync
-    /// [`AgentFactory`](crate::single_agent::base::AgentFactory).
+    /// [`AgentFactory`](crate::agent_base::base_agent::AgentFactory).
     pub fn p2p_handle(&self) -> Option<Arc<tokio::sync::RwLock<P2PAbilityManager>>> {
         self.p2p.clone()
     }

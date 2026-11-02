@@ -33,8 +33,8 @@ use crate::tools::mcp::task::mcp_elicit_support::requested_schema;
 use crate::tools::mcp::task::McpTaskClientCapabilities;
 use crate::tools::tool_card::ToolCard;
 use crate::session::agent_session::AgentSessionApi;
-use crate::single_agent::rail::{AgentCallbackContext, AgentRail, ModelCallInputs, ToolCallInputs};
-use crate::single_agent::rail_writeback as writeback;
+use crate::agent_base::rail::{AgentCallbackContext, AgentRail, ModelCallInputs, ToolCallInputs};
+use crate::agent_base::rail_writeback as writeback;
 
 /// Priority 12 (matches Java `setPriority(12)`).
 pub struct McpInputRespRail;
@@ -185,12 +185,12 @@ impl AgentRail for McpInputRespRail {
                 "role": "system",
                 "content": hint,
             }));
-            crate::single_agent::rail_writeback::stash_extra(std::collections::HashMap::from([(
+            crate::agent_base::rail_writeback::stash_extra(std::collections::HashMap::from([(
                 McpAsyncTaskContracts::MCP_RESUME_HINT_INJECTED.to_string(),
                 serde_json::Value::Bool(true),
             )]));
         }
-        crate::single_agent::rail_writeback::stash_inputs(
+        crate::agent_base::rail_writeback::stash_inputs(
             serde_json::to_value(&inputs).unwrap_or(Value::Null),
         );
     }
@@ -489,12 +489,12 @@ impl McpInputRespRail {
                 "content": output,
             }));
         }
-        crate::single_agent::rail_writeback::stash_inputs(
+        crate::agent_base::rail_writeback::stash_inputs(
             serde_json::to_value(&updated).unwrap_or(Value::Null),
         );
         let mut extra = Map::new();
         extra.insert("_skip_tool".to_string(), Value::Bool(true));
-        crate::single_agent::rail_writeback::stash_extra(
+        crate::agent_base::rail_writeback::stash_extra(
             extra.into_iter().map(|(k, v)| (k, v)).collect(),
         );
     }

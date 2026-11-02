@@ -4,8 +4,8 @@
 //!
 //! Owned here (tools) because the `Tool::invoke_with_context` /
 //! `Tool::cancel_with_context` signatures express these types; the coding
-//! session runtime (`single_agent::runtime`) re-exports them at its original
-//! paths (2026-09-30, moved from `single_agent::runtime`).
+//! session runtime (`react_agent::runtime`) re-exports them at its original
+//! paths (2026-09-30, moved from `react_agent::runtime`).
 
 use serde::{Deserialize, Serialize};
 use serde_json::Value;

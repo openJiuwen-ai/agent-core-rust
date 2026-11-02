@@ -75,7 +75,7 @@ fn real_core(f: &Fixture) -> CoreDeps {
             "real-model-validation",
             "",
         ));
-        a.configure(openjiuwen_core::agents::ReActAgentConfig {
+        a.configure(openjiuwen_core::agents::ReActConfig {
             model_name: request.model_name.clone(),
             prompt_template: vec![json!({"role":"system","content": if ctx.identity.agent_id == "cron" {
                 "你正在执行已获授权的定时任务。只执行本次任务，业务示例工具为 daily_task，不修改或创建其他计划。请实际调用工具，根据工具结果简洁回复。"

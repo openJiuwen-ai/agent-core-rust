@@ -15,7 +15,7 @@ use openjiuwen_core::agents::AgentCard;
 use openjiuwen_core::agents::BaseAgent;
 use openjiuwen_core::agents::rail::{AgentCallbackContext, AgentCallbackEvent, AgentRail, AgentRef};
 use openjiuwen_core::agents::ReActAgent;
-use openjiuwen_core::agents::ReActAgentConfig;
+use openjiuwen_core::agents::ReActConfig;
 
 /// 记录 init/uninit 被调用的 rail。
 struct TrackingRail {
@@ -132,7 +132,7 @@ fn card_accessors() {
 fn configure_and_get_config() {
     // Java `BaseAgentTest.testConfigure`。
     let mut agent = new_agent();
-    let mut config = ReActAgentConfig::new();
+    let mut config = ReActConfig::new();
     config.configure_model("gpt-4").configure_max_iterations(10);
     agent.configure(config);
     let cfg = agent.get_config();

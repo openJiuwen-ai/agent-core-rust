@@ -121,8 +121,8 @@ mod tests {
     use crate::duplexagent::schema::synthetic_ta_content::{
         DefaultInFlightPlaceholderFormatter, InFlightPlaceholderFormatter,
     };
-    use crate::single_agent::ability::{AbilityManager, BaseAbilityManager};
-    use crate::single_agent::agent_card::AgentCard;
+    use crate::agent_base::ability::{AbilityManager, BaseAbilityManager};
+    use crate::agent_base::agent_card::AgentCard;
     use std::sync::{Arc, Mutex};
 
     /// Recording mock controller. Flip `enable_background_completion_event` on

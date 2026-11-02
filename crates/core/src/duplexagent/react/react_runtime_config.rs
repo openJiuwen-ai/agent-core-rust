@@ -19,7 +19,7 @@ use crate::duplexagent::schema::synthetic_ta_content::{
     DefaultInFlightPlaceholderFormatter, InFlightPlaceholderFormatter,
 };
 use crate::models::BaseMessage;
-use crate::single_agent::react_agent_config::ReActAgentConfig;
+use crate::agent_base::react_config::ReActConfig;
 
 use super::background_completion_policy::BackgroundCompletionPolicyBuilder;
 use super::tool_exposure_policy::ToolExposurePolicy;
@@ -28,7 +28,7 @@ use std::sync::Arc;
 
 #[derive(Clone)]
 pub struct ReactRuntimeConfig {
-    react_config: ReActAgentConfig,
+    react_config: ReActConfig,
     system_prompt: String,
     background_completion_system_prompt: Option<String>,
     remote_delegation_progress_system_prompt: Option<String>,
@@ -51,7 +51,7 @@ pub struct ReactRuntimeConfig {
 
 impl ReactRuntimeConfig {
     /// Mirror Java 2-arg ctor (no processors/history).
-    pub fn new(react_config: ReActAgentConfig, system_prompt: impl Into<String>) -> Self {
+    pub fn new(react_config: ReActConfig, system_prompt: impl Into<String>) -> Self {
         Self::builder()
             .react_config(react_config)
             .system_prompt(system_prompt)
@@ -60,7 +60,7 @@ impl ReactRuntimeConfig {
 
     /// Mirror Java 4-arg legacy ctor (processors + history).
     pub fn with_processors_and_history(
-        react_config: ReActAgentConfig,
+        react_config: ReActConfig,
         system_prompt: impl Into<String>,
         context_processors: Vec<ProcessorSpec>,
         history_messages: Vec<BaseMessage>,
@@ -73,7 +73,7 @@ impl ReactRuntimeConfig {
             .build()
     }
 
-    pub fn react_config(&self) -> &ReActAgentConfig {
+    pub fn react_config(&self) -> &ReActConfig {
         &self.react_config
     }
     pub fn system_prompt(&self) -> &str {
@@ -163,7 +163,7 @@ impl crate::duplexagent::schema::progress_query_formatter_source::ProgressQueryF
 
 #[derive(Default)]
 pub struct ReactRuntimeConfigBuilder {
-    react_config: Option<ReActAgentConfig>,
+    react_config: Option<ReActConfig>,
     system_prompt: String,
     background_completion_system_prompt: Option<String>,
     remote_delegation_progress_system_prompt: Option<String>,
@@ -183,7 +183,7 @@ pub struct ReactRuntimeConfigBuilder {
 }
 
 impl ReactRuntimeConfigBuilder {
-    pub fn react_config(mut self, react_config: ReActAgentConfig) -> Self {
+    pub fn react_config(mut self, react_config: ReActConfig) -> Self {
         self.react_config = Some(react_config);
         self
     }
@@ -355,7 +355,7 @@ mod tests {
 
     #[test]
     fn new_uses_defaults_for_formatters_and_policy() {
-        let cfg = ReactRuntimeConfig::new(ReActAgentConfig::new(), "sys prompt");
+        let cfg = ReactRuntimeConfig::new(ReActConfig::new(), "sys prompt");
         assert_eq!(cfg.system_prompt(), "sys prompt");
         // default formatters
         let _ = cfg.background_completion_query_formatter();
@@ -379,7 +379,7 @@ mod tests {
             metadata: None,
         };
         let cfg = ReactRuntimeConfig::with_processors_and_history(
-            ReActAgentConfig::new(),
+            ReActConfig::new(),
             "sys",
             vec![spec],
             vec![msg],
@@ -391,7 +391,7 @@ mod tests {
     #[test]
     fn builder_sets_all_fields() {
         let cfg = ReactRuntimeConfig::builder()
-            .react_config(ReActAgentConfig::new())
+            .react_config(ReActConfig::new())
             .system_prompt("p")
             .background_completion_system_prompt(Some("bg".to_string()))
             .remote_delegation_progress_system_prompt(Some("rd".to_string()))
@@ -414,7 +414,7 @@ mod tests {
     fn background_completion_parses_valid_map() {
         use crate::duplexagent::react::background_completion_policy::CommitTarget;
         let cfg = ReactRuntimeConfig::builder()
-            .react_config(ReActAgentConfig::new())
+            .react_config(ReActConfig::new())
             .background_completion(&serde_json::json!({
                 "tool_exposure": {"mode": "all"},
                 "commit_target": "main_shared"
@@ -438,7 +438,7 @@ mod tests {
         // First set an explicit policy, then an unparseable map must NOT reset
         // it to NONE/ISOLATED_ONLY (mirrors Java keeping current builder value).
         let cfg = ReactRuntimeConfig::builder()
-            .react_config(ReActAgentConfig::new())
+            .react_config(ReActConfig::new())
             .background_completion_policy(explicit)
             .background_completion(&serde_json::Value::Null)
             .build();
@@ -456,7 +456,7 @@ mod tests {
     fn background_completion_default_seed_when_never_set() {
         // No explicit policy + unparseable map -> build falls back to DEFAULT.
         let cfg = ReactRuntimeConfig::builder()
-            .react_config(ReActAgentConfig::new())
+            .react_config(ReActConfig::new())
             .background_completion(&serde_json::json!("not-a-map"))
             .build();
         use crate::duplexagent::react::background_completion_policy::ToolExposureMode;
@@ -469,7 +469,7 @@ mod tests {
     #[test]
     fn implements_query_formatter_source() {
         use crate::duplexagent::schema::background_completion_query_formatter_source::BackgroundCompletionQueryFormatterSource;
-        let cfg = ReactRuntimeConfig::new(ReActAgentConfig::new(), "sys");
+        let cfg = ReactRuntimeConfig::new(ReActConfig::new(), "sys");
         // the trait method returns the same formatter as the direct accessor
         let via_trait: &dyn BackgroundCompletionQueryFormatter =
             BackgroundCompletionQueryFormatterSource::background_completion_query_formatter(&cfg);

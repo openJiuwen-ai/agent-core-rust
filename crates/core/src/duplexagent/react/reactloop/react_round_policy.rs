@@ -11,7 +11,7 @@ use crate::duplexagent::react::react_runtime_config::ReactRuntimeConfig;
 use crate::duplexagent::schema::react_round_context as rrc;
 use crate::models::message::BaseMessage;
 use crate::tools::tool_info::ToolInfo;
-use crate::single_agent::react_agent_config::ReActAgentConfig;
+use crate::agent_base::react_config::ReActConfig;
 
 /// Fallback system prompt for remote-delegation progress speak rounds.
 /// Mirrors Java `ReactRoundPolicy.DEFAULT_REMOTE_DELEGATION_PROGRESS_SYSTEM_PROMPT`.
@@ -110,7 +110,7 @@ impl<'r> RoundPolicy<'r> {
     }
 
     /// Mirror Java `ReactLoop.resolveIterationLimit(ReActAgentConfig)`.
-    pub(crate) fn resolve_iteration_limit(&self, config: &ReActAgentConfig) -> i32 {
+    pub(crate) fn resolve_iteration_limit(&self, config: &ReActConfig) -> i32 {
         if self.applies_background_completion_policy() {
             self.background_completion_policy().max_iterations()
         } else {
@@ -231,10 +231,10 @@ impl<'r> RoundPolicy<'r> {
 mod tests {
     use super::*;
     use crate::duplexagent::react::react_runtime_config::ReactRuntimeConfig;
-    use crate::single_agent::react_agent_config::ReActAgentConfig;
+    use crate::agent_base::react_config::ReActConfig;
 
     fn config() -> ReactRuntimeConfig {
-        ReactRuntimeConfig::new(ReActAgentConfig::new(), "system prompt")
+        ReactRuntimeConfig::new(ReActConfig::new(), "system prompt")
     }
 
     #[test]
@@ -269,11 +269,11 @@ mod tests_moved {
     use crate::duplexagent::react::react_loop::ReactLoop;
     use crate::duplexagent::react::react_runtime_config::ReactRuntimeConfig;
     use crate::models::message::BaseMessage;
-    use crate::single_agent::react_agent_config::ReActAgentConfig;
+    use crate::agent_base::react_config::ReActConfig;
     use ::serde_json::Value;
 
     fn minimal_runtime_config() -> ReactRuntimeConfig {
-        ReactRuntimeConfig::new(ReActAgentConfig::new(), "system prompt")
+        ReactRuntimeConfig::new(ReActConfig::new(), "system prompt")
     }
 
     /// Build a `BaseMessage` literal for tests (all roles are one struct).

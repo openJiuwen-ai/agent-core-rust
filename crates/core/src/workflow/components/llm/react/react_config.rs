@@ -1,15 +1,15 @@
 //! `react/react_config.py` — `ReActAgentCompConfig`.
 //!
 //! Python's class is `pass` (react_config.py:8-10, "May add workflow-specific
-//! configurations later"): it inherits every field of `ReActAgentConfig` and
+//! configurations later"): it inherits every field of `ReActConfig` and
 //! adds neither field nor behaviour.
 
 use serde::{Deserialize, Serialize};
 
-use crate::single_agent::react_agent_config::ReActAgentConfig;
+use crate::agent_base::react_config::ReActConfig;
 
 /// Python `ReActAgentCompConfig` (react_config.py:8) — a pydantic subclass of
-/// `ReActAgentConfig` whose body is `pass`.
+/// `ReActConfig` whose body is `pass`.
 ///
 /// # Divergence (documented)
 ///
@@ -21,17 +21,17 @@ use crate::single_agent::react_agent_config::ReActAgentConfig;
 /// signatures read.
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 #[serde(transparent)]
-pub struct ReActAgentCompConfig(pub ReActAgentConfig);
+pub struct ReActAgentCompConfig(pub ReActConfig);
 
 impl ReActAgentCompConfig {
-    /// Wrap a [`ReActAgentConfig`] — the only constructor shape the Python
+    /// Wrap a [`ReActConfig`] — the only constructor shape the Python
     /// subclass allows beyond the inherited keyword form.
-    pub fn new(config: ReActAgentConfig) -> Self {
+    pub fn new(config: ReActConfig) -> Self {
         Self(config)
     }
 
     /// The inherited config (`self` under Python's inheritance).
-    pub fn config(&self) -> &ReActAgentConfig {
+    pub fn config(&self) -> &ReActConfig {
         &self.0
     }
 }
@@ -44,7 +44,7 @@ mod tests {
     /// `#[serde(transparent)]` keeps that true in Rust.
     #[test]
     fn serde_shape_is_the_parents() {
-        let inner = ReActAgentConfig {
+        let inner = ReActConfig {
             model_name: "qwen-plus".to_string(),
             model_provider: "SiliconFlow".to_string(),
             max_iterations: 5,

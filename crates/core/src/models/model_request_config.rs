@@ -55,7 +55,7 @@ pub struct ModelClientConfig {
     /// proxy headers, provider-specific overrides). Mirrors java gold
     /// `ModelClientConfig.headers` (`@JsonProperty("headers")`). Field name is
     /// snake_case of the gold field (`headers` → `headers`); wire key = rust
-    /// field name, no rename. Note: `ReActAgentConfig` has a distinct
+    /// field name, no rename. Note: `ReActConfig` has a distinct
     /// `custom_headers` field (gold `customHeaders`) — different field, keep
     /// names distinct.
     #[serde(default)]
@@ -255,7 +255,7 @@ mod tests {
     fn model_client_config_headers_json_key_deserializes() {
         // Wire contract is `headers` (rust field name = snake of gold
         // `ModelClientConfig.headers`, no rename). The JNI bridge adapter
-        // (ReActAgentConfig.toConfigMap) puts the gold `headers` value under
+        // (ReActConfig.toConfigMap) puts the gold `headers` value under
         // the same `headers` key when serializing the `model_client_config`
         // sub-map that crosses to rust.
         let json = r#"{

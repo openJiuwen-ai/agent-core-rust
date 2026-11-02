@@ -16,7 +16,7 @@ use crate::duplexagent::schema::react_round_context as rrc;
 use crate::duplexagent::ua as ua_mod;
 use crate::models::message::{BaseMessage, ToolMessage};
 use crate::session::agent_session::AgentSessionApi;
-use crate::single_agent::rail::AgentCallbackContext;
+use crate::agent_base::rail::AgentCallbackContext;
 
 use super::react_loop_utils as utils;
 
@@ -291,7 +291,7 @@ pub(crate) async fn flush_staging_ta_pair(
     ua_mod::commit_ta_pair(model_context, staging_t, &closing, &task_id, round).await;
     if let Some(session) = ctx
         .session
-        .and_then(crate::single_agent::rail::SessionRef::as_agent_session_api)
+        .and_then(crate::agent_base::rail::SessionRef::as_agent_session_api)
     {
         let session_id = session.session_id().to_string();
         for tool_message in staging_t {

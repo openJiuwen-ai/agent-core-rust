@@ -8,7 +8,7 @@ use crate::models::tool_call::ToolCall;
 use crate::session::session::Session;
 use crate::session::SessionApi;
 use crate::tools::tool_info::ToolInfo;
-use crate::single_agent::rail::AgentCallbackContext;
+use crate::agent_base::rail::AgentCallbackContext;
 
 use super::react_loop_stream_support as stream;
 use super::react_loop_utils as utils;
@@ -21,7 +21,7 @@ use super::react_loop_utils as utils;
 /// takes no `ctx` / `agentTag`; rust dispatches tool instances by name only.
 pub(crate) async fn invoke_tools(
     ctx: &mut AgentCallbackContext<'_>,
-    ability_manager: &dyn crate::single_agent::ability::AbilityManager,
+    ability_manager: &dyn crate::agent_base::ability::AbilityManager,
     tool_calls: &[ToolCall],
     session: Option<&crate::session::agent_session::AgentSessionApi>,
     agent_tag: Option<&str>,
@@ -90,8 +90,8 @@ pub(crate) async fn invoke_tools(
     // Mirror Java `DuplexAbilityManager.mergeExtra(toolCtx, parentCtx)`: the
     // execute path stashed the tool ctx's extra onto rail_writeback; merge it
     // onto the live loop ctx (ctx is `&mut` here).
-    crate::single_agent::rail_writeback::apply_pending_extra(ctx);
-    if let Some(ff) = crate::single_agent::rail_writeback::take_parent_force_finish() {
+    crate::agent_base::rail_writeback::apply_pending_extra(ctx);
+    if let Some(ff) = crate::agent_base::rail_writeback::take_parent_force_finish() {
         ctx.request_force_finish(ff);
     }
     for tool_call in tool_calls {
@@ -99,7 +99,7 @@ pub(crate) async fn invoke_tools(
     }
     let mut tool_messages: Vec<ToolMessage> = Vec::new();
     for (i, entry) in entries.into_iter().enumerate() {
-        let crate::single_agent::ability::ToolExecutionEntry {
+        let crate::agent_base::ability::ToolExecutionEntry {
             result,
             tool_message,
         } = entry;
@@ -238,9 +238,9 @@ mod tests_moved {
         use std::sync::Mutex;
 
         use crate::session::agent_session::AgentSessionApi;
-        use crate::single_agent::ability::{AbilityManager, ToolExecutionEntry};
-        use crate::single_agent::ability_execution_error::AbilityExecutionError;
-        use crate::single_agent::agent_card::AgentCard;
+        use crate::agent_base::ability::{AbilityManager, ToolExecutionEntry};
+        use crate::agent_base::ability_execution_error::AbilityExecutionError;
+        use crate::agent_base::agent_card::AgentCard;
         use crate::models::message::ToolMessage;
 
         struct RecordingManager {

@@ -6,14 +6,14 @@ use std::sync::Arc;
 use crate::common::exception::BaseError;
 use crate::session::session::Session;
 use crate::session::stream::OutputSchema;
-use crate::single_agent::ability::BaseAbilityManager;
-use crate::single_agent::agent_callback_manager::{AgentCallback, AgentCallbackManager};
-use crate::single_agent::agent_card::AgentCard;
-use crate::single_agent::prompt_builder::SystemPromptBuilder;
-use crate::single_agent::rail::{
+use crate::agent_base::ability::BaseAbilityManager;
+use crate::agent_base::agent_callback_manager::{AgentCallback, AgentCallbackManager};
+use crate::agent_base::agent_card::AgentCard;
+use crate::agent_base::prompt_builder::SystemPromptBuilder;
+use crate::agent_base::rail::{
     AgentCallbackContext, AgentCallbackEvent, AgentCallbackFirer, AgentRail,
 };
-use crate::single_agent::skills::GitHubTree;
+use crate::skills::GitHubTree;
 
 /// Factory that produces a fresh agent instance (mirrors Java
 /// `Supplier<Agent>` / Python `AgentProvider`, i.e. the zero-arg callable
@@ -160,7 +160,7 @@ pub trait BaseAgent: Send + Sync {
     /// 由调用方 `downcast_mut` 回具体类型。
     ///
     /// 返回 `dyn Any` 而不是具体类型，是为了不把这个口的唯一消费方的类型反向
-    /// name 进第 4 层的 `single_agent`（架构门禁 §3.3 断言 4 的反向约束）。
+    /// name 进第 4 层的 `react_agent`（架构门禁 §3.3 断言 4 的反向约束）。
     /// 默认 `None`：普通 agent 没有混入状态。
     fn mixin_state_mut(&mut self) -> Option<&mut dyn std::any::Any> {
         None

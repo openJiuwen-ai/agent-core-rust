@@ -35,9 +35,7 @@ ControllerAgent
 
 ```rust
 use openjiuwen_core::controller::config::ControllerConfig;
-use openjiuwen_core::single_agent::agent_card::AgentCard;
-use openjiuwen_core::single_agent::base::BaseAgent;
-use openjiuwen_core::single_agent::controller_agent::ControllerAgent;
+use openjiuwen_core::agents::{AgentCard, BaseAgent, ControllerAgent};
 
 let card = AgentCard::new(
     "controller-agent",
@@ -184,11 +182,11 @@ use std::sync::Arc;
 use openjiuwen_core::controller::modules::{
     ReactTaskExecutor, TaskExecutorDependencies,
 };
-use openjiuwen_core::single_agent::base::BaseAgent;
-use openjiuwen_core::single_agent::react_agent_config::ReActAgentConfig;
+use openjiuwen_core::agents::BaseAgent;
+use openjiuwen_core::agents::ReActConfig;
 
 let react_config = {
-    let mut c = ReActAgentConfig::new();
+    let mut c = ReActConfig::new();
     c.configure_model_client(
         "OpenAI",
         &std::env::var("API_KEY")?,
@@ -217,7 +215,7 @@ agent.add_task_executor(
 `BaseAgent::invoke` 会把 `query` 转为文本输入事件，把其他 JSON 输入转为 JSON 事件，并自动创建 Session：
 
 ```rust
-use openjiuwen_core::single_agent::base::BaseAgent;
+use openjiuwen_core::agents::BaseAgent;
 use serde_json::json;
 
 let result = agent

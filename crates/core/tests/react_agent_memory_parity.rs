@@ -18,7 +18,7 @@ use async_trait::async_trait;
 use futures::Stream;
 use openjiuwen_core::{
     agents::rail::{AgentCallbackContext, AgentCallbackEvent, AgentRail, InvocationContext},
-    agents::{AgentCard, BaseAgent, ReActAgent, ReActAgentConfig, ReActAgentMemoryRail},
+    agents::{AgentCard, BaseAgent, ReActAgent, ReActConfig, ReActAgentMemoryRail},
     common::{exception::BaseError, schema::Param},
     memory::{
         long_term::{LongTermMemory, RecentMessagesRequest},
@@ -115,8 +115,8 @@ fn rail_invocation(user_id: &str) -> InvocationContext {
     invocation
 }
 
-fn config(id: &str) -> ReActAgentConfig {
-    let mut config = ReActAgentConfig::new();
+fn config(id: &str) -> ReActConfig {
+    let mut config = ReActConfig::new();
     config.model_name = "scripted".into();
     config.prompt_template = vec![json!({
         "role": "system",

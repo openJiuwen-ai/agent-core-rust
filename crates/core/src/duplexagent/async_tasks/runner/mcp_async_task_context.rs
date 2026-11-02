@@ -1023,8 +1023,8 @@ mod tests {
     use crate::duplexagent::duplex_ability_manager::DuplexAbilityManager;
     use crate::duplexagent::duplex_controller::DuplexController;
     use crate::session::agent_session::{AgentSessionApi, TaskScopedAgentSessionApi};
-    use crate::single_agent::ability::AbilityManager;
-    use crate::single_agent::agent_card::AgentCard;
+    use crate::agent_base::ability::AbilityManager;
+    use crate::agent_base::agent_card::AgentCard;
     use std::sync::Mutex as StdMutex;
 
     async fn make_controller() -> DuplexController {

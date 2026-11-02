@@ -8,9 +8,9 @@ use crate::models::tool_call::ToolCall;
 use crate::operator::tool_call::{ToolExecutionResult, ToolExecutor, ToolRegistry};
 use crate::session::session::Session;
 use crate::session::session_api::SessionApi;
-use crate::single_agent::ability_execution_error::AbilityExecutionError;
-use crate::single_agent::agent_card::AgentCard;
-use crate::single_agent::rail::AgentCallbackContext;
+use crate::agent_base::ability_execution_error::AbilityExecutionError;
+use crate::agent_base::agent_card::AgentCard;
+use crate::agent_base::rail::AgentCallbackContext;
 use crate::tools::tool_card::{Tool, ToolCard};
 use crate::tools::tool_info::ToolInfo;
 

@@ -17,7 +17,7 @@
 Rust 版本的典型组装顺序是：
 
 1. 创建 `AgentCard`；
-2. 创建并配置 `ReActAgentConfig`；
+2. 创建并配置 `ReActConfig`；
 3. 构造 `ReActAgent` 并调用 `configure`；
 4. 将工具实例注册到 Agent 的 `BaseAbilityManager`；
 5. 通过 `invoke` 或 `Runner::run_agent` 执行。
@@ -42,7 +42,7 @@ $env:MODEL_NAME = "gpt-4o-mini"
 `AgentCard` 保存 Agent 的 ID、名称和描述，也可以附加输入/输出 JSON Schema：
 
 ```rust
-use openjiuwen_core::single_agent::agent_card::AgentCard;
+use openjiuwen_core::agents::AgentCard;
 use serde_json::json;
 
 let mut card = AgentCard::new(
@@ -70,10 +70,10 @@ let system_prompt = "你是一个天气助手。需要查询实时天气时调�
 
 提示词模板会作为 `role = system` 的消息进入上下文。需要动态填充日期、用户偏好等变量时，可先使用 [Rust 原生提示词模板](../../基础功能/Rust原生版本/填充提示词模板.md) 生成字符串。
 
-`ReActAgentConfig::configure_model_client` 会同时设置 provider、API 地址、API Key、模型名称和 TLS 校验，并创建底层的 `ModelClientConfig`/`ModelRequestConfig`：
+`ReActConfig::configure_model_client` 会同时设置 provider、API 地址、API Key、模型名称和 TLS 校验，并创建底层的 `ModelClientConfig`/`ModelRequestConfig`：
 
 ```rust
-use openjiuwen_core::single_agent::react_agent_config::ReActAgentConfig;
+use openjiuwen_core::agents::ReActConfig;
 use serde_json::json;
 
 let provider = std::env::var("MODEL_PROVIDER")
@@ -82,7 +82,7 @@ let api_key = std::env::var("API_KEY")?;
 let api_base = std::env::var("API_BASE")?;
 let model_name = std::env::var("MODEL_NAME")?;
 
-let mut config = ReActAgentConfig::new();
+let mut config = ReActConfig::new();
 config
     .configure_model_client(
         &provider,
@@ -120,7 +120,7 @@ config
 ```rust
 use std::sync::Arc;
 use openjiuwen_core::foundation::tool::{LocalFunction, ToolCard};
-use openjiuwen_core::single_agent::base::BaseAgent;
+use openjiuwen_core::agents::BaseAgent;
 use serde_json::json;
 
 let weather_card = ToolCard::new(
@@ -149,8 +149,8 @@ agent.ability_manager_mut().add_tool(weather);
 ## 创建并配置 ReActAgent
 
 ```rust
-use openjiuwen_core::single_agent::agent_card::AgentCard;
-use openjiuwen_core::single_agent::react_agent::ReActAgent;
+use openjiuwen_core::agents::AgentCard;
+use openjiuwen_core::agents::ReActAgent;
 
 let card = AgentCard::new(
     "weather-react-agent",
@@ -168,7 +168,7 @@ agent.configure(config);
 `BaseAgent::invoke` 接收 JSON 输入，约定用户问题放在 `query` 字段；可选的 `conversation_id` 用于复用会话：
 
 ```rust
-use openjiuwen_core::single_agent::base::BaseAgent;
+use openjiuwen_core::agents::BaseAgent;
 use serde_json::json;
 
 let result = agent
@@ -215,7 +215,7 @@ if let Some(value) = result.get_value() {
 
 ```rust
 use futures::StreamExt;
-use openjiuwen_core::single_agent::base::BaseAgent;
+use openjiuwen_core::agents::BaseAgent;
 
 let mut output_stream = Box::new(agent)
     .stream(json!({"query": "查询上海天气"}), None);
@@ -242,10 +242,10 @@ while let Some(frame) = output_stream.next().await {
 ```rust
 use std::sync::Arc;
 use openjiuwen_core::foundation::tool::{LocalFunction, ToolCard};
-use openjiuwen_core::single_agent::agent_card::AgentCard;
-use openjiuwen_core::single_agent::base::BaseAgent;
-use openjiuwen_core::single_agent::react_agent::ReActAgent;
-use openjiuwen_core::single_agent::react_agent_config::ReActAgentConfig;
+use openjiuwen_core::agents::AgentCard;
+use openjiuwen_core::agents::BaseAgent;
+use openjiuwen_core::agents::ReActAgent;
+use openjiuwen_core::agents::ReActConfig;
 use serde_json::{json, Value};
 
 #[tokio::main]
@@ -256,7 +256,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         "通过工具查询天气并生成回答",
     );
 
-    let mut config = ReActAgentConfig::new();
+    let mut config = ReActConfig::new();
     config
         .configure_model_client(
             &std::env::var("MODEL_PROVIDER")?,

@@ -107,7 +107,7 @@ base64 = "0.22"
 # **随 `store-sqlite` 刀 optional 化（§4.4 修订七）**：L0 的 128MB 预算要求
 # 把 `libsqlite3_sys` 整块移出依赖图。生产落点六处（另有 `memory-lite` 一处，
 # 见 memory 组）——`store/kv/sqlite.rs`、`store/db/sqlite.rs`、
-# `store/checkpoint/persistence.rs` 的 sqlite tier、`single_agent/runtime/store.rs`
+# `store/checkpoint/persistence.rs` 的 sqlite tier、`react_agent/runtime/store.rs`
 # 的 `SqliteSessionStore`（已拆 `store_sqlite.rs`），合作启用本刀。
 rusqlite = { workspace = true, optional = true }
 # notify / fs2: the two local facilities of the lite memory engine
@@ -251,7 +251,7 @@ session = []
 context = ["session"]
 # workflow 的 `graph` 是折叠（无名字，随本刀 cfg）；`react_agent` 一项按 §3 的
 # **组件级豁免**只对 `workflow/components/` 成立（P6 已复核：实测 `crate::workflow`
-# 内对 `single_agent` 的命名全在 `components/` 下，engine / 门面 / base / config
+# 内对 `react_agent` / `agent_base` 的命名全在 `components/` 下，engine / 门面 / base / config
 # 零命名 —— 断言八同口径）。`pest`/`pest_derive` 随本刀 optional（唯一消费点
 # `components/condition/expression.rs`）。
 workflow = ["react_agent", "dep:pest", "dep:pest_derive"]
@@ -262,7 +262,7 @@ controller_agent = ["controller"]
 # 本刀门控：`lib.rs` 的 `pub mod duplexagent;`（P5 落，此前是**半刀**——E 批
 # 2026-10-10 只落了下面这一处 cfg，`duplexagent/` 整模块未门控，故 P0 之后
 # L0/L1 仍报 7 个 E0599，P5 一并收口）；provider 侧
-# `single_agent/rail/mod.rs` 里 `AgentRef::as_duplex_host_agent` 的**定义**
+# `agent_base/rail/agent_ref.rs` 里 `AgentRef::as_duplex_host_agent` 的**定义**
 # （E 批落）与其在 `duplexagent/` 内的 9 个调用点（随整模块门控，无需各自 cfg）；
 # `a2a/server` 侧 4 个直连 `crate::duplexagent` 的文件（随 `a2a_server` 闭包）。
 # 闭包里的 `a2a_client` 是**硬闭包**（§4.6：3 个 Java 镜像文件非叶子）；`tools-mcp`
@@ -292,7 +292,7 @@ runner = []
 # **全部落在 `a2a/server/**`**，故随 `pub mod server;` 整块出图（L0/L1 皆无。
 # `a2a-lf` / `a2a-client-lf` **不在此刀**：前者被 `a2a/common` 用（L0 恒在），后者
 # 属 P7b 的 `a2a_client` 刀）。
-a2a_server = ["duplex_agent", "store-redis", "dep:a2a-server-lf", "dep:axum", "dep:a2a-pb"]
+a2a_server = ["duplex_agent", "controller_agent", "store-redis", "dep:a2a-server-lf", "dep:axum", "dep:a2a-pb"]
 # a2a_client：**LF SDK 客户端面**（P7b 落）。两个 `dep:` 即本刀的全部内容——
 # `a2a-client-lf`（wire client SDK）+ `reqwest-sdk`（0.13，其 HTTP 客户端）；
 # 源码侧同刀门控 `a2a/client/{a2a_remote_client,http,jiuwen_a2a_remote_client_factory}.rs`
@@ -327,8 +327,8 @@ models-dashscope = ["models-core", "models-openai"]  # chat 委托 OpenAIModelCl
 models-inference-affinity = ["models-core"]
 models-custom = ["models-core"]
 # tools 组（§3.2；§4.3 的钩子拆分已落——`Tool` 的两个 mcp 钩子随 `tools-mcp` 门控）
-# 注：`tools-skill` 一刀**已决不建**（§8 待决 1 走 (a)）——技能在 `single_agent/skills.rs`，
-#     随 `react_agent` 出图，不进本组。
+# 注：`tools-skill` 一刀**已决不建**（§8 待决 1 走 (a)）——2026-11-01 起技能整体在
+#     `src/skills/`（第 1 层，恒在无刀），不进本组；它没有 `Tool::invoke`，不是执行面。
 tools-core = []
 # tools-local：`tools/function.rs`（`LocalFunction`）。六处 crate 内单元测试构造它，
 # 故并入 `default`（见上）。

@@ -360,7 +360,7 @@ pub fn clear_scope(task_id: &str) {
 /// Enter the react task scope for the duration of `future`, reaping the
 /// round's write-back slots on unwind.
 ///
-/// 2026-10-10：调用方（`single_agent::runtime::react`）原先直接借用
+/// 2026-10-10：调用方（`react_agent::runtime::react`）原先直接借用
 /// `duplexagent::schema::react_round_context::bind_task_scope`，让本层反向命名了
 /// `duplexagent`——一处 `duplex` feature 关不掉的上行边。本函数是它在本层的
 /// 等价物：只进 `common::llm_task_scope` 的 task id 作用域（`ReactRoundContext`

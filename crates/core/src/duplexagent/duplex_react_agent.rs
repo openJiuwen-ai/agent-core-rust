@@ -57,12 +57,12 @@ use crate::session::agent_session::{
 };
 use crate::session::session::Session;
 use crate::session::stream::{OutputSchema, StreamMode};
-use crate::single_agent::ability::{AbilityManager, BaseAbilityManager};
-use crate::single_agent::agent_callback_manager::AgentCallbackManager;
-use crate::single_agent::agent_card::AgentCard;
-use crate::single_agent::base::BaseAgent;
-use crate::single_agent::prompt_builder::SystemPromptBuilder;
-use crate::single_agent::rail::{AgentCallbackEvent, AgentRail, AgentRef};
+use crate::agent_base::ability::{AbilityManager, BaseAbilityManager};
+use crate::agent_base::agent_callback_manager::AgentCallbackManager;
+use crate::agent_base::agent_card::AgentCard;
+use crate::agent_base::base_agent::BaseAgent;
+use crate::agent_base::prompt_builder::SystemPromptBuilder;
+use crate::agent_base::rail::{AgentCallbackEvent, AgentRail, AgentRef};
 
 /// Session-state key carrying the duplex team turn id (`team.turnId`).
 ///
@@ -581,9 +581,9 @@ impl DuplexReActAgent {
     /// same `Arc::get_mut` impedance — see `.plan-phase2d-spike-results.md`).
     pub async fn register_rail_shared(
         &self,
-        mut rail: Box<dyn crate::single_agent::rail::AgentRail>,
+        mut rail: Box<dyn crate::agent_base::rail::AgentRail>,
     ) -> Result<(), BaseError> {
-        rail.init(self as &dyn crate::single_agent::rail::AgentRef);
+        rail.init(self as &dyn crate::agent_base::rail::AgentRef);
         // Fold the rail's tools into the ability manager via the `&self`
         // shared inbox (the `&mut` `add` path is unreachable at late
         // registration — `init()`'s `Weak` back-refs block `Arc::get_mut`).
@@ -605,7 +605,7 @@ impl DuplexReActAgent {
         &self,
         mut rail: Box<dyn AgentRail>,
     ) -> Result<(), BaseError> {
-        rail.init(self as &dyn crate::single_agent::rail::AgentRef);
+        rail.init(self as &dyn crate::agent_base::rail::AgentRef);
         // Fold the rail's tools into the shared inbox too (mirrors
         // `register_rail_shared`).
         for tool in rail.tools() {
@@ -766,7 +766,7 @@ impl BaseAgent for DuplexReActAgent {
 
     async fn register_rail(
         &mut self,
-        mut rail: Box<dyn crate::single_agent::rail::AgentRail>,
+        mut rail: Box<dyn crate::agent_base::rail::AgentRail>,
     ) -> Result<(), BaseError> {
         // B5b: duplex rails register into the agent's callback manager - the
         // firer the ReactLoop dispatches BEFORE_INVOKE / BEFORE_MODEL_CALL /
@@ -774,7 +774,7 @@ impl BaseAgent for DuplexReActAgent {
         // singleagent `ReActAgent::register_rail`: init the rail with the host
         // agent (`AgentRef`), fold the rail's tools into the ability manager,
         // then store the rail. (Previously a no-op -> rails were inert.)
-        rail.init(self as &dyn crate::single_agent::rail::AgentRef);
+        rail.init(self as &dyn crate::agent_base::rail::AgentRef);
         for tool in rail.tools() {
             Arc::get_mut(&mut self.duplex_ability_manager)
                 .expect("duplex ability manager Arc must be uniquely owned")
@@ -791,7 +791,7 @@ impl BaseAgent for DuplexReActAgent {
     fn fire_callback_event<'a, 'b>(
         &'b self,
         event: AgentCallbackEvent,
-        ctx: &'b mut crate::single_agent::rail::AgentCallbackContext<'a>,
+        ctx: &'b mut crate::agent_base::rail::AgentCallbackContext<'a>,
     ) -> Pin<Box<dyn std::future::Future<Output = ()> + Send + 'b>>
     where
         'a: 'b,
@@ -994,12 +994,12 @@ impl DuplexReActAgent {
     /// `duplex_native_execute_tools` calls.
     pub async fn execute_tools(
         &self,
-        ctx: &crate::single_agent::rail::AgentCallbackContext<'_>,
+        ctx: &crate::agent_base::rail::AgentCallbackContext<'_>,
         tool_calls: &[crate::models::tool_call::ToolCall],
         session: Option<&Session>,
         tag: Option<&str>,
-    ) -> Vec<crate::single_agent::ability::ToolExecutionEntry> {
-        crate::single_agent::ability::AbilityManager::execute(
+    ) -> Vec<crate::agent_base::ability::ToolExecutionEntry> {
+        crate::agent_base::ability::AbilityManager::execute(
             self.duplex_ability_manager(),
             ctx,
             tool_calls,
@@ -1060,7 +1060,7 @@ impl DuplexReActAgent {
 }
 
 impl AgentRef for DuplexReActAgent {
-    // `E3/C1`：与 `single_agent::rail::AgentRef::as_duplex_host_agent` 同行门控
+    // `E3/C1`：与 `agent_base::rail::AgentRef::as_duplex_host_agent` 同行门控
     // （2026-10-10）——该方法属 `duplex_agent` 刀，关刀时两边一起消失。
     #[cfg(feature = "duplex_agent")]
     fn as_duplex_host_agent(&self) -> Option<&dyn DuplexHostAgent> {
@@ -1079,9 +1079,9 @@ mod tests {
     use crate::duplexagent::duplex_ability_manager::{DuplexAgentToolDispatch, DuplexAbilityManager};
     use crate::models::tool_call::ToolCall;
     use crate::session::session::Session;
-    use crate::single_agent::ability::{AbilityManager, ToolExecutionEntry};
-    use crate::single_agent::agent_card::AgentCard;
-    use crate::single_agent::react_agent_config::ReActAgentConfig;
+    use crate::agent_base::ability::{AbilityManager, ToolExecutionEntry};
+    use crate::agent_base::agent_card::AgentCard;
+    use crate::agent_base::react_config::ReActConfig;
     use serde_json::json;
 
     fn test_card() -> AgentCard {
@@ -1092,7 +1092,7 @@ mod tests {
         // ReactLoop::new requires a model_client_config (it builds a `Model`).
         // A known provider + dummy endpoint builds an offline reqwest client
         // (no network call at construction) - see `create_model_client` tests.
-        let mut rc = ReActAgentConfig::new();
+        let mut rc = ReActConfig::new();
         rc.configure_model_client("OpenAI", "key", "https://x/v1", "m", false);
         ReactRuntimeConfig::new(rc, "system prompt")
     }
@@ -1360,7 +1360,7 @@ mod tests {
     /// `firer=None`, so registered rails were inert.
     #[tokio::test]
     async fn register_rail_stores_and_fire_callback_event_dispatches() {
-        use crate::single_agent::rail::{AgentCallbackContext, AgentCallbackEvent, AgentRail};
+        use crate::agent_base::rail::{AgentCallbackContext, AgentCallbackEvent, AgentRail};
         use async_trait::async_trait;
         use std::sync::{Arc, Mutex};
 
@@ -1432,7 +1432,7 @@ mod tests {
     /// `run_from_pending` finally block.
     #[tokio::test]
     async fn tool_rails_fire_via_extracted_firer_and_after_invoke_stamps_result() {
-        use crate::single_agent::rail::{
+        use crate::agent_base::rail::{
             AgentCallbackContext, AgentCallbackEvent, AgentCallbackFirer, AgentRail, RailError,
             RailExecutor,
         };
@@ -1539,7 +1539,7 @@ mod tests {
     #[tokio::test]
     async fn ability_facade_execute_tools_empty_returns_empty() {
         let agent = build_agent().await;
-        let ctx = crate::single_agent::rail::AgentCallbackContext::default();
+        let ctx = crate::agent_base::rail::AgentCallbackContext::default();
         let entries = agent.execute_tools(&ctx, &[], None, Some("test-tag")).await;
         assert!(entries.is_empty());
     }
@@ -1547,7 +1547,7 @@ mod tests {
     #[tokio::test]
     async fn register_rail_shared_folds_tools_into_ability_manager() {
         use crate::tools::tool_card::ToolCard;
-        use crate::single_agent::rail::{AgentCallbackContext, AgentRail};
+        use crate::agent_base::rail::{AgentCallbackContext, AgentRail};
         use async_trait::async_trait;
 
         struct ToolsRail {

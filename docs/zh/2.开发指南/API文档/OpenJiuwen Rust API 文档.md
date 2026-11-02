@@ -29,9 +29,9 @@ async-trait = "0.1"
 | Runner | Agent 引用 | `openjiuwen_core::runner::runner::AgentRef` | 以注册 id 或 `Box<dyn BaseAgent>` 实例指定待运行 Agent。 |
 | Runner | 资源管理 | `openjiuwen_core::runner::resource::ResourceMgr` | 注册与查询 Agent、Tool、Model、Prompt、MCP Server 等资源。 |
 | Runner | Agent 工厂 | `openjiuwen_core::runner::resource::AgentFactory` | 创建 `Box<dyn BaseAgent>` 的线程安全工厂函数。 |
-| SingleAgent | Agent 抽象 | `openjiuwen_core::single_agent::base::BaseAgent` | Agent 的配置、调用、流式调用和资源释放契约。 |
-| SingleAgent | ReAct Agent | `openjiuwen_core::single_agent::react_agent::ReActAgent` | 内置 ReAct Agent 实现。 |
-| SingleAgent | 能力管理 | `openjiuwen_core::single_agent::ability::{AbilityManager, BaseAbilityManager}` | 注册和解析 Tool、Agent 等可执行能力。 |
+| SingleAgent | Agent 抽象 | `openjiuwen_core::agents::BaseAgent` | Agent 的配置、调用、流式调用和资源释放契约。 |
+| SingleAgent | ReAct Agent | `openjiuwen_core::agents::ReActAgent` | 内置 ReAct Agent 实现。 |
+| SingleAgent | 能力管理 | `openjiuwen_core::agents::{AbilityManager, BaseAbilityManager}` | 注册和解析 Tool、Agent 等可执行能力。 |
 | LLM | 模型入口 | `openjiuwen_core::foundation::llm::Model` | 统一的同步结果、流式结果及多媒体生成入口。 |
 | LLM | 模型客户端 | `openjiuwen_core::foundation::llm::{BaseModelClient, ModelClientFactory}` | 自定义模型 Provider 及其创建工厂。 |
 | ContextEngine | 上下文引擎 | `openjiuwen_core::context_engine::engine::ContextEngine` | 创建、恢复、保存和清理模型上下文。 |
@@ -47,7 +47,7 @@ async-trait = "0.1"
 | Tool | 本地函数 | `openjiuwen_core::foundation::tool::LocalFunction` | 将 Rust 闭包包装为 Tool。 |
 | MCP | MCP 客户端 | `openjiuwen_core::foundation::tool::mcp::McpClient` | MCP 连接、Tool 枚举、调用和资源访问契约。 |
 | MCP | MCP 工厂 | `openjiuwen_core::foundation::tool::mcp::{build_client, create_client}` | 根据服务配置创建 MCP 客户端。 |
-| AgentRail | Agent 回调 | `openjiuwen_core::single_agent::rail::AgentRail` | 在 Agent、模型和 Tool 生命周期节点插入回调。 |
+| AgentRail | Agent 回调 | `openjiuwen_core::agents::rail::AgentRail` | 在 Agent、模型和 Tool 生命周期节点插入回调。 |
 | Logging | 日志 | `openjiuwen_core::logging` | 初始化日志并提供框架日志能力。 |
 | Common | 异常 | `openjiuwen_core::common::exception::{BaseError, StatusCode}` | 统一错误类型和状态码。 |
 
@@ -76,8 +76,8 @@ async-trait = "0.1"
 | --- | --- | --- | --- |
 | Runner | 运行配置 | `openjiuwen_core::runner::runner_config::{RunnerConfig, DistributedConfig}` | Runner 本地及分布式运行配置。 |
 | Runner | 结果 | `openjiuwen_core::runner::base::{Result, TagMatchStrategy}` | 运行结果抽象和资源标签匹配策略。 |
-| SingleAgent | Agent Card | `openjiuwen_core::single_agent::agent_card::AgentCard` | Agent 的 id、名称、说明和输入输出 Schema。 |
-| SingleAgent | ReAct 配置 | `openjiuwen_core::single_agent::react_agent_config::ReActAgentConfig` | ReAct 模型、Prompt、迭代次数和上下文配置。 |
+| SingleAgent | Agent Card | `openjiuwen_core::agents::AgentCard` | Agent 的 id、名称、说明和输入输出 Schema。 |
+| SingleAgent | ReAct 配置 | `openjiuwen_core::agents::ReActConfig` | ReAct 模型、Prompt、迭代次数和上下文配置。 |
 | LLM | 模型配置 | `openjiuwen_core::foundation::llm::{ModelClientConfig, ModelRequestConfig, ProviderType}` | Provider 连接和单次请求参数。 |
 | LLM | 消息 | `openjiuwen_core::foundation::llm::{BaseMessage, UserMessage, AssistantMessage, SystemMessage, ToolMessage}` | 模型输入输出消息。 |
 | LLM | 流式消息 | `openjiuwen_core::foundation::llm::AssistantMessageChunk` | 模型流式增量。 |
@@ -277,7 +277,7 @@ async-trait = "0.1"
 
 #### 2.7.1 AgentRail
 
-路径：`openjiuwen_core::single_agent::rail::AgentRail`
+路径：`openjiuwen_core::agents::rail::AgentRail`
 
 | 函数接口 | 说明 |
 | --- | --- |
@@ -469,7 +469,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
 
 ```rust
 use async_trait::async_trait;
-use openjiuwen_core::single_agent::rail::{AgentCallbackContext, AgentRail};
+use openjiuwen_core::agents::rail::{AgentCallbackContext, AgentRail};
 
 struct AuditRail;
 
@@ -496,7 +496,7 @@ use std::sync::Arc;
 use openjiuwen_core::foundation::tool::{LocalFunction, ToolCard};
 use openjiuwen_core::runner::{resource::AgentFactory, runner::{AgentRef, Runner}};
 use openjiuwen_core::session::session::Session;
-use openjiuwen_core::single_agent::{base::BaseAgent, agent_card::AgentCard, react_agent::ReActAgent, react_agent_config::ReActAgentConfig};
+use openjiuwen_core::agents::{AgentCard, BaseAgent, ReActAgent, ReActConfig};
 use serde_json::json;
 
 #[tokio::main]

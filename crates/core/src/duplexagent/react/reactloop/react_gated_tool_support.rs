@@ -13,7 +13,7 @@ use crate::duplexagent::schema::react_round_context as rrc;
 use crate::models::message::{AssistantMessage, ToolMessage};
 use crate::models::tool_call::ToolCall;
 use crate::session::agent_session::AgentSessionApi;
-use crate::single_agent::rail::AgentCallbackContext;
+use crate::agent_base::rail::AgentCallbackContext;
 
 use super::react_tool_invoke as tool_invoke;
 
@@ -135,7 +135,7 @@ pub(crate) fn complete_gated_tool_calls(
 /// Mirror Java `ReactLoop.awaitOrBackgroundRemainingGatedTools`.
 pub(crate) async fn await_or_background_remaining_gated_tools<'a>(
     ctx: &mut AgentCallbackContext<'a>,
-    ability_manager: &dyn crate::single_agent::ability::AbilityManager,
+    ability_manager: &dyn crate::agent_base::ability::AbilityManager,
     session: Option<&AgentSessionApi>,
     agent_tag: &str,
 ) -> Vec<ToolMessage> {

@@ -1,6 +1,6 @@
 //! 进程执行入口与生命周期门面 —— Java `com.openjiuwen.core.runner.Runner`
 //! 的 Rust 对应层。分层规则：本模块只被 FFI（jni/napi/py/capi）与示例/
-//! 集成测试消费；crate 内生产代码（single_agent / duplexagent /
+//! 集成测试消费；crate 内生产代码（react_agent / duplexagent /
 //! models / tools / …）读工具/模型/agent 走
 //! [`crate::global_resource_registry`]，读会话走 `session`，**不回指本模块**
 //! （cfg(test) 除外）。子模块均 pub(crate)，对外仅平铺
@@ -15,7 +15,12 @@ pub(crate) mod callback;
 #[cfg(all(feature = "duplex_agent", feature = "multi_agent"))]
 pub mod duplex_team;
 // P4: duplex turn ledger (concurrent turns, output policy, TURN_* events).
-#[cfg(all(feature = "duplex_agent", feature = "multi_agent"))]
+// 门控只随 `duplex_agent`：唯一 crate 内消费方是
+// `duplexagent/react/reactloop/react_force_finish_support.rs`（随 `duplex_agent`
+// 编），本文件零 `multi_agent` 依赖。原 `all(duplex_agent, multi_agent)` 会让
+// 单开 `duplex_agent` / `a2a_server` 两把刀 E0432（README §3 刀矩阵口径），
+// 2026-11-02 收窄。
+#[cfg(feature = "duplex_agent")]
 pub mod duplex_turns;
 pub(crate) mod resource;
 pub(crate) mod runner;

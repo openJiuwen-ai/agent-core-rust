@@ -25,8 +25,8 @@ use crate::common::{tags_match, TagMatchStrategy};
 use crate::multi_agent::schema::TeamCard;
 #[cfg(feature = "multi_agent")]
 use crate::multi_agent::team::BaseTeam;
-use crate::single_agent::agent_card::AgentCard;
-use crate::single_agent::base::BaseAgent;
+use crate::agent_base::agent_card::AgentCard;
+use crate::agent_base::base_agent::BaseAgent;
 use crate::sys_operation::card::SysOperationCard;
 use crate::sys_operation::runtime::SysOperationRuntime;
 
@@ -218,10 +218,10 @@ fn remove_tagged_entry<T>(
 /// `GlobalAgentRegistry::get_agent`, which is the Python `get_agent`
 /// "build an instance" path) - dispatch (step 2) does.
 ///
-/// Defined in `single_agent::base` (next to `BaseAgent` / `AgentCard`) and
+/// Defined in `agent_base::base_agent` (next to `BaseAgent` / `AgentCard`) and
 /// re-exported here so `runner`'s existing paths keep working; the port file
 /// must spell the type without naming `crate::runner`.
-pub use crate::single_agent::base::AgentFactory;
+pub use crate::agent_base::base_agent::AgentFactory;
 
 /// A registered agent: its identity card + the factory that builds instances.
 #[derive(Clone)]
@@ -1227,9 +1227,9 @@ mod tests {
     use crate::common::schema::BaseCard;
     use crate::tools::function::LocalFunction;
     use crate::tools::tool_card::ToolCard;
-    use crate::single_agent::ability::BaseAbilityManager;
-    use crate::single_agent::prompt_builder::SystemPromptBuilder;
-    use crate::single_agent::rail::AgentRail;
+    use crate::agent_base::ability::BaseAbilityManager;
+    use crate::agent_base::prompt_builder::SystemPromptBuilder;
+    use crate::agent_base::rail::AgentRail;
     use async_trait::async_trait;
     use futures::Stream;
     use std::pin::Pin;

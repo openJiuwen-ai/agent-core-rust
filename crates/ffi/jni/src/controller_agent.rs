@@ -11,7 +11,7 @@ use futures::Stream;
 use openjiuwen_core::common::exception::BaseError;
 use openjiuwen_core::controller::ControllerConfig;
 use openjiuwen_core::controller::{EventHandler, EventHandlerInput};
-use openjiuwen_core::controller::ReactTaskExecutor;
+use openjiuwen_core::agents::ReactTaskExecutor;
 use openjiuwen_core::controller::{CancelCheckResult, PauseCheckResult, TaskExecutor, TaskExecutorDependencies};
 use openjiuwen_core::controller::ControllerOutputChunk;
 use openjiuwen_core::controller::InputEvent;
@@ -19,10 +19,10 @@ use openjiuwen_core::session::{create_agent_session, Session};
 use openjiuwen_core::agents::AgentCard;
 use openjiuwen_core::agents::BaseAgent;
 use openjiuwen_core::agents::ControllerAgent;
-use openjiuwen_core::agents::ReActAgentConfig;
+use openjiuwen_core::agents::ReActConfig;
 
 use crate::helpers::*;
-use openjiuwen_core::duplexagent::agent_registry::{
+use openjiuwen_core::agents::agent_registry::{
     get_controller_agent, register_controller_agent, remove_controller_agent,
 };
 
@@ -94,16 +94,16 @@ pub extern "system" fn ctrl_native_create(
     let card = AgentCard::new(&id_str, &name_str, &desc_str);
 
     // The config JSON carries both ControllerConfig fields (flattened) and an
-    // optional `react_config` sub-object (a ReActAgentConfig). Parse the value
+    // optional `react_config` sub-object (a ReActConfig). Parse the value
     // once and derive both: ControllerConfig keeps its PartialEq derive
-    // (ReActAgentConfig doesn't implement it), so react_config lives outside it.
+    // (ReActConfig doesn't implement it), so react_config lives outside it.
     let config_value: serde_json::Value = if config_str.is_empty() {
         serde_json::Value::Null
     } else {
         serde_json::from_str(&config_str).unwrap_or(serde_json::Value::Null)
     };
     let config: ControllerConfig = serde_json::from_value(config_value.clone()).unwrap_or_default();
-    let react_config: Option<ReActAgentConfig> = config_value
+    let react_config: Option<ReActConfig> = config_value
         .get("react_config")
         .and_then(|v| serde_json::from_value(v.clone()).ok());
 

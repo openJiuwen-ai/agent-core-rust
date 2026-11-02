@@ -47,7 +47,7 @@
 //! 6. **`str(result)` 的近似**：Python 对 dict 打印的是 repr（单引号）；Rust 对
 //!    `Value::String` 取原文、其余取紧凑 JSON（`serde_json::to_string`）——LLM
 //!    看到的是可解析的 JSON，比 Python repr 更严格。
-//! 7. **`_build_execution_error` 本地重写**：`single_agent::ability` 里的同名助手
+//! 7. **`_build_execution_error` 本地重写**：`agent_base::ability` 里的同名助手
 //!    是私有的（同 `hierarchical_team` 各自的 `execution_error` 处置），此处按
 //!    java `buildExecutionError(toolCall, message)` 同形重建（码
 //!    `AGENT_TOOL_EXECUTION_ERROR` + 同文案的 `ToolMessage`）。
@@ -64,7 +64,7 @@
 //!     派发异常落进 error `ToolMessage`。
 //!
 //! 层位：第 4 层（随 `multi_agent.teams.hierarchical_msgbus`）；只用同层
-//! [`CommunicableAgent`] 与低层（`single_agent` / `models` / `session`）。
+//! [`CommunicableAgent`] 与低层（`react_agent` / `models` / `session`）。
 
 use std::any::Any;
 use std::collections::HashMap;
@@ -80,12 +80,12 @@ use crate::models::tool_call::ToolCall;
 use crate::multi_agent::team_runtime::CommunicableAgent;
 use crate::multi_agent_bridge::team_metadata;
 use crate::session::session::Session;
-use crate::single_agent::ability::{
+use crate::agent_base::ability::{
     parse_tool_args, AbilityManager, AddAbilityResult, BaseAbilityManager, ToolExecutionEntry,
 };
-use crate::single_agent::ability_execution_error::AbilityExecutionError;
-use crate::single_agent::agent_card::AgentCard;
-use crate::single_agent::rail::AgentCallbackContext;
+use crate::agent_base::ability_execution_error::AbilityExecutionError;
+use crate::agent_base::agent_card::AgentCard;
+use crate::agent_base::rail::AgentCallbackContext;
 use crate::tools::tool_info::ToolInfo;
 
 /// 未给 `max_parallel_sub_agents` 时的并发上限（Python 默认参数 `10`）。
@@ -786,7 +786,7 @@ mod tests {
             .await
             .expect("基类工具照常执行");
         // 基类执行前会给入参盖上 `_ojw_host_tool_call_id`（A2A 工具列路由用，
-        // 见 `single_agent/ability.rs`），故回显里带着它。
+        // 见 `react_agent/ability.rs`），故回显里带着它。
         assert_eq!(
             entry.result["echoed"]["_ojw_host_tool_call_id"],
             json!("pt1")

@@ -5,7 +5,7 @@
 //! `InFlightDelegationKeys::STATE_KEY` exactly as in Java.
 //!
 //! 2026-10-10：自 `duplexagent::schema` 下沉至此（纯常量、零依赖）。原因是
-//! `single_agent::rail_writeback` 要写 `SUPPRESS_TOOL_RESULT`，而它属第 4 层
+//! `agent_base::rail_writeback` 要写 `SUPPRESS_TOOL_RESULT`，而它属第 4 层
 //! 之下不该上行命名 `duplexagent`——downstream 是同层集群里**唯一**声称这条
 //! 边的人，下沉后 duplexagent 侧走 `schema/mod.rs` 的同一行 `pub use` 薄壳，
 //! 全 crate 19 个消费文件的路径零改动。与 `gated_tool_call_keys` /
