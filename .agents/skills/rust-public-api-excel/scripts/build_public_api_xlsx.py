@@ -6,6 +6,8 @@ import zipfile
 from pathlib import Path
 from xml.sax.saxutils import escape
 
+from api_snapshot import HEADERS, refresh
+
 REPO = Path(__file__).resolve().parents[4]
 root = REPO / "crates" / "core" / "src"
 
@@ -51,7 +53,8 @@ def public_modules():
 
 
 TOP = [(name, module_entry(name)) for name in public_modules()]
-FILES = {p: p.read_text(encoding="utf-8", errors="ignore") for p in root.rglob("*.rs")}
+# 固定扫描顺序，避免文件系统遍历差异影响同名项的兜底查找与版本比较。
+FILES = {p: p.read_text(encoding="utf-8", errors="ignore") for p in sorted(root.rglob("*.rs"))}
 
 def strip_comments(text):
     out, i, n = [], 0, len(text)
@@ -486,7 +489,7 @@ def drawing_xml(from_col=3, to_col=14, from_row=1, to_row=18):
 </xdr:twoCellAnchor></xdr:wsDr>'''
 
 
-def write_xlsx(table):
+def write_xlsx(table, out):
     from collections import Counter
     modules = Counter(row[1] for row in table)
     kinds = Counter(row[3] for row in table)
@@ -507,14 +510,12 @@ def write_xlsx(table):
     mod_rows.append(("合计", total))
     kind_rows.append(("合计", total))
     detail = worksheet(
-        ["序号", "模块名称", "外部接口", "类型", "中文简要说明", "定义文件"],
+        HEADERS,
         table,
     )
     mod_sheet = worksheet(["模块名称", "接口数"], mod_rows, drawing=True)
     kind_sheet = worksheet(["类型", "接口数"], kind_rows, drawing=True)
     cross_sheet = worksheet(["模块名称", *order, "合计"], cross_rows, drawing=True)
-    out = REPO / "docs" / "zh" / "2.开发指南" / "API文档" / f"rust-api-{core_version()}.xlsx"
-    out.parent.mkdir(parents=True, exist_ok=True)
     content_types = """<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
 <Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types">
 <Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/>
@@ -536,8 +537,7 @@ def write_xlsx(table):
 <styleSheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"><fonts count="1"><font><sz val="11"/><name val="Calibri"/></font></fonts><fills count="1"><fill><patternFill patternType="none"/></fill></fills><borders count="1"><border/></borders><cellStyleXfs count="1"><xf numFmtId="0" fontId="0" fillId="0" borderId="0"/></cellStyleXfs><cellXfs count="1"><xf numFmtId="0" fontId="0" fillId="0" borderId="0" xfId="0"/></cellXfs></styleSheet>"""
     empty_rels = """<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
 <Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"/>"""
-    tmp = out.with_suffix(".tmp.xlsx")
-    with zipfile.ZipFile(tmp, "w", compression=zipfile.ZIP_DEFLATED) as book:
+    with zipfile.ZipFile(out, "w", compression=zipfile.ZIP_DEFLATED) as book:
         book.writestr("[Content_Types].xml", content_types)
         book.writestr("_rels/.rels", """<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
 <Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">
@@ -595,25 +595,26 @@ def write_xlsx(table):
 <Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">
 <Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/chart" Target="../charts/chart3.xml"/>
 </Relationships>""")
+
+
+def main():
+    table = []
+    for index, row in enumerate(rows, 1):
+        kind = row["kind"] or "mod"
+        name = row["path"].rsplit("::", 1)[-1]
+        table.append((
+            str(index),
+            row["module"],
+            row["path"],
+            KIND.get(kind, "模块"),
+            zh(kind, name, row["doc"], row["feature"]),
+            row["file"],
+        ))
     try:
-        tmp.replace(out)
-    except PermissionError:
-        raise SystemExit(f"目标文件被占用，请先关闭 Excel。结果已写到 {tmp}")
-    print(f"rows {total}")
-    print(f"modules {len(mod_rows)} kinds {len(kind_rows)}")
-    print(out)
+        refresh(table, rows, REPO, root, FILES, core_version(), write_xlsx)
+    except PermissionError as error:
+        raise SystemExit("输出文件被占用，请关闭 Excel 或文档后重试；版本基线尚未推进") from error
 
 
-table = []
-for index, row in enumerate(rows, 1):
-    kind = row["kind"] or "mod"
-    name = row["path"].rsplit("::", 1)[-1]
-    table.append((
-        str(index),
-        row["module"],
-        row["path"],
-        KIND.get(kind, "模块"),
-        zh(kind, name, row["doc"], row["feature"]),
-        row["file"],
-    ))
-write_xlsx(table)
+if __name__ == "__main__":
+    main()
