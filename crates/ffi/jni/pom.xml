@@ -6,7 +6,7 @@
 
     <groupId>com.openjiuwen</groupId>
     <artifactId>agent-core-rust</artifactId>
-    <version>0.1.12</version>
+    <version>0.1.7</version>
     <packaging>jar</packaging>
 
     <name>agent-core-rust</name>
