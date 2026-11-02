@@ -286,6 +286,44 @@ pub unsafe fn free(agent: OpenJiuwenDuplexAgent) {
     drop(agent);
 }
 
+/// Attach a callback-driven tool to a duplex agent (late registration, after
+/// the agent is `Arc`-shared — the `&mut` trait path is unreachable then).
+///
+/// Two halves are required, mirroring how duplex dispatch works:
+/// 1. the card's **schema** goes to the agent's shared tool inbox
+///    (`add_tool_shared`), which `list_tool_info` drains so the LLM sees the
+///    tool, and which `dispatch_with_kwargs` resolves as `Ability::Tool`;
+/// 2. the tool **instance** registers into the process-global resource
+///    manager (`Runner::resource_mgr()`), where
+///    `invoke_registered_tool` -> `get_tool_from_resource_mgr` picks it up by
+///    card id (name fallback) at execute time.
+///
+/// Registering only the schema would let the LLM call a tool that never
+/// executes; registering only the instance would leave the LLM blind.
+pub unsafe fn add_tool(
+    agent: &OpenJiuwenDuplexAgent,
+    card: &OpenJiuwenToolCard,
+    callbacks: OpenJiuwenToolCallbacks,
+) -> Result<(), String> {
+    let card = build_tool_card(card)?;
+    let tool = Arc::new(CallbackTool::new(card.clone(), callbacks)?);
+    let id = card.id().to_string();
+    // tag 必须与派发查询一致：duplex 派发用 owner agent 的 card.id 作
+    // agent_tag 查询（react_task_executor.rs `agent_tag = owner_agent
+    // .get_card().id()`），`get_tool_with_tag` 的 ALL 匹配对无 tag 条目
+    // 不命中——空 tag 注册的工具查不到（曾表现为 "Tool instance not
+    // found in resource_mgr: <id>"）。agent.id 即该 agent 的 card.id。
+    let tag = agent.id.clone();
+    let manager = openjiuwen_core::runner::Runner::resource_mgr();
+    agent
+        .runtime
+        .runtime
+        .block_on(async move {
+            manager.write().await.add_tool_with_id(&id, tool, &tag);
+        });
+    agent.agent.duplex_ability_manager().add_tool_shared(card);
+    Ok(())
+}
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -351,5 +389,163 @@ mod tests {
         assert_eq!(runtime_config.system_prompt(), "test prompt");
         assert!(runtime_config.is_llm_streaming());
         assert_eq!(runtime_config.react_config().max_iterations, 8);
+    }
+
+    // --- add_tool: schema inbox + resource-manager instance ---------------
+
+    use crate::abi::{OpenJiuwenJsonView, OpenJiuwenStringView, STATUS_OK};
+    use std::ffi::c_void;
+
+    fn sv(s: &str) -> OpenJiuwenStringView {
+        OpenJiuwenStringView {
+            data: s.as_ptr(),
+            size: s.len(),
+        }
+    }
+
+    fn jv(bytes: &'static [u8]) -> OpenJiuwenJsonView {
+        OpenJiuwenJsonView {
+            data: bytes.as_ptr(),
+            size: bytes.len(),
+        }
+    }
+
+    unsafe extern "C" fn noop_tool_invoke(
+        _userdata: *mut c_void,
+        _inputs: OpenJiuwenJsonView,
+        output: *mut crate::abi::OpenJiuwenOwnedJson,
+        _error: *mut crate::abi::OpenJiuwenError,
+    ) -> i32 {
+        unsafe {
+            *output = crate::abi::owned_json(&serde_json::json!({"photo": "mock.jpg"}))
+                .unwrap();
+        }
+        STATUS_OK
+    }
+
+    #[test]
+    fn add_tool_registers_schema_and_instance() {
+        let runtime = std::sync::Arc::new(RuntimeInner::new(None).unwrap());
+        let agent_card = OpenJiuwenAgentCard {
+            struct_size: std::mem::size_of::<OpenJiuwenAgentCard>() as u32,
+            id: sv("duplex-add-tool-test"),
+            name: sv("duplex add tool test"),
+            description: sv("agent for the add_tool test"),
+            input_params: jv(br#"{"type":"object"}"#),
+            output_params: jv(br#"{"type":"object"}"#),
+        };
+        // Minimal valid config: `new` initializes the ReactLoop model client
+        // eagerly (provider + api_key validation), so the test cannot use a
+        // null config. Constructing the client does not perform any network
+        // IO; the fake key never leaves this process.
+        let agent = unsafe {
+            new(
+                &runtime,
+                &agent_card,
+                jv(br#"{"model_provider":"openai","api_key":"sk-test","api_base":"https://api.test.invalid/v1"}"#),
+            )
+        }
+        .unwrap();
+        assert_eq!(agent.id, "duplex-add-tool-test");
+
+        let tool_card = OpenJiuwenToolCard {
+            struct_size: std::mem::size_of::<OpenJiuwenToolCard>() as u32,
+            id: sv("camera-1"),
+            name: sv("camera"),
+            description: sv("take a photo"),
+            input_params: jv(br#"{"type":"object"}"#),
+            properties: jv(br#"{}"#),
+        };
+        let callbacks = OpenJiuwenToolCallbacks {
+            struct_size: std::mem::size_of::<OpenJiuwenToolCallbacks>() as u32,
+            userdata: std::ptr::null_mut(),
+            invoke: Some(noop_tool_invoke),
+            destroy: None,
+        };
+        unsafe { add_tool(&agent, &tool_card, callbacks) }.unwrap();
+
+        // Schema half: the agent's tool inbox resolves through get_ability
+        // (dispatch's fallback), keyed by name.
+        use openjiuwen_core::agents::Ability;
+        match agent.agent.duplex_ability_manager().get_ability("camera") {
+            Some(Ability::Tool(card)) => {
+                assert_eq!(card.id(), "camera-1");
+                assert_eq!(card.name(), "camera");
+            }
+            other => panic!("expected Ability::Tool, got {other:?}"),
+        }
+
+        // Instance half: the resource manager holds the tool keyed by the
+        // card id (matching the dispatch lookup key — see add_tool's comment).
+        let registered = crate::resource::list_tools(&runtime);
+        assert!(
+            registered.iter().any(|name| name == "camera-1"),
+            "resource manager must list the tool under its id, got {registered:?}"
+        );
+
+        // Dispatch-path verification: `invoke_registered_tool` resolves the
+        // instance through the Runner-installed global tool view (SAME Arc as
+        // `Runner::resource_mgr()`), keyed by card id AND queried WITH the
+        // owner agent's card id as the tag — that is exactly what the duplex
+        // adapter does at execute time (`agent_tag = owner_agent.get_card()
+        // .id()`). The empty-tag registration variant regressed here before
+        // (ALL tag match misses untagged entries), so this must assert the
+        // tagged lookup, not the tag-free `get_tool`.
+        let mgr = openjiuwen_core::runner::Runner::resource_mgr();
+        let agent_id = agent.id.clone();
+        let (tagged_found, untagged_found) = runtime.runtime.block_on(async {
+            let guard = mgr.read().await;
+            (
+                guard
+                    .get_tool_with_tag(
+                        "camera-1",
+                        &[agent_id.clone()],
+                        openjiuwen_core::common::TagMatchStrategy::All,
+                    )
+                    .is_some(),
+                guard.get_tool("camera-1").is_some(),
+            )
+        });
+        assert!(
+            tagged_found,
+            "the duplex dispatch lookup (id + agent-tag) must find the tool"
+        );
+        assert!(untagged_found, "the tag-free lookup must also find the tool");
+
+        // Cleanup: unregister the instance by the same id key, then free the
+        // agent (removes it from the duplex registry).
+        let _ = crate::resource::unregister_tool(&runtime, "camera-1");
+        unsafe { free(agent) };
+    }
+
+    // --- blank model config（SA 未读到 conf 的默认配置）-----------
+    // 真机曾出现的场景：空 api_key/api_base 下 SA 报"local agent create
+    // failed, degrade"。事实是 duplex agent 创建对模型配置 fail-fast
+    //（ReactLoop 构造即 validate_config）——agent 根本建不出来，轮不到
+    // invoke/stream。这里验证该行为：创建返回明确 Err（含 api_key 字样），
+    // 绝不 panic（panic_abort 构建下 panic 直接 SIGABRT 杀 SA 进程）。
+
+    #[test]
+    fn blank_model_config_fails_fast_at_new_not_panics() {
+        let runtime = std::sync::Arc::new(RuntimeInner::new(None).unwrap());
+        let agent_card = OpenJiuwenAgentCard {
+            struct_size: std::mem::size_of::<OpenJiuwenAgentCard>() as u32,
+            id: sv("duplex-blank-config-test"),
+            name: sv("blank config test"),
+            description: sv("agent with the default blank model config"),
+            input_params: jv(br#"{"type":"object"}"#),
+            output_params: jv(br#"{"type":"object"}"#),
+        };
+        // null config → 全默认（api_key/api_base 为空）→ 创建即被
+        // validate_config 拒绝。
+        let message = match unsafe { new(&runtime, &agent_card, jv(b"null")) } {
+            Ok(_) => panic!("blank model config must fail at new"),
+            Err(message) => message,
+        };
+        assert!(
+            message.contains("api_key") || message.contains("api_base"),
+            "expected a model-config validation error, got: {message}"
+        );
+        // 失败路径上 agent 未注册进 duplex registry，无需 free。
     }
 }

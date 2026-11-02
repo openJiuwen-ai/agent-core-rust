@@ -636,13 +636,16 @@ impl DuplexAbilityManager {
 
         let tool_name = tool_call.name.clone();
         let tool_args = parse_tool_args(&tool_call.arguments);
-        // The duplex `get_ability` override (base registry first, then the
-        // agent-card registry — supervisor workers and 方案一线 C remote cards)
-        // must be the resolver here so late-registered agent cards reach the
-        // adapter's `Ability::Agent` dispatch branch. Going straight to
-        // `self.base.get_ability` (the upstream seam shape) silently bypasses
-        // them — the demo regression found while rebasing onto the !65
-        // duplex-runtime merge.
+        // Ability resolution order (all inboxes): construction-time base
+        // registry → late-registered agent cards (supervisor P2P workers +
+        // 方案一线 C remote exposure: `Ability::Agent` → the adapter's
+        // direct-drive A2A branch — WITHOUT this the tool falls into the
+        // MCP/resource_mgr fallback and the call never leaves the local
+        // machine) → late-registered local tool cards (`Ability::Tool` →
+        // resource_mgr instance). The duplex `get_ability` override must be
+        // the resolver here; going straight to `self.base.get_ability` (the
+        // upstream seam shape) silently bypasses them — the demo regression
+        // found while rebasing onto the !65 duplex-runtime merge.
         let ability = self.get_ability(&tool_name);
         self.mcp_tool_adapter
             .execute_single_tool_call(
@@ -1549,5 +1552,32 @@ mod tests {
             infos.iter().any(|info| info.name == "worker"),
             "worker card must be visible in the LLM tool list"
         );
+    }
+
+    #[test]
+    fn late_agent_card_resolves_as_ability_agent() {
+        // 方案一线 C: expose 把远端 card 经 add_agent_shared 放进
+        // agent_cards 注册表（upstream 的 supervisor 卡注册表，key =
+        // card.id()；LLM 按卡名调用，get_ability 双匹配）。
+        // dispatch_with_kwargs 经 get_ability 解析到 Ability::Agent 后才
+        // 走 adapter 的 A2A 直接驱动分支——此前 dispatch 只查 base +
+        // tool 收件箱，远端调用掉进 MCP/resource_mgr 兜底，报
+        // "Ability not found in resource_mgr"，请求从未出网。
+        let manager = DuplexAbilityManager::new();
+        assert!(manager.get_ability("Jiuwen Camera Agent-agent").is_none());
+
+        let card = AgentCard::new(
+            "Jiuwen Camera Agent",
+            "Jiuwen Camera Agent-agent",
+            "Camera provider device agent, takes photos on request",
+        );
+        manager.add_agent_shared(card);
+
+        match manager.get_ability("Jiuwen Camera Agent-agent").unwrap() {
+            Ability::Agent(card) => {
+                assert_eq!(card.name(), "Jiuwen Camera Agent-agent");
+            }
+            other => panic!("expected Ability::Agent, got {other:?}"),
+        }
     }
 }

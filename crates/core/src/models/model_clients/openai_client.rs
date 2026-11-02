@@ -483,14 +483,29 @@ fn provider_transport_error(error: &reqwest::Error) -> BaseError {
     )
 }
 
+/// Format an error with its full `source()` chain. reqwest's top-level
+/// display ("error sending request for url (...)") hides the actual
+/// transport cause (DNS / TCP / TLS); the chain carries the answer.
+fn format_error_chain(error: &dyn std::error::Error) -> String {
+    let mut chain = error.to_string();
+    let mut current = error.source();
+    while let Some(source) = current {
+        chain.push_str("; caused by: ");
+        chain.push_str(&source.to_string());
+        current = source.source();
+    }
+    chain
+}
+
 fn transport_error(error: reqwest::Error, runtime: bool, operation: &str) -> BaseError {
     if runtime {
         return provider_transport_error(&error);
     }
-    log::error!("LLM {}: {}", operation, error);
+    let chain = format_error_chain(&error);
+    log::error!("LLM {}: {}", operation, chain);
     build_error_with_cause(
         StatusCode::ModelCallFailed,
-        format!("LLM {}: {}", operation, error),
+        format!("LLM {}: {}", operation, chain),
         error,
     )
 }
