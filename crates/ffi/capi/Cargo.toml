@@ -35,7 +35,7 @@ default = ["max_level_debug", "full"]
 #      `runner` 模块本身），任何档位都编；
 #   ③ **只暴露"真有 surface"的刀**——capi 刀集是 core 刀集的**子集**，不设空刀。
 #
-# 本 crate 只有三把刀（判据 = 模块实测 `use` 的 core 面，见各模块头注释）：
+# 本 crate 有四把刀（判据 = 模块实测 `use` 的 core 面，见各模块头注释）：
 #   `react_agent` —— ReAct agent 面（`agent.rs` / `agent_delegate.rs` /
 #                    `prompt_hook.rs` / `skill.rs` / `resource.rs` / `intent.rs`）
 #                    → core `agents`(agent_base/react_agent/controller_agent) /
@@ -51,6 +51,10 @@ default = ["max_level_debug", "full"]
 react_agent = ["openjiuwen-core/react_agent"]
 tools = ["openjiuwen-core/tools"]
 workflow = ["openjiuwen-core/workflow"]
+# A2A/duplex 刀（A2A 接入面）：`a2a_client` / `a2a_server` /
+# `a2a_ability` / `a2a_message` / `duplex_agent` 五模块，依赖 core 的
+# `duplex_agent` 刀（remote_agent_access A2A 半边 + duplexagent + a2a server）。
+duplex_agent = ["openjiuwen-core/duplex_agent"]
 
 # 四档 bundle（与 core §3.4 / napi §13.2 同名同序）：
 #   l0 = core l0 的 capi 面（react_agent + runner 的 runtime 面）
@@ -60,7 +64,7 @@ workflow = ["openjiuwen-core/workflow"]
 l0 = ["openjiuwen-core/l0", "react_agent"]
 l1 = ["l0", "openjiuwen-core/l1", "tools"]
 l2 = ["l1", "openjiuwen-core/l2", "workflow"]
-full = ["openjiuwen-core/full", "react_agent", "tools", "workflow"]
+full = ["openjiuwen-core/full", "react_agent", "tools", "workflow", "duplex_agent"]
 
 max_level_off = ["openjiuwen-core/max_level_off"]
 max_level_error = ["openjiuwen-core/max_level_error"]

@@ -289,18 +289,19 @@ fn react_agent_must_not_name_duplexagent() {
     );
 }
 
-/// 断言 6（2026-10-11 新增）：`react_agent` 不得命名
-/// `crate::remote_agent_access`。
+/// 断言 6（2026-10-11 新增，2026-10-28 随架构评审改写）：agent 侧对
+/// `crate::remote_agent_access` 的命名仅允许出现在 `agent_base/ability.rs`
+/// 的远端派发分支——该分支整体挂 `a2a_remote` feature（架构文档"端口与
+/// 远程访问"节：ReactAgent 与 duplexagent 同属编排层，A2A 能力以 react
+/// 为主承载，agent 侧只消费 A2A 半边；`crate::a2a` 直连仍禁，由断言三把守）。
 ///
-/// 架构文档将该栈的消费方**限定为两个**——`duplexagent`（两半都取：
-/// A2A 半边 + `set_final_output_flush_hook`）与 `runner/server_adapter`（只取
-/// `dmq` 半边、零 `crate::a2a`）。`react_agent` 实测**零命名**，已从架构文档的
-/// 消费方列表中移出；本断言即那道边界，**当前为空集**（留给未来回归）。
-///
-/// 读法须与断言三一起：`react_agent` 对 a2a 面**零接触**——断言三禁其直连
-/// `crate::a2a`，本断言又断掉经旁路；日后确需接入须**先更新架构文档和门禁**再动代码。
+/// 门禁不剥 feature cfg（已知粗糙面）：`ability.rs` 整文件除名，其余文件
+/// 出现引用仍会被拦。同类新接入须先更新架构文档和本门禁再动代码。
 #[test]
 fn react_agent_must_not_name_remote_agent_access() {
+    // `a2a_remote` feature 下 `ability.rs` 承载远端派发分支，文件级除名。
+    const EXCEPTED: &[&str] = &["src/agent_base/ability.rs"];
+
     let mut files = Vec::new();
     for dir in ["src/react_agent", "src/agent_base", "src/controller_agent"] {
         rust_files(&manifest().join(dir), &mut files);
@@ -341,6 +342,9 @@ fn react_agent_must_not_name_remote_agent_access() {
             .unwrap_or(file)
             .to_string_lossy()
             .replace('\\', "/");
+        if EXCEPTED.contains(&rel.as_str()) {
+            continue;
+        }
         let src =
             fs::read_to_string(file).unwrap_or_else(|e| panic!("read {}: {e}", file.display()));
         for (lineno, line) in code_lines(&src) {
@@ -352,8 +356,10 @@ fn react_agent_must_not_name_remote_agent_access() {
 
     assert!(
         violations.is_empty(),
-        "react_agent 命名了 remote_agent_access（架构门禁：远程访问边界，{} 处）：\n{}",
+        "react_agent 命名了 remote_agent_access（架构门禁：远程访问边界，{} 处；\
+         例外仅 {}）：\n{}",
         violations.len(),
+        EXCEPTED.join(" / "),
         violations.join("\n")
     );
 }

@@ -368,16 +368,15 @@ impl DuplexMcpToolAdapter {
                 // when the agent is in the Rust remote-agent registry; otherwise
                 // fall back to the Java dispatch path (which materializes the
                 // lazy ResourceMgr supplier and mirrors the facade into the
-                // registry for the next call).
-                let agent_id = if !card.id().trim().is_empty() {
-                    card.id()
-                } else {
-                    card.name()
-                };
+                // registry for the next call). The routing key comes from the
+                // shared base helper so the rule cannot drift from the react
+                // dispatch branch.
+                let agent_id =
+                    crate::agent_base::ability::remote_agent_id_for_card(card).to_string();
                 match super::remote_a2a_tool_executor::execute_remote_a2a_streaming(
                     tool_call,
                     session,
-                    agent_id,
+                    &agent_id,
                     invoke_kwargs,
                 )
                 .await

@@ -15,7 +15,10 @@
 //! 断言（三条）：
 //! 1. `src/agent_base/**` 不得命名 `crate::react_agent` / `crate::controller_agent` /
 //!    `crate::multi_agent` / `crate::workflow` / `crate::runner` / `crate::a2a` /
-//!    `crate::remote_agent_access` / `crate::agents`；两处**按行**例外：
+//!    `crate::remote_agent_access` / `crate::agents`；例外：
+//!    - `ability.rs` 的远端派发分支可命名 `crate::remote_agent_access`（该分支
+//!      整体挂 `a2a_remote` feature，架构文档"端口与远程访问"节；粗口径扫描
+//!      不剥 feature cfg，文件级除名，见断言 6 同款口径）；其余**按行**例外：
 //!    - `rail/agent_ref.rs` 里带 `as_duplex_host_agent` 的行可命名
 //!      `crate::duplexagent`（该钩子随 `duplex_agent` 刀门控，粗口径扫描不剥
 //!      feature cfg）；
@@ -48,6 +51,10 @@ const FORBIDDEN_IN_DUPLEX: &[&str] = &["crate::react_agent", "crate::controller_
 const DUPLEX_EXCEPTION_FILE: &str = "src/agent_base/rail/agent_ref.rs";
 /// 该文件里允许的行锚点：`AgentRef::as_duplex_host_agent`。
 const DUPLEX_EXCEPTION_ANCHOR: &str = "as_duplex_host_agent";
+
+/// 唯一允许 `crate::remote_agent_access` 的文件（断言 1 的文件级例外）：
+/// `a2a_remote` feature 下的远端派发分支（`resolve_remote_agent_by_card`）。
+const REMOTE_ACCESS_EXCEPTION_FILE: &str = "src/agent_base/ability.rs";
 /// `crate::controller` 的唯一允许形态。
 const CONTROLLER_ALLOWED: &str = "crate::controller::task::TaskStatus";
 
@@ -127,7 +134,10 @@ fn agent_base_must_not_name_agent_impl_modules_or_upper_layers() {
             fs::read_to_string(file).unwrap_or_else(|e| panic!("read {}: {e}", file.display()));
         for (lineno, line) in code_lines(&src) {
             for forbidden in FORBIDDEN_IN_AGENT_BASE {
-                if line.contains(forbidden) {
+                if line.contains(forbidden)
+                    && !(rel == REMOTE_ACCESS_EXCEPTION_FILE
+                        && *forbidden == "crate::remote_agent_access")
+                {
                     violations.push(format!("{rel}:{lineno}: {line}"));
                 }
             }

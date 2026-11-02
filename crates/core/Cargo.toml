@@ -266,9 +266,17 @@ controller_agent = ["controller"]
 # （E 批落）与其在 `duplexagent/` 内的 9 个调用点（随整模块门控，无需各自 cfg）；
 # `a2a/server` 侧 4 个直连 `crate::duplexagent` 的文件（随 `a2a_server` 闭包）。
 # 闭包里的 `a2a_client` 是**硬闭包**（§4.6：3 个 Java 镜像文件非叶子）；`tools-mcp`
-# 对应 §3.1 行的 `tools::mcp`；`remote_agent_access::remoteclient` 的 A2A 半边按
-# §8-12 随本刀，但它无 feature 名，故不在此列。
-duplex_agent = ["react_agent", "controller", "tools-mcp", "a2a_client"]
+# 对应 §3.1 行的 `tools::mcp`；`remote_agent_access::remoteclient` 的 A2A 半边
+# （2026-10-28 起）拆为独立刀 `a2a_remote`（见下），本刀闭包透传。
+duplex_agent = ["react_agent", "controller", "tools-mcp", "a2a_remote"]
+# a2a_remote（2026-10-28 拆出）：`remote_agent_access::remoteclient` 的 **A2A 半边**
+# 源码面（attach / card_adapter / photo_attachment / remote_agent_registry /
+# streaming_remote_agent / a2a_capable_remote_agent + 门面），加上
+# `single_agent/ability.rs` 的 `Ability::Agent` 远端派发分支。
+# 消费方（§2 规则二，2026-10-28 扩展）：`duplex_agent`（闭包透传）与
+# `react_agent` 组合场景（`--features react_agent,a2a_remote`，架构评审结论
+# §7.3 先行）。硬闭包 `a2a_client`：A2A 半边源码直接消费 `LfA2aClient`（SDK）。
+a2a_remote = ["a2a_client"]
 # runner 是聚合入口，**逐段 cfg**（§4.1/§4.2/§3.1）：team 面
 # （`runner/resource.rs`、`runner/runner.rs` 的 `BaseTeam`/`TeamRuntime` 一族）随
 # `multi_agent`（P5 落）；mcp 面随 `tools-mcp`（P3 已落）；mq 面按 §8-12 随 `runner` 自持

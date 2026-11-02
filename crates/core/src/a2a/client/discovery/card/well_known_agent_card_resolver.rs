@@ -17,6 +17,7 @@ use async_trait::async_trait;
 use crate::common::exception::{build_error, BaseError, StatusCode};
 use crate::common::security::configure_http_client_ssl;
 use crate::a2a::client::discovery::card::agent_card_resolver::AgentCardResolver;
+use crate::a2a::url_utils::strip_json_rpc_path;
 
 /// The default well-known card path (mirrors Java's
 /// `WellKnownAgentCardResolver.DEFAULT_AGENT_CARD_PATH`).
@@ -185,7 +186,7 @@ pub async fn fetch_well_known_agent_card_with_tls(
         .map(str::trim)
         .filter(|p| !p.is_empty())
         .unwrap_or(DEFAULT_AGENT_CARD_PATH);
-    let url = build_url(base_url, effective_path);
+    let url = card_url(base_url, effective_path);
 
     let timeout = Duration::from_secs(if timeout_secs == 0 {
         DEFAULT_TIMEOUT_SECS
@@ -241,6 +242,16 @@ pub async fn fetch_well_known_agent_card_with_tls(
     Ok(body)
 }
 
+/// Build the well-known card URL from a base that may be either a bare
+/// `scheme://host:port` or the full JSON-RPC URL (`.../a2a/jsonrpc/`, what the
+/// SA passes in its attach config). The JSON-RPC path is stripped before the
+/// join — without this, `http://h:p/a2a/jsonrpc/` + `/.well-known/...`
+/// produced `/a2a/jsonrpc/.well-known/...`, which the server's nest mounts
+/// answer with 404.
+fn card_url(base_url: &str, path: &str) -> String {
+    build_url(&strip_json_rpc_path(base_url), path)
+}
+
 /// Build `<base>/<path>` with the Java rules: strip a single trailing slash
 /// from `base`; ensure `path` starts with `/`.
 fn build_url(base_url: &str, path: &str) -> String {
@@ -260,6 +271,29 @@ fn build_url(base_url: &str, path: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn card_url_strips_jsonrpc_path_from_base() {
+        // The SA attach config carries the full JSON-RPC URL as the endpoint;
+        // the card fetch must strip that path before joining.
+        assert_eq!(
+            card_url("http://host:8083/a2a/jsonrpc/", "/.well-known/agent-card.json"),
+            "http://host:8083/.well-known/agent-card.json"
+        );
+        assert_eq!(
+            card_url("http://host:8083/a2a/jsonrpc", "/.well-known/agent-card.json"),
+            "http://host:8083/.well-known/agent-card.json"
+        );
+        // Bare bases keep working untouched.
+        assert_eq!(
+            card_url("http://host:8083", "/.well-known/agent-card.json"),
+            "http://host:8083/.well-known/agent-card.json"
+        );
+        assert_eq!(
+            card_url("http://host:8083/", "/.well-known/agent-card.json"),
+            "http://host:8083/.well-known/agent-card.json"
+        );
+    }
 
     #[test]
     fn build_url_strips_trailing_slash_and_enforces_leading_slash() {

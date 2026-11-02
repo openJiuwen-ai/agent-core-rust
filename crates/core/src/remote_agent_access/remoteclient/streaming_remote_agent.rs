@@ -233,6 +233,9 @@ impl A2aCapableRemoteAgent for StreamingRemoteAgent {
                 .map(serde_json::Value::String)
                 .unwrap_or(serde_json::Value::Null),
         );
+        // Photo attachments (remote camera results): structured data parts
+        // lifted into the invoke result + output hint for the caller planner.
+        super::photo_attachment::apply_photo_attachments(&mut final_result, &raw_events);
         Ok(final_result)
     }
 

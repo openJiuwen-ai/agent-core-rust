@@ -300,6 +300,44 @@ impl DuplexAbilityManager {
         shared.remove(name).is_some()
     }
 
+    /// `&self` variant of [`Self::add_agent`] for late remote-agent exposure
+    /// (the agent is `Arc`-shared by then). Mirrors
+    /// [`Self::add_tool_shared`]'s inbox pattern, but agent cards are bridged
+    /// into dispatch too: [`Self::get_ability`] consults this inbox so the
+    /// `Ability::Agent` branch can drive the direct A2A path.
+    pub fn add_agent_shared(&self, card: AgentCard) {
+        // Remote-agent exposure rides the agent-card registry (duplex
+        // supervisor mode): same `&self` late-registration seam, keyed by card
+        // id like [`Self::add_agent_card`]. Idempotent refresh is
+        // remove-then-add by the caller (capi exposure orchestration).
+        let key = card.id().to_string();
+        let mut cards = self
+            .agent_cards
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        cards.insert(key, card);
+    }
+
+    /// Remove a late-registered remote-agent card by tool name (the LLM-visible
+    /// card name; the registry itself is id-keyed, so match either form).
+    pub fn remove_agent_shared(&self, tool_name: &str) -> bool {
+        let mut cards = self
+            .agent_cards
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        if cards.remove(tool_name).is_some() {
+            return true;
+        }
+        let id = cards
+            .values()
+            .find(|c| c.name() == tool_name)
+            .map(|c| c.id().to_string());
+        match id {
+            Some(id) => cards.remove(&id).is_some(),
+            None => false,
+        }
+    }
+
     pub fn add_tool(&mut self, tool: Arc<dyn Tool>) -> AddAbilityResult {
         self.base.add_tool(tool)
     }
@@ -314,7 +352,39 @@ impl DuplexAbilityManager {
             .add_mcp_server(serde_json::to_value(&config).unwrap_or(Value::Null))
     }
     pub fn get_ability(&self, name: &str) -> Option<Ability> {
-        self.base.get_ability(name)
+        // The construction-time base registry wins; late-registered agent
+        // cards (supervisor P2P workers + exposed remote agents) are the
+        // fallback so dispatch reaches the `Ability::Agent` branch for them.
+        // The registry is id-keyed ([`Self::add_agent_card`]) while the LLM
+        // calls by card name, so match either form.
+        self.base.get_ability(name).or_else(|| {
+            let cards = self
+                .agent_cards
+                .lock()
+                .unwrap_or_else(|poisoned| poisoned.into_inner());
+            cards
+                .get(name)
+                .or_else(|| cards.values().find(|c| c.name() == name))
+                .cloned()
+                .map(Ability::Agent)
+        })
+        // Late-registered local tool cards (shared inbox) project the same
+        // way: dispatch resolves the instance through the resource manager
+        // by the card's id/name (see `invoke_registered_tool`), so the card
+        // alone closes the loop.
+        .or_else(|| self.late_tool_ability(name))
+    }
+
+    /// Schema-only projection of a late-registered local tool (the
+    /// `shared_tool_cards` inbox). The instance is not carried here — it
+    /// lives in the process-global resource manager.
+    fn late_tool_ability(&self, name: &str) -> Option<Ability> {
+        self.shared_tool_cards
+            .lock()
+            .expect("shared_tool_cards lock poisoned")
+            .get(name)
+            .cloned()
+            .map(Ability::Tool)
     }
     pub fn list_all(&self) -> Vec<Ability> {
         self.base.list_all()
@@ -583,7 +653,16 @@ impl DuplexAbilityManager {
 
         let tool_name = tool_call.name.clone();
         let tool_args = parse_tool_args(&tool_call.arguments);
-        let ability = self.base.get_ability(&tool_name);
+        // Ability resolution order (all inboxes): construction-time base
+        // registry → late-registered agent cards (supervisor P2P workers +
+        // exposed remote agents: `Ability::Agent` → the adapter's
+        // direct-drive A2A branch — WITHOUT this the tool falls into the
+        // MCP/resource_mgr fallback and the call never leaves the local
+        // machine) → late-registered local tool cards (`Ability::Tool` →
+        // resource_mgr instance). The duplex `get_ability` override must be
+        // the resolver here; going straight to `self.base.get_ability`
+        // silently bypasses every late-registered card.
+        let ability = self.get_ability(&tool_name);
         self.mcp_tool_adapter
             .execute_single_tool_call(
                 &self.base,
@@ -706,7 +785,8 @@ impl AbilityManager for DuplexAbilityManager {
             }
         }
         {
-            // P2P worker cards (duplex supervisor mode; empty by default).
+            // Agent cards (duplex supervisor mode + remote exposure both
+            // register here; empty by default).
             let cards = self
                 .agent_cards
                 .lock()
@@ -944,6 +1024,41 @@ mod tests {
         assert!(!m.is_parallel_tool_execution_enabled());
         assert!(m.get_mcp_async_task_result_sink().is_none());
         assert!(m.list_tool_info().is_empty());
+    }
+
+    /// The shared agent-card inbox is bridged both ways — projected into
+    /// `list_tool_info` (LLM visibility) and resolved by `get_ability` (the
+    /// `Ability::Agent` dispatch branch), with the base registry winning on a
+    /// key collision.
+    #[test]
+    fn exposed_agent_cards_are_visible_and_dispatchable() {
+        let mut dup = DuplexAbilityManager::new();
+        let card = AgentCard::new("remote-01", "navi-agent", "远端导航");
+        dup.add_agent_shared(card);
+
+        // LLM visibility.
+        let infos = dup.list_tool_info();
+        assert!(infos.iter().any(|t| t.name == "navi-agent"));
+
+        // Dispatch bridge: resolves as Ability::Agent with the registry-key id.
+        match dup.get_ability("navi-agent") {
+            Some(Ability::Agent(card)) => assert_eq!(card.id(), "remote-01"),
+            other => panic!("expected Ability::Agent, got {other:?}"),
+        }
+
+        // Base registry wins on a key collision.
+        dup.base_mut()
+            .add_agent(AgentCard::new("base-agent", "poi-agent", "本地"));
+        dup.add_agent_shared(AgentCard::new("remote-02", "poi-agent", "远端"));
+        match dup.get_ability("poi-agent") {
+            Some(Ability::Agent(card)) => assert_eq!(card.id(), "base-agent"),
+            other => panic!("expected base Ability::Agent, got {other:?}"),
+        }
+
+        // Removal.
+        assert!(dup.remove_agent_shared("navi-agent"));
+        assert!(dup.get_ability("navi-agent").is_none());
+        assert!(!dup.remove_agent_shared("navi-agent"));
     }
 
     #[test]
@@ -1453,5 +1568,32 @@ mod tests {
             infos.iter().any(|info| info.name == "worker"),
             "worker card must be visible in the LLM tool list"
         );
+    }
+
+    #[test]
+    fn late_agent_card_resolves_as_ability_agent() {
+        // Expose puts a remote card into the agent_cards registry via
+        // add_agent_shared (key = card.id(); the LLM calls by card name, so
+        // get_ability matches both). dispatch_with_kwargs must resolve it as
+        // Ability::Agent through get_ability to reach the adapter's A2A
+        // direct-drive branch — a card that misses that resolution falls into
+        // the MCP/resource_mgr fallback and the call never leaves the local
+        // machine.
+        let manager = DuplexAbilityManager::new();
+        assert!(manager.get_ability("Jiuwen Camera Agent-agent").is_none());
+
+        let card = AgentCard::new(
+            "Jiuwen Camera Agent",
+            "Jiuwen Camera Agent-agent",
+            "Camera provider device agent, takes photos on request",
+        );
+        manager.add_agent_shared(card);
+
+        match manager.get_ability("Jiuwen Camera Agent-agent").unwrap() {
+            Ability::Agent(card) => {
+                assert_eq!(card.name(), "Jiuwen Camera Agent-agent");
+            }
+            other => panic!("expected Ability::Agent, got {other:?}"),
+        }
     }
 }

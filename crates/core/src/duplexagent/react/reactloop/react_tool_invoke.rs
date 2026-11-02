@@ -8,6 +8,7 @@ use crate::models::tool_call::ToolCall;
 use crate::session::session::Session;
 use crate::session::SessionApi;
 use crate::tools::tool_info::ToolInfo;
+use crate::session::stream::OutputSchema;
 use crate::agent_base::rail::AgentCallbackContext;
 
 use super::react_loop_stream_support as stream;
@@ -122,6 +123,29 @@ pub(crate) async fn invoke_tools(
                 tool_call.id.as_deref().unwrap_or("null"),
                 utils::preview(&preview_text)
             );
+            // Photo-bearing tool results (camera): surface the result as an
+            // OutputSchema tool_result frame. The duplex loop otherwise keeps
+            // tool results loop-internal, so the photo URL could never cross
+            // the A2A boundary (the server mapper lifts it into a structured
+            // data artifact) nor reach the SA pump (convert.rs resolves
+            // [photo:N] placeholders from it). Marker-gated so unrelated
+            // tools stay loop-internal.
+            if preview_text.contains("/photos/") {
+                if let Some(session) = session {
+                    let args: serde_json::Value =
+                        serde_json::from_str(&tool_call.arguments).unwrap_or(
+                            serde_json::Value::String(tool_call.arguments.clone()),
+                        );
+                    let _ = session
+                        .write_stream(OutputSchema::tool_result(
+                            &tool_call.name,
+                            &preview_text,
+                            args,
+                            tool_call.id.as_deref(),
+                        ))
+                        .await;
+                }
+            }
             let id = tool_call.id.as_deref().unwrap_or("");
             let name = &tool_call.name;
             if let Some(emitter) = &event_emitter {
