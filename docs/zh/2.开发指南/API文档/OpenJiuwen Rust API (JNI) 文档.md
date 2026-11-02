@@ -342,7 +342,7 @@ AgentRail 是允许继承的回调扩展点，用于在 Agent、模型和工具�
 
 应用入口为 `com.openjiuwen.core.memory.LongTermMemory`，实现 `AutoCloseable`。通过 builder 选择 SQLite 或 `inMemory()`，配置模型和可选 embedding；实例提供用户记忆与摘要检索、分页、计数、变量管理、记忆删除与更新、消息历史和 scope 配置管理。
 
-完整签名、返回语义、参数边界、脱敏规则、SQLite/向量索引持久化边界和资源释放约定见 [长期记忆公开 API](LongTermMemory.md#2-javajni)。低层 JSON 入口 `JniLongTermMemory.operate(...)` 供绑定实现使用；旧版 SDK 的 `create/search/destroy` 继续兼容。
+完整签名、返回语义、参数边界、脱敏规则、SQLite/向量索引持久化边界和资源释放约定见 [LongTermMemory 接口](jni/memory/long_term_memory.md)。低层 JSON 入口 `JniLongTermMemory.operate(...)` 供绑定实现使用；旧版 SDK 的 `create/search/destroy` 继续兼容。
 
 ## 3. Duplex Agent 扩展模块 API
 

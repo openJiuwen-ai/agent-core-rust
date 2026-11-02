@@ -12,7 +12,7 @@
 | Tool 与 MCP | [tools](core/tools.README.md) |
 | 生命周期回调和记忆 Rail | [rail](core/agents/rail.README.md) |
 | 双工 Agent 与远程访问 | [duplexagent](core/duplexagent.README.md)、[remote_agent_access](core/remote_agent_access.README.md)、[a2a](core/a2a.README.md) |
-| 记忆和存储 | [memory](core/memory.README.md)、[store](core/store.README.md)、[LongTermMemory](LongTermMemory.md) |
+| 记忆和存储 | [memory](core/memory.README.md)、[store](core/store.README.md)、[LongTermMemory](core/memory/long_term_memory.md) |
 | 多 Agent、Workflow 及其他模块 | [完整模块导航](core.README.md#模块导航) |
 
 

@@ -1,86 +1,10 @@
-# Long-term memory public API
+# com.openjiuwen.core.memory.LongTermMemory
 
-This document covers the native Rust and Java/JNI long-term memory APIs. Rust dependency injection does not automatically expose equivalent Python, NAPI, or C ABI methods. Consult each binding for its supported surface. [简体中文](../../../zh/2.开发指南/API文档/LongTermMemory.md)
+[Module overview](../memory.README.md) · [简体中文](../../../../../zh/2.开发指南/API文档/jni/memory/long_term_memory.md)
 
-## 1. Rust construction and public paths
+This page covers Java/JNI long-term memory. Native Rust dependency injection and construction are documented in the [Rust long-term memory reference](../../core/memory/long_term_memory.md).
 
-Import `openjiuwen_core::memory::long_term::{LongTermMemory, LongTermMemoryBuilder}`. Enable `memory-longterm`; additionally enable `store-sqlite` for `SqliteDbStore`. Both are included in the default features.
-
-| Method | Argument | Behavior |
-| --- | --- | --- |
-| `LongTermMemory::builder()` | None | Returns a new `LongTermMemoryBuilder` |
-| `kv_store(...)` | `Arc<dyn BaseKVStore>` | Required KV backend |
-| `memory_index(...)` | `Arc<dyn BaseMemoryIndex>` | Required memory index |
-| `model(...)` | `Model` | Default extraction model; configuration is an alternative |
-| `embedding(...)` | `Arc<dyn Embedding>` | Optional default embedding service |
-| `db_store(...)` | `Arc<dyn BaseDbStore>` | Optional database; without it, scope/user mappings use KV |
-| `message_store(...)` | `Arc<dyn BaseMessageStore>` | Optional; a database enables the built-in SQL message store if omitted |
-| `config(...)` | `MemoryEngineConfig` | Optional engine configuration; otherwise defaults apply |
-| `build().await` | None | Consumes the builder and returns `Result<LongTermMemory, BaseError>` |
-
-Without `model(...)`, `MemoryEngineConfig` must contain both `default_model_cfg` and `default_model_client_cfg`. An explicitly supplied model becomes the engine default. Missing dependencies, invalid configuration, and model or storage initialization failures return errors.
-
-Existing staged construction methods, including `new()`, `register_store(...)`, and `set_memory_index(...)`, remain available. `new()` alone does not initialize the backends. The builder configures the index storage codec and injects the default embedding when present. Existing scope-specific model and embedding override rules remain unchanged.
-
-### 1.1 Storage SPI facade
-
-The following items are re-exported from `openjiuwen_core::store`. Implementation modules remain private; applications can implement these traits without referencing internal managers.
-
-| Area | Public items |
-| --- | --- |
-| DB | `BaseDbStore`, `DbRow`, `DbStatement`, `DbValue`, `SqliteDbStore` (requires `store-sqlite`) |
-| KV | `BaseKVStore`, `KvOp`, `KvPipelineExecutor`, `KvStorePipeline`, `RedisValue`, `StoreError` |
-| Message | `BaseMessageStore`, `MessageAdd`, `MessageFilter`, `MessageMetadata` |
-| MemoryIndex | `BaseMemoryIndex`, `MemoryDoc`, `MemoryIndexListRequest`, `MemoryIndexSearchRequest`, `SimpleMemoryIndex`, `StorageCodec` |
-| Vector | `BaseVectorStore`, `CollectionSchema`, `FieldSchema`, `InMemoryVectorStore`, `VectorDataType`, `VectorSearchRequest`, `VectorSearchResult` |
-
-`Embedding`, `EmbeddingConfig`, and `OpenAiCompatibleEmbedding` (gated by `store-net`) were already exported. Existing `store::kv` and `store::checkpoint` paths remain available.
-
-`MemoryEvent`, `MemoryEventPayload`, and `MemoryEventSink` are also importable from `memory::long_term`; `memory::memory_events` remains available. These are additional import paths, not a new event protocol.
-
-### 1.2 Rust example
-
-Run in a Rust 2021 application depending on `openjiuwen-core` with default features and `tokio` with `macros` and `rt-multi-thread`. Set `MODEL_API_KEY`, `MODEL_API_BASE`, and `MODEL_NAME`. The example only constructs the engine and makes no model requests. `SqliteDbStore::new()` supplies an in-memory database for message history.
-
-```rust
-use std::sync::Arc;
-use openjiuwen_core::memory::long_term::LongTermMemory;
-use openjiuwen_core::models::{Model, ModelClientConfig, ModelRequestConfig};
-use openjiuwen_core::store::kv::InProcessRedisClient;
-use openjiuwen_core::store::{
-    BaseKVStore, InMemoryVectorStore, SimpleMemoryIndex, SqliteDbStore,
-};
-
-#[tokio::main]
-async fn main() -> Result<(), Box<dyn std::error::Error>> {
-    let client = ModelClientConfig::new(
-        "OpenAI",
-        &std::env::var("MODEL_API_KEY")?,
-        &std::env::var("MODEL_API_BASE")?,
-    );
-    let request = ModelRequestConfig::new(&std::env::var("MODEL_NAME")?);
-    let model = Model::new(client, Some(request))?;
-    let kv: Arc<dyn BaseKVStore> = Arc::new(InProcessRedisClient::new());
-    let index = Arc::new(SimpleMemoryIndex::new(
-        Arc::clone(&kv),
-        Arc::new(InMemoryVectorStore::new()),
-    ));
-    let _memory = LongTermMemory::builder()
-        .kv_store(kv)
-        .memory_index(index)
-        .db_store(Arc::new(SqliteDbStore::new()))
-        .model(model)
-        .build()
-        .await?;
-    Ok(())
-}
-```
-
-### 1.3 Message history semantics
-
-The existing `add_messages_full(AddMessagesRequest)` requires a nonnegative `gen_mem_with_history_msg_num`. Negative values fail before writes or generation. Zero skips history retrieval instead of calling the positive-only recent-message query with zero. The history window only controls generation context; `gen_mem=false` still saves incoming messages.
-
-## 2. Java/JNI
+## Construction and backends
 
 The high-level entry is `com.openjiuwen.core.memory.LongTermMemory`, implementing `AutoCloseable`. Existing `builder()`, `fromJson(...)`, `searchMemory(...)`, `nativeHandle()`, `isClosed()`, and `close()` remain available.
 
@@ -88,7 +12,7 @@ New `Builder.inMemory()` uses process-local KV, vector index, and SQL message st
 
 Both backends require `model(client, request)`; `embedding(...)` is optional. In `fromJson`, `backend` defaults to `sqlite` and also accepts `in_memory` or `in-memory`. SQLite requires a nonblank `sqlite_path`. Raw model-client JSON requires `client_id`, `client_provider`, `api_key`, and `api_base`; prefer Java's `ModelClientConfig.builder()`.
 
-### 2.1 Added instance methods and native operations
+## Instance methods and native operations
 
 User and scope identifiers are required where applicable. All new instance methods are `synchronized`; JSON request fields use snake_case.
 
@@ -114,7 +38,7 @@ User and scope identifiers are required where applicable. All new instance metho
 
 Memory types use `user_profile`, `semantic_memory`, `episodic_memory`, `variable`, `summary`, or `unknown`; actual results depend on the corresponding storage manager's supported types. Memory items retain the `MemInfo` fields `mem_id`, `content`, `type`, and `timestamp`. Search results retain the `MemResult` shape containing `mem_info` and `score`.
 
-### 2.2 Validation, errors, and lifecycle
+## Validation, errors, and lifecycle
 
 - `scopeId` must be nonblank, contain no `/`, and have at most 128 Unicode code points. Applicable user, session, and memory IDs must be nonblank.
 - Search/message limits and page sizes are `1..1000`; page indices start at 1. Thresholds must be finite. JNI also rejects integer overflow in page offsets.
@@ -124,7 +48,7 @@ Memory types use `user_profile`, `semantic_memory`, `episodic_memory`, `variable
 - Java parameter errors throw `IllegalArgumentException`; closed handles and native errors throw `IllegalStateException`. `close()` is idempotent, releases only the Java handle, and does not delete SQLite data. Agents already retaining an independent native `Arc` remain usable.
 - Calls on a Java instance are serialized. JNI clones `Arc` under the registry lock and releases the lock before asynchronous work. On Android, construct and invoke memory on a worker thread.
 
-### 2.3 JSON entry and compatibility
+## JSON entry and compatibility
 
 New low-level method `JniLongTermMemory.operate(String memoryId, String requestJson)` returns a JSON string. Requests contain `operation` (also accepted as `op`) and operation-specific fields:
 
@@ -136,10 +60,8 @@ Reads return an array, object, number, or null directly. Writes return an object
 
 The original `create/search/destroy` signatures remain unchanged and are registered before the optional `operate` method. An older Java SDK without `operate` can still load the new native library. New Java methods require a matching new native library.
 
-## 3. Validation entry points
+## Validation entry points
 
-- External Rust callers and SPI: `crates/core/tests/long_term_public_api.rs`.
-- Compatibility and layers: `legacy_public_api`, `arch_memory_layers`, and `arch_store_layers`.
 - JNI validation, timestamps, handles, and message persistence: unit tests in `crates/ffi/jni/src/long_term_memory.rs`.
 - Native Java round trips, isolation, SQLite reopening, and lifecycle: `LongTermMemoryApiTest`; old SDK registration: `LegacyLongTermMemoryJniApiTest`.
 

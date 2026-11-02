@@ -74,5 +74,5 @@ cargo tree --locked -p openjiuwen-core -e features
 
 - [Rust API 总入口](Readme.md)
 - [Rust API 旧入口与路径迁移](OpenJiuwen%20Rust%20API%20文档.md)
-- [长期记忆公开 API](LongTermMemory.md)
+- [LongTermMemory 接口](core/memory/long_term_memory.md)
 - [核心架构约束](../../../architecture/ARCHITECTURE.zh.md)

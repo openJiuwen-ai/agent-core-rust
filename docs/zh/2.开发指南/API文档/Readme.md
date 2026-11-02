@@ -34,7 +34,7 @@ Rust 和 Java/JNI 文档描述同一个 Rust Core，但面向不同调用边界�
 | Controller | 任务、事件、TaskExecutor、TaskManager 和 TaskScheduler | [Rust](core/controller.README.md) / [Java/JNI 2.5](<OpenJiuwen Rust API (JNI) 文档.md#25-controllertaskexecutor-与-dataframe>) |
 | Tools / MCP | 本地函数 Tool、MCP 客户端、Provider 和资源访问 | [Rust](core/tools.README.md) / [Java/JNI 2.6](<OpenJiuwen Rust API (JNI) 文档.md#26-tool-与-mcp>) |
 | AgentRail | Agent、模型和 Tool 生命周期回调 | [Rust](core/agents/rail.README.md) / [Java/JNI 2.7](<OpenJiuwen Rust API (JNI) 文档.md#27-agentrail日志与异常>) |
-| Memory | Rust 后端注入、Java/JNI 记忆管理、消息历史和 scope 配置 | [Rust](core/memory.README.md) / [LongTermMemory](LongTermMemory.md) |
+| Memory | Rust 后端注入、Java/JNI 记忆管理、消息历史和 scope 配置 | [Rust](core/memory.README.md) / [Java/JNI](jni/memory.README.md) |
 | Duplex Agent | 双工 Controller、并行任务、Matcher、流事件和异步任务 | [Rust](core/duplexagent.README.md) / [Java/JNI 第 3 章](<OpenJiuwen Rust API (JNI) 文档.md#3-duplex-agent-扩展模块-api>) / [Java/JNI 示例](<OpenJiuwen Rust API (JNI) 文档.md#47-duplex-agent-使用说明>) |
 | A2A | 远程 Agent 客户端、服务端和流式协议数据 | [Rust](core/a2a.README.md) / [Java/JNI 扩展接口](<OpenJiuwen Rust API (JNI) 文档.md#112-扩展模块>) |
 | Common / Logging / Error | 日志初始化、`BaseError` 和 `StatusCode` | [Rust](core/common.README.md) / [Java/JNI 2.7.2](<OpenJiuwen Rust API (JNI) 文档.md#272-loggersbaseerror-与-errorhelper>) |
@@ -64,6 +64,17 @@ Rust 和 Java/JNI 文档描述同一个 Rust Core，但面向不同调用边界�
 - Android、HarmonyOS 和其他端侧接口仍在建设时，以产品简介和各目标 crate 的最新状态为准。
 
 ## 5. 文档维护
+
+API 文档按“语言/绑定 → 模块 → 接口页”归档；同一主题涉及多种语言时分别维护并互相链接。目录根层维护总入口、包级/语言聚合入口和版本化统计文件，独立接口页统一使用小写下划线文件名，放入所属模块目录。
+
+| 文档类别 | 存放形式 |
+| --- | --- |
+| 原生 Rust 模块总览 / 接口页 | `core/<模块>.README.md` / `core/<模块>/<接口>.md` |
+| Java/JNI 模块总览 / 接口页 | `jni/<模块>.README.md` / `jni/<模块>/<接口>.md` |
+| 其他语言绑定 | 独立绑定目录，沿用“模块总览 + 同名模块目录”的结构 |
+| Rust API 统计 | `rust-api-<crate版本>.xlsx` |
+
+移动或新增接口页时，同步维护模块总览、中英文对应页、本入口和文档目录导航；跨语言内容通过链接关联。
 
 | 变更类型 | 需要更新的文档 |
 | --- | --- |

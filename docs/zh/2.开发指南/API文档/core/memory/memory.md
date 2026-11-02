@@ -27,7 +27,7 @@ fn memory_type() -> Option<openjiuwen_core::memory::long_term::LongTermMemory> {
 }
 ```
 
-完整装配示例和方法清单见 [长期记忆公开 API](../../LongTermMemory.md)。`agents::MemoryRail` 需要 `memory-external`，`agents::ReActAgentMemoryRail` 需要 `memory-longterm`；两者通过 Rail 契约接入 Agent 生命周期，见 [Rail 接口](../agents/rail/rail.md)。
+完整装配示例和方法清单见 [LongTermMemory 接口](long_term_memory.md)。`agents::MemoryRail` 需要 `memory-external`，`agents::ReActAgentMemoryRail` 需要 `memory-longterm`；两者通过 Rail 契约接入 Agent 生命周期，见 [Rail 接口](../agents/rail/rail.md)。
 
 ReAct 长期记忆 Rail 在召回失败时跳过失败部分并继续当前轮次，写入错误可通过等待后台任务获取；具体降级与 Prompt 数据边界见 [Memory rails](../agents/rail/rail.md#memory-rails)。这不改变本模块直接调用的返回值与错误处理方式。
 
