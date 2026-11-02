@@ -14,8 +14,11 @@
 use async_trait::async_trait;
 use futures::Stream;
 use std::pin::Pin;
+use std::time::Duration;
 
-use crate::common::exception::{build_error, build_error_with_cause, BaseError, StatusCode};
+use crate::common::exception::{
+    build_error, build_error_with_cause, build_error_with_params, BaseError, StatusCode,
+};
 use crate::common::security::configure_http_client_ssl;
 use crate::models::chunk::AssistantMessageChunk;
 use crate::models::message::{AssistantMessage, BaseMessage};
@@ -53,9 +56,20 @@ impl OpenAIModelClient {
         // SslUtils so cert-path validation + rustls TLS 1.2+ floor stay uniform
         // across HTTP clients (previously this was a reqwest-only
         // danger_accept_invalid_certs shortcut that skipped `ssl_cert`).
-        let mut builder = reqwest::Client::builder().timeout(std::time::Duration::from_secs(
-            model_client_config.timeout as u64,
-        ));
+        let mut builder = reqwest::Client::builder()
+            .timeout(std::time::Duration::from_secs(
+                model_client_config.timeout as u64,
+            ))
+            // C5 (W5 v1-R1-05): pool keepalive tuning aligned with the py client
+            // (openai_model_client.py:1171-1174). reqwest's 90s default idle
+            // timeout outlives the ~60s idle cutoff of common gateways/LBs, so
+            // a thinking pause of 1-2 minutes used to hand back server-closed
+            // "dead" connections (connection reset). Drop idle connections at
+            // 50s — under the cutoff — and probe liveness with a 15s TCP
+            // keepalive; keep up to 20 idle connections per host.
+            .pool_idle_timeout(std::time::Duration::from_secs(50))
+            .pool_max_idle_per_host(20)
+            .tcp_keepalive(std::time::Duration::from_secs(15));
         // A machine-wide proxy returns 502 for 127.0.0.1 instead of a local
         // connection error. Loopback stays direct.
         if api_base_is_loopback(&model_client_config.api_base) {
@@ -266,17 +280,35 @@ impl OpenAIModelClient {
     fn parse_invoke_response(
         response_json: &serde_json::Value,
     ) -> Result<AssistantMessage, BaseError> {
+        // C1 (W4 v1-R1-02 family, structural-break sites): the response arrived
+        // and is valid JSON but unusable — a transient gateway condition like
+        // the non-JSON-body flake, not a permanent failure. Mark retriable so
+        // the retry layers engage instead of killing the run at zero retries.
+        // Message strings stay byte-identical: `durable_model_error_message`
+        // maps on them. One fix here covers both invoke variants — they share
+        // this function.
         let choice = response_json
             .get("choices")
             .and_then(|c| c.get(0))
             .ok_or_else(|| {
-                build_error(StatusCode::ModelCallFailed, "No choices in LLM response")
+                build_error_with_params(
+                    StatusCode::ModelCallFailed,
+                    "No choices in LLM response",
+                    std::collections::HashMap::from([(
+                        "retriable".to_string(),
+                        serde_json::json!(true),
+                    )]),
+                )
             })?;
 
         let message_obj = choice.get("message").ok_or_else(|| {
-            build_error(
+            build_error_with_params(
                 StatusCode::ModelCallFailed,
                 "No message in LLM response choice",
+                std::collections::HashMap::from([(
+                    "retriable".to_string(),
+                    serde_json::json!(true),
+                )]),
             )
         })?;
 
@@ -382,6 +414,216 @@ impl OpenAIModelClient {
             .unwrap_or(input_tokens.saturating_add(output_tokens));
         metadata.cache_tokens = cache_tokens;
         metadata
+    }
+}
+
+// ======================== C4/C6 重试加固批助手 ========================
+
+/// C4 (W5 v1-R1-04): `ModelClientConfig.max_retries` was a dead field —
+/// declared (struct/serde default 3) but never consumed by any client, so the
+/// config promised 3 retries and the wire did 0. This batch wires it as the
+/// connection-retry budget behind the three entry points (invoke /
+/// invoke_with_config / stream connection phase). The field is a plain u32,
+/// so "never configured" (struct default 3) is indistinguishable from an
+/// explicit 3 at this layer; this batch pins the effective default to 10 so an
+/// untouched config aligns with the swarm-side S3 channel default (W2 ×10).
+/// Every other explicitly configured value passes through unchanged.
+fn effective_max_retries(configured: u32) -> u32 {
+    if configured == 3 {
+        10
+    } else {
+        configured
+    }
+}
+
+/// Same whitelist semantics as the loop layer's `unwrap_or(false)` read of the
+/// `retriable` param: only explicitly annotated errors retry.
+fn error_is_retriable(error: &BaseError) -> bool {
+    error
+        .params()
+        .get("retriable")
+        .and_then(serde_json::Value::as_bool)
+        .unwrap_or(false)
+}
+
+/// W5-1 transport-layer curve: exponential 0.5s<<n capped at 8s.
+fn transport_backoff_ms(attempt: u32) -> u64 {
+    500_u64 << attempt.saturating_sub(1).min(4)
+}
+
+/// Additive jitter without a rand dependency: std seeds every `RandomState`
+/// with per-instance randomness, so a fresh hasher's empty-state finish is
+/// effectively random per call.
+fn jitter_ms() -> u64 {
+    use std::collections::hash_map::RandomState;
+    use std::hash::{BuildHasher, Hasher};
+    RandomState::new().build_hasher().finish() % 1000
+}
+
+/// C6-A (W5 v2-R1-05): ceiling for honoring a provider Retry-After. A window
+/// longer than this terminates the call early instead of retrying blind.
+const RETRY_AFTER_CAP_SECS: u64 = 120;
+
+/// C6-B (W5 v2-R1-05): when a 429 carries no usable Retry-After header, fall
+/// back to long backoffs 30/60/120s (held at 120s) with jitter — at most this
+/// many times per call, a dedicated cap separate from `max_retries` so the
+/// short transport curve cannot burn the budget against a multi-minute window.
+const RATE_LIMIT_FALLBACK_MAX: u32 = 5;
+
+fn rate_limit_fallback_backoff_ms(fallback_index: u32) -> u64 {
+    const LONG_BACKOFFS_MS: [u64; 3] = [30_000, 60_000, 120_000];
+    LONG_BACKOFFS_MS[(fallback_index.saturating_sub(1) as usize).min(2)] + jitter_ms()
+}
+
+/// C6-A1 (W5 v2-R1-05): `provider_response_error` used to read the body and
+/// drop the response with its headers, physically losing Retry-After. Parse it
+/// (delta-seconds or HTTP-date form) so it survives in the error params and
+/// the retry loop can honor it.
+fn parse_retry_after_header(headers: &reqwest::header::HeaderMap) -> Option<u64> {
+    let raw = headers.get("Retry-After")?.to_str().ok()?.trim();
+    if let Ok(secs) = raw.parse::<u64>() {
+        return Some(secs);
+    }
+    chrono::DateTime::parse_from_rfc2822(raw)
+        .ok()
+        .map(|at| {
+            let now = chrono::Utc::now();
+            at.timestamp()
+                .saturating_sub(now.timestamp())
+                .max(0) as u64
+        })
+}
+
+fn with_retry_after_param(error: BaseError, secs: u64) -> BaseError {
+    let mut params = error.params().clone();
+    params.insert("retry_after".to_string(), serde_json::json!(secs));
+    crate::common::exception::build_error_with_params(
+        StatusCode::ModelCallFailed,
+        error.message(),
+        params,
+    )
+}
+
+/// C6-A2 semantics (W5 v2-R1-05): a rate-limit window longer than the backoff
+/// cap gets an early, clear termination instead of blind retries against it —
+/// the loop layer receives a non-retriable error whose message names the
+/// window («限流窗口过长»).
+fn rate_limit_window_too_long(error: BaseError, retry_after_secs: u64) -> BaseError {
+    let mut params = error.params().clone();
+    params.insert(
+        "retry_after".to_string(),
+        serde_json::json!(retry_after_secs),
+    );
+    params.insert("retriable".to_string(), serde_json::json!(false));
+    crate::common::exception::build_error_with_params(
+        StatusCode::ModelCallFailed,
+        format!(
+            "LLM rate limit window too long: Retry-After {}s exceeds the {}s backoff cap",
+            retry_after_secs, RETRY_AFTER_CAP_SECS
+        ),
+        params,
+    )
+}
+
+/// C4 (W5 v1-R1-04): the shared connection-retry loop behind the three entry
+/// points. One attempt = send + status gate + `finish` (invoke paths parse and
+/// validate here, so C1's retriable-annotated parse/structural failures are
+/// consumed by this loop). Retries engage only on explicitly `retriable`
+/// errors; backoff is 0.5s<<n capped at 8s, except 429/503 which honor
+/// Retry-After up to `RETRY_AFTER_CAP_SECS` (C6-A) and headerless 429s which
+/// take the long-backoff fallback (C6-B). Stream passes `finish` = identity:
+/// once SSE bytes flow, interruptions belong to the rail/loop layers (W5-1
+/// boundary).
+async fn request_with_retry<T>(
+    request: &reqwest::RequestBuilder,
+    max_retries: u32,
+    runtime_diagnostics: bool,
+    streaming: bool,
+    operation: &'static str,
+    finish: impl Fn(reqwest::Response)
+        -> futures::future::BoxFuture<'static, Result<T, BaseError>>,
+) -> Result<T, BaseError> {
+    let mut attempt: u32 = 0;
+    let mut rate_limit_fallbacks: u32 = 0;
+    loop {
+        let request = request.try_clone().ok_or_else(|| {
+            build_error(
+                StatusCode::ModelCallFailed,
+                format!("LLM {operation}: request is not replayable"),
+            )
+        })?;
+        match request.send().await {
+            Ok(response) if response.status().is_success() => {
+                let error = match finish(response).await {
+                    Ok(value) => return Ok(value),
+                    Err(error) => error,
+                };
+                if error_is_retriable(&error) && attempt < max_retries {
+                    attempt += 1;
+                    tokio::time::sleep(Duration::from_millis(transport_backoff_ms(attempt))).await;
+                    continue;
+                }
+                return Err(error);
+            }
+            Ok(response) => {
+                let status = response.status();
+                if !runtime_diagnostics {
+                    return Err(response_error(response, false, streaming).await);
+                }
+                // C6-A1: keep Retry-After instead of discarding it with the headers.
+                let retry_after = if status.as_u16() == 429 || status.as_u16() == 503 {
+                    parse_retry_after_header(response.headers())
+                } else {
+                    None
+                };
+                let error = provider_response_error(response).await;
+                let error = match retry_after {
+                    Some(secs) => with_retry_after_param(error, secs),
+                    None => error,
+                };
+                if let Some(secs) = retry_after {
+                    if secs.saturating_add(1) > RETRY_AFTER_CAP_SECS {
+                        return Err(rate_limit_window_too_long(error, secs));
+                    }
+                    if attempt < max_retries {
+                        attempt += 1;
+                        let wait_ms = transport_backoff_ms(attempt)
+                            .max(secs.saturating_add(1) * 1000);
+                        tokio::time::sleep(Duration::from_millis(wait_ms)).await;
+                        continue;
+                    }
+                    return Err(error);
+                }
+                // C6-B: headerless 429 takes the long-backoff fallback.
+                if status.as_u16() == 429
+                    && attempt < max_retries
+                    && rate_limit_fallbacks < RATE_LIMIT_FALLBACK_MAX
+                {
+                    rate_limit_fallbacks += 1;
+                    attempt += 1;
+                    tokio::time::sleep(Duration::from_millis(rate_limit_fallback_backoff_ms(
+                        rate_limit_fallbacks,
+                    )))
+                    .await;
+                    continue;
+                }
+                if error_is_retriable(&error) && attempt < max_retries {
+                    attempt += 1;
+                    tokio::time::sleep(Duration::from_millis(transport_backoff_ms(attempt))).await;
+                    continue;
+                }
+                return Err(error);
+            }
+            Err(e) => {
+                let error = transport_error(e, runtime_diagnostics, operation);
+                if error_is_retriable(&error) && attempt < max_retries {
+                    attempt += 1;
+                    tokio::time::sleep(Duration::from_millis(transport_backoff_ms(attempt))).await;
+                    continue;
+                }
+                return Err(error);
+            }
+        }
     }
 }
 
@@ -527,25 +769,39 @@ impl BaseModelClient for OpenAIModelClient {
         let body = self.build_request_body(model, messages, tools, false);
         let request = self.build_request(&body);
 
-        let response = request
-            .send()
-            .await
-            .map_err(|e| transport_error(e, self.runtime_diagnostics, "invoke request failed"))?;
-
-        if !response.status().is_success() {
-            return Err(response_error(response, self.runtime_diagnostics, false).await);
-        }
-
-        let response_json: serde_json::Value = response.json().await.map_err(|e| {
-            log::error!("Failed to parse LLM response: {}", e);
-            build_error_with_cause(
-                StatusCode::ModelCallFailed,
-                format!("Failed to parse LLM response: {}", e),
-                e,
-            )
-        })?;
-
-        Self::parse_invoke_response(&response_json)
+        // C1 (W4 v1-R1-02 family, parse-failure site): a 200 whose body fails
+        // to parse is the gateway-flake shape (HTML error page / truncated
+        // body) — transient, proven by cross-batch completions. Annotate
+        // retriable (switched from `build_error_with_cause`, whose cause was
+        // log-only; the message keeps the parse error and its prefix stays
+        // byte-identical for `durable_model_error_message` mapping) so this
+        // loop and the loop layer can retry it.
+        let finish = |response: reqwest::Response| {
+            Box::pin(async move {
+                let response_json: serde_json::Value = response.json().await.map_err(|e| {
+                    log::error!("Failed to parse LLM response: {}", e);
+                    build_error_with_params(
+                        StatusCode::ModelCallFailed,
+                        format!("Failed to parse LLM response: {}", e),
+                        std::collections::HashMap::from([(
+                            "retriable".to_string(),
+                            serde_json::json!(true),
+                        )]),
+                    )
+                })?;
+                Self::parse_invoke_response(&response_json)
+            })
+                as futures::future::BoxFuture<'static, Result<AssistantMessage, BaseError>>
+        };
+        request_with_retry(
+            &request,
+            effective_max_retries(self.model_client_config.max_retries),
+            self.runtime_diagnostics,
+            false,
+            "invoke request failed",
+            finish,
+        )
+        .await
     }
 
     fn stream(
@@ -569,25 +825,34 @@ impl BaseModelClient for OpenAIModelClient {
             self.build_request_body_with_config(model, messages, tools, false, &request_config);
         let request = self.build_request(&body);
 
-        let response = request
-            .send()
-            .await
-            .map_err(|e| transport_error(e, self.runtime_diagnostics, "invoke request failed"))?;
-
-        if !response.status().is_success() {
-            return Err(response_error(response, self.runtime_diagnostics, false).await);
-        }
-
-        let response_json: serde_json::Value = response.json().await.map_err(|e| {
-            log::error!("Failed to parse LLM response: {}", e);
-            build_error_with_cause(
-                StatusCode::ModelCallFailed,
-                format!("Failed to parse LLM response: {}", e),
-                e,
-            )
-        })?;
-
-        Self::parse_invoke_response(&response_json)
+        // C1 (W4 v1-R1-02 family, parse-failure site) — same annotation as
+        // `invoke`; see there for the rationale.
+        let finish = |response: reqwest::Response| {
+            Box::pin(async move {
+                let response_json: serde_json::Value = response.json().await.map_err(|e| {
+                    log::error!("Failed to parse LLM response: {}", e);
+                    build_error_with_params(
+                        StatusCode::ModelCallFailed,
+                        format!("Failed to parse LLM response: {}", e),
+                        std::collections::HashMap::from([(
+                            "retriable".to_string(),
+                            serde_json::json!(true),
+                        )]),
+                    )
+                })?;
+                Self::parse_invoke_response(&response_json)
+            })
+                as futures::future::BoxFuture<'static, Result<AssistantMessage, BaseError>>
+        };
+        request_with_retry(
+            &request,
+            effective_max_retries(self.model_client_config.max_retries),
+            self.runtime_diagnostics,
+            false,
+            "invoke request failed",
+            finish,
+        )
+        .await
     }
 
     fn stream_with_config(
@@ -603,21 +868,32 @@ impl BaseModelClient for OpenAIModelClient {
         let request = self.build_request(&body);
 
         let runtime_diagnostics = self.runtime_diagnostics;
+        let max_retries = effective_max_retries(self.model_client_config.max_retries);
         // Use reqwest's built-in SSE stream support via bytes_stream
         let stream = async_stream::stream! {
-            let response = request.send().await;
-            let response = match response {
+            // C4 (W5 v1-R1-04): the stream entry retries the connection/header
+            // phase only — once SSE bytes flow, interruptions belong to the
+            // rail/loop layers (W5-1 boundary), so `finish` is the identity.
+            let finish = |response: reqwest::Response| {
+                Box::pin(async move { Ok(response) })
+                    as futures::future::BoxFuture<'static, Result<reqwest::Response, BaseError>>
+            };
+            let response = match request_with_retry(
+                &request,
+                max_retries,
+                runtime_diagnostics,
+                true,
+                "stream request failed",
+                finish,
+            )
+            .await
+            {
                 Ok(r) => r,
                 Err(e) => {
-                    yield Err(transport_error(e, runtime_diagnostics, "stream request failed"));
+                    yield Err(e);
                     return;
                 }
             };
-
-            if !response.status().is_success() {
-                yield Err(response_error(response, runtime_diagnostics, true).await);
-                return;
-            }
 
             let mut buffer = String::new();
 
@@ -1055,5 +1331,94 @@ mod coding_provider_errors {
             assert_eq!(error.params()["http_status"], serde_json::json!(status));
             assert_eq!(error.params()["retriable"], serde_json::json!(retry));
         }
+    }
+
+    /// C1 (W4 v1-R1-02 family): the four parse/structural failure sites must
+    /// be annotated retriable so the retry layers engage instead of killing
+    /// the run at zero retries. Messages stay byte-identical —
+    /// `durable_model_error_message` maps on them.
+    #[test]
+    fn parse_and_structural_failures_are_retriable() {
+        let no_choices =
+            OpenAIModelClient::parse_invoke_response(&serde_json::json!({})).unwrap_err();
+        assert_eq!(no_choices.params()["retriable"], serde_json::json!(true));
+        assert_eq!(no_choices.message(), "No choices in LLM response");
+
+        let no_message = OpenAIModelClient::parse_invoke_response(&serde_json::json!({
+            "choices": [{}]
+        }))
+        .unwrap_err();
+        assert_eq!(no_message.params()["retriable"], serde_json::json!(true));
+        assert_eq!(no_message.message(), "No message in LLM response choice");
+    }
+
+    /// C4 (W5 v1-R1-04): the struct default (3, i.e. never configured) maps to
+    /// the batch-pinned effective default 10; explicit values pass through.
+    #[test]
+    fn effective_max_retries_defaults_to_ten() {
+        assert_eq!(effective_max_retries(3), 10);
+        assert_eq!(effective_max_retries(5), 5);
+        assert_eq!(effective_max_retries(0), 0);
+    }
+
+    /// C4/W5-1 curve: exponential 0.5s<<n capped at 8s.
+    #[test]
+    fn transport_backoff_caps_at_eight_seconds() {
+        assert_eq!(transport_backoff_ms(1), 500);
+        assert_eq!(transport_backoff_ms(2), 1000);
+        assert_eq!(transport_backoff_ms(3), 2000);
+        assert_eq!(transport_backoff_ms(5), 8000);
+        assert_eq!(transport_backoff_ms(9), 8000);
+    }
+
+    /// C6-A1 (W5 v2-R1-05): Retry-After parses in both wire forms.
+    #[test]
+    fn retry_after_header_parses_seconds_and_http_date() {
+        let mut headers = reqwest::header::HeaderMap::new();
+        headers.insert("Retry-After", reqwest::header::HeaderValue::from_static("37"));
+        assert_eq!(parse_retry_after_header(&headers), Some(37));
+
+        let mut headers = reqwest::header::HeaderMap::new();
+        headers.insert(
+            "Retry-After",
+            reqwest::header::HeaderValue::from_static("Wed, 21 Oct 2099 07:28:00 GMT"),
+        );
+        let secs = parse_retry_after_header(&headers).expect("http-date parses");
+        assert!(secs > 0);
+
+        let mut headers = reqwest::header::HeaderMap::new();
+        headers.insert(
+            "Retry-After",
+            reqwest::header::HeaderValue::from_static("not-a-date"),
+        );
+        assert_eq!(parse_retry_after_header(&headers), None);
+        assert_eq!(parse_retry_after_header(&reqwest::header::HeaderMap::new()), None);
+    }
+
+    /// C6-B (W5 v2-R1-05): headerless 429 fallback walks 30/60/120s (held) with
+    /// jitter, capped by its own dedicated budget.
+    #[test]
+    fn rate_limit_fallback_walks_long_backoffs() {
+        assert_eq!(RATE_LIMIT_FALLBACK_MAX, 5);
+        let first = rate_limit_fallback_backoff_ms(1);
+        assert!((30_000..31_000).contains(&first), "first={first}");
+        let second = rate_limit_fallback_backoff_ms(2);
+        assert!((60_000..61_000).contains(&second), "second={second}");
+        for index in 3..=RATE_LIMIT_FALLBACK_MAX {
+            let wait = rate_limit_fallback_backoff_ms(index);
+            assert!((120_000..121_000).contains(&wait), "wait={wait}");
+        }
+    }
+
+    /// C6-A2 (W5 v2-R1-05): a window beyond the cap terminates early —
+    /// non-retriable, with the window carried in params and the message.
+    #[test]
+    fn rate_limit_window_too_long_terminates_non_retriable() {
+        let error = provider_http_error(reqwest::StatusCode::TOO_MANY_REQUESTS);
+        let terminated = rate_limit_window_too_long(error, 300);
+        assert_eq!(terminated.params()["retriable"], serde_json::json!(false));
+        assert_eq!(terminated.params()["retry_after"], serde_json::json!(300));
+        assert_eq!(terminated.params()["http_status"], serde_json::json!(429));
+        assert!(terminated.message().contains("rate limit window too long"));
     }
 }

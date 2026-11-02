@@ -9,6 +9,24 @@ use super::{
 use crate::{single_agent::react_agent::ReActAgent, tools::tool_info::ToolInfo};
 use std::{sync::Mutex, time::Duration};
 
+/// C10 (W6 第 2 单 v2-R1-01 方案 A)：循环层退避公式升级 —— base×2^retry＋jitter，
+/// 封顶 4s → 60s（裁定带 30–60s 的上沿：10 次预算累计 ≈ 4 分钟，恰好架住
+/// W5-3 §3.1 观测的 ~3-4 分钟限流窗口；Retry-After 精确通道在 HTTP 层，
+/// 见 openai_client 重试环）。
+fn model_retry_backoff(retry: u32) -> Duration {
+    let backoff = 250_u64.saturating_mul(1_u64 << retry.min(8)).min(60_000);
+    Duration::from_millis(backoff + jitter_ms())
+}
+
+/// Additive jitter without a rand dependency: std seeds every `RandomState`
+/// with per-instance randomness, so a fresh hasher's empty-state finish is
+/// effectively random per call.
+fn jitter_ms() -> u64 {
+    use std::collections::hash_map::RandomState;
+    use std::hash::{BuildHasher, Hasher};
+    RandomState::new().build_hasher().finish() % 1000
+}
+
 /// Creates a fresh agent and its run-local callbacks on each start/resume.
 /// Configure providers here; credentials never belong in ExecutionSnapshot.
 pub trait ReactAgentFactory: Send + Sync {
@@ -543,7 +561,7 @@ impl ReactRuntime {
                     let retry = s.react.as_ref().unwrap().model_retries;
                     s.state = RunState::Queued;
                     self.save(store.as_ref(), &mut s, "model_retry_queued")?;
-                    let delay = Duration::from_millis(250 * (1_u64 << retry.min(4)));
+                    let delay = model_retry_backoff(retry);
                     tokio::select! { _=self.context.cancel.cancelled()=>(), _=tokio::time::sleep(delay)=>() }
                     continue;
                 }
@@ -1070,5 +1088,28 @@ impl AgentRuntime for ReactRuntime {
             .into_iter()
             .filter(|e| e.sequence > after)
             .collect())
+    }
+}
+
+#[cfg(test)]
+mod retry_backoff_tests {
+    use super::*;
+
+    /// C10 (W6 第 2 单 v2-R1-01 方案 A)：base×2^retry 攀升、封顶 60s、带抖动。
+    #[test]
+    fn model_retry_backoff_climbs_and_caps() {
+        // retry starts at 1 → 500ms base, plus 0..1000ms jitter.
+        let first = model_retry_backoff(1);
+        assert!(first >= Duration::from_millis(500), "first={first:?}");
+        assert!(first < Duration::from_millis(1500), "first={first:?}");
+
+        let second = model_retry_backoff(2);
+        assert!(second >= Duration::from_millis(1000), "second={second:?}");
+        assert!(second < Duration::from_millis(2000), "second={second:?}");
+
+        // Past the cap: 250<<8 = 64s clamps to 60s (+jitter ≤ 1s).
+        let capped = model_retry_backoff(20);
+        assert!(capped >= Duration::from_millis(60_000), "capped={capped:?}");
+        assert!(capped <= Duration::from_millis(61_000), "capped={capped:?}");
     }
 }
