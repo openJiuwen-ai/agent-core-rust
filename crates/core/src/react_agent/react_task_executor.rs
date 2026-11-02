@@ -3,6 +3,8 @@ use futures::Stream;
 use std::pin::Pin;
 use std::sync::Arc;
 
+use crate::agent_base::agent_card::AgentCard;
+use crate::agent_base::react_config::ReActConfig;
 use crate::controller::modules::task_executor::{
     CancelCheckResult, PauseCheckResult, TaskExecutor,
 };
@@ -12,12 +14,13 @@ use crate::controller::schema::controller_output::{
 };
 use crate::controller::schema::data_frame::DataFrame;
 use crate::controller::task::TaskFilter;
-use crate::session::session::{create_agent_session, Session};
-use crate::agent_base::agent_card::AgentCard;
 use crate::react_agent::ReActAgent;
-use crate::agent_base::react_config::ReActConfig;
+use crate::session::session::{create_agent_session, Session};
 
 /// Built-in default task executor that runs a ReAct loop.
+///
+/// 需要同时启用 `react_agent` 和 `controller` feature；独立调用
+/// [`ReActAgent`] 不需要此适配器或 Controller 运行时。
 ///
 /// Wraps a freshly-built [`ReActAgent`] (the same proven sink behind 3d-4's
 /// `JniReActAgent` / `Runner.runAgent`) and exposes it as a controller
@@ -41,6 +44,10 @@ pub struct ReactTaskExecutor {
 }
 
 impl ReactTaskExecutor {
+    /// 创建将 ReAct 调用接入 Controller 任务调度的执行器。
+    ///
+    /// `card` 和 `react_config` 用于逐任务创建 ReAct Agent；`task_manager`
+    /// 应使用 Controller 提供的同一任务管理器，以便读取被调度任务的输入。
     pub fn new(
         card: AgentCard,
         react_config: ReActConfig,

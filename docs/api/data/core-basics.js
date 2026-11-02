@@ -434,7 +434,7 @@ const DOC_CORE_BASICS = [
     module: '外部数据结构',
     name: 'AgentCard（agent 身份卡）',
     method: '类型',
-    path: 'crates/core/src/single_agent/agent_card.rs:34',
+    path: 'crates/core/src/agent_base/agent_card.rs:34',
     summary: '可序列化的 agent 身份与能力契约：保存稳定 id、展示信息及输入/输出 schema，并可转换为 ToolInfo。',
     detail: 'AgentCard 是 agent 的“身份与能力说明书”，不是会调用模型或执行工具的 Agent 实例。它把身份元数据 BaseCard 与可选输入/输出参数描述放在一起，供 Runner 注册与查找、Controller 标识宿主、Session 保存 agent 信息以及 A2A / 工具化能力暴露等路径复用。\n\n'
       + '身份字段分工：id 是运行时稳定标识，应在同一资源域内唯一且不要随展示文案变化；name 是面向调用方和模型展示的名称；description 说明能力。Rust 通过 base 字段组合 BaseCard，而不是继承它；#[serde(flatten)] 会把 id、name、description 序列化到 AgentCard 顶层，不会产生 base 子对象。\n\n'
@@ -475,7 +475,7 @@ const DOC_CORE_BASICS = [
     defs: [
       {
         name: '身份与能力映射',
-        path: 'crates/core/src/single_agent/agent_card.rs:48',
+        path: 'crates/core/src/agent_base/agent_card.rs:48',
         desc: '同一张卡同时服务于运行时身份与工具能力描述，但各消费者读取的字段不同。',
         code: '运行时注册 / 路由  → id（并可读取整张 card）\n界面与模型展示      → name + description\nToolInfo.parameters → input_params object\nAgentCard JSON      → id/name/description + 可选 input_params/output_params\nToolInfo            → 不包含 id、output_params',
       },
@@ -586,7 +586,7 @@ const DOC_CORE_BASICS = [
     module: '内部数据结构',
     name: 'AgentFactory（agent 实例工厂）',
     method: '类型',
-    path: 'crates/core/src/single_agent/base.rs:26',
+    path: 'crates/core/src/agent_base/base_agent.rs:26',
     summary: '类型别名：Arc<dyn Fn() -> Box<dyn BaseAgent>>——每次 runAgent 调用工厂取全新实例。',
     detail: 'agent 实例工厂的类型别名：闭包每次调用产出全新 Box<dyn BaseAgent>。\n\n'
       + '语义：\n'
@@ -598,7 +598,7 @@ const DOC_CORE_BASICS = [
     defs: [
       {
         name: 'AgentFactory（类型别名）',
-        path: 'crates/core/src/single_agent/base.rs:26',
+        path: 'crates/core/src/agent_base/base_agent.rs:26',
         desc: '闭包式工厂：Arc 共享 + Send + Sync。',
         code: 'pub type AgentFactory = Arc<dyn Fn() -> Box<dyn BaseAgent> + Send + Sync>;',
       },

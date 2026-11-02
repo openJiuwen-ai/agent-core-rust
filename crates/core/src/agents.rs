@@ -11,13 +11,13 @@
 //!   narrow it once it stabilises.
 
 // —— 核心 5 类（平铺）——
-pub use crate::common::constants::{ControllerType, TaskType};
 pub use crate::agent_base::base_agent::BaseAgent;
 #[cfg(feature = "memory-longterm")]
 pub use crate::agent_base::rail::ReActAgentMemoryRail;
+pub use crate::common::constants::{ControllerType, TaskType};
 #[cfg(feature = "react_agent")]
 pub use crate::react_agent::ReActAgent;
-#[cfg(feature = "react_agent")]
+#[cfg(all(feature = "react_agent", feature = "controller"))]
 pub use crate::react_agent::ReactTaskExecutor;
 // 随 `memory-external` 刀（§3.2 memory 组）：`MemoryRail` 的 provider 面即
 // `crate::memory::external::MemoryProvider`，与 `agent_base/rail/mod.rs` 的 `mod`
@@ -37,13 +37,13 @@ pub use crate::agent_base::ability::{normalize_python_like_json, parse_tool_args
 pub use crate::agent_base::ability_execution_error::AbilityExecutionError;
 pub use crate::agent_base::agent_callback_manager::{AgentCallback, AgentCallbackManager};
 pub use crate::agent_base::agent_card::{AgentResult, Artifact, Part};
-#[cfg(feature = "controller_agent")]
-pub use crate::controller_agent::ControllerAgent;
 pub use crate::agent_base::interrupt::{
     InterruptRequest, ToolCallInterruptRequest, ToolInterruptEntry, ToolInterruptError,
     ToolInterruptionState,
 };
 pub use crate::agent_base::prompt_builder::{PromptMode, PromptSection, SystemPromptBuilder};
+#[cfg(feature = "controller_agent")]
+pub use crate::controller_agent::ControllerAgent;
 // JNI 桥（openjiuwen-jni）实现 rail 回调时需要的写回通道，外部实际有消费方。
 // stash_inputs / stash_extra / *_force_finish 等是 rail 实现方的完整写回
 // 通道（pending inputs/extra 在 manager execute 后统一 apply，模型调用级

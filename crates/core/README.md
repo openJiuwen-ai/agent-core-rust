@@ -94,6 +94,10 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
 其公开面经 **`agents`** 门面导出（如 `agents::{ReActAgent, ReActConfig, AgentCard}`）；
 子模块路径不经门面暴露。`ReActAgentConfig` 是 `ReActConfig` 的 `#[deprecated]` 旧名别名。
 
+## 编译特性与功能裁剪
+
+一级、二级 feature 的完整清单、`l0/l1/l2/full` 档位对照、实际裁剪边界和多语言绑定差异，见[编译特性与功能裁剪](../../docs/zh/2.开发指南/编译特性与功能裁剪/Readme.md)（[English](../../docs/en/2.开发指南/编译特性与功能裁剪/Readme.md)）。默认启用 `full` 与 `max_level_debug`；选择精简档位需要关闭默认 feature。
+
 ## 编译特性：日志级别
 
 六个日志特性**互斥**，各自设定**编译期**日志封顶，未选中的级别会被编译期裁掉
@@ -109,12 +113,13 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
 生产构建建议显式关掉默认特性：
 
 ```bash
-cargo build --release --no-default-features --features max_level_info
+cargo build -p openjiuwen-core --locked --release --no-default-features --features full,max_level_info
 ```
 
-⚠️ **不要同时开启多个级别**：cargo 的 feature 统一会把所有被开启的级别合并，
-最啰嗦的那一个胜出，封顶失效。这也正是必须写 `--no-default-features` 的原因
-（否则默认的 `max_level_debug` 会与你要的级别合并）。运行时仍可用 `RUST_LOG`
+⚠️ **不要同时开启多个级别**：Cargo 会合并所有依赖方启用的 feature，
+多个互斥的 `max_level_*` 会导致 `log` 编译报错。选择其他级别时必须写
+`--no-default-features`，并显式保留需要的功能档位（如 `full`），避免默认的
+`max_level_debug` 与所选级别同时启用。运行时仍可用 `RUST_LOG`
 进一步压低，但**不可能**超过编译期封顶。
 
 ## 相关 crate

@@ -93,7 +93,9 @@ max_level_trace = ["openjiuwen-core/max_level_trace"]
 #
 #    **刀间引用（NB5 起，门禁断言 13 逐条核）**：某刀的文件体里 `use` 了别刀的
 #    模块时，引用方的 feature 必须把它带上——否则"只开引用方"的档位编不过。
-#    实测四条边，三条用 feature 依赖表达、一条用搬文件消掉：
+#    跨能力依赖用 feature 表达；Controller 到 Runner 的反向依赖通过搬文件消除：
+#      * `controller_agent` 的内置 `ReactTaskExecutor` 需要 core 同时启用
+#        `react_agent` 和 `controller`，不额外启用 NAPI 的 ReAct 接口；
 #      * `tools → react_agent`：`napi_mcp` 的 `mcpAttachToAgent{,Async}` 要
 #        `napi_registry_react::get_react_agent`；
 #      * `runner → react_agent, controller_agent`：`napi_runner` 要两个注册表 +
@@ -105,7 +107,7 @@ max_level_trace = ["openjiuwen-core/max_level_trace"]
 #        `extract_controller_answer` / `…chunk_answer` 两函数从 `napi_runner`
 #        **搬进 `napi_controller_agent.rs`**（机制跟接口走，§7.2）。
 react_agent = ["openjiuwen-core/react_agent"]
-controller_agent = ["openjiuwen-core/controller_agent"]
+controller_agent = ["openjiuwen-core/controller_agent", "openjiuwen-core/react_agent"]
 models = ["openjiuwen-core/models"]
 tools = ["openjiuwen-core/tools", "react_agent"]
 store = ["openjiuwen-core/store"]

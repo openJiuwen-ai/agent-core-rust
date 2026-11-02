@@ -31,7 +31,7 @@ const DOC_CORE_REACT = [
     module: '外部数据结构',
     name: 'AgentCallbackContext（rail 回调上下文）',
     method: '类型',
-    path: 'crates/core/src/single_agent/rail/mod.rs:295',
+    path: 'crates/core/src/agent_base/rail/agent_callback_context.rs:55',
     summary: 'rail hook 回调上下文：agent / event / inputs / session / extra / 重试与 force-finish 请求。',
     detailLinks: { AgentRail: 'type-agent-rail', ModelCall: 'type-model-call-inputs', ToolCall: 'type-tool-call', AgentCallbackEvent: 'type-agent-callback-event' },
     detail: 'rail hook 回调上下文（AgentRail hook 的入参）：\n'
@@ -363,7 +363,7 @@ const DOC_CORE_REACT = [
     method: '类型',
     path: 'crates/core/src/context/schema.rs:29',
     summary: '上下文处理器的可序列化安装声明：用类型名选择工厂，用 JSON 配置创建并附加运行时处理器实例。',
-    detail: 'ProcessorSpec 是“处理器类型名 + 创建配置”的声明，不是 ContextProcessor 实例，也不会自行处理消息。它把可跨 JSON/JNI 边界传递的配置与 Rust 运行时 trait object 分开：ReActAgentConfig 或 ReactRuntimeConfig 保存 Vec<ProcessorSpec>，ContextEngine 在新建 ModelContext 时才把每个 spec 解析为具体处理器。\n\n'
+    detail: 'ProcessorSpec 是“处理器类型名 + 创建配置”的声明，不是 ContextProcessor 实例，也不会自行处理消息。它把可跨 JSON/JNI 边界传递的配置与 Rust 运行时 trait object 分开：ReActConfig 或 ReactRuntimeConfig 保存 Vec<ProcessorSpec>，ContextEngine 在新建 ModelContext 时才把每个 spec 解析为具体处理器。\n\n'
       + '安装链路：\n'
       + '1. ContextEngine::new 幂等注册内置处理器工厂；也可用 register_processor(type, factory) 注册或覆盖自定义工厂；\n'
       + '2. set_processor_specs(specs) 按 Vec 顺序保存声明，不立即实例化；\n'
@@ -374,7 +374,7 @@ const DOC_CORE_REACT = [
       + 'fresh 限制：set_processor_specs 只影响随后 fresh 创建的上下文。create_context 命中已有 session key 时只返回原上下文 clone，不会重新安装；recover_context 命中内存上下文时也保留原处理器。新 session key、新 ContextEngine，或清除内存上下文后重建，才会按当前 specs 安装；若随后从 checkpoint 恢复消息，仍然是“新处理器实例 + 恢复的旧消息”。\n\n'
       + '容错与覆盖：processor_type 未注册时，该 spec 记录警告并被跳过，其他 spec 继续安装。register_processor 的同名注册覆盖旧工厂；内置注册只补齐尚未注册的类型，不覆盖宿主实现。内置工厂无法反序列化 config 时会静默采用对应 Config::default；若处理器构造校验仍失败，则记录警告并再次用默认配置构造。',
     detailLinks: {
-      ReActAgentConfig: 'type-react-agent-config',
+      ReActConfig: 'type-react-agent-config',
       ReactRuntimeConfig: 'type-react-runtime-config',
       ContextEngine: 'type-context-engine',
       ModelContext: 'type-model-context',
@@ -714,7 +714,7 @@ const DOC_CORE_REACT = [
       { name: 'run(inputs, session, context_engine, ability_manager, agent_owner, agent_tag)', params: '&Value, &AgentSessionApi, Arc<Mutex<ContextEngine>>, &dyn AbilityManager, Option<&dyn AgentRef>, &str', paramsLinks: { AgentSessionApi: 'type-agent-session-api', ContextEngine: 'type-context-engine', AgentRef: 'type-agent-ref' }, returns: 'Result<Value, String>', desc: '从用户输入开始完整执行 ReAct，并在结束时写回、保存模型上下文' },
       { name: 'run_from_pending(response, model_context, query, ...)', params: 'AssistantMessage, ModelContext, String, &AgentSessionApi, Arc<Mutex<ContextEngine>>, &dyn AbilityManager, Option<&dyn AgentRef>, &str', paramsLinks: { AssistantMessage: 'type-assistant-message', ModelContext: 'type-model-context', AgentSessionApi: 'type-agent-session-api', ContextEngine: 'type-context-engine', AgentRef: 'type-agent-ref' }, returns: 'Result<Value, String>', desc: '复用推测性规划结果，从已有的第一次 AssistantMessage 继续循环' },
       { name: 'execute_loop(...)', params: 'AgentCallbackContext, ModelContext, query, AbilityManager, session, config, pending 等', paramsLinks: { AgentCallbackContext: 'type-agent-callback-context', ModelContext: 'type-model-context' }, returns: 'Result<Value, String>', desc: '核心迭代循环：模型阶段、上下文提交、工具阶段、barge/force-finish 与终态判定' },
-      { name: 'resolve_iteration_limit(config) / resolve_tools_for_round(all_tools)', params: '&ReActAgentConfig / &[ToolInfo]', paramsLinks: { ReActAgentConfig: 'type-react-agent-config', ToolInfo: 'type-tool-info' }, returns: 'i32 / Vec<ToolInfo>', returnsLinks: { ToolInfo: 'type-tool-info' }, desc: '按前台或后台轮策略选择迭代上限和本轮可见工具' },
+      { name: 'resolve_iteration_limit(config) / resolve_tools_for_round(all_tools)', params: '&ReActConfig / &[ToolInfo]', paramsLinks: { ReActConfig: 'type-react-agent-config', ToolInfo: 'type-tool-info' }, returns: 'i32 / Vec<ToolInfo>', returnsLinks: { ToolInfo: 'type-tool-info' }, desc: '按前台或后台轮策略选择迭代上限和本轮可见工具' },
     ],
     methodsNote: 'ReactLoop 会调用 AbilityManager，但具体能力注册和分发由 BaseAbilityManager / DuplexAbilityManager 负责；Task 状态更新、终止 chunk 发布与 stream 清理由外层 TaskExecutePipeline 负责。',
     methodsNoteLinks: { BaseAbilityManager: 'type-base-ability-manager', DuplexAbilityManager: 'type-duplex-ability-manager', TaskExecutePipeline: 'type-task-execute-pipeline' },
@@ -724,7 +724,7 @@ const DOC_CORE_REACT = [
     module: '外部数据结构',
     name: 'ToolCallInputs（rail 工具调用输入）',
     method: '类型',
-    path: 'crates/core/src/single_agent/rail/mod.rs:120',
+    path: 'crates/core/src/agent_base/rail/event_inputs.rs:47',
     highlight: true,
     top: 6,
     summary: 'rail 工具调用事件输入（EventInputs 实现）：tool_call / tool_name / tool_args / tool_result / tool_msg。',
@@ -764,7 +764,7 @@ const DOC_CORE_REACT = [
     method: '类型',
     path: 'crates/core/src/duplexagent/react/react_runtime_config.rs:30',
     summary: 'Duplex ReAct 循环的运行时快照：组合模型配置、场景 prompt、U* formatter、工具策略、上下文种子与模型流式开关。',
-    detail: 'ReactRuntimeConfig 是 DuplexReActAgent 交给 ReactLoop 的运行时配置快照。ReActAgentConfig 负责模型 client、模型请求参数、max_iterations 等基础 ReAct 设置；本类型在其上增加 duplex 场景需要的 prompt 选择、进度查询格式化、后台完成与工具暴露策略、上下文处理器和历史种子。Controller 的事件队列、matcher、task 并发与 UA 原子性不归它管理，而由 DuplexControllerConfig 控制。\n\n'
+    detail: 'ReactRuntimeConfig 是 DuplexReActAgent 交给 ReactLoop 的运行时配置快照。ReActConfig 负责模型 client、模型请求参数、max_iterations 等基础 ReAct 设置；本类型在其上增加 duplex 场景需要的 prompt 选择、进度查询格式化、后台完成与工具暴露策略、上下文处理器和历史种子。Controller 的事件队列、matcher、task 并发与 UA 原子性不归它管理，而由 DuplexControllerConfig 控制。\n\n'
       + 'system prompt 选择按轮次类型发生：普通前台轮使用 system_prompt；后台完成轮使用非空的 background_completion_system_prompt，未提供时不生成 system message；远端委派进度轮使用 remote_delegation_progress_system_prompt，未提供或空白时回退内置默认文案。这里只有两个可选场景 system prompt。MCP 异步任务进度通过 mcp_async_task_progress_query_formatter 生成 U* 查询；某些 MCP 终态续跑可适用后台完成策略，但不存在独立的 MCP system prompt 字段。\n\n'
       + '四个 formatter 都以 Arc<dyn Trait> 保存，负责把后台完成、in-flight 占位、远端委派进度或 MCP 异步任务进度转换为模型可读的合成查询。未配置时 build() 自动安装各自 Default*Formatter。ReactRuntimeConfig 同时实现 BackgroundCompletionQueryFormatterSource 和 ProgressQueryFormatterSource，Controller / 发布器可以只依赖这两个来源 trait 获取 formatter。\n\n'
       + 'context_processors 非空时优先于 react_config.context_processors；两者都为空则不安装处理器。history_messages 是静态种子，主要用于测试；生产环境通常配置 session_history_loader，并用 agent_id 参与加载。只有当前上下文尚无持久消息、且不是后台完成轮时才播种：先写静态历史，再写 loader 返回的历史，避免每轮重复插入。\n\n'
@@ -773,7 +773,7 @@ const DOC_CORE_REACT = [
     detailLinks: {
       DuplexReActAgent: 'type-duplex-react-agent',
       ReactLoop: 'type-react-loop',
-      ReActAgentConfig: 'type-react-agent-config',
+      ReActConfig: 'type-react-agent-config',
       DuplexControllerConfig: 'type-duplex-controller-config',
       BackgroundCompletionQueryFormatterSource: { id: 'type-react-runtime-config', def: 'Formatter 来源 trait' },
       ProgressQueryFormatterSource: { id: 'type-react-runtime-config', def: 'Formatter 来源 trait' },
@@ -789,7 +789,7 @@ const DOC_CORE_REACT = [
     request: [],
     response: [],
     fields: [
-      { name: 'react_config', type: 'ReActAgentConfig', typeLinks: { ReActAgentConfig: 'type-react-agent-config' }, desc: '必填的基础 ReAct 配置；ReactLoop 从中读取模型配置、请求配置、max_iterations 及 fallback context_processors' },
+      { name: 'react_config', type: 'ReActConfig', typeLinks: { ReActConfig: 'type-react-agent-config' }, desc: '必填的基础 ReAct 配置；ReactLoop 从中读取模型配置、请求配置、max_iterations 及 fallback context_processors' },
       { name: 'system_prompt', type: 'String', desc: '普通前台 ReAct 轮的 system prompt；空白字符串不会生成 system message' },
       { name: 'background_completion_system_prompt', type: 'Option<String>', desc: '后台完成轮的 system prompt；None 或空白表示该轮不增加 system message，不回退普通 system_prompt' },
       { name: 'remote_delegation_progress_system_prompt', type: 'Option<String>', desc: '远端委派进度轮的 system prompt；None 或空白时回退内置 DEFAULT_REMOTE_DELEGATION_PROGRESS_SYSTEM_PROMPT' },
@@ -808,11 +808,11 @@ const DOC_CORE_REACT = [
     ],
     methodsTitle: '构造、读取与 Builder 方法',
     methods: [
-      { name: 'new(react_config, system_prompt)', params: 'ReActAgentConfig, impl Into<String>', paramsLinks: { ReActAgentConfig: 'type-react-agent-config' }, returns: 'Self', desc: '常用二参构造器；内部经 builder 设置两个必需信息，其余字段采用 builder 默认值' },
-      { name: 'with_processors_and_history(react_config, system_prompt, processors, history)', params: 'ReActAgentConfig, impl Into<String>, Vec<ProcessorSpec>, Vec<BaseMessage>', paramsLinks: { ReActAgentConfig: 'type-react-agent-config', ProcessorSpec: 'type-processor-spec', BaseMessage: 'type-base-message' }, returns: 'Self', desc: '兼容四参构造器；除基础配置与 prompt 外，同时设置运行时处理器和静态历史' },
+      { name: 'new(react_config, system_prompt)', params: 'ReActConfig, impl Into<String>', paramsLinks: { ReActConfig: 'type-react-agent-config' }, returns: 'Self', desc: '常用二参构造器；内部经 builder 设置两个必需信息，其余字段采用 builder 默认值' },
+      { name: 'with_processors_and_history(react_config, system_prompt, processors, history)', params: 'ReActConfig, impl Into<String>, Vec<ProcessorSpec>, Vec<BaseMessage>', paramsLinks: { ReActConfig: 'type-react-agent-config', ProcessorSpec: 'type-processor-spec', BaseMessage: 'type-base-message' }, returns: 'Self', desc: '兼容四参构造器；除基础配置与 prompt 外，同时设置运行时处理器和静态历史' },
       { name: 'builder()', params: '无', returns: 'ReactRuntimeConfigBuilder', desc: '创建默认 builder；react_config 尚未设置，system_prompt 为空，集合为空，llm_streaming=false' },
       { name: 'build()', params: 'builder self', returns: 'ReactRuntimeConfig', desc: '补齐默认 formatter 与策略后构造快照；缺少 react_config 时直接 panic，而不是返回 Result' },
-      { name: 'react_config() / system_prompt()', params: '无', returns: '&ReActAgentConfig / &str', returnsLinks: { ReActAgentConfig: 'type-react-agent-config' }, desc: '借用读取基础 ReAct 配置与普通前台 system prompt' },
+      { name: 'react_config() / system_prompt()', params: '无', returns: '&ReActConfig / &str', returnsLinks: { ReActConfig: 'type-react-agent-config' }, desc: '借用读取基础 ReAct 配置与普通前台 system prompt' },
       { name: 'background_completion_system_prompt() / remote_delegation_progress_system_prompt()', params: '无', returns: 'Option<&str>', desc: '读取两个可选场景 system prompt；返回借用，不转移 String' },
       { name: '*_query_formatter() / in_flight_placeholder_formatter()', params: '无', returns: '&dyn 对应 formatter trait', desc: '从内部 Arc 借用各场景 formatter，供 ReactLoop、Controller 或进度发布器调用', descLinks: { ReactLoop: 'type-react-loop', Controller: 'type-duplex-controller' } },
       { name: 'background_completion_policy() / foreground_tool_policy()', params: '无', returns: '&BackgroundCompletionPolicy / &ToolExposurePolicy', returnsLinks: { BackgroundCompletionPolicy: 'type-background-completion-policy', ToolExposurePolicy: 'type-tool-exposure-policy' }, desc: '读取后台完成与前台工具暴露策略' },
@@ -861,12 +861,12 @@ const DOC_CORE_REACT = [
     ],
     examples: [
       {
-        text: '最小构造：先把模型 client 写入 ReActAgentConfig，再生成运行时快照。new 使用默认 formatter、后台策略和非流式模型调用。',
-        links: { ReActAgentConfig: 'type-react-agent-config', Model: 'type-model' },
-        code: 'use openjiuwen_core::duplexagent::react::ReactRuntimeConfig;\nuse openjiuwen_core::agents::ReActAgentConfig;\n\nlet mut react = ReActAgentConfig::new();\nreact.configure_model_client(\n    "openai",\n    "${API_KEY}",\n    "https://api.example.com/v1",\n    "your-model",\n    true,\n);\n\nlet runtime = ReactRuntimeConfig::new(\n    react,\n    "你是一个严谨的任务助手。",\n);\nassert!(!runtime.is_llm_streaming());',
+        text: '最小构造：先把模型 client 写入 ReActConfig，再生成运行时快照。new 使用默认 formatter、后台策略和非流式模型调用。',
+        links: { ReActConfig: 'type-react-agent-config', Model: 'type-model' },
+        code: 'use openjiuwen_core::duplexagent::react::ReactRuntimeConfig;\nuse openjiuwen_core::agents::ReActConfig;\n\nlet mut react = ReActConfig::new();\nreact.configure_model_client(\n    "openai",\n    "${API_KEY}",\n    "https://api.example.com/v1",\n    "your-model",\n    true,\n);\n\nlet runtime = ReactRuntimeConfig::new(\n    react,\n    "你是一个严谨的任务助手。",\n);\nassert!(!runtime.is_llm_streaming());',
       },
       {
-        text: '按需使用 builder：启用真实 LLM token 流、配置两个场景 prompt，并让运行时 ProcessorSpec 覆盖 ReActAgentConfig 中的处理器来源。',
+        text: '按需使用 builder：启用真实 LLM token 流、配置两个场景 prompt，并让运行时 ProcessorSpec 覆盖 ReActConfig 中的处理器来源。',
         links: { ProcessorSpec: 'type-processor-spec', BaseMessage: 'type-base-message', '构造 Agent': 'fn-chain-build-agent' },
         code: 'use openjiuwen_core::context::ProcessorSpec;\nuse openjiuwen_core::duplexagent::react::ReactRuntimeConfig;\nuse serde_json::json;\n\nlet runtime = ReactRuntimeConfig::builder()\n    .react_config(react)\n    .system_prompt("你是前台任务助手。")\n    .background_completion_system_prompt(Some(\n        "后台任务已经结束，请整合结果。".to_string(),\n    ))\n    .remote_delegation_progress_system_prompt(Some(\n        "根据远端进度更新当前结论。".to_string(),\n    ))\n    .context_processors(vec![ProcessorSpec::new(\n        "ToolResultBudgetProcessor",\n        json!({}),\n    )])\n    .agent_id("travel-agent")\n    .llm_streaming(true)\n    .build();',
       },
@@ -1049,10 +1049,10 @@ const DOC_CORE_REACT = [
           + 'use openjiuwen_core::duplexagent::react::ReactRuntimeConfig;\n'
           + 'use openjiuwen_core::session::AgentCard as SessionAgentCard;\n'
           + 'use openjiuwen_core::session::{TaskScopedAgentSessionApi, stream::StreamMode};\n'
-          + 'use openjiuwen_core::agents::{agent_card::AgentCard, react_agent_config::ReActAgentConfig};\n\n'
+          + 'use openjiuwen_core::agents::{AgentCard, ReActConfig};\n\n'
           + 'let card = AgentCard::new("travel-agent", "Travel Agent", "出行助手");\n'
           + 'let session_card = SessionAgentCard::Base(card.base.clone());\n\n'
-          + 'let mut react = ReActAgentConfig::new();\n'
+          + 'let mut react = ReActConfig::new();\n'
           + 'react.configure_model_client("OpenAI", "${API_KEY}", "https://example.com/v1", "model-name", false);\n'
           + 'let runtime = ReactRuntimeConfig::new(react, "你是一名出行助手。");\n'
           + 'let agent = DuplexReActAgent::new(card, runtime, None).await?;\n\n'
@@ -1273,7 +1273,7 @@ const DOC_CORE_REACT = [
     module: '内部类',
     name: 'AgentRef（agent 引用 trait）',
     method: '类型',
-    path: 'crates/core/src/single_agent/rail/mod.rs:209',
+    path: 'crates/core/src/agent_base/rail/agent_ref.rs:12',
     summary: 'agent 引用 trait：rail 上下文里统一访问 agent 的协议（受控下转）。',
     detail: 'agent 引用 trait（AgentCallbackContext.agent 的元素）：\n'
       + '提供 rail 上下文里统一访问 agent 的协议，含受控下转（as_agent_session_api / as_duplex_host_agent 等模式，无 Any 下转）。',
@@ -1286,7 +1286,7 @@ const DOC_CORE_REACT = [
     module: '外部接口',
     name: 'BaseAbilityManager（基础能力管理器）',
     method: '类型',
-    path: 'crates/core/src/single_agent/ability.rs:150',
+    path: 'crates/core/src/agent_base/ability.rs:150',
     summary: '基础能力注册表及 AbilityManager 默认实现：保存四类能力，向模型暴露工具 schema，并串行执行本地工具。',
     detail: 'BaseAbilityManager 同时承担“能力元数据目录”和 AbilityManager 的基础执行实现，也是 DuplexAbilityManager.base 的内嵌基础。\n\n'
       + '注册表分为五部分：tools 保存 ToolCard；tool_instances 保存当前 Agent 私有的可执行 Tool；workflows 保存 opaque workflow 描述；agents 保存子 AgentCard；mcp_servers 保存 opaque MCP server 配置。Ability 枚举统一表示 Tool / Workflow / Agent / Mcp 四类注册项，键名优先取 name，空时回退 id。\n\n'
@@ -1333,7 +1333,7 @@ const DOC_CORE_REACT = [
     module: '外部数据结构',
     name: 'ToolCallInputsWithMeta（带 _meta 的工具调用输入）',
     method: '类型',
-    path: 'crates/core/src/single_agent/rail/tool_call_inputs_with_meta.rs:31',
+    path: 'crates/core/src/agent_base/rail/tool_call_inputs_with_meta.rs:31',
     summary: '带 MCP _meta 的工具调用输入：flatten ToolCallInputs + tool_request_meta / tool_response_meta。',
     detail: '带 MCP _meta 的工具调用输入（EventInputs 实现）：\n'
       + '1. base：flatten 的 ToolCallInputs；\n'
@@ -1354,7 +1354,7 @@ const DOC_CORE_REACT = [
     module: '内部数据结构',
     name: 'AgentCallbackEvent（rail 回调事件）',
     method: '类型',
-    path: 'crates/core/src/single_agent/rail/mod.rs:66',
+    path: 'crates/core/src/agent_base/rail/agent_callback_event.rs:16',
     summary: 'rail 回调事件枚举：invoke / model / tool 三族共 10 个事件点（其中 8 个有 AgentRail hook）。',
     detail: 'rail 回调事件枚举（AgentCallbackContext.event 的取值，fire 逐事件触发注册 rails）：\n'
       + '三族 10 个事件点：invoke 族（BeforeInvoke / AfterInvoke）、model 族（BeforeModelCall / AfterModelCall / OnModelException）、tool 族（BeforeToolCall / AfterToolCall / OnToolException）、附加 2 个无 AgentRail hook 的任务迭代事件（BeforeTaskIteration / AfterTaskIteration——只用于内部循环节奏，rail 收不到）。\n\n'
@@ -1380,7 +1380,7 @@ const DOC_CORE_REACT = [
     module: '内部数据结构',
     name: 'RetryRequest（重试请求）',
     method: '类型',
-    path: 'crates/core/src/single_agent/rail/mod.rs:136',
+    path: 'crates/core/src/agent_base/rail/rail_directives.rs:10',
     summary: 'rail 重试指令：下次尝试前睡眠秒数（负值钳为 0）。',
     detail: 'rail 重试指令（on_*_exception rail 产出，AgentCallbackContext.retry_request 承载）：\n'
       + 'delay_seconds：下次尝试前睡眠秒数（new 把负值钳为 0）。\n\n'
@@ -1401,7 +1401,7 @@ const DOC_CORE_REACT = [
     module: '内部数据结构',
     name: 'ForceFinishRequest（force-finish 请求）',
     method: '类型',
-    path: 'crates/core/src/single_agent/rail/mod.rs:156',
+    path: 'crates/core/src/agent_base/rail/rail_directives.rs:30',
     summary: 'rail 强制结束指令：终结结果 payload（JSON map）。',
     detail: 'rail 强制结束指令（AgentCallbackContext.force_finish_request 承载）：\n'
       + 'result：终结结果 payload（JSON map）。\n\n'
@@ -1422,7 +1422,7 @@ const DOC_CORE_REACT = [
     module: '内部类',
     name: 'SteeringQueue（转向队列）',
     method: '类型',
-    path: 'crates/core/src/single_agent/rail/mod.rs:170',
+    path: 'crates/core/src/agent_base/rail/agent_callback_firer.rs:8',
     summary: 'rail 上下文运行时转向的队列契约 trait。',
     detail: 'rail 上下文运行时转向的队列契约 trait（AgentCallbackContext.steering 的元素）：\n'
       + 'bind_steering_queue 绑定 / 解绑，绑定后 rail 可向队列投递转向指令。',

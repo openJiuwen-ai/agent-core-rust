@@ -10,12 +10,11 @@
 #        **全部** feature。这条断言防的是「新刀忘了进 `full`」——那会让 `default`
 #        （= `full`）静默缩水，而这正是 P2–P4 期间必须手列五条临时项的原因。
 #     ② 四档画像 + 底座 + 默认档逐个 `cargo check --lib`。
-#     ③ 逐刀单独开（O(n)，n = 42）——每把刀都能**单独**编过（刀格自洽）。
+#     ③ 所有非日志能力 feature 逐个单独开启——每个组合都应独立编过。
 #
 # 口径（两条硬约束，见 §6 P3 行注 / 修订二十三）
-#   * **一律 `--lib`**：本 crate 的 **test 构建恒是 `full`**（dev-dep `jiuwen_ctx` 钉
-#     `features = ["full"]`，resolver 2 并入其 demand）⇒ `--tests` 的 feature 面
-#     永远全量，**不作数**；`--lib` 才是真刀态。
+#   * **一律 `--lib`**：测试依赖和 workspace 中其他消费方可能合并额外 feature；
+#     按包检查库目标，避免把依赖合并后的测试构建当作裁剪结果。
 #   * **不用 `--all-features`**：六个 `max_level_*` 互斥，`log` crate 直接
 #     `compile_error!("multiple max_level_* features set")`。全量口径一律用 `full`。
 #     故本脚本**有意跳过**六个 `max_level_*`（它们是另一条轴，逐档由各宿主 manifest
@@ -51,7 +50,7 @@ run() { # $1=label, 余下=cargo 参数
     local label="$1"
     shift
     local out rc n
-    out=$(cargo check -p "$PKG" --lib "$@" 2>&1)
+    out=$(cargo check -p "$PKG" --lib --locked "$@" 2>&1)
     rc=$?
     n=$(printf '%s' "$out" | grep -c '^error' || true)
     if [ "$rc" -eq 0 ]; then
@@ -67,7 +66,7 @@ run() { # $1=label, 余下=cargo 参数
 echo "== ① full 覆盖断言 =="
 if python3 - <<'EOF'
 import re, sys
-txt = open('crates/core/Cargo.toml').read()
+txt = open('crates/core/Cargo.toml', encoding='utf-8').read()
 m = list(re.finditer(r'^\[features\]', txt, re.M))
 start = m[-1].end()
 rest = txt[start:]
@@ -105,6 +104,11 @@ if log_in_full:
     print(f"  ✗ full 里混进了日志轴：{log_in_full}", file=sys.stderr)
     sys.exit(1)
 print("  ✓ full 覆盖全部非日志 feature（bundles 除外），且不含 max_level_*")
+for standalone in ('react_agent', 'l0', 'l1'):
+    if 'controller' in closure([standalone]):
+        print(f"  ✗ {standalone} 不应隐式启用 Controller 运行时", file=sys.stderr)
+        sys.exit(1)
+print("  ✓ 独立 ReAct、L0、L1 不启用 Controller 运行时")
 EOF
 then :; else fail=1; fi
 
@@ -115,6 +119,7 @@ for t in l0 l1 l2 full; do
     run "$t" --no-default-features --features "$t"
 done
 run "默认档（不带参数 = default = [max_level_debug, full]）"
+run "ReAct + Controller 适配器" --no-default-features --features react_agent,controller
 
 # ── ③ 逐刀单独开 ────────────────────────────────────────────────────────────
 if [ "$quick" = 1 ]; then
@@ -123,7 +128,7 @@ else
     echo "== ③ 逐刀单独开 =="
     knifes=$(python3 - <<'EOF'
 import re
-txt = open('crates/core/Cargo.toml').read()
+txt = open('crates/core/Cargo.toml', encoding='utf-8').read()
 m = list(re.finditer(r'^\[features\]', txt, re.M))
 start = m[-1].end()
 rest = txt[start:]
@@ -145,7 +150,7 @@ fi
 # ── ④ FFI 四桥（必须与今天行为一致） ────────────────────────────────────────
 if [ "$ffi" = 1 ]; then
     echo "== ④ FFI 四桥（各宿主 manifest 显式钉 features = [\"full\"]） =="
-    ffi_out=$(cargo check -p openjiuwen-py -p openjiuwen-jni -p openjiuwen-napi -p openjiuwen-capi 2>&1)
+    ffi_out=$(cargo check --locked -p openjiuwen-py -p openjiuwen-jni -p openjiuwen-napi -p openjiuwen-capi 2>&1)
     if [ $? -eq 0 ]; then
         echo "  ✓ py / jni / napi / capi"
     else
@@ -157,7 +162,7 @@ fi
 
 echo
 if [ "$fail" = 1 ]; then
-    echo "✗ feature 矩阵有红（见上）。口径提醒：一律 --lib；--tests 恒在 full，不作数。"
+    echo "✗ feature 矩阵有红（见上）。口径提醒：使用按包指定的 --lib 检查裁剪组合。"
     exit 1
 fi
 echo "✓ feature 矩阵全绿。"
