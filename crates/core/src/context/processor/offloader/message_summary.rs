@@ -41,8 +41,9 @@ pub const TRUNCATED_MARKER: &str = "...[TRUNCATED]...";
 
 /// Substrings (lower-cased) that mark an LLM error as a context-window
 /// overflow, so we retry with a shorter payload instead of failing.
-/// Mirrors Java `CONTEXT_OVERFLOW_KEYWORDS`.
-const CONTEXT_OVERFLOW_KEYWORDS: [&str; 6] = [
+/// Mirrors Java `CONTEXT_OVERFLOW_KEYWORDS`. `pub(crate)` so the B3b overflow
+/// ladder in `full_compact` reuses the exact same classification.
+pub(crate) const CONTEXT_OVERFLOW_KEYWORDS: [&str; 6] = [
     "context length",
     "token limit",
     "too long",
@@ -881,8 +882,8 @@ pub fn smart_truncate_content(content: &str, max_chars: usize) -> String {
 }
 
 /// True when an error message mentions a context-overflow keyword. Mirrors
-/// Java `isContextOverflowError`.
-fn is_context_overflow_error(error: &BaseError) -> bool {
+/// Java `isContextOverflowError`. Shared with the B3b overflow ladder.
+pub(crate) fn is_context_overflow_error(error: &BaseError) -> bool {
     let msg = error.message().to_lowercase();
     CONTEXT_OVERFLOW_KEYWORDS.iter().any(|kw| msg.contains(kw))
 }
