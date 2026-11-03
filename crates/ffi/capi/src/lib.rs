@@ -32,7 +32,6 @@ mod agent_delegate;
 mod duplex_agent;
 mod interaction;
 mod model_provider;
-mod platform_logger;
 mod runtime;
 mod trace;
 
@@ -179,10 +178,6 @@ pub unsafe extern "C" fn openjiuwen_runtime_new(
     error: *mut OpenJiuwenError,
 ) -> i32 {
     boundary(error, || {
-        // 进程级日志后端（SA 场景的第一个 Rust 调用）：安装后 core/capi/
-        // bridge 的所有 log:: 输出进入 hilog（OHOS）或 stderr（桌面）。
-        // 幂等；见 platform_logger 模块文档。
-        platform_logger::install();
         let output = output
             .as_mut()
             .ok_or_else(|| invalid("runtime output is null"))?;
