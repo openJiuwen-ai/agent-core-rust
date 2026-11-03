@@ -282,8 +282,19 @@ impl ExecutionSnapshot {
 pub struct ReactPosition {
     pub iteration: u32,
     pub model_in_flight: bool,
+    /// 重试分账（W7 v1-R1-03 / v2-R3-07）：循环层 catch-all 账本——传输/瞬时类
+    /// 可重试错误。沿用原字段名，旧快照语义不变。
     #[serde(default)]
     pub model_retries: u32,
+    /// 重试分账：内容类反馈（截断/空响应/未完成里程碑）。py 同构 =
+    /// 长度续跑独立预算（`_MAX_LENGTH_CONTINUATIONS`），不占异常预算。
+    /// 旧快照缺字段按 0 兼容。
+    #[serde(default)]
+    pub feedback_retries: u32,
+    /// 重试分账：坏 tool-call 修复。py 同构 = 校验失败的一次性 repair
+    /// 通道，独立于异常预算。旧快照缺字段按 0 兼容。
+    #[serde(default)]
+    pub repair_retries: u32,
     pub batch_pending: bool,
     pub callback_state: std::collections::HashMap<String, Value>,
     pub input_requests: std::collections::BTreeMap<String, Value>,
@@ -296,6 +307,15 @@ pub struct ReactPosition {
     #[serde(default)]
     pub query_payload: Option<Value>,
     pub output: Option<Value>,
+}
+impl ReactPosition {
+    /// 三个分账计数器统一清零。整步成功（assistant 消息落盘）是当前
+    /// runtime 的重置边界，对应 py rail 的 `before_invoke` 重置。
+    pub fn reset_retry_counters(&mut self) {
+        self.model_retries = 0;
+        self.feedback_retries = 0;
+        self.repair_retries = 0;
+    }
 }
 #[async_trait]
 pub trait AgentRuntime: Send + Sync {

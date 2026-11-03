@@ -48,12 +48,28 @@ where
         self(context)
     }
 }
+/// W6 第 3 单 v2-R2-03 A2 / W7 配套标定约束：单次模型调用耐心墙（W3-a 360s，
+/// 对齐 py `ModelClientConfig.timeout` 缺省 360.0）。
+pub const RETRY_ATTEMPT_WALL_SECS: u64 = 360;
+/// 循环层退避封顶（C10 `model_retry_backoff` 上限 60s）。
+pub const RETRY_BACKOFF_CAP_SECS: u64 = 60;
+/// run 级死线缺省余量（W6 失配案例按 3600s run 死线标定）。
+pub const DEFAULT_RUN_DEADLINE_MARGIN_SECS: u64 = 3600;
+
 #[derive(Clone)]
 pub struct ReactRuntimeConfig {
     pub streaming: bool,
     pub context_processing: bool,
     pub max_iterations: u32,
+    /// 重试分账（W7 v1-R1-03 / v2-R3-07）——循环层三本账：
+    /// ① `max_model_retries` = catch-all（传输/瞬时类，原共享计数器）；
+    /// ② `max_feedback_retries` = 内容类反馈（截断/空响应/未完成里程碑）；
+    /// ③ `max_repair_retries` = 坏 tool-call 修复。
+    /// py 同构：rail 双独立计数器（`model_anomaly_detection_rail.py:168-169`）、
+    /// 长度续跑独立预算（`agent_support.py:62` `_MAX_LENGTH_CONTINUATIONS`）。
     pub max_model_retries: u32,
+    pub max_feedback_retries: u32,
+    pub max_repair_retries: u32,
     pub lease_ttl: Duration,
     pub budget: RequestBudget,
     /// W3b ③ (v1-R3-01 b / N01 b): when `true`, the coding-context-state
@@ -81,6 +97,29 @@ impl ReactRuntimeConfig {
         config.budget.counter = Arc::new(super::budget::BpeTokenCounter::for_model(model)?);
         Ok(config)
     }
+
+    /// 标定上界：Σ(三本账预算次数) × (单次耐心墙 360s + 退避封顶 60s)。
+    /// 保守计法——反馈/修复路径实际不退避，仍按封顶计入。
+    pub fn retry_worst_case_wall_secs(&self) -> u64 {
+        let attempts = u64::from(self.max_model_retries)
+            + u64::from(self.max_feedback_retries)
+            + u64::from(self.max_repair_retries);
+        attempts.saturating_mul(RETRY_ATTEMPT_WALL_SECS + RETRY_BACKOFF_CAP_SECS)
+    }
+
+    /// 标定约束（W6 v2-R2-03 A2）：各账本最坏墙 ≤ run 级死线余量。
+    /// 返回 `Some(说明)` 表示超限；调用方据以告警或拒绝配置。
+    pub fn retry_calibration_violation(&self, run_deadline_margin: Duration) -> Option<String> {
+        let worst = self.retry_worst_case_wall_secs();
+        let margin = run_deadline_margin.as_secs();
+        (worst > margin).then(|| {
+            format!(
+                "retry budgets' worst-case wall {worst}s exceeds run deadline margin {margin}s \
+                 (constraint: Σbudgets × ({RETRY_ATTEMPT_WALL_SECS}s patience + \
+                 {RETRY_BACKOFF_CAP_SECS}s backoff cap) ≤ margin)"
+            )
+        })
+    }
 }
 impl Default for ReactRuntimeConfig {
     fn default() -> Self {
@@ -89,6 +128,8 @@ impl Default for ReactRuntimeConfig {
             context_processing: true,
             max_iterations: 30,
             max_model_retries: 2,
+            max_feedback_retries: 2,
+            max_repair_retries: 2,
             state_message_tail: false,
             lease_ttl: Duration::from_secs(30),
             budget: RequestBudget {
@@ -590,6 +631,7 @@ impl ReactRuntime {
                     self.save(store.as_ref(), &mut s, "cancelled")?;
                     return Ok(s);
                 }
+                // 分账账本①（catch-all）：传输/瞬时类可重试错误，独立预算。
                 Some(Err(error))
                     if error.retriable
                         && s.react.as_ref().unwrap().model_retries
@@ -635,8 +677,10 @@ impl ReactRuntime {
                 completion_feedback
             };
             if let Some(feedback) = unfinished {
-                if s.react.as_ref().unwrap().model_retries < self.config.max_model_retries {
-                    s.react.as_mut().unwrap().model_retries += 1;
+                // 分账账本②：内容类反馈（截断/空响应/未完成里程碑），
+                // 独立预算——py「内容反馈不占异常预算」。
+                if s.react.as_ref().unwrap().feedback_retries < self.config.max_feedback_retries {
+                    s.react.as_mut().unwrap().feedback_retries += 1;
                     s.messages.push(message("system", Value::String(feedback)));
                     s.state = RunState::Queued;
                     self.save(store.as_ref(), &mut s, "model_retry_queued")?;
@@ -674,8 +718,9 @@ impl ReactRuntime {
                 // Nothing from an invalid batch has executed. Ask the model to
                 // regenerate at this boundary, keeping prior tool results and
                 // excluding malformed assistant/tool messages from the wire.
-                if s.react.as_ref().unwrap().model_retries < self.config.max_model_retries {
-                    s.react.as_mut().unwrap().model_retries += 1;
+                // 分账账本③：坏 tool-call 修复，独立预算——py 一次性 repair 通道。
+                if s.react.as_ref().unwrap().repair_retries < self.config.max_repair_retries {
+                    s.react.as_mut().unwrap().repair_retries += 1;
                     s.messages.push(message("system", Value::String(format!(
                         "Your previous tool-call batch was rejected before execution: {reason}. Regenerate it with unique nonempty ids, tool names, and complete JSON object arguments. Keep each response short; split large file changes into smaller calls to avoid the output token limit. Previously completed tools must not be repeated."
                     ))));
@@ -730,7 +775,7 @@ impl ReactRuntime {
                 .map(|u| serde_json::json!({"usage":u}));
             s.messages.push(m);
             s.react.as_mut().unwrap().iteration += 1;
-            s.react.as_mut().unwrap().model_retries = 0;
+            s.react.as_mut().unwrap().reset_retry_counters();
             if calls.is_empty() {
                 s.react.as_mut().unwrap().output = Some(response.content);
                 s.state = RunState::Completed;
@@ -1149,5 +1194,69 @@ mod retry_backoff_tests {
         let capped = model_retry_backoff(20);
         assert!(capped >= Duration::from_millis(60_000), "capped={capped:?}");
         assert!(capped <= Duration::from_millis(61_000), "capped={capped:?}");
+    }
+
+    /// W7 分账：缺省三本账（2/2/2）最坏墙 2520s，落在 3600s run 死线余量内。
+    #[test]
+    fn default_retry_budgets_fit_run_deadline_margin() {
+        let config = ReactRuntimeConfig::default();
+        assert_eq!(config.retry_worst_case_wall_secs(), 6 * 420);
+        assert_eq!(
+            config.retry_calibration_violation(Duration::from_secs(
+                DEFAULT_RUN_DEADLINE_MARGIN_SECS
+            )),
+            None
+        );
+    }
+
+    /// 标定约束可显形超限配置（W6 v2-R2-03 A2 组合失配）。
+    #[test]
+    fn oversized_retry_bucket_violates_calibration() {
+        let mut config = ReactRuntimeConfig::default();
+        config.max_model_retries = 10;
+        let violation = config
+            .retry_calibration_violation(Duration::from_secs(DEFAULT_RUN_DEADLINE_MARGIN_SECS))
+            .expect("10+2+2 attempts × 420s must exceed 3600s");
+        assert!(violation.contains("exceeds"), "{violation}");
+        assert!(violation.contains("3600"), "{violation}");
+    }
+
+    /// 旧快照无 feedback/repair 字段 → 按 0 兼容（v2-R3-07 观测缺口配套）。
+    #[test]
+    fn legacy_position_defaults_new_retry_counters_to_zero() {
+        let legacy = serde_json::json!({
+            "iteration": 3,
+            "model_in_flight": false,
+            "model_retries": 2,
+            "batch_pending": false,
+            "callback_state": {},
+            "input_requests": {},
+            "queued_inputs": [],
+            "output": null
+        });
+        let position: ReactPosition = serde_json::from_value(legacy).unwrap();
+        assert_eq!(position.model_retries, 2);
+        assert_eq!(position.feedback_retries, 0);
+        assert_eq!(position.repair_retries, 0);
+    }
+
+    /// 整步成功边界统一清零三本账。
+    #[test]
+    fn successful_step_resets_all_retry_counters() {
+        let mut position = ReactPosition {
+            model_retries: 2,
+            feedback_retries: 1,
+            repair_retries: 3,
+            ..Default::default()
+        };
+        position.reset_retry_counters();
+        assert_eq!(
+            (
+                position.model_retries,
+                position.feedback_retries,
+                position.repair_retries
+            ),
+            (0, 0, 0)
+        );
     }
 }
