@@ -960,6 +960,39 @@ impl ReActAgent {
         .await
     }
 
+    /// Terminal error for a consumed force-finish. The rail fires a full
+    /// payload (`{"error":{kind,message,retriable}}` — e.g. the budget gate's
+    /// "model call budget exhausted"); surface it instead of the fixed
+    /// Conflict text (v1-R1-06 / v2-R1-06). Only a missing or malformed
+    /// payload falls back to the generic text (defends against rail version
+    /// skew); a payload without `message` keeps its rail-provided kind and
+    /// retriable with the generic text as the message.
+    fn force_finish_error(
+        ff: &crate::single_agent::rail::ForceFinishRequest,
+        fallback: &str,
+    ) -> crate::single_agent::runtime::RuntimeError {
+        use crate::single_agent::runtime::{ErrorKind, RuntimeError};
+        let Some(error) = ff.result.get("error") else {
+            return RuntimeError::new(ErrorKind::Conflict, fallback);
+        };
+        RuntimeError {
+            kind: error
+                .get("kind")
+                .and_then(|kind| serde_json::from_value::<ErrorKind>(kind.clone()).ok())
+                .unwrap_or(ErrorKind::Conflict),
+            message: error
+                .get("message")
+                .and_then(serde_json::Value::as_str)
+                .filter(|message| !message.is_empty())
+                .map(str::to_owned)
+                .unwrap_or_else(|| fallback.to_owned()),
+            retriable: error
+                .get("retriable")
+                .and_then(serde_json::Value::as_bool)
+                .unwrap_or(false),
+        }
+    }
+
     pub(crate) async fn durable_model_step(
         &mut self,
         snapshot: &mut crate::single_agent::runtime::ExecutionSnapshot,
@@ -973,11 +1006,8 @@ impl ReActAgent {
             .map_err(|_| RuntimeError::new(ErrorKind::Provider, "model initialization failed"))?;
         self.llm.as_mut().unwrap().enable_runtime_diagnostics();
         let mut ctx = self.durable_callback_context(snapshot).await?;
-        if ctx.consume_force_finish().is_some() {
-            return Err(RuntimeError::new(
-                ErrorKind::Conflict,
-                "callback stopped run",
-            ));
+        if let Some(ff) = ctx.consume_force_finish() {
+            return Err(Self::force_finish_error(&ff, "callback stopped run"));
         }
         let messages = snapshot.messages.clone();
         Self::prepare_model_call_inputs(&mut ctx, &messages, tools);
@@ -1028,11 +1058,8 @@ impl ReActAgent {
                 .unwrap_or(0);
             snapshot.compression["removed_messages"] = previous.saturating_add(removed).into();
         }
-        if ctx.consume_force_finish().is_some() {
-            return Err(RuntimeError::new(
-                ErrorKind::Conflict,
-                "model callback stopped run",
-            ));
+        if let Some(ff) = ctx.consume_force_finish() {
+            return Err(Self::force_finish_error(&ff, "model callback stopped run"));
         }
         self.durable_invocation = Some(ctx.invocation);
         snapshot.react.as_mut().unwrap().callback_state = ctx.extra;
@@ -3163,6 +3190,43 @@ mod tests {
                 AgentCallbackEvent::AfterModelCall,
             ]
         );
+    }
+
+    #[test]
+    fn force_finish_error_surfaces_rail_payload() {
+        use crate::single_agent::runtime::ErrorKind;
+        // Full payload (budget-gate shape, harness model_budget.rs:126) — the
+        // rail-provided kind/message/retriable replace the fixed Conflict text.
+        let ff = crate::single_agent::rail::ForceFinishRequest::new(serde_json::json!({
+            "error": {"kind": "Conflict", "message": "model call budget exhausted", "retriable": false}
+        }));
+        let error = ReActAgent::force_finish_error(&ff, "model callback stopped run");
+        assert_eq!(error.kind, ErrorKind::Conflict);
+        assert_eq!(error.message, "model call budget exhausted");
+        assert!(!error.retriable);
+
+        // Partial payload (memory_recall shape: kind + retriable, no message)
+        // keeps the rail kind with the generic text as the message.
+        let ff = crate::single_agent::rail::ForceFinishRequest::new(serde_json::json!({
+            "error": {"kind": "Storage", "retriable": true}
+        }));
+        let error = ReActAgent::force_finish_error(&ff, "callback stopped run");
+        assert_eq!(error.kind, ErrorKind::Storage);
+        assert_eq!(error.message, "callback stopped run");
+        assert!(error.retriable);
+
+        // Missing/malformed payload (rail version skew) -> generic fallback.
+        for result in [
+            serde_json::json!({"done": true}),
+            serde_json::json!("finish remaining work"),
+            serde_json::json!({"error": {"kind": "Bogus"}}),
+        ] {
+            let ff = crate::single_agent::rail::ForceFinishRequest::new(result);
+            let error = ReActAgent::force_finish_error(&ff, "model callback stopped run");
+            assert_eq!(error.kind, ErrorKind::Conflict);
+            assert_eq!(error.message, "model callback stopped run");
+            assert!(!error.retriable);
+        }
     }
 
     /// In-memory `SteeringQueue` for `inject_pending_steering` tests.

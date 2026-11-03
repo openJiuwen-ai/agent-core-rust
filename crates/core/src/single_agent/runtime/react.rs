@@ -56,6 +56,11 @@ pub struct ReactRuntimeConfig {
     pub max_model_retries: u32,
     pub lease_ttl: Duration,
     pub budget: RequestBudget,
+    /// W3b ③ (v1-R3-01 b / N01 b): when `true`, the coding-context-state
+    /// message is appended at the tail of the message list and reused in place
+    /// while its content is unchanged. `false` (default) keeps the pre-switch
+    /// head-inserted behavior byte-identical.
+    pub state_message_tail: bool,
 }
 impl ReactRuntimeConfig {
     /// Choose a real BPE tokenizer matching the agent's configured model name.
@@ -84,6 +89,7 @@ impl Default for ReactRuntimeConfig {
             context_processing: true,
             max_iterations: 30,
             max_model_retries: 2,
+            state_message_tail: false,
             lease_ttl: Duration::from_secs(30),
             budget: RequestBudget {
                 context_tokens: 128000,
@@ -428,6 +434,12 @@ impl ReactRuntime {
             }
             if s.react.as_ref().unwrap().iteration >= self.config.max_iterations {
                 s.state = RunState::Failed;
+                // W1-4a2 (v2-R3-03): the iteration-limit Failed path used to be
+                // the only silent one — write the error payload like the other
+                // Failed exits so snapshots can attribute the stop.
+                s.react.as_mut().unwrap().output = Some(serde_json::json!({"error":{
+                    "kind":"InvalidInput","message":format!("iteration limit {} reached", self.config.max_iterations),"retriable":false
+                }}));
                 self.save(store.as_ref(), &mut s, "iteration_limit")?;
                 return Ok(s);
             }
@@ -456,21 +468,47 @@ impl ReactRuntime {
                         RuntimeError::new(ErrorKind::InvalidInput, "state serialization failed")
                     })?;
             }
-            s.messages.retain(|m| {
-                !m.metadata
-                    .as_ref()
-                    .is_some_and(|v| v.get("coding_context_state") == Some(&Value::Bool(true)))
+            // W3b ③ (v1-R3-01 b / N01 b, pluggable): with the switch off
+            // (default) this is byte-identical to the pre-switch shape — strip
+            // and rebuild the state message at position 0. With the switch on,
+            // the state message lives at the tail of the message list (python
+            // attachment parity) and an unchanged content reuses the persisted
+            // message in place, so the conversation prefix stays stable for
+            // prompt-cache reuse.
+            let state_content = (!s.product_state.is_null()).then(|| {
+                format!(
+                    "Current task state and project rules: {}",
+                    s.product_state
+                )
             });
-            if !s.product_state.is_null() {
-                let mut m = message(
-                    "system",
-                    Value::String(format!(
-                        "Current task state and project rules: {}",
-                        s.product_state
-                    )),
-                );
-                m.metadata = Some(serde_json::json!({"coding_context_state":true}));
-                s.messages.insert(0, m);
+            let mut state_reused = false;
+            s.messages.retain(|m| {
+                let is_state = m
+                    .metadata
+                    .as_ref()
+                    .is_some_and(|v| v.get("coding_context_state") == Some(&Value::Bool(true)));
+                if !is_state {
+                    return true;
+                }
+                if self.config.state_message_tail
+                    && !state_reused
+                    && matches!(&m.content, Value::String(text) if Some(text.as_str()) == state_content.as_deref())
+                {
+                    state_reused = true;
+                    return true;
+                }
+                false
+            });
+            if let Some(content) = state_content {
+                if !state_reused {
+                    let mut m = message("system", Value::String(content));
+                    m.metadata = Some(serde_json::json!({"coding_context_state":true}));
+                    if self.config.state_message_tail {
+                        s.messages.push(m);
+                    } else {
+                        s.messages.insert(0, m);
+                    }
+                }
             }
             self.factory.refresh_model(&self.context, &mut agent)?;
             let deadline = async {
