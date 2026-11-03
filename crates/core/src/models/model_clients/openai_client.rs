@@ -547,9 +547,15 @@ async fn request_with_retry<T>(
     let mut rate_limit_fallbacks: u32 = 0;
     loop {
         let request = request.try_clone().ok_or_else(|| {
-            build_error(
+            // A non-replayable request cannot succeed on a retry (its body is
+            // already consumed); keep it explicitly terminal.
+            build_error_with_params(
                 StatusCode::ModelCallFailed,
                 format!("LLM {operation}: request is not replayable"),
+                std::collections::HashMap::from([(
+                    "retriable".to_string(),
+                    serde_json::json!(false),
+                )]),
             )
         })?;
         match request.send().await {
@@ -730,10 +736,13 @@ fn transport_error(error: reqwest::Error, runtime: bool, operation: &str) -> Bas
         return provider_transport_error(&error);
     }
     log::error!("LLM {}: {}", operation, error);
-    build_error_with_cause(
+    // Non-runtime fallback (only reached when runtime diagnostics are off, so
+    // never from the batch/ReAct loop): preserve the pre-flip terminal
+    // semantics with an explicit flag instead of relying on the old default.
+    build_error_with_params(
         StatusCode::ModelCallFailed,
         format!("LLM {}: {}", operation, error),
-        error,
+        std::collections::HashMap::from([("retriable".to_string(), serde_json::json!(false))]),
     )
 }
 async fn response_error(response: reqwest::Response, runtime: bool, streaming: bool) -> BaseError {
@@ -748,9 +757,11 @@ async fn response_error(response: reqwest::Response, runtime: bool, streaming: b
         "LLM API error"
     };
     log::error!("{}: status={}, body={}", label, status, body);
-    build_error(
+    // Non-runtime fallback: same rationale as `transport_error`.
+    build_error_with_params(
         StatusCode::ModelCallFailed,
         format!("{}: status={}, body={}", label, status, body),
+        std::collections::HashMap::from([("retriable".to_string(), serde_json::json!(false))]),
     )
 }
 
@@ -1350,6 +1361,24 @@ mod coding_provider_errors {
         .unwrap_err();
         assert_eq!(no_message.params()["retriable"], serde_json::json!(true));
         assert_eq!(no_message.message(), "No message in LLM response choice");
+    }
+
+    /// W4-B / A0003 C2 guard: the retry-loop rewrites (Retry-After pass-through
+    /// and the rate-limit-cap terminal error) keep their explicit flags so the
+    /// default flip cannot change their meaning.
+    #[test]
+    fn retry_loop_rewrites_keep_explicit_retriable_flags() {
+        let rate_limited = provider_http_error(reqwest::StatusCode::TOO_MANY_REQUESTS);
+        let with_header = with_retry_after_param(rate_limited, 30);
+        assert_eq!(with_header.params()["retriable"], serde_json::json!(true));
+        assert_eq!(with_header.params()["retry_after"], serde_json::json!(30));
+
+        let too_long = rate_limit_window_too_long(
+            provider_http_error(reqwest::StatusCode::TOO_MANY_REQUESTS),
+            300,
+        );
+        assert_eq!(too_long.params()["retriable"], serde_json::json!(false));
+        assert_eq!(too_long.params()["retry_after"], serde_json::json!(300));
     }
 
     /// C4 (W5 v1-R1-04): the struct default (3, i.e. never configured) maps to
