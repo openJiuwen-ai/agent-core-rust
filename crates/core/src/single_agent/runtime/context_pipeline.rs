@@ -333,7 +333,9 @@ async fn offload(
 mod migrate_tests {
     use super::*;
     use super::budget::ByteTokenCounter;
-    use super::compression_chain::CompressionChainConfig;
+    use super::compression_chain::{
+        CompressionChainConfig, CompressionLayerConfig, CompressionLayerKind,
+    };
     use crate::models::tool_call::ToolCall;
     use std::sync::Arc;
 
@@ -511,5 +513,55 @@ mod migrate_tests {
         .unwrap();
         assert!(!prepared);
         assert_eq!(serde_json::to_value(&snapshot).unwrap(), before);
+    }
+
+    #[tokio::test]
+    async fn enabled_chain_runs_between_offload_and_full_compact() {
+        let temp = Temp::new();
+        let mut snapshot = ExecutionSnapshot::new(&context(&temp.0), vec![]);
+        let msg = |role: &str, content: String| -> BaseMessage {
+            serde_json::from_value(serde_json::json!({"role":role,"content":content})).unwrap()
+        };
+        let chunk = "historical detail ".repeat(80);
+        for index in 0..3 {
+            snapshot
+                .messages
+                .push(msg("user", format!("Question {index}: {chunk}")));
+            snapshot
+                .messages
+                .push(msg("assistant", format!("Answer {index}: {chunk}")));
+        }
+        let budget = RequestBudget {
+            context_tokens: 12_000,
+            output_tokens: 100,
+            counter: Arc::new(ByteTokenCounter),
+        };
+        let chain = CompressionChainConfig {
+            enabled: true,
+            layers: vec![compression_chain::CompressionLayerConfig {
+                kind: compression_chain::CompressionLayerKind::RoundLevel,
+                enabled: true,
+                trigger_ratio: Some(0.1),
+                keep_recent: None,
+                options: serde_json::Value::Null,
+            }],
+            max_llm_calls_per_prepare: 1,
+            ..Default::default()
+        };
+        let prepared = prepare(
+            &mut snapshot,
+            &[],
+            &budget,
+            "",
+            FullCompactProcessorConfig::default(),
+            &chain,
+        )
+        .await
+        .unwrap();
+        assert!(prepared, "the chain truncation must be applied");
+        assert_eq!(snapshot.messages.len(), 1);
+        assert_eq!(snapshot.compression["processor"], "CompressionChain");
+        assert_eq!(snapshot.compression["chain"]["layers"][0]["kind"], "RoundLevel");
+        assert_eq!(snapshot.compression["chain"]["layers"][0]["changed"], true);
     }
 }

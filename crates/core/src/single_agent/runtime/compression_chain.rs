@@ -11,11 +11,22 @@
 //! identical (B0 acceptance 1 / B1a acceptance 1).
 
 use super::budget::RequestBudget;
-use super::{ExecutionSnapshot, Result};
+use super::context_pipeline::Context;
+use super::{BaseMessage, ExecutionSnapshot, Result};
 use crate::context::processor::compressor::full_compact::FullCompactProcessorConfig;
+use crate::context::processor::compressor::{
+    CurrentRoundCompressor, CurrentRoundCompressorConfig, DialogueCompressor,
+    DialogueCompressorConfig, RoundLevelCompressor, RoundLevelCompressorConfig,
+};
+use crate::context::processor::ContextProcessor;
+use crate::models::model::Model;
 use crate::tools::tool_info::ToolInfo;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
+use std::collections::HashMap;
+use std::sync::Arc;
+use std::time::Instant;
+
 /// Chain stop threshold as a fraction of `RequestBudget::context_tokens`.
 pub const DEFAULT_TARGET_RATIO: f32 = 0.7;
 /// At most one LLM-backed layer per `prepare` by default (cost guard).
@@ -236,35 +247,397 @@ pub struct ChainOutcome {
     pub stop_reason: ChainStopReason,
 }
 
-/// Sequential executor. B0 ships the frozen configuration surface and a
-/// placeholder: the real executor lands with B1a.
+/// Sequential executor. Stateless; configuration is passed in per call.
 pub struct CompressionChain;
 
 impl CompressionChain {
-    /// B0 placeholder — always returns `None`; B1a replaces this body with the
-    /// sequential layer executor.
+    /// Run the enabled layers in configuration order.
+    ///
+    /// Returns `Ok(None)` when the chain is disabled — the caller must then run
+    /// its legacy path unconditionally. A successful run always writes
+    /// `snapshot.compression["chain"]`.
     pub async fn run(
-        _snapshot: &mut ExecutionSnapshot,
-        _tools: &[ToolInfo],
-        _budget: &RequestBudget,
-        _model: &str,
-        _full_config: &FullCompactProcessorConfig,
-        _config: &CompressionChainConfig,
+        snapshot: &mut ExecutionSnapshot,
+        tools: &[ToolInfo],
+        budget: &RequestBudget,
+        model: &str,
+        full_config: &FullCompactProcessorConfig,
+        config: &CompressionChainConfig,
     ) -> Result<Option<ChainOutcome>> {
-        Ok(None)
+        if !config.enabled {
+            return Ok(None);
+        }
+
+        let context_tokens = u64::from(budget.context_tokens.max(1));
+        let target = ((f64::from(config.target_ratio.clamp(0.0, 1.0))) * context_tokens as f64)
+            .round() as u64;
+        // `budget.measure` includes the output reserve and tool schemas. Layers
+        // target the remaining message budget so that a layer reaching its
+        // target also satisfies the chain stop criterion.
+        let reserved = u64::from(budget.output_tokens)
+            + u64::from(budget.counter.count_tools(tools, model));
+        let layer_target = target.saturating_sub(reserved).max(1);
+
+        let mut messages = snapshot.messages.clone();
+        let mut archives: HashMap<String, Vec<BaseMessage>> = HashMap::new();
+        let mut outcomes: Vec<ChainLayerOutcome> = Vec::new();
+        let mut changed_any = false;
+        let mut llm_calls = 0u32;
+        let mut stop_reason = ChainStopReason::LayersExhausted;
+
+        for layer in config.layers.iter().filter(|layer| layer.enabled) {
+            let tokens_before = budget.counter.count_messages(&messages, model);
+            let kind = layer.kind;
+
+            if budget.measure(&messages, tools, model) <= target {
+                stop_reason = ChainStopReason::TargetReached;
+                outcomes.push(skipped_outcome(
+                    kind,
+                    tokens_before,
+                    "target_reached",
+                ));
+                break;
+            }
+            if llm_calls >= config.max_llm_calls_per_prepare {
+                stop_reason = ChainStopReason::LlmBudgetExhausted;
+                outcomes.push(skipped_outcome(kind, tokens_before, "max_llm_calls"));
+                break;
+            }
+
+            let Some(mut processor) =
+                build_processor(layer, budget, full_config, layer_target, context_tokens)
+            else {
+                outcomes.push(skipped_outcome(
+                    kind,
+                    tokens_before,
+                    "unsupported_or_invalid_config",
+                ));
+                continue;
+            };
+
+            let started = Instant::now();
+            let len_before = messages.len();
+
+            // The processor view borrows the snapshot immutably. All snapshot
+            // mutation is deferred until after the loop.
+            let mut ctx = Context {
+                messages: messages.clone(),
+                snapshot: &*snapshot,
+                budget,
+                model,
+                archives: HashMap::new(),
+            };
+            let triggered = processor.trigger_add_messages(&ctx, &[]);
+            let mut layer_changed = false;
+            let mut rejected = None;
+            if triggered {
+                let before = ctx.messages.clone();
+                let result = processor.on_add_messages(&mut ctx, Vec::new()).await;
+                let mut candidate = std::mem::take(&mut ctx.messages);
+                // A layer may either mutate the context in place (compressors)
+                // or return a replacement batch. With an empty add-list a
+                // non-empty returned batch is appended, preserving the trait's
+                // "transform the incoming batch" contract.
+                if candidate == before {
+                    if let Some(mut add) = result.messages {
+                        if !add.is_empty() {
+                            candidate = before.clone();
+                            candidate.append(&mut add);
+                        }
+                    }
+                }
+                if candidate != before {
+                    if tool_pairs_intact(&candidate) {
+                        messages = candidate;
+                        layer_changed = true;
+                        changed_any = true;
+                    } else {
+                        rejected = Some("tool_pair_incomplete".to_string());
+                    }
+                }
+            }
+            archives.extend(std::mem::take(&mut ctx.archives));
+            drop(ctx);
+
+            let tokens_after = budget.counter.count_messages(&messages, model);
+            let removed = if layer_changed {
+                len_before.saturating_sub(messages.len())
+            } else {
+                0
+            };
+            outcomes.push(ChainLayerOutcome {
+                kind,
+                executed: true,
+                triggered,
+                changed: layer_changed,
+                tokens_before,
+                tokens_after,
+                removed,
+                elapsed_ms: started.elapsed().as_millis() as u64,
+                skipped: None,
+                rejected,
+            });
+
+            if triggered && layer_may_call_llm(kind, full_config) {
+                llm_calls = llm_calls.saturating_add(1);
+            }
+            if budget.measure(&messages, tools, model) <= target {
+                // Do not break here: the next iteration records a
+                // `skipped = target_reached` telemetry entry for the following
+                // layer, which is the observable proof that it never ran.
+                stop_reason = ChainStopReason::TargetReached;
+            }
+        }
+
+        if !snapshot.compression.is_object() {
+            snapshot.compression = serde_json::json!({});
+        }
+        if !archives.is_empty() {
+            if !snapshot.compression["archives"].is_object() {
+                snapshot.compression["archives"] = serde_json::json!({});
+            }
+            for (handle, archive) in archives {
+                snapshot.compression["archives"][&handle] =
+                    serde_json::to_value(archive).unwrap_or(Value::Null);
+            }
+        }
+        let still_over_target = budget.measure(&messages, tools, model) > target;
+        snapshot.compression["chain"] = serde_json::json!({
+            "enabled": true,
+            "target_ratio": config.target_ratio,
+            "max_llm_calls_per_prepare": config.max_llm_calls_per_prepare,
+            "stop_reason": stop_reason,
+            // Existing terminal path: FullCompact still runs when the chain did
+            // not reach the target.
+            "terminal": if still_over_target { "FullCompact" } else { "target_reached" },
+            "layers": &outcomes,
+        });
+        if changed_any {
+            snapshot.compression["processor"] = "CompressionChain".into();
+            snapshot.messages = messages;
+        }
+
+        Ok(Some(ChainOutcome {
+            changed: changed_any,
+            layers: outcomes,
+            stop_reason,
+        }))
     }
+}
+
+fn skipped_outcome(
+    kind: CompressionLayerKind,
+    tokens: u32,
+    reason: &str,
+) -> ChainLayerOutcome {
+    ChainLayerOutcome {
+        kind,
+        executed: false,
+        triggered: false,
+        changed: false,
+        tokens_before: tokens,
+        tokens_after: tokens,
+        removed: 0,
+        elapsed_ms: 0,
+        skipped: Some(reason.to_string()),
+        rejected: None,
+    }
+}
+
+fn option_u32(layer: &CompressionLayerConfig, key: &str) -> Option<u32> {
+    layer
+        .options
+        .get(key)
+        .and_then(Value::as_u64)
+        .and_then(|value| u32::try_from(value).ok())
+}
+
+fn option_bool(layer: &CompressionLayerConfig, key: &str) -> Option<bool> {
+    layer.options.get(key).and_then(Value::as_bool)
+}
+
+fn derived_trigger_tokens(layer: &CompressionLayerConfig, context_tokens: u64) -> u32 {
+    let ratio = layer
+        .trigger_ratio
+        .unwrap_or(DEFAULT_DERIVED_TRIGGER_RATIO)
+        .clamp(0.0, 1.0);
+    (f64::from(ratio) * context_tokens.max(1) as f64)
+        .round()
+        .clamp(1.0, u64::from(u32::MAX) as f64) as u32
+}
+
+fn layer_may_call_llm(kind: CompressionLayerKind, full: &FullCompactProcessorConfig) -> bool {
+    !matches!(
+        kind,
+        CompressionLayerKind::SessionMemory | CompressionLayerKind::MicroCompact
+    ) && full.model.is_some()
+        && full.model_client.is_some()
+}
+
+/// Construct the layer processor, or `None` when the kind is not wired or its
+/// configuration is invalid. Construction never panics; a broken config simply
+/// skips the layer (recorded in telemetry).
+fn build_processor(
+    layer: &CompressionLayerConfig,
+    budget: &RequestBudget,
+    full: &FullCompactProcessorConfig,
+    target: u64,
+    context_tokens: u64,
+) -> Option<Box<dyn ContextProcessor>> {
+    let trigger = derived_trigger_tokens(layer, context_tokens);
+    match layer.kind {
+        CompressionLayerKind::Dialogue => {
+            let config = DialogueCompressorConfig {
+                messages_threshold: None,
+                tokens_threshold: trigger,
+                messages_to_keep: layer
+                    .keep_recent
+                    .or_else(|| option_u32(layer, "messages_to_keep")),
+                keep_last_round: option_bool(layer, "keep_last_round").unwrap_or(true),
+                compression_target_tokens: option_u32(layer, "compression_target_tokens")
+                    .unwrap_or(1_800),
+                custom_compression_prompt: None,
+                model: full.model.clone(),
+                model_client: full.model_client.clone(),
+            };
+            match DialogueCompressor::new(config) {
+                Ok(processor) => Some(Box::new(processor)),
+                Err(error) => {
+                    log::warn!("[CompressionChain] Dialogue layer config invalid: {error}");
+                    None
+                }
+            }
+        }
+        CompressionLayerKind::CurrentRound => {
+            let defaults = CurrentRoundCompressorConfig::default();
+            let config = CurrentRoundCompressorConfig {
+                tokens_threshold: trigger,
+                messages_to_keep: layer.keep_recent.unwrap_or(defaults.messages_to_keep),
+                model_client_config: full.model_client.clone(),
+                model_request_config: full.model.clone(),
+                min_selected_tokens_for_compression: defaults
+                    .min_selected_tokens_for_compression,
+                compression_target_tokens: option_u32(layer, "compression_target_tokens")
+                    .unwrap_or(defaults.compression_target_tokens),
+                summary_merge_target_tokens: defaults.summary_merge_target_tokens,
+                accumulated_summary_token_limit: defaults.accumulated_summary_token_limit,
+                summary_merge_min_blocks: defaults.summary_merge_min_blocks,
+                prior_context_window_size: defaults.prior_context_window_size,
+                custom_compression_prompt: None,
+            };
+            match CurrentRoundCompressor::new(config) {
+                Ok(processor) => Some(Box::new(processor)),
+                Err(error) => {
+                    log::warn!("[CompressionChain] CurrentRound layer config invalid: {error}");
+                    None
+                }
+            }
+        }
+        CompressionLayerKind::RoundLevel => {
+            let defaults = RoundLevelCompressorConfig::default();
+            let target_total_tokens = option_u32(layer, "target_total_tokens")
+                .unwrap_or_else(|| u32::try_from(target).unwrap_or(u32::MAX).max(1));
+            let model_name = full
+                .model
+                .as_ref()
+                .map(|model| model.model_name.clone())
+                .unwrap_or_default();
+            let model = match (&full.model_client, &full.model) {
+                (Some(client), Some(request)) => Model::new(client.clone(), Some(request.clone()))
+                    .ok()
+                    .map(Arc::new),
+                _ => None,
+            };
+            let config = RoundLevelCompressorConfig {
+                trigger_total_tokens: trigger,
+                target_total_tokens,
+                keep_recent_messages: layer.keep_recent.unwrap_or(4),
+                compression_call_max_tokens: budget
+                    .context_tokens
+                    .saturating_sub(budget.output_tokens)
+                    .max(1),
+                first_pass_target_tokens: defaults.first_pass_target_tokens,
+                second_pass_target_tokens: defaults.second_pass_target_tokens,
+                third_pass_target_tokens: defaults.third_pass_target_tokens,
+                truncate_head_ratio: defaults.truncate_head_ratio,
+                truncated_marker: defaults.truncated_marker,
+                compression_marker: defaults.compression_marker,
+                model,
+                model_name,
+            };
+            match RoundLevelCompressor::new(config) {
+                Ok(processor) => Some(Box::new(processor)),
+                Err(error) => {
+                    log::warn!("[CompressionChain] RoundLevel layer config invalid: {error}");
+                    None
+                }
+            }
+        }
+        // Declared for forward compatibility; B1a does not wire these layers.
+        CompressionLayerKind::SessionMemory | CompressionLayerKind::MicroCompact => None,
+    }
+}
+
+/// Tool-pair integrity: every `tool_calls[].id` has a matching `tool_call_id`
+/// message and every `tool_call_id` has a matching call. A layer whose output
+/// breaks either direction is not applied.
+pub(crate) fn tool_pairs_intact(messages: &[BaseMessage]) -> bool {
+    let has_call = |id: &str| {
+        messages.iter().any(|message| {
+            message
+                .tool_calls
+                .as_ref()
+                .is_some_and(|calls| calls.iter().any(|call| call.id.as_deref() == Some(id)))
+        })
+    };
+    let has_result = |id: &str| {
+        messages
+            .iter()
+            .any(|message| message.tool_call_id.as_deref() == Some(id))
+    };
+    for message in messages {
+        for call in message.tool_calls.iter().flatten() {
+            let Some(id) = call.id.as_deref() else {
+                return false;
+            };
+            if !has_result(id) {
+                return false;
+            }
+        }
+        if let Some(id) = message.tool_call_id.as_deref() {
+            if !has_call(id) {
+                return false;
+            }
+        }
+    }
+    true
+}
+
+/// Convenience wrapper kept small and independently testable: returns the
+/// candidate only when it is different and tool-pair complete.
+#[cfg(test)]
+fn accept_candidate(
+    current: &[BaseMessage],
+    candidate: Vec<BaseMessage>,
+) -> std::result::Result<Vec<BaseMessage>, &'static str> {
+    if candidate == current {
+        return Err("unchanged");
+    }
+    if !tool_pairs_intact(&candidate) {
+        return Err("tool_pair_incomplete");
+    }
+    Ok(candidate)
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::models::message::BaseMessage;
+    use crate::context::token::TokenCounter;
     use crate::single_agent::runtime::budget::EstimateTokenCounter;
     use crate::single_agent::runtime::{
         Cancellation, ExecutionBackend, RunIdentity, ToolExecutionContext, WorkspaceBinding,
     };
-    use std::sync::Arc;
-
+    use crate::models::tool_call::ToolCall;
 
     fn context() -> ToolExecutionContext {
         let root = std::env::temp_dir();
@@ -424,6 +797,7 @@ mod tests {
         );
         assert!(result.is_err());
     }
+
     fn full_config(model: bool) -> FullCompactProcessorConfig {
         let mut config = FullCompactProcessorConfig::default();
         if model {
@@ -458,5 +832,268 @@ mod tests {
         assert!(result.is_none());
         assert_eq!(serde_json::to_value(&snapshot).unwrap(), before);
         assert_eq!(snapshot.messages, messages);
+    }
+
+    #[tokio::test]
+    async fn dialogue_without_model_triggers_but_passes_through_without_panic() {
+        let messages = big_history();
+        let mut snapshot = snapshot(messages.clone());
+        let config = CompressionChainConfig {
+            enabled: true,
+            layers: vec![layer(CompressionLayerKind::Dialogue, Some(0.1))],
+            max_llm_calls_per_prepare: 8,
+            ..Default::default()
+        };
+        let outcome = CompressionChain::run(
+            &mut snapshot,
+            &[],
+            &budget(1000),
+            "",
+            &full_config(false),
+            &config,
+        )
+        .await
+        .unwrap()
+        .expect("enabled chain returns an outcome");
+        assert_eq!(outcome.layers.len(), 1);
+        assert!(outcome.layers[0].triggered);
+        assert!(!outcome.layers[0].changed);
+        assert!(!outcome.changed);
+        assert_eq!(snapshot.messages, messages);
+    }
+
+    #[tokio::test]
+    async fn current_round_without_model_triggers_but_passes_through() {
+        let messages = big_history();
+        let mut snapshot = snapshot(messages.clone());
+        let mut config = layer(CompressionLayerKind::CurrentRound, Some(0.1));
+        config.keep_recent = Some(3);
+        let chain = CompressionChainConfig {
+            enabled: true,
+            layers: vec![config],
+            max_llm_calls_per_prepare: 8,
+            ..Default::default()
+        };
+        let outcome = CompressionChain::run(
+            &mut snapshot,
+            &[],
+            &budget(1000),
+            "",
+            &full_config(false),
+            &chain,
+        )
+        .await
+        .unwrap()
+        .expect("enabled chain returns an outcome");
+        assert_eq!(outcome.layers.len(), 1);
+        assert!(outcome.layers[0].triggered);
+        assert!(!outcome.layers[0].changed);
+        assert_eq!(snapshot.messages, messages);
+    }
+
+    #[tokio::test]
+    async fn round_level_without_model_uses_deterministic_truncation_and_applies_it() {
+        let messages = big_history();
+        let mut snapshot = snapshot(messages);
+        let chain = CompressionChainConfig {
+            enabled: true,
+            layers: vec![layer(CompressionLayerKind::RoundLevel, Some(0.1))],
+            target_ratio: 0.7,
+            max_llm_calls_per_prepare: 8,
+            ..Default::default()
+        };
+        let budget = budget(1000);
+        let outcome = CompressionChain::run(
+            &mut snapshot,
+            &[],
+            &budget,
+            "",
+            &full_config(false),
+            &chain,
+        )
+        .await
+        .unwrap()
+        .expect("enabled chain returns an outcome");
+        assert_eq!(outcome.layers.len(), 1);
+        assert!(outcome.layers[0].triggered);
+        assert!(outcome.layers[0].changed);
+        assert!(outcome.changed);
+        assert!(snapshot.messages.len() < 5);
+        let measured = budget.measure(&snapshot.messages, &[], "");
+        assert!(
+            measured <= 700,
+            "chain must apply the layer output until the target is met (measured={measured})"
+        );
+        assert_eq!(snapshot.compression["processor"], "CompressionChain");
+    }
+
+    #[tokio::test]
+    async fn tool_pairs_must_remain_complete() {
+        let paired = vec![assistant_call("call-1"), tool_result("call-1")];
+        assert!(tool_pairs_intact(&paired));
+        assert!(tool_pairs_intact(&[message("user", "hello")]));
+
+        let missing_result = vec![assistant_call("call-1")];
+        assert!(!tool_pairs_intact(&missing_result));
+        let missing_call = vec![tool_result("call-1")];
+        assert!(!tool_pairs_intact(&missing_call));
+        let unnamed_call: BaseMessage = serde_json::from_value(serde_json::json!({
+            "role": "assistant",
+            "content": "",
+            "tool_calls": [{"name": "shell", "arguments": "{}"}]
+        }))
+        .unwrap();
+        assert!(!tool_pairs_intact(&[unnamed_call, tool_result("call-1")]));
+
+        let current = paired.clone();
+        assert_eq!(
+            accept_candidate(&current, missing_result.clone()),
+            Err("tool_pair_incomplete")
+        );
+        assert_eq!(accept_candidate(&current, current.clone()), Err("unchanged"));
+        let changed = vec![message("user", "replacement")];
+        assert_eq!(accept_candidate(&current, changed.clone()), Ok(changed));
+    }
+
+    #[tokio::test]
+    async fn stop_criterion_prevents_following_layers() {
+        let messages = big_history();
+        let mut snapshot = snapshot(messages);
+        let chain = CompressionChainConfig {
+            enabled: true,
+            layers: vec![
+                layer(CompressionLayerKind::RoundLevel, Some(0.1)),
+                layer(CompressionLayerKind::CurrentRound, Some(0.1)),
+            ],
+            target_ratio: 0.7,
+            max_llm_calls_per_prepare: 8,
+            ..Default::default()
+        };
+        let outcome = CompressionChain::run(
+            &mut snapshot,
+            &[],
+            &budget(1000),
+            "",
+            &full_config(false),
+            &chain,
+        )
+        .await
+        .unwrap()
+        .expect("enabled chain returns an outcome");
+        assert_eq!(outcome.stop_reason, ChainStopReason::TargetReached);
+        assert_eq!(outcome.layers.len(), 2);
+        assert!(outcome.layers[0].changed);
+        assert!(!outcome.layers[1].executed);
+        assert_eq!(outcome.layers[1].skipped.as_deref(), Some("target_reached"));
+    }
+
+    #[tokio::test]
+    async fn telemetry_records_each_layer_and_chain_is_observable() {
+        let messages = big_history();
+        let mut snapshot = snapshot(messages);
+        let chain = CompressionChainConfig {
+            enabled: true,
+            layers: vec![layer(CompressionLayerKind::RoundLevel, Some(0.1))],
+            target_ratio: 0.7,
+            max_llm_calls_per_prepare: 8,
+            ..Default::default()
+        };
+        CompressionChain::run(
+            &mut snapshot,
+            &[],
+            &budget(1000),
+            "",
+            &full_config(false),
+            &chain,
+        )
+        .await
+        .unwrap()
+        .unwrap();
+        let telemetry = &snapshot.compression["chain"];
+        assert_eq!(telemetry["enabled"], true);
+        assert!((telemetry["target_ratio"].as_f64().unwrap() - 0.7).abs() < 1e-6);
+        let layer = &telemetry["layers"][0];
+        assert_eq!(layer["kind"], "RoundLevel");
+        assert_eq!(layer["triggered"], true);
+        assert_eq!(layer["changed"], true);
+        assert!(layer["tokens_before"].as_u64().unwrap() > layer["tokens_after"].as_u64().unwrap());
+        assert!(layer["removed"].as_u64().unwrap() > 0);
+        assert!(layer.get("elapsed_ms").is_some());
+        assert_eq!(telemetry["stop_reason"], "target_reached");
+    }
+
+    #[tokio::test]
+    async fn disabled_layer_is_not_constructed_or_executed() {
+        let messages = big_history();
+        let mut snapshot = snapshot(messages.clone());
+        let mut disabled = layer(CompressionLayerKind::RoundLevel, Some(0.1));
+        disabled.enabled = false;
+        let chain = CompressionChainConfig {
+            enabled: true,
+            layers: vec![disabled],
+            ..Default::default()
+        };
+        let outcome = CompressionChain::run(
+            &mut snapshot,
+            &[],
+            &budget(1000),
+            "",
+            &full_config(false),
+            &chain,
+        )
+        .await
+        .unwrap()
+        .unwrap();
+        assert!(outcome.layers.is_empty());
+        assert_eq!(snapshot.messages, messages);
+        assert!(snapshot.compression["chain"]["layers"]
+            .as_array()
+            .unwrap()
+            .is_empty());
+    }
+
+    #[tokio::test]
+    async fn max_llm_calls_stops_llm_layers_when_a_model_is_configured() {
+        // A configured (but unreachable) model is never invoked here because the
+        // first layer is stopped by the call budget check, proving the guard
+        // without network access.
+        let messages = big_history();
+        let mut snapshot = snapshot(messages);
+        let chain = CompressionChainConfig {
+            enabled: true,
+            layers: vec![
+                layer(CompressionLayerKind::Dialogue, Some(0.1)),
+                layer(CompressionLayerKind::CurrentRound, Some(0.1)),
+            ],
+            max_llm_calls_per_prepare: 0,
+            ..Default::default()
+        };
+        let outcome = CompressionChain::run(
+            &mut snapshot,
+            &[],
+            &budget(1000),
+            "",
+            &full_config(true),
+            &chain,
+        )
+        .await
+        .unwrap()
+        .unwrap();
+        assert_eq!(outcome.stop_reason, ChainStopReason::LlmBudgetExhausted);
+        assert!(!outcome.layers[0].executed);
+    }
+
+    #[test]
+    fn counter_reference_is_the_budget_counter() {
+        // Guards the planning §4.2 risk: the chain view must inject the
+        // budget's counter, otherwise token accounting diverges from `measure`.
+        let counter = Arc::new(EstimateTokenCounter);
+        let budget = RequestBudget {
+            context_tokens: 10,
+            output_tokens: 0,
+            counter: counter.clone(),
+        };
+        assert!(budget.counter.count_messages(&[message("user", "123")], "") > 0);
+        let _: Arc<dyn TokenCounter> = counter;
     }
 }
