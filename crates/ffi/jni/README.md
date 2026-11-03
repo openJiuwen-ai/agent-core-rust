@@ -180,6 +180,11 @@ rewritten (OkHttp / `HttpURLConnection`).
 # -> target/android-dist/agent-core-rust-<version>.aar
 ```
 
+The Android scripts read `scripts/android/android-build.conf`. Its `cargo_profile`
+can be `release` or the workspace's size-oriented `size` profile; the selected
+profile also determines where the scripts look for the `.so`. Keep
+`core_profile=full` until the JNI bridge has profile-specific feature gates.
+
 Prerequisites for the Android track: an Android NDK (r28 or newer; r28 aligns
 `LOAD` segments to 16 KB by default), `rustup target add aarch64-linux-android`,
 a JDK and Maven. **Gradle/AGP are not required** — the AAR is assembled with
