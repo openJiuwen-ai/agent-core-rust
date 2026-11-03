@@ -2,7 +2,7 @@ use jni::objects::{JClass, JString};
 use jni::sys::jstring;
 use jni::JNIEnv;
 
-use openjiuwen_core::common::exception::BaseError;
+use openjiuwen_core::common::exception::{build_error, BaseError, StatusCode};
 
 /// Resolve a class for callers that may be running on an attached native thread.
 ///
@@ -42,6 +42,53 @@ pub fn find_class<'local>(
 /// frame, so `find_class` resolves through the loader that called `System.loadLibrary`.
 pub fn cache_class_loader(env: &mut JNIEnv) {
     app_loader::cache_class_loader(env);
+}
+
+/// Run `f` inside a JNI local reference frame on an already-attached `env`.
+///
+/// Every local reference `f` creates is released when the frame pops. Callers on
+/// permanently attached threads (tokio workers, `spawn_blocking` threads) must use
+/// this for Rust-initiated upcalls: without it those references accumulate until
+/// ART's local reference table overflows (about 512 slots).
+///
+/// `f` must return owned Rust data, never a `JObject` (the frame frees it on pop).
+/// `jni_error_status` classifies errors raised by the frame machinery itself;
+/// business errors from `f` keep their own status.
+pub fn run_in_local_frame<R>(
+    env: &mut JNIEnv,
+    jni_error_status: StatusCode,
+    f: impl FnOnce(&mut JNIEnv) -> Result<R, BaseError>,
+) -> Result<R, BaseError> {
+    let frame_result: Result<R, FrameError> =
+        env.with_local_frame(16, |env| f(env).map_err(FrameError::Core));
+    match frame_result {
+        Ok(value) => Ok(value),
+        Err(FrameError::Core(error)) => Err(error),
+        Err(FrameError::Jni(error)) => Err(build_error(
+            jni_error_status,
+            format!("jni local frame error: {error}"),
+        )),
+    }
+}
+
+/// Error type required by `JNIEnv::with_local_frame` (`E: From<jni::Error>`).
+///
+/// Carrying `BaseError` through preserves the business status code from `f`.
+enum FrameError {
+    Jni(jni::errors::Error),
+    Core(BaseError),
+}
+
+impl From<jni::errors::Error> for FrameError {
+    fn from(error: jni::errors::Error) -> Self {
+        FrameError::Jni(error)
+    }
+}
+
+impl From<BaseError> for FrameError {
+    fn from(error: BaseError) -> Self {
+        FrameError::Core(error)
+    }
 }
 
 mod app_loader {
