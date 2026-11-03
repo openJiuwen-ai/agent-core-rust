@@ -76,6 +76,19 @@ fn durable_model_error_message(error: &BaseError) -> String {
     format!("model request failed ({}){detail}{reason}", error.code())
 }
 
+/// W4-B (A0003 C2): a `ModelCallFailed` is retriable **by default**. The old
+/// whitelist (`unwrap_or(false)`) turned every unannotated construction into a
+/// zero-retry death sentence; from here on only an explicit
+/// `retriable=false` keeps a model-call failure terminal. Other status codes
+/// keep the historical default (`false`) so the flip stays scoped.
+fn model_error_is_retriable(error: &BaseError) -> bool {
+    error
+        .params()
+        .get("retriable")
+        .and_then(serde_json::Value::as_bool)
+        .unwrap_or_else(|| error.status() == StatusCode::ModelCallFailed)
+}
+
 /// ReActAgent - Reasoning + Acting paradigm agent implementation.
 ///
 /// ReAct loop: Reasoning -> Acting -> Observation -> Repeat
@@ -1077,11 +1090,7 @@ impl ReActAgent {
                     ErrorKind::Provider
                 },
                 message: durable_model_error_message(&e),
-                retriable: e
-                    .params()
-                    .get("retriable")
-                    .and_then(serde_json::Value::as_bool)
-                    .unwrap_or(false),
+                retriable: model_error_is_retriable(&e),
             })?
             .ok_or_else(|| RuntimeError::new(ErrorKind::Provider, "model returned no response"))
     }
@@ -2386,6 +2395,35 @@ mod tests {
             super::durable_model_error_message(&unknown),
             "model request failed (181002)"
         );
+    }
+
+    /// W4-B / A0003 C2 guard: `ModelCallFailed` defaults to retriable; only an
+    /// explicit `retriable=false` keeps it terminal, and the flip must not leak
+    /// onto other status codes.
+    #[test]
+    fn model_call_failed_defaults_to_retriable_and_explicit_false_wins() {
+        use crate::common::exception::{build_error, build_error_with_params, StatusCode};
+        use std::collections::HashMap;
+
+        let unannotated = build_error(StatusCode::ModelCallFailed, "structural break");
+        assert!(super::model_error_is_retriable(&unannotated));
+
+        let explicit_true = build_error_with_params(
+            StatusCode::ModelCallFailed,
+            "annotated retriable",
+            HashMap::from([("retriable".into(), serde_json::json!(true))]),
+        );
+        assert!(super::model_error_is_retriable(&explicit_true));
+
+        let explicit_false = build_error_with_params(
+            StatusCode::ModelCallFailed,
+            "annotated terminal",
+            HashMap::from([("retriable".into(), serde_json::json!(false))]),
+        );
+        assert!(!super::model_error_is_retriable(&explicit_false));
+
+        let other_status = build_error(StatusCode::ToolExecutionError, "boom");
+        assert!(!super::model_error_is_retriable(&other_status));
     }
     use super::*;
     use crate::models::client::BaseModelClient;
