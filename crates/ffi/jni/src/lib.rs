@@ -33,6 +33,7 @@ mod jni_mcp_async_prompt;
 mod jni_mcp_async_sink;
 mod jni_mcp_async_task_ops;
 mod jni_model;
+mod jni_model_provider;
 mod jni_multi_agent;
 mod jni_redis_store;
 mod jni_remote_a2a_cancel;
@@ -106,6 +107,7 @@ pub extern "system" fn JNI_OnLoad(
     jni_streaming_remote_agent::register_streaming_remote_agent_methods(&mut env);
     jni_model::register_model_methods(&mut env);
     jni_model::register_model_call_id_methods(&mut env);
+    jni_model_provider::register_model_provider_methods(&mut env);
     jni_chunk_merge::register_chunk_merge_methods(&mut env);
     jni_runner::register_runner_methods(&mut env);
     jni_context_engine::register_context_engine_methods(&mut env);
