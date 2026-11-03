@@ -21,11 +21,13 @@
 use std::collections::{HashMap, HashSet};
 use std::path::PathBuf;
 use std::sync::{Arc, OnceLock};
+use std::time::Duration;
 
 use async_trait::async_trait;
 use regex::Regex;
 use serde_json::Value;
 
+use crate::common::exception::{build_error, BaseError, StatusCode};
 use crate::context::context_utils::{estimate_message_tokens, CONTEXT_MESSAGE_ID_KEY};
 use crate::context::processor::base::{ProcessResult, ProcessorContext};
 use crate::context::processor::{ContextEvent, ContextProcessor};
@@ -101,6 +103,92 @@ fn read_file_line_count_regex() -> &'static Regex {
 // Config (mirror FullCompactProcessorConfig).
 // ---------------------------------------------------------------------------
 
+/// How the no-LLM fallback summary is built when the LLM is absent, fails, or
+/// returns empty content.
+///
+/// * [`FallbackPolicy::Bounded`] — P0 default: skip earlier summaries and cap
+///   both per-message and total text, so a summary can never swallow / amplify
+///   an earlier summary.
+/// * [`FallbackPolicy::Legacy`] — the pre-P0 behaviour (byte-for-byte rollback
+///   switch).
+/// * [`FallbackPolicy::Drop`] — Python semantics: no fallback, leave the
+///   original history untouched (opt-in).
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub enum FallbackPolicy {
+    /// Bounded fallback with the two truncation limits (bytes).
+    Bounded {
+        #[serde(default = "default_max_summary_chars")]
+        max_summary_chars: u32,
+        #[serde(default = "default_max_message_chars")]
+        max_message_chars: u32,
+    },
+    /// Pre-P0 behaviour, kept for a bit-for-bit rollback.
+    Legacy,
+    /// No fallback: if the LLM summary is unavailable, do not compact.
+    Drop,
+}
+
+fn default_max_summary_chars() -> u32 {
+    8192
+}
+
+fn default_max_message_chars() -> u32 {
+    4096
+}
+
+fn default_skip_existing_summary() -> bool {
+    true
+}
+
+fn default_reject_fallback_over_budget() -> bool {
+    true
+}
+
+fn default_transient_retries() -> u32 {
+    2
+}
+
+fn default_retry_base_delay_ms() -> u64 {
+    50
+}
+
+impl Default for FallbackPolicy {
+    fn default() -> Self {
+        FallbackPolicy::Bounded {
+            max_summary_chars: default_max_summary_chars(),
+            max_message_chars: default_max_message_chars(),
+        }
+    }
+}
+
+/// Where a [`SummaryOutcome`] came from.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum SummarySource {
+    /// A non-empty summary returned by the LLM.
+    Llm,
+    /// The no-LLM fallback builder.
+    Fallback,
+    /// No summary at all (model-required mode or [`FallbackPolicy::Drop`]).
+    None,
+}
+
+/// Internal result of `generate_summary`: the text plus its provenance, so the
+/// caller can apply stricter acceptance rules to fallback summaries only.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct SummaryOutcome {
+    pub text: String,
+    pub source: SummarySource,
+}
+
+impl SummaryOutcome {
+    fn none() -> Self {
+        Self {
+            text: String::new(),
+            source: SummarySource::None,
+        }
+    }
+}
+
 /// Configuration for [`FullCompactProcessor`]. Mirrors Java
 /// `FullCompactProcessorConfig`.
 #[derive(Debug, Clone, serde::Deserialize)]
@@ -123,6 +211,23 @@ pub struct FullCompactProcessorConfig {
     pub recent_messages_notice: String,
     pub session_memory_marker: String,
     pub session_memory_intro: String,
+    /// P0 fallback policy (independent of `compression_chain.enabled`).
+    #[serde(default)]
+    pub fallback_policy: FallbackPolicy,
+    /// Skip messages already carrying `metadata.context_summary = true` when
+    /// building a bounded fallback summary (P0; forbids summary-of-summary).
+    #[serde(default = "default_skip_existing_summary")]
+    pub skip_existing_summary: bool,
+    /// Reject applying a fallback summary that still exceeds the context
+    /// window (P0; only the fallback path is tightened).
+    #[serde(default = "default_reject_fallback_over_budget")]
+    pub reject_fallback_over_budget: bool,
+    /// Transient retries for the summary LLM call (B3a; 0 disables).
+    #[serde(default = "default_transient_retries")]
+    pub transient_retries: u32,
+    /// Base backoff for retry n: `base * 2^n` ms (50ms, 100ms, ...).
+    #[serde(default = "default_retry_base_delay_ms")]
+    pub retry_base_delay_ms: u64,
 }
 
 impl Default for FullCompactProcessorConfig {
@@ -158,6 +263,11 @@ impl Default for FullCompactProcessorConfig {
             recent_messages_notice: FULL_COMPACT_RECENT_MESSAGES_NOTICE.to_string(),
             session_memory_marker: SESSION_MEMORY_BOUNDARY_MARKER.to_string(),
             session_memory_intro: SESSION_MEMORY_SUMMARY_INTRO.to_string(),
+            fallback_policy: FallbackPolicy::default(),
+            skip_existing_summary: default_skip_existing_summary(),
+            reject_fallback_over_budget: default_reject_fallback_over_budget(),
+            transient_retries: default_transient_retries(),
+            retry_base_delay_ms: default_retry_base_delay_ms(),
         }
     }
 }
@@ -840,6 +950,31 @@ fn safe_slice_from(text: &str, start: usize) -> String {
     text[s..].to_string()
 }
 
+/// `true` when a message already is a compaction summary (P0 skip predicate).
+fn is_context_summary_message(message: &BaseMessage) -> bool {
+    message
+        .metadata
+        .as_ref()
+        .and_then(|metadata| metadata.get("context_summary"))
+        == Some(&Value::Bool(true))
+}
+
+/// Truncate `text` to at most `max_bytes` **including** `marker`, on a UTF-8
+/// character boundary. The P0 bounded fallback relies on this hard cap.
+fn truncate_with_marker(text: &str, max_bytes: usize, marker: &str) -> String {
+    if text.len() <= max_bytes {
+        return text.to_string();
+    }
+    if max_bytes == 0 {
+        return String::new();
+    }
+    if max_bytes <= marker.len() {
+        return safe_slice_to(marker, max_bytes);
+    }
+    let keep = max_bytes - marker.len();
+    format!("{}{}", safe_slice_to(text, keep), marker)
+}
+
 /// Java's `FullCompactProcessor.apiRound`.
 fn api_round(messages: &[BaseMessage]) -> bool {
     if messages.is_empty() {
@@ -850,6 +985,104 @@ fn api_round(messages: &[BaseMessage]) -> bool {
         return false;
     }
     rounds[rounds.len() - 1][1] == messages.len()
+}
+
+// ---------------------------------------------------------------------------
+// Summary invocation boundary (B3a).
+// ---------------------------------------------------------------------------
+
+/// Injection seam for the summary LLM call. Production uses
+/// [`ModelSummaryInvoker`]; unit tests inject a fake to exercise retry policy
+/// without a live endpoint.
+#[async_trait]
+pub(crate) trait SummaryInvoker: Send + Sync {
+    async fn invoke_summary(
+        &self,
+        model: &str,
+        messages: &[BaseMessage],
+    ) -> Result<AssistantMessage, BaseError>;
+}
+
+struct ModelSummaryInvoker {
+    model: Arc<Model>,
+}
+
+#[async_trait]
+impl SummaryInvoker for ModelSummaryInvoker {
+    async fn invoke_summary(
+        &self,
+        model: &str,
+        messages: &[BaseMessage],
+    ) -> Result<AssistantMessage, BaseError> {
+        self.model.invoke(model, messages, None).await
+    }
+}
+
+/// Conservative transient-error classifier (B3a). Only explicit transient
+/// signals are retried; auth / parameter / context-overflow failures are not.
+pub(crate) fn is_transient_summary_error(err: &BaseError) -> bool {
+    // Configuration / parameter errors are never transient.
+    match err.status() {
+        StatusCode::ModelInvokeParamError
+        | StatusCode::ModelConfigError
+        | StatusCode::ModelClientConfigInvalid
+        | StatusCode::ModelServiceConfigError
+        | StatusCode::ModelProviderInvalid => return false,
+        _ => {}
+    }
+
+    let message = err.message().to_ascii_lowercase();
+
+    // Explicit non-retryable signals win over the status code. Context
+    // overflow belongs to the ladder (B3b), not to blind retries.
+    const NON_RETRYABLE: &[&str] = &[
+        "401",
+        "403",
+        "400",
+        "unauthorized",
+        "forbidden",
+        "authentication",
+        "invalid api key",
+        "permission denied",
+        "invalid parameter",
+        "invalid request",
+        "not found",
+        "unknown model",
+        "unsupported model",
+        "context length",
+        "context_length",
+        "maximum context",
+        "context overflow",
+        "token limit",
+        "too long",
+    ];
+    if NON_RETRYABLE.iter().any(|needle| message.contains(needle)) {
+        return false;
+    }
+
+    // `ModelCallFailed` is the generic provider failure. After the hard
+    // exclusions above it is treated as retryable, mirroring the plan.
+    if err.status() == StatusCode::ModelCallFailed {
+        return true;
+    }
+
+    const RETRYABLE: &[&str] = &[
+        "rate limit",
+        "rate_limit",
+        "429",
+        "timeout",
+        "timed out",
+        "temporar",
+        "unavailable",
+        "502",
+        "503",
+        "504",
+        "connection reset",
+        "connection refused",
+        "connection closed",
+        "broken pipe",
+    ];
+    RETRYABLE.iter().any(|needle| message.contains(needle))
 }
 
 // ---------------------------------------------------------------------------
@@ -877,8 +1110,15 @@ pub struct FullCompactProcessor {
     session_memory_intro: String,
     state_reinjector: FullCompactStateReinjector,
     model: Option<Arc<Model>>,
+    summary_invoker: Option<Arc<dyn SummaryInvoker>>,
     require_model_summary: bool,
     model_name: String,
+    fallback_policy: FallbackPolicy,
+    skip_existing_summary: bool,
+    transient_retries: u32,
+    retry_base_delay_ms: u64,
+    /// Provenance of the most recent summary built by this processor instance.
+    last_summary_source: Option<SummarySource>,
 }
 
 /// Replacement plan built by `build_replacement_messages`.
@@ -911,6 +1151,10 @@ impl FullCompactProcessor {
         let is_session_memory_enabled = config.session_memory_enabled;
         let session_memory_marker = config.session_memory_marker.clone();
         let session_memory_intro = config.session_memory_intro.clone();
+        let fallback_policy = config.fallback_policy.clone();
+        let skip_existing_summary = config.skip_existing_summary;
+        let transient_retries = config.transient_retries;
+        let retry_base_delay_ms = config.retry_base_delay_ms;
 
         // Java: `new Model(config.getModelClient(), config.getModel())` when both
         // are non-null; else null. Model::new does I/O (creates a client) and can
@@ -954,10 +1198,29 @@ impl FullCompactProcessor {
             session_memory_marker,
             session_memory_intro,
             state_reinjector,
+            summary_invoker: model
+                .as_ref()
+                .map(|m| Arc::new(ModelSummaryInvoker { model: m.clone() }) as Arc<dyn SummaryInvoker>),
             require_model_summary: false,
             model,
             model_name,
+            fallback_policy,
+            skip_existing_summary,
+            transient_retries,
+            retry_base_delay_ms,
+            last_summary_source: None,
         })
+    }
+
+    /// Test seam: replace the LLM invocation boundary (B3a retry tests).
+    #[cfg(test)]
+    pub(crate) fn set_summary_invoker(&mut self, invoker: Arc<dyn SummaryInvoker>) {
+        self.summary_invoker = Some(invoker);
+    }
+
+    /// Provenance of the most recent summary; `None` when no summary was built.
+    pub(crate) fn last_summary_source(&self) -> Option<SummarySource> {
+        self.last_summary_source
     }
 
     /// Explicit compression reports provider failure instead of a fallback transcript.
@@ -1203,14 +1466,14 @@ impl FullCompactProcessor {
     /// need (the no-LLM fallback uses `build_fallback_summary` which is
     /// context-free). Dropping the param avoids holding a non-Send `&dyn
     /// ProcessorContext` across the `model.invoke().await` point.
-    async fn generate_summary(&self, messages: &[BaseMessage]) -> String {
-        let model = match self.model.as_ref() {
-            Some(m) => m,
+    async fn generate_summary(&self, messages: &[BaseMessage]) -> SummaryOutcome {
+        let invoker = match self.summary_invoker.as_ref() {
+            Some(invoker) => invoker,
             None => {
                 return if self.require_model_summary {
-                    String::new()
+                    SummaryOutcome::none()
                 } else {
-                    self.build_fallback_summary(messages)
+                    self.fallback_outcome(messages)
                 }
             }
         };
@@ -1218,33 +1481,102 @@ impl FullCompactProcessor {
             system_msg(BASE_COMPACT_PROMPT),
             user_msg(&serialize_messages(messages)),
         ];
-        let assistant: Result<AssistantMessage, _> =
-            model.invoke(&self.model_name, &prompt_messages, None).await;
+        let assistant = self
+            .invoke_summary_with_retries(invoker, &prompt_messages)
+            .await;
         match assistant {
             Ok(a) => {
                 let content = a.content_str().trim().to_string();
                 if content.is_empty() {
                     log::warn!("[FullCompact] LLM returned empty summary, falling back");
                     return if self.require_model_summary {
-                        String::new()
+                        SummaryOutcome::none()
                     } else {
-                        self.build_fallback_summary(messages)
+                        self.fallback_outcome(messages)
                     };
                 }
-                format_summary(&content)
+                SummaryOutcome {
+                    text: format_summary(&content),
+                    source: SummarySource::Llm,
+                }
             }
             Err(e) => {
                 log::warn!("[FullCompact] LLM summary generation failed: {}", e);
                 if self.require_model_summary {
-                    String::new()
+                    SummaryOutcome::none()
                 } else {
-                    self.build_fallback_summary(messages)
+                    self.fallback_outcome(messages)
                 }
             }
         }
     }
 
+    /// B3a: call the summary LLM with a small, conservative transient retry
+    /// loop. At most `transient_retries` retries (default 2), backing off
+    /// `retry_base_delay_ms * 2^n` (50ms, 100ms, ...).
+    async fn invoke_summary_with_retries(
+        &self,
+        invoker: &Arc<dyn SummaryInvoker>,
+        prompt_messages: &[BaseMessage],
+    ) -> Result<AssistantMessage, BaseError> {
+        let attempts = self.transient_retries.saturating_add(1);
+        let mut last_error: Option<BaseError> = None;
+        for attempt in 0..attempts {
+            match invoker
+                .invoke_summary(&self.model_name, prompt_messages)
+                .await
+            {
+                Ok(assistant) => return Ok(assistant),
+                Err(error) => {
+                    let retryable = is_transient_summary_error(&error);
+                    if attempt + 1 >= attempts || !retryable {
+                        return Err(error);
+                    }
+                    let delay_ms = self
+                        .retry_base_delay_ms
+                        .saturating_mul(1u64 << attempt.min(16));
+                    log::warn!(
+                        "[FullCompact] transient summary failure (attempt {}), retrying in {}ms: {}",
+                        attempt + 1,
+                        delay_ms,
+                        error
+                    );
+                    if delay_ms > 0 {
+                        tokio::time::sleep(Duration::from_millis(delay_ms)).await;
+                    }
+                    last_error = Some(error);
+                }
+            }
+        }
+        Err(last_error.unwrap_or_else(|| {
+            build_error(StatusCode::ModelCallFailed, "summary invocation failed")
+        }))
+    }
+
+    /// Build the no-LLM fallback according to [`FallbackPolicy`].
+    fn fallback_outcome(&self, messages: &[BaseMessage]) -> SummaryOutcome {
+        match &self.fallback_policy {
+            FallbackPolicy::Drop => SummaryOutcome::none(),
+            FallbackPolicy::Legacy => SummaryOutcome {
+                text: self.build_fallback_summary(messages),
+                source: SummarySource::Fallback,
+            },
+            FallbackPolicy::Bounded {
+                max_summary_chars,
+                max_message_chars,
+            } => SummaryOutcome {
+                text: self.build_bounded_fallback_summary(
+                    messages,
+                    *max_summary_chars,
+                    *max_message_chars,
+                ),
+                source: SummarySource::Fallback,
+            },
+        }
+    }
+
     /// Java's `buildFallbackSummary`: numbered list of the last 20 messages.
+    /// Kept verbatim as the `Legacy` policy (rollback switch).
     fn build_fallback_summary(&self, messages: &[BaseMessage]) -> String {
         let mut lines = Vec::new();
         let size = messages.len() as i64;
@@ -1260,6 +1592,50 @@ impl FullCompactProcessor {
             ));
         }
         format!("Summary:\n{}", lines.join("\n"))
+    }
+
+    /// P0 bounded fallback:
+    /// 1. skip earlier summary messages (`metadata.context_summary == true`),
+    /// 2. cap each message's text at `max_message_chars`,
+    /// 3. cap the whole summary at `max_summary_chars`.
+    ///
+    /// Keeps the `[i] role:` prefix (1-based original index) for debugging.
+    fn build_bounded_fallback_summary(
+        &self,
+        messages: &[BaseMessage],
+        max_summary_chars: u32,
+        max_message_chars: u32,
+    ) -> String {
+        const TRUNCATION_MARKER: &str = "...[TRUNCATED]...";
+        let per_message_cap = max_message_chars as usize;
+        let total_cap = max_summary_chars as usize;
+
+        // Keep the last 20 eligible messages (same window as the legacy path).
+        let mut selected: Vec<(usize, &BaseMessage)> = messages
+            .iter()
+            .enumerate()
+            .filter(|(_, message)| {
+                !(self.skip_existing_summary && is_context_summary_message(message))
+            })
+            .collect();
+        if selected.len() > 20 {
+            selected.drain(..selected.len() - 20);
+        }
+
+        let mut lines = Vec::with_capacity(selected.len());
+        for (index, message) in selected {
+            let text = truncate_with_marker(
+                &message_to_text(message),
+                per_message_cap,
+                TRUNCATION_MARKER,
+            );
+            lines.push(format!("[{}] {}: {}", index + 1, message.role, text));
+        }
+        truncate_with_marker(
+            &format!("Summary:\n{}", lines.join("\n")),
+            total_cap,
+            TRUNCATION_MARKER,
+        )
     }
 
     /// Java's `buildSummaryMessage`.
@@ -1363,7 +1739,7 @@ impl FullCompactProcessor {
 
     /// Java's `buildFullCompactMessages`.
     async fn build_full_compact_messages(
-        &self,
+        &mut self,
         context: &mut dyn ProcessorContext,
         prefix: &[BaseMessage],
         active_messages: &[BaseMessage],
@@ -1377,11 +1753,13 @@ impl FullCompactProcessor {
         if compact_input.is_empty() {
             return None;
         }
-        let summary = self.generate_summary(&compact_input).await;
-        if summary.trim().is_empty() {
+        let outcome = self.generate_summary(&compact_input).await;
+        self.last_summary_source = Some(outcome.source);
+        if outcome.text.trim().is_empty() {
             log::warn!("[FullCompact] full_compact summary generation returned empty content");
             return None;
         }
+        let summary = outcome.text;
         let retained = self.select_messages_to_keep(active_messages);
         let summary_message = user_msg(&self.build_summary_message(&summary, !retained.is_empty()));
         let boundary = system_msg(&format!("{}\nConversation compacted", self.marker));
@@ -1630,10 +2008,11 @@ impl FullCompactProcessor {
 
     /// Java's `buildReplacementMessages`.
     async fn build_replacement_messages(
-        &self,
+        &mut self,
         context: &mut dyn ProcessorContext,
         all_messages: &[BaseMessage],
     ) -> Replacement {
+        self.last_summary_source = None;
         let boundary_index = self.find_last_compaction_boundary_index(all_messages);
         let (prefix, active) =
             self.split_messages_at_compaction_boundary(all_messages, boundary_index);
@@ -2310,9 +2689,10 @@ mod tests {
             msg("assistant", "a2"),
         ];
         let summary = p.generate_summary(&msgs).await;
-        assert!(summary.starts_with("Summary:\n"));
-        assert!(summary.contains("[1] user: q1"));
-        assert!(summary.contains("[4] assistant: a2"));
+        assert_eq!(summary.source, SummarySource::Fallback);
+        assert!(summary.text.starts_with("Summary:\n"));
+        assert!(summary.text.contains("[1] user: q1"));
+        assert!(summary.text.contains("[4] assistant: a2"));
     }
 
     // ----- build_fallback_summary -----
@@ -2326,6 +2706,221 @@ mod tests {
         assert!(summary.starts_with("Summary:\n"));
         assert!(summary.contains("[6] user: u5"));
         assert!(summary.contains("[25] user: u24"));
+    }
+
+    // ----- B4: bounded fallback (P0) -----
+
+    fn bounded_config(max_summary_chars: u32, max_message_chars: u32) -> FullCompactProcessorConfig {
+        FullCompactProcessorConfig {
+            fallback_policy: FallbackPolicy::Bounded {
+                max_summary_chars,
+                max_message_chars,
+            },
+            ..no_model_config()
+        }
+    }
+
+    fn summary_message(content: &str) -> BaseMessage {
+        let mut message = msg("user", content);
+        message.metadata = Some(serde_json::json!({"context_summary": true}));
+        message
+    }
+
+    #[tokio::test]
+    async fn bounded_fallback_skips_old_summary_and_respects_caps() {
+        let p = FullCompactProcessor::new(bounded_config(500, 120)).unwrap();
+        let mut msgs = Vec::new();
+        for i in 0..10 {
+            msgs.push(msg("user", &format!("message-{i} {}", "x".repeat(400))));
+            msgs.push(msg("assistant", &format!("reply-{i} {}", "y".repeat(400))));
+        }
+        // A previous (poisoned) summary inside the last-20 window must never be
+        // re-summarised.
+        msgs.push(summary_message(&format!(
+            "OLD-SUMMARY-SECRET {}",
+            "s".repeat(2000)
+        )));
+        for i in 10..15 {
+            msgs.push(msg("user", &format!("message-{i} {}", "x".repeat(400))));
+            msgs.push(msg("assistant", &format!("reply-{i} {}", "y".repeat(400))));
+        }
+        let outcome = p.generate_summary(&msgs).await;
+        assert_eq!(outcome.source, SummarySource::Fallback);
+        assert!(!outcome.text.contains("OLD-SUMMARY-SECRET"));
+        assert!(outcome.text.len() <= 500, "len={}", outcome.text.len());
+        assert!(outcome.text.contains("...[TRUNCATED]..."));
+    }
+
+    #[tokio::test]
+    async fn bounded_fallback_length_does_not_grow_over_three_compactions() {
+        let p = FullCompactProcessor::new(bounded_config(600, 100)).unwrap();
+        let mut history: Vec<BaseMessage> = (0..8)
+            .map(|i| msg("user", &format!("round0-{i} {}", "a".repeat(300))))
+            .collect();
+        let mut lengths = Vec::new();
+        for _ in 0..3 {
+            let outcome = p.generate_summary(&history).await;
+            assert_eq!(outcome.source, SummarySource::Fallback);
+            lengths.push(outcome.text.len());
+            assert!(outcome.text.len() <= 600);
+            // The summary is re-injected, then more history accumulates.
+            history.push(summary_message(&outcome.text));
+            for i in 0..4 {
+                history.push(msg("assistant", &format!("follow-{i} {}", "b".repeat(300))));
+            }
+        }
+        assert!(
+            lengths.windows(2).all(|pair| pair[1] <= pair[0]),
+            "fallback summary grew across compactions: {lengths:?}"
+        );
+    }
+
+    #[tokio::test]
+    async fn drop_policy_returns_no_summary() {
+        let p = FullCompactProcessor::new(FullCompactProcessorConfig {
+            fallback_policy: FallbackPolicy::Drop,
+            ..no_model_config()
+        })
+        .unwrap();
+        let outcome = p.generate_summary(&[msg("user", "hello")]).await;
+        assert_eq!(outcome.source, SummarySource::None);
+        assert!(outcome.text.is_empty());
+    }
+
+    #[tokio::test]
+    async fn legacy_policy_keeps_pre_p0_output() {
+        let p = FullCompactProcessor::new(FullCompactProcessorConfig {
+            fallback_policy: FallbackPolicy::Legacy,
+            ..no_model_config()
+        })
+        .unwrap();
+        let msgs = vec![msg("user", &"x".repeat(10_000))];
+        let outcome = p.generate_summary(&msgs).await;
+        assert_eq!(outcome.source, SummarySource::Fallback);
+        // No caps in legacy mode.
+        assert!(outcome.text.len() > 8192);
+    }
+
+    // ----- B3a: transient retry -----
+
+    struct FakeInvoker {
+        calls: std::sync::atomic::AtomicUsize,
+        fail_first: usize,
+        fail_status: StatusCode,
+        fail_message: &'static str,
+        times: std::sync::Mutex<Vec<std::time::Instant>>,
+    }
+
+    impl FakeInvoker {
+        fn new(fail_first: usize, fail_status: StatusCode, fail_message: &'static str) -> Arc<Self> {
+            Arc::new(Self {
+                calls: std::sync::atomic::AtomicUsize::new(0),
+                fail_first,
+                fail_status,
+                fail_message,
+                times: std::sync::Mutex::new(Vec::new()),
+            })
+        }
+
+        fn calls(&self) -> usize {
+            self.calls.load(std::sync::atomic::Ordering::SeqCst)
+        }
+    }
+
+    #[async_trait]
+    impl SummaryInvoker for FakeInvoker {
+        async fn invoke_summary(
+            &self,
+            _model: &str,
+            _messages: &[BaseMessage],
+        ) -> Result<AssistantMessage, BaseError> {
+            let call = self
+                .calls
+                .fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+            self.times.lock().unwrap().push(std::time::Instant::now());
+            if call < self.fail_first {
+                Err(build_error(self.fail_status, self.fail_message))
+            } else {
+                Ok(AssistantMessage::new("<summary>LLM summary</summary>"))
+            }
+        }
+    }
+
+    fn retry_config(transient_retries: u32, retry_base_delay_ms: u64) -> FullCompactProcessorConfig {
+        FullCompactProcessorConfig {
+            transient_retries,
+            retry_base_delay_ms,
+            ..no_model_config()
+        }
+    }
+
+    #[test]
+    fn transient_classifier_is_conservative() {
+        let cases = [
+            (StatusCode::ModelCallFailed, "rate limit exceeded 429", true),
+            (StatusCode::ModelCallFailed, "503 service unavailable", true),
+            (StatusCode::ModelCallFailed, "connection reset by peer", true),
+            (StatusCode::ModelCallFailed, "temporary failure", true),
+            (StatusCode::ModelCallFailed, "plain failure", true),
+            (StatusCode::ModelCallFailed, "401 unauthorized", false),
+            (StatusCode::ModelCallFailed, "403 forbidden", false),
+            (StatusCode::ModelCallFailed, "invalid parameter temperature", false),
+            (StatusCode::ModelCallFailed, "context length exceeded", false),
+            (StatusCode::ModelInvokeParamError, "timeout", false),
+            (StatusCode::ModelConfigError, "rate limit 429", false),
+        ];
+        for (status, message, expected) in cases {
+            let error = build_error(status, message);
+            assert_eq!(
+                is_transient_summary_error(&error),
+                expected,
+                "status={status:?} message={message}"
+            );
+        }
+    }
+
+    #[tokio::test]
+    async fn retry_succeeds_after_two_transient_failures_with_three_calls() {
+        let fake = FakeInvoker::new(2, StatusCode::ModelCallFailed, "rate limit 429");
+        let mut p = FullCompactProcessor::new(retry_config(2, 0)).unwrap();
+        p.set_summary_invoker(fake.clone());
+        let outcome = p.generate_summary(&[msg("user", "hello")]).await;
+        assert_eq!(outcome.source, SummarySource::Llm);
+        assert_eq!(outcome.text, "Summary:\nLLM summary");
+        assert_eq!(fake.calls(), 3);
+    }
+
+    #[tokio::test]
+    async fn retry_exhausts_at_three_calls_then_falls_back() {
+        let fake = FakeInvoker::new(usize::MAX, StatusCode::ModelCallFailed, "timed out");
+        let mut p = FullCompactProcessor::new(retry_config(2, 0)).unwrap();
+        p.set_summary_invoker(fake.clone());
+        let outcome = p.generate_summary(&[msg("user", "hello")]).await;
+        assert_eq!(fake.calls(), 3);
+        assert_eq!(outcome.source, SummarySource::Fallback);
+        assert!(outcome.text.starts_with("Summary:\n"));
+    }
+
+    #[tokio::test]
+    async fn non_transient_error_is_not_retried() {
+        let fake = FakeInvoker::new(usize::MAX, StatusCode::ModelInvokeParamError, "bad param");
+        let mut p = FullCompactProcessor::new(retry_config(2, 0)).unwrap();
+        p.set_summary_invoker(fake.clone());
+        let outcome = p.generate_summary(&[msg("user", "hello")]).await;
+        assert_eq!(fake.calls(), 1);
+        assert_eq!(outcome.source, SummarySource::Fallback);
+    }
+
+    #[tokio::test]
+    async fn retry_backoff_is_50_then_100_ms() {
+        let fake = FakeInvoker::new(usize::MAX, StatusCode::ModelCallFailed, "rate limit 429");
+        let mut p = FullCompactProcessor::new(retry_config(2, 50)).unwrap();
+        p.set_summary_invoker(fake.clone());
+        let _ = p.generate_summary(&[msg("user", "hello")]).await;
+        let times = fake.times.lock().unwrap().clone();
+        assert_eq!(times.len(), 3);
+        assert!(times[1].duration_since(times[0]) >= Duration::from_millis(45));
+        assert!(times[2].duration_since(times[1]) >= Duration::from_millis(95));
     }
 
     // ----- build_summary_message / build_session_memory_message -----
