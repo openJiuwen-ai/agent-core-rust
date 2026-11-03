@@ -8,12 +8,15 @@ use crate::context::processor::{base::ProcessorContext, ContextProcessor};
 use crate::tools::tool_info::ToolInfo;
 use std::collections::HashMap;
 
-struct Context<'a> {
-    messages: Vec<BaseMessage>,
-    snapshot: &'a ExecutionSnapshot,
-    budget: &'a RequestBudget,
-    model: &'a str,
-    archives: HashMap<String, Vec<BaseMessage>>,
+/// Processor view shared by the offloader, the terminal full compactor and the
+/// pluggable compression chain. `pub(crate)` so [`super::compression_chain`]
+/// reuses the exact same context/counter semantics instead of duplicating them.
+pub(crate) struct Context<'a> {
+    pub(crate) messages: Vec<BaseMessage>,
+    pub(crate) snapshot: &'a ExecutionSnapshot,
+    pub(crate) budget: &'a RequestBudget,
+    pub(crate) model: &'a str,
+    pub(crate) archives: HashMap<String, Vec<BaseMessage>>,
 }
 impl ProcessorContext for Context<'_> {
     fn messages(&self) -> &[BaseMessage] {
@@ -59,8 +62,9 @@ pub async fn prepare(
     budget: &RequestBudget,
     model: &str,
     config: FullCompactProcessorConfig,
+    chain: &CompressionChainConfig,
 ) -> Result<bool> {
-    prepare_inner(snapshot, tools, budget, model, config, false).await
+    prepare_inner(snapshot, tools, budget, model, config, chain, false).await
 }
 
 /// Explicit compression bypasses the automatic context-window threshold.
@@ -72,7 +76,10 @@ pub(crate) async fn compact(
     model: &str,
     config: FullCompactProcessorConfig,
 ) -> Result<bool> {
-    prepare_inner(snapshot, tools, budget, model, config, true).await
+    // Manual compaction is the terminal full-compact path only; the pluggable
+    // chain never runs here (planning §3.4).
+    let chain = CompressionChainConfig::default();
+    prepare_inner(snapshot, tools, budget, model, config, &chain, true).await
 }
 
 async fn prepare_inner(
@@ -81,6 +88,7 @@ async fn prepare_inner(
     budget: &RequestBudget,
     model: &str,
     mut config: FullCompactProcessorConfig,
+    chain: &CompressionChainConfig,
     manual: bool,
 ) -> Result<bool> {
     let offloaded = if manual {
@@ -88,11 +96,22 @@ async fn prepare_inner(
     } else {
         offload(snapshot, budget, model, &config).await?
     };
+    // Pluggable pre-compaction chain: after offload, before the 4/5 gate.
+    // With `chain.enabled == false` this branch is skipped entirely and the
+    // legacy path below is byte-identical (B0 acceptance 1).
+    let mut changed = offloaded;
+    if !manual && chain.enabled {
+        if let Some(outcome) =
+            CompressionChain::run(snapshot, tools, budget, model, &config, chain).await?
+        {
+            changed |= outcome.changed;
+        }
+    }
     if !manual
         && budget.measure(&snapshot.messages, tools, model)
             <= u64::from(budget.context_tokens) * 4 / 5
     {
-        return Ok(offloaded);
+        return Ok(changed);
     }
     // Automatic compression keeps the active turn verbatim. Explicit
     // compression runs only after completion, so the entire closed history
@@ -119,11 +138,11 @@ async fn prepare_inner(
         .map(|(_, m)| m.clone())
         .collect();
     if prefix.is_empty() {
-        return Ok(offloaded);
+        return Ok(changed);
     }
     for call in prefix.iter().flat_map(|m| m.tool_calls.iter().flatten()) {
         if !prefix.iter().any(|m| m.tool_call_id == call.id) {
-            return Ok(offloaded);
+            return Ok(changed);
         }
     }
     config.messages_to_keep = 0;
@@ -160,7 +179,7 @@ async fn prepare_inner(
                 "context summary generation failed; original history retained",
             ));
         }
-        return Ok(offloaded);
+        return Ok(changed);
     }
     let mut messages: Vec<_> = snapshot.messages[..end]
         .iter()
@@ -193,7 +212,7 @@ async fn prepare_inner(
     }
     // Do not replace a history with an equally large fallback summary.
     if budget.measure(&messages, tools, model) >= budget.measure(&snapshot.messages, tools, model) {
-        return Ok(offloaded);
+        return Ok(changed);
     }
     let handle = uuid::Uuid::new_v4().to_string();
     if !snapshot.compression.is_object() {
@@ -215,7 +234,7 @@ async fn prepare_inner(
         }
     }
     if budget.measure(&messages, tools, model) >= budget.measure(&snapshot.messages, tools, model) {
-        return Ok(offloaded);
+        return Ok(changed);
     }
     snapshot.compression["archives"][&handle] = serde_json::to_value(prefix).unwrap();
     snapshot.compression["latest_archive"] = handle.into();
@@ -333,6 +352,9 @@ mod migrate_tests {
     use super::*;
     use super::budget::ByteTokenCounter;
     use crate::context::processor::compressor::full_compact::FallbackPolicy;
+    use super::compression_chain::{
+        CompressionChainConfig, CompressionLayerConfig, CompressionLayerKind,
+    };
     use crate::models::tool_call::ToolCall;
     use std::sync::Arc;
 
@@ -414,7 +436,8 @@ mod migrate_tests {
             &[],
             &budget,
             "",
-            FullCompactProcessorConfig::default()
+            FullCompactProcessorConfig::default(),
+            &CompressionChainConfig::default()
         )
         .await
         .unwrap());
@@ -460,7 +483,8 @@ mod migrate_tests {
             &[],
             &budget,
             "",
-            FullCompactProcessorConfig::default()
+            FullCompactProcessorConfig::default(),
+            &CompressionChainConfig::default()
         )
         .await
         .unwrap());
@@ -513,10 +537,88 @@ mod migrate_tests {
             reject_fallback_over_budget: true,
             ..Default::default()
         };
-        assert!(!prepare(&mut snapshot, &[], &budget, "", config)
+        assert!(!prepare(&mut snapshot, &[], &budget, "", config, &CompressionChainConfig::default())
             .await
             .unwrap());
         assert_eq!(serde_json::to_value(&snapshot.messages).unwrap(), original);
         assert_eq!(snapshot.compression["fallback_rejected"], "over_budget");
+    }
+
+    async fn disabled_chain_leaves_snapshot_byte_identical_below_threshold() {
+        let temp = Temp::new();
+        let mut snapshot = ExecutionSnapshot::new(&context(&temp.0), vec![]);
+        let msg = |value| -> BaseMessage { serde_json::from_value(value).unwrap() };
+        snapshot.messages = vec![
+            msg(serde_json::json!({"role":"user","content":"hello"})),
+            msg(serde_json::json!({"role":"assistant","content":"world"})),
+        ];
+        let before = serde_json::to_value(&snapshot).unwrap();
+        let budget = RequestBudget {
+            context_tokens: 128_000,
+            output_tokens: 4096,
+            counter: Arc::new(ByteTokenCounter),
+        };
+        let prepared = prepare(
+            &mut snapshot,
+            &[],
+            &budget,
+            "",
+            FullCompactProcessorConfig::default(),
+            &CompressionChainConfig::default(),
+        )
+        .await
+        .unwrap();
+        assert!(!prepared);
+        assert_eq!(serde_json::to_value(&snapshot).unwrap(), before);
+    }
+
+    #[tokio::test]
+    async fn enabled_chain_runs_between_offload_and_full_compact() {
+        let temp = Temp::new();
+        let mut snapshot = ExecutionSnapshot::new(&context(&temp.0), vec![]);
+        let msg = |role: &str, content: String| -> BaseMessage {
+            serde_json::from_value(serde_json::json!({"role":role,"content":content})).unwrap()
+        };
+        let chunk = "historical detail ".repeat(80);
+        for index in 0..3 {
+            snapshot
+                .messages
+                .push(msg("user", format!("Question {index}: {chunk}")));
+            snapshot
+                .messages
+                .push(msg("assistant", format!("Answer {index}: {chunk}")));
+        }
+        let budget = RequestBudget {
+            context_tokens: 12_000,
+            output_tokens: 100,
+            counter: Arc::new(ByteTokenCounter),
+        };
+        let chain = CompressionChainConfig {
+            enabled: true,
+            layers: vec![compression_chain::CompressionLayerConfig {
+                kind: compression_chain::CompressionLayerKind::RoundLevel,
+                enabled: true,
+                trigger_ratio: Some(0.1),
+                keep_recent: None,
+                options: serde_json::Value::Null,
+            }],
+            max_llm_calls_per_prepare: 1,
+            ..Default::default()
+        };
+        let prepared = prepare(
+            &mut snapshot,
+            &[],
+            &budget,
+            "",
+            FullCompactProcessorConfig::default(),
+            &chain,
+        )
+        .await
+        .unwrap();
+        assert!(prepared, "the chain truncation must be applied");
+        assert_eq!(snapshot.messages.len(), 1);
+        assert_eq!(snapshot.compression["processor"], "CompressionChain");
+        assert_eq!(snapshot.compression["chain"]["layers"][0]["kind"], "RoundLevel");
+        assert_eq!(snapshot.compression["chain"]["layers"][0]["changed"], true);
     }
 }
