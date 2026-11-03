@@ -7,11 +7,9 @@ license.workspace = true
 description = "JNI bindings for openjiuwen-core"
 
 [dependencies]
-# 本 crate 为管 log 级别走 `default-features = false`，feature 面**暂钉 `full`**
-# （P1.0，2026-10-13）。P0 起 core 的刀逐个落地，钉住 `full` 可让每次落刀都不破本
-# workspace（`full` 目前仍是空壳、行为等价于旧默认）。P8 定稿后再按各宿主实际需要
-# 收窄为显式档位——见《jiuwen-core-feature切分-方案与计划》§6 P1.0 / P8。
-openjiuwen-core = { path = "../../core", default-features = false, features = ["full"] }
+# 关闭 core 自身的默认 feature，由本 crate 的档位 feature 显式决定 core 能力集合；
+# 这样桌面默认构建和 Android 配置构建都不会意外合并到 core 的默认档位。
+openjiuwen-core = { path = "../../core", default-features = false }
 jni = { workspace = true }
 tokio = { workspace = true }
 tokio-stream = { workspace = true }
@@ -34,12 +32,18 @@ name = "jiuwenrust_jni"
 crate-type = ["cdylib"]
 
 [features]
-# Compile-time log-level ceiling — passthrough to openjiuwen-core (which
-# forwards to log/max_level_*). `default-features = false` on the core dep
-# ensures only ONE level is active; otherwise cargo feature unification would
-# merge e.g. max_level_info + core's default max_level_debug and the more
-# verbose (debug) would win, defeating the ceiling. See openjiuwen-core/Cargo.toml.
-default = ["max_level_debug"]
+# 桌面构建继续默认启用 Full 和 debug 日志上限，保持此前 JNI 的能力与日志行为。
+# Android 构建显式传 --no-default-features，再从 android-build.conf 选择档位和日志上限。
+default = ["max_level_debug", "full"]
+
+# 将 core 的四个预设档位透传为 JNI crate 的 feature，供 Cargo 命令和 Android 配置选择。
+l0 = ["openjiuwen-core/l0"]
+l1 = ["openjiuwen-core/l1"]
+l2 = ["openjiuwen-core/l2"]
+full = ["openjiuwen-core/full"]
+
+# 编译期日志上限与能力档位正交；调用方每次只应选择一个 max_level_* feature。
+# JNI 依赖关闭 core 默认 feature，避免日志 feature 合并后意外提高日志上限。
 max_level_off = ["openjiuwen-core/max_level_off"]
 max_level_error = ["openjiuwen-core/max_level_error"]
 max_level_warn = ["openjiuwen-core/max_level_warn"]
