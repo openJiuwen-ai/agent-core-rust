@@ -14,7 +14,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, OnceLock};
 use uuid::Uuid;
 
-use crate::common::exception::{build_error, BaseError, StatusCode};
+use crate::common::exception::{build_error, build_error_with_params, BaseError, StatusCode};
 use crate::models::chunk::AssistantMessageChunk;
 use crate::models::message::{AssistantMessage, BaseMessage};
 use crate::models::model_request_config::{ModelClientConfig, ModelRequestConfig};
@@ -221,9 +221,15 @@ impl FunctionModelClient {
                         break;
                     }
                     CustomModelEvent::Cancelled { reason } => {
-                        yield Err(build_error(
+                        // Cancellation is terminal by caller intent: retrying
+                        // the same call would contradict the cancel request.
+                        yield Err(build_error_with_params(
                             StatusCode::ModelCallFailed,
                             reason.unwrap_or_else(|| "custom model call cancelled".to_string()),
+                            std::collections::HashMap::from([(
+                                "retriable".to_string(),
+                                serde_json::json!(false),
+                            )]),
                         ));
                         break;
                     }

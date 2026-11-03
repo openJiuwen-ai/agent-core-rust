@@ -16,7 +16,7 @@ use std::sync::Arc;
 use async_trait::async_trait;
 use serde_json::Value;
 
-use crate::common::exception::{build_error, BaseError, StatusCode};
+use crate::common::exception::{build_error, build_error_with_params, BaseError, StatusCode};
 use crate::context::context_utils::{estimate_message_tokens, replace_messages};
 use crate::context::processor::base::{ProcessResult, ProcessorContext};
 use crate::context::processor::{ContextEvent, ContextProcessor};
@@ -741,12 +741,17 @@ impl DialogueCompressor {
                         ),
                     )
                 }),
-            None => Err(build_error(
+            None => Err(build_error_with_params(
                 StatusCode::ModelCallFailed,
                 format!(
                     "{} dialogue compressor model is not configured",
                     self.processor_type()
                 ),
+                // Configuration is missing: retrying cannot create a model.
+                std::collections::HashMap::from([(
+                    "retriable".to_string(),
+                    serde_json::json!(false),
+                )]),
             )),
         }
     }

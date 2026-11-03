@@ -1,7 +1,7 @@
 //! Shared deterministic provider for B/C contract tests. Use with ReactRuntime;
 //! stream exercises the native aggregation path, never returns Unsupported.
 use openjiuwen_core::{
-    common::exception::{build_error, BaseError, StatusCode},
+    common::exception::{build_error_with_params, BaseError, StatusCode},
     models::{AssistantMessage, AssistantMessageChunk, BaseMessage, BaseModelClient},
     tools::ToolInfo,
 };
@@ -35,7 +35,18 @@ impl ScriptedModel {
             .lock()
             .unwrap()
             .pop_front()
-            .ok_or_else(|| build_error(StatusCode::ModelCallFailed, "script exhausted"))
+            // Script exhaustion is deterministic: the script will not grow on a
+            // retry, so keep it explicit-terminal under the W4-B default flip.
+            .ok_or_else(|| {
+                build_error_with_params(
+                    StatusCode::ModelCallFailed,
+                    "script exhausted",
+                    std::collections::HashMap::from([(
+                        "retriable".to_string(),
+                        serde_json::json!(false),
+                    )]),
+                )
+            })
     }
 }
 #[async_trait::async_trait]
