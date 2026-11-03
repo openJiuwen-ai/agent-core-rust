@@ -2,7 +2,7 @@
 use super::budget::RequestBudget;
 use super::*;
 use crate::context::processor::compressor::full_compact::{
-    FullCompactProcessor, FullCompactProcessorConfig,
+    FullCompactProcessor, FullCompactProcessorConfig, SummarySource,
 };
 use crate::context::processor::{base::ProcessorContext, ContextProcessor};
 use crate::tools::tool_info::ToolInfo;
@@ -132,6 +132,10 @@ async fn prepare_inner(
         .context_tokens
         .saturating_sub(budget.output_tokens)
         .max(1);
+    // P0 knobs are read straight from the processor config, so they stay
+    // effective regardless of any chain-level `enabled` switch (B0 wires
+    // `compression_chain.fallback.*` into these fields).
+    let reject_fallback_over_budget = config.reject_fallback_over_budget;
     let mut processor = FullCompactProcessor::new(config).map_err(|_| {
         RuntimeError::new(
             ErrorKind::Provider,
@@ -173,6 +177,20 @@ async fn prepare_inner(
         messages.push(snapshot.messages[user].clone());
     }
     messages.extend_from_slice(&snapshot.messages[end..]);
+    // P0: a fallback summary must actually get the request inside the window.
+    // A fallback that merely shrinks the history but still overflows would
+    // feed the 120004 amplification loop, so refuse it and keep the original
+    // history (LLM summaries keep the old "smaller wins" rule).
+    if reject_fallback_over_budget
+        && processor.last_summary_source() == Some(SummarySource::Fallback)
+        && budget.measure(&messages, tools, model) > u64::from(budget.context_tokens)
+    {
+        if !snapshot.compression.is_object() {
+            snapshot.compression = serde_json::json!({});
+        }
+        snapshot.compression["fallback_rejected"] = "over_budget".into();
+        return Ok(offloaded);
+    }
     // Do not replace a history with an equally large fallback summary.
     if budget.measure(&messages, tools, model) >= budget.measure(&snapshot.messages, tools, model) {
         return Ok(offloaded);
@@ -314,6 +332,7 @@ async fn offload(
 mod migrate_tests {
     use super::*;
     use super::budget::ByteTokenCounter;
+    use crate::context::processor::compressor::full_compact::FallbackPolicy;
     use crate::models::tool_call::ToolCall;
     use std::sync::Arc;
 
@@ -460,5 +479,44 @@ mod migrate_tests {
         let original =
             reload_archive(&snapshot, archives.keys().next().unwrap()).unwrap();
         assert_eq!(original[0].content_str(), "test facts ".repeat(3000));
+    }
+
+    #[tokio::test]
+    async fn fallback_summary_over_budget_is_rejected_and_history_is_kept() {
+        let temp = Temp::new();
+        let mut snapshot = ExecutionSnapshot::new(&context(&temp.0), vec![]);
+        let msg = |role: &str, content: String| -> BaseMessage {
+            serde_json::from_value(serde_json::json!({"role":role,"content":content})).unwrap()
+        };
+        for i in 0..4 {
+            snapshot.messages.push(msg(
+                "user",
+                format!("Question {i}: {}", "historical detail ".repeat(20)),
+            ));
+            snapshot
+                .messages
+                .push(msg("assistant", format!("Answer {i}: durable fact")));
+        }
+        let original = serde_json::to_value(&snapshot.messages).unwrap();
+        let budget = RequestBudget {
+            context_tokens: 2000,
+            output_tokens: 1000,
+            counter: Arc::new(ByteTokenCounter),
+        };
+        let config = FullCompactProcessorConfig {
+            // The bounded fallback shrinks the history but the resulting
+            // request still exceeds the window, so it must not be applied.
+            fallback_policy: FallbackPolicy::Bounded {
+                max_summary_chars: 2000,
+                max_message_chars: 250,
+            },
+            reject_fallback_over_budget: true,
+            ..Default::default()
+        };
+        assert!(!prepare(&mut snapshot, &[], &budget, "", config)
+            .await
+            .unwrap());
+        assert_eq!(serde_json::to_value(&snapshot.messages).unwrap(), original);
+        assert_eq!(snapshot.compression["fallback_rejected"], "over_budget");
     }
 }

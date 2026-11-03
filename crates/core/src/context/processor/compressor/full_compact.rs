@@ -101,6 +101,84 @@ fn read_file_line_count_regex() -> &'static Regex {
 // Config (mirror FullCompactProcessorConfig).
 // ---------------------------------------------------------------------------
 
+/// How the no-LLM fallback summary is built when the LLM is absent, fails, or
+/// returns empty content.
+///
+/// * [`FallbackPolicy::Bounded`] — P0 default: skip earlier summaries and cap
+///   both per-message and total text, so a summary can never swallow / amplify
+///   an earlier summary.
+/// * [`FallbackPolicy::Legacy`] — the pre-P0 behaviour (byte-for-byte rollback
+///   switch).
+/// * [`FallbackPolicy::Drop`] — Python semantics: no fallback, leave the
+///   original history untouched (opt-in).
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub enum FallbackPolicy {
+    /// Bounded fallback with the two truncation limits (bytes).
+    Bounded {
+        #[serde(default = "default_max_summary_chars")]
+        max_summary_chars: u32,
+        #[serde(default = "default_max_message_chars")]
+        max_message_chars: u32,
+    },
+    /// Pre-P0 behaviour, kept for a bit-for-bit rollback.
+    Legacy,
+    /// No fallback: if the LLM summary is unavailable, do not compact.
+    Drop,
+}
+
+fn default_max_summary_chars() -> u32 {
+    8192
+}
+
+fn default_max_message_chars() -> u32 {
+    4096
+}
+
+fn default_skip_existing_summary() -> bool {
+    true
+}
+
+fn default_reject_fallback_over_budget() -> bool {
+    true
+}
+
+impl Default for FallbackPolicy {
+    fn default() -> Self {
+        FallbackPolicy::Bounded {
+            max_summary_chars: default_max_summary_chars(),
+            max_message_chars: default_max_message_chars(),
+        }
+    }
+}
+
+/// Where a [`SummaryOutcome`] came from.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum SummarySource {
+    /// A non-empty summary returned by the LLM.
+    Llm,
+    /// The no-LLM fallback builder.
+    Fallback,
+    /// No summary at all (model-required mode or [`FallbackPolicy::Drop`]).
+    None,
+}
+
+/// Internal result of `generate_summary`: the text plus its provenance, so the
+/// caller can apply stricter acceptance rules to fallback summaries only.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct SummaryOutcome {
+    pub text: String,
+    pub source: SummarySource,
+}
+
+impl SummaryOutcome {
+    fn none() -> Self {
+        Self {
+            text: String::new(),
+            source: SummarySource::None,
+        }
+    }
+}
+
 /// Configuration for [`FullCompactProcessor`]. Mirrors Java
 /// `FullCompactProcessorConfig`.
 #[derive(Debug, Clone, serde::Deserialize)]
@@ -123,6 +201,17 @@ pub struct FullCompactProcessorConfig {
     pub recent_messages_notice: String,
     pub session_memory_marker: String,
     pub session_memory_intro: String,
+    /// P0 fallback policy (independent of `compression_chain.enabled`).
+    #[serde(default)]
+    pub fallback_policy: FallbackPolicy,
+    /// Skip messages already carrying `metadata.context_summary = true` when
+    /// building a bounded fallback summary (P0; forbids summary-of-summary).
+    #[serde(default = "default_skip_existing_summary")]
+    pub skip_existing_summary: bool,
+    /// Reject applying a fallback summary that still exceeds the context
+    /// window (P0; only the fallback path is tightened).
+    #[serde(default = "default_reject_fallback_over_budget")]
+    pub reject_fallback_over_budget: bool,
 }
 
 impl Default for FullCompactProcessorConfig {
@@ -158,6 +247,9 @@ impl Default for FullCompactProcessorConfig {
             recent_messages_notice: FULL_COMPACT_RECENT_MESSAGES_NOTICE.to_string(),
             session_memory_marker: SESSION_MEMORY_BOUNDARY_MARKER.to_string(),
             session_memory_intro: SESSION_MEMORY_SUMMARY_INTRO.to_string(),
+            fallback_policy: FallbackPolicy::default(),
+            skip_existing_summary: default_skip_existing_summary(),
+            reject_fallback_over_budget: default_reject_fallback_over_budget(),
         }
     }
 }
@@ -840,6 +932,31 @@ fn safe_slice_from(text: &str, start: usize) -> String {
     text[s..].to_string()
 }
 
+/// `true` when a message already is a compaction summary (P0 skip predicate).
+fn is_context_summary_message(message: &BaseMessage) -> bool {
+    message
+        .metadata
+        .as_ref()
+        .and_then(|metadata| metadata.get("context_summary"))
+        == Some(&Value::Bool(true))
+}
+
+/// Truncate `text` to at most `max_bytes` **including** `marker`, on a UTF-8
+/// character boundary. The P0 bounded fallback relies on this hard cap.
+fn truncate_with_marker(text: &str, max_bytes: usize, marker: &str) -> String {
+    if text.len() <= max_bytes {
+        return text.to_string();
+    }
+    if max_bytes == 0 {
+        return String::new();
+    }
+    if max_bytes <= marker.len() {
+        return safe_slice_to(marker, max_bytes);
+    }
+    let keep = max_bytes - marker.len();
+    format!("{}{}", safe_slice_to(text, keep), marker)
+}
+
 /// Java's `FullCompactProcessor.apiRound`.
 fn api_round(messages: &[BaseMessage]) -> bool {
     if messages.is_empty() {
@@ -879,6 +996,10 @@ pub struct FullCompactProcessor {
     model: Option<Arc<Model>>,
     require_model_summary: bool,
     model_name: String,
+    fallback_policy: FallbackPolicy,
+    skip_existing_summary: bool,
+    /// Provenance of the most recent summary built by this processor instance.
+    last_summary_source: Option<SummarySource>,
 }
 
 /// Replacement plan built by `build_replacement_messages`.
@@ -911,6 +1032,8 @@ impl FullCompactProcessor {
         let is_session_memory_enabled = config.session_memory_enabled;
         let session_memory_marker = config.session_memory_marker.clone();
         let session_memory_intro = config.session_memory_intro.clone();
+        let fallback_policy = config.fallback_policy.clone();
+        let skip_existing_summary = config.skip_existing_summary;
 
         // Java: `new Model(config.getModelClient(), config.getModel())` when both
         // are non-null; else null. Model::new does I/O (creates a client) and can
@@ -957,7 +1080,15 @@ impl FullCompactProcessor {
             require_model_summary: false,
             model,
             model_name,
+            fallback_policy,
+            skip_existing_summary,
+            last_summary_source: None,
         })
+    }
+
+    /// Provenance of the most recent summary; `None` when no summary was built.
+    pub(crate) fn last_summary_source(&self) -> Option<SummarySource> {
+        self.last_summary_source
     }
 
     /// Explicit compression reports provider failure instead of a fallback transcript.
@@ -1203,14 +1334,14 @@ impl FullCompactProcessor {
     /// need (the no-LLM fallback uses `build_fallback_summary` which is
     /// context-free). Dropping the param avoids holding a non-Send `&dyn
     /// ProcessorContext` across the `model.invoke().await` point.
-    async fn generate_summary(&self, messages: &[BaseMessage]) -> String {
+    async fn generate_summary(&self, messages: &[BaseMessage]) -> SummaryOutcome {
         let model = match self.model.as_ref() {
             Some(m) => m,
             None => {
                 return if self.require_model_summary {
-                    String::new()
+                    SummaryOutcome::none()
                 } else {
-                    self.build_fallback_summary(messages)
+                    self.fallback_outcome(messages)
                 }
             }
         };
@@ -1226,25 +1357,51 @@ impl FullCompactProcessor {
                 if content.is_empty() {
                     log::warn!("[FullCompact] LLM returned empty summary, falling back");
                     return if self.require_model_summary {
-                        String::new()
+                        SummaryOutcome::none()
                     } else {
-                        self.build_fallback_summary(messages)
+                        self.fallback_outcome(messages)
                     };
                 }
-                format_summary(&content)
+                SummaryOutcome {
+                    text: format_summary(&content),
+                    source: SummarySource::Llm,
+                }
             }
             Err(e) => {
                 log::warn!("[FullCompact] LLM summary generation failed: {}", e);
                 if self.require_model_summary {
-                    String::new()
+                    SummaryOutcome::none()
                 } else {
-                    self.build_fallback_summary(messages)
+                    self.fallback_outcome(messages)
                 }
             }
         }
     }
 
+    /// Build the no-LLM fallback according to [`FallbackPolicy`].
+    fn fallback_outcome(&self, messages: &[BaseMessage]) -> SummaryOutcome {
+        match &self.fallback_policy {
+            FallbackPolicy::Drop => SummaryOutcome::none(),
+            FallbackPolicy::Legacy => SummaryOutcome {
+                text: self.build_fallback_summary(messages),
+                source: SummarySource::Fallback,
+            },
+            FallbackPolicy::Bounded {
+                max_summary_chars,
+                max_message_chars,
+            } => SummaryOutcome {
+                text: self.build_bounded_fallback_summary(
+                    messages,
+                    *max_summary_chars,
+                    *max_message_chars,
+                ),
+                source: SummarySource::Fallback,
+            },
+        }
+    }
+
     /// Java's `buildFallbackSummary`: numbered list of the last 20 messages.
+    /// Kept verbatim as the `Legacy` policy (rollback switch).
     fn build_fallback_summary(&self, messages: &[BaseMessage]) -> String {
         let mut lines = Vec::new();
         let size = messages.len() as i64;
@@ -1260,6 +1417,50 @@ impl FullCompactProcessor {
             ));
         }
         format!("Summary:\n{}", lines.join("\n"))
+    }
+
+    /// P0 bounded fallback:
+    /// 1. skip earlier summary messages (`metadata.context_summary == true`),
+    /// 2. cap each message's text at `max_message_chars`,
+    /// 3. cap the whole summary at `max_summary_chars`.
+    ///
+    /// Keeps the `[i] role:` prefix (1-based original index) for debugging.
+    fn build_bounded_fallback_summary(
+        &self,
+        messages: &[BaseMessage],
+        max_summary_chars: u32,
+        max_message_chars: u32,
+    ) -> String {
+        const TRUNCATION_MARKER: &str = "...[TRUNCATED]...";
+        let per_message_cap = max_message_chars as usize;
+        let total_cap = max_summary_chars as usize;
+
+        // Keep the last 20 eligible messages (same window as the legacy path).
+        let mut selected: Vec<(usize, &BaseMessage)> = messages
+            .iter()
+            .enumerate()
+            .filter(|(_, message)| {
+                !(self.skip_existing_summary && is_context_summary_message(message))
+            })
+            .collect();
+        if selected.len() > 20 {
+            selected.drain(..selected.len() - 20);
+        }
+
+        let mut lines = Vec::with_capacity(selected.len());
+        for (index, message) in selected {
+            let text = truncate_with_marker(
+                &message_to_text(message),
+                per_message_cap,
+                TRUNCATION_MARKER,
+            );
+            lines.push(format!("[{}] {}: {}", index + 1, message.role, text));
+        }
+        truncate_with_marker(
+            &format!("Summary:\n{}", lines.join("\n")),
+            total_cap,
+            TRUNCATION_MARKER,
+        )
     }
 
     /// Java's `buildSummaryMessage`.
@@ -1363,7 +1564,7 @@ impl FullCompactProcessor {
 
     /// Java's `buildFullCompactMessages`.
     async fn build_full_compact_messages(
-        &self,
+        &mut self,
         context: &mut dyn ProcessorContext,
         prefix: &[BaseMessage],
         active_messages: &[BaseMessage],
@@ -1377,11 +1578,13 @@ impl FullCompactProcessor {
         if compact_input.is_empty() {
             return None;
         }
-        let summary = self.generate_summary(&compact_input).await;
-        if summary.trim().is_empty() {
+        let outcome = self.generate_summary(&compact_input).await;
+        self.last_summary_source = Some(outcome.source);
+        if outcome.text.trim().is_empty() {
             log::warn!("[FullCompact] full_compact summary generation returned empty content");
             return None;
         }
+        let summary = outcome.text;
         let retained = self.select_messages_to_keep(active_messages);
         let summary_message = user_msg(&self.build_summary_message(&summary, !retained.is_empty()));
         let boundary = system_msg(&format!("{}\nConversation compacted", self.marker));
@@ -1630,10 +1833,11 @@ impl FullCompactProcessor {
 
     /// Java's `buildReplacementMessages`.
     async fn build_replacement_messages(
-        &self,
+        &mut self,
         context: &mut dyn ProcessorContext,
         all_messages: &[BaseMessage],
     ) -> Replacement {
+        self.last_summary_source = None;
         let boundary_index = self.find_last_compaction_boundary_index(all_messages);
         let (prefix, active) =
             self.split_messages_at_compaction_boundary(all_messages, boundary_index);
@@ -2310,9 +2514,10 @@ mod tests {
             msg("assistant", "a2"),
         ];
         let summary = p.generate_summary(&msgs).await;
-        assert!(summary.starts_with("Summary:\n"));
-        assert!(summary.contains("[1] user: q1"));
-        assert!(summary.contains("[4] assistant: a2"));
+        assert_eq!(summary.source, SummarySource::Fallback);
+        assert!(summary.text.starts_with("Summary:\n"));
+        assert!(summary.text.contains("[1] user: q1"));
+        assert!(summary.text.contains("[4] assistant: a2"));
     }
 
     // ----- build_fallback_summary -----
@@ -2326,6 +2531,99 @@ mod tests {
         assert!(summary.starts_with("Summary:\n"));
         assert!(summary.contains("[6] user: u5"));
         assert!(summary.contains("[25] user: u24"));
+    }
+
+    // ----- B4: bounded fallback (P0) -----
+
+    fn bounded_config(max_summary_chars: u32, max_message_chars: u32) -> FullCompactProcessorConfig {
+        FullCompactProcessorConfig {
+            fallback_policy: FallbackPolicy::Bounded {
+                max_summary_chars,
+                max_message_chars,
+            },
+            ..no_model_config()
+        }
+    }
+
+    fn summary_message(content: &str) -> BaseMessage {
+        let mut message = msg("user", content);
+        message.metadata = Some(serde_json::json!({"context_summary": true}));
+        message
+    }
+
+    #[tokio::test]
+    async fn bounded_fallback_skips_old_summary_and_respects_caps() {
+        let p = FullCompactProcessor::new(bounded_config(500, 120)).unwrap();
+        let mut msgs = Vec::new();
+        for i in 0..10 {
+            msgs.push(msg("user", &format!("message-{i} {}", "x".repeat(400))));
+            msgs.push(msg("assistant", &format!("reply-{i} {}", "y".repeat(400))));
+        }
+        // A previous (poisoned) summary inside the last-20 window must never be
+        // re-summarised.
+        msgs.push(summary_message(&format!(
+            "OLD-SUMMARY-SECRET {}",
+            "s".repeat(2000)
+        )));
+        for i in 10..15 {
+            msgs.push(msg("user", &format!("message-{i} {}", "x".repeat(400))));
+            msgs.push(msg("assistant", &format!("reply-{i} {}", "y".repeat(400))));
+        }
+        let outcome = p.generate_summary(&msgs).await;
+        assert_eq!(outcome.source, SummarySource::Fallback);
+        assert!(!outcome.text.contains("OLD-SUMMARY-SECRET"));
+        assert!(outcome.text.len() <= 500, "len={}", outcome.text.len());
+        assert!(outcome.text.contains("...[TRUNCATED]..."));
+    }
+
+    #[tokio::test]
+    async fn bounded_fallback_length_does_not_grow_over_three_compactions() {
+        let p = FullCompactProcessor::new(bounded_config(600, 100)).unwrap();
+        let mut history: Vec<BaseMessage> = (0..8)
+            .map(|i| msg("user", &format!("round0-{i} {}", "a".repeat(300))))
+            .collect();
+        let mut lengths = Vec::new();
+        for _ in 0..3 {
+            let outcome = p.generate_summary(&history).await;
+            assert_eq!(outcome.source, SummarySource::Fallback);
+            lengths.push(outcome.text.len());
+            assert!(outcome.text.len() <= 600);
+            // The summary is re-injected, then more history accumulates.
+            history.push(summary_message(&outcome.text));
+            for i in 0..4 {
+                history.push(msg("assistant", &format!("follow-{i} {}", "b".repeat(300))));
+            }
+        }
+        assert!(
+            lengths.windows(2).all(|pair| pair[1] <= pair[0]),
+            "fallback summary grew across compactions: {lengths:?}"
+        );
+    }
+
+    #[tokio::test]
+    async fn drop_policy_returns_no_summary() {
+        let p = FullCompactProcessor::new(FullCompactProcessorConfig {
+            fallback_policy: FallbackPolicy::Drop,
+            ..no_model_config()
+        })
+        .unwrap();
+        let outcome = p.generate_summary(&[msg("user", "hello")]).await;
+        assert_eq!(outcome.source, SummarySource::None);
+        assert!(outcome.text.is_empty());
+    }
+
+    #[tokio::test]
+    async fn legacy_policy_keeps_pre_p0_output() {
+        let p = FullCompactProcessor::new(FullCompactProcessorConfig {
+            fallback_policy: FallbackPolicy::Legacy,
+            ..no_model_config()
+        })
+        .unwrap();
+        let msgs = vec![msg("user", &"x".repeat(10_000))];
+        let outcome = p.generate_summary(&msgs).await;
+        assert_eq!(outcome.source, SummarySource::Fallback);
+        // No caps in legacy mode.
+        assert!(outcome.text.len() > 8192);
     }
 
     // ----- build_summary_message / build_session_memory_message -----
