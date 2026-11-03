@@ -3,7 +3,7 @@
 #![cfg(feature = "react_agent")]
 
 use std::{
-    collections::BTreeSet,
+    collections::{BTreeSet, HashMap},
     pin::Pin,
     sync::{
         atomic::{AtomicBool, AtomicUsize, Ordering},
@@ -25,7 +25,7 @@ use openjiuwen_core::{
         },
         AgentCard, BaseAgent, ReActAgent,
     },
-    common::exception::{build_error, BaseError, StatusCode},
+    common::exception::{build_error, build_error_with_params, BaseError, StatusCode},
     models::{
         AssistantMessage, AssistantMessageChunk, BaseMessage, BaseModelClient, Model,
         ModelClientConfig, ToolCall,
@@ -703,5 +703,170 @@ async fn state_message_tail_on_replaces_changed_content_at_tail() {
         state.content_str().contains("\"turn\":2"),
         "state message should carry the pass-2 content: {}",
         state.content_str()
+    );
+}
+
+// ── C9（W7 v1-R1-03 / v2-R3-07）：计数器分账与快照 retry 字段 ──
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum ScriptStep {
+    Transport,
+    Empty,
+    Invalid,
+    Done,
+}
+
+#[derive(Clone)]
+struct ScriptModel {
+    calls: Arc<AtomicUsize>,
+    plan: Arc<Vec<ScriptStep>>,
+}
+
+impl ScriptModel {
+    fn response(&self) -> Result<AssistantMessage, BaseError> {
+        let n = self.calls.fetch_add(1, Ordering::SeqCst);
+        match self.plan.get(n).copied().unwrap_or(ScriptStep::Done) {
+            ScriptStep::Transport => Err(build_error_with_params(
+                StatusCode::ModelCallFailed,
+                "transient",
+                HashMap::from([("retriable".into(), true.into())]),
+            )),
+            ScriptStep::Empty => Ok(AssistantMessage::new("")),
+            ScriptStep::Invalid => Ok(AssistantMessage::with_tool_calls(
+                "",
+                vec![ToolCall::new("bad", "write", "{")],
+            )),
+            ScriptStep::Done => Ok(AssistantMessage::new("done")),
+        }
+    }
+}
+
+#[async_trait]
+impl BaseModelClient for ScriptModel {
+    async fn invoke(
+        &self,
+        _: &str,
+        _: &[BaseMessage],
+        _: Option<&[ToolInfo]>,
+    ) -> Result<AssistantMessage, BaseError> {
+        self.response()
+    }
+    fn stream(
+        &self,
+        _: &str,
+        _: &[BaseMessage],
+        _: Option<&[ToolInfo]>,
+    ) -> Pin<Box<dyn Stream<Item = Result<AssistantMessageChunk, BaseError>> + Send>> {
+        Box::pin(futures::stream::iter(vec![self.response().map(|m| {
+            let mut chunk = AssistantMessageChunk::empty();
+            chunk.content = Some(m.content_str());
+            chunk.tool_calls = m.tool_calls;
+            chunk
+        })]))
+    }
+}
+
+async fn run_script(plan: Vec<ScriptStep>, streaming: bool) -> (ExecutionSnapshot, usize) {
+    let context = context();
+    let store = Arc::new(InMemorySessionStore::default());
+    let calls = Arc::new(AtomicUsize::new(0));
+    let plan = Arc::new(plan);
+    let script_calls = calls.clone();
+    let factory: Arc<dyn ReactAgentFactory> = Arc::new(move |ctx: &ToolExecutionContext| {
+        let mut agent = ReActAgent::new(AgentCard::new(&ctx.identity.agent_id, "script", ""));
+        agent.set_llm(Some(Model::with_client(
+            Box::new(ScriptModel {
+                calls: script_calls.clone(),
+                plan: plan.clone(),
+            }),
+            ModelClientConfig::new("OpenAI", "unused", "https://unused.invalid/v1"),
+            None,
+        )));
+        Ok(agent)
+    });
+    let runtime = ReactRuntime::new(
+        context.clone(),
+        store,
+        factory,
+        Arc::new(AllowGate),
+        vec![],
+        vec![],
+        ReactRuntimeConfig {
+            streaming,
+            context_processing: false,
+            ..Default::default()
+        },
+    )
+    .unwrap();
+    let snapshot = runtime
+        .start(context.identity, json!("task"))
+        .await
+        .unwrap();
+    (snapshot, calls.load(Ordering::SeqCst))
+}
+
+use ScriptStep::{Done, Empty, Invalid, Transport};
+
+/// 三本账各自预算，互不挤占：2 次传输错误＋2 次空响应＋最终答案，
+/// 共享单计数器（旧行为，预算 2）会在第 3 次调用即失败。
+#[tokio::test]
+async fn split_retry_budgets_do_not_cannibalize_each_other() {
+    for streaming in [false, true] {
+        let (snapshot, calls) = run_script(
+            vec![Transport, Transport, Empty, Empty, Done],
+            streaming,
+        )
+        .await;
+        assert_eq!(snapshot.state, RunState::Completed, "{:?}", snapshot.react);
+        assert_eq!(calls, 5);
+        assert_eq!(
+            snapshot
+                .outbox
+                .iter()
+                .filter(|event| event.kind == "model_retry_queued")
+                .count(),
+            4
+        );
+    }
+}
+
+/// 耗尽终态在快照中保留各账本计数（旧快照缺字段按 0 兼容由单测覆盖）。
+#[tokio::test]
+async fn retry_buckets_are_observable_in_snapshot_at_exhaustion() {
+    let (transport, calls) = run_script(vec![Transport; 3], false).await;
+    assert_eq!(transport.state, RunState::Failed);
+    assert_eq!(calls, 3);
+    let position = transport.react.as_ref().unwrap();
+    assert_eq!(
+        (
+            position.model_retries,
+            position.feedback_retries,
+            position.repair_retries
+        ),
+        (2, 0, 0)
+    );
+
+    let (feedback, _) = run_script(vec![Empty; 3], false).await;
+    assert_eq!(feedback.state, RunState::Failed);
+    let position = feedback.react.as_ref().unwrap();
+    assert_eq!(
+        (
+            position.model_retries,
+            position.feedback_retries,
+            position.repair_retries
+        ),
+        (0, 2, 0)
+    );
+
+    let (repair, _) = run_script(vec![Invalid; 3], false).await;
+    assert_eq!(repair.state, RunState::Failed);
+    let position = repair.react.as_ref().unwrap();
+    assert_eq!(
+        (
+            position.model_retries,
+            position.feedback_retries,
+            position.repair_retries
+        ),
+        (0, 0, 2)
     );
 }
