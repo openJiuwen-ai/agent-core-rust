@@ -30,6 +30,7 @@ use serde_json::Value;
 use crate::common::exception::{build_error, BaseError, StatusCode};
 use crate::context::context_utils::{estimate_message_tokens, CONTEXT_MESSAGE_ID_KEY};
 use crate::context::processor::base::{ProcessResult, ProcessorContext};
+use crate::context::processor::offloader::message_summary::is_context_overflow_error;
 use crate::context::processor::{ContextEvent, ContextProcessor};
 use crate::context::session_memory::{
     find_last_completed_api_round_end, group_completed_api_rounds,
@@ -152,6 +153,40 @@ fn default_retry_base_delay_ms() -> u64 {
     50
 }
 
+fn default_ladder_ratios() -> Vec<f32> {
+    vec![0.85, 0.65, 0.5]
+}
+
+fn default_ladder_max_attempts() -> u32 {
+    3
+}
+
+/// B3b: context-overflow ladder (planning §4.5).
+///
+/// When a summary call fails with a classified context-window overflow, the
+/// compact input is shrunk to each ratio in turn (a fraction of the original
+/// estimated token count, keeping a tail suffix) and retried. Disabled by
+/// default; when disabled the summary path is unchanged (`8a821c2`).
+#[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize)]
+#[serde(default)]
+pub struct OverflowLadderConfig {
+    pub enabled: bool,
+    /// Fractions of the original compact-input tokens to keep, in order.
+    pub ratios: Vec<f32>,
+    /// Maximum number of shrink-and-retry levels (bounded by `ratios.len()`).
+    pub max_attempts: u32,
+}
+
+impl Default for OverflowLadderConfig {
+    fn default() -> Self {
+        Self {
+            enabled: false,
+            ratios: default_ladder_ratios(),
+            max_attempts: default_ladder_max_attempts(),
+        }
+    }
+}
+
 impl Default for FallbackPolicy {
     fn default() -> Self {
         FallbackPolicy::Bounded {
@@ -178,6 +213,9 @@ pub(crate) enum SummarySource {
 pub(crate) struct SummaryOutcome {
     pub text: String,
     pub source: SummarySource,
+    /// B3b: number of overflow-ladder shrink levels actually attempted (0
+    /// when the ladder is disabled or the first call did not overflow).
+    pub ladder_attempts: u32,
 }
 
 impl SummaryOutcome {
@@ -185,7 +223,55 @@ impl SummaryOutcome {
         Self {
             text: String::new(),
             source: SummarySource::None,
+            ladder_attempts: 0,
         }
+    }
+
+    fn none_with_attempts(ladder_attempts: u32) -> Self {
+        Self {
+            text: String::new(),
+            source: SummarySource::None,
+            ladder_attempts,
+        }
+    }
+}
+
+/// Result of one summary call sequence (B3a retries + B3b ladder levels).
+enum LadderCallResult {
+    /// A summary was returned; `attempts` is the number of shrink levels used.
+    Ok {
+        assistant: AssistantMessage,
+        attempts: u32,
+    },
+    /// The ladder was enabled but could not recover from the overflow: every
+    /// level failed (or no smaller input was possible). Abandon compaction and
+    /// keep the original text.
+    Exhausted { attempts: u32 },
+    /// Pre-B3b failure semantics (non-overflow error or ladder disabled).
+    Failed(BaseError),
+}
+
+/// B3b: pure span calculation. Given per-message token estimates, return the
+/// index of the first retained message so that the retained tail suffix fits
+/// `budget_tokens`. Always keeps at least one message.
+pub(crate) fn ladder_tail_start(tokens: &[u32], budget_tokens: u64) -> usize {
+    if tokens.is_empty() {
+        return 0;
+    }
+    let mut used = 0u64;
+    let mut start = tokens.len();
+    for index in (0..tokens.len()).rev() {
+        let tokens_here = u64::from(tokens[index]);
+        if used.saturating_add(tokens_here) > budget_tokens {
+            break;
+        }
+        used += tokens_here;
+        start = index;
+    }
+    if start == tokens.len() {
+        tokens.len() - 1
+    } else {
+        start
     }
 }
 
@@ -228,6 +314,9 @@ pub struct FullCompactProcessorConfig {
     /// Base backoff for retry n: `base * 2^n` ms (50ms, 100ms, ...).
     #[serde(default = "default_retry_base_delay_ms")]
     pub retry_base_delay_ms: u64,
+    /// B3b overflow ladder (disabled by default).
+    #[serde(default)]
+    pub overflow_ladder: OverflowLadderConfig,
 }
 
 impl Default for FullCompactProcessorConfig {
@@ -268,6 +357,7 @@ impl Default for FullCompactProcessorConfig {
             reject_fallback_over_budget: default_reject_fallback_over_budget(),
             transient_retries: default_transient_retries(),
             retry_base_delay_ms: default_retry_base_delay_ms(),
+            overflow_ladder: OverflowLadderConfig::default(),
         }
     }
 }
@@ -1119,6 +1209,8 @@ pub struct FullCompactProcessor {
     retry_base_delay_ms: u64,
     /// Provenance of the most recent summary built by this processor instance.
     last_summary_source: Option<SummarySource>,
+    /// B3b: overflow-ladder levels attempted by the most recent summary.
+    last_ladder_attempts: u32,
 }
 
 /// Replacement plan built by `build_replacement_messages`.
@@ -1209,6 +1301,7 @@ impl FullCompactProcessor {
             transient_retries,
             retry_base_delay_ms,
             last_summary_source: None,
+            last_ladder_attempts: 0,
         })
     }
 
@@ -1221,6 +1314,11 @@ impl FullCompactProcessor {
     /// Provenance of the most recent summary; `None` when no summary was built.
     pub(crate) fn last_summary_source(&self) -> Option<SummarySource> {
         self.last_summary_source
+    }
+
+    /// B3b: overflow-ladder levels attempted by the most recent summary.
+    pub(crate) fn last_ladder_attempts(&self) -> u32 {
+        self.last_ladder_attempts
     }
 
     /// Explicit compression reports provider failure instead of a fallback transcript.
@@ -1477,30 +1575,41 @@ impl FullCompactProcessor {
                 }
             }
         };
-        let prompt_messages = vec![
-            system_msg(BASE_COMPACT_PROMPT),
-            user_msg(&serialize_messages(messages)),
-        ];
-        let assistant = self
-            .invoke_summary_with_retries(invoker, &prompt_messages)
-            .await;
-        match assistant {
-            Ok(a) => {
-                let content = a.content_str().trim().to_string();
+        match self.invoke_summary_with_ladder(invoker, messages).await {
+            LadderCallResult::Ok {
+                assistant,
+                attempts,
+            } => {
+                let content = assistant.content_str().trim().to_string();
                 if content.is_empty() {
                     log::warn!("[FullCompact] LLM returned empty summary, falling back");
                     return if self.require_model_summary {
                         SummaryOutcome::none()
                     } else {
-                        self.fallback_outcome(messages)
+                        SummaryOutcome {
+                            ladder_attempts: attempts,
+                            ..self.fallback_outcome(messages)
+                        }
                     };
                 }
                 SummaryOutcome {
                     text: format_summary(&content),
                     source: SummarySource::Llm,
+                    ladder_attempts: attempts,
                 }
             }
-            Err(e) => {
+            LadderCallResult::Exhausted { attempts } => {
+                // B3b: the ladder is opt-in. When it is exhausted we must not
+                // silently fall back to a possibly-overflowing summary: abandon
+                // compaction and keep the original history (py semantics).
+                log::warn!(
+                    "[FullCompact] overflow ladder exhausted after {} shrink attempt(s); \
+                     abandoning compaction and keeping original history",
+                    attempts
+                );
+                SummaryOutcome::none_with_attempts(attempts)
+            }
+            LadderCallResult::Failed(e) => {
                 log::warn!("[FullCompact] LLM summary generation failed: {}", e);
                 if self.require_model_summary {
                     SummaryOutcome::none()
@@ -1511,17 +1620,147 @@ impl FullCompactProcessor {
         }
     }
 
+    /// B3b: run the summary call, and when it fails with a classified
+    /// context-window overflow, shrink the compact input by each configured
+    /// ratio (0.85/0.65/0.5 by default) and retry. B3a transient retries still
+    /// apply inside each level, but the total number of LLM calls is bounded by
+    /// [`Self::summary_call_budget`] so the two mechanisms cannot multiply.
+    async fn invoke_summary_with_ladder(
+        &self,
+        invoker: &Arc<dyn SummaryInvoker>,
+        messages: &[BaseMessage],
+    ) -> LadderCallResult {
+        let ladder = &self.config.overflow_ladder;
+        let max_levels = if ladder.enabled {
+            ladder
+                .max_attempts
+                .min(ladder.ratios.len() as u32) as usize
+        } else {
+            0
+        };
+        let base_tokens: Vec<u32> = messages.iter().map(estimate_message_tokens).collect();
+        let mut current = messages.to_vec();
+        let mut remaining_calls = self.summary_call_budget();
+        let mut attempts = 0u32;
+        let mut next_ratio = 0usize;
+
+        loop {
+            if remaining_calls == 0 {
+                // Budget exhausted before a call could be made. If any shrink
+                // level already ran, that is an abandonment; otherwise this is
+                // the pre-B3b failure path.
+                return if attempts > 0 {
+                    LadderCallResult::Exhausted { attempts }
+                } else {
+                    LadderCallResult::Failed(build_error(
+                        StatusCode::ModelCallFailed,
+                        "summary call budget exhausted",
+                    ))
+                };
+            }
+            let prompt_messages = vec![
+                system_msg(BASE_COMPACT_PROMPT),
+                user_msg(&serialize_messages(&current)),
+            ];
+            match self
+                .invoke_summary_with_retries(invoker, &prompt_messages, &mut remaining_calls)
+                .await
+            {
+                Ok(assistant) => return LadderCallResult::Ok { assistant, attempts },
+                Err(error) => {
+                    if !ladder.enabled || !is_context_overflow_error(&error) {
+                        return LadderCallResult::Failed(error);
+                    }
+                    log::warn!(
+                        "[FullCompact] summary context overflow after {} shrink attempt(s): {}",
+                        attempts,
+                        error
+                    );
+                    // Find the next ratio that actually shrinks the input.
+                    let mut shrunk: Option<Vec<BaseMessage>> = None;
+                    while next_ratio < max_levels {
+                        let ratio = ladder.ratios[next_ratio];
+                        next_ratio += 1;
+                        if !(ratio > 0.0 && ratio < 1.0) {
+                            continue;
+                        }
+                        let candidate = self.shrink_compact_input(messages, &base_tokens, ratio);
+                        if candidate.len() < current.len() {
+                            shrunk = Some(candidate);
+                            break;
+                        }
+                    }
+                    match shrunk {
+                        Some(candidate) => {
+                            current = candidate;
+                            attempts = attempts.saturating_add(1);
+                        }
+                        None => {
+                            // No smaller input available (e.g. a single
+                            // message): the ladder is enabled but cannot make
+                            // progress, so abandon compaction and keep the
+                            // original history instead of falling back.
+                            return LadderCallResult::Exhausted { attempts };
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    /// B3b: shrink `messages` to the tail suffix whose estimated tokens fit
+    /// `ratio × total`. Ratios are relative to the original compact input, so
+    /// levels are absolute fractions (0.85, 0.65, 0.5), not compounding.
+    fn shrink_compact_input(
+        &self,
+        messages: &[BaseMessage],
+        token_estimates: &[u32],
+        ratio: f32,
+    ) -> Vec<BaseMessage> {
+        let total: u64 = token_estimates.iter().map(|t| u64::from(*t)).sum();
+        let budget = (total as f64 * f64::from(ratio)).ceil() as u64;
+        let start = ladder_tail_start(token_estimates, budget);
+        let start = self.adjust_start_index_for_tool_pairs(messages, start);
+        messages[start..].to_vec()
+    }
+
+    /// B3b + B3a: hard upper bound on LLM calls for one `generate_summary`.
+    /// With the ladder disabled this is exactly `transient_retries + 1`
+    /// (unchanged from B3a).
+    fn summary_call_budget(&self) -> u32 {
+        let ladder = &self.config.overflow_ladder;
+        let ladder_levels = if ladder.enabled {
+            ladder.max_attempts.min(ladder.ratios.len() as u32)
+        } else {
+            0
+        };
+        self.transient_retries
+            .saturating_add(1)
+            .saturating_add(ladder_levels)
+    }
+
     /// B3a: call the summary LLM with a small, conservative transient retry
     /// loop. At most `transient_retries` retries (default 2), backing off
-    /// `retry_base_delay_ms * 2^n` (50ms, 100ms, ...).
+    /// `retry_base_delay_ms * 2^n` (50ms, 100ms, ...). `remaining_calls` is the
+    /// shared budget across all overflow-ladder levels.
     async fn invoke_summary_with_retries(
         &self,
         invoker: &Arc<dyn SummaryInvoker>,
         prompt_messages: &[BaseMessage],
+        remaining_calls: &mut u32,
     ) -> Result<AssistantMessage, BaseError> {
         let attempts = self.transient_retries.saturating_add(1);
         let mut last_error: Option<BaseError> = None;
         for attempt in 0..attempts {
+            if *remaining_calls == 0 {
+                return Err(last_error.unwrap_or_else(|| {
+                    build_error(
+                        StatusCode::ModelCallFailed,
+                        "summary call budget exhausted",
+                    )
+                }));
+            }
+            *remaining_calls = remaining_calls.saturating_sub(1);
             match invoker
                 .invoke_summary(&self.model_name, prompt_messages)
                 .await
@@ -1560,6 +1799,7 @@ impl FullCompactProcessor {
             FallbackPolicy::Legacy => SummaryOutcome {
                 text: self.build_fallback_summary(messages),
                 source: SummarySource::Fallback,
+                ladder_attempts: 0,
             },
             FallbackPolicy::Bounded {
                 max_summary_chars,
@@ -1571,6 +1811,7 @@ impl FullCompactProcessor {
                     *max_message_chars,
                 ),
                 source: SummarySource::Fallback,
+                ladder_attempts: 0,
             },
         }
     }
@@ -1755,6 +1996,7 @@ impl FullCompactProcessor {
         }
         let outcome = self.generate_summary(&compact_input).await;
         self.last_summary_source = Some(outcome.source);
+        self.last_ladder_attempts = outcome.ladder_attempts;
         if outcome.text.trim().is_empty() {
             log::warn!("[FullCompact] full_compact summary generation returned empty content");
             return None;
@@ -2013,6 +2255,7 @@ impl FullCompactProcessor {
         all_messages: &[BaseMessage],
     ) -> Replacement {
         self.last_summary_source = None;
+        self.last_ladder_attempts = 0;
         let boundary_index = self.find_last_compaction_boundary_index(all_messages);
         let (prefix, active) =
             self.split_messages_at_compaction_boundary(all_messages, boundary_index);
@@ -2921,6 +3164,164 @@ mod tests {
         assert_eq!(times.len(), 3);
         assert!(times[1].duration_since(times[0]) >= Duration::from_millis(45));
         assert!(times[2].duration_since(times[1]) >= Duration::from_millis(95));
+    }
+
+    // ----- B3b: overflow ladder -----
+
+    fn ladder_config(max_attempts: u32, transient_retries: u32) -> FullCompactProcessorConfig {
+        FullCompactProcessorConfig {
+            trigger_total_tokens: 1,
+            compression_call_max_tokens: 100_000,
+            messages_to_keep: 10,
+            session_memory_enabled: false,
+            transient_retries,
+            retry_base_delay_ms: 0,
+            overflow_ladder: OverflowLadderConfig {
+                enabled: true,
+                ratios: vec![0.85, 0.65, 0.5],
+                max_attempts,
+            },
+            ..no_model_config()
+        }
+    }
+
+    /// Eight alternating messages with ~100 estimated tokens each (600 bytes
+    /// of content). At 0.85/0.65/0.5 of 800 tokens the tail keeps 6/5/4
+    /// messages respectively, so each level makes real progress.
+    fn ladder_messages() -> Vec<BaseMessage> {
+        (0..8)
+            .map(|index| {
+                let role = if index % 2 == 0 { "user" } else { "assistant" };
+                msg(role, &format!("{}{}", index, "x".repeat(299)))
+            })
+            .collect()
+    }
+
+    #[test]
+    fn ladder_default_config_is_disabled() {
+        let config = FullCompactProcessorConfig::default();
+        assert!(!config.overflow_ladder.enabled);
+        assert_eq!(config.overflow_ladder.ratios, vec![0.85, 0.65, 0.5]);
+        assert_eq!(config.overflow_ladder.max_attempts, 3);
+        assert_eq!(config.transient_retries, 2);
+        assert_eq!(config.retry_base_delay_ms, 50);
+    }
+
+    #[test]
+    fn ladder_tail_start_keeps_expected_spans() {
+        let tokens = vec![100, 100, 100, 100, 100];
+        // 0.85 / 0.65 / 0.5 of 500 tokens -> keep 4 / 3 / 2 messages.
+        assert_eq!(ladder_tail_start(&tokens, 425), 1);
+        assert_eq!(ladder_tail_start(&tokens, 325), 2);
+        assert_eq!(ladder_tail_start(&tokens, 250), 3);
+        // Even a zero budget keeps at least the last message.
+        assert_eq!(ladder_tail_start(&tokens, 0), 4);
+        assert_eq!(ladder_tail_start(&[], 10), 0);
+    }
+
+    #[test]
+    fn ladder_overflow_classifier_is_shared_with_offloader() {
+        let overflow = build_error(
+            StatusCode::ModelCallFailed,
+            "This model's maximum context length is exceeded",
+        );
+        assert!(is_context_overflow_error(&overflow));
+        let transient = build_error(StatusCode::ModelCallFailed, "rate limit exceeded 429");
+        assert!(!is_context_overflow_error(&transient));
+    }
+
+    #[tokio::test]
+    async fn ladder_gives_up_after_three_levels_and_keeps_original_messages() {
+        let mut p = FullCompactProcessor::new(ladder_config(3, 2)).unwrap();
+        let fake = FakeInvoker::new(
+            usize::MAX,
+            StatusCode::ModelCallFailed,
+            "context length exceeded",
+        );
+        p.set_summary_invoker(fake.clone());
+        let messages = ladder_messages();
+        let original = messages.clone();
+        let mut ctx = MockCtx { messages };
+
+        let result = p.on_add_messages(&mut ctx, Vec::new()).await;
+
+        // Abandon compaction: no event, original history untouched.
+        assert!(result.event.is_none());
+        assert_eq!(ctx.messages, original);
+        assert_eq!(p.last_ladder_attempts(), 3);
+        assert_eq!(p.last_summary_source(), Some(SummarySource::None));
+        // One call per level (overflow is not transient), level 0 plus three
+        // shrink levels. The B3a+B3b call budget (2 + 1 + 3 = 6) is respected.
+        assert_eq!(fake.calls(), 4);
+        assert!(fake.calls() as u32 <= p.summary_call_budget());
+        assert_eq!(p.summary_call_budget(), 6);
+    }
+
+    #[tokio::test]
+    async fn ladder_success_after_first_shrink_records_attempts() {
+        let mut p = FullCompactProcessor::new(ladder_config(3, 0)).unwrap();
+        let fake = FakeInvoker::new(
+            1,
+            StatusCode::ModelCallFailed,
+            "context length exceeded",
+        );
+        p.set_summary_invoker(fake.clone());
+        let messages = ladder_messages();
+
+        let outcome = p.generate_summary(&messages).await;
+
+        assert_eq!(outcome.source, SummarySource::Llm);
+        assert_eq!(outcome.ladder_attempts, 1);
+        assert_eq!(fake.calls(), 2);
+    }
+
+    #[tokio::test]
+    async fn ladder_disabled_keeps_pre_b3b_fallback_semantics() {
+        // Defaults: ladder disabled, bounded fallback enabled.
+        let mut p = FullCompactProcessor::new(FullCompactProcessorConfig {
+            retry_base_delay_ms: 0,
+            ..no_model_config()
+        })
+        .unwrap();
+        let fake = FakeInvoker::new(
+            usize::MAX,
+            StatusCode::ModelCallFailed,
+            "context length exceeded",
+        );
+        p.set_summary_invoker(fake.clone());
+
+        let outcome = p.generate_summary(&[msg("user", "hello")]).await;
+
+        // Pre-B3b: a failed LLM call falls back to a bounded summary; the
+        // overflow keyword is not treated as transient, so exactly one call.
+        assert_eq!(outcome.source, SummarySource::Fallback);
+        assert!(!outcome.text.is_empty());
+        assert_eq!(outcome.ladder_attempts, 0);
+        assert_eq!(fake.calls(), 1);
+    }
+
+    #[tokio::test]
+    async fn ladder_disabled_keeps_pre_b3b_output_byte_identical() {
+        // Same fake + same input as the fallback test above; the produced text
+        // must match the bounded fallback builder exactly (no B3b drift).
+        let messages = ladder_messages();
+        let expected = {
+            let p = FullCompactProcessor::new(no_model_config()).unwrap();
+            p.build_bounded_fallback_summary(&messages, 8192, 4096)
+        };
+        let mut p = FullCompactProcessor::new(FullCompactProcessorConfig {
+            retry_base_delay_ms: 0,
+            ..no_model_config()
+        })
+        .unwrap();
+        let fake = FakeInvoker::new(
+            usize::MAX,
+            StatusCode::ModelCallFailed,
+            "context length exceeded",
+        );
+        p.set_summary_invoker(fake.clone());
+        let outcome = p.generate_summary(&messages).await;
+        assert_eq!(outcome.text, expected);
     }
 
     // ----- build_summary_message / build_session_memory_message -----

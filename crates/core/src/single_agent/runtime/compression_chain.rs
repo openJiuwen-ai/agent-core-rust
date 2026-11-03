@@ -157,13 +157,16 @@ pub struct RuleCompressionConfig {
     pub enabled: bool,
 }
 
-/// Overflow-ladder settings (B3b). Declared for host configuration; the ladder
-/// itself is not executed by the chain in B1a.
+/// Overflow-ladder settings (B3b). Host configuration surface; the ladder is
+/// consumed by the terminal `FullCompactProcessor` failure path, not by the
+/// chain executor, and is independent of `enabled` above.
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
 #[serde(default)]
 pub struct OverflowLadderConfig {
     pub enabled: bool,
     pub ratios: Vec<f32>,
+    /// Maximum shrink-and-retry levels (bounded by `ratios.len()`).
+    pub max_attempts: u32,
     pub transient_retries: u32,
     pub retry_base_delay_ms: u64,
 }
@@ -173,6 +176,7 @@ impl Default for OverflowLadderConfig {
         Self {
             enabled: false,
             ratios: default_ladder_ratios(),
+            max_attempts: 3,
             transient_retries: default_transient_retries(),
             retry_base_delay_ms: 50,
         }
@@ -703,6 +707,7 @@ mod tests {
         assert!(!config.rule_compression.enabled);
         assert!(!config.overflow_ladder.enabled);
         assert_eq!(config.overflow_ladder.ratios, vec![0.85, 0.65, 0.5]);
+        assert_eq!(config.overflow_ladder.max_attempts, 3);
         assert_eq!(config.overflow_ladder.transient_retries, 2);
         assert_eq!(
             config.fallback,
@@ -732,7 +737,7 @@ mod tests {
                     {"kind": "RoundLevel", "enabled": false, "trigger_ratio": 0.8, "keep_recent": 4}
                 ],
                 "rule_compression": {"enabled": false},
-                "overflow_ladder": {"enabled": false, "ratios": [0.85, 0.65, 0.5], "transient_retries": 2},
+                "overflow_ladder": {"enabled": false, "ratios": [0.85, 0.65, 0.5], "max_attempts": 3, "transient_retries": 2},
                 "fallback": {"Bounded": {"max_summary_chars": 8192, "max_message_chars": 4096}},
                 "reject_fallback_over_budget": true
             }

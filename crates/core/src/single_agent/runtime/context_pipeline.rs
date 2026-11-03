@@ -82,6 +82,22 @@ pub(crate) async fn compact(
     prepare_inner(snapshot, tools, budget, model, config, &chain, true).await
 }
 
+/// Copy the host-facing B3b ladder settings into the terminal processor config.
+/// Only the ladder surface is authoritative here; when the ladder is disabled
+/// the processor keeps its own defaults (byte-identical legacy path).
+fn apply_overflow_ladder_config(
+    config: &mut FullCompactProcessorConfig,
+    ladder: &super::compression_chain::OverflowLadderConfig,
+) {
+    config.overflow_ladder.enabled = ladder.enabled;
+    if ladder.enabled {
+        config.overflow_ladder.ratios = ladder.ratios.clone();
+        config.overflow_ladder.max_attempts = ladder.max_attempts;
+        config.transient_retries = ladder.transient_retries;
+        config.retry_base_delay_ms = ladder.retry_base_delay_ms;
+    }
+}
+
 async fn prepare_inner(
     snapshot: &mut ExecutionSnapshot,
     tools: &[ToolInfo],
@@ -151,6 +167,12 @@ async fn prepare_inner(
         .context_tokens
         .saturating_sub(budget.output_tokens)
         .max(1);
+    // B3b: the overflow ladder is a FullCompact failure-path repair. It is
+    // configured on the chain surface but stays independent of
+    // `chain.enabled` (same rule as the P0 knobs).
+    if !manual {
+        apply_overflow_ladder_config(&mut config, &chain.overflow_ladder);
+    }
     // P0 knobs are read straight from the processor config, so they stay
     // effective regardless of any chain-level `enabled` switch (B0 wires
     // `compression_chain.fallback.*` into these fields).
@@ -172,6 +194,17 @@ async fn prepare_inner(
         archives: HashMap::new(),
     };
     let result = processor.on_add_messages(&mut context, Vec::new()).await;
+    // B3b telemetry: record ladder attempts whether the ladder succeeded or was
+    // exhausted (exhaustion abandons compaction and keeps the original text).
+    let ladder_attempts = processor.last_ladder_attempts();
+    let produced_messages = std::mem::take(&mut context.messages);
+    drop(context);
+    if ladder_attempts > 0 {
+        if !snapshot.compression.is_object() {
+            snapshot.compression = serde_json::json!({});
+        }
+        snapshot.compression["ladder_attempts"] = ladder_attempts.into();
+    }
     if result.event.is_none() {
         if manual {
             return Err(RuntimeError::new(
@@ -186,7 +219,7 @@ async fn prepare_inner(
         .filter(|m| m.role == "system")
         .cloned()
         .collect();
-    for mut message in context.messages {
+    for mut message in produced_messages {
         if message.role == "user" {
             message.metadata = Some(serde_json::json!({"context_summary":true}));
         }
@@ -620,5 +653,38 @@ mod migrate_tests {
         assert_eq!(snapshot.compression["processor"], "CompressionChain");
         assert_eq!(snapshot.compression["chain"]["layers"][0]["kind"], "RoundLevel");
         assert_eq!(snapshot.compression["chain"]["layers"][0]["changed"], true);
+    }
+
+    #[test]
+    fn overflow_ladder_config_is_applied_independently_of_chain_switch() {
+        let mut config = FullCompactProcessorConfig::default();
+        // `chain.enabled = false` must not disable the failure-path ladder.
+        let ladder = compression_chain::OverflowLadderConfig {
+            enabled: true,
+            ratios: vec![0.9, 0.4],
+            max_attempts: 2,
+            transient_retries: 1,
+            retry_base_delay_ms: 7,
+        };
+        apply_overflow_ladder_config(&mut config, &ladder);
+        assert!(config.overflow_ladder.enabled);
+        assert_eq!(config.overflow_ladder.ratios, vec![0.9, 0.4]);
+        assert_eq!(config.overflow_ladder.max_attempts, 2);
+        assert_eq!(config.transient_retries, 1);
+        assert_eq!(config.retry_base_delay_ms, 7);
+    }
+
+    #[test]
+    fn disabled_overflow_ladder_leaves_processor_config_untouched() {
+        let mut config = FullCompactProcessorConfig::default();
+        let before = config.clone();
+        apply_overflow_ladder_config(
+            &mut config,
+            &compression_chain::OverflowLadderConfig::default(),
+        );
+        assert!(!config.overflow_ladder.enabled);
+        assert_eq!(config.overflow_ladder.ratios, before.overflow_ladder.ratios);
+        assert_eq!(config.transient_retries, before.transient_retries);
+        assert_eq!(config.retry_base_delay_ms, before.retry_base_delay_ms);
     }
 }
