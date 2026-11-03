@@ -55,12 +55,6 @@ root=$(CDPATH= cd -- "$crate/../../.." && pwd)
 . "$here/build-config.sh"
 load_android_build_config "$here/android-build.conf"
 
-# JNI 暂不支持精简 core 档位；在打包前拦截，避免交付功能不完整的 AAR。
-if [ "$android_core_profile" != full ]; then
-    echo "assemble-aar.sh: JNI does not support the '$android_core_profile' core profile yet" >&2
-    exit 2
-fi
-
 skip_native=
 skip_java=
 for arg in "$@"; do

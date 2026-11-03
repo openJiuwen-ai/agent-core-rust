@@ -33,14 +33,9 @@ root=$(CDPATH= cd -- "$here/../../.." && pwd)
 . "$here/scripts/android/build-config.sh"
 load_android_build_config "$here/scripts/android/android-build.conf"
 
-# JNI 目前还没有按 L0/L1/L2 裁掉对应模块，因此仅允许 Full，避免生成不完整构建。
-if [ "$android_core_profile" != full ]; then
-    echo "build-android.sh: JNI does not support the '$android_core_profile' core profile yet" >&2
-    exit 2
-fi
-
-# core_profile 选择 core 能力集合；cargo_profile 选择优化方式，也决定 Cargo 的输出目录。
-echo "build-android.sh: core profile=$android_core_profile, Cargo profile=$android_cargo_profile"
+# core_profile 选择 core 能力集合；log_feature 独立选择编译期日志上限；
+# cargo_profile 选择优化方式并决定 Cargo 输出目录。
+echo "build-android.sh: core profile=$android_core_profile, log feature=$android_log_feature, Cargo profile=$android_cargo_profile"
 
 # 优先使用用户指定的 NDK；未指定时使用文档约定的默认安装位置。
 ndk=${ANDROID_NDK_HOME:-$HOME/Android/Sdk/ndk/r28c}
@@ -145,9 +140,13 @@ EOF
     echo "build-android.sh: generated $config_file"
 fi
 
-# 使用配置指定的 Cargo profile 构建 arm64 Android 动态库，附加参数继续传给 Cargo。
-# 产物位于 target/aarch64-linux-android/<cargo_profile>/，供 AAR 脚本读取。
+# Android 构建关闭 JNI 默认 feature，避免默认 Full 覆盖配置档位；随后显式启用所选档位
+# 和唯一日志上限。附加参数继续传给 Cargo，产物位于对应 profile 目录供 AAR 脚本读取。
+# `--features "$android_core_profile,$android_log_feature"` 会启用 JNI 档位和日志 feature；
+# JNI Cargo 清单再将档位 feature 转发给 openjiuwen-core。
 exec cargo \
     --config "$config_arg" \
     build -p openjiuwen-jni --target aarch64-linux-android \
-    --profile "$android_cargo_profile" "$@"
+    --profile "$android_cargo_profile" \
+    --no-default-features \
+    --features "$android_core_profile,$android_log_feature" "$@"
