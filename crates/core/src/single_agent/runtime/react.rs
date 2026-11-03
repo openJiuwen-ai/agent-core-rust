@@ -77,6 +77,9 @@ pub struct ReactRuntimeConfig {
     /// while its content is unchanged. `false` (default) keeps the pre-switch
     /// head-inserted behavior byte-identical.
     pub state_message_tail: bool,
+    /// Pluggable compression chain (B0/B1a). Default `enabled = false`, i.e.
+    /// the pre-existing context pipeline is byte-identical.
+    pub compression_chain: CompressionChainConfig,
 }
 impl ReactRuntimeConfig {
     /// Choose a real BPE tokenizer matching the agent's configured model name.
@@ -131,6 +134,7 @@ impl Default for ReactRuntimeConfig {
             max_feedback_retries: 2,
             max_repair_retries: 2,
             state_message_tail: false,
+            compression_chain: CompressionChainConfig::default(),
             lease_ttl: Duration::from_secs(30),
             budget: RequestBudget {
                 context_tokens: 128000,
@@ -582,7 +586,7 @@ impl ReactRuntime {
                         self.save(store.as_ref(), &mut s, "cancelled")?;
                         return Ok(s);
                     },
-                    result = agent.durable_prepare_context(&mut s, &schemas, &self.config.budget) => match result {
+                    result = agent.durable_prepare_context(&mut s, &schemas, &self.config.budget, &self.config.compression_chain) => match result {
                         Ok(prepared) => prepared,
                         Err(error) => {
                             s.state = if error.kind == ErrorKind::RecoveryRequired { RunState::RecoveryRequired } else { RunState::Failed };

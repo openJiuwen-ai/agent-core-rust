@@ -934,6 +934,7 @@ impl ReActAgent {
         snapshot: &mut crate::single_agent::runtime::ExecutionSnapshot,
         tools: &[ToolInfo],
         budget: &crate::single_agent::runtime::budget::RequestBudget,
+        chain: &crate::single_agent::runtime::compression_chain::CompressionChainConfig,
     ) -> crate::single_agent::runtime::Result<bool> {
         crate::single_agent::runtime::context_pipeline::prepare(
             snapshot,
@@ -945,6 +946,7 @@ impl ReActAgent {
                 model_client: self.config.model_client_config.clone(),
                 ..Default::default()
             },
+            chain,
         )
         .await
     }

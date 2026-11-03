@@ -1,5 +1,6 @@
 //! Shared execution contracts. This module does not implement a second model loop.
 pub mod budget;
+pub mod compression_chain;
 pub mod context_pipeline;
 pub mod executor;
 pub mod lease;
@@ -9,6 +10,7 @@ pub mod store;
 // 与 `store` 面上的 `kv/sqlite.rs` / `db/sqlite.rs` 同进同出。
 #[cfg(feature = "store-sqlite")]
 pub mod store_sqlite;
+pub use compression_chain::{CompressionChain, CompressionChainConfig};
 use crate::models::{message::BaseMessage, tool_call::ToolCall};
 use async_trait::async_trait;
 use serde::{Deserialize, Serialize};
