@@ -72,10 +72,12 @@ pub struct CompressionChainConfig {
     pub rule_compression: RuleCompressionConfig,
     /// Reserved for B3b overflow ladder (default disabled, not executed here).
     pub overflow_ladder: OverflowLadderConfig,
-    /// P0 fallback policy carried for the FullCompact failure path. This module
-    /// does not consume it; the context pipeline (B4/A-line) owns enforcement.
+    /// P0 fallback policy for the FullCompact failure path. This module does
+    /// not consume it; [`super::context_pipeline::prepare`] maps it onto
+    /// `FullCompactProcessorConfig` before the processor is built (A0004 C-01).
     pub fallback: FallbackPolicy,
-    /// P0: reject a fallback summary that is still over budget.
+    /// P0: reject a fallback summary that is still over budget. Mapped by the
+    /// context pipeline exactly like [`Self::fallback`].
     pub reject_fallback_over_budget: bool,
 }
 
@@ -89,8 +91,9 @@ impl Default for CompressionChainConfig {
             rule_compression: RuleCompressionConfig::default(),
             overflow_ladder: OverflowLadderConfig::default(),
             fallback: FallbackPolicy::default(),
-            // P0 value (planning §5.2); inert on this branch — the B-line chain
-            // never applies it, B4 owns the FullCompact failure-path wiring.
+            // P0 value (planning §5.2); the chain executor itself stays inert,
+            // the context pipeline maps this onto the FullCompact failure path
+            // (A0004 C-01).
             reject_fallback_over_budget: true,
         }
     }

@@ -56,6 +56,13 @@ pub fn reload_archive(snapshot: &ExecutionSnapshot, handle: &str) -> Result<Vec<
         .map_err(|_| RuntimeError::new(ErrorKind::Storage, "invalid context archive"))
 }
 
+/// Prepare the context for the next model step.
+///
+/// `deadline` is the caller-owned run deadline (A0004 C-05): when it expires
+/// while compression is still running, preparation returns
+/// [`ErrorKind::Deadline`] instead of running past the run's wall clock. The
+/// pipeline never invents its own deadline; `None` keeps the previous
+/// unbounded behaviour for callers without one.
 pub async fn prepare(
     snapshot: &mut ExecutionSnapshot,
     tools: &[ToolInfo],
@@ -63,8 +70,9 @@ pub async fn prepare(
     model: &str,
     config: FullCompactProcessorConfig,
     chain: &CompressionChainConfig,
+    deadline: Option<tokio::time::Instant>,
 ) -> Result<bool> {
-    prepare_inner(snapshot, tools, budget, model, config, chain, false).await
+    prepare_inner(snapshot, tools, budget, model, config, chain, false, deadline).await
 }
 
 /// Explicit compression bypasses the automatic context-window threshold.
@@ -79,7 +87,20 @@ pub(crate) async fn compact(
     // Manual compaction is the terminal full-compact path only; the pluggable
     // chain never runs here (planning §3.4).
     let chain = CompressionChainConfig::default();
-    prepare_inner(snapshot, tools, budget, model, config, &chain, true).await
+    prepare_inner(snapshot, tools, budget, model, config, &chain, true, None).await
+}
+
+/// Wire the host-facing B0 fallback knobs into the terminal processor (B4).
+/// Both knobs live on the chain surface for historical reasons but are enforced
+/// by [`FullCompactProcessor`]; without this mapping `Legacy`/`Drop` rollback
+/// was unreachable from product configuration (A0004 C-01). The chain defaults
+/// are the P0 defaults, so hosts that never touch them are unaffected.
+fn apply_p0_fallback_config(
+    config: &mut FullCompactProcessorConfig,
+    chain: &CompressionChainConfig,
+) {
+    config.fallback_policy = chain.fallback.clone();
+    config.reject_fallback_over_budget = chain.reject_fallback_over_budget;
 }
 
 /// Copy the host-facing B3b ladder settings into the terminal processor config.
@@ -98,7 +119,35 @@ fn apply_overflow_ladder_config(
     }
 }
 
+/// Enforce the caller-owned run deadline around the whole compression pass.
+/// The offload / chain / full-compact calls each own their own model client and
+/// retry budget, so without this wrapper one prepare could outlive the run
+/// deadline by minutes (A0004 C-05). `None` is the previous unbounded path.
 async fn prepare_inner(
+    snapshot: &mut ExecutionSnapshot,
+    tools: &[ToolInfo],
+    budget: &RequestBudget,
+    model: &str,
+    config: FullCompactProcessorConfig,
+    chain: &CompressionChainConfig,
+    manual: bool,
+    deadline: Option<tokio::time::Instant>,
+) -> Result<bool> {
+    let work = prepare_inner_work(snapshot, tools, budget, model, config, chain, manual);
+    match deadline {
+        Some(deadline) => tokio::select! {
+            biased;
+            _ = tokio::time::sleep_until(deadline) => Err(RuntimeError::new(
+                ErrorKind::Deadline,
+                "context preparation exceeded the run deadline",
+            )),
+            result = work => result,
+        },
+        None => work.await,
+    }
+}
+
+async fn prepare_inner_work(
     snapshot: &mut ExecutionSnapshot,
     tools: &[ToolInfo],
     budget: &RequestBudget,
@@ -172,10 +221,13 @@ async fn prepare_inner(
     // `chain.enabled` (same rule as the P0 knobs).
     if !manual {
         apply_overflow_ladder_config(&mut config, &chain.overflow_ladder);
+        // P0 knobs are read straight from the processor config and stay
+        // effective regardless of any chain-level `enabled` switch. Map the B0
+        // host surface onto them before construction so `Legacy`/`Drop`
+        // rollback is reachable (A0004 C-01). Manual compaction keeps its own
+        // processor config: it intentionally ignores the chain surface.
+        apply_p0_fallback_config(&mut config, chain);
     }
-    // P0 knobs are read straight from the processor config, so they stay
-    // effective regardless of any chain-level `enabled` switch (B0 wires
-    // `compression_chain.fallback.*` into these fields).
     let reject_fallback_over_budget = config.reject_fallback_over_budget;
     let mut processor = FullCompactProcessor::new(config).map_err(|_| {
         RuntimeError::new(
@@ -470,7 +522,8 @@ mod migrate_tests {
             &budget,
             "",
             FullCompactProcessorConfig::default(),
-            &CompressionChainConfig::default()
+            &CompressionChainConfig::default(),
+            None,
         )
         .await
         .unwrap());
@@ -517,7 +570,8 @@ mod migrate_tests {
             &budget,
             "",
             FullCompactProcessorConfig::default(),
-            &CompressionChainConfig::default()
+            &CompressionChainConfig::default(),
+            None,
         )
         .await
         .unwrap());
@@ -570,9 +624,17 @@ mod migrate_tests {
             reject_fallback_over_budget: true,
             ..Default::default()
         };
-        assert!(!prepare(&mut snapshot, &[], &budget, "", config, &CompressionChainConfig::default())
-            .await
-            .unwrap());
+        assert!(!prepare(
+            &mut snapshot,
+            &[],
+            &budget,
+            "",
+            config,
+            &CompressionChainConfig::default(),
+            None,
+        )
+        .await
+        .unwrap());
         assert_eq!(serde_json::to_value(&snapshot.messages).unwrap(), original);
         assert_eq!(snapshot.compression["fallback_rejected"], "over_budget");
     }
@@ -598,6 +660,7 @@ mod migrate_tests {
             "",
             FullCompactProcessorConfig::default(),
             &CompressionChainConfig::default(),
+            None,
         )
         .await
         .unwrap();
@@ -645,6 +708,7 @@ mod migrate_tests {
             "",
             FullCompactProcessorConfig::default(),
             &chain,
+            None,
         )
         .await
         .unwrap();
@@ -686,5 +750,64 @@ mod migrate_tests {
         assert_eq!(config.overflow_ladder.ratios, before.overflow_ladder.ratios);
         assert_eq!(config.transient_retries, before.transient_retries);
         assert_eq!(config.retry_base_delay_ms, before.retry_base_delay_ms);
+    }
+
+    /// A0004 C-01: the B4 rollback knobs are reachable from the chain surface.
+    /// `Legacy`/`Drop`/`reject=false` must survive the mapping into the
+    /// processor config, and an untouched chain must leave P0 defaults alone.
+    #[test]
+    fn chain_fallback_config_reaches_processor_config() {
+        let mut config = FullCompactProcessorConfig::default();
+        apply_p0_fallback_config(&mut config, &CompressionChainConfig::default());
+        assert_eq!(config.fallback_policy, FallbackPolicy::Bounded {
+            max_summary_chars: 8192,
+            max_message_chars: 4096,
+        });
+        assert!(config.reject_fallback_over_budget);
+
+        let legacy = CompressionChainConfig {
+            fallback: FallbackPolicy::Legacy,
+            reject_fallback_over_budget: false,
+            ..Default::default()
+        };
+        apply_p0_fallback_config(&mut config, &legacy);
+        assert_eq!(config.fallback_policy, FallbackPolicy::Legacy);
+        assert!(!config.reject_fallback_over_budget);
+
+        let drop = CompressionChainConfig {
+            fallback: FallbackPolicy::Drop,
+            ..Default::default()
+        };
+        apply_p0_fallback_config(&mut config, &drop);
+        assert_eq!(config.fallback_policy, FallbackPolicy::Drop);
+    }
+
+    /// A0004 C-05: the caller-owned run deadline cancels a prepare that would
+    /// otherwise run unbounded.
+    #[tokio::test]
+    async fn prepare_returns_deadline_error_when_run_deadline_expired() {
+        let temp = Temp::new();
+        let mut snapshot = ExecutionSnapshot::new(&context(&temp.0), vec![]);
+        snapshot.messages.push(
+            serde_json::from_value(serde_json::json!({"role":"user","content":"hello"})).unwrap(),
+        );
+        let budget = RequestBudget {
+            context_tokens: 128_000,
+            output_tokens: 4096,
+            counter: Arc::new(ByteTokenCounter),
+        };
+        let expired = tokio::time::Instant::now() - std::time::Duration::from_millis(1);
+        let error = prepare(
+            &mut snapshot,
+            &[],
+            &budget,
+            "",
+            FullCompactProcessorConfig::default(),
+            &CompressionChainConfig::default(),
+            Some(expired),
+        )
+        .await
+        .expect_err("an expired run deadline must stop context preparation");
+        assert_eq!(error.kind, ErrorKind::Deadline, "{error}");
     }
 }
