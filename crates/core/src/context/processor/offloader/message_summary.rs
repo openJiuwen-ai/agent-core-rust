@@ -41,10 +41,22 @@ pub const TRUNCATED_MARKER: &str = "...[TRUNCATED]...";
 
 /// Substrings (lower-cased) that mark an LLM error as a context-window
 /// overflow, so we retry with a shorter payload instead of failing.
-/// Mirrors Java `CONTEXT_OVERFLOW_KEYWORDS`. `pub(crate)` so the B3b overflow
-/// ladder in `full_compact` reuses the exact same classification.
-pub(crate) const CONTEXT_OVERFLOW_KEYWORDS: [&str; 6] = [
+///
+/// **Single source of truth (A0004 C-02)**: this is the only overflow keyword
+/// set in the crate. The B3b ladder (`full_compact::is_context_overflow_error`
+/// import) and the B3a transient classifier
+/// (`full_compact::is_transient_summary_error`) must both classify through it,
+/// so an overflow error is never "transient" and always "overflow".
+///
+/// Rust extends Java's `CONTEXT_OVERFLOW_KEYWORDS` with the two spellings that
+/// the B3a non-retryable list used to carry separately (`context_length`,
+/// `context overflow`); keeping them here closes the C-02 gap where a
+/// `context overflow` message failed B3a retries but silently skipped the
+/// ladder.
+pub(crate) const CONTEXT_OVERFLOW_KEYWORDS: &[&str] = &[
     "context length",
+    "context_length",
+    "context overflow",
     "token limit",
     "too long",
     "exceeds",
@@ -175,6 +187,10 @@ pub struct MessageSummaryOffloader {
     /// `ModelRequestConfig.modelName`; the Java host injects the client and
     /// this name selects the actual model).
     model_name: String,
+    /// C-05: number of LLM invocations performed by this offloader instance
+    /// (adaptive compression attempts + precise-step summaries). Read by the
+    /// pipeline for the per-run compression ledger.
+    llm_calls: std::sync::atomic::AtomicU32,
 }
 
 impl MessageSummaryOffloader {
@@ -196,7 +212,13 @@ impl MessageSummaryOffloader {
             offloader,
             model,
             model_name,
+            llm_calls: std::sync::atomic::AtomicU32::new(0),
         })
+    }
+
+    /// C-05: LLM invocations performed by this offloader instance.
+    pub fn llm_calls(&self) -> u32 {
+        self.llm_calls.load(std::sync::atomic::Ordering::Relaxed)
     }
 
     /// Reference to the underlying base offloader (used by tests / callers
@@ -411,6 +433,8 @@ impl MessageSummaryOffloader {
             reasoning_content: None,
             metadata: None,
         }];
+        self.llm_calls
+            .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
         let response = match model.invoke(&self.model_name, &prompt_msgs, None).await {
             Ok(r) => r,
             Err(e) => {
@@ -488,6 +512,8 @@ impl MessageSummaryOffloader {
                 reasoning_content: None,
                 metadata: None,
             }];
+            self.llm_calls
+                .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
             let response = model.invoke(&self.model_name, &prompt_msgs, None).await;
             match response {
                 Ok(response) => {
