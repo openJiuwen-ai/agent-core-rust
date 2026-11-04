@@ -935,6 +935,7 @@ impl ReActAgent {
         tools: &[ToolInfo],
         budget: &crate::single_agent::runtime::budget::RequestBudget,
         chain: &crate::single_agent::runtime::compression_chain::CompressionChainConfig,
+        deadline: Option<tokio::time::Instant>,
     ) -> crate::single_agent::runtime::Result<bool> {
         crate::single_agent::runtime::context_pipeline::prepare(
             snapshot,
@@ -947,6 +948,7 @@ impl ReActAgent {
                 ..Default::default()
             },
             chain,
+            deadline,
         )
         .await
     }

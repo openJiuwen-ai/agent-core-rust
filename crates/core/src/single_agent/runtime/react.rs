@@ -18,6 +18,17 @@ fn model_retry_backoff(retry: u32) -> Duration {
     Duration::from_millis(backoff + jitter_ms())
 }
 
+/// A `select!` branch for the caller-owned run deadline. `None` never fires.
+/// Each select needs its own future, hence a constructor instead of one value.
+fn run_deadline(deadline: Option<tokio::time::Instant>) -> impl std::future::Future<Output = ()> {
+    async move {
+        match deadline {
+            Some(deadline) => tokio::time::sleep_until(deadline).await,
+            None => std::future::pending::<()>().await,
+        }
+    }
+}
+
 /// Additive jitter without a rand dependency: std seeds every `RandomState`
 /// with per-instance randomness, so a fresh hasher's empty-state finish is
 /// effectively random per call.
@@ -53,8 +64,6 @@ where
 pub const RETRY_ATTEMPT_WALL_SECS: u64 = 360;
 /// 循环层退避封顶（C10 `model_retry_backoff` 上限 60s）。
 pub const RETRY_BACKOFF_CAP_SECS: u64 = 60;
-/// run 级死线缺省余量（W6 失配案例按 3600s run 死线标定）。
-pub const DEFAULT_RUN_DEADLINE_MARGIN_SECS: u64 = 3600;
 
 #[derive(Clone)]
 pub struct ReactRuntimeConfig {
@@ -112,6 +121,10 @@ impl ReactRuntimeConfig {
 
     /// 标定约束（W6 v2-R2-03 A2）：各账本最坏墙 ≤ run 级死线余量。
     /// 返回 `Some(说明)` 表示超限；调用方据以告警或拒绝配置。
+    ///
+    /// `run_deadline_margin` 由执行器按真实 run 死线传入（A0004 C-04）。
+    /// 本 crate 不再内置 bench 反解的缺省常量：预算配置不以探针的执行参数
+    /// 为约束。
     pub fn retry_calibration_violation(&self, run_deadline_margin: Duration) -> Option<String> {
         let worst = self.retry_worst_case_wall_secs();
         let margin = run_deadline_margin.as_secs();
@@ -556,12 +569,7 @@ impl ReactRuntime {
                 }
             }
             self.factory.refresh_model(&self.context, &mut agent)?;
-            let deadline = async {
-                match self.context.deadline {
-                    Some(d) => tokio::time::sleep_until(d).await,
-                    None => std::future::pending::<()>().await,
-                }
-            };
+            let model_deadline = run_deadline(self.context.deadline);
             let schemas: Vec<_> = self
                 .schemas
                 .iter()
@@ -586,8 +594,20 @@ impl ReactRuntime {
                         self.save(store.as_ref(), &mut s, "cancelled")?;
                         return Ok(s);
                     },
-                    result = agent.durable_prepare_context(&mut s, &schemas, &self.config.budget, &self.config.compression_chain) => match result {
+                    // C-05: compression (offload/summary/chain) shares the same
+                    // run deadline as the model step instead of running past it.
+                    _ = run_deadline(self.context.deadline) => {
+                        s.state = RunState::Cancelled;
+                        self.save(store.as_ref(), &mut s, "cancelled")?;
+                        return Ok(s);
+                    },
+                    result = agent.durable_prepare_context(&mut s, &schemas, &self.config.budget, &self.config.compression_chain, self.context.deadline) => match result {
                         Ok(prepared) => prepared,
+                        Err(error) if error.kind == ErrorKind::Deadline => {
+                            s.state = RunState::Cancelled;
+                            self.save(store.as_ref(), &mut s, "cancelled")?;
+                            return Ok(s);
+                        }
                         Err(error) => {
                             s.state = if error.kind == ErrorKind::RecoveryRequired { RunState::RecoveryRequired } else { RunState::Failed };
                             s.react.as_mut().unwrap().output = Some(serde_json::json!({"error":error}));
@@ -625,7 +645,7 @@ impl ReactRuntime {
             let response = tokio::select! {
                 biased;
                 _=self.context.cancel.cancelled()=>None,
-                _=deadline=>None,
+                _=model_deadline=>None,
                 r=agent.durable_model_step(&mut s,&schemas,self.config.streaming,&self.config.budget,Some(&text_sink))=>Some(r),
             };
             s.react.as_mut().unwrap().model_in_flight = false;
@@ -1182,6 +1202,11 @@ impl AgentRuntime for ReactRuntime {
 mod retry_backoff_tests {
     use super::*;
 
+    /// Test-only stand-in for a run deadline margin. The production constant
+    /// was a bench-derived value (W6 3600s) and is gone (A0004 C-04): callers
+    /// that know the real run deadline pass their own margin.
+    const TEST_RUN_DEADLINE_MARGIN_SECS: u64 = 3600;
+
     /// C10 (W6 第 2 单 v2-R1-01 方案 A)：base×2^retry 攀升、封顶 60s、带抖动。
     #[test]
     fn model_retry_backoff_climbs_and_caps() {
@@ -1207,7 +1232,7 @@ mod retry_backoff_tests {
         assert_eq!(config.retry_worst_case_wall_secs(), 6 * 420);
         assert_eq!(
             config.retry_calibration_violation(Duration::from_secs(
-                DEFAULT_RUN_DEADLINE_MARGIN_SECS
+                TEST_RUN_DEADLINE_MARGIN_SECS
             )),
             None
         );
@@ -1219,7 +1244,7 @@ mod retry_backoff_tests {
         let mut config = ReactRuntimeConfig::default();
         config.max_model_retries = 10;
         let violation = config
-            .retry_calibration_violation(Duration::from_secs(DEFAULT_RUN_DEADLINE_MARGIN_SECS))
+            .retry_calibration_violation(Duration::from_secs(TEST_RUN_DEADLINE_MARGIN_SECS))
             .expect("10+2+2 attempts × 420s must exceed 3600s");
         assert!(violation.contains("exceeds"), "{violation}");
         assert!(violation.contains("3600"), "{violation}");
