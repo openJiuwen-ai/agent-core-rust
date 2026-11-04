@@ -9,6 +9,26 @@
 //! `enabled = false`, so [`CompressionChain::run`] returns `None` without
 //! constructing any processor and the pre-existing pipeline stays byte-for-byte
 //! identical (B0 acceptance 1 / B1a acceptance 1).
+//!
+//! **A0004 C-07 (pinned state message)**: the durable ReAct loop injects the
+//! product-state channel as a `role = "system"` message carrying
+//! `metadata.coding_context_state = true` (C7). That message is not dialogue
+//! history — it is a deterministic state channel and must survive every layer
+//! byte-for-byte. The executor therefore splits pinned messages out of the
+//! layer input and restores them after the layer output (same spirit as the
+//! existing tool-pair integrity check, which cannot see them).
+//!
+//! **A0004 遗留#10 (config ownership)**: `CompressionChainConfig` is the host
+//! surface for two different consumers. Fields are kept on this one struct for
+//! a single deserialisation target, but ownership is explicit:
+//! - *chain-owned* (`enabled`, `layers`, `target_ratio`,
+//!   `max_llm_calls_per_prepare`, `rule_compression`): consumed only by
+//!   [`CompressionChain::run`];
+//! - *FullCompact-owned* (`overflow_ladder`, `transient_retries`,
+//!   `retry_base_delay_ms`, `fallback`, `reject_fallback_over_budget`):
+//!   consumed by [`super::context_pipeline`] and mapped onto
+//!   `FullCompactProcessorConfig`. They stay effective when `chain.enabled`
+//!   is `false`; `manual` compaction intentionally ignores them.
 
 use super::budget::RequestBudget;
 use super::context_pipeline::Context;
@@ -265,8 +285,19 @@ impl CompressionChain {
         let mut llm_calls = 0u32;
         let mut stop_reason = ChainStopReason::LayersExhausted;
 
+        // A0004 C-07: number of pinned state messages seen by this prepare.
+        // Telemetry only when present, so the no-state path keeps its shape.
+        let pinned_total = messages
+            .iter()
+            .filter(|message| is_coding_context_state_message(message))
+            .count();
+
         for layer in config.layers.iter().filter(|layer| layer.enabled) {
-            let tokens_before = budget.counter.count_messages(&messages, model);
+            // C-07: the state channel is not history. Every layer gets the
+            // non-pinned view; the exact pinned bytes are restored afterwards.
+            let full_before = messages.clone();
+            let (layer_input, pins) = split_state_pins(full_before.clone());
+            let tokens_before = budget.counter.count_messages(&full_before, model);
             let kind = layer.kind;
 
             if budget.measure(&messages, tools, model) <= target {
@@ -296,12 +327,13 @@ impl CompressionChain {
             };
 
             let started = Instant::now();
-            let len_before = messages.len();
+            let len_before = full_before.len();
 
             // The processor view borrows the snapshot immutably. All snapshot
-            // mutation is deferred until after the loop.
+            // mutation is deferred until after the loop. `layer_input` excludes
+            // pinned state messages (C-07).
             let mut ctx = Context {
-                messages: messages.clone(),
+                messages: layer_input.clone(),
                 snapshot: &*snapshot,
                 budget,
                 model,
@@ -328,11 +360,16 @@ impl CompressionChain {
                     }
                 }
                 if candidate != before {
-                    if tool_pairs_intact(&candidate) {
+                    // C-07: put the exact pinned state messages back before
+                    // the integrity check. A layer may drop them (they are not
+                    // in its input) or return a rewritten copy; both are
+                    // overridden by the byte-for-byte originals.
+                    let candidate = restore_state_pins(candidate, &pins);
+                    if candidate != full_before && tool_pairs_intact(&candidate) {
                         messages = candidate;
                         layer_changed = true;
                         changed_any = true;
-                    } else {
+                    } else if candidate != full_before {
                         rejected = Some("tool_pair_incomplete".to_string());
                     }
                 }
@@ -397,6 +434,11 @@ impl CompressionChain {
             "terminal": if still_over_target { "FullCompact" } else { "target_reached" },
             "layers": &outcomes,
         });
+        // C-07 observation: present only when a pinned state message existed,
+        // so the no-state chain telemetry keeps its pre-A0004 shape.
+        if pinned_total > 0 {
+            snapshot.compression["chain"]["pinned_state_messages"] = pinned_total.into();
+        }
         if changed_any {
             snapshot.compression["processor"] = "CompressionChain".into();
             snapshot.messages = messages;
@@ -573,6 +615,56 @@ fn build_processor(
         // Declared for forward compatibility; B1a does not wire these layers.
         CompressionLayerKind::SessionMemory | CompressionLayerKind::MicroCompact => None,
     }
+}
+
+/// A0004 C-07: the durable ReAct loop marks the product-state channel with
+/// `metadata.coding_context_state = true` (see
+/// [`crate::single_agent::runtime::react`] C7 insertion). Such a message is a
+/// deterministic state channel, not dialogue history, and must never be
+/// summarised, truncated or moved by a chain layer.
+pub(crate) fn is_coding_context_state_message(message: &BaseMessage) -> bool {
+    message
+        .metadata
+        .as_ref()
+        .is_some_and(|metadata| metadata.get("coding_context_state") == Some(&Value::Bool(true)))
+}
+
+/// Split the working message list into (layer-visible history, pinned state
+/// messages). Each pin keeps its index in the original list so it can be put
+/// back at the same relative position (head stays head, tail stays tail).
+fn split_state_pins(
+    messages: Vec<BaseMessage>,
+) -> (Vec<BaseMessage>, Vec<(usize, BaseMessage)>) {
+    let mut history = Vec::with_capacity(messages.len());
+    let mut pins = Vec::new();
+    for (index, message) in messages.into_iter().enumerate() {
+        if is_coding_context_state_message(&message) {
+            pins.push((index, message));
+        } else {
+            history.push(message);
+        }
+    }
+    (history, pins)
+}
+
+/// Put the exact pinned messages back into a layer output. Any state message
+/// the layer produced itself is discarded first, so the result always carries
+/// the original bytes exactly once. Indices are clamped to the (possibly
+/// shorter) candidate list: a pin that used to sit after compressed history
+/// lands at the tail, which is what C7's tail layout expects.
+fn restore_state_pins(
+    mut candidate: Vec<BaseMessage>,
+    pins: &[(usize, BaseMessage)],
+) -> Vec<BaseMessage> {
+    if pins.is_empty() {
+        return candidate;
+    }
+    candidate.retain(|message| !is_coding_context_state_message(message));
+    for (index, message) in pins {
+        let at = (*index).min(candidate.len());
+        candidate.insert(at, message.clone());
+    }
+    candidate
 }
 
 /// Tool-pair integrity: every `tool_calls[].id` has a matching `tool_call_id`
@@ -752,6 +844,138 @@ mod tests {
             message("user", &format!("Question 1: {chunk}")),
             message("assistant", &format!("Answer 1: {chunk}")),
         ]
+    }
+
+    /// A0004 C-07: the exact shape the durable loop injects for C7.
+    fn state_message(content: &str) -> BaseMessage {
+        let mut message = message("system", content);
+        message.metadata = Some(serde_json::json!({"coding_context_state": true}));
+        message
+    }
+
+    fn pinned_state(messages: &[BaseMessage]) -> Vec<BaseMessage> {
+        messages
+            .iter()
+            .filter(|message| is_coding_context_state_message(message))
+            .cloned()
+            .collect()
+    }
+
+    fn chain_with(kind: CompressionLayerKind) -> CompressionChainConfig {
+        CompressionChainConfig {
+            enabled: true,
+            layers: vec![layer(kind, Some(0.1))],
+            target_ratio: 0.7,
+            max_llm_calls_per_prepare: 8,
+            ..Default::default()
+        }
+    }
+
+    /// C-07 acceptance: Dialogue / CurrentRound / RoundLevel all keep the
+    /// pinned state message byte-for-byte. RoundLevel actually rewrites the
+    /// history here (no model -> deterministic truncation), which is the case
+    /// that used to swallow the state message.
+    #[tokio::test]
+    async fn no_chain_layer_swallows_the_pinned_state_message() {
+        for kind in [
+            CompressionLayerKind::Dialogue,
+            CompressionLayerKind::CurrentRound,
+            CompressionLayerKind::RoundLevel,
+        ] {
+            let state = state_message("Current task state and project rules: {\"todo\":1}");
+            let mut messages = big_history();
+            messages.push(state.clone());
+            let mut snapshot = snapshot(messages);
+            let outcome = CompressionChain::run(
+                &mut snapshot,
+                &[],
+                &budget(1000),
+                "",
+                &full_config(false),
+                &chain_with(kind),
+            )
+            .await
+            .unwrap()
+            .expect("enabled chain returns an outcome");
+
+            assert!(outcome.layers[0].triggered, "{kind:?} must trigger");
+            let states = pinned_state(&snapshot.messages);
+            assert_eq!(states.len(), 1, "{kind:?} must keep exactly one state message");
+            assert_eq!(states[0], state, "{kind:?} must keep the exact bytes");
+            assert_eq!(
+                snapshot.messages.last(),
+                Some(&state),
+                "{kind:?} must leave the tail-anchored state message at the tail"
+            );
+            assert_eq!(
+                snapshot.compression["chain"]["pinned_state_messages"], 1,
+                "{kind:?} must expose the pin count in telemetry"
+            );
+        }
+    }
+
+    /// C-07: head-anchored state messages (the default C7 layout) stay at the
+    /// head even when the layer rewrites the rest of the history.
+    #[tokio::test]
+    async fn head_anchored_state_message_stays_at_the_head() {
+        let state = state_message("Current task state and project rules: {\"todo\":2}");
+        let mut messages = vec![state.clone()];
+        messages.extend(big_history());
+        let mut snapshot = snapshot(messages);
+        CompressionChain::run(
+            &mut snapshot,
+            &[],
+            &budget(1000),
+            "",
+            &full_config(false),
+            &chain_with(CompressionLayerKind::RoundLevel),
+        )
+        .await
+        .unwrap()
+        .expect("enabled chain returns an outcome");
+        assert_eq!(snapshot.messages.first(), Some(&state));
+        assert_eq!(pinned_state(&snapshot.messages), vec![state]);
+    }
+
+    /// C-07 helper-level coverage for the three layer output shapes:
+    /// a dialogue replacement that dropped the state message, a current-round
+    /// list holding a stale copy, and a round-level truncation that rewrote it.
+    /// All must be normalised back to the original pinned bytes, once.
+    #[test]
+    fn restore_state_pins_normalises_every_layer_output_shape() {
+        let state = state_message("state-original");
+        let history = [message("user", "a"), message("assistant", "b")];
+        let pins = vec![(2, state.clone())];
+
+        // Dialogue: replacement block, state dropped entirely.
+        let dialogue = vec![message("user", "[DIALOGUE_MEMORY_BLOCK] a/b")];
+        assert_eq!(restore_state_pins(dialogue, &pins), {
+            let mut expected = vec![message("user", "[DIALOGUE_MEMORY_BLOCK] a/b")];
+            expected.push(state.clone());
+            expected
+        });
+
+        // CurrentRound: kept a copy at a different place.
+        let current_round = vec![state.clone(), message("user", "tail")];
+        let restored = restore_state_pins(current_round, &pins);
+        assert_eq!(pinned_state(&restored), vec![state.clone()]);
+        assert_eq!(restored.last(), Some(&state));
+
+        // RoundLevel: rewrote the state channel contents but kept the marker.
+        let mut rewritten = state.clone();
+        rewritten.content = serde_json::Value::String("state-rewritten".into());
+        let round_level = vec![message("user", "kept"), rewritten];
+        let restored = restore_state_pins(round_level, &pins);
+        assert_eq!(pinned_state(&restored), vec![state.clone()]);
+        assert!(!restored.iter().any(|m| m.content_str() == "state-rewritten"));
+
+        // An untouched candidate keeps its order and is returned unchanged.
+        let untouched = vec![
+            history[0].clone(),
+            history[1].clone(),
+            state.clone(),
+        ];
+        assert_eq!(restore_state_pins(untouched.clone(), &pins), untouched);
     }
 
     #[test]

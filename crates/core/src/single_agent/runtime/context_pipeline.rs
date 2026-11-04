@@ -1,5 +1,6 @@
 //! Checkpointable adapter for the existing context compressor.
 use super::budget::RequestBudget;
+use super::compression_chain::is_coding_context_state_message;
 use super::*;
 use crate::context::processor::compressor::full_compact::{
     FullCompactProcessor, FullCompactProcessorConfig, SummarySource,
@@ -111,6 +112,44 @@ fn apply_p0_fallback_config(
 ) {
     config.fallback_policy = chain.fallback.clone();
     config.reject_fallback_over_budget = chain.reject_fallback_over_budget;
+}
+
+/// A0004 C-08: the durable loop's C7 switch either inserts the state message
+/// at index 0 (`state_message_tail = false`, default) or at the tail. In tail
+/// mode an unchanged state message is reused **in place**, so with every new
+/// turn it drifts into the middle of the history. Full-compact normally
+/// re-collects every system message to the front; that silently moves the
+/// drifted state message back to index 0 and forfeits C7's prefix-cache win.
+///
+/// Position is the only signal available here (`prepare` does not receive the
+/// C7 switch): a state message at index 0 is the default/head layout and is
+/// left exactly as before; a state message anywhere else can only come from
+/// the tail layout and is re-appended after compaction. With no state message,
+/// or with the default head layout, the output is byte-identical to the
+/// pre-A0004 pipeline.
+fn state_message_is_tail_anchored(messages: &[BaseMessage]) -> bool {
+    match messages
+        .iter()
+        .position(is_coding_context_state_message)
+    {
+        // Index 0 is the default head layout (state_message_tail = false).
+        Some(0) => false,
+        Some(_) => true,
+        None => false,
+    }
+}
+
+fn move_state_messages_to_tail(messages: &mut Vec<BaseMessage>) {
+    let mut states = Vec::new();
+    messages.retain(|message| {
+        if is_coding_context_state_message(message) {
+            states.push(message.clone());
+            false
+        } else {
+            true
+        }
+    });
+    messages.extend(states);
 }
 
 /// Copy the host-facing B3b ladder settings into the terminal processor config.
@@ -364,6 +403,9 @@ async fn prepare_inner_work(
         }
         return Ok(changed);
     }
+    // C-08: remember the state-message layout before this compaction rewrites
+    // the history. Only a drifted (non-index-0) state message is tail layout.
+    let state_message_tail_layout = state_message_is_tail_anchored(&snapshot.messages);
     let mut messages: Vec<_> = snapshot.messages[..end]
         .iter()
         .filter(|m| m.role == "system")
@@ -379,6 +421,11 @@ async fn prepare_inner_work(
         messages.push(snapshot.messages[user].clone());
     }
     messages.extend_from_slice(&snapshot.messages[end..]);
+    // C-08: keep the tail layout tail-anchored after the system-message
+    // re-collection above. Default head layout is untouched.
+    if state_message_tail_layout {
+        move_state_messages_to_tail(&mut messages);
+    }
     // P0: a fallback summary must actually get the request inside the window.
     // A fallback that merely shrinks the history but still overflows would
     // feed the 120004 amplification loop, so refuse it and keep the original
@@ -645,6 +692,114 @@ mod migrate_tests {
             tail
         );
         assert!(reload_archive(&restored, "missing").is_err());
+    }
+
+    fn state_message(content: &str) -> BaseMessage {
+        let mut message: BaseMessage =
+            serde_json::from_value(serde_json::json!({"role":"system","content":content})).unwrap();
+        message.metadata = Some(serde_json::json!({"coding_context_state": true}));
+        message
+    }
+
+    /// A0004 C-08: a tail-layout state message that drifted into the compressed
+    /// prefix must be re-appended at the tail instead of being hoisted to
+    /// index 0 by the system-message re-collection.
+    #[tokio::test]
+    async fn tail_anchored_state_message_is_reappended_after_compaction() {
+        let temp = Temp::new();
+        let mut snapshot = ExecutionSnapshot::new(&context(&temp.0), vec![]);
+        let msg = |role: &str, content: String| -> BaseMessage {
+            serde_json::from_value(serde_json::json!({"role":role,"content":content})).unwrap()
+        };
+        for i in 0..40 {
+            snapshot.messages.push(msg(
+                "user",
+                format!("Question {i}: {}", "historical detail ".repeat(30)),
+            ));
+            snapshot
+                .messages
+                .push(msg("assistant", format!("Answer {i}: durable tool fact")));
+        }
+        let state = state_message("Current task state and project rules: {\"todo\":1}");
+        snapshot.messages.insert(41, state.clone());
+        snapshot
+            .messages
+            .push(msg("user", "Continue coding".into()));
+        let budget = RequestBudget {
+            context_tokens: 8000,
+            output_tokens: 1000,
+            counter: Arc::new(ByteTokenCounter),
+        };
+        assert!(prepare(
+            &mut snapshot,
+            &[],
+            &budget,
+            "",
+            FullCompactProcessorConfig::default(),
+            &CompressionChainConfig::default(),
+            None,
+        )
+        .await
+        .unwrap());
+        assert_eq!(
+            snapshot
+                .messages
+                .iter()
+                .filter(|m| m.metadata.as_ref().is_some_and(|v| {
+                    v.get("coding_context_state") == Some(&serde_json::Value::Bool(true))
+                }))
+                .count(),
+            1,
+            "the state message must survive exactly once"
+        );
+        assert_eq!(
+            snapshot.messages.last(),
+            Some(&state),
+            "tail layout must stay tail-anchored after compaction"
+        );
+    }
+
+    /// A0004 C-08 guard: the default head layout (state message at index 0)
+    /// keeps its pre-A0004 position — zero behaviour change on the default path.
+    #[tokio::test]
+    async fn head_anchored_state_message_keeps_index_zero_after_compaction() {
+        let temp = Temp::new();
+        let mut snapshot = ExecutionSnapshot::new(&context(&temp.0), vec![]);
+        let msg = |role: &str, content: String| -> BaseMessage {
+            serde_json::from_value(serde_json::json!({"role":role,"content":content})).unwrap()
+        };
+        let state = state_message("Current task state and project rules: {\"todo\":2}");
+        snapshot.messages.push(state.clone());
+        for i in 0..40 {
+            snapshot.messages.push(msg(
+                "user",
+                format!("Question {i}: {}", "historical detail ".repeat(30)),
+            ));
+            snapshot
+                .messages
+                .push(msg("assistant", format!("Answer {i}: durable tool fact")));
+        }
+        snapshot
+            .messages
+            .push(msg("user", "Continue coding".into()));
+        let budget = RequestBudget {
+            context_tokens: 8000,
+            output_tokens: 1000,
+            counter: Arc::new(ByteTokenCounter),
+        };
+        assert!(prepare(
+            &mut snapshot,
+            &[],
+            &budget,
+            "",
+            FullCompactProcessorConfig::default(),
+            &CompressionChainConfig::default(),
+            None,
+        )
+        .await
+        .unwrap());
+        assert_eq!(snapshot.messages.first(), Some(&state));
+        assert_eq!(snapshot.messages.last().unwrap().role, "user");
     }
 
     #[tokio::test]

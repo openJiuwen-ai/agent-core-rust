@@ -27,6 +27,7 @@ use crate::common::security::configure_http_client_ssl;
 use crate::models::chunk::AssistantMessageChunk;
 use crate::models::client::{merge_request_config, BaseModelClient, ModelClientFactory};
 use crate::models::message::{AssistantMessage, BaseMessage};
+use crate::models::model_clients::http_retry_observation::{record_4xx, HttpStatusPoint};
 use crate::models::model_request_config::{ModelClientConfig, ModelRequestConfig};
 use crate::models::tool_call::ToolCall;
 use crate::models::usage::UsageMetadata;
@@ -544,6 +545,10 @@ impl BaseModelClient for InferenceAffinityModelClient {
 
         if !response.status().is_success() {
             let status = response.status();
+            // A0004 遗留#4: 4xx observation only (no retriable change).
+            if status.is_client_error() {
+                record_4xx(HttpStatusPoint::InferenceInvoke, status.as_u16());
+            }
             let error_text = response.text().await.unwrap_or_default();
             log::error!(
                 "InferenceAffinity API error: status={}, body={}",
@@ -599,6 +604,10 @@ impl BaseModelClient for InferenceAffinityModelClient {
 
             if !response.status().is_success() {
                 let status = response.status();
+                // A0004 遗留#4: 4xx observation only (no retriable change).
+                if status.is_client_error() {
+                    record_4xx(HttpStatusPoint::InferenceStream, status.as_u16());
+                }
                 let error_text = response.text().await.unwrap_or_default();
                 log::error!("InferenceAffinity API stream error: status={}, body={}", status, error_text);
                 yield Err(build_error(
