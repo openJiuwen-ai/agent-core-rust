@@ -16,6 +16,7 @@ crate-type = ["cdylib", "staticlib", "rlib"]
 # 《jiuwen-core-feature切分-方案与计划》§11.3 / §13.2）。`default = ["full"]`
 # 保证默认档与切分前**逐面一致**。
 openjiuwen-core = { path = "../../core", default-features = false }
+openjiuwen-gateway = { path = "../../gateway", default-features = false, optional = true }
 async-trait = { workspace = true }
 futures = { workspace = true }
 serde_json = { workspace = true }
@@ -24,6 +25,9 @@ tokio = { workspace = true }
 [dev-dependencies]
 
 [features]
+gateway = ["dep:openjiuwen-gateway", "react_agent"]
+gateway-wechat = ["gateway", "openjiuwen-gateway/wechat"]
+gateway-sqlite = ["gateway", "openjiuwen-gateway/sqlite"]
 default = ["max_level_debug", "full"]
 # ═════════════════════════════════════════════════════════════════════════════
 # feature 切分（第三阶段：capi 宿主），规则取《jiuwen-core-feature切分-方案与计划》

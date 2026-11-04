@@ -6,6 +6,19 @@ pub struct WechatLoginQr {
     pub display: String,
     pub(crate) created: tokio::time::Instant,
 }
+impl WechatLoginQr {
+    /// Render the login payload as a standalone SVG for an embedded Host UI.
+    ///
+    /// # Errors
+    /// Returns invalid input when the platform payload exceeds QR capacity.
+    pub fn render_svg(&self) -> Result<String> {
+        Ok(qrcode::QrCode::new(self.display.as_bytes())
+            .map_err(|_| Error::Invalid("WeChat QR payload is not encodable".into()))?
+            .render::<qrcode::render::svg::Color>()
+            .min_dimensions(320, 320)
+            .build())
+    }
+}
 #[derive(Clone, Debug)]
 pub struct WechatAccountInfo {
     pub bot_id: String,

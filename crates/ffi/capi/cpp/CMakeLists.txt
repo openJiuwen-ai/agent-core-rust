@@ -41,6 +41,11 @@ set(SHIM_SOURCES
 )
 
 add_library(jiuwen_core SHARED ${SHIM_SOURCES})
+option(JIUWEN_SHIM_GATEWAY "Link GatewayHost (requires capi gateway-wechat)" OFF)
+if(JIUWEN_SHIM_GATEWAY)
+  target_sources(jiuwen_core PRIVATE src/gateway_bridge.cpp)
+  target_include_directories(jiuwen_core PUBLIC "${OPENJIUWEN_CAPI_INCLUDE}")
+endif()
 set_target_properties(jiuwen_core PROPERTIES
   OUTPUT_NAME "jiuwen_core.z"
   WINDOWS_EXPORT_ALL_SYMBOLS ON)

@@ -63,9 +63,13 @@ EOF
 
 echo "=== A. rebuild aarch64 capi staticlib (release) ==="
 cd "$TREE"
-cargo --config "$OUT/cargo-ohos.toml" build --release --target aarch64-unknown-linux-ohos -p openjiuwen-capi 2>&1 | tail -2
+FEATURE_ARGS=()
+if [ -n "${SHIM_FEATURES:-}" ]; then
+  FEATURE_ARGS=(--features "$SHIM_FEATURES")
+fi
+cargo --config "$OUT/cargo-ohos.toml" build --locked --release --target aarch64-unknown-linux-ohos -p openjiuwen-capi "${FEATURE_ARGS[@]}" >"$OUT/cargo.log" 2>&1 || { tail -60 "$OUT/cargo.log"; exit 1; }
 # crate-type 含 staticlib，同一次构建同时产出 .so 与 .a；本脚本只消费 .a。
-CAPI_A="$TREE/target/aarch64-unknown-linux-ohos/release/libopenjiuwen_capi.a"
+CAPI_A="${CARGO_TARGET_DIR:-$TREE/target}/aarch64-unknown-linux-ohos/release/libopenjiuwen_capi.a"
 ls -l "$CAPI_A"
 cp -f "$CAPI_A" "$OUT/lib/"
 
@@ -76,6 +80,7 @@ rm -rf "$INC"
 mkdir -p "$INC/openjiuwen"
 cp -a "$STAGE/../include/." "$INC/"
 cp "$STAGE/../capi_include/openjiuwen/openjiuwen.h" "$INC/openjiuwen/"
+cp "$STAGE/../capi_include/openjiuwen/gateway.h" "$STAGE/../capi_include/openjiuwen/GatewayHost.hpp" "$INC/openjiuwen/"
 
 CXXFLAGS=(--target=aarch64-linux-ohos "--sysroot=$NDK/sysroot" -std=c++17 -fPIC
   -fvisibility=hidden -O1 -stdlib=libc++ "-I$INC" -DPLATFORM_CODE=1)
@@ -85,6 +90,9 @@ SRCS=("$STAGE/src/anyvalue.cpp" "$STAGE/src/message.cpp" "$STAGE/src/tool_bridge
       "$STAGE/src/component_bridge.cpp" "$STAGE/src/workflow_bridge.cpp" "$STAGE/src/registry.cpp"
       "$STAGE/src/agent_bridge.cpp" "$STAGE/src/prompt_hook_bridge.cpp" "$STAGE/src/trace_bridge.cpp"
       "$STAGE/src/arkts_bridge.cpp")
+if [[ ",${SHIM_FEATURES:-}," == *,gateway-wechat,* ]]; then
+  SRCS+=("$STAGE/src/gateway_bridge.cpp")
+fi
 # capi 静态合入：--exclude-libs,ALL 隐藏静态库符号（含 openjiuwen_* 与 Rust
 # std），导出面只剩 shim 头文件经 SET_VISIBLE 显式导出的部分；-ldl/-lm/-lpthread
 # 是 Rust staticlib 的系统库需求（musl 下为兼容空档，链上无害）。

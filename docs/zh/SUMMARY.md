@@ -90,3 +90,4 @@
     - [Rust API 模块导航](<2.开发指南/API文档/OpenJiuwen Rust API 文档.md>)
     - [Rust API 接口统计（0.1.0）](2.开发指南/API文档/rust-api-0.1.0.xlsx)
     - [长期记忆公开 API](2.开发指南/API文档/LongTermMemory.md)
+    - [Gateway C API 与 C++ Host](2.开发指南/API文档/Gateway-C-API.md)

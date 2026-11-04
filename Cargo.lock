@@ -1740,6 +1740,7 @@ dependencies = [
  "async-trait",
  "futures",
  "openjiuwen-core",
+ "openjiuwen-gateway",
  "serde_json",
  "tokio",
 ]

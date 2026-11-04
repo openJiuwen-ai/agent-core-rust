@@ -32,6 +32,10 @@ mod agent_delegate;
 mod duplex_agent;
 mod interaction;
 mod model_provider;
+#[cfg(feature = "gateway")]
+mod gateway;
+#[cfg(feature = "gateway")]
+pub use gateway::*;
 mod runtime;
 mod trace;
 

@@ -680,7 +680,7 @@ mod tests {
         );
         assert_eq!(openjiuwen_runtime_start(runtime, &mut error), STATUS_OK);
 
-        let id = b"hooked-agent";
+        let id = format!("hooked-agent-{}", OpenJiuwenPromptHook::next_hook_id()).into_bytes();
         let name = b"Hooked";
         let description = b"e2e";
         let card = OpenJiuwenAgentCard {

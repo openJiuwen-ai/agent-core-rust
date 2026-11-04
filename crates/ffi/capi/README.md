@@ -121,3 +121,7 @@ support), and `-Z build-std` + `panic_immediate_abort` (nightly only).
 
 The C++ examples that contact a model read `OPENJIUWEN_API_BASE`,
 `OPENJIUWEN_API_KEY`, and `OPENJIUWEN_MODEL` from the environment.
+
+## Optional Gateway Host
+
+Enable gateway-wechat,gateway-sqlite for the embedded C/C++ Host facade. See [Gateway C API](../../../docs/en/2.开发指南/API文档/Gateway-C-API.md). The merged OHOS shim exposes GatewayHost.hpp through its optional Gateway build; legacy Agent headers remain frozen.

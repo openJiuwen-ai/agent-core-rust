@@ -74,3 +74,5 @@ Rust 和 Java/JNI 文档描述同一个 Rust Core，但面向不同调用边界�
 | 能力从占位状态变为可用 | 对应接口说明、当前边界和可编译示例 |
 
 发布版本应保存对应版本的 Rustdoc 和中文 API 文档。主分支文档反映当前源码状态，不覆盖已经发布的历史版本文档。
+
+- [Gateway C API 与 C++ Host](Gateway-C-API.md)

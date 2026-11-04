@@ -43,3 +43,11 @@ target_link_libraries(openjiuwen_c_a2a_loopback PRIVATE OpenJiuwen::C)
 
 add_executable(openjiuwen_c_a2a_duplex_loopback examples/cpp/a2a_duplex_loopback.cpp)
 target_link_libraries(openjiuwen_c_a2a_duplex_loopback PRIVATE OpenJiuwen::C)
+
+option(OPENJIUWEN_BUILD_GATEWAY_EXAMPLE "Build GatewayHost consumer (requires gateway-wechat capi)" OFF)
+if(OPENJIUWEN_BUILD_GATEWAY_EXAMPLE)
+  add_executable(openjiuwen_gateway_host examples/cpp/gateway_host.cpp cpp/src/gateway_bridge.cpp)
+  target_compile_definitions(openjiuwen_gateway_host PRIVATE JIUWEN_SHIM_BUILD)
+  target_include_directories(openjiuwen_gateway_host PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/include")
+  target_link_libraries(openjiuwen_gateway_host PRIVATE OpenJiuwen::C)
+endif()
