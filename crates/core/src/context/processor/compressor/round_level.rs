@@ -1666,6 +1666,9 @@ impl ContextProcessor for RoundLevelCompressor {
                 // The rust trait signature returns ProcessResult (not Result), so a
                 // model-call failure cannot propagate as Java throws. Log and pass
                 // the original messages through (best-effort; Java would throw).
+                // C-11: report the provider failure so the chain executor does
+                // not record this as a successful no-op.
+                context.record_error(&e);
                 log::error!(
                     "[{}] compress_until_target failed during on_add_messages: {}",
                     self.processor_type(),

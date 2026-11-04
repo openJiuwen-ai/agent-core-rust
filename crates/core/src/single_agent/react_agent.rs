@@ -10,6 +10,7 @@ use crate::context::model_context::ModelContext;
 use crate::models::chunk::AssistantMessageChunk;
 use crate::models::message::{AssistantMessage, BaseMessage, ToolMessage};
 use crate::models::model::Model;
+use crate::models::model_request_config::ModelClientConfig;
 use crate::session::session::{create_agent_session, Session};
 use crate::session::stream::OutputSchema;
 use crate::single_agent::ability::{AbilityManager, BaseAbilityManager, ToolRegistrationState};
@@ -38,6 +39,16 @@ struct RailResourceRegistry {
     layers: HashMap<usize, RailResourceLayer>,
     tool_baselines: HashMap<String, ToolRegistrationState>,
     prompt_baselines: HashMap<String, Option<PromptSection>>,
+}
+
+/// C-03: derive the independent compression/summary client config from the main
+/// client. All connection fields are preserved; only the client-level retry
+/// budget is pinned to zero so the B3a loop is the single, observable retry
+/// channel (no layered client × B3a amplification).
+fn summary_client_config(base: &ModelClientConfig) -> ModelClientConfig {
+    let mut client = base.clone();
+    client.max_retries = 0;
+    client
 }
 
 // Checkpoints are browser-visible. Preserve only known diagnostic categories,
@@ -929,6 +940,22 @@ impl ReActAgent {
         self.ability_manager.allow_global_tools(false);
     }
 
+    /// C-03: independent client config for compression/summary model calls.
+    ///
+    /// The summary model must not inherit the main model's client-level retry
+    /// budget: layering client retries under the B3a loop produced up to
+    /// `client_attempts × B3a_attempts` HTTP calls and made the backoff blind
+    /// to Retry-After. `max_retries = 0` makes the observable B3a loop the only
+    /// retry channel for compression calls. `runtime_diagnostics` stays off on
+    /// purpose (see `FullCompactProcessor::new`): overflow classification needs
+    /// the provider body in the error message.
+    pub(crate) fn summary_model_client_config(&self) -> Option<ModelClientConfig> {
+        self.config
+            .model_client_config
+            .as_ref()
+            .map(summary_client_config)
+    }
+
     pub(crate) async fn durable_prepare_context(
         &self,
         snapshot: &mut crate::single_agent::runtime::ExecutionSnapshot,
@@ -943,7 +970,7 @@ impl ReActAgent {
             &self.config.model_name,
             crate::context::processor::compressor::full_compact::FullCompactProcessorConfig {
                 model: self.config.model_config_obj.clone(),
-                model_client: self.config.model_client_config.clone(),
+                model_client: self.summary_model_client_config(),
                 ..Default::default()
             },
             chain,
@@ -968,7 +995,7 @@ impl ReActAgent {
             &self.config.model_name,
             crate::context::processor::compressor::full_compact::FullCompactProcessorConfig {
                 model: self.config.model_config_obj.clone(),
-                model_client: self.config.model_client_config.clone(),
+                model_client: self.summary_model_client_config(),
                 ..Default::default()
             },
         )
@@ -2372,6 +2399,34 @@ impl BaseAgent for ReActAgent {
 
 #[cfg(test)]
 mod tests {
+    /// C-03: the summary client is derived, not inherited — the main client's
+    /// retry budget must not leak into layered compression retries, and every
+    /// connection field must survive the derivation.
+    #[test]
+    fn summary_client_is_independent_and_preserves_connection_fields() {
+        let base = crate::models::model_request_config::ModelClientConfig {
+            client_id: "client-1".into(),
+            client_provider: "openai".into(),
+            api_key: "key".into(),
+            api_base: "https://example.test".into(),
+            timeout: 360.0,
+            max_retries: 10,
+            verify_ssl: true,
+            ssl_cert: Some("cert".into()),
+            headers: Some(serde_json::json!({"x": "y"})),
+            extra_fields: None,
+        };
+        let summary = super::summary_client_config(&base);
+        assert_eq!(summary.max_retries, 0);
+        assert_eq!(summary.client_provider, base.client_provider);
+        assert_eq!(summary.api_base, base.api_base);
+        assert_eq!(summary.api_key, base.api_key);
+        assert_eq!(summary.timeout, base.timeout);
+        assert_eq!(summary.client_id, base.client_id);
+        // The main client is untouched (derivation must not mutate the source).
+        assert_eq!(base.max_retries, 10);
+    }
+
     #[test]
     fn durable_model_errors_preserve_diagnostics_without_provider_secrets() {
         use crate::common::exception::{build_error, build_error_with_params, StatusCode};

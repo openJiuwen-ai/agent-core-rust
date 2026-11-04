@@ -862,6 +862,9 @@ impl ContextProcessor for DialogueCompressor {
         let assistant = match self.invoke_multi_block_compression(&prompt_messages).await {
             Ok(a) => Some(a),
             Err(e) => {
+                // C-11: expose the provider failure to the chain executor
+                // instead of only logging a silent pass-through.
+                context.record_error(&e);
                 if e.status() == StatusCode::ModelCallFailed {
                     log::warn!(
                         "[{}] compression model invoke failed, skip current processor and continue remaining processors: {}",
