@@ -17,6 +17,9 @@ pub(crate) struct Context<'a> {
     pub(crate) budget: &'a RequestBudget,
     pub(crate) model: &'a str,
     pub(crate) archives: HashMap<String, Vec<BaseMessage>>,
+    /// C-11: processor-reported provider failures (bounded; first wins is used
+    /// by the chain executor to distinguish "no work" from "provider failed").
+    pub(crate) errors: Vec<String>,
 }
 impl ProcessorContext for Context<'_> {
     fn messages(&self) -> &[BaseMessage] {
@@ -36,6 +39,13 @@ impl ProcessorContext for Context<'_> {
     }
     fn count_messages_tokens(&self, messages: &[BaseMessage]) -> Option<u32> {
         Some(self.budget.counter.count_messages(messages, self.model))
+    }
+    /// C-11: collect provider failures reported by a chain layer. The string is
+    /// bounded to the error's own message (no prompts/headers).
+    fn record_error(&mut self, error: &crate::common::exception::BaseError) {
+        if self.errors.len() < 4 {
+            self.errors.push(error.message().to_string());
+        }
     }
     fn as_offload_capable(
         &mut self,
@@ -84,17 +94,88 @@ pub(crate) async fn compact(
 
 /// Copy the host-facing B3b ladder settings into the terminal processor config.
 /// Only the ladder surface is authoritative here; when the ladder is disabled
-/// the processor keeps its own defaults (byte-identical legacy path).
+/// the processor keeps its own ladder defaults (byte-identical legacy path).
+///
+/// C-10: the B3a knobs (`transient_retries` / `retry_base_delay_ms`) are copied
+/// **unconditionally** from the chain config's own fields — they no longer ride
+/// on `overflow_ladder.enabled`, so transient retries can be tuned while the
+/// ladder (or the whole chain) stays off.
 fn apply_overflow_ladder_config(
     config: &mut FullCompactProcessorConfig,
-    ladder: &super::compression_chain::OverflowLadderConfig,
+    chain: &CompressionChainConfig,
 ) {
+    let ladder = &chain.overflow_ladder;
     config.overflow_ladder.enabled = ladder.enabled;
     if ladder.enabled {
         config.overflow_ladder.ratios = ladder.ratios.clone();
         config.overflow_ladder.max_attempts = ladder.max_attempts;
-        config.transient_retries = ladder.transient_retries;
-        config.retry_base_delay_ms = ladder.retry_base_delay_ms;
+    }
+    config.transient_retries = chain.transient_retries;
+    config.retry_base_delay_ms = chain.retry_base_delay_ms;
+}
+
+/// C-05/C-12: accumulate a compression LLM-call counter in the per-run ledger
+/// (`snapshot.compression["llm_calls"]`, which persists for the whole run).
+///
+/// Field definitions ("口径"):
+/// - `summary_calls`: summary LLM invocations (first attempts + B3a retries +
+///   ladder levels);
+/// - `client_retries`: B3a retry attempts (the only retry channel, because the
+///   independent summary client has `max_retries = 0`);
+/// - `ladder_attempts`: overflow-ladder shrink levels actually attempted;
+/// - `chain_calls`: compression-chain layer model calls;
+/// - `offload_calls`: offload-summary model calls;
+/// - `total`: `summary_calls + chain_calls + offload_calls` (retries and ladder
+///   levels are already included in `summary_calls`).
+pub(crate) fn record_llm_calls(
+    snapshot: &mut ExecutionSnapshot,
+    field: &str,
+    delta: u32,
+) {
+    if delta == 0 {
+        return;
+    }
+    if !snapshot.compression.is_object() {
+        snapshot.compression = serde_json::json!({});
+    }
+    if !snapshot.compression["llm_calls"].is_object() {
+        snapshot.compression["llm_calls"] = serde_json::json!({});
+    }
+    let current = snapshot.compression["llm_calls"][field]
+        .as_u64()
+        .unwrap_or(0);
+    snapshot.compression["llm_calls"][field] = current.saturating_add(delta as u64).into();
+    let summary = snapshot.compression["llm_calls"]["summary_calls"]
+        .as_u64()
+        .unwrap_or(0);
+    let chain = snapshot.compression["llm_calls"]["chain_calls"]
+        .as_u64()
+        .unwrap_or(0);
+    let offload = snapshot.compression["llm_calls"]["offload_calls"]
+        .as_u64()
+        .unwrap_or(0);
+    snapshot.compression["llm_calls"]["total"] = serde_json::json!(summary + chain + offload);
+}
+
+/// C-06: observe consecutive prepares that re-run the overflow ladder on the
+/// same run. `exhausted` is the current prepare's outcome; the counter resets
+/// as soon as a prepare does not exhaust the ladder. Only written when there is
+/// something to report (keeps the disabled/default path byte-identical).
+pub(crate) fn record_ladder_exhaustion(snapshot: &mut ExecutionSnapshot, exhausted: bool) {
+    if exhausted {
+        if !snapshot.compression.is_object() {
+            snapshot.compression = serde_json::json!({});
+        }
+        let previous = snapshot.compression["ladder_exhausted_repeats"]
+            .as_u64()
+            .unwrap_or(0);
+        snapshot.compression["ladder_exhausted_repeats"] = previous.saturating_add(1).into();
+    } else if snapshot
+        .compression
+        .get("ladder_exhausted_repeats")
+        .is_some()
+    {
+        snapshot.compression["ladder_exhausted_repeats"] = 0.into();
     }
 }
 
@@ -127,6 +208,9 @@ async fn prepare_inner(
         && budget.measure(&snapshot.messages, tools, model)
             <= u64::from(budget.context_tokens) * 4 / 5
     {
+        // C-06: no ladder ran in this prepare, so any consecutive-exhaustion
+        // streak is over.
+        record_ladder_exhaustion(snapshot, false);
         return Ok(changed);
     }
     // Automatic compression keeps the active turn verbatim. Explicit
@@ -171,7 +255,7 @@ async fn prepare_inner(
     // configured on the chain surface but stays independent of
     // `chain.enabled` (same rule as the P0 knobs).
     if !manual {
-        apply_overflow_ladder_config(&mut config, &chain.overflow_ladder);
+        apply_overflow_ladder_config(&mut config, chain);
     }
     // P0 knobs are read straight from the processor config, so they stay
     // effective regardless of any chain-level `enabled` switch (B0 wires
@@ -183,6 +267,8 @@ async fn prepare_inner(
             "context processor initialization failed",
         )
     })?;
+    // C-13: ladder sizing uses the same counter as the overflow gate.
+    processor.set_token_counter(budget.counter.clone(), model);
     if manual {
         processor.require_model_summary();
     }
@@ -192,19 +278,31 @@ async fn prepare_inner(
         budget,
         model,
         archives: HashMap::new(),
+        errors: Vec::new(),
     };
     let result = processor.on_add_messages(&mut context, Vec::new()).await;
     // B3b telemetry: record ladder attempts whether the ladder succeeded or was
     // exhausted (exhaustion abandons compaction and keeps the original text).
     let ladder_attempts = processor.last_ladder_attempts();
+    let summary_calls = processor.last_summary_calls();
+    let client_retries = processor.last_client_retries();
+    let ladder_exhausted = processor.last_ladder_exhausted();
     let produced_messages = std::mem::take(&mut context.messages);
     drop(context);
     if ladder_attempts > 0 {
         if !snapshot.compression.is_object() {
             snapshot.compression = serde_json::json!({});
         }
+        // Per-prepare value (existing contract); the per-run cumulative value
+        // lives in `llm_calls.ladder_attempts`.
         snapshot.compression["ladder_attempts"] = ladder_attempts.into();
     }
+    // C-05: per-run compression call ledger.
+    record_llm_calls(snapshot, "summary_calls", summary_calls);
+    record_llm_calls(snapshot, "client_retries", client_retries);
+    record_llm_calls(snapshot, "ladder_attempts", ladder_attempts);
+    // C-06: consecutive ladder re-runs on the same run/context.
+    record_ladder_exhaustion(snapshot, ladder_exhausted);
     if result.event.is_none() {
         if manual {
             return Err(RuntimeError::new(
@@ -326,6 +424,7 @@ async fn offload(
         budget,
         model,
         archives: HashMap::new(),
+        errors: Vec::new(),
     };
     if !processor.trigger_add_messages(&context, &snapshot.messages) {
         return Ok(false);
@@ -354,6 +453,9 @@ async fn offload(
         }
     }
     let archives = context.archives;
+    // C-05: offload-summary LLM calls are part of the per-run compression
+    // ledger even when the offload is ultimately discarded below.
+    record_llm_calls(snapshot, "offload_calls", processor.llm_calls());
     if archives.is_empty() {
         return Ok(false);
     }
@@ -577,6 +679,7 @@ mod migrate_tests {
         assert_eq!(snapshot.compression["fallback_rejected"], "over_budget");
     }
 
+    #[tokio::test]
     async fn disabled_chain_leaves_snapshot_byte_identical_below_threshold() {
         let temp = Temp::new();
         let mut snapshot = ExecutionSnapshot::new(&context(&temp.0), vec![]);
@@ -659,14 +762,17 @@ mod migrate_tests {
     fn overflow_ladder_config_is_applied_independently_of_chain_switch() {
         let mut config = FullCompactProcessorConfig::default();
         // `chain.enabled = false` must not disable the failure-path ladder.
-        let ladder = compression_chain::OverflowLadderConfig {
-            enabled: true,
-            ratios: vec![0.9, 0.4],
-            max_attempts: 2,
+        let chain = CompressionChainConfig {
+            overflow_ladder: compression_chain::OverflowLadderConfig {
+                enabled: true,
+                ratios: vec![0.9, 0.4],
+                max_attempts: 2,
+            },
             transient_retries: 1,
             retry_base_delay_ms: 7,
+            ..Default::default()
         };
-        apply_overflow_ladder_config(&mut config, &ladder);
+        apply_overflow_ladder_config(&mut config, &chain);
         assert!(config.overflow_ladder.enabled);
         assert_eq!(config.overflow_ladder.ratios, vec![0.9, 0.4]);
         assert_eq!(config.overflow_ladder.max_attempts, 2);
@@ -674,17 +780,80 @@ mod migrate_tests {
         assert_eq!(config.retry_base_delay_ms, 7);
     }
 
+    /// C-10: the B3a knobs must be effective even with the ladder (and the whole
+    /// chain) disabled — the pre-A0004 bug gated them on `ladder.enabled`.
     #[test]
-    fn disabled_overflow_ladder_leaves_processor_config_untouched() {
+    fn transient_retries_apply_without_overflow_ladder_or_chain() {
+        let mut config = FullCompactProcessorConfig::default();
+        let chain = CompressionChainConfig {
+            enabled: false,
+            overflow_ladder: compression_chain::OverflowLadderConfig::default(),
+            transient_retries: 5,
+            retry_base_delay_ms: 2500,
+            ..Default::default()
+        };
+        apply_overflow_ladder_config(&mut config, &chain);
+        assert!(!config.overflow_ladder.enabled);
+        assert_eq!(config.transient_retries, 5);
+        assert_eq!(config.retry_base_delay_ms, 2500);
+    }
+
+    #[test]
+    fn disabled_overflow_ladder_keeps_ladder_defaults_but_applies_b3a_knobs() {
         let mut config = FullCompactProcessorConfig::default();
         let before = config.clone();
-        apply_overflow_ladder_config(
-            &mut config,
-            &compression_chain::OverflowLadderConfig::default(),
-        );
+        apply_overflow_ladder_config(&mut config, &CompressionChainConfig::default());
         assert!(!config.overflow_ladder.enabled);
         assert_eq!(config.overflow_ladder.ratios, before.overflow_ladder.ratios);
-        assert_eq!(config.transient_retries, before.transient_retries);
-        assert_eq!(config.retry_base_delay_ms, before.retry_base_delay_ms);
+        // Defaults agree, but the source of truth is now the chain config.
+        assert_eq!(config.transient_retries, 2);
+        assert_eq!(config.retry_base_delay_ms, 1000);
+    }
+
+    /// C-05/C-12: the per-run ledger accumulates across prepares without
+    /// double-counting retries/ladder levels into `total`.
+    #[test]
+    fn llm_call_ledger_accumulates_per_run() {
+        let temp = Temp::new();
+        let mut snapshot = ExecutionSnapshot::new(&context(&temp.0), vec![]);
+        record_llm_calls(&mut snapshot, "summary_calls", 3);
+        record_llm_calls(&mut snapshot, "client_retries", 2);
+        record_llm_calls(&mut snapshot, "ladder_attempts", 1);
+        record_llm_calls(&mut snapshot, "chain_calls", 2);
+        record_llm_calls(&mut snapshot, "offload_calls", 1);
+        // A second prepare keeps accumulating (per-run, not per-prepare).
+        record_llm_calls(&mut snapshot, "summary_calls", 1);
+        let ledger = &snapshot.compression["llm_calls"];
+        assert_eq!(ledger["summary_calls"], 4);
+        assert_eq!(ledger["client_retries"], 2);
+        assert_eq!(ledger["ladder_attempts"], 1);
+        assert_eq!(ledger["chain_calls"], 2);
+        assert_eq!(ledger["offload_calls"], 1);
+        assert_eq!(ledger["total"], 7);
+    }
+
+    /// C-06: consecutive ladder-exhausted prepares are counted; a prepare that
+    /// does not exhaust the ladder resets the counter.
+    #[test]
+    fn ladder_exhaustion_repeat_counter_tracks_consecutive_prepares() {
+        let temp = Temp::new();
+        let mut snapshot = ExecutionSnapshot::new(&context(&temp.0), vec![]);
+        record_ladder_exhaustion(&mut snapshot, true);
+        record_ladder_exhaustion(&mut snapshot, true);
+        assert_eq!(snapshot.compression["ladder_exhausted_repeats"], 2);
+        record_ladder_exhaustion(&mut snapshot, false);
+        assert_eq!(snapshot.compression["ladder_exhausted_repeats"], 0);
+    }
+
+    /// Golden guard: a prepare that does nothing (below the gate) must not gain
+    /// any of the new observation keys.
+    #[test]
+    fn ledger_helpers_are_inert_with_zero_delta() {
+        let temp = Temp::new();
+        let mut snapshot = ExecutionSnapshot::new(&context(&temp.0), vec![]);
+        let before = serde_json::to_value(&snapshot).unwrap();
+        record_llm_calls(&mut snapshot, "summary_calls", 0);
+        record_ladder_exhaustion(&mut snapshot, false);
+        assert_eq!(serde_json::to_value(&snapshot).unwrap(), before);
     }
 }
