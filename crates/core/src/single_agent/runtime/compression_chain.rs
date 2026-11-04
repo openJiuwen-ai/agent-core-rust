@@ -16,6 +16,9 @@ use super::{BaseMessage, ExecutionSnapshot, Result};
 use crate::context::processor::compressor::full_compact::{
     FallbackPolicy, FullCompactProcessorConfig,
 };
+/// A0004 C-10: canonical overflow-ladder type (single definition in
+/// `full_compact`); kept under this module path for existing config surfaces.
+pub use crate::context::processor::compressor::full_compact::OverflowLadderConfig;
 use crate::context::processor::compressor::{
     CurrentRoundCompressor, CurrentRoundCompressorConfig, DialogueCompressor,
     DialogueCompressorConfig, RoundLevelCompressor, RoundLevelCompressorConfig,
@@ -46,12 +49,12 @@ fn default_max_llm_calls_per_prepare() -> u32 {
     DEFAULT_MAX_LLM_CALLS_PER_PREPARE
 }
 
-fn default_ladder_ratios() -> Vec<f32> {
-    vec![0.85, 0.65, 0.5]
-}
-
 fn default_transient_retries() -> u32 {
     2
+}
+
+fn default_retry_base_delay_ms() -> u64 {
+    1000
 }
 
 /// Whole-chain configuration. Every field is `serde(default)` at the struct
@@ -70,8 +73,18 @@ pub struct CompressionChainConfig {
     pub max_llm_calls_per_prepare: u32,
     /// Reserved for B2 rule compression (default disabled, not executed here).
     pub rule_compression: RuleCompressionConfig,
-    /// Reserved for B3b overflow ladder (default disabled, not executed here).
+    /// B3b overflow-ladder settings (default disabled, not executed here). The
+    /// canonical type lives in `full_compact`; this re-export is the single
+    /// config type (A0004 C-10 removed the duplicate chain-local definition).
     pub overflow_ladder: OverflowLadderConfig,
+    /// C-10: B3a transient retries for the summary call, independent of
+    /// `overflow_ladder.enabled` (the pre-A0004 bug made these unreachable
+    /// while the ladder was off).
+    #[serde(default = "default_transient_retries")]
+    pub transient_retries: u32,
+    /// C-10: B3a backoff base in milliseconds (`base * 2^n`).
+    #[serde(default = "default_retry_base_delay_ms")]
+    pub retry_base_delay_ms: u64,
     /// P0 fallback policy for the FullCompact failure path. This module does
     /// not consume it; [`super::context_pipeline::prepare`] maps it onto
     /// `FullCompactProcessorConfig` before the processor is built (A0004 C-01).
@@ -90,6 +103,8 @@ impl Default for CompressionChainConfig {
             max_llm_calls_per_prepare: default_max_llm_calls_per_prepare(),
             rule_compression: RuleCompressionConfig::default(),
             overflow_ladder: OverflowLadderConfig::default(),
+            transient_retries: default_transient_retries(),
+            retry_base_delay_ms: default_retry_base_delay_ms(),
             fallback: FallbackPolicy::default(),
             // P0 value (planning §5.2); the chain executor itself stays inert,
             // the context pipeline maps this onto the FullCompact failure path
@@ -160,31 +175,10 @@ pub struct RuleCompressionConfig {
     pub enabled: bool,
 }
 
-/// Overflow-ladder settings (B3b). Host configuration surface; the ladder is
-/// consumed by the terminal `FullCompactProcessor` failure path, not by the
-/// chain executor, and is independent of `enabled` above.
-#[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
-#[serde(default)]
-pub struct OverflowLadderConfig {
-    pub enabled: bool,
-    pub ratios: Vec<f32>,
-    /// Maximum shrink-and-retry levels (bounded by `ratios.len()`).
-    pub max_attempts: u32,
-    pub transient_retries: u32,
-    pub retry_base_delay_ms: u64,
-}
-
-impl Default for OverflowLadderConfig {
-    fn default() -> Self {
-        Self {
-            enabled: false,
-            ratios: default_ladder_ratios(),
-            max_attempts: 3,
-            transient_retries: default_transient_retries(),
-            retry_base_delay_ms: 50,
-        }
-    }
-}
+// Overflow-ladder settings (B3b) are re-exported above. A0004 C-10 removed the
+// chain-local duplicate type (which also carried `transient_retries` /
+// `retry_base_delay_ms`); those knobs are now independent fields on
+// `CompressionChainConfig`.
 
 /// Why the chain stopped. Serialised in telemetry as snake_case.
 #[derive(Clone, Copy, Debug, Serialize, Deserialize, PartialEq, Eq)]
@@ -214,6 +208,14 @@ pub struct ChainLayerOutcome {
     pub skipped: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub rejected: Option<String>,
+    /// C-11: the layer got as far as calling its model and the provider call
+    /// failed. This is distinct from `skipped` ("nothing to do") and from a
+    /// successful no-op (`triggered = true, changed = false`).
+    #[serde(default)]
+    pub failed: bool,
+    /// C-11: first provider error recorded by the layer (bounded, one string).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub error: Option<String>,
 }
 
 /// Aggregate chain result. `changed == false` means the caller's messages are
@@ -304,6 +306,7 @@ impl CompressionChain {
                 budget,
                 model,
                 archives: HashMap::new(),
+                errors: Vec::new(),
             };
             let triggered = processor.trigger_add_messages(&ctx, &[]);
             let mut layer_changed = false;
@@ -335,6 +338,7 @@ impl CompressionChain {
                 }
             }
             archives.extend(std::mem::take(&mut ctx.archives));
+            let layer_errors = std::mem::take(&mut ctx.errors);
             drop(ctx);
 
             let tokens_after = budget.counter.count_messages(&messages, model);
@@ -343,6 +347,7 @@ impl CompressionChain {
             } else {
                 0
             };
+            let (failed, error) = failure_fields(&layer_errors);
             outcomes.push(ChainLayerOutcome {
                 kind,
                 executed: true,
@@ -354,6 +359,8 @@ impl CompressionChain {
                 elapsed_ms: started.elapsed().as_millis() as u64,
                 skipped: None,
                 rejected,
+                failed,
+                error,
             });
 
             if triggered && layer_may_call_llm(kind, full_config) {
@@ -394,6 +401,10 @@ impl CompressionChain {
             snapshot.compression["processor"] = "CompressionChain".into();
             snapshot.messages = messages;
         }
+        // C-12: accumulate chain LLM calls at run level (snapshot persists for
+        // the run) while `max_llm_calls_per_prepare` remains the per-prepare
+        // cap enforced above.
+        super::context_pipeline::record_llm_calls(snapshot, "chain_calls", llm_calls);
 
         Ok(Some(ChainOutcome {
             changed: changed_any,
@@ -401,6 +412,12 @@ impl CompressionChain {
             stop_reason,
         }))
     }
+}
+
+/// C-11: project processor-reported errors into the layer telemetry. An empty
+/// list means "the layer did nothing" (not a provider failure).
+fn failure_fields(errors: &[String]) -> (bool, Option<String>) {
+    (!errors.is_empty(), errors.first().cloned())
 }
 
 fn skipped_outcome(
@@ -419,6 +436,8 @@ fn skipped_outcome(
         elapsed_ms: 0,
         skipped: Some(reason.to_string()),
         rejected: None,
+        failed: false,
+        error: None,
     }
 }
 
@@ -609,6 +628,40 @@ fn accept_candidate(
 
 #[cfg(test)]
 mod tests {
+    /// C-11: a layer that reports a provider failure is distinguishable from a
+    /// triggered-but-no-op layer and from a skipped layer.
+    #[test]
+    fn failure_fields_distinguish_provider_error_from_noop() {
+        assert_eq!(super::failure_fields(&[]), (false, None));
+        assert_eq!(
+            super::failure_fields(&["model invoke failed".to_string()]),
+            (true, Some("model invoke failed".to_string()))
+        );
+        // The no-op / skipped constructors never claim failure.
+        let noop = super::ChainLayerOutcome {
+            kind: CompressionLayerKind::Dialogue,
+            executed: true,
+            triggered: true,
+            changed: false,
+            tokens_before: 10,
+            tokens_after: 10,
+            removed: 0,
+            elapsed_ms: 1,
+            skipped: None,
+            rejected: None,
+            failed: false,
+            error: None,
+        };
+        let skipped = super::skipped_outcome(
+            CompressionLayerKind::RoundLevel,
+            10,
+            "target_reached",
+        );
+        assert!(!noop.failed && noop.error.is_none());
+        assert!(!skipped.failed && skipped.error.is_none());
+        assert_eq!(skipped.skipped.as_deref(), Some("target_reached"));
+    }
+
     use super::*;
     use crate::context::token::TokenCounter;
     use crate::single_agent::runtime::budget::EstimateTokenCounter;
@@ -711,7 +764,9 @@ mod tests {
         assert!(!config.overflow_ladder.enabled);
         assert_eq!(config.overflow_ladder.ratios, vec![0.85, 0.65, 0.5]);
         assert_eq!(config.overflow_ladder.max_attempts, 3);
-        assert_eq!(config.overflow_ladder.transient_retries, 2);
+        // C-10: B3a knobs live on the chain config, independent of the ladder.
+        assert_eq!(config.transient_retries, 2);
+        assert_eq!(config.retry_base_delay_ms, 1000);
         assert_eq!(
             config.fallback,
             FallbackPolicy::Bounded {
@@ -740,7 +795,9 @@ mod tests {
                     {"kind": "RoundLevel", "enabled": false, "trigger_ratio": 0.8, "keep_recent": 4}
                 ],
                 "rule_compression": {"enabled": false},
-                "overflow_ladder": {"enabled": false, "ratios": [0.85, 0.65, 0.5], "max_attempts": 3, "transient_retries": 2},
+                "overflow_ladder": {"enabled": false, "ratios": [0.85, 0.65, 0.5], "max_attempts": 3},
+                "transient_retries": 1,
+                "retry_base_delay_ms": 2000,
                 "fallback": {"Bounded": {"max_summary_chars": 8192, "max_message_chars": 4096}},
                 "reject_fallback_over_budget": true
             }
@@ -751,6 +808,8 @@ mod tests {
         assert_eq!(config.layers.len(), 3);
         assert!(config.layers[0].enabled);
         assert_eq!(config.layers[2].keep_recent, Some(4));
+        assert_eq!(config.transient_retries, 1);
+        assert_eq!(config.retry_base_delay_ms, 2000);
         let encoded = serde_json::to_value(&config).unwrap();
         let decoded: CompressionChainConfig = serde_json::from_value(encoded).unwrap();
         assert_eq!(config, decoded);
@@ -766,7 +825,8 @@ mod tests {
         assert_eq!(config.target_ratio, 0.7);
         assert_eq!(config.max_llm_calls_per_prepare, 1);
         assert_eq!(config.layers.len(), 1);
-        assert_eq!(config.overflow_ladder.transient_retries, 2);
+        assert_eq!(config.transient_retries, 2);
+        assert_eq!(config.retry_base_delay_ms, 1000);
     }
 
     #[test]
