@@ -367,6 +367,7 @@ l2	com/openjiuwen/jni/JniMcpAsyncTaskResultSinkBridge.java
 l1	com/openjiuwen/jni/JniMcpClient.java
 l0	com/openjiuwen/jni/JniModelClient.java
 cockipt_device	com/openjiuwen/jni/JniModelProvider.java
+cockipt_device	com/openjiuwen/jni/JniEmbeddingProvider.java
 l2	com/openjiuwen/jni/JniMultiAgent.java
 l0	com/openjiuwen/jni/JniReActAgent.java
 cockipt_device	com/openjiuwen/jni/JniReActAgentMemoryRail.java

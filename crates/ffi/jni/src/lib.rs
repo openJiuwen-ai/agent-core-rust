@@ -80,6 +80,14 @@ mod jni_model;
     feature = "full"
 ))]
 mod jni_model_provider;
+// 宿主 embedding 回调与长期记忆同档：设备档可用，无需 store-net。
+#[cfg(any(
+    feature = "cockipt_device",
+    feature = "l1",
+    feature = "l2",
+    feature = "full"
+))]
+mod jni_embedding_provider;
 #[cfg(any(feature = "l2", feature = "full"))]
 mod jni_multi_agent;
 mod jni_redis_store;
@@ -202,6 +210,13 @@ pub extern "system" fn JNI_OnLoad(
         feature = "full"
     ))]
     jni_model_provider::register_model_provider_methods(&mut env);
+    #[cfg(any(
+        feature = "cockipt_device",
+        feature = "l1",
+        feature = "l2",
+        feature = "full"
+    ))]
+    jni_embedding_provider::register_embedding_provider_methods(&mut env);
     jni_chunk_merge::register_chunk_merge_methods(&mut env);
     jni_runner::register_runner_methods(&mut env);
     #[cfg(any(feature = "l1", feature = "l2", feature = "full"))]

@@ -162,6 +162,7 @@ class JavaApiProfiles {
         Files.createDirectories(probes);
         probe(probes, jar, "ReAct", "Object x = com.openjiuwen.core.singleagent.ReActAgent.class; com.openjiuwen.core.runner.Runner.release(\"s\");", true);
         probe(probes, jar, "Memory", "Object x = com.openjiuwen.core.memory.LongTermMemory.class;", level >= 1);
+        probe(probes, jar, "MemoryHostEmbedding", "com.openjiuwen.core.memory.LongTermMemory.builder().hostEmbedding(\"demo-embedding\"); Object x = com.openjiuwen.jni.JniEmbeddingProvider.class;", level >= 1);
         probe(probes, jar, "MemoryEmbedding", "com.openjiuwen.core.memory.LongTermMemory.builder().embedding(\"m\", \"https://example.invalid/v1\", null, 128);", level >= 2);
         probe(probes, jar, "Mcp", "com.openjiuwen.core.runner.Runner.resourceMgr().addMcpServer(null, null, null);", level >= 2);
         probe(probes, jar, "McpBridge", "com.openjiuwen.jni.JniRunner.nativeRegisterMcpTools(0L, null, null);", level >= 2);

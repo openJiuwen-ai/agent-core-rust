@@ -74,7 +74,7 @@ cockipt_device = [
 ]
 ```
 
-设备档通过上面的显式列表启用能力，不引用 `core/l1`。SQLite 变量、消息、配置和不依赖向量的管理操作仍可用；未配置 embedding 时向量检索返回空列表。设备档的 Java Builder 没有 `embedding(...)`；通过 `fromJson(...)` 或 Agent JSON 传入 embedding 配置会返回配置错误。模型调用仍需要网络。`store-net` 只控制 HTTP embedding / reranker 后端。设备档不启用 `tools-mcp`，因此不加载 `rmcp` 和 `reqwest-sdk`。
+设备档通过上面的显式列表启用能力，不引用 `core/l1`。SQLite 变量、消息、配置和不依赖向量的管理操作仍可用；未配置任何 embedding 时向量检索返回空列表。设备档的 Java Builder 没有网络 `embedding(...)`（依赖 `store-net`）；通过 `fromJson(...)` 或 Agent JSON 传入该 HTTP 配置会返回配置错误。设备档可用 `JniEmbeddingProvider.register` + `Builder.hostEmbedding(providerId)` 注入宿主回调（应用内 HTTP 或端侧模型），无需编入 `store-net`。模型调用仍需要网络。`store-net` 只控制内置 HTTP embedding / reranker 后端。设备档不启用 `tools-mcp`，因此不加载 `rmcp` 和 `reqwest-sdk`。
 
 ### 1.3 Java 公开面与 Core feature 的差别
 
@@ -87,6 +87,7 @@ cockipt_device = [
 | `LongTermMemory`、`ReActAgentMemoryRail` | cockipt_device | 跟随 `memory-longterm`，Rail 不是独立 feature |
 | 多智能体 Java 类（如 `MultiAgentTeam`） | L2 | 与 Core `multi_agent` 同档。JNI 桥接还依赖 `duplex_agent`，只开 `multi_agent` 编不进这些类 |
 | `LongTermMemory.Builder.embedding(...)` | L1 | Java 方法依赖 `store-net`。设备档已有长期记忆，Builder 没有该方法 |
+| `JniEmbeddingProvider` / `Builder.hostEmbedding(...)` | cockipt_device | 宿主回调注入 `Embedding`，不依赖 `store-net`；与网络 `embedding(...)` 互斥 |
 | `Skill` / `SkillManager` / `SkillTool` | L0 | Java 侧本地技能注册。Core `skills`（`SKILL.md` 与 GitHub 拉取）仍只在 L2 / Full 为 `Yes` |
 | `tools-rest`、联网 Redis、`memory-external` 的 provider、图记忆 / Lite / Dreaming / `OpenJiuwenMemoryProvider`、`plugin` | 按第 1.1 节 | Core feature 按上表启用；当前没有与这些 feature 同名的完整 Java 包装，可配置范围以实际类和 JNI 实现为准 |
 

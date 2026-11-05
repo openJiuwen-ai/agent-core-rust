@@ -85,11 +85,12 @@ Android 构建读取 `scripts/android/android-build.conf`，通过 `core_profile
 
 Core feature 不代表已有完整对应的 Java 包装；以实际 API 为准。SysOperation 全档保留。
 `RedisStore` / `JniRedisStore` 当前使用进程内 KV，不代表联网 Redis。设备档保留
-`LongTermMemory`，但不包含 `Builder.embedding(...)`，JSON 也拒绝 embedding 配置。
+`LongTermMemory`，但不包含网络 `Builder.embedding(...)`（依赖 `store-net`），JSON 也拒绝该 HTTP 配置。
+可用 `JniEmbeddingProvider.register` + `Builder.hostEmbedding(providerId)` 注入应用侧向量回调。
 标准 L1 恢复 A2A 发现 / 卡片转换 / 取消接口；`A2aCapableRemoteAgent` 和流式工厂仍需 L2 / Full。
 Android Java 模型客户端的 `java.net.http` 限制仍然适用，模型请求应走 JNI。
 
-原“精简 JNI L1”改用 `cockipt_device`，需要 embedding 的调用方应选择标准 `l1`。
+原“精简 JNI L1”改用 `cockipt_device`；需要内置 HTTP embedding 时改用标准 `l1`，或继续用宿主回调。
 桌面默认 Full，Android 使用独立生成源码裁剪越档成员，Java 越档引用会在编译期失败。
 同一应用只依赖一套档位 AAR，切换后重新编译。详细矩阵、配置规则与边界维护见
 [JNI 编译特性与功能裁剪](../../../docs/zh/2.开发指南/编译特性与功能裁剪/JNI编译特性与功能裁剪.md)。

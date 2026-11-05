@@ -8,7 +8,7 @@ use openjiuwen_core::memory::long_term::{LongTermMemory, LongTermMemoryBuilder, 
 use openjiuwen_core::memory::long_term_memory_contract::MemorySearchRequest;
 use openjiuwen_core::models::Model;
 use openjiuwen_core::store::Embedding;
-// HTTP embedding 实现依赖 store-net；设备档只保留无需向量服务的 SQLite 记忆。
+// HTTP embedding 实现依赖 store-net；设备档用宿主回调注入向量，不编入该后端。
 // 标准档位继续提供网络 embedding，不能让共享记忆桥接把它带回设备产物。
 #[cfg(any(feature = "l1", feature = "l2", feature = "full"))]
 use openjiuwen_core::store::{EmbeddingConfig, OpenAiCompatibleEmbedding};
@@ -23,9 +23,12 @@ pub(crate) struct MemoryConfig {
     pub(crate) backend: String,
     #[serde(default)]
     pub(crate) sqlite_path: String,
-    /// 缺省时仅持久化变量和消息，不创建 embedding 客户端。
+    /// 缺省时仅持久化变量和消息；标准 L1+ 可配置 HTTP embedding。
     #[serde(default)]
     pub(crate) embedding: Option<EmbeddingSettings>,
+    /// 宿主侧 embedding（`JniEmbeddingProvider`）；设备档与标准档均可使用。
+    #[serde(default)]
+    pub(crate) host_embedding: Option<HostEmbeddingSettings>,
 }
 
 fn default_backend() -> String {
@@ -42,7 +45,17 @@ pub(crate) struct EmbeddingSettings {
     dimension: i64,
 }
 
+#[derive(Deserialize)]
+pub(crate) struct HostEmbeddingSettings {
+    provider_id: String,
+}
+
 impl MemoryConfig {
+    /// 是否配置了任一向量后端（HTTP 或宿主回调）。
+    pub(crate) fn vector_enabled(&self) -> bool {
+        self.embedding.is_some() || self.host_embedding.is_some()
+    }
+
     pub(crate) fn validate(&self) -> Result<(), BaseError> {
         if !matches!(self.backend.as_str(), "sqlite" | "in_memory" | "in-memory") {
             return Err(config_error("memory backend must be sqlite or in_memory"));
@@ -50,12 +63,17 @@ impl MemoryConfig {
         if self.backend == "sqlite" && self.sqlite_path.trim().is_empty() {
             return Err(config_error("memory requires sqlite_path"));
         }
+        if self.embedding.is_some() && self.host_embedding.is_some() {
+            return Err(config_error(
+                "memory cannot configure both embedding and host_embedding",
+            ));
+        }
         if let Some(embedding) = &self.embedding {
             // JSON 入口也必须遵守编译边界：设备档显式拒绝该配置，避免静默忽略
             // embedding 后让调用方误以为已启用向量检索。
             if !cfg!(any(feature = "l1", feature = "l2", feature = "full")) {
                 return Err(config_error(
-                    "memory embedding requires JNI l1, l2 or full; cockipt_device excludes store-net",
+                    "memory embedding requires JNI l1, l2 or full; cockipt_device excludes store-net; use host_embedding instead",
                 ));
             }
             if embedding.model_name.trim().is_empty()
@@ -67,6 +85,13 @@ impl MemoryConfig {
                 ));
             }
         }
+        if let Some(host) = &self.host_embedding {
+            if host.provider_id.trim().is_empty() {
+                return Err(config_error(
+                    "memory host_embedding requires non-empty provider_id",
+                ));
+            }
+        }
         Ok(())
     }
 
@@ -75,20 +100,7 @@ impl MemoryConfig {
         extraction_model: Model,
     ) -> Result<Arc<LongTermMemory>, BaseError> {
         self.validate()?;
-        #[cfg(any(feature = "l1", feature = "l2", feature = "full"))]
-        let embedding = self.embedding.map(|settings| {
-            let config = EmbeddingConfig {
-                model_name: settings.model_name,
-                base_url: settings.base_url,
-                api_key: settings.api_key,
-            };
-            Arc::new(OpenAiCompatibleEmbedding::new(&config).with_dimension(settings.dimension))
-                as Arc<dyn Embedding>
-        });
-        // validate 已拒绝设备档的 embedding 配置。这里保留相同的存储装配流程，
-        // 仅以 None 选择无 embedding 的构造入口，不引用未编译的网络客户端类型。
-        #[cfg(not(any(feature = "l1", feature = "l2", feature = "full")))]
-        let embedding: Option<Arc<dyn Embedding>> = None;
+        let embedding = self.resolve_embedding()?;
         let memory = if self.backend == "sqlite" {
             match embedding {
                 Some(embedding) => {
@@ -128,6 +140,29 @@ impl MemoryConfig {
             builder.build().await?
         };
         Ok(Arc::new(memory))
+    }
+
+    fn resolve_embedding(&self) -> Result<Option<Arc<dyn Embedding>>, BaseError> {
+        if let Some(host) = &self.host_embedding {
+            return Ok(Some(crate::jni_embedding_provider::resolve(
+                host.provider_id.trim(),
+            )?));
+        }
+        #[cfg(any(feature = "l1", feature = "l2", feature = "full"))]
+        if let Some(settings) = &self.embedding {
+            let config = EmbeddingConfig {
+                model_name: settings.model_name.clone(),
+                base_url: settings.base_url.clone(),
+                api_key: settings.api_key.clone(),
+            };
+            return Ok(Some(Arc::new(
+                OpenAiCompatibleEmbedding::new(&config).with_dimension(settings.dimension),
+            ) as Arc<dyn Embedding>));
+        }
+        // 设备档 validate 已拒绝 HTTP embedding；此处保持无向量构造入口。
+        #[cfg(not(any(feature = "l1", feature = "l2", feature = "full")))]
+        let _ = &self.embedding;
+        Ok(None)
     }
 }
 
@@ -233,6 +268,7 @@ mod tests {
                 api_key: None,
                 dimension: 128,
             }),
+            host_embedding: None,
         };
         if cfg!(any(feature = "l1", feature = "l2", feature = "full")) {
             assert!(config.validate().is_ok());
@@ -242,6 +278,39 @@ mod tests {
                 .message()
                 .contains("cockipt_device excludes store-net"));
         }
+    }
+
+    #[test]
+    fn host_embedding_is_accepted_when_provider_id_is_present() {
+        let config = MemoryConfig {
+            backend: "sqlite".to_string(),
+            sqlite_path: "memory.sqlite".to_string(),
+            embedding: None,
+            host_embedding: Some(HostEmbeddingSettings {
+                provider_id: "demo-embedding".to_string(),
+            }),
+        };
+        assert!(config.validate().is_ok());
+        assert!(config.vector_enabled());
+    }
+
+    #[test]
+    fn host_and_network_embedding_cannot_both_be_set() {
+        let config = MemoryConfig {
+            backend: "sqlite".to_string(),
+            sqlite_path: "memory.sqlite".to_string(),
+            embedding: Some(EmbeddingSettings {
+                model_name: "embedding-model".to_string(),
+                base_url: "https://example.invalid/v1".to_string(),
+                #[cfg(any(feature = "l1", feature = "l2", feature = "full"))]
+                api_key: None,
+                dimension: 128,
+            }),
+            host_embedding: Some(HostEmbeddingSettings {
+                provider_id: "demo-embedding".to_string(),
+            }),
+        };
+        assert!(config.validate().is_err());
     }
 
     #[test]
@@ -255,6 +324,7 @@ mod tests {
                     String::new()
                 },
                 embedding: None,
+                host_embedding: None,
             };
             assert!(config.validate().is_ok(), "{backend}");
         }
@@ -266,6 +336,7 @@ mod tests {
             backend: "postgres".to_string(),
             sqlite_path: String::new(),
             embedding: None,
+            host_embedding: None,
         };
         assert!(unknown.validate().is_err());
 
@@ -273,6 +344,7 @@ mod tests {
             backend: "sqlite".to_string(),
             sqlite_path: String::new(),
             embedding: None,
+            host_embedding: None,
         };
         assert!(missing_path.validate().is_err());
     }

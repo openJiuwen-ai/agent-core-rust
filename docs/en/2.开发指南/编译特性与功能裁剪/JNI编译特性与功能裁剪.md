@@ -74,7 +74,7 @@ cockipt_device = [
 ]
 ```
 
-The device profile enables capabilities through the explicit list above and does not reference `core/l1`. SQLite variables, messages, scope configuration, and management operations that do not need vectors remain available. Vector searches without embedding return empty lists. The device Java Builder has no `embedding(...)` method; supplying embedding through `fromJson(...)` or Agent JSON returns a configuration error. Model calls and MCP still need networking. `store-net` controls only the HTTP embedding / reranker backends.
+The device profile enables capabilities through the explicit list above and does not reference `core/l1`. SQLite variables, messages, scope configuration, and management operations that do not need vectors remain available. Vector searches without any embedding return empty lists. The device Java Builder has no network `embedding(...)` method (that path needs `store-net`); supplying that HTTP embedding through `fromJson(...)` or Agent JSON returns a configuration error. The device profile can inject a host callback with `JniEmbeddingProvider.register` plus `Builder.hostEmbedding(providerId)` (app-owned HTTP or on-device model) without compiling `store-net`. Model calls and MCP still need networking. `store-net` controls only the built-in HTTP embedding / reranker backends.
 
 ### 1.3 Where the Java surface differs from Core features
 
@@ -87,6 +87,7 @@ The matrix above records whether a Rust feature is compiled into that profile's 
 | `LongTermMemory`, `ReActAgentMemoryRail` | cockipt_device | Follows `memory-longterm`. The Rail is not its own feature |
 | Multi-Agent Java classes such as `MultiAgentTeam` | L2 | Same tier as Core `multi_agent`. The JNI bridge also depends on `duplex_agent`, so enabling only `multi_agent` does not compile these classes |
 | `LongTermMemory.Builder.embedding(...)` | L1 | The Java method depends on `store-net`. The device profile includes long-term memory, and its Builder has no such method |
+| `JniEmbeddingProvider` / `Builder.hostEmbedding(...)` | cockipt_device | Host-callback `Embedding` injection without `store-net`; mutually exclusive with network `embedding(...)` |
 | `Skill` / `SkillManager` / `SkillTool` | L0 | Local skill registration on the Java side. Core `skills` (`SKILL.md` and GitHub fetch) is `Yes` only on L2 / Full |
 | `tools-rest`, network Redis, `memory-external` providers, graph / Lite / Dreaming memory, `OpenJiuwenMemoryProvider`, `plugin` | As in section 1.1 | The Core features follow the matrix. There is no complete Java wrapper named after these features; usable configuration follows the actual classes and JNI implementation |
 

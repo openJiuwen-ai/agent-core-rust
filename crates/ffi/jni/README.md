@@ -198,7 +198,8 @@ JNI `l0/l1/l2/full` now directly forward Core presets; `cockipt_device` is JNI-o
 and leaves Core presets unchanged. A Core feature does not imply a complete Java
 wrapper. SysOperation remains in every profile. `RedisStore` / `JniRedisStore`
 currently bridge to an in-process KV implementation, not network Redis.
-Device memory excludes `Builder.embedding(...)` and rejects embedding in JSON.
+Device memory excludes network `Builder.embedding(...)` (needs `store-net`) and rejects that HTTP embedding in JSON.
+Host-callback vectors are available via `JniEmbeddingProvider.register` and `Builder.hostEmbedding(providerId)`.
 A2A discovery / card conversion / cancellation start at standard L1, while
 `A2aCapableRemoteAgent` and its streaming factory require L2 / Full. The Android
 `java.net.http` limitation above still applies; model calls should use JNI.
