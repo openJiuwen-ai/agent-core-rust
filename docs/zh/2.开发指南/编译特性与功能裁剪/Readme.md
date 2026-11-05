@@ -8,14 +8,14 @@
 
 | 类别 | 数量 | 作用 | 示例 |
 | --- | ---: | --- | --- |
-| 一级 feature | 16 | 按模块组织能力；其中 `models`、`tools`、`store`、`memory` 聚合各自全部二级 feature | `models`、`workflow`、`react_agent` |
+| 一级 feature | 17 | 按模块组织能力；其中 `models`、`tools`、`store`、`memory` 聚合各自全部二级 feature | `models`、`workflow`、`react_agent`、`skills` |
 | 二级 feature | 21 | 按模型 provider、工具类型、存储后端或记忆引擎选择能力 | `models-openai`、`tools-mcp`、`store-sqlite` |
 | 内部辅助 feature | 4 | 表达 Agent 实现依赖的共享能力，由上层 feature 自动带入 | `controller`、`multi_agent_bridge` |
 | 档位 feature | 4 | 提供预设能力组合，可以继续叠加其他 feature | `l0`、`l1`、`l2`、`full` |
 | 默认入口 | 1 | 同时启用全量能力和默认日志上限 | `default = ["max_level_debug", "full"]` |
 | 日志 feature | 6 | 独立控制编译期日志上限，每次最多选择一个 | `max_level_info` |
 
-当前共声明 52 个 feature。一级、二级描述的是组织粒度，与 `l0/l1/l2` 档位及架构层级是不同概念；目前只有 `models`、`tools`、`store`、`memory` 四个模块设置了二级 feature。
+当前共声明 53 个 feature。一级、二级描述的是组织粒度，与 `l0/l1/l2` 档位及架构层级是不同概念；目前只有 `models`、`tools`、`store`、`memory` 四个模块设置了二级 feature。`skills` 是一级 feature，没有二级 feature。
 
 ### 1.2 一级、二级 feature 与档位对照
 
@@ -45,6 +45,7 @@ embedding/reranker 后端不启用。构建配置、Java API 裁剪及迁移说�
 | plugin | `plugin` | — | 动态库插件加载 | — | — | Yes | Yes |
 | session | `session` | — | 会话、状态与检查点管理 | Yes | Yes | Yes | Yes |
 | context | `context` | — | 上下文管理 | Yes | Yes | Yes | Yes |
+| skills | `skills` | — | `SKILL.md` 技能资产、GitHub 拉取与技能提示词 | — | — | Yes | Yes |
 | memory | `memory` | `memory-core` | 记忆契约、错误与事件基础面 | — | Yes | Yes | Yes |
 | memory | `memory` | `memory-longterm` | 长期记忆引擎 | — | Yes | Yes | Yes |
 | memory | `memory` | `memory-graph` | 知识图谱记忆引擎 | — | — | Yes | Yes |
@@ -67,7 +68,6 @@ embedding/reranker 后端不启用。构建配置、Java API 裁剪及迁移说�
 | 一级聚合与二级选择 | `models`、`tools`、`store`、`memory` 分别启用本组全部二级 feature；按需裁剪时可直接选二级名称。例如 `tools-local` 不会自动启用整个 `tools` 聚合。 |
 | `*-core` | 是已声明的 feature 名称，其对应基础接口当前常驻编译。因此 L0 未启用 `memory-core`，仍有记忆契约、错误与事件接口。 |
 | `models-dashscope` | 控制多模态客户端；文本 chat 的 `DashScope` 注册由 `models-openai` 提供。 |
-| `tools-skill` | 当前没有这个 feature；技能资产能力位于常驻的 `skills` 模块，经 `agents::skills` 公开。 |
 | `memory-longterm` | 当前有效名称，不是 `memory-long-term`。 |
 | `memory-external-openjiuwen` | L1 不包含此适配；同时开启 `memory-longterm` 和 `memory-external` 也不会自动启用它。 |
 
@@ -87,7 +87,7 @@ embedding/reranker 后端不启用。构建配置、Java API 裁剪及迁移说�
 | `l0` | 模型 / 工具 / 存储的基础二级 feature，加会话、上下文、ReAct 和 Runner | OpenAI 兼容调用、本地函数工具、进程内存储、单 Agent 执行 | 使用基础 ReAct 链路，避免 MCP、SQLite、Redis 和 A2A SDK 依赖 |
 | `l1` | `l0` 加模型 provider、MCP / REST、SQLite / Redis / HTTP 存储后端、长期 / 外部记忆和 A2A 客户端 | 扩展模型、工具、持久化与客户端集成 | 需要后端集成，但暂不需要 Workflow、Duplex、多 Agent 和 A2A 服务端 |
 | `l2` | 当前为 `l2 = ["full"]` | core 全量功能 | 按预设档位接入全量能力 |
-| `full` | 聚合全部 16 个一级 feature | core 全量功能 | 使用全部能力；也是默认构建的功能集合 |
+| `full` | 聚合全部 17 个一级 feature | core 全量功能 | 使用全部能力；也是默认构建的功能集合 |
 
 core 当前满足 `l0 ⊆ l1 ⊆ l2 = full`。`l0/l1/l2/full` 都不指定日志上限；只有默认入口额外选择 `max_level_debug`。因此 `--no-default-features --features full` 的日志配置与默认构建不同。
 
@@ -102,6 +102,7 @@ Cargo feature 按并集合并：开启 `l0` 不会关闭已经启用的 `full`�
 | 启用的 feature | 自动启用的 feature / 依赖 | 影响 |
 | --- | --- | --- |
 | `context` | `session` | 上下文组合包含会话 |
+| `skills` | （无） | 不带入其他 feature；L0/L1 不含 |
 | `react_agent` | `operator`、`global_resource_registry` | 带入执行和资源管理基础能力；不启用 Controller 运行时 |
 | `controller_agent` | `controller` | 带入共享 Controller |
 | `workflow` | `react_agent`、`dep:pest`、`dep:pest_derive` | 包含 ReAct 组件依赖；图引擎随 Workflow 编译 |

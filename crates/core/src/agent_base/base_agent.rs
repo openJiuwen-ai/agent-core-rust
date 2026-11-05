@@ -13,6 +13,7 @@ use crate::agent_base::prompt_builder::SystemPromptBuilder;
 use crate::agent_base::rail::{
     AgentCallbackContext, AgentCallbackEvent, AgentCallbackFirer, AgentRail,
 };
+#[cfg(feature = "skills")]
 use crate::skills::GitHubTree;
 
 /// Factory that produces a fresh agent instance (mirrors Java
@@ -119,11 +120,17 @@ pub trait BaseAgent: Send + Sync {
     /// Register skills from a path holder. Mirrors Java
     /// `registerSkill(Object skillPath)`. Default is a no-op; `ReActAgent`
     /// overrides to lazy-init its `SkillUtil` and delegate.
+    ///
+    /// Present only with the `skills` feature (L2 / `full`).
+    #[cfg(feature = "skills")]
     fn register_skill(&mut self, _skill_path: &serde_json::Value) {}
 
     /// Register remote skills from GitHub. Mirrors Java
     /// `registerRemoteSkills(skillsDir, githubTree, token)`. Default is a
     /// no-op; `ReActAgent` overrides.
+    ///
+    /// Present only with the `skills` feature (L2 / `full`).
+    #[cfg(feature = "skills")]
     async fn register_remote_skills(
         &mut self,
         _skills_dir: &str,

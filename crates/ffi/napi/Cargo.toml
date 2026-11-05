@@ -119,6 +119,9 @@ a2a_client = ["openjiuwen-core/a2a_client"]
 a2a_server = ["openjiuwen-core/a2a_server", "dep:axum"]
 duplex_agent = ["openjiuwen-core/duplex_agent", "react_agent"]
 multi_agent = ["openjiuwen-core/multi_agent"]
+# core 一级刀 `skills` 的 NAPI 面：`agentRegisterSkill`。无二级刀。
+# L0/L1 不带；L2/`full` 才导出。
+skills = ["openjiuwen-core/skills"]
 
 # ── 四档（与 core 同名同序，§13.2）。**NB7 定稿**：每档**透传 core 的同名档位**
 #    （`l0 = ["openjiuwen-core/l0"]` …），再叠加本档的刀。
@@ -133,7 +136,7 @@ multi_agent = ["openjiuwen-core/multi_agent"]
 #    `full` 直列 `openjiuwen-core/full`，确保默认档包含 core 全量模块面。
 l0 = ["openjiuwen-core/l0"]
 l1 = ["l0", "openjiuwen-core/l1", "react_agent", "controller_agent", "models", "tools", "store"]
-l2 = ["l1", "openjiuwen-core/l2", "a2a_server", "duplex_agent", "memory", "workflow", "multi_agent"]
+l2 = ["l1", "openjiuwen-core/l2", "a2a_server", "duplex_agent", "memory", "workflow", "multi_agent", "skills"]
 full = [
     "openjiuwen-core/full",
     "react_agent",
@@ -149,4 +152,5 @@ full = [
     "a2a_server",
     "duplex_agent",
     "multi_agent",
+    "skills",
 ]

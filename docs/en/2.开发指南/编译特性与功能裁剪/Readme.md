@@ -8,14 +8,14 @@ This guide explains Cargo features in `openjiuwen-core`, preset tiers, and main 
 
 | Category | Count | Purpose | Examples |
 | --- | ---: | --- | --- |
-| First-level features | 16 | Organize capabilities by module; `models`, `tools`, `store`, and `memory` each aggregate all their second-level features | `models`, `workflow`, `react_agent` |
+| First-level features | 17 | Organize capabilities by module; `models`, `tools`, `store`, and `memory` each aggregate all their second-level features | `models`, `workflow`, `react_agent`, `skills` |
 | Second-level features | 21 | Select model providers, tool types, storage backends, or memory engines | `models-openai`, `tools-mcp`, `store-sqlite` |
 | Internal support features | 4 | Express shared Agent implementation dependencies, enabled by higher-level features | `controller`, `multi_agent_bridge` |
 | Tier features | 4 | Provide preset capability combinations that can be extended | `l0`, `l1`, `l2`, `full` |
 | Default entry | 1 | Enable all capabilities and the default logging ceiling | `default = ["max_level_debug", "full"]` |
 | Logging features | 6 | Independently control the compile-time logging ceiling; select at most one | `max_level_info` |
 
-There are currently 52 declared features. First-level and second-level describe feature organization, independently of `l0/l1/l2` tiers and architectural layers. Only `models`, `tools`, `store`, and `memory` currently have second-level features.
+There are currently 53 declared features. First-level and second-level describe feature organization, independently of `l0/l1/l2` tiers and architectural layers. Only `models`, `tools`, `store`, and `memory` currently have second-level features. `skills` is a first-level feature with no second-level features.
 
 ### 1.2 Feature and tier matrix
 
@@ -46,6 +46,7 @@ for configuration, Java API boundaries and migration. Core presets remain unchan
 | plugin | `plugin` | — | Dynamic library plugin loading | — | — | Yes | Yes |
 | session | `session` | — | Session, state, and checkpoint management | Yes | Yes | Yes | Yes |
 | context | `context` | — | Context management | Yes | Yes | Yes | Yes |
+| skills | `skills` | — | `SKILL.md` skill assets, GitHub fetch, and skill prompt text | — | — | Yes | Yes |
 | memory | `memory` | `memory-core` | Shared memory contracts, errors, and events | — | Yes | Yes | Yes |
 | memory | `memory` | `memory-longterm` | Long-term memory engine | — | Yes | Yes | Yes |
 | memory | `memory` | `memory-graph` | Knowledge graph memory engine | — | — | Yes | Yes |
@@ -68,7 +69,6 @@ for configuration, Java API boundaries and migration. Core presets remain unchan
 | Aggregates versus individual selections | `models`, `tools`, `store`, and `memory` each enable all second-level features in their group. Select second-level names directly for narrower combinations; `tools-local` does not enable the entire `tools` aggregate. |
 | `*-core` | These feature names are declared, but their foundational interfaces are currently always compiled. L0 does not enable `memory-core`, yet memory contracts, errors, and events remain available. |
 | `models-dashscope` | Controls the multimodal client. The text-chat `DashScope` registration is provided by `models-openai`. |
-| `tools-skill` | This feature does not exist. Skill assets live in the always-compiled `skills` module and are exposed through `agents::skills`. |
 | `memory-longterm` | This is the valid feature name; `memory-long-term` is not. |
 | `memory-external-openjiuwen` | L1 does not include this adapter. Enabling both `memory-longterm` and `memory-external` does not automatically enable it. |
 
@@ -88,7 +88,7 @@ for configuration, Java API boundaries and migration. Core presets remain unchan
 | `l0` | Foundational model / tool / storage features, plus sessions, context, ReAct, and Runner | OpenAI-compatible calls, local function tools, in-process storage, single-Agent execution | Use the basic ReAct path while avoiding MCP, SQLite, Redis, and A2A SDK dependencies |
 | `l1` | `l0` plus model providers, MCP / REST, SQLite / Redis / HTTP storage backends, long-term / external memory, and the A2A client | Extended models, tools, persistence, and client integrations | Integrations without requiring Workflow, Duplex, Multi-Agent, or the A2A server |
 | `l2` | Currently `l2 = ["full"]` | All core capabilities | Select full capabilities through a preset tier |
-| `full` | Aggregates all 16 first-level features | All core capabilities | Use every capability; also the default build's capability set |
+| `full` | Aggregates all 17 first-level features | All core capabilities | Use every capability; also the default build's capability set |
 
 Core currently satisfies `l0 ⊆ l1 ⊆ l2 = full`. None of `l0/l1/l2/full` selects a logging ceiling. Only the default entry also enables `max_level_debug`, so `--no-default-features --features full` has a different logging configuration from a default build.
 
@@ -103,6 +103,7 @@ Beyond the four aggregates, the following dependencies affect combined capabilit
 | Enabled feature | Automatically enabled features / dependencies | Effect |
 | --- | --- | --- |
 | `context` | `session` | Context selection includes sessions |
+| `skills` | (none) | Enables no other feature; absent from L0 and L1 |
 | `react_agent` | `operator`, `global_resource_registry` | Includes execution and resource management foundations without enabling the Controller runtime |
 | `controller_agent` | `controller` | Includes the shared Controller |
 | `workflow` | `react_agent`, `dep:pest`, `dep:pest_derive` | Includes ReAct component dependencies; graph execution is compiled with Workflow |
