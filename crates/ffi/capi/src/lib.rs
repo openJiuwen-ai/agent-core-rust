@@ -27,9 +27,17 @@ mod abi;
 #[cfg(feature = "react_agent")]
 mod agent;
 #[cfg(feature = "react_agent")]
+mod external_turn;
+#[cfg(feature = "react_agent")]
+pub use external_turn::*;
+#[cfg(feature = "react_agent")]
 mod agent_delegate;
 #[cfg(feature = "duplex_agent")]
 mod duplex_agent;
+#[cfg(feature = "duplex_agent")]
+mod matcher;
+#[cfg(feature = "duplex_agent")]
+pub use matcher::*;
 mod interaction;
 mod model_provider;
 #[cfg(feature = "gateway")]

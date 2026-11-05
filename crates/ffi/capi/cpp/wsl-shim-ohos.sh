@@ -81,6 +81,7 @@ mkdir -p "$INC/openjiuwen"
 cp -a "$STAGE/../include/." "$INC/"
 cp "$STAGE/../capi_include/openjiuwen/openjiuwen.h" "$INC/openjiuwen/"
 cp "$STAGE/../capi_include/openjiuwen/gateway.h" "$STAGE/../capi_include/openjiuwen/GatewayHost.hpp" "$INC/openjiuwen/"
+cp "$STAGE/../capi_include/openjiuwen/matcher.h" "$STAGE/../capi_include/openjiuwen/Matcher.hpp" "$INC/openjiuwen/"
 
 CXXFLAGS=(--target=aarch64-linux-ohos "--sysroot=$NDK/sysroot" -std=c++17 -fPIC
   -fvisibility=hidden -O1 -stdlib=libc++ "-I$INC" -DPLATFORM_CODE=1)
@@ -90,6 +91,9 @@ SRCS=("$STAGE/src/anyvalue.cpp" "$STAGE/src/message.cpp" "$STAGE/src/tool_bridge
       "$STAGE/src/component_bridge.cpp" "$STAGE/src/workflow_bridge.cpp" "$STAGE/src/registry.cpp"
       "$STAGE/src/agent_bridge.cpp" "$STAGE/src/prompt_hook_bridge.cpp" "$STAGE/src/trace_bridge.cpp"
       "$STAGE/src/arkts_bridge.cpp")
+if [ "${SHIM_MATCHER:-0}" = 1 ]; then
+  SRCS+=("$STAGE/src/matcher_bridge.cpp")
+fi
 if [[ ",${SHIM_FEATURES:-}," == *,gateway-wechat,* ]]; then
   SRCS+=("$STAGE/src/gateway_bridge.cpp")
 fi

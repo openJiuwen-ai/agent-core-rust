@@ -9,7 +9,7 @@ header-only C++17 wrapper. All C and C++ binding code lives in this crate.
   and the header-only C++17 wrapper.
 - `include/` — the vendored legacy `jiuwen::` public headers consumed by
   tvservice (flat, mirroring the consumer's own include layout). This is the
-  deliverable interface of the C++ adapter below; its content is frozen.
+  deliverable interface of the C++ adapter below; its existing signatures and layout are preserved; additive extension methods are documented separately.
 - `src/` — the Rust C ABI implementation.
 - `cpp/` — the legacy-interface C++ adapter ("shim"): bridge sources,
   selftest, and the per-platform build scripts.
@@ -125,3 +125,7 @@ The C++ examples that contact a model read `OPENJIUWEN_API_BASE`,
 ## Optional Gateway Host
 
 Enable gateway-wechat,gateway-sqlite for the embedded C/C++ Host facade. See [Gateway C API](../../../docs/en/2.开发指南/API文档/Gateway-C-API.md). The merged OHOS shim exposes GatewayHost.hpp through its optional Gateway build; legacy Agent headers remain frozen.
+
+## Matcher Host composition
+
+See [Matcher C API](../../../docs/en/2.开发指南/API文档/Matcher-C-API.md). Enable duplex_agent for TaskMatcher callbacks/registry/runner and react_agent for request-local few-shot and completed external tool-turn commits. The legacy Agent adds nonvirtual InvokeWithContext and CommitExternalTurn methods without changing existing signatures or object layout. Set JIUWEN_SHIM_MATCHER=ON (CMake) or SHIM_MATCHER=1 (OHOS script) for the exported C++ registry wrapper.

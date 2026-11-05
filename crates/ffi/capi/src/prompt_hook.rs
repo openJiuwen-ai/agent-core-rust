@@ -51,6 +51,7 @@ use crate::abi::{
 use crate::agent::OpenJiuwenReactAgent;
 
 tokio::task_local! { pub(crate) static REQUEST_ID: String; }
+tokio::task_local! { pub(crate) static REQUEST_MESSAGES: Vec<Value>; }
 
 /// Shared state behind an [`OpenJiuwenPromptHook`] handle.
 pub struct PromptHookState {
@@ -228,7 +229,7 @@ pub fn register(
     })
 }
 
-fn install_rail(agent: &OpenJiuwenReactAgent, agent_key: u64) -> Result<(), String> {
+pub(crate) fn install_rail(agent: &OpenJiuwenReactAgent, agent_key: u64) -> Result<(), String> {
     let _install_lock = agent
         .prompt_hook_rail_lock
         .lock()
@@ -283,15 +284,23 @@ impl AgentRail for PromptHookRail {
                 .collect(),
             Err(_) => return,
         };
-        if matching.is_empty() {
-            return;
-        }
-
         let mut current = ctx.inputs.clone();
         if let Ok(id) = REQUEST_ID.try_with(Clone::clone) {
             if let Some(object) = current.as_object_mut() { object.insert("request_id".into(), Value::String(id)); }
         }
         let mut modified = false;
+        if let Ok(examples) = REQUEST_MESSAGES.try_with(Clone::clone) {
+            if !examples.is_empty() {
+                if let Some(messages) = current.get_mut("messages").and_then(Value::as_array_mut) {
+                    // few-shot 位于系统消息之后、真实历史之前；每次从原始输入生成，不写回会话。
+                    let offset = messages.iter().take_while(|m| {
+                        m.get("role").and_then(Value::as_str) == Some("system")
+                    }).count();
+                    messages.splice(offset..offset, examples);
+                    modified = true;
+                }
+            }
+        }
         for state in matching {
             match invoke_hook(&state, &current) {
                 Ok(Some(next)) => {

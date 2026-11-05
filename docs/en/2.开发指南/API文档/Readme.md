@@ -33,3 +33,4 @@ The native Rust API is organized by the public top-level modules of `openjiuwen-
 | `workflow` | [workflow](core/workflow.README.md) |
 
 - [Gateway C API and C++ Host](Gateway-C-API.md)
+- [Matcher C API and C++ Host](Matcher-C-API.md)
