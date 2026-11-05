@@ -224,44 +224,48 @@ fn resolve_endpoint_pair(
                 format!("attach to JVM: {e}"),
             )
         })?;
-        run_in_local_frame(&mut env, |env| {
-            let res = env
-                .call_method(
-                    client_ref,
-                    "resolveEndpointPair",
-                    "()[Ljava/lang/String;",
-                    &[],
-                )
-                .map_err(|e| {
-                    build_error(
-                        StatusCode::RemoteAgentExecutionError,
-                        format!("Java A2ARemoteClient.resolveEndpointPair failed: {e}"),
+        crate::helpers::run_in_local_frame(
+            &mut env,
+            StatusCode::RemoteAgentResponseProcessError,
+            |env| {
+                let res = env
+                    .call_method(
+                        client_ref,
+                        "resolveEndpointPair",
+                        "()[Ljava/lang/String;",
+                        &[],
                     )
-                })?;
-            let arr_obj = res.l().map_err(|e| {
-                build_error(
-                    StatusCode::RemoteAgentResponseProcessError,
-                    format!("resolveEndpointPair result not an array: {e}"),
-                )
-            })?;
-            let arr = jni::objects::JObjectArray::from(arr_obj);
-            let mut parts = Vec::with_capacity(2);
-            for idx in 0..2 {
-                let el = env.get_object_array_element(&arr, idx).map_err(|e| {
+                    .map_err(|e| {
+                        build_error(
+                            StatusCode::RemoteAgentExecutionError,
+                            format!("Java A2ARemoteClient.resolveEndpointPair failed: {e}"),
+                        )
+                    })?;
+                let arr_obj = res.l().map_err(|e| {
                     build_error(
                         StatusCode::RemoteAgentResponseProcessError,
-                        format!("read resolveEndpointPair[{idx}]: {e}"),
+                        format!("resolveEndpointPair result not an array: {e}"),
                     )
                 })?;
-                if el.is_null() {
-                    parts.push(String::new());
-                } else {
-                    let js: JString = el.into();
-                    parts.push(env.get_string(&js).map(|s| s.into()).unwrap_or_default());
+                let arr = jni::objects::JObjectArray::from(arr_obj);
+                let mut parts = Vec::with_capacity(2);
+                for idx in 0..2 {
+                    let el = env.get_object_array_element(&arr, idx).map_err(|e| {
+                        build_error(
+                            StatusCode::RemoteAgentResponseProcessError,
+                            format!("read resolveEndpointPair[{idx}]: {e}"),
+                        )
+                    })?;
+                    if el.is_null() {
+                        parts.push(String::new());
+                    } else {
+                        let js: JString = el.into();
+                        parts.push(env.get_string(&js).map(|s| s.into()).unwrap_or_default());
+                    }
                 }
-            }
-            Ok((parts.remove(0), parts.remove(0)))
-        })
+                Ok((parts.remove(0), parts.remove(0)))
+            },
+        )
     })
 }
 
@@ -499,89 +503,50 @@ fn forward_frame_to_java_consumer(
         // Java objects are freed when the frame pops. Without this, every
         // frame's Map accumulates as a local ref on this permanent thread and
         // leaks across calls.
-        run_in_local_frame(&mut env, |env| {
-            let payload_map = frame.payload.clone().unwrap_or(serde_json::Value::Null);
-            let j_map = match payload_map {
-                serde_json::Value::Object(_) | serde_json::Value::Null => {
-                    let map: HashMap<String, serde_json::Value> = match payload_map {
-                        serde_json::Value::Object(obj) => {
-                            obj.iter().map(|(k, v)| (k.clone(), v.clone())).collect()
-                        }
-                        _ => HashMap::new(),
-                    };
-                    serde_to_java_map(env, &map)
-                }
-                other => {
-                    // Non-object payload: wrap as {"output": payload} so Java
-                    // Consumer sees a Map.
-                    let mut m = HashMap::new();
-                    m.insert("output".to_string(), other);
-                    serde_to_java_map(env, &m)
-                }
-            }?;
-            env.call_method(
-                consumer,
-                "accept",
-                "(Ljava/lang/Object;)V",
-                &[jni::objects::JValue::Object(&j_map)],
-            )
-            .map(|_| ())
-            .map_err(|e| {
-                build_error(
-                    StatusCode::RemoteAgentExecutionError,
-                    format!("Java Consumer.accept failed: {e}"),
+        crate::helpers::run_in_local_frame(
+            &mut env,
+            StatusCode::RemoteAgentResponseProcessError,
+            |env| {
+                let payload_map = frame.payload.clone().unwrap_or(serde_json::Value::Null);
+                let j_map = match payload_map {
+                    serde_json::Value::Object(_) | serde_json::Value::Null => {
+                        let map: HashMap<String, serde_json::Value> = match payload_map {
+                            serde_json::Value::Object(obj) => {
+                                obj.iter().map(|(k, v)| (k.clone(), v.clone())).collect()
+                            }
+                            _ => HashMap::new(),
+                        };
+                        serde_to_java_map(env, &map)
+                    }
+                    other => {
+                        // Non-object payload: wrap as {"output": payload} so Java
+                        // Consumer sees a Map.
+                        let mut m = HashMap::new();
+                        m.insert("output".to_string(), other);
+                        serde_to_java_map(env, &m)
+                    }
+                }?;
+                env.call_method(
+                    consumer,
+                    "accept",
+                    "(Ljava/lang/Object;)V",
+                    &[jni::objects::JValue::Object(&j_map)],
                 )
-            })
-        })
+                .map(|_| ())
+                .map_err(|e| {
+                    build_error(
+                        StatusCode::RemoteAgentExecutionError,
+                        format!("Java Consumer.accept failed: {e}"),
+                    )
+                })
+            },
+        )
     })
 }
 
 // ---------------------------------------------------------------------------
 // Java ↔ Rust data conversion helpers (the thin data pipe)
 // ---------------------------------------------------------------------------
-
-/// Frame-level error: either a `jni::Error` (from the local-frame machinery
-/// itself) or a business `BaseError` (propagated from the closure). Used as
-/// the `E` of `JNIEnv::with_local_frame`, which requires `E: From<jni::Error>`.
-/// Carrying `BaseError` through preserves the original status code + params.
-enum FrameError {
-    Jni(jni::errors::Error),
-    Core(BaseError),
-}
-
-impl From<jni::errors::Error> for FrameError {
-    fn from(e: jni::errors::Error) -> Self {
-        FrameError::Jni(e)
-    }
-}
-
-impl From<BaseError> for FrameError {
-    fn from(e: BaseError) -> Self {
-        FrameError::Core(e)
-    }
-}
-
-/// Run `f` inside a JNI local reference frame on an already-attached `env`.
-/// Every `JObject` `f` creates is freed when the frame pops, so the caller
-/// can reborrow `env` freely (jni 0.21 otherwise rejects multiple simultaneous
-/// `JObject` borrows) AND there is no local-ref accumulation on permanent
-/// threads (e.g. the tokio worker that drains invokeStreaming frames).
-/// `f` must return owned Rust data, not a `JObject`.
-fn run_in_local_frame<R>(
-    env: &mut JNIEnv,
-    f: impl FnOnce(&mut JNIEnv) -> Result<R, BaseError>,
-) -> Result<R, BaseError> {
-    let frame_result: std::result::Result<R, FrameError> =
-        env.with_local_frame(16, |env| f(env).map_err(FrameError::Core));
-    match frame_result {
-        Ok(r) => Ok(r),
-        Err(FrameError::Core(e)) => Err(e),
-        Err(FrameError::Jni(e)) => Err(build_error(
-            StatusCode::RemoteAgentResponseProcessError,
-            format!("jni local frame error: {e}"),
-        )),
-    }
-}
 
 /// Build a `java.util.HashMap<String,Object>` from a Rust
 /// `HashMap<String, serde_json::Value>`. Each value is recursively converted

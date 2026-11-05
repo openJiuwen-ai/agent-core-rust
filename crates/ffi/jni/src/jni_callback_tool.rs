@@ -66,10 +66,16 @@ fn call_java_callback(
                 })
             }
         }
-        Err(e) => Err(build_error(
-            StatusCode::ToolExecutionError,
-            format!("Java callback invocation failed: {}", e),
-        )),
+        Err(e) => {
+            // A pending Java exception must be cleared before returning to Rust:
+            // the next JNI entry would otherwise abort the VM with
+            // "No pending exception expected".
+            let _ = env.exception_clear();
+            Err(build_error(
+                StatusCode::ToolExecutionError,
+                format!("Java callback invocation failed: {}", e),
+            ))
+        }
     }
 }
 
@@ -110,7 +116,11 @@ impl Tool for JniCallbackTool {
                 )
             })?;
 
-            call_java_callback(&mut env, callback_ref.as_ref(), &inputs_json)
+            // Run the upcall inside a local frame: blocking-pool threads are
+            // permanently attached, so local refs would otherwise accumulate.
+            crate::helpers::run_in_local_frame(&mut env, StatusCode::ToolExecutionError, |env| {
+                call_java_callback(env, callback_ref.as_ref(), &inputs_json)
+            })
         })
         .await
         .map_err(|e| {

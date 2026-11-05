@@ -76,6 +76,15 @@ mod jni_mcp_async_sink;
 mod jni_mcp_async_task_ops;
 
 mod jni_model;
+// 自定义模型回调依赖 core 的 models-custom；L0 不包含该能力，因此只在
+// 设备档、标准 L1、L2 和 Full 中编译并注册对应 JNI 方法。
+#[cfg(any(
+    feature = "cockipt_device",
+    feature = "l1",
+    feature = "l2",
+    feature = "full"
+))]
+mod jni_model_provider;
 #[cfg(any(feature = "l2", feature = "full"))]
 mod jni_multi_agent;
 mod jni_redis_store;
@@ -196,6 +205,13 @@ pub extern "system" fn JNI_OnLoad(
     jni_streaming_remote_agent::register_streaming_remote_agent_methods(&mut env);
     jni_model::register_model_methods(&mut env);
     jni_model::register_model_call_id_methods(&mut env);
+    #[cfg(any(
+        feature = "cockipt_device",
+        feature = "l1",
+        feature = "l2",
+        feature = "full"
+    ))]
+    jni_model_provider::register_model_provider_methods(&mut env);
     jni_chunk_merge::register_chunk_merge_methods(&mut env);
     jni_runner::register_runner_methods(&mut env);
     #[cfg(any(
