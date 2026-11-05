@@ -47,7 +47,7 @@ public class ResourceMgr {
     private final ConcurrentHashMap<String, AgentEntry> agentRegistry = new ConcurrentHashMap<>();
 
     // Android L0/L1 源码不生成工作流资源注册表；桌面版保留完整接口。
-    // ANDROID_PROFILE_BEGIN:l2
+    // ANDROID_PROFILE_BEGIN:workflow
     /** Workflow factories keyed by workflow card id (Java-side holding tank). */
     private final ConcurrentHashMap<String, WorkflowHolder> workflowRegistry = new ConcurrentHashMap<>();
     // ANDROID_PROFILE_END
@@ -87,7 +87,7 @@ public class ResourceMgr {
     }
 
     // Android L0/L1 的 ResourceMgr 不包含 workflow 内部状态或公开类型。
-    // ANDROID_PROFILE_BEGIN:l2
+    // ANDROID_PROFILE_BEGIN:workflow
     /**
      * A registered workflow: its card, lazy supplier, owner tag, and cached instance.
      * <p>Internal holder; {@link WorkflowEntry} is the public registration pair the
@@ -358,7 +358,7 @@ public class ResourceMgr {
     }
 
     // Android L0/L1 不暴露工作流资源管理 API。
-    // ANDROID_PROFILE_BEGIN:l2
+    // ANDROID_PROFILE_BEGIN:workflow
     // ========== Workflow registration ==========
 
     /**

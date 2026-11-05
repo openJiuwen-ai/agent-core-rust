@@ -1077,8 +1077,8 @@ impl DuplexReActAgent {
 
 impl AgentRef for DuplexReActAgent {
     // `E3/C1`：与 `agent_base::rail::AgentRef::as_duplex_host_agent` 同行门控
-    // （2026-10-10）——该方法属 `duplex_agent` 刀，关刀时两边一起消失。
-    #[cfg(feature = "duplex_agent")]
+    // （2026-10-10）——该方法属 `duplex_local` 刀，关刀时两边一起消失。
+    #[cfg(feature = "duplex_local")]
     fn as_duplex_host_agent(&self) -> Option<&dyn DuplexHostAgent> {
         Some(self)
     }

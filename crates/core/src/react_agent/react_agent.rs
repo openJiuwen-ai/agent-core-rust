@@ -22,6 +22,7 @@ use crate::agent_base::rail::{
     InvokeInputs, ModelCallInputs,
 };
 use crate::agent_base::react_config::ReActConfig;
+#[cfg(feature = "skills")]
 use crate::skills::{GitHubTree, SkillUtil};
 use crate::tools::tool_info::ToolInfo;
 
@@ -97,6 +98,8 @@ pub struct ReActAgent {
     callback_manager: AgentCallbackManager,
     /// Lazy-initialized skill registry. `None` until `lazy_init_skill` runs with
     /// a non-empty `sys_operation_id` (mirrors java `BaseAgent.skillUtil`).
+    /// Compiled only with the `skills` feature (L2 / `full`).
+    #[cfg(feature = "skills")]
     skill_util: Option<SkillUtil>,
     /// Rail-owned resources are stacked by registration order so unregistering
     /// one rail restores the next owner instead of deleting a same-name item.
@@ -134,6 +137,7 @@ impl ReActAgent {
             llm: None,
             context_engine,
             callback_manager: AgentCallbackManager::new(card.id()),
+            #[cfg(feature = "skills")]
             skill_util: None,
             rail_resources: RailResourceRegistry::default(),
             durable_invocation: None,
@@ -141,6 +145,7 @@ impl ReActAgent {
         };
         // java `BaseAgent` ctor calls `lazyInitSkill()`; with the default config
         // `sys_operation_id` is `None`, so this is a no-op here (parity).
+        #[cfg(feature = "skills")]
         agent.lazy_init_skill();
         agent
     }
@@ -157,6 +162,7 @@ impl ReActAgent {
             llm: None,
             context_engine,
             callback_manager: AgentCallbackManager::new(card.id()),
+            #[cfg(feature = "skills")]
             skill_util: None,
             rail_resources: RailResourceRegistry::default(),
             durable_invocation: None,
@@ -167,6 +173,7 @@ impl ReActAgent {
         // empty here (matching the prior rust behavior) - it is populated by
         // `configure()` / `rebuild_prompt_builder_from_config()` when the host
         // applies a config explicitly.
+        #[cfg(feature = "skills")]
         agent.lazy_init_skill();
         agent
     }
@@ -224,6 +231,7 @@ impl ReActAgent {
             .set_processor_specs(self.config.context_processors.clone());
 
         // Reset skill registry if sys_operation_id changed.
+        #[cfg(feature = "skills")]
         if old_config.sys_operation_id != self.config.sys_operation_id {
             self.lazy_init_skill();
         }
@@ -269,6 +277,7 @@ impl ReActAgent {
     /// Mirrors java `BaseAgent.lazyInitSkill()`: creates a `SkillUtil` on first
     /// sight of a non-empty sys op id, or updates the existing one's id.
     /// No-op when `sys_operation_id` is `None`.
+    #[cfg(feature = "skills")]
     fn lazy_init_skill(&mut self) {
         let Some(sysop) = self.config.sys_operation_id.as_ref() else {
             return;
@@ -2176,6 +2185,7 @@ impl BaseAgent for ReActAgent {
     /// Register skills from a path holder. Mirrors java
     /// `BaseAgent.registerSkill(skillPath)`: lazy-inits the `SkillUtil`, then
     /// delegates. `skill_path` is a JSON string or array of strings.
+    #[cfg(feature = "skills")]
     fn register_skill(&mut self, skill_path: &serde_json::Value) {
         self.lazy_init_skill();
         if let Some(util) = self.skill_util.as_mut() {
@@ -2187,6 +2197,7 @@ impl BaseAgent for ReActAgent {
     /// `registerRemoteSkills(skillsDir, githubTree, token)`: delegates to the
     /// `SkillUtil` (lazy-inited first so a host can call this before
     /// `register_skill`).
+    #[cfg(feature = "skills")]
     async fn register_remote_skills(
         &mut self,
         skills_dir: &str,
@@ -2409,12 +2420,14 @@ mod tests {
         assert!(agent.peek_llm().is_none());
     }
 
+    #[cfg(feature = "skills")]
     #[test]
     fn lazy_init_skill_noop_without_sysop() {
         let agent = ReActAgent::new(AgentCard::new("a1", "A", ""));
         assert!(agent.skill_util.is_none());
     }
 
+    #[cfg(feature = "skills")]
     #[test]
     fn lazy_init_skill_creates_skill_util_for_sysop() {
         let agent = ReActAgent::with_config(

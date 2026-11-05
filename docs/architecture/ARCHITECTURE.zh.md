@@ -29,10 +29,10 @@
 | `tools`、`models`、`store` | 1 | 工具接口与 schema、模型接口与数据、存储接口与默认实现。存储面和默认实现按接口分文件，放在同一 `store` 模块内。 |
 | `sys_operation` | 1 | 系统操作卡片及本地执行运行时。 |
 | `plugin` | 1 | 宿主侧动态库插件管理和插件 ABI；通过自身 ABI 类型表达边界，不依赖 `context`、`tools` 或 `models`。保留此模块及其分层归属。 |
-| `skills` | 1 | 技能知识与资产面：`SKILL.md` 注册表、frontmatter 解析、GitHub 远程拉取与技能提示词文本。不是执行面（不含 `Tool::invoke`），因此不并入 `tools`。恒在，无 feature 刀。对外路径仍只经 `agents::skills::*` 转发（历史公开路径兼容），`skills` 本体不属于第 4 层。 |
+| `skills` | 1 | 技能知识与资产面：`SKILL.md` 注册表、frontmatter 解析、GitHub 远程拉取与技能提示词文本。不是执行面（不含 `Tool::invoke`），因此不并入 `tools`。一级刀 `skills`，无二级刀，不依赖其他 feature；只进 `full`，故仅 L2 与默认档启用。对外路径仍只经 `agents::skills::*` 转发（历史公开路径兼容），`skills` 本体不属于第 4 层。 |
 | `session`、`context`、`memory` | 2 | 会话、上下文引擎和记忆引擎。三者默认互不依赖，`context → session` 是唯一例外。 |
 | `controller`、`graph`、`operator` | 3 | 任务调度、图执行内核、原子执行与优化。三者平行，彼此不依赖。 |
-| `agent_base`、`react_agent`、`controller_agent`、`duplexagent`、`multi_agent` | 4 | Agent 编排。`agent_base` 是所有 agent 的基础契约且恒在；`react_agent` 是 `ReActAgent` 及其持久化运行时，整块随 `#[cfg(feature = "react_agent")]` 门控；`controller_agent` 是 `controller` 的 `BaseAgent` 适配器，整块随 `#[cfg(feature = "controller_agent")]` 门控；`duplexagent` 整块随 `#[cfg(feature = "duplex_agent")]` 门控。允许的带内依赖仅限本文明确列出的类型边。 |
+| `agent_base`、`react_agent`、`controller_agent`、`duplexagent`、`multi_agent` | 4 | Agent 编排。`agent_base` 是所有 agent 的基础契约且恒在；`react_agent` 是 `ReActAgent` 及其持久化运行时，整块随 `#[cfg(feature = "react_agent")]` 门控；`controller_agent` 是 `controller` 的 `BaseAgent` 适配器，整块随 `#[cfg(feature = "controller_agent")]` 门控；`duplexagent` 整块随 `#[cfg(feature = "duplex_local")]` 门控（`duplex_agent` = `duplex_local` + `a2a_remote`，蕴含本刀）。允许的带内依赖仅限本文明确列出的类型边。 |
 | `workflow` | 4 | 流程编排，与 Agent 编排带平行，不享有 Agent 带内依赖例外。 |
 | `a2a/server`、`runner` | 5 | 协议服务端点和运行入口。 |
 
@@ -110,7 +110,7 @@
 | `duplexagent → agent_base`、`multi_agent → agent_base`、`controller_agent → agent_base` | 仅限编排必须的类型面，且由调用方自建或包装实例，不得借此经注册表取得实例。纯常量或便利包装不适用此例外。反向 `agent_base → duplexagent`（仅下表 cfg 例外）、`duplexagent → multi_agent`、`multi_agent → duplexagent` 均不允许。 |
 | `multi_agent → react_agent` | 仅 `react_agent::ReActAgent`（`supervisor_agent.rs` 镜像 Python 多重继承）。`multi_agent` 不得依赖 `react_agent` 的其他类型。 |
 | `controller ↔ agent_base` | 全局唯一的第 3/4 层双向边。`controller` 侧只使用 `agent_base` 的 `AgentCard`、`BaseAbilityManager`；`controller` 对其他第 4 层及以上模块仍禁止依赖（含 `react_agent` / `controller_agent`）。由 `arch_controller_layers.rs` 逐项校验。 |
-| `agent_base → duplexagent` | 仅 `agent_base/rail/agent_ref.rs`（原 `rail/mod.rs`）的 `AgentRef::as_duplex_host_agent`，且随 `#[cfg(feature = "duplex_agent")]` 门控——`duplex_agent` 刀关闭时该边与唯一 override 一并出图。其他任何位置、类型或文件均不允许。 |
+| `agent_base → duplexagent` | 仅 `agent_base/rail/agent_ref.rs`（原 `rail/mod.rs`）的 `AgentRef::as_duplex_host_agent`，且随 `#[cfg(feature = "duplex_local")]` 门控——`duplex_local` 刀关闭时该边与唯一 override 一并出图。其他任何位置、类型或文件均不允许。 |
 | `duplexagent → a2a/client`、`duplexagent → a2a/common` | 仅 `duplexagent/remote_a2a_stream_bridge.rs`、`duplexagent/delegation/remote_a2a_progress_event_parser.rs`、`duplexagent/delegation/remote_agent_delegation_rail.rs`。只能使用 client/common 面，禁止使用 `a2a/server`。同类新文件须先更新权威规则和门禁。 |
 | `workflow/components → react_agent`、`workflow/components → agent_base` | 仅 `workflow/components/` 下的组件。`workflow` 的 engine、门面、base、config 等其他部分不得依赖 Agent 编排层。 |
 

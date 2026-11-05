@@ -87,6 +87,9 @@ pub fn bind(
     // Timing is safe: bind() runs at the start of every streaming invoke
     // (react_tool_invoke), and remoteclient's only flush point happens after
     // collection completes — so the hook is always installed before it fires.
+    // 随 `a2a_remote` 刀：该 hook 的读者（remoteclient 的 A2A invoke 路径）
+    // 只在同一刀内编译，`duplex_local` 档不需要它。
+    #[cfg(feature = "a2a_remote")]
     let _ = crate::remote_agent_access::set_final_output_flush_hook(Arc::new(
         |result, fallback_tool_name, tool_call_id| {
             flush_final_output_for_call(result, fallback_tool_name, tool_call_id);

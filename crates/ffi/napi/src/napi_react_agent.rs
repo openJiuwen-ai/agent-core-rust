@@ -135,7 +135,7 @@ pub(crate) fn card_json(agent: &ReActAgent) -> serde_json::Value {
 /// or any other shape (object / number / null / an array holding a non-string
 /// or blank item) — the strictness a host wants from a validation face, since
 /// core would otherwise silently register nothing.
-#[cfg_attr(not(target_env = "ohos"), allow(dead_code))]
+#[cfg_attr(not(all(target_env = "ohos", feature = "skills")), allow(dead_code))]
 pub(crate) fn parse_skill_path(raw: &str) -> Option<serde_json::Value> {
     let value: serde_json::Value = serde_json::from_str(raw).ok()?;
     let non_blank = |v: &serde_json::Value| {
@@ -472,6 +472,7 @@ pub unsafe extern "C" fn remove_tool_cb(env: napi_env, info: napi_callback_info)
 /// of strings** (core `BaseAgent::register_skill` → `SkillUtil::register_skills`).
 /// A `skillPathJson` that is not a non-empty string / array-of-strings is a
 /// boundary payload error rather than a silent no-op.
+#[cfg(feature = "skills")]
 pub unsafe extern "C" fn register_skill_cb(
     env: napi_env,
     info: napi_callback_info,
@@ -562,6 +563,7 @@ pub fn m2_property_descriptors() -> Vec<napi_property_descriptor> {
         method!("agentGetConfig", napi_callbacks::get_config_cb as crate::napi_callback),
         method!("agentListTools", napi_callbacks::list_tools_cb as crate::napi_callback),
         method!("agentRemoveTool", napi_callbacks::remove_tool_cb as crate::napi_callback),
+        #[cfg(feature = "skills")]
         method!("agentRegisterSkill", napi_callbacks::register_skill_cb as crate::napi_callback),
     ]
 }

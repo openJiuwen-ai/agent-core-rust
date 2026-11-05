@@ -128,7 +128,7 @@ public final class Runner {
         // Java BaseAgents nor Rust-registry agents, so the dispatch below
         // would reject them with "Unsupported agent type". Mirrors the
         // agent-core-java RunnerImpl's remote-agent arm.
-        // ANDROID_PROFILE_BEGIN:l2
+        // ANDROID_PROFILE_BEGIN:a2a_remote
         if (agent instanceof com.openjiuwen.core.runner.drunner.remoteclient.A2aCapableRemoteAgent remote) {
             return invokeA2aRemoteAgent(remote, inputs);
         }
@@ -141,7 +141,7 @@ public final class Runner {
     }
 
     // 远程代理桥接为可选能力，基础 Runner 不引用远程代理类型。
-    // ANDROID_PROFILE_BEGIN:l2
+    // ANDROID_PROFILE_BEGIN:a2a_remote
     /**
      * Invoke an A2A remote-agent proxy with map inputs (a non-map payload is
      * wrapped as {@code {"query": inputs}}). Errors surface as RuntimeException
@@ -272,7 +272,7 @@ public final class Runner {
     }
 
     // Android 按 core_profile 生成源码；L0/L1 不会包含工作流公开方法。
-    // ANDROID_PROFILE_BEGIN:l2
+    // ANDROID_PROFILE_BEGIN:workflow
     // ========== Workflow ==========
 
     /**
@@ -517,7 +517,7 @@ public final class Runner {
         if (agent instanceof String s) {
             return s;
         }
-        // ANDROID_PROFILE_BEGIN:l2
+        // ANDROID_PROFILE_BEGIN:controller_agent
         if (agent instanceof JniControllerAgent c) {
             return c.getAgentId();
         }
@@ -547,7 +547,7 @@ public final class Runner {
      */
     private static BaseAgent resolveJavaAgent(Object agent) {
         if (agent instanceof BaseAgent b
-                // ANDROID_PROFILE_BEGIN:l2
+                // ANDROID_PROFILE_BEGIN:controller_agent
                 && !(agent instanceof JniControllerAgent)
                 // ANDROID_PROFILE_END
                 && !(agent instanceof JniReActAgent)) {
@@ -557,7 +557,7 @@ public final class Runner {
         if (agent instanceof String s) {
             id = s;
         }
-        // ANDROID_PROFILE_BEGIN:l2
+        // ANDROID_PROFILE_BEGIN:controller_agent
         else if (agent instanceof JniControllerAgent c) {
             id = c.getAgentId();
         }
@@ -571,7 +571,7 @@ public final class Runner {
         try {
             Object resolved = RESOURCE_MGR.getAgent(id);
             if (resolved instanceof BaseAgent b
-                    // ANDROID_PROFILE_BEGIN:l2
+                    // ANDROID_PROFILE_BEGIN:controller_agent
                     && !(resolved instanceof JniControllerAgent)
                     // ANDROID_PROFILE_END
                     && !(resolved instanceof JniReActAgent)) {

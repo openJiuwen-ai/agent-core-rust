@@ -66,6 +66,7 @@ pub mod rail {
         ToolCallInputsWithMeta,
     };
 }
+#[cfg(feature = "skills")]
 pub mod skills {
     pub use crate::skills::{GitHubTree, Skill, SkillManager, SkillUtil};
 }

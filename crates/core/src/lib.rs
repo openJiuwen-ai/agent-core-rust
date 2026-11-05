@@ -3,7 +3,8 @@
 //! # 模块分层（依赖单向，自底向上）
 //!
 //! 1. 基建：`common`（异常/配置/tag/result）、`skills`（`SKILL.md` 注册表 +
-//!    GitHub 拉取 + 提示词文本；知识资产面，非执行面）、`store`（kv + checkpoint
+//!    GitHub 拉取 + 提示词文本；知识资产面，非执行面；一级刀 `skills`，无二级刀，
+//!    仅 L2/`full`）、`store`（kv + checkpoint
 //!    持久化基建）、`tools`（门面）、`global_resource_registry`（进程级
 //!    `ResourceMgr` 视图族：工具/模型/agent 三端口，安装自
 //!    `Runner::global()`；旧路径 `global_tool_registry` /
@@ -45,12 +46,13 @@ pub mod controller;
 //    C06：整块随 `controller_agent` 刀出图（含其注册表；`a2a_server` 闭包已补）。 ——
 #[cfg(feature = "controller_agent")]
 mod controller_agent;
-// —— 分层 feature 刀（§3.1）：`duplexagent` 整模块随 `duplex_agent` 刀出图。
-//    provider 侧 `agent_base::rail::AgentRef::as_duplex_host_agent` 的定义/override
+// —— 分层 feature 刀（§3.1）：`duplexagent` 整模块随 `duplex_local` 刀出图
+//    （`duplex_agent` 蕴含本刀）。provider 侧
+//    `agent_base::rail::AgentRef::as_duplex_host_agent` 的定义/override
 //    同行门控（E 批 2026-10-10 落，见 `agent_base/rail/agent_ref.rs`）；`duplexagent/`
 //    内 9 个调用点随本行消失，无需各自 cfg。关刀后 a2a/server 的宿主执行器一族
 //    也随之出图（`a2a_server` 声明式闭包带本刀）。 ——
-#[cfg(feature = "duplex_agent")]
+#[cfg(feature = "duplex_local")]
 pub mod duplexagent;
 // —— 分层 feature 刀（§3.1）：`graph` **折进 `workflow` 的闭包**（表中唯一
 //    「消费方只 1 刀」的折叠案例——实测 `crate::graph` 生产只被 `workflow` 命名），
@@ -89,10 +91,11 @@ pub mod plugin;
 pub mod remote_agent_access;
 pub mod runner;
 pub mod session;
-// —— 2026-11-01（C03b）：`skills` 是**第 1 层**知识/资产面（`SKILL.md` 注册表 +
-//    GitHub 拉取 + 提示词文本），crate 内依赖只有 `common`；不是执行面（无
-//    `Tool::invoke`），故不并入 `tools`。恒在，无 feature 刀。对外只经
-//    `agents::skills::*` 转发，暂无 `openjiuwen_core::skills` 根门面。 ——
+// —— `skills` 是**第 1 层**知识/资产面（`SKILL.md` 注册表 + GitHub 拉取 +
+//    提示词文本），crate 内依赖只有 `common`；不是执行面（无 `Tool::invoke`），
+//    故不并入 `tools`。一级刀 `skills`，无二级刀，只进 `full`（L2 = `full`）。
+//    对外只经 `agents::skills::*` 转发，暂无 `openjiuwen_core::skills` 根门面。 ——
+#[cfg(feature = "skills")]
 mod skills;
 pub mod store;
 pub mod sys_operation;

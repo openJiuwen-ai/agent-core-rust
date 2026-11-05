@@ -249,6 +249,12 @@ session = []
 # context 的闭包（§3.1）里 `session` 之外的项都在底座（`store::checkpoint` 面、
 # `sys_operation`、`tools`/`models` 的 `*-core`）⇒ 只需显式带 `session`。
 context = ["session"]
+# skills：第 1 层知识/资产面（`src/skills/`，`SKILL.md` 注册表 + GitHub 拉取 +
+# 提示词文本）。一级刀，无二级刀，闭包为空——crate 内只依赖恒在的 `common`。
+# 不进 L0/L1；由 `full` 带入，因此只在 L2（`l2 = ["full"]`）与默认档启用。
+# `react_agent` / `multi_agent` 不闭包本刀：关刀时 `BaseAgent` 的注册方法、
+# ReAct 的 `SkillUtil` 字段和 supervisor 转发一并出图。
+skills = []
 # workflow 的 `graph` 是折叠（无名字，随本刀 cfg）；`react_agent` 一项按 §3 的
 # **组件级豁免**只对 `workflow/components/` 成立（P6 已复核：实测 `crate::workflow`
 # 内对 `react_agent` / `agent_base` 的命名全在 `components/` 下，engine / 门面 / base / config
@@ -258,6 +264,10 @@ workflow = ["react_agent", "dep:pest", "dep:pest_derive"]
 # 独立 ReAct 只带入执行和资源管理基础能力；Controller 适配器需另开 controller。
 react_agent = ["operator", "global_resource_registry"]
 controller_agent = ["controller"]
+# duplex_local（2026-11-05 拆出）：duplex 的**本地执行面**——`DuplexReActAgent`、
+# controller、duplex turns、本地 delegation 与进程内 P2P。本刀**不含远程 A2A 委托**，
+# 供 `device_multi_agent` 档在无 `a2a_client` 的前提下获得 duplex 能力。
+duplex_local = ["react_agent", "controller", "tools-mcp"]
 # duplex_agent（P5 起为**整刀**；旧名 `duplex` 已删，§3.1 注③）。
 # 本刀门控：`lib.rs` 的 `pub mod duplexagent;`（P5 落，此前是**半刀**——E 批
 # 2026-10-10 只落了下面这一处 cfg，`duplexagent/` 整模块未门控，故 P0 之后
@@ -265,10 +275,9 @@ controller_agent = ["controller"]
 # `agent_base/rail/agent_ref.rs` 里 `AgentRef::as_duplex_host_agent` 的**定义**
 # （E 批落）与其在 `duplexagent/` 内的 9 个调用点（随整模块门控，无需各自 cfg）；
 # `a2a/server` 侧 4 个直连 `crate::duplexagent` 的文件（随 `a2a_server` 闭包）。
-# 闭包里的 `a2a_client` 是**硬闭包**（§4.6：3 个 Java 镜像文件非叶子）；`tools-mcp`
-# 对应 §3.1 行的 `tools::mcp`；`remote_agent_access::remoteclient` 的 A2A 半边
-# （2026-10-28 起）拆为独立刀 `a2a_remote`（见下），本刀闭包透传。
-duplex_agent = ["react_agent", "controller", "tools-mcp", "a2a_remote"]
+# 2026-11-05 起 = `duplex_local`（本地面）+ `a2a_remote`（远程 A2A 半边）；
+# `a2a_client` 仍由 `a2a_remote` 硬闭包带入。`tools-mcp` 随 `duplex_local`。
+duplex_agent = ["duplex_local", "a2a_remote"]
 # a2a_remote（2026-10-28 拆出）：`remote_agent_access::remoteclient` 的 **A2A 半边**
 # 源码面（attach / card_adapter / photo_attachment / remote_agent_registry /
 # streaming_remote_agent / a2a_capable_remote_agent + 门面），加上
@@ -337,8 +346,8 @@ models-dashscope = ["models-core", "models-openai"]  # chat 委托 OpenAIModelCl
 models-inference-affinity = ["models-core"]
 models-custom = ["models-core"]
 # tools 组（§3.2；§4.3 的钩子拆分已落——`Tool` 的两个 mcp 钩子随 `tools-mcp` 门控）
-# 注：`tools-skill` 一刀**已决不建**（§8 待决 1 走 (a)）——2026-11-01 起技能整体在
-#     `src/skills/`（第 1 层，恒在无刀），不进本组；它没有 `Tool::invoke`，不是执行面。
+# 注：`tools-skill` 不建。技能是一级刀 `skills`（无二级刀），源码在 `src/skills/`，
+#     没有 `Tool::invoke`，不是本组的执行面。
 tools-core = []
 # tools-local：`tools/function.rs`（`LocalFunction`）。六处 crate 内单元测试构造它，
 # 故并入 `default`（见上）。
@@ -389,7 +398,7 @@ l2 = ["full"]
 # full：全部模块刀（= 今天的默认行为，也是 CI `--all-features` 的对照线）。
 # 不含 `max_level_*`（正交的另一轴，由 `default` 另带 `max_level_debug`）。
 # 四把隐含刀不列——`controller_agent` / `react_agent` / `multi_agent` 的闭包已带全（§3.1 注④）。
-full = ["models", "tools", "store", "memory", "plugin", "session", "context", "workflow", "react_agent", "controller_agent", "duplex_agent", "runner", "a2a_server", "a2a_client", "multi_agent"]
+full = ["models", "tools", "store", "memory", "plugin", "session", "context", "skills", "workflow", "react_agent", "controller_agent", "duplex_agent", "runner", "a2a_server", "a2a_client", "multi_agent"]
 
 # ── 日志上限轴（与切刀正交；见文件头注释） ───────────────────────────────────
 max_level_off = ["log/max_level_off"]

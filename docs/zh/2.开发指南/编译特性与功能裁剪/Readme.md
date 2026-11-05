@@ -8,20 +8,24 @@
 
 | 类别 | 数量 | 作用 | 示例 |
 | --- | ---: | --- | --- |
-| 一级 feature | 16 | 按模块组织能力；其中 `models`、`tools`、`store`、`memory` 聚合各自全部二级 feature | `models`、`workflow`、`react_agent` |
+| 一级 feature | 18 | 按模块组织能力；其中 `models`、`tools`、`store`、`memory` 聚合各自全部二级 feature | `models`、`workflow`、`react_agent`、`skills` |
 | 二级 feature | 21 | 按模型 provider、工具类型、存储后端或记忆引擎选择能力 | `models-openai`、`tools-mcp`、`store-sqlite` |
 | 内部辅助 feature | 4 | 表达 Agent 实现依赖的共享能力，由上层 feature 自动带入 | `controller`、`multi_agent_bridge` |
 | 档位 feature | 4 | 提供预设能力组合，可以继续叠加其他 feature | `l0`、`l1`、`l2`、`full` |
 | 默认入口 | 1 | 同时启用全量能力和默认日志上限 | `default = ["max_level_debug", "full"]` |
 | 日志 feature | 6 | 独立控制编译期日志上限，每次最多选择一个 | `max_level_info` |
 
-当前共声明 52 个 feature。一级、二级描述的是组织粒度，与 `l0/l1/l2` 档位及架构层级是不同概念；目前只有 `models`、`tools`、`store`、`memory` 四个模块设置了二级 feature。
+当前共声明 54 个 feature。一级、二级描述的是组织粒度，与 `l0/l1/l2` 档位及架构层级是不同概念；目前只有 `models`、`tools`、`store`、`memory` 四个模块设置了二级 feature。`skills` 是一级 feature，没有二级 feature。`duplex_local` 是 `duplex_agent` 的子刀：`duplex_agent = duplex_local + a2a_remote`。
 
 ### 1.2 一级、二级 feature 与档位对照
 
 下表适用于 **Rust core 单独构建且关闭默认 feature** 的情况。`Yes` 表示对应行的 feature 被档位直接或间接启用；有二级 feature 时按二级名称判断，一级列仅表示归属。`—` 表示没有启用该 feature，不能据此推断整个模块都被移除。
 
-JNI/AAR 的 `l0/l1/l2/full` 直接转发 core 同名预设。JNI 文档第 1.1 节使用与下表相同的模块和 feature 行，并增加仅在 JNI 定义的 `cockipt_device` 列。该档在 `l0` 上增加 `models-custom`、`store-sqlite`、`memory-longterm`。标准 L1 另有 `models-dashscope`、`models-inference-affinity`、`tools-mcp`、`tools-rest`、`store-redis`、`store-net`、`memory-external`、`a2a_client`。构建配置与 Java API 裁剪见 [JNI 编译特性与功能裁剪](JNI编译特性与功能裁剪.md)。
+JNI/AAR 的 `l0/l1/l2/full` 直接转发 core 同名预设；设备精简组合使用 JNI 专用
+`cockipt_device`（含 SQLite / 长期记忆，不含 MCP），不改动 core 预设。
+`device_multi_agent` 在其上增加 MCP、外部记忆、`multi_agent` + `duplex_local`，排除 A2A。
+Redis 与 HTTP embedding/reranker 后端均不启用；设备档可用宿主 Embedding 回调。
+构建配置、Java API 裁剪及迁移说明见 [JNI 编译特性与功能裁剪](JNI编译特性与功能裁剪.md)。
 
 | 层级 / 模块 | 一级 feature | 二级 feature | 能力说明 | L0 | L1 | L2 | FULL（默认能力） |
 | --- | --- | --- | --- | :---: | :---: | :---: | :---: |
@@ -42,6 +46,7 @@ JNI/AAR 的 `l0/l1/l2/full` 直接转发 core 同名预设。JNI 文档第 1.1 �
 | plugin | `plugin` | — | 动态库插件加载 | — | — | Yes | Yes |
 | session | `session` | — | 会话、状态与检查点管理 | Yes | Yes | Yes | Yes |
 | context | `context` | — | 上下文管理 | Yes | Yes | Yes | Yes |
+| skills | `skills` | — | `SKILL.md` 技能资产、GitHub 拉取与技能提示词 | — | — | Yes | Yes |
 | memory | `memory` | `memory-core` | 记忆契约、错误与事件基础面 | — | Yes | Yes | Yes |
 | memory | `memory` | `memory-longterm` | 长期记忆引擎 | — | Yes | Yes | Yes |
 | memory | `memory` | `memory-graph` | 知识图谱记忆引擎 | — | — | Yes | Yes |
@@ -52,7 +57,8 @@ JNI/AAR 的 `l0/l1/l2/full` 直接转发 core 同名预设。JNI 文档第 1.1 �
 | workflow | `workflow` | — | 工作流及其图执行引擎 | — | — | Yes | Yes |
 | react_agent | `react_agent` | — | ReAct Agent | Yes | Yes | Yes | Yes |
 | controller_agent | `controller_agent` | — | Controller Agent | — | — | Yes | Yes |
-| duplex_agent | `duplex_agent` | — | Duplex Agent | — | — | Yes | Yes |
+| duplex_agent | `duplex_local` | — | Duplex 本地执行面（无 A2A：DuplexReActAgent、controller、duplex turns、进程内 P2P） | — | — | Yes | Yes |
+| duplex_agent | `duplex_agent` | — | Duplex Agent 全量（本地执行面 + 远程 A2A） | — | — | Yes | Yes |
 | runner | `runner` | — | Runner 的 MQ / 服务适配扩展 | Yes | Yes | Yes | Yes |
 | A2A Server | `a2a_server` | — | A2A 服务端及 Agent 托管执行 | — | — | Yes | Yes |
 | A2A Client | `a2a_client` | — | A2A SDK 客户端 | — | Yes | Yes | Yes |
@@ -64,7 +70,6 @@ JNI/AAR 的 `l0/l1/l2/full` 直接转发 core 同名预设。JNI 文档第 1.1 �
 | 一级聚合与二级选择 | `models`、`tools`、`store`、`memory` 分别启用本组全部二级 feature；按需裁剪时可直接选二级名称。例如 `tools-local` 不会自动启用整个 `tools` 聚合。 |
 | `*-core` | 是已声明的 feature 名称，其对应基础接口当前常驻编译。因此 L0 未启用 `memory-core`，仍有记忆契约、错误与事件接口。 |
 | `models-dashscope` | 控制多模态客户端；文本 chat 的 `DashScope` 注册由 `models-openai` 提供。 |
-| `tools-skill` | 当前没有这个 feature；技能资产能力位于常驻的 `skills` 模块，经 `agents::skills` 公开。 |
 | `memory-longterm` | 当前有效名称，不是 `memory-long-term`。 |
 | `memory-external-openjiuwen` | L1 不包含此适配；同时开启 `memory-longterm` 和 `memory-external` 也不会自动启用它。 |
 
@@ -84,7 +89,7 @@ JNI/AAR 的 `l0/l1/l2/full` 直接转发 core 同名预设。JNI 文档第 1.1 �
 | `l0` | 模型 / 工具 / 存储的基础二级 feature，加会话、上下文、ReAct 和 Runner | OpenAI 兼容调用、本地函数工具、进程内存储、单 Agent 执行 | 使用基础 ReAct 链路，避免 MCP、SQLite、Redis 和 A2A SDK 依赖 |
 | `l1` | `l0` 加模型 provider、MCP / REST、SQLite / Redis / HTTP 存储后端、长期 / 外部记忆和 A2A 客户端 | 扩展模型、工具、持久化与客户端集成 | 需要后端集成，但暂不需要 Workflow、Duplex、多 Agent 和 A2A 服务端 |
 | `l2` | 当前为 `l2 = ["full"]` | core 全量功能 | 按预设档位接入全量能力 |
-| `full` | 聚合全部 16 个一级 feature | core 全量功能 | 使用全部能力；也是默认构建的功能集合 |
+| `full` | 聚合全部 18 个一级 feature | core 全量功能 | 使用全部能力；也是默认构建的功能集合 |
 
 core 当前满足 `l0 ⊆ l1 ⊆ l2 = full`。`l0/l1/l2/full` 都不指定日志上限；只有默认入口额外选择 `max_level_debug`。因此 `--no-default-features --features full` 的日志配置与默认构建不同。
 
@@ -99,10 +104,12 @@ Cargo feature 按并集合并：开启 `l0` 不会关闭已经启用的 `full`�
 | 启用的 feature | 自动启用的 feature / 依赖 | 影响 |
 | --- | --- | --- |
 | `context` | `session` | 上下文组合包含会话 |
+| `skills` | （无） | 不带入其他 feature；L0/L1 不含 |
 | `react_agent` | `operator`、`global_resource_registry` | 带入执行和资源管理基础能力；不启用 Controller 运行时 |
 | `controller_agent` | `controller` | 带入共享 Controller |
 | `workflow` | `react_agent`、`dep:pest`、`dep:pest_derive` | 包含 ReAct 组件依赖；图引擎随 Workflow 编译 |
-| `duplex_agent` | `react_agent`、`controller`、`tools-mcp`、`a2a_remote` | 自动包含 MCP、A2A 远程接入和 SDK 客户端 |
+| `duplex_local` | `react_agent`、`controller`、`tools-mcp` | Duplex 本地执行面：controller、MCP task，不含 A2A |
+| `duplex_agent` | `duplex_local`、`a2a_remote` | 在本地执行面上增加 A2A 远程接入和 SDK 客户端 |
 | `multi_agent` | `react_agent`、`multi_agent_bridge`、`global_resource_registry` | 自动包含 ReAct 及团队桥接能力 |
 | `a2a_server` | `duplex_agent`、`controller_agent`、`store-redis`、`dep:a2a-server-lf`、`dep:axum`、`dep:a2a-pb` | 服务端会连带 Duplex、客户端和 Redis |
 | `a2a_client` | `dep:a2a-client-lf`、`dep:reqwest-sdk` | 引入 A2A SDK 客户端及其 HTTP 依赖 |

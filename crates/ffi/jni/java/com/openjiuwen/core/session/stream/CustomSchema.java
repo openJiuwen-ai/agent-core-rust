@@ -16,7 +16,7 @@ import java.util.Map;
  */
 // 基础会话也使用自定义输出；仅 Full/L2 追加工作流 chunk 标记接口。
 public class CustomSchema implements StreamSchema
-    // ANDROID_PROFILE_BEGIN:l2
+    // ANDROID_PROFILE_BEGIN:workflow
     , WorkflowChunk
     // ANDROID_PROFILE_END
 {
