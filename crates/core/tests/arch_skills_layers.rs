@@ -10,7 +10,8 @@
 //! 2026-11-01（C03b）：`skills` 从 agent 实现模块的 `skills.rs` 独立为**第 1 层**
 //! 顶层模块（`src/skills/`）。它是知识/资产面（`SKILL.md` 注册表 + GitHub 拉取 +
 //! 提示词文本），crate 内实际依赖只有 `common`（`BaseError` 桥接）；没有
-//! `Tool::invoke`，因此**不是 `tools` 的成员**、也不随任何 feature 刀出图。
+//! `Tool::invoke`，因此**不是 `tools` 的成员**。整模块随一级刀 `skills` 出图
+//! （无二级刀，只进 `full`，即仅 L2 与默认档）。
 //!
 //! 断言（两条）：
 //! 1. `src/skills/**` 里出现的任何 `crate::<ident>`，`ident` 只能是 `skills`

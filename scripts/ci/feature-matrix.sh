@@ -109,6 +109,14 @@ for standalone in ('react_agent', 'l0', 'l1'):
         print(f"  ✗ {standalone} 不应隐式启用 Controller 运行时", file=sys.stderr)
         sys.exit(1)
 print("  ✓ 独立 ReAct、L0、L1 不启用 Controller 运行时")
+for standalone in ('l0', 'l1', 'react_agent'):
+    if 'skills' in closure([standalone]):
+        print(f"  ✗ {standalone} 不应启用 skills（仅 L2/full）", file=sys.stderr)
+        sys.exit(1)
+if 'skills' not in closure(['l2']) or 'skills' not in closure(['full']):
+    print("  ✗ L2/full 应启用 skills", file=sys.stderr)
+    sys.exit(1)
+print("  ✓ skills 仅 L2/full 启用，L0/L1/独立 ReAct 不含")
 EOF
 then :; else fail=1; fi
 

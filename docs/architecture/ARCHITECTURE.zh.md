@@ -29,7 +29,7 @@
 | `tools`、`models`、`store` | 1 | 工具接口与 schema、模型接口与数据、存储接口与默认实现。存储面和默认实现按接口分文件，放在同一 `store` 模块内。 |
 | `sys_operation` | 1 | 系统操作卡片及本地执行运行时。 |
 | `plugin` | 1 | 宿主侧动态库插件管理和插件 ABI；通过自身 ABI 类型表达边界，不依赖 `context`、`tools` 或 `models`。保留此模块及其分层归属。 |
-| `skills` | 1 | 技能知识与资产面：`SKILL.md` 注册表、frontmatter 解析、GitHub 远程拉取与技能提示词文本。不是执行面（不含 `Tool::invoke`），因此不并入 `tools`。恒在，无 feature 刀。对外路径仍只经 `agents::skills::*` 转发（历史公开路径兼容），`skills` 本体不属于第 4 层。 |
+| `skills` | 1 | 技能知识与资产面：`SKILL.md` 注册表、frontmatter 解析、GitHub 远程拉取与技能提示词文本。不是执行面（不含 `Tool::invoke`），因此不并入 `tools`。一级刀 `skills`，无二级刀，不依赖其他 feature；只进 `full`，故仅 L2 与默认档启用。对外路径仍只经 `agents::skills::*` 转发（历史公开路径兼容），`skills` 本体不属于第 4 层。 |
 | `session`、`context`、`memory` | 2 | 会话、上下文引擎和记忆引擎。三者默认互不依赖，`context → session` 是唯一例外。 |
 | `controller`、`graph`、`operator` | 3 | 任务调度、图执行内核、原子执行与优化。三者平行，彼此不依赖。 |
 | `agent_base`、`react_agent`、`controller_agent`、`duplexagent`、`multi_agent` | 4 | Agent 编排。`agent_base` 是所有 agent 的基础契约且恒在；`react_agent` 是 `ReActAgent` 及其持久化运行时，整块随 `#[cfg(feature = "react_agent")]` 门控；`controller_agent` 是 `controller` 的 `BaseAgent` 适配器，整块随 `#[cfg(feature = "controller_agent")]` 门控；`duplexagent` 整块随 `#[cfg(feature = "duplex_agent")]` 门控。允许的带内依赖仅限本文明确列出的类型边。 |

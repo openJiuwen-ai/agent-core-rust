@@ -249,6 +249,12 @@ session = []
 # context 的闭包（§3.1）里 `session` 之外的项都在底座（`store::checkpoint` 面、
 # `sys_operation`、`tools`/`models` 的 `*-core`）⇒ 只需显式带 `session`。
 context = ["session"]
+# skills：第 1 层知识/资产面（`src/skills/`，`SKILL.md` 注册表 + GitHub 拉取 +
+# 提示词文本）。一级刀，无二级刀，闭包为空——crate 内只依赖恒在的 `common`。
+# 不进 L0/L1；由 `full` 带入，因此只在 L2（`l2 = ["full"]`）与默认档启用。
+# `react_agent` / `multi_agent` 不闭包本刀：关刀时 `BaseAgent` 的注册方法、
+# ReAct 的 `SkillUtil` 字段和 supervisor 转发一并出图。
+skills = []
 # workflow 的 `graph` 是折叠（无名字，随本刀 cfg）；`react_agent` 一项按 §3 的
 # **组件级豁免**只对 `workflow/components/` 成立（P6 已复核：实测 `crate::workflow`
 # 内对 `react_agent` / `agent_base` 的命名全在 `components/` 下，engine / 门面 / base / config
@@ -337,8 +343,8 @@ models-dashscope = ["models-core", "models-openai"]  # chat 委托 OpenAIModelCl
 models-inference-affinity = ["models-core"]
 models-custom = ["models-core"]
 # tools 组（§3.2；§4.3 的钩子拆分已落——`Tool` 的两个 mcp 钩子随 `tools-mcp` 门控）
-# 注：`tools-skill` 一刀**已决不建**（§8 待决 1 走 (a)）——2026-11-01 起技能整体在
-#     `src/skills/`（第 1 层，恒在无刀），不进本组；它没有 `Tool::invoke`，不是执行面。
+# 注：`tools-skill` 不建。技能是一级刀 `skills`（无二级刀），源码在 `src/skills/`，
+#     没有 `Tool::invoke`，不是本组的执行面。
 tools-core = []
 # tools-local：`tools/function.rs`（`LocalFunction`）。六处 crate 内单元测试构造它，
 # 故并入 `default`（见上）。
@@ -389,7 +395,7 @@ l2 = ["full"]
 # full：全部模块刀（= 今天的默认行为，也是 CI `--all-features` 的对照线）。
 # 不含 `max_level_*`（正交的另一轴，由 `default` 另带 `max_level_debug`）。
 # 四把隐含刀不列——`controller_agent` / `react_agent` / `multi_agent` 的闭包已带全（§3.1 注④）。
-full = ["models", "tools", "store", "memory", "plugin", "session", "context", "workflow", "react_agent", "controller_agent", "duplex_agent", "runner", "a2a_server", "a2a_client", "multi_agent"]
+full = ["models", "tools", "store", "memory", "plugin", "session", "context", "skills", "workflow", "react_agent", "controller_agent", "duplex_agent", "runner", "a2a_server", "a2a_client", "multi_agent"]
 
 # ── 日志上限轴（与切刀正交；见文件头注释） ───────────────────────────────────
 max_level_off = ["log/max_level_off"]

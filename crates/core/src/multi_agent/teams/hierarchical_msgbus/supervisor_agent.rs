@@ -91,6 +91,7 @@ use crate::agent_base::prompt_builder::SystemPromptBuilder;
 use crate::agent_base::rail::{AgentCallbackContext, AgentCallbackEvent, AgentRail};
 use crate::react_agent::ReActAgent;
 use crate::agent_base::react_config::ReActConfig;
+#[cfg(feature = "skills")]
 use crate::skills::GitHubTree;
 
 /// Python `create` 的 `max_iterations` 缺省（5）。
@@ -352,10 +353,12 @@ impl BaseAgent for SupervisorAgent {
         self.inner.get_config()
     }
 
+    #[cfg(feature = "skills")]
     fn register_skill(&mut self, skill_path: &Value) {
         self.inner.register_skill(skill_path);
     }
 
+    #[cfg(feature = "skills")]
     async fn register_remote_skills(
         &mut self,
         skills_dir: &str,
