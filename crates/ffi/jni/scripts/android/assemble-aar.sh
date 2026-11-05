@@ -5,7 +5,7 @@
 #   crates/ffi/jni/scripts/android/assemble-aar.sh [--skip-native] [--skip-java]
 #
 # Four steps, in order:
-#   1. cargo cross-build -> <workspace>/target/aarch64-linux-android/release/libjiuwenrust_jni.so
+#   1. cargo cross-build -> <workspace>/target/aarch64-linux-android/<profile>/libjiuwenrust_jni.so
 #      (build-android.sh, NDK toolchain only — no Android Studio, no Gradle, no SDK)
 #   2. mvn -Pandroid package -> crates/ffi/jni/target/android/classes  (--release 17)
 #   3. zip those two into an AAR — plain `zip`, no AGP, no Gradle
@@ -52,6 +52,9 @@ here=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)
 crate=$(CDPATH= cd -- "$here/../.." && pwd)
 root=$(CDPATH= cd -- "$crate/../../.." && pwd)
 
+. "$here/build-config.sh"
+load_android_build_config "$here/android-build.conf"
+
 skip_native=
 skip_java=
 for arg in "$@"; do
@@ -79,7 +82,8 @@ version=$(sed -n 's:.*<version>\([^<]*\)</version>.*:\1:p' "$crate/pom.xml" | he
 [ -n "$version" ] || fail "cannot read <version> from $crate/pom.xml"
 
 target_dir=${CARGO_TARGET_DIR:-$root/target}
-so=$target_dir/aarch64-linux-android/release/libjiuwenrust_jni.so
+# so 路径必须与 build-android.sh 选定的 Cargo profile 一致；自定义目标目录时沿用 CARGO_TARGET_DIR。
+so=$target_dir/aarch64-linux-android/$android_cargo_profile/libjiuwenrust_jni.so
 classes=$crate/target/android/classes
 out=$crate/target/android-dist
 work=$out/.stage
@@ -91,6 +95,7 @@ if [ -z "$skip_native" ]; then
     echo "[1/4] building libjiuwenrust_jni.so for aarch64-linux-android ..."
     sh "$crate/build-android.sh"
 fi
+# --skip-native 用于复用已有产物；即使跳过编译，也会检查对应配置目录下的 .so 是否存在。
 [ -f "$so" ] || fail "native library not found: $so (run without --skip-native)"
 
 # Device-side correctness of the .so (ELF machine, 16 KB page alignment, JNI_OnLoad)

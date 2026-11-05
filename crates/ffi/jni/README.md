@@ -180,6 +180,14 @@ rewritten (OkHttp / `HttpURLConnection`).
 # -> target/android-dist/agent-core-rust-<version>.aar
 ```
 
+The Android scripts read `scripts/android/android-build.conf`. Set `core_profile`
+to `l0`, `l1`, `l2`, or `full`, and set one `log_feature` such as
+`max_level_debug`; Android builds disable JNI defaults and enable these two
+features explicitly. `cargo_profile` can be `release` or the workspace's
+size-oriented `size` profile, which also determines where the scripts look for
+the `.so`. Keep `core_profile=full` until the JNI bridge has profile-specific
+feature gates.
+
 Prerequisites for the Android track: an Android NDK (r28 or newer; r28 aligns
 `LOAD` segments to 16 KB by default), `rustup target add aarch64-linux-android`,
 a JDK and Maven. **Gradle/AGP are not required** — the AAR is assembled with
