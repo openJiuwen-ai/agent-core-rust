@@ -1,6 +1,6 @@
 # Developer documentation
 
-- [Compilation features and capability trimming](2.开发指南/编译特性与功能裁剪/Readme.md)
+- [Rust compilation features and capability trimming](../architecture/rust编译特性与功能裁剪/en/Rust编译特性与功能裁剪.md)
 - [API documentation](2.开发指南/API文档/Readme.md)
   - [Native Rust module API index](2.开发指南/API文档/core.README.md)
     - [a2a](2.开发指南/API文档/core/a2a.README.md)

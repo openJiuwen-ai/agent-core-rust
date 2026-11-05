@@ -24,7 +24,7 @@ A2A 发现 / 卡片转换 / 取消从标准 L1 起可用，`A2aCapableRemoteAgen
 SysOperation 和进程内 `RedisStore` 包装在全部档位保留；后者不代表网络 Redis 后端。
 Android Java 模型客户端受 `java.net.http` 平台限制，模型调用应走 JNI。
 越档 Java 引用在编译期失败，动态配置仍需符合 Core 能力；切换档位须重新编译调用方。
-配置与迁移见 [JNI 编译特性与功能裁剪](../编译特性与功能裁剪/JNI编译特性与功能裁剪.md)。
+配置与迁移见 [JNI 编译特性与功能裁剪](../../../architecture/rust编译特性与功能裁剪/JNI编译特性与功能裁剪.md)。
 
 下表列出 Java/JNI 应用允许直接使用的全部公开类型。`com.openjiuwen.jni.*`、`native_*` 方法、Rust handle 和 JNI 注册表属于内部桥接实现，不在对外接口范围内。
 

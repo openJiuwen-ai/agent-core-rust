@@ -1,6 +1,6 @@
-# Compilation Features and Capability Trimming
+# Rust Compilation Features and Capability Trimming
 
-This guide explains Cargo features in `openjiuwen-core`, preset tiers, and main dependencies. [中文](../../../zh/2.开发指南/编译特性与功能裁剪/Readme.md)
+This guide explains Cargo features in `openjiuwen-core`, preset tiers, and main dependencies. [中文](../Rust编译特性与功能裁剪.md)
 
 ## 1. First-level and second-level features
 

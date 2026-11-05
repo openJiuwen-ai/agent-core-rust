@@ -94,9 +94,9 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
 其公开面经 **`agents`** 门面导出（如 `agents::{ReActAgent, ReActConfig, AgentCard}`）；
 子模块路径不经门面暴露。`ReActAgentConfig` 是 `ReActConfig` 的 `#[deprecated]` 旧名别名。
 
-## 编译特性与功能裁剪
+## Rust 编译特性与功能裁剪
 
-一级、二级 feature 的完整清单、`l0/l1/l2/full` 档位对照、实际裁剪边界和多语言绑定差异，见[编译特性与功能裁剪](../../docs/zh/2.开发指南/编译特性与功能裁剪/Readme.md)（[English](../../docs/en/2.开发指南/编译特性与功能裁剪/Readme.md)）。默认启用 `full` 与 `max_level_debug`；选择精简档位需要关闭默认 feature。
+一级、二级 feature 的完整清单、`l0/l1/l2/full` 档位对照、实际裁剪边界和多语言绑定差异，见[Rust 编译特性与功能裁剪](../../docs/architecture/rust编译特性与功能裁剪/Rust编译特性与功能裁剪.md)（[English](../../docs/architecture/rust编译特性与功能裁剪/en/Rust编译特性与功能裁剪.md)）。默认启用 `full` 与 `max_level_debug`；选择精简档位需要关闭默认 feature。
 
 ## 编译特性：日志级别
 

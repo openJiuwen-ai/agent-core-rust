@@ -176,5 +176,6 @@ bash scripts/ci/feature-gate-l0.sh
 
 - [AGENTS.md](../../AGENTS.md)：Codex 及其他 Agent 的仓库规则入口。
 - [Claude Code 规则入口](../../.claude/rules/jiuwen-core-openjiuwen-core-structure-rules.md)：引用本文，不重复定义架构约束。
+- [Rust 编译特性与功能裁剪](rust编译特性与功能裁剪/Rust编译特性与功能裁剪.md)：Cargo feature、档位矩阵与按 feature 编译约束；JNI/Android 见 [JNI 专篇](rust编译特性与功能裁剪/JNI编译特性与功能裁剪.md)。
 - [core 架构测试目录](../../crates/core/tests/)：可执行的分层门禁。
 - [feature 检查脚本目录](../../scripts/ci/)：feature 组合和 L0 检查。
