@@ -1,0 +1,82 @@
+# L0 profile Java/JNI API summary
+
+[简体中文](../../../../zh/2.开发指南/API文档/jni/L0/L0_api.md)
+
+This page summarizes the public Java API for Android / JNI profile **`l0`**. Full method signatures: [OpenJiuwen Rust API (JNI) guide](<../../../../zh/2.开发指南/API文档/OpenJiuwen Rust API (JNI) 文档.md>) (Chinese). Feature trimming: [JNI guide](../../../architecture/rust编译特性与功能裁剪/en/JNI编译特性与功能裁剪.md), [Rust guide](../../../architecture/rust编译特性与功能裁剪/en/Rust编译特性与功能裁剪.md).
+
+## 1. Profile
+
+Minimal runnable surface: OpenAI-compatible models, local tools, Context / Session, ReAct, Runner / SysOperation. No MCP, long-term memory, A2A, Duplex, or Workflow execution.
+
+Build config:
+
+```ini
+core_profile=l0
+```
+
+### 1.1 Layout rules
+
+1. The **Module** column matches the Layer / module names in [JNI compilation features](../../../architecture/rust编译特性与功能裁剪/en/JNI编译特性与功能裁剪.md) §1.1 (`models`, `tools`, `runner`, `react_agent`, `duplex_agent`, `multi_agent`, `a2a_client`, …). Modules not enabled on this profile are omitted.
+2. **`common (shared base)`** is not a Cargo-matrix row; it documents shared SysOperation / logging / error types present on every profile.
+3. **Table 1 (functional APIs)**: the Interface column uses method / entry symbols; Description is English prose. Full signatures: [JNI API guide](<../../../../zh/2.开发指南/API文档/OpenJiuwen Rust API (JNI) 文档.md>).
+4. **Table 2 (data structures)**: type names only (schema / config / result / enum); Description is English prose.
+5. **Device profile is non-linear**: do not assume L0 ⊂ L1 ⊂ L2 for `cockipt_device`; follow this page and the matrix column.
+
+## 2. Functional APIs
+
+| Module | Java class | Interface | Description |
+| --- | --- | --- | --- |
+| runner | `Runner` | `resourceMgr()` | Get process-level ResourceMgr singleton |
+| runner | `Runner` | `start()` / `stop()` | Start or stop the Rust Runner |
+| runner | `Runner` | `runAgent(...)` | Run an Agent synchronously |
+| runner | `Runner` | `runAgentStreaming(...)` | Run an Agent with streaming output |
+| runner | `Runner` | `release(sessionId)` | Release session checkpoint and stream resources |
+| runner | `ResourceMgr` | `addAgent` / `getAgent` / `removeAgent` | Register, look up, or remove Agent factories |
+| runner | `ResourceMgr` | `addTool` / `getTool` / `listTools` | Register and look up local Tools |
+| runner | `ResourceMgr` | `addSysOperation` / `getSysOperation` | Register and get SysOperation capabilities |
+| models | `Model` | `Model(config, requestConfig)` | Create the model facade |
+| models | `Model` | `invoke(...)` | Invoke the model synchronously |
+| models | `Model` | `stream(...)` | Invoke the model with streaming |
+| models | `OpenAiCompatibleModelClient` | `invoke` / `stream` | Default OpenAI-compatible client from L0 |
+| tools | `Tool` | `invoke(...)` / `getToolInfo()` | Tool top-level contract (extension point) |
+| tools | `LocalFunction` | `invoke(...)` | Local function tool |
+| store | `RedisStore` / `JniRedisStore` | `get` / `set` / `delete` | In-process KV wrapper on all profiles; not network Redis |
+| store | `JniCheckpointer` / `JniInMemoryCheckpointer` | `save` / `load` / `delete` | Session checkpoint surface; durable backends follow the profile |
+| session | `AgentSessionApi` | `create` / `get` / `update` / `setStreamMode` | Top-level session API |
+| context | `ContextEngine` | `process` / `registerProcessor` | Message window and processor pipeline |
+| context | `ModelContext` | `getMessages` / `addMessage` | Per-call model context view |
+| context | `ContextProcessor` | `process(...)` | Context processor extension point |
+| skills | `Skill` / `SkillManager` | `register` / `get` / `list` | Java-local skills surface; not Core `skills` feature |
+| react_agent | `ReActAgent` | `invoke` / `stream` | Single-agent ReAct entry |
+| react_agent | `BaseAgent` | `invoke` / `getCard` | Agent base contract (abstract extension point) |
+| react_agent | `AgentRail` | `onModelCall` / `onToolCall` | Model/tool call interception extension point |
+| common (shared base) | `SysOperation` | `executeCmd` / `readFile` / `writeFile` | SysOperation surface retained on all profiles |
+| common (shared base) | `Loggers` | `getLogger(...)` | Unified logging entry |
+| common (shared base) | `BaseError` / `ErrorHelper` | `of(...)` / `throwIf` | Error conversion and throw helpers |
+
+## 3. Data structures
+
+| Module | Java class / data structure | Description |
+| --- | --- | --- |
+| runner | `Result` | Result wrapper for Runner / ResourceMgr |
+| runner | `TagMatchStrategy` | Resource tag match strategy |
+| models | `ModelClientConfig` | Model connection-level config |
+| models | `ModelRequestConfig` | Request-level inference parameters |
+| models | `BaseMessage` / `UserMessage` / `SystemMessage` | Message base and user/system messages |
+| models | `AssistantMessage` / `AssistantMessageChunk` | Assistant message and stream chunks |
+| models | `ToolCall` / `ToolMessage` | Tool call description and tool result message |
+| models | `UsageMetadata` | Token usage metadata |
+| tools | `ToolCard` / `ToolInfo` | Tool card and metadata |
+| session | `StreamMode` / `OutputSchema` | Stream mode and output schema |
+| context | `ContextEngine.ProcessorSpec` | Context processor spec |
+| react_agent | `AgentCard` | Agent capability card |
+| react_agent | `ReActAgentConfig` | ReAct Agent config |
+| react_agent | `AgentCallbackContext` / `ModelCallInputs` / `ToolCallInputs` | Rail callback context and call inputs |
+| common (shared base) | `StatusCode` | Status code enum |
+
+## 4. Related links
+
+- [OpenJiuwen Rust API (JNI) guide](<../../../../zh/2.开发指南/API文档/OpenJiuwen Rust API (JNI) 文档.md>)
+- [JNI compilation features](../../../architecture/rust编译特性与功能裁剪/en/JNI编译特性与功能裁剪.md)
+- [memory (Java/JNI)](../memory.README.md)
+- Sibling profiles: [L0](../L0/L0_api.md) · [cockipt_device](../cokpit_device/cokpit_device_api.md) · [L1](../L1/L1_api.md) · [L2](../L2/L2_api.md)

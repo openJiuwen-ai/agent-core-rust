@@ -61,3 +61,7 @@
   - [Rust API path migration](<2.开发指南/API文档/OpenJiuwen Rust API 文档.md>)
   - [Java/JNI memory](2.开发指南/API文档/jni/memory.README.md)
     - [LongTermMemory](2.开发指南/API文档/jni/memory/long_term_memory.md)
+  - [JNI profile API · L0](2.开发指南/API文档/jni/L0/L0_api.md)
+  - [JNI profile API · cockipt_device](2.开发指南/API文档/jni/cokpit_device/cokpit_device_api.md)
+  - [JNI profile API · L1](2.开发指南/API文档/jni/L1/L1_api.md)
+  - [JNI profile API · L2](2.开发指南/API文档/jni/L2/L2_api.md)
