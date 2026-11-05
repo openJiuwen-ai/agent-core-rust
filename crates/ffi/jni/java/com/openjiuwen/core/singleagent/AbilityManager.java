@@ -41,7 +41,7 @@ public class AbilityManager {
     private static final ObjectMapper MAPPER = new ObjectMapper();
 
     private final ConcurrentHashMap<String, ToolCard> tools = new ConcurrentHashMap<>();
-    // ANDROID_PROFILE_BEGIN:l2
+    // ANDROID_PROFILE_BEGIN:workflow
     private final ConcurrentHashMap<String, WorkflowCard> workflows = new ConcurrentHashMap<>();
     // ANDROID_PROFILE_END
     private final ConcurrentHashMap<String, AgentCard> agents = new ConcurrentHashMap<>();
@@ -75,7 +75,7 @@ public class AbilityManager {
             tools.put(key, toolCard);
             return added;
         }
-        // ANDROID_PROFILE_BEGIN:l2
+        // ANDROID_PROFILE_BEGIN:workflow
         else if (ability instanceof WorkflowCard wfCard) {
             String key = (wfCard.getName() == null || wfCard.getName().isBlank())
                     ? wfCard.getId() : wfCard.getName();
@@ -187,7 +187,7 @@ public class AbilityManager {
                     // client_stream strips it (never sent on the wire) and uses
                     // it to pin the exact barge slot, so rust is the single
                     // tool-column forwarder — no JVM onEvent round-trip.
-                    // ANDROID_PROFILE_BEGIN:l2
+                    // ANDROID_PROFILE_BEGIN:a2a_remote
                     if (agentInstance instanceof com.openjiuwen.core.runner.drunner.remoteclient
                             .A2aCapableRemoteAgent remote
                             && remote.isStreamingEnabled()) {
@@ -236,7 +236,7 @@ public class AbilityManager {
      */
     public Object remove(String name) {
         Object removed = tools.remove(name);
-        // ANDROID_PROFILE_BEGIN:l2
+        // ANDROID_PROFILE_BEGIN:workflow
         if (removed == null) removed = workflows.remove(name);
         // ANDROID_PROFILE_END
         if (removed == null) removed = agents.remove(name);
@@ -255,7 +255,7 @@ public class AbilityManager {
     public Object get(String name) {
         Object result = tools.get(name);
         if (result != null) return result;
-        // ANDROID_PROFILE_BEGIN:l2
+        // ANDROID_PROFILE_BEGIN:workflow
         result = workflows.get(name);
         if (result != null) return result;
         // ANDROID_PROFILE_END
@@ -273,7 +273,7 @@ public class AbilityManager {
     public List<Object> list() {
         List<Object> abilities = new ArrayList<>();
         abilities.addAll(tools.values());
-        // ANDROID_PROFILE_BEGIN:l2
+        // ANDROID_PROFILE_BEGIN:workflow
         abilities.addAll(workflows.values());
         // ANDROID_PROFILE_END
         abilities.addAll(agents.values());
@@ -309,7 +309,7 @@ public class AbilityManager {
             }
         }
 
-        // ANDROID_PROFILE_BEGIN:l2
+        // ANDROID_PROFILE_BEGIN:workflow
         for (WorkflowCard wfCard : workflows.values()) {
             if (names == null || names.contains(wfCard.getName())) {
                 appendToolInfo(toolInfos, wfCard.toolInfo());
@@ -447,7 +447,7 @@ public class AbilityManager {
                 throw buildExecutionError(toolCall, errorMsg);
             }
         }
-        // ANDROID_PROFILE_BEGIN:l2
+        // ANDROID_PROFILE_BEGIN:workflow
         else if (workflows.containsKey(toolName)) {
             WorkflowCard workflowCard = workflows.get(toolName);
             String workflowId = workflowCard.getId() != null ? workflowCard.getId() : workflowCard.getName();

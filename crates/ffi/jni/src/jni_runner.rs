@@ -30,6 +30,7 @@ use openjiuwen_core::controller::{
 };
 #[cfg(any(
     feature = "cockipt_device",
+    feature = "device_multi_agent",
     feature = "l1",
     feature = "l2",
     feature = "full"
@@ -39,6 +40,7 @@ use openjiuwen_core::runner::Runner;
 use openjiuwen_core::session::create_agent_session;
 #[cfg(any(
     feature = "cockipt_device",
+    feature = "device_multi_agent",
     feature = "l1",
     feature = "l2",
     feature = "full"
@@ -46,6 +48,7 @@ use openjiuwen_core::session::create_agent_session;
 use openjiuwen_core::tools::register_task_support;
 #[cfg(any(
     feature = "cockipt_device",
+    feature = "device_multi_agent",
     feature = "l1",
     feature = "l2",
     feature = "full"
@@ -53,6 +56,7 @@ use openjiuwen_core::tools::register_task_support;
 use openjiuwen_core::tools::task_support_from_tool_map;
 #[cfg(any(
     feature = "cockipt_device",
+    feature = "device_multi_agent",
     feature = "l1",
     feature = "l2",
     feature = "full"
@@ -60,6 +64,7 @@ use openjiuwen_core::tools::task_support_from_tool_map;
 use openjiuwen_core::tools::McpTaskSupportMode;
 #[cfg(any(
     feature = "cockipt_device",
+    feature = "device_multi_agent",
     feature = "l1",
     feature = "l2",
     feature = "full"
@@ -76,6 +81,7 @@ use openjiuwen_core::agents::agent_registry::get_react_agent;
 const CLASS_PATH: &str = "com/openjiuwen/jni/JniRunner";
 #[cfg(any(
     feature = "cockipt_device",
+    feature = "device_multi_agent",
     feature = "l1",
     feature = "l2",
     feature = "full"
@@ -148,6 +154,7 @@ pub fn register_runner_methods(env: &mut JNIEnv) {
 /// 在设备档及标准 L1/L2/Full 为独立 MCP 桥接类注册工具装配方法。
 #[cfg(any(
     feature = "cockipt_device",
+    feature = "device_multi_agent",
     feature = "l1",
     feature = "l2",
     feature = "full"
@@ -496,6 +503,7 @@ pub extern "system" fn runner_native_add_callback_tool(
 /// through [`JniCallbackTool`].
 #[cfg(any(
     feature = "cockipt_device",
+    feature = "device_multi_agent",
     feature = "l1",
     feature = "l2",
     feature = "full"
@@ -521,6 +529,7 @@ pub extern "system" fn runner_native_register_mcp_tools(
 /// Register native [`McpTool`] instances for each card JSON entry.
 #[cfg(any(
     feature = "cockipt_device",
+    feature = "device_multi_agent",
     feature = "l1",
     feature = "l2",
     feature = "full"
@@ -562,6 +571,7 @@ pub(crate) async fn register_mcp_tools_for_client(
 
 #[cfg(any(
     feature = "cockipt_device",
+    feature = "device_multi_agent",
     feature = "l1",
     feature = "l2",
     feature = "full"
@@ -579,6 +589,7 @@ async fn register_mcp_tools_from_handle(
 
 #[cfg(any(
     feature = "cockipt_device",
+    feature = "device_multi_agent",
     feature = "l1",
     feature = "l2",
     feature = "full"
@@ -715,6 +726,7 @@ mod tests {
 
     #[cfg(any(
         feature = "cockipt_device",
+        feature = "device_multi_agent",
         feature = "l1",
         feature = "l2",
         feature = "full"
@@ -723,6 +735,7 @@ mod tests {
 
     #[cfg(any(
         feature = "cockipt_device",
+        feature = "device_multi_agent",
         feature = "l1",
         feature = "l2",
         feature = "full"
@@ -753,6 +766,7 @@ mod tests {
 
     #[cfg(any(
         feature = "cockipt_device",
+        feature = "device_multi_agent",
         feature = "l1",
         feature = "l2",
         feature = "full"

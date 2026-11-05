@@ -93,7 +93,7 @@ public final class JniRunner {
     public static native String nativeRunAgentStreaming(String agentId, String inputsJson, String sessionId);
 
     // Android L0、设备档及标准 L1 不暴露工作流 key 生成桥接。
-    // ANDROID_PROFILE_BEGIN:l2
+    // ANDROID_PROFILE_BEGIN:workflow
     /**
      * Build the workflow cache key (mirrors {@code Runner.generateWorkflowKey}).
      *

@@ -21,11 +21,10 @@ futures = { workspace = true }
 async-trait = { workspace = true }
 log = { workspace = true }
 env_logger = { workspace = true }
-# axum: Chunk C server-transport dispatch (`extension::a2a::json_rpc_dispatch`) takes
-# `axum::http::HeaderMap` (the same header type the SDK's axum dispatch uses),
-# so the JNI bridge needs axum in scope to build a `HeaderMap` from the Spring
-# `@RequestHeader` map.
-axum = { workspace = true }
+# axum：仅 `jni_a2a` 的 Chunk C 服务端传输分派使用（`axum::http::HeaderMap`），
+# 随 l1/l2/full 的 `dep:axum` 启用；设备档（cockipt_device / device_multi_agent）
+# 不编译 A2A 桥接，因此不需要 axum。
+axum = { workspace = true, optional = true }
 
 [lib]
 name = "jiuwenrust_jni"
@@ -39,10 +38,14 @@ default = ["max_level_debug", "full"]
 # JNI 的标准档位直接转发 openjiuwen-core 的同名预设，保证 Android AAR 与 Rust
 # 原生构建使用同一套能力边界。桌面默认仍然使用 full；Android 脚本通过
 # --no-default-features 显式选择其中一个档位。
+# `multi_agent` / `duplex_local` 是 JNI 侧的**能力门控名**：lib.rs 用它们决定
+# 哪些桥接模块参与编译，同时转发到 core 的同名 feature。l2/full 隐含二者。
 l0 = ["openjiuwen-core/l0"]
-l1 = ["openjiuwen-core/l1"]
-l2 = ["openjiuwen-core/l2"]
-full = ["openjiuwen-core/full"]
+l1 = ["openjiuwen-core/l1", "dep:axum"]
+l2 = ["openjiuwen-core/l2", "multi_agent", "duplex_local", "dep:axum"]
+full = ["openjiuwen-core/full", "multi_agent", "duplex_local", "dep:axum"]
+multi_agent = ["openjiuwen-core/multi_agent"]
+duplex_local = ["openjiuwen-core/duplex_local"]
 
 # 面向设备 Demo 的专用组合。它沿用 L0 的基础执行面，额外启用自定义模型、
 # MCP、SQLite 和长期/外部记忆；按设备约束明确不带 Redis 后端和 HTTP
@@ -56,6 +59,20 @@ cockipt_device = [
     "openjiuwen-core/store-sqlite",
     "openjiuwen-core/memory-longterm",
     "openjiuwen-core/memory-external",
+]
+
+# 设备多智能体档：cockipt_device 的能力 + multi_agent + duplex 本地执行面。
+# **不含 a2a_client / a2a_remote / a2a_server**：duplex 的远程 A2A 半边不参与
+# 编译，.so 里不出现 A2A client 依赖。JNI 的 A2A 桥接模块也不在该档注册。
+device_multi_agent = [
+    "openjiuwen-core/l0",
+    "openjiuwen-core/models-custom",
+    "openjiuwen-core/tools-mcp",
+    "openjiuwen-core/store-sqlite",
+    "openjiuwen-core/memory-longterm",
+    "openjiuwen-core/memory-external",
+    "multi_agent",
+    "duplex_local",
 ]
 
 # 编译期日志上限与能力档位正交；调用方每次只应选择一个 max_level_* feature。

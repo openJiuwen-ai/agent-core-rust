@@ -264,6 +264,10 @@ workflow = ["react_agent", "dep:pest", "dep:pest_derive"]
 # 独立 ReAct 只带入执行和资源管理基础能力；Controller 适配器需另开 controller。
 react_agent = ["operator", "global_resource_registry"]
 controller_agent = ["controller"]
+# duplex_local（2026-11-05 拆出）：duplex 的**本地执行面**——`DuplexReActAgent`、
+# controller、duplex turns、本地 delegation 与进程内 P2P。本刀**不含远程 A2A 委托**，
+# 供 `device_multi_agent` 档在无 `a2a_client` 的前提下获得 duplex 能力。
+duplex_local = ["react_agent", "controller", "tools-mcp"]
 # duplex_agent（P5 起为**整刀**；旧名 `duplex` 已删，§3.1 注③）。
 # 本刀门控：`lib.rs` 的 `pub mod duplexagent;`（P5 落，此前是**半刀**——E 批
 # 2026-10-10 只落了下面这一处 cfg，`duplexagent/` 整模块未门控，故 P0 之后
@@ -271,10 +275,9 @@ controller_agent = ["controller"]
 # `agent_base/rail/agent_ref.rs` 里 `AgentRef::as_duplex_host_agent` 的**定义**
 # （E 批落）与其在 `duplexagent/` 内的 9 个调用点（随整模块门控，无需各自 cfg）；
 # `a2a/server` 侧 4 个直连 `crate::duplexagent` 的文件（随 `a2a_server` 闭包）。
-# 闭包里的 `a2a_client` 是**硬闭包**（§4.6：3 个 Java 镜像文件非叶子）；`tools-mcp`
-# 对应 §3.1 行的 `tools::mcp`；`remote_agent_access::remoteclient` 的 A2A 半边
-# （2026-10-28 起）拆为独立刀 `a2a_remote`（见下），本刀闭包透传。
-duplex_agent = ["react_agent", "controller", "tools-mcp", "a2a_remote"]
+# 2026-11-05 起 = `duplex_local`（本地面）+ `a2a_remote`（远程 A2A 半边）；
+# `a2a_client` 仍由 `a2a_remote` 硬闭包带入。`tools-mcp` 随 `duplex_local`。
+duplex_agent = ["duplex_local", "a2a_remote"]
 # a2a_remote（2026-10-28 拆出）：`remote_agent_access::remoteclient` 的 **A2A 半边**
 # 源码面（attach / card_adapter / photo_attachment / remote_agent_registry /
 # streaming_remote_agent / a2a_capable_remote_agent + 门面），加上

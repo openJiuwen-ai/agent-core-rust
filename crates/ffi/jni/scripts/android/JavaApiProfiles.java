@@ -9,6 +9,7 @@ import java.util.ArrayDeque;
 import java.util.HexFormat;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 import java.util.TreeMap;
 import java.util.TreeSet;
 import java.util.jar.JarFile;
@@ -17,7 +18,8 @@ import javax.tools.ToolProvider;
 
 /** Android Java 档位源码筛选和产物校验工具，仅依赖构建已有的 JDK 21。 */
 class JavaApiProfiles {
-    private static final Pattern BEGIN = Pattern.compile("// ANDROID_PROFILE_BEGIN:(cockipt_device|l1|l2)");
+    private static final Pattern BEGIN = Pattern.compile(
+            "// ANDROID_PROFILE_BEGIN:(cockipt_device|device_multi_agent|l1|l2|workflow|a2a_remote|controller_agent)");
     private static final Pattern IMPORT = Pattern.compile("import (com\\.openjiuwen\\.[\\w.]+);");
     private static final Pattern CLASS_REFERENCE = Pattern.compile("com/openjiuwen/[\\w$/]+");
 
@@ -38,12 +40,42 @@ class JavaApiProfiles {
             return;
         }
         Map<String, Integer> tiers = readTiers(crate);
+        Profile active = activeProfile(profile, level, tiers, crate);
         Path output = crate.resolve("target/android/" + profile);
         switch (args[0]) {
-            case "prepare" -> prepare(crate, output, tiers, level);
-            case "verify" -> verify(output, tiers, level, Path.of(args[3]));
+            case "prepare" -> prepare(crate, output, tiers, active);
+            case "verify" -> verify(output, tiers, active, Path.of(args[3]));
             default -> throw new IllegalArgumentException("Unknown operation: " + args[0]);
         }
+    }
+
+    private static Profile activeProfile(
+            String name, int level, Map<String, Integer> tiers, Path crate) throws IOException {
+        if (!name.equals("device_multi_agent")) {
+            Set<String> included = new TreeSet<>();
+            tiers.forEach((path, required) -> {
+                if (required <= level) included.add(path);
+            });
+            return new Profile(name, level, included);
+        }
+        Set<String> included = new TreeSet<>();
+        Path allowlist = crate.resolve("scripts/android/java-api-device-multi-agent.tsv");
+        for (String line : Files.readAllLines(allowlist)) {
+            String path = line.strip();
+            if (path.isEmpty() || path.startsWith("#")) continue;
+            if (!path.startsWith("com/openjiuwen/") || !path.endsWith(".java")
+                    || path.contains("..")) {
+                throw new IllegalArgumentException("Invalid device_multi_agent entry: " + line);
+            }
+            if (!tiers.containsKey(path)) {
+                throw new IllegalArgumentException(
+                        "device_multi_agent entry not in java-api-tiers.tsv: " + path);
+            }
+            if (!included.add(path)) {
+                throw new IllegalArgumentException("Duplicate device_multi_agent entry: " + path);
+            }
+        }
+        return new Profile(name, level, included);
     }
 
     private static int level(String profile) {
@@ -53,9 +85,46 @@ class JavaApiProfiles {
             // 序号只供源码最低能力边界比较，不改变 Rust core 的档位定义。
             case "cockipt_device" -> 1;
             case "l1" -> 2;
-            case "l2", "full" -> 3;
+            // device_multi_agent 是非线性档位：包含 cockipt_device 面与 L2 的
+            // multi-agent / duplex 本地执行面，排除标准 L1 的 A2A / embedding
+            // 以及 DashScope / InferenceAffinity。成员由 allowlist 精确给出；
+            // 序号 3 只用于 region 标记与 probe 的能力判断。
+            case "l2", "full", "device_multi_agent" -> 3;
+            // 正交能力标记：L2/Full 包含，L1 及以下不包含。
+            case "workflow", "a2a_remote", "controller_agent" -> 3;
             default -> throw new IllegalArgumentException("Unknown core profile: " + profile);
         };
+    }
+
+    /** 一个档位的成员集合：现有档位按 tier 阶梯展开，device_multi_agent 用 allowlist。 */
+    private record Profile(String name, int level, Set<String> included) {
+        boolean includes(String path) {
+            return included.contains(path);
+        }
+
+        boolean isDeviceMultiAgent() {
+            return name.equals("device_multi_agent");
+        }
+
+        boolean supportsL2() {
+            return level >= 3 && !isDeviceMultiAgent();
+        }
+
+        /**
+         * 源码内 `ANDROID_PROFILE_BEGIN:<region>` 的裁剪判断。
+         * device_multi_agent 包含 L2 的 duplex/multi-agent 与 cockipt_device 面，
+         * 但排除标准 L1（embedding/reranker）、A2A、workflow 与 controller_agent。
+         */
+        boolean regionAllowed(String region) {
+            if (isDeviceMultiAgent()) {
+                // 设备档 = cockipt_device + L2 duplex/multi-agent；不含标准 L1 的
+                // embedding/reranker、A2A、workflow 与 controller_agent。
+                return region.equals("cockipt_device")
+                        || region.equals("device_multi_agent")
+                        || region.equals("l2");
+            }
+            return JavaApiProfiles.level(region) <= level;
+        }
     }
 
     private static Map<String, Integer> readTiers(Path crate) throws IOException {
@@ -85,7 +154,8 @@ class JavaApiProfiles {
         return tiers;
     }
 
-    private static void prepare(Path crate, Path output, Map<String, Integer> tiers, int level) throws IOException {
+    private static void prepare(
+            Path crate, Path output, Map<String, Integer> tiers, Profile profile) throws IOException {
         // 只清理固定档位目录中的生成源码和 class，避免旧档位、删掉的内部类或旧编译缓存被重新打包。
         for (String name : List.of("sources", "classes", "maven-status", "generated-sources")) {
             Path generated = output.resolve(name);
@@ -95,8 +165,8 @@ class JavaApiProfiles {
             }
         }
         for (var entry : tiers.entrySet()) {
-            if (entry.getValue() > level) continue;
-            String source = filter(Files.readString(crate.resolve("java/" + entry.getKey())), tiers, level);
+            if (!profile.includes(entry.getKey())) continue;
+            String source = filter(Files.readString(crate.resolve("java/" + entry.getKey())), tiers, profile);
             Path destination = output.resolve("sources/" + entry.getKey());
             Files.createDirectories(destination.getParent());
             Files.writeString(destination, source);
@@ -104,14 +174,15 @@ class JavaApiProfiles {
         System.out.println("Java API sources: " + output.resolve("sources"));
     }
 
-    private static String filter(String source, Map<String, Integer> tiers, int level) {
+    private static String filter(
+            String source, Map<String, Integer> tiers, Profile profile) {
         StringBuilder selected = new StringBuilder();
-        ArrayDeque<Integer> regions = new ArrayDeque<>();
+        ArrayDeque<String> regions = new ArrayDeque<>();
         for (String line : source.lines().toList()) {
             String trimmed = line.strip();
             var begin = BEGIN.matcher(trimmed);
             if (begin.matches()) {
-                regions.push(level(begin.group(1)));
+                regions.push(begin.group(1));
                 continue;
             }
             if (trimmed.equals("// ANDROID_PROFILE_END")) {
@@ -120,12 +191,13 @@ class JavaApiProfiles {
                 continue;
             }
             if (trimmed.contains("ANDROID_PROFILE_BEGIN")) throw new IllegalArgumentException("Invalid profile region: " + line);
-            if (regions.stream().anyMatch(required -> required > level)) continue;
+            if (regions.stream().anyMatch(region -> !profile.regionAllowed(region))) continue;
             // import 与显式类清单使用同一边界，禁止 javac 通过原始源码目录隐式补编高档位类型。
             var imported = IMPORT.matcher(trimmed);
             if (imported.matches()) {
-                Integer required = tiers.get(imported.group(1).replace('.', '/') + ".java");
-                if (required != null && required > level) continue;
+                String path = imported.group(1).replace('.', '/') + ".java";
+                Integer required = tiers.get(path);
+                if (required != null && !profile.includes(path)) continue;
             }
             selected.append(line).append('\n');
         }
@@ -133,7 +205,8 @@ class JavaApiProfiles {
         return selected.toString();
     }
 
-    private static void verify(Path output, Map<String, Integer> tiers, int level, Path jar) throws IOException {
+    private static void verify(
+            Path output, Map<String, Integer> tiers, Profile profile, Path jar) throws IOException {
         TreeSet<String> found = new TreeSet<>();
         int classes = 0;
         try (JarFile archive = new JarFile(jar.toFile())) {
@@ -143,33 +216,38 @@ class JavaApiProfiles {
                 classes++;
                 // 匿名类、record、Lombok builder 等内部类随所属源文件核验，不按宽泛的包名前缀删除。
                 String owner = name.contains("$") ? name.substring(0, name.indexOf('$')) : name.substring(0, name.length() - 6);
-                Integer required = tiers.get(owner + ".java");
-                if (required == null || required > level) throw new IllegalStateException("Unexpected class in AAR: " + name);
+                if (!tiers.containsKey(owner + ".java") || !profile.includes(owner + ".java")) {
+                    throw new IllegalStateException("Unexpected class in AAR: " + name);
+                }
                 found.add(owner + ".java");
                 try (InputStream bytes = archive.getInputStream(entry)) {
-                    verifyReferences(bytes, name, tiers, level);
+                    verifyReferences(bytes, name, tiers, profile);
                 }
             }
         }
-        TreeSet<String> expected = new TreeSet<>();
-        tiers.forEach((name, required) -> { if (required <= level) expected.add(name); });
-        if (!found.equals(expected)) {
-            expected.removeAll(found);
-            throw new IllegalStateException("Missing AAR classes: " + expected);
+        if (!found.equals(profile.included())) {
+            TreeSet<String> missing = new TreeSet<>(profile.included());
+            missing.removeAll(found);
+            throw new IllegalStateException("Missing AAR classes: " + missing);
         }
         // 从外部调用方视角验证：只用最终 classes.jar，既检查支持接口能编译，也检查越档调用必须失败。
+        boolean device = profile.isDeviceMultiAgent();
+        boolean l2 = profile.supportsL2();
+        boolean deviceOrL2 = device || l2;
+        boolean l1Plus = profile.level() >= 2 && !device;
+        boolean memoryOrMcp = profile.level() >= 1 || device;
         Path probes = output.resolve("consumer-check");
         Files.createDirectories(probes);
         probe(probes, jar, "ReAct", "Object x = com.openjiuwen.core.singleagent.ReActAgent.class; com.openjiuwen.core.runner.Runner.release(\"s\");", true);
-        probe(probes, jar, "Memory", "Object x = com.openjiuwen.core.memory.LongTermMemory.class;", level >= 1);
-        probe(probes, jar, "MemoryEmbedding", "com.openjiuwen.core.memory.LongTermMemory.builder().embedding(\"m\", \"https://example.invalid/v1\", null, 128);", level >= 2);
-        probe(probes, jar, "Mcp", "com.openjiuwen.core.runner.Runner.resourceMgr().addMcpServer(null, null, null);", level >= 1);
-        probe(probes, jar, "McpBridge", "com.openjiuwen.jni.JniRunner.nativeRegisterMcpTools(0L, null, null);", level >= 1);
-        probe(probes, jar, "A2aClient", "Object x = com.openjiuwen.jni.JniA2aClient.class;", level >= 2);
-        probe(probes, jar, "A2aDiscovery", "Object x = com.openjiuwen.extensions.a2a.client.discovery.card.WellKnownAgentCardResolver.class;", level >= 2);
-        probe(probes, jar, "A2aCard", "Object x = com.openjiuwen.extensions.a2a.spec.A2aSpecConverter.class;", level >= 2);
-        probe(probes, jar, "DashScope", "Object x = com.openjiuwen.core.foundation.llm.model_clients.DashScopeModelClient.class;", level >= 2);
-        probe(probes, jar, "InferenceAffinity", "Object x = com.openjiuwen.core.foundation.llm.model_clients.InferenceAffinityModelClient.class;", level >= 2);
+        probe(probes, jar, "Memory", "Object x = com.openjiuwen.core.memory.LongTermMemory.class;", memoryOrMcp);
+        probe(probes, jar, "MemoryEmbedding", "com.openjiuwen.core.memory.LongTermMemory.builder().embedding(\"m\", \"https://example.invalid/v1\", null, 128);", l1Plus);
+        probe(probes, jar, "Mcp", "com.openjiuwen.core.runner.Runner.resourceMgr().addMcpServer(null, null, null);", memoryOrMcp);
+        probe(probes, jar, "McpBridge", "com.openjiuwen.jni.JniRunner.nativeRegisterMcpTools(0L, null, null);", memoryOrMcp);
+        probe(probes, jar, "A2aClient", "Object x = com.openjiuwen.jni.JniA2aClient.class;", l1Plus);
+        probe(probes, jar, "A2aDiscovery", "Object x = com.openjiuwen.extensions.a2a.client.discovery.card.WellKnownAgentCardResolver.class;", l1Plus);
+        probe(probes, jar, "A2aCard", "Object x = com.openjiuwen.extensions.a2a.spec.A2aSpecConverter.class;", l1Plus);
+        probe(probes, jar, "DashScope", "Object x = com.openjiuwen.core.foundation.llm.model_clients.DashScopeModelClient.class;", l1Plus);
+        probe(probes, jar, "InferenceAffinity", "Object x = com.openjiuwen.core.foundation.llm.model_clients.InferenceAffinityModelClient.class;", l1Plus);
         // 系统操作在全部档位保留；从外部消费方验证共享上下文及资源管理接口没有被误裁剪。
         probe(probes, jar, "SysOperation", "Object x = com.openjiuwen.core.sysop.SysOperation.class;", true);
         probe(probes, jar, "SysOperationBridge", "Object x = com.openjiuwen.jni.JniSysOperation.class;", true);
@@ -178,18 +256,22 @@ class JavaApiProfiles {
         probe(probes, jar, "SysOperationCards", "com.openjiuwen.core.runner.Runner.resourceMgr().getSysOpToolCards(\"s\", null, null);", true);
         probe(probes, jar, "ContextSysOperation", "com.openjiuwen.core.context.ModelContext context = null; context.sysOperation();", true);
         probe(probes, jar, "HarnessCode", "Object x = com.openjiuwen.harness.tools.CodeTool.class;", true);
-        probe(probes, jar, "StreamingRemote", "com.openjiuwen.core.runner.drunner.remoteclient.A2aCapableRemoteAgent.streaming(\"a\", \"d\", null, true);", level >= 3);
-        probe(probes, jar, "Workflow", "com.openjiuwen.core.runner.Runner.runWorkflow(null, null, null, null);", level >= 3);
-        probe(probes, jar, "WorkflowResource", "com.openjiuwen.core.runner.Runner.resourceMgr().getWorkflow(\"w\");", level >= 3);
-        probe(probes, jar, "Duplex", "Object x = com.openjiuwen.core.duplexagent.DuplexReActAgent.class;", level >= 3);
-        probe(probes, jar, "WorkflowSession", "new com.openjiuwen.core.session.AgentSessionApi().createWorkflowSession();", level >= 3);
-        probe(probes, jar, "WorkflowBridge", "com.openjiuwen.jni.JniRunner.nativeGenerateWorkflowKey(\"a\", \"b\");", level >= 3);
-        probe(probes, jar, "ServerCard", "com.openjiuwen.jni.JniA2aClient.buildJsonRpcCard(null);", level >= 3);
-        probe(probes, jar, "Server", "Object x = com.openjiuwen.extensions.a2a.server.OpenJiuwenA2aServer.class;", level >= 3);
+        probe(probes, jar, "StreamingRemote", "com.openjiuwen.core.runner.drunner.remoteclient.A2aCapableRemoteAgent.streaming(\"a\", \"d\", null, true);", l2);
+        probe(probes, jar, "Workflow", "com.openjiuwen.core.runner.Runner.runWorkflow(null, null, null, null);", l2);
+        probe(probes, jar, "WorkflowResource", "com.openjiuwen.core.runner.Runner.resourceMgr().getWorkflow(\"w\");", l2);
+        probe(probes, jar, "Duplex", "Object x = com.openjiuwen.core.duplexagent.DuplexReActAgent.class;", deviceOrL2);
+        probe(probes, jar, "MultiAgent", "Object x = com.openjiuwen.jni.JniMultiAgent.class;", deviceOrL2);
+        probe(probes, jar, "AgentTeam", "Object x = com.openjiuwen.jni.JniAgentTeamRuntime.class;", deviceOrL2);
+        probe(probes, jar, "DuplexTurns", "Object x = com.openjiuwen.jni.JniDuplexTurnRuntime.class;", deviceOrL2);
+        probe(probes, jar, "WorkflowSession", "new com.openjiuwen.core.session.AgentSessionApi().createWorkflowSession();", l2);
+        probe(probes, jar, "WorkflowBridge", "com.openjiuwen.jni.JniRunner.nativeGenerateWorkflowKey(\"a\", \"b\");", l2);
+        probe(probes, jar, "ServerCard", "com.openjiuwen.jni.JniA2aClient.buildJsonRpcCard(null);", l2);
+        probe(probes, jar, "Server", "Object x = com.openjiuwen.extensions.a2a.server.OpenJiuwenA2aServer.class;", l2);
         System.out.println("Java API verified: " + classes + " classes; consumer compile checks passed");
     }
 
-    private static void verifyReferences(InputStream bytes, String name, Map<String, Integer> tiers, int level) throws IOException {
+    private static void verifyReferences(
+            InputStream bytes, String name, Map<String, Integer> tiers, Profile profile) throws IOException {
         // 检查常量池中的类型、方法签名、泛型及反射类名，防止共享类仍在运行时解析已裁掉的类型。
         // 使用 JDK class 文件格式读取，不需要加载类，因此不会触发 static 块或尝试加载 Android so。
         DataInputStream data = new DataInputStream(bytes);
@@ -204,8 +286,9 @@ class JavaApiProfiles {
                     var references = CLASS_REFERENCE.matcher(data.readUTF().replace('.', '/'));
                     while (references.find()) {
                         String owner = references.group().split("\\$", 2)[0];
-                        Integer required = tiers.get(owner + ".java");
-                        if (required != null && required > level) {
+                        String path = owner + ".java";
+                        Integer required = tiers.get(path);
+                        if (required != null && !profile.includes(path)) {
                             throw new IllegalStateException(name + " references excluded API: " + owner);
                         }
                     }
