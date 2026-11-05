@@ -474,7 +474,8 @@ impl ReactRuntime {
                     assistant.tool_calls = Some(s.prepared_calls.clone());
                 }
                 for result in &s.completed {
-                    let outcome = serde_json::to_value(&result.outcome).unwrap_or(Value::Null);
+                    let mut outcome = serde_json::to_value(&result.outcome).unwrap_or(Value::Null);
+                    render_byte_arrays_as_text(&mut outcome);
                     let outcome =
                         cap_tool_outcome(&outcome, self.config.max_tool_field_chars);
                     let mut m = message(
@@ -1374,5 +1375,85 @@ mod tool_field_cap_tests {
     fn unicode_text_is_char_safe() {
         let out = cap_text(&"界".repeat(1000), 100);
         assert!(out.contains("truncated: kept 100 of 1000"));
+    }
+}
+
+/// A0005 R4：把工具结果里的 `stdout`/`stderr` 字节数组还原成文本。
+///
+/// 进程结果以 `[45,45,45,...]`（每个字节一个十进制数）进入 JSON 时，
+/// 同一个字符要占约 4 个字符宽度（数字+逗号），实测占工具消息字符的 67%。
+/// 模型读到的应当是文本，而不是字节码；转换是 lossless（UTF-8 无效字节用
+/// U+FFFD 替代）。只处理 `stdout`/`stderr` 两个键，且要求元素全部是 0..=255
+/// 的整数，避免误伤普通数值数组。
+fn render_byte_arrays_as_text(value: &mut Value) {
+    match value {
+        Value::Object(map) => {
+            for key in ["stdout", "stderr"] {
+                if let Some(Value::Array(items)) = map.get(key) {
+                    let mut bytes = Vec::with_capacity(items.len());
+                    let mut all_bytes = true;
+                    for item in items {
+                        match item.as_u64() {
+                            Some(byte) if byte <= 255 => bytes.push(byte as u8),
+                            _ => {
+                                all_bytes = false;
+                                break;
+                            }
+                        }
+                    }
+                    if all_bytes && !bytes.is_empty() {
+                        map.insert(
+                            key.to_string(),
+                            Value::String(String::from_utf8_lossy(&bytes).into_owned()),
+                        );
+                    }
+                }
+            }
+            for item in map.values_mut() {
+                render_byte_arrays_as_text(item);
+            }
+        }
+        Value::Array(items) => {
+            for item in items.iter_mut() {
+                render_byte_arrays_as_text(item);
+            }
+        }
+        _ => {}
+    }
+}
+
+#[cfg(test)]
+mod tool_byte_array_tests {
+    use super::render_byte_arrays_as_text;
+    use serde_json::json;
+
+    #[test]
+    fn stdout_bytes_become_text() {
+        let mut value = json!({"Success": {"stdout": [104, 105, 10], "stderr": [], "exit": 0}});
+        render_byte_arrays_as_text(&mut value);
+        assert_eq!(value["Success"]["stdout"], json!("hi\n"));
+        assert_eq!(value["Success"]["exit"], json!(0));
+    }
+
+    #[test]
+    fn non_byte_arrays_untouched() {
+        let mut value = json!({"stdout": [1, 999, 3], "numbers": [104, 105]});
+        let before = value.clone();
+        render_byte_arrays_as_text(&mut value);
+        assert_eq!(value, before);
+    }
+
+    #[test]
+    fn nested_byte_arrays_handled() {
+        let mut value = json!({"a": {"b": [{"stdout": [65]}]}});
+        render_byte_arrays_as_text(&mut value);
+        assert_eq!(value["a"]["b"][0]["stdout"], json!("A"));
+    }
+
+    #[test]
+    fn invalid_utf8_is_lossy() {
+        let mut value = json!({"stderr": [255, 254]});
+        render_byte_arrays_as_text(&mut value);
+        assert!(value["stderr"].as_str().unwrap().contains('\u{FFFD}'));
     }
 }
