@@ -21,11 +21,7 @@ There are currently 52 declared features. First-level and second-level describe 
 
 This table applies to **Rust core built on its own with default features disabled**. `Yes` means the feature on that row is enabled directly or transitively by the tier. When a second-level feature is listed, that is the feature being checked; the first-level column only identifies its group. `—` means the feature is not enabled, which does not necessarily remove its entire module.
 
-JNI/AAR `l0/l1/l2/full` directly forward the matching Core presets. The trimmed
-device combination is JNI-only `cockipt_device`, retaining SQLite / MCP /
-long-term memory and excluding Redis and HTTP embedding/reranker backends.
-See [JNI compilation features and capability trimming](JNI编译特性与功能裁剪.md)
-for configuration, Java API boundaries and migration. Core presets remain unchanged.
+JNI/AAR `l0/l1/l2/full` directly forward the matching Core presets. Section 1.1 of the JNI guide uses the same module and feature rows as the table below, plus a JNI-only `cockipt_device` column. That profile adds `models-custom`, `store-sqlite`, and `memory-longterm` on top of `l0`. Standard L1 additionally includes `models-dashscope`, `models-inference-affinity`, `tools-mcp`, `tools-rest`, `store-redis`, `store-net`, `memory-external`, and `a2a_client`. See [JNI compilation features and capability trimming](JNI编译特性与功能裁剪.md) for build configuration and Java API trimming. Core presets remain unchanged.
 
 | Layer / module | First-level feature | Second-level feature | Capability | L0 | L1 | L2 | FULL (default capabilities) |
 | --- | --- | --- | --- | :---: | :---: | :---: | :---: |

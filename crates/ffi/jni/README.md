@@ -190,8 +190,8 @@ sh crates/ffi/jni/scripts/android/profile-matrix.sh --java-only
 | Profile | Capabilities |
 | --- | --- |
 | L0 | ReAct, OpenAI-compatible models, local tools, context, basic Session / Runner, SysOperation |
-| cockipt_device | L0 plus custom models, MCP, SQLite and long-term / external-memory framework; excludes network Redis, HTTP embedding / reranker, DashScope multimodal, Inference Affinity, REST and A2A |
-| Standard L1 | Direct Core L1 forwarding; adds the model, tool and storage extensions above, and basic A2A client APIs |
+| cockipt_device | L0 plus custom models, SQLite, and long-term memory. Excludes MCP (`rmcp`, `reqwest-sdk`), the external-memory framework, Multi-Agent, network Redis, HTTP embedding / reranker, DashScope multimodal, Inference Affinity, REST, and A2A |
+| Standard L1 | Direct Core L1 forwarding: extended models, MCP, REST, SQLite, Redis, HTTP embedding, long-term and external memory, and the basic A2A client |
 | L2 / Full | Direct full Core forwarding; adds Controller, Duplex, Workflow, Multi-Agent, A2A server and remote Agent hosting / streaming |
 
 JNI `l0/l1/l2/full` now directly forward Core presets; `cockipt_device` is JNI-only

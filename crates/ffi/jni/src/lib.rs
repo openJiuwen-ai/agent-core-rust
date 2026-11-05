@@ -60,13 +60,8 @@ mod jni_jul_log;
 #[cfg(any(feature = "l2", feature = "full"))]
 mod jni_local_async_tool;
 
-// 设备档及标准 L1 提供 MCP Client；异步 MCP task 依赖 Duplex，仅在 L2 / Full 编译。
-#[cfg(any(
-    feature = "cockipt_device",
-    feature = "l1",
-    feature = "l2",
-    feature = "full"
-))]
+// MCP Client 从标准 L1 起提供；设备档不启用 tools-mcp。异步 MCP task 依赖 Duplex，仅在 L2 / Full 编译。
+#[cfg(any(feature = "l1", feature = "l2", feature = "full"))]
 mod jni_mcp;
 #[cfg(any(feature = "l2", feature = "full"))]
 mod jni_mcp_async_prompt;
@@ -190,12 +185,7 @@ pub extern "system" fn JNI_OnLoad(
     duplex_react_agent::register_duplex_react_agent_methods(&mut env);
     jni_sysop::register_sysop_methods(&mut env);
     jni_checkpointer::register_checkpointer_methods(&mut env);
-    #[cfg(any(
-        feature = "cockipt_device",
-        feature = "l1",
-        feature = "l2",
-        feature = "full"
-    ))]
+    #[cfg(any(feature = "l1", feature = "l2", feature = "full"))]
     jni_mcp::register_mcp_methods(&mut env);
     #[cfg(any(feature = "l1", feature = "l2", feature = "full"))]
     jni_a2a::register_a2a_methods(&mut env);
@@ -214,12 +204,7 @@ pub extern "system" fn JNI_OnLoad(
     jni_model_provider::register_model_provider_methods(&mut env);
     jni_chunk_merge::register_chunk_merge_methods(&mut env);
     jni_runner::register_runner_methods(&mut env);
-    #[cfg(any(
-        feature = "cockipt_device",
-        feature = "l1",
-        feature = "l2",
-        feature = "full"
-    ))]
+    #[cfg(any(feature = "l1", feature = "l2", feature = "full"))]
     jni_runner::register_runner_mcp_methods(&mut env);
     jni_context_engine::register_context_engine_methods(&mut env);
     jni_redis_store::register_redis_store_methods(&mut env);

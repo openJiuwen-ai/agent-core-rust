@@ -29,7 +29,6 @@ use openjiuwen_core::controller::{
     ControllerOutput, ControllerOutputChunk, ControllerOutputPayload,
 };
 #[cfg(any(
-    feature = "cockipt_device",
     feature = "l1",
     feature = "l2",
     feature = "full"
@@ -38,28 +37,24 @@ use openjiuwen_core::runner::ResourceMgr as RustResourceMgr;
 use openjiuwen_core::runner::Runner;
 use openjiuwen_core::session::create_agent_session;
 #[cfg(any(
-    feature = "cockipt_device",
     feature = "l1",
     feature = "l2",
     feature = "full"
 ))]
 use openjiuwen_core::tools::register_task_support;
 #[cfg(any(
-    feature = "cockipt_device",
     feature = "l1",
     feature = "l2",
     feature = "full"
 ))]
 use openjiuwen_core::tools::task_support_from_tool_map;
 #[cfg(any(
-    feature = "cockipt_device",
     feature = "l1",
     feature = "l2",
     feature = "full"
 ))]
 use openjiuwen_core::tools::McpTaskSupportMode;
 #[cfg(any(
-    feature = "cockipt_device",
     feature = "l1",
     feature = "l2",
     feature = "full"
@@ -75,7 +70,6 @@ use openjiuwen_core::agents::agent_registry::get_react_agent;
 
 const CLASS_PATH: &str = "com/openjiuwen/jni/JniRunner";
 #[cfg(any(
-    feature = "cockipt_device",
     feature = "l1",
     feature = "l2",
     feature = "full"
@@ -145,9 +139,8 @@ pub fn register_runner_methods(env: &mut JNIEnv) {
         .unwrap_or_else(|e| log::error!("Failed to register JniRunner native methods: {}", e));
 }
 
-/// 在设备档及标准 L1/L2/Full 为独立 MCP 桥接类注册工具装配方法。
+/// 在标准 L1/L2/Full 为独立 MCP 桥接类注册工具装配方法。设备档不启用 tools-mcp。
 #[cfg(any(
-    feature = "cockipt_device",
     feature = "l1",
     feature = "l2",
     feature = "full"
@@ -495,7 +488,6 @@ pub extern "system" fn runner_native_add_callback_tool(
 /// duplex rust path to wrap tools as [`AsyncMcpTool`] instead of routing
 /// through [`JniCallbackTool`].
 #[cfg(any(
-    feature = "cockipt_device",
     feature = "l1",
     feature = "l2",
     feature = "full"
@@ -520,7 +512,6 @@ pub extern "system" fn runner_native_register_mcp_tools(
 
 /// Register native [`McpTool`] instances for each card JSON entry.
 #[cfg(any(
-    feature = "cockipt_device",
     feature = "l1",
     feature = "l2",
     feature = "full"
@@ -561,7 +552,6 @@ pub(crate) async fn register_mcp_tools_for_client(
 }
 
 #[cfg(any(
-    feature = "cockipt_device",
     feature = "l1",
     feature = "l2",
     feature = "full"
@@ -578,7 +568,6 @@ async fn register_mcp_tools_from_handle(
 }
 
 #[cfg(any(
-    feature = "cockipt_device",
     feature = "l1",
     feature = "l2",
     feature = "full"
@@ -714,16 +703,14 @@ mod tests {
     }
 
     #[cfg(any(
-        feature = "cockipt_device",
-        feature = "l1",
+            feature = "l1",
         feature = "l2",
         feature = "full"
     ))]
     struct MockMcpClient;
 
     #[cfg(any(
-        feature = "cockipt_device",
-        feature = "l1",
+            feature = "l1",
         feature = "l2",
         feature = "full"
     ))]
@@ -752,8 +739,7 @@ mod tests {
     }
 
     #[cfg(any(
-        feature = "cockipt_device",
-        feature = "l1",
+            feature = "l1",
         feature = "l2",
         feature = "full"
     ))]

@@ -54,7 +54,7 @@ public class RunnerConfig {
     private Map<String, Object> checkpointerConfig;
 
     // L0 不生成 MCP 配置字段及 Lombok 对应的 getter/setter/builder 方法。
-    // ANDROID_PROFILE_BEGIN:cockipt_device
+    // ANDROID_PROFILE_BEGIN:l1
     /**
      * MCP server configurations for ToolMgr initialization.
      * Service adapters register MCP client providers via

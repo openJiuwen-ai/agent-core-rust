@@ -50,7 +50,7 @@ class JavaApiProfiles {
         return switch (profile) {
             case "l0" -> 0;
             // 当前能力集合满足 L0 ⊂ 设备档 ⊂ 标准 L1 ⊂ L2/Full。
-            // 序号只供源码最低能力边界比较，不改变 Rust core 的档位定义。
+            // 序号只供 Java 源码最低能力边界比较。设备档不启用 memory-external，标准 L1 启用。
             case "cockipt_device" -> 1;
             case "l1" -> 2;
             case "l2", "full" -> 3;
@@ -163,8 +163,8 @@ class JavaApiProfiles {
         probe(probes, jar, "ReAct", "Object x = com.openjiuwen.core.singleagent.ReActAgent.class; com.openjiuwen.core.runner.Runner.release(\"s\");", true);
         probe(probes, jar, "Memory", "Object x = com.openjiuwen.core.memory.LongTermMemory.class;", level >= 1);
         probe(probes, jar, "MemoryEmbedding", "com.openjiuwen.core.memory.LongTermMemory.builder().embedding(\"m\", \"https://example.invalid/v1\", null, 128);", level >= 2);
-        probe(probes, jar, "Mcp", "com.openjiuwen.core.runner.Runner.resourceMgr().addMcpServer(null, null, null);", level >= 1);
-        probe(probes, jar, "McpBridge", "com.openjiuwen.jni.JniRunner.nativeRegisterMcpTools(0L, null, null);", level >= 1);
+        probe(probes, jar, "Mcp", "com.openjiuwen.core.runner.Runner.resourceMgr().addMcpServer(null, null, null);", level >= 2);
+        probe(probes, jar, "McpBridge", "com.openjiuwen.jni.JniRunner.nativeRegisterMcpTools(0L, null, null);", level >= 2);
         probe(probes, jar, "A2aClient", "Object x = com.openjiuwen.jni.JniA2aClient.class;", level >= 2);
         probe(probes, jar, "A2aDiscovery", "Object x = com.openjiuwen.extensions.a2a.client.discovery.card.WellKnownAgentCardResolver.class;", level >= 2);
         probe(probes, jar, "A2aCard", "Object x = com.openjiuwen.extensions.a2a.spec.A2aSpecConverter.class;", level >= 2);

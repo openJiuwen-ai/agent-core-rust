@@ -45,7 +45,7 @@ public class AbilityManager {
     private final ConcurrentHashMap<String, WorkflowCard> workflows = new ConcurrentHashMap<>();
     // ANDROID_PROFILE_END
     private final ConcurrentHashMap<String, AgentCard> agents = new ConcurrentHashMap<>();
-    // ANDROID_PROFILE_BEGIN:cockipt_device
+    // ANDROID_PROFILE_BEGIN:l1
     private final ConcurrentHashMap<String, McpServerConfig> mcpServers = new ConcurrentHashMap<>();
     // ANDROID_PROFILE_END
 
@@ -92,7 +92,7 @@ public class AbilityManager {
             sinkAgentAbilityToRust(agentCard);
             return added;
         }
-        // ANDROID_PROFILE_BEGIN:cockipt_device
+        // ANDROID_PROFILE_BEGIN:l1
         else if (ability instanceof McpServerConfig mcpConfig) {
             String key = mcpConfig.getServerName();
             boolean added = !mcpServers.containsKey(key);
@@ -240,7 +240,7 @@ public class AbilityManager {
         if (removed == null) removed = workflows.remove(name);
         // ANDROID_PROFILE_END
         if (removed == null) removed = agents.remove(name);
-        // ANDROID_PROFILE_BEGIN:cockipt_device
+        // ANDROID_PROFILE_BEGIN:l1
         if (removed == null) removed = mcpServers.remove(name);
         // ANDROID_PROFILE_END
         return removed;
@@ -261,7 +261,7 @@ public class AbilityManager {
         // ANDROID_PROFILE_END
         result = agents.get(name);
         if (result != null) return result;
-        // ANDROID_PROFILE_BEGIN:cockipt_device
+        // ANDROID_PROFILE_BEGIN:l1
         result = mcpServers.get(name);
         // ANDROID_PROFILE_END
         return result;
@@ -277,7 +277,7 @@ public class AbilityManager {
         abilities.addAll(workflows.values());
         // ANDROID_PROFILE_END
         abilities.addAll(agents.values());
-        // ANDROID_PROFILE_BEGIN:cockipt_device
+        // ANDROID_PROFILE_BEGIN:l1
         abilities.addAll(mcpServers.values());
         // ANDROID_PROFILE_END
         return abilities;
@@ -325,7 +325,7 @@ public class AbilityManager {
             }
         }
 
-        // ANDROID_PROFILE_BEGIN:cockipt_device
+        // ANDROID_PROFILE_BEGIN:l1
         for (McpServerConfig mcpServer : mcpServers.values()) {
             if (mcpServerName != null && !mcpServerName.equals(mcpServer.getServerName())) {
                 continue;
@@ -337,7 +337,7 @@ public class AbilityManager {
         return toolInfos;
     }
 
-    // ANDROID_PROFILE_BEGIN:cockipt_device
+    // ANDROID_PROFILE_BEGIN:l1
     /** Surface MCP tools for one server: query ResourceMgr, cache each card. */
     private void appendMcpToolInfos(List<ToolInfo> toolInfos, List<String> names, McpServerConfig mcpServer) {
         try {
@@ -486,7 +486,7 @@ public class AbilityManager {
                 throw buildExecutionError(toolCall, errorMsg);
             }
         }
-        // ANDROID_PROFILE_BEGIN:cockipt_device
+        // ANDROID_PROFILE_BEGIN:l1
         else if (!mcpServers.isEmpty()) {
             Tool tool = resolveMcpToolByName(toolName);
             if (tool != null) {
@@ -628,7 +628,7 @@ public class AbilityManager {
         }
     }
 
-    // ANDROID_PROFILE_BEGIN:cockipt_device
+    // ANDROID_PROFILE_BEGIN:l1
     private Tool resolveMcpToolByName(String toolName) {
         for (McpServerConfig mcpServer : mcpServers.values()) {
             try {

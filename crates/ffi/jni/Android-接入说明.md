@@ -79,8 +79,8 @@ Android 构建读取 `scripts/android/android-build.conf`，通过 `core_profile
 | 档位 | 能力范围 |
 | --- | --- |
 | `l0` | ReAct、OpenAI 兼容模型、本地工具、上下文、基础 Session / Runner、SysOperation |
-| `cockipt_device` | L0 加自定义模型、MCP、SQLite、长期 / 外部记忆框架；排除 Redis、HTTP embedding / reranker、DashScope 多模态、Inference Affinity、REST、A2A |
-| `l1` | 转发 Core L1，在设备档基础上包含上述扩展模型、工具、存储后端和 A2A 基础客户端 |
+| `cockipt_device` | L0 加自定义模型、SQLite 和长期记忆；不启用 MCP、外部记忆框架和多智能体。排除 Redis、HTTP embedding / reranker、DashScope 多模态、Inference Affinity、REST、A2A |
+| `l1` | 转发 Core L1：扩展模型、MCP、REST、SQLite、Redis、HTTP embedding、长期记忆、外部记忆框架和 A2A 基础客户端 |
 | `l2` / `full` | 转发 Core 全量能力，增加 Controller、Duplex、Workflow、多智能体、A2A 服务端与远程流式挂载等 |
 
 Core feature 不代表已有完整对应的 Java 包装；以实际 API 为准。SysOperation 全档保留。

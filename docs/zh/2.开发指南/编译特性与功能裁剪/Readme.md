@@ -21,10 +21,7 @@
 
 下表适用于 **Rust core 单独构建且关闭默认 feature** 的情况。`Yes` 表示对应行的 feature 被档位直接或间接启用；有二级 feature 时按二级名称判断，一级列仅表示归属。`—` 表示没有启用该 feature，不能据此推断整个模块都被移除。
 
-JNI/AAR 的 `l0/l1/l2/full` 直接转发 core 同名预设；设备精简组合使用 JNI 专用
-`cockipt_device`，不改动 core 预设。其 SQLite / MCP / 长期记忆保留，Redis 与 HTTP
-embedding/reranker 后端不启用。构建配置、Java API 裁剪及迁移说明见
-[JNI 编译特性与功能裁剪](JNI编译特性与功能裁剪.md)。
+JNI/AAR 的 `l0/l1/l2/full` 直接转发 core 同名预设。JNI 文档第 1.1 节使用与下表相同的模块和 feature 行，并增加仅在 JNI 定义的 `cockipt_device` 列。该档在 `l0` 上增加 `models-custom`、`store-sqlite`、`memory-longterm`。标准 L1 另有 `models-dashscope`、`models-inference-affinity`、`tools-mcp`、`tools-rest`、`store-redis`、`store-net`、`memory-external`、`a2a_client`。构建配置与 Java API 裁剪见 [JNI 编译特性与功能裁剪](JNI编译特性与功能裁剪.md)。
 
 | 层级 / 模块 | 一级 feature | 二级 feature | 能力说明 | L0 | L1 | L2 | FULL（默认能力） |
 | --- | --- | --- | --- | :---: | :---: | :---: | :---: |
