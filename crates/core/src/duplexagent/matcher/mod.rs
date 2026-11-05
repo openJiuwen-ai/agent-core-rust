@@ -20,8 +20,12 @@ pub(crate) mod task_matcher;
 pub use match_context::MatchContext;
 pub use match_result::MatchResult;
 pub use task_matcher::TaskMatcher;
+// C ABI 等外部 Host 复用注册与优先级执行，不公开协调器内部模块。
+pub use matcher_registry::MatcherRegistry;
+pub use coordinator::matcher_runner::MatcherRunner;
+pub use coordinator::matcher_run_result::MatcherRunResult;
+pub use coordinator::timeline_tracker::TimelineTracker;
 
 // crate 内沿用（非对外项）
 pub(crate) use abstract_task_matcher::AbstractTaskMatcher;
-pub(crate) use matcher_registry::MatcherRegistry;
 pub(crate) use matcher_result_handler::MatcherResultHandler;

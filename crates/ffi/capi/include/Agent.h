@@ -31,6 +31,14 @@ public:
     Response Invoke(const std::shared_ptr<Request>& message, const StreamFilter& filter,
                     const std::function<void(const std::shared_ptr<StreamData>&)>& callback) const;
 
+    /** 本轮各次模型调用注入 user/assistant few-shot JSON 数组；不写入历史。 */
+    Response InvokeWithContext(const std::shared_ptr<Request>& message, const StreamFilter& filter,
+                    const std::function<void(const std::shared_ptr<StreamData>&)>& callback,
+                    const std::string& messagesJson) const;
+
+    /** 保存 Host 已执行的完整工具轮次；不调用模型或执行工具，返回提交结果 JSON。 */
+    Response CommitExternalTurn(const std::string& sessionId, const std::string& turnJson) const;
+
     /**
      * 直接调用workflow
      * @param request 请求

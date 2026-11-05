@@ -97,3 +97,5 @@
     - [JNI 档位 API 汇总 · cockipt_device](2.开发指南/API文档/jni/cokpit_device/cokpit_device_api.md)
     - [JNI 档位 API 汇总 · L1](2.开发指南/API文档/jni/L1/L1_api.md)
     - [JNI 档位 API 汇总 · L2](2.开发指南/API文档/jni/L2/L2_api.md)
+    - [长期记忆公开 API](2.开发指南/API文档/LongTermMemory.md)
+    - [Matcher C API 与 C++ Host](2.开发指南/API文档/Matcher-C-API.md)

@@ -16,6 +16,21 @@ use openjiuwen_core::{
 use serde_json::{json, Value};
 use std::{collections::HashMap, pin::Pin, sync::Arc};
 
+#[cfg(feature = "duplex_agent")]
+#[tokio::test]
+async fn matcher_registry_runner_are_available_through_public_facade() {
+    use openjiuwen_core::duplexagent::matcher::{
+        MatchContext, MatcherRegistry, MatcherRunner, MatcherRunResult, TimelineTracker,
+    };
+    use openjiuwen_core::session::AgentSessionApi;
+    let registry = MatcherRegistry::new();
+    let runner = MatcherRunner::new(registry.get_matchers());
+    let context = MatchContext::new(Arc::new(AgentSessionApi::with_id(Some("public-matcher"))));
+    let mut tracker = TimelineTracker::new();
+    let result: MatcherRunResult = runner.run_with_priority_wait("query", &context, Some(&mut tracker)).await;
+    assert!(!result.has_match());
+}
+
 struct LegacyTool(ToolCard);
 #[async_trait]
 impl Tool for LegacyTool {
