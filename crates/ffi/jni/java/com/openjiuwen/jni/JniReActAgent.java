@@ -213,7 +213,13 @@ public class JniReActAgent {
             Object inputs = parseInputs(inputsJson);
             com.openjiuwen.core.session.Session session = null;
             if (sessionId != null && !sessionId.isBlank()) {
+                // L0/L1 的 ReAct 回调使用本地会话；L2/Full 才具备转接到 Rust Duplex 会话的桥接。
+                // ANDROID_PROFILE_BEGIN:l2
                 session = new ForwardingAgentSessionApi(sessionId);
+                // ANDROID_PROFILE_END
+                if (session == null) {
+                    session = new com.openjiuwen.core.session.AgentSessionApi(sessionId);
+                }
             }
             com.openjiuwen.core.context.RailModelContext railContext =
                     buildRailContext(contextMessagesJson, sessionId);
@@ -278,9 +284,13 @@ public class JniReActAgent {
         if (railContext != null && railContext.isMutated()) {
             out.put("context_messages", railContext.snapshot());
         }
-        boolean suppress = ctx.getExtra() != null
+        // 后台委派属于 L2；低档位保持普通工具结果写回，不引用 Duplex 专属协议常量。
+        boolean suppress = false;
+        // ANDROID_PROFILE_BEGIN:l2
+        suppress = ctx.getExtra() != null
                 && Boolean.TRUE.equals(ctx.getExtra().get(
                         com.openjiuwen.core.duplexagent.async.api.McpAsyncTaskContracts.SUPPRESS_TOOL_RESULT));
+        // ANDROID_PROFILE_END
         out.put("suppress_tool_result", suppress);
         java.util.Map<String, Object> extraOut = wireSafeExtra(ctx.getExtra());
         if (!extraOut.isEmpty()) {

@@ -9,5 +9,6 @@
 | 接口 | 说明 |
 | --- | --- |
 | [long_term / graph / lite / external](memory/memory.md) | 模块核心接口、使用约束和样例 |
+| [LongTermMemory / LongTermMemoryBuilder](memory/long_term_memory.md) | 后端注入、构建方法、存储 SPI、消息历史语义和完整样例 |
 
 [返回 core 总览](../core.README.md)

@@ -36,11 +36,27 @@ crate-type = ["cdylib"]
 # Android 构建显式传 --no-default-features，再从 android-build.conf 选择档位和日志上限。
 default = ["max_level_debug", "full"]
 
-# 将 core 的四个预设档位透传为 JNI crate 的 feature，供 Cargo 命令和 Android 配置选择。
+# JNI 的标准档位直接转发 openjiuwen-core 的同名预设，保证 Android AAR 与 Rust
+# 原生构建使用同一套能力边界。桌面默认仍然使用 full；Android 脚本通过
+# --no-default-features 显式选择其中一个档位。
 l0 = ["openjiuwen-core/l0"]
 l1 = ["openjiuwen-core/l1"]
 l2 = ["openjiuwen-core/l2"]
 full = ["openjiuwen-core/full"]
+
+# 面向设备 Demo 的专用组合。它沿用 L0 的基础执行面，额外启用自定义模型、
+# MCP、SQLite 和长期/外部记忆；按设备约束明确不带 Redis 后端和 HTTP
+# embedding/reranker 后端（store-redis、store-net），也不通过 core/l1 间接引入
+# DashScope 多模态、Inference Affinity、REST/OpenAPI 或 A2A 客户端。
+# SysOperation 是 JNI 的共享基础 API，仍由 lib.rs 在所有档位注册。
+cockipt_device = [
+    "openjiuwen-core/l0",
+    "openjiuwen-core/models-custom",
+    "openjiuwen-core/tools-mcp",
+    "openjiuwen-core/store-sqlite",
+    "openjiuwen-core/memory-longterm",
+    "openjiuwen-core/memory-external",
+]
 
 # 编译期日志上限与能力档位正交；调用方每次只应选择一个 max_level_* feature。
 # JNI 依赖关闭 core 默认 feature，避免日志 feature 合并后意外提高日志上限。

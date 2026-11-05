@@ -16,6 +16,9 @@
     <properties>
         <maven.compiler.release>21</maven.compiler.release>
         <project.build.sourceEncoding>UTF-8</project.build.sourceEncoding>
+        <!-- 桌面直接编译完整源码；AAR 脚本显式传入筛选后的 Android 档位源码目录。 -->
+        <jni.java.sources>${project.basedir}/java</jni.java.sources>
+        <android.core.profile>full</android.core.profile>
         <lombok.version>1.18.32</lombok.version>
         <jackson.version>2.17.0</jackson.version>
         <slf4j.version>2.0.9</slf4j.version>
@@ -111,26 +114,20 @@
                 either way. Desktop keeps javac's default (its jar is never
                 dexed, so its bytecode stays as it was).
 
-             3) the whole build directory moves to target/android/, so the android
-                classes (target/android/classes) never collide with the desktop
-                ones (target/classes) and a desktop package can be rebuilt from
-                the same checkout at any time. A profile's build block accepts
-                directory but not outputDirectory, hence the move rather than a
-                single redirected output path. The native resource copy step
-                follows the output directory, so it also lands under
-                target/android/classes/native/; scripts/android/assemble-aar.sh
-                takes com/ only (the AAR's .so comes from the cargo cross-build,
-                not from that copy).
+             3) 各档位独立使用 target/android/<profile>/，classes 不与桌面
+                target/classes 或其他档位混用。原生资源复制也跟随该目录，但
+                assemble-aar.sh 仅取 com/，AAR 的 so 取自 Cargo 交叉编译产物。
 
-             Usage: mvn -Pandroid package (java-test/ compiles and runs at 17 too,
-             which is a free extra check). -->
+             Android 应使用 scripts/android/assemble-aar.sh：脚本先生成档位源码，
+             再传入 jni.java.sources 和 android.core.profile，最后校验 Java API。
+             直接 mvn -Pandroid 仍编译完整源码，适用于完整 API 的 Java 17 验证。 -->
         <profile>
             <id>android</id>
             <properties>
                 <maven.compiler.release>17</maven.compiler.release>
             </properties>
             <build>
-                <directory>${project.basedir}/target/android</directory>
+                <directory>${project.basedir}/target/android/${android.core.profile}</directory>
                 <plugins>
                     <plugin>
                         <artifactId>maven-compiler-plugin</artifactId>
@@ -263,7 +260,7 @@
     </dependencies>
 
     <build>
-        <sourceDirectory>java</sourceDirectory>
+        <sourceDirectory>${jni.java.sources}</sourceDirectory>
         <testSourceDirectory>java-test</testSourceDirectory>
         <extensions>
             <!-- os-maven-plugin: resolves ${os.detected.name} (Linux/Mac/Windows)

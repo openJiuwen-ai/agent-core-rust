@@ -80,7 +80,6 @@ public class JniA2aClient {
     private static native String nativeFromAgentCard(String cardJson);
     private static native String nativeToA2aAgentCardMap(String cardJson, String endpoint);
     private static native String nativeAppendJsonRpcPath(String baseUrl);
-    private static native String nativeBuildJsonRpcCard(String inputsJson);
     // Sinks the Java-gold A2aEventResultMerger.merge: Rust owns the full
     // merge pipeline; Java only serializes the wire-event list to JSON.
     private static native String nativeMergeRawEvents(String eventsJson);
@@ -266,46 +265,17 @@ public class JniA2aClient {
         }
     }
 
+    // 旧内部入口仅在 Full/L2 保留；L1 客户端源码不暴露服务端卡片构建。
+    // ANDROID_PROFILE_BEGIN:l2
     /**
-     * Build the SDK JSON-RPC {@code AgentCard} wire map from the 8-key input
-     * map ({@code name/description/version/jsonRpcUrl/inputModes/outputModes/
-     * skills/capabilities}). Sinks rust
-     * {@code sdk_agent_card_factory::build_json_rpc_card_from_json} — JNI only
-     * passes data through; the returned map rehydrates into the SDK
-     * {@code AgentCard} (see {@code A2aAgentCardBuilder}).
-     *
-     * @param inputs the 8-key card input map
-     * @return the full card wire map, or an empty map on failure
+     * 将卡片构建转发到服务端桥接，兼容已有桌面调用方。
+     * @param inputs 卡片字段
+     * @return 构建后的卡片字段
      */
-    @SuppressWarnings("unchecked")
     public static Map<String, Object> buildJsonRpcCard(Map<String, Object> inputs) {
-        String inputsJson;
-        try {
-            inputsJson = MAPPER.writeValueAsString(inputs == null ? Map.of() : inputs);
-        } catch (Exception e) {
-            log.error("JniA2aClient.buildJsonRpcCard: serialize inputs failed: {}", e.toString());
-            return new LinkedHashMap<>();
-        }
-        String json;
-        try {
-            json = nativeBuildJsonRpcCard(inputsJson);
-        } catch (Throwable t) {
-            log.error("JniA2aClient.buildJsonRpcCard native error: {}", t.toString(), t);
-            return new LinkedHashMap<>();
-        }
-        if (json == null || json.isEmpty()) {
-            return new LinkedHashMap<>();
-        }
-        try {
-            Object parsed = MAPPER.readValue(json.trim(), Object.class);
-            if (parsed instanceof Map) {
-                return (Map<String, Object>) parsed;
-            }
-        } catch (Exception e) {
-            log.error("JniA2aClient.buildJsonRpcCard parse failed: {}", e.toString());
-        }
-        return new LinkedHashMap<>();
+        return JniA2aServer.buildJsonRpcCard(inputs);
     }
+    // ANDROID_PROFILE_END
 
     /**
      * Merge raw A2A wire events into the host result map via the Rust merger

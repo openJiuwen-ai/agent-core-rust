@@ -17,6 +17,8 @@ import java.util.function.Consumer;
  */
 public interface A2aCapableRemoteAgent {
 
+    // 默认远程 Agent 的 Rust facade 属于 L2；L1 保留接口供自定义实现，但不暴露该工厂。
+    // ANDROID_PROFILE_BEGIN:l2
     /**
      * Default streaming A2A remote client ({@link StreamingRemoteAgent}) for resourceMgr registration.
      *
@@ -41,6 +43,7 @@ public interface A2aCapableRemoteAgent {
                         "agentName", agentId,
                         "streaming", streaming)));
     }
+    // ANDROID_PROFILE_END
 
     String getAgentId();
 

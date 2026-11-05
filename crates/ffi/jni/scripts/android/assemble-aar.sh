@@ -1,74 +1,32 @@
 #!/bin/sh
-# assemble-aar.sh — package the Android (arm64-v8a) variant of openjiuwen-jni as an
-# AAR, plus a jniLibs zip for projects that manage native libs themselves.
-#
-#   crates/ffi/jni/scripts/android/assemble-aar.sh [--skip-native] [--skip-java]
-#
-# Four steps, in order:
-#   1. cargo cross-build -> <workspace>/target/aarch64-linux-android/<profile>/libjiuwenrust_jni.so
-#      (build-android.sh, NDK toolchain only — no Android Studio, no Gradle, no SDK)
-#   2. mvn -Pandroid package -> crates/ffi/jni/target/android/classes  (--release 17)
-#   3. zip those two into an AAR — plain `zip`, no AGP, no Gradle
-#   4. copy Android-接入说明.md next to them, so whoever gets target/android-dist/
-#      has the usage guide beside the binaries
-#
-# Before packaging, the .so is checked with assert-elf.sh (same script the CI job
-# runs): ARM aarch64, every LOAD segment >= 16 KB aligned, JNI_OnLoad exported.
-#
-# Output goes to crates/ffi/jni/target/android-dist/ (git-ignored, **/target/):
-#
-#   agent-core-rust-<version>.aar
-#     AndroidManifest.xml      package + <uses-sdk android:minSdkVersion="26"/>
-#     classes.jar              the android-profile classes; no native/ resources
-#     jni/arm64-v8a/libjiuwenrust_jni.so
-#     proguard.txt             consumer rules (when scripts/android/proguard.txt exists)
-#     R.txt                    empty — this AAR declares no resources
-#
-#   agent-core-rust-android-<version>-jniLibs.zip
-#     arm64-v8a/libjiuwenrust_jni.so   drop into a project's jniLibs/ instead
-#
-#   Android-接入说明.md              the guide, copied verbatim from the crate root
-#
-# The AAR carries no "-android" infix: it is this module's artifact for <version>,
-# the Android counterpart of the desktop agent-core-rust-<version>.jar, and the two
-# never collide (different extension, different directory — the jar is built into
-# the crate's target/, the AAR into target/android-dist/).
-#
-# The desktop jar is a separate line (the pom's default profile) and is not touched
-# here. Consumers need AGP >= 7.4: the AAR is dexed by their build, and 7.4 / R8
-# 4.0.63 is the oldest we measured that accepts this bytecode (--release 17 output
-# plus a sealed interface; see the pom's android profile for the measurements).
-#
-# Prereqs: NDK (see build-android.sh), `rustup target add aarch64-linux-android`,
-# a JDK (for jar) and Maven. `zip`, `file`, `readelf`, `nm` come with binutils.
+# 按 android-build.conf 同时构建 Rust JNI 与 Java API，并输出独立档位的 AAR。
+# 用法：crates/ffi/jni/scripts/android/assemble-aar.sh [--skip-native] [--skip-java]
+# 环境：NDK r28+、Rust Android target、JDK 21、Maven、file/readelf/nm。
+# ANDROID_BUILD_CONFIG 可指定其他配置文件；默认读取脚本同目录的 android-build.conf。
+# --skip-* 仅复用产物，档位、类集合及调用方编译检查仍然执行。
 
 set -eu
-
-usage() {
-    sed -n '2,/^$/p' "$0" | sed 's/^# \{0,1\}//'
-}
 
 here=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)
 crate=$(CDPATH= cd -- "$here/../.." && pwd)
 root=$(CDPATH= cd -- "$crate/../../.." && pwd)
 
 . "$here/build-config.sh"
-load_android_build_config "$here/android-build.conf"
+# 先把配置路径转成绝对路径，保证传给子脚本后不会因工作目录变化读到其他文件。
+config=${ANDROID_BUILD_CONFIG:-$here/android-build.conf}
+config=$(CDPATH= cd -- "$(dirname -- "$config")" && pwd)/$(basename -- "$config")
+ANDROID_BUILD_CONFIG=$config
+export ANDROID_BUILD_CONFIG
+load_android_build_config "$config"
 
 skip_native=
 skip_java=
 for arg in "$@"; do
     case "$arg" in
-    --skip-native) skip_native=1 ;;
-    --skip-java) skip_java=1 ;;
-    -h | --help)
-        usage
-        exit 0
-        ;;
-    *)
-        echo "assemble-aar.sh: unknown argument: $arg (try --help)" >&2
-        exit 2
-        ;;
+        --skip-native) skip_native=1 ;;
+        --skip-java) skip_java=1 ;;
+        -h|--help) sed -n '2,6p' "$0"; exit 0 ;;
+        *) echo "assemble-aar.sh: unknown argument: $arg" >&2; exit 2 ;;
     esac
 done
 
@@ -77,47 +35,48 @@ fail() {
     exit 1
 }
 
-# The first <version> in the pom is the project version; keep the AAR in step with it.
 version=$(sed -n 's:.*<version>\([^<]*\)</version>.*:\1:p' "$crate/pom.xml" | head -1)
-[ -n "$version" ] || fail "cannot read <version> from $crate/pom.xml"
-
+[ -n "$version" ] || fail "cannot read project version"
+# 与 Cargo 一样，从 workspace 根目录解析相对的 CARGO_TARGET_DIR。
+cd "$root"
 target_dir=${CARGO_TARGET_DIR:-$root/target}
-# so 路径必须与 build-android.sh 选定的 Cargo profile 一致；自定义目标目录时沿用 CARGO_TARGET_DIR。
 so=$target_dir/aarch64-linux-android/$android_cargo_profile/libjiuwenrust_jni.so
-classes=$crate/target/android/classes
-out=$crate/target/android-dist
+classes=$crate/target/android/$android_core_profile/classes
+out=$crate/target/android-dist/$android_core_profile
 work=$out/.stage
-aar=$out/agent-core-rust-$version.aar
-jni_zip=$out/agent-core-rust-android-$version-jniLibs.zip
+aar=$out/agent-core-rust-$version-$android_core_profile.aar
+jni_zip=$out/agent-core-rust-android-$version-$android_core_profile-jniLibs.zip
 
-# ── 1. native ───────────────────────────────────────────────────────────────
 if [ -z "$skip_native" ]; then
-    echo "[1/4] building libjiuwenrust_jni.so for aarch64-linux-android ..."
+    echo "[1/4] building Android native library ($android_core_profile) ..."
     sh "$crate/build-android.sh"
 fi
-# --skip-native 用于复用已有产物；即使跳过编译，也会检查对应配置目录下的 .so 是否存在。
-[ -f "$so" ] || fail "native library not found: $so (run without --skip-native)"
-
-# Device-side correctness of the .so (ELF machine, 16 KB page alignment, JNI_OnLoad)
-# lives in one place, shared with the CI job scripts/ci/android-arm64.sh.
+[ -f "$so" ] || fail "native library not found: $so"
+# 校验配置与 so 内容；即便路径相同，也不能复用被其他档位覆盖过的库。
+java "$here/JavaApiProfiles.java" check-native "$crate" "$android_core_profile" "$so" \
+    "$android_cargo_profile,$android_log_feature"
 sh "$here/assert-elf.sh" "$so"
 
-# ── 2. classes ──────────────────────────────────────────────────────────────
 if [ -z "$skip_java" ]; then
-    echo "[2/4] building android classes (--release 17) ..."
-    # -o (offline) is deliberate: this repo builds its Java side from the local
-    # repository. native.target.dir points at a path that does not exist so the
-    # native resource copy step is a no-op — the .so travels in jni/ instead, and
-    # classes.jar then holds classes only.
-    (cd "$crate" && mvn -o -Pandroid -DskipTests \
-        -Dnative.target.dir="$crate/target/no-native-lib" package)
+    echo "[2/4] compiling Java API ($android_core_profile, --release 17) ..."
+    java "$here/JavaApiProfiles.java" prepare "$crate" "$android_core_profile"
+    # 只编译生成目录，关闭全量测试源码的编译；各档 API 的外部正反向编译检查在 verify 中执行。
+    # 资源复制指向不存在的目录，classes.jar 只取 com/，so 单独放在 AAR 的 jni/ 中。
+    (cd "$crate" && mvn -Pandroid -Dmaven.test.skip=true \
+        -Dandroid.core.profile="$android_core_profile" \
+        -Djni.java.sources="target/android/$android_core_profile/sources" \
+        -Dnative.target.dir="$crate/target/no-native-lib" compile)
 fi
 [ -d "$classes/com" ] || fail "no compiled classes in $classes (run without --skip-java)"
 
-# ── 3. AAR ──────────────────────────────────────────────────────────────────
-echo "[3/4] assembling $aar ..."
-rm -rf "$work" "$aar" "$jni_zip"
-mkdir -p "$work/jni/arm64-v8a" "$out"
+echo "[3/4] verifying and assembling $aar ..."
+# 所有删除操作只作用于本档位固定的打包暂存目录；其他档位的产物可以同时保留。
+mkdir -p "$out"
+rm -rf "$work"
+mkdir -p "$work/jni/arm64-v8a"
+trap 'rm -rf "$work"' EXIT
+(cd "$classes" && jar --create --file "$work/classes.jar" com)
+java "$here/JavaApiProfiles.java" verify "$crate" "$android_core_profile" "$work/classes.jar"
 
 cat >"$work/AndroidManifest.xml" <<'EOF'
 <?xml version="1.0" encoding="utf-8"?>
@@ -126,47 +85,25 @@ cat >"$work/AndroidManifest.xml" <<'EOF'
     <uses-sdk android:minSdkVersion="26" />
 </manifest>
 EOF
-
-# classes.jar from the classes only (com/), never the native/ copy.
-(cd "$classes" && jar --create --file "$work/classes.jar" com)
-
 cp "$so" "$work/jni/arm64-v8a/"
-
-# Empty, but AGP expects the entry to exist for an AAR that ships classes.
 : >"$work/R.txt"
-
-entries="AndroidManifest.xml classes.jar R.txt jni"
-if [ -f "$here/proguard.txt" ]; then
-    cp "$here/proguard.txt" "$work/proguard.txt"
-    entries="$entries proguard.txt"
-else
-    echo "      warning: $here/proguard.txt is missing — the AAR ships without consumer" >&2
-    echo "               proguard rules; consumers must keep com.openjiuwen.jni.** themselves." >&2
-fi
-
-# -X: no extra file attributes, so the archive is as reproducible as zip gets (the
-# classes.jar inside still carries jar's own timestamps).
-(cd "$work" && zip -q -X -r "$aar" $entries)
-
-# Same .so, in the layout jniLibs/ expects (arm64-v8a/ at the zip root).
+[ -f "$here/proguard.txt" ] || fail "missing consumer ProGuard rules"
+cp "$here/proguard.txt" "$work/proguard.txt"
+# 配置随包交付，接收方无需依赖文件名来判断档位；此文件不新增运行时 API。
+printf 'core_profile=%s\ncargo_profile=%s\nlog_feature=%s\n' \
+    "$android_core_profile" "$android_cargo_profile" "$android_log_feature" >"$work/build-info.properties"
+# JDK jar 生成标准 ZIP 容器，无需额外安装 zip；AAR 根目录不添加 JAR manifest。
+(cd "$work" && jar --create --no-manifest --file "$work/artifact.aar" \
+    AndroidManifest.xml classes.jar R.txt jni proguard.txt build-info.properties)
 mkdir -p "$work/libs/arm64-v8a"
 cp "$so" "$work/libs/arm64-v8a/"
-(cd "$work/libs" && zip -q -X -r "$jni_zip" arm64-v8a)
-rm -rf "$work"
+(cd "$work/libs" && jar --create --no-manifest --file "$work/jniLibs.zip" arm64-v8a)
+# 校验全部通过后再替换最终文件，避免失败时覆盖上一次可用的 AAR。
+mv "$work/artifact.aar" "$aar"
+mv "$work/jniLibs.zip" "$jni_zip"
 
-# ── 4. docs ─────────────────────────────────────────────────────────────────
-# The crate root holds the single source of the guide; target/android-dist/ gets a
-# verbatim copy so the guide travels with the binaries. Missing means the repo lost
-# the file, which makes the dist directory incomplete — stop rather than ship it.
-doc=$crate/Android-接入说明.md
-echo "[4/4] copying the guide next to the artifacts ..."
-[ -f "$doc" ] || fail "guide not found: $doc (tracked in the repo — restore it)"
-cp "$doc" "$out/"
-
-echo
-echo "done."
-echo "  $aar ($(wc -c <"$aar") bytes)"
-echo "  $jni_zip ($(wc -c <"$jni_zip") bytes)"
-echo "  $out/Android-接入说明.md ($(wc -c <"$doc") bytes)"
-echo
-unzip -l "$aar"
+echo "[4/4] copying the integration guide ..."
+cp "$crate/Android-接入说明.md" "$out/"
+echo "done: $aar ($(wc -c <"$aar") bytes)"
+echo "      $jni_zip ($(wc -c <"$jni_zip") bytes)"
+jar --list --file "$aar"

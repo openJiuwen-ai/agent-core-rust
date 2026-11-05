@@ -51,9 +51,9 @@ load_android_build_config() {
                     echo "Duplicate core_profile in $android_config_path" >&2
                     return 2
                 fi
-                # core_profile 只能选择仓库定义的 L0/L1/L2/Full 档位。
+                # core_profile 只能选择 Rust core 的标准档位或 JNI 设备专用组合。
                 case "$android_config_value" in
-                    l0|l1|l2|full) android_core_profile=$android_config_value ;;
+                    l0|l1|l2|cockipt_device|full) android_core_profile=$android_config_value ;;
                     *)
                         echo "Invalid core_profile '$android_config_value' in $android_config_path" >&2
                         return 2

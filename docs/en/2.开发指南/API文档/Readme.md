@@ -5,9 +5,23 @@
 | Native Rust module APIs | [Module index](core.README.md) |
 | Rust API module navigation | [Module entries](<OpenJiuwen Rust API 文档.md>) |
 | Rust API statistics | [Rust API Excel, 0.1.0 (Chinese)](../../../zh/2.开发指南/API文档/rust-api-0.1.0.xlsx) |
-| Native Rust and Java/JNI long-term memory | [Long-term memory public API](LongTermMemory.md) |
+| Native Rust long-term memory | [LongTermMemory reference](core/memory/long_term_memory.md) |
+| Java/JNI memory | [Memory module](jni/memory.README.md) |
 
 The native Rust API is organized by the public top-level modules of `openjiuwen-core` under `core/<module>.README.md` (module overviews) and `core/<module>/` (API references). The [module index](core.README.md) lists feature gates and links to each page. The previous Rust guide provides module navigation. The Excel workbook approximates API names, definition files, and module counts from source text; it does not replace API compatibility checks. Java/JNI documentation is available from the [Chinese API index](../../../zh/2.开发指南/API文档/Readme.md).
+
+## Documentation layout
+
+API documentation is organized by language or binding, then module, then reference page. Split topics shared by multiple languages into their respective directories and cross-link them. The API root holds indexes, package or language aggregate entries, and versioned statistics. Standalone reference pages use lowercase snake_case filenames inside their module directory.
+
+| Document kind | Location |
+| --- | --- |
+| Native Rust module overview / reference | `core/<module>.README.md` / `core/<module>/<api>.md` |
+| Java/JNI module overview / reference | `jni/<module>.README.md` / `jni/<module>/<api>.md` |
+| Other language bindings | A dedicated binding directory with module overviews beside their namesake directories |
+| Rust API statistics | `rust-api-<crate-version>.xlsx` |
+
+When adding or moving a reference page, update its module overview, both language versions, the API index, and documentation navigation. Use links to connect references across languages.
 
 ## Modules
 

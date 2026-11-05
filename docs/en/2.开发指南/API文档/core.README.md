@@ -73,5 +73,5 @@ cargo tree --locked -p openjiuwen-core -e features
 
 - [API documentation entry](Readme.md)
 - [Previous Rust API entry and path migration](OpenJiuwen%20Rust%20API%20文档.md)
-- [Long-term memory public API](LongTermMemory.md)
+- [LongTermMemory reference](core/memory/long_term_memory.md)
 - [Core architecture constraints](../../../architecture/ARCHITECTURE.zh.md)

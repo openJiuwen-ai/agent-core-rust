@@ -6,10 +6,7 @@ of this crate, from the same Java sources and the same Rust library:
 | Artifact | Consumer |
 |---|---|
 | `agent-core-rust-<version>.jar` | desktop / server-side Java agents (unchanged) |
-| `agent-core-rust-<version>.aar` | Android apps (arm64-v8a, minSdk 26) |
-
-Same name, different extension — the AAR is this module's artifact for `<version>`,
-the Android counterpart of the desktop jar.
+| `agent-core-rust-<version>-<profile>.aar` | Android apps (arm64-v8a, minSdk 26), profile: `l0`, `l1`, `l2`, `cockipt_device`, `full` |
 
 The desktop jar keeps its `native/<os>/<arch>/libjiuwenrust_jni.<ext>` layout and
 is loaded by `NativeLibLoader` at runtime. The Android AAR is documented below.
@@ -18,23 +15,24 @@ is loaded by `NativeLibLoader` at runtime. The Android AAR is documented below.
 [`Android-接入说明.md`](Android-接入说明.md) (Chinese) — the single Chinese guide: Android
 packaging first (AAR layout, Gradle, R8 keep rules), then the API — model/tool/MCP
 configuration, custom rails, building a ReAct agent, prompt construction, streaming, context
-persistence — with runnable examples and the on-phone limitations. The API is identical on
-desktop and Android, so desktop consumers use the same document; this README stays as the
-English counterpart for the Android packaging details.
+persistence — with runnable examples and the on-phone limitations. Desktop exposes Full;
+Android exposes only the selected profile's API. The guide labels the required profiles;
+this README is the English counterpart for Android packaging.
 
 ---
 
 ## Android: what you get
 
 ```
-agent-core-rust-0.1.12.aar
+agent-core-rust-<version>-<profile>.aar
 ├── AndroidManifest.xml               package=com.openjiuwen.android, minSdkVersion 26
-├── classes.jar                       536 classes, Java 17 bytecode (major version 61), no native/
-├── jni/arm64-v8a/libjiuwenrust_jni.so   30,700,712 B (29.3 MiB, stripped), 16 KB-page aligned
+├── classes.jar                       selected Java API, Java 17 bytecode (major version 61), no native/
+├── jni/arm64-v8a/libjiuwenrust_jni.so   matching native profile, 16 KB-page aligned
+├── build-info.properties             core_profile / cargo_profile / log_feature
 ├── proguard.txt                      consumer R8 rules — AGP applies them automatically
 └── R.txt                             empty (this AAR declares no resources)
 
-agent-core-rust-android-0.1.12-jniLibs.zip
+agent-core-rust-android-<version>-<profile>-jniLibs.zip
 └── arm64-v8a/libjiuwenrust_jni.so    same .so, for projects that place jniLibs themselves
 ```
 
@@ -63,7 +61,7 @@ android {
 }
 
 dependencies {
-  implementation files('libs/agent-core-rust-0.1.12.aar')
+  implementation files('libs/agent-core-rust-<version>-l1.aar')
 
   // The AAR ships no POM (it is assembled by a script, not by Gradle), so add
   // what you use. All of these are Android-compatible:
@@ -76,7 +74,7 @@ dependencies {
 
 **Build-tooling floor: AGP 7.4 (R8 4.0.63).** The AAR carries Java 17 bytecode
 and the consumer's R8 has to read it before dexing. Measured against this
-module's real 536-class tree: R8 3.0.73 rejects v61 outright, 3.3.75 reads v61
+module's historical, unprofiled 536-class tree: R8 3.0.73 rejects v61 outright, 3.3.75 reads v61
 but rejects a sealed class used as a program class (`Result` is a sealed
 interface), and 4.0.63 and up are fine. Java 21 bytecode would have needed AGP
 8.3, which is why the Android variant compiles with `--release 17`.
@@ -87,14 +85,14 @@ binds native methods by name, looks up 30 hard-coded class paths, reads fields
 such as `agentId` by name, and the Java side reflects on private members
 (`ControllerAccess`, `TaskScopedAgentSessionApi`, `LogManager`,
 `StatusCode.valueOf`) while Jackson/Gson derive JSON keys from field names. The
-shipped rules were validated by running R8 full mode (shrink + obfuscate +
+shipped rules were previously validated by running R8 full mode (shrink + obfuscate +
 optimize) directly on the AAR's `classes.jar`: R8 4.0.63 and 8.10.21 both pass,
-every kept name survives, and dropping the keep rules shrinks all 536 classes
+every kept name survived, and dropping the keep rules shrank all 536 historical classes
 away. Narrowing the rules is possible but **must** be re-verified on a device.
 
 ## Android: calling in
 
-The API is the same as on the desktop — no code changes. **Application code uses
+API names and behavior follow the desktop Full API within the selected profile. **Application code uses
 `com.openjiuwen.core` and `com.openjiuwen.extensions` only.** `com.openjiuwen.jni`
 is the internal Rust-linking bridge and is not part of the public surface; the
 examples below never touch it.
@@ -168,39 +166,77 @@ rewritten (OkHttp / `HttpURLConnection`).
 
 ## Building the artifacts
 
-```sh
-# desktop jar — unchanged, needs cargo + mvn (repo root, see ../../build.sh)
-../../build.sh
+Run Bash from the repository root (Git Bash on Windows). Configure
+`crates/ffi/jni/scripts/android/android-build.conf`, for example:
 
-# Android inner loop: cross-compile the .so only (needs the NDK)
-./build-android.sh
-
-# Android full artifact: .so + android classes + AAR and jniLibs.zip
-./scripts/android/assemble-aar.sh            # --skip-native / --skip-java / --help
-# -> target/android-dist/agent-core-rust-<version>.aar
+```ini
+core_profile=cockipt_device
+cargo_profile=release
+log_feature=max_level_debug
 ```
 
-The Android scripts read `scripts/android/android-build.conf`. Set `core_profile`
-to `l0`, `l1`, `l2`, or `full`, and set one `log_feature` such as
-`max_level_debug`; Android builds disable JNI defaults and enable these two
-features explicitly. `cargo_profile` can be `release` or the workspace's
-size-oriented `size` profile, which also determines where the scripts look for
-the `.so`. Keep `core_profile=full` until the JNI bridge has profile-specific
-feature gates.
+```sh
+export ANDROID_NDK_HOME="<Android NDK root>"
+sh crates/ffi/jni/scripts/android/assemble-aar.sh
+# -> crates/ffi/jni/target/android-dist/cockipt_device/agent-core-rust-<version>-cockipt_device.aar
+
+# Native only, with the same configuration
+sh crates/ffi/jni/build-android.sh
+
+# All five Java profiles; omit --java-only to cross-build and package all five
+sh crates/ffi/jni/scripts/android/profile-matrix.sh --java-only
+```
+
+| Profile | Capabilities |
+| --- | --- |
+| L0 | ReAct, OpenAI-compatible models, local tools, context, basic Session / Runner, SysOperation |
+| cockipt_device | L0 plus custom models, MCP, SQLite and long-term / external-memory framework; excludes network Redis, HTTP embedding / reranker, DashScope multimodal, Inference Affinity, REST and A2A |
+| Standard L1 | Direct Core L1 forwarding; adds the model, tool and storage extensions above, and basic A2A client APIs |
+| L2 / Full | Direct full Core forwarding; adds Controller, Duplex, Workflow, Multi-Agent, A2A server and remote Agent hosting / streaming |
+
+JNI `l0/l1/l2/full` now directly forward Core presets; `cockipt_device` is JNI-only
+and leaves Core presets unchanged. A Core feature does not imply a complete Java
+wrapper. SysOperation remains in every profile. `RedisStore` / `JniRedisStore`
+currently bridge to an in-process KV implementation, not network Redis.
+Device memory excludes `Builder.embedding(...)` and rejects embedding in JSON.
+A2A discovery / card conversion / cancellation start at standard L1, while
+`A2aCapableRemoteAgent` and its streaming factory require L2 / Full. The Android
+`java.net.http` limitation above still applies; model calls should use JNI.
+
+Consumers of the earlier trimmed JNI L1 should choose `cockipt_device`, or
+standard `l1` if embedding is needed. Android disables default features, selects
+the configured profile and log ceiling, and compiles a separate generated Java
+source tree. Desktop remains Full by default. Include one AAR profile per app
+and recompile when switching; dynamic configuration must respect Core capabilities.
+
+`cargo_profile=release` or `size` selects optimization and native output paths.
+`ANDROID_BUILD_CONFIG` selects another configuration file. `--skip-native` checks
+configuration and SHA-256 metadata; `--skip-java` still verifies classes, type
+references and positive / negative consumer compilation. Update
+`java-api-tiers.tsv` for every added or removed Java source; shared-source regions
+use `ANDROID_PROFILE_BEGIN:cockipt_device`, `:l1` or `:l2` with
+`ANDROID_PROFILE_END`. See the [JNI feature guide](../../../docs/en/2.开发指南/编译特性与功能裁剪/JNI编译特性与功能裁剪.md)
+for the complete capability matrix, configuration and migration rules.
 
 Prerequisites for the Android track: an Android NDK (r28 or newer; r28 aligns
 `LOAD` segments to 16 KB by default), `rustup target add aarch64-linux-android`,
-a JDK and Maven. **Gradle/AGP are not required** — the AAR is assembled with
-`zip`, and the packaging steps assert the ELF machine is ARM aarch64, that every
+JDK 21, Maven, and `file/readelf/nm`
+for ELF checks. **Gradle/AGP are not required** —
+the AAR is assembled with the JDK `jar` tool, and the packaging steps assert the ELF machine is ARM aarch64, that every
 `LOAD` segment is aligned to at least `0x4000`, and that `JNI_OnLoad` is exported
 (there are zero `Java_*` exports by design: every native face is registered by
 name from `JNI_OnLoad`).
 
 ## Status
 
-As of 2026-10-18 the Android track is complete through AAR packaging and
-consumer R8 rules, but **has not been run on a device yet**. Persistence is
-available declaratively — `checkpointerConfig = {"type": "persistence", "conf":
+The Android track supports profile-specific AAR packaging and consumer R8 rules,
+but **has not been run on a device yet**. Packaging checks Java 17 bytecode,
+the class inventory, references to excluded types, positive and negative consumer
+compilation, and native configuration/SHA-256 metadata. The full profile matrix
+also cross-builds and checks the ELF for every profile. Historical R8 and runtime
+results above do not establish runtime validation of the profile-specific AARs.
+
+Persistence is available from L1 declaratively — `checkpointerConfig = {"type": "persistence", "conf":
 {"db_type": "sqlite", "db_path": <absolute path>}}` before `Runner.start()`;
 on Android pass `new File(getFilesDir(), "agent-context.db").getAbsolutePath()`
 (there is no writable CWD and no `~`/`HOME`). The `redis` /

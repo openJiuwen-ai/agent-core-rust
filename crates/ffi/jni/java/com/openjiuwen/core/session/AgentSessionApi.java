@@ -181,10 +181,12 @@ public class AgentSessionApi implements Session {
         runState.set(0);
     }
 
+    // ANDROID_PROFILE_BEGIN:l2
     public WorkflowSessionApi createWorkflowSession() {
         return new WorkflowSessionApi(inner, getSessionId());
     }
 
+    // ANDROID_PROFILE_END
     public void interact(Object value) {
         if (interaction == null) {
             interaction = new SimpleAgentInteraction(inner);

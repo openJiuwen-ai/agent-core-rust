@@ -5,12 +5,11 @@
 | 产物 | 消费方 |
 |---|---|
 | `agent-core-rust-<version>.jar` | 桌面 / 服务器侧 Java agent |
-| `agent-core-rust-<version>.aar` | Android 应用（arm64-v8a，minSdk 26） |
+| `agent-core-rust-<version>-<profile>.aar` | Android 应用（arm64-v8a，minSdk 26），档位为 `l0/l1/l2/cockipt_device/full` |
 
-两个产物**同名不同后缀**（同一个 `<version>`、同一份 Java 源码与 Rust 库）。
-
-**API 两条产物完全一致**，代码不用改。本文前半（§1–§2）是 Android 侧的接入与打包，
-便于先把依赖接上；§3 起是 API 用法与完整示例，桌面与手机通用；两者的环境差异集中在 §13。
+桌面默认暴露 Full API；Android 根据配置同时裁剪 Rust JNI 与 Java API。已支持的接口保持相同的
+名称和行为，未启用的类与方法不会进入 AAR。本文前半（§1–§2）介绍 Android 接入与打包，
+§3 起按 Full 介绍 API 用法；使用低档位时先核对下方能力表。环境差异集中在 §13。
 
 > **只用公开面包**：应用代码只应依赖 `com.openjiuwen.core` 与 `com.openjiuwen.extensions`。
 > `com.openjiuwen.jni` 是**内部桥**（只为连 Rust 而存在），不属于对外接口，本文示例一律不用它。
@@ -29,25 +28,27 @@
 
 | 文件 | 用途 |
 |---|---|
-| `agent-core-rust-<version>.aar` | **推荐**，直接作为 AAR 依赖 |
-| `agent-core-rust-android-<version>-jniLibs.zip` | 自己管 `.so` 的项目：解出 `arm64-v8a/` 放进 `jniLibs/` |
+| `agent-core-rust-<version>-<profile>.aar` | **推荐**，直接作为 AAR 依赖 |
+| `agent-core-rust-android-<version>-<profile>-jniLibs.zip` | 自己管 `.so` 的项目：解出 `arm64-v8a/` 放进 `jniLibs/`，必须搭配同档位 Java 类 |
 
 AAR 内容：
 
 ```
 AndroidManifest.xml                     package=com.openjiuwen.android, minSdkVersion 26
-classes.jar                             536 个类，Java 17 字节码（主版本 61），不含 native/
-jni/arm64-v8a/libjiuwenrust_jni.so      约 29.3 MiB（已 strip），16 KB 页对齐
+classes.jar                             所选档位的类与方法，Java 17 字节码（主版本 61），不含 native/
+jni/arm64-v8a/libjiuwenrust_jni.so       同档位原生库，16 KB 页对齐
+build-info.properties                   core_profile / cargo_profile / log_feature
 proguard.txt                            消费方 R8 规则，AGP 会自动应用
 R.txt                                   空（本 AAR 无资源）
 ```
 
 **不声明任何权限**。agent 要访问模型或远端 agent，请自行加 `INTERNET`。
 
-### 内容指纹（确定性，可用来核对内容有没有换过）
+### 历史交付指纹（2026-10-18 之前的未分档产物）
 
-zip 的校验和**不是**稳定指纹：AAR 与 jniLibs.zip 都由脚本用 `zip` 直接打，zip 头里带打包
-时间戳，每次重打校验和都会变（字节数浮动 ±数十字节）。要核对**内容**，看这几个确定值：
+以下数字只用于核对历史交付包，不能作为当前分档产物的大小、类数量或指纹。当前脚本使用 JDK
+`jar` 创建 ZIP 容器，包内时间戳可能变化；核对当前内容时应读取 `build-info.properties`，
+并比较包内 `.so` 的 SHA-256。历史确定值如下：
 
 | 项 | 值 |
 |---|---|
@@ -71,6 +72,51 @@ zip 的校验和**不是**稳定指纹：AAR 与 jniLibs.zip 都由脚本用 `zi
 
 <small>源码：`scripts/android/assemble-aar.sh`（打包口径）、`scripts/android/proguard.txt`</small>
 
+### 构建时选择 Core Feature 档位
+
+Android 构建读取 `scripts/android/android-build.conf`，通过 `core_profile` 同时选择 Core、JNI 注册和 AAR 中的 Java 类 / 方法。`l0/l1/l2/full` 直接转发 Rust Core 同名预设；`cockipt_device` 为 JNI 专用设备组合。
+
+| 档位 | 能力范围 |
+| --- | --- |
+| `l0` | ReAct、OpenAI 兼容模型、本地工具、上下文、基础 Session / Runner、SysOperation |
+| `cockipt_device` | L0 加自定义模型、MCP、SQLite、长期 / 外部记忆框架；排除 Redis、HTTP embedding / reranker、DashScope 多模态、Inference Affinity、REST、A2A |
+| `l1` | 转发 Core L1，在设备档基础上包含上述扩展模型、工具、存储后端和 A2A 基础客户端 |
+| `l2` / `full` | 转发 Core 全量能力，增加 Controller、Duplex、Workflow、多智能体、A2A 服务端与远程流式挂载等 |
+
+Core feature 不代表已有完整对应的 Java 包装；以实际 API 为准。SysOperation 全档保留。
+`RedisStore` / `JniRedisStore` 当前使用进程内 KV，不代表联网 Redis。设备档保留
+`LongTermMemory`，但不包含 `Builder.embedding(...)`，JSON 也拒绝 embedding 配置。
+标准 L1 恢复 A2A 发现 / 卡片转换 / 取消接口；`A2aCapableRemoteAgent` 和流式工厂仍需 L2 / Full。
+Android Java 模型客户端的 `java.net.http` 限制仍然适用，模型请求应走 JNI。
+
+原“精简 JNI L1”改用 `cockipt_device`，需要 embedding 的调用方应选择标准 `l1`。
+桌面默认 Full，Android 使用独立生成源码裁剪越档成员，Java 越档引用会在编译期失败。
+同一应用只依赖一套档位 AAR，切换后重新编译。详细矩阵、配置规则与边界维护见
+[JNI 编译特性与功能裁剪](../../../docs/zh/2.开发指南/编译特性与功能裁剪/JNI编译特性与功能裁剪.md)。
+
+在仓库根目录使用 Bash（Windows 使用 Git Bash），需要 NDK r28+、Rust Android target、
+JDK 21、Maven 和 `file/readelf/nm`。例如设备配置：
+
+```ini
+core_profile=cockipt_device
+cargo_profile=release
+log_feature=max_level_debug
+```
+
+```sh
+export ANDROID_NDK_HOME="<Android NDK 根目录>"
+sh crates/ffi/jni/scripts/android/assemble-aar.sh
+# -> crates/ffi/jni/target/android-dist/cockipt_device/agent-core-rust-<version>-cockipt_device.aar
+
+# 五档 Java API 验证；去掉 --java-only 则交叉编译并打包五档 AAR
+sh crates/ffi/jni/scripts/android/profile-matrix.sh --java-only
+```
+
+`cargo_profile` 可选 `release` / `size`；`ANDROID_BUILD_CONFIG` 可指定其他配置文件。
+`--skip-native` 校验配置与 so 指纹，`--skip-java` 仍验证 Java 类集合、类型引用和消费方编译。
+新增或删除 Java 文件必须同步 `java-api-tiers.tsv`，共享成员使用
+`ANDROID_PROFILE_BEGIN:cockipt_device` / `:l1` / `:l2` 与 `ANDROID_PROFILE_END` 标记最低档位。
+
 ---
 
 ## 2. Gradle 接入
@@ -90,7 +136,7 @@ android {
 }
 
 dependencies {
-  implementation files('libs/agent-core-rust-<version>.aar')
+  implementation files('libs/agent-core-rust-<version>-l1.aar')
 
   // AAR 不带 POM（它是脚本打的，不是 Gradle 打的），用到什么加什么：
   implementation 'com.google.code.gson:gson:2.11.0'                    // 内部 JSON 适配
@@ -102,7 +148,7 @@ dependencies {
 
 ### 构建工具下限：AGP 7.4（R8 4.0.63）
 
-AAR 里是 Java 17 字节码，消费方的 R8 要先读进来才能 dex。拿本模块真实的 536 个类实测过：
+AAR 里是 Java 17 字节码，消费方的 R8 要先读进来才能 dex。历史未分档包曾以 536 个类实测：
 R8 3.0.73 直接拒绝 v61；3.3.75 能读 v61 但不支持把 sealed 类当程序类（`Result` 是 sealed 接口）；
 **4.0.63 起没问题**。这也正是 Android 变体用 `--release 17` 编译的原因——用 21（v65）就得要求 AGP 8.3。
 
@@ -1187,7 +1233,10 @@ AAR 的 `proguard.txt` 里对它们做了 `-dontwarn`，R8 不会因此报错。
 
 ## 14. 验证状态（重要）
 
-**还没有在真机上跑过。** 已经验证的：
+**还没有在真机上跑过。** 分档构建的自动门禁会检查 Java 17 字节码、类清单、越档类型引用、
+外部调用方正反向编译，以及原生库配置与 SHA-256 指纹；完整矩阵还会逐档交叉编译并验证 ELF。
+
+以下是历史未分档产物的验证记录，类数量、R8、lint 和运行时结果不能直接视为新版分档 AAR 的验证结果：
 
 - AAR 结构、536 个类、v61 字节码、`.so` 与 cargo 产物 sha256 一致；
 - ELF 是 ARM aarch64、每条 `PT_LOAD` 段 ≥ 16 KB 对齐（Android 15+ 的 16 KB 页设备能 mmap）、

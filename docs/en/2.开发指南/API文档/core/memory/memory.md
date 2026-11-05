@@ -25,7 +25,7 @@ fn memory_type() -> Option<openjiuwen_core::memory::long_term::LongTermMemory> {
 }
 ```
 
-See [Long-term memory public API](../../LongTermMemory.md) for a complete construction example and method list. `agents::MemoryRail` requires `memory-external`; `agents::ReActAgentMemoryRail` requires `memory-longterm`. Both integrate with the Agent lifecycle through the [Rail contract](../agents/rail/rail.md).
+See [LongTermMemory reference](long_term_memory.md) for a complete construction example and method list. `agents::MemoryRail` requires `memory-external`; `agents::ReActAgentMemoryRail` requires `memory-longterm`. Both integrate with the Agent lifecycle through the [Rail contract](../agents/rail/rail.md).
 
 ReAct long-term memory rails skip the failed portion of recall and continue the turn. Background write errors can be retrieved by waiting for pending work. See [Memory rails](../agents/rail/rail.md#memory-rails) for fallback behavior and prompt data boundaries. Direct calls to this module retain their return values and error handling.
 

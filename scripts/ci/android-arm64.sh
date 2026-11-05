@@ -53,7 +53,15 @@ esac
     exit 1
 }
 
-so=${CARGO_TARGET_DIR:-$root/target}/aarch64-linux-android/release/libjiuwenrust_jni.so
+# 与构建脚本读取同一配置，避免选择 size 后仍去校验旧 release 产物。
+. "$jni/scripts/android/build-config.sh"
+config=${ANDROID_BUILD_CONFIG:-$jni/scripts/android/android-build.conf}
+config=$(CDPATH= cd -- "$(dirname -- "$config")" && pwd)/$(basename -- "$config")
+ANDROID_BUILD_CONFIG=$config
+export ANDROID_BUILD_CONFIG
+load_android_build_config "$config"
+cd "$root"
+so=${CARGO_TARGET_DIR:-$root/target}/aarch64-linux-android/$android_cargo_profile/libjiuwenrust_jni.so
 
 echo "[1/2] cross-compiling for aarch64-linux-android ..."
 sh "$jni/build-android.sh"

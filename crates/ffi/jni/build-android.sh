@@ -9,8 +9,9 @@
 # Prereqs:
 #   1. rustup target add aarch64-linux-android
 #   2. The Android NDK (only the toolchain is used — no Android Studio, no Gradle,
-#      no SDK, no JDK), from
+#      no SDK), from
 #      https://dl.google.com/android/repository/android-ndk-r28c-linux.zip
+#   3. JDK 21：构建后用标准库计算 so 指纹，供 AAR 检查档位是否匹配。
 #
 # The NDK location is taken from $ANDROID_NDK_HOME, defaulting to
 # $HOME/Android/Sdk/ndk/r28c (revision 28.2.13676358). Nothing is hard-coded to one
@@ -31,7 +32,32 @@ root=$(CDPATH= cd -- "$here/../../.." && pwd)
 
 # 配置解析函数通过 source 引入；调用后，两个 profile 变量会留在当前 shell 中。
 . "$here/scripts/android/build-config.sh"
-load_android_build_config "$here/scripts/android/android-build.conf"
+load_android_build_config "${ANDROID_BUILD_CONFIG:-$here/scripts/android/android-build.conf}"
+
+# 附加参数可以控制离线、并行度等构建行为，但不能覆盖配置中的能力集合或产物位置。
+# 同样禁止只编译测试或输出构建计划：这些操作可能成功退出却没有更新 so，
+# 不能为上一次构建留下的库重新签发当前档位的指纹。
+for arg in "$@"; do
+    case "$arg" in
+        -h|--help)
+            echo "Usage: build-android.sh [extra cargo build args] (configure scripts/android/android-build.conf)"
+            exit 0
+            ;;
+        -V|--version)
+            cargo --version
+            exit 0
+            ;;
+        --features|--features=*|-F*|--all-features|--profile|--profile=*|--release|-r|--target|--target=*|--target-dir|--target-dir=*|--package|--package=*|-p*|--workspace|--manifest-path|--manifest-path=*)
+            echo "build-android.sh: $arg overrides build configuration; use android-build.conf instead" >&2
+            exit 2
+            ;;
+        --bins|--bin|--bin=*|--examples|--example|--example=*|--tests|--test|--test=*|--benches|--bench|--bench=*|--all-targets|--unit-graph|--build-plan)
+            echo "build-android.sh: $arg does not select the configured JNI shared-library build" >&2
+            exit 2
+            ;;
+    esac
+done
+command -v java >/dev/null || { echo "build-android.sh: JDK 21 is required" >&2; exit 2; }
 
 # core_profile 选择 core 能力集合；log_feature 独立选择编译期日志上限；
 # cargo_profile 选择优化方式并决定 Cargo 输出目录。
@@ -144,9 +170,16 @@ fi
 # 和唯一日志上限。附加参数继续传给 Cargo，产物位于对应 profile 目录供 AAR 脚本读取。
 # `--features "$android_core_profile,$android_log_feature"` 会启用 JNI 档位和日志 feature；
 # JNI Cargo 清单再将档位 feature 转发给 openjiuwen-core。
-exec cargo \
+cargo \
     --config "$config_arg" \
-    build -p openjiuwen-jni --target aarch64-linux-android \
+    build --locked --lib -p openjiuwen-jni --target aarch64-linux-android \
     --profile "$android_cargo_profile" \
     --no-default-features \
     --features "$android_core_profile,$android_log_feature" "$@"
+
+# Cargo 的各能力档位共用优化 profile 目录；用配置与 SHA-256 绑定产物，
+# 确保后续 --skip-native 不会把旧档位 so 与新档位 Java 包装层拼装在一起。
+target_dir=${CARGO_TARGET_DIR:-$root/target}
+java "$here/scripts/android/JavaApiProfiles.java" stamp "$here" "$android_core_profile" \
+    "$target_dir/aarch64-linux-android/$android_cargo_profile/libjiuwenrust_jni.so" \
+    "$android_cargo_profile,$android_log_feature"

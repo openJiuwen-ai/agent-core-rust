@@ -5,7 +5,7 @@
 package com.openjiuwen.extensions.a2a.server;
 
 import com.openjiuwen.extensions.a2a.spec.A2aSpecConverter;
-import com.openjiuwen.jni.JniA2aClient;
+import com.openjiuwen.jni.JniA2aServer;
 import org.a2aproject.sdk.spec.AgentCapabilities;
 import org.a2aproject.sdk.spec.AgentCard;
 import org.a2aproject.sdk.spec.AgentInterface;
@@ -108,7 +108,7 @@ public final class A2aAgentCardBuilder {
         if (deployment == null) {
             throw new IllegalArgumentException("DeploymentProperties is required");
         }
-        // Sink the card factory to rust (JniA2aClient.nativeBuildJsonRpcCard):
+        // Sink the card factory to rust (JniA2aServer.nativeBuildJsonRpcCard):
         // JNI only passes data through; the rust sdk_agent_card_factory applies
         // the shared defaults and returns the full wire map, which this shell
         // rehydrates into the SDK record.
@@ -121,7 +121,7 @@ public final class A2aAgentCardBuilder {
         inputs.put("outputModes", defaultOutputModes);
         inputs.put("skills", resolveSkills());
         inputs.put("capabilities", capabilities);
-        return rehydrateAgentCard(JniA2aClient.buildJsonRpcCard(inputs));
+        return rehydrateAgentCard(JniA2aServer.buildJsonRpcCard(inputs));
     }
 
     @SuppressWarnings("unchecked")
