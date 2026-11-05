@@ -29,7 +29,9 @@ use crate::duplexagent::schema::background_delegation_handoff::BackgroundDelegat
 use crate::duplexagent::schema::in_flight_delegation_keys::InFlightDelegationKeys;
 use crate::duplexagent::schema::pending_remote_delegation_keys::PendingRemoteDelegationKeys;
 use crate::duplexagent::schema::react_round_context as rrc;
+#[cfg(feature = "a2a_remote")]
 use crate::a2a::client::a2a_remote_client::LfA2aClient;
+#[cfg(feature = "a2a_remote")]
 use crate::a2a::{A2aClient, A2aClientConfig};
 
 /// Result-type protocol constants — mirrors gold `ResultTypeKeys`.
@@ -693,6 +695,7 @@ fn cancel_remote_task_quietly(pending: &PendingRemoteDelegation) {
         Some(h) => h(remote_agent_id, task_id),
         // Fire-and-forget on the ambient runtime: this decision fn is sync
         // (mirrors the gold static helper), the one-shot HTTP cancel is async.
+        #[cfg(feature = "a2a_remote")]
         None => match tokio::runtime::Handle::try_current() {
             Ok(_) => {
                 let agent = remote_agent_id.to_string();
@@ -710,6 +713,12 @@ fn cancel_remote_task_quietly(pending: &PendingRemoteDelegation) {
                 task_id
             ),
         },
+        #[cfg(not(feature = "a2a_remote"))]
+        None => log::info!(
+            "[REMOTE-A2A] would cancel remote task agentId={} taskId={} (a2a_remote disabled)",
+            remote_agent_id,
+            task_id
+        ),
     }
 }
 
@@ -719,6 +728,7 @@ fn cancel_remote_task_quietly(pending: &PendingRemoteDelegation) {
 /// the remote agent's `remote_base_url`, so a one-shot A2A `tasks/cancel`
 /// goes straight over the protocol. Without a base URL the old log-only
 /// degradation stays (nothing addressable to cancel).
+#[cfg(feature = "a2a_remote")]
 async fn rust_direct_cancel(
     remote_agent_id: &str,
     a2a_task_id: &str,
@@ -937,6 +947,7 @@ mod tests {
 
     /// No JNI handler + no `remote_base_url` → addressable-nothing branch:
     /// rust-native cancel returns immediately without a network attempt.
+    #[cfg(feature = "a2a_remote")]
     #[tokio::test]
     async fn rust_direct_cancel_without_url_is_a_noop() {
         rust_direct_cancel("agent-x", "task-1", None).await;

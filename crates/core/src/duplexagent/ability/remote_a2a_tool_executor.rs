@@ -20,24 +20,32 @@
 //! sessionId:callId)` inside `RemoteA2aToolExecutor.execute`) and the remote
 //! error builder live here too.
 
+#[cfg(feature = "a2a_remote")]
 use std::collections::HashMap;
+#[cfg(feature = "a2a_remote")]
 use std::sync::Arc;
 
+#[cfg(feature = "a2a_remote")]
 use futures::StreamExt;
 use serde_json::{Map, Value};
 
+#[cfg(feature = "a2a_remote")]
 use crate::duplexagent::async_tasks::tool::async_mcp_tool::AsyncTaskKwargs;
 use crate::duplexagent::delegation::delegation_tool_args_util;
+#[cfg(feature = "a2a_remote")]
 use crate::duplexagent::delegation::remote_a2a_progress_speak_bridge;
+#[cfg(feature = "a2a_remote")]
 use crate::duplexagent::remote_a2a_stream_bridge;
+#[cfg(feature = "a2a_remote")]
 use crate::duplexagent::schema::react_round_context;
+#[cfg(feature = "a2a_remote")]
 use crate::models::message::ToolMessage;
 use crate::models::tool_call::ToolCall;
-use crate::remote_agent_access::{
-    get_remote_agent, A2aCapableRemoteAgent, RemoteStreamFrame,
-};
+#[cfg(feature = "a2a_remote")]
+use crate::remote_agent_access::{get_remote_agent, A2aCapableRemoteAgent, RemoteStreamFrame};
 use crate::session::session::Session;
 use crate::session::session_api::SessionApi;
+#[cfg(feature = "a2a_remote")]
 use crate::agent_base::ability::{parse_tool_args, ToolExecutionEntry};
 use crate::agent_base::ability_execution_error::AbilityExecutionError;
 use crate::agent_base::rail::SessionRef;
@@ -169,6 +177,7 @@ pub fn build_remote_execution_error(tool_call: &ToolCall, message: &str) -> Abil
 /// caller falls back to the Java dispatch path, which materializes the agent
 /// and mirrors the facade into the registry (`nativeCreate`), so a later call
 /// hits this path directly.
+#[cfg(feature = "a2a_remote")]
 pub async fn execute_remote_a2a_streaming(
     tool_call: &ToolCall,
     session: Option<&Session>,

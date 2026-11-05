@@ -5,7 +5,7 @@
 | 产物 | 消费方 |
 |---|---|
 | `agent-core-rust-<version>.jar` | 桌面 / 服务器侧 Java agent |
-| `agent-core-rust-<version>-<profile>.aar` | Android 应用（arm64-v8a，minSdk 26），档位为 `l0/l1/l2/cockipt_device/full` |
+| `agent-core-rust-<version>-<profile>.aar` | Android 应用（arm64-v8a，minSdk 26），档位为 `l0/l1/l2/cockipt_device/device_multi_agent/full` |
 
 桌面默认暴露 Full API；Android 根据配置同时裁剪 Rust JNI 与 Java API。已支持的接口保持相同的
 名称和行为，未启用的类与方法不会进入 AAR。本文前半（§1–§2）介绍 Android 接入与打包，
@@ -74,12 +74,13 @@ R.txt                                   空（本 AAR 无资源）
 
 ### 构建时选择 Core Feature 档位
 
-Android 构建读取 `scripts/android/android-build.conf`，通过 `core_profile` 同时选择 Core、JNI 注册和 AAR 中的 Java 类 / 方法。`l0/l1/l2/full` 直接转发 Rust Core 同名预设；`cockipt_device` 为 JNI 专用设备组合。
+Android 构建读取 `scripts/android/android-build.conf`，通过 `core_profile` 同时选择 Core、JNI 注册和 AAR 中的 Java 类 / 方法。`l0/l1/l2/full` 直接转发 Rust Core 同名预设；`cockipt_device` 与 `device_multi_agent` 为 JNI 专用设备组合。
 
 | 档位 | 能力范围 |
 | --- | --- |
 | `l0` | ReAct、OpenAI 兼容模型、本地工具、上下文、基础 Session / Runner、SysOperation |
 | `cockipt_device` | L0 加自定义模型、MCP、SQLite、长期 / 外部记忆框架；排除 Redis、HTTP embedding / reranker、DashScope 多模态、Inference Affinity、REST、A2A |
+| `device_multi_agent` | `cockipt_device` 加多智能体与 Duplex 本地执行面（DuplexReActAgent、controller、duplex turns、进程内 P2P）；排除 A2A、Workflow、ControllerAgent |
 | `l1` | 转发 Core L1，在设备档基础上包含上述扩展模型、工具、存储后端和 A2A 基础客户端 |
 | `l2` / `full` | 转发 Core 全量能力，增加 Controller、Duplex、Workflow、多智能体、A2A 服务端与远程流式挂载等 |
 
@@ -108,14 +109,16 @@ export ANDROID_NDK_HOME="<Android NDK 根目录>"
 sh crates/ffi/jni/scripts/android/assemble-aar.sh
 # -> crates/ffi/jni/target/android-dist/cockipt_device/agent-core-rust-<version>-cockipt_device.aar
 
-# 五档 Java API 验证；去掉 --java-only 则交叉编译并打包五档 AAR
+# 六档 Java API 验证；去掉 --java-only 则交叉编译并打包六档 AAR
 sh crates/ffi/jni/scripts/android/profile-matrix.sh --java-only
 ```
 
 `cargo_profile` 可选 `release` / `size`；`ANDROID_BUILD_CONFIG` 可指定其他配置文件。
 `--skip-native` 校验配置与 so 指纹，`--skip-java` 仍验证 Java 类集合、类型引用和消费方编译。
 新增或删除 Java 文件必须同步 `java-api-tiers.tsv`，共享成员使用
-`ANDROID_PROFILE_BEGIN:cockipt_device` / `:l1` / `:l2` 与 `ANDROID_PROFILE_END` 标记最低档位。
+`ANDROID_PROFILE_BEGIN:cockipt_device` / `:l1` / `:l2` / `:workflow` / `:a2a_remote` / `:controller_agent`
+与 `ANDROID_PROFILE_END` 标记能力边界。`device_multi_agent` 是非线性档位，其精确 Java
+成员集合由 `java-api-device-multi-agent.tsv` 维护；该档新增 Java 依赖时必须同步该文件。
 
 ---
 

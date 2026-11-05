@@ -6,27 +6,30 @@
 
 ## 1. 标准档位与设备档位
 
-JNI 的 `l0`、`l1`、`l2`、`full` 分别直接转发 Core 的同名预设。`cockipt_device` 是 **仅在 JNI 定义** 的设备专用组合，不新增或修改 Rust Core 预设。当前 Core 的 `l2 = ["full"]`，因此 JNI L2 与 Full 的能力和 Java API 相同。
+JNI 的 `l0`、`l1`、`l2`、`full` 分别直接转发 Core 的同名预设。`cockipt_device` 与 `device_multi_agent` 是 **仅在 JNI 定义** 的设备专用组合，不新增或修改 Rust Core 预设。当前 Core 的 `l2 = ["full"]`，因此 JNI L2 与 Full 的能力和 Java API 相同。
 
-| 能力 / 模块 | L0 | cockipt_device | 标准 L1 | L2 / Full |
-| --- | :---: | :---: | :---: | :---: |
-| OpenAI 兼容模型、ReAct、本地工具 | ✓ | ✓ | ✓ | ✓ |
-| 上下文、基础 Session / Runner、SysOperation | ✓ | ✓ | ✓ | ✓ |
-| 自定义模型 Core feature `models-custom` | — | ✓ | ✓ | ✓ |
-| MCP 基础客户端、工具注册 | — | ✓ | ✓ | ✓ |
-| SQLite、长期记忆、ReAct 记忆 Rail | — | ✓ | ✓ | ✓ |
-| 外部记忆框架 Core feature `memory-external` | — | ✓ | ✓ | ✓ |
-| DashScope 多模态、Inference Affinity Core feature / Java 客户端类 | — | — | ✓ | ✓ |
-| REST / OpenAPI 工具 Core feature `tools-rest` | — | — | ✓ | ✓ |
-| Redis 后端 Core feature `store-redis` | — | — | ✓ | ✓ |
-| HTTP embedding / reranker Core feature `store-net` | — | — | ✓ | ✓ |
-| `LongTermMemory.Builder.embedding(...)` | — | — | ✓ | ✓ |
-| A2A 基础客户端：发现、卡片转换、任务取消 | — | — | ✓ | ✓ |
-| Controller、Duplex、Workflow、多智能体及其会话接口 | — | — | — | ✓ |
-| A2A 服务端、远程 Agent 挂载 / 流式调用 | — | — | — | ✓ |
-| 图记忆、Lite / Dreaming 记忆、动态插件等 Core feature | — | — | — | ✓ |
+`device_multi_agent` 是**非线性**档位：它在 `cockipt_device` 的基础上增加 L2 的多智能体与 Duplex 本地执行面，但排除标准 L1 的 A2A、embedding / reranker，以及 Workflow / ControllerAgent。
 
-表中的 Core feature 表示 Rust 依赖能力，不能据此推断 JNI 已为其提供完整的 Java 包装。例如外部记忆框架、REST 工具和完整 Redis 后端的可配置范围，应结合实际 Java API 与 JNI 实现判断；Java 公开接口见 [JNI API 文档](<../API文档/OpenJiuwen Rust API (JNI) 文档.md>)。Android 的 Java 模型客户端仍受 `java.net.http` 平台限制，模型调用应走既有 JNI 路径，详见 [JNI README](../../../../crates/ffi/jni/README.md#known-limitation-javanethttp)。
+| 能力 / 模块 | L0 | cockipt_device | device_multi_agent | 标准 L1 | L2 / Full |
+| --- | :---: | :---: | :---: | :---: | :---: |
+| OpenAI 兼容模型、ReAct、本地工具 | ✓ | ✓ | ✓ | ✓ | ✓ |
+| 上下文、基础 Session / Runner、SysOperation | ✓ | ✓ | ✓ | ✓ | ✓ |
+| 自定义模型 Core feature `models-custom` | — | ✓ | ✓ | ✓ | ✓ |
+| MCP 基础客户端、工具注册 | — | ✓ | ✓ | ✓ | ✓ |
+| SQLite、长期记忆、ReAct 记忆 Rail | — | ✓ | ✓ | ✓ | ✓ |
+| 外部记忆框架 Core feature `memory-external` | — | ✓ | ✓ | ✓ | ✓ |
+| DashScope 多模态、Inference Affinity Core feature / Java 客户端类 | — | — | — | ✓ | ✓ |
+| REST / OpenAPI 工具 Core feature `tools-rest` | — | — | — | ✓ | ✓ |
+| Redis 后端 Core feature `store-redis` | — | — | — | ✓ | ✓ |
+| HTTP embedding / reranker Core feature `store-net` | — | — | — | ✓ | ✓ |
+| `LongTermMemory.Builder.embedding(...)` | — | — | — | ✓ | ✓ |
+| A2A 基础客户端：发现、卡片转换、任务取消 | — | — | — | ✓ | ✓ |
+| 多智能体、Duplex 本地执行面、Controller 运行时 | — | — | ✓ | — | ✓ |
+| Workflow、ControllerAgent | — | — | — | — | ✓ |
+| A2A 服务端、远程 Agent 挂载 / 流式调用 | — | — | — | — | ✓ |
+| 图记忆、Lite / Dreaming 记忆、动态插件等 Core feature | — | — | — | — | ✓ |
+
+`device_multi_agent` 仍保留 `WorkflowCard` schema 类型（`Ability` 路由所需），但不包含 workflow 执行 API / JNI bridge、ControllerAgent 或 A2A。表中的 Core feature 表示 Rust 依赖能力，不能据此推断 JNI 已为其提供完整的 Java 包装。例如外部记忆框架、REST 工具和完整 Redis 后端的可配置范围，应结合实际 Java API 与 JNI 实现判断；Java 公开接口见 [JNI API 文档](<../API文档/OpenJiuwen Rust API (JNI) 文档.md>)。Android 的 Java 模型客户端仍受 `java.net.http` 平台限制，模型调用应走既有 JNI 路径，详见 [JNI README](../../../../crates/ffi/jni/README.md#known-limitation-javanethttp)。
 
 `RedisStore` / `JniRedisStore` 虽然名称含 Redis，当前桥接使用的是 `InProcessRedisClient`，属于进程内 KV，不是联网 Redis 后端。因此这些基础包装类在 L0 和设备档仍保留，不表示启用了 `store-redis`。SysOperation 是上下文及工具链共享 API，所有档位保留。
 
@@ -42,7 +45,20 @@ cockipt_device = [
     "openjiuwen-core/memory-longterm",
     "openjiuwen-core/memory-external",
 ]
+
+device_multi_agent = [
+    "openjiuwen-core/l0",
+    "openjiuwen-core/models-custom",
+    "openjiuwen-core/tools-mcp",
+    "openjiuwen-core/store-sqlite",
+    "openjiuwen-core/memory-longterm",
+    "openjiuwen-core/memory-external",
+    "multi_agent",
+    "duplex_local",
+]
 ```
+
+`duplex_local` 只包含 Duplex 的本地执行面（`DuplexReActAgent`、controller、duplex turns、进程内 P2P）；`duplex_agent` 才是 `duplex_local + a2a_remote`。因此 `device_multi_agent` 的 `.so` 不链 `a2a_client`，也不注册 JNI 的 A2A 桥接方法。
 
 设备档不启用 `store-redis`、`store-net`，也不通过 `core/l1` 间接启用它们。SQLite 变量、消息、配置和不依赖向量的管理操作仍可用；未配置 embedding 时向量检索返回空列表。设备档的 Java Builder 不包含 `embedding(...)`，通过 `fromJson(...)` 或 Agent JSON 传入 embedding 配置会返回配置错误，而不会静默忽略。模型调用和 MCP 自身仍需要网络能力，移除 `store-net` 并不表示完全移除 HTTP / TLS 依赖。
 
@@ -60,7 +76,7 @@ log_feature=max_level_debug
 
 | 配置项 | 可选值 | 作用 |
 | --- | --- | --- |
-| `core_profile` | `l0`、`l1`、`l2`、`cockipt_device`、`full` | 同时选择 Core、JNI 与 Java API 边界 |
+| `core_profile` | `l0`、`l1`、`l2`、`cockipt_device`、`device_multi_agent`、`full` | 同时选择 Core、JNI 与 Java API 边界 |
 | `cargo_profile` | `release`、`size` | 选择优化设置与原生输出目录；`size` 使用 `opt-level = "z"` |
 | `log_feature` | `max_level_off/error/warn/info/debug/trace`（分别为完整 feature 名） | 选择一个编译期日志上限，与能力档位独立 |
 
@@ -90,7 +106,7 @@ sh crates/ffi/jni/build-android.sh
 Android 构建会生成 `crates/ffi/jni/target/android/<profile>/sources`，不覆盖 `java/` 下供桌面使用的完整源码。
 
 1. `scripts/android/java-api-tiers.tsv` 为每个 Java 源文件声明最低能力档位。新增 / 删除文件必须更新清单，否则构建报错。
-2. 共享文件中使用 `ANDROID_PROFILE_BEGIN:cockipt_device`、`:l1` 或 `:l2`，与 `ANDROID_PROFILE_END` 配对，控制方法、字段及相关代码。当前包含关系为 `l0 ⊆ cockipt_device ⊆ l1 ⊆ l2 = full`；标签表示最低要求。
+2. 共享文件中使用 `ANDROID_PROFILE_BEGIN:cockipt_device`、`:l1`、`:l2`、`:workflow`、`:a2a_remote` 或 `:controller_agent`，与 `ANDROID_PROFILE_END` 配对，控制方法、字段及相关代码。标准档位的包含关系为 `l0 ⊆ cockipt_device ⊆ l1 ⊆ l2 = full`；`device_multi_agent` 是非线性分支（`cockipt_device ⊂ device_multi_agent`，包含部分 L2 但排除 L1 的 A2A / embedding），其精确 Java 成员集合由 `java-api-device-multi-agent.tsv` 维护。
 3. Rust 的模块声明、相关引用与 `JNI_OnLoad` 注册使用相同能力边界。MCP、长期记忆进入设备档及以上；A2A 基础客户端进入标准 L1 及以上；Workflow / Duplex / A2A 服务端等进入 L2 / Full。
 4. `JavaApiProfiles.java` 校验最终 `classes.jar` 的精确类集合、Java 17 字节码和常量池类型引用，并以外部消费方的正反向编译验证支持接口可编译、越档接口不可编译。
 
@@ -103,10 +119,10 @@ Android 构建会生成 `crates/ffi/jni/target/android/<profile>/sources`，不�
 以下命令均在仓库根目录的 Bash 执行：
 
 ```sh
-# 只需 JDK 21 / Maven：生成并验证全部五档 Java API。
+# 只需 JDK 21 / Maven：生成并验证全部六档 Java API。
 sh crates/ffi/jni/scripts/android/profile-matrix.sh --java-only
 
-# 需要完整 Android 构建环境：交叉编译、校验 ELF，并打包全部五档。
+# 需要完整 Android 构建环境：交叉编译、校验 ELF，并打包全部六档。
 sh crates/ffi/jni/scripts/android/profile-matrix.sh
 
 # 检查设备档实际启用的 Core feature，不应含 store-redis / store-net / l1 / full。

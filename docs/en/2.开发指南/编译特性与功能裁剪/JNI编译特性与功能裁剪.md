@@ -6,27 +6,30 @@ This guide explains how Java / Android builds trim Rust Core, JNI bridges, and t
 
 ## 1. Standard profiles and the device profile
 
-JNI `l0`, `l1`, `l2`, and `full` directly forward the matching Core presets. **`cockipt_device` exists only in JNI** and does not add or change a Core preset. Core currently defines `l2 = ["full"]`, so JNI L2 and Full have the same capabilities and Java API.
+JNI `l0`, `l1`, `l2`, and `full` directly forward the matching Core presets. **`cockipt_device` and `device_multi_agent` exist only in JNI** and do not add or change a Core preset. Core currently defines `l2 = ["full"]`, so JNI L2 and Full have the same capabilities and Java API.
 
-| Capability / module | L0 | cockipt_device | Standard L1 | L2 / Full |
-| --- | :---: | :---: | :---: | :---: |
-| OpenAI-compatible models, ReAct, local tools | ✓ | ✓ | ✓ | ✓ |
-| Context, basic Session / Runner, SysOperation | ✓ | ✓ | ✓ | ✓ |
-| Custom models: Core `models-custom` | — | ✓ | ✓ | ✓ |
-| Basic MCP client and tool registration | — | ✓ | ✓ | ✓ |
-| SQLite, long-term memory, ReAct memory Rail | — | ✓ | ✓ | ✓ |
-| External-memory framework: Core `memory-external` | — | ✓ | ✓ | ✓ |
-| DashScope multimodal and Inference Affinity Core features / Java client classes | — | — | ✓ | ✓ |
-| REST / OpenAPI tools: Core `tools-rest` | — | — | ✓ | ✓ |
-| Redis backend: Core `store-redis` | — | — | ✓ | ✓ |
-| HTTP embedding / reranker: Core `store-net` | — | — | ✓ | ✓ |
-| `LongTermMemory.Builder.embedding(...)` | — | — | ✓ | ✓ |
-| Basic A2A client: discovery, card conversion, task cancellation | — | — | ✓ | ✓ |
-| Controller, Duplex, Workflow, Multi-Agent, associated session APIs | — | — | — | ✓ |
-| A2A server and remote Agent hosting / streaming | — | — | — | ✓ |
-| Graph, Lite / Dreaming memory, dynamic plugins and other full Core features | — | — | — | ✓ |
+`device_multi_agent` is a **non-linear** profile: it adds L2 Multi-Agent and the local Duplex execution surface on top of `cockipt_device`, but excludes standard-L1 A2A and embedding / reranker, as well as Workflow and ControllerAgent.
 
-A Core feature does not imply a complete corresponding Java wrapper. External-memory providers, REST tools and the network Redis backend must be assessed against the actual Java / JNI implementation. See the [JNI API reference](../../../zh/2.开发指南/API文档/OpenJiuwen%20Rust%20API%20%28JNI%29%20文档.md). Java model clients on Android remain subject to `java.net.http` limitations; model calls should use the existing JNI path described in the [JNI README](../../../../crates/ffi/jni/README.md#known-limitation-javanethttp).
+| Capability / module | L0 | cockipt_device | device_multi_agent | Standard L1 | L2 / Full |
+| --- | :---: | :---: | :---: | :---: | :---: |
+| OpenAI-compatible models, ReAct, local tools | ✓ | ✓ | ✓ | ✓ | ✓ |
+| Context, basic Session / Runner, SysOperation | ✓ | ✓ | ✓ | ✓ | ✓ |
+| Custom models: Core `models-custom` | — | ✓ | ✓ | ✓ | ✓ |
+| Basic MCP client and tool registration | — | ✓ | ✓ | ✓ | ✓ |
+| SQLite, long-term memory, ReAct memory Rail | — | ✓ | ✓ | ✓ | ✓ |
+| External-memory framework: Core `memory-external` | — | ✓ | ✓ | ✓ | ✓ |
+| DashScope multimodal and Inference Affinity Core features / Java client classes | — | — | — | ✓ | ✓ |
+| REST / OpenAPI tools: Core `tools-rest` | — | — | — | ✓ | ✓ |
+| Redis backend: Core `store-redis` | — | — | — | ✓ | ✓ |
+| HTTP embedding / reranker: Core `store-net` | — | — | — | ✓ | ✓ |
+| `LongTermMemory.Builder.embedding(...)` | — | — | — | ✓ | ✓ |
+| Basic A2A client: discovery, card conversion, task cancellation | — | — | — | ✓ | ✓ |
+| Multi-Agent, local Duplex execution surface, Controller runtime | — | — | ✓ | — | ✓ |
+| Workflow, ControllerAgent | — | — | — | — | ✓ |
+| A2A server and remote Agent hosting / streaming | — | — | — | — | ✓ |
+| Graph, Lite / Dreaming memory, dynamic plugins and other full Core features | — | — | — | — | ✓ |
+
+`device_multi_agent` still retains the `WorkflowCard` schema type required by `Ability` routing, but excludes the Workflow execution API / JNI bridge, ControllerAgent and A2A. A Core feature does not imply a complete corresponding Java wrapper. External-memory providers, REST tools and the network Redis backend must be assessed against the actual Java / JNI implementation. See the [JNI API reference](../../../zh/2.开发指南/API文档/OpenJiuwen%20Rust%20API%20%28JNI%29%20文档.md). Java model clients on Android remain subject to `java.net.http` limitations; model calls should use the existing JNI path described in the [JNI README](../../../../crates/ffi/jni/README.md#known-limitation-javanethttp).
 
 Despite their names, `RedisStore` / `JniRedisStore` currently bridge to `InProcessRedisClient`, an in-process KV implementation. They remain in L0 and the device profile and do not enable the network `store-redis` backend. SysOperation remains in every profile for shared context and tool operations.
 
@@ -42,7 +45,20 @@ cockipt_device = [
     "openjiuwen-core/memory-longterm",
     "openjiuwen-core/memory-external",
 ]
+
+device_multi_agent = [
+    "openjiuwen-core/l0",
+    "openjiuwen-core/models-custom",
+    "openjiuwen-core/tools-mcp",
+    "openjiuwen-core/store-sqlite",
+    "openjiuwen-core/memory-longterm",
+    "openjiuwen-core/memory-external",
+    "multi_agent",
+    "duplex_local",
+]
 ```
+
+`duplex_local` carries only the local Duplex execution surface (DuplexReActAgent, controller, duplex turns, in-process P2P); `duplex_agent` is `duplex_local + a2a_remote`. The `device_multi_agent` `.so` therefore does not link `a2a_client` and does not register the JNI A2A bridges.
 
 It excludes `store-redis` and `store-net` and does not enable them indirectly through `core/l1`. SQLite variables, messages, scope configuration and management operations that do not need vectors remain available. Vector searches without embedding return empty lists. The device Java Builder excludes `embedding(...)`; supplying embedding through `fromJson(...)` or Agent JSON returns a configuration error. Model calls and MCP still need networking: removing `store-net` does not remove all HTTP / TLS dependencies.
 
@@ -60,7 +76,7 @@ log_feature=max_level_debug
 
 | Key | Values | Purpose |
 | --- | --- | --- |
-| `core_profile` | `l0`, `l1`, `l2`, `cockipt_device`, `full` | Select Core, JNI and Java API boundaries together |
+| `core_profile` | `l0`, `l1`, `l2`, `cockipt_device`, `device_multi_agent`, `full` | Select Core, JNI and Java API boundaries together |
 | `cargo_profile` | `release`, `size` | Select optimization and native output directory; `size` uses `opt-level = "z"` |
 | `log_feature` | One complete name from `max_level_off`, `max_level_error`, `max_level_warn`, `max_level_info`, `max_level_debug`, `max_level_trace` | Select an independent compile-time logging ceiling |
 
@@ -90,7 +106,7 @@ The default native intermediate path is `target/aarch64-linux-android/<cargo_pro
 Android generates `crates/ffi/jni/target/android/<profile>/sources` without overwriting the full desktop sources under `java/`.
 
 1. `scripts/android/java-api-tiers.tsv` assigns a minimum capability profile to every Java file. Adding or removing a source requires updating the inventory.
-2. Shared files use paired `ANDROID_PROFILE_BEGIN:cockipt_device`, `:l1` or `:l2` and `ANDROID_PROFILE_END` regions for methods, fields and related code. Current inclusion is `l0 ⊆ cockipt_device ⊆ l1 ⊆ l2 = full`; each marker denotes a minimum requirement.
+2. Shared files use paired `ANDROID_PROFILE_BEGIN:cockipt_device`, `:l1`, `:l2`, `:workflow`, `:a2a_remote` or `:controller_agent` and `ANDROID_PROFILE_END` regions for methods, fields and related code. Standard profiles are ordered `l0 ⊆ cockipt_device ⊆ l1 ⊆ l2 = full`; `device_multi_agent` is a non-linear branch (`cockipt_device ⊂ device_multi_agent`, with some L2 but without L1 A2A / embedding). Its exact Java membership is maintained in `java-api-device-multi-agent.tsv`.
 3. Rust module declarations, references and `JNI_OnLoad` registrations follow the same capability boundaries. MCP / long-term memory start at the device profile, basic A2A clients at standard L1, and Workflow / Duplex / A2A server at L2 / Full.
 4. `JavaApiProfiles.java` verifies the final `classes.jar` inventory, Java 17 bytecode and constant-pool type references. External consumer compilation checks ensure supported calls compile and excluded calls fail to compile.
 
@@ -103,10 +119,10 @@ These guarantees cover typed Java calls. Strings, reflection, Map and JSON confi
 Run the following from the repository root in Bash:
 
 ```sh
-# JDK 21 / Maven only: generate and verify all five Java API profiles.
+# JDK 21 / Maven only: generate and verify all six Java API profiles.
 sh crates/ffi/jni/scripts/android/profile-matrix.sh --java-only
 
-# Full Android toolchain: cross-build, inspect ELF and package all five profiles.
+# Full Android toolchain: cross-build, inspect ELF and package all six profiles.
 sh crates/ffi/jni/scripts/android/profile-matrix.sh
 
 # Inspect resolved Core features; device must exclude store-redis / store-net / l1 / full.

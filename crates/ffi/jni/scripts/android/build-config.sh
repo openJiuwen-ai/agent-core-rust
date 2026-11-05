@@ -53,7 +53,7 @@ load_android_build_config() {
                 fi
                 # core_profile 只能选择 Rust core 的标准档位或 JNI 设备专用组合。
                 case "$android_config_value" in
-                    l0|l1|l2|cockipt_device|full) android_core_profile=$android_config_value ;;
+                    l0|l1|l2|cockipt_device|device_multi_agent|full) android_core_profile=$android_config_value ;;
                     *)
                         echo "Invalid core_profile '$android_config_value' in $android_config_path" >&2
                         return 2

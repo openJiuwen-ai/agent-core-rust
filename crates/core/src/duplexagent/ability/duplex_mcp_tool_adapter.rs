@@ -371,27 +371,31 @@ impl DuplexMcpToolAdapter {
                 // registry for the next call). The routing key comes from the
                 // shared base helper so the rule cannot drift from the react
                 // dispatch branch.
-                let agent_id =
-                    crate::agent_base::ability::remote_agent_id_for_card(card).to_string();
-                match super::remote_a2a_tool_executor::execute_remote_a2a_streaming(
-                    tool_call,
-                    session,
-                    &agent_id,
-                    invoke_kwargs,
-                )
-                .await
+                #[cfg(feature = "a2a_remote")]
                 {
-                    Ok(Some(entry)) => entry,
-                    Ok(None) => AbilityManager::execute_single_tool_call(
-                        base, tool_call, session, tag,
+                    let agent_id =
+                        crate::agent_base::ability::remote_agent_id_for_card(card).to_string();
+                    match super::remote_a2a_tool_executor::execute_remote_a2a_streaming(
+                        tool_call,
+                        session,
+                        &agent_id,
+                        invoke_kwargs,
                     )
+                    .await
+                    {
+                        Ok(Some(entry)) => return entry,
+                        Ok(None) => {}
+                        Err(e) => return error_entry(tool_call, e.inner().message()),
+                    }
+                }
+                #[cfg(not(feature = "a2a_remote"))]
+                let _ = card;
+                AbilityManager::execute_single_tool_call(base, tool_call, session, tag)
                     .await
                     .unwrap_or_else(|e| match unwrap_tool_interrupt(&e) {
                         Some(interrupt) => interrupt_entry(tool_call, interrupt),
                         None => error_entry(tool_call, e.inner().message()),
-                    }),
-                    Err(e) => error_entry(tool_call, e.inner().message()),
-                }
+                    })
             }
             Some(Ability::Mcp(_)) => error_entry(
                 tool_call,
