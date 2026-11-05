@@ -15,14 +15,15 @@ JNI 的 `l0`、`l1`、`l2`、`full` 分别直接转发 Core 的同名预设。`c
 | OpenAI 兼容模型、ReAct、本地工具 | ✓ | ✓ | ✓ | ✓ | ✓ |
 | 上下文、基础 Session / Runner、SysOperation | ✓ | ✓ | ✓ | ✓ | ✓ |
 | 自定义模型 Core feature `models-custom` | — | ✓ | ✓ | ✓ | ✓ |
-| MCP 基础客户端、工具注册 | — | ✓ | ✓ | ✓ | ✓ |
+| MCP 基础客户端、工具注册 | — | — | ✓ | ✓ | ✓ |
 | SQLite、长期记忆、ReAct 记忆 Rail | — | ✓ | ✓ | ✓ | ✓ |
-| 外部记忆框架 Core feature `memory-external` | — | ✓ | ✓ | ✓ | ✓ |
+| 宿主 Embedding 回调 `JniEmbeddingProvider` / `hostEmbedding(...)` | — | ✓ | ✓ | ✓ | ✓ |
+| 外部记忆框架 Core feature `memory-external` | — | — | ✓ | ✓ | ✓ |
 | DashScope 多模态、Inference Affinity Core feature / Java 客户端类 | — | — | — | ✓ | ✓ |
 | REST / OpenAPI 工具 Core feature `tools-rest` | — | — | — | ✓ | ✓ |
 | Redis 后端 Core feature `store-redis` | — | — | — | ✓ | ✓ |
 | HTTP embedding / reranker Core feature `store-net` | — | — | — | ✓ | ✓ |
-| `LongTermMemory.Builder.embedding(...)` | — | — | — | ✓ | ✓ |
+| `LongTermMemory.Builder.embedding(...)`（内置 HTTP） | — | — | — | ✓ | ✓ |
 | A2A 基础客户端：发现、卡片转换、任务取消 | — | — | — | ✓ | ✓ |
 | 多智能体、Duplex 本地执行面、Controller 运行时 | — | — | ✓ | — | ✓ |
 | Workflow、ControllerAgent | — | — | — | — | ✓ |
@@ -40,10 +41,8 @@ JNI 的 `l0`、`l1`、`l2`、`full` 分别直接转发 Core 的同名预设。`c
 cockipt_device = [
     "openjiuwen-core/l0",
     "openjiuwen-core/models-custom",
-    "openjiuwen-core/tools-mcp",
     "openjiuwen-core/store-sqlite",
     "openjiuwen-core/memory-longterm",
-    "openjiuwen-core/memory-external",
 ]
 
 device_multi_agent = [
@@ -60,7 +59,7 @@ device_multi_agent = [
 
 `duplex_local` 只包含 Duplex 的本地执行面（`DuplexReActAgent`、controller、duplex turns、进程内 P2P）；`duplex_agent` 才是 `duplex_local + a2a_remote`。因此 `device_multi_agent` 的 `.so` 不链 `a2a_client`，也不注册 JNI 的 A2A 桥接方法。
 
-设备档不启用 `store-redis`、`store-net`，也不通过 `core/l1` 间接启用它们。SQLite 变量、消息、配置和不依赖向量的管理操作仍可用；未配置 embedding 时向量检索返回空列表。设备档的 Java Builder 不包含 `embedding(...)`，通过 `fromJson(...)` 或 Agent JSON 传入 embedding 配置会返回配置错误，而不会静默忽略。模型调用和 MCP 自身仍需要网络能力，移除 `store-net` 并不表示完全移除 HTTP / TLS 依赖。
+`cockipt_device` 不启用 `tools-mcp`、`memory-external`、`store-redis`、`store-net`，也不通过 `core/l1` 间接启用它们。SQLite 变量、消息、配置和不依赖向量的管理操作仍可用；未配置任何 embedding 时向量检索返回空列表。设备档 Java Builder 没有网络 `embedding(...)`（依赖 `store-net`）；JSON 传入该 HTTP 配置会返回配置错误。可用 `JniEmbeddingProvider.register` + `Builder.hostEmbedding(providerId)` 注入宿主回调（应用内 HTTP 或端侧模型）。`device_multi_agent` 额外启用 MCP 与外部记忆框架。模型调用仍可能需要网络；移除 `store-net` 并不表示完全移除 HTTP / TLS 依赖。
 
 ## 2. 按配置构建 AAR
 
@@ -107,10 +106,10 @@ Android 构建会生成 `crates/ffi/jni/target/android/<profile>/sources`，不�
 
 1. `scripts/android/java-api-tiers.tsv` 为每个 Java 源文件声明最低能力档位。新增 / 删除文件必须更新清单，否则构建报错。
 2. 共享文件中使用 `ANDROID_PROFILE_BEGIN:cockipt_device`、`:l1`、`:l2`、`:workflow`、`:a2a_remote` 或 `:controller_agent`，与 `ANDROID_PROFILE_END` 配对，控制方法、字段及相关代码。标准档位的包含关系为 `l0 ⊆ cockipt_device ⊆ l1 ⊆ l2 = full`；`device_multi_agent` 是非线性分支（`cockipt_device ⊂ device_multi_agent`，包含部分 L2 但排除 L1 的 A2A / embedding），其精确 Java 成员集合由 `java-api-device-multi-agent.tsv` 维护。
-3. Rust 的模块声明、相关引用与 `JNI_OnLoad` 注册使用相同能力边界。MCP、长期记忆进入设备档及以上；A2A 基础客户端进入标准 L1 及以上；Workflow / Duplex / A2A 服务端等进入 L2 / Full。
+3. Rust 的模块声明、相关引用与 `JNI_OnLoad` 注册使用相同能力边界。长期记忆与宿主 Embedding 回调进入 `cockipt_device` 及以上；MCP 进入 `device_multi_agent` / 标准 L1 及以上；A2A 基础客户端进入标准 L1 及以上；Workflow / Duplex / A2A 服务端等进入 L2 / Full。
 4. `JavaApiProfiles.java` 校验最终 `classes.jar` 的精确类集合、Java 17 字节码和常量池类型引用，并以外部消费方的正反向编译验证支持接口可编译、越档接口不可编译。
 
-例如设备档可引用 `LongTermMemory` 和 MCP API，但调用 `LongTermMemory.builder().embedding(...)`、引用 A2A 客户端类或调用 `Runner.runWorkflow(...)` 会在 Java 编译时失败。标准 L1 可以引用 A2A 发现 / 卡片 / 取消接口，但不提供 `A2aCapableRemoteAgent` 的远程挂载和流式工厂。
+例如 `cockipt_device` 可引用 `LongTermMemory` 与 `hostEmbedding(...)`，但不能使用 MCP API、网络 `embedding(...)`、A2A 客户端或 `Runner.runWorkflow(...)`。`device_multi_agent` 可使用 MCP，但仍无标准 L1 的 HTTP embedding / A2A。标准 L1 可以引用 A2A 发现 / 卡片 / 取消接口，但不提供 `A2aCapableRemoteAgent` 的远程挂载和流式工厂。
 
 这些保证针对 Java 类型和方法；字符串、反射及 Map / JSON 动态配置仍需在调用时满足所选能力。应用只能依赖一套档位 AAR，切换后应重新编译。
 
@@ -133,4 +132,4 @@ cargo tree --locked -p openjiuwen-jni --target aarch64-linux-android \
 
 完整矩阵还会检查标准 L1 恢复其依赖能力、设备档排除指定 feature，验证 `.so` 为 AArch64、LOAD 段至少按 16 KB 对齐且导出 `JNI_OnLoad`。这些是构建与包边界检查，不能替代真机上模型、MCP 和持久化功能验证。
 
-之前使用“精简 JNI L1”的调用方应改选 `cockipt_device`；若仍需网络 embedding / Redis 或 A2A 基础客户端，应选标准 `l1`。设备档比此前精简组合进一步移除了 `store-redis` 与 `store-net`，不能直接沿用调用 `Builder.embedding(...)` 的业务源码，即使该调用位于运行时关闭的分支中也需要调整。Rust Core 的既有预设、其他语言绑定和桌面默认 Full 不受此设备组合影响。
+之前使用“精简 JNI L1”的调用方应改选 `cockipt_device`；需要 MCP / 外部记忆 / 多智能体本地 Duplex 时选 `device_multi_agent`；需要内置 HTTP embedding、Redis 或 A2A 基础客户端时选标准 `l1`。`cockipt_device` 不再包含 MCP，也不能直接沿用网络 `Builder.embedding(...)`，可改用宿主 Embedding 回调。Rust Core 的既有预设、其他语言绑定和桌面默认 Full 不受此设备组合影响。

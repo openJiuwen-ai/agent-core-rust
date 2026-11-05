@@ -13,9 +13,11 @@
 两种后端都必须提供 `model(client, request)`；`embedding(...)` 可选。使用 `fromJson` 时，`backend` 默认 `sqlite`，也接受 `in_memory` 和 `in-memory`；SQLite 必须有非空 `sqlite_path`。原始模型客户端 JSON 需包含 `client_id`、`client_provider`、`api_key`、`api_base`；优先使用 Java 的 `ModelClientConfig.builder()` 构造配置。
 
 Android 的 `LongTermMemory` 从 `cockipt_device` 起提供；标准 `l1/l2/full` 也提供。
-`Builder.embedding(...)` 仅在标准 `l1/l2/full` 暴露，设备档不包含此方法，JSON 中配置
-embedding 也会得到原生配置错误（高层转换为 `IllegalStateException`）。设备档保留 SQLite
-变量、消息和无需向量的操作；未配置 embedding 的检索语义见下文。具体档位边界见
+`Builder.embedding(...)` 仅在标准 `l1/l2/full` 暴露（内置 HTTP / `store-net`）。设备档不包含此方法，
+JSON 中配置该 HTTP embedding 也会得到原生配置错误（高层转换为 `IllegalStateException`）。
+设备档与标准档均可使用 `JniEmbeddingProvider.register(providerId, dimension, callback)` 与
+`Builder.hostEmbedding(providerId)` 注入宿主回调；`host_embedding` 与网络 `embedding` 互斥。
+设备档保留 SQLite 变量、消息和无需向量的操作；未配置任何 embedding 的检索语义见下文。具体档位边界见
 [JNI 编译特性与功能裁剪](../../../编译特性与功能裁剪/JNI编译特性与功能裁剪.md)。
 
 ## 实例方法及原生操作

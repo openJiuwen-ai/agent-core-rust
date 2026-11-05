@@ -312,6 +312,7 @@ com/openjiuwen/jni/JniMcpAsyncTaskResultSinkBridge.java
 com/openjiuwen/jni/JniMcpClient.java
 com/openjiuwen/jni/JniModelClient.java
 com/openjiuwen/jni/JniModelProvider.java
+com/openjiuwen/jni/JniEmbeddingProvider.java
 com/openjiuwen/jni/JniMultiAgent.java
 com/openjiuwen/jni/JniReActAgent.java
 com/openjiuwen/jni/JniReActAgentMemoryRail.java

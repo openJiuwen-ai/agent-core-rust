@@ -12,7 +12,7 @@
 | 最低档位 | 可用接口范围 |
 | --- | --- |
 | L0 | ReAct、OpenAI 兼容模型、本地工具、上下文、基础 Session 与 Runner、SysOperation |
-| cockipt_device | L0 加 MCP、SQLite 长期记忆、记忆 Rail；Core 保留自定义模型和外部记忆框架，排除 Redis 与网络 embedding / reranker |
+| cockipt_device | L0 加 SQLite 长期记忆、记忆 Rail 和自定义模型；不启用 MCP、外部记忆框架和多智能体，排除 Redis 与网络 embedding / reranker |
 | 标准 L1 | 转发 Rust Core L1；增加 DashScope 多模态 / Inference Affinity 客户端类、A2A 基础客户端、`Builder.embedding(...)`；Core 同时启用 REST、Redis / HTTP 存储扩展 |
 | L2 / Full | 全量 Core；增加 Controller、Duplex、Workflow、多智能体、A2A 服务端、远程 Agent 挂载与流式调用 |
 

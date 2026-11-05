@@ -405,6 +405,10 @@ public final class LongTermMemory implements AutoCloseable {
         // ANDROID_PROFILE_BEGIN:l1
         private Map<String, Object> embedding;
         // ANDROID_PROFILE_END
+        // 宿主回调 embedding：设备档起可用，不依赖 store-net。
+        // ANDROID_PROFILE_BEGIN:cockipt_device
+        private String hostEmbeddingProviderId;
+        // ANDROID_PROFILE_END
 
         private Builder() {}
 
@@ -449,6 +453,21 @@ public final class LongTermMemory implements AutoCloseable {
         }
         // ANDROID_PROFILE_END
 
+        // ANDROID_PROFILE_BEGIN:cockipt_device
+        /**
+         * 使用已注册的宿主 embedding 回调；须先调用
+         * {@link com.openjiuwen.jni.JniEmbeddingProvider#register(String, int, com.openjiuwen.jni.JniEmbeddingProvider.HostEmbeddingCall)}。
+         * 与网络 {@code embedding(...)} 互斥，冲突由原生配置校验拒绝。
+         */
+        public Builder hostEmbedding(String providerId) {
+            if (providerId == null || providerId.isBlank()) {
+                throw new IllegalArgumentException("hostEmbedding requires a non-blank providerId");
+            }
+            hostEmbeddingProviderId = providerId.trim();
+            return this;
+        }
+        // ANDROID_PROFILE_END
+
         /** 校验配置并同步创建原生资源；在 Android 上应在工作线程调用。 */
         public LongTermMemory build() {
             if ("sqlite".equals(backend) && (sqlitePath == null || sqlitePath.isBlank())) {
@@ -470,6 +489,13 @@ public final class LongTermMemory implements AutoCloseable {
             if (sqlitePath != null) config.put("sqlite_path", sqlitePath);
             // ANDROID_PROFILE_BEGIN:l1
             if (embedding != null) config.put("embedding", embedding);
+            // ANDROID_PROFILE_END
+            // ANDROID_PROFILE_BEGIN:cockipt_device
+            if (hostEmbeddingProviderId != null) {
+                Map<String, Object> host = new LinkedHashMap<>();
+                host.put("provider_id", hostEmbeddingProviderId);
+                config.put("host_embedding", host);
+            }
             // ANDROID_PROFILE_END
             return fromJson(clientJson, requestJson, GSON.toJson(config));
         }

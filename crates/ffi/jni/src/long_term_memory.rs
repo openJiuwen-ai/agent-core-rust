@@ -86,7 +86,7 @@ async fn create_memory(
             .map_err(|_| config_error("Invalid memory model request configuration"))?;
         let config: MemoryConfig = serde_json::from_value(memory_value)
             .map_err(|_| config_error("Invalid memory configuration fields"))?;
-        let vector_enabled = config.embedding.is_some();
+        let vector_enabled = config.vector_enabled();
         let engine = config.build(Model::new(client, Some(request))?).await?;
         let memory_id = register_memory(MemoryHandle {
             engine,

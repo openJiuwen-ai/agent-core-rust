@@ -15,14 +15,15 @@ JNI `l0`, `l1`, `l2`, and `full` directly forward the matching Core presets. **`
 | OpenAI-compatible models, ReAct, local tools | ✓ | ✓ | ✓ | ✓ | ✓ |
 | Context, basic Session / Runner, SysOperation | ✓ | ✓ | ✓ | ✓ | ✓ |
 | Custom models: Core `models-custom` | — | ✓ | ✓ | ✓ | ✓ |
-| Basic MCP client and tool registration | — | ✓ | ✓ | ✓ | ✓ |
+| Basic MCP client and tool registration | — | — | ✓ | ✓ | ✓ |
 | SQLite, long-term memory, ReAct memory Rail | — | ✓ | ✓ | ✓ | ✓ |
-| External-memory framework: Core `memory-external` | — | ✓ | ✓ | ✓ | ✓ |
+| Host Embedding callback `JniEmbeddingProvider` / `hostEmbedding(...)` | — | ✓ | ✓ | ✓ | ✓ |
+| External-memory framework: Core `memory-external` | — | — | ✓ | ✓ | ✓ |
 | DashScope multimodal and Inference Affinity Core features / Java client classes | — | — | — | ✓ | ✓ |
 | REST / OpenAPI tools: Core `tools-rest` | — | — | — | ✓ | ✓ |
 | Redis backend: Core `store-redis` | — | — | — | ✓ | ✓ |
 | HTTP embedding / reranker: Core `store-net` | — | — | — | ✓ | ✓ |
-| `LongTermMemory.Builder.embedding(...)` | — | — | — | ✓ | ✓ |
+| `LongTermMemory.Builder.embedding(...)` (built-in HTTP) | — | — | — | ✓ | ✓ |
 | Basic A2A client: discovery, card conversion, task cancellation | — | — | — | ✓ | ✓ |
 | Multi-Agent, local Duplex execution surface, Controller runtime | — | — | ✓ | — | ✓ |
 | Workflow, ControllerAgent | — | — | — | — | ✓ |
@@ -40,10 +41,8 @@ The device combination is exactly:
 cockipt_device = [
     "openjiuwen-core/l0",
     "openjiuwen-core/models-custom",
-    "openjiuwen-core/tools-mcp",
     "openjiuwen-core/store-sqlite",
     "openjiuwen-core/memory-longterm",
-    "openjiuwen-core/memory-external",
 ]
 
 device_multi_agent = [
@@ -60,7 +59,7 @@ device_multi_agent = [
 
 `duplex_local` carries only the local Duplex execution surface (DuplexReActAgent, controller, duplex turns, in-process P2P); `duplex_agent` is `duplex_local + a2a_remote`. The `device_multi_agent` `.so` therefore does not link `a2a_client` and does not register the JNI A2A bridges.
 
-It excludes `store-redis` and `store-net` and does not enable them indirectly through `core/l1`. SQLite variables, messages, scope configuration and management operations that do not need vectors remain available. Vector searches without embedding return empty lists. The device Java Builder excludes `embedding(...)`; supplying embedding through `fromJson(...)` or Agent JSON returns a configuration error. Model calls and MCP still need networking: removing `store-net` does not remove all HTTP / TLS dependencies.
+`cockipt_device` excludes `tools-mcp`, `memory-external`, `store-redis` and `store-net`, and does not enable them indirectly through `core/l1`. SQLite variables, messages, scope configuration and management operations that do not need vectors remain available. Vector searches without any embedding return empty lists. The device Java Builder has no network `embedding(...)` (that path needs `store-net`); supplying that HTTP embedding through `fromJson(...)` or Agent JSON returns a configuration error. Host-callback vectors are available via `JniEmbeddingProvider.register` plus `Builder.hostEmbedding(providerId)`. `device_multi_agent` additionally enables MCP and the external-memory framework. Model calls may still need networking: removing `store-net` does not remove all HTTP / TLS dependencies.
 
 ## 2. Building an AAR from configuration
 
@@ -107,10 +106,10 @@ Android generates `crates/ffi/jni/target/android/<profile>/sources` without over
 
 1. `scripts/android/java-api-tiers.tsv` assigns a minimum capability profile to every Java file. Adding or removing a source requires updating the inventory.
 2. Shared files use paired `ANDROID_PROFILE_BEGIN:cockipt_device`, `:l1`, `:l2`, `:workflow`, `:a2a_remote` or `:controller_agent` and `ANDROID_PROFILE_END` regions for methods, fields and related code. Standard profiles are ordered `l0 ⊆ cockipt_device ⊆ l1 ⊆ l2 = full`; `device_multi_agent` is a non-linear branch (`cockipt_device ⊂ device_multi_agent`, with some L2 but without L1 A2A / embedding). Its exact Java membership is maintained in `java-api-device-multi-agent.tsv`.
-3. Rust module declarations, references and `JNI_OnLoad` registrations follow the same capability boundaries. MCP / long-term memory start at the device profile, basic A2A clients at standard L1, and Workflow / Duplex / A2A server at L2 / Full.
+3. Rust module declarations, references and `JNI_OnLoad` registrations follow the same capability boundaries. Long-term memory and the host Embedding callback start at `cockipt_device`; MCP starts at `device_multi_agent` / standard L1; basic A2A clients at standard L1; Workflow / Duplex / A2A server at L2 / Full.
 4. `JavaApiProfiles.java` verifies the final `classes.jar` inventory, Java 17 bytecode and constant-pool type references. External consumer compilation checks ensure supported calls compile and excluded calls fail to compile.
 
-For example, the device AAR includes `LongTermMemory` and MCP, but `LongTermMemory.builder().embedding(...)`, A2A client classes and `Runner.runWorkflow(...)` fail Java compilation. Standard L1 includes A2A discovery / card / cancellation APIs, but excludes remote Agent hosting and streaming factories in `A2aCapableRemoteAgent`.
+For example, `cockipt_device` includes `LongTermMemory` and `hostEmbedding(...)`, but MCP, network `embedding(...)`, A2A client classes and `Runner.runWorkflow(...)` fail Java compilation. `device_multi_agent` includes MCP but still excludes standard-L1 HTTP embedding / A2A. Standard L1 includes A2A discovery / card / cancellation APIs, but excludes remote Agent hosting and streaming factories in `A2aCapableRemoteAgent`.
 
 These guarantees cover typed Java calls. Strings, reflection, Map and JSON configuration must still respect the selected capabilities at runtime. An application must depend on exactly one profile and recompile when switching.
 
@@ -133,4 +132,4 @@ cargo tree --locked -p openjiuwen-jni --target aarch64-linux-android \
 
 The full matrix also asserts standard L1's expected capabilities and the device exclusions, AArch64 ELF, LOAD alignment of at least 16 KB and the exported `JNI_OnLoad`. These build / package checks do not replace device validation of models, MCP and persistence.
 
-Consumers of the earlier trimmed JNI L1 should choose `cockipt_device`. Use standard `l1` if network embedding / Redis or the basic A2A client is required. The device profile additionally removes `store-redis` and `store-net` from that earlier combination: existing calls to `Builder.embedding(...)` need source changes even if they occur in a disabled runtime branch. Existing Core presets, other language bindings and the default desktop Full build are unaffected by this device combination.
+Consumers of the earlier trimmed JNI L1 should choose `cockipt_device`. Use `device_multi_agent` when MCP / external memory / local Multi-Agent Duplex are required. Use standard `l1` for built-in HTTP embedding, Redis or the basic A2A client. `cockipt_device` no longer includes MCP; replace network `Builder.embedding(...)` with the host Embedding callback when staying on the device profile. Existing Core presets, other language bindings and the default desktop Full build are unaffected by this device combination.

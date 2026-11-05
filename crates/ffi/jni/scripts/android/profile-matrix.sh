@@ -65,13 +65,13 @@ for profile in l0 l1 l2 cockipt_device device_multi_agent full; do
                     esac
                 done
             else
-                for feature in l0 models-custom tools-mcp store-sqlite memory-longterm memory-external; do
+                for feature in l0 models-custom store-sqlite memory-longterm; do
                     case ",$core_features," in
                         *",$feature,"*) ;;
                         *) echo "cockipt_device is missing core/$feature" >&2; exit 1 ;;
                     esac
                 done
-                for feature in l1 full models-dashscope models-inference-affinity tools-rest store-redis store-net a2a_client; do
+                for feature in l1 full models-dashscope models-inference-affinity tools-mcp tools-rest store-redis store-net memory-external multi_agent a2a_client; do
                     case ",$core_features," in
                         *",$feature,"*) echo "cockipt_device unexpectedly enables core/$feature" >&2; exit 1 ;;
                     esac

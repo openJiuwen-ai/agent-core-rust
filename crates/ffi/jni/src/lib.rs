@@ -64,9 +64,9 @@ mod jni_jul_log;
 #[cfg(feature = "duplex_local")]
 mod jni_local_async_tool;
 
-// 设备档及标准 L1 提供 MCP Client；异步 MCP task 依赖 Duplex 本地执行面。
+// MCP Client：cockipt_device 不启用 tools-mcp；device_multi_agent 与标准 L1+ 提供。
+// 异步 MCP task 依赖 Duplex 本地执行面。
 #[cfg(any(
-    feature = "cockipt_device",
     feature = "device_multi_agent",
     feature = "l1",
     feature = "l2",
@@ -91,6 +91,15 @@ mod jni_model;
     feature = "full"
 ))]
 mod jni_model_provider;
+// 宿主 embedding 回调与长期记忆同档：设备档可用，无需 store-net。
+#[cfg(any(
+    feature = "cockipt_device",
+    feature = "device_multi_agent",
+    feature = "l1",
+    feature = "l2",
+    feature = "full"
+))]
+mod jni_embedding_provider;
 #[cfg(all(feature = "duplex_local", feature = "multi_agent"))]
 mod jni_multi_agent;
 mod jni_redis_store;
@@ -201,7 +210,6 @@ pub extern "system" fn JNI_OnLoad(
     jni_sysop::register_sysop_methods(&mut env);
     jni_checkpointer::register_checkpointer_methods(&mut env);
     #[cfg(any(
-        feature = "cockipt_device",
         feature = "device_multi_agent",
         feature = "l1",
         feature = "l2",
@@ -224,10 +232,17 @@ pub extern "system" fn JNI_OnLoad(
         feature = "full"
     ))]
     jni_model_provider::register_model_provider_methods(&mut env);
+    #[cfg(any(
+        feature = "cockipt_device",
+        feature = "device_multi_agent",
+        feature = "l1",
+        feature = "l2",
+        feature = "full"
+    ))]
+    jni_embedding_provider::register_embedding_provider_methods(&mut env);
     jni_chunk_merge::register_chunk_merge_methods(&mut env);
     jni_runner::register_runner_methods(&mut env);
     #[cfg(any(
-        feature = "cockipt_device",
         feature = "device_multi_agent",
         feature = "l1",
         feature = "l2",

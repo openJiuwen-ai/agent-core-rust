@@ -190,20 +190,22 @@ sh crates/ffi/jni/scripts/android/profile-matrix.sh --java-only
 | Profile | Capabilities |
 | --- | --- |
 | L0 | ReAct, OpenAI-compatible models, local tools, context, basic Session / Runner, SysOperation |
-| cockipt_device | L0 plus custom models, MCP, SQLite and long-term / external-memory framework; excludes network Redis, HTTP embedding / reranker, DashScope multimodal, Inference Affinity, REST and A2A |
-| device_multi_agent | cockipt_device plus Multi-Agent and the local Duplex execution surface (DuplexReActAgent, controller, duplex turns, in-process P2P); excludes A2A, Workflow and ControllerAgent |
-| Standard L1 | Direct Core L1 forwarding; adds the model, tool and storage extensions above, and basic A2A client APIs |
+| cockipt_device | L0 plus custom models, SQLite, and long-term memory. Excludes MCP (`rmcp`, `reqwest-sdk`), the external-memory framework, Multi-Agent, network Redis, HTTP embedding / reranker, DashScope multimodal, Inference Affinity, REST, and A2A |
+| device_multi_agent | Builds on `cockipt_device` with MCP, external-memory framework, Multi-Agent and the local Duplex execution surface (DuplexReActAgent, controller, duplex turns, in-process P2P); excludes A2A, Workflow and ControllerAgent |
+| Standard L1 | Direct Core L1 forwarding: extended models, MCP, REST, SQLite, Redis, HTTP embedding, long-term and external memory, and the basic A2A client |
 | L2 / Full | Direct full Core forwarding; adds Controller, Duplex, Workflow, Multi-Agent, A2A server and remote Agent hosting / streaming |
 
 JNI `l0/l1/l2/full` now directly forward Core presets; `cockipt_device` and
 `device_multi_agent` are JNI-only and leave Core presets unchanged. A Core
 feature does not imply a complete Java wrapper. SysOperation remains in every
 profile. `RedisStore` / `JniRedisStore` currently bridge to an in-process KV
-implementation, not network Redis. Device memory excludes
-`Builder.embedding(...)` and rejects embedding in JSON. A2A discovery / card
-conversion / cancellation start at standard L1, while `A2aCapableRemoteAgent`
-and its streaming factory require L2 / Full. The Android `java.net.http`
-limitation above still applies; model calls should use JNI.
+implementation, not network Redis. Device memory excludes network
+`Builder.embedding(...)` (needs `store-net`) and rejects that HTTP embedding in JSON.
+Host-callback vectors are available via `JniEmbeddingProvider.register` and
+`Builder.hostEmbedding(providerId)`. A2A discovery / card conversion / cancellation
+start at standard L1, while `A2aCapableRemoteAgent` and its streaming factory
+require L2 / Full. The Android `java.net.http` limitation above still applies;
+model calls should use JNI.
 
 Consumers of the earlier trimmed JNI L1 should choose `cockipt_device`, or
 standard `l1` if embedding is needed. Android disables default features, selects

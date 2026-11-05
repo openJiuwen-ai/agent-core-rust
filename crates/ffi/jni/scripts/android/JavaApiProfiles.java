@@ -82,7 +82,7 @@ class JavaApiProfiles {
         return switch (profile) {
             case "l0" -> 0;
             // 当前能力集合满足 L0 ⊂ 设备档 ⊂ 标准 L1 ⊂ L2/Full。
-            // 序号只供源码最低能力边界比较，不改变 Rust core 的档位定义。
+            // 序号只供 Java 源码最低能力边界比较。设备档不启用 memory-external，标准 L1 启用。
             case "cockipt_device" -> 1;
             case "l1" -> 2;
             // device_multi_agent 是非线性档位：包含 cockipt_device 面与 L2 的
@@ -238,11 +238,14 @@ class JavaApiProfiles {
         boolean memoryOrMcp = profile.level() >= 1 || device;
         Path probes = output.resolve("consumer-check");
         Files.createDirectories(probes);
+        // cockipt_device 有长期记忆与宿主 embedding，但不含 MCP；MCP 从 device_multi_agent / 标准 L1 起。
+        boolean mcp = device || l1Plus;
         probe(probes, jar, "ReAct", "Object x = com.openjiuwen.core.singleagent.ReActAgent.class; com.openjiuwen.core.runner.Runner.release(\"s\");", true);
         probe(probes, jar, "Memory", "Object x = com.openjiuwen.core.memory.LongTermMemory.class;", memoryOrMcp);
+        probe(probes, jar, "MemoryHostEmbedding", "com.openjiuwen.core.memory.LongTermMemory.builder().hostEmbedding(\"demo-embedding\"); Object x = com.openjiuwen.jni.JniEmbeddingProvider.class;", memoryOrMcp);
         probe(probes, jar, "MemoryEmbedding", "com.openjiuwen.core.memory.LongTermMemory.builder().embedding(\"m\", \"https://example.invalid/v1\", null, 128);", l1Plus);
-        probe(probes, jar, "Mcp", "com.openjiuwen.core.runner.Runner.resourceMgr().addMcpServer(null, null, null);", memoryOrMcp);
-        probe(probes, jar, "McpBridge", "com.openjiuwen.jni.JniRunner.nativeRegisterMcpTools(0L, null, null);", memoryOrMcp);
+        probe(probes, jar, "Mcp", "com.openjiuwen.core.runner.Runner.resourceMgr().addMcpServer(null, null, null);", mcp);
+        probe(probes, jar, "McpBridge", "com.openjiuwen.jni.JniRunner.nativeRegisterMcpTools(0L, null, null);", mcp);
         probe(probes, jar, "A2aClient", "Object x = com.openjiuwen.jni.JniA2aClient.class;", l1Plus);
         probe(probes, jar, "A2aDiscovery", "Object x = com.openjiuwen.extensions.a2a.client.discovery.card.WellKnownAgentCardResolver.class;", l1Plus);
         probe(probes, jar, "A2aCard", "Object x = com.openjiuwen.extensions.a2a.spec.A2aSpecConverter.class;", l1Plus);

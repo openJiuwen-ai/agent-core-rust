@@ -48,17 +48,16 @@ multi_agent = ["openjiuwen-core/multi_agent"]
 duplex_local = ["openjiuwen-core/duplex_local"]
 
 # 面向设备 Demo 的专用组合。它沿用 L0 的基础执行面，额外启用自定义模型、
-# MCP、SQLite 和长期/外部记忆；按设备约束明确不带 Redis 后端和 HTTP
-# embedding/reranker 后端（store-redis、store-net），也不通过 core/l1 间接引入
-# DashScope 多模态、Inference Affinity、REST/OpenAPI 或 A2A 客户端。
-# SysOperation 是 JNI 的共享基础 API，仍由 lib.rs 在所有档位注册。
+# SQLite 和长期记忆。不启用 tools-mcp，因此不带入 rmcp 与 reqwest-sdk。
+# 也不启用 memory-external、multi_agent、Redis 后端和 HTTP embedding/reranker
+# （store-redis、store-net），不通过 core/l1 间接引入 DashScope 多模态、
+# Inference Affinity、REST/OpenAPI 或 A2A 客户端。上述能力都包含在标准 L1 中，
+# 设备档是 L1 的子集。SysOperation 是 JNI 的共享基础 API，仍由 lib.rs 在所有档位注册。
 cockipt_device = [
     "openjiuwen-core/l0",
     "openjiuwen-core/models-custom",
-    "openjiuwen-core/tools-mcp",
     "openjiuwen-core/store-sqlite",
     "openjiuwen-core/memory-longterm",
-    "openjiuwen-core/memory-external",
 ]
 
 # 设备多智能体档：cockipt_device 的能力 + multi_agent + duplex 本地执行面。

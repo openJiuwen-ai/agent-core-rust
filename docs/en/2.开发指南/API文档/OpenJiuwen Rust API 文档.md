@@ -27,8 +27,9 @@ multimodal, Inference Affinity, REST / OpenAPI tools, A2A server, Controller,
 Duplex, workflow and multi-agent; remote-agent hosting and the streaming factory
 require L2/Full. SysOperation and its context APIs remain available in every JNI
 profile. JNI `l0`, `l1`, `l2` and `full` directly forward the matching Rust Core
-presets; `cockipt_device` is the JNI-only combination for the device demo and
-excludes Redis and network-store features. DashScope text chat through
+presets; `cockipt_device` is the JNI-only combination for the device demo. It does not
+enable `tools-mcp`, `multi_agent`, or `memory-external`, and it excludes Redis and
+network-store features. DashScope text chat through
 an OpenAI-compatible endpoint remains supported.
 Unsupported typed calls fail at Java compilation; shared methods such as
 `Runner.runWorkflow` also require L2/Full. Desktop keeps its default Full API.

@@ -79,18 +79,19 @@ Android 构建读取 `scripts/android/android-build.conf`，通过 `core_profile
 | 档位 | 能力范围 |
 | --- | --- |
 | `l0` | ReAct、OpenAI 兼容模型、本地工具、上下文、基础 Session / Runner、SysOperation |
-| `cockipt_device` | L0 加自定义模型、MCP、SQLite、长期 / 外部记忆框架；排除 Redis、HTTP embedding / reranker、DashScope 多模态、Inference Affinity、REST、A2A |
-| `device_multi_agent` | `cockipt_device` 加多智能体与 Duplex 本地执行面（DuplexReActAgent、controller、duplex turns、进程内 P2P）；排除 A2A、Workflow、ControllerAgent |
-| `l1` | 转发 Core L1，在设备档基础上包含上述扩展模型、工具、存储后端和 A2A 基础客户端 |
+| `cockipt_device` | L0 加自定义模型、SQLite 和长期记忆；不启用 MCP、外部记忆框架和多智能体。排除 Redis、HTTP embedding / reranker、DashScope 多模态、Inference Affinity、REST、A2A |
+| `device_multi_agent` | 在 `cockipt_device` 上增加 MCP、外部记忆框架、多智能体与 Duplex 本地执行面（DuplexReActAgent、controller、duplex turns、进程内 P2P）；排除 A2A、Workflow、ControllerAgent |
+| `l1` | 转发 Core L1：扩展模型、MCP、REST、SQLite、Redis、HTTP embedding、长期记忆、外部记忆框架和 A2A 基础客户端 |
 | `l2` / `full` | 转发 Core 全量能力，增加 Controller、Duplex、Workflow、多智能体、A2A 服务端与远程流式挂载等 |
 
 Core feature 不代表已有完整对应的 Java 包装；以实际 API 为准。SysOperation 全档保留。
 `RedisStore` / `JniRedisStore` 当前使用进程内 KV，不代表联网 Redis。设备档保留
-`LongTermMemory`，但不包含 `Builder.embedding(...)`，JSON 也拒绝 embedding 配置。
+`LongTermMemory`，但不包含网络 `Builder.embedding(...)`（依赖 `store-net`），JSON 也拒绝该 HTTP 配置。
+可用 `JniEmbeddingProvider.register` + `Builder.hostEmbedding(providerId)` 注入应用侧向量回调。
 标准 L1 恢复 A2A 发现 / 卡片转换 / 取消接口；`A2aCapableRemoteAgent` 和流式工厂仍需 L2 / Full。
 Android Java 模型客户端的 `java.net.http` 限制仍然适用，模型请求应走 JNI。
 
-原“精简 JNI L1”改用 `cockipt_device`，需要 embedding 的调用方应选择标准 `l1`。
+原“精简 JNI L1”改用 `cockipt_device`；需要内置 HTTP embedding 时改用标准 `l1`，或继续用宿主回调。
 桌面默认 Full，Android 使用独立生成源码裁剪越档成员，Java 越档引用会在编译期失败。
 同一应用只依赖一套档位 AAR，切换后重新编译。详细矩阵、配置规则与边界维护见
 [JNI 编译特性与功能裁剪](../../../docs/zh/2.开发指南/编译特性与功能裁剪/JNI编译特性与功能裁剪.md)。
