@@ -89,6 +89,12 @@ pub struct ReactRuntimeConfig {
     /// Pluggable compression chain (B0/B1a). Default `enabled = false`, i.e.
     /// the pre-existing context pipeline is byte-identical.
     pub compression_chain: CompressionChainConfig,
+    /// A0005 R3：工具结果进入消息时，单个字符串字段的字符上限。
+    ///
+    /// 与 R1 的区别：截断发生在 **JSON 结构内部**（只缩短字符串字段），
+    /// 消息仍是合法 JSON；且只在结果产生时做一次，历史前缀不被改写，
+    /// 因此不破坏 KV 缓存。默认 8192，0 关闭。
+    pub max_tool_field_chars: usize,
 }
 impl ReactRuntimeConfig {
     /// Choose a real BPE tokenizer matching the agent's configured model name.
@@ -148,6 +154,7 @@ impl Default for ReactRuntimeConfig {
             max_repair_retries: 2,
             state_message_tail: false,
             compression_chain: CompressionChainConfig::default(),
+            max_tool_field_chars: 8192,
             lease_ttl: Duration::from_secs(30),
             budget: RequestBudget {
                 context_tokens: 128000,
@@ -467,9 +474,12 @@ impl ReactRuntime {
                     assistant.tool_calls = Some(s.prepared_calls.clone());
                 }
                 for result in &s.completed {
+                    let outcome = serde_json::to_value(&result.outcome).unwrap_or(Value::Null);
+                    let outcome =
+                        cap_tool_outcome(&outcome, self.config.max_tool_field_chars);
                     let mut m = message(
                         "tool",
-                        Value::String(serde_json::to_string(&result.outcome).unwrap()),
+                        Value::String(serde_json::to_string(&outcome).unwrap()),
                     );
                     m.tool_call_id = Some(result.call_id.clone());
                     s.messages.push(m);
@@ -1287,5 +1297,82 @@ mod retry_backoff_tests {
             ),
             (0, 0, 0)
         );
+    }
+}
+
+/// A0005 R3：把工具结果里过长的**字符串字段**截短（head+tail＋标记）。
+///
+/// 只改字符串内容，JSON 结构保持合法；数字/布尔/空值原样保留。
+fn cap_tool_outcome(value: &Value, max_chars: usize) -> Value {
+    if max_chars == 0 {
+        return value.clone();
+    }
+    match value {
+        Value::String(text) => Value::String(cap_text(text, max_chars)),
+        Value::Array(items) => Value::Array(
+            items
+                .iter()
+                .map(|item| cap_tool_outcome(item, max_chars))
+                .collect(),
+        ),
+        Value::Object(map) => Value::Object(
+            map.iter()
+                .map(|(key, item)| (key.clone(), cap_tool_outcome(item, max_chars)))
+                .collect(),
+        ),
+        other => other.clone(),
+    }
+}
+
+fn cap_text(text: &str, max_chars: usize) -> String {
+    let total = text.chars().count();
+    if total <= max_chars {
+        return text.to_string();
+    }
+    let head_chars = max_chars * 3 / 4;
+    let tail_chars = max_chars - head_chars;
+    let head: String = text.chars().take(head_chars).collect();
+    let tail: String = text.chars().skip(total - tail_chars).collect();
+    format!(
+        "{head}\n…[truncated: kept {max_chars} of {total} chars (head+tail); middle omitted]…\n{tail}"
+    )
+}
+
+#[cfg(test)]
+mod tool_field_cap_tests {
+    use super::{cap_text, cap_tool_outcome};
+    use serde_json::json;
+
+    #[test]
+    fn short_strings_untouched_and_structure_kept() {
+        let value = json!({"stdout": "ok", "exit": 0, "ok": true, "nested": ["a", "b"]});
+        assert_eq!(cap_tool_outcome(&value, 64), value);
+    }
+
+    #[test]
+    fn long_field_truncated_but_json_valid() {
+        let value = json!({"stdout": "x".repeat(4000), "stderr": "", "exit": 1});
+        let capped = cap_tool_outcome(&value, 512);
+        let text = capped["stdout"].as_str().unwrap();
+        assert!(text.contains("truncated: kept 512 of 4000"));
+        assert!(text.len() < 800);
+        assert_eq!(capped["exit"], json!(1));
+        assert_eq!(capped["stderr"], json!(""));
+        // Still serializable / parseable.
+        let round: serde_json::Value =
+            serde_json::from_str(&serde_json::to_string(&capped).unwrap()).unwrap();
+        assert_eq!(round["exit"], json!(1));
+    }
+
+    #[test]
+    fn zero_disables_cap() {
+        let value = json!({"stdout": "y".repeat(1000)});
+        assert_eq!(cap_tool_outcome(&value, 0), value);
+    }
+
+    #[test]
+    fn unicode_text_is_char_safe() {
+        let out = cap_text(&"界".repeat(1000), 100);
+        assert!(out.contains("truncated: kept 100 of 1000"));
     }
 }
