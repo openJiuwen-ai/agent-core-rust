@@ -172,7 +172,13 @@ public class A2ARemoteClient implements RemoteClient {
     }
 
     static long resolveStreamingWaitTimeoutSeconds() {
-        return DuplexAsyncDelegationHandoff.resolveDeferredHandoffTimeoutSeconds();
+        // L1 的发现/取消请求不加载 Duplex 宿主，使用协议客户端的默认等待上限。
+        // L2/Full 继续读取既有的后台委派超时配置，保持桌面端原有行为。
+        long timeoutSeconds = 600L;
+        // ANDROID_PROFILE_BEGIN:l2
+        timeoutSeconds = DuplexAsyncDelegationHandoff.resolveDeferredHandoffTimeoutSeconds();
+        // ANDROID_PROFILE_END
+        return timeoutSeconds;
     }
 
     private static com.openjiuwen.core.singleagent.schema.AgentCard resolveCard(

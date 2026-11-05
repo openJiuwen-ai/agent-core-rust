@@ -21,6 +21,12 @@ There are currently 52 declared features. First-level and second-level describe 
 
 This table applies to **Rust core built on its own with default features disabled**. `Yes` means the feature on that row is enabled directly or transitively by the tier. When a second-level feature is listed, that is the feature being checked; the first-level column only identifies its group. `—` means the feature is not enabled, which does not necessarily remove its entire module.
 
+JNI/AAR `l0/l1/l2/full` directly forward the matching Core presets. The trimmed
+device combination is JNI-only `cockipt_device`, retaining SQLite / MCP /
+long-term memory and excluding Redis and HTTP embedding/reranker backends.
+See [JNI compilation features and capability trimming](JNI编译特性与功能裁剪.md)
+for configuration, Java API boundaries and migration. Core presets remain unchanged.
+
 | Layer / module | First-level feature | Second-level feature | Capability | L0 | L1 | L2 | FULL (default capabilities) |
 | --- | --- | --- | --- | :---: | :---: | :---: | :---: |
 | models | `models` | `models-core` | Model interfaces, messages, configuration, and registration | Yes | Yes | Yes | Yes |
@@ -86,7 +92,7 @@ This table applies to **Rust core built on its own with default features disable
 
 Core currently satisfies `l0 ⊆ l1 ⊆ l2 = full`. None of `l0/l1/l2/full` selects a logging ceiling. Only the default entry also enables `max_level_debug`, so `--no-default-features --features full` has a different logging configuration from a default build.
 
-Cargo features are additive: enabling `l0` cannot disable an already-enabled `full`. Disable default features when trimming and check whether other consumers still request full capabilities. For example, building Python / JNI bindings that explicitly depend on core `full` can expand the effective core feature set.
+Cargo features are additive: enabling `l0` cannot disable an already-enabled `full`. Disable default features when trimming and check whether other consumers still request full capabilities. For example, building a Python binding with core `full` or the default Full JNI binding can expand the effective core feature set.
 
 ## 3. Dependencies
 

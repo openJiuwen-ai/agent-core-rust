@@ -4,6 +4,28 @@
 
 ## 1. 对外接口
 
+### Android 档位可用性
+
+本文的完整接口清单以桌面默认 Full / Android Full 为准。Android AAR 使用
+`crates/ffi/jni/scripts/android/android-build.conf` 的 `core_profile` 同时裁剪 Core、JNI 和 Java API：
+
+| 最低档位 | 可用接口范围 |
+| --- | --- |
+| L0 | ReAct、OpenAI 兼容模型、本地工具、上下文、基础 Session 与 Runner、SysOperation |
+| cockipt_device | L0 加 MCP、SQLite 长期记忆、记忆 Rail；Core 保留自定义模型和外部记忆框架，排除 Redis 与网络 embedding / reranker |
+| 标准 L1 | 转发 Rust Core L1；增加 DashScope 多模态 / Inference Affinity 客户端类、A2A 基础客户端、`Builder.embedding(...)`；Core 同时启用 REST、Redis / HTTP 存储扩展 |
+| L2 / Full | 全量 Core；增加 Controller、Duplex、Workflow、多智能体、A2A 服务端、远程 Agent 挂载与流式调用 |
+
+JNI 标准 `l0/l1/l2/full` 与 Rust Core 同名预设一致，`cockipt_device` 仅在 JNI 定义。
+Core feature 不表示已有完整的 Java 包装；本接口清单以实际 Java / JNI 能力为准。
+低档位不包含高档位类型或共享类的越档成员；`Runner.runWorkflow` 等仅在 L2 / Full 提供。
+A2A 发现 / 卡片转换 / 取消从标准 L1 起可用，`A2aCapableRemoteAgent` 及流式工厂仍需 L2 / Full。
+设备档不含 `LongTermMemory.Builder.embedding(...)`，JSON 传入 embedding 会返回配置错误。
+SysOperation 和进程内 `RedisStore` 包装在全部档位保留；后者不代表网络 Redis 后端。
+Android Java 模型客户端受 `java.net.http` 平台限制，模型调用应走 JNI。
+越档 Java 引用在编译期失败，动态配置仍需符合 Core 能力；切换档位须重新编译调用方。
+配置与迁移见 [JNI 编译特性与功能裁剪](../编译特性与功能裁剪/JNI编译特性与功能裁剪.md)。
+
 下表列出 Java/JNI 应用允许直接使用的全部公开类型。`com.openjiuwen.jni.*`、`native_*` 方法、Rust handle 和 JNI 注册表属于内部桥接实现，不在对外接口范围内。
 
 ### 1.1 功能接口

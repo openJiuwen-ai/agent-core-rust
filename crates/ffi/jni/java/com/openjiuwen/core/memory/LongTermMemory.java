@@ -400,7 +400,11 @@ public final class LongTermMemory implements AutoCloseable {
         private String sqlitePath;
         private ModelClientConfig modelClientConfig;
         private ModelRequestConfig modelRequestConfig;
+        // 只有启用 store-net 的标准 L1 及以上档位才暴露网络 embedding 配置。
+        // 设备档从生成源码中移除字段、配置方法与序列化分支，SQLite 记忆仍可独立使用。
+        // ANDROID_PROFILE_BEGIN:l1
         private Map<String, Object> embedding;
+        // ANDROID_PROFILE_END
 
         private Builder() {}
 
@@ -429,7 +433,8 @@ public final class LongTermMemory implements AutoCloseable {
             return this;
         }
 
-        /** 可选独立向量服务；省略时只启用无需 embedding 的持久变量/消息存储。 */
+        // ANDROID_PROFILE_BEGIN:l1
+        /** 可选独立向量服务；仅标准 L1/L2/Full 提供，省略时保留持久变量/消息存储。 */
         public Builder embedding(String modelName, String baseUrl, String apiKey, int dimension) {
             if (modelName == null || modelName.isBlank() || baseUrl == null || baseUrl.isBlank()
                     || dimension <= 0) {
@@ -442,6 +447,7 @@ public final class LongTermMemory implements AutoCloseable {
             embedding.put("dimension", dimension);
             return this;
         }
+        // ANDROID_PROFILE_END
 
         /** 校验配置并同步创建原生资源；在 Android 上应在工作线程调用。 */
         public LongTermMemory build() {
@@ -462,7 +468,9 @@ public final class LongTermMemory implements AutoCloseable {
             Map<String, Object> config = new LinkedHashMap<>();
             config.put("backend", backend);
             if (sqlitePath != null) config.put("sqlite_path", sqlitePath);
+            // ANDROID_PROFILE_BEGIN:l1
             if (embedding != null) config.put("embedding", embedding);
+            // ANDROID_PROFILE_END
             return fromJson(clientJson, requestJson, GSON.toJson(config));
         }
     }

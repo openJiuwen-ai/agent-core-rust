@@ -46,9 +46,14 @@ public class ResourceMgr {
     /** Agent factories keyed by agent card id (Java-side holding tank). */
     private final ConcurrentHashMap<String, AgentEntry> agentRegistry = new ConcurrentHashMap<>();
 
+    // Android L0/L1 源码不生成工作流资源注册表；桌面版保留完整接口。
+    // ANDROID_PROFILE_BEGIN:l2
     /** Workflow factories keyed by workflow card id (Java-side holding tank). */
     private final ConcurrentHashMap<String, WorkflowHolder> workflowRegistry = new ConcurrentHashMap<>();
+    // ANDROID_PROFILE_END
 
+    // Android L0 源码不包含 MCP 类型；L1 及以上才生成 MCP 装配状态。
+    // ANDROID_PROFILE_BEGIN:cockipt_device
     /** MCP server registrations keyed by serverId, holding the live client and discovered tools. */
     private final ConcurrentHashMap<String, McpServerResource> mcpServerResources = new ConcurrentHashMap<>();
 
@@ -64,6 +69,7 @@ public class ResourceMgr {
             this.tools = tools;
         }
     }
+    // ANDROID_PROFILE_END
 
     /** A registered agent: its card, lazy supplier, owner tag, and cached instance. */
     private static final class AgentEntry {
@@ -80,6 +86,8 @@ public class ResourceMgr {
         }
     }
 
+    // Android L0/L1 的 ResourceMgr 不包含 workflow 内部状态或公开类型。
+    // ANDROID_PROFILE_BEGIN:l2
     /**
      * A registered workflow: its card, lazy supplier, owner tag, and cached instance.
      * <p>Internal holder; {@link WorkflowEntry} is the public registration pair the
@@ -109,6 +117,7 @@ public class ResourceMgr {
      */
     public record WorkflowEntry(WorkflowCard card, Supplier<Workflow> provider) {
     }
+    // ANDROID_PROFILE_END
 
     /**
      * Add a tool instance with an optional owner tag.
@@ -137,10 +146,13 @@ public class ResourceMgr {
      * {@code AsyncMcpTool} can attach.
      */
     private void sinkToolInstanceToRust(Tool tool, String tag) {
+        // L1 起支持 MCP 原生工具；L0 仍将普通 Java Tool 作为 callback 工具注册。
+        // ANDROID_PROFILE_BEGIN:cockipt_device
         if (tool instanceof McpTool mcpTool
                 && mcpTool.getMcpClient() instanceof com.openjiuwen.jni.JniMcpClient) {
             return;
         }
+        // ANDROID_PROFILE_END
         try {
             com.openjiuwen.jni.JniRunner.nativeAddCallbackTool(
                     toJniCallback(tool), toolCardJson(tool), tag == null ? "" : tag);
@@ -151,6 +163,8 @@ public class ResourceMgr {
         }
     }
 
+    // Android L0 的 ResourceMgr 不依赖 MCP JNI 桥接类。
+    // ANDROID_PROFILE_BEGIN:cockipt_device
     /**
      * Register discovered MCP tool cards as native Rust {@code McpTool}
      * instances sharing the live {@link com.openjiuwen.jni.JniMcpClient} handle.
@@ -164,13 +178,14 @@ public class ResourceMgr {
         }
         try {
             String json = com.openjiuwen.core.common.schema.BridgeMappers.SNAKE.writeValueAsString(cards);
-            com.openjiuwen.jni.JniRunner.nativeRegisterMcpTools(
+            com.openjiuwen.jni.JniRunnerMcp.nativeRegisterMcpTools(
                     client.getHandle(), json, tag == null ? "" : tag);
         } catch (Throwable t) {
             com.openjiuwen.core.common.logging.Loggers.AGENT.warning(
                     "addMcpServer (rust McpTool bridge) failed: " + t.getMessage());
         }
     }
+    // ANDROID_PROFILE_END
 
     /**
      * Wrap any {@link Tool}'s {@code invoke(Map, Map)} as a JNI callback so
@@ -342,6 +357,8 @@ public class ResourceMgr {
         return entry == null ? null : entry.instance.get();
     }
 
+    // Android L0/L1 不暴露工作流资源管理 API。
+    // ANDROID_PROFILE_BEGIN:l2
     // ========== Workflow registration ==========
 
     /**
@@ -486,6 +503,10 @@ public class ResourceMgr {
         return registeredId;
     }
 
+    // ANDROID_PROFILE_END
+
+    // Android L0 不暴露 MCP 工具查询 API。
+    // ANDROID_PROFILE_BEGIN:cockipt_device
     // ========== MCP tool lookup ==========
 
     /**
@@ -538,6 +559,8 @@ public class ResourceMgr {
         return resolved;
     }
 
+    // ANDROID_PROFILE_END
+
     // ========== Tool / MCP-server lifecycle ==========
 
     /**
@@ -557,6 +580,8 @@ public class ResourceMgr {
         return removed;
     }
 
+    // MCP 服务端注册及生命周期属于 L1 及以上档位。
+    // ANDROID_PROFILE_BEGIN:cockipt_device
     /**
      * Add an MCP server and discover its tools.
      * <p>Mirrors agent-core-java's {@code addMcpServer}; sinks to Rust in Phase 3d.
@@ -700,6 +725,8 @@ public class ResourceMgr {
         // no-op-on-no-change behavior and avoids tearing down a live session.
         return Collections.emptyList();
     }
+
+    // ANDROID_PROFILE_END
 
     /**
      * Add a sys-operation: build the {@link SysOperation} instance from the

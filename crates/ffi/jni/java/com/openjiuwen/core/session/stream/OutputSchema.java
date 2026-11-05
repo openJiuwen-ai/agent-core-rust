@@ -14,7 +14,12 @@ import java.util.Objects;
  * <p>
  * Mirrors Python's {@code openjiuwen.core.session.stream.base.OutputSchema}.
  */
-public class OutputSchema implements WorkflowChunk {
+// 基础 Agent 输出保留 StreamSchema；仅 Full/L2 追加工作流 chunk 标记接口。
+public class OutputSchema implements StreamSchema
+    // ANDROID_PROFILE_BEGIN:l2
+    , WorkflowChunk
+    // ANDROID_PROFILE_END
+{
 
     private String type;
     private int index;

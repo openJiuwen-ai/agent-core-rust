@@ -17,29 +17,74 @@ use jni::objects::{JClass, JObject, JString};
 use jni::sys::jstring;
 use jni::JNIEnv;
 
-use openjiuwen_core::controller::{ControllerOutput, ControllerOutputChunk, ControllerOutputPayload};
+#[cfg(any(feature = "l2", feature = "full"))]
+use openjiuwen_core::agents::BaseAgent;
+use openjiuwen_core::common::runner_config::RunnerConfig as RustRunnerConfig;
+#[cfg(any(feature = "l2", feature = "full"))]
 use openjiuwen_core::controller::DataFrame;
+#[cfg(any(feature = "l2", feature = "full"))]
 use openjiuwen_core::controller::InputEvent;
-use openjiuwen_core::tools::{task_support_from_tool_map};
-use openjiuwen_core::tools::McpTaskSupportMode;
-use openjiuwen_core::tools::{register_task_support};
-use openjiuwen_core::tools::{McpTool, McpToolCard};
-use openjiuwen_core::tools::{Tool, ToolCard};
+#[cfg(any(feature = "l2", feature = "full"))]
+use openjiuwen_core::controller::{
+    ControllerOutput, ControllerOutputChunk, ControllerOutputPayload,
+};
+#[cfg(any(
+    feature = "cockipt_device",
+    feature = "l1",
+    feature = "l2",
+    feature = "full"
+))]
 use openjiuwen_core::runner::ResourceMgr as RustResourceMgr;
 use openjiuwen_core::runner::Runner;
-use openjiuwen_core::common::runner_config::RunnerConfig as RustRunnerConfig;
 use openjiuwen_core::session::create_agent_session;
-use openjiuwen_core::agents::BaseAgent;
+#[cfg(any(
+    feature = "cockipt_device",
+    feature = "l1",
+    feature = "l2",
+    feature = "full"
+))]
+use openjiuwen_core::tools::register_task_support;
+#[cfg(any(
+    feature = "cockipt_device",
+    feature = "l1",
+    feature = "l2",
+    feature = "full"
+))]
+use openjiuwen_core::tools::task_support_from_tool_map;
+#[cfg(any(
+    feature = "cockipt_device",
+    feature = "l1",
+    feature = "l2",
+    feature = "full"
+))]
+use openjiuwen_core::tools::McpTaskSupportMode;
+#[cfg(any(
+    feature = "cockipt_device",
+    feature = "l1",
+    feature = "l2",
+    feature = "full"
+))]
+use openjiuwen_core::tools::{McpTool, McpToolCard};
+use openjiuwen_core::tools::{Tool, ToolCard};
 
 use crate::helpers::*;
 use crate::jni_callback_tool::JniCallbackTool;
-use openjiuwen_core::agents::agent_registry::{get_controller_agent, get_react_agent};
+#[cfg(any(feature = "l2", feature = "full"))]
+use openjiuwen_core::agents::agent_registry::get_controller_agent;
+use openjiuwen_core::agents::agent_registry::get_react_agent;
 
 const CLASS_PATH: &str = "com/openjiuwen/jni/JniRunner";
+#[cfg(any(
+    feature = "cockipt_device",
+    feature = "l1",
+    feature = "l2",
+    feature = "full"
+))]
+const MCP_CLASS_PATH: &str = "com/openjiuwen/jni/JniRunnerMcp";
 
 /// Register JniRunner native methods - called from JNI_OnLoad.
 pub fn register_runner_methods(env: &mut JNIEnv) {
-    let methods = [
+    let methods = vec![
         jni::NativeMethod {
             name: jni::strings::JNIString::from("nativeStart"),
             sig: jni::strings::JNIString::from("()V"),
@@ -79,6 +124,7 @@ pub fn register_runner_methods(env: &mut JNIEnv) {
             ),
             fn_ptr: runner_native_run_agent_streaming as *mut std::ffi::c_void,
         },
+        #[cfg(any(feature = "l2", feature = "full"))]
         jni::NativeMethod {
             name: jni::strings::JNIString::from("nativeGenerateWorkflowKey"),
             sig: jni::strings::JNIString::from(
@@ -93,15 +139,30 @@ pub fn register_runner_methods(env: &mut JNIEnv) {
             ),
             fn_ptr: runner_native_add_callback_tool as *mut std::ffi::c_void,
         },
-        jni::NativeMethod {
-            name: jni::strings::JNIString::from("nativeRegisterMcpTools"),
-            sig: jni::strings::JNIString::from("(JLjava/lang/String;Ljava/lang/String;)Ljava/lang/String;"),
-            fn_ptr: runner_native_register_mcp_tools as *mut std::ffi::c_void,
-        },
     ];
 
     env.register_native_methods(CLASS_PATH, &methods)
         .unwrap_or_else(|e| log::error!("Failed to register JniRunner native methods: {}", e));
+}
+
+/// 在设备档及标准 L1/L2/Full 为独立 MCP 桥接类注册工具装配方法。
+#[cfg(any(
+    feature = "cockipt_device",
+    feature = "l1",
+    feature = "l2",
+    feature = "full"
+))]
+pub fn register_runner_mcp_methods(env: &mut JNIEnv) {
+    let methods = [jni::NativeMethod {
+        name: jni::strings::JNIString::from("nativeRegisterMcpTools"),
+        sig: jni::strings::JNIString::from(
+            "(JLjava/lang/String;Ljava/lang/String;)Ljava/lang/String;",
+        ),
+        fn_ptr: runner_native_register_mcp_tools as *mut std::ffi::c_void,
+    }];
+
+    env.register_native_methods(MCP_CLASS_PATH, &methods)
+        .unwrap_or_else(|e| log::error!("Failed to register JniRunnerMcp native methods: {}", e));
 }
 
 #[no_mangle]
@@ -168,6 +229,7 @@ pub extern "system" fn runner_native_set_config(
 /// chunk payloads, prefer a Json DataFrame whose `data` object carries an
 /// `output` key, else the first non-blank Text DataFrame. Falls back to
 /// `{output: "", result_type: "answer"}`.
+#[cfg(any(feature = "l2", feature = "full"))]
 fn extract_controller_answer(output_json: &serde_json::Value) -> serde_json::Value {
     let output: ControllerOutput = match serde_json::from_value(output_json.clone()) {
         Ok(o) => o,
@@ -187,6 +249,7 @@ fn extract_controller_answer(output_json: &serde_json::Value) -> serde_json::Val
 
 /// Per-chunk variant of `extract_controller_answer`; returns `Null` when the
 /// chunk carries no answer so the streaming path can filter it out.
+#[cfg(any(feature = "l2", feature = "full"))]
 fn extract_controller_chunk_answer(chunk: &ControllerOutputChunk) -> serde_json::Value {
     extract_answer_from_payload(&chunk.controller_payload).unwrap_or(serde_json::Value::Null)
 }
@@ -195,6 +258,7 @@ fn extract_controller_chunk_answer(chunk: &ControllerOutputChunk) -> serde_json:
 /// `task_completion` payloads carry the final answer; other payload types
 /// (processing / task_interaction / task_failed / all_tasks_processed) are
 /// skipped so they don't shadow the real answer.
+#[cfg(any(feature = "l2", feature = "full"))]
 fn extract_answer_from_payload(payload: &ControllerOutputPayload) -> Option<serde_json::Value> {
     if payload.type_ != "task_completion" {
         return None;
@@ -240,8 +304,8 @@ pub extern "system" fn runner_native_run_agent(
     let inputs_value: serde_json::Value = serde_json::from_str(&inputs_str)
         .unwrap_or(serde_json::Value::Object(serde_json::Map::new()));
 
-    // Controller-agent registry (JniControllerAgent-registered agents). The
-    // ControllerOutput is reduced to a {output, result_type} answer map.
+    // Controller 桥接依赖 L2；L0、设备档和标准 L1 仅保留 ReActAgent 执行路径。
+    #[cfg(any(feature = "l2", feature = "full"))]
     if let Some(arc) = get_controller_agent(&agent_id) {
         let result = crate::TOKIO_RUNTIME.block_on(async {
             let mut agent = arc.lock().await;
@@ -290,8 +354,8 @@ pub extern "system" fn runner_native_run_agent_streaming(
     let inputs_value: serde_json::Value = serde_json::from_str(&inputs_str)
         .unwrap_or(serde_json::Value::Object(serde_json::Map::new()));
 
-    // Controller-agent registry: collect stream chunks, reduce each to a
-    // {output, result_type} answer map, drop empty ones.
+    // Controller 流式输出依赖 L2；L0、设备档和标准 L1 继续使用 ReActAgent 流式路径。
+    #[cfg(any(feature = "l2", feature = "full"))]
     if let Some(arc) = get_controller_agent(&agent_id) {
         let input_event = if let Some(query) = inputs_value.get("query").and_then(|q| q.as_str()) {
             InputEvent::from_text(query)
@@ -430,6 +494,12 @@ pub extern "system" fn runner_native_add_callback_tool(
 /// sharing the live [`JniMcpClient`] handle from `MCP_REGISTRY`. Enables the
 /// duplex rust path to wrap tools as [`AsyncMcpTool`] instead of routing
 /// through [`JniCallbackTool`].
+#[cfg(any(
+    feature = "cockipt_device",
+    feature = "l1",
+    feature = "l2",
+    feature = "full"
+))]
 #[no_mangle]
 pub extern "system" fn runner_native_register_mcp_tools(
     mut env: JNIEnv,
@@ -449,6 +519,12 @@ pub extern "system" fn runner_native_register_mcp_tools(
 }
 
 /// Register native [`McpTool`] instances for each card JSON entry.
+#[cfg(any(
+    feature = "cockipt_device",
+    feature = "l1",
+    feature = "l2",
+    feature = "full"
+))]
 pub(crate) async fn register_mcp_tools_for_client(
     client: std::sync::Arc<dyn openjiuwen_core::tools::McpClient>,
     tools_json: &str,
@@ -476,18 +552,20 @@ pub(crate) async fn register_mcp_tools_for_client(
         }
         let tool_id = card.id().to_string();
         let tool_name = card.name().to_string();
-        let mcp_tool: std::sync::Arc<dyn Tool> = std::sync::Arc::new(McpTool::new(
-            client.clone(),
-            card,
-            tool_id.clone(),
-            None,
-        ));
+        let mcp_tool: std::sync::Arc<dyn Tool> =
+            std::sync::Arc::new(McpTool::new(client.clone(), card, tool_id.clone(), None));
         register_mcp_tool_instance(mcp_tool, &tool_id, &tool_name, tag).await;
         count += 1;
     }
     Ok(count)
 }
 
+#[cfg(any(
+    feature = "cockipt_device",
+    feature = "l1",
+    feature = "l2",
+    feature = "full"
+))]
 async fn register_mcp_tools_from_handle(
     handle: jni::sys::jlong,
     tools_json: &str,
@@ -499,6 +577,12 @@ async fn register_mcp_tools_from_handle(
     register_mcp_tools_for_client(client, tools_json, tag).await
 }
 
+#[cfg(any(
+    feature = "cockipt_device",
+    feature = "l1",
+    feature = "l2",
+    feature = "full"
+))]
 async fn register_mcp_tool_instance(
     tool: std::sync::Arc<dyn Tool>,
     tool_id: &str,
@@ -560,7 +644,10 @@ mod tests {
         fn card(&self) -> &ToolCard {
             &self.card
         }
-        async fn invoke_inner(&self, inputs: serde_json::Value) -> Result<serde_json::Value, BaseError> {
+        async fn invoke_inner(
+            &self,
+            inputs: serde_json::Value,
+        ) -> Result<serde_json::Value, BaseError> {
             Ok(inputs)
         }
     }
@@ -626,8 +713,20 @@ mod tests {
         assert!(guard.get_tool("b6_test_tool_2").is_some());
     }
 
+    #[cfg(any(
+        feature = "cockipt_device",
+        feature = "l1",
+        feature = "l2",
+        feature = "full"
+    ))]
     struct MockMcpClient;
 
+    #[cfg(any(
+        feature = "cockipt_device",
+        feature = "l1",
+        feature = "l2",
+        feature = "full"
+    ))]
     #[async_trait::async_trait]
     impl openjiuwen_core::tools::McpClient for MockMcpClient {
         async fn connect(&self, _retry_times: u32, _timeout: f32) -> Result<bool, BaseError> {
@@ -645,15 +744,19 @@ mod tests {
             _arguments: &serde_json::Value,
             _timeout: f32,
         ) -> Result<openjiuwen_core::tools::McpToolResult, BaseError> {
-            Ok(openjiuwen_core::tools::McpToolResult::Text(
-                "ok".into(),
-            ))
+            Ok(openjiuwen_core::tools::McpToolResult::Text("ok".into()))
         }
         fn server_path(&self) -> &str {
             "mock://mcp"
         }
     }
 
+    #[cfg(any(
+        feature = "cockipt_device",
+        feature = "l1",
+        feature = "l2",
+        feature = "full"
+    ))]
     #[tokio::test]
     async fn register_mcp_tools_exposes_as_mcp_tool_for_duplex_wrap() {
         let tag = "mcp-bridge-tag";

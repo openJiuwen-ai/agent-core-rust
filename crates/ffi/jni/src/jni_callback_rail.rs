@@ -35,17 +35,21 @@ use async_trait::async_trait;
 
 use jni::objects::JValue;
 
-use openjiuwen_core::common::exception::{build_error, BaseError, StatusCode};
-use openjiuwen_core::duplexagent::schema::deferred_a2a_handoff_settle;
-use openjiuwen_core::duplexagent::schema::react_round_context as rrc;
 use openjiuwen_core::agents::rail::{
     AgentCallbackContext, AgentCallbackEvent, AgentRail, SessionRef,
 };
+use openjiuwen_core::common::exception::{build_error, BaseError, StatusCode};
+#[cfg(any(feature = "l2", feature = "full"))]
+use openjiuwen_core::duplexagent::schema::deferred_a2a_handoff_settle;
+#[cfg(any(feature = "l2", feature = "full"))]
+use openjiuwen_core::duplexagent::schema::react_round_context as rrc;
+#[cfg(any(feature = "l2", feature = "full"))]
 use serde_json::{json, Map, Value};
 
 /// Java class path of the singleagent dispatch helper.
 pub const SINGLEAGENT_DISPATCH_CLASS: &str = "com/openjiuwen/jni/JniReActAgent";
 /// Java class path of the duplex dispatch helper.
+#[cfg(any(feature = "l2", feature = "full"))]
 pub const DUPLEX_DISPATCH_CLASS: &str = "com/openjiuwen/jni/JniDuplexReActAgent";
 
 /// Wraps a Java `Consumer<AgentCallbackContext>` so Rust can fire it as an
@@ -93,7 +97,9 @@ impl JniCallbackRail {
         }
     }
 
-    /// Snapshot rust task-local round state for Java `DuplexRoundContext` bind.
+    /// 将 Duplex 的 task-local 状态序列化给 Java `DuplexRoundContext`。
+    /// L0/L1 不包含 duplexagent，因此该方法仅在 L2 / Full 编译。
+    #[cfg(any(feature = "l2", feature = "full"))]
     fn snapshot_round_context_json() -> String {
         let mut map = Map::new();
         map.insert(
@@ -163,17 +169,23 @@ impl JniCallbackRail {
             .and_then(SessionRef::as_agent_session_api)
             .map(|s| s.session_id().to_string())
             .unwrap_or_default();
+        #[cfg(any(feature = "l2", feature = "full"))]
         let round_context_json = if self.agent_ref.is_some() {
             Self::snapshot_round_context_json()
         } else {
             String::new()
         };
+        #[cfg(not(any(feature = "l2", feature = "full")))]
+        let round_context_json = String::new();
         // Live transcript published by the react loop right before this fire.
         // `ctx.context` is only a pre-loop clone, so it must not be used here.
         // Needed on BOTH paths: the singleagent navi rails
         // (NaviPoiSelectionRail.afterModelCall) are guarded by
         // `ctx.getContext() == null` just like the duplex ones.
+        #[cfg(any(feature = "l2", feature = "full"))]
         let context_messages_json = rrc::current_rail_context_messages().unwrap_or_default();
+        #[cfg(not(any(feature = "l2", feature = "full")))]
+        let context_messages_json = String::new();
 
         tokio::task::block_in_place(|| {
             let vm_ptr = crate::JVM_RAW.load(Ordering::SeqCst);
@@ -201,8 +213,11 @@ impl JniCallbackRail {
             // Mirror Java RunnerA2aAgentHandler / ReActTaskExecutor:
             // bind DuplexAsyncDelegationHandoff ThreadLocal from rust task-local so
             // Interrupt rail resolveA2aTaskId sees currentA2aTaskId().
-            let a2a_for_tls = deferred_a2a_handoff_settle::current_a2a_task_id();
-            bind_java_deferred_a2a_task_id(&mut env, a2a_for_tls.as_deref());
+            #[cfg(any(feature = "l2", feature = "full"))]
+            {
+                let a2a_for_tls = deferred_a2a_handoff_settle::current_a2a_task_id();
+                bind_java_deferred_a2a_task_id(&mut env, a2a_for_tls.as_deref());
+            }
 
             let inputs_jstr = env.new_string(&inputs_json).map_err(|e| {
                 build_error(
@@ -301,6 +316,7 @@ impl JniCallbackRail {
 
             // Clear TLS after accept so reused worker threads do not leak the
             // prior A2A task id (re-bound on every subsequent dispatch).
+            #[cfg(any(feature = "l2", feature = "full"))]
             bind_java_deferred_a2a_task_id(&mut env, None);
 
             match result {
@@ -322,6 +338,7 @@ impl JniCallbackRail {
 /// Bind (or clear) Java `DuplexAsyncDelegationHandoff` ThreadLocal from the rust
 /// task-local A2A task id. `None` / blank clears, matching
 /// `DuplexAsyncDelegationHandoff.bindA2aTaskId`.
+#[cfg(any(feature = "l2", feature = "full"))]
 fn bind_java_deferred_a2a_task_id(env: &mut jni::JNIEnv, a2a_task_id: Option<&str>) {
     let ok = (|| -> jni::errors::Result<()> {
         let class = crate::helpers::find_class(

@@ -14,7 +14,12 @@ import java.util.Map;
  * <p>
  * Mirrors Python's {@code openjiuwen.core.session.stream.base.CustomSchema}.
  */
-public class CustomSchema implements WorkflowChunk {
+// 基础会话也使用自定义输出；仅 Full/L2 追加工作流 chunk 标记接口。
+public class CustomSchema implements StreamSchema
+    // ANDROID_PROFILE_BEGIN:l2
+    , WorkflowChunk
+    // ANDROID_PROFILE_END
+{
 
     private final Map<String, Object> properties;
 

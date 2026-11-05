@@ -1,5 +1,8 @@
 package com.openjiuwen.jni;
 
+import com.fasterxml.jackson.databind.ObjectMapper;
+import java.util.LinkedHashMap;
+import java.util.Map;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
@@ -36,6 +39,49 @@ public class JniA2aServer {
 
     static {
         NativeLibLoader.load();
+    }
+
+    private static final ObjectMapper MAPPER = new ObjectMapper();
+
+    // 服务端卡片构建只在 L2 / Full 注册，与客户端的 native 方法表分离。
+    private static native String nativeBuildJsonRpcCard(String inputsJson);
+
+    /**
+     * 通过 Rust 服务端构建 SDK JSON-RPC {@code AgentCard} 的字段映射。
+     * 输入支持 {@code name/description/version/jsonRpcUrl/inputModes/outputModes/skills/capabilities}；
+     * Java 仅负责 JSON 传输，卡片构建规则由 Rust 维护。此桥接随服务端仅在 L2 / Full 提供。
+     *
+     * @param inputs 卡片字段，null 按空映射处理
+     * @return 完整卡片字段；序列化、原生调用或反序列化失败时返回空映射
+     */
+    @SuppressWarnings("unchecked")
+    public static Map<String, Object> buildJsonRpcCard(Map<String, Object> inputs) {
+        String inputsJson;
+        try {
+            inputsJson = MAPPER.writeValueAsString(inputs == null ? Map.of() : inputs);
+        } catch (Exception e) {
+            log.error("JniA2aServer.buildJsonRpcCard: serialize inputs failed: {}", e.toString());
+            return new LinkedHashMap<>();
+        }
+        String json;
+        try {
+            json = nativeBuildJsonRpcCard(inputsJson);
+        } catch (Throwable t) {
+            log.error("JniA2aServer.buildJsonRpcCard native error: {}", t.toString(), t);
+            return new LinkedHashMap<>();
+        }
+        if (json == null || json.isEmpty()) {
+            return new LinkedHashMap<>();
+        }
+        try {
+            Object parsed = MAPPER.readValue(json.trim(), Object.class);
+            if (parsed instanceof Map) {
+                return (Map<String, Object>) parsed;
+            }
+        } catch (Exception e) {
+            log.error("JniA2aServer.buildJsonRpcCard parse failed: {}", e.toString());
+        }
+        return new LinkedHashMap<>();
     }
 
     private final long handle;

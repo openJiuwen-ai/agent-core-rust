@@ -20,19 +20,28 @@
 //! Binding via `stack.last()` would attach `reply-0` to turn-2. The spawn scopes
 //! [`ACTIVE_STREAM_CB_ID`] so emitter creation binds to **this** stream's id.
 
+#[cfg(any(feature = "l2", feature = "full"))]
 use std::collections::HashMap;
-use std::sync::atomic::{AtomicU64, Ordering};
-use std::sync::{Arc, Mutex, OnceLock};
+#[cfg(any(feature = "l2", feature = "full"))]
+use std::sync::atomic::AtomicU64;
+use std::sync::atomic::Ordering;
+use std::sync::Arc;
+#[cfg(any(feature = "l2", feature = "full"))]
+use std::sync::{Mutex, OnceLock};
 
 use jni::objects::JValue;
 
 use openjiuwen_core::common::exception::{build_error, BaseError, StatusCode};
+#[cfg(any(feature = "l2", feature = "full"))]
 use openjiuwen_core::controller::ControllerOutputChunk;
+#[cfg(any(feature = "l2", feature = "full"))]
 use openjiuwen_core::duplexagent::stream::agent_stream_session_support as stream_support;
+#[cfg(any(feature = "l2", feature = "full"))]
 use openjiuwen_core::duplexagent::stream::AgentStreamEvent;
 use openjiuwen_core::session::OutputSchema;
 
-/// Tokio task-local owning streamCb id for the in-flight duplex stream future.
+// 当前 Duplex stream future 对应的 Tokio task-local callback id。
+#[cfg(any(feature = "l2", feature = "full"))]
 tokio::task_local! {
     pub static ACTIVE_STREAM_CB_ID: u64;
 }
@@ -44,11 +53,13 @@ pub struct JniStreamCallback {
     callback_ref: Arc<jni::objects::GlobalRef>,
 }
 
+#[cfg(any(feature = "l2", feature = "full"))]
 static NEXT_STREAM_CB_ID: AtomicU64 = AtomicU64::new(1);
 
 /// Pure routing table: streamCb identity + reply_id / stream_task ownership.
 /// Separated so unit tests can cover barge routing without a JVM.
 #[derive(Default)]
+#[cfg(any(feature = "l2", feature = "full"))]
 struct ReplyStreamRouter {
     /// Nested / overlapping active streamCbs (order = push order; not used for drain).
     stack: Vec<u64>,
@@ -59,6 +70,7 @@ struct ReplyStreamRouter {
     task_owners: HashMap<String, u64>,
 }
 
+#[cfg(any(feature = "l2", feature = "full"))]
 impl ReplyStreamRouter {
     fn push(&mut self, id: u64) {
         self.stack.push(id);
@@ -99,11 +111,13 @@ impl ReplyStreamRouter {
     }
 }
 
+#[cfg(any(feature = "l2", feature = "full"))]
 struct StreamCbRegistry {
     router: ReplyStreamRouter,
     callbacks: HashMap<u64, JniStreamCallback>,
 }
 
+#[cfg(any(feature = "l2", feature = "full"))]
 impl StreamCbRegistry {
     fn new() -> Self {
         Self {
@@ -113,12 +127,14 @@ impl StreamCbRegistry {
     }
 }
 
+#[cfg(any(feature = "l2", feature = "full"))]
 fn stream_cb_registry() -> &'static Mutex<StreamCbRegistry> {
     static CELL: OnceLock<Mutex<StreamCbRegistry>> = OnceLock::new();
     CELL.get_or_init(|| Mutex::new(StreamCbRegistry::new()))
 }
 
 /// Push the current stream's callback (call from `duplex_native_stream_cb`).
+#[cfg(any(feature = "l2", feature = "full"))]
 pub fn push_active_stream_callback(cb: JniStreamCallback) -> u64 {
     let id = NEXT_STREAM_CB_ID.fetch_add(1, Ordering::Relaxed);
     let mut guard = stream_cb_registry()
@@ -130,6 +146,7 @@ pub fn push_active_stream_callback(cb: JniStreamCallback) -> u64 {
 }
 
 /// Remove a stream callback by identity (RAII drop).
+#[cfg(any(feature = "l2", feature = "full"))]
 pub fn remove_active_stream_callback(id: u64) {
     let mut guard = stream_cb_registry()
         .lock()
@@ -140,6 +157,7 @@ pub fn remove_active_stream_callback(id: u64) {
 
 /// Bind `stream_task_id` → current [`ACTIVE_STREAM_CB_ID`] (call from
 /// `stream_parallel` while the JNI stream future still holds the task-local).
+#[cfg(any(feature = "l2", feature = "full"))]
 pub fn bind_stream_task_to_current_stream(stream_task_id: &str) {
     let Some(owner) = ACTIVE_STREAM_CB_ID.try_with(|id| *id).ok() else {
         log::info!(
@@ -162,6 +180,7 @@ pub fn bind_stream_task_to_current_stream(stream_task_id: &str) {
 /// Bind `reply_id` to this stream's callback (emitter creation hook).
 /// Prefers [`ACTIVE_STREAM_CB_ID`], then `stream_task_id` ownership map.
 /// Never falls back to `stack.last()` (barge steal).
+#[cfg(any(feature = "l2", feature = "full"))]
 pub fn bind_reply_id_to_current_stream(reply_id: &str, react_task_id: Option<&str>) {
     let task_local = ACTIVE_STREAM_CB_ID.try_with(|id| *id).ok();
     let mut guard = stream_cb_registry()
@@ -187,6 +206,7 @@ pub fn bind_reply_id_to_current_stream(reply_id: &str, react_task_id: Option<&st
     );
 }
 
+#[cfg(any(feature = "l2", feature = "full"))]
 fn lookup_stream_callback_for_reply(reply_id: &str) -> Option<JniStreamCallback> {
     let guard = stream_cb_registry()
         .lock()
@@ -196,10 +216,12 @@ fn lookup_stream_callback_for_reply(reply_id: &str) -> Option<JniStreamCallback>
 }
 
 /// RAII: push on create, remove-by-identity on drop.
+#[cfg(any(feature = "l2", feature = "full"))]
 pub struct ActiveStreamCbGuard {
     id: u64,
 }
 
+#[cfg(any(feature = "l2", feature = "full"))]
 impl ActiveStreamCbGuard {
     pub fn new(cb: JniStreamCallback) -> Self {
         let id = push_active_stream_callback(cb);
@@ -212,6 +234,7 @@ impl ActiveStreamCbGuard {
     }
 }
 
+#[cfg(any(feature = "l2", feature = "full"))]
 impl Drop for ActiveStreamCbGuard {
     fn drop(&mut self) {
         remove_active_stream_callback(self.id);
@@ -219,6 +242,7 @@ impl Drop for ActiveStreamCbGuard {
 }
 
 /// Install the process-wide agent-stream live drain + reply_id bind (JNI OnLoad).
+#[cfg(any(feature = "l2", feature = "full"))]
 pub fn install_agent_stream_live_drain() {
     stream_support::set_agent_stream_live_drain_handler(Some(Arc::new(|event| {
         push_agent_stream_event_live(event)
@@ -231,6 +255,7 @@ pub fn install_agent_stream_live_drain() {
     })));
 }
 
+#[cfg(any(feature = "l2", feature = "full"))]
 fn push_agent_stream_event_live(event: &AgentStreamEvent) -> bool {
     let event_label = format!("{:?}", event.event_type());
     let tool_call_id = event.payload().get("tool_call_id").and_then(|v| v.as_str());
@@ -312,6 +337,7 @@ impl JniStreamCallback {
 
     /// Generic push for bridges whose frames are already `{type, payload}`
     /// pairs (e.g. the multi-agent team stream).
+    #[cfg(any(feature = "l2", feature = "full"))]
     pub fn send_event(&self, type_: &str, payload_json: &str) -> Result<(), BaseError> {
         self.send_raw(type_, payload_json)
     }
@@ -327,6 +353,7 @@ impl JniStreamCallback {
     /// full envelope lets `ControllerStreamHydrator` rebuild a real
     /// `OutputSchema` on the far side instead of a look-alike map or a
     /// synthetic `ControllerOutputChunk`.
+    #[cfg(any(feature = "l2", feature = "full"))]
     pub fn send_output_schema(&self, schema: &OutputSchema) -> Result<(), BaseError> {
         let payload = serde_json::to_string(schema).map_err(|e| {
             build_error(
@@ -346,6 +373,7 @@ impl JniStreamCallback {
     /// payload, last_chunk}`), and `type` is the chunk's wire `type` field.
     /// This is the streaming analogue of `duplex_native_stream`'s collect-all
     /// `serde_json::to_value(c)` — the java hydrator handles both shapes.
+    #[cfg(any(feature = "l2", feature = "full"))]
     pub fn send_controller_chunk(&self, chunk: &ControllerOutputChunk) -> Result<(), BaseError> {
         let payload = serde_json::to_string(chunk).map_err(|e| {
             build_error(
@@ -426,6 +454,7 @@ impl JniStreamCallback {
 }
 
 #[cfg(test)]
+#[cfg(any(feature = "l2", feature = "full"))]
 mod tests {
     use super::ReplyStreamRouter;
 

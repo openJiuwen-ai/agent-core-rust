@@ -13,7 +13,11 @@ import java.util.Map;
  * <p>
  * Mirrors Python's {@code openjiuwen.core.session.stream.base.TraceSchema}.
  */
-public class TraceSchema implements WorkflowChunk {
+public class TraceSchema implements StreamSchema
+    // ANDROID_PROFILE_BEGIN:l2
+    , WorkflowChunk
+    // ANDROID_PROFILE_END
+{
 
     private String type;
     private Object payload;

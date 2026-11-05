@@ -7,7 +7,11 @@ use openjiuwen_core::common::exception::{build_error, BaseError, StatusCode};
 use openjiuwen_core::memory::long_term::{LongTermMemory, LongTermMemoryBuilder, VariableNames};
 use openjiuwen_core::memory::long_term_memory_contract::MemorySearchRequest;
 use openjiuwen_core::models::Model;
-use openjiuwen_core::store::{Embedding, EmbeddingConfig, OpenAiCompatibleEmbedding};
+use openjiuwen_core::store::Embedding;
+// HTTP embedding 实现依赖 store-net；设备档只保留无需向量服务的 SQLite 记忆。
+// 标准档位继续提供网络 embedding，不能让共享记忆桥接把它带回设备产物。
+#[cfg(any(feature = "l1", feature = "l2", feature = "full"))]
+use openjiuwen_core::store::{EmbeddingConfig, OpenAiCompatibleEmbedding};
 use serde::Deserialize;
 use serde_json::{json, Value};
 
@@ -32,6 +36,7 @@ fn default_backend() -> String {
 pub(crate) struct EmbeddingSettings {
     model_name: String,
     base_url: String,
+    #[cfg(any(feature = "l1", feature = "l2", feature = "full"))]
     #[serde(default)]
     api_key: Option<String>,
     dimension: i64,
@@ -46,6 +51,13 @@ impl MemoryConfig {
             return Err(config_error("memory requires sqlite_path"));
         }
         if let Some(embedding) = &self.embedding {
+            // JSON 入口也必须遵守编译边界：设备档显式拒绝该配置，避免静默忽略
+            // embedding 后让调用方误以为已启用向量检索。
+            if !cfg!(any(feature = "l1", feature = "l2", feature = "full")) {
+                return Err(config_error(
+                    "memory embedding requires JNI l1, l2 or full; cockipt_device excludes store-net",
+                ));
+            }
             if embedding.model_name.trim().is_empty()
                 || embedding.base_url.trim().is_empty()
                 || embedding.dimension <= 0
@@ -63,6 +75,7 @@ impl MemoryConfig {
         extraction_model: Model,
     ) -> Result<Arc<LongTermMemory>, BaseError> {
         self.validate()?;
+        #[cfg(any(feature = "l1", feature = "l2", feature = "full"))]
         let embedding = self.embedding.map(|settings| {
             let config = EmbeddingConfig {
                 model_name: settings.model_name,
@@ -72,6 +85,10 @@ impl MemoryConfig {
             Arc::new(OpenAiCompatibleEmbedding::new(&config).with_dimension(settings.dimension))
                 as Arc<dyn Embedding>
         });
+        // validate 已拒绝设备档的 embedding 配置。这里保留相同的存储装配流程，
+        // 仅以 None 选择无 embedding 的构造入口，不引用未编译的网络客户端类型。
+        #[cfg(not(any(feature = "l1", feature = "l2", feature = "full")))]
+        let embedding: Option<Arc<dyn Embedding>> = None;
         let memory = if self.backend == "sqlite" {
             match embedding {
                 Some(embedding) => {
@@ -203,6 +220,29 @@ pub(crate) fn collect_secrets(value: &Value, secrets: &mut Vec<String>) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn network_embedding_respects_the_selected_profile() {
+        let config = MemoryConfig {
+            backend: "sqlite".to_string(),
+            sqlite_path: "memory.sqlite".to_string(),
+            embedding: Some(EmbeddingSettings {
+                model_name: "embedding-model".to_string(),
+                base_url: "https://example.invalid/v1".to_string(),
+                #[cfg(any(feature = "l1", feature = "l2", feature = "full"))]
+                api_key: None,
+                dimension: 128,
+            }),
+        };
+        if cfg!(any(feature = "l1", feature = "l2", feature = "full")) {
+            assert!(config.validate().is_ok());
+        } else {
+            let error = config.validate().unwrap_err();
+            assert!(error
+                .message()
+                .contains("cockipt_device excludes store-net"));
+        }
+    }
 
     #[test]
     fn backend_validation_allows_sqlite_and_process_local_presets() {

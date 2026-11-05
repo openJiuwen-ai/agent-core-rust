@@ -17,7 +17,7 @@ import java.util.Optional;
  * rmcp kernel ({@code MCP_REGISTRY}).
  *
  * <p>Tool execution for the duplex rust path is registered separately via
- * {@link JniRunner#nativeRegisterMcpTools(long, String, String)} so Rust
+ * {@link JniRunnerMcp#nativeRegisterMcpTools(long, String, String)} so Rust
  * {@code DuplexAbilityManager} can wrap native {@code McpTool} →
  * {@code AsyncMcpTool}. This class only owns connect/list/call lifecycle.
  */
@@ -81,7 +81,7 @@ public class JniMcpClient implements McpClient {
         log.debug("JniMcpClient created: server='{}' handle={}", serverName, handle);
     }
 
-    /** Rust {@code MCP_REGISTRY} handle — used by {@link JniRunner#nativeRegisterMcpTools}. */
+    /** Rust {@code MCP_REGISTRY} handle — used by {@link JniRunnerMcp#nativeRegisterMcpTools}. */
     public long getHandle() {
         return handle;
     }

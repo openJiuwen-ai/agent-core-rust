@@ -92,6 +92,8 @@ public final class JniRunner {
      */
     public static native String nativeRunAgentStreaming(String agentId, String inputsJson, String sessionId);
 
+    // Android L0、设备档及标准 L1 不暴露工作流 key 生成桥接。
+    // ANDROID_PROFILE_BEGIN:l2
     /**
      * Build the workflow cache key (mirrors {@code Runner.generateWorkflowKey}).
      *
@@ -100,6 +102,7 @@ public final class JniRunner {
      * @return {@code workflowId + "_" + (workflowVersion ?: "")}
      */
     public static native String nativeGenerateWorkflowKey(String workflowId, String workflowVersion);
+    // ANDROID_PROFILE_END
 
     /**
      * Sink a Java tool instance into the Rust {@code Runner::global()} resource
@@ -115,6 +118,8 @@ public final class JniRunner {
      */
     public static native String nativeAddCallbackTool(JniToolCallback callback, String toolCardJson, String tag);
 
+    // MCP 装配单独注册到设备档及标准 L1/L2/Full 的桥接类，L0 不声明此入口。
+    // ANDROID_PROFILE_BEGIN:cockipt_device
     /**
      * Register MCP tool cards as native Rust {@code McpTool} instances sharing
      * the live {@code JniMcpClient} handle (enables rust {@code AsyncMcpTool}).
@@ -124,5 +129,8 @@ public final class JniRunner {
      * @param tag          optional owner tag (e.g. agent card id)
      * @return {@code "registered_mcp_tools_N"} on success, or error JSON
      */
-    public static native String nativeRegisterMcpTools(long clientHandle, String toolsJson, String tag);
+    public static String nativeRegisterMcpTools(long clientHandle, String toolsJson, String tag) {
+        return JniRunnerMcp.nativeRegisterMcpTools(clientHandle, toolsJson, tag);
+    }
+    // ANDROID_PROFILE_END
 }

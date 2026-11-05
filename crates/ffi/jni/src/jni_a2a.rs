@@ -20,38 +20,53 @@
 //! server transport dispatch (`nativeHandleRequest*` family).
 
 use std::collections::HashMap;
+#[cfg(any(feature = "l2", feature = "full"))]
 use std::net::SocketAddr;
+#[cfg(any(feature = "l2", feature = "full"))]
 use std::sync::atomic::Ordering;
 use std::sync::Arc;
+#[cfg(any(feature = "l2", feature = "full"))]
 use std::time::Duration;
 
+#[cfg(any(feature = "l2", feature = "full"))]
 use futures::StreamExt;
 use jni::objects::{JClass, JString};
-use jni::sys::{jboolean, jfloat, jlong, jstring};
+#[cfg(any(feature = "l2", feature = "full"))]
+use jni::sys::jboolean;
+use jni::sys::{jfloat, jlong, jstring};
 use jni::JNIEnv;
 use lazy_static::lazy_static;
+#[cfg(any(feature = "l2", feature = "full"))]
 use tokio::sync::mpsc;
+#[cfg(any(feature = "l2", feature = "full"))]
 use tokio::sync::oneshot;
 use tokio::sync::Mutex;
+#[cfg(any(feature = "l2", feature = "full"))]
 use tokio::task::JoinHandle;
 
+use openjiuwen_core::a2a::client::{A2aClient, A2aClientConfig};
+#[cfg(any(feature = "l2", feature = "full"))]
 use openjiuwen_core::a2a::server::json_rpc_transport_wrapper::{
     handle_jsonrpc_request, DispatchResult,
 };
+#[cfg(any(feature = "l2", feature = "full"))]
 use openjiuwen_core::a2a::server::{
     build_card_from_json, serve_with_shutdown, DefaultRequestHandler, InMemoryTaskStore,
 };
-use openjiuwen_core::a2a::client::{A2aClient, A2aClientConfig};
 
+#[cfg(any(feature = "l2", feature = "full"))]
 use openjiuwen_core::a2a::server::RustA2aExecutor;
 
 const CLASS_PATH: &str = "com/openjiuwen/jni/JniA2aClient";
+#[cfg(any(feature = "l2", feature = "full"))]
+const SERVER_CLASS_PATH: &str = "com/openjiuwen/jni/JniA2aServer";
 
 /// Per-stream slot for the **server transport** pull-mode bridge (Chunk C).
 /// Each item is one serialized `JsonRpcResponse` JSON value (the SSE `data:`
 /// payload). Same pull-mode shape as the client `StreamSlot`, but carries the
 /// wire-format `serde_json::Value`s that `json_rpc_transport_wrapper::handle_jsonrpc_request`
 /// produces for `DispatchResult::Stream`.
+#[cfg(any(feature = "l2", feature = "full"))]
 struct ServerStreamSlot {
     rx: Mutex<Option<mpsc::Receiver<Result<serde_json::Value, String>>>>,
     join: Mutex<Option<JoinHandle<()>>>,
@@ -60,6 +75,7 @@ struct ServerStreamSlot {
 /// Per-server slot for the JNI server bridge (Stage B-1). `shutdown_tx` fires
 /// the axum graceful-shutdown signal; `join` awaits the serve task's exit.
 /// `shutdown_tx` is `Option` so `nativeShutdown` can take it (oneshot consumes).
+#[cfg(any(feature = "l2", feature = "full"))]
 struct ServerSlot {
     shutdown_tx: Option<oneshot::Sender<()>>,
     join: JoinHandle<()>,
@@ -68,6 +84,13 @@ struct ServerSlot {
 lazy_static! {
     static ref A2A_REGISTRY: Arc<Mutex<HashMap<u64, Arc<dyn A2aClient>>>> =
         Arc::new(Mutex::new(HashMap::new()));
+    static ref NEXT_ID: Arc<std::sync::atomic::AtomicU64> =
+        Arc::new(std::sync::atomic::AtomicU64::new(1));
+}
+
+// Server 注册表只在 core 启用 a2a_server 的 L2 / Full 档位存在。
+#[cfg(any(feature = "l2", feature = "full"))]
+lazy_static! {
     static ref SERVER_REGISTRY: Arc<Mutex<HashMap<u64, ServerSlot>>> =
         Arc::new(Mutex::new(HashMap::new()));
     /// Chunk C: cached `DefaultRequestHandler<RustA2aExecutor, InMemoryTaskStore>`
@@ -80,8 +103,6 @@ lazy_static! {
     /// one per `DispatchResult::Stream`, drained by `nativeHandleRequestPollEvent`.
     static ref SERVER_STREAM_REGISTRY: Arc<Mutex<HashMap<u64, Arc<ServerStreamSlot>>>> =
         Arc::new(Mutex::new(HashMap::new()));
-    static ref NEXT_ID: Arc<std::sync::atomic::AtomicU64> =
-        Arc::new(std::sync::atomic::AtomicU64::new(1));
 }
 
 /// Insert a client, return its handle.
@@ -182,6 +203,7 @@ pub extern "system" fn a2a_native_destroy(mut _env: JNIEnv, _class: JClass, hand
 /// skills/...) - see `server::build_card_from_json`.
 /// `configJson`: `{"agent_id":"navi","host":"0.0.0.0","port":8083}`.
 #[no_mangle]
+#[cfg(any(feature = "l2", feature = "full"))]
 pub extern "system" fn a2a_native_serve(
     mut env: JNIEnv,
     _class: JClass,
@@ -280,6 +302,7 @@ pub extern "system" fn a2a_native_serve(
 /// Signals axum graceful-shutdown (drains in-flight requests) and awaits the
 /// serve task's exit. Safe to call with an unknown / already-stopped handle.
 #[no_mangle]
+#[cfg(any(feature = "l2", feature = "full"))]
 pub extern "system" fn a2a_native_shutdown(_env: JNIEnv, _class: JClass, handle: jlong) {
     let slot = crate::TOKIO_RUNTIME
         .block_on(async { SERVER_REGISTRY.lock().await.remove(&(handle as u64)) });
@@ -318,6 +341,7 @@ pub extern "system" fn a2a_native_shutdown(_env: JNIEnv, _class: JClass, handle:
 /// on first use). The handler wraps a `RustA2aExecutor` that drives the Rust
 /// agent registry (controller first, then react — same lookup as
 /// `runner_native_run_agent`), backed by an `InMemoryTaskStore`.
+#[cfg(any(feature = "l2", feature = "full"))]
 async fn get_or_build_handler(agent_id: &str) -> Arc<DefaultRequestHandler> {
     let mut reg = SERVER_HANDLER_REGISTRY.lock().await;
     if let Some(h) = reg.get(agent_id) {
@@ -341,10 +365,10 @@ async fn get_or_build_handler(agent_id: &str) -> Arc<DefaultRequestHandler> {
 /// mutate it in place — we rebuild the handler with the same `RustA2aExecutor`
 /// and the redis store, replacing the cached entry. Returns `Ok(())` on success
 /// or an error message string (the Java side logs + falls back to in-memory).
+#[cfg(any(feature = "l2", feature = "full"))]
 async fn set_server_task_store(agent_id: &str, redis_url: &str) -> Result<(), String> {
-    let store =
-        openjiuwen_core::a2a::server::RedisA2aTaskStore::from_redis_url(redis_url)
-            .map_err(|e| e.to_string())?;
+    let store = openjiuwen_core::a2a::server::RedisA2aTaskStore::from_redis_url(redis_url)
+        .map_err(|e| e.to_string())?;
     let mut reg = SERVER_HANDLER_REGISTRY.lock().await;
     let executor = RustA2aExecutor::new(agent_id);
     let handler = Arc::new(DefaultRequestHandler::new(executor, store));
@@ -356,6 +380,7 @@ async fn set_server_task_store(agent_id: &str, redis_url: &str) -> Result<(), St
 /// Build an axum `HeaderMap` from a `headersJson` (a `Map<String,String>` from
 /// the Spring `@RequestHeader`). Empty / null JSON → empty headers (the demo
 /// passes no auth; this just preserves trace headers if present).
+#[cfg(any(feature = "l2", feature = "full"))]
 fn build_header_map(headers_json: &str) -> axum::http::HeaderMap {
     let mut map = axum::http::HeaderMap::new();
     if headers_json.trim().is_empty() {
@@ -379,6 +404,7 @@ fn build_header_map(headers_json: &str) -> axum::http::HeaderMap {
 /// Drive a `DispatchResult::Stream` into an mpsc channel on a background task,
 /// returning the receiver + driver join (mirrors `spawn_stream_driver` but
 /// for server-transport `JsonRpcResponse` JSON values).
+#[cfg(any(feature = "l2", feature = "full"))]
 fn spawn_server_stream_driver(
     stream: futures::stream::BoxStream<
         'static,
@@ -412,6 +438,7 @@ fn spawn_server_stream_driver(
 ///
 /// On internal error returns `{"kind":"error","message":"..."}`.
 #[no_mangle]
+#[cfg(any(feature = "l2", feature = "full"))]
 pub extern "system" fn a2a_native_handle_request(
     mut env: JNIEnv,
     _class: JClass,
@@ -493,6 +520,7 @@ pub extern "system" fn a2a_native_handle_request(
 /// end-of-stream, so SA→DA streaming (e.g. carcontrol "打开空调") aborted
 /// while the DA was still running.
 #[no_mangle]
+#[cfg(any(feature = "l2", feature = "full"))]
 pub extern "system" fn a2a_native_handle_request_poll_event(
     mut env: JNIEnv,
     _class: JClass,
@@ -558,6 +586,7 @@ pub extern "system" fn a2a_native_handle_request_poll_event(
 /// Aborts the stream driver task and drops the receiver. Safe to call with an
 /// unknown / already-stopped handle.
 #[no_mangle]
+#[cfg(any(feature = "l2", feature = "full"))]
 pub extern "system" fn a2a_native_handle_request_stop(
     mut _env: JNIEnv,
     _class: JClass,
@@ -582,6 +611,7 @@ pub extern "system" fn a2a_native_handle_request_stop(
 /// Helper: return a `{"kind":"error","message":...}` envelope (matches the
 /// `nativeHandleRequest` contract so the Java shell handles all errors
 /// uniformly by reading `kind`).
+#[cfg(any(feature = "l2", feature = "full"))]
 fn jni_error_envelope(env: &mut JNIEnv, msg: &str) -> jstring {
     let envelope = serde_json::json!({ "kind": "error", "message": msg });
     match serde_json::to_string(&envelope) {
@@ -603,6 +633,7 @@ fn jni_error_envelope(env: &mut JNIEnv, msg: &str) -> jstring {
 /// via `builder.taskStore(...)` — the shell extracts the `redisUrl` and hands
 /// it here so Rust owns the redis read/write behavior.
 #[no_mangle]
+#[cfg(any(feature = "l2", feature = "full"))]
 pub extern "system" fn a2a_native_set_task_store(
     mut env: JNIEnv,
     _class: JClass,
@@ -631,9 +662,8 @@ pub extern "system" fn a2a_native_set_task_store(
     }
 }
 
-const SERVER_CLASS_PATH: &str = "com/openjiuwen/jni/JniA2aServer";
-
 /// Register JniA2aServer native methods - called from JNI_OnLoad.
+#[cfg(any(feature = "l2", feature = "full"))]
 pub fn register_a2a_server_methods(env: &mut JNIEnv) {
     let methods = [
         jni::NativeMethod {
@@ -668,6 +698,11 @@ pub fn register_a2a_server_methods(env: &mut JNIEnv) {
             sig: jni::strings::JNIString::from("(Ljava/lang/String;Ljava/lang/String;)Z"),
             fn_ptr: a2a_native_set_task_store as *mut std::ffi::c_void,
         },
+        jni::NativeMethod {
+            name: jni::strings::JNIString::from("nativeBuildJsonRpcCard"),
+            sig: jni::strings::JNIString::from("(Ljava/lang/String;)Ljava/lang/String;"),
+            fn_ptr: a2a_native_build_json_rpc_card as *mut std::ffi::c_void,
+        },
     ];
     env.register_native_methods(SERVER_CLASS_PATH, &methods)
         .unwrap_or_else(|e| log::error!("Failed to register JniA2aServer native methods: {}", e));
@@ -675,7 +710,7 @@ pub fn register_a2a_server_methods(env: &mut JNIEnv) {
 
 /// Register JniA2aClient native methods - called from JNI_OnLoad.
 pub fn register_a2a_methods(env: &mut JNIEnv) {
-    let methods = [
+    let methods = vec![
         jni::NativeMethod {
             name: jni::strings::JNIString::from("nativeCreate"),
             sig: jni::strings::JNIString::from("(Ljava/lang/String;)J"),
@@ -724,11 +759,6 @@ pub fn register_a2a_methods(env: &mut JNIEnv) {
             name: jni::strings::JNIString::from("nativeAppendJsonRpcPath"),
             sig: jni::strings::JNIString::from("(Ljava/lang/String;)Ljava/lang/String;"),
             fn_ptr: a2a_native_append_json_rpc_path as *mut std::ffi::c_void,
-        },
-        jni::NativeMethod {
-            name: jni::strings::JNIString::from("nativeBuildJsonRpcCard"),
-            sig: jni::strings::JNIString::from("(Ljava/lang/String;)Ljava/lang/String;"),
-            fn_ptr: a2a_native_build_json_rpc_card as *mut std::ffi::c_void,
         },
         jni::NativeMethod {
             name: jni::strings::JNIString::from("nativeMergeRawEvents"),
@@ -932,12 +962,11 @@ pub extern "system" fn a2a_native_to_a2a_agent_card_map(
             Err(e) => return jni_error_string(&mut env, &format!("cardJson parse failed: {e}")),
         }
     };
-    let a2a_card = match openjiuwen_core::a2a::transformer::openjiuwen_agent_card_to_a2a(
-        &card, &endpoint,
-    ) {
-        Some(c) => c,
-        None => return jni_error_string(&mut env, "toA2aAgentCard: no agent card built"),
-    };
+    let a2a_card =
+        match openjiuwen_core::a2a::transformer::openjiuwen_agent_card_to_a2a(&card, &endpoint) {
+            Some(c) => c,
+            None => return jni_error_string(&mut env, "toA2aAgentCard: no agent card built"),
+        };
     let out = match serde_json::to_string(&a2a_card) {
         Ok(s) => s,
         Err(e) => {
@@ -950,7 +979,7 @@ pub extern "system" fn a2a_native_to_a2a_agent_card_map(
     }
 }
 
-/// JniA2aClient.nativeBuildJsonRpcCard(inputsJson) -> String
+/// 为 A2A Server 构建 AgentCard，供 L2 / Full 的服务端桥接类调用。
 ///
 /// Sinks rust `sdk_agent_card_factory::build_json_rpc_card_from_json`: the Java
 /// shell serializes the 8-key input map (name/description/version/jsonRpcUrl/
@@ -958,6 +987,7 @@ pub extern "system" fn a2a_native_to_a2a_agent_card_map(
 /// `AgentCard` with the shared defaults and returns the full wire map for Java
 /// SDK-record rehydration. On failure a JSON-encoded error string is returned.
 #[no_mangle]
+#[cfg(any(feature = "l2", feature = "full"))]
 pub extern "system" fn a2a_native_build_json_rpc_card(
     mut env: JNIEnv,
     _class: JClass,
@@ -971,13 +1001,10 @@ pub extern "system" fn a2a_native_build_json_rpc_card(
         Ok(v) => v,
         Err(e) => return jni_error_string(&mut env, &format!("inputsJson parse failed: {e}")),
     };
-    let card =
-        match openjiuwen_core::a2a::server::build_json_rpc_card_from_json(
-            &inputs,
-        ) {
-            Ok(m) => m,
-            Err(e) => return jni_error_string(&mut env, &e.to_string()),
-        };
+    let card = match openjiuwen_core::a2a::server::build_json_rpc_card_from_json(&inputs) {
+        Ok(m) => m,
+        Err(e) => return jni_error_string(&mut env, &e.to_string()),
+    };
     match serde_json::to_string(&card) {
         Ok(s) => match env.new_string(&s) {
             Ok(js) => js.into_raw(),

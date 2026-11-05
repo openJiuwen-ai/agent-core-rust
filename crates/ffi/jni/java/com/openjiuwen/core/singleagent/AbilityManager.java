@@ -41,9 +41,13 @@ public class AbilityManager {
     private static final ObjectMapper MAPPER = new ObjectMapper();
 
     private final ConcurrentHashMap<String, ToolCard> tools = new ConcurrentHashMap<>();
+    // ANDROID_PROFILE_BEGIN:l2
     private final ConcurrentHashMap<String, WorkflowCard> workflows = new ConcurrentHashMap<>();
+    // ANDROID_PROFILE_END
     private final ConcurrentHashMap<String, AgentCard> agents = new ConcurrentHashMap<>();
+    // ANDROID_PROFILE_BEGIN:cockipt_device
     private final ConcurrentHashMap<String, McpServerConfig> mcpServers = new ConcurrentHashMap<>();
+    // ANDROID_PROFILE_END
 
     /**
      * Add an ability card.
@@ -70,25 +74,33 @@ public class AbilityManager {
             boolean added = !tools.containsKey(key);
             tools.put(key, toolCard);
             return added;
-        } else if (ability instanceof WorkflowCard wfCard) {
+        }
+        // ANDROID_PROFILE_BEGIN:l2
+        else if (ability instanceof WorkflowCard wfCard) {
             String key = (wfCard.getName() == null || wfCard.getName().isBlank())
                     ? wfCard.getId() : wfCard.getName();
             boolean added = !workflows.containsKey(key);
             workflows.put(key, wfCard);
             return added;
-        } else if (ability instanceof AgentCard agentCard) {
+        }
+        // ANDROID_PROFILE_END
+        else if (ability instanceof AgentCard agentCard) {
             String key = (agentCard.getName() == null || agentCard.getName().isBlank())
                     ? agentCard.getId() : agentCard.getName();
             boolean added = !agents.containsKey(key);
             agents.put(key, agentCard);
             sinkAgentAbilityToRust(agentCard);
             return added;
-        } else if (ability instanceof McpServerConfig mcpConfig) {
+        }
+        // ANDROID_PROFILE_BEGIN:cockipt_device
+        else if (ability instanceof McpServerConfig mcpConfig) {
             String key = mcpConfig.getServerName();
             boolean added = !mcpServers.containsKey(key);
             mcpServers.put(key, mcpConfig);
             return added;
         }
+        // ANDROID_PROFILE_END
+
         Loggers.AGENT.warning("Unknown ability type: "
                 + (ability != null ? ability.getClass().getName() : "null"));
         return false;
@@ -143,6 +155,7 @@ public class AbilityManager {
                     // per (hostSession, agent). Never mint a fresh UUID here —
                     // that breaks multi-turn navi (「第一个」) resume.
                     String conversationId = firstNonBlankArg(args.get("conversation_id"));
+                    // ANDROID_PROFILE_BEGIN:l2
                     if (conversationId == null) {
                         Session host = SessionContextHolder.getCurrentSession();
                         if (host != null && host.getSessionId() != null
@@ -160,6 +173,7 @@ public class AbilityManager {
                             }
                         }
                     }
+                    // ANDROID_PROFILE_END
                     if (conversationId == null || conversationId.isBlank()) {
                         conversationId = agentId;
                     }
@@ -173,6 +187,7 @@ public class AbilityManager {
                     // client_stream strips it (never sent on the wire) and uses
                     // it to pin the exact barge slot, so rust is the single
                     // tool-column forwarder — no JVM onEvent round-trip.
+                    // ANDROID_PROFILE_BEGIN:l2
                     if (agentInstance instanceof com.openjiuwen.core.runner.drunner.remoteclient
                             .A2aCapableRemoteAgent remote
                             && remote.isStreamingEnabled()) {
@@ -203,6 +218,7 @@ public class AbilityManager {
                                     e);
                         }
                     }
+                    // ANDROID_PROFILE_END
                     return Runner.runAgent(agentInstance, args, childSession, null);
                 });
         try {
@@ -220,9 +236,13 @@ public class AbilityManager {
      */
     public Object remove(String name) {
         Object removed = tools.remove(name);
+        // ANDROID_PROFILE_BEGIN:l2
         if (removed == null) removed = workflows.remove(name);
+        // ANDROID_PROFILE_END
         if (removed == null) removed = agents.remove(name);
+        // ANDROID_PROFILE_BEGIN:cockipt_device
         if (removed == null) removed = mcpServers.remove(name);
+        // ANDROID_PROFILE_END
         return removed;
     }
 
@@ -235,11 +255,16 @@ public class AbilityManager {
     public Object get(String name) {
         Object result = tools.get(name);
         if (result != null) return result;
+        // ANDROID_PROFILE_BEGIN:l2
         result = workflows.get(name);
         if (result != null) return result;
+        // ANDROID_PROFILE_END
         result = agents.get(name);
         if (result != null) return result;
-        return mcpServers.get(name);
+        // ANDROID_PROFILE_BEGIN:cockipt_device
+        result = mcpServers.get(name);
+        // ANDROID_PROFILE_END
+        return result;
     }
 
     /**
@@ -248,9 +273,13 @@ public class AbilityManager {
     public List<Object> list() {
         List<Object> abilities = new ArrayList<>();
         abilities.addAll(tools.values());
+        // ANDROID_PROFILE_BEGIN:l2
         abilities.addAll(workflows.values());
+        // ANDROID_PROFILE_END
         abilities.addAll(agents.values());
+        // ANDROID_PROFILE_BEGIN:cockipt_device
         abilities.addAll(mcpServers.values());
+        // ANDROID_PROFILE_END
         return abilities;
     }
 
@@ -280,12 +309,14 @@ public class AbilityManager {
             }
         }
 
+        // ANDROID_PROFILE_BEGIN:l2
         for (WorkflowCard wfCard : workflows.values()) {
             if (names == null || names.contains(wfCard.getName())) {
                 appendToolInfo(toolInfos, wfCard.toolInfo());
             }
         }
 
+        // ANDROID_PROFILE_END
         for (AgentCard agentCard : agents.values()) {
             if (names == null || names.contains(agentCard.getName())) {
                 // AgentCard.toolInfo() is declared to return Object (inherits BaseCard.toolInfo():Object)
@@ -294,6 +325,7 @@ public class AbilityManager {
             }
         }
 
+        // ANDROID_PROFILE_BEGIN:cockipt_device
         for (McpServerConfig mcpServer : mcpServers.values()) {
             if (mcpServerName != null && !mcpServerName.equals(mcpServer.getServerName())) {
                 continue;
@@ -301,9 +333,11 @@ public class AbilityManager {
             appendMcpToolInfos(toolInfos, names, mcpServer);
         }
 
+        // ANDROID_PROFILE_END
         return toolInfos;
     }
 
+    // ANDROID_PROFILE_BEGIN:cockipt_device
     /** Surface MCP tools for one server: query ResourceMgr, cache each card. */
     private void appendMcpToolInfos(List<ToolInfo> toolInfos, List<String> names, McpServerConfig mcpServer) {
         try {
@@ -338,6 +372,7 @@ public class AbilityManager {
         appendToolInfo(toolInfos, tool.getCard().toolInfo());
     }
 
+    // ANDROID_PROFILE_END
     /** Add a toolInfo object to the list only if it is actually a {@link ToolInfo}. */
     private static void appendToolInfo(List<ToolInfo> toolInfos, Object toolInfoObj) {
         if (toolInfoObj instanceof ToolInfo toolInfo) {
@@ -411,7 +446,9 @@ public class AbilityManager {
                 Loggers.TOOL.info("Tool result: None");
                 throw buildExecutionError(toolCall, errorMsg);
             }
-        } else if (workflows.containsKey(toolName)) {
+        }
+        // ANDROID_PROFILE_BEGIN:l2
+        else if (workflows.containsKey(toolName)) {
             WorkflowCard workflowCard = workflows.get(toolName);
             String workflowId = workflowCard.getId() != null ? workflowCard.getId() : workflowCard.getName();
             try {
@@ -425,7 +462,9 @@ public class AbilityManager {
                 Loggers.TOOL.info("Tool result: None");
                 throw buildExecutionError(toolCall, errorMsg);
             }
-        } else if (agents.containsKey(toolName)) {
+        }
+        // ANDROID_PROFILE_END
+        else if (agents.containsKey(toolName)) {
             AgentCard agentCard = agents.get(toolName);
             String agentId = agentCard.getId() != null ? agentCard.getId() : agentCard.getName();
             Object agentInstance = Runner.resourceMgr().getAgent(agentId);
@@ -446,7 +485,9 @@ public class AbilityManager {
                 Loggers.TOOL.info("Tool result: None");
                 throw buildExecutionError(toolCall, errorMsg);
             }
-        } else if (!mcpServers.isEmpty()) {
+        }
+        // ANDROID_PROFILE_BEGIN:cockipt_device
+        else if (!mcpServers.isEmpty()) {
             Tool tool = resolveMcpToolByName(toolName);
             if (tool != null) {
                 try {
@@ -481,7 +522,9 @@ public class AbilityManager {
             }
         } else if (mcpServers.containsKey(toolName)) {
             throw buildExecutionError(toolCall, "MCP tool execution not yet implemented: " + toolName);
-        } else {
+        }
+        // ANDROID_PROFILE_END
+        else {
             Tool tool = getToolFromResourceMgr(toolName, tag);
             if (tool == null) {
                 throw buildExecutionError(toolCall, "Ability not found in resource_mgr: " + toolName);
@@ -585,6 +628,7 @@ public class AbilityManager {
         }
     }
 
+    // ANDROID_PROFILE_BEGIN:cockipt_device
     private Tool resolveMcpToolByName(String toolName) {
         for (McpServerConfig mcpServer : mcpServers.values()) {
             try {
@@ -623,6 +667,7 @@ public class AbilityManager {
         return null;
     }
 
+    // ANDROID_PROFILE_END
     private static String firstNonBlankArg(Object value) {
         if (value == null) {
             return null;

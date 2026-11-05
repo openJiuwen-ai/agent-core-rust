@@ -1,0 +1,245 @@
+import java.io.IOException;
+import java.io.DataInputStream;
+import java.io.InputStream;
+import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.security.MessageDigest;
+import java.util.ArrayDeque;
+import java.util.HexFormat;
+import java.util.List;
+import java.util.Map;
+import java.util.TreeMap;
+import java.util.TreeSet;
+import java.util.jar.JarFile;
+import java.util.regex.Pattern;
+import javax.tools.ToolProvider;
+
+/** Android Java 档位源码筛选和产物校验工具，仅依赖构建已有的 JDK 21。 */
+class JavaApiProfiles {
+    private static final Pattern BEGIN = Pattern.compile("// ANDROID_PROFILE_BEGIN:(cockipt_device|l1|l2)");
+    private static final Pattern IMPORT = Pattern.compile("import (com\\.openjiuwen\\.[\\w.]+);");
+    private static final Pattern CLASS_REFERENCE = Pattern.compile("com/openjiuwen/[\\w$/]+");
+
+    /**
+     * prepare 生成独立源码；verify 核验 classes.jar；stamp/check-native 防止复用其他档位的 so。
+     * @param args 操作、JNI crate 路径、档位，以及 verify/stamp/check-native 的产物路径
+     * @throws Exception 配置、源码或产物不匹配时立即中止构建
+     */
+    public static void main(String[] args) throws Exception {
+        if (args.length < 3) {
+            throw new IllegalArgumentException("Usage: JavaApiProfiles.java <prepare|verify|stamp|check-native> <crate> <profile> [artifact] [cargoProfile,logFeature]");
+        }
+        Path crate = Path.of(args[1]).toAbsolutePath().normalize();
+        String profile = args[2];
+        int level = level(profile);
+        if (args[0].equals("stamp") || args[0].equals("check-native")) {
+            nativeStamp(args[0], Path.of(args[3]), profile + "," + args[4]);
+            return;
+        }
+        Map<String, Integer> tiers = readTiers(crate);
+        Path output = crate.resolve("target/android/" + profile);
+        switch (args[0]) {
+            case "prepare" -> prepare(crate, output, tiers, level);
+            case "verify" -> verify(output, tiers, level, Path.of(args[3]));
+            default -> throw new IllegalArgumentException("Unknown operation: " + args[0]);
+        }
+    }
+
+    private static int level(String profile) {
+        return switch (profile) {
+            case "l0" -> 0;
+            // 当前能力集合满足 L0 ⊂ 设备档 ⊂ 标准 L1 ⊂ L2/Full。
+            // 序号只供源码最低能力边界比较，不改变 Rust core 的档位定义。
+            case "cockipt_device" -> 1;
+            case "l1" -> 2;
+            case "l2", "full" -> 3;
+            default -> throw new IllegalArgumentException("Unknown core profile: " + profile);
+        };
+    }
+
+    private static Map<String, Integer> readTiers(Path crate) throws IOException {
+        Map<String, Integer> tiers = new TreeMap<>();
+        for (String line : Files.readAllLines(crate.resolve("scripts/android/java-api-tiers.tsv"))) {
+            if (line.isBlank() || line.startsWith("#")) continue;
+            String[] parts = line.split("\\t", -1);
+            if (parts.length != 2 || !parts[1].startsWith("com/openjiuwen/")
+                    || !parts[1].endsWith(".java") || parts[1].contains("..")
+                    || tiers.put(parts[1], level(parts[0])) != null) {
+                throw new IllegalArgumentException("Invalid or duplicate Java API entry: " + line);
+            }
+        }
+        // 每个文件必须显式归档。新增文件或过期条目都会报错，避免新 API 意外漏入低档位。
+        TreeSet<String> actual = new TreeSet<>();
+        try (var paths = Files.walk(crate.resolve("java"))) {
+            paths.filter(p -> p.toString().endsWith(".java"))
+                    .forEach(p -> actual.add(crate.resolve("java").relativize(p).toString().replace('\\', '/')));
+        }
+        if (!actual.equals(tiers.keySet())) {
+            TreeSet<String> missing = new TreeSet<>(actual);
+            missing.removeAll(tiers.keySet());
+            TreeSet<String> stale = new TreeSet<>(tiers.keySet());
+            stale.removeAll(actual);
+            throw new IllegalStateException("Update java-api-tiers.tsv: unclassified=" + missing + ", stale=" + stale);
+        }
+        return tiers;
+    }
+
+    private static void prepare(Path crate, Path output, Map<String, Integer> tiers, int level) throws IOException {
+        // 只清理固定档位目录中的生成源码和 class，避免旧档位、删掉的内部类或旧编译缓存被重新打包。
+        for (String name : List.of("sources", "classes", "maven-status", "generated-sources")) {
+            Path generated = output.resolve(name);
+            if (!Files.exists(generated)) continue;
+            try (var paths = Files.walk(generated)) {
+                for (Path path : paths.sorted(java.util.Comparator.reverseOrder()).toList()) Files.delete(path);
+            }
+        }
+        for (var entry : tiers.entrySet()) {
+            if (entry.getValue() > level) continue;
+            String source = filter(Files.readString(crate.resolve("java/" + entry.getKey())), tiers, level);
+            Path destination = output.resolve("sources/" + entry.getKey());
+            Files.createDirectories(destination.getParent());
+            Files.writeString(destination, source);
+        }
+        System.out.println("Java API sources: " + output.resolve("sources"));
+    }
+
+    private static String filter(String source, Map<String, Integer> tiers, int level) {
+        StringBuilder selected = new StringBuilder();
+        ArrayDeque<Integer> regions = new ArrayDeque<>();
+        for (String line : source.lines().toList()) {
+            String trimmed = line.strip();
+            var begin = BEGIN.matcher(trimmed);
+            if (begin.matches()) {
+                regions.push(level(begin.group(1)));
+                continue;
+            }
+            if (trimmed.equals("// ANDROID_PROFILE_END")) {
+                if (regions.isEmpty()) throw new IllegalArgumentException("Unmatched ANDROID_PROFILE_END");
+                regions.pop();
+                continue;
+            }
+            if (trimmed.contains("ANDROID_PROFILE_BEGIN")) throw new IllegalArgumentException("Invalid profile region: " + line);
+            if (regions.stream().anyMatch(required -> required > level)) continue;
+            // import 与显式类清单使用同一边界，禁止 javac 通过原始源码目录隐式补编高档位类型。
+            var imported = IMPORT.matcher(trimmed);
+            if (imported.matches()) {
+                Integer required = tiers.get(imported.group(1).replace('.', '/') + ".java");
+                if (required != null && required > level) continue;
+            }
+            selected.append(line).append('\n');
+        }
+        if (!regions.isEmpty()) throw new IllegalArgumentException("Unclosed ANDROID_PROFILE_BEGIN");
+        return selected.toString();
+    }
+
+    private static void verify(Path output, Map<String, Integer> tiers, int level, Path jar) throws IOException {
+        TreeSet<String> found = new TreeSet<>();
+        int classes = 0;
+        try (JarFile archive = new JarFile(jar.toFile())) {
+            for (var entry : archive.stream().toList()) {
+                String name = entry.getName();
+                if (!name.endsWith(".class")) continue;
+                classes++;
+                // 匿名类、record、Lombok builder 等内部类随所属源文件核验，不按宽泛的包名前缀删除。
+                String owner = name.contains("$") ? name.substring(0, name.indexOf('$')) : name.substring(0, name.length() - 6);
+                Integer required = tiers.get(owner + ".java");
+                if (required == null || required > level) throw new IllegalStateException("Unexpected class in AAR: " + name);
+                found.add(owner + ".java");
+                try (InputStream bytes = archive.getInputStream(entry)) {
+                    verifyReferences(bytes, name, tiers, level);
+                }
+            }
+        }
+        TreeSet<String> expected = new TreeSet<>();
+        tiers.forEach((name, required) -> { if (required <= level) expected.add(name); });
+        if (!found.equals(expected)) {
+            expected.removeAll(found);
+            throw new IllegalStateException("Missing AAR classes: " + expected);
+        }
+        // 从外部调用方视角验证：只用最终 classes.jar，既检查支持接口能编译，也检查越档调用必须失败。
+        Path probes = output.resolve("consumer-check");
+        Files.createDirectories(probes);
+        probe(probes, jar, "ReAct", "Object x = com.openjiuwen.core.singleagent.ReActAgent.class; com.openjiuwen.core.runner.Runner.release(\"s\");", true);
+        probe(probes, jar, "Memory", "Object x = com.openjiuwen.core.memory.LongTermMemory.class;", level >= 1);
+        probe(probes, jar, "MemoryEmbedding", "com.openjiuwen.core.memory.LongTermMemory.builder().embedding(\"m\", \"https://example.invalid/v1\", null, 128);", level >= 2);
+        probe(probes, jar, "Mcp", "com.openjiuwen.core.runner.Runner.resourceMgr().addMcpServer(null, null, null);", level >= 1);
+        probe(probes, jar, "McpBridge", "com.openjiuwen.jni.JniRunner.nativeRegisterMcpTools(0L, null, null);", level >= 1);
+        probe(probes, jar, "A2aClient", "Object x = com.openjiuwen.jni.JniA2aClient.class;", level >= 2);
+        probe(probes, jar, "A2aDiscovery", "Object x = com.openjiuwen.extensions.a2a.client.discovery.card.WellKnownAgentCardResolver.class;", level >= 2);
+        probe(probes, jar, "A2aCard", "Object x = com.openjiuwen.extensions.a2a.spec.A2aSpecConverter.class;", level >= 2);
+        probe(probes, jar, "DashScope", "Object x = com.openjiuwen.core.foundation.llm.model_clients.DashScopeModelClient.class;", level >= 2);
+        probe(probes, jar, "InferenceAffinity", "Object x = com.openjiuwen.core.foundation.llm.model_clients.InferenceAffinityModelClient.class;", level >= 2);
+        // 系统操作在全部档位保留；从外部消费方验证共享上下文及资源管理接口没有被误裁剪。
+        probe(probes, jar, "SysOperation", "Object x = com.openjiuwen.core.sysop.SysOperation.class;", true);
+        probe(probes, jar, "SysOperationBridge", "Object x = com.openjiuwen.jni.JniSysOperation.class;", true);
+        probe(probes, jar, "SysOperationAdd", "com.openjiuwen.core.runner.Runner.resourceMgr().addSysOperation(null, null);", true);
+        probe(probes, jar, "SysOperationGet", "com.openjiuwen.core.runner.Runner.resourceMgr().getSysOperation(\"s\", null, null);", true);
+        probe(probes, jar, "SysOperationCards", "com.openjiuwen.core.runner.Runner.resourceMgr().getSysOpToolCards(\"s\", null, null);", true);
+        probe(probes, jar, "ContextSysOperation", "com.openjiuwen.core.context.ModelContext context = null; context.sysOperation();", true);
+        probe(probes, jar, "HarnessCode", "Object x = com.openjiuwen.harness.tools.CodeTool.class;", true);
+        probe(probes, jar, "StreamingRemote", "com.openjiuwen.core.runner.drunner.remoteclient.A2aCapableRemoteAgent.streaming(\"a\", \"d\", null, true);", level >= 3);
+        probe(probes, jar, "Workflow", "com.openjiuwen.core.runner.Runner.runWorkflow(null, null, null, null);", level >= 3);
+        probe(probes, jar, "WorkflowResource", "com.openjiuwen.core.runner.Runner.resourceMgr().getWorkflow(\"w\");", level >= 3);
+        probe(probes, jar, "Duplex", "Object x = com.openjiuwen.core.duplexagent.DuplexReActAgent.class;", level >= 3);
+        probe(probes, jar, "WorkflowSession", "new com.openjiuwen.core.session.AgentSessionApi().createWorkflowSession();", level >= 3);
+        probe(probes, jar, "WorkflowBridge", "com.openjiuwen.jni.JniRunner.nativeGenerateWorkflowKey(\"a\", \"b\");", level >= 3);
+        probe(probes, jar, "ServerCard", "com.openjiuwen.jni.JniA2aClient.buildJsonRpcCard(null);", level >= 3);
+        probe(probes, jar, "Server", "Object x = com.openjiuwen.extensions.a2a.server.OpenJiuwenA2aServer.class;", level >= 3);
+        System.out.println("Java API verified: " + classes + " classes; consumer compile checks passed");
+    }
+
+    private static void verifyReferences(InputStream bytes, String name, Map<String, Integer> tiers, int level) throws IOException {
+        // 检查常量池中的类型、方法签名、泛型及反射类名，防止共享类仍在运行时解析已裁掉的类型。
+        // 使用 JDK class 文件格式读取，不需要加载类，因此不会触发 static 块或尝试加载 Android so。
+        DataInputStream data = new DataInputStream(bytes);
+        if (data.readInt() != 0xcafebabe) throw new IllegalStateException("Invalid class: " + name);
+        data.readUnsignedShort();
+        if (data.readUnsignedShort() != 61) throw new IllegalStateException("Expected Java 17 bytecode: " + name);
+        int count = data.readUnsignedShort();
+        for (int i = 1; i < count; i++) {
+            int tag = data.readUnsignedByte();
+            switch (tag) {
+                case 1 -> {
+                    var references = CLASS_REFERENCE.matcher(data.readUTF().replace('.', '/'));
+                    while (references.find()) {
+                        String owner = references.group().split("\\$", 2)[0];
+                        Integer required = tiers.get(owner + ".java");
+                        if (required != null && required > level) {
+                            throw new IllegalStateException(name + " references excluded API: " + owner);
+                        }
+                    }
+                }
+                case 3, 4, 9, 10, 11, 12, 17, 18 -> data.skipNBytes(4);
+                case 5, 6 -> { data.skipNBytes(8); i++; }
+                case 7, 8, 16, 19, 20 -> data.skipNBytes(2);
+                case 15 -> data.skipNBytes(3);
+                default -> throw new IllegalStateException("Unknown constant pool tag " + tag + " in " + name);
+            }
+        }
+    }
+
+    private static void probe(Path directory, Path jar, String name, String body, boolean supported) throws IOException {
+        Path source = directory.resolve(name + ".java");
+        Files.writeString(source, "class " + name + " { void check() throws Exception { " + body + " } }");
+        var messages = new java.io.ByteArrayOutputStream();
+        int status = ToolProvider.getSystemJavaCompiler().run(null, messages, messages,
+                "--release", "17", "-proc:none", "-classpath", jar.toString(), "-d", directory.toString(), source.toString());
+        if ((status == 0) != supported) throw new IllegalStateException(name + " consumer check failed: " + messages.toString(StandardCharsets.UTF_8));
+    }
+
+    private static void nativeStamp(String operation, Path library, String config) throws Exception {
+        // 元数据同时绑定配置与 so 内容；切换配置后 --skip-native 必须拒绝旧库，不能拼装出混合档位 AAR。
+        Path stamp = library.resolveSibling(library.getFileName() + ".build-config");
+        MessageDigest digest = MessageDigest.getInstance("SHA-256");
+        try (var input = Files.newInputStream(library)) {
+            byte[] buffer = new byte[65536];
+            for (int n; (n = input.read(buffer)) != -1;) digest.update(buffer, 0, n);
+        }
+        String expected = config + "\n" + HexFormat.of().formatHex(digest.digest()) + "\n";
+        if (operation.equals("stamp")) Files.writeString(stamp, expected);
+        else if (!Files.exists(stamp) || !Files.readString(stamp).equals(expected)) {
+            throw new IllegalStateException("Native artifact/config mismatch; rebuild without --skip-native: " + library);
+        }
+    }
+}

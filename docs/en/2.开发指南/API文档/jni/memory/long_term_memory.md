@@ -12,6 +12,13 @@ New `Builder.inMemory()` uses process-local KV, vector index, and SQL message st
 
 Both backends require `model(client, request)`; `embedding(...)` is optional. In `fromJson`, `backend` defaults to `sqlite` and also accepts `in_memory` or `in-memory`. SQLite requires a nonblank `sqlite_path`. Raw model-client JSON requires `client_id`, `client_provider`, `api_key`, and `api_base`; prefer Java's `ModelClientConfig.builder()`.
 
+Android includes `LongTermMemory` in `cockipt_device` and standard `l1/l2/full`.
+`Builder.embedding(...)` is available only in standard `l1/l2/full`; the device
+profile excludes this method and rejects embedding in JSON with a native
+configuration error, converted to `IllegalStateException` by the high-level wrapper.
+SQLite variables, messages and operations without vectors remain available; see
+the search semantics below and the [JNI profile guide](../../../编译特性与功能裁剪/JNI编译特性与功能裁剪.md).
+
 ## Instance methods and native operations
 
 User and scope identifiers are required where applicable. All new instance methods are `synchronized`; JSON request fields use snake_case.

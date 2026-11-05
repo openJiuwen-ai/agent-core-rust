@@ -128,9 +128,11 @@ public final class Runner {
         // Java BaseAgents nor Rust-registry agents, so the dispatch below
         // would reject them with "Unsupported agent type". Mirrors the
         // agent-core-java RunnerImpl's remote-agent arm.
+        // ANDROID_PROFILE_BEGIN:l2
         if (agent instanceof com.openjiuwen.core.runner.drunner.remoteclient.A2aCapableRemoteAgent remote) {
             return invokeA2aRemoteAgent(remote, inputs);
         }
+        // ANDROID_PROFILE_END
         String agentId = resolveAgentId(agent);
         String inputsJson = toJson(inputs);
         String sessionId = resolveSessionId(session);
@@ -138,6 +140,8 @@ public final class Runner {
         return parseResultMap(resultJson, "runAgent");
     }
 
+    // 远程代理桥接为可选能力，基础 Runner 不引用远程代理类型。
+    // ANDROID_PROFILE_BEGIN:l2
     /**
      * Invoke an A2A remote-agent proxy with map inputs (a non-map payload is
      * wrapped as {@code {"query": inputs}}). Errors surface as RuntimeException
@@ -184,6 +188,8 @@ public final class Runner {
                     "A2A remote agent invoke failed (" + remote.getAgentId() + "): " + detail, e);
         }
     }
+
+    // ANDROID_PROFILE_END
 
     /**
      * Execute a single agent with streaming output support.
@@ -265,6 +271,8 @@ public final class Runner {
                 () -> runAgentStreaming(agent, inputs, session, context, streamModes, envs));
     }
 
+    // Android 按 core_profile 生成源码；L0/L1 不会包含工作流公开方法。
+    // ANDROID_PROFILE_BEGIN:l2
     // ========== Workflow ==========
 
     /**
@@ -448,6 +456,8 @@ public final class Runner {
                 "Runner.runAgentGroupStreaming: agentteams agent-group runtime not yet sunk to rust core");
     }
 
+    // ANDROID_PROFILE_END
+
     // ========== Release ==========
 
     /**
@@ -507,9 +517,11 @@ public final class Runner {
         if (agent instanceof String s) {
             return s;
         }
+        // ANDROID_PROFILE_BEGIN:l2
         if (agent instanceof JniControllerAgent c) {
             return c.getAgentId();
         }
+        // ANDROID_PROFILE_END
         if (agent instanceof JniReActAgent r) {
             return r.getAgentId();
         }
@@ -535,16 +547,22 @@ public final class Runner {
      */
     private static BaseAgent resolveJavaAgent(Object agent) {
         if (agent instanceof BaseAgent b
+                // ANDROID_PROFILE_BEGIN:l2
                 && !(agent instanceof JniControllerAgent)
+                // ANDROID_PROFILE_END
                 && !(agent instanceof JniReActAgent)) {
             return b;
         }
         String id = null;
         if (agent instanceof String s) {
             id = s;
-        } else if (agent instanceof JniControllerAgent c) {
+        }
+        // ANDROID_PROFILE_BEGIN:l2
+        else if (agent instanceof JniControllerAgent c) {
             id = c.getAgentId();
-        } else if (agent instanceof JniReActAgent r) {
+        }
+        // ANDROID_PROFILE_END
+        else if (agent instanceof JniReActAgent r) {
             id = r.getAgentId();
         }
         if (id == null) {
@@ -553,7 +571,9 @@ public final class Runner {
         try {
             Object resolved = RESOURCE_MGR.getAgent(id);
             if (resolved instanceof BaseAgent b
+                    // ANDROID_PROFILE_BEGIN:l2
                     && !(resolved instanceof JniControllerAgent)
+                    // ANDROID_PROFILE_END
                     && !(resolved instanceof JniReActAgent)) {
                 return b;
             }
