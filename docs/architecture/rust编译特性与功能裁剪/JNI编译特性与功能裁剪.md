@@ -1,8 +1,8 @@
 # JNI 编译特性与功能裁剪
 
-[返回 Core feature 说明](Readme.md) · [English](../../../en/2.开发指南/编译特性与功能裁剪/JNI编译特性与功能裁剪.md)
+[返回 Core feature 说明](Rust编译特性与功能裁剪.md) · [English](en/JNI编译特性与功能裁剪.md)
 
-本文面向 Java / Android 调用方，说明如何通过配置同时裁剪 Rust Core、JNI 桥接和 AAR 的 Java 接口。Core 的 feature 定义以 [`crates/core/Cargo.toml`](../../../../crates/core/Cargo.toml) 为准；JNI 转发和设备组合定义在 [`crates/ffi/jni/Cargo.toml`](../../../../crates/ffi/jni/Cargo.toml)。
+本文面向 Java / Android 调用方，说明如何通过配置同时裁剪 Rust Core、JNI 桥接和 AAR 的 Java 接口。Core 的 feature 定义以 [`crates/core/Cargo.toml`](../../../crates/core/Cargo.toml) 为准；JNI 转发和设备组合定义在 [`crates/ffi/jni/Cargo.toml`](../../../crates/ffi/jni/Cargo.toml)。
 
 ## 1. 标准档位与设备档位
 
@@ -12,7 +12,7 @@ JNI 的 `l0`、`l1`、`l2`、`full` 分别直接转发 Core 的同名预设，�
 
 ### 1.1 与 Core 相同的模块对照
 
-下表的层级、一级 feature、二级 feature 和能力说明与 [Core 对照表](Readme.md) 第 1.2 节相同。`L0`、`L1`、`L2 / Full` 转发同名预设；`cockipt_device` 是 JNI 专用列。`Yes` 表示该档直接或间接启用该行 feature；`—` 表示没有启用该 feature。
+下表的层级、一级 feature、二级 feature 和能力说明与 [Core 对照表](Rust编译特性与功能裁剪.md) 第 1.2 节相同。`L0`、`L1`、`L2 / Full` 转发同名预设；`cockipt_device` 是 JNI 专用列。`Yes` 表示该档直接或间接启用该行 feature；`—` 表示没有启用该 feature。
 
 | 层级 / 模块 | 一级 feature | 二级 feature | 能力说明 | L0 | cockipt_device | L1 | L2 / Full |
 | --- | --- | --- | --- | :---: | :---: | :---: | :---: |
@@ -99,7 +99,7 @@ SQLite 变量、消息、配置和不依赖向量的管理操作仍可用。设�
 
 ## 2. 按配置构建 AAR
 
-编辑 [`android-build.conf`](../../../../crates/ffi/jni/scripts/android/android-build.conf)：
+编辑 [`android-build.conf`](../../../crates/ffi/jni/scripts/android/android-build.conf)：
 
 ```ini
 core_profile=cockipt_device

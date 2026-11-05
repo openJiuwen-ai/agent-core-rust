@@ -220,7 +220,7 @@ references and positive / negative consumer compilation. Update
 use `ANDROID_PROFILE_BEGIN:cockipt_device`, `:l1`, `:l2`, `:workflow`,
 `:a2a_remote` or `:controller_agent` with `ANDROID_PROFILE_END`.
 `cockipt_device` is non-linear and reads its exact Java membership from
-`java-api-cockipt-device.tsv`; add every new Java class that profile needs there. See the [JNI feature guide](../../../docs/en/2.开发指南/编译特性与功能裁剪/JNI编译特性与功能裁剪.md)
+`java-api-cockipt-device.tsv`; add every new Java class that profile needs there. See the [JNI feature guide](../../../docs/architecture/rust编译特性与功能裁剪/en/JNI编译特性与功能裁剪.md)
 for the complete capability matrix, configuration and migration rules.
 
 Prerequisites for the Android track: an Android NDK (r28 or newer; r28 aligns

@@ -27,6 +27,7 @@ jiuwen agent core rust 是agent core的rust版本，提供AI Agent开发、运�
 | `tests/e2e` | 独立的迁移测试 crate `openjiuwen-tests` |
 | `plugins/` | 外部插件 crate（context、tool search、memory） |
 | `scripts/ci` | feature、体积、L0、NAPI 和交叉编译门禁 |
+| `docs/architecture` | 架构约束与按 feature 编译权威说明 |
 | `docs/api/tools` | API 文档坐标重定位和校验工具 |
 | `.claude/rules` | Claude Code 规则入口 |
 
@@ -34,6 +35,18 @@ jiuwen agent core rust 是agent core的rust版本，提供AI Agent开发、运�
 
 涉及 `crates/core/src` 架构的修改，必须阅读并遵守唯一权威文档 [core 架构约束](docs/architecture/ARCHITECTURE.zh.md)。
 
+## Feature / 按档编译约束
+
+涉及 Cargo feature、预设档位（`l0` / `l1` / `l2` / `full`）、JNI/Android 档位或按 feature 裁剪构建时，必须阅读并遵守权威说明 [Rust 编译特性与功能裁剪](docs/architecture/rust编译特性与功能裁剪/Rust编译特性与功能裁剪.md)（[English](docs/architecture/rust编译特性与功能裁剪/en/Rust编译特性与功能裁剪.md)；JNI 专篇见 [JNI 编译特性与功能裁剪](docs/architecture/rust编译特性与功能裁剪/JNI编译特性与功能裁剪.md)）。
+
+可执行约束：
+
+- feature 拓扑须与模块分层同向；新增、重命名、拆分或删除 feature / 档位前，先核对架构文档与 feature 门禁，再改 `Cargo.toml` 与 `#[cfg]`。
+- 不得在未更新权威矩阵的情况下，凭调用方便擅自扩大某档能力，或让「裁剪档」实际带入被排除依赖（含传递依赖）。
+- Core 预设以 `crates/core/Cargo.toml` 为准；JNI `l0/l1/l2/full` 只转发同名 Core 预设。设备组合 `cockipt_device` 仅存在于 JNI，不新增或改写 Core 预设。
+- 改动公开 feature 名称、默认 feature 或档位语义时，视为兼容性变更：同步 Python/JNI/NAPI/C ABI、Android Java API 裁剪清单（含 `ANDROID_PROFILE_*` / allowlist）、中英文本文档，以及 `scripts/ci` 相关检查。
+- 绑定侧裁剪须与 Rust `cfg` 边界一致；只改一边（只改 Java region、只改 JNI 模块注册、或只改 core feature）不算完成。
+- 验证至少覆盖受影响档位的 `cargo check` / `cargo tree`（必要时 `--no-default-features --features <profile>`）；Android 档位变更同步跑 profile / Java API 校验脚本。
 
 ## API 约定
 ### 公开范围
@@ -84,6 +97,7 @@ jiuwen agent core rust 是agent core的rust版本，提供AI Agent开发、运�
 ### 存放与组织
 
 - 项目文档集中维护在 docs/；中文用户指南、功能说明和接入教程放在 docs/zh/ 的对应主题目录；英文文档放在 docs/en/。
+- 架构与按 feature 编译类权威说明放在 `docs/architecture/`（如 [ARCHITECTURE.zh.md](docs/architecture/ARCHITECTURE.zh.md)、[Rust 编译特性与功能裁剪](docs/architecture/rust编译特性与功能裁剪/Rust编译特性与功能裁剪.md)），不要再在 `docs/zh` / `docs/en` 开发指南下维护副本。
 - docs/zh/2.开发指南/API文档 和 docs/en/2.开发指南/API文档 目录存放API接口文档，不得在其他的地方重新的存放接口文档；
 - API 文档按“语言/绑定 → 模块 → 接口页”归档，跨语言主题分别维护并互相链接；目录、命名和导航要求遵循 [API 文档维护规则](docs/zh/2.开发指南/API文档/Readme.md#5-文档维护)。
 - 优先更新已有文档，避免为同一主题新增重复说明，不为每次代码修改创建过程记录或总结文档。

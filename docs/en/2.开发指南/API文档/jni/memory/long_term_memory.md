@@ -20,7 +20,7 @@ Device and standard profiles can inject a host callback with
 `JniEmbeddingProvider.register(providerId, dimension, callback)` and
 `Builder.hostEmbedding(providerId)`; `host_embedding` and network `embedding` are mutually exclusive.
 SQLite variables, messages and operations without vectors remain available; see
-the search semantics below and the [JNI profile guide](../../../编译特性与功能裁剪/JNI编译特性与功能裁剪.md).
+the search semantics below and the [JNI profile guide](../../../../architecture/rust编译特性与功能裁剪/en/JNI编译特性与功能裁剪.md).
 
 ## Instance methods and native operations
 

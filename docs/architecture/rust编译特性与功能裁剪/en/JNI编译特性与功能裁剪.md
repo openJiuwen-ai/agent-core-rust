@@ -1,6 +1,6 @@
 # JNI Compilation Features and Capability Trimming
 
-[Core feature guide](Readme.md) · [简体中文](../../../zh/2.开发指南/编译特性与功能裁剪/JNI编译特性与功能裁剪.md)
+[Core feature guide](Rust编译特性与功能裁剪.md) · [简体中文](../JNI编译特性与功能裁剪.md)
 
 This guide explains how Java / Android builds trim Rust Core, JNI bridges, and the Java API in an AAR together. Core presets are defined in [`crates/core/Cargo.toml`](../../../../crates/core/Cargo.toml); JNI forwarding and the device combination are defined in [`crates/ffi/jni/Cargo.toml`](../../../../crates/ffi/jni/Cargo.toml).
 
@@ -12,7 +12,7 @@ JNI `l0`, `l1`, `l2`, and `full` directly forward the matching Core presets and 
 
 ### 1.1 Module matrix aligned with Core
 
-The layer / feature columns match section 1.2 of the [Core matrix](Readme.md). `L0`, `L1`, and `L2 / Full` forward the same presets; `cockipt_device` is the JNI-only column.
+The layer / feature columns match section 1.2 of the [Core matrix](Rust编译特性与功能裁剪.md). `L0`, `L1`, and `L2 / Full` forward the same presets; `cockipt_device` is the JNI-only column.
 
 | Layer / module | First-level feature | Second-level feature | Capability | L0 | cockipt_device | L1 | L2 / Full |
 | --- | --- | --- | --- | :---: | :---: | :---: | :---: |

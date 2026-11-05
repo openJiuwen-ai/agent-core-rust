@@ -1,6 +1,6 @@
-# 编译特性与功能裁剪
+# Rust 编译特性与功能裁剪
 
-本文说明 `openjiuwen-core` 的 Cargo feature 划分、预设档位与主要依赖关系。[English](../../../en/2.开发指南/编译特性与功能裁剪/Readme.md)
+本文说明 `openjiuwen-core` 的 Cargo feature 划分、预设档位与主要依赖关系。[English](en/Rust编译特性与功能裁剪.md)
 
 ## 1. 一级、二级 feature 的划分
 

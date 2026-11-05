@@ -93,7 +93,7 @@ Android Java 模型客户端的 `java.net.http` 限制仍然适用，模型请�
 原“精简 JNI L1”改用 `cockipt_device`；需要内置 HTTP embedding 时改用标准 `l1`，或继续用宿主回调。
 桌面默认 Full，Android 使用独立生成源码裁剪越档成员，Java 越档引用会在编译期失败。
 同一应用只依赖一套档位 AAR，切换后重新编译。详细矩阵、配置规则与边界维护见
-[JNI 编译特性与功能裁剪](../../../docs/zh/2.开发指南/编译特性与功能裁剪/JNI编译特性与功能裁剪.md)。
+[JNI 编译特性与功能裁剪](../../../docs/architecture/rust编译特性与功能裁剪/JNI编译特性与功能裁剪.md)。
 
 在仓库根目录使用 Bash（Windows 使用 Git Bash），需要 NDK r28+、Rust Android target、
 JDK 21、Maven 和 `file/readelf/nm`。例如设备配置：
