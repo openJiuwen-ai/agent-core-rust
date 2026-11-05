@@ -19,7 +19,7 @@ import javax.tools.ToolProvider;
 /** Android Java 档位源码筛选和产物校验工具，仅依赖构建已有的 JDK 21。 */
 class JavaApiProfiles {
     private static final Pattern BEGIN = Pattern.compile(
-            "// ANDROID_PROFILE_BEGIN:(cockipt_device|device_multi_agent|l1|l2|workflow|a2a_remote|controller_agent)");
+            "// ANDROID_PROFILE_BEGIN:(cockipt_device|l1|l2|workflow|a2a_remote|controller_agent)");
     private static final Pattern IMPORT = Pattern.compile("import (com\\.openjiuwen\\.[\\w.]+);");
     private static final Pattern CLASS_REFERENCE = Pattern.compile("com/openjiuwen/[\\w$/]+");
 
@@ -51,7 +51,8 @@ class JavaApiProfiles {
 
     private static Profile activeProfile(
             String name, int level, Map<String, Integer> tiers, Path crate) throws IOException {
-        if (!name.equals("device_multi_agent")) {
+        // cockipt_device 是非线性档位：成员由 allowlist 精确给出，不能按 L0⊂…⊂L2 阶梯展开。
+        if (!name.equals("cockipt_device")) {
             Set<String> included = new TreeSet<>();
             tiers.forEach((path, required) -> {
                 if (required <= level) included.add(path);
@@ -59,20 +60,20 @@ class JavaApiProfiles {
             return new Profile(name, level, included);
         }
         Set<String> included = new TreeSet<>();
-        Path allowlist = crate.resolve("scripts/android/java-api-device-multi-agent.tsv");
+        Path allowlist = crate.resolve("scripts/android/java-api-cockipt-device.tsv");
         for (String line : Files.readAllLines(allowlist)) {
             String path = line.strip();
             if (path.isEmpty() || path.startsWith("#")) continue;
             if (!path.startsWith("com/openjiuwen/") || !path.endsWith(".java")
                     || path.contains("..")) {
-                throw new IllegalArgumentException("Invalid device_multi_agent entry: " + line);
+                throw new IllegalArgumentException("Invalid cockipt_device entry: " + line);
             }
             if (!tiers.containsKey(path)) {
                 throw new IllegalArgumentException(
-                        "device_multi_agent entry not in java-api-tiers.tsv: " + path);
+                        "cockipt_device entry not in java-api-tiers.tsv: " + path);
             }
             if (!included.add(path)) {
-                throw new IllegalArgumentException("Duplicate device_multi_agent entry: " + path);
+                throw new IllegalArgumentException("Duplicate cockipt_device entry: " + path);
             }
         }
         return new Profile(name, level, included);
@@ -81,47 +82,39 @@ class JavaApiProfiles {
     private static int level(String profile) {
         return switch (profile) {
             case "l0" -> 0;
-            // 当前能力集合满足 L0 ⊂ 设备档 ⊂ 标准 L1 ⊂ L2/Full。
-            // 序号只供 Java 源码最低能力边界比较。设备档不启用 memory-external，标准 L1 启用。
+            // cockipt_device 在 java-api-tiers.tsv 中仍作「设备面」最低档标记（序号 1）；
+            // 其完整成员集合改由 allowlist 给出，不再表示 L0 ⊂ 设备 ⊂ L1。
             case "cockipt_device" -> 1;
             case "l1" -> 2;
-            // device_multi_agent 是非线性档位：包含 cockipt_device 面与 L2 的
-            // multi-agent / duplex 本地执行面，排除标准 L1 的 A2A / embedding
-            // 以及 DashScope / InferenceAffinity。成员由 allowlist 精确给出；
-            // 序号 3 只用于 region 标记与 probe 的能力判断。
-            case "l2", "full", "device_multi_agent" -> 3;
+            case "l2", "full" -> 3;
             // 正交能力标记：L2/Full 包含，L1 及以下不包含。
             case "workflow", "a2a_remote", "controller_agent" -> 3;
             default -> throw new IllegalArgumentException("Unknown core profile: " + profile);
         };
     }
 
-    /** 一个档位的成员集合：现有档位按 tier 阶梯展开，device_multi_agent 用 allowlist。 */
+    /** 一个档位的成员集合：标准档位按 tier 阶梯展开，cockipt_device 用 allowlist。 */
     private record Profile(String name, int level, Set<String> included) {
         boolean includes(String path) {
             return included.contains(path);
         }
 
-        boolean isDeviceMultiAgent() {
-            return name.equals("device_multi_agent");
+        boolean isCockiptDevice() {
+            return name.equals("cockipt_device");
         }
 
         boolean supportsL2() {
-            return level >= 3 && !isDeviceMultiAgent();
+            return level >= 3 && !isCockiptDevice();
         }
 
         /**
          * 源码内 `ANDROID_PROFILE_BEGIN:<region>` 的裁剪判断。
-         * device_multi_agent 包含 L2 的 duplex/multi-agent 与 cockipt_device 面，
+         * cockipt_device 包含设备面与 L2 的 duplex/multi-agent 区域，
          * 但排除标准 L1（embedding/reranker）、A2A、workflow 与 controller_agent。
          */
         boolean regionAllowed(String region) {
-            if (isDeviceMultiAgent()) {
-                // 设备档 = cockipt_device + L2 duplex/multi-agent；不含标准 L1 的
-                // embedding/reranker、A2A、workflow 与 controller_agent。
-                return region.equals("cockipt_device")
-                        || region.equals("device_multi_agent")
-                        || region.equals("l2");
+            if (isCockiptDevice()) {
+                return region.equals("cockipt_device") || region.equals("l2");
             }
             return JavaApiProfiles.level(region) <= level;
         }
@@ -231,14 +224,14 @@ class JavaApiProfiles {
             throw new IllegalStateException("Missing AAR classes: " + missing);
         }
         // 从外部调用方视角验证：只用最终 classes.jar，既检查支持接口能编译，也检查越档调用必须失败。
-        boolean device = profile.isDeviceMultiAgent();
+        boolean device = profile.isCockiptDevice();
         boolean l2 = profile.supportsL2();
         boolean deviceOrL2 = device || l2;
         boolean l1Plus = profile.level() >= 2 && !device;
         boolean memoryOrMcp = profile.level() >= 1 || device;
         Path probes = output.resolve("consumer-check");
         Files.createDirectories(probes);
-        // cockipt_device 有长期记忆与宿主 embedding，但不含 MCP；MCP 从 device_multi_agent / 标准 L1 起。
+        // cockipt_device（经 duplex_local）与标准 L1+ 提供 MCP；宿主 embedding 在设备档可用。
         boolean mcp = device || l1Plus;
         probe(probes, jar, "ReAct", "Object x = com.openjiuwen.core.singleagent.ReActAgent.class; com.openjiuwen.core.runner.Runner.release(\"s\");", true);
         probe(probes, jar, "Memory", "Object x = com.openjiuwen.core.memory.LongTermMemory.class;", memoryOrMcp);

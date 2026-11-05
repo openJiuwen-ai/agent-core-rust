@@ -22,10 +22,10 @@ There are currently 54 declared features. First-level and second-level describe 
 This table applies to **Rust core built on its own with default features disabled**. `Yes` means the feature on that row is enabled directly or transitively by the tier. When a second-level feature is listed, that is the feature being checked; the first-level column only identifies its group. `—` means the feature is not enabled, which does not necessarily remove its entire module.
 
 JNI/AAR `l0/l1/l2/full` directly forward the matching Core presets. The trimmed
-device combination is JNI-only `cockipt_device` (SQLite / long-term memory, no MCP),
+device combination is JNI-only `cockipt_device` (SQLite / long-term memory /
+`multi_agent` + `duplex_local`, which brings MCP; no A2A / `memory-external`),
 excluding Redis and HTTP embedding/reranker backends. Host Embedding callbacks are
-available on the device profiles. `device_multi_agent` adds MCP, external memory,
-`multi_agent` + `duplex_local` on top of `cockipt_device` and excludes A2A.
+available on the device profile.
 See [JNI compilation features and capability trimming](JNI编译特性与功能裁剪.md)
 for configuration, Java API boundaries and migration. Core presets remain unchanged.
 
