@@ -52,8 +52,8 @@ public class ResourceMgr {
     private final ConcurrentHashMap<String, WorkflowHolder> workflowRegistry = new ConcurrentHashMap<>();
     // ANDROID_PROFILE_END
 
-    // Android L0 源码不包含 MCP 类型；L1 及以上才生成 MCP 装配状态。
-    // ANDROID_PROFILE_BEGIN:l1
+    // Android L0 源码不包含 MCP 类型；cockipt_device / L1 及以上才生成 MCP 装配状态。
+    // ANDROID_PROFILE_BEGIN:cockipt_device
     /** MCP server registrations keyed by serverId, holding the live client and discovered tools. */
     private final ConcurrentHashMap<String, McpServerResource> mcpServerResources = new ConcurrentHashMap<>();
 
@@ -146,8 +146,8 @@ public class ResourceMgr {
      * {@code AsyncMcpTool} can attach.
      */
     private void sinkToolInstanceToRust(Tool tool, String tag) {
-        // L1 起支持 MCP 原生工具；L0 仍将普通 Java Tool 作为 callback 工具注册。
-        // ANDROID_PROFILE_BEGIN:l1
+        // cockipt_device / L1 起支持 MCP 原生工具；L0 仍将普通 Java Tool 作为 callback 工具注册。
+        // ANDROID_PROFILE_BEGIN:cockipt_device
         if (tool instanceof McpTool mcpTool
                 && mcpTool.getMcpClient() instanceof com.openjiuwen.jni.JniMcpClient) {
             return;
@@ -163,8 +163,8 @@ public class ResourceMgr {
         }
     }
 
-    // Android L0 的 ResourceMgr 不依赖 MCP JNI 桥接类。
-    // ANDROID_PROFILE_BEGIN:l1
+    // Android L0 的 ResourceMgr 不依赖 MCP JNI 桥接类；cockipt_device 起启用。
+    // ANDROID_PROFILE_BEGIN:cockipt_device
     /**
      * Register discovered MCP tool cards as native Rust {@code McpTool}
      * instances sharing the live {@link com.openjiuwen.jni.JniMcpClient} handle.
@@ -505,8 +505,8 @@ public class ResourceMgr {
 
     // ANDROID_PROFILE_END
 
-    // Android L0 不暴露 MCP 工具查询 API。
-    // ANDROID_PROFILE_BEGIN:l1
+    // Android L0 不暴露 MCP 工具查询 API；cockipt_device 起启用。
+    // ANDROID_PROFILE_BEGIN:cockipt_device
     // ========== MCP tool lookup ==========
 
     /**
@@ -580,8 +580,8 @@ public class ResourceMgr {
         return removed;
     }
 
-    // MCP 服务端注册及生命周期属于 L1 及以上档位。
-    // ANDROID_PROFILE_BEGIN:l1
+    // MCP 服务端注册及生命周期属于 cockipt_device / L1 及以上档位。
+    // ANDROID_PROFILE_BEGIN:cockipt_device
     /**
      * Add an MCP server and discover its tools.
      * <p>Mirrors agent-core-java's {@code addMcpServer}; sinks to Rust in Phase 3d.

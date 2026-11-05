@@ -118,8 +118,8 @@ public final class JniRunner {
      */
     public static native String nativeAddCallbackTool(JniToolCallback callback, String toolCardJson, String tag);
 
-    // MCP 装配单独注册到标准 L1/L2/Full 的桥接类，设备档和 L0 不声明此入口。
-    // ANDROID_PROFILE_BEGIN:l1
+    // MCP 装配：cockipt_device / 标准 L1+ 声明此入口；L0 不包含。
+    // ANDROID_PROFILE_BEGIN:cockipt_device
     /**
      * Register MCP tool cards as native Rust {@code McpTool} instances sharing
      * the live {@code JniMcpClient} handle (enables rust {@code AsyncMcpTool}).

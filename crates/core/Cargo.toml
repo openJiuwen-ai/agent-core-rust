@@ -266,7 +266,7 @@ react_agent = ["operator", "global_resource_registry"]
 controller_agent = ["controller"]
 # duplex_local（2026-11-05 拆出）：duplex 的**本地执行面**——`DuplexReActAgent`、
 # controller、duplex turns、本地 delegation 与进程内 P2P。本刀**不含远程 A2A 委托**，
-# 供 `device_multi_agent` 档在无 `a2a_client` 的前提下获得 duplex 能力。
+# 供 JNI `cockipt_device` 档在无 `a2a_client` 的前提下获得 duplex 能力。
 duplex_local = ["react_agent", "controller", "tools-mcp"]
 # duplex_agent（P5 起为**整刀**；旧名 `duplex` 已删，§3.1 注③）。
 # 本刀门控：`lib.rs` 的 `pub mod duplexagent;`（P5 落，此前是**半刀**——E 批
