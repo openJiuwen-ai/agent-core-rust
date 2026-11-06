@@ -50,12 +50,30 @@ fn durable_model_error_message(error: &BaseError) -> String {
     {
         Some(status) => format!(": HTTP {status}"),
         None => match error.message() {
-            "LLM transport failed" => ": connection or timeout error".into(),
+            // 传输层失败的文字是写死的，但超时与拒连是两种残局：超时说明请求
+            // 预算不够，拒连说明端点不可达。分类是模型客户端自定的固定串，带上
+            // 才能在现场分清。
+            "LLM transport failed" => match error
+                .params()
+                .get("transport_kind")
+                .and_then(serde_json::Value::as_str)
+            {
+                Some(kind) => format!(": connection or timeout error ({kind})"),
+                None => ": connection or timeout error".into(),
+            },
             "No choices in LLM response" => ": response contains no choices".into(),
             "No message in LLM response choice" => ": response contains no message".into(),
             message if message.starts_with("Failed to parse LLM response:") => {
                 ": invalid JSON response".into()
             }
+            // 预算裁剪与流投递的失败文案是我们自己写死的固定串（不含 provider
+            // 文本），丢掉就只剩 `model request failed (120004)`，分不清是上下文
+            // 超预算、无法裁剪，还是流写不进去。
+            message @ ("invalid request token budget"
+            | "protected context and output reserve exceed token budget"
+            | "cannot compact incomplete tool exchange"
+            | "durable text reset failed"
+            | "durable text delivery failed") => format!(": {message}"),
             _ => String::new(),
         },
     };
@@ -932,6 +950,7 @@ impl ReActAgent {
                 model_client: self.config.model_client_config.clone(),
                 ..Default::default()
             },
+            self.config.tool_output_retention,
         )
         .await
     }
@@ -2358,6 +2377,57 @@ mod tests {
         assert_eq!(
             super::durable_model_error_message(&unknown),
             "model request failed (181002)"
+        );
+    }
+
+    /// 预算裁剪与流投递的失败只报错误码时，宿主分不清是上下文超预算、
+    /// 无法裁剪，还是流写不进去——这几条固定文案必须带出来。
+    #[test]
+    fn durable_model_errors_keep_own_budget_and_stream_reasons() {
+        use crate::common::exception::{build_error, StatusCode};
+        let overflow = build_error(
+            StatusCode::AgentPromptParamError,
+            "protected context and output reserve exceed token budget",
+        );
+        assert_eq!(
+            super::durable_model_error_message(&overflow),
+            "model request failed (120004): protected context and output reserve exceed token budget"
+        );
+        let delivery = build_error(
+            StatusCode::AgentPromptParamError,
+            "durable text delivery failed",
+        );
+        assert_eq!(
+            super::durable_model_error_message(&delivery),
+            "model request failed (120004): durable text delivery failed"
+        );
+        // 白名单之外的自定义文案仍丢弃，避免把任意文本带进浏览器可见的检查点。
+        let other = build_error(StatusCode::AgentPromptParamError, "api_key=secret");
+        assert_eq!(
+            super::durable_model_error_message(&other),
+            "model request failed (120004)"
+        );
+    }
+
+    /// 传输层失败在界面上只剩一句 `connection or timeout error`：超时说明请求
+    /// 预算给少了，拒连说明端点不可达，两种残局修法不同。分类必须带出来。
+    #[test]
+    fn durable_model_errors_name_the_transport_failure_kind() {
+        use crate::common::exception::{build_error, build_error_with_params, StatusCode};
+        let timeout = build_error_with_params(
+            StatusCode::ModelCallFailed,
+            "LLM transport failed",
+            std::collections::HashMap::from([("transport_kind".into(), serde_json::json!("timeout"))]),
+        );
+        assert_eq!(
+            super::durable_model_error_message(&timeout),
+            "model request failed (181002): connection or timeout error (timeout)"
+        );
+        // 没有分类的传输错误（老快照、其它客户端）文案保持原样。
+        let agnostic = build_error(StatusCode::ModelCallFailed, "LLM transport failed");
+        assert_eq!(
+            super::durable_model_error_message(&agnostic),
+            "model request failed (181002): connection or timeout error"
         );
     }
     use super::*;

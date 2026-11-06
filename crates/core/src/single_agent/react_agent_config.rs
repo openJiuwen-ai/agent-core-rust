@@ -49,6 +49,13 @@ pub struct ReActAgentConfig {
     /// The ReActAgent forwards these to `ContextEngine::set_processor_specs`.
     #[serde(default)]
     pub context_processors: Vec<ProcessorSpec>,
+    /// 工具输出的滚动窗口：`Some(n)` 时，上下文超过自动压缩阈值后最多保留最近
+    /// `n` 条工具输出原文，更早的压成预览 + 归档句柄。实际保留几条由**字节水位**
+    /// 决定（滚动后须落回 `context_tokens` 的 4/5 以内），`n` 只是条数上限。
+    /// `None`（默认）不启用，单 Agent 行为不变。长任务单轮里工具输出占大头时由
+    /// 调用方开启。
+    #[serde(default)]
+    pub tool_output_retention: Option<usize>,
     #[serde(default)]
     pub workspace: Option<serde_json::Value>,
 }
@@ -80,6 +87,7 @@ impl ReActAgentConfig {
             sys_operation_id: None,
             context_engine_config: ContextEngineConfig::default(),
             context_processors: Vec::new(),
+            tool_output_retention: None,
             workspace: None,
         }
     }

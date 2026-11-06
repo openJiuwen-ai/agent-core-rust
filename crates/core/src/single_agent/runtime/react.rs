@@ -68,7 +68,11 @@ impl Default for ReactRuntimeConfig {
             max_model_retries: 2,
             lease_ttl: Duration::from_secs(30),
             budget: RequestBudget {
-                context_tokens: 128000,
+                // 对齐 Python 的 `DEFAULT_CONTEXT_MAX_TOKENS`（`ref/openjiuwen/core/
+                // context_engine/context/context_utils.py:20`）：模型名解析不出窗口时
+                // 的兜底值。与 `ByteTokenCounter` 的「码点数 / 3」合起来，才是同一个
+                // 水位——单改一侧不成立。
+                context_tokens: 200000,
                 output_tokens: 4096,
                 counter: Arc::new(super::budget::ByteTokenCounter),
             },
@@ -410,6 +414,13 @@ impl ReactRuntime {
             }
             if s.react.as_ref().unwrap().iteration >= self.config.max_iterations {
                 s.state = RunState::Failed;
+                // 与其它失败出口一致：原因写进 `react.output`。宿主只读这一处，
+                // 空着就只剩一个「Failed」，分不清是迭代耗尽还是别的原因。
+                s.react.as_mut().unwrap().output = Some(serde_json::json!({"error":{
+                    "kind":"Provider",
+                    "message":format!("iteration limit reached ({})", self.config.max_iterations),
+                    "retriable":false
+                }}));
                 self.save(store.as_ref(), &mut s, "iteration_limit")?;
                 return Ok(s);
             }
@@ -541,6 +552,15 @@ impl ReactRuntime {
                 {
                     s.react.as_mut().unwrap().model_retries += 1;
                     let retry = s.react.as_ref().unwrap().model_retries;
+                    // 只记错误码：错误的原文偶尔夹带 provider 文本，界面上是
+                    // 白名单过滤过的，日志里也不该出现。
+                    log::warn!(
+                        target: "openjiuwen.transport",
+                        "LLM call retriable: kind={:?} retry={}/{}",
+                        error.kind,
+                        retry,
+                        self.config.max_model_retries
+                    );
                     s.state = RunState::Queued;
                     self.save(store.as_ref(), &mut s, "model_retry_queued")?;
                     let delay = Duration::from_millis(250 * (1_u64 << retry.min(4)));
@@ -548,6 +568,15 @@ impl ReactRuntime {
                     continue;
                 }
                 Some(Err(error)) => {
+                    // 收口这一行是「这一轮到底为什么停」的唯一结论：重试用尽
+                    // 还是不可重试，对应完全不同的处置。
+                    log::error!(
+                        target: "openjiuwen.transport",
+                        "LLM call failed: kind={:?} retries={} retriable={}",
+                        error.kind,
+                        s.react.as_ref().map_or(0, |r| r.model_retries),
+                        error.retriable
+                    );
                     s.state = RunState::Failed;
                     s.react.as_mut().unwrap().output = Some(serde_json::json!({"error":error}));
                     self.save(store.as_ref(), &mut s, "model_failed")?;

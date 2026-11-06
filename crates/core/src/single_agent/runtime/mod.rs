@@ -143,6 +143,74 @@ fn default_interaction_kind() -> String {
     "tool_approval".into()
 }
 
+/// 一次调用作用在什么对象上：路径、命令或任务号。
+///
+/// 只有规模不够用——「读了 87 次文件」既可能是 20 个文件各读几遍，也可能是
+/// 同一个文件读了 87 遍。参数里的正文（`content` / `text` 之类）一律不取：
+/// 那里有文件内容与用户数据，日志与压缩提示词都不该承载它们。
+///
+/// 路径的识别信息在尾部（文件名），命令也一样——成员轮的 shell 几乎都是
+/// `cd <会话目录> && 真正的命令`，取头部只剩一截谁都不关心的前缀。
+pub(crate) fn tool_target(arguments: &str) -> String {
+    const TAIL_KEYS: [&str; 5] = ["path", "file_path", "filepath", "command", "cmd"];
+    const HEAD_KEYS: [&str; 1] = ["task_id"];
+    const MAX_CHARS: usize = 80;
+    let Ok(Value::Object(map)) = serde_json::from_str::<Value>(arguments) else {
+        return "-".into();
+    };
+    // 批量读一次作用在多个目标上：只记前两个与总数，否则一串路径会把
+    // 80 字符的预算全吃掉，反而看不出这次调用到底读了什么。
+    if let Some(Value::Array(items)) = map.get("files") {
+        let names: Vec<String> = items
+            .iter()
+            .filter_map(Value::as_str)
+            .map(|text| {
+                let flat = text.replace('\n', " ");
+                let count = flat.chars().count();
+                let keep = MAX_CHARS / 2;
+                if count <= keep {
+                    flat
+                } else {
+                    "…".to_string() + &flat.chars().skip(count - keep).collect::<String>()
+                }
+            })
+            .collect();
+        if !names.is_empty() {
+            let shown: Vec<&str> = names.iter().take(2).map(String::as_str).collect();
+            let more = names.len().saturating_sub(shown.len());
+            return format!(
+                "{} files: {}{}",
+                names.len(),
+                shown.join(", "),
+                if more > 0 {
+                    format!(" +{more} more")
+                } else {
+                    String::new()
+                }
+            );
+        }
+    }
+    for (keys, from_tail) in [
+        (HEAD_KEYS.as_slice(), false),
+        (TAIL_KEYS.as_slice(), true),
+    ] {
+        for key in keys {
+            if let Some(Value::String(text)) = map.get(*key) {
+                let flat = text.replace('\n', " ");
+                let count = flat.chars().count();
+                return if count <= MAX_CHARS {
+                    flat
+                } else if from_tail {
+                    "…".to_string() + &flat.chars().skip(count - MAX_CHARS).collect::<String>()
+                } else {
+                    flat.chars().take(MAX_CHARS).collect::<String>() + "…"
+                };
+            }
+        }
+    }
+    "-".into()
+}
+
 #[derive(Clone, Debug, Default, Serialize, Deserialize, PartialEq, Eq)]
 pub enum InteractionAction {
     #[default]
@@ -371,9 +439,35 @@ impl ContextualTool for CoreToolAdapter {
         self.0.card().name()
     }
     async fn invoke(&self, ctx: &ToolExecutionContext, args: Value) -> Result<Value> {
+        // 工具的真实失败原因（参数不合法、任务 id 不存在、权限不够……）是
+        // 模型自我纠正的唯一线索，也是宿主排查的唯一线索；只回一句
+        // 「tool execution failed」会让调用方既改不了也查不到。
         self.0
             .invoke_with_context(ctx, args)
             .await
-            .map_err(|_| RuntimeError::new(ErrorKind::Tool, "tool execution failed"))
+            .map_err(|error| RuntimeError::new(ErrorKind::Tool, error.message()))
+    }
+}
+
+#[cfg(test)]
+mod tool_target_tests {
+    use super::tool_target;
+
+    #[test]
+    fn batch_reads_name_the_targets_they_touched() {
+        let args = r#"{"files":["/a/b/one.txt","/a/b/two.txt","/a/b/three.txt"]}"#;
+        assert_eq!(
+            tool_target(args),
+            "3 files: /a/b/one.txt, /a/b/two.txt +1 more"
+        );
+    }
+
+    #[test]
+    fn long_paths_keep_their_tail() {
+        let path = format!("/home/someone/chats/chat-1793/{}", "x".repeat(120));
+        let args = serde_json::json!({ "path": path }).to_string();
+        let target = tool_target(&args);
+        assert!(target.starts_with('…'), "{target}");
+        assert!(target.ends_with(&"x".repeat(80)), "{target}");
     }
 }
