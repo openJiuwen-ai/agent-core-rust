@@ -470,6 +470,20 @@ const RETRY_AFTER_CAP_SECS: u64 = 120;
 /// short transport curve cannot burn the budget against a multi-minute window.
 const RATE_LIMIT_FALLBACK_MAX: u32 = 5;
 
+/// T0020／A′-1：**传输层错误的重试次数上限**（不含首次尝试）。
+///
+/// 与 `max_retries` 分开计：传输错误在这里拿 3 次尝试（1+2），不是 11 次。
+/// 传输错误的每次失败都可能耗满请求超时（默认 360s），按上限算是 18 分钟，
+/// 稳稳落在 runner 的 7200s 墙钟内；而 `max_retries=10` 的 66 分钟会被墙钟
+/// 直接判成 AF，连工作区里已有的补丁都一起丢掉。
+const TRANSPORT_RETRY_MAX: u32 = 2;
+
+/// 传输错误还能不能再试一次：全局尝试不超 `max_retries`，且传输重试不超
+/// `TRANSPORT_RETRY_MAX`（首发 1 次 + 重试 2 次 = 最多 3 次尝试）。
+fn transport_retry_allowed(attempt: u32, max_retries: u32, transport_retries: u32) -> bool {
+    attempt < max_retries && transport_retries < TRANSPORT_RETRY_MAX
+}
+
 fn rate_limit_fallback_backoff_ms(fallback_index: u32) -> u64 {
     const LONG_BACKOFFS_MS: [u64; 3] = [30_000, 60_000, 120_000];
     LONG_BACKOFFS_MS[(fallback_index.saturating_sub(1) as usize).min(2)] + jitter_ms()
@@ -545,6 +559,9 @@ async fn request_with_retry<T>(
 ) -> Result<T, BaseError> {
     let mut attempt: u32 = 0;
     let mut rate_limit_fallbacks: u32 = 0;
+    // T0020／A′-1：传输层重试单独计数，不与 `attempt` 共用预算（见
+    // `TRANSPORT_RETRY_MAX`）。
+    let mut transport_retries: u32 = 0;
     loop {
         let request = request.try_clone().ok_or_else(|| {
             // A non-replayable request cannot succeed on a retry (its body is
@@ -622,8 +639,13 @@ async fn request_with_retry<T>(
             }
             Err(e) => {
                 let error = transport_error(e, runtime_diagnostics, operation);
-                if error_is_retriable(&error) && attempt < max_retries {
+                // T0020／A′-1：传输错误现在默认可重试，但只给独立的小预算
+                // （`TRANSPORT_RETRY_MAX`），不跟着 `max_retries` 放大。
+                if error_is_retriable(&error)
+                    && transport_retry_allowed(attempt, max_retries, transport_retries)
+                {
                     attempt += 1;
+                    transport_retries += 1;
                     tokio::time::sleep(Duration::from_millis(transport_backoff_ms(attempt))).await;
                     continue;
                 }
@@ -720,15 +742,32 @@ fn api_base_is_loopback(api_base: &str) -> bool {
     }
 }
 
+/// T0020／A′-1：传输层失败**默认可重试**。
+///
+/// 旧实现把可重试面收窄成 `is_timeout() || is_connect() || is_body()`，三者
+/// 之外（`is_decode`／`is_request` 等）一律 `retriable:false` —— 网关一次
+/// 半截响应或 502 就把整个 run 判死，而这类抖动正是重试能救回来的。
+///
+/// 新口径：只有**构造期错误**（`is_builder`：请求还没发出去，重试结果不会变）
+/// 保持不可重试；其余传输错误标 `retriable:true` 并带上 `transport` 标记，
+/// 由 [`request_with_retry`] 用**独立的小预算**（`TRANSPORT_RETRY_MAX`）约束，
+/// 不吃主模型的 `max_retries`——否则 10 次 × 请求超时 360s ≈ 66 分钟，会撞死
+/// runner 的 7200s 墙钟。
 fn provider_transport_error(error: &reqwest::Error) -> BaseError {
     crate::common::exception::build_error_with_params(
         StatusCode::ModelCallFailed,
         "LLM transport failed",
-        std::collections::HashMap::from([(
-            "retriable".into(),
-            serde_json::json!(error.is_timeout() || error.is_connect() || error.is_body()),
-        )]),
+        transport_error_params(error.is_builder()),
     )
+}
+
+/// [`provider_transport_error`] 的参数面，抽成纯函数以便单测（`reqwest::Error`
+/// 没法直接构造）。
+fn transport_error_params(is_builder: bool) -> std::collections::HashMap<String, serde_json::Value> {
+    std::collections::HashMap::from([
+        ("retriable".into(), serde_json::json!(!is_builder)),
+        ("transport".into(), serde_json::json!(true)),
+    ])
 }
 
 fn transport_error(error: reqwest::Error, runtime: bool, operation: &str) -> BaseError {
@@ -1302,6 +1341,36 @@ mod tests {
 #[cfg(test)]
 mod coding_provider_errors {
     use super::*;
+
+    /// T0020／A′-1：传输错误默认可重试，只有构造期错误保持终局。
+    #[test]
+    fn transport_errors_are_retriable_unless_the_request_never_left() {
+        let retriable = |is_builder| {
+            transport_error_params(is_builder)["retriable"]
+                .as_bool()
+                .unwrap()
+        };
+        assert!(retriable(false), "网关抖动必须可重试");
+        assert!(!retriable(true), "构造期错误重试结果不会变");
+        assert_eq!(
+            transport_error_params(false)["transport"],
+            serde_json::json!(true),
+            "传输错误必须带标记，才能拿独立预算"
+        );
+    }
+
+    /// T0020／A′-1：传输重试不跟随 `max_retries`（默认被映射成 10），
+    /// 最多 3 次尝试——否则 3+1 × 360s 会撞上 runner 的 7200s 墙钟。
+    #[test]
+    fn transport_retries_are_capped_independently_of_max_retries() {
+        assert!(transport_retry_allowed(0, 10, 0));
+        assert!(transport_retry_allowed(1, 10, 1));
+        assert!(
+            !transport_retry_allowed(2, 10, 2),
+            "第 3 次重试必须被独立预算挡住，即使 max_retries 还有余额"
+        );
+        assert!(!transport_retry_allowed(0, 0, 0), "全局预算更小时以全局为准");
+    }
 
     #[test]
     fn http_400_diagnostics_are_safe_and_only_generation_errors_retry() {
