@@ -51,7 +51,9 @@ use crate::controller::schema::event::{Event, EventType, InputEvent};
 use crate::duplexagent::async_tasks::api::mcp_async_task_progress_payload::McpAsyncTaskProgressPayload;
 use crate::duplexagent::async_tasks::api::mcp_async_task_prompt_config::McpAsyncTaskPromptConfig;
 use crate::duplexagent::async_tasks::api::mcp_async_task_result_sink::McpAsyncTaskResultSink;
+#[cfg(feature = "tools-mcp")]
 use crate::duplexagent::async_tasks::input::mcp_pending_input_resume_guard;
+#[cfg(feature = "tools-mcp")]
 use crate::duplexagent::async_tasks::progress::mcp_async_task_poll_failures;
 use crate::duplexagent::async_tasks::progress::mcp_async_task_progress_event_publisher as progress_publisher;
 use crate::duplexagent::async_tasks::runner::mcp_async_task_prompt_builder as prompt_builder;
@@ -576,6 +578,7 @@ impl McpAsyncTaskContext {
     /// agent can inform the user, then publishes via the sink
     /// (`stage=cancelled`). Mirrors Java `cancelled(String)`.
     pub async fn cancelled(self: &Arc<Self>, reason: Option<&str>) {
+        #[cfg(feature = "tools-mcp")]
         mcp_pending_input_resume_guard::discard_pending_input(self).await;
         let reason_text = match reason {
             Some(r) if !r.trim().is_empty() => r.to_string(),
@@ -770,6 +773,7 @@ impl McpAsyncTaskContext {
     /// [`mcp_async_task_poll_failures::resolve_message`] by upcasting
     /// `&BaseError` to `&dyn Error` at the (synchronous) call site.
     pub async fn fail(self: &Arc<Self>, error: Option<&BaseError>) {
+        #[cfg(feature = "tools-mcp")]
         mcp_pending_input_resume_guard::discard_pending_input(self).await;
         let delegated = self.is_delegated_mode().await;
         if delegated {
@@ -777,7 +781,12 @@ impl McpAsyncTaskContext {
             // call (no await holds the borrowed trait object).
             let dyn_err: Option<&(dyn Error + 'static)> =
                 error.map(|e| e as &(dyn Error + 'static));
+            #[cfg(feature = "tools-mcp")]
             let reason = mcp_async_task_poll_failures::resolve_message(dyn_err);
+            #[cfg(not(feature = "tools-mcp"))]
+            let reason = dyn_err
+                .map(|e| e.to_string())
+                .unwrap_or_else(|| "MCP async task failed".to_string());
             self.failed(Some(&reason)).await;
             return;
         }

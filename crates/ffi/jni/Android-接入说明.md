@@ -5,7 +5,7 @@
 | 产物 | 消费方 |
 |---|---|
 | `agent-core-rust-<version>.jar` | 桌面 / 服务器侧 Java agent |
-| `agent-core-rust-<version>-<profile>.aar` | Android 应用（arm64-v8a，minSdk 26），档位为 `l0/l1/l2/cockipt_device/full` |
+| `agent-core-rust-<version>-<profile>.aar` | Android 应用（arm64-v8a，minSdk 26），档位为 `l0/l1/l2/cockipt_device/cockipt_device_no_mcp/full` |
 
 桌面默认暴露 Full API；Android 根据配置同时裁剪 Rust JNI 与 Java API。已支持的接口保持相同的
 名称和行为，未启用的类与方法不会进入 AAR。本文前半（§1–§2）介绍 Android 接入与打包，
@@ -74,12 +74,13 @@ R.txt                                   空（本 AAR 无资源）
 
 ### 构建时选择 Core Feature 档位
 
-Android 构建读取 `scripts/android/android-build.conf`，通过 `core_profile` 同时选择 Core、JNI 注册和 AAR 中的 Java 类 / 方法。`l0/l1/l2/full` 直接转发 Rust Core 同名预设；`cockipt_device` 为 JNI 专用设备组合。
+Android 构建读取 `scripts/android/android-build.conf`，通过 `core_profile` 同时选择 Core、JNI 注册和 AAR 中的 Java 类 / 方法。`l0/l1/l2/full` 直接转发 Rust Core 同名预设；`cockipt_device` / `cockipt_device_no_mcp` 为 JNI 专用设备组合。
 
 | 档位 | 能力范围 |
 | --- | --- |
 | `l0` | ReAct、OpenAI 兼容模型、本地工具、上下文、基础 Session / Runner、SysOperation |
 | `cockipt_device` | L0 加自定义模型、SQLite、长期记忆、多智能体与 Duplex 本地执行面（`duplex_local` 带入 MCP）；排除 A2A、Workflow、ControllerAgent、外部记忆框架、Redis、HTTP embedding / reranker、DashScope 多模态、Inference Affinity、REST |
+| `cockipt_device_no_mcp` | `cockipt_device` 去掉 MCP：多智能体 + Duplex 本地核心（`duplex_core`）、本地函数工具、本地异步工具与合并播报；排除 MCP、A2A、Workflow、ControllerAgent、Redis、HTTP embedding / reranker、DashScope、Inference Affinity、REST |
 | `l1` | 转发 Core L1：扩展模型、MCP、REST、SQLite、Redis、HTTP embedding、长期记忆、外部记忆框架和 A2A 基础客户端 |
 | `l2` / `full` | 转发 Core 全量能力，增加 Controller、Duplex、Workflow、多智能体、A2A 服务端与远程流式挂载等 |
 
@@ -109,16 +110,18 @@ export ANDROID_NDK_HOME="<Android NDK 根目录>"
 sh crates/ffi/jni/scripts/android/assemble-aar.sh
 # -> crates/ffi/jni/target/android-dist/cockipt_device/agent-core-rust-<version>-cockipt_device.aar
 
-# 五档 Java API 验证；去掉 --java-only 则交叉编译并打包五档 AAR
+# 六档 Java API 验证；去掉 --java-only 则交叉编译并打包六档 AAR
 sh crates/ffi/jni/scripts/android/profile-matrix.sh --java-only
 ```
 
 `cargo_profile` 可选 `release` / `size`；`ANDROID_BUILD_CONFIG` 可指定其他配置文件。
 `--skip-native` 校验配置与 so 指纹，`--skip-java` 仍验证 Java 类集合、类型引用和消费方编译。
 新增或删除 Java 文件必须同步 `java-api-tiers.tsv`，共享成员使用
-`ANDROID_PROFILE_BEGIN:cockipt_device` / `:l1` / `:l2` / `:workflow` / `:a2a_remote` / `:controller_agent`
-与 `ANDROID_PROFILE_END` 标记能力边界。`cockipt_device` 是非线性档位，其精确 Java
-成员集合由 `java-api-cockipt-device.tsv` 维护；该档新增 Java 依赖时必须同步该文件。
+`ANDROID_PROFILE_BEGIN:cockipt_device` / `:l1` / `:l2` / `:workflow` / `:a2a_remote` / `:controller_agent` / `:mcp`
+与 `ANDROID_PROFILE_END` 标记能力边界。`cockipt_device` / `cockipt_device_no_mcp` 是非线性档位，其精确 Java
+成员集合分别由 `java-api-cockipt-device.tsv` / `java-api-cockipt-device-no-mcp.tsv` 维护；
+这些档新增 Java 依赖时必须同步对应文件。`cockipt_device_no_mcp` 使用 `duplex_core`
+（无 MCP），因此不链 `rmcp` / `reqwest-sdk`，也不注册 MCP JNI 方法。
 
 ---
 

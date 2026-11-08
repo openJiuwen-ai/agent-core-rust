@@ -36,6 +36,7 @@ use std::sync::Arc;
 
 use crate::common::exception::BaseError;
 use crate::context::context_engine::ContextEngine;
+#[cfg(feature = "tools-mcp")]
 use crate::duplexagent::async_tasks::rails::mcp_input_resp_rail::McpInputRespRail;
 use crate::duplexagent::base::{DuplexControllerConfig, RailRole, WorkerBgHistoryMode};
 use crate::duplexagent::delegation::in_flight_local_tool_interrupt_rail::InFlightLocalToolInterruptRail;
@@ -132,6 +133,7 @@ impl DuplexDelegationRails {
             }
             RailRole::None => {}
         }
+        #[cfg(feature = "tools-mcp")]
         if Self::mcp_gate(config) {
             agent
                 .auto_register_rail_shared(Self::for_mcp_input_resp())
@@ -183,6 +185,7 @@ impl DuplexDelegationRails {
 
     /// 1:1 static factory for the MCP input-resp rail (Path C) - mirrors Java
     /// `forMcpInputResp()`.
+    #[cfg(feature = "tools-mcp")]
     pub fn for_mcp_input_resp() -> Box<dyn AgentRail> {
         Box::new(McpInputRespRail::default())
     }
@@ -276,6 +279,7 @@ mod tests {
             ),
         ));
         assert_eq!(default_stack.len(), 2);
+        #[cfg(feature = "tools-mcp")]
         assert_eq!(DuplexDelegationRails::for_mcp_input_resp().priority(), 12);
         assert_eq!(
             DuplexDelegationRails::for_parallel_session_queries().priority(),

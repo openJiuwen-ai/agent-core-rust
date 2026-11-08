@@ -264,10 +264,14 @@ workflow = ["react_agent", "dep:pest", "dep:pest_derive"]
 # 独立 ReAct 只带入执行和资源管理基础能力；Controller 适配器需另开 controller。
 react_agent = ["operator", "global_resource_registry"]
 controller_agent = ["controller"]
-# duplex_local（2026-11-05 拆出）：duplex 的**本地执行面**——`DuplexReActAgent`、
-# controller、duplex turns、本地 delegation 与进程内 P2P。本刀**不含远程 A2A 委托**，
-# 供 JNI `cockipt_device` 档在无 `a2a_client` 的前提下获得 duplex 能力。
-duplex_local = ["react_agent", "controller", "tools-mcp"]
+# duplex_core（2026-11-09 拆出）：duplex 的**本地核心面**——`DuplexReActAgent`、
+# controller、duplex turns、本地 delegation 与进程内 P2P。本刀**不含 MCP 与远程 A2A**，
+# 供 JNI `cockipt_device_no_mcp` 档在只用 local_function 的前提下获得 duplex 能力。
+duplex_core = ["react_agent", "controller"]
+# duplex_local（2026-11-05 拆出）：duplex 的**本地执行面** = `duplex_core` + MCP。
+# 本刀不含远程 A2A 委托；供 JNI `cockipt_device` 档在无 `a2a_client` 的前提下获得
+# duplex + MCP 能力。
+duplex_local = ["duplex_core", "tools-mcp"]
 # duplex_agent（P5 起为**整刀**；旧名 `duplex` 已删，§3.1 注③）。
 # 本刀门控：`lib.rs` 的 `pub mod duplexagent;`（P5 落，此前是**半刀**——E 批
 # 2026-10-10 只落了下面这一处 cfg，`duplexagent/` 整模块未门控，故 P0 之后
