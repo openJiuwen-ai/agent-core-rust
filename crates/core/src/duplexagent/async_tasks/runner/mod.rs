@@ -3,4 +3,5 @@
 
 pub mod mcp_async_task_context;
 pub mod mcp_async_task_prompt_builder;
+#[cfg(feature = "tools-mcp")]
 pub mod mcp_async_task_runner;

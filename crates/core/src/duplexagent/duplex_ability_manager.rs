@@ -51,6 +51,7 @@ use crate::duplexagent::ability::tool_call_json_support::build_tool_message_cont
 use crate::duplexagent::ability::tool_info_list_support::dedupe_tool_infos_by_name;
 use crate::duplexagent::async_tasks::api::mcp_async_task_prompt_config::McpAsyncTaskPromptConfig;
 use crate::duplexagent::async_tasks::api::mcp_async_task_result_sink::McpAsyncTaskResultSink;
+#[cfg(feature = "tools-mcp")]
 use crate::duplexagent::async_tasks::api::mcp_async_task_result_sink_source::McpAsyncTaskResultSinkSource;
 use crate::duplexagent::async_tasks::tool::async_mcp_tool::AsyncTaskKwargs;
 #[cfg(test)]
@@ -62,7 +63,9 @@ use crate::duplexagent::schema::in_flight_delegation_keys::InFlightDelegationKey
 use crate::duplexagent::schema::react_round_context as rrc;
 use crate::models::message::ToolMessage;
 use crate::models::tool_call::ToolCall;
+#[cfg(feature = "tools-mcp")]
 use crate::tools::mcp::task::McpTaskClientCapabilities;
+#[cfg(feature = "tools-mcp")]
 use crate::tools::mcp::McpServerConfig;
 use crate::tools::tool_card::{Tool, ToolCard};
 use crate::tools::tool_info::ToolInfo;
@@ -188,7 +191,10 @@ impl DuplexAbilityManager {
     }
 
     pub fn set_mcp_async_task_result_sink(&self, sink: Option<Arc<dyn McpAsyncTaskResultSink>>) {
+        #[cfg(feature = "tools-mcp")]
         self.mcp_tool_adapter.set_mcp_async_task_result_sink(sink);
+        #[cfg(not(feature = "tools-mcp"))]
+        let _ = sink;
     }
 
     /// Shared (`&self`) install path for JNI after the agent Arc is registered.
@@ -196,20 +202,40 @@ impl DuplexAbilityManager {
         &self,
         sink: Option<Arc<dyn McpAsyncTaskResultSink>>,
     ) {
+        #[cfg(feature = "tools-mcp")]
         self.mcp_tool_adapter.set_mcp_async_task_result_sink(sink);
+        #[cfg(not(feature = "tools-mcp"))]
+        let _ = sink;
     }
 
     pub fn get_mcp_async_task_result_sink(&self) -> Option<Arc<dyn McpAsyncTaskResultSink>> {
-        self.mcp_tool_adapter.get_mcp_async_task_result_sink()
+        #[cfg(feature = "tools-mcp")]
+        {
+            return self.mcp_tool_adapter.get_mcp_async_task_result_sink();
+        }
+        #[cfg(not(feature = "tools-mcp"))]
+        {
+            None
+        }
     }
 
     pub fn set_mcp_async_task_prompt_config(&self, prompt_config: McpAsyncTaskPromptConfig) {
+        #[cfg(feature = "tools-mcp")]
         self.mcp_tool_adapter
             .set_mcp_async_task_prompt_config(prompt_config);
+        #[cfg(not(feature = "tools-mcp"))]
+        let _ = prompt_config;
     }
 
     pub fn get_mcp_async_task_prompt_config(&self) -> McpAsyncTaskPromptConfig {
-        self.mcp_tool_adapter.get_mcp_async_task_prompt_config()
+        #[cfg(feature = "tools-mcp")]
+        {
+            return self.mcp_tool_adapter.get_mcp_async_task_prompt_config();
+        }
+        #[cfg(not(feature = "tools-mcp"))]
+        {
+            McpAsyncTaskPromptConfig::default()
+        }
     }
 
     /// Mirror Java `setDelegateResumeHintTemplate`: only touches the DA resume
@@ -220,12 +246,17 @@ impl DuplexAbilityManager {
         &self,
         template: impl Into<String>,
     ) -> Result<(), String> {
-        let mut config = self.mcp_tool_adapter.get_mcp_async_task_prompt_config();
-        config
-            .set_delegate_resume_hint_template(template)
-            .map_err(|e| e.message().to_string())?;
-        self.mcp_tool_adapter
-            .set_mcp_async_task_prompt_config(config);
+        #[cfg(feature = "tools-mcp")]
+        {
+            let mut config = self.mcp_tool_adapter.get_mcp_async_task_prompt_config();
+            config
+                .set_delegate_resume_hint_template(template)
+                .map_err(|e| e.message().to_string())?;
+            self.mcp_tool_adapter
+                .set_mcp_async_task_prompt_config(config);
+        }
+        #[cfg(not(feature = "tools-mcp"))]
+        let _ = template.into();
         Ok(())
     }
 
@@ -347,6 +378,7 @@ impl DuplexAbilityManager {
     pub fn add_workflow(&mut self, workflow: Value) -> AddAbilityResult {
         self.base.add_workflow(workflow)
     }
+    #[cfg(feature = "tools-mcp")]
     pub fn add_mcp_server(&mut self, config: McpServerConfig) -> AddAbilityResult {
         self.base
             .add_mcp_server(serde_json::to_value(&config).unwrap_or(Value::Null))
@@ -702,6 +734,7 @@ impl DuplexAbilityManager {
 
     /// Mirror Java `DuplexAbilityManager.resolveTaskClientCapabilities(toolName,
     /// agentTag)` — delegates to the MCP adapter.
+    #[cfg(feature = "tools-mcp")]
     pub async fn resolve_task_client_capabilities(
         &self,
         tool_name: &str,
@@ -753,6 +786,7 @@ impl Default for DuplexAbilityManager {
     }
 }
 
+#[cfg(feature = "tools-mcp")]
 impl McpAsyncTaskResultSinkSource for DuplexAbilityManager {
     fn get_mcp_async_task_result_sink(&self) -> Option<Arc<dyn McpAsyncTaskResultSink>> {
         DuplexAbilityManager::get_mcp_async_task_result_sink(self)

@@ -19,7 +19,7 @@ import javax.tools.ToolProvider;
 /** Android Java 档位源码筛选和产物校验工具，仅依赖构建已有的 JDK 21。 */
 class JavaApiProfiles {
     private static final Pattern BEGIN = Pattern.compile(
-            "// ANDROID_PROFILE_BEGIN:(cockipt_device|l1|l2|workflow|a2a_remote|controller_agent)");
+            "// ANDROID_PROFILE_BEGIN:(cockipt_device|cockipt_device_no_mcp|l1|l2|workflow|a2a_remote|controller_agent|mcp)");
     private static final Pattern IMPORT = Pattern.compile("import (com\\.openjiuwen\\.[\\w.]+);");
     private static final Pattern CLASS_REFERENCE = Pattern.compile("com/openjiuwen/[\\w$/]+");
 
@@ -51,8 +51,8 @@ class JavaApiProfiles {
 
     private static Profile activeProfile(
             String name, int level, Map<String, Integer> tiers, Path crate) throws IOException {
-        // cockipt_device 是非线性档位：成员由 allowlist 精确给出，不能按 L0⊂…⊂L2 阶梯展开。
-        if (!name.equals("cockipt_device")) {
+        // 设备档是非线性档位：成员由 allowlist 精确给出，不能按 L0⊂…⊂L2 阶梯展开。
+        if (!isAllowlistProfile(name)) {
             Set<String> included = new TreeSet<>();
             tiers.forEach((path, required) -> {
                 if (required <= level) included.add(path);
@@ -60,61 +60,87 @@ class JavaApiProfiles {
             return new Profile(name, level, included);
         }
         Set<String> included = new TreeSet<>();
-        Path allowlist = crate.resolve("scripts/android/java-api-cockipt-device.tsv");
+        Path allowlist = crate.resolve("scripts/android/" + allowlistFile(name));
         for (String line : Files.readAllLines(allowlist)) {
             String path = line.strip();
             if (path.isEmpty() || path.startsWith("#")) continue;
             if (!path.startsWith("com/openjiuwen/") || !path.endsWith(".java")
                     || path.contains("..")) {
-                throw new IllegalArgumentException("Invalid cockipt_device entry: " + line);
+                throw new IllegalArgumentException("Invalid " + name + " entry: " + line);
             }
             if (!tiers.containsKey(path)) {
                 throw new IllegalArgumentException(
-                        "cockipt_device entry not in java-api-tiers.tsv: " + path);
+                        name + " entry not in java-api-tiers.tsv: " + path);
             }
             if (!included.add(path)) {
-                throw new IllegalArgumentException("Duplicate cockipt_device entry: " + path);
+                throw new IllegalArgumentException("Duplicate " + name + " entry: " + path);
             }
         }
         return new Profile(name, level, included);
     }
 
+    /** Allowlist-based (non-linear) JNI profiles and their Java member lists. */
+    private static boolean isAllowlistProfile(String name) {
+        return name.equals("cockipt_device") || name.equals("cockipt_device_no_mcp");
+    }
+
+    private static String allowlistFile(String name) {
+        return switch (name) {
+            case "cockipt_device" -> "java-api-cockipt-device.tsv";
+            case "cockipt_device_no_mcp" -> "java-api-cockipt-device-no-mcp.tsv";
+            default -> throw new IllegalArgumentException("Unknown allowlist profile: " + name);
+        };
+    }
+
     private static int level(String profile) {
         return switch (profile) {
             case "l0" -> 0;
-            // cockipt_device 在 java-api-tiers.tsv 中仍作「设备面」最低档标记（序号 1）；
-            // 其完整成员集合改由 allowlist 给出，不再表示 L0 ⊂ 设备 ⊂ L1。
-            case "cockipt_device" -> 1;
+            // cockipt_device / cockipt_device_no_mcp 在 java-api-tiers.tsv 中仍作
+            // 「设备面」最低档标记（序号 1）；其完整成员集合改由 allowlist 给出。
+            case "cockipt_device", "cockipt_device_no_mcp" -> 1;
             case "l1" -> 2;
             case "l2", "full" -> 3;
-            // 正交能力标记：L2/Full 包含，L1 及以下不包含。
+            // 正交能力标记：workflow/a2a_remote/controller_agent 仅 L2/Full；
+            // mcp 从标准 L1 起（cockipt_device 显式包含）。
             case "workflow", "a2a_remote", "controller_agent" -> 3;
+            case "mcp" -> 2;
             default -> throw new IllegalArgumentException("Unknown core profile: " + profile);
         };
     }
 
-    /** 一个档位的成员集合：标准档位按 tier 阶梯展开，cockipt_device 用 allowlist。 */
+    /** 一个档位的成员集合：标准档位按 tier 阶梯展开，设备档用 allowlist。 */
     private record Profile(String name, int level, Set<String> included) {
         boolean includes(String path) {
             return included.contains(path);
         }
 
-        boolean isCockiptDevice() {
-            return name.equals("cockipt_device");
+        boolean isDevice() {
+            return isAllowlistProfile(name);
+        }
+
+        boolean isNoMcp() {
+            return name.equals("cockipt_device_no_mcp");
         }
 
         boolean supportsL2() {
-            return level >= 3 && !isCockiptDevice();
+            return level >= 3 && !isDevice();
         }
 
         /**
          * 源码内 `ANDROID_PROFILE_BEGIN:<region>` 的裁剪判断。
-         * cockipt_device 包含设备面与 L2 的 duplex/multi-agent 区域，
-         * 但排除标准 L1（embedding/reranker）、A2A、workflow 与 controller_agent。
+         * cockipt_device 包含设备面、MCP 与 L2 的 duplex/multi-agent 区域；
+         * cockipt_device_no_mcp 只保留 L2 区域，排除设备面的 MCP/embedding、
+         * 标准 L1、A2A、workflow 与 controller_agent。
          */
         boolean regionAllowed(String region) {
-            if (isCockiptDevice()) {
+            if (isNoMcp()) {
+                // 设备面的 host embedding 等仍保留；MCP 区域与标准 L1 排除。
                 return region.equals("cockipt_device") || region.equals("l2");
+            }
+            if (isDevice()) {
+                return region.equals("cockipt_device")
+                        || region.equals("mcp")
+                        || region.equals("l2");
             }
             return JavaApiProfiles.level(region) <= level;
         }
@@ -224,18 +250,21 @@ class JavaApiProfiles {
             throw new IllegalStateException("Missing AAR classes: " + missing);
         }
         // 从外部调用方视角验证：只用最终 classes.jar，既检查支持接口能编译，也检查越档调用必须失败。
-        boolean device = profile.isCockiptDevice();
+        boolean device = profile.isDevice();
+        boolean noMcp = profile.isNoMcp();
         boolean l2 = profile.supportsL2();
         boolean deviceOrL2 = device || l2;
         boolean l1Plus = profile.level() >= 2 && !device;
-        boolean memoryOrMcp = profile.level() >= 1 || device;
+        boolean memory = profile.level() >= 1 || device;
         Path probes = output.resolve("consumer-check");
         Files.createDirectories(probes);
-        // cockipt_device（经 duplex_local）与标准 L1+ 提供 MCP；宿主 embedding 在设备档可用。
-        boolean mcp = device || l1Plus;
+        // cockipt_device（经 duplex_local）与标准 L1+ 提供 MCP；
+        // cockipt_device_no_mcp 使用 duplex_core，不提供 MCP。
+        boolean mcp = (device && !noMcp) || l1Plus;
         probe(probes, jar, "ReAct", "Object x = com.openjiuwen.core.singleagent.ReActAgent.class; com.openjiuwen.core.runner.Runner.release(\"s\");", true);
-        probe(probes, jar, "Memory", "Object x = com.openjiuwen.core.memory.LongTermMemory.class;", memoryOrMcp);
-        probe(probes, jar, "MemoryHostEmbedding", "com.openjiuwen.core.memory.LongTermMemory.builder().hostEmbedding(\"demo-embedding\"); Object x = com.openjiuwen.jni.JniEmbeddingProvider.class;", memoryOrMcp);
+        probe(probes, jar, "LocalFunction", "Object x = com.openjiuwen.core.foundation.tool.function.LocalFunction.class;", true);
+        probe(probes, jar, "Memory", "Object x = com.openjiuwen.core.memory.LongTermMemory.class;", memory);
+        probe(probes, jar, "MemoryHostEmbedding", "com.openjiuwen.core.memory.LongTermMemory.builder().hostEmbedding(\"demo-embedding\"); Object x = com.openjiuwen.jni.JniEmbeddingProvider.class;", memory);
         probe(probes, jar, "MemoryEmbedding", "com.openjiuwen.core.memory.LongTermMemory.builder().embedding(\"m\", \"https://example.invalid/v1\", null, 128);", l1Plus);
         probe(probes, jar, "Mcp", "com.openjiuwen.core.runner.Runner.resourceMgr().addMcpServer(null, null, null);", mcp);
         probe(probes, jar, "McpBridge", "com.openjiuwen.jni.JniRunner.nativeRegisterMcpTools(0L, null, null);", mcp);

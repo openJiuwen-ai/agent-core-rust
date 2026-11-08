@@ -532,6 +532,7 @@ public class DuplexAbilityManager extends AbilityManager {
         if (ability instanceof WorkflowCard || ability instanceof AgentCard) {
             return super.executeSingleToolCall(toolCall, session, tag);
         }
+        // ANDROID_PROFILE_BEGIN:mcp
         if (ability instanceof McpServerConfig) {
             throw buildRemoteExecutionError(toolCall,
                     "MCP server name is not directly executable: " + toolName);
@@ -541,6 +542,7 @@ public class DuplexAbilityManager extends AbilityManager {
         if (mcpTool != null) {
             return invokeResolvedTool(toolCall, session, ctx, toolArgs, invokeKwargs, mcpTool);
         }
+        // ANDROID_PROFILE_END
 
         Tool fallback = getToolFromResourceMgr(toolName, tag);
         if (fallback != null) {
@@ -676,6 +678,7 @@ public class DuplexAbilityManager extends AbilityManager {
         }
     }
 
+    // ANDROID_PROFILE_BEGIN:mcp
     private Tool resolveMcpToolByName(String toolName, String tag) {
         for (Object ability : list()) {
             if (!(ability instanceof McpServerConfig mcpServer)) {
@@ -713,6 +716,7 @@ public class DuplexAbilityManager extends AbilityManager {
         }
         return null;
     }
+    // ANDROID_PROFILE_END
 
     private static Tool getToolFromResourceMgr(String toolId, String tag) {
         Object toolObj = tag != null && !tag.isBlank()
@@ -1041,9 +1045,13 @@ public class DuplexAbilityManager extends AbilityManager {
         } else if (ability instanceof com.openjiuwen.core.singleagent.schema.AgentCard agentCard) {
             // Schema for rust LLM tool list (execute still uses resourceMgr LocalFunction).
             forwardAgentCard(sink, agentCard);
-        } else if (ability instanceof McpServerConfig mcpConfig) {
+        }
+        // ANDROID_PROFILE_BEGIN:mcp
+        else if (ability instanceof McpServerConfig mcpConfig) {
             forwardMcpServerCards(sink, mcpConfig);
-        } else if (ability instanceof List<?> list) {
+        }
+        // ANDROID_PROFILE_END
+        else if (ability instanceof List<?> list) {
             for (Object item : list) {
                 if (item instanceof ToolCard tc) {
                     forwardCard(sink, tc);
@@ -1076,6 +1084,7 @@ public class DuplexAbilityManager extends AbilityManager {
                         .build());
     }
 
+    // ANDROID_PROFILE_BEGIN:mcp
     private void forwardMcpServerCards(JniDuplexReActAgent sink, McpServerConfig mcpConfig) {
         try {
             Object mcpTools = Runner.resourceMgr().getMcpTool(
@@ -1100,6 +1109,7 @@ public class DuplexAbilityManager extends AbilityManager {
                     + mcpConfig.getServerName() + ": " + t);
         }
     }
+    // ANDROID_PROFILE_END
 
     private void forwardCard(JniDuplexReActAgent sink, ToolCard tc) {
         try {

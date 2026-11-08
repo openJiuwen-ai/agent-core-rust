@@ -119,7 +119,7 @@ public final class JniRunner {
     public static native String nativeAddCallbackTool(JniToolCallback callback, String toolCardJson, String tag);
 
     // MCP 装配：cockipt_device / 标准 L1+ 声明此入口；L0 不包含。
-    // ANDROID_PROFILE_BEGIN:cockipt_device
+    // ANDROID_PROFILE_BEGIN:mcp
     /**
      * Register MCP tool cards as native Rust {@code McpTool} instances sharing
      * the live {@code JniMcpClient} handle (enables rust {@code AsyncMcpTool}).

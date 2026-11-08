@@ -38,8 +38,8 @@ default = ["max_level_debug", "full"]
 # JNI 的标准档位直接转发 openjiuwen-core 的同名预设，保证 Android AAR 与 Rust
 # 原生构建使用同一套能力边界。桌面默认仍然使用 full；Android 脚本通过
 # --no-default-features 显式选择其中一个档位。
-# Rust 桥接模块的 cfg 只认档位名（l0/l1/l2/full/cockipt_device），与 Java API
-# 裁剪同一套开关；不再另设 multi_agent / duplex_local 本地刀。
+# Rust 桥接模块的 cfg 只认档位名（l0/l1/l2/full/cockipt_device/cockipt_device_no_mcp），
+# 与 Java API 裁剪同一套开关；不再另设 multi_agent / duplex_local 本地刀。
 l0 = ["openjiuwen-core/l0"]
 l1 = ["openjiuwen-core/l1", "dep:axum"]
 l2 = ["openjiuwen-core/l2", "dep:axum"]
@@ -57,6 +57,19 @@ cockipt_device = [
     "openjiuwen-core/memory-longterm",
     "openjiuwen-core/multi_agent",
     "openjiuwen-core/duplex_local",
+]
+
+# 设备档去 MCP：与 cockipt_device 相同的本地能力（自定义模型、SQLite、长期记忆、
+# multi_agent、duplex），但使用 core 的 `duplex_core`（不含 tools-mcp），因此
+# **不链 rmcp / reqwest-sdk，也不注册 JNI MCP 桥接**。面向只用 local_function
+# 工具、但需要 Duplex 本地执行面 / 本地异步 / 合并播报的设备宿主。
+cockipt_device_no_mcp = [
+    "openjiuwen-core/l0",
+    "openjiuwen-core/models-custom",
+    "openjiuwen-core/store-sqlite",
+    "openjiuwen-core/memory-longterm",
+    "openjiuwen-core/multi_agent",
+    "openjiuwen-core/duplex_core",
 ]
 
 # 编译期日志上限与能力档位正交；调用方每次只应选择一个 max_level_* feature。
