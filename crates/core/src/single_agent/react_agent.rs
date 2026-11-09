@@ -993,7 +993,6 @@ impl ReActAgent {
                 ..Default::default()
             },
             chain,
-            self.config.tool_output_retention,
             deadline,
         )
         .await
