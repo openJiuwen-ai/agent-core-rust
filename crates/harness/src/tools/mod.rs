@@ -21,7 +21,7 @@ impl CodingTool {
         let string = json!({"type":"string"});
         [
             ("artifact_read","Read an immutable output artifact by byte offset",json!({"reference":{"type":"object"},"offset":{"type":"integer","minimum":0},"limit":{"type":"integer","minimum":1,"maximum":16384}}),vec!["reference"]),
-            ("file_read","Read bounded UTF-8 lines and content version. Pass path for one file, or files to read several in one call (max 20; 64 KB of content total). Each entry reports its own error, so one missing file does not fail the batch.",json!({"path":string,"files":{"type":"array","items":string,"maxItems":20},"start":{"type":"integer","minimum":1},"lines":{"type":"integer","minimum":1},"limit":{"type":"integer","minimum":1}}),vec![]),
+            ("file_read","Read bounded UTF-8 lines and content version",json!({"path":string,"start":{"type":"integer","minimum":1},"lines":{"type":"integer","minimum":1},"limit":{"type":"integer","minimum":1}}),vec!["path"]),
             ("file_write","Create a new file by omitting expected_version or passing an empty string. Both are create-only and cannot overwrite an existing file. To replace an existing file, first file_read and pass its exact version as expected_version. Wildcards are not supported.",json!({"path":string,"content":string,"expected_version":{"type":"string","description":"Exact version returned by file_read for overwriting. Omit or use an empty string for create-only; never use a wildcard."}}),vec!["path","content"]),
             ("file_edit","Replace one exact occurrence after version validation",json!({"path":string,"expected_version":string,"old":string,"new":string}),vec!["path","expected_version","old","new"]),
             ("shell","Run an explicitly authorized shell command in this run's workspace",json!({"command":string}),vec!["command"]),
@@ -85,34 +85,13 @@ impl ContextualTool for CodingTool {
                     json!({"content":String::from_utf8_lossy(&bytes),"next_offset":offset+bytes.len() as u64,"eof":offset+bytes.len() as u64>=reference.bytes,"encoding":"utf-8-lossy","byte_count":bytes.len()}),
                 )
             }
-            "file_read" => {
-                let start = args.get("start").and_then(Value::as_u64).unwrap_or(1) as usize;
-                let lines = args.get("lines").and_then(Value::as_u64).unwrap_or(200) as usize;
-                let limit = args.get("limit").and_then(Value::as_u64).unwrap_or(16384) as usize;
-                if let Some(Value::Array(items)) = args.get("files") {
-                    if args.get("path").is_some() {
-                        return Err(error(
-                            ErrorKind::InvalidInput,
-                            "give either path or files, not both",
-                        ));
-                    }
-                    let paths: Vec<&str> = items
-                        .iter()
-                        .map(Value::as_str)
-                        .collect::<Option<_>>()
-                        .ok_or_else(|| {
-                            error(ErrorKind::InvalidInput, "file path must be a string")
-                        })?;
-                    Ok(json!({
-                        "files": self.files.read_many(ctx, &paths, start, lines, limit)?
-                    }))
-                } else {
-                    let path = args.get("path").and_then(Value::as_str).ok_or_else(|| {
-                        error(ErrorKind::InvalidInput, "file_read needs path or files")
-                    })?;
-                    serde_json::to_value(self.files.read(ctx, Path::new(path), start, lines, limit)?)
-                }
-            }
+            "file_read" => serde_json::to_value(self.files.read(
+                ctx,
+                Path::new(string(&args, "path")?),
+                args.get("start").and_then(Value::as_u64).unwrap_or(1) as usize,
+                args.get("lines").and_then(Value::as_u64).unwrap_or(200) as usize,
+                args.get("limit").and_then(Value::as_u64).unwrap_or(16384) as usize,
+            )?),
             "file_write" => serde_json::to_value(self.files.write(
                 ctx,
                 Path::new(string(&args, "path")?),

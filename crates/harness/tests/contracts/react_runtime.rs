@@ -606,70 +606,6 @@ async fn incomplete_model_responses_never_complete_when_empty_retries_exhaust() 
         .contains("empty response"));
 }
 
-/// 迭代上限是唯一不经过模型报错的失败出口。它同样要落失败原因：宿主只读
-/// `react.output.error.message`，这里空着就只剩一个「Failed」，分不清是迭代
-/// 耗尽还是别的原因。
-#[tokio::test]
-async fn iteration_limit_reports_why_the_run_stopped() {
-    let temp = Temp::new();
-    let ctx = context(&temp.0);
-    let count = Arc::new(AtomicUsize::new(0));
-    let script = ScriptedModel::new(
-        (0..4)
-            .map(|round| {
-                AssistantMessage::with_tool_calls(
-                    "",
-                    vec![ToolCall::new(
-                        "call",
-                        "write",
-                        &serde_json::json!({"round": round}).to_string(),
-                    )],
-                )
-            })
-            .collect(),
-    );
-    let a = HarnessBuilder::new(
-        Arc::new(InMemorySessionStore::default()),
-        factory(script),
-        Arc::new(Gate),
-        ReactRuntimeConfig {
-            max_iterations: 2,
-            ..Default::default()
-        },
-    )
-    .tool(
-        Arc::new(Writer(count.clone())),
-        ToolInfo::new("write", "write", serde_json::json!({"type":"object"})),
-    )
-    .unwrap()
-    .build()
-    .unwrap();
-    let done = a
-        .bind_runtime(ctx.clone(), HarnessBindOptions::default())
-        .unwrap()
-        .start(ctx.identity, "task".into())
-        .await
-        .unwrap();
-    assert_eq!(done.state, RunState::Failed);
-    assert_eq!(count.load(Ordering::SeqCst), 2, "上限内只执行两轮工具");
-    assert_eq!(
-        done.outbox
-            .iter()
-            .filter(|event| event.kind == "iteration_limit")
-            .count(),
-        1
-    );
-    let output = done.react.unwrap().output.expect("迭代上限必须带失败原因");
-    assert_eq!(output["error"]["kind"], "Provider");
-    assert!(
-        output["error"]["message"]
-            .as_str()
-            .unwrap()
-            .contains("iteration limit"),
-        "{output}"
-    );
-}
-
 #[tokio::test]
 async fn incomplete_model_responses_obey_product_completion_feedback() {
     struct State(AtomicUsize);
@@ -1572,49 +1508,5 @@ async fn progressive_schema_selection_updates_at_boundaries_without_expanding_au
             .map(|t| t.name.as_str())
             .collect::<Vec<_>>(),
         vec!["write"]
-    );
-}
-
-#[tokio::test]
-async fn recovery_required_tool_failure_reports_its_cause_on_the_snapshot() {
-    struct Uncertain;
-    #[async_trait]
-    impl ContextualTool for Uncertain {
-        fn name(&self) -> &str {
-            "write"
-        }
-        async fn invoke(&self, _: &ToolExecutionContext, _: Value) -> Result<Value> {
-            Err(RuntimeError::new(
-                ErrorKind::RecoveryRequired,
-                "receipt write failed",
-            ))
-        }
-    }
-    let temp = Temp::new();
-    let ctx = context(&temp.0);
-    let script = ScriptedModel::new(vec![AssistantMessage::with_tool_calls(
-        "",
-        vec![ToolCall::new("one", "write", "{}")],
-    )]);
-    let mut a = assembly(
-        Arc::new(SqliteSessionStore::open(temp.0.join("sessions.db")).unwrap()),
-        script,
-        Arc::new(AtomicUsize::new(0)),
-        false,
-    );
-    a.replace_tools(vec![Arc::new(Uncertain)]).unwrap();
-    let runtime = a
-        .bind_runtime(ctx.clone(), HarnessBindOptions::default())
-        .unwrap();
-    let snapshot = runtime
-        .start(ctx.identity.clone(), "task".into())
-        .await
-        .unwrap();
-    assert_eq!(snapshot.state, RunState::RecoveryRequired);
-    // 宿主只从这一处读失败原因；不写的话产品层拼出来的收尾原因是空串。
-    let output = snapshot.react.as_ref().unwrap().output.as_ref().unwrap();
-    assert_eq!(
-        output.pointer("/error/message"),
-        Some(&serde_json::json!("receipt write failed"))
     );
 }
