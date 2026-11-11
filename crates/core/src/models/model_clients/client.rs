@@ -15,7 +15,7 @@ use std::collections::HashMap;
 use std::pin::Pin;
 use std::sync::{Arc, Mutex, OnceLock};
 
-use crate::common::exception::{build_error, BaseError, StatusCode};
+use crate::common::exception::{build_error, build_error_with_params, BaseError, StatusCode};
 use crate::models::chunk::AssistantMessageChunk;
 use crate::models::generation::{
     AudioGenerationResponse, ImageGenerationResponse, VideoGenerationResponse,
@@ -141,6 +141,20 @@ pub fn messages_to_log_json(messages: &[BaseMessage]) -> String {
     serde_json::to_string(&items).expect("messages serialize to json")
 }
 
+/// Capability stubs mirror java `UnsupportedOperationException`: the method
+/// exists but no provider can serve it, so retrying the same model call can
+/// never succeed. Explicitly non-retriable under the W4-B default flip.
+fn not_implemented(operation: &str) -> BaseError {
+    build_error_with_params(
+        StatusCode::ModelCallFailed,
+        format!(
+            "{} not implemented (Rust sink mirrors java UnsupportedOperationException)",
+            operation
+        ),
+        HashMap::from([("retriable".to_string(), serde_json::json!(false))]),
+    )
+}
+
 /// Trait for LLM model clients.
 #[async_trait]
 pub trait BaseModelClient: Send + Sync {
@@ -224,10 +238,7 @@ pub trait BaseModelClient: Send + Sync {
             watermark,
             seed,
         );
-        Err(build_error(
-            StatusCode::ModelCallFailed,
-            "generate_image not implemented (Rust sink mirrors java UnsupportedOperationException)",
-        ))
+        Err(not_implemented("generate_image"))
     }
 
     /// Audio / speech generation (mirrors java `BaseModelClient.generateSpeech`).
@@ -239,10 +250,7 @@ pub trait BaseModelClient: Send + Sync {
         language_type: &str,
     ) -> Result<AudioGenerationResponse, BaseError> {
         let _ = (model, messages, voice, language_type);
-        Err(build_error(
-            StatusCode::ModelCallFailed,
-            "generate_speech not implemented (Rust sink mirrors java UnsupportedOperationException)",
-        ))
+        Err(not_implemented("generate_speech"))
     }
 
     /// Video generation (mirrors java `BaseModelClient.generateVideo`).
@@ -273,10 +281,7 @@ pub trait BaseModelClient: Send + Sync {
             negative_prompt,
             seed,
         );
-        Err(build_error(
-            StatusCode::ModelCallFailed,
-            "generate_video not implemented (Rust sink mirrors java UnsupportedOperationException)",
-        ))
+        Err(not_implemented("generate_video"))
     }
 
     /// Whether this client supports KV-cache release (mirrors the java
@@ -419,6 +424,23 @@ pub fn create_model_client(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// W4-B / A0003 C2 guard: capability stubs stay terminal after the
+    /// `ModelCallFailed` default flip, and their messages stay byte-identical.
+    #[test]
+    fn capability_stub_errors_are_explicitly_non_retriable() {
+        for operation in ["generate_image", "generate_speech", "generate_video"] {
+            let error = not_implemented(operation);
+            assert_eq!(error.status(), StatusCode::ModelCallFailed);
+            assert_eq!(error.params()["retriable"], serde_json::json!(false));
+            assert_eq!(
+                error.message(),
+                format!(
+                    "{operation} not implemented (Rust sink mirrors java UnsupportedOperationException)"
+                )
+            );
+        }
+    }
 
     #[test]
     fn default_factories_registered_for_known_providers() {

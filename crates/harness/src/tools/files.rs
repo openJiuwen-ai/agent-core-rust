@@ -31,23 +31,6 @@ pub struct FileChange {
     pub after: String,
     pub owner: RunIdentity,
 }
-/// 一次批量读的规模上限：条目数与正文总量。工具结果会原样进模型上下文，
-/// 单个碎片再小，几十个拼起来也能把一步的入参撑到几十 KB。
-pub const MAX_BATCH_FILES: usize = 20;
-pub const MAX_BATCH_CHARS: usize = 64 * 1024;
-/// 剩余预算低于这个数就不再读：一屏都放不下的内容对模型没有用，占的却是
-/// 结果里的一个条目位。模型看到 `batch budget exhausted` 可以分批发下一批。
-pub const MIN_BATCH_READ_CHARS: usize = 512;
-/// 批量读的一项：成功带完整 `FileRead`，失败只带路径与原因。
-///
-/// 一项失败不拖垮整批——模型要的是「把这些碎片都看一遍」，缺一个就让整批
-/// 报错，它只会把同一条命令重跑一遍，比不批量还慢。
-#[derive(Clone, Debug, Serialize, Deserialize)]
-#[serde(untagged)]
-pub enum FileReadEntry {
-    Read(FileRead),
-    Failed { path: String, error: String },
-}
 /// Cross-process advisory lock. All harness writers cooperate; external writers do not.
 pub(crate) struct FileLock(File);
 impl FileLock {
@@ -176,52 +159,6 @@ impl FileService {
             truncated,
         })
     }
-    /// 一次读多个文件。逐个读、逐项返回，正文总量封顶 `MAX_BATCH_CHARS`。
-    ///
-    /// 存在的理由是一轮往返的成本：`file_read` 一次只收一个路径，读 40 个碎片
-    /// 就是 40 次模型往返（实测平均每步约 10 秒）。批量把这一段压成一次调用，
-    /// 而每个文件的读取语义（版本号、行号前缀、截断标记）与单个读完全一致。
-    pub fn read_many(
-        &self,
-        ctx: &ToolExecutionContext,
-        paths: &[&str],
-        start: usize,
-        lines: usize,
-        limit: usize,
-    ) -> Result<Vec<FileReadEntry>> {
-        if paths.is_empty() {
-            return Err(error(ErrorKind::InvalidInput, "no files to read"));
-        }
-        if paths.len() > MAX_BATCH_FILES {
-            return Err(error(
-                ErrorKind::InvalidInput,
-                "batch exceeds file count budget",
-            ));
-        }
-        let mut used = 0;
-        let mut entries = Vec::with_capacity(paths.len());
-        for path in paths {
-            let remaining = MAX_BATCH_CHARS.saturating_sub(used);
-            if remaining < MIN_BATCH_READ_CHARS {
-                entries.push(FileReadEntry::Failed {
-                    path: (*path).to_string(),
-                    error: "InvalidInput: batch budget exhausted".into(),
-                });
-                continue;
-            }
-            match self.read(ctx, Path::new(path), start, lines, limit.min(remaining)) {
-                Ok(read) => {
-                    used += read.content.len();
-                    entries.push(FileReadEntry::Read(read));
-                }
-                Err(e) => entries.push(FileReadEntry::Failed {
-                    path: (*path).to_string(),
-                    error: format!("{:?}: {}", e.kind, e.message),
-                }),
-            }
-        }
-        Ok(entries)
-    }
     pub fn write(
         &self,
         ctx: &ToolExecutionContext,
@@ -236,10 +173,6 @@ impl FileService {
         if content.len() > self.max_bytes {
             return Err(error(ErrorKind::InvalidInput, "write size budget exceeded"));
         }
-        // `resolve(create = true)` 只允许叶子缺失；父目录不存在时它在
-        // `parent().canonicalize()` 就返回 NotFound，于是「写到新目录下的新文件」
-        // 必然失败，模型只能先绕一条 shell `mkdir` 再写回来。
-        self.workspace.ensure_parent(ctx, path)?;
         let path = self.workspace.resolve(ctx, path, true)?;
         let lockdir = ctx.workspace.data_dir.join("file-locks");
         fs::create_dir_all(&lockdir).map_err(io)?;

@@ -1,21 +1,44 @@
 //! Complete request budgeting after callback edits. A caller supplies the model's
-//! tokenizer; the default counter is a conservative text estimate, not usage.
+//! tokenizer; the default byte counter is a conservative text estimate, not usage.
 use super::*;
 use crate::{context::token::TokenCounter, tools::tool_info::ToolInfo};
 
-/// 无 tokenizer 时的文本估算器。
-///
-/// 口径对齐 Python `StringLengthCounter`（`ref/openjiuwen/core/context_engine/
-/// token/string_length_counter.py:28`）：`len(text) // 3`。名字里的「Byte」是历史
-/// 遗留，现行单位是 **Unicode 码点数除以 3**，不再按 UTF-8 字节计。
-///
-/// 除 3 这一层不能省：把码点数直接当 token 数，`context_tokens` 就变成一个比真实
-/// 窗口小三倍的预算，压缩会被提前三倍触发。成员轮实测过代价——单次任务 33 次压缩、
-/// 20 分钟，占模型耗时的 27%，其中大部分是「压掉原文 → 成员重读 → 再压缩」的循环。
+// T0002：`ByteTokenCounter` 保持字节口径（A 系列按此标定）。
+// team 补丁把它改成「码点数 / 3」，量级缩小约 3 倍，A 系列的压缩阈值全部失效
+// ——`enabled_chain_runs_between_offload_and_full_compact` 与
+// `fallback_summary_over_budget_is_rejected_and_history_is_kept` 两例当场红。
+// 除以 3 的估算器 A 系列已有（`context::token::EstimateTokenCounter` / A0001），
+// 需要时由调用方选，不在这里改默认。
 pub struct ByteTokenCounter;
 impl TokenCounter for ByteTokenCounter {
     fn count(&self, text: &str, _: &str) -> u32 {
-        u32::try_from(text.chars().count() / 3).unwrap_or(u32::MAX)
+        u32::try_from(text.len()).unwrap_or(u32::MAX)
+    }
+    fn count_messages(&self, messages: &[BaseMessage], model: &str) -> u32 {
+        self.count(&serde_json::to_string(messages).unwrap_or_default(), model)
+    }
+    fn count_tools(&self, tools: &[ToolInfo], model: &str) -> u32 {
+        self.count(
+            &serde_json::to_string(
+                &tools
+                    .iter()
+                    .map(ToolInfo::to_openai_tool)
+                    .collect::<Vec<_>>(),
+            )
+            .unwrap_or_default(),
+            model,
+        )
+    }
+}
+/// ÷3 estimate counter — the production default. Measurement scope mirrors
+/// `ByteTokenCounter` (full JSON serialization of messages/tools); only the
+/// divisor changes (1 → 3), delegating to
+/// [`crate::context::context_utils::estimate_str`] so the whole crate shares
+/// one formula definition point.
+pub struct EstimateTokenCounter;
+impl TokenCounter for EstimateTokenCounter {
+    fn count(&self, text: &str, _: &str) -> u32 {
+        crate::context::context_utils::estimate_str(text)
     }
     fn count_messages(&self, messages: &[BaseMessage], model: &str) -> u32 {
         self.count(&serde_json::to_string(messages).unwrap_or_default(), model)
@@ -39,7 +62,7 @@ impl TokenCounter for ByteTokenCounter {
 ///
 /// Gated by `tokenizer-tiktoken`（§4.4）：本类型是全 crate 唯一的 `tiktoken-rs`
 /// 使用面，且只经 `ReactRuntimeConfig::for_model` 暴露——关掉刀即整块出图，
-/// 默认走 `ByteTokenCounter` 的启发式估算。
+/// 默认走 `EstimateTokenCounter` 的启发式估算。
 #[cfg(feature = "tokenizer-tiktoken")]
 pub struct BpeTokenCounter {
     model: String,

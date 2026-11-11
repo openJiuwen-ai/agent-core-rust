@@ -10,6 +10,7 @@ use crate::context::model_context::ModelContext;
 use crate::models::chunk::AssistantMessageChunk;
 use crate::models::message::{AssistantMessage, BaseMessage, ToolMessage};
 use crate::models::model::Model;
+use crate::models::model_request_config::ModelClientConfig;
 use crate::session::session::{create_agent_session, Session};
 use crate::session::stream::OutputSchema;
 use crate::single_agent::ability::{AbilityManager, BaseAbilityManager, ToolRegistrationState};
@@ -38,6 +39,16 @@ struct RailResourceRegistry {
     layers: HashMap<usize, RailResourceLayer>,
     tool_baselines: HashMap<String, ToolRegistrationState>,
     prompt_baselines: HashMap<String, Option<PromptSection>>,
+}
+
+/// C-03: derive the independent compression/summary client config from the main
+/// client. All connection fields are preserved; only the client-level retry
+/// budget is pinned to zero so the B3a loop is the single, observable retry
+/// channel (no layered client × B3a amplification).
+fn summary_client_config(base: &ModelClientConfig) -> ModelClientConfig {
+    let mut client = base.clone();
+    client.max_retries = 0;
+    client
 }
 
 // Checkpoints are browser-visible. Preserve only known diagnostic categories,
@@ -92,6 +103,19 @@ fn durable_model_error_message(error: &BaseError) -> String {
         _ => "",
     };
     format!("model request failed ({}){detail}{reason}", error.code())
+}
+
+/// W4-B (A0003 C2): a `ModelCallFailed` is retriable **by default**. The old
+/// whitelist (`unwrap_or(false)`) turned every unannotated construction into a
+/// zero-retry death sentence; from here on only an explicit
+/// `retriable=false` keeps a model-call failure terminal. Other status codes
+/// keep the historical default (`false`) so the flip stays scoped.
+fn model_error_is_retriable(error: &BaseError) -> bool {
+    error
+        .params()
+        .get("retriable")
+        .and_then(serde_json::Value::as_bool)
+        .unwrap_or_else(|| error.status() == StatusCode::ModelCallFailed)
 }
 
 /// ReActAgent - Reasoning + Acting paradigm agent implementation.
@@ -934,11 +958,29 @@ impl ReActAgent {
         self.ability_manager.allow_global_tools(false);
     }
 
+    /// C-03: independent client config for compression/summary model calls.
+    ///
+    /// The summary model must not inherit the main model's client-level retry
+    /// budget: layering client retries under the B3a loop produced up to
+    /// `client_attempts × B3a_attempts` HTTP calls and made the backoff blind
+    /// to Retry-After. `max_retries = 0` makes the observable B3a loop the only
+    /// retry channel for compression calls. `runtime_diagnostics` stays off on
+    /// purpose (see `FullCompactProcessor::new`): overflow classification needs
+    /// the provider body in the error message.
+    pub(crate) fn summary_model_client_config(&self) -> Option<ModelClientConfig> {
+        self.config
+            .model_client_config
+            .as_ref()
+            .map(summary_client_config)
+    }
+
     pub(crate) async fn durable_prepare_context(
         &self,
         snapshot: &mut crate::single_agent::runtime::ExecutionSnapshot,
         tools: &[ToolInfo],
         budget: &crate::single_agent::runtime::budget::RequestBudget,
+        chain: &crate::single_agent::runtime::compression_chain::CompressionChainConfig,
+        deadline: Option<tokio::time::Instant>,
     ) -> crate::single_agent::runtime::Result<bool> {
         crate::single_agent::runtime::context_pipeline::prepare(
             snapshot,
@@ -947,10 +989,11 @@ impl ReActAgent {
             &self.config.model_name,
             crate::context::processor::compressor::full_compact::FullCompactProcessorConfig {
                 model: self.config.model_config_obj.clone(),
-                model_client: self.config.model_client_config.clone(),
+                model_client: self.summary_model_client_config(),
                 ..Default::default()
             },
-            self.config.tool_output_retention,
+            chain,
+            deadline,
         )
         .await
     }
@@ -972,11 +1015,44 @@ impl ReActAgent {
             &self.config.model_name,
             crate::context::processor::compressor::full_compact::FullCompactProcessorConfig {
                 model: self.config.model_config_obj.clone(),
-                model_client: self.config.model_client_config.clone(),
+                model_client: self.summary_model_client_config(),
                 ..Default::default()
             },
         )
         .await
+    }
+
+    /// Terminal error for a consumed force-finish. The rail fires a full
+    /// payload (`{"error":{kind,message,retriable}}` — e.g. the budget gate's
+    /// "model call budget exhausted"); surface it instead of the fixed
+    /// Conflict text (v1-R1-06 / v2-R1-06). Only a missing or malformed
+    /// payload falls back to the generic text (defends against rail version
+    /// skew); a payload without `message` keeps its rail-provided kind and
+    /// retriable with the generic text as the message.
+    fn force_finish_error(
+        ff: &crate::single_agent::rail::ForceFinishRequest,
+        fallback: &str,
+    ) -> crate::single_agent::runtime::RuntimeError {
+        use crate::single_agent::runtime::{ErrorKind, RuntimeError};
+        let Some(error) = ff.result.get("error") else {
+            return RuntimeError::new(ErrorKind::Conflict, fallback);
+        };
+        RuntimeError {
+            kind: error
+                .get("kind")
+                .and_then(|kind| serde_json::from_value::<ErrorKind>(kind.clone()).ok())
+                .unwrap_or(ErrorKind::Conflict),
+            message: error
+                .get("message")
+                .and_then(serde_json::Value::as_str)
+                .filter(|message| !message.is_empty())
+                .map(str::to_owned)
+                .unwrap_or_else(|| fallback.to_owned()),
+            retriable: error
+                .get("retriable")
+                .and_then(serde_json::Value::as_bool)
+                .unwrap_or(false),
+        }
     }
 
     pub(crate) async fn durable_model_step(
@@ -992,11 +1068,8 @@ impl ReActAgent {
             .map_err(|_| RuntimeError::new(ErrorKind::Provider, "model initialization failed"))?;
         self.llm.as_mut().unwrap().enable_runtime_diagnostics();
         let mut ctx = self.durable_callback_context(snapshot).await?;
-        if ctx.consume_force_finish().is_some() {
-            return Err(RuntimeError::new(
-                ErrorKind::Conflict,
-                "callback stopped run",
-            ));
+        if let Some(ff) = ctx.consume_force_finish() {
+            return Err(Self::force_finish_error(&ff, "callback stopped run"));
         }
         let messages = snapshot.messages.clone();
         Self::prepare_model_call_inputs(&mut ctx, &messages, tools);
@@ -1047,11 +1120,8 @@ impl ReActAgent {
                 .unwrap_or(0);
             snapshot.compression["removed_messages"] = previous.saturating_add(removed).into();
         }
-        if ctx.consume_force_finish().is_some() {
-            return Err(RuntimeError::new(
-                ErrorKind::Conflict,
-                "model callback stopped run",
-            ));
+        if let Some(ff) = ctx.consume_force_finish() {
+            return Err(Self::force_finish_error(&ff, "model callback stopped run"));
         }
         self.durable_invocation = Some(ctx.invocation);
         snapshot.react.as_mut().unwrap().callback_state = ctx.extra;
@@ -1069,11 +1139,7 @@ impl ReActAgent {
                     ErrorKind::Provider
                 },
                 message: durable_model_error_message(&e),
-                retriable: e
-                    .params()
-                    .get("retriable")
-                    .and_then(serde_json::Value::as_bool)
-                    .unwrap_or(false),
+                retriable: model_error_is_retriable(&e),
             })?
             .ok_or_else(|| RuntimeError::new(ErrorKind::Provider, "model returned no response"))
     }
@@ -2353,6 +2419,34 @@ impl BaseAgent for ReActAgent {
 
 #[cfg(test)]
 mod tests {
+    /// C-03: the summary client is derived, not inherited — the main client's
+    /// retry budget must not leak into layered compression retries, and every
+    /// connection field must survive the derivation.
+    #[test]
+    fn summary_client_is_independent_and_preserves_connection_fields() {
+        let base = crate::models::model_request_config::ModelClientConfig {
+            client_id: "client-1".into(),
+            client_provider: "openai".into(),
+            api_key: "key".into(),
+            api_base: "https://example.test".into(),
+            timeout: 360.0,
+            max_retries: 10,
+            verify_ssl: true,
+            ssl_cert: Some("cert".into()),
+            headers: Some(serde_json::json!({"x": "y"})),
+            extra_fields: None,
+        };
+        let summary = super::summary_client_config(&base);
+        assert_eq!(summary.max_retries, 0);
+        assert_eq!(summary.client_provider, base.client_provider);
+        assert_eq!(summary.api_base, base.api_base);
+        assert_eq!(summary.api_key, base.api_key);
+        assert_eq!(summary.timeout, base.timeout);
+        assert_eq!(summary.client_id, base.client_id);
+        // The main client is untouched (derivation must not mutate the source).
+        assert_eq!(base.max_retries, 10);
+    }
+
     #[test]
     fn durable_model_errors_preserve_diagnostics_without_provider_secrets() {
         use crate::common::exception::{build_error, build_error_with_params, StatusCode};
@@ -2378,6 +2472,35 @@ mod tests {
             super::durable_model_error_message(&unknown),
             "model request failed (181002)"
         );
+    }
+
+    /// W4-B / A0003 C2 guard: `ModelCallFailed` defaults to retriable; only an
+    /// explicit `retriable=false` keeps it terminal, and the flip must not leak
+    /// onto other status codes.
+    #[test]
+    fn model_call_failed_defaults_to_retriable_and_explicit_false_wins() {
+        use crate::common::exception::{build_error, build_error_with_params, StatusCode};
+        use std::collections::HashMap;
+
+        let unannotated = build_error(StatusCode::ModelCallFailed, "structural break");
+        assert!(super::model_error_is_retriable(&unannotated));
+
+        let explicit_true = build_error_with_params(
+            StatusCode::ModelCallFailed,
+            "annotated retriable",
+            HashMap::from([("retriable".into(), serde_json::json!(true))]),
+        );
+        assert!(super::model_error_is_retriable(&explicit_true));
+
+        let explicit_false = build_error_with_params(
+            StatusCode::ModelCallFailed,
+            "annotated terminal",
+            HashMap::from([("retriable".into(), serde_json::json!(false))]),
+        );
+        assert!(!super::model_error_is_retriable(&explicit_false));
+
+        let other_status = build_error(StatusCode::ToolExecutionError, "boom");
+        assert!(!super::model_error_is_retriable(&other_status));
     }
 
     /// 预算裁剪与流投递的失败只报错误码时，宿主分不清是上下文超预算、
@@ -3233,6 +3356,43 @@ mod tests {
                 AgentCallbackEvent::AfterModelCall,
             ]
         );
+    }
+
+    #[test]
+    fn force_finish_error_surfaces_rail_payload() {
+        use crate::single_agent::runtime::ErrorKind;
+        // Full payload (budget-gate shape, harness model_budget.rs:126) — the
+        // rail-provided kind/message/retriable replace the fixed Conflict text.
+        let ff = crate::single_agent::rail::ForceFinishRequest::new(serde_json::json!({
+            "error": {"kind": "Conflict", "message": "model call budget exhausted", "retriable": false}
+        }));
+        let error = ReActAgent::force_finish_error(&ff, "model callback stopped run");
+        assert_eq!(error.kind, ErrorKind::Conflict);
+        assert_eq!(error.message, "model call budget exhausted");
+        assert!(!error.retriable);
+
+        // Partial payload (memory_recall shape: kind + retriable, no message)
+        // keeps the rail kind with the generic text as the message.
+        let ff = crate::single_agent::rail::ForceFinishRequest::new(serde_json::json!({
+            "error": {"kind": "Storage", "retriable": true}
+        }));
+        let error = ReActAgent::force_finish_error(&ff, "callback stopped run");
+        assert_eq!(error.kind, ErrorKind::Storage);
+        assert_eq!(error.message, "callback stopped run");
+        assert!(error.retriable);
+
+        // Missing/malformed payload (rail version skew) -> generic fallback.
+        for result in [
+            serde_json::json!({"done": true}),
+            serde_json::json!("finish remaining work"),
+            serde_json::json!({"error": {"kind": "Bogus"}}),
+        ] {
+            let ff = crate::single_agent::rail::ForceFinishRequest::new(result);
+            let error = ReActAgent::force_finish_error(&ff, "model callback stopped run");
+            assert_eq!(error.kind, ErrorKind::Conflict);
+            assert_eq!(error.message, "model callback stopped run");
+            assert!(!error.retriable);
+        }
     }
 
     /// In-memory `SteeringQueue` for `inject_pending_steering` tests.

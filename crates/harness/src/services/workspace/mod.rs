@@ -316,65 +316,6 @@ impl WorkspaceService {
         }
         Ok(snapshot)
     }
-    /// 写文件之前把缺失的父目录补齐。
-    ///
-    /// `resolve(create = true)` 只对**已存在**的父目录做 `canonicalize`；父目录
-    /// 缺失时它直接返回 NotFound，于是「往一个新目录里写文件」永远失败，模型只能
-    /// 先绕一条 shell `mkdir` 再写回来——每次多一次模型往返。
-    ///
-    /// 顺序不能反过来。先建目录再校验，等于允许绝对路径在授权根之外造出目录，
-    /// 而符号链接可以让那条路径躲过后面的 `starts_with` 判断。所以：找出最近的
-    /// 已存在祖先 → `canonicalize` 它 → 确认它落在授权根内 → 才补建缺失的各级
-    /// 目录。返回后仍交给 `resolve` 做完整校验。
-    pub fn ensure_parent(&self, ctx: &ToolExecutionContext, path: &Path) -> Result<()> {
-        let s = self.snapshot(ctx)?;
-        if path.components().any(|c| matches!(c, Component::ParentDir)) {
-            return Err(error(ErrorKind::InvalidInput, "parent traversal rejected"));
-        }
-        let requested = if path.is_absolute() {
-            path.to_path_buf()
-        } else {
-            s.binding.cwd.join(path)
-        };
-        let parent = requested
-            .parent()
-            .ok_or_else(|| error(ErrorKind::InvalidInput, "missing parent"))?;
-        if parent.is_dir() {
-            return Ok(());
-        }
-        let mut ancestor = parent;
-        loop {
-            match fs::symlink_metadata(ancestor) {
-                // 悬空链接看起来「不存在」，顺着它补目录会落到链接目标上。
-                Ok(meta) if meta.file_type().is_symlink() && !ancestor.exists() => {
-                    return Err(error(ErrorKind::InvalidInput, "dangling symlink rejected"));
-                }
-                Ok(_) => break,
-                Err(_) => {
-                    ancestor = ancestor
-                        .parent()
-                        .ok_or_else(|| error(ErrorKind::InvalidInput, "missing parent"))?;
-                }
-            }
-        }
-        let resolved = ancestor.canonicalize().map_err(io)?;
-        if !std::iter::once(&s.binding.root)
-            .chain(s.additional_roots.iter())
-            .any(|r| resolved.starts_with(r))
-        {
-            return Err(error(
-                ErrorKind::InvalidInput,
-                "path outside authorized roots",
-            ));
-        }
-        if requested.components().any(|c| c.as_os_str() == ".git") {
-            return Err(error(
-                ErrorKind::InvalidInput,
-                "git administrative path rejected",
-            ));
-        }
-        fs::create_dir_all(parent).map_err(io)
-    }
     pub fn resolve(
         &self,
         ctx: &ToolExecutionContext,
