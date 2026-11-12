@@ -927,6 +927,7 @@ impl DuplexHostAgent for DuplexReActAgent {
             == ResultDelivery::AsyncSummary
     }
 
+    #[cfg(feature = "tools-mcp")]
     fn get_mcp_async_task_result_sink(
         &self,
     ) -> Option<Arc<dyn crate::duplexagent::async_tasks::api::mcp_async_task_result_sink::McpAsyncTaskResultSink>>
@@ -934,6 +935,7 @@ impl DuplexHostAgent for DuplexReActAgent {
         self.duplex_ability_manager.get_mcp_async_task_result_sink()
     }
 
+    #[cfg(feature = "tools-mcp")]
     fn get_mcp_async_task_prompt_config(
         &self,
     ) -> crate::duplexagent::async_tasks::api::mcp_async_task_prompt_config::McpAsyncTaskPromptConfig
@@ -967,6 +969,7 @@ impl DuplexHostAgent for DuplexReActAgent {
 
 impl DuplexReActAgent {
     /// Install the demo async SSE sink (JNI `&self` path after Arc register).
+    #[cfg(feature = "tools-mcp")]
     pub fn set_mcp_async_task_result_sink_shared(
         &self,
         sink: Option<
@@ -1077,8 +1080,8 @@ impl DuplexReActAgent {
 
 impl AgentRef for DuplexReActAgent {
     // `E3/C1`：与 `agent_base::rail::AgentRef::as_duplex_host_agent` 同行门控
-    // （2026-10-10）——该方法属 `duplex_local` 刀，关刀时两边一起消失。
-    #[cfg(feature = "duplex_local")]
+    // （2026-10-10）——该方法属 `duplex_core` 刀，关刀时两边一起消失。
+    #[cfg(feature = "duplex_core")]
     fn as_duplex_host_agent(&self) -> Option<&dyn DuplexHostAgent> {
         Some(self)
     }

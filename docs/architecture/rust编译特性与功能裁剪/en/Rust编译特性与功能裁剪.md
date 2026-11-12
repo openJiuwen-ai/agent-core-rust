@@ -8,24 +8,25 @@ This guide explains Cargo features in `openjiuwen-core`, preset tiers, and main 
 
 | Category | Count | Purpose | Examples |
 | --- | ---: | --- | --- |
-| First-level features | 18 | Organize capabilities by module; `models`, `tools`, `store`, and `memory` each aggregate all their second-level features | `models`, `workflow`, `react_agent`, `skills` |
+| First-level features | 19 | Organize capabilities by module; `models`, `tools`, `store`, and `memory` each aggregate all their second-level features | `models`, `workflow`, `react_agent`, `skills` |
 | Second-level features | 21 | Select model providers, tool types, storage backends, or memory engines | `models-openai`, `tools-mcp`, `store-sqlite` |
 | Internal support features | 4 | Express shared Agent implementation dependencies, enabled by higher-level features | `controller`, `multi_agent_bridge` |
 | Tier features | 4 | Provide preset capability combinations that can be extended | `l0`, `l1`, `l2`, `full` |
 | Default entry | 1 | Enable all capabilities and the default logging ceiling | `default = ["max_level_debug", "full"]` |
 | Logging features | 6 | Independently control the compile-time logging ceiling; select at most one | `max_level_info` |
 
-There are currently 54 declared features. First-level and second-level describe feature organization, independently of `l0/l1/l2` tiers and architectural layers. Only `models`, `tools`, `store`, and `memory` currently have second-level features. `skills` is a first-level feature with no second-level features. `duplex_local` is a sub-knife of `duplex_agent`: `duplex_agent = duplex_local + a2a_remote`.
+There are currently 55 declared features. First-level and second-level describe feature organization, independently of `l0/l1/l2` tiers and architectural layers. Only `models`, `tools`, `store`, and `memory` currently have second-level features. `skills` is a first-level feature with no second-level features. `duplex_core` is the local Duplex core without MCP; `duplex_local = duplex_core + tools-mcp`; `duplex_agent = duplex_local + a2a_remote`.
 
 ### 1.2 Feature and tier matrix
 
 This table applies to **Rust core built on its own with default features disabled**. `Yes` means the feature on that row is enabled directly or transitively by the tier. When a second-level feature is listed, that is the feature being checked; the first-level column only identifies its group. `—` means the feature is not enabled, which does not necessarily remove its entire module.
 
 JNI/AAR `l0/l1/l2/full` directly forward the matching Core presets. The trimmed
-device combination is JNI-only `cockipt_device` (SQLite / long-term memory /
-`multi_agent` + `duplex_local`, which brings MCP; no A2A / `memory-external`),
-excluding Redis and HTTP embedding/reranker backends. Host Embedding callbacks are
-available on the device profile.
+device combinations are JNI-only `cockipt_device` (SQLite / long-term memory /
+`multi_agent` + `duplex_local`, which brings MCP) and `cockipt_device_no_mcp`
+(the same device basics with `duplex_core` instead, so no MCP); both exclude A2A
+and `memory-external`, Redis and HTTP embedding/reranker backends. Host Embedding
+callbacks are available on both device profiles.
 See [JNI compilation features and capability trimming](JNI编译特性与功能裁剪.md)
 for configuration, Java API boundaries and migration. Core presets remain unchanged.
 
@@ -59,7 +60,8 @@ for configuration, Java API boundaries and migration. Core presets remain unchan
 | workflow | `workflow` | — | Workflows and their graph execution engine | — | — | Yes | Yes |
 | react_agent | `react_agent` | — | ReAct Agent | Yes | Yes | Yes | Yes |
 | controller_agent | `controller_agent` | — | Controller Agent | — | — | Yes | Yes |
-| duplex_agent | `duplex_local` | — | Local Duplex execution surface without A2A (DuplexReActAgent, controller, duplex turns, in-process P2P) | — | — | Yes | Yes |
+| duplex_agent | `duplex_core` | — | Local Duplex core without MCP / A2A (DuplexReActAgent, controller, duplex turns, in-process P2P) | — | — | Yes | Yes |
+| duplex_agent | `duplex_local` | — | Local Duplex surface = `duplex_core` + MCP (no A2A) | — | — | Yes | Yes |
 | duplex_agent | `duplex_agent` | — | Full Duplex Agent (local surface + remote A2A) | — | — | Yes | Yes |
 | runner | `runner` | — | Runner MQ / server adapter extensions | Yes | Yes | Yes | Yes |
 | A2A Server | `a2a_server` | — | A2A server and hosted Agent execution | — | — | Yes | Yes |
@@ -91,7 +93,7 @@ for configuration, Java API boundaries and migration. Core presets remain unchan
 | `l0` | Foundational model / tool / storage features, plus sessions, context, ReAct, and Runner | OpenAI-compatible calls, local function tools, in-process storage, single-Agent execution | Use the basic ReAct path while avoiding MCP, SQLite, Redis, and A2A SDK dependencies |
 | `l1` | `l0` plus model providers, MCP / REST, SQLite / Redis / HTTP storage backends, long-term / external memory, and the A2A client | Extended models, tools, persistence, and client integrations | Integrations without requiring Workflow, Duplex, Multi-Agent, or the A2A server |
 | `l2` | Currently `l2 = ["full"]` | All core capabilities | Select full capabilities through a preset tier |
-| `full` | Aggregates all 18 first-level features | All core capabilities | Use every capability; also the default build's capability set |
+| `full` | Aggregates all 19 first-level features | All core capabilities | Use every capability; also the default build's capability set |
 
 Core currently satisfies `l0 ⊆ l1 ⊆ l2 = full`. None of `l0/l1/l2/full` selects a logging ceiling. Only the default entry also enables `max_level_debug`, so `--no-default-features --features full` has a different logging configuration from a default build.
 
@@ -110,7 +112,8 @@ Beyond the four aggregates, the following dependencies affect combined capabilit
 | `react_agent` | `operator`, `global_resource_registry` | Includes execution and resource management foundations without enabling the Controller runtime |
 | `controller_agent` | `controller` | Includes the shared Controller |
 | `workflow` | `react_agent`, `dep:pest`, `dep:pest_derive` | Includes ReAct component dependencies; graph execution is compiled with Workflow |
-| `duplex_local` | `react_agent`, `controller`, `tools-mcp` | Local Duplex surface: controller, MCP tasks, no A2A |
+| `duplex_core` | `react_agent`, `controller` | Local Duplex core: controller, turns, P2P; no MCP / A2A |
+| `duplex_local` | `duplex_core`, `tools-mcp` | Local Duplex surface: adds MCP tasks, no A2A |
 | `duplex_agent` | `duplex_local`, `a2a_remote` | Adds A2A remote access and the SDK client |
 | `multi_agent` | `react_agent`, `multi_agent_bridge`, `global_resource_registry` | Includes ReAct and team bridging |
 | `a2a_server` | `duplex_agent`, `controller_agent`, `store-redis`, `dep:a2a-server-lf`, `dep:axum`, `dep:a2a-pb` | Includes Duplex, the client, and Redis |

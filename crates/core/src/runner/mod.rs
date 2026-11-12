@@ -12,15 +12,15 @@ pub(crate) mod callback;
 // P2: duplex agent adapters. runner is the only layer allowed to name both
 // `duplexagent` and `multi_agent` (arch gates forbid both directions).
 // Public: FFI hosts pre-build the async agent and wrap it in a sync factory.
-#[cfg(all(feature = "duplex_local", feature = "multi_agent"))]
+#[cfg(all(feature = "duplex_core", feature = "multi_agent"))]
 pub mod duplex_team;
 // P4: duplex turn ledger (concurrent turns, output policy, TURN_* events).
-// 门控只随 `duplex_local`：唯一 crate 内消费方是
-// `duplexagent/react/reactloop/react_force_finish_support.rs`（随 `duplex_local`
+// 门控只随 `duplex_core`：唯一 crate 内消费方是
+// `duplexagent/react/reactloop/react_force_finish_support.rs`（随 `duplex_core`
 // 编），本文件零 `multi_agent` 依赖。原 `all(duplex_agent, multi_agent)` 会让
 // 单开 `duplex_agent` / `a2a_server` 两把刀 E0432（README §3 刀矩阵口径），
 // 2026-11-02 收窄。
-#[cfg(feature = "duplex_local")]
+#[cfg(feature = "duplex_core")]
 pub mod duplex_turns;
 pub(crate) mod resource;
 pub(crate) mod runner;

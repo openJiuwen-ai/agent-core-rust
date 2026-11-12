@@ -7,6 +7,7 @@
 // 设备档和标准 L1 均提供长期记忆；网络 embedding 在桥接内部按标准档位单独门控。
 #[cfg(any(
     feature = "cockipt_device",
+    feature = "cockipt_device_no_mcp",
     feature = "l1",
     feature = "l2",
     feature = "full"
@@ -14,10 +15,11 @@
 mod agent_memory;
 
 // 以下桥接依赖 Controller、Duplex 或多智能体 API。controller_agent 只在
-// L2 / Full 编译；duplex 本地执行面由 `duplex_local` 能力门控，L2/Full 与 cockipt_device 都隐含它。
+// L2 / Full 编译；duplex 本地执行面由 `duplex_core` 能力门控，L2/Full、cockipt_device
+// 与 cockipt_device_no_mcp 都隐含它。
 #[cfg(any(feature = "l2", feature = "full"))]
 mod controller_agent;
-#[cfg(any(feature = "cockipt_device", feature = "l2", feature = "full"))]
+#[cfg(any(feature = "cockipt_device", feature = "cockipt_device_no_mcp", feature = "l2", feature = "full"))]
 mod duplex_react_agent;
 
 mod helpers;
@@ -30,19 +32,19 @@ mod jni_a2a;
 
 // 会话转接、团队运行时和 duplex turn 管理依赖 duplex 本地执行面；
 // multi_agent 专属桥接再叠加 `multi_agent`。
-#[cfg(any(feature = "cockipt_device", feature = "l2", feature = "full"))]
+#[cfg(any(feature = "cockipt_device", feature = "cockipt_device_no_mcp", feature = "l2", feature = "full"))]
 mod jni_agent_session;
-#[cfg(any(feature = "cockipt_device", feature = "l2", feature = "full"))]
+#[cfg(any(feature = "cockipt_device", feature = "cockipt_device_no_mcp", feature = "l2", feature = "full"))]
 mod jni_agent_team_runtime;
-#[cfg(any(feature = "cockipt_device", feature = "l2", feature = "full"))]
+#[cfg(any(feature = "cockipt_device", feature = "cockipt_device_no_mcp", feature = "l2", feature = "full"))]
 mod jni_barge_mirror;
-#[cfg(any(feature = "cockipt_device", feature = "l2", feature = "full"))]
+#[cfg(any(feature = "cockipt_device", feature = "cockipt_device_no_mcp", feature = "l2", feature = "full"))]
 mod jni_bg_completion_formatter;
-#[cfg(any(feature = "cockipt_device", feature = "l2", feature = "full"))]
+#[cfg(any(feature = "cockipt_device", feature = "cockipt_device_no_mcp", feature = "l2", feature = "full"))]
 mod jni_callback_duplex_task_executor;
-#[cfg(any(feature = "cockipt_device", feature = "l2", feature = "full"))]
+#[cfg(any(feature = "cockipt_device", feature = "cockipt_device_no_mcp", feature = "l2", feature = "full"))]
 mod jni_callback_matcher;
-#[cfg(any(feature = "cockipt_device", feature = "l2", feature = "full"))]
+#[cfg(any(feature = "cockipt_device", feature = "cockipt_device_no_mcp", feature = "l2", feature = "full"))]
 mod jni_duplex_turns;
 
 // 基础 ReAct callbacks 留在 L0；桥接文件内部会单独门控 Duplex 专属实现。
@@ -54,13 +56,13 @@ mod jni_context_engine;
 mod jni_java_context_processor;
 #[cfg(any(feature = "cockipt_device", feature = "l2", feature = "full"))]
 mod jni_deferred_a2a_settle;
-#[cfg(any(feature = "cockipt_device", feature = "l2", feature = "full"))]
+#[cfg(any(feature = "cockipt_device", feature = "cockipt_device_no_mcp", feature = "l2", feature = "full"))]
 mod jni_event_queue;
-#[cfg(any(feature = "cockipt_device", feature = "l2", feature = "full"))]
+#[cfg(any(feature = "cockipt_device", feature = "cockipt_device_no_mcp", feature = "l2", feature = "full"))]
 mod jni_gated_barge_cancel;
 mod jni_inmemory_checkpointer;
 mod jni_jul_log;
-#[cfg(any(feature = "cockipt_device", feature = "l2", feature = "full"))]
+#[cfg(any(feature = "cockipt_device", feature = "cockipt_device_no_mcp", feature = "l2", feature = "full"))]
 mod jni_local_async_tool;
 
 // MCP Client：cockipt_device（core duplex_local 带入 tools-mcp）与标准 L1+ 提供。
@@ -84,6 +86,7 @@ mod jni_model;
 // 设备档、标准 L1、L2 和 Full 中编译并注册对应 JNI 方法。
 #[cfg(any(
     feature = "cockipt_device",
+    feature = "cockipt_device_no_mcp",
     feature = "l1",
     feature = "l2",
     feature = "full"
@@ -92,20 +95,21 @@ mod jni_model_provider;
 // 宿主 embedding 回调与长期记忆同档：设备档可用，无需 store-net。
 #[cfg(any(
     feature = "cockipt_device",
+    feature = "cockipt_device_no_mcp",
     feature = "l1",
     feature = "l2",
     feature = "full"
 ))]
 mod jni_embedding_provider;
-#[cfg(any(feature = "cockipt_device", feature = "l2", feature = "full"))]
+#[cfg(any(feature = "cockipt_device", feature = "cockipt_device_no_mcp", feature = "l2", feature = "full"))]
 mod jni_multi_agent;
 mod jni_redis_store;
-#[cfg(any(feature = "cockipt_device", feature = "l2", feature = "full"))]
+#[cfg(any(feature = "cockipt_device", feature = "cockipt_device_no_mcp", feature = "l2", feature = "full"))]
 mod jni_remote_a2a_cancel;
 #[cfg(any(feature = "cockipt_device", feature = "l2", feature = "full"))]
 mod jni_remote_tool_column;
 mod jni_runner;
-#[cfg(any(feature = "cockipt_device", feature = "l2", feature = "full"))]
+#[cfg(any(feature = "cockipt_device", feature = "cockipt_device_no_mcp", feature = "l2", feature = "full"))]
 mod jni_runtime_config_bridges;
 
 // stream callback 的 ReAct 基础传输留在 L0；Duplex 的事件路由在文件内门控。
@@ -113,9 +117,9 @@ mod jni_stream_callback;
 #[cfg(any(feature = "l2", feature = "full"))]
 mod jni_streaming_remote_agent;
 mod jni_sysop;
-#[cfg(any(feature = "cockipt_device", feature = "l2", feature = "full"))]
+#[cfg(any(feature = "cockipt_device", feature = "cockipt_device_no_mcp", feature = "l2", feature = "full"))]
 mod jni_task_manager;
-#[cfg(any(feature = "cockipt_device", feature = "l2", feature = "full"))]
+#[cfg(any(feature = "cockipt_device", feature = "cockipt_device_no_mcp", feature = "l2", feature = "full"))]
 mod jni_task_scheduler;
 mod jni_token_counter;
 #[cfg(any(feature = "l2", feature = "full"))]
@@ -124,6 +128,7 @@ mod jni_workflow;
 // 设备档及标准 L1 均启用 memory-longterm，模块声明与 JNI 注册使用相同条件。
 #[cfg(any(
     feature = "cockipt_device",
+    feature = "cockipt_device_no_mcp",
     feature = "l1",
     feature = "l2",
     feature = "full"
@@ -132,6 +137,7 @@ mod long_term_memory;
 mod react_agent;
 #[cfg(any(
     feature = "cockipt_device",
+    feature = "cockipt_device_no_mcp",
     feature = "l1",
     feature = "l2",
     feature = "full"
@@ -198,7 +204,7 @@ pub extern "system" fn JNI_OnLoad(
     react_memory_rail::register_react_agent_memory_rail_methods(&mut env);
     #[cfg(any(feature = "l2", feature = "full"))]
     controller_agent::register_controller_agent_methods(&mut env);
-    #[cfg(any(feature = "cockipt_device", feature = "l2", feature = "full"))]
+    #[cfg(any(feature = "cockipt_device", feature = "cockipt_device_no_mcp", feature = "l2", feature = "full"))]
     duplex_react_agent::register_duplex_react_agent_methods(&mut env);
     jni_sysop::register_sysop_methods(&mut env);
     jni_checkpointer::register_checkpointer_methods(&mut env);
@@ -246,23 +252,23 @@ pub extern "system" fn JNI_OnLoad(
     #[cfg(any(feature = "l2", feature = "full"))]
     jni_workflow::register_workflow_methods(&mut env);
     jni_inmemory_checkpointer::register_inmemory_checkpointer_methods(&mut env);
-    #[cfg(any(feature = "cockipt_device", feature = "l2", feature = "full"))]
+    #[cfg(any(feature = "cockipt_device", feature = "cockipt_device_no_mcp", feature = "l2", feature = "full"))]
     jni_task_manager::register_task_manager_methods(&mut env);
-    #[cfg(any(feature = "cockipt_device", feature = "l2", feature = "full"))]
+    #[cfg(any(feature = "cockipt_device", feature = "cockipt_device_no_mcp", feature = "l2", feature = "full"))]
     jni_event_queue::register_event_queue_methods(&mut env);
-    #[cfg(any(feature = "cockipt_device", feature = "l2", feature = "full"))]
+    #[cfg(any(feature = "cockipt_device", feature = "cockipt_device_no_mcp", feature = "l2", feature = "full"))]
     jni_task_scheduler::register_task_scheduler_methods(&mut env);
-    #[cfg(any(feature = "cockipt_device", feature = "l2", feature = "full"))]
+    #[cfg(any(feature = "cockipt_device", feature = "cockipt_device_no_mcp", feature = "l2", feature = "full"))]
     jni_local_async_tool::register_local_async_tool_methods(&mut env);
-    #[cfg(any(feature = "cockipt_device", feature = "l2", feature = "full"))]
+    #[cfg(any(feature = "cockipt_device", feature = "cockipt_device_no_mcp", feature = "l2", feature = "full"))]
     jni_multi_agent::register_multi_agent_methods(&mut env);
-    #[cfg(any(feature = "cockipt_device", feature = "l2", feature = "full"))]
+    #[cfg(any(feature = "cockipt_device", feature = "cockipt_device_no_mcp", feature = "l2", feature = "full"))]
     jni_agent_team_runtime::register_agent_team_runtime_methods(&mut env);
-    #[cfg(any(feature = "cockipt_device", feature = "l2", feature = "full"))]
+    #[cfg(any(feature = "cockipt_device", feature = "cockipt_device_no_mcp", feature = "l2", feature = "full"))]
     jni_duplex_turns::register_duplex_turn_methods(&mut env);
     // The async team ledger is only useful when the runner executor reports
     // agent lifecycle; install once per process (idempotent).
-    #[cfg(any(feature = "cockipt_device", feature = "l2", feature = "full"))]
+    #[cfg(any(feature = "cockipt_device", feature = "cockipt_device_no_mcp", feature = "l2", feature = "full"))]
     openjiuwen_core::multi_agent::execution::install_global_observer();
     #[cfg(any(feature = "cockipt_device", feature = "l2", feature = "full"))]
     jni_remote_tool_column::register_methods(&mut env);
@@ -272,15 +278,15 @@ pub extern "system" fn JNI_OnLoad(
     jni_mcp_async_sink::register_mcp_async_sink_methods(&mut env);
     #[cfg(any(feature = "cockipt_device", feature = "l2", feature = "full"))]
     jni_mcp_async_prompt::register_mcp_async_prompt_methods(&mut env);
-    #[cfg(any(feature = "cockipt_device", feature = "l2", feature = "full"))]
+    #[cfg(any(feature = "cockipt_device", feature = "cockipt_device_no_mcp", feature = "l2", feature = "full"))]
     jni_agent_session::register_agent_session_methods(&mut env);
-    #[cfg(any(feature = "cockipt_device", feature = "l2", feature = "full"))]
+    #[cfg(any(feature = "cockipt_device", feature = "cockipt_device_no_mcp", feature = "l2", feature = "full"))]
     jni_barge_mirror::register_barge_mirror(&mut env);
-    #[cfg(any(feature = "cockipt_device", feature = "l2", feature = "full"))]
+    #[cfg(any(feature = "cockipt_device", feature = "cockipt_device_no_mcp", feature = "l2", feature = "full"))]
     jni_gated_barge_cancel::register_gated_barge_cancel_methods(&mut env);
     #[cfg(any(feature = "cockipt_device", feature = "l2", feature = "full"))]
     jni_deferred_a2a_settle::register_deferred_a2a_settle_methods(&mut env);
-    #[cfg(any(feature = "cockipt_device", feature = "l2", feature = "full"))]
+    #[cfg(any(feature = "cockipt_device", feature = "cockipt_device_no_mcp", feature = "l2", feature = "full"))]
     jni_remote_a2a_cancel::install_remote_a2a_cancel_handler();
 
     log::info!("openjiuwen-jni JNI_OnLoad complete");

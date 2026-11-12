@@ -12,24 +12,27 @@
 //! per call — it is not stored here, which avoids a self-referential struct and
 //! keeps the adapter independent of the manager's lifetime.
 
+#[cfg(feature = "tools-mcp")]
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex};
 
 use serde_json::{Map, Value};
 
 use crate::common::exception::BaseError;
+#[cfg(feature = "tools-mcp")]
 use crate::duplexagent::async_tasks::api::mcp_async_task_prompt_config::McpAsyncTaskPromptConfig;
+#[cfg(feature = "tools-mcp")]
 use crate::duplexagent::async_tasks::api::mcp_async_task_result_sink::McpAsyncTaskResultSink;
-use crate::duplexagent::async_tasks::tool::async_mcp_tool::{
-    invoke_mcp_task_tool, AsyncMcpTool, AsyncTaskKwargs,
-};
+use crate::duplexagent::async_tasks::tool::async_mcp_tool::AsyncTaskKwargs;
+#[cfg(feature = "tools-mcp")]
+use crate::duplexagent::async_tasks::tool::async_mcp_tool::{invoke_mcp_task_tool, AsyncMcpTool};
 use crate::duplexagent::base::duplex_host_agent::DuplexHostAgent;
 use crate::models::message::ToolMessage;
 use crate::models::tool_call::ToolCall;
-use crate::tools::mcp::task::{
-    upgrade, McpTaskClient, McpTaskClientCapabilities,
-};
+#[cfg(feature = "tools-mcp")]
+use crate::tools::mcp::task::{upgrade, McpTaskClient, McpTaskClientCapabilities};
 use crate::tools::tool_card::{with_tool_timeout, Tool, ToolCard};
+#[cfg(feature = "tools-mcp")]
 use crate::tools::tool_info::ToolInfo;
 use crate::common::TagMatchStrategy;
 use crate::session::agent_session::TaskScopedAgentSessionApi;
@@ -48,22 +51,33 @@ use super::tool_call_json_support::build_tool_message_content;
 pub struct DuplexMcpToolAdapter {
     /// Cache of duplex `AsyncMcpTool` wrappers keyed by tool card id (java
     /// `ConcurrentHashMap<String, AsyncMcpTool> duplexMcpToolCache`).
+    #[cfg(feature = "tools-mcp")]
     pub(crate) duplex_mcp_tool_cache: Mutex<HashMap<String, Arc<AsyncMcpTool>>>,
+    #[cfg(feature = "tools-mcp")]
     mcp_async_task_result_sink: Mutex<Option<Arc<dyn McpAsyncTaskResultSink>>>,
+    #[cfg(feature = "tools-mcp")]
     mcp_async_task_prompt_config: Mutex<McpAsyncTaskPromptConfig>,
 }
 
 impl DuplexMcpToolAdapter {
     pub fn new() -> Self {
-        Self {
-            duplex_mcp_tool_cache: Mutex::new(HashMap::new()),
-            mcp_async_task_result_sink: Mutex::new(None),
-            mcp_async_task_prompt_config: Mutex::new(McpAsyncTaskPromptConfig::default()),
+        #[cfg(feature = "tools-mcp")]
+        {
+            Self {
+                duplex_mcp_tool_cache: Mutex::new(HashMap::new()),
+                mcp_async_task_result_sink: Mutex::new(None),
+                mcp_async_task_prompt_config: Mutex::new(McpAsyncTaskPromptConfig::default()),
+            }
+        }
+        #[cfg(not(feature = "tools-mcp"))]
+        {
+            Self {}
         }
     }
 
     // --- sink / prompt config accessors (manager delegates to these) ---------
 
+    #[cfg(feature = "tools-mcp")]
     pub fn set_mcp_async_task_result_sink(&self, sink: Option<Arc<dyn McpAsyncTaskResultSink>>) {
         *self
             .mcp_async_task_result_sink
@@ -71,6 +85,7 @@ impl DuplexMcpToolAdapter {
             .unwrap_or_else(|e| e.into_inner()) = sink;
     }
 
+    #[cfg(feature = "tools-mcp")]
     pub fn get_mcp_async_task_result_sink(&self) -> Option<Arc<dyn McpAsyncTaskResultSink>> {
         self.mcp_async_task_result_sink
             .lock()
@@ -82,6 +97,7 @@ impl DuplexMcpToolAdapter {
     /// mirrors Java `setMcpAsyncTaskPromptConfig` but reachable after the agent
     /// is `Arc`-shared (the sink setter above has the same `Arc::get_mut`
     /// impedance; this one is `&self` because the config is under a `Mutex`).
+    #[cfg(feature = "tools-mcp")]
     pub fn set_mcp_async_task_prompt_config(&self, prompt_config: McpAsyncTaskPromptConfig) {
         *self
             .mcp_async_task_prompt_config
@@ -89,6 +105,7 @@ impl DuplexMcpToolAdapter {
             .unwrap_or_else(|e| e.into_inner()) = prompt_config;
     }
 
+    #[cfg(feature = "tools-mcp")]
     pub fn get_mcp_async_task_prompt_config(&self) -> McpAsyncTaskPromptConfig {
         self.mcp_async_task_prompt_config
             .lock()
@@ -145,8 +162,11 @@ impl DuplexMcpToolAdapter {
                 }
             }
         }
-        kwargs.sink = self.get_mcp_async_task_result_sink();
-        kwargs.prompts = Some(self.get_mcp_async_task_prompt_config());
+        #[cfg(feature = "tools-mcp")]
+        {
+            kwargs.sink = self.get_mcp_async_task_result_sink();
+            kwargs.prompts = Some(self.get_mcp_async_task_prompt_config());
+        }
         kwargs
     }
 
@@ -214,51 +234,59 @@ impl DuplexMcpToolAdapter {
     /// Mirror Java `resolveDuplexMcpTool(tool)`: cache an `AsyncMcpTool` per
     /// tool card id.
     pub fn resolve_duplex_mcp_tool(&self, tool: &Arc<dyn Tool>) -> Arc<dyn Tool> {
-        if tool.as_mcp_task_tool().is_some() {
-            return Arc::clone(tool);
-        }
-        let Some(mcp_tool) = tool.as_mcp_tool() else {
-            return Arc::clone(tool);
-        };
-        let base_card = mcp_tool.mcp_card().clone();
-        // Java cache key: `card.id != null ? id : (card != null ? name :
-        // tool.toString())` — the name fallback is shared across servers
-        // (a same-name-different-server collision reuses the first wrapper,
-        // matching java's observable cache behavior).
-        let cache_key = if !base_card.id().is_empty() {
-            base_card.id().to_string()
-        } else {
-            base_card.name().to_string()
-        };
+        #[cfg(feature = "tools-mcp")]
         {
-            let cache = self.duplex_mcp_tool_cache.lock().unwrap();
-            if let Some(cached) = cache.get(&cache_key) {
-                return Arc::clone(cached) as Arc<dyn Tool>;
+            if tool.as_mcp_task_tool().is_some() {
+                return Arc::clone(tool);
+            }
+            let Some(mcp_tool) = tool.as_mcp_tool() else {
+                return Arc::clone(tool);
+            };
+            let base_card = mcp_tool.mcp_card().clone();
+            // Java cache key: `card.id != null ? id : (card != null ? name :
+            // tool.toString())` — the name fallback is shared across servers
+            // (a same-name-different-server collision reuses the first wrapper,
+            // matching java's observable cache behavior).
+            let cache_key = if !base_card.id().is_empty() {
+                base_card.id().to_string()
+            } else {
+                base_card.name().to_string()
+            };
+            {
+                let cache = self.duplex_mcp_tool_cache.lock().unwrap();
+                if let Some(cached) = cache.get(&cache_key) {
+                    return Arc::clone(cached) as Arc<dyn Tool>;
+                }
+            }
+            let duplex_card = upgrade(base_card);
+            let client = mcp_tool.client().clone();
+            // Prefer the task view carried from the creation point (the facade's
+            // own McpTaskClientCapabilities impl with lock / timeout / reconnect
+            // + read retry — Java passes the same object through `instanceof`);
+            // fall back to wrapping the erased client when the provider produced
+            // no task view (stdio / openapi / playwright / custom providers).
+            let task_client: Arc<dyn McpTaskClientCapabilities> = mcp_tool
+                .task_client()
+                .cloned()
+                .unwrap_or_else(|| Arc::new(McpTaskClient::new(client.clone())));
+            match AsyncMcpTool::new(client, duplex_card, Some(task_client)) {
+                Ok(t) => {
+                    let arc: Arc<AsyncMcpTool> = Arc::new(t);
+                    let mut cache = self.duplex_mcp_tool_cache.lock().unwrap();
+                    cache.insert(cache_key, Arc::clone(&arc));
+                    arc as Arc<dyn Tool>
+                }
+                Err(_) => Arc::clone(tool),
             }
         }
-        let duplex_card = upgrade(base_card);
-        let client = mcp_tool.client().clone();
-        // Prefer the task view carried from the creation point (the facade's
-        // own McpTaskClientCapabilities impl with lock / timeout / reconnect
-        // + read retry — Java passes the same object through `instanceof`);
-        // fall back to wrapping the erased client when the provider produced
-        // no task view (stdio / openapi / playwright / custom providers).
-        let task_client: Arc<dyn McpTaskClientCapabilities> = mcp_tool
-            .task_client()
-            .cloned()
-            .unwrap_or_else(|| Arc::new(McpTaskClient::new(client.clone())));
-        match AsyncMcpTool::new(client, duplex_card, Some(task_client)) {
-            Ok(t) => {
-                let arc: Arc<AsyncMcpTool> = Arc::new(t);
-                let mut cache = self.duplex_mcp_tool_cache.lock().unwrap();
-                cache.insert(cache_key, Arc::clone(&arc));
-                arc as Arc<dyn Tool>
-            }
-            Err(_) => Arc::clone(tool),
+        #[cfg(not(feature = "tools-mcp"))]
+        {
+            Arc::clone(tool)
         }
     }
 
     /// Mirror Java `resolveMcpToolByName(toolName, tag)`.
+    #[cfg(feature = "tools-mcp")]
     pub async fn resolve_mcp_tool_by_name(
         &self,
         base: &BaseAbilityManager,
@@ -304,6 +332,7 @@ impl DuplexMcpToolAdapter {
 
     /// Resolve MCP Tasks client for resume-time `getTask` probes. Mirrors Java
     /// `resolveTaskClientCapabilities`. `base` is passed for the by-name lookup.
+    #[cfg(feature = "tools-mcp")]
     pub async fn resolve_task_client_capabilities(
         &self,
         base: &BaseAbilityManager,
@@ -402,10 +431,13 @@ impl DuplexMcpToolAdapter {
                 &format!("MCP server name is not directly executable: {}", tool_name),
             ),
             None => {
+                #[cfg(feature = "tools-mcp")]
                 if let Some(tool) = self.resolve_mcp_tool_by_name(base, &tool_name, tag).await {
-                    self.invoke_resolved_tool(tool_call, tool_args, session, invoke_kwargs, tool)
-                        .await
-                } else if let Some(tool) = get_tool_from_resource_mgr(&tool_name, tag).await {
+                    return self
+                        .invoke_resolved_tool(tool_call, tool_args, session, invoke_kwargs, tool)
+                        .await;
+                }
+                if let Some(tool) = get_tool_from_resource_mgr(&tool_name, tag).await {
                     self.invoke_resolved_tool(tool_call, tool_args, session, invoke_kwargs, tool)
                         .await
                 } else {
@@ -438,11 +470,11 @@ pub async fn invoke_tool_direct(
 ) -> Result<Value, BaseError> {
     let inputs = tool_args.clone();
     with_tool_timeout(tool.invoke_timeout(), tool.card().name(), async move {
+        #[cfg(feature = "tools-mcp")]
         if let Some(handle) = tool.as_mcp_task_tool() {
-            invoke_mcp_task_tool(handle, inputs, kwargs).await
-        } else {
-            tool.invoke_inner(inputs).await
+            return invoke_mcp_task_tool(handle, inputs, kwargs).await;
         }
+        tool.invoke_inner(inputs).await
     })
     .await
 }
