@@ -94,6 +94,9 @@ redis = { workspace = true, optional = true }
 # chrono: DateTime for A2A Task.status.timestamp (mirrors the a2a crate's own
 # use). Used by task_store tests to exercise the sort-by-timestamp path.
 chrono = { workspace = true }
+# awareness（第 2 层 ECA）的条件求值需要 IANA 时区（`ZoneId` 对应物）。
+# optional：随 `awareness-core` 刀出图（l0 不带该刀时完全出图，不吃体积）。
+chrono-tz = { workspace = true, optional = true }
 # Request F (core-rust-sink 1.9): regex + base64 for JsonOutputParser /
 # MarkdownOutputParser (regex) and DashScope speech audio_data base64
 # encoding (base64). Both were previously transitive-only (via env_filter
@@ -240,6 +243,10 @@ models = ["models-core", "models-openai", "models-dashscope", "models-inference-
 tools = ["tools-core", "tools-local", "tools-mcp", "tools-rest"]
 store = ["store-core", "store-inmemory", "store-sqlite", "store-redis", "store-net"]
 memory = ["memory-core", "memory-longterm", "memory-graph", "memory-lite", "memory-external", "memory-external-openjiuwen", "memory-dreaming"]
+# awareness：感知触发引擎（结构化条件 ECA，2026-10-29 起；OpenSpec change
+# `2026-10-29-awareness-eca-migration`）。组面 = core + sqlite；crate 内仅依赖
+# `common`（规则 §4 awareness 行，比同层兄弟窄，系有意保守）。
+awareness = ["awareness-core", "awareness-sqlite"]
 # plugin：保留不删（架构边界见 `docs/architecture/ARCHITECTURE.zh.md`）。旧记录称其「零消费方」，**2026-10-13 实测更正**：
 # 唯一消费方是 `memory/external/plugin_provider.rs`（`feat/external-memory-plugin`
 # 合并后新增，先前的依赖记录尚未反映）。该文件随本刀门控——插件的
@@ -377,6 +384,13 @@ store-redis = ["store-core", "dep:redis"]
 # `reranker/http.rs`，§3.2；P6 落）。`reqwest` 不随本刀 optional——
 # 它在 L0 恒在（`models`/`tools` 都走 HTTPS，§4.6 v3 更正）。
 store-net = ["store-core"]
+# awareness 组：core 零 C 依赖（information 中心端口 + trigger 的模型/求值/
+# 源/worker/information 端口；chrono-tz 是纯 Rust 的 IANA tz 数据，随 core 刀）；
+# sqlite 挂 rusqlite——领域表内聚
+# `awareness/trigger/store/sqlite/`（`SqliteSessionStore` 先例：领域表在领域
+# 模块内，不经 `crate::store` 面）。
+awareness-core = ["dep:chrono-tz"]
+awareness-sqlite = ["awareness-core", "dep:rusqlite"]
 # memory 组（§3.2；组内依赖是 §3.3 的样例边）
 memory-core = []
 memory-longterm = ["memory-core"]
@@ -396,13 +410,13 @@ memory-dreaming = ["memory-core"]
 l0 = ["models-core", "models-openai", "tools-core", "tools-local", "store-core", "store-inmemory", "session", "context", "react_agent", "runner"]
 # L1：L0 + 全部 provider + tools{mcp,rest} + store 全部后端 + memory{external,longterm}
 # （修订七：由 `lite` 换为 `longterm`）+ a2a_client（修订四）。
-l1 = ["l0", "models-dashscope", "models-inference-affinity", "models-custom", "tools-mcp", "tools-rest", "store-sqlite", "store-redis", "store-net", "memory-longterm", "memory-external", "a2a_client"]
+l1 = ["l0", "models-dashscope", "models-inference-affinity", "models-custom", "tools-mcp", "tools-rest", "store-sqlite", "store-redis", "store-net", "memory-longterm", "memory-external", "a2a_client", "awareness"]
 # L2：全量面；**清单暂与 `full` 相同**（修订八），后续可单独调整。
 l2 = ["full"]
 # full：全部模块刀（= 今天的默认行为，也是 CI `--all-features` 的对照线）。
 # 不含 `max_level_*`（正交的另一轴，由 `default` 另带 `max_level_debug`）。
 # 四把隐含刀不列——`controller_agent` / `react_agent` / `multi_agent` 的闭包已带全（§3.1 注④）。
-full = ["models", "tools", "store", "memory", "plugin", "session", "context", "skills", "workflow", "react_agent", "controller_agent", "duplex_agent", "runner", "a2a_server", "a2a_client", "multi_agent"]
+full = ["models", "tools", "store", "memory", "plugin", "session", "context", "awareness", "skills", "workflow", "react_agent", "controller_agent", "duplex_agent", "runner", "a2a_server", "a2a_client", "multi_agent"]
 
 # ── 日志上限轴（与切刀正交；见文件头注释） ───────────────────────────────────
 max_level_off = ["log/max_level_off"]

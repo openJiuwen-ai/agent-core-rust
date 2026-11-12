@@ -20,7 +20,10 @@
 //!    `models` / `tools` 门面，见《jiuwen-core-foundation拆解-方案与计划》；
 //!    原 `session/checkpointer` 已物理并入 `store/checkpoint`）/
 //!    `memory`（长期 / 图谱 / 文件型三块平行记忆引擎，互不依赖；
-//!    外部存储与事件钩子走注入面，见 `memory.rs`）
+//!    外部存储与事件钩子走注入面，见 `memory.rs`）/
+//!    `awareness`（感知触发引擎——结构化条件 ECA，迁移自 Jiuwen-BBP
+//!    openjiuwen_extension 的 information + trigger 包；crate 内仅依赖
+//!    `common`，存储自含，见 `awareness.rs`）
 //! 3. 协议与编排：`a2a`、`remote_agent_access`（远程
 //!    agent 访问栈）、`duplexagent`、`multi_agent`（agent 团队；与
 //!    `duplexagent` / `react_agent` 同属第 4 层一个带，带内只留
@@ -32,6 +35,15 @@
 //!    `global_resource_registry`，读会话走 `session`；cfg(test) 除外）。
 
 pub mod a2a;
+// —— 感知触发引擎（结构化条件 ECA）：information 中心端口 + trigger 运行时，
+//    迁移自 Jiuwen-BBP openjiuwen_extension（expression 包不在迁移范围）。
+//    第 2 层，crate 内仅依赖 common（存储自含，rusqlite 随 awareness-sqlite
+//    feature 刀）；门禁 tests/arch_awareness_layers.rs。OpenSpec change：
+//    openspec/changes/2026-10-29-awareness-eca-migration/。
+//    整门面随 `awareness-core` 基刀出图（l0 不带任何 awareness 刀；
+//    `awareness` 组 = core + sqlite，l1/full 恒带）。 ——
+#[cfg(feature = "awareness-core")]
+pub mod awareness;
 // —— 2026-11-01（C04）：所有 agent 共用的契约与底座（原 agent 实现模块的 base
 //    子模块一族）独立成 `agent_base`；与 `react_agent` / `controller_agent` /
 //    `duplexagent` 并列、无反向依赖。对外仍只经 `agents::*`。 ——

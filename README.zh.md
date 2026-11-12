@@ -13,6 +13,7 @@
 - 工具注册与调用，以及 MCP（Model Context Protocol）客户端；
 - A2A（Agent2Agent）客户端、服务端和流式事件处理；
 - 会话、上下文、检查点和流式输出；
+- 感知触发引擎（awareness，结构化条件 ECA）；
 - 异步执行、并行图执行和分布式 Runner 相关能力；
 - 面向 Python 和 Java 应用的原生扩展接口。
 
@@ -305,6 +306,10 @@ ReActAgent 输出结果 >>> 冰箱辞职了，因为它心太冷。
 ### 会话、上下文与持久化
 
 `session` 和 `context` 负责消息历史、流式输出、上下文压缩、检查点和恢复。持久化后端包含内存和 SQLite 实现，并提供 Redis 等扩展能力。
+
+### 感知触发引擎
+
+`awareness` 提供结构化条件的感知触发（ECA）运行时：information 中心端口承载事件/信号查询与订阅，trigger 侧涵盖条件/动作模型、复合求值与定义校验、SQLite 持久化（schema 迁移 + 运行时锁）、时间/信号/事件源，以及 claim/dispatch/retry/recover 的触发执行。通过 `awareness-core` / `awareness-sqlite` feature 裁剪。
 
 ### A2A 与分布式运行
 

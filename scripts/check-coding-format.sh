@@ -20,6 +20,7 @@ rustfmt --edition 2021 --config skip_children=true --check \
   crates/core/tests/arch_multi_agent_layers.rs \
   crates/core/src/memory.rs \
   crates/core/tests/arch_memory_layers.rs \
+  crates/core/tests/arch_awareness_layers.rs \
   crates/core/tests/arch_store_layers.rs \
   crates/core/tests/store_default_stack.rs \
   crates/core/src/memory/long_term_memory_contract.rs \
@@ -52,6 +53,21 @@ rustfmt --edition 2021 --config skip_children=true --check \
   crates/core/src/memory/graph/extraction/prompts/{mod,manager,entity_extraction_base,entity_extraction_cn,entity_extraction_en}.rs \
   crates/core/src/memory/dreaming/{mod,orchestrator}.rs \
   crates/core/src/memory/external/{mod,provider,openjiuwen_memory_provider,mem0_client,mem0_provider}.rs \
+  crates/core/src/awareness.rs \
+  crates/core/src/awareness/errors.rs \
+  crates/core/src/awareness/information/{mod,event_capability,information_capability,information_center_port,information_event,query,subscription}.rs \
+  crates/core/src/awareness/trigger/mod.rs \
+  crates/core/src/awareness/trigger/composite/{mod,evaluation,evaluator,fact_set,validator}.rs \
+  crates/core/src/awareness/trigger/cycle/{mod,aggregate_edge,driving_cycle,signal_edge}.rs \
+  crates/core/src/awareness/trigger/execution/mod.rs \
+  crates/core/src/awareness/trigger/model/{mod,action,aggregate_policy,calendar,condition,definition,event,routing,run}.rs \
+  crates/core/src/awareness/trigger/policy/mod.rs \
+  crates/core/src/awareness/trigger/run/{mod,retry_policy,worker,worker_tests}.rs \
+  crates/core/src/awareness/trigger/source/{mod,perception,signal,time,time_tests}.rs \
+  crates/core/src/awareness/trigger/store/{mod,testing}.rs \
+  crates/core/src/awareness/trigger/store/sqlite/{mod,codec,materialize,materialize_tests,runtime_lock,runtime_lock_tests,schema,store,store_tests}.rs \
+  crates/core/src/awareness/trigger/validation/mod.rs \
+  crates/core/examples/awareness_demo.rs \
   crates/core/src/models/{model,model_clients/client}.rs \
   crates/core/src/tools/tool_card.rs \
   crates/harness/src/{lib,factory,schema}.rs \
