@@ -7,6 +7,7 @@ members = [
     "crates/ffi/capi",
     "crates/ffi/py",
     "crates/ffi/jni",
+    "crates/ffi/jni-memory",
     "crates/ffi/napi",
     "tests/e2e",
     "plugins/context/other",
@@ -100,7 +101,11 @@ urlencoding = "2"
 redis = { version = "=0.25.4", default-features = false, features = ["tokio-comp"] }
 # chrono: DateTime for A2A Task.status.timestamp (the a2a crate uses it; declared
 # directly so task_store + tests can name the type without relying on a transitive).
-chrono = { version = "0.4", default-features = false, features = ["clock", "std"] }
+chrono = { version = "0.4", default-features = false, features = ["clock", "std", "serde"] }
+# chrono-tz: IANA tz 数据库（纯 Rust、无 C 依赖）。awareness 的日历/时间窗条件
+# 在显式 IANA 时区上求值（Java `ZoneId` 语义的忠实对应），见 OpenSpec change
+# 2026-10-29-awareness-eca-migration design D7 的实施期修正。
+chrono-tz = { version = "0.10", features = ["serde"] }
 # rusqlite: SQLite KV store backend for the persistence checkpointer
 # (core/session/checkpointer). `bundled` ships a bundled libsqlite3-sys so the
 # host needs no system libsqlite3 — the C source is compiled in.

@@ -1,0 +1,53 @@
+[package]
+name = "openjiuwen-memory-jni"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+description = "JNI bindings for openjiuwen-core's long-term memory (memory-only AAR line)"
+
+[dependencies]
+# 本 crate 是 crates/ffi/jni 的 memory 专属对位桥：feature 面**不钉 `full`**，
+# 限定五刀（openspec/changes/2026-11-12-memory-jni-aar design D2，实施期修正：
+# 原三刀，JVM 冒烟暴露 provider 注册表为空——`Model::new` 构造期过
+# `get_factory`，无 models 刀则任何 client_provider 都 MODEL_PROVIDER_INVALID）：
+#   memory-longterm   引擎 + 契约面；
+#   store-sqlite      `LongTermMemory::with_sqlite_store{,_without_embedding}`
+#                    的 cfg 门控（long_term/mod.rs:510/526）；
+#   store-net        `store::{EmbeddingConfig, OpenAiCompatibleEmbedding}` 的
+#                    cfg 门控（store/embedding/mod.rs:41-45，HTTP embedding）；
+#   models-openai    LLM 客户端 factory（"OpenAI"，OpenAI 兼容端点）——记忆
+#                    提取 / 语义检索都要调宿主配置的 extraction model；
+#   models-custom    LLM 客户端 factory（"Custom"）。
+# （宿主需要 DashScope 时再加 `models-dashscope`，其组内传递会带 openai。）
+# default-features = false 的动机同主线 jni crate：log 级别刀由本 crate 的
+# max_level_* 独家传入，防 feature 合并把上限冲掉。
+openjiuwen-core = { path = "../../core", default-features = false, features = [
+    "memory-longterm",
+    "store-sqlite",
+    "store-net",
+    "models-openai",
+    "models-custom",
+] }
+jni = { workspace = true }
+tokio = { workspace = true }
+lazy_static = { workspace = true }
+serde = { workspace = true }
+serde_json = { workspace = true }
+uuid = { workspace = true }
+log = { workspace = true }
+
+[lib]
+name = "jiuwen_memory_jni"
+crate-type = ["cdylib"]
+
+[features]
+# 与 crates/ffi/jni 同款钉法：编译期日志上限传递到 core；六刀互斥，
+# 全量口径一律走主线桥（本桥不存在 full 面）。
+default = ["max_level_debug"]
+max_level_off = ["openjiuwen-core/max_level_off"]
+max_level_error = ["openjiuwen-core/max_level_error"]
+max_level_warn = ["openjiuwen-core/max_level_warn"]
+max_level_info = ["openjiuwen-core/max_level_info"]
+max_level_debug = ["openjiuwen-core/max_level_debug"]
+max_level_trace = ["openjiuwen-core/max_level_trace"]
