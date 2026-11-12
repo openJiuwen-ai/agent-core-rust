@@ -76,6 +76,11 @@ pub trait ProcessorContext: Send {
     /// Session id (used for filesystem offload path generation).
     fn session_id(&self) -> &str;
 
+    /// Context id. Empty when the host context has no separate context id.
+    fn context_id(&self) -> &str {
+        ""
+    }
+
     /// Workspace dir (used for filesystem offload path generation). Empty when
     /// no workspace.
     fn workspace_dir(&self) -> &str;

@@ -44,6 +44,7 @@ com/openjiuwen/core/common/task_manager/TaskContext.java
 com/openjiuwen/core/common/task_manager/TaskGroupScope.java
 com/openjiuwen/core/common/utils/SchemaUtils.java
 com/openjiuwen/core/context/ContextEngine.java
+com/openjiuwen/core/context/JavaContextProcessorHost.java
 com/openjiuwen/core/context/ContextStats.java
 com/openjiuwen/core/context/ContextWindow.java
 com/openjiuwen/core/context/JniModelContext.java

@@ -4,6 +4,8 @@
 
 package com.openjiuwen.core.context;
 
+import com.fasterxml.jackson.annotation.JsonAutoDetect;
+import com.fasterxml.jackson.annotation.JsonProperty;
 import com.openjiuwen.core.context.processor.ContextProcessor;
 import com.openjiuwen.core.context.schema.ContextEngineConfig;
 import com.openjiuwen.core.context.token.TokenCounter;
@@ -142,6 +144,44 @@ public class ContextEngine {
             return;
         }
         PROCESSOR_REGISTRY.put(processorType, new ProcessorRegistration(processorClass, factory));
+        attachNative(processorType);
+    }
+
+    /**
+     * Build the Java processor Rust will call for {@code processorType}.
+     * The optional factory receives the processor config as a map.
+     */
+    public static ContextProcessor instantiateProcessor(String processorType, String configJson) {
+        ProcessorRegistration reg = PROCESSOR_REGISTRY.get(processorType);
+        if (reg == null) {
+            throw new IllegalStateException("未注册的 ContextProcessor: " + processorType);
+        }
+        if (reg.factory() != null) {
+            ContextProcessor created = reg.factory().apply(JavaContextProcessorHost.configArgument(configJson));
+            if (created == null) {
+                throw new IllegalStateException("工厂返回了空的 ContextProcessor: " + processorType);
+            }
+            return created;
+        }
+        try {
+            return reg.clazz().getDeclaredConstructor().newInstance();
+        } catch (ReflectiveOperationException error) {
+            throw new IllegalStateException("无法构造 ContextProcessor: " + processorType, error);
+        }
+    }
+
+    public static void attachNativeProcessors() {
+        for (String processorType : PROCESSOR_REGISTRY.keySet()) {
+            attachNative(processorType);
+        }
+    }
+
+    private static void attachNative(String processorType) {
+        try {
+            com.openjiuwen.jni.JniContextEngine.nativeRegisterJavaProcessor(processorType);
+        } catch (UnsatisfiedLinkError error) {
+            // The native library is not loaded yet. attachNativeProcessors runs again after it loads.
+        }
     }
 
     public static Class<? extends ContextProcessor> getProcessorClass(String processorType) {
@@ -149,7 +189,33 @@ public class ContextEngine {
         return reg != null ? reg.clazz() : null;
     }
 
-    public record ProcessorSpec(String processorType, Object config) {
+    @JsonAutoDetect(fieldVisibility = JsonAutoDetect.Visibility.ANY)
+    public static final class ProcessorSpec {
+        private final String processorType;
+        private final Object config;
+
+        public ProcessorSpec(String processorType, Object config) {
+            this.processorType = processorType;
+            this.config = config;
+        }
+
+        @JsonProperty("processorType")
+        public String getProcessorType() {
+            return processorType;
+        }
+
+        @JsonProperty("config")
+        public Object getConfig() {
+            return config;
+        }
+
+        public String processorType() {
+            return processorType;
+        }
+
+        public Object config() {
+            return config;
+        }
     }
 
     private ModelContext lookupContext(String contextHandle) {
