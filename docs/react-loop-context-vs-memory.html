@@ -1,0 +1,404 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<title>ReAct Loop 中的 Context 与 Memory —— 一轮对话的完整解剖</title>
+<style>
+  :root{
+    --blue:#2563eb; --blue-bg:#dbeafe; --blue-soft:#eff6ff;
+    --green:#059669; --green-bg:#d1fae5; --green-soft:#ecfdf5;
+    --amber:#d97706; --amber-bg:#fef3c7;
+    --purple:#7c3aed; --purple-bg:#ede9fe;
+    --ink:#1e293b; --line:#cbd5e1; --muted:#64748b;
+  }
+  *{box-sizing:border-box;margin:0;padding:0}
+  html,body{height:100%;background:#0f172a;font-family:"Microsoft YaHei","PingFang SC",sans-serif;overflow:hidden}
+  #stage{position:absolute;top:50%;left:50%;width:1200px;height:675px;transform-origin:center}
+  .slide{position:absolute;inset:0;background:#fff;padding:44px 60px;display:none;flex-direction:column}
+  .slide.active{display:flex}
+  h1{font-size:44px;color:var(--ink);margin-bottom:10px}
+  h2{font-size:30px;color:var(--ink);margin-bottom:18px;border-left:8px solid var(--blue);padding-left:14px}
+  h2.green{border-color:var(--green)} h2.amber{border-color:var(--amber)} h2.purple{border-color:var(--purple)}
+  .sub{font-size:18px;color:var(--muted);margin-bottom:16px}
+  .tag{display:inline-block;font-size:14px;font-weight:bold;padding:3px 10px;border-radius:12px;color:#fff;margin-right:6px}
+  .t-blue{background:var(--blue)} .t-green{background:var(--green)} .t-amber{background:var(--amber)} .t-purple{background:var(--purple)}
+  .pill{display:inline-block;padding:2px 12px;border-radius:14px;font-size:14px;font-weight:bold}
+  .p-blue{background:var(--blue-bg);color:var(--blue)} .p-green{background:var(--green-bg);color:var(--green)}
+  .p-amber{background:var(--amber-bg);color:var(--amber)} .p-purple{background:var(--purple-bg);color:var(--purple)}
+  table{border-collapse:collapse;width:100%;font-size:15px}
+  th,td{border:1px solid var(--line);padding:6px 10px;text-align:left;vertical-align:top}
+  th{background:#f1f5f9;font-size:14px}
+  .mono{font-family:Consolas,monospace;font-size:13px;color:#334155}
+  .msg-row td:first-child{width:86px;font-weight:bold}
+  .role-user{background:var(--purple-bg)} .role-assistant{background:var(--blue-soft)} .role-tool{background:#f8fafc}
+  .role-system{background:var(--amber-bg)} .role-memory{background:var(--green-soft)}
+  .cols{display:flex;gap:20px;flex:1;min-height:0}
+  .col{flex:1;display:flex;flex-direction:column;min-width:0}
+  .card{border:2px solid;border-radius:12px;padding:14px 16px;margin-bottom:14px}
+  .card.blue{border-color:var(--blue);background:var(--blue-soft)} .card.green{border-color:var(--green);background:var(--green-soft)}
+  .card.amber{border-color:var(--amber);background:#fff} .card.purple{border-color:var(--purple);background:var(--purple-bg)}
+  .card h3{font-size:17px;margin-bottom:8px}
+  .footer{position:absolute;bottom:16px;right:28px;color:#94a3b8;font-size:13px}
+  .pageno{position:absolute;bottom:16px;left:28px;color:#94a3b8;font-size:13px}
+  .arrow-down{font-size:22px;color:var(--muted);text-align:center;margin:4px 0}
+  .flow{display:flex;flex-direction:column;gap:0;flex:1}
+  .fstep{border:2px solid var(--line);border-radius:10px;padding:8px 12px;font-size:15px;background:#fff}
+  .fstep b{color:var(--ink)}
+  .callout{border-left:6px solid var(--amber);background:var(--amber-bg);padding:10px 14px;border-radius:8px;font-size:15px;margin-top:10px}
+  .notekey{background:linear-gradient(90deg,#fef3c7,#fff)}
+  #ctrl{position:fixed;bottom:12px;left:50%;transform:translateX(-50%);z-index:9;display:flex;gap:8px;align-items:center;color:#e2e8f0}
+  #ctrl button{background:#1e293b;color:#e2e8f0;border:1px solid #475569;border-radius:8px;padding:6px 14px;font-size:15px;cursor:pointer}
+  .kvchip{display:inline-block;font-family:Consolas,monospace;font-size:12.5px;background:#f1f5f9;border:1px solid var(--line);border-radius:6px;padding:2px 8px;margin:2px}
+  .big-emoji{font-size:26px}
+  .center{align-items:center;justify-content:center;text-align:center}
+</style>
+</head>
+<body>
+<div id="stage">
+
+<!-- ================= S1 封面 ================= -->
+<section class="slide center active">
+  <h1 style="font-size:52px">ReAct Loop 中的 <span style="color:var(--blue)">Context</span> 与 <span style="color:var(--green)">Memory</span></h1>
+  <p style="font-size:24px;color:var(--muted);margin-top:14px">一轮对话的完整解剖 —— 每条消息去了哪、什么时候落盘</p>
+  <div style="margin-top:40px;display:flex;gap:18px">
+    <div class="card blue" style="width:280px"><h3>📘 Context（会话上下文）</h3><p>工作内存：本轮对话聊了什么<br><span class="mono">ContextEngine + checkpointer</span></p></div>
+    <div class="card green" style="width:280px"><h3>📗 Memory（长期记忆）</h3><p>跨会话仓库：用户是谁、喜欢什么<br><span class="mono">LongTermMemory（KV+向量+SQLite）</span></p></div>
+    <div class="card amber" style="width:280px"><h3>📝 便签（记忆注入）</h3><p>借来的复印件：只在模型请求里<br><span class="mono">rail_transient，永不落盘</span></p></div>
+  </div>
+  <p style="margin-top:36px;font-size:17px;color:var(--muted)">贯穿示例：张三问「我上次说我喜欢什么主题来着？」 —— 按 ← → 翻页</p>
+</section>
+
+<!-- ================= S2 例子设定 ================= -->
+<section class="slide">
+  <h2>例子设定：这一轮要同时演示「查」和「写」</h2>
+  <div class="cols">
+    <div class="col">
+      <div class="card green" style="flex:1">
+        <h3>📗 记忆库假装已有（user=<span class="mono">u_123</span>，scope=<span class="mono">app_x</span>）</h3>
+        <table>
+          <tr><th>类型</th><th>内容</th><th>存哪</th></tr>
+          <tr><td>变量</td><td><b>name</b>=张三</td><td class="mono">user_var/u_123/app_x/name</td></tr>
+          <tr><td>变量</td><td><b>job</b>=后端工程师</td><td class="mono">user_var/u_123/app_x/job</td></tr>
+          <tr><td>画像</td><td>「用户偏好深色主题的IDE」<br><span class="mono" style="color:var(--muted)">score 召回时 ≈0.81</span></td><td class="mono">UMD/u_123/app_x/a1b2.. <br>+ 向量 collection</td></tr>
+        </table>
+        <p style="margin-top:8px;font-size:13px;color:var(--muted)">scope_id = 每个记忆 rail 的隔离域；上下文检查点里没有任何记忆库内容</p>
+      </div>
+    </div>
+    <div class="col">
+      <div class="card purple" style="flex:1">
+        <h3>👤 用户这轮输入</h3>
+        <div style="background:#fff;border:2px solid var(--purple);border-radius:12px;padding:14px;font-size:19px;line-height:1.7">
+          「我上次说我喜欢什么主题来着？<br>对了，记住：<b>我们团队现在用 Rust 写后端</b>。」
+        </div>
+        <ul style="margin-top:14px;font-size:16px;line-height:2">
+          <li>前半句 → 触发 <b>召回</b>（记忆库查「主题偏好」）</li>
+          <li>后半句 → 触发 <b>写入</b>（新记忆「团队用 Rust」）</li>
+          <li>一次 invoke 把记忆系统的读和写都走一遍</li>
+        </ul>
+      </div>
+      <div class="card blue">
+        <h3>📘 Agent 装配（前置条件）</h3>
+        <p style="font-size:14px">ReActAgent + <span class="mono">ReActAgentMemoryRail(scope="app_x")</span>，引擎 = <span class="mono">with_sqlite_store</span>；另有一个业务工具 <span class="mono">note_save</span>（记笔记用，与记忆系统无关——正好演示"工具往返去哪"）</p>
+      </div>
+    </div>
+  </div>
+</section>
+
+<!-- ================= S3 全景时间轴 ================= -->
+<section class="slide">
+  <h2>全景：一次 invoke 的八个关键站</h2>
+  <div class="flow" style="justify-content:center">
+    <div style="display:flex;gap:10px;font-size:13px;margin-bottom:6px">
+      <span class="pill p-purple">用户</span><span class="pill p-blue">Context（工作内存）</span><span class="pill p-green">Memory（记忆库）</span><span class="pill p-amber">便签（注入）</span>
+    </div>
+    <div style="display:grid;grid-template-columns:repeat(4,1fr);gap:12px">
+      <div class="fstep"><b>T1 开场</b><br><span style="color:var(--blue)">recover_context 从检查点恢复历史</span><br>＋把用户问题加进 Context<br><span style="color:var(--muted);font-size:13px">react_agent.rs:1131</span></div>
+      <div class="fstep" style="border-color:var(--green)"><b>★① BeforeInvoke</b><br><span style="color:var(--green)">recall：三路查记忆库</span>（变量/画像/摘要）<br>结果缓存，整个 invoke 只查这一次<br><span style="color:var(--muted);font-size:13px">react_agent_memory_rail.rs:195</span></div>
+      <div class="fstep" style="border-color:var(--amber)"><b>★② 每轮 BeforeModelCall</b><br><span style="color:var(--amber)">删旧插新贴便签</span>（rail_transient）<br>便签只进「发给 LLM 的请求副本」<br><span style="color:var(--muted);font-size:13px">:229 inject_prompt</span></div>
+      <div class="fstep"><b>T2 调模型</b><br>LLM 看到：系统提示＋便签＋Context<br>返回 <span class="mono">tool_call(note_save)</span> 或最终答案<br><span style="color:var(--muted);font-size:13px">railed_model_call :464</span></div>
+      <div class="fstep"><b>T3 执行工具</b><br>assistant(tool_call) ＋ tool 结果<br><span style="color:var(--blue)">都追加进 Context</span>（2 条）</div>
+      <div class="fstep" style="border-color:var(--blue)"><b>📌 T4 每轮工具后落盘</b><br><span style="color:var(--blue)">save_contexts → checkpointer</span><br>完整对话（含工具往返），崩溃可恢复<br><span style="color:var(--muted);font-size:13px">react_agent.rs:1391</span></div>
+      <div class="fstep"><b>T5 终态</b><br>模型给出最终答案 → 最后一次<br><span style="color:var(--blue)">save_contexts</span> → 退出循环<br><span style="color:var(--muted);font-size:13px">:1249</span></div>
+      <div class="fstep" style="border-color:var(--green)"><b>★③ InvokeCompleted</b><br><span style="color:var(--green)">后台 spawn：锁→提取(2次LLM)→裁决→落库</span><br><b>答案已先返回用户，不等它</b><br><span style="color:var(--muted);font-size:13px">:265 commit_result</span></div>
+    </div>
+    <div class="callout">读写在记忆库上只有两笔：★① 读一次、★③ 写一次（后台）。中间的 ★② 只是反复贴同一张便签，<b>不碰记忆库</b>。</div>
+  </div>
+</section>
+
+<!-- ================= S4 开场 ================= -->
+<section class="slide">
+  <h2>T1 开场：先翻聊天记录，再记新话</h2>
+  <div class="cols">
+    <div class="col">
+      <div class="fstep" style="margin-bottom:10px"><span class="tag t-blue">1</span> <b>recover_context</b> —— 从 checkpointer 恢复本会话历史（<span class="mono">context_engine.rs:254</span>）。本例是新会话 → 历史 = 空</div>
+      <div class="fstep" style="margin-bottom:10px"><span class="tag t-blue">2</span> <b>add_message</b> —— 把用户这轮的话追加进 Context（<span class="mono">react_agent.rs:1133</span>）</div>
+      <div class="fstep"><span class="tag t-blue">3</span> <b>列工具清单</b> —— <span class="mono">note_save</span> 等工具 schema，待会随消息一起发给模型</div>
+      <div class="callout">此刻记忆库<b>还没被碰</b>——第一次接触发生在下一站 ★①</div>
+    </div>
+    <div class="col">
+      <h3 style="font-size:16px;margin-bottom:8px">📘 Context 账本（内存中）</h3>
+      <table class="msg-row">
+        <tr><th>role</th><th>内容</th><th>来自</th></tr>
+        <tr class="role-user"><td>user</td><td>我上次说我喜欢什么主题来着？对了，记住：我们团队现在用 Rust 写后端。</td><td>本轮输入</td></tr>
+      </table>
+      <h3 style="font-size:16px;margin:12px 0 8px">📌 checkpointer（会话存档）</h3>
+      <div class="card blue" style="padding:8px 14px"><p style="font-size:14px;color:var(--muted)">空（还没到落盘点）</p></div>
+      <h3 style="font-size:16px;margin:12px 0 8px">📗 记忆库</h3>
+      <div class="card green" style="padding:8px 14px"><p style="font-size:14px">未动：name / job / 「偏好深色主题」 原样躺着</p></div>
+    </div>
+  </div>
+</section>
+
+<!-- ================= S5 查询 ================= -->
+<section class="slide">
+  <h2 class="green">★① BeforeInvoke：查记忆库（整个 invoke 仅此一次）</h2>
+  <div class="cols">
+    <div class="col" style="flex:0.9">
+      <div class="card green"><h3>三路并发查询（<span class="mono">react_agent_memory_rail.rs:366 recall</span>）</h3>
+        <table style="font-size:14px">
+          <tr><td>①</td><td class="mono">get_variables(u_123, app_x)</td><td>变量：不走向量，KV 精确/前缀读</td></tr>
+          <tr><td>②</td><td class="mono">search_user_mem(问题, top10, 阈值0.3)</td><td>画像/语义/情景 → 向量近邻</td></tr>
+          <tr><td>③</td><td class="mono">search_user_history_summary(top5)</td><td>摘要 → 向量近邻</td></tr>
+        </table>
+      </div>
+      <div class="card green"><h3>查询结果（拼成 prompt 后缓存）</h3>
+        <table style="font-size:14px">
+          <tr><th>路</th><th>命中</th><th>score</th></tr>
+          <tr><td>变量</td><td>name=张三，job=后端工程师</td><td>—（KV 直读）</td></tr>
+          <tr><td>画像</td><td>「用户偏好深色主题的IDE」</td><td>0.81 ✓ 过阈值</td></tr>
+          <tr><td>摘要</td><td>「用户自我介绍并要求记录IDE主题」</td><td>0.62 ✓</td></tr>
+        </table>
+      </div>
+      <div class="callout">结果存进 <b>invocation 状态</b>（state_key 缓存）——后面每轮只「贴」，不再「查」。查询失败只记日志，<b>不打断对话</b>。</div>
+    </div>
+    <div class="col" style="flex:1.1">
+      <h3 style="font-size:16px;margin-bottom:8px">拼好的便签内容（就是一张草稿纸）</h3>
+      <div class="card amber" style="font-family:Consolas,monospace;font-size:13.5px;line-height:1.8;background:#fffdf5">
+        以下是与当前问题相关的长期记忆，请仅在相关时参考：<br>
+        sys_memory_variables: {"name":"张三","job":"后端工程师"}<br>
+        用户画像记忆：<br>
+        用户偏好深色主题的IDE<br>
+        摘要记忆：<br>
+        用户自我介绍并要求记录IDE主题偏好
+      </div>
+      <p style="font-size:14px;color:var(--muted);margin-top:8px">prompt 模板见 <span class="mono">react_agent_memory_rail.rs:334 memory_prompt</span>；变量值经 AES 解密而来，但便签本身是<b>明文</b>——它只活在进程内存里</p>
+      <div class="card green" style="margin-top:10px;padding:10px 14px"><p style="font-size:14px">📌 此刻 Context 账本仍然只有 1 条 user 消息；记忆库完成了一次<b>读</b>（search → 向量命中 → KV 回读密文 → 解密）</p></div>
+    </div>
+  </div>
+</section>
+
+<!-- ================= S6 贴便签（核心对比页） ================= -->
+<section class="slide">
+  <h2 class="amber">★② BeforeModelCall：贴便签 —— 左右两张表长得不一样！</h2>
+  <div class="cols">
+    <div class="col">
+      <h3 style="font-size:17px;color:var(--amber)">✉️ 发给 LLM 的请求（iteration 0）</h3>
+      <table class="msg-row" style="font-size:14px">
+        <tr><th>role</th><th>内容</th><th>metadata</th></tr>
+        <tr class="role-system"><td>system</td><td>你是一名简洁的AI助手…</td><td class="mono">—</td></tr>
+        <tr class="role-system notekey"><td>system<br><b style="color:var(--amber)">★便签</b></td><td>以下是与当前问题相关的长期记忆…<br>sys_memory_variables…<br>用户偏好深色主题的IDE …</td><td class="mono">openjiuwen_react_memory:<br>"app_x"<br><b>rail_transient:true</b></td></tr>
+        <tr class="role-user"><td>user</td><td>我上次说我喜欢什么主题来着？…</td><td class="mono">—</td></tr>
+      </table>
+      <p style="font-size:13px;color:var(--muted);margin-top:6px">插入位置：第一条非 system 消息之前（<span class="mono">:255-262</span>）。模型眼里多了一条"系统插话"</p>
+    </div>
+    <div class="col">
+      <h3 style="font-size:17px;color:var(--blue)">📘 Context 账本（真实对话记录）</h3>
+      <table class="msg-row" style="font-size:14px">
+        <tr><th>role</th><th>内容</th></tr>
+        <tr class="role-user"><td>user</td><td>我上次说我喜欢什么主题来着？对了，记住：我们团队现在用 Rust 写后端。</td></tr>
+      </table>
+      <div class="callout" style="margin-top:10px"><b>便签不在里面！</b>inject_prompt 改写的是发给 LLM 的<b>请求副本</b>（<span class="mono">react_agent.rs:982</span> clone 出来的），Context 对象本身不收它 → 检查点自然也存不到</div>
+      <table style="font-size:14px;margin-top:12px">
+        <tr><th colspan="2">rail_transient 标记的两道防线</th></tr>
+        <tr><td style="width:130px">① 会话版</td><td>注入只进请求副本，ModelContext 根本没有它</td></tr>
+        <tr><td>② durable 版</td><td>上下文压缩后回写快照前，<span class="mono">budget.fit</span> 过滤掉 transient（<span class="mono">:507-514</span>）——测试 <span class="mono">react_rail_durable.rs</span> 锁死此契约</td></tr>
+      </table>
+      <p style="font-size:13px;color:var(--muted);margin-top:8px">「删旧插新」= 幂等：注入发生在<b>每次</b>模型调用（含重试），每次都先删掉同 scope 的旧便签再插新的——贴一百遍也只有一张</p>
+    </div>
+  </div>
+</section>
+
+<!-- ================= S7 工具轮 + 第二轮 ================= -->
+<section class="slide">
+  <h2>T2~T5：模型回话、跑工具、每轮落盘</h2>
+  <div class="cols">
+    <div class="col" style="flex:1.05">
+      <div class="fstep"><b>iteration 0：</b>LLM 看到（含便签）→ 决定先记笔记<br>返回 <span class="mono">tool_call: note_save({"content":"用户团队使用 Rust"})</span></div>
+      <div class="arrow-down">↓ assistant(tool_call) ＋ 工具结果 {"success":true} 都追加进 Context</div>
+      <div class="fstep" style="border-color:var(--blue)"><b>📌 每轮工具后落盘（<span class="mono">:1391</span>）：</b><span style="color:var(--blue)">save_contexts</span> —— 此时 checkpointer 已有 3 条（user＋assistant(tool_call)＋tool），崩溃可从这恢复</div>
+      <div class="arrow-down">↓ iteration 1：★② 再贴便签（删旧插新，同一张）</div>
+      <div class="fstep"><b>iteration 1：</b>LLM 看到工具已成功 → 给最终答案<br>「你上次说你<b>偏好深色主题的 IDE</b>。另外我已记下：你的团队现在用 Rust 写后端。」<br><span style="color:var(--muted);font-size:13px">注意：答案里的"深色主题"就是便签的功劳——记忆生效了</span></div>
+      <div class="fstep" style="border-color:var(--blue);margin-top:8px"><b>📌 终态落盘（<span class="mono">:1249</span>）：</b>最终答案进 Context → 最后一次 <span style="color:var(--blue)">save_contexts</span> → 退出循环</div>
+    </div>
+    <div class="col" style="flex:0.95">
+      <h3 style="font-size:16px;margin-bottom:8px">📘 Context 账本（最终 4 条）</h3>
+      <table class="msg-row" style="font-size:13.5px">
+        <tr><th>role</th><th>内容</th></tr>
+        <tr class="role-user"><td>user</td><td>我上次说我喜欢什么主题来着？…Rust…</td></tr>
+        <tr class="role-assistant"><td>assistant</td><td class="mono">tool_calls:[note_save({"content":"用户团队使用Rust"})]</td></tr>
+        <tr class="role-tool"><td>tool</td><td class="mono">{"success":true}</td></tr>
+        <tr class="role-assistant"><td>assistant</td><td>你上次说你偏好深色主题的 IDE。另外我已记下…</td></tr>
+      </table>
+      <div class="callout">右表 = checkpointer 里最终存的东西。<b>工具往返（黄框 2 条）在里面</b>——它们是"会话记忆"；但下一页你会看到，它们<b>不进长期记忆</b></div>
+      <div class="card amber" style="margin-top:10px;padding:10px 14px"><p style="font-size:14px">此期间记忆库 <b>I/O = 零</b>：便签是缓存的、贴纸不落库、工具是业务工具</p></div>
+    </div>
+  </div>
+</section>
+
+<!-- ================= S8 两本账 ================= -->
+<section class="slide">
+  <h2>两本账：checkpointer 全收，记忆原料只挑两条</h2>
+  <div class="cols">
+    <div class="col">
+      <div class="card blue" style="flex:1">
+        <h3>📘 账本一：会话上下文（checkpointer）</h3>
+        <p style="font-size:14px;margin-bottom:6px">落盘时机：每轮工具后＋终态（<span class="mono">save_contexts</span>）。<b>完整对话，含工具往返</b>。用途：接话、断点恢复。</p>
+        <table class="msg-row" style="font-size:13.5px">
+          <tr><th>#</th><th>消息</th><th>进账本?</th></tr>
+          <tr class="role-user"><td>1</td><td>user 问题</td><td>✅</td></tr>
+          <tr class="role-system"><td>2</td><td>★记忆便签（rail_transient）</td><td><b>❌ 永不进</b></td></tr>
+          <tr class="role-assistant"><td>3</td><td>assistant(tool_call)</td><td>✅</td></tr>
+          <tr class="role-tool"><td>4</td><td>tool {"success":true}</td><td>✅</td></tr>
+          <tr class="role-assistant"><td>5</td><td>assistant 最终答案</td><td>✅</td></tr>
+        </table>
+        <p style="font-size:13px;color:var(--muted);margin-top:6px">组织维度：<b>session</b> 级——新会话从空开始</p>
+      </div>
+    </div>
+    <div class="col">
+      <div class="card green" style="flex:1">
+        <h3>📗 账本二：记忆原料（引擎消息表 user_message）</h3>
+        <p style="font-size:14px;margin-bottom:6px">喂料时机：终态后、后台任务锁内（<span class="mono">write_messages :471</span>）。<b>只挑 2 条</b>，工具往返被丢弃：</p>
+        <table class="msg-row" style="font-size:13.5px">
+          <tr><th>#</th><th>消息</th><th>进原料?</th></tr>
+          <tr class="role-user"><td>1</td><td>user 问题</td><td>✅（＋1ms）</td></tr>
+          <tr class="role-assistant"><td>3</td><td>assistant(tool_call)</td><td><b>❌ 丢弃</b></td></tr>
+          <tr class="role-tool"><td>4</td><td>tool {"success":true}</td><td><b>❌ 丢弃</b></td></tr>
+          <tr class="role-assistant"><td>5</td><td>assistant 最终答案</td><td>✅（＋2ms）</td></tr>
+        </table>
+        <p style="font-size:13px;color:var(--muted);margin-top:6px">组织维度：<b>user×scope</b> 级——跨会话共享。这份原料是下一页"提炼"的输入</p>
+      </div>
+      <div class="callout">为什么工具往返不进记忆？记忆要的是<b>结论</b>不是过程——提取链靠 LLM 从"问题＋答案"里提炼，工具执行细节对"用户是谁"没有长期价值</div>
+    </div>
+  </div>
+</section>
+
+<!-- ================= S9 后台写入流水线 ================= -->
+<section class="slide">
+  <h2 class="green">★③ 后台写入：用户已经拿到答案了，这里才开工</h2>
+  <div style="display:grid;grid-template-columns:repeat(3,1fr);gap:14px;flex:1;align-content:center">
+    <div class="fstep" style="border-color:var(--green)"><b>0. 触发与转后台</b><br>InvokeCompleted（先 save("completed") 才发）→ commit_result 提取答案、防重 → <span class="tag t-green">spawn</span> 后台任务<br><span class="mono" style="font-size:12px">react_agent_memory_rail.rs:265/:163</span></div>
+    <div class="fstep" style="border-color:var(--green)"><b>1. 上锁＋落原料</b><br>分布式锁 <span class="mono">_lock/user/u_123</span>（TTL 10s，多 pod 串行）→ 2 条原料写进消息表 → 先取 history（上一轮 2 条，<b>先取后写</b>所以不含本轮）<br><span class="mono" style="font-size:12px">mod.rs:1001/:1019/:1038</span></div>
+    <div class="fstep" style="border-color:var(--green)"><b>2. LLM① MemoryAnalyzer</b><br>一次产出：<span class="mono">has_key_information=true</span>、变量 <b>team_lang=「用户团队使用Rust」</b>、摘要…<br><span class="mono" style="font-size:12px">memory_analyzer.rs:114</span></div>
+    <div class="fstep" style="border-color:var(--green)"><b>3. LLM② Extractor</b><br>按 scope 的三个"定义"分类 → 产出画像片段「用户团队使用 Rust 编写后端」（user_profile 类）<br><span class="mono" style="font-size:12px">long_term_memory_extractor.rs:71</span></div>
+    <div class="fstep" style="border-color:var(--green)"><b>4. 写入裁决（快路径）</b><br>新画像只有 1 条 ＋ 相似检索（阈值 0.75）无命中 → <b>直接写，零额外 LLM</b>（若命中才走 MemUpdateChecker 三态裁决）<br><span class="mono" style="font-size:12px">fragment_memory_manager.rs:420</span></div>
+    <div class="fstep" style="border-color:var(--green)"><b>5. 落库</b><br>变量：AES → <span class="mono">user_var/…/team_lang</span><br>画像：AES → <span class="mono">UMD/…/{新id}</span> ＋ 向量入 collection ＋ ids 清单<br>释放锁 → AddMemResult</div>
+  </div>
+  <div class="callout">本轮后台成本 = <b>2 次 LLM</b>＋0 次裁决。若 MemoryAnalyzer 判 <span class="mono">has_key_information=false</span>（比如用户只说了句"谢谢"），第 3 步起<b>全部短路</b>，什么都不写</div>
+</section>
+
+<!-- ================= S10 记忆库前后对比 ================= -->
+<section class="slide">
+  <h2 class="green">记忆库前后对比：多了 1 个变量 ＋ 1 条画像</h2>
+  <div class="cols">
+    <div class="col">
+      <div class="card green" style="flex:1">
+        <h3>写之前</h3>
+        <table style="font-size:14px">
+          <tr><th>类型</th><th>内容</th></tr>
+          <tr><td>变量</td><td>name=张三、job=后端工程师</td></tr>
+          <tr><td>画像</td><td>用户偏好深色主题的IDE</td></tr>
+        </table>
+      </div>
+      <div class="card blue" style="padding:10px 14px"><p style="font-size:13px;color:var(--muted)">本轮召回（读）动过的只有：2 次向量查询＋3 个 KV 读——全是只读</p></div>
+    </div>
+    <div class="col" style="flex:1.35">
+      <div class="card green" style="flex:1">
+        <h3>写之后（<span style="color:var(--green)">＋ 新增两条</span>）</h3>
+        <table style="font-size:14px">
+          <tr><th>类型</th><th>内容</th><th>新增?</th></tr>
+          <tr><td>变量</td><td>name=张三、job=后端工程师</td><td></td></tr>
+          <tr style="background:#ecfdf5"><td>变量</td><td><b>team_lang=用户团队使用Rust</b><br><span class="mono">user_var/u_123/app_x/team_lang（AES）</span></td><td>✚</td></tr>
+          <tr><td>画像</td><td>用户偏好深色主题的IDE</td><td></td></tr>
+          <tr style="background:#ecfdf5"><td>画像</td><td><b>用户团队使用 Rust 编写后端</b><br><span class="mono">UMD/u_123/app_x/{新id}（AES）＋向量</span></td><td>✚</td></tr>
+          <tr><td>原料</td><td>消息表＋2 条（本轮 user 问题、最终答案）</td><td>✚</td></tr>
+        </table>
+      </div>
+    </div>
+  </div>
+  <div class="callout">下一轮（哪怕换个 session、换个进程）张三再问「我们团队用什么语言？」——★① 向量召回命中新画像，模型直接答「Rust」。闭环完成：<b>写入的每一条，都是为未来的召回服务的</b>。</div>
+</section>
+
+<!-- ================= S11 消息归宿总矩阵 ================= -->
+<section class="slide">
+  <h2>总矩阵：每条消息的归宿</h2>
+  <table style="font-size:16px;flex:0 1 auto">
+    <tr><th>消息</th><th>进 Context?</th><th>落 checkpointer?</th><th>进记忆原料?</th><th>最终成记忆?</th></tr>
+    <tr class="role-user"><td>user 问题</td><td>✅</td><td>✅ 每轮＋终态</td><td>✅</td><td>→ 提炼</td></tr>
+    <tr class="role-system"><td>★记忆便签</td><td><b>❌ 只进请求副本</b></td><td><b>❌ 永不</b>（transient）</td><td>❌</td><td>—</td></tr>
+    <tr class="role-assistant"><td>assistant(tool_call)</td><td>✅</td><td>✅</td><td><b>❌ 丢弃</b></td><td>—</td></tr>
+    <tr class="role-tool"><td>tool 结果</td><td>✅</td><td>✅</td><td><b>❌ 丢弃</b></td><td>—</td></tr>
+    <tr class="role-assistant"><td>assistant 最终答案</td><td>✅</td><td>✅ 终态</td><td>✅</td><td>→ 提炼</td></tr>
+    <tr class="role-memory"><td>提取产物（team_lang / 画像）</td><td>❌（不回流本轮）</td><td>❌</td><td>—</td><td><b>✅ KV＋向量</b></td></tr>
+  </table>
+  <div style="display:flex;gap:16px;margin-top:18px">
+    <div class="card blue" style="flex:1;padding:12px"><h3 style="font-size:15px">Context 一句话</h3><p style="font-size:14px">工作内存（RAM）：本轮聊天的完整实录，session 级，每轮落盘，新会话清零</p></div>
+    <div class="card green" style="flex:1;padding:12px"><h3 style="font-size:15px">Memory 一句话</h3><p style="font-size:14px">硬盘：跨会话的用户画像库，user×scope 级，只在终态后异步写，靠 LLM 提炼</p></div>
+    <div class="card amber" style="flex:1;padding:12px"><h3 style="font-size:15px">便签一句话</h3><p style="font-size:14px">复印件：记忆→模型的唯一通道，用完即弃，删旧插新保证只有一张</p></div>
+  </div>
+</section>
+
+<!-- ================= S12 总结与代码速查 ================= -->
+<section class="slide">
+  <h2>三句话总结 ＋ 代码速查</h2>
+  <div class="cols">
+    <div class="col" style="flex:1.1">
+      <div class="card blue" style="margin-bottom:12px"><h3>1. Context 管"这次聊了什么"</h3><p style="font-size:15px">每轮读写、每轮工具后＋终态落 checkpointer，session 级，含工具往返</p></div>
+      <div class="card green" style="margin-bottom:12px"><h3>2. Memory 管"这个用户是谁"</h3><p style="font-size:15px">一次 invoke 只有一次读（★①）＋一次异步写（★③）；写的内容是 LLM 从"问题＋答案"两条原料里提炼的</p></div>
+      <div class="card amber"><h3>3. 便签是两者的唯一接口</h3><p style="font-size:15px">记忆进入模型视野靠 transient 注入；记忆的内容来自 context 的终态摘要。除此之外互不侵占：便签不落盘、工具往返不进记忆、记忆不挤上下文预算</p></div>
+    </div>
+    <div class="col" style="flex:0.9">
+      <h3 style="font-size:16px;margin-bottom:8px">代码位置速查</h3>
+      <table style="font-size:13.5px">
+        <tr><td>循环骨架</td><td class="mono">single_agent/react_agent.rs:1121</td></tr>
+        <tr><td>★① 召回</td><td class="mono">rail/react_agent_memory_rail.rs:195/:366</td></tr>
+        <tr><td>★② 注入</td><td class="mono">:229 inject_prompt（transient）</td></tr>
+        <tr><td>★③ 回写</td><td class="mono">:265 commit_result → :163 spawn</td></tr>
+        <tr><td>Context 落盘</td><td class="mono">context/context_engine.rs:333 save_contexts</td></tr>
+        <tr><td>checkpointer</td><td class="mono">store/checkpoint/{mod,inmemory,persistence}.rs</td></tr>
+        <tr><td>记忆写入主流程</td><td class="mono">memory/long_term/mod.rs:970 add_messages_full</td></tr>
+        <tr><td>提取链</td><td class="mono">long_term/process/extract/generation.rs:204</td></tr>
+        <tr><td>写入裁决</td><td class="mono">long_term/manage/index/fragment_memory_manager.rs:371</td></tr>
+        <tr><td>契约测试</td><td class="mono">tests/react_rail_durable.rs / react_agent_memory_parity.rs</td></tr>
+      </table>
+      <p style="margin-top:14px;font-size:14px;color:var(--muted)">配套深度文档：<br><span class="mono">docs/memory-architecture.md</span>（总览）<br><span class="mono">docs/long-term-memory-deep-dive.md</span>（场景走读）</p>
+    </div>
+  </div>
+</section>
+
+</div>
+
+<div id="ctrl">
+  <button onclick="go(-1)">← 上一页</button>
+  <span id="pos"></span>
+  <button onclick="go(1)">下一页 →</button>
+</div>
+
+<script>
+  const slides=[...document.querySelectorAll('.slide')]; let cur=0;
+  function show(){
+    slides.forEach((s,i)=>s.classList.toggle('active',i===cur));
+    document.getElementById('pos').textContent=(cur+1)+' / '+slides.length;
+    const w=window.innerWidth/1200, h=window.innerHeight/675, sc=Math.min(w,h)*0.97;
+    document.getElementById('stage').style.transform=
+      'translate(-50%,-50%) scale('+sc+')';
+  }
+  function go(d){cur=Math.max(0,Math.min(slides.length-1,cur+d));show();}
+  document.addEventListener('keydown',e=>{
+    if(e.key==='ArrowRight'||e.key==='PageDown'||e.key===' ')go(1);
+    if(e.key==='ArrowLeft'||e.key==='PageUp')go(-1);
+    if(e.key==='Home'){cur=0;show();} if(e.key==='End'){cur=slides.length-1;show();}
+  });
+  window.addEventListener('resize',show); show();
+</script>
+</body>
+</html>
