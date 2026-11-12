@@ -43,12 +43,16 @@ public final class JniContextEngine {
 
     static {
         NativeLibLoader.load();
+        com.openjiuwen.core.context.ContextEngine.attachNativeProcessors();
     }
 
     private JniContextEngine() {
     }
 
     public static native String nativeCreate(String configJson);
+
+    /** Register a Java {@code ContextProcessor} type with the Rust processor factory. */
+    public static native void nativeRegisterJavaProcessor(String processorType);
 
     public static native void nativeDispose(String handle);
 

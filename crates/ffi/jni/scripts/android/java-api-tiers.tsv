@@ -45,6 +45,7 @@ l0	com/openjiuwen/core/common/utils/SchemaUtils.java
 l0	com/openjiuwen/core/context/context/ContextUtils.java
 l0	com/openjiuwen/core/context/context/SessionModelContext.java
 l0	com/openjiuwen/core/context/ContextEngine.java
+l0	com/openjiuwen/core/context/JavaContextProcessorHost.java
 l0	com/openjiuwen/core/context/ContextStats.java
 l0	com/openjiuwen/core/context/ContextWindow.java
 l0	com/openjiuwen/core/context/JniModelContext.java

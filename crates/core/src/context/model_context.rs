@@ -631,6 +631,10 @@ impl ProcessorContext for ModelContext {
         &self.session_id
     }
 
+    fn context_id(&self) -> &str {
+        &self.context_id
+    }
+
     fn workspace_dir(&self) -> &str {
         &self.workspace_dir
     }

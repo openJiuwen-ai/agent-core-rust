@@ -99,6 +99,19 @@ fn parse_json<T: serde::de::DeserializeOwned>(s: &str) -> Option<T> {
 // ---------------------------------------------------------------------------
 
 #[no_mangle]
+pub extern "system" fn ce_native_register_java_processor(
+    mut env: JNIEnv,
+    _class: JClass,
+    processor_type: JString,
+) {
+    let processor_type = extract_jstring(&mut env, processor_type);
+    if processor_type.is_empty() || processor_type == "null" {
+        return;
+    }
+    crate::jni_java_context_processor::register_java_processor_factory(&processor_type);
+}
+
+#[no_mangle]
 pub extern "system" fn ce_native_create(
     mut env: JNIEnv,
     _class: JClass,
@@ -559,6 +572,11 @@ pub fn register_context_engine_methods(env: &mut JNIEnv) {
             name: jni::strings::JNIString::from("nativeCreate"),
             sig: jni::strings::JNIString::from("(Ljava/lang/String;)Ljava/lang/String;"),
             fn_ptr: ce_native_create as *mut std::ffi::c_void,
+        },
+        jni::NativeMethod {
+            name: jni::strings::JNIString::from("nativeRegisterJavaProcessor"),
+            sig: jni::strings::JNIString::from("(Ljava/lang/String;)V"),
+            fn_ptr: ce_native_register_java_processor as *mut std::ffi::c_void,
         },
         jni::NativeMethod {
             name: jni::strings::JNIString::from("nativeDispose"),

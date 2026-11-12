@@ -51,6 +51,7 @@ mod jni_callback_tool;
 mod jni_checkpointer;
 mod jni_chunk_merge;
 mod jni_context_engine;
+mod jni_java_context_processor;
 #[cfg(any(feature = "cockipt_device", feature = "l2", feature = "full"))]
 mod jni_deferred_a2a_settle;
 #[cfg(any(feature = "cockipt_device", feature = "l2", feature = "full"))]
