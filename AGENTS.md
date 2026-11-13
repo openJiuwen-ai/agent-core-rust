@@ -1,4 +1,4 @@
-# AGENTS.md
+﻿# AGENTS.md
 
 本文件是 AI / Agent 进入 jiuwen-core 仓库后的根级开发规则。保持短、准、可执行；更细的模块规则应放到对应子目录 `AGENTS.md` 或架构文档。
 本文件适用于仓库根目录及其所有子目录。若某个子目录新增更近的 `AGENTS.md`，以更近文件为准；更近文件不能放宽本文件或仓库现有架构门禁的约束。
@@ -22,6 +22,7 @@ jiuwen agent core rust 是agent core的rust版本，提供AI Agent开发、运�
 | `crates/harness` | 开发、测试和 coding runtime 宿主 |
 | `crates/ffi/py` | PyO3 Python 扩展，包名 `openjiuwenrust` |
 | `crates/ffi/jni` | JNI 原生库和 Java 包装 API |
+| `crates/ffi/jni-memory` | `openjiuwen-memory-jni`：长期记忆专属 JNI 桥（`com.openjiuwen.memory`），产 `memory-core-rust-*.aar`；feature 面钉 `memory-longterm,store-sqlite,store-net,models-openai,models-custom` 五刀（不钉 `full`），主线 `crates/ffi/jni` 零改动 |
 | `crates/ffi/napi` | HarmonyOS/NAPI 原生模块 |
 | `crates/ffi/capi` | C ABI 和 C++ 绑定 |
 | `tests/e2e` | 独立的迁移测试 crate `openjiuwen-tests` |

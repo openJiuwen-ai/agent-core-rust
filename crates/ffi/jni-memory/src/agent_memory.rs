@@ -1,0 +1,346 @@
+//! 供 Agent 的 JSON 调用边界共用的记忆配置与诊断逻辑。
+
+use std::sync::Arc;
+
+use jni::{sys::jstring, JNIEnv};
+use openjiuwen_core::common::exception::{build_error, BaseError, StatusCode};
+use openjiuwen_core::memory::long_term::{LongTermMemory, LongTermMemoryBuilder, VariableNames};
+use openjiuwen_core::memory::long_term_memory_contract::MemorySearchRequest;
+use openjiuwen_core::models::Model;
+use openjiuwen_core::store::Embedding;
+// 本 crate（memory 专属桥）feature 面恒带 `store-net`（Cargo.toml 五刀写死），
+// HTTP embedding 恒可用——主线 `crates/ffi/jni` 侧的 l1/l2/cockipt_device 档位
+// 门控在此不复存在。宿主回调 embedding（`JniEmbeddingProvider`）需要 JVM 上行
+// 回调基建，本桥不支持：字段保留以兼容主线 JSON，validate/resolve 显式拒绝。
+use openjiuwen_core::store::{EmbeddingConfig, OpenAiCompatibleEmbedding};
+use serde::Deserialize;
+use serde_json::{json, Value};
+
+#[derive(Deserialize)]
+pub(crate) struct MemoryConfig {
+    /// `sqlite` 保持原有 JNI 行为；`in_memory` 使用与后端无关的 Rust builder，
+    /// 并装配进程内 KV、向量存储及内存 SQLite 消息存储。
+    #[serde(default = "default_backend")]
+    pub(crate) backend: String,
+    #[serde(default)]
+    pub(crate) sqlite_path: String,
+    /// 缺省时仅持久化变量和消息；标准 L1+ 可配置 HTTP embedding。
+    #[serde(default)]
+    pub(crate) embedding: Option<EmbeddingSettings>,
+    /// 宿主侧 embedding（`JniEmbeddingProvider`）；设备档与标准档均可使用。
+    #[serde(default)]
+    pub(crate) host_embedding: Option<HostEmbeddingSettings>,
+}
+
+fn default_backend() -> String {
+    "sqlite".to_string()
+}
+
+#[derive(Deserialize)]
+pub(crate) struct EmbeddingSettings {
+    model_name: String,
+    base_url: String,
+    #[serde(default)]
+    api_key: Option<String>,
+    dimension: i64,
+}
+
+#[derive(Deserialize)]
+pub(crate) struct HostEmbeddingSettings {
+    provider_id: String,
+}
+
+impl MemoryConfig {
+    /// 是否配置了任一向量后端（HTTP 或宿主回调）。
+    pub(crate) fn vector_enabled(&self) -> bool {
+        self.embedding.is_some() || self.host_embedding.is_some()
+    }
+
+    pub(crate) fn validate(&self) -> Result<(), BaseError> {
+        if !matches!(self.backend.as_str(), "sqlite" | "in_memory" | "in-memory") {
+            return Err(config_error("memory backend must be sqlite or in_memory"));
+        }
+        if self.backend == "sqlite" && self.sqlite_path.trim().is_empty() {
+            return Err(config_error("memory requires sqlite_path"));
+        }
+        if self.embedding.is_some() && self.host_embedding.is_some() {
+            return Err(config_error(
+                "memory cannot configure both embedding and host_embedding",
+            ));
+        }
+        if let Some(embedding) = &self.embedding {
+            // 本桥恒带 store-net，HTTP embedding 恒可用（与主线 l1+ 同语义）。
+            if embedding.model_name.trim().is_empty()
+                || embedding.base_url.trim().is_empty()
+                || embedding.dimension <= 0
+            {
+                return Err(config_error(
+                    "memory embedding requires model_name, base_url, positive dimension",
+                ));
+            }
+        }
+        if let Some(host) = &self.host_embedding {
+            // host_embedding 的 provider 解析依赖主线 jni crate 的
+            // `jni_embedding_provider`（JVM 上行回调）；本桥不带回调基建。
+            if !host.provider_id.trim().is_empty() {
+                return Err(config_error(
+                    "memory host_embedding requires the mainline agent-core-rust AAR \
+                     (com.openjiuwen.jni.JniEmbeddingProvider); the memory-only AAR \
+                     supports the HTTP embedding backend",
+                ));
+            }
+            return Err(config_error(
+                "memory host_embedding requires non-empty provider_id",
+            ));
+        }
+        Ok(())
+    }
+
+    pub(crate) async fn build(
+        self,
+        extraction_model: Model,
+    ) -> Result<Arc<LongTermMemory>, BaseError> {
+        self.validate()?;
+        let embedding = self.resolve_embedding()?;
+        let memory = if self.backend == "sqlite" {
+            match embedding {
+                Some(embedding) => {
+                    LongTermMemory::with_sqlite_store(
+                        &self.sqlite_path,
+                        extraction_model,
+                        embedding,
+                    )
+                    .await?
+                }
+                None => {
+                    LongTermMemory::with_sqlite_store_without_embedding(
+                        &self.sqlite_path,
+                        extraction_model,
+                    )
+                    .await?
+                }
+            }
+        } else {
+            use openjiuwen_core::store::{
+                BaseKVStore, InMemoryVectorStore, SimpleMemoryIndex, SqliteDbStore,
+            };
+            let kv: Arc<dyn BaseKVStore> =
+                Arc::new(openjiuwen_core::store::kv::InProcessRedisClient::new());
+            let index = Arc::new(SimpleMemoryIndex::new(
+                Arc::clone(&kv),
+                Arc::new(InMemoryVectorStore::new()),
+            ));
+            let mut builder: LongTermMemoryBuilder = LongTermMemory::builder()
+                .kv_store(kv)
+                .memory_index(index)
+                .db_store(Arc::new(SqliteDbStore::new()));
+            builder = builder.model(extraction_model);
+            if let Some(embedding) = embedding {
+                builder = builder.embedding(embedding);
+            }
+            builder.build().await?
+        };
+        Ok(Arc::new(memory))
+    }
+
+    fn resolve_embedding(&self) -> Result<Option<Arc<dyn Embedding>>, BaseError> {
+        if let Some(host) = &self.host_embedding {
+            // validate 已拒绝 host_embedding（本桥无 JVM 回调基建）；
+            // 此分支不可达，保留以便未来接入宿主 provider 时改写。
+            let _ = &host.provider_id;
+            return Err(config_error(
+                "memory host_embedding is not supported by the memory-only AAR",
+            ));
+        }
+        if let Some(settings) = &self.embedding {
+            let config = EmbeddingConfig {
+                model_name: settings.model_name.clone(),
+                base_url: settings.base_url.clone(),
+                api_key: settings.api_key.clone(),
+            };
+            return Ok(Some(Arc::new(
+                OpenAiCompatibleEmbedding::new(&config).with_dimension(settings.dimension),
+            ) as Arc<dyn Embedding>));
+        }
+        Ok(None)
+    }
+}
+
+pub(crate) async fn search_memory(
+    memory: &LongTermMemory,
+    vector_memory_enabled: bool,
+    query: &str,
+    user: &str,
+    scope: &str,
+    limit: i32,
+) -> Result<Value, BaseError> {
+    if user.trim().is_empty() || scope.trim().is_empty() || !(1..=1000).contains(&limit) {
+        return Err(config_error(
+            "Memory search requires user_id, scope_id, and limit in 1..1000",
+        ));
+    }
+    let variables = memory
+        .get_variables(VariableNames::All, user, scope)
+        .await?;
+    let total = memory.user_mem_total_num(user, scope).await?;
+    let memories = if query.trim().is_empty() || !vector_memory_enabled {
+        Vec::new()
+    } else {
+        memory
+            .search_user_mem(MemorySearchRequest {
+                query,
+                num: i64::from(limit),
+                user_id: user,
+                scope_id: scope,
+                threshold: 0.0,
+            })
+            .await?
+    };
+    Ok(
+        json!({"memories":memories, "variables":variables, "total":total,
+        "vector_index_persistence":"process", "vector_index_lifetime":"memory_engine"}),
+    )
+}
+
+pub(crate) fn config_error(message: impl AsRef<str>) -> BaseError {
+    build_error(StatusCode::ConfigError, message.as_ref())
+}
+
+pub(crate) fn response(
+    env: &mut JNIEnv,
+    result: Result<Value, BaseError>,
+    secrets: &[String],
+) -> jstring {
+    if env.exception_check().unwrap_or(false) {
+        let _ = env.exception_clear();
+        return crate::helpers::jni_error_json(env, "Agent JNI argument conversion failed", 120100);
+    }
+    let value = result.unwrap_or_else(|error| {
+        json!({"code":error.code(), "status":error.status().name(),
+            "message":redact(error.message(), secrets), "result_type":"error"})
+    });
+    crate::helpers::new_jstring(env, &value.to_string())
+}
+
+pub(crate) fn redact(message: &str, secrets: &[String]) -> String {
+    let mut result = message.to_owned();
+    for secret in secrets.iter().filter(|secret| !secret.is_empty()) {
+        result = result.replace(secret, "[REDACTED]");
+    }
+    result
+}
+
+pub(crate) fn collect_secrets(value: &Value, secrets: &mut Vec<String>) {
+    match value {
+        Value::Object(map) => {
+            for (key, value) in map {
+                if ["api_key", "apiKey", "authorization", "Authorization"].contains(&key.as_str()) {
+                    if let Some(secret) = value.as_str().filter(|secret| !secret.is_empty()) {
+                        if !secrets.iter().any(|known| known == secret) {
+                            secrets.push(secret.to_owned());
+                        }
+                    }
+                } else {
+                    collect_secrets(value, secrets);
+                }
+            }
+        }
+        Value::Array(values) => values
+            .iter()
+            .for_each(|value| collect_secrets(value, secrets)),
+        _ => {}
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn network_embedding_is_always_available() {
+        // 本桥恒带 store-net：HTTP embedding 的 validate 恒通过
+        // （主线 jni crate 的 l1/l2/full 档位门控不适用于本 crate）。
+        let config = MemoryConfig {
+            backend: "sqlite".to_string(),
+            sqlite_path: "memory.sqlite".to_string(),
+            embedding: Some(EmbeddingSettings {
+                model_name: "embedding-model".to_string(),
+                base_url: "https://example.invalid/v1".to_string(),
+                api_key: None,
+                dimension: 128,
+            }),
+            host_embedding: None,
+        };
+        assert!(config.validate().is_ok());
+        assert!(config.vector_enabled());
+    }
+
+    #[test]
+    fn host_embedding_is_rejected_in_the_memory_only_bridge() {
+        // host_embedding 的 provider 解析依赖主线 jni crate 的 JVM 上行回调
+        // （JniEmbeddingProvider）；本桥不带回调基建，validate 显式拒绝。
+        let config = MemoryConfig {
+            backend: "sqlite".to_string(),
+            sqlite_path: "memory.sqlite".to_string(),
+            embedding: None,
+            host_embedding: Some(HostEmbeddingSettings {
+                provider_id: "demo-embedding".to_string(),
+            }),
+        };
+        assert!(config.validate().is_err());
+    }
+
+    #[test]
+    fn host_and_network_embedding_cannot_both_be_set() {
+        let config = MemoryConfig {
+            backend: "sqlite".to_string(),
+            sqlite_path: "memory.sqlite".to_string(),
+            embedding: Some(EmbeddingSettings {
+                model_name: "embedding-model".to_string(),
+                base_url: "https://example.invalid/v1".to_string(),
+                api_key: None,
+                dimension: 128,
+            }),
+            host_embedding: Some(HostEmbeddingSettings {
+                provider_id: "demo-embedding".to_string(),
+            }),
+        };
+        assert!(config.validate().is_err());
+    }
+
+    #[test]
+    fn backend_validation_allows_sqlite_and_process_local_presets() {
+        for backend in ["sqlite", "in_memory", "in-memory"] {
+            let config = MemoryConfig {
+                backend: backend.to_string(),
+                sqlite_path: if backend == "sqlite" {
+                    "memory.sqlite".to_string()
+                } else {
+                    String::new()
+                },
+                embedding: None,
+                host_embedding: None,
+            };
+            assert!(config.validate().is_ok(), "{backend}");
+        }
+    }
+
+    #[test]
+    fn backend_validation_rejects_unknown_backend_and_missing_sqlite_path() {
+        let unknown = MemoryConfig {
+            backend: "postgres".to_string(),
+            sqlite_path: String::new(),
+            embedding: None,
+            host_embedding: None,
+        };
+        assert!(unknown.validate().is_err());
+
+        let missing_path = MemoryConfig {
+            backend: "sqlite".to_string(),
+            sqlite_path: String::new(),
+            embedding: None,
+            host_embedding: None,
+        };
+        assert!(missing_path.validate().is_err());
+    }
+}

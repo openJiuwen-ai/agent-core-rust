@@ -7,6 +7,7 @@ members = [
     "crates/ffi/capi",
     "crates/ffi/py",
     "crates/ffi/jni",
+    "crates/ffi/jni-memory",
     "crates/ffi/napi",
     "tests/e2e",
     "plugins/context/other",
