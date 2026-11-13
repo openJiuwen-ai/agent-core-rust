@@ -30,6 +30,8 @@ use serde_json::{Map, Value};
 
 use crate::common::exception::BaseError;
 
+use super::runtime::{FlushReport, MemoryRuntime, TurnInput};
+
 /// The `**kwargs` the three calls carry (divergence 1).
 ///
 /// Each id is optional: an absent one means "keep the provider's current
@@ -167,5 +169,38 @@ pub trait MemoryProvider: Send + Sync {
     /// `is_initialized` (property) — the ABC's default is `False`.
     fn is_initialized(&self) -> bool {
         false
+    }
+
+    // ═══════════ 插件化扩展：三个方法，全部带默认体 ═══════════
+    //
+    // 默认体什么都不做 ⇒ 现有 provider 一行不用改，行为与扩展前一致。
+
+    /// 装配：数据目录与模型。rail 注册时（`init`）调一次；必须幂等。
+    ///
+    /// [`ProviderCallContext`] 只有三个 id，带不了路径和模型；这些在进程内不变，
+    /// 所以单独经这里交一次，而不是每次调用都搬运。
+    fn configure(&self, _runtime: &MemoryRuntime) -> Result<(), BaseError> {
+        Ok(())
+    }
+
+    /// 交一圈对话的内容（助手回复、工具结果）。
+    ///
+    /// rail 在每次模型回复后（`AfterModelCall`）和整轮结束前（`AfterInvoke`，
+    /// 带上本次攒下的工具结果）各调一次。默认不写记忆——写仍只发生在
+    /// [`sync_turn`](Self::sync_turn)。
+    async fn on_turn_end(
+        &self,
+        _ctx: &ProviderCallContext,
+        _turn: &TurnInput,
+    ) -> Result<(), BaseError> {
+        Ok(())
+    }
+
+    /// 等后台写入落盘。rail 的 `drain()` 调它。
+    ///
+    /// 比 `shutdown` 可靠：调用方会**等**它返回，而 `uninit` 里的 `shutdown`
+    /// 是后台任务，进程先退出时最后一批写入可能丢。
+    async fn flush(&self) -> Result<FlushReport, BaseError> {
+        Ok(FlushReport::default())
     }
 }

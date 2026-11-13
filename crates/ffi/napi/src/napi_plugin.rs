@@ -16,7 +16,7 @@
 //! # Faces (11)
 //!
 //! Manager lifecycle:
-//! * `pluginGetAbiVersion() -> number` — core `PLUGIN_ABI_VERSION` (3), for a
+//! * `pluginGetAbiVersion() -> number` — core `PLUGIN_ABI_VERSION` (4), for a
 //!   host compat check before loading.
 //! * `pluginCreateManager(pathsJson) -> handle(number)` — `from_config_files`
 //!   over a JSON array of `plugin.json` paths; `0` on failure.
@@ -234,7 +234,7 @@ mod tests {
     fn abi_version_matches_plugin_sdk() {
         // core's `PLUGIN_ABI_VERSION` (plugin_sdk/mod.rs) — the host compat
         // check `pluginGetAbiVersion` surfaces.
-        assert_eq!(PLUGIN_ABI_VERSION, 3);
+        assert_eq!(PLUGIN_ABI_VERSION, 4);
     }
 
     #[test]

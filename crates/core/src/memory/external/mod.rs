@@ -43,6 +43,7 @@ pub(crate) mod mem0_provider;
 #[cfg(feature = "memory-external-openjiuwen")]
 pub(crate) mod openjiuwen_memory_provider;
 pub(crate) mod provider;
+pub(crate) mod runtime;
 
 pub use http_provider::HttpMemoryProvider;
 pub use in_memory_provider::InMemoryMemoryProvider;
@@ -53,3 +54,7 @@ pub use mem0_provider::Mem0MemoryProvider;
 #[cfg(feature = "memory-external-openjiuwen")]
 pub use openjiuwen_memory_provider::OpenJiuwenMemoryProvider;
 pub use provider::{MemoryProvider, ProviderCallContext, SystemPromptBlock};
+pub use runtime::{
+    FlushReport, MemoryEndpoint, MemoryModelSource, MemoryPurpose, MemoryRuntime, SingleModelSource,
+    TurnInput,
+};

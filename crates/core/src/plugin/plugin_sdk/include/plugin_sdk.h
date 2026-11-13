@@ -3,7 +3,7 @@
 
 #include <stdint.h>
 
-#define JIUWEN_PLUGIN_ABI_VERSION 3u
+#define JIUWEN_PLUGIN_ABI_VERSION 4u
 
 typedef enum JiuwenPluginKind {
   JIUWEN_PLUGIN_KIND_CONTEXT_ENGINE = 1u,
@@ -43,6 +43,14 @@ typedef struct JiuwenToolSearchVTable {
   int (*tool_search)(void *instance, const char *input, char **out);
 } JiuwenToolSearchVTable;
 
+/* ABI v4：插件回调宿主（host 档借宿主模型）。只能在非 tokio 工作线程上调用。 */
+typedef struct JiuwenMemoryHostServices {
+  void *host_ctx;
+  int (*complete)(void *host_ctx, const char *request_json, char **out);
+  int (*embed)(void *host_ctx, const char *request_json, char **out);
+  void (*free_string)(char *s);
+} JiuwenMemoryHostServices;
+
 typedef struct JiuwenMemoryVTable {
   int (*initialize)(void *instance, const char *user_id, const char *scope_id,
                     const char *session_id);
@@ -52,6 +60,11 @@ typedef struct JiuwenMemoryVTable {
                           const char *args_json, char **out);
   int (*tool_schemas)(void *instance, char **out);
   void (*dispose)(void *instance);
+  /* ABI v4 追加，均可为 NULL */
+  int (*configure)(void *instance, const char *config_json,
+                   const JiuwenMemoryHostServices *services);
+  int (*on_turn_end)(void *instance, const char *input_json, char **out);
+  int (*flush)(void *instance, const char *input_json, char **out);
 } JiuwenMemoryVTable;
 
 typedef struct JiuwenPluginHandle {
