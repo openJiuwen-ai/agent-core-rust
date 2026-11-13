@@ -689,7 +689,9 @@ mod tests {
         );
         assert_eq!(openjiuwen_runtime_start(runtime, &mut error), STATUS_OK);
 
-        let id = b"hooked-agent";
+        // 并行测试共享 ReAct 注册表，每个实例使用独立 ID，避免相互拒绝注册。
+        static NEXT_TEST_AGENT: AtomicUsize = AtomicUsize::new(1);
+        let id = format!("hooked-agent-{}", NEXT_TEST_AGENT.fetch_add(1, Ordering::Relaxed));
         let name = b"Hooked";
         let description = b"e2e";
         let card = OpenJiuwenAgentCard {
