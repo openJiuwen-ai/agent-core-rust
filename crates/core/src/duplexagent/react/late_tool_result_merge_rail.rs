@@ -228,11 +228,40 @@ impl LateToolResultStore {
     }
 
     pub fn clear_session(session_id: &str) {
+        Self::clear_session_inner(session_id, None);
+    }
+
+    /// Session cleanup variant for stream teardown: a barge-in queues the real
+    /// T for the *successor* turn, and the superseded turn's stream cleanup can
+    /// run before that successor registers its own stream ref. Keep entries
+    /// owned by a still-live turn; the last live turn's cleanup removes them.
+    ///
+    /// Callers must not hold the turn-registry lock (unlike [`clear_session`],
+    /// which is also called from the registry sweep while that lock is held).
+    pub fn clear_session_preserving_live(session_id: &str) {
+        let live_turns =
+            crate::runner::duplex_turns::DuplexTurnRegistry::global().live_turn_ids(session_id);
+        Self::clear_session_inner(session_id, Some(&live_turns));
+    }
+
+    fn clear_session_inner(
+        session_id: &str,
+        live_turns: Option<&std::collections::HashSet<String>>,
+    ) {
         let mut store = STORE.lock().expect("late tool result store poisoned");
-        store.remove(session_id);
-        let mut merged = MERGED_CALLS
-            .lock()
-            .expect("merged call store poisoned");
+        if let Some(live_turns) = live_turns {
+            let mut remove_session = false;
+            if let Some(by_call) = store.get_mut(session_id) {
+                by_call.retain(|_, entry| live_turns.contains(&entry.source_turn_id));
+                remove_session = by_call.is_empty();
+            }
+            if remove_session {
+                store.remove(session_id);
+            }
+        } else {
+            store.remove(session_id);
+        }
+        let mut merged = MERGED_CALLS.lock().expect("merged call store poisoned");
         merged.remove(session_id);
         MergedNoteStore::clear_session(session_id);
     }
@@ -1507,6 +1536,27 @@ mod tests {
             messages[0].get("content").and_then(Value::as_str),
             Some("空调温度已设置为24度。")
         );
+    }
+
+    #[test]
+    fn clear_session_preserving_live_keeps_entries_for_live_turns() {
+        let session = format!("late-preserve-{}", uuid::Uuid::new_v4());
+        let mut live_entry = entry("c1", "one");
+        live_entry.session_id = session.clone();
+        live_entry.source_turn_id = "turn-live".to_string();
+        let mut dead_entry = entry("c2", "two");
+        dead_entry.session_id = session.clone();
+        dead_entry.source_turn_id = "turn-dead".to_string();
+        LateToolResultStore::put(live_entry);
+        LateToolResultStore::put(dead_entry);
+
+        let live: std::collections::HashSet<String> =
+            ["turn-live".to_string()].into_iter().collect();
+        LateToolResultStore::clear_session_inner(&session, Some(&live));
+
+        let pending = LateToolResultStore::take_all(&session);
+        assert_eq!(pending.len(), 1);
+        assert_eq!(pending[0].call_id, "c1");
     }
 
     #[test]

@@ -150,7 +150,7 @@ impl InFlightDelegationRegistry {
         InFlightDelegationLiveStore::clear(session_id);
         SupersededHostTaskStore::clear_session(session_id);
         InFlightCompletedToolStore::clear_session(session_id);
-        crate::duplexagent::react::late_tool_result_merge_rail::LateToolResultStore::clear_session(
+        crate::duplexagent::react::late_tool_result_merge_rail::LateToolResultStore::clear_session_preserving_live(
             session_id,
         );
         crate::duplexagent::ua::session_shared_context_buffer::clear_session(session_id);

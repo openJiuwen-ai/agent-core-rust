@@ -1065,6 +1065,20 @@ impl DuplexTurnRegistry {
         turns.into_iter().map(TurnRecord::snapshot).collect()
     }
 
+    /// Turn ids on `session_id` that have not reached a terminal state.
+    ///
+    /// Used by the late-result store: a superseded turn's stream cleanup must
+    /// not drop a real T queued for a successor that is still live.
+    pub(crate) fn live_turn_ids(&self, session_id: &str) -> std::collections::HashSet<String> {
+        let state = self.lock();
+        state
+            .turns
+            .values()
+            .filter(|record| record.session_id == session_id && !record.status.is_terminal())
+            .map(|record| record.turn_id.clone())
+            .collect()
+    }
+
     /// Record a P3 worker under its turn (called by the worker adapter).
     pub fn note_worker_task(&self, turn_id: &str, worker_task_id: &str) {
         if worker_task_id.trim().is_empty() {
