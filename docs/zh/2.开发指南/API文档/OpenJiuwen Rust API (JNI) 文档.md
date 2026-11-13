@@ -72,6 +72,7 @@ Android Java 模型客户端受 `java.net.http` 平台限制，模型调用应�
 | 扩展模块·必选 | Session | `com.openjiuwen.core.session.TaskScopedAgentSessionApi` | 双工任务级会话实现 |
 | 扩展模块·必选 | Duplex Agent | `com.openjiuwen.core.duplexagent.DuplexReActAgent` | 双工 Agent 入口 |
 | 扩展模块·必选 | Duplex Agent | `com.openjiuwen.core.duplexagent.DuplexAgentStream` | 双工流式门面 |
+| 扩展模块·必选 | Duplex Agent | `com.openjiuwen.core.duplexagent.DuplexAgentTurnRuntime` | 单 Agent duplex turn 运行时（接管与迟到结果合并） |
 | 扩展模块·必选 | Duplex Agent | `com.openjiuwen.core.duplexagent.DuplexAsyncDelegationHandoff` | A2A settle 门面 |
 | 扩展模块·必选 | Duplex Agent | `com.openjiuwen.core.duplexagent.DuplexDelegationSession` | 会话级委派 API |
 | 扩展模块·必选 | Duplex Agent | `com.openjiuwen.core.duplexagent.DuplexGatedToolKeys` | 门控协议常量及判断工具 |
@@ -140,6 +141,7 @@ Android Java 模型客户端受 `java.net.http` 平台限制，模型调用应�
 | 扩展模块 | Duplex Agent | `com.openjiuwen.core.duplexagent.schema.PendingRemoteView` | 挂起委派只读视图 |
 | 扩展模块 | Duplex Agent | `com.openjiuwen.core.duplexagent.stream.AgentStreamEvent` | 双工流式事件体 |
 | 扩展模块 | Duplex Agent | `com.openjiuwen.core.duplexagent.stream.AgentStreamEventType` | 双工流式事件类型枚举 |
+| 扩展模块 | Duplex Agent | `com.openjiuwen.core.duplexagent.DuplexAgentTurnRuntime.TurnHandle` | 单 Agent turn 句柄（turnId + 状态） |
 | 扩展模块 | MCP | `com.openjiuwen.core.foundation.tool.mcp.task.McpTaskStatusMessages` | MCP 任务状态文案 |
 | 扩展模块 | MCP | `com.openjiuwen.core.foundation.tool.mcp.task.McpTaskToolCard` | MCP 任务工具卡片 |
 
@@ -401,6 +403,7 @@ AgentRail 是允许继承的回调扩展点，用于在 Agent、模型和工具�
 | `com.openjiuwen.core.duplexagent.matcher.AbstractTaskMatcher` | 构造函数 `AbstractTaskMatcher(matcherId, priority)`；实现 `match(query, context)`；受保护辅助方法 `noMatch()` | Matcher 推荐扩展基类，在 LLM 调用前执行规则路由。 | 需要 Matcher 快路径时使用；`noMatch()` 仅供子类内部调用。 |
 | `com.openjiuwen.core.duplexagent.matcher.MatcherToolCallUtils` | `fromMap(id, toolName, args)`、`single(...)` | 将 Matcher 产生的参数转换为框架 `ToolCall`。 | Matcher 需要直接生成工具调用时使用。 |
 | `com.openjiuwen.core.duplexagent.DuplexReActAgent` | public：构造函数、`configure(...)`、`registerRail(...)`、`setParallelToolExecutionEnabled(...)`、`setMcpAsyncTaskResultSink(...)`、`executeTools(...)`、`releaseSession(...)`；protected：`addMatcher(...)`、`addTaskExecutor(...)` | Duplex Agent 主入口，组合 ReAct、Matcher、Controller、Rail、工具和流式能力。 | 所有 Duplex Agent 场景的标准入口。应用直接调用 public 门面；自定义子类仅通过标明的 protected 钩子装配 Matcher 或 TaskExecutor。 |
+| `com.openjiuwen.core.duplexagent.DuplexAgentTurnRuntime` | `attach(agent)`、`startTurn(sessionId, messageJson, turnId)`、`cancelTurn(turnId)`、`status(turnId)`、`listTurns(sessionId)`、`sweep()` | 单 Agent duplex turn 运行时：把 turn registry 绑定到一个 Agent，新输入接管旧 turn，迟到的 DA/工具结果合并进后继回答。 | 需要单 Agent 多轮接管/合并播报时使用；与团队运行时共用进程级 registry，一个进程只保留一个 `TURN_*` 监听器。 |
 | `com.openjiuwen.core.duplexagent.schema.BackgroundCompletionQueryFormatter` | `format(BackgroundDelegationCompletionPayload)` | 自定义后台委派完成后送入模型的合成用户请求。通过 `ReactRuntimeConfig` 注册。 | 有后台完成播报时使用；未配置时使用框架默认实现。 |
 | `com.openjiuwen.core.duplexagent.schema.InFlightSyntheticTaFormatter` | `format(toolName, userQuery)` | 在用户打断在途委派时生成合成 Tool/Assistant 文案。通过 `ReactRuntimeConfig` 注册。 | 启用 in-flight placeholder 或会话原子性时使用。 |
 | `com.openjiuwen.core.runner.drunner.remoteclient.A2aCapableRemoteAgent` | `streaming(agentId, description, resolver, streaming)`、`invokeStreaming(inputs, consumer)` | 创建支持 A2A 的远程 Agent，并在调用时消费远程流。 | 注册远程 Agent 或执行 sticky resume 时必须使用。 |

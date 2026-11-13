@@ -24,6 +24,19 @@ use crate::duplexagent::schema::InFlightDelegationKeys;
 use crate::models::message::BaseMessage;
 use crate::agent_base::rail::{AgentCallbackContext, AgentRail};
 
+/// How a late result is merged into the successor's model context.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum LateResultMode {
+    /// Replace a synthetic in-flight `T*`, insert after a dangling
+    /// `A(tool_calls)`, or treat an existing real T as already present.
+    #[default]
+    ToolResult,
+    /// The tool already returned an `accepted` / pending T (local async DA).
+    /// Replace that T with the real result and drop the superseded turn's
+    /// "task accepted" answer, so the successor sees one completed tool call.
+    ReplaceAccepted,
+}
+
 /// One real tool result that arrived after its synthetic placeholder.
 #[derive(Debug, Clone)]
 pub struct LateToolResult {
@@ -37,6 +50,8 @@ pub struct LateToolResult {
     /// AUTO/BACKGROUND publish a `U*` if no model call merges this result;
     /// MERGE/DROP never background it.
     pub background_on_miss: bool,
+    /// How to apply the result to the successor's message list.
+    pub mode: LateResultMode,
 }
 
 impl LateToolResult {
@@ -68,20 +83,20 @@ static STORE: LazyLock<Mutex<HashMap<String, HashMap<String, LateToolResult>>>> 
 /// delivered to the user; leaving it in the transcript makes the model believe
 /// the old request was already answered, so the merged answer only covers the
 /// new query. The rail drops that adjacent answer on every later model call.
-static MERGED_CALLS: LazyLock<Mutex<HashMap<String, HashSet<String>>>> =
+static MERGED_CALLS: LazyLock<Mutex<HashMap<String, HashMap<String, String>>>> =
     LazyLock::new(|| Mutex::new(HashMap::new()));
 
-fn remember_merged(session_id: &str, call_id: &str) {
+fn remember_merged(session_id: &str, call_id: &str, tool_name: &str) {
     let mut merged = MERGED_CALLS
         .lock()
         .expect("merged call store poisoned");
     merged
         .entry(session_id.to_string())
         .or_default()
-        .insert(call_id.to_string());
+        .insert(call_id.to_string(), tool_name.to_string());
 }
 
-fn merged_calls_for(session_id: &str) -> Vec<String> {
+fn merged_calls_for(session_id: &str) -> Vec<(String, String)> {
     MERGED_CALLS
         .lock()
         .ok()
@@ -90,17 +105,99 @@ fn merged_calls_for(session_id: &str) -> Vec<String> {
         .unwrap_or_default()
 }
 
-fn drop_merged_answers(messages: &mut Vec<Value>, session_id: &str) -> bool {
-    let mut dropped = false;
-    for call_id in merged_calls_for(session_id) {
+fn ensure_merged_closures(messages: &mut Vec<Value>, session_id: &str) -> bool {
+    let mut changed = false;
+    for (call_id, stored_tool_name) in merged_calls_for(session_id) {
         if let Some(index) = messages
             .iter()
             .position(|message| is_tool_message_for(message, &call_id))
         {
-            dropped |= drop_undelivered_answer(messages, index);
+            let tool_name = if stored_tool_name.trim().is_empty() {
+                tool_name_for_call(messages, &call_id)
+                    .unwrap_or_else(|| "上一轮工具".to_string())
+            } else {
+                stored_tool_name
+            };
+            changed |= ensure_closure_after(messages, index, &tool_name);
         }
     }
-    dropped
+    changed
+}
+
+fn tool_name_for_call(messages: &[Value], call_id: &str) -> Option<String> {
+    messages.iter().rev().find_map(|message| {
+        if message.get("role").and_then(Value::as_str) != Some("assistant") {
+            return None;
+        }
+        message
+            .get("tool_calls")
+            .and_then(Value::as_array)?
+            .iter()
+            .find_map(|call| {
+                if call.get("id").and_then(Value::as_str) != Some(call_id) {
+                    return None;
+                }
+                // Provider-facing messages nest `name`/`arguments` under
+                // `function`; the BaseMessage round-trip flattens them.
+                call.get("function")
+                    .and_then(|function| function.get("name"))
+                    .and_then(Value::as_str)
+                    .or_else(|| call.get("name").and_then(Value::as_str))
+                    .filter(|name| !name.trim().is_empty())
+                    .map(str::to_string)
+            })
+    })
+}
+
+/// One late result that was actually merged into a successor turn. The
+/// single-agent executor uses this to verify the final `A` mentions it; small
+/// models can see the real T + hint yet still answer only the new request.
+#[derive(Debug, Clone)]
+pub struct MergedNote {
+    pub tool_name: String,
+    pub user_query: Option<String>,
+    pub output: String,
+}
+
+static MERGED_NOTES: LazyLock<Mutex<HashMap<String, Vec<MergedNote>>>> =
+    LazyLock::new(|| Mutex::new(HashMap::new()));
+
+/// Per `(session, turn)` notes for results merged into the current turn.
+pub struct MergedNoteStore;
+
+fn note_key(session_id: &str, turn_id: &str) -> String {
+    format!("{session_id}\u{0}{turn_id}")
+}
+
+impl MergedNoteStore {
+    pub fn put(session_id: &str, turn_id: &str, note: MergedNote) {
+        let mut store = MERGED_NOTES
+            .lock()
+            .expect("merged note store poisoned");
+        store.entry(note_key(session_id, turn_id)).or_default().push(note);
+    }
+
+    pub fn take(session_id: &str, turn_id: &str) -> Vec<MergedNote> {
+        let mut store = MERGED_NOTES
+            .lock()
+            .expect("merged note store poisoned");
+        store.remove(&note_key(session_id, turn_id)).unwrap_or_default()
+    }
+
+    pub fn clear(session_id: &str, turn_id: &str) {
+        MERGED_NOTES
+            .lock()
+            .expect("merged note store poisoned")
+            .remove(&note_key(session_id, turn_id));
+    }
+
+    pub fn clear_session(session_id: &str) {
+        let prefix = format!("{session_id}\u{0}");
+        MERGED_NOTES
+            .lock()
+            .expect("merged note store poisoned")
+            .retain(|key, _| !key.starts_with(&prefix));
+    }
 }
 
 /// Process-wide late-result store, keyed by session then call id.
@@ -137,6 +234,7 @@ impl LateToolResultStore {
             .lock()
             .expect("merged call store poisoned");
         merged.remove(session_id);
+        MergedNoteStore::clear_session(session_id);
     }
 
     #[cfg(test)]
@@ -169,7 +267,7 @@ impl LateToolResultMergeRail {
         let Ok(Value::Array(mut values)) = serde_json::to_value(existing.get_messages()) else {
             return;
         };
-        let mut changed = drop_merged_answers(&mut values, session_id);
+        let mut changed = ensure_merged_closures(&mut values, session_id);
         for entry in merged {
             changed |= apply_late_result(&mut values, entry) == LateResultApply::Patched;
         }
@@ -223,11 +321,12 @@ impl AgentRail for LateToolResultMergeRail {
         );
         let mut messages = messages;
         let mut patched = false;
-        let mut dropped = false;
+        let mut closures = false;
         let mut merged: Vec<String> = Vec::new();
 
-        // 0. Drop superseded answers that arrived after an earlier merge.
-        dropped |= drop_merged_answers(&mut messages, &session_id);
+        // 0. Keep a closure A after every merged T: the superseded turn's
+        //    undelivered answer is replaced, never left as a bare `T U` pair.
+        closures |= ensure_merged_closures(&mut messages, &session_id);
 
         // 1. Reconcile dangling tool calls from the shared engine context.
         //
@@ -259,10 +358,11 @@ impl AgentRail for LateToolResultMergeRail {
                     continue;
                 }
                 let output = message.content_str();
+                let tool_name = tool_name_for_call(&messages, call_id).unwrap_or_default();
                 if apply_output(&mut messages, call_id, &output) == LateResultApply::Patched {
                     patched = true;
                     merged.push(call_id.to_string());
-                    remember_merged(&session_id, call_id);
+                    remember_merged(&session_id, call_id, &tool_name);
                     reconciled.push((call_id.to_string(), output));
                 }
             }
@@ -277,12 +377,12 @@ impl AgentRail for LateToolResultMergeRail {
                 LateResultApply::Missing => unmatched.push(entry),
                 LateResultApply::Patched => {
                     patched = true;
-                    remember_merged(&session_id, &entry.call_id);
+                    remember_merged(&session_id, &entry.call_id, &entry.tool_name);
                     merged.push(entry.call_id.clone());
                     merged_entries.push(entry);
                 }
                 LateResultApply::AlreadyPresent => {
-                    remember_merged(&session_id, &entry.call_id);
+                    remember_merged(&session_id, &entry.call_id, &entry.tool_name);
                     merged.push(entry.call_id.clone());
                     merged_entries.push(entry);
                 }
@@ -292,8 +392,35 @@ impl AgentRail for LateToolResultMergeRail {
         for entry in unmatched {
             LateToolResultStore::put(entry);
         }
-        if !patched && merged.is_empty() && !dropped {
+        if !patched && merged.is_empty() && !closures {
             return;
+        }
+        // `team.turnId` is stamped by the turn executor; the single-agent
+        // executor verifies that the final A mentions these results.
+        let turn_id = ctx
+            .session
+            .and_then(|session| session.as_agent_session_api())
+            .and_then(|session| session.get_state("team.turnId"))
+            .and_then(|value| value.as_str().map(str::to_string))
+            .unwrap_or_default();
+        for entry in &merged_entries {
+            MergedNoteStore::put(
+                &session_id,
+                &turn_id,
+                MergedNote {
+                    tool_name: entry.tool_name.clone(),
+                    user_query: entry.user_query.clone(),
+                    output: entry.output.clone(),
+                },
+            );
+        }
+
+        // Tell the model explicitly to fold the taken-over task's real result
+        // into this answer. The T alone is easy to treat as stale history and
+        // omit from the reply.
+        let hint = (!merged_entries.is_empty()).then(|| merge_hint(&merged_entries));
+        if let Some(hint) = &hint {
+            messages.push(json!({"role": "system", "content": hint}));
         }
 
         // Current model call.
@@ -309,7 +436,7 @@ impl AgentRail for LateToolResultMergeRail {
             .and_then(|context| serde_json::to_value(context.get_messages()).ok())
         {
             if let Value::Array(mut live_messages) = live {
-                let mut changed = drop_merged_answers(&mut live_messages, &session_id);
+                let mut changed = ensure_merged_closures(&mut live_messages, &session_id);
                 for (call_id, output) in &reconciled {
                     changed |= apply_output(&mut live_messages, call_id, output)
                         == LateResultApply::Patched;
@@ -318,6 +445,8 @@ impl AgentRail for LateToolResultMergeRail {
                     changed |=
                         apply_late_result(&mut live_messages, entry) == LateResultApply::Patched;
                 }
+                // The merge hint is an ephemeral instruction for this model
+                // call only; it must not be committed to the transcript.
                 if changed {
                     crate::agent_base::rail_writeback::stash_context_messages(Value::Array(
                         live_messages,
@@ -356,13 +485,120 @@ pub enum LateResultApply {
 ///    its context clone before the scan committed the real T), insert the tool
 ///    message right after it.
 pub fn apply_late_result(messages: &mut Vec<Value>, entry: &LateToolResult) -> LateResultApply {
-    apply_with_entry(
-        messages,
-        &entry.call_id,
-        &entry.output,
-        Some(&entry.tool_name),
-        entry.user_query.as_deref(),
-    )
+    match entry.mode {
+        LateResultMode::ToolResult => apply_with_entry(
+            messages,
+            &entry.call_id,
+            &entry.output,
+            Some(&entry.tool_name),
+            entry.user_query.as_deref(),
+        ),
+        LateResultMode::ReplaceAccepted => apply_replace_accepted(
+            messages,
+            &entry.call_id,
+            &entry.output,
+            Some(&entry.tool_name),
+            entry.user_query.as_deref(),
+        ),
+    }
+}
+
+/// Replace the `accepted` / pending tool result a local async DA returned when
+/// its tool call was dispatched. The old turn's assistant answer ("任务已受理")
+/// is undelivered and is dropped so the successor's merged answer covers the
+/// real result.
+fn apply_replace_accepted(
+    messages: &mut Vec<Value>,
+    call_id: &str,
+    output: &str,
+    tool_name: Option<&str>,
+    user_query: Option<&str>,
+) -> LateResultApply {
+    let repaired = tool_name
+        .map(|name| repair_tool_call(messages, call_id, name, user_query))
+        .unwrap_or(false);
+    let Some(index) = messages
+        .iter()
+        .position(|message| is_tool_message_for(message, call_id))
+    else {
+        // No T at all: fall back to the dangling-call insertion path.
+        return apply_with_entry(messages, call_id, output, tool_name, user_query);
+    };
+    let MessageReplace::Replaced = replace_tool_content(messages, index, output) else {
+        return if repaired {
+            LateResultApply::Patched
+        } else {
+            LateResultApply::AlreadyPresent
+        };
+    };
+    ensure_closure_after(messages, index, tool_name.unwrap_or(""));
+    LateResultApply::Patched
+}
+
+enum MessageReplace {
+    Replaced,
+    Kept,
+}
+
+/// Replace an accepted/pending T in place. Returns `Kept` when the T is a real
+/// result (not a pending hand-off) so the caller can report `AlreadyPresent`.
+fn replace_tool_content(
+    messages: &mut Vec<Value>,
+    index: usize,
+    output: &str,
+) -> MessageReplace {
+    let message = &messages[index];
+    let pending = is_synthetic_in_flight(message)
+        || message
+            .get("content")
+            .map(is_pending_accepted_content)
+            .unwrap_or(false);
+    if !pending {
+        return MessageReplace::Kept;
+    }
+    if let Some(Value::Object(object)) = messages.get_mut(index) {
+        object.insert("content".to_string(), Value::String(output.to_string()));
+        if let Some(Value::Object(metadata)) = object.get_mut("metadata") {
+            metadata.remove(InFlightDelegationKeys::METADATA_SYNTHETIC);
+            metadata.remove(InFlightDelegationKeys::METADATA_IN_FLIGHT);
+            metadata.insert(
+                InFlightDelegationKeys::METADATA_DELEGATION_STATUS.to_string(),
+                Value::String("completed".to_string()),
+            );
+        }
+    }
+    MessageReplace::Replaced
+}
+
+/// Whether a tool result content is the accepted/pending hand-off shape
+/// returned by an async local tool (`{"status":"accepted", ...}`).
+pub fn is_pending_accepted_content(content: &Value) -> bool {
+    match content {
+        Value::String(text) => {
+            let trimmed = text.trim();
+            if !trimmed.starts_with('{') {
+                return false;
+            }
+            serde_json::from_str::<Value>(trimmed)
+                .map(|value| is_pending_accepted_content(&value))
+                .unwrap_or(false)
+        }
+        Value::Object(map) => {
+            if map.get("status").and_then(Value::as_str) == Some("accepted")
+                || map.get("pending").and_then(Value::as_bool) == Some(true)
+            {
+                return true;
+            }
+            // The tool channel wraps the real result under `result`; recurse
+            // into it (and `output` for provider-round-tripped rows).
+            ["result", "output", "content"]
+                .iter()
+                .filter_map(|key| map.get(*key))
+                .any(is_pending_accepted_content)
+        }
+        Value::Array(items) => items.iter().any(is_pending_accepted_content),
+        _ => false,
+    }
 }
 
 /// [`apply_late_result`] with an explicit call id / output (used to copy a
@@ -402,16 +638,11 @@ fn apply_with_entry(
                 );
             }
         }
-        // The placeholder scan wrote T* immediately followed by the synthetic
-        // "still executing" A*. Drop it now that the real T is in place.
-        if let Some(next) = messages.get(index + 1) {
-            if next.get("role").and_then(Value::as_str) == Some("assistant")
-                && is_synthetic_in_flight(next)
-            {
-                messages.remove(index + 1);
-            }
-        }
-        drop_undelivered_answer(messages, index);
+        // Keep the `UATAUATA` shape: the real T must still be followed by an
+        // assistant message before the next user turn. The placeholder A* (or
+        // the superseded turn's undelivered answer) becomes a deterministic
+        // closure instead of being deleted.
+        ensure_closure_after(messages, index, tool_name.unwrap_or(""));
         return LateResultApply::Patched;
     }
     if messages
@@ -448,7 +679,7 @@ fn apply_with_entry(
                 "content": output,
             }),
         );
-        drop_undelivered_answer(messages, index + 1);
+        ensure_closure_after(messages, index + 1, tool_name.unwrap_or(""));
         return LateResultApply::Patched;
     }
     // A barge that lands before the superseded round commits its tool call
@@ -490,6 +721,7 @@ fn apply_with_entry(
                 index + 1,
                 json!({"role": "tool", "tool_call_id": call_id, "content": output}),
             );
+            ensure_closure_after(messages, index + 1, tool_name.unwrap_or(""));
             return LateResultApply::Patched;
         }
     }
@@ -562,32 +794,105 @@ fn repair_tool_call(
     changed
 }
 
-/// Drop the superseded turn's answer that follows a just-merged real T.
+/// Explicit instruction for the successor's answer. A real T for a previous
+/// (taken-over) user request is easy for the model to treat as stale history
+/// and omit; the hint makes "one merged broadcast" the target behavior.
+fn merge_hint(entries: &[LateToolResult]) -> String {
+    let mut hint =
+        String::from("[合并播报] 上一轮被用户接管/打断的任务已完成，真实结果如下：\n");
+    for entry in entries {
+        let output = entry.output.trim();
+        if output.is_empty() {
+            continue;
+        }
+        hint.push_str(&format!("- {}：{}\n", entry.tool_name, output));
+    }
+    hint.push_str("请在本次回答中一并告知用户，不要遗漏。");
+    hint
+}
+
+/// Text of the synthetic closure that keeps every tool result followed by an
+/// assistant message (`UATAUATA`).
+const CLOSURE_PREFIX: &str = "（已接管）";
+
+fn closure_text(tool_name: &str) -> String {
+    let name = tool_name.trim();
+    let name = if name.is_empty() { "上一轮工具" } else { name };
+    format!("{CLOSURE_PREFIX}{name} 已执行完成。")
+}
+
+/// Ensure the tool result at `t_index` is followed by exactly one assistant
+/// closure before the next user/system message.
 ///
-/// The turn was superseded, so its answer was never delivered to the user.
-/// Leaving it in the successor's transcript makes the model believe the old
-/// request was already answered, and its "merged" answer then only covers the
-/// new request.
-fn drop_undelivered_answer(messages: &mut Vec<Value>, t_index: usize) -> bool {
-    let Some(next) = messages.get(t_index + 1) else {
-        return false;
-    };
-    let is_assistant = next.get("role").and_then(Value::as_str) == Some("assistant");
-    let no_tool_calls = next
-        .get("tool_calls")
-        .and_then(Value::as_array)
-        .map(|calls| calls.is_empty())
-        .unwrap_or(true);
-    let has_text = next
-        .get("content")
-        .and_then(Value::as_str)
-        .map(|content| !content.trim().is_empty())
-        .unwrap_or(false);
-    if is_assistant && no_tool_calls && has_text {
-        messages.remove(t_index + 1);
-        true
-    } else {
-        false
+/// The placeholder scan writes a synthetic `T*/A*` pair, so the protocol shape
+/// is `U A(tool_calls) T A U`. A late real T must keep that trailing A: simply
+/// deleting the synthetic A* leaves `T U`, which strict providers reject and
+/// which is not `UATAUATA`. The superseded turn's own undelivered answer (if
+/// it landed after the T) is not shown as-is; it is replaced by the closure so
+/// the model does not treat the old request as already answered.
+fn ensure_closure_after(messages: &mut Vec<Value>, t_index: usize, tool_name: &str) -> bool {
+    // Parallel tool calls produce several contiguous `tool` messages; the
+    // closure belongs after the last one.
+    let mut end = t_index;
+    while end + 1 < messages.len()
+        && messages[end + 1].get("role").and_then(Value::as_str) == Some("tool")
+    {
+        end += 1;
+    }
+    let text = closure_text(tool_name);
+    match messages.get(end + 1) {
+        Some(next)
+            if next.get("role").and_then(Value::as_str) == Some("assistant")
+                && next
+                    .get("tool_calls")
+                    .and_then(Value::as_array)
+                    .map(|calls| calls.is_empty())
+                    .unwrap_or(true) =>
+        {
+            let current = next.get("content").and_then(Value::as_str).unwrap_or("");
+            if current == text {
+                return false;
+            }
+            if let Some(Value::Object(object)) = messages.get_mut(end + 1) {
+                object.insert("content".to_string(), Value::String(text));
+                if let Some(Value::Object(metadata)) = object.get_mut("metadata") {
+                    metadata.remove(InFlightDelegationKeys::METADATA_SYNTHETIC);
+                    metadata.remove(InFlightDelegationKeys::METADATA_IN_FLIGHT);
+                }
+            }
+            strip_extra_answers(messages, end + 2);
+            true
+        }
+        _ => {
+            messages.insert(
+                end + 1,
+                json!({"role": "assistant", "content": text}),
+            );
+            strip_extra_answers(messages, end + 2);
+            true
+        }
+    }
+}
+
+/// After a closure, drop the superseded turn's own undelivered answer so the
+/// transcript has exactly one assistant `A` between the real `T` and the next
+/// user message.
+fn strip_extra_answers(messages: &mut Vec<Value>, from: usize) {
+    let mut index = from;
+    while index < messages.len() {
+        let message = &messages[index];
+        if message.get("role").and_then(Value::as_str) != Some("assistant") {
+            return;
+        }
+        let has_tool_calls = message
+            .get("tool_calls")
+            .and_then(Value::as_array)
+            .map(|calls| !calls.is_empty())
+            .unwrap_or(false);
+        if has_tool_calls {
+            return;
+        }
+        messages.remove(index);
     }
 }
 
@@ -673,11 +978,12 @@ mod tests {
             output: output.to_string(),
             source_turn_id: "turn_1".to_string(),
             background_on_miss: true,
+            mode: LateResultMode::ToolResult,
         }
     }
 
     #[test]
-    fn patch_replaces_synthetic_t_and_drops_placeholder_a() {
+    fn patch_replaces_synthetic_t_and_keeps_a_closure() {
         let mut messages = vec![
             json!({
                 "role": "tool",
@@ -696,11 +1002,13 @@ mod tests {
             apply_late_result(&mut messages, &entry("c1", "100%")),
             LateResultApply::Patched
         );
-        assert_eq!(messages.len(), 2, "{messages:?}");
+        assert_eq!(messages.len(), 3, "{messages:?}");
         assert_eq!(messages[0]["content"], "100%");
         assert_eq!(messages[0]["metadata"]["delegation_status"], "completed");
         assert!(messages[0]["metadata"].get("synthetic").is_none());
-        assert_eq!(messages[1]["role"], "user");
+        assert_eq!(messages[1]["role"], "assistant");
+        assert_eq!(messages[1]["content"], "（已接管）device_agent 已执行完成。");
+        assert_eq!(messages[2]["role"], "user");
 
         // Idempotent: the real T is already present, so the entry is consumed
         // without touching the transcript.
@@ -730,13 +1038,15 @@ mod tests {
             apply_late_result(&mut messages, &entry("c3", "76%")),
             LateResultApply::Patched
         );
-        assert_eq!(messages.len(), 2, "{messages:?}");
+        assert_eq!(messages.len(), 3, "{messages:?}");
         assert_eq!(messages[0]["content"], "76%");
-        assert_eq!(messages[1]["role"], "user");
+        assert_eq!(messages[1]["role"], "assistant");
+        assert_eq!(messages[1]["content"], "（已接管）device_agent 已执行完成。");
+        assert_eq!(messages[2]["role"], "user");
     }
 
     #[test]
-    fn apply_drops_the_superseded_answer_after_a_dangling_insert() {
+    fn apply_replaces_the_superseded_answer_with_a_closure_after_a_dangling_insert() {
         // The old turn's answer was committed after the tool call but was never
         // delivered (the turn was superseded). Keeping it makes the model
         // believe the old request is answered.
@@ -758,14 +1068,21 @@ mod tests {
             apply_late_result(&mut messages, &entry("c4", "76%")),
             LateResultApply::Patched
         );
-        assert_eq!(messages.len(), 4, "{messages:?}");
+        assert_eq!(messages.len(), 5, "{messages:?}");
         assert_eq!(messages[2]["role"], "tool");
         assert_eq!(messages[2]["tool_call_id"], "c4");
-        assert_eq!(messages[3]["role"], "user");
+        assert_eq!(messages[3]["role"], "assistant");
+        assert_eq!(messages[3]["content"], "（已接管）device_agent 已执行完成。");
+        assert_eq!(messages[4]["role"], "user");
+        assert!(
+            !messages.iter().any(|message| message["content"]
+                == json!("当前设备电量为 76%。")),
+            "the undelivered old answer must be replaced: {messages:?}"
+        );
     }
 
     #[test]
-    fn apply_drops_the_superseded_answer_after_a_synthetic_replace() {
+    fn apply_replaces_the_superseded_answer_with_a_closure_after_a_synthetic_replace() {
         let mut messages = vec![
             json!({
                 "role": "tool",
@@ -783,9 +1100,16 @@ mod tests {
             apply_late_result(&mut messages, &entry("c5", "76%")),
             LateResultApply::Patched
         );
-        assert_eq!(messages.len(), 2, "{messages:?}");
+        assert_eq!(messages.len(), 3, "{messages:?}");
         assert_eq!(messages[0]["role"], "tool");
-        assert_eq!(messages[1]["role"], "user");
+        assert_eq!(messages[1]["role"], "assistant");
+        assert_eq!(messages[1]["content"], "（已接管）device_agent 已执行完成。");
+        assert_eq!(messages[2]["role"], "user");
+        assert!(
+            !messages.iter().any(|message| message["content"]
+                == json!("当前设备电量为 76%。")),
+            "the undelivered old answer must be replaced: {messages:?}"
+        );
     }
 
     #[test]
@@ -839,7 +1163,7 @@ mod tests {
             apply_late_result(&mut messages, &entry("c6", "76%")),
             LateResultApply::Patched
         );
-        assert_eq!(messages.len(), 4, "{messages:?}");
+        assert_eq!(messages.len(), 5, "{messages:?}");
         assert_eq!(messages[1]["tool_calls"][0]["id"], "c6");
         assert_eq!(
             messages[1]["tool_calls"][0]["function"]["name"],
@@ -848,7 +1172,9 @@ mod tests {
         assert_eq!(messages[2]["role"], "tool");
         assert_eq!(messages[2]["tool_call_id"], "c6");
         assert_eq!(messages[2]["content"], "76%");
-        assert_eq!(messages[3]["role"], "user");
+        assert_eq!(messages[3]["role"], "assistant");
+        assert_eq!(messages[3]["content"], "（已接管）device_agent 已执行完成。");
+        assert_eq!(messages[4]["role"], "user");
     }
 
     #[test]
@@ -870,12 +1196,14 @@ mod tests {
             apply_late_result(&mut messages, &entry("c2", "100%")),
             LateResultApply::Patched
         );
-        assert_eq!(messages.len(), 4, "{messages:?}");
+        assert_eq!(messages.len(), 5, "{messages:?}");
         assert_eq!(messages[1]["tool_calls"][0]["id"], "c2");
         assert_eq!(messages[2]["role"], "tool");
         assert_eq!(messages[2]["tool_call_id"], "c2");
         assert_eq!(messages[2]["content"], "100%");
-        assert_eq!(messages[3]["role"], "user");
+        assert_eq!(messages[3]["role"], "assistant");
+        assert_eq!(messages[3]["content"], "（已接管）device_agent 已执行完成。");
+        assert_eq!(messages[4]["role"], "user");
     }
 
     #[test]
@@ -931,14 +1259,32 @@ mod tests {
             // test on this thread.
             let mut drain = AgentCallbackContext::default();
             crate::agent_base::rail_writeback::apply_pending_inputs(&mut drain);
-            written
+            (written, drain.inputs)
         })
         .await;
+        let (written, model_inputs) = written;
         let written = written.expect("writeback");
         let messages = written.as_array().expect("array");
-        assert_eq!(messages.len(), 2);
+        assert_eq!(messages.len(), 3);
         assert_eq!(messages[0]["content"], "100%");
-        assert_eq!(messages[1]["role"], "user");
+        assert_eq!(messages[1]["role"], "assistant");
+        assert_eq!(messages[1]["content"], "（已接管）device_agent 已执行完成。");
+        assert_eq!(messages[2]["role"], "user");
+        assert!(
+            !messages.iter().any(|message| message["role"] == json!("system")),
+            "merge hint must stay ephemeral: {messages:?}"
+        );
+        let model_messages = model_inputs["messages"].as_array().expect("model messages");
+        assert!(
+            model_messages.iter().any(|message| {
+                message["role"] == json!("system")
+                    && message["content"]
+                        .as_str()
+                        .unwrap_or("")
+                        .contains("100%")
+            }),
+            "merge hint must be present in the model-call view: {model_messages:?}"
+        );
         assert_eq!(LateToolResultStore::pending(session.session_id()), 0);
     }
 
@@ -1084,13 +1430,83 @@ mod tests {
                         && message.get("content").and_then(Value::as_str)
                             == Some("当前设备电量为 76%。")
                 }),
-                "undelivered answer must be dropped: {messages:?}"
+                "undelivered answer must be replaced: {messages:?}"
+            );
+            assert!(
+                messages.iter().any(|message| {
+                    message.get("role").and_then(Value::as_str) == Some("assistant")
+                        && message.get("content").and_then(Value::as_str)
+                            == Some("（已接管）device_agent 已执行完成。")
+                }),
+                "the merged T must keep an assistant closure: {messages:?}"
             );
             let mut drain = AgentCallbackContext::default();
             crate::agent_base::rail_writeback::apply_pending_inputs(&mut drain);
         })
         .await;
         LateToolResultStore::clear_session(session.session_id());
+    }
+
+    #[test]
+    fn replace_accepted_swaps_the_pending_t_and_keeps_a_closure() {
+        let mut messages = vec![
+            json!({
+                "role": "assistant",
+                "content": "",
+                "tool_calls": [{
+                    "id": "c1",
+                    "type": "function",
+                    "function": {
+                        "name": "carControlAgent",
+                        "arguments": "{\"subtask\":\"把空调调到24度\"}"
+                    }
+                }],
+            }),
+            json!({
+                "role": "tool",
+                "tool_call_id": "c1",
+                "content": "{\"name\":\"carControlAgent\",\"result\":{\"ok\":true,\"status\":\"accepted\",\"taskId\":\"lat_1\",\"callId\":\"c1\"}}",
+            }),
+            json!({"role": "assistant", "content": "车控任务已受理，正在后台执行"}),
+        ];
+        let late = LateToolResult {
+            output: "空调温度已设置为24度。".to_string(),
+            mode: LateResultMode::ReplaceAccepted,
+            ..entry("c1", "")
+        };
+        assert_eq!(apply_late_result(&mut messages, &late), LateResultApply::Patched);
+        assert_eq!(
+            messages[1].get("content").and_then(Value::as_str),
+            Some("空调温度已设置为24度。")
+        );
+        assert_eq!(messages.len(), 3, "{messages:?}");
+        assert_eq!(
+            messages[2].get("content").and_then(Value::as_str),
+            Some("（已接管）device_agent 已执行完成。"),
+            "the superseded 'accepted' answer becomes a closure"
+        );
+    }
+
+    #[test]
+    fn replace_accepted_keeps_a_real_result_t() {
+        let mut messages = vec![json!({
+            "role": "tool",
+            "tool_call_id": "c1",
+            "content": "空调温度已设置为24度。",
+        })];
+        let late = LateToolResult {
+            output: "另一个结果".to_string(),
+            mode: LateResultMode::ReplaceAccepted,
+            ..entry("c1", "")
+        };
+        assert_eq!(
+            apply_late_result(&mut messages, &late),
+            LateResultApply::AlreadyPresent
+        );
+        assert_eq!(
+            messages[0].get("content").and_then(Value::as_str),
+            Some("空调温度已设置为24度。")
+        );
     }
 
     #[test]

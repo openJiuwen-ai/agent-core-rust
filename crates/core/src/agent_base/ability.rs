@@ -195,6 +195,13 @@ impl BaseAbilityManager {
         self.inject_host_tool_call_id = inject;
     }
 
+    /// Whether the manager injects `_ojw_host_tool_call_id` into tool args.
+    /// The duplex override reads this so its railed dispatch keeps the same
+    /// host-call-id contract as [`Self::execute`].
+    pub(crate) fn inject_host_tool_call_id_enabled(&self) -> bool {
+        self.inject_host_tool_call_id
+    }
+
     /// Add a tool card to the manager.
     pub fn add(&mut self, card: ToolCard) -> AddAbilityResult {
         let name = card.name().to_string();

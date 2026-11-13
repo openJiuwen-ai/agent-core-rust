@@ -63,6 +63,7 @@ core_profile=cockipt_device
 | duplex_agent | `DuplexAgentStream` | `subscribe` / `iterator` | Subscribe to duplex stream events |
 | duplex_agent | `DuplexDelegationSession` | `delegate` / `settle` | Local/remote delegation session |
 | duplex_agent | `AbstractTaskMatcher` | `match(...)` | Matcher fast-path extension point |
+| duplex_agent | `DuplexAgentTurnRuntime` | `attach` / `startTurn` / `cancelTurn` / `status` / `listTurns` / `sweep` | Single-agent duplex turn runtime: supersede turns and merge late tool results |
 | multi_agent | `JniMultiAgent` / `JniAgentTeamRuntime` | `run` / `addAgent` | Local multi-agent on device profile and L2 |
 | common (shared base) | `SysOperation` | `executeCmd` / `readFile` / `writeFile` | SysOperation surface retained on all profiles |
 | common (shared base) | `Loggers` | `getLogger(...)` | Unified logging entry |

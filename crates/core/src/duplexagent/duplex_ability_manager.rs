@@ -503,6 +503,11 @@ impl DuplexAbilityManager {
             .agent
             .and_then(|a| a.as_base_agent())
             .map(|b| b.agent_callback_manager() as &dyn AgentCallbackFirer);
+        // The base `AbilityManager::execute` injects the host tool-call id
+        // before dispatch. The duplex override runs the railed body instead,
+        // so preserve the same contract here (Java local async tools use it to
+        // correlate the accepted T with the transcript row).
+        let inject_host_call_id = self.base.inject_host_tool_call_id_enabled();
         let outcome = RailExecutor::execute(
             tool_ctx,
             Some(AgentCallbackEvent::BeforeToolCall),
@@ -518,8 +523,23 @@ impl DuplexAbilityManager {
                 // (`session:delegate:navi-agent`) reaches A2A. Reading only
                 // `tool_call` dropped the rewrite and fell back to per-call
                 // `session:callId` / bare `navi-agent`, breaking 「第N个」resume.
-                let call: ToolCall =
+                let mut call: ToolCall =
                     rebuild_tool_call_preferring_tool_args(&ctx.inputs, single_tool_call);
+                // The single-agent turn executor stamps `team.turnId` on the
+                // session; the Java local async tool uses it as the merge
+                // group (per-turn, so a superseding turn cannot overwrite an
+                // older in-flight tool call's group).
+                let turn_id = ctx
+                    .session
+                    .and_then(|session| session.as_agent_session_api())
+                    .and_then(|session| session.get_state(TURN_ID_STATE_KEY))
+                    .and_then(|value| value.as_str().map(str::to_string));
+                inject_tool_call_context(
+                    &mut call,
+                    single_tool_call,
+                    inject_host_call_id,
+                    turn_id.as_deref(),
+                );
                 async move {
                     let entry = self
                         .dispatch_with_kwargs(&call, session, tag, &kwargs)
@@ -748,6 +768,55 @@ impl DuplexAbilityManager {
 
 /// Rebuild the dispatch [`ToolCall`] the way Java does after BeforeToolCall:
 /// prefer `inputs.tool_args` (rail rewrite) over nested `tool_call.arguments`.
+/// Session-state key carrying the duplex turn id. The literal matches
+/// `runner::duplex_turns::TEAM_TURN_ID_KEY`; `duplexagent` architecture gates
+/// forbid naming `runner` / `multi_agent_bridge` here.
+const TURN_ID_STATE_KEY: &str = "team.turnId";
+
+/// Mirror the base `AbilityManager::execute` host-call-id contract for the
+/// railed duplex dispatch and add the per-turn id:
+/// - `_ojw_host_tool_call_id`: the Java local tool correlates an async
+///   `accepted` result with the transcript row (later replaced by the
+///   late-result merge rail);
+/// - `_ojw_turn_id`: the local-async merge group, so a superseding turn
+///   cannot overwrite an older in-flight call's group.
+fn inject_tool_call_context(
+    call: &mut ToolCall,
+    original: &ToolCall,
+    inject_host_call_id: bool,
+    turn_id: Option<&str>,
+) {
+    let turn_id = turn_id.filter(|value| !value.trim().is_empty());
+    if !inject_host_call_id && turn_id.is_none() {
+        return;
+    }
+    let Ok(Value::Object(mut args)) = serde_json::from_str::<Value>(&call.arguments) else {
+        return;
+    };
+    if inject_host_call_id {
+        let call_id = call
+            .id
+            .as_deref()
+            .filter(|value| !value.trim().is_empty())
+            .or_else(|| original.id.as_deref().filter(|value| !value.trim().is_empty()));
+        if let Some(call_id) = call_id {
+            args.insert(
+                "_ojw_host_tool_call_id".to_string(),
+                Value::String(call_id.to_string()),
+            );
+        }
+    }
+    if let Some(turn_id) = turn_id {
+        args.insert(
+            "_ojw_turn_id".to_string(),
+            Value::String(turn_id.to_string()),
+        );
+    }
+    if let Ok(text) = serde_json::to_string(&Value::Object(args)) {
+        call.arguments = text;
+    }
+}
+
 fn rebuild_tool_call_preferring_tool_args(inputs_value: &Value, fallback: &ToolCall) -> ToolCall {
     let Ok(inputs) = serde_json::from_value::<ToolCallInputsWithMeta>(inputs_value.clone()) else {
         return fallback.clone();
@@ -1629,5 +1698,24 @@ mod tests {
             }
             other => panic!("expected Ability::Agent, got {other:?}"),
         }
+    }
+
+    #[test]
+    fn host_call_and_turn_ids_are_injected_into_duplex_dispatch_args() {
+        let original = ToolCall::new(
+            "call-42",
+            "carControlAgent",
+            r#"{"subtask":"把空调调到24度"}"#,
+        );
+        let mut call = original.clone();
+        inject_tool_call_context(&mut call, &original, true, Some("android-turn-7"));
+        let args: Value = serde_json::from_str(&call.arguments).expect("args json");
+        assert_eq!(args["_ojw_host_tool_call_id"], "call-42");
+        assert_eq!(args["_ojw_turn_id"], "android-turn-7");
+        assert_eq!(args["subtask"], "把空调调到24度");
+
+        let mut untouched = original.clone();
+        inject_tool_call_context(&mut untouched, &original, false, None);
+        assert_eq!(untouched.arguments, original.arguments);
     }
 }

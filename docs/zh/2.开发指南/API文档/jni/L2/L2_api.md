@@ -71,6 +71,7 @@ core_profile=l2
 | duplex_agent | `DuplexDelegationSession` | `delegate` / `settle` | 本地/远程委派会话 |
 | duplex_agent | `AbstractTaskMatcher` | `match(...)` | Matcher 快路径扩展点 |
 | duplex_agent | `DuplexAsyncDelegationHandoff` | `handoff` / `settle` | 远程委派 settle（需 L2 远程面） |
+| duplex_agent | `DuplexAgentTurnRuntime` | `attach` / `startTurn` / `cancelTurn` / `status` / `listTurns` / `sweep` | 单 Agent duplex turn 运行时：接管旧 turn、合并迟到工具结果 |
 | workflow | `Workflow` / `JniWorkflow` | `run` / `stream` | 图执行与组件编排 |
 | multi_agent | `JniMultiAgent` / `JniAgentTeamRuntime` | `run` / `addAgent` | 设备档与 L2 提供本地多智能体 |
 | a2a_client | `JniA2aClient` | `send` / `cancel` / `getCard` | 标准 L1+ A2A 基础客户端 |

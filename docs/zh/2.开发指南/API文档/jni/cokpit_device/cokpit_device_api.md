@@ -63,6 +63,7 @@ core_profile=cockipt_device
 | duplex_agent | `DuplexAgentStream` | `subscribe` / `iterator` | 订阅双工流事件 |
 | duplex_agent | `DuplexDelegationSession` | `delegate` / `settle` | 本地/远程委派会话 |
 | duplex_agent | `AbstractTaskMatcher` | `match(...)` | Matcher 快路径扩展点 |
+| duplex_agent | `DuplexAgentTurnRuntime` | `attach` / `startTurn` / `cancelTurn` / `status` / `listTurns` / `sweep` | 单 Agent duplex turn 运行时：接管旧 turn、合并迟到工具结果 |
 | multi_agent | `JniMultiAgent` / `JniAgentTeamRuntime` | `run` / `addAgent` | 设备档与 L2 提供本地多智能体 |
 | common（共享底座） | `SysOperation` | `executeCmd` / `readFile` / `writeFile` | 各档保留的系统操作面 |
 | common（共享底座） | `Loggers` | `getLogger(...)` | 统一日志入口 |

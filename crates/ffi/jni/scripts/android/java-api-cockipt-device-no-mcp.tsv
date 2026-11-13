@@ -90,6 +90,7 @@ com/openjiuwen/core/controller/schema/TaskInteractionEvent.java
 com/openjiuwen/core/controller/schema/TaskStatus.java
 com/openjiuwen/core/duplexagent/DuplexAbilityManager.java
 com/openjiuwen/core/duplexagent/DuplexAgentStream.java
+com/openjiuwen/core/duplexagent/DuplexAgentTurnRuntime.java
 com/openjiuwen/core/duplexagent/DuplexController.java
 com/openjiuwen/core/duplexagent/DuplexDelegationSession.java
 com/openjiuwen/core/duplexagent/DuplexGatedToolKeys.java
