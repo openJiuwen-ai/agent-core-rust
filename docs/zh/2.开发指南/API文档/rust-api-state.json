@@ -1862,7 +1862,7 @@
       "version": "0.1.0"
     },
     "openjiuwen_core::duplexagent::ability::duplex_mcp_tool_adapter::DuplexMcpToolAdapter": {
-      "fingerprint": "298f379dbec8c0faeeed9e4518aafcf0d7bccf67ded08664f8af8683e048c874",
+      "fingerprint": "52ce0855ce437aa313a320c72cdbe4f5d5f4db2e953a2c4c132059451f529cf6",
       "content": [
         "duplexagent",
         "openjiuwen_core::duplexagent::ability::duplex_mcp_tool_adapter::DuplexMcpToolAdapter",
@@ -1872,7 +1872,7 @@
       "version": "0.1.0"
     },
     "openjiuwen_core::duplexagent::ability::duplex_mcp_tool_adapter::new": {
-      "fingerprint": "a8605a3434f405cd7c80b34680574fc9668a424e39823c5eb48c972876ea53a7",
+      "fingerprint": "7cc68d10caa3bcac11d3db287cf32147e1fccf4f4cfffb4512940690e0760cb8",
       "content": [
         "duplexagent",
         "openjiuwen_core::duplexagent::ability::duplex_mcp_tool_adapter::new",
@@ -1882,7 +1882,7 @@
       "version": "0.1.0"
     },
     "openjiuwen_core::duplexagent::ability::duplex_mcp_tool_adapter::resolve_mcp_tool_by_name": {
-      "fingerprint": "d59b36e74ef316a536c937f0f0fd53a2c20fe1d02191936d1a85da4c91762ae6",
+      "fingerprint": "aa302020e5ce320424df7c0ebb3572f644609dc0c5b69656074f45d99f513a3a",
       "content": [
         "duplexagent",
         "openjiuwen_core::duplexagent::ability::duplex_mcp_tool_adapter::resolve_mcp_tool_by_name",
@@ -1892,7 +1892,7 @@
       "version": "0.1.0"
     },
     "openjiuwen_core::duplexagent::ability::duplex_mcp_tool_adapter::resolve_task_client_capabilities": {
-      "fingerprint": "de2ec36f5f77a566f47bc6067790421beecab0366504db0a49b12a727aba9adb",
+      "fingerprint": "c82b7502420edcc6d176c85e2a9a77ea57e305821bd472ec949f58798c651a2b",
       "content": [
         "duplexagent",
         "openjiuwen_core::duplexagent::ability::duplex_mcp_tool_adapter::resolve_task_client_capabilities",
@@ -1902,7 +1902,7 @@
       "version": "0.1.0"
     },
     "openjiuwen_core::duplexagent::ability::duplex_mcp_tool_adapter::execute_single_tool_call": {
-      "fingerprint": "2e19c6a2dbc90b3ab3c4df1199e176364538d80ac190b9c80647d30b60080e0a",
+      "fingerprint": "34365d21d884fc20bce299c55cc04aa4e75895472f0b6cd5b2474f07202d8e8f",
       "content": [
         "duplexagent",
         "openjiuwen_core::duplexagent::ability::duplex_mcp_tool_adapter::execute_single_tool_call",
@@ -1912,7 +1912,7 @@
       "version": "0.1.0"
     },
     "openjiuwen_core::duplexagent::ability::duplex_mcp_tool_adapter::invoke_tool_direct": {
-      "fingerprint": "1879b1647761d60031528f6e24fe551bba72b1fe464de0ff77f08513e0014009",
+      "fingerprint": "a01cabe16efdbbd704c5bf6e75257c663e3a6da111430f867269ddc61eed2c5f",
       "content": [
         "duplexagent",
         "openjiuwen_core::duplexagent::ability::duplex_mcp_tool_adapter::invoke_tool_direct",
@@ -1962,7 +1962,7 @@
       "version": "0.1.0"
     },
     "openjiuwen_core::duplexagent::ability::remote_a2a_tool_executor::execute_remote_a2a_streaming": {
-      "fingerprint": "68bd4e992bf1ee27317b91b0524fe585f530e45200e9c12e8cfcbdfa75f11a3a",
+      "fingerprint": "0ca9b0ae7a601d083b032d0e3661bd46eb094166656e7e397698d366a9a8333e",
       "content": [
         "duplexagent",
         "openjiuwen_core::duplexagent::ability::remote_a2a_tool_executor::execute_remote_a2a_streaming",
@@ -2142,7 +2142,7 @@
       "version": "0.1.0"
     },
     "openjiuwen_core::duplexagent::async_tasks::McpAsyncTaskContext": {
-      "fingerprint": "03ae0e803e8b33c562259467746d3e5f5a8756e2a66ceeb3c3261ae984437b77",
+      "fingerprint": "d32aa6af258c47dfa98dfef3067973ac198d0a382bc7d751e1edc21b4b6b76af",
       "content": [
         "duplexagent",
         "openjiuwen_core::duplexagent::async_tasks::McpAsyncTaskContext",
@@ -4082,7 +4082,7 @@
       "version": "0.1.0"
     },
     "openjiuwen_core::duplexagent::DuplexReActAgent": {
-      "fingerprint": "12bbb2ca537c774f2868608f86acabd02629c29778fcf5fda55d10df5e50aac3",
+      "fingerprint": "848ccf0e0d9717c29e5ecc7dac44c1f099b8a2ce64919d8b6273f09945633118",
       "content": [
         "duplexagent",
         "openjiuwen_core::duplexagent::DuplexReActAgent",
@@ -4862,7 +4862,7 @@
       "version": "0.1.0"
     },
     "openjiuwen_core::memory::lite::SearchResult": {
-      "fingerprint": "606f3f4491949f36555905662c2d9a0466e73523c98769bdf4901f066222616f",
+      "fingerprint": "558c34ebca7c527a8727220b18ae07b69cde07e16f197a526760ab96c13bad9d",
       "content": [
         "memory",
         "openjiuwen_core::memory::lite::SearchResult",
@@ -6382,7 +6382,7 @@
       "version": "0.1.0"
     },
     "openjiuwen_core::multi_agent::teams::hierarchical_msgbus::SupervisorAgent": {
-      "fingerprint": "58e43ce028751ff3d84bdf42261a99a2462828bd8ea923f583be5a3ed6a117c1",
+      "fingerprint": "895c97f678c047f82c56625076ee17048a5a7a6cc04be2026f1686885d647250",
       "content": [
         "multi_agent",
         "openjiuwen_core::multi_agent::teams::hierarchical_msgbus::SupervisorAgent",
@@ -6722,7 +6722,7 @@
       "version": "0.1.0"
     },
     "openjiuwen_core::multi_agent::teams::SupervisorAgent": {
-      "fingerprint": "58e43ce028751ff3d84bdf42261a99a2462828bd8ea923f583be5a3ed6a117c1",
+      "fingerprint": "895c97f678c047f82c56625076ee17048a5a7a6cc04be2026f1686885d647250",
       "content": [
         "multi_agent",
         "openjiuwen_core::multi_agent::teams::SupervisorAgent",
@@ -6802,7 +6802,7 @@
       "version": "0.1.0"
     },
     "openjiuwen_core::multi_agent::AgentRef": {
-      "fingerprint": "0d670e96602c5a22986de2e945090b090f9113150e529111e6886212a9a7be71",
+      "fingerprint": "be1894befe2a8fe1b3f431ecd4c202857b6e6c802133f2f2507972e2c309db28",
       "content": [
         "multi_agent",
         "openjiuwen_core::multi_agent::AgentRef",
@@ -7772,12 +7772,12 @@
       "version": "0.1.0"
     },
     "openjiuwen_core::runner::duplex_team::supersede_duplex_turn": {
-      "fingerprint": "8bd2b8a2a106016d49df8bdd10a72ebdb56be8eb0ceb074bd4fa51c8b0eed9db",
+      "fingerprint": "33bf4b8facf8c9c5e66cc7889cfc15b473d9e9dff971636940e385fbaec0db84",
       "content": [
         "runner",
         "openjiuwen_core::runner::duplex_team::supersede_duplex_turn",
         "函数",
-        "supersededuplexturn。"
+        "把旧宿主标记为 superseded，并在共享 Agent 上下文上执行占位扫描。"
       ],
       "version": "0.1.0"
     },
@@ -7992,7 +7992,7 @@
       "version": "0.1.0"
     },
     "openjiuwen_core::runner::duplex_turns::DuplexTurnExecutor": {
-      "fingerprint": "cf8da80003d25def20001f7236f78512817c6e37aeea25c0a2ddc88c8b0bb00a",
+      "fingerprint": "1c3055d74837baac47c31204f4a2c6425f911b44b45719d99ab517d47419059a",
       "content": [
         "runner",
         "openjiuwen_core::runner::duplex_turns::DuplexTurnExecutor",
@@ -8161,8 +8161,18 @@
       ],
       "version": "0.1.0"
     },
+    "openjiuwen_core::runner::duplex_turns::LateAsyncRoute": {
+      "fingerprint": "ccebd56b2cc535866a92092009b7c5b2facd2223f4b24c5c0e87c4c8234cadb3",
+      "content": [
+        "runner",
+        "openjiuwen_core::runner::duplex_turns::LateAsyncRoute",
+        "枚举",
+        "lateasyncroute枚举。"
+      ],
+      "version": "0.1.0"
+    },
     "openjiuwen_core::runner::duplex_turns::DuplexTurnRegistry": {
-      "fingerprint": "6225d9978be755968958c7b08d38abb7948efcf31e291237dd50eacd0a53c6aa",
+      "fingerprint": "1e8101fcb16596b11703f93cc18fd25b717004767eba137b1674471a6fa25c53",
       "content": [
         "runner",
         "openjiuwen_core::runner::duplex_turns::DuplexTurnRegistry",
@@ -8178,6 +8188,16 @@
         "openjiuwen_core::runner::duplex_turns::new",
         "函数",
         "构造一个新实例。"
+      ],
+      "version": "0.1.0"
+    },
+    "openjiuwen_core::runner::duplex_turns::route_late_async_result": {
+      "fingerprint": "ffa5c967b667e4937f716bc9c9b400213c542f19d8c142d9cefa0d93a2bb94a1",
+      "content": [
+        "runner",
+        "openjiuwen_core::runner::duplex_turns::route_late_async_result",
+        "函数",
+        "/// 把已完成的 **local async** 结果路由到 turn runtime。"
       ],
       "version": "0.1.0"
     },
@@ -8251,6 +8271,46 @@
       ],
       "version": "0.1.0"
     },
+    "openjiuwen_core::runner::duplex_turn_support::supersede_duplex_turn": {
+      "fingerprint": "33bf4b8facf8c9c5e66cc7889cfc15b473d9e9dff971636940e385fbaec0db84",
+      "content": [
+        "runner",
+        "openjiuwen_core::runner::duplex_turn_support::supersede_duplex_turn",
+        "函数",
+        "把旧宿主标记为 superseded，并在共享 Agent 上下文上执行占位扫描。"
+      ],
+      "version": "0.1.0"
+    },
+    "openjiuwen_core::runner::duplex_agent_turns::SingleAgentTurnExecutor": {
+      "fingerprint": "777973ebd32123170c744d88f16de1fcb71113abced1a88565090a24bddf650e",
+      "content": [
+        "runner",
+        "openjiuwen_core::runner::duplex_agent_turns::SingleAgentTurnExecutor",
+        "结构体",
+        "在存活的单个 [DuplexReActAgent] 上执行一轮 duplex turn。"
+      ],
+      "version": "0.1.0"
+    },
+    "openjiuwen_core::runner::duplex_agent_turns::new": {
+      "fingerprint": "f5701c85cadceb6ee8d9912b480014f2575b2f0197ff36298d3abc1f88c0f8bd",
+      "content": [
+        "runner",
+        "openjiuwen_core::runner::duplex_agent_turns::new",
+        "函数",
+        "/// 为存活的单 DuplexReActAgent 创建 turn 执行器。"
+      ],
+      "version": "0.1.0"
+    },
+    "openjiuwen_core::runner::duplex_agent_turns::prepare_single_agent_turn": {
+      "fingerprint": "0a0d4fd52958a643219251c210e84077359e9294fbc2b64edd3b427a2844f730",
+      "content": [
+        "runner",
+        "openjiuwen_core::runner::duplex_agent_turns::prepare_single_agent_turn",
+        "函数",
+        "在单个 Agent 上注册 late-result 合并 rail。"
+      ],
+      "version": "0.1.0"
+    },
     "openjiuwen_core::runner::ResourceMgr": {
       "fingerprint": "abbe77586535cfa3df7e26e7d042457ac658da17aed83e82d0dca6526aa9d7f1",
       "content": [
@@ -8262,7 +8322,7 @@
       "version": "0.1.0"
     },
     "openjiuwen_core::runner::AgentRef": {
-      "fingerprint": "0d670e96602c5a22986de2e945090b090f9113150e529111e6886212a9a7be71",
+      "fingerprint": "be1894befe2a8fe1b3f431ecd4c202857b6e6c802133f2f2507972e2c309db28",
       "content": [
         "runner",
         "openjiuwen_core::runner::AgentRef",
@@ -8302,7 +8362,7 @@
       "version": "0.1.0"
     },
     "openjiuwen_core::session::Session": {
-      "fingerprint": "35cac4e08ce76d8803960aecdbff2b89360a430b35e9df0a0957f3ea497e2f53",
+      "fingerprint": "51cf183cc29e35284d3f39f835b90755b46e5ab0248791ec6a9aef29cd2f5719",
       "content": [
         "session",
         "openjiuwen_core::session::Session",
@@ -9312,7 +9372,7 @@
       "version": "0.1.0"
     },
     "openjiuwen_core::store::kv::RealRedisBackend": {
-      "fingerprint": "5e22c607a6b3756523a13f17741c7b341e43fc91f4801b70160a67c7cf16892c",
+      "fingerprint": "126167c0a94e31dcb9f904074e247df44b117fe095afc475e1c0b7d1f1093319",
       "content": [
         "store",
         "openjiuwen_core::store::kv::RealRedisBackend",
@@ -9922,7 +9982,7 @@
       "version": "0.1.0"
     },
     "openjiuwen_core::tools::create_client": {
-      "fingerprint": "d30e7a0a77f42ae346411d9bd5e3472873986f4038f098b826740dedcc7ddf87",
+      "fingerprint": "3cdca7b95a70ef4cbc478cf5a1e6414950f38fd65aefa9d147259cc5fa228412",
       "content": [
         "tools",
         "openjiuwen_core::tools::create_client",
@@ -9952,7 +10012,7 @@
       "version": "0.1.0"
     },
     "openjiuwen_core::tools::McpClient": {
-      "fingerprint": "346067ff415ecf1b9503fd7b954cbcdbe9a9fd14af53a675ea91803887331b67",
+      "fingerprint": "0bf187b061629319ba1b7e13a42e01d60d0cf518e938bc7827eb3271304f3941",
       "content": [
         "tools",
         "openjiuwen_core::tools::McpClient",
@@ -9982,7 +10042,7 @@
       "version": "0.1.0"
     },
     "openjiuwen_core::tools::McpTool": {
-      "fingerprint": "55bab61e61540bfb7623c4699c64c93b15137e28df25e9b1ae2c3bb52f2b9717",
+      "fingerprint": "e4056017ceb90ecbef6a2e76c45a2a7fbfc618ef26393042619e067108c01ffa",
       "content": [
         "tools",
         "openjiuwen_core::tools::McpTool",
@@ -10032,7 +10092,7 @@
       "version": "0.1.0"
     },
     "openjiuwen_core::tools::StdioMcpClient": {
-      "fingerprint": "878dda90723937dfc13b577c97635c659cb60a5b810362895deb8832fdff4f51",
+      "fingerprint": "290344c3e47950bed0454310f6590cd3b1123e65191e4ce0abfcdcdc632f64fd",
       "content": [
         "tools",
         "openjiuwen_core::tools::StdioMcpClient",
@@ -10912,7 +10972,7 @@
       "version": "0.1.0"
     },
     "openjiuwen_core::agents::BaseAgent": {
-      "fingerprint": "c531d75ac443ead9a142fc2495365653eebaab72bde7f84329894948600b2ec2",
+      "fingerprint": "bfb21771b701372f902c722673151336975558798c93aa132f5ce1e1e3b84372",
       "content": [
         "agents",
         "openjiuwen_core::agents::BaseAgent",
@@ -10952,7 +11012,7 @@
       "version": "0.1.0"
     },
     "openjiuwen_core::agents::ReActAgent": {
-      "fingerprint": "54619f3b6e8d449c58cc7e929277a1cb6fd56948624071099751881e03457537",
+      "fingerprint": "73321815e0097d829c997343312720886020d6b4ac01f148df26190afbb87ceb",
       "content": [
         "agents",
         "openjiuwen_core::agents::ReActAgent",
@@ -11372,7 +11432,7 @@
       "version": "0.1.0"
     },
     "openjiuwen_core::agents::AgentRef": {
-      "fingerprint": "0d670e96602c5a22986de2e945090b090f9113150e529111e6886212a9a7be71",
+      "fingerprint": "be1894befe2a8fe1b3f431ecd4c202857b6e6c802133f2f2507972e2c309db28",
       "content": [
         "agents",
         "openjiuwen_core::agents::AgentRef",

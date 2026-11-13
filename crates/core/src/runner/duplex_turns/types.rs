@@ -339,6 +339,13 @@ pub trait DuplexTurnExecutor: Send + Sync {
         message: Value,
     ) -> Result<(), BaseError>;
 
+    /// 执行器能否修复共享上下文中的迟到 staging 结果，并运行 turn-runtime
+    /// 后台完成轮。只有单 Agent 执行器覆盖为 `true`；团队/A2A 执行器沿用
+    /// 既有的 controller 发布 `U*` 路径。
+    fn supports_staging_background(&self) -> bool {
+        false
+    }
+
     /// Mark the old host superseded and run the placeholder scan on the shared
     /// supervisor context. The default is a no-op for simple executors.
     async fn supersede_turn(

@@ -71,6 +71,7 @@ core_profile=l2
 | duplex_agent | `DuplexDelegationSession` | `delegate` / `settle` | Local/remote delegation session |
 | duplex_agent | `AbstractTaskMatcher` | `match(...)` | Matcher fast-path extension point |
 | duplex_agent | `DuplexAsyncDelegationHandoff` | `handoff` / `settle` | Remote delegation settle (needs L2 remote surface) |
+| duplex_agent | `DuplexAgentTurnRuntime` | `attach` / `startTurn` / `cancelTurn` / `status` / `listTurns` / `sweep` | Single-agent duplex turn runtime: supersede turns and merge late tool results |
 | workflow | `Workflow` / `JniWorkflow` | `run` / `stream` | Graph execution and component orchestration |
 | multi_agent | `JniMultiAgent` / `JniAgentTeamRuntime` | `run` / `addAgent` | Local multi-agent on device profile and L2 |
 | a2a_client | `JniA2aClient` | `send` / `cancel` / `getCard` | Basic A2A client on standard L1+ |

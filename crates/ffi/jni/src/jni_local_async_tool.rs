@@ -24,6 +24,7 @@ use openjiuwen_core::duplexagent::local_async::{
     LocalAsyncToolEvent, LocalAsyncToolEventType, LocalAsyncToolService, LocalAsyncToolStatus,
     StartAsyncToolRequest,
 };
+use openjiuwen_core::runner::duplex_turns::{DuplexTurnRegistry, LateAsyncRoute};
 
 use crate::helpers::{extract_jstring, new_jstring};
 use crate::TOKIO_RUNTIME;
@@ -487,6 +488,12 @@ struct JavaEventSink;
 
 impl AsyncToolEventSink for JavaEventSink {
     fn publish(&self, event: LocalAsyncToolEvent) {
+        // A local async DA result that completes after its turn was superseded
+        // is merged into the running successor's next model call instead of
+        // being dispatched as a separate U* broadcast.
+        if route_late_event(&event) {
+            return;
+        }
         let payload = event_to_json(&event).to_string();
         let vm_ptr = crate::JVM_RAW.load(Ordering::SeqCst);
         if vm_ptr.is_null() {
@@ -532,6 +539,100 @@ impl AsyncToolEventSink for JavaEventSink {
             log::warn!("[local-async] dispatchEvent failed: {}", e);
         }
     }
+}
+
+/// Route a completed merge group into the duplex turn runtime.
+///
+/// Returns `true` when the event was consumed (queued for the successor's
+/// merge rail, or suppressed after an explicit cancel) and must not be
+/// dispatched to Java. `false` keeps the existing one-speak `MERGED` -> `U*`
+/// behavior.
+fn route_late_event(event: &LocalAsyncToolEvent) -> bool {
+    if event.event_type != LocalAsyncToolEventType::Merged {
+        return false;
+    }
+    let Some(group_id) = event.merge_group_id.as_deref() else {
+        return false;
+    };
+    let payload = &event.payload;
+    let tool_name = payload
+        .get("toolName")
+        .and_then(Value::as_str)
+        .unwrap_or("tool");
+    let user_query = payload.get("userQuery").and_then(Value::as_str);
+    let Some(merged) = payload
+        .get("mergedResult")
+        .and_then(|value| value.get("merged"))
+        .and_then(Value::as_array)
+    else {
+        return false;
+    };
+    let mut outputs: Vec<(String, String)> = Vec::new();
+    for entry in merged {
+        let Some(call_id) = entry.get("callId").and_then(Value::as_str) else {
+            continue;
+        };
+        // LocalDaTool encodes `<model tool-call id>#<unique suffix>` so the
+        // ledger id is unique even when a provider reuses `call_0`. The merge
+        // rail patches the transcript row by the model-facing id.
+        let host_call_id = call_id
+            .split_once('#')
+            .map(|(host, _)| host)
+            .unwrap_or(call_id);
+        if let Some(text) = merged_entry_text(entry.get("result").unwrap_or(&Value::Null)) {
+            outputs.push((host_call_id.to_string(), text));
+        }
+    }
+    if outputs.is_empty() {
+        return false;
+    }
+    match DuplexTurnRegistry::global().route_late_async_result(
+        &event.session_id,
+        group_id,
+        tool_name,
+        user_query,
+        &outputs,
+    ) {
+        LateAsyncRoute::MergeQueued => {
+            log::info!(
+                "[duplex-turn] local-async merged result queued for successor \
+                 session={} group={} calls={}",
+                event.session_id,
+                group_id,
+                outputs.len()
+            );
+            true
+        }
+        LateAsyncRoute::Suppressed => {
+            log::info!(
+                "[duplex-turn] local-async merged result suppressed \
+                 session={} group={}",
+                event.session_id,
+                group_id
+            );
+            true
+        }
+        LateAsyncRoute::NotRouted => false,
+    }
+}
+
+fn merged_entry_text(result: &Value) -> Option<String> {
+    if let Some(output) = result.get("output").and_then(Value::as_str) {
+        return Some(output.to_string());
+    }
+    if let Some(error) = result.get("error") {
+        let code = error.get("code").and_then(Value::as_str).unwrap_or("");
+        let message = error.get("message").and_then(Value::as_str).unwrap_or("");
+        let text = format!("[失败] {code} {message}").trim().to_string();
+        return Some(text);
+    }
+    if let Some(status) = result.get("status").and_then(Value::as_str) {
+        return Some(format!("[{status}]"));
+    }
+    if result.is_null() {
+        return None;
+    }
+    Some(result.to_string())
 }
 
 fn event_to_json(event: &LocalAsyncToolEvent) -> Value {
