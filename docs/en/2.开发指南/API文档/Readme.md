@@ -8,6 +8,7 @@
 | Native Rust long-term memory | [LongTermMemory reference](core/memory/long_term_memory.md) |
 | Java/JNI memory | [Memory module](jni/memory.README.md) |
 | Android profile API summaries | [L0](jni/L0/L0_api.md) · [cockipt_device](jni/cokpit_device/cokpit_device_api.md) · [L1](jni/L1/L1_api.md) · [L2](jni/L2/L2_api.md) |
+| Memory-only AAR | [jni-memory module index](jni-memory/memory.README.md) |
 
 The native Rust API is organized by the public top-level modules of `openjiuwen-core` under `core/<module>.README.md` (module overviews) and `core/<module>/` (API references). The [module index](core.README.md) lists feature gates and links to each page. The previous Rust guide provides module navigation. The Excel workbook approximates API names, definition files, and module counts from source text; it does not replace API compatibility checks. Full Java/JNI method catalogs remain in the [Chinese API index](../../../zh/2.开发指南/API文档/Readme.md); English profile summaries above cover per-`core_profile` public surfaces.
 

@@ -1,0 +1,49 @@
+# Cross-compilation override for openjiuwen-memory-jni — arm64-v8a Android target.
+#
+# This file is NOT auto-loaded by Cargo (only `.cargo/config.toml` is). Use the
+# helper, which resolves the NDK and puts it on PATH, then loads this file:
+#
+#   crates/ffi/jni-memory/build-android.sh
+#
+# which runs, from the workspace root:
+#
+#   cargo --config crates/ffi/jni-memory/.cargo/config.android.toml \
+#         build -p openjiuwen-memory-jni --target aarch64-linux-android --release
+#
+# Building from the workspace root matters: Cargo discovers config by walking up
+# from the CWD (same shape as crates/ffi/jni/.cargo/config.android.toml, the
+# mainline counterpart this file was trimmed from — see that file for the full
+# rationale; only the notes specific to the mainline feature set were dropped).
+#
+# **This file holds no machine-specific paths.** Every tool is named bare and
+# resolved through PATH, which build-android.sh fills from $ANDROID_NDK_HOME.
+#
+# NDK: **r28c**, revision 28.2.13676358. Target ABI arm64-v8a only; API level 26
+#      (minSdk 26, see the `26` in the linker name below).
+#
+# 16 KB page size — the two flags are redundant on r28c (its clang already
+# aligns every LOAD segment at 0x4000) but load-bearing on NDK <= r27; kept.
+#
+# No CMake, no bindgen. The C dependencies in this crate's feature slice
+# (memory-longterm, store-sqlite, store-net) are libsqlite3-sys `bundled`
+# (rusqlite) and ring — both build through their `cc` path for
+# aarch64-linux-android. The mainline slice additionally pulls aws-lc-sys via
+# reqwest-sdk/a2a; this crate's slice does not (no a2a/mcp in three knives),
+# so that CMake note does not apply here.
+
+[target.aarch64-linux-android]
+# Bare name — resolved via PATH, which build-android.sh sets to
+# <ndk>/toolchains/llvm/prebuilt/<host>/bin. The `26` is the **API level**.
+linker = "aarch64-linux-android26-clang"
+rustflags = [
+  # See the 16 KB note above: redundant on r28c, load-bearing on <= r27.
+  "-C", "link-arg=-Wl,-z,max-page-size=16384",
+  "-C", "link-arg=-Wl,-z,common-page-size=16384",
+]
+
+[env]
+# C dependencies (libsqlite3-sys `bundled`, ring) run their own `cc`
+# invocations and never see `linker` above; they read the `CC_<triple>` form.
+CC_aarch64_linux_android = "aarch64-linux-android26-clang"
+CXX_aarch64_linux_android = "aarch64-linux-android26-clang++"
+AR_aarch64_linux_android = "llvm-ar"

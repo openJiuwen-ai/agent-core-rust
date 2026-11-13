@@ -1,0 +1,329 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<title>记忆模块功能讲解 —— 读写功能、使用位置与技术管理</title>
+<style>
+  :root{
+    --blue:#2563eb; --blue-bg:#dbeafe; --blue-soft:#eff6ff;
+    --green:#059669; --green-bg:#d1fae5; --green-soft:#ecfdf5;
+    --amber:#d97706; --amber-bg:#fef3c7;
+    --purple:#7c3aed; --purple-bg:#ede9fe;
+    --red:#dc2626; --red-bg:#fee2e2;
+    --ink:#1e293b; --line:#cbd5e1; --muted:#64748b;
+  }
+  *{box-sizing:border-box;margin:0;padding:0}
+  html,body{height:100%;background:#0f172a;font-family:"Microsoft YaHei","PingFang SC",sans-serif;overflow:hidden}
+  #stage{position:absolute;top:50%;left:50%;width:1200px;height:675px;transform-origin:center}
+  .slide{position:absolute;inset:0;background:#fff;padding:40px 54px;display:none;flex-direction:column}
+  .slide.active{display:flex}
+  h1{font-size:44px;color:var(--ink)}
+  h2{font-size:29px;color:var(--ink);margin-bottom:14px;border-left:8px solid var(--blue);padding-left:14px}
+  h2.green{border-color:var(--green)} h2.amber{border-color:var(--amber)} h2.purple{border-color:var(--purple)}
+  .sub{font-size:16px;color:var(--muted);margin-bottom:12px}
+  table{border-collapse:collapse;width:100%;font-size:15px}
+  th,td{border:1px solid var(--line);padding:6px 10px;text-align:left;vertical-align:top}
+  th{background:#f1f5f9;font-size:14px}
+  .mono{font-family:Consolas,monospace;font-size:13px;color:#334155}
+  .cols{display:flex;gap:18px;flex:1;min-height:0}
+  .col{flex:1;display:flex;flex-direction:column;min-width:0}
+  .card{border:2px solid;border-radius:12px;padding:10px 14px;margin-bottom:10px}
+  .card.blue{border-color:var(--blue);background:var(--blue-soft)}
+  .card.green{border-color:var(--green);background:var(--green-soft)}
+  .card.amber{border-color:var(--amber);background:#fffdf5}
+  .card.purple{border-color:var(--purple);background:var(--purple-bg)}
+  .card.red{border-color:var(--red);background:var(--red-bg)}
+  .card h3{font-size:16px;margin-bottom:5px}
+  .card p{font-size:14.5px;line-height:1.55}
+  .callout{border-left:6px solid var(--amber);background:var(--amber-bg);padding:9px 13px;border-radius:8px;font-size:14.5px}
+  .callout.blue{border-color:var(--blue);background:var(--blue-soft)}
+  .callout.green{border-color:var(--green);background:var(--green-soft)}
+  .pageno{position:absolute;bottom:13px;left:24px;color:#94a3b8;font-size:13px}
+  #ctrl{position:fixed;bottom:12px;left:50%;transform:translateX(-50%);z-index:9;display:flex;gap:8px;align-items:center;color:#e2e8f0}
+  #ctrl button{background:#1e293b;color:#e2e8f0;border:1px solid #475569;border-radius:8px;padding:6px 14px;font-size:15px;cursor:pointer}
+  .box{border:2px solid var(--line);border-radius:10px;padding:7px 10px;font-size:14px;background:#fff;text-align:center}
+  .box b{color:var(--ink)}
+  .arr{font-size:17px;color:var(--muted);text-align:center;margin:1px 0}
+  .chip{display:inline-block;font-size:13px;font-weight:bold;padding:1px 9px;border-radius:11px;color:#fff}
+  .c-blue{background:var(--blue)} .c-green{background:var(--green)} .c-amber{background:var(--amber)}
+  .c-purple{background:var(--purple)} .c-red{background:var(--red)}
+  .center{align-items:center;justify-content:center;text-align:center}
+</style>
+</head>
+<body>
+<div id="stage">
+
+<!-- S1 封面 -->
+<section class="slide center active">
+  <h1 style="font-size:48px">记忆模块功能讲解</h1>
+  <p style="font-size:21px;color:var(--muted);margin-top:12px">读写有哪些功能 · 分别在哪里用 · 技术管理怎么做（去重 / 冲突 / 隔离 / 加密）</p>
+  <div style="margin-top:34px;display:flex;gap:14px">
+    <div class="card green" style="width:250px"><h3>📖 读（4 项功能）</h3><p>相似搜索 / 变量直查 /<br>翻账分页 / 召回注入</p></div>
+    <div class="card blue" style="width:250px"><h3>✍️ 写（3 项功能）</h3><p>自动提取 / 显式指令改删 /<br>工作流组件写入</p></div>
+    <div class="card amber" style="width:250px"><h3>🛠 管理（7 项机制）</h3><p>去重裁决 / 冲突替换 / 锁 /<br>范围隔离 / 加密 / 熔断 / 事件</p></div>
+  </div>
+  <p style="margin-top:30px;font-size:15px;color:var(--muted)">面向讲解的结构图版 —— 按 ← → 翻页</p>
+</section>
+
+<!-- S2 架构结构图 -->
+<section class="slide">
+  <h2>模块全景：一张结构图</h2>
+  <div style="display:flex;flex-direction:column;gap:8px;flex:1;justify-content:center">
+    <div style="display:flex;gap:10px">
+      <div class="box" style="flex:1;border-color:var(--purple)"><b>接入门面（谁在用）</b><br>① 对话 rail（自动召回/回写）② workflow 组件<br>③ provider 工具（模型主动查询）④ JNI / harness</div>
+    </div>
+    <div class="arr">↓ 只依赖「引擎 API + 共享契约」</div>
+    <div style="display:flex;gap:10px">
+      <div class="box" style="flex:1.6;border-color:var(--blue)"><b>长期记忆引擎 LongTermMemory</b><br>读：search_user_mem / get_variables / 分页<br>写：add_messages_full（锁→提取→裁决→落库）<br>管：update / delete × 3 / scope 配置 / 事件</div>
+      <div class="box" style="flex:1;border-color:var(--line)"><b>兄弟引擎</b><br>lite（文件式）/ graph（图谱）<br>external（mem0/插件）/ dreaming（空闲整理）<br><span style="color:var(--muted)">本讲聚焦长期记忆</span></div>
+    </div>
+    <div class="arr">↓ 引擎内部分发</div>
+    <div style="display:flex;gap:10px">
+      <div class="box" style="flex:1.2;border-color:var(--green)"><b>八个分工件</b><br>Generator（LLM 提取）· WriteManager（写调度）<br>SearchManager（读调度）· Fragment / Summary / Variable 三个仓管员<br>MessageManager（原料）· ScopeUserMapping（登记）</div>
+      <div class="box" style="flex:1;border-color:var(--amber)"><b>基础设施</b><br>SimpleMemoryIndex（索引）· AesStorageCodec（加密）<br>DistributedLock（锁）· DataIdManager（id 铸造）</div>
+    </div>
+    <div class="arr">↓ 最终落盘</div>
+    <div style="display:flex;gap:10px">
+      <div class="box" style="flex:1;background:var(--blue-soft)"><b>仓库一 KV</b><br>正文密文 / 变量 / 清单 / 配置 / 锁</div>
+      <div class="box" style="flex:1;background:var(--green-soft)"><b>仓库二 向量库</b><br>embedding（按 用户×范围×类型 分 collection）</div>
+      <div class="box" style="flex:1;background:#fffdf5"><b>仓库三 SQLite</b><br>原始消息 / 登记表</div>
+    </div>
+  </div>
+</section>
+
+<!-- S3 功能地图 -->
+<section class="slide">
+  <h2>功能地图：读 4 项 · 写 3 项 · 管 7 项</h2>
+  <div class="cols">
+    <div class="col">
+      <div class="card green" style="flex:1">
+        <h3>📖 读（第 4-6 页）</h3>
+        <table style="font-size:14px">
+          <tr><td><b>相似搜索</b></td><td>按意思找记忆（模糊）</td></tr>
+          <tr><td><b>变量直查</b></td><td>按名字取值（精确）</td></tr>
+          <tr><td><b>翻账分页</b></td><td>枚举管理（列表）</td></tr>
+          <tr><td><b>召回注入</b></td><td>把查到的贴成便签给模型</td></tr>
+        </table>
+      </div>
+    </div>
+    <div class="col">
+      <div class="card blue" style="flex:1">
+        <h3>✍️ 写（第 7-8 页）</h3>
+        <table style="font-size:14px">
+          <tr><td><b>自动提取</b></td><td>答完后台提炼五类记忆</td></tr>
+          <tr><td><b>显式指令</b></td><td>「把那条改掉/删掉」</td></tr>
+          <tr><td><b>组件写入</b></td><td>workflow 节点调 add_messages</td></tr>
+        </table>
+      </div>
+    </div>
+    <div class="col">
+      <div class="card amber" style="flex:1">
+        <h3>🛠 管理（第 9-10 页）</h3>
+        <table style="font-size:14px">
+          <tr><td><b>去重裁决</b></td><td>冗余 → 丢弃</td></tr>
+          <tr><td><b>冲突替换</b></td><td>冲突 → 加新删旧</td></tr>
+          <tr><td><b>并发锁</b></td><td>单用户串行</td></tr>
+          <tr><td><b>范围隔离</b></td><td>用户×scope 二维</td></tr>
+          <tr><td><b>全程加密</b></td><td>AES-256-GCM</td></tr>
+          <tr><td><b>两级熔断</b></td><td>无新信息不写</td></tr>
+          <tr><td><b>记忆事件</b></td><td>5 个回调通知</td></tr>
+        </table>
+      </div>
+    </div>
+  </div>
+  <div class="callout">每个功能讲三件事：<b>它是什么、在哪里被用、技术上怎么实现</b>。</div>
+</section>
+
+<!-- S4 读·功能明细 -->
+<section class="slide">
+  <h2 class="green">读 ①：四项功能的技术要点</h2>
+  <table style="font-size:15px">
+    <tr><th>功能</th><th>回答什么问题</th><th>技术实现（结构）</th><th>量化参数</th></tr>
+    <tr><td><b>相似搜索</b><br><span class="mono">search_user_mem<br>search_user_history_summary</span></td><td>「和这句话最像的几条记忆是什么」<br>（画像/语义/情景 或 摘要）</td><td>问题 → <b>embed_query</b> 成向量 → 向量库按 collection 逐类型近邻 → 拿 <b>id＋分数</b> → 回 KV <b>mget</b> 取正文 → <b>AES 解密</b> → 阈值过滤 → 截断</td><td>top_k 由调用方给（rail 用 10/5）；<br>阈值默认 0.3</td></tr>
+    <tr><td><b>变量直查</b><br><span class="mono">get_variables</span></td><td>「name 的值是什么」</td><td>不走向量：变量名即 key → KV 精确 get（或前缀遍历取全部）→ 解密</td><td>变量少而精，点查</td></tr>
+    <tr><td><b>翻账分页</b><br><span class="mono">get_user_mem_by_page<br>user_mem_total_num</span></td><td>「这个用户都记了什么」（运营/审计）</td><td>读 id 清单 → 批量取正文 → 类型过滤 → 排序分页（<b>不走向量、不排序相似度</b>）</td><td>start = 页大小 × (页码-1)</td></tr>
+    <tr><td><b>召回注入</b><br>（rail 组合技）</td><td>「怎么让模型用上记忆」</td><td>开场：三路查询（搜索＋变量＋摘要）→ 拼成便签缓存；<b>每次调模型前</b>：撕旧贴新注入 system 消息（<b>rail_transient</b>：不落盘/不占压缩预算/永远最新）</td><td>一次 invoke 只查一次</td></tr>
+  </table>
+  <div class="callout green" style="margin-top:10px">分工口诀：<b>向量库负责"找到"，KV 负责"取出"</b>——所以向量丢了可重建，KV 丢了才是真丢。</div>
+</section>
+
+<!-- S5 读·在哪里用 -->
+<section class="slide">
+  <h2 class="green">读 ②：五个使用位置（同一引擎，五种接法）</h2>
+  <div style="display:grid;grid-template-columns:repeat(2,1fr);gap:12px;flex:1;align-content:center">
+    <div class="card green"><h3>1. 对话 rail（最主流）</h3><p><b>自动</b>：每轮对话开场查、答完写，业务零代码。<span class="mono">ReActAgentMemoryRail</span> 挂在 ReActAgent 上（JNI 的 <span class="mono">JniReActAgentMemoryRail</span> 是生产装配点，支持换绑 scope）</p></div>
+    <div class="card blue"><h3>2. 外部 provider 工具</h3><p><b>模型主动查</b>：引擎包成 <span class="mono">OpenJiuwenMemoryProvider</span>，暴露 <span class="mono">ltm_search / ltm_search_summary</span> 两个工具——模型在对话中<b>自己决定</b>什么时候查记忆；另有 prefetch 每轮预取</p></div>
+    <div class="card purple"><h3>3. workflow 组件</h3><p><b>图节点触发</b>：<span class="mono">memory_retrieval_comp</span> 双路搜索输出结果字段——由工作流引擎跑到该节点才执行，时机由图决定</p></div>
+    <div class="card amber"><h3>4. harness（编码场景）</h3><p><b>lite 引擎线</b>：CodingMemory 服务 + MemoryRecallRail（先对账再召回 + 版本校验），工具式读写 .md 记忆文件</p></div>
+    <div class="card" style="grid-column:1/3;border-color:var(--line)"><h3>5. 直接 API（管理后台）</h3><p>运营翻账（分页）、合规删除、审计——应用直接调引擎公开方法，不经任何 agent</p></div>
+  </div>
+</section>
+
+<!-- S6 读·相似搜索结构图 -->
+<section class="slide">
+  <h2 class="green">读 ③：相似搜索的技术链（结构图）</h2>
+  <div style="display:flex;flex-direction:column;gap:4px;flex:1;justify-content:center">
+    <div style="display:flex;gap:8px;align-items:stretch">
+      <div class="box" style="flex:1"><b>用户问题</b><br>"我用什么查房来着？"</div>
+      <div class="arr" style="align-self:center">→</div>
+      <div class="box" style="flex:1.2;border-color:var(--amber)"><b>嵌入模型</b> <span class="mono">embed_query</span><br>问题 → 向量（该 scope 的嵌入模型）</div>
+      <div class="arr" style="align-self:center">→</div>
+      <div class="box" style="flex:1.4;border-color:var(--green)"><b>向量库</b><br>逐类型查 collection 近邻<br><span class="mono">uid_用户_gid_范围_mtype_类型</span><br>产出：<b>id ＋ 相似度分数</b>（不含正文）</div>
+    </div>
+    <div class="arr">↓</div>
+    <div style="display:flex;gap:8px;align-items:stretch">
+      <div class="box" style="flex:1.2;border-color:var(--blue)"><b>KV</b> <span class="mono">mget</span><br>按 id 批量取正文密文</div>
+      <div class="arr" style="align-self:center">→</div>
+      <div class="box" style="flex:1;border-color:var(--red)"><b>AES 解密</b><br>还原记忆文本</div>
+      <div class="arr" style="align-self:center">→</div>
+      <div class="box" style="flex:1.2"><b>过滤截断</b><br>score ≥ 0.3 丢弃低分<br>按分数取前 top_k 条</div>
+      <div class="arr" style="align-self:center">→</div>
+      <div class="box" style="flex:1;background:var(--green-soft)"><b>返回</b><br>MemResult 列表<br>（正文＋分数）</div>
+    </div>
+    <div class="callout green" style="margin-top:8px">两个工程要点：① <b>嵌入模型必须全集群同一款</b>（否则向量空间不一致，召回质量悄悄劣化且不报错）；② 向量库默认进程内实现，重启从 KV 正本<b>回灌重建</b>（幂等：先删后加）。</div>
+  </div>
+</section>
+
+<!-- S7 写·功能明细 -->
+<section class="slide">
+  <h2>写 ①：三项功能</h2>
+  <table style="font-size:15px">
+    <tr><th>功能</th><th>什么时候触发</th><th>技术实现（结构）</th><th>使用位置</th></tr>
+    <tr><td><b>自动提取</b><br><span class="mono">add_messages_full</span></td><td>每轮对话<b>给出最终答案之后</b>，后台异步（用户无感知不等待）</td><td>上锁 → 存 2 条原料（问题＋答案，工具往返丢弃）→ <b>LLM①</b>分析（判信息＋填变量＋摘要）→ <b>LLM②</b>抽取（三类片段）→ 裁决 → 三仓库落库</td><td>对话 rail；provider 的 sync_turn；JNI 挂载线</td></tr>
+    <tr><td><b>显式指令</b><br>「把那条改掉」</td><td>提取链中识别出 <span class="mono">has_explicit_instruct</span> 时</td><td>指令描述 → 引擎自搜 top1 候选 → <b>逐条 LLM 确认</b>（回答含 CORRECT 才认定）→ 生成 Update/Delete 单元执行</td><td>同上（对话中自然语言即可，无需专门 API）</td></tr>
+    <tr><td><b>组件写入</b><br><span class="mono">memory_write_comp</span></td><td>工作流引擎跑到该节点</td><td>组件持引擎引用，调契约 <span class="mono">add_messages</span>，参数来自节点配置（同步、返回 success）</td><td>workflow 图</td></tr>
+  </table>
+  <div class="cols" style="margin-top:10px">
+    <div class="card blue" style="flex:1;margin:0"><h3>用哪个 LLM？</h3><p><b>记忆引擎自己的模型</b>（三级回退：scope 配置 → 引擎默认 → 装配时传入），与对话的业务 LLM 是两套——可以给记忆侧配便宜模型省钱</p></div>
+    <div class="card amber" style="flex:1;margin:0"><h3>写什么由谁决定？</h3><p>变量 = <b>照配置表填空</b>（键预定义）；片段/摘要 = <b>LLM 按 scope 的三句口径提炼</b>；「没什么好说的」= LLM 判无信息 → <b>短路不写</b></p></div>
+  </div>
+</section>
+
+<!-- S8 写·流水线结构图 -->
+<section class="slide">
+  <h2>写 ②：六步流水线（结构图）</h2>
+  <div style="display:grid;grid-template-columns:repeat(3,1fr);grid-template-rows:1fr 1fr;gap:10px;flex:1;align-content:center">
+    <div class="box" style="border-color:var(--red)"><span class="chip c-red">①</span> <b>上锁</b><br>单用户全局串行<br>TTL 10s 防死锁</div>
+    <div class="box"><span class="chip c-blue">②</span> <b>存原料＋取参考</b><br>问题＋答案 2 条进消息表<br>先取上轮 2 条当参考</div>
+    <div class="box" style="border-color:var(--amber)"><span class="chip c-amber">③</span> <b>LLM 分析</b><br>has_key_information？<br>＋变量填空＋摘要</div>
+    <div class="box" style="border-color:var(--amber)"><span class="chip c-amber">④</span> <b>LLM 抽取</b><br>画像/语义/情景片段<br>（③判"没有"→ 短路）</div>
+    <div class="box" style="border-color:var(--green)"><span class="chip c-green">⑤</span> <b>裁决</b><br>相似检索 → 快路径<br>或三态裁决（见下页）</div>
+    <div class="box" style="border-color:var(--blue)"><span class="chip c-blue">⑥</span> <b>落库＋解锁</b><br>片段：KV＋向量＋清单<br>变量：KV；解锁</div>
+  </div>
+  <div class="callout">成本结构：常规一轮 = <b>2 次 LLM</b>（分析＋抽取）；寒暄轮 = <b>1 次</b>（判完短路）；新用户首条 = 裁决走快路径<b>零额外调用</b>；撞旧记忆才加裁决调用。</div>
+</section>
+
+<!-- S9 管·去重与冲突（重点页） -->
+<section class="slide">
+  <h2 class="amber">管 ①：去重与冲突裁决（记忆的"编辑审稿"）</h2>
+  <p class="sub">写入第⑤步的核心：新记忆先和库里的<b>相似旧记忆</b>对质——相似阈值 <b>0.75</b>，然后分岔：</p>
+  <div class="cols">
+    <div class="col" style="flex:1.1">
+      <div class="box" style="margin-bottom:6px"><b>新记忆入库前</b>：拿新记忆<b>自身当查询</b>，搜库里最像的旧记忆（top5，分数 &gt; 0.75 才算"相关"）</div>
+      <div class="arr">↓</div>
+      <div style="display:flex;gap:8px">
+        <div class="box" style="flex:1;border-color:var(--green)"><b>无相似</b><br>＋只有 1 条新记忆<br>→ <b>快路径：直接写</b><br>（零 LLM）</div>
+        <div class="box" style="flex:2;border-color:var(--amber)"><b>有相似</b> → 交给 LLM 三态裁决（memory_update_check 模板）</div>
+      </div>
+      <div class="arr" style="margin-top:6px">↓ 三态</div>
+      <div style="display:flex;gap:8px">
+        <div class="box" style="flex:1;background:var(--red-bg);border-color:var(--red)"><b>冗余 redundant</b><br>同一实体同一事实<br>→ <b>新记忆丢弃</b></div>
+        <div class="box" style="flex:1;background:var(--amber-bg);border-color:var(--amber)"><b>冲突 conflicting</b><br>单一取值属性给了不同值<br>→ <b>加新＋删旧</b></div>
+        <div class="box" style="flex:1;background:var(--green-soft);border-color:var(--green)"><b>共存 none</b><br>不同实体/不同属性<br>→ <b>都留</b></div>
+      </div>
+    </div>
+    <div class="col" style="flex:0.9">
+      <div class="card red"><h3>三条安全兜底（宁多勿丢）</h3>
+        <p>① 无 LLM 可用 → 全部当新记忆写入<br>② 裁决解析失败 → 重试 3 次后<b>全部写入</b>（不丢数据）<br>③ 冲突要删旧记忆时，只删<b>确实存着的</b> id（防模型幻觉编造 id）</p>
+      </div>
+      <div class="card amber"><h3>举例（lili）</h3>
+        <p>周二说「喜欢深色」→ 新记忆入库 ✓<br>周三又说「喜欢深色」→ 相似 0.9 → <b>冗余</b> → 丢弃 ✓<br>周五说「改用浅色了」→ 相似 0.85 → <b>冲突</b> → 加浅色删深色 ✓<br>「我们科室用 PDA」vs「喜欢深色」→ 不同属性 → <b>共存</b> ✓</p>
+      </div>
+    </div>
+  </div>
+</section>
+
+<!-- S10 管·其他机制 -->
+<section class="slide">
+  <h2 class="amber">管 ②：其余六项机制</h2>
+  <div style="display:grid;grid-template-columns:repeat(3,1fr);gap:10px;flex:1;align-content:center">
+    <div class="box" style="border-color:var(--red)"><b>并发锁</b><br>粒度 = <b>单个用户</b>（不同用户互不阻塞）；KV"不存在才能写"原子操作；10s 过期防死锁；释放前核对持有者 UUID 防误删</div>
+    <div class="box" style="border-color:var(--purple)"><b>范围隔离（scope）</b><br>每条记忆挂 <b>用户×范围</b> 二维坐标：范围≈业务域，互不可见；一个引擎实例多范围共用；每范围可配自己的提取模型</div>
+    <div class="box" style="border-color:var(--blue)"><b>全程加密</b><br>正文/变量/消息进仓库前过 <b>AES-256-GCM</b>（同明文每次密文不同）；<b>只加密正文 mem 字段</b>，id/类型/时间戳保持明文（路由和清单需要读）；全集群同一把钥匙</div>
+    <div class="box" style="border-color:var(--amber)"><b>两级熔断</b><br>闸1：调用方开关（enable_xxx）；闸2：LLM 判 has_key_information——「谢谢」「没什么好说的」<b>什么都不写</b>，不浪费后续 LLM</div>
+    <div class="box" style="border-color:var(--green)"><b>删除路径</b><br>删单条/按用户/按范围（合规）：三仓库同步清（KV＋向量＋清单）；按范围删先经登记表枚举全部用户再逐个加锁删</div>
+    <div class="box"><b>记忆事件</b><br>5 个通知：added / search_started / search_finished / updated / deleted——注入 sink、emit 不可失败（观察者不能打断写入），供监控/审计订阅</div>
+  </div>
+</section>
+
+<!-- S11 闭环 -->
+<section class="slide">
+  <h2 class="green">读写闭环：记忆怎么"活"起来</h2>
+  <div style="display:flex;flex-direction:column;gap:6px;flex:1;justify-content:center">
+    <div style="display:flex;gap:8px;align-items:stretch">
+      <div class="box" style="flex:1;border-color:var(--blue)"><b>用户说话</b><br>「我叫 lili，是医生」</div>
+      <div class="arr" style="align-self:center">→</div>
+      <div class="box" style="flex:1;border-color:var(--blue)"><b>业务 LLM 回答</b><br>（对话循环，与记忆无关）</div>
+      <div class="arr" style="align-self:center">→</div>
+      <div class="box" style="flex:1.3;border-color:var(--amber)"><b>后台写入</b><br>2 次 LLM 提炼 → 裁决 →<br>三仓库落库（用户无感知）</div>
+    </div>
+    <div class="arr">↓ …… 几天后，换了会话 …… ↓</div>
+    <div style="display:flex;gap:8px;align-items:stretch">
+      <div class="box" style="flex:1;border-color:var(--purple)"><b>用户再问</b><br>「我用什么查房？」</div>
+      <div class="arr" style="align-self:center">→</div>
+      <div class="box" style="flex:1.2;border-color:var(--green)"><b>开场召回</b><br>相似搜索命中画像(0.81)<br>＋变量 {name, job}</div>
+      <div class="arr" style="align-self:center">→</div>
+      <div class="box" style="flex:1;border-color:var(--green)"><b>贴便签</b><br>调模型前注入<br>（transient，用完即弃）</div>
+      <div class="arr" style="align-self:center">→</div>
+      <div class="box" style="flex:1;background:var(--green-soft)"><b>模型读便签作答</b><br>「你们科室用 PDA 查房」<br>← <b>记忆生效</b></div>
+    </div>
+  </div>
+  <div class="callout green">管理机制贯穿全程：写入时的裁决（自动管理）＋锁（秩序）＋隔离（边界）＋加密（安全）＋熔断（防垃圾）——<b>保证库里的每一条都值得未来的某次召回</b>。</div>
+</section>
+
+<!-- S12 指标速查 -->
+<section class="slide">
+  <h2>技术指标速查（讲的时候被问到怎么办）</h2>
+  <table style="font-size:15.5px">
+    <tr><th>项</th><th>值</th><th>项</th><th>值</th></tr>
+    <tr><td>相似检索阈值（裁决用）</td><td class="mono">score &gt; 0.75 才算相关旧记忆</td><td>召回阈值</td><td class="mono">score ≥ 0.3（默认）</td></tr>
+    <tr><td>召回条数（rail）</td><td class="mono">片段 top10 / 摘要 top5</td><td>锁 TTL / 自旋</td><td class="mono">10s / 10ms</td></tr>
+    <tr><td>每轮 LLM 成本</td><td>常规 2 次；寒暄 1 次（短路）；撞旧记忆 +裁决</td><td>提取重试</td><td class="mono">各 3 次</td></tr>
+    <tr><td>mem_id 结构</td><td class="mono">48bit 毫秒 + 3B 随机 + 3B 用户hash = 24 hex</td><td>加密</td><td class="mono">AES-256-GCM，hex(nonce)+hex(tag)+hex(密文)</td></tr>
+    <tr><td>向量 collection</td><td class="mono">uid_{用户}_gid_{范围}_mtype_{类型}</td><td>KV 正文明文可见部分</td><td>id / 类型 / 时间戳（只加密正文）</td></tr>
+    <tr><td>原料</td><td class="mono">每轮仅 2 条（问题＋答案）</td><td>历史参考窗口</td><td class="mono">上一轮 2 条（按 session 隔离）</td></tr>
+  </table>
+  <div class="cols" style="margin-top:12px">
+    <div class="callout blue" style="flex:1;margin:0">多实例部署：KV 换 Redis（代码零改动），锁原生跨进程；向量库最终一致（启动/周期回灌，幂等）。</div>
+    <div class="callout" style="flex:1;margin:0">必守约定：全集群<b>同一把密钥</b>（错钥不报错、读出乱码）＋<b>同一款嵌入模型</b>（否则召回质量悄悄劣化）。</div>
+  </div>
+</section>
+
+<!-- S13 导览 -->
+<section class="slide center">
+  <h2>想深挖时的配套材料</h2>
+  <div style="display:flex;gap:16px;margin-top:26px;width:100%">
+    <div class="card green" style="flex:1;text-align:left"><h3>小白向总览</h3><p class="mono">docs/memory-system-overview.html</p><p>五类内容×三仓库×三动作的知识地图</p></div>
+    <div class="card blue" style="flex:1;text-align:left"><h3>循环消息走向</h3><p class="mono">docs/react-loop-context-vs-memory.html</p><p>便签 vs 对话记录的左右对比</p></div>
+    <div class="card amber" style="flex:1;text-align:left"><h3>代码级走读</h3><p class="mono">docs/long-term-memory-deep-dive.md</p><p>12 步底图＋9 跳调用链＋embedding/加密/锁全链路行号（附录 F）</p></div>
+  </div>
+  <p style="margin-top:26px;font-size:16px;color:var(--muted)">验证命令：<span class="mono">cargo test -p openjiuwen-core memory::long_term::</span></p>
+</section>
+
+</div>
+<div id="ctrl">
+  <button onclick="go(-1)">← 上一页</button><span id="pos" style="margin:0 8px"></span><button onclick="go(1)">下一页 →</button>
+</div>
+<script>
+  const slides=[...document.querySelectorAll('.slide')];let cur=0;
+  function show(){slides.forEach((s,i)=>s.classList.toggle('active',i===cur));
+    document.getElementById('pos').textContent=(cur+1)+' / '+slides.length;
+    const sc=Math.min(window.innerWidth/1200,window.innerHeight/675)*0.97;
+    document.getElementById('stage').style.transform='translate(-50%,-50%) scale('+sc+')';}
+  function go(d){cur=Math.max(0,Math.min(slides.length-1,cur+d));show();}
+  document.addEventListener('keydown',e=>{if(['ArrowRight','PageDown',' '].includes(e.key))go(1);
+    if(['ArrowLeft','PageUp'].includes(e.key))go(-1);});
+  window.addEventListener('resize',show);show();
+</script>
+</body>
+</html>
