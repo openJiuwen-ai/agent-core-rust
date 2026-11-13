@@ -47,3 +47,5 @@ When adding or moving a reference page, update its module overview, both languag
 | `sys_operation` | [sys_operation](core/sys_operation.README.md) |
 | `tools` | [tools](core/tools.README.md) |
 | `workflow` | [workflow](core/workflow.README.md) |
+
+- [Matcher C API and C++ Host](Matcher-C-API.md)

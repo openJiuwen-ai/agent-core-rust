@@ -12,6 +12,7 @@
  * - DeleteMemory：清理会话上下文，或调用注册的宿主 DB 删除长期记忆。
  */
 #include "shim_detail.h"
+#include "openjiuwen/matcher.h"
 
 #include <algorithm>
 #include <cstdio>
@@ -427,7 +428,35 @@ Agent::Agent(const std::shared_ptr<AgentConfig>& config)
 }
 
 Response Agent::Invoke(const std::shared_ptr<Request>& message, const StreamFilter& filter,
-                       const std::function<void(const std::shared_ptr<StreamData>&)>& callback) const try
+                       const std::function<void(const std::shared_ptr<StreamData>&)>& callback) const
+{
+    return InvokeWithContext(message, filter, callback, "[]");
+}
+
+Response Agent::CommitExternalTurn(const std::string& sessionId, const std::string& turnJson) const
+{
+    Response response;
+    response.errorCode = ErrorCode::EXECUTE_TASK_FAILED;
+    response.status = TaskStatus::FAILED;
+    std::string error;
+    auto* agent = agentController_->EnsureAgent(&error);
+    if (!agent) { response.message = error; return response; }
+    shim::ErrorSlot err;
+    openjiuwen_owned_json output{};
+    const auto rc = openjiuwen_react_agent_commit_external_turn(agent, shim::Sv(sessionId),
+        shim::Jv(turnJson), &output, err.ptr());
+    if (rc == OPENJIUWEN_STATUS_OK) {
+        response.errorCode = ErrorCode::SUCCESS;
+        response.status = TaskStatus::SUCCESS;
+        response.message.assign(reinterpret_cast<const char*>(output.data), output.size);
+    } else { response.message = err.Message(); }
+    openjiuwen_owned_json_free(&output);
+    return response;
+}
+
+Response Agent::InvokeWithContext(const std::shared_ptr<Request>& message, const StreamFilter& filter,
+                       const std::function<void(const std::shared_ptr<StreamData>&)>& callback,
+                       const std::string& messagesJson) const try
 {
     Response response;
     response.errorCode = ErrorCode::REQUEST_IS_NULL;
@@ -489,7 +518,10 @@ Response Agent::Invoke(const std::shared_ptr<Request>& message, const StreamFilt
     openjiuwen_agent_stream* rawStream = nullptr;
     shim::ErrorSlot err;
     const openjiuwen_status status =
-        openjiuwen_react_agent_stream(agent, shim::Jv(inputs.dump()), &options, &rawStream, err.ptr());
+        messagesJson == "[]"
+            ? openjiuwen_react_agent_stream(agent, shim::Jv(inputs.dump()), &options, &rawStream, err.ptr())
+            : openjiuwen_react_agent_stream_with_context(agent, shim::Jv(inputs.dump()), &options,
+                shim::Jv(messagesJson), &rawStream, err.ptr());
     if (status != OPENJIUWEN_STATUS_OK) {
         response.errorCode = ErrorCode::EXECUTE_TASK_FAILED;
         response.message = err.Message().empty() ? ("react agent invoke failed with status " +

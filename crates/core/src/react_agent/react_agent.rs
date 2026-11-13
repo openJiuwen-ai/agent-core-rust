@@ -297,6 +297,136 @@ impl ReActAgent {
         self.context_engine.clear_context(session_id);
     }
 
+    /// 保存 Host 已执行的完整工具轮次，不执行工具或调用模型。
+    ///
+    /// 消息必须为 user、assistant(tool_calls)、逐项 tool 回执、最终 assistant。
+    /// request_id 在当前保留历史内幂等；Host 仍负责设备操作自身的幂等与授权。
+    /// 使用本 Agent 相同的 Session/checkpointer，后续正常 invoke/stream 可恢复该轮。
+    /// 返回 true 表示新增，false 表示同内容重复提交。
+    /// # Errors
+    /// 请求标识、消息配对无效、同标识内容冲突或检查点读取/保存失败。
+    pub async fn commit_external_turn(
+        &mut self,
+        session: &Session,
+        request_id: &str,
+        mut messages: Vec<BaseMessage>,
+    ) -> Result<bool, BaseError> {
+        let invalid = |s: &str| build_error(StatusCode::SessionError, s);
+        if request_id.trim().is_empty() || messages.len() < 4 {
+            return Err(invalid(
+                "external turn requires request_id and a complete tool turn",
+            ));
+        }
+        if messages[0].role != "user"
+            || messages[0]
+                .content
+                .as_str()
+                .is_none_or(|s| s.trim().is_empty())
+            || messages[1].role != "assistant"
+            || messages.last().unwrap().role != "assistant"
+            || messages
+                .last()
+                .unwrap()
+                .content
+                .as_str()
+                .is_none_or(|s| s.trim().is_empty())
+        {
+            return Err(invalid("external turn roles/content are invalid"));
+        }
+        if messages[0]
+            .tool_calls
+            .as_ref()
+            .is_some_and(|v| !v.is_empty())
+            || messages
+                .last()
+                .unwrap()
+                .tool_calls
+                .as_ref()
+                .is_some_and(|v| !v.is_empty())
+        {
+            return Err(invalid(
+                "external turn user/final message cannot contain tool calls",
+            ));
+        }
+        if messages[0].tool_call_id.is_some()
+            || messages[1].tool_call_id.is_some()
+            || messages.last().unwrap().tool_call_id.is_some()
+        {
+            return Err(invalid("only tool receipts may carry tool_call_id"));
+        }
+        let calls = messages[1].tool_calls.as_deref().unwrap_or_default();
+        if calls.is_empty() || messages.len() != calls.len() + 3 {
+            return Err(invalid("tool call/receipt count mismatch"));
+        }
+        let mut ids = std::collections::HashSet::new();
+        for (call, receipt) in calls.iter().zip(&messages[2..messages.len() - 1]) {
+            let id = call
+                .id
+                .as_deref()
+                .filter(|s| !s.trim().is_empty())
+                .ok_or_else(|| invalid("tool call id is required"))?;
+            let arguments: serde_json::Value = serde_json::from_str(&call.arguments)
+                .map_err(|_| invalid("invalid tool arguments"))?;
+            if !ids.insert(id)
+                || call.name.trim().is_empty()
+                || call.type_ != "function"
+                || !arguments.is_object()
+                || receipt.role != "tool"
+                || receipt.tool_call_id.as_deref() != Some(id)
+                || receipt
+                    .name
+                    .as_deref()
+                    .is_some_and(|name| name != call.name)
+                || receipt.tool_calls.as_ref().is_some_and(|v| !v.is_empty())
+            {
+                return Err(invalid("invalid tool call/receipt pairing"));
+            }
+        }
+        for message in &mut messages {
+            let mut metadata = message
+                .metadata
+                .take()
+                .unwrap_or_else(|| serde_json::json!({}));
+            let object = metadata
+                .as_object_mut()
+                .ok_or_else(|| invalid("message metadata must be an object"))?;
+            object.insert("_ojw_external_turn".into(), serde_json::json!(request_id));
+            message.metadata = Some(metadata);
+        }
+        let mut context = self.context_engine.recover_context(session).await?;
+        let prior: Vec<_> = context
+            .get_messages()
+            .iter()
+            .filter(|m| {
+                m.metadata
+                    .as_ref()
+                    .and_then(|v| v.get("_ojw_external_turn"))
+                    .and_then(|v| v.as_str())
+                    == Some(request_id)
+            })
+            .cloned()
+            .collect();
+        if !prior.is_empty() {
+            if prior == messages {
+                return Ok(false);
+            }
+            return Err(invalid(
+                "external request_id already committed with different content",
+            ));
+        }
+        let previous = context.clone();
+        context.add_messages(messages).await;
+        self.context_engine
+            .update_context(session.get_session_id(), context);
+        if let Err(error) = self.context_engine.save_contexts(session).await {
+            // 不把失败写入当作已提交；底层存储可能发生不确定写入，Host 不可因此重放设备操作。
+            self.context_engine
+                .update_context(session.get_session_id(), previous);
+            return Err(error);
+        }
+        Ok(true)
+    }
+
     /// Return the active LLM instance, or `None` when it has not been
     /// initialized. Mirrors java `peekLlm()`. Does NOT lazy-create (use
     /// [`Self::ensure_llm`] for the lazy-create path).
