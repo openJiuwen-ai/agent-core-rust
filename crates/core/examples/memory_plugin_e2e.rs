@@ -1,12 +1,14 @@
 //! T3 全链路：真实 ReActAgent + MemoryRail + PluginMemoryProvider + 真实记忆插件动态库（host 档）。
 //!
 //! ```text
-//! # 先在 jiuwen-memory 编插件
+//! # 1. 在 jiuwen-memory 编插件
 //! cargo build -p jiuwen-memory-host-jiuwen-core-plugin-for-mem0
-//! # 再跑本例（路径换成你的产物）
-//! JIUWEN_MEMORY_PLUGIN=/path/to/libjiuwen_memory_mem0.dylib \
-//!   cargo run -p openjiuwen-core --example memory_plugin_e2e
+//! # 2. 在 jiuwen-core 跑本例
+//! cargo run -p openjiuwen-core --example memory_plugin_e2e
 //! ```
+//!
+//! 插件路径：优先读环境变量 `JIUWEN_MEMORY_PLUGIN`；没设时用默认位置
+//! `<jiuwen-core 同级>/jiuwen-memory/target/debug/libjiuwen_memory_mem0.{dylib,so,dll}`。
 //!
 //! 判据：第二次提问时，**发给 agent 大模型的 messages** 里有 `<memory-context>` 且含 "Rust"。
 //! 记忆用的模型走 host 档回调（插件 → `MemoryHostServices` → 这里的桩模型），不联网。
@@ -92,10 +94,38 @@ fn model(client: impl BaseModelClient + 'static) -> Model {
     Model::with_client(Box::new(client), ModelClientConfig::new("demo", "", ""), None)
 }
 
+/// 插件动态库路径：环境变量优先，否则用与 jiuwen-core 同级的 jiuwen-memory 默认产物。
+fn plugin_path() -> Result<std::path::PathBuf, String> {
+    let file = format!(
+        "{}jiuwen_memory_mem0{}",
+        std::env::consts::DLL_PREFIX,
+        std::env::consts::DLL_SUFFIX
+    );
+    let (path, source) = match std::env::var("JIUWEN_MEMORY_PLUGIN") {
+        Ok(value) if !value.trim().is_empty() => (std::path::PathBuf::from(value.trim()), "环境变量 JIUWEN_MEMORY_PLUGIN"),
+        _ => (
+            // CARGO_MANIFEST_DIR = jiuwen-core/crates/core
+            std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+                .join("../../../jiuwen-memory/target/debug")
+                .join(&file),
+            "默认位置",
+        ),
+    };
+    if path.is_file() {
+        return Ok(path);
+    }
+    Err(format!(
+        "找不到记忆插件（来源：{source}）：{}\n\
+         先在 jiuwen-memory 执行：cargo build -p jiuwen-memory-host-jiuwen-core-plugin-for-mem0\n\
+         或用 JIUWEN_MEMORY_PLUGIN=<{file} 的绝对路径> 指定（与 cargo run 写在同一行，或先 export）",
+        path.display()
+    ))
+}
+
 #[tokio::main]
 async fn main() -> Result<(), Box<dyn std::error::Error>> {
-    let dylib = std::env::var("JIUWEN_MEMORY_PLUGIN")
-        .map_err(|_| "set JIUWEN_MEMORY_PLUGIN to the built libjiuwen_memory_mem0 dylib")?;
+    let dylib = plugin_path()?;
+    println!("插件：{}", dylib.display());
 
     // 临时目录里放 plugin.json / .openjiuwen.json，以及记忆的数据目录。
     let nanos = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH)?.as_nanos();
@@ -151,7 +181,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         .find(|text| text.contains("<memory-context>"))
         .ok_or("no <memory-context> reached the model request")?;
     assert!(injected.contains("Rust"), "injection lacks the fact:\n{injected}");
-    println!("② 注入 ✓  {}", injected.lines().last().unwrap_or_default());
+    println!("② 注入 ✓  {}", injected.lines().find(|l| l.contains("Rust")).unwrap_or_default().trim());
 
     let _ = std::fs::remove_dir_all(&dir);
     println!("T3 通过：agent → rail hook → 插件 → 记忆引擎 → 下一轮注入");
