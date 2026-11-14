@@ -50,270 +50,12 @@ pub enum LateAsyncRoute {
     Suppressed,
 }
 
-/// One tool result that returned while a foreground merge window was open.
-#[derive(Debug, Clone)]
-pub(crate) struct MergeWindowReturned {
-    pub call_id: String,
-    pub tool_name: String,
-    pub output: String,
-}
-
-#[derive(Default)]
-struct MergeWindowState {
-    /// The successor turn that owns this window. Only that turn can close it;
-    /// the superseded turn's own completion must not drain it.
-    owner_turn_id: String,
-    /// call_id -> tool_name for calls still in flight when the window opened.
-    pending: HashMap<String, String>,
-    returned: Vec<MergeWindowReturned>,
-    notify: Option<Arc<tokio::sync::Notify>>,
-}
-
-fn merge_window_store() -> &'static Mutex<HashMap<String, MergeWindowState>> {
-    static STORE: OnceLock<Mutex<HashMap<String, MergeWindowState>>> = OnceLock::new();
-    STORE.get_or_init(|| Mutex::new(HashMap::new()))
-}
-
-/// Calls whose merge window already closed without a result. A result arriving
-/// later must take the `U*` background-round path, not the successor's merge
-/// rail.
-fn late_window_calls() -> &'static Mutex<HashMap<String, HashSet<String>>> {
-    static STORE: OnceLock<Mutex<HashMap<String, HashSet<String>>>> = OnceLock::new();
-    STORE.get_or_init(|| Mutex::new(HashMap::new()))
-}
-
-pub(crate) fn merge_window_is_late(session_id: &str, call_id: &str) -> bool {
-    late_window_calls()
-        .lock()
-        .expect("late window call store poisoned")
-        .get(session_id)
-        .map(|calls| calls.contains(call_id))
-        .unwrap_or(false)
-}
-
-/// Drop all merge-window state for a session (session teardown).
-pub(crate) fn merge_window_clear_session(session_id: &str) {
-    merge_window_store()
-        .lock()
-        .expect("merge window store poisoned")
-        .remove(session_id);
-    late_window_calls()
-        .lock()
-        .expect("late window call store poisoned")
-        .remove(session_id);
-}
-
-fn merge_window_notify(session_id: &str) -> Arc<tokio::sync::Notify> {
-    let mut store = merge_window_store()
-        .lock()
-        .expect("merge window store poisoned");
-    let state = store.entry(session_id.to_string()).or_default();
-    state
-        .notify
-        .get_or_insert_with(|| Arc::new(tokio::sync::Notify::new()))
-        .clone()
-}
-
-/// Open/extend the merge window when a newer turn supersedes the current one.
-/// `pending` are calls that were closed with synthetic placeholders; `returned`
-/// are real results already parked at supersede time.
-pub(crate) fn merge_window_record_supersede(
-    session_id: &str,
-    owner_turn_id: &str,
-    pending: impl IntoIterator<Item = (String, String)>,
-    returned: impl IntoIterator<Item = MergeWindowReturned>,
-) {
-    let _ = merge_window_notify(session_id);
-    let mut store = merge_window_store()
-        .lock()
-        .expect("merge window store poisoned");
-    let state = store.entry(session_id.to_string()).or_default();
-    state.owner_turn_id = owner_turn_id.to_string();
-    if state.notify.is_none() {
-        state.notify = Some(Arc::new(tokio::sync::Notify::new()));
-    }
-    for (call_id, tool_name) in pending {
-        if !call_id.trim().is_empty() {
-            state.pending.insert(call_id, tool_name);
-        }
-    }
-    for result in returned {
-        state.pending.remove(&result.call_id);
-        if !state
-            .returned
-            .iter()
-            .any(|existing| existing.call_id == result.call_id)
-        {
-            state.returned.push(result);
-        }
-    }
-    log::info!(
-        "[duplex-turn] merge window open session={} owner={} pending={} returned={}",
-        session_id,
-        state.owner_turn_id,
-        state.pending.len(),
-        state.returned.len()
-    );
-}
-
-/// Record a real tool result that returned while the window is open. No-op
-/// after the window closed (the late result takes the background `U*` path).
-pub(crate) fn merge_window_mark_returned(
-    session_id: &str,
-    call_id: &str,
-    tool_name: &str,
-    output: &str,
-) {
-    if call_id.trim().is_empty() {
-        return;
-    }
-    let notify = {
-        let mut store = merge_window_store()
-            .lock()
-            .expect("merge window store poisoned");
-        let Some(state) = store.get_mut(session_id) else {
-            return;
-        };
-        state.pending.remove(call_id);
-        if !state
-            .returned
-            .iter()
-            .any(|existing| existing.call_id == call_id)
-        {
-            state.returned.push(MergeWindowReturned {
-                call_id: call_id.to_string(),
-                tool_name: tool_name.to_string(),
-                output: output.to_string(),
-            });
-        }
-        state.notify.clone()
-    };
-    if let Some(notify) = notify {
-        notify.notify_one();
-    }
-}
-
-/// Close the window: wait until the deadline or until every pending call has
-/// returned (whichever comes first), then drain returned + still-pending
-/// calls. An unknown session returns immediately.
-pub(crate) async fn merge_window_close(
-    session_id: &str,
-    turn_id: &str,
-    timeout_ms: u64,
-) -> (Vec<MergeWindowReturned>, Vec<(String, String)>) {
-    let notify = {
-        let store = merge_window_store()
-            .lock()
-            .expect("merge window store poisoned");
-        let Some(state) = store.get(session_id) else {
-            log::info!(
-                "[duplex-turn] merge window close session={} turn={} (no window)",
-                session_id,
-                turn_id
-            );
-            return (Vec::new(), Vec::new());
-        };
-        if state.owner_turn_id != turn_id {
-            log::info!(
-                "[duplex-turn] merge window close skipped session={} owner={} turn={}",
-                session_id,
-                state.owner_turn_id,
-                turn_id
-            );
-            return (Vec::new(), Vec::new());
-        }
-        if state.pending.is_empty() {
-            drop(store);
-            log::info!(
-                "[duplex-turn] merge window close session={} (all returned)",
-                session_id
-            );
-            return merge_window_drain(session_id);
-        }
-        state.notify.clone()
-    };
-    log::info!(
-        "[duplex-turn] merge window close session={} timeout_ms={}",
-        session_id,
-        timeout_ms
-    );
-    let deadline = std::time::Instant::now() + std::time::Duration::from_millis(timeout_ms);
-    loop {
-        {
-            let store = merge_window_store()
-                .lock()
-                .expect("merge window store poisoned");
-            match store.get(session_id) {
-                None => return (Vec::new(), Vec::new()),
-                Some(state) if state.owner_turn_id != turn_id => {
-                    // A newer successor took over the window.
-                    return (Vec::new(), Vec::new());
-                }
-                Some(state) if state.pending.is_empty() => {
-                    drop(store);
-                    return merge_window_drain(session_id);
-                }
-                Some(_) => {}
-            }
-        }
-        let remaining = deadline.saturating_duration_since(std::time::Instant::now());
-        if remaining.is_zero() {
-            return merge_window_drain(session_id);
-        }
-        match &notify {
-            Some(notify) => {
-                tokio::select! {
-                    _ = notify.notified() => {}
-                    _ = tokio::time::sleep(remaining) => return merge_window_drain(session_id),
-                }
-            }
-            None => tokio::time::sleep(remaining).await,
-        }
-    }
-}
-
-fn merge_window_drain(session_id: &str) -> (Vec<MergeWindowReturned>, Vec<(String, String)>) {
-    let mut store = merge_window_store()
-        .lock()
-        .expect("merge window store poisoned");
-    let Some(state) = store.remove(session_id) else {
-        return (Vec::new(), Vec::new());
-    };
-    let returned = state.returned;
-    let pending: Vec<(String, String)> = state.pending.into_iter().collect();
-    let consumed: Vec<String> = returned
-        .iter()
-        .map(|result| result.call_id.clone())
-        .collect();
-    drop(store);
-    // The window injects these results into the foreground context; drop the
-    // turn-commit fallback entries so the same T is not published as a second
-    // `U*` broadcast. Still-pending calls keep any fallback entry (their late
-    // result takes the `U*` path).
-    crate::duplexagent::react::late_tool_result_merge_rail::LateToolResultStore::remove(
-        session_id, &consumed,
-    );
-    log::info!(
-        "[duplex-turn] merge window drain session={} returned={} pending={}",
-        session_id,
-        returned.len(),
-        pending.len()
-    );
-    // Calls that never returned keep their window closed: a later result goes
-    // to a fresh `U*` background round instead of the successor's merge rail.
-    if !pending.is_empty() {
-        let mut late = late_window_calls()
-            .lock()
-            .expect("late window call store poisoned");
-        let calls = late.entry(session_id.to_string()).or_default();
-        for (call_id, _) in &pending {
-            calls.insert(call_id.clone());
-        }
-    }
-    (returned, pending)
-}
+pub(crate) use crate::duplexagent::react::merge_window::{
+    merge_window_clear_session, merge_window_close, merge_window_record_supersede,
+};
 
 /// Readable text from a tool result payload.
+#[cfg(test)]
 pub(crate) fn readable_tool_output(output: &str) -> String {
     let trimmed = output.trim();
     if let Ok(Value::Object(map)) = serde_json::from_str::<Value>(trimmed) {
@@ -341,6 +83,27 @@ pub(crate) fn readable_tool_output(output: &str) -> String {
         }
     }
     trimmed.to_string()
+}
+
+/// Mark a barging user message with the SA-compatible `[INTERRUPT]` prefix.
+/// Idempotent: an already-marked query is left unchanged.
+fn mark_interrupt_message(message: &mut Value) {
+    let Some(query) = message
+        .get("query")
+        .and_then(Value::as_str)
+        .map(str::to_string)
+    else {
+        return;
+    };
+    if query.trim_start().starts_with("[INTERRUPT]") {
+        return;
+    }
+    if let Some(object) = message.as_object_mut() {
+        object.insert(
+            "query".to_string(),
+            Value::String(format!("[INTERRUPT]{query}")),
+        );
+    }
 }
 
 struct TurnRecord {
@@ -473,7 +236,7 @@ impl DuplexTurnRegistry {
     pub fn start_turn(
         self: &Arc<Self>,
         executor: Arc<dyn DuplexTurnExecutor>,
-        request: DuplexTurnStartRequest,
+        mut request: DuplexTurnStartRequest,
     ) -> Result<DuplexTurnSnapshot, BaseError> {
         if request.session_id.trim().is_empty() {
             return Err(turn_error("TURN_INVALID_REQUEST", "session_id is required"));
@@ -520,6 +283,36 @@ impl DuplexTurnRegistry {
             ));
         }
 
+        // A new foreground turn that interrupts a live/queued turn is marked
+        // in the user message. The system prompt's interrupt rules then tell
+        // the model the previous turn was interrupted and that its late tool
+        // results must be reported together with the new request.
+        let barge = request.kind == TurnKind::Foreground && {
+            let current_live = state
+                .sessions
+                .get(&request.session_id)
+                .and_then(|session| session.current.as_deref())
+                .and_then(|current| state.turns.get(current))
+                .map(|turn| {
+                    matches!(
+                        turn.status,
+                        DuplexTurnStatus::Running
+                            | DuplexTurnStatus::Accepted
+                            | DuplexTurnStatus::Superseding
+                    )
+                })
+                .unwrap_or(false);
+            let queued = state
+                .sessions
+                .get(&request.session_id)
+                .and_then(|session| session.queued.as_deref())
+                .is_some();
+            current_live || queued
+        };
+        if barge {
+            mark_interrupt_message(&mut request.message);
+        }
+
         let context = DuplexTurnContext {
             turn_id: turn_id.clone(),
             session_id: request.session_id.clone(),
@@ -560,8 +353,10 @@ impl DuplexTurnRegistry {
         let mut deferred_events: Vec<Value> = Vec::new();
 
         if request.kind == TurnKind::BackgroundCompletion {
-            // Background completion runs outside the foreground slot.
-            start_now = Some(turn_id.clone());
+            // 前台或另一后台轮仍活跃时保留 Accepted，结束事件负责再次调度。
+            if !session_busy_for_background(&state, &request.session_id, &turn_id) {
+                start_now = Some(turn_id.clone());
+            }
         } else {
             let current = state
                 .sessions
@@ -701,6 +496,20 @@ impl DuplexTurnRegistry {
             )
         };
 
+        // 先建立窗口归属，即使首个 A 尚未到达，后续计划也能补登记。
+        if matches!(
+            request.late_result_policy,
+            DuplexLateResultPolicy::Auto | DuplexLateResultPolicy::Merge
+        ) {
+            merge_window_record_supersede(&session_id, &new_id, [], []);
+            if let Some(next) = self.lock().turns.get(&new_id) {
+                crate::duplexagent::react::merge_window::set_timeout(
+                    &session_id,
+                    next.config.merge_window_ms,
+                );
+            }
+        }
+
         // 1. Ask the host to mark the old React hosts superseded and commit
         //    in-flight placeholders (real T or synthetic T/A).
         let ack = match old_executor.supersede_turn(&old_context, request).await {
@@ -771,6 +580,7 @@ impl DuplexTurnRegistry {
                 if let Some(event) = event {
                     registry.emit(event).await;
                 }
+                registry.schedule_waiting_background(&old_id_bg);
             });
         }
 
@@ -948,6 +758,7 @@ impl DuplexTurnRegistry {
                 source_turn_id: source_turn_id.to_string(),
                 background_on_miss,
                 mode: LateResultMode::ReplaceAccepted,
+                append_at_tail: false,
             });
             queued += 1;
         }
@@ -967,9 +778,15 @@ impl DuplexTurnRegistry {
     async fn run_turn(self: &Arc<Self>, turn_id: &str) {
         let started = {
             let mut state = self.lock();
-            let Some(record) = state.turns.get_mut(turn_id) else {
+            let Some(record) = state.turns.get(turn_id) else {
                 return;
             };
+            if record.kind == TurnKind::BackgroundCompletion
+                && session_busy_for_background(&state, &record.session_id, turn_id)
+            {
+                return;
+            }
+            let record = state.turns.get_mut(turn_id).expect("turn exists");
             if record.status != DuplexTurnStatus::Accepted {
                 return;
             }
@@ -1056,8 +873,10 @@ impl DuplexTurnRegistry {
             self.emit(event).await;
         }
         if let Some(session_id) = drain_session {
+            self.retire_merge_window(&session_id, turn_id).await;
             self.publish_unmerged_late_results(&session_id);
         }
+        self.schedule_waiting_background(turn_id);
     }
 
     async fn fail_turn(self: &Arc<Self>, turn_id: &str, error: BaseError) {
@@ -1108,7 +927,55 @@ impl DuplexTurnRegistry {
             self.emit(event).await;
         }
         if let Some(session_id) = drain_session {
+            self.retire_merge_window(&session_id, turn_id).await;
             self.publish_unmerged_late_results(&session_id);
+        }
+        self.schedule_waiting_background(turn_id);
+    }
+
+    /// 前台结束/失败或后台结束后唤醒等待项；run_turn 会再次原子检查空闲状态。
+    fn schedule_waiting_background(self: &Arc<Self>, completed_id: &str) {
+        let next = {
+            let state = self.lock();
+            let Some(completed) = state.turns.get(completed_id) else {
+                return;
+            };
+            state
+                .turns
+                .values()
+                .filter(|t| {
+                    t.session_id == completed.session_id
+                        && t.kind == TurnKind::BackgroundCompletion
+                        && t.status == DuplexTurnStatus::Accepted
+                })
+                .min_by_key(|t| t.started_at_ms)
+                .map(|t| t.turn_id.clone())
+        };
+        if let Some(next) = next {
+            let registry = Arc::clone(self);
+            tokio::spawn(async move {
+                registry.run_turn(&next).await;
+            });
+        }
+    }
+
+    /// 没有进入第二次模型调用（直接回答、失败等）也必须关窗；剩余结果走已有迟到策略。
+    async fn retire_merge_window(&self, session_id: &str, turn_id: &str) {
+        let (returned, _) = merge_window_close(session_id, turn_id, 0).await;
+        let background_on_miss =
+            self.late_result_policy(Some(turn_id)) == DuplexLateResultPolicy::Auto;
+        for result in returned {
+            LateToolResultStore::put(LateToolResult {
+                session_id: session_id.to_string(),
+                call_id: result.call_id,
+                tool_name: result.tool_name,
+                output: result.output,
+                user_query: None,
+                source_turn_id: turn_id.to_string(),
+                background_on_miss,
+                mode: LateResultMode::ToolResult,
+                append_at_tail: false,
+            });
         }
     }
 
@@ -1205,7 +1072,7 @@ impl DuplexTurnRegistry {
         // If a queued foreground turn was waiting, start it now.
         let next = {
             let mut state = self.lock();
-            let session = state.sessions.entry(session_id).or_default();
+            let session = state.sessions.entry(session_id.clone()).or_default();
             let next = session.queued.take();
             if session.current.is_none() {
                 session.current = next.clone();
@@ -1215,6 +1082,7 @@ impl DuplexTurnRegistry {
         if let Some(next) = next {
             self.run_turn(&next).await;
         }
+        self.schedule_waiting_background(turn_id);
         Ok(true)
     }
 
@@ -1306,50 +1174,7 @@ impl DuplexTurnRegistry {
         payload: &BackgroundDelegationCompletionPayload,
         message: Value,
     ) -> LateDelivery {
-        // A `U*` for a late result must not run while the foreground turn is
-        // still finishing: it repairs the shared context and would leak the
-        // real result into the foreground's merge follow-up. Park it until the
-        // foreground reaches a terminal state.
-        let session_id = {
-            let state = self.lock();
-            let Some(source) = state.turns.get(source_turn_id) else {
-                log::warn!(
-                    "[duplex-turn] late result for unknown turn {} (callId={})",
-                    source_turn_id,
-                    payload.call_id
-                );
-                return LateDelivery::Dropped;
-            };
-            source.session_id.clone()
-        };
-        let live_foreground = {
-            let state = self.lock();
-            state
-                .sessions
-                .get(&session_id)
-                .and_then(|session| session.current.as_deref())
-                .and_then(|current| state.turns.get(current))
-                .map(|turn| {
-                    matches!(
-                        turn.status,
-                        DuplexTurnStatus::Running | DuplexTurnStatus::Accepted
-                    ) && turn.turn_id != source_turn_id
-                })
-                .unwrap_or(false)
-        };
-        if live_foreground {
-            log::info!(
-                "[duplex-turn] late T handled by the running foreground session={} \
-                 source={} callId={} (no background round)",
-                session_id,
-                source_turn_id,
-                payload.call_id
-            );
-            // The running foreground's merge rail / merge window consumes the
-            // result in its own context; a `U*` is only for the case where no
-            // foreground is running (or it already ended).
-            return LateDelivery::Background;
-        }
+        // 请求必须先入账；是否能执行由 start_turn/run_turn 在状态锁内判定。
         let prepared = {
             let mut state = self.lock();
             let Some(source) = state.turns.get(source_turn_id) else {
@@ -1454,6 +1279,16 @@ impl DuplexTurnRegistry {
         let mut state = self.lock();
         sweep_locked(&mut state, now_ms())
     }
+}
+
+// Accepted 的其他后台轮不占执行槽；已登记的前台（含 Superseding）必须优先。
+fn session_busy_for_background(state: &TurnState, session_id: &str, except: &str) -> bool {
+    state.turns.values().any(|t| {
+        t.session_id == session_id
+            && t.turn_id != except
+            && !t.status.is_terminal()
+            && (t.kind == TurnKind::Foreground || t.status == DuplexTurnStatus::Running)
+    })
 }
 
 async fn wait_for_done(done_rx: &mut watch::Receiver<bool>) {

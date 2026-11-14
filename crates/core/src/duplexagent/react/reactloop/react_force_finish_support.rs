@@ -6,9 +6,7 @@
 use serde_json::{Map, Value};
 
 use crate::duplexagent::delegation::superseded_host_task_store::SupersededHostTaskStore;
-use crate::duplexagent::react::late_tool_result_merge_rail::{
-    LateResultMode, LateToolResult, LateToolResultStore,
-};
+use crate::duplexagent::react::late_tool_result_merge_rail::{LateResultMode, LateToolResult};
 use crate::duplexagent::schema::gated_tool_call_registry::default_registry as gated_registry;
 use crate::duplexagent::schema::react_round_context as rrc;
 use crate::models::message::{AssistantMessage, ToolMessage};
@@ -177,8 +175,8 @@ pub(crate) fn publish_staging_as_background_completion(
     // successor's answer includes it instead of "still in progress".
     let successor = {
         let registry = DuplexTurnRegistry::global();
-        registry
-            .running_foreground_turn(session.session_id())
+        super::super::merge_window::owner(session.session_id())
+            .or_else(|| registry.running_foreground_turn(session.session_id()))
             .map(|turn_id| {
                 let policy = registry.late_result_policy(Some(&turn_id));
                 (turn_id, policy)
@@ -194,6 +192,10 @@ pub(crate) fn publish_staging_as_background_completion(
     for tool_message in staging_t {
         let call_id = &tool_message.tool_call_id;
         if call_id.is_empty() {
+            continue;
+        }
+        if !super::super::merge_window::claim_delivery(session.session_id(), call_id) {
+            last_finish = Some(background_staging_handoff_finish());
             continue;
         }
         let tool_name = resolve_tool_name_for_call(Some(session), call_id, tool_message);
@@ -219,36 +221,19 @@ pub(crate) fn publish_staging_as_background_completion(
                 if matches!(
                     policy,
                     DuplexLateResultPolicy::Auto | DuplexLateResultPolicy::Merge
-                ) && !crate::runner::duplex_turns::merge_window_is_late(
-                    session.session_id(),
-                    call_id,
                 ) =>
             {
-                LateToolResultStore::put(LateToolResult {
+                super::super::merge_window::queue_for_merge(LateToolResult {
                     session_id: session.session_id().to_string(),
                     call_id: call_id.clone(),
                     tool_name: tool_name.clone(),
                     user_query: user_query.clone(),
                     output: output.clone(),
-                    source_turn_id: successor_id.clone(),
+                    source_turn_id: source_turn.clone().unwrap_or_else(|| successor_id.clone()),
                     background_on_miss: matches!(policy, DuplexLateResultPolicy::Auto),
                     mode: LateResultMode::ToolResult,
-                });
-                // The successor is still running: this result lands inside its
-                // merge window, so the final broadcast can include it.
-                crate::runner::duplex_turns::merge_window_mark_returned(
-                    session.session_id(),
-                    call_id,
-                    &tool_name,
-                    &output,
-                );
-                log::info!(
-                    "[BARGE-STAGING-MERGE] queued real T for running successor \
-                     session={} callId={}",
-                    session.session_id(),
-                    call_id
-                );
-                true
+                    append_at_tail: false,
+                })
             }
             _ => false,
         };
@@ -274,6 +259,7 @@ pub(crate) fn publish_staging_as_background_completion(
                     source_turn_id: source_turn_id.to_string(),
                     background_on_miss: true,
                     mode: LateResultMode::ToolResult,
+                    append_at_tail: false,
                 };
                 let query = background_late_tool_query(&tool_name, user_query.as_deref(), &output);
                 let payload = late.background_payload();

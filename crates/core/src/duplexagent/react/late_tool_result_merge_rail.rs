@@ -52,6 +52,11 @@ pub struct LateToolResult {
     pub background_on_miss: bool,
     /// How to apply the result to the successor's message list.
     pub mode: LateResultMode,
+    /// Append the real T at the current message tail (removing the synthetic
+    /// in-flight closure pair) instead of inserting it back after the original
+    /// `A(tool_calls)`. Used by the merge window so the history stays honest:
+    /// T1 was committed after U2.
+    pub append_at_tail: bool,
 }
 
 impl LateToolResult {
@@ -149,57 +154,6 @@ fn tool_name_for_call(messages: &[Value], call_id: &str) -> Option<String> {
     })
 }
 
-/// One late result that was actually merged into a successor turn. The
-/// single-agent executor uses this to verify the final `A` mentions it; small
-/// models can see the real T + hint yet still answer only the new request.
-#[derive(Debug, Clone)]
-pub struct MergedNote {
-    pub tool_name: String,
-    pub user_query: Option<String>,
-    pub output: String,
-}
-
-static MERGED_NOTES: LazyLock<Mutex<HashMap<String, Vec<MergedNote>>>> =
-    LazyLock::new(|| Mutex::new(HashMap::new()));
-
-/// Per `(session, turn)` notes for results merged into the current turn.
-pub struct MergedNoteStore;
-
-fn note_key(session_id: &str, turn_id: &str) -> String {
-    format!("{session_id}\u{0}{turn_id}")
-}
-
-impl MergedNoteStore {
-    pub fn put(session_id: &str, turn_id: &str, note: MergedNote) {
-        let mut store = MERGED_NOTES
-            .lock()
-            .expect("merged note store poisoned");
-        store.entry(note_key(session_id, turn_id)).or_default().push(note);
-    }
-
-    pub fn take(session_id: &str, turn_id: &str) -> Vec<MergedNote> {
-        let mut store = MERGED_NOTES
-            .lock()
-            .expect("merged note store poisoned");
-        store.remove(&note_key(session_id, turn_id)).unwrap_or_default()
-    }
-
-    pub fn clear(session_id: &str, turn_id: &str) {
-        MERGED_NOTES
-            .lock()
-            .expect("merged note store poisoned")
-            .remove(&note_key(session_id, turn_id));
-    }
-
-    pub fn clear_session(session_id: &str) {
-        let prefix = format!("{session_id}\u{0}");
-        MERGED_NOTES
-            .lock()
-            .expect("merged note store poisoned")
-            .retain(|key, _| !key.starts_with(&prefix));
-    }
-}
-
 /// Process-wide late-result store, keyed by session then call id.
 pub struct LateToolResultStore;
 
@@ -225,26 +179,6 @@ impl LateToolResultStore {
     /// Drain pending results at turn commit (the `U*` fallback path).
     pub fn take_all(session_id: &str) -> Vec<LateToolResult> {
         Self::take_for_merge(session_id)
-    }
-
-    /// Drop specific pending results after the merge window consumed them, so
-    /// the turn-commit fallback does not publish the same T again.
-    pub fn remove(session_id: &str, call_ids: &[String]) {
-        if call_ids.is_empty() {
-            return;
-        }
-        let mut store = STORE.lock().expect("late tool result store poisoned");
-        let remove_session = if let Some(by_call) = store.get_mut(session_id) {
-            for call_id in call_ids {
-                by_call.remove(call_id);
-            }
-            by_call.is_empty()
-        } else {
-            false
-        };
-        if remove_session {
-            store.remove(session_id);
-        }
     }
 
     pub fn clear_session(session_id: &str) {
@@ -283,7 +217,6 @@ impl LateToolResultStore {
         }
         let mut merged = MERGED_CALLS.lock().expect("merged call store poisoned");
         merged.remove(session_id);
-        MergedNoteStore::clear_session(session_id);
     }
 
     #[cfg(test)]
@@ -341,6 +274,46 @@ impl AgentRail for LateToolResultMergeRail {
     }
 
     async fn before_model_call(&self, ctx: &AgentCallbackContext<'_>) {
+        // 工具已完成后的下一次模型调用才关闭窗口，避免生成初版回答再补调模型。
+        let mut pending_hint = String::new();
+        if let Some(session) = ctx.session.and_then(|s| s.as_agent_session_api()) {
+            let turn_id = session
+                .get_state("team.turnId")
+                .and_then(|v| v.as_str().map(str::to_string))
+                .unwrap_or_default();
+            let iteration = ctx
+                .extra
+                .get("llm_iteration")
+                .and_then(Value::as_i64)
+                .unwrap_or(0);
+            if iteration > 1 {
+                let (returned, pending) =
+                    super::merge_window::close_before_model(session.session_id(), &turn_id).await;
+                for result in returned {
+                    LateToolResultStore::put(LateToolResult {
+                        session_id: session.session_id().to_string(),
+                        call_id: result.call_id,
+                        tool_name: result.tool_name,
+                        output: result.output,
+                        user_query: None,
+                        source_turn_id: turn_id.clone(),
+                        background_on_miss: true,
+                        mode: LateResultMode::ToolResult,
+                        append_at_tail: true,
+                    });
+                }
+                if !pending.is_empty() {
+                    pending_hint = format!(
+                        "[合并播报] 以下调用仍在后台执行，请与本轮结果一起说明，禁止声称已完成：{}",
+                        pending
+                            .iter()
+                            .map(|(id, name)| format!("{name}({id})"))
+                            .collect::<Vec<_>>()
+                            .join("、")
+                    );
+                }
+            }
+        }
         // The controller/streaming path may fire rails without an
         // `AgentSessionApi`; fall back to the live ModelContext's session id
         // (same base session key the engine/store use).
@@ -426,12 +399,16 @@ impl AgentRail for LateToolResultMergeRail {
                 LateResultApply::Missing => unmatched.push(entry),
                 LateResultApply::Patched => {
                     patched = true;
-                    remember_merged(&session_id, &entry.call_id, &entry.tool_name);
+                    if !entry.append_at_tail {
+                        remember_merged(&session_id, &entry.call_id, &entry.tool_name);
+                    }
                     merged.push(entry.call_id.clone());
                     merged_entries.push(entry);
                 }
                 LateResultApply::AlreadyPresent => {
-                    remember_merged(&session_id, &entry.call_id, &entry.tool_name);
+                    if !entry.append_at_tail {
+                        remember_merged(&session_id, &entry.call_id, &entry.tool_name);
+                    }
                     merged.push(entry.call_id.clone());
                     merged_entries.push(entry);
                 }
@@ -441,35 +418,24 @@ impl AgentRail for LateToolResultMergeRail {
         for entry in unmatched {
             LateToolResultStore::put(entry);
         }
-        if !patched && merged.is_empty() && !closures {
+        if !patched && merged.is_empty() && !closures && pending_hint.is_empty() {
             return;
         }
-        // `team.turnId` is stamped by the turn executor; the single-agent
-        // executor verifies that the final A mentions these results.
-        let turn_id = ctx
-            .session
-            .and_then(|session| session.as_agent_session_api())
-            .and_then(|session| session.get_state("team.turnId"))
-            .and_then(|value| value.as_str().map(str::to_string))
-            .unwrap_or_default();
-        for entry in &merged_entries {
-            MergedNoteStore::put(
-                &session_id,
-                &turn_id,
-                MergedNote {
-                    tool_name: entry.tool_name.clone(),
-                    user_query: entry.user_query.clone(),
-                    output: entry.output.clone(),
-                },
-            );
-        }
-
         // Tell the model explicitly to fold the taken-over task's real result
-        // into this answer. The T alone is easy to treat as stale history and
-        // omit from the reply.
-        let hint = (!merged_entries.is_empty()).then(|| merge_hint(&merged_entries));
+        // into this answer. Tail-appended results carry their own T at the end
+        // and do not need the system hint.
+        let hint_entries: Vec<LateToolResult> = merged_entries
+            .iter()
+            .filter(|entry| !entry.append_at_tail)
+            .cloned()
+            .collect();
+        let hint = (!hint_entries.is_empty()).then(|| merge_hint(&hint_entries));
         if let Some(hint) = &hint {
             messages.push(json!({"role": "system", "content": hint}));
+        }
+
+        if !pending_hint.is_empty() {
+            messages.push(json!({"role": "system", "content": pending_hint}));
         }
 
         // Current model call.
@@ -525,6 +491,55 @@ pub enum LateResultApply {
     Missing,
 }
 
+/// Remove the synthetic in-flight `T*/A*` closure pair committed when the
+/// successor arrived, then append the real T at the current tail. Used by the
+/// merge window so the history stays honest: T1 was committed after U2.
+fn apply_append_at_tail(
+    messages: &mut Vec<Value>,
+    call_id: &str,
+    output: &str,
+) -> LateResultApply {
+    if let Some(index) = messages.iter().position(|message| {
+        is_tool_message_for(message, call_id) && is_synthetic_in_flight(message)
+    }) {
+        messages.remove(index);
+        let remove_closure = messages.get(index).is_some_and(|message| {
+            message.get("role").and_then(Value::as_str) == Some("assistant")
+                && is_in_flight_closure(message)
+        });
+        if remove_closure {
+            messages.remove(index);
+        }
+    }
+    // A previous model call may already have appended the real T at the tail.
+    if messages
+        .iter()
+        .any(|message| is_tool_message_for(message, call_id) && !is_synthetic_in_flight(message))
+    {
+        return LateResultApply::AlreadyPresent;
+    }
+    messages.push(json!({
+        "role": "tool",
+        "tool_call_id": call_id,
+        "content": output,
+    }));
+    LateResultApply::Patched
+}
+
+fn is_in_flight_closure(message: &Value) -> bool {
+    if let Some(content) = message.get("content").and_then(Value::as_str) {
+        if content.contains("已在后台执行") || content.contains("已接管") {
+            return true;
+        }
+    }
+    message
+        .get("metadata")
+        .and_then(Value::as_object)
+        .and_then(|metadata| metadata.get("rail"))
+        .and_then(Value::as_str)
+        .is_some_and(|rail| rail == "in_flight_a")
+}
+
 /// Apply one late result to a model/transcript message list.
 ///
 /// 1. A synthetic in-flight `T*/A*` pair is replaced by the real T and the
@@ -534,6 +549,9 @@ pub enum LateResultApply {
 ///    its context clone before the scan committed the real T), insert the tool
 ///    message right after it.
 pub fn apply_late_result(messages: &mut Vec<Value>, entry: &LateToolResult) -> LateResultApply {
+    if entry.append_at_tail {
+        return apply_append_at_tail(messages, &entry.call_id, &entry.output);
+    }
     match entry.mode {
         LateResultMode::ToolResult => apply_with_entry(
             messages,
@@ -927,7 +945,7 @@ fn ensure_closure_after(messages: &mut Vec<Value>, t_index: usize, tool_name: &s
 /// transcript has exactly one assistant `A` between the real `T` and the next
 /// user message.
 fn strip_extra_answers(messages: &mut Vec<Value>, from: usize) {
-    let mut index = from;
+    let index = from;
     while index < messages.len() {
         let message = &messages[index];
         if message.get("role").and_then(Value::as_str) != Some("assistant") {
@@ -1028,6 +1046,7 @@ mod tests {
             source_turn_id: "turn_1".to_string(),
             background_on_miss: true,
             mode: LateResultMode::ToolResult,
+            append_at_tail: false,
         }
     }
 
@@ -1521,6 +1540,7 @@ mod tests {
         let late = LateToolResult {
             output: "空调温度已设置为24度。".to_string(),
             mode: LateResultMode::ReplaceAccepted,
+            append_at_tail: false,
             ..entry("c1", "")
         };
         assert_eq!(apply_late_result(&mut messages, &late), LateResultApply::Patched);
@@ -1546,6 +1566,7 @@ mod tests {
         let late = LateToolResult {
             output: "另一个结果".to_string(),
             mode: LateResultMode::ReplaceAccepted,
+            append_at_tail: false,
             ..entry("c1", "")
         };
         assert_eq!(
@@ -1592,5 +1613,118 @@ mod tests {
         let drained = LateToolResultStore::take_for_merge(&session);
         assert_eq!(drained.len(), 2);
         assert_eq!(LateToolResultStore::pending(&session), 0);
+    }
+    #[tokio::test]
+    async fn window_closes_before_answer_with_real_and_pending_tools_in_same_input() {
+        use crate::duplexagent::react::merge_window as window;
+        let sid = format!("before-answer-{}", uuid::Uuid::new_v4());
+        let session = crate::session::AgentSessionApi::with_id(Some(&sid));
+        session.update_state(std::collections::HashMap::from([(
+            "team.turnId".to_string(),
+            json!("U2"),
+        )]));
+        let engine = Arc::new(AsyncMutex::new(ContextEngine::new(
+            crate::context::context_engine_config::ContextEngineConfig::default(),
+        )));
+        let rail = LateToolResultMergeRail::new(engine);
+        window::merge_window_record_supersede(
+            &sid,
+            "U2",
+            [
+                ("t11".into(), "tool11".into()),
+                ("t12".into(), "tool12".into()),
+            ],
+            [],
+        );
+        window::set_timeout(&sid, 0);
+        let mut ready = entry("t11", "real-t11");
+        ready.session_id = sid.clone();
+        assert!(window::queue_for_merge(ready));
+        let messages = json!([
+            {"role": "tool", "tool_call_id": "t11", "content": "执行中",
+                "metadata": {"synthetic": true, "in_flight": true}},
+            {"role": "tool", "tool_call_id": "t12", "content": "执行中",
+                "metadata": {"synthetic": true, "in_flight": true}},
+            {"role": "assistant", "content": "正在执行", "metadata": {"synthetic": true}},
+            {"role": "user", "content": "U2"},
+            {"role": "tool", "tool_call_id": "t21", "content": "real-t21"}
+        ]);
+        let mut ctx = AgentCallbackContext {
+            inputs: json!({"messages": messages}),
+            session: Some(&session),
+            ..AgentCallbackContext::default()
+        };
+        crate::common::llm_task_scope::bind_scope(Some(sid.clone()), async {
+            ctx.extra.insert("llm_iteration".into(), json!(1));
+            rail.before_model_call(&ctx).await;
+            assert_eq!(window::owner(&sid).as_deref(), Some("U2"));
+            ctx.extra.insert("llm_iteration".into(), json!(2));
+            rail.before_model_call(&ctx).await;
+            crate::agent_base::rail_writeback::apply_pending_inputs(&mut ctx);
+            let rows = ctx.inputs["messages"].as_array().unwrap();
+            assert!(rows
+                .iter()
+                .any(|m| m["tool_call_id"] == "t11" && m["content"] == "real-t11"));
+            assert!(rows
+                .iter()
+                .any(|m| m["tool_call_id"] == "t21" && m["content"] == "real-t21"));
+            assert!(rows.iter().any(|m| m["role"] == "system"
+                && m["content"].as_str().unwrap_or("").contains("tool12(t12)")));
+            assert!(window::owner(&sid).is_none());
+            let mut late = entry("t12", "too-late");
+            late.session_id = sid.clone();
+            assert!(!window::queue_for_merge(late), "closed call must go to U*");
+            assert_eq!(LateToolResultStore::pending(&sid), 0);
+            crate::agent_base::rail_writeback::take_context_messages();
+        })
+        .await;
+        window::merge_window_clear_session(&sid);
+        LateToolResultStore::clear_session(&sid);
+    }
+}
+
+#[cfg(test)]
+mod append_at_tail_tests {
+    use super::*;
+    use serde_json::json;
+
+    #[test]
+    fn append_at_tail_removes_the_synthetic_pair_and_appends_the_real_t() {
+        let mut messages = vec![
+            json!({"role":"user","content":"u1"}),
+            json!({"role":"assistant","content":"","tool_calls":[{"id":"c1","type":"function","function":{"name":"carControl","arguments":"{}"}}]}),
+            json!({"role":"tool","tool_call_id":"c1","content":"[synthetic/in_flight] carControl 正在后台执行…"}),
+            json!({"role":"assistant","content":"已知 carControl 已在后台执行，我将先处理用户的新请求。"}),
+            json!({"role":"user","content":"u2"}),
+            json!({"role":"assistant","content":"","tool_calls":[{"id":"c2","type":"function","function":{"name":"deviceStatus","arguments":"{}"}}]}),
+            json!({"role":"tool","tool_call_id":"c2","content":"{\"volume\":0}"}),
+        ];
+        let entry = LateToolResult {
+            session_id: "s".to_string(),
+            call_id: "c1".to_string(),
+            tool_name: "carControl".to_string(),
+            user_query: None,
+            output: "{\"ok\":true}".to_string(),
+            source_turn_id: "t1".to_string(),
+            background_on_miss: false,
+            mode: LateResultMode::ToolResult,
+            append_at_tail: true,
+        };
+        assert_eq!(
+            apply_late_result(&mut messages, &entry),
+            LateResultApply::Patched
+        );
+        assert_eq!(messages.len(), 6);
+        assert_eq!(messages[2]["role"], "user");
+        assert_eq!(messages[2]["content"], "u2");
+        let last = messages.last().expect("tail T");
+        assert_eq!(last["role"], "tool");
+        assert_eq!(last["tool_call_id"], "c1");
+        assert_eq!(last["content"], "{\"ok\":true}");
+        assert!(!messages.iter().any(|message| {
+            message["content"]
+                .as_str()
+                .is_some_and(|content| content.contains("正在后台执行") || content.contains("已在后台执行"))
+        }));
     }
 }

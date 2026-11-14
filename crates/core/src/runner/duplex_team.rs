@@ -205,6 +205,7 @@ fn deliver_late_worker_result(
                     source_turn_id: turn_id.to_string(),
                     background_on_miss: matches!(policy, DuplexLateResultPolicy::Auto),
                     mode: LateResultMode::ToolResult,
+                    append_at_tail: false,
                 });
                 LateDelivery::MergeQueued
             } else if matches!(policy, DuplexLateResultPolicy::Auto) {

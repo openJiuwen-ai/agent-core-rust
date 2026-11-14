@@ -32,3 +32,11 @@ fn accepts_config(config: openjiuwen_core::duplexagent::react::ReactRuntimeConfi
 ```
 
 The native Rust API supplies duplex core types and stream events. Host/Worker deployment, device transport, and FFI bridges also depend on the target crate's features and runtime environment.
+
+## Single-agent turn takeover and merging
+
+When using `SingleAgentTurnExecutor` (`DuplexAgentTurnRuntime` in Java) with session UA atomicity enabled:
+
+1. U2 arriving before A1 waits until the real A1, including tool calls, is persisted. U1 tools still execute, and calls planned by a delayed A1 are registered in the successor window before the gate opens.
+2. U2 tools execute immediately. Before the next model call, the successor waits up to `DuplexTurnConfig.merge_window_ms` (2000 ms by default). Each old tool result is recorded independently; the window closes early when all registered calls finish. Real results and “still executing” placeholders enter that model call together. No initial answer followed by an additional merge-only model call is generated.
+3. Results arriving after closure create U* turns capable of continuing ReAct. While a foreground turn is active, U* remains `ACCEPTED`; completion or failure wakes it, and background turns execute serially. U* uses the single agent's ordinary ReAct configuration and shared session. This window does not switch execution to `BackgroundCompletionPolicy` or change the iteration limit to 6.

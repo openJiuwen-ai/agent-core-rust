@@ -917,13 +917,19 @@ impl AbilityManager for DuplexAbilityManager {
             // preserves index order (java fills `finalResults.set(slot, ...)`).
             let futs = tool_calls.iter().map(|tc| {
                 let tc = tc.clone();
-                async move { self.execute_one_tool_call(ctx, &tc, session, tag).await }
+                async move {
+                    let entry = self.execute_one_tool_call(ctx, &tc, session, tag).await;
+                    record_completed_tool(ctx, &entry);
+                    entry
+                }
             });
             futures::future::join_all(futs).await
         } else {
             let mut results = Vec::with_capacity(tool_calls.len());
             for tc in tool_calls {
-                results.push(self.execute_one_tool_call(ctx, tc, session, tag).await);
+                let entry = self.execute_one_tool_call(ctx, tc, session, tag).await;
+                record_completed_tool(ctx, &entry);
+                results.push(entry);
             }
             results
         }
@@ -946,6 +952,27 @@ impl AbilityManager for DuplexAbilityManager {
         Ok(self
             .dispatch_with_kwargs(tool_call, session, tag, &kwargs)
             .await)
+    }
+}
+
+/// 每个调用一完成就保存/交接结果，不能等整批 join_all 后才通知后继窗口。
+fn record_completed_tool(ctx: &AgentCallbackContext<'_>, entry: &ToolExecutionEntry) {
+    let Some(session) = ctx.session.and_then(|s| s.as_agent_session_api()) else {
+        return;
+    };
+    let Some(message) = entry.tool_message.as_ref() else {
+        return;
+    };
+    use crate::duplexagent::react::reactloop::react_force_finish_support as finish;
+    if let Ok(base) = serde_json::from_value(serde_json::to_value(message).unwrap_or(Value::Null)) {
+        crate::duplexagent::delegation::in_flight_completed_tool_store::InFlightCompletedToolStore::put_tool(session.session_id(), base);
+    }
+    if finish::is_current_host_superseded(session) {
+        finish::publish_staging_as_background_completion(
+            ctx,
+            session,
+            std::slice::from_ref(message),
+        );
     }
 }
 
@@ -1717,5 +1744,78 @@ mod tests {
         let mut untouched = original.clone();
         inject_tool_call_context(&mut untouched, &original, false, None);
         assert_eq!(untouched.arguments, original.arguments);
+    }
+    #[tokio::test]
+    async fn parallel_tools_publish_fast_result_before_slow_batch_finishes() {
+        use crate::duplexagent::delegation::in_flight_completed_tool_store::InFlightCompletedToolStore;
+        use crate::duplexagent::delegation::superseded_host_task_store::SupersededHostTaskStore;
+        use crate::duplexagent::react::merge_window as window;
+        use crate::duplexagent::schema::react_round_context as rrc;
+        let sid = format!("per-tool-{}", uuid::Uuid::new_v4());
+        let session = crate::session::AgentSessionApi::with_id(Some(&sid));
+        let fast_name = format!("fast-{}", uuid::Uuid::new_v4());
+        let slow_name = format!("slow-{}", uuid::Uuid::new_v4());
+        let fast_card = ToolCard::new("", &fast_name, "fast");
+        let slow_card = ToolCard::new("", &slow_name, "slow");
+        let (release, wait) = std::sync::mpsc::channel();
+        let wait = Arc::new(std::sync::Mutex::new(wait));
+        let fast = LocalFunction::new(fast_card.clone(), |_| Ok(json!("t11-ready")));
+        let slow = LocalFunction::new(slow_card.clone(), move |_| {
+            wait.lock()
+                .unwrap()
+                .recv_timeout(std::time::Duration::from_secs(5))
+                .unwrap();
+            Ok(json!("t12-ready"))
+        });
+        {
+            let runner_handle = Runner::global();
+            let mut runner = runner_handle.write().await;
+            runner.add_tool(Arc::new(fast), false);
+            runner.add_tool(Arc::new(slow), false);
+        }
+        let mut ability = DuplexAbilityManager::new();
+        ability.add(fast_card);
+        ability.add(slow_card);
+        ability.set_parallel_tool_execution_enabled(true);
+        let calls = vec![
+            ToolCall::new("t11", &fast_name, "{}"),
+            ToolCall::new("t12", &slow_name, "{}"),
+        ];
+        window::merge_window_record_supersede(
+            &sid,
+            "U2",
+            [("t11".into(), fast_name), ("t12".into(), slow_name)],
+            [],
+        );
+        SupersededHostTaskStore::mark(&session, Some("host-u1"), None);
+        let ctx = AgentCallbackContext {
+            session: Some(&session),
+            ..AgentCallbackContext::default()
+        };
+        rrc::bind_task_scope(Some("host-u1".into()), async {
+            let execute = ability.execute(&ctx, &calls, None, None);
+            let observe = async {
+                tokio::time::timeout(std::time::Duration::from_secs(2), async {
+                    while InFlightCompletedToolStore::get_tool(&sid, "t11").is_none() {
+                        tokio::task::yield_now().await;
+                    }
+                })
+                .await
+                .expect("t11 must arrive independently");
+                let (returned, pending) = window::merge_window_close(&sid, "U2", 0).await;
+                assert_eq!(returned.len(), 1);
+                assert_eq!(returned[0].call_id, "t11");
+                assert_eq!(returned[0].output, "t11-ready");
+                assert_eq!(pending.len(), 1);
+                assert_eq!(pending[0].0, "t12");
+                release.send(()).unwrap();
+            };
+            let (entries, _) = tokio::join!(execute, observe);
+            assert_eq!(entries.len(), 2);
+        })
+        .await;
+        window::merge_window_clear_session(&sid);
+        SupersededHostTaskStore::clear_session(&sid);
+        InFlightCompletedToolStore::clear_session(&sid);
     }
 }
