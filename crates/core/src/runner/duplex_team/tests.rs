@@ -1255,9 +1255,12 @@ async fn parked_result_after_synthetic_close_becomes_a_background_turn() {
         .into_iter()
         .find(|turn| turn.kind == "background_completion")
         .expect("background completion turn admitted");
+    assert_eq!(background.status, "ACCEPTED");
+    gate.add_permits(1);
+    wait_turn_status(&registry, &turn.turn_id, "COMPLETED").await;
     wait_turn_status(&registry, &background.turn_id, "RUNNING").await;
 
-    gate.add_permits(2);
+    gate.add_permits(1);
     wait_turn_status(&registry, &background.turn_id, "COMPLETED").await;
     wait_turn_status(&registry, &turn.turn_id, "COMPLETED").await;
 }

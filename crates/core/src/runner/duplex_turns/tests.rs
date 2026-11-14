@@ -2,6 +2,10 @@
 
 use super::*;
 use async_trait::async_trait;
+
+use crate::duplexagent::react::merge_window::{
+    merge_window_is_late, merge_window_mark_returned,
+};
 use std::sync::atomic::AtomicUsize;
 use std::time::Duration;
 
@@ -399,9 +403,10 @@ async fn background_completion_does_not_take_the_foreground_slot() {
             DuplexTurnStartRequest::background("s1", json!({"query": "late"})),
         )
         .expect("background");
-    wait_status(&registry, &background.turn_id, DuplexTurnStatus::Running).await;
-    executor.release(&background.turn_id);
-    wait_status(&registry, &background.turn_id, DuplexTurnStatus::Completed).await;
+    assert_eq!(
+        registry.turn_status(&background.turn_id).unwrap().status,
+        "ACCEPTED"
+    );
 
     assert_eq!(
         registry.turn_status(&foreground.turn_id).unwrap().status,
@@ -409,6 +414,9 @@ async fn background_completion_does_not_take_the_foreground_slot() {
     );
     executor.release(&foreground.turn_id);
     wait_status(&registry, &foreground.turn_id, DuplexTurnStatus::Completed).await;
+    wait_status(&registry, &background.turn_id, DuplexTurnStatus::Running).await;
+    executor.release(&background.turn_id);
+    wait_status(&registry, &background.turn_id, DuplexTurnStatus::Completed).await;
 }
 
 #[tokio::test]
@@ -583,6 +591,7 @@ async fn late_staging_result_starts_a_background_turn() {
         source_turn_id: foreground.turn_id.clone(),
         background_on_miss: true,
         mode: LateResultMode::ToolResult,
+        append_at_tail: false,
     };
     let payload = late.background_payload();
     assert_eq!(
@@ -686,4 +695,105 @@ async fn merge_window_pending_calls_become_late() {
     assert!(merge_window_is_late(session, "c4"));
     merge_window_clear_session(session);
     assert!(!merge_window_is_late(session, "c4"));
+}
+
+#[tokio::test]
+async fn late_completion_waits_for_foreground_and_drains_each_background() {
+    let (registry, sink) = registry_with_sink(DuplexTurnConfig::default());
+    let executor = ControlledExecutor::new(false);
+    let session = format!("late-during-answer-{}", uuid::Uuid::new_v4());
+    let old = registry
+        .start_turn(
+            executor.clone(),
+            DuplexTurnStartRequest::new(&session, json!({"query": "U1"})),
+        )
+        .unwrap();
+    wait_started(&executor, &old.turn_id).await;
+    executor.release(&old.turn_id);
+    wait_status(&registry, &old.turn_id, DuplexTurnStatus::Completed).await;
+    let current = registry
+        .start_turn(
+            executor.clone(),
+            DuplexTurnStartRequest::new(&session, json!({"query": "U2"})),
+        )
+        .unwrap();
+    wait_started(&executor, &current.turn_id).await;
+
+    for id in ["t11", "t12"] {
+        let late = LateToolResult {
+            session_id: session.clone(),
+            call_id: id.into(),
+            tool_name: "tool".into(),
+            user_query: Some("U1".into()),
+            output: format!("real {id}"),
+            source_turn_id: old.turn_id.clone(),
+            background_on_miss: true,
+            mode: LateResultMode::ToolResult,
+            append_at_tail: false,
+        };
+        assert_eq!(
+            registry.start_background_completion_for_late_tool(
+                &old.turn_id,
+                &late.background_payload(),
+                "continue ReAct".into(),
+                &late
+            ),
+            LateDelivery::Background
+        );
+    }
+    let queued: Vec<_> = registry
+        .list_turns(Some(&session))
+        .into_iter()
+        .filter(|t| t.kind == TurnKind::BackgroundCompletion.as_str())
+        .collect();
+    assert_eq!(queued.len(), 2);
+    for t in &queued {
+        assert_eq!(t.status, DuplexTurnStatus::Accepted.as_str());
+        assert!(!sink
+            .types_for(&t.turn_id)
+            .contains(&"TURN_STARTED".to_string()));
+        assert!(
+            registry.lock().turns[&t.turn_id].context.message["late_tool_result"]["output"]
+                .as_str()
+                .unwrap()
+                .starts_with("real ")
+        );
+    }
+    executor.release(&current.turn_id);
+    wait_status(&registry, &current.turn_id, DuplexTurnStatus::Completed).await;
+    for _ in 0..2 {
+        let next = tokio::time::timeout(Duration::from_secs(2), async {
+            loop {
+                if let Some(t) = registry.list_turns(Some(&session)).into_iter().find(|t| {
+                    t.kind == TurnKind::BackgroundCompletion.as_str()
+                        && t.status == DuplexTurnStatus::Running.as_str()
+                }) {
+                    break t;
+                }
+                tokio::task::yield_now().await;
+            }
+        })
+        .await
+        .unwrap();
+        assert_eq!(
+            registry
+                .list_turns(Some(&session))
+                .iter()
+                .filter(|t| t.status == DuplexTurnStatus::Running.as_str())
+                .count(),
+            1
+        );
+        executor.release(&next.turn_id);
+        wait_status(&registry, &next.turn_id, DuplexTurnStatus::Completed).await;
+        wait_event(&sink, "TURN_MERGED", &next.turn_id).await;
+    }
+}
+
+#[test]
+fn interrupt_marker_is_prefixed_once() {
+    let mut message = json!({"query": "volume level"});
+    mark_interrupt_message(&mut message);
+    assert_eq!(message["query"], "[INTERRUPT]volume level");
+    mark_interrupt_message(&mut message);
+    assert_eq!(message["query"], "[INTERRUPT]volume level");
 }

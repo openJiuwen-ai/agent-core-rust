@@ -238,7 +238,9 @@ impl<'a> ReactLoopStages<'a> {
         let assistant_persist_base =
             super::super::react_loop::assistant_persist_base(&assistant_to_persist);
         // Newer UA already committed T*A* for dangling tool_calls — do not rewrite shared history.
-        let skip_persist_for_handoff = host_superseded && !valid_tool_calls.is_empty();
+        // 首个真实 A 必须先提交并释放 UA gate；只有已提交 UA 的旧轮才跳过交接写入。
+        let skip_persist_for_handoff =
+            host_superseded && carry.ua_pair_committed && !valid_tool_calls.is_empty();
         if skip_persist_for_handoff {
             log::info!(
                 "Host superseded: handoff-executing planned toolCalls without rewriting shared buffer taskId={}, toolCalls={}",
@@ -316,7 +318,7 @@ impl<'a> ReactLoopStages<'a> {
                 // can list_needing_placeholder before beforeTool runs
                 // (U2 awaits first A, then scans while U1 still pre-tool).
                 if let Some(session) = session {
-                    super::super::react_loop::ReactLoop::preregister_planned_remote_delegations(
+                    super::super::react_loop::ReactLoop::preregister_planned_tool_calls(
                         session,
                         valid_tool_calls,
                         &carry.query,

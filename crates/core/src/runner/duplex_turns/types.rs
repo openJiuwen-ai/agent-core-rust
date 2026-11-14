@@ -211,9 +211,9 @@ pub struct DuplexTurnConfig {
     /// ignored the supersede signal. The successor does not block on it (UA
     /// atomicity gates it on the old turn's first A instead).
     pub ua_boundary_wait_ms: u64,
-    /// How long a foreground turn waits at finalization for a recast background
-    /// turn's answer before answering alone. A result that arrives within the
-    /// window is merged into this answer; a later result is spoken separately.
+    /// 后继工具执行完后、下一次模型调用前等待旧轮真实 T 的上限（毫秒，默认 2000）。
+    /// 所有已登记调用返回即提前关窗；超时将未返回项标为执行中，与真实 T 一次送入模型。
+    /// 关窗后的结果排队为 U*，仅在前台空闲时启动。
     pub merge_window_ms: u64,
     /// Grace after the boundary wait during which a parked real T may still be
     /// consumed by the placeholder scan.

@@ -34,3 +34,11 @@ fn accepts_config(config: openjiuwen_core::duplexagent::react::ReactRuntimeConfi
 ```
 
 当前原生 Rust API 提供双工核心类型和流事件；完整 Host/Worker 部署、设备端传输和 FFI 桥接仍需按目标 crate 的 feature 与运行环境配置。
+
+## 单 Agent turn 接管与合并
+
+通过 `SingleAgentTurnExecutor`（Java 对应 `DuplexAgentTurnRuntime`）运行，并启用会话 UA 原子性时：
+
+1. U2 早于 A1 到达，也必须等真实 A1（含 tool_calls）持久化后才能进入模型。U1 的工具照常执行，并在 A1 提交时补登记到后继窗口。
+2. U2 的工具直接执行。下一次模型调用前等待合并窗（`DuplexTurnConfig.merge_window_ms`，默认 2000 ms）；旧轮工具逐项记账，全数返回则提前关闭。真实结果与未完成调用的“执行中”占位一起进入这次模型调用，不先生成初版回答再调用一次模型补播。
+3. 关窗后的迟到结果生成可继续 ReAct 的 U*。前台仍运行时，U* 保留为 `ACCEPTED`；前台结束或失败后再启动，多个后台轮串行执行。U* 沿用单 Agent 的普通 ReAct 配置和共享会话，不会因这个窗口自动改成 `BackgroundCompletionPolicy` 的执行路径，也不会自动把迭代上限改为 6。
