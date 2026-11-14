@@ -277,22 +277,16 @@ async fn second_foreground_supersedes_the_first_cooperatively() {
     assert!(!first_types.contains(&"TURN_MERGED".to_string()), "{first_types:?}");
 
     let events = sink.events();
-    let superseded_at = events
+    // The successor starts as soon as the old turn is marked superseding; UA
+    // atomicity (not this registry) orders its first model call behind the old
+    // turn's first A. The old terminal event may therefore arrive after the
+    // successor's TURN_STARTED.
+    assert!(events
         .iter()
-        .position(|event| {
-            event["type"] == "TURN_SUPERSEDED" && event["turnId"] == first.turn_id
-        })
-        .expect("superseded event");
-    let started_at = events
+        .any(|event| event["type"] == "TURN_SUPERSEDED" && event["turnId"] == first.turn_id));
+    assert!(events
         .iter()
-        .position(|event| {
-            event["type"] == "TURN_STARTED" && event["turnId"] == second.turn_id
-        })
-        .expect("second started event");
-    assert!(
-        superseded_at < started_at,
-        "old terminal event must precede the new TURN_STARTED"
-    );
+        .any(|event| event["type"] == "TURN_STARTED" && event["turnId"] == second.turn_id));
 }
 
 #[tokio::test]
@@ -475,4 +469,221 @@ async fn ttl_prunes_delivered_terminal_turns() {
     wait_status(&registry, &turn.turn_id, DuplexTurnStatus::Completed).await;
     tokio::time::sleep(Duration::from_millis(30)).await;
     assert!(registry.turn_status(&turn.turn_id).is_none());
+}
+
+#[tokio::test]
+async fn late_async_result_queues_for_running_successor() {
+    let (registry, _sink) = registry_with_sink(DuplexTurnConfig::default());
+    let executor = ControlledExecutor::new(true);
+    let session = format!("late-async-{}", uuid::Uuid::new_v4());
+
+    let old = registry
+        .start_turn(
+            executor.clone(),
+            DuplexTurnStartRequest::new(session.clone(), json!({"query": "check battery"})),
+        )
+        .expect("old turn");
+    wait_started(&executor, &old.turn_id).await;
+    executor.release(&old.turn_id);
+    wait_status(&registry, &old.turn_id, DuplexTurnStatus::Completed).await;
+
+    let successor = registry
+        .start_turn(
+            executor.clone(),
+            DuplexTurnStartRequest::new(session.clone(), json!({"query": "set AC to 24"})),
+        )
+        .expect("successor turn");
+    wait_status(&registry, &successor.turn_id, DuplexTurnStatus::Running).await;
+
+    let route = registry.route_late_async_result(
+        &session,
+        &old.turn_id,
+        "carControlAgent",
+        Some("check battery"),
+        &[("call-1".to_string(), "当前电量 100%".to_string())],
+    );
+    assert_eq!(route, LateAsyncRoute::MergeQueued);
+    let pending = LateToolResultStore::take_all(&session);
+    assert_eq!(pending.len(), 1);
+    assert_eq!(
+        pending[0].mode,
+        crate::duplexagent::react::late_tool_result_merge_rail::LateResultMode::ReplaceAccepted
+    );
+    assert_eq!(pending[0].call_id, "call-1");
+    assert_eq!(pending[0].output, "当前电量 100%");
+
+    executor.release(&successor.turn_id);
+    wait_status(&registry, &successor.turn_id, DuplexTurnStatus::Completed).await;
+}
+
+#[tokio::test]
+async fn late_async_result_without_successor_stays_on_the_u_star_path() {
+    let (registry, _sink) = registry_with_sink(DuplexTurnConfig::default());
+    let executor = Arc::new(EchoExecutor);
+    let session = format!("late-async-single-{}", uuid::Uuid::new_v4());
+
+    let turn = registry
+        .start_turn(
+            executor,
+            DuplexTurnStartRequest::new(session.clone(), json!({"query": "check battery"})),
+        )
+        .expect("turn");
+    wait_status(&registry, &turn.turn_id, DuplexTurnStatus::Completed).await;
+
+    let route = registry.route_late_async_result(
+        &session,
+        &turn.turn_id,
+        "carControlAgent",
+        None,
+        &[("call-1".to_string(), "100%".to_string())],
+    );
+    assert_eq!(route, LateAsyncRoute::NotRouted);
+    assert_eq!(LateToolResultStore::pending(&session), 0);
+}
+
+#[tokio::test]
+async fn turn_for_host_task_finds_the_foreground_source() {
+    let (registry, _sink) = registry_with_sink(DuplexTurnConfig::default());
+    let executor = Arc::new(EchoExecutor);
+    let foreground = registry
+        .start_turn(
+            executor.clone(),
+            DuplexTurnStartRequest::new("s1", json!({"query": "q1"})),
+        )
+        .expect("foreground");
+    registry.note_host_task(&foreground.turn_id, "host-1");
+    wait_status(&registry, &foreground.turn_id, DuplexTurnStatus::Completed).await;
+
+    assert_eq!(
+        registry.turn_for_host_task("s1", "host-1"),
+        Some(foreground.turn_id.clone())
+    );
+    assert_eq!(registry.turn_for_host_task("s1", "host-x"), None);
+    assert_eq!(registry.turn_for_host_task("s2", "host-1"), None);
+}
+
+#[tokio::test]
+async fn late_staging_result_starts_a_background_turn() {
+    let (registry, sink) = registry_with_sink(DuplexTurnConfig::default());
+    let executor = Arc::new(EchoExecutor);
+    let foreground = registry
+        .start_turn(
+            executor.clone(),
+            DuplexTurnStartRequest::new("s1", json!({"query": "set AC to 24"})),
+        )
+        .expect("foreground");
+    wait_status(&registry, &foreground.turn_id, DuplexTurnStatus::Completed).await;
+
+    let late = LateToolResult {
+        session_id: "s1".to_string(),
+        call_id: "call-1".to_string(),
+        tool_name: "carControl".to_string(),
+        user_query: Some("set AC to 24".to_string()),
+        output: "{\"ok\":true,\"action\":\"setAcTemperature\"}".to_string(),
+        source_turn_id: foreground.turn_id.clone(),
+        background_on_miss: true,
+        mode: LateResultMode::ToolResult,
+    };
+    let payload = late.background_payload();
+    assert_eq!(
+        registry.start_background_completion_for_late_tool(
+            &foreground.turn_id,
+            &payload,
+            "后台完成：carControl（原请求：set AC to 24）。工具结果：\n{\"ok\":true}".to_string(),
+            &late,
+        ),
+        LateDelivery::Background
+    );
+    // The same call id must not produce a second U* round.
+    assert_eq!(
+        registry.start_background_completion_for_late_tool(
+            &foreground.turn_id,
+            &payload,
+            "duplicate".to_string(),
+            &late,
+        ),
+        LateDelivery::Dropped
+    );
+
+    let background = registry
+        .list_turns(Some("s1"))
+        .into_iter()
+        .find(|turn| turn.kind == TurnKind::BackgroundCompletion.as_str())
+        .expect("background completion turn");
+    wait_status(&registry, &background.turn_id, DuplexTurnStatus::Completed).await;
+    wait_event(&sink, "TURN_MERGED", &background.turn_id).await;
+}
+
+#[tokio::test]
+async fn merge_window_collects_returned_and_pending() {
+    let session = "merge-window-returned";
+    merge_window_record_supersede(
+        session,
+        "turn-2",
+        [("c1".to_string(), "carControl".to_string())],
+        [],
+    );
+    merge_window_mark_returned(session, "c1", "carControl", "{\"result\":24}");
+    let (returned, pending) = merge_window_close(session, "turn-2", 0).await;
+    assert_eq!(returned.len(), 1);
+    assert_eq!(returned[0].call_id, "c1");
+    assert!(pending.is_empty());
+}
+
+#[tokio::test]
+async fn merge_window_expires_with_pending_calls() {
+    let session = "merge-window-pending";
+    merge_window_record_supersede(
+        session,
+        "turn-2",
+        [("c2".to_string(), "deviceStatus".to_string())],
+        [],
+    );
+    let (returned, pending) = merge_window_close(session, "turn-2", 10).await;
+    assert!(returned.is_empty());
+    assert_eq!(pending, vec![("c2".to_string(), "deviceStatus".to_string())]);
+}
+
+#[tokio::test]
+async fn merge_window_is_owned_by_the_successor() {
+    let session = "merge-window-owner";
+    merge_window_record_supersede(
+        session,
+        "turn-2",
+        [("c3".to_string(), "carControl".to_string())],
+        [],
+    );
+    // The superseded turn's own completion must not drain the window.
+    let (returned, pending) = merge_window_close(session, "turn-1", 0).await;
+    assert!(returned.is_empty());
+    assert!(pending.is_empty());
+    let (returned, pending) = merge_window_close(session, "turn-2", 0).await;
+    assert!(returned.is_empty());
+    assert_eq!(pending, vec![("c3".to_string(), "carControl".to_string())]);
+}
+
+#[test]
+fn readable_tool_output_formats_control_results() {
+    assert_eq!(
+        readable_tool_output("{\"ok\":true,\"action\":\"setAcTemperature\",\"value\":\"24\"}"),
+        "setAcTemperature=24"
+    );
+    assert_eq!(readable_tool_output("{\"result\":\"24\"}"), "24");
+}
+
+#[tokio::test]
+async fn merge_window_pending_calls_become_late() {
+    let session = "merge-window-late";
+    merge_window_record_supersede(
+        session,
+        "turn-2",
+        [("c4".to_string(), "carControl".to_string())],
+        [],
+    );
+    let (returned, pending) = merge_window_close(session, "turn-2", 0).await;
+    assert!(returned.is_empty());
+    assert_eq!(pending.len(), 1);
+    assert!(merge_window_is_late(session, "c4"));
+    merge_window_clear_session(session);
+    assert!(!merge_window_is_late(session, "c4"));
 }

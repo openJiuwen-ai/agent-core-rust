@@ -22,6 +22,12 @@ pub mod duplex_team;
 // 2026-11-02 收窄。
 #[cfg(feature = "duplex_core")]
 pub mod duplex_turns;
+// Shared supersede/placeholder hook (single-agent + team) and the single-agent
+// turn executor. Both only need `duplex_core`; the team re-exports the hook.
+#[cfg(feature = "duplex_core")]
+pub mod duplex_turn_support;
+#[cfg(feature = "duplex_core")]
+pub mod duplex_agent_turns;
 pub(crate) mod resource;
 pub(crate) mod runner;
 // —— 2026-10-14（P7b）：**mq 面**随 `runner`（§8-12「MQ 半边与 `dmq` 同侧」）。

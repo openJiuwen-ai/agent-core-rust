@@ -45,11 +45,11 @@ use crate::controller::task::{TaskFilter, TaskStatus};
 use crate::duplexagent::delegation::in_flight_completed_tool_store::{
     InFlightCompletedToolStore, ParkOutcome,
 };
-use crate::duplexagent::delegation::in_flight_placeholder_service::InFlightPlaceholderService;
-use crate::duplexagent::delegation::superseded_host_task_store::SupersededHostTaskStore;
 use crate::duplexagent::duplex_ability_manager::DuplexAgentToolDispatch;
 use crate::duplexagent::duplex_react_agent::DuplexReActAgent;
-use crate::duplexagent::react::late_tool_result_merge_rail::{LateToolResult, LateToolResultStore};
+use crate::duplexagent::react::late_tool_result_merge_rail::{
+    LateResultMode, LateToolResult, LateToolResultStore,
+};
 use crate::duplexagent::react::react_runtime_config::ReactRuntimeConfig;
 use crate::duplexagent::schema::background_delegation_completion_payload::BackgroundDelegationCompletionPayload;
 use crate::models::message::{BaseMessage, ToolMessage};
@@ -59,8 +59,7 @@ use crate::multi_agent::team_runtime::CommunicableAgent;
 use crate::multi_agent::teams::hierarchical_msgbus::P2PAbilityManager;
 use crate::multi_agent_bridge::team_metadata;
 use crate::runner::duplex_turns::{
-    DuplexLateResultPolicy, DuplexTurnRegistry, DuplexTurnStatus, LateDelivery, SupersedeAck,
-    SupersedeRequest,
+    DuplexLateResultPolicy, DuplexTurnRegistry, DuplexTurnStatus, LateDelivery,
 };
 use crate::session::session::Session;
 use crate::session::stream::OutputSchema;
@@ -84,105 +83,10 @@ pub use progress::{
 /// Mark the supervisor's active React host tasks superseded and commit
 /// in-flight placeholders on the shared base-session context.
 ///
-/// This is the team-level half of the single-foreground contract: the turn
-/// registry marks the old turn `SUPERSEDED`, this helper makes the old
-/// ReactLoop stop at its next checkpoint (cooperative) and closes any dangling
-/// `A(tool_calls)` with a real `T` when available, otherwise a synthetic
-/// placeholder. The new turn then reuses the same shared context.
-pub async fn supersede_duplex_turn(
-    agent: &DuplexReActAgent,
-    session_id: &str,
-    request: &SupersedeRequest,
-) -> SupersedeAck {
-    let controller = agent.controller();
-    let Some(session) = controller.lookup_session(session_id).await else {
-        return SupersedeAck::default();
-    };
-    let task_manager = controller.task_manager();
-    let tasks = task_manager
-        .get_task(&TaskFilter::by_session_id(session_id))
-        .await
-        .unwrap_or_default();
-    let mut host_task_ids = Vec::new();
-    for task in &tasks {
-        if !matches!(
-            task.status,
-            TaskStatus::Submitted | TaskStatus::Working | TaskStatus::Waiting
-        ) {
-            continue;
-        }
-        if BackgroundDelegationCompletionPayload::is_background_completion_task(task) {
-            continue;
-        }
-        host_task_ids.push(task.task_id.clone());
-    }
-    for host in &host_task_ids {
-        SupersededHostTaskStore::mark(session.get_inner(), Some(host), None);
-    }
-
-    // AUTO/MERGE use the merge window; BACKGROUND publishes immediately and
-    // DROP never waits.
-    let grace_ms = match request.late_result_policy {
-        DuplexLateResultPolicy::Auto | DuplexLateResultPolicy::Merge => {
-            request.late_merge_grace_ms
-        }
-        DuplexLateResultPolicy::Background | DuplexLateResultPolicy::Drop => 0,
-    };
-
-    let mut abandoned_call_ids = Vec::new();
-    {
-        let engine_handle = agent.context_engine();
-        let mut engine = engine_handle.lock().await;
-        let result =
-            InFlightPlaceholderService::commit_placeholders_for_new_user_turn_with_grace(
-                &mut engine,
-                session.get_inner(),
-                0,
-                grace_ms,
-            )
-            .await;
-        for host in result.superseded_host_task_ids {
-            if !host_task_ids.contains(&host) {
-                host_task_ids.push(host);
-            }
-        }
-        abandoned_call_ids.extend(result.abandoned_call_ids);
-        // The scan closed these calls with their real parked T. A successor
-        // turn that already created its context clone may still hold the
-        // dangling A(tool_calls) without the T; queue the result so the merge
-        // rail can inject it before the successor's next model call.
-        if matches!(
-            request.late_result_policy,
-            DuplexLateResultPolicy::Auto | DuplexLateResultPolicy::Merge
-        ) {
-            let background_on_miss =
-                matches!(request.late_result_policy, DuplexLateResultPolicy::Auto);
-            for close in result.real_t_closes {
-                LateToolResultStore::put(LateToolResult {
-                    session_id: session_id.to_string(),
-                    call_id: close.call_id,
-                    tool_name: close.tool_name,
-                    user_query: close.user_query,
-                    output: close.content,
-                    source_turn_id: request.source_turn_id.clone(),
-                    background_on_miss,
-                });
-            }
-        }
-    }
-    log::info!(
-        "[duplex-turn] supersede session={} by={} hosts={:?} abandoned={:?}",
-        session_id,
-        request.superseded_by,
-        host_task_ids,
-        abandoned_call_ids
-    );
-    SupersedeAck {
-        host_task_ids,
-        detached_call_ids: Vec::new(),
-        interrupted_call_ids: Vec::new(),
-    }
-}
+/// Moved to [`crate::runner::duplex_turn_support`] so the single-agent turn
+/// runtime can use it without a `multi_agent` dependency; re-exported here for
+/// the existing team/JNI callers.
+pub use crate::runner::duplex_turn_support::supersede_duplex_turn;
 
 /// Park a completed worker result under the supervisor's stable agent session
 /// and the parent tool-call id.
@@ -300,6 +204,7 @@ fn deliver_late_worker_result(
                     output: text.to_string(),
                     source_turn_id: turn_id.to_string(),
                     background_on_miss: matches!(policy, DuplexLateResultPolicy::Auto),
+                    mode: LateResultMode::ToolResult,
                 });
                 LateDelivery::MergeQueued
             } else if matches!(policy, DuplexLateResultPolicy::Auto) {
