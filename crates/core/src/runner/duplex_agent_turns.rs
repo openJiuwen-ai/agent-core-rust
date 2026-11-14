@@ -30,7 +30,8 @@ use crate::duplexagent::react::late_tool_result_merge_rail::{
 use crate::models::message::BaseMessage;
 use crate::runner::duplex_turn_support::supersede_duplex_turn;
 use crate::runner::duplex_turns::{
-    DuplexTurnContext, DuplexTurnExecutor, SupersedeAck, SupersedeRequest, TurnCancelReason,
+    merge_window_close, readable_tool_output, DuplexTurnContext, DuplexTurnExecutor,
+    MergeWindowReturned, SupersedeAck, SupersedeRequest, TurnCancelReason, TurnKind,
     TEAM_TURN_ID_KEY,
 };
 use crate::session::{create_agent_session, SessionApi};
@@ -161,6 +162,52 @@ impl SingleAgentTurnExecutor {
             call_id
         );
     }
+
+    /// Inject a tool result that returned inside the merge window into the
+    /// shared context, replacing the synthetic in-flight `T*`/`A*` pair. The
+    /// merge follow-up model call then answers with the real result.
+    async fn apply_window_result(&self, context: &DuplexTurnContext, result: &MergeWindowReturned) {
+        let entry = LateToolResult {
+            session_id: context.session_id.clone(),
+            call_id: result.call_id.clone(),
+            tool_name: result.tool_name.clone(),
+            user_query: None,
+            output: result.output.clone(),
+            source_turn_id: context.turn_id.clone(),
+            background_on_miss: false,
+            mode: LateResultMode::ToolResult,
+        };
+        let engine_handle = self.agent.context_engine();
+        let mut engine = engine_handle.lock().await;
+        let Some(existing) = engine.get_context(&context.session_id).cloned() else {
+            return;
+        };
+        let Ok(Value::Array(mut messages)) = serde_json::to_value(existing.get_messages()) else {
+            return;
+        };
+        let outcome = apply_late_result(&mut messages, &entry);
+        if outcome != LateResultApply::Patched {
+            log::info!(
+                "[duplex-turn] window result not patched turn={} callId={} outcome={:?}",
+                context.turn_id,
+                result.call_id,
+                outcome
+            );
+            return;
+        }
+        let Ok(updated) = serde_json::from_value::<Vec<BaseMessage>>(Value::Array(messages)) else {
+            return;
+        };
+        let mut repaired = existing;
+        repaired.set_messages(updated);
+        engine.update_context(&context.session_id, repaired);
+        log::info!(
+            "[duplex-turn] merged window result into shared context \
+             turn={} callId={}",
+            context.turn_id,
+            result.call_id
+        );
+    }
 }
 
 #[async_trait]
@@ -247,6 +294,46 @@ impl DuplexTurnExecutor for SingleAgentTurnExecutor {
         // The rail merged a taken-over turn's real result into this turn, but
         // the model may still answer only the new request. Run one explicit
         // merge round so `TURN_MERGED` is genuinely one merged broadcast.
+        if context.kind == TurnKind::Foreground {
+            // Merge window: wait at finalization for the superseded turn's
+            // tool results, inject them into the shared context, and let the
+            // merge follow-up below fold them into one answer.
+            let (returned, pending) = merge_window_close(
+                &context.session_id,
+                &context.turn_id,
+                context.merge_window_ms,
+            )
+            .await;
+            log::info!(
+                "[duplex-turn] merge window executor turn={} returned={} pending={}",
+                context.turn_id,
+                returned.len(),
+                pending.len()
+            );
+            for result in &returned {
+                self.apply_window_result(&context, result).await;
+                MergedNoteStore::put(
+                    &context.session_id,
+                    &context.turn_id,
+                    MergedNote {
+                        tool_name: result.tool_name.clone(),
+                        user_query: None,
+                        output: readable_tool_output(&result.output),
+                    },
+                );
+            }
+            for (call_id, tool_name) in &pending {
+                MergedNoteStore::put(
+                    &context.session_id,
+                    &context.turn_id,
+                    MergedNote {
+                        tool_name: tool_name.clone(),
+                        user_query: None,
+                        output: format!("正在后台执行…（{call_id}）"),
+                    },
+                );
+            }
+        }
         if let Some(answer) = last_answer.as_ref().ok().and_then(visible_text) {
             let missing: Vec<MergedNote> =
                 MergedNoteStore::take(&context.session_id, &context.turn_id)
@@ -268,11 +355,18 @@ impl DuplexTurnExecutor for SingleAgentTurnExecutor {
                     .await
                 {
                     Ok(merged) if has_visible_answer(&merged) && !is_handoff_result(&merged) => {
+                        log::info!(
+                            "[duplex-turn] merge follow-up produced merged answer turn={}",
+                            context.turn_id
+                        );
                         last_answer = Ok(merged);
                     }
-                    Ok(_) => {}
-                    Err(error) => log::warn!(
-                        "[duplex-agent-turn] merge follow-up failed turn={}: {}",
+                    Ok(_) => log::info!(
+                        "[duplex-turn] merge follow-up gave no visible answer turn={}",
+                        context.turn_id
+                    ),
+                    Err(error) => log::info!(
+                        "[duplex-turn] merge follow-up failed turn={}: {}",
                         context.turn_id,
                         error.message()
                     ),
@@ -415,10 +509,18 @@ fn merge_followup_prompt(answer: &str, notes: &[MergedNote]) -> String {
             .as_deref()
             .filter(|query| !query.trim().is_empty())
             .unwrap_or(&note.tool_name);
-        prompt.push_str(&format!(
-            "- 上一轮被接管的请求「{request}」已完成：{}\n",
-            note.output.trim()
-        ));
+        if note.output.starts_with("正在后台执行") {
+            prompt.push_str(&format!(
+                "- 上一轮被接管的请求「{request}」仍在后台执行中：{}；\
+                 回答时必须说明它还在后台执行，不要声称已完成。\n",
+                note.output.trim()
+            ));
+        } else {
+            prompt.push_str(&format!(
+                "- 上一轮被接管的请求「{request}」已完成：{}\n",
+                note.output.trim()
+            ));
+        }
     }
     prompt
 }

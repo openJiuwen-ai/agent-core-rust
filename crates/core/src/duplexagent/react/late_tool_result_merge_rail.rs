@@ -227,6 +227,26 @@ impl LateToolResultStore {
         Self::take_for_merge(session_id)
     }
 
+    /// Drop specific pending results after the merge window consumed them, so
+    /// the turn-commit fallback does not publish the same T again.
+    pub fn remove(session_id: &str, call_ids: &[String]) {
+        if call_ids.is_empty() {
+            return;
+        }
+        let mut store = STORE.lock().expect("late tool result store poisoned");
+        let remove_session = if let Some(by_call) = store.get_mut(session_id) {
+            for call_id in call_ids {
+                by_call.remove(call_id);
+            }
+            by_call.is_empty()
+        } else {
+            false
+        };
+        if remove_session {
+            store.remove(session_id);
+        }
+    }
+
     pub fn clear_session(session_id: &str) {
         Self::clear_session_inner(session_id, None);
     }

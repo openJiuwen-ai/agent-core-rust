@@ -89,7 +89,9 @@ fn background_late_tool_query(tool_name: &str, user_query: Option<&str>, output:
         .map(|query| format!("（原请求：{query}）"))
         .unwrap_or_default();
     format!(
-        "后台完成：{}{}。工具结果：\n{}",
+        "后台继续完成：{}{}。已完成工具结果：\n{}\n\
+         请基于以上结果继续完成原任务；如仍需后续步骤，继续调用工具；\
+         全部完成后用一句简洁中文汇报，不要重复已经完成的调用。",
         tool_name,
         query_part,
         output.trim()
@@ -217,6 +219,9 @@ pub(crate) fn publish_staging_as_background_completion(
                 if matches!(
                     policy,
                     DuplexLateResultPolicy::Auto | DuplexLateResultPolicy::Merge
+                ) && !crate::runner::duplex_turns::merge_window_is_late(
+                    session.session_id(),
+                    call_id,
                 ) =>
             {
                 LateToolResultStore::put(LateToolResult {
@@ -229,6 +234,14 @@ pub(crate) fn publish_staging_as_background_completion(
                     background_on_miss: matches!(policy, DuplexLateResultPolicy::Auto),
                     mode: LateResultMode::ToolResult,
                 });
+                // The successor is still running: this result lands inside its
+                // merge window, so the final broadcast can include it.
+                crate::runner::duplex_turns::merge_window_mark_returned(
+                    session.session_id(),
+                    call_id,
+                    &tool_name,
+                    &output,
+                );
                 log::info!(
                     "[BARGE-STAGING-MERGE] queued real T for running successor \
                      session={} callId={}",
@@ -262,11 +275,7 @@ pub(crate) fn publish_staging_as_background_completion(
                     background_on_miss: true,
                     mode: LateResultMode::ToolResult,
                 };
-                let query = background_late_tool_query(
-                    &tool_name,
-                    user_query.as_deref(),
-                    &output,
-                );
+                let query = background_late_tool_query(&tool_name, user_query.as_deref(), &output);
                 let payload = late.background_payload();
                 if registry.start_background_completion_for_late_tool(
                     source_turn_id,

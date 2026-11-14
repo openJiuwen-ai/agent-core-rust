@@ -675,12 +675,16 @@ pub extern "system" fn duplex_turn_native_start_agent(
     }
 
     let executor = Arc::new(SingleAgentTurnExecutor::new(agent));
+    let mut turn_config = DuplexTurnConfig::default();
+    if let Some(window) = message.get("merge_window_ms").and_then(Value::as_u64) {
+        turn_config.merge_window_ms = window;
+    }
     let request = DuplexTurnStartRequest {
         session_id,
         message,
         turn_id: (!requested_turn_id.is_empty()).then(|| requested_turn_id.to_string()),
         kind: TurnKind::Foreground,
-        config: Some(Arc::new(DuplexTurnConfig::default())),
+        config: Some(Arc::new(turn_config)),
     };
     match TOKIO_RUNTIME
         .block_on(async move { DuplexTurnRegistry::global().start_turn(executor, request) })

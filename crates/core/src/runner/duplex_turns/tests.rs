@@ -277,22 +277,16 @@ async fn second_foreground_supersedes_the_first_cooperatively() {
     assert!(!first_types.contains(&"TURN_MERGED".to_string()), "{first_types:?}");
 
     let events = sink.events();
-    let superseded_at = events
+    // The successor starts as soon as the old turn is marked superseding; UA
+    // atomicity (not this registry) orders its first model call behind the old
+    // turn's first A. The old terminal event may therefore arrive after the
+    // successor's TURN_STARTED.
+    assert!(events
         .iter()
-        .position(|event| {
-            event["type"] == "TURN_SUPERSEDED" && event["turnId"] == first.turn_id
-        })
-        .expect("superseded event");
-    let started_at = events
+        .any(|event| event["type"] == "TURN_SUPERSEDED" && event["turnId"] == first.turn_id));
+    assert!(events
         .iter()
-        .position(|event| {
-            event["type"] == "TURN_STARTED" && event["turnId"] == second.turn_id
-        })
-        .expect("second started event");
-    assert!(
-        superseded_at < started_at,
-        "old terminal event must precede the new TURN_STARTED"
-    );
+        .any(|event| event["type"] == "TURN_STARTED" && event["turnId"] == second.turn_id));
 }
 
 #[tokio::test]
@@ -618,4 +612,78 @@ async fn late_staging_result_starts_a_background_turn() {
         .expect("background completion turn");
     wait_status(&registry, &background.turn_id, DuplexTurnStatus::Completed).await;
     wait_event(&sink, "TURN_MERGED", &background.turn_id).await;
+}
+
+#[tokio::test]
+async fn merge_window_collects_returned_and_pending() {
+    let session = "merge-window-returned";
+    merge_window_record_supersede(
+        session,
+        "turn-2",
+        [("c1".to_string(), "carControl".to_string())],
+        [],
+    );
+    merge_window_mark_returned(session, "c1", "carControl", "{\"result\":24}");
+    let (returned, pending) = merge_window_close(session, "turn-2", 0).await;
+    assert_eq!(returned.len(), 1);
+    assert_eq!(returned[0].call_id, "c1");
+    assert!(pending.is_empty());
+}
+
+#[tokio::test]
+async fn merge_window_expires_with_pending_calls() {
+    let session = "merge-window-pending";
+    merge_window_record_supersede(
+        session,
+        "turn-2",
+        [("c2".to_string(), "deviceStatus".to_string())],
+        [],
+    );
+    let (returned, pending) = merge_window_close(session, "turn-2", 10).await;
+    assert!(returned.is_empty());
+    assert_eq!(pending, vec![("c2".to_string(), "deviceStatus".to_string())]);
+}
+
+#[tokio::test]
+async fn merge_window_is_owned_by_the_successor() {
+    let session = "merge-window-owner";
+    merge_window_record_supersede(
+        session,
+        "turn-2",
+        [("c3".to_string(), "carControl".to_string())],
+        [],
+    );
+    // The superseded turn's own completion must not drain the window.
+    let (returned, pending) = merge_window_close(session, "turn-1", 0).await;
+    assert!(returned.is_empty());
+    assert!(pending.is_empty());
+    let (returned, pending) = merge_window_close(session, "turn-2", 0).await;
+    assert!(returned.is_empty());
+    assert_eq!(pending, vec![("c3".to_string(), "carControl".to_string())]);
+}
+
+#[test]
+fn readable_tool_output_formats_control_results() {
+    assert_eq!(
+        readable_tool_output("{\"ok\":true,\"action\":\"setAcTemperature\",\"value\":\"24\"}"),
+        "setAcTemperature=24"
+    );
+    assert_eq!(readable_tool_output("{\"result\":\"24\"}"), "24");
+}
+
+#[tokio::test]
+async fn merge_window_pending_calls_become_late() {
+    let session = "merge-window-late";
+    merge_window_record_supersede(
+        session,
+        "turn-2",
+        [("c4".to_string(), "carControl".to_string())],
+        [],
+    );
+    let (returned, pending) = merge_window_close(session, "turn-2", 0).await;
+    assert!(returned.is_empty());
+    assert_eq!(pending.len(), 1);
+    assert!(merge_window_is_late(session, "c4"));
+    merge_window_clear_session(session);
+    assert!(!merge_window_is_late(session, "c4"));
 }

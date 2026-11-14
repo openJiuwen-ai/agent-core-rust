@@ -7,12 +7,15 @@
 use crate::controller::task::{TaskFilter, TaskStatus};
 use crate::duplexagent::delegation::in_flight_placeholder_service::InFlightPlaceholderService;
 use crate::duplexagent::delegation::superseded_host_task_store::SupersededHostTaskStore;
+use crate::duplexagent::delegation::InFlightDelegationRegistry;
 use crate::duplexagent::duplex_react_agent::DuplexReActAgent;
 use crate::duplexagent::react::late_tool_result_merge_rail::{
     LateResultMode, LateToolResult, LateToolResultStore,
 };
 use crate::duplexagent::schema::background_delegation_completion_payload::BackgroundDelegationCompletionPayload;
-use crate::runner::duplex_turns::{DuplexLateResultPolicy, SupersedeAck, SupersedeRequest};
+use crate::runner::duplex_turns::{
+    DuplexLateResultPolicy, MergeWindowReturned, SupersedeAck, SupersedeRequest,
+};
 
 /// 把旧宿主标记为 superseded，并在共享 Agent 上下文上执行占位扫描。
 ///
@@ -74,7 +77,27 @@ pub async fn supersede_duplex_turn(
                 host_task_ids.push(host);
             }
         }
-        abandoned_call_ids.extend(result.abandoned_call_ids);
+        abandoned_call_ids.extend(result.abandoned_call_ids.iter().cloned());
+        // Open the successor's merge window: track calls still in flight and
+        // real results already parked at supersede time.
+        crate::runner::duplex_turns::merge_window_record_supersede(
+            session_id,
+            &request.superseded_by,
+            result.abandoned_call_ids.iter().map(|call_id| {
+                let tool_name = InFlightDelegationRegistry::get(session.get_inner(), call_id)
+                    .map(|delegation| delegation.tool_name().to_string())
+                    .unwrap_or_else(|| "tool".to_string());
+                (call_id.clone(), tool_name)
+            }),
+            result
+                .real_t_closes
+                .iter()
+                .map(|close| MergeWindowReturned {
+                    call_id: close.call_id.clone(),
+                    tool_name: close.tool_name.clone(),
+                    output: close.content.clone(),
+                }),
+        );
         // The scan closed these calls with their real parked T. A successor
         // turn that already created its context clone may still hold the
         // dangling A(tool_calls) without the T; queue the result so the merge
@@ -85,13 +108,13 @@ pub async fn supersede_duplex_turn(
         ) {
             let background_on_miss =
                 matches!(request.late_result_policy, DuplexLateResultPolicy::Auto);
-            for close in result.real_t_closes {
+            for close in &result.real_t_closes {
                 LateToolResultStore::put(LateToolResult {
                     session_id: session_id.to_string(),
-                    call_id: close.call_id,
-                    tool_name: close.tool_name,
-                    user_query: close.user_query,
-                    output: close.content,
+                    call_id: close.call_id.clone(),
+                    tool_name: close.tool_name.clone(),
+                    user_query: close.user_query.clone(),
+                    output: close.content.clone(),
                     source_turn_id: request.source_turn_id.clone(),
                     background_on_miss,
                     mode: LateResultMode::ToolResult,

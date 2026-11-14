@@ -24,7 +24,9 @@ pub const TEAM_AGENT_SESSION_ID_KEY: &str =
 pub const DEFAULT_TURN_TTL_MS: i64 = 600_000;
 /// Default upper bound on retained turn records.
 pub const DEFAULT_MAX_RETAINED_TURNS: usize = 1_024;
-/// Default wait for the old foreground loop to cross its supersede checkpoint.
+/// Default deadline before the runtime hard-cancels a superseded foreground
+/// turn that ignored the supersede signal. The successor does not wait on this
+/// deadline; UA atomicity only gates it on the old turn's first A.
 pub const DEFAULT_UA_BOUNDARY_WAIT_MS: u64 = 3_000;
 /// Default merge window: how long the new foreground turn waits for a parked
 /// real T before it commits a synthetic placeholder and falls back to a
@@ -205,9 +207,14 @@ impl LateDelivery {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct DuplexTurnConfig {
     pub late_result_policy: DuplexLateResultPolicy,
-    /// How long a new foreground turn waits for the old loop to cross its
-    /// supersede checkpoint before hard-cancelling it.
+    /// Grace before the runtime hard-cancels a superseded foreground turn that
+    /// ignored the supersede signal. The successor does not block on it (UA
+    /// atomicity gates it on the old turn's first A instead).
     pub ua_boundary_wait_ms: u64,
+    /// How long a foreground turn waits at finalization for a recast background
+    /// turn's answer before answering alone. A result that arrives within the
+    /// window is merged into this answer; a later result is spoken separately.
+    pub merge_window_ms: u64,
     /// Grace after the boundary wait during which a parked real T may still be
     /// consumed by the placeholder scan.
     pub late_merge_grace_ms: u64,
@@ -225,6 +232,7 @@ impl Default for DuplexTurnConfig {
         Self {
             late_result_policy: DuplexLateResultPolicy::Auto,
             ua_boundary_wait_ms: DEFAULT_UA_BOUNDARY_WAIT_MS,
+            merge_window_ms: 2_000,
             late_merge_grace_ms: DEFAULT_LATE_MERGE_GRACE_MS,
             interrupt_on_supersede: Vec::new(),
             ttl_ms: DEFAULT_TURN_TTL_MS,
@@ -288,6 +296,9 @@ pub struct DuplexTurnContext {
     pub kind: TurnKind,
     /// React host task ids observed for this turn.
     pub host_task_ids: Vec<String>,
+    /// How long this turn waits at finalization for the superseded turn's tool
+    /// results before answering.
+    pub merge_window_ms: u64,
     pub message: Value,
 }
 

@@ -153,6 +153,7 @@ impl InFlightDelegationRegistry {
         crate::duplexagent::react::late_tool_result_merge_rail::LateToolResultStore::clear_session_preserving_live(
             session_id,
         );
+        crate::runner::duplex_turns::merge_window_clear_session(session_id);
         crate::duplexagent::ua::session_shared_context_buffer::clear_session(session_id);
     }
 
