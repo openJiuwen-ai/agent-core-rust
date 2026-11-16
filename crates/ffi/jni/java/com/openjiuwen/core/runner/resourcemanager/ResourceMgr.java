@@ -26,6 +26,7 @@ import com.openjiuwen.core.workflow.WorkflowUtils;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.HashMap;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.concurrent.ConcurrentHashMap;
@@ -39,7 +40,8 @@ import java.util.function.Supplier;
  */
 public class ResourceMgr {
 
-    private final ConcurrentHashMap<String, Tool> toolRegistry = new ConcurrentHashMap<>();
+    private final Map<String, Tool> toolRegistry =
+            Collections.synchronizedMap(new LinkedHashMap<>());
     private final ConcurrentHashMap<String, Tool> toolRegistryWithTag = new ConcurrentHashMap<>();
     /** SysOperation instances keyed by their card id. */
     private final ConcurrentHashMap<String, SysOperation> sysOpRegistry = new ConcurrentHashMap<>();
@@ -293,9 +295,11 @@ public class ResourceMgr {
         // dedupe by identity.
         java.util.List<Tool> result = new java.util.ArrayList<>();
         java.util.Set<Tool> seen = java.util.Collections.newSetFromMap(new java.util.IdentityHashMap<>());
-        for (Tool t : toolRegistry.values()) {
-            if (t != null && seen.add(t)) {
-                result.add(t);
+        synchronized (toolRegistry) {
+            for (Tool t : toolRegistry.values()) {
+                if (t != null && seen.add(t)) {
+                    result.add(t);
+                }
             }
         }
         return result;
