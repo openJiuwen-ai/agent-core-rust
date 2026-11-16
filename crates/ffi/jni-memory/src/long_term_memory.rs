@@ -37,6 +37,17 @@ fn registry() -> &'static Mutex<HashMap<String, MemoryHandle>> {
     MEMORIES.get_or_init(|| Mutex::new(HashMap::new()))
 }
 
+/// 宿主模式注册入口：把外部构造好的引擎（`with_host_storage` 的产物）
+/// 装入句柄表。与 `register_memory` 共用同一张表，所有 operate/read
+/// 路径对两种模式无差别。
+pub(crate) fn register_engine(engine: Arc<LongTermMemory>) -> Result<String, BaseError> {
+    register_memory(MemoryHandle {
+        engine,
+        vector_enabled: true,
+        secrets: Vec::new(),
+    })
+}
+
 fn register_memory(memory: MemoryHandle) -> Result<String, BaseError> {
     let id = uuid::Uuid::new_v4().to_string();
     registry()

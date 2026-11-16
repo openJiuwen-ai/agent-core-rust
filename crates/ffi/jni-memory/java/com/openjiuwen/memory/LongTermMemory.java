@@ -400,6 +400,9 @@ public final class LongTermMemory implements AutoCloseable {
         // ANDROID_PROFILE 档位裁剪标记在此不复存在。宿主回调 embedding
         // （JniEmbeddingProvider）依赖主线 AAR 的 JVM 上行回调基建，本桥不支持。
         private Map<String, Object> embedding;
+        // 宿主接管存储模式（storage(...)）：与 sqlitePath/inMemory 互斥。
+        private MemoryStorageAdapter storageAdapter;
+        private MemoryStorageOptions storageOptions;
 
         private Builder() {}
 
@@ -448,13 +451,51 @@ public final class LongTermMemory implements AutoCloseable {
             return this;
         }
 
+        /**
+         * 宿主接管存储模式：所有持久化读写经 {@code adapter} 进入调用方
+         * 自己的 SQLite 表（AAR 不建表、不执行宿主 SQL）。
+         *
+         * <p>与 {@link #sqlitePath(String)} / {@link #inMemory()} 互斥；
+         * 该模式下配置 {@code embedding(...)} 可选（省略即纯变量/消息）。
+         * 选项的 {@code allowCreateTables} 只控制适配器初始化行为，
+         * 见 {@link MemoryStorageOptions}。</p>
+         */
+        public Builder storage(MemoryStorageAdapter adapter, MemoryStorageOptions options) {
+            if (adapter == null) {
+                throw new IllegalArgumentException("The storage adapter must not be null");
+            }
+            if (options == null) {
+                throw new IllegalArgumentException("The storage options must not be null");
+            }
+            this.storageAdapter = adapter;
+            this.storageOptions = options;
+            return this;
+        }
+
         /** 校验配置并同步创建原生资源；在 Android 上应在工作线程调用。 */
         public LongTermMemory build() {
-            if ("sqlite".equals(backend) && (sqlitePath == null || sqlitePath.isBlank())) {
-                throw new IllegalArgumentException("Memory requires sqlitePath");
-            }
             if (modelClientJson == null || modelRequestJson == null) {
                 throw new IllegalArgumentException("Memory requires an extraction model");
+            }
+            if (storageAdapter != null) {
+                // 宿主模式与默认后端互斥：source 不明即拒绝。
+                if (!"sqlite".equals(backend) || sqlitePath != null) {
+                    throw new IllegalArgumentException(
+                            "storage(...) cannot be combined with sqlitePath(...) or inMemory()");
+                }
+                Map<String, Object> options = new LinkedHashMap<>();
+                options.put("allow_create_tables", storageOptions.allowCreateTables());
+                if (embedding != null) options.put("embedding", embedding);
+                Map<String, Object> result = checked(JniLongTermMemory.createWithStorage(
+                        modelClientJson, modelRequestJson, GSON.toJson(options), storageAdapter));
+                Object id = result.get("memory_id");
+                if (!(id instanceof String) || ((String) id).isBlank()) {
+                    throw new IllegalStateException("Native memory creation did not return a handle");
+                }
+                return new LongTermMemory((String) id);
+            }
+            if ("sqlite".equals(backend) && (sqlitePath == null || sqlitePath.isBlank())) {
+                throw new IllegalArgumentException("Memory requires sqlitePath");
             }
             Map<String, Object> config = new LinkedHashMap<>();
             config.put("backend", backend);

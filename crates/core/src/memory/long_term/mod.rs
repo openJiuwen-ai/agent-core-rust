@@ -218,6 +218,10 @@ use crate::store::message::BaseMessageStore;
 pub(crate) mod codec;
 pub(crate) mod common;
 pub(crate) mod config;
+/// 宿主存储适配（2026-11-13 起对外开放）：跨 crate 的 FFI 消费面
+/// （`HostMemoryStorage` 契约 / `HostKvStore` / `HostMessageStore` /
+/// `with_host_storage`），供 jni-memory 桥接宿主 SQLite。
+pub mod host_storage;
 pub(crate) mod manage;
 pub(crate) mod process;
 pub(crate) mod prompts;
