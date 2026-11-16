@@ -15,7 +15,7 @@ use crate::{
 };
 use async_trait::async_trait;
 pub use login::{WechatAccountInfo, WechatLoginQr};
-use openjiuwen_core::agents::runtime::Cancellation;
+use crate::types::Cancellation;
 pub use pairing::WechatPairing;
 use std::{
     path::PathBuf,

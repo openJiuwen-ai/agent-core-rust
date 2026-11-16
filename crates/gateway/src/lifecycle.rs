@@ -1,6 +1,5 @@
-use crate::{Error, Result};
+use crate::{types::Cancellation, Error, Result};
 use futures::FutureExt;
-use openjiuwen_core::agents::runtime::Cancellation;
 use std::time::Duration;
 use tokio::{sync::mpsc, task::JoinHandle, time::Instant};
 

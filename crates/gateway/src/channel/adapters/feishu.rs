@@ -17,7 +17,7 @@ use axum::{
 };
 use base64::Engine;
 use cbc::cipher::{block_padding::Pkcs7, BlockDecryptMut, KeyIvInit};
-use openjiuwen_core::agents::runtime::Cancellation;
+use crate::types::Cancellation;
 pub use pairing::{FeishuPairing, FeishuPairingRecord};
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};

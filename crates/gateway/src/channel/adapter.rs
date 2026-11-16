@@ -2,7 +2,7 @@
 use super::InboundSink;
 use crate::{model::Delivery, Result};
 use async_trait::async_trait;
-use openjiuwen_core::agents::runtime::Cancellation;
+use crate::types::Cancellation;
 use tokio::sync::oneshot;
 
 #[derive(Clone, Debug)]
