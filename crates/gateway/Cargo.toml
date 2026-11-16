@@ -4,17 +4,14 @@ version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
 license.workspace = true
-description = "Host-owned Channel and Cron adapters for Jiuwen Core"
+description = "Host-owned Channel and Cron adapters (no agent runtime)"
 
 [features]
 default = ["feishu"]
 wechat = ["dep:reqwest", "dep:ring", "dep:base64", "dep:qrcode"]
 feishu = ["dep:axum", "dep:reqwest", "dep:ring", "dep:aes", "dep:cbc", "dep:base64", "dep:prost", "dep:tokio-tungstenite"]
-sqlite = ["openjiuwen-core/store-sqlite"]
-openai = ["openjiuwen-core/models-openai"]
 
 [dependencies]
-openjiuwen-core = { path = "../core", default-features = false, features = ["react_agent"] }
 serde.workspace = true
 serde_json.workspace = true
 tokio.workspace = true
@@ -36,34 +33,3 @@ base64 = { version = "0.22", optional = true }
 prost = { version = "0.14", optional = true }
 qrcode = { version = "0.14", default-features = false, features = ["svg"], optional = true }
 tokio-tungstenite = { version = "0.29", default-features = false, features = ["connect", "rustls-tls-webpki-roots"], optional = true }
-
-[dev-dependencies]
-axum.workspace = true
-
-[[example]]
-name = "wechat_setup"
-required-features = ["wechat"]
-
-[[example]]
-name = "wechat_embed"
-required-features = ["wechat"]
-
-[[example]]
-name = "wechat_host"
-required-features = ["wechat", "openai"]
-
-[[example]]
-name = "feishu_host"
-required-features = ["feishu", "openai"]
-
-[[example]]
-name = "live_probe"
-required-features = ["feishu", "openai"]
-
-[[example]]
-name = "feishu_setup"
-required-features = ["feishu"]
-
-[[example]]
-name = "feishu_fault_proxy"
-required-features = ["feishu"]

@@ -1,34 +1,33 @@
 //! Job management, ownership checks and idempotent schedule creation.
 use crate::{
-    channel::ChannelRegistry, core_run::CoreDeps, model::*, store::FileGatewayStore, Error, Result,
+    channel::ChannelRegistry, deps::GatewayDeps, model::*, store::FileGatewayStore,
+    types::RunIdentity, Error, Result,
 };
-use openjiuwen_core::agents::runtime::RunIdentity;
 use std::sync::Arc;
 
 pub struct JobService {
     store: Arc<FileGatewayStore>,
     registry: ChannelRegistry,
-    core: CoreDeps,
+    deps: GatewayDeps,
     clock: Arc<dyn Clock>,
 }
 impl JobService {
     pub fn new(
         store: Arc<FileGatewayStore>,
         registry: ChannelRegistry,
-        core: CoreDeps,
+        deps: GatewayDeps,
         clock: Arc<dyn Clock>,
     ) -> Self {
         Self {
             store,
             registry,
-            core,
+            deps,
             clock,
         }
     }
     pub fn create(&self, spec: JobSpec, binding: Binding, key: String) -> Result<Job> {
         binding.validate()?;
-        self.core.validate_scheduled_policy(&binding)?;
-        self.core.policy.check_binding(&binding)?;
+        self.deps.policy.check_binding(&binding)?;
         self.registry.check_scheduled_target(&binding.target)?;
         if key.is_empty() || key.len() > 65536 {
             return Err(Error::Invalid("invalid creation key".into()));
@@ -72,7 +71,7 @@ impl JobService {
             .into_values()
             .filter(|j| j.binding.owner == owner)
             .map(|j| {
-                self.core.policy.check_binding(&j.binding)?;
+                self.deps.policy.check_binding(&j.binding)?;
                 Ok(j)
             })
             .collect()
@@ -88,12 +87,11 @@ impl JobService {
         if j.binding.owner != owner {
             return Err(Error::Denied("job owner mismatch".into()));
         }
-        self.core.policy.check_binding(&j.binding)?;
+        self.deps.policy.check_binding(&j.binding)?;
         Ok(j)
     }
     pub fn update(&self, id: &str, owner: &str, expected: u64, spec: JobSpec) -> Result<Job> {
         let j = self.get(id, owner)?;
-        self.core.validate_scheduled_policy(&j.binding)?;
         self.registry.check_scheduled_target(&j.binding.target)?;
         let now = self.clock.now();
         let next = spec.validate(now)?;

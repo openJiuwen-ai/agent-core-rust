@@ -1,7 +1,6 @@
 //! Calendar due checks and atomic occurrence creation; no Agent invocation.
 use super::CronService;
-use crate::{model::*, Result};
-use openjiuwen_core::agents::runtime::RunIdentity;
+use crate::{model::*, types::RunIdentity, Result};
 
 impl CronService {
     /// Single-owner transaction: occurrence identity + claim + next calendar time.
@@ -28,7 +27,9 @@ impl CronService {
                     matches!(&w.source, WorkSource::Cron { job_id, .. } if job_id == &job.id)
                         && matches!(
                             w.status,
-                            WorkStatus::Pending | WorkStatus::Running | WorkStatus::NeedsReview
+                            WorkStatus::Dispatched
+                                | WorkStatus::Running
+                                | WorkStatus::NeedsReview
                         )
                 });
                 let duplicate = s.work.values().any(|w| {
@@ -51,8 +52,10 @@ impl CronService {
                 let work = WorkItem {
                     sequence: s.revision + 1,
                     id: id.clone(),
+                    // No session is allocated: the Host UI decides the
+                    // conversation key when it executes the due task.
                     identity: RunIdentity {
-                        session_id: new_id(),
+                        session_id: String::new(),
                         run_id: id.clone(),
                         agent_id: "cron".into(),
                         parent_run_id: None,
@@ -68,7 +71,7 @@ impl CronService {
                     status: if skip {
                         WorkStatus::Skipped
                     } else {
-                        WorkStatus::Pending
+                        WorkStatus::Dispatched
                     },
                     result: None,
                     error: if skip {

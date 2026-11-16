@@ -1,13 +1,13 @@
 //! Durable outbound delivery and retries, independent of Agent execution.
 use super::{ChannelRegistry, DeliveryOutcome, SendFailure};
-use crate::{core_run::CoreDeps, model::*, store::FileGatewayStore, Error, Result};
+use crate::{deps::GatewayDeps, model::*, store::FileGatewayStore, Error, Result};
 use std::sync::Arc;
 
 #[derive(Clone)]
 pub struct ChannelOutbox {
     pub(super) store: Arc<FileGatewayStore>,
     pub(super) registry: ChannelRegistry,
-    pub(super) core: CoreDeps,
+    pub(super) deps: GatewayDeps,
 }
 impl ChannelOutbox {
     pub fn enqueue(&self, key: String, binding: Binding, text: String, now: i64) -> Result<String> {
@@ -74,7 +74,7 @@ impl ChannelOutbox {
         })?;
         let Some(item) = item else { return Ok(false) };
         let adapter = self.registry.get(&item.binding.target.instance_id);
-        let policy = self.core.policy.check_binding(&item.binding);
+        let policy = self.deps.policy.check_binding(&item.binding);
         let (result, idempotent) = match (adapter, policy) {
             (Ok(a), Ok(())) => {
                 let idem = a.capabilities().idempotent_send;

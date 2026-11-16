@@ -1,5 +1,5 @@
 //! Interactive bootstrap only. A desktop Host can render the same QR in its own UI.
-use openjiuwen_core::agents::runtime::Cancellation;
+use openjiuwen_gateway::types::Cancellation;
 use openjiuwen_gateway::{
     channel::adapters::wechat::{WechatAdapter, WechatConfig, WechatPairing},
     model::SystemClock,

@@ -1,7 +1,7 @@
 //! Explicit one-time pairing over the same transport and parser as the Host.
 #[path = "support/feishu.rs"]
 mod feishu_support;
-use openjiuwen_core::agents::runtime::Cancellation;
+use openjiuwen_gateway::types::Cancellation;
 use openjiuwen_gateway::{
     feishu::{FeishuAdapter, FeishuPairing, FeishuReceiveMode},
     model::SystemClock,
