@@ -8,6 +8,7 @@ Java 门面：`com.openjiuwen.memory`。原生实现：`crates/ffi/jni-memory`�
 | --- | --- |
 | [LongTermMemory](memory/long_term_memory.md) | 创建、写入、召回、管理与生命周期；JSON/Builder 双入口 |
 | [JniEmbeddingProvider](memory/long_term_memory.md#构建与后端) | 宿主 embedding 回调注册（`hostEmbedding` 的回调面，注册表随本 AAR 的 `.so` 隔离） |
+| [JniModelProvider](memory/long_term_memory.md#构建与后端) | 宿主模型客户端回调注册（`client_provider: "Custom"` 抽取模型的回调面，注册表随本 AAR 的 `.so` 隔离） |
 
 原生 Rust 的核心注释与 feature 边界见 [Rust memory 模块](../core/memory.README.md)；主线全量绑定（agent / rail 集成路径）见 [jni memory 模块](../jni/memory.README.md)。
 

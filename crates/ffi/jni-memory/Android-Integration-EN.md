@@ -50,6 +50,22 @@ LongTermMemory onDevice = LongTermMemory.builder()
         .model(clientJson, requestJson)
         .hostEmbedding("my-embedding")   // must match the registered providerId
         .build();
+
+// 4) On-device / self-managed LLM callback (optional): routes the extraction model to host inference (e.g. on-device MNN)
+//    The registry likewise lives in this AAR's .so; set client_provider to "Custom" and
+//    client_id to the registered one; register before creating the LongTermMemory.
+JniModelProvider.register("mnn-model", requestJson -> {
+    // requestJson: CustomModelRequest JSON (call_id/model/messages/tools/config/stream/timeout_ms)
+    // success -> AssistantMessage JSON; failure -> {"error":"..."}; runs on a blocking thread, may block for seconds
+    ...
+});
+String customClientJson = "{\"client_id\":\"mnn-model\",\"client_provider\":\"Custom\","
+        + "\"api_key\":\"\",\"api_base\":\"\"}";
+LongTermMemory onDeviceLlm = LongTermMemory.builder()
+        .sqlitePath("/data/data/<pkg>/files/memory.db")
+        .model(customClientJson, requestJson)
+        .hostEmbedding("my-embedding")   // combinable with the on-device embedding
+        .build();
 ```
 
 **Write / recall / manage** (abridged; full list in the API docs linked above):
@@ -93,6 +109,13 @@ context.
   `com.openjiuwen.jni.JniEmbeddingProvider` are invisible to this bridge
   (dual-AAR apps register with each AAR separately; the provider id may be
   reused);
+- the host-callback extraction model (`client_provider: "Custom"`) **is
+  supported**: register through this AAR's `com.openjiuwen.memory.
+  JniModelProvider`; the callback protocol matches the mainline, but
+  registrations made with the mainline `com.openjiuwen.jni.JniModelProvider`
+  are invisible to this bridge (dual-AAR apps register with each AAR
+  separately; the client id may be reused). Registration must happen before
+  the `LongTermMemory` is created;
 - the remaining 17 operations correspond one-to-one with the mainline
   `com.openjiuwen.core.memory.LongTermMemory` and behave identically.
 
