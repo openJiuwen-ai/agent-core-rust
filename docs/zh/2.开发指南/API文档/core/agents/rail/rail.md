@@ -19,6 +19,24 @@
 
 `fire_mut(event, ctx)` 提供可写回调入口并返回 `Result<(), BaseError>`；`drain()` 等待 Rail 持有的后台工作。`tools()` / `tool_instances()` / `prompt_sections()` 可在注册时贡献工具与 Prompt。
 
+各生命周期钩子均收到 `&mut AgentCallbackContext`，可原地改写 `ctx.inputs`。跨 FFI 的 rail（如 JNI）无法共享可变对象，仍经 `rail_writeback` 把改动写回活动上下文。
+
+## 步骤级短路
+
+`ReActAgent` 在三个钩子之后检查 `ctx.inputs` 中是否已有答案：有就跳过该步骤并使用该答案继续循环，没有才真正执行。
+
+| 钩子 | 写入字段 | 效果 |
+| --- | --- | --- |
+| `before_model_call` | `inputs.response`（`AssistantMessage`） | 不调用模型，该响应作为本轮回复；带 `tool_calls` 时工具照常执行，循环继续；仍触发 `after_model_call` |
+| `before_tool_call` | `inputs.tool_result`（任意非 null JSON） | 不执行工具，该值作为工具结果回灌模型；要空结果就写 `{}`；只触发 `after_tool_call`，不触发 `on_tool_exception` |
+| `on_model_exception` | `inputs.response`（`AssistantMessage`） | 吞掉异常，该响应作为本轮回复；优先于 `request_retry` |
+
+- `request_force_finish` 仍优先于短路，并结束整次调用；短路只跳过当前步骤。
+- 写入的 `response` 缺省 `role` 时补为 `assistant`，`tool_calls` 中空的 `id` 会补全，以保证与工具结果配对；无法反序列化为 `AssistantMessage` 时返回错误。
+- 模型短路时 `ctx.extra["llm.skipped_by_rail"] = true`，`after_model_call` 可据此区分；异常兜底时 `ctx.extra["model.exception.handled"] = true`。
+- 模型短路不执行请求预算压缩，也不推进上下文；无条件短路的 rail 会让模型反复看到同一份上下文。
+- 当前仅 `ReActAgent`（含基于它的 Supervisor 与 workflow 组件）支持；`DuplexReActAgent` 与 `ControllerAgent` 不支持。durable runtime 中模型短路生效，工具短路不适用（其工具执行不经过 rail）。
+
 ## AgentCallbackContext / AgentCallbackEvent
 
 上下文提供当前事件和调用输入。`request_retry` 请求重试，`request_force_finish` 请求提前结束；请求由相应执行路径消费。`InvocationContext` 存储单次调用内按键隔离的扩展数据。

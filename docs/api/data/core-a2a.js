@@ -65,7 +65,7 @@ const DOC_CORE_A2A = [
     module: '内部类',
     name: 'ReActAgent（单 agent ReAct 执行体）',
     method: '类型',
-    path: 'crates/core/src/react_agent/react_agent.rs:85',
+    path: 'crates/core/src/react_agent/react_agent.rs:98',
     summary: '单 agent ReAct 执行体（singleagent 侧；duplex 用 ReactLoop）。',
     detail: '单 agent ReAct 执行体（singleagent 侧）：\n'
       + 'callback_manager + 能力注册表 + ReAct 循环（duplex 侧对应 ReactLoop）。',
@@ -687,7 +687,7 @@ const DOC_CORE_A2A = [
       + '1. 取得 Box<dyn AgentRail> 的所有权，以 &mut rail 调用 init(agent)，让 rail 完成宿主绑定；\n'
       + '2. 调用 rail.tools()，把返回的每个 ToolCard 写入 DuplexAbilityManager 的 shared_tool_cards；ReactLoop 后续列举工具时会把这些迟注册 schema 与基础能力表合并；\n'
       + '3. 把 rail 转成 Arc<dyn AgentRail>，存入 AgentCallbackManager.shared_rails。执行回调时 Manager 只在短锁内克隆 Arc 快照，不会持有 Mutex 跨越 await。\n\n'
-      + '运行时：AgentCallbackManager 在 Before/AfterInvoke、Before/AfterModelCall、OnModelException、Before/AfterToolCall、OnToolException 等事件到达时，把构造期 rails、shared rails 和独立 callbacks 放入同一序列，按 priority 从高到低逐个执行；相同优先级保持注册顺序。AgentRail 没有 BeforeTaskIteration / AfterTaskIteration hook，因此这两个事件不会触发 rail 方法。每个 hook 以共享借用 &AgentCallbackContext 读取当前 inputs、session、ModelContext、extra、exception 和 retry 状态；不能直接改写上下文字段。duplex 内置 rail 需要修改 inputs / extra 时通过 rail_writeback 暂存，Manager 在下一项执行前应用回写；steering 则可通过上下文的内部队列接口提交。\n\n'
+      + '运行时：AgentCallbackManager 在 Before/AfterInvoke、Before/AfterModelCall、OnModelException、Before/AfterToolCall、OnToolException 等事件到达时，把构造期 rails、shared rails 和独立 callbacks 放入同一序列，按 priority 从高到低逐个执行；相同优先级保持注册顺序。AgentRail 没有 BeforeTaskIteration / AfterTaskIteration hook，因此这两个事件不会触发 rail 方法。每个 hook 以 &mut AgentCallbackContext 读取当前 inputs、session、ModelContext、extra、exception 和 retry 状态，并可原地改写 ctx.inputs。跨 JNI rail 无法共享可变对象，其对 inputs / extra 的改动通过 rail_writeback 暂存，Manager 在下一项执行前应用回写；steering 则可通过上下文的内部队列接口提交。\n\n'
       + '工具边界：rail.tools() 在 shared 注册路径中加入的是 ToolCard schema，使模型能够看到工具描述；它不会凭空创建 Tool 实例。工具真正可执行仍要求宿主已经把实例登记到相应能力/资源注册表，否则模型可能生成调用，但执行阶段找不到实现。\n\n'
       + '生命周期边界：本方法注册的是业务 rail，不会写入 auto_delegation_rails。configure_with_config 只清除并重建框架自动安装的 delegation rails，不会移除业务 rail；重复调用 register_rail_shared 会保留多个实例，并导致 hook 多次触发。DuplexReActAgent 当前也没有公开的业务 shared rail 注销方法，因此应由调用方控制为每个业务 rail 只注册一次。注册过程目前没有可恢复失败点，成功返回 Ok(())。',
     detailLinks: {
@@ -737,7 +737,7 @@ const DOC_CORE_A2A = [
       {
         text: '下面的业务 rail 在每次工具调用前观察输入。AgentRail 的默认 hook 都是 no-op，因此只需实现关心的方法；priority=80 会让它先于默认优先级 50 的 rail 执行。',
         links: { AgentRail: 'type-agent-rail', priority: 'type-agent-callback-manager', AgentCallbackContext: 'type-agent-callback-context' },
-        code: 'use async_trait::async_trait;\nuse openjiuwen_core::agents::rail::{\n    AgentCallbackContext,\n    AgentRail,\n};\n\nstruct ToolAuditRail;\n\n#[async_trait]\nimpl AgentRail for ToolAuditRail {\n    fn priority(&self) -> i32 {\n        80\n    }\n\n    async fn before_tool_call(\n        &self,\n        ctx: &AgentCallbackContext<\'_>,\n    ) {\n        println!("tool inputs = {}", ctx.inputs);\n    }\n}\n\nagent\n    .register_rail_shared(Box::new(ToolAuditRail))\n    .await?;',
+        code: 'use async_trait::async_trait;\nuse openjiuwen_core::agents::rail::{\n    AgentCallbackContext,\n    AgentRail,\n};\n\nstruct ToolAuditRail;\n\n#[async_trait]\nimpl AgentRail for ToolAuditRail {\n    fn priority(&self) -> i32 {\n        80\n    }\n\n    async fn before_tool_call(\n        &self,\n        ctx: &mut AgentCallbackContext<\'_>,\n    ) {\n        println!("tool inputs = {}", ctx.inputs);\n    }\n}\n\nagent\n    .register_rail_shared(Box::new(ToolAuditRail))\n    .await?;',
       },
     ],
   },
@@ -1382,8 +1382,8 @@ const DOC_CORE_A2A = [
     methodsTitle: 'AgentRail 实现',
     methods: [
       { name: 'priority()', params: '无', returns: 'i32', desc: '固定返回 22；AgentCallbackManager 按数值从高到低调度 rail hook', descLinks: { AgentCallbackManager: 'type-agent-callback-manager' } },
-      { name: 'before_tool_call(ctx)', params: '&AgentCallbackContext', paramsLinks: { AgentCallbackContext: 'type-agent-callback-context' }, returns: '()', desc: '识别远端 agent 工具，改写 sticky conversation_id，协调旧 pending 委派，并注册本次 in-flight 条目；非远端工具、无法解析输入或无法取得 AgentSessionApi 时直接 no-op', descLinks: { AgentSessionApi: 'type-agent-session-api' } },
-      { name: 'after_tool_call(ctx)', params: '&AgentCallbackContext', paramsLinks: { AgentCallbackContext: 'type-agent-callback-context' }, returns: '()', desc: '结合工具结果、placeholder、pending 与后台完成开关结算委派；必要时发布后台事件、抑制原结果并请求 force-finish' },
+      { name: 'before_tool_call(ctx)', params: '&mut AgentCallbackContext', paramsLinks: { AgentCallbackContext: 'type-agent-callback-context' }, returns: '()', desc: '识别远端 agent 工具，改写 sticky conversation_id，协调旧 pending 委派，并注册本次 in-flight 条目；非远端工具、无法解析输入或无法取得 AgentSessionApi 时直接 no-op', descLinks: { AgentSessionApi: 'type-agent-session-api' } },
+      { name: 'after_tool_call(ctx)', params: '&mut AgentCallbackContext', paramsLinks: { AgentCallbackContext: 'type-agent-callback-context' }, returns: '()', desc: '结合工具结果、placeholder、pending 与后台完成开关结算委派；必要时发布后台事件、抑制原结果并请求 force-finish' },
     ],
     defsTitle: '关键状态',
     defs: [
@@ -2185,9 +2185,9 @@ const DOC_CORE_A2A = [
     request: [],
     response: [],
     methods: [
-      { name: 'before_model_call(ctx)', params: '&AgentCallbackContext', paramsLinks: { AgentCallbackContext: 'type-agent-callback-context' }, returns: '无', desc: '注入 resume hint（每轮一次，MCP_RESUME_HINT_INJECTED flag + llm_iteration==1 双守卫）' },
-      { name: 'before_tool_call(ctx)', params: '&AgentCallbackContext', paramsLinks: { AgentCallbackContext: 'type-agent-callback-context' }, returns: '无', desc: '拦截 submit_mcp_input_resp：校验 pending / content 必填键，组装 input_resp 并 try_complete_pending；失败拒绝（skip 虚拟工具）' },
-      { name: 'after_tool_call(ctx)', params: '&AgentCallbackContext', paramsLinks: { AgentCallbackContext: 'type-agent-callback-context' }, returns: '无', desc: '续答成功后：注册 deferred A2A settle、重指 bridge 与活任务上下文、force-finish 宿主回合' },
+      { name: 'before_model_call(ctx)', params: '&mut AgentCallbackContext', paramsLinks: { AgentCallbackContext: 'type-agent-callback-context' }, returns: '无', desc: '注入 resume hint（每轮一次，MCP_RESUME_HINT_INJECTED flag + llm_iteration==1 双守卫）' },
+      { name: 'before_tool_call(ctx)', params: '&mut AgentCallbackContext', paramsLinks: { AgentCallbackContext: 'type-agent-callback-context' }, returns: '无', desc: '拦截 submit_mcp_input_resp：校验 pending / content 必填键，组装 input_resp 并 try_complete_pending；失败拒绝（skip 虚拟工具）' },
+      { name: 'after_tool_call(ctx)', params: '&mut AgentCallbackContext', paramsLinks: { AgentCallbackContext: 'type-agent-callback-context' }, returns: '无', desc: '续答成功后：注册 deferred A2A settle、重指 bridge 与活任务上下文、force-finish 宿主回合' },
       { name: 'priority()', params: '无', returns: 'i32', desc: 'AgentRail trait 实现：12（匹配 Java setPriority(12)）', descLinks: { AgentRail: 'type-agent-rail' } },
       { name: 'default()', params: '无', returns: 'Self', desc: 'Default 实现：单元结构体（无字段）默认构造' },
     ],
@@ -3507,9 +3507,9 @@ const DOC_CORE_A2A = [
     name: 'rail_writeback（rail 回写暂存）',
     method: '函数',
     path: 'crates/core/src/agent_base/rail_writeback.rs:20',
-    summary: 'rail 对 inputs / extra / force-finish 的暂存回写通道——hook 持 &AgentCallbackContext 不能直接改，先 stash、Manager 在下一项执行前 apply。',
+    summary: 'rail 对 inputs / extra / force-finish 的暂存回写通道——跨 FFI 的 rail 无法共享可变上下文，先 stash、Manager 在下一项执行前 apply；进程内 Rust rail 可直接改 &mut ctx。',
     detail: 'rail 回写暂存（demo rail 修改 inputs / extra 的官方通道）：\n'
-      + '1. 约束：rail hook 持 &AgentCallbackContext（不可直接改字段）——先 stash_inputs / stash_extra 暂存，AgentCallbackManager 在下一项执行前 apply_pending_inputs / apply_pending_extra；\n'
+      + '1. 适用面：进程内 Rust rail 的 hook 收到 &mut AgentCallbackContext，可直接改字段；跨 FFI（如 JNI）的 rail 无法共享可变对象，先 stash_inputs / stash_extra 暂存，AgentCallbackManager 在下一项执行前 apply_pending_inputs / apply_pending_extra；\n'
       + '2. 按 call 定向：stash_for_call(call_id, RailWriteback) + apply_to_tool_ctx 把回写钉到特定工具调用；\n'
       + '3. force-finish：take_parent_force_finish / apply_model_call_force_finish 传递模型调用级的强停；\n'
       + '4. 上下文消息：stash_context_messages / take_context_messages（rail 注入消息）；clear_scope 按 task 清理。',
