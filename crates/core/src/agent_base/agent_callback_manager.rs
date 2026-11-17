@@ -519,13 +519,13 @@ mod tests {
         fn priority(&self) -> i32 {
             self.priority
         }
-        async fn before_tool_call(&self, _ctx: &AgentCallbackContext<'_>) {
+        async fn before_tool_call(&self, _ctx: &mut AgentCallbackContext<'_>) {
             self.record(AgentCallbackEvent::BeforeToolCall);
         }
-        async fn after_tool_call(&self, _ctx: &AgentCallbackContext<'_>) {
+        async fn after_tool_call(&self, _ctx: &mut AgentCallbackContext<'_>) {
             self.record(AgentCallbackEvent::AfterToolCall);
         }
-        async fn on_tool_exception(&self, _ctx: &AgentCallbackContext<'_>) {
+        async fn on_tool_exception(&self, _ctx: &mut AgentCallbackContext<'_>) {
             self.record(AgentCallbackEvent::OnToolException);
         }
     }
@@ -611,7 +611,7 @@ mod tests {
         struct ObserveRail(Arc<AtomicUsize>);
         #[async_trait]
         impl AgentRail for ObserveRail {
-            async fn before_model_call(&self, ctx: &AgentCallbackContext<'_>) {
+            async fn before_model_call(&self, ctx: &mut AgentCallbackContext<'_>) {
                 assert_eq!(ctx.inputs["messages"][0], "updated");
                 assert_eq!(ctx.invocation.query.as_deref(), Some("original query"));
                 assert_eq!(*ctx.invocation.get::<usize>("test.state").unwrap(), 42);

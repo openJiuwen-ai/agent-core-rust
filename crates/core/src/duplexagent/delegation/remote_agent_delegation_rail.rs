@@ -112,7 +112,7 @@ impl AgentRail for HostDelegationRail {
         22
     }
 
-    async fn before_tool_call(&self, ctx: &AgentCallbackContext<'_>) {
+    async fn before_tool_call(&self, ctx: &mut AgentCallbackContext<'_>) {
         let Some(inputs) = parse_tool_inputs(ctx) else {
             return;
         };
@@ -129,7 +129,7 @@ impl AgentRail for HostDelegationRail {
         }
     }
 
-    async fn after_tool_call(&self, ctx: &AgentCallbackContext<'_>) {
+    async fn after_tool_call(&self, ctx: &mut AgentCallbackContext<'_>) {
         let Some(inputs) = parse_tool_inputs(ctx) else {
             return;
         };
@@ -1264,7 +1264,7 @@ mod tests {
         ctx.session = Some(&s);
         ctx.inputs = serde_json::to_value(&inputs).unwrap_or(Value::Null);
 
-        HostDelegationRail.before_tool_call(&ctx).await;
+        HostDelegationRail.before_tool_call(&mut ctx).await;
         crate::agent_base::rail_writeback::apply_pending_inputs(&mut ctx);
         // The rail registered the delegation (args rewrite is stashed via
         // writeback, drained by the manager; registry row proves the hook ran).
@@ -1313,7 +1313,7 @@ mod tests {
         ctx.inputs = serde_json::to_value(&inputs).unwrap_or(Value::Null);
 
         crate::duplexagent::delegation::in_flight_local_tool_interrupt_rail::InFlightLocalToolInterruptRail
-            .before_tool_call(&ctx)
+            .before_tool_call(&mut ctx)
             .await;
         let reg = InFlightDelegationRegistry::get(&s, "wc1").expect("worker registered");
         assert_eq!(reg.tool_name(), "poi_search");

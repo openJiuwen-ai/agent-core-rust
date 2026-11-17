@@ -37,7 +37,7 @@ impl AgentRail for InFlightLocalToolInterruptRail {
         21
     }
 
-    async fn before_tool_call(&self, ctx: &AgentCallbackContext<'_>) {
+    async fn before_tool_call(&self, ctx: &mut AgentCallbackContext<'_>) {
         let Some(inputs) = remote_agent_delegation_rail::parse_tool_inputs(ctx) else {
             return;
         };
@@ -50,7 +50,7 @@ impl AgentRail for InFlightLocalToolInterruptRail {
         Self::before_tool_call_da(session, tool_name, &tool_args, call_id);
     }
 
-    async fn after_tool_call(&self, ctx: &AgentCallbackContext<'_>) {
+    async fn after_tool_call(&self, ctx: &mut AgentCallbackContext<'_>) {
         let Some(inputs) = remote_agent_delegation_rail::parse_tool_inputs(ctx) else {
             return;
         };
