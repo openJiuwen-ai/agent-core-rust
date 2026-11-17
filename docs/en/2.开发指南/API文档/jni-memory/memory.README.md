@@ -7,6 +7,7 @@ Java facade: `com.openjiuwen.memory`. Native implementation: `crates/ffi/jni-mem
 | Interface | Description |
 | --- | --- |
 | [LongTermMemory](memory/long_term_memory.md) | Create, write, recall, manage, and lifecycle; JSON/Builder dual entry points |
+| [JniEmbeddingProvider](memory/long_term_memory.md#construction-and-backends) | Host embedding callback registration (backs `hostEmbedding`; the registry is isolated inside this AAR's `.so`) |
 
 For the native Rust core and feature boundaries see the [Rust memory module](../core/memory.README.md); for the full mainline binding (agent / rail integration) see the [jni memory module](../jni/memory.README.md).
 

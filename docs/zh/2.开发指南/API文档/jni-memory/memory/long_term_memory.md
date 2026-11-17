@@ -9,7 +9,8 @@
 高层入口：`com.openjiuwen.memory.LongTermMemory`，实现 `AutoCloseable`。
 
 - `fromJson(modelClientJson, modelRequestJson, memoryJson)`：JSON 入口。`backend` 默认 `sqlite`，也接受 `in_memory` / `in-memory`；SQLite 必须有非空 `sqlite_path`。模型客户端 JSON 需包含 `client_id`、`client_provider`、`api_key`、`api_base`（与主线 `fromJson` 完全同构）。
-- `builder()`：`sqlitePath(path)` 与 `inMemory()` 两种后端（最后一次调用生效）；`model(modelClientJson, modelRequestJson)` 为 **JSON 字符串形态**（本桥不携带主线的 `ModelClientConfig`/`ModelRequestConfig` schema 类）；`embedding(modelName, baseUrl, apiKey, dimension)` 可选，**恒可用**（本桥固定携带 `store-net`，无主线档位裁剪）。
+- `builder()`：`sqlitePath(path)` 与 `inMemory()` 两种后端（最后一次调用生效），或 `storage(adapter, options)` 宿主存储模式；`model(modelClientJson, modelRequestJson)` 为 **JSON 字符串形态**（本桥不携带主线的 `ModelClientConfig`/`ModelRequestConfig` schema 类）；`embedding(modelName, baseUrl, apiKey, dimension)` 可选，**恒可用**（本桥固定携带 `store-net`，无主线档位裁剪）。
+- `hostEmbedding(providerId)` 可选：使用宿主注册的端侧/自管 HTTP embedding 回调，与 `embedding(...)` 互斥（同时设置即抛 `IllegalArgumentException`）。回调须先经本 AAR 的 `com.openjiuwen.memory.JniEmbeddingProvider.register(providerId, dimension, callback)` 注册——**注册表在 `libjiuwen_memory_jni.so` 内**，主线 AAR 的 `com.openjiuwen.jni.JniEmbeddingProvider` 注册对本桥不可见（双 AAR App 需分别注册，provider id 可复用）。回调协议与主线一致：请求 `{"texts":["..."],"batch_size":null}`，成功返回 `{"embeddings":[[...],...]}`，失败返回 `{"error":"..."}`；向量维度须与注册值一致；回调在阻塞线程上同步执行，不得切 UI 线程等待。
 - 运行时依赖：宿主自补 `com.google.code.gson:gson:2.11.0`（AAR 以本地文件方式消费时不传递依赖）。
 
 ## 实例方法及原生操作
@@ -43,7 +44,7 @@
 
 - `scopeId` 非空白、不含 `/`、最多 128 个 Unicode 码点；`userId`、`sessionId`、`memId` 非空白；检索条数与分页大小在 `1..1000`，页码至少为 1；`threshold` 必须是有限数。
 - `historyMessageCount >= 0`；`messages` 为符合 Rust `BaseMessage` 结构的对象列表，必含字符串 `role`；`agentConfig=null` 使用默认配置；`timestamp=null` 使用核心默认时间，非空按 RFC 3339 传递。
-- 未配置 `embedding(...)` 时，两类向量检索校验输入后返回空列表；变量、消息历史、配置及无需向量的管理操作不受影响。
+- 未配置 `embedding(...)` / `hostEmbedding(...)` 时，两类向量检索校验输入后返回空列表；变量、消息历史、配置及无需向量的管理操作不受影响。
 - `getScopeConfig` 递归移除 `api_key`、`apiKey`、`authorization`、`Authorization`。
 - Java 参数错误抛 `IllegalArgumentException`；关闭后调用与原生错误抛 `IllegalStateException`（消息含原生错误码）。`close()` 幂等，仅释放 Java 句柄，不删除 SQLite 数据。
 - 同一 Java 对象的实例调用串行执行；Android 中在工作线程创建和调用。
@@ -53,14 +54,14 @@
 | 差异点 | 主线（`com.openjiuwen.core.memory`） | 本桥（`com.openjiuwen.memory`） |
 | --- | --- | --- |
 | `Builder.model(...)` 形态 | `ModelClientConfig` / `ModelRequestConfig` 类型化对象 | **JSON 字符串**（与 `fromJson` 同构） |
-| `Builder.hostEmbedding(...)`（宿主回调 embedding） | 支持（`JniEmbeddingProvider`） | **不支持**——需要该能力请使用主线 AAR；JSON 中的 `host_embedding` 会被原生配置校验显式拒绝 |
+| `Builder.hostEmbedding(...)`（宿主回调 embedding） | 支持（`com.openjiuwen.jni.JniEmbeddingProvider`） | **支持**（`com.openjiuwen.memory.JniEmbeddingProvider`，注册表随 `.so` 隔离，双 AAR App 分别注册） |
 | `Builder.embedding(...)` 可用性 | 按 `l1/l2/full` 档位裁剪 | **恒可用**（feature 面固定含 `store-net`） |
 | 携带能力 | 全量（agent / workflow / a2a / mcp / rail 集成） | 仅长期记忆公共 API |
 | `.so` / 包名 | `libjiuwenrust_jni.so` / `com.openjiuwen.jni` 等 | `libjiuwen_memory_jni.so` / `com.openjiuwen.memory`（双 AAR 可同 App 共存） |
 
 ## 验证入口
 
-- Rust 参数校验与操作分发：`crates/ffi/jni-memory/src/long_term_memory.rs` / `agent_memory.rs` 单元测试（`cargo test -p openjiuwen-memory-jni`，14 项）。
+- Rust 参数校验与操作分发：`crates/ffi/jni-memory/src/long_term_memory.rs` / `agent_memory.rs` / `host_storage.rs` / `host_embedding.rs` 单元测试（`cargo test -p openjiuwen-memory-jni`，22 项）。
 - 桌面 JVM 端到端冒烟：写入→读回→检索→删除→in-memory→scope 配置→关闭拒绝（9 步，无网络）。
 - 真机验证入口：demo 工程 `Jiuwen-BBP/mock_services/memory_demo` 的 `MemoryOnlyVerificationActivity`（与主线 AAR 双 AAR 共存形态）。
 

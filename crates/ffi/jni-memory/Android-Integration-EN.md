@@ -37,6 +37,19 @@ LongTermMemory memory = LongTermMemory.builder()
         .model(clientJson, requestJson)                    // extraction model (may differ from the chat model)
         // .embedding("text-embedding-v3", "https://.../v1", "sk-...", 1024)  // optional semantic recall
         .build();
+
+// 3) On-device / self-managed HTTP embedding callback (optional; mutually exclusive with embedding(...))
+//    The callback registers into this AAR's .so; the registry is invisible to the mainline AAR.
+JniEmbeddingProvider.register("my-embedding", 512, requestJson -> {
+    // requestJson: {"texts":["..."],"batch_size":null}
+    // success -> {"embeddings":[[...],...]}; failure -> {"error":"..."}; runs on a blocking thread
+    ...
+});
+LongTermMemory onDevice = LongTermMemory.builder()
+        .sqlitePath("/data/data/<pkg>/files/memory.db")
+        .model(clientJson, requestJson)
+        .hostEmbedding("my-embedding")   // must match the registered providerId
+        .build();
 ```
 
 **Write / recall / manage** (abridged; full list in the API docs linked above):
@@ -74,8 +87,12 @@ context.
 - `Builder.model(..)` takes JSON strings (the mainline takes typed
   `ModelClientConfig`/`ModelRequestConfig` — this bridge does not ship the
   mainline schema classes, avoiding class collisions when both AARs coexist);
-- `hostEmbedding(..)` (host-callback embedding via `JniEmbeddingProvider`) is
-  not supported — use the mainline AAR for that capability;
+- `hostEmbedding(..)` (host-callback embedding) **is supported**: register
+  through this AAR's `com.openjiuwen.memory.JniEmbeddingProvider`; the callback
+  protocol matches the mainline, but registrations made with the mainline
+  `com.openjiuwen.jni.JniEmbeddingProvider` are invisible to this bridge
+  (dual-AAR apps register with each AAR separately; the provider id may be
+  reused);
 - the remaining 17 operations correspond one-to-one with the mainline
   `com.openjiuwen.core.memory.LongTermMemory` and behave identically.
 

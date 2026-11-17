@@ -9,7 +9,8 @@ This page documents the long-term memory API of the memory-only AAR (`memory-cor
 Entry point: `com.openjiuwen.memory.LongTermMemory`, implementing `AutoCloseable`.
 
 - `fromJson(modelClientJson, modelRequestJson, memoryJson)` — the JSON entry. `backend` defaults to `sqlite` and also accepts `in_memory` / `in-memory`; the SQLite backend requires a non-blank `sqlite_path`. The model client JSON must contain `client_id`, `client_provider`, `api_key`, `api_base` (fully isomorphic to the mainline `fromJson`).
-- `builder()` — two backends: `sqlitePath(path)` and `inMemory()` (last call wins); `model(modelClientJson, modelRequestJson)` takes **JSON strings** (this bridge does not ship the mainline `ModelClientConfig` / `ModelRequestConfig` schema classes); `embedding(modelName, baseUrl, apiKey, dimension)` is optional and **always available** (the feature face pins `store-net`; there is no mainline profile trimming here).
+- `builder()` — two backends: `sqlitePath(path)` and `inMemory()` (last call wins), or `storage(adapter, options)` for the host-storage mode; `model(modelClientJson, modelRequestJson)` takes **JSON strings** (this bridge does not ship the mainline `ModelClientConfig` / `ModelRequestConfig` schema classes); `embedding(modelName, baseUrl, apiKey, dimension)` is optional and **always available** (the feature face pins `store-net`; there is no mainline profile trimming here).
+- `hostEmbedding(providerId)` — optional: uses a host-registered on-device / self-managed HTTP embedding callback; mutually exclusive with `embedding(...)` (setting both throws `IllegalArgumentException`). The callback must first be registered through this AAR's `com.openjiuwen.memory.JniEmbeddingProvider.register(providerId, dimension, callback)` — **the registry lives inside `libjiuwen_memory_jni.so`**, so registrations made with the mainline `com.openjiuwen.jni.JniEmbeddingProvider` are invisible to this bridge (dual-AAR apps register with each AAR separately; the provider id may be reused). The callback protocol matches the mainline: request `{"texts":["..."],"batch_size":null}`, success `{"embeddings":[[...],...]}`, failure `{"error":"..."}`; vector dimensions must match the registered value; the callback runs synchronously on a blocking thread — never hop to the UI thread to wait for it.
 - Runtime dependency: consumers supply `com.google.code.gson:gson:2.11.0` themselves (a locally consumed AAR carries no transitive dependencies).
 
 ## Instance methods and native operations
@@ -43,7 +44,7 @@ Entry point: `com.openjiuwen.memory.LongTermMemory`, implementing `AutoCloseable
 
 - `scopeId` must be non-blank, contain no `/`, and be at most 128 Unicode code points; `userId`, `sessionId`, `memId` must be non-blank. Retrieval counts and page sizes are in `1..1000`; pages start at 1; `threshold` must be finite.
 - `historyMessageCount >= 0`; `messages` is a list of objects matching the Rust `BaseMessage` structure, each with a string `role`; `agentConfig=null` uses defaults; `timestamp=null` uses the core default, non-null values are passed as RFC 3339.
-- Without an `embedding(...)`, both vector searches validate input and return empty lists; variables, message history, config, and non-vector management operations are unaffected.
+- Without an `embedding(...)` / `hostEmbedding(...)`, both vector searches validate input and return empty lists; variables, message history, config, and non-vector management operations are unaffected.
 - `getScopeConfig` recursively removes `api_key`, `apiKey`, `authorization`, `Authorization`.
 - Parameter errors throw `IllegalArgumentException`; calls after close and native errors throw `IllegalStateException` (message carries the native error code). `close()` is idempotent and only releases the Java handle — SQLite data is not deleted.
 - Instance calls on the same Java object are serialized; on Android, create and invoke on worker threads.
@@ -53,14 +54,14 @@ Entry point: `com.openjiuwen.memory.LongTermMemory`, implementing `AutoCloseable
 | Aspect | Mainline (`com.openjiuwen.core.memory`) | This bridge (`com.openjiuwen.memory`) |
 | --- | --- | --- |
 | `Builder.model(...)` form | typed `ModelClientConfig` / `ModelRequestConfig` objects | **JSON strings** (isomorphic to `fromJson`) |
-| `Builder.hostEmbedding(...)` (host callback embedding) | supported (`JniEmbeddingProvider`) | **not supported** — use the mainline AAR for that capability; a `host_embedding` in the JSON is explicitly rejected by native config validation |
+| `Builder.hostEmbedding(...)` (host callback embedding) | supported (`com.openjiuwen.jni.JniEmbeddingProvider`) | **supported** (`com.openjiuwen.memory.JniEmbeddingProvider`; the registry is isolated per `.so` — dual-AAR apps register with each AAR separately) |
 | `Builder.embedding(...)` availability | trimmed per `l1/l2/full` profile | **always available** (feature face pins `store-net`) |
 | Capabilities | full set (agent / workflow / a2a / mcp / rail integration) | long-term memory public API only |
 | `.so` / packages | `libjiuwenrust_jni.so` / `com.openjiuwen.jni` etc. | `libjiuwen_memory_jni.so` / `com.openjiuwen.memory` (both AARs can coexist in one app) |
 
 ## Verification entry points
 
-- Rust parameter validation and operation dispatch: unit tests in `crates/ffi/jni-memory/src/long_term_memory.rs` / `agent_memory.rs` (`cargo test -p openjiuwen-memory-jni`, 14 tests).
+- Rust parameter validation and operation dispatch: unit tests in `crates/ffi/jni-memory/src/long_term_memory.rs` / `agent_memory.rs` / `host_storage.rs` / `host_embedding.rs` (`cargo test -p openjiuwen-memory-jni`, 22 tests).
 - Desktop JVM end-to-end smoke: write → read-back → recall → delete → in-memory → scope config → reject-after-close (9 steps, no network).
 - On-device entry: `MemoryOnlyVerificationActivity` in the demo project `Jiuwen-BBP/mock_services/memory_demo` (dual-AAR coexistence with the mainline).
 
