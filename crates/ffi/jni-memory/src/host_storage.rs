@@ -27,7 +27,7 @@ use openjiuwen_core::memory::long_term::host_storage::{
 use openjiuwen_core::models::{Model, ModelClientConfig, ModelRequestConfig};
 use serde_json::Value;
 
-use crate::agent_memory::{config_error, EmbeddingSettings};
+use crate::agent_memory::{config_error, EmbeddingSettings, HostEmbeddingSettings};
 use crate::helpers::{jni_error_json, new_jstring};
 use crate::JVM_RAW;
 
@@ -76,9 +76,8 @@ fn call_adapter(
     sig: &str,
     args: &[JValue],
 ) -> Result<Option<String>, BaseError> {
-    let method_error = |stage: &str| {
-        config_error(format!("storage adapter {name} failed at {stage}"))
-    };
+    let method_error =
+        |stage: &str| config_error(format!("storage adapter {name} failed at {stage}"));
 
     let result = env
         .call_method(adapter.as_obj(), name, sig, args)
@@ -92,9 +91,7 @@ fn call_adapter(
         )));
     }
 
-    let taken = result
-        .l()
-        .map_err(|_| method_error("result conversion"))?;
+    let taken = result.l().map_err(|_| method_error("result conversion"))?;
     if taken.is_null() {
         return Ok(None);
     }
@@ -194,18 +191,22 @@ impl HostMemoryStorage for JniHostStorage {
 /// ```json
 /// {
 ///   "allow_create_tables": false,
-///   "embedding": { "model_name": "...", "base_url": "...", "api_key": "...", "dimension": 1024 }
+///   "embedding": { "model_name": "...", "base_url": "...", "api_key": "...", "dimension": 1024 },
+///   "host_embedding": { "provider_id": "..." }
 /// }
 /// ```
 ///
-/// `embedding` 可选：缺省时为纯变量/消息模式（无向量检索），与默认
-/// SQLite 模式的语义一致。
+/// `embedding` 与 `host_embedding` 二选一且均可选：缺省时为纯变量/消息模式
+/// （无向量检索）；`host_embedding` 指向本 AAR `JniEmbeddingProvider` 注册的
+/// 端侧回调（与默认后端共用同一张注册表）。
 #[derive(serde::Deserialize)]
 pub(crate) struct HostModeOptions {
     #[serde(default)]
     pub(crate) allow_create_tables: bool,
     #[serde(default)]
     pub(crate) embedding: Option<EmbeddingSettings>,
+    #[serde(default)]
+    pub(crate) host_embedding: Option<HostEmbeddingSettings>,
 }
 
 /// 构造宿主模式引擎并注册句柄。任何一个阶段失败都保证：
@@ -223,25 +224,13 @@ pub(crate) fn create_with_storage(
         .map_err(|_| config_error("Invalid memory model request JSON"))?;
     let options: HostModeOptions = serde_json::from_str(options_raw)
         .map_err(|_| config_error("Invalid storage options JSON"))?;
-    if let Some(embedding) = &options.embedding {
-        if embedding.model_name.trim().is_empty()
-            || embedding.base_url.trim().is_empty()
-            || embedding.dimension <= 0
-        {
-            return Err(config_error(
-                "Storage embedding requires model_name, base_url and a positive dimension",
-            ));
-        }
-    }
+    validate_options(&options)?;
+    let embedding = resolve_options_embedding(&options)?;
 
     // 引擎构造期间持全局引用；失败时随栈释放，不留悬挂全局。
     let storage = Arc::new(JniHostStorage::new(env, adapter)?);
 
     let model = Model::new(client, Some(request))?;
-    let embedding = match &options.embedding {
-        Some(settings) => Some(build_embedding(settings)?),
-        None => None,
-    };
 
     let engine = crate::TOKIO_RUNTIME.block_on(
         openjiuwen_core::memory::long_term::host_storage::with_host_storage(
@@ -254,6 +243,48 @@ pub(crate) fn create_with_storage(
 
     let memory_id = crate::long_term_memory::register_engine(Arc::new(engine))?;
     Ok(serde_json::json!({ "status": "ok", "memory_id": memory_id }))
+}
+
+/// options 的向量配置校验：HTTP 与宿主回调互斥，字段要求与默认模式一致。
+fn validate_options(options: &HostModeOptions) -> Result<(), BaseError> {
+    if options.embedding.is_some() && options.host_embedding.is_some() {
+        return Err(config_error(
+            "memory cannot configure both embedding and host_embedding",
+        ));
+    }
+    if let Some(embedding) = &options.embedding {
+        if embedding.model_name.trim().is_empty()
+            || embedding.base_url.trim().is_empty()
+            || embedding.dimension <= 0
+        {
+            return Err(config_error(
+                "Storage embedding requires model_name, base_url and a positive dimension",
+            ));
+        }
+    }
+    if let Some(host) = &options.host_embedding {
+        if host.provider_id.trim().is_empty() {
+            return Err(config_error(
+                "memory host_embedding requires non-empty provider_id",
+            ));
+        }
+    }
+    Ok(())
+}
+
+/// options 的向量配置解析：宿主回调优先于 HTTP 配置（互斥由 validate 保证）。
+fn resolve_options_embedding(
+    options: &HostModeOptions,
+) -> Result<Option<Arc<dyn openjiuwen_core::store::Embedding>>, BaseError> {
+    if let Some(host) = &options.host_embedding {
+        return Ok(Some(crate::host_embedding::resolve(
+            host.provider_id.trim(),
+        )?));
+    }
+    match &options.embedding {
+        Some(settings) => Ok(Some(build_embedding(settings)?)),
+        None => Ok(None),
+    }
 }
 
 /// HTTP embedding 客户端（宿主模式与默认模式同一实现，`store-net`）。
@@ -314,10 +345,9 @@ pub(crate) fn register_host_storage_methods(env: &mut JNIEnv) {
         sig: "(Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Lcom/openjiuwen/memory/MemoryStorageAdapter;)Ljava/lang/String;".into(),
         fn_ptr: native_create_with_storage as *mut std::ffi::c_void,
     }];
-    if let Err(error) = env.register_native_methods(
-        "com/openjiuwen/memory/JniLongTermMemory",
-        &methods,
-    ) {
+    if let Err(error) =
+        env.register_native_methods("com/openjiuwen/memory/JniLongTermMemory", &methods)
+    {
         let _ = env.exception_clear();
         log::warn!("createWithStorage unavailable: {error}");
     }
@@ -332,8 +362,7 @@ mod tests {
 
     #[test]
     fn options_json_accepts_minimal_and_full_forms() {
-        let minimal: HostModeOptions =
-            serde_json::from_str("{}").expect("minimal options");
+        let minimal: HostModeOptions = serde_json::from_str("{}").expect("minimal options");
         assert!(!minimal.allow_create_tables);
         assert!(minimal.embedding.is_none());
 
@@ -345,8 +374,48 @@ mod tests {
         )
         .expect("full options");
         assert!(full.allow_create_tables);
-        let embedding = full.embedding.expect("embedding");
+        let embedding = full.embedding.as_ref().expect("embedding");
         assert_eq!(embedding.dimension, 8);
+        assert!(validate_options(&full).is_ok());
+    }
+
+    #[test]
+    fn options_json_accepts_host_embedding_form() {
+        let options: HostModeOptions = serde_json::from_str(
+            r#"{
+                "allow_create_tables": false,
+                "host_embedding": {"provider_id": "demo-embedding"}
+            }"#,
+        )
+        .expect("host embedding options");
+        assert!(!options.allow_create_tables);
+        assert!(options.embedding.is_none());
+        assert!(validate_options(&options).is_ok());
+        // 解析须能走到注册表：未注册的 id 报 ConfigError 而不是静默无向量。
+        let error = match resolve_options_embedding(&options) {
+            Err(error) => error,
+            // `dyn Embedding` 不实现 Debug，成功分支在这里只证明注册表可达，
+            // 但本测试环境没有 JVM，注册表恒为空，走不到 Ok。
+            Ok(_) => panic!("unregistered provider resolved without a JVM registry"),
+        };
+        assert!(error.message().contains("not registered"));
+    }
+
+    #[test]
+    fn options_reject_conflicting_or_blank_vector_configuration() {
+        let both: HostModeOptions = serde_json::from_str(
+            r#"{
+                "embedding": {"model_name": "m", "base_url": "https://e", "dimension": 8},
+                "host_embedding": {"provider_id": "demo-embedding"}
+            }"#,
+        )
+        .expect("conflicting options");
+        assert!(validate_options(&both).is_err());
+
+        let blank: HostModeOptions =
+            serde_json::from_str(r#"{"host_embedding": {"provider_id": "  "}}"#)
+                .expect("blank host options");
+        assert!(validate_options(&blank).is_err());
     }
 
     #[test]

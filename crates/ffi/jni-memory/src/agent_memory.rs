@@ -10,8 +10,9 @@ use openjiuwen_core::models::Model;
 use openjiuwen_core::store::Embedding;
 // 本 crate（memory 专属桥）feature 面恒带 `store-net`（Cargo.toml 五刀写死），
 // HTTP embedding 恒可用——主线 `crates/ffi/jni` 侧的 l1/l2/cockipt_device 档位
-// 门控在此不复存在。宿主回调 embedding（`JniEmbeddingProvider`）需要 JVM 上行
-// 回调基建，本桥不支持：字段保留以兼容主线 JSON，validate/resolve 显式拒绝。
+// 门控在此不复存在。宿主回调 embedding 经 `crate::host_embedding` 解析：Java 侧
+// 须用**本 AAR 的** `com.openjiuwen.memory.JniEmbeddingProvider` 注册回调（主线
+// AAR 的注册表在另一个 .so 里，互不可见）。
 use openjiuwen_core::store::{EmbeddingConfig, OpenAiCompatibleEmbedding};
 use serde::Deserialize;
 use serde_json::{json, Value};
@@ -27,7 +28,8 @@ pub(crate) struct MemoryConfig {
     /// 缺省时仅持久化变量和消息；标准 L1+ 可配置 HTTP embedding。
     #[serde(default)]
     pub(crate) embedding: Option<EmbeddingSettings>,
-    /// 宿主侧 embedding（`JniEmbeddingProvider`）；设备档与标准档均可使用。
+    /// 宿主侧 embedding（本 AAR 的 `JniEmbeddingProvider`）；与 HTTP `embedding`
+    /// 互斥，回调须在创建引擎前按 provider id 注册完成。
     #[serde(default)]
     pub(crate) host_embedding: Option<HostEmbeddingSettings>,
 }
@@ -47,7 +49,7 @@ pub(crate) struct EmbeddingSettings {
 
 #[derive(Deserialize)]
 pub(crate) struct HostEmbeddingSettings {
-    provider_id: String,
+    pub(crate) provider_id: String,
 }
 
 impl MemoryConfig {
@@ -80,18 +82,11 @@ impl MemoryConfig {
             }
         }
         if let Some(host) = &self.host_embedding {
-            // host_embedding 的 provider 解析依赖主线 jni crate 的
-            // `jni_embedding_provider`（JVM 上行回调）；本桥不带回调基建。
-            if !host.provider_id.trim().is_empty() {
+            if host.provider_id.trim().is_empty() {
                 return Err(config_error(
-                    "memory host_embedding requires the mainline agent-core-rust AAR \
-                     (com.openjiuwen.jni.JniEmbeddingProvider); the memory-only AAR \
-                     supports the HTTP embedding backend",
+                    "memory host_embedding requires non-empty provider_id",
                 ));
             }
-            return Err(config_error(
-                "memory host_embedding requires non-empty provider_id",
-            ));
         }
         Ok(())
     }
@@ -145,12 +140,9 @@ impl MemoryConfig {
 
     fn resolve_embedding(&self) -> Result<Option<Arc<dyn Embedding>>, BaseError> {
         if let Some(host) = &self.host_embedding {
-            // validate 已拒绝 host_embedding（本桥无 JVM 回调基建）；
-            // 此分支不可达，保留以便未来接入宿主 provider 时改写。
-            let _ = &host.provider_id;
-            return Err(config_error(
-                "memory host_embedding is not supported by the memory-only AAR",
-            ));
+            return Ok(Some(crate::host_embedding::resolve(
+                host.provider_id.trim(),
+            )?));
         }
         if let Some(settings) = &self.embedding {
             let config = EmbeddingConfig {
@@ -276,15 +268,35 @@ mod tests {
     }
 
     #[test]
-    fn host_embedding_is_rejected_in_the_memory_only_bridge() {
-        // host_embedding 的 provider 解析依赖主线 jni crate 的 JVM 上行回调
-        // （JniEmbeddingProvider）；本桥不带回调基建，validate 显式拒绝。
+    fn host_embedding_is_accepted_in_the_memory_only_bridge() {
+        // 端侧回调经本 crate 的 host_embedding 模块解析（Java 侧须用本 AAR 的
+        // JniEmbeddingProvider 注册）；validate 只校验非空 provider_id。
         let config = MemoryConfig {
             backend: "sqlite".to_string(),
             sqlite_path: "memory.sqlite".to_string(),
             embedding: None,
             host_embedding: Some(HostEmbeddingSettings {
                 provider_id: "demo-embedding".to_string(),
+            }),
+        };
+        assert!(config.validate().is_ok());
+        assert!(config.vector_enabled());
+        // 解析发生在 build 期：未注册的 provider id 在此处报 ConfigError。
+        let error = match config.resolve_embedding() {
+            Err(error) => error,
+            Ok(_) => panic!("unregistered provider resolved without a JVM registry"),
+        };
+        assert!(error.message().contains("not registered"));
+    }
+
+    #[test]
+    fn host_embedding_with_blank_provider_id_is_rejected() {
+        let config = MemoryConfig {
+            backend: "sqlite".to_string(),
+            sqlite_path: "memory.sqlite".to_string(),
+            embedding: None,
+            host_embedding: Some(HostEmbeddingSettings {
+                provider_id: "   ".to_string(),
             }),
         };
         assert!(config.validate().is_err());

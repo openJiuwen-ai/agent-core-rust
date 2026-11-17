@@ -46,6 +46,19 @@ LongTermMemory memory = LongTermMemory.builder()
         .model(clientJson, requestJson)                    // 抽取模型（可与对话模型不同）
         // .embedding("text-embedding-v3", "https://.../v1", "sk-...", 1024)  // 可选语义检索
         .build();
+
+// 3) 端侧/自管 HTTP embedding 回调（可选，与 embedding(...) 二选一）
+//    回调注册到本 AAR 的 .so；注册表与主线 AAR 互不可见。
+JniEmbeddingProvider.register("my-embedding", 512, requestJson -> {
+    // requestJson: {"texts":["..."],"batch_size":null}
+    // 成功返回 {"embeddings":[[...],...]}，失败返回 {"error":"..."}；回调在阻塞线程执行
+    ...
+});
+LongTermMemory onDevice = LongTermMemory.builder()
+        .sqlitePath("/data/data/<pkg>/files/memory.db")
+        .model(clientJson, requestJson)
+        .hostEmbedding("my-embedding")   // 与 register 的 providerId 一致
+        .build();
 ```
 
 **写入 / 召回 / 管理**（节选，全量见上方 API 文档）：
@@ -81,8 +94,10 @@ memory.close();  // 释放 Java 侧所有权；已装配消费方自持引用不
 **与主线门面的差异**（瘦身决策）：
 - `Builder.model(..)` 接受 JSON 字符串（主线是 `ModelClientConfig`/
   `ModelRequestConfig` 类型——本桥不携带主线的 schema 类，避免并存时撞类）；
-- `hostEmbedding(..)`（宿主回调 embedding，`JniEmbeddingProvider`）不支持——
-  需要宿主回调 embedding 的场景请使用主线 AAR；
+- `hostEmbedding(..)`（宿主回调 embedding）**支持**：注册类为本 AAR 的
+  `com.openjiuwen.memory.JniEmbeddingProvider`，回调协议与主线一致；主线 AAR 的
+  `com.openjiuwen.jni.JniEmbeddingProvider` 注册对本桥不可见（双 AAR App 分别
+  注册，provider id 可复用）；
 - 其余 17 个操作方法与主线 `com.openjiuwen.core.memory.LongTermMemory`
   一一对应、行为一致。
 

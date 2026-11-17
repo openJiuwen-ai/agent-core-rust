@@ -397,9 +397,11 @@ public final class LongTermMemory implements AutoCloseable {
         private String modelClientJson;
         private String modelRequestJson;
         // 本桥恒带 store-net（HTTP embedding 恒可用）；主线 jni crate 的
-        // ANDROID_PROFILE 档位裁剪标记在此不复存在。宿主回调 embedding
-        // （JniEmbeddingProvider）依赖主线 AAR 的 JVM 上行回调基建，本桥不支持。
+        // ANDROID_PROFILE 档位裁剪标记在此不复存在。宿主回调 embedding 用本 AAR 的
+        // com.openjiuwen.memory.JniEmbeddingProvider 注册（主线 AAR 的注册表在另一
+        // 个 .so 里，互不可见），与 embedding(...) 二选一。
         private Map<String, Object> embedding;
+        private String hostEmbeddingProviderId;
         // 宿主接管存储模式（storage(...)）：与 sqlitePath/inMemory 互斥。
         private MemoryStorageAdapter storageAdapter;
         private MemoryStorageOptions storageOptions;
@@ -452,11 +454,25 @@ public final class LongTermMemory implements AutoCloseable {
         }
 
         /**
+         * 使用已注册的宿主 embedding 回调；须先调用
+         * {@link JniEmbeddingProvider#register(String, int, JniEmbeddingProvider.HostEmbeddingCall)}。
+         * 与网络 {@code embedding(...)} 互斥，冲突由原生配置校验拒绝。
+         */
+        public Builder hostEmbedding(String providerId) {
+            if (providerId == null || providerId.isBlank()) {
+                throw new IllegalArgumentException("hostEmbedding requires a non-blank providerId");
+            }
+            hostEmbeddingProviderId = providerId.trim();
+            return this;
+        }
+
+        /**
          * 宿主接管存储模式：所有持久化读写经 {@code adapter} 进入调用方
          * 自己的 SQLite 表（AAR 不建表、不执行宿主 SQL）。
          *
          * <p>与 {@link #sqlitePath(String)} / {@link #inMemory()} 互斥；
-         * 该模式下配置 {@code embedding(...)} 可选（省略即纯变量/消息）。
+         * 该模式下配置 {@code embedding(...)} 或 {@code hostEmbedding(...)}
+         * 可选（省略即纯变量/消息）。
          * 选项的 {@code allowCreateTables} 只控制适配器初始化行为，
          * 见 {@link MemoryStorageOptions}。</p>
          */
@@ -477,6 +493,10 @@ public final class LongTermMemory implements AutoCloseable {
             if (modelClientJson == null || modelRequestJson == null) {
                 throw new IllegalArgumentException("Memory requires an extraction model");
             }
+            if (embedding != null && hostEmbeddingProviderId != null) {
+                throw new IllegalArgumentException(
+                        "embedding(...) cannot be combined with hostEmbedding(...)");
+            }
             if (storageAdapter != null) {
                 // 宿主模式与默认后端互斥：source 不明即拒绝。
                 if (!"sqlite".equals(backend) || sqlitePath != null) {
@@ -486,6 +506,9 @@ public final class LongTermMemory implements AutoCloseable {
                 Map<String, Object> options = new LinkedHashMap<>();
                 options.put("allow_create_tables", storageOptions.allowCreateTables());
                 if (embedding != null) options.put("embedding", embedding);
+                if (hostEmbeddingProviderId != null) {
+                    options.put("host_embedding", hostEmbeddingJson());
+                }
                 Map<String, Object> result = checked(JniLongTermMemory.createWithStorage(
                         modelClientJson, modelRequestJson, GSON.toJson(options), storageAdapter));
                 Object id = result.get("memory_id");
@@ -501,7 +524,16 @@ public final class LongTermMemory implements AutoCloseable {
             config.put("backend", backend);
             if (sqlitePath != null) config.put("sqlite_path", sqlitePath);
             if (embedding != null) config.put("embedding", embedding);
+            if (hostEmbeddingProviderId != null) {
+                config.put("host_embedding", hostEmbeddingJson());
+            }
             return fromJson(modelClientJson, modelRequestJson, GSON.toJson(config));
+        }
+
+        private Map<String, Object> hostEmbeddingJson() {
+            Map<String, Object> host = new LinkedHashMap<>();
+            host.put("provider_id", hostEmbeddingProviderId);
+            return host;
         }
     }
 }
