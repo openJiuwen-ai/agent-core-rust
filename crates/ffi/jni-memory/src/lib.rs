@@ -8,17 +8,29 @@
 //! bridge).
 //!
 //! Compared with the mainline `lib.rs` this one keeps only what the memory
-//! boundary needs: the tokio runtime to `block_on` async engine calls, and the
-//! single method registration. No `JVM_RAW` (no Java→Rust callbacks), no JUL
-//! bridge, no application ClassLoader cache (`register_native_methods` runs on
-//! the Java frame of `JNI_OnLoad`, where `FindClass` already resolves).
+//! boundary needs: the tokio runtime to `block_on` async engine calls, and
+//! the two registration batches. No JUL bridge, no application ClassLoader
+//! cache (`register_native_methods` runs on the Java frame of `JNI_OnLoad`,
+//! where `FindClass` already resolves).
+//!
+//! `JVM_RAW` exists **only** for the host-storage mode
+//! (`com.openjiuwen.memory.MemoryStorageAdapter` 的 Java→Rust 回调需要
+//! 在 worker 线程附着 JVM)；默认 SQLite 模式不触达它。
 
 mod agent_memory;
 mod helpers;
+mod host_storage;
 mod long_term_memory;
+
+use std::sync::atomic::AtomicPtr;
 
 use jni::sys::{jint, JNI_VERSION_1_6};
 use jni::JavaVM;
+
+/// Global JVM raw pointer — stored on `JNI_OnLoad`, read by
+/// [`host_storage::JniHostStorage`] to attach worker threads for adapter
+/// callbacks. AtomicPtr is Send + Sync, safe for cross-thread access.
+pub static JVM_RAW: AtomicPtr<jni::sys::JavaVM> = AtomicPtr::new(std::ptr::null_mut());
 
 // Global tokio runtime for running async memory operations.
 // Java callers expect synchronous return, so we block_on this runtime.
@@ -32,6 +44,9 @@ pub extern "system" fn JNI_OnLoad(
     vm_ptr: *mut jni::sys::JavaVM,
     _reserved: *mut std::ffi::c_void,
 ) -> jint {
+    // 宿主模式回调需要 JVM 指针：先存再构造 env（主线同款顺序）。
+    JVM_RAW.store(vm_ptr, std::sync::atomic::Ordering::SeqCst);
+
     let vm = unsafe { JavaVM::from_raw(vm_ptr) }
         .expect("Failed to create JavaVM from raw pointer in JNI_OnLoad");
 
@@ -40,5 +55,6 @@ pub extern "system" fn JNI_OnLoad(
         .expect("Failed to get JNIEnv from JavaVM in JNI_OnLoad");
 
     long_term_memory::register_long_term_memory_methods(&mut env);
+    host_storage::register_host_storage_methods(&mut env);
     JNI_VERSION_1_6
 }

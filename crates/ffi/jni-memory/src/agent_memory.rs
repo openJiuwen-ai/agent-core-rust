@@ -38,11 +38,11 @@ fn default_backend() -> String {
 
 #[derive(Deserialize)]
 pub(crate) struct EmbeddingSettings {
-    model_name: String,
-    base_url: String,
+    pub(crate) model_name: String,
+    pub(crate) base_url: String,
     #[serde(default)]
-    api_key: Option<String>,
-    dimension: i64,
+    pub(crate) api_key: Option<String>,
+    pub(crate) dimension: i64,
 }
 
 #[derive(Deserialize)]

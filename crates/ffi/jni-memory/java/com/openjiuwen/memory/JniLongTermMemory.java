@@ -11,6 +11,10 @@ public final class JniLongTermMemory {
     /** 根据模型和后端 JSON 配置创建长期记忆句柄。 */
     public static native String create(String modelClientJson, String modelRequestJson, String memoryJson);
 
+    /** 宿主接管存储模式：以调用方适配器与选项创建长期记忆句柄。 */
+    public static native String createWithStorage(String modelClientJson, String modelRequestJson,
+            String optionsJson, MemoryStorageAdapter adapter);
+
     /** 查询指定用户与 scope 的记忆、变量及总数。 */
     public static native String search(String memoryId, String query, String userId, String scopeId, int limit);
 
