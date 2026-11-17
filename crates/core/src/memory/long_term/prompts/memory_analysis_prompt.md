@@ -43,15 +43,9 @@
 2. 只要信息中包含任何可能对未来对话有帮助的信息，就应当进行分类，避免遗漏需要记忆的信息。
 3. 对话中可能存在多个参与用户，需要综合所有参与者的信息进行判断。
 4. 最终的输出必须是**纯净的，可直接解析的JSON对象**，不要有任何额外的解释性文字。
-5. 保留Markdown格式```json``` 代码块标记。
-6. 根据你的分析，填充以下JSON结构，不要修改JSON结构，确保所有字段有值(即使为空也用空字符串或空列表填充)。
-```json
-{
-  "has_key_information": true,
-  "variables": {{variables_output_template}},
-  "summary": ""
-}
-```
+5. 直接输出JSON文本，不要输出Markdown代码块标记、不要换行、不要缩进。
+6. 根据你的分析，填充以下JSON结构，不要修改JSON结构，确保所有字段有值(即使为空也用空字符串或空列表填充)：
+{"has_key_information": true, "variables": {{variables_output_template}}, "summary": ""}
 如果【当前信息】与【历史信息】有关联，可参考如下【历史信息】：
 ## 历史信息
 {{history}}
