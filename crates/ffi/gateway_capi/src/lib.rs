@@ -1,11 +1,14 @@
 //! gateway WeChat channel → C ABI（方案：gateway_capi.md §一~§十）。
 //!
-//! 16 个入口只封微信 channel；cron / feishu / TaskService / `send` / `deliver` /
+//! 入口只封微信 channel；cron / feishu / TaskService / `send` / `deliver` /
 //! `send_one` / prompt 拼接 / store 快照一条都不封（§四红线）。
+//!
+//! 在原 16 个入口之上追加第 17 个 `openjiuwen_gateway_wechat_logout`：
+//! 清除本地登录态与授权绑定，回到首次接入（扫码 + 配对）流程。
 //!
 //! 入口语义与坑（详见 capi_include/openjiuwen_gateway/gateway_wechat.h 注释）：
 //! - 登录 / 配对 / 入站三者互斥（receive_guard）：Running 状态下 login_wait /
-//!   pair_wait 返回 STATUS_CONFLICT，必须 stop → 登录 → start。
+//!   pair_wait / logout 返回 STATUS_CONFLICT，必须 stop → 登录/登出 → start。
 //! - start 最长阻塞 poll_timeout+10s，timeout_ms=0 为异步模式。
 //! - fail_inbound 的 needs_review=true 会永久堵死该会话，微信场景恒传 0。
 //!
@@ -56,6 +59,32 @@ fn guard<F: FnOnce() -> i32>(error: *mut OpenJiuwenError, f: F) -> i32 {
     catch_unwind(AssertUnwindSafe(f)).unwrap_or_else(|_| {
         map_error(error, STATUS_INTERNAL_ERROR, "panic inside gateway_capi")
     })
+}
+
+/* ────────────────── OHOS musl 缺失的 unwinder 钩子 ────────────────── */
+//
+// Rust 的 cdylib 会静态链入 libunwind，并生成 `.init_array` 构造器去调用
+// `__register_frame_info` / `__deregister_frame_info` 注册 .eh_frame。
+// OHOS 的 musl 不导出这两个符号（eglibc/glibc 才有），于是形成一个未定义引用：
+//
+//   relocating failed: symbol not found. dso=libopenjiuwen_gateway_capi.so
+//   s=__register_frame_info
+//   dlopen ... failed: Error relocating ...: __register_frame_info: symbol not found
+//
+// 后果是 SA 的 dlopen 直接失败，SA 起不来。
+//
+// 早先的 workaround 是链接期加 `-Wl,--undefined=__register_frame_info`，那是错的：
+// 它只是把符号保住成「未定义」，运行时照样重定位失败（甚至更容易踩到跳零 GOT）。
+//
+// 正确做法是**由本库自己提供 no-op 定义**：符号变成已定义，重定位立即成功。
+// 之所以可以安全地什么都不做，是因为构建时用 `panic=abort` —— 没有 unwind 需求，
+// .eh_frame 只对回溯/异常有用，注册与否不影响运行。
+#[no_mangle]
+pub extern "C" fn __register_frame_info(_begin: *const u8, _ob: *mut u8) {}
+
+#[no_mangle]
+pub extern "C" fn __deregister_frame_info(_begin: *const u8) -> *mut u8 {
+    core::ptr::null_mut()
 }
 
 fn instance_or_err<'a>(
@@ -595,6 +624,37 @@ pub unsafe extern "C" fn openjiuwen_gateway_wechat_bindings(
                 Ok(()) => STATUS_OK,
                 Err(e) => map_error(error, STATUS_INTERNAL_ERROR, e),
             },
+            Err(e) => map_gateway_error(error, e),
+        }
+    })
+}
+
+/* ────────────────────────── 登出 / 解除授权 ────────────────────────── */
+
+/// 清除本地登录态与全部授权绑定，回到首次接入（扫码 + 配对）流程。
+///
+/// 语义：
+/// - 只改本地 `session.json`：不通知微信服务端，旧 bot token 留在服务端自然过期。
+/// - 与登录 / 配对 / 入站三者互斥（gateway 内部 `receive_guard`），因此调用前
+///   必须先 `stop`；Running 状态下返回 `STATUS_CONFLICT(-7)`。
+/// - 同时清掉游标 / context 凭据 / 去重历史 / 投递进度，避免新账号继承旧账号的
+///   偏移量与配额。
+/// - 成功后 `status` 变为 `logged_out`，`bindings` 为空。
+///
+/// # Safety
+/// `handle` 必须来自 `create` 且未被 destroy。
+#[no_mangle]
+pub unsafe extern "C" fn openjiuwen_gateway_wechat_logout(
+    handle: *mut OpenJiuwenWechat,
+    error: *mut OpenJiuwenError,
+) -> i32 {
+    guard(error, || {
+        unsafe { clear_error(error) };
+        let Some(instance) = instance_or_err(handle, error) else {
+            return STATUS_INVALID_ARGUMENT;
+        };
+        match instance.adapter.logout() {
+            Ok(()) => STATUS_OK,
             Err(e) => map_gateway_error(error, e),
         }
     })

@@ -4,12 +4,13 @@
  * ⚠️ 本头文件与 crates/ffi/gateway_capi（Rust）一一对应；abi 结构体与
  * openjiuwen-capi 的 abi.rs 保持字节一致，可与 libopenjiuwen_capi 同链接。
  *
- * 16 个入口只覆盖「微信输入命令操控 Agent」链路（cron / feishu / TaskService
- * 均不封）。关键约束（违者会导致会话堵死或线程占死）：
+ * 入口覆盖「微信输入命令操控 Agent」链路（cron / feishu / TaskService 均不封），
+ * 另有 logout 供「断开连接、换绑新用户」使用。关键约束（违者会导致会话堵死或
+ * 线程占死）：
  *
  *  1. 登录 / 配对 / 入站三者互斥（内部 receive_guard）。Running 状态下调
- *     login_wait / pair_wait 返回 STATUS_CONFLICT(-7)。登录失效流程必须
- *     stop → login_begin/wait → start。
+ *     login_wait / pair_wait / logout 返回 STATUS_CONFLICT(-7)。登录失效与
+ *     登出流程必须 stop → login_begin/wait 或 logout → start。
  *  2. start 最长阻塞 poll_timeout+10 s（ready 在首次长轮询成功后才发信号）。
  *     必须 timeout_ms = 0 异步启动，然后轮询 status；异步失败原因在
  *     status.lastError。
@@ -156,6 +157,18 @@ void openjiuwen_gateway_wechat_pair_free(OpenJiuwenWechatPairing *pairing);
 /* ── 已授权用户：out = {"wxid":"owner", ...} ─────────────────────── */
 int32_t openjiuwen_gateway_wechat_bindings(OpenJiuwenWechat *handle,
                                            OJ_GW_OwnedJson *out, OJ_GW_Error *error);
+
+/* ── 登出 / 解除授权 ────────────────────────────────────────────── */
+/* 清除本地保存的账号（token / bot_id / base_url）与全部授权绑定，
+ * 回到首次接入流程（login_begin → pair_begin）。成功后：
+ *   - status 变为 "logged_out"，bindings 变为空；
+ *   - 游标 / context 凭据 / 去重历史 / 投递进度一并清空，
+ *     避免新绑定的账号继承上一账号的偏移量与配额。
+ * 只改本地状态文件，不通知微信服务端（旧 token 由服务端自然过期）。
+ * 与登录 / 配对 / 入站互斥：Running 状态下返回 STATUS_CONFLICT(-7)，
+ * 必须先 stop。未登录时调用是幂等的（仍返回 STATUS_OK）。 */
+int32_t openjiuwen_gateway_wechat_logout(OpenJiuwenWechat *handle,
+                                         OJ_GW_Error *error);
 
 /* ── 入站工作 ────────────────────────────────────────────────────── */
 /* out: [{"workId":"...","conversationId":"wxid","owner":"...","prompt":"...",

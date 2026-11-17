@@ -1,9 +1,11 @@
 # openjiuwen-gateway-capi
 
 把 `openjiuwen-gateway` 的**微信 channel** 能力封装成 C ABI，供鸿蒙 SA
-（`tvservice_oh61lts`）调用。只封 16 个入口（见
-`capi_include/openjiuwen_gateway/gateway_wechat.h`）；cron、feishu、
-TaskService、`send`/`deliver`/`send_one`、prompt 拼接、store 快照一律不封。
+（`tvservice_oh61lts`）调用。入口定义见
+`capi_include/openjiuwen_gateway/gateway_wechat.h`：原 16 个链路入口之外追加
+第 17 个 `openjiuwen_gateway_wechat_logout`（清除本地登录态与授权绑定，供
+「断开连接、换绑新用户」使用）；cron、feishu、TaskService、
+`send`/`deliver`/`send_one`、prompt 拼接、store 快照一律不封。
 
 方案文档：`gateway_capi.md`（§一~§十）。
 
