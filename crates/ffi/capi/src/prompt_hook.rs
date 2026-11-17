@@ -269,7 +269,7 @@ impl AgentRail for PromptHookRail {
         200
     }
 
-    async fn before_model_call(&self, ctx: &AgentCallbackContext<'_>) {
+    async fn before_model_call(&self, ctx: &mut AgentCallbackContext<'_>) {
         if ctx.inputs.is_null() {
             return;
         }
@@ -455,7 +455,7 @@ mod tests {
             openjiuwen_core::duplexagent::schema::react_round_context::bind_task_scope(
                 Some(format!("prompt-hook-test-{scope_id}")),
                 async {
-                    rail.before_model_call(&ctx).await;
+                    rail.before_model_call(&mut ctx).await;
                     // `apply_pending_inputs` is what the callback manager runs
                     // right after the rail returns; reproduce it here to
                     // observe the effect.

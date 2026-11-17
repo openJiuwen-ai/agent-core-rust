@@ -116,7 +116,7 @@ impl AgentRail for ProviderHistorySanitizeRail {
         12
     }
 
-    async fn before_model_call(&self, ctx: &AgentCallbackContext<'_>) {
+    async fn before_model_call(&self, ctx: &mut AgentCallbackContext<'_>) {
         let messages = match ctx.inputs.get("messages") {
             Some(Value::Array(arr)) if !arr.is_empty() => arr.clone(),
             _ => return,

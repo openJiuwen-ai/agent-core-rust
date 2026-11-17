@@ -456,19 +456,19 @@ impl AgentRail for JniCallbackRail {
         self.priority
     }
 
-    async fn before_tool_call(&self, ctx: &AgentCallbackContext<'_>) {
+    async fn before_tool_call(&self, ctx: &mut AgentCallbackContext<'_>) {
         if self.event == AgentCallbackEvent::BeforeToolCall {
             let _ = self.dispatch(ctx);
         }
     }
 
-    async fn after_tool_call(&self, ctx: &AgentCallbackContext<'_>) {
+    async fn after_tool_call(&self, ctx: &mut AgentCallbackContext<'_>) {
         if self.event == AgentCallbackEvent::AfterToolCall {
             let _ = self.dispatch(ctx);
         }
     }
 
-    async fn on_tool_exception(&self, ctx: &AgentCallbackContext<'_>) {
+    async fn on_tool_exception(&self, ctx: &mut AgentCallbackContext<'_>) {
         if self.event == AgentCallbackEvent::OnToolException {
             let _ = self.dispatch(ctx);
         }
@@ -479,31 +479,31 @@ impl AgentRail for JniCallbackRail {
     // model/invoke event would be silently dropped (the trait default is a
     // no-op). Each mirrors the tool hooks: dispatch only when this rail was
     // registered for the matching event.
-    async fn before_model_call(&self, ctx: &AgentCallbackContext<'_>) {
+    async fn before_model_call(&self, ctx: &mut AgentCallbackContext<'_>) {
         if self.event == AgentCallbackEvent::BeforeModelCall {
             let _ = self.dispatch(ctx);
         }
     }
 
-    async fn after_model_call(&self, ctx: &AgentCallbackContext<'_>) {
+    async fn after_model_call(&self, ctx: &mut AgentCallbackContext<'_>) {
         if self.event == AgentCallbackEvent::AfterModelCall {
             let _ = self.dispatch(ctx);
         }
     }
 
-    async fn on_model_exception(&self, ctx: &AgentCallbackContext<'_>) {
+    async fn on_model_exception(&self, ctx: &mut AgentCallbackContext<'_>) {
         if self.event == AgentCallbackEvent::OnModelException {
             let _ = self.dispatch(ctx);
         }
     }
 
-    async fn before_invoke(&self, ctx: &AgentCallbackContext<'_>) {
+    async fn before_invoke(&self, ctx: &mut AgentCallbackContext<'_>) {
         if self.event == AgentCallbackEvent::BeforeInvoke {
             let _ = self.dispatch(ctx);
         }
     }
 
-    async fn after_invoke(&self, ctx: &AgentCallbackContext<'_>) {
+    async fn after_invoke(&self, ctx: &mut AgentCallbackContext<'_>) {
         if self.event == AgentCallbackEvent::AfterInvoke {
             let _ = self.dispatch(ctx);
         }

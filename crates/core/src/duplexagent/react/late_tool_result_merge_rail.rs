@@ -273,7 +273,7 @@ impl AgentRail for LateToolResultMergeRail {
         10
     }
 
-    async fn before_model_call(&self, ctx: &AgentCallbackContext<'_>) {
+    async fn before_model_call(&self, ctx: &mut AgentCallbackContext<'_>) {
         // 工具已完成后的下一次模型调用才关闭窗口，避免生成初版回答再补调模型。
         let mut pending_hint = String::new();
         if let Some(session) = ctx.session.and_then(|s| s.as_agent_session_api()) {
@@ -1310,7 +1310,7 @@ mod tests {
             serde_json::from_value::<Vec<BaseMessage>>(message_values.clone())
                 .expect("live messages"),
         );
-        let ctx = AgentCallbackContext {
+        let mut ctx = AgentCallbackContext {
             inputs: json!({"messages": message_values}),
             session: Some(&session),
             context: Some(&live),
@@ -1321,7 +1321,7 @@ mod tests {
         // drain each other's writeback.
         let task_id = format!("rail-task-{}", uuid::Uuid::new_v4());
         let written = crate::common::llm_task_scope::bind_scope(Some(task_id), async {
-            rail.before_model_call(&ctx).await;
+            rail.before_model_call(&mut ctx).await;
             let written = crate::agent_base::rail_writeback::take_context_messages();
             // Drain the sibling inputs writeback so it cannot leak into another
             // test on this thread.
@@ -1396,7 +1396,7 @@ mod tests {
             serde_json::from_value::<Vec<BaseMessage>>(live_values.clone())
                 .expect("live messages"),
         );
-        let ctx = AgentCallbackContext {
+        let mut ctx = AgentCallbackContext {
             inputs: json!({"messages": live_values}),
             session: Some(&session),
             context: Some(&live),
@@ -1404,7 +1404,7 @@ mod tests {
         };
         let task_id = format!("rail-engine-task-{}", uuid::Uuid::new_v4());
         let written = crate::common::llm_task_scope::bind_scope(Some(task_id), async {
-            rail.before_model_call(&ctx).await;
+            rail.before_model_call(&mut ctx).await;
             let written = crate::agent_base::rail_writeback::take_context_messages();
             let mut drain = AgentCallbackContext::default();
             crate::agent_base::rail_writeback::apply_pending_inputs(&mut drain);
@@ -1453,13 +1453,13 @@ mod tests {
             live.set_messages(
                 serde_json::from_value::<Vec<BaseMessage>>(first.clone()).expect("live"),
             );
-            let ctx = AgentCallbackContext {
+            let mut ctx = AgentCallbackContext {
                 inputs: json!({"messages": first}),
                 session: Some(&session),
                 context: Some(&live),
                 ..AgentCallbackContext::default()
             };
-            rail.before_model_call(&ctx).await;
+            rail.before_model_call(&mut ctx).await;
             let mut drain = AgentCallbackContext::default();
             crate::agent_base::rail_writeback::apply_pending_inputs(&mut drain);
             let _ = crate::agent_base::rail_writeback::take_context_messages();
@@ -1482,13 +1482,13 @@ mod tests {
             live2.set_messages(
                 serde_json::from_value::<Vec<BaseMessage>>(second.clone()).expect("live2"),
             );
-            let ctx2 = AgentCallbackContext {
+            let mut ctx2 = AgentCallbackContext {
                 inputs: json!({"messages": second}),
                 session: Some(&session),
                 context: Some(&live2),
                 ..AgentCallbackContext::default()
             };
-            rail.before_model_call(&ctx2).await;
+            rail.before_model_call(&mut ctx2).await;
             let written =
                 crate::agent_base::rail_writeback::take_context_messages().expect("writeback");
             let messages = written.as_array().expect("array");
@@ -1656,10 +1656,10 @@ mod tests {
         };
         crate::common::llm_task_scope::bind_scope(Some(sid.clone()), async {
             ctx.extra.insert("llm_iteration".into(), json!(1));
-            rail.before_model_call(&ctx).await;
+            rail.before_model_call(&mut ctx).await;
             assert_eq!(window::owner(&sid).as_deref(), Some("U2"));
             ctx.extra.insert("llm_iteration".into(), json!(2));
-            rail.before_model_call(&ctx).await;
+            rail.before_model_call(&mut ctx).await;
             crate::agent_base::rail_writeback::apply_pending_inputs(&mut ctx);
             let rows = ctx.inputs["messages"].as_array().unwrap();
             assert!(rows

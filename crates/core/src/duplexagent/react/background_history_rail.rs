@@ -141,7 +141,7 @@ impl AgentRail for BackgroundHistoryRail {
         12
     }
 
-    async fn before_model_call(&self, ctx: &AgentCallbackContext<'_>) {
+    async fn before_model_call(&self, ctx: &mut AgentCallbackContext<'_>) {
         if !rrc::is_background_completion_round() || self.mode == BackgroundHistoryMode::Isolated {
             return;
         }

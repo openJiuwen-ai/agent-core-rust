@@ -1388,19 +1388,19 @@ mod tests {
         }
         #[async_trait]
         impl AgentRail for RecordingRail {
-            async fn before_invoke(&self, _ctx: &AgentCallbackContext<'_>) {
+            async fn before_invoke(&self, _ctx: &mut AgentCallbackContext<'_>) {
                 self.events
                     .lock()
                     .unwrap()
                     .push(AgentCallbackEvent::BeforeInvoke);
             }
-            async fn before_model_call(&self, _ctx: &AgentCallbackContext<'_>) {
+            async fn before_model_call(&self, _ctx: &mut AgentCallbackContext<'_>) {
                 self.events
                     .lock()
                     .unwrap()
                     .push(AgentCallbackEvent::BeforeModelCall);
             }
-            async fn after_model_call(&self, _ctx: &AgentCallbackContext<'_>) {
+            async fn after_model_call(&self, _ctx: &mut AgentCallbackContext<'_>) {
                 self.events
                     .lock()
                     .unwrap()
@@ -1463,19 +1463,19 @@ mod tests {
         }
         #[async_trait]
         impl AgentRail for RecordingRail {
-            async fn before_tool_call(&self, _ctx: &AgentCallbackContext<'_>) {
+            async fn before_tool_call(&self, _ctx: &mut AgentCallbackContext<'_>) {
                 self.events
                     .lock()
                     .unwrap()
                     .push(AgentCallbackEvent::BeforeToolCall);
             }
-            async fn after_tool_call(&self, _ctx: &AgentCallbackContext<'_>) {
+            async fn after_tool_call(&self, _ctx: &mut AgentCallbackContext<'_>) {
                 self.events
                     .lock()
                     .unwrap()
                     .push(AgentCallbackEvent::AfterToolCall);
             }
-            async fn after_invoke(&self, _ctx: &AgentCallbackContext<'_>) {
+            async fn after_invoke(&self, _ctx: &mut AgentCallbackContext<'_>) {
                 self.events
                     .lock()
                     .unwrap()

@@ -83,15 +83,15 @@ pub trait AgentRail: Send + Sync {
         Ok(())
     }
 
-    async fn before_invoke(&self, _ctx: &AgentCallbackContext<'_>) {}
-    async fn after_invoke(&self, _ctx: &AgentCallbackContext<'_>) {}
-    async fn before_model_call(&self, _ctx: &AgentCallbackContext<'_>) {}
-    async fn after_model_call(&self, _ctx: &AgentCallbackContext<'_>) {}
-    async fn on_model_exception(&self, _ctx: &AgentCallbackContext<'_>) {}
-    async fn before_tool_call(&self, _ctx: &AgentCallbackContext<'_>) {}
-    async fn after_tool_call(&self, _ctx: &AgentCallbackContext<'_>) {}
-    async fn on_tool_exception(&self, _ctx: &AgentCallbackContext<'_>) {}
-    async fn on_invoke_completed(&self, _ctx: &AgentCallbackContext<'_>) {}
+    async fn before_invoke(&self, _ctx: &mut AgentCallbackContext<'_>) {}
+    async fn after_invoke(&self, _ctx: &mut AgentCallbackContext<'_>) {}
+    async fn before_model_call(&self, _ctx: &mut AgentCallbackContext<'_>) {}
+    async fn after_model_call(&self, _ctx: &mut AgentCallbackContext<'_>) {}
+    async fn on_model_exception(&self, _ctx: &mut AgentCallbackContext<'_>) {}
+    async fn before_tool_call(&self, _ctx: &mut AgentCallbackContext<'_>) {}
+    async fn after_tool_call(&self, _ctx: &mut AgentCallbackContext<'_>) {}
+    async fn on_tool_exception(&self, _ctx: &mut AgentCallbackContext<'_>) {}
+    async fn on_invoke_completed(&self, _ctx: &mut AgentCallbackContext<'_>) {}
 }
 
 /// Dispatch a callback event to the matching rail hook.
@@ -103,7 +103,7 @@ pub trait AgentRail: Send + Sync {
 pub async fn fire_rail_event<R: AgentRail + ?Sized>(
     rail: &R,
     event: AgentCallbackEvent,
-    ctx: &AgentCallbackContext<'_>,
+    ctx: &mut AgentCallbackContext<'_>,
 ) {
     match event {
         AgentCallbackEvent::BeforeInvoke => rail.before_invoke(ctx).await,

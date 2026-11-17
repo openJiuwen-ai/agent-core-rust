@@ -22,7 +22,7 @@ impl AgentRail for RecordingRail {
     fn priority(&self) -> i32 {
         self.priority
     }
-    async fn before_tool_call(&self, _ctx: &AgentCallbackContext<'_>) {
+    async fn before_tool_call(&self, _ctx: &mut AgentCallbackContext<'_>) {
         self.events
             .lock()
             .unwrap()

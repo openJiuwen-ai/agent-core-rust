@@ -44,7 +44,7 @@ impl Default for TaskScopedModelFilterRail {
 
 #[async_trait]
 impl AgentRail for TaskScopedModelFilterRail {
-    async fn before_model_call(&self, ctx: &AgentCallbackContext<'_>) {
+    async fn before_model_call(&self, ctx: &mut AgentCallbackContext<'_>) {
         let task_id = match resolve_task_ref(ctx) {
             Some(id) => id,
             None => return,
@@ -173,7 +173,7 @@ mod tests {
 
     #[test]
     fn resolve_task_ref_reads_extra() {
-        let ctx = ctx_with(Some("t1"), vec![]);
+        let mut ctx = ctx_with(Some("t1"), vec![]);
         assert_eq!(resolve_task_ref(&ctx), Some("t1".to_string()));
         let ctx2 = ctx_with(None, vec![]);
         assert_eq!(resolve_task_ref(&ctx2), None);
@@ -247,11 +247,11 @@ mod tests {
     #[tokio::test]
     async fn before_model_call_no_task_ref_is_noop() {
         let rail = TaskScopedModelFilterRail::new();
-        let ctx = ctx_with(
+        let mut ctx = ctx_with(
             None,
             vec![serde_json::to_value(base("user", "x", true, None)).unwrap()],
         );
-        rail.before_model_call(&ctx).await;
+        rail.before_model_call(&mut ctx).await;
         // messages unchanged (no panic, no mutation)
         assert_eq!(ctx.inputs["messages"].as_array().unwrap().len(), 1);
     }
@@ -259,8 +259,8 @@ mod tests {
     #[tokio::test]
     async fn before_model_call_no_messages_is_noop() {
         let rail = TaskScopedModelFilterRail::new();
-        let ctx = ctx_with(Some("t1"), vec![]);
-        rail.before_model_call(&ctx).await;
+        let mut ctx = ctx_with(Some("t1"), vec![]);
+        rail.before_model_call(&mut ctx).await;
     }
 
     #[tokio::test]
@@ -272,8 +272,8 @@ mod tests {
             serde_json::to_value(base("user", "other-scratch", true, Some("t2"))).unwrap(),
             serde_json::to_value(base("user", "committed", false, None)).unwrap(),
         ];
-        let ctx = ctx_with(Some("t1"), messages);
-        rail.before_model_call(&ctx).await;
+        let mut ctx = ctx_with(Some("t1"), messages);
+        rail.before_model_call(&mut ctx).await;
         // The rail computes the filter; given the immutable-hook signature it
         // does not mutate ctx.inputs (see module doc). This test guards the
         // computation path against panics and ensures the visibility logic

@@ -248,11 +248,11 @@ impl AgentRail for MemoryRail {
         }
     }
 
-    async fn before_invoke(&self, _ctx: &AgentCallbackContext<'_>) {
+    async fn before_invoke(&self, _ctx: &mut AgentCallbackContext<'_>) {
         self.ensure_initialized().await;
     }
 
-    async fn before_model_call(&self, ctx: &AgentCallbackContext<'_>) {
+    async fn before_model_call(&self, ctx: &mut AgentCallbackContext<'_>) {
         if !self.initialized.load(Ordering::Acquire) {
             return;
         }
@@ -262,7 +262,7 @@ impl AgentRail for MemoryRail {
         crate::agent_base::rail_writeback::stash_inputs(local.inputs);
     }
 
-    async fn after_invoke(&self, ctx: &AgentCallbackContext<'_>) {
+    async fn after_invoke(&self, ctx: &mut AgentCallbackContext<'_>) {
         if self.initialized.load(Ordering::Acquire) {
             self.sync_after_invoke(ctx).await;
         }
@@ -366,7 +366,7 @@ mod tests {
         let rail = MemoryRail::with_identity(provider.clone(), "user-1", "scope-1", "session-1");
         let mut ctx = AgentCallbackContext::new();
 
-        rail.before_invoke(&ctx).await;
+        rail.before_invoke(&mut ctx).await;
         let tools = rail.tools();
         assert!(tools
             .iter()
@@ -395,7 +395,7 @@ mod tests {
             response: None,
         })
         .unwrap();
-        rail.before_model_call(&ctx).await;
+        rail.before_model_call(&mut ctx).await;
         crate::agent_base::rail_writeback::apply_pending_inputs(&mut ctx);
         assert!(ctx.inputs["messages"]
             .as_array()
@@ -416,7 +416,7 @@ mod tests {
             result: Some(json!({"output": "I will use Rust examples."})),
         })
         .unwrap();
-        rail.after_invoke(&ctx).await;
+        rail.after_invoke(&mut ctx).await;
 
         assert!(provider
             .prefetch("Rust examples", &ProviderCallContext::new())

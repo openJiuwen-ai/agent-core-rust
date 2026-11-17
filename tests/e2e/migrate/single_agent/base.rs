@@ -37,7 +37,7 @@ impl AgentRail for ToolRail {
     fn tools(&self) -> Vec<ToolCard> {
         vec![ToolCard::new("rail_tool", "rail_tool", "A rail tool")]
     }
-    async fn before_invoke(&self, _ctx: &AgentCallbackContext<'_>) {}
+    async fn before_invoke(&self, _ctx: &mut AgentCallbackContext<'_>) {}
 }
 
 /// 记录事件的独立回调。
@@ -100,10 +100,10 @@ async fn register_rail_dispatches_hooks() {
     }
     #[async_trait]
     impl AgentRail for RecordingHooks {
-        async fn before_invoke(&self, _ctx: &AgentCallbackContext<'_>) {
+        async fn before_invoke(&self, _ctx: &mut AgentCallbackContext<'_>) {
             self.events.lock().unwrap().push(AgentCallbackEvent::BeforeInvoke);
         }
-        async fn after_model_call(&self, _ctx: &AgentCallbackContext<'_>) {
+        async fn after_model_call(&self, _ctx: &mut AgentCallbackContext<'_>) {
             self.events.lock().unwrap().push(AgentCallbackEvent::AfterModelCall);
         }
     }
