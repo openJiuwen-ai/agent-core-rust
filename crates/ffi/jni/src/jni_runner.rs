@@ -327,7 +327,15 @@ pub extern "system" fn runner_native_run_agent(
         let result = crate::TOKIO_RUNTIME.block_on(async {
             let mut agent = arc.lock().await;
             let mut session = create_agent_session(session_id.as_deref(), Some(&agent_id));
-            agent.react_loop_invoke(&mut session, &query).await
+            // BeforeInvoke 钩子（如跨 .so 记忆 rail）从 query_payload 取
+            // user_id：缺了它召回守卫会静默跳过，注入凭空消失。与 stream
+            // 路径（react_agent.rs 的 native_stream/native_stream_cb）一致
+            // 地透传完整 inputs，而不是只传 query 字符串。
+            let mut invocation = openjiuwen_core::agents::rail::InvocationContext::default();
+            invocation.query_payload = Some(inputs_value.clone());
+            agent
+                .react_loop_invoke_with_context(&mut session, &query, invocation)
+                .await
         });
         return jni_result_or_error(&mut env, result);
     }
@@ -392,9 +400,15 @@ pub extern "system" fn runner_native_run_agent_streaming(
             });
             let q = query.clone();
             let arc_clone = arc.clone();
+            // 与上面的 invoke 分支同理：BeforeInvoke 钩子从 query_payload 取
+            // user_id 等调用方元数据，流式路径同样必须透传完整 inputs。
+            let mut invocation = openjiuwen_core::agents::rail::InvocationContext::default();
+            invocation.query_payload = Some(inputs_value.clone());
             let agent_task = tokio::spawn(async move {
                 let mut agent = arc_clone.lock().await;
-                let _ = agent.react_loop_stream(&mut session, &q).await;
+                let _ = agent
+                    .react_loop_stream_with_context(&mut session, &q, invocation)
+                    .await;
             });
             use futures::StreamExt;
             let chunks: Vec<serde_json::Value> = tokio_stream::wrappers::ReceiverStream::new(rx)
