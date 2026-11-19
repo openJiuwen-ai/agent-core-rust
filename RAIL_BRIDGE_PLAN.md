@@ -208,3 +208,111 @@ react.registerRail(rail);
 // ... react.invoke(...)
 react.waitForRails();   // 等价旧 waitForMemory，异步抽取落库
 ```
+
+## 9. 实施进度记录（2026-11-19 完成）
+
+> 本章为实施完成记录：保留「双 tokio」根因知识与修正设计要点（代码模块文档
+> 亦有同款说明），中断现场记录已压缩为完成态。
+
+### 9.1 已提交（feat/rail-arc-bridge）
+
+| commit | 内容 | 验证 |
+|---|---|---|
+| `8ce1f130` | docs: 方案文档 + 第 4 节决策定稿（4 个决策点全部定案，见第 4 节） | — |
+| `d9597afc` | feat(ffi): 两 ffi crate 同构 build.rs 构建指纹（sha256 → `OPENJIUWEN_CORE_BUILD_ID`；刻意不含 feature 集合） | cargo check 通过 |
+| `ae03c86f` | feat(jni-memory): `engineInfo(id)` JNI 导出——借用侧表幂等记账 + destroy 释放 + Java `nativeEngineInfo()` | cargo test 32/32；mvn compile |
+| `5e89a972` | feat(jni): `attachWithEnginePtr` JNI（三道闸：解析快照→指纹比对→adopt 守恒归还）+ Java 反射重载 | cargo test 94/94；cockipt_device 档编译验证 |
+| `1a4cfd48` | feat(core): 归属运行时钉扎代理——跨 .so 双 tokio 的模型/embedding 调用归位（含 jni-memory 三处创建点接线） | 见 9.5 |
+| `b5f04b81` | fix(jni): Runner invoke/streaming 入口透传 query_payload（E2E 暴露的既有缺口：不传则记忆 rail 召回守卫静默失效） | 见 9.5 |
+| `d8a514a7` | test(jni): 跨 .so 桥桌面端到端回归（双 native 库真实装配）+ rail 注入元数据单测 | 见 9.5 |
+
+### 9.2 根因存档：双 tokio TLS 互不可见（方案盲点，实施中发现）
+
+**根因**：memory AAR 与 core AAR 各自静态链接一份 openjiuwen-core，各内嵌一份
+tokio。tokio 的"当前运行时"上下文存于 tokio 自身的 thread-local，两份副本互
+不可见。跨 .so Arc 桥把引擎交给 core AAR 的 rail 后，rail 用自己的 runtime poll
+引擎的异步方法；引擎内部网络调用（reqwest → tokio time / `Handle::current`）
+走的是 memory AAR 那份 tokio，在 core 的 runtime 线程上查不到任何上下文 →
+`Handle::current` 直接 panic。且该 panic 跨 .so 传播时属于 foreign exception，
+任何 `catch_unwind` 都接不住（Windows 两份 std/panic_unwind 互不相认），进程
+直接 abort（exit 0xC0000409）。桌面 E2E 的崩溃点在 `waitForRails()`（异步写
+路径 schedule_write → add_messages_full → LLM 抽取 → reqwest），invoke 的
+召回+注入路径（同步 store 实现）不崩——bisect 诊断证据见 wip 7566f8c1 时期的
+`bridge-stages.log` 探针。Android 真机上 host model 回调（`spawn_blocking`）
+与 HTTP embedding 同样依赖归属 tokio 上下文，**任何平台都须钉扎**。
+
+**附带发现**：构建指纹机制在收尾时得到一次正面验证——改 core 源码后只重建
+memory .dll 时，桥因两侧 `OPENJIUWEN_CORE_BUILD_ID` 不一致拒绝装配并给出
+明确错误（"rebuild both AARs from the same commit"），无 UB。
+
+### 9.3 修正设计 A2：归属运行时钉扎（runtime-pinned，已实施）
+
+引擎创建时（正处于 memory .so 自己的 `block_on` 上下文内）把 `Model` 的底层
+客户端与 embedding 包成钉扎代理：每次异步调用先 `Handle::spawn` 回**归属
+运行时**（基于句柄派发，不依赖 thread-local），调用方拿 `JoinHandle` 再 await
+（其 poll 不依赖任何运行时上下文）；流式接口改为 mpsc 泵；归属侧任务 panic 以
+`JoinError` 归一为 `BaseError`，不再跨 .so 裸抛。
+
+落点：
+- `crates/core/src/models/model_clients/runtime_pinned.rs`——`RuntimePinnedModelClient`
+- `crates/core/src/models/model.rs`——`Model::map_client` + `pin_client_to_current_runtime`
+- `crates/core/src/store/embedding/runtime_pinned.rs`——`RuntimePinnedEmbedding`
+  （经 `store.rs` 门面导出：`embedding` 模块为 `pub(crate)`）
+- jni-memory 三处创建点接线：
+  - `long_term_memory.rs` `create_memory`：`Model::new(...)?.pin_client_to_current_runtime()?`
+  - `agent_memory.rs` `MemoryConfig::build`：`resolve_embedding()` 后包
+    `RuntimePinnedEmbedding`（host 回调与 HTTP 同理）
+  - `host_storage.rs` `create_with_storage`：`Model::new` 与
+    `resolve_options_embedding` 移入 `block_on` 闭包再 pin（此前在闭包外，
+    `Handle::try_current` 必失败）
+
+已知边界（注释已注明，不扩面）：`scope_embedding_factory` 在 jni-memory 本就
+未安装；`enable_runtime_diagnostics` 钉扎后为 no-op（桥接场景不消费）。
+
+### 9.4 E2E 定稿（crates/ffi/jni/java-test/.../ReActAgentMemoryRailBridgeTest.java）
+
+流程：独立 classloader 现场编译 memory AAR 门面（native 库由门面自己的静态块
+触发加载，库缺席时 assumeTrue 跳过）→ builder 配 `embedding(...)`（HTTP 指向
+mock `/embeddings`）+ inMemory → `new ReActAgentMemoryRail(memory, scope, config)`
+→ registerRail → invoke（payload 带 user_id）→ 断言 wire 请求体含
+`<long_term_memory>` 注入标记与 `sys_long_term_memory` 字段 → waitForRails →
+waitForMemory → unregisterRail → close。另有"非门面对象构造抛
+IllegalArgumentException"测试。
+
+实施期补的两个测试事实（记录供后续维护）：
+- **vector_enabled 语义**：无 embedding 的引擎 `vector_enabled=false`，rail
+  的 `effective_config()` 会关闭全部记忆开关——注入静默消失（召回守卫
+  `user_id.is_empty()` 或 `enabled()` 为假时返回空 fields、prompt 为 None）。
+  E2E 因此必须配 embedding（顺带把 `RuntimePinnedEmbedding` 钉扎链路纳入
+  跨 .so 覆盖）。
+- **注入元数据分层**：`ATTACHMENT_KEY`/`rail_transient` 是 `ctx.inputs` 层
+  的 rail 瞬态状态，不出现在 OpenAI wire（请求体只带 role/content）——
+  E2E 只断言 wire 标记，metadata 契约（存在性 + 重复注入替换语义）由
+  `react_agent_memory_rail.rs` 单元测试断言。
+- **坑 2 结论**：原以为 mock 返回非合法抽取 JSON 会让 `waitForMemory` 抛
+  `IllegalStateException`——调研证实抽取链路宽容（`MemoryAnalyzer::analyze`
+  3 次重试后返回全默认结果而非 Err）。真正的写路径闭环由 mock 识别
+  `has_key_information` prompt 特征、返回合法分析 JSON 一次成功；`waitForMemory`
+  在 detach **之前**调用（Java 侧 `requireAttached` 拒绝已 detach 的等待）。
+
+### 9.5 验证记录（全部通过）
+
+- `cargo test -p openjiuwen-core runtime_pinned`（4/4：裸线程拒绝创建、
+  foreign runtime 路由断言 ×2）
+- `cargo test -p openjiuwen-core react_agent_memory_rail`（6/6，含新增注入
+  元数据/替换语义单测）
+- `cargo test -p openjiuwen-memory-jni`（32/32）
+- `cargo clippy`：新代码零新增告警模式（`result_large_err` 等为仓库既有普遍
+  模式）
+- E2E：`mvn test -Dtest=ReActAgentMemoryRailBridgeTest`（2/2）——双 tokio
+  崩溃消失、注入断言通过、异步抽取写闭环、detach/close 借用释放不崩
+- 全量 java-test：101/101（含既有 SingleAgentRailBridgeTest 等无回归）
+
+### 9.6 后续与 stash
+
+- BBP demo 适配（换 AAR、assembly=rail 开关、提示词调整、真机回归）仍按
+  计划为**独立后续 MR**，不混入本分支。
+- `stash@{0}` 存有用户自己的 `DumpDb.java` 与
+  `crates/ffi/jni-memory/Android-构建环境与SOP.md`（实施前隔离），恢复时机
+  由用户决定：`git stash pop stash@{0}`（或 apply 保留）。后续 BBP demo 适配
+  的 Android 构建需要该 SOP 文档。
