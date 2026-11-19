@@ -208,6 +208,19 @@ public final class LongTermMemory implements AutoCloseable {
         return memoryId;
     }
 
+    /**
+     * 返回供跨 .so Rail 装配此记忆资源使用的引擎桥接信息（JSON：借用指针、
+     * vector 开关、构建指纹与 core 版本）。
+     *
+     * <p>仅限 core AAR 的 {@code ReActAgentMemoryRail} 装配路径内部使用：
+     * 指针为借用语义，由 memory 侧侧表托管并在 {@link #close()} 时统一释放，
+     * 调用方不得缓存或跨 {@code close()} 复用返回值。</p>
+     */
+    public synchronized String nativeEngineInfo() {
+        requireOpen();
+        return JniLongTermMemory.engineInfo(memoryId);
+    }
+
     /** 返回此 Java 句柄是否已经关闭。 */
     public synchronized boolean isClosed() {
         return closed;

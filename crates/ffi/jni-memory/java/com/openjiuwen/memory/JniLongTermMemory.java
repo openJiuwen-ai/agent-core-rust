@@ -23,4 +23,7 @@ public final class JniLongTermMemory {
 
     /** 释放当前 Java 对象持有的句柄；已绑定的 Agent 仍保留各自的原生引用。 */
     public static native String destroy(String memoryId);
+
+    /** 跨 .so Arc 桥：返回借用指针、vector 开关与构建指纹的原子快照（JSON）。 */
+    public static native String engineInfo(String memoryId);
 }
