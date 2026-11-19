@@ -59,6 +59,22 @@ LongTermMemory onDevice = LongTermMemory.builder()
         .model(clientJson, requestJson)
         .hostEmbedding("my-embedding")   // 与 register 的 providerId 一致
         .build();
+
+// 4) 端侧/自管 LLM 回调（可选）：记忆抽取模型走宿主推理（如端侧 MNN）
+//    注册表同样随本 AAR 的 .so 隔离；client_provider 置 "Custom"，
+//    client_id 与 register 的一致；须在创建 LongTermMemory 之前注册。
+JniModelProvider.register("mnn-model", requestJson -> {
+    // requestJson: CustomModelRequest JSON（call_id/model/messages/tools/config/stream/timeout_ms）
+    // 成功返回 AssistantMessage JSON，失败返回 {"error":"..."}；回调在阻塞线程执行，可阻塞数秒
+    ...
+});
+String customClientJson = "{\"client_id\":\"mnn-model\",\"client_provider\":\"Custom\","
+        + "\"api_key\":\"\",\"api_base\":\"\"}";
+LongTermMemory onDeviceLlm = LongTermMemory.builder()
+        .sqlitePath("/data/data/<pkg>/files/memory.db")
+        .model(customClientJson, requestJson)
+        .hostEmbedding("my-embedding")   // 可与端侧 embedding 组合
+        .build();
 ```
 
 **写入 / 召回 / 管理**（节选，全量见上方 API 文档）：
@@ -98,6 +114,10 @@ memory.close();  // 释放 Java 侧所有权；已装配消费方自持引用不
   `com.openjiuwen.memory.JniEmbeddingProvider`，回调协议与主线一致；主线 AAR 的
   `com.openjiuwen.jni.JniEmbeddingProvider` 注册对本桥不可见（双 AAR App 分别
   注册，provider id 可复用）；
+- 宿主回调抽取模型（`client_provider: "Custom"`）**支持**：注册类为本 AAR 的
+  `com.openjiuwen.memory.JniModelProvider`，回调协议与主线一致；主线 AAR 的
+  `com.openjiuwen.jni.JniModelProvider` 注册对本桥不可见（双 AAR App 分别注册，
+  client id 可复用）。注册须发生在 `LongTermMemory` 创建之前；
 - 其余 17 个操作方法与主线 `com.openjiuwen.core.memory.LongTermMemory`
   一一对应、行为一致。
 

@@ -7,12 +7,15 @@
 # smaller and needs none of that:
 #
 #   1. Native binding is by name. JNI_OnLoad registers the native methods with
-#      register_native_methods("com/openjiuwen/memory/JniLongTermMemory", {...})
-#      and register_native_methods("com/openjiuwen/memory/JniEmbeddingProvider",
-#      {...}); the .so exports zero Java_* symbols, so a renamed class or native
-#      method is a runtime UnsatisfiedLinkError, not a build error.
+#      register_native_methods("com/openjiuwen/memory/JniLongTermMemory", {...}),
+#      register_native_methods("com/openjiuwen/memory/JniEmbeddingProvider",
+#      {...}) and register_native_methods("com/openjiuwen/memory/
+#      JniModelProvider", {...}); the .so exports zero Java_* symbols, so a
+#      renamed class or native method is a runtime UnsatisfiedLinkError, not a
+#      build error.
 #   2. Java->Rust callbacks (MemoryStorageAdapter, JniEmbeddingProvider.
-#      HostEmbeddingCall) are invoked through the interface method names pinned
-#      in the .so; obfuscating the implementing class breaks them. No reflection,
-#      no JSON-bound POJOs — the wire format is String-in / JSON-String-out.
+#      HostEmbeddingCall, JniModelProvider.HostModelCall) are invoked through
+#      the interface method names pinned in the .so; obfuscating the
+#      implementing class breaks them. No reflection, no JSON-bound POJOs —
+#      the wire format is String-in / JSON-String-out.
 -keep class com.openjiuwen.memory.** { *; }

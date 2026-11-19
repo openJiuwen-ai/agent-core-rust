@@ -11,6 +11,7 @@
 - `fromJson(modelClientJson, modelRequestJson, memoryJson)`：JSON 入口。`backend` 默认 `sqlite`，也接受 `in_memory` / `in-memory`；SQLite 必须有非空 `sqlite_path`。模型客户端 JSON 需包含 `client_id`、`client_provider`、`api_key`、`api_base`（与主线 `fromJson` 完全同构）。
 - `builder()`：`sqlitePath(path)` 与 `inMemory()` 两种后端（最后一次调用生效），或 `storage(adapter, options)` 宿主存储模式；`model(modelClientJson, modelRequestJson)` 为 **JSON 字符串形态**（本桥不携带主线的 `ModelClientConfig`/`ModelRequestConfig` schema 类）；`embedding(modelName, baseUrl, apiKey, dimension)` 可选，**恒可用**（本桥固定携带 `store-net`，无主线档位裁剪）。
 - `hostEmbedding(providerId)` 可选：使用宿主注册的端侧/自管 HTTP embedding 回调，与 `embedding(...)` 互斥（同时设置即抛 `IllegalArgumentException`）。回调须先经本 AAR 的 `com.openjiuwen.memory.JniEmbeddingProvider.register(providerId, dimension, callback)` 注册——**注册表在 `libjiuwen_memory_jni.so` 内**，主线 AAR 的 `com.openjiuwen.jni.JniEmbeddingProvider` 注册对本桥不可见（双 AAR App 需分别注册，provider id 可复用）。回调协议与主线一致：请求 `{"texts":["..."],"batch_size":null}`，成功返回 `{"embeddings":[[...],...]}`，失败返回 `{"error":"..."}`；向量维度须与注册值一致；回调在阻塞线程上同步执行，不得切 UI 线程等待。
+- 宿主模型回调 `JniModelProvider.register(clientId, callback)` 可选：记忆抽取模型走端侧/自管推理（如端侧 MNN），替代 HTTP 模型调用。回调须在创建 `LongTermMemory` **之前**经本 AAR 的 `com.openjiuwen.memory.JniModelProvider.register(clientId, callback)` 注册——注册表同样在 `libjiuwen_memory_jni.so` 内，主线 AAR 的 `com.openjiuwen.jni.JniModelProvider` 注册对本桥不可见（双 AAR App 需分别注册，client id 可复用）。模型客户端 JSON 使用 `"client_provider":"Custom"` + `"client_id":"<注册 id>"`（`api_key` / `api_base` 可为空串）；原生侧在创建期即按 client id 解析，未注册的 id 创建即报错。回调协议与主线一致：请求为 `CustomModelRequest` JSON（含 `call_id`/`model`/`messages`/`tools`/`config`/`stream`/`timeout_ms`），成功返回 `AssistantMessage` JSON，失败返回 `{"error":"..."}`；回调在阻塞线程上同步执行，允许阻塞数秒。
 - 运行时依赖：宿主自补 `com.google.code.gson:gson:2.11.0`（AAR 以本地文件方式消费时不传递依赖）。
 
 ## 实例方法及原生操作
@@ -55,13 +56,14 @@
 | --- | --- | --- |
 | `Builder.model(...)` 形态 | `ModelClientConfig` / `ModelRequestConfig` 类型化对象 | **JSON 字符串**（与 `fromJson` 同构） |
 | `Builder.hostEmbedding(...)`（宿主回调 embedding） | 支持（`com.openjiuwen.jni.JniEmbeddingProvider`） | **支持**（`com.openjiuwen.memory.JniEmbeddingProvider`，注册表随 `.so` 隔离，双 AAR App 分别注册） |
+| 宿主回调抽取模型（`client_provider: "Custom"`） | 支持（`com.openjiuwen.jni.JniModelProvider`） | **支持**（`com.openjiuwen.memory.JniModelProvider`，注册表随 `.so` 隔离，双 AAR App 分别注册） |
 | `Builder.embedding(...)` 可用性 | 按 `l1/l2/full` 档位裁剪 | **恒可用**（feature 面固定含 `store-net`） |
 | 携带能力 | 全量（agent / workflow / a2a / mcp / rail 集成） | 仅长期记忆公共 API |
 | `.so` / 包名 | `libjiuwenrust_jni.so` / `com.openjiuwen.jni` 等 | `libjiuwen_memory_jni.so` / `com.openjiuwen.memory`（双 AAR 可同 App 共存） |
 
 ## 验证入口
 
-- Rust 参数校验与操作分发：`crates/ffi/jni-memory/src/long_term_memory.rs` / `agent_memory.rs` / `host_storage.rs` / `host_embedding.rs` 单元测试（`cargo test -p openjiuwen-memory-jni`，22 项）。
+- Rust 参数校验与操作分发：`crates/ffi/jni-memory/src/long_term_memory.rs` / `agent_memory.rs` / `host_storage.rs` / `host_embedding.rs` / `host_model.rs` 单元测试（`cargo test -p openjiuwen-memory-jni`，28 项）。
 - 桌面 JVM 端到端冒烟：写入→读回→检索→删除→in-memory→scope 配置→关闭拒绝（9 步，无网络）。
 - 真机验证入口：demo 工程 `Jiuwen-BBP/mock_services/memory_demo` 的 `MemoryOnlyVerificationActivity`（与主线 AAR 双 AAR 共存形态）。
 

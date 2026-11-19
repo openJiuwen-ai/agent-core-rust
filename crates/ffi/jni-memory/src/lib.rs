@@ -9,18 +9,20 @@
 //!
 //! Compared with the mainline `lib.rs` this one keeps only what the memory
 //! boundary needs: the tokio runtime to `block_on` async engine calls, and
-//! the three registration batches. No JUL bridge, no application ClassLoader
+//! the four registration batches. No JUL bridge, no application ClassLoader
 //! cache (`register_native_methods` runs on the Java frame of `JNI_OnLoad`,
 //! where `FindClass` already resolves).
 //!
 //! `JVM_RAW` exists **only** for the Rust→Java upcalls: the host-storage mode
-//! (`com.openjiuwen.memory.MemoryStorageAdapter` 适配器回调) and the host
-//! embedding callback (`com.openjiuwen.memory.JniEmbeddingProvider`)，两者
-//! 都需要在 worker 线程附着 JVM；默认 SQLite 模式不配置这些回调时不触达它。
+//! (`com.openjiuwen.memory.MemoryStorageAdapter` 适配器回调)、the host
+//! embedding callback (`com.openjiuwen.memory.JniEmbeddingProvider`) 与 the
+//! host model callback (`com.openjiuwen.memory.JniModelProvider`)，三者都
+//! 需要在 worker 线程附着 JVM；默认 SQLite 模式不配置这些回调时不触达它。
 
 mod agent_memory;
 mod helpers;
 mod host_embedding;
+mod host_model;
 mod host_storage;
 mod long_term_memory;
 
@@ -59,5 +61,6 @@ pub extern "system" fn JNI_OnLoad(
     long_term_memory::register_long_term_memory_methods(&mut env);
     host_storage::register_host_storage_methods(&mut env);
     host_embedding::register_embedding_provider_methods(&mut env);
+    host_model::register_model_provider_methods(&mut env);
     JNI_VERSION_1_6
 }
