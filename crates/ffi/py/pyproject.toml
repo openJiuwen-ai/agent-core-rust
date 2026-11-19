@@ -7,7 +7,7 @@ name = "openjiuwenrust"
 version = "0.1.0"
 description = "Rust-backed openjiuwen core for jiuwen_sa (PyO3 bindings)"
 requires-python = ">=3.10"
-license = { text = "MIT" }
+license = { text = "Apache-2.0" }
 
 [tool.maturin]
 # 编译产物是 openjiuwenrust/_rust*.so（单个 PyO3 扩展模块）。

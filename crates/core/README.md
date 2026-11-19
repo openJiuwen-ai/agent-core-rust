@@ -143,7 +143,7 @@ cargo test -p openjiuwen-core
 
 ## 许可证
 
-MIT License —— 见 [LICENSE](LICENSE)。
+Apache License 2.0 —— 见 [LICENSE](LICENSE)，三方声明见仓库根目录 [Open_Source_Software_Notice.txt](../../Open_Source_Software_Notice.txt)。
 
 本项目提供 Agent 与工作流编排能力，不内置任何具体 AI 模型。将模型接入具体业务
 场景时，使用者应自行承担数据安全、内容安全、许可及适用法律法规（包括欧盟
