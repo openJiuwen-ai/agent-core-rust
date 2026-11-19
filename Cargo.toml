@@ -63,6 +63,9 @@ tokio-stream = "0.1"
 async-trait = "0.1"
 ring = "0.17.14"
 async-stream = "0.3"
+# 构建指纹（跨 .so Arc 桥，见 crates/ffi/jni 与 crates/ffi/jni-memory 的 build.rs）：
+# 两个 ffi crate 以同一算法哈希 openjiuwen-core 源码，sha2 仅作 build-dependency。
+sha2 = "0.10"
 log = "0.4"
 env_logger = "0.11"
 pyo3 = { version = "0.20", features = ["extension-module"] }
