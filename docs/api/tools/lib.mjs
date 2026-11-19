@@ -12,7 +12,6 @@ const HERE = path.dirname(fileURLToPath(import.meta.url));   // docs/api/tools
 export const REPO_ROOT = path.resolve(HERE, '../../..');
 export const DATA_DIR = path.resolve(HERE, '../data');
 export const SRC = 'crates/core/src/';
-export const SUBMODULE = 'jiuwen-a2x';   // 内含一份 a2a/mcp 的旧快照副本，不是权威实现
 
 // ---------------------------------------------------------------------------
 // 旧 → 新路径映射
@@ -80,7 +79,7 @@ export const STALE_PREFIXES = [
 const walkRs = (dir, onFile) => {
   for (const e of fs.readdirSync(dir, { withFileTypes: true })) {
     const p = path.join(dir, e.name);
-    if (e.isDirectory()) { if (e.name !== SUBMODULE) walkRs(p, onFile); }
+    if (e.isDirectory()) walkRs(p, onFile);
     else if (e.name.endsWith('.rs')) onFile(p);
   }
 };

@@ -4,9 +4,9 @@
 
 ## 适用范围
 
-本文约束 `crates/core/src` 中非 `jiuwen-` 前缀的 core crate 模块。以下外部子系统目录不在约束范围内，不应在本任务中读取或修改：`jiuwen-a2x`、`jiuwen-adf`、`jiuwen-awareness`、`jiuwen-context`、`jiuwen-memory`、`jiuwen-model-router`。
+本文约束 `crates/core/src` 下的全部 core crate 模块。原先以 git 子模块挂载的 `jiuwen-a2x`、`jiuwen-adf`、`jiuwen-awareness`、`jiuwen-context`、`jiuwen-memory`、`jiuwen-model-router` 已从仓库移除，不再存在范围外目录。
 
-本文中的 `memory` 指 `crate::memory`，属于本仓库 core crate 的第 2 层；它与范围外的 `src/jiuwen-memory` 是不同代码，不要混淆。
+本文中的 `memory` 指 `crate::memory`，属于本仓库 core crate 的第 2 层。
 
 这些约束适用于新增、重构、搬移和改签名等代码修改。适用范围内的生产代码必须满足依赖方向；规则未覆盖的新依赖不得先写代码再补解释。
 
