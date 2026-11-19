@@ -4,25 +4,83 @@
 
 ## 简介
 
-`openjiuwen-rust` 是 openJiuwen Core 的 Rust 实现，为大语言模型应用和 Agent 提供高性能、可嵌入的运行时。项目以 Rust 核心能力为基础，同时提供 Python（PyO3）和 Java（JNI）绑定，方便在不同语言和部署环境中复用同一套 Agent、工作流和工具能力。
+`openjiuwen-core` 是 openJiuwen Core 的 Rust 实现，为大语言模型应用和 Agent 提供高性能、可嵌入的运行时。核心逻辑只实现一次，再通过 PyO3、JNI、NAPI 和 C ABI 暴露给 Python、Java、HarmonyOS 与 C/C++ 应用，让同一套 Agent、工作流和工具能力在不同语言与部署环境中复用。
 
 核心能力包括：
 
-- ReAct Agent、Workflow 和 Duplex Agent 的运行时支持；
+- ReAct Agent、Controller Agent、Duplex Agent、Multi-Agent 与 Workflow 的运行时支持；
 - 大语言模型客户端、消息与输出结果处理；
 - 工具注册与调用，以及 MCP（Model Context Protocol）客户端；
 - A2A（Agent2Agent）客户端、服务端和流式事件处理；
-- 会话、上下文、检查点和流式输出；
+- 会话、上下文、长期记忆、检查点和流式输出；
 - 异步执行、并行图执行和分布式 Runner 相关能力；
-- 面向 Python 和 Java 应用的原生扩展接口。
+- 面向 Python、Java、HarmonyOS 和 C/C++ 应用的原生扩展接口。
 
-## 为什么选择 Rust 核心
+## 功能特性
 
-- **高性能异步运行时**：基于 Tokio 和 Rust async，适合高并发 I/O、流式响应和长生命周期 Agent。
-- **跨语言复用**：核心逻辑只实现一次，通过 PyO3 和 JNI 暴露给 Python、Java 应用。
-- **协议能力完整**：内置 MCP 和 A2A 集成，可连接远程工具、Agent 服务和流式任务。
-- **可嵌入、可扩展**：核心 crate 可以直接作为 Rust 依赖，也可以编译为 Python 扩展或 Java 原生库。
-- **可控的日志与构建特性**：支持 `max_level_off`、`max_level_error`、`max_level_warn`、`max_level_info`、`max_level_debug` 和 `max_level_trace` 编译特性。
+### Agent 与流程编排
+
+- `agent_base` 提供所有 Agent 的基础契约；`react_agent` 实现 ReAct 循环并支持持久化运行时；
+- `controller_agent` 把任务调度内核适配为 Agent，`duplexagent` 支持双工（实时流式）Agent；
+- `multi_agent` 提供多 Agent 协作；`workflow` 提供流程编排，配合图执行内核 `graph` 与原子执行优化 `operator`；
+- `controller` 负责任务调度、任务管理与事件队列。
+
+### 模型与工具
+
+- `models`：OpenAI 兼容客户端与多 provider（含 DashScope、自定义端点），支持流式输出与推理亲和性配置；
+- `tools`：函数工具、本地工具、MCP 客户端以及 REST/OpenAPI 适配；
+- `skills`：`SKILL.md` 技能注册表、frontmatter 解析与远程技能拉取；
+- `store`：KV、DB、Message、Vector、MemoryIndex、Embedding、Reranker 七类存储面，内置内存与 SQLite 实现，可扩展 Redis 等后端；
+- `sys_operation`：系统操作卡片及本地执行运行时。
+
+### 会话、上下文与记忆
+
+- `session` 管理消息历史、会话状态与检查点；`context` 负责上下文组装、压缩与流式输出；
+- `memory` 提供长期记忆的抽取、存储与检索管线，存储接口统一走 `store`。
+
+### 协议与分布式运行
+
+- `a2a/client` 与 `a2a/server` 提供 A2A 客户端、服务端、事件转换和流式映射；
+- `runner` 提供运行入口、远程客户端、消息队列与分布式执行接口；
+- `remote_agent_access` 是 Agent 远程访问 A2A 的下沉接口面。
+
+### 多语言绑定与插件
+
+- `openjiuwen-py`：PyO3 扩展，生成 `openjiuwenrust` Python 包；
+- `openjiuwen-jni`：JNI 绑定，打包 `com.openjiuwen` Java API 与原生库；`openjiuwen-memory-jni` 单独提供长期记忆 AAR；
+- `openjiuwen-napi`：HarmonyOS/ArkTS 原生模块；
+- `openjiuwen-capi`：稳定的 C ABI 与 C++ 绑定；
+- `openjiuwen-gateway`：宿主侧 Channel 与 Cron 适配器（不含 Agent 运行时），`openjiuwen-gateway-capi` 对外暴露微信 Channel；
+- `plugin`：宿主侧动态库插件管理与插件 ABI，`plugins/` 下提供 context、tool search、memory 三类插件示例。
+
+### 构建裁剪与可观测性
+
+- 预设档位 `l0` / `l1` / `l2` / `full`，可按设备能力裁剪依赖与体积；
+- 日志编译级别可裁剪：`max_level_off`、`max_level_error`、`max_level_warn`、`max_level_info`、`max_level_debug`、`max_level_trace`。
+
+## 架构简介
+
+`crates/core` 按六层组织，依赖只允许从高层指向低层；同层模块默认互不依赖，例外边在架构文档中逐条登记并由门禁校验。
+
+| 层 | 模块 | 职责 |
+| --- | --- | --- |
+| 5 | `a2a/server`、`runner` | 入口与协议端点 |
+| 4 | `agent_base`、`react_agent`、`controller_agent`、`duplexagent`、`multi_agent`、`workflow` | Agent 与流程编排 |
+| 3 | `controller`、`graph`、`operator` | 编排控制与执行内核 |
+| 2 | `session`、`context`、`memory` | 会话与领域状态 |
+| 1 | `tools`、`models`、`store`、`sys_operation`、`plugin`、`skills` | 基础设施与领域数据 |
+| 0 | `common` | 基础原语 |
+
+工作区按职责拆分为 `crates/core`（核心库）、`crates/gateway`（宿主侧通道与定时适配）、`crates/harness`（开发与测试宿主）、`crates/ffi/*`（各语言绑定）和 `plugins/*`（外部插件）。Core 的 feature 档位决定编入的能力：
+
+| 档位 | 编入能力 |
+| --- | --- |
+| `l0` | OpenAI 兼容模型客户端、本地工具、内存存储、会话/上下文、ReAct Agent、Runner |
+| `l1` | `l0` + DashScope/推理亲和/自定义模型、MCP 与 REST 工具、SQLite/Redis/网络存储、长期记忆、A2A 客户端 |
+| `l2` | 等同于 `full` |
+| `full` | 全量：Workflow、Duplex/Multi-Agent、技能、插件、A2A 服务端等 |
+
+分层约束与依赖规则的唯一权威说明见 [架构约束](docs/architecture/ARCHITECTURE.zh.md)；feature 拓扑与裁剪方式见 [Rust 编译特性与功能裁剪](docs/architecture/rust编译特性与功能裁剪/Rust编译特性与功能裁剪.md)（[English](docs/architecture/rust编译特性与功能裁剪/en/Rust编译特性与功能裁剪.md)）。
 
 ## 仓库结构
 
@@ -30,15 +88,21 @@
 .
 ├── Cargo.toml
 ├── crates/
-│   ├── core/                  # Rust 核心库（Cargo 包名 openjiuwen-core）
-│   ├── harness/               # 开发与测试宿主（Cargo 包名 openjiuwen-harness）
-│   └── ffi/                   # 语言和平台绑定（FFI 层）
-│       ├── capi/              # C ABI（Cargo 包名 openjiuwen-capi）
-│       ├── jni/               # Java/JNI（Cargo 包名 openjiuwen-jni）
-│       ├── napi/              # HarmonyOS NAPI（Cargo 包名 openjiuwen-napi）
-│       └── py/                # Python/PyO3（Cargo 包名 openjiuwen-py）
-├── docs/                      # 设计、数据结构和集成文档
-└── build.sh                   # Python 扩展、JNI 库和 Java 包装包构建脚本
+│   ├── core/                  # openjiuwen-core：Agent、工作流、模型与工具核心库
+│   ├── gateway/               # openjiuwen-gateway：宿主侧 Channel 与 Cron 适配器（不含 Agent 运行时）
+│   ├── harness/               # openjiuwen-harness：开发、测试与 coding runtime 宿主
+│   └── ffi/                   # 语言与平台绑定
+│       ├── capi/              # openjiuwen-capi：C ABI 与 C++ 绑定
+│       ├── gateway_capi/      # openjiuwen-gateway-capi：gateway 微信 Channel 的 C ABI
+│       ├── jni/               # openjiuwen-jni：Java/JNI 绑定
+│       ├── jni-memory/        # openjiuwen-memory-jni：长期记忆专属 JNI 桥
+│       ├── napi/              # openjiuwen-napi：HarmonyOS/ArkTS 原生模块
+│       └── py/                # openjiuwen-py：Python/PyO3 扩展
+├── plugins/                   # 外部插件示例：context、tool_search、memory（cdylib）
+├── tests/e2e/                 # openjiuwen-tests：跨语言迁移测试
+├── docs/                      # 架构、API 与使用文档
+├── scripts/ci/                # feature、体积、L0 与 NAPI 等门禁脚本
+└── build.sh                   # Python 扩展、JNI 库与 Java 包装包构建脚本
 ```
 
 ## 快速开始
@@ -55,7 +119,7 @@
 
 ```bash
 git clone <repository-url>
-cd jiuwen-rust
+cd jiuwen-core
 cargo check --workspace
 cargo build --workspace
 ```
@@ -97,7 +161,7 @@ mvn -DskipTests package
 
 `--install` 会将 PyO3 扩展安装到当前 Python 环境，并将 Java 包安装到本地 Maven 仓库。执行脚本前，请确保当前环境中存在 `maturin` 和 `mvn`。
 
-## 样例1：Rust原生构建
+## 样例 1：Rust 原生构建
 
 让我们创建一个简单的 `ReActAgent`，调用大语言模型生成一段文本：
 
@@ -187,7 +251,7 @@ cargo run -p openjiuwen-core --example react_agent
 ReActAgent 输出结果 >>> 冰箱辞职了，因为它心太冷。
 ```
 
-## 样例2：FFI(Java)接口构建
+## 样例 2：FFI（Java）接口构建
 
 下面使用 Java API 创建相同的 `ReActAgent`。Java 对象会通过 JNI/FFI 调用 Rust 实现的 Agent 运行时，模型配置、系统提示词、用户问题和输出逻辑均与样例 1 一致。
 
@@ -294,26 +358,18 @@ ReActAgent 输出结果 >>> 冰箱辞职了，因为它心太冷。
 
 ## 主要模块
 
-### Agent 与工作流
+| 模块 | 说明 |
+| --- | --- |
+| `common` | 基础原语，不依赖同仓其他模块 |
+| `tools` / `models` / `store` | 工具接口与 schema、模型接口与数据、七类存储面及默认实现 |
+| `skills` / `sys_operation` / `plugin` | 技能注册表、系统操作卡片、动态库插件 ABI |
+| `session` / `context` / `memory` | 会话与检查点、上下文引擎、长期记忆引擎 |
+| `controller` / `graph` / `operator` | 任务调度、图执行内核、原子执行与优化 |
+| `agent_base` 及 `react_agent` / `controller_agent` / `duplexagent` / `multi_agent` | Agent 基础契约与各形态实现 |
+| `workflow` | 流程编排，组件可复用 Agent 与模型能力 |
+| `a2a` / `runner` | A2A 协议端点与运行入口、分布式执行 |
 
-`openjiuwen-core` 提供单 Agent、ReAct、Workflow、Duplex Agent 和任务调度能力，可组合模型调用、工具调用、上下文管理和回调处理。
-
-### 模型与工具
-
-`foundation::llm` 提供模型客户端和请求配置，支持 OpenAI 兼容接口及多个 provider。`foundation::tool` 提供函数工具、MCP、REST/OpenAPI 等工具适配能力。
-
-### 会话、上下文与持久化
-
-`session` 和 `context` 负责消息历史、流式输出、上下文压缩、检查点和恢复。持久化后端包含内存和 SQLite 实现，并提供 Redis 等扩展能力。
-
-### A2A 与分布式运行
-
-`extension::a2a` 提供 A2A 客户端、服务端、事件转换和流式映射；`runner` 提供 Runner、远程客户端、消息队列和分布式执行相关接口。
-
-### Python 与 Java 绑定
-
-- `openjiuwen-py`：通过 PyO3 生成 `openjiuwenrust` Python 扩展，供 Python Agent 使用。多 Agent 示例 `demo_py` 已迁出本仓库，单独维护；
-- `openjiuwen-jni`：通过 JNI 暴露 Rust 核心，并打包 `com.openjiuwen` Java API 和原生库。
+各语言绑定见上文“功能特性 → 多语言绑定与插件”。
 
 ## 测试与检查
 
@@ -324,30 +380,14 @@ cargo test -p openjiuwen-core
 cargo test --workspace
 ```
 
-Java 包测试（默认排除需要外部服务和原生运行环境的 spike 测试）：
+`crates/core/tests/arch_*.rs` 会校验分层依赖方向；`scripts/ci` 提供 feature、体积、L0 与 NAPI 等门禁脚本。Java 包测试（默认排除需要外部服务和原生运行环境的 spike 测试）：
 
 ```bash
 cd crates/ffi/jni
 mvn test
 ```
 
-## 日志与配置
-
-Rust 日志默认使用 `debug` 编译级别，可通过 `RUST_LOG` 调整运行时级别：
-
-```bash
-RUST_LOG=info cargo run -p openjiuwen-core --example a2a_echo_server
-```
-
-生产构建可以选择更严格的编译级别，例如：
-
-```bash
-cargo build --workspace --no-default-features --features max_level_info --release
-```
-
-模型配置通常包含 provider、API 地址、API key、模型名、超时、重试次数和 TLS 校验选项。请勿将真实密钥提交到仓库；推荐使用环境变量或本地配置文件注入。
-
-## 贡献
+## 参与贡献
 
 欢迎通过以下方式参与：
 
@@ -356,9 +396,13 @@ cargo build --workspace --no-default-features --features max_level_info --releas
 - 提交修复和测试；
 - 分享 Agent、MCP 或 A2A 集成经验。
 
-提交代码前，请至少运行 `cargo fmt --all -- --check`、`cargo check --workspace` 和受影响模块的测试。
+提交代码前请：
 
-## 许可证
+1. 阅读仓库根目录 [AGENTS.md](AGENTS.md) 与 [架构约束](docs/architecture/ARCHITECTURE.zh.md)，涉及 `crates/core/src` 的改动必须遵守分层与依赖规则；
+2. 运行 `cargo fmt --all -- --check`、`cargo check --workspace` 和受影响模块的测试；
+3. 涉及 feature 名称、默认 feature 或档位语义时，同步中英文文档与 `scripts/ci` 相关检查。
+
+## 开源许可证
 
 本项目采用 Apache License 2.0 发布（许可证声明与 workspace `Cargo.toml` 一致），全文见 [LICENSE](LICENSE)；随附的三方开源软件版权与许可证声明见 [Open_Source_Software_Notice.txt](Open_Source_Software_Notice.txt)。
 

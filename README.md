@@ -4,25 +4,83 @@ English | [简体中文](README.zh.md)
 
 ## Overview
 
-`openjiuwen-rust` is the Rust implementation of openJiuwen Core, providing a high-performance, embeddable runtime for large language model applications and agents. Built on a Rust core, the project also ships Python (PyO3) and Java (JNI) bindings so the same agent, workflow, and tool capabilities can be reused across languages and deployment environments.
+`openjiuwen-core` is the Rust implementation of openJiuwen Core, providing a high-performance, embeddable runtime for large language model applications and agents. The core is implemented once and exposed to Python, Java, HarmonyOS, and C/C++ through PyO3, JNI, NAPI, and a C ABI, so the same agent, workflow, and tool capabilities are reused across languages and deployment environments.
 
 Core capabilities:
 
-- Runtime support for ReAct Agents, Workflows, and Duplex Agents;
+- Runtime support for ReAct Agents, Controller Agents, Duplex Agents, Multi-Agent collaboration, and Workflows;
 - LLM clients, message handling, and output processing;
 - Tool registration and invocation, plus an MCP (Model Context Protocol) client;
 - A2A (Agent2Agent) client, server, and streaming event handling;
-- Sessions, context, checkpoints, and streaming output;
+- Sessions, context, long-term memory, checkpoints, and streaming output;
 - Asynchronous execution, parallel graph execution, and distributed Runner capabilities;
-- Native extension interfaces for Python and Java applications.
+- Native extension interfaces for Python, Java, HarmonyOS, and C/C++ applications.
 
-## Why a Rust core
+## Features
 
-- **High-performance async runtime**: built on Tokio and Rust async, suited to high-concurrency I/O, streaming responses, and long-lived agents.
-- **Cross-language reuse**: core logic is implemented once and exposed to Python and Java applications through PyO3 and JNI.
-- **Complete protocol coverage**: built-in MCP and A2A integration for connecting remote tools, agent services, and streaming tasks.
-- **Embeddable and extensible**: the core crate works directly as a Rust dependency, or compiles into a Python extension or Java native library.
-- **Controllable logging and build features**: supports the `max_level_off`, `max_level_error`, `max_level_warn`, `max_level_info`, `max_level_debug`, and `max_level_trace` compile features.
+### Agents and orchestration
+
+- `agent_base` defines the base contract shared by all agents; `react_agent` implements the ReAct loop with a persistable runtime;
+- `controller_agent` adapts the task-scheduling kernel into an agent, and `duplexagent` provides real-time streaming (duplex) agents;
+- `multi_agent` covers multi-agent collaboration; `workflow` provides process orchestration on top of the graph engine `graph` and atomic execution/optimization in `operator`;
+- `controller` handles task scheduling, task management, and event queues.
+
+### Models and tools
+
+- `models`: OpenAI-compatible clients and multiple providers (including DashScope and custom endpoints), with streaming output and inference-affinity configuration;
+- `tools`: function tools, local tools, an MCP client, and REST/OpenAPI adapters;
+- `skills`: a `SKILL.md` skill registry, frontmatter parsing, and remote skill fetching;
+- `store`: seven storage surfaces (KV, DB, Message, Vector, MemoryIndex, Embedding, Reranker) with built-in in-memory and SQLite implementations, extensible to Redis and other backends;
+- `sys_operation`: system operation cards and their local execution runtime.
+
+### Sessions, context, and memory
+
+- `session` manages message history, session state, and checkpoints; `context` handles context assembly, compression, and streaming output;
+- `memory` provides the long-term memory extraction, storage, and retrieval pipeline, using `store` for persistence.
+
+### Protocols and distributed execution
+
+- `a2a/client` and `a2a/server` provide the A2A client, server, event conversion, and streaming mapping;
+- `runner` provides the execution entry point, remote clients, message queues, and distributed execution interfaces;
+- `remote_agent_access` is the lower-level interface for agents to reach A2A remotely.
+
+### Multi-language bindings and plugins
+
+- `openjiuwen-py`: a PyO3 extension that builds the `openjiuwenrust` Python package;
+- `openjiuwen-jni`: JNI bindings that package the `com.openjiuwen` Java API and native library; `openjiuwen-memory-jni` ships a separate long-term-memory AAR;
+- `openjiuwen-napi`: a HarmonyOS/ArkTS native module;
+- `openjiuwen-capi`: a stable C ABI with C++ bindings;
+- `openjiuwen-gateway`: host-owned Channel and Cron adapters (no agent runtime), with `openjiuwen-gateway-capi` exposing the WeChat channel;
+- `plugin`: host-side dynamic library plugin management and plugin ABI, with context, tool-search, and memory plugin samples under `plugins/`.
+
+### Build trimming and observability
+
+- Preset profiles `l0` / `l1` / `l2` / `full` let you trim dependencies and binary size per device capability;
+- Logging compile levels can be trimmed: `max_level_off`, `max_level_error`, `max_level_warn`, `max_level_info`, `max_level_debug`, and `max_level_trace`.
+
+## Architecture
+
+`crates/core` is organized into six layers. Dependencies may only point from higher layers to lower ones; modules in the same layer do not depend on each other by default, and the few approved exception edges are registered and enforced by architecture gates.
+
+| Layer | Modules | Responsibility |
+| --- | --- | --- |
+| 5 | `a2a/server`, `runner` | Entry points and protocol endpoints |
+| 4 | `agent_base`, `react_agent`, `controller_agent`, `duplexagent`, `multi_agent`, `workflow` | Agents and process orchestration |
+| 3 | `controller`, `graph`, `operator` | Orchestration control and execution kernel |
+| 2 | `session`, `context`, `memory` | Sessions and domain state |
+| 1 | `tools`, `models`, `store`, `sys_operation`, `plugin`, `skills` | Infrastructure and domain data |
+| 0 | `common` | Base primitives |
+
+The workspace splits responsibilities across `crates/core` (core library), `crates/gateway` (host-side channel and cron adapters), `crates/harness` (development and test host), `crates/ffi/*` (language bindings), and `plugins/*` (external plugins). Core feature profiles determine which capabilities are compiled in:
+
+| Profile | Included capabilities |
+| --- | --- |
+| `l0` | OpenAI-compatible model client, local tools, in-memory store, session/context, ReAct agent, Runner |
+| `l1` | `l0` + DashScope/inference-affinity/custom models, MCP and REST tools, SQLite/Redis/network stores, long-term memory, A2A client |
+| `l2` | Same as `full` |
+| `full` | Everything: workflows, duplex/multi-agent, skills, plugins, A2A server, and more |
+
+The authoritative description of layering and dependency rules is [ARCHITECTURE.zh.md](docs/architecture/ARCHITECTURE.zh.md) (Chinese); feature topology and trimming are described in [Rust build features and trimming](docs/architecture/rust编译特性与功能裁剪/en/Rust编译特性与功能裁剪.md) ([中文](docs/architecture/rust编译特性与功能裁剪/Rust编译特性与功能裁剪.md)).
 
 ## Repository layout
 
@@ -30,18 +88,24 @@ Core capabilities:
 .
 ├── Cargo.toml
 ├── crates/
-│   ├── core/                  # Rust core library (Cargo package openjiuwen-core)
-│   ├── harness/               # Development and test host (Cargo package openjiuwen-harness)
-│   └── ffi/                   # Language and platform bindings (FFI layer)
-│       ├── capi/              # C ABI (Cargo package openjiuwen-capi)
-│       ├── jni/               # Java/JNI (Cargo package openjiuwen-jni)
-│       ├── napi/              # HarmonyOS NAPI (Cargo package openjiuwen-napi)
-│       └── py/                # Python/PyO3 (Cargo package openjiuwen-py)
-├── docs/                      # Design, data structure, and integration documentation
+│   ├── core/                  # openjiuwen-core: agents, workflows, models, and tools
+│   ├── gateway/               # openjiuwen-gateway: host-side Channel and Cron adapters (no agent runtime)
+│   ├── harness/               # openjiuwen-harness: development, test, and coding runtime host
+│   └── ffi/                   # Language and platform bindings
+│       ├── capi/              # openjiuwen-capi: C ABI and C++ bindings
+│       ├── gateway_capi/      # openjiuwen-gateway-capi: C ABI for the gateway WeChat channel
+│       ├── jni/               # openjiuwen-jni: Java/JNI bindings
+│       ├── jni-memory/        # openjiuwen-memory-jni: long-term-memory-only JNI bridge
+│       ├── napi/              # openjiuwen-napi: HarmonyOS/ArkTS native module
+│       └── py/                # openjiuwen-py: Python/PyO3 extension
+├── plugins/                   # External plugin samples: context, tool_search, memory (cdylib)
+├── tests/e2e/                 # openjiuwen-tests: cross-language migration tests
+├── docs/                      # Architecture, API, and usage documentation
+├── scripts/ci/                # Feature, size, L0, and NAPI gate scripts
 └── build.sh                   # Build script for the Python extension, JNI library, and Java wrapper package
 ```
 
-## Getting started
+## Quick start
 
 ### Requirements
 
@@ -55,7 +119,7 @@ Core capabilities:
 
 ```bash
 git clone <repository-url>
-cd jiuwen-rust
+cd jiuwen-core
 cargo check --workspace
 cargo build --workspace
 ```
@@ -292,30 +356,22 @@ Expected output:
 ReActAgent output >>> The output depends on the model you configure.
 ```
 
-## Main modules
+## Modules
 
-### Agents and workflows
+| Module | Description |
+| --- | --- |
+| `common` | Base primitives with no in-repo dependencies |
+| `tools` / `models` / `store` | Tool interfaces and schema, model interfaces and data, seven storage surfaces with default implementations |
+| `skills` / `sys_operation` / `plugin` | Skill registry, system operation cards, dynamic library plugin ABI |
+| `session` / `context` / `memory` | Sessions and checkpoints, context engine, long-term memory engine |
+| `controller` / `graph` / `operator` | Task scheduling, graph execution kernel, atomic execution and optimization |
+| `agent_base` with `react_agent` / `controller_agent` / `duplexagent` / `multi_agent` | Base agent contract and concrete agent forms |
+| `workflow` | Process orchestration whose components reuse agents and model capabilities |
+| `a2a` / `runner` | A2A protocol endpoints plus the execution entry point and distributed execution |
 
-`openjiuwen-core` provides single agents, ReAct, workflows, duplex agents, and task scheduling, composable with model calls, tool calls, context management, and callback handling.
+Language bindings are described in "Features → Multi-language bindings and plugins" above.
 
-### Models and tools
-
-`foundation::llm` provides model clients and request configuration, supporting OpenAI-compatible endpoints and multiple providers. `foundation::tool` provides tool adapters such as function tools, MCP, and REST/OpenAPI.
-
-### Sessions, context, and persistence
-
-`session` and `context` handle message history, streaming output, context compression, checkpointing, and recovery. Persistence backends include in-memory and SQLite implementations, with extensions such as Redis.
-
-### A2A and distributed execution
-
-`extension::a2a` provides the A2A client, server, event conversion, and streaming mapping; `runner` provides the Runner, remote clients, message queues, and distributed execution interfaces.
-
-### Python and Java bindings
-
-- `openjiuwen-py`: generates the `openjiuwenrust` Python extension through PyO3 for Python agents. The multi-agent `demo_py` sample has moved out of this repository and is maintained separately;
-- `openjiuwen-jni`: exposes the Rust core through JNI and packages the `com.openjiuwen` Java API together with the native library.
-
-## Testing and checks
+## Tests and checks
 
 ```bash
 cargo fmt --all -- --check
@@ -324,28 +380,12 @@ cargo test -p openjiuwen-core
 cargo test --workspace
 ```
 
-Java package tests (spike tests that need external services or a native runtime environment are excluded by default):
+`crates/core/tests/arch_*.rs` enforces the layer dependency directions; `scripts/ci` provides feature, size, L0, and NAPI gate scripts. Java package tests (spike tests that need external services or a native runtime environment are excluded by default):
 
 ```bash
 cd crates/ffi/jni
 mvn test
 ```
-
-## Logging and configuration
-
-Rust logging compiles at the `debug` level by default; adjust the runtime level with `RUST_LOG`:
-
-```bash
-RUST_LOG=info cargo run -p openjiuwen-core --example a2a_echo_server
-```
-
-Production builds can choose a stricter compile level, for example:
-
-```bash
-cargo build --workspace --no-default-features --features max_level_info --release
-```
-
-Model configuration typically includes the provider, API endpoint, API key, model name, timeout, retry count, and TLS verification options. Never commit real credentials; inject them through environment variables or local configuration files.
 
 ## Contributing
 
@@ -356,7 +396,11 @@ Contributions are welcome:
 - Submit fixes and tests;
 - Share your experience integrating agents, MCP, or A2A.
 
-Before submitting code, run at least `cargo fmt --all -- --check`, `cargo check --workspace`, and the tests for the modules you touched.
+Before submitting code:
+
+1. Read [AGENTS.md](AGENTS.md) and [ARCHITECTURE.zh.md](docs/architecture/ARCHITECTURE.zh.md) (Chinese); changes under `crates/core/src` must follow the layering and dependency rules;
+2. Run `cargo fmt --all -- --check`, `cargo check --workspace`, and the tests for the modules you touched;
+3. When feature names, default features, or profile semantics change, update both the Chinese and English documentation and the related `scripts/ci` checks.
 
 ## License
 
