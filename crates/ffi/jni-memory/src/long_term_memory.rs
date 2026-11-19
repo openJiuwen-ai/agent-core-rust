@@ -165,7 +165,14 @@ async fn create_memory(
         let config: MemoryConfig = serde_json::from_value(memory_value)
             .map_err(|_| config_error("Invalid memory configuration fields"))?;
         let vector_enabled = config.vector_enabled();
-        let engine = config.build(Model::new(client, Some(request))?).await?;
+        // 跨 .so 双 tokio 桥：引擎可能经 core AAR 的 rail 用另一份 tokio poll，
+        // 其内部网络调用必须回归本 AAR 的归属运行时——创建期正处
+        // TOKIO_RUNTIME.block_on 上下文内，在此把模型客户端钉扎到该 runtime。
+        let engine = config
+            .build(
+                Model::new(client, Some(request))?.pin_client_to_current_runtime()?,
+            )
+            .await?;
         let memory_id = register_memory(MemoryHandle {
             engine,
             vector_enabled,

@@ -30,6 +30,7 @@ use serde_json::Value;
 use crate::agent_memory::{config_error, EmbeddingSettings, HostEmbeddingSettings};
 use crate::helpers::{jni_error_json, new_jstring};
 use crate::JVM_RAW;
+use openjiuwen_core::store::RuntimePinnedEmbedding;
 
 /// Java 适配器接口的回调方法签名（`com.openjiuwen.memory.MemoryStorageAdapter`）。
 const ADAPTER_CLASS: &str = "com/openjiuwen/memory/MemoryStorageAdapter";
@@ -225,21 +226,28 @@ pub(crate) fn create_with_storage(
     let options: HostModeOptions = serde_json::from_str(options_raw)
         .map_err(|_| config_error("Invalid storage options JSON"))?;
     validate_options(&options)?;
-    let embedding = resolve_options_embedding(&options)?;
 
     // 引擎构造期间持全局引用；失败时随栈释放，不留悬挂全局。
     let storage = Arc::new(JniHostStorage::new(env, adapter)?);
 
-    let model = Model::new(client, Some(request))?;
-
-    let engine = crate::TOKIO_RUNTIME.block_on(
+    // 跨 .so 双 tokio 桥：Model 客户端与 embedding 的钉扎依赖
+    // Handle::try_current 取归属 runtime 句柄，必须在 block_on 上下文内
+    // 创建——两者从 block_on 之外移入闭包，绝不能先构造再进（那样钉到
+    // 的是空句柄上下文，直接配置错误）。
+    let engine = crate::TOKIO_RUNTIME.block_on(async {
+        let model = Model::new(client, Some(request))?.pin_client_to_current_runtime()?;
+        let embedding = resolve_options_embedding(&options)?
+            .map(RuntimePinnedEmbedding::new)
+            .transpose()?
+            .map(|pinned| Arc::new(pinned) as Arc<dyn openjiuwen_core::store::Embedding>);
         openjiuwen_core::memory::long_term::host_storage::with_host_storage(
             storage,
             options.allow_create_tables,
             model,
             embedding,
-        ),
-    )?;
+        )
+        .await
+    })?;
 
     let memory_id = crate::long_term_memory::register_engine(Arc::new(engine))?;
     Ok(serde_json::json!({ "status": "ok", "memory_id": memory_id }))
