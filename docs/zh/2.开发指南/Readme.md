@@ -6,6 +6,7 @@
 | [基础功能](基础功能/Readme.md) | 模型、提示词、工具与记忆接入 |
 | [工作流](工作流/Readme.md) | 工作流开发 |
 | [智能体](智能体/Readme.md) | 单 Agent 开发 |
+| [Rail（Hook 函数）](Rail(Hook函数)/Readme.md) | 七个生命周期钩子的用法与边界 |
 | [多智能体](多智能体/Readme.md) | 多 Agent 开发 |
 | [高阶用法](高阶用法/Readme.md) | 高阶能力接入 |
 | [插件机制](插件机制/Readme.md) | 插件配置、开发、编译与验证 |

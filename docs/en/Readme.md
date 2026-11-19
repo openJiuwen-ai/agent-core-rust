@@ -1,6 +1,14 @@
 # Developer documentation
 
 - [Rust compilation features and capability trimming](../architecture/rust编译特性与功能裁剪/en/Rust编译特性与功能裁剪.md)
+- [Rails (hook functions)](2.开发指南/Rail(Hook函数)/Readme.md)
+  - [before_invoke: intercept before the invocation](2.开发指南/Rail(Hook函数)/before_invoke-intercept-before-invoke.md)
+  - [before_model_call: skip the model call](2.开发指南/Rail(Hook函数)/before_model_call-skip-model-call.md)
+  - [before_tool_call: skip tool execution](2.开发指南/Rail(Hook函数)/before_tool_call-skip-tool-call.md)
+  - [after_tool_call: replace the tool result](2.开发指南/Rail(Hook函数)/after_tool_call-replace-tool-result.md)
+  - [after_model_call: replace the model reply](2.开发指南/Rail(Hook函数)/after_model_call-replace-model-reply.md)
+  - [after_invoke: replace the final result](2.开发指南/Rail(Hook函数)/after_invoke-replace-final-result.md)
+  - [on_model_exception: handle failures](2.开发指南/Rail(Hook函数)/on_model_exception-handle-failures.md)
 - [API documentation](2.开发指南/API文档/Readme.md)
   - [Native Rust module API index](2.开发指南/API文档/core.README.md)
     - [a2a](2.开发指南/API文档/core/a2a.README.md)
