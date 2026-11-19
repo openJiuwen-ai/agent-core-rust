@@ -26,6 +26,6 @@ pub use plugin_mgr::{
 
 // —— plugin_sdk（C ABI 契约）平铺到根：三个 plugins crate + plugin_demo.rs 消费 ——
 pub use plugin_sdk::{
-    ContextEngineVTable, ContextOutput, MemoryVTable, ModelPolicySnapshot, PluginHandle,
+    ContextEngineVTable, ContextOutput, MemoryHostServices, MemoryVTable, ModelPolicySnapshot, PluginHandle,
     PluginKind, PluginMeta, PluginStatus, ToolSearchVTable, PLUGIN_ABI_VERSION,
 };

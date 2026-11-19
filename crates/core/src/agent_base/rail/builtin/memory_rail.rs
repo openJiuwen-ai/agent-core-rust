@@ -2,7 +2,7 @@
 
 use std::sync::{
     atomic::{AtomicBool, Ordering},
-    Arc,
+    Arc, Mutex as StdMutex,
 };
 
 use async_trait::async_trait;
@@ -10,11 +10,14 @@ use serde_json::{json, Map, Value};
 use tokio::sync::Mutex;
 
 use crate::common::exception::{build_error, BaseError, StatusCode};
-use crate::memory::external::{MemoryProvider, ProviderCallContext, SystemPromptBlock};
+use crate::memory::external::{
+    MemoryProvider, MemoryRuntime, ProviderCallContext, SystemPromptBlock, TurnInput,
+};
 use crate::models::message::BaseMessage;
 use crate::agent_base::prompt_builder::PromptSection;
 use crate::agent_base::rail::{
-    AgentCallbackContext, AgentRail, AgentRef, InvokeInputs, ModelCallInputs,
+    fire_rail_event, AgentCallbackContext, AgentCallbackEvent, AgentRail, AgentRef, InvokeInputs,
+    ModelCallInputs, ToolCallInputs,
 };
 use crate::tools::tool_card::{Tool, ToolCard};
 
@@ -36,6 +39,11 @@ pub struct MemoryRail {
     session_id: String,
     initialized: AtomicBool,
     sync_state: Mutex<SyncState>,
+    /// 装配参数（数据目录、模型）。`init` 时经 `configure` 交给 provider 一次。
+    runtime: MemoryRuntime,
+    /// 本次 invoke 内攒下的内容：最近一圈助手回复 + 工具结果。
+    /// `BeforeInvoke` 清空，`AfterInvoke` 交给 provider 后清空。
+    turn: StdMutex<TurnInput>,
 }
 
 impl MemoryRail {
@@ -59,6 +67,87 @@ impl MemoryRail {
                 consecutive_failures: 0,
                 breaker_until: None,
             }),
+            runtime: MemoryRuntime::default(),
+            turn: StdMutex::new(TurnInput::default()),
+        }
+    }
+
+    /// 带装配参数（数据目录、模型）构造。注册时 `init` 会把它交给
+    /// [`MemoryProvider::configure`]。
+    pub fn with_runtime(
+        provider: Arc<dyn MemoryProvider>,
+        user_id: impl Into<String>,
+        scope_id: impl Into<String>,
+        session_id: impl Into<String>,
+        runtime: MemoryRuntime,
+    ) -> Self {
+        let mut rail = Self::with_identity(provider, user_id, scope_id, session_id);
+        rail.runtime = runtime;
+        rail
+    }
+
+    fn take_turn(&self) -> TurnInput {
+        self.turn
+            .lock()
+            .map(|mut turn| std::mem::take(&mut *turn))
+            .unwrap_or_default()
+    }
+
+    /// `AfterModelCall`：记下助手这一圈的回复，交给 provider。
+    async fn record_model_reply(&self, ctx: &AgentCallbackContext<'_>) {
+        let Ok(inputs) = serde_json::from_value::<ModelCallInputs>(ctx.inputs.clone()) else {
+            return;
+        };
+        let Some(text) = inputs
+            .response
+            .as_ref()
+            .map(extract_output)
+            .filter(|text| !text.trim().is_empty())
+        else {
+            return;
+        };
+        if let Ok(mut turn) = self.turn.lock() {
+            turn.assistant_text = Some(text.clone());
+        }
+        let reply = TurnInput { assistant_text: Some(text), tool_results: Vec::new() };
+        if let Err(error) = self.provider.on_turn_end(&self.context(), &reply).await {
+            log::warn!(
+                "[MEMORY_RAIL_TURN_END_FAILED] provider={} error={}",
+                self.provider.name(),
+                error.message()
+            );
+        }
+    }
+
+    /// `AfterToolCall`：把工具结果攒进本轮。
+    fn record_tool_result(&self, ctx: &AgentCallbackContext<'_>) {
+        let Ok(inputs) = serde_json::from_value::<ToolCallInputs>(ctx.inputs.clone()) else {
+            return;
+        };
+        let Some(result) = inputs.tool_result else {
+            return;
+        };
+        if let Ok(mut turn) = self.turn.lock() {
+            turn.tool_results.push(serde_json::json!({
+                "tool_name": inputs.tool_name,
+                "tool_args": inputs.tool_args,
+                "tool_result": result,
+            }));
+        }
+    }
+
+    /// `AfterInvoke` 之前：把本次攒下的内容（含工具结果）整包交给 provider。
+    async fn hand_over_turn(&self) {
+        let turn = self.take_turn();
+        if turn.is_empty() {
+            return;
+        }
+        if let Err(error) = self.provider.on_turn_end(&self.context(), &turn).await {
+            log::warn!(
+                "[MEMORY_RAIL_TURN_END_FAILED] provider={} error={}",
+                self.provider.name(),
+                error.message()
+            );
         }
     }
 
@@ -207,7 +296,65 @@ impl AgentRail for MemoryRail {
         75
     }
 
-    fn init(&mut self, _agent: &dyn AgentRef) {}
+    fn init(&mut self, _agent: &dyn AgentRef) {
+        // 装配：数据目录与模型只在这里交一次。失败只记日志——记忆是增强能力，
+        // 不该让 agent 注册失败；provider 自己把 `is_available` 置为 false。
+        if let Err(error) = self.provider.configure(&self.runtime) {
+            log::warn!(
+                "[MEMORY_RAIL_CONFIGURE_FAILED] provider={} error={}",
+                self.provider.name(),
+                error.message()
+            );
+        }
+    }
+
+    /// 覆写分发：在默认 hook 之外，接住 `AfterModelCall` / `AfterToolCall`，
+    /// 并在 `AfterInvoke` 前先把本轮攒下的内容交出去。
+    async fn fire_mut(
+        &self,
+        event: AgentCallbackEvent,
+        ctx: &mut AgentCallbackContext<'_>,
+    ) -> Result<(), BaseError> {
+        match event {
+            AgentCallbackEvent::BeforeInvoke => {
+                // 新一次 invoke：上一次没交出去的内容不该串进来。
+                let _ = self.take_turn();
+            }
+            AgentCallbackEvent::AfterModelCall => {
+                if self.initialized.load(Ordering::Acquire) {
+                    self.record_model_reply(ctx).await;
+                }
+            }
+            AgentCallbackEvent::AfterToolCall => {
+                if self.initialized.load(Ordering::Acquire) {
+                    self.record_tool_result(ctx);
+                }
+            }
+            AgentCallbackEvent::AfterInvoke => {
+                if self.initialized.load(Ordering::Acquire) {
+                    self.hand_over_turn().await;
+                }
+            }
+            _ => {}
+        }
+        fire_rail_event(self, event, ctx).await;
+        Ok(())
+    }
+
+    /// 等后台写入落盘（宿主 / 测试经 `AgentCallbackManager::drain` 调到这里）。
+    async fn drain(&self) -> Result<(), BaseError> {
+        let report = self.provider.flush().await?;
+        if report.dropped > 0 {
+            log::warn!(
+                "[MEMORY_RAIL_FLUSH_DROPPED] provider={} dropped={} flushed={} elapsed_ms={}",
+                self.provider.name(),
+                report.dropped,
+                report.flushed,
+                report.elapsed_ms
+            );
+        }
+        Ok(())
+    }
 
     fn tools(&self) -> Vec<ToolCard> {
         self.provider
@@ -423,6 +570,170 @@ mod tests {
             .await
             .unwrap()
             .contains("Rust examples"));
+    }
+
+    /// 记录被调用的方法，用来断言 rail 在正确时刻调到 provider。
+    #[derive(Default)]
+    struct RecordingProvider {
+        calls: StdMutex<Vec<String>>,
+        turns: StdMutex<Vec<TurnInput>>,
+        configured_root: StdMutex<Option<std::path::PathBuf>>,
+    }
+
+    impl RecordingProvider {
+        fn calls(&self) -> Vec<String> {
+            self.calls.lock().unwrap().clone()
+        }
+        fn push(&self, name: &str) {
+            self.calls.lock().unwrap().push(name.to_string());
+        }
+    }
+
+    #[async_trait]
+    impl MemoryProvider for RecordingProvider {
+        fn name(&self) -> &str {
+            "recording"
+        }
+        fn is_available(&self) -> bool {
+            true
+        }
+        async fn initialize(&self, _ctx: &ProviderCallContext) -> Result<(), BaseError> {
+            self.push("initialize");
+            Ok(())
+        }
+        fn get_tool_schemas(&self) -> Vec<Value> {
+            Vec::new()
+        }
+        async fn handle_tool_call(
+            &self,
+            _tool_name: &str,
+            _args: &Map<String, Value>,
+        ) -> Result<String, BaseError> {
+            Ok(String::new())
+        }
+        async fn prefetch(
+            &self,
+            _query: &str,
+            _ctx: &ProviderCallContext,
+        ) -> Result<String, BaseError> {
+            self.push("prefetch");
+            Ok(String::new())
+        }
+        async fn sync_turn(
+            &self,
+            _user_msg: &str,
+            _assistant_msg: &str,
+            _ctx: &ProviderCallContext,
+        ) -> Result<(), BaseError> {
+            self.push("sync_turn");
+            Ok(())
+        }
+        fn configure(&self, runtime: &MemoryRuntime) -> Result<(), BaseError> {
+            self.push("configure");
+            *self.configured_root.lock().unwrap() = runtime.data_root.clone();
+            Ok(())
+        }
+        async fn on_turn_end(
+            &self,
+            _ctx: &ProviderCallContext,
+            turn: &TurnInput,
+        ) -> Result<(), BaseError> {
+            self.push("on_turn_end");
+            self.turns.lock().unwrap().push(turn.clone());
+            Ok(())
+        }
+        async fn flush(&self) -> Result<crate::memory::external::FlushReport, BaseError> {
+            self.push("flush");
+            Ok(Default::default())
+        }
+    }
+
+    #[tokio::test]
+    async fn rail_hands_runtime_turns_and_tool_results_to_the_provider() {
+        let provider = Arc::new(RecordingProvider::default());
+        let runtime = MemoryRuntime {
+            data_root: Some("/tmp/mem-u1".into()),
+            ..Default::default()
+        };
+        let mut rail =
+            MemoryRail::with_runtime(provider.clone(), "u1", "s1", "sess-1", runtime);
+        let agent = ReActAgent::new(AgentCard::new("a", "a", ""));
+
+        // R1：init 交装配参数
+        rail.init(&agent);
+        assert_eq!(
+            provider.configured_root.lock().unwrap().as_deref(),
+            Some(std::path::Path::new("/tmp/mem-u1"))
+        );
+
+        let mut ctx = AgentCallbackContext::new();
+        rail.fire_mut(AgentCallbackEvent::BeforeInvoke, &mut ctx).await.unwrap();
+
+        // R2：模型回复
+        ctx.inputs = serde_json::to_value(ModelCallInputs {
+            messages: vec![json!({"role": "user", "content": "查天气"})],
+            tools: None,
+            model_context: None,
+            response: Some(json!({"content": "我先查一下"})),
+        })
+        .unwrap();
+        rail.fire_mut(AgentCallbackEvent::AfterModelCall, &mut ctx).await.unwrap();
+
+        // R3：工具结果
+        ctx.inputs = serde_json::to_value(ToolCallInputs {
+            tool_name: "weather".into(),
+            tool_args: json!({"city": "北京"}),
+            tool_result: Some(json!({"temp": 20})),
+            ..Default::default()
+        })
+        .unwrap();
+        rail.fire_mut(AgentCallbackEvent::AfterToolCall, &mut ctx).await.unwrap();
+
+        // R4：整轮结束：先交本轮内容，再 sync_turn
+        ctx.inputs = serde_json::to_value(InvokeInputs {
+            query: Some("查天气".into()),
+            query_payload: None,
+            conversation_id: Some("sess-1".into()),
+            result: Some(json!({"output": "北京 20 度"})),
+        })
+        .unwrap();
+        rail.fire_mut(AgentCallbackEvent::AfterInvoke, &mut ctx).await.unwrap();
+
+        // R5：drain → flush
+        rail.drain().await.unwrap();
+
+        let calls = provider.calls();
+        assert_eq!(
+            calls,
+            vec!["configure", "initialize", "on_turn_end", "on_turn_end", "sync_turn", "flush"],
+            "{calls:?}"
+        );
+        let turns = provider.turns.lock().unwrap().clone();
+        assert_eq!(turns[0].assistant_text.as_deref(), Some("我先查一下"));
+        assert!(turns[0].tool_results.is_empty());
+        // 第二次交出的是整包：最近回复 + 工具结果
+        assert_eq!(turns[1].assistant_text.as_deref(), Some("我先查一下"));
+        assert_eq!(turns[1].tool_results.len(), 1);
+        assert_eq!(turns[1].tool_results[0]["tool_name"], "weather");
+        assert_eq!(turns[1].tool_results[0]["tool_result"]["temp"], 20);
+    }
+
+    #[tokio::test]
+    async fn turn_buffer_does_not_leak_into_the_next_invoke() {
+        let provider = Arc::new(RecordingProvider::default());
+        let rail = MemoryRail::with_identity(provider.clone(), "u1", "s1", "sess-1");
+        let mut ctx = AgentCallbackContext::new();
+        rail.fire_mut(AgentCallbackEvent::BeforeInvoke, &mut ctx).await.unwrap();
+        ctx.inputs = serde_json::to_value(ToolCallInputs {
+            tool_name: "t".into(),
+            tool_result: Some(json!(1)),
+            ..Default::default()
+        })
+        .unwrap();
+        rail.fire_mut(AgentCallbackEvent::AfterToolCall, &mut ctx).await.unwrap();
+        // 没走到 AfterInvoke 就开始了下一次 invoke（比如上一次出错）
+        rail.fire_mut(AgentCallbackEvent::BeforeInvoke, &mut ctx).await.unwrap();
+        assert!(rail.turn.lock().unwrap().is_empty());
     }
 
     #[tokio::test]
