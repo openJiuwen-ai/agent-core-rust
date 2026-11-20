@@ -143,6 +143,133 @@ class ReActAgentMemoryRailBridgeTest {
                 () -> new ReActAgentMemoryRail("not-a-memory", "scope"));
     }
 
+    /**
+     * 临时复现探针（demo 真机回归暴露的缺口）：与 BBP demo 完全同构的 rail 配置——
+     * enable_long_term_mem=false + mem_variables 七件套——经桥装配后，第一轮写入变量、
+     * 第二轮召回必须以 sys_memory_variables 注入。若失败即桥装配丢失 mem_variables。
+     */
+    @Test
+    void bridgeRailInjectsRecalledVariablesWithDemoShapedConfig() throws Exception {
+        Class<?> facade;
+        try {
+            facade = loadMemoryFacade();
+        } catch (UnsatisfiedLinkError missingNative) {
+            Assumptions.assumeTrue(false, "跨 .so 桥测试需要 target 目录同时存在"
+                    + " libjiuwen_memory_jni（先 cargo build -p openjiuwen-memory-jni） "
+                    + missingNative.getMessage());
+            return;
+        }
+        List<String> requestBodies = new ArrayList<>();
+        HttpServer server = startVariableAwareMockModel(requestBodies);
+        ReActAgent agent = null;
+        Object memory = null;
+        try {
+            int port = server.getAddress().getPort();
+
+            Object builder = facade.getMethod("builder").invoke(null);
+            Class<?> builderClass = builder.getClass();
+            builder = builderClass.getMethod("model", String.class, String.class).invoke(builder,
+                    "{\"client_id\":\"bridge-vars-ci\",\"client_provider\":\"openai\","
+                            + "\"api_key\":\"ci-key\",\"api_base\":\"http://127.0.0.1:" + port + "\"}",
+                    "{\"model_name\":\"mock-model\"}");
+            builder = builderClass
+                    .getMethod("embedding", String.class, String.class, String.class, int.class)
+                    .invoke(builder, "mock-embedding", "http://127.0.0.1:" + port, null, 8);
+            builder = builderClass.getMethod("inMemory").invoke(builder);
+            memory = builderClass.getMethod("build").invoke(builder);
+
+            ReActAgentConfig rc = new ReActAgentConfig();
+            rc.configureModelClient("OpenAI", "ci-test-key",
+                    "http://127.0.0.1:" + port, "mock-model", false);
+            AgentCard card = new AgentCard();
+            card.setName("rail_bridge_vars_ci");
+            card.setDescription("cross-.so memory rail variables regression");
+            agent = new ReActAgent(card);
+            agent.configure(rc);
+
+            Map<String, Object> config = new LinkedHashMap<>();
+            config.put("enable_long_term_mem", false);
+            config.put("enable_user_profile", false);
+            config.put("enable_semantic_memory", false);
+            config.put("enable_episodic_memory", false);
+            config.put("enable_summary_memory", false);
+            config.put("mem_variables", List.of(
+                    param("姓名", "用户自报的姓名"),
+                    param("饮品", "用户喜欢喝的饮品"),
+                    param("居住地", "用户家所在的地址或地点")));
+            ReActAgentMemoryRail rail = new ReActAgentMemoryRail(memory, "bridge-scope", config);
+            agent.registerRail(rail);
+
+            Map<String, Object> input = new LinkedHashMap<>();
+            input.put("query", "请记住，我家在唯一的测试地点 ReActHome-bridge-vars。");
+            input.put("conversation_id", "bridge-conv-1");
+            input.put("user_id", "bridge-user");
+            agent.invoke(input, null);
+            agent.waitForRails();
+
+            requestBodies.clear();
+            Map<String, Object> recall = new LinkedHashMap<>();
+            recall.put("query", "我家在哪？");
+            recall.put("conversation_id", "bridge-conv-2");
+            recall.put("user_id", "bridge-user");
+            agent.invoke(recall, null);
+
+            assertTrue(requestBodies.stream().anyMatch(body -> body.contains("sys_memory_variables")),
+                    "变量召回必须以 sys_memory_variables 注入；requests=" + requestBodies);
+            assertTrue(requestBodies.stream().anyMatch(body -> body.contains("ReActHome-bridge-vars")),
+                    "注入必须携带已写入的居住地；requests=" + requestBodies);
+            agent.waitForRails();
+            agent.unregisterRail(rail);
+        } finally {
+            if (agent != null) {
+                agent.destroy();
+            }
+            if (memory != null) {
+                memory.getClass().getMethod("close").invoke(memory);
+            }
+            server.stop(0);
+        }
+    }
+
+    /** 与 demo DemoAgentSpec.memoryVariables 同构的变量定义（snake_case 键，GSON 序列化形态）。 */
+    private static Map<String, Object> param(String name, String description) {
+        Map<String, Object> p = new LinkedHashMap<>();
+        p.put("name", name);
+        p.put("description", description);
+        p.put("param_type", "string");
+        p.put("required", false);
+        return p;
+    }
+
+    /**
+     * 感短：分析感短返回一个居住地变量（写闭环）；召回轮原样回 "done"。
+     */
+    private static HttpServer startVariableAwareMockModel(List<String> requestBodies) throws Exception {
+        HttpServer server = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0);
+        server.createContext("/chat/completions", exchange -> {
+            String requestBody = new String(exchange.getRequestBody().readAllBytes(),
+                    StandardCharsets.UTF_8);
+            synchronized (requestBodies) {
+                requestBodies.add(requestBody);
+            }
+            String content;
+            if (requestBody.contains("has_key_information")) {
+                content = requestBody.contains("ReActHome-bridge-vars")
+                        ? "{\"has_key_information\": true, \"variables\": ["
+                                + "{\"variable_key\": \"居住地\", \"variable_value\": \"ReActHome-bridge-vars\"}], "
+                                + "\"summary\": \"用户家在ReActHome-bridge-vars。\"}"
+                        : "{\"has_key_information\": false, \"variables\": [], \"summary\": \"\"}";
+            } else {
+                content = "done";
+            }
+            respondJson(exchange, chatCompletion(content));
+        });
+        server.createContext("/embeddings", exchange -> respondJson(exchange,
+                "{\"embeddings\": [[0.1, 0.2, 0.3, 0.4, 0.5, 0.6, 0.7, 0.8]]}"));
+        server.start();
+        return server;
+    }
+
     // ── fake OpenAI endpoint（记忆抽取感知） ─────────────────────────────────
 
     /**

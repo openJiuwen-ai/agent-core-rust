@@ -927,7 +927,13 @@ impl LongTermMemory {
             managers.clone(),
             memory_index.clone(),
         )));
-        let search_manager = Arc::new(SearchManager::new(managers, memory_index));
+        let search_manager = Arc::new(
+            SearchManager::new(managers, memory_index).with_typed_managers(
+                Some(fragment_memory_manager),
+                Some(summary_manager),
+                Some(variable_manager),
+            ),
+        );
         self.search_manager = Some(search_manager.clone());
         self.generator = Some(Arc::new(Generator::new(
             data_id_generator,
