@@ -12,8 +12,15 @@
 //! 1. **`crypto_key` is dropped.** Upstream stores it (`:36`) and never reads
 //!    it — the managers it holds carry their own codec — the same drop
 //!    `SummaryManager` and `FragmentMemoryManager` take.
-//! 2. **`isinstance(manager, XManager)` is [`std::any::Any::downcast_ref`]**
-//!    (base divergence 1's `as_any`), which the three type-specific calls need:
+//! 2. **`isinstance(manager, XManager)` is a typed direct reference, not
+//!    [`std::any::Any::downcast_ref`].** The same `openjiuwen-core` is
+//!    statically linked into both the core and the memory `.so`; a `TypeId`
+//!    computed in one copy does not match the other's, so an Any-downcast on
+//!    the read path silently rejects a borrowed engine's managers (the
+//!    cross-`.so` rail bridge hits exactly this on `get_variables`). The three
+//!    type-specific calls therefore go through typed fields
+//!    ([`SearchManager::with_typed_managers`]) injected by the engine builder,
+//!    which runs in the same `.so` as the manager objects:
 //!    `list_user_profile` (`:129`), `list_user_summary` (`:147`),
 //!    `get_user_variable` / `get_all_user_variable` (`:163`, `:182`).
 //! 3. **`set(self.managers.values())` and the `used_types` grouping are ported
@@ -130,6 +137,14 @@ impl SearchParams {
 pub struct SearchManager {
     /// `self.managers` (`:35`) — the map the write side holds too.
     managers: BTreeMap<String, Arc<dyn MemoryManager>>,
+    /// 跨 .so 安全的三个类型化直引用。同一 `openjiuwen-core` 会静态链接进
+    /// core 与 memory 两个 .so，`std::any::TypeId` 在两份拷贝间不保证一致，
+    /// Any-downcast 经桥（rail 直调引擎读路径）会恒失败——真机回归曾因此
+    /// 静默丢失全部变量召回。三个类型化列举改走这里，downcast 仅保留在
+    /// 与 manager 对象同 .so 的构造期（`with_typed_managers`）。
+    fragment: Option<Arc<FragmentMemoryManager>>,
+    summary: Option<Arc<SummaryManager>>,
+    variable: Option<Arc<VariableManager>>,
     /// `self.memory_index` (`:37`) — read by `list_user_mem` (`:108-110`).
     memory_index: Arc<dyn BaseMemoryIndex>,
 }
@@ -143,8 +158,25 @@ impl SearchManager {
     ) -> Self {
         Self {
             managers,
+            fragment: None,
+            summary: None,
+            variable: None,
             memory_index,
         }
+    }
+
+    /// 注入三个类型化直引用（引擎构建期调用——与 manager 对象同 .so，
+    /// 此处的类型对应关系可信）。见字段声明的跨 .so 说明。
+    pub fn with_typed_managers(
+        mut self,
+        fragment: Option<Arc<FragmentMemoryManager>>,
+        summary: Option<Arc<SummaryManager>>,
+        variable: Option<Arc<VariableManager>>,
+    ) -> Self {
+        self.fragment = fragment;
+        self.summary = summary;
+        self.variable = variable;
+        self
     }
 
     /// `search` (`:39-89`) — the fan-out, merged by score, thresholded and
@@ -284,42 +316,19 @@ impl SearchManager {
     }
 
     /// `list_user_profile` (`:122-138`) — the user-profile fragments, from the
-    /// fragment manager the three fragment keys must hold.
+    /// typed fragment manager (the three fragment keys' single object).
     pub async fn list_user_profile(
         &self,
         user_id: &str,
         scope_id: &str,
     ) -> Result<Vec<Value>, BaseError> {
-        for name in FRAGMENT_MEMORY_TYPE {
-            if !self.managers.contains_key(name) {
-                return Err(manager_error(
-                    StatusCode::MemoryGetMemoryExecutionError,
-                    FRAGMENT_MEMORY_LISTING,
-                    "fragment memory manager not inited",
-                ));
-            }
-        }
-
-        let manager = self
-            .managers
-            .get(MemoryType::UserProfile.as_str())
-            .ok_or_else(|| {
-                manager_error(
-                    StatusCode::MemoryGetMemoryExecutionError,
-                    FRAGMENT_MEMORY_LISTING,
-                    "fragment memory manager not inited",
-                )
-            })?;
-        let fragment = manager
-            .as_any()
-            .downcast_ref::<FragmentMemoryManager>()
-            .ok_or_else(|| {
-                manager_error(
-                    StatusCode::MemoryGetMemoryExecutionError,
-                    FRAGMENT_MEMORY_LISTING,
-                    "fragment memory manager class is not FragmentMemoryManager",
-                )
-            })?;
+        let fragment = self.fragment.as_deref().ok_or_else(|| {
+            manager_error(
+                StatusCode::MemoryGetMemoryExecutionError,
+                FRAGMENT_MEMORY_LISTING,
+                "fragment memory manager not inited",
+            )
+        })?;
         // Upstream calls it with no arguments (`:135-138`), so the manager's own
         // defaults apply.
         fragment
@@ -341,23 +350,13 @@ impl SearchManager {
         scope_id: &str,
     ) -> Result<Vec<Value>, BaseError> {
         let name = MemoryType::Summary.as_str();
-        let Some(manager) = self.managers.get(name) else {
-            return Err(manager_error(
+        let summary = self.summary.as_deref().ok_or_else(|| {
+            manager_error(
                 StatusCode::MemoryGetMemoryExecutionError,
                 name,
                 format!("{name} memory manager not inited"),
-            ));
-        };
-        let summary = manager
-            .as_any()
-            .downcast_ref::<SummaryManager>()
-            .ok_or_else(|| {
-                manager_error(
-                    StatusCode::MemoryGetMemoryExecutionError,
-                    name,
-                    format!("{name} manager class is not SummaryManager"),
-                )
-            })?;
+            )
+        })?;
         summary
             .list_user_summary(
                 user_id,
@@ -432,23 +431,13 @@ impl SearchManager {
     /// is some other manager (`:157-168`, `:176-187`).
     fn variable_manager(&self) -> Result<&VariableManager, BaseError> {
         let name = MemoryType::Variable.as_str();
-        let Some(manager) = self.managers.get(name) else {
-            return Err(manager_error(
+        self.variable.as_deref().ok_or_else(|| {
+            manager_error(
                 StatusCode::MemoryGetMemoryExecutionError,
                 name,
                 format!("{name} memory manager not inited"),
-            ));
-        };
-        manager
-            .as_any()
-            .downcast_ref::<VariableManager>()
-            .ok_or_else(|| {
-                manager_error(
-                    StatusCode::MemoryGetMemoryExecutionError,
-                    name,
-                    format!("{name} manager class is not VariableManager"),
-                )
-            })
+            )
+        })
     }
 }
 
@@ -617,7 +606,8 @@ mod tests {
     }
 
     /// The same map with the engine's *real* variable and summary managers —
-    /// the shape the three typed read calls need in order to downcast.
+    /// the shape the three typed read calls need (with the typed handles
+    /// injected, cross-`.so` reads no longer rely on Any-downcast).
     fn engine_map(
         index: &Arc<dyn BaseMemoryIndex>,
     ) -> (SearchManager, Arc<VariableManager>, Arc<SummaryManager>) {
@@ -637,7 +627,11 @@ mod tests {
             Arc::clone(&summaries) as Arc<dyn MemoryManager>,
         );
         (
-            SearchManager::new(map, Arc::clone(index)),
+            SearchManager::new(map, Arc::clone(index)).with_typed_managers(
+                None,
+                Some(Arc::clone(&summaries)),
+                Some(Arc::clone(&variables)),
+            ),
             variables,
             summaries,
         )
@@ -764,37 +758,20 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn list_user_profile_asks_the_fragment_manager() {
-        // `:122-138`.
-        let (manager, index, _calls) = search_manager();
-        let memory_index = index;
-        // Write through the fragment manager the map holds.
-        let fragment = manager
-            .managers
-            .get(MemoryType::UserProfile.as_str())
-            .expect("fragment");
-        let _ = fragment; // the scorer is a double; write to the index instead
-        memory_index
-            .add_memories(
-                "u1",
-                "s1",
-                &[crate::store::index::MemoryDoc {
-                    id: "m1".to_string(),
-                    text: "likes tea".to_string(),
-                    type_: MemoryType::UserProfile.as_str().to_string(),
-                    ..Default::default()
-                }],
-            )
-            .await
-            .expect("index add");
-
-        // The map's fragment keys hold the scoring double, not the real manager,
-        // so the downcast check fires.
+    async fn list_user_profile_without_a_typed_fragment_manager_is_not_inited() {
+        // `:122-138`. The map's fragment keys hold scoring doubles, and no typed
+        // handle was injected — the listing must answer "not inited" rather than
+        // consult the doubles (the typed field is the single source of truth,
+        // cross-.so safe where an Any-downcast is not).
+        let (manager, _index, _calls) = search_manager();
         let err = manager
             .list_user_profile("u1", "s1")
             .await
-            .expect_err("wrong class");
-        assert!(err.to_string().contains("is not FragmentMemoryManager"));
+            .expect_err("not inited");
+        assert!(
+            err.to_string()
+                .contains("fragment memory manager not inited")
+        );
     }
 
     #[tokio::test]
@@ -809,7 +786,11 @@ mod tests {
                 Arc::clone(&fragment) as Arc<dyn MemoryManager>,
             );
         }
-        let manager = SearchManager::new(map, Arc::clone(&index));
+        let manager = SearchManager::new(map, Arc::clone(&index)).with_typed_managers(
+            Some(Arc::clone(&fragment)),
+            None,
+            None,
+        );
         fragment
             .add_memories(
                 crate::memory::long_term::manage::index::base_memory_manager::AddMemoriesRequest {
@@ -830,7 +811,8 @@ mod tests {
         assert_eq!(profile[0]["id"], json!("m1"));
         assert_eq!(profile[0]["mem"], json!("likes tea"));
 
-        // A missing fragment key is the "not inited" error.
+        // Without the typed handle the listing is "not inited", regardless of
+        // what the map keys hold (the typed field is the single source of truth).
         let mut incomplete: BTreeMap<String, Arc<dyn MemoryManager>> = BTreeMap::new();
         incomplete.insert(
             MemoryType::UserProfile.as_str().to_string(),
@@ -878,8 +860,10 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn a_summary_key_holding_another_manager_is_rejected() {
-        // `:147-152`.
+    async fn list_user_summary_without_a_typed_summary_manager_is_not_inited() {
+        // `:147-152`. The map's summary key holds a scoring double, but the
+        // typed handle decides: none injected → "not inited" (an Any-downcast
+        // would be cross-.so unreliable, see the module docs).
         let index = index();
         let mut map: BTreeMap<String, Arc<dyn MemoryManager>> = BTreeMap::new();
         map.insert(
@@ -895,8 +879,8 @@ mod tests {
         let err = manager
             .list_user_summary("u1", "s1")
             .await
-            .expect_err("wrong class");
-        assert!(err.to_string().contains("is not SummaryManager"));
+            .expect_err("not inited");
+        assert!(err.to_string().contains("summary memory manager not inited"));
     }
 
     #[tokio::test]
@@ -954,8 +938,10 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn a_variable_key_holding_another_manager_is_rejected() {
-        // `:163-168`.
+    async fn variable_calls_without_a_typed_variable_manager_are_not_inited() {
+        // `:163-168`. The map's variable key holds a scoring double, but the
+        // typed handle decides: none injected → "not inited" (an Any-downcast
+        // would be cross-.so unreliable, see the module docs).
         let index = index();
         let mut map: BTreeMap<String, Arc<dyn MemoryManager>> = BTreeMap::new();
         map.insert(
@@ -971,8 +957,8 @@ mod tests {
         let err = manager
             .get_user_variable("u1", "s1", "city")
             .await
-            .expect_err("wrong class");
-        assert!(err.to_string().contains("is not VariableManager"));
+            .expect_err("not inited");
+        assert!(err.to_string().contains("variable memory manager not inited"));
     }
 
     #[tokio::test]

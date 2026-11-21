@@ -621,4 +621,75 @@ mod tests {
             .get::<ReActMemoryInvocation>(&rail.state_key)
             .is_some());
     }
+
+    #[tokio::test]
+    async fn injected_prompt_carries_rail_transient_metadata_and_replaces_prior_injection() {
+        // 注入条目的 rail 瞬态元数据（ATTACHMENT_KEY=scope_id + rail_transient）
+        // 存在于 ctx.inputs 层、不出现在 OpenAI wire 上：跨 .so 桥 E2E 只能断
+        // 言 wire 标记，metadata 契约在此处断言。retain 清除旧注入保证同一
+        // invoke 内重复模型调用时注入不叠加（替换语义）。
+        let rail = ReActAgentMemoryRail::new(Arc::new(LongTermMemory::new()))
+            .with_config("test-scope", AgentMemoryConfig::default());
+        let mut ctx = invocation_context();
+
+        rail.fire_mut(AgentCallbackEvent::BeforeInvoke, &mut ctx)
+            .await
+            .expect("recall completes with a best-effort empty block");
+
+        // 模型调用输入由 agent 侧准备（prepare_model_call_inputs 的形态）。
+        ctx.inputs = serde_json::json!({"messages": [
+            {"role": "user", "content": "你好"}
+        ]});
+
+        rail.fire_mut(AgentCallbackEvent::BeforeModelCall, &mut ctx)
+            .await
+            .expect("inject prompt");
+        assert_eq!(injected_count(&ctx, "test-scope"), 1);
+        let injected = ctx
+            .inputs
+            .pointer("/messages/0")
+            .expect("injected at the head (no system prompt before it)");
+        assert_eq!(
+            injected.get("metadata").and_then(|md| md.get(ATTACHMENT_KEY)),
+            Some(&serde_json::json!("test-scope")),
+            "注入必须携带 ATTACHMENT_KEY=scope_id"
+        );
+        assert_eq!(
+            injected
+                .pointer("/metadata/rail_transient")
+                .and_then(Value::as_bool),
+            Some(true),
+            "注入必须标记 rail 瞬态（预算裁剪时可剥离）"
+        );
+
+        // 同一 invoke 内第二次模型调用：retain 先清除旧注入，再插入新的。
+        rail.fire_mut(AgentCallbackEvent::BeforeModelCall, &mut ctx)
+            .await
+            .expect("re-inject prompt");
+        assert_eq!(
+            injected_count(&ctx, "test-scope"),
+            1,
+            "重复注入必须替换而非叠加"
+        );
+    }
+
+    /// ctx.inputs 消息数组中带 ATTACHMENT_KEY=scope_id 瞬态元数据的条目数。
+    fn injected_count(ctx: &AgentCallbackContext<'_>, scope_id: &str) -> usize {
+        ctx.inputs
+            .get("messages")
+            .and_then(Value::as_array)
+            .map(|messages| {
+                messages
+                    .iter()
+                    .filter(|message| {
+                        message
+                            .get("metadata")
+                            .and_then(|metadata| metadata.get(ATTACHMENT_KEY))
+                            .and_then(Value::as_str)
+                            == Some(scope_id)
+                    })
+                    .count()
+            })
+            .unwrap_or(0)
+    }
 }

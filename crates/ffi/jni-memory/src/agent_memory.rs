@@ -7,7 +7,7 @@ use openjiuwen_core::common::exception::{build_error, BaseError, StatusCode};
 use openjiuwen_core::memory::long_term::{LongTermMemory, LongTermMemoryBuilder, VariableNames};
 use openjiuwen_core::memory::long_term_memory_contract::MemorySearchRequest;
 use openjiuwen_core::models::Model;
-use openjiuwen_core::store::Embedding;
+use openjiuwen_core::store::{Embedding, RuntimePinnedEmbedding};
 // 本 crate（memory 专属桥）feature 面恒带 `store-net`（Cargo.toml 五刀写死），
 // HTTP embedding 恒可用——主线 `crates/ffi/jni` 侧的 l1/l2/cockipt_device 档位
 // 门控在此不复存在。宿主回调 embedding 经 `crate::host_embedding` 解析：Java 侧
@@ -96,7 +96,15 @@ impl MemoryConfig {
         extraction_model: Model,
     ) -> Result<Arc<LongTermMemory>, BaseError> {
         self.validate()?;
-        let embedding = self.resolve_embedding()?;
+        // 跨 .so 双 tokio 桥：host 回调与 HTTP embedding 一并钉扎到归属运行时。
+        // build 恒在 TOKIO_RUNTIME.block_on 上下文内被调（JNI 创建入口），
+        // Handle::try_current 必得本 runtime 句柄；测试路径 tokio::test 同理成立。
+        let embedding = match self.resolve_embedding()? {
+            Some(embedding) => {
+                Some(Arc::new(RuntimePinnedEmbedding::new(embedding)?) as Arc<dyn Embedding>)
+            }
+            None => None,
+        };
         let memory = if self.backend == "sqlite" {
             match embedding {
                 Some(embedding) => {

@@ -38,6 +38,10 @@ serde_json = { workspace = true }
 uuid = { workspace = true }
 log = { workspace = true }
 
+# 构建指纹（与 crates/ffi/jni 的同名 build.rs 逐字节一致，算法说明见该文件）。
+[build-dependencies]
+sha2 = { workspace = true }
+
 [lib]
 name = "jiuwen_memory_jni"
 crate-type = ["cdylib"]

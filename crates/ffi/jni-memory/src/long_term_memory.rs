@@ -75,6 +75,73 @@ fn remove_memory(id: &str) -> Result<bool, BaseError> {
         .is_some())
 }
 
+// ---- 跨 .so Arc 桥：引擎借用侧表 -------------------------------------------
+//
+// `engineInfo(id)` 导出的裸 `Arc` 指针为「借用」语义：引用计数 +1 由本侧表统一
+// 记账，同一 memory_id 重复导出返回**同一指针**（幂等，不叠加计数）。`destroy(id)`
+// 先释放在册借用再移除句柄；core AAR 侧（`crates/ffi/jni` 的 react_memory_rail）
+// attach 时 `from_raw → clone 给 rail → into_raw` 原样归还——一次借用可服务多次
+// attach（多 Agent 共享同一 memory），计数守恒，rail 持有自己的独立引用。
+//
+// 锁序约定：所有同时触及本表与句柄表的路径一律「先借表后句柄表」
+// （BORROWS → MEMORIES），与 destroy 路径保持一致，避免交叉死锁。
+static ENGINE_BORROWS: OnceLock<Mutex<HashMap<String, usize>>> = OnceLock::new();
+
+fn borrow_registry() -> &'static Mutex<HashMap<String, usize>> {
+    ENGINE_BORROWS.get_or_init(|| Mutex::new(HashMap::new()))
+}
+
+/// 取（或复用）指定句柄的在册借用指针，连同 vector 开关一并返回。
+fn borrow_engine_ptr(id: &str) -> Result<(usize, bool), BaseError> {
+    // 先锁借表：保证「新建在册借用」与 destroy 的「释放在册借用」互斥，
+    // 不存在「借用登记成功但句柄已销毁」的悬垂窗口。
+    let mut borrows = borrow_registry()
+        .lock()
+        .map_err(|_| config_error("Engine borrow registry unavailable"))?;
+    let handle = get_memory(id)?;
+    let vector_enabled = handle.vector_enabled;
+    let ptr = match borrows.get(id) {
+        Some(existing) => *existing,
+        None => {
+            // handle 是句柄表条目的克隆（计数 +1）；into_raw 把这份 +1 转为
+            // 在册借用裸指针，由本侧表托管（destroy 时统一归还）。
+            let ptr = Arc::into_raw(handle.engine) as usize;
+            borrows.insert(id.to_owned(), ptr);
+            ptr
+        }
+    };
+    Ok((ptr, vector_enabled))
+}
+
+/// 释放在册借用（destroy 路径专用）：`from_raw + drop` 使计数 -1。
+/// 无在册借用时为幂等 no-op；rail 自持的独立引用不受影响。
+fn release_borrow(id: &str) {
+    let Some(ptr) = borrow_registry()
+        .lock()
+        .ok()
+        .and_then(|mut borrows| borrows.remove(id))
+    else {
+        return;
+    };
+    // 安全性：ptr 必来自本表的 into_raw（计数 +1），from_raw 恢复并 drop 即归还。
+    unsafe { drop(Arc::from_raw(ptr as *const LongTermMemory)) };
+}
+
+/// 生成跨 .so 桥装配所需的引擎信息快照（借用指针 + vector 开关 + 构建指纹）。
+///
+/// `engine_ptr` 用十进制字符串承载：杜绝任何中间层（如把 JSON 数字按 double
+/// 解析的实现）引入的精度歧义。`build_id` 与 core AAR 内嵌指纹比对，不一致时
+/// 对方拒绝装配——见 crates/ffi/jni 与本 crate 的 build.rs。
+fn engine_info(id: &str) -> Result<Value, BaseError> {
+    let (ptr, vector_enabled) = borrow_engine_ptr(id)?;
+    Ok(json!({
+        "engine_ptr": ptr.to_string(),
+        "vector_enabled": vector_enabled,
+        "build_id": env!("OPENJIUWEN_CORE_BUILD_ID"),
+        "core_version": env!("CARGO_PKG_VERSION"),
+    }))
+}
+
 async fn create_memory(
     client_raw: &str,
     request_raw: &str,
@@ -98,7 +165,14 @@ async fn create_memory(
         let config: MemoryConfig = serde_json::from_value(memory_value)
             .map_err(|_| config_error("Invalid memory configuration fields"))?;
         let vector_enabled = config.vector_enabled();
-        let engine = config.build(Model::new(client, Some(request))?).await?;
+        // 跨 .so 双 tokio 桥：引擎可能经 core AAR 的 rail 用另一份 tokio poll，
+        // 其内部网络调用必须回归本 AAR 的归属运行时——创建期正处
+        // TOKIO_RUNTIME.block_on 上下文内，在此把模型客户端钉扎到该 runtime。
+        let engine = config
+            .build(
+                Model::new(client, Some(request))?.pin_client_to_current_runtime()?,
+            )
+            .await?;
         let memory_id = register_memory(MemoryHandle {
             engine,
             vector_enabled,
@@ -488,15 +562,24 @@ pub fn register_long_term_memory_methods(env: &mut JNIEnv) {
         return;
     }
 
-    // 扩展方法单独注册，避免旧版 Java 类没有 operate 时阻断原有句柄释放接口。
-    let operation = [jni::NativeMethod {
-        name: "operate".into(),
-        sig: "(Ljava/lang/String;Ljava/lang/String;)Ljava/lang/String;".into(),
-        fn_ptr: native_operate as *mut std::ffi::c_void,
-    }];
-    if let Err(error) = env.register_native_methods(CLASS_PATH, &operation) {
+    // 扩展方法单独注册，避免旧版 Java 类缺少某个扩展方法时阻断原有句柄释放接口。
+    let extensions = [
+        jni::NativeMethod {
+            name: "operate".into(),
+            sig: "(Ljava/lang/String;Ljava/lang/String;)Ljava/lang/String;".into(),
+            fn_ptr: native_operate as *mut std::ffi::c_void,
+        },
+        // 跨 .so Arc 桥：借用指针 + vector 开关 + 构建指纹的原子快照，
+        // 供 core AAR 的 ReActAgentMemoryRail 装配使用。
+        jni::NativeMethod {
+            name: "engineInfo".into(),
+            sig: "(Ljava/lang/String;)Ljava/lang/String;".into(),
+            fn_ptr: native_engine_info as *mut std::ffi::c_void,
+        },
+    ];
+    if let Err(error) = env.register_native_methods(CLASS_PATH, &extensions) {
         let _ = env.exception_clear();
-        log::debug!("LongTermMemory operate method unavailable in this Java SDK: {error}");
+        log::debug!("LongTermMemory extension methods unavailable in this Java SDK: {error}");
     }
 }
 
@@ -571,8 +654,18 @@ extern "system" fn native_operate(
 
 extern "system" fn native_destroy(mut env: JNIEnv, _class: JClass, id: JString) -> jstring {
     let result = read_string(&mut env, id)
-        .and_then(|id| remove_memory(&id))
+        .and_then(|id| {
+            // 先释放在册借用（若跨 .so rail 曾取过指针），再释放 Java 宿主句柄；
+            // rail 自持的独立引用不受影响（与 close() 的既有语义一致）。
+            release_borrow(&id);
+            remove_memory(&id)
+        })
         .map(|removed| json!({"status":"ok", "removed":removed}));
+    response(&mut env, result, &[])
+}
+
+extern "system" fn native_engine_info(mut env: JNIEnv, _class: JClass, id: JString) -> jstring {
+    let result = read_string(&mut env, id).and_then(|id| engine_info(&id));
     response(&mut env, result, &[])
 }
 
@@ -830,5 +923,89 @@ mod tests {
         ).await.err().unwrap();
         assert!(!error.message().contains(secret));
         assert!(error.message().contains("[REDACTED]"));
+    }
+
+    #[test]
+    fn build_id_is_injected_and_well_formed() {
+        // 指纹 = <版本>-<os>-<arch>-<hash16>；末段必须是 16 位 hex。
+        let parts: Vec<&str> = env!("OPENJIUWEN_CORE_BUILD_ID").split('-').collect();
+        assert!(parts.len() >= 4, "OPENJIUWEN_CORE_BUILD_ID={}", parts.len());
+        let digest = parts[parts.len() - 1];
+        assert_eq!(digest.len(), 16);
+        assert!(digest.chars().all(|c| c.is_ascii_hexdigit()));
+    }
+
+    #[test]
+    fn engine_borrow_is_idempotent_and_destroy_releases_it() {
+        let engine = Arc::new(LongTermMemory::new());
+        let weak = Arc::downgrade(&engine);
+        let id = register_memory(MemoryHandle {
+            engine,
+            vector_enabled: false,
+            secrets: Vec::new(),
+        })
+        .unwrap();
+        let (first, _) = borrow_engine_ptr(&id).unwrap();
+        let (second, _) = borrow_engine_ptr(&id).unwrap();
+        assert_eq!(first, second, "同一 id 重复借用必须返回同一指针（幂等）");
+
+        // 模拟 core AAR 侧 attach：from_raw → clone 给 rail → into_raw 原样归还。
+        let rail = unsafe {
+            let recovered = Arc::from_raw(first as *const LongTermMemory);
+            let rail = recovered.clone();
+            let returned = Arc::into_raw(recovered) as usize;
+            assert_eq!(returned, first, "归还的必须是与借用相同的指针值");
+            rail
+        };
+
+        // destroy：释放在册借用 + 移除句柄；rail 独立引用仍保活引擎。
+        release_borrow(&id);
+        remove_memory(&id).unwrap();
+        assert!(weak.upgrade().is_some(), "rail 引用必须保活引擎");
+        drop(rail);
+        assert!(weak.upgrade().is_none(), "最后一份引用释放后引擎才可回收");
+
+        // destroy 后再借用必须报错，而不是复活已销毁句柄。
+        assert!(borrow_engine_ptr(&id).is_err());
+    }
+
+    #[test]
+    fn engine_info_snapshot_carries_bridge_metadata() {
+        let engine = Arc::new(LongTermMemory::new());
+        let id = register_memory(MemoryHandle {
+            engine,
+            vector_enabled: true,
+            secrets: Vec::new(),
+        })
+        .unwrap();
+        let info = engine_info(&id).unwrap();
+        // 指针为非零十进制字符串（防中间层按 double 解析的精度歧义）。
+        let ptr = info["engine_ptr"].as_str().unwrap();
+        assert!(usize::from_str_radix(ptr, 10).is_ok_and(|p| p != 0));
+        assert_eq!(info["vector_enabled"], json!(true));
+        assert_eq!(info["build_id"], json!(env!("OPENJIUWEN_CORE_BUILD_ID")));
+        assert_eq!(info["core_version"], json!(env!("CARGO_PKG_VERSION")));
+        // 与 borrow_engine_ptr 幂等一致：两次快照携带同一指针。
+        let (ptr_direct, _) = borrow_engine_ptr(&id).unwrap();
+        assert_eq!(ptr, ptr_direct.to_string());
+        release_borrow(&id);
+        remove_memory(&id).unwrap();
+    }
+
+    #[test]
+    fn release_borrow_without_a_borrow_is_a_no_op() {
+        let engine = Arc::new(LongTermMemory::new());
+        let weak = Arc::downgrade(&engine);
+        let id = register_memory(MemoryHandle {
+            engine,
+            vector_enabled: false,
+            secrets: Vec::new(),
+        })
+        .unwrap();
+        // 从未借用过：释放必须是幂等 no-op，不影响句柄存活。
+        release_borrow(&id);
+        assert!(get_memory(&id).is_ok());
+        remove_memory(&id).unwrap();
+        assert!(weak.upgrade().is_none());
     }
 }

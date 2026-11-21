@@ -1859,6 +1859,7 @@ dependencies = [
  "openjiuwen-core",
  "serde",
  "serde_json",
+ "sha2",
  "tokio",
  "tokio-stream",
  "uuid",
@@ -1875,6 +1876,7 @@ dependencies = [
  "openjiuwen-core",
  "serde",
  "serde_json",
+ "sha2",
  "tokio",
  "uuid",
 ]

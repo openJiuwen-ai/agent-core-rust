@@ -62,6 +62,46 @@ impl Model {
         }
     }
 
+    /// 以 `f` 变换底层客户端（配置保持不变）。
+    ///
+    /// 跨 .so 双 tokio 桥用它把客户端替换为 [`RuntimePinnedModelClient`]：
+    /// 变换发生在引擎创建侧（归属运行时上下文内），之后该 Model 被任意
+    /// runtime poll 都不会触发 tokio thread-local 上下文缺失 panic。
+    pub fn map_client(
+        self,
+        transform: impl FnOnce(Box<dyn BaseModelClient>) -> Box<dyn BaseModelClient>,
+    ) -> Self {
+        let Self {
+            model_config,
+            model_client_config,
+            client,
+        } = self;
+        Self {
+            model_config,
+            model_client_config,
+            client: transform(client),
+        }
+    }
+
+    /// 把底层客户端钉扎到**当前线程所处的 tokio 运行时**（见
+    /// [`super::model_clients::runtime_pinned`] 的模块文档）。
+    ///
+    /// 必须在归属运行时上下文内调用（典型即引擎创建时的 `block_on` 中），
+    /// 否则返回配置错误，绝不静默使用空句柄。
+    pub fn pin_client_to_current_runtime(self) -> Result<Self, BaseError> {
+        let Self {
+            model_config,
+            model_client_config,
+            client,
+        } = self;
+        let pinned = super::model_clients::runtime_pinned::RuntimePinnedModelClient::new(client)?;
+        Ok(Self {
+            model_config,
+            model_client_config,
+            client: Box::new(pinned),
+        })
+    }
+
     /// Non-streaming LLM invocation.
     pub async fn invoke(
         &self,
