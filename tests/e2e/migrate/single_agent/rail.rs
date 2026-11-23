@@ -22,28 +22,28 @@ struct RecordingRail {
 
 #[async_trait]
 impl AgentRail for RecordingRail {
-    async fn before_invoke(&self, _ctx: &AgentCallbackContext<'_>) {
+    async fn before_invoke(&self, _ctx: &mut AgentCallbackContext<'_>) {
         self.events.lock().unwrap().push(AgentCallbackEvent::BeforeInvoke);
     }
-    async fn after_invoke(&self, _ctx: &AgentCallbackContext<'_>) {
+    async fn after_invoke(&self, _ctx: &mut AgentCallbackContext<'_>) {
         self.events.lock().unwrap().push(AgentCallbackEvent::AfterInvoke);
     }
-    async fn before_model_call(&self, _ctx: &AgentCallbackContext<'_>) {
+    async fn before_model_call(&self, _ctx: &mut AgentCallbackContext<'_>) {
         self.events.lock().unwrap().push(AgentCallbackEvent::BeforeModelCall);
     }
-    async fn after_model_call(&self, _ctx: &AgentCallbackContext<'_>) {
+    async fn after_model_call(&self, _ctx: &mut AgentCallbackContext<'_>) {
         self.events.lock().unwrap().push(AgentCallbackEvent::AfterModelCall);
     }
-    async fn on_model_exception(&self, _ctx: &AgentCallbackContext<'_>) {
+    async fn on_model_exception(&self, _ctx: &mut AgentCallbackContext<'_>) {
         self.events.lock().unwrap().push(AgentCallbackEvent::OnModelException);
     }
-    async fn before_tool_call(&self, _ctx: &AgentCallbackContext<'_>) {
+    async fn before_tool_call(&self, _ctx: &mut AgentCallbackContext<'_>) {
         self.events.lock().unwrap().push(AgentCallbackEvent::BeforeToolCall);
     }
-    async fn after_tool_call(&self, _ctx: &AgentCallbackContext<'_>) {
+    async fn after_tool_call(&self, _ctx: &mut AgentCallbackContext<'_>) {
         self.events.lock().unwrap().push(AgentCallbackEvent::AfterToolCall);
     }
-    async fn on_tool_exception(&self, _ctx: &AgentCallbackContext<'_>) {
+    async fn on_tool_exception(&self, _ctx: &mut AgentCallbackContext<'_>) {
         self.events.lock().unwrap().push(AgentCallbackEvent::OnToolException);
     }
 }
@@ -163,7 +163,7 @@ async fn all_hooks_rail_dispatches_all_eight_events() {
     // Java `testGetCallbacksAllHooksOverridden`：8 个钩子全部被覆写。
     let events = Arc::new(Mutex::new(Vec::new()));
     let rail = RecordingRail { events: events.clone() };
-    let ctx = AgentCallbackContext::new();
+    let mut ctx = AgentCallbackContext::new();
     for ev in [
         AgentCallbackEvent::BeforeInvoke,
         AgentCallbackEvent::AfterInvoke,
@@ -174,7 +174,7 @@ async fn all_hooks_rail_dispatches_all_eight_events() {
         AgentCallbackEvent::AfterToolCall,
         AgentCallbackEvent::OnToolException,
     ] {
-        fire_rail_event(&rail, ev, &ctx).await;
+        fire_rail_event(&rail, ev, &mut ctx).await;
     }
     let got = events.lock().unwrap().clone();
     assert_eq!(got.len(), 8);
@@ -188,15 +188,15 @@ async fn partial_hooks_rail_dispatches_overridden_only() {
     struct PartialRail;
     #[async_trait]
     impl AgentRail for PartialRail {
-        async fn before_invoke(&self, _ctx: &AgentCallbackContext<'_>) {}
-        async fn after_model_call(&self, _ctx: &AgentCallbackContext<'_>) {}
+        async fn before_invoke(&self, _ctx: &mut AgentCallbackContext<'_>) {}
+        async fn after_model_call(&self, _ctx: &mut AgentCallbackContext<'_>) {}
     }
     let rail = PartialRail;
-    let ctx = AgentCallbackContext::new();
+    let mut ctx = AgentCallbackContext::new();
     // 未覆写的钩子应静默跳过（不 panic）。
-    fire_rail_event(&rail, AgentCallbackEvent::BeforeToolCall, &ctx).await;
-    fire_rail_event(&rail, AgentCallbackEvent::BeforeInvoke, &ctx).await;
-    fire_rail_event(&rail, AgentCallbackEvent::AfterModelCall, &ctx).await;
+    fire_rail_event(&rail, AgentCallbackEvent::BeforeToolCall, &mut ctx).await;
+    fire_rail_event(&rail, AgentCallbackEvent::BeforeInvoke, &mut ctx).await;
+    fire_rail_event(&rail, AgentCallbackEvent::AfterModelCall, &mut ctx).await;
 }
 
 #[tokio::test]
@@ -206,15 +206,15 @@ async fn empty_rail_hooks_are_noops() {
     #[async_trait]
     impl AgentRail for EmptyRail {}
     let rail = EmptyRail;
-    let ctx = AgentCallbackContext::new();
-    rail.before_invoke(&ctx).await;
-    rail.after_invoke(&ctx).await;
-    rail.before_model_call(&ctx).await;
-    rail.after_model_call(&ctx).await;
-    rail.on_model_exception(&ctx).await;
-    rail.before_tool_call(&ctx).await;
-    rail.after_tool_call(&ctx).await;
-    rail.on_tool_exception(&ctx).await;
+    let mut ctx = AgentCallbackContext::new();
+    rail.before_invoke(&mut ctx).await;
+    rail.after_invoke(&mut ctx).await;
+    rail.before_model_call(&mut ctx).await;
+    rail.after_model_call(&mut ctx).await;
+    rail.on_model_exception(&mut ctx).await;
+    rail.before_tool_call(&mut ctx).await;
+    rail.after_tool_call(&mut ctx).await;
+    rail.on_tool_exception(&mut ctx).await;
 }
 
 #[tokio::test]
@@ -222,9 +222,9 @@ async fn callback_invocation_forwards_to_hook_method() {
     // Java `testCallbackInvocationForwardsToHookMethod`：回调触发钩子方法。
     let events = Arc::new(Mutex::new(Vec::new()));
     let rail = RecordingRail { events: events.clone() };
-    let ctx = AgentCallbackContext::new();
-    fire_rail_event(&rail, AgentCallbackEvent::BeforeInvoke, &ctx).await;
-    fire_rail_event(&rail, AgentCallbackEvent::AfterModelCall, &ctx).await;
+    let mut ctx = AgentCallbackContext::new();
+    fire_rail_event(&rail, AgentCallbackEvent::BeforeInvoke, &mut ctx).await;
+    fire_rail_event(&rail, AgentCallbackEvent::AfterModelCall, &mut ctx).await;
     let got = events.lock().unwrap().clone();
     assert_eq!(
         got,
@@ -261,9 +261,9 @@ async fn task_iteration_events_are_noops() {
     #[async_trait]
     impl AgentRail for NoopRail {}
     let rail = NoopRail;
-    let ctx = AgentCallbackContext::new();
-    fire_rail_event(&rail, AgentCallbackEvent::BeforeTaskIteration, &ctx).await;
-    fire_rail_event(&rail, AgentCallbackEvent::AfterTaskIteration, &ctx).await;
+    let mut ctx = AgentCallbackContext::new();
+    fire_rail_event(&rail, AgentCallbackEvent::BeforeTaskIteration, &mut ctx).await;
+    fire_rail_event(&rail, AgentCallbackEvent::AfterTaskIteration, &mut ctx).await;
 }
 
 // ==================== AgentCallbackContextTest ====================
@@ -271,7 +271,7 @@ async fn task_iteration_events_are_noops() {
 #[test]
 fn context_builder_defaults() {
     // Java `testBuilderDefaults`。
-    let ctx = AgentCallbackContext::new();
+    let mut ctx = AgentCallbackContext::new();
     assert!(ctx.agent.is_none());
     assert!(ctx.event.is_none());
     assert_eq!(ctx.inputs, serde_json::Value::Null);

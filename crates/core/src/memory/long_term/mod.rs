@@ -218,6 +218,10 @@ use crate::store::message::BaseMessageStore;
 pub(crate) mod codec;
 pub(crate) mod common;
 pub(crate) mod config;
+/// 宿主存储适配（2026-11-13 起对外开放）：跨 crate 的 FFI 消费面
+/// （`HostMemoryStorage` 契约 / `HostKvStore` / `HostMessageStore` /
+/// `with_host_storage`），供 jni-memory 桥接宿主 SQLite。
+pub mod host_storage;
 pub(crate) mod manage;
 pub(crate) mod process;
 pub(crate) mod prompts;
@@ -923,7 +927,13 @@ impl LongTermMemory {
             managers.clone(),
             memory_index.clone(),
         )));
-        let search_manager = Arc::new(SearchManager::new(managers, memory_index));
+        let search_manager = Arc::new(
+            SearchManager::new(managers, memory_index).with_typed_managers(
+                Some(fragment_memory_manager),
+                Some(summary_manager),
+                Some(variable_manager),
+            ),
+        );
         self.search_manager = Some(search_manager.clone());
         self.generator = Some(Arc::new(Generator::new(
             data_id_generator,

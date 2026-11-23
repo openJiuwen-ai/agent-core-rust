@@ -42,7 +42,10 @@ use serde::{Deserialize, Serialize};
 /// 当前 ABI 版本。修改 `#[repr(C)]` 结构体布局时必须 bump 此值。
 ///
 /// [Java 类比] `PluginMeta.apiVersion()` / `CURRENT_API_VERSION`
-pub const PLUGIN_ABI_VERSION: u32 = 3;
+///
+/// v4：`MemoryVTable` 末尾追加 `configure` / `on_turn_end` / `flush`，并新增
+/// [`MemoryHostServices`]（插件回调宿主模型）。
+pub const PLUGIN_ABI_VERSION: u32 = 4;
 
 /// 每个 external 插件 dylib **必须**导出的符号名。
 ///
@@ -165,6 +168,53 @@ pub struct MemoryVTable {
     ) -> c_int,
     pub tool_schemas: extern "C" fn(instance: *mut c_void, out: *mut *mut c_char) -> c_int,
     pub dispose: Option<extern "C" fn(instance: *mut c_void)>,
+
+    // ── v4 追加：全部可选，NULL = 插件不需要（宿主按 v3 行为走）──
+    /// 装配。`config_json` = `{"data_root", "chat"?, "embed"?, "config"}`；
+    /// `services` 为宿主回调表（host 档用），**宿主保证它活到插件 `destroy` 之后**。
+    pub configure: Option<
+        extern "C" fn(
+            instance: *mut c_void,
+            config_json: *const c_char,
+            services: *const MemoryHostServices,
+        ) -> c_int,
+    >,
+    /// 交一圈内容。入 `{"ctx": {...}, "turn": {"assistant_text", "tool_results"}}`；
+    /// `out` 可不写（保持 NULL）。
+    pub on_turn_end: Option<
+        extern "C" fn(instance: *mut c_void, input_json: *const c_char, out: *mut *mut c_char)
+            -> c_int,
+    >,
+    /// 等后台写入落盘。入 `{}`，出 `{"flushed", "dropped", "elapsed_ms"}`。
+    pub flush: Option<
+        extern "C" fn(instance: *mut c_void, input_json: *const c_char, out: *mut *mut c_char)
+            -> c_int,
+    >,
+}
+
+/// 宿主回调表（ABI v4）：插件 → 宿主方向，host 档用来借宿主的模型。
+///
+/// **线程约束**：插件只能在**非 tokio 工作线程**上调用 `complete` / `embed`
+/// （宿主内部要 `block_on` 异步模型）。宿主对插件的 C 调用都放在
+/// `spawn_blocking` 里，插件自建的后台线程也满足这一条；违反时回调返回
+/// `InternalError` 而不是 panic。
+#[repr(C)]
+pub struct MemoryHostServices {
+    /// 宿主私有指针，插件原样传回。
+    pub host_ctx: *mut c_void,
+    /// 对话补全。入 `{"purpose", "messages": [{"role","content"}]}`，出 `{"text"}`。
+    /// NULL = 宿主不提供；某用途没有模型时返回 `NotImplemented`。
+    pub complete: Option<
+        extern "C" fn(host_ctx: *mut c_void, request_json: *const c_char, out: *mut *mut c_char)
+            -> c_int,
+    >,
+    /// 向量化。入 `{"texts": [...]}`，出 `{"vectors": [[...]], "dimension"}`。
+    pub embed: Option<
+        extern "C" fn(host_ctx: *mut c_void, request_json: *const c_char, out: *mut *mut c_char)
+            -> c_int,
+    >,
+    /// 释放宿主分配的 `out` 字符串。**不能用插件自己的 `free_string`。**
+    pub free_string: extern "C" fn(s: *mut c_char),
 }
 
 /// 插件顶层句柄（`plugin_entry` 的返回值）。

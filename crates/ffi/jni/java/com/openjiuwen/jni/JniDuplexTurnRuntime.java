@@ -67,6 +67,34 @@ public final class JniDuplexTurnRuntime {
      */
     public static native int nativeTurnSweep();
 
+    /**
+     * Prepare a live single duplex agent for the turn runtime: registers the
+     * late-result merge rail. Call once before the first
+     * {@link #nativeStartAgentTurn} for the agent.
+     *
+     * @param agentId id of a live {@code com.openjiuwen.core.duplexagent.DuplexReActAgent}
+     * @return {@code {"ok":true}} or an error envelope
+     */
+    public static native String nativePrepareAgentTurn(String agentId);
+
+    /**
+     * Admit one foreground turn on a **single** duplex agent.
+     *
+     * <p>All turns of one conversation share the agent's base session. A newer
+     * turn supersedes the current one; a late DA/tool result is merged into the
+     * successor's next model call (one merged answer).
+     *
+     * @param agentId     id of a live {@code DuplexReActAgent}
+     * @param sessionId   conversation/session id shared by the dialogue's turns
+     * @param messageJson user message JSON (must be an object with {@code query})
+     * @param turnId      optional caller-selected turn id; also used as the
+     *                    local-async merge group id. Blank lets the registry
+     *                    generate {@code turn_N}.
+     * @return {@code {"ok":true,"turnId":"turn_1",...}} or an error envelope
+     */
+    public static native String nativeStartAgentTurn(String agentId, String sessionId,
+                                                     String messageJson, String turnId);
+
     private static native void nativeSetListenerEnabled(boolean enabled);
 
     /** Install (or clear, with {@code null}) the event listener. */

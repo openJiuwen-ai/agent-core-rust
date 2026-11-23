@@ -22,6 +22,10 @@ static MEMORY_VTABLE: MemoryVTable = MemoryVTable {
     handle_tool_call: ext_handle_tool_call,
     tool_schemas: ext_tool_schemas,
     dispose: None,
+    // ABI v4：演示插件不需要装配 / 逐轮 / 刷盘，按 v3 行为走。
+    configure: None,
+    on_turn_end: None,
+    flush: None,
 };
 
 fn string_to_c(value: String) -> *mut c_char {

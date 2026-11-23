@@ -17,10 +17,7 @@ fn card(name: &str) -> ToolCard {
 }
 
 #[test]
-fn tool_order_is_independent_of_registration_and_manager_instance() {
-    let expected: Vec<_> = ["alpha", "middle", "zulu"]
-        .map(|n| card(n).tool_info())
-        .into();
+fn tool_order_follows_registration_for_each_registration_api() {
     for order in [
         ["alpha", "middle", "zulu"],
         ["alpha", "zulu", "middle"],
@@ -29,6 +26,7 @@ fn tool_order_is_independent_of_registration_and_manager_instance() {
         ["zulu", "alpha", "middle"],
         ["zulu", "middle", "alpha"],
     ] {
+        let expected: Vec<_> = order.map(|name| card(name).tool_info()).into();
         for _ in 0..8 {
             let mut manager = BaseAbilityManager::new();
             assert!(manager.list_tool_info().is_empty());
@@ -40,30 +38,37 @@ fn tool_order_is_independent_of_registration_and_manager_instance() {
             assert_eq!(manager.list_tool_info(), expected);
             assert!(
                 !manager
-                    .add(ToolCard::new("other", "middle", "ignored"))
+                    .add(ToolCard::new("other", order[1], "ignored"))
                     .added
             );
             assert_eq!(manager.list_tool_info(), expected);
-            assert!(manager.remove("middle"));
+            assert!(manager.remove(order[1]));
             assert_eq!(
                 manager.list_tool_info(),
                 vec![expected[0].clone(), expected[2].clone()]
             );
-            manager.add_tool(Arc::new(LocalFunction::new(card("middle"), Ok)));
-            assert_eq!(manager.list_tool_info(), expected);
+            manager.add_tool(Arc::new(LocalFunction::new(card(order[1]), Ok)));
+            assert_eq!(
+                manager
+                    .list_tool_info()
+                    .iter()
+                    .map(|tool| tool.name.as_str())
+                    .collect::<Vec<_>>(),
+                [order[0], order[2], order[1]]
+            );
             manager.add_tool(Arc::new(LocalFunction::new(
-                ToolCard::new("replacement", "middle", "new description"),
+                ToolCard::new("replacement", order[1], "new description"),
                 Ok,
             )));
             let replaced = manager.list_tool_info();
-            assert_eq!(replaced[1].name, "middle");
-            assert_eq!(replaced[1].description, "new description");
+            assert_eq!(replaced[2].name, order[1]);
+            assert_eq!(replaced[2].description, "new description");
         }
     }
 }
 
 #[test]
-fn tool_order_uses_projected_name_and_stable_key_for_fallback_collisions() {
+fn tool_order_keeps_projected_fallback_entries_in_registration_order() {
     let mut manager = BaseAbilityManager::new();
     manager.add(ToolCard::new("zulu", "", "fallback"));
     manager.add(card("middle"));
@@ -74,35 +79,33 @@ fn tool_order_uses_projected_name_and_stable_key_for_fallback_collisions() {
             .iter()
             .map(|t| t.name.as_str())
             .collect::<Vec<_>>(),
-        ["alpha", "middle", "zulu"]
+        ["zulu", "middle", "alpha"]
     );
     // Existing APIs allow blank names to fall back to IDs. Preserve both cards
-    // and make ties deterministic; sorting must not introduce deduplication.
+    // without introducing deduplication.
     manager.add(card("zulu"));
     let infos = manager.list_tool_info();
     assert_eq!(infos.len(), 4);
-    assert_eq!(infos[2].description, "fallback");
+    assert_eq!(infos[0].description, "fallback");
     assert_eq!(infos[3].description, "description: zulu");
 }
 
 struct OrderCheckingModel {
     calls: Arc<Mutex<usize>>,
+    expected: Vec<ToolInfo>,
 }
 
 impl OrderCheckingModel {
     fn reply(&self, messages: &[BaseMessage], tools: Option<&[ToolInfo]>) -> AssistantMessage {
         *self.calls.lock().unwrap() += 1;
-        let expected: Vec<_> = ["alpha", "middle", "zulu"]
-            .map(|n| card(n).tool_info())
-            .into();
         assert_eq!(
             tools.expect("tools must reach the model on both rounds"),
-            expected
+            self.expected
         );
         let results: Vec<_> = messages.iter().filter(|m| m.role == "tool").collect();
         if results.is_empty() {
-            // Deliberately reverse alphabetical order: schema sorting must not
-            // change the model's requested execution or result-message order.
+            // Deliberately reverse registration order: the model's requested
+            // execution and result-message order must remain unchanged.
             AssistantMessage::with_tool_calls(
                 "",
                 vec![
@@ -156,19 +159,21 @@ async fn roundtrip(stream: bool) {
     for rotation in 0..6 {
         let mut agent = ReActAgent::new(AgentCard::new("tool-order", "test", "test"));
         let calls = Arc::new(Mutex::new(0));
-        agent.set_llm(Some(Model::with_client(
-            Box::new(OrderCheckingModel {
-                calls: calls.clone(),
-            }),
-            ModelClientConfig::new("OpenAI", "unused", "http://unused"),
-            None,
-        )));
-        let executions = Arc::new(Mutex::new(Vec::new()));
         let mut names = ["zulu", "alpha", "middle"];
         names.rotate_left(rotation % 3);
         if rotation >= 3 {
             names.reverse();
         }
+        let expected: Vec<_> = names.map(|name| card(name).tool_info()).into();
+        agent.set_llm(Some(Model::with_client(
+            Box::new(OrderCheckingModel {
+                calls: calls.clone(),
+                expected,
+            }),
+            ModelClientConfig::new("OpenAI", "unused", "http://unused"),
+            None,
+        )));
+        let executions = Arc::new(Mutex::new(Vec::new()));
         for name in names {
             let executions = executions.clone();
             agent

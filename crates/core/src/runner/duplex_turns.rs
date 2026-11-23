@@ -21,7 +21,9 @@ use tokio::sync::watch;
 use tokio_util::sync::CancellationToken;
 
 use crate::common::exception::{build_error, BaseError, StatusCode};
-use crate::duplexagent::react::late_tool_result_merge_rail::LateToolResultStore;
+use crate::duplexagent::react::late_tool_result_merge_rail::{
+    LateResultMode, LateToolResult, LateToolResultStore,
+};
 use crate::duplexagent::schema::background_delegation_completion_payload::BackgroundDelegationCompletionPayload;
 
 mod types;
@@ -35,6 +37,74 @@ pub use types::{
     DEFAULT_MAX_RETAINED_TURNS, DEFAULT_TURN_TTL_MS, DEFAULT_UA_BOUNDARY_WAIT_MS,
     TEAM_AGENT_SESSION_ID_KEY, TEAM_TURN_ID_KEY,
 };
+
+/// local-async 完成结果路由到 turn runtime 后的处理结果。
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum LateAsyncRoute {
+    /// 不是 turn runtime 能处理的结果（未知 turn / 同一 turn / 无后继）：
+    /// 保持既有的 `U*` 后台完成行为。
+    NotRouted,
+    /// 已排队到运行中后继 turn 的合并 rail。
+    MergeQueued,
+    /// 所属 turn 已被显式取消（或策略为 `drop`）：丢弃该迟到结果。
+    Suppressed,
+}
+
+pub(crate) use crate::duplexagent::react::merge_window::{
+    merge_window_clear_session, merge_window_close, merge_window_record_supersede,
+};
+
+/// Readable text from a tool result payload.
+#[cfg(test)]
+pub(crate) fn readable_tool_output(output: &str) -> String {
+    let trimmed = output.trim();
+    if let Ok(Value::Object(map)) = serde_json::from_str::<Value>(trimmed) {
+        if map.get("ok").and_then(Value::as_bool) == Some(false) {
+            if let Some(error) = map.get("error").and_then(Value::as_str) {
+                return error.to_string();
+            }
+        }
+        if let (Some(action), Some(value)) =
+            (map.get("action").and_then(Value::as_str), map.get("value"))
+        {
+            let value = value
+                .as_str()
+                .map(str::to_string)
+                .unwrap_or_else(|| value.to_string());
+            return format!("{action}={value}");
+        }
+        for key in ["output", "content", "result", "state"] {
+            if let Some(value) = map.get(key) {
+                return match value {
+                    Value::String(text) => text.clone(),
+                    other => other.to_string(),
+                };
+            }
+        }
+    }
+    trimmed.to_string()
+}
+
+/// Mark a barging user message with the SA-compatible `[INTERRUPT]` prefix.
+/// Idempotent: an already-marked query is left unchanged.
+fn mark_interrupt_message(message: &mut Value) {
+    let Some(query) = message
+        .get("query")
+        .and_then(Value::as_str)
+        .map(str::to_string)
+    else {
+        return;
+    };
+    if query.trim_start().starts_with("[INTERRUPT]") {
+        return;
+    }
+    if let Some(object) = message.as_object_mut() {
+        object.insert(
+            "query".to_string(),
+            Value::String(format!("[INTERRUPT]{query}")),
+        );
+    }
+}
 
 struct TurnRecord {
     turn_id: String,
@@ -166,7 +236,7 @@ impl DuplexTurnRegistry {
     pub fn start_turn(
         self: &Arc<Self>,
         executor: Arc<dyn DuplexTurnExecutor>,
-        request: DuplexTurnStartRequest,
+        mut request: DuplexTurnStartRequest,
     ) -> Result<DuplexTurnSnapshot, BaseError> {
         if request.session_id.trim().is_empty() {
             return Err(turn_error("TURN_INVALID_REQUEST", "session_id is required"));
@@ -213,12 +283,43 @@ impl DuplexTurnRegistry {
             ));
         }
 
+        // A new foreground turn that interrupts a live/queued turn is marked
+        // in the user message. The system prompt's interrupt rules then tell
+        // the model the previous turn was interrupted and that its late tool
+        // results must be reported together with the new request.
+        let barge = request.kind == TurnKind::Foreground && {
+            let current_live = state
+                .sessions
+                .get(&request.session_id)
+                .and_then(|session| session.current.as_deref())
+                .and_then(|current| state.turns.get(current))
+                .map(|turn| {
+                    matches!(
+                        turn.status,
+                        DuplexTurnStatus::Running
+                            | DuplexTurnStatus::Accepted
+                            | DuplexTurnStatus::Superseding
+                    )
+                })
+                .unwrap_or(false);
+            let queued = state
+                .sessions
+                .get(&request.session_id)
+                .and_then(|session| session.queued.as_deref())
+                .is_some();
+            current_live || queued
+        };
+        if barge {
+            mark_interrupt_message(&mut request.message);
+        }
+
         let context = DuplexTurnContext {
             turn_id: turn_id.clone(),
             session_id: request.session_id.clone(),
             turn_session_id: turn_session_id.clone(),
             kind: request.kind,
             host_task_ids: Vec::new(),
+            merge_window_ms: config.merge_window_ms,
             message: request.message,
         };
         let (done_tx, _done_rx) = watch::channel(false);
@@ -252,8 +353,10 @@ impl DuplexTurnRegistry {
         let mut deferred_events: Vec<Value> = Vec::new();
 
         if request.kind == TurnKind::BackgroundCompletion {
-            // Background completion runs outside the foreground slot.
-            start_now = Some(turn_id.clone());
+            // 前台或另一后台轮仍活跃时保留 Accepted，结束事件负责再次调度。
+            if !session_busy_for_background(&state, &request.session_id, &turn_id) {
+                start_now = Some(turn_id.clone());
+            }
         } else {
             let current = state
                 .sessions
@@ -393,6 +496,20 @@ impl DuplexTurnRegistry {
             )
         };
 
+        // 先建立窗口归属，即使首个 A 尚未到达，后续计划也能补登记。
+        if matches!(
+            request.late_result_policy,
+            DuplexLateResultPolicy::Auto | DuplexLateResultPolicy::Merge
+        ) {
+            merge_window_record_supersede(&session_id, &new_id, [], []);
+            if let Some(next) = self.lock().turns.get(&new_id) {
+                crate::duplexagent::react::merge_window::set_timeout(
+                    &session_id,
+                    next.config.merge_window_ms,
+                );
+            }
+        }
+
         // 1. Ask the host to mark the old React hosts superseded and commit
         //    in-flight placeholders (real T or synthetic T/A).
         let ack = match old_executor.supersede_turn(&old_context, request).await {
@@ -418,39 +535,53 @@ impl DuplexTurnRegistry {
             }
         }
 
-        // 2. Wait for the old turn to reach a terminal state.
-        let retired = tokio::time::timeout(
-            std::time::Duration::from_millis(wait_ms.max(1)),
-            wait_for_done(&mut done_rx),
-        )
-        .await
-        .is_ok();
-        if !retired {
-            // 3. Fallback: hard-cancel the old executor.
-            old_executor
-                .cancel_turn(&old_context, TurnCancelReason::Superseded)
-                .await;
-            let event = {
-                let mut state = self.lock();
-                let event = if let Some(old) = state.turns.get_mut(&old_id) {
-                    if !old.status.is_terminal() {
-                        old.status = DuplexTurnStatus::Superseded;
-                        old.supersede_mode = Some(SupersedeMode::HardCancel);
-                        old.delivered = true;
-                        old.updated_at_ms = now_ms();
-                        old.mark_done();
-                        Some(superseded_event(old, SupersedeMode::HardCancel))
+        // 2. Do not block the successor on the old turn's completion. With UA
+        //    atomicity enabled, the successor's routing handler already waits
+        //    for the old turn's first A (`SessionUaGate::await_prior_first_a`)
+        //    before it starts inference, which is the only boundary it needs.
+        // 3. Safety net: if the old loop ignores the supersede signal, hard
+        //    cancel it in the background after the configured boundary wait.
+        //    This no longer delays the successor.
+        if wait_ms > 0 {
+            let registry = Arc::clone(&self);
+            let executor = Arc::clone(&old_executor);
+            let context = old_context.clone();
+            let old_id_bg = old_id.clone();
+            tokio::spawn(async move {
+                let retired = tokio::time::timeout(
+                    std::time::Duration::from_millis(wait_ms.max(1)),
+                    wait_for_done(&mut done_rx),
+                )
+                .await
+                .is_ok();
+                if retired {
+                    return;
+                }
+                executor
+                    .cancel_turn(&context, TurnCancelReason::Superseded)
+                    .await;
+                let event = {
+                    let mut state = registry.lock();
+                    if let Some(old) = state.turns.get_mut(&old_id_bg) {
+                        if !old.status.is_terminal() {
+                            old.status = DuplexTurnStatus::Superseded;
+                            old.supersede_mode = Some(SupersedeMode::HardCancel);
+                            old.delivered = true;
+                            old.updated_at_ms = now_ms();
+                            old.mark_done();
+                            Some(superseded_event(old, SupersedeMode::HardCancel))
+                        } else {
+                            None
+                        }
                     } else {
                         None
                     }
-                } else {
-                    None
                 };
-                event
-            };
-            if let Some(event) = event {
-                self.emit(event).await;
-            }
+                if let Some(event) = event {
+                    registry.emit(event).await;
+                }
+                registry.schedule_waiting_background(&old_id_bg);
+            });
         }
 
         // 4. Start the latest queued turn (a third query may have replaced it).
@@ -464,6 +595,46 @@ impl DuplexTurnRegistry {
         if let Some(next) = next {
             self.run_turn(&next).await;
         }
+    }
+
+    /// Whether the executor that owns `turn_id` supports turn-runtime
+    /// background completions for late staging results.
+    pub(crate) fn supports_staging_background(&self, turn_id: &str) -> bool {
+        self.lock()
+            .turns
+            .get(turn_id)
+            .map(|record| record.executor.supports_staging_background())
+            .unwrap_or(false)
+    }
+
+    /// Turn that owns `host_task_id` in `session_id`.
+    ///
+    /// `drive_supersede` records the old host task ids on the turn record
+    /// before the placeholder scan, so a tool result that returns after the
+    /// successor already finished can still find its source turn and be
+    /// published as a turn-runtime background completion.
+    pub(crate) fn turn_for_host_task(
+        &self,
+        session_id: &str,
+        host_task_id: &str,
+    ) -> Option<String> {
+        if session_id.trim().is_empty() || host_task_id.trim().is_empty() {
+            return None;
+        }
+        let state = self.lock();
+        state
+            .turns
+            .values()
+            .filter(|record| record.session_id == session_id)
+            .filter(|record| record.kind == TurnKind::Foreground)
+            .filter(|record| {
+                record
+                    .host_task_ids
+                    .iter()
+                    .any(|existing| existing == host_task_id)
+            })
+            .max_by_key(|record| record.started_at_ms)
+            .map(|record| record.turn_id.clone())
     }
 
     /// Turn id of the foreground successor that is still running or waiting
@@ -523,13 +694,99 @@ impl DuplexTurnRegistry {
         })
     }
 
+    /// 把已完成的 **local async** 结果路由到 turn runtime。
+    ///
+    /// local async 工具会立即返回 `accepted`，真实 DA 结果到达时原 turn 往往
+    /// 已是 `COMPLETED`。如果存在运行中或排队的后继前台 turn，就把真实结果
+    /// 排队给它的 late-result 合并 rail，由 rail 替换后继上下文中的 `accepted`
+    /// T，最终只播报一句合并回答；否则调用方沿用既有的 `U*` 后台完成行为。
+    ///
+    /// `outputs` 是完成组里每个调用的 `(宿主 tool call id, 真实结果文本)`。
+    pub fn route_late_async_result(
+        &self,
+        session_id: &str,
+        source_turn_id: &str,
+        tool_name: &str,
+        user_query: Option<&str>,
+        outputs: &[(String, String)],
+    ) -> LateAsyncRoute {
+        if session_id.trim().is_empty() || source_turn_id.trim().is_empty() || outputs.is_empty() {
+            return LateAsyncRoute::NotRouted;
+        }
+        let (status, policy) = {
+            let state = self.lock();
+            let Some(record) = state.turns.get(source_turn_id) else {
+                return LateAsyncRoute::NotRouted;
+            };
+            (record.status, record.config.late_result_policy)
+        };
+        if matches!(status, DuplexTurnStatus::Cancelled) {
+            return LateAsyncRoute::Suppressed;
+        }
+        let barge = matches!(
+            status,
+            DuplexTurnStatus::Superseding
+                | DuplexTurnStatus::Superseded
+                | DuplexTurnStatus::Completed
+                | DuplexTurnStatus::Failed
+        );
+        if !barge {
+            // The owning turn is still running: keep the existing same-turn
+            // one-speak `U*` path.
+            return LateAsyncRoute::NotRouted;
+        }
+        if !self.has_running_or_queued_successor(session_id, source_turn_id) {
+            return LateAsyncRoute::NotRouted;
+        }
+        match policy {
+            DuplexLateResultPolicy::Background => return LateAsyncRoute::NotRouted,
+            DuplexLateResultPolicy::Drop => return LateAsyncRoute::Suppressed,
+            DuplexLateResultPolicy::Auto | DuplexLateResultPolicy::Merge => {}
+        }
+        let background_on_miss = matches!(policy, DuplexLateResultPolicy::Auto);
+        let mut queued = 0usize;
+        for (call_id, output) in outputs {
+            if call_id.trim().is_empty() {
+                continue;
+            }
+            LateToolResultStore::put(LateToolResult {
+                session_id: session_id.to_string(),
+                call_id: call_id.clone(),
+                tool_name: tool_name.to_string(),
+                user_query: user_query.map(str::to_string),
+                output: output.clone(),
+                source_turn_id: source_turn_id.to_string(),
+                background_on_miss,
+                mode: LateResultMode::ReplaceAccepted,
+                append_at_tail: false,
+            });
+            queued += 1;
+        }
+        if queued == 0 {
+            return LateAsyncRoute::NotRouted;
+        }
+        log::info!(
+            "[duplex-turn] late async result queued for successor session={} source={} calls={}",
+            session_id,
+            source_turn_id,
+            outputs.len()
+        );
+        LateAsyncRoute::MergeQueued
+    }
+
     /// Run one admitted foreground/background turn.
     async fn run_turn(self: &Arc<Self>, turn_id: &str) {
         let started = {
             let mut state = self.lock();
-            let Some(record) = state.turns.get_mut(turn_id) else {
+            let Some(record) = state.turns.get(turn_id) else {
                 return;
             };
+            if record.kind == TurnKind::BackgroundCompletion
+                && session_busy_for_background(&state, &record.session_id, turn_id)
+            {
+                return;
+            }
+            let record = state.turns.get_mut(turn_id).expect("turn exists");
             if record.status != DuplexTurnStatus::Accepted {
                 return;
             }
@@ -616,8 +873,10 @@ impl DuplexTurnRegistry {
             self.emit(event).await;
         }
         if let Some(session_id) = drain_session {
+            self.retire_merge_window(&session_id, turn_id).await;
             self.publish_unmerged_late_results(&session_id);
         }
+        self.schedule_waiting_background(turn_id);
     }
 
     async fn fail_turn(self: &Arc<Self>, turn_id: &str, error: BaseError) {
@@ -668,7 +927,55 @@ impl DuplexTurnRegistry {
             self.emit(event).await;
         }
         if let Some(session_id) = drain_session {
+            self.retire_merge_window(&session_id, turn_id).await;
             self.publish_unmerged_late_results(&session_id);
+        }
+        self.schedule_waiting_background(turn_id);
+    }
+
+    /// 前台结束/失败或后台结束后唤醒等待项；run_turn 会再次原子检查空闲状态。
+    fn schedule_waiting_background(self: &Arc<Self>, completed_id: &str) {
+        let next = {
+            let state = self.lock();
+            let Some(completed) = state.turns.get(completed_id) else {
+                return;
+            };
+            state
+                .turns
+                .values()
+                .filter(|t| {
+                    t.session_id == completed.session_id
+                        && t.kind == TurnKind::BackgroundCompletion
+                        && t.status == DuplexTurnStatus::Accepted
+                })
+                .min_by_key(|t| t.started_at_ms)
+                .map(|t| t.turn_id.clone())
+        };
+        if let Some(next) = next {
+            let registry = Arc::clone(self);
+            tokio::spawn(async move {
+                registry.run_turn(&next).await;
+            });
+        }
+    }
+
+    /// 没有进入第二次模型调用（直接回答、失败等）也必须关窗；剩余结果走已有迟到策略。
+    async fn retire_merge_window(&self, session_id: &str, turn_id: &str) {
+        let (returned, _) = merge_window_close(session_id, turn_id, 0).await;
+        let background_on_miss =
+            self.late_result_policy(Some(turn_id)) == DuplexLateResultPolicy::Auto;
+        for result in returned {
+            LateToolResultStore::put(LateToolResult {
+                session_id: session_id.to_string(),
+                call_id: result.call_id,
+                tool_name: result.tool_name,
+                output: result.output,
+                user_query: None,
+                source_turn_id: turn_id.to_string(),
+                background_on_miss,
+                mode: LateResultMode::ToolResult,
+                append_at_tail: false,
+            });
         }
     }
 
@@ -765,7 +1072,7 @@ impl DuplexTurnRegistry {
         // If a queued foreground turn was waiting, start it now.
         let next = {
             let mut state = self.lock();
-            let session = state.sessions.entry(session_id).or_default();
+            let session = state.sessions.entry(session_id.clone()).or_default();
             let next = session.queued.take();
             if session.current.is_none() {
                 session.current = next.clone();
@@ -775,6 +1082,7 @@ impl DuplexTurnRegistry {
         if let Some(next) = next {
             self.run_turn(&next).await;
         }
+        self.schedule_waiting_background(turn_id);
         Ok(true)
     }
 
@@ -827,6 +1135,46 @@ impl DuplexTurnRegistry {
         source_turn_id: &str,
         payload: &BackgroundDelegationCompletionPayload,
     ) -> LateDelivery {
+        let query =
+            BackgroundDelegationCompletionPayload::build_synthetic_user_query(Some(payload));
+        self.start_background_completion_with_message(
+            source_turn_id,
+            payload,
+            json!({"query": query}),
+        )
+    }
+
+    /// Publish a late staging result (a real tool result whose turn was
+    /// superseded and whose successor already finished) as a background
+    /// completion round. The request carries the real result so the executor
+    /// can repair the shared context's synthetic `T*`/`A*` pair before the
+    /// background model call.
+    pub(crate) fn start_background_completion_for_late_tool(
+        self: &Arc<Self>,
+        source_turn_id: &str,
+        payload: &BackgroundDelegationCompletionPayload,
+        query: String,
+        late: &LateToolResult,
+    ) -> LateDelivery {
+        let message = json!({
+            "query": query,
+            "late_tool_result": {
+                "call_id": late.call_id,
+                "tool_name": late.tool_name,
+                "output": late.output,
+                "user_query": late.user_query,
+            }
+        });
+        self.start_background_completion_with_message(source_turn_id, payload, message)
+    }
+
+    fn start_background_completion_with_message(
+        self: &Arc<Self>,
+        source_turn_id: &str,
+        payload: &BackgroundDelegationCompletionPayload,
+        message: Value,
+    ) -> LateDelivery {
+        // 请求必须先入账；是否能执行由 start_turn/run_turn 在状态锁内判定。
         let prepared = {
             let mut state = self.lock();
             let Some(source) = state.turns.get(source_turn_id) else {
@@ -852,10 +1200,7 @@ impl DuplexTurnRegistry {
             (executor, session_id, config)
         };
         let (executor, session_id, config) = prepared;
-        let query =
-            BackgroundDelegationCompletionPayload::build_synthetic_user_query(Some(payload));
-        let mut request =
-            DuplexTurnStartRequest::background(session_id.clone(), json!({"query": query}));
+        let mut request = DuplexTurnStartRequest::background(session_id.clone(), message);
         request.config = Some(config);
         match self.start_turn(executor, request) {
             Ok(snapshot) => {
@@ -896,6 +1241,20 @@ impl DuplexTurnRegistry {
         turns.into_iter().map(TurnRecord::snapshot).collect()
     }
 
+    /// Turn ids on `session_id` that have not reached a terminal state.
+    ///
+    /// Used by the late-result store: a superseded turn's stream cleanup must
+    /// not drop a real T queued for a successor that is still live.
+    pub(crate) fn live_turn_ids(&self, session_id: &str) -> std::collections::HashSet<String> {
+        let state = self.lock();
+        state
+            .turns
+            .values()
+            .filter(|record| record.session_id == session_id && !record.status.is_terminal())
+            .map(|record| record.turn_id.clone())
+            .collect()
+    }
+
     /// Record a P3 worker under its turn (called by the worker adapter).
     pub fn note_worker_task(&self, turn_id: &str, worker_task_id: &str) {
         if worker_task_id.trim().is_empty() {
@@ -920,6 +1279,16 @@ impl DuplexTurnRegistry {
         let mut state = self.lock();
         sweep_locked(&mut state, now_ms())
     }
+}
+
+// Accepted 的其他后台轮不占执行槽；已登记的前台（含 Superseding）必须优先。
+fn session_busy_for_background(state: &TurnState, session_id: &str, except: &str) -> bool {
+    state.turns.values().any(|t| {
+        t.session_id == session_id
+            && t.turn_id != except
+            && !t.status.is_terminal()
+            && (t.kind == TurnKind::Foreground || t.status == DuplexTurnStatus::Running)
+    })
 }
 
 async fn wait_for_done(done_rx: &mut watch::Receiver<bool>) {
@@ -1014,6 +1383,9 @@ fn merged_event(record: &TurnRecord, output: Option<&Value>, suppressed: bool) -
             "suppressed": false,
             "output": output.cloned().unwrap_or(Value::Null),
             "workers": record.worker_task_ids,
+            // Background completion turns are spoken as a separate
+            // `[后台完成]` broadcast by the host.
+            "background": record.kind == TurnKind::BackgroundCompletion,
         })
     };
     base_event("TURN_MERGED", &record.turn_id, &record.session_id, payload)

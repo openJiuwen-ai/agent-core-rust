@@ -39,7 +39,7 @@ async fn mutable_dispatch_preserves_completed_hook_compatibility() {
     struct CompletionRail(Arc<Mutex<Vec<serde_json::Value>>>);
     #[async_trait]
     impl AgentRail for CompletionRail {
-        async fn on_invoke_completed(&self, ctx: &AgentCallbackContext<'_>) {
+        async fn on_invoke_completed(&self, ctx: &mut AgentCallbackContext<'_>) {
             self.0.lock().unwrap().push(ctx.inputs.clone());
         }
     }
@@ -60,19 +60,19 @@ struct RecordingRail {
 
 #[async_trait]
 impl AgentRail for RecordingRail {
-    async fn before_invoke(&self, _ctx: &AgentCallbackContext<'_>) {
+    async fn before_invoke(&self, _ctx: &mut AgentCallbackContext<'_>) {
         self.events
             .lock()
             .unwrap()
             .push(AgentCallbackEvent::BeforeInvoke);
     }
-    async fn after_invoke(&self, _ctx: &AgentCallbackContext<'_>) {
+    async fn after_invoke(&self, _ctx: &mut AgentCallbackContext<'_>) {
         self.events
             .lock()
             .unwrap()
             .push(AgentCallbackEvent::AfterInvoke);
     }
-    async fn on_model_exception(&self, _ctx: &AgentCallbackContext<'_>) {
+    async fn on_model_exception(&self, _ctx: &mut AgentCallbackContext<'_>) {
         self.events
             .lock()
             .unwrap()
@@ -137,7 +137,7 @@ async fn execute_skips_when_force_finish_requested() {
     struct ForceFinishRail;
     #[async_trait]
     impl AgentRail for ForceFinishRail {
-        async fn before_invoke(&self, ctx: &AgentCallbackContext<'_>) {
+        async fn before_invoke(&self, ctx: &mut AgentCallbackContext<'_>) {
             // ctx is & here; the request needs &mut. We can't mutate
             // from a rail via fire_rail_event (it takes &ctx). So set the
             // force-finish BEFORE execute here, mirroring a prior rail.
@@ -378,12 +378,12 @@ async fn fire_rail_event_dispatches_overridden_hooks_only() {
     let rail = RecordingRail {
         events: events.clone(),
     };
-    let ctx = AgentCallbackContext::new();
+    let mut ctx = AgentCallbackContext::new();
     // RecordingRail overrides before_invoke/after_invoke/on_model_exception only.
-    fire_rail_event(&rail, AgentCallbackEvent::BeforeInvoke, &ctx).await;
+    fire_rail_event(&rail, AgentCallbackEvent::BeforeInvoke, &mut ctx).await;
     // before_tool_call not overridden → no-op, records nothing.
-    fire_rail_event(&rail, AgentCallbackEvent::BeforeToolCall, &ctx).await;
-    fire_rail_event(&rail, AgentCallbackEvent::AfterInvoke, &ctx).await;
+    fire_rail_event(&rail, AgentCallbackEvent::BeforeToolCall, &mut ctx).await;
+    fire_rail_event(&rail, AgentCallbackEvent::AfterInvoke, &mut ctx).await;
     let got = events.lock().unwrap().clone();
     assert_eq!(
         got,
@@ -408,10 +408,10 @@ async fn task_iteration_events_are_no_ops_on_rail() {
     #[async_trait]
     impl AgentRail for NoopRail {}
     let rail = NoopRail;
-    let ctx = AgentCallbackContext::new();
+    let mut ctx = AgentCallbackContext::new();
     // These have no hook → fire_rail_event returns without dispatching.
-    fire_rail_event(&rail, AgentCallbackEvent::BeforeTaskIteration, &ctx).await;
-    fire_rail_event(&rail, AgentCallbackEvent::AfterTaskIteration, &ctx).await;
+    fire_rail_event(&rail, AgentCallbackEvent::BeforeTaskIteration, &mut ctx).await;
+    fire_rail_event(&rail, AgentCallbackEvent::AfterTaskIteration, &mut ctx).await;
 }
 
 /// A session that is *not* an agent session: `as_agent_session_api` returns

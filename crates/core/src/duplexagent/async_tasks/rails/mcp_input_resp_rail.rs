@@ -107,7 +107,7 @@ impl AgentRail for McpInputRespRail {
         12
     }
 
-    async fn before_model_call(&self, ctx: &AgentCallbackContext<'_>) {
+    async fn before_model_call(&self, ctx: &mut AgentCallbackContext<'_>) {
         if crate::duplexagent::schema::react_round_context::is_background_completion_round() {
             return;
         }
@@ -195,7 +195,7 @@ impl AgentRail for McpInputRespRail {
         );
     }
 
-    async fn before_tool_call(&self, ctx: &AgentCallbackContext<'_>) {
+    async fn before_tool_call(&self, ctx: &mut AgentCallbackContext<'_>) {
         let Ok(inputs) = serde_json::from_value::<ToolCallInputs>(ctx.inputs.clone()) else {
             return;
         };
@@ -345,7 +345,7 @@ impl AgentRail for McpInputRespRail {
         }
     }
 
-    async fn after_tool_call(&self, ctx: &AgentCallbackContext<'_>) {
+    async fn after_tool_call(&self, ctx: &mut AgentCallbackContext<'_>) {
         let Ok(inputs) = serde_json::from_value::<ToolCallInputs>(ctx.inputs.clone()) else {
             return;
         };
@@ -561,7 +561,7 @@ mod tests {
             "tool_args": {},
         });
         settle::clear_all();
-        McpInputRespRail.after_tool_call(&ctx).await;
+        McpInputRespRail.after_tool_call(&mut ctx).await;
         assert!(
             writeback::take_parent_force_finish().is_none(),
             "no force-finish for a non-resume tool"
@@ -586,7 +586,7 @@ mod tests {
         });
         ctx.session = Some(&session);
         settle::clear_all();
-        McpInputRespRail.after_tool_call(&ctx).await;
+        McpInputRespRail.after_tool_call(&mut ctx).await;
         assert!(
             writeback::take_parent_force_finish().is_none(),
             "a rejected resume must not force-finish into handoff"
@@ -609,7 +609,7 @@ mod tests {
             let mut ctx = AgentCallbackContext::new();
             ctx.inputs = success_inputs();
             ctx.session = Some(&session);
-            McpInputRespRail.after_tool_call(&ctx).await;
+            McpInputRespRail.after_tool_call(&mut ctx).await;
 
             // 1) deferred settle slot registered for the current A2A task id.
             assert!(
@@ -661,7 +661,7 @@ mod tests {
         ctx.session = Some(&session);
         settle::clear_all();
         settle::clear_current_a2a_task_id();
-        McpInputRespRail.after_tool_call(&ctx).await;
+        McpInputRespRail.after_tool_call(&mut ctx).await;
         assert!(
             writeback::take_parent_force_finish().is_none(),
             "no current A2A task id → no handoff"
@@ -677,7 +677,7 @@ mod tests {
         ctx.inputs = success_inputs();
         ctx.session = Some(&session);
         settle::clear_all();
-        McpInputRespRail.after_tool_call(&ctx).await;
+        McpInputRespRail.after_tool_call(&mut ctx).await;
         assert!(writeback::take_parent_force_finish().is_none());
     }
 }

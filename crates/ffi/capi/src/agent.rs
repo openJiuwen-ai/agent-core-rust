@@ -318,6 +318,15 @@ pub unsafe fn invoke(
     inputs: crate::abi::OpenJiuwenJsonView,
     options: Option<&OpenJiuwenInvokeOptions>,
 ) -> Result<serde_json::Value, String> {
+    invoke_with_context(agent, inputs, options, Vec::new())
+}
+
+pub(crate) unsafe fn invoke_with_context(
+    agent: &OpenJiuwenReactAgent,
+    inputs: crate::abi::OpenJiuwenJsonView,
+    options: Option<&OpenJiuwenInvokeOptions>,
+    messages: Vec<serde_json::Value>,
+) -> Result<serde_json::Value, String> {
     let inputs = json_from_view(inputs)?;
     let task_id = task_id_from_inputs(&inputs);
     let session_id = options
@@ -336,7 +345,13 @@ pub unsafe fn invoke(
         let mut task = tokio::spawn(async move {
             let mut guard = agent_ref.lock().await;
             let session = create_agent_session(session_id.as_deref(), Some(&agent_id));
-            crate::prompt_hook::REQUEST_ID.scope(request_id, BaseAgent::invoke(&mut *guard, inputs, Some(session)))
+            crate::prompt_hook::REQUEST_MESSAGES.scope(
+                messages,
+                crate::prompt_hook::REQUEST_ID.scope(
+                    request_id,
+                    BaseAgent::invoke(&mut *guard, inputs, Some(session)),
+                ),
+            )
                 .await
                 .map_err(|e| e.message().to_string())
         });
@@ -498,6 +513,15 @@ pub unsafe fn stream(
     inputs: crate::abi::OpenJiuwenJsonView,
     options: Option<&OpenJiuwenInvokeOptions>,
 ) -> Result<OpenJiuwenAgentStream, String> {
+    stream_with_context(agent, inputs, options, Vec::new())
+}
+
+pub(crate) unsafe fn stream_with_context(
+    agent: &OpenJiuwenReactAgent,
+    inputs: crate::abi::OpenJiuwenJsonView,
+    options: Option<&OpenJiuwenInvokeOptions>,
+    messages: Vec<serde_json::Value>,
+) -> Result<OpenJiuwenAgentStream, String> {
     let inputs = json_from_view(inputs)?;
     let task_id = task_id_from_inputs(&inputs);
     // Accept both the canonical `{"query": "…"}` object and a bare JSON string
@@ -542,7 +566,13 @@ pub unsafe fn stream(
 
         let agent_task = tokio::spawn(async move {
             let mut agent = agent_ref.lock().await;
-            crate::prompt_hook::REQUEST_ID.scope(request_id, agent.react_loop_stream(&mut session, &query)).await
+            crate::prompt_hook::REQUEST_MESSAGES.scope(
+                messages,
+                crate::prompt_hook::REQUEST_ID.scope(
+                    request_id,
+                    agent.react_loop_stream(&mut session, &query),
+                ),
+            ).await
         });
         forward_stream(stream_rx, agent_task, &sender_for_task).await;
         remove_run(&active_for_task, run_id);

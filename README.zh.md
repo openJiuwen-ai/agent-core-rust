@@ -1,6 +1,6 @@
 # openJiuwen Core（Rust）
 
-中文版
+[English](README.md) | 简体中文
 
 ## 简介
 
@@ -360,6 +360,6 @@ cargo build --workspace --no-default-features --features max_level_info --releas
 
 ## 许可证
 
-本项目采用 MIT License 发布（许可证声明与 workspace `Cargo.toml` 一致）。
+本项目采用 Apache License 2.0 发布（许可证声明与 workspace `Cargo.toml` 一致），全文见 [LICENSE](LICENSE)；随附的三方开源软件版权与许可证声明见 [Open_Source_Software_Notice.txt](Open_Source_Software_Notice.txt)。
 
 本项目提供 Agent 和工作流编排能力，不内置任何具体 AI 模型。将模型接入具体业务场景时，使用者应自行承担数据安全、内容安全、许可及适用法律法规（包括欧盟《人工智能法案》）要求下的合规责任。

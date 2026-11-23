@@ -1,4 +1,5 @@
 use async_trait::async_trait;
+use indexmap::IndexMap;
 use std::collections::HashMap;
 use std::sync::Arc;
 
@@ -148,7 +149,7 @@ pub trait AbilityManager: Send + Sync {
 /// - Convert cards to ToolInfo for LLM usage
 /// - Execute tool calls (get instances from ResourceManager)
 pub struct BaseAbilityManager {
-    tools: HashMap<String, ToolCard>,
+    tools: IndexMap<String, ToolCard>,
     allow_global_tools: bool,
     inject_host_tool_call_id: bool,
     tool_instances: HashMap<String, Arc<dyn Tool>>,
@@ -157,7 +158,7 @@ pub struct BaseAbilityManager {
     /// via `Runner::run_workflow` keyed by the workflow id.
     workflows: HashMap<String, serde_json::Value>,
     /// Sub-agent cards (java `AgentCard`).
-    agents: HashMap<String, AgentCard>,
+    agents: IndexMap<String, AgentCard>,
     /// MCP server configs (java `McpServerConfig`), opaque `Value`.
     mcp_servers: HashMap<String, serde_json::Value>,
 }
@@ -174,12 +175,12 @@ pub(crate) struct ToolRegistrationState {
 impl BaseAbilityManager {
     pub fn new() -> Self {
         Self {
-            tools: HashMap::new(),
+            tools: IndexMap::new(),
             allow_global_tools: true,
             inject_host_tool_call_id: true,
             tool_instances: HashMap::new(),
             workflows: HashMap::new(),
-            agents: HashMap::new(),
+            agents: IndexMap::new(),
             mcp_servers: HashMap::new(),
         }
     }
@@ -193,6 +194,13 @@ impl BaseAbilityManager {
     /// Disable this for Python-compatible tools with strict input schemas.
     pub fn inject_host_tool_call_id(&mut self, inject: bool) {
         self.inject_host_tool_call_id = inject;
+    }
+
+    /// Whether the manager injects `_ojw_host_tool_call_id` into tool args.
+    /// The duplex override reads this so its railed dispatch keeps the same
+    /// host-call-id contract as [`Self::execute`].
+    pub(crate) fn inject_host_tool_call_id_enabled(&self) -> bool {
+        self.inject_host_tool_call_id
     }
 
     /// Add a tool card to the manager.
@@ -244,7 +252,7 @@ impl BaseAbilityManager {
                 self.tools.insert(name.to_owned(), card.clone());
             }
             None => {
-                self.tools.remove(name);
+                self.tools.shift_remove(name);
             }
         }
         match &state.instance {
@@ -356,16 +364,16 @@ impl BaseAbilityManager {
 
     /// Remove a tool by name.
     pub fn remove(&mut self, name: &str) -> bool {
-        self.tools.remove(name).is_some() | self.tool_instances.remove(name).is_some()
+        self.tools.shift_remove(name).is_some() | self.tool_instances.remove(name).is_some()
     }
 
     /// Remove an ability by name across all four maps. Mirrors java
     /// `remove(String name) -> Object` (returns whether something was removed;
     /// the rust caller rarely needs the removed value, so `bool` suffices).
     pub fn remove_ability(&mut self, name: &str) -> bool {
-        if self.tools.remove(name).is_some()
+        if self.tools.shift_remove(name).is_some()
             || self.workflows.remove(name).is_some()
-            || self.agents.remove(name).is_some()
+            || self.agents.shift_remove(name).is_some()
             || self.mcp_servers.remove(name).is_some()
         {
             // Also drop any tool_instance registered under the same name.
@@ -444,16 +452,11 @@ impl AbilityManager for BaseAbilityManager {
         self
     }
 
-    /// List tool definitions in case-sensitive lexical order of the projected
-    /// tool name, independent of registration order and HashMap seed. This
-    /// stabilizes the LLM prompt prefix across fresh ReAct agents. It does not
-    /// change registration precedence or the execution order of tool calls.
+    /// List tool definitions in registration order. Re-registering an existing
+    /// tool updates its card in place; removing and registering it again moves
+    /// it to the end. This order is preserved when building the model request.
     fn list_tool_info(&self) -> Vec<ToolInfo> {
-        let mut tools: Vec<_> = self
-            .tools
-            .iter()
-            .map(|(key, card)| (key, card.tool_info()))
-            .collect();
+        let mut tools: Vec<ToolInfo> = self.tools.values().map(ToolCard::tool_info).collect();
         // Sub-agent cards: exposed remote capabilities live in
         // the agents map and must be visible to the LLM the same way the
         // duplex inbox cards are — a card invisible here can never be
@@ -461,13 +464,10 @@ impl AbilityManager for BaseAbilityManager {
         // tools-first lookup order and the dispatch fall-through).
         for (key, card) in &self.agents {
             if !self.tools.contains_key(key) {
-                tools.push((key, card.tool_info()));
+                tools.push(card.tool_info());
             }
         }
-        // Blank card names may fall back to IDs. Keep existing entries intact
-        // and use the unique registry key to break projected-name ties.
-        tools.sort_by(|(key_a, a), (key_b, b)| a.name.cmp(&b.name).then_with(|| key_a.cmp(key_b)));
-        tools.into_iter().map(|(_, info)| info).collect()
+        tools
     }
 
     /// Execute tool calls.

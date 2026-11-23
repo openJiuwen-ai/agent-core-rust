@@ -975,6 +975,30 @@ Runner.stop();
 
 <small>样例：`Jiuwen-BBP/mock_services/system-local-android`（`MainActivity` / `AndroidDeviceStatePort` / `app/build.gradle.kts`）与 `mock_services/system-local`（`SystemLocalAgentFactory` / `DeviceStatusTool` / `DeviceControlTool`）。源码：`java/com/openjiuwen/core/duplexagent/DuplexReActAgent.java`、`java/com/openjiuwen/core/runner/Runner.java:112-138,536-593`、`java/com/openjiuwen/core/singleagent/ReActAgent.java:368`。</small>
 
+### 8.2 单 Agent turn runtime（可选）
+
+需要「新输入接管旧轮 + 旧轮工具结果并入新轮回答」时，用 `DuplexAgentTurnRuntime` 把通用 turn registry 绑定到单个 `DuplexReActAgent`：
+
+```java
+import com.openjiuwen.core.duplexagent.DuplexAgentTurnRuntime;
+
+DuplexAgentTurnRuntime runtime = DuplexAgentTurnRuntime.attach(agent);
+runtime.setListener(eventJson -> runOnUiThread(() -> ui.onTurnEvent(eventJson)));
+
+DuplexAgentTurnRuntime.TurnHandle turn =
+        runtime.startTurn("session-1", "{\"query\":\"把空调调到24度\"}", "turn-1");
+runtime.cancelTurn(turn.turnId());
+runtime.close();   // 只解除本门面的监听，不影响进程级 registry
+```
+
+约束：
+
+- `attach` 必须在构造 Agent 之后、第一轮 turn 之前调用一次；同一个 Agent 重复 `attach` 是幂等的。
+- 一个会话的所有 turn 共享 Agent 的 base session；新 turn 会接管当前 turn，迟到结果由 merge rail 合入后继回答。
+- `turnId` 可省略（registry 自动生成）；把它同时用作 local-async 工具的 merge group，迟到结果才能路由回后继 turn。
+- 进程级 registry 与团队运行时共用，一个进程只保留一个 `TURN_*` 监听器。
+- 该 API 只在 `l2` / `full` / `cockipt_device` / `cockipt_device_no_mcp` 档位提供，`l0` / `l1` AAR 中没有这个类。
+
 ---
 
 ## 9. 提示词构建

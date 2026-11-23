@@ -4,8 +4,8 @@ use std::sync::{Arc, Mutex};
 use libloading::Library;
 
 use super::super::plugin_sdk::{
-    ContextEngineVTable, MemoryVTable, ModelPolicySnapshot, PluginHandle, PluginKind, PluginStatus,
-    ToolSearchVTable,
+    ContextEngineVTable, MemoryHostServices, MemoryVTable, ModelPolicySnapshot, PluginHandle,
+    PluginKind, PluginStatus, ToolSearchVTable,
 };
 use super::config::ContextResult;
 use super::error::PluginError;
@@ -13,8 +13,8 @@ use super::external::{
     call_context_io, call_memory_init, call_memory_output, call_memory_schemas, call_memory_sync,
     call_memory_tool, call_string_io, dispose_external,
 };
-use std::ffi::CString;
-use std::os::raw::c_int;
+use std::ffi::{CStr, CString};
+use std::os::raw::{c_char, c_int, c_void};
 
 pub(crate) enum LoadedPluginInner {
     External {
@@ -273,6 +273,60 @@ pub enum MemoryPluginRef<'a> {
 }
 
 impl MemoryPluginRef<'_> {
+    /// ABI v4 是否提供了 `configure`。
+    pub fn supports_configure(&self) -> bool {
+        let Self::External { vtable, .. } = self;
+        vtable.configure.is_some()
+    }
+
+    /// ABI v4 装配。插件没实现（NULL）时返回 `Ok(false)`。
+    ///
+    /// `services` 必须活到插件 `destroy` 之后——由调用方（`PluginMemoryProvider`）保证。
+    pub fn configure(
+        &self,
+        config_json: &str,
+        services: *const MemoryHostServices,
+    ) -> Result<bool, PluginError> {
+        let Self::External { name, handle, vtable, call_lock } = self;
+        let Some(f) = vtable.configure else {
+            return Ok(false);
+        };
+        let _guard = call_lock
+            .lock()
+            .map_err(|e| PluginError::Internal(e.to_string()))?;
+        let input = CString::new(config_json)?;
+        let status = f(handle.instance, input.as_ptr(), services);
+        if status == PluginStatus::Ok as c_int {
+            Ok(true)
+        } else {
+            Err(PluginError::PluginCall { name: name.to_string(), op: "configure", status })
+        }
+    }
+
+    /// ABI v4 逐轮。插件没实现时返回 `Ok(None)`。
+    pub fn on_turn_end(&self, input_json: &str) -> Result<Option<String>, PluginError> {
+        let Self::External { name, handle, vtable, call_lock } = self;
+        let Some(f) = vtable.on_turn_end else {
+            return Ok(None);
+        };
+        let _guard = call_lock
+            .lock()
+            .map_err(|e| PluginError::Internal(e.to_string()))?;
+        call_optional_output(name, handle, "on_turn_end", f, input_json).map(Some)
+    }
+
+    /// ABI v4 刷盘。插件没实现时返回 `Ok(None)`。
+    pub fn flush(&self) -> Result<Option<String>, PluginError> {
+        let Self::External { name, handle, vtable, call_lock } = self;
+        let Some(f) = vtable.flush else {
+            return Ok(None);
+        };
+        let _guard = call_lock
+            .lock()
+            .map_err(|e| PluginError::Internal(e.to_string()))?;
+        call_optional_output(name, handle, "flush", f, "{}").map(Some)
+    }
+
     pub fn initialize(
         &self,
         user_id: &str,
@@ -363,4 +417,31 @@ impl MemoryPluginRef<'_> {
             .map_err(|e| PluginError::Internal(e.to_string()))?;
         call_memory_schemas(name, handle, "tool_schemas", vtable.tool_schemas)
     }
+}
+
+/// 与 `call_string_io` 相同，但允许插件不写 `out`（返回空串）。
+fn call_optional_output(
+    name: &str,
+    handle: &PluginHandle,
+    op: &'static str,
+    f: extern "C" fn(*mut c_void, *const c_char, *mut *mut c_char) -> c_int,
+    input: &str,
+) -> Result<String, PluginError> {
+    let c_input = CString::new(input)?;
+    let mut out: *mut c_char = std::ptr::null_mut();
+    let status = f(handle.instance, c_input.as_ptr(), &mut out as *mut _);
+    let text = if out.is_null() {
+        Ok(String::new())
+    } else {
+        let value = unsafe { CStr::from_ptr(out) }
+            .to_str()
+            .map(str::to_owned)
+            .map_err(|_| PluginError::NonUtf8 { name: name.to_string(), op });
+        (handle.free_string)(out);
+        value
+    };
+    if status != PluginStatus::Ok as c_int {
+        return Err(PluginError::PluginCall { name: name.to_string(), op, status });
+    }
+    text
 }

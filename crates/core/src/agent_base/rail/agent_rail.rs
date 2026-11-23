@@ -83,15 +83,17 @@ pub trait AgentRail: Send + Sync {
         Ok(())
     }
 
-    async fn before_invoke(&self, _ctx: &AgentCallbackContext<'_>) {}
-    async fn after_invoke(&self, _ctx: &AgentCallbackContext<'_>) {}
-    async fn before_model_call(&self, _ctx: &AgentCallbackContext<'_>) {}
-    async fn after_model_call(&self, _ctx: &AgentCallbackContext<'_>) {}
-    async fn on_model_exception(&self, _ctx: &AgentCallbackContext<'_>) {}
-    async fn before_tool_call(&self, _ctx: &AgentCallbackContext<'_>) {}
-    async fn after_tool_call(&self, _ctx: &AgentCallbackContext<'_>) {}
-    async fn on_tool_exception(&self, _ctx: &AgentCallbackContext<'_>) {}
-    async fn on_invoke_completed(&self, _ctx: &AgentCallbackContext<'_>) {}
+    /// 调用前钩子。收到 `&mut` 上下文，可原地改写 `ctx.inputs`：
+    /// 写 `inputs.response` 即跳过真实模型调用（见 `step_shortcut`）。
+    async fn before_invoke(&self, _ctx: &mut AgentCallbackContext<'_>) {}
+    async fn after_invoke(&self, _ctx: &mut AgentCallbackContext<'_>) {}
+    async fn before_model_call(&self, _ctx: &mut AgentCallbackContext<'_>) {}
+    async fn after_model_call(&self, _ctx: &mut AgentCallbackContext<'_>) {}
+    async fn on_model_exception(&self, _ctx: &mut AgentCallbackContext<'_>) {}
+    async fn before_tool_call(&self, _ctx: &mut AgentCallbackContext<'_>) {}
+    async fn after_tool_call(&self, _ctx: &mut AgentCallbackContext<'_>) {}
+    async fn on_tool_exception(&self, _ctx: &mut AgentCallbackContext<'_>) {}
+    async fn on_invoke_completed(&self, _ctx: &mut AgentCallbackContext<'_>) {}
 }
 
 /// Dispatch a callback event to the matching rail hook.
@@ -100,10 +102,15 @@ pub trait AgentRail: Send + Sync {
 /// chain: instead of building a `Map<Event, Consumer>` via reflection, the
 /// event is matched directly to the trait method. `TaskIteration` events
 /// have no hook (Java `EVENT_METHOD_MAP` omits them) → no-op.
+///
+/// Takes `&mut` so a hook can write `ctx.inputs` in place; that is the write
+/// channel step-level shortcuts rely on (see `step_shortcut`). Foreign rails
+/// across an FFI boundary cannot share a mutable object and keep using the
+/// `stash_*` write-back channel instead.
 pub async fn fire_rail_event<R: AgentRail + ?Sized>(
     rail: &R,
     event: AgentCallbackEvent,
-    ctx: &AgentCallbackContext<'_>,
+    ctx: &mut AgentCallbackContext<'_>,
 ) {
     match event {
         AgentCallbackEvent::BeforeInvoke => rail.before_invoke(ctx).await,

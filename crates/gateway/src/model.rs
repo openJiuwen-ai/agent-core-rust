@@ -1,6 +1,5 @@
-use crate::{Error, Result};
+use crate::{types::RunIdentity, Error, Result};
 use chrono::{TimeZone, Utc};
-use openjiuwen_core::agents::runtime::RunIdentity;
 use serde::{Deserialize, Serialize};
 use std::{collections::BTreeMap, str::FromStr};
 
@@ -175,6 +174,8 @@ pub enum WorkSource {
 pub enum WorkStatus {
     Pending,
     Running,
+    /// Handed to the Host UI; awaiting `complete_due` / `fail_due`.
+    Dispatched,
     Completed,
     Failed,
     NeedsReview,

@@ -503,6 +503,11 @@ impl DuplexAbilityManager {
             .agent
             .and_then(|a| a.as_base_agent())
             .map(|b| b.agent_callback_manager() as &dyn AgentCallbackFirer);
+        // The base `AbilityManager::execute` injects the host tool-call id
+        // before dispatch. The duplex override runs the railed body instead,
+        // so preserve the same contract here (Java local async tools use it to
+        // correlate the accepted T with the transcript row).
+        let inject_host_call_id = self.base.inject_host_tool_call_id_enabled();
         let outcome = RailExecutor::execute(
             tool_ctx,
             Some(AgentCallbackEvent::BeforeToolCall),
@@ -518,8 +523,23 @@ impl DuplexAbilityManager {
                 // (`session:delegate:navi-agent`) reaches A2A. Reading only
                 // `tool_call` dropped the rewrite and fell back to per-call
                 // `session:callId` / bare `navi-agent`, breaking 「第N个」resume.
-                let call: ToolCall =
+                let mut call: ToolCall =
                     rebuild_tool_call_preferring_tool_args(&ctx.inputs, single_tool_call);
+                // The single-agent turn executor stamps `team.turnId` on the
+                // session; the Java local async tool uses it as the merge
+                // group (per-turn, so a superseding turn cannot overwrite an
+                // older in-flight tool call's group).
+                let turn_id = ctx
+                    .session
+                    .and_then(|session| session.as_agent_session_api())
+                    .and_then(|session| session.get_state(TURN_ID_STATE_KEY))
+                    .and_then(|value| value.as_str().map(str::to_string));
+                inject_tool_call_context(
+                    &mut call,
+                    single_tool_call,
+                    inject_host_call_id,
+                    turn_id.as_deref(),
+                );
                 async move {
                     let entry = self
                         .dispatch_with_kwargs(&call, session, tag, &kwargs)
@@ -748,6 +768,55 @@ impl DuplexAbilityManager {
 
 /// Rebuild the dispatch [`ToolCall`] the way Java does after BeforeToolCall:
 /// prefer `inputs.tool_args` (rail rewrite) over nested `tool_call.arguments`.
+/// Session-state key carrying the duplex turn id. The literal matches
+/// `runner::duplex_turns::TEAM_TURN_ID_KEY`; `duplexagent` architecture gates
+/// forbid naming `runner` / `multi_agent_bridge` here.
+const TURN_ID_STATE_KEY: &str = "team.turnId";
+
+/// Mirror the base `AbilityManager::execute` host-call-id contract for the
+/// railed duplex dispatch and add the per-turn id:
+/// - `_ojw_host_tool_call_id`: the Java local tool correlates an async
+///   `accepted` result with the transcript row (later replaced by the
+///   late-result merge rail);
+/// - `_ojw_turn_id`: the local-async merge group, so a superseding turn
+///   cannot overwrite an older in-flight call's group.
+fn inject_tool_call_context(
+    call: &mut ToolCall,
+    original: &ToolCall,
+    inject_host_call_id: bool,
+    turn_id: Option<&str>,
+) {
+    let turn_id = turn_id.filter(|value| !value.trim().is_empty());
+    if !inject_host_call_id && turn_id.is_none() {
+        return;
+    }
+    let Ok(Value::Object(mut args)) = serde_json::from_str::<Value>(&call.arguments) else {
+        return;
+    };
+    if inject_host_call_id {
+        let call_id = call
+            .id
+            .as_deref()
+            .filter(|value| !value.trim().is_empty())
+            .or_else(|| original.id.as_deref().filter(|value| !value.trim().is_empty()));
+        if let Some(call_id) = call_id {
+            args.insert(
+                "_ojw_host_tool_call_id".to_string(),
+                Value::String(call_id.to_string()),
+            );
+        }
+    }
+    if let Some(turn_id) = turn_id {
+        args.insert(
+            "_ojw_turn_id".to_string(),
+            Value::String(turn_id.to_string()),
+        );
+    }
+    if let Ok(text) = serde_json::to_string(&Value::Object(args)) {
+        call.arguments = text;
+    }
+}
+
 fn rebuild_tool_call_preferring_tool_args(inputs_value: &Value, fallback: &ToolCall) -> ToolCall {
     let Ok(inputs) = serde_json::from_value::<ToolCallInputsWithMeta>(inputs_value.clone()) else {
         return fallback.clone();
@@ -848,13 +917,19 @@ impl AbilityManager for DuplexAbilityManager {
             // preserves index order (java fills `finalResults.set(slot, ...)`).
             let futs = tool_calls.iter().map(|tc| {
                 let tc = tc.clone();
-                async move { self.execute_one_tool_call(ctx, &tc, session, tag).await }
+                async move {
+                    let entry = self.execute_one_tool_call(ctx, &tc, session, tag).await;
+                    record_completed_tool(ctx, &entry);
+                    entry
+                }
             });
             futures::future::join_all(futs).await
         } else {
             let mut results = Vec::with_capacity(tool_calls.len());
             for tc in tool_calls {
-                results.push(self.execute_one_tool_call(ctx, tc, session, tag).await);
+                let entry = self.execute_one_tool_call(ctx, tc, session, tag).await;
+                record_completed_tool(ctx, &entry);
+                results.push(entry);
             }
             results
         }
@@ -877,6 +952,27 @@ impl AbilityManager for DuplexAbilityManager {
         Ok(self
             .dispatch_with_kwargs(tool_call, session, tag, &kwargs)
             .await)
+    }
+}
+
+/// 每个调用一完成就保存/交接结果，不能等整批 join_all 后才通知后继窗口。
+fn record_completed_tool(ctx: &AgentCallbackContext<'_>, entry: &ToolExecutionEntry) {
+    let Some(session) = ctx.session.and_then(|s| s.as_agent_session_api()) else {
+        return;
+    };
+    let Some(message) = entry.tool_message.as_ref() else {
+        return;
+    };
+    use crate::duplexagent::react::reactloop::react_force_finish_support as finish;
+    if let Ok(base) = serde_json::from_value(serde_json::to_value(message).unwrap_or(Value::Null)) {
+        crate::duplexagent::delegation::in_flight_completed_tool_store::InFlightCompletedToolStore::put_tool(session.session_id(), base);
+    }
+    if finish::is_current_host_superseded(session) {
+        finish::publish_staging_as_background_completion(
+            ctx,
+            session,
+            std::slice::from_ref(message),
+        );
     }
 }
 
@@ -1629,5 +1725,97 @@ mod tests {
             }
             other => panic!("expected Ability::Agent, got {other:?}"),
         }
+    }
+
+    #[test]
+    fn host_call_and_turn_ids_are_injected_into_duplex_dispatch_args() {
+        let original = ToolCall::new(
+            "call-42",
+            "carControlAgent",
+            r#"{"subtask":"把空调调到24度"}"#,
+        );
+        let mut call = original.clone();
+        inject_tool_call_context(&mut call, &original, true, Some("android-turn-7"));
+        let args: Value = serde_json::from_str(&call.arguments).expect("args json");
+        assert_eq!(args["_ojw_host_tool_call_id"], "call-42");
+        assert_eq!(args["_ojw_turn_id"], "android-turn-7");
+        assert_eq!(args["subtask"], "把空调调到24度");
+
+        let mut untouched = original.clone();
+        inject_tool_call_context(&mut untouched, &original, false, None);
+        assert_eq!(untouched.arguments, original.arguments);
+    }
+    #[tokio::test]
+    async fn parallel_tools_publish_fast_result_before_slow_batch_finishes() {
+        use crate::duplexagent::delegation::in_flight_completed_tool_store::InFlightCompletedToolStore;
+        use crate::duplexagent::delegation::superseded_host_task_store::SupersededHostTaskStore;
+        use crate::duplexagent::react::merge_window as window;
+        use crate::duplexagent::schema::react_round_context as rrc;
+        let sid = format!("per-tool-{}", uuid::Uuid::new_v4());
+        let session = crate::session::AgentSessionApi::with_id(Some(&sid));
+        let fast_name = format!("fast-{}", uuid::Uuid::new_v4());
+        let slow_name = format!("slow-{}", uuid::Uuid::new_v4());
+        let fast_card = ToolCard::new("", &fast_name, "fast");
+        let slow_card = ToolCard::new("", &slow_name, "slow");
+        let (release, wait) = std::sync::mpsc::channel();
+        let wait = Arc::new(std::sync::Mutex::new(wait));
+        let fast = LocalFunction::new(fast_card.clone(), |_| Ok(json!("t11-ready")));
+        let slow = LocalFunction::new(slow_card.clone(), move |_| {
+            wait.lock()
+                .unwrap()
+                .recv_timeout(std::time::Duration::from_secs(5))
+                .unwrap();
+            Ok(json!("t12-ready"))
+        });
+        {
+            let runner_handle = Runner::global();
+            let mut runner = runner_handle.write().await;
+            runner.add_tool(Arc::new(fast), false);
+            runner.add_tool(Arc::new(slow), false);
+        }
+        let mut ability = DuplexAbilityManager::new();
+        ability.add(fast_card);
+        ability.add(slow_card);
+        ability.set_parallel_tool_execution_enabled(true);
+        let calls = vec![
+            ToolCall::new("t11", &fast_name, "{}"),
+            ToolCall::new("t12", &slow_name, "{}"),
+        ];
+        window::merge_window_record_supersede(
+            &sid,
+            "U2",
+            [("t11".into(), fast_name), ("t12".into(), slow_name)],
+            [],
+        );
+        SupersededHostTaskStore::mark(&session, Some("host-u1"), None);
+        let ctx = AgentCallbackContext {
+            session: Some(&session),
+            ..AgentCallbackContext::default()
+        };
+        rrc::bind_task_scope(Some("host-u1".into()), async {
+            let execute = ability.execute(&ctx, &calls, None, None);
+            let observe = async {
+                tokio::time::timeout(std::time::Duration::from_secs(2), async {
+                    while InFlightCompletedToolStore::get_tool(&sid, "t11").is_none() {
+                        tokio::task::yield_now().await;
+                    }
+                })
+                .await
+                .expect("t11 must arrive independently");
+                let (returned, pending) = window::merge_window_close(&sid, "U2", 0).await;
+                assert_eq!(returned.len(), 1);
+                assert_eq!(returned[0].call_id, "t11");
+                assert_eq!(returned[0].output, "t11-ready");
+                assert_eq!(pending.len(), 1);
+                assert_eq!(pending[0].0, "t12");
+                release.send(()).unwrap();
+            };
+            let (entries, _) = tokio::join!(execute, observe);
+            assert_eq!(entries.len(), 2);
+        })
+        .await;
+        window::merge_window_clear_session(&sid);
+        SupersededHostTaskStore::clear_session(&sid);
+        InFlightCompletedToolStore::clear_session(&sid);
     }
 }

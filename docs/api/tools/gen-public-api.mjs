@@ -18,7 +18,6 @@ const norm = s => String(s).toLowerCase().replace(/_/g, '');
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 const REPO_ROOT = path.resolve(HERE, '../../..');
 const SRC = 'crates/core/src/';
-const SUBMODULE = 'jiuwen-a2x';   // 内含 a2a/mcp 的旧快照副本，索引时要跳过
 const DEFAULT_TABLE = '/home/caoxiya/code/Jiuwen-BBP/reports/jiuwen-core-对外全量API表.md';
 const TABLE = process.argv[2] || DEFAULT_TABLE;
 const OUT = process.argv[3] || path.resolve(HERE, '../public-api.html');
@@ -306,7 +305,7 @@ const ALL_RS = [];
 (function loadRs() {
   const walk2 = d => { for (const e of fs.readdirSync(d, { withFileTypes: true })) {
     const p = path.join(d, e.name);
-    if (e.isDirectory()) { if (e.name !== SUBMODULE) walk2(p); }
+    if (e.isDirectory()) walk2(p);
     else if (e.name.endsWith('.rs')) ALL_RS.push(fs.readFileSync(p, 'utf8')); } };
   walk2(path.join(REPO_ROOT, SRC));
 })();

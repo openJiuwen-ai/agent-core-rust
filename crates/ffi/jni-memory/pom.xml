@@ -1,0 +1,73 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<project xmlns="http://maven.apache.org/POM/4.0.0"
+         xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+         xsi:schemaLocation="http://maven.apache.org/POM/4.0.0 http://maven.apache.org/xsd/maven-4.0.0.xsd">
+    <modelVersion>4.0.0</modelVersion>
+
+    <groupId>com.openjiuwen</groupId>
+    <artifactId>memory-core-rust</artifactId>
+    <version>0.1.0</version>
+    <packaging>jar</packaging>
+
+    <name>memory-core-rust</name>
+    <description>Memory Core Rust - JNI-backed long-term-memory API over the Rust
+        openjiuwen-core engine, shipped as the memory-core-rust AAR.
+        The memory-only counterpart
+        of agent-core-rust: one facade, no third-party deps.</description>
+
+    <properties>
+        <project.build.sourceEncoding>UTF-8</project.build.sourceEncoding>
+        <!-- Same three android-profile differences as crates/ffi/jni/pom.xml:
+             release 17 buys AGP 7.4..8.2 (R8 >= 4.0.63 dexes v61), -parameters
+             keeps MethodParameters names so R8 <= 8.0.34 does not NPE on
+             synthetic constructor params, and the build directory moves to
+             target/android so android classes never collide with any desktop
+             line. See that pom's android profile comment for the measurements. -->
+        <maven.compiler.release>21</maven.compiler.release>
+    </properties>
+
+    <profiles>
+        <profile>
+            <id>android</id>
+            <properties>
+                <maven.compiler.release>17</maven.compiler.release>
+            </properties>
+            <build>
+                <directory>${project.basedir}/target/android</directory>
+                <plugins>
+                    <plugin>
+                        <artifactId>maven-compiler-plugin</artifactId>
+                        <configuration>
+                            <parameters>true</parameters>
+                        </configuration>
+                    </plugin>
+                </plugins>
+            </build>
+        </profile>
+    </profiles>
+
+    <!-- LongTermMemory 门面用 gson 解析/组装 JSON（requireObject/invoke）。
+         AAR 以 files(...) 方式消费时不带 POM，运行时 gson 由消费方自补——
+         与主线 agent-core-rust AAR 的「本地 AAR 无 POM」口径一致
+         （版本对齐主线 pom / demo 的 2.11.0）。 -->
+    <dependencies>
+        <dependency>
+            <groupId>com.google.code.gson</groupId>
+            <artifactId>gson</artifactId>
+            <version>2.11.0</version>
+        </dependency>
+    </dependencies>
+
+    <build>
+        <sourceDirectory>java</sourceDirectory>
+        <plugins>
+            <plugin>
+                <artifactId>maven-compiler-plugin</artifactId>
+                <version>3.11.0</version>
+                <configuration>
+                    <release>${maven.compiler.release}</release>
+                </configuration>
+            </plugin>
+        </plugins>
+    </build>
+</project>

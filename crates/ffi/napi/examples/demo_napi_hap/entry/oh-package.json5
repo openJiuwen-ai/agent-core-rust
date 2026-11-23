@@ -4,7 +4,7 @@
   "description": "openjiuwen-napi SDK consumer demo — depends on the openjiuwen-napi.har shipped alongside it.",
   "main": "",
   "author": "openjiuwen",
-  "license": "MIT",
+  "license": "Apache-2.0",
   "dependencies": {
     // The .har built by sdk/ (crates/ffi/napi/sdk). Build it first:
     //   powershell crates/ffi/napi/dist.ps1 -Har -SkipBuild

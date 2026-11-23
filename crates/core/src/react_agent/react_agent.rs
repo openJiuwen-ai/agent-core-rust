@@ -12,12 +12,15 @@ use crate::models::message::{AssistantMessage, BaseMessage, ToolMessage};
 use crate::models::model::Model;
 use crate::session::session::{create_agent_session, Session};
 use crate::session::stream::OutputSchema;
-use crate::agent_base::ability::{AbilityManager, BaseAbilityManager, ToolRegistrationState};
+use crate::agent_base::ability::{
+    AbilityManager, BaseAbilityManager, ToolExecutionEntry, ToolRegistrationState,
+};
 use crate::agent_base::agent_callback_manager::{AgentCallback, AgentCallbackManager};
 use crate::agent_base::agent_card::AgentCard;
 use crate::agent_base::base_agent::BaseAgent;
 use crate::agent_base::prompt_builder::{PromptSection, SystemPromptBuilder};
 use crate::agent_base::rail::{
+    step_shortcut,
     AgentCallbackContext, AgentCallbackEvent, AgentCallbackFirer, AgentRail, InvocationContext,
     InvokeInputs, ModelCallInputs,
 };
@@ -25,6 +28,15 @@ use crate::agent_base::react_config::ReActConfig;
 #[cfg(feature = "skills")]
 use crate::skills::{GitHubTree, SkillUtil};
 use crate::tools::tool_info::ToolInfo;
+
+/// `ctx.extra` key marking that the current model step was answered by a rail
+/// instead of the real LLM.
+///
+/// Observation-only: `AfterModelCall` rails read it to tell "the model really
+/// ran" from "a `BeforeModelCall` rail supplied this response". `ctx` is reused
+/// for a whole invoke and `extra` is never cleared per round, so a real call
+/// must remove it (see `railed_model_call`) or later rounds would be misread.
+const SKIPPED_BY_RAIL_KEY: &str = "llm.skipped_by_rail";
 
 #[derive(Default)]
 struct RailResourceLayer {
@@ -297,6 +309,136 @@ impl ReActAgent {
         self.context_engine.clear_context(session_id);
     }
 
+    /// 保存 Host 已执行的完整工具轮次，不执行工具或调用模型。
+    ///
+    /// 消息必须为 user、assistant(tool_calls)、逐项 tool 回执、最终 assistant。
+    /// request_id 在当前保留历史内幂等；Host 仍负责设备操作自身的幂等与授权。
+    /// 使用本 Agent 相同的 Session/checkpointer，后续正常 invoke/stream 可恢复该轮。
+    /// 返回 true 表示新增，false 表示同内容重复提交。
+    /// # Errors
+    /// 请求标识、消息配对无效、同标识内容冲突或检查点读取/保存失败。
+    pub async fn commit_external_turn(
+        &mut self,
+        session: &Session,
+        request_id: &str,
+        mut messages: Vec<BaseMessage>,
+    ) -> Result<bool, BaseError> {
+        let invalid = |s: &str| build_error(StatusCode::SessionError, s);
+        if request_id.trim().is_empty() || messages.len() < 4 {
+            return Err(invalid(
+                "external turn requires request_id and a complete tool turn",
+            ));
+        }
+        if messages[0].role != "user"
+            || messages[0]
+                .content
+                .as_str()
+                .is_none_or(|s| s.trim().is_empty())
+            || messages[1].role != "assistant"
+            || messages.last().unwrap().role != "assistant"
+            || messages
+                .last()
+                .unwrap()
+                .content
+                .as_str()
+                .is_none_or(|s| s.trim().is_empty())
+        {
+            return Err(invalid("external turn roles/content are invalid"));
+        }
+        if messages[0]
+            .tool_calls
+            .as_ref()
+            .is_some_and(|v| !v.is_empty())
+            || messages
+                .last()
+                .unwrap()
+                .tool_calls
+                .as_ref()
+                .is_some_and(|v| !v.is_empty())
+        {
+            return Err(invalid(
+                "external turn user/final message cannot contain tool calls",
+            ));
+        }
+        if messages[0].tool_call_id.is_some()
+            || messages[1].tool_call_id.is_some()
+            || messages.last().unwrap().tool_call_id.is_some()
+        {
+            return Err(invalid("only tool receipts may carry tool_call_id"));
+        }
+        let calls = messages[1].tool_calls.as_deref().unwrap_or_default();
+        if calls.is_empty() || messages.len() != calls.len() + 3 {
+            return Err(invalid("tool call/receipt count mismatch"));
+        }
+        let mut ids = std::collections::HashSet::new();
+        for (call, receipt) in calls.iter().zip(&messages[2..messages.len() - 1]) {
+            let id = call
+                .id
+                .as_deref()
+                .filter(|s| !s.trim().is_empty())
+                .ok_or_else(|| invalid("tool call id is required"))?;
+            let arguments: serde_json::Value = serde_json::from_str(&call.arguments)
+                .map_err(|_| invalid("invalid tool arguments"))?;
+            if !ids.insert(id)
+                || call.name.trim().is_empty()
+                || call.type_ != "function"
+                || !arguments.is_object()
+                || receipt.role != "tool"
+                || receipt.tool_call_id.as_deref() != Some(id)
+                || receipt
+                    .name
+                    .as_deref()
+                    .is_some_and(|name| name != call.name)
+                || receipt.tool_calls.as_ref().is_some_and(|v| !v.is_empty())
+            {
+                return Err(invalid("invalid tool call/receipt pairing"));
+            }
+        }
+        for message in &mut messages {
+            let mut metadata = message
+                .metadata
+                .take()
+                .unwrap_or_else(|| serde_json::json!({}));
+            let object = metadata
+                .as_object_mut()
+                .ok_or_else(|| invalid("message metadata must be an object"))?;
+            object.insert("_ojw_external_turn".into(), serde_json::json!(request_id));
+            message.metadata = Some(metadata);
+        }
+        let mut context = self.context_engine.recover_context(session).await?;
+        let prior: Vec<_> = context
+            .get_messages()
+            .iter()
+            .filter(|m| {
+                m.metadata
+                    .as_ref()
+                    .and_then(|v| v.get("_ojw_external_turn"))
+                    .and_then(|v| v.as_str())
+                    == Some(request_id)
+            })
+            .cloned()
+            .collect();
+        if !prior.is_empty() {
+            if prior == messages {
+                return Ok(false);
+            }
+            return Err(invalid(
+                "external request_id already committed with different content",
+            ));
+        }
+        let previous = context.clone();
+        context.add_messages(messages).await;
+        self.context_engine
+            .update_context(session.get_session_id(), context);
+        if let Err(error) = self.context_engine.save_contexts(session).await {
+            // 不把失败写入当作已提交；底层存储可能发生不确定写入，Host 不可因此重放设备操作。
+            self.context_engine
+                .update_context(session.get_session_id(), previous);
+            return Err(error);
+        }
+        Ok(true)
+    }
+
     /// Return the active LLM instance, or `None` when it has not been
     /// initialized. Mirrors java `peekLlm()`. Does NOT lazy-create (use
     /// [`Self::ensure_llm`] for the lazy-create path).
@@ -455,12 +597,17 @@ impl ReActAgent {
         original: AssistantMessage,
     ) -> Result<AssistantMessage, BaseError> {
         match ctx.inputs.get("response").filter(|v| !v.is_null()) {
-            Some(value) => serde_json::from_value(value.clone()).map_err(|_| {
-                build_error(
-                    StatusCode::AgentToolExecutionError,
-                    "Invalid model rail response",
-                )
-            }),
+            // 归一化与 `step_shortcut::supplied_model_response` 一致：rail 手写的
+            // JSON 会原样存回 `ctx.inputs`，在这里再读一次时仍需补齐 role 与
+            // 空 tool_call.id，否则补齐结果会在 stash 之后丢失。
+            Some(value) => serde_json::from_value(value.clone())
+                .map(step_shortcut::normalize_model_response)
+                .map_err(|_| {
+                    build_error(
+                        StatusCode::AgentToolExecutionError,
+                        "Invalid model rail response",
+                    )
+                }),
             None => Ok(original),
         }
     }
@@ -488,14 +635,33 @@ impl ReActAgent {
 
             ctx.fire_checked(AgentCallbackEvent::BeforeModelCall, firer)
                 .await?;
-            // Drain a model-call rail's write-back force-finish (rails receive
-            // `&ctx` and cannot request one directly — see
+            // Drain a model-call rail's write-back force-finish (foreign rails
+            // cannot mutate `ctx` directly — see
             // [`rail_writeback::stash_model_call_force_finish`]).
             crate::agent_base::rail_writeback::apply_model_call_force_finish(ctx);
             if ctx.has_force_finish_request() {
                 Self::fire_after_model(ctx, firer).await?;
                 return Ok(None); // Skipped (force-finish before body).
             }
+            // A rail that wrote `inputs.response` has already answered this
+            // step: return that answer and never reach `llm.invoke` below. The
+            // early return is the skip mechanism — not a flag the body checks.
+            if let Some(supplied) = step_shortcut::supplied_model_response(ctx)? {
+                ctx.extra
+                    .insert(SKIPPED_BY_RAIL_KEY.into(), serde_json::json!(true));
+                // Let AfterModelCall rails read the response, and let them
+                // rewrite it (`effective_model_response` re-reads it below).
+                Self::stash_model_response(ctx, &supplied);
+                Self::fire_after_model(ctx, firer).await?;
+                // `Some`, not `None`: `None` means "the whole invoke stopped"
+                // on the force-finish path; `Some` is "this round has a reply",
+                // so the loop continues — tool calls still run, the next round
+                // still happens.
+                return Self::effective_model_response(ctx, supplied).map(Some);
+            }
+            // Clear a marker left by an earlier skipped round before the real
+            // call: `ctx` outlives the round and `extra` is not reset.
+            ctx.extra.remove(SKIPPED_BY_RAIL_KEY);
             let (mut messages, tools) = Self::effective_model_inputs(ctx, messages, tools)?;
             if let Some(budget) = budget {
                 let removed = budget
@@ -556,6 +722,24 @@ impl ReActAgent {
                     ctx.exception = Some(e.message().to_string());
                     ctx.fire_checked(AgentCallbackEvent::OnModelException, firer)
                         .await?;
+                    // A rail-supplied fallback reply has already answered this
+                    // step: swallow the error and continue on the success path.
+                    // It outranks `request_retry` — a fallback is a terminal
+                    // decision, a retry is "try again" (decision D4). A rail
+                    // that wants "retry twice, then fall back" writes the
+                    // response only once `retry_attempt` reaches its limit.
+                    if let Some(supplied) = step_shortcut::supplied_model_response(ctx)? {
+                        ctx.extra.insert(
+                            "model.exception.handled".into(),
+                            serde_json::json!(true),
+                        );
+                        Self::stash_model_response(ctx, &supplied);
+                        Self::fire_after_model(ctx, firer).await?;
+                        let message = Self::effective_model_response(ctx, supplied)?;
+                        // Recovered: don't leak the exception to AfterInvoke.
+                        ctx.exception = None;
+                        return Ok(Some(message));
+                    }
                     match ctx.consume_retry_request() {
                         None => {
                             Self::fire_after_model(ctx, firer).await?;
@@ -643,6 +827,29 @@ impl ReActAgent {
                 Self::fire_after_model(ctx, firer).await?;
                 return Ok(None);
             }
+            // Rail-supplied answer: skip the LLM, but still surface the text so
+            // the client sees a reply (a skipped round otherwise streams
+            // nothing). Same `Some`-not-`None` reasoning as `railed_model_call`.
+            if let Some(supplied) = step_shortcut::supplied_model_response(ctx)? {
+                let text = supplied.content_str();
+                if !text.is_empty() {
+                    if let Some(sink) = text_sink {
+                        sink.text(&text).map_err(|_| {
+                            build_error(
+                                StatusCode::AgentPromptParamError,
+                                "durable text delivery failed",
+                            )
+                        })?;
+                    }
+                    let _ = session.write_stream(OutputSchema::llm_output(&text)).await;
+                }
+                ctx.extra
+                    .insert(SKIPPED_BY_RAIL_KEY.into(), serde_json::json!(true));
+                Self::stash_model_response(ctx, &supplied);
+                Self::fire_after_model(ctx, firer).await?;
+                return Self::effective_model_response(ctx, supplied).map(Some);
+            }
+            ctx.extra.remove(SKIPPED_BY_RAIL_KEY);
             // Body: drain the chunk stream, writing each to the session stream
             // and accumulating into a merged AssistantMessage.
             let mut accumulated = AssistantMessageChunk::empty();
@@ -744,6 +951,32 @@ impl ReActAgent {
                     ctx.exception = Some(e.message().to_string());
                     ctx.fire_checked(AgentCallbackEvent::OnModelException, firer)
                         .await?;
+                    // Same fallback contract as `railed_model_call`: a
+                    // rail-supplied reply swallows the error and outranks a
+                    // retry request (decision D4).
+                    if let Some(supplied) = step_shortcut::supplied_model_response(ctx)? {
+                        ctx.extra.insert(
+                            "model.exception.handled".into(),
+                            serde_json::json!(true),
+                        );
+                        let text = supplied.content_str();
+                        if !text.is_empty() {
+                            if let Some(sink) = text_sink {
+                                sink.text(&text).map_err(|_| {
+                                    build_error(
+                                        StatusCode::AgentPromptParamError,
+                                        "durable text delivery failed",
+                                    )
+                                })?;
+                            }
+                            let _ = session.write_stream(OutputSchema::llm_output(&text)).await;
+                        }
+                        Self::stash_model_response(ctx, &supplied);
+                        Self::fire_after_model(ctx, firer).await?;
+                        let message = Self::effective_model_response(ctx, supplied)?;
+                        ctx.exception = None;
+                        return Ok(Some(message));
+                    }
                     match ctx.consume_retry_request() {
                         None => {
                             Self::fire_after_model(ctx, firer).await?;
@@ -1321,17 +1554,41 @@ impl ReActAgent {
                     let _ = session
                         .write_stream(OutputSchema::tool_call(tool_name, args.clone(), tc_id))
                         .await;
-                    let entries = active_dispatch(&self.ability_manager, &self.tool_dispatch)
-                        .execute(
-                            &ctx,
-                            std::slice::from_ref(&effective),
-                            Some(&*session),
-                            None,
-                        )
-                        .await;
-                    let entry = entries.first().ok_or_else(|| {
-                        build_error(StatusCode::AgentToolExecutionError, "Missing tool outcome")
-                    })?;
+                    // A BeforeToolCall rail that wrote `tool_result` has already
+                    // answered this call: skip `execute` entirely (decision D3 —
+                    // no `_skip_tool`; "skip with an empty result" is `{}`).
+                    let effective_id = effective.id.as_deref().unwrap_or("");
+                    let shortcut =
+                        step_shortcut::take_tool_shortcut(&ctx, effective_id)?;
+                    let skipped = shortcut.is_some();
+                    let entry = match shortcut {
+                        Some(sc) => ToolExecutionEntry {
+                            // 先落 ToolMessage 再取走 result：`tool_message_for`
+                            // 需要读 sc 的两个字段，先 move result 会截断借用。
+                            tool_message: Some(step_shortcut::tool_message_for(
+                                &sc,
+                                effective_id,
+                                tool_name,
+                            )),
+                            result: sc.result,
+                        },
+                        None => active_dispatch(&self.ability_manager, &self.tool_dispatch)
+                            .execute(
+                                &ctx,
+                                std::slice::from_ref(&effective),
+                                Some(&*session),
+                                None,
+                            )
+                            .await
+                            .into_iter()
+                            .next()
+                            .ok_or_else(|| {
+                                build_error(
+                                    StatusCode::AgentToolExecutionError,
+                                    "Missing tool outcome",
+                                )
+                            })?,
+                    };
                     let result = &entry.result;
                     let tool_msg = &entry.tool_message;
                     let result_str = serde_json::to_string(result).unwrap_or_default();
@@ -1339,7 +1596,11 @@ impl ReActAgent {
                     let schema =
                         OutputSchema::tool_result(tool_name, &result_str, args.clone(), tc_id);
                     let _ = session.write_stream(schema).await;
-                    let exception_msg = if is_error {
+                    // Skip is not a failure: exactly one event per call, and the
+                    // existing two paths are untouched (`is_error && !skipped`
+                    // reduces to `is_error` when nothing was skipped).
+                    let raised_error = is_error && !skipped;
+                    let exception_msg = if raised_error {
                         result
                             .get("error")
                             .and_then(|e| e.as_str())
@@ -1349,7 +1610,7 @@ impl ReActAgent {
                     };
                     self.fire_tool_event(
                         &mut ctx,
-                        if is_error {
+                        if raised_error {
                             AgentCallbackEvent::OnToolException
                         } else {
                             AgentCallbackEvent::AfterToolCall
@@ -1654,17 +1915,39 @@ impl ReActAgent {
                     let _ = session
                         .write_stream(OutputSchema::tool_call(tool_name, args.clone(), tc_id))
                         .await;
-                    let entries = active_dispatch(&self.ability_manager, &self.tool_dispatch)
-                        .execute(
-                            &ctx,
-                            std::slice::from_ref(&effective),
-                            Some(&*session),
-                            None,
-                        )
-                        .await;
-                    let entry = entries.first().ok_or_else(|| {
-                        build_error(StatusCode::AgentToolExecutionError, "Missing tool outcome")
-                    })?;
+                    // Same skip contract as the non-streaming loop: a
+                    // BeforeToolCall rail that wrote `tool_result` means the
+                    // tool never runs and its value is the call's result.
+                    let effective_id = effective.id.as_deref().unwrap_or("");
+                    let shortcut =
+                        step_shortcut::take_tool_shortcut(&ctx, effective_id)?;
+                    let skipped = shortcut.is_some();
+                    let entry = match shortcut {
+                        Some(sc) => ToolExecutionEntry {
+                            tool_message: Some(step_shortcut::tool_message_for(
+                                &sc,
+                                effective_id,
+                                tool_name,
+                            )),
+                            result: sc.result,
+                        },
+                        None => active_dispatch(&self.ability_manager, &self.tool_dispatch)
+                            .execute(
+                                &ctx,
+                                std::slice::from_ref(&effective),
+                                Some(&*session),
+                                None,
+                            )
+                            .await
+                            .into_iter()
+                            .next()
+                            .ok_or_else(|| {
+                                build_error(
+                                    StatusCode::AgentToolExecutionError,
+                                    "Missing tool outcome",
+                                )
+                            })?,
+                    };
                     let result = &entry.result;
                     let tool_msg = &entry.tool_message;
                     let result_str = serde_json::to_string(result).unwrap_or_default();
@@ -1675,7 +1958,9 @@ impl ReActAgent {
 
                     // Fire AFTER_TOOL_CALL (or ON_TOOL_EXCEPTION if the result is
                     // an error) so JiuwenSaAgent can emit the tool_result card.
-                    let exception_msg = if is_error {
+                    // A skipped call is never an exception (decision D2).
+                    let raised_error = is_error && !skipped;
+                    let exception_msg = if raised_error {
                         result
                             .get("error")
                             .and_then(|e| e.as_str())
@@ -1685,7 +1970,7 @@ impl ReActAgent {
                     };
                     self.fire_tool_event(
                         &mut ctx,
-                        if is_error {
+                        if raised_error {
                             AgentCallbackEvent::OnToolException
                         } else {
                             AgentCallbackEvent::AfterToolCall
@@ -2516,13 +2801,13 @@ mod tests {
         fn tools(&self) -> Vec<ToolCard> {
             self.tools.clone()
         }
-        async fn before_tool_call(&self, _ctx: &AgentCallbackContext<'_>) {
+        async fn before_tool_call(&self, _ctx: &mut AgentCallbackContext<'_>) {
             self.events
                 .lock()
                 .unwrap()
                 .push(AgentCallbackEvent::BeforeToolCall);
         }
-        async fn after_tool_call(&self, _ctx: &AgentCallbackContext<'_>) {
+        async fn after_tool_call(&self, _ctx: &mut AgentCallbackContext<'_>) {
             self.events
                 .lock()
                 .unwrap()
@@ -2987,6 +3272,81 @@ mod tests {
         }
     }
 
+    /// Firer that writes a rail-supplied `response` into `ctx.inputs` on a
+    /// chosen event, then (for `AfterModelCall`) may rewrite it once more.
+    /// Exercises the step-shortcut write path in-process, which is how a pure
+    /// Rust rail behaves now that hooks take `&mut ctx`.
+    struct SupplyingFirer {
+        events: Arc<Mutex<Vec<AgentCallbackEvent>>>,
+        on_before_model: Option<serde_json::Value>,
+        on_model_exception: Option<serde_json::Value>,
+        after_model_rewrite: Option<serde_json::Value>,
+        retry_on_exception: bool,
+        max_retries: u32,
+        attempts: Arc<Mutex<u32>>,
+    }
+
+    impl SupplyingFirer {
+        fn with_before_model(response: serde_json::Value) -> Self {
+            Self {
+                events: Arc::new(Mutex::new(Vec::new())),
+                on_before_model: Some(response),
+                on_model_exception: None,
+                after_model_rewrite: None,
+                retry_on_exception: false,
+                max_retries: 0,
+                attempts: Arc::new(Mutex::new(0)),
+            }
+        }
+    }
+
+    impl AgentCallbackFirer for SupplyingFirer {
+        fn fire_callback_event<'a, 'b>(
+            &'b self,
+            event: AgentCallbackEvent,
+            ctx: &'b mut AgentCallbackContext<'a>,
+        ) -> Pin<Box<dyn std::future::Future<Output = ()> + Send + 'b>>
+        where
+            'a: 'b,
+        {
+            let events = self.events.clone();
+            let supplied = self.on_before_model.clone();
+            let supplied_on_error = self.on_model_exception.clone();
+            let rewrite = self.after_model_rewrite.clone();
+            let retry = self.retry_on_exception;
+            let max = self.max_retries;
+            let attempts = self.attempts.clone();
+            Box::pin(async move {
+                events.lock().unwrap().push(event);
+                match event {
+                    AgentCallbackEvent::BeforeModelCall => {
+                        if let Some(value) = supplied {
+                            ctx.inputs["response"] = value;
+                        }
+                    }
+                    AgentCallbackEvent::AfterModelCall => {
+                        if let Some(value) = rewrite {
+                            ctx.inputs["response"] = value;
+                        }
+                    }
+                    AgentCallbackEvent::OnModelException => {
+                        if let Some(value) = supplied_on_error {
+                            ctx.inputs["response"] = value;
+                        }
+                        if retry {
+                            let mut a = attempts.lock().unwrap();
+                            *a += 1;
+                            if *a <= max {
+                                ctx.request_retry(0.0);
+                            }
+                        }
+                    }
+                    _ => {}
+                }
+            })
+        }
+    }
+
     fn stub_model(response: &str) -> Model {
         Model::with_client(
             Box::new(StubClient {
@@ -3093,6 +3453,105 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn on_model_exception_supplied_response_swallows_error() {
+        // A fallback reply from an OnModelException rail is a normal round:
+        // the invoke succeeds instead of surfacing the provider error.
+        let calls = Arc::new(Mutex::new(0u32));
+        let model = Model::with_client(
+            Box::new(FlakyClient {
+                fail_until: 99, // always fails
+                calls: calls.clone(),
+                response: AssistantMessage::new("never"),
+            }),
+            ModelClientConfig::new("OpenAI", "stub", "https://stub/v1"),
+            None,
+        );
+        let firer = SupplyingFirer {
+            on_model_exception: Some(serde_json::json!({
+                "role": "assistant",
+                "content": "fallback answer",
+            })),
+            ..SupplyingFirer::with_before_model(serde_json::Value::Null)
+        };
+        let mut ctx = AgentCallbackContext::new();
+        let outcome = ReActAgent::railed_model_call(
+            &mut ctx,
+            &model,
+            Some(&firer),
+            "stub",
+            &[],
+            None,
+            None,
+        )
+        .await
+        .expect("a supplied fallback turns the failure into a success");
+
+        assert_eq!(outcome.unwrap().content_str(), "fallback answer");
+        assert_eq!(*calls.lock().unwrap(), 1, "no retry after a fallback reply");
+        assert_eq!(ctx.exception, None, "the error must not leak to AfterInvoke");
+        assert_eq!(
+            ctx.extra.get("model.exception.handled"),
+            Some(&serde_json::json!(true))
+        );
+        // The three lifecycle events still fire, in order.
+        assert_eq!(
+            *firer.events.lock().unwrap(),
+            vec![
+                AgentCallbackEvent::BeforeModelCall,
+                AgentCallbackEvent::OnModelException,
+                AgentCallbackEvent::AfterModelCall,
+            ]
+        );
+    }
+
+    #[tokio::test]
+    async fn on_model_exception_response_beats_retry() {
+        // A fallback is a terminal decision: when a rail supplies a reply AND
+        // asks for a retry, the retry is ignored (decision D4).
+        let calls = Arc::new(Mutex::new(0u32));
+        let model = Model::with_client(
+            Box::new(FlakyClient {
+                fail_until: 99,
+                calls: calls.clone(),
+                response: AssistantMessage::new("never"),
+            }),
+            ModelClientConfig::new("OpenAI", "stub", "https://stub/v1"),
+            None,
+        );
+        let firer = SupplyingFirer {
+            on_model_exception: Some(serde_json::json!({
+                "role": "assistant",
+                "content": "fallback",
+            })),
+            retry_on_exception: true,
+            max_retries: 5,
+            ..SupplyingFirer::with_before_model(serde_json::Value::Null)
+        };
+        let mut ctx = AgentCallbackContext::new();
+        let outcome = ReActAgent::railed_model_call(
+            &mut ctx,
+            &model,
+            Some(&firer),
+            "stub",
+            &[],
+            None,
+            None,
+        )
+        .await
+        .unwrap();
+
+        assert_eq!(outcome.unwrap().content_str(), "fallback");
+        assert_eq!(*calls.lock().unwrap(), 1, "the retry must not run");
+        // The fallback branch decides before the retry branch reads the
+        // request, so the request is still unconsumed here. (It is cleared at
+        // the top of the next attempt, so it cannot leak across rounds.)
+        assert!(
+            ctx.retry_request.is_some(),
+            "the fallback must short-circuit before consuming the retry request"
+        );
+    }
+
+    #[tokio::test]
     async fn railed_model_call_propagates_error_when_no_retry() {
         let calls = Arc::new(Mutex::new(0u32));
         let model = Model::with_client(
@@ -3186,6 +3645,180 @@ mod tests {
         );
     }
 
+    #[tokio::test]
+    async fn railed_model_call_supplied_response_skips_llm_and_fires_after_model() {
+        // A BeforeModelCall rail answers the step: the LLM must not be called,
+        // the supplied text becomes this round's reply, and AfterModelCall
+        // still fires so a rail can observe/rewrite it (decision D1).
+        let calls = Arc::new(Mutex::new(0u32));
+        let model = Model::with_client(
+            Box::new(FlakyClient {
+                fail_until: 0,
+                calls: calls.clone(),
+                response: AssistantMessage::new("from real model"),
+            }),
+            ModelClientConfig::new("OpenAI", "stub", "https://stub/v1"),
+            None,
+        );
+        let firer = SupplyingFirer::with_before_model(serde_json::json!({
+            "role": "assistant",
+            "content": "from rail",
+        }));
+        let events = firer.events.clone();
+        let mut ctx = AgentCallbackContext::new();
+        let outcome = ReActAgent::railed_model_call(
+            &mut ctx,
+            &model,
+            Some(&firer),
+            "stub",
+            &[],
+            None,
+            None,
+        )
+        .await
+        .unwrap();
+
+        assert_eq!(outcome.unwrap().content_str(), "from rail");
+        assert_eq!(*calls.lock().unwrap(), 0, "the LLM must not be called");
+        assert_eq!(
+            *events.lock().unwrap(),
+            vec![
+                AgentCallbackEvent::BeforeModelCall,
+                AgentCallbackEvent::AfterModelCall,
+            ]
+        );
+        assert_eq!(
+            ctx.extra.get(SKIPPED_BY_RAIL_KEY),
+            Some(&serde_json::json!(true))
+        );
+    }
+
+    #[tokio::test]
+    async fn railed_model_call_supplied_tool_call_reaches_the_loop() {
+        // `Some(..)` (not `None`) is what keeps the loop alive: the supplied
+        // reply is a normal round, so its tool_calls are visible downstream.
+        let calls = Arc::new(Mutex::new(0u32));
+        let model = Model::with_client(
+            Box::new(FlakyClient {
+                fail_until: 0,
+                calls: calls.clone(),
+                response: AssistantMessage::new("unused"),
+            }),
+            ModelClientConfig::new("OpenAI", "stub", "https://stub/v1"),
+            None,
+        );
+        let firer = SupplyingFirer::with_before_model(serde_json::json!({
+            "role": "assistant",
+            "content": "",
+            "tool_calls": [{"name": "search", "arguments": "{\"q\":\"x\"}"}],
+        }));
+        let mut ctx = AgentCallbackContext::new();
+        let outcome = ReActAgent::railed_model_call(
+            &mut ctx,
+            &model,
+            Some(&firer),
+            "stub",
+            &[],
+            None,
+            None,
+        )
+        .await
+        .unwrap()
+        .expect("a supplied reply is a normal round, not a skipped invoke");
+
+        assert_eq!(*calls.lock().unwrap(), 0);
+        assert!(outcome.has_tool_calls());
+        let call = &outcome.tool_calls.unwrap()[0];
+        assert_eq!(call.name, "search");
+        assert!(
+            call.id.as_deref().is_some_and(|id| id.starts_with("rail_call_")),
+            "empty tool_call id must be filled in for pairing"
+        );
+    }
+
+    #[tokio::test]
+    async fn railed_model_call_after_model_may_rewrite_supplied_response() {
+        // The AfterModelCall rail wins over what BeforeModelCall supplied:
+        // `effective_model_response` re-reads `ctx.inputs.response`.
+        let calls = Arc::new(Mutex::new(0u32));
+        let model = Model::with_client(
+            Box::new(FlakyClient {
+                fail_until: 0,
+                calls: calls.clone(),
+                response: AssistantMessage::new("unused"),
+            }),
+            ModelClientConfig::new("OpenAI", "stub", "https://stub/v1"),
+            None,
+        );
+        let firer = SupplyingFirer {
+            after_model_rewrite: Some(serde_json::json!({
+                "role": "assistant",
+                "content": "rewritten",
+            })),
+            ..SupplyingFirer::with_before_model(serde_json::json!({
+                "role": "assistant",
+                "content": "from rail",
+            }))
+        };
+        let mut ctx = AgentCallbackContext::new();
+        let outcome = ReActAgent::railed_model_call(
+            &mut ctx,
+            &model,
+            Some(&firer),
+            "stub",
+            &[],
+            None,
+            None,
+        )
+        .await
+        .unwrap();
+
+        assert_eq!(outcome.unwrap().content_str(), "rewritten");
+        assert_eq!(*calls.lock().unwrap(), 0);
+    }
+
+    #[tokio::test]
+    async fn railed_model_call_force_finish_beats_supplied_response() {
+        // force-finish still ends the whole invoke and outranks a supplied
+        // reply: the two mean different things ("stop" vs "this step is done").
+        let calls = Arc::new(Mutex::new(0u32));
+        let model = Model::with_client(
+            Box::new(FlakyClient {
+                fail_until: 0,
+                calls: calls.clone(),
+                response: AssistantMessage::new("unused"),
+            }),
+            ModelClientConfig::new("OpenAI", "stub", "https://stub/v1"),
+            None,
+        );
+        let events = Arc::new(Mutex::new(vec![]));
+        let ff_firer = RecordingFirer {
+            events: events.clone(),
+            force_finish_on_before_model: Some(serde_json::json!({"forced": true})),
+            retry_on_exception: false,
+            max_retries: 0,
+            attempts: Arc::new(Mutex::new(0)),
+        };
+        let mut ctx = AgentCallbackContext::new();
+        ctx.inputs = serde_json::json!({
+            "response": {"role": "assistant", "content": "from rail"},
+        });
+        let outcome = ReActAgent::railed_model_call(
+            &mut ctx,
+            &model,
+            Some(&ff_firer),
+            "stub",
+            &[],
+            None,
+            None,
+        )
+        .await
+        .unwrap();
+
+        assert!(outcome.is_none(), "force-finish returns Skipped");
+        assert_eq!(*calls.lock().unwrap(), 0);
+    }
+
     /// In-memory `SteeringQueue` for `inject_pending_steering` tests.
     struct MemQueue {
         items: Arc<Mutex<Vec<String>>>,
@@ -3237,13 +3870,13 @@ mod tests {
     }
     #[async_trait]
     impl AgentRail for InvokeRail {
-        async fn before_invoke(&self, _ctx: &AgentCallbackContext<'_>) {
+        async fn before_invoke(&self, _ctx: &mut AgentCallbackContext<'_>) {
             self.events
                 .lock()
                 .unwrap()
                 .push(AgentCallbackEvent::BeforeInvoke);
         }
-        async fn after_invoke(&self, _ctx: &AgentCallbackContext<'_>) {
+        async fn after_invoke(&self, _ctx: &mut AgentCallbackContext<'_>) {
             self.events
                 .lock()
                 .unwrap()
@@ -3597,5 +4230,217 @@ mod coding_execution_tests {
         .await
         .expect("stream must close");
         assert!(!output.is_empty());
+    }
+
+    /// Client that emits one round of tool calls, then a plain answer. Lets a
+    /// test drive a full ReAct tool round against a rail-written result.
+    struct OneToolRoundClient {
+        calls: Mutex<usize>,
+        seen: Arc<Mutex<Vec<Vec<BaseMessage>>>>,
+    }
+
+    impl OneToolRoundClient {
+        fn response(&self, messages: &[BaseMessage]) -> AssistantMessage {
+            self.seen.lock().unwrap().push(messages.to_vec());
+            let mut count = self.calls.lock().unwrap();
+            *count += 1;
+            if *count == 1 {
+                let mut msg = AssistantMessage::new("");
+                msg.tool_calls = Some(vec![ToolCall::new("call-1", "write", r#"{"text":"orig"}"#)]);
+                return msg;
+            }
+            AssistantMessage::new("final answer")
+        }
+    }
+
+    #[async_trait]
+    impl BaseModelClient for OneToolRoundClient {
+        async fn invoke(
+            &self,
+            _: &str,
+            messages: &[BaseMessage],
+            _: Option<&[ToolInfo]>,
+        ) -> Result<AssistantMessage, BaseError> {
+            Ok(self.response(messages))
+        }
+        fn stream(
+            &self,
+            _: &str,
+            messages: &[BaseMessage],
+            _: Option<&[ToolInfo]>,
+        ) -> Pin<Box<dyn Stream<Item = Result<AssistantMessageChunk, BaseError>> + Send>> {
+            let msg = self.response(messages);
+            let mut chunk = AssistantMessageChunk::empty();
+            chunk.content = Some(msg.content_str().to_owned());
+            chunk.tool_calls = msg.tool_calls.map(|mut calls| {
+                for (i, call) in calls.iter_mut().enumerate() {
+                    call.index = Some(i as u32);
+                }
+                calls
+            });
+            Box::pin(futures::stream::iter(vec![Ok(chunk)]))
+        }
+    }
+
+    /// Writes `tool_result` on BeforeToolCall for the matching tool call.
+    struct SkipToolRail {
+        result: serde_json::Value,
+        events: Arc<Mutex<Vec<AgentCallbackEvent>>>,
+    }
+
+    #[async_trait]
+    impl AgentCallback for SkipToolRail {
+        async fn fire(&self, _: &AgentCallbackContext<'_>) {}
+        async fn fire_mut(&self, ctx: &mut AgentCallbackContext<'_>) {
+            let event = ctx.event.unwrap_or(AgentCallbackEvent::BeforeToolCall);
+            self.events.lock().unwrap().push(event);
+            if event == AgentCallbackEvent::BeforeToolCall {
+                ctx.inputs["tool_result"] = self.result.clone();
+            }
+        }
+    }
+
+    async fn run_skip_tool_scenario(
+        streaming: bool,
+        injected: serde_json::Value,
+    ) -> (serde_json::Value, usize, Arc<Mutex<Vec<AgentCallbackEvent>>>) {
+        let mut agent = ReActAgent::new(AgentCard::new("a", "a", ""));
+        let writes = Arc::new(Mutex::new(vec![]));
+        agent.ability_manager.add_tool(Arc::new(RecordingTool {
+            card: ToolCard::new("write", "write", ""),
+            writes: writes.clone(),
+        }));
+        let calls = Arc::new(Mutex::new(0usize));
+        let seen = Arc::new(Mutex::new(vec![]));
+        agent.set_llm(Some(Model::with_client(
+            Box::new(OneToolRoundClient {
+                calls: Mutex::new(0),
+                seen: seen.clone(),
+            }),
+            ModelClientConfig::new("OpenAI", "fixture", "http://localhost"),
+            None,
+        )));
+        let events = Arc::new(Mutex::new(vec![]));
+        for event in [
+            AgentCallbackEvent::BeforeToolCall,
+            AgentCallbackEvent::AfterToolCall,
+            AgentCallbackEvent::OnToolException,
+        ] {
+            agent.register_callback(
+                event,
+                Arc::new(SkipToolRail {
+                    result: injected.clone(),
+                    events: events.clone(),
+                }),
+                0,
+            );
+        }
+        let mut session = create_agent_session(Some("skip-tool"), Some("a"));
+        let result = if streaming {
+            agent.react_loop_stream(&mut session, "do it").await
+        } else {
+            agent.react_loop_invoke(&mut session, "do it").await
+        }
+        .unwrap();
+        let _ = calls;
+        let tool_runs = writes.lock().unwrap().len();
+        (result, tool_runs, events)
+    }
+
+    #[tokio::test]
+    async fn before_tool_supplied_result_skips_execution_and_feeds_model() {
+        for streaming in [false, true] {
+            let injected = serde_json::json!({"blocked": true});
+            let (result, tool_runs, events) =
+                run_skip_tool_scenario(streaming, injected.clone()).await;
+            assert_eq!(tool_runs, 0, "the tool must not run when a rail answers it");
+            assert_eq!(result["output"], "final answer");
+            // Exactly one tool event for the skipped call, and it is
+            // AfterToolCall: a skip is not an exception.
+            let tool_events: Vec<_> = events
+                .lock()
+                .unwrap()
+                .iter()
+                .copied()
+                .filter(|e| {
+                    matches!(
+                        e,
+                        AgentCallbackEvent::BeforeToolCall
+                            | AgentCallbackEvent::AfterToolCall
+                            | AgentCallbackEvent::OnToolException
+                    )
+                })
+                .collect();
+            assert_eq!(
+                tool_events,
+                vec![
+                    AgentCallbackEvent::BeforeToolCall,
+                    AgentCallbackEvent::AfterToolCall
+                ],
+                "streaming={streaming}"
+            );
+        }
+    }
+
+    #[tokio::test]
+    async fn before_tool_empty_object_is_a_valid_skip() {
+        for streaming in [false, true] {
+            let (_, tool_runs, _) =
+                run_skip_tool_scenario(streaming, serde_json::json!({})).await;
+            assert_eq!(tool_runs, 0, "explicit {{}} means skip with empty result");
+        }
+    }
+
+    #[tokio::test]
+    async fn before_tool_skip_with_error_shape_fires_after_tool_only() {
+        for streaming in [false, true] {
+            // An error-shaped injected result must still count as a skip, not a
+            // tool failure: the tool never ran (decision D2).
+            let (_, tool_runs, events) =
+                run_skip_tool_scenario(streaming, serde_json::json!({"error": "blocked"})).await;
+            assert_eq!(tool_runs, 0);
+            let recorded = events.lock().unwrap().clone();
+            assert!(
+                recorded.contains(&AgentCallbackEvent::AfterToolCall),
+                "streaming={streaming}: a skip reports through AfterToolCall"
+            );
+            assert!(
+                !recorded.contains(&AgentCallbackEvent::OnToolException),
+                "streaming={streaming}: a skip must not report a tool exception"
+            );
+        }
+    }
+
+    #[tokio::test]
+    async fn before_tool_no_result_runs_the_tool_normally() {
+        for streaming in [false, true] {
+            let mut agent = ReActAgent::new(AgentCard::new("a", "a", ""));
+            let writes = Arc::new(Mutex::new(vec![]));
+            agent.ability_manager.add_tool(Arc::new(RecordingTool {
+                card: ToolCard::new("write", "write", ""),
+                writes: writes.clone(),
+            }));
+            agent.set_llm(Some(Model::with_client(
+                Box::new(OneToolRoundClient {
+                    calls: Mutex::new(0),
+                    seen: Arc::new(Mutex::new(vec![])),
+                }),
+                ModelClientConfig::new("OpenAI", "fixture", "http://localhost"),
+                None,
+            )));
+            let mut session = create_agent_session(Some("no-skip"), Some("a"));
+            let result = if streaming {
+                agent.react_loop_stream(&mut session, "do it").await
+            } else {
+                agent.react_loop_invoke(&mut session, "do it").await
+            }
+            .unwrap();
+            assert_eq!(result["output"], "final answer");
+            assert_eq!(
+                writes.lock().unwrap().len(),
+                1,
+                "streaming={streaming}: no rail result means the tool runs"
+            );
+        }
     }
 }

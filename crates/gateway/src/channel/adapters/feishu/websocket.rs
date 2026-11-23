@@ -3,7 +3,7 @@
 use super::{EventReceiver, FeishuAdapter};
 use crate::{Error, Result};
 use futures::{SinkExt, StreamExt};
-use openjiuwen_core::agents::runtime::Cancellation;
+use crate::types::Cancellation;
 use prost::Message;
 use serde::Deserialize;
 use serde_json::json;

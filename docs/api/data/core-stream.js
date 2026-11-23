@@ -636,14 +636,14 @@ const DOC_CORE_STREAM = [
       },
       {
         name: '两条消费路径',
-        path: 'crates/core/src/react_agent/react_agent.rs:124',
+        path: 'crates/core/src/react_agent/react_agent.rs:136',
         desc: '同一字段在单 agent 与 duplex 中不一定具有相同作用。',
         descLinks: { Agent: 'type-react-agent', duplex: 'type-duplex-react-agent' },
         code: '字段                         ReActAgent                 Duplex ReactLoop\n────────────────────────────────────────────────────────────────────\nmodel_client_config            必需，首次调用建 Model     必需，ReactLoop::new 建 Model\nmodel_config_obj / model_name  模型请求                   模型请求\nmax_iterations                 invoke/stream 上限         仅前台轮上限\nprompt_template / mode         configure 时建 system      不读取；用 runtime.system_prompt\ncontext_engine_config          创建 ContextEngine         不读取；用 Agent::new 第三参\ncontext_processors             直接安装                   runtime 列表为空时后备\nsys_operation_id               skill 初始化               不读取\nmemory                         独立 AgentRail             不属于此配置\nworkspace                      当前不读取                 当前不读取',
       },
       {
         name: 'Prompt 应用规则',
-        path: 'crates/core/src/react_agent/react_agent.rs:206',
+        path: 'crates/core/src/react_agent/react_agent.rs:218',
         desc: 'ReActAgent::configure 才执行这一转换；配置对象本身以及 with_config 构造不会主动构建 prompt。',
         code: 'prompt_template\n  → 只保留 {"role":"system", "content":"字符串"}\n  → content 按原顺序以 "\\n\\n" 拼接\n  → 建立名为 identity、priority=10 的 PromptSection\n  → SystemPromptBuilder 按 prompt_mode 过滤 section\n  → 构造最终 system BaseMessage',
       },
@@ -873,7 +873,7 @@ const DOC_CORE_STREAM = [
       + '3. tool：before_tool_call / after_tool_call / on_tool_exception，inputs 通常为 ToolCallInputs 或 ToolCallInputsWithMeta。\n'
       + 'AgentCallbackEvent 另有 BeforeTaskIteration / AfterTaskIteration，但 AgentRail 没有对应方法，fire_rail_event 对它们为 no-op。\n\n'
       + 'priority 缺省 50，数值越大越先运行；相同优先级保持注册顺序。tools() 可声明随 rail 一起安装的 ToolCard；init(agent) / uninit(agent) 分别处理注册与注销生命周期。注册顺序由 Agent 入口负责：init → 注册 tools → 存入 AgentCallbackManager。标准 ReActAgent 注销路径会从 Manager 移除 → uninit → 清理 tools；Duplex 的 shared rail 自动重配当前只按 key 移除回调记录，不调用 uninit，也不删除已迟注册的工具卡。Manager 自身只做存储和事件分发。\n\n'
-      + '每个 hook 收到 AgentCallbackContext，可观察当前 Agent、事件、序列化 inputs、session、ModelContext、extra、异常、重试、force-finish 与 steering 状态。原生 trait 方法收到共享上下文；跨 JNI rail 对 inputs / extra / force-finish 的改动通过 rail_writeback 回到活动上下文。RailExecutor 在模型或工具正文外组织 before / after / on_exception，并消费 RetryRequest 或 ForceFinishRequest 来决定重试、跳过或结束。',
+      + '每个 hook 收到 &mut AgentCallbackContext，可观察当前 Agent、事件、序列化 inputs、session、ModelContext、extra、异常、重试、force-finish 与 steering 状态，并可原地改写 ctx.inputs；跨 JNI rail 无法共享可变对象，对 inputs / extra / force-finish 的改动仍通过 rail_writeback 回到活动上下文。ReActAgent 支持步骤级短路：before_model_call 写 inputs.response 跳过真实模型调用，before_tool_call 写 inputs.tool_result 跳过工具执行，on_model_exception 写 inputs.response 吞掉异常；force-finish 仍优先并结束整次调用。RailExecutor 在模型或工具正文外组织 before / after / on_exception，并消费 RetryRequest 或 ForceFinishRequest 来决定重试、跳过或结束。',
     detailLinks: {
       ReactLoop: 'type-react-loop',
       BaseAgent: 'type-base-agent',
@@ -898,11 +898,11 @@ const DOC_CORE_STREAM = [
       { name: 'priority()', params: '无', returns: 'i32', desc: '执行优先级；缺省 50，数值越大越先触发' },
       { name: 'tools()', params: '无', returns: 'Vec<ToolCard>', desc: '声明随 rail 注册到 Agent 能力管理器的工具卡；缺省空列表', returnsLinks: { ToolCard: 'type-tool-card' } },
       { name: 'init(agent) / uninit(agent)', params: '&dyn AgentRef', paramsLinks: { AgentRef: 'type-agent-ref' }, returns: '()', desc: 'rail 注册和注销生命周期；缺省不执行操作' },
-      { name: 'before_invoke(ctx) / after_invoke(ctx)', params: '&AgentCallbackContext', paramsLinks: { AgentCallbackContext: 'type-agent-callback-context' }, returns: '()', desc: 'Agent 调用开始前与最终结果产生后的异步 hook；缺省空实现', descLinks: { InvokeInputs: 'type-invoke-inputs' } },
-      { name: 'before_model_call(ctx) / after_model_call(ctx)', params: '&AgentCallbackContext', paramsLinks: { AgentCallbackContext: 'type-agent-callback-context' }, returns: '()', desc: '每次模型调用前后的异步 hook；缺省空实现', descLinks: { ModelCallInputs: 'type-model-call-inputs' } },
-      { name: 'on_model_exception(ctx)', params: '&AgentCallbackContext', paramsLinks: { AgentCallbackContext: 'type-agent-callback-context' }, returns: '()', desc: '模型调用失败后的异步 hook；RailExecutor 随后检查是否存在 RetryRequest', descLinks: { RetryRequest: 'type-retry-request' } },
-      { name: 'before_tool_call(ctx) / after_tool_call(ctx)', params: '&AgentCallbackContext', paramsLinks: { AgentCallbackContext: 'type-agent-callback-context' }, returns: '()', desc: '单个工具调用前后的异步 hook；缺省空实现', descLinks: { ToolCallInputs: 'type-tool-call-inputs', ToolCallInputsWithMeta: 'type-tool-call-inputs-with-meta' } },
-      { name: 'on_tool_exception(ctx)', params: '&AgentCallbackContext', paramsLinks: { AgentCallbackContext: 'type-agent-callback-context' }, returns: '()', desc: '工具调用失败后的异步 hook；可通过回写请求重试或终止', descLinks: { RetryRequest: 'type-retry-request', ForceFinishRequest: 'type-force-finish-request' } },
+      { name: 'before_invoke(ctx) / after_invoke(ctx)', params: '&mut AgentCallbackContext', paramsLinks: { AgentCallbackContext: 'type-agent-callback-context' }, returns: '()', desc: 'Agent 调用开始前与最终结果产生后的异步 hook；缺省空实现', descLinks: { InvokeInputs: 'type-invoke-inputs' } },
+      { name: 'before_model_call(ctx) / after_model_call(ctx)', params: '&mut AgentCallbackContext', paramsLinks: { AgentCallbackContext: 'type-agent-callback-context' }, returns: '()', desc: '每次模型调用前后的异步 hook；缺省空实现。before_model_call 写 inputs.response 时跳过真实模型调用，该响应作为本轮回复', descLinks: { ModelCallInputs: 'type-model-call-inputs' } },
+      { name: 'on_model_exception(ctx)', params: '&mut AgentCallbackContext', paramsLinks: { AgentCallbackContext: 'type-agent-callback-context' }, returns: '()', desc: '模型调用失败后的异步 hook；写 inputs.response 时吞掉异常并作为本轮回复，否则检查是否存在 RetryRequest', descLinks: { RetryRequest: 'type-retry-request' } },
+      { name: 'before_tool_call(ctx) / after_tool_call(ctx)', params: '&mut AgentCallbackContext', paramsLinks: { AgentCallbackContext: 'type-agent-callback-context' }, returns: '()', desc: '单个工具调用前后的异步 hook；缺省空实现。before_tool_call 写 inputs.tool_result 时跳过执行，该值作为工具结果（空结果写 {}），仅触发 after_tool_call', descLinks: { ToolCallInputs: 'type-tool-call-inputs', ToolCallInputsWithMeta: 'type-tool-call-inputs-with-meta' } },
+      { name: 'on_tool_exception(ctx)', params: '&mut AgentCallbackContext', paramsLinks: { AgentCallbackContext: 'type-agent-callback-context' }, returns: '()', desc: '工具调用失败后的异步 hook；可通过回写请求重试或终止', descLinks: { RetryRequest: 'type-retry-request', ForceFinishRequest: 'type-force-finish-request' } },
     ],
     methodsNote: 'AgentRail 与独立 AgentCallback 不同：rail 把多个语义化 hook、priority、tools 和 init/uninit 封装为一个整体；callback 注册时只绑定一个 AgentCallbackEvent。',
     methodsNoteLinks: { AgentCallbackEvent: 'type-agent-callback-event' },
@@ -916,7 +916,7 @@ const DOC_CORE_STREAM = [
           register_rail_shared: 'fn-chain-register-rails',
           AgentCallbackManager: 'type-agent-callback-manager',
         },
-        code: 'use async_trait::async_trait;\nuse openjiuwen_core::agents::rail::{\n    AgentCallbackContext, AgentRail,\n};\n\nstruct ToolAuditRail {\n    label: String,\n    order: i32,\n}\n\nimpl ToolAuditRail {\n    fn new(label: impl Into<String>, order: i32) -> Self {\n        Self {\n            label: label.into(),\n            order,\n        }\n    }\n}\n\n#[async_trait]\nimpl AgentRail for ToolAuditRail {\n    fn priority(&self) -> i32 {\n        self.order\n    }\n\n    async fn before_tool_call(\n        &self,\n        ctx: &AgentCallbackContext<\'_>,\n    ) {\n        println!("[{}] tool inputs = {}", self.label, ctx.inputs);\n    }\n}\n\nlet rail: Box<dyn AgentRail> = Box::new(\n    ToolAuditRail::new("business-audit", 80),\n);\n\nagent.register_rail_shared(rail).await?;',
+        code: 'use async_trait::async_trait;\nuse openjiuwen_core::agents::rail::{\n    AgentCallbackContext, AgentRail,\n};\n\nstruct ToolAuditRail {\n    label: String,\n    order: i32,\n}\n\nimpl ToolAuditRail {\n    fn new(label: impl Into<String>, order: i32) -> Self {\n        Self {\n            label: label.into(),\n            order,\n        }\n    }\n}\n\n#[async_trait]\nimpl AgentRail for ToolAuditRail {\n    fn priority(&self) -> i32 {\n        self.order\n    }\n\n    async fn before_tool_call(\n        &self,\n        ctx: &mut AgentCallbackContext<\'_>,\n    ) {\n        println!("[{}] tool inputs = {}", self.label, ctx.inputs);\n    }\n}\n\nlet rail: Box<dyn AgentRail> = Box::new(\n    ToolAuditRail::new("business-audit", 80),\n);\n\nagent.register_rail_shared(rail).await?;',
       },
     ],
   },

@@ -12,8 +12,9 @@
 //! turn id is also stamped as `team.turnId` so P2P worker metadata can carry
 //! it (P3/P4).
 
+use std::collections::HashMap;
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Arc, OnceLock};
+use std::sync::{Arc, Mutex, OnceLock};
 
 use async_trait::async_trait;
 use jni::objects::{JClass, JObject, JString, JValue};
@@ -22,15 +23,20 @@ use jni::JNIEnv;
 use serde_json::{json, Value};
 
 use openjiuwen_core::common::exception::BaseError;
+use openjiuwen_core::duplexagent::agent_registry::get_duplex_react_agent;
 use openjiuwen_core::multi_agent::teams::AgentRuntime;
+use openjiuwen_core::runner::duplex_agent_turns::{
+    prepare_single_agent_turn, SingleAgentTurnExecutor,
+};
 use openjiuwen_core::runner::duplex_team::{
     cancel_duplex_workers_for_turn, forward_progress_event_to_team_events,
     set_global_progress_sink, supersede_duplex_turn, DuplexProgressSink,
 };
 use openjiuwen_core::runner::duplex_turns::{
-    forward_turn_event_to_team_events, DuplexTurnContext, DuplexTurnEventSink, DuplexTurnExecutor,
-    DuplexTurnRegistry, DuplexTurnSnapshot, DuplexTurnStartRequest, SupersedeAck, SupersedeRequest,
-    TurnCancelReason, TurnKind, TEAM_AGENT_SESSION_ID_KEY, TEAM_TURN_ID_KEY,
+    forward_turn_event_to_team_events, DuplexTurnConfig, DuplexTurnContext, DuplexTurnEventSink,
+    DuplexTurnExecutor, DuplexTurnRegistry, DuplexTurnSnapshot, DuplexTurnStartRequest,
+    SupersedeAck, SupersedeRequest, TurnCancelReason, TurnKind, TEAM_AGENT_SESSION_ID_KEY,
+    TEAM_TURN_ID_KEY,
 };
 
 use crate::helpers::{extract_jstring, find_class, new_jstring};
@@ -544,6 +550,151 @@ pub extern "system" fn duplex_turn_native_set_listener_enabled(
 }
 
 // ---------------------------------------------------------------------------
+// Single-agent turn runtime
+// ---------------------------------------------------------------------------
+
+/// Agent id → live `Arc` address. The address disambiguates a recreated agent
+/// with the same card id (Android Activity recreation) so the rail is
+/// registered on the new instance instead of being skipped by id alone.
+fn prepared_agents() -> &'static Mutex<HashMap<String, usize>> {
+    static PREPARED: OnceLock<Mutex<HashMap<String, usize>>> = OnceLock::new();
+    PREPARED.get_or_init(|| Mutex::new(HashMap::new()))
+}
+
+fn ensure_agent_prepared(
+    agent_id: &str,
+    agent: &Arc<openjiuwen_core::duplexagent::DuplexReActAgent>,
+) -> Result<(), BaseError> {
+    let address = Arc::as_ptr(agent) as usize;
+    let already = prepared_agents()
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner())
+        .get(agent_id)
+        .copied()
+        == Some(address);
+    if already {
+        return Ok(());
+    }
+    TOKIO_RUNTIME.block_on(prepare_single_agent_turn(agent))?;
+    prepared_agents()
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner())
+        .insert(agent_id.to_string(), address);
+    log::info!("[duplex-turn] single-agent turn runtime prepared agent={agent_id}");
+    Ok(())
+}
+
+/// `nativePrepareAgentTurn(String agentId)`.
+///
+/// Registers the late-result merge rail on a live single duplex agent. Call
+/// once after the agent is created and before the first turn.
+#[no_mangle]
+pub extern "system" fn duplex_turn_native_prepare_agent(
+    mut env: JNIEnv,
+    _class: JClass,
+    agent_id: JString,
+) -> jstring {
+    let agent_id = extract_jstring(&mut env, agent_id);
+    if agent_id.trim().is_empty() {
+        return respond(
+            &mut env,
+            error_response("TURN_INVALID_REQUEST", "agentId is required"),
+        );
+    }
+    let Some(agent) = get_duplex_react_agent(&agent_id) else {
+        return respond(
+            &mut env,
+            error_response(
+                "TURN_INVALID_REQUEST",
+                format!("unknown agentId: {agent_id}"),
+            ),
+        );
+    };
+    match ensure_agent_prepared(&agent_id, &agent) {
+        Ok(()) => respond(&mut env, ok_response(json!({"agentId": agent_id}))),
+        Err(error) => respond(&mut env, error_from_core(&error)),
+    }
+}
+
+/// `nativeStartAgentTurn(String agentId, String sessionId, String messageJson,
+/// String turnId)`.
+///
+/// Admits one foreground turn on a **single** duplex agent. All turns of one
+/// conversation share the agent's base session; a newer turn supersedes the
+/// current one. `turnId` is optional (the registry generates `turn_N` when
+/// blank); hosts should pass the id they use as the local-async merge group.
+#[no_mangle]
+pub extern "system" fn duplex_turn_native_start_agent(
+    mut env: JNIEnv,
+    _class: JClass,
+    agent_id: JString,
+    session_id: JString,
+    message_json: JString,
+    turn_id: JString,
+) -> jstring {
+    let agent_id = extract_jstring(&mut env, agent_id);
+    let session_id = extract_jstring(&mut env, session_id);
+    if agent_id.trim().is_empty() || session_id.trim().is_empty() {
+        return respond(
+            &mut env,
+            error_response("TURN_INVALID_REQUEST", "agentId and sessionId are required"),
+        );
+    }
+    let raw = extract_jstring(&mut env, message_json);
+    let message: Value = match serde_json::from_str(&raw) {
+        Ok(message) => message,
+        Err(error) => {
+            return respond(
+                &mut env,
+                error_response(
+                    "TURN_INVALID_REQUEST",
+                    format!("messageJson is invalid: {error}"),
+                ),
+            )
+        }
+    };
+    if !message.is_object() {
+        return respond(
+            &mut env,
+            error_response("TURN_INVALID_REQUEST", "messageJson must be a JSON object"),
+        );
+    }
+    let requested_turn_id = extract_jstring(&mut env, turn_id);
+    let requested_turn_id = requested_turn_id.trim();
+    let Some(agent) = get_duplex_react_agent(&agent_id) else {
+        return respond(
+            &mut env,
+            error_response(
+                "TURN_INVALID_REQUEST",
+                format!("unknown agentId: {agent_id}"),
+            ),
+        );
+    };
+    if let Err(error) = ensure_agent_prepared(&agent_id, &agent) {
+        return respond(&mut env, error_from_core(&error));
+    }
+
+    let executor = Arc::new(SingleAgentTurnExecutor::new(agent));
+    let mut turn_config = DuplexTurnConfig::default();
+    if let Some(window) = message.get("merge_window_ms").and_then(Value::as_u64) {
+        turn_config.merge_window_ms = window;
+    }
+    let request = DuplexTurnStartRequest {
+        session_id,
+        message,
+        turn_id: (!requested_turn_id.is_empty()).then(|| requested_turn_id.to_string()),
+        kind: TurnKind::Foreground,
+        config: Some(Arc::new(turn_config)),
+    };
+    match TOKIO_RUNTIME
+        .block_on(async move { DuplexTurnRegistry::global().start_turn(executor, request) })
+    {
+        Ok(snapshot) => respond(&mut env, ok_response(snapshot_json(&snapshot))),
+        Err(error) => respond(&mut env, error_from_core(&error)),
+    }
+}
+
+// ---------------------------------------------------------------------------
 // Event delivery (Rust -> Java)
 // ---------------------------------------------------------------------------
 
@@ -687,6 +838,18 @@ pub fn register_duplex_turn_methods(env: &mut JNIEnv) {
             name: jni::strings::JNIString::from("nativeSetListenerEnabled"),
             sig: jni::strings::JNIString::from("(Z)V"),
             fn_ptr: duplex_turn_native_set_listener_enabled as *mut std::ffi::c_void,
+        },
+        jni::NativeMethod {
+            name: jni::strings::JNIString::from("nativePrepareAgentTurn"),
+            sig: jni::strings::JNIString::from("(Ljava/lang/String;)Ljava/lang/String;"),
+            fn_ptr: duplex_turn_native_prepare_agent as *mut std::ffi::c_void,
+        },
+        jni::NativeMethod {
+            name: jni::strings::JNIString::from("nativeStartAgentTurn"),
+            sig: jni::strings::JNIString::from(
+                "(Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;)Ljava/lang/String;",
+            ),
+            fn_ptr: duplex_turn_native_start_agent as *mut std::ffi::c_void,
         },
     ];
 

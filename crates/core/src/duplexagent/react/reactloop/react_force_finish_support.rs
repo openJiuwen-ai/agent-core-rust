@@ -6,11 +6,13 @@
 use serde_json::{Map, Value};
 
 use crate::duplexagent::delegation::superseded_host_task_store::SupersededHostTaskStore;
-use crate::duplexagent::react::late_tool_result_merge_rail::{LateToolResult, LateToolResultStore};
+use crate::duplexagent::react::late_tool_result_merge_rail::{LateResultMode, LateToolResult};
 use crate::duplexagent::schema::gated_tool_call_registry::default_registry as gated_registry;
 use crate::duplexagent::schema::react_round_context as rrc;
 use crate::models::message::{AssistantMessage, ToolMessage};
-use crate::runner::duplex_turns::{DuplexLateResultPolicy, DuplexTurnRegistry};
+use crate::runner::duplex_turns::{
+    DuplexLateResultPolicy, DuplexTurnRegistry, LateDelivery,
+};
 use crate::session::agent_session::AgentSessionApi;
 use crate::agent_base::rail::AgentCallbackContext;
 
@@ -74,6 +76,24 @@ pub(crate) fn background_staging_handoff_finish() -> Value {
         crate::duplexagent::schema::background_delegation_handoff::BackgroundDelegationHandoff::force_finish_result();
     finish.insert("_force_finish".to_string(), Value::Bool(true));
     Value::Object(finish)
+}
+
+/// Synthetic `U*` text for a direct (non-delegated) tool that finished after
+/// its turn was superseded and no successor turn was running.
+fn background_late_tool_query(tool_name: &str, user_query: Option<&str>, output: &str) -> String {
+    let query_part = user_query
+        .map(str::trim)
+        .filter(|query| !query.is_empty())
+        .map(|query| format!("（原请求：{query}）"))
+        .unwrap_or_default();
+    format!(
+        "后台继续完成：{}{}。已完成工具结果：\n{}\n\
+         请基于以上结果继续完成原任务；如仍需后续步骤，继续调用工具；\
+         全部完成后用一句简洁中文汇报，不要重复已经完成的调用。",
+        tool_name,
+        query_part,
+        output.trim()
+    )
 }
 
 /// Mirror Java `ReactLoop.resolveDeferredA2aTaskId(session)`.
@@ -155,16 +175,27 @@ pub(crate) fn publish_staging_as_background_completion(
     // successor's answer includes it instead of "still in progress".
     let successor = {
         let registry = DuplexTurnRegistry::global();
-        registry
-            .running_foreground_turn(session.session_id())
+        super::super::merge_window::owner(session.session_id())
+            .or_else(|| registry.running_foreground_turn(session.session_id()))
             .map(|turn_id| {
                 let policy = registry.late_result_policy(Some(&turn_id));
                 (turn_id, policy)
             })
     };
+    // No successor means the result arrived after the takeover turn already
+    // finished. The turn registry still owns the superseded source turn (by
+    // host task id); route the real result into a turn-runtime background
+    // completion so it is broadcast as `TURN_MERGED` instead of being lost.
+    let source_turn = rrc::current_task_id().and_then(|host| {
+        DuplexTurnRegistry::global().turn_for_host_task(session.session_id(), &host)
+    });
     for tool_message in staging_t {
         let call_id = &tool_message.tool_call_id;
         if call_id.is_empty() {
+            continue;
+        }
+        if !super::super::merge_window::claim_delivery(session.session_id(), call_id) {
+            last_finish = Some(background_staging_handoff_finish());
             continue;
         }
         let tool_name = resolve_tool_name_for_call(Some(session), call_id, tool_message);
@@ -192,22 +223,17 @@ pub(crate) fn publish_staging_as_background_completion(
                     DuplexLateResultPolicy::Auto | DuplexLateResultPolicy::Merge
                 ) =>
             {
-                LateToolResultStore::put(LateToolResult {
+                super::super::merge_window::queue_for_merge(LateToolResult {
                     session_id: session.session_id().to_string(),
                     call_id: call_id.clone(),
                     tool_name: tool_name.clone(),
                     user_query: user_query.clone(),
                     output: output.clone(),
-                    source_turn_id: successor_id.clone(),
+                    source_turn_id: source_turn.clone().unwrap_or_else(|| successor_id.clone()),
                     background_on_miss: matches!(policy, DuplexLateResultPolicy::Auto),
-                });
-                log::info!(
-                    "[BARGE-STAGING-MERGE] queued real T for running successor \
-                     session={} callId={}",
-                    session.session_id(),
-                    call_id
-                );
-                true
+                    mode: LateResultMode::ToolResult,
+                    append_at_tail: false,
+                })
             }
             _ => false,
         };
@@ -215,6 +241,47 @@ pub(crate) fn publish_staging_as_background_completion(
             InFlightDelegationRegistry::complete(session, call_id);
             last_finish = Some(background_staging_handoff_finish());
             continue;
+        }
+        if let Some(source_turn_id) = source_turn.as_deref() {
+            let registry = DuplexTurnRegistry::global();
+            let policy = registry.late_result_policy(Some(source_turn_id));
+            if matches!(
+                policy,
+                DuplexLateResultPolicy::Auto | DuplexLateResultPolicy::Background
+            ) && registry.supports_staging_background(source_turn_id)
+            {
+                let late = LateToolResult {
+                    session_id: session.session_id().to_string(),
+                    call_id: call_id.clone(),
+                    tool_name: tool_name.clone(),
+                    user_query: user_query.clone(),
+                    output: output.clone(),
+                    source_turn_id: source_turn_id.to_string(),
+                    background_on_miss: true,
+                    mode: LateResultMode::ToolResult,
+                    append_at_tail: false,
+                };
+                let query = background_late_tool_query(&tool_name, user_query.as_deref(), &output);
+                let payload = late.background_payload();
+                if registry.start_background_completion_for_late_tool(
+                    source_turn_id,
+                    &payload,
+                    query,
+                    &late,
+                ) == LateDelivery::Background
+                {
+                    log::info!(
+                        "[BARGE-STAGING-BACKGROUND] queued real T as background turn \
+                         session={} source={} callId={}",
+                        session.session_id(),
+                        source_turn_id,
+                        call_id
+                    );
+                    InFlightDelegationRegistry::complete(session, call_id);
+                    last_finish = Some(background_staging_handoff_finish());
+                    continue;
+                }
+            }
         }
         if !SupersededHostTaskStore::is_abandoned_call(session, call_id)
             && !InFlightDelegationRegistry::had_placeholder(session, call_id)

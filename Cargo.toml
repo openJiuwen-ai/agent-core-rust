@@ -5,8 +5,10 @@ members = [
     "crates/gateway",
     "crates/harness",
     "crates/ffi/capi",
+    "crates/ffi/gateway_capi",
     "crates/ffi/py",
     "crates/ffi/jni",
+    "crates/ffi/jni-memory",
     "crates/ffi/napi",
     "tests/e2e",
     "plugins/context/other",
@@ -22,7 +24,7 @@ exclude = ["scripts/ci/l0-rss-probe"]
 [workspace.package]
 version = "0.1.0"
 edition = "2021"
-license = "MIT"
+license = "Apache-2.0"
 # 1.86 起 trait upcasting coercion 稳定——core 有真依赖：
 # `controller/modules/event_handler.rs:28`（`&dyn EventHandler` → `&dyn Any`，
 # `EventHandler: Any`）与 `duplexagent/duplex_controller_ua_support.rs:78`。
@@ -62,6 +64,9 @@ tokio-stream = "0.1"
 async-trait = "0.1"
 ring = "0.17.14"
 async-stream = "0.3"
+# 构建指纹（跨 .so Arc 桥，见 crates/ffi/jni 与 crates/ffi/jni-memory 的 build.rs）：
+# 两个 ffi crate 以同一算法哈希 openjiuwen-core 源码，sha2 仅作 build-dependency。
+sha2 = "0.10"
 log = "0.4"
 env_logger = "0.11"
 pyo3 = { version = "0.20", features = ["extension-module"] }

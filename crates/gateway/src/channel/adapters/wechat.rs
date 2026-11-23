@@ -15,7 +15,7 @@ use crate::{
 };
 use async_trait::async_trait;
 pub use login::{WechatAccountInfo, WechatLoginQr};
-use openjiuwen_core::agents::runtime::Cancellation;
+use crate::types::Cancellation;
 pub use pairing::WechatPairing;
 use std::{
     path::PathBuf,
@@ -156,6 +156,33 @@ impl WechatAdapter {
             Ok(())
         })?;
         self.status.send_replace(WechatStatus::LoginRequired);
+        Ok(())
+    }
+    /// Sign out: drop the stored account plus every authorization binding so the
+    /// device falls back to the one-time setup flow (QR login, then private-chat
+    /// pairing) and a different WeChat user can be bound.
+    ///
+    /// Mutual exclusion: takes `receive_guard`, exactly like login and pairing, so
+    /// the channel must be stopped first — Running returns `Conflict`.
+    ///
+    /// Local-only: nothing is sent to the platform; the old bot token simply stays
+    /// unused until it expires server-side. Session-scoped state (cursor, context
+    /// credentials, dedup history, delivery progress) is cleared too, otherwise a
+    /// newly bound account would inherit the previous account's offsets and quota.
+    pub fn logout(&self) -> Result<()> {
+        let _guard = self.receive_guard()?;
+        self.state.update(|s| {
+            s.account = None;
+            s.login_required = false;
+            s.bindings.clear();
+            s.cursor.clear();
+            s.contexts.clear();
+            s.seen.clear();
+            s.controls.clear();
+            s.deliveries.clear();
+            Ok(())
+        })?;
+        self.status.send_replace(WechatStatus::LoggedOut);
         Ok(())
     }
 }

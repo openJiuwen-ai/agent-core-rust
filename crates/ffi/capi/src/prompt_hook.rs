@@ -51,6 +51,7 @@ use crate::abi::{
 use crate::agent::OpenJiuwenReactAgent;
 
 tokio::task_local! { pub(crate) static REQUEST_ID: String; }
+tokio::task_local! { pub(crate) static REQUEST_MESSAGES: Vec<Value>; }
 
 /// Shared state behind an [`OpenJiuwenPromptHook`] handle.
 pub struct PromptHookState {
@@ -228,7 +229,7 @@ pub fn register(
     })
 }
 
-fn install_rail(agent: &OpenJiuwenReactAgent, agent_key: u64) -> Result<(), String> {
+pub(crate) fn install_rail(agent: &OpenJiuwenReactAgent, agent_key: u64) -> Result<(), String> {
     let _install_lock = agent
         .prompt_hook_rail_lock
         .lock()
@@ -268,7 +269,7 @@ impl AgentRail for PromptHookRail {
         200
     }
 
-    async fn before_model_call(&self, ctx: &AgentCallbackContext<'_>) {
+    async fn before_model_call(&self, ctx: &mut AgentCallbackContext<'_>) {
         if ctx.inputs.is_null() {
             return;
         }
@@ -283,15 +284,23 @@ impl AgentRail for PromptHookRail {
                 .collect(),
             Err(_) => return,
         };
-        if matching.is_empty() {
-            return;
-        }
-
         let mut current = ctx.inputs.clone();
         if let Ok(id) = REQUEST_ID.try_with(Clone::clone) {
             if let Some(object) = current.as_object_mut() { object.insert("request_id".into(), Value::String(id)); }
         }
         let mut modified = false;
+        if let Ok(examples) = REQUEST_MESSAGES.try_with(Clone::clone) {
+            if !examples.is_empty() {
+                if let Some(messages) = current.get_mut("messages").and_then(Value::as_array_mut) {
+                    // few-shot 位于系统消息之后、真实历史之前；每次从原始输入生成，不写回会话。
+                    let offset = messages.iter().take_while(|m| {
+                        m.get("role").and_then(Value::as_str) == Some("system")
+                    }).count();
+                    messages.splice(offset..offset, examples);
+                    modified = true;
+                }
+            }
+        }
         for state in matching {
             match invoke_hook(&state, &current) {
                 Ok(Some(next)) => {
@@ -446,7 +455,7 @@ mod tests {
             openjiuwen_core::duplexagent::schema::react_round_context::bind_task_scope(
                 Some(format!("prompt-hook-test-{scope_id}")),
                 async {
-                    rail.before_model_call(&ctx).await;
+                    rail.before_model_call(&mut ctx).await;
                     // `apply_pending_inputs` is what the callback manager runs
                     // right after the rail returns; reproduce it here to
                     // observe the effect.
@@ -680,7 +689,9 @@ mod tests {
         );
         assert_eq!(openjiuwen_runtime_start(runtime, &mut error), STATUS_OK);
 
-        let id = b"hooked-agent";
+        // 并行测试共享 ReAct 注册表，每个实例使用独立 ID，避免相互拒绝注册。
+        static NEXT_TEST_AGENT: AtomicUsize = AtomicUsize::new(1);
+        let id = format!("hooked-agent-{}", NEXT_TEST_AGENT.fetch_add(1, Ordering::Relaxed));
         let name = b"Hooked";
         let description = b"e2e";
         let card = OpenJiuwenAgentCard {

@@ -537,7 +537,7 @@ impl ReactLoop {
         &self,
         ctx: &mut AgentCallbackContext<'a>,
         model_context: &mut ModelContext,
-        mut query: String,
+        query: String,
         ability_manager: &dyn crate::agent_base::ability::AbilityManager,
         session: Option<&crate::session::agent_session::AgentSessionApi>,
         agent_tag: &str,
@@ -1045,10 +1045,13 @@ impl ReactLoop {
         ua_turn_seq: i32,
     ) {
         let gate = self.session_ua_gate.lock().unwrap().clone();
-        let Some(gate) = gate else {
-            return;
-        };
-        if !gate.has_later_turn_registered(session_id, ua_turn_seq) {
+        let barge_waiting = gate
+            .as_ref()
+            .is_some_and(|gate| gate.has_later_turn_registered(session_id, ua_turn_seq));
+        // 接管信号可能早于后继注册 gate；仍须在放行前补齐 A1 的占位 T。
+        if !barge_waiting
+            && !super::reactloop::react_force_finish_support::is_current_host_superseded(session)
+        {
             return;
         }
         let Some(engine) = context_engine else {
@@ -1091,12 +1094,13 @@ impl ReactLoop {
         ));
     }
 
-    /// Register `{*}-agent` toolCalls into the in-flight registry at first-A
+    /// 首个 A 提交时登记所有工具（含本地工具），供插嘴补占位和逐项交接使用。
+    /// Register planned toolCalls into the in-flight registry at first-A
     /// commit time (before `mark_first_a`). Barge placeholder runs after the
     /// gate unblocks and historically depended on hydrate finding dangling
     /// rows; pre-register makes `list_needing_placeholder` non-empty even when
     /// the peer engine clone is still stale.
-    pub(crate) fn preregister_planned_remote_delegations(
+    pub(crate) fn preregister_planned_tool_calls(
         session: &crate::session::agent_session::AgentSessionApi,
         tool_calls: &[ToolCall],
         user_query: &str,
@@ -1106,15 +1110,16 @@ impl ReactLoop {
         use crate::duplexagent::delegation::in_flight_delegation_registry::InFlightDelegationRegistry;
         use crate::duplexagent::delegation::in_flight_delegation_tool_call_filter::InFlightDelegationToolCallFilter;
         let host = rrc::current_task_id();
+        let source_turn = session
+            .get_state("team.turnId")
+            .and_then(|v| v.as_str().map(str::to_string))
+            .unwrap_or_default();
+        // 接管扫描与 A1 提交可能交错；普通执行和 pending-plan 回放均在放行 gate 前补登记。
+        super::merge_window::register_planned(session.session_id(), &source_turn, tool_calls);
         for tc in tool_calls {
             let Some(call_id) = tc.id.as_deref().map(str::trim).filter(|s| !s.is_empty()) else {
                 continue;
             };
-            if !crate::duplexagent::delegation::delegation_tool_args_util::is_remote_agent_tool(
-                &tc.name,
-            ) {
-                continue;
-            }
             if InFlightDelegationRegistry::get(session, call_id).is_some() {
                 continue;
             }
@@ -1422,12 +1427,7 @@ impl ReactLoop {
             // Same package as execute_loop: preregister before mark_first_a so
             // barge-before-beforeTool can list_needing_placeholder.
             if let Some(tool_calls) = response.tool_calls.as_ref() {
-                Self::preregister_planned_remote_delegations(
-                    session,
-                    tool_calls,
-                    &query,
-                    ua_turn_seq,
-                );
+                Self::preregister_planned_tool_calls(session, tool_calls, &query, ua_turn_seq);
             }
             self.commit_placeholders_if_barge_waiting(
                 session,
@@ -2086,5 +2086,104 @@ mod tests {
             after_inputs.pointer("/response/content"),
             Some(&Value::String("plan-answer".to_string()))
         );
+    }
+    #[tokio::test]
+    async fn early_barge_commits_real_first_a_before_releasing_gate() {
+        use crate::duplexagent::delegation::superseded_host_task_store::SupersededHostTaskStore;
+        use crate::duplexagent::react::reactloop::react_loop_stages::{Carry, ReactLoopStages};
+        use crate::duplexagent::ua::{SessionUaGate, UaCommitListener};
+        struct Listener(Arc<SessionUaGate>);
+        impl UaCommitListener for Listener {
+            fn on_ua_pair_committed(&self, sid: &str, seq: i32) {
+                self.0.mark_first_a(sid, seq);
+            }
+        }
+        let sid = format!("early-barge-{}", uuid::Uuid::new_v4());
+        let session = AgentSessionApi::with_id(Some(&sid));
+        let gate = Arc::new(SessionUaGate::new());
+        let seq1 = gate.register_turn(&sid);
+        let seq2 = gate.register_turn(&sid);
+        assert!(tokio::time::timeout(
+            std::time::Duration::from_millis(10),
+            gate.await_prior_first_a(&sid, seq2)
+        )
+        .await
+        .is_err());
+        let loop_ = loop_with_stub_model(AssistantMessage::new(""));
+        loop_.configure_ua_atomicity(
+            true,
+            Some(Arc::new(Listener(gate.clone()))),
+            Some(gate.clone()),
+        );
+        let engine = Arc::new(tokio::sync::Mutex::new(ContextEngine::new(
+            ContextEngineConfig::default(),
+        )));
+        let mut context = engine.lock().await.create_context(&sid);
+        let calls = vec![
+            ToolCall::new("t11", "local_one", "{}"),
+            ToolCall::new("t12", "local_two", "{}"),
+        ];
+        let mut carry = Carry {
+            query: "U1".into(),
+            ai_message: Some(AssistantMessage::new("")),
+            ua_pair_committed: false,
+            skip_assistant_persist: false,
+            staging_t: vec![],
+            gated_resume_call_ids: Default::default(),
+            forced_after_model: None,
+        };
+        crate::duplexagent::react::merge_window::merge_window_record_supersede(&sid, "U2", [], []);
+        SupersededHostTaskStore::mark(&session, Some("host-u1"), None);
+        rrc::bind_task_scope(Some("host-u1".into()), async {
+            rrc::bind_ua_turn_seq(seq1);
+            ReactLoopStages::new(&loop_)
+                .persist_assistant_turn(
+                    &AgentCallbackContext::default(),
+                    &mut context,
+                    Some(&session),
+                    &mut carry,
+                    &calls,
+                    true,
+                    0,
+                    true,
+                    Some(&engine),
+                    &sid,
+                )
+                .await;
+        })
+        .await;
+        tokio::time::timeout(
+            std::time::Duration::from_millis(100),
+            gate.await_prior_first_a(&sid, seq2),
+        )
+        .await
+        .expect("A1 releases U2");
+        assert!(carry.ua_pair_committed);
+        let stored = engine.lock().await.get_context(&sid).unwrap().clone();
+        assert!(stored
+            .get_messages()
+            .iter()
+            .any(|m| m.role == "user" && m.content_str() == "U1"));
+        let a1 = stored
+            .get_messages()
+            .iter()
+            .find(|m| m.tool_calls.is_some())
+            .expect("real A1");
+        assert_eq!(a1.tool_calls.as_ref().unwrap().len(), 2);
+        for id in ["t11", "t12"] {
+            assert!(stored
+                .get_messages()
+                .iter()
+                .any(|m| m.role == "tool" && m.tool_call_id.as_deref() == Some(id)));
+        }
+        let (_, pending) =
+            crate::duplexagent::react::merge_window::merge_window_close(&sid, "U2", 0).await;
+        assert_eq!(
+            pending.len(),
+            2,
+            "A1 planned calls registered after window opened"
+        );
+        crate::duplexagent::react::merge_window::merge_window_clear_session(&sid);
+        SupersededHostTaskStore::clear_session(&sid);
     }
 }

@@ -91,6 +91,9 @@ pub use vector::{
 #[cfg(feature = "store-net")]
 pub use embedding::OpenAiCompatibleEmbedding;
 pub use embedding::{Embedding, EmbeddingConfig};
+// 跨 .so 双 tokio 桥的钉扎代理：memory AAR 在引擎创建期（归属运行时上下文内）
+// 用它包装 embedding，jni-memory 经此门面路径访问（`embedding` 模块为 pub(crate)）。
+pub use embedding::runtime_pinned::RuntimePinnedEmbedding;
 
 /// Z 批收口冒烟：把七个默认实现装配成完整 stack 端到端跑一遍（原
 /// `crates/core/tests/store_default_stack.rs`，Z06）。

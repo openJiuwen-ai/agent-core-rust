@@ -14,6 +14,7 @@
 | 接口统计 | [Rust API Excel（0.1.0）](rust-api-0.1.0.xlsx) | 需要查找接口名称、定义文件及模块统计的开发者 | 源码文本近似统计，包含接口清单和三张统计表；不代替 API 兼容性检查 |
 | Java/JNI | [OpenJiuwen Rust API（JNI）文档](<OpenJiuwen Rust API (JNI) 文档.md>) | Java、Android 或其他 JVM 宿主开发者 | `com.openjiuwen.*` Java 类、公开方法及跨语言调用约定 |
 | Android 档位 API 汇总 | [L0](jni/L0/L0_api.md) · [cockipt_device](jni/cokpit_device/cokpit_device_api.md) · [L1](jni/L1/L1_api.md) · [L2](jni/L2/L2_api.md) | 按 `core_profile` 核对 AAR 公开面的开发者 | 各档能力边界与 Java 源文件清单 |
+| memory 专属 AAR | [jni-memory 模块 API](jni-memory/memory.README.md) | 只需长期记忆能力的 Android 轻端（独立轻量 AAR `memory-core-rust`） | `com.openjiuwen.memory` Java 门面与原生记忆操作 |
 
 Rust 和 Java/JNI 文档描述同一个 Rust Core，但面向不同调用边界，接口名称、所有权模型和生命周期管理方式不能直接混用。
 
@@ -86,3 +87,5 @@ API 文档按“语言/绑定 → 模块 → 接口页”归档；同一主题�
 | 能力从占位状态变为可用 | 对应接口说明、当前边界和可编译示例 |
 
 发布版本应保存对应版本的 Rustdoc 和中文 API 文档。主分支文档反映当前源码状态，不覆盖已经发布的历史版本文档。
+
+- [Matcher C API 与 C++ Host](Matcher-C-API.md)

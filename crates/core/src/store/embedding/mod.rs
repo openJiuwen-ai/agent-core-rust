@@ -44,6 +44,9 @@ pub mod openai_compatible;
 #[cfg(feature = "store-net")]
 pub use openai_compatible::OpenAiCompatibleEmbedding;
 
+// 跨 .so 双 tokio 桥：把 embedding 调用钉扎回归属运行时（memory AAR 场景使用）。
+pub mod runtime_pinned;
+
 use async_trait::async_trait;
 use serde::{Deserialize, Serialize};
 
