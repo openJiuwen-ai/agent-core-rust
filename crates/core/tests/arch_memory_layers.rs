@@ -83,8 +83,8 @@ fn rust_files(dir: &Path, out: &mut Vec<PathBuf>) {
 
 /// `src/memory.rs` 与 `src/memory/**` —— 门禁的考察面。
 fn memory_sources() -> Vec<PathBuf> {
-    let mut files = vec![manifest().join("src/memory.rs")];
-    rust_files(&manifest().join("src/memory"), &mut files);
+    let mut files = vec![manifest().join("src/jiuwen-memory/compat/openjiuwen-core/src/memory.rs")];
+    rust_files(&manifest().join("src/jiuwen-memory/compat/openjiuwen-core/src/memory"), &mut files);
     files
 }
 
@@ -277,3 +277,4 @@ fn the_scan_actually_covers_the_memory_module() {
     assert_eq!(crate_roots("// crate::runner"), vec!["runner"]);
     assert!(crate_roots("crate::query").contains(&"query".to_string()));
 }
+

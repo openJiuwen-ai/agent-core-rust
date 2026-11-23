@@ -69,6 +69,7 @@ pub(crate) mod global_resource_registry;
 pub(crate) use global_resource_registry::tools as global_tool_registry;
 /// 旧路径别名（零调用点 churn）：`crate::global_model_registry::global()`。
 pub(crate) use global_resource_registry::models as global_model_registry;
+#[path = "jiuwen-memory/compat/openjiuwen-core/src/memory.rs"]
 pub mod memory;
 pub mod models;
 // —— 分层 feature 刀（§3.1）：`multi_agent` 整模块随 `multi_agent` 刀出图。
@@ -115,3 +116,6 @@ pub mod agents;
 //    C06：整块随 `react_agent` 刀出图（含其注册表半边）。 ——
 #[cfg(feature = "react_agent")]
 mod react_agent;
+
+
+
