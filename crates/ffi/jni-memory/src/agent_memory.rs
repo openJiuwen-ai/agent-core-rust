@@ -4,6 +4,7 @@ use std::sync::Arc;
 
 use jni::{sys::jstring, JNIEnv};
 use openjiuwen_core::common::exception::{build_error, BaseError, StatusCode};
+use openjiuwen_core::memory::long_term::FastPathConfig;
 use openjiuwen_core::memory::long_term::{LongTermMemory, LongTermMemoryBuilder, VariableNames};
 use openjiuwen_core::memory::long_term_memory_contract::MemorySearchRequest;
 use openjiuwen_core::models::Model;
@@ -32,6 +33,9 @@ pub(crate) struct MemoryConfig {
     /// 互斥，回调须在创建引擎前按 provider id 注册完成。
     #[serde(default)]
     pub(crate) host_embedding: Option<HostEmbeddingSettings>,
+    /// K-V 规则快链路配置（写入侧规则短路 + 融合词典数据）；缺省不启用。
+    #[serde(default)]
+    pub(crate) fast_path: Option<FastPathConfig>,
 }
 
 fn default_backend() -> String {
@@ -105,24 +109,19 @@ impl MemoryConfig {
             }
             None => None,
         };
+        // 引擎级配置目前只承载快链路（不传 = 全默认，行为不变）。
+        let engine_config = openjiuwen_core::memory::long_term::MemoryEngineConfig {
+            fast_path: self.fast_path,
+            ..Default::default()
+        };
         let memory = if self.backend == "sqlite" {
-            match embedding {
-                Some(embedding) => {
-                    LongTermMemory::with_sqlite_store(
-                        &self.sqlite_path,
-                        extraction_model,
-                        embedding,
-                    )
-                    .await?
-                }
-                None => {
-                    LongTermMemory::with_sqlite_store_without_embedding(
-                        &self.sqlite_path,
-                        extraction_model,
-                    )
-                    .await?
-                }
-            }
+            LongTermMemory::with_sqlite_store_with_config(
+                &self.sqlite_path,
+                extraction_model,
+                embedding,
+                engine_config,
+            )
+            .await?
         } else {
             use openjiuwen_core::store::{
                 BaseKVStore, InMemoryVectorStore, SimpleMemoryIndex, SqliteDbStore,
@@ -136,7 +135,8 @@ impl MemoryConfig {
             let mut builder: LongTermMemoryBuilder = LongTermMemory::builder()
                 .kv_store(kv)
                 .memory_index(index)
-                .db_store(Arc::new(SqliteDbStore::new()));
+                .db_store(Arc::new(SqliteDbStore::new()))
+                .config(engine_config);
             builder = builder.model(extraction_model);
             if let Some(embedding) = embedding {
                 builder = builder.embedding(embedding);
@@ -270,6 +270,7 @@ mod tests {
                 dimension: 128,
             }),
             host_embedding: None,
+            fast_path: None,
         };
         assert!(config.validate().is_ok());
         assert!(config.vector_enabled());
@@ -286,6 +287,7 @@ mod tests {
             host_embedding: Some(HostEmbeddingSettings {
                 provider_id: "demo-embedding".to_string(),
             }),
+            fast_path: None,
         };
         assert!(config.validate().is_ok());
         assert!(config.vector_enabled());
@@ -306,6 +308,7 @@ mod tests {
             host_embedding: Some(HostEmbeddingSettings {
                 provider_id: "   ".to_string(),
             }),
+            fast_path: None,
         };
         assert!(config.validate().is_err());
     }
@@ -324,6 +327,7 @@ mod tests {
             host_embedding: Some(HostEmbeddingSettings {
                 provider_id: "demo-embedding".to_string(),
             }),
+            fast_path: None,
         };
         assert!(config.validate().is_err());
     }
@@ -340,6 +344,7 @@ mod tests {
                 },
                 embedding: None,
                 host_embedding: None,
+                fast_path: None,
             };
             assert!(config.validate().is_ok(), "{backend}");
         }
@@ -352,6 +357,7 @@ mod tests {
             sqlite_path: String::new(),
             embedding: None,
             host_embedding: None,
+            fast_path: None,
         };
         assert!(unknown.validate().is_err());
 
@@ -360,6 +366,7 @@ mod tests {
             sqlite_path: String::new(),
             embedding: None,
             host_embedding: None,
+            fast_path: None,
         };
         assert!(missing_path.validate().is_err());
     }
