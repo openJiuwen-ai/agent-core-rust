@@ -19,6 +19,7 @@
 //! stage-1 client's `collect_final_text` filter can be validated end-to-end
 //! without depending on the (separately buggy) nav server.
 
+use std::collections::HashSet;
 use std::net::SocketAddr;
 use std::sync::Arc;
 
@@ -46,6 +47,77 @@ use futures::stream::{BoxStream, StreamExt};
 use tokio::net::TcpListener;
 
 use crate::common::exception::{build_error, BaseError, StatusCode};
+
+struct AppendAwareExecutor<E> {
+    inner: E,
+}
+
+impl<E> AppendAwareExecutor<E> {
+    fn new(inner: E) -> Self {
+        Self { inner }
+    }
+}
+
+/// 为 A2A 服务处理器包装执行器，使每个 artifact 的首次追加事件可被服务端接收。
+///
+/// `a2a_server` 0.5 要求 `append = true` 的事件必须更新已存在的 artifact。包装器会保留续跑任务
+/// 已有的 artifact，并将新 artifact 的首个追加事件规范为创建事件。
+pub fn append_aware_executor<E: AgentExecutor>(executor: E) -> impl AgentExecutor {
+    AppendAwareExecutor::new(executor)
+}
+
+#[async_trait::async_trait]
+impl<E: AgentExecutor> AgentExecutor for AppendAwareExecutor<E> {
+    fn execute(
+        &self,
+        context: ExecutorContext,
+    ) -> BoxStream<'static, Result<StreamResponse, A2AError>> {
+        let known_artifacts = known_artifact_ids(&context);
+        normalize_artifact_stream(self.inner.execute(context), known_artifacts)
+    }
+
+    fn cancel(
+        &self,
+        context: ExecutorContext,
+    ) -> BoxStream<'static, Result<StreamResponse, A2AError>> {
+        let known_artifacts = known_artifact_ids(&context);
+        normalize_artifact_stream(self.inner.cancel(context), known_artifacts)
+    }
+}
+
+fn known_artifact_ids(context: &ExecutorContext) -> HashSet<String> {
+    context
+        .stored_task
+        .as_ref()
+        .and_then(|task| task.artifacts.as_ref())
+        .map(|artifacts| {
+            artifacts
+                .iter()
+                .map(|artifact| artifact.artifact_id.clone())
+                .collect()
+        })
+        .unwrap_or_default()
+}
+
+fn normalize_artifact_stream(
+    stream: BoxStream<'static, Result<StreamResponse, A2AError>>,
+    mut known_artifacts: HashSet<String>,
+) -> BoxStream<'static, Result<StreamResponse, A2AError>> {
+    stream
+        .map(move |result| {
+            result.map(|mut response| {
+                if let StreamResponse::ArtifactUpdate(update) = &mut response {
+                    let artifact_id = &update.artifact.artifact_id;
+                    if update.append.unwrap_or(false) && !known_artifacts.contains(artifact_id) {
+                        update.append = Some(false);
+                    }
+                    known_artifacts.insert(artifact_id.clone());
+                }
+                response
+            })
+        })
+        .boxed()
+}
 
 /// Serve an A2A agent on `addr`. Generic over the executor so the concrete
 /// `impl AgentExecutor` is threaded all the way to `DefaultRequestHandler::new`
@@ -118,7 +190,7 @@ where
     F: std::future::Future<Output = ()> + Send + 'static,
 {
     let handler = Arc::new(DefaultRequestHandler::new(
-        executor,
+        append_aware_executor(executor),
         InMemoryTaskStore::default(),
     ));
     // jsonrpc_router mounts its route at "/"; nest it under /a2a/jsonrpc so the
@@ -160,6 +232,27 @@ async fn require_complete_json(
     use axum::response::IntoResponse;
 
     let (parts, body) = request.into_parts();
+    let is_json_content_type = parts
+        .headers
+        .get(axum::http::header::CONTENT_TYPE)
+        .and_then(|value| value.to_str().ok())
+        .and_then(|value| value.split(';').next())
+        .map(str::trim)
+        .is_some_and(|media_type| {
+            media_type.eq_ignore_ascii_case("application/json")
+                || (media_type
+                    .get(..12)
+                    .is_some_and(|prefix| prefix.eq_ignore_ascii_case("application/"))
+                    && media_type.to_ascii_lowercase().ends_with("+json"))
+        });
+    if !is_json_content_type {
+        return Err((
+            axum::http::StatusCode::UNSUPPORTED_MEDIA_TYPE,
+            "Expected request with Content-Type: application/json",
+        )
+            .into_response());
+    }
+
     // Use the extractor to retain axum's configured/default request body limit.
     let bytes = axum::body::Bytes::from_request(
         axum::extract::Request::from_parts(parts.clone(), body),
@@ -215,6 +308,7 @@ mod tests {
             let response = client
                 .post(&endpoint)
                 .header("content-type", "application/json")
+                .header("a2a-version", "1.0")
                 .body(format!("{envelope}{suffix}"))
                 .send()
                 .await
@@ -225,6 +319,7 @@ mod tests {
         let response = client
             .post(&endpoint)
             .header("content-type", "application/json")
+            .header("a2a-version", "1.0")
             .body(format!("{envelope} \r\n\t"))
             .send()
             .await
@@ -234,10 +329,10 @@ mod tests {
         assert_eq!(body["error"]["code"], -32601);
         assert_eq!(body["id"], 1);
 
-        // The guard must not bypass the SDK's size or envelope checks.
+        // 请求体校验仍应保留 SDK 的大小限制和信封校验。
         for (body, content_type, expected) in [
             ("{".to_string(), "application/json", 400),
-            ("{}".to_string(), "application/json", 422),
+            ("{}".to_string(), "application/json", 200),
             (envelope.to_string(), "text/plain", 415),
             (
                 format!("\"{}\"", "x".repeat(2 * 1024 * 1024)),
@@ -245,14 +340,20 @@ mod tests {
                 413,
             ),
         ] {
+            let invalid_envelope = body == "{}";
             let response = client
                 .post(&endpoint)
                 .header("content-type", content_type)
+                .header("a2a-version", "1.0")
                 .body(body)
                 .send()
                 .await
                 .unwrap();
             assert_eq!(response.status(), expected);
+            if invalid_envelope {
+                let response_body: serde_json::Value = response.json().await.unwrap();
+                assert_eq!(response_body["error"]["code"], -32600);
+            }
         }
         let _ = shutdown_tx.send(());
         server.await.unwrap().unwrap();

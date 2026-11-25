@@ -51,7 +51,8 @@ use openjiuwen_core::a2a::server::json_rpc_transport_wrapper::{
 };
 #[cfg(any(feature = "l2", feature = "full"))]
 use openjiuwen_core::a2a::server::{
-    build_card_from_json, serve_with_shutdown, DefaultRequestHandler, InMemoryTaskStore,
+    append_aware_executor, build_card_from_json, serve_with_shutdown, DefaultRequestHandler,
+    InMemoryTaskStore,
 };
 
 #[cfg(any(feature = "l2", feature = "full"))]
@@ -349,7 +350,7 @@ async fn get_or_build_handler(agent_id: &str) -> Arc<DefaultRequestHandler> {
     }
     let executor = RustA2aExecutor::new(agent_id);
     let handler = Arc::new(DefaultRequestHandler::new(
-        executor,
+        append_aware_executor(executor),
         InMemoryTaskStore::default(),
     ));
     reg.insert(agent_id.to_string(), handler.clone());
@@ -371,7 +372,10 @@ async fn set_server_task_store(agent_id: &str, redis_url: &str) -> Result<(), St
         .map_err(|e| e.to_string())?;
     let mut reg = SERVER_HANDLER_REGISTRY.lock().await;
     let executor = RustA2aExecutor::new(agent_id);
-    let handler = Arc::new(DefaultRequestHandler::new(executor, store));
+    let handler = Arc::new(DefaultRequestHandler::new(
+        append_aware_executor(executor),
+        store,
+    ));
     reg.insert(agent_id.to_string(), handler);
     log::info!("a2a task store set to redis for agent {agent_id} (cross-pod resume enabled)");
     Ok(())

@@ -1605,7 +1605,7 @@ const DOC_CORE_A2A = [
     defs: [
       {
         name: 'A2AClientFactory',
-        path: 'a2a-client-lf-0.2.4/src/factory.rs:53（三方 crate）',
+    path: 'a2a-client-lf-0.2.6/src/factory.rs:53（三方 crate）',
         desc: 'SDK 的客户端工厂：TransportFactory 注册表（TransportKey → Arc<dyn TransportFactory>）+ preferred_bindings + CallInterceptor 拦截器链——create_from_card(card) 按卡建 A2AClient。',
         code: 'A2AClientFactory::builder()\n    .register(JsonRpcTransportFactory::new(Some(http)))\n    .with_interceptor(AuthHeaderInterceptor)  // 仅 auth_headers 非空\n    .build()\n// create_from_card(&card).await → A2AClient<Box<dyn Transport>>',
       },
@@ -2011,7 +2011,7 @@ const DOC_CORE_A2A = [
     path: 'crates/core/src/a2a/server/lf_axum_server.rs:63',
     summary: 'A2A 服务发布三入口（三层委托）：serve → serve_with_shutdown → serve_with_listener，Tokio/Axum 替代 Spring 宿主。',
     detail: 'serve_with_listener(card, executor, listener, shutdown, health_json) 是实际启动网络服务的异步入口。调用方先 bind TcpListener，再把 listener 所有权交给函数；这允许先读取 OS 分配的端口、规避测试端口冲突，或复用宿主已经协调好的监听地址。若希望函数根据 SocketAddr 自行 bind，可使用 serve_with_shutdown；不需要 shutdown 和健康检查时还可使用 serve。\n\n'
-      + '函数用 executor 和新的 InMemoryTaskStore 创建 DefaultRequestHandler，再组合三类 Axum 路由：POST /a2a/jsonrpc/ 由 A2A JSON-RPC router 处理 message/send、message/stream、tasks/get、tasks/cancel 等协议方法；GET /.well-known/agent-card.json 返回传入的协议 AgentCard；health_json=Some(value) 时额外挂载 GET /health 并返回该 JSON，None 时路由不存在。InMemoryTaskStore 属于本次 server 实例，不是外部持久化存储。\n\n'
+      + '函数先用 append_aware_executor 包装 executor，再与新的 InMemoryTaskStore 创建 DefaultRequestHandler，确保首次追加事件能创建 artifact；随后组合三类 Axum 路由：POST /a2a/jsonrpc/ 由 A2A JSON-RPC router 处理 message/send、message/stream、tasks/get、tasks/cancel 等协议方法；GET /.well-known/agent-card.json 返回传入的协议 AgentCard；health_json=Some(value) 时额外挂载 GET /health 并返回该 JSON，None 时路由不存在。InMemoryTaskStore 属于本次 server 实例，不是外部持久化存储。\n\n'
       + 'card 是 a2a SDK 的协议 AgentCard，不是 openjiuwen single_agent::AgentCard。可以用 build_card_from_json 从简化 JSON 构造；card.supported_interfaces 中公布的 JSONRPC URL 应与 listener 的对外地址及 /a2a/jsonrpc/ 路径一致，否则客户端会从 Well-Known 卡发现到错误 endpoint。executor 是泛型 AgentExecutor；使用 RustA2aExecutor 时，应提前用相同 agent_id 完成本地 Agent 注册。\n\n'
       + '该 async 函数是长期运行任务，不返回 server handle：await 会一直持续到 shutdown future 完成或 Axum server 出错。shutdown 完成后 with_graceful_shutdown 停止服务并使正常路径返回 Ok(())；服务错误转换成 StatusCode::SysOperationError 对应的 BaseError。常见做法是 tokio::spawn 运行它，并用 oneshot receiver 作为 shutdown。\n\n'
       + '边界：函数不会替调用方注册 Agent，也不会自动注销 registry；它也没有在此层安装 TLS、鉴权或 CORS 中间件。直接绑定公网地址前，宿主需要自行提供相应的网络安全边界。',
@@ -2025,6 +2025,7 @@ const DOC_CORE_A2A = [
       BaseError: 'type-base-error',
       serve_with_listener: { id: 'fn-a2a-serve-with-listener', method: 'serve_with_listener' },
       AgentExecutor: { id: 'type-a2a-lf-sdk', def: 'AgentExecutor' },
+      append_aware_executor: { id: 'fn-a2a-serve-with-listener', method: 'append_aware_executor(executor)' },
       DefaultRequestHandler: { id: 'type-a2a-lf-sdk', def: 'DefaultRequestHandler' },
       InMemoryTaskStore: { id: 'type-a2a-lf-sdk', def: 'InMemoryTaskStore' },
     },
@@ -2034,6 +2035,7 @@ const DOC_CORE_A2A = [
     top: 3,
     methods: [
       { name: 'serve(card, executor, addr)', params: 'AgentCard, E, SocketAddr', paramsLinks: { AgentCard: 'fn-a2a-build-card-from-json', SocketAddr: { id: 'fn-a2a-serve-with-listener', def: 'SocketAddr' } }, returns: 'Result<(), BaseError>', desc: '最简入口（:63）：无优雅停机（shutdown = pending()）、无 /health；服务停止（监听错误/进程退出）才返回；需要停机把手的调用方（JNI nativeShutdown）改用 serve_with_shutdown', descLinks: { serve_with_shutdown: { id: 'fn-a2a-serve-with-listener', method: 'serve_with_shutdown' } } },
+      { name: 'append_aware_executor(executor)', params: 'E: AgentExecutor', paramsLinks: { AgentExecutor: { id: 'type-a2a-lf-sdk', def: 'AgentExecutor' } }, returns: 'impl AgentExecutor', desc: '包装执行器，使每个 artifact 的首个 append=true 更新变为创建事件；续跑任务已有 artifact 时保留追加语义' },
       { name: 'serve_with_shutdown(card, executor, addr, shutdown, health_json)', params: 'AgentCard, E, SocketAddr, F, Option<Value>', paramsLinks: { AgentCard: 'fn-a2a-build-card-from-json', SocketAddr: { id: 'fn-a2a-serve-with-listener', def: 'SocketAddr' } }, returns: 'Result<(), BaseError>', desc: '优雅停机版（:82）：shutdown（Future<Output=()> + Send + \'static）完成 → with_graceful_shutdown 停止接新连接并排空；JNI nativeServe 以 oneshot receiver 作 shutdown、nativeShutdown 发送触发；health_json 可选；bind 后委托 serve_with_listener', descLinks: { serve_with_listener: { id: 'fn-a2a-serve-with-listener', method: 'serve_with_listener' } } },
       { name: 'serve_with_listener(card, executor, listener, shutdown, health_json)', nameLinks: { 'serve_with_listener(card, executor, listener, shutdown, health_json)': { id: 'fn-a2a-serve-with-listener', ex: 'serve-steps' } }, params: 'AgentCard, E, TcpListener, F, Option<Value>', paramsLinks: { AgentCard: 'fn-a2a-build-card-from-json', TcpListener: { id: 'fn-a2a-serve-with-listener', def: 'TcpListener' } }, returns: 'Result<(), BaseError>', desc: '预绑定监听器版（:109，实际实现）：DefaultRequestHandler + InMemoryTaskStore → /a2a/jsonrpc/ JSON-RPC + agent-card 路由 + 可选 GET /health；jiuwen-va bbp_demo 直用（发布 Media A2A 的第三步）——方法名可点跳下方详解', descLinks: { DefaultRequestHandler: { id: 'type-a2a-lf-sdk', def: 'DefaultRequestHandler' }, InMemoryTaskStore: { id: 'type-a2a-lf-sdk', def: 'InMemoryTaskStore' } } },
     ],
@@ -2904,10 +2906,10 @@ const DOC_CORE_A2A = [
     path: 'crates/core/src/a2a/server/tasks/redis_a2a_task_store.rs:78',
     summary: 'Redis 后端 A2A 任务存储：TaskStore 实现 + 乐观并发（version）+ RedisBackend 抽象（RealRedisBackend / InMemoryBackend）。',
     detail: 'Redis 后端的 A2A 任务存储（A2aTaskStore.redis 工厂的产物，多实例任务续跑）：\n'
-      + '1. 存储信封：StoredTask{task, version} 序列化为 {"task":{...},"version":N}，key 前缀 KEY_PREFIX（"openjiuwen:a2a:task:"，镜像 Java KEY_PREFIX）——version 是乐观并发标记，create 用 SET NX 防重复创建、update 覆盖并递增；\n'
-      + '2. RedisBackend 抽象（最小 Redis SPI，5 个命令方法）：RealRedisBackend（redis::Client，每次命令池取连接，镜像 Java 每调用 Jedis）与测试用 InMemoryBackend；\n'
-      + '3. TaskStore 实现（SDK trait）：create / update / get / list——list 走 SCAN MATCH prefix* 全量拉取后内存过滤排序（SDK ListTasksRequest 过滤条件 + 更新/创建时间倒序）。\n\n'
-      + '构造路径：from_redis_url（真实 redis:// URL，JNI set_task_store 接线）或 new（自定义 backend，测试/宿主适配器）。BackendError → A2AError::internal（create/update）或 BaseError（JNI 接线）。',
+      + '1. 存储信封：StoredTask{task, version} 序列化为 {"task":{...},"version":N}，key 前缀 KEY_PREFIX（"openjiuwen:a2a:task:"，镜像 Java KEY_PREFIX）——version 是乐观并发标记，create 用 SET NX 防重复创建；update 和 begin_cancel 使用原子比较写入并递增版本；\n'
+      + '2. RedisBackend 抽象（最小 Redis SPI，6 个命令方法）：RealRedisBackend（redis::Client，每次命令池取连接，镜像 Java 每调用 Jedis）与测试用 InMemoryBackend；compare_and_set 使用 Redis EVAL 保证原子性；\n'
+      + '3. TaskStore 实现（SDK trait）：create / update / begin_cancel / get / list——begin_cancel 原子检查终态并取消；update 不允许把终态任务切换到其他状态；list 走 SCAN MATCH prefix* 全量拉取后内存过滤排序。\n\n'
+      + '构造路径：from_redis_url（真实 redis:// URL，JNI set_task_store 接线）或 new（自定义 backend，测试/宿主适配器）。BackendError 映射为 A2AError::internal 或 BaseError（JNI 接线）。',
     detailLinks: { A2aTaskStore: 'type-a2a-task-store', RedisA2aTaskStore: 'type-redis-a2a-task-store', RedisBackend: { id: 'type-redis-a2a-task-store', def: 'RedisBackend' }, RealRedisBackend: { id: 'type-redis-a2a-task-store', def: 'RealRedisBackend' }, InMemoryBackend: { id: 'type-redis-a2a-task-store', def: 'InMemoryBackend' }, TaskStore: { id: 'type-a2a-lf-sdk', def: 'TaskStore' }, BackendError: { id: 'type-redis-a2a-task-store', def: 'BackendError' }, A2AError: { id: 'type-a2a-lf-sdk', def: 'A2AError' }, Task: { id: 'type-a2a-lf-sdk', def: 'Task' } },
     fresh: true,
     highlight: true,
@@ -2927,16 +2929,18 @@ const DOC_CORE_A2A = [
         title: 'TaskStore 实现（SDK trait）',
         rows: [
           { name: 'create(task)', params: 'Task', paramsLinks: { Task: { id: 'type-a2a-lf-sdk', def: 'Task' } }, returns: 'Result<u64, A2AError>', returnsLinks: { A2AError: { id: 'type-a2a-lf-sdk', def: 'A2AError' } }, desc: '新建任务（:149）：set_nx 防重复创建 + version 初始值——SDK 持久化契约方法' },
-          { name: 'update(task)', params: 'Task', paramsLinks: { Task: { id: 'type-a2a-lf-sdk', def: 'Task' } }, returns: 'Result<u64, A2AError>', returnsLinks: { A2AError: { id: 'type-a2a-lf-sdk', def: 'A2AError' } }, desc: '覆盖更新（:165）：SET 无条件覆盖 + version 递增' },
+          { name: 'update(task)', params: 'Task', paramsLinks: { Task: { id: 'type-a2a-lf-sdk', def: 'Task' } }, returns: 'Result<u64, A2AError>', returnsLinks: { A2AError: { id: 'type-a2a-lf-sdk', def: 'A2AError' } }, desc: '原子比较写入并递增 version；拒绝将终态任务切换到其他状态' },
+          { name: 'begin_cancel(task_id)', params: '&str', returns: 'Result<Task, A2AError>', returnsLinks: { Task: { id: 'type-a2a-lf-sdk', def: 'Task' }, A2AError: { id: 'type-a2a-lf-sdk', def: 'A2AError' } }, desc: '原子检查任务状态并转为 Canceled；不存在或已终态时返回对应 A2A 错误' },
           { name: 'get(task_id)', params: '&str', returns: 'Result<Option<Task>, A2AError>', returnsLinks: { Task: { id: 'type-a2a-lf-sdk', def: 'Task' }, A2AError: { id: 'type-a2a-lf-sdk', def: 'A2AError' } }, desc: '按 id 读取（:187）：无则 None' },
           { name: 'list(req)', params: '&ListTasksRequest', paramsLinks: { ListTasksRequest: { id: 'type-a2a-lf-sdk', def: 'ListTasksRequest' } }, returns: 'Result<ListTasksResponse, A2AError>', returnsLinks: { ListTasksResponse: { id: 'type-a2a-lf-sdk', def: 'ListTasksResponse' }, A2AError: { id: 'type-a2a-lf-sdk', def: 'A2AError' } }, desc: '列表查询（:202）：SCAN MATCH prefix* 全量拉取 → 内存过滤（状态/方向/分页/排序，更新或创建时间倒序）' },
         ],
       },
       {
-        title: 'RedisBackend trait（最小 Redis SPI，5 命令）',
+        title: 'RedisBackend trait（最小 Redis SPI，6 命令）',
         rows: [
           { name: 'set(key, value)', params: '&str, &str', returns: 'Result<(), BackendError>', returnsLinks: { BackendError: { id: 'type-redis-a2a-task-store', def: 'BackendError' } }, desc: 'SET 无条件覆盖（update 用）' },
           { name: 'set_nx(key, value)', params: '&str, &str', returns: 'Result<bool, BackendError>', returnsLinks: { BackendError: { id: 'type-redis-a2a-task-store', def: 'BackendError' } }, desc: 'SET NX 仅不存在时写入，返回是否写入（create 用）' },
+          { name: 'compare_and_set(key, expected, value)', params: '&str, &str, &str', returns: 'Result<bool, BackendError>', returnsLinks: { BackendError: { id: 'type-redis-a2a-task-store', def: 'BackendError' } }, desc: '当前值等于 expected 时原子写入 value；update 和 begin_cancel 用于消除并发竞态' },
           { name: 'get(key)', params: '&str', returns: 'Result<Option<String>, BackendError>', returnsLinks: { BackendError: { id: 'type-redis-a2a-task-store', def: 'BackendError' } }, desc: 'GET，无则 None' },
           { name: 'del(key)', params: '&str', returns: 'Result<(), BackendError>', returnsLinks: { BackendError: { id: 'type-redis-a2a-task-store', def: 'BackendError' } }, desc: 'DEL' },
           { name: 'scan_prefix(prefix)', params: '&str', returns: 'Result<Vec<(String, String)>, BackendError>', returnsLinks: { BackendError: { id: 'type-redis-a2a-task-store', def: 'BackendError' } }, desc: 'SCAN MATCH prefix* 返回全部 (key, value) 对——镜像 Java RedisStore.getByPrefix' },
@@ -2967,14 +2971,14 @@ const DOC_CORE_A2A = [
       {
         name: 'RedisBackend',
         path: 'crates/core/src/store/kv/real_redis_backend.rs:26',
-        desc: '最小 Redis SPI（async + String 值）：5 个命令方法 set / set_nx / get / del / scan_prefix——任务总是 JSON 字符串。真实实现 RealRedisBackend（redis::Client）；测试实现 InMemoryBackend（进程内 HashMap）。',
+        desc: '最小 Redis SPI（async + String 值）：6 个命令方法 set / set_nx / compare_and_set / get / del / scan_prefix——任务总是 JSON 字符串。compare_and_set 必须原子比较并写入。真实实现 RealRedisBackend（redis::Client）；测试实现 InMemoryBackend（进程内 HashMap）。',
         descLinks: { RealRedisBackend: { id: 'type-redis-a2a-task-store', def: 'RealRedisBackend' }, InMemoryBackend: { id: 'type-redis-a2a-task-store', def: 'InMemoryBackend' } },
-        code: 'pub trait RedisBackend: Send + Sync {\n    async fn set(&self, key: &str, value: &str) -> Result<(), BackendError>;\n    async fn set_nx(&self, key: &str, value: &str) -> Result<bool, BackendError>;\n    async fn get(&self, key: &str) -> Result<Option<String>, BackendError>;\n    async fn del(&self, key: &str) -> Result<(), BackendError>;\n    async fn scan_prefix(&self, prefix: &str) -> Result<Vec<(String, String)>, BackendError>;\n}',
+        code: 'pub trait RedisBackend: Send + Sync {\n    async fn set(&self, key: &str, value: &str) -> Result<(), BackendError>;\n    async fn set_nx(&self, key: &str, value: &str) -> Result<bool, BackendError>;\n    async fn compare_and_set(&self, key: &str, expected: &str, value: &str) -> Result<bool, BackendError>;\n    async fn get(&self, key: &str) -> Result<Option<String>, BackendError>;\n    async fn del(&self, key: &str) -> Result<(), BackendError>;\n    async fn scan_prefix(&self, prefix: &str) -> Result<Vec<(String, String)>, BackendError>;\n}',
       },
       {
         name: 'InMemoryBackend',
         path: 'crates/core/src/a2a/server/tasks/redis_a2a_task_store.rs:325',
-        desc: '测试用内存后端（cfg(test)，RedisBackend 实现）：进程内 HashMap 实现 5 个命令——单测无需真实 Redis。',
+        desc: '测试用内存后端（cfg(test)，RedisBackend 实现）：进程内 HashMap 实现 6 个命令——单测无需真实 Redis。',
         code: 'pub struct InMemoryBackend {\n    map: Mutex<HashMap<String, String>>,\n}\n// impl RedisBackend for InMemoryBackend（cfg(test)）',
       },
       {
@@ -3004,10 +3008,10 @@ const DOC_CORE_A2A = [
     module: '三方库类型',
     name: 'a2a-server-lf / a2a-lf（A2A 协议 Rust SDK 三方库）',
     method: '类型',
-    path: 'a2a-server-lf-0.4.0/src/executor.rs:42（~/.cargo/registry，三方 crate，非本仓代码）',
+        path: 'a2a-server-lf-0.5.0/src/executor.rs:43（~/.cargo/registry，三方 crate，非本仓代码）',
     highlight: true,
     summary: 'A2A 协议 Rust SDK 两层：a2a-server-lf 提供 server 宿主与执行器协议，wire 类型来自 a2a-lf（Cargo 包名 a2a）。',
-    detail: '三方库两层结构（workspace Cargo.toml 锁 a2a-server-lf 0.4.0，default-features = false）：\n'
+    detail: '三方库两层结构（workspace Cargo.toml 锁 a2a-server-lf 0.5.0、a2a-client-lf 0.2.6、a2a-lf 0.4.0、a2a-pb 0.3.0，default-features = false）：\n'
       + '1. a2a-server-lf：A2A server 宿主——AgentExecutor / ExecutorContext 执行器协议（execute / cancel 返回事件流），axum 传输、JSON-RPC 端点、push / sse、task_store 等；本仓 lf_axum_server 的 serve_with_listener 即在此之上起服务；\n'
       + '2. a2a-lf（Cargo 包名 a2a）：A2A 协议 wire 类型——StreamResponse / Task / TaskState / Message 等，是 A2A spec 的 Rust 建模，a2a-server-lf 直接 use a2a::* re-export。\n\n'
       + '本仓消费：RustA2aExecutor 实现 AgentExecutor；stream_mapper / stream_settle 构造与判定这些 wire 类型；不改动三方库本身。',
@@ -3018,56 +3022,56 @@ const DOC_CORE_A2A = [
     defs: [
       {
         name: 'AgentExecutor',
-        path: 'a2a-server-lf-0.4.0/src/executor.rs:42',
+        path: 'a2a-server-lf-0.5.0/src/executor.rs:43',
         desc: '业务逻辑入口 trait（Send + Sync + \'static）：execute(ctx) 执行消息、cancel(ctx) 取消进行中任务，均返回 BoxStream<Result<StreamResponse, A2AError>> 事件流（status / artifact / message / task 事件）。本仓唯一实现是 RustA2aExecutor。',
         descLinks: { StreamResponse: { id: 'type-a2a-lf-sdk', def: 'StreamResponse' }, A2AError: { id: 'type-a2a-lf-sdk', def: 'A2AError' }, RustA2aExecutor: 'type-rust-a2a-executor' },
         code: 'pub trait AgentExecutor: Send + Sync + \'static {\n    fn execute(&self, ctx: ExecutorContext)\n        -> BoxStream<\'static, Result<StreamResponse, A2AError>>;\n    fn cancel(&self, ctx: ExecutorContext)\n        -> BoxStream<\'static, Result<StreamResponse, A2AError>>;\n}',
       },
       {
         name: 'ExecutorContext',
-        path: 'a2a-server-lf-0.4.0/src/executor.rs:11',
+        path: 'a2a-server-lf-0.5.0/src/executor.rs:12',
         desc: '每次执行 / 取消的上下文：message（触发消息，取消时可 None）/ task_id / stored_task（续跑时既有 task）/ context_id / metadata / user / service_params（请求头与服务参数）/ tenant；辅助方法 task_info() → (TaskId, String)。',
         code: 'pub struct ExecutorContext {\n    pub message: Option<Message>,\n    pub task_id: TaskId,\n    pub stored_task: Option<Task>,\n    pub context_id: String,\n    pub metadata: Option<HashMap<String, Value>>,\n    pub user: Option<User>,\n    pub service_params: ServiceParams,\n    pub tenant: Option<String>,\n}',
       },
       {
         name: 'StreamResponse',
-        path: 'a2a-lf-0.3.1/src/event.rs:15',
+        path: 'a2a-lf-0.4.0/src/event.rs:17',
         desc: '流事件 4 变体枚举（field-presence 序列化保证 wire 兼容）：Task / Message / StatusUpdate / ArtifactUpdate(TaskArtifactUpdateEvent)。本仓文档语境里的 "ArtifactUpdate" 即 ArtifactUpdate 变体（携带 TaskArtifactUpdateEvent）。',
         descLinks: { TaskArtifactUpdateEvent: { id: 'type-a2a-lf-sdk', def: 'TaskArtifactUpdateEvent' } },
         code: 'pub enum StreamResponse {\n    Task(Task),\n    Message(Message),\n    StatusUpdate(TaskStatusUpdateEvent),\n    ArtifactUpdate(TaskArtifactUpdateEvent),\n}',
       },
       {
         name: 'TaskArtifactUpdateEvent',
-        path: 'a2a-lf-0.3.1/src/event.rs:84',
+        path: 'a2a-lf-0.4.0/src/event.rs:89',
         desc: 'artifactUpdate wire 事件（StreamResponse::ArtifactUpdate 载荷）：taskId / contextId / artifact（含 parts 与 metadata）。',
-        code: 'pub struct TaskArtifactUpdateEvent {\n    pub task_id: TaskId,\n    pub context_id: String,\n    pub artifact: Artifact,\n    pub metadata: Option<HashMap<String, Value>>,\n}',
+        code: 'pub struct TaskArtifactUpdateEvent {\n    pub task_id: TaskId,\n    pub context_id: String,\n    pub artifact: Artifact,\n    pub append: Option<bool>,\n    pub last_chunk: Option<bool>,\n    pub metadata: Option<HashMap<String, Value>>,\n}',
       },
       {
         name: 'A2AError',
-        path: 'a2a-lf-0.3.1/src/errors.rs:79',
+        path: 'a2a-lf-0.4.0/src/errors.rs:79',
         desc: 'SDK 统一错误类型（executor 流 Result 的 Err 槽）：携带错误码与消息，本仓 drive 失败时以之回报。',
         code: 'pub struct A2AError { /* code + message + ... */ }',
       },
       {
         name: 'TaskState',
-        path: 'a2a-lf-0.3.1/src/types.rs:85',
+        path: 'a2a-lf-0.4.0/src/types.rs:124',
         desc: '任务状态枚举 10 态：Unspecified（默认）/ Submitted / Working / Completed / Failed / Canceled / InputRequired / Rejected / AuthRequired；is_terminal() 判定终态（Completed / Failed / Canceled / Rejected）。本仓 settle 规则里的 "InputRequired" 即本枚举的一态。',
         code: 'pub enum TaskState {\n    #[default] Unspecified,\n    Submitted, Working, Completed, Failed, Canceled,\n    InputRequired, Rejected, AuthRequired,\n}',
       },
       {
         name: 'Task',
-        path: 'a2a-lf-0.3.1/src/types.rs:388',
+        path: 'a2a-lf-0.4.0/src/types.rs:435',
         desc: '任务对象（TaskStatus 见 types.rs:371）：id / context_id / status(TaskStatus) / artifacts / history / metadata——cancel 回报 Task(Canceled) 与本仓终态判定都操作此结构。',
         code: 'pub struct Task {\n    pub id: TaskId,\n    pub context_id: String,\n    pub status: TaskStatus,\n    pub artifacts: Option<Vec<Artifact>>,\n    pub history: Option<Vec<Message>>,\n    pub metadata: Option<HashMap<String, Value>>,\n}',
       },
       {
         name: 'MessageRolePart',
-        path: 'a2a-lf-0.3.1/src/types.rs:47/175/312',
+        path: 'a2a-lf-0.4.0/src/types.rs:85/203/217/355',
         desc: '消息三件套：Role（user / agent）、PartContent（text 等 content 枚举）、Message（role + parts + context_id / task_id / metadata）。message → inputs 转换（server_message_convert_util）的源头。',
       },
       {
         name: 'Artifact',
-        path: 'a2a-lf-0.3.1/src/types.rs:410',
+        path: 'a2a-lf-0.4.0/src/types.rs:459',
         desc: 'artifact 对象：artifact_id + name / description / parts / metadata / extensions（可选槽 skip_serializing_if）。本仓流事件映射构造它（artifact_id 固定 "agent-response"），normalize_artifact 归一化它。',
         code: 'pub struct Artifact {\n    pub artifact_id: ArtifactId,\n    pub name: Option<String>,\n    pub description: Option<String>,\n    pub parts: Vec<Part>,\n    pub metadata: Option<HashMap<String, Value>>,\n    pub extensions: Option<Vec<ArtifactExtension>>,\n}',
       },
@@ -3086,77 +3090,77 @@ const DOC_CORE_A2A = [
       },
       {
         name: 'SendMessageRequest',
-        path: 'a2a-lf-0.3.1/src/types.rs:453',
+        path: 'a2a-lf-0.4.0/src/types.rs:505',
         desc: 'message/send 请求信封（build_send_message_request 的产物）：message（role / parts / context_id / task_id / metadata）+ configuration / metadata / tenant 三个可选槽（serde 缺省跳过）。',
         descLinks: { build_send_message_request: { id: 'fn-a2a-transformer', method: 'build_send_message_request' } },
         code: 'pub struct SendMessageRequest {\n    pub message: Message,\n    pub configuration: Option<SendMessageConfiguration>,\n    pub metadata: Option<HashMap<String, Value>>,\n    pub tenant: Option<String>,\n}',
       },
       {
         name: 'DefaultRequestHandler',
-        path: 'a2a-server-lf-0.4.0/src/handler.rs:420',
+        path: 'a2a-server-lf-0.5.0/src/handler.rs:496',
         desc: 'RequestHandler 的默认实现——编排 task 生命周期管理、存储与 executor 分发（serve_with_listener 组装服务时的处理器）。new(executor, task_store) 构造；内部挂 executor / task_store / ExecutionManager / push_config_store / push_sender / capabilities。',
         code: 'pub struct DefaultRequestHandler {\n    executor: Arc<dyn AgentExecutor>,\n    task_store: Arc<dyn TaskStore>,\n    execution_manager: Arc<ExecutionManager>,\n    push_config_store: Option<Arc<dyn PushConfigStore>>,\n    push_sender: Option<Arc<HttpPushSender>>,\n    capabilities: AgentCapabilities,\n}\n// new(executor: impl AgentExecutor, task_store: impl TaskStore) -> Self',
       },
       {
         name: 'InMemoryTaskStore',
-        path: 'a2a-server-lf-0.4.0/src/task_store/inmemory.rs:16',
+        path: 'a2a-server-lf-0.5.0/src/task_store/inmemory.rs:19',
         desc: '内存任务存储（TaskStore 实现）：RwLock<HashMap<TaskId, StoredEntry>>，内容不跨重启。serve_with_listener 默认装配它（demo 单进程场景足够；持久化用 RedisA2aTaskStore）。',
         code: 'pub struct InMemoryTaskStore {\n    tasks: RwLock<HashMap<TaskId, StoredEntry>>,\n}\n// new() / Default；StoredEntry = { task: Task, version: TaskVersion }',
       },
       {
         name: 'TaskStore',
-        path: 'a2a-server-lf-0.4.0/src/task_store/store.rs:18',
-        desc: 'SDK 任务持久化契约 trait（Send + Sync + \'static）：create / update / get / list 等——A2aTaskStore 即它的 re-export；实现者：InMemoryTaskStore（SDK）与 RedisA2aTaskStore（本仓）。',
-        code: 'pub trait TaskStore: Send + Sync + \'static {\n    async fn create(&self, task: Task) -> Result<u64, A2AError>;\n    async fn update(&self, task: Task) -> Result<u64, A2AError>;\n    async fn get(&self, task_id: &str) -> Result<Option<Task>, A2AError>;\n    async fn list(&self, req: &ListTasksRequest) -> Result<ListTasksResponse, A2AError>;\n}',
+        path: 'a2a-server-lf-0.5.0/src/task_store/store.rs:19',
+        desc: 'SDK 任务持久化契约 trait（Send + Sync + \'static）：create / update / begin_cancel / get / list——begin_cancel 必须原子地检查并转换任务状态；实现者：InMemoryTaskStore（SDK）与 RedisA2aTaskStore（本仓）。',
+        code: 'pub trait TaskStore: Send + Sync + \'static {\n    async fn create(&self, task: Task) -> Result<u64, A2AError>;\n    async fn update(&self, task: Task) -> Result<u64, A2AError>;\n    async fn begin_cancel(&self, task_id: &str) -> Result<Task, A2AError>;\n    async fn get(&self, task_id: &str) -> Result<Option<Task>, A2AError>;\n    async fn list(&self, req: &ListTasksRequest) -> Result<ListTasksResponse, A2AError>;\n}',
       },
       {
         name: 'ListTasksResponse',
-        path: 'a2a-lf-0.3.1/src/types.rs:548',
+        path: 'a2a-lf-0.4.0/src/types.rs:606',
         desc: 'tasks/list 响应（camelCase 线上命名）：tasks + next_page_token / page_size / total_size——RedisA2aTaskStore.list 的返回类型（SCAN 全量拉取后按 ListTasksRequest 过滤条件组装）。',
         descLinks: { RedisA2aTaskStore: 'type-redis-a2a-task-store' },
         code: 'pub struct ListTasksResponse {\n    pub tasks: Vec<Task>,\n    pub next_page_token: String,\n    pub page_size: i32,\n    pub total_size: i32,\n}',
       },
       {
         name: 'ListTasksRequest',
-        path: 'a2a-lf-0.3.1/src/types.rs:519',
+        path: 'a2a-lf-0.4.0/src/types.rs:575',
         desc: 'tasks/list 请求（camelCase 线上命名，全字段可选 serde 缺省跳过）：context_id / status / page_size / page_token / history_length / status_timestamp_after / include_artifacts / tenant——RedisA2aTaskStore.list 的内存过滤条件来源。',
         descLinks: { RedisA2aTaskStore: 'type-redis-a2a-task-store' },
         code: 'pub struct ListTasksRequest {\n    pub context_id: Option<String>,\n    pub status: Option<TaskState>,\n    pub page_size: Option<i32>,\n    pub page_token: Option<String>,\n    pub history_length: Option<i32>,\n    pub status_timestamp_after: Option<DateTime<Utc>>,\n    pub include_artifacts: Option<bool>,\n    pub tenant: Option<String>,\n}',
       },
       {
         name: 'ServiceParams',
-        path: 'a2a-server-lf-0.4.0/src/middleware.rs:10',
+        path: 'a2a-server-lf-0.5.0/src/middleware.rs:11',
         desc: '服务参数表——类型别名 HashMap<String, Vec<String>>（多值条目）：SDK 把请求头/服务参数展平为此形状；AuthHeaderInterceptor.before 往它注入 auth_headers。',
         code: 'pub type ServiceParams = HashMap<String, Vec<String>>;',
       },
       {
         name: 'CallInterceptor',
-        path: 'a2a-client-lf-0.2.4/src/middleware.rs:12',
+        path: 'a2a-client-lf-0.2.6/src/middleware.rs:13',
         desc: '客户端级请求/响应修改拦截器（SDK trait）：before 按注册顺序调用（可改 ServiceParams，如注入 auth 头）、after 逆序调用——两个方法都有默认空实现。本仓 AuthHeaderInterceptor 实现它（只覆写 before）。',
         code: 'pub trait CallInterceptor: Send + Sync {\n    async fn before(&self, method: &str, params: &mut ServiceParams) -> Result<(), A2AError>; // 有默认实现\n    async fn after(&self, method: &str, result: &Result<(), A2AError>) -> Result<(), A2AError>;  // 有默认实现\n}',
       },
       {
         name: 'AuthInterceptor',
-        path: 'a2a-client-lf-0.2.4/src/auth.rs:52',
+        path: 'a2a-client-lf-0.2.6/src/auth.rs:53',
         desc: 'SDK 自带的鉴权注入拦截器（CallInterceptor 实现）：bearer(token) 注入 Authorization: Bearer …；custom(header_name, header_value) 自定义头——本仓 AuthHeaderInterceptor.before 与它同形状（append 到多值条目）。',
         code: 'pub struct AuthInterceptor {\n    header_name: String,\n    header_value: String,\n}\n// bearer(token) / custom(header_name, header_value)',
       },
       {
         name: 'AgentCard',
-        path: 'a2a-lf-0.3.1/src/agent_card.rs:16',
+        path: 'a2a-lf-0.4.0/src/agent_card.rs:18',
         desc: '协议 agent 卡（A2A spec AgentCard 的 rust 建模）——注意与 openjiuwen single_agent::AgentCard 是两种卡。本仓 build_card_from_json / echo_agent_card 构造它；卡发现端点 /.well-known/agent-card.json 原样返回。',
         descLinks: { build_card_from_json: { id: 'fn-a2a-build-card-from-json', method: 'build_card_from_json' } },
         code: 'pub struct AgentCard {\n    pub name: String,\n    pub description: String,\n    pub version: String,\n    pub supported_interfaces: Vec<AgentInterface>,\n    pub capabilities: AgentCapabilities,\n    pub default_input_modes: Vec<String>,\n    pub default_output_modes: Vec<String>,\n    pub skills: Vec<AgentSkill>,\n    pub provider: Option<AgentProvider>,\n    pub documentation_url: Option<String>,\n    pub icon_url: Option<String>,\n    pub security_schemes: Option<HashMap<String, SecurityScheme>>,\n    pub security_requirements: Option<Vec<SecurityRequirement>>,\n}',
       },
       {
         name: 'agent_card_router',
-        path: 'a2a-server-lf-0.4.0/src/agent_card.rs:40',
+        path: 'a2a-server-lf-0.5.0/src/agent_card.rs:41',
         desc: 'SDK 的 agent 卡发现路由构造：泛型 AgentCardProducer（Arc<P>），在 WELL_KNOWN_AGENT_CARD_PATH（/.well-known/agent-card.json）挂 GET 并注入 producer 为 state——serve_with_listener 传 StaticAgentCard（静态卡）进去。',
         code: 'pub fn agent_card_router<P: AgentCardProducer>(producer: Arc<P>) -> axum::Router {\n    axum::Router::new()\n        .route(WELL_KNOWN_AGENT_CARD_PATH, axum::routing::get(handle_agent_card::<P>))\n        .with_state(producer)\n}',
       },
       {
         name: 'StaticAgentCard',
-        path: 'a2a-server-lf-0.4.0/src/agent_card.rs:22',
+        path: 'a2a-server-lf-0.5.0/src/agent_card.rs:23',
         desc: '静态卡 producer（AgentCardProducer 实现）：持一张固定 AgentCard，card() 每次克隆返回——serve_with_listener 用它把发布卡挂进 agent_card_router。',
         code: 'pub struct StaticAgentCard {\n    card: AgentCard,\n}\n// new(card: AgentCard) -> Self；impl AgentCardProducer：card() 克隆返回',
       },
