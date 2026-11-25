@@ -66,14 +66,11 @@ a2a-client-lf = { workspace = true, optional = true }
 # 全 crate 真实使用点只有 `a2a/server/**`（随本刀整块出图）+ `a2a/mod.rs` 的文档链接。
 # rlib 2.7M。
 a2a-server-lf = { workspace = true, optional = true }
-# a2a-pb: protojson_conv (protojson ↔ serde_json::Value) used by
-# extension::a2a::json_rpc_dispatch to (de)serialize the A2A-spec request/response
-# payloads the SDK's own jsonrpc dispatch uses. Same version a2a-server-lf pins.
-# `=` 精确钉版，理由见 workspace Cargo.toml 的 a2a 家族注释（宽松区间会让外部
-# 全新解析拉进第二份 a2a-lf / a2a-pb，core 的 a2a 模块随即编译失败）。
+# a2a-pb 提供 protojson_conv，供 A2A JSON-RPC 请求和响应载荷转换使用。
+# 该版本须与 workspace 中的 a2a-client-lf、a2a-server-lf、a2a-lf 保持同组精确钉版。
 # **随 `a2a_server` 刀 optional 化（P7a）**：唯一使用点
 # `a2a/server/transport/json_rpc_transport_wrapper.rs`。
-a2a-pb = { version = "=0.1.8", optional = true }
+a2a-pb = { version = "=0.3.0", optional = true }
 # axum: the HTTP framework `a2a-server-lf` serves through; core 自身只在
 # `a2a/server/{lf_axum_server,transport/json_rpc_transport_wrapper}.rs` 直接命名它。
 # **随 `a2a_server` 刀 optional 化（P7a）**（rlib 6.1M，本刀体积主项）。

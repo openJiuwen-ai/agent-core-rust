@@ -4,7 +4,7 @@
 //! The SPI mirror (Java `A2aTaskStore`) lives in [`super::a2a_task_store`] —
 //! split 2026-09-04 so each Java class has a 1:1 rust file.
 //! Implements the LF SDK's [`a2a_server::TaskStore`] trait (`create` / `update` /
-//! `get` / `list`) over a minimal [`RedisBackend`] SPI so the behavior lives in
+//! `begin_cancel` / `get` / `list`) over a minimal [`RedisBackend`] SPI so the behavior lives in
 //! Rust and Java is a thin shell (the demo injects `RedisA2aTaskStore.fromRedisUrl`
 //! into `OpenJiuwenA2aServer`, which forwards the url here via JNI).
 //!
@@ -126,23 +126,58 @@ impl TaskStore for RedisA2aTaskStore {
     async fn update(&self, task: Task) -> Result<u64, A2AError> {
         let id = task.id.clone();
         let key = Self::key(&id);
-        let prev = self.backend.get(&key).await?;
-        let prev_version = match prev {
-            Some(raw) => {
-                let stored: StoredTask =
-                    serde_json::from_str(&raw).map_err(BackendError::from_serde)?;
-                stored.version
+        loop {
+            let current = self
+                .backend
+                .get(&key)
+                .await?
+                .ok_or_else(|| A2AError::task_not_found(&id))?;
+            let previous: StoredTask =
+                serde_json::from_str(&current).map_err(BackendError::from_serde)?;
+
+            if previous.task.status.state.is_terminal()
+                && previous.task.status.state != task.status.state
+            {
+                return Err(A2AError::invalid_request(format!(
+                    "task {} is in terminal state {:?} and cannot transition to {:?}",
+                    id, previous.task.status.state, task.status.state
+                )));
             }
-            None => return Err(A2AError::task_not_found(&id)),
-        };
-        let new_version = prev_version + 1;
-        let stored = StoredTask {
-            task,
-            version: new_version,
-        };
-        let value = serde_json::to_string(&stored).map_err(BackendError::from_serde)?;
-        self.backend.set(&key, &value).await?;
-        Ok(new_version)
+
+            let version = previous.version + 1;
+            let updated = StoredTask {
+                task: task.clone(),
+                version,
+            };
+            let value = serde_json::to_string(&updated).map_err(BackendError::from_serde)?;
+            if self.backend.compare_and_set(&key, &current, &value).await? {
+                return Ok(version);
+            }
+        }
+    }
+
+    async fn begin_cancel(&self, task_id: &str) -> Result<Task, A2AError> {
+        let key = Self::key(task_id);
+        loop {
+            let current = self
+                .backend
+                .get(&key)
+                .await?
+                .ok_or_else(|| A2AError::task_not_found(task_id))?;
+            let mut stored: StoredTask =
+                serde_json::from_str(&current).map_err(BackendError::from_serde)?;
+            if stored.task.status.state.is_terminal() {
+                return Err(A2AError::task_not_cancelable(task_id));
+            }
+
+            stored.version += 1;
+            stored.task.status.state = TaskState::Canceled;
+            stored.task.status.timestamp = Some(chrono::Utc::now());
+            let value = serde_json::to_string(&stored).map_err(BackendError::from_serde)?;
+            if self.backend.compare_and_set(&key, &current, &value).await? {
+                return Ok(stored.task);
+            }
+        }
     }
 
     async fn get(&self, task_id: &str) -> Result<Option<Task>, A2AError> {
@@ -359,6 +394,20 @@ mod in_memory {
             Ok(true)
         }
 
+        async fn compare_and_set(
+            &self,
+            key: &str,
+            expected: &str,
+            value: &str,
+        ) -> Result<bool, BackendError> {
+            let mut map = self.map.lock().await;
+            if map.get(key).map(String::as_str) != Some(expected) {
+                return Ok(false);
+            }
+            map.insert(key.to_string(), value.to_string());
+            Ok(true)
+        }
+
         async fn get(&self, key: &str) -> Result<Option<String>, BackendError> {
             Ok(self.map.lock().await.get(key).cloned())
         }
@@ -458,6 +507,85 @@ mod tests {
             .update(make_task("t1", "c1", TaskState::Working))
             .await;
         assert!(result.is_err());
+    }
+
+    #[tokio::test]
+    async fn begin_cancel_transitions_task_and_increments_version() {
+        let store = RedisA2aTaskStore::in_memory();
+        store
+            .create(make_task("t1", "c1", TaskState::Working))
+            .await
+            .unwrap();
+
+        let canceled = store.begin_cancel("t1").await.unwrap();
+
+        assert_eq!(canceled.status.state, TaskState::Canceled);
+        assert!(canceled.status.timestamp.is_some());
+        let raw = store
+            .backend
+            .get(&RedisA2aTaskStore::key("t1"))
+            .await
+            .unwrap();
+        let stored: StoredTask = serde_json::from_str(raw.as_deref().unwrap()).unwrap();
+        assert_eq!(stored.version, 2);
+    }
+
+    #[tokio::test]
+    async fn begin_cancel_allows_only_one_concurrent_transition() {
+        let store = RedisA2aTaskStore::in_memory();
+        store
+            .create(make_task("t1", "c1", TaskState::Working))
+            .await
+            .unwrap();
+
+        let (first, second) = tokio::join!(store.begin_cancel("t1"), store.begin_cancel("t1"));
+
+        assert_ne!(first.is_ok(), second.is_ok());
+        assert_eq!(
+            store.get("t1").await.unwrap().unwrap().status.state,
+            TaskState::Canceled
+        );
+    }
+
+    #[tokio::test]
+    async fn cancel_and_completion_updates_are_serialized() {
+        let store = RedisA2aTaskStore::in_memory();
+        store
+            .create(make_task("t1", "c1", TaskState::Working))
+            .await
+            .unwrap();
+
+        let (cancel, complete) = tokio::join!(
+            store.begin_cancel("t1"),
+            store.update(make_task("t1", "c1", TaskState::Completed))
+        );
+
+        assert_ne!(cancel.is_ok(), complete.is_ok());
+        assert!(matches!(
+            store.get("t1").await.unwrap().unwrap().status.state,
+            TaskState::Canceled | TaskState::Completed
+        ));
+    }
+
+    #[tokio::test]
+    async fn update_cannot_change_a_terminal_task_state() {
+        let store = RedisA2aTaskStore::in_memory();
+        store
+            .create(make_task("t1", "c1", TaskState::Working))
+            .await
+            .unwrap();
+        let canceled = store.begin_cancel("t1").await.unwrap();
+
+        let result = store
+            .update(make_task("t1", "c1", TaskState::Completed))
+            .await;
+
+        assert!(result.is_err());
+        assert_eq!(
+            store.get("t1").await.unwrap().unwrap().status.state,
+            TaskState::Canceled
+        );
+        assert_eq!(store.update(canceled).await.unwrap(), 3);
     }
 
     #[tokio::test]

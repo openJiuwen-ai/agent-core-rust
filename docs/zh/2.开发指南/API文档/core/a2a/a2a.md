@@ -44,6 +44,10 @@ fn inspect(config: A2aClientConfig, event: A2aEvent) {
 
 启用 `a2a_server` 后，可将 `A2aAgentHandler` 或 `RustA2aExecutor` 接入 `serve`。`A2aRequestContext` 提供 task id、session id、metadata 和 HTTP headers；`RedisA2aTaskStore` 需要 Redis 后端，用于跨进程恢复任务。服务端依赖 axum 和 A2A LF SDK，部署时应同时检查监听地址、TLS 终止层和任务存储的生命周期。
 
+本仓使用 `a2a-server-lf 0.5.0`。该版本校验 `A2A-Version`，直连 v1 服务时请求需发送 `A2A-Version: 1.0`。它还要求 `TaskStore` 实现原子 `begin_cancel`，Redis 实现通过 `RedisBackend::compare_and_set` 完成状态转换。自定义 `RedisBackend` 实现需要提供原子比较并写入操作。
+
+自定义 `DefaultRequestHandler` 时，可用 `append_aware_executor` 包装 `AgentExecutor`，使新 artifact 的首次追加事件按 SDK 语义创建 artifact。
+
 ## 兼容性说明
 
 - A2A 根下的 `common` 是 crate 内实现细节；公共转换入口使用 `a2a::transformer`。

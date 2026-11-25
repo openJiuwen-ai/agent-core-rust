@@ -44,6 +44,10 @@ fn inspect(config: A2aClientConfig, event: A2aEvent) {
 
 With `a2a_server`, connect an `A2aAgentHandler` or `RustA2aExecutor` to `serve`. `A2aRequestContext` provides task id, session id, metadata, and HTTP headers. `RedisA2aTaskStore` requires the Redis backend and supports cross-process task recovery. Deployments should coordinate the listener address, TLS termination, and task-store lifecycle.
 
+This workspace uses `a2a-server-lf 0.5.0`. It validates `A2A-Version`, so direct requests to the v1 server must send `A2A-Version: 1.0`. Its `TaskStore` contract also requires an atomic `begin_cancel` implementation. The Redis store performs that transition through `RedisBackend::compare_and_set`, so custom `RedisBackend` implementations must provide atomic compare-and-write behavior.
+
+When constructing a custom `DefaultRequestHandler`, wrap its `AgentExecutor` with `append_aware_executor` so the first append event for a new artifact creates it as required by the SDK.
+
 ## Compatibility
 
 - `a2a::common` is internal. Use the public conversion facade at `a2a::transformer`.

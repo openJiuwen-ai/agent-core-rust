@@ -31,6 +31,20 @@ pub trait RedisBackend: Send + Sync {
     /// if the key already existed (used by `create`).
     async fn set_nx(&self, key: &str, value: &str) -> Result<bool, BackendError>;
 
+    /// 仅当键当前值与预期值相同时，原子地写入新值。
+    ///
+    /// 键不存在或当前值不匹配时返回 `false`。
+    ///
+    /// # Errors
+    ///
+    /// Redis 连接或命令执行失败时返回 `BackendError`。
+    async fn compare_and_set(
+        &self,
+        key: &str,
+        expected: &str,
+        value: &str,
+    ) -> Result<bool, BackendError>;
+
     /// `GET key` — `None` if absent.
     async fn get(&self, key: &str) -> Result<Option<String>, BackendError>;
 
@@ -112,6 +126,37 @@ impl RedisBackend for RealRedisBackend {
             .await
             .map_err(|e| BackendError::Redis(e.to_string()))?;
         Ok(res)
+    }
+
+    async fn compare_and_set(
+        &self,
+        key: &str,
+        expected: &str,
+        value: &str,
+    ) -> Result<bool, BackendError> {
+        const COMPARE_AND_SET_SCRIPT: &str = r#"
+            if redis.call('GET', KEYS[1]) == ARGV[1] then
+                redis.call('SET', KEYS[1], ARGV[2])
+                return 1
+            end
+            return 0
+        "#;
+
+        let mut conn = self
+            .client
+            .get_async_connection()
+            .await
+            .map_err(|e| BackendError::Redis(e.to_string()))?;
+        let updated: bool = redis::cmd("EVAL")
+            .arg(COMPARE_AND_SET_SCRIPT)
+            .arg(1)
+            .arg(key)
+            .arg(expected)
+            .arg(value)
+            .query_async(&mut conn)
+            .await
+            .map_err(|e| BackendError::Redis(e.to_string()))?;
+        Ok(updated)
     }
 
     async fn get(&self, key: &str) -> Result<Option<String>, BackendError> {
@@ -202,9 +247,21 @@ mod tests {
         assert_eq!(backend.get(&first).await.unwrap(), None);
         backend.set(&first, "one").await.unwrap();
         assert_eq!(backend.get(&first).await.unwrap().as_deref(), Some("one"));
-        backend.set(&first, "two").await.unwrap();
+        assert!(backend.compare_and_set(&first, "one", "two").await.unwrap());
+        assert!(!backend
+            .compare_and_set(&first, "one", "stale")
+            .await
+            .unwrap());
         assert!(backend.set_nx(&second, "three").await.unwrap());
         let duplicate = backend.set_nx(&second, "overwrite").await.unwrap();
+        assert!(backend
+            .compare_and_set(&second, "three", "four")
+            .await
+            .unwrap());
+        assert!(!backend
+            .compare_and_set(&second, "three", "stale")
+            .await
+            .unwrap());
         let unchanged = backend.get(&second).await.unwrap();
         let mut values = backend.scan_prefix(&prefix).await.unwrap();
         values.sort();
@@ -215,12 +272,12 @@ mod tests {
             !duplicate,
             "an existing key must not be reported as created"
         );
-        assert_eq!(unchanged.as_deref(), Some("three"));
+        assert_eq!(unchanged.as_deref(), Some("four"));
         assert_eq!(
             values,
             vec![
                 (first.clone(), "two".into()),
-                (second.clone(), "three".into())
+                (second.clone(), "four".into())
             ]
         );
         assert_eq!(backend.get(&first).await.unwrap(), None);

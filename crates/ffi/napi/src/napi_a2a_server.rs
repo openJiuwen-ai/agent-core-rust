@@ -57,9 +57,9 @@ use std::sync::Arc;
 
 use async_trait::async_trait;
 use openjiuwen_core::a2a::server::{
-    A2AError, A2aRequestContext, AgentExecutor, Artifact, DefaultRequestHandler, ExecutorContext,
-    InMemoryTaskStore, Message, Part, RedisA2aTaskStore, Role, RustA2aExecutor, StreamResponse,
-    Task, TaskArtifactUpdateEvent, TaskState, TaskStatus,
+    append_aware_executor, A2AError, A2aRequestContext, AgentExecutor, Artifact,
+    DefaultRequestHandler, ExecutorContext, InMemoryTaskStore, Message, Part, RedisA2aTaskStore,
+    Role, RustA2aExecutor, StreamResponse, Task, TaskArtifactUpdateEvent, TaskState, TaskStatus,
 };
 use serde_json::{json, Map, Value};
 use tokio::sync::mpsc;
@@ -565,14 +565,20 @@ pub(crate) fn serve_executor(agent_id: &str) -> ServeExecutor {
 /// A transport-path handler over an in-memory task store.
 pub(crate) fn handler_in_memory(agent_id: &str) -> Arc<DefaultRequestHandler> {
     Arc::new(DefaultRequestHandler::new(
-        serve_executor(agent_id),
+        append_aware_executor(serve_executor(agent_id)),
         InMemoryTaskStore::default(),
     ))
 }
 
 /// A transport-path handler over a Redis task store (cross-pod task resume).
-pub(crate) fn handler_redis(agent_id: &str, store: RedisA2aTaskStore) -> Arc<DefaultRequestHandler> {
-    Arc::new(DefaultRequestHandler::new(serve_executor(agent_id), store))
+pub(crate) fn handler_redis(
+    agent_id: &str,
+    store: RedisA2aTaskStore,
+) -> Arc<DefaultRequestHandler> {
+    Arc::new(DefaultRequestHandler::new(
+        append_aware_executor(serve_executor(agent_id)),
+        store,
+    ))
 }
 
 /// Cache-or-build the transport-path handler for `agent_id` (jni
