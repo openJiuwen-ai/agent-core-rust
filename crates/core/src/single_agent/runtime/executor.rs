@@ -703,12 +703,27 @@ impl DurableToolExecutor {
                 }
                 ToolDecision::Allow => {}
             }
-            let tool = self.tools.get(&call.name).ok_or_else(|| {
-                RuntimeError::new(
-                    ErrorKind::NotFound,
-                    "tool is not registered in this executor",
-                )
-            })?;
+            let Some(tool) = self.tools.get(&call.name) else {
+                // 模型可能调到一个当前执行器没有注册的工具：静态提示词会推荐
+                // 运行时未启用的能力（例如未配置搜索服务时的 file_list），
+                // 动态工具也可能在轮间卸载。这是这一条调用的问题，不是整条
+                // run 的——按工具级失败交回模型改道，不让一次调用把 run 判死。
+                log::warn!(
+                    target: "openjiuwen.tool",
+                    "tool call: name={} outcome=unregistered",
+                    call.name
+                );
+                self.finish_call(
+                    &mut s,
+                    id.clone(),
+                    ToolOutcome::Failure {
+                        code: "NotFound".into(),
+                        retriable: false,
+                    },
+                );
+                self.save(&mut s, ctx, "tool_finished", Some(id))?;
+                continue;
+            };
             s.state = RunState::Running;
             s.in_flight = Some(id.clone());
             // Commit intent before any side effect. CAS excludes a second worker.
