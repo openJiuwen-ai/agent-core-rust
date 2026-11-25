@@ -4902,7 +4902,7 @@
       "version": "0.1.0"
     },
     "openjiuwen_core::memory::lite::SearchResult": {
-      "fingerprint": "558c34ebca7c527a8727220b18ae07b69cde07e16f197a526760ab96c13bad9d",
+      "fingerprint": "606f3f4491949f36555905662c2d9a0466e73523c98769bdf4901f066222616f",
       "content": [
         "memory",
         "openjiuwen_core::memory::lite::SearchResult",
@@ -4982,7 +4982,7 @@
       "version": "0.1.0"
     },
     "openjiuwen_core::memory::long_term::MemoryEngineConfig": {
-      "fingerprint": "91f3b50aa57251b5682674d4412eeb3565c5137aa3e5e8756691a208db2b3b09",
+      "fingerprint": "4e8ccb06692fe7fa327d9d0563e3f583d5cf9ffb81a2bb2b891baa4e9a04bc9d",
       "content": [
         "memory",
         "openjiuwen_core::memory::long_term::MemoryEngineConfig",
@@ -5152,7 +5152,7 @@
       "version": "0.1.0"
     },
     "openjiuwen_core::memory::long_term::SearchManager": {
-      "fingerprint": "67af9a77d2616639ce2aa81e730bf1bdc9af3a66c6727938e268068edea989b7",
+      "fingerprint": "71e7780227e2cacebf4c981a241097f4430836de13430337d52fc499e9dc06ee",
       "content": [
         "memory",
         "openjiuwen_core::memory::long_term::SearchManager",
@@ -5172,7 +5172,7 @@
       "version": "0.1.0"
     },
     "openjiuwen_core::memory::long_term::Generator": {
-      "fingerprint": "9c3dec84bfe965d7cbf0f798974c739ce54822f13dbfbde5ece1c12b681841d1",
+      "fingerprint": "c178d3b06dc493abfaafb48034aa1888ee0dc3bdab97c8f242ede760cb9cdac3",
       "content": [
         "memory",
         "openjiuwen_core::memory::long_term::Generator",
@@ -5221,6 +5221,166 @@
       ],
       "version": "0.1.0"
     },
+    "openjiuwen_core::memory::long_term::fastpath::FusionTables": {
+      "fingerprint": "660504a215e1a69f1e243a7af782cea7c4ae333c35175d20d57bf39c053116a6",
+      "content": [
+        "memory",
+        "openjiuwen_core::memory::long_term::fastpath::FusionTables",
+        "结构体",
+        "fusiontables结构体。"
+      ],
+      "version": "0.1.0"
+    },
+    "openjiuwen_core::memory::long_term::fastpath::KvDictionary": {
+      "fingerprint": "06d9a116c92a76200fbedd77adf6d0bfc8ebf765185731429e3499bd4d474161",
+      "content": [
+        "memory",
+        "openjiuwen_core::memory::long_term::fastpath::KvDictionary",
+        "结构体",
+        "kvdictionary结构体。"
+      ],
+      "version": "0.1.0"
+    },
+    "openjiuwen_core::memory::long_term::fastpath::KvEntry": {
+      "fingerprint": "fd7120801a4a2fe1bf01712e2a5fa8c45df602e7b138478b41881577c66fc1e8",
+      "content": [
+        "memory",
+        "openjiuwen_core::memory::long_term::fastpath::KvEntry",
+        "结构体",
+        "kventry结构体。"
+      ],
+      "version": "0.1.0"
+    },
+    "openjiuwen_core::memory::long_term::fastpath::fuse": {
+      "fingerprint": "cf3630479ab3903e70d2e54a4868fcdbfa40e881def6fdcd1634ad83399bdea3",
+      "content": [
+        "memory",
+        "openjiuwen_core::memory::long_term::fastpath::fuse",
+        "函数",
+        "对命令型 query 执行召回融合改写；非命令、无召回或全部被防线拦截时 原样返回。"
+      ],
+      "version": "0.1.0"
+    },
+    "openjiuwen_core::memory::long_term::fastpath::KvRuleExtractor": {
+      "fingerprint": "71217f38256434f6f1d6252e4f36dc6b44c7212b19a44b87767d37b88ac9fa42",
+      "content": [
+        "memory",
+        "openjiuwen_core::memory::long_term::fastpath::KvRuleExtractor",
+        "结构体",
+        "K-V 规则快链路抽取器。"
+      ],
+      "version": "0.1.0"
+    },
+    "openjiuwen_core::memory::long_term::fastpath::MemoryWriteFastPath": {
+      "fingerprint": "4970fcdf1ffcd08ffe82745ae1cd6d306efde75add9a20e2592eb998f9e84c72",
+      "content": [
+        "memory",
+        "openjiuwen_core::memory::long_term::fastpath::MemoryWriteFastPath",
+        "trait",
+        "写入侧快链路插件契约。"
+      ],
+      "version": "0.1.0"
+    },
+    "openjiuwen_core::memory::long_term::fastpath::FastPathConfig": {
+      "fingerprint": "472e7061a43bdf853c2fd62da3e6c2578bf1cbf2bdb1a1ca68f67379e3f42088",
+      "content": [
+        "memory",
+        "openjiuwen_core::memory::long_term::fastpath::FastPathConfig",
+        "结构体",
+        "fastpath配置结构体。"
+      ],
+      "version": "0.1.0"
+    },
+    "openjiuwen_core::memory::long_term::fastpath::KvRuleFastPath": {
+      "fingerprint": "6fa7eec052d2aea8afd021fd18c101577db690f81b7523a598cec58ee80906ee",
+      "content": [
+        "memory",
+        "openjiuwen_core::memory::long_term::fastpath::KvRuleFastPath",
+        "结构体",
+        "词典驱动的 K-V 规则快链路（内置默认实现）。"
+      ],
+      "version": "0.1.0"
+    },
+    "openjiuwen_core::memory::long_term::host_storage::HOST_STORAGE_CONTRACT_VERSION": {
+      "fingerprint": "7d8fb556e078bf4776c12f5a99b486684782788cd8a77547ea94bfcb1a81c0b8",
+      "content": [
+        "memory",
+        "openjiuwen_core::memory::long_term::host_storage::HOST_STORAGE_CONTRACT_VERSION",
+        "常量",
+        "契约版本。"
+      ],
+      "version": "0.1.0"
+    },
+    "openjiuwen_core::memory::long_term::host_storage::HostStorageInitRequest": {
+      "fingerprint": "31237fdbe1148ff62ee8b800e8be953748c0b3e1ed4f9193bb54b50993d4cc1b",
+      "content": [
+        "memory",
+        "openjiuwen_core::memory::long_term::host_storage::HostStorageInitRequest",
+        "结构体",
+        "hoststorageinit请求结构体。"
+      ],
+      "version": "0.1.0"
+    },
+    "openjiuwen_core::memory::long_term::host_storage::HostKvUpsert": {
+      "fingerprint": "d98090ab6417726e65cf73fffbacb1894940da3dedff98aaf1b89cc97f975d08",
+      "content": [
+        "memory",
+        "openjiuwen_core::memory::long_term::host_storage::HostKvUpsert",
+        "结构体",
+        "hostkvupsert结构体。"
+      ],
+      "version": "0.1.0"
+    },
+    "openjiuwen_core::memory::long_term::host_storage::HostMessageRecord": {
+      "fingerprint": "cb5790eec62cf33b0fd53fc9f6d0c5a4454e516074a9ce532796ef749739e5bc",
+      "content": [
+        "memory",
+        "openjiuwen_core::memory::long_term::host_storage::HostMessageRecord",
+        "结构体",
+        "host消息record结构体。"
+      ],
+      "version": "0.1.0"
+    },
+    "openjiuwen_core::memory::long_term::host_storage::HostMessageUpdate": {
+      "fingerprint": "aef00d204c742c25e181533425bdb890f0cf93263ecdc949ff5a4a3ce1634cbb",
+      "content": [
+        "memory",
+        "openjiuwen_core::memory::long_term::host_storage::HostMessageUpdate",
+        "结构体",
+        "host消息更新结构体。"
+      ],
+      "version": "0.1.0"
+    },
+    "openjiuwen_core::memory::long_term::host_storage::HostMessageDeleteFilter": {
+      "fingerprint": "b797880d04fdff0e65a6c19cda6558986bd32a125fb308276cb8f494ff49b294",
+      "content": [
+        "memory",
+        "openjiuwen_core::memory::long_term::host_storage::HostMessageDeleteFilter",
+        "结构体",
+        "host消息删除filter结构体。"
+      ],
+      "version": "0.1.0"
+    },
+    "openjiuwen_core::memory::long_term::host_storage::HostStorageWriteBatch": {
+      "fingerprint": "d246ebe4d6660f7dc1ce3197233445515c87179b46922a510b7eda1160452b34",
+      "content": [
+        "memory",
+        "openjiuwen_core::memory::long_term::host_storage::HostStorageWriteBatch",
+        "结构体",
+        "hoststoragewritebatch结构体。"
+      ],
+      "version": "0.1.0"
+    },
+    "openjiuwen_core::memory::long_term::host_storage::HostMemoryStorage": {
+      "fingerprint": "7b75374806370d42df6c2c1c5fe1de69a2b74c9d404f76e3208716ccccccd715",
+      "content": [
+        "memory",
+        "openjiuwen_core::memory::long_term::host_storage::HostMemoryStorage",
+        "trait",
+        "宿主存储语义契约。"
+      ],
+      "version": "0.1.0"
+    },
     "openjiuwen_core::memory::long_term::parse_memtype_from_idx_name": {
       "fingerprint": "eab48d72672e795eaebcac5578ac0bd8bc2b920faf2d3306cfde31ec9fdd526a",
       "content": [
@@ -5238,6 +5398,56 @@
         "openjiuwen_core::memory::long_term::AgentMemoryConfig",
         "结构体",
         "智能体记忆配置结构体。"
+      ],
+      "version": "0.1.0"
+    },
+    "openjiuwen_core::memory::long_term::fuse_query": {
+      "fingerprint": "d23c6fd36f278bdc2422f4805f2ecf3a4e4165da4391c5afe743b1ced1a89c09",
+      "content": [
+        "memory",
+        "openjiuwen_core::memory::long_term::fuse_query",
+        "模块",
+        "fusequery模块。"
+      ],
+      "version": "0.1.0"
+    },
+    "openjiuwen_core::memory::long_term::FastPathConfig": {
+      "fingerprint": "472e7061a43bdf853c2fd62da3e6c2578bf1cbf2bdb1a1ca68f67379e3f42088",
+      "content": [
+        "memory",
+        "openjiuwen_core::memory::long_term::FastPathConfig",
+        "结构体",
+        "fastpath配置结构体。"
+      ],
+      "version": "0.1.0"
+    },
+    "openjiuwen_core::memory::long_term::KvDictionary": {
+      "fingerprint": "06d9a116c92a76200fbedd77adf6d0bfc8ebf765185731429e3499bd4d474161",
+      "content": [
+        "memory",
+        "openjiuwen_core::memory::long_term::KvDictionary",
+        "结构体",
+        "kvdictionary结构体。"
+      ],
+      "version": "0.1.0"
+    },
+    "openjiuwen_core::memory::long_term::KvEntry": {
+      "fingerprint": "fd7120801a4a2fe1bf01712e2a5fa8c45df602e7b138478b41881577c66fc1e8",
+      "content": [
+        "memory",
+        "openjiuwen_core::memory::long_term::KvEntry",
+        "结构体",
+        "kventry结构体。"
+      ],
+      "version": "0.1.0"
+    },
+    "openjiuwen_core::memory::long_term::MemoryWriteFastPath": {
+      "fingerprint": "4970fcdf1ffcd08ffe82745ae1cd6d306efde75add9a20e2592eb998f9e84c72",
+      "content": [
+        "memory",
+        "openjiuwen_core::memory::long_term::MemoryWriteFastPath",
+        "trait",
+        "写入侧快链路插件契约。"
       ],
       "version": "0.1.0"
     },
@@ -5382,7 +5592,7 @@
       "version": "0.1.0"
     },
     "openjiuwen_core::memory::long_term::LongTermMemory": {
-      "fingerprint": "266e6846ee2efe2dddd0eef80f73338ae50fe19da8b80170279634608bc8f391",
+      "fingerprint": "8f956730ec27824e03a9ee79631817755caa17cc86a906465282012271fdf135",
       "content": [
         "memory",
         "openjiuwen_core::memory::long_term::LongTermMemory",
@@ -5672,7 +5882,7 @@
       "version": "0.1.0"
     },
     "openjiuwen_core::models::Model": {
-      "fingerprint": "41f844269ff34e14f930936fd6f7533146a44c117902a0d4397b6aba84bbc027",
+      "fingerprint": "fbc0e79475bb61fede8c506d02d5d2d84e9c627a55e43eae25a046d2c631f545",
       "content": [
         "models",
         "openjiuwen_core::models::Model",
@@ -7812,7 +8022,7 @@
       "version": "0.1.0"
     },
     "openjiuwen_core::runner::duplex_team::supersede_duplex_turn": {
-      "fingerprint": "7274da5855de5f1021cb28da2056b186cc3b209e556b8d4def1ec982a2781eb4",
+      "fingerprint": "508a09399876c0fbd1b2e2807a852ad5623a295d9dcf8b8cdcc76b9671de256e",
       "content": [
         "runner",
         "openjiuwen_core::runner::duplex_team::supersede_duplex_turn",
@@ -8212,7 +8422,7 @@
       "version": "0.1.0"
     },
     "openjiuwen_core::runner::duplex_turns::DuplexTurnRegistry": {
-      "fingerprint": "56b21a2c05cfd0dfcfe512e99786321d26b0aadfd40b91a230eef34cec189d18",
+      "fingerprint": "de28dbf5b35606ff6ece9396f804e171a94dac2d23db29550b284a70f4214a80",
       "content": [
         "runner",
         "openjiuwen_core::runner::duplex_turns::DuplexTurnRegistry",
@@ -8221,28 +8431,18 @@
       ],
       "version": "0.1.0"
     },
-    "openjiuwen_core::runner::duplex_turns::global": {
-      "fingerprint": "06c6ea62ec7bd6266af7590b9877dc2f04b4baa5397231200cf3e62e21da961e",
+    "openjiuwen_core::runner::duplex_turns::new": {
+      "fingerprint": "752cdf275ed7800e6adcaeffdad246c7ab2164d860e076badab9e9439823f024",
       "content": [
         "runner",
-        "openjiuwen_core::runner::duplex_turns::global",
+        "openjiuwen_core::runner::duplex_turns::new",
         "函数",
-        "global。"
-      ],
-      "version": "0.1.0"
-    },
-    "openjiuwen_core::runner::duplex_turns::set_event_sink": {
-      "fingerprint": "2d4f4e00bd41d68977a88abff0455584832e3a1d6867b4805a842707440acd1e",
-      "content": [
-        "runner",
-        "openjiuwen_core::runner::duplex_turns::set_event_sink",
-        "函数",
-        "设置事件sink。"
+        "构造一个新实例。"
       ],
       "version": "0.1.0"
     },
     "openjiuwen_core::runner::duplex_turns::route_late_async_result": {
-      "fingerprint": "ffa5c967b667e4937f716bc9c9b400213c542f19d8c142d9cefa0d93a2bb94a1",
+      "fingerprint": "7d9bc8f972fd20282cdcac0e9895288004a87f65d2d6ac8e0665222d840e5c86",
       "content": [
         "runner",
         "openjiuwen_core::runner::duplex_turns::route_late_async_result",
@@ -8262,7 +8462,7 @@
       "version": "0.1.0"
     },
     "openjiuwen_core::runner::duplex_turns::cancel_turn": {
-      "fingerprint": "4af097548e23b39599ad169bfeabc4ad8c5a46607850dc794eda3f16c3f4bec9",
+      "fingerprint": "887ea08202467bc8b6ce046a2d7995947075128dea8b4cede6568d5e041074ff",
       "content": [
         "runner",
         "openjiuwen_core::runner::duplex_turns::cancel_turn",
@@ -8301,6 +8501,16 @@
       ],
       "version": "0.1.0"
     },
+    "openjiuwen_core::runner::duplex_turns::note_worker_task": {
+      "fingerprint": "3e8f1fcfa8067822ebd2fca9642637c066be99c9966b71803af8ae88d492dc81",
+      "content": [
+        "runner",
+        "openjiuwen_core::runner::duplex_turns::note_worker_task",
+        "函数",
+        "noteworker任务。"
+      ],
+      "version": "0.1.0"
+    },
     "openjiuwen_core::runner::duplex_turns::sweep": {
       "fingerprint": "eb97f03191b7e479c117636b73a0911da76b22c7f903a44c3687f1d1cf2b0303",
       "content": [
@@ -8312,7 +8522,7 @@
       "version": "0.1.0"
     },
     "openjiuwen_core::runner::duplex_turn_support::supersede_duplex_turn": {
-      "fingerprint": "7274da5855de5f1021cb28da2056b186cc3b209e556b8d4def1ec982a2781eb4",
+      "fingerprint": "508a09399876c0fbd1b2e2807a852ad5623a295d9dcf8b8cdcc76b9671de256e",
       "content": [
         "runner",
         "openjiuwen_core::runner::duplex_turn_support::supersede_duplex_turn",
@@ -8322,7 +8532,7 @@
       "version": "0.1.0"
     },
     "openjiuwen_core::runner::duplex_agent_turns::SingleAgentTurnExecutor": {
-      "fingerprint": "cc82741cf443304161911bc2b33adba20a9dcb1d06355d660668602cda9d792b",
+      "fingerprint": "ae83bd019bded573525b386b507204e6d830261fb81e225706575da0903aeecb",
       "content": [
         "runner",
         "openjiuwen_core::runner::duplex_agent_turns::SingleAgentTurnExecutor",
@@ -8402,7 +8612,7 @@
       "version": "0.1.0"
     },
     "openjiuwen_core::session::Session": {
-      "fingerprint": "51cf183cc29e35284d3f39f835b90755b46e5ab0248791ec6a9aef29cd2f5719",
+      "fingerprint": "35cac4e08ce76d8803960aecdbff2b89360a430b35e9df0a0957f3ea497e2f53",
       "content": [
         "session",
         "openjiuwen_core::session::Session",
@@ -9412,7 +9622,7 @@
       "version": "0.1.0"
     },
     "openjiuwen_core::store::kv::RealRedisBackend": {
-      "fingerprint": "126167c0a94e31dcb9f904074e247df44b117fe095afc475e1c0b7d1f1093319",
+      "fingerprint": "5e22c607a6b3756523a13f17741c7b341e43fc91f4801b70160a67c7cf16892c",
       "content": [
         "store",
         "openjiuwen_core::store::kv::RealRedisBackend",
@@ -9781,6 +9991,16 @@
       ],
       "version": "0.1.0"
     },
+    "openjiuwen_core::store::RuntimePinnedEmbedding": {
+      "fingerprint": "7aa5b956afd5a8b290b7e93fe49df26e5ffab5815a34157ebde4c794cde389ef",
+      "content": [
+        "store",
+        "openjiuwen_core::store::RuntimePinnedEmbedding",
+        "结构体",
+        "[Embedding] 的归属运行时钉扎代理。"
+      ],
+      "version": "0.1.0"
+    },
     "openjiuwen_core::sys_operation::OperationMode": {
       "fingerprint": "0c8045881c87d713155dfe6e058bc0ea7fed15aca5b5594dec4934ffa3aabd01",
       "content": [
@@ -10022,7 +10242,7 @@
       "version": "0.1.0"
     },
     "openjiuwen_core::tools::create_client": {
-      "fingerprint": "3cdca7b95a70ef4cbc478cf5a1e6414950f38fd65aefa9d147259cc5fa228412",
+      "fingerprint": "d30e7a0a77f42ae346411d9bd5e3472873986f4038f098b826740dedcc7ddf87",
       "content": [
         "tools",
         "openjiuwen_core::tools::create_client",
@@ -10052,7 +10272,7 @@
       "version": "0.1.0"
     },
     "openjiuwen_core::tools::McpClient": {
-      "fingerprint": "0bf187b061629319ba1b7e13a42e01d60d0cf518e938bc7827eb3271304f3941",
+      "fingerprint": "346067ff415ecf1b9503fd7b954cbcdbe9a9fd14af53a675ea91803887331b67",
       "content": [
         "tools",
         "openjiuwen_core::tools::McpClient",
@@ -10082,7 +10302,7 @@
       "version": "0.1.0"
     },
     "openjiuwen_core::tools::McpTool": {
-      "fingerprint": "e4056017ceb90ecbef6a2e76c45a2a7fbfc618ef26393042619e067108c01ffa",
+      "fingerprint": "55bab61e61540bfb7623c4699c64c93b15137e28df25e9b1ae2c3bb52f2b9717",
       "content": [
         "tools",
         "openjiuwen_core::tools::McpTool",
@@ -10132,7 +10352,7 @@
       "version": "0.1.0"
     },
     "openjiuwen_core::tools::StdioMcpClient": {
-      "fingerprint": "290344c3e47950bed0454310f6590cd3b1123e65191e4ce0abfcdcdc632f64fd",
+      "fingerprint": "878dda90723937dfc13b577c97635c659cb60a5b810362895deb8832fdff4f51",
       "content": [
         "tools",
         "openjiuwen_core::tools::StdioMcpClient",
@@ -11082,7 +11302,7 @@
       "version": "0.1.0"
     },
     "openjiuwen_core::agents::BaseAbilityManager": {
-      "fingerprint": "e403f72fd0a28f6d4ab0945200bffea51da9b1390a02965c426e710971d46615",
+      "fingerprint": "701e471fb149bc32c068ad5792bcee771495f92760081ace445b867860b5d98e",
       "content": [
         "agents",
         "openjiuwen_core::agents::BaseAbilityManager",
