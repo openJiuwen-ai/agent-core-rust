@@ -218,6 +218,9 @@ use crate::store::message::BaseMessageStore;
 pub(crate) mod codec;
 pub(crate) mod common;
 pub(crate) mod config;
+/// K-V 规则快链路（2026-11-25 起对外开放）：词典 schema、规则抽取、
+/// 指令门控、召回融合改写与快链路 trait，供各语言绑定复用。
+pub mod fastpath;
 /// 宿主存储适配（2026-11-13 起对外开放）：跨 crate 的 FFI 消费面
 /// （`HostMemoryStorage` 契约 / `HostKvStore` / `HostMessageStore` /
 /// `with_host_storage`），供 jni-memory 桥接宿主 SQLite。
@@ -234,6 +237,8 @@ pub(crate) mod prompts;
 // `memory::graph` 组（见 `graph/mod.rs`），本组不给对外名。
 pub use common::memory_naming::parse_memtype_from_idx_name;
 pub use config::AgentMemoryConfig;
+pub use fastpath::fuse as fuse_query;
+pub use fastpath::{FastPathConfig, KvDictionary, KvEntry, MemoryWriteFastPath};
 pub use manage::mem_model::memory_unit::{MemoryType, OperationType, SupportMemoryType};
 pub use manage::update::mem_update_checker::{MemUpdateChecker, MemoryStatus};
 pub use process::extract::extract_params::{ExtractMemoryParams, MemoryOperationParams};
@@ -654,6 +659,38 @@ impl LongTermMemory {
         llm: Model,
         embedding: Option<Arc<dyn Embedding>>,
     ) -> Result<Self, BaseError> {
+        Self::with_sqlite_store_inner_with_config(
+            path,
+            llm,
+            embedding,
+            MemoryEngineConfig::default(),
+        )
+        .await
+    }
+
+    /// 带 `MemoryEngineConfig` 的 SQLite 便捷构造（快链路等引擎级配置
+    /// 的入口）；embedding 传 `None` 等价
+    /// [`LongTermMemory::with_sqlite_store_without_embedding`]。
+    ///
+    /// # Errors
+    /// 存储初始化失败或配置（含快链路词典）非法时返回错误。
+    #[cfg(feature = "store-sqlite")]
+    pub async fn with_sqlite_store_with_config(
+        path: &str,
+        llm: Model,
+        embedding: Option<Arc<dyn Embedding>>,
+        config: MemoryEngineConfig,
+    ) -> Result<Self, BaseError> {
+        Self::with_sqlite_store_inner_with_config(path, llm, embedding, config).await
+    }
+
+    #[cfg(feature = "store-sqlite")]
+    async fn with_sqlite_store_inner_with_config(
+        path: &str,
+        llm: Model,
+        embedding: Option<Arc<dyn Embedding>>,
+        config: MemoryEngineConfig,
+    ) -> Result<Self, BaseError> {
         use crate::store::db::sqlite::SqliteDbStore;
         use crate::store::index::SimpleMemoryIndex;
         use crate::store::kv::SqliteKVStore;
@@ -670,7 +707,7 @@ impl LongTermMemory {
         let mut memory = Self::new();
         memory.set_memory_index(index.clone());
         memory
-            .register_store(kv, Some(db), embedding.clone(), None)
+            .register_store_with_config(kv, Some(db), embedding.clone(), None, config)
             .await?;
         if let Some(embedding) = embedding {
             index.set_embedding_model(embedding);
@@ -935,11 +972,23 @@ impl LongTermMemory {
             ),
         );
         self.search_manager = Some(search_manager.clone());
-        self.generator = Some(Arc::new(Generator::new(
-            data_id_generator,
-            Some(search_manager),
-            self.prompt_applier.clone(),
-        )));
+        // 快链路装配：任一开关开启即按配置构造（词典缺失等配置错误
+        // 在此 fail-fast）；全关或未配置时不装配，行为与历史版本一致。
+        let fast_path: Option<Arc<dyn fastpath::MemoryWriteFastPath>> = match &config.fast_path {
+            Some(fast_path_config) if fast_path_config.enabled() => {
+                let fast_path = fastpath::KvRuleFastPath::from_config(fast_path_config)?;
+                Some(Arc::new(fast_path))
+            }
+            _ => None,
+        };
+        self.generator = Some(Arc::new(
+            Generator::new(
+                data_id_generator,
+                Some(search_manager),
+                self.prompt_applier.clone(),
+            )
+            .with_fast_path(fast_path),
+        ));
 
         // `if config.default_model_cfg and config.default_model_client_cfg`
         // (`:340-341`).
@@ -2713,6 +2762,136 @@ mod tests {
         // `if not scope_user_data: return True` (`:479-487`).
         let engine = engine().await;
         assert!(engine.delete_mem_by_scope("scope1").await.expect("delete"));
+    }
+
+    /// 快链路测试词典：一条 enum + 一条 percent，命中判定走 triggers。
+    fn fast_path_dictionary() -> fastpath::KvDictionary {
+        fastpath::KvDictionary::parse(
+            r#"{"dictionary":[
+                {"key":"氛围灯颜色","type":"enum","values":["红","蓝"],
+                 "triggers":["氛围灯颜色","红色","蓝色"]}
+            ]}"#,
+        )
+        .expect("parse fast path dictionary")
+    }
+
+    fn fast_path_engine_config() -> MemoryEngineConfig {
+        MemoryEngineConfig {
+            fast_path: Some(FastPathConfig {
+                directive_gated: true,
+                kv_write_fast_path: true,
+                memory_directives: None,
+                dictionary: Some(fast_path_dictionary()),
+            }),
+            ..MemoryEngineConfig::default()
+        }
+    }
+
+    #[tokio::test]
+    async fn fast_path_rule_extraction_stores_variables_without_model_calls() {
+        let (model, calls) = scripted_model(&["{\"has_key_information\": false}"]);
+        let mut engine = engine_with(Some(model)).await;
+        engine
+            .set_config(fast_path_engine_config())
+            .expect("set fast path config");
+
+        let result = engine
+            .add_messages_full(AddMessagesRequest {
+                messages: &[message("user", "请记住：我喜欢的氛围灯是红色")],
+                agent_config: &AgentMemoryConfig::default(),
+                user_id: "u1",
+                scope_id: "scope1",
+                session_id: "session1",
+                timestamp: None,
+                gen_mem: true,
+                gen_mem_with_history_msg_num: 0,
+            })
+            .await
+            .expect("add messages");
+
+        // 命中 → 变量落库（零模型调用，模型若被调会返回 has_key_information=false）
+        assert_eq!(
+            *calls.lock().unwrap(),
+            0,
+            "fast path must not call the model"
+        );
+        let variables = engine
+            .get_variables(VariableNames::All, "u1", "scope1")
+            .await
+            .expect("get variables");
+        assert_eq!(
+            variables.get("氛围灯颜色"),
+            Some(&Some("红".to_string())),
+            "variables={:?}",
+            variables
+        );
+        let _ = result;
+    }
+
+    #[tokio::test]
+    async fn fast_path_gate_skips_extraction_without_directive() {
+        let (model, calls) = scripted_model(&["{\"has_key_information\": true}"]);
+        let mut engine = engine_with(Some(model)).await;
+        engine
+            .set_config(fast_path_engine_config())
+            .expect("set fast path config");
+
+        engine
+            .add_messages_full(AddMessagesRequest {
+                messages: &[message("user", "今天天气怎么样")],
+                agent_config: &AgentMemoryConfig::default(),
+                user_id: "u1",
+                scope_id: "scope1",
+                session_id: "session1",
+                timestamp: None,
+                gen_mem: true,
+                gen_mem_with_history_msg_num: 0,
+            })
+            .await
+            .expect("add messages");
+
+        // 无指令 → 门控短路：既不调模型也不落库
+        assert_eq!(*calls.lock().unwrap(), 0, "gate must not call the model");
+        let variables = engine
+            .get_variables(VariableNames::All, "u1", "scope1")
+            .await
+            .expect("get variables");
+        assert!(variables.is_empty(), "variables={:?}", variables);
+    }
+
+    #[tokio::test]
+    async fn fast_path_off_falls_back_to_the_model_path() {
+        let (model, calls) = scripted_model(&[
+            "{\"has_key_information\": false, \"variables\": [], \"summary\": \"\"}",
+        ]);
+        let mut engine = engine_with(Some(model)).await;
+        // 快链路开启但词典未命中（话术域外）→ 合成"无关键信息"；
+        // 快链路关闭（仅门控开 + 有指令）→ 放行模型。这里验证后者。
+        let mut config = fast_path_engine_config();
+        if let Some(fast_path) = &mut config.fast_path {
+            fast_path.kv_write_fast_path = false;
+        }
+        engine.set_config(config).expect("set gate-only config");
+
+        engine
+            .add_messages_full(AddMessagesRequest {
+                messages: &[message("user", "请记住：我的邮箱是 a@b.com")],
+                agent_config: &AgentMemoryConfig::default(),
+                user_id: "u1",
+                scope_id: "scope1",
+                session_id: "session1",
+                timestamp: None,
+                gen_mem: true,
+                gen_mem_with_history_msg_num: 0,
+            })
+            .await
+            .expect("add messages");
+
+        // 门控放行（有指令）+ 快链路关 → 模型路径被调
+        assert!(
+            *calls.lock().unwrap() > 0,
+            "model path must run when fast path is off"
+        );
     }
 
     #[tokio::test]

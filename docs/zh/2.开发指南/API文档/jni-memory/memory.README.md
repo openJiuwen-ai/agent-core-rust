@@ -7,6 +7,7 @@ Java 门面：`com.openjiuwen.memory`。原生实现：`crates/ffi/jni-memory`�
 | 接口 | 说明 |
 | --- | --- |
 | [LongTermMemory](memory/long_term_memory.md) | 创建、写入、召回、管理与生命周期；JSON/Builder 双入口 |
+| [K-V 规则快链路](memory/long_term_memory.md#kv-规则快链路) | 写入侧规则短路（指令门控 + 词典规则抽取，零模型）与召回融合改写（`KvQueryFuser.fuse` 纯函数） |
 | [JniEmbeddingProvider](memory/long_term_memory.md#构建与后端) | 宿主 embedding 回调注册（`hostEmbedding` 的回调面，注册表随本 AAR 的 `.so` 隔离） |
 | [JniModelProvider](memory/long_term_memory.md#构建与后端) | 宿主模型客户端回调注册（`client_provider: "Custom"` 抽取模型的回调面，注册表随本 AAR 的 `.so` 隔离） |
 

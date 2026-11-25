@@ -7,6 +7,7 @@ Java facade: `com.openjiuwen.memory`. Native implementation: `crates/ffi/jni-mem
 | Interface | Description |
 | --- | --- |
 | [LongTermMemory](memory/long_term_memory.md) | Create, write, recall, manage, and lifecycle; JSON/Builder dual entry points |
+| [K-V rule fast path](memory/long_term_memory.md#kv-rule-fast-path) | Write-side rule short-circuit (directive gating + dictionary rule extraction, zero model calls) and recall query fusion (`KvQueryFuser.fuse` pure function) |
 | [JniEmbeddingProvider](memory/long_term_memory.md#construction-and-backends) | Host embedding callback registration (backs `hostEmbedding`; the registry is isolated inside this AAR's `.so`) |
 | [JniModelProvider](memory/long_term_memory.md#construction-and-backends) | Host model client callback registration (backs the `client_provider: "Custom"` extraction model; the registry is isolated inside this AAR's `.so`) |
 

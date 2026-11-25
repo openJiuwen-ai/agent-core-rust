@@ -1,0 +1,859 @@
+//! K-V 规则抽取器——话术 → 词典 key=value，不调任何模型。
+//!
+//! 移植自 BBP demo 的 `KvRuleExtractor`（PR !363），行为逐分支对齐：
+//! 命中判定（triggers / aliases 键 / enum 独占值）→ 类型化值抽取
+//! （percent / level / number / enum，单位锚定防跨域误抄）→ 值域校验
+//! 铁律（越界即弃）。输出保持词典序 + 画像优先，等价 Java 版
+//! `LinkedHashMap` 的插入序。
+//!
+//! 画像槽位（姓名/饮品/食物/居住地）v1 沿用内置正则，后续可数据化进词典。
+//! Java 正则的边界 lookahead（`(?=$|[，。…])`）在 `regex` crate 中不可用，
+//! 等价改写为排除类 `[^，。,.!！?？\s]+`：两者对健康话术（捕获段不含
+//! 分隔符）行为一致，仅「捕获起点即分隔符」的病态输入有差异。
+
+use std::sync::OnceLock;
+
+use regex::Regex;
+
+use super::dictionary::{KvDictionary, KvEntry};
+
+/// 中文数字字符表（`parse_chinese_number` 与 level 档位解析共用）。
+const CHINESE_DIGITS: &str = "零一二三四五六七八九";
+
+/// 量词特词表：口语分数/对半 → 固定百分比。
+const PERCENT_SPECIAL: [(&str, f64); 4] = [
+    ("一半", 50.0),
+    ("半成", 5.0),
+    ("三分之一", 33.0),
+    ("四分之一", 25.0),
+];
+
+/// K-V 规则快链路抽取器。无状态，全部逻辑为关联函数。
+pub struct KvRuleExtractor;
+
+impl KvRuleExtractor {
+    /// 命中的词典条目（供召回快链路打印/评测，也复用于 `extract` 内部）。
+    pub fn hit_entries<'a>(text: &str, dictionary: &'a KvDictionary) -> Vec<&'a KvEntry> {
+        let mut hits = Vec::new();
+        if text.trim().is_empty() {
+            return hits;
+        }
+        for entry in dictionary.dictionary() {
+            if hits_entry(entry, text, dictionary) {
+                hits.push(entry);
+            }
+        }
+        hits
+    }
+
+    /// 对话术执行完整规则抽取：命中条目 → 类型化值抽取 → 值域校验。
+    ///
+    /// 返回 `(key, value)` 序列，画像槽位在前、词典条目按词典序在后；
+    /// 空 = 无命中或值全部被防线拦截（调用方按「无关键信息」处理）。
+    pub fn extract(text: &str, dictionary: &KvDictionary) -> Vec<(String, String)> {
+        let mut result: Vec<(String, String)> = Vec::new();
+        if text.trim().is_empty() {
+            return result;
+        }
+        // 画像槽位优先（「我叫小明」不与车控词典冲突）
+        for (key, value) in extract_profiles(text) {
+            if !result.iter().any(|(existing, _)| existing == &key) {
+                result.push((key, value));
+            }
+        }
+        for entry in dictionary.dictionary() {
+            if !hits_entry(entry, text, dictionary) {
+                continue;
+            }
+            // 主驾位消歧：文本明确提到副驾/后排时，主驾槽位不抢值
+            //（「副驾座椅加热习惯2档」「后排孩子习惯25度」）
+            if (entry.key.starts_with("主驾") || entry.key == "空调主驾温度")
+                && (text.contains("副驾") || text.contains("后排"))
+            {
+                continue;
+            }
+            if let Some(value) = extract_value(entry, text) {
+                if !result.iter().any(|(existing, _)| existing == &entry.key) {
+                    result.push((entry.key.clone(), value));
+                }
+            }
+        }
+        result
+    }
+}
+
+// ————— 命中判定 —————
+
+/// 条目命中：triggers / aliases 键 / enum 独占值 任一出现在文本中即命中。
+/// enum 值与别名是强信号，percent/level/number 依赖触发词把守域边界。
+fn hits_entry(entry: &KvEntry, text: &str, dictionary: &KvDictionary) -> bool {
+    for trigger in &entry.triggers {
+        if text.contains(trigger.as_str()) {
+            return true;
+        }
+    }
+    for (alias, _) in &entry.aliases {
+        if text.contains(alias.as_str()) {
+            return true;
+        }
+    }
+    if entry.entry_type.as_deref() == Some("enum") {
+        // 只有独占值（仅此条目拥有）才做命中信号；多域共有值
+        //（自动/标准/开）出现在文本里不代表命中任何条目
+        for value in &entry.values {
+            if value.chars().count() >= 2
+                && text.contains(value.as_str())
+                && dictionary.enum_value_ownership(value) == 1
+            {
+                return true;
+            }
+        }
+    }
+    false
+}
+
+// ————— 值抽取 —————
+
+fn extract_value(entry: &KvEntry, text: &str) -> Option<String> {
+    match entry.entry_type.as_deref().unwrap_or("string") {
+        "percent" => extract_percent(text, entry.range_min, entry.range_max),
+        "level" => extract_level(text, entry),
+        "number" => extract_number(entry, text),
+        "enum" => extract_enum(entry, text),
+        _ => None,
+    }
+}
+
+fn regex(pattern: &str) -> Regex {
+    Regex::new(pattern).expect("rule extractor regex is a compile-time constant")
+}
+
+/// 阿拉伯百分比：`N%` / `N％`。
+fn arabic_percent() -> &'static Regex {
+    static RE: OnceLock<Regex> = OnceLock::new();
+    RE.get_or_init(|| regex(r"(\d+(?:\.\d+)?)\s*[%％]"))
+}
+
+/// 中文百分比：`百分之N`（N 可为中文数字或阿拉伯数字）。
+fn chinese_percent() -> &'static Regex {
+    static RE: OnceLock<Regex> = OnceLock::new();
+    RE.get_or_init(|| regex(r"百分之([零一二三四五六七八九十百两\d]+)"))
+}
+
+/// 成数：`N成`（×10 转百分比）。
+fn chinese_tenth() -> &'static Regex {
+    static RE: OnceLock<Regex> = OnceLock::new();
+    RE.get_or_init(|| regex(r"([一二三四五六七八九十两\d]+)成"))
+}
+
+/// 裸数字兜底（「音量我习惯40」）：条目已由触发词把守域边界，值域校验兜底。
+fn bare_number() -> &'static Regex {
+    static RE: OnceLock<Regex> = OnceLock::new();
+    RE.get_or_init(|| regex(r"(\d+(?:\.\d+)?)"))
+}
+
+fn extract_percent(text: &str, min: Option<i64>, max: Option<i64>) -> Option<String> {
+    for (word, value) in PERCENT_SPECIAL {
+        if text.contains(word) {
+            if let Some(accepted) = accept_range(value, min, max) {
+                return Some(accepted);
+            }
+        }
+    }
+    let mut candidates = percent_candidates(text);
+    if candidates.is_empty() {
+        for captures in bare_number().captures_iter(text) {
+            candidates.push(captures[1].parse::<f64>().ok()?);
+        }
+    }
+    for candidate in candidates {
+        if let Some(accepted) = accept_range(candidate, min, max) {
+            return Some(accepted);
+        }
+    }
+    None
+}
+
+/// 依优先级产出全部候选数值（% → 百分之 → N成），供值域筛选。
+fn percent_candidates(text: &str) -> Vec<f64> {
+    let mut candidates = Vec::new();
+    for captures in arabic_percent().captures_iter(text) {
+        if let Ok(value) = captures[1].parse::<f64>() {
+            candidates.push(value);
+        }
+    }
+    for captures in chinese_percent().captures_iter(text) {
+        if let Some(value) = parse_chinese_number(&captures[1]) {
+            candidates.push(value);
+        }
+    }
+    for captures in chinese_tenth().captures_iter(text) {
+        if let Some(value) = parse_chinese_number(&captures[1]) {
+            candidates.push(value * 10.0);
+        }
+    }
+    candidates
+}
+
+fn arabic_level() -> &'static Regex {
+    static RE: OnceLock<Regex> = OnceLock::new();
+    RE.get_or_init(|| regex(r"(\d+)\s*档"))
+}
+
+fn chinese_level() -> &'static Regex {
+    static RE: OnceLock<Regex> = OnceLock::new();
+    RE.get_or_init(|| regex(r"([一二三四五])\s*档"))
+}
+
+fn arabic_slot() -> &'static Regex {
+    static RE: OnceLock<Regex> = OnceLock::new();
+    RE.get_or_init(|| regex(r"(\d+)\s*号"))
+}
+
+fn extract_level(text: &str, entry: &KvEntry) -> Option<String> {
+    let (min, max) = (entry.range_min, entry.range_max);
+    // level 类型也支持 alias 归一化（「底盘习惯标准高度」的 标准→2）
+    let mut best_alias: Option<&(String, String)> = None;
+    for alias in &entry.aliases {
+        if text.contains(alias.0.as_str())
+            && best_alias.map_or(true, |best| {
+                alias.0.chars().count() > best.0.chars().count()
+            })
+        {
+            best_alias = Some(alias);
+        }
+    }
+    if let Some((_, canonical)) = best_alias {
+        let value = canonical.parse::<f64>().ok()?;
+        if let Some(accepted) = accept_range(value, min, max) {
+            return Some(accepted);
+        }
+    }
+    let mut candidates = Vec::new();
+    for captures in arabic_level().captures_iter(text) {
+        if let Ok(value) = captures[1].parse::<f64>() {
+            candidates.push(value);
+        }
+    }
+    for captures in chinese_level().captures_iter(text) {
+        // 字符位置（0-9），不是字节偏移
+        let value = CHINESE_DIGITS
+            .chars()
+            .position(|d| d == captures[1].chars().next().expect("capture is non-empty"))
+            .map(|index| index as f64)?;
+        candidates.push(value);
+    }
+    if candidates.is_empty() {
+        for captures in arabic_slot().captures_iter(text) {
+            if let Ok(value) = captures[1].parse::<f64>() {
+                candidates.push(value);
+            }
+        }
+    }
+    for candidate in candidates {
+        if let Some(accepted) = accept_range(candidate, min, max) {
+            return Some(accepted);
+        }
+    }
+    None
+}
+
+fn extract_number(entry: &KvEntry, text: &str) -> Option<String> {
+    let (min, max) = (entry.range_min, entry.range_max);
+    match entry.unit.as_deref().unwrap_or_default() {
+        "秒" => {
+            if text.contains("半分钟") {
+                return accept_range(30.0, min, max);
+            }
+            let seconds = regex(r"(\d+)\s*秒");
+            for captures in seconds.captures_iter(text) {
+                if let Ok(value) = captures[1].parse::<f64>() {
+                    if let Some(accepted) = accept_range(value, min, max) {
+                        return Some(accepted);
+                    }
+                }
+            }
+            None
+        }
+        "℃" => {
+            // 温度：N度 / N度半（含中文数字）。「度半」是独立模式：口语
+            //「二十四度半」的「半」在度后，N(半)?度 正则只能匹配「N点半」句式。
+            let half = regex(r"([零一二三四五六七八九十百\d]+)\s*度\s*半");
+            for captures in half.captures_iter(text) {
+                let Some(base) = parse_chinese_number(&captures[1]) else {
+                    continue;
+                };
+                let value = base + 0.5;
+                if is_range_expression(text, &captures[0]) {
+                    continue;
+                }
+                if let Some(accepted) = accept_range(value, min, max) {
+                    return Some(accepted);
+                }
+            }
+            // 拒「16度以下」类范围表述
+            let main = regex(r"([零一二三四五六七八九十百\d]+)(?:点|\.)?(半)?\s*度");
+            for captures in main.captures_iter(text) {
+                let Some(base) = parse_chinese_number(&captures[1]) else {
+                    continue;
+                };
+                let value = base + captures.get(2).map_or(0.0, |_| 0.5);
+                if is_range_expression(text, &captures[0]) {
+                    continue;
+                }
+                if let Some(accepted) = accept_range(value, min, max) {
+                    return Some(accepted);
+                }
+            }
+            None
+        }
+        "%" => extract_percent(text, min, max),
+        _ => None,
+    }
+}
+
+/// 值后紧跟范围/递进表述（「16度以下」「越冷越好」）→ 不是确定偏好值。
+///
+/// 对齐 Java 版实现：取匹配串**首次出现**位置的后一个字符判定
+///（与本次匹配位置可能不同，属原实现语义，原样保留）。
+fn is_range_expression(text: &str, matched: &str) -> bool {
+    match text.find(matched) {
+        Some(position) => {
+            let after = position + matched.len();
+            text[after..]
+                .chars()
+                .next()
+                .map_or(false, |c| c == '以' || c == '越')
+        }
+        None => false,
+    }
+}
+
+fn extract_enum(entry: &KvEntry, text: &str) -> Option<String> {
+    // 1. 别名归一化：最长键优先，且支持后置否定（「暖光不要」——该出现不算数）
+    let mut best_alias: Option<&(String, String)> = None;
+    for alias in &entry.aliases {
+        if find_affirmed_occurrence(text, &alias.0)
+            && best_alias.map_or(true, |best| {
+                alias.0.chars().count() > best.0.chars().count()
+            })
+        {
+            best_alias = Some(alias);
+        }
+    }
+    if let Some((_, canonical)) = best_alias {
+        return Some(canonical.clone());
+    }
+    // 2. 特例：氛围灯颜色的复合色检测（「粉紫色」≠粉/紫，「冰蓝色」=冰蓝）
+    if entry.key == "氛围灯颜色" {
+        if let Some(resolved) = resolve_compound_color(text, entry) {
+            return Some(resolved);
+        }
+        if text.contains('色') {
+            return None;
+        }
+    }
+    // 3. 枚举字面（长值优先；纯数字值跳过——「20」被任何含该数字的文本
+    //    误含是荒谬的）
+    let mut best: Option<&String> = None;
+    for value in &entry.values {
+        if is_numeric_value(value) || value.is_empty() {
+            continue;
+        }
+        // 氛围灯模式特例：值后紧跟「灯」指的是灯本体（「呼吸灯我喜欢慢」
+        // 是速度语境），不算模式
+        if entry.key == "氛围灯模式" && followed_by(text, value, '灯') {
+            continue;
+        }
+        if text.contains(value.as_str())
+            && best.map_or(true, |current| {
+                value.chars().count() > current.chars().count()
+            })
+        {
+            best = Some(value);
+        }
+    }
+    if let Some(value) = best {
+        return Some(value.clone());
+    }
+    // 4. 数值型枚举（如按摩时长 5/10/15/20）：N+unit 模式
+    let numeric_values =
+        !entry.values.is_empty() && entry.values.iter().all(|v| is_numeric_value(v));
+    if numeric_values {
+        if let Some(unit) = &entry.unit {
+            let pattern = format!(r"(\d+(?:\.\d+)?)\s*{}", regex::escape(unit));
+            if let Ok(matcher) = Regex::new(&pattern) {
+                for captures in matcher.captures_iter(text) {
+                    let candidate = trim_number(&captures[1]);
+                    if entry.values.contains(&candidate) {
+                        return Some(candidate);
+                    }
+                }
+            }
+        }
+    }
+    // 5. 时刻枚举（HH:MM，半小时粒度）：N点/N点半
+    if is_time_values(&entry.values) {
+        return extract_clock_time(text, &entry.values);
+    }
+    None
+}
+
+/// alias 的「被肯定」出现位置：出现处后面不紧跟否定词（「暖光不要」的
+///「暖光」不算）。
+fn find_affirmed_occurrence(text: &str, alias: &str) -> bool {
+    let mut search_from = 0;
+    while let Some(position) = text[search_from..].find(alias) {
+        let after = search_from + position + alias.len();
+        let tail: String = text[after..].chars().take(2).collect();
+        let negated = tail == "不要" || tail == "不用" || tail.starts_with('别');
+        if !negated {
+            return true;
+        }
+        search_from = after;
+    }
+    false
+}
+
+fn followed_by(text: &str, value: &str, follower: char) -> bool {
+    let mut search_from = 0;
+    while let Some(position) = text[search_from..].find(value) {
+        let after = search_from + position + value.len();
+        if text[after..].chars().next() == Some(follower) {
+            return true;
+        }
+        search_from = after;
+    }
+    false
+}
+
+/// 复合色消解：对文本中每个「色」字，取其前最多 4 个连续汉字，从长到短
+/// 尝试后缀是否为合法色值；若 2 字后缀由两个单字色词拼成（粉紫/蓝绿），
+/// 判定复合色冲突——整个位置拒绝（不退化到单字），防止「粉紫色」被抽
+/// 成「粉」。
+fn resolve_compound_color(text: &str, entry: &KvEntry) -> Option<String> {
+    let mut legal: Vec<&str> = entry.values.iter().map(String::as_str).collect();
+    legal.extend(entry.aliases.iter().map(|(word, _)| word.as_str()));
+    let single_colors: Vec<&str> = entry
+        .values
+        .iter()
+        .map(String::as_str)
+        .filter(|value| value.chars().count() == 1)
+        .collect();
+
+    for (color_position, _) in text.match_indices('色') {
+        // 取「色」前连续汉字（最多 4 字）
+        let mut start = color_position;
+        let mut count = 0;
+        while count < 4 && start > 0 {
+            let Some(prev) = text[..start].chars().next_back() else {
+                break;
+            };
+            if !is_hanzi(prev) {
+                break;
+            }
+            start -= prev.len_utf8();
+            count += 1;
+        }
+        let prefix = &text[start..color_position];
+        let mut compound_conflict = false;
+        let prefix_len = prefix.chars().count();
+        for len in (2..=prefix_len.min(4)).rev() {
+            let suffix: String = prefix.chars().skip(prefix_len - len).collect();
+            if legal.contains(&suffix.as_str()) {
+                return Some(suffix);
+            }
+            if len == 2 {
+                let mut chars = suffix.chars();
+                if let (Some(first), Some(second)) = (chars.next(), chars.next()) {
+                    let first = first.to_string();
+                    let second = second.to_string();
+                    if single_colors.contains(&first.as_str())
+                        && single_colors.contains(&second.as_str())
+                    {
+                        compound_conflict = true;
+                        break;
+                    }
+                }
+            }
+        }
+        if !compound_conflict && !prefix.is_empty() {
+            let last = prefix.chars().next_back().expect("prefix is non-empty");
+            let last = last.to_string();
+            if legal.contains(&last.as_str()) {
+                return Some(last);
+            }
+        }
+    }
+    None
+}
+
+fn is_hanzi(c: char) -> bool {
+    ('\u{4e00}'..='\u{9fa5}').contains(&c)
+}
+
+fn is_numeric_value(value: &str) -> bool {
+    static RE: OnceLock<Regex> = OnceLock::new();
+    RE.get_or_init(|| regex(r"^\d+(\.\d+)?$")).is_match(value)
+}
+
+fn is_time_values(values: &[String]) -> bool {
+    !values.is_empty()
+        && values.iter().all(|value| {
+            static RE: OnceLock<Regex> = OnceLock::new();
+            RE.get_or_init(|| regex(r"^\d{2}:\d{2}$")).is_match(value)
+        })
+}
+
+fn extract_clock_time(text: &str, values: &[String]) -> Option<String> {
+    let matcher = regex(r"(\d{1,2})点(半)?");
+    let mut half: Option<String> = None;
+    let mut exact: Option<String> = None;
+    for captures in matcher.captures_iter(text) {
+        let hour: u32 = captures[1].parse().ok()?;
+        let candidate = format!(
+            "{:02}:{}",
+            hour % 24,
+            if captures.get(2).is_some() {
+                "30"
+            } else {
+                "00"
+            }
+        );
+        if values.contains(&candidate) {
+            if captures.get(2).is_some() {
+                half = Some(candidate);
+            } else if exact.is_none() {
+                exact = Some(candidate);
+            }
+        }
+    }
+    half.or(exact)
+}
+
+// ————— 画像槽位（v1 内置正则，后续数据化进词典） —————
+
+/// 画像槽位 key 与其抽取正则组（每组依次尝试，首个命中即用）。
+/// 捕获段排除常见分隔符，等价 Java 版的边界 lookahead。
+fn profile_patterns() -> &'static Vec<(&'static str, Vec<Regex>)> {
+    static PATTERNS: OnceLock<Vec<(&'static str, Vec<Regex>)>> = OnceLock::new();
+    PATTERNS.get_or_init(|| {
+        const SEGMENT: &str = r"([^，。,.!！?？\s]+)";
+        vec![
+            (
+                "姓名",
+                vec![
+                    regex(&format!(r"我叫{SEGMENT}")),
+                    regex(&format!(r"名字[叫是]{SEGMENT}")),
+                    regex(&format!(r"叫我{SEGMENT}")),
+                ],
+            ),
+            (
+                "饮品",
+                vec![regex(&format!(r"(?:喜欢喝|爱喝|要喝){SEGMENT}"))],
+            ),
+            ("食物", vec![regex(&format!(r"(?:爱吃|喜欢吃){SEGMENT}"))]),
+            (
+                "居住地",
+                vec![regex(&format!(r"(?:我家在|住在|老家在){SEGMENT}"))],
+            ),
+        ]
+    })
+}
+
+fn extract_profiles(text: &str) -> Vec<(String, String)> {
+    let mut result = Vec::new();
+    for (key, patterns) in profile_patterns() {
+        for pattern in patterns {
+            if let Some(captures) = pattern.captures(text) {
+                if let Some(value) = captures.get(1) {
+                    let value = value.as_str().trim();
+                    if !value.is_empty() && value.chars().count() <= 20 {
+                        result.push(((*key).to_string(), value.to_string()));
+                        break;
+                    }
+                }
+            }
+        }
+    }
+    result
+}
+
+// ————— 数值工具 —————
+
+/// 简易中文数字解析（0-999：「二十四」→24、「十」→10、「两」→2、
+///「一百零五」→105），失败返回 `None`。
+pub(crate) fn parse_chinese_number(raw: &str) -> Option<f64> {
+    if raw.is_empty() {
+        return None;
+    }
+    if is_numeric_value(raw) {
+        return raw.parse::<f64>().ok();
+    }
+    let mut total = 0.0;
+    let mut current = 0.0;
+    let mut any = false;
+    for c in raw.chars() {
+        let digit = if c == '两' {
+            Some(2.0)
+        } else {
+            // 字符位置（0-9），不是字节偏移
+            CHINESE_DIGITS
+                .chars()
+                .position(|d| d == c)
+                .map(|index| index as f64)
+        };
+        if let Some(digit) = digit {
+            current = current * 10.0 + digit;
+            any = true;
+        } else if c == '十' {
+            current = if any && current > 0.0 { current } else { 1.0 };
+            total += current * 10.0;
+            current = 0.0;
+            any = true;
+        } else if c == '百' {
+            current = if any && current > 0.0 { current } else { 1.0 };
+            total += current * 100.0;
+            current = 0.0;
+            any = true;
+        } else {
+            return None;
+        }
+    }
+    if any {
+        Some(total + current)
+    } else {
+        None
+    }
+}
+
+/// 值域校验：合法则格式化（去尾零）返回，越界返回 `None`。
+fn accept_range(value: f64, min: Option<i64>, max: Option<i64>) -> Option<String> {
+    if let Some(min) = min {
+        if value < min as f64 {
+            return None;
+        }
+    }
+    if let Some(max) = max {
+        if value > max as f64 {
+            return None;
+        }
+    }
+    Some(trim_number(&format!("{value}")))
+}
+
+fn trim_number(value: &str) -> String {
+    if value.contains('.') {
+        value
+            .trim_end_matches('0')
+            .trim_end_matches('.')
+            .to_string()
+    } else {
+        value.to_string()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn dictionary() -> KvDictionary {
+        // 覆盖四类值域 + 画像的最小词典
+        KvDictionary::parse(
+            r#"{"version":1,
+                "profile_variables":[{"key":"姓名","type":"string"}],
+                "dictionary":[
+                    {"key":"氛围灯颜色","type":"enum",
+                     "values":["红","橙","蓝","冰蓝","紫","粉","白"],
+                     "triggers":["氛围灯颜色","灯的颜色","冰蓝","蓝色","红色","紫色","白色","粉色"],
+                     "aliases":{"暖光":"红","冷光":"冰蓝"}},
+                    {"key":"氛围灯亮度","type":"percent","range":{"min":5,"max":100},
+                     "triggers":["氛围灯亮度","灯的亮度"]},
+                    {"key":"主驾座椅加热","type":"level","range":{"min":0,"max":3},
+                     "triggers":["座椅加热","加热习惯"],
+                     "aliases":{"标准":"2","高":"3"}},
+                    {"key":"空调主驾温度","type":"number","unit":"℃",
+                     "range":{"min":16,"max":30},"triggers":["空调温度","空调习惯"]},
+                    {"key":"座椅按摩时长","type":"enum","unit":"分钟",
+                     "values":["5","10","15","20"],"triggers":["按摩时长"]}
+                ]}"#,
+        )
+        .expect("parse dictionary")
+    }
+
+    #[test]
+    fn extracts_enum_by_literal_value() {
+        let dict = dictionary();
+        let extracted = KvRuleExtractor::extract("请记住：我喜欢的氛围灯是红色", &dict);
+        assert_eq!(
+            extracted,
+            vec![("氛围灯颜色".to_string(), "红".to_string())]
+        );
+    }
+
+    #[test]
+    fn extracts_enum_by_alias_normalization() {
+        let dict = dictionary();
+        let extracted = KvRuleExtractor::extract("氛围灯我喜欢暖光", &dict);
+        assert_eq!(
+            extracted,
+            vec![("氛围灯颜色".to_string(), "红".to_string())]
+        );
+    }
+
+    #[test]
+    fn negated_alias_is_not_extracted() {
+        let dict = dictionary();
+        // 「暖光不要」的暖光不算数；无其他信号 → 不抽取
+        let extracted = KvRuleExtractor::extract("氛围灯暖光不要", &dict);
+        assert!(extracted.is_empty());
+    }
+
+    #[test]
+    fn percent_extracts_arabic_chinese_and_tenth_forms() {
+        let dict = dictionary();
+        assert_eq!(
+            KvRuleExtractor::extract("氛围灯亮度百分之二十", &dict),
+            vec![("氛围灯亮度".to_string(), "20".to_string())]
+        );
+        assert_eq!(
+            KvRuleExtractor::extract("充电到八成的说法不在此词典", &dict),
+            Vec::<(String, String)>::new()
+        );
+        // N成 ×10
+        let dict_with_tenth = KvDictionary::parse(
+            r#"{"dictionary":[{"key":"电量习惯","type":"percent","range":{"min":10,"max":100},"triggers":["电量习惯"]}]}"#,
+        )
+        .unwrap();
+        assert_eq!(
+            KvRuleExtractor::extract("电量习惯八成", &dict_with_tenth),
+            vec![("电量习惯".to_string(), "80".to_string())]
+        );
+    }
+
+    #[test]
+    fn level_extracts_arabic_chinese_and_alias() {
+        let dict = dictionary();
+        assert_eq!(
+            KvRuleExtractor::extract("座椅加热习惯2档", &dict),
+            vec![("主驾座椅加热".to_string(), "2".to_string())]
+        );
+        assert_eq!(
+            KvRuleExtractor::extract("座椅加热习惯二档", &dict),
+            vec![("主驾座椅加热".to_string(), "2".to_string())]
+        );
+        assert_eq!(
+            KvRuleExtractor::extract("座椅加热习惯高", &dict),
+            vec![("主驾座椅加热".to_string(), "3".to_string())]
+        );
+    }
+
+    #[test]
+    fn number_extracts_celsius_with_half_degree() {
+        let dict = dictionary();
+        assert_eq!(
+            KvRuleExtractor::extract("空调习惯二十四度半", &dict),
+            vec![("空调主驾温度".to_string(), "24.5".to_string())]
+        );
+        assert_eq!(
+            KvRuleExtractor::extract("空调习惯24度", &dict),
+            vec![("空调主驾温度".to_string(), "24".to_string())]
+        );
+    }
+
+    #[test]
+    fn range_expression_is_rejected_for_number() {
+        let dict = dictionary();
+        // 「16度以下」是范围表述而非确定值——但 16 本身在值域内，
+        // Java 版防线靠「以/越」紧跟判定
+        let extracted = KvRuleExtractor::extract("空调习惯16度以下都行", &dict);
+        assert!(extracted.is_empty());
+    }
+
+    #[test]
+    fn out_of_range_values_are_dropped() {
+        let dict = dictionary();
+        // 200 超出 percent 上限 100
+        let extracted = KvRuleExtractor::extract("氛围灯亮度习惯200%", &dict);
+        assert!(extracted.is_empty());
+        // 20 档超出 level 上限 3
+        let extracted = KvRuleExtractor::extract("座椅加热习惯20档", &dict);
+        assert!(extracted.is_empty());
+    }
+
+    #[test]
+    fn compound_color_is_not_degraded_to_single_color() {
+        let dict = dictionary();
+        // 「粉紫色」是复合色（粉+紫 都是单字色）→ 整体拒绝，不得抽成「粉」
+        let extracted = KvRuleExtractor::extract("氛围灯我喜欢粉紫色", &dict);
+        assert!(extracted.is_empty());
+        // 「冰蓝色」的 2 字后缀「冰蓝」是合法值
+        let extracted = KvRuleExtractor::extract("氛围灯我喜欢冰蓝色", &dict);
+        assert_eq!(
+            extracted,
+            vec![("氛围灯颜色".to_string(), "冰蓝".to_string())]
+        );
+    }
+
+    #[test]
+    fn numeric_enum_uses_unit_anchored_pattern() {
+        let dict = dictionary();
+        assert_eq!(
+            KvRuleExtractor::extract("按摩时长习惯15分钟", &dict),
+            vec![("座椅按摩时长".to_string(), "15".to_string())]
+        );
+        // 裸数字不匹配（值后必须跟单位）
+        let extracted = KvRuleExtractor::extract("按摩时长习惯15", &dict);
+        assert!(extracted.is_empty());
+    }
+
+    #[test]
+    fn profile_slots_are_extracted_first() {
+        let dict = dictionary();
+        let extracted = KvRuleExtractor::extract("我叫小明，座椅加热习惯2档", &dict);
+        assert_eq!(
+            extracted,
+            vec![
+                ("姓名".to_string(), "小明".to_string()),
+                ("主驾座椅加热".to_string(), "2".to_string()),
+            ]
+        );
+    }
+
+    #[test]
+    fn driver_seat_does_not_steal_passenger_values() {
+        let dict = dictionary();
+        // 文本提到副驾 → 主驾槽位不抢值
+        let extracted = KvRuleExtractor::extract("副驾座椅加热习惯2档", &dict);
+        assert!(extracted.is_empty());
+    }
+
+    #[test]
+    fn chinese_number_parser_covers_zero_to_999() {
+        assert_eq!(parse_chinese_number("二十四"), Some(24.0));
+        assert_eq!(parse_chinese_number("十"), Some(10.0));
+        assert_eq!(parse_chinese_number("两"), Some(2.0));
+        assert_eq!(parse_chinese_number("一百零五"), Some(105.0));
+        assert_eq!(parse_chinese_number("105"), Some(105.0));
+        assert_eq!(parse_chinese_number("abc"), None);
+        assert_eq!(parse_chinese_number(""), None);
+    }
+
+    #[test]
+    fn hit_entries_reports_matched_entries() {
+        let dict = dictionary();
+        let hits = KvRuleExtractor::hit_entries("氛围灯颜色喜欢红色", &dict);
+        assert_eq!(hits.len(), 1);
+        assert_eq!(hits[0].key, "氛围灯颜色");
+    }
+
+    #[test]
+    fn bare_number_fallback_within_range() {
+        let dict = dictionary();
+        // 「音量我习惯40」句式：条目由触发词把守，裸数字兜底
+        assert_eq!(
+            KvRuleExtractor::extract("氛围灯亮度我习惯40", &dict),
+            vec![("氛围灯亮度".to_string(), "40".to_string())]
+        );
+    }
+}

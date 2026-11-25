@@ -30,6 +30,7 @@ use serde_json::Value;
 use crate::agent_memory::{config_error, EmbeddingSettings, HostEmbeddingSettings};
 use crate::helpers::{jni_error_json, new_jstring};
 use crate::JVM_RAW;
+use openjiuwen_core::memory::long_term::FastPathConfig;
 use openjiuwen_core::store::RuntimePinnedEmbedding;
 
 /// Java 适配器接口的回调方法签名（`com.openjiuwen.memory.MemoryStorageAdapter`）。
@@ -193,13 +194,15 @@ impl HostMemoryStorage for JniHostStorage {
 /// {
 ///   "allow_create_tables": false,
 ///   "embedding": { "model_name": "...", "base_url": "...", "api_key": "...", "dimension": 1024 },
-///   "host_embedding": { "provider_id": "..." }
+///   "host_embedding": { "provider_id": "..." },
+///   "fast_path": { "directive_gated": true, "kv_write_fast_path": true, "dictionary": { ... } }
 /// }
 /// ```
 ///
 /// `embedding` 与 `host_embedding` 二选一且均可选：缺省时为纯变量/消息模式
 /// （无向量检索）；`host_embedding` 指向本 AAR `JniEmbeddingProvider` 注册的
-/// 端侧回调（与默认后端共用同一张注册表）。
+/// 端侧回调（与默认后端共用同一张注册表）。`fast_path` 为可选的 K-V
+/// 规则快链路配置（缺省不启用）。
 #[derive(serde::Deserialize)]
 pub(crate) struct HostModeOptions {
     #[serde(default)]
@@ -208,6 +211,8 @@ pub(crate) struct HostModeOptions {
     pub(crate) embedding: Option<EmbeddingSettings>,
     #[serde(default)]
     pub(crate) host_embedding: Option<HostEmbeddingSettings>,
+    #[serde(default)]
+    pub(crate) fast_path: Option<FastPathConfig>,
 }
 
 /// 构造宿主模式引擎并注册句柄。任何一个阶段失败都保证：
@@ -240,11 +245,16 @@ pub(crate) fn create_with_storage(
             .map(RuntimePinnedEmbedding::new)
             .transpose()?
             .map(|pinned| Arc::new(pinned) as Arc<dyn openjiuwen_core::store::Embedding>);
-        openjiuwen_core::memory::long_term::host_storage::with_host_storage(
+        let engine_config = openjiuwen_core::memory::long_term::MemoryEngineConfig {
+            fast_path: options.fast_path,
+            ..Default::default()
+        };
+        openjiuwen_core::memory::long_term::host_storage::with_host_storage_with_config(
             storage,
             options.allow_create_tables,
             model,
             embedding,
+            engine_config,
         )
         .await
     })?;

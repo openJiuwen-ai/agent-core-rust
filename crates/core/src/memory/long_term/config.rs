@@ -46,6 +46,8 @@ use crate::models::model_request_config::{ModelClientConfig, ModelRequestConfig}
 pub use crate::memory::long_term_memory_contract::AgentMemoryConfig;
 use crate::store::embedding::EmbeddingConfig;
 
+pub use super::fastpath::FastPathConfig;
+
 /// Python `MemoryEngineConfig` (`config/config.py:13`) — the engine-wide config
 /// `set_config` installs.
 ///
@@ -72,6 +74,10 @@ pub struct MemoryEngineConfig {
     /// `single_turn_history_summary_max_token`, default `128`, must be `> 0`.
     #[serde(default = "default_single_turn_history_summary_max_token")]
     pub single_turn_history_summary_max_token: i64,
+    /// 规则快链路配置（可选）。未提供或两个开关全关时不装配快链路，
+    /// 行为与历史版本一致。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub fast_path: Option<FastPathConfig>,
 }
 
 fn default_input_msg_max_len() -> i64 {
@@ -92,6 +98,7 @@ impl Default for MemoryEngineConfig {
             input_msg_max_len: default_input_msg_max_len(),
             crypto_key: Vec::new(),
             single_turn_history_summary_max_token: default_single_turn_history_summary_max_token(),
+            fast_path: None,
         }
     }
 }
@@ -189,6 +196,11 @@ fn config_error(config_type: &str, error_msg: String) -> BaseError {
         .with("config_type", serde_json::Value::from(config_type))
         .with("error_msg", serde_json::Value::from(error_msg))
         .build(format!("{config_type} invalid"))
+}
+
+/// 快链路配置错误（与 [`config_error`] 同通道，供 fastpath 模块使用）。
+pub(crate) fn fast_path_error(error_msg: &str) -> BaseError {
+    config_error("fast_path", error_msg.to_string())
 }
 
 #[cfg(test)]

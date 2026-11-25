@@ -25,6 +25,7 @@ mod host_embedding;
 mod host_model;
 mod host_storage;
 mod long_term_memory;
+mod query_fuser;
 
 use std::sync::atomic::AtomicPtr;
 
@@ -62,5 +63,6 @@ pub extern "system" fn JNI_OnLoad(
     host_storage::register_host_storage_methods(&mut env);
     host_embedding::register_embedding_provider_methods(&mut env);
     host_model::register_model_provider_methods(&mut env);
+    query_fuser::register_query_fuser_methods(&mut env);
     JNI_VERSION_1_6
 }

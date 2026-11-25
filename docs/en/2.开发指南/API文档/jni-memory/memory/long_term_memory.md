@@ -12,6 +12,7 @@ Entry point: `com.openjiuwen.memory.LongTermMemory`, implementing `AutoCloseable
 - `builder()` — two backends: `sqlitePath(path)` and `inMemory()` (last call wins), or `storage(adapter, options)` for the host-storage mode; `model(modelClientJson, modelRequestJson)` takes **JSON strings** (this bridge does not ship the mainline `ModelClientConfig` / `ModelRequestConfig` schema classes); `embedding(modelName, baseUrl, apiKey, dimension)` is optional and **always available** (the feature face pins `store-net`; there is no mainline profile trimming here).
 - `hostEmbedding(providerId)` — optional: uses a host-registered on-device / self-managed HTTP embedding callback; mutually exclusive with `embedding(...)` (setting both throws `IllegalArgumentException`). The callback must first be registered through this AAR's `com.openjiuwen.memory.JniEmbeddingProvider.register(providerId, dimension, callback)` — **the registry lives inside `libjiuwen_memory_jni.so`**, so registrations made with the mainline `com.openjiuwen.jni.JniEmbeddingProvider` are invisible to this bridge (dual-AAR apps register with each AAR separately; the provider id may be reused). The callback protocol matches the mainline: request `{"texts":["..."],"batch_size":null}`, success `{"embeddings":[[...],...]}`, failure `{"error":"..."}`; vector dimensions must match the registered value; the callback runs synchronously on a blocking thread — never hop to the UI thread to wait for it.
 - Host model callback `JniModelProvider.register(clientId, callback)` — optional: routes the memory extraction model to on-device / self-managed inference (e.g. on-device MNN) instead of HTTP model calls. The callback must be registered through this AAR's `com.openjiuwen.memory.JniModelProvider.register(clientId, callback)` **before** creating the `LongTermMemory` — the registry likewise lives inside `libjiuwen_memory_jni.so`, so registrations made with the mainline `com.openjiuwen.jni.JniModelProvider` are invisible to this bridge (dual-AAR apps register with each AAR separately; the client id may be reused). The model client JSON uses `"client_provider":"Custom"` + `"client_id":"<registered id>"` (`api_key` / `api_base` may be empty strings); the native side resolves by client id at creation time, so an unregistered id fails the creation immediately. The callback protocol matches the mainline: request is a `CustomModelRequest` JSON (carrying `call_id`/`model`/`messages`/`tools`/`config`/`stream`/`timeout_ms`), success returns an `AssistantMessage` JSON, failure returns `{"error":"..."}`; the callback runs synchronously on a blocking thread and may block for seconds.
+- K-V rule fast-path configuration is optional (see [K-V rule fast path](#kv-rule-fast-path) below): `builder.fastPath(fastPathJson)` (default backends) or `MemoryStorageOptions.Builder.fastPath(...)` (host-storage mode); the `fast_path` section of the `fromJson` `memoryJson` is isomorphic. Omitted means disabled — behavior is unchanged from earlier versions.
 - Runtime dependency: consumers supply `com.google.code.gson:gson:2.11.0` themselves (a locally consumed AAR carries no transitive dependencies).
 
 ## Instance methods and native operations
@@ -41,6 +42,58 @@ Entry point: `com.openjiuwen.memory.LongTermMemory`, implementing `AutoCloseable
 
 `memoryType` values and field conventions (`mem_id`/`content`/`type`/`timestamp`; search items carry `mem_info` + `score`) match the mainline — see the [mainline page](../../jni/memory/long_term_memory.md).
 
+## K-V rule fast path
+
+The write side gains a rule short-circuit layer in front of the model extraction (mechanically aligned with the mainline duplex Matcher fast path): a dictionary-rule hit completes variable persistence with zero model calls, and directive gating skips batches that carry no explicit memory instruction. The dictionary is a host-owned business data asset, never bundled in the AAR — read the JSON text from assets (or any source) and inject it through configuration; the Rust side defines only the schema and validates on load (blank/duplicate keys or malformed content fail fast at creation time).
+
+### Configuration shape
+
+The `fast_path` section (three isomorphic entry points: `builder.fastPath(...)` / the `memoryJson` top level / `MemoryStorageOptions.Builder.fastPath(...)`):
+
+```jsonc
+{
+  "directive_gated": true,           // directive gating: batch user messages without "remember" etc. skip extraction
+  "kv_write_fast_path": true,        // write fast path: after the gate passes, dictionary rule extraction (zero model)
+  "memory_directives": ["记住"],      // optional: overrides the directive word list (built-in CN/EN list by default)
+  "dictionary": {                     // the K-V dictionary (required when kv_write_fast_path is true)
+    "version": 1,
+    "profile_variables": [ ... ],     // open profile slots (name / drink / food / residence)
+    "dictionary": [                   // vehicle-preference entries: key/type/range/values/triggers/aliases
+      { "key": "氛围灯颜色", "type": "enum", "values": ["红", "蓝"],
+        "triggers": ["氛围灯颜色", "红色", "蓝色"], "aliases": { "暖光": "红" } }
+    ],
+    "fusion": {                       // optional: recall-fusion override tables (built-in L0 defaults otherwise)
+      "anchors": { "氛围灯": ["氛围灯颜色", "氛围灯模式", "氛围灯亮度"] },
+      "modifiers": { "氛围灯颜色": "色" },
+      "preference_markers": ["喜欢", "习惯"],
+      "command_verbs": ["打开", "关闭"]
+    }
+  }
+}
+```
+
+Switch matrix (aligned with the BBP demo host implementation):
+
+| `directive_gated` | `kv_write_fast_path` | Behavior |
+| --- | --- | --- |
+| false | false | fast path not installed (original model path) |
+| true | false | gating only: no directive short-circuits the skip; a present directive passes through to the model (A/B comparison) |
+| true | true | gating + dictionary rule extraction (hit persists with zero model calls; miss synthesizes "no key information" and stores nothing) |
+| false | true | no gate — rule extraction runs directly |
+
+### KvQueryFuser (recall query fusion)
+
+```java
+// com.openjiuwen.memory.KvQueryFuser — static pure function, stateless, zero model
+String fused = KvQueryFuser.fuse(query, variablesJson, dictionaryJson);
+// "打开氛围灯" + {"氛围灯颜色":"红"} → "打开红色的氛围灯"
+```
+
+- `variablesJson` — the `variables` section of the `searchMemory` result (a JSON object; values may be strings or numbers);
+- `dictionaryJson` — the same dictionary JSON text used for the engine configuration (optional `fusion` override section included);
+- three iron rules: command-only fusion (preference statements / questions / no command verb return the query unchanged); query wins on conflict (recall only fills gaps); dirty-recall guard (out-of-enum / out-of-range values are blocked);
+- fault tolerance: invalid arguments or a malformed dictionary return the **original query** (no exception — the fusion bypass never breaks the conversation).
+
 ## Parameters, errors, and lifecycle
 
 - `scopeId` must be non-blank, contain no `/`, and be at most 128 Unicode code points; `userId`, `sessionId`, `memId` must be non-blank. Retrieval counts and page sizes are in `1..1000`; pages start at 1; `threshold` must be finite.
@@ -63,7 +116,8 @@ Entry point: `com.openjiuwen.memory.LongTermMemory`, implementing `AutoCloseable
 
 ## Verification entry points
 
-- Rust parameter validation and operation dispatch: unit tests in `crates/ffi/jni-memory/src/long_term_memory.rs` / `agent_memory.rs` / `host_storage.rs` / `host_embedding.rs` / `host_model.rs` (`cargo test -p openjiuwen-memory-jni`, 28 tests).
+- Rust parameter validation and operation dispatch: unit tests in `crates/ffi/jni-memory/src/long_term_memory.rs` / `agent_memory.rs` / `host_storage.rs` / `host_embedding.rs` / `host_model.rs` / `query_fuser.rs` (`cargo test -p openjiuwen-memory-jni`, 34 tests).
+- Fast-path rules and engine wiring: unit tests in `crates/core/src/memory/long_term/fastpath/` plus the dataset regression in `crates/core/tests/memory_fastpath.rs` (200 extraction + 50 fusion eval cases + engine contracts; data assets live in `crates/core/tests/data/`).
 - Desktop JVM end-to-end smoke: write → read-back → recall → delete → in-memory → scope config → reject-after-close (9 steps, no network).
 - On-device entry: `MemoryOnlyVerificationActivity` in the demo project `Jiuwen-BBP/mock_services/memory_demo` (dual-AAR coexistence with the mainline).
 
