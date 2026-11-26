@@ -147,7 +147,7 @@ fn is_digit_char(c: char) -> bool {
 
 /// `\d+` 的贪婪匹配长度。
 fn digits_run(text: &str) -> usize {
-    text.find(|c: char| !is_digit_char(c)).unwrap_or(text.len())
+    class_run(text, is_digit_char)
 }
 
 /// `\d+(?:\.\d+)?` 的匹配长度：整数部分（≥1 位数字，前导无数字则整体不
@@ -168,8 +168,7 @@ fn decimal_number_run(text: &str) -> usize {
 
 /// `\s*` 的匹配长度（regex 的 `\s` 是 Unicode 语义，含全角空格等）。
 fn whitespace_run(text: &str) -> usize {
-    text.find(|c: char| !c.is_whitespace())
-        .unwrap_or(text.len())
+    class_run(text, char::is_whitespace)
 }
 
 /// 中文数字类谓词。三个类互不相同，须逐模式对号：百分之类含「两」，
@@ -195,6 +194,7 @@ fn is_cn_digit_temp(c: char) -> bool {
     ) || is_digit_char(c)
 }
 
+/// 字符类贪婪匹配长度（等价 `[class]+`）。
 fn class_run(text: &str, pred: impl Fn(char) -> bool) -> usize {
     text.char_indices()
         .find(|(_, c)| !pred(*c))
@@ -204,6 +204,9 @@ fn class_run(text: &str, pred: impl Fn(char) -> bool) -> usize {
 
 /// leftmost-first、非重叠地产出全部匹配（等价 `Regex::captures_iter`）：
 /// `try_at` 命中返回（整段匹配长度, 捕获值）；未命中则起点前进一个字符。
+/// 契约：`try_at` 返回的长度必须落在字符边界上（各实现的匹配长度均由
+/// 边界安全量累加，不变式由此维持）。逐起点重扫的复杂度为 O(n·m)，
+/// 适用前提是本模块的短话术输入。
 fn scan_all<T>(text: &str, mut try_at: impl FnMut(&str) -> Option<(usize, T)>) -> Vec<T> {
     let mut out = Vec::new();
     let mut pos = 0;
@@ -356,23 +359,22 @@ fn scan_number_units(text: &str, unit: &str) -> Vec<String> {
     })
 }
 
-/// `(\d{1,2})点(半)?` → (小时数字串, 是否「半」）。{1,2} 贪婪取 2 个数字
-/// **字符**、失败回退 1 个（对齐回溯偏好序；数字可为多字节的全角字符，
-/// 切点须按字符边界取，不可按字节硬切 2）。
+/// `(\d{1,2})点(半)?` → (小时数字串, 是否「半」）。贪婪取 2 个数字**字符**
+///（不足 2 个即取到 run 末端，恰覆盖 1 位情形）；「点」不在数字类内，
+/// 类收缩救不活匹配（互斥论证，见模块头），无需显式回退。数字可为多
+/// 字节的全角字符，切点须按字符边界取，不可按字节硬切。
 fn scan_clock_times(text: &str) -> Vec<(String, bool)> {
     scan_all(text, |s| {
         let run = digits_run(s);
         if run == 0 {
             return None;
         }
-        // `boundary(n)` = 第 n 个数字字符的字节位置（不足 n 个时为 run 末端）。
-        let boundary = |n: usize| s[..run].char_indices().nth(n).map_or(run, |(i, _)| i);
-        for take in [boundary(2), boundary(1)] {
-            if let Some(after_digits) = s[take..].strip_prefix('点') {
-                let has_half = after_digits.starts_with('半');
-                let len = take + '点'.len_utf8() + if has_half { '半'.len_utf8() } else { 0 };
-                return Some((len, (s[..take].to_string(), has_half)));
-            }
+        // `take` = 消耗前 2 个数字字符的字节量（不足 2 个时为 run 末端）。
+        let take = s[..run].char_indices().nth(2).map_or(run, |(i, _)| i);
+        if let Some(after_digits) = s[take..].strip_prefix('点') {
+            let has_half = after_digits.starts_with('半');
+            let len = take + '点'.len_utf8() + if has_half { '半'.len_utf8() } else { 0 };
+            return Some((len, (s[..take].to_string(), has_half)));
         }
         None
     })
@@ -388,6 +390,8 @@ fn extract_percent(text: &str, min: Option<i64>, max: Option<i64>) -> Option<Str
     }
     let mut candidates = percent_candidates(text);
     if candidates.is_empty() {
+        // 单个不可解析候选即短路整个函数：对齐旧实现的 `.ok()?` 语义
+        //（全角等无法 parse 的裸数字会杀死后续有效候选），原样保留。
         for number in scan_bare_numbers(text) {
             candidates.push(number.parse::<f64>().ok()?);
         }
@@ -703,7 +707,8 @@ fn is_numeric_value(value: &str) -> bool {
     !value.is_empty() && decimal_number_run(value) == value.len()
 }
 
-/// `^\d{2}:\d{2}$` 的全串匹配检查。
+/// `^\d{2}:\d{2}$` 的全串匹配检查。仅校验词典配置值（域内恒为 ASCII
+/// `HH:MM`），不做 Unicode 数字判定。
 fn is_hh_mm(value: &str) -> bool {
     let bytes = value.as_bytes();
     bytes.len() == 5
@@ -720,6 +725,7 @@ fn extract_clock_time(text: &str, values: &[String]) -> Option<String> {
     let mut half: Option<String> = None;
     let mut exact: Option<String> = None;
     for (hour_text, has_half) in scan_clock_times(text) {
+        // 解析失败即短路整个函数：对齐旧实现的 `.ok()?` 语义，原样保留。
         let hour: u32 = hour_text.parse().ok()?;
         let candidate = format!("{:02}:{}", hour % 24, if has_half { "30" } else { "00" });
         if values.contains(&candidate) {
@@ -741,10 +747,10 @@ fn is_segment_char(c: char) -> bool {
     !matches!(c, '，' | '。' | ',' | '.' | '!' | '！' | '?' | '？') && !c.is_whitespace()
 }
 
-/// 单个画像模式的首次匹配（leftmost）：前缀交替按声明序同位尝试；「名字」
-/// 模式须在前缀后跟 [叫是] 之一（不进捕获，对齐 `名字[叫是]`）；前缀命中后
-/// 取 SEGMENT（≥1）。未命中位置前进一个字符（对齐正则引擎起点推进）。
-fn profile_first_match(text: &str, prefixes: &[&str], name_needs_call_key: bool) -> Option<String> {
+/// 单个画像模式的首次匹配（leftmost）：前缀交替按声明序同位尝试；前缀
+/// 命中后取 SEGMENT（≥1）。未命中位置前进一个字符（对齐正则引擎起点推进）。
+/// 「名字[叫是]」模式以展开的前缀交替（名字叫/名字是）表达，语义逐点一致。
+fn profile_first_match(text: &str, prefixes: &[&str]) -> Option<String> {
     let mut pos = 0;
     while pos < text.len() {
         let s = &text[pos..];
@@ -752,19 +758,9 @@ fn profile_first_match(text: &str, prefixes: &[&str], name_needs_call_key: bool)
             let Some(after_prefix) = s.strip_prefix(prefix) else {
                 continue;
             };
-            let mut rest = after_prefix;
-            if name_needs_call_key {
-                let Some(next) = rest.chars().next() else {
-                    continue;
-                };
-                if !matches!(next, '叫' | '是') {
-                    continue;
-                }
-                rest = &rest[next.len_utf8()..];
-            }
-            let seg = class_run(rest, is_segment_char);
+            let seg = class_run(after_prefix, is_segment_char);
             if seg > 0 {
-                return Some(rest[..seg].to_string());
+                return Some(after_prefix[..seg].to_string());
             }
         }
         pos = next_char_boundary(text, pos);
@@ -776,21 +772,21 @@ fn extract_profiles(text: &str) -> Vec<(String, String)> {
     // 模式序优先：每键依次整文尝试各模式（对齐原 for-pattern 顺序），首个
     // 「命中且值合格」者生效；值不合格（空/超 20 字）换下一模式。
     const I_AM: &[&str] = &["我叫"];
-    const NAME_IS: &[&str] = &["名字"];
+    const NAME_IS: &[&str] = &["名字叫", "名字是"];
     const CALL_ME: &[&str] = &["叫我"];
     const DRINK: &[&str] = &["喜欢喝", "爱喝", "要喝"];
     const FOOD: &[&str] = &["爱吃", "喜欢吃"];
     const HOME: &[&str] = &["我家在", "住在", "老家在"];
-    let slots: [(&str, &[(&[&str], bool)]); 4] = [
-        ("姓名", &[(I_AM, false), (NAME_IS, true), (CALL_ME, false)]),
-        ("饮品", &[(DRINK, false)]),
-        ("食物", &[(FOOD, false)]),
-        ("居住地", &[(HOME, false)]),
+    let slots: [(&str, &[&[&str]]); 4] = [
+        ("姓名", &[I_AM, NAME_IS, CALL_ME]),
+        ("饮品", &[DRINK]),
+        ("食物", &[FOOD]),
+        ("居住地", &[HOME]),
     ];
     let mut result = Vec::new();
     for (key, modes) in slots {
-        'modes: for &(prefixes, name_mode) in modes {
-            if let Some(segment) = profile_first_match(text, prefixes, name_mode) {
+        'modes: for &prefixes in modes {
+            if let Some(segment) = profile_first_match(text, prefixes) {
                 let value = segment.trim();
                 if !value.is_empty() && value.chars().count() <= 20 {
                     result.push((key.to_string(), value.to_string()));
