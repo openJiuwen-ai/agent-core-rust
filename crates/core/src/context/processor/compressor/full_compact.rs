@@ -70,7 +70,9 @@ const BASE_COMPACT_PROMPT: &str = "CRITICAL: Respond with TEXT ONLY. Do NOT call
 // 通用约定：`\s*` 按 Unicode 语义（regex 的 `\s` 含全角空格等）；键字面量
 // 带引号搜索（`"content"`），与 `"my_content"` 天然区分；某次键出现处后续
 // 失配（无冒号 / 值形不符）时从其后继续找下一个出现处（对齐正则引擎
-// 按起点推进的搜索语义）。
+// 按起点推进的搜索语义）。与正则的唯一已知分歧：失配后跳过整个键字面
+// 量而非逐字符推进，`"key"key":"v"` 类**重叠出现**（失败出现的闭引号即
+// 成功出现的开引号）会漏配——正常 JSON/工具文本不会出现该畸形序列。
 // ---------------------------------------------------------------------------
 
 /// 数字字符判定：regex `\d`（Unicode Nd）的现实子集——ASCII + 全角数字。
@@ -2308,6 +2310,22 @@ mod tests {
             extract_argument_value(&parsed, args, &["file_path"]),
             "/regex/path"
         );
+    }
+
+    #[test]
+    fn first_json_string_field_handles_escapes_and_mismatched_occurrences() {
+        // 转义不闭串：`\"` 属串体（`\.` 的 `.` 含任意字符）；捕获可空。
+        assert_eq!(
+            first_json_string_field(r#"{"content":"a\"b"}"#, "content"),
+            Some(r#"a\"b"#)
+        );
+        assert_eq!(first_json_string_field(r#"{"content":""}"#, "content"), Some(""));
+        // 键出现处后续失配（无冒号）→ 从其后继续找下一处。
+        assert_eq!(
+            first_json_string_field(r#"x "content" y "content":"v"}"#, "content"),
+            Some("v")
+        );
+        assert_eq!(first_json_string_field(r#"{"other":1}"#, "content"), None);
     }
 
     #[test]
