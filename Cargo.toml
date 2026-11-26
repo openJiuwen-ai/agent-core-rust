@@ -50,10 +50,11 @@ reqwest = { version = "0.12", default-features = false, features = ["json", "str
 # `reqwest::Client` is a distinct type from 0.12's, so the client we build for
 # the A2A JSON-RPC transport must come from the same version the SDK expects.
 # Everything else in core stays on 0.12 (19 files as of 2026-11-26: llm
-# clients ×3, mcp http clients, restful_api, store-net embedding/reranker,
-# memory external/lite, skills, workflow http component, a2a discovery,
-# common::security) — 0.12 is optional behind core's `net-http` shared knife
-# (see crates/core/Cargo.toml); bumping those is a separate, larger change.
+# clients ×3, mcp http clients ×5, restful_api, store-net embedding/reranker,
+# memory external ×2 + lite embeddings, skills, workflow http component,
+# a2a discovery, common::security, plus one a2a-server test file) — 0.12 is
+# optional behind core's `net-http` shared knife (see crates/core/Cargo.toml);
+# bumping those is a separate, larger change.
 reqwest-sdk = { package = "reqwest", version = "0.13", default-features = false, features = ["json", "stream", "rustls"] }
 uuid = { version = "1", features = ["v4", "serde"] }
 thiserror = "2"
