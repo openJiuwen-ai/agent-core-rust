@@ -18,26 +18,26 @@ rustfmt --edition 2021 --config skip_children=true --check \
   crates/core/src/multi_agent/teams/hierarchical_tools/{mod,hierarchical_config,hierarchical_team}.rs \
   crates/core/src/multi_agent/teams/hierarchical_msgbus/{mod,hierarchical_config,p2p_ability_manager,supervisor_agent,hierarchical_team}.rs \
   crates/core/tests/arch_multi_agent_layers.rs \
-  crates/core/src/jiuwen-memory/compat/openjiuwen-core/src/memory.rs \
+  crates/core/src/memory.rs \
   crates/core/tests/arch_memory_layers.rs \
   crates/core/tests/arch_store_layers.rs \
   crates/core/tests/store_default_stack.rs \
-  crates/core/src/jiuwen-memory/compat/openjiuwen-core/src/memory/long_term_memory_contract.rs \
-  crates/core/src/jiuwen-memory/compat/openjiuwen-core/src/memory/memory_events.rs \
+  crates/core/src/memory/long_term_memory_contract.rs \
+  crates/core/src/memory/memory_events.rs \
   crates/core/src/workflow/components/resource/long_term_memory.rs \
-  crates/core/src/jiuwen-memory/compat/openjiuwen-core/src/memory/lite/{mod,workspace_view,config,types,conflict_types,frontmatter,internal,embeddings,manager,memory_tool_context_base,memory_tool_context,coding_memory_tool_context,memory_tool_ops,coding_memory_tool_ops,memory_tools,coding_memory_tools,testing}.rs \
-  crates/core/src/jiuwen-memory/compat/openjiuwen-core/src/memory/errors.rs \
-  crates/core/src/jiuwen-memory/compat/openjiuwen-core/src/memory/long_term/{mod,config}.rs \
-  crates/core/src/jiuwen-memory/compat/openjiuwen-core/src/memory/long_term/codec/{mod,aes_storage_codec}.rs \
-  crates/core/src/jiuwen-memory/compat/openjiuwen-core/src/memory/long_term/common/{mod,memory_naming,distributed_lock,kv_prefix_registry}.rs \
-  crates/core/src/jiuwen-memory/compat/openjiuwen-core/src/memory/long_term/manage/mod.rs \
-  crates/core/src/jiuwen-memory/compat/openjiuwen-core/src/memory/long_term/manage/index/{mod,base_memory_manager,fragment_memory_manager,summary_manager,variable_manager,write_manager}.rs \
-  crates/core/src/jiuwen-memory/compat/openjiuwen-core/src/memory/long_term/manage/search/{mod,search_manager}.rs \
-  crates/core/src/jiuwen-memory/compat/openjiuwen-core/src/memory/long_term/manage/update/{mod,mem_update_checker}.rs \
-  crates/core/src/jiuwen-memory/compat/openjiuwen-core/src/memory/long_term/manage/mem_model/{mod,memory_unit,data_id_manager,message_manager,db_model,sql_db_store,sql_message_store,user_mem_store,semantic_store,scope_user_mapping_manager,memory_meta_manager}.rs \
-  crates/core/src/jiuwen-memory/compat/openjiuwen-core/src/memory/long_term/process/mod.rs \
-  crates/core/src/jiuwen-memory/compat/openjiuwen-core/src/memory/long_term/process/extract/{mod,extract_params,memory_analyzer,long_term_memory_extractor,generation}.rs \
-  crates/core/src/jiuwen-memory/compat/openjiuwen-core/src/memory/long_term/prompts/{mod,prompt_applier}.rs \
+  crates/core/src/memory/lite/{mod,workspace_view,config,types,conflict_types,frontmatter,internal,embeddings,manager,memory_tool_context_base,memory_tool_context,coding_memory_tool_context,memory_tool_ops,coding_memory_tool_ops,memory_tools,coding_memory_tools,testing}.rs \
+  crates/core/src/memory/errors.rs \
+  crates/core/src/memory/long_term/{mod,config}.rs \
+  crates/core/src/memory/long_term/codec/{mod,aes_storage_codec}.rs \
+  crates/core/src/memory/long_term/common/{mod,memory_naming,distributed_lock,kv_prefix_registry}.rs \
+  crates/core/src/memory/long_term/manage/mod.rs \
+  crates/core/src/memory/long_term/manage/index/{mod,base_memory_manager,fragment_memory_manager,summary_manager,variable_manager,write_manager}.rs \
+  crates/core/src/memory/long_term/manage/search/{mod,search_manager}.rs \
+  crates/core/src/memory/long_term/manage/update/{mod,mem_update_checker}.rs \
+  crates/core/src/memory/long_term/manage/mem_model/{mod,memory_unit,data_id_manager,message_manager,db_model,sql_db_store,sql_message_store,user_mem_store,semantic_store,scope_user_mapping_manager,memory_meta_manager}.rs \
+  crates/core/src/memory/long_term/process/mod.rs \
+  crates/core/src/memory/long_term/process/extract/{mod,extract_params,memory_analyzer,long_term_memory_extractor,generation}.rs \
+  crates/core/src/memory/long_term/prompts/{mod,prompt_applier}.rs \
   crates/core/src/store.rs \
   crates/core/src/store/{db,embedding,index,message,reranker,vector}/mod.rs \
   crates/core/src/store/db/sqlite.rs \
@@ -46,12 +46,12 @@ rustfmt --edition 2021 --config skip_children=true --check \
   crates/core/src/store/reranker/http.rs \
   crates/core/src/store/vector/in_memory.rs \
   crates/core/src/store/testing.rs \
-  crates/core/src/jiuwen-memory/compat/openjiuwen-core/src/memory/graph/{mod,config,query_expr,result_ranking,graph_object,graph_utils,memory_graph_store,testing}.rs \
-  crates/core/src/jiuwen-memory/compat/openjiuwen-core/src/memory/graph/extraction/{mod,custom_types,base,entity_type_definition,extraction_models,extraction_prompts,parse_response}.rs \
-  crates/core/src/jiuwen-memory/compat/openjiuwen-core/src/memory/graph/graph_memory/{base,mod,parse_llm_response,postprocess_graph_objects,states,utils,validate_input}.rs \
-  crates/core/src/jiuwen-memory/compat/openjiuwen-core/src/memory/graph/extraction/prompts/{mod,manager,entity_extraction_base,entity_extraction_cn,entity_extraction_en}.rs \
-  crates/core/src/jiuwen-memory/compat/openjiuwen-core/src/memory/dreaming/{mod,orchestrator}.rs \
-  crates/core/src/jiuwen-memory/compat/openjiuwen-core/src/memory/external/{mod,provider,openjiuwen_memory_provider,mem0_client,mem0_provider}.rs \
+  crates/core/src/memory/graph/{mod,config,query_expr,result_ranking,graph_object,graph_utils,memory_graph_store,testing}.rs \
+  crates/core/src/memory/graph/extraction/{mod,custom_types,base,entity_type_definition,extraction_models,extraction_prompts,parse_response}.rs \
+  crates/core/src/memory/graph/graph_memory/{base,mod,parse_llm_response,postprocess_graph_objects,states,utils,validate_input}.rs \
+  crates/core/src/memory/graph/extraction/prompts/{mod,manager,entity_extraction_base,entity_extraction_cn,entity_extraction_en}.rs \
+  crates/core/src/memory/dreaming/{mod,orchestrator}.rs \
+  crates/core/src/memory/external/{mod,provider,openjiuwen_memory_provider,mem0_client,mem0_provider}.rs \
   crates/core/src/models/{model,model_clients/client}.rs \
   crates/core/src/tools/tool_card.rs \
   crates/harness/src/{lib,factory,schema}.rs \
@@ -63,4 +63,3 @@ rustfmt --edition 2021 --config skip_children=true --check \
   crates/harness/src/testing/mod.rs \
   crates/harness/tests/contracts/{assembly,react_runtime,memory_sources}.rs \
   crates/harness/examples/durable_react.rs
-

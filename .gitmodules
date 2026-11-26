@@ -1,5 +1,0 @@
-[submodule "crates/core/src/jiuwen-memory"]
-	path = crates/core/src/jiuwen-memory
-	url = https://gitcode.com/jiuwen_device/jiuwen-memory.git
-	branch = feat/migrate-openjiuwen-core-memory
-
