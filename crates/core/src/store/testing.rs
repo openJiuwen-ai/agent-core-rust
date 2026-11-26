@@ -36,6 +36,10 @@
 //! |---|---|---|
 //! | [`SqliteDbStore`] | [`super::db::sqlite`] | Z01 |
 //! | [`InMemoryVectorStore`] | [`super::vector::in_memory`] | Z02 |
+//! | [`InMemoryMessageStore`] | 就地（store 门面 re-export） | 2026-11-26 AAR 瘦身 |
+//!
+//! `InMemoryMessageStore` 的转正不搬家：message 面没有进程内兄弟后端文件，
+//! 且它与 testing 双重身份共用一份实现（进程生命周期语义 = 既有替身）。
 //!
 //! # Faithfulness
 //!
@@ -500,6 +504,10 @@ struct StoredMessage {
 }
 
 /// An in-memory [`BaseMessageStore`].
+///
+/// 2026-11-26 起转正为 message 面的**进程内默认后端**（store 门面
+/// re-export，见 store.rs）；memory AAR 的 in_memory 模式用它顶替内存
+/// SQLite——进程生命周期语义一致。下列 divergence 相对 SQL 后端保留。
 ///
 /// # Divergences
 ///
