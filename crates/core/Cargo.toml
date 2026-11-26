@@ -263,7 +263,8 @@ plugin = ["dep:libloading"]
 # `common/security` 的 3 个 ClientBuilder 函数（本刀门控）与
 # `a2a/client/discovery` 的 well-known 解析器（折叠进 a2a_remote，同
 # graph 折叠进 workflow 的先例）。`full` 闭包经 models-openai 覆盖；
-# L0 经 models-openai 带入（L0 的 models/tools 本就走 HTTPS，行为不变）。
+# L0 经 models-openai 带入（L0 的 models-openai 走 HTTPS，行为与
+# optional 化前的「无条件依赖」一致）。
 # **单独选中本刀合法**（security 函数与测试可独立编译）。
 net-http = ["dep:reqwest"]
 session = []
