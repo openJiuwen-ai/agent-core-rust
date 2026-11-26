@@ -68,7 +68,12 @@ async-stream = "0.3"
 # 两个 ffi crate 以同一算法哈希 openjiuwen-core 源码，sha2 仅作 build-dependency。
 sha2 = "0.10"
 log = "0.4"
-env_logger = "0.11"
+# default-features off：env_logger 0.11 的 default 含 "regex"（经 env_filter
+# 传递），关掉后 RUST_LOG 的 /regex/ 形式过滤器不可用（本仓与 demo 均未
+# 使用；普通 level/target 过滤不受影响）。这是 regex 从全档位依赖图出图
+# 的传递路径收口之一（另一处为 core 的 regex 直接依赖 optional 化）。
+# auto-color + humantime 保留，日志格式与现状一致。
+env_logger = { version = "0.11", default-features = false, features = ["auto-color", "humantime"] }
 pyo3 = { version = "0.20", features = ["extension-module"] }
 pyo3-asyncio = { version = "0.20", features = ["tokio-runtime"] }
 lazy_static = "1"
