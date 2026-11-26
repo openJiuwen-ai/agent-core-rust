@@ -16,8 +16,13 @@
 //! `crypto_key` validation (`memory/long_term/config.rs`) and its
 //! `AesStorageCodec` both need it, and upstream keeps the two in the same
 //! `common.security` package, so the port keeps them in the same module.
+//!
+//! reqwest 依赖随 `net-http` 刀（2026-11-26 optional 化）：仅三个返回
+//! `ClientBuilder` 的函数受门控；`AES_KEY_LENGTH` / `SslConfig` /
+//! `get_ssl_config` / `validate_cert_path` 不含 reqwest 类型，恒在。
 
 use crate::common::exception::{build_error, build_error_with_cause, BaseError, StatusCode};
+#[cfg(feature = "net-http")]
 use reqwest::{Certificate, ClientBuilder};
 use std::path::PathBuf;
 
@@ -42,6 +47,7 @@ pub struct SslConfig {
 /// - cert path must resolve inside `SAFE_CERT_DIR`
 /// - cert file size in `(0, 1MB]`
 /// - TLS 1.2 minimum (rustls default)
+#[cfg(feature = "net-http")]
 pub fn create_strict_ssl_context(ssl_cert_path: Option<&str>) -> Result<ClientBuilder, BaseError> {
     let mut builder = ClientBuilder::new().use_rustls_tls();
 
@@ -129,6 +135,7 @@ pub fn validate_cert_path(cert_path: &str) -> Result<PathBuf, BaseError> {
 
 /// Create an insecure TLS client builder that trusts every certificate.
 /// Mirrors Java `createInsecureSslContext`. For explicit `verify=false` only.
+#[cfg(feature = "net-http")]
 pub fn create_insecure_ssl_context() -> Result<ClientBuilder, BaseError> {
     Ok(ClientBuilder::new()
         .use_rustls_tls()
@@ -138,6 +145,7 @@ pub fn create_insecure_ssl_context() -> Result<ClientBuilder, BaseError> {
 /// Configure SSL on a client builder for the given HTTPS target URL.
 /// Mirrors Java `configureHttpClientSsl`. No-op for non-HTTPS URLs.
 /// Returns the (moved) builder with TLS settings applied.
+#[cfg(feature = "net-http")]
 pub fn configure_http_client_ssl(
     mut builder: ClientBuilder,
     target_url: &str,
@@ -232,7 +240,7 @@ fn read_env_or_property(key: &str) -> Option<String> {
     }
 }
 
-#[cfg(test)]
+#[cfg(all(test, feature = "net-http"))]
 mod tests {
     use super::*;
 
@@ -343,7 +351,7 @@ mod tests {
 ///
 /// 原位于 `src/tests/rust/tests/migrate/common/security.rs`；2026-10-11（C01 门面收窄）
 /// `common::security` 转 `pub(crate)` 后按既定口径内迁至本模块。
-#[cfg(test)]
+#[cfg(all(test, feature = "net-http"))]
 mod migrate_tests {
     use super::*;
 
