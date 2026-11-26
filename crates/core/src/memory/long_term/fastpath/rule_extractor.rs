@@ -137,15 +137,26 @@ fn next_char_boundary(text: &str, pos: usize) -> usize {
         .unwrap_or(text.len())
 }
 
-/// `\d+` 的贪婪匹配长度。
-fn digits_run(text: &str) -> usize {
-    text.find(|c: char| !c.is_ascii_digit())
-        .unwrap_or(text.len())
+/// 数字字符判定：regex `\d`（Unicode Nd）的现实子集——ASCII 数字 + 全角
+/// 数字 `０-９`（中文输入法产物）。其余 Nd 文字（天城文等）在本产品输入域
+/// 不出现；旧实现对它们的「可匹配但 f64 解析必败」本就是退化路径，此处
+/// 收窄为不匹配（该类输入两版最终都不产出候选，行为仍一致）。
+fn is_digit_char(c: char) -> bool {
+    c.is_ascii_digit() || ('０'..='９').contains(&c)
 }
 
-/// `\d+(?:\.\d+)?` 的匹配长度：整数部分；后随 `.` 且 `.` 后有数字时并入小数。
+/// `\d+` 的贪婪匹配长度。
+fn digits_run(text: &str) -> usize {
+    text.find(|c: char| !is_digit_char(c)).unwrap_or(text.len())
+}
+
+/// `\d+(?:\.\d+)?` 的匹配长度：整数部分（≥1 位数字，前导无数字则整体不
+/// 匹配）；后随 `.` 且 `.` 后有数字时并入小数。
 fn decimal_number_run(text: &str) -> usize {
     let int_len = digits_run(text);
+    if int_len == 0 {
+        return 0;
+    }
     if let Some(rest) = text[int_len..].strip_prefix('.') {
         let frac_len = digits_run(rest);
         if frac_len > 0 {
@@ -167,21 +178,21 @@ fn is_cn_digit_percent(c: char) -> bool {
     matches!(
         c,
         '零' | '一' | '二' | '三' | '四' | '五' | '六' | '七' | '八' | '九' | '十' | '百' | '两'
-    ) || c.is_ascii_digit()
+    ) || is_digit_char(c)
 }
 
 fn is_cn_digit_tenth(c: char) -> bool {
     matches!(
         c,
         '一' | '二' | '三' | '四' | '五' | '六' | '七' | '八' | '九' | '十' | '两'
-    ) || c.is_ascii_digit()
+    ) || is_digit_char(c)
 }
 
 fn is_cn_digit_temp(c: char) -> bool {
     matches!(
         c,
         '零' | '一' | '二' | '三' | '四' | '五' | '六' | '七' | '八' | '九' | '十' | '百'
-    ) || c.is_ascii_digit()
+    ) || is_digit_char(c)
 }
 
 fn class_run(text: &str, pred: impl Fn(char) -> bool) -> usize {
@@ -345,18 +356,18 @@ fn scan_number_units(text: &str, unit: &str) -> Vec<String> {
     })
 }
 
-/// `(\d{1,2})点(半)?` → (小时数字串, 是否「半」）。{1,2} 贪婪取 2 位、
-/// 失败回退 1 位（对齐回溯偏好序）。
+/// `(\d{1,2})点(半)?` → (小时数字串, 是否「半」）。{1,2} 贪婪取 2 个数字
+/// **字符**、失败回退 1 个（对齐回溯偏好序；数字可为多字节的全角字符，
+/// 切点须按字符边界取，不可按字节硬切 2）。
 fn scan_clock_times(text: &str) -> Vec<(String, bool)> {
     scan_all(text, |s| {
         let run = digits_run(s);
         if run == 0 {
             return None;
         }
-        for take in [2usize, 1] {
-            if take > run {
-                continue;
-            }
+        // `boundary(n)` = 第 n 个数字字符的字节位置（不足 n 个时为 run 末端）。
+        let boundary = |n: usize| s[..run].char_indices().nth(n).map_or(run, |(i, _)| i);
+        for take in [boundary(2), boundary(1)] {
             if let Some(after_digits) = s[take..].strip_prefix('点') {
                 let has_half = after_digits.starts_with('半');
                 let len = take + '点'.len_utf8() + if has_half { '半'.len_utf8() } else { 0 };
@@ -1067,5 +1078,26 @@ mod tests {
             KvRuleExtractor::extract("氛围灯亮度我习惯40", &dict),
             vec![("氛围灯亮度".to_string(), "40".to_string())]
         );
+    }
+
+    #[test]
+    fn degenerate_numeric_inputs_stay_equivalent() {
+        let dict = dictionary();
+        // 前导无数字的小数：`\d+` 要求至少 1 位数字，起点推进到数字处才命中
+        //（等价旧正则行为，钉住 decimal_number_run 的前导判定）。
+        assert_eq!(
+            KvRuleExtractor::extract("氛围灯亮度.5%", &dict),
+            vec![("氛围灯亮度".to_string(), "5".to_string())]
+        );
+        // 全角+ASCII 混排数字：混排捕获串无法解析为数值，整条抽取放弃
+        //（等价旧实现的 `.ok()?` 短路语义）。
+        assert!(KvRuleExtractor::extract("氛围灯亮度２5%", &dict).is_empty());
+        // 全角数字进 N点 通道：解析必败 → 无产出（等价旧 `.ok()?` 短路）。
+        let clock_dict = KvDictionary::parse(
+            r#"{"dictionary":[{"key":"闹钟时间","type":"enum",
+                 "values":["08:00","08:30"],"triggers":["闹钟时间"]}]}"#,
+        )
+        .unwrap();
+        assert!(KvRuleExtractor::extract("闹钟时间习惯８点", &clock_dict).is_empty());
     }
 }
