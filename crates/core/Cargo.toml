@@ -29,14 +29,21 @@ serde_json = { workspace = true }
 tokio = { workspace = true }
 # CancellationToken —— pregel 节点任务的协作式取消（见 workspace 表注释）。
 tokio-util = { workspace = true }
-reqwest = { workspace = true }
+# 0.12 线：**随 `net-http` 共享刀 optional 化（2026-11-26 AAR 瘦身）**——
+# 全 crate 真实使用点 19 文件，其中 17 个在带 `net-http` 的刀门控模块内
+# （models 三 provider / tools rest+mcp / store-net 两后端 / memory external+lite
+# / skills / workflow）；恒在底座唯二触点（`common/security` 的 3 个
+# ClientBuilder 函数、`a2a/client/discovery` 的 well-known 解析器）按
+# `net-http` / `a2a_remote` 门控。纯快链路窄面（如 memory AAR 两刀）出图，
+# 省约 900KB .text（reqwest+hyper+rustls+ring 栈）。
+reqwest = { workspace = true, optional = true }
 # 0.13, alias — only extension::a2a::http uses it (SDK-facing client). See the
 # workspace manifest for why the two versions coexist.
 # **随 `a2a_client` / `tools-mcp` 两刀 optional 化（P7b）**：全 crate 真实使用点恰
 # 两处——`a2a/client/http/a2a_http_clients.rs`（随 `a2a_client`）与
 # `tools/mcp/client/mcp_transport_http_client_support.rs`（随 `tools-mcp`）；
-# 两刀皆不带 `reqwest-sdk` 的档位（L0）即出图。**注意 0.12 那份 `reqwest` 是另一条
-# 线**（core 直接依赖，L0 恒在），两版本互不干扰（§4.6 v4 更正 / 修订十二）。
+# 两刀皆不带 `reqwest-sdk` 的档位（L0）即出图。两版本互不干扰
+# （§4.6 v4 更正 / 修订十二）。
 reqwest-sdk = { workspace = true, optional = true }
 uuid = { workspace = true }
 indexmap = { workspace = true }
@@ -247,23 +254,37 @@ memory = ["memory-core", "memory-longterm", "memory-graph", "memory-lite", "memo
 # 合并后新增，先前的依赖记录尚未反映）。该文件随本刀门控——插件的
 # 语义就是「宿主能加载动态库」，没有 plugin 的档位不该有插件型 memory provider。
 plugin = ["dep:libloading"]
+# net-http：**出站 HTTP(S) 客户端基座**（reqwest 0.12 + rustls）。共享刀
+# （「隐含刀」模式：消费方 ≥2 ⇒ 给名收敛 any(feature)，见 §3.1 注④）——
+# 十个刀的源码真实使用 reqwest：models-openai / models-inference-affinity /
+# tools-rest / tools-mcp / store-net / memory-external / memory-lite / skills /
+# workflow / a2a_remote（它们各自模块内的使用文件随刀编译，无需逐文件 cfg；
+# models-dashscope 经 models-openai 传递）。恒在底座唯二触点：
+# `common/security` 的 3 个 ClientBuilder 函数（本刀门控）与
+# `a2a/client/discovery` 的 well-known 解析器（折叠进 a2a_remote，同
+# graph 折叠进 workflow 的先例）。`full` 闭包经 models-openai 覆盖；
+# L0 经 models-openai 带入（L0 的 models/tools 本就走 HTTPS，行为不变）。
+# **单独选中本刀合法**（security 函数与测试可独立编译）。
+net-http = ["dep:reqwest"]
 session = []
 # context 的闭包（§3.1）里 `session` 之外的项都在底座（`store::checkpoint` 面、
 # `sys_operation`、`tools`/`models` 的 `*-core`）⇒ 只需显式带 `session`。
 context = ["session"]
 # skills：第 1 层知识/资产面（`src/skills/`，`SKILL.md` 注册表 + GitHub 拉取 +
-# 提示词文本）。一级刀，无二级刀，闭包为空——crate 内只依赖恒在的 `common`。
-# 不进 L0/L1；由 `full` 带入，因此只在 L2（`l2 = ["full"]`）与默认档启用。
+# 提示词文本）。一级刀，无二级刀。GitHub 拉取（`remote_skill_util.rs`）走
+# reqwest ⇒ 带 `net-http`；不进 L0/L1；由 `full` 带入，因此只在 L2
+# （`l2 = ["full"]`）与默认档启用。
 # `react_agent` / `multi_agent` 不闭包本刀：关刀时 `BaseAgent` 的注册方法、
 # ReAct 的 `SkillUtil` 字段和 supervisor 转发一并出图。
-skills = []
+skills = ["net-http"]
 # workflow 的 `graph` 是折叠（无名字，随本刀 cfg）；`react_agent` 一项按 §3 的
 # **组件级豁免**只对 `workflow/components/` 成立（P6 已复核：实测 `crate::workflow`
 # 内对 `react_agent` / `agent_base` 的命名全在 `components/` 下，engine / 门面 / base / config
 # 零命名 —— 断言八同口径）。`pest`/`pest_derive` 随本刀 optional（唯一消费点
 # `components/condition/expression.rs`）；`dep:regex` 同理（llm 组件的意图
-# 识别与占位符替换，见 dependencies 段 regex 注释）。
-workflow = ["react_agent", "dep:pest", "dep:pest_derive", "dep:regex"]
+# 识别与占位符替换，见 dependencies 段 regex 注释）；`net-http` 为
+# `components/tool/http/http_request_component.rs` 的 HTTP 调用。
+workflow = ["react_agent", "dep:pest", "dep:pest_derive", "dep:regex", "net-http"]
 # 独立 ReAct 只带入执行和资源管理基础能力；Controller 适配器需另开 controller。
 react_agent = ["operator", "global_resource_registry"]
 controller_agent = ["controller"]
@@ -294,7 +315,9 @@ duplex_agent = ["duplex_local", "a2a_remote"]
 # 消费方（§2 规则二，2026-10-28 扩展）：`duplex_agent`（闭包透传）与
 # `react_agent` 组合场景（`--features react_agent,a2a_remote`，架构评审结论
 # §7.3 先行）。硬闭包 `a2a_client`：A2A 半边源码直接消费 `LfA2aClient`（SDK）。
-a2a_remote = ["a2a_client"]
+# `net-http`：attach 的 well-known 卡片拉取经 `a2a/client/discovery`（恒在
+# 模块内唯二的 reqwest 触点之一，消费方只 1 刀 ⇒ 折叠进本刀）。
+a2a_remote = ["a2a_client", "net-http"]
 # runner 是聚合入口，**逐段 cfg**（§4.1/§4.2/§3.1）：team 面
 # （`runner/resource.rs`、`runner/runner.rs` 的 `BaseTeam`/`TeamRuntime` 一族）随
 # `multi_agent`（P5 落）；mcp 面随 `tools-mcp`（P3 已落）；mq 面按 §8-12 随 `runner` 自持
@@ -349,10 +372,11 @@ multi_agent_bridge = []
 # 整块 + 它的 HTTP 错误分类助手）。
 models-core = []
 # 命名注意：注册名 `"DashScope"`（文本 chat）随 `models-openai`；`models-dashscope`
-# 只管多模态客户端 🡒 `DashScopeMultimodalFactory`。
-models-openai = ["models-core"]
+# 只管多模态客户端 🡒 `DashScopeMultimodalFactory`。`net-http`：openai_client /
+# inference_affinity_client 的 HTTP 调用（dashscope 经 openai 传递）。
+models-openai = ["models-core", "net-http"]
 models-dashscope = ["models-core", "models-openai"]  # chat 委托 OpenAIModelClient
-models-inference-affinity = ["models-core"]
+models-inference-affinity = ["models-core", "net-http"]
 models-custom = ["models-core"]
 # tools 组（§3.2；§4.3 的钩子拆分已落——`Tool` 的两个 mcp 钩子随 `tools-mcp` 门控）
 # 注：`tools-skill` 不建。技能是一级刀 `skills`（无二级刀），源码在 `src/skills/`，
@@ -364,11 +388,13 @@ tools-local = ["tools-core"]
 # tools-mcp：`tools/mcp/**` 整块 + `tools.rs` 的 mcp 门面项 + `Tool` 的两个 mcp 钩子
 # （§4.3 走方案②）+ `runner/resource.rs` 的 MCP 注册面（§4.2）。`rmcp` 随本刀。
 # `reqwest-sdk`（0.13）同带（P7b）：`tools/mcp/client/mcp_transport_http_client_support.rs`
-# 是它在 crate 内的第二个落点（另一个随 `a2a_client`）。
-tools-mcp = ["tools-core", "dep:rmcp", "dep:reqwest-sdk"]
+# 是它在 crate 内的第二个落点（另一个随 `a2a_client`）。`net-http`：mcp 的
+# openapi/streamable 客户端与 0.12 的动态认证定制器。
+tools-mcp = ["tools-core", "dep:rmcp", "dep:reqwest-sdk", "net-http"]
 # tools-rest：`tools/service_api/**`（RestfulApi / RestfulApiCard / parser）。crate 内
 # 零生产消费方，`Tool::is_restful_api` 这个 bool 开关留在 `tools-core`。
-tools-rest = ["tools-core"]
+# `net-http`：`restful_api.rs` 的 HTTP 调用。
+tools-rest = ["tools-core", "net-http"]
 # store 组（§3.2 双轴：面 × 后端）
 store-core = []
 store-inmemory = ["store-core"]
@@ -379,9 +405,9 @@ store-sqlite = ["store-core", "dep:rusqlite"]
 # `store-core` 的面（`InProcessRedisClient` 与 `StoreError` 转换都用）。
 store-redis = ["store-core", "dep:redis"]
 # store-net：两个 HTTP 型后端（`embedding/openai_compatible.rs`、
-# `reranker/http.rs`，§3.2；P6 落）。`reqwest` 不随本刀 optional——
-# 它在 L0 恒在（`models`/`tools` 都走 HTTPS，§4.6 v3 更正）。
-store-net = ["store-core"]
+# `reranker/http.rs`，§3.2；P6 落）。`net-http`：两后端的 HTTP 客户端
+# （reqwest 原「L0 恒在」口径已随 net-http 刀改写，见 net-http 行注释）。
+store-net = ["store-core", "net-http"]
 # memory 组（§3.2；组内依赖是 §3.3 的样例边）
 memory-core = []
 memory-longterm = ["memory-core"]
@@ -389,9 +415,11 @@ memory-longterm = ["memory-core"]
 memory-graph = ["memory-core", "dep:regex"]
 # memory-lite 另带 `dep:rusqlite`：`lite/manager.rs` 是 rusqlite 的**独立**生产
 # 落点（自建 sqlite 索引，不经 `store` 面）。不带它则本刀单独选中时缺 rusqlite。
-# `dep:regex`：lite 的 `\w+` 分词与日记文件名判定。
-memory-lite = ["memory-core", "memory-longterm", "dep:rusqlite", "dep:regex"]  # coding_memory_tool_ops.rs:66 真取 long_term
-memory-external = ["memory-core"]
+# `dep:regex`：lite 的 `\w+` 分词与日记文件名判定；`net-http`：lite 的
+# `embeddings.rs`（HTTP embedding 通道）。
+memory-lite = ["memory-core", "memory-longterm", "dep:rusqlite", "dep:regex", "net-http"]  # coding_memory_tool_ops.rs:66 真取 long_term
+# `net-http`：`mem0_client.rs` / `http_provider.rs` 的 HTTP 客户端。
+memory-external = ["memory-core", "net-http"]
 memory-external-openjiuwen = ["memory-external", "memory-longterm"]
 memory-dreaming = ["memory-core"]
 
