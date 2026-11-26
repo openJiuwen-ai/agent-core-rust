@@ -41,6 +41,7 @@ const EXTENSION_KEY: &str = "durable-test:steps";
 struct ModelState {
     seen: Mutex<Vec<Vec<BaseMessage>>>,
     block_first: bool,
+    reasoning_chunks: usize,
     entered: Notify,
     release: Notify,
 }
@@ -81,12 +82,18 @@ impl BaseModelClient for TestModel {
     ) -> Pin<Box<dyn Stream<Item = Result<AssistantMessageChunk, BaseError>> + Send>> {
         let state = self.0.clone();
         let messages = messages.to_vec();
-        Box::pin(futures::stream::once(async move {
+        use futures::StreamExt;
+        let reasoning = futures::stream::iter((0..state.reasoning_chunks).map(|_| {
+            let mut chunk = AssistantMessageChunk::empty();
+            chunk.reasoning_content = Some("x".into());
+            Ok(chunk)
+        }));
+        Box::pin(reasoning.chain(futures::stream::once(async move {
             let response = state.reply(messages).await;
             let mut chunk = AssistantMessageChunk::empty();
             chunk.content = response.content.as_str().map(str::to_owned);
             Ok(chunk)
-        }))
+        })))
     }
 }
 
@@ -295,6 +302,32 @@ fn assert_transient_messages_are_request_only(model: &ModelState, snapshot: &Exe
                 .as_ref()
                 .and_then(|metadata| metadata.get("rail_transient"))
                 != Some(&json!(true))
+    }));
+}
+
+#[tokio::test]
+async fn long_durable_stream_delivers_text_after_reasoning() {
+    let context = context();
+    let runtime = runtime(
+        context.clone(),
+        Arc::new(InMemorySessionStore::default()),
+        Arc::new(ModelState {
+            reasoning_chunks: 1_100,
+            ..Default::default()
+        }),
+        Arc::new(Observations::default()),
+        true,
+    );
+    let snapshot = tokio::time::timeout(
+        std::time::Duration::from_secs(5),
+        runtime.start(context.identity, json!({"query":"original"})),
+    )
+    .await
+    .expect("reasoning frames must not block the durable stream")
+    .unwrap();
+    assert_eq!(snapshot.state, RunState::Completed);
+    assert!(snapshot.outbox.iter().any(|event| {
+        event.kind == "model_delta" && event.payload["text"] == "candidate"
     }));
 }
 

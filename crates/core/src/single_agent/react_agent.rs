@@ -1079,6 +1079,10 @@ impl ReActAgent {
                 Some(&snapshot.identity.session_id),
                 Some(&snapshot.identity.agent_id),
             );
+            // Durable runs publish text through the sink below. This private
+            // session has no stream reader, so close its bounded channel before
+            // the model can block on delivery of reasoning or output frames.
+            drop(session.take_stream_rx());
             Self::railed_model_stream_call(
                 &mut ctx,
                 llm,
