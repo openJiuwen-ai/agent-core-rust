@@ -94,12 +94,14 @@ redis = { workspace = true, optional = true }
 # chrono: DateTime for A2A Task.status.timestamp (mirrors the a2a crate's own
 # use). Used by task_store tests to exercise the sort-by-timestamp path.
 chrono = { workspace = true }
-# Request F (core-rust-sink 1.9): regex + base64 for JsonOutputParser /
-# MarkdownOutputParser (regex) and DashScope speech audio_data base64
-# encoding (base64). Both were previously transitive-only (via env_filter
-# and reqwest respectively); declared directly so the llm parsers + the
-# DashScope multimodal client have a stable, non-transitive dependency.
-regex = "1"
+# regex: 历史上为 JsonOutputParser / MarkdownOutputParser 引入——两者已改
+# 字面量扫描，该理由失效。真实消费者 = duplexagent 的 XML 对齐/闭合
+# （duplex_core 刀）、memory-graph 的 LLM 响应解析、memory-lite 的分词与
+# 日记文件名判定、workflow 的意图识别与占位符替换——全部在各自刀内，
+# 随刀 optional 化（2026-11-26 AAR 瘦身：regex 从窄面出图；fastpath 词典
+# 匹配与 session/context 底座已先行改手写扫描器）。
+regex = { version = "1", optional = true }
+# base64: DashScope speech audio_data 编码（历史注释同上，保留直接声明）。
 base64 = "0.22"
 # rusqlite: SQLite KV store backend for the persistence checkpointer
 # (session/checkpointer). `bundled` libsqlite3-sys is compiled in via the
@@ -259,15 +261,18 @@ skills = []
 # **组件级豁免**只对 `workflow/components/` 成立（P6 已复核：实测 `crate::workflow`
 # 内对 `react_agent` / `agent_base` 的命名全在 `components/` 下，engine / 门面 / base / config
 # 零命名 —— 断言八同口径）。`pest`/`pest_derive` 随本刀 optional（唯一消费点
-# `components/condition/expression.rs`）。
-workflow = ["react_agent", "dep:pest", "dep:pest_derive"]
+# `components/condition/expression.rs`）；`dep:regex` 同理（llm 组件的意图
+# 识别与占位符替换，见 dependencies 段 regex 注释）。
+workflow = ["react_agent", "dep:pest", "dep:pest_derive", "dep:regex"]
 # 独立 ReAct 只带入执行和资源管理基础能力；Controller 适配器需另开 controller。
 react_agent = ["operator", "global_resource_registry"]
 controller_agent = ["controller"]
 # duplex_core（2026-11-09 拆出）：duplex 的**本地核心面**——`DuplexReActAgent`、
 # controller、duplex turns、本地 delegation 与进程内 P2P。本刀**不含 MCP 与远程 A2A**，
 # 供 JNI `cockipt_device_no_mcp` 档在只用 local_function 的前提下获得 duplex 能力。
-duplex_core = ["react_agent", "controller"]
+# `dep:regex`：duplexagent 的 XML 对齐/闭合/进度解析用 regex（见 dependencies
+# 段 regex 注释）。
+duplex_core = ["react_agent", "controller", "dep:regex"]
 # duplex_local（2026-11-05 拆出）：duplex 的**本地执行面** = `duplex_core` + MCP。
 # 本刀不含远程 A2A 委托；供 JNI `cockipt_device` 档在无 `a2a_client` 的前提下获得
 # duplex + MCP 能力。
@@ -380,10 +385,12 @@ store-net = ["store-core"]
 # memory 组（§3.2；组内依赖是 §3.3 的样例边）
 memory-core = []
 memory-longterm = ["memory-core"]
-memory-graph = ["memory-core"]
+# `dep:regex`：extraction 的代码块/PR pattern 与 ISO 日期解析用 regex。
+memory-graph = ["memory-core", "dep:regex"]
 # memory-lite 另带 `dep:rusqlite`：`lite/manager.rs` 是 rusqlite 的**独立**生产
 # 落点（自建 sqlite 索引，不经 `store` 面）。不带它则本刀单独选中时缺 rusqlite。
-memory-lite = ["memory-core", "memory-longterm", "dep:rusqlite"]  # coding_memory_tool_ops.rs:66 真取 long_term
+# `dep:regex`：lite 的 `\w+` 分词与日记文件名判定。
+memory-lite = ["memory-core", "memory-longterm", "dep:rusqlite", "dep:regex"]  # coding_memory_tool_ops.rs:66 真取 long_term
 memory-external = ["memory-core"]
 memory-external-openjiuwen = ["memory-external", "memory-longterm"]
 memory-dreaming = ["memory-core"]
