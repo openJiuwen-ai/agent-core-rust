@@ -73,7 +73,7 @@ impl MemoryConfig {
             // store-sqlite 已随商用窄面出图：宿主存储走 adapter 模式。
             return Err(config_error(
                 "sqlite backend (store-sqlite) is not compiled into this AAR; \
-                 use Builder.storage(adapter) host-storage mode",
+                 use builder().storage(adapter, options) host-storage mode",
             ));
         }
         if self.embedding.is_some() {
