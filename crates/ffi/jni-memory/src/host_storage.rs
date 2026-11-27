@@ -193,20 +193,20 @@ impl HostMemoryStorage for JniHostStorage {
 /// ```json
 /// {
 ///   "allow_create_tables": false,
-///   "embedding": { "model_name": "...", "base_url": "...", "api_key": "...", "dimension": 1024 },
 ///   "host_embedding": { "provider_id": "..." },
 ///   "fast_path": { "directive_gated": true, "kv_write_fast_path": true, "dictionary": { ... } }
 /// }
 /// ```
 ///
-/// `embedding` 与 `host_embedding` 二选一且均可选：缺省时为纯变量/消息模式
-/// （无向量检索）；`host_embedding` 指向本 AAR `JniEmbeddingProvider` 注册的
-/// 端侧回调（与默认后端共用同一张注册表）。`fast_path` 为可选的 K-V
-/// 规则快链路配置（缺省不启用）。
+/// `host_embedding` 可选：缺省时为纯变量/消息模式（无向量检索），指向本
+/// AAR `JniEmbeddingProvider` 注册的端侧回调（与默认后端共用同一张注册
+/// 表）。`embedding`（HTTP 向量）需 store-net——已随商用窄面出图，配置被
+/// 明确拒绝。`fast_path` 为可选的 K-V 规则快链路配置（缺省不启用）。
 #[derive(serde::Deserialize)]
 pub(crate) struct HostModeOptions {
     #[serde(default)]
     pub(crate) allow_create_tables: bool,
+    /// **不可用**（需 store-net，已出面）：保留字段仅为给出明确拒绝信息。
     #[serde(default)]
     pub(crate) embedding: Option<EmbeddingSettings>,
     #[serde(default)]
@@ -263,22 +263,13 @@ pub(crate) fn create_with_storage(
     Ok(serde_json::json!({ "status": "ok", "memory_id": memory_id }))
 }
 
-/// options 的向量配置校验：HTTP 与宿主回调互斥，字段要求与默认模式一致。
+/// options 的向量配置校验：唯一通道是宿主回调（store-net 已出面）。
 fn validate_options(options: &HostModeOptions) -> Result<(), BaseError> {
-    if options.embedding.is_some() && options.host_embedding.is_some() {
+    if options.embedding.is_some() {
         return Err(config_error(
-            "memory cannot configure both embedding and host_embedding",
+            "HTTP embedding (store-net) is not compiled into this AAR; \
+             use host_embedding via JniEmbeddingProvider",
         ));
-    }
-    if let Some(embedding) = &options.embedding {
-        if embedding.model_name.trim().is_empty()
-            || embedding.base_url.trim().is_empty()
-            || embedding.dimension <= 0
-        {
-            return Err(config_error(
-                "Storage embedding requires model_name, base_url and a positive dimension",
-            ));
-        }
     }
     if let Some(host) = &options.host_embedding {
         if host.provider_id.trim().is_empty() {
@@ -290,7 +281,7 @@ fn validate_options(options: &HostModeOptions) -> Result<(), BaseError> {
     Ok(())
 }
 
-/// options 的向量配置解析：宿主回调优先于 HTTP 配置（互斥由 validate 保证）。
+/// options 的向量配置解析：宿主回调是唯一通道（HTTP 配置已被 validate 拒绝）。
 fn resolve_options_embedding(
     options: &HostModeOptions,
 ) -> Result<Option<Arc<dyn openjiuwen_core::store::Embedding>>, BaseError> {
@@ -299,24 +290,7 @@ fn resolve_options_embedding(
             host.provider_id.trim(),
         )?));
     }
-    match &options.embedding {
-        Some(settings) => Ok(Some(build_embedding(settings)?)),
-        None => Ok(None),
-    }
-}
-
-/// HTTP embedding 客户端（宿主模式与默认模式同一实现，`store-net`）。
-fn build_embedding(
-    settings: &EmbeddingSettings,
-) -> Result<Arc<dyn openjiuwen_core::store::Embedding>, BaseError> {
-    let config = openjiuwen_core::store::EmbeddingConfig {
-        model_name: settings.model_name.clone(),
-        base_url: settings.base_url.clone(),
-        api_key: settings.api_key.clone(),
-    };
-    let embedding = openjiuwen_core::store::OpenAiCompatibleEmbedding::new(&config)
-        .with_dimension(settings.dimension);
-    Ok(Arc::new(embedding))
+    Ok(None)
 }
 
 /// `JniLongTermMemory.createWithStorage` 的 native 入口。
@@ -387,14 +361,25 @@ mod tests {
         let full: HostModeOptions = serde_json::from_str(
             r#"{
                 "allow_create_tables": true,
-                "embedding": {"model_name": "m", "base_url": "https://e", "api_key": "k", "dimension": 8}
+                "host_embedding": {"provider_id": "demo-embedding"}
             }"#,
         )
         .expect("full options");
         assert!(full.allow_create_tables);
-        let embedding = full.embedding.as_ref().expect("embedding");
-        assert_eq!(embedding.dimension, 8);
         assert!(validate_options(&full).is_ok());
+    }
+
+    #[test]
+    fn options_json_rejects_http_embedding() {
+        // store-net 已随商用窄面出图：HTTP embedding 配置被明确拒绝。
+        let options: HostModeOptions = serde_json::from_str(
+            r#"{
+                "embedding": {"model_name": "m", "base_url": "https://e", "api_key": "k", "dimension": 8}
+            }"#,
+        )
+        .expect("http embedding options");
+        let error = validate_options(&options).err().expect("rejected");
+        assert!(error.message().contains("host_embedding"));
     }
 
     #[test]

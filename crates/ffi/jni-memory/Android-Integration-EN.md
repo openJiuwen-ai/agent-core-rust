@@ -1,6 +1,8 @@
 # memory-core-rust Android Integration Guide
 
-`memory-core-rust-<version>.aar` is the **memory-only** Android artifact of the openjiuwen-core long-term memory engine — the lightweight counterpart of the `agent-core-rust` AAR: it ships only the long-term memory public API (one Java facade + one native library compiled with the five-knife feature face: `memory-longterm` / `store-sqlite` / `store-net` / `models-openai` / `models-custom`), and carries none of the workflow / a2a / mcp / multi-agent capabilities.
+`memory-core-rust-<version>.aar` is the **memory-only** Android artifact of the openjiuwen-core long-term memory engine — the lightweight counterpart of the `agent-core-rust` AAR: it ships only the long-term memory public API (one Java facade + one native library compiled with the two-knife feature face: `memory-longterm` / `models-custom`), and carries none of the workflow / a2a / mcp / multi-agent capabilities.
+
+**Commercial narrow face (2026-11-26 slimming)**: the SQLite backend (`sqlitePath`), HTTP embedding (`embedding(...)`), and the direct cloud-OpenAI extraction model (`client_provider: "OpenAI"`) are no longer compiled in — configuring them fails fast with an error that names the replacement. The commercial shape is **host storage + on-device model/vector callbacks + the K-V fast path**: persistence goes through `storage(adapter, options)` (the host's own tables) or `inMemory()` (in-process); vectors go through `hostEmbedding(...)`; the extraction model goes through the `JniModelProvider` callback (`client_provider: "Custom"`). Cloud capabilities, when needed, are wrapped as host-side Java callbacks — the AAR itself stays network-free (the reqwest stack is out of the dependency graph entirely, shrinking the `.so` by ~2.4MB: rusqlite 1.53MB + network 0.9MB + regex 1MB).
 
 - Change history: see the `feat(jni-memory)` commit on the branch (stage 5 ports the **long-term memory public API** from upstream `7f189379`: full write / recall / management)
 - Mainline counterpart: `crates/ffi/jni` (`agent-core-rust` AAR, pinned to `full`)
@@ -25,33 +27,34 @@ dependencies {
 
 ## API (`com.openjiuwen.memory.LongTermMemory`, implements AutoCloseable)
 
-**Create** (two entries; model config JSON is isomorphic to the mainline `fromJson`):
+**Create** (model config JSON is isomorphic to the mainline `fromJson`; the extraction model can only go through the `JniModelProvider` callback — `client_provider: "Custom"`):
 
 ```java
-// 1) JSON entry
+// 1) JSON entry (backend is in_memory only; sqlite is out of the face and rejected)
 LongTermMemory memory = LongTermMemory.fromJson(clientJson, requestJson,
-        "{\"backend\":\"sqlite\",\"sqlite_path\":\"/data/data/<pkg>/files/memory.db\"}");
-// 2) Builder entry (inMemory() switches to the in-process backend)
+        "{\"backend\":\"in_memory\"}");
+// 2) Builder entry (in-process backend: KV/vector/message stores all in-process)
 LongTermMemory memory = LongTermMemory.builder()
-        .sqlitePath("/data/data/<pkg>/files/memory.db")   // or .inMemory()
+        .inMemory()
         .model(clientJson, requestJson)                    // extraction model (may differ from the chat model)
-        // .embedding("text-embedding-v3", "https://.../v1", "sk-...", 1024)  // optional semantic recall
         .build();
+//    Note: .sqlitePath(...) / .embedding(...) fail fast in this AAR (see the narrow-face note above).
 
-// 3) On-device / self-managed HTTP embedding callback (optional; mutually exclusive with embedding(...))
-//    The callback registers into this AAR's .so; the registry is invisible to the mainline AAR.
+// 3) On-device / self-managed embedding callback (the only vector channel; the callback
+//    registers into this AAR's .so; the registry is invisible to the mainline AAR)
 JniEmbeddingProvider.register("my-embedding", 512, requestJson -> {
     // requestJson: {"texts":["..."],"batch_size":null}
     // success -> {"embeddings":[[...],...]}; failure -> {"error":"..."}; runs on a blocking thread
     ...
 });
 LongTermMemory onDevice = LongTermMemory.builder()
-        .sqlitePath("/data/data/<pkg>/files/memory.db")
+        .inMemory()
         .model(clientJson, requestJson)
         .hostEmbedding("my-embedding")   // must match the registered providerId
         .build();
 
-// 4) On-device / self-managed LLM callback (optional): routes the extraction model to host inference (e.g. on-device MNN)
+// 4) On-device / self-managed LLM callback: routes the extraction model to host inference
+//    (e.g. on-device MNN; cloud models are likewise wrapped as host-side HTTP callbacks).
 //    The registry likewise lives in this AAR's .so; set client_provider to "Custom" and
 //    client_id to the registered one; register before creating the LongTermMemory.
 JniModelProvider.register("mnn-model", requestJson -> {
@@ -62,9 +65,22 @@ JniModelProvider.register("mnn-model", requestJson -> {
 String customClientJson = "{\"client_id\":\"mnn-model\",\"client_provider\":\"Custom\","
         + "\"api_key\":\"\",\"api_base\":\"\"}";
 LongTermMemory onDeviceLlm = LongTermMemory.builder()
-        .sqlitePath("/data/data/<pkg>/files/memory.db")
+        .inMemory()
         .model(customClientJson, requestJson)
         .hostEmbedding("my-embedding")   // combinable with the on-device embedding
+        .build();
+
+// 5) Host-storage mode (the recommended persistent shape): every read/write goes through
+//    MemoryStorageAdapter into the host's own tables; the AAR creates no tables and writes
+//    no files of its own; fast_path is the K-V fast-path configuration.
+DemoMemoryStorageAdapter adapter = new DemoMemoryStorageAdapter(database);
+LongTermMemory hostMode = LongTermMemory.builder()
+        .model(customClientJson, requestJson)
+        .storage(adapter, MemoryStorageOptions.builder()
+                .allowCreateTables(false)
+                .fastPath(fastPathJson)
+                .build())
+        .hostEmbedding("my-embedding")
         .build();
 ```
 
@@ -103,19 +119,28 @@ context.
 - `Builder.model(..)` takes JSON strings (the mainline takes typed
   `ModelClientConfig`/`ModelRequestConfig` — this bridge does not ship the
   mainline schema classes, avoiding class collisions when both AARs coexist);
-- `hostEmbedding(..)` (host-callback embedding) **is supported**: register
-  through this AAR's `com.openjiuwen.memory.JniEmbeddingProvider`; the callback
-  protocol matches the mainline, but registrations made with the mainline
+- `sqlitePath(..)` is **unavailable** (store-sqlite is out of the narrow face):
+  build()/fromJson() reject it and point to the `storage(adapter, options)`
+  host-storage mode;
+- `embedding(..)` (HTTP vectors) is **unavailable** (store-net is out of the
+  face): build() rejects it and points to hostEmbedding;
+- `hostEmbedding(..)` (host-callback embedding, the only vector channel)
+  **is supported**: register through this AAR's
+  `com.openjiuwen.memory.JniEmbeddingProvider`; the callback protocol matches
+  the mainline, but registrations made with the mainline
   `com.openjiuwen.jni.JniEmbeddingProvider` are invisible to this bridge
   (dual-AAR apps register with each AAR separately; the provider id may be
   reused);
-- the host-callback extraction model (`client_provider: "Custom"`) **is
-  supported**: register through this AAR's `com.openjiuwen.memory.
-  JniModelProvider`; the callback protocol matches the mainline, but
-  registrations made with the mainline `com.openjiuwen.jni.JniModelProvider`
-  are invisible to this bridge (dual-AAR apps register with each AAR
-  separately; the client id may be reused). Registration must happen before
-  the `LongTermMemory` is created;
+- the host-callback extraction model (`client_provider: "Custom"`, the only
+  extraction-model channel) **is supported**: register through this AAR's
+  `com.openjiuwen.memory.JniModelProvider`; the callback protocol matches the
+  mainline, but registrations made with the mainline
+  `com.openjiuwen.jni.JniModelProvider` are invisible to this bridge
+  (dual-AAR apps register with each AAR separately; the client id may be
+  reused). Registration must happen before the `LongTermMemory` is created;
+- `inMemory()` uses an in-process Rust message store (the drop-in replacement
+  for the former in-memory SQLite: same process-lifetime semantics, keeps all
+  message fields);
 - the remaining 17 operations correspond one-to-one with the mainline
   `com.openjiuwen.core.memory.LongTermMemory` and behave identically.
 
@@ -125,8 +150,8 @@ context.
 |---|---|---|
 | Java packages | `com.openjiuwen.memory` | `com.openjiuwen.jni` + `com.openjiuwen.core.**` |
 | `.so` | `libjiuwen_memory_jni.so` | `libjiuwenrust_jni.so` |
-| core feature face | five knives (memory-longterm / store-sqlite / store-net / models-openai / models-custom) | `full` |
-| Capabilities | long-term memory public API (write / recall / manage) | full set (agent / workflow / a2a / mcp / rail integration / ...) |
+| core feature face | two knives (memory-longterm / models-custom) | `full` |
+| Capabilities | long-term memory public API (write / recall / manage; host storage + on-device callbacks + K-V fast path) | full set (agent / workflow / a2a / mcp / rail integration / ...) |
 | Runtime deps | gson 2.11.0 (self-supplied) | gson / jackson / reactor / slf4j (self-supplied) |
 
 Both AARs can coexist in one app (package and library names are isolated; the
