@@ -36,23 +36,21 @@ public final class LongTermMemory implements AutoCloseable {
         requireObject(modelClientJson, "model client");
         requireObject(modelRequestJson, "model request");
         JsonObject memory = requireObject(memoryJson, "memory");
-        String backend = "sqlite";
+        String backend = "in_memory";
         if (memory.has("backend")) {
             JsonElement backendValue = memory.get("backend");
             if (backendValue == null || !backendValue.isJsonPrimitive()
                     || !backendValue.getAsJsonPrimitive().isString()) {
-                throw new IllegalArgumentException("Memory backend must be sqlite or in_memory");
+                throw new IllegalArgumentException("Memory backend must be in_memory");
             }
             backend = backendValue.getAsString();
         }
         if ("sqlite".equals(backend)) {
-            JsonElement path = memory.get("sqlite_path");
-            if (path == null || !path.isJsonPrimitive() || !path.getAsJsonPrimitive().isString()
-                    || path.getAsString().isBlank()) {
-                throw new IllegalArgumentException("Memory requires sqlite_path");
-            }
+            // store-sqlite 已随商用窄面出图：给出明确失败（原生侧同一语义拒绝）。
+            throw new IllegalArgumentException(
+                    "sqlite backend (store-sqlite) is not compiled into this AAR; use builder().storage(adapter, options)");
         } else if (!"in_memory".equals(backend) && !"in-memory".equals(backend)) {
-            throw new IllegalArgumentException("Memory backend must be sqlite or in_memory");
+            throw new IllegalArgumentException("Memory backend must be in_memory");
         }
         Map<String, Object> result = checked(JniLongTermMemory.create(
                 modelClientJson, modelRequestJson, memoryJson));
@@ -405,17 +403,20 @@ public final class LongTermMemory implements AutoCloseable {
 
     /** 长期记忆构建器，最后一次选择的存储后端生效。 */
     public static final class Builder {
-        private String backend = "sqlite";
+        // 本 AAR 为商用窄面（memory-longterm + models-custom 两刀）：
+        // SQLite 后端与 HTTP embedding 不在面内，build() 将被 native 以
+        // ConfigError 明确拒绝——存储走 storage(adapter)（宿主表）或
+        // inMemory()（进程内），向量走 hostEmbedding(...) 回调。
+        // null = 未显式选择后端（JSON 路径缺省 in_memory；storage 模式
+        // 与「未选择」兼容，与「显式 inMemory()」区分开）。
+        private String backend;
         private String sqlitePath;
         private String modelClientJson;
         private String modelRequestJson;
-        // 本桥恒带 store-net（HTTP embedding 恒可用）；主线 jni crate 的
-        // ANDROID_PROFILE 档位裁剪标记在此不复存在。宿主回调 embedding 用本 AAR 的
-        // com.openjiuwen.memory.JniEmbeddingProvider 注册（主线 AAR 的注册表在另一
-        // 个 .so 里，互不可见），与 embedding(...) 二选一。
         private Map<String, Object> embedding;
         private String hostEmbeddingProviderId;
-        // 宿主接管存储模式（storage(...)）：与 sqlitePath/inMemory 互斥。
+        // 宿主接管存储模式（storage(...)）：唯一的持久化模式（窄面下
+        // sqlitePath 已不可用）。
         private MemoryStorageAdapter storageAdapter;
         private MemoryStorageOptions storageOptions;
         // K-V 规则快链路配置（fast_path 段 JSON 文本）：null/空白 = 不启用。
@@ -424,14 +425,19 @@ public final class LongTermMemory implements AutoCloseable {
 
         private Builder() {}
 
-        /** 使用进程内 KV、向量及内存 SQLite 消息存储；最后一个原生引用释放后数据不保留。 */
+        /** 使用进程内 KV、向量及进程内消息存储；最后一个原生引用释放后数据不保留。 */
         public Builder inMemory() {
             backend = "in_memory";
             sqlitePath = null;
             return this;
         }
 
-        /** 选择 SQLite 后端，变量和消息持久化至指定路径。 */
+        /**
+         * 选择 SQLite 后端。<b>本 AAR（商用窄面）不编译 store-sqlite</b>：
+         * build() 将被 native 以 ConfigError 拒绝。持久化请改用
+         * {@link #storage(MemoryStorageAdapter, MemoryStorageOptions)}（宿主
+         * 存储模式，经 {@code MemoryStorageAdapter} 读写调用方自己的表）。
+         */
         public Builder sqlitePath(String sqlitePath) {
             // 最后一次选择的存储方式生效，与 inMemory() 保持对称。
             backend = "sqlite";
@@ -455,7 +461,13 @@ public final class LongTermMemory implements AutoCloseable {
             return this;
         }
 
-        /** 可选独立向量服务；省略时保留持久变量/消息存储。 */
+        /**
+         * 配置可选的独立 HTTP 向量服务。<b>本 AAR（商用窄面）不编译
+         * store-net</b>：build() 将被 native 以 ConfigError 拒绝。向量请改用
+         * {@link #hostEmbedding(String)}（宿主回调；云端向量化可在宿主侧包
+         * HTTP 实现为 {@code JniEmbeddingProvider.HostEmbeddingCall} 回调，
+         * AAR 保持零网络依赖）。
+         */
         public Builder embedding(String modelName, String baseUrl, String apiKey, int dimension) {
             if (modelName == null || modelName.isBlank() || baseUrl == null || baseUrl.isBlank()
                     || dimension <= 0) {
@@ -529,8 +541,8 @@ public final class LongTermMemory implements AutoCloseable {
                         "embedding(...) cannot be combined with hostEmbedding(...)");
             }
             if (storageAdapter != null) {
-                // 宿主模式与默认后端互斥：source 不明即拒绝。
-                if (!"sqlite".equals(backend) || sqlitePath != null) {
+                // 宿主模式与显式后端选择互斥：未选择（null）即默认走宿主存储。
+                if (backend != null) {
                     throw new IllegalArgumentException(
                             "storage(...) cannot be combined with sqlitePath(...) or inMemory()");
                 }
@@ -556,11 +568,13 @@ public final class LongTermMemory implements AutoCloseable {
                 }
                 return new LongTermMemory((String) id);
             }
-            if ("sqlite".equals(backend) && (sqlitePath == null || sqlitePath.isBlank())) {
-                throw new IllegalArgumentException("Memory requires sqlitePath");
+            if ("sqlite".equals(backend)) {
+                // store-sqlite 不在商用窄面：与 fromJson 同语义的明确失败。
+                throw new IllegalArgumentException(
+                        "sqlite backend (store-sqlite) is not compiled into this AAR; use builder().storage(adapter, options)");
             }
             Map<String, Object> config = new LinkedHashMap<>();
-            config.put("backend", backend);
+            config.put("backend", backend == null ? "in_memory" : backend);
             if (sqlitePath != null) config.put("sqlite_path", sqlitePath);
             if (embedding != null) config.put("embedding", embedding);
             if (hostEmbeddingProviderId != null) {

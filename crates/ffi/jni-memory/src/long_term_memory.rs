@@ -1,4 +1,4 @@
-﻿//! 由 Java 独立持有的长期记忆句柄；Agent 另外保留各自的 Arc 引用。
+//! 由 Java 独立持有的长期记忆句柄；Agent 另外保留各自的 Arc 引用。
 
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex, OnceLock};
@@ -169,9 +169,7 @@ async fn create_memory(
         // 其内部网络调用必须回归本 AAR 的归属运行时——创建期正处
         // TOKIO_RUNTIME.block_on 上下文内，在此把模型客户端钉扎到该 runtime。
         let engine = config
-            .build(
-                Model::new(client, Some(request))?.pin_client_to_current_runtime()?,
-            )
+            .build(Model::new(client, Some(request))?.pin_client_to_current_runtime()?)
             .await?;
         let memory_id = register_memory(MemoryHandle {
             engine,
@@ -870,13 +868,46 @@ mod tests {
         assert!(!rendered.contains("secret-d"));
     }
 
+    /// 测试期注册的 Custom 模型 handler（与宿主 `JniModelProvider.register`
+    /// 同机制）：gen_mem=false 的用例不会真正调用它，submit 一旦被调即失败
+    /// （暴露测试假设失效）。
+    struct NoopModelHandler;
+
+    impl openjiuwen_core::models::CustomModelHandler for NoopModelHandler {
+        fn submit(
+            &self,
+            _request: openjiuwen_core::models::CustomModelRequest,
+            _sink: openjiuwen_core::models::CustomModelEventSink,
+        ) -> Result<(), BaseError> {
+            panic!("NoopModelHandler must not be invoked");
+        }
+
+        fn cancel(
+            &self,
+            _call_id: &str,
+        ) -> Result<openjiuwen_core::models::CancelOutcome, BaseError> {
+            Ok(openjiuwen_core::models::CancelOutcome::Unsupported)
+        }
+    }
+
     #[tokio::test]
     async fn in_memory_operations_store_messages_and_validate_timestamps_before_writing() {
+        // 两刀面无 models-openai：抽取模型只能经 Custom（构造期按 client_id
+        // 解析注册表，与宿主 JniModelProvider.register 同机制）。
+        // 注册表全局且重复 id 被拒，用例 id 唯一、尾部注销防串扰。
+        let client_id = "memory-in-memory-test";
+        openjiuwen_core::models::register_custom_model(
+            client_id,
+            std::sync::Arc::new(NoopModelHandler),
+        )
+        .expect("register custom model");
         let created = create_memory(
-            r#"{"client_id":"memory-test","client_provider":"openai","api_key":"test-key","api_base":"http://127.0.0.1:1/v1"}"#,
+            r#"{"client_id":"memory-in-memory-test","client_provider":"custom","api_key":"unused","api_base":"unused"}"#,
             r#"{"model_name":"test-model"}"#,
             r#"{"backend":"in_memory"}"#,
-        ).await.unwrap();
+        )
+        .await
+        .unwrap();
         let id = created["memory_id"].as_str().unwrap();
         let handle = get_memory(id).unwrap();
         // 先移除句柄，验证调用方持有的 Arc 不依赖注册表锁或句柄寿命。
@@ -911,6 +942,7 @@ mod tests {
         .unwrap();
         assert_eq!(recent.as_array().unwrap().len(), 1);
         assert_eq!(recent[0]["content"], "stored");
+        assert!(openjiuwen_core::models::unregister_custom_model(client_id));
     }
 
     #[tokio::test]
@@ -919,7 +951,7 @@ mod tests {
         let error = create_memory(
             r#"{"client_id":"test","client_provider":"unknown-provider-memory-test-secret","api_key":"memory-test-secret","api_base":"https://invalid.local/v1"}"#,
             r#"{"model_name":"memory-test"}"#,
-            r#"{"sqlite_path":":memory:"}"#,
+            "{}",
         ).await.err().unwrap();
         assert!(!error.message().contains(secret));
         assert!(error.message().contains("[REDACTED]"));

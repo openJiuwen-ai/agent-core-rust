@@ -7,26 +7,31 @@ license.workspace = true
 description = "JNI bindings for openjiuwen-core's long-term memory (memory-only AAR line)"
 
 [dependencies]
-# 本 crate 是 crates/ffi/jni 的 memory 专属对位桥：feature 面**不钉 `full`**，
-# 限定五刀（实施期修正：
-# 原三刀，JVM 冒烟暴露 provider 注册表为空——`Model::new` 构造期过
-# `get_factory`，无 models 刀则任何 client_provider 都 MODEL_PROVIDER_INVALID）：
-#   memory-longterm   引擎 + 契约面；
-#   store-sqlite      `LongTermMemory::with_sqlite_store{,_without_embedding}`
-#                    的 cfg 门控（long_term/mod.rs:510/526）；
-#   store-net        `store::{EmbeddingConfig, OpenAiCompatibleEmbedding}` 的
-#                    cfg 门控（store/embedding/mod.rs:41-45，HTTP embedding）；
-#   models-openai    LLM 客户端 factory（"OpenAI"，OpenAI 兼容端点）——记忆
-#                    提取 / 语义检索都要调宿主配置的 extraction model；
-#   models-custom    LLM 客户端 factory（"Custom"）。
-# （宿主需要 DashScope 时再加 `models-dashscope`，其组内传递会带 openai。）
+# 本 crate 是 crates/ffi/jni 的 memory 专属对位桥：feature 面**不钉 `full`**。
+# 面演进史：
+#   v1 三刀（memory-longterm / store-sqlite / store-net）——JVM 冒烟暴露
+#   provider 注册表为空（`Model::new` 构造期过 `get_factory`，无 models 刀
+#   则任何 client_provider 都 MODEL_PROVIDER_INVALID）；
+#   v2 五刀（+models-openai / models-custom）——抽取模型可配云侧
+#   OpenAI 兼容端点或 Custom 回调；
+#   v3 两刀（2026-11-26 AAR 瘦身，memory-core-rust 0.1.0 商用窄面）——
+#   商用形态为宿主存储 + 端侧模型/向量 + K-V 快链路：
+#     store-sqlite 出面：宿主存储模式（builder.storage(adapter)）下 rusqlite
+#     运行时不被调用，so 内实测 1.53MB 死重量；内置 sqlitePath 后端与
+#     in_memory 模式的内存 SQLite 消息存储不再编译（后者由 core 的
+#     InMemoryMessageStore 顶替，进程生命周期语义一致）；
+#     store-net / models-openai 出面：连带 reqwest 网络栈（~900KB）出图；
+#     HTTP embedding 与云侧 "OpenAI" 抽取模型配置被明确拒绝——宿主需要
+#     云侧时在 Java 侧包 JniModelProvider / JniEmbeddingProvider 回调
+#     （与 demo 的 HostHttpEmbedding 同模式，AAR 保持零网络依赖）。
+#   现存两刀：
+#     memory-longterm  引擎 + 契约面（K-V 快链路 / KvQueryFuser 在内）；
+#     models-custom    LLM 客户端 factory（"Custom"）——宿主回调模型经
+#                      register_custom_model 解析，端侧 MNN 等由此注入。
 # default-features = false 的动机同主线 jni crate：log 级别刀由本 crate 的
 # max_level_* 独家传入，防 feature 合并把上限冲掉。
 openjiuwen-core = { path = "../../core", default-features = false, features = [
     "memory-longterm",
-    "store-sqlite",
-    "store-net",
-    "models-openai",
     "models-custom",
 ] }
 jni = { workspace = true }
