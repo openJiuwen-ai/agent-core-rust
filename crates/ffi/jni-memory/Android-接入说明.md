@@ -15,9 +15,12 @@ embedding（`embedding(...)`）与云侧 OpenAI 直连抽取模型（
 K-V 快链路**：存储走 `storage(adapter, options)`（宿主自己的表）或
 `inMemory()`（进程内）；向量走 `hostEmbedding(...)`；抽取模型走
 `JniModelProvider` 回调（`client_provider: "Custom"`）。需要云侧能力时
-在宿主 Java 侧包 HTTP 实现为回调——AAR 保持零网络依赖。瘦身前 so
-9.95MB，三刀（rusqlite 1.53MB + 网络 0.9MB + regex 1MB，含数据段）
-压向 ~7MB，实测以构建产物为准。
+在宿主 Java 侧包 HTTP 实现为回调——AAR 保持零网络依赖。
+**实测体积（PLR-AL00，2026-11-27）**：so 9,956,648 → **3,803,128 字节
+（3.63 MiB，−61.8%）**；AAR 4,466,344 → **1,720,778 字节（−61.5%）**。
+三项出图（rusqlite 1.53MB + reqwest 栈 0.9MB + regex 1MB）之外，
+std 单态化展开与展开表等元数据段随依赖移除连锁缩水。真机
+kv-fastpath（32 checks）/ kv-fusion（475 checks）与瘦身前基线逐项一致。
 
 - 变更记录：见 `feat(jni-memory)` 提交说明（阶段 5 起
   携带 upstream `7f189379` 移植的**长期记忆公共 API**：写入 / 召回 / 管理全套）
