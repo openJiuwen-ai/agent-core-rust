@@ -404,11 +404,13 @@ public final class LongTermMemory implements AutoCloseable {
     /** 长期记忆构建器，最后一次选择的存储后端生效。 */
     public static final class Builder {
         // 本 AAR 为商用窄面（memory-longterm + models-custom 两刀）：
-        // SQLite 后端与 HTTP embedding 不在面内，build() 将被 native 以
-        // ConfigError 明确拒绝——存储走 storage(adapter)（宿主表）或
-        // inMemory()（进程内），向量走 hostEmbedding(...) 回调。
-        // null = 未显式选择后端（JSON 路径缺省 in_memory；storage 模式
-        // 与「未选择」兼容，与「显式 inMemory()」区分开）。
+        // SQLite 后端与 HTTP embedding 不在面内——sqlitePath 在 build() 的
+        // Java 预检即抛 IllegalArgumentException（fail-fast），embedding 透传
+        // 到 native 以 ConfigError 拒绝；两者错误信息均指明替代方案——
+        // 存储走 storage(adapter)（宿主表）或 inMemory()（进程内），
+        // 向量走 hostEmbedding(...) 回调。
+        // backend null = 未显式选择后端（JSON 路径缺省 in_memory；storage
+        // 模式与「未选择」兼容，与「显式 inMemory()」区分开）。
         private String backend;
         private String sqlitePath;
         private String modelClientJson;
@@ -434,7 +436,8 @@ public final class LongTermMemory implements AutoCloseable {
 
         /**
          * 选择 SQLite 后端。<b>本 AAR（商用窄面）不编译 store-sqlite</b>：
-         * build() 将被 native 以 ConfigError 拒绝。持久化请改用
+         * build() 的 Java 预检即抛 {@code IllegalArgumentException}（错误信息
+         * 指明替代）。持久化请改用
          * {@link #storage(MemoryStorageAdapter, MemoryStorageOptions)}（宿主
          * 存储模式，经 {@code MemoryStorageAdapter} 读写调用方自己的表）。
          */
