@@ -1149,7 +1149,7 @@ async fn durable_orchestration_cancel_finishes_without_host_recovery() {
     assert_eq!(stopped.load(Ordering::SeqCst), 1);
     assert!(matches!(
         saved.completed[0].outcome,
-        ToolOutcome::Failure { ref code, retriable: true } if code == "Cancelled"
+        ToolOutcome::Failure { ref code, retriable: true, .. } if code == "Cancelled"
     ));
     assert!(saved.outbox.iter().any(|e| e.kind == "tool_stopped"));
     assert!(!saved.outbox.iter().any(|e| e.kind == "recovery_required"));
