@@ -4,6 +4,7 @@ use std::sync::Arc;
 
 use jni::{sys::jstring, JNIEnv};
 use openjiuwen_core::common::exception::{build_error, BaseError, StatusCode};
+use openjiuwen_core::memory::long_term::fastpath::KvDictionary;
 use openjiuwen_core::memory::long_term::FastPathConfig;
 use openjiuwen_core::memory::long_term::{LongTermMemory, LongTermMemoryBuilder, VariableNames};
 use openjiuwen_core::memory::long_term_memory_contract::MemorySearchRequest;
@@ -37,8 +38,67 @@ pub(crate) struct MemoryConfig {
     #[serde(default)]
     pub(crate) host_embedding: Option<HostEmbeddingSettings>,
     /// K-V 规则快链路配置（写入侧规则短路 + 融合词典数据）；缺省不启用。
+    ///
+    /// `dictionary` 子树不在此处反序列化：由调用方经
+    /// [`extract_fast_path_dictionary`] 从整包 Value 树摘出后，
+    /// 与本结构一起交给 [`build_fast_path`] 组装——避开 serde 通道对
+    /// 词典的二次树重建（构造期 native 堆瞬态峰值的主要来源）。
     #[serde(default)]
-    pub(crate) fast_path: Option<FastPathConfig>,
+    pub(crate) fast_path: Option<FastPathOptions>,
+}
+
+/// `fast_path` 段的桥侧解析形态（不含词典）。
+///
+/// 字段与 core [`FastPathConfig`] 一一对应；`dictionary` 由
+/// [`build_fast_path`] 单独装配。serde 语义与原先直接反序列化
+/// `FastPathConfig` 保持一致：字段缺省取默认值，未知字段忽略。
+#[derive(Deserialize, Default)]
+pub(crate) struct FastPathOptions {
+    #[serde(default)]
+    pub(crate) directive_gated: bool,
+    #[serde(default)]
+    pub(crate) kv_write_fast_path: bool,
+    #[serde(default)]
+    pub(crate) memory_directives: Option<Vec<String>>,
+}
+
+/// 从整包配置 Value 树中摘出 `fast_path.dictionary` 子树（owned move，零拷贝）。
+///
+/// `null` 与缺省同样视为「未提供」（对齐 serde `Option` 的语义）；
+/// `fast_path` 段缺失或非对象时返回 `None`（段本身的类型错误由
+/// 整包反序列化路径报出）。
+pub(crate) fn extract_fast_path_dictionary(root: &mut Value) -> Option<Value> {
+    root.get_mut("fast_path")?
+        .as_object_mut()?
+        .remove("dictionary")
+        .filter(|dictionary| !dictionary.is_null())
+}
+
+/// 把桥侧 `fast_path` 选项与摘出的词典子树组装为 core 的 [`FastPathConfig`]。
+///
+/// 词典经 [`KvDictionary::from_value`] 引用遍历直接构建（单次解析），
+/// 解析失败返回词典级错误（`MEMORY_SET_CONFIG_EXECUTION_ERROR`）。
+/// 两者皆缺省时不装配快链路。
+///
+/// # Errors
+/// 词典子树不符合 schema 时返回 `KvDictionary::from_value` 的错误。
+pub(crate) fn build_fast_path(
+    options: Option<FastPathOptions>,
+    dictionary: Option<Value>,
+) -> Result<Option<FastPathConfig>, BaseError> {
+    let Some(options) = options else {
+        return Ok(None);
+    };
+    let dictionary = match dictionary {
+        Some(value) => Some(KvDictionary::from_value(&value)?),
+        None => None,
+    };
+    Ok(Some(FastPathConfig {
+        directive_gated: options.directive_gated,
+        kv_write_fast_path: options.kv_write_fast_path,
+        memory_directives: options.memory_directives,
+        dictionary,
+    }))
 }
 
 fn default_backend() -> String {
@@ -96,6 +156,7 @@ impl MemoryConfig {
     pub(crate) async fn build(
         self,
         extraction_model: Model,
+        fast_path_dictionary: Option<Value>,
     ) -> Result<Arc<LongTermMemory>, BaseError> {
         self.validate()?;
         // 跨 .so 双 tokio 桥：host 回调钉扎到归属运行时。
@@ -109,7 +170,7 @@ impl MemoryConfig {
         };
         // 引擎级配置目前只承载快链路（不传 = 全默认，行为不变）。
         let engine_config = openjiuwen_core::memory::long_term::MemoryEngineConfig {
-            fast_path: self.fast_path,
+            fast_path: build_fast_path(self.fast_path, fast_path_dictionary)?,
             ..Default::default()
         };
         // validate 已排除 sqlite/HTTP embedding：唯一后端为 in_memory——
@@ -237,6 +298,71 @@ pub(crate) fn collect_secrets(value: &Value, secrets: &mut Vec<String>) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn extract_moves_the_dictionary_subtree_without_touching_the_rest() {
+        // 词典子树经 owned move 摘出：整包树上不再残留词典数据，
+        // 摘出结果可直接走 KvDictionary::from_value 单次解析。
+        let mut root: Value = serde_json::from_str(
+            r#"{"backend":"in_memory","fast_path":{"kv_write_fast_path":true,
+                "dictionary":{"dictionary":[{"key":"氛围灯颜色","type":"enum","values":["红"]}]}}}"#,
+        )
+        .expect("parse root");
+        let dictionary = extract_fast_path_dictionary(&mut root).expect("dictionary subtree");
+        assert!(root
+            .get("fast_path")
+            .and_then(|fast_path| fast_path.get("dictionary"))
+            .is_none());
+        let built = build_fast_path(
+            Some(FastPathOptions {
+                kv_write_fast_path: true,
+                ..Default::default()
+            }),
+            Some(dictionary),
+        )
+        .expect("build fast path")
+        .expect("fast path configured");
+        let dictionary = built.dictionary.expect("dictionary assembled");
+        assert!(dictionary.by_key("氛围灯颜色").is_some());
+    }
+
+    #[test]
+    fn null_missing_or_malformed_fast_path_dictionary_is_treated_as_absent() {
+        // null / dictionary 缺失 / fast_path 段缺失：均视为「未提供」，
+        // 对齐原先 serde Option 的语义。
+        let mut root: Value = serde_json::from_str(r#"{"fast_path":{"dictionary":null}}"#)
+            .expect("parse null dictionary");
+        assert!(extract_fast_path_dictionary(&mut root).is_none());
+
+        let mut root: Value =
+            serde_json::from_str(r#"{"fast_path":{"kv_write_fast_path":true}}"#).expect("parse");
+        assert!(extract_fast_path_dictionary(&mut root).is_none());
+
+        let mut root: Value = serde_json::json!({});
+        assert!(extract_fast_path_dictionary(&mut root).is_none());
+
+        // fast_path 非对象：摘取同样视为未提供（段的类型错误由整包
+        // 反序列化路径报出，与原先语义一致）。
+        let mut root: Value = serde_json::from_str(r#"{"fast_path":true}"#).expect("parse");
+        assert!(extract_fast_path_dictionary(&mut root).is_none());
+    }
+
+    #[test]
+    fn build_without_options_disables_the_fast_path() {
+        assert!(build_fast_path(None, None).expect("build").is_none());
+    }
+
+    #[test]
+    fn invalid_dictionary_reports_the_dictionary_error() {
+        // 词典 schema 错误直接以词典级错误（158001）暴露，而非笼统的
+        // 「Invalid memory configuration fields」。
+        let error = build_fast_path(
+            Some(FastPathOptions::default()),
+            Some(serde_json::json!({"dictionary":[]})),
+        )
+        .expect_err("empty dictionary rejected");
+        assert_eq!(error.code(), 158001);
+    }
 
     #[test]
     fn http_embedding_is_rejected() {

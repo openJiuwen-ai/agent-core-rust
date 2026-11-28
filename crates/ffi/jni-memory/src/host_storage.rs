@@ -27,10 +27,12 @@ use openjiuwen_core::memory::long_term::host_storage::{
 use openjiuwen_core::models::{Model, ModelClientConfig, ModelRequestConfig};
 use serde_json::Value;
 
-use crate::agent_memory::{config_error, EmbeddingSettings, HostEmbeddingSettings};
+use crate::agent_memory::{
+    build_fast_path, config_error, extract_fast_path_dictionary, EmbeddingSettings,
+    FastPathOptions, HostEmbeddingSettings,
+};
 use crate::helpers::{jni_error_json, new_jstring};
 use crate::JVM_RAW;
-use openjiuwen_core::memory::long_term::FastPathConfig;
 use openjiuwen_core::store::RuntimePinnedEmbedding;
 
 /// Java 适配器接口的回调方法签名（`com.openjiuwen.memory.MemoryStorageAdapter`）。
@@ -201,7 +203,9 @@ impl HostMemoryStorage for JniHostStorage {
 /// `host_embedding` 可选：缺省时为纯变量/消息模式（无向量检索），指向本
 /// AAR `JniEmbeddingProvider` 注册的端侧回调（与默认后端共用同一张注册
 /// 表）。`embedding`（HTTP 向量）需 store-net——已随商用窄面出图，配置被
-/// 明确拒绝。`fast_path` 为可选的 K-V 规则快链路配置（缺省不启用）。
+/// 明确拒绝。`fast_path` 为可选的 K-V 规则快链路配置（缺省不启用）；
+/// 其 `dictionary` 子树不在此反序列化，由构造入口摘出后经
+/// [`build_fast_path`] 单次解析组装（避免 serde 二次树重建）。
 #[derive(serde::Deserialize)]
 pub(crate) struct HostModeOptions {
     #[serde(default)]
@@ -212,7 +216,7 @@ pub(crate) struct HostModeOptions {
     #[serde(default)]
     pub(crate) host_embedding: Option<HostEmbeddingSettings>,
     #[serde(default)]
-    pub(crate) fast_path: Option<FastPathConfig>,
+    pub(crate) fast_path: Option<FastPathOptions>,
 }
 
 /// 构造宿主模式引擎并注册句柄。任何一个阶段失败都保证：
@@ -228,9 +232,15 @@ pub(crate) fn create_with_storage(
         .map_err(|_| config_error("Invalid memory model client JSON"))?;
     let request: ModelRequestConfig = serde_json::from_str(request_raw)
         .map_err(|_| config_error("Invalid memory model request JSON"))?;
-    let options: HostModeOptions = serde_json::from_str(options_raw)
+    // 词典子树在 options 反序列化前摘出，交 build_fast_path 单次解析
+    //（理由同 create_memory：避免 serde 通道的词典二次树重建）。
+    let mut options_value: Value = serde_json::from_str(options_raw)
+        .map_err(|_| config_error("Invalid storage options JSON"))?;
+    let dictionary_value = extract_fast_path_dictionary(&mut options_value);
+    let mut options: HostModeOptions = serde_json::from_value(options_value)
         .map_err(|_| config_error("Invalid storage options JSON"))?;
     validate_options(&options)?;
+    let fast_path = build_fast_path(options.fast_path.take(), dictionary_value)?;
 
     // 引擎构造期间持全局引用；失败时随栈释放，不留悬挂全局。
     let storage = Arc::new(JniHostStorage::new(env, adapter)?);
@@ -246,7 +256,7 @@ pub(crate) fn create_with_storage(
             .transpose()?
             .map(|pinned| Arc::new(pinned) as Arc<dyn openjiuwen_core::store::Embedding>);
         let engine_config = openjiuwen_core::memory::long_term::MemoryEngineConfig {
-            fast_path: options.fast_path,
+            fast_path,
             ..Default::default()
         };
         openjiuwen_core::memory::long_term::host_storage::with_host_storage_with_config(
@@ -367,6 +377,29 @@ mod tests {
         .expect("full options");
         assert!(full.allow_create_tables);
         assert!(validate_options(&full).is_ok());
+    }
+
+    #[test]
+    fn options_json_assembles_the_fast_path_dictionary_out_of_band() {
+        // createWithStorage 的 options 形态：词典子树先摘出、再单次解析
+        // 组装（与 create_memory 同一机制）。
+        let mut options_value: Value = serde_json::from_str(
+            r#"{"allow_create_tables":false,
+                "fast_path":{"directive_gated":true,"kv_write_fast_path":true,
+                "dictionary":{"dictionary":[{"key":"氛围灯颜色","type":"enum","values":["红"]}]}}}"#,
+        )
+        .expect("fast path options");
+        let dictionary_value = extract_fast_path_dictionary(&mut options_value);
+        let options: HostModeOptions =
+            serde_json::from_value(options_value).expect("options without dictionary");
+        let fast_path = build_fast_path(options.fast_path, dictionary_value)
+            .expect("assemble fast path")
+            .expect("fast path configured");
+        assert!(fast_path
+            .dictionary
+            .expect("dictionary")
+            .by_key("氛围灯颜色")
+            .is_some());
     }
 
     #[test]

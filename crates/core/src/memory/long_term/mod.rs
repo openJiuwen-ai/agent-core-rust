@@ -873,7 +873,9 @@ impl LongTermMemory {
             ));
         };
         config.validate()?;
-        self.sys_mem_config = Some(config.clone());
+        // sys_mem_config 的落位推迟到全链路装配成功之后（见函数尾部）：
+        // 此处持有 config 的唯一引用，避免整份配置（含快链路词典的
+        // 深拷贝）在构造期多物化一份。
 
         // `codec = AesStorageCodec(config.crypto_key)` (`:284-288`).
         let codec: Arc<dyn StorageCodec> =
@@ -1004,6 +1006,11 @@ impl LongTermMemory {
                 "[memory] Message persistence not enabled: historical context and source tracing are unavailable. Memory will operate in stateless single-turn mode."
             );
         }
+
+        // 全链路装配成功后才落位（move 收尾）：此前所有借用均已完成，
+        // 失败路径（validate / from_config / get_llm_from_config 报错）
+        // 不再残留半写入的 sys_mem_config。
+        self.sys_mem_config = Some(config);
 
         Ok(())
     }

@@ -19,7 +19,8 @@ use openjiuwen_core::models::{Model, ModelClientConfig, ModelRequestConfig};
 use serde_json::{json, Value};
 
 use crate::agent_memory::{
-    collect_secrets, config_error, redact, response, search_memory, MemoryConfig,
+    collect_secrets, config_error, extract_fast_path_dictionary, redact, response, search_memory,
+    MemoryConfig,
 };
 
 const CLASS_PATH: &str = "com/openjiuwen/memory/JniLongTermMemory";
@@ -151,7 +152,7 @@ async fn create_memory(
         .map_err(|_| config_error("Invalid memory model client JSON"))?;
     let request_value: Value = serde_json::from_str(request_raw)
         .map_err(|_| config_error("Invalid memory model request JSON"))?;
-    let memory_value: Value = serde_json::from_str(memory_raw)
+    let mut memory_value: Value = serde_json::from_str(memory_raw)
         .map_err(|_| config_error("Invalid memory configuration JSON"))?;
     let mut secrets = Vec::new();
     for value in [&client_value, &request_value, &memory_value] {
@@ -162,6 +163,10 @@ async fn create_memory(
             .map_err(|_| config_error("Invalid memory model client configuration"))?;
         let request: ModelRequestConfig = serde_json::from_value(request_value)
             .map_err(|_| config_error("Invalid memory model request configuration"))?;
+        // 词典子树在整包反序列化前摘出：serde 通道会对 40KB 级词典做
+        // 二次树重建（构造期 native 堆瞬态峰值来源），collect_secrets 已
+        // 在完整树上完成遍历，此后整树不再需要词典数据。
+        let dictionary_value = extract_fast_path_dictionary(&mut memory_value);
         let config: MemoryConfig = serde_json::from_value(memory_value)
             .map_err(|_| config_error("Invalid memory configuration fields"))?;
         let vector_enabled = config.vector_enabled();
@@ -169,7 +174,10 @@ async fn create_memory(
         // 其内部网络调用必须回归本 AAR 的归属运行时——创建期正处
         // TOKIO_RUNTIME.block_on 上下文内，在此把模型客户端钉扎到该 runtime。
         let engine = config
-            .build(Model::new(client, Some(request))?.pin_client_to_current_runtime()?)
+            .build(
+                Model::new(client, Some(request))?.pin_client_to_current_runtime()?,
+                dictionary_value,
+            )
             .await?;
         let memory_id = register_memory(MemoryHandle {
             engine,
@@ -942,6 +950,51 @@ mod tests {
         .unwrap();
         assert_eq!(recent.as_array().unwrap().len(), 1);
         assert_eq!(recent[0]["content"], "stored");
+        assert!(openjiuwen_core::models::unregister_custom_model(client_id));
+    }
+
+    #[tokio::test]
+    async fn create_memory_assembles_the_fast_path_dictionary() {
+        // 词典经「摘出子树 → from_value 单次解析」装配：引擎构造成功即
+        // 证明整链可用（kv_write_fast_path=true 而词典缺失会在装配期报错）。
+        let client_id = "memory-fastpath-dict-test";
+        openjiuwen_core::models::register_custom_model(
+            client_id,
+            std::sync::Arc::new(NoopModelHandler),
+        )
+        .expect("register custom model");
+        let created = create_memory(
+            r#"{"client_id":"memory-fastpath-dict-test","client_provider":"custom","api_key":"unused","api_base":"unused"}"#,
+            r#"{"model_name":"test-model"}"#,
+            r#"{"backend":"in_memory","fast_path":{"directive_gated":true,"kv_write_fast_path":true,
+                "dictionary":{"version":1,"dictionary":[{"key":"氛围灯颜色","type":"enum","values":["红","蓝"]}]}}}"#,
+        )
+        .await
+        .unwrap();
+        let id = created["memory_id"].as_str().unwrap();
+        assert!(get_memory(id).is_ok());
+        remove_memory(id).unwrap();
+        assert!(openjiuwen_core::models::unregister_custom_model(client_id));
+    }
+
+    #[tokio::test]
+    async fn create_memory_rejects_an_invalid_dictionary() {
+        let client_id = "memory-fastpath-invalid-test";
+        openjiuwen_core::models::register_custom_model(
+            client_id,
+            std::sync::Arc::new(NoopModelHandler),
+        )
+        .expect("register custom model");
+        let error = create_memory(
+            r#"{"client_id":"memory-fastpath-invalid-test","client_provider":"custom","api_key":"unused","api_base":"unused"}"#,
+            r#"{"model_name":"test-model"}"#,
+            r#"{"backend":"in_memory","fast_path":{"kv_write_fast_path":true,
+                "dictionary":{"dictionary":[]}}}"#,
+        )
+        .await
+        .err()
+        .unwrap();
+        assert_eq!(error.code(), 158001);
         assert!(openjiuwen_core::models::unregister_custom_model(client_id));
     }
 
