@@ -720,6 +720,7 @@ impl DurableToolExecutor {
                     ToolOutcome::Failure {
                         code: "NotFound".into(),
                         retriable: false,
+                        message: None,
                     },
                 );
                 self.save(&mut s, ctx, "tool_finished", Some(id))?;
