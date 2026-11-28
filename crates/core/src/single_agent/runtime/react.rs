@@ -172,6 +172,18 @@ struct DurableTextSink {
     events: Option<Arc<dyn EventSink>>,
 }
 impl DurableTextSink {
+    fn observe_http(&self, payload: Value) -> Result<()> {
+        let _lock = self.writes.lock().unwrap();
+        let mut s = self.store.load_run(&self.identity)?.ok_or_else(|| RuntimeError::new(ErrorKind::NotFound, "HTTP observation run absent"))?;
+        let expected = s.revision;
+        s.revision += 1;
+        let event = RuntimeEvent { sequence:s.revision, identity:s.identity.clone(),kind:"provider_http_attempt".into(),call_id:None,
+            payload:serde_json::json!({"timestamp":chrono::Utc::now().timestamp_millis(),"model_attempt":s.compression.get("model_attempt"),"observation":payload}) };
+        s.outbox.push(event.clone());
+        self.store.commit(&s, expected)?;
+        if let Some(sink) = &self.events { sink.emit(&event); }
+        Ok(())
+    }
     fn deliver(&self, text: &str, reset: bool) -> Result<()> {
         if text.is_empty() && !reset {
             return Ok(());
@@ -385,7 +397,9 @@ impl ReactRuntime {
                 kind.into()
             },
             call_id: None,
-            payload: serde_json::json!({"timestamp":now,"context_usage":s.compression.get("context_usage")}),
+            payload: if kind == "model_request_observed" || kind == "model_started" {
+                serde_json::json!({"timestamp":now,"request_manifest":s.compression.get("request_manifest"),"context_usage":s.compression.get("context_usage"),"model_attempt":s.compression.get("model_attempt")})
+            } else { serde_json::json!({"timestamp":now,"context_usage":s.compression.get("context_usage")}) },
         };
         s.outbox.push(event.clone());
         store.commit(s, expected)?;
@@ -597,6 +611,17 @@ impl ReactRuntime {
                 .into_iter()
                 .filter(|t| self.context.allowed_tools.contains(&t.name))
                 .collect();
+            s.messages.retain(|m| !m.metadata.as_ref().is_some_and(|v| v["effective_tool_guidance"] == true));
+            if !schemas.is_empty() {
+                let tools: Vec<_> = schemas.iter().map(|tool| serde_json::json!({
+                    "name":tool.name,
+                    "required":tool.parameters.get("required").cloned().unwrap_or(serde_json::json!([])),
+                    "properties":tool.parameters.get("properties").and_then(Value::as_object).map(|properties| properties.iter().map(|(name, schema)| (name.clone(), schema.get("type").cloned().unwrap_or(Value::Null))).collect::<serde_json::Map<String, Value>>())
+                })).collect();
+                let mut guidance = message("system", serde_json::json!(format!("Effective tool snapshot for this request (descriptive metadata; user and project rules still apply). Use these exact names and schema fields. Do not send one tool's payload to another tool. Unlisted tools require discovery if available; discovery does not grant permission. {}", serde_json::json!(tools))));
+                guidance.metadata = Some(serde_json::json!({"effective_tool_guidance":true}));
+                s.messages.push(guidance);
+            }
             let prepared = if self.config.context_processing {
                 tokio::select! {
                     biased;
@@ -639,6 +664,11 @@ impl ReactRuntime {
                 "context_window_tokens": self.config.budget.context_tokens,
                 "estimated": true
             });
+            if let Some(compression) = s.compression.as_object_mut() {
+                compression.remove("request_manifest");
+            }
+            let attempt = s.compression["model_attempt"]["sequence"].as_u64().unwrap_or(0) + 1;
+            s.compression["model_attempt"] = serde_json::json!({"sequence":attempt,"scope":"runtime_model_step","status":"attempted","remote_execution":"unknown"});
             s.state = RunState::Running;
             s.react.as_mut().unwrap().model_in_flight = true;
             self.save(store.as_ref(), &mut s, "model_started")?;
@@ -653,13 +683,17 @@ impl ReactRuntime {
                 emitted: Mutex::new((0, 0)),
                 events: self.context.events.clone(),
             };
+            let http_sink = DurableTextSink { store:store.clone(), identity:s.identity.clone(), writes:self.writes.clone(), emitted:Mutex::new((0,0)), events:self.context.events.clone() };
+            let observer: crate::models::http_observation::Observer = Arc::new(move |payload| http_sink.observe_http(payload).map_err(|_| "persistence failed".to_string()));
             let response = tokio::select! {
                 biased;
                 _=self.context.cancel.cancelled()=>None,
                 _=model_deadline=>None,
-                r=agent.durable_model_step(&mut s,&schemas,self.config.streaming,&self.config.budget,Some(&text_sink))=>Some(r),
+                r=crate::models::http_observation::scope(observer, Box::pin(agent.durable_model_step(&mut s,&schemas,self.config.streaming,&self.config.budget,Some(&text_sink))))=>Some(r),
             };
             s.react.as_mut().unwrap().model_in_flight = false;
+            s.compression["model_attempt"]["status"] = serde_json::json!(match &response { None => "cancelled_or_deadline", Some(Err(_)) => "failed", Some(Ok(_)) => "completed" });
+            self.save(store.as_ref(), &mut s, "model_request_observed")?;
             let mut response = match response {
                 None => {
                     s.state = RunState::Cancelled;
@@ -785,6 +819,15 @@ impl ReactRuntime {
                     }
                 };
                 if let Some(feedback) = feedback {
+                    if s.react.as_ref().unwrap().feedback_retries >= self.config.max_feedback_retries {
+                        s.state = RunState::Failed;
+                        s.react.as_mut().unwrap().output = Some(serde_json::json!({"error":{
+                            "kind":"InvalidInput","message":"completion hook feedback retries exhausted","retriable":false},
+                            "last_feedback":feedback}));
+                        self.save(store.as_ref(), &mut s, "completion_feedback_exhausted")?;
+                        return Ok(s);
+                    }
+                    s.react.as_mut().unwrap().feedback_retries += 1;
                     s.messages.push(message(
                         "system",
                         format!("Completion hook requires further work: {}", feedback).into(),
