@@ -390,6 +390,7 @@ impl DurableToolExecutor {
                     ToolOutcome::Failure {
                         code: code.clone(),
                         retriable: *retriable,
+                        message: None,
                     },
                 );
             }
@@ -719,6 +720,7 @@ impl DurableToolExecutor {
                     ToolOutcome::Failure {
                         code: "NotFound".into(),
                         retriable: false,
+                        message: None,
                     },
                 );
                 self.save(&mut s, ctx, "tool_finished", Some(id))?;
@@ -784,6 +786,7 @@ impl DurableToolExecutor {
                 Some(Err(e)) => ToolOutcome::Failure {
                     code: format!("{:?}", e.kind),
                     retriable: e.retriable,
+                    message: Some(public_tool_diagnostic(&e.message)),
                 },
                 None => {
                     // Await B's explicit stop/join boundary when installed. Even a
@@ -802,6 +805,7 @@ impl DurableToolExecutor {
                                 ToolOutcome::Failure {
                                     code: "Cancelled".into(),
                                     retriable: true,
+                                    message: None,
                                 },
                             );
                             s.state = RunState::Cancelled;
@@ -826,5 +830,51 @@ impl DurableToolExecutor {
             self.save(&mut s, ctx, "completed", None)?;
         }
         Ok(s)
+    }
+}
+
+// Only bounded public diagnostic text crosses the tool-result boundary. Never
+// serialize RuntimeError wholesale (it may grow private fields in the future).
+fn public_tool_diagnostic(message: &str) -> String {
+    let lower = message.to_ascii_lowercase();
+    if [
+        "authorization",
+        "bearer ",
+        "token",
+        "password",
+        "secret",
+        "api_key",
+        "api-key",
+        "://",
+    ]
+    .iter()
+    .any(|marker| lower.contains(marker))
+    {
+        return "Tool failed; diagnostic withheld because it may contain credentials.".into();
+    }
+    message.chars().take(4096).collect()
+}
+
+#[cfg(test)]
+mod diagnostic_tests {
+    use super::*;
+    #[test]
+    fn public_diagnostics_are_bounded_and_credentials_are_withheld() {
+        assert_eq!(
+            public_tool_diagnostic("file does not exist"),
+            "file does not exist"
+        );
+        for secret in [
+            "Authorization: Basic abc",
+            "password=abc",
+            "https://user:pass@host",
+            "api_key=abc",
+        ] {
+            assert!(!public_tool_diagnostic(secret).contains("abc"));
+        }
+        assert_eq!(
+            public_tool_diagnostic(&"中".repeat(5000)).chars().count(),
+            4096
+        );
     }
 }

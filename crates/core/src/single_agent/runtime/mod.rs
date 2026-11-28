@@ -6,6 +6,7 @@ pub mod executor;
 pub mod lease;
 pub mod react;
 pub mod store;
+pub(crate) mod request_manifest;
 // 随 `store-sqlite` 刀（§4.4）：`store.rs` 的 sqlite 后端已拆到此处——关刀即出图，
 // 与 `store` 面上的 `kv/sqlite.rs` / `db/sqlite.rs` 同进同出。
 #[cfg(feature = "store-sqlite")]
@@ -78,7 +79,12 @@ pub enum ToolDecision {
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
 pub enum ToolOutcome {
     Success(Value),
-    Failure { code: String, retriable: bool },
+    Failure {
+        code: String,
+        retriable: bool,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        message: Option<String>,
+    },
     Denied { reason: String },
     Suspended { interrupt_id: String },
     Cancelled,

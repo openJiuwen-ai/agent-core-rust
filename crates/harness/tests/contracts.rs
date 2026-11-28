@@ -1,5 +1,6 @@
 use async_trait::async_trait;
 use openjiuwen_core::models::ToolCall;
+use openjiuwen_core::agents::runtime::store_sqlite::SqliteSessionStore;
 use openjiuwen_harness::runtime::{executor::DurableToolExecutor, store::*};
 use openjiuwen_harness::{runtime::*, services::memory::*, subagents::*};
 use serde_json::Value;
@@ -824,7 +825,7 @@ async fn recovery_save_failure_never_publishes_or_advances() {
     let ex = executor(store, &count);
     let resolved = ex.resolve_recovery(&ctx, request).unwrap();
     assert!(
-        matches!(&resolved.completed[0].outcome, ToolOutcome::Failure { code, retriable: false } if code == "verified-exit-1")
+        matches!(&resolved.completed[0].outcome, ToolOutcome::Failure { code, retriable: false, .. } if code == "verified-exit-1")
     );
     assert_eq!(*events.0.lock().unwrap(), vec!["recovery_resolved"]);
     assert_eq!(count.load(Ordering::SeqCst), 1);

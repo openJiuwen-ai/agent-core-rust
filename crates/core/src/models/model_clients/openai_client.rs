@@ -550,6 +550,7 @@ fn rate_limit_window_too_long(error: BaseError, retry_after_secs: u64) -> BaseEr
 /// boundary).
 async fn request_with_retry<T>(
     request: &reqwest::RequestBuilder,
+    body: &serde_json::Value,
     max_retries: u32,
     runtime_diagnostics: bool,
     streaming: bool,
@@ -562,6 +563,7 @@ async fn request_with_retry<T>(
     // T0020／A′-1：传输层重试单独计数，不与 `attempt` 共用预算（见
     // `TRANSPORT_RETRY_MAX`）。
     let mut transport_retries: u32 = 0;
+    let mut http_sequence = 0;
     loop {
         let request = request.try_clone().ok_or_else(|| {
             // A non-replayable request cannot succeed on a retry (its body is
@@ -575,11 +577,14 @@ async fn request_with_retry<T>(
                 )]),
             )
         })?;
+        http_sequence += 1;
+        let mut observation = crate::models::http_observation::Attempt::begin(http_sequence, streaming, body)?;
         match request.send().await {
             Ok(response) if response.status().is_success() => {
+                let status = Some(response.status().as_u16());
                 let error = match finish(response).await {
-                    Ok(value) => return Ok(value),
-                    Err(error) => error,
+                    Ok(value) => { observation.end(if streaming { "headers_received" } else { "completed" }, status)?; return Ok(value); },
+                    Err(error) => { observation.end("response_invalid", status)?; error },
                 };
                 if error_is_retriable(&error) && attempt < max_retries {
                     attempt += 1;
@@ -590,6 +595,7 @@ async fn request_with_retry<T>(
             }
             Ok(response) => {
                 let status = response.status();
+                observation.end("http_error", Some(status.as_u16()))?;
                 if !runtime_diagnostics {
                     return Err(response_error(response, false, streaming).await);
                 }
@@ -638,6 +644,7 @@ async fn request_with_retry<T>(
                 return Err(error);
             }
             Err(e) => {
+                observation.end("transport_error", None)?;
                 let error = transport_error(e, runtime_diagnostics, operation);
                 // T0020／A′-1：传输错误现在默认可重试，但只给独立的小预算
                 // （`TRANSPORT_RETRY_MAX`），不跟着 `max_retries` 放大。
@@ -845,6 +852,7 @@ impl BaseModelClient for OpenAIModelClient {
         };
         request_with_retry(
             &request,
+            &body,
             effective_max_retries(self.model_client_config.max_retries),
             self.runtime_diagnostics,
             false,
@@ -896,6 +904,7 @@ impl BaseModelClient for OpenAIModelClient {
         };
         request_with_retry(
             &request,
+            &body,
             effective_max_retries(self.model_client_config.max_retries),
             self.runtime_diagnostics,
             false,
@@ -930,6 +939,7 @@ impl BaseModelClient for OpenAIModelClient {
             };
             let response = match request_with_retry(
                 &request,
+                &body,
                 max_retries,
                 runtime_diagnostics,
                 true,

@@ -568,6 +568,10 @@ impl ReActAgent {
                 );
                 config
             });
+            ctx.extra.insert("coding.request_manifest".into(),
+                crate::single_agent::runtime::request_manifest::summarize(model_name,
+                    request_config.as_ref().unwrap_or(llm.request_config()), &messages,
+                    tools.as_deref().unwrap_or_default(), false));
             let result = if budget.is_some() {
                 llm.invoke_with_config(
                     model_name,
@@ -718,6 +722,10 @@ impl ReActAgent {
                 );
                 config
             });
+            ctx.extra.insert("coding.request_manifest".into(),
+                crate::single_agent::runtime::request_manifest::summarize(model_name,
+                    request_config.as_ref().unwrap_or(llm.request_config()), &messages,
+                    tools.as_deref().unwrap_or_default(), true));
             let mut stream = if budget.is_some() {
                 llm.stream_with_config(
                     model_name,
@@ -731,6 +739,10 @@ impl ReActAgent {
             let mut stream_err: Option<BaseError> = None;
             use futures::StreamExt;
             while let Some(chunk_result) = stream.next().await {
+                // Buffered streams can remain Ready for arbitrarily many chunks.
+                // Yield before synchronous durable delivery so the enclosing
+                // LeaseGuard can renew ownership and poll cancellation/deadlines.
+                tokio::task::yield_now().await;
                 match chunk_result {
                     Ok(chunk) => {
                         if let Some(content) = &chunk.content {
@@ -1107,6 +1119,10 @@ impl ReActAgent {
             )
             .await
         };
+        if let Some(manifest) = ctx.extra.remove("coding.request_manifest") {
+            if !snapshot.compression.is_object() { snapshot.compression = serde_json::json!({}); }
+            snapshot.compression["request_manifest"] = manifest;
+        }
         if let Some(messages) = ctx.extra.remove("coding.compacted_messages") {
             snapshot.messages = serde_json::from_value(messages).map_err(|_| {
                 RuntimeError::new(ErrorKind::InvalidInput, "invalid compacted history")
