@@ -682,6 +682,28 @@ pub async fn with_host_storage(
     llm: Model,
     embedding: Option<Arc<dyn Embedding>>,
 ) -> Result<LongTermMemory, BaseError> {
+    with_host_storage_with_config(
+        storage,
+        allow_create_tables,
+        llm,
+        embedding,
+        super::MemoryEngineConfig::default(),
+    )
+    .await
+}
+
+/// 带 `MemoryEngineConfig` 的宿主存储模式构造（快链路等引擎级配置的
+/// 入口）；行为与 [`with_host_storage`] 一致。
+///
+/// # Errors
+/// 宿主初始化失败、建表失败或配置（含快链路词典）非法时返回错误。
+pub async fn with_host_storage_with_config(
+    storage: Arc<dyn HostMemoryStorage>,
+    allow_create_tables: bool,
+    llm: Model,
+    embedding: Option<Arc<dyn Embedding>>,
+    config: super::MemoryEngineConfig,
+) -> Result<LongTermMemory, BaseError> {
     storage.initialize(&HostStorageInitRequest {
         contract_version: HOST_STORAGE_CONTRACT_VERSION,
         allow_create_tables,
@@ -697,7 +719,7 @@ pub async fn with_host_storage(
     let mut memory = LongTermMemory::new();
     memory.set_memory_index(index.clone());
     memory
-        .register_store(kv, None, embedding.clone(), Some(message_store))
+        .register_store_with_config(kv, None, embedding.clone(), Some(message_store), config)
         .await?;
     if let Some(embedding) = embedding {
         index.set_embedding_model(embedding);

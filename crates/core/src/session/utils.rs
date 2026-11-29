@@ -14,9 +14,7 @@
 //! free with that feature on.
 
 use std::mem;
-use std::sync::OnceLock;
 
-use regex::Regex;
 use serde_json::{Map, Value};
 
 use crate::common::exception::{validate_error, StatusCode};
@@ -30,24 +28,86 @@ pub enum PathSeg {
     Index(i64),
 }
 
-/// Regex DoS guard — matches Java's 1000-char truncation before applying the
-/// ref-pattern regex.
-const REGEX_MAX_LENGTH: usize = 1000;
+/// DoS guard — matches Java's 1000-char truncation before applying the
+/// ref-pattern scan.
+const REF_SCAN_MAX_LENGTH: usize = 1000;
 pub const NESTED_PATH_SPLIT: &str = ".";
 pub const NESTED_PATH_LIST_SPLIT: &str = "[";
 
-static REF_PATTERN: OnceLock<Regex> = OnceLock::new();
-static INDEX_PATTERN: OnceLock<Regex> = OnceLock::new();
+// ————— 确定性文本扫描器（原 ref/index 两个正则退役；语义对齐说明见各函数） —————
 
-/// `\$\{([^{}]*)\}` — captures the inner text of `${...}` (no nested braces).
-fn ref_pattern() -> &'static Regex {
-    REF_PATTERN.get_or_init(|| Regex::new(r"\$\{([^{}]*)\}").unwrap())
+/// 数字字符判定：regex `\d`（Unicode Nd）的现实子集——ASCII 数字 + 全角
+/// 数字 `０-９`。混排捕获串必然 `parse` 失败被跳过，与旧 `\d` 行为一致。
+fn is_digit_char(c: char) -> bool {
+    c.is_ascii_digit() || ('０'..='９').contains(&c)
 }
 
-/// `\[(-?\d+)\]|\['([^']*)']` — per-part index segment: integer index
-/// (group 1) or single-quoted string key (group 2).
-fn index_pattern() -> &'static Regex {
-    INDEX_PATTERN.get_or_init(|| Regex::new(r"\[(-?\d+)\]|\['([^']*)']").unwrap())
+/// `pos`（须在字符边界上）的下一个字符边界；用于未命中时按字符推进起点。
+fn next_char_boundary(text: &str, pos: usize) -> usize {
+    (pos + 1..text.len())
+        .find(|i| text.is_char_boundary(*i))
+        .unwrap_or(text.len())
+}
+
+/// 首个 `${...}`（内段不含 `{`/`}`，对齐 `\$\{([^{}]*)\}`）的内部文本。
+/// 内段字符类与 `}` 互斥 ⇒ 无回溯等价；失配时从该 `${` 之后继续找
+/// （`$` 与 `{` 互斥，不存在被跳过的重叠 `${` 起点）。
+fn find_first_ref_inner(key: &str) -> Option<&str> {
+    let mut search = 0;
+    while let Some(open) = key[search..].find("${") {
+        let start = search + open + "${".len();
+        let body = &key[start..];
+        let len = body
+            .find(|c: char| c == '{' || c == '}')
+            .unwrap_or(body.len());
+        if body[len..].starts_with('}') {
+            return Some(&body[..len]);
+        }
+        search = start;
+    }
+    None
+}
+
+/// `\[(-?\d+)\]|\['([^']*)']` 的非重叠迭代（分支按声明序：先数字索引
+/// 后单引号键）。leftmost-first；失配起点前进一个字符。
+fn scan_index_segments(part: &str) -> Vec<PathSeg> {
+    let mut out = Vec::new();
+    let mut pos = 0;
+    while pos < part.len() {
+        match try_index_segment(&part[pos..]) {
+            Some((len, seg)) => {
+                out.push(seg);
+                pos += len;
+            }
+            None => pos = next_char_boundary(part, pos),
+        }
+    }
+    out
+}
+
+fn try_index_segment(s: &str) -> Option<(usize, PathSeg)> {
+    let after_bracket = s.strip_prefix('[')?;
+    // 分支一：\[(-?\d+)\]
+    let (sign_len, digits_part) = match after_bracket.strip_prefix('-') {
+        Some(rest) => (1, rest),
+        None => (0, after_bracket),
+    };
+    let d = digits_part
+        .find(|c: char| !is_digit_char(c))
+        .unwrap_or(digits_part.len());
+    if d > 0 && digits_part[d..].starts_with(']') {
+        // 捕获含符号位：`(-?\d+)` 从 `[` 之后起取「- 与数字串」整体。
+        if let Ok(index) = s[1..1 + sign_len + d].parse::<i64>() {
+            return Some((1 + sign_len + d + 1, PathSeg::Index(index)));
+        }
+    }
+    // 分支二：\['([^']*)']
+    let quoted = after_bracket.strip_prefix('\'')?;
+    let q = quoted.find('\'').unwrap_or(quoted.len());
+    if quoted[q..].starts_with("']") {
+        return Some((1 + 1 + q + 2, PathSeg::Key(quoted[..q].to_string())));
+    }
+    None
 }
 
 /// Java: `path != null && path.length() > 3 && path.startsWith("${") && path.endsWith("}")`.
@@ -56,17 +116,15 @@ pub fn is_ref_path(path: &str) -> bool {
 }
 
 /// Extract the inner text of the first `${...}` in `key`; passthrough if no
-/// `$` is present or no match is found. Truncates to `REGEX_MAX_LENGTH` bytes
-/// before regex application to mirror Java's DoS guard.
+/// `$` is present or no match is found. Truncates to `REF_SCAN_MAX_LENGTH`
+/// bytes before scanning to mirror Java's DoS guard.
 pub fn extract_origin_key(key: &str) -> String {
     if !key.contains('$') {
         return key.to_string();
     }
-    let sub = key.get(..REGEX_MAX_LENGTH).unwrap_or(key);
-    if let Some(caps) = ref_pattern().captures(sub) {
-        if let Some(m) = caps.get(1) {
-            return m.as_str().to_string();
-        }
+    let sub = key.get(..REF_SCAN_MAX_LENGTH).unwrap_or(key);
+    if let Some(inner) = find_first_ref_inner(sub) {
+        return inner.to_string();
     }
     key.to_string()
 }
@@ -79,7 +137,6 @@ pub fn split_nested_path(nested_key: &str) -> Vec<PathSeg> {
         // `[` check is sufficient.
         return Vec::new();
     }
-    let pat = index_pattern();
     let mut result = Vec::new();
     for part in nested_key.split('.') {
         if part.contains('[') {
@@ -87,15 +144,7 @@ pub fn split_nested_path(nested_key: &str) -> Vec<PathSeg> {
             if !base_part.is_empty() {
                 result.push(PathSeg::Key(base_part.to_string()));
             }
-            for caps in pat.captures_iter(part) {
-                if let Some(num) = caps.get(1) {
-                    if let Ok(n) = num.as_str().parse::<i64>() {
-                        result.push(PathSeg::Index(n));
-                    }
-                } else if let Some(key) = caps.get(2) {
-                    result.push(PathSeg::Key(key.as_str().to_string()));
-                }
-            }
+            result.extend(scan_index_segments(part));
         } else {
             // Rust `str::split('.')` keeps trailing empties (matches Java
             // `split("\\.", -1)`), so `"a."` -> `["a", ""]`.
@@ -504,9 +553,7 @@ pub fn get_by_schema_full(
                 // Python `result.append(get_by_schema(item, data, is_root=
                 // False))` (utils.py:106) — a `None` item is appended, not
                 // propagated.
-                result.push(
-                    get_by_schema_full(item, data_ref, None, false).unwrap_or(Value::Null),
-                );
+                result.push(get_by_schema_full(item, data_ref, None, false).unwrap_or(Value::Null));
             }
             Some(Value::Array(result))
         }
@@ -923,6 +970,28 @@ mod tests {
     fn end_frame_message() {
         assert_eq!(EndFrame::MESSAGE, "all streaming outputs finish");
     }
+
+    // —— 确定性扫描器替换原正则后的边界钉子（先在旧 regex 实现上验证过语义）——
+
+    #[test]
+    fn find_first_ref_skips_nested_brace_open() {
+        // `${a${b}`：首个 `${` 后遇 `{`（不在捕获类内）失配，起点推进；
+        // 第 2 个 `${` 处命中 → 返回 "b"。
+        assert_eq!(extract_origin_key("${a${b}"), "b");
+    }
+
+    #[test]
+    fn split_nested_path_empty_quoted_key_and_broken_bracket() {
+        // `['']` 的空捕获仍是合法 Key；`[12x]` 数字后非 `]`，整段无产出。
+        assert_eq!(
+            split_nested_path("a['']"),
+            vec![PathSeg::Key("a".to_string()), PathSeg::Key("".to_string())]
+        );
+        assert_eq!(
+            split_nested_path("a[12x]"),
+            vec![PathSeg::Key("a".to_string())]
+        );
+    }
 }
 
 // —— migrate_tests：原 src/tests/rust/tests/migrate/session/utils.rs 整体挪入
@@ -1054,7 +1123,11 @@ mod migrate_tests {
     fn split_nested_path_simple_dot_path() {
         assert_eq!(
             split_nested_path("a.b.c"),
-            vec![PathSeg::Key("a".into()), PathSeg::Key("b".into()), PathSeg::Key("c".into())]
+            vec![
+                PathSeg::Key("a".into()),
+                PathSeg::Key("b".into()),
+                PathSeg::Key("c".into())
+            ]
         );
     }
 

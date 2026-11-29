@@ -10,12 +10,12 @@
 | --- | ---: | --- | --- |
 | 一级 feature | 19 | 按模块组织能力；其中 `models`、`tools`、`store`、`memory` 聚合各自全部二级 feature | `models`、`workflow`、`react_agent`、`skills` |
 | 二级 feature | 21 | 按模型 provider、工具类型、存储后端或记忆引擎选择能力 | `models-openai`、`tools-mcp`、`store-sqlite` |
-| 内部辅助 feature | 4 | 表达 Agent 实现依赖的共享能力，由上层 feature 自动带入 | `controller`、`multi_agent_bridge` |
+| 内部辅助 feature | 5 | 表达 Agent 实现或多个模块共享的能力，由上层 feature 自动带入；其中 `net-http` 额外携带外部依赖 `reqwest` | `controller`、`multi_agent_bridge`、`net-http` |
 | 档位 feature | 4 | 提供预设能力组合，可以继续叠加其他 feature | `l0`、`l1`、`l2`、`full` |
 | 默认入口 | 1 | 同时启用全量能力和默认日志上限 | `default = ["max_level_debug", "full"]` |
 | 日志 feature | 6 | 独立控制编译期日志上限，每次最多选择一个 | `max_level_info` |
 
-当前共声明 55 个 feature。一级、二级描述的是组织粒度，与 `l0/l1/l2` 档位及架构层级是不同概念；目前只有 `models`、`tools`、`store`、`memory` 四个模块设置了二级 feature。`skills` 是一级 feature，没有二级 feature。`duplex_core` 是 Duplex 本地核心（无 MCP）；`duplex_local = duplex_core + tools-mcp`；`duplex_agent = duplex_local + a2a_remote`。
+当前共声明 56 个 feature。一级、二级描述的是组织粒度，与 `l0/l1/l2` 档位及架构层级是不同概念；目前只有 `models`、`tools`、`store`、`memory` 四个模块设置了二级 feature。`skills` 是一级 feature，没有二级 feature。`duplex_core` 是 Duplex 本地核心（无 MCP）；`duplex_local = duplex_core + tools-mcp`；`duplex_agent = duplex_local + a2a_remote`。`net-http` 是跨模块的出站 HTTP(S) 客户端基座（`dep:reqwest`），不按目录切片，由十个网络消费刀自动带入（见 §3.1）。
 
 ### 1.2 一级、二级 feature 与档位对照
 
@@ -83,6 +83,9 @@ Redis 与 HTTP embedding/reranker 后端均不启用；设备档可用宿主 Emb
 | `operator` | `react_agent` | Yes | Yes | Yes | Yes |
 | `global_resource_registry` | `react_agent`、`multi_agent` | Yes | Yes | Yes | Yes |
 | `multi_agent_bridge` | `multi_agent` | — | — | Yes | Yes |
+| `net-http` | `models-openai`、`models-inference-affinity`、`tools-rest`、`tools-mcp`、`store-net`、`memory-external`、`memory-lite`、`skills`、`workflow`、`a2a_remote`（`models-dashscope` 经 `models-openai` 传递） | Yes | Yes | Yes | Yes |
+
+`net-http` 携带 `dep:reqwest`（0.12 + rustls）。恒在底座中的两个触点随刀门控：`common::security` 的三个 TLS `ClientBuilder` 函数随 `net-http`；`a2a/client/discovery` 的 well-known 卡片解析器折叠进 `a2a_remote`（唯一消费方）。L0 经 `models-openai` 带入，与 reqwest optional 化之前「无条件依赖」的行为一致。
 
 ## 2. `l0/l1/l2/full` 的能力组合
 
@@ -106,20 +109,31 @@ Cargo feature 按并集合并：开启 `l0` 不会关闭已经启用的 `full`�
 | 启用的 feature | 自动启用的 feature / 依赖 | 影响 |
 | --- | --- | --- |
 | `context` | `session` | 上下文组合包含会话 |
-| `skills` | （无） | 不带入其他 feature；L0/L1 不含 |
+| `skills` | `net-http` | GitHub 拉取走 reqwest（`remote_skill_util.rs`） |
 | `react_agent` | `operator`、`global_resource_registry` | 带入执行和资源管理基础能力；不启用 Controller 运行时 |
 | `controller_agent` | `controller` | 带入共享 Controller |
-| `workflow` | `react_agent`、`dep:pest`、`dep:pest_derive` | 包含 ReAct 组件依赖；图引擎随 Workflow 编译 |
-| `duplex_core` | `react_agent`、`controller` | Duplex 本地核心：controller、turns、P2P，不含 MCP / A2A |
+| `workflow` | `react_agent`、`dep:pest`、`dep:pest_derive`、`dep:regex`、`net-http` | 包含 ReAct 组件依赖；条件表达式与 llm 组件解析用 regex；http 工具组件走 reqwest；图引擎随 Workflow 编译 |
+| `duplex_core` | `react_agent`、`controller`、`dep:regex` | Duplex 本地核心：controller、turns、P2P，不含 MCP / A2A；XML 对齐/闭合/进度解析用 regex |
 | `duplex_local` | `duplex_core`、`tools-mcp` | Duplex 本地执行面：在本地核心上增加 MCP task，不含 A2A |
 | `duplex_agent` | `duplex_local`、`a2a_remote` | 在本地执行面上增加 A2A 远程接入和 SDK 客户端 |
 | `multi_agent` | `react_agent`、`multi_agent_bridge`、`global_resource_registry` | 自动包含 ReAct 及团队桥接能力 |
 | `a2a_server` | `duplex_agent`、`controller_agent`、`store-redis`、`dep:a2a-server-lf`、`dep:axum`、`dep:a2a-pb` | 服务端会连带 Duplex、客户端和 Redis |
 | `a2a_client` | `dep:a2a-client-lf`、`dep:reqwest-sdk` | 引入 A2A SDK 客户端及其 HTTP 依赖 |
-| `a2a_remote` | `a2a_client` | 启用 A2A 远程接入；可与 `react_agent` 组合，无需 Duplex 或 Controller 运行时 |
+| `a2a_remote` | `a2a_client`、`net-http` | 启用 A2A 远程接入；可与 `react_agent` 组合，无需 Duplex 或 Controller 运行时；well-known 卡片拉取走 reqwest |
 | `plugin` | `dep:libloading` | 引入动态库加载 |
 | `models-dashscope` | `models-core`、`models-openai` | 多模态实现复用 OpenAI 兼容 chat |
-| `tools-mcp` | `tools-core`、`dep:rmcp`、`dep:reqwest-sdk` | 引入 MCP SDK 和 HTTP 依赖 |
+| `models-openai` / `models-inference-affinity` | `models-core`、`net-http` | OpenAI 兼容与 Inference Affinity 客户端走 reqwest |
+| `tools-mcp` | `tools-core`、`dep:rmcp`、`dep:reqwest-sdk`、`net-http` | 引入 MCP SDK 和 HTTP 依赖 |
+| `tools-rest` | `tools-core`、`net-http` | REST 工具的 HTTP 调用 |
 | `store-sqlite` / `store-redis` | `store-core`，分别加 `dep:rusqlite` / `dep:redis` | 引入对应数据库依赖 |
-| `memory-lite` | `memory-core`、`memory-longterm`、`dep:rusqlite` | 引入长期记忆和自身 SQLite 索引；不会启用 `store-sqlite` |
+| `store-net` | `store-core`、`net-http` | HTTP embedding / reranker 后端的 HTTP 客户端 |
+| `memory-lite` | `memory-core`、`memory-longterm`、`dep:rusqlite`、`dep:regex`、`net-http` | 引入长期记忆和自身 SQLite 索引；分词与文件名判定用 regex；HTTP embedding 通道走 reqwest；不会启用 `store-sqlite` |
+| `memory-graph` | `memory-core`、`dep:regex` | LLM 响应解析用 regex |
+| `memory-external` | `memory-core`、`net-http` | mem0 / HTTP provider 走 reqwest |
 | `memory-external-openjiuwen` | `memory-external`、`memory-longterm` | 启用 OpenJiuwen 记忆适配所需的两个引擎面 |
+| `net-http` | `dep:reqwest` | 出站 HTTP(S) 客户端基座（reqwest 0.12 + rustls）与 `common::security` 的 TLS 助手面；窄面（不带任何网络刀）出图省约 900KB |
+
+依赖收窄说明（2026-11-26 AAR 瘦身）：
+
+- `regex` 已 optional 化（随 `duplex_core` / `memory-graph` / `memory-lite` / `workflow` 四刀）；fastpath 词典匹配、session 与 context 底座解析已改为确定性手写扫描器。workspace 的 `env_logger` 关闭了 default 中的 `regex`（`env_filter` 传递路径）：`RUST_LOG` 的 `/regex/` 形式过滤器随之不可用，level / target 过滤不受影响。
+- `reqwest`（0.12）随 `net-http` 刀 optional 化；0.13（`reqwest-sdk`）维持随 `a2a_client` / `tools-mcp` 两刀，两版本互不干扰。

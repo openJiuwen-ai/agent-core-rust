@@ -4,10 +4,23 @@
 
 `memory-core-rust-<version>.aar` 是 openjiuwen-core 长期记忆引擎的
 **memory 专属** Android 产物——`agent-core-rust` AAR 的对位轻量版：
-只含长期记忆公共 API 的 Java 门面 + 一个只编了五把 feature 刀的
-`.so`（`memory-longterm` / `store-sqlite` / `store-net` /
-`models-openai` / `models-custom`），不携带 workflow / a2a / mcp /
-multi-agent 等其余能力。
+只含长期记忆公共 API 的 Java 门面 + 一个只编了两把 feature 刀的
+`.so`（`memory-longterm` / `models-custom`），不携带 workflow / a2a /
+mcp / multi-agent 等其余能力。
+
+**商用窄面（2026-11-26 瘦身后）**：SQLite 后端（`sqlitePath`）、HTTP
+embedding（`embedding(...)`）与云侧 OpenAI 直连抽取模型（
+`client_provider: "OpenAI"`）不在面内，配置会被明确拒绝（fail-fast、
+错误信息指明替代方案）。商用形态为**宿主存储 + 端侧模型/向量回调 +
+K-V 快链路**：存储走 `storage(adapter, options)`（宿主自己的表）或
+`inMemory()`（进程内）；向量走 `hostEmbedding(...)`；抽取模型走
+`JniModelProvider` 回调（`client_provider: "Custom"`）。需要云侧能力时
+在宿主 Java 侧包 HTTP 实现为回调——AAR 保持零网络依赖。
+**实测体积（PLR-AL00，2026-11-27）**：so 9,956,648 → **3,803,128 字节
+（3.63 MiB，−61.8%）**；AAR 4,466,344 → **1,720,778 字节（−61.5%）**。
+三项出图（rusqlite 1.53MB + reqwest 栈 0.9MB + regex 1MB）之外，
+std 单态化展开与展开表等元数据段随依赖移除连锁缩水。真机
+kv-fastpath（32 checks）/ kv-fusion（475 checks）与瘦身前基线逐项一致。
 
 - 变更记录：见 `feat(jni-memory)` 提交说明（阶段 5 起
   携带 upstream `7f189379` 移植的**长期记忆公共 API**：写入 / 召回 / 管理全套）
@@ -34,35 +47,37 @@ dependencies {
 
 ## API（`com.openjiuwen.memory.LongTermMemory`，实现 AutoCloseable）
 
-**创建**（两种入口，模型配置 JSON 与主线 `fromJson` 同构）：
+**创建**（模型配置 JSON 与主线 `fromJson` 同构；抽取模型只能经
+`JniModelProvider` 回调——`client_provider: "Custom"`）：
 
 ```java
-// 1) JSON 入口
+// 1) JSON 入口（backend 仅 in_memory；sqlite 已出面，配置被明确拒绝）
 LongTermMemory memory = LongTermMemory.fromJson(clientJson, requestJson,
-        "{\"backend\":\"sqlite\",\"sqlite_path\":\"/data/data/<pkg>/files/memory.db\"}");
-// 2) Builder 入口（inMemory() 可切换进程内后端，适合临时/单会话场景）
+        "{\"backend\":\"in_memory\"}");
+// 2) Builder 入口（进程内后端：KV/向量/消息存储全进程内，适合临时/单会话场景）
 LongTermMemory memory = LongTermMemory.builder()
-        .sqlitePath("/data/data/<pkg>/files/memory.db")   // 或 .inMemory()
+        .inMemory()
         .model(clientJson, requestJson)                    // 抽取模型（可与对话模型不同）
-        // .embedding("text-embedding-v3", "https://.../v1", "sk-...", 1024)  // 可选语义检索
         .build();
+//    注意：.sqlitePath(...) / .embedding(...) 在本 AAR 会 fail-fast（见上文窄面说明）。
 
-// 3) 端侧/自管 HTTP embedding 回调（可选，与 embedding(...) 二选一）
-//    回调注册到本 AAR 的 .so；注册表与主线 AAR 互不可见。
+// 3) 端侧/自管 embedding 回调（唯一的向量通道；注册到本 AAR 的 .so，
+//    注册表与主线 AAR 互不可见）
 JniEmbeddingProvider.register("my-embedding", 512, requestJson -> {
     // requestJson: {"texts":["..."],"batch_size":null}
     // 成功返回 {"embeddings":[[...],...]}，失败返回 {"error":"..."}；回调在阻塞线程执行
     ...
 });
 LongTermMemory onDevice = LongTermMemory.builder()
-        .sqlitePath("/data/data/<pkg>/files/memory.db")
+        .inMemory()
         .model(clientJson, requestJson)
         .hostEmbedding("my-embedding")   // 与 register 的 providerId 一致
         .build();
 
-// 4) 端侧/自管 LLM 回调（可选）：记忆抽取模型走宿主推理（如端侧 MNN）
-//    注册表同样随本 AAR 的 .so 隔离；client_provider 置 "Custom"，
-//    client_id 与 register 的一致；须在创建 LongTermMemory 之前注册。
+// 4) 端侧/自管 LLM 回调：记忆抽取模型走宿主推理（如端侧 MNN；需要云侧
+//    时同样在宿主侧包 HTTP 回调）。注册表随本 AAR 的 .so 隔离；
+//    client_provider 置 "Custom"，client_id 与 register 的一致；
+//    须在创建 LongTermMemory 之前注册。
 JniModelProvider.register("mnn-model", requestJson -> {
     // requestJson: CustomModelRequest JSON（call_id/model/messages/tools/config/stream/timeout_ms）
     // 成功返回 AssistantMessage JSON，失败返回 {"error":"..."}；回调在阻塞线程执行，可阻塞数秒
@@ -71,9 +86,21 @@ JniModelProvider.register("mnn-model", requestJson -> {
 String customClientJson = "{\"client_id\":\"mnn-model\",\"client_provider\":\"Custom\","
         + "\"api_key\":\"\",\"api_base\":\"\"}";
 LongTermMemory onDeviceLlm = LongTermMemory.builder()
-        .sqlitePath("/data/data/<pkg>/files/memory.db")
+        .inMemory()
         .model(customClientJson, requestJson)
         .hostEmbedding("my-embedding")   // 可与端侧 embedding 组合
+        .build();
+
+// 5) 宿主存储模式（商用推荐的持久化形态）：所有读写经 MemoryStorageAdapter
+//    进入宿主自己的表，AAR 不建表不落盘；fast_path 为 K-V 快链路配置。
+DemoMemoryStorageAdapter adapter = new DemoMemoryStorageAdapter(database);
+LongTermMemory hostMode = LongTermMemory.builder()
+        .model(customClientJson, requestJson)
+        .storage(adapter, MemoryStorageOptions.builder()
+                .allowCreateTables(false)
+                .fastPath(fastPathJson)
+                .build())
+        .hostEmbedding("my-embedding")
         .build();
 ```
 
@@ -110,14 +137,20 @@ memory.close();  // 释放 Java 侧所有权；已装配消费方自持引用不
 **与主线门面的差异**（瘦身决策）：
 - `Builder.model(..)` 接受 JSON 字符串（主线是 `ModelClientConfig`/
   `ModelRequestConfig` 类型——本桥不携带主线的 schema 类，避免并存时撞类）；
-- `hostEmbedding(..)`（宿主回调 embedding）**支持**：注册类为本 AAR 的
-  `com.openjiuwen.memory.JniEmbeddingProvider`，回调协议与主线一致；主线 AAR 的
-  `com.openjiuwen.jni.JniEmbeddingProvider` 注册对本桥不可见（双 AAR App 分别
-  注册，provider id 可复用）；
-- 宿主回调抽取模型（`client_provider: "Custom"`）**支持**：注册类为本 AAR 的
-  `com.openjiuwen.memory.JniModelProvider`，回调协议与主线一致；主线 AAR 的
-  `com.openjiuwen.jni.JniModelProvider` 注册对本桥不可见（双 AAR App 分别注册，
-  client id 可复用）。注册须发生在 `LongTermMemory` 创建之前；
+- `sqlitePath(..)` **不可用**（store-sqlite 已出面）：build()/fromJson()
+  fail-fast 拒绝；持久化改用 `storage(adapter, options)` 宿主存储模式；
+- `embedding(..)`（HTTP 向量）**不可用**（store-net 已出面）：build() 拒绝；
+- `hostEmbedding(..)`（宿主回调 embedding，唯一向量通道）**支持**：注册类为
+  本 AAR 的 `com.openjiuwen.memory.JniEmbeddingProvider`，回调协议与主线
+  一致；主线 AAR 的 `com.openjiuwen.jni.JniEmbeddingProvider` 注册对本桥
+  不可见（双 AAR App 分别注册，provider id 可复用）；
+- 宿主回调抽取模型（`client_provider: "Custom"`，唯一抽取模型通道）
+  **支持**：注册类为本 AAR 的 `com.openjiuwen.memory.JniModelProvider`，
+  回调协议与主线一致；主线 AAR 的 `com.openjiuwen.jni.JniModelProvider`
+  注册对本桥不可见（双 AAR App 分别注册，client id 可复用）。注册须发生
+  在 `LongTermMemory` 创建之前；
+- `inMemory()` 的消息存储为进程内 Rust 实现（原内存 SQLite 的等位替身：
+  进程生命周期语义一致，消息全字段保留）；
 - 其余 17 个操作方法与主线 `com.openjiuwen.core.memory.LongTermMemory`
   一一对应、行为一致。
 
@@ -127,8 +160,8 @@ memory.close();  // 释放 Java 侧所有权；已装配消费方自持引用不
 |---|---|---|
 | Java 包 | `com.openjiuwen.memory` | `com.openjiuwen.jni` + `com.openjiuwen.core.**` |
 | `.so` | `libjiuwen_memory_jni.so` | `libjiuwenrust_jni.so` |
-| core feature 面 | 五刀（memory-longterm / store-sqlite / store-net / models-openai / models-custom） | `full` |
-| 能力 | 长期记忆公共 API（写入/召回/管理） | 全量（agent / workflow / a2a / mcp / rail 集成 / ...） |
+| core feature 面 | 两刀（memory-longterm / models-custom） | `full` |
+| 能力 | 长期记忆公共 API（写入/召回/管理，宿主存储 + 端侧回调 + K-V 快链路） | 全量（agent / workflow / a2a / mcp / rail 集成 / ...） |
 | 运行时依赖 | gson 2.11.0（自补） | gson / jackson / reactor / slf4j（自补） |
 
 两者可装进同一个 App（类名与库名均隔离，demo `memory_demo` 即双 AAR 并存

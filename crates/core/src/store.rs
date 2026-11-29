@@ -7,7 +7,7 @@
 //! |---|---|---|---|
 //! | KV | [`kv`] | Java `com.openjiuwen.spi.store.kv` + `extensions.store.kv` | [`kv::sqlite::SqliteKVStore`]（单机文件）/ [`kv::in_process::InProcessRedisClient`]（进程内，带 TTL） |
 //! | DB | [`db`] | `foundation.store.base_db_store.BaseDbStore` | [`db::sqlite::SqliteDbStore`] |
-//! | Message | [`message`] | `foundation.store.base_message_store.BaseMessageStore` | 无（`testing::InMemoryMessageStore` 只是替身） |
+//! | Message | [`message`] | `foundation.store.base_message_store.BaseMessageStore` | [`InMemoryMessageStore`]（进程内，消息全字段保留） |
 //! | Vector | [`vector`] | `foundation.store.base_vector_store.BaseVectorStore` | [`vector::in_memory::InMemoryVectorStore`] |
 //! | Memory index | [`index`] | `foundation.store.base_memory_index.BaseMemoryIndex` | [`index::simple::SimpleMemoryIndex`] |
 //! | Embedding | [`embedding`] | `retrieval.embedding.base.Embedding` | [`embedding::openai_compatible::OpenAiCompatibleEmbedding`] |
@@ -82,6 +82,11 @@ pub use index::{
 };
 pub use kv::{BaseKVStore, KvOp, KvPipelineExecutor, KvStorePipeline, RedisValue, StoreError};
 pub use message::{BaseMessageStore, MessageAdd, MessageFilter, MessageMetadata};
+/// message 面的**进程内默认后端**（原 `store::testing` 替身转正，2026-11-26
+/// AAR 瘦身：memory AAR 的 in_memory 模式用它顶替内存 SQLite——进程生命
+/// 周期语义一致，且保留消息全字段。与 `InMemoryVectorStore` /
+/// `InProcessRedisClient` 同款「面 × 进程内后端」定位）。
+pub use testing::InMemoryMessageStore;
 pub use vector::{
     BaseVectorStore, CollectionSchema, FieldSchema, InMemoryVectorStore, VectorDataType,
     VectorSearchRequest, VectorSearchResult,
