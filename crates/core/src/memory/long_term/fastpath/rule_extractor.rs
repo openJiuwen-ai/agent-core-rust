@@ -6,14 +6,18 @@
 //! 铁律（越界即弃）。输出保持词典序 + 画像优先，等价 Java 版
 //! `LinkedHashMap` 的插入序。
 //!
-//! 画像槽位（姓名/饮品/食物/居住地）v1 沿用内置正则，后续可数据化进词典。
-//! Java 正则的边界 lookahead（`(?=$|[，。…])`）在 `regex` crate 中不可用，
-//! 等价改写为排除类 `[^，。,.!！?？\s]+`：两者对健康话术（捕获段不含
-//! 分隔符）行为一致，仅「捕获起点即分隔符」的病态输入有差异。
-
-use std::sync::OnceLock;
-
-use regex::Regex;
+//! 画像槽位（姓名/饮品/食物/居住地）v1 沿用内置模式，后续可数据化进词典。
+//! Java 正则的边界 lookahead（`(?=$|[，。…])`）不可用，等价表达为排除类
+//! 「`，。,.!！?？` 与空白之外的字符」：两者对健康话术（捕获段不含分隔符）
+//! 行为一致，仅「捕获起点即分隔符」的病态输入有差异。
+//!
+//! v2 起 regex 退役为确定性分派（core 的 regex 依赖已 optional 化，本模块是
+//! memory-longterm 刀内唯一文本匹配消费者）。匹配语义逐模式对齐原正则：
+//! leftmost-first 起点扫描 + 非重叠迭代（等价 `captures_iter`）；贪婪字符类
+//! + 尾锚点一次判定——各模式的类成员与锚点字符两两互斥，正则回溯中的
+//! 「类收缩」不可能救活匹配，简单贪心即与回溯语义等价。等价性由三层行为
+//! 闸钉死：本文件内联单元测试、`tests/memory_fastpath.rs` 的 200+50 条
+//! 数据集、改造前后 200 条抽取输出 golden 全量 diff。
 
 use super::dictionary::{KvDictionary, KvEntry};
 
@@ -124,32 +128,256 @@ fn extract_value(entry: &KvEntry, text: &str) -> Option<String> {
     }
 }
 
-fn regex(pattern: &str) -> Regex {
-    Regex::new(pattern).expect("rule extractor regex is a compile-time constant")
+// ————— 确定性文本扫描器（regex 退役，等价性依据见模块头注释） —————
+
+/// `pos`（须在字符边界上）的下一个字符边界；用于未命中时按字符推进起点。
+fn next_char_boundary(text: &str, pos: usize) -> usize {
+    (pos + 1..text.len())
+        .find(|i| text.is_char_boundary(*i))
+        .unwrap_or(text.len())
 }
 
-/// 阿拉伯百分比：`N%` / `N％`。
-fn arabic_percent() -> &'static Regex {
-    static RE: OnceLock<Regex> = OnceLock::new();
-    RE.get_or_init(|| regex(r"(\d+(?:\.\d+)?)\s*[%％]"))
+/// 数字字符判定：regex `\d`（Unicode Nd）的现实子集——ASCII 数字 + 全角
+/// 数字 `０-９`（中文输入法产物）。其余 Nd 文字（天城文等）在本产品输入域
+/// 不出现；旧实现对它们的「可匹配但 f64 解析必败」本就是退化路径，此处
+/// 收窄为不匹配（该类输入两版最终都不产出候选，行为仍一致）。
+fn is_digit_char(c: char) -> bool {
+    c.is_ascii_digit() || ('０'..='９').contains(&c)
 }
 
-/// 中文百分比：`百分之N`（N 可为中文数字或阿拉伯数字）。
-fn chinese_percent() -> &'static Regex {
-    static RE: OnceLock<Regex> = OnceLock::new();
-    RE.get_or_init(|| regex(r"百分之([零一二三四五六七八九十百两\d]+)"))
+/// `\d+` 的贪婪匹配长度。
+fn digits_run(text: &str) -> usize {
+    class_run(text, is_digit_char)
 }
 
-/// 成数：`N成`（×10 转百分比）。
-fn chinese_tenth() -> &'static Regex {
-    static RE: OnceLock<Regex> = OnceLock::new();
-    RE.get_or_init(|| regex(r"([一二三四五六七八九十两\d]+)成"))
+/// `\d+(?:\.\d+)?` 的匹配长度：整数部分（≥1 位数字，前导无数字则整体不
+/// 匹配）；后随 `.` 且 `.` 后有数字时并入小数。
+fn decimal_number_run(text: &str) -> usize {
+    let int_len = digits_run(text);
+    if int_len == 0 {
+        return 0;
+    }
+    if let Some(rest) = text[int_len..].strip_prefix('.') {
+        let frac_len = digits_run(rest);
+        if frac_len > 0 {
+            return int_len + 1 + frac_len;
+        }
+    }
+    int_len
 }
 
-/// 裸数字兜底（「音量我习惯40」）：条目已由触发词把守域边界，值域校验兜底。
-fn bare_number() -> &'static Regex {
-    static RE: OnceLock<Regex> = OnceLock::new();
-    RE.get_or_init(|| regex(r"(\d+(?:\.\d+)?)"))
+/// `\s*` 的匹配长度（regex 的 `\s` 是 Unicode 语义，含全角空格等）。
+fn whitespace_run(text: &str) -> usize {
+    class_run(text, char::is_whitespace)
+}
+
+/// 中文数字类谓词。三个类互不相同，须逐模式对号：百分之类含「两」，
+/// 成数类无「零」「百」，温度类无「两」。
+fn is_cn_digit_percent(c: char) -> bool {
+    matches!(
+        c,
+        '零' | '一' | '二' | '三' | '四' | '五' | '六' | '七' | '八' | '九' | '十' | '百' | '两'
+    ) || is_digit_char(c)
+}
+
+fn is_cn_digit_tenth(c: char) -> bool {
+    matches!(
+        c,
+        '一' | '二' | '三' | '四' | '五' | '六' | '七' | '八' | '九' | '十' | '两'
+    ) || is_digit_char(c)
+}
+
+fn is_cn_digit_temp(c: char) -> bool {
+    matches!(
+        c,
+        '零' | '一' | '二' | '三' | '四' | '五' | '六' | '七' | '八' | '九' | '十' | '百'
+    ) || is_digit_char(c)
+}
+
+/// 字符类贪婪匹配长度（等价 `[class]+`）。
+fn class_run(text: &str, pred: impl Fn(char) -> bool) -> usize {
+    text.char_indices()
+        .find(|(_, c)| !pred(*c))
+        .map(|(i, _)| i)
+        .unwrap_or(text.len())
+}
+
+/// leftmost-first、非重叠地产出全部匹配（等价 `Regex::captures_iter`）：
+/// `try_at` 命中返回（整段匹配长度, 捕获值）；未命中则起点前进一个字符。
+/// 契约：`try_at` 返回的长度必须落在字符边界上（各实现的匹配长度均由
+/// 边界安全量累加，不变式由此维持）。逐起点重扫的复杂度为 O(n·m)，
+/// 适用前提是本模块的短话术输入。
+fn scan_all<T>(text: &str, mut try_at: impl FnMut(&str) -> Option<(usize, T)>) -> Vec<T> {
+    let mut out = Vec::new();
+    let mut pos = 0;
+    while pos < text.len() {
+        match try_at(&text[pos..]) {
+            Some((len, capture)) => {
+                out.push(capture);
+                pos += len;
+            }
+            None => pos = next_char_boundary(text, pos),
+        }
+    }
+    out
+}
+
+/// `(\d+(?:\.\d+)?)\s*[%％]` → 捕获数字串。
+fn scan_arabic_percents(text: &str) -> Vec<String> {
+    scan_all(text, |s| {
+        let num_len = decimal_number_run(s);
+        if num_len == 0 {
+            return None;
+        }
+        let ws = whitespace_run(&s[num_len..]);
+        let tail = &s[num_len + ws..];
+        let pct = tail.chars().next()?;
+        (pct == '%' || pct == '％')
+            .then(|| (num_len + ws + pct.len_utf8(), s[..num_len].to_string()))
+    })
+}
+
+/// `百分之([零一二三四五六七八九十百两\d]+)` → 捕获数字串。
+fn scan_chinese_percents(text: &str) -> Vec<String> {
+    scan_all(text, |s| {
+        let rest = s.strip_prefix("百分之")?;
+        let run = class_run(rest, is_cn_digit_percent);
+        (run > 0).then(|| ("百分之".len() + run, rest[..run].to_string()))
+    })
+}
+
+/// `([一二三四五六七八九十两\d]+)成` → 捕获数字串。
+fn scan_chinese_tenths(text: &str) -> Vec<String> {
+    scan_all(text, |s| {
+        let run = class_run(s, is_cn_digit_tenth);
+        let anchor = '成';
+        (run > 0 && s[run..].starts_with(anchor))
+            .then(|| (run + anchor.len_utf8(), s[..run].to_string()))
+    })
+}
+
+/// `(\d+(?:\.\d+)?)` 裸数字兜底 → 捕获数字串。
+fn scan_bare_numbers(text: &str) -> Vec<String> {
+    scan_all(text, |s| {
+        let run = decimal_number_run(s);
+        (run > 0).then(|| (run, s[..run].to_string()))
+    })
+}
+
+/// `(\d+)\s*{anchor}` 家族（档/号/秒共用形状）→ 捕获数字串。
+fn scan_digits_anchor(text: &str, anchor: char) -> Vec<String> {
+    scan_all(text, |s| {
+        let run = digits_run(s);
+        if run == 0 {
+            return None;
+        }
+        let ws = whitespace_run(&s[run..]);
+        s[run + ws..]
+            .starts_with(anchor)
+            .then(|| (run + ws + anchor.len_utf8(), s[..run].to_string()))
+    })
+}
+
+/// `([一二三四五])\s*档` → 捕获单字符。
+fn scan_chinese_levels(text: &str) -> Vec<String> {
+    scan_all(text, |s| {
+        let c = s.chars().next()?;
+        if !matches!(c, '一' | '二' | '三' | '四' | '五') {
+            return None;
+        }
+        let ws = whitespace_run(&s[c.len_utf8()..]);
+        let anchor = '档';
+        s[c.len_utf8() + ws..]
+            .starts_with(anchor)
+            .then(|| (c.len_utf8() + ws + anchor.len_utf8(), c.to_string()))
+    })
+}
+
+/// `([零一二三四五六七八九十百\d]+)\s*度\s*半` → (捕获串, 整段匹配文本)。
+/// 整段匹配文本回传给 `is_range_expression`（对齐 Java 版「匹配串首次出现」语义）。
+fn scan_half_degrees(text: &str) -> Vec<(String, String)> {
+    scan_all(text, |s| {
+        let run = class_run(s, is_cn_digit_temp);
+        if run == 0 {
+            return None;
+        }
+        let ws1 = whitespace_run(&s[run..]);
+        let after_deg = s[run + ws1..].strip_prefix('度')?;
+        let ws2 = whitespace_run(after_deg);
+        let half = '半';
+        after_deg[ws2..].starts_with(half).then(|| {
+            let len = run + ws1 + '度'.len_utf8() + ws2 + half.len_utf8();
+            (len, (s[..run].to_string(), s[..len].to_string()))
+        })
+    })
+}
+
+/// `([零一二三四五六七八九十百\d]+)(?:点|\.)?(半)?\s*度` →
+/// (捕获串, 是否「半」, 整段匹配文本)。
+fn scan_degrees(text: &str) -> Vec<(String, bool, String)> {
+    scan_all(text, |s| {
+        let run = class_run(s, is_cn_digit_temp);
+        if run == 0 {
+            return None;
+        }
+        let mut len = run;
+        let mut rest = &s[run..];
+        // (?:点|\.)?：两候选互斥，按存在性直接判定。
+        if rest.starts_with('点') {
+            len += '点'.len_utf8();
+            rest = &rest['点'.len_utf8()..];
+        } else if let Some(after_dot) = rest.strip_prefix('.') {
+            len += 1;
+            rest = after_dot;
+        }
+        let half = rest.starts_with('半');
+        if half {
+            len += '半'.len_utf8();
+            rest = &rest['半'.len_utf8()..];
+        }
+        let ws = whitespace_run(rest);
+        let deg = '度';
+        rest[ws..].starts_with(deg).then(|| {
+            len += ws + deg.len_utf8();
+            (len, (s[..run].to_string(), half, s[..len].to_string()))
+        })
+    })
+}
+
+/// `(\d+(?:\.\d+)?)\s*{unit}`（unit 为运行时词典单位，字面匹配与原
+/// `regex::escape` 构造后语义一致）→ 捕获数字串。
+fn scan_number_units(text: &str, unit: &str) -> Vec<String> {
+    scan_all(text, |s| {
+        let run = decimal_number_run(s);
+        if run == 0 {
+            return None;
+        }
+        let ws = whitespace_run(&s[run..]);
+        let rest = &s[run + ws..];
+        rest.starts_with(unit)
+            .then(|| (run + ws + unit.len(), s[..run].to_string()))
+    })
+}
+
+/// `(\d{1,2})点(半)?` → (小时数字串, 是否「半」）。贪婪取 2 个数字**字符**
+///（不足 2 个即取到 run 末端，恰覆盖 1 位情形）；「点」不在数字类内，
+/// 类收缩救不活匹配（互斥论证，见模块头），无需显式回退。数字可为多
+/// 字节的全角字符，切点须按字符边界取，不可按字节硬切。
+fn scan_clock_times(text: &str) -> Vec<(String, bool)> {
+    scan_all(text, |s| {
+        let run = digits_run(s);
+        if run == 0 {
+            return None;
+        }
+        // `take` = 消耗前 2 个数字字符的字节量（不足 2 个时为 run 末端）。
+        let take = s[..run].char_indices().nth(2).map_or(run, |(i, _)| i);
+        if let Some(after_digits) = s[take..].strip_prefix('点') {
+            let has_half = after_digits.starts_with('半');
+            let len = take + '点'.len_utf8() + if has_half { '半'.len_utf8() } else { 0 };
+            return Some((len, (s[..take].to_string(), has_half)));
+        }
+        None
+    })
 }
 
 fn extract_percent(text: &str, min: Option<i64>, max: Option<i64>) -> Option<String> {
@@ -162,8 +390,10 @@ fn extract_percent(text: &str, min: Option<i64>, max: Option<i64>) -> Option<Str
     }
     let mut candidates = percent_candidates(text);
     if candidates.is_empty() {
-        for captures in bare_number().captures_iter(text) {
-            candidates.push(captures[1].parse::<f64>().ok()?);
+        // 单个不可解析候选即短路整个函数：对齐旧实现的 `.ok()?` 语义
+        //（全角等无法 parse 的裸数字会杀死后续有效候选），原样保留。
+        for number in scan_bare_numbers(text) {
+            candidates.push(number.parse::<f64>().ok()?);
         }
     }
     for candidate in candidates {
@@ -177,37 +407,22 @@ fn extract_percent(text: &str, min: Option<i64>, max: Option<i64>) -> Option<Str
 /// 依优先级产出全部候选数值（% → 百分之 → N成），供值域筛选。
 fn percent_candidates(text: &str) -> Vec<f64> {
     let mut candidates = Vec::new();
-    for captures in arabic_percent().captures_iter(text) {
-        if let Ok(value) = captures[1].parse::<f64>() {
+    for number in scan_arabic_percents(text) {
+        if let Ok(value) = number.parse::<f64>() {
             candidates.push(value);
         }
     }
-    for captures in chinese_percent().captures_iter(text) {
-        if let Some(value) = parse_chinese_number(&captures[1]) {
+    for number in scan_chinese_percents(text) {
+        if let Some(value) = parse_chinese_number(&number) {
             candidates.push(value);
         }
     }
-    for captures in chinese_tenth().captures_iter(text) {
-        if let Some(value) = parse_chinese_number(&captures[1]) {
+    for number in scan_chinese_tenths(text) {
+        if let Some(value) = parse_chinese_number(&number) {
             candidates.push(value * 10.0);
         }
     }
     candidates
-}
-
-fn arabic_level() -> &'static Regex {
-    static RE: OnceLock<Regex> = OnceLock::new();
-    RE.get_or_init(|| regex(r"(\d+)\s*档"))
-}
-
-fn chinese_level() -> &'static Regex {
-    static RE: OnceLock<Regex> = OnceLock::new();
-    RE.get_or_init(|| regex(r"([一二三四五])\s*档"))
-}
-
-fn arabic_slot() -> &'static Regex {
-    static RE: OnceLock<Regex> = OnceLock::new();
-    RE.get_or_init(|| regex(r"(\d+)\s*号"))
 }
 
 fn extract_level(text: &str, entry: &KvEntry) -> Option<String> {
@@ -230,22 +445,22 @@ fn extract_level(text: &str, entry: &KvEntry) -> Option<String> {
         }
     }
     let mut candidates = Vec::new();
-    for captures in arabic_level().captures_iter(text) {
-        if let Ok(value) = captures[1].parse::<f64>() {
+    for number in scan_digits_anchor(text, '档') {
+        if let Ok(value) = number.parse::<f64>() {
             candidates.push(value);
         }
     }
-    for captures in chinese_level().captures_iter(text) {
+    for digit in scan_chinese_levels(text) {
         // 字符位置（0-9），不是字节偏移
         let value = CHINESE_DIGITS
             .chars()
-            .position(|d| d == captures[1].chars().next().expect("capture is non-empty"))
+            .position(|d| d == digit.chars().next().expect("capture is non-empty"))
             .map(|index| index as f64)?;
         candidates.push(value);
     }
     if candidates.is_empty() {
-        for captures in arabic_slot().captures_iter(text) {
-            if let Ok(value) = captures[1].parse::<f64>() {
+        for number in scan_digits_anchor(text, '号') {
+            if let Ok(value) = number.parse::<f64>() {
                 candidates.push(value);
             }
         }
@@ -265,9 +480,8 @@ fn extract_number(entry: &KvEntry, text: &str) -> Option<String> {
             if text.contains("半分钟") {
                 return accept_range(30.0, min, max);
             }
-            let seconds = regex(r"(\d+)\s*秒");
-            for captures in seconds.captures_iter(text) {
-                if let Ok(value) = captures[1].parse::<f64>() {
+            for number in scan_digits_anchor(text, '秒') {
+                if let Ok(value) = number.parse::<f64>() {
                     if let Some(accepted) = accept_range(value, min, max) {
                         return Some(accepted);
                     }
@@ -277,14 +491,13 @@ fn extract_number(entry: &KvEntry, text: &str) -> Option<String> {
         }
         "℃" => {
             // 温度：N度 / N度半（含中文数字）。「度半」是独立模式：口语
-            //「二十四度半」的「半」在度后，N(半)?度 正则只能匹配「N点半」句式。
-            let half = regex(r"([零一二三四五六七八九十百\d]+)\s*度\s*半");
-            for captures in half.captures_iter(text) {
-                let Some(base) = parse_chinese_number(&captures[1]) else {
+            //「二十四度半」的「半」在度后，N(半)?度 模式只能匹配「N点半」句式。
+            for (base_text, matched) in scan_half_degrees(text) {
+                let Some(base) = parse_chinese_number(&base_text) else {
                     continue;
                 };
                 let value = base + 0.5;
-                if is_range_expression(text, &captures[0]) {
+                if is_range_expression(text, &matched) {
                     continue;
                 }
                 if let Some(accepted) = accept_range(value, min, max) {
@@ -292,13 +505,12 @@ fn extract_number(entry: &KvEntry, text: &str) -> Option<String> {
                 }
             }
             // 拒「16度以下」类范围表述
-            let main = regex(r"([零一二三四五六七八九十百\d]+)(?:点|\.)?(半)?\s*度");
-            for captures in main.captures_iter(text) {
-                let Some(base) = parse_chinese_number(&captures[1]) else {
+            for (base_text, half, matched) in scan_degrees(text) {
+                let Some(base) = parse_chinese_number(&base_text) else {
                     continue;
                 };
-                let value = base + captures.get(2).map_or(0.0, |_| 0.5);
-                if is_range_expression(text, &captures[0]) {
+                let value = base + if half { 0.5 } else { 0.0 };
+                if is_range_expression(text, &matched) {
                     continue;
                 }
                 if let Some(accepted) = accept_range(value, min, max) {
@@ -381,13 +593,10 @@ fn extract_enum(entry: &KvEntry, text: &str) -> Option<String> {
         !entry.values.is_empty() && entry.values.iter().all(|v| is_numeric_value(v));
     if numeric_values {
         if let Some(unit) = &entry.unit {
-            let pattern = format!(r"(\d+(?:\.\d+)?)\s*{}", regex::escape(unit));
-            if let Ok(matcher) = Regex::new(&pattern) {
-                for captures in matcher.captures_iter(text) {
-                    let candidate = trim_number(&captures[1]);
-                    if entry.values.contains(&candidate) {
-                        return Some(candidate);
-                    }
+            for number in scan_number_units(text, unit) {
+                let candidate = trim_number(&number);
+                if entry.values.contains(&candidate) {
+                    return Some(candidate);
                 }
             }
         }
@@ -492,36 +701,35 @@ fn is_hanzi(c: char) -> bool {
     ('\u{4e00}'..='\u{9fa5}').contains(&c)
 }
 
+/// `^\d+(\.\d+)?$` 的全串匹配检查（原语义不变，供 `parse_chinese_number`
+/// 与数值型枚举共用）。
 fn is_numeric_value(value: &str) -> bool {
-    static RE: OnceLock<Regex> = OnceLock::new();
-    RE.get_or_init(|| regex(r"^\d+(\.\d+)?$")).is_match(value)
+    !value.is_empty() && decimal_number_run(value) == value.len()
+}
+
+/// `^\d{2}:\d{2}$` 的全串匹配检查。仅校验词典配置值（域内恒为 ASCII
+/// `HH:MM`），不做 Unicode 数字判定。
+fn is_hh_mm(value: &str) -> bool {
+    let bytes = value.as_bytes();
+    bytes.len() == 5
+        && bytes[..2].iter().all(u8::is_ascii_digit)
+        && bytes[2] == b':'
+        && bytes[3..].iter().all(u8::is_ascii_digit)
 }
 
 fn is_time_values(values: &[String]) -> bool {
-    !values.is_empty()
-        && values.iter().all(|value| {
-            static RE: OnceLock<Regex> = OnceLock::new();
-            RE.get_or_init(|| regex(r"^\d{2}:\d{2}$")).is_match(value)
-        })
+    !values.is_empty() && values.iter().all(|value| is_hh_mm(value))
 }
 
 fn extract_clock_time(text: &str, values: &[String]) -> Option<String> {
-    let matcher = regex(r"(\d{1,2})点(半)?");
     let mut half: Option<String> = None;
     let mut exact: Option<String> = None;
-    for captures in matcher.captures_iter(text) {
-        let hour: u32 = captures[1].parse().ok()?;
-        let candidate = format!(
-            "{:02}:{}",
-            hour % 24,
-            if captures.get(2).is_some() {
-                "30"
-            } else {
-                "00"
-            }
-        );
+    for (hour_text, has_half) in scan_clock_times(text) {
+        // 解析失败即短路整个函数：对齐旧实现的 `.ok()?` 语义，原样保留。
+        let hour: u32 = hour_text.parse().ok()?;
+        let candidate = format!("{:02}:{}", hour % 24, if has_half { "30" } else { "00" });
         if values.contains(&candidate) {
-            if captures.get(2).is_some() {
+            if has_half {
                 half = Some(candidate);
             } else if exact.is_none() {
                 exact = Some(candidate);
@@ -531,47 +739,58 @@ fn extract_clock_time(text: &str, values: &[String]) -> Option<String> {
     half.or(exact)
 }
 
-// ————— 画像槽位（v1 内置正则，后续数据化进词典） —————
+// ————— 画像槽位（v1 内置模式，后续数据化进词典） —————
 
-/// 画像槽位 key 与其抽取正则组（每组依次尝试，首个命中即用）。
-/// 捕获段排除常见分隔符，等价 Java 版的边界 lookahead。
-fn profile_patterns() -> &'static Vec<(&'static str, Vec<Regex>)> {
-    static PATTERNS: OnceLock<Vec<(&'static str, Vec<Regex>)>> = OnceLock::new();
-    PATTERNS.get_or_init(|| {
-        const SEGMENT: &str = r"([^，。,.!！?？\s]+)";
-        vec![
-            (
-                "姓名",
-                vec![
-                    regex(&format!(r"我叫{SEGMENT}")),
-                    regex(&format!(r"名字[叫是]{SEGMENT}")),
-                    regex(&format!(r"叫我{SEGMENT}")),
-                ],
-            ),
-            (
-                "饮品",
-                vec![regex(&format!(r"(?:喜欢喝|爱喝|要喝){SEGMENT}"))],
-            ),
-            ("食物", vec![regex(&format!(r"(?:爱吃|喜欢吃){SEGMENT}"))]),
-            (
-                "居住地",
-                vec![regex(&format!(r"(?:我家在|住在|老家在){SEGMENT}"))],
-            ),
-        ]
-    })
+/// 画像 SEGMENT 的字符判定：排除常见分隔符与空白（等价 Java 版边界
+/// lookahead 的排除类改写，见模块头注释）。
+fn is_segment_char(c: char) -> bool {
+    !matches!(c, '，' | '。' | ',' | '.' | '!' | '！' | '?' | '？') && !c.is_whitespace()
+}
+
+/// 单个画像模式的首次匹配（leftmost）：前缀交替按声明序同位尝试；前缀
+/// 命中后取 SEGMENT（≥1）。未命中位置前进一个字符（对齐正则引擎起点推进）。
+/// 「名字[叫是]」模式以展开的前缀交替（名字叫/名字是）表达，语义逐点一致。
+fn profile_first_match(text: &str, prefixes: &[&str]) -> Option<String> {
+    let mut pos = 0;
+    while pos < text.len() {
+        let s = &text[pos..];
+        for prefix in prefixes {
+            let Some(after_prefix) = s.strip_prefix(prefix) else {
+                continue;
+            };
+            let seg = class_run(after_prefix, is_segment_char);
+            if seg > 0 {
+                return Some(after_prefix[..seg].to_string());
+            }
+        }
+        pos = next_char_boundary(text, pos);
+    }
+    None
 }
 
 fn extract_profiles(text: &str) -> Vec<(String, String)> {
+    // 模式序优先：每键依次整文尝试各模式（对齐原 for-pattern 顺序），首个
+    // 「命中且值合格」者生效；值不合格（空/超 20 字）换下一模式。
+    const I_AM: &[&str] = &["我叫"];
+    const NAME_IS: &[&str] = &["名字叫", "名字是"];
+    const CALL_ME: &[&str] = &["叫我"];
+    const DRINK: &[&str] = &["喜欢喝", "爱喝", "要喝"];
+    const FOOD: &[&str] = &["爱吃", "喜欢吃"];
+    const HOME: &[&str] = &["我家在", "住在", "老家在"];
+    let slots: [(&str, &[&[&str]]); 4] = [
+        ("姓名", &[I_AM, NAME_IS, CALL_ME]),
+        ("饮品", &[DRINK]),
+        ("食物", &[FOOD]),
+        ("居住地", &[HOME]),
+    ];
     let mut result = Vec::new();
-    for (key, patterns) in profile_patterns() {
-        for pattern in patterns {
-            if let Some(captures) = pattern.captures(text) {
-                if let Some(value) = captures.get(1) {
-                    let value = value.as_str().trim();
-                    if !value.is_empty() && value.chars().count() <= 20 {
-                        result.push(((*key).to_string(), value.to_string()));
-                        break;
-                    }
+    for (key, modes) in slots {
+        'modes: for &prefixes in modes {
+            if let Some(segment) = profile_first_match(text, prefixes) {
+                let value = segment.trim();
+                if !value.is_empty() && value.chars().count() <= 20 {
+                    result.push((key.to_string(), value.to_string()));
+                    break 'modes;
                 }
             }
         }
@@ -855,5 +1074,26 @@ mod tests {
             KvRuleExtractor::extract("氛围灯亮度我习惯40", &dict),
             vec![("氛围灯亮度".to_string(), "40".to_string())]
         );
+    }
+
+    #[test]
+    fn degenerate_numeric_inputs_stay_equivalent() {
+        let dict = dictionary();
+        // 前导无数字的小数：`\d+` 要求至少 1 位数字，起点推进到数字处才命中
+        //（等价旧正则行为，钉住 decimal_number_run 的前导判定）。
+        assert_eq!(
+            KvRuleExtractor::extract("氛围灯亮度.5%", &dict),
+            vec![("氛围灯亮度".to_string(), "5".to_string())]
+        );
+        // 全角+ASCII 混排数字：混排捕获串无法解析为数值，整条抽取放弃
+        //（等价旧实现的 `.ok()?` 短路语义）。
+        assert!(KvRuleExtractor::extract("氛围灯亮度２5%", &dict).is_empty());
+        // 全角数字进 N点 通道：解析必败 → 无产出（等价旧 `.ok()?` 短路）。
+        let clock_dict = KvDictionary::parse(
+            r#"{"dictionary":[{"key":"闹钟时间","type":"enum",
+                 "values":["08:00","08:30"],"triggers":["闹钟时间"]}]}"#,
+        )
+        .unwrap();
+        assert!(KvRuleExtractor::extract("闹钟时间习惯８点", &clock_dict).is_empty());
     }
 }

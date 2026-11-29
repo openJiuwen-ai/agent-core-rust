@@ -4,42 +4,105 @@ use std::sync::Arc;
 
 use jni::{sys::jstring, JNIEnv};
 use openjiuwen_core::common::exception::{build_error, BaseError, StatusCode};
+use openjiuwen_core::memory::long_term::fastpath::KvDictionary;
 use openjiuwen_core::memory::long_term::FastPathConfig;
 use openjiuwen_core::memory::long_term::{LongTermMemory, LongTermMemoryBuilder, VariableNames};
 use openjiuwen_core::memory::long_term_memory_contract::MemorySearchRequest;
 use openjiuwen_core::models::Model;
 use openjiuwen_core::store::{Embedding, RuntimePinnedEmbedding};
-// 本 crate（memory 专属桥）feature 面恒带 `store-net`（Cargo.toml 五刀写死），
-// HTTP embedding 恒可用——主线 `crates/ffi/jni` 侧的 l1/l2/cockipt_device 档位
-// 门控在此不复存在。宿主回调 embedding 经 `crate::host_embedding` 解析：Java 侧
-// 须用**本 AAR 的** `com.openjiuwen.memory.JniEmbeddingProvider` 注册回调（主线
-// AAR 的注册表在另一个 .so 里，互不可见）。
-use openjiuwen_core::store::{EmbeddingConfig, OpenAiCompatibleEmbedding};
+// 本 crate（memory 专属桥）feature 面为两刀（memory-longterm + models-custom，
+// 2026-11-26 商用窄面）：**不含 store-net**——HTTP `embedding` 配置被拒绝，
+// 向量一律走宿主回调（`crate::host_embedding`，Java 侧须用**本 AAR 的**
+// `com.openjiuwen.memory.JniEmbeddingProvider` 注册；主线 AAR 的注册表在
+// 另一个 .so 里，互不可见）。
 use serde::Deserialize;
 use serde_json::{json, Value};
 
 #[derive(Deserialize)]
 pub(crate) struct MemoryConfig {
-    /// `sqlite` 保持原有 JNI 行为；`in_memory` 使用与后端无关的 Rust builder，
-    /// 并装配进程内 KV、向量存储及内存 SQLite 消息存储。
+    /// `in_memory` 为本 AAR 唯一可用后端（进程内 KV + 向量 + 消息存储）；
+    /// `sqlite` 需 `store-sqlite`（已出面），配置将被明确拒绝——宿主存储
+    /// 请走 `createWithStorage` 的 adapter 模式。
     #[serde(default = "default_backend")]
     pub(crate) backend: String,
+    /// 仅供 `sqlite` 后端使用；本 AAR 不编译该后端，字段保留仅为给出
+    /// 明确的拒绝信息。
     #[serde(default)]
     pub(crate) sqlite_path: String,
-    /// 缺省时仅持久化变量和消息；标准 L1+ 可配置 HTTP embedding。
+    /// **不可用**（需 store-net，已出面）：配置将被拒绝。保留字段仅为
+    /// serde 兼容与明确报错；标准做法是 host_embedding 回调。
     #[serde(default)]
     pub(crate) embedding: Option<EmbeddingSettings>,
-    /// 宿主侧 embedding（本 AAR 的 `JniEmbeddingProvider`）；与 HTTP `embedding`
-    /// 互斥，回调须在创建引擎前按 provider id 注册完成。
+    /// 宿主侧 embedding（本 AAR 的 `JniEmbeddingProvider`）；唯一的向量
+    /// 通道，回调须在创建引擎前按 provider id 注册完成。
     #[serde(default)]
     pub(crate) host_embedding: Option<HostEmbeddingSettings>,
     /// K-V 规则快链路配置（写入侧规则短路 + 融合词典数据）；缺省不启用。
+    ///
+    /// `dictionary` 子树不在此处反序列化：由调用方经
+    /// [`extract_fast_path_dictionary`] 从整包 Value 树摘出后，
+    /// 与本结构一起交给 [`build_fast_path`] 组装——避开 serde 通道对
+    /// 词典的二次树重建（构造期 native 堆瞬态峰值的主要来源）。
     #[serde(default)]
-    pub(crate) fast_path: Option<FastPathConfig>,
+    pub(crate) fast_path: Option<FastPathOptions>,
+}
+
+/// `fast_path` 段的桥侧解析形态（不含词典）。
+///
+/// 字段与 core [`FastPathConfig`] 一一对应；`dictionary` 由
+/// [`build_fast_path`] 单独装配。serde 语义与原先直接反序列化
+/// `FastPathConfig` 保持一致：字段缺省取默认值，未知字段忽略。
+#[derive(Deserialize, Default)]
+pub(crate) struct FastPathOptions {
+    #[serde(default)]
+    pub(crate) directive_gated: bool,
+    #[serde(default)]
+    pub(crate) kv_write_fast_path: bool,
+    #[serde(default)]
+    pub(crate) memory_directives: Option<Vec<String>>,
+}
+
+/// 从整包配置 Value 树中摘出 `fast_path.dictionary` 子树（owned move，零拷贝）。
+///
+/// `null` 与缺省同样视为「未提供」（对齐 serde `Option` 的语义）；
+/// `fast_path` 段缺失或非对象时返回 `None`（段本身的类型错误由
+/// 整包反序列化路径报出）。
+pub(crate) fn extract_fast_path_dictionary(root: &mut Value) -> Option<Value> {
+    root.get_mut("fast_path")?
+        .as_object_mut()?
+        .remove("dictionary")
+        .filter(|dictionary| !dictionary.is_null())
+}
+
+/// 把桥侧 `fast_path` 选项与摘出的词典子树组装为 core 的 [`FastPathConfig`]。
+///
+/// 词典经 [`KvDictionary::from_value`] 引用遍历直接构建（单次解析），
+/// 解析失败返回词典级错误（`MEMORY_SET_CONFIG_EXECUTION_ERROR`）。
+/// 两者皆缺省时不装配快链路。
+///
+/// # Errors
+/// 词典子树不符合 schema 时返回 `KvDictionary::from_value` 的错误。
+pub(crate) fn build_fast_path(
+    options: Option<FastPathOptions>,
+    dictionary: Option<Value>,
+) -> Result<Option<FastPathConfig>, BaseError> {
+    let Some(options) = options else {
+        return Ok(None);
+    };
+    let dictionary = match dictionary {
+        Some(value) => Some(KvDictionary::from_value(&value)?),
+        None => None,
+    };
+    Ok(Some(FastPathConfig {
+        directive_gated: options.directive_gated,
+        kv_write_fast_path: options.kv_write_fast_path,
+        memory_directives: options.memory_directives,
+        dictionary,
+    }))
 }
 
 fn default_backend() -> String {
-    "sqlite".to_string()
+    "in_memory".to_string()
 }
 
 #[derive(Deserialize)]
@@ -64,26 +127,21 @@ impl MemoryConfig {
 
     pub(crate) fn validate(&self) -> Result<(), BaseError> {
         if !matches!(self.backend.as_str(), "sqlite" | "in_memory" | "in-memory") {
-            return Err(config_error("memory backend must be sqlite or in_memory"));
+            return Err(config_error("memory backend must be in_memory"));
         }
-        if self.backend == "sqlite" && self.sqlite_path.trim().is_empty() {
-            return Err(config_error("memory requires sqlite_path"));
-        }
-        if self.embedding.is_some() && self.host_embedding.is_some() {
+        if self.backend == "sqlite" {
+            // store-sqlite 已随商用窄面出图：宿主存储走 adapter 模式。
             return Err(config_error(
-                "memory cannot configure both embedding and host_embedding",
+                "sqlite backend (store-sqlite) is not compiled into this AAR; \
+                 use builder().storage(adapter, options) host-storage mode",
             ));
         }
-        if let Some(embedding) = &self.embedding {
-            // 本桥恒带 store-net，HTTP embedding 恒可用（与主线 l1+ 同语义）。
-            if embedding.model_name.trim().is_empty()
-                || embedding.base_url.trim().is_empty()
-                || embedding.dimension <= 0
-            {
-                return Err(config_error(
-                    "memory embedding requires model_name, base_url, positive dimension",
-                ));
-            }
+        if self.embedding.is_some() {
+            // store-net 已出面：向量一律走宿主回调。
+            return Err(config_error(
+                "HTTP embedding (store-net) is not compiled into this AAR; \
+                 use host_embedding via JniEmbeddingProvider",
+            ));
         }
         if let Some(host) = &self.host_embedding {
             if host.provider_id.trim().is_empty() {
@@ -98,9 +156,10 @@ impl MemoryConfig {
     pub(crate) async fn build(
         self,
         extraction_model: Model,
+        fast_path_dictionary: Option<Value>,
     ) -> Result<Arc<LongTermMemory>, BaseError> {
         self.validate()?;
-        // 跨 .so 双 tokio 桥：host 回调与 HTTP embedding 一并钉扎到归属运行时。
+        // 跨 .so 双 tokio 桥：host 回调钉扎到归属运行时。
         // build 恒在 TOKIO_RUNTIME.block_on 上下文内被调（JNI 创建入口），
         // Handle::try_current 必得本 runtime 句柄；测试路径 tokio::test 同理成立。
         let embedding = match self.resolve_embedding()? {
@@ -111,38 +170,31 @@ impl MemoryConfig {
         };
         // 引擎级配置目前只承载快链路（不传 = 全默认，行为不变）。
         let engine_config = openjiuwen_core::memory::long_term::MemoryEngineConfig {
-            fast_path: self.fast_path,
+            fast_path: build_fast_path(self.fast_path, fast_path_dictionary)?,
             ..Default::default()
         };
-        let memory = if self.backend == "sqlite" {
-            LongTermMemory::with_sqlite_store_with_config(
-                &self.sqlite_path,
-                extraction_model,
-                embedding,
-                engine_config,
-            )
-            .await?
-        } else {
-            use openjiuwen_core::store::{
-                BaseKVStore, InMemoryVectorStore, SimpleMemoryIndex, SqliteDbStore,
-            };
-            let kv: Arc<dyn BaseKVStore> =
-                Arc::new(openjiuwen_core::store::kv::InProcessRedisClient::new());
-            let index = Arc::new(SimpleMemoryIndex::new(
-                Arc::clone(&kv),
-                Arc::new(InMemoryVectorStore::new()),
-            ));
-            let mut builder: LongTermMemoryBuilder = LongTermMemory::builder()
-                .kv_store(kv)
-                .memory_index(index)
-                .db_store(Arc::new(SqliteDbStore::new()))
-                .config(engine_config);
-            builder = builder.model(extraction_model);
-            if let Some(embedding) = embedding {
-                builder = builder.embedding(embedding);
-            }
-            builder.build().await?
+        // validate 已排除 sqlite/HTTP embedding：唯一后端为 in_memory——
+        // 进程内 KV + 向量索引 + 进程内消息存储（原内存 SQLite 的等位替身，
+        // 进程生命周期语义一致且保留消息全字段）。
+        use openjiuwen_core::store::{
+            BaseKVStore, InMemoryMessageStore, InMemoryVectorStore, SimpleMemoryIndex,
         };
+        let kv: Arc<dyn BaseKVStore> =
+            Arc::new(openjiuwen_core::store::kv::InProcessRedisClient::new());
+        let index = Arc::new(SimpleMemoryIndex::new(
+            Arc::clone(&kv),
+            Arc::new(InMemoryVectorStore::new()),
+        ));
+        let mut builder: LongTermMemoryBuilder = LongTermMemory::builder()
+            .kv_store(kv)
+            .memory_index(index)
+            .message_store(Arc::new(InMemoryMessageStore::new()))
+            .config(engine_config);
+        builder = builder.model(extraction_model);
+        if let Some(embedding) = embedding {
+            builder = builder.embedding(embedding);
+        }
+        let memory = builder.build().await?;
         Ok(Arc::new(memory))
     }
 
@@ -152,16 +204,7 @@ impl MemoryConfig {
                 host.provider_id.trim(),
             )?));
         }
-        if let Some(settings) = &self.embedding {
-            let config = EmbeddingConfig {
-                model_name: settings.model_name.clone(),
-                base_url: settings.base_url.clone(),
-                api_key: settings.api_key.clone(),
-            };
-            return Ok(Some(Arc::new(
-                OpenAiCompatibleEmbedding::new(&config).with_dimension(settings.dimension),
-            ) as Arc<dyn Embedding>));
-        }
+        // HTTP embedding 已被 validate 拒绝，此处不存在其他通道。
         Ok(None)
     }
 }
@@ -257,12 +300,77 @@ mod tests {
     use super::*;
 
     #[test]
-    fn network_embedding_is_always_available() {
-        // 本桥恒带 store-net：HTTP embedding 的 validate 恒通过
-        // （主线 jni crate 的 l1/l2/full 档位门控不适用于本 crate）。
+    fn extract_moves_the_dictionary_subtree_without_touching_the_rest() {
+        // 词典子树经 owned move 摘出：整包树上不再残留词典数据，
+        // 摘出结果可直接走 KvDictionary::from_value 单次解析。
+        let mut root: Value = serde_json::from_str(
+            r#"{"backend":"in_memory","fast_path":{"kv_write_fast_path":true,
+                "dictionary":{"dictionary":[{"key":"氛围灯颜色","type":"enum","values":["红"]}]}}}"#,
+        )
+        .expect("parse root");
+        let dictionary = extract_fast_path_dictionary(&mut root).expect("dictionary subtree");
+        assert!(root
+            .get("fast_path")
+            .and_then(|fast_path| fast_path.get("dictionary"))
+            .is_none());
+        let built = build_fast_path(
+            Some(FastPathOptions {
+                kv_write_fast_path: true,
+                ..Default::default()
+            }),
+            Some(dictionary),
+        )
+        .expect("build fast path")
+        .expect("fast path configured");
+        let dictionary = built.dictionary.expect("dictionary assembled");
+        assert!(dictionary.by_key("氛围灯颜色").is_some());
+    }
+
+    #[test]
+    fn null_missing_or_malformed_fast_path_dictionary_is_treated_as_absent() {
+        // null / dictionary 缺失 / fast_path 段缺失：均视为「未提供」，
+        // 对齐原先 serde Option 的语义。
+        let mut root: Value = serde_json::from_str(r#"{"fast_path":{"dictionary":null}}"#)
+            .expect("parse null dictionary");
+        assert!(extract_fast_path_dictionary(&mut root).is_none());
+
+        let mut root: Value =
+            serde_json::from_str(r#"{"fast_path":{"kv_write_fast_path":true}}"#).expect("parse");
+        assert!(extract_fast_path_dictionary(&mut root).is_none());
+
+        let mut root: Value = serde_json::json!({});
+        assert!(extract_fast_path_dictionary(&mut root).is_none());
+
+        // fast_path 非对象：摘取同样视为未提供（段的类型错误由整包
+        // 反序列化路径报出，与原先语义一致）。
+        let mut root: Value = serde_json::from_str(r#"{"fast_path":true}"#).expect("parse");
+        assert!(extract_fast_path_dictionary(&mut root).is_none());
+    }
+
+    #[test]
+    fn build_without_options_disables_the_fast_path() {
+        assert!(build_fast_path(None, None).expect("build").is_none());
+    }
+
+    #[test]
+    fn invalid_dictionary_reports_the_dictionary_error() {
+        // 词典 schema 错误直接以词典级错误（158001）暴露，而非笼统的
+        // 「Invalid memory configuration fields」。
+        let error = build_fast_path(
+            Some(FastPathOptions::default()),
+            Some(serde_json::json!({"dictionary":[]})),
+        )
+        .expect_err("empty dictionary rejected");
+        assert_eq!(error.code(), 158001);
+    }
+
+    #[test]
+    fn http_embedding_is_rejected() {
+        // 本桥不含 store-net：HTTP embedding 在 validate 即被拒绝
+        //（信息指明改用 host_embedding 回调）。
         let config = MemoryConfig {
-            backend: "sqlite".to_string(),
-            sqlite_path: "memory.sqlite".to_string(),
+            backend: "in_memory".to_string(),
+            sqlite_path: String::new(),
             embedding: Some(EmbeddingSettings {
                 model_name: "embedding-model".to_string(),
                 base_url: "https://example.invalid/v1".to_string(),
@@ -272,8 +380,23 @@ mod tests {
             host_embedding: None,
             fast_path: None,
         };
-        assert!(config.validate().is_ok());
-        assert!(config.vector_enabled());
+        let error = config.validate().err().expect("HTTP embedding rejected");
+        assert!(error.message().contains("host_embedding"));
+    }
+
+    #[test]
+    fn sqlite_backend_is_rejected() {
+        // store-sqlite 已随商用窄面出图：sqlite 后端被拒绝（信息指明
+        // storage(adapter) 宿主存储模式）。
+        let config = MemoryConfig {
+            backend: "sqlite".to_string(),
+            sqlite_path: "memory.sqlite".to_string(),
+            embedding: None,
+            host_embedding: None,
+            fast_path: None,
+        };
+        let error = config.validate().err().expect("sqlite backend rejected");
+        assert!(error.message().contains("host-storage"));
     }
 
     #[test]
@@ -281,8 +404,8 @@ mod tests {
         // 端侧回调经本 crate 的 host_embedding 模块解析（Java 侧须用本 AAR 的
         // JniEmbeddingProvider 注册）；validate 只校验非空 provider_id。
         let config = MemoryConfig {
-            backend: "sqlite".to_string(),
-            sqlite_path: "memory.sqlite".to_string(),
+            backend: "in_memory".to_string(),
+            sqlite_path: String::new(),
             embedding: None,
             host_embedding: Some(HostEmbeddingSettings {
                 provider_id: "demo-embedding".to_string(),
@@ -302,8 +425,8 @@ mod tests {
     #[test]
     fn host_embedding_with_blank_provider_id_is_rejected() {
         let config = MemoryConfig {
-            backend: "sqlite".to_string(),
-            sqlite_path: "memory.sqlite".to_string(),
+            backend: "in_memory".to_string(),
+            sqlite_path: String::new(),
             embedding: None,
             host_embedding: Some(HostEmbeddingSettings {
                 provider_id: "   ".to_string(),
@@ -314,34 +437,11 @@ mod tests {
     }
 
     #[test]
-    fn host_and_network_embedding_cannot_both_be_set() {
-        let config = MemoryConfig {
-            backend: "sqlite".to_string(),
-            sqlite_path: "memory.sqlite".to_string(),
-            embedding: Some(EmbeddingSettings {
-                model_name: "embedding-model".to_string(),
-                base_url: "https://example.invalid/v1".to_string(),
-                api_key: None,
-                dimension: 128,
-            }),
-            host_embedding: Some(HostEmbeddingSettings {
-                provider_id: "demo-embedding".to_string(),
-            }),
-            fast_path: None,
-        };
-        assert!(config.validate().is_err());
-    }
-
-    #[test]
-    fn backend_validation_allows_sqlite_and_process_local_presets() {
-        for backend in ["sqlite", "in_memory", "in-memory"] {
+    fn backend_validation_allows_process_local_presets_only() {
+        for backend in ["in_memory", "in-memory"] {
             let config = MemoryConfig {
                 backend: backend.to_string(),
-                sqlite_path: if backend == "sqlite" {
-                    "memory.sqlite".to_string()
-                } else {
-                    String::new()
-                },
+                sqlite_path: String::new(),
                 embedding: None,
                 host_embedding: None,
                 fast_path: None,
@@ -351,7 +451,7 @@ mod tests {
     }
 
     #[test]
-    fn backend_validation_rejects_unknown_backend_and_missing_sqlite_path() {
+    fn backend_validation_rejects_unknown_backend() {
         let unknown = MemoryConfig {
             backend: "postgres".to_string(),
             sqlite_path: String::new(),
@@ -360,14 +460,5 @@ mod tests {
             fast_path: None,
         };
         assert!(unknown.validate().is_err());
-
-        let missing_path = MemoryConfig {
-            backend: "sqlite".to_string(),
-            sqlite_path: String::new(),
-            embedding: None,
-            host_embedding: None,
-            fast_path: None,
-        };
-        assert!(missing_path.validate().is_err());
     }
 }

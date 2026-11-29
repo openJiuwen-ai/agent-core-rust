@@ -3,9 +3,11 @@
 //!
 //! Java class `com.openjiuwen.memory.JniLongTermMemory` declares the native
 //! methods registered below; the `memory-core-rust-<version>.aar` ships them
-//! with a feature-trimmed `openjiuwen-core` (memory-longterm / store-sqlite /
-//! store-net — deliberately NOT `full`, which stays exclusive to the mainline
-//! bridge).
+//! with a feature-trimmed `openjiuwen-core` (memory-longterm / models-custom —
+//! deliberately NOT `full`, which stays exclusive to the mainline bridge;
+//! 面演进史见本 crate Cargo.toml 注释。2026-11-26 商用窄面：宿主存储
+//! adapter + 端侧模型/向量回调 + K-V 快链路；SQLite / HTTP embedding /
+//! 云侧 OpenAI 直连不在面内，配置被明确拒绝).
 //!
 //! Compared with the mainline `lib.rs` this one keeps only what the memory
 //! boundary needs: the tokio runtime to `block_on` async engine calls, and
@@ -17,7 +19,7 @@
 //! (`com.openjiuwen.memory.MemoryStorageAdapter` 适配器回调)、the host
 //! embedding callback (`com.openjiuwen.memory.JniEmbeddingProvider`) 与 the
 //! host model callback (`com.openjiuwen.memory.JniModelProvider`)，三者都
-//! 需要在 worker 线程附着 JVM；默认 SQLite 模式不配置这些回调时不触达它。
+//! 需要在 worker 线程附着 JVM；host 存储模式必然配置其中至少一个回调。
 
 mod agent_memory;
 mod helpers;

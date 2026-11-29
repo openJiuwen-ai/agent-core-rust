@@ -20,10 +20,9 @@
 
 use std::collections::{HashMap, HashSet};
 use std::path::PathBuf;
-use std::sync::{Arc, OnceLock};
+use std::sync::Arc;
 
 use async_trait::async_trait;
-use regex::Regex;
 use serde_json::Value;
 
 use crate::context::context_utils::{estimate_message_tokens, CONTEXT_MESSAGE_ID_KEY};
@@ -67,34 +66,150 @@ const BASE_COMPACT_PROMPT: &str = "CRITICAL: Respond with TEXT ONLY. Do NOT call
             tags to organize your thoughts and ensure you've covered all necessary points.\n            ";
 
 // ---------------------------------------------------------------------------
-// Lazy regex accessors (compiled once, reused).
+// 手写文本扫描器（原 5 个 lazy regex 退役；语义对齐说明见各函数文档）。
+// 通用约定：`\s*` 按 Unicode 语义（regex 的 `\s` 含全角空格等）；键字面量
+// 带引号搜索（`"content"`），与 `"my_content"` 天然区分；某次键出现处后续
+// 失配（无冒号 / 值形不符）时从其后继续找下一个出现处（对齐正则引擎
+// 按起点推进的搜索语义）。与正则的唯一已知分歧：失配后跳过整个键字面
+// 量而非逐字符推进，`"key"key":"v"` 类**重叠出现**（失败出现的闭引号即
+// 成功出现的开引号）会漏配——正常 JSON/工具文本不会出现该畸形序列。
 // ---------------------------------------------------------------------------
 
-fn analysis_block_regex() -> &'static Regex {
-    static R: OnceLock<Regex> = OnceLock::new();
-    R.get_or_init(|| Regex::new(r"(?s)<analysis>.*?</analysis>").expect("valid analysis regex"))
+/// 数字字符判定：regex `\d`（Unicode Nd）的现实子集——ASCII + 全角数字。
+fn is_digit_char(c: char) -> bool {
+    c.is_ascii_digit() || ('０'..='９').contains(&c)
 }
 
-fn summary_block_regex() -> &'static Regex {
-    static R: OnceLock<Regex> = OnceLock::new();
-    R.get_or_init(|| Regex::new(r"(?s)<summary>(.*?)</summary>").expect("valid summary regex"))
+/// `"key"\s*:\s*` 之后的位置；无冒号返回 `None`。
+fn after_json_key(text: &str, pos: usize) -> Option<usize> {
+    let ws1 = text[pos..]
+        .find(|c: char| !c.is_whitespace())
+        .unwrap_or(text.len() - pos);
+    let colon = pos + ws1;
+    if !text[colon..].starts_with(':') {
+        return None;
+    }
+    let ws2 = text[colon + 1..]
+        .find(|c: char| !c.is_whitespace())
+        .unwrap_or(text.len() - colon - 1);
+    Some(colon + 1 + ws2)
 }
 
-fn content_pattern_regex() -> &'static Regex {
-    static R: OnceLock<Regex> = OnceLock::new();
-    R.get_or_init(|| {
-        Regex::new(r#"(?s)"content"\s*:\s*"((?:[^"\\]|\\.)*)""#).expect("valid content regex")
-    })
+/// `(?s)<analysis>.*?</analysis>` 的 replace_all("") 等价：逐段删除
+/// 「`<analysis>` 至其后首个 `</analysis>`（含两端）」。无闭合标签的
+/// 起点不匹配（懒惰匹配要求闭合存在），越过该开标签继续找下一个。
+fn strip_analysis_blocks(content: &str) -> String {
+    let mut out = String::with_capacity(content.len());
+    let mut rest = content;
+    while let Some(open) = rest.find("<analysis>") {
+        out.push_str(&rest[..open]);
+        let after = &rest[open + "<analysis>".len()..];
+        match after.find("</analysis>") {
+            Some(close) => rest = &after[close + "</analysis>".len()..],
+            None => {
+                out.push_str("<analysis>");
+                rest = after;
+            }
+        }
+    }
+    out.push_str(rest);
+    out
 }
 
-fn read_file_path_regex() -> &'static Regex {
-    static R: OnceLock<Regex> = OnceLock::new();
-    R.get_or_init(|| Regex::new(r#""file_path"\s*:\s*"([^"]+)""#).expect("valid path regex"))
+/// `(?s)<summary>(.*?)</summary>` 首个匹配的组 1：首个 `<summary>` 到其
+/// 后首个 `</summary>` 之间（无闭合返回 `None`）。
+fn first_summary_inner(text: &str) -> Option<&str> {
+    let open = text.find("<summary>")?;
+    let after = &text[open + "<summary>".len()..];
+    let close = after.find("</summary>")?;
+    Some(&after[..close])
 }
 
-fn read_file_line_count_regex() -> &'static Regex {
-    static R: OnceLock<Regex> = OnceLock::new();
-    R.get_or_init(|| Regex::new(r#""line_count"\s*:\s*(\d+)"#).expect("valid line count regex"))
+/// `(?s)"key"\s*:\s*"((?:[^"\\]|\\.)*)"` 首个匹配的组 1（带转义处理的
+/// JSON 串体，可为空）。`\\.` 的 `.` 在 `(?s)` 下含换行 ⇒ 遇 `\` 连同
+/// 下一个完整 UTF-8 字符一起跳过。
+fn first_json_string_field<'a>(text: &'a str, key: &str) -> Option<&'a str> {
+    let needle = format!("\"{key}\"");
+    let mut search = 0;
+    while let Some(offset) = text[search..].find(needle.as_str()) {
+        let at = search + offset;
+        let value_at = match after_json_key(text, at + needle.len()) {
+            Some(value_at) => value_at,
+            None => {
+                search = at + needle.len();
+                continue;
+            }
+        };
+        let Some(body) = text[value_at..].strip_prefix('"') else {
+            search = at + needle.len();
+            continue;
+        };
+        let mut chars = body.char_indices();
+        while let Some((i, c)) = chars.next() {
+            match c {
+                '"' => return Some(&body[..i]),
+                '\\' => {
+                    chars.next();
+                }
+                _ => {}
+            }
+        }
+        // 无闭引号：该出现处失配，从其后继续。
+        search = at + needle.len();
+    }
+    None
+}
+
+/// `"key"\s*:\s*"([^"]+)"` 首个匹配的组 1（无转义处理；捕获非空，空串
+/// 视为该出现处失配）。
+fn first_plain_string_field<'a>(text: &'a str, key: &str) -> Option<&'a str> {
+    let needle = format!("\"{key}\"");
+    let mut search = 0;
+    while let Some(offset) = text[search..].find(needle.as_str()) {
+        let at = search + offset;
+        let value_at = match after_json_key(text, at + needle.len()) {
+            Some(value_at) => value_at,
+            None => {
+                search = at + needle.len();
+                continue;
+            }
+        };
+        let Some(body) = text[value_at..].strip_prefix('"') else {
+            search = at + needle.len();
+            continue;
+        };
+        if let Some(end) = body.find('"') {
+            if end > 0 {
+                return Some(&body[..end]);
+            }
+        }
+        search = at + needle.len();
+    }
+    None
+}
+
+/// `"key"\s*:\s*(\d+)` 首个匹配的组 1（数字串非空）。
+fn first_number_field<'a>(text: &'a str, key: &str) -> Option<&'a str> {
+    let needle = format!("\"{key}\"");
+    let mut search = 0;
+    while let Some(offset) = text[search..].find(needle.as_str()) {
+        let at = search + offset;
+        let value_at = match after_json_key(text, at + needle.len()) {
+            Some(value_at) => value_at,
+            None => {
+                search = at + needle.len();
+                continue;
+            }
+        };
+        let d = text[value_at..]
+            .find(|c: char| !is_digit_char(c))
+            .unwrap_or(text.len() - value_at);
+        if d > 0 {
+            return Some(&text[value_at..value_at + d]);
+        }
+        search = at + needle.len();
+    }
+    None
 }
 
 // ---------------------------------------------------------------------------
@@ -385,11 +500,8 @@ fn extract_argument_value(
         }
     }
     for key in keys {
-        let pattern = format!(r#""{}"\s*:\s*"([^"]+)""#, regex::escape(key));
-        if let Ok(re) = Regex::new(&pattern) {
-            if let Some(caps) = re.captures(arguments_text) {
-                return caps.get(1).unwrap().as_str().trim().to_string();
-            }
+        if let Some(value) = first_plain_string_field(arguments_text, key) {
+            return value.trim().to_string();
         }
     }
     String::new()
@@ -421,8 +533,7 @@ fn extract_skill_file_content(processor: &FullCompactProcessor, result_text: &st
     if result_text.trim().is_empty() {
         return String::new();
     }
-    let content = if let Some(caps) = content_pattern_regex().captures(result_text) {
-        let raw = caps.get(1).unwrap().as_str();
+    let content = if let Some(raw) = first_json_string_field(result_text, "content") {
         let json_str = format!("\"{}\"", raw);
         match serde_json::from_str::<String>(&json_str) {
             Ok(s) => s,
@@ -510,11 +621,8 @@ fn extract_numeric_hint(tool_name: &str, result_text: &str) -> String {
         "write_file" => ("bytes_written", "bytes_written"),
         _ => return String::new(),
     };
-    let pattern = format!(r#""{}"\s*:\s*(\d+)"#, key);
-    if let Ok(re) = Regex::new(&pattern) {
-        if let Some(caps) = re.captures(result_text) {
-            return format!("{}={}", label, caps.get(1).unwrap().as_str());
-        }
+    if let Some(number) = first_number_field(result_text, key) {
+        return format!("{label}={number}");
     }
     String::new()
 }
@@ -533,11 +641,11 @@ fn extract_tool_result_hint(
     }
     if tool_name == "read_file" {
         let mut parts = Vec::new();
-        if let Some(caps) = read_file_path_regex().captures(result_text) {
-            parts.push(format!("result_path={}", caps.get(1).unwrap().as_str()));
+        if let Some(path) = first_plain_string_field(result_text, "file_path") {
+            parts.push(format!("result_path={path}"));
         }
-        if let Some(caps) = read_file_line_count_regex().captures(result_text) {
-            parts.push(format!("lines={}", caps.get(1).unwrap().as_str()));
+        if let Some(lines) = first_number_field(result_text, "line_count") {
+            parts.push(format!("lines={lines}"));
         }
         return parts.join(" ");
     }
@@ -744,12 +852,9 @@ fn content_starts_with(message: &BaseMessage, prefix: &str) -> bool {
 
 /// Java's `FullCompactProcessor.formatSummary`.
 fn format_summary(content: &str) -> String {
-    let stripped = analysis_block_regex()
-        .replace_all(content, "")
-        .trim()
-        .to_string();
-    if let Some(caps) = summary_block_regex().captures(&stripped) {
-        return format!("Summary:\n{}", caps.get(1).unwrap().as_str().trim());
+    let stripped = strip_analysis_blocks(content).trim().to_string();
+    if let Some(inner) = first_summary_inner(&stripped) {
+        return format!("Summary:\n{}", inner.trim());
     }
     stripped
 }
@@ -2198,13 +2303,32 @@ mod tests {
     }
 
     #[test]
-    fn extract_argument_value_falls_back_to_regex() {
+    fn extract_argument_value_falls_back_to_text_scan() {
         let parsed = HashMap::new();
         let args = r#"not valid json but {"file_path": "/regex/path"}"#;
         assert_eq!(
             extract_argument_value(&parsed, args, &["file_path"]),
             "/regex/path"
         );
+    }
+
+    #[test]
+    fn first_json_string_field_handles_escapes_and_mismatched_occurrences() {
+        // 转义不闭串：`\"` 属串体（`\.` 的 `.` 含任意字符）；捕获可空。
+        assert_eq!(
+            first_json_string_field(r#"{"content":"a\"b"}"#, "content"),
+            Some(r#"a\"b"#)
+        );
+        assert_eq!(
+            first_json_string_field(r#"{"content":""}"#, "content"),
+            Some("")
+        );
+        // 键出现处后续失配（无冒号）→ 从其后继续找下一处。
+        assert_eq!(
+            first_json_string_field(r#"x "content" y "content":"v"}"#, "content"),
+            Some("v")
+        );
+        assert_eq!(first_json_string_field(r#"{"other":1}"#, "content"), None);
     }
 
     #[test]
