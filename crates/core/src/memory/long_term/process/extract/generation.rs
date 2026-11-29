@@ -82,10 +82,11 @@
 use std::collections::BTreeMap;
 use std::sync::Arc;
 
-use serde_json::{Value, json};
+use serde_json::{json, Value};
 
 use crate::common::exception::{BaseError, StatusCode};
 use crate::memory::long_term::config::{AgentMemoryConfig, MemoryScopeConfig};
+use crate::memory::long_term::fastpath::MemoryWriteFastPath;
 use crate::memory::long_term::manage::index::base_memory_manager::{
     manager_error, sort_by_score_desc,
 };
@@ -98,10 +99,10 @@ use crate::memory::long_term::process::extract::extract_params::{
     ExtractMemoryParams, MemoryOperationParams,
 };
 use crate::memory::long_term::process::extract::long_term_memory_extractor::{
-    DEFAULT_RETRIES, LongTermMemoryExtractor,
+    LongTermMemoryExtractor, DEFAULT_RETRIES,
 };
 use crate::memory::long_term::process::extract::memory_analyzer::{
-    DEFAULT_RETRIES as ANALYZE_RETRIES, MemoryAnalyzer, VariableResult,
+    MemoryAnalyzer, VariableResult, DEFAULT_RETRIES as ANALYZE_RETRIES,
 };
 use crate::memory::long_term::prompts::prompt_applier::PromptApplier;
 use crate::models::message::BaseMessage;
@@ -182,11 +183,14 @@ pub struct Generator {
     search_manager: Option<Arc<SearchManager>>,
     /// Upstream's `PromptApplier()` singleton (divergence 3).
     prompt_applier: Arc<PromptApplier>,
+    /// 写入快链路（规则短路层，引擎构造期按配置装配）。`None` = 未启用，
+    /// 行为与上游模型路径一致。
+    fast_path: Option<Arc<dyn MemoryWriteFastPath>>,
 }
 
 impl Generator {
     /// `Generator(data_id_generator, search_manager=None)` (`:27`) — plus the
-    /// applier (divergence 3).
+    /// applier (divergence 3).快链路默认未装配。
     pub fn new(
         data_id_generator: DataIdManager,
         search_manager: Option<Arc<SearchManager>>,
@@ -196,7 +200,15 @@ impl Generator {
             data_id_generator,
             search_manager,
             prompt_applier,
+            fast_path: None,
         }
+    }
+
+    /// 装配写入快链路（`None` = 不启用）。须在引擎构造期调用一次，
+    /// 运行期不替换。
+    pub fn with_fast_path(mut self, fast_path: Option<Arc<dyn MemoryWriteFastPath>>) -> Self {
+        self.fast_path = fast_path;
+        self
     }
 
     /// `gen_all_memory` (`:31-158`) — the units for one batch, grouped by the
@@ -241,22 +253,36 @@ impl Generator {
         // `all_memory_results = {}` (`:62`).
         let mut all_memory_results: BTreeMap<String, Vec<BaseMemoryUnit>> = BTreeMap::new();
 
-        // `memory_analyze_res = await MemoryAnalyzer.analyze(…)` (`:63-71`).
-        // The `None` answer is the empty batch the guard above already returned
-        // for, so it lands as the all-default result (upstream would raise).
-        let memory_analyze_res = MemoryAnalyzer::analyze(
-            &self.prompt_applier,
-            messages,
-            history_messages,
-            base_chat_model,
-            config,
-            summary_max_token,
-            scope_config,
-            forbidden_variables,
-            ANALYZE_RETRIES,
-        )
-        .await?
-        .unwrap_or_default();
+        // 快链路（规则短路）：在模型抽取发起之前判定。命中 → 结果直接
+        // 替代模型抽取（零模型调用）；判定无关键信息 → 全默认结果；
+        // 放行（None）→ 原模型路径。行为矩阵见
+        // [`crate::memory::long_term::fastpath::FastPathConfig`]。
+        let fast_path_result = self
+            .fast_path
+            .as_ref()
+            .and_then(|fast_path| fast_path.extract(messages));
+        let fast_path_hit = fast_path_result.is_some();
+        let memory_analyze_res = match fast_path_result {
+            Some(result) => result,
+            None => {
+                // `memory_analyze_res = await MemoryAnalyzer.analyze(…)` (`:63-71`).
+                // The `None` answer is the empty batch the guard above already returned
+                // for, so it lands as the all-default result (upstream would raise).
+                MemoryAnalyzer::analyze(
+                    &self.prompt_applier,
+                    messages,
+                    history_messages,
+                    base_chat_model,
+                    config,
+                    summary_max_token,
+                    scope_config,
+                    forbidden_variables,
+                    ANALYZE_RETRIES,
+                )
+                .await?
+                .unwrap_or_default()
+            }
+        };
 
         // `variable_units = self._process_extracted_data(…)` (`:72-79`).
         let variable_units = Self::process_extracted_data(&memory_analyze_res.variables);
@@ -283,6 +309,13 @@ impl Generator {
 
         // `if not memory_analyze_res.has_key_information: return …` (`:102-103`).
         if !memory_analyze_res.has_key_information {
+            return Ok(all_memory_results);
+        }
+
+        // 快链路命中时碎片抽取同步短路：K-V 规则域的记忆只有 variables
+        //（与 summary），碎片类（画像/语义/情景）不产出——对齐宿主快链路
+        //「整轮零模型调用」的行为语义。
+        if fast_path_hit {
             return Ok(all_memory_results);
         }
 

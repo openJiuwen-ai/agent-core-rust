@@ -12,6 +12,7 @@
 - `builder()`：`sqlitePath(path)` 与 `inMemory()` 两种后端（最后一次调用生效），或 `storage(adapter, options)` 宿主存储模式；`model(modelClientJson, modelRequestJson)` 为 **JSON 字符串形态**（本桥不携带主线的 `ModelClientConfig`/`ModelRequestConfig` schema 类）；`embedding(modelName, baseUrl, apiKey, dimension)` 可选，**恒可用**（本桥固定携带 `store-net`，无主线档位裁剪）。
 - `hostEmbedding(providerId)` 可选：使用宿主注册的端侧/自管 HTTP embedding 回调，与 `embedding(...)` 互斥（同时设置即抛 `IllegalArgumentException`）。回调须先经本 AAR 的 `com.openjiuwen.memory.JniEmbeddingProvider.register(providerId, dimension, callback)` 注册——**注册表在 `libjiuwen_memory_jni.so` 内**，主线 AAR 的 `com.openjiuwen.jni.JniEmbeddingProvider` 注册对本桥不可见（双 AAR App 需分别注册，provider id 可复用）。回调协议与主线一致：请求 `{"texts":["..."],"batch_size":null}`，成功返回 `{"embeddings":[[...],...]}`，失败返回 `{"error":"..."}`；向量维度须与注册值一致；回调在阻塞线程上同步执行，不得切 UI 线程等待。
 - 宿主模型回调 `JniModelProvider.register(clientId, callback)` 可选：记忆抽取模型走端侧/自管推理（如端侧 MNN），替代 HTTP 模型调用。回调须在创建 `LongTermMemory` **之前**经本 AAR 的 `com.openjiuwen.memory.JniModelProvider.register(clientId, callback)` 注册——注册表同样在 `libjiuwen_memory_jni.so` 内，主线 AAR 的 `com.openjiuwen.jni.JniModelProvider` 注册对本桥不可见（双 AAR App 需分别注册，client id 可复用）。模型客户端 JSON 使用 `"client_provider":"Custom"` + `"client_id":"<注册 id>"`（`api_key` / `api_base` 可为空串）；原生侧在创建期即按 client id 解析，未注册的 id 创建即报错。回调协议与主线一致：请求为 `CustomModelRequest` JSON（含 `call_id`/`model`/`messages`/`tools`/`config`/`stream`/`timeout_ms`），成功返回 `AssistantMessage` JSON，失败返回 `{"error":"..."}`；回调在阻塞线程上同步执行，允许阻塞数秒。
+- K-V 规则快链路配置可选（见下文 [K-V 规则快链路](#kv-规则快链路)）：`builder.fastPath(fastPathJson)`（默认后端）或 `MemoryStorageOptions.Builder.fastPath(...)`（宿主存储模式）；`fromJson` 的 `memoryJson` 顶层 `fast_path` 段同构。缺省不启用，行为与历史版本一致。
 - 运行时依赖：宿主自补 `com.google.code.gson:gson:2.11.0`（AAR 以本地文件方式消费时不传递依赖）。
 
 ## 实例方法及原生操作
@@ -41,6 +42,58 @@
 
 `memoryType` 取值与字段约定（`mem_id`/`content`/`type`/`timestamp`，搜索项含 `mem_info` + `score`）与主线一致，见 [主线接口页](../../jni/memory/long_term_memory.md)。
 
+## K-V 规则快链路
+
+记忆写入在模型抽取**之前**的规则短路层（机制形态对齐主线 duplex Matcher 快路径）：命中词典规则即零模型调用完成变量落库；指令门控挡掉无记忆指令的轮次。词典是宿主持有的业务数据资产，不内置在 AAR 内——从 assets（或任何来源）读出 JSON 文本经配置注入，Rust 侧只定义 schema 并做加载校验（key 为空/重复、格式非法在创建期 fail-fast）。
+
+### 配置形态
+
+`fast_path` 段（`builder.fastPath(...)` / `memoryJson` 顶层 / `MemoryStorageOptions.Builder.fastPath(...)` 三入口同构）：
+
+```jsonc
+{
+  "directive_gated": true,           // 指令门控：当前批 user 消息无"记住/remember"等指令 → 跳过抽取
+  "kv_write_fast_path": true,        // 写入快链路：指令放行后走词典规则抽取（零模型）
+  "memory_directives": ["记住"],      // 可选：指令词表覆盖（缺省内置中英词表）
+  "dictionary": {                     // K-V 词典（kv_write_fast_path=true 时必需）
+    "version": 1,
+    "profile_variables": [ ... ],     // 画像开放槽位（姓名/饮品/食物/居住地）
+    "dictionary": [                   // 车控偏好条目：key/type/range/values/triggers/aliases
+      { "key": "氛围灯颜色", "type": "enum", "values": ["红", "蓝"],
+        "triggers": ["氛围灯颜色", "红色", "蓝色"], "aliases": { "暖光": "红" } }
+    ],
+    "fusion": {                       // 可选：召回融合覆盖表（缺省用内置 L0 默认）
+      "anchors": { "氛围灯": ["氛围灯颜色", "氛围灯模式", "氛围灯亮度"] },
+      "modifiers": { "氛围灯颜色": "色" },
+      "preference_markers": ["喜欢", "习惯"],
+      "command_verbs": ["打开", "关闭"]
+    }
+  }
+}
+```
+
+开关矩阵（对齐 BBP demo 宿主实现）：
+
+| `directive_gated` | `kv_write_fast_path` | 行为 |
+| --- | --- | --- |
+| false | false | 不装配快链路（原模型路径） |
+| true | false | 仅门控：无指令短路跳过；有指令放行模型（A/B 对照） |
+| true | true | 门控 + 词典规则抽取（命中零模型落库，未命中合成"无关键信息"不落库） |
+| false | true | 不看指令，直接规则抽取 |
+
+### KvQueryFuser（召回融合改写）
+
+```java
+// com.openjiuwen.memory.KvQueryFuser —— 静态纯函数，无状态零模型
+String fused = KvQueryFuser.fuse(query, variablesJson, dictionaryJson);
+// "打开氛围灯" + {"氛围灯颜色":"红"} → "打开红色的氛围灯"
+```
+
+- `variablesJson`：`searchMemory` 返回的 `variables` 段（JSON 对象，值可为字符串或数值）；
+- `dictionaryJson`：与引擎配置同一份词典 JSON 文本（含可选 `fusion` 覆盖段）；
+- 三铁律：仅命令型触发（偏好词/问句/无命令动词原样返回）；冲突时 query 优先（召回只补缺）；召回脏值防线（枚举外/越界拦截）；
+- 容错：参数非法或词典解析失败时**原样返回原 query**（不抛异常，融合旁路绝不阻断对话）。
+
 ## 参数、错误与生命周期
 
 - `scopeId` 非空白、不含 `/`、最多 128 个 Unicode 码点；`userId`、`sessionId`、`memId` 非空白；检索条数与分页大小在 `1..1000`，页码至少为 1；`threshold` 必须是有限数。
@@ -63,7 +116,8 @@
 
 ## 验证入口
 
-- Rust 参数校验与操作分发：`crates/ffi/jni-memory/src/long_term_memory.rs` / `agent_memory.rs` / `host_storage.rs` / `host_embedding.rs` / `host_model.rs` 单元测试（`cargo test -p openjiuwen-memory-jni`，28 项）。
+- Rust 参数校验与操作分发：`crates/ffi/jni-memory/src/long_term_memory.rs` / `agent_memory.rs` / `host_storage.rs` / `host_embedding.rs` / `host_model.rs` / `query_fuser.rs` 单元测试（`cargo test -p openjiuwen-memory-jni`，34 项）。
+- 快链路规则与引擎接线：`crates/core/src/memory/long_term/fastpath/` 单元测试 + `crates/core/tests/memory_fastpath.rs` 数据集回归（200 条抽取 + 50 条融合评测集 + 引擎契约，数据资产在 `crates/core/tests/data/`）。
 - 桌面 JVM 端到端冒烟：写入→读回→检索→删除→in-memory→scope 配置→关闭拒绝（9 步，无网络）。
 - 真机验证入口：demo 工程 `Jiuwen-BBP/mock_services/memory_demo` 的 `MemoryOnlyVerificationActivity`（与主线 AAR 双 AAR 共存形态）。
 

@@ -418,6 +418,9 @@ public final class LongTermMemory implements AutoCloseable {
         // 宿主接管存储模式（storage(...)）：与 sqlitePath/inMemory 互斥。
         private MemoryStorageAdapter storageAdapter;
         private MemoryStorageOptions storageOptions;
+        // K-V 规则快链路配置（fast_path 段 JSON 文本）：null/空白 = 不启用。
+        // 宿主存储模式经 MemoryStorageOptions.Builder.fastPath(...) 配置。
+        private String fastPathJson;
 
         private Builder() {}
 
@@ -480,6 +483,21 @@ public final class LongTermMemory implements AutoCloseable {
         }
 
         /**
+         * K-V 规则快链路配置（写入侧规则短路：指令门控 + 词典规则抽取，
+         * {@code fast_path} 段 JSON 文本，含开关与词典资产）。null/空白 =
+         * 不启用；内容非法在创建期抛出（词典是核心配置资产，fail-fast）。
+         * 宿主存储模式（{@code storage(...)}）改用
+         * {@link MemoryStorageOptions.Builder#fastPath(String)}。
+         */
+        public Builder fastPath(String fastPathJson) {
+            if (fastPathJson != null && fastPathJson.isBlank()) {
+                throw new IllegalArgumentException("fastPath must be a non-blank JSON object when provided");
+            }
+            this.fastPathJson = fastPathJson;
+            return this;
+        }
+
+        /**
          * 宿主接管存储模式：所有持久化读写经 {@code adapter} 进入调用方
          * 自己的 SQLite 表（AAR 不建表、不执行宿主 SQL）。
          *
@@ -516,11 +534,19 @@ public final class LongTermMemory implements AutoCloseable {
                     throw new IllegalArgumentException(
                             "storage(...) cannot be combined with sqlitePath(...) or inMemory()");
                 }
+                if (fastPathJson != null) {
+                    throw new IllegalArgumentException(
+                            "fastPath(String) is for the default backends; use MemoryStorageOptions.fastPath(...) in storage mode");
+                }
                 Map<String, Object> options = new LinkedHashMap<>();
                 options.put("allow_create_tables", storageOptions.allowCreateTables());
                 if (embedding != null) options.put("embedding", embedding);
                 if (hostEmbeddingProviderId != null) {
                     options.put("host_embedding", hostEmbeddingJson());
+                }
+                String storageFastPath = storageOptions.fastPathJson();
+                if (storageFastPath != null && !storageFastPath.isBlank()) {
+                    options.put("fast_path", requireObject(storageFastPath, "fast_path"));
                 }
                 Map<String, Object> result = checked(JniLongTermMemory.createWithStorage(
                         modelClientJson, modelRequestJson, GSON.toJson(options), storageAdapter));
@@ -539,6 +565,9 @@ public final class LongTermMemory implements AutoCloseable {
             if (embedding != null) config.put("embedding", embedding);
             if (hostEmbeddingProviderId != null) {
                 config.put("host_embedding", hostEmbeddingJson());
+            }
+            if (fastPathJson != null && !fastPathJson.isBlank()) {
+                config.put("fast_path", requireObject(fastPathJson, "fast_path"));
             }
             return fromJson(modelClientJson, modelRequestJson, GSON.toJson(config));
         }
