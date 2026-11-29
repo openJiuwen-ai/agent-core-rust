@@ -2319,7 +2319,10 @@ mod tests {
             first_json_string_field(r#"{"content":"a\"b"}"#, "content"),
             Some(r#"a\"b"#)
         );
-        assert_eq!(first_json_string_field(r#"{"content":""}"#, "content"), Some(""));
+        assert_eq!(
+            first_json_string_field(r#"{"content":""}"#, "content"),
+            Some("")
+        );
         // 键出现处后续失配（无冒号）→ 从其后继续找下一处。
         assert_eq!(
             first_json_string_field(r#"x "content" y "content":"v"}"#, "content"),

@@ -791,6 +791,16 @@
       ],
       "version": "0.1.0"
     },
+    "openjiuwen_core::a2a::server::lf_axum_server::append_aware_executor": {
+      "fingerprint": "491001fd23a843119bcc1ee1330fc44d8f5310a0475424062ee94cb2f85071fc",
+      "content": [
+        "a2a",
+        "openjiuwen_core::a2a::server::lf_axum_server::append_aware_executor",
+        "函数",
+        "为 A2A 服务处理器包装执行器，使每个 artifact 的首次追加事件可被服务端接收。"
+      ],
+      "version": "0.1.0"
+    },
     "openjiuwen_core::a2a::server::lf_axum_server::serve": {
       "fingerprint": "090f0cbc4f5611f977ec0267796540adfb31bbbec0e88b328e5d82f2987562b0",
       "content": [
@@ -812,7 +822,7 @@
       "version": "0.1.0"
     },
     "openjiuwen_core::a2a::server::lf_axum_server::serve_with_listener": {
-      "fingerprint": "07c8c573409b371fca9d3856e93e9a018cee0d619ca599d141602122bf948cbc",
+      "fingerprint": "1799a215815ceae50954d8a0786b9845b927a984c84ac18b8f7ab86ce8f9b28d",
       "content": [
         "a2a",
         "openjiuwen_core::a2a::server::lf_axum_server::serve_with_listener",
@@ -1042,7 +1052,7 @@
       "version": "0.1.0"
     },
     "openjiuwen_core::a2a::server::RedisA2aTaskStore": {
-      "fingerprint": "f53704e0a8a58d37addccd539f40ae4feb46b060fb84f75d354dbd142f5221e6",
+      "fingerprint": "eb1e00bc2e3a8c326994cf8430078e65ff134682c2cff2223f70a3168d646684",
       "content": [
         "a2a",
         "openjiuwen_core::a2a::server::RedisA2aTaskStore",
@@ -4292,7 +4302,7 @@
       "version": "0.1.0"
     },
     "openjiuwen_core::memory::external::PluginMemoryProvider": {
-      "fingerprint": "09d11127127fe939c5445d8961aca86a9ade14cf7320bfe13672186e910db3b5",
+      "fingerprint": "0efccfc696c437c2c45f4c896c80d7151509b5a34fbc4e778cb8c4d1caa14abc",
       "content": [
         "memory",
         "openjiuwen_core::memory::external::PluginMemoryProvider",
@@ -4342,7 +4352,7 @@
       "version": "0.1.0"
     },
     "openjiuwen_core::memory::external::MemoryProvider": {
-      "fingerprint": "8ef9a06715174c282069b5cb6caff41607f75511af00c8b9a07a7361c9317913",
+      "fingerprint": "2aaf80d16ccf1caa715cebe6e88abeb7da98d3e4de27e8d7cc4921a36e896c90",
       "content": [
         "memory",
         "openjiuwen_core::memory::external::MemoryProvider",
@@ -4368,6 +4378,76 @@
         "openjiuwen_core::memory::external::SystemPromptBlock",
         "枚举",
         "system提示词block枚举。"
+      ],
+      "version": "0.1.0"
+    },
+    "openjiuwen_core::memory::external::FlushReport": {
+      "fingerprint": "3dd0d1a51332d8dcd1418f1741040d9a0a0b37f8810b60b073a9e588b2836345",
+      "content": [
+        "memory",
+        "openjiuwen_core::memory::external::FlushReport",
+        "结构体",
+        "flushreport结构体。"
+      ],
+      "version": "0.1.0"
+    },
+    "openjiuwen_core::memory::external::MemoryEndpoint": {
+      "fingerprint": "1f1bdf24c025193973e344b00281d4a627d396c1dfd2f70fc467f3d860a85a54",
+      "content": [
+        "memory",
+        "openjiuwen_core::memory::external::MemoryEndpoint",
+        "结构体",
+        "记忆endpoint结构体。"
+      ],
+      "version": "0.1.0"
+    },
+    "openjiuwen_core::memory::external::MemoryModelSource": {
+      "fingerprint": "aa6c1261658627cd719b17295255e6ae414579ec4f2aae22cfee1024013a5fb0",
+      "content": [
+        "memory",
+        "openjiuwen_core::memory::external::MemoryModelSource",
+        "trait",
+        "host 档：按用途给一个模型。"
+      ],
+      "version": "0.1.0"
+    },
+    "openjiuwen_core::memory::external::MemoryPurpose": {
+      "fingerprint": "35d45be62138a12d3d3668f70775f4c746919179c5faf296c6756b8e70a8c17a",
+      "content": [
+        "memory",
+        "openjiuwen_core::memory::external::MemoryPurpose",
+        "枚举",
+        "记忆purpose枚举。"
+      ],
+      "version": "0.1.0"
+    },
+    "openjiuwen_core::memory::external::MemoryRuntime": {
+      "fingerprint": "413400fae909ddc8bb59550b8c531e2aed868044cbd1f989d1c4e792571d19df",
+      "content": [
+        "memory",
+        "openjiuwen_core::memory::external::MemoryRuntime",
+        "结构体",
+        "记忆runtime结构体。"
+      ],
+      "version": "0.1.0"
+    },
+    "openjiuwen_core::memory::external::SingleModelSource": {
+      "fingerprint": "cda3873c1ae6cd9f87a92aebf64b634239186e84bea5e010789beb53f3cc2395",
+      "content": [
+        "memory",
+        "openjiuwen_core::memory::external::SingleModelSource",
+        "结构体",
+        "所有用途共用同一个模型（最常见：agent 自己的 LLM）。"
+      ],
+      "version": "0.1.0"
+    },
+    "openjiuwen_core::memory::external::TurnInput": {
+      "fingerprint": "caaafad973f8df1f76867c6c5e1742bcdd148f9e1690b3430fe0d297485ee3dd",
+      "content": [
+        "memory",
+        "openjiuwen_core::memory::external::TurnInput",
+        "结构体",
+        "turn输入结构体。"
       ],
       "version": "0.1.0"
     },
@@ -5592,7 +5672,7 @@
       "version": "0.1.0"
     },
     "openjiuwen_core::memory::long_term::LongTermMemory": {
-      "fingerprint": "8f956730ec27824e03a9ee79631817755caa17cc86a906465282012271fdf135",
+      "fingerprint": "c2ac32e8b8f1a9a41fa3613dabddf9fee067f8bc00b5dab060141140349dafea",
       "content": [
         "memory",
         "openjiuwen_core::memory::long_term::LongTermMemory",
@@ -7182,7 +7262,7 @@
       "version": "0.1.0"
     },
     "openjiuwen_core::plugin::MemoryPluginRef": {
-      "fingerprint": "6843b241467b4716ab9457de28edcc28806befa2a4b3ca71add91c100f45ec4e",
+      "fingerprint": "dfb121f42bfbc56236bee315f17e9c9355d339805f4ec5b5c4254d4975c3ba8a",
       "content": [
         "plugin",
         "openjiuwen_core::plugin::MemoryPluginRef",
@@ -7281,8 +7361,18 @@
       ],
       "version": "0.1.0"
     },
+    "openjiuwen_core::plugin::MemoryHostServices": {
+      "fingerprint": "6222816849be889b6cf232177a2f2ac546235626542b3b1cec43e586ce8673d3",
+      "content": [
+        "plugin",
+        "openjiuwen_core::plugin::MemoryHostServices",
+        "结构体",
+        "记忆hostservices结构体。"
+      ],
+      "version": "0.1.0"
+    },
     "openjiuwen_core::plugin::MemoryVTable": {
-      "fingerprint": "d1dc876e2f7d7e70e5a42ee35a3fa044008c784f9ce9fe16b09ec46e1d77b57e",
+      "fingerprint": "95814c3adda4cf2bb014f55876ac87bb4f45f02018dada4cfc21db4a0cff93fe",
       "content": [
         "plugin",
         "openjiuwen_core::plugin::MemoryVTable",
@@ -7352,7 +7442,7 @@
       "version": "0.1.0"
     },
     "openjiuwen_core::plugin::PLUGIN_ABI_VERSION": {
-      "fingerprint": "cd388cbdc66a1e99c6f34fd8ed68cb612c1705cea7bab48780baaab3b1fe8a47",
+      "fingerprint": "9b0e7f54870c745da3ffde09a48adb05c69ee1abf7eaa8377d15a6b58411b8f9",
       "content": [
         "plugin",
         "openjiuwen_core::plugin::PLUGIN_ABI_VERSION",
@@ -9302,7 +9392,7 @@
       "version": "0.1.0"
     },
     "openjiuwen_core::store::kv::real_redis_backend::RedisBackend": {
-      "fingerprint": "55403a193d5e9d75bb1eeefd0a92dfa9c47e51f80f62525e93cb56a09e802724",
+      "fingerprint": "62655f190b6fb015b7532044c031973e3e7c63cb4418972e7b2795767d073687",
       "content": [
         "store",
         "openjiuwen_core::store::kv::real_redis_backend::RedisBackend",
@@ -9322,7 +9412,7 @@
       "version": "0.1.0"
     },
     "openjiuwen_core::store::kv::real_redis_backend::RealRedisBackend": {
-      "fingerprint": "5e22c607a6b3756523a13f17741c7b341e43fc91f4801b70160a67c7cf16892c",
+      "fingerprint": "ffa4a270ee6e05ec0f9d6fd73e5691e48b7e1b16e3a1d8fc96013e3474903c2a",
       "content": [
         "store",
         "openjiuwen_core::store::kv::real_redis_backend::RealRedisBackend",
@@ -9622,7 +9712,7 @@
       "version": "0.1.0"
     },
     "openjiuwen_core::store::kv::RealRedisBackend": {
-      "fingerprint": "5e22c607a6b3756523a13f17741c7b341e43fc91f4801b70160a67c7cf16892c",
+      "fingerprint": "ffa4a270ee6e05ec0f9d6fd73e5691e48b7e1b16e3a1d8fc96013e3474903c2a",
       "content": [
         "store",
         "openjiuwen_core::store::kv::RealRedisBackend",
@@ -9632,7 +9722,7 @@
       "version": "0.1.0"
     },
     "openjiuwen_core::store::kv::RedisBackend": {
-      "fingerprint": "55403a193d5e9d75bb1eeefd0a92dfa9c47e51f80f62525e93cb56a09e802724",
+      "fingerprint": "62655f190b6fb015b7532044c031973e3e7c63cb4418972e7b2795767d073687",
       "content": [
         "store",
         "openjiuwen_core::store::kv::RedisBackend",
@@ -9888,6 +9978,16 @@
         "openjiuwen_core::store::MessageMetadata",
         "结构体",
         "消息metadata结构体。"
+      ],
+      "version": "0.1.0"
+    },
+    "openjiuwen_core::store::InMemoryMessageStore": {
+      "fingerprint": "519ff3c1529b2b915dce373e200b4df5e7784fdd16cd8746d9a27fdada8c1613",
+      "content": [
+        "store",
+        "openjiuwen_core::store::InMemoryMessageStore",
+        "结构体",
+        "in记忆消息存储结构体。"
       ],
       "version": "0.1.0"
     },
@@ -11322,7 +11422,7 @@
       "version": "0.1.0"
     },
     "openjiuwen_core::agents::MemoryRail": {
-      "fingerprint": "b6446f0cf8ee820d8bbae749b9cefaf428660d701324e0e5b098e59777291ac9",
+      "fingerprint": "edbeb20d6e2cb6b46ed56970a18baf8405e2412e5830434f72820fd8a2eb905f",
       "content": [
         "agents",
         "openjiuwen_core::agents::MemoryRail",
@@ -11642,7 +11742,7 @@
       "version": "0.1.0"
     },
     "openjiuwen_core::agents::fire_rail_event": {
-      "fingerprint": "5ec25cdf4c439ffd3ea1a163bd43d23e529a247aebed05b4c328a3274c304498",
+      "fingerprint": "f8bb2f1b1af1a46baa7abd8571fcb9b4f9ec41bc3edd8771bc297ebf74e141df",
       "content": [
         "agents",
         "openjiuwen_core::agents::fire_rail_event",
@@ -11682,7 +11782,7 @@
       "version": "0.1.0"
     },
     "openjiuwen_core::agents::AgentRail": {
-      "fingerprint": "c665d643a584049896faeca253a25023de2ae86ba40413fd27bc85530f67c51b",
+      "fingerprint": "4614cef08281f7127752ab910374a5f2cf1844e12ec0782a254a065649be289f",
       "content": [
         "agents",
         "openjiuwen_core::agents::AgentRail",
