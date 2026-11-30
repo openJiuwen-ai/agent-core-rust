@@ -1,6 +1,6 @@
 # Gateway API 文档
 
-直接打开 [index.html](index.html)。这是独立的 Gateway 文档，包含 36 个条目、7 个用途分组；不向仓库根目录的 `docs/api/index.html` 或其数据文件写入 Gateway 条目。
+直接打开 [index.html](index.html)。这是独立的 Gateway 文档，包含 36 个条目、7 个用途分组。
 
 建议从“Gateway：先理解四个角色”和“最小 Host”开始。普通 Host 优先阅读装配、任务管理和生命周期；平台作者再读高级扩展。
 
@@ -9,7 +9,7 @@
 - `data/gateway.js`：手工维护的说明、参数、返回值、方法和示例介绍。
 - `examples/gateway-host/`：真实可编译 Host 样例，包括嵌入函数和完整飞书入口。
 - `index.html`：生成的单文件离线页面，内嵌条目和样例；复制这个文件即可阅读。
-- `tools/build-gateway.mjs`：只读取 Core 的 `docs/api/index.html` 作为展示模板，生成文件全部留在 Gateway 目录。
+- `tools/build-gateway.mjs`：读取 `tools/page-template.html` 作为展示模板，生成文件全部留在 Gateway 目录。
 
 在 **jiuwen-core 仓库根目录**运行：
 

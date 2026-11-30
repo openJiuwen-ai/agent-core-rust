@@ -6,56 +6,33 @@ package com.openjiuwen.extensions.a2a.server.registry;
 
 import com.openjiuwen.extensions.a2a.server.transport.TransportProperties;
 import org.a2aproject.sdk.spec.AgentCard;
-import org.slf4j.Logger;
-import org.slf4j.LoggerFactory;
 
-import java.util.Collections;
 import java.util.List;
 import java.util.Set;
-import java.util.stream.Collectors;
 
 /**
- * Registers an agent into all configured registries when the server endpoint is ready.
+ * 在 A2A 服务端点就绪后，将 Agent Card 写入已配置的注册中心。
  */
 public class AgentRegistryService {
 
-    private static final Logger LOG = LoggerFactory.getLogger(AgentRegistryService.class);
+    private final AgentRegistryDispatcher dispatcher;
 
-    private final List<AgentRegistry> agentRegistries;
-
+    /**
+     * 创建注册服务。
+     *
+     * @param agentRegistries 目标注册中心，允许为 {@code null}
+     */
     public AgentRegistryService(List<AgentRegistry> agentRegistries) {
-        this.agentRegistries = agentRegistries != null ? agentRegistries : List.of();
+        this.dispatcher = new AgentRegistryDispatcher(agentRegistries);
     }
 
+    /**
+     * 将 Agent Card 和导出传输配置分发到所有注册中心。
+     *
+     * @param agentCard Agent Card
+     * @param transportProperties 导出的传输配置
+     */
     public void register(AgentCard agentCard, Set<TransportProperties> transportProperties) {
-        if (agentCard == null || transportProperties == null || transportProperties.isEmpty()) {
-            return;
-        }
-        LOG.info("Start to auto register agent {} into registries.", agentCard.name());
-        // Stream.toList() is API 34; an unmodifiable view over a freshly collected
-        // list keeps the same "unmodifiable, null-tolerant" contract on minSdk 26.
-        List<TransportProperties> transportList =
-                Collections.unmodifiableList(
-                        transportProperties.stream().collect(Collectors.toList()));
-        for (AgentRegistry registry : agentRegistries) {
-            register(agentCard, transportList, registry);
-        }
-    }
-
-    private void register(
-            AgentCard agentCard,
-            List<TransportProperties> transportProperties,
-            AgentRegistry agentRegistry) {
-        LOG.info(
-                "Auto register agent {} into registry {}.",
-                agentCard.name(),
-                agentRegistry.registryName());
-         {
-            agentRegistry.register(agentCard, transportProperties);
-            LOG.info(
-                    "Auto register agent {} into registry {} successfully.",
-                    agentCard.name(),
-                    agentRegistry.registryName());
-        } 
+        dispatcher.dispatch(agentCard, transportProperties);
     }
 }

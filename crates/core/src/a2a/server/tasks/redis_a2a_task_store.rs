@@ -1,3 +1,19 @@
+// Copyright (c) Huawei Technologies Co., Ltd. 2026-2026. All rights reserved.
+//
+// Portions of this file (the task state-transition checks in `update` /
+// `begin_cancel` and several unit tests) are derived from a2a-server-lf
+// (https://github.com/a2aproject/a2a-rs), file `src/task_store/inmemory.rs`,
+// which is licensed under the Apache License, Version 2.0:
+//
+//     Copyright AGNTCY Contributors (https://github.com/agntcy)
+//     Copyright A2A Contributors (https://github.com/a2aproject)
+//
+// Modified by Huawei Technologies Co., Ltd.: storage is moved from an
+// in-process map to a Redis-backed compare-and-set loop, and list filtering
+// is aligned with the Java `RedisA2aTaskStore`.
+//
+// SPDX-License-Identifier: Apache-2.0
+
 //! Redis-backed `TaskStore` for A2A — the cross-pod task-resume sink.
 //!
 //! Rust port of Java `com.openjiuwen.extensions.a2a.server.tasks.RedisA2aTaskStore`.

@@ -33,7 +33,7 @@ OpenJiuwen Rust 提供可插拔的 **Context Engine** 与 **Tool Search** 能力
 
 ```bash
 # 1. 预编译 external 插件（release cdylib，供 dlopen）
-cargo build --release -p other_ctx -p jiuwen_search
+cargo build --release -p other_ctx
 
 # 2. 运行宿主演示（jiuwen_ctx 由 dev-dependencies 自动编译，无需单独 -p）
 cargo run --release -p openjiuwen-core --example plugin_demo -- .
@@ -43,7 +43,6 @@ cargo run --release -p openjiuwen-core --example plugin_demo -- .
 
 - `context_engine slot = jiuwen`（或 `.openjiuwen.json` 中配置的 alias）
 - `compact.full = ...`
-- `tool_search = {"plugin":"jiuwen",...}`
 
 ## 目录结构
 
@@ -55,8 +54,6 @@ jiuwen-rust/
 │   ├── context_engine/
 │   │   ├── other/             # external cdylib（other_ctx）
 │   │   └── jiuwen/             # builtin rlib（jiuwen_ctx）
-│   └── tool_search/
-│       └── jiuwen/             # external cdylib（jiuwen_search）
 └── crates/core/
     ├── Cargo.toml              # dev-dependencies: jiuwen_ctx（仅 demo 用）
     ├── examples/plugin_demo.rs
@@ -70,7 +67,7 @@ jiuwen-rust/
 
 | | External（cdylib） | Builtin（rlib） |
 |---|---|---|
-| 代表 crate | `other_ctx`、`jiuwen_search` | `jiuwen_ctx` |
+| 代表 crate | `other_ctx` | `jiuwen_ctx` |
 | 编译产物 | `.dll` / `.so` / `.dylib` | 静态编入宿主可执行文件 |
 | 接入方式 | `plugin_entry` + dlopen | `register_builtin_context_engine()` |
 | 接口形式 | C vtable（`plugin_sdk`） | Rust trait（`BuiltinContextEngine` 等） |

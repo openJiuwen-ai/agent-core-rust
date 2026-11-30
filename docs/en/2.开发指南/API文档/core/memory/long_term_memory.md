@@ -2,7 +2,7 @@
 
 [Module overview](../memory.README.md) · [简体中文](../../../../../zh/2.开发指南/API文档/core/memory/long_term_memory.md)
 
-This page covers native Rust long-term memory. Java/JNI construction, operations, and lifecycle are documented in the [Java/JNI long-term memory reference](../../jni/memory/long_term_memory.md). Consult the respective bindings for Python, NAPI, and C ABI support.
+This page covers native Rust long-term memory. Java/JNI construction, operations, and lifecycle are documented in the [Java/JNI long-term memory reference](../../jni/memory/long_term_memory.md). Consult the NAPI binding for HarmonyOS support.
 
 ## Construction and public paths
 

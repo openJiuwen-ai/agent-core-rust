@@ -5,7 +5,6 @@ External 插件编译为 **cdylib** 动态库，宿主通过 `dlopen` + `plugin_
 仓库内参考实现：
 
 - `plugins/context_engine/other/` → crate `other_ctx`
-- `plugins/tool_search/jiuwen/` → crate `jiuwen_search`
 
 ## Cargo.toml 模板
 
