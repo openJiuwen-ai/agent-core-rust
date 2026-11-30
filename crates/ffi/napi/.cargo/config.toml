@@ -1,0 +1,77 @@
+# Cross-compilation config for the openjiuwen-napi crate (HarmonyOS / OHOS).
+#
+# This config is scoped to the `aarch64-unknown-linux-ohos` target triple and
+# only affects builds that target it — host builds (cargo build / cargo check
+# on Windows) are untouched. The other workspace crates (openjiuwen-core/-jni/
+# -py) do not build for this target in CI today, so this is additive.
+#
+# Toolchain note (Windows host): the NDK ships target-wrapped clang drivers as
+# POSIX `#!/bin/sh` *scripts* (aarch64-unknown-linux-ohos-clang), which Windows
+# cannot exec (os error 193). We therefore point the Rust linker directly at
+# the real binary `clang.exe` and replicate the wrapper's three flags
+# (-target aarch64-linux-ohos, --sysroot, -D__MUSL__) ourselves via link-arg.
+# This is more robust than depending on the shell wrapper and survives NDK
+# re-shuffles better.
+#
+# NDK root: DevEco Studio's bundled SDK
+#   <DevEco>/sdk/default/openharmony/native  (apiVersion 24, NDK 6.1.1.125)
+#   ├── llvm/bin/clang.exe                       (real clang driver; same inode as `clang`)
+#   ├── llvm/bin/llvm-ar.exe                     (archiver)
+#   └── sysroot/usr/lib/aarch64-linux-ohos/libace_napi.z.so  (NAPI runtime lib)
+#
+# rustc target `aarch64-unknown-linux-ohos` is shipped by stable rustc
+# (installed: 1.97.1). `rustup target add aarch64-unknown-linux-ohos` installs
+# the std component if missing.
+#
+# NOTE: if you move/reinstall DevEco, update OHOS_NATIVE below. CI should set
+# the env var OHOS_NATIVE to its own NDK path (which overrides the default here).
+
+OHOS_NATIVE = "C:/ProgramFiles/Huawei/DevEcoStudio/sdk/default/openharmony/native"
+
+[target.aarch64-unknown-linux-ohos]
+linker = "C:/ProgramFiles/Huawei/DevEcoStudio/sdk/default/openharmony/native/llvm/bin/clang.exe"
+ar = "C:/ProgramFiles/Huawei/DevEcoStudio/sdk/default/openharmony/native/llvm/bin/llvm-ar.exe"
+# Replicate the NDK aarch64-unknown-linux-ohos-clang wrapper exactly:
+#   -target aarch64-linux-ohos  --sysroot=<ndk>/sysroot  -D__MUSL__
+# Passed as link-arg so clang's driver applies them on both compile and link.
+#
+# panic=abort: Rust cdylibs statically link libunwind and emit a `.init_array`
+# constructor (`__do_init`) that calls `__register_frame_info` to register the
+# eh_frame table for unwinding. OHOS's musl libc does NOT export that symbol
+# (it is weak-UND in the .so), so at dlopen the constructor jumps through a
+# zero GOT entry and segfaults BEFORE napi_module_register ever runs. C++ NDK
+# modules don't have this constructor (their eh_frame is handled by the dynamic
+# linker), which is why the reference project loads cleanly. panic=abort drops
+# libunwind + the frame-registration constructor entirely, so the .so's only
+# `.init_array` entry is our `REGISTER_MODULE`. Scoped to the OHOS targets —
+# host builds (and core/jni/py, which never target ohos) are unaffected.
+rustflags = [
+  "-C", "panic=abort",
+  "-C", "link-arg=-target",
+  "-C", "link-arg=aarch64-linux-ohos",
+  "-C", "link-arg=--sysroot=C:/ProgramFiles/Huawei/DevEcoStudio/sdk/default/openharmony/native/sysroot",
+  "-C", "link-arg=-D__MUSL__",
+  # Force the linker to keep our frame-info no-op stubs as GLOBAL exports so
+  # the DevEco `DoNativeStrip` step (which runs `llvm-strip --gc-sections`)
+  # cannot GC them. Without this, strip drops the local definitions and the
+  # `__register_frame_info` reference in `__do_init` reverts to weak-UND →
+  # SIGSEGV at dlopen. `-u <sym>` marks the symbol as a root for GC.
+  "-C", "link-arg=-Wl,--undefined=__register_frame_info",
+  "-C", "link-arg=-Wl,--undefined=__deregister_frame_info",
+]
+
+[target.armv7-unknown-linux-ohos]
+linker = "C:/ProgramFiles/Huawei/DevEcoStudio/sdk/default/openharmony/native/llvm/bin/clang.exe"
+ar = "C:/ProgramFiles/Huawei/DevEcoStudio/sdk/default/openharmony/native/llvm/bin/llvm-ar.exe"
+# armv7 wrapper adds march/mfloat-abi/mtune/mthumb on top of the aarch64 set.
+# (M1 targets aarch64 only; armv7 kept here for parity / M5+ 32-bit support.)
+rustflags = [
+  "-C", "link-arg=-target",
+  "-C", "link-arg=arm-linux-ohos",
+  "-C", "link-arg=--sysroot=C:/ProgramFiles/Huawei/DevEcoStudio/sdk/default/openharmony/native/sysroot",
+  "-C", "link-arg=-D__MUSL__",
+  "-C", "link-arg=-march=armv7-a",
+  "-C", "link-arg=-mfloat-abi=softfp",
+  "-C", "link-arg=-mtune=generic-armv7-a",
+  "-C", "link-arg=-mthumb",
+]

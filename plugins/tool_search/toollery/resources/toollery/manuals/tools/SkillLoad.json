@@ -1,0 +1,31 @@
+{
+  "tool_name": "SkillLoad",
+  "domain": "skills",
+  "restricted": false,
+  "prompt_snippet": "Activate a skill from the workspace skill catalogue.",
+  "guidelines": [
+    "Only load skills that match the user's intent; do not speculatively load skills."
+  ],
+  "verified_proxy_queries": [
+    {
+      "proxy_id": "tool:SkillLoad:q0",
+      "query_text": "activate the code search skill",
+      "verification_score": 0.96,
+      "passed_round_trip": true
+    },
+    {
+      "proxy_id": "tool:SkillLoad:q1",
+      "query_text": "load a skill for planning cloud deployments",
+      "verification_score": 0.90,
+      "passed_round_trip": true
+    },
+    {
+      "proxy_id": "tool:SkillLoad:q2",
+      "query_text": "use the device app controller skill",
+      "verification_score": 0.88,
+      "passed_round_trip": true
+    }
+  ],
+  "manual_version": "1.0",
+  "source_hash": "d4e5f6a7b8c9"
+}

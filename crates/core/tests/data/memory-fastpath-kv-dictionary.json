@@ -1,0 +1,1107 @@
+{
+  "version": 1,
+  "profile_variables": [
+    {
+      "key": "姓名",
+      "domain": "用户画像",
+      "type": "string",
+      "description": "用户自报的姓名",
+      "example": "我叫小明"
+    },
+    {
+      "key": "饮品",
+      "domain": "用户画像",
+      "type": "string",
+      "description": "用户喜欢喝的饮品（只填喝的东西，不能填食物）",
+      "example": "我喜欢喝茉莉花茶"
+    },
+    {
+      "key": "食物",
+      "domain": "用户画像",
+      "type": "string",
+      "description": "用户喜欢吃的食物（只填吃的东西，不能填饮品）",
+      "example": "我爱吃牛肉"
+    },
+    {
+      "key": "居住地",
+      "domain": "用户画像",
+      "type": "string",
+      "description": "用户家所在的地址或地点，例如上海陆家嘴；用户说我家、住在、居住地时记录这里",
+      "example": "我家在上海陆家嘴"
+    }
+  ],
+  "dictionary": [
+    {
+      "key": "氛围灯亮度",
+      "domain": "氛围灯",
+      "type": "percent",
+      "range": { "min": 10, "max": 100 },
+      "unit": "%",
+      "description": "用户喜欢的氛围灯亮度百分比",
+      "example": "我喜欢氛围灯 30%",
+      "mnn_variable": true,
+      "triggers": ["氛围灯亮度", "灯的亮度", "灯多亮", "氛围灯调亮", "灯调暗", "的亮度", "氛围灯", "亮度"]
+    },
+    {
+      "key": "氛围灯亮度上限",
+      "domain": "氛围灯",
+      "type": "percent",
+      "range": { "min": 10, "max": 100 },
+      "unit": "%",
+      "description": "用户希望氛围灯亮度的最大值上限",
+      "example": "灯最亮也别超过 70%",
+      "triggers": ["灯最亮", "亮度上限", "别超过"]
+    },
+    {
+      "key": "氛围灯白天亮度",
+      "domain": "氛围灯",
+      "type": "percent",
+      "range": { "min": 10, "max": 100 },
+      "unit": "%",
+      "description": "用户白天习惯的氛围灯亮度",
+      "example": "白天亮度习惯 40%",
+      "triggers": ["白天亮度", "白天灯"]
+    },
+    {
+      "key": "氛围灯夜间亮度",
+      "domain": "氛围灯",
+      "type": "percent",
+      "range": { "min": 5, "max": 30 },
+      "unit": "%",
+      "description": "用户夜间希望的氛围灯亮度",
+      "example": "晚上灯要暗一点，10% 那种",
+      "triggers": ["晚上灯", "夜间亮度", "夜里灯"]
+    },
+    {
+      "key": "氛围灯颜色",
+      "domain": "氛围灯",
+      "type": "enum",
+      "values": ["红", "橙", "黄", "绿", "青", "蓝", "冰蓝", "紫", "粉", "白"],
+      "description": "用户喜欢的氛围灯颜色",
+      "example": "灯我喜欢冰蓝色",
+      "mnn_variable": true,
+      "triggers": ["氛围灯颜色", "灯的颜色", "灯换色", "冰蓝", "蓝色的灯", "青色", "蓝色", "紫色", "红色", "白色", "粉色", "橙色", "黄色", "绿色", "冰蓝色"]
+    },
+    {
+      "key": "氛围灯模式",
+      "domain": "氛围灯",
+      "type": "enum",
+      "values": ["呼吸", "渐变", "音乐律动", "静态", "流水"],
+      "description": "用户喜欢的氛围灯工作模式",
+      "example": "氛围灯平时开呼吸",
+      "mnn_variable": true,
+      "triggers": ["氛围灯模式", "灯的模式", "呼吸模式", "灯跟着音乐"]
+    },
+    {
+      "key": "氛围灯动效速度",
+      "domain": "氛围灯",
+      "type": "enum",
+      "values": ["慢", "中", "快"],
+      "description": "用户喜欢的氛围灯动效速度",
+      "example": "呼吸我喜欢慢一点",
+      "triggers": ["动效速度", "呼吸灯", "呼吸快一点", "灯快一点"]
+    },
+    {
+      "key": "氛围灯常亮分区",
+      "domain": "氛围灯",
+      "type": "enum",
+      "values": ["全车", "前排", "后排", "脚部", "仪表台"],
+      "description": "用户希望氛围灯平时常亮的分区",
+      "example": "平时就前排亮就行",
+      "triggers": ["灯分区", "后排灯", "前排灯", "脚部灯", "仪表台灯"]
+    },
+    {
+      "key": "氛围灯上电灯效",
+      "domain": "氛围灯",
+      "type": "enum",
+      "values": ["常亮", "扫描", "呼吸点亮", "关闭"],
+      "description": "用户喜欢的上车时氛围灯上电动效",
+      "example": "上车灯扫一下就行",
+      "triggers": ["上电灯效", "上车灯", "开机动效", "上车"],
+      "aliases": { "扫一下": "扫描" }
+    },
+    {
+      "key": "氛围灯场景联动",
+      "domain": "氛围灯",
+      "type": "enum",
+      "values": ["驾驶", "音乐", "休憩", "派对", "关闭"],
+      "description": "用户偏好的氛围灯场景联动模式",
+      "example": "我平时喜欢休憩氛围",
+      "triggers": ["灯场景", "休憩氛围", "派对氛围", "音乐氛围"]
+    },
+    {
+      "key": "氛围灯冷暖色",
+      "domain": "氛围灯",
+      "type": "enum",
+      "values": ["暖白", "中性", "冷白"],
+      "description": "用户偏好的氛围灯冷暖色调",
+      "example": "灯光要暖的",
+      "triggers": ["灯光冷暖", "暖光", "冷光", "暖白"],
+      "aliases": { "暖光": "暖白", "冷光": "冷白" }
+    },
+    {
+      "key": "大灯常用模式",
+      "domain": "外部灯光",
+      "type": "enum",
+      "values": ["自动", "近光", "关闭"],
+      "description": "用户平时习惯的大灯模式",
+      "example": "我平时用自动大灯",
+      "triggers": ["大灯模式", "自动大灯", "大灯"]
+    },
+    {
+      "key": "近光灯关闭模式",
+      "domain": "外部灯光",
+      "type": "enum",
+      "values": ["立即关闭", "延时15秒", "延时30秒", "延时60秒"],
+      "description": "用户偏好的熄火后近光灯关闭方式",
+      "example": "近光灯熄火后延迟半分钟再关",
+      "triggers": ["近光灯关闭", "熄火后", "关灯延迟"],
+      "aliases": { "半分钟": "延时30秒", "一分钟": "延时60秒", "立即": "立即关闭", "马上": "立即关闭" }
+    },
+    {
+      "key": "大灯高度偏好",
+      "domain": "外部灯光",
+      "type": "level",
+      "range": { "min": 0, "max": 3 },
+      "unit": "档",
+      "description": "用户习惯的大灯照射高度档位",
+      "example": "大灯高度我喜欢 2 档",
+      "triggers": ["大灯高度", "灯高一点"]
+    },
+    {
+      "key": "伴我回家时长",
+      "domain": "外部灯光",
+      "type": "number",
+      "range": { "min": 5, "max": 60 },
+      "unit": "秒",
+      "description": "用户习惯的到家后灯光保留时长",
+      "example": "回家照路习惯 30 秒",
+      "triggers": ["伴我回家", "回家灯", "照路"]
+    },
+    {
+      "key": "空调主驾温度",
+      "domain": "空调",
+      "type": "number",
+      "range": { "min": 16, "max": 30 },
+      "unit": "℃",
+      "step": 0.5,
+      "description": "主驾驶位用户习惯的空调温度",
+      "example": "我习惯 24 度",
+      "triggers": ["空调温度", "温度调到", "我习惯多少度", "空调", "温度"]
+    },
+    {
+      "key": "空调副驾温度",
+      "domain": "空调",
+      "type": "number",
+      "range": { "min": 16, "max": 30 },
+      "unit": "℃",
+      "step": 0.5,
+      "description": "副驾驶位习惯的空调温度",
+      "example": "副驾习惯 26 度",
+      "triggers": ["副驾温度", "副驾冷暖"]
+    },
+    {
+      "key": "空调后排温度",
+      "domain": "空调",
+      "type": "number",
+      "range": { "min": 16, "max": 30 },
+      "unit": "℃",
+      "step": 0.5,
+      "description": "后排乘客习惯的空调温度",
+      "example": "后排孩子习惯 25 度",
+      "triggers": ["后排温度", "后排冷暖", "后排"]
+    },
+    {
+      "key": "空调手动风量",
+      "domain": "空调",
+      "type": "level",
+      "range": { "min": 1, "max": 7 },
+      "unit": "档",
+      "description": "用户手动模式下的习惯风量档位",
+      "example": "风量我习惯 2 档",
+      "triggers": ["风量", "风大一点", "风小一点"]
+    },
+    {
+      "key": "空调自动风量上限",
+      "domain": "空调",
+      "type": "level",
+      "range": { "min": 1, "max": 7 },
+      "unit": "档",
+      "description": "用户希望自动空调风量的最大档位",
+      "example": "自动空调风量最大别超 4 档",
+      "triggers": ["风量上限", "风别太大", "风量最大"]
+    },
+    {
+      "key": "空调吹风习惯",
+      "domain": "空调",
+      "type": "enum",
+      "values": ["吹脸", "吹脚", "吹脸+脚", "自动"],
+      "description": "用户习惯的空调吹风方向",
+      "example": "风别对脸吹，习惯吹脚",
+      "triggers": ["吹脸", "吹脚", "风吹哪"]
+    },
+    {
+      "key": "空调双区温度策略",
+      "domain": "空调",
+      "type": "enum",
+      "values": ["同步", "独立"],
+      "description": "主副驾温度是否同步的偏好",
+      "example": "两边温度以后都设一样",
+      "triggers": ["温度同步", "两边温度"],
+      "aliases": { "一样": "同步", "相同": "同步", "设成一样": "同步" }
+    },
+    {
+      "key": "空调循环习惯",
+      "domain": "空调",
+      "type": "enum",
+      "values": ["内循环", "外循环", "自动"],
+      "description": "用户习惯的内外循环模式",
+      "example": "我平时用内循环",
+      "triggers": ["内循环", "外循环", "循环"]
+    },
+    {
+      "key": "上车空调习惯",
+      "domain": "空调",
+      "type": "enum",
+      "values": ["开", "关", "自动"],
+      "description": "用户上车时空调的默认启动方式",
+      "example": "以后上车空调自己开 24 度",
+      "triggers": ["上车空调", "上车自己开"],
+      "aliases": { "自己开": "开", "自动开": "自动" }
+    },
+    {
+      "key": "空调关前吹干燥",
+      "domain": "空调",
+      "type": "enum",
+      "values": ["每次", "仅潮湿天", "不用"],
+      "description": "关闭空调前吹干风道防霉的习惯",
+      "example": "关空调前把风道吹干防霉",
+      "triggers": ["风道吹干", "防霉"],
+      "aliases": { "吹干": "每次" }
+    },
+    {
+      "key": "香氛浓度偏好",
+      "domain": "空调",
+      "type": "enum",
+      "values": ["关", "淡", "中", "浓"],
+      "description": "用户习惯的车内香氛浓度",
+      "example": "香氛习惯弄淡一点",
+      "triggers": ["香氛浓度", "香味浓一点", "香氛"]
+    },
+    {
+      "key": "香氛类型偏好",
+      "domain": "空调",
+      "type": "enum",
+      "values": ["茶香", "果香", "木香", "海洋", "无香"],
+      "description": "用户喜欢的香氛类型",
+      "example": "香氛我喜欢茶香的",
+      "triggers": ["香氛味道", "茶香", "果香"]
+    },
+    {
+      "key": "主驾座椅加热",
+      "domain": "座椅",
+      "type": "level",
+      "range": { "min": 0, "max": 3 },
+      "unit": "档",
+      "description": "主驾驶座椅加热的习惯档位",
+      "example": "座椅加热我喜欢 2 档",
+      "triggers": ["座椅加热", "座椅热点"]
+    },
+    {
+      "key": "副驾座椅加热",
+      "domain": "座椅",
+      "type": "level",
+      "range": { "min": 0, "max": 3 },
+      "unit": "档",
+      "description": "副驾驶座椅加热的习惯档位",
+      "example": "副驾座椅加热习惯 2 档",
+      "triggers": ["副驾加热", "副驾座椅加热"]
+    },
+    {
+      "key": "主驾座椅通风",
+      "domain": "座椅",
+      "type": "level",
+      "range": { "min": 0, "max": 3 },
+      "unit": "档",
+      "description": "主驾驶座椅通风的习惯档位",
+      "example": "通风习惯 2 档",
+      "triggers": ["座椅通风", "座椅凉一点"]
+    },
+    {
+      "key": "副驾座椅通风",
+      "domain": "座椅",
+      "type": "level",
+      "range": { "min": 0, "max": 3 },
+      "unit": "档",
+      "description": "副驾驶座椅通风的习惯档位",
+      "example": "副驾通风习惯 2 档",
+      "triggers": ["副驾通风"]
+    },
+    {
+      "key": "座椅按摩模式",
+      "domain": "座椅",
+      "type": "enum",
+      "values": ["关", "波浪", "猫步", "舒展"],
+      "description": "用户喜欢的座椅按摩模式",
+      "example": "按摩我喜欢猫步",
+      "triggers": ["按摩模式", "按摩换个", "猫步", "波浪"]
+    },
+    {
+      "key": "座椅按摩强度",
+      "domain": "座椅",
+      "type": "enum",
+      "values": ["轻", "中", "重"],
+      "description": "用户习惯的按摩力度",
+      "example": "按摩力度习惯中等",
+      "triggers": ["按摩力度", "按摩重一点"]
+    },
+    {
+      "key": "座椅按摩时长",
+      "domain": "座椅",
+      "type": "enum",
+      "values": ["5", "10", "15", "20"],
+      "unit": "分钟",
+      "description": "用户习惯的单次按摩时长",
+      "example": "按摩习惯 10 分钟",
+      "triggers": ["按摩", "按摩多久"]
+    },
+    {
+      "key": "座椅按摩部位",
+      "domain": "座椅",
+      "type": "enum",
+      "values": ["腰部", "肩颈", "全身"],
+      "description": "用户偏好按摩的身体部位",
+      "example": "按摩习惯按腰",
+      "triggers": ["按腰", "按肩", "按摩部位"],
+      "aliases": { "腰": "腰部", "按腰": "腰部", "肩": "肩颈" }
+    },
+    {
+      "key": "常用坐姿档位",
+      "domain": "座椅",
+      "type": "level",
+      "range": { "min": 1, "max": 2 },
+      "unit": "档",
+      "description": "用户常用的座椅记忆档位",
+      "example": "我平时用 2 号坐姿",
+      "triggers": ["坐姿", "座椅记忆"]
+    },
+    {
+      "key": "转向助力偏好",
+      "domain": "方向盘",
+      "type": "enum",
+      "values": ["轻", "标准", "重"],
+      "description": "用户偏好的方向盘转向助力轻重",
+      "example": "方向盘我喜欢轻一点",
+      "triggers": ["方向盘轻重", "转向轻一点", "方向盘"],
+      "aliases": { "轻一点": "轻", "轻": "轻", "重一点": "重" }
+    },
+    {
+      "key": "方向盘加热习惯",
+      "domain": "方向盘",
+      "type": "level",
+      "range": { "min": 0, "max": 3 },
+      "unit": "档",
+      "description": "方向盘加热的习惯档位",
+      "example": "方向盘加热习惯 1 档",
+      "triggers": ["方向盘加热"]
+    },
+    {
+      "key": "方向盘位置习惯",
+      "domain": "方向盘",
+      "type": "level",
+      "range": { "min": 1, "max": 2 },
+      "unit": "档",
+      "description": "用户常用的方向盘位置记忆档位",
+      "example": "方向盘习惯 1 号位",
+      "triggers": ["方向盘位置", "方向盘"]
+    },
+    {
+      "key": "后视镜记忆档位",
+      "domain": "后视镜",
+      "type": "level",
+      "range": { "min": 1, "max": 2 },
+      "unit": "档",
+      "description": "用户常用的后视镜位置记忆档位",
+      "example": "后视镜我习惯 1 号位",
+      "triggers": ["后视镜位置", "后视镜"]
+    },
+    {
+      "key": "后视镜折叠策略",
+      "domain": "后视镜",
+      "type": "enum",
+      "values": ["锁车折叠", "从不折叠", "手动"],
+      "description": "用户偏好的后视镜折叠策略",
+      "example": "后视镜锁车自动收",
+      "triggers": ["后视镜折叠", "锁车收镜子", "锁车"],
+      "aliases": { "自动收": "锁车折叠" }
+    },
+    {
+      "key": "后视镜防眩目方式",
+      "domain": "后视镜",
+      "type": "enum",
+      "values": ["自动", "手动"],
+      "description": "用户偏好的后视镜防眩目方式",
+      "example": "晚上后视镜自动防眩",
+      "triggers": ["防眩目", "后视镜晃眼", "防眩"]
+    },
+    {
+      "key": "天窗常用开度",
+      "domain": "车窗天窗",
+      "type": "percent",
+      "range": { "min": 0, "max": 100 },
+      "unit": "%",
+      "description": "用户平时习惯的天窗开度",
+      "example": "天窗平时开三分之一就够",
+      "triggers": ["天窗", "天窗开度", "天窗开一点"]
+    },
+    {
+      "key": "遮阳帘常用位置",
+      "domain": "车窗天窗",
+      "type": "percent",
+      "range": { "min": 0, "max": 100 },
+      "unit": "%",
+      "description": "用户习惯的天窗遮阳帘位置",
+      "example": "遮阳帘习惯留一半",
+      "triggers": ["遮阳帘"]
+    },
+    {
+      "key": "行车车窗开度",
+      "domain": "车窗天窗",
+      "type": "percent",
+      "range": { "min": 0, "max": 30 },
+      "unit": "%",
+      "description": "用户行车时习惯的车窗开度",
+      "example": "开车窗户留 10% 换气",
+      "triggers": ["窗户留缝", "开窗换气", "窗户留"]
+    },
+    {
+      "key": "雨天关窗习惯",
+      "domain": "车窗天窗",
+      "type": "enum",
+      "values": ["自动关", "提醒我", "不处理"],
+      "description": "下雨时车窗的处理习惯",
+      "example": "下雨帮我自动关窗",
+      "triggers": ["下雨关窗", "雨天窗户", "下雨"]
+    },
+    {
+      "key": "充电特效模式",
+      "domain": "充电",
+      "type": "enum",
+      "values": ["呼吸", "流水", "脉冲", "常亮", "关闭"],
+      "description": "用户喜欢的充电特效灯光显示模式",
+      "example": "充电灯我喜欢流水效果",
+      "triggers": ["充电特效", "充电灯", "充电的时候"],
+      "aliases": { "别闪": "关闭", "不要闪": "关闭" }
+    },
+    {
+      "key": "充电目标电量",
+      "domain": "充电",
+      "type": "percent",
+      "range": { "min": 50, "max": 100 },
+      "unit": "%",
+      "description": "用户习惯的充电目标电量百分比",
+      "example": "平时充到 80% 就行",
+      "triggers": ["充到", "充电充到", "目标电量", "充电到"]
+    },
+    {
+      "key": "充电电流习惯",
+      "domain": "充电",
+      "type": "enum",
+      "values": ["16A", "32A", "最大"],
+      "description": "用户习惯的充电电流限制",
+      "example": "在家充电限 16 安",
+      "triggers": ["充电电流", "充电限流", "充电限"],
+      "aliases": { "16安": "16A", "32安": "32A" }
+    },
+    {
+      "key": "插枪即充策略",
+      "domain": "充电",
+      "type": "enum",
+      "values": ["插枪即充", "预约优先", "每次询问"],
+      "description": "插上充电枪后是否立即充电的策略偏好",
+      "example": "插上枪就充，别问我",
+      "triggers": ["插枪", "插上枪", "插上充电"],
+      "aliases": { "插上枪就充": "插枪即充", "插上就充": "插枪即充" }
+    },
+    {
+      "key": "充电频率习惯",
+      "domain": "充电",
+      "type": "enum",
+      "values": ["每天插枪", "两三天一充", "随用随充"],
+      "description": "用户的充电频率习惯",
+      "example": "我平时天天充电",
+      "triggers": ["多久充一次", "充电频率", "天天", "两三天"],
+      "aliases": { "天天充电": "每天插枪", "两三天充一次": "两三天一充" }
+    },
+    {
+      "key": "充电方式偏好",
+      "domain": "充电",
+      "type": "enum",
+      "values": ["家充桩", "公共快充", "换电"],
+      "description": "用户偏好的充电补能方式",
+      "example": "平时都在家充",
+      "triggers": ["家充", "快充", "换电"],
+      "aliases": { "家充": "家充桩", "都在家充": "家充桩" }
+    },
+    {
+      "key": "常用充电时刻",
+      "domain": "充电",
+      "type": "enum",
+      "values": ["00:00", "00:30", "01:00", "01:30", "02:00", "02:30", "03:00", "03:30", "04:00", "04:30", "05:00", "05:30", "06:00", "06:30", "07:00", "07:30", "08:00", "08:30", "09:00", "09:30", "10:00", "10:30", "11:00", "11:30", "12:00", "12:30", "13:00", "13:30", "14:00", "14:30", "15:00", "15:30", "16:00", "16:30", "17:00", "17:30", "18:00", "18:30", "19:00", "19:30", "20:00", "20:30", "21:00", "21:30", "22:00", "22:30", "23:00", "23:30"],
+      "description": "用户习惯的充电开始时刻（半小时粒度）",
+      "example": "习惯 12 点开始充",
+      "triggers": ["几点充电", "半夜充电", "预约充电", "半夜", "凌晨"],
+      "aliases": { "半夜12": "00:00" }
+    },
+    {
+      "key": "充电枪锁定策略",
+      "domain": "充电",
+      "type": "enum",
+      "values": ["充电中锁定", "满电后解锁", "始终解锁"],
+      "description": "用户偏好的充电枪锁定策略",
+      "example": "充满了再让我拔枪",
+      "triggers": ["充电枪锁", "拔枪"],
+      "aliases": { "充满了": "满电后解锁" }
+    },
+    {
+      "key": "放电保留电量",
+      "domain": "充电",
+      "type": "percent",
+      "range": { "min": 10, "max": 50 },
+      "unit": "%",
+      "description": "用户希望放电时的最低保留电量",
+      "example": "最低给我留 20% 电",
+      "triggers": ["保留电量", "最低留多少电", "留", "保留"]
+    },
+    {
+      "key": "电量显示方式",
+      "domain": "充电",
+      "type": "enum",
+      "values": ["百分比", "剩余续航"],
+      "description": "用户偏好的电量显示方式",
+      "example": "电量显示百分比",
+      "triggers": ["电量显示"]
+    },
+    {
+      "key": "冬季充电预热",
+      "domain": "充电",
+      "type": "enum",
+      "values": ["自动", "手动", "不用"],
+      "description": "冬季充电前电池预热的习惯",
+      "example": "冬天充电先预热电池",
+      "triggers": ["电池预热", "冬天充电"]
+    },
+    {
+      "key": "充电提醒习惯",
+      "domain": "充电",
+      "type": "enum",
+      "values": ["每次提醒", "仅异常", "不提醒"],
+      "description": "充电完成的提醒习惯",
+      "example": "充电满了提醒我",
+      "triggers": ["充电提醒", "充满了提醒", "充电满了"],
+      "aliases": { "满了提醒": "每次提醒" }
+    },
+    {
+      "key": "常用驾驶模式",
+      "domain": "驾驶",
+      "type": "enum",
+      "values": ["经济", "舒适", "运动", "雪地", "越野", "个性化"],
+      "description": "用户平时习惯的驾驶模式",
+      "example": "我平时开舒适",
+      "triggers": ["驾驶模式", "运动模式", "经济模式", "舒适模式"],
+      "aliases": { "节能": "经济", "省电": "经济" }
+    },
+    {
+      "key": "能量回收习惯",
+      "domain": "驾驶",
+      "type": "enum",
+      "values": ["弱", "中", "强", "单踏板", "自适应"],
+      "description": "用户习惯的能量回收强度",
+      "example": "动能回收习惯调强",
+      "triggers": ["动能回收", "能量回收", "回收强度"]
+    },
+    {
+      "key": "油门响应偏好",
+      "domain": "驾驶",
+      "type": "enum",
+      "values": ["灵敏", "标准", "柔和"],
+      "description": "用户偏好的加速踏板响应风格",
+      "example": "电门我喜欢灵敏一点",
+      "triggers": ["油门响应", "电门灵敏", "加速轻快"]
+    },
+    {
+      "key": "悬架软硬偏好",
+      "domain": "驾驶",
+      "type": "enum",
+      "values": ["舒适", "标准", "运动"],
+      "description": "用户偏好的悬架软硬设定",
+      "example": "悬挂我喜欢软一点",
+      "triggers": ["悬挂软", "底盘硬", "悬架"],
+      "aliases": { "软": "舒适", "软一点": "舒适", "硬": "运动" }
+    },
+    {
+      "key": "底盘高度习惯",
+      "domain": "驾驶",
+      "type": "level",
+      "range": { "min": 1, "max": 3 },
+      "unit": "档",
+      "description": "用户习惯的底盘高度档位",
+      "example": "底盘习惯标准高度",
+      "triggers": ["底盘高度", "底盘升高", "底盘"],
+      "aliases": { "低": "1", "最低": "1", "标准": "2", "高": "3", "最高": "3" }
+    },
+    {
+      "key": "跟车距离习惯",
+      "domain": "驾驶",
+      "type": "level",
+      "range": { "min": 1, "max": 5 },
+      "unit": "档",
+      "description": "自适应巡航时用户习惯的跟车距离档位",
+      "example": "跟车距离习惯远一点",
+      "triggers": ["跟车距离", "跟远一点"]
+    },
+    {
+      "key": "前碰撞预警灵敏度",
+      "domain": "驾驶",
+      "type": "enum",
+      "values": ["低", "中", "高"],
+      "description": "用户偏好的前碰撞预警灵敏度",
+      "example": "前撞预警要最灵敏",
+      "triggers": ["前撞预警", "碰撞预警灵敏"],
+      "aliases": { "最灵敏": "高", "灵敏": "高" }
+    },
+    {
+      "key": "超速提醒阈值",
+      "domain": "驾驶",
+      "type": "number",
+      "range": { "min": 0, "max": 30 },
+      "unit": "%",
+      "description": "用户希望超过限速多少时提醒",
+      "example": "超过限速 5% 再提醒我",
+      "triggers": ["超速提醒", "超速多少提醒", "限速", "超速"]
+    },
+    {
+      "key": "盲区提醒方式",
+      "domain": "驾驶",
+      "type": "enum",
+      "values": ["提示音", "仅闪烁", "不提示"],
+      "description": "变道时盲区来车的提醒方式偏好",
+      "example": "变道提醒用声音",
+      "triggers": ["盲区提醒", "变道提醒"],
+      "aliases": { "用声音": "提示音" }
+    },
+    {
+      "key": "辅助驾驶档位偏好",
+      "domain": "驾驶",
+      "type": "enum",
+      "values": ["基础", "标准", "激进"],
+      "description": "用户偏好的辅助驾驶整体档位",
+      "example": "辅助驾驶用标准档",
+      "triggers": ["辅助驾驶档", "辅助驾驶"]
+    },
+    {
+      "key": "仪表主题偏好",
+      "domain": "显示",
+      "type": "enum",
+      "values": ["简洁", "科技", "运动", "导航全屏"],
+      "description": "用户喜欢的仪表盘主题风格",
+      "example": "仪表我喜欢简洁的",
+      "triggers": ["仪表主题", "仪表风格", "仪表"]
+    },
+    {
+      "key": "仪表布局偏好",
+      "domain": "显示",
+      "type": "enum",
+      "values": ["三栏", "双栏", "极简"],
+      "description": "用户喜欢的仪表盘布局",
+      "example": "仪表布局用极简",
+      "triggers": ["仪表布局"]
+    },
+    {
+      "key": "仪表亮度习惯",
+      "domain": "显示",
+      "type": "percent",
+      "range": { "min": 10, "max": 100 },
+      "unit": "%",
+      "description": "用户习惯的仪表盘亮度",
+      "example": "仪表亮度习惯 60%",
+      "triggers": ["仪表亮度", "仪表调亮"]
+    },
+    {
+      "key": "中控屏亮度习惯",
+      "domain": "显示",
+      "type": "percent",
+      "range": { "min": 10, "max": 100 },
+      "unit": "%",
+      "description": "用户习惯的中控屏亮度",
+      "example": "屏幕白天 70% 亮度",
+      "triggers": ["屏幕亮度", "屏幕太亮", "屏幕"]
+    },
+    {
+      "key": "屏幕深浅色偏好",
+      "domain": "显示",
+      "type": "enum",
+      "values": ["浅色", "深色", "自动"],
+      "description": "用户偏好的屏幕深浅色模式",
+      "example": "屏幕我喜欢深色",
+      "triggers": ["深色模式", "夜间模式", "浅色模式"]
+    },
+    {
+      "key": "主题色偏好",
+      "domain": "显示",
+      "type": "enum",
+      "values": ["曜黑", "晨白", "暮紫"],
+      "description": "用户喜欢的系统主题色",
+      "example": "主题色用紫的",
+      "triggers": ["主题色"],
+      "aliases": { "紫的": "暮紫" }
+    },
+    {
+      "key": "壁纸风格偏好",
+      "domain": "显示",
+      "type": "enum",
+      "values": ["默认", "山水", "科技", "星空"],
+      "description": "用户喜欢的壁纸风格",
+      "example": "壁纸用星空那套",
+      "triggers": ["壁纸", "星空壁纸"]
+    },
+    {
+      "key": "系统字号偏好",
+      "domain": "显示",
+      "type": "enum",
+      "values": ["小", "标准", "大"],
+      "description": "用户偏好的系统字号大小",
+      "example": "字调大一点",
+      "triggers": ["字号", "字大一点", "字调大", "调大"],
+      "aliases": { "调大": "大", "大一点": "大" }
+    },
+    {
+      "key": "HUD 亮度习惯",
+      "domain": "显示",
+      "type": "percent",
+      "range": { "min": 10, "max": 100 },
+      "unit": "%",
+      "description": "用户习惯的抬头显示亮度",
+      "example": "HUD 亮度习惯 50",
+      "triggers": ["HUD 亮度", "HUD亮度", "抬头显示亮度"]
+    },
+    {
+      "key": "HUD 内容偏好",
+      "domain": "显示",
+      "type": "enum",
+      "values": ["简洁", "标准", "完整"],
+      "description": "用户偏好的抬头显示内容详细程度",
+      "example": "HUD 只显示速度就够了",
+      "triggers": ["HUD 内容", "抬头显示内容"],
+      "aliases": { "只显示速度": "简洁" }
+    },
+    {
+      "key": "单位制偏好",
+      "domain": "显示",
+      "type": "enum",
+      "values": ["公制", "英制"],
+      "description": "用户偏好的度量单位制",
+      "example": "速度显示用公里",
+      "triggers": ["单位", "英里", "公里"],
+      "aliases": { "公里": "公制", "英里": "英制" }
+    },
+    {
+      "key": "系统语言偏好",
+      "domain": "显示",
+      "type": "enum",
+      "values": ["简体中文", "英文", "繁体中文"],
+      "description": "用户偏好的系统界面语言",
+      "example": "系统一直用中文",
+      "triggers": ["系统语言", "换英文", "用中文"],
+      "aliases": { "中文": "简体中文", "英文": "英文" }
+    },
+    {
+      "key": "解锁范围偏好",
+      "domain": "门锁安全",
+      "type": "enum",
+      "values": ["全车", "仅主驾"],
+      "description": "用户偏好的解锁车门范围",
+      "example": "平时只解锁我这边的门",
+      "triggers": ["解锁", "只开主驾门"],
+      "aliases": { "我这边的门": "仅主驾", "只解锁我": "仅主驾" }
+    },
+    {
+      "key": "安全带提醒范围",
+      "domain": "门锁安全",
+      "type": "enum",
+      "values": ["全车提醒", "仅主驾", "关"],
+      "description": "用户偏好的未系安全带提醒范围",
+      "example": "安全带提醒只提醒我就行",
+      "triggers": ["安全带提醒"],
+      "aliases": { "只提醒我": "仅主驾" }
+    },
+    {
+      "key": "锁车反馈方式",
+      "domain": "门锁安全",
+      "type": "enum",
+      "values": ["喇叭声", "仅灯光", "静音"],
+      "description": "用户偏好的锁车成功反馈方式",
+      "example": "锁车别响喇叭，闪灯就行",
+      "triggers": ["锁车响", "锁车喇叭", "锁车"],
+      "aliases": { "闪灯": "仅灯光", "别响喇叭": "仅灯光" }
+    },
+    {
+      "key": "雨刮灵敏度偏好",
+      "domain": "雨刮",
+      "type": "enum",
+      "values": ["低", "中", "高"],
+      "description": "自动雨刮的感应灵敏度偏好",
+      "example": "自动雨刮灵敏一点",
+      "triggers": ["雨刮灵敏", "感应雨刮"],
+      "aliases": { "灵敏": "高" }
+    },
+    {
+      "key": "雨刮手动常用档",
+      "domain": "雨刮",
+      "type": "level",
+      "range": { "min": 1, "max": 5 },
+      "unit": "档",
+      "description": "用户手动雨刮的习惯档位",
+      "example": "小雨我习惯用 2 档",
+      "triggers": ["雨刮档位", "雨刮几档", "雨刮", "小雨"]
+    },
+    {
+      "key": "雨刮间歇档位习惯",
+      "domain": "雨刮",
+      "type": "level",
+      "range": { "min": 1, "max": 4 },
+      "unit": "档",
+      "description": "间歇模式下用户习惯的雨刮档位",
+      "example": "间歇习惯 2 档",
+      "triggers": ["雨刮间歇", "间歇"]
+    },
+    {
+      "key": "音量习惯",
+      "domain": "音响",
+      "type": "percent",
+      "range": { "min": 0, "max": 100 },
+      "unit": "%",
+      "description": "用户习惯的媒体音量",
+      "example": "音量我习惯 40",
+      "triggers": ["音量", "声音大小"]
+    },
+    {
+      "key": "夜间音量习惯",
+      "domain": "音响",
+      "type": "percent",
+      "range": { "min": 0, "max": 100 },
+      "unit": "%",
+      "description": "用户夜间习惯的媒体音量",
+      "example": "晚上音量习惯 20",
+      "triggers": ["晚上音量", "夜间音量"]
+    },
+    {
+      "key": "音效模式偏好",
+      "domain": "音响",
+      "type": "enum",
+      "values": ["全景声", "舞台", "流行", "古典", "自定义"],
+      "description": "用户喜欢的音响音效模式",
+      "example": "听歌喜欢全景声",
+      "triggers": ["音效", "全景声", "音场"]
+    },
+    {
+      "key": "均衡器偏好",
+      "domain": "音响",
+      "type": "enum",
+      "values": ["原声", "低音增强", "人声", "自定义"],
+      "description": "用户喜欢的均衡器风格",
+      "example": "低音重点",
+      "triggers": ["均衡器", "低音", "重低音"],
+      "aliases": { "重低音": "低音增强", "低音重": "低音增强" }
+    },
+    {
+      "key": "音乐风格偏好",
+      "domain": "音响",
+      "type": "enum",
+      "values": ["流行", "摇滚", "古典", "民谣", "电子", "轻音乐"],
+      "description": "用户喜欢的音乐类型",
+      "example": "我平时听流行",
+      "triggers": ["听什么音乐", "喜欢什么歌", "听"]
+    },
+    {
+      "key": "常用音源偏好",
+      "domain": "音响",
+      "type": "enum",
+      "values": ["蓝牙音乐", "在线音乐", "收音机", "USB"],
+      "description": "用户上车后习惯使用的音源",
+      "example": "上车习惯连蓝牙放歌",
+      "triggers": ["连蓝牙", "放歌", "听广播"],
+      "aliases": { "蓝牙": "蓝牙音乐", "连蓝牙": "蓝牙音乐" }
+    },
+    {
+      "key": "唤醒词偏好",
+      "domain": "语音助手",
+      "type": "enum",
+      "values": ["小九", "小欧", "你好智驾"],
+      "description": "用户偏好的语音助手唤醒词",
+      "example": "叫你小九就行",
+      "triggers": ["叫你什么", "唤醒词", "名字改成", "叫你"]
+    },
+    {
+      "key": "语音音色偏好",
+      "domain": "语音助手",
+      "type": "enum",
+      "values": ["悦琪", "子哲", "知性"],
+      "description": "用户喜欢的语音播报音色",
+      "example": "我喜欢子哲的声音",
+      "triggers": ["你的声音", "换个音色", "声音好听"]
+    },
+    {
+      "key": "助手说话风格",
+      "domain": "语音助手",
+      "type": "enum",
+      "values": ["活泼", "专业", "简洁"],
+      "description": "用户偏好的助手回复风格",
+      "example": "你说话专业一点",
+      "triggers": ["说话风格", "别啰嗦", "专业一点"]
+    },
+    {
+      "key": "播报语速偏好",
+      "domain": "语音助手",
+      "type": "enum",
+      "values": ["慢", "标准", "快"],
+      "description": "用户偏好的语音播报语速",
+      "example": "播报语速快一点",
+      "triggers": ["语速", "说快一点"]
+    },
+    {
+      "key": "播报语言偏好",
+      "domain": "语音助手",
+      "type": "enum",
+      "values": ["普通话", "粤语", "四川话"],
+      "description": "用户偏好的语音播报语言",
+      "example": "播报说粤语",
+      "triggers": ["说粤语", "播报语言"]
+    },
+    {
+      "key": "唤醒灵敏度偏好",
+      "domain": "语音助手",
+      "type": "enum",
+      "values": ["低", "中", "高"],
+      "description": "用户偏好的唤醒词识别灵敏度",
+      "example": "唤醒灵敏点",
+      "triggers": ["唤醒灵敏", "没反应"],
+      "aliases": { "灵敏": "高" }
+    },
+    {
+      "key": "播报打断策略",
+      "domain": "语音助手",
+      "type": "enum",
+      "values": ["可打断", "播完再说"],
+      "description": "语音播报时是否允许用户打断的偏好",
+      "example": "我插话你就停",
+      "triggers": ["打断", "插话"],
+      "aliases": { "你就停": "可打断", "插话": "可打断" }
+    },
+    {
+      "key": "导航路线偏好",
+      "domain": "导航",
+      "type": "enum",
+      "values": ["时间最短", "高速优先", "不走高速", "避开收费"],
+      "description": "用户偏好的导航路线策略",
+      "example": "我平时不走高速",
+      "triggers": ["路线偏好", "不走高速", "避开收费"]
+    },
+    {
+      "key": "躲避拥堵习惯",
+      "domain": "导航",
+      "type": "enum",
+      "values": ["自动绕行", "提醒我", "不绕"],
+      "description": "遇到拥堵时的绕行习惯",
+      "example": "堵就绕，别问我",
+      "triggers": ["堵车绕行", "躲避拥堵"],
+      "aliases": { "堵就绕": "自动绕行" }
+    },
+    {
+      "key": "路线呈现习惯",
+      "domain": "导航",
+      "type": "enum",
+      "values": ["给我3条选", "直接最优"],
+      "description": "发起导航时用户习惯的路线呈现方式",
+      "example": "每次给几条路线我挑",
+      "triggers": ["给我几条路线", "路线选择", "几条路线"],
+      "aliases": { "几条路线": "给我3条选", "挑": "给我3条选" }
+    },
+    {
+      "key": "地图样式偏好",
+      "domain": "导航",
+      "type": "enum",
+      "values": ["2D", "3D"],
+      "description": "用户偏好的地图显示样式",
+      "example": "地图用 3D",
+      "triggers": ["地图 3D", "地图样式", "地图用"]
+    },
+    {
+      "key": "地图昼夜模式",
+      "domain": "导航",
+      "type": "enum",
+      "values": ["自动", "白天", "黑夜"],
+      "description": "用户偏好的地图昼夜显示模式",
+      "example": "地图一直黑夜模式",
+      "triggers": ["地图黑夜", "地图夜间模式"]
+    },
+    {
+      "key": "导航播报习惯",
+      "domain": "导航",
+      "type": "enum",
+      "values": ["详细", "简洁", "静音"],
+      "description": "用户习惯的导航语音播报详细程度",
+      "example": "导航播报简洁点",
+      "triggers": ["导航播报", "播报详细"]
+    },
+    {
+      "key": "导航音量习惯",
+      "domain": "导航",
+      "type": "percent",
+      "range": { "min": 0, "max": 100 },
+      "unit": "%",
+      "description": "用户习惯的导航播报音量",
+      "example": "导航声音习惯 30",
+      "triggers": ["导航声音", "导航音量"]
+    },
+    {
+      "key": "记忆泊车习惯",
+      "domain": "泊车",
+      "type": "enum",
+      "values": ["常用", "仅示范", "不用"],
+      "description": "记忆泊车功能的使用习惯",
+      "example": "单位车位用记忆泊车",
+      "triggers": ["记忆泊车", "自动泊入车位"],
+      "aliases": { "用记忆泊车": "常用" }
+    },
+    {
+      "key": "泊车距离显示偏好",
+      "domain": "泊车",
+      "type": "enum",
+      "values": ["数字", "图形", "不显示"],
+      "description": "泊车时距离信息的显示方式偏好",
+      "example": "倒车距离显示数字",
+      "triggers": ["倒车距离", "泊车距离"]
+    },
+    {
+      "key": "哨兵模式习惯",
+      "domain": "场景",
+      "type": "enum",
+      "values": ["常开", "仅外出", "关"],
+      "description": "哨兵模式的启用习惯",
+      "example": "在外面停都开哨兵",
+      "triggers": ["哨兵模式", "停车监控", "哨兵"],
+      "aliases": { "开哨兵": "常开", "都开哨兵": "常开" }
+    },
+    {
+      "key": "小憩空调温度",
+      "domain": "场景",
+      "type": "number",
+      "range": { "min": 16, "max": 30 },
+      "unit": "℃",
+      "description": "小憩模式下用户习惯的空调温度",
+      "example": "午休小憩空调习惯 25 度",
+      "triggers": ["午休", "小憩", "睡觉空调"]
+    }
+  ]
+}

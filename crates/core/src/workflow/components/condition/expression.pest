@@ -1,0 +1,171 @@
+// Expression grammar for `ExpressionCondition` (design D8).
+//
+// Python (components/condition/expression.py) reaches this dialect in three
+// steps: rewrite the string dialect (`&&`→`and`, `length(`→`len(`,
+// `not_in`→`not in`, `true`→`True`, …) with string literals protected by
+// placeholders, mask every `${path}` into `var_N`, then hand the result to
+// `ast.parse` and walk the stdlib AST by hand. Rust has no stdlib parser, so
+// D8 replaces all three steps with one grammar that recognises the dialect
+// directly — no preprocessing, no masking, positions reported by the parser.
+//
+// The token set is the *documented* closed set (design §9.1): operators
+// `&& || ! == != < <= > >= in not_in is is_not + - * / % ** ( )`, literals
+// `true false None` / numbers / quoted strings / `[list]` / `(tuple)` /
+// `{dict}`, references `${path.to.value}`, and the calls `len` / `length` /
+// `is_empty` / `is_not_empty`. See the module docs for what Python accepts
+// beyond this set (`~`, set literals, `sum()`/`bool()`, hex/imaginary
+// numbers) and is deliberately not carried over.
+
+WHITESPACE = _{ " " | "\t" | "\r" | "\n" }
+
+expression = { SOI ~ expr ~ EOI }
+
+expr = { or_expr }
+
+// ---- boolean operators ----
+
+// The keyword operators go through the *atomic* `kw_*` helpers below: pest
+// inserts implicit WHITESPACE between the operands of a non-atomic sequence, so
+// a guard written inline (`"is" ~ !ident_char`) would look at the character
+// after the following space (`is not` → sees `n` → guard fails). Inside an
+// atomic rule the guard sees the character right after the word.
+
+or_expr = { and_expr ~ (or_op ~ and_expr)* }
+or_op   = { "||" | kw_or }
+
+and_expr = { not_expr ~ (and_op ~ not_expr)* }
+and_op   = { "&&" | kw_and }
+
+not_expr = { not_op ~ not_expr | comparison }
+// The word boundary keeps `nothing` an identifier instead of `not hing` —
+// Python's `ast` would report `name 'nothing' is not defined`, not `'hing'`.
+not_op   = { "!" ~ !"=" | kw_not }
+
+// ---- comparisons ----
+
+comparison = { additive ~ (cmp_op ~ additive)* }
+
+// Ordered: longer tokens first so PEG never stops at a prefix (`<=` before
+// `<`, `not_in` before `in`, `is not` before `is`).
+cmp_op = {
+      "=="
+    | "!="
+    | "<="
+    | ">="
+    | "<"
+    | ">"
+    | "not_in"
+    | kw_not ~ kw_in
+    | kw_is ~ kw_not
+    | kw_is
+    | kw_in
+}
+
+// Keyword operators with their word boundary, in one atomic rule so pest does
+// not skip whitespace between the word and the guard (see `or_op`).
+kw_or  = @{ "or" ~ !ident_char }
+kw_and = @{ "and" ~ !ident_char }
+kw_not = @{ "not" ~ !ident_char }
+kw_in  = @{ "in" ~ !ident_char }
+kw_is  = @{ "is" ~ !ident_char }
+
+// ---- arithmetic ----
+
+additive       = { multiplicative ~ (add_op ~ multiplicative)* }
+add_op         = { "+" | "-" }
+
+multiplicative = { unary ~ (mul_op ~ unary)* }
+mul_op         = { "*" | "/" | "%" }
+
+// Python precedence: `**` binds tighter than unary `-` on the left
+// (`-2 ** 2 == -4`) but admits a unary right operand (`2 ** -1`).
+unary    = { unary_op ~ unary | power }
+unary_op = { "-" | "+" }
+
+power   = { postfix ~ (pow_op ~ unary)? }
+pow_op  = { "**" }
+
+// ---- primaries ----
+
+postfix = { primary ~ (subscript | attribute | call_suffix)* }
+
+// `paren` covers both the group `(x)` and the tuple `(x,)`/`(x, y)`. They are
+// one rule on purpose: with two competing alternatives (`tuple_lit` first, then
+// `"(" ~ expr ~ ")"`) a nested group fails the tuple branch *after* parsing its
+// whole contents, then parses them again for the group branch — 2^depth work,
+// which the expression-length cap does not prevent (see MAX_PARSE_NESTING's
+// note in expression.rs). One rule parses the contents once; the presence of a
+// `comma` child tells the builder which shape it was.
+primary = {
+      literal
+    | var_ref
+    | call
+    | list_lit
+    | paren
+    | dict_lit
+    | name
+}
+
+literal   = { number | string | bool_lit | none_lit }
+
+// `${path}` — the Python regex is `\$\{[^}]*\}` (any char but `}`).
+var_ref = @{ "${" ~ (!"}" ~ ANY)* ~ "}" }
+
+// `true`/`false` are the dialect spellings, `True`/`False`/`None` come through
+// unchanged (Python's rewrite maps one onto the other).
+bool_lit = @{ ("true" | "false" | "True" | "False") ~ !ident_char }
+none_lit = @{ "None" ~ !ident_char }
+
+// Numbers: decimal ints/floats with optional exponent and `_` separators.
+// Python's `ast` additionally takes hex/octal/binary and imaginary literals —
+// not carried over (see module docs).
+number = @{
+    ASCII_DIGIT ~ (ASCII_DIGIT | "_")*
+    ~ ("." ~ ASCII_DIGIT ~ (ASCII_DIGIT | "_")*)?
+    ~ (("e" | "E") ~ ("+" | "-")? ~ ASCII_DIGIT ~ (ASCII_DIGIT | "_")*)?
+}
+
+string = @{
+      "\"" ~ ("\\" ~ ANY | !("\"" | "\\") ~ ANY)* ~ "\""
+    | "'" ~ ("\\" ~ ANY | !("'" | "\\") ~ ANY)* ~ "'"
+}
+
+list_lit  = { "[" ~ (expr ~ ("," ~ expr)*)? ~ ","? ~ "]" }
+
+// `()` empty tuple, `(x)` group, `(x,)` one-element tuple, `(x, y, z)` tuple.
+// The comma is a named rule so the builder can tell `(x)` from `(x,)` — and the
+// contents are parsed exactly once (see `primary`).
+paren = { "(" ~ (expr ~ (comma ~ (expr ~ (comma ~ expr)*)? ~ comma?)?)? ~ ")" }
+comma = { "," }
+
+dict_lit = { "{" ~ (expr ~ ":" ~ expr ~ ("," ~ expr ~ ":" ~ expr)*)? ~ ","? ~ "}" }
+
+// `a[i]` / `a[:2]` / `a[i:j]` / `a[i:j:k]` / `a[::2]`, in one rule for the same
+// reason as `paren`: `(slice | expr)` would parse an index twice. The `colon`
+// markers say which slot each operand belongs to (`[:2]` and `[::2]` have
+// identical operand lists but different colons), so nothing depends on the
+// number of children.
+subscript = { "[" ~ expr? ~ (colon ~ expr? ~ (colon ~ expr?)?)? ~ "]" }
+colon     = { ":" }
+
+attribute = { "." ~ ident }
+
+// The argument list is a rule of its own so that it can follow an attribute as
+// well as a bare name: Python's `ast` reads `${obj}.method(x)` as a `Call`
+// whose `func` is an `Attribute`, and the dialect has to reach the same shape —
+// `${obj}.__class__.__subclasses__()` must parse so that the attribute's own
+// security check can reject it at evaluation time, not the grammar at parse
+// time. The three postfix alternatives start with different characters, so PEG
+// never re-parses a sub-expression between them.
+call_suffix = { "(" ~ (expr ~ ("," ~ expr)*)? ~ ","? ~ ")" }
+
+call = { ident ~ call_suffix }
+
+// Identifiers are not part of the documented dialect; they exist so that a
+// bare name reaches the evaluator and is rejected there with Python's
+// `name 'x' is not defined` (eval) error rather than a syntax error.
+name  = @{ !kw ~ (ASCII_ALPHA | "_") ~ ident_char* }
+
+kw         = @{ ("and" | "or" | "not" | "in" | "is" | "true" | "false" | "True" | "False" | "None") ~ !ident_char }
+ident      = @{ !kw ~ (ASCII_ALPHA | "_") ~ ident_char* }
+ident_char = _{ ASCII_ALPHANUMERIC | "_" }

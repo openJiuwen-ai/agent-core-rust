@@ -1,0 +1,47 @@
+{
+  // openjiuwen-napi SDK — HAR distribution project.
+  //
+  // This is a STANDALONE DevEco project (A2 in the restructure plan). It has one
+  // module (`openjiuwen`, type:har) that packages the pre-built Rust cdylib
+  // (libjiuwenrust_napi.so) + its authoritative type surface (index.d.ts) into a
+  // distributable openjiuwen-napi.har. It has no signingConfigs — a HAR is a
+  // library, not a runnable app, so SignHap is a no-op.
+  //
+  // Build it from CLI (PowerShell, once-per-shell env setup):
+  //   $env:DEVECO_SDK_HOME='C:\ProgramFiles\Huawei\DevEcoStudio\sdk'
+  //   $env:JAVA_HOME='C:\ProgramFiles\Huawei\DevEcoStudio\jbr'
+  //   $env:PATH=$env:JAVA_HOME+'\bin;'+$env:PATH
+  //   node 'C:\ProgramFiles\Huawei\DevEcoStudio\tools\hvigor\bin\hvigorw.js' assembleHar --mode module -p product=default
+  // Output: openjiuwen/build/default/outputs/default/openjiuwen-napi.har
+  "app": {
+    "signingConfigs": [
+    ],
+    "products": [
+      {
+        "name": "default",
+        "compatibleSdkVersion": "5.0.0(12)",
+        "targetSdkVersion": "5.0.0(12)",
+        "runtimeOS": "HarmonyOS",
+        "buildOption": {
+          "strictMode": {
+            "caseSensitiveCheck": true,
+            "useNormalizedOHMUrl": true
+          }
+        }
+      }
+    ],
+    "buildModeSet": [
+      { "name": "debug" },
+      { "name": "release" }
+    ]
+  },
+  "modules": [
+    {
+      "name": "openjiuwen",
+      "srcPath": "./openjiuwen",
+      "targets": [
+        { "name": "default", "applyToProducts": [ "default" ] }
+      ]
+    }
+  ]
+}

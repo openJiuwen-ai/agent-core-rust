@@ -1,0 +1,547 @@
+//! MCP duplex resolve / cache / kwargs + local tool invoke path.
+//! Mirrors Java `com.openjiuwen.core.duplexagent.ability.DuplexMcpToolAdapter`.
+//!
+//! This is the real MCP-adapter struct: it owns the MCP-specific state (duplex
+//! tool cache, async result sink, prompt config) and the whole MCP branch of
+//! tool dispatch. The manager holds one instance and delegates — matching the
+//! Java composition where `DuplexAbilityManager` builds a
+//! `DuplexMcpToolAdapter` and calls `executeSingleToolCall` /
+//! `resolveTaskClientCapabilities` on it.
+//!
+//! The ability registry (`BaseAbilityManager`) is passed as a `&base` argument
+//! per call — it is not stored here, which avoids a self-referential struct and
+//! keeps the adapter independent of the manager's lifetime.
+
+#[cfg(feature = "tools-mcp")]
+use std::collections::HashMap;
+use std::sync::{Arc, Mutex};
+
+use serde_json::{Map, Value};
+
+use crate::common::exception::BaseError;
+#[cfg(feature = "tools-mcp")]
+use crate::duplexagent::async_tasks::api::mcp_async_task_prompt_config::McpAsyncTaskPromptConfig;
+#[cfg(feature = "tools-mcp")]
+use crate::duplexagent::async_tasks::api::mcp_async_task_result_sink::McpAsyncTaskResultSink;
+use crate::duplexagent::async_tasks::tool::async_mcp_tool::AsyncTaskKwargs;
+#[cfg(feature = "tools-mcp")]
+use crate::duplexagent::async_tasks::tool::async_mcp_tool::{invoke_mcp_task_tool, AsyncMcpTool};
+use crate::duplexagent::base::duplex_host_agent::DuplexHostAgent;
+use crate::models::message::ToolMessage;
+use crate::models::tool_call::ToolCall;
+#[cfg(feature = "tools-mcp")]
+use crate::tools::mcp::task::{upgrade, McpTaskClient, McpTaskClientCapabilities};
+use crate::tools::tool_card::{with_tool_timeout, Tool, ToolCard};
+#[cfg(feature = "tools-mcp")]
+use crate::tools::tool_info::ToolInfo;
+use crate::common::TagMatchStrategy;
+use crate::session::agent_session::TaskScopedAgentSessionApi;
+use crate::session::session::Session;
+use crate::agent_base::ability::{
+    parse_tool_args, Ability, AbilityManager, BaseAbilityManager, ToolExecutionEntry,
+};
+use crate::agent_base::ability_execution_error::AbilityExecutionError;
+use crate::agent_base::interrupt::ToolInterruptError;
+use crate::agent_base::rail::AgentCallbackContext;
+
+use super::tool_call_json_support::build_tool_message_content;
+
+/// The MCP duplex adapter. Owns MCP-specific mutable state; takes the ability
+/// registry per call.
+pub struct DuplexMcpToolAdapter {
+    /// Cache of duplex `AsyncMcpTool` wrappers keyed by tool card id (java
+    /// `ConcurrentHashMap<String, AsyncMcpTool> duplexMcpToolCache`).
+    #[cfg(feature = "tools-mcp")]
+    pub(crate) duplex_mcp_tool_cache: Mutex<HashMap<String, Arc<AsyncMcpTool>>>,
+    #[cfg(feature = "tools-mcp")]
+    mcp_async_task_result_sink: Mutex<Option<Arc<dyn McpAsyncTaskResultSink>>>,
+    #[cfg(feature = "tools-mcp")]
+    mcp_async_task_prompt_config: Mutex<McpAsyncTaskPromptConfig>,
+}
+
+impl DuplexMcpToolAdapter {
+    pub fn new() -> Self {
+        #[cfg(feature = "tools-mcp")]
+        {
+            Self {
+                duplex_mcp_tool_cache: Mutex::new(HashMap::new()),
+                mcp_async_task_result_sink: Mutex::new(None),
+                mcp_async_task_prompt_config: Mutex::new(McpAsyncTaskPromptConfig::default()),
+            }
+        }
+        #[cfg(not(feature = "tools-mcp"))]
+        {
+            Self {}
+        }
+    }
+
+    // --- sink / prompt config accessors (manager delegates to these) ---------
+
+    #[cfg(feature = "tools-mcp")]
+    pub fn set_mcp_async_task_result_sink(&self, sink: Option<Arc<dyn McpAsyncTaskResultSink>>) {
+        *self
+            .mcp_async_task_result_sink
+            .lock()
+            .unwrap_or_else(|e| e.into_inner()) = sink;
+    }
+
+    #[cfg(feature = "tools-mcp")]
+    pub fn get_mcp_async_task_result_sink(&self) -> Option<Arc<dyn McpAsyncTaskResultSink>> {
+        self.mcp_async_task_result_sink
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .clone()
+    }
+
+    /// Shared (`&self`) install path for the MCP async-task prompt config -
+    /// mirrors Java `setMcpAsyncTaskPromptConfig` but reachable after the agent
+    /// is `Arc`-shared (the sink setter above has the same `Arc::get_mut`
+    /// impedance; this one is `&self` because the config is under a `Mutex`).
+    #[cfg(feature = "tools-mcp")]
+    pub fn set_mcp_async_task_prompt_config(&self, prompt_config: McpAsyncTaskPromptConfig) {
+        *self
+            .mcp_async_task_prompt_config
+            .lock()
+            .unwrap_or_else(|e| e.into_inner()) = prompt_config;
+    }
+
+    #[cfg(feature = "tools-mcp")]
+    pub fn get_mcp_async_task_prompt_config(&self) -> McpAsyncTaskPromptConfig {
+        self.mcp_async_task_prompt_config
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .clone()
+    }
+
+    /// Build the `AsyncTaskKwargs` for the mcp.task direct chain. Mirrors Java
+    /// `assembleToolKwargs(session, ctx)`. Kept on the adapter so the mcp-only
+    /// sink/prompt state stays here.
+    pub async fn assemble_tool_kwargs(
+        &self,
+        session: Option<&Session>,
+        ctx: Option<&AgentCallbackContext<'_>>,
+    ) -> AsyncTaskKwargs {
+        let mut kwargs = AsyncTaskKwargs::default();
+        kwargs.response_meta_sink = Some(Arc::new(Mutex::new(Map::new())));
+        // Mirror Java `assembleToolKwargs`: `if (session != null) kwargs.put("session", session)`.
+        // The mcp.task direct chain requires a session — without one
+        // `maybe_invoke_async_task` fail-fasts. This unconditional inject covers
+        // the `ctx == None` direct-chain path the old code dropped (it only
+        // resolved the session via `ctx` + controller `lookup_session`).
+        if let Some(session) = session {
+            let scoped = Arc::new(TaskScopedAgentSessionApi::from_inner(Arc::new(
+                crate::session::agent_session::AgentSessionApi::with_id(Some(
+                    session.get_session_id(),
+                )),
+            )));
+            kwargs.session = Some(scoped);
+        }
+        if let Some(ctx) = ctx {
+            if let Ok(inputs) = serde_json::from_value::<
+                crate::agent_base::rail::ToolCallInputsWithMeta,
+            >(ctx.inputs.clone())
+            {
+                if let Some(req) = inputs.tool_request_meta {
+                    if !req.is_empty() {
+                        kwargs.request_meta = Some(Value::Object(req));
+                    }
+                }
+            }
+            let controller = ctx
+                .agent
+                .and_then(|a| a.as_duplex_host_agent())
+                .and_then(|h| h.duplex_controller_arc());
+            if let Some(controller) = controller {
+                kwargs.controller = Some(Arc::clone(&controller));
+                let session_id = ctx
+                    .session
+                    .and_then(|s| s.as_agent_session_api())
+                    .map(|s| s.session_id().to_string());
+                if let Some(session_id) = session_id {
+                    kwargs.session = controller.lookup_session(&session_id).await;
+                }
+            }
+        }
+        #[cfg(feature = "tools-mcp")]
+        {
+            kwargs.sink = self.get_mcp_async_task_result_sink();
+            kwargs.prompts = Some(self.get_mcp_async_task_prompt_config());
+        }
+        kwargs
+    }
+
+    /// Resolve the duplex MCP tool (cache -> `AsyncMcpTool`), invoke directly
+    /// with kwargs, build the `ToolMessage`. Mirrors Java `invokeResolvedTool`.
+    pub async fn invoke_resolved_tool(
+        &self,
+        tool_call: &ToolCall,
+        tool_args: &Value,
+        session: Option<&Session>,
+        invoke_kwargs: &AsyncTaskKwargs,
+        tool: Arc<dyn Tool>,
+    ) -> ToolExecutionEntry {
+        let executable = self.resolve_duplex_mcp_tool(&tool);
+        let result = match invoke_tool_direct(
+            &executable,
+            tool_args,
+            session,
+            invoke_kwargs.clone(),
+        )
+        .await
+        {
+            Ok(v) => v,
+            Err(e) => {
+                let msg = format!("Tool execution error: {}", e.message());
+                log::error!("{}", msg);
+                return error_entry(tool_call, &msg);
+            }
+        };
+        let content = build_tool_message_content(&result);
+        let tool_message = ToolMessage::new(tool_call.id.as_deref().unwrap_or(""), &content);
+        ToolExecutionEntry {
+            result,
+            tool_message: Some(tool_message),
+        }
+    }
+
+    /// Mirror Java `invokeRegisteredTool`.
+    pub async fn invoke_registered_tool(
+        &self,
+        tool_call: &ToolCall,
+        tool_args: &Value,
+        session: Option<&Session>,
+        tag: Option<&str>,
+        invoke_kwargs: &AsyncTaskKwargs,
+        card: &ToolCard,
+    ) -> ToolExecutionEntry {
+        let tool_id = if !card.id().is_empty() {
+            card.id().to_string()
+        } else {
+            card.name().to_string()
+        };
+        match get_tool_from_resource_mgr(&tool_id, tag).await {
+            Some(tool) => {
+                self.invoke_resolved_tool(tool_call, tool_args, session, invoke_kwargs, tool)
+                    .await
+            }
+            None => error_entry(
+                tool_call,
+                &format!("Tool instance not found in resource_mgr: {}", tool_id),
+            ),
+        }
+    }
+
+    /// Mirror Java `resolveDuplexMcpTool(tool)`: cache an `AsyncMcpTool` per
+    /// tool card id.
+    pub fn resolve_duplex_mcp_tool(&self, tool: &Arc<dyn Tool>) -> Arc<dyn Tool> {
+        #[cfg(feature = "tools-mcp")]
+        {
+            if tool.as_mcp_task_tool().is_some() {
+                return Arc::clone(tool);
+            }
+            let Some(mcp_tool) = tool.as_mcp_tool() else {
+                return Arc::clone(tool);
+            };
+            let base_card = mcp_tool.mcp_card().clone();
+            // Java cache key: `card.id != null ? id : (card != null ? name :
+            // tool.toString())` — the name fallback is shared across servers
+            // (a same-name-different-server collision reuses the first wrapper,
+            // matching java's observable cache behavior).
+            let cache_key = if !base_card.id().is_empty() {
+                base_card.id().to_string()
+            } else {
+                base_card.name().to_string()
+            };
+            {
+                let cache = self.duplex_mcp_tool_cache.lock().unwrap();
+                if let Some(cached) = cache.get(&cache_key) {
+                    return Arc::clone(cached) as Arc<dyn Tool>;
+                }
+            }
+            let duplex_card = upgrade(base_card);
+            let client = mcp_tool.client().clone();
+            // Prefer the task view carried from the creation point (the facade's
+            // own McpTaskClientCapabilities impl with lock / timeout / reconnect
+            // + read retry — Java passes the same object through `instanceof`);
+            // fall back to wrapping the erased client when the provider produced
+            // no task view (stdio / openapi / playwright / custom providers).
+            let task_client: Arc<dyn McpTaskClientCapabilities> = mcp_tool
+                .task_client()
+                .cloned()
+                .unwrap_or_else(|| Arc::new(McpTaskClient::new(client.clone())));
+            match AsyncMcpTool::new(client, duplex_card, Some(task_client)) {
+                Ok(t) => {
+                    let arc: Arc<AsyncMcpTool> = Arc::new(t);
+                    let mut cache = self.duplex_mcp_tool_cache.lock().unwrap();
+                    cache.insert(cache_key, Arc::clone(&arc));
+                    arc as Arc<dyn Tool>
+                }
+                Err(_) => Arc::clone(tool),
+            }
+        }
+        #[cfg(not(feature = "tools-mcp"))]
+        {
+            Arc::clone(tool)
+        }
+    }
+
+    /// Mirror Java `resolveMcpToolByName(toolName, tag)`.
+    #[cfg(feature = "tools-mcp")]
+    pub async fn resolve_mcp_tool_by_name(
+        &self,
+        base: &BaseAbilityManager,
+        tool_name: &str,
+        tag: Option<&str>,
+    ) -> Option<Arc<dyn Tool>> {
+        // No runner started yet => no registry to resolve against (the same
+        // `None` this function already returns for "not found").
+        let mgr = crate::global_tool_registry::global()?;
+        let guard = mgr.read().await;
+        for ability in base.list_all() {
+            if let Ability::Mcp(v) = ability {
+                let server_id = v
+                    .get("server_id")
+                    .or_else(|| v.get("serverId"))
+                    .and_then(|s| s.as_str())
+                    .unwrap_or("");
+                let server_name = v
+                    .get("server_name")
+                    .or_else(|| v.get("serverName"))
+                    .and_then(|s| s.as_str())
+                    .unwrap_or("");
+                if server_id.is_empty() {
+                    continue;
+                }
+                let tool_id = crate::tools::generate_mcp_tool_id(server_id, server_name, tool_name);
+                let tool = match tag {
+                    Some(t) if !t.trim().is_empty() => {
+                        guard.get_tool_with_tag(&tool_id, &[t.to_string()], TagMatchStrategy::All)
+                    }
+                    _ => guard.get_tool(&tool_id),
+                };
+                if let Some(t) = tool {
+                    return Some(t);
+                }
+                if let Some(t) = guard.get_mcp_tool(tool_name, server_id) {
+                    return Some(t);
+                }
+            }
+        }
+        None
+    }
+
+    /// Resolve MCP Tasks client for resume-time `getTask` probes. Mirrors Java
+    /// `resolveTaskClientCapabilities`. `base` is passed for the by-name lookup.
+    #[cfg(feature = "tools-mcp")]
+    pub async fn resolve_task_client_capabilities(
+        &self,
+        base: &BaseAbilityManager,
+        tool_name: &str,
+        agent_tag: Option<&str>,
+    ) -> Option<Arc<dyn McpTaskClientCapabilities>> {
+        if tool_name.trim().is_empty() {
+            return None;
+        }
+        let tool = self
+            .resolve_mcp_tool_by_name(base, tool_name, agent_tag)
+            .await?;
+        let mcp_tool = tool.as_mcp_tool()?;
+        let client = mcp_tool.client().clone();
+        // Prefer the task view carried from the creation point (facade's own
+        // task impl); fall back to wrapping the erased client.
+        Some(
+            mcp_tool
+                .task_client()
+                .cloned()
+                .unwrap_or_else(|| Arc::new(McpTaskClient::new(client))),
+        )
+    }
+
+    /// The MCP branch of a single-tool dispatch. Matches Java
+    /// `executeSingleToolCall(toolCall, session, tag, ctx)` for the MCP path;
+    /// the caller (manager) resolves `ability` before routing here.
+    pub async fn execute_single_tool_call(
+        &self,
+        base: &BaseAbilityManager,
+        tool_call: &ToolCall,
+        tool_args: &Value,
+        session: Option<&Session>,
+        tag: Option<&str>,
+        invoke_kwargs: &AsyncTaskKwargs,
+        ability: Option<&Ability>,
+    ) -> ToolExecutionEntry {
+        let tool_name = tool_call.name.clone();
+        match ability {
+            Some(Ability::Tool(card)) => {
+                self.invoke_registered_tool(tool_call, tool_args, session, tag, invoke_kwargs, card)
+                    .await
+            }
+            Some(Ability::Workflow(_)) => {
+                // super wrapper handles workflow non-streaming.
+                AbilityManager::execute_single_tool_call(base, tool_call, session, tag)
+                    .await
+                    .unwrap_or_else(|e| {
+                        // Mirror Java `DuplexAbilityManager` catch: an
+                        // interrupt in the exception chain surfaces as the
+                        // tool result (entry with null tool message) so the
+                        // loop suspends instead of failing the turn; only a
+                        // genuine error becomes an error entry.
+                        match unwrap_tool_interrupt(&e) {
+                            Some(interrupt) => interrupt_entry(tool_call, interrupt),
+                            None => error_entry(tool_call, e.inner().message()),
+                        }
+                    })
+            }
+            Some(Ability::Agent(card)) => {
+                // Direct-drive streaming A2A (Java `executeSingleToolCallWithA2a`)
+                // when the agent is in the Rust remote-agent registry; otherwise
+                // fall back to the Java dispatch path (which materializes the
+                // lazy ResourceMgr supplier and mirrors the facade into the
+                // registry for the next call). The routing key comes from the
+                // shared base helper so the rule cannot drift from the react
+                // dispatch branch.
+                #[cfg(feature = "a2a_remote")]
+                {
+                    let agent_id =
+                        crate::agent_base::ability::remote_agent_id_for_card(card).to_string();
+                    match super::remote_a2a_tool_executor::execute_remote_a2a_streaming(
+                        tool_call,
+                        session,
+                        &agent_id,
+                        invoke_kwargs,
+                    )
+                    .await
+                    {
+                        Ok(Some(entry)) => return entry,
+                        Ok(None) => {}
+                        Err(e) => return error_entry(tool_call, e.inner().message()),
+                    }
+                }
+                #[cfg(not(feature = "a2a_remote"))]
+                let _ = card;
+                AbilityManager::execute_single_tool_call(base, tool_call, session, tag)
+                    .await
+                    .unwrap_or_else(|e| match unwrap_tool_interrupt(&e) {
+                        Some(interrupt) => interrupt_entry(tool_call, interrupt),
+                        None => error_entry(tool_call, e.inner().message()),
+                    })
+            }
+            Some(Ability::Mcp(_)) => error_entry(
+                tool_call,
+                &format!("MCP server name is not directly executable: {}", tool_name),
+            ),
+            None => {
+                #[cfg(feature = "tools-mcp")]
+                if let Some(tool) = self.resolve_mcp_tool_by_name(base, &tool_name, tag).await {
+                    return self
+                        .invoke_resolved_tool(tool_call, tool_args, session, invoke_kwargs, tool)
+                        .await;
+                }
+                if let Some(tool) = get_tool_from_resource_mgr(&tool_name, tag).await {
+                    self.invoke_resolved_tool(tool_call, tool_args, session, invoke_kwargs, tool)
+                        .await
+                } else {
+                    AbilityManager::execute_single_tool_call(base, tool_call, session, tag)
+                        .await
+                        .unwrap_or_else(|e| match unwrap_tool_interrupt(&e) {
+                            Some(interrupt) => interrupt_entry(tool_call, interrupt),
+                            None => error_entry(tool_call, e.inner().message()),
+                        })
+                }
+            }
+        }
+    }
+}
+
+impl Default for DuplexMcpToolAdapter {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+// --- free-function helpers (moved from manager) -----------------------------
+
+/// Mirror Java `invokeToolDirect`. Non-MCP tools ignore kwargs.
+pub async fn invoke_tool_direct(
+    tool: &Arc<dyn Tool>,
+    tool_args: &Value,
+    _session: Option<&Session>,
+    kwargs: AsyncTaskKwargs,
+) -> Result<Value, BaseError> {
+    let inputs = tool_args.clone();
+    with_tool_timeout(tool.invoke_timeout(), tool.card().name(), async move {
+        #[cfg(feature = "tools-mcp")]
+        if let Some(handle) = tool.as_mcp_task_tool() {
+            return invoke_mcp_task_tool(handle, inputs, kwargs).await;
+        }
+        tool.invoke_inner(inputs).await
+    })
+    .await
+}
+
+/// Mirror Java `getToolFromResourceMgr`.
+pub async fn get_tool_from_resource_mgr(tool_id: &str, tag: Option<&str>) -> Option<Arc<dyn Tool>> {
+    // No runner started yet => nothing to resolve (the `None` this function
+    // already returns for "not found").
+    let mgr = crate::global_tool_registry::global()?;
+    let guard = mgr.read().await;
+    match tag {
+        Some(t) if !t.trim().is_empty() => {
+            guard.get_tool_with_tag(tool_id, &[t.to_string()], TagMatchStrategy::All)
+        }
+        _ => guard.get_tool(tool_id),
+    }
+}
+
+/// Build an error `ToolExecutionEntry` (kept here so the adapter can produce it;
+/// the manager re-exports for its own catch paths).
+pub fn error_entry(tool_call: &ToolCall, msg: &str) -> ToolExecutionEntry {
+    let tool_message = ToolMessage::new(tool_call.id.as_deref().unwrap_or(""), msg);
+    ToolExecutionEntry {
+        result: Value::String(msg.to_string()),
+        tool_message: Some(tool_message),
+    }
+}
+
+/// Mirror Java `DuplexAbilityManager.unwrapToolInterrupt`: walk the exception
+/// chain (`BaseError.source` → ...) for a `ToolInterruptError`. An interrupt
+/// must surface as the tool result — not as an error entry — so the ReAct
+/// loop suspends on it instead of failing the turn.
+fn unwrap_tool_interrupt(err: &AbilityExecutionError) -> Option<&ToolInterruptError> {
+    let mut cursor: Option<&(dyn std::error::Error + 'static)> = Some(&err.inner);
+    while let Some(current) = cursor {
+        if let Some(interrupt) = current.downcast_ref::<ToolInterruptError>() {
+            return Some(interrupt);
+        }
+        cursor = current.source();
+    }
+    None
+}
+
+/// Build the interrupt entry — java `new ToolExecutionEntry(interruptException,
+/// null)`: the interrupt payload becomes the tool result with a null tool
+/// message. The result carries a `__tool_interrupt` marker + the
+/// `InterruptRequest` / `ToolCall` so a future resume path can recognize and
+/// replay it (rust has no interrupt rail wired yet; the entry shape mirrors
+/// java's `toolResult instanceof ToolInterruptException` consumer).
+fn interrupt_entry(tool_call: &ToolCall, interrupt: &ToolInterruptError) -> ToolExecutionEntry {
+    let mut result = Map::new();
+    result.insert("__tool_interrupt".to_string(), Value::Bool(true));
+    if let Some(req) = interrupt.request() {
+        result.insert(
+            "request".to_string(),
+            serde_json::to_value(req).unwrap_or(Value::Null),
+        );
+    }
+    if let Some(tc) = interrupt.tool_call() {
+        result.insert(
+            "tool_call".to_string(),
+            serde_json::to_value(tc).unwrap_or(Value::Null),
+        );
+    }
+    let _ = tool_call;
+    ToolExecutionEntry {
+        result: Value::Object(result),
+        tool_message: None,
+    }
+}

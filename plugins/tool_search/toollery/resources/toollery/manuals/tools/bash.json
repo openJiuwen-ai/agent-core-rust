@@ -1,0 +1,44 @@
+{
+  "tool_name": "bash",
+  "domain": "coding",
+  "restricted": false,
+  "prompt_snippet": "Execute shell commands in a sandboxed bash environment.",
+  "guidelines": [
+    "Avoid destructive commands (rm -rf /) unless the user explicitly requests them.",
+    "Prefer targeted commands over broad-scope ones."
+  ],
+  "verified_proxy_queries": [
+    {
+      "proxy_id": "tool:bash:q0",
+      "query_text": "run a shell command to compile the project",
+      "verification_score": 0.93,
+      "passed_round_trip": true
+    },
+    {
+      "proxy_id": "tool:bash:q1",
+      "query_text": "execute npm install in the frontend directory",
+      "verification_score": 0.91,
+      "passed_round_trip": true
+    },
+    {
+      "proxy_id": "tool:bash:q2",
+      "query_text": "check the exit code of a previous command",
+      "verification_score": 0.85,
+      "passed_round_trip": true
+    },
+    {
+      "proxy_id": "tool:bash:q3",
+      "query_text": "list all running Docker containers",
+      "verification_score": 0.87,
+      "passed_round_trip": true
+    },
+    {
+      "proxy_id": "tool:bash:q4",
+      "query_text": "run tests with cargo test",
+      "verification_score": 0.94,
+      "passed_round_trip": true
+    }
+  ],
+  "manual_version": "1.0",
+  "source_hash": "b2c3d4e5f6a7"
+}

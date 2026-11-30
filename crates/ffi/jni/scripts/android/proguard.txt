@@ -1,0 +1,93 @@
+# Consumer ProGuard/R8 rules for the openjiuwen-jni Android artifact
+# (agent-core-rust-<version>.aar).
+#
+# AARs carry this file at their root and AGP applies it automatically for the
+# consumer's minifyEnabled build — nothing has to be copied into the app's own
+# proguard-rules.pro. The desktop jar neither ships nor needs it (it is never
+# dexed or shrunk).
+#
+# WHY THE KEEP IS THIS WIDE — Rust reaches into Java by *name* everywhere, so
+# no part of com.openjiuwen may be renamed, and no member reached by name may
+# be removed:
+#
+#   1. Native binding is by name. JNI_OnLoad registers every native face with
+#      register_native_methods("<class path>", {name, signature, fn_ptr}); the
+#      .so exports zero Java_* symbols, so a renamed class or native method is
+#      a runtime UnsatisfiedLinkError, not a build error.
+#   2. Rust holds class and member names as string literals and resolves them
+#      at call time (env.find_class + call_static_method / get_field_string):
+#      com/openjiuwen/jni/** (26 classes — JniDuplexReActAgent, JniReActAgent,
+#      JniAgentSessionApi, JniMcpClient, JniWorkflow, ...), plus
+#      com.openjiuwen.core.duplexagent.DuplexAsyncDelegationHandoff,
+#      com.openjiuwen.core.runner.drunner.remoteclient.StreamingRemoteAgent,
+#      com.openjiuwen.core.foundation.llm.ModelCallIdContext,
+#      com.openjiuwen.core.common.logging.JniJulLogBridge, and the agentId
+#      field read off those objects.
+#   3. The Java side reflects on private members of the library by name:
+#      ControllerAccess reads Controller.card / .config / .abilityManager /
+#      .contextEngine / .taskManager / .eventQueue / .taskScheduler /
+#      .eventHandler / .started and calls Controller.restoreTaskManagerState /
+#      .saveTaskManagerState / .emitCompletionSignalIfIdle;
+#      TaskScopedAgentSessionApi reads AgentSessionApi.runState,
+#      StreamEmitter.isClosed and AsyncStreamQueue.isClosed / .streamQueue;
+#      LogManager loads
+#      com.openjiuwen.core.common.logging.defaults.DefaultLogger by class name
+#      and calls its (String, Map) constructor; StatusMapping calls
+#      StatusCode.valueOf(<name sent from Rust>), so enum constant names are
+#      part of the wire contract as well.
+#   4. JSON is the wire format between Rust and Java. Those payloads are
+#      Jackson / Gson-bound POJOs and both libraries derive the key names from
+#      field names and annotations, so a renamed field silently changes the
+#      JSON (and a dropped annotation makes it unparseable).
+#
+# Cost: nothing under com.openjiuwen is shrunk or renamed. That is the
+# intended trade — the JNI surface is the public API, so almost all of it is
+# reachable anyway, and mobile correctness cannot be re-verified on this
+# machine (no device). Narrow this only together with an on-device run.
+-keep class com.openjiuwen.** { *; }
+
+# Consumers implement these and hand the instance to the library; Rust keeps a
+# global ref and calls back into it by name. Keeping the interfaces above
+# already pins the method names of every implementation (an override cannot be
+# renamed while its kept declaration keeps its name), so these eight lines are
+# belt-and-braces: they hold the guarantee even if the keep above is ever
+# narrowed. Expect R8 to report them as "does not match anything" in a run that
+# has no implementing class in the program set (a library-only R8 invocation) —
+# in a consumer's app build they match the app's implementations.
+-keep class * implements com.openjiuwen.jni.JniStreamCallback { *; }
+-keep class * implements com.openjiuwen.jni.JniToolCallback { *; }
+-keep class * implements com.openjiuwen.jni.JniTaskExecutor { *; }
+-keep class * implements com.openjiuwen.jni.JniTaskMatcher { *; }
+-keep class * implements com.openjiuwen.jni.JniDuplexTaskExecutor { *; }
+-keep class * implements com.openjiuwen.jni.JniWorkflowComponent { *; }
+-keep class * implements com.openjiuwen.jni.JniWorkflowRouter { *; }
+-keep class * implements com.openjiuwen.jni.JniEventHandler { *; }
+
+# Attribute needs, by consumer:
+#   *Annotation*      Jackson/Gson annotations on the POJOs (item 4 above).
+#   Signature         generic type information — Jackson and Gson lose
+#                     Map<String, Object> style members without it.
+#   InnerClasses,     anonymous / local classes (several callbacks are
+#   EnclosingMethod   anonymous classes) keep their names readable in stack
+#                     traces and stay usable by reflection.
+#   MethodParameters  the android profile compiles with -parameters, and
+#                     jackson-module-parameter-names binds constructors by
+#                     parameter name when it is present.
+-keepattributes Signature,InnerClasses,EnclosingMethod,Exceptions,MethodParameters
+-keepattributes *Annotation*
+
+# Referenced from the shipped bytecode but not part of the Android artifact.
+# All of these are off the mobile path (see the README's "not available on the
+# phone" list — java.net.http has no implementation in android.jar, and the
+# Java-side a2a/reactive paths are not used because the model and a2a HTTP
+# traffic runs in Rust). Without -dontwarn R8 fails the consumer's build on
+# these unresolved references; with it, reaching one of those code paths at
+# runtime throws NoClassDefFoundError instead — so add the dependency if you
+# actually call the corresponding API.
+-dontwarn java.net.http.**
+-dontwarn org.a2aproject.sdk.**
+-dontwarn reactor.core.**
+-dontwarn org.reactivestreams.**
+-dontwarn com.fasterxml.jackson.**
+-dontwarn com.google.gson.**
+-dontwarn org.slf4j.**

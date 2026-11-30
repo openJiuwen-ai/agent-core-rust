@@ -1,0 +1,21 @@
+# Consumer ProGuard/R8 rules for the openjiuwen-memory-jni Android artifact
+# (memory-core-rust-<version>.aar).
+#
+# AARs carry this file at their root and AGP applies it automatically for the
+# consumer's minifyEnabled build. The mainline agent-core-rust rules span 26
+# classes, callback interfaces and Jackson/Gson POJOs; this artifact is far
+# smaller and needs none of that:
+#
+#   1. Native binding is by name. JNI_OnLoad registers the native methods with
+#      register_native_methods("com/openjiuwen/memory/JniLongTermMemory", {...}),
+#      register_native_methods("com/openjiuwen/memory/JniEmbeddingProvider",
+#      {...}) and register_native_methods("com/openjiuwen/memory/
+#      JniModelProvider", {...}); the .so exports zero Java_* symbols, so a
+#      renamed class or native method is a runtime UnsatisfiedLinkError, not a
+#      build error.
+#   2. Java->Rust callbacks (MemoryStorageAdapter, JniEmbeddingProvider.
+#      HostEmbeddingCall, JniModelProvider.HostModelCall) are invoked through
+#      the interface method names pinned in the .so; obfuscating the
+#      implementing class breaks them. No reflection, no JSON-bound POJOs —
+#      the wire format is String-in / JSON-String-out.
+-keep class com.openjiuwen.memory.** { *; }

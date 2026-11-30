@@ -1,0 +1,12 @@
+# scripts/ci/feature-gate-l0.baseline — 由 feature-gate-l0.sh --record 生成
+#
+# 口径：cargo tree -e normal --prefix none | sort -u | grep -c .（-e normal 必需，
+#       否则 dev-dep jiuwen_ctx（钉 full）会把图污染成全量；修订二十三）
+# 记录于：2026-10-14T00:08:52Z  host=x86_64-unknown-linux-gnu
+# rustc：rustc 1.95.0 (59807616e 2026-04-14)
+# 阈值：+2% 告警、+10% 失败（同 feature-gate-size.sh 的理由：一次 ≥10% 的跳变只可能是
+#       「重依赖被拉回图里」或「某刀没生效」，都该让 CI 红）
+# 行格式：tier<TAB>node_count
+l0	164
+l1	227
+l2	244

@@ -1,0 +1,42 @@
+{
+  "skill_name": "cloud-planner",
+  "description": "Plan and orchestrate cloud deployment tasks using remote agents.",
+  "when_to_use": "When the user asks for cloud deployment planning, infrastructure provisioning, or multi-step cloud operations.",
+  "triggers": [
+    "deploy to cloud",
+    "set up infrastructure",
+    "plan deployment",
+    "provision servers"
+  ],
+  "runs_on": ["cloud"],
+  "depends_on_tools": [],
+  "scope": "Cloud",
+  "verified_proxy_queries": [
+    {
+      "proxy_id": "skill:cloud-planner:q0",
+      "query_text": "help me deploy this service to the cloud",
+      "verification_score": 0.91,
+      "passed_round_trip": true
+    },
+    {
+      "proxy_id": "skill:cloud-planner:q1",
+      "query_text": "plan a Kubernetes deployment for my application",
+      "verification_score": 0.88,
+      "passed_round_trip": true
+    },
+    {
+      "proxy_id": "skill:cloud-planner:q2",
+      "query_text": "set up CI/CD pipeline for the backend services",
+      "verification_score": 0.86,
+      "passed_round_trip": true
+    },
+    {
+      "proxy_id": "skill:cloud-planner:q3",
+      "query_text": "estimate cloud costs for this architecture",
+      "verification_score": 0.84,
+      "passed_round_trip": true
+    }
+  ],
+  "manual_version": "1.0",
+  "source_hash": "a7b8c9d0e1f2"
+}

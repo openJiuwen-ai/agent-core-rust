@@ -1,0 +1,41 @@
+{
+  "apiType": "stageMode",
+  "buildOption": {
+    // We ship a PRE-BUILT Rust cdylib, NOT a C++ compile. So no
+    // externalNativeOptions.path / abiFilters here (those are for compiling
+    // the cpp/ tree). The .so is staged into libs/arm64-v8a/ by dist.ps1 and
+    // auto-collected into the .har. No nativeLib.filter either — the HAR must
+    // carry ALL libs it ships.
+    "resOptions": {
+      "copyCodeResource": {
+        "enable": false
+      }
+    }
+  },
+  "buildOptionSet": [
+    {
+      "name": "release",
+      "arkOptions": {
+        "obfuscation": {
+          "ruleOptions": {
+            "enable": false,
+            "files": ["./obfuscation-rules.txt"]
+          },
+          "consumerFiles": ["./consumer-rules.txt"]
+        }
+      },
+      "nativeLib": {
+        "debugSymbol": {
+          "strip": true,
+          "exclude": []
+        }
+      }
+    }
+  ],
+  "targets": [
+    {
+      "name": "default",
+      "runtimeOS": "HarmonyOS"
+    }
+  ]
+}
