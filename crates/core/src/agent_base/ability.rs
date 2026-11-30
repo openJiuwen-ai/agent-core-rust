@@ -1,0 +1,1280 @@
+use async_trait::async_trait;
+use indexmap::IndexMap;
+use std::collections::HashMap;
+use std::sync::Arc;
+
+use crate::common::exception::{build_error, BaseError, StatusCode};
+use crate::models::message::ToolMessage;
+use crate::models::tool_call::ToolCall;
+use crate::operator::tool_call::{ToolExecutionResult, ToolExecutor, ToolRegistry};
+use crate::session::session::Session;
+use crate::session::session_api::SessionApi;
+use crate::agent_base::ability_execution_error::AbilityExecutionError;
+use crate::agent_base::agent_card::AgentCard;
+use crate::agent_base::rail::AgentCallbackContext;
+use crate::tools::tool_card::{Tool, ToolCard};
+use crate::tools::tool_info::ToolInfo;
+
+/// Ability type — a union of tool, workflow, agent, or mcp-server cards.
+///
+/// Mirrors the four java ability kinds (`ToolCard`/`WorkflowCard`/`AgentCard`/
+/// `McpServerConfig`). `Workflow` and `Mcp` are carried as opaque
+/// `serde_json::Value` placeholders: rust has no `WorkflowCard` (only the
+/// operator framework's `WorkflowSpec`) and `McpServerConfig` is its own
+/// foundation struct that this crate does not yet re-export in ability form.
+/// The values round-trip through serde at the JSON boundary, preserving the
+/// java `Object ability` erasure.
+#[derive(Debug, Clone)]
+pub enum Ability {
+    Tool(ToolCard),
+    /// Opaque workflow descriptor (java `WorkflowCard`).
+    Workflow(serde_json::Value),
+    Agent(AgentCard),
+    /// Opaque MCP server config (java `McpServerConfig`).
+    Mcp(serde_json::Value),
+}
+
+impl Ability {
+    /// The registry key for this ability. Mirrors java `addSingle`: prefer
+    /// `name`, fall back to `id` when name is blank/absent. `Workflow`/`Mcp`
+    /// (carried as `Value`) read `name`/`id`/`serverName` from the JSON.
+    pub fn key(&self) -> Option<String> {
+        match self {
+            Ability::Tool(c) => Some(ability_key(c.id(), c.name())),
+            Ability::Agent(c) => Some(ability_key(c.id(), c.name())),
+            Ability::Workflow(v) => ability_key_from_value(v),
+            Ability::Mcp(v) => v
+                .get("serverName")
+                .or_else(|| v.get("server_name"))
+                .and_then(|s| s.as_str())
+                .map(|s| s.to_string()),
+        }
+    }
+
+    /// The `ToolInfo` projection (java `toolInfo()`). `Tool`/`Agent` have real
+    /// projections; `Workflow`/`Mcp` return `None` (their tool infos are
+    /// resolved lazily via the global registry in java — not ported here).
+    pub fn tool_info(&self) -> Option<ToolInfo> {
+        match self {
+            Ability::Tool(c) => Some(c.tool_info()),
+            Ability::Agent(c) => Some(c.tool_info()),
+            Ability::Workflow(_) | Ability::Mcp(_) => None,
+        }
+    }
+}
+
+/// Compute the registry key from an (id, name) pair: prefer `name`, fall back
+/// to `id` when name is blank. Mirrors java
+/// `(name == null || name.isBlank()) ? id : name`.
+fn ability_key(id: &str, name: &str) -> String {
+    if name.trim().is_empty() {
+        id.to_string()
+    } else {
+        name.to_string()
+    }
+}
+
+/// Read `name`/`id` from a JSON workflow/mcp value to compute the registry
+/// key (mirrors `WorkflowCard.getName()` / `getId()` fallback).
+fn ability_key_from_value(v: &serde_json::Value) -> Option<String> {
+    let name = v.get("name").and_then(|n| n.as_str()).unwrap_or("");
+    let id = v.get("id").and_then(|i| i.as_str()).unwrap_or("");
+    if name.trim().is_empty() && id.trim().is_empty() {
+        None
+    } else {
+        Some(ability_key(id, name))
+    }
+}
+
+/// `AbilityManager` - the polymorphic ability-manager contract.
+///
+/// Mirrors java `AbilityManager` (which `DuplexAbilityManager extends`). Rust
+/// has no inheritance, so the base implementation lives in [`BaseAbilityManager`]
+/// and the duplex override (Phase 8 Chunk C) implements this trait separately.
+/// The surface is deliberately narrow: only the methods the ReAct loop and
+/// matcher dispatch call polymorphically (`list_tool_info` / `execute` /
+/// `execute_single_tool_call`). Registration mutators (`add` / `add_tool` /
+/// `add_ability` / ...) stay inherent on [`BaseAbilityManager`] - they run at
+/// construction time on a concrete base, never through a `&dyn`.
+#[async_trait]
+pub trait AbilityManager: Send + Sync {
+    /// Type-erased self for `resolveAsyncTaskSink`'s Java `instanceof
+    /// McpAsyncTaskResultSinkSource` mirror (`DuplexAbilityManager` is the only
+    /// impl carrying the MCP async-task result sink).
+    fn as_any(&self) -> &dyn std::any::Any;
+
+    /// Mutable type-erased self. Same seam as [`AbilityManager::as_any`], for a
+    /// host that keeps the manager *behind* the trait object and must register
+    /// abilities on it after construction — the `ReActAgent` `tool_dispatch`
+    /// injection point (multi_agent's `SupervisorAgent` registers sub-agent
+    /// cards on a manager it moved into the loop). Each impl returns `self`.
+    fn as_any_mut(&mut self) -> &mut dyn std::any::Any;
+
+    /// List all tool info for the LLM (java `listToolInfo()`).
+    fn list_tool_info(&self) -> Vec<ToolInfo>;
+
+    /// Execute one or more tool calls within a rail callback context.
+    ///
+    /// Mirrors java `execute(AgentCallbackContext ctx, Object toolCall, Session
+    /// session, String tag) -> List<ToolExecutionEntry>`. The base impl resolves
+    /// tool instances by name only (ignoring `ctx` / `tag`, like it ignores
+    /// `session`); the duplex override (Chunk C) uses `ctx` for rail
+    /// interception, extra merge, and the mcp.task direct-connection kwargs.
+    async fn execute(
+        &self,
+        ctx: &AgentCallbackContext<'_>,
+        tool_calls: &[ToolCall],
+        session: Option<&Session>,
+        tag: Option<&str>,
+    ) -> Vec<ToolExecutionEntry>;
+
+    /// Execute a single tool call (java `executeSingleToolCall(toolCall, session,
+    /// tag)`). Dispatches by ability type; the duplex override routes MCP tools
+    /// through the async-task direct-connection chain.
+    async fn execute_single_tool_call(
+        &self,
+        tool_call: &ToolCall,
+        session: Option<&Session>,
+        tag: Option<&str>,
+    ) -> Result<ToolExecutionEntry, AbilityExecutionError>;
+}
+
+/// BaseAbilityManager - the concrete base ability manager (java `AbilityManager`
+/// sans subclass). Manages tools and abilities for an agent.
+
+/// AbilityManager — manages tools and abilities for an agent.
+///
+/// Responsibilities:
+/// - Store available ability cards (metadata only, no instances)
+/// - Convert cards to ToolInfo for LLM usage
+/// - Execute tool calls (get instances from ResourceManager)
+pub struct BaseAbilityManager {
+    tools: IndexMap<String, ToolCard>,
+    allow_global_tools: bool,
+    inject_host_tool_call_id: bool,
+    tool_instances: HashMap<String, Arc<dyn Tool>>,
+    /// Workflow descriptors (java `WorkflowCard`). Stored as opaque `Value`
+    /// pending a rust `WorkflowCard`; the workflow-execute branch dispatches
+    /// via `Runner::run_workflow` keyed by the workflow id.
+    workflows: HashMap<String, serde_json::Value>,
+    /// Sub-agent cards (java `AgentCard`).
+    agents: IndexMap<String, AgentCard>,
+    /// MCP server configs (java `McpServerConfig`), opaque `Value`.
+    mcp_servers: HashMap<String, serde_json::Value>,
+}
+
+/// ReAct rail registration may temporarily replace a tool with the same name.
+/// Keep both halves together so the owning agent can restore the previous
+/// registration when that rail is removed.
+#[derive(Clone, Default)]
+pub(crate) struct ToolRegistrationState {
+    card: Option<ToolCard>,
+    instance: Option<Arc<dyn Tool>>,
+}
+
+impl BaseAbilityManager {
+    pub fn new() -> Self {
+        Self {
+            tools: IndexMap::new(),
+            allow_global_tools: true,
+            inject_host_tool_call_id: true,
+            tool_instances: HashMap::new(),
+            workflows: HashMap::new(),
+            agents: IndexMap::new(),
+            mcp_servers: HashMap::new(),
+        }
+    }
+
+    /// Existing managers retain global-tool fallback; isolated coding sessions disable it explicitly.
+    pub fn allow_global_tools(&mut self, allow: bool) {
+        self.allow_global_tools = allow;
+    }
+
+    /// Legacy host adapters consume the call id as an internal argument.
+    /// Disable this for Python-compatible tools with strict input schemas.
+    pub fn inject_host_tool_call_id(&mut self, inject: bool) {
+        self.inject_host_tool_call_id = inject;
+    }
+
+    /// Whether the manager injects `_ojw_host_tool_call_id` into tool args.
+    /// The duplex override reads this so its railed dispatch keeps the same
+    /// host-call-id contract as [`Self::execute`].
+    pub(crate) fn inject_host_tool_call_id_enabled(&self) -> bool {
+        self.inject_host_tool_call_id
+    }
+
+    /// Add a tool card to the manager.
+    pub fn add(&mut self, card: ToolCard) -> AddAbilityResult {
+        let name = card.name().to_string();
+        if self.tools.contains_key(&name) {
+            AddAbilityResult {
+                name,
+                added: false,
+                reason: "already exists".to_string(),
+            }
+        } else {
+            self.tools.insert(name.clone(), card);
+            AddAbilityResult {
+                name,
+                added: true,
+                reason: String::new(),
+            }
+        }
+    }
+
+    /// Register a tool instance (both card and executable).
+    pub fn add_tool(&mut self, tool: Arc<dyn Tool>) -> AddAbilityResult {
+        let card = tool.card().clone();
+        let name = card.name().to_string();
+        self.tools.insert(name.clone(), card);
+        self.tool_instances.insert(name.clone(), tool);
+        AddAbilityResult {
+            name,
+            added: true,
+            reason: String::new(),
+        }
+    }
+
+    pub(crate) fn tool_registration_state(&self, name: &str) -> ToolRegistrationState {
+        ToolRegistrationState {
+            card: self.tools.get(name).cloned(),
+            instance: self.tool_instances.get(name).cloned(),
+        }
+    }
+
+    pub(crate) fn set_tool_registration_state(
+        &mut self,
+        name: &str,
+        state: &ToolRegistrationState,
+    ) {
+        match &state.card {
+            Some(card) => {
+                self.tools.insert(name.to_owned(), card.clone());
+            }
+            None => {
+                self.tools.shift_remove(name);
+            }
+        }
+        match &state.instance {
+            Some(instance) => {
+                self.tool_instances
+                    .insert(name.to_owned(), Arc::clone(instance));
+            }
+            None => {
+                self.tool_instances.remove(name);
+            }
+        }
+    }
+
+    /// Add an ability of any kind. Mirrors java `add(Object ability)` — the
+    /// value is a typed [`Ability`] enum (java dispatches by `instanceof`).
+    pub fn add_ability(&mut self, ability: Ability) -> AddAbilityResult {
+        let key = match ability.key() {
+            Some(k) => k,
+            None => {
+                return AddAbilityResult {
+                    name: String::new(),
+                    added: false,
+                    reason: "ability has no name or id".to_string(),
+                };
+            }
+        };
+        match ability {
+            Ability::Tool(card) => {
+                self.tools.insert(key.clone(), card);
+            }
+            Ability::Workflow(v) => {
+                self.workflows.insert(key.clone(), v);
+            }
+            Ability::Agent(card) => {
+                self.agents.insert(key.clone(), card);
+            }
+            Ability::Mcp(v) => {
+                self.mcp_servers.insert(key.clone(), v);
+            }
+        }
+        AddAbilityResult {
+            name: key,
+            added: true,
+            reason: String::new(),
+        }
+    }
+
+    /// Add a workflow descriptor (java `WorkflowCard`).
+    pub fn add_workflow(&mut self, workflow: serde_json::Value) -> AddAbilityResult {
+        self.add_ability(Ability::Workflow(workflow))
+    }
+
+    /// Add a sub-agent card.
+    pub fn add_agent(&mut self, card: AgentCard) -> AddAbilityResult {
+        self.add_ability(Ability::Agent(card))
+    }
+
+    /// Remote-agent card dispatch — the base
+    /// counterpart of the duplex manager's `Ability::Agent` override, shared
+    /// by the batch `AbilityManager::execute` and `execute_single_tool_call`
+    /// implementations below.
+    ///
+    /// `None` = the name is not a sub-agent card, or the card id is not in
+    /// the process-wide remote-agent registry — the caller falls through to
+    /// local tool resolution. `Some(Ok(entry))` = the direct A2A batch
+    /// invoke succeeded (photo extraction happens inside
+    /// `A2aRemoteClient::invoke`, so the photo_url hint rides the result).
+    /// `Some(Err(e))` = the remote invocation failed.
+    #[cfg(feature = "a2a_remote")]
+    async fn dispatch_remote_agent_card(
+        &self,
+        tool_call: &ToolCall,
+        args: &serde_json::Value,
+        session: Option<&Session>,
+    ) -> Option<Result<ToolExecutionEntry, AbilityExecutionError>> {
+        let card = match self.get_ability(&tool_call.name) {
+            Some(Ability::Agent(card)) => card,
+            _ => return None,
+        };
+        let agent = resolve_remote_agent_by_card(&card)?;
+        let mut inputs: std::collections::HashMap<String, serde_json::Value> = args
+            .as_object()
+            .map(|o| o.iter().map(|(k, v)| (k.clone(), v.clone())).collect())
+            .unwrap_or_default();
+        apply_remote_invoke_defaults(&mut inputs, tool_call, session);
+        // 0.0 selects the client's default timeout (Java `null`).
+        let result_map = match agent.invoke(inputs, 0.0).await {
+            Ok(map) => map,
+            Err(e) => {
+                return Some(Err(build_execution_error(
+                    tool_call,
+                    &format!("Remote A2A agent invocation failed: {}", e.message()),
+                )))
+            }
+        };
+        let result = serde_json::Value::Object(result_map.into_iter().collect());
+        let content = serde_json::to_string(&result).unwrap_or_default();
+        let tool_message = ToolMessage::new(tool_call.id.as_deref().unwrap_or(""), &content);
+        Some(Ok(ToolExecutionEntry {
+            result,
+            tool_message: Some(tool_message),
+        }))
+    }
+
+    /// Add an MCP server config (java `McpServerConfig`).
+    pub fn add_mcp_server(&mut self, config: serde_json::Value) -> AddAbilityResult {
+        self.add_ability(Ability::Mcp(config))
+    }
+
+    /// Remove a tool by name.
+    pub fn remove(&mut self, name: &str) -> bool {
+        self.tools.shift_remove(name).is_some() | self.tool_instances.remove(name).is_some()
+    }
+
+    /// Remove an ability by name across all four maps. Mirrors java
+    /// `remove(String name) -> Object` (returns whether something was removed;
+    /// the rust caller rarely needs the removed value, so `bool` suffices).
+    pub fn remove_ability(&mut self, name: &str) -> bool {
+        if self.tools.shift_remove(name).is_some()
+            || self.workflows.remove(name).is_some()
+            || self.agents.shift_remove(name).is_some()
+            || self.mcp_servers.remove(name).is_some()
+        {
+            // Also drop any tool_instance registered under the same name.
+            self.tool_instances.remove(name);
+            true
+        } else {
+            false
+        }
+    }
+
+    /// Get an ability by name. Mirrors java `get(String name) -> Object`. The
+    /// returned [`Ability`] enum is the rust analogue of java's `Object`
+    /// (caller matches on variant).
+    pub fn get_ability(&self, name: &str) -> Option<Ability> {
+        if let Some(c) = self.tools.get(name) {
+            return Some(Ability::Tool(c.clone()));
+        }
+        if let Some(v) = self.workflows.get(name) {
+            return Some(Ability::Workflow(v.clone()));
+        }
+        if let Some(c) = self.agents.get(name) {
+            return Some(Ability::Agent(c.clone()));
+        }
+        if let Some(v) = self.mcp_servers.get(name) {
+            return Some(Ability::Mcp(v.clone()));
+        }
+        None
+    }
+
+    /// List all ability names.
+    pub fn list(&self) -> Vec<&String> {
+        self.tools.keys().collect()
+    }
+
+    /// List every ability across all four maps. Mirrors java `list()`.
+    pub fn list_all(&self) -> Vec<Ability> {
+        let mut out = Vec::new();
+        for c in self.tools.values() {
+            out.push(Ability::Tool(c.clone()));
+        }
+        for v in self.workflows.values() {
+            out.push(Ability::Workflow(v.clone()));
+        }
+        for c in self.agents.values() {
+            out.push(Ability::Agent(c.clone()));
+        }
+        for v in self.mcp_servers.values() {
+            out.push(Ability::Mcp(v.clone()));
+        }
+        out
+    }
+
+    /// Override a registered tool's description in memory. Mirrors java
+    /// `setToolDescription`. **Documented divergence:** `ToolCard` fields are
+    /// immutable in the rust port (no `set_description` setter — the card is
+    /// a value type rebuilt via `with_*` builders), so this is a no-op. A
+    /// future mutable `ToolCard` variant would implement it; for now the
+    /// `ToolRegistry::set_tool_description` contract is satisfied trivially.
+    pub fn set_tool_description(&self, _tool_name: &str, _description: &str) {}
+
+    /// Set context engine reference (for reloader tool).
+    pub fn set_context_engine(
+        &mut self,
+        _engine: Option<crate::context::context_engine::ContextEngine>,
+    ) {
+    }
+}
+
+#[async_trait]
+impl AbilityManager for BaseAbilityManager {
+    fn as_any(&self) -> &dyn std::any::Any {
+        self
+    }
+
+    fn as_any_mut(&mut self) -> &mut dyn std::any::Any {
+        self
+    }
+
+    /// List tool definitions in registration order. Re-registering an existing
+    /// tool updates its card in place; removing and registering it again moves
+    /// it to the end. This order is preserved when building the model request.
+    fn list_tool_info(&self) -> Vec<ToolInfo> {
+        let mut tools: Vec<ToolInfo> = self.tools.values().map(ToolCard::tool_info).collect();
+        // Sub-agent cards: exposed remote capabilities live in
+        // the agents map and must be visible to the LLM the same way the
+        // duplex inbox cards are — a card invisible here can never be
+        // selected. A same-name local tool wins (matching get_ability's
+        // tools-first lookup order and the dispatch fall-through).
+        for (key, card) in &self.agents {
+            if !self.tools.contains_key(key) {
+                tools.push(card.tool_info());
+            }
+        }
+        tools
+    }
+
+    /// Execute tool calls.
+    async fn execute(
+        &self,
+        _ctx: &AgentCallbackContext<'_>,
+        tool_calls: &[ToolCall],
+        _session: Option<&Session>,
+        _tag: Option<&str>,
+    ) -> Vec<ToolExecutionEntry> {
+        let mut results = Vec::new();
+
+        for tc in tool_calls {
+            let tool_name = &tc.name;
+
+            let mut args = if self.allow_global_tools {
+                serde_json::from_str(&tc.arguments).unwrap_or_else(|_| serde_json::json!({}))
+            } else {
+                match checked_tool_args(&tc.arguments) {
+                    Some(args) => args,
+                    None => {
+                        let message = "Tool arguments must be a JSON object";
+                        results.push(ToolExecutionEntry {
+                            result: serde_json::json!({"error": message}),
+                            tool_message: Some(ToolMessage::new(
+                                tc.id.as_deref().unwrap_or(""),
+                                message,
+                            )),
+                        });
+                        continue;
+                    }
+                }
+            };
+            // Host tool_call id for A2A mid-flight tool-column routing (Java
+            // AbilityManager LocalFunction → JniRemoteToolColumn.forCall).
+            if let Some(id) = tc
+                .id
+                .as_deref()
+                .filter(|s| self.inject_host_tool_call_id && !s.trim().is_empty())
+            {
+                if let Some(obj) = args.as_object_mut() {
+                    obj.insert(
+                        "_ojw_host_tool_call_id".to_string(),
+                        serde_json::Value::String(id.to_string()),
+                    );
+                }
+            }
+
+            // Resolve the tool instance: try per-agent tool_instances first,
+            // then fall back to the process-global Runner::global() registry.
+            // This mirrors the Python/Java cores where `Runner.resource_mgr` is
+            // the tool-instance repository and agents look tools up by name at
+            // execute time. jiuwen_sa registers instances via
+            // `Runner.resource_mgr.add_tool(tool)` (global) and only metadata
+            // via `agent.ability_manager.add(tool.card)` (per-agent), so the
+            // fallback is the path that actually finds the instance.
+            //
+            // Remote-agent card dispatch: runs
+            // BEFORE local tool resolution — the react loop drives the batch
+            // `execute` (not `execute_single_tool_call`), so an exposed
+            // remote capability must be dispatchable on this path too. A
+            // registry miss returns None and falls through to the local
+            // resolution below (same-name local tool still wins).
+            #[cfg(feature = "a2a_remote")]
+            if let Some(outcome) = self.dispatch_remote_agent_card(tc, &args, _session).await {
+                match outcome {
+                    Ok(entry) => results.push(entry),
+                    Err(e) => {
+                        let message = e.inner().message().to_string();
+                        results.push(ToolExecutionEntry {
+                            result: serde_json::json!({"error": message}),
+                            tool_message: Some(ToolMessage::new(
+                                tc.id.as_deref().unwrap_or(""),
+                                &message,
+                            )),
+                        });
+                    }
+                }
+                continue;
+            }
+
+            // per-agent stores `Box<dyn Tool>`, global registry stores
+            // `Arc<dyn Tool>`; we unify on `Arc<dyn Tool>` here so the invoke
+            // path is single-trunk.
+            let tool: Option<Arc<dyn Tool>> = if let Some(t) = self.tool_instances.get(tool_name) {
+                Some(Arc::clone(t))
+            } else if self.allow_global_tools {
+                // `None` = no runner started yet — Python's `Runner.resource_mgr`
+                // unset. Same shape as "tool not in the registry": fall through
+                // to the caller's "Tool '<name>' not found" branch.
+                match crate::global_tool_registry::global() {
+                    Some(mgr) => {
+                        // Hold the read guard only long enough to clone the Arc,
+                        // then drop it before invoking (never await under the lock).
+                        let guard = mgr.read().await;
+                        guard.get_tool(tool_name)
+                    }
+                    None => None,
+                }
+            } else {
+                None
+            };
+
+            if let Some(tool) = tool {
+                let invocation = match _session {
+                    Some(session) => tool.invoke_with_channel(session, args).await,
+                    None => tool.invoke(args).await,
+                };
+                match invocation {
+                    Ok(result) => {
+                        let tool_msg = ToolMessage::new(
+                            tc.id.as_deref().unwrap_or(""),
+                            &serde_json::to_string(&result).unwrap_or_default(),
+                        );
+                        results.push(ToolExecutionEntry {
+                            result,
+                            tool_message: Some(tool_msg),
+                        });
+                    }
+                    Err(e) => {
+                        let error_msg =
+                            format!("Tool '{}' execution error: {}", tool_name, e.message());
+                        let tool_msg = ToolMessage::new(tc.id.as_deref().unwrap_or(""), &error_msg);
+                        results.push(ToolExecutionEntry {
+                            result: serde_json::json!({"error": error_msg}),
+                            tool_message: Some(tool_msg),
+                        });
+                    }
+                }
+            } else {
+                let error_msg = format!("Tool '{}' not found", tool_name);
+                let tool_msg = ToolMessage::new(tc.id.as_deref().unwrap_or(""), &error_msg);
+                results.push(ToolExecutionEntry {
+                    result: serde_json::json!({"error": error_msg}),
+                    tool_message: Some(tool_msg),
+                });
+            }
+        }
+
+        results
+    }
+
+    /// Execute a single tool call by dispatching to the appropriate handler.
+    ///
+    /// Rust port of java `executeSingleToolCall(toolCall, session, tag)`.
+    /// Dispatch order: per-agent `tool_instances` → global `Runner::global()`
+    /// tool registry → not-found error. The workflow/agent/mcp branches in
+    /// java dispatch to `Runner.runWorkflow` / `Runner.runAgent` /
+    /// `Runner.resource_mgr().getMcpTool`; those Runner entrypoints are
+    /// async-shape-different in the rust port (`run_agent` returns an
+    /// `Arc<dyn RResult<...>>`, and `run_workflow` is not yet sunk), so this
+    /// structural-parity port keeps the **tool** branch live (the path the
+    /// ReAct loop and demo actually exercise) and routes workflow/agent/mcp
+    /// names through the same tool-resolution fallback (a tool registered
+    /// globally under the workflow/agent/mcp name still resolves). Full
+    /// workflow/agent/mcp dispatch is deferred to when those Runner paths
+    /// settle — documented in `.plan-singleagent-step2.md`.
+    ///
+    /// Errors are wrapped in [`AbilityExecutionError`] (carrying a
+    /// `ToolMessage` for the LLM context), matching java's
+    /// `buildExecutionError` + `AbilityExecutionError` shape.
+    async fn execute_single_tool_call(
+        &self,
+        tool_call: &ToolCall,
+        session: Option<&Session>,
+        tag: Option<&str>,
+    ) -> Result<ToolExecutionEntry, AbilityExecutionError> {
+        let tool_name = &tool_call.name;
+        let mut args = if self.allow_global_tools {
+            parse_tool_args(&tool_call.arguments)
+        } else {
+            checked_tool_args(&tool_call.arguments).ok_or_else(|| {
+                build_execution_error(tool_call, "Tool arguments must be a JSON object")
+            })?
+        };
+        if let Some(id) = tool_call
+            .id
+            .as_deref()
+            .filter(|s| self.inject_host_tool_call_id && !s.trim().is_empty())
+        {
+            if let Some(obj) = args.as_object_mut() {
+                obj.insert(
+                    "_ojw_host_tool_call_id".to_string(),
+                    serde_json::Value::String(id.to_string()),
+                );
+            }
+        }
+
+        // Remote-agent card dispatch: see
+        // [`Self::dispatch_remote_agent_card`] — a registry miss falls
+        // through to the tool resolution below, so a local tool registered
+        // under the same name still wins and a plain (non-remote) sub-agent
+        // card keeps the not-found error.
+        #[cfg(feature = "a2a_remote")]
+        if let Some(outcome) = self
+            .dispatch_remote_agent_card(tool_call, &args, session)
+            .await
+        {
+            return outcome;
+        }
+
+        // Resolve the tool instance: per-agent first, then global registry.
+        let tool: Option<Arc<dyn Tool>> = if let Some(t) = self.tool_instances.get(tool_name) {
+            Some(Arc::clone(t))
+        } else if self.allow_global_tools {
+            // `None` = no runner started yet; same as "not registered", so the
+            // caller's `Ability not found in resource_mgr` error below covers it.
+            match crate::global_tool_registry::global() {
+                Some(mgr) => {
+                    let guard = mgr.read().await;
+                    // java honors a `tag` for tagged lookups; the rust ResourceMgr
+                    // `get_tool` is name-only (tag dispatch not sunk), so the tag is
+                    // documented-ignored here.
+                    let _ = tag;
+                    guard.get_tool(tool_name)
+                }
+                None => None,
+            }
+        } else {
+            None
+        };
+
+        let tool = tool.ok_or_else(|| {
+            build_execution_error(
+                tool_call,
+                &format!("Ability not found in resource_mgr: {}", tool_name),
+            )
+        })?;
+
+        let invocation = match session {
+            Some(session) => tool.invoke_with_channel(session, args).await,
+            None => tool.invoke(args).await,
+        };
+        let result = match invocation {
+            Ok(v) => v,
+            Err(e) => {
+                let msg = format!("Tool execution error: {}", e.message());
+                log::info!("Tool result: None");
+                return Err(build_execution_error(tool_call, &msg));
+            }
+        };
+
+        let content = serde_json::to_string(&result).unwrap_or_default();
+        let tool_message = ToolMessage::new(tool_call.id.as_deref().unwrap_or(""), &content);
+        // session is currently unused on the rust invoke path (the global
+        // registry's `Tool::invoke` takes only args); the java path threads
+        // it via `SessionContextHolder`. Documented-unused.
+        let _ = session;
+        Ok(ToolExecutionEntry {
+            result,
+            tool_message: Some(tool_message),
+        })
+    }
+}
+
+fn checked_tool_args(raw: &str) -> Option<serde_json::Value> {
+    if raw.trim().is_empty() {
+        return Some(serde_json::json!({}));
+    }
+    serde_json::from_str::<serde_json::Value>(raw)
+        .ok()
+        .filter(|v| v.is_object())
+}
+
+/// The remote-agent id a sub-agent card dispatches to: the card
+/// id when non-blank, else the card name. Single authority for the routing
+/// key — the base dispatch branch and the duplex override both resolve
+/// through it, so the rule cannot drift between the two agents.
+#[cfg(feature = "a2a_remote")]
+pub(crate) fn remote_agent_id_for_card(card: &AgentCard) -> &str {
+    if !card.id().trim().is_empty() {
+        card.id()
+    } else {
+        card.name()
+    }
+}
+
+/// Resolve the process-wide remote-agent facade for a sub-agent card, if one
+/// is attached under the card's agent id. A miss is the caller's cue to fall
+/// through to local tool resolution.
+#[cfg(feature = "a2a_remote")]
+pub(crate) fn resolve_remote_agent_by_card(
+    card: &AgentCard,
+) -> Option<std::sync::Arc<dyn crate::remote_agent_access::A2aCapableRemoteAgent>> {
+    crate::remote_agent_access::get_remote_agent(remote_agent_id_for_card(card))
+}
+
+/// Fill missing remote-agent invoke args shared by every dispatch path:
+/// `conversation_id` as "<session_id>:<tool_call_id>" so multi-turn
+/// remote conversations stay sticky. Mirrors Java `RemoteA2aToolExecutor`'s
+/// `putIfAbsent("conversation_id", sessionId:callId)`; a Java null call id
+/// concats as the literal "null".
+#[cfg(feature = "a2a_remote")]
+pub(crate) fn apply_remote_invoke_defaults(
+    inputs: &mut std::collections::HashMap<String, serde_json::Value>,
+    tool_call: &ToolCall,
+    session: Option<&Session>,
+) {
+    let has_conversation_id = inputs
+        .get("conversation_id")
+        .and_then(|v| v.as_str())
+        .map(|s| !s.trim().is_empty())
+        .unwrap_or(false);
+    if has_conversation_id {
+        return;
+    }
+    if let Some(session_id) = session
+        .map(|s| s.get_session_id().to_string())
+        .filter(|s| !s.trim().is_empty())
+    {
+        let call_id = tool_call.id.as_deref().unwrap_or("null");
+        inputs.insert(
+            "conversation_id".to_string(),
+            serde_json::Value::String(format!("{session_id}:{call_id}")),
+        );
+    }
+}
+
+/// Parse a tool-call arguments string into a JSON value. Mirrors java
+/// `parseToolArgs`: try direct JSON parse, fall back to a normalized
+/// "python-like json" parse (None/True/False → null/true/false, single quotes
+/// → double quotes), finally empty object on total failure.
+pub fn parse_tool_args(raw: &str) -> serde_json::Value {
+    if raw.trim().is_empty() {
+        return serde_json::Value::Object(serde_json::Map::new());
+    }
+    if let Ok(v) = serde_json::from_str::<serde_json::Value>(raw) {
+        return v;
+    }
+    let normalized = normalize_python_like_json(raw);
+    if !normalized.trim().is_empty() {
+        if let Ok(v) = serde_json::from_str::<serde_json::Value>(&normalized) {
+            return v;
+        }
+    }
+    serde_json::Value::Object(serde_json::Map::new())
+}
+
+/// Normalize a python-like JSON literal into strict JSON. Mirrors java
+/// `normalizePythonLikeJson`: `None`→`null`, `True`→`true`, `False`→`false`,
+/// single quotes → double quotes.
+pub fn normalize_python_like_json(raw: &str) -> String {
+    let text = raw.trim();
+    if text.is_empty() {
+        return String::new();
+    }
+    text.replace("None", "null")
+        .replace("True", "true")
+        .replace("False", "false")
+        .replace('\'', "\"")
+}
+
+/// Build an [`AbilityExecutionError`] carrying a `ToolMessage` whose content is
+/// the error message and whose `tool_call_id` matches the call. Mirrors
+/// java `buildExecutionError(toolCall, message)`.
+fn build_execution_error(tool_call: &ToolCall, message: &str) -> AbilityExecutionError {
+    let tool_message = ToolMessage::new(tool_call.id.as_deref().unwrap_or(""), message);
+    AbilityExecutionError::new(StatusCode::AgentToolExecutionError, message, tool_message)
+}
+
+/// Result of adding an ability.
+#[derive(Debug, Clone)]
+pub struct AddAbilityResult {
+    pub name: String,
+    pub added: bool,
+    pub reason: String,
+}
+
+/// A single tool-execution result entry: the raw result payload and the
+/// `ToolMessage` to feed back to the LLM. Mirrors java
+/// `AbilityManager.ToolExecutionEntry` record. The result is an opaque
+/// `serde_json::Value` (java `Object`).
+#[derive(Debug, Clone)]
+pub struct ToolExecutionEntry {
+    pub result: serde_json::Value,
+    pub tool_message: Option<ToolMessage>,
+}
+
+impl Default for BaseAbilityManager {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+/// `impl ToolRegistry for AbilityManager` — mirrors java
+/// `AbilityManager implements ToolRegistry`. The operator-framework contract
+/// is satisfied trivially: `get_tool_defs` serializes each registered
+/// `ToolCard`, `get_tools` returns the per-agent instances (falling back to
+/// the global registry where an instance is not per-agent-registered), and
+/// `set_tool_description` is the documented no-op (immutable `ToolCard`).
+impl ToolRegistry for BaseAbilityManager {
+    fn get_tool_defs(&self) -> Vec<serde_json::Value> {
+        self.tools
+            .values()
+            .map(|c| serde_json::to_value(c).unwrap_or(serde_json::Value::Null))
+            .collect()
+    }
+
+    fn get_tools(&self) -> HashMap<String, Arc<dyn Tool>> {
+        // The per-agent instances are the only ones we can return synchronously
+        // (the global registry is behind an async `RwLock`). Callers needing
+        // global tools resolve them via `execute_single_tool_call`'s fallback.
+        self.tool_instances.clone()
+    }
+
+    fn set_tool_description(&self, tool_name: &str, description: &str) {
+        // Delegate to the documented no-op (immutable ToolCard).
+        BaseAbilityManager::set_tool_description(self, tool_name, description);
+    }
+}
+
+/// `impl ToolExecutor for AbilityManager` — mirrors java
+/// `executeAsToolExecutor(toolCallObj, session)`. The operator-framework
+/// `ToolExecutor::execute` takes a `Value` tool call (java `Object`) and a
+/// `&dyn SessionApi`; this adapter deserializes the value into a `ToolCall`
+/// and delegates to `execute_single_tool_call`. Errors are bridged from
+/// `AbilityExecutionError` to `BaseError` (the operator contract's error
+/// type) via the `From<AbilityExecutionError> for BaseError` impl.
+#[async_trait]
+impl ToolExecutor for BaseAbilityManager {
+    async fn execute(
+        &self,
+        tool_call: serde_json::Value,
+        session: &dyn SessionApi,
+    ) -> Result<ToolExecutionResult, BaseError> {
+        let tc: ToolCall = serde_json::from_value(tool_call).map_err(|e| {
+            build_error(
+                StatusCode::AgentToolExecutionError,
+                format!("Invalid tool_call value: {}", e),
+            )
+        })?;
+        // The `SessionApi` is a trait object the session layer hands the
+        // operator; `execute_single_tool_call` currently takes `Option<&Session>`
+        // (the concrete struct) for the documented-unused session thread. We
+        // cannot upcast `&dyn SessionApi` to `&Session` generically, so pass
+        // `None` — the rust invoke path does not read the session (see the
+        // `let _ = session;` in `execute_single_tool_call`).
+        let entry = self
+            .execute_single_tool_call(&tc, None, None)
+            .await
+            .map_err(|e| {
+                let msg = e.inner().message().to_string();
+                build_error(e.inner().status(), msg)
+            })?;
+        Ok(ToolExecutionResult::new(
+            entry.result,
+            entry
+                .tool_message
+                .unwrap_or_else(|| ToolMessage::new("", "")),
+        ))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use crate::runner::Runner;
+
+    use super::*;
+    use crate::tools::function::LocalFunction;
+    use crate::tools::tool_card::ToolCard;
+
+    #[test]
+    fn ability_manager_add() {
+        let mut mgr = BaseAbilityManager::new();
+        let card = ToolCard::new("t1", "search", "search the web");
+        let result = mgr.add(card);
+        assert!(result.added);
+        assert_eq!(result.name, "search");
+    }
+
+    #[test]
+    fn ability_manager_add_duplicate() {
+        let mut mgr = BaseAbilityManager::new();
+        let card1 = ToolCard::new("t1", "search", "search");
+        let card2 = ToolCard::new("t2", "search", "another search");
+        mgr.add(card1);
+        let result = mgr.add(card2);
+        assert!(!result.added);
+        assert_eq!(result.reason, "already exists");
+    }
+
+    #[test]
+    fn ability_manager_remove() {
+        let mut mgr = BaseAbilityManager::new();
+        let card = ToolCard::new("t1", "search", "search");
+        mgr.add(card);
+        assert!(mgr.remove("search"));
+    }
+
+    #[test]
+    fn ability_manager_list_tool_info() {
+        let mut mgr = BaseAbilityManager::new();
+        let card = ToolCard::new("t1", "calc", "do math")
+            .with_params(serde_json::json!({"type": "object"}));
+        mgr.add(card);
+        let infos = mgr.list_tool_info();
+        assert_eq!(infos.len(), 1);
+        assert_eq!(infos[0].name, "calc");
+    }
+
+    #[test]
+    fn ability_manager_list() {
+        let mut mgr = BaseAbilityManager::new();
+        mgr.add(ToolCard::new("t1", "a", ""));
+        mgr.add(ToolCard::new("t2", "b", ""));
+        let names = mgr.list();
+        assert_eq!(names.len(), 2);
+    }
+
+    #[tokio::test]
+    async fn ability_manager_execute_tool_found() {
+        let mut mgr = BaseAbilityManager::new();
+        let card = ToolCard::new("echo", "echo", "returns input");
+        let func = LocalFunction::new(card, |inputs| Ok(inputs));
+        mgr.add_tool(std::sync::Arc::new(func));
+
+        let tc = ToolCall::new("tc1", "echo", "{\"msg\": \"hello\"}");
+        let ctx = AgentCallbackContext::new();
+        let results = AbilityManager::execute(&mgr, &ctx, &[tc], None, None).await;
+        assert_eq!(results.len(), 1);
+        assert_eq!(results[0].result["msg"], "hello");
+    }
+
+    /// Batch-path fall-through: the react loop drives
+    /// the batch `execute`, so the remote-card dispatch must fall through on
+    /// a registry miss there too — same not-found error as the single-call
+    /// path, never silently swallowed.
+    #[tokio::test]
+    async fn execute_batch_remote_card_registry_miss_falls_through() {
+        Runner::global();
+        let mut mgr = BaseAbilityManager::new();
+        mgr.add_agent(AgentCard::new("a2a-test-remote-miss", "a2a-test-agent", ""));
+        let tc = ToolCall::new("tc3", "a2a-test-agent", "{}");
+        let ctx = AgentCallbackContext::new();
+        let results = AbilityManager::execute(&mgr, &ctx, &[tc], None, None).await;
+        assert_eq!(results.len(), 1);
+        let error = results[0]
+            .result
+            .get("error")
+            .and_then(|e| e.as_str())
+            .unwrap_or_default();
+        assert!(error.contains("not found"), "got: {error}");
+    }
+
+    #[tokio::test]
+    async fn ability_manager_execute_tool_not_found() {
+        // 全局工具注册表为显式初始化（不再随 Runner::global() 惰性创建），
+        // 本测试走全局兜底分支，须先初始化。
+        Runner::global();
+        let mgr = BaseAbilityManager::new();
+        let tc = ToolCall::new("tc1", "missing", "{}");
+        let ctx = AgentCallbackContext::new();
+        let results = AbilityManager::execute(&mgr, &ctx, &[tc], None, None).await;
+        assert_eq!(results.len(), 1);
+        assert!(results[0].result["error"].is_string());
+    }
+
+    /// Verify the global-registry fallback: a tool registered only in the
+    /// process-global `Runner::global()` (not in the per-agent
+    /// `tool_instances`) is still found by `execute` and invoked. This is the
+    /// path jiuwen_sa's `Runner.resource_mgr.add_tool(tool)` +
+    /// `agent.ability_manager.add(tool.card)` (metadata only) relies on.
+    #[tokio::test]
+    async fn ability_manager_execute_fallback_to_global_registry() {
+        // Unique name to avoid collisions with other tests sharing the global singleton.
+        let tool_name = "fallback_echo_test_unique";
+        let card = ToolCard::new("fb1", tool_name, "echo via global fallback");
+        let func = LocalFunction::new(card, |inputs| Ok(inputs));
+
+        // Register ONLY in the global registry (mimics Runner.resource_mgr.add_tool)
+        let mgr = Runner::global();
+        {
+            let mut guard = mgr.write().await;
+            guard.add_tool(std::sync::Arc::new(func), false);
+        }
+
+        // Per-agent AbilityManager has NO tool_instances entry for this name
+        // (mimics agent.ability_manager.add(tool.card) — metadata only).
+        let mut agent_mgr = BaseAbilityManager::new();
+        agent_mgr.add(ToolCard::new("fb1", tool_name, "registered metadata"));
+
+        let tc = ToolCall::new("tc1", tool_name, "{\"msg\": \"from_global\"}");
+        let ctx = AgentCallbackContext::new();
+        agent_mgr.allow_global_tools(false);
+        let denied =
+            AbilityManager::execute(&agent_mgr, &ctx, std::slice::from_ref(&tc), None, None).await;
+        assert!(
+            denied[0].result.get("error").is_some(),
+            "isolated manager must not resolve another session's tool"
+        );
+        agent_mgr.allow_global_tools(true);
+        let results = AbilityManager::execute(&agent_mgr, &ctx, &[tc], None, None).await;
+        assert_eq!(results.len(), 1);
+        // Fallback hit: result is the echoed inputs, NOT a "not found" error
+        assert_eq!(
+            results[0].result["msg"], "from_global",
+            "fallback should invoke the tool"
+        );
+    }
+
+    // -----------------------------------------------------------------------
+    // New Step-2 tests: multi-ability maps, parse_tool_args, execute_single.
+    // -----------------------------------------------------------------------
+
+    #[test]
+    fn add_ability_workflow_and_mcp_store_opaque_values() {
+        let mut mgr = BaseAbilityManager::new();
+        let wf = serde_json::json!({"id": "wf1", "name": "my_workflow"});
+        let mcp = serde_json::json!({"serverName": "github", "serverId": "gh1"});
+        let r1 = mgr.add_workflow(wf);
+        let r2 = mgr.add_mcp_server(mcp);
+        assert!(r1.added);
+        assert_eq!(r1.name, "my_workflow");
+        assert!(r2.added);
+        assert_eq!(r2.name, "github");
+        // get_ability round-trips the opaque values.
+        assert!(matches!(
+            mgr.get_ability("my_workflow"),
+            Some(Ability::Workflow(_))
+        ));
+        assert!(matches!(mgr.get_ability("github"), Some(Ability::Mcp(_))));
+    }
+
+    /// Sub-agent cards must surface in the LLM tool list: an
+    /// exposed remote capability invisible to `list_tool_info` can never be
+    /// selected — this is the base counterpart of the duplex inbox listing.
+    #[test]
+    fn list_tool_info_includes_agent_cards() {
+        let mut mgr = BaseAbilityManager::new();
+        mgr.add(ToolCard::new("t1", "local_tool", "a local tool"));
+        mgr.add_agent(AgentCard::new("a1", "remote-agent-x", "a remote capability"));
+        let infos = AbilityManager::list_tool_info(&mgr);
+        let names: Vec<&str> = infos.iter().map(|i| i.name.as_str()).collect();
+        assert!(names.contains(&"local_tool"), "local tool listed: {names:?}");
+        assert!(names.contains(&"remote-agent-x"), "agent card listed: {names:?}");
+    }
+
+    /// A same-name local tool shadows the agent card in the listing —
+    /// matching `get_ability`'s tools-first lookup and the dispatch
+    /// fall-through semantics.
+    #[test]
+    fn list_tool_info_same_name_local_tool_wins() {
+        let mut mgr = BaseAbilityManager::new();
+        mgr.add(ToolCard::new("x", "clash", "local"));
+        mgr.add_agent(AgentCard::new("a1", "clash", "remote"));
+        let infos = AbilityManager::list_tool_info(&mgr);
+        assert_eq!(infos.len(), 1, "same name listed once: {infos:?}");
+        assert_eq!(infos[0].description, "local");
+    }
+
+    #[test]
+    fn add_agent_card_round_trips() {
+        let mut mgr = BaseAbilityManager::new();
+        let card = AgentCard::new("a1", "sub_agent", "a sub-agent");
+        let r = mgr.add_agent(card);
+        assert!(r.added);
+        assert_eq!(r.name, "sub_agent");
+        assert!(matches!(
+            mgr.get_ability("sub_agent"),
+            Some(Ability::Agent(_))
+        ));
+    }
+
+    #[test]
+    fn remove_ability_across_all_maps() {
+        let mut mgr = BaseAbilityManager::new();
+        mgr.add(ToolCard::new("t1", "tool_a", ""));
+        mgr.add_workflow(serde_json::json!({"name": "wf_a"}));
+        mgr.add_agent(AgentCard::new("a1", "agent_a", ""));
+        mgr.add_mcp_server(serde_json::json!({"serverName": "mcp_a"}));
+
+        assert!(mgr.remove_ability("tool_a"));
+        assert!(mgr.remove_ability("wf_a"));
+        assert!(mgr.remove_ability("agent_a"));
+        assert!(mgr.remove_ability("mcp_a"));
+        assert!(!mgr.remove_ability("missing"));
+    }
+
+    #[test]
+    fn list_all_returns_every_kind() {
+        let mut mgr = BaseAbilityManager::new();
+        mgr.add(ToolCard::new("t1", "tool_a", ""));
+        mgr.add_workflow(serde_json::json!({"name": "wf_a"}));
+        mgr.add_agent(AgentCard::new("a1", "agent_a", ""));
+        mgr.add_mcp_server(serde_json::json!({"serverName": "mcp_a"}));
+        let all = mgr.list_all();
+        assert_eq!(all.len(), 4);
+        // At least one of each kind.
+        assert!(all.iter().any(|a| matches!(a, Ability::Tool(_))));
+        assert!(all.iter().any(|a| matches!(a, Ability::Workflow(_))));
+        assert!(all.iter().any(|a| matches!(a, Ability::Agent(_))));
+        assert!(all.iter().any(|a| matches!(a, Ability::Mcp(_))));
+    }
+
+    #[test]
+    fn parse_tool_args_handles_strict_json() {
+        let v = parse_tool_args(r#"{"a": 1, "b": "x"}"#);
+        assert_eq!(v["a"], 1);
+        assert_eq!(v["b"], "x");
+    }
+
+    #[test]
+    fn parse_tool_args_normalizes_python_literals() {
+        // Python-like: None/True/False + single quotes.
+        let v = parse_tool_args("{'a': None, 'b': True, 'c': False}");
+        assert_eq!(v["a"], serde_json::Value::Null);
+        assert_eq!(v["b"], true);
+        assert_eq!(v["c"], false);
+    }
+
+    #[test]
+    fn parse_tool_args_empty_returns_empty_object() {
+        let v = parse_tool_args("");
+        assert!(v.as_object().map(|m| m.is_empty()).unwrap_or(false));
+        let v = parse_tool_args("   ");
+        assert!(v.as_object().map(|m| m.is_empty()).unwrap_or(false));
+    }
+
+    #[test]
+    fn normalize_python_like_json_substitutes_literals() {
+        let n = normalize_python_like_json("{'a': None, 'b': True}");
+        assert_eq!(n, r#"{"a": null, "b": true}"#);
+    }
+
+    #[tokio::test]
+    async fn execute_single_tool_call_invokes_per_agent_instance() {
+        let mut mgr = BaseAbilityManager::new();
+        let card = ToolCard::new("echo", "echo", "returns input");
+        let func = LocalFunction::new(card, |inputs| Ok(inputs));
+        mgr.add_tool(std::sync::Arc::new(func));
+
+        let tc = ToolCall::new("tc1", "echo", r#"{"msg": "hi"}"#);
+        let entry = mgr.execute_single_tool_call(&tc, None, None).await.unwrap();
+        assert_eq!(entry.result["msg"], "hi");
+        assert_eq!(entry.tool_message.unwrap().tool_call_id, "tc1");
+    }
+
+    #[tokio::test]
+    async fn execute_single_tool_call_not_found_yields_ability_error() {
+        // 同上：先初始化全局注册表再走全局兜底分支。
+        Runner::global();
+        let mgr = BaseAbilityManager::new();
+        let tc = ToolCall::new("tc1", "nope", "{}");
+        let err = mgr
+            .execute_single_tool_call(&tc, None, None)
+            .await
+            .unwrap_err();
+        assert!(err.inner().message().contains("not found"));
+        // The error carries a ToolMessage with the matching tool_call_id.
+        assert_eq!(err.tool_message().tool_call_id, "tc1");
+    }
+
+    /// Remote-agent card dispatch fall-through: a
+    /// sub-agent card whose id is NOT in the remote-agent registry must fall
+    /// through to the tool resolution below and surface the same not-found
+    /// error — the dispatch branch never swallows a local-name miss.
+    #[tokio::test]
+    async fn execute_single_tool_call_remote_card_registry_miss_falls_through() {
+        Runner::global();
+        let mut mgr = BaseAbilityManager::new();
+        mgr.add_agent(AgentCard::new("a2a-test-remote-miss", "a2a-test-agent", ""));
+        let tc = ToolCall::new("tc2", "a2a-test-agent", "{}");
+        let err = mgr
+            .execute_single_tool_call(&tc, None, None)
+            .await
+            .unwrap_err();
+        assert!(err.inner().message().contains("not found"));
+        assert_eq!(err.tool_message().tool_call_id, "tc2");
+    }
+
+    /// `impl ToolRegistry` returns the per-agent instances from `get_tools`.
+    #[test]
+    fn tool_registry_get_tools_returns_per_agent_instances() {
+        let mut mgr = BaseAbilityManager::new();
+        let card = ToolCard::new("echo", "echo", "returns input");
+        let func = LocalFunction::new(card, |inputs| Ok(inputs));
+        mgr.add_tool(std::sync::Arc::new(func));
+        let tools = ToolRegistry::get_tools(&mgr);
+        assert!(tools.contains_key("echo"));
+    }
+
+    /// `impl ToolExecutor` deserializes a `Value` tool call and dispatches.
+    #[tokio::test]
+    async fn tool_executor_dispatches_value_tool_call() {
+        let mut mgr = BaseAbilityManager::new();
+        let card = ToolCard::new("echo", "echo", "returns input");
+        let func = LocalFunction::new(card, |inputs| Ok(inputs));
+        mgr.add_tool(std::sync::Arc::new(func));
+
+        // A minimal session-api stub (the execute path ignores the session).
+        struct NopSession;
+        impl SessionApi for NopSession {
+            fn get_session_id(&self) -> &str {
+                "nop"
+            }
+            fn get_state(&self, _key: &str) -> Option<serde_json::Value> {
+                None
+            }
+            fn update_state(
+                &self,
+                _state: &std::collections::HashMap<String, serde_json::Value>,
+            ) -> Result<(), BaseError> {
+                Ok(())
+            }
+        }
+        let tc = serde_json::json!({"id": "tc1", "name": "echo", "arguments": r#"{"msg": "v"}"#});
+        let result = ToolExecutor::execute(&mgr, tc, &NopSession).await.unwrap();
+        assert_eq!(result.result["msg"], "v");
+    }
+}

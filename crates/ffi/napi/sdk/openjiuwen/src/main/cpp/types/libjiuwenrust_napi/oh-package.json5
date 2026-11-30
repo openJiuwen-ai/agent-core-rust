@@ -1,0 +1,6 @@
+{
+  "name": "libjiuwenrust_napi.so",
+  "types": "./index.d.ts",
+  "version": "1.0.0",
+  "description": "openjiuwen-agent-core Native SDK — JavaScript bindings for openjiuwen-core exposed as a HarmonyOS NAPI module."
+}

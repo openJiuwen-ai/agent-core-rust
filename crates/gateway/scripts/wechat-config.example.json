@@ -1,0 +1,6 @@
+{
+  "MODEL_API_BASE": "https://your-model-provider/v1",
+  "MODEL_NAME": "your-tool-capable-model",
+  "MODEL_API_KEY": "fill-locally",
+  "channels": { "wechat": { "enabled": true } }
+}

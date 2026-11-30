@@ -1,0 +1,8 @@
+{
+  "plugins": {
+    "context_engine": "other",
+    "tool_search": "jiuwen",
+    "memory": "jiuwen_memory"
+  }
+}
+

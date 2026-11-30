@@ -1,0 +1,444 @@
+[package]
+name = "openjiuwen-core"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+description = "Rust rewrite of openjiuwen.core — agent framework for embedded and high-performance platforms"
+# 发布元数据。本 crate 是**外部 Rust 应用的集成面**（`cargo add openjiuwen-core`），
+# 随 crate 走的 README / LICENSE 各有一份放在本目录内——`cargo package` 只收录
+# 包目录下的文件，指向仓库根的同名文件不会被打进 .crate。
+readme = "README.md"
+repository = "https://gitcode.com/hupii/jiuwen-core"
+homepage = "https://gitcode.com/hupii/jiuwen-core"
+# 有意不写 documentation：留空时 crates.io 会自动链到 docs.rs/openjiuwen-core，
+# 写死反而在私有 registry 场景下变成死链。
+keywords = ["agent", "llm", "workflow", "a2a", "mcp"]
+categories = ["asynchronous", "development-tools", "api-bindings", "network-programming"]
+
+# docs.rs 默认以 --all-features 构建，会把六个 max_level_* 全部开启——feature
+# 统一后最啰嗦的 trace 胜出，编译期封顶失效（见下方 [features] 注释）。这里钉死
+# 一个级别，让文档构建走与生产一致的口径。
+[package.metadata.docs.rs]
+no-default-features = true
+features = ["max_level_off"]
+
+[dependencies]
+serde = { workspace = true }
+serde_json = { workspace = true }
+tokio = { workspace = true }
+# CancellationToken —— pregel 节点任务的协作式取消（见 workspace 表注释）。
+tokio-util = { workspace = true }
+# 0.12 线：**随 `net-http` 共享刀 optional 化（2026-11-26 AAR 瘦身）**——
+# 全 crate 真实使用点 19 文件，其中 17 个在带 `net-http` 的刀门控模块内
+# （models 三 provider / tools rest+mcp / store-net 两后端 / memory external+lite
+# / skills / workflow）；恒在底座唯二触点（`common/security` 的 3 个
+# ClientBuilder 函数、`a2a/client/discovery` 的 well-known 解析器）按
+# `net-http` / `a2a_remote` 门控。纯快链路窄面（如 memory AAR 两刀）出图，
+# 省约 900KB .text（reqwest+hyper+rustls+ring 栈）。
+reqwest = { workspace = true, optional = true }
+# 0.13, alias — only extension::a2a::http uses it (SDK-facing client). See the
+# workspace manifest for why the two versions coexist.
+# **随 `a2a_client` / `tools-mcp` 两刀 optional 化（P7b）**：全 crate 真实使用点恰
+# 两处——`a2a/client/http/a2a_http_clients.rs`（随 `a2a_client`）与
+# `tools/mcp/client/mcp_transport_http_client_support.rs`（随 `tools-mcp`）；
+# 两刀皆不带 `reqwest-sdk` 的档位（L0）即出图。两版本互不干扰
+# （§4.6 v4 更正 / 修订十二）。
+reqwest-sdk = { workspace = true, optional = true }
+uuid = { workspace = true }
+indexmap = { workspace = true }
+thiserror = { workspace = true }
+anyhow = { workspace = true }
+futures = { workspace = true }
+tokio-stream = { workspace = true }
+async-trait = { workspace = true }
+async-stream = { workspace = true }
+log = { workspace = true }
+env_logger = { workspace = true }
+# rmcp: the MCP client SDK. **随 `tools-mcp` 刀 optional 化（§3.2 tools 组）**。
+# 全 crate 真实使用点只有 `tools/mcp/**`（随本刀整块出图）+ 一个 duplexagent 文件
+# （`async_tasks/progress/mcp_async_task_poll_failures.rs:8` 的 `rmcp::ServiceError`，
+# 而 `duplex_agent` 的声明式闭包已含 `tools-mcp`，恒同进同出）——实测 2026-10-13。
+# 单刀 rlib 20.6M，是本方案体积口径最大的一刀；L0（`tools{core,local}`）出图。
+rmcp = { workspace = true, optional = true }
+a2a-lf = { workspace = true }
+# a2a-client-lf: the LF wire client SDK. **随 `a2a_client` 刀 optional 化（P7b）**：
+# 它的传递闭包是本方案最大的一笔间接依赖——`a2a-client-lf → a2a-pb → tonic →
+# axum`（+ `prost`/`pbjson`/`h2`/`rustls`/`aws-lc` 栈）。P7a 时它仍是**非 optional**
+# ⇒ 上述整条链**每个 feature 状态都在图里（含空集）**（修订二十六实测）。本刀把它
+# 挂上 `a2a_client`，L0 侧整条链出图；**L1 保留 `a2a_client`（修订四）⇒ 这笔是 L1
+# 的永久成本**（§5.4）。
+a2a-client-lf = { workspace = true, optional = true }
+# a2a-server-lf: the LF wire server. **随 `a2a_server` 刀 optional 化（P7a）**：
+# 全 crate 真实使用点只有 `a2a/server/**`（随本刀整块出图）+ `a2a/mod.rs` 的文档链接。
+# rlib 2.7M。
+a2a-server-lf = { workspace = true, optional = true }
+# a2a-pb 提供 protojson_conv，供 A2A JSON-RPC 请求和响应载荷转换使用。
+# 该版本须与 workspace 中的 a2a-client-lf、a2a-server-lf、a2a-lf 保持同组精确钉版。
+# **随 `a2a_server` 刀 optional 化（P7a）**：唯一使用点
+# `a2a/server/transport/json_rpc_transport_wrapper.rs`。
+a2a-pb = { version = "=0.3.0", optional = true }
+# axum: the HTTP framework `a2a-server-lf` serves through; core 自身只在
+# `a2a/server/{lf_axum_server,transport/json_rpc_transport_wrapper}.rs` 直接命名它。
+# **随 `a2a_server` 刀 optional 化（P7a）**（rlib 6.1M，本刀体积主项）。
+axum = { workspace = true, optional = true }
+flate2 = { workspace = true }
+serde_yaml = { workspace = true }
+url = { workspace = true }
+urlencoding = { workspace = true }
+# redis: Rust RedisA2aTaskStore backend (cross-pod task resume). Implements
+# a2a_server::TaskStore over a minimal RedisBackend trait — real impl uses
+# the redis crate, tests use an in-memory HashMap backend (CI needs no redis).
+# **随 `store-redis` 刀 optional 化（§3.2 store 组，P6）**：`redis` crate 全
+# crate 只有**两个**真实落点——`store/kv/real_redis_backend.rs` 与
+# `a2a/server/tasks/redis_a2a_task_store.rs`，两者同行门控；前者是面/后端的
+# 后端（`store-redis`），后者由 `a2a_server` 的闭包带 `store-redis` 覆盖。
+# rlib 21M（§3.4：L0 相对 full 的省项之一）。
+redis = { workspace = true, optional = true }
+# chrono: DateTime for A2A Task.status.timestamp (mirrors the a2a crate's own
+# use). Used by task_store tests to exercise the sort-by-timestamp path.
+chrono = { workspace = true }
+# regex: 历史上为 JsonOutputParser / MarkdownOutputParser 引入——两者已改
+# 字面量扫描，该理由失效。真实消费者 = duplexagent 的 XML 对齐/闭合
+# （duplex_core 刀）、memory-graph 的 LLM 响应解析、memory-lite 的分词与
+# 日记文件名判定、workflow 的意图识别与占位符替换——全部在各自刀内，
+# 随刀 optional 化（2026-11-26 AAR 瘦身：regex 从窄面出图；fastpath 词典
+# 匹配与 session/context 底座已先行改手写扫描器）。
+regex = { version = "1", optional = true }
+# base64: DashScope speech audio_data 编码（历史注释同上，保留直接声明）。
+base64 = "0.22"
+# rusqlite: SQLite KV store backend for the persistence checkpointer
+# (session/checkpointer). `bundled` libsqlite3-sys is compiled in via the
+# workspace dep so the host needs no system libsqlite3.
+# **随 `store-sqlite` 刀 optional 化（§4.4 修订七）**：L0 的 128MB 预算要求
+# 把 `libsqlite3_sys` 整块移出依赖图。生产落点六处（另有 `memory-lite` 一处，
+# 见 memory 组）——`store/kv/sqlite.rs`、`store/db/sqlite.rs`、
+# `store/checkpoint/persistence.rs` 的 sqlite tier、`react_agent/runtime/store.rs`
+# 的 `SqliteSessionStore`（已拆 `store_sqlite.rs`），合作启用本刀。
+rusqlite = { workspace = true, optional = true }
+# notify / fs2: the two local facilities of the lite memory engine
+# (memory/lite/manager.rs, D12) — a file watcher for `sync.watch` and an
+# advisory file lock for the cross-process rebuild. See the workspace manifest.
+notify = { workspace = true }
+fs2 = { workspace = true }
+# aes-gcm: AesStorageCodec — the long-term memory engine's AES-256-GCM storage
+# codec (memory/long_term/codec/, decision D9). Pure-Rust RustCrypto, no native
+# dependency; the default `getrandom` feature supplies the nonce RNG. Upstream
+# uses pycryptodome behind `CryptUtils.get_crypt("aes_gcm")`; the port calls the
+# primitive directly (D9: no injected trait, this is real local crypto).
+aes-gcm = "0.10"
+# libloading: dynamic plugin loading (plugin external cdylib path).
+# libloading: 只被 `plugin/` 的 `plugin_mgr` 用（external.rs / instance.rs /
+# manager.rs / error.rs）⇒ 随 `plugin` 刀 optional 化（§3.1 plugin 行）。
+libloading = { version = "0.8", optional = true }
+# pest / pest_derive: the ExpressionCondition dialect grammar
+# (workflow/components/condition/expression.pest) — design D8, replacing
+# Python's ast pipeline. Keep the runtime and derive on the same reviewed
+# version: a "2.8" requirement also permits Cargo to select 2.9 or later.
+# **随 `workflow` 刀 optional 化（§3.2/§6 P6）**：pest 在 crate 内只有**一个**
+# 消费点——`workflow/components/condition/expression.rs`（`#[derive(Parser)]` +
+# `pair::Pair`），随 `workflow` 整模块出图。rlib 12.2M（§3.4）。`pest_derive` 的
+# build-dep 链（`pest_meta`/`pest_generator`）会带来一份 host 侧 pest 单元——那是
+# `pest_derive` 的固有行为、删不掉（§2.3 注），本刀只保证 L0/L1 不编它。
+pest = { version = "=2.8.6", optional = true }
+pest_derive = { version = "=2.8.6", optional = true }
+
+[dev-dependencies]
+# serial_test: tests that mutate global singletons (RemoteClientFactory /
+# MessageQueueFactory Pulsar registry / DistributedRunner static holder) must
+# not run concurrently with each other. `#[serial]` gates them.
+serial_test = "=2.0.0"
+# tokio(test-util): #[tokio::test(start_paused = true)] 虚拟时钟 —— dreaming
+# orchestrator 的循环测试用虚拟时间替代墙钟等待，确定性且瞬时（features 并集
+# 仅作用于本 crate 的测试构建，生产产物不含 test-util）。
+tokio = { workspace = true, features = ["test-util"] }
+
+[features]
+# Compile-time log-level ceiling. The `log` crate strips any macro above the
+# selected level at compile time (zero cost). Pick the MOST verbose level you
+# want compiled in; the runtime level (env_logger, see src/logging.rs) can only
+# suppress further, never exceed this ceiling.
+#
+# Default = debug (development). Quieter release build:
+#   cargo build --no-default-features --features max_level_info   (or warn/error/off)
+# Runtime override (default debug):  RUST_LOG=info | warn | error | off | trace
+#
+# ── 默认档（P8 定稿，§8-4）：`default = ["max_level_debug", "full"]` ─────────
+# **兼容优先**：`cargo add openjiuwen-core` / 不带参数 `cargo build|check|test` 的行为
+# 与切分前**完全一致**（全量模块面 + debug 日志上限）。
+#
+# P2–P4 期间 `default` 曾另列五条**临时项**（`duplex`/`duplex_agent`、`store-sqlite`、
+# `tools-local`、`tools-rest`、`models`），每条的理由同一个：**刀刚落时没有别的闭包带
+# 这些面，不列则默认档的库构建相对今天静默缩水**（见 P2/P3/P4 各行注）。P8 起 `full`
+# 是**全部模块刀**（bundle 段），五条面**全在其传递闭包里**，临时项**已全部删除**：
+#   `duplex_agent` / `models` ← `full` 直列；
+#   `store-sqlite` ← `full → store`；`tools-local` / `tools-rest` ← `full → tools`
+#   （`tools-mcp` 另经 `duplex_agent` 的声明式闭包带入）。
+# **判据机器可验**：`full` 的传递闭包 == 除六个 `max_level_*` 外的**全部** feature
+# （`scripts/ci/feature-matrix.sh` 的 `full` 覆盖断言；P8 落，§7.2）。
+#
+# ⚠ 日志轴另说：`max_level_*` 与切刀正交（六项互斥、**不入 `full`**，否则 docs.rs 的
+# `--all-features` 与 `full` 都会撞 `log` 的 `compile_error!`），故 `default` 仍显式带
+# `max_level_debug`。quiet release 的老配方（`--no-default-features --features
+# max_level_info`）**语义不变**——它关掉的本来就是全部模块面、只留日志轴。
+#
+# ⚠ **注**：原先 dev-dependency `jiuwen_ctx` 钉 `features = ["full"]`，resolver 2 会把
+# 这个 demand 并进测试构建，使 `cargo test` 恒为全量。该 crate 已删除，这条抬升不再发生。
+# 刀矩阵验证仍以 `cargo check --lib` / `cargo tree` 为准。历史上因此留下的结论：
+#   ① `default` 是为**默认档库构建 + 下游 `cargo add`** 而列，不是为测试；
+#   ② 刀矩阵验证**一律用 `cargo check --lib` / `cargo tree`**，`--tests` 不作数；
+#   ③ P2 在 10 个文件上加的 `#[cfg(all(test, feature = "store-sqlite"))]` 因此是**冗余但
+#      无害**的防御（真跑不到关刀态），P8 后**仍保留**（改 `default` 不改这条口径）。
+default = ["max_level_debug", "full"]
+# ═════════════════════════════════════════════════════════════════════════════
+# 两级 feature 体系（《jiuwen-core-feature切分-方案与计划》§3；P0 底座定调，§6）
+#
+# **P0 只落名字与骨架：那批新增的刀当时全是空的 `= [...]`，零 `#[cfg]`、零 optional
+# 化、零源码改动。** 逐刀真门控从 P1 起按 §6 的表分批落（每批自带编译验证）；
+# `default` 到 P8 才改写为 `full`（§8-4）。**进度**：P1–P4 已落（plugin / store /
+# tools / models 各组），**P5 已落**（`duplex_agent` 收口并改名 +
+# 其整模块门控、runner 的 team 面随 `multi_agent`、a2a/server 宿主执行器一簇随
+# `a2a_server`）——两件旧事随之关单：① 旧名 `duplex` 全 crate 不复存在（§3.1 注③）；
+# ② `--no-default-features --features l0|l1` 自 P0 起的 7 处 E0599 已知红已消。
+# **P6 已落**（`workflow`+折进的 `graph` 整模块门控、memory 五把引擎刀、
+# `store-redis`/`store-net` 两个后端刀；`pest`/`pest_derive`/`redis` 三处 optional 化）
+# ——l0 的依赖图得 `pest` ×4 与 `redis` 出图。
+# **P7a 已落**（`a2a/mod.rs` 的 `pub mod server;` 整块随本刀 + 该面 18 条根别名同刀
+# 门控；`a2a-server-lf`/`axum`/`a2a-pb` 三处 optional 化）——`a2a-server-lf`（2.67 MiB
+# rlib）出 L0/L1 图；**`axum`（6.15 MiB）/`a2a-pb`（6.0 MiB）未出图**：其父链条是
+# `a2a-client-lf → a2a-pb → tonic → axum`，而 `a2a-client-lf` 至今是**非 optional**
+# 依赖 ⇒ 这两个（连同 tonic）**每个 feature 状态都在图里（含空集）**，要等 **P7b** 把
+# `a2a-client-lf` 挂上 `a2a_client` 刀才出 L0 的图（L1 保留 `a2a_client`，故 L1 永久
+# 承担这笔）。
+# **P7b 已落**（`a2a-client-lf`/`reqwest-sdk` 两处 optional 化 ⇒ `a2a_client` 刀有了
+# 实体；`a2a/client` 三个 SDK 叶子模块 + `LfA2aClient`/`build_client` 同刀门控；
+# `remote_agent_access` 按面拆——`remoteclient` 模块 `any(runner, duplex_agent)`、
+# 其 A2A 半边随 `duplex_agent`、MQ 半边随 `runner`（连带
+# `runner/server_adapter` 与 `remote_agent_access::dmq` 同刀——见 `runner` 段））——`axum`/`a2a-pb`/`tonic`/
+# `prost`/`h2`/`a2a-client-lf`/`reqwest 0.13` 整条链**出 L0 的图**（P7a 未兑现的
+# 那一半同时兑现）。下一个是 P8（`default = ["full"]` + FFI/插件显式档位 + CI 矩阵 + 体积门禁）。
+#
+# 三层结构（§3.1 / §3.2 / §3.4）：
+#   ① 一级刀（模块刀）——档位可见，见「一级刀」段；
+#   ② 二级刀（provider / 后端粒度）——只被一级刀与 bundle 引用，不直接面向用户，
+#      见「二级刀」段；
+#   ③ bundle——设备画像 `l0`/`l1`/`l2` + 全量 `full`，见段末。
+# 底座（`common` / `sys_operation` / 各 `*-core` 面）**没有独立专名、恒在**，
+# 故不在此声明（§3.1 注②）。`graph` 同样不声明——它折进 `workflow` 的闭包
+# （§3.1 表内唯一「消费方只 1 刀」的折叠案例）。
+#
+# 与今天的行为关系：**P8 已把 `default` 定稿为 `["max_level_debug", "full"]`**
+# （§8-4；P2–P4 期间那五条临时项已删，理由见该行注释）⇒ 默认档语义与切分前**逐面一致**
+# （全量模块面 + debug 日志上限）。`full` 不含 `max_level_*`，故日志轴单独列。
+# `duplex_agent` 的**改名与整刀已随 P5 落地**（§3.1 注③）：旧名 `duplex` 全 crate
+# 不复存在；`pub mod duplexagent;` 与 runner 的 team 面连同门控。
+# ═════════════════════════════════════════════════════════════════════════════
+
+# ── 一级刀：切片 = 同名源码目录（§3.1 表） ───────────────────────────────────
+# 「= [二级并集]」直接表达 §3.1 表头的「= `models-core` + 全部 provider 刀」。
+# 跨刀的闭包只落 §3.1 表里**不成环**的边；成环的成对边（`controller ↔
+# agent_base`，架构文档“明确允许的例外”登记的类型边）与聚合入口 `runner` 的「第 2–4 层」
+# 闭包**都不在此声明**——它们须与各自的 `#[cfg]` 同批落（P5/P7），否则等于先用
+# 名字把未来的环写死。`tools::mcp` 一类的面依赖按其二级刀名落（`tools-mcp`）。
+models = ["models-core", "models-openai", "models-dashscope", "models-inference-affinity", "models-custom"]
+tools = ["tools-core", "tools-local", "tools-mcp", "tools-rest"]
+store = ["store-core", "store-inmemory", "store-sqlite", "store-redis", "store-net"]
+memory = ["memory-core", "memory-longterm", "memory-graph", "memory-lite", "memory-external", "memory-external-openjiuwen", "memory-dreaming"]
+# plugin：保留不删（架构边界见 `docs/architecture/ARCHITECTURE.zh.md`）。旧记录称其「零消费方」，**2026-10-13 实测更正**：
+# 唯一消费方是 `memory/external/plugin_provider.rs`（`feat/external-memory-plugin`
+# 合并后新增，先前的依赖记录尚未反映）。该文件随本刀门控——插件的
+# 语义就是「宿主能加载动态库」，没有 plugin 的档位不该有插件型 memory provider。
+plugin = ["dep:libloading"]
+# net-http：**出站 HTTP(S) 客户端基座**（reqwest 0.12 + rustls）。共享刀
+# （「隐含刀」模式：消费方 ≥2 ⇒ 给名收敛 any(feature)，见 §3.1 注④）——
+# 十个刀的源码真实使用 reqwest：models-openai / models-inference-affinity /
+# tools-rest / tools-mcp / store-net / memory-external / memory-lite / skills /
+# workflow / a2a_remote（它们各自模块内的使用文件随刀编译，无需逐文件 cfg；
+# models-dashscope 经 models-openai 传递）。恒在底座唯二触点：
+# `common/security` 的 3 个 ClientBuilder 函数（本刀门控）与
+# `a2a/client/discovery` 的 well-known 解析器（折叠进 a2a_remote，同
+# graph 折叠进 workflow 的先例）。`full` 闭包经 models-openai 覆盖；
+# L0 经 models-openai 带入（L0 的 models-openai 走 HTTPS，行为与
+# optional 化前的「无条件依赖」一致）。
+# **单独选中本刀合法**（security 函数与测试可独立编译）。
+net-http = ["dep:reqwest"]
+session = []
+# context 的闭包（§3.1）里 `session` 之外的项都在底座（`store::checkpoint` 面、
+# `sys_operation`、`tools`/`models` 的 `*-core`）⇒ 只需显式带 `session`。
+context = ["session"]
+# skills：第 1 层知识/资产面（`src/skills/`，`SKILL.md` 注册表 + GitHub 拉取 +
+# 提示词文本）。一级刀，无二级刀。GitHub 拉取（`remote_skill_util.rs`）走
+# reqwest ⇒ 带 `net-http`；不进 L0/L1；由 `full` 带入，因此只在 L2
+# （`l2 = ["full"]`）与默认档启用。
+# `react_agent` / `multi_agent` 不闭包本刀：关刀时 `BaseAgent` 的注册方法、
+# ReAct 的 `SkillUtil` 字段和 supervisor 转发一并出图。
+skills = ["net-http"]
+# workflow 的 `graph` 是折叠（无名字，随本刀 cfg）；`react_agent` 一项按 §3 的
+# **组件级豁免**只对 `workflow/components/` 成立（P6 已复核：实测 `crate::workflow`
+# 内对 `react_agent` / `agent_base` 的命名全在 `components/` 下，engine / 门面 / base / config
+# 零命名 —— 断言八同口径）。`pest`/`pest_derive` 随本刀 optional（唯一消费点
+# `components/condition/expression.rs`）；`dep:regex` 同理（llm 组件的意图
+# 识别与占位符替换，见 dependencies 段 regex 注释）；`net-http` 为
+# `components/tool/http/http_request_component.rs` 的 HTTP 调用。
+workflow = ["react_agent", "dep:pest", "dep:pest_derive", "dep:regex", "net-http"]
+# 独立 ReAct 只带入执行和资源管理基础能力；Controller 适配器需另开 controller。
+react_agent = ["operator", "global_resource_registry"]
+controller_agent = ["controller"]
+# duplex_core（2026-11-09 拆出）：duplex 的**本地核心面**——`DuplexReActAgent`、
+# controller、duplex turns、本地 delegation 与进程内 P2P。本刀**不含 MCP 与远程 A2A**，
+# 供 JNI `cockipt_device_no_mcp` 档在只用 local_function 的前提下获得 duplex 能力。
+# `dep:regex`：duplexagent 的 XML 对齐/闭合/进度解析用 regex（见 dependencies
+# 段 regex 注释）。
+duplex_core = ["react_agent", "controller", "dep:regex"]
+# duplex_local（2026-11-05 拆出）：duplex 的**本地执行面** = `duplex_core` + MCP。
+# 本刀不含远程 A2A 委托；供 JNI `cockipt_device` 档在无 `a2a_client` 的前提下获得
+# duplex + MCP 能力。
+duplex_local = ["duplex_core", "tools-mcp"]
+# duplex_agent（P5 起为**整刀**；旧名 `duplex` 已删，§3.1 注③）。
+# 本刀门控：`lib.rs` 的 `pub mod duplexagent;`（P5 落，此前是**半刀**——E 批
+# 2026-10-10 只落了下面这一处 cfg，`duplexagent/` 整模块未门控，故 P0 之后
+# L0/L1 仍报 7 个 E0599，P5 一并收口）；provider 侧
+# `agent_base/rail/agent_ref.rs` 里 `AgentRef::as_duplex_host_agent` 的**定义**
+# （E 批落）与其在 `duplexagent/` 内的 9 个调用点（随整模块门控，无需各自 cfg）；
+# `a2a/server` 侧 4 个直连 `crate::duplexagent` 的文件（随 `a2a_server` 闭包）。
+# 2026-11-05 起 = `duplex_local`（本地面）+ `a2a_remote`（远程 A2A 半边）；
+# `a2a_client` 仍由 `a2a_remote` 硬闭包带入。`tools-mcp` 随 `duplex_local`。
+duplex_agent = ["duplex_local", "a2a_remote"]
+# a2a_remote（2026-10-28 拆出）：`remote_agent_access::remoteclient` 的 **A2A 半边**
+# 源码面（attach / card_adapter / photo_attachment / remote_agent_registry /
+# streaming_remote_agent / a2a_capable_remote_agent + 门面），加上
+# `single_agent/ability.rs` 的 `Ability::Agent` 远端派发分支。
+# 消费方（§2 规则二，2026-10-28 扩展）：`duplex_agent`（闭包透传）与
+# `react_agent` 组合场景（`--features react_agent,a2a_remote`，架构评审结论
+# §7.3 先行）。硬闭包 `a2a_client`：A2A 半边源码直接消费 `LfA2aClient`（SDK）。
+# `net-http`：attach 的 well-known 卡片拉取经 `a2a/client/discovery`（恒在
+# 模块内唯二的 reqwest 触点之一，消费方只 1 刀 ⇒ 折叠进本刀）。
+a2a_remote = ["a2a_client", "net-http"]
+# runner 是聚合入口，**逐段 cfg**（§4.1/§4.2/§3.1）：team 面
+# （`runner/resource.rs`、`runner/runner.rs` 的 `BaseTeam`/`TeamRuntime` 一族）随
+# `multi_agent`（P5 落）；mcp 面随 `tools-mcp`（P3 已落）；mq 面按 §8-12 随 `runner` 自持
+# **（P7b 落：`runner/server_adapter` 整块 + `remote_agent_access::dmq` +
+# `remoteclient::mq_remote_client` 三处同刀门控——`dmq` 的唯一生产消费方就在
+# `server_adapter` 内，故两者必须同门控，否则关 `runner` 的档不编译）。**
+# **闭包留空**：`runner` 模块本身与其 A/B 类端口消费（`global_resource_registry` /
+# `multi_agent_bridge`）都还没门控——两端口文件只依赖 `common` + `session`（恒在），
+# 出图收益为零，故 P5 不动它们（待 P7/P8 收 `runner`/`session` 时一并处理）。
+runner = []
+# a2a_server 的 agent executor 本就是**跑 duplex 宿主 agent** 的执行器
+# （`openjiuwen_a2a_agent_executor{,_mapper,_settle}.rs` / `runner_a2a_agent_handler.rs`
+# 直连 `crate::duplexagent`）⇒ 声明式闭包带 `duplex_agent`，判据同
+# `duplex_agent ⇒ a2a_client`：**非叶子、且没有任何档位是"有 server 无 duplex_agent"**
+# （§4.6 —— L0/L1 两者皆无、L2/`full` 两者皆有）。P7a 只管 axum/a2a-server-lf 出图。
+# `store-redis` 一并带上：`RedisA2aTaskStore`（`a2a/server/tasks/`）是 `redis`
+# crate 在 `a2a` 内的唯一落点，属服务端托管能力的一部分（P6 落）。
+# **P7a 落**：本刀另带三个 `dep:`——`a2a-server-lf`（wire server）+ `axum`（其 HTTP
+# 框架，本刀体积主项 6.1M）+ `a2a-pb`（protojson 转换，唯一使用点
+# `a2a/server/transport/json_rpc_transport_wrapper.rs`）。三者在 crate 内的使用点
+# **全部落在 `a2a/server/**`**，故随 `pub mod server;` 整块出图（L0/L1 皆无。
+# `a2a-lf` / `a2a-client-lf` **不在此刀**：前者被 `a2a/common` 用（L0 恒在），后者
+# 属 P7b 的 `a2a_client` 刀）。
+a2a_server = ["duplex_agent", "controller_agent", "store-redis", "dep:a2a-server-lf", "dep:axum", "dep:a2a-pb"]
+# a2a_client：**LF SDK 客户端面**（P7b 落）。两个 `dep:` 即本刀的全部内容——
+# `a2a-client-lf`（wire client SDK）+ `reqwest-sdk`（0.13，其 HTTP 客户端）；
+# 源码侧同刀门控 `a2a/client/{a2a_remote_client,http,jiuwen_a2a_remote_client_factory}.rs`
+# 三模块 + `client/mod.rs` 的 `LfA2aClient` / `build_client`（唯一 SDK 落点）。
+# **不带 `remote_agent_access` 任何部分**（§8-12：MQ 半边随 `runner`、A2A 半边随
+# `duplex_agent`；`LfA2aClient` 的三个消费方分属这两刀 ⇒ 无档位是"有 `a2a_client`
+# 无二者之一"），故本刀**无源码消费方**，纯依赖面落点。
+# L0 不含（`l0` 的闭包表）；L1/L2/`full` 含。`duplex_agent` 的闭包硬带它（§4.6：
+# 3 个 Java 镜像文件非叶子）。
+a2a_client = ["dep:a2a-client-lf", "dep:reqwest-sdk"]
+multi_agent = ["react_agent", "multi_agent_bridge", "global_resource_registry"]
+# ── 隐含刀：有名、可单独选中，但不进任何档位的用户可见清单（§3.1 注④） ──────
+# 判据是**消费方计数**：1 个消费方 ⇒ 折叠（如 `graph` 进 `workflow`）；≥2 个 ⇒
+# 给名，把 N 元 `any(feature = ...)` 收敛成一个符号、一处定义。这些名字只出现在
+# 各消费方刀的 `= [...]` 里。三把（`operator`/`global_resource_registry`/
+# `multi_agent_bridge`）在门面收窄后已是 `pub(crate) mod`，做刀不改变对外面。
+# controller 只门控 base / controller_access / modules 及其公开导出；
+# task / schema / config 恒在，保留 agent_base::AgentResult 等共享数据契约。
+controller = []
+operator = []
+global_resource_registry = []
+multi_agent_bridge = []
+
+# ── 二级刀：四组，组内依赖按 §3.3 第 2 条「只准同模块内单向」写死 ─────────────
+# models 组（§3.2；前置重构已落——`client.rs` 拆「面 + `openai_client.rs`」）
+# 面（`client.rs` + `model_call_id_build_request_params.rs` + 注册器）＝ `models-core`，
+# 恒在；四个 provider 各随一刀。`models-openai` 是本组体量主项（`OpenAIModelClient`
+# 整块 + 它的 HTTP 错误分类助手）。
+models-core = []
+# 命名注意：注册名 `"DashScope"`（文本 chat）随 `models-openai`；`models-dashscope`
+# 只管多模态客户端 🡒 `DashScopeMultimodalFactory`。`net-http`：openai_client /
+# inference_affinity_client 的 HTTP 调用（dashscope 经 openai 传递）。
+models-openai = ["models-core", "net-http"]
+models-dashscope = ["models-core", "models-openai"]  # chat 委托 OpenAIModelClient
+models-inference-affinity = ["models-core", "net-http"]
+models-custom = ["models-core"]
+# tools 组（§3.2；§4.3 的钩子拆分已落——`Tool` 的两个 mcp 钩子随 `tools-mcp` 门控）
+# 注：`tools-skill` 不建。技能是一级刀 `skills`（无二级刀），源码在 `src/skills/`，
+#     没有 `Tool::invoke`，不是本组的执行面。
+tools-core = []
+# tools-local：`tools/function.rs`（`LocalFunction`）。六处 crate 内单元测试构造它，
+# 故并入 `default`（见上）。
+tools-local = ["tools-core"]
+# tools-mcp：`tools/mcp/**` 整块 + `tools.rs` 的 mcp 门面项 + `Tool` 的两个 mcp 钩子
+# （§4.3 走方案②）+ `runner/resource.rs` 的 MCP 注册面（§4.2）。`rmcp` 随本刀。
+# `reqwest-sdk`（0.13）同带（P7b）：`tools/mcp/client/mcp_transport_http_client_support.rs`
+# 是它在 crate 内的第二个落点（另一个随 `a2a_client`）。`net-http`：mcp 的
+# openapi/streamable 客户端与 0.12 的动态认证定制器。
+tools-mcp = ["tools-core", "dep:rmcp", "dep:reqwest-sdk", "net-http"]
+# tools-rest：`tools/service_api/**`（RestfulApi / RestfulApiCard / parser）。crate 内
+# 零生产消费方，`Tool::is_restful_api` 这个 bool 开关留在 `tools-core`。
+# `net-http`：`restful_api.rs` 的 HTTP 调用。
+tools-rest = ["tools-core", "net-http"]
+# store 组（§3.2 双轴：面 × 后端）
+store-core = []
+store-inmemory = ["store-core"]
+store-sqlite = ["store-core", "dep:rusqlite"]
+# store-redis：`store/kv/{jedis_standalone_redis_client, real_redis_backend,
+# redis_client_factory, redis_kv_text_util, redis_store}.rs` 五文件 + `redis`
+# crate（§3.2；P6 落）。`kv/client.rs` 的三个 trait/错误型**不在此刀**——它们是
+# `store-core` 的面（`InProcessRedisClient` 与 `StoreError` 转换都用）。
+store-redis = ["store-core", "dep:redis"]
+# store-net：两个 HTTP 型后端（`embedding/openai_compatible.rs`、
+# `reranker/http.rs`，§3.2；P6 落）。`net-http`：两后端的 HTTP 客户端
+# （reqwest 原「L0 恒在」口径已随 net-http 刀改写，见 net-http 行注释）。
+store-net = ["store-core", "net-http"]
+# memory 组（§3.2；组内依赖是 §3.3 的样例边）
+memory-core = []
+memory-longterm = ["memory-core"]
+# `dep:regex`：extraction 的代码块/PR pattern 与 ISO 日期解析用 regex。
+memory-graph = ["memory-core", "dep:regex"]
+# memory-lite 另带 `dep:rusqlite`：`lite/manager.rs` 是 rusqlite 的**独立**生产
+# 落点（自建 sqlite 索引，不经 `store` 面）。不带它则本刀单独选中时缺 rusqlite。
+# `dep:regex`：lite 的 `\w+` 分词与日记文件名判定；`net-http`：lite 的
+# `embeddings.rs`（HTTP embedding 通道）。
+memory-lite = ["memory-core", "memory-longterm", "dep:rusqlite", "dep:regex", "net-http"]  # coding_memory_tool_ops.rs:66 真取 long_term
+# `net-http`：`mem0_client.rs` / `http_provider.rs` 的 HTTP 客户端。
+memory-external = ["memory-core", "net-http"]
+memory-external-openjiuwen = ["memory-external", "memory-longterm"]
+memory-dreaming = ["memory-core"]
+
+# ── bundle：设备画像三档 + 全量（§3.4） ──────────────────────────────────────
+# 构建形态固定：cargo build -p openjiuwen-core --release --no-default-features --features l0
+# 一级名与二级名混用是有意的——L0/L1 要的是 `tools{core,local}` 这种**面粒度**，
+# 写一级名 `tools` 会把 mcp/rest 一起带上（§3.4 表内即按二级名展开）。
+# L0：128MB RAM 预算（§5.4）。不带 store-sqlite 或任何 a2a 面；token 计数使用估算。
+l0 = ["models-core", "models-openai", "tools-core", "tools-local", "store-core", "store-inmemory", "session", "context", "react_agent", "runner"]
+# L1：L0 + 全部 provider + tools{mcp,rest} + store 全部后端 + memory{external,longterm}
+# （修订七：由 `lite` 换为 `longterm`）+ a2a_client（修订四）。
+l1 = ["l0", "models-dashscope", "models-inference-affinity", "models-custom", "tools-mcp", "tools-rest", "store-sqlite", "store-redis", "store-net", "memory-longterm", "memory-external", "a2a_client"]
+# L2：全量面；**清单暂与 `full` 相同**（修订八），后续可单独调整。
+l2 = ["full"]
+# full：全部模块刀（= 今天的默认行为，也是 CI `--all-features` 的对照线）。
+# 不含 `max_level_*`（正交的另一轴，由 `default` 另带 `max_level_debug`）。
+# 四把隐含刀不列——`controller_agent` / `react_agent` / `multi_agent` 的闭包已带全（§3.1 注④）。
+full = ["models", "tools", "store", "memory", "plugin", "session", "context", "skills", "workflow", "react_agent", "controller_agent", "duplex_agent", "runner", "a2a_server", "a2a_client", "multi_agent"]
+
+# ── 日志上限轴（与切刀正交；见文件头注释） ───────────────────────────────────
+max_level_off = ["log/max_level_off"]
+max_level_error = ["log/max_level_error"]
+max_level_warn = ["log/max_level_warn"]
+max_level_info = ["log/max_level_info"]
+max_level_debug = ["log/max_level_debug"]
+max_level_trace = ["log/max_level_trace"]

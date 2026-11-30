@@ -1,0 +1,9 @@
+{
+  "modelVersion": "5.0.0",
+  "description": "openjiuwen-napi demo HAP — depends on the openjiuwen HAR, which bundles libjiuwenrust_napi.so; drives agentCreate/agentConfigure/agentStream from ArkTS.",
+  "dependencies": {
+  },
+  "devDependencies": {
+    "@ohos/hypium": "1.0.18"
+  }
+}

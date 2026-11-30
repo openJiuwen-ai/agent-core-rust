@@ -1,0 +1,15 @@
+{
+  "name": "entry",
+  "version": "1.0.0",
+  "description": "openjiuwen-napi SDK consumer demo — depends on the openjiuwen-napi.har shipped alongside it.",
+  "main": "",
+  "author": "openjiuwen",
+  "license": "Apache-2.0",
+  "dependencies": {
+    // The .har built by sdk/ (crates/ffi/napi/sdk). Build it first:
+    //   powershell crates/ffi/napi/dist.ps1 -Har -SkipBuild
+    // then run `ohpm install` from this project. Absolute path avoids ohpm
+    // mis-resolving the relative one into examples/sdk.
+    "openjiuwen": "file:../../../sdk/openjiuwen/build/default/outputs/default/openjiuwen.har"
+  }
+}

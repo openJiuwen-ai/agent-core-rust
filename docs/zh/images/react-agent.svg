@@ -1,0 +1,57 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1280" height="440" viewBox="0 0 1280 440" role="img" aria-labelledby="title desc">
+  <title id="title">ReAct Agent 执行流程</title>
+  <desc id="desc">ReAct Agent 调用大模型进行规划，根据规划结果决定执行工具或生成最终答案，工具结果写回上下文后进入下一轮推理。</desc>
+  <defs>
+    <style>
+      .node { fill: #ffffff; stroke: #8b95a5; stroke-width: 2; }
+      .terminal { fill: #eef1f4; stroke: #667085; stroke-width: 2; }
+      .decision { fill: #f3f4f6; stroke: #667085; stroke-width: 2; }
+      .line { fill: none; stroke: #667085; stroke-width: 2; marker-end: url(#arrow); }
+      .label { font: 600 20px "Microsoft YaHei", "Noto Sans CJK SC", sans-serif; fill: #273142; }
+      .note { font: 500 17px "Microsoft YaHei", "Noto Sans CJK SC", sans-serif; fill: #475467; }
+    </style>
+    <marker id="arrow" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="8" markerHeight="8" orient="auto-start-reverse">
+      <path d="M 0 0 L 10 5 L 0 10 z" fill="#667085"/>
+    </marker>
+  </defs>
+
+  <rect width="1280" height="440" fill="#ffffff"/>
+
+  <rect x="40" y="178" width="140" height="60" rx="30" class="terminal"/>
+  <text x="110" y="216" text-anchor="middle" class="label">开始</text>
+
+  <rect x="240" y="163" width="190" height="90" rx="6" class="node"/>
+  <text x="335" y="198" text-anchor="middle" class="label">ReAct Agent</text>
+  <text x="335" y="228" text-anchor="middle" class="note">构建上下文</text>
+
+  <rect x="500" y="163" width="190" height="90" rx="6" class="node"/>
+  <text x="595" y="198" text-anchor="middle" class="label">LLM</text>
+  <text x="595" y="228" text-anchor="middle" class="note">推理与规划</text>
+
+  <path d="M 830 158 L 940 208 L 830 258 L 720 208 Z" class="decision"/>
+  <text x="830" y="201" text-anchor="middle" class="label">是否调用</text>
+  <text x="830" y="229" text-anchor="middle" class="label">工具？</text>
+
+  <rect x="1000" y="163" width="230" height="90" rx="6" class="node"/>
+  <text x="1115" y="198" text-anchor="middle" class="label">执行工具</text>
+  <text x="1115" y="228" text-anchor="middle" class="note">Tool / MCP</text>
+
+  <rect x="740" y="330" width="180" height="64" rx="6" class="node"/>
+  <text x="830" y="369" text-anchor="middle" class="label">生成最终答案</text>
+
+  <rect x="1030" y="332" width="140" height="60" rx="30" class="terminal"/>
+  <text x="1100" y="370" text-anchor="middle" class="label">结束</text>
+
+  <path d="M 180 208 L 240 208" class="line"/>
+  <path d="M 430 208 L 500 208" class="line"/>
+  <path d="M 690 208 L 720 208" class="line"/>
+  <path d="M 940 208 L 1000 208" class="line"/>
+  <path d="M 830 258 L 830 330" class="line"/>
+  <path d="M 920 362 L 1030 362" class="line"/>
+  <path d="M 1115 163 L 1115 72 L 595 72 L 595 163" class="line"/>
+
+  <text x="465" y="145" text-anchor="middle" class="note">调用模型</text>
+  <text x="970" y="192" text-anchor="middle" class="note">是</text>
+  <text x="850" y="298" class="note">否</text>
+  <text x="855" y="48" text-anchor="middle" class="note">工具结果写回上下文，进入下一轮推理</text>
+</svg>

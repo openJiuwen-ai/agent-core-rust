@@ -1,0 +1,156 @@
+[package]
+name = "openjiuwen-napi"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+description = "NAPI bindings for openjiuwen-core — HarmonyOS/ArkTS native module"
+
+# NOTE (M1 — toolchain spike):
+# This milestone proved the OHOS cross-compile toolchain end-to-end with the
+# SMALLEST possible .so: a single `add(i32, i32) -> i32` exposed to ArkTS via
+# NAPI. We deliberately did NOT depend on openjiuwen-core yet, and we do NOT
+# depend on napi-rs/napi-sys (napi-rs does not officially support
+# *-linux-ohos targets — see napi-rs issue #1779; hand-written FFI mirrors the
+# openjiuwen-jni crate's "low-level binding + hand-written register" approach,
+# see crates/ffi/jni/src/lib.rs:60).
+#
+# (M2 — synchronous ReAct path) added the openjiuwen-core dep + global tokio
+# runtime + agent registry + JSON-over-boundary helpers + createReActAgent/
+# configure/invoke/getCard/destroy/addTool. M2 deliberately mirrors the jni
+# crate's dep set + feature passthrough verbatim (see
+# crates/ffi/jni/Cargo.toml) so the three bindings stay in lockstep.
+
+[dependencies]
+# 本 crate 为管 log 级别走 `default-features = false`。**NB7 摘掉了 P1.0 的
+# `features = ["full"]` 硬钉**：core 的面**全部经本 crate 的刀/档位按需带出**
+# （每刀 `F = ["openjiuwen-core/F"]`；每档 `X = ["openjiuwen-core/X", …]`）
+# ——见《jiuwen-core-feature切分-方案与计划》§13.4 / §17.1。
+#
+# **行为保真**：默认档 `default = ["max_level_debug", "full"]` ⇒ `full` 直列
+# `openjiuwen-core/full` ⇒ core 面**与 P1.0 时逐项相同**（故默认档 `.so` 不变）。
+# 收窄的只是**窄档**：`--no-default-features --features l0` 现在真的让 core 也只编
+# `l0` 的闭包（P1.0–NB6 期间它拿到的是 core `full`——受益于链接期 DCE，`.so` 一样小，
+# 但**依赖图与编译时长**是 full 的量级）。这正是 P8「每档 × 每宿主 `.so` 透传线」的
+# 前置件（§7.3 ② / §8-7）。
+openjiuwen-core = { path = "../../core", default-features = false }
+tokio = { workspace = true }
+tokio-stream = { workspace = true }
+serde_json = { workspace = true }
+serde = { workspace = true }
+uuid = { workspace = true }
+lazy_static = { workspace = true }
+futures = { workspace = true }
+async-trait = { workspace = true }
+log = { workspace = true }
+env_logger = { workspace = true }
+# B02: the a2a **server** transport path (`a2aServerHandleRequest`) dispatches a
+# raw JSON-RPC body through `a2a::server::json_rpc_transport_wrapper::
+# handle_jsonrpc_request`, which takes an `axum::http::HeaderMap` — the same
+# header type the SDK's axum dispatch uses — so the bridge needs axum in scope to
+# build one from the host's `headersJson`. Same reason the jni crate carries it
+# (crates/ffi/jni/Cargo.toml:26-30).
+# NB7: `optional = true`，挂 `a2a_server` 刀（§17.1「napi 唯一可裁的重依赖」）——
+# 全 crate 唯一使用点是 `src/napi_a2a_server.rs:1232,1235`（`HeaderMap`/`HeaderName`）。
+axum = { workspace = true, optional = true }
+
+[lib]
+name = "jiuwenrust_napi"
+crate-type = ["cdylib"]
+
+[features]
+# Compile-time log-level ceiling — passthrough to openjiuwen-core (which
+# forwards to log/max_level_*). `default-features = false` on the core dep
+# ensures only ONE level is active; otherwise cargo feature unification would
+# merge e.g. max_level_info + core's default max_level_debug and the more
+# verbose (debug) would win, defeating the ceiling. Mirrors the jni crate.
+#
+# `default` **含 `full`**（NB4 落地，早于方案 §13.3 排的 NB7）：`full` 是"全部 13 刀"
+# 组合档，语义就是"今天的全量行为"。不早钉它，NB4–NB6 每落一把刀的 cfg，**默认档就
+# 悄悄少一批面**——实测 NB4 落完三把叶子刀后，默认档 OHOS `.so` 从 23,398,352 B 掉到
+# 22,953,056 B（少的就是这三刀的面），而仓内 `index.d.ts` 仍写着 245 面 ⇒ 默认档产物
+# 与声明不一致。早钉 `full` 后每一步都行为不变，窄档只经
+# `--no-default-features --features l0|l1|l2` 取得（§13.2）。
+default = ["max_level_debug", "full"]
+max_level_off = ["openjiuwen-core/max_level_off"]
+max_level_error = ["openjiuwen-core/max_level_error"]
+max_level_warn = ["openjiuwen-core/max_level_warn"]
+max_level_info = ["openjiuwen-core/max_level_info"]
+max_level_debug = ["openjiuwen-core/max_level_debug"]
+max_level_trace = ["openjiuwen-core/max_level_trace"]
+
+# ── 能力刀（13 把，与 core §3.1 严格同名；《jiuwen-core-feature切分-方案与计划》
+#    §13.1 / §14）。**NB1 只声明、不接线；NB4 起逐刀接线**：core 依赖此刻仍硬钉
+#    `features = ["full"]`（见 [dependencies] 注），故这些 feature 开与不开都不改变
+#    core 侧的任何编译产物（napi 侧的 `#[cfg]` 于 NB4 起生效）——它们的存在只为两件事：
+#      ① `scripts/gen_napi_surfaces.py` 能把档位展开成刀名集（生成 d.ts/ets）；
+#      ② `tests/arch_napi_naming.rs` 能按档算期望名字集。
+#    真正的 `#[cfg(feature = "F")]` 落刀施工在 NB4–NB6（§15），档位定稿在 NB7。
+#
+#    底座不是一把刀：8 个底座文件（helpers / error_codes / log / common / cleanup /
+#    sysop / tools / context_engine）恒在、无 cfg，故任何档位的名字集 = 底座 29 面
+#    ∪ 该档启用刀的面的并集。
+#
+#    **刀间引用（NB5 起，门禁断言 13 逐条核）**：某刀的文件体里 `use` 了别刀的
+#    模块时，引用方的 feature 必须把它带上——否则"只开引用方"的档位编不过。
+#    跨能力依赖用 feature 表达；Controller 到 Runner 的反向依赖通过搬文件消除：
+#      * `controller_agent` 的内置 `ReactTaskExecutor` 需要 core 同时启用
+#        `react_agent` 和 `controller`，不额外启用 NAPI 的 ReAct 接口；
+#      * `tools → react_agent`：`napi_mcp` 的 `mcpAttachToAgent{,Async}` 要
+#        `napi_registry_react::get_react_agent`；
+#      * `runner → react_agent, controller_agent`：`napi_runner` 要两个注册表 +
+#        `napi_callback_tool`（其 `runnerRunAgent` 双路解析）；
+#      * `duplex_agent → react_agent`：`napi_duplex_agent` 的
+#        `duplexAgentAddTool` 用 react 侧那支宽松 `parse_tool_card`；
+#      * **`controller_agent → runner`**：反向那条**不用 feature 依赖解**（会与
+#        `runner → controller_agent` 成对把两刀拉平），改把
+#        `extract_controller_answer` / `…chunk_answer` 两函数从 `napi_runner`
+#        **搬进 `napi_controller_agent.rs`**（机制跟接口走，§7.2）。
+react_agent = ["openjiuwen-core/react_agent"]
+controller_agent = ["openjiuwen-core/controller_agent", "openjiuwen-core/react_agent"]
+models = ["openjiuwen-core/models"]
+tools = ["openjiuwen-core/tools", "react_agent"]
+store = ["openjiuwen-core/store"]
+plugin = ["openjiuwen-core/plugin"]
+memory = ["openjiuwen-core/memory"]
+workflow = ["openjiuwen-core/workflow"]
+runner = ["openjiuwen-core/runner", "react_agent", "controller_agent"]
+a2a_client = ["openjiuwen-core/a2a_client"]
+a2a_server = ["openjiuwen-core/a2a_server", "dep:axum"]
+duplex_agent = ["openjiuwen-core/duplex_agent", "react_agent"]
+multi_agent = ["openjiuwen-core/multi_agent"]
+# core 一级刀 `skills` 的 NAPI 面：`agentRegisterSkill`。无二级刀。
+# L0/L1 不带；L2/`full` 才导出。
+skills = ["openjiuwen-core/skills"]
+
+# ── 四档（与 core 同名同序，§13.2）。**NB7 定稿**：每档**透传 core 的同名档位**
+#    （`l0 = ["openjiuwen-core/l0"]` …），再叠加本档的刀。
+#
+#    为什么档位要透传 core 档位（§13.4 的方向规则落地）：napi 的 **底座 8 文件**
+#    要 core 的底座面（`session` / `context` / `models-core` / `tools-core` /
+#    `store-core`），而**「底座」在 core 里没有专名、是 `l0` 的成员**（§3.1 注②）。
+#    `l0 = []` 若不透传，默认档之外的任何档都会因缺这些面而编不过。透传后，
+#    §13.4 的判据「档位 X 的成员刀所需 core 面 ⊆ core 的 X 闭包」**由构造保证**
+#    （core `l0 ⊆ l1 ⊆ l2 ⊆ full` 本就成立）。
+#
+#    `full` 直列 `openjiuwen-core/full`，确保默认档包含 core 全量模块面。
+l0 = ["openjiuwen-core/l0"]
+l1 = ["l0", "openjiuwen-core/l1", "react_agent", "controller_agent", "models", "tools", "store"]
+l2 = ["l1", "openjiuwen-core/l2", "a2a_server", "duplex_agent", "memory", "workflow", "multi_agent", "skills"]
+full = [
+    "openjiuwen-core/full",
+    "react_agent",
+    "controller_agent",
+    "models",
+    "tools",
+    "store",
+    "plugin",
+    "memory",
+    "workflow",
+    "runner",
+    "a2a_client",
+    "a2a_server",
+    "duplex_agent",
+    "multi_agent",
+    "skills",
+]

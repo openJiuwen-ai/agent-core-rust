@@ -1,0 +1,36 @@
+{
+  "apiType": "stageMode",
+  "buildOption": {
+    // We ship a PRE-BUILT Rust cdylib (libjiuwenrust_napi.so), produced by
+    // `cargo build --target aarch64-unknown-linux-ohos -p openjiuwen-napi` and
+    // copied into entry/libs/arm64-v8a/. hvigor auto-collects every *.so under
+    // libs/<abi>/ into the HAP — no externalNativeOptions/CMake needed (those
+    // are for C++ *compilation*, which we don't do; once a cpp/ tree exists
+    // next to the types/ dir, externalNativeOptions.path becomes mandatory, so
+    // we keep this block free of any cpp/.cmake references). The nativeLib.filter
+    // below is belt-and-suspenders: keep our .so, exclude nothing.
+    "nativeLib": {
+      "filter": {
+        "excludes": [],
+        "pickFirsts": ["**/libjiuwenrust_napi.so"]
+      }
+    }
+  },
+  "buildOptionSet": [
+    {
+      "name": "release",
+      "arkOptions": {
+        "obfuscation": {
+          "ruleOptions": {
+            "enable": false
+          }
+        }
+      }
+    }
+  ],
+  "targets": [
+    {
+      "name": "default"
+    }
+  ]
+}
