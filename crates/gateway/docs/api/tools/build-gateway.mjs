@@ -41,8 +41,9 @@ for (const doc of docs) {
   };
   visit(doc);
 }
-// Read the Core page as a presentation template only. Never edit its data/index.
-let page = fs.readFileSync(path.join(repoRoot, 'docs/api/index.html'), 'utf8');
+// Read the vendored presentation template only. It was forked from the former
+// repo-root Core API page; never edit its data or entry list here.
+let page = fs.readFileSync(path.join(apiRoot, 'tools/page-template.html'), 'utf8');
 const replace = (pattern, value) => {
   if (!pattern.test(page)) throw new Error(`Template changed: ${pattern}`);
   page = page.replace(pattern, () => value);
@@ -50,8 +51,6 @@ const replace = (pattern, value) => {
 replace(/<title>接口文档<\/title>/, '<title>Gateway 接口文档 · Jiuwen Core</title>');
 replace(/<span class="logo"([^>]*)>接口文档<\/span>/,
   '<span class="logo" onclick="location.hash = \'#/\'">Gateway 接口文档</span>');
-replace(/<span class="crumb" id="crumb"><\/span>/,
-  '<span class="crumb" id="crumb"></span><a href="../../../../docs/api/index.html" style="margin-left:auto;color:var(--accent);font-size:13px;text-decoration:none">← Core 接口文档</a>');
 replace(/<div class="page-title">接口功能说明<\/div>/, '<div class="page-title">Gateway：Host 接入与接口说明</div>');
 replace(/<div class="page-sub">[^<]*<\/div>/,
   '<div class="page-sub">先读最小 Host，再按需查接口。每页说明用途、参数、返回值与调用边界。<br><small>随 Gateway 源码维护 · 单文件离线可读 · 普通 Host 无需实现平台协议</small></div>');

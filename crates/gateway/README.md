@@ -6,7 +6,7 @@
 
 实现目录与职责划分见 [Channel / Cron 代码分层说明](CHANNEL_CRON_STRUCTURE.md)，可用于架构 review。
 
-Host 接入与完整接口说明见独立的 [Gateway API 文档](docs/api/index.html)：按用途浏览接口、参数和返回值，并查看最小 Host 样例。该文档与仓库 `docs/api/index.html` 的 Core API 条目分开维护。
+Host 接入与完整接口说明见独立的 [Gateway API 文档](docs/api/index.html)：按用途浏览接口、参数和返回值，并查看最小 Host 样例。
 
 个人微信新增可选 `wechat` feature：扫码登录、私聊授权、iLink 长轮询、条件投递和分段恢复。配置步骤、接口及后续 JiuwenVA 接入边界见 [WECHAT.md](WECHAT.md)。现有飞书默认配置不变。
 
