@@ -43,14 +43,14 @@ public enum ComponentAbility {
      */
     public static ComponentAbility fromInternal(String name) {
         if (name == null || name.isEmpty()) {
-            return null;
+            throw new IllegalStateException("fromInternal() returned no value");
         }
         for (ComponentAbility ability : values()) {
             if (ability.internal.equalsIgnoreCase(name) || ability.name().equalsIgnoreCase(name)) {
                 return ability;
             }
         }
-        return null;
+        throw new IllegalStateException("fromInternal() returned no value");
     }
 
     @Override

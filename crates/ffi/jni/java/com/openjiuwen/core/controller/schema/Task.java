@@ -340,21 +340,29 @@ public class Task {
      */
     public static Task fromMap(Map<String, Object> map) {
         Task task = new Task();
-        task.setSessionId((String) map.get("session_id"));
-        task.setTaskId((String) map.get("task_id"));
-        task.setTaskType((String) map.get("task_type"));
-        task.setDescription((String) map.get("description"));
+        task.setSessionId(asString(map.get("session_id")));
+        task.setTaskId(asString(map.get("task_id")));
+        task.setTaskType(asString(map.get("task_type")));
+        task.setDescription(asString(map.get("description")));
         if (map.get("priority") != null) {
-            task.setPriority(((Number) map.get("priority")).intValue());
+            task.setPriority(toInt(map.get("priority")));
         }
         if (map.get("status") != null) {
-            task.setStatus(TaskStatus.valueOf((String) map.get("status")));
+            task.setStatus(TaskStatus.valueOf(asString(map.get("status"))));
         }
-        task.setParentTaskId((String) map.get("parent_task_id"));
-        task.setContextId((String) map.get("context_id"));
-        task.setErrorMessage((String) map.get("error_message"));
+        task.setParentTaskId(asString(map.get("parent_task_id")));
+        task.setContextId(asString(map.get("context_id")));
+        task.setErrorMessage(asString(map.get("error_message")));
         task.setMetadata((Map<String, Object>) map.get("metadata"));
         task.setExtensions((Map<String, Object>) map.get("extensions"));
         return task;
+    }
+
+    private static String asString(Object value) {
+        return value instanceof String s ? s : null;
+    }
+
+    private static int toInt(Object value) {
+        return value instanceof Number number ? number.intValue() : 0;
     }
 }

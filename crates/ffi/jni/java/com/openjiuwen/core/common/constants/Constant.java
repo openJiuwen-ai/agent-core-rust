@@ -25,7 +25,6 @@ public final class Constant {
     /** IR systemFields key */
     public static final String SYSTEM_FIELDS = "systemFields";
 
-    // ======================== Workflow ========================
 
     /** Workflow interaction marker */
     public static final String INTERACTION = "__interaction__";

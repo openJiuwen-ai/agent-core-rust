@@ -4,6 +4,7 @@
 
 package com.openjiuwen.core.common.logging;
 
+import java.util.Locale;
 import java.util.logging.Level;
 import java.util.logging.Logger;
 
@@ -39,7 +40,7 @@ public final class JniJulLogBridge {
         if (level == null) {
             return Level.INFO;
         }
-        switch (level.trim().toUpperCase()) {
+        switch (level.trim().toUpperCase(Locale.ROOT)) {
             case "ERROR":
             case "SEVERE":
             case "CRITICAL":

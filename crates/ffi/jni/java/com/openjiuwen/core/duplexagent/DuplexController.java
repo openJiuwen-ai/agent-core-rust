@@ -24,16 +24,20 @@ import com.openjiuwen.core.controller.modules.TaskManager;
  */
 public class DuplexController extends Controller {
 
+    /**
+     * {@code final}：{@link DuplexReActAgent} 在构造器里调用本方法（G.OBJ.02），
+     * 不允许子类在构造期改写初始化时序。
+     */
     @Override
-    public void init(
+    public final void init(
             BaseCard card,
             ControllerConfig config,
             Object abilityManager,
             ContextEngine contextEngine) {
         // Hollow: TaskManager only — no ParallelEventQueue / DuplexTaskScheduler.
         TaskManager taskManager = new TaskManager(config);
-        ControllerAccess.initParallelComponents(
-                this, card, config, abilityManager, contextEngine, taskManager, null, null);
+        ControllerAccess.initParallelComponents(new ControllerAccess.ParallelComponents(
+                this, card, config, abilityManager, contextEngine, taskManager, null, null));
     }
 
     @Override

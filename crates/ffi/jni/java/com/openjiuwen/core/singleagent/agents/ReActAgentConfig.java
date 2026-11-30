@@ -244,18 +244,22 @@ public class ReActAgentConfig {
             String modelName,
             boolean verifySsl
     ) {
-        return configureModelClient(provider, apiKey, apiBase, modelName, verifySsl, null, null);
+        return configureModelClient(new ModelClientSpec(provider, apiKey, apiBase, modelName, verifySsl, null, null));
     }
 
-    public ReActAgentConfig configureModelClient(
-            String provider,
-            String apiKey,
-            String apiBase,
-            String modelName,
-            boolean verifySsl,
-            String sslCert,
-            Map<String, String> headers
-    ) {
+    /** 模型客户端配置：凭证、端点、SSL 与自定义请求头。 */
+    public record ModelClientSpec(String provider, String apiKey, String apiBase, String modelName,
+            boolean verifySsl, String sslCert, Map<String, String> headers) {
+    }
+
+    public ReActAgentConfig configureModelClient(ModelClientSpec spec) {
+        String provider = spec.provider();
+        String apiKey = spec.apiKey();
+        String apiBase = spec.apiBase();
+        String modelName = spec.modelName();
+        boolean verifySsl = spec.verifySsl();
+        String sslCert = spec.sslCert();
+        Map<String, String> headers = spec.headers();
         this.modelProvider = provider;
         this.apiKey = apiKey;
         this.apiBase = apiBase;

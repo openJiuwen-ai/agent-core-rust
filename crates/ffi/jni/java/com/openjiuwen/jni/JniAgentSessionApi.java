@@ -3,6 +3,7 @@ package com.openjiuwen.jni;
 import com.fasterxml.jackson.databind.ObjectMapper;
 
 import java.util.Map;
+import com.fasterxml.jackson.core.JsonProcessingException;
 
 /**
  * JNI bridge shell for Rust {@code AgentSessionApi} (the agent session surface).
@@ -95,38 +96,18 @@ public final class JniAgentSessionApi {
 
     // --- rust-backed thin shells for DuplexDelegationSession (rust core owns the stores) ---
 
-    public static native void nativeUpsertPending(
-            String sessionId,
-            String remoteAgentId,
-            String childConversationId,
-            String a2aTaskId,
-            String mcpTaskId,
-            String pendingPrompt,
-            String remoteBaseUrl,
-            boolean asyncMcpInFlight);
+    public static native void nativeUpsertPending(Object[] args);
 
     public static native void nativeClearPending(String sessionId);
 
-    public static native void nativeParkGatedTool(
-            String sessionId,
-            String callId,
-            String toolName,
-            String argumentsJson,
-            String hostTaskId,
-            String originalUserQuery);
+    public static native void nativeParkGatedTool(Object[] args);
 
     public static native boolean nativeHasLiveOpen(String sessionId, String agentId);
 
     /** JSON array of other live {@code *-agent} tool names (empty on no live session). */
     public static native String nativeOtherLiveRemoteAgentIds(String sessionId, String excludeAgentId);
 
-    public static native void nativeRegisterLiveOpenForTests(
-            String sessionId,
-            String callId,
-            String toolName,
-            String userQuery,
-            String hostTaskId,
-            int uaTurnSeq);
+    public static native void nativeRegisterLiveOpenForTests(Object[] args);
 
     public static native void nativeClearLiveOpenForTests(String sessionId);
 
@@ -177,32 +158,36 @@ public final class JniAgentSessionApi {
             String modesJson = streamModes != null ? MAPPER.writeValueAsString(streamModes) : "null";
             return nativeCreate(sessionId != null ? sessionId : "null",
                     envsJson, cardJson, modesJson);
-        } catch (Exception e) {
-            throw new RuntimeException("JniAgentSessionApi.create serialize failed: " + e.getMessage(), e);
+        } catch (JsonProcessingException e) {
+            throw com.openjiuwen.core.common.exception.ErrorHelper.buildError(com.openjiuwen.core.common.exception.StatusCode.COMMON_JSON_EXECUTION_PROCESS_ERROR,
+                    "JniAgentSessionApi.create serialize failed: " + e.getMessage(), null, e, java.util.Map.of());
         }
     }
 
     public static void updateState(String handle, Map<String, Object> state) {
         try {
             nativeUpdateState(handle, MAPPER.writeValueAsString(state));
-        } catch (Exception e) {
-            throw new RuntimeException("JniAgentSessionApi.updateState serialize failed: " + e.getMessage(), e);
+        } catch (JsonProcessingException e) {
+            throw com.openjiuwen.core.common.exception.ErrorHelper.buildError(com.openjiuwen.core.common.exception.StatusCode.COMMON_JSON_EXECUTION_PROCESS_ERROR,
+                    "JniAgentSessionApi.updateState serialize failed: " + e.getMessage(), null, e, java.util.Map.of());
         }
     }
 
     public static void writeStream(String handle, Object data) {
         try {
             nativeWriteStream(handle, MAPPER.writeValueAsString(data));
-        } catch (Exception e) {
-            throw new RuntimeException("JniAgentSessionApi.writeStream serialize failed: " + e.getMessage(), e);
+        } catch (JsonProcessingException e) {
+            throw com.openjiuwen.core.common.exception.ErrorHelper.buildError(com.openjiuwen.core.common.exception.StatusCode.COMMON_JSON_EXECUTION_PROCESS_ERROR,
+                    "JniAgentSessionApi.writeStream serialize failed: " + e.getMessage(), null, e, java.util.Map.of());
         }
     }
 
     public static void preRun(String handle, Object inputs) {
         try {
             nativePreRun(handle, inputs != null ? MAPPER.writeValueAsString(inputs) : "null");
-        } catch (Exception e) {
-            throw new RuntimeException("JniAgentSessionApi.preRun serialize failed: " + e.getMessage(), e);
+        } catch (JsonProcessingException e) {
+            throw com.openjiuwen.core.common.exception.ErrorHelper.buildError(com.openjiuwen.core.common.exception.StatusCode.COMMON_JSON_EXECUTION_PROCESS_ERROR,
+                    "JniAgentSessionApi.preRun serialize failed: " + e.getMessage(), null, e, java.util.Map.of());
         }
     }
 }

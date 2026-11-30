@@ -4,7 +4,6 @@
 
 package com.openjiuwen.core.foundation.tool;
 
-import com.openjiuwen.core.foundation.tool.schema.ToolInfo;
 
 import java.util.Iterator;
 import java.util.Map;

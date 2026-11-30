@@ -8,7 +8,8 @@ import com.openjiuwen.jni.JniControllerAgent;
 
 import java.nio.file.Files;
 import java.nio.file.Path;
-
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 /**
  * Phase 3d-6 runtime smoke for the Rust controller-execution sink behind
  * {@link JniControllerAgent}.
@@ -40,7 +41,7 @@ import java.nio.file.Path;
  * </pre>
  */
 public class ControllerAgentSmoke {
-
+    private static final Logger LOG = LoggerFactory.getLogger(ControllerAgentSmoke.class);
     private static final ObjectMapper JSON = new ObjectMapper();
 
     public static void main(String[] args) throws Exception {
@@ -55,11 +56,47 @@ public class ControllerAgentSmoke {
         boolean verifySsl = !cfg.has("LLM_SSL_VERIFY")
                 || !"False".equalsIgnoreCase(cfg.get("LLM_SSL_VERIFY").asText());
 
-        System.out.println("[smoke] provider=" + provider + " model=" + modelName
+        LOG.info("[smoke] provider=" + provider + " model=" + modelName
                 + " apiBase=" + apiBase + " (key redacted)");
 
-        // Build the same DashScope ModelClientConfig / ModelRequestConfig used
-        // by RunnerAgentSmoke (3d-4) and nest them in a react_config sub-object.
+        String controllerConfigJson = buildControllerConfig(
+                provider, apiKey, apiBase, modelName, verifySsl);
+
+        // NativeLibLoader static block in JniControllerAgent loads the .so;
+        // this throws UnsatisfiedLinkError if natives aren't registered.
+        JniControllerAgent agent = new JniControllerAgent(
+                "smoke-controller", "SmokeController", "smoke controller agent",
+                controllerConfigJson);
+        LOG.info("[smoke] JniControllerAgent created (id=" + agent.getAgentId() + ")");
+
+        // ---- Non-streaming invoke ----
+        ObjectNode inputs = JSON.createObjectNode();
+        inputs.put("query", "Reply with exactly the word PONG and nothing else.");
+
+        String resultJson = agent.invoke(JSON.writeValueAsString(inputs), null);
+        JsonNode result = JSON.readTree(resultJson);
+
+        // jni_result_or_error returns the raw ControllerOutput on Ok, or
+        // {code, message, result_type:"error"} on Err.
+        if ("error".equals(result.path("result_type").asText())) {
+            throw new IllegalStateException("invoke returned error: " + resultJson);
+        }
+
+        String output = extractFirstText(result);
+        LOG.info("[smoke] invoke OK: output=" + output);
+        if (output.isBlank()) {
+            throw new IllegalStateException("invoke returned empty output: " + resultJson);
+        }
+
+        agent.destroy();
+        LOG.info("[smoke] STEP 3d-6 PASS - JniControllerAgent.invoke routes through the "
+                + "Rust controller execution sink (default-task submit -> scheduler dispatch -> "
+                + "ReAct executor -> session stream)");
+    }
+
+    /** 组装 ControllerConfig（react_config 内嵌 model client/config）。 */
+    private static String buildControllerConfig(String provider, String apiKey, String apiBase,
+            String modelName, boolean verifySsl) throws Exception {
         ModelClientConfig clientConfig = ModelClientConfig.builder()
                 .clientProvider(provider)
                 .apiKey(apiKey)
@@ -81,45 +118,14 @@ public class ControllerAgentSmoke {
         reactConfig.set("model_client_config", JSON.valueToTree(clientConfig));
         reactConfig.set("model_config_obj", JSON.valueToTree(requestConfig));
 
-        // ControllerConfig fields (flattened) + react_config (nested). 3d-6
-        // wires the ReactTaskExecutor for default_task_type="react" on create.
         ObjectNode controllerConfig = JSON.createObjectNode();
         controllerConfig.put("default_task_type", "react");
         controllerConfig.put("stream_first_frame_timeout", 60.0);
         controllerConfig.put("schedule_interval", 0.2);
         controllerConfig.set("react_config", reactConfig);
-
-        // NativeLibLoader static block in JniControllerAgent loads the .so;
-        // this throws UnsatisfiedLinkError if natives aren't registered.
-        JniControllerAgent agent = new JniControllerAgent(
-                "smoke-controller", "SmokeController", "smoke controller agent",
-                JSON.writeValueAsString(controllerConfig));
-        System.out.println("[smoke] JniControllerAgent created (id=" + agent.getAgentId() + ")");
-
-        // ---- Non-streaming invoke ----
-        ObjectNode inputs = JSON.createObjectNode();
-        inputs.put("query", "Reply with exactly the word PONG and nothing else.");
-
-        String resultJson = agent.invoke(JSON.writeValueAsString(inputs), null);
-        JsonNode result = JSON.readTree(resultJson);
-
-        // jni_result_or_error returns the raw ControllerOutput on Ok, or
-        // {code, message, result_type:"error"} on Err.
-        if ("error".equals(result.path("result_type").asText())) {
-            throw new IllegalStateException("invoke returned error: " + resultJson);
-        }
-
-        String output = extractFirstText(result);
-        System.out.println("[smoke] invoke OK: output=" + output);
-        if (output.isBlank()) {
-            throw new IllegalStateException("invoke returned empty output: " + resultJson);
-        }
-
-        agent.destroy();
-        System.out.println("[smoke] STEP 3d-6 PASS - JniControllerAgent.invoke routes through the "
-                + "Rust controller execution sink (default-task submit -> scheduler dispatch -> "
-                + "ReAct executor -> session stream)");
+        return JSON.writeValueAsString(controllerConfig);
     }
+
 
     /** Walk the ControllerOutput JSON tree for the first non-blank DataFrame text. */
     private static String extractFirstText(JsonNode node) {
@@ -144,6 +150,9 @@ public class ControllerAgentSmoke {
                     return found;
                 }
             }
+        }
+        else {
+            // 其余情况不处理
         }
         return "";
     }

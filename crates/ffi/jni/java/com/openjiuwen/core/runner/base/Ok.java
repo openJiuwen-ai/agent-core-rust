@@ -11,7 +11,7 @@ package com.openjiuwen.core.runner.base;
  *
  * @param <T> the success value type
  */
-public final class Ok<T> implements Result<T> {
+public final class Ok<T extends Object> implements Result<T> {
 
     private final T value;
 

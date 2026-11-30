@@ -7,6 +7,7 @@ package com.openjiuwen.core.singleagent;
 import com.fasterxml.jackson.core.type.TypeReference;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.openjiuwen.core.common.exception.BaseError;
+import com.openjiuwen.core.common.exception.ExceptionBoundary;
 import com.openjiuwen.core.common.exception.StatusCode;
 import com.openjiuwen.core.common.logging.Loggers;
 import com.openjiuwen.core.foundation.llm.schema.ToolCall;
@@ -29,6 +30,7 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.concurrent.ConcurrentHashMap;
+import com.fasterxml.jackson.core.JsonProcessingException;
 
 /**
  * Agent Ability Manager.
@@ -101,6 +103,9 @@ public class AbilityManager {
         }
         // ANDROID_PROFILE_END
 
+        else {
+            // 其余情况不处理
+        }
         Loggers.AGENT.warning("Unknown ability type: "
                 + (ability != null ? ability.getClass().getName() : "null"));
         return false;
@@ -140,93 +145,118 @@ public class AbilityManager {
                         throw new IllegalStateException(
                                 "Agent instance not found in resource_mgr: " + agentId);
                     }
-                    java.util.Map<String, Object> args = new java.util.LinkedHashMap<>(
-                            inputs != null ? inputs : java.util.Map.of());
-                    // DemoRemoteAgentArgsRail parity: native tool_calls often
-                    // carry only `subtask` (cockpit XML align already mirrors
-                    // it; OpenAI-style tool_calls do not).
-                    Object query = args.get("query");
-                    Object subtask = args.get("subtask");
-                    if ((query == null || String.valueOf(query).isBlank())
-                            && subtask != null && !String.valueOf(subtask).isBlank()) {
-                        args.put("query", String.valueOf(subtask).trim());
-                    }
-                    // RemoteAgentDelegationRail parity: sticky A2A context_id
-                    // per (hostSession, agent). Never mint a fresh UUID here —
-                    // that breaks multi-turn navi (「第一个」) resume.
-                    String conversationId = firstNonBlankArg(args.get("conversation_id"));
-                    // ANDROID_PROFILE_BEGIN:l2
-                    if (conversationId == null) {
-                        Session host = SessionContextHolder.getCurrentSession();
-                        if (host != null && host.getSessionId() != null
-                                && !host.getSessionId().isBlank()) {
-                            conversationId = com.openjiuwen.core.duplexagent.DuplexDelegationSession
-                                    .childConversationId(host.getSessionId(), agentId);
-                            com.openjiuwen.core.duplexagent.schema.PendingRemoteView pending =
-                                    com.openjiuwen.core.duplexagent.DuplexDelegationSession
-                                            .pending(host);
-                            if (pending != null
-                                    && agentId.equalsIgnoreCase(pending.remoteAgentId())
-                                    && pending.childConversationId() != null
-                                    && !pending.childConversationId().isBlank()) {
-                                conversationId = pending.childConversationId();
-                            }
-                        }
-                    }
-                    // ANDROID_PROFILE_END
-                    if (conversationId == null || conversationId.isBlank()) {
-                        conversationId = agentId;
-                    }
-                    args.put("conversation_id", conversationId);
-                    AgentSessionApi childSession =
-                            AgentSessionApi.create(conversationId, null, agentCard);
-                    // Prefer A2A streaming so mid-flight frames (display_style
-                    // status/result — gray italic DA plan + bold tool body) reach
-                    // the SA tool column while the rust React bridge is bound.
-                    // The host tool_call_id stays in args: the rust
-                    // client_stream strips it (never sent on the wire) and uses
-                    // it to pin the exact barge slot, so rust is the single
-                    // tool-column forwarder — no JVM onEvent round-trip.
+                    AgentAbilityArgs call = buildAgentAbilityArgs(inputs, agentId);
                     // ANDROID_PROFILE_BEGIN:a2a_remote
                     if (agentInstance instanceof com.openjiuwen.core.runner.drunner.remoteclient
                             .A2aCapableRemoteAgent remote
                             && remote.isStreamingEnabled()) {
-                        try {
-                            String hostCallId = firstNonBlankArg(args.get("_ojw_host_tool_call_id"));
-                            String agentName = name;
-                            Loggers.AGENT.info(
-                                    "[BARGE-ATTR] invokeStreaming start agent={} hostCallId={}",
-                                    agentName,
-                                    hostCallId);
-                            Object result = remote.invokeStreaming(args, null);
-                            if (result instanceof java.util.Map<?, ?> map) {
-                                @SuppressWarnings("unchecked")
-                                java.util.Map<String, Object> resultMap =
-                                        (java.util.Map<String, Object>) map;
-                                com.openjiuwen.jni.JniRemoteToolColumn.flushFinalOutput(
-                                        resultMap, agentName, hostCallId);
-                            }
-                            Loggers.AGENT.info(
-                                    "[BARGE-ATTR] invokeStreaming done agent={} hostCallId={}",
-                                    agentName,
-                                    hostCallId);
-                            return result;
-                        } catch (Exception e) {
-                            throw new IllegalStateException(
-                                    "A2A remote agent invokeStreaming failed (" + agentId + "): "
-                                            + e.getMessage(),
-                                    e);
-                        }
+                        return invokeA2aStreaming(remote, call.args(), agentId, name);
                     }
                     // ANDROID_PROFILE_END
-                    return Runner.runAgent(agentInstance, args, childSession, null);
+                    AgentSessionApi childSession =
+                            AgentSessionApi.create(call.conversationId(), null, agentCard);
+                    return Runner.runAgent(agentInstance, call.args(), childSession, null);
                 });
         try {
             Runner.resourceMgr().addTool(tool, "");
-        } catch (Throwable t) {
+        } catch (IllegalStateException t) {
             Loggers.AGENT.warning("add(AgentCard) rust bridge failed for agent " + agentId + ": " + t);
         }
     }
+
+    /** agent 能力调用的规整结果：回填后的调用参数，以及解析出的 conversation_id。 */
+    private record AgentAbilityArgs(java.util.Map<String, Object> args, String conversationId) {
+    }
+
+    /**
+     * 把工具入参规整成 agent 调用参数：用 {@code subtask} 回填 {@code query}，
+     * 并按 (hostSession, agent) 解析 sticky 的 {@code conversation_id}。
+     */
+    private AgentAbilityArgs buildAgentAbilityArgs(java.util.Map<String, Object> inputs, String agentId) {
+        java.util.Map<String, Object> args = new java.util.LinkedHashMap<>(
+                inputs != null ? inputs : java.util.Map.of());
+        // DemoRemoteAgentArgsRail parity: native tool_calls often
+        // carry only `subtask` (cockpit XML align already mirrors
+        // it; OpenAI-style tool_calls do not).
+        Object query = args.get("query");
+        Object subtask = args.get("subtask");
+        if ((query == null || String.valueOf(query).isBlank())
+                && subtask != null && !String.valueOf(subtask).isBlank()) {
+            args.put("query", String.valueOf(subtask).trim());
+        }
+        // RemoteAgentDelegationRail parity: sticky A2A context_id
+        // per (hostSession, agent). Never mint a fresh UUID here —
+        // that breaks multi-turn navi (「第一个」) resume.
+        String conversationId = firstNonBlankArg(args.get("conversation_id"));
+        // ANDROID_PROFILE_BEGIN:l2
+        if (conversationId.isBlank()) {
+            Session host = SessionContextHolder.getCurrentSession();
+            if (host != null && host.getSessionId() != null
+                    && !host.getSessionId().isBlank()) {
+                conversationId = com.openjiuwen.core.duplexagent.DuplexDelegationSession
+                        .childConversationId(host.getSessionId(), agentId);
+                com.openjiuwen.core.duplexagent.schema.PendingRemoteView pending =
+                        com.openjiuwen.core.duplexagent.DuplexDelegationSession
+                                .pending(host);
+                if (pending != null
+                        && agentId.equalsIgnoreCase(pending.remoteAgentId())
+                        && pending.childConversationId() != null
+                        && !pending.childConversationId().isBlank()) {
+                    conversationId = pending.childConversationId();
+                }
+            }
+        }
+        // ANDROID_PROFILE_END
+        if (conversationId.isBlank()) {
+            conversationId = agentId;
+        }
+        args.put("conversation_id", conversationId);
+        return new AgentAbilityArgs(args, conversationId);
+    }
+
+    // ANDROID_PROFILE_BEGIN:a2a_remote
+    /**
+     * A2A 远程 agent 的 streaming 分支：中途帧（display_style status/result）需要
+     * 在 rust React 桥接期间实时回推，失败统一换成 {@link IllegalStateException}。
+     */
+    private Object invokeA2aStreaming(
+            com.openjiuwen.core.runner.drunner.remoteclient.A2aCapableRemoteAgent remote,
+            java.util.Map<String, Object> args, String agentId, String name) {
+        // Prefer A2A streaming so mid-flight frames (display_style
+        // status/result — gray italic DA plan + bold tool body) reach
+        // the SA tool column while the rust React bridge is bound.
+        // The host tool_call_id stays in args: the rust
+        // client_stream strips it (never sent on the wire) and uses
+        // it to pin the exact barge slot, so rust is the single
+        // tool-column forwarder — no JVM onEvent round-trip.
+        return ExceptionBoundary.recover("a2a.invokeStreaming", t -> {
+            throw new IllegalStateException(
+                    "A2A remote agent invokeStreaming failed (" + agentId + "): "
+                            + t.getMessage(),
+                    t);
+        }, () -> {
+            String hostCallId = firstNonBlankArg(args.get("_ojw_host_tool_call_id"));
+            String agentName = name;
+            Loggers.AGENT.info(
+                    "[BARGE-ATTR] invokeStreaming start agent={} hostCallId={}",
+                    agentName,
+                    hostCallId);
+            Object result = remote.invokeStreaming(args, null);
+            if (result instanceof java.util.Map<?, ?> map) {
+                @SuppressWarnings("unchecked")
+                java.util.Map<String, Object> resultMap =
+                        (java.util.Map<String, Object>) map;
+                com.openjiuwen.jni.JniRemoteToolColumn.flushFinalOutput(
+                        resultMap, agentName, hostCallId);
+            }
+            Loggers.AGENT.info(
+                    "[BARGE-ATTR] invokeStreaming done agent={} hostCallId={}",
+                    agentName,
+                    hostCallId);
+            return result;
+        });
+    }
+    // ANDROID_PROFILE_END
 
     /**
      * Remove an ability by name.
@@ -340,15 +370,15 @@ public class AbilityManager {
     // ANDROID_PROFILE_BEGIN:l1
     /** Surface MCP tools for one server: query ResourceMgr, cache each card. */
     private void appendMcpToolInfos(List<ToolInfo> toolInfos, List<String> names, McpServerConfig mcpServer) {
-        try {
-            Object mcpTools = Runner.resourceMgr().getMcpTool(
+        Throwable failure = ExceptionBoundary.attemptRun("resourceMgr.getMcpTool", () -> {
+            Object mcpTools = Runner.resourceMgr().getMcpTool(new com.openjiuwen.core.runner.resourcemanager.ResourceMgr.McpToolQuery(
                     names,
                     mcpServer.getServerId(),
                     mcpServer.getServerName(),
                     null,
                     TagMatchStrategy.ALL,
                     true
-            );
+            ));
             if (mcpTools instanceof List<?> toolList) {
                 for (Object toolObj : toolList) {
                     cacheMcpToolInfo(toolInfos, toolObj);
@@ -356,9 +386,10 @@ public class AbilityManager {
             } else {
                 cacheMcpToolInfo(toolInfos, mcpTools);
             }
-        } catch (Exception e) {
+        });
+        if (failure != null) {
             Loggers.AGENT.warning("Failed to list MCP tool infos for server " + mcpServer.getServerName()
-                    + ": " + e.getMessage());
+                    + ": " + failure.getMessage());
         }
     }
 
@@ -430,115 +461,25 @@ public class AbilityManager {
         Object result;
 
         if (tools.containsKey(toolName)) {
-            ToolCard toolCard = tools.get(toolName);
-            String toolId = toolCard.getId() != null ? toolCard.getId() : toolCard.getName();
-            Tool tool = getToolFromResourceMgr(toolId, tag);
-            if (tool == null) {
-                throw buildExecutionError(toolCall, "Tool instance not found in resource_mgr: " + toolId);
-            }
-            try {
-                result = invokeTool(tool, toolArgs, session);
-                logToolResult(result);
-            } catch (Exception e) {
-                String errorMsg = "Tool execution error: "
-                        + (e instanceof BaseError be ? be.toString() : e.getMessage());
-                Loggers.AGENT.error(errorMsg);
-                Loggers.TOOL.info("Tool result: None");
-                throw buildExecutionError(toolCall, errorMsg);
-            }
+            result = executeRegisteredToolCall(tools.get(toolName), toolCall, toolArgs, session, tag);
         }
         // ANDROID_PROFILE_BEGIN:workflow
         else if (workflows.containsKey(toolName)) {
-            WorkflowCard workflowCard = workflows.get(toolName);
-            String workflowId = workflowCard.getId() != null ? workflowCard.getId() : workflowCard.getName();
-            try {
-                // The workflow must be registered in resourceMgr (Runner.runWorkflow
-                // resolves the id there); a miss surfaces as a BaseError below.
-                result = Runner.runWorkflow(workflowId, toolArgs, adaptSubtaskSession(session), null);
-            } catch (Exception e) {
-                String errorMsg = "Workflow execution error: "
-                        + (e instanceof BaseError be ? be.toString() : e.getMessage());
-                Loggers.AGENT.error(errorMsg);
-                Loggers.TOOL.info("Tool result: None");
-                throw buildExecutionError(toolCall, errorMsg);
-            }
+            result = executeWorkflowCall(workflows.get(toolName), toolCall, toolArgs, session);
         }
         // ANDROID_PROFILE_END
         else if (agents.containsKey(toolName)) {
-            AgentCard agentCard = agents.get(toolName);
-            String agentId = agentCard.getId() != null ? agentCard.getId() : agentCard.getName();
-            Object agentInstance = Runner.resourceMgr().getAgent(agentId);
-            if (agentInstance == null) {
-                throw buildExecutionError(toolCall, "Agent instance not found in resource_mgr: " + agentId);
-            }
-            try {
-                String childSessionId = session != null
-                        ? session.getSessionId() + ":" + toolCall.getId()
-                        : "default_session:" + toolCall.getId();
-                toolArgs.put("conversation_id", childSessionId);
-                AgentSessionApi childSession = AgentSessionApi.create(childSessionId, null, agentCard);
-                result = Runner.runAgent(agentInstance, toolArgs, childSession, null);
-            } catch (Exception e) {
-                String errorMsg = "Agent execution error: "
-                        + (e instanceof BaseError be ? be.toString() : e.getMessage());
-                Loggers.AGENT.error(errorMsg);
-                Loggers.TOOL.info("Tool result: None");
-                throw buildExecutionError(toolCall, errorMsg);
-            }
+            result = executeAgentCall(agents.get(toolName), toolCall, toolArgs, session);
         }
         // ANDROID_PROFILE_BEGIN:l1
         else if (!mcpServers.isEmpty()) {
-            Tool tool = resolveMcpToolByName(toolName);
-            if (tool != null) {
-                try {
-                    result = invokeTool(tool, toolArgs, session);
-                    logToolResult(result);
-                } catch (Exception e) {
-                    String errorMsg = "Tool execution error: "
-                            + (e instanceof BaseError be ? be.toString() : e.getMessage());
-                    Loggers.AGENT.error(errorMsg);
-                    Loggers.TOOL.info("Tool result: None");
-                    throw buildExecutionError(toolCall, errorMsg);
-                }
-            } else if (mcpServers.containsKey(toolName)) {
-                throw buildExecutionError(toolCall,
-                        "MCP server name is not directly executable: " + toolName
-                                + ". Call one of its tools instead.");
-            } else {
-                Tool fallbackTool = getToolFromResourceMgr(toolName, tag);
-                if (fallbackTool == null) {
-                    throw buildExecutionError(toolCall, "Ability not found in resource_mgr: " + toolName);
-                }
-                try {
-                    result = invokeTool(fallbackTool, toolArgs, session);
-                    logToolResult(result);
-                } catch (Exception e) {
-                    String errorMsg = "Tool execution error: "
-                            + (e instanceof BaseError be ? be.toString() : e.getMessage());
-                    Loggers.AGENT.error(errorMsg);
-                    Loggers.TOOL.info("Tool result: None");
-                    throw buildExecutionError(toolCall, errorMsg);
-                }
-            }
+            result = executeMcpServerCall(toolCall, toolArgs, session, tag);
         } else if (mcpServers.containsKey(toolName)) {
             throw buildExecutionError(toolCall, "MCP tool execution not yet implemented: " + toolName);
         }
         // ANDROID_PROFILE_END
         else {
-            Tool tool = getToolFromResourceMgr(toolName, tag);
-            if (tool == null) {
-                throw buildExecutionError(toolCall, "Ability not found in resource_mgr: " + toolName);
-            }
-            try {
-                result = invokeTool(tool, toolArgs, session);
-                logToolResult(result);
-            } catch (Exception e) {
-                String errorMsg = "Tool execution error: "
-                        + (e instanceof BaseError be ? be.toString() : e.getMessage());
-                Loggers.AGENT.error(errorMsg);
-                Loggers.TOOL.info("Tool result: None");
-                throw buildExecutionError(toolCall, errorMsg);
-            }
+            result = executeFallbackToolCall(toolCall, toolArgs, session, tag);
         }
 
         String content = String.valueOf(result);
@@ -548,6 +489,72 @@ public class AbilityManager {
                 .build();
 
         return new ToolExecutionEntry(result, toolMessage);
+    }
+
+    /** 已注册 {@link ToolCard} 的分支：按 tag 从资源管理器取工具实例后执行。 */
+    private Object executeRegisteredToolCall(ToolCard toolCard, ToolCall toolCall,
+            Map<String, Object> toolArgs, Session session, String tag) {
+        String toolId = toolCard.getId() != null ? toolCard.getId() : toolCard.getName();
+        java.util.Optional<Tool> tool = getToolFromResourceMgr(toolId, tag);
+        if (tool.isEmpty()) {
+            throw buildExecutionError(toolCall, "Tool instance not found in resource_mgr: " + toolId);
+        }
+        return invokeToolForCall(tool.get(), toolCall, toolArgs, session);
+    }
+
+    // ANDROID_PROFILE_BEGIN:workflow
+    /** 已注册 {@link WorkflowCard} 的分支：按 workflow id 经 Runner 执行工作流。 */
+    private Object executeWorkflowCall(WorkflowCard workflowCard, ToolCall toolCall,
+            Map<String, Object> toolArgs, Session session) {
+        String workflowId = workflowCard.getId() != null ? workflowCard.getId() : workflowCard.getName();
+        // The workflow must be registered in resourceMgr (Runner.runWorkflow
+        // resolves the id there); a miss surfaces as a BaseError below.
+        return runWorkflowForCall(workflowId, toolCall, toolArgs, session);
+    }
+    // ANDROID_PROFILE_END
+
+    /** 已注册 {@link AgentCard} 的分支：按 agent id 取实例后执行 agent-to-agent 调用。 */
+    private Object executeAgentCall(AgentCard agentCard, ToolCall toolCall,
+            Map<String, Object> toolArgs, Session session) {
+        String agentId = agentCard.getId() != null ? agentCard.getId() : agentCard.getName();
+        Object agentInstance = Runner.resourceMgr().getAgent(agentId);
+        if (agentInstance == null) {
+            throw buildExecutionError(toolCall, "Agent instance not found in resource_mgr: " + agentId);
+        }
+        return runAgentForCall(agentInstance, agentCard, toolCall, toolArgs, session);
+    }
+
+    // ANDROID_PROFILE_BEGIN:l1
+    /** MCP 分支：先按工具名解析 MCP 工具，解析不到再回退到资源管理器里的同名工具。 */
+    private Object executeMcpServerCall(ToolCall toolCall, Map<String, Object> toolArgs,
+            Session session, String tag) {
+        String toolName = toolCall.getName();
+        java.util.Optional<Tool> tool = resolveMcpToolByName(toolName);
+        if (tool.isPresent()) {
+            return invokeToolForCall(tool.get(), toolCall, toolArgs, session);
+        }
+        if (mcpServers.containsKey(toolName)) {
+            throw buildExecutionError(toolCall,
+                    "MCP server name is not directly executable: " + toolName
+                            + ". Call one of its tools instead.");
+        }
+        java.util.Optional<Tool> fallbackTool = getToolFromResourceMgr(toolName, tag);
+        if (fallbackTool.isEmpty()) {
+            throw buildExecutionError(toolCall, "Ability not found in resource_mgr: " + toolName);
+        }
+        return invokeToolForCall(fallbackTool.get(), toolCall, toolArgs, session);
+    }
+    // ANDROID_PROFILE_END
+
+    /** 兜底分支：未登记类型的工具，按名从资源管理器取实例执行。 */
+    private Object executeFallbackToolCall(ToolCall toolCall, Map<String, Object> toolArgs,
+            Session session, String tag) {
+        String toolName = toolCall.getName();
+        java.util.Optional<Tool> tool = getToolFromResourceMgr(toolName, tag);
+        if (tool.isEmpty()) {
+            throw buildExecutionError(toolCall, "Ability not found in resource_mgr: " + toolName);
+        }
+        return invokeToolForCall(tool.get(), toolCall, toolArgs, session);
     }
 
     private static AbilityExecutionError buildExecutionError(ToolCall toolCall, String message) {
@@ -567,12 +574,12 @@ public class AbilityManager {
         }
         try {
             return MAPPER.readValue(rawArgs, new TypeReference<>() {});
-        } catch (Exception ignored) {
+        } catch (JsonProcessingException ignored) {
             String normalized = normalizePythonLikeJson(rawArgs);
             if (normalized != null && !normalized.isBlank()) {
                 try {
                     return MAPPER.readValue(normalized, new TypeReference<>() {});
-                } catch (Exception ignoredAgain) {
+                } catch (JsonProcessingException ignoredAgain) {
                     return new LinkedHashMap<>();
                 }
             }
@@ -594,11 +601,20 @@ public class AbilityManager {
         Loggers.TOOL.info("Tool result: " + String.valueOf(result));
     }
 
-    private Tool getToolFromResourceMgr(String toolId, String tag) {
+    /**
+     * 从资源管理器按 id/tag 取工具实例。
+     *
+     * @param toolId 工具 id
+     * @param tag    可选的 tag 过滤
+     * @return 取到的工具；资源管理器里没有匹配实例时返回 {@link java.util.Optional#empty()}
+     */
+    private java.util.Optional<Tool> getToolFromResourceMgr(String toolId, String tag) {
         Object toolObj = tag != null && !tag.isBlank()
                 ? Runner.resourceMgr().getTool(toolId, tag, TagMatchStrategy.ALL)
                 : Runner.resourceMgr().getTool(toolId);
-        return toolObj instanceof Tool tool ? tool : null;
+        return toolObj instanceof Tool tool
+                ? java.util.Optional.of(tool)
+                : java.util.Optional.empty();
     }
 
     /**
@@ -607,72 +623,154 @@ public class AbilityManager {
      * {@link AgentSessionApi} is handed over as-is (the Runner asks it for its
      * workflow session), anything else collapses to its session id — the
      * workflow runs on a fresh session carrying that id.
+     *
+     * @param session 调用方 session
+     * @return 原 session（{@link AgentSessionApi}）或 session id；没有可用 session 时
+     *         返回 {@link java.util.Optional#empty()}
      */
-    private Object adaptSubtaskSession(Session session) {
+    private java.util.Optional<Object> adaptSubtaskSession(Session session) {
         if (session instanceof AgentSessionApi) {
-            return session;
+            return java.util.Optional.of(session);
         }
-        return session != null ? session.getSessionId() : null;
+        return session != null
+                ? java.util.Optional.ofNullable(session.getSessionId())
+                : java.util.Optional.empty();
     }
 
-    private Object invokeTool(Tool tool, Map<String, Object> toolArgs, Session session) throws Exception {
+    /** 经统一异常边界执行 {@code Tool#invoke}（该接口沿用 {@code throws Exception} 签名）。 */
+    private Object invokeTool(Tool tool, Map<String, Object> toolArgs, Session session) {
         Map<String, Object> kwargs = new LinkedHashMap<>();
         if (session != null) {
             kwargs.put("session", session);
             SessionContextHolder.setCurrentSession(session);
         }
         try {
-            return tool.invoke(toolArgs, kwargs);
+            return ExceptionBoundary.call("tool.invoke", () -> tool.invoke(toolArgs, kwargs));
         } finally {
             SessionContextHolder.clearCurrentSession();
         }
     }
 
-    // ANDROID_PROFILE_BEGIN:l1
-    private Tool resolveMcpToolByName(String toolName) {
-        for (McpServerConfig mcpServer : mcpServers.values()) {
-            try {
-                String toolId = com.openjiuwen.core.runner.resourcemanager.ToolMgr.generateMcpToolId(
-                        mcpServer.getServerId(),
-                        mcpServer.getServerName(),
-                        toolName
-                );
-                Tool directTool = getToolFromResourceMgr(toolId, null);
-                if (directTool != null && directTool.getCard() != null) {
-                    tools.put(directTool.getCard().getName(), directTool.getCard());
-                    return directTool;
-                }
+    /** 工具执行：失败统一转成工具执行错误（原各分支重复的 try/catch 收敛到这里）。 */
+    private Object invokeToolForCall(Tool tool, ToolCall toolCall,
+            Map<String, Object> toolArgs, Session session) {
+        Object result = ExceptionBoundary.recover("tool.invoke", t -> {
+            String errorMsg = "Tool execution error: "
+                    + (t instanceof BaseError be ? be.toString() : t.getMessage());
+            Loggers.AGENT.error(errorMsg);
+            Loggers.TOOL.info("Tool result: None");
+            throw buildExecutionError(toolCall, errorMsg);
+        }, () -> invokeTool(tool, toolArgs, session));
+        logToolResult(result);
+        return result;
+    }
 
-                Object toolsObj = Runner.resourceMgr().getMcpTool(
-                        List.of(toolName),
-                        mcpServer.getServerId(),
-                        mcpServer.getServerName(),
-                        null,
-                        TagMatchStrategy.ALL,
-                        true
-                );
-                if (toolsObj instanceof List<?> toolList) {
-                    for (Object toolObj : toolList) {
-                        if (toolObj instanceof Tool tool && tool.getCard() != null) {
-                            tools.put(tool.getCard().getName(), tool.getCard());
-                            return tool;
-                        }
-                    }
-                }
-            } catch (Exception e) {
+    // ANDROID_PROFILE_BEGIN:workflow
+    /** workflow 执行：失败统一转成工具执行错误。 */
+    private Object runWorkflowForCall(String workflowId, ToolCall toolCall,
+            Map<String, Object> toolArgs, Session session) {
+        return ExceptionBoundary.recover("workflow.execute", t -> {
+            String errorMsg = "Workflow execution error: "
+                    + (t instanceof BaseError be ? be.toString() : t.getMessage());
+            Loggers.AGENT.error(errorMsg);
+            Loggers.TOOL.info("Tool result: None");
+            throw buildExecutionError(toolCall, errorMsg);
+        }, () -> Runner.runWorkflow(workflowId, toolArgs, adaptSubtaskSession(session).orElse(null), null));
+    }
+    // ANDROID_PROFILE_END
+
+
+    /** agent 执行：失败统一转成工具执行错误。 */
+    private Object runAgentForCall(Object agentInstance, AgentCard agentCard, ToolCall toolCall,
+            Map<String, Object> toolArgs, Session session) {
+        return ExceptionBoundary.recover("agent.invoke", t -> {
+            String errorMsg = "Agent execution error: "
+                    + (t instanceof BaseError be ? be.toString() : t.getMessage());
+            Loggers.AGENT.error(errorMsg);
+            Loggers.TOOL.info("Tool result: None");
+            throw buildExecutionError(toolCall, errorMsg);
+        }, () -> {
+            String childSessionId = session != null
+                    ? session.getSessionId() + ":" + toolCall.getId()
+                    : "default_session:" + toolCall.getId();
+            toolArgs.put("conversation_id", childSessionId);
+            AgentSessionApi childSession = AgentSessionApi.create(childSessionId, null, agentCard);
+            return Runner.runAgent(agentInstance, toolArgs, childSession, null);
+        });
+    }
+
+    // ANDROID_PROFILE_BEGIN:l1
+    /**
+     * 按工具名在所有已注册的 MCP server 里查找可执行实例。
+     *
+     * @return 命中的工具；所有 server 都没有时返回 {@link java.util.Optional#empty()}
+     */
+    private java.util.Optional<Tool> resolveMcpToolByName(String toolName) {
+        for (McpServerConfig mcpServer : mcpServers.values()) {
+            java.util.Optional<Tool> resolved = ExceptionBoundary.recover("resourceMgr.getMcpTool", t -> {
                 Loggers.AGENT.warning("Failed to resolve MCP tool " + toolName
-                        + " from server " + mcpServer.getServerName() + ": " + e.getMessage());
+                        + " from server " + mcpServer.getServerName() + ": " + t.getMessage());
+                return java.util.Optional.<Tool>empty();
+            }, () -> resolveMcpToolFromServer(toolName, mcpServer));
+            if (resolved.isPresent()) {
+                return resolved;
             }
         }
-        return null;
+        return java.util.Optional.empty();
+    }
+
+    /** 从单个 MCP server 里解析工具实例（先按生成 id 直取，再按名字列表查询）。 */
+    private java.util.Optional<Tool> resolveMcpToolFromServer(String toolName, McpServerConfig mcpServer) {
+        String toolId = com.openjiuwen.core.runner.resourcemanager.ToolMgr.generateMcpToolId(
+                mcpServer.getServerId(),
+                mcpServer.getServerName(),
+                toolName
+        );
+        java.util.Optional<Tool> directTool = getToolFromResourceMgr(toolId, null);
+        if (directTool.isPresent() && directTool.get().getCard() != null) {
+            tools.put(directTool.get().getCard().getName(), directTool.get().getCard());
+            return directTool;
+        }
+        for (Tool tool : mcpToolsFrom(toolName, mcpServer)) {
+            tools.put(tool.getCard().getName(), tool.getCard());
+            return java.util.Optional.of(tool);
+        }
+        return java.util.Optional.empty();
+    }
+
+    /** 从指定 MCP server 取回可用的 Tool 列表（只保留有 card 的）。 */
+    private List<Tool> mcpToolsFrom(String toolName, McpServerConfig mcpServer) {
+        Object toolsObj = Runner.resourceMgr().getMcpTool(new com.openjiuwen.core.runner.resourcemanager.ResourceMgr.McpToolQuery(
+                List.of(toolName),
+                mcpServer.getServerId(),
+                mcpServer.getServerName(),
+                null,
+                TagMatchStrategy.ALL,
+                true
+        ));
+        if (!(toolsObj instanceof List<?> toolList)) {
+            return List.of();
+        }
+        List<Tool> resolved = new ArrayList<>();
+        for (Object toolObj : toolList) {
+            if (toolObj instanceof Tool tool && tool.getCard() != null) {
+                resolved.add(tool);
+            }
+        }
+        return resolved;
     }
 
     // ANDROID_PROFILE_END
+    /**
+     * 取第一个非空白入参值。
+     *
+     * @param value 入参值
+     * @return 去掉首尾空白后的值；缺失或空白时返回空串，调用方用 {@code isBlank()} 判断
+     */
     private static String firstNonBlankArg(Object value) {
         if (value == null) {
-            return null;
+            return "";
         }
-        String text = String.valueOf(value).trim();
-        return text.isEmpty() ? null : text;
+        return String.valueOf(value).trim();
     }
 }

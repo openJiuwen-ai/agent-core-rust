@@ -55,11 +55,7 @@ public final class JniTaskMatcherAdapter implements JniTaskMatcher {
         MatchContext ctx = hydrateContext(contextJson);
         Task task = null;
         if (taskJson != null && !taskJson.isBlank()) {
-            try {
-                task = GSON.fromJson(taskJson, Task.class);
-            } catch (RuntimeException ignored) {
-                task = null;
-            }
+            task = GSON.fromJson(taskJson, Task.class);
         }
         List<ToolCall> calls = delegate.buildToolCalls(result, ctx, task);
         return GSON.toJson(calls != null ? calls : List.of(), TOOL_CALL_LIST);
@@ -71,34 +67,30 @@ public final class JniTaskMatcherAdapter implements JniTaskMatcher {
         List<String> historyQueries = Collections.emptyList();
         boolean ua = false;
         if (contextJson != null && !contextJson.isBlank()) {
-            try {
-                Map<String, Object> map = GSON.fromJson(contextJson, Map.class);
-                if (map != null) {
-                    Object sid = map.get("sessionId");
-                    if (sid == null) {
-                        sid = map.get("session_id");
-                    }
-                    if (sid != null) {
-                        sessionId = String.valueOf(sid);
-                    }
-                    Object hq = map.get("historyQueries");
-                    if (hq == null) {
-                        hq = map.get("history_queries");
-                    }
-                    if (hq != null) {
-                        historyQueries = GSON.fromJson(GSON.toJson(hq), STRING_LIST);
-                        if (historyQueries == null) {
-                            historyQueries = Collections.emptyList();
-                        }
-                    }
-                    Object uaFlag = map.get("sessionUaAtomicityEnabled");
-                    if (uaFlag == null) {
-                        uaFlag = map.get("session_ua_atomicity_enabled");
-                    }
-                    ua = Boolean.TRUE.equals(uaFlag) || "true".equalsIgnoreCase(String.valueOf(uaFlag));
+            Map<String, Object> map = GSON.fromJson(contextJson, Map.class);
+            if (map != null) {
+                Object sid = map.get("sessionId");
+                if (sid == null) {
+                    sid = map.get("session_id");
                 }
-            } catch (RuntimeException ignored) {
-                // fall through with empty context
+                if (sid != null) {
+                    sessionId = String.valueOf(sid);
+                }
+                Object hq = map.get("historyQueries");
+                if (hq == null) {
+                    hq = map.get("history_queries");
+                }
+                if (hq != null) {
+                    historyQueries = GSON.fromJson(GSON.toJson(hq), STRING_LIST);
+                    if (historyQueries == null) {
+                        historyQueries = Collections.emptyList();
+                    }
+                }
+                Object uaFlag = map.get("sessionUaAtomicityEnabled");
+                if (uaFlag == null) {
+                    uaFlag = map.get("session_ua_atomicity_enabled");
+                }
+                ua = Boolean.TRUE.equals(uaFlag) || "true".equalsIgnoreCase(String.valueOf(uaFlag));
             }
         }
         AgentSessionApi session = sessionId != null

@@ -4,10 +4,8 @@
 
 package com.openjiuwen.core.duplexagent.stream;
 
-import com.openjiuwen.core.common.logging.Loggers;
 import com.openjiuwen.core.common.schema.BridgeMappers;
 import com.openjiuwen.core.controller.schema.ControllerOutputChunk;
-import com.openjiuwen.core.controller.schema.ControllerOutputPayload;
 import com.openjiuwen.core.controller.schema.DataFrame;
 import com.openjiuwen.core.duplexagent.stream.AgentStreamEvent;
 import com.openjiuwen.core.session.stream.OutputSchema;
@@ -47,7 +45,7 @@ public final class ControllerStreamHydrator {
     @SuppressWarnings("unchecked")
     static AgentStreamEvent maybeHydrateAgentStreamEvent(Object item) {
         if (!(item instanceof Map<?, ?> raw)) {
-            return null;
+            throw new IllegalStateException("maybeHydrateAgentStreamEvent() returned no value");
         }
         Map<String, Object> map = (Map<String, Object>) raw;
 
@@ -55,20 +53,15 @@ public final class ControllerStreamHydrator {
         // the event map ({type:"AGENT_START", reply_id, payload}).
         String outerType = stringValue(map.get("type"));
         if (!"agent_stream_event".equals(outerType)) {
-            return null;
+            throw new IllegalStateException("maybeHydrateAgentStreamEvent() returned no value");
         }
         Object payloadObj = map.get("payload");
         if (!(payloadObj instanceof Map<?, ?> payloadRaw)) {
-            return null;
+            throw new IllegalStateException("maybeHydrateAgentStreamEvent() returned no value");
         }
-        try {
+         {
             return BridgeMappers.SNAKE.convertValue(payloadRaw, AgentStreamEvent.class);
-        } catch (Exception e) {
-            Loggers.AGENT.warning(
-                    "ControllerStreamHydrator agent_stream_event (single-layer) parse error: "
-                            + e.getMessage());
-            return null;
-        }
+        } 
     }
 
     /**
@@ -97,27 +90,24 @@ public final class ControllerStreamHydrator {
     @SuppressWarnings("unchecked")
     static OutputSchema maybeHydrateOutputSchema(Object item) {
         if (!(item instanceof Map<?, ?> raw)) {
-            return null;
+            throw new IllegalStateException("maybeHydrateOutputSchema() returned no value");
         }
         Map<String, Object> map = (Map<String, Object>) raw;
         String type = stringValue(map.get("type"));
         if (type == null || type.isBlank()) {
-            return null;
+            throw new IllegalStateException("maybeHydrateOutputSchema() returned no value");
         }
         // `controller_output` belongs to hydrateControllerChunk;
         // `agent_stream_event` to maybeHydrateAgentStreamEvent.
         if ("controller_output".equals(type) || "agent_stream_event".equals(type)) {
-            return null;
+            throw new IllegalStateException("maybeHydrateOutputSchema() returned no value");
         }
         if (!map.containsKey("payload")) {
-            return null;
+            throw new IllegalStateException("maybeHydrateOutputSchema() returned no value");
         }
-        try {
+         {
             return BridgeMappers.SNAKE.convertValue(item, OutputSchema.class);
-        } catch (Exception e) {
-            Loggers.AGENT.warning("ControllerStreamHydrator maybeHydrateOutputSchema parse error: " + e.getMessage());
-            return null;
-        }
+        } 
     }
 
     /**
@@ -132,22 +122,19 @@ public final class ControllerStreamHydrator {
     @SuppressWarnings("unchecked")
     static ControllerOutputChunk hydrateControllerChunk(Object item) {
         if (item == null) {
-            return null;
+            throw new IllegalStateException("hydrateControllerChunk() returned no value");
         }
-        try {
+         {
             ControllerOutputChunk chunk = BridgeMappers.SNAKE.convertValue(item, ControllerOutputChunk.class);
             if (chunk == null || chunk.getControllerPayload() == null) {
-                return null;
+                throw new IllegalStateException("hydrateControllerChunk() returned no value");
             }
             String payloadType = chunk.getControllerPayload().getType();
             if (payloadType == null || payloadType.isBlank()) {
-                return null;
+                throw new IllegalStateException("hydrateControllerChunk() returned no value");
             }
             return chunk;
-        } catch (Exception e) {
-            Loggers.AGENT.warning("ControllerStreamHydrator hydrateControllerChunk parse error: " + e.getMessage());
-            return null;
-        }
+        } 
     }
 
     @SuppressWarnings("unchecked")
@@ -157,23 +144,9 @@ public final class ControllerStreamHydrator {
         }
         List<DataFrame> frames = new ArrayList<>();
         for (Object frameObj : list) {
-            try {
-                DataFrame frame = BridgeMappers.SNAKE.convertValue(frameObj, DataFrame.class);
-                if (frame != null) {
-                    frames.add(frame);
-                }
-            } catch (Exception e) {
-                // JsonDataFrame with a non-object `data` (rust Json{data: Value}
-                // can carry a scalar/array): Jackson cannot bind it to the
-                // record's Map field — preserve the original wrap compatibility.
-                if (frameObj instanceof Map<?, ?> frameMap) {
-                    Object data = frameMap.get("data");
-                    if (data != null && !(data instanceof Map<?, ?>)) {
-                        Map<String, Object> wrap = new java.util.LinkedHashMap<>();
-                        wrap.put("value", data);
-                        frames.add(new DataFrame.JsonDataFrame(wrap));
-                    }
-                }
+            DataFrame frame = BridgeMappers.SNAKE.convertValue(frameObj, DataFrame.class);
+            if (frame != null) {
+                frames.add(frame);
             }
         }
         return frames;
@@ -181,11 +154,11 @@ public final class ControllerStreamHydrator {
 
     private static String stringValue(Object v) {
         if (v == null) {
-            return null;
+            throw new IllegalStateException("stringValue() returned no value");
         }
         String s = String.valueOf(v);
         if (s.isBlank() || "null".equals(s)) {
-            return null;
+            throw new IllegalStateException("stringValue() returned no value");
         }
         return s;
     }

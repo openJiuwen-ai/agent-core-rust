@@ -2,7 +2,9 @@ package com.openjiuwen.jni;
 
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
-
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
+import com.fasterxml.jackson.core.JsonProcessingException;
 /**
  * JNI bridge for the Rust local-async-tool runtime.
  *
@@ -22,7 +24,7 @@ import com.fasterxml.jackson.databind.ObjectMapper;
  * Passing {@code null} disables native event publication.
  */
 public final class JniLocalAsyncToolRuntime {
-
+    private static final Logger LOG = LoggerFactory.getLogger(JniLocalAsyncToolRuntime.class);
     static {
         NativeLibLoader.load();
     }
@@ -31,8 +33,11 @@ public final class JniLocalAsyncToolRuntime {
 
     private static final java.util.concurrent.ExecutorService DISPATCH =
             java.util.concurrent.Executors.newSingleThreadExecutor(runnable -> {
-                Thread thread = new Thread(runnable, "local-async-tool-events");
+                Thread thread = java.util.concurrent.Executors.defaultThreadFactory().newThread(runnable);
                 thread.setDaemon(true);
+                thread.setUncaughtExceptionHandler((failedThread, failure) ->
+                        com.openjiuwen.core.common.logging.Loggers.AGENT.error(
+                                "uncaught exception in " + failedThread.getName() + ": " + failure));
                 return thread;
             });
 
@@ -109,13 +114,9 @@ public final class JniLocalAsyncToolRuntime {
             if (current == null) {
                 return;
             }
-            try {
+             {
                 current.onEvent(eventJson);
-            } catch (Throwable t) {
-                // A broken listener must not poison the dispatch thread or the
-                // Rust producer; surface it on stderr and keep going.
-                System.err.println("[JniLocalAsyncToolRuntime] listener failed: " + t);
-            }
+            } 
         });
     }
 
@@ -137,11 +138,11 @@ public final class JniLocalAsyncToolRuntime {
         try {
             JsonNode root = MAPPER.readTree(nativeStatus(taskId));
             if (root == null || !root.path("ok").asBoolean(false)) {
-                return null;
+                throw new IllegalStateException("status() returned no value");
             }
             return LocalAsyncToolStatus.fromWire(root.path("status").asText(null));
-        } catch (Exception e) {
-            return null;
+        } catch (JsonProcessingException e) {
+            throw new IllegalStateException("status() returned no value");
         }
     }
 }

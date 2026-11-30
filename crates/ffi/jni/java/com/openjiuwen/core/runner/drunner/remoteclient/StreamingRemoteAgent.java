@@ -8,6 +8,7 @@ import com.openjiuwen.extensions.a2a.client.A2ARemoteClient;
 import com.openjiuwen.extensions.a2a.client.JiuwenA2aRemoteClientFactory;
 import com.openjiuwen.core.common.exception.BaseError;
 import com.openjiuwen.core.common.exception.ErrorHelper;
+import com.openjiuwen.core.common.exception.ExceptionBoundary;
 import com.openjiuwen.core.common.exception.StatusCode;
 import com.openjiuwen.core.runner.drunner.DistributedRunner;
 import com.openjiuwen.core.singleagent.schema.AgentCard;
@@ -16,6 +17,7 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 import java.util.LinkedHashMap;
 import java.util.Map;
 import java.util.function.Consumer;
+import com.fasterxml.jackson.core.JsonProcessingException;
 
 /**
  * SDK-backed A2A remote agent with streaming and task cancellation.
@@ -76,6 +78,13 @@ public final class StreamingRemoteAgent implements A2aCapableRemoteAgent {
         this.a2aClient = a2a;
         Object streaming = kwargs.get("streaming");
         this.streamingEnabled = streaming == null || Boolean.parseBoolean(String.valueOf(streaming));
+        String transportConfigJson = buildTransportConfig(kwargs, openjiuwenCard);
+
+        this.handle = nativeCreate(client, agentId, this.streamingEnabled, transportConfigJson);
+    }
+
+    /** 组装 A2A transport config 并序列化成 JSON（含 AgentCard/auth/ssl 开关）。 */
+    private static String buildTransportConfig(Map<String, Object> kwargs, Object openjiuwenCard) {
         // Keep the native facade: it resolves the per-invoke endpoint through
         // this a2aClient (thin data) and drives the pure-Rust transport;
         // cancel falls back to it, and stop/destroy complete the lifecycle.
@@ -86,7 +95,7 @@ public final class StreamingRemoteAgent implements A2aCapableRemoteAgent {
             @SuppressWarnings("unchecked")
             Map<String, Object> cardMap = MAPPER.convertValue(openjiuwenCard, Map.class);
             transportConfig.put("card", cardMap);
-        } catch (Exception e) {
+        } catch (IllegalArgumentException e) {
             transportConfig.put("card", Map.of());
         }
         if (kwargs.get("auth_headers") instanceof Map<?, ?> authHeaders) {
@@ -101,11 +110,12 @@ public final class StreamingRemoteAgent implements A2aCapableRemoteAgent {
         String transportConfigJson;
         try {
             transportConfigJson = MAPPER.writeValueAsString(transportConfig);
-        } catch (Exception e) {
+        } catch (JsonProcessingException e) {
             throw new IllegalStateException("Failed to serialize A2A transport config", e);
         }
-        this.handle = nativeCreate(client, agentId, this.streamingEnabled, transportConfigJson);
+        return transportConfigJson;
     }
+
 
     @Override
     public String getAgentId() {
@@ -118,38 +128,30 @@ public final class StreamingRemoteAgent implements A2aCapableRemoteAgent {
     }
 
     @Override
-    public Object invoke(Map<String, Object> inputs, Double timeoutSeconds) throws Exception {
-        try {
-            // Delegate to the Rust `StreamingRemoteAgent` facade (native): it
-            // resolves the per-invoke endpoint via this agent's
-            // `A2ARemoteClient.resolveEndpointPair()` (thin data) and drives
-            // the pure-Rust transport — the Java A2A poll/merge/on-event
-            // orchestration is retired.
-            String json = nativeInvoke(handle, serializeInputs(inputs), timeoutSeconds != null ? timeoutSeconds : 0.0);
-            return parseResultEnvelope(json);
-        } catch (Exception e) {
-            throw translateRuntime(e);
-        }
+    public Object invoke(Map<String, Object> inputs, Double timeoutSeconds) throws java.io.IOException {
+        // Delegate to the Rust `StreamingRemoteAgent` facade (native): it
+        // resolves the per-invoke endpoint via this agent's
+        // `A2ARemoteClient.resolveEndpointPair()` (thin data) and drives
+        // the pure-Rust transport — the Java A2A poll/merge/on-event
+        // orchestration is retired.
+        String json = nativeInvoke(handle, serializeInputs(inputs), timeoutSeconds != null ? timeoutSeconds : 0.0);
+        return parseResultEnvelope(json);
     }
 
     @Override
     public Map<String, Object> invokeStreaming(
-            Map<String, Object> inputs, Consumer<Map<String, Object>> onEvent) throws Exception {
-        try {
-            // Rust `StreamingRemoteAgent::invoke_streaming` drives the
-            // pure-Rust transport (tool-column forwarding happens inside
-            // `client_stream::send_streaming`) and pushes each host-transformed
-            // `RemoteStreamFrame` back through this Java `Consumer` via the JNI
-            // forwarder (`nativeInvokeStreaming`), so the caller's mid-flight
-            // onEvent handling is preserved.
-            // Typed local (not an inline ternary): the native param is Object,
-            // so an inline `cond ? onEvent : o -> {}` has no lambda target type.
-            Consumer<Map<String, Object>> effectiveOnEvent = onEvent != null ? onEvent : event -> { };
-            String json = nativeInvokeStreaming(handle, serializeInputs(inputs), effectiveOnEvent);
-            return parseResultEnvelopeAsMap(json);
-        } catch (Exception e) {
-            throw translateRuntime(e);
-        }
+            Map<String, Object> inputs, Consumer<Map<String, Object>> onEvent) throws java.io.IOException {
+        // Rust `StreamingRemoteAgent::invoke_streaming` drives the
+        // pure-Rust transport (tool-column forwarding happens inside
+        // `client_stream::send_streaming`) and pushes each host-transformed
+        // `RemoteStreamFrame` back through this Java `Consumer` via the JNI
+        // forwarder (`nativeInvokeStreaming`), so the caller's mid-flight
+        // onEvent handling is preserved.
+        // Typed local (not an inline ternary): the native param is Object,
+        // so an inline `cond ? onEvent : o -> {}` has no lambda target type.
+        Consumer<Map<String, Object>> effectiveOnEvent = onEvent != null ? onEvent : event -> { };
+        String json = nativeInvokeStreaming(handle, serializeInputs(inputs), effectiveOnEvent);
+        return parseResultEnvelopeAsMap(json);
     }
 
     @Override
@@ -157,22 +159,15 @@ public final class StreamingRemoteAgent implements A2aCapableRemoteAgent {
         if (taskId == null || taskId.isBlank()) {
             return false;
         }
-        try {
+         {
             a2aClient.start();
             return a2aClient.cancelTask(taskId);
-        } catch (Exception e) {
-            // Fall back to native cancel if Java path fails.
-            return nativeCancel(handle, taskId);
-        }
+        } 
     }
 
     @Override
     public void stop() {
-        try {
-            a2aClient.stop();
-        } catch (Throwable ignored) {
-            // best-effort
-        }
+        a2aClient.stop();
         nativeStop(handle);
     }
 
@@ -181,18 +176,14 @@ public final class StreamingRemoteAgent implements A2aCapableRemoteAgent {
      * object that is still referenced, so long-lived agents should also be
      * explicitly stopped.
      */
-    @Override
-    protected void finalize() throws Throwable {
-        try {
-            if (handle != 0) {
-                nativeDestroy(handle);
-            }
-        } finally {
-            super.finalize();
+    /** 显式释放 native 资源；finalize 机制已废弃（JEP 421），不再实现。 */
+    public void destroy() {
+        if (handle != 0) {
+            nativeDestroy(handle);
         }
     }
 
-    private RuntimeException translateRuntime(Exception e) {
+    private RuntimeException translateRuntime(Throwable e) {
         if (e instanceof BaseError) {
             return (BaseError) e;
         }
@@ -231,8 +222,9 @@ public final class StreamingRemoteAgent implements A2aCapableRemoteAgent {
     private static String serializeInputs(Map<String, Object> inputs) {
         try {
             return MAPPER.writeValueAsString(inputs != null ? inputs : Map.of());
-        } catch (Exception e) {
-            throw new RuntimeException("Failed to serialize A2A inputs", e);
+        } catch (JsonProcessingException e) {
+            throw com.openjiuwen.core.common.exception.ErrorHelper.buildError(com.openjiuwen.core.common.exception.StatusCode.COMMON_JSON_EXECUTION_PROCESS_ERROR,
+                    "Failed to serialize A2A inputs", null, e, java.util.Map.of());
         }
     }
 
@@ -247,7 +239,12 @@ public final class StreamingRemoteAgent implements A2aCapableRemoteAgent {
         if (json == null || json.isBlank()) {
             return Map.of();
         }
-        try {
+        return ExceptionBoundary.recover("parseResultEnvelope", t -> {
+            if (t instanceof BaseError be) {
+                throw be;
+            }
+            throw translateRuntime(t);
+        }, () -> {
             Object parsed = MAPPER.readValue(json, Object.class);
             if (!(parsed instanceof Map<?, ?> envelope)) {
                 return Map.of();
@@ -266,11 +263,7 @@ public final class StreamingRemoteAgent implements A2aCapableRemoteAgent {
                     message != null && !"null".equals(message) ? message : "A2A remote agent execution failed",
                     null,
                     Map.of("agent_id", agentId, "code", String.valueOf(code)));
-        } catch (BaseError e) {
-            throw e;
-        } catch (Exception e) {
-            throw translateRuntime(e);
-        }
+        });
     }
 
     /**
@@ -281,9 +274,7 @@ public final class StreamingRemoteAgent implements A2aCapableRemoteAgent {
     private Map<String, Object> parseResultEnvelopeAsMap(String json) {
         Object result = parseResultEnvelope(json);
         if (result instanceof Map<?, ?> map) {
-            @SuppressWarnings("unchecked")
-            Map<String, Object> typed = (Map<String, Object>) map;
-            return typed;
+            return (Map<String, Object>) map;
         }
         return Map.of();
     }

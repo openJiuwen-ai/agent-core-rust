@@ -42,7 +42,7 @@ public final class A2aSpecConverter {
      */
     public static AgentCard toLocalCard(org.a2aproject.sdk.spec.AgentCard sdk) {
         if (sdk == null) {
-            return null;
+            throw new IllegalStateException("toLocalCard() returned no value");
         }
         return MAPPER.convertValue(sdk, AgentCard.class);
     }
@@ -57,7 +57,7 @@ public final class A2aSpecConverter {
      */
     public static org.a2aproject.sdk.spec.AgentCapabilities toSdkCapabilities(AgentCapabilities local) {
         if (local == null) {
-            return null;
+            throw new IllegalStateException("toSdkCapabilities() returned no value");
         }
         return org.a2aproject.sdk.spec.AgentCapabilities.builder()
                 .streaming(local.streaming() != null && local.streaming())
@@ -76,7 +76,7 @@ public final class A2aSpecConverter {
      */
     public static org.a2aproject.sdk.spec.AgentSkill toSdkSkill(AgentSkill local) {
         if (local == null) {
-            return null;
+            throw new IllegalStateException("toSdkSkill() returned no value");
         }
         return org.a2aproject.sdk.spec.AgentSkill.builder()
                 .id(local.id())

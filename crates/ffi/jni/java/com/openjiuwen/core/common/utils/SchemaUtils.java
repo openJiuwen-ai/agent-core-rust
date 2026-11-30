@@ -6,8 +6,6 @@ package com.openjiuwen.core.common.utils;
 
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
-import com.fasterxml.jackson.databind.node.ObjectNode;
-import com.openjiuwen.core.common.exception.ErrorHelper;
 import com.openjiuwen.core.common.exception.StatusCode;
 import com.openjiuwen.core.common.exception.ValidationError;
 
@@ -80,22 +78,15 @@ public final class SchemaUtils {
                     Map.of("reason", "data is null", "data", "null"));
         }
 
-        try {
-            Map<String, Object> newData = skipNoneValue ? removeNoneValues(data) : data;
-            Map<String, Object> dataWithDefaults = applyDefaults(newData, schema);
+        // 校验失败由 validateWithSchema 直接抛 ValidationError，其余异常原样穿透，不再二次包装。
+        Map<String, Object> newData = skipNoneValue ? removeNoneValues(data) : data;
+        Map<String, Object> dataWithDefaults = applyDefaults(newData, schema);
 
-            if (!skipValidate) {
-                validateWithSchema(dataWithDefaults, schema);
-            }
-
-            return dataWithDefaults;
-        } catch (ValidationError e) {
-            throw e;
-        } catch (Exception e) {
-            throw new ValidationError(StatusCode.SCHEMA_FORMAT_INVALID,
-                    null, null, e,
-                    Map.of("reason", e.getMessage(), "data", String.valueOf(data)));
+        if (!skipValidate) {
+            validateWithSchema(dataWithDefaults, schema);
         }
+
+        return dataWithDefaults;
     }
 
     /**
@@ -122,7 +113,6 @@ public final class SchemaUtils {
 
         try {
             Map<String, Object> properties = getMapOrEmpty(schema, "properties");
-            List<String> required = getListOrEmpty(schema, "required");
             Object additionalProperties = schema.get("additionalProperties");
 
             // Check for extra fields not in schema
@@ -141,6 +131,7 @@ public final class SchemaUtils {
             }
 
             // Check required fields
+            List<String> required = getListOrEmpty(schema, "required");
             for (String field : required) {
                 if (!data.containsKey(field)) {
                     throw new IllegalArgumentException(
@@ -161,7 +152,7 @@ public final class SchemaUtils {
             }
         } catch (ValidationError e) {
             throw e;
-        } catch (Exception e) {
+        } catch (IllegalStateException e) {
             throw new ValidationError(StatusCode.SCHEMA_VALIDATE_INVALID,
                     null, null, e,
                     Map.of("reason", e.getMessage(), "data", String.valueOf(data)));
@@ -176,7 +167,7 @@ public final class SchemaUtils {
      */
     public static Map<String, Object> getSchemaDict(Class<?> clazz) {
         if (clazz == null) {
-            return null;
+            return new LinkedHashMap<>();
         }
 
         try {
@@ -185,7 +176,7 @@ public final class SchemaUtils {
                             .introspect(MAPPER.constructType(clazz)));
             // Build a simple schema from the class fields
             return buildSchemaFromClass(clazz);
-        } catch (Exception e) {
+        } catch (IllegalArgumentException e) {
             return buildSchemaFromClass(clazz);
         }
     }
@@ -279,7 +270,7 @@ public final class SchemaUtils {
     @SuppressWarnings("unchecked")
     private static void validateField(String fieldName, Object value,
                                       Map<String, Object> fieldSchema) {
-        String type = (String) fieldSchema.get("type");
+        String type = asString(fieldSchema.get("type"));
         if (type == null) {
             return;
         }
@@ -351,8 +342,8 @@ public final class SchemaUtils {
 
     private static void validateNumericConstraints(String fieldName, double value,
                                                    Map<String, Object> fieldSchema) {
-        Number minimum = (Number) fieldSchema.get("minimum");
-        Number maximum = (Number) fieldSchema.get("maximum");
+        Number minimum = fieldSchema.get("minimum") instanceof Number x ? x : null;
+        Number maximum = fieldSchema.get("maximum") instanceof Number x ? x : null;
 
         if (minimum != null && value < minimum.doubleValue()) {
             throw new IllegalArgumentException(
@@ -444,7 +435,7 @@ public final class SchemaUtils {
         if (value instanceof Number) {
             return ((Number) value).intValue();
         }
-        return null;
+        throw new IllegalStateException("getIntOrNull() returned no value");
     }
 
     // ==================== Null-value cleaning ====================
@@ -464,7 +455,7 @@ public final class SchemaUtils {
      */
     public static Map<String, Object> removeNoneValues(Map<String, Object> data) {
         if (data == null) {
-            return null;
+            return new LinkedHashMap<>();
         }
         Map<String, Object> cleaned = new LinkedHashMap<>();
         for (Map.Entry<String, Object> entry : data.entrySet()) {
@@ -473,7 +464,7 @@ public final class SchemaUtils {
                 cleaned.put(entry.getKey(), cleanedValue);
             }
         }
-        return cleaned.isEmpty() ? null : cleaned;
+        return cleaned.isEmpty() ? new LinkedHashMap<>() : cleaned;
     }
 
     /**
@@ -482,7 +473,7 @@ public final class SchemaUtils {
     @SuppressWarnings("unchecked")
     private static Object removeNoneValue(Object value) {
         if (value == null) {
-            return null;
+            throw new IllegalStateException("removeNoneValue() returned no value");
         }
         if (value instanceof Map) {
             Map<String, Object> mapValue = (Map<String, Object>) value;
@@ -493,7 +484,10 @@ public final class SchemaUtils {
                     cleaned.put(entry.getKey(), cv);
                 }
             }
-            return cleaned.isEmpty() ? null : cleaned;
+            if (cleaned.isEmpty()) {
+                throw new IllegalStateException("removeNoneValue() returned no value");
+            }
+            return cleaned;
         }
         if (value instanceof List) {
             List<?> listValue = (List<?>) value;
@@ -504,8 +498,18 @@ public final class SchemaUtils {
                     cleaned.add(cv);
                 }
             }
-            return cleaned.isEmpty() ? null : cleaned;
+            if (cleaned.isEmpty()) {
+                throw new IllegalStateException("removeNoneValue() returned no value");
+            }
+            return cleaned;
         }
         return value;
+    }
+
+    private static String asString(Object value) {
+        if (!(value instanceof String s)) {
+            throw new IllegalStateException("asString() returned no value");
+        }
+        return s;
     }
 }

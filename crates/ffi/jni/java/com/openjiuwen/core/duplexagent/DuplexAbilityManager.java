@@ -12,13 +12,13 @@ import com.google.gson.JsonObject;
 import com.google.gson.JsonParser;
 import com.openjiuwen.core.common.exception.BaseError;
 import com.openjiuwen.core.common.exception.ErrorHelper;
+import com.openjiuwen.core.common.exception.ExceptionBoundary;
 import com.openjiuwen.core.common.exception.StatusCode;
 import com.openjiuwen.core.common.logging.Loggers;
 import com.openjiuwen.core.controller.Controller;
 import com.openjiuwen.core.foundation.llm.schema.ToolCall;
 import com.openjiuwen.core.foundation.llm.schema.ToolMessage;
 import com.openjiuwen.core.runner.Runner;
-import com.openjiuwen.core.session.AgentSessionApi;
 import com.openjiuwen.core.session.Session;
 import com.openjiuwen.core.runner.base.TagMatchStrategy;
 import com.openjiuwen.core.singleagent.schema.AgentCard;
@@ -32,7 +32,6 @@ import com.openjiuwen.core.foundation.tool.Tool;
 import com.openjiuwen.core.foundation.tool.ToolCard;
 import com.openjiuwen.core.foundation.tool.schema.ToolInfo;
 import com.openjiuwen.core.foundation.tool.mcp.McpServerConfig;
-import com.openjiuwen.core.foundation.tool.mcp.McpTool;
 import com.openjiuwen.core.session.SessionContextHolder;
 import com.openjiuwen.core.workflow.WorkflowCard;
 import com.openjiuwen.jni.JniDuplexReActAgent;
@@ -55,6 +54,7 @@ import com.openjiuwen.core.singleagent.AbilityManager.ToolExecutionEntry;
 import com.openjiuwen.core.singleagent.AbilityExecutionError;
 import com.openjiuwen.core.duplexagent.async.api.McpAsyncTaskResultSink;
 import com.openjiuwen.core.duplexagent.async.api.McpAsyncTaskContracts;
+import com.fasterxml.jackson.core.JsonProcessingException;
 /**
  * Duplex {@link AbilityManager} with optional parallel tool execution per batch.
  */
@@ -156,40 +156,7 @@ public class DuplexAbilityManager extends AbilityManager {
                 return List.of(executeOneToolCall(ctx, toolCalls.get(0), session, tag));
             }
 
-            List<ToolExecutionEntry> finalResults = new ArrayList<>(
-                    Collections.nCopies(toolCalls.size(), null));
-            ExecutorService executor = Executors.newCachedThreadPool(r -> {
-                Thread thread = new Thread(r, "duplex-parallel-tool-exec");
-                thread.setDaemon(true);
-                return thread;
-            });
-            try {
-                List<Future<?>> futures = new ArrayList<>(toolCalls.size());
-                for (int index = 0; index < toolCalls.size(); index++) {
-                    int slot = index;
-                    ToolCall singleToolCall = toolCalls.get(slot);
-                    futures.add(executor.submit(() ->
-                            finalResults.set(slot, executeOneToolCall(ctx, singleToolCall, session, tag))));
-                }
-                for (Future<?> future : futures) {
-                    future.get();
-                }
-            } catch (InterruptedException interrupted) {
-                Thread.currentThread().interrupt();
-                throw new RuntimeException("Parallel tool execution interrupted", interrupted);
-            } catch (ExecutionException e) {
-                Throwable cause = e.getCause() != null ? e.getCause() : e;
-                if (cause instanceof RuntimeException runtimeException) {
-                    throw runtimeException;
-                }
-                if (cause instanceof Exception exception) {
-                    throw new RuntimeException("Parallel tool execution failed", exception);
-                }
-                throw new RuntimeException("Parallel tool execution failed", cause);
-            } finally {
-                shutdownParallelExecutor(executor);
-            }
-            return finalResults;
+            return executeInParallel(ctx, toolCalls, session, tag);
         }
 
         List<ToolExecutionEntry> finalResults = new ArrayList<>();
@@ -198,6 +165,59 @@ public class DuplexAbilityManager extends AbilityManager {
         }
         return finalResults;
     }
+
+    /** 并行执行一批工具调用；用固定大小线程池，线程数=本批工具数。 */
+    private List<ToolExecutionEntry> executeInParallel(AgentCallbackContext ctx, List<ToolCall> toolCalls,
+            Session session, String tag) {
+        List<ToolExecutionEntry> finalResults = new ArrayList<>(
+                Collections.nCopies(toolCalls.size(), null));
+        ExecutorService executor = Executors.newFixedThreadPool(toolCalls.size(), r -> {
+            Thread thread = java.util.concurrent.Executors.defaultThreadFactory().newThread(r);
+            thread.setDaemon(true);
+            thread.setUncaughtExceptionHandler((failedThread, failure) ->
+                    com.openjiuwen.core.common.logging.Loggers.AGENT.error(
+                            "uncaught exception in " + failedThread.getName() + ": " + failure));
+            return thread;
+        });
+        try {
+            List<Future<?>> futures = new ArrayList<>(toolCalls.size());
+            for (int index = 0; index < toolCalls.size(); index++) {
+                int slot = index;
+                ToolCall singleToolCall = toolCalls.get(slot);
+                futures.add(executor.submit(() ->
+                        finalResults.set(slot, executeOneToolCall(ctx, singleToolCall, session, tag))));
+            }
+            for (Future<?> future : futures) {
+                future.get();
+            }
+        } catch (InterruptedException interrupted) {
+            throw com.openjiuwen.core.common.exception.ErrorHelper.buildError(
+                    com.openjiuwen.core.common.exception.StatusCode.ERROR,
+                    "Parallel tool execution interrupted", null, interrupted, java.util.Map.of());
+        } catch (ExecutionException e) {
+            throw parallelFailure(e);
+        } finally {
+            shutdownParallelExecutor(executor);
+        }
+        return finalResults;
+    }
+
+    /** 把线程池的执行异常还原成调用方能理解的异常。 */
+    private static RuntimeException parallelFailure(ExecutionException e) {
+        Throwable cause = e.getCause() != null ? e.getCause() : e;
+        if (cause instanceof RuntimeException runtimeException) {
+            return runtimeException;
+        }
+        if (cause instanceof Exception exception) {
+            return com.openjiuwen.core.common.exception.ErrorHelper.buildError(
+                    com.openjiuwen.core.common.exception.StatusCode.ERROR,
+                    "Parallel tool execution failed", null, exception, java.util.Map.of());
+        }
+        return com.openjiuwen.core.common.exception.ErrorHelper.buildError(
+                com.openjiuwen.core.common.exception.StatusCode.ERROR,
+                "Parallel tool execution failed", null, cause, java.util.Map.of());
+    }
+
 
     private ToolExecutionEntry executeOneToolCallSequential(
             AgentCallbackContext ctx,
@@ -260,64 +280,65 @@ public class DuplexAbilityManager extends AbilityManager {
             Session session,
             String tag
     ) {
-        try {
-            ToolExecutionEntry result;
-            try {
-                result = railedExecuteSingleToolCall(toolCtx, singleToolCall, session, tag);
-            } finally {
-                toolCtx.getExtra().remove("_skip_tool");
-            }
-            mergeExtra(toolCtx, parentCtx);
-            propagateForceFinish(toolCtx, parentCtx);
+        return ExceptionBoundary.recover("tool.execute", t -> handleToolFailure(parentCtx, toolCtx, singleToolCall, t),
+                () -> {
+                    ToolExecutionEntry result;
+                    try {
+                        result = railedExecuteSingleToolCall(toolCtx, singleToolCall, session, tag);
+                    } finally {
+                        toolCtx.getExtra().remove("_skip_tool");
+                    }
+                    mergeExtra(toolCtx, parentCtx);
+                    propagateForceFinish(toolCtx, parentCtx);
 
-            if (toolCtx.getInputs() instanceof ToolCallInputs inputs) {
-                Object toolResult = inputs.getToolResult() != null
-                        ? inputs.getToolResult()
-                        : (result != null ? result.result() : null);
-                ToolMessage toolMsg = inputs.getToolMsg() != null
-                        ? inputs.getToolMsg()
-                        : (result != null ? result.toolMessage() : null);
-                if (Boolean.TRUE.equals(toolCtx.getExtra().get(McpAsyncTaskContracts.SUPPRESS_TOOL_RESULT))) {
-                    return new ToolExecutionEntry(toolResult, null);
-                }
-                return new ToolExecutionEntry(toolResult, toolMsg);
-            }
-            return result;
-        } catch (Exception e) {
-            mergeExtra(toolCtx, parentCtx);
-            propagateForceFinish(toolCtx, parentCtx);
-            ToolInterruptException interruptException = unwrapToolInterrupt(e);
-            if (interruptException != null) {
-                Loggers.AGENT.debug("Ability execution interrupted for tool {}: {}",
-                        singleToolCall.getName(), interruptException.getMessage());
-                return new ToolExecutionEntry(interruptException, null);
-            }
+                    if (toolCtx.getInputs() instanceof ToolCallInputs inputs) {
+                        Object toolResult = inputs.getToolResult() != null
+                                ? inputs.getToolResult()
+                                : (result != null ? result.result() : null);
+                        ToolMessage toolMsg = inputs.getToolMsg() != null
+                                ? inputs.getToolMsg()
+                                : (result != null ? result.toolMessage() : null);
+                        if (Boolean.TRUE.equals(toolCtx.getExtra().get(McpAsyncTaskContracts.SUPPRESS_TOOL_RESULT))) {
+                            return new ToolExecutionEntry(toolResult, null);
+                        }
+                        return new ToolExecutionEntry(toolResult, toolMsg);
+                    }
+                    return result;
+                });
+    }
 
-            String errorMsg = "Ability execution error: "
-                    + (e instanceof BaseError be ? be.toString() : e.getMessage());
-            Loggers.AGENT.error(errorMsg);
-
-            Object toolResult = null;
-            ToolMessage toolMessage = null;
-
-            if (toolCtx.getInputs() instanceof ToolCallInputs inputs) {
-                toolResult = inputs.getToolResult();
-                toolMessage = inputs.getToolMsg();
-            }
-
-            if (toolMessage == null && e instanceof AbilityExecutionError aee) {
-                toolMessage = aee.getToolMessage();
-            }
-
-            if (toolMessage == null) {
-                toolMessage = ToolMessage.builder()
-                        .content(errorMsg)
-                        .toolCallId(singleToolCall.getId())
-                        .build();
-            }
-
-            return new ToolExecutionEntry(toolResult, toolMessage);
+    /** 工具执行失败：先回写 extra/force-finish，再还原中断或构造错误 ToolMessage。 */
+    private ToolExecutionEntry handleToolFailure(AgentCallbackContext parentCtx, AgentCallbackContext toolCtx,
+            ToolCall singleToolCall, Throwable e) {
+        mergeExtra(toolCtx, parentCtx);
+        propagateForceFinish(toolCtx, parentCtx);
+        ToolInterruptException interruptException = unwrapToolInterrupt(e);
+        if (interruptException != null) {
+            Loggers.AGENT.debug("Ability execution interrupted for tool {}: {}",
+                    singleToolCall.getName(), interruptException.getMessage());
+            return new ToolExecutionEntry(interruptException, null);
         }
+
+        String errorMsg = "Ability execution error: "
+                + (e instanceof BaseError be ? be.toString() : e.getMessage());
+        Loggers.AGENT.error(errorMsg);
+
+        Object toolResult = null;
+        ToolMessage toolMessage = null;
+        if (toolCtx.getInputs() instanceof ToolCallInputs inputs) {
+            toolResult = inputs.getToolResult();
+            toolMessage = inputs.getToolMsg();
+        }
+        if (toolMessage == null && e instanceof AbilityExecutionError aee) {
+            toolMessage = aee.getToolMessage();
+        }
+        if (toolMessage == null) {
+            toolMessage = ToolMessage.builder()
+                    .content(errorMsg)
+                    .toolCallId(singleToolCall.getId())
+                    .build();
+        }
+        return new ToolExecutionEntry(toolResult, toolMessage);
     }
 
     private static void propagateForceFinish(AgentCallbackContext from, AgentCallbackContext to) {
@@ -354,7 +375,6 @@ public class DuplexAbilityManager extends AbilityManager {
             }
         } catch (InterruptedException e) {
             executor.shutdownNow();
-            Thread.currentThread().interrupt();
         }
     }
 
@@ -383,7 +403,7 @@ public class DuplexAbilityManager extends AbilityManager {
             }
             current = current.getCause();
         }
-        return null;
+        throw new IllegalStateException("unwrapToolInterrupt() returned no value");
     }
 
     private ToolExecutionEntry railedExecuteSingleToolCall(
@@ -455,7 +475,14 @@ public class DuplexAbilityManager extends AbilityManager {
                 || !remoteAgent.isStreamingEnabled()) {
             return executeSingleToolCall(toolCall, session, tag, ctx);
         }
-        try {
+        return ExceptionBoundary.recover("a2a.invokeStreaming", t -> {
+            String detail = t instanceof BaseError be
+                    ? be.toString()
+                    : (t.getMessage() != null ? t.getMessage() : t.getClass().getSimpleName());
+            String errorMsg = "Agent execution error: " + detail;
+            Loggers.AGENT.error(errorMsg, t);
+            throw buildRemoteExecutionError(toolCall, errorMsg);
+        }, () -> {
             Map<String, Object> toolArgs = parseToolArgs(toolCall.getArguments());
             if (session != null) {
                 toolArgs.putIfAbsent(
@@ -477,7 +504,7 @@ public class DuplexAbilityManager extends AbilityManager {
                                     agentId,
                                     toolCall.getName(),
                                     MAPPER.writeValueAsString(event));
-                        } catch (Exception ignored) {
+                        } catch (JsonProcessingException ignored) {
                             // progress forwarding is best-effort
                         }
                     });
@@ -492,14 +519,7 @@ public class DuplexAbilityManager extends AbilityManager {
                     .toolCallId(toolCall.getId())
                     .build();
             return new ToolExecutionEntry(result, toolMessage);
-        } catch (Exception e) {
-            String detail = e instanceof BaseError be
-                    ? be.toString()
-                    : (e.getMessage() != null ? e.getMessage() : e.getClass().getSimpleName());
-            String errorMsg = "Agent execution error: " + detail;
-            Loggers.AGENT.error(errorMsg, e);
-            throw buildRemoteExecutionError(toolCall, errorMsg);
-        }
+        });
     }
 
     @Override
@@ -527,7 +547,8 @@ public class DuplexAbilityManager extends AbilityManager {
 
         Object ability = get(toolName);
         if (ability instanceof ToolCard && !(ability instanceof WorkflowCard) && !(ability instanceof AgentCard)) {
-            return invokeRegisteredTool(toolCall, session, tag, ctx, toolArgs, invokeKwargs, (ToolCard) ability);
+            return invokeRegisteredTool(
+                    new Invocation(toolCall, session, ctx, toolArgs, invokeKwargs), tag, (ToolCard) ability);
         }
         if (ability instanceof WorkflowCard || ability instanceof AgentCard) {
             return super.executeSingleToolCall(toolCall, session, tag);
@@ -540,62 +561,52 @@ public class DuplexAbilityManager extends AbilityManager {
 
         Tool mcpTool = resolveMcpToolByName(toolName, tag);
         if (mcpTool != null) {
-            return invokeResolvedTool(toolCall, session, ctx, toolArgs, invokeKwargs, mcpTool);
+            return invokeResolvedTool(
+                        new Invocation(toolCall, session, ctx, toolArgs, invokeKwargs), mcpTool);
         }
         // ANDROID_PROFILE_END
 
         Tool fallback = getToolFromResourceMgr(toolName, tag);
         if (fallback != null) {
-            return invokeResolvedTool(toolCall, session, ctx, toolArgs, invokeKwargs, fallback);
+            return invokeResolvedTool(
+                        new Invocation(toolCall, session, ctx, toolArgs, invokeKwargs), fallback);
         }
 
         return super.executeSingleToolCall(toolCall, session, tag);
     }
 
-    private ToolExecutionEntry invokeRegisteredTool(
-            ToolCall toolCall,
-            Session session,
-            String tag,
-            AgentCallbackContext ctx,
-            Map<String, Object> toolArgs,
-            Map<String, Object> invokeKwargs,
-            ToolCard toolCard
-    ) {
+    /** 一次工具调用的公共入参，避免层层传递超长参数表。 */
+    private record Invocation(ToolCall toolCall, Session session, AgentCallbackContext ctx,
+            Map<String, Object> toolArgs, Map<String, Object> invokeKwargs) {
+    }
+
+    private ToolExecutionEntry invokeRegisteredTool(Invocation inv, String tag, ToolCard toolCard) {
         String toolId = toolCard.getId() != null ? toolCard.getId() : toolCard.getName();
         Tool tool = getToolFromResourceMgr(toolId, tag);
         if (tool == null) {
-            throw buildRemoteExecutionError(toolCall, "Tool instance not found in resource_mgr: " + toolId);
+            throw buildRemoteExecutionError(inv.toolCall(), "Tool instance not found in resource_mgr: " + toolId);
         }
-        return invokeResolvedTool(toolCall, session, ctx, toolArgs, invokeKwargs, tool);
+        return invokeResolvedTool(inv, tool);
     }
 
-    private ToolExecutionEntry invokeResolvedTool(
-            ToolCall toolCall,
-            Session session,
-            AgentCallbackContext ctx,
-            Map<String, Object> toolArgs,
-            Map<String, Object> invokeKwargs,
-            Tool tool
-    ) {
+    private ToolExecutionEntry invokeResolvedTool(Invocation inv, Tool tool) {
         Tool executable = resolveDuplexMcpTool(tool);
-        Object result;
-        try {
-            result = invokeToolDirect(executable, toolArgs, session, invokeKwargs);
-        } catch (Exception e) {
+        Object result = ExceptionBoundary.recover("tool.invoke", t -> {
             String errorMsg = "Tool execution error: "
-                    + (e instanceof BaseError be ? be.toString() : e.getMessage());
+                    + (t instanceof BaseError be ? be.toString() : t.getMessage());
             Loggers.AGENT.error(errorMsg);
-            throw buildRemoteExecutionError(toolCall, errorMsg);
-        }
+            throw buildRemoteExecutionError(inv.toolCall(), errorMsg);
+        }, () -> invokeToolDirect(executable, inv.toolArgs(), inv.session(), inv.invokeKwargs()));
 
-        Map<String, Object> responseMeta = drainResponseMetaSink(invokeKwargs);
+        Map<String, Object> responseMeta = drainResponseMetaSink(inv.invokeKwargs());
+        AgentCallbackContext ctx = inv.ctx();
         if (ctx != null && ctx.getInputs() instanceof ToolCallInputsWithMeta inputs && !responseMeta.isEmpty()) {
             inputs.setToolResponseMeta(responseMeta);
         }
         String content = formatToolResultContent(unwrapToolResult(result));
         ToolMessage toolMessage = ToolMessage.builder()
                 .content(content)
-                .toolCallId(toolCall.getId())
+                .toolCallId(inv.toolCall().getId())
                 .build();
         return new ToolExecutionEntry(result, toolMessage);
     }
@@ -636,7 +647,10 @@ public class DuplexAbilityManager extends AbilityManager {
             if (mcpAsyncTaskResultSink != null) {
                 kwargs.put(McpAsyncTaskContracts.MCP_ASYNC_TASK_SINK_KWARG, mcpAsyncTaskResultSink);
             }
+        else {
+            // 其余情况不处理
         }
+    }
         return kwargs;
     }
 
@@ -662,17 +676,18 @@ public class DuplexAbilityManager extends AbilityManager {
         return Map.copyOf(copy);
     }
 
+    /** 经统一异常边界执行 {@code Tool#invoke}（该接口沿用 {@code throws Exception} 签名）。 */
     private static Object invokeToolDirect(
             Tool tool,
             Map<String, Object> toolArgs,
             Session session,
             Map<String, Object> kwargs
-    ) throws Exception {
+    ) {
         if (session != null) {
             SessionContextHolder.setCurrentSession(session);
         }
         try {
-            return tool.invoke(toolArgs, kwargs);
+            return ExceptionBoundary.call("tool.invoke", () -> tool.invoke(toolArgs, kwargs));
         } finally {
             SessionContextHolder.clearCurrentSession();
         }
@@ -684,7 +699,11 @@ public class DuplexAbilityManager extends AbilityManager {
             if (!(ability instanceof McpServerConfig mcpServer)) {
                 continue;
             }
-            try {
+            java.util.Optional<Tool> resolved = ExceptionBoundary.recover("resourceMgr.getMcpTool", t -> {
+                Loggers.AGENT.debug("Failed to resolve MCP tool {} from server {}: {}",
+                        toolName, mcpServer.getServerName(), t.getMessage());
+                return java.util.Optional.empty();
+            }, () -> {
                 String toolId = com.openjiuwen.core.runner.resourcemanager.ToolMgr.generateMcpToolId(
                         mcpServer.getServerId(),
                         mcpServer.getServerName(),
@@ -692,37 +711,51 @@ public class DuplexAbilityManager extends AbilityManager {
                 );
                 Tool directTool = getToolFromResourceMgr(toolId, tag);
                 if (directTool != null && directTool.getCard() != null) {
-                    return directTool;
+                    return java.util.Optional.of(directTool);
                 }
-                Object toolsObj = Runner.resourceMgr().getMcpTool(
-                        List.of(toolName),
-                        null,
-                        mcpServer.getServerName(),
-                        null,
-                        TagMatchStrategy.ALL,
-                        true
-                );
-                if (toolsObj instanceof List<?> toolList) {
-                    for (Object toolObj : toolList) {
-                        if (toolObj instanceof Tool tool && tool.getCard() != null) {
-                            return tool;
-                        }
-                    }
+                for (Tool tool : mcpToolsFrom(toolName, mcpServer)) {
+                    return java.util.Optional.of(tool);
                 }
-            } catch (Exception e) {
-                Loggers.AGENT.debug("Failed to resolve MCP tool {} from server {}: {}",
-                        toolName, mcpServer.getServerName(), e.getMessage());
+                return java.util.Optional.empty();
+            });
+            if (resolved.isPresent()) {
+                return resolved.get();
             }
         }
-        return null;
+        throw new IllegalStateException("resolveMcpToolByName() returned no value");
     }
+    /** 从指定 MCP server 取回可用 Tool 列表（只保留有 card 的）。 */
+    private List<Tool> mcpToolsFrom(String toolName, McpServerConfig mcpServer) {
+        Object toolsObj = Runner.resourceMgr().getMcpTool(new com.openjiuwen.core.runner.resourcemanager.ResourceMgr.McpToolQuery(
+                List.of(toolName),
+                null,
+                mcpServer.getServerName(),
+                null,
+                TagMatchStrategy.ALL,
+                true
+        ));
+        if (!(toolsObj instanceof List<?> toolList)) {
+            return List.of();
+        }
+        List<Tool> resolved = new ArrayList<>();
+        for (Object toolObj : toolList) {
+            if (toolObj instanceof Tool tool && tool.getCard() != null) {
+                resolved.add(tool);
+            }
+        }
+        return resolved;
+    }
+
     // ANDROID_PROFILE_END
 
     private static Tool getToolFromResourceMgr(String toolId, String tag) {
         Object toolObj = tag != null && !tag.isBlank()
                 ? Runner.resourceMgr().getTool(toolId, tag, TagMatchStrategy.ALL)
                 : Runner.resourceMgr().getTool(toolId);
-        return toolObj instanceof Tool tool ? tool : null;
+        if (!(toolObj instanceof Tool tool)) {
+            throw new IllegalStateException("getToolFromResourceMgr() returned no value");
+        }
+        return tool;
     }
 
     @SuppressWarnings("unchecked")
@@ -760,7 +793,7 @@ public class DuplexAbilityManager extends AbilityManager {
                 Map<String, Object> result = new LinkedHashMap<>();
                 map.forEach((key, value) -> result.put(String.valueOf(key), value));
                 return MAPPER.writeValueAsString(result);
-            } catch (Exception ignored) {
+            } catch (JsonProcessingException ignored) {
                 return rawArgs;
             }
         }
@@ -797,7 +830,7 @@ public class DuplexAbilityManager extends AbilityManager {
 
     private static Object unwrapToolArgsJson(String rawArgs) {
         if (rawArgs == null || rawArgs.isBlank()) {
-            return null;
+            throw new IllegalStateException("unwrapToolArgsJson() returned no value");
         }
         try {
             Object parsed = MAPPER.readValue(rawArgs, Object.class);
@@ -813,8 +846,8 @@ public class DuplexAbilityManager extends AbilityManager {
                 parsed = MAPPER.readValue(trimmed, Object.class);
             }
             return parsed;
-        } catch (Exception ignored) {
-            return null;
+        } catch (JsonProcessingException ignored) {
+            throw new IllegalStateException("unwrapToolArgsJson() returned no value");
         }
     }
 
@@ -857,7 +890,7 @@ public class DuplexAbilityManager extends AbilityManager {
                 || result instanceof Boolean) {
             try {
                 return MAPPER.writeValueAsString(result);
-            } catch (Exception ignored) {
+            } catch (JsonProcessingException ignored) {
                 return String.valueOf(result);
             }
         }
@@ -893,7 +926,22 @@ public class DuplexAbilityManager extends AbilityManager {
             Object toolCall,
             Session session,
             String tag) {
-        try {
+        return ExceptionBoundary.recover("duplex.executeTools", t -> {
+            if (t instanceof BaseError be) {
+                throw be;
+            }
+            if (!DuplexReActAgent.isJavaLegacyFallbackEnabled(true)) {
+                throw ErrorHelper.buildError(
+                        StatusCode.AGENT_CONTROLLER_RUNTIME_ERROR,
+                        "error_msg",
+                        "rust executeTools failed: " + t.getMessage());
+            }
+            Loggers.AGENT.warning(
+                    "[duplex-runtime] runtime=java-legacy op=ability_execute "
+                            + "reason=executeTools_exception:{} tag={}",
+                    t.getMessage(), tag);
+            return new ArrayList<>();
+        }, () -> {
             List<AbilityManager.ToolExecutionEntry> viaRust =
                     executeViaRust(sink, toolCall, session, tag);
             if (viaRust != null) {
@@ -910,22 +958,8 @@ public class DuplexAbilityManager extends AbilityManager {
                     "[duplex-runtime] runtime=java-legacy op=ability_execute "
                             + "reason=executeTools_failed_or_unparseable tag={}",
                     tag);
-            return null;
-        } catch (BaseError e) {
-            throw e;
-        } catch (RuntimeException e) {
-            if (!DuplexReActAgent.isJavaLegacyFallbackEnabled(true)) {
-                throw ErrorHelper.buildError(
-                        StatusCode.AGENT_CONTROLLER_RUNTIME_ERROR,
-                        "error_msg",
-                        "rust executeTools failed: " + e.getMessage());
-            }
-            Loggers.AGENT.warning(
-                    "[duplex-runtime] runtime=java-legacy op=ability_execute "
-                            + "reason=executeTools_exception:{} tag={}",
-                    e.getMessage(), tag);
-            return null;
-        }
+            return new ArrayList<>();
+        });
     }
 
     private static List<AbilityManager.ToolExecutionEntry> executeViaRust(
@@ -963,6 +997,9 @@ public class DuplexAbilityManager extends AbilityManager {
         } else if (toolCall instanceof ToolCall tc) {
             result.add(tc);
         }
+        else {
+            // 其余情况不处理
+        }
         return result;
     }
 
@@ -972,65 +1009,74 @@ public class DuplexAbilityManager extends AbilityManager {
      */
     public static List<AbilityManager.ToolExecutionEntry> hydrateToolExecutionEntries(String resultJson) {
         if (resultJson == null || resultJson.isBlank()) {
-            return null;
+            return new ArrayList<>();
         }
         JsonElement root;
         try {
             root = JsonParser.parseString(resultJson);
-        } catch (RuntimeException e) {
-            return null;
+        } catch (com.google.gson.JsonSyntaxException e) {
+            return new ArrayList<>();
         }
         if (root.isJsonObject()) {
             JsonObject obj = root.getAsJsonObject();
             if (obj.has("result_type")
                     && "error".equals(String.valueOf(obj.get("result_type").getAsString()))) {
-                return null;
+                return new ArrayList<>();
             }
             if (obj.has("code") && obj.has("message")) {
-                return null;
+                return new ArrayList<>();
             }
         }
         if (!root.isJsonArray()) {
-            return null;
+            throw new IllegalStateException("hydrateToolExecutionEntries() expects a JSON array but got: "
+                    + resultJson);
         }
         JsonArray arr = root.getAsJsonArray();
+        return hydrateEntries(root.getAsJsonArray());
+    }
+
+    /** 把 rust 的 executeTools JSON 数组还原成执行记录。 */
+    private static List<AbilityManager.ToolExecutionEntry> hydrateEntries(JsonArray arr) {
         List<AbilityManager.ToolExecutionEntry> entries = new ArrayList<>(arr.size());
         for (JsonElement el : arr) {
             if (!el.isJsonObject()) {
                 continue;
             }
             JsonObject entry = el.getAsJsonObject();
+            ToolMessage toolMessage = parseToolMessage(entry).orElse(null);
             Object result = entry.has("result") && !entry.get("result").isJsonNull()
                     ? GSON.fromJson(entry.get("result"), Object.class)
                     : null;
-            ToolMessage toolMessage = null;
-            if (entry.has("tool_message") && entry.get("tool_message").isJsonObject()) {
-                JsonObject tmObj = entry.getAsJsonObject("tool_message");
-                toolMessage = new ToolMessage();
-                if (tmObj.has("role") && !tmObj.get("role").isJsonNull()) {
-                    toolMessage.setRole(tmObj.get("role").getAsString());
-                } else {
-                    toolMessage.setRole("tool");
-                }
-                if (tmObj.has("content") && !tmObj.get("content").isJsonNull()) {
-                    toolMessage.setContent(GSON.fromJson(tmObj.get("content"), Object.class));
-                }
-                String toolCallId = null;
-                if (tmObj.has("tool_call_id") && !tmObj.get("tool_call_id").isJsonNull()) {
-                    toolCallId = tmObj.get("tool_call_id").getAsString();
-                } else if (tmObj.has("toolCallId") && !tmObj.get("toolCallId").isJsonNull()) {
-                    toolCallId = tmObj.get("toolCallId").getAsString();
-                }
-                if (toolCallId != null) {
-                    toolMessage.setToolCallId(toolCallId);
-                }
-                if (tmObj.has("name") && !tmObj.get("name").isJsonNull()) {
-                    toolMessage.setName(tmObj.get("name").getAsString());
-                }
-            }
             entries.add(new AbilityManager.ToolExecutionEntry(result, toolMessage));
         }
         return entries;
+    }
+
+    /** 解析 entry.tool_message；该字段缺失或不是对象时返回 empty。 */
+    private static java.util.Optional<ToolMessage> parseToolMessage(JsonObject entry) {
+        if (!entry.has("tool_message") || !entry.get("tool_message").isJsonObject()) {
+            return java.util.Optional.empty();
+        }
+        JsonObject tmObj = entry.getAsJsonObject("tool_message");
+        ToolMessage toolMessage = new ToolMessage();
+        toolMessage.setRole(tmObj.has("role") && !tmObj.get("role").isJsonNull()
+                ? tmObj.get("role").getAsString() : "tool");
+        if (tmObj.has("content") && !tmObj.get("content").isJsonNull()) {
+            toolMessage.setContent(GSON.fromJson(tmObj.get("content"), Object.class));
+        }
+        String toolCallId = null;
+        if (tmObj.has("tool_call_id") && !tmObj.get("tool_call_id").isJsonNull()) {
+            toolCallId = tmObj.get("tool_call_id").getAsString();
+        } else if (tmObj.has("toolCallId") && !tmObj.get("toolCallId").isJsonNull()) {
+            toolCallId = tmObj.get("toolCallId").getAsString();
+        }
+        if (toolCallId != null) {
+            toolMessage.setToolCallId(toolCallId);
+        }
+        if (tmObj.has("name") && !tmObj.get("name").isJsonNull()) {
+            toolMessage.setName(tmObj.get("name").getAsString());
+        }
+        return java.util.Optional.of(toolMessage);
     }
 
     @Override
@@ -1058,7 +1104,13 @@ public class DuplexAbilityManager extends AbilityManager {
                 } else if (item instanceof com.openjiuwen.core.singleagent.schema.AgentCard agentCard) {
                     forwardAgentCard(sink, agentCard);
                 }
+            else {
+                // 其余情况不处理
             }
+        }
+        }
+        else {
+            // 其余情况不处理
         }
         return result;
     }
@@ -1086,43 +1138,43 @@ public class DuplexAbilityManager extends AbilityManager {
 
     // ANDROID_PROFILE_BEGIN:mcp
     private void forwardMcpServerCards(JniDuplexReActAgent sink, McpServerConfig mcpConfig) {
-        try {
-            Object mcpTools = Runner.resourceMgr().getMcpTool(
-                    null,
-                    mcpConfig.getServerId(),
-                    mcpConfig.getServerName(),
-                    null,
-                    TagMatchStrategy.ALL,
-                    true
-            );
-            if (mcpTools instanceof List<?> toolList) {
-                for (Object toolObj : toolList) {
-                    if (toolObj instanceof Tool tool && tool.getCard() != null) {
+        ExceptionBoundary.recoverRun("addTool(rust schema bridge)", t ->
+                Loggers.AGENT.warning("addTool (rust schema bridge, MCP expansion) failed for server "
+                        + mcpConfig.getServerName() + ": " + t),
+                () -> {
+                    Object mcpTools = Runner.resourceMgr().getMcpTool(new com.openjiuwen.core.runner.resourcemanager.ResourceMgr.McpToolQuery(
+                            null,
+                            mcpConfig.getServerId(),
+                            mcpConfig.getServerName(),
+                            null,
+                            TagMatchStrategy.ALL,
+                            true
+                    ));
+                    if (mcpTools instanceof List<?> toolList) {
+                        for (Object toolObj : toolList) {
+                            if (toolObj instanceof Tool tool && tool.getCard() != null) {
+                                forwardCard(sink, tool.getCard());
+                            }
+                        }
+                    } else if (mcpTools instanceof Tool tool && tool.getCard() != null) {
                         forwardCard(sink, tool.getCard());
                     }
-                }
-            } else if (mcpTools instanceof Tool tool && tool.getCard() != null) {
-                forwardCard(sink, tool.getCard());
-            }
-        } catch (Throwable t) {
-            Loggers.AGENT.warning("addTool (rust schema bridge, MCP expansion) failed for server "
-                    + mcpConfig.getServerName() + ": " + t);
-        }
+                });
     }
     // ANDROID_PROFILE_END
 
     private void forwardCard(JniDuplexReActAgent sink, ToolCard tc) {
-        try {
-            String cardJson = GSON.toJson(Map.of(
-                    "id", tc.getId() != null ? tc.getId() : "",
-                    "name", tc.getName() != null ? tc.getName() : "",
-                    "description", tc.getDescription() != null ? tc.getDescription() : "",
-                    "input_params", tc.getInputParams() != null ? tc.getInputParams() : Map.of()
-            ));
-            sink.addTool(cardJson);
-        } catch (Throwable t) {
-            Loggers.AGENT.warning("addTool (rust schema bridge) failed for tool "
-                    + tc.getName() + ": " + t);
-        }
+        ExceptionBoundary.recoverRun("addTool(rust schema bridge)", t ->
+                Loggers.AGENT.warning("addTool (rust schema bridge) failed for tool "
+                        + tc.getName() + ": " + t),
+                () -> {
+                    String cardJson = GSON.toJson(Map.of(
+                            "id", tc.getId() != null ? tc.getId() : "",
+                            "name", tc.getName() != null ? tc.getName() : "",
+                            "description", tc.getDescription() != null ? tc.getDescription() : "",
+                            "input_params", tc.getInputParams() != null ? tc.getInputParams() : Map.of()
+                    ));
+                    sink.addTool(cardJson);
+                });
     }
 }

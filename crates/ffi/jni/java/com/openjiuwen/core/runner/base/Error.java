@@ -11,7 +11,7 @@ package com.openjiuwen.core.runner.base;
  *
  * @param <T> the expected success value type
  */
-public final class Error<T> implements Result<T> {
+public final class Error<T extends Object> implements Result<T> {
 
     private final Exception error;
 

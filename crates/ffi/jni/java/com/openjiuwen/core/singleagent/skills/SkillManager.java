@@ -132,11 +132,7 @@ public class SkillManager {
      */
     private void registerRoot(Path root, String sessionId, boolean overwrite) {
         if (Files.isRegularFile(root)) {
-            Skill skill = createSkillFromPath(root);
-            if (!overwrite && registry.containsKey(skill.getName())) {
-                throw new IllegalArgumentException("Skill already exists: " + skill.getName());
-            }
-            registry.put(skill.getName(), skill);
+            putSkill(createSkillFromPath(root), overwrite);
             return;
         }
 
@@ -148,36 +144,40 @@ public class SkillManager {
         // Python first treats the provided directory as a skill directory.
         Path skillMd = findSkillMarkdown(dir);
         if (skillMd != null) {
-            Skill s = createSkillFromPath(skillMd);
-            if (s != null) {
-                if (!overwrite && registry.containsKey(s.getName())) {
-                    throw new IllegalArgumentException("Skill already exists: " + s.getName());
-                }
-                registry.put(s.getName(), s);
-                return;
-            }
+            putSkill(createSkillFromPath(skillMd), overwrite);
+            return;
         }
 
         // Scan subdirectories for Skill.md
-        File[] subdirs = dir.listFiles(File::isDirectory);
-        if (subdirs != null) {
-            for (File subdir : subdirs) {
-                Path childSkillMd = findSkillMarkdown(subdir);
-                if (childSkillMd != null) {
-                    Skill s = createSkillFromPath(childSkillMd);
-                    if (!overwrite && registry.containsKey(s.getName())) {
-                        throw new IllegalArgumentException("Skill already exists: " + s.getName());
-                    }
-                    registry.put(s.getName(), s);
-                }
+        for (File subdir : listSubdirs(dir)) {
+            Path childSkillMd = findSkillMarkdown(subdir);
+            if (childSkillMd != null) {
+                putSkill(createSkillFromPath(childSkillMd), overwrite);
             }
         }
+    }
+
+    /** 注册单个技能；冲突且不允许覆盖时抛错，null 直接忽略。 */
+    private void putSkill(Skill skill, boolean overwrite) {
+        if (skill == null) {
+            return;
+        }
+        if (!overwrite && registry.containsKey(skill.getName())) {
+            throw new IllegalArgumentException("Skill already exists: " + skill.getName());
+        }
+        registry.put(skill.getName(), skill);
+    }
+
+    /** 列子目录；系统返回 null 时给空数组，免得调用方再判空嵌套。 */
+    private static File[] listSubdirs(File dir) {
+        File[] subdirs = dir.listFiles(File::isDirectory);
+        return subdirs == null ? new File[0] : subdirs;
     }
 
     private Path findSkillMarkdown(File dir) {
         File[] files = dir.listFiles(file -> file.isFile() && "skill.md".equalsIgnoreCase(file.getName()));
         if (files == null || files.length == 0) {
-            return null;
+            throw new IllegalStateException("findSkillMarkdown() returned no value");
         }
         return files[0].toPath();
     }
@@ -207,23 +207,32 @@ public class SkillManager {
             if (content == null || content.isBlank()) {
                 throw new FileNotFoundError("Skill file content is empty: " + path);
             }
-            if (content.startsWith("---")) {
-                String[] parts = content.split("---", 3);
-                if (parts.length >= 2) {
-                    String yamlBlock = parts[1];
-                    // Simple YAML parsing for description field
-                    for (String line : yamlBlock.split("\n")) {
-                        line = line.trim();
-                        if (line.startsWith("description:")) {
-                            return line.substring("description:".length()).trim();
-                        }
-                    }
-                }
+            String description = parseFrontMatterDescription(content);
+            if (!description.isEmpty()) {
+                return description;
             }
             throw new KeyError("description is required in skill front matter: " + path);
         } catch (IOException e) {
             throw new FileNotFoundError("Unable to read skill file: " + path, e);
         }
+    }
+
+    /** 从前置 YAML 块里取 description；取不到返回空串。 */
+    private static String parseFrontMatterDescription(String content) {
+        if (!content.startsWith("---")) {
+            return "";
+        }
+        String[] parts = content.split("---", 3);
+        if (parts.length < 2) {
+            return "";
+        }
+        for (String raw : parts[1].split("\n")) {
+            String line = raw.trim();
+            if (line.startsWith("description:")) {
+                return line.substring("description:".length()).trim();
+            }
+        }
+        return "";
     }
 
     /**

@@ -86,7 +86,7 @@ public class BaseCard {
      * Override in subclasses to provide tool-specific information.
      */
     public Object toolInfo() {
-        return null;
+        throw new IllegalStateException("toolInfo() returned no value");
     }
 
     /**

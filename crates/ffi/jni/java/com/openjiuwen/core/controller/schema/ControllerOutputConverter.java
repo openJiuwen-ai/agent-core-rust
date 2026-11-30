@@ -7,7 +7,6 @@ package com.openjiuwen.core.controller.schema;
 import com.openjiuwen.core.session.stream.OutputSchema;
 
 import java.util.ArrayList;
-import java.util.HashMap;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
@@ -66,23 +65,23 @@ public final class ControllerOutputConverter {
                 return answer;
             }
         }
-        return null;
+        return new LinkedHashMap<>();
     }
 
     private static Map<String, Object> extractAnswerFromChunk(ControllerOutputChunk chunk) {
         if (chunk == null || chunk.getControllerPayload() == null) {
-            return null;
+            return new LinkedHashMap<>();
         }
         ControllerOutputPayload payload = chunk.getControllerPayload();
         if (!EventType.TASK_COMPLETION.getValue().equals(payload.getType())) {
-            return null;
+            return new LinkedHashMap<>();
         }
         return extractAnswerFromPayload(payload);
     }
 
     private static Map<String, Object> extractAnswerFromPayload(ControllerOutputPayload payload) {
         if (payload == null || payload.getData() == null) {
-            return null;
+            return new LinkedHashMap<>();
         }
         for (DataFrame frame : payload.getData()) {
             if (frame instanceof DataFrame.JsonDataFrame jsonFrame && jsonFrame.data() != null) {
@@ -97,7 +96,7 @@ public final class ControllerOutputConverter {
                 return Map.of("output", textFrame.text(), "result_type", "answer");
             }
         }
-        return null;
+        return new LinkedHashMap<>();
     }
 
     private static Map<String, Object> extractAnswerFromOutputSchemas(List<?> rawList) {
@@ -111,14 +110,14 @@ public final class ControllerOutputConverter {
             }
         }
         if (finalAnswer == null || !(finalAnswer.getPayload() instanceof Map<?, ?> payloadMap)) {
-            return null;
+            return new LinkedHashMap<>();
         }
         @SuppressWarnings("unchecked")
         Map<String, Object> payload = (Map<String, Object>) payloadMap;
         if (payload.containsKey("output") || payload.containsKey("result_type")) {
             return normalizeInvokeMap(payload);
         }
-        return null;
+        return new LinkedHashMap<>();
     }
 
     private static List<OutputSchema> extractInteractionSchemas(List<?> rawList) {
@@ -177,7 +176,10 @@ public final class ControllerOutputConverter {
         }
         // CharSequence.isEmpty() is a Java 15 default method, API 35 on Android;
         // StringBuilder.length() == 0 is what that default method does.
-        return builder.length() == 0 ? null : builder.toString();
+        if (builder.length() == 0) {
+            throw new IllegalStateException("aggregateLlmOutputContent() returned no value");
+        }
+        return builder.toString();
     }
 
     private static Map<String, Object> emptyAnswer() {

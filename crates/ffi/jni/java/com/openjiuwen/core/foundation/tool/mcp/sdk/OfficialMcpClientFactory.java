@@ -1,5 +1,5 @@
 /*
- * agent-core-rust — API compatible with agent-core-java (0.1.12)
+ * agent-core-rust - API compatible with agent-core-java (0.1.12)
  */
 package com.openjiuwen.core.foundation.tool.mcp.sdk;
 
@@ -18,13 +18,13 @@ import java.util.Optional;
  * Factory for official-SDK-backed MCP clients.
  *
  * <p>Mirrors agent-core-java's {@code OfficialMcpClientFactory}. On the rust
- * backend, {@link #create} returns a {@link JniMcpClient} — a thin JNI wrapper
+ * backend, {@link #create} returns a {@link JniMcpClient} - a thin JNI wrapper
  * around the Rust {@code StdioMcpClient} (rmcp-based stdio transport). The
  * Rust side spawns the npx/uvx/binary subprocess and owns the rmcp session;
  * Java holds only a {@code long} handle.
  *
  * <p>Transport support: stdio is implemented in Rust (rmcp). SSE /
- * streamable_http are not yet implemented on the Rust side — for those
+ * streamable_http are not yet implemented on the Rust side - for those
  * client types the factory still returns the (no-op) {@link StubMcpClient}
  * so the agent doesn't crash; they will be filled in when rmcp's SSE
  * transport is wired up.
@@ -41,7 +41,7 @@ public final class OfficialMcpClientFactory {
      *
      * <p>On the rust backend, both supported transports route through
      * {@link JniMcpClient}: the Rust {@code build_client} dispatches on
-     * {@code client_type} — {@code StdioMcpClient} (rmcp TokioChildProcess) for
+     * {@code client_type} - {@code StdioMcpClient} (rmcp TokioChildProcess) for
      * stdio, {@code StreamableHttpMcpClient} (rmcp 1.7
      * {@code StreamableHttpClientTransport::from_uri}, reads {@code params.url})
      * for streamable_http. Java holds only a {@code long} handle.
@@ -54,17 +54,17 @@ public final class OfficialMcpClientFactory {
         String clientType = config != null ? config.getClientType() : "stdio";
         String serverName = config != null ? config.getServerName() : "null";
         if ("stdio".equals(clientType) || "streamable_http".equals(clientType)) {
-            log.debug("OfficialMcpClientFactory.create: {} via Rust rmcp — server='{}'",
+            log.debug("OfficialMcpClientFactory.create: {} via Rust rmcp - server='{}'",
                     clientType, serverName);
             return new JniMcpClient(config);
         }
-        // Unknown transport (e.g. legacy "sse") — not implemented on rust backend.
-        log.warn("OfficialMcpClientFactory.create: clientType='{}' not supported on rust backend — "
+        // Unknown transport (e.g. legacy "sse") - not implemented on rust backend.
+        log.warn("OfficialMcpClientFactory.create: clientType='{}' not supported on rust backend - "
                 + "server='{}' returns StubMcpClient (no tools).", clientType, serverName);
         return new StubMcpClient(config);
     }
 
-    /** Stub MCP client — all operations are no-ops / empty. */
+    /** Stub MCP client - all operations are no-ops / empty. */
     static class StubMcpClient implements McpClient {
         private final McpServerConfig config;
 
@@ -74,7 +74,7 @@ public final class OfficialMcpClientFactory {
 
         @Override
         public boolean connect(int retryTimes, float timeout) {
-            log.debug("StubMcpClient.connect: server='{}' — no-op (stub)",
+            log.debug("StubMcpClient.connect: server='{}' - no-op (stub)",
                     config != null ? config.getServerName() : "null");
             return true;
         }
@@ -92,7 +92,7 @@ public final class OfficialMcpClientFactory {
         @Override
         public Object callTool(String toolName, Map<String, Object> arguments, float timeout) {
             throw new UnsupportedOperationException(
-                    "MCP callTool not supported on rust backend (stub) — tool: " + toolName);
+                    "MCP callTool not supported on rust backend (stub) - tool: " + toolName);
         }
 
         @Override

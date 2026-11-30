@@ -6,7 +6,8 @@ import java.util.Iterator;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
-
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 /**
  * Demo A2A server - a stand-in for the future {@code jiuwen_media} agent.
  *
@@ -36,7 +37,7 @@ import java.util.Map;
  * </pre>
  */
 public class JiuwenMediaEchoDemo {
-
+    private static final Logger LOG = LoggerFactory.getLogger(JiuwenMediaEchoDemo.class);
     public static void main(String[] args) throws Exception {
         String host = "127.0.0.1";
         int port = 9998;
@@ -51,9 +52,9 @@ public class JiuwenMediaEchoDemo {
                 .port(port)
                 .build();
         server.start();
-        System.out.println("[demo] jiuwen_media echo server listening at "
+        LOG.info("[demo] jiuwen_media echo server listening at "
                 + server.getEndpoint() + " (agent='" + server.getAgentName() + "')");
-        System.out.println("[demo] press Ctrl+C to stop");
+        LOG.info("[demo] press Ctrl+C to stop");
 
         // block until interrupted
         Thread.currentThread().join();
@@ -97,7 +98,7 @@ public class JiuwenMediaEchoDemo {
 
         @Override
         public void cancel(String taskId) {
-            System.out.println("[demo] cancel requested for task " + taskId);
+            LOG.info("[demo] cancel requested for task " + taskId);
         }
     }
 }

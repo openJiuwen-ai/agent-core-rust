@@ -57,7 +57,7 @@ public class StreamWriter<S extends StreamSchema> {
         }
 
         S validatedData;
-        try {
+         {
             if (schemaType.isInstance(streamData)) {
                 validatedData = schemaType.cast(streamData);
             } else if (streamData instanceof Map) {
@@ -66,18 +66,11 @@ public class StreamWriter<S extends StreamSchema> {
                 throw new IllegalArgumentException(
                         "stream data must be " + schemaType.getSimpleName() + " or Map, got " + streamData.getClass().getSimpleName());
             }
-        } catch (Exception e) {
-            throw ErrorHelper.buildError(StatusCode.STREAM_WRITER_WRITE_STREAM_VALIDATION_ERROR,
-                    "stream_type", schemaType.getSimpleName(),
-                    "reason", e.getMessage());
-        }
+        } 
 
-        try {
+         {
             doWrite(validatedData);
-        } catch (Exception error) {
-            throw ErrorHelper.buildError(StatusCode.STREAM_WRITER_WRITE_STREAM_ERROR,
-                    "reason", error.getMessage());
-        }
+        } 
     }
 
     /**

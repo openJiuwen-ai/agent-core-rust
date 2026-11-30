@@ -130,7 +130,7 @@ class LongTermMemoryApiTest {
         LongTermMemory memory = unbackedMemory();
         List<Map<String, Object>> valid = List.of(Map.of("role", "user", "content", "hello"));
         assertThrows(IllegalArgumentException.class,
-                () -> memory.addMessages(valid, null, "user", "scope", "session", null, false, -1));
+                () -> memory.addMessages(new LongTermMemory.AddMessagesSpec(valid, null, "user", "scope", "session", null, false, -1)));
         List<List<Map<String, Object>>> invalidBatches = Arrays.asList(null,
                 Arrays.asList((Map<String, Object>) null), List.of(Map.of()),
                 List.of(Map.of("role", 7)), List.of(Map.of("role", "user", "name", 7)),
@@ -138,7 +138,7 @@ class LongTermMemoryApiTest {
                 List.of(Map.of("role", "assistant", "tool_calls", List.of(Map.of("index", -1)))));
         for (List<Map<String, Object>> messages : invalidBatches) {
             assertThrows(IllegalArgumentException.class,
-                    () -> memory.addMessages(messages, null, "user", "scope", "session", null, false, 0));
+                    () -> memory.addMessages(new LongTermMemory.AddMessagesSpec(messages, null, "user", "scope", "session", null, false, 0)));
         }
     }
 
@@ -168,18 +168,18 @@ class LongTermMemoryApiTest {
         assertThrows(IllegalStateException.class,
                 () -> memory.listMemories("user", "scope", 0, 0, null));
         assertThrows(IllegalStateException.class,
-                () -> memory.addMessages(null, null, "user", "scope", "session", null, false, -1));
+                () -> memory.addMessages(new LongTermMemory.AddMessagesSpec(null, null, "user", "scope", "session", null, false, -1)));
     }
 
     @Test
     void in_memory_messages_round_trip_in_order_and_stay_isolated() {
         try (LongTermMemory memory = nativeBuilder().inMemory().build()) {
             Instant start = Instant.parse("2026-10-31T00:00:00Z");
-            addMessage(memory, "user", "scope", "session", "first", start);
-            addMessage(memory, "user", "scope", "session", "second", start.plusSeconds(1));
-            addMessage(memory, "user", "scope", "other-session", "isolated", start);
-            addMessage(memory, "other-user", "scope", "session", "other-user", start);
-            addMessage(memory, "user", "other-scope", "session", "other-scope", start);
+            addMessage(memory, new ScopeKey("user", "scope", "session"), "first", start);
+            addMessage(memory, new ScopeKey("user", "scope", "session"), "second", start.plusSeconds(1));
+            addMessage(memory, new ScopeKey("user", "scope", "other-session"), "isolated", start);
+            addMessage(memory, new ScopeKey("other-user", "scope", "session"), "other-user", start);
+            addMessage(memory, new ScopeKey("user", "other-scope", "session"), "other-scope", start);
             List<Map<String, Object>> messages = memory.recentMessages("user", "scope", "session", 10);
             assertEquals(List.of("first", "second"),
                     messages.stream().map(message -> message.get("content")).toList());
@@ -232,7 +232,7 @@ class LongTermMemoryApiTest {
     void sqlite_messages_survive_reopening(@TempDir Path directory) {
         String path = directory.resolve("memory.sqlite").toString();
         try (LongTermMemory memory = nativeBuilder().sqlitePath(path).build()) {
-            addMessage(memory, "user", "scope", "session", "persisted",
+            addMessage(memory, new ScopeKey("user", "scope", "session"), "persisted",
                     Instant.parse("2026-10-31T00:00:00Z"));
         }
         try (LongTermMemory memory = nativeBuilder().sqlitePath(path).build()) {
@@ -250,11 +250,14 @@ class LongTermMemoryApiTest {
         return LongTermMemory.builder().model(client, request);
     }
 
-    private static void addMessage(LongTermMemory memory, String user, String scope,
-                                   String session, String content, Instant timestamp) {
-        Map<String, Object> result = memory.addMessages(
+    /** 一份 (user, scope, session) 定位三件套，避免辅助方法参数过多。 */
+    private record ScopeKey(String user, String scope, String session) {
+    }
+
+    private static void addMessage(LongTermMemory memory, ScopeKey key, String content, Instant timestamp) {
+        Map<String, Object> result = memory.addMessages(new LongTermMemory.AddMessagesSpec(
                 List.of(Map.of("role", "user", "content", content)), null,
-                user, scope, session, timestamp, false, 0);
+                key.user(), key.scope(), key.session(), timestamp, false, 0));
         assertTrue(((List<?>) result.get("variables")).isEmpty());
     }
 

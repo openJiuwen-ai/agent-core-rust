@@ -19,6 +19,7 @@ import com.openjiuwen.jni.JniContextEngine;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
+import com.fasterxml.jackson.core.JsonProcessingException;
 
 /**
  * Concrete {@link ModelContext} backed by a Rust {@code ModelContext} via JNI.
@@ -97,13 +98,13 @@ public class JniModelContext extends ModelContext {
             Integer windowSize,
             Integer dialogueRound,
             Map<String, Object> kwargs) {
-        String json = JniContextEngine.nativeContextGetContextWindow(
+        String json = JniContextEngine.nativeContextGetContextWindow(new Object[] {
                 contextHandle,
                 toJson(systemMessages),
                 toJson(tools),
                 toJson(windowSize),
                 toJson(dialogueRound),
-                toJson(kwargs != null ? kwargs : Map.of()));
+                toJson(kwargs != null ? kwargs : Map.of())});
         try {
             ContextWindow window = MAPPER.readValue(json, ContextWindow.class);
             // readValue deserializes contextMessages into a plain List<BaseMessage>
@@ -120,8 +121,9 @@ public class JniModelContext extends ModelContext {
             window.setSystemMessages(restoreMessagesFromNode(root.get("system_messages")));
             window.setContextMessages(restoreMessagesFromNode(root.get("context_messages")));
             return window;
-        } catch (Exception e) {
-            throw new RuntimeException("JniModelContext.getContextWindow deserialize failed: " + e.getMessage(), e);
+        } catch (JsonProcessingException e) {
+            throw com.openjiuwen.core.common.exception.ErrorHelper.buildError(com.openjiuwen.core.common.exception.StatusCode.COMMON_JSON_EXECUTION_PROCESS_ERROR,
+                    "JniModelContext.getContextWindow deserialize failed: " + e.getMessage(), null, e, java.util.Map.of());
         }
     }
 
@@ -130,8 +132,9 @@ public class JniModelContext extends ModelContext {
         String json = JniContextEngine.nativeContextStatistic(contextHandle);
         try {
             return MAPPER.readValue(json, ContextStats.class);
-        } catch (Exception e) {
-            throw new RuntimeException("JniModelContext.statistic deserialize failed: " + e.getMessage(), e);
+        } catch (JsonProcessingException e) {
+            throw com.openjiuwen.core.common.exception.ErrorHelper.buildError(com.openjiuwen.core.common.exception.StatusCode.COMMON_JSON_EXECUTION_PROCESS_ERROR,
+                    "JniModelContext.statistic deserialize failed: " + e.getMessage(), null, e, java.util.Map.of());
         }
     }
 
@@ -173,8 +176,9 @@ public class JniModelContext extends ModelContext {
     private static String toJson(Object value) {
         try {
             return value != null ? MAPPER.writeValueAsString(value) : "null";
-        } catch (Exception e) {
-            throw new RuntimeException("JniModelContext serialize failed: " + e.getMessage(), e);
+        } catch (JsonProcessingException e) {
+            throw com.openjiuwen.core.common.exception.ErrorHelper.buildError(com.openjiuwen.core.common.exception.StatusCode.COMMON_JSON_EXECUTION_PROCESS_ERROR,
+                    "JniModelContext serialize failed: " + e.getMessage(), null, e, java.util.Map.of());
         }
     }
 
@@ -182,7 +186,7 @@ public class JniModelContext extends ModelContext {
         try {
             return MAPPER.readValue(json,
                     MAPPER.getTypeFactory().constructCollectionType(List.class, elementClass));
-        } catch (Exception e) {
+        } catch (JsonProcessingException e) {
             // Include the raw JSON so the underlying Rust error envelope (code/message)
             // is visible: 120301 = unknown context handle, 120303 = invalid messages
             // json, 120302 = serialize error. Truncate to keep logs readable.
@@ -190,8 +194,8 @@ public class JniModelContext extends ModelContext {
             if (snippet.length() > 400) {
                 snippet = snippet.substring(0, 400) + "...(truncated)";
             }
-            throw new RuntimeException("JniModelContext deserialize list failed: " + e.getMessage()
-                    + " [raw=" + snippet + "]", e);
+            throw com.openjiuwen.core.common.exception.ErrorHelper.buildError(com.openjiuwen.core.common.exception.StatusCode.COMMON_JSON_EXECUTION_PROCESS_ERROR,
+                    "JniModelContext deserialize list failed: " + e.getMessage() + " [raw=" + snippet + "]", null, e, java.util.Map.of());
         }
     }
 
@@ -214,13 +218,13 @@ public class JniModelContext extends ModelContext {
                 result.add(MAPPER.convertValue(map, messageSubtypeFor(role)));
             }
             return result;
-        } catch (Exception e) {
+        } catch (JsonProcessingException e) {
             String snippet = json == null ? "null" : json;
             if (snippet.length() > 400) {
                 snippet = snippet.substring(0, 400) + "...(truncated)";
             }
-            throw new RuntimeException("JniModelContext deserialize messages failed: " + e.getMessage()
-                    + " [raw=" + snippet + "]", e);
+            throw com.openjiuwen.core.common.exception.ErrorHelper.buildError(com.openjiuwen.core.common.exception.StatusCode.COMMON_JSON_EXECUTION_PROCESS_ERROR,
+                    "JniModelContext deserialize messages failed: " + e.getMessage() + " [raw=" + snippet + "]", null, e, java.util.Map.of());
         }
     }
 

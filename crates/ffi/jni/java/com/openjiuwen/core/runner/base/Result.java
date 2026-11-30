@@ -11,7 +11,7 @@ package com.openjiuwen.core.runner.base;
  *
  * @param <T> the success value type
  */
-public sealed interface Result<T> permits Ok, Error {
+public sealed interface Result<T extends Object> permits Ok, Error {
 
     boolean isOk();
 

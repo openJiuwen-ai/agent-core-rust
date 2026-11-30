@@ -113,11 +113,7 @@ public final class JniModelClient {
      * @return {@link com.openjiuwen.core.foundation.llm.schema.ImageGenerationResponse} JSON,
      *         or an error object
      */
-    public static native String nativeGenerateImage(String handle, String messagesJson,
-                                                    String model, String size,
-                                                    String negativePrompt, int n,
-                                                    boolean promptExtend, boolean watermark,
-                                                    int seed);
+    public static native String nativeGenerateImage(Object[] args);
 
     /**
      * Generate speech audio via the Rust {@code Model} (non-streaming).
@@ -152,12 +148,7 @@ public final class JniModelClient {
      * @return {@link com.openjiuwen.core.foundation.llm.schema.VideoGenerationResponse} JSON,
      *         or an error object
      */
-    public static native String nativeGenerateVideo(String handle, String messagesJson,
-                                                    String imgUrl, String audioUrl,
-                                                    String model, String size,
-                                                    String resolution, int duration,
-                                                    boolean promptExtend, boolean watermark,
-                                                    String negativePrompt, int seed);
+    public static native String nativeGenerateVideo(Object[] args);
 
     /**
      * Drop the Rust {@code Arc<Model>} from the registry.
@@ -189,11 +180,21 @@ public final class JniModelClient {
     /**
      * Generate an image with this wrapper's handle - convenience for the {@code Model} delegation path.
      */
-    public String generateImage(String messagesJson, String model, String size,
-                                String negativePrompt, int n, boolean promptExtend,
-                                boolean watermark, int seed) {
-        return nativeGenerateImage(handle, messagesJson, model, size, negativePrompt,
-                n, promptExtend, watermark, seed);
+        /** 图片生成入参。 */
+    public record ImageReqSpec(String messagesJson, String model, String size, String negativePrompt, int n, boolean promptExtend, boolean watermark, int seed) {
+    }
+
+public String generateImage(ImageReqSpec spec) {
+        String messagesJson = spec.messagesJson();
+        String model = spec.model();
+        String size = spec.size();
+        String negativePrompt = spec.negativePrompt();
+        int n = spec.n();
+        boolean promptExtend = spec.promptExtend();
+        boolean watermark = spec.watermark();
+        int seed = spec.seed();
+        return nativeGenerateImage(new Object[] {handle, messagesJson, model, size, negativePrompt,
+                n, promptExtend, watermark, seed});
     }
 
     /**
@@ -207,12 +208,24 @@ public final class JniModelClient {
     /**
      * Generate video with this wrapper's handle - convenience for the {@code Model} delegation path.
      */
-    public String generateVideo(String messagesJson, String imgUrl, String audioUrl,
-                                String model, String size, String resolution, int duration,
-                                boolean promptExtend, boolean watermark,
-                                String negativePrompt, int seed) {
-        return nativeGenerateVideo(handle, messagesJson, imgUrl, audioUrl, model, size,
-                resolution, duration, promptExtend, watermark, negativePrompt, seed);
+        /** 视频生成入参。 */
+    public record VideoReqSpec(String messagesJson, String imgUrl, String audioUrl, String model, String size, String resolution, int duration, boolean promptExtend, boolean watermark, String negativePrompt, int seed) {
+    }
+
+public String generateVideo(VideoReqSpec spec) {
+        String messagesJson = spec.messagesJson();
+        String imgUrl = spec.imgUrl();
+        String audioUrl = spec.audioUrl();
+        String model = spec.model();
+        String size = spec.size();
+        String resolution = spec.resolution();
+        int duration = spec.duration();
+        boolean promptExtend = spec.promptExtend();
+        boolean watermark = spec.watermark();
+        String negativePrompt = spec.negativePrompt();
+        int seed = spec.seed();
+        return nativeGenerateVideo(new Object[] {handle, messagesJson, imgUrl, audioUrl, model, size,
+                resolution, duration, promptExtend, watermark, negativePrompt, seed});
     }
 
     public void destroy() {
@@ -221,14 +234,12 @@ public final class JniModelClient {
         }
     }
 
-    @Override
-    protected void finalize() {
-        destroy();
-    }
+    // 资源由显式 close()/destroy() 释放；finalize 机制已废弃（JEP 421），不再实现。
 
     private static String parseHandle(String resultJson) {
         if (resultJson == null || resultJson.isEmpty()) {
-            throw new RuntimeException("JniModelClient.nativeCreate returned empty result");
+            throw com.openjiuwen.core.common.exception.ErrorHelper.buildError(com.openjiuwen.core.common.exception.StatusCode.ERROR,
+                    "JniModelClient.nativeCreate returned empty result", null, null, java.util.Map.of());
         }
         try {
             com.fasterxml.jackson.databind.JsonNode node = MAPPER.readTree(resultJson);
@@ -236,16 +247,18 @@ public final class JniModelClient {
             if (err != null && !err.isNull()) {
                 String msg = err.asText();
                 com.fasterxml.jackson.databind.JsonNode code = node.get("code");
-                throw new RuntimeException("JniModelClient native create failed"
-                        + (code != null ? " (code " + code.asInt() + ")" : "") + ": " + msg);
+                throw com.openjiuwen.core.common.exception.ErrorHelper.buildError(com.openjiuwen.core.common.exception.StatusCode.ERROR,
+                        "JniModelClient native create failed" + (code != null ? " (code " + code.asInt() + ")" : "") + ": " + msg, null, null, java.util.Map.of());
             }
             com.fasterxml.jackson.databind.JsonNode h = node.get("handle");
             if (h == null || h.isNull()) {
-                throw new RuntimeException("JniModelClient.nativeCreate returned no handle: " + resultJson);
+                throw com.openjiuwen.core.common.exception.ErrorHelper.buildError(com.openjiuwen.core.common.exception.StatusCode.COMMON_JSON_EXECUTION_PROCESS_ERROR,
+                        "JniModelClient.nativeCreate returned no handle: " + resultJson, null, null, java.util.Map.of());
             }
             return h.asText();
         } catch (com.fasterxml.jackson.core.JsonProcessingException e) {
-            throw new RuntimeException("JniModelClient.nativeCreate returned non-JSON: " + resultJson, e);
+            throw com.openjiuwen.core.common.exception.ErrorHelper.buildError(com.openjiuwen.core.common.exception.StatusCode.COMMON_JSON_EXECUTION_PROCESS_ERROR,
+                    "JniModelClient.nativeCreate returned non-JSON: " + resultJson, null, e, java.util.Map.of());
         }
     }
 }

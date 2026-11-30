@@ -66,10 +66,5 @@ public class JniControllerAgent {
         return agentId;
     }
 
-    @Override
-    protected void finalize() {
-        if (agentId != null) {
-            destroy();
-        }
-    }
+    // 资源由显式 close()/destroy() 释放；finalize 机制已废弃（JEP 421），不再实现。
 }

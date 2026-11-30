@@ -4,6 +4,7 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 
 import java.util.List;
 import java.util.Map;
+import com.fasterxml.jackson.core.JsonProcessingException;
 
 /**
  * JNI bridge for the Rust in-process KV store ({@code InProcessRedisClient}).
@@ -67,20 +68,22 @@ public final class JniRedisStore {
     public static void set(String handle, String key, Object value) {
         try {
             nativeSet(handle, key, value != null ? MAPPER.writeValueAsString(value) : "null");
-        } catch (Exception e) {
-            throw new RuntimeException("JniRedisStore.set serialize failed: " + e.getMessage(), e);
+        } catch (JsonProcessingException e) {
+            throw com.openjiuwen.core.common.exception.ErrorHelper.buildError(com.openjiuwen.core.common.exception.StatusCode.COMMON_JSON_EXECUTION_PROCESS_ERROR,
+                    "JniRedisStore.set serialize failed: " + e.getMessage(), null, e, java.util.Map.of());
         }
     }
 
     public static Object get(String handle, String key) {
         String json = nativeGet(handle, key);
         if (json == null || json.isEmpty() || "null".equals(json)) {
-            return null;
+            throw new IllegalStateException("get() returned no value");
         }
         try {
             return MAPPER.readValue(json, Object.class);
-        } catch (Exception e) {
-            throw new RuntimeException("JniRedisStore.get deserialize failed: " + e.getMessage(), e);
+        } catch (JsonProcessingException e) {
+            throw com.openjiuwen.core.common.exception.ErrorHelper.buildError(com.openjiuwen.core.common.exception.StatusCode.COMMON_JSON_EXECUTION_PROCESS_ERROR,
+                    "JniRedisStore.get deserialize failed: " + e.getMessage(), null, e, java.util.Map.of());
         }
     }
 
@@ -99,8 +102,9 @@ public final class JniRedisStore {
                     key,
                     value != null ? MAPPER.writeValueAsString(value) : "null",
                     expiry != null ? MAPPER.writeValueAsString(expiry) : "null");
-        } catch (Exception e) {
-            throw new RuntimeException("JniRedisStore.exclusiveSet serialize failed: " + e.getMessage(), e);
+        } catch (JsonProcessingException e) {
+            throw com.openjiuwen.core.common.exception.ErrorHelper.buildError(com.openjiuwen.core.common.exception.StatusCode.COMMON_JSON_EXECUTION_PROCESS_ERROR,
+                    "JniRedisStore.exclusiveSet serialize failed: " + e.getMessage(), null, e, java.util.Map.of());
         }
     }
 
@@ -109,8 +113,9 @@ public final class JniRedisStore {
         String json = nativeGetByPrefix(handle, prefix);
         try {
             return MAPPER.readValue(json, Map.class);
-        } catch (Exception e) {
-            throw new RuntimeException("JniRedisStore.getByPrefix deserialize failed: " + e.getMessage(), e);
+        } catch (JsonProcessingException e) {
+            throw com.openjiuwen.core.common.exception.ErrorHelper.buildError(com.openjiuwen.core.common.exception.StatusCode.COMMON_JSON_EXECUTION_PROCESS_ERROR,
+                    "JniRedisStore.getByPrefix deserialize failed: " + e.getMessage(), null, e, java.util.Map.of());
         }
     }
 
@@ -120,8 +125,9 @@ public final class JniRedisStore {
                     handle,
                     prefix,
                     batchSize != null ? MAPPER.writeValueAsString(batchSize) : "null");
-        } catch (Exception e) {
-            throw new RuntimeException("JniRedisStore.deleteByPrefix serialize failed: " + e.getMessage(), e);
+        } catch (JsonProcessingException e) {
+            throw com.openjiuwen.core.common.exception.ErrorHelper.buildError(com.openjiuwen.core.common.exception.StatusCode.COMMON_JSON_EXECUTION_PROCESS_ERROR,
+                    "JniRedisStore.deleteByPrefix serialize failed: " + e.getMessage(), null, e, java.util.Map.of());
         }
     }
 
@@ -131,8 +137,9 @@ public final class JniRedisStore {
             String keysJson = keys != null ? MAPPER.writeValueAsString(keys) : "null";
             String json = nativeMget(handle, keysJson);
             return MAPPER.readValue(json, List.class);
-        } catch (Exception e) {
-            throw new RuntimeException("JniRedisStore.mget failed: " + e.getMessage(), e);
+        } catch (JsonProcessingException e) {
+            throw com.openjiuwen.core.common.exception.ErrorHelper.buildError(com.openjiuwen.core.common.exception.StatusCode.ERROR,
+                    "JniRedisStore.mget failed: " + e.getMessage(), null, e, java.util.Map.of());
         }
     }
 
@@ -143,8 +150,9 @@ public final class JniRedisStore {
                     handle,
                     keysJson,
                     batchSize != null ? MAPPER.writeValueAsString(batchSize) : "null");
-        } catch (Exception e) {
-            throw new RuntimeException("JniRedisStore.batchDelete serialize failed: " + e.getMessage(), e);
+        } catch (JsonProcessingException e) {
+            throw com.openjiuwen.core.common.exception.ErrorHelper.buildError(com.openjiuwen.core.common.exception.StatusCode.COMMON_JSON_EXECUTION_PROCESS_ERROR,
+                    "JniRedisStore.batchDelete serialize failed: " + e.getMessage(), null, e, java.util.Map.of());
         }
     }
 }

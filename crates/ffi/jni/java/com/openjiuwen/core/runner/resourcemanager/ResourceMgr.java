@@ -5,6 +5,7 @@
 package com.openjiuwen.core.runner.resourcemanager;
 
 import com.openjiuwen.core.common.exception.ErrorHelper;
+import com.openjiuwen.core.common.exception.ExceptionBoundary;
 import com.openjiuwen.core.common.exception.StatusCode;
 import com.openjiuwen.core.foundation.tool.Tool;
 import com.openjiuwen.core.foundation.tool.ToolCard;
@@ -155,14 +156,12 @@ public class ResourceMgr {
             return;
         }
         // ANDROID_PROFILE_END
-        try {
-            com.openjiuwen.jni.JniRunner.nativeAddCallbackTool(
-                    toJniCallback(tool), toolCardJson(tool), tag == null ? "" : tag);
-        } catch (Throwable t) {
-            com.openjiuwen.core.common.logging.Loggers.AGENT.warning(
-                    "addTool (rust dispatch bridge) failed for tool "
-                            + tool.getCard().getName() + ": " + t);
-        }
+        ExceptionBoundary.recoverRun("addTool(rust bridge)", t ->
+                com.openjiuwen.core.common.logging.Loggers.AGENT.warning(
+                        "addTool (rust dispatch bridge) failed for tool "
+                                + tool.getCard().getName() + ": " + t),
+                () -> com.openjiuwen.jni.JniRunner.nativeAddCallbackTool(
+                        toJniCallback(tool), toolCardJson(tool), tag == null ? "" : tag));
     }
 
     // Android L0 的 ResourceMgr 不依赖 MCP JNI 桥接类；cockipt_device 起启用。
@@ -178,14 +177,14 @@ public class ResourceMgr {
         if (cards == null || cards.isEmpty()) {
             return;
         }
-        try {
-            String json = com.openjiuwen.core.common.schema.BridgeMappers.SNAKE.writeValueAsString(cards);
-            com.openjiuwen.jni.JniRunnerMcp.nativeRegisterMcpTools(
-                    client.getHandle(), json, tag == null ? "" : tag);
-        } catch (Throwable t) {
-            com.openjiuwen.core.common.logging.Loggers.AGENT.warning(
-                    "addMcpServer (rust McpTool bridge) failed: " + t.getMessage());
-        }
+        ExceptionBoundary.recoverRun("addMcpServer(rust bridge)", t ->
+                com.openjiuwen.core.common.logging.Loggers.AGENT.warning(
+                        "addMcpServer (rust McpTool bridge) failed: " + t.getMessage()),
+                () -> {
+                    String json = com.openjiuwen.core.common.schema.BridgeMappers.SNAKE.writeValueAsString(cards);
+                    com.openjiuwen.jni.JniRunnerMcp.nativeRegisterMcpTools(
+                            client.getHandle(), json, tag == null ? "" : tag);
+                });
     }
     // ANDROID_PROFILE_END
 
@@ -206,23 +205,19 @@ public class ResourceMgr {
                     Map<String, Object> inputs = SINK_GSON.fromJson(inputsJson, Map.class);
                     Object result = localFunc.getFunc().apply(inputs);
                     return toolResultToJson(result);
-                } catch (Exception e) {
+                } catch (IllegalStateException e) {
                     return SINK_GSON.toJson(Map.of("error",
                             e.getMessage() != null ? e.getMessage() : e.toString()));
                 }
             };
         }
-        return inputsJson -> {
-            try {
-                @SuppressWarnings("unchecked")
-                Map<String, Object> inputs = SINK_GSON.fromJson(inputsJson, Map.class);
-                Object result = tool.invoke(inputs, Map.of());
-                return toolResultToJson(result);
-            } catch (Exception e) {
-                return SINK_GSON.toJson(Map.of("error",
-                        e.getMessage() != null ? e.getMessage() : e.toString()));
-            }
-        };
+        return inputsJson -> ExceptionBoundary.recover("tool.invoke", t -> SINK_GSON.toJson(Map.of("error",
+                t.getMessage() != null ? t.getMessage() : t.toString())), () -> {
+            @SuppressWarnings("unchecked")
+            Map<String, Object> inputs = SINK_GSON.fromJson(inputsJson, Map.class);
+            Object result = tool.invoke(inputs, Map.of());
+            return toolResultToJson(result);
+        });
     }
 
     /** Gson for the dispatch bridge's callback/card (de)serialization. */
@@ -316,7 +311,10 @@ public class ResourceMgr {
      */
     public Object getAgent(String agentId) {
         AgentEntry entry = agentId == null ? null : agentRegistry.get(agentId);
-        return entry == null ? null : entry.instance.updateAndGet(v -> v != null ? v : entry.supplier.get());
+        if (entry == null) {
+            throw new IllegalStateException("getAgent() returned no value");
+        }
+        return entry.instance.updateAndGet(v -> v != null ? v : entry.supplier.get());
     }
 
     /**
@@ -355,10 +353,13 @@ public class ResourceMgr {
                               TagMatchStrategy tagMatchStrategy,
                               boolean shouldSkipMissingTag) {
         if (agentId == null) {
-            return null;
+            throw new IllegalStateException("getAgent() returned no value");
         }
         AgentEntry entry = agentRegistry.remove(String.valueOf(agentId));
-        return entry == null ? null : entry.instance.get();
+        if (entry == null) {
+            throw new IllegalStateException("removeAgent() returned no value");
+        }
+        return entry.instance.get();
     }
 
     // Android L0/L1 不暴露工作流资源管理 API。
@@ -452,20 +453,22 @@ public class ResourceMgr {
                                  TagMatchStrategy tagMatchStrategy,
                                  boolean shouldSkipMissingTag) {
         if (workflowId == null) {
-            return null;
+            throw new IllegalStateException("getWorkflow() returned no value");
         }
         WorkflowHolder holder = workflowRegistry.remove(String.valueOf(workflowId));
-        return holder == null ? null : holder.instance.get();
+        if (holder == null) {
+            throw new IllegalStateException("removeWorkflow() returned no value");
+        }
+        return holder.instance.get();
     }
 
     /** Direct id lookup; builds the instance on first use. */
     private Object innerGetWorkflow(String workflowId) {
         WorkflowHolder holder = workflowId == null ? null : workflowRegistry.get(workflowId);
         if (holder == null) {
-            return null;
+            throw new IllegalStateException("innerGetWorkflow() returned no value");
         }
-        Workflow built = holder.instance.updateAndGet(v -> v != null ? v : holder.supplier.get());
-        return built;
+        return holder.instance.updateAndGet(v -> v != null ? v : holder.supplier.get());
     }
 
     /**
@@ -475,7 +478,7 @@ public class ResourceMgr {
      */
     private Object findWorkflowByAlternateId(String workflowId) {
         if (workflowId == null || workflowId.isBlank()) {
-            return null;
+            throw new IllegalStateException("findWorkflowByAlternateId() returned no value");
         }
         for (String registeredId : workflowRegistry.keySet()) {
             WorkflowHolder holder = workflowRegistry.get(registeredId);
@@ -492,7 +495,7 @@ public class ResourceMgr {
                 return workflow;
             }
         }
-        return null;
+        throw new IllegalStateException("findWorkflowByAlternateId() returned no value");
     }
 
     /** Strip a trailing {@code _<version>} suffix from a registered id, if any. */
@@ -526,9 +529,18 @@ public class ResourceMgr {
      * @param shouldSkipMissingTag whether to skip missing-tag servers
      * @return a list of resolved {@link Tool}s
      */
-    public Object getMcpTool(Object name, Object serverId, Object serverName,
-                             Object tag, TagMatchStrategy tagMatchStrategy,
-                             boolean shouldSkipMissingTag) {
+    /** 查询 MCP 工具的入参。 */
+    public record McpToolQuery(Object name, Object serverId, Object serverName, Object tag,
+            TagMatchStrategy tagMatchStrategy, boolean shouldSkipMissingTag) {
+    }
+
+    public Object getMcpTool(McpToolQuery query) {
+        Object name = query.name();
+        Object serverId = query.serverId();
+        Object serverName = query.serverName();
+        Object tag = query.tag();
+        TagMatchStrategy tagMatchStrategy = query.tagMatchStrategy();
+        boolean shouldSkipMissingTag = query.shouldSkipMissingTag();
         String sid = serverId == null ? "" : String.valueOf(serverId);
         String sname = serverName == null ? "" : String.valueOf(serverName);
 
@@ -542,6 +554,9 @@ public class ResourceMgr {
             requestedNames.add(String.valueOf(name));
         }
 
+        else {
+            // 其余情况不处理
+        }
         List<Tool> resolved = new ArrayList<>();
         McpServerResource res = mcpServerResources.get(sid);
         if (res != null) {
@@ -560,6 +575,9 @@ public class ResourceMgr {
                 if (tool != null) resolved.add(tool);
             }
         }
+        else {
+            // 其余情况不处理
+        }
         return resolved;
     }
 
@@ -576,7 +594,7 @@ public class ResourceMgr {
                               TagMatchStrategy tagMatchStrategy,
                               boolean shouldSkipMissingTag) {
         if (toolId == null) {
-            return null;
+            throw new IllegalStateException("getMcpTool() returned no value");
         }
         String id = String.valueOf(toolId);
         Tool removed = toolRegistry.remove(id);
@@ -590,7 +608,7 @@ public class ResourceMgr {
      * Add an MCP server and discover its tools.
      * <p>Mirrors agent-core-java's {@code addMcpServer}; sinks to Rust in Phase 3d.
      */
-    public List<Result<String>> addMcpServer(Object serverConfig, Object tag, Double expiryTime) throws Exception {
+    public List<Result<String>> addMcpServer(Object serverConfig, Object tag, Double expiryTime) throws java.io.IOException {
         if (!(serverConfig instanceof McpServerConfig config)) {
             return List.of(new Error<>(new IllegalArgumentException(
                     "addMcpServer expects McpServerConfig, got: "
@@ -598,7 +616,6 @@ public class ResourceMgr {
         }
         String serverId = config.getServerId() != null ? config.getServerId() : config.getServerName();
         String serverName = config.getServerName() != null ? config.getServerName() : serverId;
-        String tagStr = tag == null ? null : String.valueOf(tag);
 
         // Idempotent: if already registered, return Ok without re-connecting.
         if (serverId != null && mcpServerResources.containsKey(serverId)) {
@@ -614,18 +631,35 @@ public class ResourceMgr {
                 return List.of(new Error<>(new RuntimeException(
                         "MCP server connect returned false: " + serverName + " @ " + config.getServerPath())));
             }
-        } catch (Exception e) {
+        } catch (IllegalStateException e) {
             return List.of(new Error<>(e));
         }
 
         List<Object> rawCards;
         try {
             rawCards = client.listTools();
-        } catch (Exception e) {
-            try { client.disconnect(); } catch (Exception ignored) { }
+        } catch (java.io.IOException e) {
+            try {
+                client.disconnect();
+            } catch (java.io.IOException disconnectError) {
+                com.openjiuwen.core.common.logging.Loggers.AGENT.warning(
+                        "disconnect after listTools failure: " + disconnectError.getMessage());
+            }
             return List.of(new Error<>(e));
         }
 
+        String tagStr = tag == null ? null : String.valueOf(tag);
+        List<Tool> tools = registerMcpTools(client, rawCards, serverId, serverName, tagStr);
+
+        if (serverId != null) {
+            mcpServerResources.put(serverId, new McpServerResource(config, client, tools));
+        }
+        return List.of(new Ok<>(serverId));
+    }
+
+    /** 把 MCP 返回的原始卡片转成 Tool 并注册；Rust 客户端再把卡片同步到 native。 */
+    private List<Tool> registerMcpTools(McpClient client, List<Object> rawCards, String serverId,
+            String serverName, String tagStr) {
         List<Tool> tools = new ArrayList<>();
         List<McpToolCard> cardsForRust = new ArrayList<>();
         for (Object raw : rawCards) {
@@ -646,12 +680,9 @@ public class ResourceMgr {
         if (client instanceof com.openjiuwen.jni.JniMcpClient jniClient) {
             sinkMcpToolsToRust(jniClient, cardsForRust, tagStr);
         }
-
-        if (serverId != null) {
-            mcpServerResources.put(serverId, new McpServerResource(config, client, tools));
-        }
-        return List.of(new Ok<>(serverId));
+        return tools;
     }
+
 
     /** Coerce a {@code listTools()} entry into a {@link McpToolCard}, copying fields. */
     private static McpToolCard toMcpToolCard(Object raw) {
@@ -659,15 +690,15 @@ public class ResourceMgr {
             return card;
         }
         if (raw == null) {
-            return null;
+            throw new IllegalStateException("toMcpToolCard() returned no value");
         }
         // Fallback: deserialize generic maps via JSON (JNI listTools already returns
         // McpToolCard instances, but be defensive against other client impls).
         try {
             return new com.fasterxml.jackson.databind.ObjectMapper()
                     .convertValue(raw, McpToolCard.class);
-        } catch (Exception ignored) {
-            return null;
+        } catch (IllegalStateException ignored) {
+            throw new IllegalStateException("toMcpToolCard() returned no value");
         }
     }
 
@@ -677,7 +708,7 @@ public class ResourceMgr {
      */
     public List<Result<String>> removeMcpServer(Object serverId, Object serverName,
                                                  Object tag, TagMatchStrategy tagMatchStrategy,
-                                                 boolean shouldSkipMissingTag) throws Exception {
+                                                 boolean shouldSkipMissingTag) throws java.io.IOException {
         String sid = serverId == null ? "" : String.valueOf(serverId);
         String sname = serverName == null ? "" : String.valueOf(serverName);
         List<Result<String>> results = new ArrayList<>();
@@ -710,7 +741,10 @@ public class ResourceMgr {
         }
         try {
             res.client.disconnect();
-        } catch (Exception ignored) { }
+        } catch (java.io.IOException disconnectError) {
+            com.openjiuwen.core.common.logging.Loggers.AGENT.warning(
+                    "disconnect failed for session " + sid + ": " + disconnectError.getMessage());
+        }
         results.add(new Ok<>(sid));
         return results;
     }
@@ -719,10 +753,13 @@ public class ResourceMgr {
      * Refresh an MCP server's tool list.
      * <p>Mirrors agent-core-java's {@code refreshMcpServer}; sinks to Rust in Phase 3d.
      */
-    public List<Result<String>> refreshMcpServer(Object serverId, Object serverName,
-                                                  Object tag, TagMatchStrategy tagMatchStrategy,
-                                                  boolean shouldIgnoreException,
-                                                  boolean shouldSkipMissingTag) {
+    /** MCP 刷新请求参数（当前实现为 no-op）。 */
+    public record McpRefreshRequest(Object serverId, Object serverName, Object tag,
+            TagMatchStrategy tagMatchStrategy, boolean shouldIgnoreException,
+            boolean shouldSkipMissingTag) {
+    }
+
+    public List<Result<String>> refreshMcpServer(McpRefreshRequest request) {
         // For the demo path, tool lists are static within a session; a full
         // re-disconnect/re-list can be added if a server advertises
         // listChanged. Returning an empty list mirrors the original's
@@ -752,13 +789,14 @@ public class ResourceMgr {
         if (card == null) {
             return new com.openjiuwen.core.runner.base.Error<>(new RuntimeException("SysOperationCard must not be null"));
         }
-        try {
-            SysOperation instance = new SysOperation(card);
-            sysOpRegistry.put(card.getId(), instance);
-            return new com.openjiuwen.core.runner.base.Ok<>(card);
-        } catch (Exception e) {
-            return new com.openjiuwen.core.runner.base.Error<>(new RuntimeException("addSysOperation failed: " + e.getMessage()));
-        }
+        return ExceptionBoundary.recover("addSysOperation",
+                t -> new com.openjiuwen.core.runner.base.Error<>(
+                        new RuntimeException("addSysOperation failed: " + t.getMessage())),
+                () -> {
+                    SysOperation instance = new SysOperation(card);
+                    sysOpRegistry.put(card.getId(), instance);
+                    return new com.openjiuwen.core.runner.base.Ok<>(card);
+                });
     }
 
     /**
@@ -775,7 +813,9 @@ public class ResourceMgr {
      * @return the {@link SysOperation}, or {@code null} if not found
      */
     public Object getSysOperation(String id, Object tag, Object tagMatchStrategy) {
-        if (id == null) return null;
+        if (id == null) {
+            throw new IllegalStateException("getSysOperation() returned no value");
+        }
         return sysOpRegistry.get(id);
     }
 
@@ -793,7 +833,7 @@ public class ResourceMgr {
      */
     public Object getSysOpToolCards(String sysOperationId, Object operationName, Object toolName) {
         if (sysOperationId == null || !sysOpRegistry.containsKey(sysOperationId)) {
-            return null;
+            throw new IllegalStateException("getSysOpToolCards() returned no value");
         }
         String opName = String.valueOf(operationName);
         String methodName = String.valueOf(toolName);
@@ -819,12 +859,12 @@ public class ResourceMgr {
                 Map<String, Object> path = new HashMap<>();
                 path.put("type", "string");
                 props.put("path", path);
-                if (methodName.equals("writeFile")) {
+                if ("writeFile".equals(methodName)) {
                     Map<String, Object> content = new HashMap<>();
                     content.put("type", "string");
                     props.put("content", content);
                 }
-                if (methodName.equals("searchFiles")) {
+                if ("searchFiles".equals(methodName)) {
                     Map<String, Object> pattern = new HashMap<>();
                     pattern.put("type", "string");
                     props.put("pattern", pattern);

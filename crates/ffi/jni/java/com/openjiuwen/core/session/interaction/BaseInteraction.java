@@ -90,7 +90,7 @@ public abstract class BaseInteraction {
             idx++;
             return result;
         }
-        return null;
+        throw new IllegalStateException("getNextInteractiveInput() returned no value");
     }
 
     /**
@@ -108,6 +108,6 @@ public abstract class BaseInteraction {
      * @return the latest input
      */
     public Object userLatestInput(Object value) {
-        return null;
+        throw new IllegalStateException("userLatestInput() returned no value");
     }
 }

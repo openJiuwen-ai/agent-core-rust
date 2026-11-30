@@ -59,7 +59,6 @@ public class ModelClientConfig {
         this.extraFields = builder.extraFields;
     }
 
-    // ==================== Getters ====================
 
     @JsonProperty("client_id")
     /**
@@ -140,7 +139,6 @@ public class ModelClientConfig {
         return extraFields;
     }
 
-    // ==================== Builder ====================
 
     /**
      * Creates a new builder for ModelClientConfig.

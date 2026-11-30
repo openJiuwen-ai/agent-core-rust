@@ -6,6 +6,7 @@ import org.slf4j.LoggerFactory;
 
 import java.util.LinkedHashMap;
 import java.util.Map;
+import com.fasterxml.jackson.core.JsonProcessingException;
 
 /**
  * JNI-backed A2A client — bridges to the Rust {@code LfA2aClient}
@@ -53,13 +54,13 @@ public class JniA2aClient {
             cfg.put("endpoint", endpoint);
             cfg.put("streaming", streaming);
             cfgJson = MAPPER.writeValueAsString(cfg);
-        } catch (Exception e) {
+        } catch (JsonProcessingException e) {
             throw new IllegalArgumentException("Failed to serialize A2aClientConfig", e);
         }
         this.handle = nativeCreate(cfgJson);
         if (this.handle == 0) {
-            throw new RuntimeException("JniA2aClient.nativeCreate returned 0 (config parse failed in Rust) for endpoint: "
-                    + endpoint);
+            throw com.openjiuwen.core.common.exception.ErrorHelper.buildError(com.openjiuwen.core.common.exception.StatusCode.COMMON_JSON_EXECUTION_PROCESS_ERROR,
+                    "JniA2aClient.nativeCreate returned 0 (config parse failed in Rust) for endpoint: " + endpoint, null, null, java.util.Map.of());
         }
         log.debug("JniA2aClient created: endpoint='{}' handle={}", endpoint, handle);
     }
@@ -97,12 +98,9 @@ public class JniA2aClient {
      */
     public boolean cancelTask(String taskId, float timeout) {
         String json;
-        try {
+         {
             json = nativeCancelTask(handle, taskId, timeout);
-        } catch (Throwable t) {
-            log.error("JniA2aClient.cancelTask native error (endpoint={}): {}", endpoint, t.toString(), t);
-            return false;
-        }
+        } 
         if (json == null || json.isEmpty()) {
             return false;
         }
@@ -125,7 +123,7 @@ public class JniA2aClient {
                 log.warn("JniA2aClient.cancelTask failed (endpoint={}): {}", endpoint, msg);
                 return false;
             }
-        } catch (Exception ignored) {
+        } catch (JsonProcessingException ignored) {
             // fall through
         }
         log.warn("JniA2aClient.cancelTask unexpected result (endpoint={}): {}", endpoint, trimmed);
@@ -147,13 +145,7 @@ public class JniA2aClient {
      */
     public static String fetchWellKnownAgentCard(
             String baseUrl, String path, String authHeadersJson, long timeoutSecs) {
-        try {
-            return nativeFetchAgentCard(baseUrl, path, authHeadersJson, timeoutSecs);
-        } catch (Throwable t) {
-            log.error("JniA2aClient.fetchWellKnownAgentCard native error (baseUrl={}): {}",
-                    baseUrl, t.toString(), t);
-            return null;
-        }
+        return nativeFetchAgentCard(baseUrl, path, authHeadersJson, timeoutSecs);
     }
 
     /**
@@ -165,12 +157,7 @@ public class JniA2aClient {
      * @return the base URL, or {@code null} if the card has no resolvable url
      */
     public static String resolveServiceBaseUrl(String cardJson) {
-        try {
-            return nativeResolveServiceBaseUrl(cardJson);
-        } catch (Throwable t) {
-            log.error("JniA2aClient.resolveServiceBaseUrl native error: {}", t.toString(), t);
-            return null;
-        }
+        return nativeResolveServiceBaseUrl(cardJson);
     }
 
     /**
@@ -178,13 +165,8 @@ public class JniA2aClient {
      * {@code normalize_json_rpc_url}. Always returns a non-null string.
      */
     public static String normalizeJsonRpcUrl(String url) {
-        try {
-            String out = nativeNormalizeJsonRpcUrl(url == null ? "" : url);
-            return out == null ? url : out;
-        } catch (Throwable t) {
-            log.error("JniA2aClient.normalizeJsonRpcUrl native error: {}", t.toString(), t);
-            return url;
-        }
+        String out = nativeNormalizeJsonRpcUrl(url == null ? "" : url);
+        return out == null ? url : out;
     }
 
     /**
@@ -197,12 +179,9 @@ public class JniA2aClient {
     @SuppressWarnings("unchecked")
     public static Map<String, Object> fromAgentCard(String cardJson) {
         String json;
-        try {
+         {
             json = nativeFromAgentCard(cardJson);
-        } catch (Throwable t) {
-            log.error("JniA2aClient.fromAgentCard native error: {}", t.toString(), t);
-            return new LinkedHashMap<>();
-        }
+        } 
         if (json == null || json.isEmpty()) {
             return new LinkedHashMap<>();
         }
@@ -211,7 +190,7 @@ public class JniA2aClient {
             if (parsed instanceof Map) {
                 return (Map<String, Object>) parsed;
             }
-        } catch (Exception e) {
+        } catch (JsonProcessingException e) {
             log.error("JniA2aClient.fromAgentCard parse failed: {}", e.toString());
         }
         return new LinkedHashMap<>();
@@ -231,12 +210,9 @@ public class JniA2aClient {
     @SuppressWarnings("unchecked")
     public static Map<String, Object> toA2aAgentCardMap(String cardJson, String endpoint) {
         String json;
-        try {
+         {
             json = nativeToA2aAgentCardMap(cardJson, endpoint);
-        } catch (Throwable t) {
-            log.error("JniA2aClient.toA2aAgentCardMap native error: {}", t.toString(), t);
-            return new LinkedHashMap<>();
-        }
+        } 
         if (json == null || json.isEmpty()) {
             return new LinkedHashMap<>();
         }
@@ -245,7 +221,7 @@ public class JniA2aClient {
             if (parsed instanceof Map) {
                 return (Map<String, Object>) parsed;
             }
-        } catch (Exception e) {
+        } catch (JsonProcessingException e) {
             log.error("JniA2aClient.toA2aAgentCardMap parse failed: {}", e.toString());
         }
         return new LinkedHashMap<>();
@@ -256,13 +232,8 @@ public class JniA2aClient {
      * rust {@code append_json_rpc_path}.
      */
     public static String appendJsonRpcPath(String baseUrl) {
-        try {
-            String out = nativeAppendJsonRpcPath(baseUrl == null ? "" : baseUrl);
-            return out == null ? baseUrl : out;
-        } catch (Throwable t) {
-            log.error("JniA2aClient.appendJsonRpcPath native error: {}", t.toString(), t);
-            return baseUrl;
-        }
+        String out = nativeAppendJsonRpcPath(baseUrl == null ? "" : baseUrl);
+        return out == null ? baseUrl : out;
     }
 
     // 旧内部入口仅在 Full/L2 保留；L1 客户端源码不暴露服务端卡片构建。
@@ -297,7 +268,7 @@ public class JniA2aClient {
         String json;
         try {
             json = nativeMergeRawEvents(MAPPER.writeValueAsString(events));
-        } catch (Throwable t) {
+        } catch (JsonProcessingException t) {
             log.error("JniA2aClient.mergeRawEvents native error: {}", t.toString(), t);
             return new LinkedHashMap<>();
         }
@@ -309,7 +280,7 @@ public class JniA2aClient {
             if (parsed instanceof Map) {
                 return (Map<String, Object>) parsed;
             }
-        } catch (Exception e) {
+        } catch (JsonProcessingException e) {
             log.error("JniA2aClient.mergeRawEvents parse failed: {}", e.toString());
         }
         return new LinkedHashMap<>();

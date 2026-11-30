@@ -6,9 +6,9 @@ import java.io.InputStream;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.Paths;
-import java.nio.file.StandardCopyOption;
 import java.security.MessageDigest;
 import java.security.NoSuchAlgorithmException;
+import java.util.Locale;
 
 /**
  * Loads the Rust native library ({@code libjiuwenrust_jni.so/.dylib/.dll})
@@ -74,7 +74,7 @@ public final class NativeLibLoader {
             return;
         }
 
-        String osName = System.getProperty("os.name", "").toLowerCase();
+        String osName = System.getProperty("os.name", "").toLowerCase(Locale.ROOT);
         String osArch = System.getProperty("os.arch", "");
         String osDir = classifyOs(osName);
         String archDir = classifyArch(osArch);
@@ -105,7 +105,10 @@ public final class NativeLibLoader {
             // set executable bit where the OS cares (no-op on Windows)
             try {
                 libFile.toFile().setExecutable(true, true);
-            } catch (Exception ignore) {}
+            } catch (SecurityException execError) {
+                com.openjiuwen.core.common.logging.Loggers.COMMON.warning(
+                        "setExecutable failed for " + libFile + ": " + execError.getMessage());
+            }
             System.load(libFile.toAbsolutePath().toString());
         } catch (IOException | UnsatisfiedLinkError e) {
             // Last resort: fall back to loadLibrary so the error message is the
@@ -169,14 +172,14 @@ public final class NativeLibLoader {
      *  convention sqlite-jdbc / nar-maven use. */
     private static String classifyArch(String arch) {
         if (arch == null || arch.isEmpty()) return "unknown";
-        String a = arch.toLowerCase();
-        if (a.equals("amd64") || a.equals("x86_64") || a.equals("x64")) return "x86_64";
-        if (a.equals("aarch64") || a.equals("arm64")) return "aarch_64";
-        if (a.equals("arm") || a.equals("aarch32")) return "arm";
-        if (a.equals("armv7") || a.equals("armv7l")) return "armv7";
-        if (a.equals("ppc64") || a.equals("ppc64le")) return "ppc64";
-        if (a.equals("riscv64")) return "riscv64";
-        if (a.equals("x86") || a.equals("i386") || a.equals("i486") || a.equals("i586") || a.equals("i686")) return "x86";
+        String a = arch.toLowerCase(Locale.ROOT);
+        if ("amd64".equals(a) || "x86_64".equals(a) || "x64".equals(a)) return "x86_64";
+        if ("aarch64".equals(a) || "arm64".equals(a)) return "aarch_64";
+        if ("arm".equals(a) || "aarch32".equals(a)) return "arm";
+        if ("armv7".equals(a) || "armv7l".equals(a)) return "armv7";
+        if ("ppc64".equals(a) || "ppc64le".equals(a)) return "ppc64";
+        if ("riscv64".equals(a)) return "riscv64";
+        if ("x86".equals(a) || "i386".equals(a) || "i486".equals(a) || "i586".equals(a) || "i686".equals(a)) return "x86";
         return arch;
     }
 

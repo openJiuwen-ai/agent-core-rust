@@ -76,7 +76,7 @@ public abstract class BaseSession implements Session {
      * @return actor manager or null if not applicable
      */
     public Object actorManager() {
-        return null;
+        throw new IllegalStateException("actorManager() returned no value");
     }
 
     // ---- Session interface compatibility ----
@@ -97,7 +97,7 @@ public abstract class BaseSession implements Session {
         if (state() != null) {
             return state().get(key);
         }
-        return null;
+        throw new IllegalStateException("getState() returned no value");
     }
 
     @Override

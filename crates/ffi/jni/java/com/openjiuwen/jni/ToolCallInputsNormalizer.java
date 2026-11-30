@@ -13,7 +13,8 @@ import com.openjiuwen.core.singleagent.rail.ToolCallInputs;
 
 import java.util.List;
 import java.util.Map;
-
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 /**
  * Normalize JNI {@link ToolCallInputs#getToolResult()} for Java rails that parse
  * with {@code ObjectMapper.readTree(String.valueOf(result))} (e.g. demo
@@ -40,7 +41,7 @@ import java.util.Map;
  * {@code Navi Agent} boxes) and {@code navi_search@N} never bound.
  */
 final class ToolCallInputsNormalizer {
-
+    private static final Logger LOG = LoggerFactory.getLogger(ToolCallInputsNormalizer.class);
     private ToolCallInputsNormalizer() {
     }
 
@@ -108,14 +109,12 @@ final class ToolCallInputsNormalizer {
             if (trimmed.isEmpty()) {
                 return raw;
             }
-            try {
+             {
                 JsonElement el = JsonParser.parseString(trimmed);
                 if (el != null && el.isJsonObject()) {
                     return unwrapJsonObject(el.getAsJsonObject(), gson);
                 }
-            } catch (RuntimeException ignored) {
-                // keep original string
-            }
+            } 
             return raw;
         }
         if (raw instanceof Map<?, ?> map) {
@@ -159,16 +158,13 @@ final class ToolCallInputsNormalizer {
 
     private static String toJsonString(Object body, Gson gson) {
         if (body == null) {
-            return null;
+            throw new IllegalStateException("toJsonString() returned no value");
         }
         if (body instanceof String s) {
             return s;
         }
-        try {
+         {
             return gson.toJson(body);
-        } catch (RuntimeException e) {
-            System.err.println("ToolCallInputsNormalizer.toJsonString failed: " + e.getMessage());
-            return null;
-        }
+        } 
     }
 }

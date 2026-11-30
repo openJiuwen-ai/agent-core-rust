@@ -37,6 +37,12 @@ import java.util.UUID;
 public final class ReActAgentMemoryRail extends AgentRail implements NativeRailBinding {
     private static final Gson GSON = new GsonBuilder().disableHtmlEscaping().create();
 
+    /**
+     * 本类共享状态的专用锁：不用 {@code synchronized} 方法（锁的是 this，
+     * 其它代码可拿同一个 monitor，易踩同步陷阱），也不锁可能来自不可信代码的对象。
+     */
+    private static final Object LOCK = new Object();
+
     private final LongTermMemory memory;
     /** 跨 .so 桥门面（memory AAR），与 {@link #memory} 互斥非空。 */
     private final Object bridgeSource;
@@ -91,29 +97,31 @@ public final class ReActAgentMemoryRail extends AgentRail implements NativeRailB
 
     /** Attach this rail to a native-backed agent, retaining the returned identity. */
     @Override
-    public synchronized void attach(String agentInstanceId) {
+    public void attach(String agentInstanceId) {
         if (agentInstanceId == null || agentInstanceId.isBlank()) {
             throw new IllegalArgumentException("Agent instance id is required");
         }
         String attachmentId = UUID.randomUUID().toString();
-        // Keep the id before crossing JNI so ReActAgent can compensate if the
-        // native attach succeeds but returning or parsing its response fails.
-        attachments.put(agentInstanceId, attachmentId);
         Map<String, Object> result;
-        if (bridgeSource != null) {
-            // 跨 .so 桥：持有 memory 对象的 monitor，保证「取 engineInfo 快照 →
-            // JNI attach」与 close() 互斥（close 亦 synchronized）——close 之后
-            // requireOpen() 先抛异常，悬垂借用指针不可能越过此点到达 JNI。
-            // engineInfo 每次重新取（不缓存指针），重复 attach 同样安全。
-            synchronized (bridgeSource) {
-                String engineInfo = invokeEngineInfo(bridgeEngineInfo, bridgeSource);
-                result = checked(JniReActAgentMemoryRail.attachWithEnginePtr(
-                        agentInstanceId, attachmentId, scopeId, engineInfo, configJson));
-            }
-        } else {
-            synchronized (memory) {
-                result = checked(JniReActAgentMemoryRail.attach(
-                        agentInstanceId, attachmentId, scopeId, memory.nativeHandle(), configJson));
+        synchronized (LOCK) {
+            // Keep the id before crossing JNI so ReActAgent can compensate if the
+            // native attach succeeds but returning or parsing its response fails.
+            attachments.put(agentInstanceId, attachmentId);
+            if (bridgeSource != null) {
+                // 跨 .so 桥：持有 memory 对象的 monitor，保证「取 engineInfo 快照 →
+                // JNI attach」与 close() 互斥（close 亦持有同一 monitor）——close 之后
+                // requireOpen() 先抛异常，悬垂借用指针不可能越过此点到达 JNI。
+                // engineInfo 每次重新取（不缓存指针），重复 attach 同样安全。
+                synchronized (bridgeSource) {
+                    String engineInfo = invokeEngineInfo(bridgeEngineInfo, bridgeSource);
+                    result = checked(JniReActAgentMemoryRail.attachWithEnginePtr(
+                            agentInstanceId, attachmentId, scopeId, engineInfo, configJson));
+                }
+            } else {
+                synchronized (memory) {
+                    result = checked(JniReActAgentMemoryRail.attach(
+                            agentInstanceId, attachmentId, scopeId, memory.nativeHandle(), configJson));
+                }
             }
         }
         Object attachment = result.get("attachment_id");
@@ -124,17 +132,21 @@ public final class ReActAgentMemoryRail extends AgentRail implements NativeRailB
 
     /** Detach only the native attachment created for this rail and agent pair. */
     @Override
-    public synchronized void detach(String agentInstanceId) {
-        String attachmentId = attachments.get(agentInstanceId);
-        if (attachmentId == null) return;
-        checked(JniReActAgentMemoryRail.detach(agentInstanceId, attachmentId));
-        attachments.remove(agentInstanceId, attachmentId);
+    public void detach(String agentInstanceId) {
+        synchronized (LOCK) {
+            String attachmentId = attachments.get(agentInstanceId);
+            if (attachmentId == null) return;
+            checked(JniReActAgentMemoryRail.detach(agentInstanceId, attachmentId));
+            attachments.remove(agentInstanceId, attachmentId);
+        }
     }
 
     /** Wait until asynchronous writes submitted by this agent have completed. */
-    public synchronized void waitForMemory(String agentInstanceId) {
-        requireAttached(agentInstanceId);
-        checked(JniReActAgentMemoryRail.waitForMemory(agentInstanceId));
+    public void waitForMemory(String agentInstanceId) {
+        synchronized (LOCK) {
+            requireAttached(agentInstanceId);
+            checked(JniReActAgentMemoryRail.waitForMemory(agentInstanceId));
+        }
     }
 
     private void requireAttached(String agentInstanceId) {
@@ -193,11 +205,9 @@ public final class ReActAgentMemoryRail extends AgentRail implements NativeRailB
     @SuppressWarnings("unchecked")
     private static Map<String, Object> checked(String json) {
         Map<String, Object> result;
-        try {
+         {
             result = GSON.fromJson(json, Map.class);
-        } catch (RuntimeException failure) {
-            throw new IllegalStateException("Invalid native memory response");
-        }
+        } 
         if (result == null) throw new IllegalStateException("Missing native memory response");
         if ("error".equals(result.get("result_type"))) {
             throw new IllegalStateException(String.valueOf(result.get("message")));

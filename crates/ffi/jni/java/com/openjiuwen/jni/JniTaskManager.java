@@ -11,6 +11,7 @@ import com.openjiuwen.core.foundation.llm.schema.ToolCall;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
+import com.fasterxml.jackson.core.JsonProcessingException;
 
 /**
  * JNI bridge for Rust {@code AsyncTaskManager} (the controller task store).
@@ -76,16 +77,18 @@ public final class JniTaskManager {
     public static String create(ControllerConfig config) {
         try {
             return nativeCreate(MAPPER.writeValueAsString(config));
-        } catch (Exception e) {
-            throw new RuntimeException("JniTaskManager.create serialize config failed: " + e.getMessage(), e);
+        } catch (JsonProcessingException e) {
+            throw com.openjiuwen.core.common.exception.ErrorHelper.buildError(com.openjiuwen.core.common.exception.StatusCode.COMMON_JSON_EXECUTION_PROCESS_ERROR,
+                    "JniTaskManager.create serialize config failed: " + e.getMessage(), null, e, java.util.Map.of());
         }
     }
 
     public static void addTask(String handle, Task task) {
         try {
             nativeAddTask(handle, MAPPER.writeValueAsString(task));
-        } catch (Exception e) {
-            throw new RuntimeException("JniTaskManager.addTask serialize task failed: " + e.getMessage(), e);
+        } catch (JsonProcessingException e) {
+            throw com.openjiuwen.core.common.exception.ErrorHelper.buildError(com.openjiuwen.core.common.exception.StatusCode.COMMON_JSON_EXECUTION_PROCESS_ERROR,
+                    "JniTaskManager.addTask serialize task failed: " + e.getMessage(), null, e, java.util.Map.of());
         }
     }
 
@@ -97,8 +100,9 @@ public final class JniTaskManager {
                     MAPPER.getTypeFactory().constructCollectionType(List.class, Task.class));
             restoreTypedInputs(tasks);
             return tasks;
-        } catch (Exception e) {
-            throw new RuntimeException("JniTaskManager.getTask failed: " + e.getMessage(), e);
+        } catch (JsonProcessingException e) {
+            throw com.openjiuwen.core.common.exception.ErrorHelper.buildError(com.openjiuwen.core.common.exception.StatusCode.ERROR,
+                    "JniTaskManager.getTask failed: " + e.getMessage(), null, e, java.util.Map.of());
         }
     }
 
@@ -146,7 +150,7 @@ public final class JniTaskManager {
                     && map.get("arguments") != null) {
                 try {
                     return MAPPER.convertValue(map, ToolCall.class);
-                } catch (Exception ignored) {
+                } catch (IllegalArgumentException ignored) {
                     // leave as Map if conversion fails
                 }
             }
@@ -158,8 +162,9 @@ public final class JniTaskManager {
         try {
             String filterJson = filter != null ? MAPPER.writeValueAsString(filter) : "{}";
             nativeRemoveTask(handle, filterJson);
-        } catch (Exception e) {
-            throw new RuntimeException("JniTaskManager.removeTask serialize filter failed: " + e.getMessage(), e);
+        } catch (JsonProcessingException e) {
+            throw com.openjiuwen.core.common.exception.ErrorHelper.buildError(com.openjiuwen.core.common.exception.StatusCode.COMMON_JSON_EXECUTION_PROCESS_ERROR,
+                    "JniTaskManager.removeTask serialize filter failed: " + e.getMessage(), null, e, java.util.Map.of());
         }
     }
 
@@ -175,16 +180,18 @@ public final class JniTaskManager {
         String json = nativeGetState(handle);
         try {
             return MAPPER.readValue(json, TaskManagerState.class);
-        } catch (Exception e) {
-            throw new RuntimeException("JniTaskManager.getState deserialize failed: " + e.getMessage(), e);
+        } catch (JsonProcessingException e) {
+            throw com.openjiuwen.core.common.exception.ErrorHelper.buildError(com.openjiuwen.core.common.exception.StatusCode.COMMON_JSON_EXECUTION_PROCESS_ERROR,
+                    "JniTaskManager.getState deserialize failed: " + e.getMessage(), null, e, java.util.Map.of());
         }
     }
 
     public static void loadState(String handle, TaskManagerState state) {
         try {
             nativeLoadState(handle, MAPPER.writeValueAsString(state));
-        } catch (Exception e) {
-            throw new RuntimeException("JniTaskManager.loadState serialize failed: " + e.getMessage(), e);
+        } catch (JsonProcessingException e) {
+            throw com.openjiuwen.core.common.exception.ErrorHelper.buildError(com.openjiuwen.core.common.exception.StatusCode.COMMON_JSON_EXECUTION_PROCESS_ERROR,
+                    "JniTaskManager.loadState serialize failed: " + e.getMessage(), null, e, java.util.Map.of());
         }
     }
 }

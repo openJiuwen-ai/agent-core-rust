@@ -42,7 +42,7 @@ public class RedisConnectionConfig {
      * Default constructor.
      */
     public RedisConnectionConfig() {
-        this.connectionArgs = new LinkedHashMap<>();
+        this((String) null);
     }
 
     /**
@@ -84,7 +84,7 @@ public class RedisConnectionConfig {
         }
         
         if (config.get("cluster_mode") != null) {
-            connectionConfig.setClusterMode((Boolean) config.get("cluster_mode"));
+            connectionConfig.setClusterMode(config.get("cluster_mode") instanceof Boolean b ? b : null);
         }
         
         @SuppressWarnings("unchecked")
@@ -156,7 +156,7 @@ public class RedisConnectionConfig {
      */
     public String getConnectionUrl() {
         if (url == null) {
-            return null;
+            throw new IllegalStateException("getConnectionUrl() returned no value");
         }
 
         // Remove +cluster suffix for RedisCluster.from_url
@@ -166,6 +166,9 @@ public class RedisConnectionConfig {
             return url.replace("rediss+cluster://", "rediss://");
         }
 
+        else {
+            // 其余情况不处理
+        }
         return url;
     }
 

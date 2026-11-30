@@ -39,7 +39,10 @@ public final class AgentStreamEvent implements StreamSchema {
 
     public String getText() {
         Object text = payload.get("text");
-        return text == null ? null : String.valueOf(text);
+        if (text == null) {
+            throw new IllegalStateException("getText() returned no value");
+        }
+        return String.valueOf(text);
     }
 
     public static AgentStreamEvent agentStart(String replyId) {

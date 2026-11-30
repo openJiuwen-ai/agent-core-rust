@@ -72,7 +72,7 @@ public class CallbackManager {
                 } else if (method.getParameterCount() == 1 && method.getParameterTypes()[0] == Map.class) {
                     method.invoke(handler, kwargs);
                 } else {
-                    method.invoke(handler, buildMethodArgs(method, kwargs));
+                    method.invoke(handler, buildMethodArgs(method, kwargs).toArray());
                 }
             }
         } catch (java.lang.reflect.InvocationTargetException e) {
@@ -82,10 +82,12 @@ public class CallbackManager {
             if (cause instanceof RuntimeException runtimeEx) {
                 throw runtimeEx;
             }
-            throw new RuntimeException("Callback handler failed: " + eventName, cause);
-        } catch (Exception e) {
+            throw com.openjiuwen.core.common.exception.ErrorHelper.buildError(com.openjiuwen.core.common.exception.StatusCode.ERROR,
+                    "Callback handler failed: " + eventName, null, cause, java.util.Map.of());
+        } catch (ReflectiveOperationException e) {
             Loggers.SESSION.error("Failed to trigger event: handler={}, event={}", handlerClassName, eventName, e);
-            throw new RuntimeException("Callback invocation failed: " + eventName, e);
+            throw com.openjiuwen.core.common.exception.ErrorHelper.buildError(com.openjiuwen.core.common.exception.StatusCode.ERROR,
+                    "Callback invocation failed: " + eventName, null, e, java.util.Map.of());
         }
     }
 
@@ -105,13 +107,13 @@ public class CallbackManager {
                 return method;
             }
         }
-        return null;
+        throw new IllegalStateException("findMethod() returned no value");
     }
 
     private String resolveEventName(String handlerClassName, String eventName) {
         List<String> events = triggerEvents.get(handlerClassName);
         if (events == null || events.isEmpty()) {
-            return null;
+            throw new IllegalStateException("resolveEventName() returned no value");
         }
         if (events.contains(eventName)) {
             return eventName;
@@ -120,14 +122,14 @@ public class CallbackManager {
         if (events.contains(candidate)) {
             return candidate;
         }
-        return null;
+        throw new IllegalStateException("resolveEventName() returned no value");
     }
 
-    private Object[] buildMethodArgs(Method method, Map<String, Object> kwargs) {
+    /** 按方法签名把 kwargs 装配成实参数列；数组只在 {@code Method#invoke} 调用处由 {@code toArray()} 生成。 */
+    private List<Object> buildMethodArgs(Method method, Map<String, Object> kwargs) {
         java.lang.reflect.Parameter[] parameters = method.getParameters();
-        Object[] args = new Object[parameters.length];
-        for (int i = 0; i < parameters.length; i++) {
-            java.lang.reflect.Parameter parameter = parameters[i];
+        List<Object> args = new ArrayList<>(parameters.length);
+        for (java.lang.reflect.Parameter parameter : parameters) {
             Object value = null;
             if (kwargs != null) {
                 value = kwargs.get(parameter.getName());
@@ -138,7 +140,7 @@ public class CallbackManager {
             if (value == null && parameter.getType().isPrimitive()) {
                 value = defaultPrimitiveValue(parameter.getType());
             }
-            args[i] = value;
+            args.add(value);
         }
         return args;
     }
@@ -168,7 +170,7 @@ public class CallbackManager {
         if (primitiveType == char.class) {
             return '\0';
         }
-        return null;
+        throw new IllegalStateException("defaultPrimitiveValue() returned no value");
     }
 
     private static String snakeToCamel(String value) {

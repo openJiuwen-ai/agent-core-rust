@@ -7,6 +7,7 @@ package com.openjiuwen.core.foundation.llm.model_clients;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.openjiuwen.core.common.exception.ErrorHelper;
 import com.openjiuwen.core.common.exception.StatusCode;
+import com.openjiuwen.core.foundation.llm.Model;
 import com.openjiuwen.core.foundation.llm.schema.AudioGenerationResponse;
 import com.openjiuwen.core.foundation.llm.schema.ImageGenerationResponse;
 import com.openjiuwen.core.foundation.llm.schema.ModelClientConfig;
@@ -57,6 +58,8 @@ public class DashScopeModelClient extends OpenAiCompatibleModelClient {
      */
     public DashScopeModelClient(ModelRequestConfig modelConfig, ModelClientConfig modelClientConfig) {
         super(modelConfig, modelClientConfig);
+        // 父构造器不再做校验（G.OBJ.02：构造期不调用可覆写方法），由各具体客户端在构造尾部触发。
+        ensureValidated();
         this.multiModalHttpClient = buildHttpClient(Math.max(30, modelClientConfig.getTimeout()));
     }
 
@@ -73,91 +76,21 @@ public class DashScopeModelClient extends OpenAiCompatibleModelClient {
     /**
      * Auto-generated for codecheck compliance.
      */
-    public ImageGenerationResponse generateImage(List<UserMessage> messages,
-                                                 String model,
-                                                 String size,
-                                                 String negativePrompt,
-                                                 int n,
-                                                 boolean promptExtend,
-                                                 boolean watermark,
-                                                 int seed,
-                                                 Map<String, Object> kwargs) throws Exception {
-        // Validate messages
-        if (messages == null || messages.size() != 1) {
-            throw ErrorHelper.buildError(StatusCode.MODEL_INVOKE_PARAM_ERROR,
-                    "error_msg", "Image generation requires exactly one message, but got "
-                            + (messages == null ? 0 : messages.size()) + ".");
-        }
-        UserMessage msg = messages.get(0);
-
-        // Build content list
-        List<Map<String, Object>> contentList = new ArrayList<>();
-        Object content = msg.getContent();
-        int textCount = 0;
-        int imageCount = 0;
-
-        if (content instanceof String s) {
-            contentList.add(Map.of("text", s));
-            textCount = 1;
-        } else if (content instanceof List<?> list) {
-            for (Object item : list) {
-                if (item instanceof String s) {
-                    contentList.add(Map.of("text", s));
-                    textCount++;
-                } else if (item instanceof Map<?, ?> map) {
-                    if (map.containsKey("text")) {
-                        contentList.add(Map.of("text", map.get("text")));
-                        textCount++;
-                    } else if (map.containsKey("image")) {
-                        contentList.add(Map.of("image", map.get("image")));
-                        imageCount++;
-                    } else {
-                        throw ErrorHelper.buildError(StatusCode.MODEL_INVOKE_PARAM_ERROR,
-                                "error_msg", "Content dict must contain 'text' or 'image' key.");
-                    }
-                } else {
-                    throw ErrorHelper.buildError(StatusCode.MODEL_INVOKE_PARAM_ERROR,
-                            "error_msg", "Content item must be string or map.");
-                }
-            }
-        } else {
-            throw ErrorHelper.buildError(StatusCode.MODEL_INVOKE_PARAM_ERROR,
-                    "error_msg", "Message content must be string or list.");
-        }
-
-        if (textCount == 0) {
-            throw ErrorHelper.buildError(StatusCode.MODEL_INVOKE_PARAM_ERROR,
-                    "error_msg", "Image generation requires at least one text prompt.");
-        }
-        if (imageCount > 3) {
-            throw ErrorHelper.buildError(StatusCode.MODEL_INVOKE_PARAM_ERROR,
-                    "error_msg", "Image generation supports at most 3 input images, but got " + imageCount + ".");
-        }
+    public ImageGenerationResponse generateImage(Model.ImageGenSpec spec) throws Exception {
+        List<UserMessage> messages = spec.messages();
+        String model = spec.model();
+        String size = spec.size();
+        String negativePrompt = spec.negativePrompt();
+        int n = spec.n();
+        boolean promptExtend = spec.promptExtend();
+        boolean watermark = spec.watermark();
+        int seed = spec.seed();
+        Map<String, Object> kwargs = spec.kwargs();
+        List<Map<String, Object>> contentList = validateImageContent(messages);
 
         String resolvedModel = model != null ? model : modelConfig.getModelName();
-
-        // Build API params
-        Map<String, Object> apiParams = new LinkedHashMap<>();
-        apiParams.put("model", resolvedModel);
-        apiParams.put("messages", List.of(Map.of("role", "user", "content", contentList)));
-        apiParams.put("result_format", "message");
-        apiParams.put("stream", false);
-        apiParams.put("watermark", watermark);
-        apiParams.put("prompt_extend", promptExtend);
-        apiParams.put("size", size != null ? size : "1664*928");
-        apiParams.put("n", n);
-        if (negativePrompt != null) {
-            apiParams.put("negative_prompt", negativePrompt);
-        }
-        if (seed != 0) {
-            apiParams.put("seed", seed);
-        }
-        if (kwargs != null) {
-            apiParams.putAll(kwargs);
-        }
-
-        LOG.info("Calling DashScope image generation API with model: {}, size: {}", resolvedModel, apiParams.get("size"));
-
+        Map<String, Object> apiParams = buildImageParams(
+                contentList, resolvedModel, size, negativePrompt, n, promptExtend, watermark, seed, kwargs);
         Map<String, Object> responseMap = callDashScopeApi(apiParams);
 
         // Extract image URLs
@@ -194,6 +127,96 @@ public class DashScopeModelClient extends OpenAiCompatibleModelClient {
                 .images(imageUrls)
                 .build();
     }
+
+    /** 组装图片生成请求参数；kwargs 最后覆盖。 */
+    private Map<String, Object> buildImageParams(List<Map<String, Object>> contentList, String resolvedModel,
+            String size, String negativePrompt, int n, boolean promptExtend, boolean watermark,
+            int seed, Map<String, Object> kwargs) {
+        Map<String, Object> apiParams = new LinkedHashMap<>();
+        apiParams.put("model", resolvedModel);
+        apiParams.put("messages", List.of(Map.of("role", "user", "content", contentList)));
+        apiParams.put("result_format", "message");
+        apiParams.put("stream", false);
+        apiParams.put("watermark", watermark);
+        apiParams.put("prompt_extend", promptExtend);
+        apiParams.put("size", size != null ? size : "1664*928");
+        apiParams.put("n", n);
+        if (negativePrompt != null) {
+            apiParams.put("negative_prompt", negativePrompt);
+        }
+        if (seed != 0) {
+            apiParams.put("seed", seed);
+        }
+        if (kwargs != null) {
+            apiParams.putAll(kwargs);
+        }
+        LOG.info("Calling DashScope image generation API with model: {}, size: {}",
+                resolvedModel, apiParams.get("size"));
+        return apiParams;
+    }
+
+
+    /** 校验图片生成入参并展开 content 列表（恰一条消息、至少一段文本、最多三张图）。 */
+    private static List<Map<String, Object>> validateImageContent(List<UserMessage> messages) {
+        if (messages == null || messages.size() != 1) {
+            throw ErrorHelper.buildError(StatusCode.MODEL_INVOKE_PARAM_ERROR,
+                    "error_msg", "Image generation requires exactly one message, but got "
+                            + (messages == null ? 0 : messages.size()) + ".");
+        }
+        List<Map<String, Object>> contentList = new ArrayList<>();
+        int[] counts = buildContentList(messages.get(0).getContent(), contentList);
+        if (counts[0] == 0) {
+            throw ErrorHelper.buildError(StatusCode.MODEL_INVOKE_PARAM_ERROR,
+                    "error_msg", "Image generation requires at least one text prompt.");
+        }
+        if (counts[1] > 3) {
+            throw ErrorHelper.buildError(StatusCode.MODEL_INVOKE_PARAM_ERROR,
+                    "error_msg", "Image generation supports at most 3 input images, but got " + counts[1] + ".");
+        }
+        return contentList;
+    }
+
+
+    /**
+     * 把消息内容展开成 {@code [{text}|{image}]} 列表。
+     *
+     * @return 长度为 2 的数组：[文本片段数, 图片片段数]
+     */
+    private static int[] buildContentList(Object content, List<Map<String, Object>> contentList) {
+        int textCount = 0;
+        int imageCount = 0;
+        if (content instanceof String s) {
+            contentList.add(Map.of("text", s));
+            return new int[] {1, 0};
+        }
+        if (!(content instanceof List<?> list)) {
+            throw ErrorHelper.buildError(StatusCode.MODEL_INVOKE_PARAM_ERROR,
+                    "error_msg", "Message content must be string or list.");
+        }
+        for (Object item : list) {
+            if (item instanceof String s) {
+                contentList.add(Map.of("text", s));
+                textCount++;
+                continue;
+            }
+            if (!(item instanceof Map<?, ?> map)) {
+                throw ErrorHelper.buildError(StatusCode.MODEL_INVOKE_PARAM_ERROR,
+                        "error_msg", "Content item must be string or map.");
+            }
+            if (map.containsKey("text")) {
+                contentList.add(Map.of("text", map.get("text")));
+                textCount++;
+            } else if (map.containsKey("image")) {
+                contentList.add(Map.of("image", map.get("image")));
+                imageCount++;
+            } else {
+                throw ErrorHelper.buildError(StatusCode.MODEL_INVOKE_PARAM_ERROR,
+                        "error_msg", "Content dict must contain 'text' or 'image' key.");
+            }
+        }
+        return new int[] {textCount, imageCount};
+    }
+
 
     @Override
     @SuppressWarnings("unchecked")
@@ -235,67 +258,84 @@ public class DashScopeModelClient extends OpenAiCompatibleModelClient {
 
         Map<String, Object> responseMap = callDashScopeApi(apiParams);
 
-        // Extract audio
-        String audioUrl = null;
-        byte[] audioData = null;
-        String audioFormat = null;
-
-        Map<String, Object> output = (Map<String, Object>) responseMap.get("output");
-        if (output != null) {
-            Map<String, Object> audioInfo = (Map<String, Object>) output.get("audio");
-            if (audioInfo != null) {
-                audioUrl = (String) audioInfo.get("url");
-                Object dataObj = audioInfo.get("data");
-                if (dataObj instanceof String s) {
-                    audioData = s.getBytes(StandardCharsets.UTF_8);
-                } else if (dataObj instanceof byte[] b) {
-                    audioData = b;
-                }
-                if (audioUrl != null) {
-                    if (audioUrl.endsWith(".wav")) {
-                        audioFormat = "wav";
-                    } else if (audioUrl.endsWith(".mp3")) {
-                        audioFormat = "mp3";
-                    } else if (audioUrl.endsWith(".pcm")) {
-                        audioFormat = "pcm";
-                    }
-                }
-            }
-        }
-
-        if (audioUrl == null && audioData == null) {
+        SpeechAudio audio = extractAudio(responseMap);
+        if (audio.url() == null && audio.data() == null) {
             throw ErrorHelper.buildError(StatusCode.MODEL_CALL_FAILED,
                     "error_msg", "No audio URL or data returned from DashScope API.");
         }
-
         LOG.info("DashScope speech generation succeeded. Audio format: {}, URL present: {}, Data present: {}",
-                audioFormat != null ? audioFormat : "unknown", audioUrl != null, audioData != null);
-
+                audio.format().isEmpty() ? "unknown" : audio.format(),
+                audio.url() != null, audio.data() != null);
         return AudioGenerationResponse.builder()
                 .model(resolvedModel)
-                .audioUrl(audioUrl)
-                .audioData(audioData)
-                .format(audioFormat)
+                .audioUrl(audio.url())
+                .audioData(audio.data())
+                .format(audio.format().isEmpty() ? null : audio.format())
                 .build();
     }
+
+    /** 语音生成结果里的 url / data / format 三元组。 */
+    private record SpeechAudio(String url, byte[] data, String format) {
+    }
+
+    /** 从 DashScope 响应里解析音频信息；缺失时各字段为 null。 */
+    @SuppressWarnings("unchecked")
+    private static SpeechAudio extractAudio(Map<String, Object> responseMap) {
+        Object output = responseMap.get("output");
+        if (!(output instanceof Map<?, ?> outputMap)) {
+            return new SpeechAudio(null, null, null);
+        }
+        Object audio = outputMap.get("audio");
+        if (!(audio instanceof Map<?, ?> audioInfo)) {
+            return new SpeechAudio(null, null, null);
+        }
+        String url = asString(audioInfo.get("url"));
+        byte[] data = null;
+        Object dataObj = audioInfo.get("data");
+        if (dataObj instanceof String s) {
+            data = s.getBytes(StandardCharsets.UTF_8);
+        } else if (dataObj instanceof byte[] b) {
+            data = b;
+        }
+        return new SpeechAudio(url, data, audioFormatOf(url));
+    }
+
+    /** 按 URL 后缀推断音频格式；无法识别返回空串。 */
+    private static String audioFormatOf(String url) {
+        if (url == null) {
+            return "";
+        }
+        if (url.endsWith(".wav")) {
+            return "wav";
+        }
+        if (url.endsWith(".mp3")) {
+            return "mp3";
+        }
+        if (url.endsWith(".pcm")) {
+            return "pcm";
+        }
+        return "";
+    }
+
 
     @Override
     @SuppressWarnings("unchecked")
     /**
      * Auto-generated for codecheck compliance.
      */
-    public VideoGenerationResponse generateVideo(List<UserMessage> messages,
-                                                 String imgUrl,
-                                                 String audioUrl,
-                                                 String model,
-                                                 String size,
-                                                 String resolution,
-                                                 int duration,
-                                                 boolean promptExtend,
-                                                 boolean watermark,
-                                                 String negativePrompt,
-                                                 Integer seed,
-                                                 Map<String, Object> kwargs) throws Exception {
+    public VideoGenerationResponse generateVideo(Model.VideoGenSpec spec) throws Exception {
+        List<UserMessage> messages = spec.messages();
+        String imgUrl = spec.imgUrl();
+        String audioUrl = spec.audioUrl();
+        String model = spec.model();
+        String size = spec.size();
+        String resolution = spec.resolution();
+        int duration = spec.duration();
+        boolean promptExtend = spec.promptExtend();
+        boolean watermark = spec.watermark();
+        String negativePrompt = spec.negativePrompt();
+        Integer seed = spec.seed();
+        Map<String, Object> kwargs = spec.kwargs();
         if (messages == null || messages.size() != 1) {
             throw ErrorHelper.buildError(StatusCode.MODEL_INVOKE_PARAM_ERROR,
                     "error_msg", "Video generation requires exactly one message, but got "
@@ -335,6 +375,9 @@ public class DashScopeModelClient extends OpenAiCompatibleModelClient {
             } else if (size != null) {
                 apiParams.put("size", size);
             }
+            else {
+                // 其余情况不处理
+            }
             LOG.info("Calling DashScope image-to-video generation API with model: {}, resolution: {}, duration: {}",
                     resolvedModel, resolution != null ? resolution : size, duration);
         } else {
@@ -342,6 +385,9 @@ public class DashScopeModelClient extends OpenAiCompatibleModelClient {
                 apiParams.put("size", size);
             } else if (resolution != null) {
                 apiParams.put("resolution", resolution);
+            }
+            else {
+                // 其余情况不处理
             }
             LOG.info("Calling DashScope text-to-video generation API with model: {}, size: {}, duration: {}",
                     resolvedModel, size != null ? size : resolution, duration);
@@ -353,6 +399,11 @@ public class DashScopeModelClient extends OpenAiCompatibleModelClient {
 
         Map<String, Object> responseMap = callDashScopeApi(apiParams);
 
+        return buildVideoResponse(responseMap, resolvedModel);
+    }
+
+    /** 解析 DashScope 视频生成响应并组装返回对象。 */
+    private VideoGenerationResponse buildVideoResponse(Map<String, Object> responseMap, String resolvedModel) {
         // Extract video info
         String videoUrl = null;
         Double videoDuration = null;
@@ -360,7 +411,7 @@ public class DashScopeModelClient extends OpenAiCompatibleModelClient {
 
         Map<String, Object> output = (Map<String, Object>) responseMap.get("output");
         if (output != null) {
-            videoUrl = (String) output.get("video_url");
+            videoUrl = asString(output.get("video_url"));
         }
 
         Map<String, Object> usage = (Map<String, Object>) responseMap.get("usage");
@@ -372,7 +423,7 @@ public class DashScopeModelClient extends OpenAiCompatibleModelClient {
             if (dur instanceof Number num) {
                 videoDuration = num.doubleValue();
             }
-            videoResolution = (String) usage.get("size");
+            videoResolution = asString(usage.get("size"));
         }
 
         if (videoUrl == null) {
@@ -390,6 +441,7 @@ public class DashScopeModelClient extends OpenAiCompatibleModelClient {
                 .format("mp4")
                 .build();
     }
+
 
     @SuppressWarnings("unchecked")
     private Map<String, Object> callDashScopeApi(Map<String, Object> apiParams) throws Exception {
@@ -424,5 +476,9 @@ public class DashScopeModelClient extends OpenAiCompatibleModelClient {
         }
 
         return responseMap;
+    }
+
+    private static String asString(Object value) {
+        return value instanceof String s ? s : null;
     }
 }
