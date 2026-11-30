@@ -2,7 +2,7 @@
 
 [模块总览](../memory.README.md) · [English](../../../../../en/2.开发指南/API文档/core/memory/long_term_memory.md)
 
-本文说明原生 Rust 的长期记忆接口。Java/JNI 的构建、操作和生命周期见 [Java/JNI 长期记忆接口](../../jni/memory/long_term_memory.md)；Python、NAPI 和 C ABI 以各自绑定为准。
+本文说明原生 Rust 的长期记忆接口。Java/JNI 的构建、操作和生命周期见 [Java/JNI 长期记忆接口](../../jni/memory/long_term_memory.md)；NAPI 以对应绑定为准。
 
 ## 构建与公开路径
 

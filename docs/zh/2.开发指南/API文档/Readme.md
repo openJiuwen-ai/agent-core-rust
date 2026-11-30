@@ -20,7 +20,6 @@ Rust 和 Java/JNI 文档描述同一个 Rust Core，但面向不同调用边界�
 
 - 原生 Rust 项目以 Rust 文档和 `openjiuwen-core` 公开源码为准。
 - Java 项目以 Java/JNI 文档和 Java 对外类为准，不应直接套用 Rust 函数签名。
-- Python 使用 `openjiuwenrust` 扩展包；当前目录暂未提供独立 Python API 文档，具体接口以 `crates/ffi/py` 的源码和包配置为准。
 
 ## 2. 模块导航
 
@@ -87,5 +86,3 @@ API 文档按“语言/绑定 → 模块 → 接口页”归档；同一主题�
 | 能力从占位状态变为可用 | 对应接口说明、当前边界和可编译示例 |
 
 发布版本应保存对应版本的 Rustdoc 和中文 API 文档。主分支文档反映当前源码状态，不覆盖已经发布的历史版本文档。
-
-- [Matcher C API 与 C++ Host](Matcher-C-API.md)

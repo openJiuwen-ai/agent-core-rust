@@ -11,9 +11,6 @@ Gateway 是原 Access 接入层的新名称，仍然作为库嵌入 Host。Chann
 | `openjiuwen_access` | `openjiuwen_gateway` |
 | `AccessPolicy` | `GatewayPolicy` |
 | `FileAccessStore` | `FileGatewayStore` |
-| `docs/api/data/access.js` | `docs/api/data/gateway.js` |
-| `docs/api/tools/build-access.mjs` | `docs/api/tools/build-gateway.mjs` |
-| `docs/api/examples/access-host/` | `docs/api/examples/gateway-host/` |
 | `access-host-minimal-review` | `gateway-host-minimal-review` |
 
 路径和 Rust 名称需要消费方同步修改；不提供旧 crate 或旧类型别名。Channel/Cron 的方法签名除上述类型名称外保持不变，`feishu`、`wechat`、`openai`、`sqlite` feature 名称不变。

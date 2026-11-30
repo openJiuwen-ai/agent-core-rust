@@ -1,0 +1,664 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>接口文档</title>
+<style>
+  :root {
+    --bg: #f6f7f9;
+    --card: #ffffff;
+    --border: #e4e7ec;
+    --text: #1d2939;
+    --text-2: #667085;
+    --accent: #2563eb;
+    --accent-soft: #eff4ff;
+    --code-bg: #f8fafc;
+    --required: #d92d20;
+    --optional: #98a2b3;
+  }
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  body {
+    font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC",
+      "Hiragino Sans GB", "Microsoft YaHei", sans-serif;
+    background: var(--bg);
+    color: var(--text);
+    line-height: 1.6;
+  }
+  /* ---------- 顶栏 ---------- */
+  header {
+    position: sticky; top: 0; z-index: 10;
+    background: var(--card);
+    border-bottom: 1px solid var(--border);
+    padding: 12px 32px;
+    display: flex; align-items: center; gap: 16px;
+  }
+  header .logo { font-size: 18px; font-weight: 600; color: var(--text); cursor: pointer; }
+  header .logo:hover { color: var(--accent); }
+  header .crumb { color: var(--text-2); font-size: 14px; }
+  header .crumb a { color: var(--accent); text-decoration: none; }
+  main { max-width: 1080px; margin: 0 auto; padding: 32px; }
+  .hidden { display: none !important; }
+
+  /* ---------- 首页 ---------- */
+  .page-title { font-size: 26px; font-weight: 700; margin-bottom: 8px; }
+  .page-sub { color: var(--text-2); margin-bottom: 24px; }
+  .search-box {
+    width: 100%; max-width: 420px; padding: 10px 14px;
+    border: 1px solid var(--border); border-radius: 8px;
+    font-size: 14px; margin-bottom: 28px; background: var(--card);
+  }
+  .search-box:focus { outline: none; border-color: var(--accent); box-shadow: 0 0 0 3px var(--accent-soft); }
+  .module { margin-bottom: 32px; }
+  .module-title {
+    font-size: 16px; font-weight: 600; margin-bottom: 10px;
+    padding-left: 10px; border-left: 3px solid var(--accent);
+  }
+  .module-count { color: var(--text-2); font-weight: 400; font-size: 12px; margin-left: 8px; }
+  .module-title { cursor: pointer; user-select: none; }
+  .module-title .chev { display: inline-block; width: 14px; color: var(--text-2); }
+  /* 模块快捷跳转 */
+  .module-nav { display: flex; flex-wrap: wrap; gap: 8px; margin: -12px 0 24px; }
+  .module-chip {
+    display: inline-block; font-size: 12px; padding: 3px 12px; border: 1px solid var(--border);
+    border-radius: 999px; background: var(--card); color: var(--text-2); cursor: pointer;
+    text-decoration: none;
+  }
+  .module-chip:hover { color: var(--accent); border-color: var(--accent); }
+  .back-chip-row { display: flex; flex-wrap: wrap; gap: 8px; }
+  /* 锚点定位后的高亮闪烁 */
+  .anchor-flash { animation: anchor-flash 1.8s ease-out; }
+  @keyframes anchor-flash {
+    0% { background-color: #dbeafe; }
+    100% { background-color: transparent; }
+  }
+  /* 首页高密度接口列表 */
+  .table-wrap {
+    background: var(--card); border: 1px solid var(--border);
+    border-radius: 10px; overflow: hidden;
+  }
+  .table-wrap table { width: 100%; border-collapse: collapse; font-size: 13px; }
+  .api-row { cursor: pointer; }
+  .api-row:hover td { background: var(--accent-soft); }
+  .api-row td { border-bottom: 1px solid var(--border); padding: 6px 12px; vertical-align: middle; }
+  .api-row:last-child td { border-bottom: none; }
+  td.api-name {
+    font-family: "SFMono-Regular", Consolas, monospace; font-size: 12.5px;
+    color: var(--accent); white-space: nowrap;
+  }
+  /* 本轮新建条目：首页灰色区分（fresh: true） */
+  td.api-name.fresh { color: var(--text-2); }
+  td.api-name.fresh:hover { color: var(--accent); }
+  /* 已审视条目：首页黄色区分（reviewed: true） */
+  td.api-name.reviewed { color: #b7791f; font-weight: 600; }
+  td.api-name.reviewed:hover { color: #8a5b16; }
+  /* 重点条目：首页绿色高亮（highlight: true） */
+  td.api-name.hl { color: #067647; }
+  td.api-name.hl:hover { color: #055d3a; }
+  /* 问题点条目：首页红色高亮（hot: true） */
+  td.api-name.hot { color: #b42318; }
+  td.api-name.hot:hover { color: #912018; }
+  td.api-summary { color: var(--text-2); font-size: 12.5px; width: 100%; }
+  td.api-tag { text-align: right; white-space: nowrap; }
+  .badge {
+    font-size: 11px; font-weight: 600; padding: 2px 8px; border-radius: 4px;
+    white-space: nowrap; flex-shrink: 0;
+  }
+  .badge.get { background: #ecfdf3; color: #067647; }
+  .badge.post { background: #fffaeb; color: #b54708; }
+  .badge.other { background: var(--accent-soft); color: var(--accent); }
+  /* 页面类别徽章：与 MODULE_ORDER 下标一一对应（c0..c6） */
+  .badge.cat.c0 { background: #ecfdf3; color: #067647; }
+  .badge.cat.c1 { background: #eff4ff; color: #2459bd; }
+  .badge.cat.c2 { background: #fffaeb; color: #985b00; }
+  .badge.cat.c3 { background: #f5f0fa; color: #7040a0; }
+  .badge.cat.c4 { background: #fdf2f8; color: #c11574; }
+  .badge.cat.c5 { background: #fef3f2; color: #b42318; }
+  .badge.cat.c6 { background: #ecfeff; color: #0e7490; }
+  /* 未登记进 MODULE_ORDER 的模块：中性灰兜底（此前会渲染成因 indexOf===-1 产生的 c-1 而完全无样式） */
+  .badge.cat.cx { background: #f2f4f7; color: #475467; }
+
+  /* ---------- 详情页 ---------- */
+  .detail-title-row { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; margin-bottom: 6px; }
+  .detail-title { font-size: 24px; font-weight: 700; }
+  .detail-title.reviewed { color: #b7791f; }
+  .detail-title.hl { color: #067647; }
+  .detail-title.hot { color: #b42318; }
+  .detail-path { font-family: "SFMono-Regular", Consolas, monospace; font-size: 13px; color: var(--text-2); margin-bottom: 20px; }
+  section { background: var(--card); border: 1px solid var(--border); border-radius: 10px; padding: 20px 24px; margin-bottom: 20px; }
+  section h2 { font-size: 16px; font-weight: 600; margin-bottom: 12px; padding-bottom: 8px; border-bottom: 1px solid var(--border); }
+  .detail-intro { font-size: 14px; color: var(--text); white-space: pre-wrap; }
+  table { width: 100%; border-collapse: collapse; font-size: 13px; }
+  th, td { text-align: left; padding: 8px 10px; border-bottom: 1px solid var(--border); vertical-align: top; }
+  th { background: var(--code-bg); font-weight: 600; color: var(--text-2); font-size: 12px; white-space: nowrap; }
+  tr:last-child td { border-bottom: none; }
+  td.param-name { font-family: "SFMono-Regular", Consolas, monospace; font-size: 12.5px; white-space: nowrap; }
+  /* 主要方法表：长方法名/长入参允许换行，保持排版整齐 */
+  td.method-name {
+    font-family: "SFMono-Regular", Consolas, monospace; font-size: 12.5px;
+    white-space: normal; word-break: break-word; min-width: 200px; max-width: 420px;
+  }
+  .methods-note { font-size: 13px; color: var(--text-2); margin-top: 12px; }
+  td.method-params {
+    font-family: "SFMono-Regular", Consolas, monospace; font-size: 12px;
+    white-space: normal; word-break: break-word; min-width: 120px; max-width: 240px;
+    color: var(--text);
+  }
+  /* 分组表第五列（Java BBP 对应接口）：等宽小字，可换行 */
+  td.java-cell {
+    font-family: "SFMono-Regular", Consolas, monospace; font-size: 11.5px;
+    white-space: normal; word-break: break-word; color: var(--text-2);
+  }
+  .type-chip {
+    font-family: "SFMono-Regular", Consolas, monospace; font-size: 11.5px;
+    padding: 1px 6px; border-radius: 4px; background: var(--accent-soft); color: var(--accent);
+    white-space: nowrap;
+  }
+  a.type-link { text-decoration: none; }
+  a.type-link:hover .type-chip { background: var(--accent); color: #fff; }
+  .type-chip a.type-link { text-decoration: underline; text-underline-offset: 2px; font-weight: 600; }
+  .type-chip a.type-link:hover { color: #1d4ed8; }
+  .req { color: var(--required); font-weight: 600; font-size: 12px; }
+  .opt { color: var(--optional); font-size: 12px; }
+  /* 嵌套字段缩进 */
+  tr.nested td:first-child { padding-left: 28px; position: relative; }
+  tr.nested td:first-child::before { content: "└"; position: absolute; left: 16px; color: var(--optional); }
+  tr.nested td { background: #fcfcfd; }
+  pre.code {
+    background: var(--code-bg); border: 1px solid var(--border); border-radius: 8px;
+    padding: 14px 16px; font-family: "SFMono-Regular", Consolas, monospace;
+    font-size: 12.5px; overflow-x: auto; position: relative;
+  }
+  .copy-btn, .fold-btn {
+    position: absolute; top: 8px; right: 8px; font-size: 12px;
+    border: 1px solid var(--border); background: var(--card); border-radius: 6px;
+    padding: 3px 10px; cursor: pointer; color: var(--text-2);
+  }
+  .copy-btn:hover, .fold-btn:hover { color: var(--accent); border-color: var(--accent); }
+  .code-text.hidden { display: none; }
+  /* 示例区块：框外说明文字（examples 数组的 text 项） */
+  .example-note { color: var(--text-2); font-size: 14px; margin: 16px 0 8px; line-height: 1.7; white-space: pre-line; }
+  .example-box { scroll-margin-top: 72px; }
+  /* **…** 段标记为红色强调 */
+  .note-red { color: var(--required); font-weight: 600; }
+  .back-link { display: inline-block; margin-bottom: 16px; color: var(--accent); text-decoration: none; font-size: 14px; }
+  .back-link:hover { text-decoration: underline; }
+  .empty { color: var(--text-2); text-align: center; padding: 40px 0; }
+  /* 结构定义合集（零碎数据结构页面） */
+  .def-block { padding: 14px 0 16px; border-bottom: 1px dashed var(--border); }
+  .def-block:last-child { border-bottom: none; padding-bottom: 4px; }
+  .def-head { display: flex; align-items: baseline; gap: 10px; margin-bottom: 4px; flex-wrap: wrap; }
+  .def-name {
+    font-family: "SFMono-Regular", Consolas, monospace; font-size: 13.5px;
+    font-weight: 600; color: var(--accent);
+  }
+  .def-path { font-size: 11px; color: var(--text-2); font-family: "SFMono-Regular", Consolas, monospace; }
+  .def-desc { font-size: 13px; color: var(--text-2); margin-bottom: 8px; }
+  .def-desc a.def-link { color: var(--accent); text-decoration: underline; text-underline-offset: 2px; }
+  .def-desc a.def-link:hover { color: #1d4ed8; }
+  .code a.def-link { color: var(--accent); text-decoration: underline; text-underline-offset: 2px; }
+  .code a.def-link:hover { color: #1d4ed8; }
+  .def-block pre.code { margin-top: 0; }
+</style>
+</head>
+<body>
+<header>
+  <span class="logo" onclick="location.hash = '#/'">接口文档</span>
+  <span class="crumb" id="crumb"></span>
+</header>
+<main>
+  <div id="view-home">
+    <div class="page-title">接口功能说明</div>
+    <div class="page-sub">点击接口卡片查看详细功能介绍、入参与出参的数据类型说明。</div>
+    <input class="search-box" id="search" type="text" placeholder="搜索接口名称或说明…" oninput="renderHome()">
+    <div class="module-nav" id="module-nav"></div>
+    <div id="home-content"></div>
+  </div>
+  <div id="view-detail" class="hidden">
+    <a class="back-link" href="#/">← 返回首页</a>
+    <div id="detail-content"></div>
+  </div>
+</main>
+
+<script src="data/core-basics.js"></script>
+<script src="data/core-react.js"></script>
+<script src="data/core-stream.js"></script>
+<script src="data/core-a2a.js"></script>
+<script src="data/tool.js"></script>
+<script src="data/mcp.js"></script>
+<script src="data/demo.js"></script>
+<script>
+/* =========================================================================
+ * ★ 接口数据：在此添加 / 修改接口。
+ *
+ * 每个接口对象字段说明：
+ *   id       唯一标识（英文，用于 #/api/{id} 链接）
+ *   module   所属模块名（首页按模块分组）
+ *   name     接口名称（卡片标题 / 详情页大标题）
+ *   method   方法标签：get / post / other（控制卡片徽章颜色）
+ *   path     接口路径或标识，详情页小字展示（可选）
+ *   summary  一句话功能说明（首页卡片副标题）
+ *   detail   详细功能介绍（详情页正文，支持 \n 换行）
+ *   reviewed 是否已审视；true 时首页名称和详情页标题显示为黄色（可选）
+ *   request  入参列表：[{ name, type, required, desc, children? }]
+ *   response 出参列表：同上，required 可不写
+ *   example  示例 JSON 字符串（可选，展示在"示例"区块单框内）
+ *   examples 示例多框（可选）：[{ text, code, links }] 数组——text 为框外说明文字（\n 换行，
+ *            其中 **…** 段标红强调），code 为框内代码（纯文本不链接化），
+ *            links = { 文本片段: 链接目标 }（仅 text 内片段成为链接）；
+ *            存在时取代 example 单框渲染，示例章节可拆多个框
+ *   java     Java 对应接口信息（可选，展示在"Java 对应接口"区块）：
+ *              { name, location, def, returns?, note?, noteLinks? }
+ *   fields   类型页字段列表（可选）：[{ name, type, desc }]，展示在"字段"区块；
+ *            存在 fields/methods 且 request/response 均为空时，隐藏请求/返回参数区块
+ *   methods  类型页方法列表（可选）：[{ name, params, returns, desc }]，展示在"主要方法"区块；
+ *   methodsTitle 方法区块标题（可选，默认"主要方法"；函数页可用"相关函数"）
+ *   privateMethods / privateMethodsTitle 私有辅助表（可选）：结构与 methods 相同，单独成表（标题默认"私有辅助"）
+ *   methodsGroups 分组方法表（可选）：[{ title, rows }] 数组，rows 结构与 methods 行相同；
+ *            存在时取代 methods 渲染，每个分组一个独立表格（标题取自 title）
+ *   defs     结构定义合集（可选）：[{ name, path, code, desc, descLinks?, codeLinks? }]，用于零碎数据结构合集页，
+ *            每个元素渲染为一个简短定义块；descLinks / codeLinks = { 文本片段: 链接目标 }，desc / code 内片段成为链接
+ *   defsTitle 结构定义区块标题（可选，默认"结构定义"；放相关类型时可用"相关结构定义"）
+ *   analysis 设计分析（可选，展示在页面最底部"设计分析"区块，在所有其他区块之后）：
+ *            analysis 为文本（\n 换行，白描样式同功能介绍），analysisLinks = { 文本片段: 链接目标 }；
+ *            analysisTitle 区块标题（可选，默认"设计分析"）
+ *
+ * 链接目标（link / typeLinks / descLinks / detailLinks / returnsLinks 通用）：
+ *   - 字符串：entry id，跳对应页面顶部（#/api/{id}）
+ *   - 对象 { id, def }：跳对应页面某个 def 块（#/api/{id}?d={def}，路由自动滚动定位）
+ *   - 对象 { id, method }：跳对应页面方法表的某一行（#/api/{id}?m={method}）
+ *   其他支持链接的字段：detailLinks（功能介绍文本）、methods 行的 paramsLinks / returnsLinks / descLinks
+ *
+ * 嵌套字段：给某个参数加 children 数组，子行会缩进展示在它下面。
+ * 行可选字段：link = 类型跳转目标的 entry id（类型 chip 变为可点击链接）；
+ *            typeLinks = { 类型片段: entry id }，chip 内多个片段各自成为链接（与 link 二选一）。
+ * ========================================================================= */
+const API_DOCS = [
+  ...DOC_CORE_BASICS,
+  ...DOC_CORE_REACT,
+  ...DOC_CORE_STREAM,
+  ...DOC_CORE_A2A,
+  ...DOC_TOOL,
+  ...DOC_MCP,
+  ...DOC_DEMO,
+];
+
+/* ================= 渲染逻辑（一般无需修改） ================= */
+function esc(s) { return String(s).replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c])); }
+
+// 全局默认链接：这些类型名出现在任何文本单元格里都自动挂链接（条目自身声明的链接优先覆盖）。
+// 新类型建页后加一行即可全站生效。
+const GLOBAL_LINKS = { BaseError: 'type-base-error', StatusCode: 'type-status-code' };
+
+// 反向链接索引：扫描所有条目声明的链接（link/typeLinks/descLinks/detailLinks/returnsLinks），
+// 自动生成 目标 entry id → { 来源 entry id → 被引用的 def 名集合 }。
+// 原则：A 能跳到 B，B 的"被引用自"区块就列出 A（含引用的具体结构名）。
+function buildBackLinks() {
+  const map = new Map();
+  const add = (target, srcId, def) => {
+    const id = typeof target === 'string' ? target : target.id;
+    if (!id) return;
+    if (!map.has(id)) map.set(id, new Map());
+    const perSrc = map.get(id);
+    if (!perSrc.has(srcId)) perSrc.set(srcId, new Set());
+    if (def) perSrc.get(srcId).add(def);
+  };
+  const walkRows = rows => {
+    for (const r of (rows || [])) {
+      if (r.link) add(r.link, srcId, null);
+      if (r.typeLinks) for (const t of Object.values(r.typeLinks)) add(t, srcId, null);
+      if (r.descLinks) for (const t of Object.values(r.descLinks)) add(t, srcId, null);
+      if (r.children) walkRows(r.children);
+    }
+  };
+  let srcId;
+  for (const a of API_DOCS) {
+    srcId = a.id;
+    if (a.detailLinks) for (const t of Object.values(a.detailLinks)) add(t, srcId, null);
+    if (a.analysisLinks) for (const t of Object.values(a.analysisLinks)) add(t, srcId, null);
+    walkRows(a.request); walkRows(a.response); walkRows(a.fields);
+    for (const m of (a.methods || [])) {
+      if (m.nameLinks) for (const t of Object.values(m.nameLinks)) add(t, srcId, null);
+      if (m.paramsLinks) for (const t of Object.values(m.paramsLinks)) add(t, srcId, null);
+      if (m.returnsLinks) for (const t of Object.values(m.returnsLinks)) add(t, srcId, null);
+      if (m.descLinks) for (const t of Object.values(m.descLinks)) add(t, srcId, null);
+    }
+    for (const g of (a.methodsGroups || [])) {
+      for (const m of (g.rows || [])) {
+        if (m.nameLinks) for (const t of Object.values(m.nameLinks)) add(t, srcId, null);
+        if (m.paramsLinks) for (const t of Object.values(m.paramsLinks)) add(t, srcId, null);
+        if (m.returnsLinks) for (const t of Object.values(m.returnsLinks)) add(t, srcId, null);
+        if (m.descLinks) for (const t of Object.values(m.descLinks)) add(t, srcId, null);
+      }
+    }
+    for (const d of (a.defs || [])) {
+      if (d.descLinks) for (const t of Object.values(d.descLinks)) add(t, srcId, null);
+      if (d.codeLinks) for (const t of Object.values(d.codeLinks)) add(t, srcId, null);
+    }
+    // 示例块（examples / 详解）的文本链接同样构成引用关系
+    for (const x of (a.examples || [])) {
+      if (x.links) for (const t of Object.values(x.links)) add(t, srcId, null);
+    }
+  }
+  // 全局默认链接的引用扫描：条目文本里出现全局键即视为引用该类型
+  for (const key of Object.keys(GLOBAL_LINKS)) {
+    for (const a of API_DOCS) {
+      const hay = JSON.stringify({ m: a.methods, r: a.request, s: a.response, f: a.fields });
+      if (hay.includes(key)) add(GLOBAL_LINKS[key], a.id, null);
+    }
+  }
+  return map;
+}
+const BACK_LINKS = buildBackLinks();
+
+function badgeHtml(method) {
+  const cls = method === 'get' ? 'get' : method === 'post' ? 'post' : 'other';
+  const label = method === 'get' ? 'GET' : method === 'post' ? 'POST' : method;
+  return `<span class="badge ${cls}">${esc(label)}</span>`;
+}
+
+// 首页模块展示顺序（按类别固定，未知模块排在最后）
+const MODULE_ORDER = ['外部接口', '外部数据结构', '三方库类型', '内部类', '内部数据结构', '问题点', 'Demo 调用'];
+
+function renderHome() {
+  const kw = (document.getElementById('search').value || '').trim().toLowerCase();
+  const byModule = {};
+  for (const api of API_DOCS) {
+    if (kw && !(api.name + api.summary).toLowerCase().includes(kw)) continue;
+    (byModule[api.module] = byModule[api.module] || []).push(api);
+  }
+  const el = document.getElementById('home-content');
+  const nav = document.getElementById('module-nav');
+  // 模块内排序：top 置顶 → 重点（highlight/hot）→ 其余（保持数据序）
+  for (const apis of Object.values(byModule)) apis.sort((a, b) => ((b.top ? +b.top : 0) - (a.top ? +a.top : 0)) || ((b.highlight || b.hot) ? 1 : 0) - ((a.highlight || a.hot) ? 1 : 0));
+  const mods = Object.entries(byModule).sort((a, b) => {
+    const ia = MODULE_ORDER.indexOf(a[0]);
+    const ib = MODULE_ORDER.indexOf(b[0]);
+    return (ia === -1 ? 99 : ia) - (ib === -1 ? 99 : ib);
+  });
+  if (!mods.length) {
+    nav.innerHTML = '';
+    el.innerHTML = '<div class="empty">没有匹配的接口</div>';
+    return;
+  }
+  const rowHtml = a => `<tr class="api-row" onclick="location.hash='#/api/${encodeURIComponent(a.id)}'">
+        <td class="api-name${a.fresh ? ' fresh' : ''}${a.reviewed ? ' reviewed' : ''}${a.highlight ? ' hl' : ''}${a.hot ? ' hot' : ''}">${esc(a.name)}</td>
+        <td class="api-summary">${esc(a.summary)}</td>
+        <td class="api-tag">${badgeHtml(a.method)}</td>
+      </tr>`;
+  nav.innerHTML = mods.map(([m, apis], i) =>
+    `<span class="module-chip" onclick="document.getElementById('mod-${i}').scrollIntoView({behavior:'smooth'})">${esc(m)} ${apis.length}</span>`).join('');
+  let html = '';
+  for (const [i, [mod, apis]] of mods.entries()) {
+    html += `<div class="module" id="mod-${i}"><div class="module-title" onclick="toggleModule('mod-${i}')"><span class="chev">▾</span>${esc(mod)}<span class="module-count">${apis.length} 个接口</span></div><div class="table-wrap" id="body-mod-${i}"><table><tbody>`;
+    html += apis.map(rowHtml).join('');
+    html += '</tbody></table></div></div>';
+  }
+  el.innerHTML = html;
+}
+
+// 链接目标：entry id 字符串（跳页面顶部），或 { id, def }（跳 def 块），或 { id, method }（跳方法表行），
+// 或 { url }（外部文件链接，如 Java 对照报告，直接原样返回）
+function linkHref(target) {
+  if (typeof target === 'object' && target.url !== undefined) return target.url;
+  if (typeof target === 'string') return `#/api/${encodeURIComponent(target)}`;
+  if (target.def !== undefined) return `#/api/${encodeURIComponent(target.id)}?d=${encodeURIComponent(target.def)}`;
+  if (target.ex !== undefined) return `#/api/${encodeURIComponent(target.id)}?x=${encodeURIComponent(target.ex)}`;
+  return `#/api/${encodeURIComponent(target.id)}?m=${encodeURIComponent(target.method)}`;
+}
+
+// 文本片段链接化：links = { 片段: 链接目标 }，按片段拆分后各自成为链接。
+// 自动并入 GLOBAL_LINKS（条目声明的链接优先）；命中前后是字母/数字/下划线时
+// 视为单词内部命中（如 McpToolCard 里的 ToolCard），跳过。
+function linkifyText(text, links) {
+  if (text === undefined || text === null) return '';
+  const all = { ...GLOBAL_LINKS, ...(links || {}) };
+  if (!Object.keys(all).length) return esc(text);
+  const keys = Object.keys(all).sort((a, b) => b.length - a.length);
+  const re = new RegExp('(' + keys.map(k => k.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')).join('|') + ')', 'g');
+  const s = String(text);
+  const isWord = c => c !== undefined && /[A-Za-z0-9_]/.test(c);
+  let out = '';
+  let last = 0;
+  let m;
+  while ((m = re.exec(s)) !== null) {
+    if (isWord(s[m.index - 1]) || isWord(s[m.index + m[0].length])) continue;
+    out += esc(s.slice(last, m.index));
+    out += `<a class="def-link" href="${linkHref(all[m[1]])}">${esc(m[1])}</a>`;
+    last = m.index + m[1].length;
+  }
+  out += esc(s.slice(last));
+  return out;
+}
+
+// def 块锚点 slug（非 ASCII 字符剔除，空则回退索引）
+function defSlug(name) {
+  return String(name).replace(/[^A-Za-z0-9_-]/g, '');
+}
+
+// 类型 chip 渲染：typeLinks = { 类型片段: 链接目标 }，chip 内多个片段各自成为链接
+function typeChip(type, link, typeLinks) {
+  if (typeLinks) return `<span class="type-chip">${linkifyText(type, typeLinks)}</span>`;
+  if (link) return `<a class="type-link" href="${linkHref(link)}"><span class="type-chip">${esc(type)}</span></a>`;
+  return `<span class="type-chip">${esc(type)}</span>`;
+}
+
+function rowsHtml(rows, depth = 0) {
+  if (!rows || !rows.length) return '<tr><td colspan="3" class="empty" style="padding:16px">无</td></tr>';
+  let html = '';
+  for (const r of rows) {
+    const cls = depth > 0 ? ' class="nested"' : '';
+    const req = r.required === undefined ? '' : (r.required ? '<span class="req">必填</span>' : '<span class="opt">可选</span>');
+    const chip = typeChip(r.type, r.link, r.typeLinks);
+    const descCell = linkifyText(r.desc || '', r.descLinks);
+    const cols = req
+      ? `<td class="param-name">${esc(r.name)}</td><td>${chip}</td><td>${req}</td><td>${descCell}</td>`
+      : `<td class="param-name">${esc(r.name)}</td><td>${chip}</td><td>${descCell}</td>`;
+    html += `<tr${cls}>${cols}</tr>`;
+    if (r.children) html += rowsHtml(r.children, depth + 1);
+  }
+  return html;
+}
+
+// 示例说明文字：**…** 段标红强调（其余照常链接化）
+function markupExampleText(text, links) {
+  return String(text).split('**').map((p, i) =>
+    i % 2 === 1 ? `<span class="note-red">${linkifyText(p, links)}</span>` : linkifyText(p, links)
+  ).join('');
+}
+
+function renderDetail(id) {
+  const api = API_DOCS.find(a => a.id === id);
+  const el = document.getElementById('detail-content');
+  document.getElementById('crumb').innerHTML = api
+    ? ` / <a href="#/">首页</a> / ${esc(api.module)} / ${esc(api.name)}`
+    : '';
+  if (!api) {
+    el.innerHTML = '<div class="empty">接口不存在：' + esc(id) + '</div>';
+    return;
+  }
+  const hasReq = api.request && api.request.length;
+  const reqCols = hasReq ? '参数名 / 类型 / 必填 / 说明' : '';
+  // 类型页（有 fields/methods 且无入参/出参）不渲染请求/返回参数区块
+  const skipParams = ((api.fields || api.methods || api.methodsGroups || api.defs) && !hasReq && !(api.response && api.response.length)) || api.noIo;
+  el.innerHTML = `
+    <div class="detail-title-row"><span class="detail-title${api.reviewed ? ' reviewed' : ''}${api.highlight ? ' hl' : ''}${api.hot ? ' hot' : ''}">${esc(api.name)}</span>${badgeHtml(api.method)}<span class="badge cat c${MODULE_ORDER.indexOf(api.module) < 0 ? 'x' : MODULE_ORDER.indexOf(api.module)}">${esc(api.module)}</span></div>
+    ${api.path ? `<div class="detail-path">${esc(api.path)}</div>` : ''}
+    <section>
+      <h2>功能介绍</h2>
+      <div class="detail-intro">${linkifyText(api.detail, api.detailLinks)}</div>
+    </section>
+    ${skipParams ? '' : `<section>
+      <h2>请求参数</h2>
+      <table>
+        ${reqCols ? `<thead><tr><th>参数名</th><th>类型</th><th>必填</th><th>说明</th></tr></thead><tbody>${rowsHtml(api.request)}</tbody>`
+                  : `<tbody><tr><td colspan="4" class="empty" style="padding:16px">无请求参数</td></tr></tbody>`}
+      </table>
+    </section>
+    <section>
+      <h2>返回参数</h2>
+      <table>
+        <thead><tr><th>参数名</th><th>类型</th><th>说明</th></tr></thead>
+        <tbody>${rowsHtml(api.response)}</tbody>
+      </table>
+    </section>`}
+    ${api.fields ? `<section>
+      <h2>${esc(api.fieldsTitle || '字段')}</h2>
+      <table>
+        <thead><tr><th>字段名</th><th>类型</th><th>说明</th></tr></thead>
+        <tbody>${rowsHtml(api.fields)}</tbody>
+      </table>
+    </section>` : ''}
+    ${api.methods ? `<section>
+      <h2>${esc(api.methodsTitle || '主要方法')}</h2>
+      <table>
+        <thead><tr><th>方法</th><th>入参</th><th>返回</th><th>说明</th></tr></thead>
+        <tbody>${api.methods.map((m, i) => `<tr id="method-${defSlug(m.name) || i}"><td class="method-name">${linkifyText(m.name, m.nameLinks)}</td><td class="method-params">${linkifyText(m.params || '—', m.paramsLinks)}</td><td>${linkifyText(m.returns || '—', m.returnsLinks)}</td><td>${linkifyText(m.desc || '', m.descLinks)}</td></tr>`).join('')}</tbody>
+      </table>
+      ${api.methodsNote ? `<p class="methods-note">${linkifyText(api.methodsNote, api.methodsNoteLinks)}</p>` : ''}
+    </section>` : ''}
+    ${api.methodsGroups ? api.methodsGroups.map(g => {
+      const hdrs = g.headers || ['方法', '入参', '返回', '说明'];
+      // 5 列表头时行尾多渲染一列 java（如 Demo 调用面的「Java BBP 对应接口」列）
+      const cell = m => (hdrs.length > 4
+        ? `<td class="method-name">${linkifyText(m.name, m.nameLinks)}</td><td class="method-params">${linkifyText(m.params || '—', m.paramsLinks)}</td><td>${linkifyText(m.returns || '—', m.returnsLinks)}</td><td>${linkifyText(m.desc || '', m.descLinks)}</td><td class="java-cell">${linkifyText(m.java || '—', m.javaLinks)}</td>`
+        : `<td class="method-name">${linkifyText(m.name, m.nameLinks)}</td><td class="method-params">${linkifyText(m.params || '—', m.paramsLinks)}</td><td>${linkifyText(m.returns || '—', m.returnsLinks)}</td><td>${linkifyText(m.desc || '', m.descLinks)}</td>`);
+      return `<section>
+      <h2>${esc(g.title)}</h2>
+      <table>
+        <thead><tr>${hdrs.map(h => `<th>${esc(h)}</th>`).join('')}</tr></thead>
+        <tbody>${(g.rows || []).map((m, i) => `<tr id="method-${defSlug(m.name) || i}">${cell(m)}</tr>`).join('')}</tbody>
+      </table>
+    </section>`;
+    }).join('') : ''}
+    ${api.privateMethods ? `<section>
+      <h2>${esc(api.privateMethodsTitle || '私有辅助')}</h2>
+      <table>
+        <thead><tr><th>方法</th><th>入参</th><th>返回</th><th>说明</th></tr></thead>
+        <tbody>${api.privateMethods.map((m, i) => `<tr id="method-${defSlug(m.name) || ('p' + i)}"><td class="method-name">${linkifyText(m.name, m.nameLinks)}</td><td class="method-params">${linkifyText(m.params || '—', m.paramsLinks)}</td><td>${linkifyText(m.returns || '—', m.returnsLinks)}</td><td>${linkifyText(m.desc || '', m.descLinks)}</td></tr>`).join('')}</tbody>
+      </table>
+    </section>` : ''}
+    ${api.defs ? `<section>
+      <h2>${esc(api.defsTitle || '结构定义')}</h2>
+      ${api.defs.map((d, i) => `<div class="def-block" id="def-${defSlug(d.name) || i}">
+        <div class="def-head"><span class="def-name">${esc(d.name)}</span><span class="def-path">${esc(d.path || '')}</span></div>
+        <div class="def-desc">${linkifyText(d.desc || '', d.descLinks)}</div>
+        ${d.code ? `<pre class="code">${linkifyText(d.code, d.codeLinks)}</pre>` : ''}
+      </div>`).join('')}
+    </section>` : ''}
+    ${(BACK_LINKS.get(api.id) && BACK_LINKS.get(api.id).size) ? `<section>
+      <h2>被引用自</h2>
+      <div class="back-chip-row">${[...BACK_LINKS.get(api.id).entries()]
+        .filter(([src]) => src !== api.id)
+        .map(([src, defs]) => {
+          const s = API_DOCS.find(x => x.id === src);
+          const label = (s ? s.name : src) + (defs.size ? '（引用：' + [...defs].join(' / ') + '）' : '');
+          return `<a class="module-chip" href="#/api/${encodeURIComponent(src)}">${esc(label)}</a>`;
+        }).join('')}</div>
+    </section>` : ''}
+    ${(api.examples || api.example) ? `<section>
+      <h2>${esc(api.examplesTitle || '示例')}</h2>
+      ${(api.examples || [{ code: api.example }]).map(x =>
+        `${x.exId ? `<div class="example-box" id="ex-${esc(x.exId)}">` : ''}${x.text ? `<p class="example-note">${markupExampleText(x.text, x.links)}</p>` : ''}${x.code ? (api.foldCode
+          ? `<pre class="code"><button class="fold-btn" onclick="toggleCode(this)">折叠</button><span class="code-text">${esc(x.code)}</span></pre>`
+          : `<pre class="code"><span class="code-text">${esc(x.code)}</span><button class="copy-btn" onclick="copyExample(this)">复制</button></pre>`) : ''}${x.exId ? '</div>' : ''}`
+      ).join('')}
+    </section>` : ''}
+    ${api.java ? `<section>
+      <h2>Java 对应接口</h2>
+      <table>
+        <tbody>
+          <tr><td class="param-name">接口名称</td><td><code style="background:var(--code-bg);padding:1px 6px;border-radius:4px">${esc(api.java.name)}</code></td></tr>
+          <tr><td class="param-name">调用位置</td><td>${esc(api.java.location)}</td></tr>
+          <tr><td class="param-name">定义位置</td><td>${esc(api.java.def)}</td></tr>
+          ${api.java.returns ? `<tr><td class="param-name">返回类型</td><td>${esc(api.java.returns)}</td></tr>` : ''}
+          ${api.java.note ? `<tr><td class="param-name">说明</td><td>${api.java.noteLinks ? linkifyText(api.java.note, api.java.noteLinks) : esc(api.java.note)}</td></tr>` : ''}
+        </tbody>
+      </table>
+    </section>` : ''}
+    ${api.analysis ? `<section>
+      <h2>${esc(api.analysisTitle || '设计分析')}</h2>
+      <div class="detail-intro">${linkifyText(api.analysis, api.analysisLinks)}</div>
+    </section>` : ''}
+  `;
+}
+
+function toggleModule(id) {
+  const body = document.getElementById('body-' + id);
+  if (!body) return;
+  const hidden = body.style.display === 'none';
+  body.style.display = hidden ? '' : 'none';
+  const chev = document.getElementById(id).querySelector('.chev');
+  if (chev) chev.textContent = hidden ? '▾' : '▸';
+}
+
+function toggleCode(btn) {
+  const text = btn.parentElement.querySelector('.code-text');
+  const hidden = text.classList.toggle('hidden');
+  btn.textContent = hidden ? '展开' : '折叠';
+}
+
+function copyExample(btn) {
+  const text = btn.parentElement.querySelector('.code-text').textContent;
+  const done = () => {
+    btn.textContent = '已复制';
+    setTimeout(() => btn.textContent = '复制', 1500);
+  };
+  // 兼容 file:// 等非安全上下文：navigator.clipboard 不可用时回退 execCommand
+  const fallback = () => {
+    const ta = document.createElement('textarea');
+    ta.value = text;
+    ta.style.position = 'fixed';
+    ta.style.opacity = '0';
+    document.body.appendChild(ta);
+    ta.select();
+    let ok = false;
+    try { ok = document.execCommand('copy'); } catch (e) { /* 忽略 */ }
+    document.body.removeChild(ta);
+    return ok;
+  };
+  if (navigator.clipboard && window.isSecureContext) {
+    navigator.clipboard.writeText(text).then(done).catch(() => { if (fallback()) done(); });
+  } else if (fallback()) {
+    done();
+  } else {
+    btn.textContent = '复制失败';
+    setTimeout(() => btn.textContent = '复制', 1500);
+  }
+}
+
+function route() {
+  const h = location.hash || '#/';
+  const m = h.match(/^#\/api\/([^?]+)(?:\?(d|m|x)=(.+))?$/);
+  if (m) {
+    document.getElementById('view-home').classList.add('hidden');
+    document.getElementById('view-detail').classList.remove('hidden');
+    renderDetail(decodeURIComponent(m[1]));
+    if (m[2]) {
+      const anchorId = decodeURIComponent(m[3]);
+      const slug = defSlug(anchorId) || '0';
+      const prefix = m[2] === 'd' ? 'def-' : (m[2] === 'x' ? 'ex-' : 'method-');
+      // 方法行 id 由完整方法名（含参数）slug 化，锚点常是方法名本身——前缀匹配兜底
+      const anchor = document.getElementById(prefix + slug)
+        || (m[2] === 'm' ? document.querySelector(`[id^="${prefix}${slug}"]`) : null);
+      if (anchor) {
+        anchor.scrollIntoView({ block: 'start' });
+        anchor.classList.add('anchor-flash');
+        setTimeout(() => anchor.classList.remove('anchor-flash'), 2000);
+        return;
+      }
+    }
+    window.scrollTo(0, 0);
+  } else {
+    document.getElementById('view-home').classList.remove('hidden');
+    document.getElementById('view-detail').classList.add('hidden');
+    document.getElementById('crumb').innerHTML = '';
+    renderHome();
+  }
+}
+
+window.addEventListener('hashchange', route);
+route();
+</script>
+</body>
+</html>

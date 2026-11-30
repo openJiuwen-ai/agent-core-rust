@@ -29,7 +29,6 @@ jiuwen agent core rust 是agent core的rust版本，提供AI Agent开发、运�
 | `plugins/` | 外部插件 crate（context、tool search、memory） |
 | `scripts/ci` | feature、体积、L0、NAPI 和交叉编译门禁 |
 | `docs/architecture` | 架构约束与按 feature 编译权威说明 |
-| `docs/api/tools` | API 文档坐标重定位和校验工具 |
 | `.claude/rules` | Claude Code 规则入口 |
 
 ## 架构约束入口
@@ -132,7 +131,6 @@ jiuwen agent core rust 是agent core的rust版本，提供AI Agent开发、运�
 - Python 3.10+ 和 `maturin >= 1.0` 仅在构建 Python 绑定时需要。
 - JDK 21 和 Maven 仅在构建/测试 Java/JNI 包时需要；Android profile 使用 Java 17 字节码。
 - `bash` 用于仓库脚本；Windows 可用 Git Bash/WSL，纯 Rust 工作可直接使用 PowerShell 的 Cargo 命令。
--  Node.js 用于 `docs/api/tools/*.mjs`。
 - 不要把真实 API key、模型地址中的凭据、Redis/数据库密码或本地配置提交到仓库。使用环境变量或未跟踪的本地配置。
 
 
