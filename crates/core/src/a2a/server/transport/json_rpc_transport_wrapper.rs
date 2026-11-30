@@ -1,3 +1,18 @@
+// Copyright (c) Huawei Technologies Co., Ltd. 2026-2026. All rights reserved.
+//
+// Portions of this file are derived from a2a-server-lf
+// (https://github.com/a2aproject/a2a-rs), files `src/jsonrpc.rs` and
+// `src/middleware.rs`, which are licensed under the Apache License, Version 2.0:
+//
+//     Copyright AGNTCY Contributors (https://github.com/agntcy)
+//     Copyright A2A Contributors (https://github.com/a2aproject)
+//
+// Modified by Huawei Technologies Co., Ltd.: the JSON-RPC dispatch is lifted
+// out of axum to return transport-neutral `DispatchResult` values, with added
+// request-correlation tracing and A2A protocol-version resolution.
+//
+// SPDX-License-Identifier: Apache-2.0
+
 //! JSON-RPC method-table dispatch for the A2A server — **transport-layer sink**.
 //!
 //! **Naming:** name-mirror of Java `transport/JsonRpcTransportWrapper`
