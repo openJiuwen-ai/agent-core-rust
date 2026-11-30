@@ -1,7 +1,7 @@
-{
-  "plugins": {
-    "context_engine": "other",
-    "memory": "jiuwen_memory"
-  }
-}
+{
+  "plugins": {
+    "context_engine": "other",
+    "memory": "jiuwen_memory"
+  }
+}
 
