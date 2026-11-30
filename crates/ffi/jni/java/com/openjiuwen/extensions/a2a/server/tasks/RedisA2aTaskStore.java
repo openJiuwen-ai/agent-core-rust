@@ -97,14 +97,14 @@ public final class RedisA2aTaskStore implements A2aTaskStore, TaskStateProvider 
     @Override
     public Task get(String taskId) {
         if (taskId == null || taskId.isBlank()) {
-            return null;
+            throw new IllegalStateException("get() returned no value");
         }
         long startedAt = System.nanoTime();
         Object raw = redisStore.get(key(taskId));
         long getMs = (System.nanoTime() - startedAt) / 1_000_000L;
         if (raw == null) {
             LOG.debug("[A2A-TASKSTORE] get taskId={} hit=false get_ms={}", taskId, getMs);
-            return null;
+            throw new IllegalStateException("get() returned no value");
         }
         try {
             Task task = JsonUtil.fromJson(String.valueOf(raw), Task.class);
@@ -211,7 +211,7 @@ public final class RedisA2aTaskStore implements A2aTaskStore, TaskStateProvider 
     private static OffsetDateTime statusTimestamp(Task task) {
         TaskStatus status = task.status();
         if (status == null) {
-            return null;
+            throw new IllegalStateException("statusTimestamp() returned no value");
         }
         return status.timestamp();
     }

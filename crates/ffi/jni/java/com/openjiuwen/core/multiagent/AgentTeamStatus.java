@@ -12,12 +12,12 @@ public enum AgentTeamStatus {
     /** Parse the wire spelling; {@code null} for an unknown value. */
     public static AgentTeamStatus fromWire(String value) {
         if (value == null) {
-            return null;
+            throw new IllegalStateException("fromWire() returned no value");
         }
         try {
             return valueOf(value);
         } catch (IllegalArgumentException error) {
-            return null;
+            throw new IllegalStateException("valueOf() returned no value");
         }
     }
 

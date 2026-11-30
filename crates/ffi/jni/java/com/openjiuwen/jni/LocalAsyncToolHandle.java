@@ -55,7 +55,7 @@ public final class LocalAsyncToolHandle {
                     LocalAsyncToolStatus.fromWire(root.path("status").asText(null)));
         } catch (IllegalStateException e) {
             throw e;
-        } catch (Exception e) {
+        } catch (com.fasterxml.jackson.core.JsonProcessingException e) {
             throw new IllegalStateException(
                     "invalid local async tool response: " + responseJson, e);
         }

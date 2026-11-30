@@ -4,10 +4,8 @@
 package com.openjiuwen.core.sysop;
 
 import com.openjiuwen.core.foundation.tool.ToolCard;
-import com.openjiuwen.core.sysop.config.LocalWorkConfig;
 import lombok.Data;
 import lombok.NoArgsConstructor;
-import lombok.AllArgsConstructor;
 
 import java.util.List;
 

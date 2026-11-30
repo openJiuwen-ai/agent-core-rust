@@ -1,7 +1,8 @@
 package com.openjiuwen.jni;
 
 import com.openjiuwen.core.common.schema.BridgeMappers;
-
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 /**
  * JNI wrapper for the Rust duplex {@code DuplexReActAgent}.
  *
@@ -31,7 +32,7 @@ import com.openjiuwen.core.common.schema.BridgeMappers;
  * fully isolated.
  */
 public class JniDuplexReActAgent {
-
+    private static final Logger LOG = LoggerFactory.getLogger(JniDuplexReActAgent.class);
     private String agentId;
 
     static {
@@ -111,15 +112,15 @@ public class JniDuplexReActAgent {
      */
     public static String formatBackgroundCompletionQuery(Object hostAgent, String payloadJson) {
         if (hostAgent == null || payloadJson == null || payloadJson.isBlank()) {
-            return null;
+            throw new IllegalStateException("formatBackgroundCompletionQuery() returned no value");
         }
         try {
             if (!(hostAgent instanceof com.openjiuwen.core.duplexagent.DuplexReActAgent duplex)) {
-                return null;
+                throw new IllegalStateException("formatBackgroundCompletionQuery requires a DuplexReActAgent host");
             }
             com.openjiuwen.core.duplexagent.react.ReactRuntimeConfig rc = duplex.getRuntimeConfig();
             if (rc == null || rc.getBackgroundCompletionQueryFormatter() == null) {
-                return null;
+                throw new IllegalStateException("formatBackgroundCompletionQuery requires a backgroundCompletionQueryFormatter");
             }
             @SuppressWarnings("unchecked")
             java.util.Map<String, Object> map = GSON.fromJson(
@@ -128,13 +129,16 @@ public class JniDuplexReActAgent {
                     com.openjiuwen.core.duplexagent.schema.BackgroundDelegationCompletionPayload
                             .fromMap(map);
             if (payload == null) {
-                return null;
+                throw new IllegalStateException("formatBackgroundCompletionQuery requires a non-null payload");
             }
             String formatted = rc.getBackgroundCompletionQueryFormatter().format(payload);
-            return formatted == null || formatted.isBlank() ? null : formatted;
-        } catch (Exception e) {
-            System.err.println("formatBackgroundCompletionQuery: " + e.getMessage());
-            return null;
+            if (formatted == null || formatted.isBlank()) {
+                throw new IllegalStateException("backgroundCompletionQueryFormatter returned a blank query");
+            }
+            return formatted;
+        } catch (IllegalStateException e) {
+            LOG.error("formatBackgroundCompletionQuery: " + e.getMessage());
+            throw new IllegalStateException("formatBackgroundCompletionQuery() returned no value");
         }
     }
 
@@ -146,25 +150,25 @@ public class JniDuplexReActAgent {
      */
     public static String formatInFlightSyntheticTa(Object hostAgent, String toolName, String userQuery) {
         if (hostAgent == null) {
-            return null;
+            throw new IllegalStateException("formatInFlightSyntheticTa() returned no value");
         }
         try {
             if (!(hostAgent instanceof com.openjiuwen.core.duplexagent.DuplexReActAgent duplex)) {
-                return null;
+                throw new IllegalStateException("formatInFlightSyntheticTa requires a DuplexReActAgent host");
             }
             com.openjiuwen.core.duplexagent.react.ReactRuntimeConfig rc = duplex.getRuntimeConfig();
             if (rc == null || rc.getInFlightSyntheticTaFormatter() == null) {
-                return null;
+                throw new IllegalStateException("formatInFlightSyntheticTa requires an inFlightSyntheticTaFormatter");
             }
             com.openjiuwen.core.duplexagent.schema.SyntheticTaContent content =
                     rc.getInFlightSyntheticTaFormatter().format(toolName, userQuery);
             if (content == null) {
-                return null;
+                throw new IllegalStateException("inFlightSyntheticTaFormatter returned no content");
             }
             return GSON.toJson(content);
-        } catch (Exception e) {
-            System.err.println("formatInFlightSyntheticTa: " + e.getMessage());
-            return null;
+        } catch (IllegalStateException e) {
+            LOG.error("formatInFlightSyntheticTa: " + e.getMessage());
+            throw new IllegalStateException("formatInFlightSyntheticTa() returned no value");
         }
     }
 
@@ -176,25 +180,25 @@ public class JniDuplexReActAgent {
      */
     public static String loadSessionHistory(Object hostAgent, String agentId, String sessionId) {
         if (hostAgent == null) {
-            return null;
+            throw new IllegalStateException("loadSessionHistory() returned no value");
         }
         try {
             if (!(hostAgent instanceof com.openjiuwen.core.duplexagent.DuplexReActAgent duplex)) {
-                return null;
+                throw new IllegalStateException("loadSessionHistory requires a DuplexReActAgent host");
             }
             com.openjiuwen.core.duplexagent.react.ReactRuntimeConfig rc = duplex.getRuntimeConfig();
             if (rc == null || rc.getSessionHistoryLoader() == null) {
-                return null;
+                throw new IllegalStateException("loadSessionHistory requires a sessionHistoryLoader");
             }
             java.util.List<com.openjiuwen.core.foundation.llm.schema.BaseMessage> msgs =
                     rc.getSessionHistoryLoader().load(agentId, sessionId);
             if (msgs == null) {
-                return null;
+                throw new IllegalStateException("sessionHistoryLoader returned no messages");
             }
             return GSON.toJson(msgs);
-        } catch (Exception e) {
-            System.err.println("loadSessionHistory: " + e.getMessage());
-            return null;
+        } catch (IllegalStateException e) {
+            LOG.error("loadSessionHistory: " + e.getMessage());
+            throw new IllegalStateException("loadSessionHistory() returned no value");
         }
     }
 
@@ -220,8 +224,8 @@ public class JniDuplexReActAgent {
                     .A2aCapableRemoteAgent remote) {
                 remote.cancelRemoteTask(taskId);
             }
-        } catch (RuntimeException e) {
-            System.err.println("cancelRemoteTask(agentId=" + remoteAgentId
+        } catch (IllegalStateException e) {
+            LOG.error("cancelRemoteTask(agentId=" + remoteAgentId
                     + ", taskId=" + taskId + "): " + e.getMessage());
         }
     }
@@ -388,17 +392,6 @@ public class JniDuplexReActAgent {
      * @param roundContextJson optional JSON snapshot of rust round TLS (may be null)
      * @param sessionId        optional rust agent-session id for mid-flight writeStream
      */
-    public static String dispatchCallback(
-            Object callback,
-            String inputsJson,
-            String exceptionMsg,
-            Object agent,
-            String roundContextJson,
-            String sessionId) {
-        return dispatchCallback(
-                callback, inputsJson, exceptionMsg, agent, roundContextJson, sessionId, null);
-    }
-
     /**
      * Full duplex dispatch including rust {@code ctx.extra} (model_call_id /
      * llm_iteration) so {@code ModelCallLoggingRail} can emit {@code [LLM-INPUT]}
@@ -409,16 +402,10 @@ public class JniDuplexReActAgent {
      * tool ctx (Java AbilityManager mutates the same object in-process;
      * JNI builds an ephemeral Java ctx that would otherwise be discarded).
      */
-    public static String dispatchCallback(
-            Object callback,
-            String inputsJson,
-            String exceptionMsg,
-            Object agent,
-            String roundContextJson,
-            String sessionId,
-            String extraJson) {
-        return dispatchCallback(
-                callback, inputsJson, exceptionMsg, agent, roundContextJson, sessionId, extraJson, null);
+    public static String dispatchCallback(CallbackDispatch dispatch, String extraJson) {
+        return dispatchCallback(new CallbackDispatch(dispatch.callback(), dispatch.inputsJson(),
+                dispatch.exceptionMsg(), dispatch.agent(), dispatch.roundContextJson(),
+                dispatch.sessionId(), extraJson, dispatch.contextMessagesJson()));
     }
 
     /**
@@ -436,15 +423,21 @@ public class JniDuplexReActAgent {
      * {@code contextMessagesJson} and any rail mutation returns under
      * {@code context_messages} for Rust to apply — same shape as {@code inputs}.
      */
-    public static String dispatchCallback(
-            Object callback,
-            String inputsJson,
-            String exceptionMsg,
-            Object agent,
-            String roundContextJson,
-            String sessionId,
-            String extraJson,
+    /** 回调分发入参。 */
+    public record CallbackDispatch(Object callback, String inputsJson, String exceptionMsg,
+            Object agent, String roundContextJson, String sessionId, String extraJson,
             String contextMessagesJson) {
+    }
+
+    public static String dispatchCallback(CallbackDispatch dispatch) {
+        Object callback = dispatch.callback();
+        String inputsJson = dispatch.inputsJson();
+        String exceptionMsg = dispatch.exceptionMsg();
+        Object agent = dispatch.agent();
+        String roundContextJson = dispatch.roundContextJson();
+        String sessionId = dispatch.sessionId();
+        String extraJson = dispatch.extraJson();
+        String contextMessagesJson = dispatch.contextMessagesJson();
         try {
             applyRoundContext(roundContextJson);
             Object inputs = parseInputs(inputsJson);
@@ -470,9 +463,9 @@ public class JniDuplexReActAgent {
                     (java.util.function.Consumer<com.openjiuwen.core.singleagent.rail.AgentCallbackContext>) callback;
             consumer.accept(ctx);
             return serializeRailWriteback(ctx, railContext);
-        } catch (Exception e) {
+        } catch (IllegalStateException e) {
             // Swallow — a callback failure must never break the Rust react loop
-            System.err.println("dispatchCallback error: " + e.getMessage());
+            LOG.error("dispatchCallback error: " + e.getMessage());
             return "{}";
         }
     }
@@ -487,15 +480,15 @@ public class JniDuplexReActAgent {
         if (contextMessagesJson == null
                 || contextMessagesJson.isBlank()
                 || "null".equals(contextMessagesJson)) {
-            return null;
+            throw new IllegalStateException("dispatchCallback() returned no value");
         }
         try {
             java.util.List<com.openjiuwen.core.foundation.llm.schema.BaseMessage> messages =
                     ModelCallInputsHydrator.hydrateMessages(contextMessagesJson, GSON);
             return new com.openjiuwen.core.context.RailModelContext(messages, sessionId, "");
-        } catch (Exception e) {
-            System.err.println("JniDuplexReActAgent.buildRailContext failed: " + e.getMessage());
-            return null;
+        } catch (IllegalStateException e) {
+            LOG.error("JniDuplexReActAgent.buildRailContext failed: " + e.getMessage());
+            throw new IllegalStateException("dispatchCallback() returned no value");
         }
     }
 
@@ -508,7 +501,7 @@ public class JniDuplexReActAgent {
             String exceptionMsg,
             Object agent,
             String roundContextJson) {
-        return dispatchCallback(callback, inputsJson, exceptionMsg, agent, roundContextJson, null, null);
+        return dispatchCallback(new CallbackDispatch(callback, inputsJson, exceptionMsg, agent, roundContextJson, null, null, null));
     }
 
     /**
@@ -516,7 +509,7 @@ public class JniDuplexReActAgent {
      */
     public static String dispatchCallback(
             Object callback, String inputsJson, String exceptionMsg, Object agent) {
-        return dispatchCallback(callback, inputsJson, exceptionMsg, agent, null, null, null);
+        return dispatchCallback(new CallbackDispatch(callback, inputsJson, exceptionMsg, agent, null, null, null, null));
     }
 
     /**
@@ -534,66 +527,70 @@ public class JniDuplexReActAgent {
             if (!(parsed instanceof java.util.Map<?, ?> raw)) {
                 return;
             }
+            @SuppressWarnings("unchecked")
             java.util.Map<String, Object> map = (java.util.Map<String, Object>) raw;
-
-            Object taskId = map.get("task_id");
-            com.openjiuwen.core.duplexagent.DuplexRoundContext.bindTaskScope(
-                    taskId != null ? String.valueOf(taskId) : null);
-
-            Object ua = map.get("ua_turn_seq");
-            if (ua instanceof Number n) {
-                com.openjiuwen.core.duplexagent.DuplexRoundContext.bindUaTurnSeq(n.intValue());
-            } else {
-                com.openjiuwen.core.duplexagent.DuplexRoundContext.bindUaTurnSeq(-1);
-            }
-
-            boolean bg = Boolean.TRUE.equals(map.get("background_completion"))
-                    || "true".equalsIgnoreCase(String.valueOf(map.get("background_completion")));
-            com.openjiuwen.core.duplexagent.DuplexRoundContext.bindBackgroundCompletionRound(bg);
-
-            Object stamp = map.get("stamp_round");
-            if (stamp instanceof Number n) {
-                com.openjiuwen.core.duplexagent.DuplexRoundContext.setStampRound(n.intValue());
-            } else {
-                com.openjiuwen.core.duplexagent.DuplexRoundContext.clearStampRound();
-            }
-
-            Object stage = map.get("progress_stage");
-            com.openjiuwen.core.duplexagent.DuplexRoundContext.bindRemoteDelegationProgressStage(
-                    stage != null ? String.valueOf(stage) : null);
-
-            Object progressPayload = map.get("progress_payload");
-            if (progressPayload instanceof java.util.Map<?, ?> pm) {
-                java.util.Map<String, Object> adapted = new java.util.LinkedHashMap<>();
-                pm.forEach((k, v) -> adapted.put(String.valueOf(k), v));
-                // fromProgressMap reads `sa_session_id` directly (snake wire
-                // contract); no sessionId alias needed.
-                if (!adapted.containsKey("source_agent") && adapted.get("tool_name") != null) {
-                    adapted.put("source_agent", adapted.get("tool_name"));
-                }
-                com.openjiuwen.core.duplexagent.DuplexRoundContext.bindRemoteDelegationProgressPayload(
-                        com.openjiuwen.core.duplexagent.schema.RemoteDelegationProgressPayload
-                                .fromProgressMap(adapted));
-            } else {
-                com.openjiuwen.core.duplexagent.DuplexRoundContext
-                        .bindRemoteDelegationProgressPayload(null);
-            }
-
-            Object mcpProgress = map.get("mcp_progress");
-            if (mcpProgress instanceof java.util.Map<?, ?> mm) {
-                java.util.Map<String, Object> adapted = new java.util.LinkedHashMap<>();
-                mm.forEach((k, v) -> adapted.put(String.valueOf(k), v));
-                com.openjiuwen.core.duplexagent.DuplexRoundContext.bindMcpAsyncTaskProgressPayload(
-                        com.openjiuwen.core.duplexagent.async.api.McpAsyncTaskProgressPayload
-                                .fromProgressMap(adapted));
-            } else {
-                com.openjiuwen.core.duplexagent.DuplexRoundContext
-                        .bindMcpAsyncTaskProgressPayload(null);
-            }
-        } catch (Exception e) {
-            System.err.println("applyRoundContext error: " + e.getMessage());
+            bindRoundBasics(map);
+            bindRoundProgress(map);
+        } catch (com.fasterxml.jackson.core.JsonProcessingException | IllegalStateException e) {
+            LOG.error("applyRoundContext error: " + e.getMessage());
         }
     }
+
+    /** 绑定轮次基础字段：任务范围、UA 轮次、后台完成轮、stamp、阶段。 */
+    private static void bindRoundBasics(java.util.Map<String, Object> map) {
+        Object taskId = map.get("task_id");
+        com.openjiuwen.core.duplexagent.DuplexRoundContext.bindTaskScope(
+                taskId != null ? String.valueOf(taskId) : null);
+
+        Object ua = map.get("ua_turn_seq");
+        com.openjiuwen.core.duplexagent.DuplexRoundContext.bindUaTurnSeq(
+                ua instanceof Number n ? n.intValue() : -1);
+
+        boolean bg = Boolean.TRUE.equals(map.get("background_completion"))
+                || "true".equalsIgnoreCase(String.valueOf(map.get("background_completion")));
+        com.openjiuwen.core.duplexagent.DuplexRoundContext.bindBackgroundCompletionRound(bg);
+
+        Object stamp = map.get("stamp_round");
+        if (stamp instanceof Number n) {
+            com.openjiuwen.core.duplexagent.DuplexRoundContext.setStampRound(n.intValue());
+        } else {
+            com.openjiuwen.core.duplexagent.DuplexRoundContext.clearStampRound();
+        }
+
+        Object stage = map.get("progress_stage");
+        com.openjiuwen.core.duplexagent.DuplexRoundContext.bindRemoteDelegationProgressStage(
+                stage != null ? String.valueOf(stage) : null);
+    }
+
+    /** 绑定远端委派进度与 MCP 异步任务进度载荷。 */
+    private static void bindRoundProgress(java.util.Map<String, Object> map) {
+        Object progressPayload = map.get("progress_payload");
+        if (progressPayload instanceof java.util.Map<?, ?> pm) {
+            java.util.Map<String, Object> adapted = new java.util.LinkedHashMap<>();
+            pm.forEach((k, v) -> adapted.put(String.valueOf(k), v));
+            // fromProgressMap reads `sa_session_id` directly (snake wire contract).
+            if (!adapted.containsKey("source_agent") && adapted.get("tool_name") != null) {
+                adapted.put("source_agent", adapted.get("tool_name"));
+            }
+            com.openjiuwen.core.duplexagent.DuplexRoundContext.bindRemoteDelegationProgressPayload(
+                    com.openjiuwen.core.duplexagent.schema.RemoteDelegationProgressPayload
+                            .fromProgressMap(adapted));
+        } else {
+            com.openjiuwen.core.duplexagent.DuplexRoundContext.bindRemoteDelegationProgressPayload(null);
+        }
+
+        Object mcpProgress = map.get("mcp_progress");
+        if (mcpProgress instanceof java.util.Map<?, ?> mm) {
+            java.util.Map<String, Object> adapted = new java.util.LinkedHashMap<>();
+            mm.forEach((k, v) -> adapted.put(String.valueOf(k), v));
+            com.openjiuwen.core.duplexagent.DuplexRoundContext.bindMcpAsyncTaskProgressPayload(
+                    com.openjiuwen.core.duplexagent.async.api.McpAsyncTaskProgressPayload
+                            .fromProgressMap(adapted));
+        } else {
+            com.openjiuwen.core.duplexagent.DuplexRoundContext.bindMcpAsyncTaskProgressPayload(null);
+        }
+    }
+
 
     /**
      * Parse a JSON inputs blob into a typed Java {@code EventInputs}.
@@ -603,8 +600,8 @@ public class JniDuplexReActAgent {
      * ModelCallInputs} failed).
      */
     private static com.openjiuwen.core.singleagent.rail.EventInputs parseInputs(String inputsJson) {
-        if (inputsJson == null || inputsJson.isEmpty() || inputsJson.equals("null")) {
-            return null;
+        if (inputsJson == null || inputsJson.isEmpty() || "null".equals(inputsJson)) {
+            throw new IllegalStateException("parseInputs() returned no value");
         }
         try {
             com.google.gson.JsonElement el = com.google.gson.JsonParser.parseString(inputsJson);
@@ -621,13 +618,13 @@ public class JniDuplexReActAgent {
                     GSON.fromJson(inputsJson,
                             com.openjiuwen.core.singleagent.rail.ToolCallInputs.class);
             return ToolCallInputsNormalizer.normalize(tci, GSON);
-        } catch (Exception e) {
+        } catch (IllegalStateException e) {
             // Swallowing used to hide AfterToolCall writeback shape bugs (e.g.
             // tool_msg as a bare string instead of a ToolMessage object).
-            System.err.println("JniDuplexReActAgent.parseInputs failed: " + e.getMessage()
+            LOG.error("JniDuplexReActAgent.parseInputs failed: " + e.getMessage()
                     + " jsonPreview="
                     + (inputsJson.length() > 240 ? inputsJson.substring(0, 240) + "..." : inputsJson));
-            return null;
+            throw new IllegalStateException("parseInputs() returned no value");
         }
     }
 
@@ -642,8 +639,8 @@ public class JniDuplexReActAgent {
             if (parsed instanceof java.util.Map<?, ?> raw) {
                 raw.forEach((k, v) -> extra.put(String.valueOf(k), v));
             }
-        } catch (Exception e) {
-            System.err.println("JniDuplexReActAgent.parseExtra failed: " + e.getMessage());
+        } catch (IllegalStateException e) {
+            LOG.error("JniDuplexReActAgent.parseExtra failed: " + e.getMessage());
         }
         return extra;
     }
@@ -706,7 +703,7 @@ public class JniDuplexReActAgent {
         out.put("inputs", ctx.getInputs());
         try {
             return GSON.toJson(out);
-        } catch (Exception e) {
+        } catch (IllegalStateException e) {
             return "{}";
         }
     }
@@ -755,11 +752,6 @@ public class JniDuplexReActAgent {
                     .setFieldNamingPolicy(com.google.gson.FieldNamingPolicy.LOWER_CASE_WITH_UNDERSCORES)
                     .create();
 
-    @Override
-    protected void finalize() {
-        if (agentId != null) {
-            destroy();
-        }
-    }
+    // 资源由显式 close()/destroy() 释放；finalize 机制已废弃（JEP 421），不再实现。
 }
 

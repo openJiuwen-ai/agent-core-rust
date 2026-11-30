@@ -15,7 +15,8 @@ import com.openjiuwen.core.singleagent.rail.ModelCallInputs;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
-
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 /**
  * Gson deserializes {@link ModelCallInputs#getMessages()} items as
  * {@code LinkedTreeMap} (list element type is {@code Object}). Demo
@@ -28,7 +29,7 @@ import java.util.Map;
  * in-process Java {@code ReactLoop} logging.
  */
 final class ModelCallInputsHydrator {
-
+    private static final Logger LOG = LoggerFactory.getLogger(ModelCallInputsHydrator.class);
     private ModelCallInputsHydrator() {
     }
 
@@ -52,14 +53,12 @@ final class ModelCallInputsHydrator {
             if (asMsg instanceof AssistantMessage am) {
                 inputs.setResponse(am);
             } else if (response instanceof Map<?, ?> map) {
-                try {
-                    inputs.setResponse(gson.fromJson(gson.toJson(map), AssistantMessage.class));
-                } catch (RuntimeException e) {
-                    System.err.println("ModelCallInputsHydrator: response hydrate failed: "
-                            + e.getMessage());
-                }
+                inputs.setResponse(gson.fromJson(gson.toJson(map), AssistantMessage.class));
             }
+        else {
+            // 其余情况不处理
         }
+    }
         return inputs;
     }
 
@@ -99,7 +98,7 @@ final class ModelCallInputsHydrator {
         Object roleObj = map.get("role");
         String role = roleObj == null ? "" : String.valueOf(roleObj);
         String json = gson.toJson(map);
-        try {
+         {
             return switch (role) {
                 case "assistant" -> gson.fromJson(json, AssistantMessage.class);
                 case "tool" -> gson.fromJson(json, ToolMessage.class);
@@ -107,12 +106,6 @@ final class ModelCallInputsHydrator {
                 case "user" -> gson.fromJson(json, UserMessage.class);
                 default -> gson.fromJson(json, BaseMessage.class);
             };
-        } catch (RuntimeException e) {
-            System.err.println("ModelCallInputsHydrator: failed role=" + role
-                    + " err=" + e.getMessage());
-            return new BaseMessage(role, map.get("content"),
-                    map.get("name") == null ? null : String.valueOf(map.get("name")),
-                    null);
-        }
+        } 
     }
 }

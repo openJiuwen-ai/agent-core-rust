@@ -10,6 +10,7 @@ com/openjiuwen/core/common/exception/ConfigurationError.java
 com/openjiuwen/core/common/exception/ContextError.java
 com/openjiuwen/core/common/exception/ErrorHelper.java
 com/openjiuwen/core/common/exception/ErrorMessageTemplate.java
+com/openjiuwen/core/common/exception/ExceptionBoundary.java
 com/openjiuwen/core/common/exception/ExecutionError.java
 com/openjiuwen/core/common/exception/ExternalDataError.java
 com/openjiuwen/core/common/exception/ExternalServiceError.java

@@ -30,6 +30,7 @@ import com.openjiuwen.jni.JniContextEngine;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
+import com.fasterxml.jackson.core.JsonProcessingException;
 
 /**
  * Core {@link ModelContext} backed by a Rust {@code ModelContext} via JNI.
@@ -102,8 +103,8 @@ public class SessionModelContext extends ModelContext implements StatefulContext
         // has no Jackson bean properties - serializing it throws. Pass null so the
         // Rust side receives "null" (which it ignores) while this object still
         // exposes the real counter via tokenCounter().
-        String ctxHandle = JniContextEngine.createContext(
-                engineHandle, contextId, sessionId, processors, historyMessages, null);
+        String ctxHandle = JniContextEngine.createContext(new JniContextEngine.ContextCreateSpec(
+                engineHandle, contextId, sessionId, processors, historyMessages, null));
         this.delegate = new JniModelContext(ctxHandle);
     }
 
@@ -135,8 +136,9 @@ public class SessionModelContext extends ModelContext implements StatefulContext
                 String role = node.hasNonNull("role") ? node.get("role").asText() : "";
                 result.add(MAPPER.treeToValue(node, classForRole(role)));
             }
-        } catch (Exception e) {
-            throw new RuntimeException("SessionModelContext getMessages parse failed: " + e.getMessage(), e);
+        } catch (JsonProcessingException e) {
+            throw com.openjiuwen.core.common.exception.ErrorHelper.buildError(com.openjiuwen.core.common.exception.StatusCode.COMMON_JSON_EXECUTION_PROCESS_ERROR,
+                    "SessionModelContext getMessages parse failed: " + e.getMessage(), null, e, java.util.Map.of());
         }
         return result;
     }

@@ -61,7 +61,6 @@ class MultiAgentBridgeTest {
         String deviceId = "device-" + suffix;
 
         ObjectNode supervisorCard = card(supervisorId);
-        ObjectNode carCard = workerCard(carId);
         ObjectNode deviceCard = workerCard(deviceId);
 
         ObjectNode teamSpec = JSON.createObjectNode();
@@ -77,6 +76,7 @@ class MultiAgentBridgeTest {
         long handle;
         try (MultiAgentTeam team = MultiAgentTeam.create(teamSpec.toString())) {
             handle = team.handle();
+            ObjectNode carCard = workerCard(carId);
             team.addAgent(reactMember(carCard).toString());
             team.addAgent(reactMember(deviceCard).toString());
             team.addAgent(supervisorMember(supervisorCard, carCard, deviceCard).toString());
@@ -85,21 +85,7 @@ class MultiAgentBridgeTest {
             assertTrue(team.cardJson().contains(teamId));
 
             // Unreachable model: invoke must fail with a structured error, not hang.
-            ExecutorService executor = Executors.newSingleThreadExecutor();
-            try {
-                Future<Boolean> future = executor.submit(() -> {
-                    try {
-                        team.invoke("{\"query\":\"hello\",\"conversation_id\":\"bridge-1\"}");
-                        return false;
-                    } catch (MultiAgentException expected) {
-                        return true;
-                    }
-                });
-                assertTrue(future.get(30, TimeUnit.SECONDS),
-                        "unreachable model must surface a MultiAgentException");
-            } finally {
-                executor.shutdownNow();
-            }
+            assertInvokeFailsFast(team);
 
             // Team stream only emits the supervisor final result (or an error
             // frame) and always terminates with stream_end.
@@ -110,6 +96,11 @@ class MultiAgentBridgeTest {
         }
 
         // After close the handle is gone; unknown handles report 120600.
+        assertHandleGone(handle);
+    }
+
+    /** close 之后 handle 失效：listAgents 报 120600，destroy 幂等。 */
+    private static void assertHandleGone(long handle) throws Exception {
         JsonNode afterClose = JSON.readTree(JniMultiAgent.nativeListAgents(handle));
         assertEquals("error", afterClose.path("result_type").asText());
         assertEquals(120600, afterClose.path("code").asInt());
@@ -122,6 +113,27 @@ class MultiAgentBridgeTest {
         assertEquals("ok", destroyed.path("result_type").asText());
         assertEquals(false, destroyed.path("removed").asBoolean(true));
     }
+
+
+    /** 不可达模型时 invoke 必须快速失败并抛 MultiAgentException，不能挂住。 */
+    private static void assertInvokeFailsFast(MultiAgentTeam team) throws Exception {
+        ExecutorService executor = Executors.newFixedThreadPool(1);
+        try {
+            Future<Boolean> future = executor.submit(() -> {
+                try {
+                    team.invoke("{\"query\":\"hello\",\"conversation_id\":\"bridge-1\"}");
+                    return false;
+                } catch (MultiAgentException expected) {
+                    return true;
+                }
+            });
+            assertTrue(future.get(30, TimeUnit.SECONDS),
+                    "unreachable model must surface a MultiAgentException");
+        } finally {
+            executor.shutdownNow();
+        }
+    }
+
 
     @Test
     void invalidSpecReturnsPayloadError() throws Exception {

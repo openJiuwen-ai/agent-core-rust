@@ -5,6 +5,7 @@ import java.util.LinkedHashMap;
 import java.util.Map;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
+import com.fasterxml.jackson.core.JsonProcessingException;
 
 /**
  * JNI-backed A2A server - bridges to the Rust axum A2A server
@@ -59,17 +60,14 @@ public class JniA2aServer {
         String inputsJson;
         try {
             inputsJson = MAPPER.writeValueAsString(inputs == null ? Map.of() : inputs);
-        } catch (Exception e) {
+        } catch (JsonProcessingException e) {
             log.error("JniA2aServer.buildJsonRpcCard: serialize inputs failed: {}", e.toString());
             return new LinkedHashMap<>();
         }
         String json;
-        try {
+         {
             json = nativeBuildJsonRpcCard(inputsJson);
-        } catch (Throwable t) {
-            log.error("JniA2aServer.buildJsonRpcCard native error: {}", t.toString(), t);
-            return new LinkedHashMap<>();
-        }
+        } 
         if (json == null || json.isEmpty()) {
             return new LinkedHashMap<>();
         }
@@ -78,7 +76,7 @@ public class JniA2aServer {
             if (parsed instanceof Map) {
                 return (Map<String, Object>) parsed;
             }
-        } catch (Exception e) {
+        } catch (JsonProcessingException e) {
             log.error("JniA2aServer.buildJsonRpcCard parse failed: {}", e.toString());
         }
         return new LinkedHashMap<>();
@@ -89,9 +87,8 @@ public class JniA2aServer {
     public JniA2aServer(String agentCardJson, String configJson) {
         this.handle = nativeServe(agentCardJson, configJson);
         if (this.handle == 0) {
-            throw new RuntimeException(
-                    "JniA2aServer.nativeServe returned 0 (Rust setup failed - see Rust logs for "
-                            + "card/config parse or bind error)");
+            throw com.openjiuwen.core.common.exception.ErrorHelper.buildError(com.openjiuwen.core.common.exception.StatusCode.COMMON_JSON_EXECUTION_PROCESS_ERROR,
+                    "JniA2aServer.nativeServe returned 0 (Rust setup failed - see Rust logs for " + "card/config parse or bind error)", null, null, java.util.Map.of());
         }
         log.info("JniA2aServer started: handle={}", handle);
     }

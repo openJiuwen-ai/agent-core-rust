@@ -6,7 +6,6 @@ package com.openjiuwen.core.singleagent.agents;
 
 import com.openjiuwen.core.session.Session;
 import com.openjiuwen.core.session.stream.StreamMode;
-import com.openjiuwen.core.singleagent.AbilityManager;
 import com.openjiuwen.core.singleagent.schema.AgentCard;
 
 import java.util.Iterator;

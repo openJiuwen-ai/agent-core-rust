@@ -15,6 +15,7 @@ import com.openjiuwen.jni.JniGatedBargeCancel;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
+import com.fasterxml.jackson.core.JsonProcessingException;
 
 /**
  * Public facade for gated barge-cancel: SPI ({@link Handler}), cancel T*A* formatting
@@ -89,24 +90,14 @@ public final class GatedToolBargeCancelSupport {
         return handle != null && JniGatedBargeCancel.nativeGatedHasToolResponse(handle, callId);
     }
 
-    public static boolean closeSingleCall(
-            ModelContext modelContext,
-            String sessionId,
-            String callId,
-            String toolName,
-            String hostTaskId,
-            String parkedUserQuery,
-            Side side,
+    /** 一次"取消 mock"关闭所需的全部入参。 */
+    public record CancelMockRequest(ModelContext modelContext, String sessionId, String callId,
+            String toolName, String hostTaskId, String parkedUserQuery, Side side,
             CancelTaFormatter formatter) {
-        return closeCallWithCancelMock(
-                modelContext,
-                sessionId,
-                callId,
-                toolName,
-                hostTaskId,
-                parkedUserQuery,
-                side,
-                formatter);
+    }
+
+    public static boolean closeSingleCall(CancelMockRequest request) {
+        return closeCallWithCancelMock(request);
     }
 
     /**
@@ -137,15 +128,9 @@ public final class GatedToolBargeCancelSupport {
                 continue;
             }
             String parked = firstNonBlank(gated.originalUserQuery(), defaultParkedUserQuery);
-            if (closeCallWithCancelMock(
-                    modelContext,
-                    sessionId,
-                    gated.callId(),
-                    gated.toolName(),
-                    gated.hostTaskId(),
-                    parked,
-                    side,
-                    formatter)) {
+            if (closeCallWithCancelMock(new CancelMockRequest(
+                    modelContext, sessionId, gated.callId(), gated.toolName(),
+                    gated.hostTaskId(), parked, side, formatter))) {
                 closed++;
             }
         }
@@ -157,13 +142,19 @@ public final class GatedToolBargeCancelSupport {
      *
      * @return count of synthetic T*A* pairs written
      */
-    public static int closeExplicitCalls(
-            ModelContext modelContext,
-            String sessionId,
-            List<ExplicitCancelCall> calls,
-            String parkedUserQuery,
-            Side side,
+    /** 批量关闭显式取消调用所需的入参。 */
+    public record ExplicitCloseRequest(ModelContext modelContext, String sessionId,
+            List<ExplicitCancelCall> calls, String parkedUserQuery, Side side,
             CancelTaFormatter formatter) {
+    }
+
+    public static int closeExplicitCalls(ExplicitCloseRequest request) {
+        ModelContext modelContext = request.modelContext();
+        String sessionId = request.sessionId();
+        List<ExplicitCancelCall> calls = request.calls();
+        String parkedUserQuery = request.parkedUserQuery();
+        Side side = request.side();
+        CancelTaFormatter formatter = request.formatter();
         if (calls == null || calls.isEmpty()) {
             return 0;
         }
@@ -172,15 +163,9 @@ public final class GatedToolBargeCancelSupport {
             if (call == null || call.callId() == null || call.callId().isBlank()) {
                 continue;
             }
-            if (closeCallWithCancelMock(
-                    modelContext,
-                    sessionId,
-                    call.callId(),
-                    call.toolName(),
-                    call.hostTaskId(),
-                    parkedUserQuery,
-                    side,
-                    formatter)) {
+            if (closeCallWithCancelMock(new CancelMockRequest(
+                    modelContext, sessionId, call.callId(), call.toolName(),
+                    call.hostTaskId(), parkedUserQuery, side, formatter))) {
                 closed++;
             }
         }
@@ -193,15 +178,15 @@ public final class GatedToolBargeCancelSupport {
      *
      * @return true when a synthetic T*A* pair was written
      */
-    public static boolean closeCallWithCancelMock(
-            ModelContext modelContext,
-            String sessionId,
-            String callId,
-            String toolName,
-            String hostTaskId,
-            String parkedUserQuery,
-            Side side,
-            CancelTaFormatter formatter) {
+    public static boolean closeCallWithCancelMock(CancelMockRequest request) {
+        ModelContext modelContext = request.modelContext();
+        String sessionId = request.sessionId();
+        String callId = request.callId();
+        String toolName = request.toolName();
+        String hostTaskId = request.hostTaskId();
+        String parkedUserQuery = request.parkedUserQuery();
+        Side side = request.side();
+        CancelTaFormatter formatter = request.formatter();
         boolean wrote = false;
         String handle = contextHandle(modelContext);
         if (handle != null
@@ -210,7 +195,7 @@ public final class GatedToolBargeCancelSupport {
                 && !hasToolResponse(modelContext, callId)) {
             CancelTaFormatter resolved = formatter != null ? formatter : CancelTaFormatter.DEFAULT;
             SyntheticTaContent content = resolved.format(toolName, parkedUserQuery, side);
-            wrote = JniGatedBargeCancel.nativeGatedCloseCallWithCancelMock(
+            wrote = JniGatedBargeCancel.nativeGatedCloseCallWithCancelMock(new Object[] {
                     handle,
                     sessionId,
                     callId,
@@ -219,7 +204,7 @@ public final class GatedToolBargeCancelSupport {
                     parkedUserQuery,
                     side == Side.DELEGATE,
                     content.toolMessageContent(),
-                    content.assistantMessageContent());
+                    content.assistantMessageContent()});
         }
         if (sessionId != null && callId != null && !callId.isBlank()) {
             JniGatedBargeCancel.nativeGatedComplete(sessionId, callId);
@@ -274,7 +259,7 @@ public final class GatedToolBargeCancelSupport {
                         textOrEmpty(node.get("original_user_query"))));
             }
             return out;
-        } catch (Exception e) {
+        } catch (JsonProcessingException e) {
             return List.of();
         }
     }
@@ -288,7 +273,7 @@ public final class GatedToolBargeCancelSupport {
             String t = textOrEmpty(node.get("t"));
             String a = textOrEmpty(node.get("a"));
             return new SyntheticTaContent(t, a);
-        } catch (Exception e) {
+        } catch (JsonProcessingException e) {
             return new SyntheticTaContent("", "");
         }
     }
@@ -300,7 +285,7 @@ public final class GatedToolBargeCancelSupport {
         if (modelContext instanceof JniModelContext jni) {
             return jni.getContextHandle();
         }
-        return null;
+        throw new IllegalStateException("contextHandle() returned no value");
     }
 
     private static String firstNonBlank(String a, String b) {
@@ -315,10 +300,13 @@ public final class GatedToolBargeCancelSupport {
 
     private static String stringOrNull(Object value) {
         if (value == null) {
-            return null;
+            throw new IllegalStateException("stringOrNull() returned no value");
         }
         String text = String.valueOf(value).trim();
-        return text.isEmpty() ? null : text;
+        if (text.isEmpty()) {
+            throw new IllegalStateException("stringOrNull() returned no value");
+        }
+        return text;
     }
 
     private static String textOrEmpty(JsonNode node) {

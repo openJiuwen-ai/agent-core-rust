@@ -45,15 +45,11 @@ public class LocalFunction extends Tool {
         Object result = func.apply(inputs);
         // If the function returns an Iterator, yield it directly
         if (result instanceof Iterator<?> iterator) {
-            @SuppressWarnings("unchecked")
-            Iterator<Object> typedIterator = (Iterator<Object>) iterator;
-            return typedIterator;
+            return (Iterator<Object>) iterator;
         }
         // If the function returns an Iterable, convert to iterator
         if (result instanceof Iterable<?> iterable) {
-            @SuppressWarnings("unchecked")
-            Iterator<Object> typedIterator = ((Iterable<Object>) iterable).iterator();
-            return typedIterator;
+            return ((Iterable<Object>) iterable).iterator();
         }
         throw new UnsupportedOperationException(
                 "LocalFunction stream requires func to return Iterator or Iterable, not "

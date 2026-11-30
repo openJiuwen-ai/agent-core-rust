@@ -69,59 +69,64 @@ class JniAgentTeamRuntimeTest {
             JsonNode second = MAPPER.readTree(JniAgentTeamRuntime.nativeStart(
                     handle, other, "{\"query\":\"other\"}"));
             assertTrue(second.path("ok").asBoolean(), second.toString());
-            String secondTask = second.path("taskId").asText();
 
-            // T-245: listOpen returns only open turns with complete fields.
-            JsonNode open = MAPPER.readTree(JniAgentTeamRuntime.nativeListOpen(session));
-            assertTrue(open.path("ok").asBoolean());
-            assertEquals(1, open.path("tasks").size(), open.toString());
-            JsonNode entry = open.path("tasks").get(0);
-            assertEquals(taskId, entry.path("taskId").asText());
-            assertEquals(session, entry.path("sessionId").asText());
-            assertFalse(entry.path("teamId").asText().isEmpty());
-            assertEquals("RUNNING", entry.path("status").asText());
-            assertTrue(entry.path("startedAtMs").asLong() > 0L);
+            assertListOpenFields(session, taskId);
 
-            // T-244: cancel is first-wins and idempotent.
-            assertTrue(JniAgentTeamRuntime.nativeCancel(taskId));
-            assertFalse(JniAgentTeamRuntime.nativeCancel(taskId),
-                    "second cancel must lose");
-            assertEquals("CANCELLED", status(taskId).asText());
-            assertEquals(0, MAPPER.readTree(
-                    JniAgentTeamRuntime.nativeListOpen(session)).path("tasks").size());
-            // Cancelling a terminal turn must not resurrect it.
-            assertFalse(JniAgentTeamRuntime.nativeCancel(taskId));
+            assertCancelFirstWins(session, taskId);
 
             // T-246: releaseSession cancels open turns and rejects new starts.
             JniAgentTeamRuntime.nativeReleaseSession(other);
             JniAgentTeamRuntime.nativeReleaseSession(other); // idempotent
+            String secondTask = second.path("taskId").asText();
             assertEquals("CANCELLED", status(secondTask).asText());
             JsonNode rejected = MAPPER.readTree(JniAgentTeamRuntime.nativeStart(
                     handle, other, "{\"query\":\"after-release\"}"));
             assertEquals("LAT_SESSION_RELEASED",
                     rejected.path("error").path("code").asText());
 
-            // T-250: unknown task / handle report explicit codes.
-            JsonNode missing = MAPPER.readTree(
-                    JniAgentTeamRuntime.nativeStatus("team_missing"));
-            assertEquals("LAT_TEAM_NOT_FOUND",
-                    missing.path("error").path("code").asText());
-            JsonNode badHandle = MAPPER.readTree(JniAgentTeamRuntime.nativeStart(
-                    0L, newSession("l2-bad-handle"), "{}"));
-            assertEquals("TEAM_INVALID_REQUEST",
-                    badHandle.path("error").path("code").asText());
-
-            // T-241: malformed JSON.
-            JsonNode malformed = MAPPER.readTree(JniAgentTeamRuntime.nativeStart(
-                    handle, session, "not-json"));
-            assertFalse(malformed.path("ok").asBoolean());
-            assertEquals("TEAM_INVALID_REQUEST",
-                    malformed.path("error").path("code").asText());
+            assertErrorCodes(handle, session);
         } finally {
             JniAgentTeamRuntime.nativeReleaseSession(session);
             JniMultiAgent.nativeDestroy(handle);
         }
     }
+
+    /** T-245：listOpen 只返回未完成任务，且字段完整。 */
+    private static void assertListOpenFields(String session, String taskId) throws Exception {
+        JsonNode open = MAPPER.readTree(JniAgentTeamRuntime.nativeListOpen(session));
+        assertTrue(open.path("ok").asBoolean());
+        assertEquals(1, open.path("tasks").size(), open.toString());
+        JsonNode entry = open.path("tasks").get(0);
+        assertEquals(taskId, entry.path("taskId").asText());
+        assertEquals(session, entry.path("sessionId").asText());
+        assertFalse(entry.path("teamId").asText().isEmpty());
+        assertEquals("RUNNING", entry.path("status").asText());
+        assertTrue(entry.path("startedAtMs").asLong() > 0L);
+    }
+
+    /** T-244：取消先到先得且幂等；终态任务再取消不会复活。 */
+    private static void assertCancelFirstWins(String session, String taskId) throws Exception {
+        assertTrue(JniAgentTeamRuntime.nativeCancel(taskId));
+        assertFalse(JniAgentTeamRuntime.nativeCancel(taskId), "second cancel must lose");
+        assertEquals("CANCELLED", status(taskId).asText());
+        assertEquals(0, MAPPER.readTree(
+                JniAgentTeamRuntime.nativeListOpen(session)).path("tasks").size());
+        assertFalse(JniAgentTeamRuntime.nativeCancel(taskId));
+    }
+
+    /** T-250 / T-241：未知 task、非法 handle、畸形 JSON 各自报明确错误码。 */
+    private static void assertErrorCodes(long handle, String session) throws Exception {
+        JsonNode missing = MAPPER.readTree(JniAgentTeamRuntime.nativeStatus("team_missing"));
+        assertEquals("LAT_TEAM_NOT_FOUND", missing.path("error").path("code").asText());
+        JsonNode badHandle = MAPPER.readTree(JniAgentTeamRuntime.nativeStart(
+                0L, newSession("l2-bad-handle"), "{}"));
+        assertEquals("TEAM_INVALID_REQUEST", badHandle.path("error").path("code").asText());
+        JsonNode malformed = MAPPER.readTree(JniAgentTeamRuntime.nativeStart(
+                handle, session, "not-json"));
+        assertFalse(malformed.path("ok").asBoolean());
+        assertEquals("TEAM_INVALID_REQUEST", malformed.path("error").path("code").asText());
+    }
+
 
     @Test
     void sweep_converges_the_ledger() throws Exception {
@@ -220,7 +225,7 @@ class JniAgentTeamRuntimeTest {
                         + "\"card\":{\"id\":\"async-team\",\"name\":\"async-team\","
                         + "\"description\":\"async-team\"},"
                         + "\"config\":{\"message_timeout\":300}}"));
-        assertTrue(created.path("result_type").asText().equals("ok"),
+        assertTrue("ok".equals(created.path("result_type").asText()),
                 created.toString());
         long handle = created.path("handle").asLong();
         assertTrue(handle > 0L);

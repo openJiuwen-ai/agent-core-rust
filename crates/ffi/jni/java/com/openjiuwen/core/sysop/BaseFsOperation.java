@@ -25,21 +25,27 @@ public abstract class BaseFsOperation extends BaseOperation {
         super(name, mode, description, runConfig);
     }
 
-    public abstract ReadFileResult readFile(
-            String path, String mode, Integer head, Integer tail,
-            int[] lineRange, String encoding,
-            int chunkSize, Map<String, Object> options);
+    /** readFile 入参。 */
+    public record ReadFileSpec(String path, String mode, Integer head, Integer tail, int[] lineRange,
+            String encoding, int chunkSize, Map<String, Object> options) {
+    }
 
-    public abstract WriteFileResult writeFile(
-            String path, Object content, String mode,
-            boolean prependNewline, boolean appendNewline,
-            boolean createIfNotExist, String permissions,
-            String encoding, Map<String, Object> options);
+    /** writeFile 入参。 */
+    public record WriteFileSpec(String path, Object content, String mode, boolean prependNewline,
+            boolean appendNewline, boolean createIfNotExist, String permissions, String encoding,
+            Map<String, Object> options) {
+    }
 
-    public abstract ListFilesResult listFiles(
-            String path, boolean recursive, Integer maxDepth,
-            String sortBy, boolean sortDescending,
-            java.util.List<String> fileTypes, Map<String, Object> options);
+    /** listFiles 入参。 */
+    public record ListFilesSpec(String path, boolean recursive, Integer maxDepth, String sortBy,
+            boolean sortDescending, java.util.List<String> fileTypes, Map<String, Object> options) {
+    }
+
+    public abstract ReadFileResult readFile(ReadFileSpec spec);
+
+    public abstract WriteFileResult writeFile(WriteFileSpec spec);
+
+    public abstract ListFilesResult listFiles(ListFilesSpec spec);
 
     public abstract SearchFilesResult searchFiles(
             String path, String pattern, java.util.List<String> excludePatterns);

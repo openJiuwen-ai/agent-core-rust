@@ -43,9 +43,9 @@ public class LocalFsOperation extends BaseFsOperation {
     }
 
     @Override
-    public ReadFileResult readFile(String path, String mode, Integer head, Integer tail,
-                                   int[] lineRange, String encoding, int chunkSize,
-                                   Map<String, Object> options) {
+    public ReadFileResult readFile(ReadFileSpec spec) {
+        String path = spec.path();
+        String encoding = spec.encoding();
         String enc = encoding != null ? encoding : "UTF-8";
         String json = JniSysOperation.get().nativeReadFile(handle, path, enc);
         Envelope env = GSON.fromJson(json, Envelope.class);
@@ -57,10 +57,10 @@ public class LocalFsOperation extends BaseFsOperation {
     }
 
     @Override
-    public WriteFileResult writeFile(String path, Object content, String mode,
-                                     boolean prependNewline, boolean appendNewline,
-                                     boolean createIfNotExist, String permissions,
-                                     String encoding, Map<String, Object> options) {
+    public WriteFileResult writeFile(WriteFileSpec spec) {
+        String path = spec.path();
+        Object content = spec.content();
+        String encoding = spec.encoding();
         String contentStr = content == null ? "" : String.valueOf(content);
         String json = JniSysOperation.get().nativeWriteFile(handle, path, contentStr);
         Envelope env = GSON.fromJson(json, Envelope.class);
@@ -72,9 +72,10 @@ public class LocalFsOperation extends BaseFsOperation {
     }
 
     @Override
-    public ListFilesResult listFiles(String path, boolean recursive, Integer maxDepth,
-                                     String sortBy, boolean sortDescending,
-                                     List<String> fileTypes, Map<String, Object> options) {
+    public ListFilesResult listFiles(ListFilesSpec spec) {
+        String path = spec.path();
+        boolean recursive = spec.recursive();
+        Integer maxDepth = spec.maxDepth();
         int depth = maxDepth != null ? maxDepth : 1;
         String json = JniSysOperation.get().nativeListFiles(handle, path, recursive, depth);
         Envelope env = GSON.fromJson(json, Envelope.class);

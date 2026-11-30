@@ -22,14 +22,14 @@ public interface McpClient {
      * @param retryTimes number of connection retry attempts
      * @param timeout    connection timeout in seconds; use {@link McpServerConfig#NO_TIMEOUT} for no timeout
      * @return true if connection succeeded
-     * @throws Exception if connection fails after all retries
+     * @throws java.io.IOException if connection fails after all retries
      */
-    boolean connect(int retryTimes, float timeout) throws Exception;
+    boolean connect(int retryTimes, float timeout) throws java.io.IOException;
 
     /**
      * Connect with defaults (1 retry, no timeout).
      */
-    default boolean connect() throws Exception {
+    default boolean connect() throws java.io.IOException {
         return connect(1, McpServerConfig.NO_TIMEOUT);
     }
 
@@ -38,14 +38,14 @@ public interface McpClient {
      *
      * @param timeout disconnect timeout in seconds
      * @return true if disconnection succeeded
-     * @throws Exception if disconnection fails
+     * @throws java.io.IOException if disconnection fails
      */
-    boolean disconnect(float timeout) throws Exception;
+    boolean disconnect(float timeout) throws java.io.IOException;
 
     /**
      * Disconnect with no timeout.
      */
-    default boolean disconnect() throws Exception {
+    default boolean disconnect() throws java.io.IOException {
         return disconnect(McpServerConfig.NO_TIMEOUT);
     }
 
@@ -54,14 +54,14 @@ public interface McpClient {
      *
      * @param timeout operation timeout in seconds
      * @return list of tool metadata
-     * @throws Exception if the operation fails
+     * @throws java.io.IOException if the operation fails
      */
-    List<Object> listTools(float timeout) throws Exception;
+    List<Object> listTools(float timeout) throws java.io.IOException;
 
     /**
      * List tools with no timeout.
      */
-    default List<Object> listTools() throws Exception {
+    default List<Object> listTools() throws java.io.IOException {
         return listTools(McpServerConfig.NO_TIMEOUT);
     }
 
@@ -72,14 +72,14 @@ public interface McpClient {
      * @param arguments arguments to pass to the tool
      * @param timeout   operation timeout in seconds
      * @return the tool execution result
-     * @throws Exception if the call fails
+     * @throws java.io.IOException if the call fails
      */
-    Object callTool(String toolName, Map<String, Object> arguments, float timeout) throws Exception;
+    Object callTool(String toolName, Map<String, Object> arguments, float timeout) throws java.io.IOException;
 
     /**
      * Call a tool with no timeout.
      */
-    default Object callTool(String toolName, Map<String, Object> arguments) throws Exception {
+    default Object callTool(String toolName, Map<String, Object> arguments) throws java.io.IOException {
         return callTool(toolName, arguments, McpServerConfig.NO_TIMEOUT);
     }
 
@@ -89,14 +89,14 @@ public interface McpClient {
      * @param toolName name of the tool
      * @param timeout  operation timeout in seconds
      * @return tool info, or empty if not found
-     * @throws Exception if the operation fails
+     * @throws java.io.IOException if the operation fails
      */
-    Optional<Object> getToolInfo(String toolName, float timeout) throws Exception;
+    Optional<Object> getToolInfo(String toolName, float timeout) throws java.io.IOException;
 
     /**
      * Get tool info with no timeout.
      */
-    default Optional<Object> getToolInfo(String toolName) throws Exception {
+    default Optional<Object> getToolInfo(String toolName) throws java.io.IOException {
         return getToolInfo(toolName, McpServerConfig.NO_TIMEOUT);
     }
 

@@ -9,6 +9,7 @@ import com.openjiuwen.core.common.exception.StatusCode;
 import com.openjiuwen.core.controller.schema.TaskStatus;
 
 import java.util.List;
+import java.util.ArrayList;
 
 /**
  * Task filter for querying tasks.
@@ -117,7 +118,7 @@ public class TaskFilter {
      */
     public List<String> getTaskIdList() {
         if (taskId == null) {
-            return null;
+            return new ArrayList<>();
         }
         if (taskId instanceof String s) {
             return List.of(s);
@@ -160,7 +161,7 @@ public class TaskFilter {
         if (priority instanceof Integer i) {
             return i;
         }
-        return null;
+        throw new IllegalStateException("getPriorityAsInt() returned no value");
     }
 
     /**

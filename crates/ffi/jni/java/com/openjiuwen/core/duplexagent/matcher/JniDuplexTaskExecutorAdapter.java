@@ -7,7 +7,6 @@ package com.openjiuwen.core.duplexagent.matcher;
 import com.google.gson.Gson;
 import com.google.gson.GsonBuilder;
 import com.openjiuwen.core.controller.ControllerConfig;
-import com.openjiuwen.core.controller.modules.EventQueue;
 import com.openjiuwen.core.controller.modules.TaskExecutor;
 import com.openjiuwen.core.controller.modules.TaskExecutorDependencies;
 import com.openjiuwen.core.controller.modules.TaskManager;
@@ -58,13 +57,9 @@ public final class JniDuplexTaskExecutorAdapter implements JniDuplexTaskExecutor
     public String executeAbility(String taskId, String sessionId, String taskJson) {
         TaskManager taskManager = new TaskManager(config != null ? config : new ControllerConfig());
         if (taskJson != null && !taskJson.isBlank()) {
-            try {
-                Task task = hydrateTask(taskJson, taskId, sessionId);
-                if (task != null) {
-                    taskManager.addTask(task);
-                }
-            } catch (RuntimeException e) {
-                return "[]";
+            Task task = hydrateTask(taskJson, taskId, sessionId);
+            if (task != null) {
+                taskManager.addTask(task);
             }
         }
         TaskExecutorDependencies deps = new TaskExecutorDependencies(
@@ -72,7 +67,7 @@ public final class JniDuplexTaskExecutorAdapter implements JniDuplexTaskExecutor
                 abilityManager,
                 contextEngine,
                 taskManager,
-                (EventQueue) null);
+                null);
         TaskExecutor executor = factory.apply(deps);
         AgentSessionApi session = sessionId != null
                 ? new AgentSessionApi(sessionId)
@@ -128,7 +123,7 @@ public final class JniDuplexTaskExecutorAdapter implements JniDuplexTaskExecutor
 
     private static Map<String, Object> toWireDataFrame(DataFrame frame) {
         if (frame == null) {
-            return null;
+            return new LinkedHashMap<>();
         }
         Map<String, Object> wire = new LinkedHashMap<>();
         wire.put("type", frame.getType());
@@ -146,6 +141,9 @@ public final class JniDuplexTaskExecutorAdapter implements JniDuplexTaskExecutor
                 wire.put("uri", file.uri());
             }
         }
+        else {
+            // 其余情况不处理
+        }
         return wire;
     }
 
@@ -153,7 +151,7 @@ public final class JniDuplexTaskExecutorAdapter implements JniDuplexTaskExecutor
     private static Task hydrateTask(String taskJson, String taskId, String sessionId) {
         Map<String, Object> raw = GSON.fromJson(taskJson, Map.class);
         if (raw == null) {
-            return null;
+            throw new IllegalStateException("hydrateTask() returned no value");
         }
         // Rust TaskStatus is kebab-case ("submitted"); Java enum valueOf wants SUBMITTED.
         // Drop status before fromMap and leave the Java default.
@@ -210,6 +208,9 @@ public final class JniDuplexTaskExecutorAdapter implements JniDuplexTaskExecutor
                     call.setArguments(s);
                 } else if (args != null) {
                     call.setArguments(GSON.toJson(args));
+                }
+                else {
+                    // 其余情况不处理
                 }
                 return call;
             }

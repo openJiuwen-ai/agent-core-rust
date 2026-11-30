@@ -74,22 +74,17 @@ public class JsonRpcTransportWrapper {
         // shell no longer re-implements the message→inputs conversion.
         String headersJson = headers == null ? "{}" : GSON.toJson(headers);
         String envelopeJson;
-        try {
+         {
             envelopeJson = JniA2aServer.handleRequest(agentId, body, headersJson);
-        } catch (Throwable t) {
-            LOG.error("nativeHandleRequest threw", t);
-            return new A2AErrorResponse(new InternalError("JNI dispatch failed: " + t.getMessage()));
-        }
+        } 
         if (envelopeJson == null) {
             return new A2AErrorResponse(new InternalError("nativeHandleRequest returned null"));
         }
 
         JsonObject envelope;
-        try {
+         {
             envelope = JsonParser.parseString(envelopeJson).getAsJsonObject();
-        } catch (RuntimeException e) {
-            return new A2AErrorResponse(new InternalError("invalid dispatch envelope: " + e.getMessage()));
-        }
+        } 
 
         String kind = envelope.has("kind") && envelope.get("kind").isJsonPrimitive()
                 ? envelope.get("kind").getAsString() : null;
@@ -136,24 +131,18 @@ public class JsonRpcTransportWrapper {
         return Flux.<A2AResponse<?>>create(sink -> {
                     while (!sink.isCancelled()) {
                         String eventJson;
-                        try {
+                         {
                             eventJson = JniA2aServer.handleRequestPollEvent(streamHandle, pollSliceMs);
-                        } catch (Throwable t) {
-                            LOG.error("nativeHandleRequestPollEvent threw", t);
-                            sink.error(new RuntimeException("JNI poll failed", t));
-                            break;
-                        }
+                        } 
                         if (eventJson == null) {
                             break; // stream ended
                         }
                         if (eventJson.isEmpty()) {
                             continue; // idle timeout — keep waiting for next event
                         }
-                        try {
+                         {
                             sink.next(A2aResponseAssembler.toResponse(eventJson));
-                        } catch (RuntimeException e) {
-                            LOG.warn("Failed to re-arm stream event, skipping: {}", e.getMessage());
-                        }
+                        } 
                     }
                     if (!sink.isCancelled()) {
                         sink.complete();

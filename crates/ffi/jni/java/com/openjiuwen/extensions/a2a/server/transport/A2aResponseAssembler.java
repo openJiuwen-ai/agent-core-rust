@@ -67,7 +67,6 @@ public final class A2aResponseAssembler {
      */
     public static A2AResponse<?> toResponse(String responseJson) {
         JsonObject obj = JsonParser.parseString(responseJson).getAsJsonObject();
-        String jsonrpc = str(obj, "jsonrpc", "2.0");
         Object id = id(obj.get("id"));
         if (obj.has("error") && obj.get("error").isJsonObject()) {
             return new A2AErrorResponse(id, toA2AError(obj.getAsJsonObject("error")));
@@ -86,6 +85,7 @@ public final class A2aResponseAssembler {
                     result != null ? result.toString() : "<absent>");
             event = Task.builder().id("unknown").contextId("unknown").build();
         }
+        String jsonrpc = str(obj, "jsonrpc", "2.0");
         return new SendStreamingMessageResponse(jsonrpc, id, event, null);
     }
 
@@ -153,7 +153,7 @@ public final class A2aResponseAssembler {
             return JsonUtil.fromJson(element.toString(), type);
         } catch (JsonProcessingException e) {
             LOG.warn("Failed to rebuild {} from Rust event: {}", type.getSimpleName(), e.getMessage());
-            return null;
+            throw new IllegalStateException("fromJson() returned no value");
         }
     }
 
@@ -164,7 +164,7 @@ public final class A2aResponseAssembler {
     /** Map the Rust JSON-RPC id (number/string/null) to a plain Java object. */
     private static Object id(JsonElement element) {
         if (element == null || element.isJsonNull()) {
-            return null;
+            throw new IllegalStateException("id() returned no value");
         }
         if (element.isJsonPrimitive()) {
             if (element.getAsJsonPrimitive().isNumber()) {

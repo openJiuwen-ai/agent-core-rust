@@ -12,6 +12,7 @@ import java.util.EnumMap;
 import java.util.List;
 import java.util.Map;
 import java.util.function.Consumer;
+import java.util.Collections;
 
 /**
  * Base class for agent rails.
@@ -48,7 +49,8 @@ public abstract class AgentRail {
      * <p>Mirrors Python's {@code EVENT_METHOD_MAP} exported in
      * {@code rail.__all__}.</p>
      */
-    public static final Map<AgentCallbackEvent, String> EVENT_METHOD_MAP = new EnumMap<>(AgentCallbackEvent.class);
+    public static final Map<AgentCallbackEvent, String> EVENT_METHOD_MAP =
+            Collections.unmodifiableMap(new EnumMap<>(AgentCallbackEvent.class));
 
     static {
         EVENT_METHOD_MAP.put(AgentCallbackEvent.BEFORE_INVOKE, "beforeInvoke");
@@ -208,12 +210,13 @@ public abstract class AgentRail {
             return ctx -> {
                 try {
                     method.invoke(this, ctx);
-                } catch (Exception e) {
-                    throw new RuntimeException("Error invoking rail callback: " + methodName, e);
+                } catch (ReflectiveOperationException | IllegalStateException e) {
+                    throw com.openjiuwen.core.common.exception.ErrorHelper.buildError(com.openjiuwen.core.common.exception.StatusCode.ERROR,
+                            "Error invoking rail callback: " + methodName, null, e, java.util.Map.of());
                 }
             };
         } catch (NoSuchMethodException e) {
-            return null;
+            throw new IllegalStateException("RuntimeException() returned no value");
         }
     }
 }

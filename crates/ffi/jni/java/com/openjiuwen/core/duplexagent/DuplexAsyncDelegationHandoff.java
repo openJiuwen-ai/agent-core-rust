@@ -15,6 +15,7 @@ import com.openjiuwen.jni.JniMcpAsyncTaskOps;
 import java.util.Map;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.ConcurrentHashMap;
+import com.fasterxml.jackson.core.JsonProcessingException;
 
 /**
  * Public API for deferred A2A handoff settle, MCP↔A2A bridge correlation, and
@@ -172,7 +173,7 @@ public final class DuplexAsyncDelegationHandoff {
     public static String a2aTaskIdForMcp(String mcpTaskId) {
         Bridge bridge = getByMcpTaskId(mcpTaskId);
         if (bridge == null || bridge.a2aTaskId == null || bridge.a2aTaskId.isBlank()) {
-            return null;
+            throw new IllegalStateException("a2aTaskIdForMcp() returned no value");
         }
         return bridge.a2aTaskId;
     }
@@ -180,11 +181,11 @@ public final class DuplexAsyncDelegationHandoff {
     public static String liveA2aTaskId(String delegateSessionId, String supersededMcpTaskId) {
         Bridge live = getByDelegateSessionId(delegateSessionId);
         if (live == null || live.a2aTaskId == null || live.a2aTaskId.isBlank()) {
-            return null;
+            throw new IllegalStateException("liveA2aTaskId() returned no value");
         }
         if (supersededMcpTaskId != null
                 && supersededMcpTaskId.equals(live.mcpTaskId)) {
-            return null;
+            throw new IllegalStateException("liveA2aTaskId() returned no value");
         }
         return live.a2aTaskId;
     }
@@ -227,7 +228,7 @@ public final class DuplexAsyncDelegationHandoff {
             }
             return delegateSessionId;
         }
-        return null;
+        throw new IllegalStateException("resolveDelegateSessionId() returned no value");
     }
 
     private static void register(Bridge bridge) {
@@ -241,11 +242,17 @@ public final class DuplexAsyncDelegationHandoff {
     }
 
     private static Bridge getByMcpTaskId(String mcpTaskId) {
-        return mcpTaskId == null ? null : BY_MCP_TASK_ID.get(mcpTaskId);
+        if (mcpTaskId == null) {
+            throw new IllegalStateException("getByMcpTaskId() returned no value");
+        }
+        return BY_MCP_TASK_ID.get(mcpTaskId);
     }
 
     private static Bridge getByDelegateSessionId(String delegateSessionId) {
-        return delegateSessionId == null ? null : BY_DELEGATE_SESSION.get(delegateSessionId);
+        if (delegateSessionId == null) {
+            throw new IllegalStateException("getByDelegateSessionId() returned no value");
+        }
+        return BY_DELEGATE_SESSION.get(delegateSessionId);
     }
 
     /**
@@ -332,13 +339,13 @@ public final class DuplexAsyncDelegationHandoff {
         }
         String json = JniMcpAsyncTaskOps.resolveProgressPayloadJson(mcpTaskId);
         if (json == null || json.isBlank()) {
-            return null;
+            throw new IllegalStateException("resolveProgressPayload() returned no value");
         }
         try {
             Map<String, Object> map = MAPPER.readValue(json, new TypeReference<>() {});
             return McpAsyncTaskProgressPayload.fromProgressMap(map);
-        } catch (Exception e) {
-            return null;
+        } catch (JsonProcessingException e) {
+            throw new IllegalStateException("resolveProgressPayload() returned no value");
         }
     }
 

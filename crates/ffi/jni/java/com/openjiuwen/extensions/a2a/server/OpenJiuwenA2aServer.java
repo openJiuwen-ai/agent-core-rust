@@ -148,22 +148,28 @@ public class OpenJiuwenA2aServer {
     }
 
     /**
+     * 监听三元组：端口 + 可选 host + 可选 contextPath。
+     *
+     * <p>三个 create 工厂原先各自摊开这三个入参，参数表超长；收敛成 record 后每个工厂都降到
+     * 5 个参数以内。
+     */
+    public record Endpoint(int port, String address, String contextPath) {
+    }
+
+    /**
      * Default Spring / demo path: builds a {@link RunnerA2aAgentHandler} for {@code agentId}
      * so callers need not touch {@link A2aAgentHandler}.
      */
     public static OpenJiuwenA2aServer create(
             String agentId,
-            int port,
-            String address,
-            String contextPath,
+            Endpoint endpoint,
             CardSpec cardSpec,
             A2aTaskStore taskStore,
             Iterable<? extends AgentRegistry> registries) {
         if (agentId == null || agentId.isBlank()) {
             throw new IllegalArgumentException("agentId is required");
         }
-        return create(new RunnerA2aAgentHandler(agentId), port, address,
-                contextPath, cardSpec, taskStore, registries);
+        return create(new RunnerA2aAgentHandler(agentId), endpoint, cardSpec, taskStore, registries);
     }
 
     /**
@@ -173,43 +179,38 @@ public class OpenJiuwenA2aServer {
      */
     public static OpenJiuwenA2aServer create(
             A2aAgentHandler handler,
-            int port,
-            String address,
-            String contextPath,
+            Endpoint endpoint,
             CardSpec cardSpec,
             A2aTaskStore taskStore,
             Iterable<? extends AgentRegistry> registries) {
         Consumer<A2aAgentCardBuilder> cardConfigurer =
                 cardSpec == null ? null : cardSpec::applyTo;
-        return create(handler, port, address, contextPath, cardConfigurer,
-                taskStore, registries);
+        return create(handler, endpoint, cardConfigurer, taskStore, registries);
     }
 
     /**
      * Full factory — faithful port of the cockpit {@code create(...,Consumer,
      * ...)}: validate handler → build {@link DeploymentProperties} from
-     * port/address/contextPath → apply {@code cardConfigurer} to a fresh
+     * endpoint → apply {@code cardConfigurer} to a fresh
      * {@link A2aAgentCardBuilder} → assemble via {@link #builder(A2aAgentHandler)}
      * with deploymentProperties/cardBuilder/optional taskStore/optional
      * registries → {@link Builder#build()}.
      */
     public static OpenJiuwenA2aServer create(
             A2aAgentHandler handler,
-            int port,
-            String address,
-            String contextPath,
+            Endpoint endpoint,
             Consumer<A2aAgentCardBuilder> cardConfigurer,
             A2aTaskStore taskStore,
             Iterable<? extends AgentRegistry> registries) {
         if (handler == null) {
             throw new IllegalArgumentException("handler is required");
         }
-        DeploymentProperties.Builder dpBuilder = DeploymentProperties.builder().port(port);
-        if (address != null && !address.isBlank()) {
-            dpBuilder.host(address);
+        DeploymentProperties.Builder dpBuilder = DeploymentProperties.builder().port(endpoint.port());
+        if (endpoint.address() != null && !endpoint.address().isBlank()) {
+            dpBuilder.host(endpoint.address());
         }
-        if (contextPath != null) {
-            dpBuilder.contextPath(contextPath);
+        if (endpoint.contextPath() != null) {
+            dpBuilder.contextPath(endpoint.contextPath());
         }
         DeploymentProperties deploymentProperties = dpBuilder.build();
         A2aAgentCardBuilder cardBuilder = A2aAgentCardBuilder.builder();
@@ -248,7 +249,7 @@ public class OpenJiuwenA2aServer {
         private A2aAgentCardBuilder cardBuilder = A2aAgentCardBuilder.builder();
         private AgentCard agentCard;
         private JsonRpcTransportWrapper jsonRpcTransportWrapper;
-        private Executor executor = Executors.newCachedThreadPool();
+        private Executor executor = Executors.newFixedThreadPool(16);
         private final Set<TransportProperties> supportedTransports = new HashSet<>();
         private final List<AgentRegistry> agentRegistries = new LinkedList<>();
         private AgentRegistryService agentRegistryService;
@@ -331,6 +332,9 @@ public class OpenJiuwenA2aServer {
             } else if (taskStore != null) {
                 LOG.warn("A2aTaskStore {} configured but only RedisA2aTaskStore is sunk to Rust; "
                         + "using InMemoryTaskStore", taskStore.getClass().getSimpleName());
+            }
+            else {
+                // 其余情况不处理
             }
             LOG.info("openJiuwen A2A server assembled with Rust/JNI transport dispatch for agent '{}'", agentId);
             return new OpenJiuwenA2aServer(this);

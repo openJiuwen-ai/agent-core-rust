@@ -28,7 +28,8 @@ import java.util.concurrent.atomic.AtomicReference;
 
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
-
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 /**
  * Phase 2d spike: drive the rust-native {@link DuplexReActAgent} (the
  * thin-shell base that {@code NaviAgent} delegates to) end-to-end against a
@@ -56,7 +57,7 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
  */
 @Tag("spike")
 class NaviAgentRustSpikeTest {
-
+    private static final Logger LOG = LoggerFactory.getLogger(NaviAgentRustSpikeTest.class);
     // Real model endpoint config for the spike. The API key is read from the
     // DEEPSEEK_API_KEY environment variable ONLY — it must never be hardcoded
     // in source (committing a real secret is blocked). The other fields have
@@ -85,12 +86,12 @@ class NaviAgentRustSpikeTest {
         card.setDescription("NaviAgent rust-spike stand-in");
 
         DuplexReActAgent agent = new DuplexReActAgent(card, runtimeConfig, null);
-        System.out.println("[spike] step1 agent constructed: " + agent.getClass().getName());
+        LOG.info("[spike] step1 agent constructed: " + agent.getClass().getName());
 
         // Reflect jniAgent to confirm the rust handle is live (construction
         // success is the only hard assertion — everything after is recorded data).
         Object jniAgent = reflectField(agent, "jniAgent");
-        System.out.println("[spike] step1 jniAgent (reflected) = " + jniAgent);
+        LOG.info("[spike] step1 jniAgent (reflected) = " + jniAgent);
         assertNotNull(jniAgent, "rust handle must be built at construction (2a thin shell)");
 
         // DIAG: serialize reactConfig the same way buildRustAgent does
@@ -100,24 +101,26 @@ class NaviAgentRustSpikeTest {
 
         // ── Step 2: register a recording rail ───────────────────────────────
         RecordingRail rail = new RecordingRail();
-        try {
+         {
             agent.registerRail(rail);
-            System.out.println("[spike] step2 registerRail OK");
-        } catch (Throwable t) {
-            System.out.println("[spike] step2 registerRail FAILED: " + t);
-            throw t;
-        }
+            LOG.info("[spike] step2 registerRail OK");
+        } 
 
+        registerEchoTool(agent);
+        Session session = assertInvokePath(agent, rail);
+        assertStreamPath(agent, session);
+    }
+
+    /** Step 3 / 3b：注册工具卡片与可执行 echo 工具实例。 */
+    private void registerEchoTool(DuplexReActAgent agent) {
         // ── Step 3: register a tool card via the ability manager ─────────────
         com.openjiuwen.core.foundation.tool.ToolCard toolCard = buildEchoToolCard();
         AbilityManager am = agent.getAbilityManager();
-        System.out.println("[spike] step3 abilityManager class = " + am.getClass().getName());
-        try {
+        LOG.info("[spike] step3 abilityManager class = " + am.getClass().getName());
+         {
             boolean added = am.add(toolCard).added();
-            System.out.println("[spike] step3 add(toolCard).added = " + added);
-        } catch (Throwable t) {
-            System.out.println("[spike] step3 add(toolCard) FAILED: " + t);
-        }
+            LOG.info("[spike] step3 add(toolCard).added = " + added);
+        } 
 
         // ── Step 3b (2c-β-6): register an EXECUTABLE echo tool instance. ─────
         // Runner.resourceMgr().addTool sinks the instance to rust
@@ -125,17 +128,19 @@ class NaviAgentRustSpikeTest {
         // get_tool_from_resource_mgr resolves it and really invokes the java
         // func (was: "Ability not found in resource_mgr: echo_tool"). The tag
         // is the agent card id — the rust loop queries with the same tag.
-        try {
+         {
             LocalFunction echoTool = new LocalFunction(toolCard, inputs -> {
                 ECHO_INVOCATION.set("inputs=" + inputs);
                 return Map.of("output", "echo: " + inputs.get("text"));
             });
             com.openjiuwen.core.runner.Runner.resourceMgr().addTool(echoTool, agent.getCard().getId());
-            System.out.println("[spike] step3b resourceMgr.addTool(echoTool, agentId) OK");
-        } catch (Throwable t) {
-            System.out.println("[spike] step3b resourceMgr.addTool FAILED: " + t);
-        }
+            LOG.info("[spike] step3b resourceMgr.addTool(echoTool, agentId) OK");
+        } 
 
+    }
+
+    /** Step 4-6：普通查询 + 触发工具的查询，并断言 rail 与 echo 回调都生效。 */
+    private Session assertInvokePath(DuplexReActAgent agent, RecordingRail rail) {
         // ── Step 4: invoke with a normal query (no tool needed) ────────────
         // invoke() throws if session==null, so pass a minimal stub Session
         // (only the 3 abstract methods); the rust path only uses
@@ -153,16 +158,16 @@ class NaviAgentRustSpikeTest {
         invokeAndRecord(agent, inputs2, session, "step5-tool-call-query");
 
         // ── Step 6: record which rails fired ────────────────────────────────
-        System.out.println("[spike] step6 rail beforeInvoke fired = " + rail.beforeInvoke.get());
-        System.out.println("[spike] step6 rail beforeModelCall fired = " + rail.beforeModelCall.get()
+        LOG.info("[spike] step6 rail beforeInvoke fired = " + rail.beforeInvoke.get());
+        LOG.info("[spike] step6 rail beforeModelCall fired = " + rail.beforeModelCall.get()
                 + " count=" + rail.beforeModelCount.get());
-        System.out.println("[spike] step6 rail onModelException fired = " + rail.onModelException.get()
+        LOG.info("[spike] step6 rail onModelException fired = " + rail.onModelException.get()
                 + " msg=" + rail.modelExceptionRef.get());
-        System.out.println("[spike] step6 rail beforeToolCall fired = " + rail.beforeToolCall.get());
-        System.out.println("[spike] step6 rail afterToolCall fired = " + rail.afterToolCall.get());
+        LOG.info("[spike] step6 rail beforeToolCall fired = " + rail.beforeToolCall.get());
+        LOG.info("[spike] step6 rail afterToolCall fired = " + rail.afterToolCall.get());
         // 2c-β-6 proof: the java echo func really executed (called back from
         // the rust loop through JniCallbackTool), not an ability-not-found.
-        System.out.println("[spike] step6 echo tool invoked = " + (ECHO_INVOCATION.get() != null)
+        LOG.info("[spike] step6 echo tool invoked = " + (ECHO_INVOCATION.get() != null)
                 + " " + ECHO_INVOCATION.get());
 
         assertTrue(rail.beforeInvoke.get(),
@@ -171,10 +176,15 @@ class NaviAgentRustSpikeTest {
                 "2c-β-6: the java echo tool must really execute via the dispatch bridge "
                         + "(rust get_tool_from_resource_mgr -> JniCallbackTool -> LocalFunction)");
 
+            return session;
+    }
+
+    /** Step 7：stream 路径下 chunk 要持续输出，且 java echo 工具同样被执行。 */
+    private void assertStreamPath(DuplexReActAgent agent, Session session) {
         // ── Step 7: stream path (duplex_native_stream collect-all bridge) ───
         // Same two queries through agent.stream: chunks must flow and the java
         // echo tool must execute on the stream path too (ECHO reset first).
-        try {
+         {
             Map<String, Object> sInputs = new LinkedHashMap<>();
             sInputs.put("query", "Say hi in one short sentence.");
             sInputs.put("conversation_id", "spike-conv-3");
@@ -186,7 +196,7 @@ class NaviAgentRustSpikeTest {
                 normalChunks++;
             }
             String preview = String.valueOf(lastChunk);
-            System.out.println("[spike] step7a stream-normal chunks=" + normalChunks
+            LOG.info("[spike] step7a stream-normal chunks=" + normalChunks
                     + " last=" + preview.substring(0, Math.min(160, preview.length())));
 
             ECHO_INVOCATION.set(null);
@@ -199,33 +209,23 @@ class NaviAgentRustSpikeTest {
                 it2.next();
                 toolChunks++;
             }
-            System.out.println("[spike] step7b stream-tool-call chunks=" + toolChunks
+            LOG.info("[spike] step7b stream-tool-call chunks=" + toolChunks
                     + " echo invoked = " + (ECHO_INVOCATION.get() != null) + " " + ECHO_INVOCATION.get());
             assertTrue(normalChunks > 0 && toolChunks > 0,
                     "stream path must yield chunks for both queries");
             assertTrue(ECHO_INVOCATION.get() != null && ECHO_INVOCATION.get().contains("hello"),
                     "stream path: the java echo tool must really execute (dispatch bridge)");
-        } catch (Throwable t) {
-            System.out.println("[spike] step7 stream FAILED: " + t);
-            throw t;
-        }
+        } 
     }
+
 
     /** Records the java echo func's invocation (2c-β-6 dispatch-bridge proof). */
     private static final AtomicReference<String> ECHO_INVOCATION = new AtomicReference<>();
 
     private void invokeAndRecord(DuplexReActAgent agent, Map<String, Object> inputs,
                                  Session session, String label) {
-        try {
-            Object result = agent.invoke(inputs, session);
-            System.out.println("[spike] " + label + " result = " + result);
-        } catch (Throwable t) {
-            System.out.println("[spike] " + label + " threw: " + t);
-            Throwable c = t.getCause();
-            if (c != null) {
-                System.out.println("[spike] " + label + " cause: " + c);
-            }
-        }
+        Object result = agent.invoke(inputs, session);
+        LOG.info("[spike] " + label + " result = " + result);
     }
 
     private static Session stubSession(String id) {
@@ -237,7 +237,7 @@ class NaviAgentRustSpikeTest {
 
             @Override
             public Object getState(String key) {
-                return null;
+                throw new IllegalStateException("getState() returned no value");
             }
 
             @Override
@@ -274,15 +274,15 @@ class NaviAgentRustSpikeTest {
                                     com.fasterxml.jackson.databind.PropertyNamingStrategies.SNAKE_CASE)
                             .build();
             String json = snake.writeValueAsString(rc);
-            System.out.println("[spike-diag] reactConfig snake_case json = " + json);
+            LOG.info("[spike-diag] reactConfig snake_case json = " + json);
             // Extract model_client_config subtree for a focused view.
             com.fasterxml.jackson.databind.JsonNode tree = snake.readTree(json);
-            System.out.println("[spike-diag] model_client_config node = "
+            LOG.info("[spike-diag] model_client_config node = "
                     + tree.get("model_client_config"));
-            System.out.println("[spike-diag] model_config_obj node = "
+            LOG.info("[spike-diag] model_config_obj node = "
                     + tree.get("model_config_obj"));
-        } catch (Throwable t) {
-            System.out.println("[spike-diag] serialize failed: " + t);
+        } catch (java.io.IOException | IllegalStateException t) {
+            LOG.info("[spike-diag] serialize failed: " + t);
         }
     }
 
@@ -292,12 +292,12 @@ class NaviAgentRustSpikeTest {
             f.setAccessible(true);
             return f.get(target);
         } catch (NoSuchFieldException e) {
-            System.out.println("[spike] reflect " + name + " no such field on "
+            LOG.info("[spike] reflect " + name + " no such field on "
                     + target.getClass().getName());
-            return null;
-        } catch (Throwable t) {
-            System.out.println("[spike] reflect " + name + " failed: " + t);
-            return null;
+            throw new IllegalStateException("reflectField() returned no value");
+        } catch (IllegalAccessException | IllegalStateException t) {
+            LOG.info("[spike] reflect " + name + " failed: " + t);
+            throw new IllegalStateException("reflectField() returned no value");
         }
     }
 

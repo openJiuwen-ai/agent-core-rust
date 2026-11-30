@@ -61,7 +61,6 @@ public class AssistantMessage extends BaseMessage {
         this.reasoningContent = reasoningContent;
     }
 
-    // ==================== Constructors ====================
 
     /**
      * Create an assistant message with string content.
@@ -169,7 +168,7 @@ public class AssistantMessage extends BaseMessage {
      */
     public static List<ToolCall> convertOpenAiToolCalls(List<Map<String, Object>> rawToolCalls) {
         if (rawToolCalls == null || rawToolCalls.isEmpty()) {
-            return null;
+            return new ArrayList<>();
         }
         List<ToolCall> result = new ArrayList<>();
         for (Map<String, Object> tc : rawToolCalls) {
@@ -177,19 +176,19 @@ public class AssistantMessage extends BaseMessage {
             Map<String, Object> function = (Map<String, Object>) tc.get("function");
             if (function != null) {
                 result.add(ToolCall.builder()
-                        .id((String) tc.get("id"))
-                        .type((String) tc.getOrDefault("type", "function"))
-                        .name((String) function.getOrDefault("name", ""))
-                        .arguments((String) function.getOrDefault("arguments", ""))
-                        .index(tc.get("index") != null ? ((Number) tc.get("index")).intValue() : 0)
+                        .id(asString(tc.get("id")))
+                        .type(asString(tc.getOrDefault("type", "function")))
+                        .name(asString(function.getOrDefault("name", "")))
+                        .arguments(asString(function.getOrDefault("arguments", "")))
+                        .index(tc.get("index") != null ? toInt(tc.get("index")) : 0)
                         .build());
             } else {
                 result.add(ToolCall.builder()
-                        .id((String) tc.get("id"))
-                        .type((String) tc.getOrDefault("type", "function"))
-                        .name((String) tc.getOrDefault("name", ""))
-                        .arguments((String) tc.getOrDefault("arguments", ""))
-                        .index(tc.get("index") != null ? ((Number) tc.get("index")).intValue() : 0)
+                        .id(asString(tc.get("id")))
+                        .type(asString(tc.getOrDefault("type", "function")))
+                        .name(asString(tc.getOrDefault("name", "")))
+                        .arguments(asString(tc.getOrDefault("arguments", "")))
+                        .index(tc.get("index") != null ? toInt(tc.get("index")) : 0)
                         .build());
             }
         }
@@ -362,5 +361,16 @@ public class AssistantMessage extends BaseMessage {
             return new AssistantMessage(role, content, name, metadata, toolCalls, usageMetadata,
                     finishReason, parserContent, reasoningContent);
         }
+    }
+
+    private static String asString(Object value) {
+        if (!(value instanceof String s)) {
+            throw new IllegalStateException("asString() returned no value");
+        }
+        return s;
+    }
+
+    private static int toInt(Object value) {
+        return value instanceof Number number ? number.intValue() : 0;
     }
 }

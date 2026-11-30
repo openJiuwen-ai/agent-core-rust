@@ -60,8 +60,7 @@ class WorkflowRunnerTest {
         try {
             Runner.resourceMgr().addWorkflow(workflow.getCard(), () -> workflow, null);
 
-            WorkflowOutput output = (WorkflowOutput) Runner.runWorkflow(
-                    "runner-by-id", Map.of(), "runner-session", null);
+            WorkflowOutput output = Runner.runWorkflow("runner-by-id", Map.of(), "runner-session", null) instanceof WorkflowOutput w ? w : null;
 
             assertNotNull(output, "runWorkflow must answer the run's output");
             assertEquals(WorkflowExecutionState.COMPLETED, output.getState());
@@ -76,8 +75,7 @@ class WorkflowRunnerTest {
     void runner_runs_a_workflow_instance_directly() {
         Workflow workflow = echoWorkflow("runner-direct", new AtomicReference<>());
         try {
-            WorkflowOutput output = (WorkflowOutput) Runner.runWorkflow(
-                    workflow, Map.of(), null, null);
+            WorkflowOutput output = Runner.runWorkflow(workflow, Map.of(), null, null) instanceof WorkflowOutput w ? w : null;
 
             assertEquals(WorkflowExecutionState.COMPLETED, output.getState());
             assertNotNull(output.getResult());
@@ -100,8 +98,7 @@ class WorkflowRunnerTest {
             assertNotNull(Runner.resourceMgr().getWorkflow("runner-versioned"));
             assertNotNull(Runner.resourceMgr().getWorkflow("runner-versioned_1.0.0"));
 
-            WorkflowOutput output = (WorkflowOutput) Runner.runWorkflow(
-                    "runner-versioned_1.0.0", Map.of(), null, null);
+            WorkflowOutput output = Runner.runWorkflow("runner-versioned_1.0.0", Map.of(), null, null) instanceof WorkflowOutput w ? w : null;
             assertEquals(WorkflowExecutionState.COMPLETED, output.getState());
         } finally {
             workflow.close();
@@ -130,8 +127,7 @@ class WorkflowRunnerTest {
         try {
             AgentSessionApi agentSession = AgentSessionApi.create("agent-session-7", null, null);
 
-            WorkflowOutput output = (WorkflowOutput) Runner.runWorkflow(
-                    workflow, Map.of(), agentSession, null);
+            WorkflowOutput output = Runner.runWorkflow(workflow, Map.of(), agentSession, null) instanceof WorkflowOutput w ? w : null;
 
             assertEquals(WorkflowExecutionState.COMPLETED, output.getState());
             assertEquals("agent-session-7", seenSession.get(),

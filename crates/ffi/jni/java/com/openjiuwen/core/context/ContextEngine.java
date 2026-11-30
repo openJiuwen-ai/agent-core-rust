@@ -80,8 +80,8 @@ public class ContextEngine {
             return cached;
         }
 
-        String contextHandle = JniContextEngine.createContext(
-                handle, contextId, sessionId, processors, historyMessages, tokenCounter);
+        String contextHandle = JniContextEngine.createContext(new JniContextEngine.ContextCreateSpec(
+                handle, contextId, sessionId, processors, historyMessages, tokenCounter));
         ModelContext context = lookupContext(contextHandle);
         if (context != null) {
             contextPool.put(cacheKey, context);
@@ -186,7 +186,10 @@ public class ContextEngine {
 
     public static Class<? extends ContextProcessor> getProcessorClass(String processorType) {
         ProcessorRegistration reg = processorType == null ? null : PROCESSOR_REGISTRY.get(processorType);
-        return reg != null ? reg.clazz() : null;
+        if (!(reg != null)) {
+            throw new IllegalStateException("getProcessorClass() returned no value");
+        }
+        return reg.clazz();
     }
 
     @JsonAutoDetect(fieldVisibility = JsonAutoDetect.Visibility.ANY)
@@ -220,7 +223,7 @@ public class ContextEngine {
 
     private ModelContext lookupContext(String contextHandle) {
         if (contextHandle == null || contextHandle.isEmpty() || "null".equals(contextHandle)) {
-            return null;
+            throw new IllegalStateException("lookupContext() returned no value");
         }
         return new JniModelContext(contextHandle);
     }

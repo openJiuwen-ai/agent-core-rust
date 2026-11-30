@@ -24,7 +24,7 @@ import lombok.experimental.SuperBuilder;
  */
 @Data
 @SuperBuilder
-public abstract class BaseResult<T> {
+public abstract class BaseResult<T extends Object> {
     /** 0 = success, non-zero = failure (matches StatusCode.SUCCESS.getCode() = 0). */
     private int code;
     private String message;

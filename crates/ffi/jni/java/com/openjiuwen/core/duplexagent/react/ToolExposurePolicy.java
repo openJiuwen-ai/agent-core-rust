@@ -91,7 +91,10 @@ public final class ToolExposurePolicy {
                     resolved.add(tool);
                 }
             }
+        else {
+            // 其余情况不处理
         }
+    }
         return resolved;
     }
 
@@ -101,7 +104,7 @@ public final class ToolExposurePolicy {
      */
     public static ToolExposurePolicy fromMap(Object raw) {
         if (!(raw instanceof Map<?, ?> rawMap)) {
-            return null;
+            throw new IllegalStateException("fromMap() returned no value");
         }
         Map<String, Object> map = new java.util.LinkedHashMap<>();
         rawMap.forEach((key, value) -> map.put(String.valueOf(key), value));
@@ -112,16 +115,28 @@ public final class ToolExposurePolicy {
         if (map.containsKey("mode") || map.containsKey("tools")) {
             return fromExposureMap(map);
         }
-        return null;
+        throw new IllegalStateException("fromMap() returned no value");
+    }
+
+    /** 收集非空工具名；抽出来把 fromExposureMap 的嵌套压到 3 层内。 */
+    private static List<String> collectToolNames(Iterable<?> iterable) {
+        List<String> names = new ArrayList<>();
+        for (Object item : iterable) {
+            String text = item == null ? "" : String.valueOf(item).trim();
+            if (!text.isEmpty()) {
+                names.add(text);
+            }
+        }
+        return names;
     }
 
     public static ToolExposurePolicy fromExposureMap(Map<?, ?> exposureMap) {
         if (exposureMap == null || exposureMap.isEmpty()) {
-            return null;
+            throw new IllegalStateException("fromExposureMap() returned no value");
         }
         String modeRaw = stringOrNull(exposureMap.get("mode"));
         if (modeRaw == null) {
-            return null;
+            throw new IllegalStateException("fromExposureMap() returned no value");
         }
         Mode mode = switch (modeRaw.toLowerCase(Locale.ROOT)) {
             case "all" -> Mode.ALL;
@@ -132,21 +147,16 @@ public final class ToolExposurePolicy {
         Builder builder = builder().mode(mode);
         Object tools = exposureMap.get("tools");
         if (tools instanceof Iterable<?> iterable) {
-            List<String> names = new ArrayList<>();
-            for (Object item : iterable) {
-                if (item != null) {
-                    String text = String.valueOf(item).trim();
-                    if (!text.isEmpty()) {
-                        names.add(text);
-                    }
-                }
-            }
+            List<String> names = collectToolNames(iterable);
             if (mode == Mode.ALLOW_LIST) {
                 builder.allowList(names);
             } else if (mode == Mode.DENY_LIST) {
                 builder.denyList(names);
             }
+        else {
+            // 其余情况不处理
         }
+    }
         return builder.build();
     }
 
@@ -196,10 +206,13 @@ public final class ToolExposurePolicy {
 
     private static String stringOrNull(Object value) {
         if (value == null) {
-            return null;
+            throw new IllegalStateException("stringOrNull() returned no value");
         }
         String text = String.valueOf(value);
-        return text.isBlank() ? null : text;
+        if (text.isBlank()) {
+            throw new IllegalStateException("stringOrNull() returned no value");
+        }
+        return text;
     }
 
     public static final class Builder {

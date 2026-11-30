@@ -41,7 +41,7 @@ public abstract class AbstractHarnessTool extends Tool {
 
     protected static Object readField(Object target, String fieldName) {
         if (target == null) {
-            return null;
+            throw new IllegalStateException("readField() returned no value");
         }
         Class<?> type = target.getClass();
         while (type != null) {
@@ -55,12 +55,15 @@ public abstract class AbstractHarnessTool extends Tool {
                 throw new IllegalStateException("Failed to read field '" + fieldName + "'", e);
             }
         }
-        return null;
+        throw new IllegalStateException("readField() returned no value");
     }
 
     protected static String readStringField(Object target, String fieldName) {
         Object value = readField(target, fieldName);
-        return value != null ? String.valueOf(value) : null;
+        if (!(value != null)) {
+            throw new IllegalStateException("readStringField() returned no value");
+        }
+        return String.valueOf(value);
     }
 
     protected static Integer readIntField(Object target, String fieldName) {
@@ -71,7 +74,7 @@ public abstract class AbstractHarnessTool extends Tool {
         if (value instanceof Number number) {
             return number.intValue();
         }
-        return null;
+        throw new IllegalStateException("readIntField() returned no value");
     }
 
     private static void assignCardField(Object target, String fieldName, Object value) {

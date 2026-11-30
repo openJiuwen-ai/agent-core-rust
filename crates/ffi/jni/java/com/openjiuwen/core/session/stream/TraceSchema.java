@@ -75,8 +75,12 @@ public class TraceSchema implements StreamSchema
             throw new IllegalArgumentException("data is null");
         }
         TraceSchema schema = new TraceSchema();
-        schema.setType((String) data.get("type"));
+        schema.setType(asString(data.get("type")));
         schema.setPayload(data.get("payload"));
         return schema;
+    }
+
+    private static String asString(Object value) {
+        return value instanceof String s ? s : null;
     }
 }

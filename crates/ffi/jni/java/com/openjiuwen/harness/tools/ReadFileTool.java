@@ -29,7 +29,7 @@ public class ReadFileTool extends AbstractHarnessTool {
         if (path.isBlank()) {
             return new ToolOutput(false, null, "path cannot be empty");
         }
-        var result = sysOperation.fs().readFile(path, "text", null, null, null, "UTF-8", 0, Map.of());
+        var result = sysOperation.fs().readFile(new com.openjiuwen.core.sysop.BaseFsOperation.ReadFileSpec(path, "text", null, null, null, "UTF-8", 0, Map.of()));
         Integer code = readIntField(result, "code");
         Object payload = readField(result, "data");
         if (code == null || code != StatusCode.SUCCESS.getCode() || payload == null) {
@@ -49,13 +49,8 @@ public class ReadFileTool extends AbstractHarnessTool {
         return value == null ? "" : String.valueOf(value);
     }
 
-    private static String firstNonBlank(Object... values) {
-        for (Object value : values) {
-            String text = stringValue(value);
-            if (!text.isBlank()) {
-                return text;
-            }
-        }
-        return "";
+    private static String firstNonBlank(Object first, Object second) {
+        String firstText = stringValue(first);
+        return firstText.isBlank() ? stringValue(second) : firstText;
     }
 }

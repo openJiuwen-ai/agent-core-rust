@@ -4,7 +4,8 @@ import com.openjiuwen.core.foundation.llm.schema.BaseMessage;
 import com.openjiuwen.extensions.store.kv.RedisStore;
 
 import java.util.List;
-
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 /**
  * Phase 3d-5 runtime smoke for the Rust context-engine + KV-store sink.
  *
@@ -30,17 +31,17 @@ import java.util.List;
  * </pre>
  */
 public class ContextEngineRedisSmoke {
-
+    private static final Logger LOG = LoggerFactory.getLogger(ContextEngineRedisSmoke.class);
     public static void main(String[] args) throws Exception {
         int failures = 0;
         failures += contextEngineRoundTrip();
         failures += redisStoreRoundTrip();
 
         if (failures == 0) {
-            System.out.println("SMOKE PASS: ContextEngine + RedisStore round-trips OK");
+            LOG.info("SMOKE PASS: ContextEngine + RedisStore round-trips OK");
         } else {
-            System.out.println("SMOKE FAIL: " + failures + " check(s) failed");
-            System.exit(1);
+            LOG.info("SMOKE FAIL: " + failures + " check(s) failed");
+            throw new IllegalStateException("SMOKE FAIL: " + failures + " check(s) failed");
         }
     }
 
@@ -49,91 +50,97 @@ public class ContextEngineRedisSmoke {
         ContextEngine engine = new ContextEngine();
         ModelContext ctx = engine.createContext("ctx-1", null);
         if (ctx == null) {
-            System.out.println("  [FAIL] createContext returned null");
+            LOG.info("  [FAIL] createContext returned null");
             return 1;
         }
-        System.out.println("  [ok] createContext -> " + ctx.getClass().getSimpleName());
+        LOG.info("  [ok] createContext -> " + ctx.getClass().getSimpleName());
 
         // getContext retrieves the same (pooled) context.
         ModelContext ctx2 = engine.getContext("ctx-1", "default_session_id");
         if (ctx2 == null) {
-            System.out.println("  [FAIL] getContext returned null");
+            LOG.info("  [FAIL] getContext returned null");
             fails++;
         } else {
-            System.out.println("  [ok] getContext retrieved pooled context");
+            LOG.info("  [ok] getContext retrieved pooled context");
         }
 
-        // JniModelContext read accessors -> Rust.
-        if (!"default_session_id".equals(ctx.sessionId())) {
-            System.out.println("  [FAIL] sessionId=" + ctx.sessionId());
-            fails++;
-        }
-        if (!"ctx-1".equals(ctx.contextId())) {
-            System.out.println("  [FAIL] contextId=" + ctx.contextId());
-            fails++;
-        }
-        if (ctx.size() != 0) {
-            System.out.println("  [FAIL] initial size=" + ctx.size());
-            fails++;
-        }
-        System.out.println("  [ok] reads: sessionId=" + ctx.sessionId()
-                + " contextId=" + ctx.contextId() + " size=" + ctx.size());
-
-        // addMessages + getMessages round-trip through Rust.
-        List<BaseMessage> added = ctx.addMessages(List.of(
-                new BaseMessage("user", "hello"),
-                new BaseMessage("assistant", "hi there")));
-        if (ctx.size() != 2) {
-            System.out.println("  [FAIL] size after add=" + ctx.size());
-            fails++;
-        }
-        List<BaseMessage> msgs = ctx.getMessages();
-        if (msgs.size() != 2 || !"hello".equals(msgs.get(0).getContent().toString())) {
-            System.out.println("  [FAIL] getMessages=" + msgs);
-            fails++;
-        } else {
-            System.out.println("  [ok] addMessages/getMessages round-trip (" + msgs.size() + " msgs)");
-        }
+        fails += checkReadsAndMessages(ctx);
 
         // popMessages removes from the front.
         List<BaseMessage> popped = ctx.popMessages(1, true);
         if (popped.size() != 1 || ctx.size() != 1) {
-            System.out.println("  [FAIL] pop returned " + popped.size() + ", size now " + ctx.size());
+            LOG.info("  [FAIL] pop returned " + popped.size() + ", size now " + ctx.size());
             fails++;
         } else {
-            System.out.println("  [ok] popMessages -> " + popped.size() + ", size now " + ctx.size());
+            LOG.info("  [ok] popMessages -> " + popped.size() + ", size now " + ctx.size());
         }
 
         return fails;
     }
 
+    /** 校验 read accessor 与 addMessages/getMessages 往返，返回失败计数。 */
+    private static int checkReadsAndMessages(ModelContext ctx) {
+        int fails = 0;
+        if (!"default_session_id".equals(ctx.sessionId())) {
+            LOG.info("  [FAIL] sessionId=" + ctx.sessionId());
+            fails++;
+        }
+        if (!"ctx-1".equals(ctx.contextId())) {
+            LOG.info("  [FAIL] contextId=" + ctx.contextId());
+            fails++;
+        }
+        if (ctx.size() != 0) {
+            LOG.info("  [FAIL] initial size=" + ctx.size());
+            fails++;
+        }
+        LOG.info("  [ok] reads: sessionId=" + ctx.sessionId()
+                + " contextId=" + ctx.contextId() + " size=" + ctx.size());
+
+        ctx.addMessages(List.of(
+                new BaseMessage("user", "hello"),
+                new BaseMessage("assistant", "hi there")));
+        if (ctx.size() != 2) {
+            LOG.info("  [FAIL] size after add=" + ctx.size());
+            fails++;
+        }
+        List<BaseMessage> msgs = ctx.getMessages();
+        if (msgs.size() != 2 || !"hello".equals(msgs.get(0).getContent().toString())) {
+            LOG.info("  [FAIL] getMessages=" + msgs);
+            fails++;
+        } else {
+            LOG.info("  [ok] addMessages/getMessages round-trip (" + msgs.size() + " msgs)");
+        }
+        return fails;
+    }
+
+
     private static int redisStoreRoundTrip() {
         int fails = 0;
         RedisStore store = new RedisStore(new Object());
-        System.out.println("  [ok] RedisStore constructed (handle allocated)");
+        LOG.info("  [ok] RedisStore constructed (handle allocated)");
 
         store.set("k", "v");
         Object got = store.get("k");
         if (!"v".equals(got)) {
-            System.out.println("  [FAIL] get returned " + got);
+            LOG.info("  [FAIL] get returned " + got);
             fails++;
         } else {
-            System.out.println("  [ok] set/get round-trip: " + got);
+            LOG.info("  [ok] set/get round-trip: " + got);
         }
 
         if (!store.exists("k")) {
-            System.out.println("  [FAIL] exists(k) false after set");
+            LOG.info("  [FAIL] exists(k) false after set");
             fails++;
         } else {
-            System.out.println("  [ok] exists(k)=true");
+            LOG.info("  [ok] exists(k)=true");
         }
 
         store.delete("k");
         if (store.get("k") != null) {
-            System.out.println("  [FAIL] get(k) non-null after delete");
+            LOG.info("  [FAIL] get(k) non-null after delete");
             fails++;
         } else {
-            System.out.println("  [ok] delete -> get returns null");
+            LOG.info("  [ok] delete -> get returns null");
         }
 
         return fails;

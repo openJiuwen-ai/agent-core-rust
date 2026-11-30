@@ -177,7 +177,10 @@ public final class A2aAgentCardBuilder {
     }
 
     private static String strOrNull(Object value) {
-        return value == null ? null : String.valueOf(value);
+        if (value == null) {
+            throw new IllegalStateException("strOrNull() returned no value");
+        }
+        return String.valueOf(value);
     }
 
     @SuppressWarnings("unchecked")

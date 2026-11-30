@@ -4,6 +4,7 @@
 
 package com.openjiuwen.extensions.a2a.server.registry;
 
+import com.openjiuwen.core.common.exception.ExceptionBoundary;
 import com.openjiuwen.extensions.a2a.server.transport.TransportProperties;
 import org.a2aproject.sdk.spec.AgentCard;
 import org.slf4j.Logger;
@@ -46,18 +47,21 @@ final class AgentRegistryDispatcher {
                 "Auto register agent {} into registry {}.",
                 registration.agentName(),
                 registryName);
-        try {
-            registry.register(registration.agentCard(), registration.transports());
+        // 单个注册中心失败不能中断其余注册中心的注册，失败原因在这里记录并继续。
+        Throwable failure = ExceptionBoundary.attemptRun(
+                "a2a.registry.register",
+                () -> registry.register(registration.agentCard(), registration.transports()));
+        if (failure == null) {
             LOGGER.info(
                     "Auto register agent {} into registry {} successfully.",
                     registration.agentName(),
                     registryName);
-        } catch (Exception e) {
+        } else {
             LOGGER.error(
                     "Auto register agent {} into registry {} failed.",
                     registration.agentName(),
                     registryName,
-                    e);
+                    failure);
         }
     }
 

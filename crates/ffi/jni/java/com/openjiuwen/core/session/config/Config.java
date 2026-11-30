@@ -247,8 +247,7 @@ public class Config {
          * Auto-generated for codecheck compliance.
          */
         public MetadataLike(String name, String event) {
-            this.name = name;
-            this.event = event;
+            this(null, name, event);
         }
 
         /**

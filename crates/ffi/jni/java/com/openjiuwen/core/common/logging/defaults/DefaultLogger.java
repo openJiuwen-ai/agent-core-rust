@@ -9,6 +9,7 @@ import com.openjiuwen.core.common.logging.LoggerProtocol;
 import java.util.Map;
 import java.util.logging.Level;
 import java.util.logging.Logger;
+import java.util.Locale;
 
 /**
  * Default logger implementation backed by {@link java.util.logging} (JDK only).
@@ -48,7 +49,7 @@ public class DefaultLogger implements LoggerProtocol {
         if (name == null) {
             return Level.INFO;
         }
-        return switch (name.toUpperCase()) {
+        return switch (name.toUpperCase(Locale.ROOT)) {
             case "DEBUG", "FINE" -> Level.FINE;
             case "WARNING", "WARN" -> Level.WARNING;
             case "ERROR", "SEVERE", "CRITICAL" -> Level.SEVERE;
@@ -69,7 +70,7 @@ public class DefaultLogger implements LoggerProtocol {
         return Level.FINE;
     }
 
-    private static String format(String msg, Object... args) {
+    private static String format(String msg, Object[] args) {
         if (msg == null) {
             return "";
         }
@@ -97,38 +98,18 @@ public class DefaultLogger implements LoggerProtocol {
     }
 
     @Override
-    public void debug(String msg, Object... args) {
-        jul.log(Level.FINE, format(msg, args));
+    public void log(int level, String msg, Object[] args) {
+        jul.log(toJulLevel(level), format(msg, args));
     }
 
     @Override
-    public void info(String msg, Object... args) {
-        jul.log(Level.INFO, format(msg, args));
-    }
-
-    @Override
-    public void warning(String msg, Object... args) {
-        jul.log(Level.WARNING, format(msg, args));
-    }
-
-    @Override
-    public void error(String msg, Object... args) {
-        jul.log(Level.SEVERE, format(msg, args));
-    }
-
-    @Override
-    public void critical(String msg, Object... args) {
+    public void critical(String msg, Object[] args) {
         jul.log(Level.SEVERE, "[CRITICAL] " + format(msg, args));
     }
 
     @Override
-    public void exception(String msg, Throwable t, Object... args) {
+    public void exception(String msg, Throwable t, Object[] args) {
         jul.log(Level.SEVERE, format(msg, args), t);
-    }
-
-    @Override
-    public void log(int level, String msg, Object... args) {
-        jul.log(toJulLevel(level), format(msg, args));
     }
 
     @Override

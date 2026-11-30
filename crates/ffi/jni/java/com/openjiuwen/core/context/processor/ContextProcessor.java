@@ -153,113 +153,88 @@ public abstract class ContextProcessor {
   // Offload helpers
   // ------------------------------------------------------------------
 
-  /**
-   * Offload messages to in-memory storage and return a replacement marker message.
-   *
-   * @param role the role of the replacement message
-   * @param content base content (offload marker will be appended)
-   * @param messages messages to store
-   * @param context the model context (must support offloading)
-   * @param offloadHandle unique handle; auto-generated if null
-   * @param offloadType storage type, defaults to "in_memory"
-   * @param extraFields additional fields from the original message to preserve
-   * @return replacement message with offload marker, or null
-   */
-  protected BaseMessage offloadMessages(
-      String role,
-      String content,
-      List<BaseMessage> messages,
-      ModelContext context,
-      String offloadHandle,
-      String offloadType,
-      Map<String, Object> extraFields) {
-    return offloadMessages(
-        role, content, messages, context, offloadHandle, offloadType, null, extraFields);
+  /** 一次 offload 的上下文入参。 */
+  protected record OffloadRequest(String role, String content, List<BaseMessage> messages,
+      ModelContext context) {
   }
 
-  /** Auto-generated for codecheck compliance. */
-  protected BaseMessage offloadMessages(
-      String role,
-      String content,
-      List<BaseMessage> messages,
-      ModelContext context,
-      String offloadHandle,
-      String offloadType,
-      String offloadPath,
-      Map<String, Object> extraFields) {
-    if (messages == null || messages.isEmpty()) {
-      return null;
+  /** offload 目标：句柄 / 类型 / 路径；字段为 null 时取默认值。 */
+  protected record OffloadTarget(String handle, String type, String path) {
+    static OffloadTarget defaults() {
+      return new OffloadTarget(null, null, null);
     }
-    if (offloadHandle == null || offloadHandle.isEmpty()) {
-      offloadHandle = UUID.randomUUID().toString().replace("-", "");
-    }
-    if (offloadType == null || offloadType.isEmpty()) {
-      offloadType = "in_memory";
-    }
+  }
 
-    if ("in_memory".equals(offloadType)) {
-      return offloadMessagesToMemory(role, content, messages, context, offloadHandle, extraFields);
+  /** 便捷入口：内存存储 + 自动句柄 + 无额外字段。 */
+  protected BaseMessage offloadMessages(String role, String content, List<BaseMessage> messages,
+      ModelContext context) {
+    return offloadMessages(new OffloadRequest(role, content, messages, context),
+        OffloadTarget.defaults(), Map.of());
+  }
+
+  /**
+   * offload 核心实现。
+   *
+   * @param request     角色 / 内容 / 消息 / 上下文
+   * @param target      句柄、存储类型与目标路径
+   * @param extraFields 需要从原消息保留的附加字段
+   * @return 带 offload 标记的替换消息
+   */
+  protected BaseMessage offloadMessages(OffloadRequest request, OffloadTarget target,
+      Map<String, Object> extraFields) {
+    List<BaseMessage> messages = request.messages();
+    if (messages == null || messages.isEmpty()) {
+      throw new IllegalStateException("messages must not be empty");
     }
-    if ("filesystem".equals(offloadType)) {
+    String handle =
+        target.handle() == null || target.handle().isEmpty()
+            ? UUID.randomUUID().toString().replace("-", "")
+            : target.handle();
+    String type = target.type() == null || target.type().isEmpty() ? "in_memory" : target.type();
+
+    if ("in_memory".equals(type)) {
+      return offloadMessagesToMemory(request, handle, extraFields);
+    }
+    if ("filesystem".equals(type)) {
+      ModelContext context = request.context();
       String sessionId = context != null ? context.sessionId() : "default_session_id";
       String workspaceDir = context != null ? context.workspaceDir() : "";
+      String path = target.path();
       String effectivePath =
-          offloadPath != null && !offloadPath.isBlank()
-              ? offloadPath
-              : generateOffloadPath(workspaceDir, sessionId, offloadHandle);
+          path != null && !path.isBlank()
+              ? path
+              : generateOffloadPath(workspaceDir, sessionId, handle);
       boolean isWriteSuccess =
           writeOffloadToFile(
               sessionId,
-              offloadHandle,
+              handle,
               effectivePath,
               messages,
               context != null ? context.sysOperation() : null);
       if (!isWriteSuccess) {
-        return offloadMessagesToMemory(
-            role, content, messages, context, offloadHandle, extraFields);
+        return offloadMessagesToMemory(request, handle, extraFields);
       }
-      return offloadMessagesToFilesystem(role, content, offloadHandle, effectivePath, extraFields);
+      return offloadMessagesToFilesystem(
+          request.role(), request.content(), handle, effectivePath, extraFields);
     }
-    return null;
+    throw new IllegalStateException("unsupported offload type: " + type);
   }
 
-  /** Overloaded convenience method without extra fields. */
-  protected BaseMessage offloadMessages(
-      String role,
-      String content,
-      List<BaseMessage> messages,
-      ModelContext context,
-      String offloadHandle,
-      String offloadType) {
-    return offloadMessages(role, content, messages, context, offloadHandle, offloadType, null);
-  }
-
-  /** Overloaded convenience method with defaults. */
-  protected BaseMessage offloadMessages(
-      String role, String content, List<BaseMessage> messages, ModelContext context) {
-    return offloadMessages(role, content, messages, context, null, "in_memory", null);
-  }
-
-  private static BaseMessage offloadMessagesToMemory(
-      String role,
-      String content,
-      List<BaseMessage> messages,
-      ModelContext context,
-      String offloadHandle,
+  /** 内存 offload：把消息挂到上下文并返回带标记的替换消息。 */
+  private static BaseMessage offloadMessagesToMemory(OffloadRequest request, String offloadHandle,
       Map<String, Object> extraFields) {
-
     String markedContent =
-        content + String.format(OFFLOAD_MESSAGE_HANDLE, offloadHandle, "in_memory");
-
+        request.content() + String.format(OFFLOAD_MESSAGE_HANDLE, offloadHandle, "in_memory");
+    ModelContext context = request.context();
     if (context instanceof OffloadCapableContext offloadCapable) {
-      offloadCapable.offloadMessages(offloadHandle, messages);
-      BaseMessage offloadMsg =
-          OffloadMessages.createOffloadMessage(
-              role, markedContent, offloadHandle, "in_memory", extraFields);
-      return offloadMsg;
+      offloadCapable.offloadMessages(offloadHandle, request.messages());
+      return OffloadMessages.createOffloadMessage(
+          request.role(), markedContent, offloadHandle, "in_memory", extraFields);
     }
-    return null;
+    throw new IllegalStateException("context does not support offloading: " + context);
   }
+
+
 
   private static BaseMessage offloadMessagesToFilesystem(
       String role,
@@ -310,8 +285,8 @@ public abstract class ContextProcessor {
       WriteFileResult result =
           sysOperation
               .fs()
-              .writeFile(
-                  offloadPath, contentJson, "text", false, false, true, "644", "utf-8", null);
+              .writeFile(new com.openjiuwen.core.sysop.BaseFsOperation.WriteFileSpec(
+                  offloadPath, contentJson, "text", false, false, true, "644", "utf-8", null));
       return result.getCode() == 0;
     } catch (IOException e) {
       return false;

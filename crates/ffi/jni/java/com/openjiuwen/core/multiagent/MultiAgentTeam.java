@@ -162,7 +162,7 @@ public final class MultiAgentTeam implements AutoCloseable {
             return root;
         } catch (MultiAgentException error) {
             throw error;
-        } catch (Exception error) {
+        } catch (com.fasterxml.jackson.core.JsonProcessingException error) {
             throw new MultiAgentException(120601, "",
                     "invalid multi-agent response: " + json);
         }

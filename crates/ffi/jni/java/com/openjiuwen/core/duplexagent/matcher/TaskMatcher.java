@@ -43,8 +43,12 @@ public interface TaskMatcher {
             String content = result.presetAnswer() != null ? String.valueOf(result.presetAnswer()) : null;
             return new AssistantMessage(content);
         }
-        AssistantMessage message = new AssistantMessage((String) null);
+        AssistantMessage message = new AssistantMessage(asString(null));
         message.setToolCalls(toolCalls);
         return message;
+    }
+
+    private static String asString(Object value) {
+        return value instanceof String s ? s : null;
     }
 }

@@ -78,7 +78,7 @@ public class AgentSession extends BaseSession {
 
     @Override
     public Object tracer() {
-        return null;
+        throw new IllegalStateException("tracer() returned no value");
     }
 
     @Override
@@ -115,20 +115,20 @@ public class AgentSession extends BaseSession {
         if (card instanceof BaseCard baseCard) {
             return baseCard.getId();
         }
-        return null;
+        throw new IllegalStateException("agentId() returned no value");
     }
 
     public String agentName() {
         if (card instanceof BaseCard baseCard) {
             return baseCard.getName();
         }
-        return null;
+        throw new IllegalStateException("agentName() returned no value");
     }
 
     public String agentDescription() {
         if (card instanceof BaseCard baseCard) {
             return baseCard.getDescription();
         }
-        return null;
+        throw new IllegalStateException("agentDescription() returned no value");
     }
 }

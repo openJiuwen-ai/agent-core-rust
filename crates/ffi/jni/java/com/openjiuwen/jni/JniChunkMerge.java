@@ -2,6 +2,7 @@ package com.openjiuwen.jni;
 
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.openjiuwen.core.foundation.llm.schema.AssistantMessageChunk;
+import com.fasterxml.jackson.core.JsonProcessingException;
 
 /**
  * JNI bridge for streaming assistant-message-chunk merging.
@@ -64,8 +65,9 @@ public final class JniChunkMerge {
                 return left;
             }
             return MAPPER.readValue(resultJson, AssistantMessageChunk.class);
-        } catch (Throwable t) {
-            throw new RuntimeException("JniChunkMerge.mergeChunks failed: " + t.getMessage(), t);
+        } catch (JsonProcessingException t) {
+            throw com.openjiuwen.core.common.exception.ErrorHelper.buildError(com.openjiuwen.core.common.exception.StatusCode.ERROR,
+                    "JniChunkMerge.mergeChunks failed: " + t.getMessage(), null, t, java.util.Map.of());
         }
     }
 }

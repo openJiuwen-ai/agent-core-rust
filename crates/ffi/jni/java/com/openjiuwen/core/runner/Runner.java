@@ -6,18 +6,17 @@ package com.openjiuwen.core.runner;
 
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.openjiuwen.core.common.exception.ErrorHelper;
+import com.openjiuwen.core.common.exception.ExceptionBoundary;
 import com.openjiuwen.core.common.exception.StatusCode;
 import com.openjiuwen.core.common.reactive.ReactiveAdapters;
 import com.openjiuwen.core.context.ModelContext;
 import com.openjiuwen.core.runner.resourcemanager.ResourceMgr;
-import com.openjiuwen.core.runner.base.Result;
 import com.openjiuwen.core.session.AgentSessionApi;
 import com.openjiuwen.core.session.BaseSession;
 import com.openjiuwen.core.session.Session;
 import com.openjiuwen.core.session.WorkflowSessionApi;
 import com.openjiuwen.core.session.stream.StreamMode;
 import com.openjiuwen.core.singleagent.BaseAgent;
-import com.openjiuwen.core.singleagent.schema.AgentCard;
 import com.openjiuwen.core.workflow.Workflow;
 import com.openjiuwen.core.workflow.WorkflowChunk;
 import com.openjiuwen.jni.JniControllerAgent;
@@ -32,8 +31,9 @@ import java.util.Collections;
 import java.util.Iterator;
 import java.util.List;
 import java.util.Map;
-import java.util.function.Supplier;
-
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
+import com.fasterxml.jackson.core.JsonProcessingException;
 /**
  * Runner singleton class that provides access to the global resource manager
  * and runs agents.
@@ -51,7 +51,7 @@ import java.util.function.Supplier;
  * rule: Rust implements behavior, Java only delegates).
  */
 public final class Runner {
-
+    private static final Logger LOG = LoggerFactory.getLogger(Runner.class);
     private static final ResourceMgr RESOURCE_MGR = new ResourceMgr();
 
     /** Jackson mapper for inputs serialization + result parsing. */
@@ -70,7 +70,6 @@ public final class Runner {
         return RESOURCE_MGR;
     }
 
-    // ========== Lifecycle ==========
 
     /**
      * Start the runner (initialize global resources).
@@ -161,32 +160,38 @@ public final class Runner {
                 inputsMap.put("query", inputs);
             }
         }
-        try {
+        return ExceptionBoundary.recover("a2aRemoteAgent.invoke", t -> {
+            throw com.openjiuwen.core.common.exception.ErrorHelper.buildError(
+                    com.openjiuwen.core.common.exception.StatusCode.ERROR,
+                    "A2A remote agent invoke failed (" + remote.getAgentId() + "): " + failureDetail(t),
+                    null, t, java.util.Map.of());
+        }, () -> {
             // Streaming path: mid-flight onEvent / JniRemoteToolColumn while poll runs.
             if (remote.isStreamingEnabled()) {
                 return remote.invokeStreaming(inputsMap, null);
             }
             return remote.invoke(inputsMap, null);
-        } catch (Exception e) {
-            // BaseError / nested causes often have a null getMessage(); walk the
-            // cause chain so the tool result carries a usable reason.
-            String detail = e.getMessage();
-            if (detail == null || detail.isBlank() || "null".equals(detail)) {
-                Throwable c = e.getCause();
-                while (c != null && (detail == null || detail.isBlank() || "null".equals(detail))) {
-                    detail = c.getMessage();
-                    if (detail == null || detail.isBlank()) {
-                        detail = c.toString();
-                    }
-                    c = c.getCause();
-                }
-            }
+        });
+    }
+
+    /**
+     * 取异常链里第一个可用描述。{@code BaseError} 与嵌套 cause 的 {@code getMessage()} 常为
+     * null，因此沿着 cause 链向下找，保证工具结果里有可读原因。
+     */
+    private static String failureDetail(Throwable failure) {
+        String detail = failure.getMessage();
+        Throwable cause = failure.getCause();
+        while (cause != null && (detail == null || detail.isBlank() || "null".equals(detail))) {
+            detail = cause.getMessage();
             if (detail == null || detail.isBlank()) {
-                detail = e.toString();
+                detail = cause.toString();
             }
-            throw new RuntimeException(
-                    "A2A remote agent invoke failed (" + remote.getAgentId() + "): " + detail, e);
+            cause = cause.getCause();
         }
+        if (detail == null || detail.isBlank()) {
+            detail = failure.toString();
+        }
+        return detail;
     }
 
     // ANDROID_PROFILE_END
@@ -204,15 +209,19 @@ public final class Runner {
     @SuppressWarnings("unchecked")
     public static Iterator<Object> runAgentStreaming(Object agent, Object inputs, Object session,
                                                       ModelContext context, List<StreamMode> streamModes) {
-        return runAgentStreaming(agent, inputs, session, context, streamModes, null);
+        return runAgentStreaming(new StreamingRun(agent, inputs, session, context, streamModes, null));
     }
 
     /**
      * Execute a single agent with streaming output support and environment overrides.
      */
-    public static Iterator<Object> runAgentStreaming(Object agent, Object inputs, Object session,
-                                                      ModelContext context, List<StreamMode> streamModes,
-                                                      Map<String, Object> envs) {
+    public static Iterator<Object> runAgentStreaming(StreamingRun request) {
+        Object agent = request.agent();
+        Object inputs = request.inputs();
+        Object session = request.session();
+        ModelContext context = request.context();
+        List<StreamMode> streamModes = request.streamModes();
+        Map<String, Object> envs = request.envs();
         BaseAgent javaAgent = resolveJavaAgent(agent);
         if (javaAgent != null) {
             return streamJavaAgent(javaAgent, inputs, session, streamModes);
@@ -264,16 +273,18 @@ public final class Runner {
      * @param envs        environment values, nullable
      * @return Flux emitting stream chunks
      */
-    public static Flux<Object> runAgentStreamingAsync(Object agent, Object inputs, Object session,
-                                                      ModelContext context, List<StreamMode> streamModes,
-                                                      Map<String, Object> envs) {
+    /** 异步流式运行 agent 的入参。 */
+    public record StreamingRun(Object agent, Object inputs, Object session, ModelContext context,
+            List<StreamMode> streamModes, Map<String, Object> envs) {
+    }
+
+    public static Flux<Object> runAgentStreamingAsync(StreamingRun request) {
         return ReactiveAdapters.fromCallableIterator(
-                () -> runAgentStreaming(agent, inputs, session, context, streamModes, envs));
+                () -> runAgentStreaming(request));
     }
 
     // Android 按 core_profile 生成源码；L0/L1 不会包含工作流公开方法。
     // ANDROID_PROFILE_BEGIN:workflow
-    // ========== Workflow ==========
 
     /**
      * Execute a workflow with given inputs.
@@ -322,7 +333,7 @@ public final class Runner {
      */
     public static Iterator<WorkflowChunk> runWorkflowStreaming(Object workflow, Object inputs, Object session,
                                                                ModelContext context, List<StreamMode> streamModes) {
-        return runWorkflowStreaming(workflow, inputs, session, context, streamModes, null);
+        return runWorkflowStreaming(new StreamingRun(workflow, inputs, session, context, streamModes, null));
     }
 
     /**
@@ -330,11 +341,10 @@ public final class Runner {
      * <p>The chunks are collected by the Rust engine and iterated afterwards
      * (shell divergence ③: {@code stream} is eager in the thin shell).
      */
-    public static Iterator<WorkflowChunk> runWorkflowStreaming(Object workflow, Object inputs, Object session,
-                                                               ModelContext context, List<StreamMode> streamModes,
-                                                               Map<String, Object> envs) {
-        Workflow instance = resolveWorkflow(workflow);
-        return instance.stream(inputs, createWorkflowSession(session), context, streamModes);
+    public static Iterator<WorkflowChunk> runWorkflowStreaming(StreamingRun request) {
+        Workflow instance = resolveWorkflow(request.agent());
+        return instance.stream(request.inputs(), createWorkflowSession(request.session()),
+                request.context(), request.streamModes());
     }
 
     /**
@@ -356,7 +366,10 @@ public final class Runner {
                 throw ErrorHelper.buildError(StatusCode.RUNNER_RUN_AGENT_ERROR,
                         "agent", workflowId, "reason", "workflow not exist");
             }
-            return (Workflow) resolved;
+            if (!(resolved instanceof Workflow x)) {
+                throw new IllegalStateException("resolveWorkflow() returned no value");
+            }
+            return x;
         }
         if (workflow instanceof Workflow instance) {
             return instance;
@@ -383,10 +396,10 @@ public final class Runner {
      */
     private static Object createWorkflowSession(Object session) {
         if (session == null) {
-            return new WorkflowSessionApi((BaseSession) null, null, null);
+            return new WorkflowSessionApi(null, null, null);
         }
         if (session instanceof String sessionId) {
-            return new WorkflowSessionApi((BaseSession) null,
+            return new WorkflowSessionApi(null,
                     sessionId.isBlank() ? null : sessionId, null);
         }
         if (session instanceof AgentSessionApi agentSessionApi) {
@@ -443,22 +456,19 @@ public final class Runner {
      */
     public static Iterator<Object> runAgentGroupStreaming(Object agentGroup, Object inputs, Object session,
                                                           ModelContext context, List<StreamMode> streamModes) {
-        return runAgentGroupStreaming(agentGroup, inputs, session, context, streamModes, null);
+        return runAgentGroupStreaming(new StreamingRun(agentGroup, inputs, session, context, streamModes, null));
     }
 
     /**
      * Execute a group of agents with streaming output support and environment overrides (BLOCKED).
      */
-    public static Iterator<Object> runAgentGroupStreaming(Object agentGroup, Object inputs, Object session,
-                                                          ModelContext context, List<StreamMode> streamModes,
-                                                          Map<String, Object> envs) {
+    public static Iterator<Object> runAgentGroupStreaming(StreamingRun request) {
         throw new UnsupportedOperationException(
                 "Runner.runAgentGroupStreaming: agentteams agent-group runtime not yet sunk to rust core");
     }
 
     // ANDROID_PROFILE_END
 
-    // ========== Release ==========
 
     /**
      * Release resources associated with a session.
@@ -472,7 +482,6 @@ public final class Runner {
         JniRunner.nativeRelease(sessionId == null ? "" : sessionId);
     }
 
-    // ========== Config ==========
 
     /**
      * Set the global runner configuration.
@@ -489,9 +498,9 @@ public final class Runner {
         RunnerConfig.setRunnerConfig(config);
         try {
             JniRunner.nativeSetConfig(SNAKE_MAPPER.writeValueAsString(config));
-        } catch (Exception e) {
+        } catch (JsonProcessingException e) {
             // best-effort: Rust side keeps defaults; Java side still has the config.
-            System.err.println("[Runner.setConfig] failed to delegate to Rust: " + e.getMessage());
+            LOG.error("[Runner.setConfig] failed to delegate to Rust: " + e.getMessage());
         }
     }
 
@@ -566,21 +575,27 @@ public final class Runner {
             id = r.getAgentId();
         }
         if (id == null) {
-            return null;
+            throw new IllegalArgumentException(
+                    "Unsupported agent type: " + agent.getClass().getName());
         }
-        try {
-            Object resolved = RESOURCE_MGR.getAgent(id);
-            if (resolved instanceof BaseAgent b
-                    // ANDROID_PROFILE_BEGIN:controller_agent
-                    && !(resolved instanceof JniControllerAgent)
-                    // ANDROID_PROFILE_END
-                    && !(resolved instanceof JniReActAgent)) {
-                return b;
-            }
-        } catch (Exception e) {
-            // not a Java agent (or construction failed); fall through to the Rust path
+        final String agentId = id;
+        BaseAgent resolvedAgent = ExceptionBoundary.recover("resolveJavaAgent",
+                t -> java.util.Optional.<BaseAgent>empty(), () -> {
+                    Object resolved = RESOURCE_MGR.getAgent(agentId);
+                    if (resolved instanceof BaseAgent b
+                            // ANDROID_PROFILE_BEGIN:controller_agent
+                            && !(resolved instanceof JniControllerAgent)
+                            // ANDROID_PROFILE_END
+                            && !(resolved instanceof JniReActAgent)) {
+                        return java.util.Optional.of(b);
+                    }
+                    return java.util.Optional.<BaseAgent>empty();
+                }).orElse(null);
+        if (resolvedAgent != null) {
+            return resolvedAgent;
         }
-        return null;
+        // 不是 Java agent（或构造失败），交给 Rust 路径处理。
+        throw new IllegalStateException("resolveJavaAgent() returned no value");
     }
 
     /** Invoke a Java agent directly (non-streaming), mirroring {@code RunnerImpl}. */
@@ -620,7 +635,7 @@ public final class Runner {
      */
     private static String resolveSessionId(Object session) {
         if (session == null) {
-            return null;
+            throw new IllegalStateException("resolveSessionId() returned no value");
         }
         if (session instanceof String s) {
             return s;
@@ -628,7 +643,7 @@ public final class Runner {
         if (session instanceof Session sess) {
             return sess.getSessionId();
         }
-        return null;
+        throw new IllegalStateException("resolveSessionId() returned no value");
     }
 
     /** Serialize inputs to JSON. Strings are passed through as-is. */
@@ -641,8 +656,9 @@ public final class Runner {
         }
         try {
             return MAPPER.writeValueAsString(inputs);
-        } catch (Exception e) {
-            throw new RuntimeException("Failed to serialize runAgent inputs: " + e.getMessage(), e);
+        } catch (JsonProcessingException e) {
+            throw com.openjiuwen.core.common.exception.ErrorHelper.buildError(com.openjiuwen.core.common.exception.StatusCode.COMMON_JSON_EXECUTION_PROCESS_ERROR,
+                    "Failed to serialize runAgent inputs: " + e.getMessage(), null, e, java.util.Map.of());
         }
     }
 
@@ -655,15 +671,15 @@ public final class Runner {
     @SuppressWarnings("unchecked")
     private static Object parseResultMap(String resultJson, String opName) {
         if (resultJson == null || resultJson.isEmpty()) {
-            throw new RuntimeException("Runner." + opName + " returned an empty result");
+            throw com.openjiuwen.core.common.exception.ErrorHelper.buildError(com.openjiuwen.core.common.exception.StatusCode.ERROR,
+                    "Runner." + opName + " returned an empty result", null, null, java.util.Map.of());
         }
         Object parsed;
         try {
             parsed = MAPPER.readValue(resultJson, Object.class);
-        } catch (RuntimeException e) {
-            throw e;
-        } catch (Exception e) {
-            throw new RuntimeException("Failed to parse Runner." + opName + " result: " + e.getMessage(), e);
+        } catch (JsonProcessingException e) {
+            throw com.openjiuwen.core.common.exception.ErrorHelper.buildError(com.openjiuwen.core.common.exception.StatusCode.COMMON_JSON_EXECUTION_PROCESS_ERROR,
+                    "Failed to parse Runner." + opName + " result: " + e.getMessage(), null, e, java.util.Map.of());
         }
         if (!(parsed instanceof Map<?, ?> rawMap)) {
             return parsed;
@@ -681,7 +697,8 @@ public final class Runner {
             errMsg = "code=" + map.get("code");
         }
         if (errMsg != null || "error".equals(map.get("result_type"))) {
-            throw new RuntimeException("Runner." + opName + " failed: " + errMsg);
+            throw com.openjiuwen.core.common.exception.ErrorHelper.buildError(com.openjiuwen.core.common.exception.StatusCode.ERROR,
+                    "Runner." + opName + " failed: " + errMsg, null, null, java.util.Map.of());
         }
         return map;
     }
@@ -699,8 +716,9 @@ public final class Runner {
         Object parsed;
         try {
             parsed = MAPPER.readValue(resultJson, Object.class);
-        } catch (Exception e) {
-            throw new RuntimeException("Failed to parse Runner.runAgentStreaming result: " + e.getMessage(), e);
+        } catch (JsonProcessingException e) {
+            throw com.openjiuwen.core.common.exception.ErrorHelper.buildError(com.openjiuwen.core.common.exception.StatusCode.COMMON_JSON_EXECUTION_PROCESS_ERROR,
+                    "Failed to parse Runner.runAgentStreaming result: " + e.getMessage(), null, e, java.util.Map.of());
         }
         if (parsed instanceof Map<?, ?> rawMap) {
             Map<String, Object> map = (Map<String, Object>) rawMap;
@@ -712,7 +730,8 @@ public final class Runner {
                 errMsg = "code=" + map.get("code");
             }
             if (errMsg != null || "error".equals(map.get("result_type"))) {
-                throw new RuntimeException("Runner.runAgentStreaming failed: " + errMsg);
+                throw com.openjiuwen.core.common.exception.ErrorHelper.buildError(com.openjiuwen.core.common.exception.StatusCode.ERROR,
+                        "Runner.runAgentStreaming failed: " + errMsg, null, null, java.util.Map.of());
             }
             return Collections.<Object>emptyList().iterator();
         }
