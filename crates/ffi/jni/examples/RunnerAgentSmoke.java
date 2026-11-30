@@ -13,7 +13,8 @@ import java.util.Iterator;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
-
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 /**
  * Phase 3d-4 runtime smoke for the Rust agent-execution sink behind
  * {@code Runner.runAgent} / {@code runAgentStreaming}.
@@ -39,7 +40,7 @@ import java.util.Map;
  * </pre>
  */
 public class RunnerAgentSmoke {
-
+    private static final Logger LOG = LoggerFactory.getLogger(RunnerAgentSmoke.class);
     private static final ObjectMapper JSON = new ObjectMapper();
 
     public static void main(String[] args) throws Exception {
@@ -54,11 +55,61 @@ public class RunnerAgentSmoke {
         boolean verifySsl = !cfg.has("LLM_SSL_VERIFY")
                 || !"False".equalsIgnoreCase(cfg.get("LLM_SSL_VERIFY").asText());
 
-        System.out.println("[smoke] provider=" + provider + " model=" + modelName
+        LOG.info("[smoke] provider=" + provider + " model=" + modelName
                 + " apiBase=" + apiBase + " (key redacted)");
 
-        // Build the same DashScope ModelClientConfig / ModelRequestConfig used
-        // by ModelSinkSmoke (3d-1) and embed them in a ReActAgentConfig JSON.
+        ObjectNode reactConfig = buildReactConfig(provider, apiKey, apiBase, modelName, verifySsl);
+
+        // NativeLibLoader static block in JniReActAgent loads the .so; this
+        // throws UnsatisfiedLinkError if the native methods aren't registered.
+        JniReActAgent agent = new JniReActAgent("smoke-react", "SmokeReAct", "smoke react agent");
+        agent.configure(JSON.writeValueAsString(reactConfig));
+        LOG.info("[smoke] JniReActAgent registered (id=smoke-react)");
+
+        // ---- Non-streaming runAgent ----
+        Map<String, Object> inputs = new LinkedHashMap<>();
+        inputs.put("query", "Reply with exactly the word PONG and nothing else.");
+        Map<String, Object> resultMap = runAgentResultMap(inputs);
+        Object output = resultMap.get("output");
+        String outputStr = output == null ? "" : String.valueOf(output);
+        LOG.info("[smoke] runAgent OK: result_type=" + resultMap.get("result_type")
+                + " output=" + (outputStr.length() > 200 ? outputStr.substring(0, 200) + "..." : outputStr));
+        if (outputStr.isBlank()) {
+            throw new IllegalStateException("runAgent returned empty output");
+        }
+
+        // ---- Streaming runAgentStreaming ----
+        // Collects all chunks on the Rust side; Java iterates the JSON array.
+        // We only assert the call doesn't throw (the react stream emits
+        // {type, payload} chunks whose shape isn't reduced to {output} here).
+        Iterator<Object> stream = Runner.runAgentStreaming("smoke-react", inputs, null, null, List.of());
+        int chunkCount = 0;
+        while (stream.hasNext()) {
+            stream.next();
+            chunkCount++;
+        }
+        LOG.info("[smoke] runAgentStreaming OK: " + chunkCount + " chunks");
+
+        agent.destroy();
+        LOG.info("[smoke] STEP 3d-4 PASS - Runner.runAgent/runAgentStreaming route to Rust agent sink");
+    }
+
+    /** 跑一次非流式 runAgent 并确认返回 Map，取出 output。 */
+    private static Map<String, Object> runAgentResultMap(Map<String, Object> inputs) {
+        Object result = Runner.runAgent("smoke-react", inputs, null, null);
+        if (!(result instanceof Map<?, ?>)) {
+            throw new IllegalStateException("runAgent returned non-Map: "
+                    + (result == null ? "null" : result.getClass().getName()));
+        }
+        @SuppressWarnings("unchecked")
+        Map<String, Object> resultMap = (Map<String, Object>) result;
+        return resultMap;
+    }
+
+
+    /** 组装 ReAct 配置 JSON（含内嵌 model client/config）。 */
+    private static ObjectNode buildReactConfig(String provider, String apiKey, String apiBase,
+            String modelName, boolean verifySsl) {
         ModelClientConfig clientConfig = ModelClientConfig.builder()
                 .clientProvider(provider)
                 .apiKey(apiKey)
@@ -79,45 +130,7 @@ public class RunnerAgentSmoke {
         reactConfig.put("max_iterations", 1);
         reactConfig.set("model_client_config", JSON.valueToTree(clientConfig));
         reactConfig.set("model_config_obj", JSON.valueToTree(requestConfig));
-
-        // NativeLibLoader static block in JniReActAgent loads the .so; this
-        // throws UnsatisfiedLinkError if the native methods aren't registered.
-        JniReActAgent agent = new JniReActAgent("smoke-react", "SmokeReAct", "smoke react agent");
-        agent.configure(JSON.writeValueAsString(reactConfig));
-        System.out.println("[smoke] JniReActAgent registered (id=smoke-react)");
-
-        // ---- Non-streaming runAgent ----
-        Map<String, Object> inputs = new LinkedHashMap<>();
-        inputs.put("query", "Reply with exactly the word PONG and nothing else.");
-
-        Object result = Runner.runAgent("smoke-react", inputs, null, null);
-        if (!(result instanceof Map<?, ?>)) {
-            throw new IllegalStateException("runAgent returned non-Map: "
-                    + (result == null ? "null" : result.getClass().getName()));
-        }
-        @SuppressWarnings("unchecked")
-        Map<String, Object> resultMap = (Map<String, Object>) result;
-        Object output = resultMap.get("output");
-        String outputStr = output == null ? "" : String.valueOf(output);
-        System.out.println("[smoke] runAgent OK: result_type=" + resultMap.get("result_type")
-                + " output=" + (outputStr.length() > 200 ? outputStr.substring(0, 200) + "..." : outputStr));
-        if (outputStr.isBlank()) {
-            throw new IllegalStateException("runAgent returned empty output");
-        }
-
-        // ---- Streaming runAgentStreaming ----
-        // Collects all chunks on the Rust side; Java iterates the JSON array.
-        // We only assert the call doesn't throw (the react stream emits
-        // {type, payload} chunks whose shape isn't reduced to {output} here).
-        Iterator<Object> stream = Runner.runAgentStreaming("smoke-react", inputs, null, null, List.of());
-        int chunkCount = 0;
-        while (stream.hasNext()) {
-            stream.next();
-            chunkCount++;
-        }
-        System.out.println("[smoke] runAgentStreaming OK: " + chunkCount + " chunks");
-
-        agent.destroy();
-        System.out.println("[smoke] STEP 3d-4 PASS - Runner.runAgent/runAgentStreaming route to Rust agent sink");
+        return reactConfig;
     }
+
 }

@@ -27,7 +27,7 @@ public class StreamEmitter {
      * Auto-generated for codecheck compliance.
      */
     public StreamEmitter() {
-        this.streamQueue = new AsyncStreamQueue();
+        this(new AsyncStreamQueue());
     }
 
     /**

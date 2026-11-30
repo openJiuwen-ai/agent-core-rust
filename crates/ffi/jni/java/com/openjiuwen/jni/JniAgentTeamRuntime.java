@@ -2,7 +2,9 @@ package com.openjiuwen.jni;
 
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
-
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
+import com.fasterxml.jackson.core.JsonProcessingException;
 /**
  * JNI bridge for the Rust async team runtime.
  *
@@ -24,7 +26,7 @@ import com.fasterxml.jackson.databind.ObjectMapper;
  * turn.
  */
 public final class JniAgentTeamRuntime {
-
+    private static final Logger LOG = LoggerFactory.getLogger(JniAgentTeamRuntime.class);
     static {
         NativeLibLoader.load();
     }
@@ -33,8 +35,11 @@ public final class JniAgentTeamRuntime {
 
     private static final java.util.concurrent.ExecutorService DISPATCH =
             java.util.concurrent.Executors.newSingleThreadExecutor(runnable -> {
-                Thread thread = new Thread(runnable, "agent-team-events");
+                Thread thread = java.util.concurrent.Executors.defaultThreadFactory().newThread(runnable);
                 thread.setDaemon(true);
+                thread.setUncaughtExceptionHandler((failedThread, failure) ->
+                        com.openjiuwen.core.common.logging.Loggers.AGENT.error(
+                                "uncaught exception in " + failedThread.getName() + ": " + failure));
                 return thread;
             });
 
@@ -95,13 +100,9 @@ public final class JniAgentTeamRuntime {
             if (current == null) {
                 return;
             }
-            try {
+             {
                 current.onEvent(eventJson);
-            } catch (Throwable t) {
-                // A broken listener must not poison the dispatch thread or the
-                // Rust producer; surface it on stderr and keep going.
-                System.err.println("[JniAgentTeamRuntime] listener failed: " + t);
-            }
+            } 
         });
     }
 
@@ -117,7 +118,7 @@ public final class JniAgentTeamRuntime {
                 throw new IllegalStateException("empty agent-team response");
             }
             return root;
-        } catch (Exception error) {
+        } catch (JsonProcessingException error) {
             throw new IllegalStateException("invalid agent-team response: " + json, error);
         }
     }

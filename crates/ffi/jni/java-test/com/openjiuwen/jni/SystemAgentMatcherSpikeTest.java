@@ -35,7 +35,8 @@ import java.util.List;
 import java.util.Map;
 
 import static org.junit.jupiter.api.Assertions.assertNotNull;
-
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 /**
  * Live thin-shell smoke: SystemAgent-shaped matcher dual-write + rust invoke.
  *
@@ -43,7 +44,7 @@ import static org.junit.jupiter.api.Assertions.assertNotNull;
  */
 @Tag("spike")
 class SystemAgentMatcherSpikeTest {
-
+    private static final Logger LOG = LoggerFactory.getLogger(SystemAgentMatcherSpikeTest.class);
     private static final String PROVIDER = System.getenv().getOrDefault("DEEPSEEK_PROVIDER", "OpenAI");
     private static final String API_KEY = System.getenv("DEEPSEEK_API_KEY");
     private static final String API_BASE =
@@ -68,14 +69,14 @@ class SystemAgentMatcherSpikeTest {
 
         SpikeSystemAgent agent = new SpikeSystemAgent(card, runtimeConfig);
         Object jniAgent = reflectField(agent, "jniAgent");
-        System.out.println("[sys-spike] jniAgent=" + jniAgent);
+        LOG.info("[sys-spike] jniAgent=" + jniAgent);
         assertNotNull(jniAgent, "rust handle must be live");
 
         DuplexControllerConfig cfg = new DuplexControllerConfig();
         cfg.setEnableParallelCoordination(true);
         cfg.setAllowParallelSessionQueries(true);
         agent.configure(cfg);
-        System.out.println("[sys-spike] parallel coordination enabled + configure synced");
+        LOG.info("[sys-spike] parallel coordination enabled + configure synced");
 
         Session session = stubSession("sys-spike-session");
 
@@ -86,7 +87,7 @@ class SystemAgentMatcherSpikeTest {
         invokeAndRecord(agent, "打开空调", "sys-car-control", session);
         invokeAndRecord(agent, "用一句话介绍你自己", "sys-chat", session);
 
-        System.out.println("[sys-spike] thin-shell smoke done (Java EQ/scheduler removed)");
+        LOG.info("[sys-spike] thin-shell smoke done (Java EQ/scheduler removed)");
     }
 
     private static void smokeExecuteToolsViaAbilityManager(DuplexReActAgent agent, Session session) {
@@ -110,7 +111,7 @@ class SystemAgentMatcherSpikeTest {
         call.setName("echo_tool");
         call.setArguments("{\"text\":\"thin-shell\"}");
         var entry = agent.getAbilityManager().executeSingleToolCall(call, session, agent.getCard().getId());
-        System.out.println("[sys-spike] executeSingleToolCall via Bridging result=" + entry.result());
+        LOG.info("[sys-spike] executeSingleToolCall via Bridging result=" + entry.result());
         assertNotNull(entry);
         assertNotNull(entry.result());
     }
@@ -120,18 +121,11 @@ class SystemAgentMatcherSpikeTest {
         Map<String, Object> inputs = new LinkedHashMap<>();
         inputs.put("query", query);
         inputs.put("conversation_id", "sys-spike-" + label);
-        try {
+         {
             Object result = agent.invoke(inputs, session);
-            System.out.println("[sys-spike] " + label + " query=" + query);
-            System.out.println("[sys-spike] " + label + " result=" + result);
-        } catch (Throwable t) {
-            System.out.println("[sys-spike] " + label + " THREW: " + t);
-            Throwable c = t.getCause();
-            while (c != null) {
-                System.out.println("[sys-spike] " + label + " cause: " + c);
-                c = c.getCause();
-            }
-        }
+            LOG.info("[sys-spike] " + label + " query=" + query);
+            LOG.info("[sys-spike] " + label + " result=" + result);
+        } 
     }
 
     private static Object reflectField(Object target, String name) {
@@ -147,7 +141,7 @@ class SystemAgentMatcherSpikeTest {
                 return "access-failed:" + e.getMessage();
             }
         }
-        return null;
+        throw new IllegalStateException("reflectField() returned no value");
     }
 
     private static Session stubSession(String id) {
@@ -163,7 +157,7 @@ class SystemAgentMatcherSpikeTest {
 
             @Override
             public Object getState(String key) {
-                return null;
+                throw new IllegalStateException("getState() returned no value");
             }
         };
     }
@@ -178,72 +172,80 @@ class SystemAgentMatcherSpikeTest {
 
         @Override
         protected void configureMatchers() {
-            addMatcher(new TaskMatcher() {
-                @Override
-                public int getPriority() {
-                    return 1;
-                }
-
-                @Override
-                public String getMatcherId() {
-                    return "qa_weather";
-                }
-
-                @Override
-                public MatchResult match(String query, MatchContext context) {
-                    if (query != null && query.contains("天气")) {
-                        return MatchResult.qaMatched(
-                                getMatcherId(), getPriority(), "北京今天晴天，气温 22°C，适合出行。");
-                    }
-                    return MatchResult.noMatch(getMatcherId(), getPriority());
-                }
-
-                @Override
-                public List<ToolCall> buildToolCalls(
-                        MatchResult result, MatchContext context, Task task) {
-                    return List.of();
-                }
-            });
-            addMatcher(new TaskMatcher() {
-                @Override
-                public int getPriority() {
-                    return 2;
-                }
-
-                @Override
-                public String getMatcherId() {
-                    return "car_control_matcher";
-                }
-
-                @Override
-                public MatchResult match(String query, MatchContext context) {
-                    if (query != null && query.contains("空调") && query.contains("打开")) {
-                        return MatchResult.matched(
-                                getMatcherId(),
-                                getPriority(),
-                                "car_control",
-                                Map.of("action", "open", "target", "ac", "raw_query", query));
-                    }
-                    return MatchResult.noMatch(getMatcherId(), getPriority());
-                }
-
-                @Override
-                public List<ToolCall> buildToolCalls(
-                        MatchResult result, MatchContext context, Task task) {
-                    if (!result.matched() || result.params() == null) {
-                        return List.of();
-                    }
-                    ToolCall call = new ToolCall();
-                    call.setId(getMatcherId());
-                    call.setName("car_control");
-                    call.setArguments(
-                            "{\"action\":\"" + result.params().get("action")
-                                    + "\",\"target\":\"" + result.params().get("target") + "\"}");
-                    return List.of(call);
-                }
-            });
+            addMatcher(weatherMatcher());
+            addMatcher(carControlMatcher());
             addTaskExecutor("car_control", CarControlLikeExecutor::new);
         }
+    private TaskMatcher weatherMatcher() {
+        return new TaskMatcher() {
+            @Override
+            public int getPriority() {
+                return 1;
+            }
+
+            @Override
+            public String getMatcherId() {
+                return "qa_weather";
+            }
+
+            @Override
+            public MatchResult match(String query, MatchContext context) {
+                if (query != null && query.contains("天气")) {
+                    return MatchResult.qaMatched(
+                            getMatcherId(), getPriority(), "北京今天晴天，气温 22°C，适合出行。");
+                }
+                return MatchResult.noMatch(getMatcherId(), getPriority());
+            }
+
+            @Override
+            public List<ToolCall> buildToolCalls(
+                    MatchResult result, MatchContext context, Task task) {
+                return List.of();
+            }
+        };
+    }
+
+    private TaskMatcher carControlMatcher() {
+        return new TaskMatcher() {
+            @Override
+            public int getPriority() {
+                return 2;
+            }
+
+            @Override
+            public String getMatcherId() {
+                return "car_control_matcher";
+            }
+
+            @Override
+            public MatchResult match(String query, MatchContext context) {
+                if (query != null && query.contains("空调") && query.contains("打开")) {
+                    return MatchResult.matched(
+                            getMatcherId(),
+                            getPriority(),
+                            "car_control",
+                            Map.of("action", "open", "target", "ac", "raw_query", query));
+                }
+                return MatchResult.noMatch(getMatcherId(), getPriority());
+            }
+
+            @Override
+            public List<ToolCall> buildToolCalls(
+                    MatchResult result, MatchContext context, Task task) {
+                if (!result.matched() || result.params() == null) {
+                    return List.of();
+                }
+                ToolCall call = new ToolCall();
+                call.setId(getMatcherId());
+                call.setName("car_control");
+                call.setArguments(
+                        "{\"action\":\"" + result.params().get("action")
+                                + "\",\"target\":\"" + result.params().get("target") + "\"}");
+                return List.of(call);
+            }
+        };
+    }
+
     }
 
     static final class CarControlLikeExecutor extends TaskExecutor {

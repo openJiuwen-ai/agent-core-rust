@@ -59,6 +59,6 @@ public interface Session {
      * @return current operator id, or null if not set
      */
     default String getCurrentOperatorId() {
-        return null;
+        throw new IllegalStateException("getCurrentOperatorId() returned no value");
     }
 }

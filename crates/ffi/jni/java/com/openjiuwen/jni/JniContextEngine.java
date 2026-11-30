@@ -6,6 +6,8 @@ import com.openjiuwen.core.common.schema.BridgeMappers;
 
 import java.util.List;
 import java.util.Map;
+import java.util.LinkedHashMap;
+import com.fasterxml.jackson.core.JsonProcessingException;
 
 /**
  * JNI bridge for Rust {@code ContextEngine} (the context lifecycle surface).
@@ -56,9 +58,7 @@ public final class JniContextEngine {
 
     public static native void nativeDispose(String handle);
 
-    public static native String nativeCreateContext(String handle, String contextId,
-                                                    String sessionId, String processorsJson,
-                                                    String historyJson, String tokenCounterJson);
+    public static native String nativeCreateContext(Object[] args);
 
     public static native String nativeGetContext(String handle, String contextId, String sessionId);
 
@@ -85,9 +85,7 @@ public final class JniContextEngine {
 
     public static native String nativeContextStatistic(String handle);
 
-    public static native String nativeContextGetContextWindow(
-            String handle, String systemMessagesJson, String toolsJson,
-            String windowSizeJson, String dialogueRoundJson, String kwargsJson);
+    public static native String nativeContextGetContextWindow(Object[] args);
 
     public static native String nativeContextCompress(
             String handle, String processorTypesJson, String kwargsJson);
@@ -98,23 +96,35 @@ public final class JniContextEngine {
         try {
             String configJson = config != null ? MAPPER.writeValueAsString(config) : "null";
             return nativeCreate(configJson);
-        } catch (Exception e) {
-            throw new RuntimeException("JniContextEngine.create serialize failed: " + e.getMessage(), e);
+        } catch (JsonProcessingException e) {
+            throw com.openjiuwen.core.common.exception.ErrorHelper.buildError(com.openjiuwen.core.common.exception.StatusCode.COMMON_JSON_EXECUTION_PROCESS_ERROR,
+                    "JniContextEngine.create serialize failed: " + e.getMessage(), null, e, java.util.Map.of());
         }
     }
 
-    public static String createContext(String handle, String contextId, String sessionId,
-                                       Object processors, Object history, Object tokenCounter) {
+    /** 创建上下文的入参。 */
+    public record ContextCreateSpec(String handle, String contextId, String sessionId,
+            Object processors, Object history, Object tokenCounter) {
+    }
+
+    public static String createContext(ContextCreateSpec spec) {
+        String handle = spec.handle();
+        String contextId = spec.contextId();
+        String sessionId = spec.sessionId();
+        Object processors = spec.processors();
+        Object history = spec.history();
+        Object tokenCounter = spec.tokenCounter();
         try {
-            return nativeCreateContext(
+            return nativeCreateContext(new Object[] {
                     handle,
                     contextId != null ? contextId : "null",
                     sessionId != null ? sessionId : "null",
                     processors != null ? MAPPER.writeValueAsString(processors) : "null",
                     history != null ? MAPPER.writeValueAsString(history) : "null",
-                    tokenCounter != null ? MAPPER.writeValueAsString(tokenCounter) : "null");
-        } catch (Exception e) {
-            throw new RuntimeException("JniContextEngine.createContext serialize failed: " + e.getMessage(), e);
+                    tokenCounter != null ? MAPPER.writeValueAsString(tokenCounter) : "null"});
+        } catch (JsonProcessingException e) {
+            throw com.openjiuwen.core.common.exception.ErrorHelper.buildError(com.openjiuwen.core.common.exception.StatusCode.COMMON_JSON_EXECUTION_PROCESS_ERROR,
+                    "JniContextEngine.createContext serialize failed: " + e.getMessage(), null, e, java.util.Map.of());
         }
     }
 
@@ -128,8 +138,9 @@ public final class JniContextEngine {
         try {
             String idsJson = contextIds != null ? MAPPER.writeValueAsString(contextIds) : "null";
             nativeSaveContexts(handle, sessionId != null ? sessionId : "null", idsJson);
-        } catch (Exception e) {
-            throw new RuntimeException("JniContextEngine.saveContexts serialize failed: " + e.getMessage(), e);
+        } catch (JsonProcessingException e) {
+            throw com.openjiuwen.core.common.exception.ErrorHelper.buildError(com.openjiuwen.core.common.exception.StatusCode.COMMON_JSON_EXECUTION_PROCESS_ERROR,
+                    "JniContextEngine.saveContexts serialize failed: " + e.getMessage(), null, e, java.util.Map.of());
         }
     }
 
@@ -148,14 +159,15 @@ public final class JniContextEngine {
             String typesJson = processorTypes != null ? MAPPER.writeValueAsString(processorTypes) : "null";
             String kwargsJson = kwargs != null ? MAPPER.writeValueAsString(kwargs) : "null";
             return nativeContextCompress(handle, typesJson, kwargsJson);
-        } catch (Exception e) {
-            throw new RuntimeException("JniContextEngine.compress serialize failed: " + e.getMessage(), e);
+        } catch (JsonProcessingException e) {
+            throw com.openjiuwen.core.common.exception.ErrorHelper.buildError(com.openjiuwen.core.common.exception.StatusCode.COMMON_JSON_EXECUTION_PROCESS_ERROR,
+                    "JniContextEngine.compress serialize failed: " + e.getMessage(), null, e, java.util.Map.of());
         }
     }
 
     // Suppress unused-import warning for Map (kept for future context-state hydration wrappers).
     @SuppressWarnings("unused")
     private static Map<String, Object> unused() {
-        return null;
+        return new LinkedHashMap<>();
     }
 }

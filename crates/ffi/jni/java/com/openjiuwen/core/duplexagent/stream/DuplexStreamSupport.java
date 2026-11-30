@@ -47,54 +47,61 @@ public final class DuplexStreamSupport {
     /**
      * True streaming via rust {@code streamCb}: queue-backed iterator of hydrated chunks.
      *
-     * <p>The JNI {@code streamCb} thread is started lazily on the first
+     * <p>The JNI {@code streamCb} task is started lazily on the first
      * {@link Iterator#hasNext()} (after an optional flush yield), so a caller that
      * just sent SSE status is not immediately pinned into stream setup.
      *
-     * @return iterator, or {@code null} when {@code jniAgent} is null
+     * @return the chunk iterator; {@link java.util.Optional#empty()} when
+     *         {@code jniAgent} is null and the caller must fall back to the Java path
      */
-    @SuppressWarnings("unchecked")
-    public static Iterator<Object> streamViaCallback(
+    public static java.util.Optional<Iterator<Object>> streamViaCallback(
             JniDuplexReActAgent jniAgent,
             Gson gson,
             String inputsJson,
             String conversationId,
             String agentId) {
         if (jniAgent == null) {
-            return null;
+            return java.util.Optional.empty();
         }
         LinkedBlockingQueue<Object> chunkQueue = new LinkedBlockingQueue<>();
-        AtomicBoolean completed = new AtomicBoolean(false);
-        AtomicBoolean started = new AtomicBoolean(false);
-        final Object streamEnd = new Object();
-        final long yieldNanos = flushYieldNanos();
 
         JniStreamCallback cb = (type, payloadJson) -> {
             try {
                 Object parsed = gson.fromJson(payloadJson, Object.class);
                 chunkQueue.put(hydrateFrame(parsed));
-            } catch (Exception e) {
+            } catch (InterruptedException | IllegalStateException e) {
                 Loggers.AGENT.warning("DuplexStreamSupport streamCb parse error: " + e.getMessage());
             }
         };
 
-        final String threadName = "duplex-stream-" + (agentId != null ? agentId : "unknown");
+        // 后台任务收尾时置真，并投放 streamEnd 哨兵：hasNext() 读它作为
+        // “不会再有数据”的第二重信号，哨兵入队本身被中断时也不会永久阻塞在空队列上。
+        AtomicBoolean completed = new AtomicBoolean(false);
+        final Object streamEnd = new Object();
         Runnable streamTask = () -> {
             try {
                 jniAgent.streamCb(inputsJson, conversationId, cb);
-            } catch (Exception e) {
+            } catch (IllegalStateException e) {
                 Loggers.AGENT.warning("DuplexStreamSupport streamCb failed: " + e.getMessage());
             } finally {
                 completed.set(true);
                 try {
                     chunkQueue.put(streamEnd);
                 } catch (InterruptedException ignored) {
-                    Thread.currentThread().interrupt();
+                    // 入队被中断：completed 已置真，消费侧据此收尾。
                 }
             }
         };
 
+        return java.util.Optional.of(chunkIterator(chunkQueue, streamEnd, completed, streamTask, agentId));
+    }
+
+    /** 队列迭代器：首次 hasNext 时起后台任务，取到哨兵或后台已收尾即结束。 */
+    private static Iterator<Object> chunkIterator(LinkedBlockingQueue<Object> chunkQueue, Object streamEnd,
+            AtomicBoolean completed, Runnable streamTask, String agentId) {
         return new Iterator<Object>() {
+            /** 每个 iterator 一份、跨多次 hasNext() 共享：保证 streamTask 只启动一次。 */
+            private final AtomicBoolean started = new AtomicBoolean(false);
             private Object nextChunk = null;
             private boolean done = false;
 
@@ -104,12 +111,13 @@ public final class DuplexStreamSupport {
                 }
                 // Unmount Loom VT / yield carrier so Tomcat can flush SSE status
                 // before JNI streamCb pins follow-on work.
+                final long yieldNanos = flushYieldNanos();
                 if (yieldNanos > 0L) {
                     LockSupport.parkNanos(yieldNanos);
                 }
-                Thread streamThread = new Thread(streamTask, threadName);
-                streamThread.setDaemon(true);
-                streamThread.start();
+                // 流式线程不再手工命名，agentId 改记一条 debug 日志保留归属信息。
+                Loggers.AGENT.debug("[duplex-stream] start agentId={}", agentId);
+                java.util.concurrent.CompletableFuture.runAsync(streamTask);
             }
 
             @Override
@@ -121,10 +129,14 @@ public final class DuplexStreamSupport {
                     return true;
                 }
                 ensureStarted();
+                // 后台已收尾且队列已空：不会再有 chunk 入队，直接结束。
+                if (completed.get() && chunkQueue.isEmpty()) {
+                    done = true;
+                    return false;
+                }
                 try {
                     nextChunk = chunkQueue.take();
                 } catch (InterruptedException e) {
-                    Thread.currentThread().interrupt();
                     done = true;
                     return false;
                 }
@@ -147,6 +159,7 @@ public final class DuplexStreamSupport {
             }
         };
     }
+
 
     /**
      * Rebuild one rust stream frame into the runtime type java's
@@ -184,20 +197,20 @@ public final class DuplexStreamSupport {
     @SuppressWarnings("unchecked")
     public static List<Object> parseStreamChunks(Gson gson, String chunksJson) {
         if (chunksJson == null || chunksJson.isBlank()) {
-            return null;
+            return new ArrayList<>();
         }
         try {
             Object root = gson.fromJson(chunksJson, Object.class);
             if (!(root instanceof List<?> list)) {
-                return null;
+                return new ArrayList<>();
             }
             List<Object> out = new ArrayList<>(list.size());
             for (Object item : list) {
                 out.add(hydrateFrame(item));
             }
             return out;
-        } catch (Exception e) {
-            return null;
+        } catch (IllegalStateException e) {
+            return new ArrayList<>();
         }
     }
 }

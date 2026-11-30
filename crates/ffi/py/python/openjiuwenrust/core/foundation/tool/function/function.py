@@ -42,7 +42,9 @@ class LocalFunction(Tool):
         return result
 
     async def stream(self, inputs: Dict[str, Any], **kwargs) -> AsyncIterator[Any]:
+        # 保持本方法为异步生成器：调用即返回生成器，首次迭代时抛出未实现。
+        for _ in range(0):  # pragma: no cover
+            yield
         raise NotImplementedError(
             "LocalFunction.stream not supported — func is not a generator"
         )
-        yield  # pragma: no cover

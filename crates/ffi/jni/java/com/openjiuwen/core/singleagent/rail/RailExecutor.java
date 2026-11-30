@@ -4,7 +4,7 @@
 
 package com.openjiuwen.core.singleagent.rail;
 
-import com.openjiuwen.core.common.logging.Loggers;
+import com.openjiuwen.core.common.exception.ExceptionBoundary;
 
 import java.util.Optional;
 
@@ -53,41 +53,47 @@ public final class RailExecutor {
             ctx.setRetryAttempt(attempt);
             ctx.setException(null);
             try {
-                if (before != null) {
-                    ctx.fire(before);
-                }
-                if (ctx.hasForceFinishRequest()) {
+                // 执行体失败写入 ctx 并返回空 Optional；成功返回非空 Optional。
+                Optional<T> outcome = ExceptionBoundary.recover("rail.execute", t -> {
+                    ctx.setException(t instanceof Exception e ? e : new IllegalStateException(t));
+                    if (onException != null) {
+                        ctx.fire(onException);
+                    }
                     return Optional.empty();
+                }, () -> {
+                    if (before != null) {
+                        ctx.fire(before);
+                    }
+                    if (ctx.hasForceFinishRequest()) {
+                        return Optional.empty();
+                    }
+                    return Optional.ofNullable(body.execute());
+                });
+                if (outcome != null) {
+                    return outcome;
                 }
-                return Optional.ofNullable(body.execute());
-            } catch (Exception e) {
-                ctx.setException(e);
-                if (onException != null) {
-                    ctx.fire(onException);
-                }
+                Exception failure = ctx.getException();
                 RetryRequest retryRequest = ctx.consumeRetryRequest();
                 if (retryRequest == null) {
-                    if (e instanceof RuntimeException re) {
+                    if (failure instanceof RuntimeException re) {
                         throw re;
                     }
-                    throw new RuntimeException(e);
+                    throw com.openjiuwen.core.common.exception.ErrorHelper.buildError(
+                            com.openjiuwen.core.common.exception.StatusCode.ERROR,
+                            String.valueOf(failure), null, failure, java.util.Map.of());
                 }
                 if (retryRequest.getDelaySeconds() > 0) {
                     try {
                         Thread.sleep((long) (retryRequest.getDelaySeconds() * 1000));
                     } catch (InterruptedException ie) {
-                        Thread.currentThread().interrupt();
-                        throw new RuntimeException("Rail retry interrupted", ie);
+                        throw com.openjiuwen.core.common.exception.ErrorHelper.buildError(com.openjiuwen.core.common.exception.StatusCode.ERROR,
+                                "Rail retry interrupted", null, ie, java.util.Map.of());
                     }
                 }
                 attempt++;
             } finally {
                 if (after != null) {
-                    try {
-                        ctx.fire(after);
-                    } catch (Exception e) {
-                        Loggers.AGENT.warning("Error firing after-rail event: " + e.getMessage());
-                    }
+                    ctx.fire(after);
                 }
             }
         }
@@ -99,7 +105,7 @@ public final class RailExecutor {
      * @param <T> return type
      */
     @FunctionalInterface
-    public interface RailBody<T> {
+    public interface RailBody<T extends Object> {
         T execute() throws Exception;
     }
 }

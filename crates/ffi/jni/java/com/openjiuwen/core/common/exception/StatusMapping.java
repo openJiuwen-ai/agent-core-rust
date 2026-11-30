@@ -27,13 +27,13 @@ public final class StatusMapping {
 
     // ==================== Keyword Rules ====================
 
-    private static final String[][] KEYWORD_RULES = {
+    private static final String[][] KEYWORD_RULES = new String[][] {
         {"INVALID", "VALIDATE", "NOT_SUPPORTED", "PARAM", "MISSING", "DUPLICATED", "CONFIG", "SCHEMA", "FORMAT", "TEMPLATE"},
         {"INIT", "CONNECT", "SERVICE", "QUEUE", "PROVIDER", "CALL", "INVOKE_LLM", "MODEL", "REMOTE"},
         {"TIMEOUT", "EXECUTE", "EXECUTION", "RUNTIME", "PROCESS", "STREAM", "RESPONSE"},
     };
 
-    private static final String[] KEYWORD_EXCEPTION_NAMES = {
+    private static final String[] KEYWORD_EXCEPTION_NAMES = new String[] {
         "ValidationError",
         "FrameworkError",
         "ExecutionError",
@@ -41,7 +41,7 @@ public final class StatusMapping {
 
     // ==================== Range Rules ====================
 
-    private static final int[][] RANGE_BOUNDS = {
+    private static final int[][] RANGE_BOUNDS = new int[][] {
         {100000, 119999},
         {120000, 129999},
         {130000, 139999},
@@ -53,7 +53,7 @@ public final class StatusMapping {
         {199000, 199999},
     };
 
-    private static final String[] RANGE_EXCEPTION_NAMES = {
+    private static final String[] RANGE_EXCEPTION_NAMES = new String[] {
         "WorkflowError",
         "AgentError",
         "RunnerError",
@@ -171,7 +171,7 @@ public final class StatusMapping {
                 }
             }
         }
-        return null;
+        throw new IllegalStateException("matchKeyword() returned no value");
     }
 
     private static String matchRange(int code) {
@@ -180,6 +180,6 @@ public final class StatusMapping {
                 return RANGE_EXCEPTION_NAMES[i];
             }
         }
-        return null;
+        throw new IllegalStateException("matchRange() returned no value");
     }
 }

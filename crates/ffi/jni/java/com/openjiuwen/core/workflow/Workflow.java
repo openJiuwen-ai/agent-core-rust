@@ -185,7 +185,7 @@ public class Workflow implements AutoCloseable {
      * @return this
      */
     public Workflow addWorkflowComp(String compId, Object component, Object inputsSchema) {
-        return addWorkflowComp(compId, component, inputsSchema, null);
+        return addWorkflowComp(new CompSpec(compId, component, null, inputsSchema, null, null, null, null));
     }
 
     /**
@@ -199,7 +199,7 @@ public class Workflow implements AutoCloseable {
      */
     public Workflow addWorkflowComp(String compId, Object component, Object inputsSchema,
                                     Object outputsSchema) {
-        return addWorkflowComp(compId, component, null, inputsSchema, outputsSchema, null, null, null);
+        return addWorkflowComp(new CompSpec(compId, component, null, inputsSchema, outputsSchema, null, null, null));
     }
 
     /**
@@ -220,10 +220,21 @@ public class Workflow implements AutoCloseable {
      *                            the engine is told all of them
      * @return this
      */
-    public Workflow addWorkflowComp(String compId, Object component, Boolean waitForAll,
-                                    Object inputsSchema, Object outputsSchema,
-                                    Object streamInputsSchema, Object streamOutputsSchema,
-                                    List<ComponentAbility> compAbility) {
+    /** 追加工作流组件入参。 */
+    public record CompSpec(String compId, Object component, Boolean waitForAll, Object inputsSchema,
+            Object outputsSchema, Object streamInputsSchema, Object streamOutputsSchema,
+            List<ComponentAbility> compAbility) {
+    }
+
+    public Workflow addWorkflowComp(CompSpec spec) {
+        String compId = spec.compId();
+        Object component = spec.component();
+        Boolean waitForAll = spec.waitForAll();
+        Object inputsSchema = spec.inputsSchema();
+        Object outputsSchema = spec.outputsSchema();
+        Object streamInputsSchema = spec.streamInputsSchema();
+        Object streamOutputsSchema = spec.streamOutputsSchema();
+        List<ComponentAbility> compAbility = spec.compAbility();
         Map<String, Object> args = new LinkedHashMap<>();
         if (waitForAll != null) {
             args.put("wait_for_all", waitForAll);
@@ -241,7 +252,7 @@ public class Workflow implements AutoCloseable {
         }
         return checkBuilder(JniWorkflow.nativeAddComponent(handle, compId,
                         body(component, primaryAbility(compAbility), compId), writeJson(args)),
-                "addWorkflowComp(" + compId + ")");
+                "addWorkflowComp(new CompSpec(" + compId + "))");
     }
 
     /**
@@ -253,7 +264,7 @@ public class Workflow implements AutoCloseable {
      * @return this
      */
     public Workflow setEndComp(String endCompId, Object component, Object inputsSchema) {
-        return setEndComp(endCompId, component, inputsSchema, null);
+        return setEndComp(new EndCompSpec(endCompId, component, inputsSchema, null, null, null, null));
     }
 
     /**
@@ -267,7 +278,7 @@ public class Workflow implements AutoCloseable {
      */
     public Workflow setEndComp(String endCompId, Object component, Object inputsSchema,
                                Object outputsSchema) {
-        return setEndComp(endCompId, component, inputsSchema, outputsSchema, null, null, null);
+        return setEndComp(new EndCompSpec(endCompId, component, inputsSchema, outputsSchema, null, null, null));
     }
 
     /**
@@ -284,9 +295,20 @@ public class Workflow implements AutoCloseable {
      *                            ability); anything else is a plain response
      * @return this
      */
-    public Workflow setEndComp(String endCompId, Object component, Object inputsSchema,
-                               Object outputsSchema, Object streamInputsSchema,
-                               Object streamOutputsSchema, String responseMode) {
+    /** 设置结束组件入参。 */
+    public record EndCompSpec(String endCompId, Object component, Object inputsSchema,
+            Object outputsSchema, Object streamInputsSchema, Object streamOutputsSchema,
+            String responseMode) {
+    }
+
+    public Workflow setEndComp(EndCompSpec spec) {
+        String endCompId = spec.endCompId();
+        Object component = spec.component();
+        Object inputsSchema = spec.inputsSchema();
+        Object outputsSchema = spec.outputsSchema();
+        Object streamInputsSchema = spec.streamInputsSchema();
+        Object streamOutputsSchema = spec.streamOutputsSchema();
+        String responseMode = spec.responseMode();
         Map<String, Object> args = new LinkedHashMap<>();
         putSchema(args, "inputs_schema", inputsSchema, endCompId);
         putSchema(args, "outputs_schema", outputsSchema, endCompId);
@@ -299,7 +321,7 @@ public class Workflow implements AutoCloseable {
                 ? ComponentAbility.STREAM : ComponentAbility.INVOKE;
         return checkBuilder(JniWorkflow.nativeSetEndComp(handle, endCompId,
                         body(component, ability, endCompId), writeJson(args)),
-                "setEndComp(" + endCompId + ")");
+                "setEndComp(new EndCompSpec(" + endCompId + "))");
     }
 
     /**
@@ -679,7 +701,10 @@ public class Workflow implements AutoCloseable {
     }
 
     private static ComponentAbility primaryAbility(List<ComponentAbility> compAbility) {
-        return compAbility != null && !compAbility.isEmpty() ? compAbility.get(0) : null;
+        if (!(compAbility != null && !compAbility.isEmpty())) {
+            throw new IllegalStateException("primaryAbility() returned no value");
+        }
+        return compAbility.get(0);
     }
 
     // =========================================================================
@@ -711,20 +736,20 @@ public class Workflow implements AutoCloseable {
      */
     private WorkflowSessionApi sessionView(Object session) {
         if (session == null) {
-            return new WorkflowSessionApi((BaseSession) null, null, null);
+            return new WorkflowSessionApi(null, null, null);
         }
         if (session instanceof WorkflowSessionApi api) {
             return api;
         }
         if (session instanceof String text) {
             return text.isBlank()
-                    ? new WorkflowSessionApi((BaseSession) null, null, null)
-                    : new WorkflowSessionApi((BaseSession) null, text, null);
+                    ? new WorkflowSessionApi(null, null, null)
+                    : new WorkflowSessionApi(null, text, null);
         }
         if (session instanceof Session base) {
             String sessionId = base.getSessionId();
             if (sessionId == null || sessionId.isBlank()) {
-                return new WorkflowSessionApi((BaseSession) null, null, null);
+                return new WorkflowSessionApi(null, null, null);
             }
             return new WorkflowSessionApi(base instanceof BaseSession parent ? parent : null,
                     sessionId, null);
@@ -775,12 +800,12 @@ public class Workflow implements AutoCloseable {
     /** Null when the text is not JSON at all (used to tell source from an error object). */
     private static Object tryParse(String text) {
         if (text == null || text.isEmpty()) {
-            return null;
+            throw new IllegalStateException("tryParse() returned no value");
         }
         try {
             return MAPPER.readValue(text, Object.class);
         } catch (JsonProcessingException e) {
-            return null;
+            throw new IllegalStateException("tryParse() returned no value");
         }
     }
 
@@ -794,7 +819,7 @@ public class Workflow implements AutoCloseable {
 
     private static Object fromJson(String inputsJson) {
         if (inputsJson == null || inputsJson.isEmpty()) {
-            return null;
+            throw new IllegalStateException("fromJson() returned no value");
         }
         return readJson(inputsJson, "node inputs");
     }

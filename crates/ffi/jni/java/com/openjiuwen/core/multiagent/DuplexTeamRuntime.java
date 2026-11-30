@@ -7,6 +7,7 @@ import com.openjiuwen.jni.JniDuplexTurnRuntime;
 
 import java.util.ArrayList;
 import java.util.List;
+import com.fasterxml.jackson.core.JsonProcessingException;
 
 /**
  * Thin Java facade over the Rust duplex turn runtime (P5).
@@ -178,7 +179,7 @@ public final class DuplexTeamRuntime implements AutoCloseable {
         JsonNode root;
         try {
             root = MAPPER.readTree(json);
-        } catch (Exception error) {
+        } catch (JsonProcessingException error) {
             throw new MultiAgentException("TURN_INVALID_REQUEST",
                     "invalid duplex-turn response: " + json);
         }

@@ -29,8 +29,8 @@ public record ErrorMessageTemplate(String template, Set<String> params) {
         String scopeLower = scope.toLowerCase(Locale.ROOT);
         String subjectLower = subject.toLowerCase(Locale.ROOT);
         Set<String> params = new HashSet<>();
-        String msg;
 
+        String msg;
         msg = switch (failureType) {
             case "INVALID" -> scopeLower + " " + subjectLower + " is invalid";
             case "PARAM_ERROR" -> scopeLower + " " + subjectLower + " parameter error";

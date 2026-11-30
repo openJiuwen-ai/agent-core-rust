@@ -2,6 +2,7 @@ package com.openjiuwen.jni;
 
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.openjiuwen.core.controller.ControllerConfig;
+import com.fasterxml.jackson.core.JsonProcessingException;
 
 /**
  * JNI bridge for Rust {@code TaskScheduler} (the async task scheduling surface).
@@ -54,7 +55,7 @@ public final class JniTaskScheduler {
         try {
             return nativeCreate(config != null
                     ? MAPPER.writeValueAsString(config) : "{}");
-        } catch (Exception e) {
+        } catch (JsonProcessingException e) {
             return nativeCreate("{}");
         }
     }

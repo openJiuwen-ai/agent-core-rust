@@ -62,7 +62,7 @@ public final class TaskGroupScope implements AutoCloseable {
         // Rust-sink stub: owner is an opaque Object (TaskManager not sunk).
         // The duplex consumer only reads TaskContext.getCurrentTaskId(); this
         // timeout-driven path is unreachable from it.
-        log.debug("TaskGroupScope '{}': failAfter stub (timeout={}ms) — TaskManager not sunk",
+        log.debug("TaskGroupScope '{}': failAfter stub (timeout={}ms) - TaskManager not sunk",
                 name, timeout.toMillis());
         return this;
     }
@@ -71,8 +71,8 @@ public final class TaskGroupScope implements AutoCloseable {
     public void close() throws Exception {
         try {
             // Rust-sink stub: owner.waitGroup(name, false) elided (TaskManager not sunk).
-            log.debug("TaskGroupScope '{}': close stub — TaskManager not sunk", name);
-        } catch (Exception e) {
+            log.debug("TaskGroupScope '{}': close stub - TaskManager not sunk", name);
+        } catch (IllegalStateException e) {
             suppressedErrors.add(e);
             log.debug("TaskGroupScope '{}' absorbed exception on close: {}", name, e.getMessage());
         } finally {

@@ -27,7 +27,7 @@ public class CustomSchema implements StreamSchema
      * Auto-generated for codecheck compliance.
      */
     public CustomSchema() {
-        this.properties = new HashMap<>();
+        this((Map<String, Object>) null);
     }
 
     /**

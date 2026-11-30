@@ -1,7 +1,7 @@
 package com.openjiuwen.jni;
 
-import com.openjiuwen.core.common.schema.BridgeMappers;
-
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 /**
  * JNI wrapper for Rust ReActAgent.
  *
@@ -10,7 +10,7 @@ import com.openjiuwen.core.common.schema.BridgeMappers;
  * openjiuwen-core implementation.
  */
 public class JniReActAgent {
-
+    private static final Logger LOG = LoggerFactory.getLogger(JniReActAgent.class);
     private final String agentId;
     private final String instanceId;
 
@@ -172,7 +172,8 @@ public class JniReActAgent {
      */
     public static void dispatchCallback(
             Object callback, String inputsJson, String exceptionMsg, String extraJson) {
-        dispatchCallbackWithWriteback(callback, inputsJson, exceptionMsg, extraJson, null, null);
+        dispatchCallbackWithWriteback(
+                new CallbackWriteback(callback, inputsJson, exceptionMsg, extraJson, null, null));
     }
 
     /**
@@ -202,47 +203,46 @@ public class JniReActAgent {
      *                             {@code ctx.getContext()} null as before
      * @return {@code serializeRailWriteback} JSON for the rust side to apply
      */
-    public static String dispatchCallbackWithWriteback(
-            Object callback,
-            String inputsJson,
-            String exceptionMsg,
-            String extraJson,
-            String sessionId,
-            String contextMessagesJson) {
-        try {
-            Object inputs = parseInputs(inputsJson);
-            com.openjiuwen.core.session.Session session = null;
-            if (sessionId != null && !sessionId.isBlank()) {
-                // L0/L1 的 ReAct 回调使用本地会话；L2/Full 才具备转接到 Rust Duplex 会话的桥接。
-                // ANDROID_PROFILE_BEGIN:l2
-                session = new ForwardingAgentSessionApi(sessionId);
-                // ANDROID_PROFILE_END
-                if (session == null) {
-                    session = new com.openjiuwen.core.session.AgentSessionApi(sessionId);
-                }
+    /** 回调分发 + 写回所需的全部入参。 */
+    public record CallbackWriteback(Object callback, String inputsJson, String exceptionMsg,
+            String extraJson, String sessionId, String contextMessagesJson) {
+    }
+
+    public static String dispatchCallbackWithWriteback(CallbackWriteback request) {
+        Object callback = request.callback();
+        String inputsJson = request.inputsJson();
+        String exceptionMsg = request.exceptionMsg();
+        String extraJson = request.extraJson();
+        String sessionId = request.sessionId();
+        String contextMessagesJson = request.contextMessagesJson();
+        Object inputs = parseInputs(inputsJson);
+        com.openjiuwen.core.session.Session session = null;
+        if (sessionId != null && !sessionId.isBlank()) {
+            // L0/L1 的 ReAct 回调使用本地会话；L2/Full 才具备转接到 Rust Duplex 会话的桥接。
+            // ANDROID_PROFILE_BEGIN:l2
+            session = new ForwardingAgentSessionApi(sessionId);
+            // ANDROID_PROFILE_END
+            if (session == null) {
+                session = new com.openjiuwen.core.session.AgentSessionApi(sessionId);
             }
-            com.openjiuwen.core.context.RailModelContext railContext =
-                    buildRailContext(contextMessagesJson, sessionId);
-            com.openjiuwen.core.singleagent.rail.AgentCallbackContext ctx =
-                    com.openjiuwen.core.singleagent.rail.AgentCallbackContext.builder()
-                            .inputs(inputs instanceof com.openjiuwen.core.singleagent.rail.EventInputs
-                                    ? (com.openjiuwen.core.singleagent.rail.EventInputs) inputs
-                                    : null)
-                            .exception(exceptionMsg != null ? new RuntimeException(exceptionMsg) : null)
-                            .session(session)
-                            .context(railContext)
-                            .extra(parseExtra(extraJson))
-                            .build();
-            @SuppressWarnings("unchecked")
-            java.util.function.Consumer<com.openjiuwen.core.singleagent.rail.AgentCallbackContext> consumer =
-                    (java.util.function.Consumer<com.openjiuwen.core.singleagent.rail.AgentCallbackContext>) callback;
-            consumer.accept(ctx);
-            return serializeRailWriteback(ctx, railContext);
-        } catch (Exception e) {
-            // Swallow — a callback failure must never break the Rust react loop
-            System.err.println("dispatchCallback error: " + e.getMessage());
-            return "{}";
         }
+        com.openjiuwen.core.context.RailModelContext railContext =
+                buildRailContext(contextMessagesJson, sessionId);
+        com.openjiuwen.core.singleagent.rail.AgentCallbackContext ctx =
+                com.openjiuwen.core.singleagent.rail.AgentCallbackContext.builder()
+                        .inputs(inputs instanceof com.openjiuwen.core.singleagent.rail.EventInputs
+                                ? (com.openjiuwen.core.singleagent.rail.EventInputs) inputs
+                                : null)
+                        .exception(exceptionMsg != null ? new RuntimeException(exceptionMsg) : null)
+                        .session(session)
+                        .context(railContext)
+                        .extra(parseExtra(extraJson))
+                        .build();
+        @SuppressWarnings("unchecked")
+        java.util.function.Consumer<com.openjiuwen.core.singleagent.rail.AgentCallbackContext> consumer =
+                (java.util.function.Consumer<com.openjiuwen.core.singleagent.rail.AgentCallbackContext>) callback;
+        consumer.accept(ctx);
+        return serializeRailWriteback(ctx, railContext);
     }
 
     /**
@@ -255,16 +255,13 @@ public class JniReActAgent {
         if (contextMessagesJson == null
                 || contextMessagesJson.isBlank()
                 || "null".equals(contextMessagesJson)) {
-            return null;
+            throw new IllegalStateException("dispatchCallbackWithWriteback() returned no value");
         }
-        try {
+         {
             java.util.List<com.openjiuwen.core.foundation.llm.schema.BaseMessage> messages =
                     ModelCallInputsHydrator.hydrateMessages(contextMessagesJson, GSON);
             return new com.openjiuwen.core.context.RailModelContext(messages, sessionId, "");
-        } catch (Exception e) {
-            System.err.println("JniReActAgent.buildRailContext failed: " + e.getMessage());
-            return null;
-        }
+        } 
     }
 
     /**
@@ -314,11 +311,9 @@ public class JniReActAgent {
         }
         out.put("call_id", callId);
         out.put("inputs", ctx.getInputs());
-        try {
+         {
             return GSON.toJson(out);
-        } catch (Exception e) {
-            return "{}";
-        }
+        } 
     }
 
     /**
@@ -348,10 +343,10 @@ public class JniReActAgent {
      * carry {@code messages}; tool events carry {@code tool_name}/{@code tool_call}.
      */
     private static com.openjiuwen.core.singleagent.rail.EventInputs parseInputs(String inputsJson) {
-        if (inputsJson == null || inputsJson.isEmpty() || inputsJson.equals("null")) {
-            return null;
+        if (inputsJson == null || inputsJson.isEmpty() || "null".equals(inputsJson)) {
+            throw new IllegalStateException("parseInputs() returned no value");
         }
-        try {
+         {
             com.google.gson.JsonElement el = com.google.gson.JsonParser.parseString(inputsJson);
             if (el != null && el.isJsonObject() && el.getAsJsonObject().has("messages")) {
                 com.openjiuwen.core.singleagent.rail.ModelCallInputs mci =
@@ -363,9 +358,7 @@ public class JniReActAgent {
                     GSON.fromJson(inputsJson,
                             com.openjiuwen.core.singleagent.rail.ToolCallInputs.class);
             return ToolCallInputsNormalizer.normalize(tci, GSON);
-        } catch (Exception e) {
-            return null;
-        }
+        } 
     }
 
     @SuppressWarnings("unchecked")
@@ -374,14 +367,12 @@ public class JniReActAgent {
         if (extraJson == null || extraJson.isBlank() || "null".equals(extraJson)) {
             return extra;
         }
-        try {
+         {
             Object parsed = GSON.fromJson(extraJson, Object.class);
             if (parsed instanceof java.util.Map<?, ?> raw) {
                 raw.forEach((k, v) -> extra.put(String.valueOf(k), v));
             }
-        } catch (Exception ignored) {
-            // leave empty
-        }
+        } 
         return extra;
     }
 
@@ -397,10 +388,5 @@ public class JniReActAgent {
                     .setFieldNamingPolicy(com.google.gson.FieldNamingPolicy.LOWER_CASE_WITH_UNDERSCORES)
                     .create();
 
-    @Override
-    protected void finalize() {
-        if (agentId != null) {
-            destroy();
-        }
-    }
+    // 资源由显式 close()/destroy() 释放；finalize 机制已废弃（JEP 421），不再实现。
 }

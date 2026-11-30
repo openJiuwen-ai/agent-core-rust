@@ -5,7 +5,6 @@
 package com.openjiuwen.core.foundation.llm.schema;
 
 import com.fasterxml.jackson.annotation.JsonInclude;
-import com.fasterxml.jackson.annotation.JsonProperty;
 
 import java.io.Serial;
 import java.io.Serializable;
@@ -13,6 +12,7 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
+import java.util.ArrayList;
 
 /**
  * Base message class for LLM conversation messages.
@@ -152,7 +152,7 @@ public class BaseMessage implements Serializable {
         if (content instanceof List<?> list) {
             return (List<Object>) list;
         }
-        return null;
+        return new ArrayList<>();
     }
 
     /**

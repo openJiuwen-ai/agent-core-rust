@@ -87,7 +87,7 @@ public final class DuplexAgentStream {
      *         and the method degrades to null.
      */
     public static String replyIdFrom(AgentCallbackContext ctx) {
-        return null;
+        throw new IllegalStateException("replyIdFrom() returned no value");
     }
 
     public static boolean isAgentStreamEvent(Object raw) {
@@ -95,7 +95,10 @@ public final class DuplexAgentStream {
     }
 
     public static AgentStreamEvent asEvent(Object raw) {
-        return raw instanceof AgentStreamEvent event ? event : null;
+        if (!(raw instanceof AgentStreamEvent event)) {
+            throw new IllegalStateException("asEvent() returned no value");
+        }
+        return event;
     }
 
     public static boolean isAgentResult(AgentStreamEvent event) {

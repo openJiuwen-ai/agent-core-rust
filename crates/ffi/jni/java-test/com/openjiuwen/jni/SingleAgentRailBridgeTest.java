@@ -258,40 +258,9 @@ class SingleAgentRailBridgeTest {
             agent.invoke(inputs("say hi", "rail-bridge-conv-1"), null);
             agent.waitForRails();
 
-            // Model + tool + invoke events all came back through the JNI bridge.
-            assertTrue(rail.count(AgentCallbackEvent.BEFORE_INVOKE) >= 1,
-                    "beforeInvoke must fire through the Rust loop; order=" + rail.order());
-            assertTrue(rail.count(AgentCallbackEvent.BEFORE_MODEL_CALL) >= 2,
-                    "beforeModelCall must fire for both model turns; order=" + rail.order());
-            assertTrue(rail.count(AgentCallbackEvent.BEFORE_TOOL_CALL) >= 1,
-                    "beforeToolCall must fire for the tool call; order=" + rail.order());
-            assertEquals(rail.count(AgentCallbackEvent.BEFORE_MODEL_CALL),
-                    rail.count(AgentCallbackEvent.AFTER_MODEL_CALL),
-                    "before/after model counts must pair (no double-fire); order=" + rail.order());
-            assertEquals(rail.count(AgentCallbackEvent.BEFORE_TOOL_CALL),
-                    rail.count(AgentCallbackEvent.AFTER_TOOL_CALL),
-                    "before/after tool counts must pair (no double-fire); order=" + rail.order());
-            assertEquals(0, rail.count(AgentCallbackEvent.ON_MODEL_EXCEPTION),
-                    "no model exception expected");
-            assertEquals(0, rail.count(AgentCallbackEvent.ON_TOOL_EXCEPTION),
-                    "no tool exception expected");
-            assertTrue(modelCalls.get() >= 2, "the loop must make the tool round + final round");
+            assertRailEventsFired(rail, modelCalls);
 
-            // ── P1: unregister must stop the Rust-side rails ────────────────
-            agent.unregisterRail(rail);
-            int modelBefore = rail.count(AgentCallbackEvent.BEFORE_MODEL_CALL);
-            int toolBefore = rail.count(AgentCallbackEvent.BEFORE_TOOL_CALL);
-            int invokeBefore = rail.count(AgentCallbackEvent.BEFORE_INVOKE);
-
-            agent.invoke(inputs("again", "rail-bridge-conv-2"), null);
-            agent.waitForRails();
-
-            assertEquals(modelBefore, rail.count(AgentCallbackEvent.BEFORE_MODEL_CALL),
-                    "after unregisterRail the bridged rail must not fire (model)");
-            assertEquals(toolBefore, rail.count(AgentCallbackEvent.BEFORE_TOOL_CALL),
-                    "after unregisterRail the bridged rail must not fire (tool)");
-            assertEquals(invokeBefore, rail.count(AgentCallbackEvent.BEFORE_INVOKE),
-                    "after unregisterRail the bridged rail must not fire (invoke)");
+            assertUnregisterStopsRails(agent, rail);
         } finally {
             if (agent != null) {
                 agent.destroy();
@@ -299,6 +268,44 @@ class SingleAgentRailBridgeTest {
             server.stop(0);
         }
     }
+
+    /** 模型/工具/invoke 事件都应经 JNI 桥回到 Java rail，且 before/after 成对。 */
+    private static void assertRailEventsFired(RecordingRail rail, AtomicInteger modelCalls) {
+        assertTrue(rail.count(AgentCallbackEvent.BEFORE_INVOKE) >= 1,
+                "beforeInvoke must fire through the Rust loop; order=" + rail.order());
+        assertTrue(rail.count(AgentCallbackEvent.BEFORE_MODEL_CALL) >= 2,
+                "beforeModelCall must fire for both model turns; order=" + rail.order());
+        assertTrue(rail.count(AgentCallbackEvent.BEFORE_TOOL_CALL) >= 1,
+                "beforeToolCall must fire for the tool call; order=" + rail.order());
+        assertEquals(rail.count(AgentCallbackEvent.BEFORE_MODEL_CALL),
+                rail.count(AgentCallbackEvent.AFTER_MODEL_CALL),
+                "before/after model counts must pair (no double-fire); order=" + rail.order());
+        assertEquals(rail.count(AgentCallbackEvent.BEFORE_TOOL_CALL),
+                rail.count(AgentCallbackEvent.AFTER_TOOL_CALL),
+                "before/after tool counts must pair (no double-fire); order=" + rail.order());
+        assertEquals(0, rail.count(AgentCallbackEvent.ON_MODEL_EXCEPTION), "no model exception expected");
+        assertEquals(0, rail.count(AgentCallbackEvent.ON_TOOL_EXCEPTION), "no tool exception expected");
+        assertTrue(modelCalls.get() >= 2, "the loop must make the tool round + final round");
+    }
+
+    /** P1：unregisterRail 之后再 invoke，Rust 侧 rail 不得再触发任何事件。 */
+    private static void assertUnregisterStopsRails(ReActAgent agent, RecordingRail rail) throws Exception {
+        agent.unregisterRail(rail);
+        int modelBefore = rail.count(AgentCallbackEvent.BEFORE_MODEL_CALL);
+        int toolBefore = rail.count(AgentCallbackEvent.BEFORE_TOOL_CALL);
+        int invokeBefore = rail.count(AgentCallbackEvent.BEFORE_INVOKE);
+
+        agent.invoke(inputs("again", "rail-bridge-conv-2"), null);
+        agent.waitForRails();
+
+        assertEquals(modelBefore, rail.count(AgentCallbackEvent.BEFORE_MODEL_CALL),
+                "after unregisterRail the bridged rail must not fire (model)");
+        assertEquals(toolBefore, rail.count(AgentCallbackEvent.BEFORE_TOOL_CALL),
+                "after unregisterRail the bridged rail must not fire (tool)");
+        assertEquals(invokeBefore, rail.count(AgentCallbackEvent.BEFORE_INVOKE),
+                "after unregisterRail the bridged rail must not fire (invoke)");
+    }
+
 
     /**
      * Rail-carried tools: {@code rail.getTools()} cards must reach the Rust

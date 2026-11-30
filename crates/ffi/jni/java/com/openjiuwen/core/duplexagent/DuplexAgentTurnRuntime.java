@@ -10,6 +10,7 @@ import com.openjiuwen.jni.JniDuplexTurnRuntime;
 
 import java.util.ArrayList;
 import java.util.List;
+import com.fasterxml.jackson.core.JsonProcessingException;
 
 /**
  * Durable duplex turn runtime for a <b>single</b> {@link DuplexReActAgent}.
@@ -198,7 +199,7 @@ public final class DuplexAgentTurnRuntime implements AutoCloseable {
         JsonNode root;
         try {
             root = MAPPER.readTree(json);
-        } catch (Exception error) {
+        } catch (JsonProcessingException error) {
             throw new IllegalStateException("invalid duplex-agent-turn response: " + json, error);
         }
         if (root == null || !root.path("ok").asBoolean(false)) {

@@ -28,7 +28,7 @@ import java.util.Map;
  * instead of hand-written {@code map.get} dispatch (upstream, class-3).
  */
 @JsonTypeInfo(use = JsonTypeInfo.Id.NAME, property = "type")
-@JsonSubTypes({
+@JsonSubTypes(value = {
         @JsonSubTypes.Type(value = DataFrame.TextDataFrame.class, name = "text"),
         @JsonSubTypes.Type(value = DataFrame.FileDataFrame.class, name = "file"),
         @JsonSubTypes.Type(value = DataFrame.JsonDataFrame.class, name = "json"),

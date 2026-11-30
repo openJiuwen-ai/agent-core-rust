@@ -36,6 +36,7 @@ public class WorkflowCommitState extends WorkflowStateCollection {
      * Passes null to commit ALL pending updates from all node IDs,
      * matching the Python behavior where commit() defaults to node_id=None.
      */
+    @Override
     public void commit() {
         ioState.commit(null);
         globalState.commit(null);
@@ -47,6 +48,7 @@ public class WorkflowCommitState extends WorkflowStateCollection {
      * Commit component and IO state for the current node.
      * Mirrors Python's {@code commit_cmp()}.
      */
+    @Override
     public void commitCmp() {
         compState.commit(nodeId);
         ioState.commit(nodeId);

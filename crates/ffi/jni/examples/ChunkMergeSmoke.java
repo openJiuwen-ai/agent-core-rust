@@ -2,7 +2,8 @@ import com.openjiuwen.core.foundation.llm.schema.AssistantMessageChunk;
 import com.openjiuwen.core.foundation.llm.schema.ToolCall;
 
 import java.util.List;
-
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 /**
  * Phase 3d-2 runtime smoke for the Rust chunk-merge sink.
  *
@@ -24,7 +25,7 @@ import java.util.List;
  * </pre>
  */
 public class ChunkMergeSmoke {
-
+    private static final Logger LOG = LoggerFactory.getLogger(ChunkMergeSmoke.class);
     public static void main(String[] args) {
         AssistantMessageChunk left = AssistantMessageChunk.builder()
                 .content("hel")
@@ -52,7 +53,7 @@ public class ChunkMergeSmoke {
 
         AssistantMessageChunk merged = left.merge(right);
 
-        if (merged.getContent() == null || !merged.getContent().equals("hello")) {
+        if (merged.getContent() == null || !"hello".equals(merged.getContent())) {
             throw new IllegalStateException("merge content wrong: " + merged.getContent());
         }
         if (merged.getToolCalls() == null || merged.getToolCalls().size() != 1) {
@@ -73,9 +74,9 @@ public class ChunkMergeSmoke {
             throw new IllegalStateException("merge finish_reason lost: " + merged.getFinishReason());
         }
 
-        System.out.println("[smoke] merge OK: content=" + merged.getContent()
+        LOG.info("[smoke] merge OK: content=" + merged.getContent()
                 + " tool=" + tc.getName() + " args=" + tc.getArguments()
                 + " finish=" + merged.getFinishReason());
-        System.out.println("[smoke] STEP 3d-2 PASS — Rust chunk-merge sink live");
+        LOG.info("[smoke] STEP 3d-2 PASS — Rust chunk-merge sink live");
     }
 }

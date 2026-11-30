@@ -15,9 +15,12 @@ import java.util.TreeSet;
 import java.util.jar.JarFile;
 import java.util.regex.Pattern;
 import javax.tools.ToolProvider;
-
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 /** Android Java 档位源码筛选和产物校验工具，仅依赖构建已有的 JDK 21。 */
 class JavaApiProfiles {
+    private static final Logger LOG = LoggerFactory.getLogger(JavaApiProfiles.class);
+
     private static final Pattern BEGIN = Pattern.compile(
             "// ANDROID_PROFILE_BEGIN:(cockipt_device|cockipt_device_no_mcp|l1|l2|workflow|a2a_remote|controller_agent|mcp)");
     private static final Pattern IMPORT = Pattern.compile("import (com\\.openjiuwen\\.[\\w.]+);");
@@ -35,7 +38,7 @@ class JavaApiProfiles {
         Path crate = Path.of(args[1]).toAbsolutePath().normalize();
         String profile = args[2];
         int level = level(profile);
-        if (args[0].equals("stamp") || args[0].equals("check-native")) {
+        if ("stamp".equals(args[0]) || "check-native".equals(args[0])) {
             nativeStamp(args[0], Path.of(args[3]), profile + "," + args[4]);
             return;
         }
@@ -81,7 +84,7 @@ class JavaApiProfiles {
 
     /** Allowlist-based (non-linear) JNI profiles and their Java member lists. */
     private static boolean isAllowlistProfile(String name) {
-        return name.equals("cockipt_device") || name.equals("cockipt_device_no_mcp");
+        return "cockipt_device".equals(name) || "cockipt_device_no_mcp".equals(name);
     }
 
     private static String allowlistFile(String name) {
@@ -119,7 +122,7 @@ class JavaApiProfiles {
         }
 
         boolean isNoMcp() {
-            return name.equals("cockipt_device_no_mcp");
+            return "cockipt_device_no_mcp".equals(name);
         }
 
         boolean supportsL2() {
@@ -135,12 +138,12 @@ class JavaApiProfiles {
         boolean regionAllowed(String region) {
             if (isNoMcp()) {
                 // 设备面的 host embedding 等仍保留；MCP 区域与标准 L1 排除。
-                return region.equals("cockipt_device") || region.equals("l2");
+                return "cockipt_device".equals(region) || "l2".equals(region);
             }
             if (isDevice()) {
-                return region.equals("cockipt_device")
-                        || region.equals("mcp")
-                        || region.equals("l2");
+                return "cockipt_device".equals(region)
+                        || "mcp".equals(region)
+                        || "l2".equals(region);
             }
             return JavaApiProfiles.level(region) <= level;
         }
@@ -190,7 +193,7 @@ class JavaApiProfiles {
             Files.createDirectories(destination.getParent());
             Files.writeString(destination, source);
         }
-        System.out.println("Java API sources: " + output.resolve("sources"));
+        LOG.info("Java API sources: " + output.resolve("sources"));
     }
 
     private static String filter(
@@ -204,7 +207,7 @@ class JavaApiProfiles {
                 regions.push(begin.group(1));
                 continue;
             }
-            if (trimmed.equals("// ANDROID_PROFILE_END")) {
+            if ("// ANDROID_PROFILE_END".equals(trimmed)) {
                 if (regions.isEmpty()) throw new IllegalArgumentException("Unmatched ANDROID_PROFILE_END");
                 regions.pop();
                 continue;
@@ -253,7 +256,6 @@ class JavaApiProfiles {
         boolean device = profile.isDevice();
         boolean noMcp = profile.isNoMcp();
         boolean l2 = profile.supportsL2();
-        boolean deviceOrL2 = device || l2;
         boolean l1Plus = profile.level() >= 2 && !device;
         boolean memory = profile.level() >= 1 || device;
         Path probes = output.resolve("consumer-check");
@@ -261,6 +263,18 @@ class JavaApiProfiles {
         // cockipt_device（经 duplex_local）与标准 L1+ 提供 MCP；
         // cockipt_device_no_mcp 使用 duplex_core，不提供 MCP。
         boolean mcp = (device && !noMcp) || l1Plus;
+        probeCoreApis(probes, jar, memory, l1Plus, mcp);
+        probeSystemApis(probes, jar);
+        probe(probes, jar, "StreamingRemote", "com.openjiuwen.core.runner.drunner.remoteclient.A2aCapableRemoteAgent.streaming(\"a\", \"d\", null, true);", l2);
+        probe(probes, jar, "Workflow", "com.openjiuwen.core.runner.Runner.runWorkflow(null, null, null, null);", l2);
+        probe(probes, jar, "WorkflowResource", "com.openjiuwen.core.runner.Runner.resourceMgr().getWorkflow(\"w\");", l2);
+        boolean deviceOrL2 = device || l2;
+        probeWorkflowAndServerApis(probes, jar, l2, deviceOrL2);
+        LOG.info("Java API verified: " + classes + " classes; consumer compile checks passed");
+    }
+
+    /** 核心面 probe：ReAct / 工具 / 记忆 / MCP / A2A / 模型客户端。 */
+    private static void probeCoreApis(Path probes, Path jar, boolean memory, boolean l1Plus, boolean mcp) throws IOException {
         probe(probes, jar, "ReAct", "Object x = com.openjiuwen.core.singleagent.ReActAgent.class; com.openjiuwen.core.runner.Runner.release(\"s\");", true);
         probe(probes, jar, "LocalFunction", "Object x = com.openjiuwen.core.foundation.tool.function.LocalFunction.class;", true);
         probe(probes, jar, "Memory", "Object x = com.openjiuwen.core.memory.LongTermMemory.class;", memory);
@@ -273,6 +287,10 @@ class JavaApiProfiles {
         probe(probes, jar, "A2aCard", "Object x = com.openjiuwen.extensions.a2a.spec.A2aSpecConverter.class;", l1Plus);
         probe(probes, jar, "DashScope", "Object x = com.openjiuwen.core.foundation.llm.model_clients.DashScopeModelClient.class;", l1Plus);
         probe(probes, jar, "InferenceAffinity", "Object x = com.openjiuwen.core.foundation.llm.model_clients.InferenceAffinityModelClient.class;", l1Plus);
+    }
+
+    /** 系统操作面 probe：SysOperation 及其资源管理接口在所有档位都应可用。 */
+    private static void probeSystemApis(Path probes, Path jar) throws IOException {
         // 系统操作在全部档位保留；从外部消费方验证共享上下文及资源管理接口没有被误裁剪。
         probe(probes, jar, "SysOperation", "Object x = com.openjiuwen.core.sysop.SysOperation.class;", true);
         probe(probes, jar, "SysOperationBridge", "Object x = com.openjiuwen.jni.JniSysOperation.class;", true);
@@ -281,9 +299,10 @@ class JavaApiProfiles {
         probe(probes, jar, "SysOperationCards", "com.openjiuwen.core.runner.Runner.resourceMgr().getSysOpToolCards(\"s\", null, null);", true);
         probe(probes, jar, "ContextSysOperation", "com.openjiuwen.core.context.ModelContext context = null; context.sysOperation();", true);
         probe(probes, jar, "HarnessCode", "Object x = com.openjiuwen.harness.tools.CodeTool.class;", true);
-        probe(probes, jar, "StreamingRemote", "com.openjiuwen.core.runner.drunner.remoteclient.A2aCapableRemoteAgent.streaming(\"a\", \"d\", null, true);", l2);
-        probe(probes, jar, "Workflow", "com.openjiuwen.core.runner.Runner.runWorkflow(null, null, null, null);", l2);
-        probe(probes, jar, "WorkflowResource", "com.openjiuwen.core.runner.Runner.resourceMgr().getWorkflow(\"w\");", l2);
+    }
+
+    /** 编排面 probe：Workflow / Duplex / MultiAgent / Server。 */
+    private static void probeWorkflowAndServerApis(Path probes, Path jar, boolean l2, boolean deviceOrL2) throws IOException {
         probe(probes, jar, "Duplex", "Object x = com.openjiuwen.core.duplexagent.DuplexReActAgent.class;", deviceOrL2);
         probe(probes, jar, "MultiAgent", "Object x = com.openjiuwen.jni.JniMultiAgent.class;", deviceOrL2);
         probe(probes, jar, "AgentTeam", "Object x = com.openjiuwen.jni.JniAgentTeamRuntime.class;", deviceOrL2);
@@ -292,40 +311,60 @@ class JavaApiProfiles {
         probe(probes, jar, "WorkflowBridge", "com.openjiuwen.jni.JniRunner.nativeGenerateWorkflowKey(\"a\", \"b\");", l2);
         probe(probes, jar, "ServerCard", "com.openjiuwen.jni.JniA2aClient.buildJsonRpcCard(null);", l2);
         probe(probes, jar, "Server", "Object x = com.openjiuwen.extensions.a2a.server.OpenJiuwenA2aServer.class;", l2);
-        System.out.println("Java API verified: " + classes + " classes; consumer compile checks passed");
     }
+
 
     private static void verifyReferences(
             InputStream bytes, String name, Map<String, Integer> tiers, Profile profile) throws IOException {
         // 检查常量池中的类型、方法签名、泛型及反射类名，防止共享类仍在运行时解析已裁掉的类型。
         // 使用 JDK class 文件格式读取，不需要加载类，因此不会触发 static 块或尝试加载 Android so。
-        DataInputStream data = new DataInputStream(bytes);
-        if (data.readInt() != 0xcafebabe) throw new IllegalStateException("Invalid class: " + name);
-        data.readUnsignedShort();
-        if (data.readUnsignedShort() != 61) throw new IllegalStateException("Expected Java 17 bytecode: " + name);
-        int count = data.readUnsignedShort();
-        for (int i = 1; i < count; i++) {
-            int tag = data.readUnsignedByte();
-            switch (tag) {
-                case 1 -> {
-                    var references = CLASS_REFERENCE.matcher(data.readUTF().replace('.', '/'));
-                    while (references.find()) {
-                        String owner = references.group().split("\\$", 2)[0];
-                        String path = owner + ".java";
-                        Integer required = tiers.get(path);
-                        if (required != null && !profile.includes(path)) {
-                            throw new IllegalStateException(name + " references excluded API: " + owner);
-                        }
-                    }
-                }
-                case 3, 4, 9, 10, 11, 12, 17, 18 -> data.skipNBytes(4);
-                case 5, 6 -> { data.skipNBytes(8); i++; }
-                case 7, 8, 16, 19, 20 -> data.skipNBytes(2);
-                case 15 -> data.skipNBytes(3);
-                default -> throw new IllegalStateException("Unknown constant pool tag " + tag + " in " + name);
+        try (DataInputStream data = new DataInputStream(bytes)) {
+            if (data.readInt() != 0xcafebabe) {
+                throw new IllegalStateException("Invalid class: " + name);
+            }
+            data.readUnsignedShort();
+            if (data.readUnsignedShort() != 61) {
+                throw new IllegalStateException("Expected Java 17 bytecode: " + name);
+            }
+            int count = data.readUnsignedShort();
+            for (int i = 1; i < count; i++) {
+                i = scanConstantPoolEntry(data, i, name, tiers, profile);
             }
         }
     }
+
+    /** 读一个常量池项并校验其中的 UTF8 引用；返回 LONG/DOUBLE 额外占位后的下标。 */
+    private static int scanConstantPoolEntry(DataInputStream data, int i, String name,
+            Map<String, Integer> tiers, Profile profile) throws IOException {
+        int tag = data.readUnsignedByte();
+        switch (tag) {
+            case 1 -> checkClassReferences(data.readUTF().replace('.', '/'), name, tiers, profile);
+            case 3, 4, 9, 10, 11, 12, 17, 18 -> data.skipNBytes(4);
+            case 5, 6 -> {
+                data.skipNBytes(8);
+                i++;
+            }
+            case 7, 8, 16, 19, 20 -> data.skipNBytes(2);
+            case 15 -> data.skipNBytes(3);
+            default -> throw new IllegalStateException("Unknown constant pool tag " + tag + " in " + name);
+        }
+        return i;
+    }
+
+    /** 校验 UTF8 常量里引用到的类都在档位允许范围内。 */
+    private static void checkClassReferences(String utf8, String name,
+            Map<String, Integer> tiers, Profile profile) {
+        var references = CLASS_REFERENCE.matcher(utf8);
+        while (references.find()) {
+            String owner = references.group().split("\\$", 2)[0];
+            String path = owner + ".java";
+            Integer required = tiers.get(path);
+            if (required != null && !profile.includes(path)) {
+                throw new IllegalStateException(name + " references excluded API: " + owner);
+            }
+        }
+    }
+
 
     private static void probe(Path directory, Path jar, String name, String body, boolean supported) throws IOException {
         Path source = directory.resolve(name + ".java");
@@ -345,9 +384,12 @@ class JavaApiProfiles {
             for (int n; (n = input.read(buffer)) != -1;) digest.update(buffer, 0, n);
         }
         String expected = config + "\n" + HexFormat.of().formatHex(digest.digest()) + "\n";
-        if (operation.equals("stamp")) Files.writeString(stamp, expected);
+        if ("stamp".equals(operation)) Files.writeString(stamp, expected);
         else if (!Files.exists(stamp) || !Files.readString(stamp).equals(expected)) {
             throw new IllegalStateException("Native artifact/config mismatch; rebuild without --skip-native: " + library);
         }
+    else {
+        // 其余情况不处理
     }
+}
 }

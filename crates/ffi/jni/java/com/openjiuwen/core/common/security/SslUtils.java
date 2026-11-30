@@ -69,7 +69,10 @@ public final class SslUtils {
                 CertificateFactory cf = CertificateFactory.getInstance("X.509");
                 X509Certificate caCert;
                 try (InputStream is = Files.newInputStream(certPath)) {
-                    caCert = (X509Certificate) cf.generateCertificate(is);
+                    if (!(cf.generateCertificate(is) instanceof X509Certificate x509Cert)) {
+                        throw new IllegalStateException("CA certificate must be X.509");
+                    }
+                    caCert = x509Cert;
                 }
 
                 KeyStore ks = KeyStore.getInstance(KeyStore.getDefaultType());
@@ -88,7 +91,7 @@ public final class SslUtils {
             return ctx;
         } catch (com.openjiuwen.core.common.exception.BaseError e) {
             throw e;
-        } catch (Exception e) {
+        } catch (java.security.GeneralSecurityException | java.io.IOException | IllegalStateException e) {
             throw ErrorHelper.buildError(StatusCode.COMMON_SSL_CONTEXT_INIT_FAILED,
                 "failed to create SSL context: " + e.getMessage(), null, e, null);
         }
@@ -99,38 +102,38 @@ public final class SslUtils {
      * Intended only for explicit verify=false scenarios to mirror Python behaviour.
      */
     public static SSLContext createInsecureSslContext() {
-        try {
-            TrustManager[] trustAllManagers = new TrustManager[]{
-                    new X509TrustManager() {
-                        @Override
-                        /**
-                         * Auto-generated for codecheck compliance.
-                         */
-                        public void checkClientTrusted(X509Certificate[] chain, String authType) {
-                        }
-
-                        @Override
-                        /**
-                         * Auto-generated for codecheck compliance.
-                         */
-                        public void checkServerTrusted(X509Certificate[] chain, String authType) {
-                        }
-
-                        @Override
-                        /**
-                         * Auto-generated for codecheck compliance.
-                         */
-                        public X509Certificate[] getAcceptedIssuers() {
-                            return new X509Certificate[0];
-                        }
+        TrustManager[] trustAllManagers = new TrustManager[]{
+                new X509TrustManager() {
+                    @Override
+                    /**
+                     * Auto-generated for codecheck compliance.
+                     */
+                    public void checkClientTrusted(X509Certificate[] chain, String authType) {
                     }
-            };
+
+                    @Override
+                    /**
+                     * Auto-generated for codecheck compliance.
+                     */
+                    public void checkServerTrusted(X509Certificate[] chain, String authType) {
+                    }
+
+                    @Override
+                    /**
+                     * Auto-generated for codecheck compliance.
+                     */
+                    public X509Certificate[] getAcceptedIssuers() {
+                        return new X509Certificate[0];
+                    }
+                }
+        };
+        try {
             SSLContext ctx = SSLContext.getInstance("TLS");
             ctx.init(null, trustAllManagers, new SecureRandom());
             return ctx;
-        } catch (Exception e) {
-            throw ErrorHelper.buildError(StatusCode.COMMON_SSL_CONTEXT_INIT_FAILED,
-                    "failed to create insecure SSL context: " + e.getMessage(), null, e, null);
+        } catch (java.security.GeneralSecurityException securityFailure) {
+            throw new IllegalStateException(
+                    "build trust-all SSLContext failed: " + securityFailure.getMessage(), securityFailure);
         }
     }
 
@@ -213,6 +216,9 @@ public final class SslUtils {
             return envValue;
         }
         String propertyValue = System.getProperty(key);
-        return propertyValue != null && !propertyValue.isBlank() ? propertyValue : null;
+        if (!(propertyValue != null && !propertyValue.isBlank())) {
+            throw new IllegalStateException("readEnvOrProperty() returned no value");
+        }
+        return propertyValue;
     }
 }

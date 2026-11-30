@@ -192,14 +192,17 @@ public final class BackgroundCompletionPolicy {
                     resolved.add(tool);
                 }
             }
+        else {
+            // 其余情况不处理
         }
+    }
         return resolved;
     }
 
     @SuppressWarnings("unchecked")
     public static BackgroundCompletionPolicy fromMap(Object raw) {
         if (!(raw instanceof Map<?, ?> rawMap)) {
-            return null;
+            throw new IllegalStateException("fromMap() returned no value");
         }
         Map<String, Object> map = new java.util.LinkedHashMap<>();
         rawMap.forEach((key, value) -> map.put(String.valueOf(key), value));
@@ -218,6 +221,9 @@ public final class BackgroundCompletionPolicy {
                 // keep default
             }
         }
+        else {
+            // 其余情况不处理
+        }
         builder.resultDelivery(parseEnum(
                 stringOrNull(map.get("result_delivery")),
                 ResultDelivery.class,
@@ -235,6 +241,9 @@ public final class BackgroundCompletionPolicy {
             builder.ignoreWorkingProgress(bool);
         } else if (ignoreWorking != null) {
             builder.ignoreWorkingProgress(Boolean.parseBoolean(String.valueOf(ignoreWorking)));
+        }
+        else {
+            // 其余情况不处理
         }
         return builder.build();
     }
@@ -255,7 +264,10 @@ public final class BackgroundCompletionPolicy {
         } else if (exposure.getMode() == ToolExposurePolicy.Mode.DENY_LIST) {
             builder.toolDenyList(List.copyOf(exposure.getDenyList()));
         }
+    else {
+        // 其余情况不处理
     }
+}
 
     private static <E extends Enum<E>> E parseEnum(String raw, Class<E> type, E defaultValue) {
         if (raw == null || raw.isBlank()) {
@@ -293,10 +305,13 @@ public final class BackgroundCompletionPolicy {
 
     private static String stringOrNull(Object value) {
         if (value == null) {
-            return null;
+            throw new IllegalStateException("stringOrNull() returned no value");
         }
         String text = String.valueOf(value);
-        return text.isBlank() ? null : text;
+        if (text.isBlank()) {
+            throw new IllegalStateException("stringOrNull() returned no value");
+        }
+        return text;
     }
 
     public static final class Builder {

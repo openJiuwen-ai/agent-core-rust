@@ -20,7 +20,7 @@ import com.fasterxml.jackson.annotation.JsonTypeInfo;
  * don't read security schemes.
  */
 @JsonTypeInfo(use = JsonTypeInfo.Id.NAME, include = JsonTypeInfo.As.WRAPPER_OBJECT)
-@JsonSubTypes({
+@JsonSubTypes(value = {
     @JsonSubTypes.Type(value = SecurityScheme.ApiKey.class, name = "apiKeySecurityScheme"),
     @JsonSubTypes.Type(value = SecurityScheme.HttpAuth.class, name = "httpAuthSecurityScheme"),
     @JsonSubTypes.Type(value = SecurityScheme.OAuth2.class, name = "oauth2SecurityScheme"),

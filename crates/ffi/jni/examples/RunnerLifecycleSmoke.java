@@ -1,5 +1,6 @@
 import com.openjiuwen.core.runner.Runner;
-
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 /**
  * Phase 3d-3 runtime smoke for the Rust Runner lifecycle sink.
  *
@@ -21,7 +22,7 @@ import com.openjiuwen.core.runner.Runner;
  * </pre>
  */
 public class RunnerLifecycleSmoke {
-
+    private static final Logger LOG = LoggerFactory.getLogger(RunnerLifecycleSmoke.class);
     public static void main(String[] args) {
         boolean started = Runner.start();
         if (!started) {
@@ -36,7 +37,7 @@ public class RunnerLifecycleSmoke {
             throw new IllegalStateException("Runner.stop returned false");
         }
 
-        System.out.println("[smoke] Runner lifecycle OK: start() -> release(nonexistent) -> stop()");
-        System.out.println("[smoke] STEP 3d-3 PASS — Rust Runner lifecycle sink live");
+        LOG.info("[smoke] Runner lifecycle OK: start() -> release(nonexistent) -> stop()");
+        LOG.info("[smoke] STEP 3d-3 PASS — Rust Runner lifecycle sink live");
     }
 }

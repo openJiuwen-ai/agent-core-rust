@@ -31,15 +31,14 @@ public class ControllerOutputPayload {
      * Auto-generated for codecheck compliance.
      */
     public ControllerOutputPayload() {
-        this.data = new ArrayList<>();
+        this((String) null, new ArrayList<>());
     }
 
     /**
      * Auto-generated for codecheck compliance.
      */
     public ControllerOutputPayload(String type, List<DataFrame> data) {
-        this.type = type;
-        this.data = data != null ? data : new ArrayList<>();
+        this(type, data, null);
     }
 
     /**

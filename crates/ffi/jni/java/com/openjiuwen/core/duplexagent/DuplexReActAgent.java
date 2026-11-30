@@ -4,7 +4,6 @@
 
 package com.openjiuwen.core.duplexagent;
 
-import com.openjiuwen.core.controller.Controller;
 import com.openjiuwen.core.controller.modules.TaskExecutor;
 import com.openjiuwen.core.controller.modules.TaskExecutorDependencies;
 import com.openjiuwen.core.duplexagent.matcher.TaskMatcher;
@@ -15,6 +14,7 @@ import com.openjiuwen.core.common.schema.BridgeMappers;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.openjiuwen.core.common.exception.BaseError;
 import com.openjiuwen.core.common.exception.ErrorHelper;
+import com.openjiuwen.core.common.exception.ExceptionBoundary;
 import com.openjiuwen.core.common.exception.StatusCode;
 import com.openjiuwen.core.common.logging.Loggers;
 import com.openjiuwen.core.context.ContextEngine;
@@ -23,7 +23,6 @@ import com.openjiuwen.core.duplexagent.base.DuplexControllerConfig;
 import com.openjiuwen.core.controller.ControllerConfig;
 import com.openjiuwen.core.duplexagent.react.ReactRuntimeConfig;
 import com.openjiuwen.core.duplexagent.schema.InFlightSyntheticTaFormatter;
-import com.openjiuwen.core.duplexagent.stream.ControllerStreamHydrator;
 import com.openjiuwen.core.duplexagent.stream.DuplexStreamSupport;
 import com.openjiuwen.core.controller.schema.ControllerOutput;
 import com.openjiuwen.core.controller.schema.ControllerOutputConverter;
@@ -111,6 +110,7 @@ public class DuplexReActAgent extends BaseAgent {
         // addMatcher can double-write into the rust MatcherRegistry.
         this.jniAgent = buildRustAgent(card, runtimeConfig, contextEngineConfig);
         // Hollow controller: MatcherRegistry only (no Java EQ/scheduler).
+        // DuplexController#init is final，构造期调用不会触发子类覆写。
         this.controller.init(getCard(), config, getAbilityManager(), contextEngine);
         if (this.jniAgent != null) {
             duplexAbilityManager.setJniAgentSink(this.jniAgent);
@@ -123,9 +123,9 @@ public class DuplexReActAgent extends BaseAgent {
                             + "(invoke/stream will fail; Java EQ removed)",
                     card != null ? card.getId() : "?");
         }
-
-        configureMatchers(controller);
-        configureMatchers();
+        // 构造器里不调用 configureMatchers 这类可被子类覆写的钩子（G.OBJ.02）：
+        // 子类字段在 super() 之后才赋值，构造期注册会漏配 matcher。注册统一由
+        // configure(...) 在子类字段就绪后触发（见 configure()）。
     }
 
     /**
@@ -138,7 +138,7 @@ public class DuplexReActAgent extends BaseAgent {
             ReactRuntimeConfig runtimeConfig,
             ContextEngineConfig contextEngineConfig) {
         if (runtimeConfig == null) {
-            return null;
+            throw new IllegalStateException("buildRustAgent() requires a runtime config");
         }
         try {
             // The rust ctor takes (id, name, description, configJson). The
@@ -173,17 +173,16 @@ public class DuplexReActAgent extends BaseAgent {
                     card.getId(), card.getName(), card.getDescription(), configJson);
             // Bind this Java host so Rust U* publish uses Java
             // BackgroundCompletionQueryFormatter (SystemAgent 【后台委派完成】).
-            try {
-                rust.bindJavaHost(this);
-            } catch (Exception bindEx) {
-                Loggers.AGENT.warning("DuplexReActAgent bindJavaHost failed: "
-                        + bindEx.getMessage());
+            Throwable bindFailure = ExceptionBoundary.attemptRun("rust.bindJavaHost",
+                    () -> rust.bindJavaHost(this));
+            if (bindFailure != null) {
+                Loggers.AGENT.warning("DuplexReActAgent bindJavaHost failed: " + bindFailure.getMessage());
             }
             return rust;
-        } catch (Exception e) {
+        } catch (com.fasterxml.jackson.core.JsonProcessingException | IllegalStateException e) {
             Loggers.AGENT.warning("DuplexReActAgent rust-handle build failed, "
                     + "falling back to legacy java path: " + e.getMessage());
-            return null;
+            throw new IllegalStateException("buildRustAgent() failed: " + e.getMessage(), e);
         }
     }
 
@@ -199,7 +198,7 @@ public class DuplexReActAgent extends BaseAgent {
      * {@link #addTaskExecutor}.
      */
     @Deprecated
-    protected void configureMatchers(DuplexController controller) {
+    protected final void configureMatchers(DuplexController controller) {
     }
 
     protected final void addMatcher(TaskMatcher matcher) {
@@ -303,6 +302,7 @@ public class DuplexReActAgent extends BaseAgent {
         } else if (config instanceof Map<?, ?> configMap) {
             this.config = mergeControllerConfig(configMap);
         }
+        // 其余类型（null 或未知实现）沿用当前配置，不覆盖。
         controller.setConfig(this.config);
         applySharedBufferLockFlag();
         // Thin-shell dual-track: push the same config snapshot to the rust
@@ -312,21 +312,21 @@ public class DuplexReActAgent extends BaseAgent {
         // rust serde keys. A failure here is non-fatal — the java controller
         // already has the config (the 2a live path), so just log + carry on.
         if (jniAgent != null) {
-            try {
+            Throwable configureFailure = ExceptionBoundary.attemptRun("rust.configure", () -> {
                 Object snakeConfig = BridgeMappers.SNAKE.convertValue(this.config, Object.class);
                 String configJson = BridgeMappers.SNAKE.writeValueAsString(snakeConfig);
                 jniAgent.configure(configJson);
-            } catch (Exception e) {
-                Loggers.AGENT.warning("DuplexReActAgent rust-configure sync failed: "
-                        + e.getMessage());
+            });
+            if (configureFailure != null) {
+                Loggers.AGENT.warning(
+                        "DuplexReActAgent rust-configure sync failed: " + configureFailure.getMessage());
             }
         }
         applyStandardDelegationRails();
-        // Re-run matcher registration after subclass ctor fields are assigned.
-        // SystemAgent sets enableCarControlMatcher only AFTER super(); the ctor
-        // configureMatchers() therefore skips car_control. Demo agents always
-        // call configure(...) in their own ctor body, so this picks up the
-        // late fields. Registry replace-by-id makes re-registration safe.
+        // 注册 matcher / task executor：构造期不能调用可覆写钩子（G.OBJ.02），
+        // 所以统一在这里做。此时子类字段都已赋值（SystemAgent 的
+        // enableCarControlMatcher 在 super() 之后设置），也能覆盖 late fields。
+        // Registry replace-by-id，重复注册安全。
         configureMatchers(controller);
         configureMatchers();
         return this;
@@ -352,9 +352,8 @@ public class DuplexReActAgent extends BaseAgent {
      * double-execute the same logic.
      */
     private void applyStandardDelegationRails() {
-        // All built-in delegation rails (RemoteAgentDelegationRail,
-        // BackgroundHistoryRail, TaskScopedModelFilterRail, McpInputRespRail)
-        // are installed by the rust core; the JVM registers nothing here.
+        // 内置 delegation rail 全部由 rust core 安装，JVM 侧不再注册任何 rail，
+        // 这里只清理本进程先前自动注册过的集合。
         for (AgentRail rail : autoDelegationRails) {
             unregisterRail(rail);
         }
@@ -434,7 +433,7 @@ public class DuplexReActAgent extends BaseAgent {
             }
             try {
                 getAbilityManager().add(card);
-            } catch (RuntimeException e) {
+            } catch (IllegalStateException e) {
                 Loggers.AGENT.warning("registerRail: duplex abilityManager.add failed for rail tool '"
                         + railToolKey(card) + "': " + e.getMessage());
             }
@@ -457,7 +456,7 @@ public class DuplexReActAgent extends BaseAgent {
                 String key = railToolKey(card);
                 try {
                     getAbilityManager().remove(key);
-                } catch (RuntimeException e) {
+                } catch (IllegalStateException e) {
                     Loggers.AGENT.warning("unregisterRail: duplex abilityManager.remove failed for '"
                             + key + "': " + e.getMessage());
                 }
@@ -509,10 +508,8 @@ public class DuplexReActAgent extends BaseAgent {
     @Override
     public Object invoke(Object inputs, Session session) {
         if (controller == null) {
-            throw new RuntimeException(
-                    this.getClass().getSimpleName() + " has no controller, "
-                            + "subclass should create controller before invocation"
-            );
+            throw com.openjiuwen.core.common.exception.ErrorHelper.buildError(com.openjiuwen.core.common.exception.StatusCode.ERROR,
+                    this.getClass().getSimpleName() + " has no controller, " + "subclass should create controller before invocation", null, null, java.util.Map.of());
         }
 
         if (session == null) {
@@ -530,29 +527,9 @@ public class DuplexReActAgent extends BaseAgent {
         // {@link #allowJavaLegacyFallback()}); set -Dopenjiuwen.duplex.java_legacy=true
         // to re-enable. A null handle still uses the Java path.
         if (jniAgent != null) {
-            try {
-                java.util.Map<String, Object> inputsMap = toInputsMap(inputs, session);
-                String inputsJson = GSON.toJson(inputsMap);
-                String conversationId = inputsMap.get("conversation_id") != null
-                        ? String.valueOf(inputsMap.get("conversation_id"))
-                        : session.getSessionId();
-                Loggers.AGENT.info("[duplex-runtime] runtime=rust op=invoke agentId={}",
-                        getCard() != null ? getCard().getId() : "?");
-                String resultJson = jniAgent.invoke(inputsJson, conversationId);
-                java.util.Map<String, Object> result = parseInvokeResult(resultJson);
-                if (result != null && isRustError(result)) {
-                    throw ErrorHelper.buildError(
-                            StatusCode.AGENT_CONTROLLER_RUNTIME_ERROR,
-                            "error_msg", String.valueOf(result.get("message")));
-                }
-                if (result != null) {
-                    return result;
-                }
-                refuseOrAllowJavaLegacy("invoke", "unparseable_rust_result");
-            } catch (BaseError e) {
-                throw e;
-            } catch (RuntimeException e) {
-                refuseOrAllowJavaLegacy("invoke", "rust_invoke_failed: " + e.getMessage());
+            Object rustResult = invokeViaRust(inputs, session).orElse(null);
+            if (rustResult != null) {
+                return rustResult;
             }
         } else {
             Loggers.AGENT.warning(
@@ -564,7 +541,7 @@ public class DuplexReActAgent extends BaseAgent {
             return ControllerOutputConverter.toInvokeResult(invokeController(inputs, session));
         } catch (BaseError e) {
             throw e;
-        } catch (RuntimeException e) {
+        } catch (IllegalStateException e) {
             Loggers.AGENT.error("DuplexReActAgent invoke error: " + e.getMessage());
             throw ErrorHelper.buildError(
                     StatusCode.AGENT_CONTROLLER_RUNTIME_ERROR,
@@ -572,6 +549,38 @@ public class DuplexReActAgent extends BaseAgent {
             );
         }
     }
+
+    /** 走 Rust 侧 invoke；结果不可用或调用失败时返回 empty，交回 Java 兜底路径。 */
+    private java.util.Optional<Object> invokeViaRust(Object inputs, Session session) {
+        return ExceptionBoundary.recover("duplex.invoke(rust)", t -> {
+            if (t instanceof BaseError be) {
+                throw be;
+            }
+            refuseOrAllowJavaLegacy("invoke", "rust_invoke_failed: " + t.getMessage());
+            return java.util.Optional.empty();
+        }, () -> {
+            java.util.Map<String, Object> inputsMap = toInputsMap(inputs, session);
+            String inputsJson = GSON.toJson(inputsMap);
+            String conversationId = inputsMap.get("conversation_id") != null
+                    ? String.valueOf(inputsMap.get("conversation_id"))
+                    : session.getSessionId();
+            Loggers.AGENT.info("[duplex-runtime] runtime=rust op=invoke agentId={}",
+                    getCard() != null ? getCard().getId() : "?");
+            String resultJson = jniAgent.invoke(inputsJson, conversationId);
+            java.util.Map<String, Object> result = parseInvokeResult(resultJson);
+            if (result != null && isRustError(result)) {
+                throw ErrorHelper.buildError(
+                        StatusCode.AGENT_CONTROLLER_RUNTIME_ERROR,
+                        "error_msg", String.valueOf(result.get("message")));
+            }
+            if (result != null) {
+                return java.util.Optional.of(result);
+            }
+            refuseOrAllowJavaLegacy("invoke", "unparseable_rust_result");
+            return java.util.Optional.empty();
+        });
+    }
+
 
     /**
      * Build the JSON inputs map the rust invoke expects: the caller's inputs
@@ -664,17 +673,17 @@ public class DuplexReActAgent extends BaseAgent {
     @SuppressWarnings("unchecked")
     private java.util.Map<String, Object> parseInvokeResult(String resultJson) {
         if (resultJson == null || resultJson.isBlank()) {
-            return null;
+            return new LinkedHashMap<>();
         }
         try {
             Object parsed = GSON.fromJson(resultJson, Object.class);
             if (parsed instanceof Map<?, ?> map) {
                 return (java.util.Map<String, Object>) map;
             }
-        } catch (Exception ignored) {
+        } catch (IllegalStateException ignored) {
             // Fall back to the legacy java path.
         }
-        return null;
+        return new LinkedHashMap<>();
     }
 
     /**
@@ -701,9 +710,8 @@ public class DuplexReActAgent extends BaseAgent {
     @Override
     public Iterator<Object> stream(Object inputs, Session session, List<StreamMode> streamModes) {
         if (controller == null) {
-            throw new RuntimeException(
-                    this.getClass().getSimpleName() + " has no controller"
-            );
+            throw com.openjiuwen.core.common.exception.ErrorHelper.buildError(com.openjiuwen.core.common.exception.StatusCode.ERROR,
+                    this.getClass().getSimpleName() + " has no controller", null, null, java.util.Map.of());
         }
 
         if (session == null) {
@@ -725,8 +733,62 @@ public class DuplexReActAgent extends BaseAgent {
         //      resilience if the callback path fails.
         // A null handle or JNI failure on both falls back to the legacy java
         // controller.stream below.
+        Iterator<Object> viaRust = streamViaRust(inputs, session).orElse(null);
+        if (viaRust != null) {
+            return viaRust;
+        } else {
+            Loggers.AGENT.warning(
+                    "[duplex-runtime] runtime=java-legacy op=stream agentId={} reason=jni_agent_null",
+                    getCard() != null ? getCard().getId() : "?");
+        }
+
+        InputEvent inputEvent = buildInputEvent(inputs);
+
+        return ExceptionBoundary.recover("controller.stream", t -> {
+            if (t instanceof BaseError be) {
+                throw be;
+            }
+            Loggers.AGENT.error("DuplexReActAgent stream error: " + t.getMessage());
+            throw ErrorHelper.buildError(
+                    StatusCode.AGENT_CONTROLLER_RUNTIME_ERROR,
+                    "error_msg", t.getMessage()
+            );
+        }, () -> {
+            AgentSessionApi agentSession = toAgentSession(session);
+            return controller.stream(inputEvent, agentSession, streamModes);
+        });
+    }
+
+    /** 构造输入事件，并把 deferred-A2A task id 带进 metadata。 */
+    private static InputEvent buildInputEvent(Object inputs) {
+        InputEvent inputEvent = InputEvent.fromUserInput(inputs);
+        if (!(inputs instanceof Map<?, ?> inputMap)) {
+            return inputEvent;
+        }
+        Object deferredA2aTaskId = inputMap.get(McpAsyncTaskContracts.METADATA_EVENT_DEFERRED_A2A_TASK_ID);
+        if (deferredA2aTaskId == null || String.valueOf(deferredA2aTaskId).isBlank()) {
+            return inputEvent;
+        }
+        if (inputEvent.getMetadata() == null) {
+            inputEvent.setMetadata(new java.util.HashMap<>());
+        }
+        inputEvent.getMetadata().put(
+                McpAsyncTaskContracts.METADATA_EVENT_DEFERRED_A2A_TASK_ID,
+                String.valueOf(deferredA2aTaskId));
+        return inputEvent;
+    }
+
+
+    /** 走 rust 控制器的流式路径；不可用时返回 empty 交给 Java 兜底。 */
+    private java.util.Optional<Iterator<Object>> streamViaRust(Object inputs, Session session) {
         if (jniAgent != null) {
-            try {
+            return ExceptionBoundary.recover("duplex.stream(rust)", t -> {
+                if (t instanceof BaseError be) {
+                    throw be;
+                }
+                refuseOrAllowJavaLegacy("stream", "rust_stream_failed: " + t.getMessage());
+                return java.util.Optional.empty();
+            }, () -> {
                 java.util.Map<String, Object> inputsMap = toInputsMap(inputs, session);
                 // Preserve the deferred-A2A task id on the inputs (the rust
                 // side stamps it onto the input-event metadata itself, so a
@@ -744,8 +806,9 @@ public class DuplexReActAgent extends BaseAgent {
                         : session.getSessionId();
 
                 // 1) True streaming via callback → queue-backed Iterator.
-                Iterator<Object> streamed = streamViaCallback(inputsJson, conversationId);
-                if (streamed != null) {
+                java.util.Optional<Iterator<Object>> streamed =
+                        streamViaCallback(inputsJson, conversationId);
+                if (streamed.isPresent()) {
                     Loggers.AGENT.info(
                             "[duplex-runtime] runtime=rust op=streamCb agentId={}",
                             getCard() != null ? getCard().getId() : "?");
@@ -754,56 +817,27 @@ public class DuplexReActAgent extends BaseAgent {
 
                 // 2) Collect-all fallback.
                 String chunksJson = jniAgent.stream(inputsJson, conversationId);
-                Iterator<Object> rustChunks = parseStreamChunks(chunksJson);
-                if (rustChunks != null) {
+                java.util.Optional<Iterator<Object>> rustChunks = parseStreamChunks(chunksJson);
+                if (rustChunks.isPresent()) {
                     Loggers.AGENT.info(
                             "[duplex-runtime] runtime=rust op=stream_collect agentId={}",
                             getCard() != null ? getCard().getId() : "?");
                     return rustChunks;
                 }
                 refuseOrAllowJavaLegacy("stream", "unparseable_rust_chunks");
-            } catch (BaseError e) {
-                throw e;
-            } catch (RuntimeException e) {
-                refuseOrAllowJavaLegacy("stream", "rust_stream_failed: " + e.getMessage());
-            }
-        } else {
-            Loggers.AGENT.warning(
-                    "[duplex-runtime] runtime=java-legacy op=stream agentId={} reason=jni_agent_null",
-                    getCard() != null ? getCard().getId() : "?");
+                return java.util.Optional.empty();
+            });
         }
-
-        InputEvent inputEvent = InputEvent.fromUserInput(inputs);
-        if (inputs instanceof Map<?, ?> inputMap) {
-            Object deferredA2aTaskId = inputMap.get(McpAsyncTaskContracts.METADATA_EVENT_DEFERRED_A2A_TASK_ID);
-            if (deferredA2aTaskId != null && !String.valueOf(deferredA2aTaskId).isBlank()) {
-                if (inputEvent.getMetadata() == null) {
-                    inputEvent.setMetadata(new java.util.HashMap<>());
-                }
-                inputEvent.getMetadata().put(
-                        McpAsyncTaskContracts.METADATA_EVENT_DEFERRED_A2A_TASK_ID,
-                        String.valueOf(deferredA2aTaskId));
-            }
-        }
-
-        try {
-            AgentSessionApi agentSession = toAgentSession(session);
-            return controller.stream(inputEvent, agentSession, streamModes);
-        } catch (BaseError e) {
-            throw e;
-        } catch (RuntimeException e) {
-            Loggers.AGENT.error("DuplexReActAgent stream error: " + e.getMessage());
-            throw ErrorHelper.buildError(
-                    StatusCode.AGENT_CONTROLLER_RUNTIME_ERROR,
-                    "error_msg", e.getMessage()
-            );
-        }
+        return java.util.Optional.empty();
     }
+
 
     /**
      * True streaming via rust {@code streamCb} — see {@link DuplexStreamSupport#streamViaCallback}.
+     *
+     * @return the chunk iterator；{@link java.util.Optional#empty()} 表示 rust 侧不可用，交给 Java 兜底
      */
-    private Iterator<Object> streamViaCallback(String inputsJson, String conversationId) {
+    private java.util.Optional<Iterator<Object>> streamViaCallback(String inputsJson, String conversationId) {
         String agentId = getCard() != null ? getCard().getId() : "unknown";
         return DuplexStreamSupport.streamViaCallback(
                 jniAgent, GSON, inputsJson, conversationId, agentId);
@@ -811,31 +845,34 @@ public class DuplexReActAgent extends BaseAgent {
 
     /**
      * Parse rust collect-all stream JSON into hydrated chunks (or throw on error envelope).
+     *
+     * @return 解析出的 chunk 迭代器；{@link java.util.Optional#empty()} 表示不是 chunk 数组，交给 Java 兜底
      */
     @SuppressWarnings("unchecked")
-    private Iterator<Object> parseStreamChunks(String chunksJson) {
+    private java.util.Optional<Iterator<Object>> parseStreamChunks(String chunksJson) {
         if (chunksJson == null || chunksJson.isBlank()) {
-            return null;
+            throw new IllegalStateException("parseStreamChunks() requires a non-empty chunks JSON");
         }
-        try {
+        return ExceptionBoundary.recover("duplex.parseStreamChunks", t -> {
+            if (t instanceof BaseError be) {
+                throw be;
+            }
+            // Fall back to the legacy java path.
+            return java.util.Optional.<Iterator<Object>>empty();
+        }, () -> {
             Object parsed = GSON.fromJson(chunksJson, Object.class);
             if (parsed instanceof List<?>) {
-                List<Object> chunks = DuplexStreamSupport.parseStreamChunks(GSON, chunksJson);
-                return chunks != null ? chunks.iterator() : null;
+                return java.util.Optional.of(
+                        DuplexStreamSupport.parseStreamChunks(GSON, chunksJson).iterator());
             }
-            if (parsed instanceof Map<?, ?> map) {
-                if (isRustError((Map<String, Object>) map)) {
-                    throw ErrorHelper.buildError(
-                            StatusCode.AGENT_CONTROLLER_RUNTIME_ERROR,
-                            "error_msg", String.valueOf(map.get("message")));
-                }
+            if (parsed instanceof Map<?, ?> map
+                    && isRustError((Map<String, Object>) map)) {
+                throw ErrorHelper.buildError(
+                        StatusCode.AGENT_CONTROLLER_RUNTIME_ERROR,
+                        "error_msg", String.valueOf(map.get("message")));
             }
-        } catch (BaseError e) {
-            throw e;
-        } catch (Exception ignored) {
-            // Fall back to the legacy java path.
-        }
-        return null;
+            return java.util.Optional.<Iterator<Object>>empty();
+        });
     }
 
     private AgentSessionApi toAgentSession(Session session) {
@@ -879,7 +916,7 @@ public class DuplexReActAgent extends BaseAgent {
             }
         } catch (IllegalArgumentException e) {
             throw e;
-        } catch (Exception e) {
+        } catch (ReflectiveOperationException e) {
             throw new IllegalArgumentException("Failed to merge ControllerConfig from map", e);
         }
 

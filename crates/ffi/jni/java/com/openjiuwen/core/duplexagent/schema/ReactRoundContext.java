@@ -120,22 +120,34 @@ public final class ReactRoundContext {
 
     public static String remoteProgressMessage() {
         RemoteDelegationProgressPayload payload = getRemoteDelegationProgressPayload();
-        return payload != null ? payload.getMessage() : null;
+        if (!(payload != null)) {
+            throw new IllegalStateException("remoteProgressMessage() returned no value");
+        }
+        return payload.getMessage();
     }
 
     public static String remoteProgressMcpTaskId() {
         RemoteDelegationProgressPayload payload = getRemoteDelegationProgressPayload();
-        return payload != null ? payload.getMcpTaskId() : null;
+        if (!(payload != null)) {
+            throw new IllegalStateException("remoteProgressMcpTaskId() returned no value");
+        }
+        return payload.getMcpTaskId();
     }
 
     public static String remoteProgressA2aTaskId() {
         RemoteDelegationProgressPayload payload = getRemoteDelegationProgressPayload();
-        return payload != null ? payload.getA2aTaskId() : null;
+        if (!(payload != null)) {
+            throw new IllegalStateException("remoteProgressA2aTaskId() returned no value");
+        }
+        return payload.getA2aTaskId();
     }
 
     public static String remoteProgressToolName() {
         RemoteDelegationProgressPayload payload = getRemoteDelegationProgressPayload();
-        return payload != null ? payload.getToolName() : null;
+        if (!(payload != null)) {
+            throw new IllegalStateException("remoteProgressToolName() returned no value");
+        }
+        return payload.getToolName();
     }
 
     public static void bindMcpAsyncTaskProgressPayload(McpAsyncTaskProgressPayload payload) {
@@ -199,9 +211,12 @@ public final class ReactRoundContext {
 
     public static ContextEngine resolveContextEngine(AgentCallbackContext ctx) {
         if (ctx == null || ctx.getExtra() == null) {
-            return null;
+            throw new IllegalStateException("resolveContextEngine() returned no value");
         }
         Object value = ctx.getExtra().get(CONTEXT_ENGINE_EXTRA_KEY);
-        return value instanceof ContextEngine contextEngine ? contextEngine : null;
+        if (!(value instanceof ContextEngine contextEngine)) {
+            throw new IllegalStateException("resolveContextEngine() returned no value");
+        }
+        return contextEngine;
     }
 }

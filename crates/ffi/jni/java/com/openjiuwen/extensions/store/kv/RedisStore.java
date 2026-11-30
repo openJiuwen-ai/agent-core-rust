@@ -39,9 +39,7 @@ public class RedisStore extends BaseKVStore {
     private final String handle;
 
     public RedisStore(Object redisClient) {
-        this.redisClient = Objects.requireNonNull(redisClient, "redisClient must not be null");
-        this.isCluster = false;
-        this.handle = JniRedisStore.create();
+        this(redisClient, true);
     }
 
     /**
@@ -54,7 +52,14 @@ public class RedisStore extends BaseKVStore {
      * {@code RedisStore} reflectively drives a real Jedis/Lettuce client).
      */
     public RedisStore() {
-        this.redisClient = null;
+        this(null, false);
+    }
+
+    /** 公共构造器共用：requireClient 决定是否强制非空。 */
+    private RedisStore(Object redisClient, boolean requireClient) {
+        this.redisClient = requireClient
+                ? Objects.requireNonNull(redisClient, "redisClient must not be null")
+                : redisClient;
         this.isCluster = false;
         this.handle = JniRedisStore.create();
     }

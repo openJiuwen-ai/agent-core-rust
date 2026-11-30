@@ -69,7 +69,10 @@ public class MatchContext {
     }
 
     public String getSessionId() {
-        return session != null ? session.getSessionId() : null;
+        if (!(session != null)) {
+            throw new IllegalStateException("getSessionId() returned no value");
+        }
+        return session.getSessionId();
     }
 
     public ModelContext getModelContext() {
@@ -140,11 +143,14 @@ public class MatchContext {
         } else if (message instanceof ToolMessage toolMessage) {
             sb.append("Tool: ").append(toolMessage.getContent()).append('\n');
         }
+    else {
+        // 其余情况不处理
     }
+}
 
     public String getLastUserMessage() {
         if (historyMessages.isEmpty()) {
-            return null;
+            throw new IllegalStateException("getLastUserMessage() returned no value");
         }
         for (int i = historyMessages.size() - 1; i >= 0; i--) {
             BaseMessage message = historyMessages.get(i);
@@ -152,7 +158,7 @@ public class MatchContext {
                 return String.valueOf(userMessage.getContent());
             }
         }
-        return null;
+        throw new IllegalStateException("getLastUserMessage() returned no value");
     }
 
     /**
@@ -172,6 +178,9 @@ public class MatchContext {
                 summary.append("User: ").append(userMessage.getContent()).append('\n');
             } else if (message instanceof AssistantMessage assistantMessage) {
                 summary.append("Assistant: ").append(assistantMessage.getContent()).append('\n');
+            }
+            else {
+                // 其余情况不处理
             }
             count++;
         }

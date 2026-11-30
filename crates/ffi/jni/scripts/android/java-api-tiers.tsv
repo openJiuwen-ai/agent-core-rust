@@ -9,6 +9,7 @@ l0	com/openjiuwen/core/common/exception/ConfigurationError.java
 l0	com/openjiuwen/core/common/exception/ContextError.java
 l0	com/openjiuwen/core/common/exception/ErrorHelper.java
 l0	com/openjiuwen/core/common/exception/ErrorMessageTemplate.java
+l0	com/openjiuwen/core/common/exception/ExceptionBoundary.java
 l0	com/openjiuwen/core/common/exception/ExecutionError.java
 l0	com/openjiuwen/core/common/exception/ExternalDataError.java
 l0	com/openjiuwen/core/common/exception/ExternalServiceError.java

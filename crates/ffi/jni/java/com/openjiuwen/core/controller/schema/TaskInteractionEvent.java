@@ -68,6 +68,7 @@ public class TaskInteractionEvent extends Event {
     /**
      * Auto-generated for codecheck compliance.
      */
+    @Override
     public java.util.Map<String, Object> getMetadata() {
         return metadata;
     }

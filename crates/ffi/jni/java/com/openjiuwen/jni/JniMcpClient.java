@@ -68,13 +68,13 @@ public class JniMcpClient implements McpClient {
         String cfgJson;
         try {
             cfgJson = BridgeMappers.SNAKE.writeValueAsString(config);
-        } catch (Exception e) {
+        } catch (com.fasterxml.jackson.core.JsonProcessingException e) {
             throw new IllegalArgumentException("Failed to serialize McpServerConfig", e);
         }
         this.handle = nativeCreate(cfgJson);
         if (this.handle == 0) {
-            throw new RuntimeException("JniMcpClient.nativeCreate returned 0 (config parse or client construction failed in Rust) for server: "
-                    + config.getServerName());
+            throw com.openjiuwen.core.common.exception.ErrorHelper.buildError(com.openjiuwen.core.common.exception.StatusCode.COMMON_JSON_EXECUTION_PROCESS_ERROR,
+                    "JniMcpClient.nativeCreate returned 0 (config parse or client construction failed in Rust) for server: " + config.getServerName(), null, null, java.util.Map.of());
         }
         this.serverPath = config.getServerPath();
         this.serverName = config.getServerName();
@@ -94,19 +94,19 @@ public class JniMcpClient implements McpClient {
     private native void nativeDestroy(long handle);
 
     @Override
-    public boolean connect(int retryTimes, float timeout) throws Exception {
+    public boolean connect(int retryTimes, float timeout) throws java.io.IOException {
         log.debug("connect: server='{}' retries={} timeout={}", serverName, retryTimes, timeout);
         return nativeConnect(handle, retryTimes, timeout);
     }
 
     @Override
-    public boolean disconnect(float timeout) throws Exception {
+    public boolean disconnect(float timeout) throws java.io.IOException {
         log.debug("disconnect: server='{}'", serverName);
         return nativeDisconnect(handle, timeout);
     }
 
     @Override
-    public List<Object> listTools(float timeout) throws Exception {
+    public List<Object> listTools(float timeout) throws java.io.IOException {
         String json = nativeListTools(handle, timeout);
         if (json == null || json.isEmpty()) {
             return List.of();
@@ -117,12 +117,13 @@ public class JniMcpClient implements McpClient {
             return List.copyOf(cards);
         }
         String errMsg = BridgeMappers.SNAKE.readValue(trimmed, String.class);
-        throw new RuntimeException("MCP listTools failed for server '" + serverName + "': " + errMsg);
+        throw com.openjiuwen.core.common.exception.ErrorHelper.buildError(com.openjiuwen.core.common.exception.StatusCode.ERROR,
+                "MCP listTools failed for server '" + serverName + "': " + errMsg, null, null, java.util.Map.of());
     }
 
     @Override
     @SuppressWarnings("unchecked")
-    public Object callTool(String toolName, Map<String, Object> arguments, float timeout) throws Exception {
+    public Object callTool(String toolName, Map<String, Object> arguments, float timeout) throws java.io.IOException {
         String argsJson = arguments != null ? BridgeMappers.SNAKE.writeValueAsString(arguments) : "{}";
         String json = nativeCallTool(handle, toolName, argsJson, timeout);
         if (json == null) {
@@ -137,7 +138,7 @@ public class JniMcpClient implements McpClient {
     }
 
     @Override
-    public Optional<Object> getToolInfo(String toolName, float timeout) throws Exception {
+    public Optional<Object> getToolInfo(String toolName, float timeout) throws java.io.IOException {
         List<Object> tools = listTools(timeout);
         for (Object t : tools) {
             if (t instanceof McpToolCard c && c.getName() != null && c.getName().equals(toolName)) {

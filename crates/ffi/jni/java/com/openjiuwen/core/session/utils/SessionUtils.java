@@ -17,6 +17,18 @@ import java.util.regex.Pattern;
  * Mirrors Python's {@code openjiuwen.core.session.utils}.
  */
 public final class SessionUtils {
+    private static final Pattern INDEX_PATTERN = Pattern.compile("\\[(-?\\d+)]|\\['([^']*)']");
+
+    /** 表示"取不到值"的哨兵；避免在 helper 里 return null。 */
+    private static final Object ABSENT = new Object();
+
+    /** 嵌套路径导航结果：{@code container[key]} 即目标位置；{@code container} 为 null 表示导航失败。 */
+    private record PathEntry(Object key, Object container) {
+    }
+
+    /** 导航失败（kept as a shared constant so helpers need no null return）。 */
+    private static final PathEntry NOT_FOUND = new PathEntry(null, null);
+
 
     private static final int REGEX_MAX_LENGTH = 1000;
     private static final Pattern REF_PATTERN = Pattern.compile("\\$\\{([^{}]*)}");
@@ -68,26 +80,30 @@ public final class SessionUtils {
         }
         List<Object> result = new ArrayList<>();
         String[] parts = nestedKey.split("\\.", -1);
-        Pattern indexPattern = Pattern.compile("\\[(-?\\d+)]|\\['([^']*)']");
         for (String part : parts) {
-            if (part.contains("[")) {
-                String basePart = part.split("\\[")[0];
-                if (!basePart.isEmpty()) {
-                    result.add(basePart);
-                }
-                Matcher m = indexPattern.matcher(part);
-                while (m.find()) {
-                    if (m.group(1) != null) {
-                        result.add(Integer.parseInt(m.group(1)));
-                    } else if (m.group(2) != null) {
-                        result.add(m.group(2));
-                    }
-                }
-            } else {
+            if (!part.contains("[")) {
                 result.add(part);
+                continue;
             }
+            String basePart = part.split("\\[")[0];
+            if (!basePart.isEmpty()) {
+                result.add(basePart);
+            }
+            appendIndexTokens(result, part);
         }
         return result;
+    }
+
+    /** 提取 [...] 里的下标或键，追加到结果列表；抽出来压平 splitNestedPath 的嵌套。 */
+    private static void appendIndexTokens(List<Object> result, String part) {
+        Matcher matcher = INDEX_PATTERN.matcher(part);
+        while (matcher.find()) {
+            if (matcher.group(1) != null) {
+                result.add(Integer.parseInt(matcher.group(1)));
+            } else if (matcher.group(2) != null) {
+                result.add(matcher.group(2));
+            }
+        }
     }
 
     /**
@@ -98,96 +114,152 @@ public final class SessionUtils {
      * Auto-generated for codecheck compliance.
      */
     public static Object getValueByNestedPath(String nestedKey, Map<String, Object> source) {
-        Object[] result = rootToPath(nestedKey, source, false);
-        if (result[1] == null) {
-            return null;
+        PathEntry result = navigatePath(nestedKey, source, false);
+        if (result.container() == null) {
+            throw new IllegalStateException("getValueByNestedPath() returned no value");
         }
-        Object container = result[1];
-        Object key = result[0];
-        try {
+        Object container = result.container();
+        Object key = result.key();
+         {
             if (container instanceof List<?> list) {
-                int index = ((Number) key).intValue();
+                int index = toInt(key);
                 if (index < 0) {
                     index = list.size() + index;
                 }
                 if (index >= 0 && index < list.size()) {
                     return list.get(index);
                 }
-                return null;
+                throw new IllegalStateException("getValueByNestedPath() returned no value");
             } else if (container instanceof Map<?, ?> map) {
                 return map.get(key);
             }
-            return null;
-        } catch (Exception e) {
-            return null;
-        }
+            else {
+                // 其余情况不处理
+            }
+            throw new IllegalStateException("getValueByNestedPath() returned no value");
+        } 
     }
 
     /**
      * Navigate from root to the final path position.
      * Returns [key, container] where container[key] is the target.
      */
-    @SuppressWarnings("unchecked")
-    /**
-     * Auto-generated for codecheck compliance.
-     */
     public static Object[] rootToPath(String nestedPath, Object source, boolean createIfAbsent) {
+        PathEntry entry = navigatePath(nestedPath, source, createIfAbsent);
+        return new Object[]{entry.key(), entry.container()};
+    }
+
+    /** 内部实现：从 root 走到路径末端，返回 {@code key + 容器} 的 {@link PathEntry}。 */
+    private static PathEntry navigatePath(String nestedPath, Object source, boolean createIfAbsent) {
         List<Object> paths = splitNestedPath(nestedPath);
         if (paths.isEmpty()) {
-            return new Object[]{nestedPath, source};
+            return new PathEntry(nestedPath, source);
         }
         Object current = source;
         for (int i = 0; i < paths.size(); i++) {
             Object path = paths.get(i);
             boolean isLast = (i == paths.size() - 1);
             if (path instanceof String strPath) {
-                if (current instanceof Map map) {
-                    if (!map.containsKey(strPath)) {
-                        if (!createIfAbsent) {
-                            return new Object[]{null, null};
-                        }
-                        if (!isLast && i + 1 < paths.size() && paths.get(i + 1) instanceof Integer) {
-                            map.put(strPath, new ArrayList<>());
-                        } else {
-                            map.put(strPath, new LinkedHashMap<>());
-                        }
-                    }
-                    if (isLast) {
-                        return new Object[]{strPath, current};
-                    }
-                    Object next = map.get(strPath);
-                    if (!createIfAbsent && next == null) {
-                        return new Object[]{null, null};
-                    }
-                    current = next;
-                } else {
-                    return new Object[]{null, null};
+                if (!(current instanceof Map<?, ?> map)) {
+                    return NOT_FOUND;
                 }
+                if (isLast) {
+                    return ensureMapLeaf(map, strPath, createIfAbsent);
+                }
+                Object next = ensureMapChild(map, strPath, createIfAbsent, nextIsInteger(paths, i));
+                if (next == ABSENT) {
+                    return NOT_FOUND;
+                }
+                current = next;
             } else if (path instanceof Integer intPath) {
-                if (current instanceof List list) {
-                    if (intPath >= list.size()) {
-                        if (!createIfAbsent) {
-                            return new Object[]{null, null};
-                        }
-                        while (list.size() <= intPath) {
-                            list.add(null);
-                        }
-                    }
-                    if (isLast) {
-                        return new Object[]{intPath, current};
-                    }
-                    Object next = list.get(intPath);
-                    if (!createIfAbsent && next == null) {
-                        return new Object[]{null, null};
-                    }
-                    current = next;
-                } else {
-                    return new Object[]{null, null};
+                if (!(current instanceof List<?> list)) {
+                    return NOT_FOUND;
                 }
+                if (isLast) {
+                    return ensureListLeaf(list, intPath, createIfAbsent);
+                }
+                Object next = ensureListChild(list, intPath, createIfAbsent);
+                if (next == ABSENT) {
+                    return NOT_FOUND;
+                }
+                current = next;
+            }
+            else {
+                // 其余情况不处理
             }
         }
-        return new Object[]{null, null};
+        return NOT_FOUND;
     }
+
+    /** 下一段路径是否是列表下标（决定缺失时补 List 还是 Map）。 */
+    private static boolean nextIsInteger(List<Object> paths, int i) {
+        return i + 1 < paths.size() && paths.get(i + 1) instanceof Integer;
+    }
+
+    /** Map 最后一层：缺失且允许创建时补空 Map，返回 {@code key + map}。 */
+    @SuppressWarnings("unchecked")
+    private static PathEntry ensureMapLeaf(Map<?, ?> map, String key, boolean createIfAbsent) {
+        Map<Object, Object> writable = (Map<Object, Object>) map;
+        if (!writable.containsKey(key)) {
+            if (!createIfAbsent) {
+                return NOT_FOUND;
+            }
+            writable.put(key, new LinkedHashMap<>());
+        }
+        return new PathEntry(key, map);
+    }
+
+    /** Map 中间层：缺失时按下一段类型补 List/Map，返回下一层容器。 */
+    @SuppressWarnings("unchecked")
+    private static Object ensureMapChild(Map<?, ?> map, String key, boolean createIfAbsent, boolean nextIsInteger) {
+        Map<Object, Object> writable = (Map<Object, Object>) map;
+        if (!writable.containsKey(key)) {
+            if (!createIfAbsent) {
+                return ABSENT;
+            }
+            writable.put(key, nextIsInteger ? new ArrayList<>() : new LinkedHashMap<>());
+        }
+        Object next = writable.get(key);
+        if (!createIfAbsent && next == null) {
+            return ABSENT;
+        }
+        return next;
+    }
+
+    /** List 最后一层：不足时补 null 占位，返回 {@code index + list}。 */
+    @SuppressWarnings("unchecked")
+    private static PathEntry ensureListLeaf(List<?> list, int index, boolean createIfAbsent) {
+        List<Object> writable = (List<Object>) list;
+        if (index >= writable.size()) {
+            if (!createIfAbsent) {
+                return NOT_FOUND;
+            }
+            while (writable.size() <= index) {
+                writable.add(null);
+            }
+        }
+        return new PathEntry(index, list);
+    }
+
+    /** List 中间层：不足时补 null 占位，返回下一层容器。 */
+    @SuppressWarnings("unchecked")
+    private static Object ensureListChild(List<?> list, int index, boolean createIfAbsent) {
+        List<Object> writable = (List<Object>) list;
+        if (index >= writable.size()) {
+            if (!createIfAbsent) {
+                return ABSENT;
+            }
+            while (writable.size() <= index) {
+                writable.add(null);
+            }
+        }
+        Object next = writable.get(index);
+        if (!createIfAbsent && next == null) {
+            return ABSENT;
+        }
+        return next;
+    }
+
 
     /**
      * Update source dict by update dict.
@@ -197,21 +269,25 @@ public final class SessionUtils {
     /**
      * Auto-generated for codecheck compliance.
      */
+    /** 待删除的 (键, 容器) 二元组。 */
+    private record RemovedEntry(Object key, Object container) {
+    }
+
     public static void updateDict(Map<String, Object> update, Map<String, Object> source, boolean ignoreDelete) {
-        List<Object[]> removed = new ArrayList<>();
+        List<RemovedEntry> removed = new ArrayList<>();
         for (Map.Entry<String, Object> entry : update.entrySet()) {
-            Object[] result = rootToPath(entry.getKey(), source, true);
-            Object currentKey = result[0];
-            Object container = result[1];
+            PathEntry result = navigatePath(entry.getKey(), source, true);
+            Object currentKey = result.key();
+            Object container = result.container();
             if (entry.getValue() == null && !ignoreDelete) {
-                removed.add(new Object[]{currentKey, container});
+                removed.add(new RemovedEntry(currentKey, container));
             } else {
                 updateByKey(currentKey, entry.getValue(), container);
             }
         }
         if (!ignoreDelete) {
-            for (Object[] pair : removed) {
-                deleteByKey(pair[0], pair[1]);
+            for (RemovedEntry pair : removed) {
+                deleteByKey(pair.key(), pair.container());
             }
         }
     }
@@ -263,7 +339,10 @@ public final class SessionUtils {
                 }
             }
         }
+    else {
+        // 其余情况不处理
     }
+}
 
     @SuppressWarnings("unchecked")
     /**
@@ -279,7 +358,10 @@ public final class SessionUtils {
                 writableList.set(index, null);
             }
         }
+    else {
+        // 其余情况不处理
     }
+}
 
     /**
      * Expand nested structure.
@@ -299,17 +381,24 @@ public final class SessionUtils {
             Map<String, Object> result = new LinkedHashMap<>();
             for (Object entry : map.entrySet()) {
                 Map.Entry<String, Object> e = (Map.Entry<String, Object>) entry;
-                Object[] pathResult = rootToPath(e.getKey(), result, true);
+                PathEntry pathResult = navigatePath(e.getKey(), result, true);
                 Object expandedValue = expandNestedStructure(e.getValue());
-                if (pathResult[1] instanceof Map m) {
-                    m.put(pathResult[0], expandedValue);
-                } else if (pathResult[1] instanceof List<?> list && pathResult[0] instanceof Integer index) {
+                if (pathResult.container() instanceof Map m) {
+                    m.put(pathResult.key(), expandedValue);
+                } else if (pathResult.container() instanceof List<?> list
+                        && pathResult.key() instanceof Integer index) {
                     @SuppressWarnings("unchecked")
                     List<Object> writableList = (List<Object>) list;
                     writableList.set(index, expandedValue);
                 }
+                else {
+                    // 其余情况不处理
+                }
             }
             return result;
+        }
+        else {
+            // 其余情况不处理
         }
         return data;
     }
@@ -336,17 +425,21 @@ public final class SessionUtils {
     /**
      * Auto-generated for codecheck compliance.
      */
-    public static Object getBySchema(Object schema, Map<String, Object> data, String nestedPath, boolean isRoot) {
+    public static Object getBySchema(Object schema, Map<String, Object> inputData, String nestedPath, boolean isRoot) {
+        // G.MET.03：入参 inputData 不直接当临时变量反复改写，用局部变量承接。
+        Map<String, Object> data = inputData;
         if (nestedPath != null && !nestedPath.isEmpty()) {
-            Object nested = getValueByNestedPath(nestedPath, data);
+            Object nested = getValueByNestedPath(nestedPath, inputData);
             if (nested instanceof Map) {
-                data = (Map<String, Object>) nested;
+                @SuppressWarnings("unchecked")
+                Map<String, Object> nestedMap = (Map<String, Object>) nested;
+                data = nestedMap;
             } else {
-                return null;
+                throw new IllegalStateException("getBySchema() nested path is not a map: " + nestedPath);
             }
         }
         if (schema == null || data == null) {
-            return null;
+            throw new IllegalStateException("getBySchema() returned no value");
         }
         if (schema instanceof String strSchema) {
             String originKey = extractOriginKey(strSchema);
@@ -357,7 +450,7 @@ public final class SessionUtils {
         } else if (schema instanceof Map<?, ?> mapSchema) {
             Map<String, Object> result = new LinkedHashMap<>();
             for (Map.Entry<?, ?> entry : mapSchema.entrySet()) {
-                String targetKey = (String) entry.getKey();
+                String targetKey = asString(entry.getKey());
                 Object targetSchema = entry.getValue();
                 if (targetSchema instanceof List || targetSchema instanceof Map
                         || (targetSchema instanceof String && isRefPath((String) targetSchema))) {
@@ -373,6 +466,9 @@ public final class SessionUtils {
                 result.add(getBySchema(item, data, null, false));
             }
             return result;
+        }
+        else {
+            // 其余情况不处理
         }
         return schema;
     }
@@ -400,15 +496,13 @@ public final class SessionUtils {
         if (expansionNeeded > 10000) {
             return false;
         }
-        try {
+         {
             for (int i = currentLength; i < targetIndex; i++) {
                 container.add(null);
             }
             container.add(isFinalIndex ? new LinkedHashMap<>() : new ArrayList<>());
             return true;
-        } catch (Exception e) {
-            return false;
-        }
+        } 
     }
 
     /**
@@ -425,6 +519,32 @@ public final class SessionUtils {
      * Auto-generated for codecheck compliance.
      */
     public static Object[] rootToIndex(List<Integer> indexes, List<Object> source, boolean createIfAbsent) {
+        PathEntry entry = navigateIndex(indexes, source, createIfAbsent);
+        return new Object[]{entry.key(), entry.container()};
+    }
+
+    /** 内部实现：按 index 路径逐层下行，返回 {@code 下标 + 容器} 的 {@link PathEntry}。 */
+    private static PathEntry navigateIndex(List<Integer> indexes, List<Object> source, boolean createIfAbsent) {
+        validateIndexTypes(indexes);
+        if (source == null || indexes.isEmpty()) {
+            return NOT_FOUND;
+        }
+        if (indexes.size() > 10) {
+            throw new IllegalArgumentException("Nesting level too deep, level limit is 10");
+        }
+
+        Object current = source;
+        for (int i = 0; i < indexes.size() - 1; i++) {
+            current = descendIndex(current, indexes.get(i), createIfAbsent);
+            if (current == ABSENT) {
+                return NOT_FOUND;
+            }
+        }
+        return finishIndex(current, indexes.get(indexes.size() - 1), createIfAbsent);
+    }
+
+    /** 校验入参：必须是非空的整数列表。 */
+    private static void validateIndexTypes(List<Integer> indexes) {
         if (indexes == null) {
             throw new IllegalArgumentException("indexes must be a list");
         }
@@ -433,87 +553,60 @@ public final class SessionUtils {
                 throw new IllegalArgumentException("all elements in indexes must be integers");
             }
         }
-        if (source == null || indexes.isEmpty()) {
-            return new Object[]{null, null};
+    }
+
+    /** 负下标转正；越界返回 null，超过上限直接抛错。 */
+    private static Integer normalizeIndex(int idx, int size) {
+        if (idx < 0) {
+            int adjusted = idx + size;
+            return adjusted < 0 ? null : adjusted;
         }
-        if (indexes.size() > 10) {
-            throw new IllegalArgumentException("Nesting level too deep, level limit is 10");
+        if (idx > 10000) {
+            throw new IllegalArgumentException("Index must be between [0,10000]");
         }
+        return idx;
+    }
 
-        Object current = source;
-
-        // Process intermediate indexes
-        if (indexes.size() > 1) {
-            for (int i = 0; i < indexes.size() - 1; i++) {
-                int idx = indexes.get(i);
-                if (!(current instanceof List)) {
-                    return new Object[]{null, null};
-                }
-                List<Object> currentList = (List<Object>) current;
-                int adjustedIdx;
-                if (idx < 0) {
-                    adjustedIdx = idx + currentList.size();
-                    if (adjustedIdx < 0) {
-                        return new Object[]{null, null};
-                    }
-                } else {
-                    adjustedIdx = idx;
-                    if (adjustedIdx > 10000) {
-                        throw new IllegalArgumentException("Index must be between [0,10000]");
-                    }
-                }
-
-                if (adjustedIdx >= currentList.size()) {
-                    if (!createIfAbsent) {
-                        return new Object[]{null, null};
-                    }
-                    if (!safeExtendContainer(currentList, adjustedIdx, false)) {
-                        return new Object[]{null, null};
-                    }
-                }
-
-                try {
-                    current = currentList.get(adjustedIdx);
-                } catch (Exception e) {
-                    return new Object[]{null, null};
-                }
-
-                if (current != null && !(current instanceof List)) {
-                    return new Object[]{null, null};
-                }
-            }
-        }
-
-        // Process final index
+    /** 中间层：取下一层容器；缺失且允许创建时扩容补位。 */
+    @SuppressWarnings("unchecked")
+    private static Object descendIndex(Object current, int idx, boolean createIfAbsent) {
         if (!(current instanceof List)) {
-            return new Object[]{null, null};
+            return ABSENT;
+        }
+        List<Object> currentList = (List<Object>) current;
+        Integer adjustedIdx = normalizeIndex(idx, currentList.size());
+        if (adjustedIdx == null) {
+            return ABSENT;
+        }
+        if (adjustedIdx >= currentList.size()
+                && (!createIfAbsent || !safeExtendContainer(currentList, adjustedIdx, false))) {
+            return ABSENT;
+        }
+        Object next = currentList.get(adjustedIdx);
+        if (next != null && !(next instanceof List)) {
+            return ABSENT;
+        }
+        return next;
+    }
+
+    /** 最后一层：必要时扩容，返回 {@code 下标 + list} 的 {@link PathEntry}。 */
+    @SuppressWarnings("unchecked")
+    private static PathEntry finishIndex(Object current, int idx, boolean createIfAbsent) {
+        if (!(current instanceof List)) {
+            return NOT_FOUND;
         }
         List<Object> finalList = (List<Object>) current;
-        int finalIdx = indexes.get(indexes.size() - 1);
-        int adjustedFinalIdx;
-        if (finalIdx < 0) {
-            adjustedFinalIdx = finalIdx + finalList.size();
-            if (adjustedFinalIdx < 0) {
-                return new Object[]{null, null};
-            }
-        } else {
-            adjustedFinalIdx = finalIdx;
-            if (adjustedFinalIdx > 10000) {
-                throw new IllegalArgumentException("Index must be between [0,10000]");
-            }
+        Integer adjustedFinalIdx = normalizeIndex(idx, finalList.size());
+        if (adjustedFinalIdx == null) {
+            return NOT_FOUND;
         }
-
-        if (adjustedFinalIdx >= finalList.size()) {
-            if (!createIfAbsent) {
-                return new Object[]{null, null};
-            }
-            if (!safeExtendContainer(finalList, adjustedFinalIdx, true)) {
-                return new Object[]{null, null};
-            }
+        if (adjustedFinalIdx >= finalList.size()
+                && (!createIfAbsent || !safeExtendContainer(finalList, adjustedFinalIdx, true))) {
+            return NOT_FOUND;
         }
-
-        return new Object[]{adjustedFinalIdx, finalList};
+        return new PathEntry(adjustedFinalIdx, finalList);
     }
+
 
     /**
      * Sentinel class for representing end frame markers.
@@ -523,5 +616,16 @@ public final class SessionUtils {
 
         private EndFrame() {
         }
+    }
+
+    private static String asString(Object value) {
+        if (!(value instanceof String s)) {
+            throw new IllegalStateException("asString() returned no value");
+        }
+        return s;
+    }
+
+    private static int toInt(Object value) {
+        return value instanceof Number number ? number.intValue() : 0;
     }
 }

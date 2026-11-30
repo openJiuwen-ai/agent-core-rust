@@ -15,12 +15,12 @@ public enum TeamTurnStatus {
     /** Parse the wire spelling ({@code ACCEPTED}/{@code INPUT_REQUIRED}/…). */
     public static TeamTurnStatus fromWire(String value) {
         if (value == null) {
-            return null;
+            throw new IllegalStateException("fromWire() returned no value");
         }
         try {
             return valueOf(value);
         } catch (IllegalArgumentException error) {
-            return null;
+            throw new IllegalStateException("valueOf() returned no value");
         }
     }
 

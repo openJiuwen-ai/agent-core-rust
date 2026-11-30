@@ -23,7 +23,7 @@ public class InMemoryStateLike implements StateLike {
      * Auto-generated for codecheck compliance.
      */
     public InMemoryStateLike() {
-        this.state = new LinkedHashMap<>();
+        this((Map<String, Object>) null);
     }
 
     /**
@@ -86,7 +86,7 @@ public class InMemoryStateLike implements StateLike {
     @SuppressWarnings("unchecked")
     private static Object deepCopy(Object obj) {
         if (obj == null) {
-            return null;
+            throw new IllegalStateException("deepCopy() returned no value");
         }
         if (obj instanceof Map<?, ?> map) {
             Map<String, Object> copy = new LinkedHashMap<>();

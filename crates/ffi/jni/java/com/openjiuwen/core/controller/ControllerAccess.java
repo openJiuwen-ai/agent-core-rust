@@ -39,15 +39,21 @@ public final class ControllerAccess {
     private ControllerAccess() {
     }
 
-    public static void initParallelComponents(
-            Controller controller,
-            BaseCard card,
-            ControllerConfig config,
-            Object abilityManager,
-            ContextEngine contextEngine,
-            TaskManager taskManager,
-            EventQueue eventQueue,
-            TaskScheduler taskScheduler) {
+    /** 并行组件装配参数。 */
+    public record ParallelComponents(Controller controller, BaseCard card, ControllerConfig config,
+            Object abilityManager, ContextEngine contextEngine, TaskManager taskManager,
+            EventQueue eventQueue, TaskScheduler taskScheduler) {
+    }
+
+    public static void initParallelComponents(ParallelComponents components) {
+        Controller controller = components.controller();
+        BaseCard card = components.card();
+        ControllerConfig config = components.config();
+        Object abilityManager = components.abilityManager();
+        ContextEngine contextEngine = components.contextEngine();
+        TaskManager taskManager = components.taskManager();
+        EventQueue eventQueue = components.eventQueue();
+        TaskScheduler taskScheduler = components.taskScheduler();
         set(controller, CARD, card);
         set(controller, CONFIG, config);
         set(controller, ABILITY_MANAGER, abilityManager);
@@ -59,27 +65,27 @@ public final class ControllerAccess {
     }
 
     public static BaseCard card(Controller controller) {
-        return (BaseCard) get(controller, CARD);
+        return get(controller, CARD) instanceof BaseCard x ? x : null;
     }
 
     public static ControllerConfig config(Controller controller) {
-        return (ControllerConfig) get(controller, CONFIG);
+        return get(controller, CONFIG) instanceof ControllerConfig x ? x : null;
     }
 
     public static TaskManager taskManager(Controller controller) {
-        return (TaskManager) get(controller, TASK_MANAGER);
+        return get(controller, TASK_MANAGER) instanceof TaskManager x ? x : null;
     }
 
     public static EventQueue eventQueue(Controller controller) {
-        return (EventQueue) get(controller, EVENT_QUEUE);
+        return get(controller, EVENT_QUEUE) instanceof EventQueue x ? x : null;
     }
 
     public static TaskScheduler taskScheduler(Controller controller) {
-        return (TaskScheduler) get(controller, TASK_SCHEDULER);
+        return get(controller, TASK_SCHEDULER) instanceof TaskScheduler x ? x : null;
     }
 
     public static EventHandler eventHandler(Controller controller) {
-        return (EventHandler) get(controller, EVENT_HANDLER);
+        return get(controller, EVENT_HANDLER) instanceof EventHandler x ? x : null;
     }
 
     public static boolean started(Controller controller) {

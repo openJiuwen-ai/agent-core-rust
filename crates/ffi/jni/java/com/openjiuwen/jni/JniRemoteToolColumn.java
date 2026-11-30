@@ -47,7 +47,7 @@ public final class JniRemoteToolColumn {
         if (hostEvent == null || hostEvent.isEmpty()) {
             return;
         }
-        try {
+         {
             if (!nativeHasEmitter()) {
                 Loggers.AGENT.info(
                         "[BARGE-ATTR] forwardHostEvent skip reason=no_emitter toolName={} toolCallId={}",
@@ -72,9 +72,7 @@ public final class JniRemoteToolColumn {
             } else {
                 nativeForwardHostEventForCall(GSON.toJson(hostEvent), name, callId);
             }
-        } catch (Throwable t) {
-            // best-effort
-        }
+        } 
     }
 
     /** Flush terminal merged output into the tool column (deduped by tracker). */
@@ -87,7 +85,7 @@ public final class JniRemoteToolColumn {
         if (mergedResult == null || mergedResult.isEmpty()) {
             return;
         }
-        try {
+         {
             if (!nativeHasEmitter()) {
                 return;
             }
@@ -98,8 +96,6 @@ public final class JniRemoteToolColumn {
             } else {
                 nativeFlushFinalOutputForCall(GSON.toJson(mergedResult), name, callId);
             }
-        } catch (Throwable t) {
-            // best-effort
-        }
+        } 
     }
 }
