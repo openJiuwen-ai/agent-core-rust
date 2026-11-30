@@ -2,7 +2,7 @@
 //!
 //! 运行（从仓库根目录）：
 //! ```bash
-//! cargo build --release -p other_ctx -p jiuwen_search
+//! cargo build --release -p other_ctx
 //! cargo run --release -p openjiuwen-core --example plugin_demo -- .
 //! ```
 
@@ -67,28 +67,17 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
     let compacted = context_engine.compact("hello openjiuwen")?;
     let assembled = context_engine.assemble("payload")?;
 
-    let mut tool_plugin = manager.create_plugin_instance("tool_search")?;
-    tool_plugin.init_external(session_id, &policy, &user_data_root)?;
-    let tool_search = tool_plugin
-        .as_tool_search()
-        .ok_or("tool_search slot is not available")?;
-    let search_result = tool_search.tool_search("weather tools")?;
-
     println!("context_engine slot = {}", config.plugins["context_engine"]);
     println!("compact.stable_prefix = {}", compacted.stable_prefix);
     println!("compact.mutable_part = {}", compacted.mutable_part);
     println!("compact.full = {}", compacted.full());
     println!("assemble.full = {}", assembled.full());
-    println!("tool_search = {search_result}");
 
     Ok(())
 }
 
 fn patch_workspace_install_paths(root: &Path, cfg: &mut PluginConfig) {
-    const INSTALLS: &[(&str, &str, &str)] = &[
-        ("context_engine", "other", "other_ctx"),
-        ("tool_search", "jiuwen", "jiuwen_search"),
-    ];
+    const INSTALLS: &[(&str, &str, &str)] = &[("context_engine", "other", "other_ctx")];
 
     for (category, alias, crate_name) in INSTALLS {
         let Some(install) = cfg

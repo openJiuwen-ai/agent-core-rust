@@ -1405,14 +1405,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "jiuwen_search"
-version = "0.1.0"
-dependencies = [
- "openjiuwen-core",
- "serde_json",
-]
-
-[[package]]
 name = "jni"
 version = "0.21.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
