@@ -4,7 +4,6 @@ members = [
     "crates/core",
     "crates/gateway",
     "crates/harness",
-    "crates/ffi/gateway_capi",
     "crates/ffi/jni",
     "crates/ffi/jni-memory",
     "crates/ffi/napi",

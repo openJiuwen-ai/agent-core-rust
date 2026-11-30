@@ -34,7 +34,6 @@
 │   ├── gateway/               # Host 托管的 Channel 与 Cron 适配层
 │   ├── harness/               # 开发与测试 Harness
 │   └── ffi/                   # 语言和平台绑定（FFI 层）
-│       ├── gateway_capi/      # Gateway 微信 Channel 的 C ABI
 │       ├── jni/               # Java/JNI（Cargo 包名 openjiuwen-jni）
 │       ├── jni-memory/        # 长期记忆专用 Java/JNI 包
 │       ├── napi/              # HarmonyOS NAPI（Cargo 包名 openjiuwen-napi）

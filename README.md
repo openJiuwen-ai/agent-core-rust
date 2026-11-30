@@ -34,7 +34,6 @@ Core capabilities:
 │   ├── gateway/               # Host-owned channel and cron adapters
 │   ├── harness/               # Development and test harness
 │   └── ffi/                   # Language and platform bindings (FFI layer)
-│       ├── gateway_capi/      # C ABI for the gateway WeChat channel
 │       ├── jni/               # Java/JNI (Cargo package openjiuwen-jni)
 │       ├── jni-memory/        # Memory-only Java/JNI package
 │       ├── napi/              # HarmonyOS NAPI (Cargo package openjiuwen-napi)
