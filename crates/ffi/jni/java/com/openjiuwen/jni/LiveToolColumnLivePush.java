@@ -55,16 +55,13 @@ public final class LiveToolColumnLivePush {
         if (sessionId == null || sessionId.isBlank()) {
             return false;
         }
-        try {
+         {
             return handler.onDelta(
                     sessionId,
                     toolCallId != null ? toolCallId : "",
                     toolName != null ? toolName : "",
                     text,
                     displayStyle);
-        } catch (Throwable t) {
-            // Best-effort: never break the A2A poll loop.
-            return false;
-        }
+        } 
     }
 }

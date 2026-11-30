@@ -7,7 +7,6 @@ package com.openjiuwen.core.foundation.llm.model_clients;
 import com.openjiuwen.core.common.exception.ErrorHelper;
 import com.openjiuwen.core.common.exception.StatusCode;
 import com.openjiuwen.core.common.security.SslUtils;
-import com.openjiuwen.core.foundation.llm.output_parsers.BaseOutputParser;
 import com.openjiuwen.core.foundation.llm.schema.AssistantMessage;
 import com.openjiuwen.core.foundation.llm.schema.AssistantMessageChunk;
 import com.openjiuwen.core.foundation.llm.schema.AudioGenerationResponse;
@@ -34,6 +33,9 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
+import java.math.BigDecimal;
+import java.math.RoundingMode;
+import com.fasterxml.jackson.core.JsonProcessingException;
 
 /**
  * LLM Model Client abstract base class.
@@ -57,6 +59,9 @@ public abstract class BaseModelClient {
      */
     protected final ModelClientConfig modelClientConfig;
 
+    /** 配置是否已校验；保证 {@link #ensureValidated()} 只真正校验一次。 */
+    private boolean validated;
+
     /**
      * Initialize the model client.
      *
@@ -66,7 +71,20 @@ public abstract class BaseModelClient {
     protected BaseModelClient(ModelRequestConfig modelConfig, ModelClientConfig modelClientConfig) {
         this.modelConfig = modelConfig;
         this.modelClientConfig = modelClientConfig;
+    }
+
+    /**
+     * 校验配置：构造器里不能调用可被子类覆写的方法（G.OBJ.02），所以校验从构造器
+     * 挪到构造完成之后——由工厂或具体客户端在构造尾部调用一次，重复调用无副作用。
+     *
+     * @throws com.openjiuwen.core.common.exception.BaseError 配置非法时抛出
+     */
+    protected final void ensureValidated() {
+        if (validated) {
+            return;
+        }
         validateConfig();
+        validated = true;
     }
 
     /**
@@ -98,7 +116,7 @@ public abstract class BaseModelClient {
     protected HttpClient buildHttpClient(double timeoutSeconds) {
         HttpClient.Builder builder = HttpClient.newBuilder()
                 .version(HttpClient.Version.HTTP_1_1)
-                .connectTimeout(Duration.ofMillis(Math.max(1_000L, Math.round(timeoutSeconds * 1_000))));
+                .connectTimeout(Duration.ofMillis(Math.max(1_000L, BigDecimal.valueOf(timeoutSeconds).multiply(BigDecimal.valueOf(1_000)).setScale(0, RoundingMode.HALF_UP).longValue())));
         SslUtils.configureHttpClientSsl(
                 builder,
                 modelClientConfig.getApiBase(),
@@ -142,45 +160,48 @@ public abstract class BaseModelClient {
         if (messages instanceof String s) {
             return List.of(Map.of("role", "user", "content", s));
         }
-        if (messages instanceof List<?> list) {
-            if (list.isEmpty()) {
-                throw ErrorHelper.buildError(StatusCode.MODEL_INVOKE_PARAM_ERROR,
-                        "error_msg", "The message sent to the llm cannot be empty.");
-            }
-            if (list.get(0) instanceof Map) {
-                return (List<Map<String, Object>>) messages;
-            }
-            List<Map<String, Object>> result = new ArrayList<>();
-            for (Object item : list) {
-                BaseMessage msg = (BaseMessage) item;
-                Map<String, Object> dict = new LinkedHashMap<>();
-                dict.put("role", msg.getRole());
-                dict.put("content", msg.getContent());
-
-                if (msg instanceof AssistantMessage am && am.getToolCalls() != null && !am.getToolCalls().isEmpty()) {
-                    List<Map<String, Object>> toolCallsList = new ArrayList<>();
-                    for (var tc : am.getToolCalls()) {
-                        toolCallsList.add(Map.of(
-                                "id", tc.getId(),
-                                "type", tc.getType(),
-                                "function", Map.of(
-                                        "name", tc.getName(),
-                                        "arguments", tc.getArguments()
-                                )
-                        ));
-                    }
-                    dict.put("tool_calls", toolCallsList);
-                }
-                if (msg instanceof ToolMessage tm) {
-                    dict.put("tool_call_id", tm.getToolCallId());
-                }
-                result.add(dict);
-            }
-            return result;
+        if (!(messages instanceof List<?> list)) {
+            throw ErrorHelper.buildError(StatusCode.MODEL_INVOKE_PARAM_ERROR,
+                    "error_msg", "Unsupported message type: " + messages.getClass());
         }
-        throw ErrorHelper.buildError(StatusCode.MODEL_INVOKE_PARAM_ERROR,
-                "error_msg", "Unsupported message type: " + messages.getClass());
+        if (list.isEmpty()) {
+            throw ErrorHelper.buildError(StatusCode.MODEL_INVOKE_PARAM_ERROR,
+                    "error_msg", "The message sent to the llm cannot be empty.");
+        }
+        if (list.get(0) instanceof Map) {
+            return (List<Map<String, Object>>) messages;
+        }
+        List<Map<String, Object>> result = new ArrayList<>();
+        for (Object item : list) {
+            result.add(toMessageDict(item));
+        }
+        return result;
     }
+
+    /** 单条消息转 OpenAI dict：assistant 带 tool_calls，tool 带 tool_call_id。 */
+    private static Map<String, Object> toMessageDict(Object item) {
+        BaseMessage msg = item instanceof BaseMessage x ? x : null;
+        Map<String, Object> dict = new LinkedHashMap<>();
+        dict.put("role", msg.getRole());
+        dict.put("content", msg.getContent());
+        if (msg instanceof AssistantMessage am && am.getToolCalls() != null && !am.getToolCalls().isEmpty()) {
+            List<Map<String, Object>> toolCalls = new ArrayList<>();
+            for (var tc : am.getToolCalls()) {
+                toolCalls.add(Map.of(
+                        "id", tc.getId(),
+                        "type", tc.getType(),
+                        "function", Map.of(
+                                "name", tc.getName(),
+                                "arguments", tc.getArguments())));
+            }
+            dict.put("tool_calls", toolCalls);
+        }
+        if (msg instanceof ToolMessage tm) {
+            dict.put("tool_call_id", tm.getToolCallId());
+        }
+        return dict;
+    }
+
 
     /**
      * Convert tools to OpenAI format.
@@ -191,18 +212,18 @@ public abstract class BaseModelClient {
      */
     protected List<Map<String, Object>> convertToolsToDict(Object tools) {
         if (tools == null) {
-            return null;
+            return new ArrayList<>();
         }
         if (tools instanceof List<?> list) {
             if (list.isEmpty()) {
-                return null;
+                return new ArrayList<>();
             }
             if (list.get(0) instanceof Map) {
                 return (List<Map<String, Object>>) tools;
             }
             List<Map<String, Object>> result = new ArrayList<>();
             for (Object item : list) {
-                ToolInfo tool = (ToolInfo) item;
+                ToolInfo tool = item instanceof ToolInfo x ? x : null;
                 result.add(Map.of(
                         "type", tool.getType(),
                         "function", Map.of(
@@ -214,21 +235,28 @@ public abstract class BaseModelClient {
             }
             return result;
         }
-        return null;
+        return new ArrayList<>();
     }
 
     /**
      * Build OpenAI-compatible request parameters.
      */
-    protected Map<String, Object> buildRequestParams(Object messages,
-                                                     Object tools,
-                                                     Double temperature,
-                                                     Double topP,
-                                                     String model,
-                                                     String stop,
-                                                     Integer maxTokens,
-                                                     boolean stream,
-                                                     Map<String, Object> extraKwargs) {
+    /** 组装请求参数的入参。 */
+    public record RequestSpec(Object messages, Object tools, Double temperature, Double topP,
+            String model, String stop, Integer maxTokens, boolean stream,
+            Map<String, Object> extraKwargs) {
+    }
+
+    protected Map<String, Object> buildRequestParams(RequestSpec spec) {
+        Object messages = spec.messages();
+        Object tools = spec.tools();
+        Double temperature = spec.temperature();
+        Double topP = spec.topP();
+        String model = spec.model();
+        String stop = spec.stop();
+        Integer maxTokens = spec.maxTokens();
+        boolean stream = spec.stream();
+        Map<String, Object> extraKwargs = spec.extraKwargs();
         String resolvedModel = model != null ? model
                 : (modelConfig != null ? modelConfig.getModelName() : null);
         if (resolvedModel == null) {
@@ -243,6 +271,26 @@ public abstract class BaseModelClient {
         params.put("messages", messagesDict);
         params.put("stream", stream);
 
+        Sampling sampling = applySamplingParams(params, temperature, topP, stop, maxTokens);
+
+        List<Map<String, Object>> toolsDict = convertToolsToDict(tools);
+        if (toolsDict != null && !toolsDict.isEmpty()) {
+            params.put("tools", toolsDict);
+            params.put("tool_choice", "auto");
+        }
+
+        logRequestParams(resolvedModel, messagesDict, toolsDict, sampling, stream);
+        applyExtraParams(params, extraKwargs);
+        return params;
+    }
+
+    /** 一次请求的采样相关取值，仅供日志复用。 */
+    private record Sampling(double temperature, double topP, Integer maxTokens) {
+    }
+
+    /** 把采样默认值写进 params，并返回日志要用的那几个值。 */
+    private Sampling applySamplingParams(Map<String, Object> params, Double temperature, Double topP,
+            String stop, Integer maxTokens) {
         double finalTemp = temperature != null ? temperature
                 : (modelConfig != null && modelConfig.getTemperature() != null ? modelConfig.getTemperature() : 0.95);
         params.put("temperature", finalTemp);
@@ -260,25 +308,20 @@ public abstract class BaseModelClient {
         if (modelConfig != null && modelConfig.getUser() != null) {
             params.put("user", modelConfig.getUser());
         }
-
         if (modelConfig != null && modelConfig.getSeed() != null) {
             params.put("seed", modelConfig.getSeed());
         }
 
-        String finalStop = stop != null ? stop
-                : (modelConfig != null ? modelConfig.getStop() : null);
+        String finalStop = stop != null ? stop : (modelConfig != null ? modelConfig.getStop() : null);
         if (finalStop != null) {
             params.put("stop", finalStop);
         }
+        return new Sampling(finalTemp, finalTopP, finalMaxTokens);
+    }
 
-        List<Map<String, Object>> toolsDict = convertToolsToDict(tools);
-        if (toolsDict != null && !toolsDict.isEmpty()) {
-            params.put("tools", toolsDict);
-            params.put("tool_choice", "auto");
-        }
-
-        // Log LLM request params (Python parity)
-        String clientName = modelClientConfig != null ? modelClientConfig.getClientProvider() : "unknown";
+    /** 打点：请求参数落日志（Python 对齐口径）。 */
+    private void logRequestParams(String resolvedModel, List<Map<String, Object>> messagesDict,
+            List<Map<String, Object>> toolsDict, Sampling sampling, boolean stream) {
         String toolsJson = null;
         String messagesJson = null;
         try {
@@ -286,24 +329,22 @@ public abstract class BaseModelClient {
                 toolsJson = JSON_MAPPER.writeValueAsString(toolsDict);
             }
             messagesJson = JSON_MAPPER.writeValueAsString(messagesDict);
-        } catch (Exception ignored) {
+        } catch (JsonProcessingException ignored) {
             toolsJson = String.valueOf(toolsDict);
             messagesJson = String.valueOf(messagesDict);
         }
+        String clientName = modelClientConfig != null ? modelClientConfig.getClientProvider() : "unknown";
         com.openjiuwen.core.common.logging.Loggers.LLM.info(
                 "Before request chat model, LLM request params ready. " +
                 "model_name={}, model_provider={}, messages={}, tools={}, " +
                 "temperature={}, top_p={}, max_tokens={}, is_stream={}",
-                resolvedModel,
-                clientName,
-                messagesJson,
-                toolsJson,
-                finalTemp,
-                finalTopP,
-                finalMaxTokens,
-                stream
+                new Object[]{resolvedModel, clientName, messagesJson, toolsJson,
+                        sampling.temperature(), sampling.topP(), sampling.maxTokens(), stream}
         );
+    }
 
+    /** 合并 modelConfig.extraFields 与调用方 extraKwargs（过滤内部参数）。 */
+    private void applyExtraParams(Map<String, Object> params, Map<String, Object> extraKwargs) {
         if (modelConfig != null && modelConfig.getExtraFields() != null) {
             for (var entry : modelConfig.getExtraFields().entrySet()) {
                 if (entry.getValue() != null) {
@@ -311,8 +352,6 @@ public abstract class BaseModelClient {
                 }
             }
         }
-
-        // Add extra kwargs (excluding internal params)
         Set<String> internalParams = Set.of("parser", "output_parser");
         if (extraKwargs != null) {
             for (var entry : extraKwargs.entrySet()) {
@@ -321,52 +360,28 @@ public abstract class BaseModelClient {
                 }
             }
         }
-
-        return params;
     }
+
 
     // ==================== Abstract Methods ====================
 
     /**
      * Invoke the LLM (synchronous, blocking via virtual thread).
      */
-    public abstract AssistantMessage invoke(Object messages,
-                                            Object tools,
-                                            Float temperature,
-                                            Float topP,
-                                            String model,
-                                            Integer maxTokens,
-                                            String stop,
-                                            BaseOutputParser outputParser,
-                                            Float timeout,
-                                            Map<String, Object> kwargs) throws Exception;
+    public abstract AssistantMessage invoke(com.openjiuwen.core.foundation.llm.Model.CallSpec spec)
+            throws Exception;
 
     /**
      * Stream invoke the LLM.
      */
-    public abstract Iterator<AssistantMessageChunk> stream(Object messages,
-                                                           Object tools,
-                                                           Float temperature,
-                                                           Float topP,
-                                                           String model,
-                                                           Integer maxTokens,
-                                                           String stop,
-                                                           BaseOutputParser outputParser,
-                                                           Float timeout,
-                                                           Map<String, Object> kwargs) throws Exception;
+    public abstract Iterator<AssistantMessageChunk> stream(com.openjiuwen.core.foundation.llm.Model.CallSpec spec)
+            throws Exception;
 
     /**
      * Generate an image from a text prompt.
      */
-    public abstract ImageGenerationResponse generateImage(List<UserMessage> messages,
-                                                          String model,
-                                                          String size,
-                                                          String negativePrompt,
-                                                          int n,
-                                                          boolean promptExtend,
-                                                          boolean watermark,
-                                                          int seed,
-                                                          Map<String, Object> kwargs) throws Exception;
+    public abstract ImageGenerationResponse generateImage(
+            com.openjiuwen.core.foundation.llm.Model.ImageGenSpec spec) throws Exception;
 
     /**
      * Generate speech audio from text.
@@ -380,16 +395,6 @@ public abstract class BaseModelClient {
     /**
      * Generate video from a text prompt.
      */
-    public abstract VideoGenerationResponse generateVideo(List<UserMessage> messages,
-                                                          String imgUrl,
-                                                          String audioUrl,
-                                                          String model,
-                                                          String size,
-                                                          String resolution,
-                                                          int duration,
-                                                          boolean promptExtend,
-                                                          boolean watermark,
-                                                          String negativePrompt,
-                                                          Integer seed,
-                                                          Map<String, Object> kwargs) throws Exception;
+    public abstract VideoGenerationResponse generateVideo(
+            com.openjiuwen.core.foundation.llm.Model.VideoGenSpec spec) throws Exception;
 }

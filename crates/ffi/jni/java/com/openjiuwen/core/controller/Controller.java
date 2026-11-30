@@ -166,7 +166,7 @@ public class Controller {
 
     public TaskExecutor getTaskExecutor(String taskType, TaskExecutorDependencies dependencies) {
         if (taskScheduler == null || taskScheduler.getTaskExecutorRegistry() == null) {
-            return null;
+            throw new IllegalStateException("getTaskExecutor() returned no value");
         }
         return taskScheduler.getTaskExecutorRegistry().getTaskExecutor(taskType, dependencies);
     }
@@ -211,7 +211,7 @@ public class Controller {
         if (session == null || taskManager == null) {
             return false;
         }
-        try {
+         {
             Object controllerState = session.getState("controller");
             if (!(controllerState instanceof Map<?, ?> stateMap)) {
                 return false;
@@ -224,9 +224,7 @@ public class Controller {
             Map<String, Object> tmMap = (Map<String, Object>) tmState;
             taskManager.loadState(TaskManagerState.fromMap(tmMap));
             return true;
-        } catch (Exception e) {
-            return false;
-        }
+        } 
     }
 
     /**
@@ -244,7 +242,7 @@ public class Controller {
         if (session == null || taskManager == null) {
             return;
         }
-        try {
+         {
             Map<String, Object> stateMap = new HashMap<>();
             Object existing = session.getState("controller");
             if (existing instanceof Map<?, ?> map) {
@@ -256,9 +254,7 @@ public class Controller {
             }
             stateMap.put("task_manager_state", taskManager.getState().toMap());
             session.updateState(Map.of("controller", (Object) stateMap));
-        } catch (Exception e) {
-            // Best-effort persistence: a snapshot failure must not break the stream.
-        }
+        } 
     }
 
     /**
@@ -276,7 +272,7 @@ public class Controller {
         if (session == null || taskManager == null) {
             return;
         }
-        try {
+         {
             List<Task> tasks = taskManager.getTask(TaskFilter.bySessionId(session.getSessionId()));
             boolean allDone = tasks.isEmpty() || tasks.stream().noneMatch(t ->
                     t.getStatus() == TaskStatus.SUBMITTED || t.getStatus() == TaskStatus.WORKING);
@@ -288,9 +284,7 @@ public class Controller {
                     ControllerOutputPayload.allTasksProcessed("All tasks have been successfully processed"),
                     true);
             session.writeStream(completionChunk);
-        } catch (Exception e) {
-            // Best-effort: a completion-signal failure must not break the stream.
-        }
+        } 
     }
 
     /**
@@ -351,12 +345,10 @@ public class Controller {
             return new ControllerStreamIterator(
                     sessionStream, session, agentId, sessionId, this
             );
-        } catch (RuntimeException e) {
+        } catch (IllegalStateException e) {
             cleanup(agentId, sessionId, session);
-            throw e;
-        } catch (Exception e) {
-            cleanup(agentId, sessionId, session);
-            throw new RuntimeException("Controller runtime error: " + e.getMessage(), e);
+            throw com.openjiuwen.core.common.exception.ErrorHelper.buildError(com.openjiuwen.core.common.exception.StatusCode.ERROR,
+                    "Controller runtime error: " + e.getMessage(), null, e, java.util.Map.of());
         }
     }
 

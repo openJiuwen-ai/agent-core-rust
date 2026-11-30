@@ -12,7 +12,6 @@ import lombok.EqualsAndHashCode;
 import lombok.NoArgsConstructor;
 import lombok.experimental.SuperBuilder;
 
-import java.util.Map;
 
 /**
  * MCP (Model Context Protocol) tool information extending base {@link ToolInfo}.

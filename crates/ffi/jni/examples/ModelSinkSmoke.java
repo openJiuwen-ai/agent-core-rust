@@ -13,7 +13,8 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.List;
 import java.util.Map;
-
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 /**
  * Phase 3d-1 runtime smoke for the Rust LLM {@code Model} sink.
  *
@@ -37,63 +38,29 @@ import java.util.Map;
  * </pre>
  */
 public class ModelSinkSmoke {
-
+    private static final Logger LOG = LoggerFactory.getLogger(ModelSinkSmoke.class);
     private static final ObjectMapper JSON = new ObjectMapper();
 
     public static void main(String[] args) throws Exception {
-        String configPath = args.length >= 1 ? args[0]
-                : "/home/liwei/code/Jiuwen-BBP/openjiuwen_demo/apiconfig.json";
-
-        JsonNode cfg = JSON.readTree(Files.readString(Path.of(configPath)));
-        String apiBase = cfg.get("API_BASE").asText();
-        String apiKey = cfg.get("API_KEY").asText();
-        String provider = cfg.get("MODEL_PROVIDER").asText();
-        String modelName = cfg.get("MODEL_NAME").asText();
-        boolean verifySsl = !cfg.has("LLM_SSL_VERIFY")
-                || !"False".equalsIgnoreCase(cfg.get("LLM_SSL_VERIFY").asText());
-
-        System.out.println("[smoke] provider=" + provider + " model=" + modelName
-                + " apiBase=" + apiBase + " (key redacted)");
+        SmokeConfig cfg = readConfig(args);
+        LOG.info("[smoke] provider=" + cfg.provider() + " model=" + cfg.modelName()
+                + " apiBase=" + cfg.apiBase() + " (key redacted)");
 
         // The NativeLibLoader static block in JniModelClient loads the .so; this
         // throws UnsatisfiedLinkError if the native methods aren't registered.
-        ModelClientConfig clientConfig = ModelClientConfig.builder()
-                .clientProvider(provider)
-                .apiKey(apiKey)
-                .apiBase(apiBase)
-                .timeout(60.0)
-                .maxRetries(2)
-                .verifySsl(verifySsl)
-                .build();
-        ModelRequestConfig requestConfig = ModelRequestConfig.builder()
-                .modelName(modelName)
-                .build();
-
-        Model model = new Model(clientConfig, requestConfig);
-        System.out.println("[smoke] Rust Model built (JniModelClient handle created)");
+        Model model = buildModel(cfg);
+        LOG.info("[smoke] Rust Model built (JniModelClient handle created)");
 
         List<BaseMessage> messages = List.of(
                 new UserMessage("Reply with exactly the word PONG and nothing else.")
         );
-
-        AssistantMessage result = model.invoke(
-                messages,        // messages
-                null,            // tools
-                null,            // temperature
-                null,            // topP
-                null,            // model (use config default)
-                null,            // maxTokens
-                null,            // stop
-                null,            // outputParser
-                null,            // timeout
-                Map.of()         // kwargs
-        );
+        AssistantMessage result = invokeOnce(model, messages);
 
         if (result == null) {
             throw new IllegalStateException("invoke returned null AssistantMessage");
         }
         String content = result.getContent() == null ? "" : result.getContent().toString();
-        System.out.println("[smoke] invoke OK: role=" + result.getRole()
+        LOG.info("[smoke] invoke OK: role=" + result.getRole()
                 + " content=" + (content.length() > 200 ? content.substring(0, 200) + "..." : content)
                 + " finishReason=" + result.getFinishReason());
         if (content.isBlank()) {
@@ -104,7 +71,7 @@ public class ModelSinkSmoke {
         // Model::stream_with_config). Collects all chunks into a JSON array
         // on the Rust side; Java deserializes to a List and iterates.
         java.util.Iterator<AssistantMessageChunk> chunks = model.stream(
-                messages, null, null, null, null, null, null, null, null, Map.of());
+                new Model.CallSpec(messages, null, null, null, null, null, null, null, null, Map.of()));
         int chunkCount = 0;
         StringBuilder streamContent = new StringBuilder();
         while (chunks.hasNext()) {
@@ -117,9 +84,49 @@ public class ModelSinkSmoke {
         if (chunkCount == 0) {
             throw new IllegalStateException("stream returned zero chunks");
         }
-        System.out.println("[smoke] stream OK: " + chunkCount + " chunks, content="
+        LOG.info("[smoke] stream OK: " + chunkCount + " chunks, content="
                 + (streamContent.length() > 80 ? streamContent.substring(0, 80) + "..." : streamContent));
 
-        System.out.println("[smoke] STEP 3d-1 PASS — Rust LLM sink live end-to-end (invoke + stream)");
+        LOG.info("[smoke] STEP 3d-1 PASS — Rust LLM sink live end-to-end (invoke + stream)");
     }
+
+    /** 冒烟配置：从 apiconfig.json 读出的五项。 */
+    private record SmokeConfig(String provider, String apiKey, String apiBase,
+            String modelName, boolean verifySsl) {
+    }
+
+    /** 读配置：默认路径与 RunnerAgentSmoke 一致。 */
+    private static SmokeConfig readConfig(String[] args) throws Exception {
+        String configPath = args.length >= 1 ? args[0]
+                : "/home/liwei/code/Jiuwen-BBP/openjiuwen_demo/apiconfig.json";
+        JsonNode cfg = JSON.readTree(Files.readString(Path.of(configPath)));
+        boolean verifySsl = !cfg.has("LLM_SSL_VERIFY")
+                || !"False".equalsIgnoreCase(cfg.get("LLM_SSL_VERIFY").asText());
+        return new SmokeConfig(cfg.get("MODEL_PROVIDER").asText(), cfg.get("API_KEY").asText(),
+                cfg.get("API_BASE").asText(), cfg.get("MODEL_NAME").asText(), verifySsl);
+    }
+
+    /** 非流式调用一次（其余参数走默认）。 */
+    private static AssistantMessage invokeOnce(Model model, List<BaseMessage> messages) throws Exception {
+        return model.invoke(
+                new Model.CallSpec(messages, null, null, null, null, null, null, null, null, Map.of()));
+    }
+
+
+    /** 组装 Rust 侧 Model（内嵌 client/config）。 */
+    private static Model buildModel(SmokeConfig cfg) {
+        ModelClientConfig clientConfig = ModelClientConfig.builder()
+                .clientProvider(cfg.provider())
+                .apiKey(cfg.apiKey())
+                .apiBase(cfg.apiBase())
+                .timeout(60.0)
+                .maxRetries(2)
+                .verifySsl(cfg.verifySsl())
+                .build();
+        ModelRequestConfig requestConfig = ModelRequestConfig.builder()
+                .modelName(cfg.modelName())
+                .build();
+        return new Model(clientConfig, requestConfig);
+    }
+
 }

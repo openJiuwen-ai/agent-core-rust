@@ -1,6 +1,7 @@
 package com.openjiuwen.jni;
 
 import com.fasterxml.jackson.databind.ObjectMapper;
+import com.openjiuwen.core.common.exception.ExceptionBoundary;
 import com.openjiuwen.core.session.AgentSessionApi;
 import com.openjiuwen.core.session.stream.OutputSchema;
 import com.openjiuwen.core.session.stream.StreamMode;
@@ -8,7 +9,10 @@ import com.openjiuwen.core.session.stream.StreamMode;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
-
+import java.util.Optional;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
+import com.fasterxml.jackson.core.JsonProcessingException;
 /**
  * Thin {@link AgentSessionApi} for duplex rail dispatch: advertises an OUTPUT
  * writer so demo emitters pass {@code hasOutputStream}, and forwards
@@ -21,7 +25,7 @@ import java.util.Map;
  * seeded on the Rust session (pure-Java path keeps one in-process session).
  */
 public final class ForwardingAgentSessionApi extends AgentSessionApi {
-
+    private static final Logger LOG = LoggerFactory.getLogger(ForwardingAgentSessionApi.class);
     private static final ObjectMapper MAPPER = new ObjectMapper();
 
     public ForwardingAgentSessionApi(String sessionId) {
@@ -32,13 +36,17 @@ public final class ForwardingAgentSessionApi extends AgentSessionApi {
     public Object getEnv(String key) {
         String sessionId = getSessionId();
         if (sessionId != null && !sessionId.isBlank() && key != null && !key.isBlank()) {
-            try {
-                String raw = JniAgentSessionApi.nativeGetEnvBySessionId(sessionId, key);
-                if (raw != null) {
-                    return raw;
+            Optional<String> nativeValue = ExceptionBoundary.call("session.getEnv", () -> {
+                try {
+                    return Optional.ofNullable(
+                            JniAgentSessionApi.nativeGetEnvBySessionId(sessionId, key));
+                } catch (IllegalStateException | UnsatisfiedLinkError e) {
+                    LOG.error("ForwardingAgentSessionApi.getEnv: " + e.getMessage());
+                    return Optional.<String>empty();
                 }
-            } catch (Exception e) {
-                System.err.println("ForwardingAgentSessionApi.getEnv: " + e.getMessage());
+            });
+            if (nativeValue.isPresent()) {
+                return nativeValue.get();
             }
         }
         return super.getEnv(key);
@@ -55,13 +63,17 @@ public final class ForwardingAgentSessionApi extends AgentSessionApi {
         String sessionId = getSessionId();
         String keyStr = key == null ? null : String.valueOf(key);
         if (sessionId != null && !sessionId.isBlank() && keyStr != null && !keyStr.isBlank()) {
-            try {
-                String raw = JniAgentSessionApi.nativeGetStateBySessionId(sessionId, keyStr);
-                if (raw != null) {
-                    return decodeNativeStateValue(raw);
+            Optional<String> nativeValue = ExceptionBoundary.call("session.getState", () -> {
+                try {
+                    return Optional.ofNullable(
+                            JniAgentSessionApi.nativeGetStateBySessionId(sessionId, keyStr));
+                } catch (IllegalStateException | UnsatisfiedLinkError e) {
+                    LOG.error("ForwardingAgentSessionApi.getState: " + e.getMessage());
+                    return Optional.<String>empty();
                 }
-            } catch (Exception e) {
-                System.err.println("ForwardingAgentSessionApi.getState: " + e.getMessage());
+            });
+            if (nativeValue.isPresent()) {
+                return decodeNativeStateValue(nativeValue.get());
             }
         }
         return super.getState(key);
@@ -79,14 +91,14 @@ public final class ForwardingAgentSessionApi extends AgentSessionApi {
         if (trimmed.startsWith("{")) {
             try {
                 return MAPPER.readValue(raw, Map.class);
-            } catch (Exception ignored) {
+            } catch (JsonProcessingException ignored) {
                 return raw;
             }
         }
         if (trimmed.startsWith("[")) {
             try {
                 return MAPPER.readValue(raw, List.class);
-            } catch (Exception ignored) {
+            } catch (JsonProcessingException ignored) {
                 return raw;
             }
         }
@@ -102,8 +114,8 @@ public final class ForwardingAgentSessionApi extends AgentSessionApi {
                 try {
                     JniAgentSessionApi.nativeUpdateStateBySessionId(
                             sessionId, MAPPER.writeValueAsString(data));
-                } catch (Exception e) {
-                    System.err.println("ForwardingAgentSessionApi.updateState: " + e.getMessage());
+                } catch (JsonProcessingException e) {
+                    LOG.error("ForwardingAgentSessionApi.updateState: " + e.getMessage());
                 }
             }
         }
@@ -115,11 +127,9 @@ public final class ForwardingAgentSessionApi extends AgentSessionApi {
         if (sessionId == null || sessionId.isBlank() || data == null) {
             return;
         }
-        try {
-            JniAgentSessionApi.nativeWriteStreamBySessionId(sessionId, toOutputSchemaJson(data));
-        } catch (Exception e) {
-            System.err.println("ForwardingAgentSessionApi.writeStream: " + e.getMessage());
-        }
+        ExceptionBoundary.recoverRun("session.writeStream", t ->
+                LOG.error("ForwardingAgentSessionApi.writeStream: " + t.getMessage()),
+                () -> JniAgentSessionApi.nativeWriteStreamBySessionId(sessionId, toOutputSchemaJson(data)));
     }
 
     @SuppressWarnings("unchecked")

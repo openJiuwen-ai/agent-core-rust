@@ -3,6 +3,7 @@ package com.openjiuwen.jni;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.openjiuwen.core.controller.ControllerConfig;
 import com.openjiuwen.core.controller.schema.Event;
+import com.fasterxml.jackson.core.JsonProcessingException;
 
 /**
  * JNI bridge for Rust {@code EventQueue} (controller event dispatch).
@@ -73,16 +74,18 @@ public final class JniEventQueue {
     public static String create(ControllerConfig config) {
         try {
             return nativeCreate(MAPPER.writeValueAsString(config));
-        } catch (Exception e) {
-            throw new RuntimeException("JniEventQueue.create serialize config failed: " + e.getMessage(), e);
+        } catch (JsonProcessingException e) {
+            throw com.openjiuwen.core.common.exception.ErrorHelper.buildError(com.openjiuwen.core.common.exception.StatusCode.COMMON_JSON_EXECUTION_PROCESS_ERROR,
+                    "JniEventQueue.create serialize config failed: " + e.getMessage(), null, e, java.util.Map.of());
         }
     }
 
     public static void publishEvent(String handle, String agentId, String sessionId, Event event) {
         try {
             nativePublishEvent(handle, agentId, sessionId, MAPPER.writeValueAsString(event));
-        } catch (Exception e) {
-            throw new RuntimeException("JniEventQueue.publishEvent serialize event failed: " + e.getMessage(), e);
+        } catch (JsonProcessingException e) {
+            throw com.openjiuwen.core.common.exception.ErrorHelper.buildError(com.openjiuwen.core.common.exception.StatusCode.COMMON_JSON_EXECUTION_PROCESS_ERROR,
+                    "JniEventQueue.publishEvent serialize event failed: " + e.getMessage(), null, e, java.util.Map.of());
         }
     }
 }

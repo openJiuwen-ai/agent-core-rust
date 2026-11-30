@@ -19,6 +19,7 @@ import java.util.Map;
 import java.util.UUID;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.function.Consumer;
+import java.util.LinkedHashMap;
 
 /**
  * User-facing agent session providing high-level API for agent lifecycle management.
@@ -50,10 +51,7 @@ public class AgentSessionApi implements Session {
     }
 
     public AgentSessionApi(String sessionId, Map<String, Object> envs, Object card, List<StreamMode> streamModes) {
-        if (sessionId == null) {
-            sessionId = UUID.randomUUID().toString();
-        }
-        this.sessionId = sessionId;
+        this.sessionId = sessionId != null ? sessionId : UUID.randomUUID().toString();
 
         Config config = new Config();
         if (envs != null) {
@@ -76,12 +74,16 @@ public class AgentSessionApi implements Session {
         this(null, null, null);
     }
 
+    @Override
     public String getSessionId() {
         return sessionId;
     }
 
     public Object getEnv(String key) {
-        return inner.config() != null ? inner.config().getEnv(key) : null;
+        if (!(inner.config() != null)) {
+            throw new IllegalStateException("getEnv() returned no value");
+        }
+        return inner.config().getEnv(key);
     }
 
     public Object getEnv(String key, Object defaultValue) {
@@ -90,7 +92,7 @@ public class AgentSessionApi implements Session {
     }
 
     public Map<String, Object> getEnvs() {
-        return inner.config() != null ? inner.config().getEnvs() : null;
+        return inner.config() != null ? inner.config().getEnvs() : new LinkedHashMap<>();
     }
 
     public String getAgentId() {
@@ -124,7 +126,7 @@ public class AgentSessionApi implements Session {
 
     @SuppressWarnings({"unchecked", "rawtypes"})
     public void writeStream(Object data) {
-        StreamWriter writer = (StreamWriter) inner.streamWriterManager().getOutputWriter();
+        StreamWriter writer = inner.streamWriterManager().getOutputWriter() instanceof StreamWriter x ? x : null;
         if (writer != null) {
             writer.write(data);
         }
@@ -132,12 +134,12 @@ public class AgentSessionApi implements Session {
 
     @SuppressWarnings({"unchecked", "rawtypes"})
     public void writeCustomStream(Map<String, Object> data) {
-        StreamWriter writer = (StreamWriter) inner.streamWriterManager().getCustomWriter();
+        StreamWriter writer = inner.streamWriterManager().getCustomWriter() instanceof StreamWriter x ? x : null;
         if (writer != null) {
             writer.write(data);
             return;
         }
-        StreamWriter outputWriter = (StreamWriter) inner.streamWriterManager().getOutputWriter();
+        StreamWriter outputWriter = inner.streamWriterManager().getOutputWriter() instanceof StreamWriter x ? x : null;
         if (outputWriter != null) {
             outputWriter.write(new OutputSchema("custom", 0, data));
         }
@@ -145,7 +147,7 @@ public class AgentSessionApi implements Session {
 
     @SuppressWarnings({"unchecked", "rawtypes"})
     public void writeTraceStream(TraceSchema data) {
-        StreamWriter writer = (StreamWriter) inner.streamWriterManager().getTraceWriter();
+        StreamWriter writer = inner.streamWriterManager().getTraceWriter() instanceof StreamWriter x ? x : null;
         if (writer != null) {
             writer.write(data);
         }

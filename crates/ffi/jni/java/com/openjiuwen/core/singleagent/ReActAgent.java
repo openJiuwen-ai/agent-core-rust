@@ -6,6 +6,7 @@ package com.openjiuwen.core.singleagent;
 
 import com.google.gson.Gson;
 import com.google.gson.GsonBuilder;
+import com.openjiuwen.core.common.exception.ExceptionBoundary;
 import com.openjiuwen.core.foundation.tool.Tool;
 import com.openjiuwen.core.foundation.tool.ToolCard;
 import com.openjiuwen.core.session.Session;
@@ -24,7 +25,8 @@ import java.util.Map;
 import java.util.NoSuchElementException;
 import java.util.concurrent.LinkedBlockingQueue;
 import java.util.concurrent.atomic.AtomicBoolean;
-
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 /**
  * Top-level ReActAgent mirroring agent-core-java's
  * {@code com.openjiuwen.core.singleagent.ReActAgent}.
@@ -44,7 +46,7 @@ import java.util.concurrent.atomic.AtomicBoolean;
  * </ul>
  */
 public class ReActAgent extends com.openjiuwen.core.singleagent.agents.ReActAgent {
-
+    private static final Logger LOG = LoggerFactory.getLogger(ReActAgent.class);
     private static final Gson GSON = new GsonBuilder().disableHtmlEscaping().create();
 
     private final JniReActAgent jniAgent;
@@ -99,7 +101,7 @@ public class ReActAgent extends com.openjiuwen.core.singleagent.agents.ReActAgen
         String configJson;
         try {
             configJson = com.openjiuwen.core.common.schema.BridgeMappers.SNAKE.writeValueAsString(newConfig);
-        } catch (Exception e) {
+        } catch (com.fasterxml.jackson.core.JsonProcessingException e) {
             throw new IllegalStateException("Failed to serialize ReActAgentConfig", e);
         }
         jniAgent.configure(configJson);
@@ -138,7 +140,7 @@ public class ReActAgent extends com.openjiuwen.core.singleagent.agents.ReActAgen
         // Parse result JSON back to Map
         try {
             return GSON.fromJson(resultJson, Map.class);
-        } catch (Exception e) {
+        } catch (com.google.gson.JsonSyntaxException e) {
             return Map.of("output", resultJson, "result_type", "answer");
         }
     }
@@ -172,14 +174,8 @@ public class ReActAgent extends com.openjiuwen.core.singleagent.agents.ReActAgen
         // Register tools with the Rust agent before streaming
         registerToolsWithJni();
 
-        String inputsJson = GSON.toJson(inputsMap);
-        String conversationId = inputsMap.get("conversation_id") != null
-                ? String.valueOf(inputsMap.get("conversation_id")) : null;
-
         // Relay each Rust OutputSchema chunk verbatim as {type, payload}.
         LinkedBlockingQueue<Object> chunkQueue = new LinkedBlockingQueue<>();
-        AtomicBoolean completed = new AtomicBoolean(false);
-        final Object streamEnd = new Object();
 
         JniStreamCallback cb = (type, payloadJson) -> {
             try {
@@ -189,30 +185,30 @@ public class ReActAgent extends com.openjiuwen.core.singleagent.agents.ReActAgen
                 chunk.put("type", type);
                 chunk.put("payload", raw);
                 chunkQueue.put(chunk);
-            } catch (Exception e) {
+            } catch (InterruptedException e) {
+                LOG.error("stream chunk enqueue interrupted: " + e.getMessage());
+            } catch (com.google.gson.JsonSyntaxException e) {
                 // Swallow parse errors to avoid breaking the stream
-                System.err.println("stream parse error: " + e.getMessage());
+                LOG.error("stream parse error: " + e.getMessage());
             }
         };
 
+        String inputsJson = GSON.toJson(inputsMap);
+        String conversationId = inputsMap.get("conversation_id") != null
+                ? String.valueOf(inputsMap.get("conversation_id")) : null;
+        AtomicBoolean completed = new AtomicBoolean(false);
+        final Object streamEnd = new Object();
+
         // Run the streaming in a background thread
-        Thread streamThread = new Thread(() -> {
-            try {
-                jniAgent.streamCb(inputsJson, conversationId, cb);
-            } catch (Exception e) {
-                System.err.println("streamCb error: " + e.getMessage());
-            } finally {
-                completed.set(true);
-                // Push a sentinel to unblock the iterator's take()
-                try {
-                    chunkQueue.put(streamEnd);
-                } catch (InterruptedException ignored) {}
-            }
-        }, "react-stream-" + card.getId());
-        streamThread.setDaemon(true);
-        streamThread.start();
+        startStreamThread(inputsJson, conversationId, cb, chunkQueue, completed, streamEnd);
 
         // Return an iterator that pulls from the queue
+        return chunkQueueIterator(chunkQueue, completed, streamEnd);
+    }
+
+    /** 队列迭代器：把 chunk 队列包成阻塞 Iterator；取到哨兵且已完成即结束。 */
+    private static Iterator<Object> chunkQueueIterator(LinkedBlockingQueue<Object> chunkQueue,
+            AtomicBoolean completed, Object streamEnd) {
         return new Iterator<Object>() {
             private Object nextChunk = null;
             private boolean done = false;
@@ -243,6 +239,29 @@ public class ReActAgent extends com.openjiuwen.core.singleagent.agents.ReActAgen
             }
         };
     }
+
+
+    /** 后台线程驱动 native 流式回调；结束时推哨兵解除 iterator 的阻塞。 */
+    private void startStreamThread(String inputsJson, String conversationId, JniStreamCallback cb,
+            LinkedBlockingQueue<Object> chunkQueue, AtomicBoolean completed, Object streamEnd) {
+        java.util.concurrent.CompletableFuture.runAsync(() -> {
+            try {
+                ExceptionBoundary.recoverRun("streamCb",
+                        t -> LOG.error("streamCb error: " + t.getMessage()),
+                        () -> jniAgent.streamCb(inputsJson, conversationId, cb));
+            } finally {
+                completed.set(true);
+                // Push a sentinel to unblock the iterator's take()
+                try {
+                    chunkQueue.put(streamEnd);
+                } catch (InterruptedException interrupted) {
+                    // 流关闭时线程被中断属正常取消路径：不重设中断标志（G.CON.10），只记日志。
+                    LOG.debug("stream sentinel enqueue interrupted: " + interrupted.getMessage());
+                }
+            }
+        });
+    }
+
 
     /**
      * Register all tools from Runner.resourceMgr() and ability_manager
@@ -322,30 +341,27 @@ public class ReActAgent extends com.openjiuwen.core.singleagent.agents.ReActAgen
      */
     private com.openjiuwen.jni.JniToolCallback toJniCallback(Tool tool) {
         if (tool instanceof com.openjiuwen.core.foundation.tool.function.LocalFunction localFunc) {
-            return inputsJson -> {
-                try {
-                    @SuppressWarnings("unchecked")
-                    Map<String, Object> inputs = GSON.fromJson(inputsJson, Map.class);
-                    Object result = localFunc.getFunc().apply(inputs);
-                    return resultToJson(result);
-                } catch (Exception e) {
-                    return GSON.toJson(Map.of("error",
-                            e.getMessage() != null ? e.getMessage() : e.toString()));
-                }
-            };
+            return inputsJson -> ExceptionBoundary.recover("localFunction.apply", ReActAgent::toolFailureJson,
+                    () -> {
+                        @SuppressWarnings("unchecked")
+                        Map<String, Object> inputs = GSON.fromJson(inputsJson, Map.class);
+                        Object result = localFunc.getFunc().apply(inputs);
+                        return resultToJson(result);
+                    });
         }
         // Generic Tool (AbstractHarnessTool / McpTool / ...) — call invoke().
-        return inputsJson -> {
-            try {
-                @SuppressWarnings("unchecked")
-                Map<String, Object> inputs = GSON.fromJson(inputsJson, Map.class);
-                Object result = tool.invoke(inputs, Map.of());
-                return resultToJson(result);
-            } catch (Exception e) {
-                return GSON.toJson(Map.of("error",
-                        e.getMessage() != null ? e.getMessage() : e.toString()));
-            }
-        };
+        return inputsJson -> ExceptionBoundary.recover("tool.invoke", ReActAgent::toolFailureJson,
+                () -> {
+                    @SuppressWarnings("unchecked")
+                    Map<String, Object> inputs = GSON.fromJson(inputsJson, Map.class);
+                    Object result = tool.invoke(inputs, Map.of());
+                    return resultToJson(result);
+                });
+    }
+
+    /** JNI 回调失败时返回 {@code {"error": msg}}，由 Rust 侧作为工具结果回灌给模型。 */
+    private static String toolFailureJson(Throwable t) {
+        return GSON.toJson(Map.of("error", t.getMessage() != null ? t.getMessage() : t.toString()));
     }
 
     /**
@@ -384,12 +400,9 @@ public class ReActAgent extends com.openjiuwen.core.singleagent.agents.ReActAgen
      * </ul>
      */
     public void registerTool(Tool tool) {
-        // Store in global resource manager
-        try {
-            com.openjiuwen.core.runner.Runner.resourceMgr().addTool(tool, card.getId());
-        } catch (Exception e) {
-            // Duplicate registration — harmless
-        }
+        // Store in global resource manager; 重复注册视为无害，失败不阻断后续注册。
+        ExceptionBoundary.recoverRun("resourceMgr.addTool", t -> { }, () ->
+                com.openjiuwen.core.runner.Runner.resourceMgr().addTool(tool, card.getId()));
         // Store card in ability manager
         abilityManager.add(tool.getCard());
 
@@ -420,17 +433,11 @@ public class ReActAgent extends com.openjiuwen.core.singleagent.agents.ReActAgen
             List<com.openjiuwen.core.singleagent.rail.AgentRail> rails = new ArrayList<>(registeredRails);
             for (int i = rails.size() - 1; i >= 0; i--) {
                 com.openjiuwen.core.singleagent.rail.AgentRail rail = rails.get(i);
-                try {
-                    failures = appendFailure(failures, cleanupRail(rail));
-                } catch (RuntimeException | Error error) {
-                    failures = appendFailure(failures, error);
-                }
+                // cleanupRail 自身已是「收集失败、不再抛出」的口径，无需再包一层。
+                failures = appendFailure(failures, cleanupRail(rail));
             }
-            try {
-                jniAgent.destroy();
-            } catch (RuntimeException | Error error) {
-                failures = appendFailure(failures, error);
-            }
+            failures = appendFailure(failures, ExceptionBoundary.attemptRun("jniAgent.destroy",
+                    jniAgent::destroy));
         } finally {
             registeredRails.clear();
             railBindings.clear();
@@ -497,8 +504,9 @@ public class ReActAgent extends com.openjiuwen.core.singleagent.agents.ReActAgen
         }
         List<Long> keys = new ArrayList<>();
         railBridgeKeys.put(rail, keys);
-        boolean toolsBridgeAttempted = false;
-        try {
+        java.util.concurrent.atomic.AtomicBoolean toolsBridgeAttempted =
+                new java.util.concurrent.atomic.AtomicBoolean(false);
+        Throwable registerFailure = ExceptionBoundary.attemptRun("registerRail", () -> {
             super.registerRail(rail);
             if (binding != null) {
                 binding.attach(jniAgent.getInstanceId());
@@ -527,12 +535,21 @@ public class ReActAgent extends com.openjiuwen.core.singleagent.agents.ReActAgen
                 }
             }
 
-            toolsBridgeAttempted = true;
+            toolsBridgeAttempted.set(true);
             bridgeRailTools(rail);
-        } catch (RuntimeException | Error failure) {
-            Throwable cleanupFailure = cleanupRail(rail, toolsBridgeAttempted);
-            if (cleanupFailure != null) failure.addSuppressed(cleanupFailure);
-            throw failure;
+        });
+        if (registerFailure != null) {
+            Throwable cleanupFailure = cleanupRail(rail, toolsBridgeAttempted.get());
+            if (cleanupFailure != null) {
+                registerFailure.addSuppressed(cleanupFailure);
+            }
+            if (registerFailure instanceof RuntimeException re) {
+                throw re;
+            }
+            if (registerFailure instanceof Error error) {
+                throw error;
+            }
+            throw new IllegalStateException("registerRail failed", registerFailure);
         }
         return this;
     }
@@ -566,11 +583,12 @@ public class ReActAgent extends com.openjiuwen.core.singleagent.agents.ReActAgen
 
         NativeRailBinding binding = railBindings.get(rail);
         if (binding != null) {
-            try {
-                binding.detach(jniAgent.getInstanceId());
+            Throwable detachFailure = ExceptionBoundary.attemptRun("railBinding.detach",
+                    () -> binding.detach(jniAgent.getInstanceId()));
+            if (detachFailure == null) {
                 railBindings.remove(rail);
-            } catch (RuntimeException | Error error) {
-                failures = appendFailure(failures, error);
+            } else {
+                failures = appendFailure(failures, detachFailure);
             }
         }
 
@@ -578,11 +596,11 @@ public class ReActAgent extends com.openjiuwen.core.singleagent.agents.ReActAgen
         if (keys != null) {
             List<Long> remaining = new ArrayList<>();
             for (Long key : keys) {
-                try {
-                    jniAgent.unregisterCallback(key);
-                } catch (RuntimeException | Error error) {
+                Throwable unregisterFailure = ExceptionBoundary.attemptRun("railBridge.unregisterCallback",
+                        () -> jniAgent.unregisterCallback(key));
+                if (unregisterFailure != null) {
                     remaining.add(key);
-                    failures = appendFailure(failures, error);
+                    failures = appendFailure(failures, unregisterFailure);
                 }
             }
             if (remaining.isEmpty()) railBridgeKeys.remove(rail);
@@ -590,18 +608,14 @@ public class ReActAgent extends com.openjiuwen.core.singleagent.agents.ReActAgen
         }
 
         if (cleanupTools) {
-            try {
-                unbridgeRailTools(rail);
-            } catch (RuntimeException | Error error) {
-                failures = appendFailure(failures, error);
-            }
+            Throwable unbridgeFailure = ExceptionBoundary.attemptRun("rail.tools.unbridge",
+                    () -> unbridgeRailTools(rail));
+            failures = appendFailure(failures, unbridgeFailure);
         }
 
-        try {
-            super.unregisterRail(rail);
-        } catch (RuntimeException | Error error) {
-            failures = appendFailure(failures, error);
-        }
+        Throwable unregisterRailFailure = ExceptionBoundary.attemptRun("super.unregisterRail",
+                () -> super.unregisterRail(rail));
+        failures = appendFailure(failures, unregisterRailFailure);
 
         if (failures == null) removeRailIdentity(rail);
         return failures;
@@ -629,14 +643,12 @@ public class ReActAgent extends com.openjiuwen.core.singleagent.agents.ReActAgen
                 continue;
             }
             String key = railToolKey(card);
-            try {
-                // Java-side parity with the pure-Java kernel.
-                getAbilityManager().add(card);
-            } catch (RuntimeException e) {
-                com.openjiuwen.core.common.logging.Loggers.AGENT.warning(
-                        "registerRail: java abilityManager.add failed for rail tool '"
-                                + key + "': " + e.getMessage());
-            }
+            // Java-side parity with the pure-Java kernel.
+            ExceptionBoundary.recoverRun("abilityManager.add",
+                    t -> com.openjiuwen.core.common.logging.Loggers.AGENT.warning(
+                            "registerRail: java abilityManager.add failed for rail tool '"
+                                    + key + "': " + t.getMessage()),
+                    () -> getAbilityManager().add(card));
             try {
                 Tool instance = findToolInstance(card);
                 if (instance != null) {
@@ -668,16 +680,10 @@ public class ReActAgent extends com.openjiuwen.core.singleagent.agents.ReActAgen
                 continue;
             }
             String key = railToolKey(card);
-            try {
-                getAbilityManager().remove(key);
-            } catch (RuntimeException | Error error) {
-                failures = appendFailure(failures, error);
-            }
-            try {
-                jniAgent.removeTool(key);
-            } catch (RuntimeException | Error error) {
-                failures = appendFailure(failures, error);
-            }
+            failures = appendFailure(failures, ExceptionBoundary.attemptRun("abilityManager.remove",
+                    () -> getAbilityManager().remove(key)));
+            failures = appendFailure(failures, ExceptionBoundary.attemptRun("jniAgent.removeTool",
+                    () -> jniAgent.removeTool(key)));
         }
         if (failures != null) {
             throw new IllegalStateException("Failed to remove one or more rail tools", failures);
@@ -691,17 +697,13 @@ public class ReActAgent extends com.openjiuwen.core.singleagent.agents.ReActAgen
 
     /** Look up an executable instance for a rail-carried card, by id then name. */
     private Tool findToolInstance(ToolCard card) {
-        try {
-            com.openjiuwen.core.runner.resourcemanager.ResourceMgr mgr =
-                    com.openjiuwen.core.runner.Runner.resourceMgr();
-            Tool tool = mgr.getTool(card.getId());
-            if (tool == null && card.getName() != null && !card.getName().isBlank()) {
-                tool = mgr.getTool(card.getName());
-            }
-            return tool;
-        } catch (RuntimeException e) {
-            return null;
+        com.openjiuwen.core.runner.resourcemanager.ResourceMgr mgr =
+                com.openjiuwen.core.runner.Runner.resourceMgr();
+        Tool tool = mgr.getTool(card.getId());
+        if (tool == null && card.getName() != null && !card.getName().isBlank()) {
+            tool = mgr.getTool(card.getName());
         }
+        return tool;
     }
 
     /** Card JSON descriptor for {@code native addTool} (metadata-only bridge). */

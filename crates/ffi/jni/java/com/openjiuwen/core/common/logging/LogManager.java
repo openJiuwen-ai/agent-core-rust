@@ -6,6 +6,7 @@ package com.openjiuwen.core.common.logging;
 
 import java.util.Map;
 import java.util.concurrent.ConcurrentHashMap;
+import java.util.LinkedHashMap;
 
 /**
  * Log Manager — provides logger creation, registration, and retrieval.
@@ -49,13 +50,18 @@ public final class LogManager {
                 var ctor = cls.getConstructor(String.class, Map.class);
                 defaultLoggerFactory = (logType, config) -> {
                     try {
-                        return (LoggerProtocol) ctor.newInstance(logType, config);
-                    } catch (Exception e) {
-                        throw new RuntimeException("Failed to create DefaultLogger", e);
+                        if (!(ctor.newInstance(logType, config) instanceof LoggerProtocol x)) {
+                            throw new IllegalStateException("initialize() returned no value");
+                        }
+                        return x;
+                    } catch (ReflectiveOperationException reflectiveFailure) {
+                        throw new IllegalStateException(
+                                "create default logger failed: " + reflectiveFailure.getMessage(), reflectiveFailure);
                     }
                 };
-            } catch (Exception e) {
-                throw new RuntimeException("No default logger factory set and cannot load DefaultLogger", e);
+            } catch (ClassNotFoundException | NoSuchMethodException | IllegalStateException e) {
+                throw com.openjiuwen.core.common.exception.ErrorHelper.buildError(com.openjiuwen.core.common.exception.StatusCode.ERROR,
+                        "No default logger factory set and cannot load DefaultLogger", null, e, java.util.Map.of());
             }
         }
 
@@ -129,7 +135,7 @@ public final class LogManager {
         }
 
         static Map<String, Map<String, Object>> getLogConfig() {
-            return provider != null ? provider.get() : null;
+            return provider != null ? provider.get() : new LinkedHashMap<>();
         }
     }
 }

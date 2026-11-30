@@ -47,38 +47,8 @@ class JniWorkflowEngineTest {
             AtomicReference<String> middleSaw = new AtomicReference<>();
             AtomicReference<String> endSaw = new AtomicReference<>();
 
-            ok("setStartComp", JniWorkflow.nativeSetStartComp(handle, "start",
-                    inputs -> "{\"q\":7}", "{\"inputs_schema\":{},\"name\":\"Start\"}"));
-            ok("addComponent(middle)", JniWorkflow.nativeAddComponent(handle, "middle",
-                    inputs -> {
-                        middleSaw.set(inputs);
-                        return "{\"branch\":\"left\",\"seen\":" + inputs + "}";
-                    },
-                    "{\"inputs_schema\":{\"q\":\"${start.q}\"}}"));
-            ok("addComponent(left)", JniWorkflow.nativeAddComponent(handle, "left",
-                    inputs -> "{\"picked\":\"left\"}", "{}"));
-            ok("addComponent(right)", JniWorkflow.nativeAddComponent(handle, "right",
-                    inputs -> "{\"picked\":\"right\"}", "{}"));
-            ok("setEndComp", JniWorkflow.nativeSetEndComp(handle, "end",
-                    inputs -> {
-                        endSaw.set(inputs);
-                        return "{\"final\":" + inputs + "}";
-                    },
-                    "{\"inputs_schema\":{\"picked\":\"${left.picked}\"}}"));
-
-            ok("addConnection(start->middle)",
-                    JniWorkflow.nativeAddConnection(handle, "\"start\"", "middle"));
             AtomicReference<String> routerSaw = new AtomicReference<>();
-            ok("addConditionalConnection", JniWorkflow.nativeAddConditionalConnection(
-                    handle, "middle", sourceOutput -> {
-                        routerSaw.set(sourceOutput);
-                        return sourceOutput.contains("left") ? "left" : "right";
-                    },
-                    "[\"left\",\"right\"]"));
-            ok("addConnection(left->end)",
-                    JniWorkflow.nativeAddConnection(handle, "\"left\"", "end"));
-            ok("addConnection(right->end)",
-                    JniWorkflow.nativeAddConnection(handle, "\"right\"", "end"));
+            buildGraph(handle, middleSaw, endSaw, routerSaw);
 
             String result = JniWorkflow.nativeInvoke(handle, "{}", "");
             assertNotNull(result, "nativeInvoke must answer a JSON string");
@@ -102,6 +72,43 @@ class JniWorkflowEngineTest {
             JniWorkflow.nativeRelease(handle);
         }
     }
+
+    /** 建图：start → middle（条件路由 left/right）→ end，并记录各节点看到的输入。 */
+    private static void buildGraph(long handle, AtomicReference<String> middleSaw,
+            AtomicReference<String> endSaw, AtomicReference<String> routerSaw) {
+        ok("setStartComp", JniWorkflow.nativeSetStartComp(handle, "start",
+                inputs -> "{\"q\":7}", "{\"inputs_schema\":{},\"name\":\"Start\"}"));
+        ok("addComponent(middle)", JniWorkflow.nativeAddComponent(handle, "middle",
+                inputs -> {
+                    middleSaw.set(inputs);
+                    return "{\"branch\":\"left\",\"seen\":" + inputs + "}";
+                },
+                "{\"inputs_schema\":{\"q\":\"${start.q}\"}}"));
+        ok("addComponent(left)", JniWorkflow.nativeAddComponent(handle, "left",
+                inputs -> "{\"picked\":\"left\"}", "{}"));
+        ok("addComponent(right)", JniWorkflow.nativeAddComponent(handle, "right",
+                inputs -> "{\"picked\":\"right\"}", "{}"));
+        ok("setEndComp", JniWorkflow.nativeSetEndComp(handle, "end",
+                inputs -> {
+                    endSaw.set(inputs);
+                    return "{\"final\":" + inputs + "}";
+                },
+                "{\"inputs_schema\":{\"picked\":\"${left.picked}\"}}"));
+
+        ok("addConnection(start->middle)",
+                JniWorkflow.nativeAddConnection(handle, "\"start\"", "middle"));
+        ok("addConditionalConnection", JniWorkflow.nativeAddConditionalConnection(
+                handle, "middle", sourceOutput -> {
+                    routerSaw.set(sourceOutput);
+                    return sourceOutput.contains("left") ? "left" : "right";
+                },
+                "[\"left\",\"right\"]"));
+        ok("addConnection(left->end)",
+                JniWorkflow.nativeAddConnection(handle, "\"left\"", "end"));
+        ok("addConnection(right->end)",
+                JniWorkflow.nativeAddConnection(handle, "\"right\"", "end"));
+    }
+
 
     @Test
     void a_streamed_run_yields_the_final_chunk() {

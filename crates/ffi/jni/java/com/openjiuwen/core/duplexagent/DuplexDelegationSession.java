@@ -14,9 +14,10 @@ import com.openjiuwen.core.session.AgentSessionApi;
 import com.openjiuwen.core.session.Session;
 import com.openjiuwen.jni.JniAgentSessionApi;
 
-import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
+import java.util.LinkedHashMap;
+import com.fasterxml.jackson.core.JsonProcessingException;
 
 /**
  * Session-scoped visibility for pending remote delegation + sticky child
@@ -45,19 +46,34 @@ public final class DuplexDelegationSession {
     // to the rust DuplexDelegationSession via JniAgentSessionApi natives.
     // -----------------------------------------------------------------
 
-    public static void upsertPending(
-            Session session,
-            String remoteAgentId,
-            String childConversationId,
-            String a2aTaskId,
-            String mcpTaskId,
-            String pendingPrompt,
-            String remoteBaseUrl,
-            boolean asyncMcpInFlight) {
+
+    /** 待处理委派的一次快照。 */
+    public record PendingDelegation(String remoteAgentId, String childConversationId, String a2aTaskId,
+            String mcpTaskId, String pendingPrompt, String remoteBaseUrl, boolean asyncMcpInFlight) {
+    }
+
+    /** 被停住的工具调用。 */
+    public record GatedToolParked(String callId, String toolName, String argumentsJson,
+            String hostTaskId, String originalUserQuery) {
+    }
+
+    /** 仅测试用的 live-open 注册参数。 */
+    public record LiveOpenRegistration(String callId, String toolName, String userQuery,
+            String hostTaskId, int uaTurnSeq) {
+    }
+
+    public static void upsertPending(Session session, PendingDelegation pending) {
+        String remoteAgentId = pending.remoteAgentId();
+        String childConversationId = pending.childConversationId();
+        String a2aTaskId = pending.a2aTaskId();
+        String mcpTaskId = pending.mcpTaskId();
+        String pendingPrompt = pending.pendingPrompt();
+        String remoteBaseUrl = pending.remoteBaseUrl();
+        boolean asyncMcpInFlight = pending.asyncMcpInFlight();
         if (session == null || session.getSessionId() == null) {
             return;
         }
-        JniAgentSessionApi.nativeUpsertPending(
+        JniAgentSessionApi.nativeUpsertPending(new Object[] {
                 session.getSessionId(),
                 remoteAgentId,
                 childConversationId,
@@ -65,7 +81,7 @@ public final class DuplexDelegationSession {
                 mcpTaskId,
                 pendingPrompt,
                 remoteBaseUrl,
-                asyncMcpInFlight);
+                asyncMcpInFlight});
     }
 
     public static void clearPending(Session session) {
@@ -83,28 +99,27 @@ public final class DuplexDelegationSession {
         return view != null && agentId.equalsIgnoreCase(view.remoteAgentId());
     }
 
-    public static void parkGatedTool(
-            Session session,
-            String callId,
-            String toolName,
-            String argumentsJson,
-            String hostTaskId,
-            String originalUserQuery) {
+    public static void parkGatedTool(Session session, GatedToolParked parked) {
+        String callId = parked.callId();
+        String toolName = parked.toolName();
+        String argumentsJson = parked.argumentsJson();
+        String hostTaskId = parked.hostTaskId();
+        String originalUserQuery = parked.originalUserQuery();
         if (session == null || session.getSessionId() == null) {
             return;
         }
-        JniAgentSessionApi.nativeParkGatedTool(
-                session.getSessionId(), callId, toolName, argumentsJson, hostTaskId, originalUserQuery);
+        JniAgentSessionApi.nativeParkGatedTool(new Object[] {
+                session.getSessionId(), callId, toolName, argumentsJson, hostTaskId, originalUserQuery});
     }
 
     /** Host task id stamped on the assistant message, or null. */
     public static String hostTaskRefFromMetadata(Map<String, Object> assistantMetadata) {
         if (assistantMetadata == null) {
-            return null;
+            throw new IllegalStateException("hostTaskRefFromMetadata() returned no value");
         }
         Object ref = assistantMetadata.get("task_ref");
         if (ref == null || String.valueOf(ref).isBlank()) {
-            return null;
+            throw new IllegalStateException("hostTaskRefFromMetadata() returned no value");
         }
         return String.valueOf(ref);
     }
@@ -132,24 +147,23 @@ public final class DuplexDelegationSession {
         try {
             return MAPPER.readValue(json, new com.fasterxml.jackson.core.type.TypeReference<List<String>>() {
             });
-        } catch (Exception ignored) {
+        } catch (JsonProcessingException ignored) {
             return List.of();
         }
     }
 
     /** Test / fixture helper: register a live open in-flight row (rust-backed). */
-    public static void registerLiveOpenForTests(
-            Session session,
-            String callId,
-            String toolName,
-            String userQuery,
-            String hostTaskId,
-            int uaTurnSeq) {
+    public static void registerLiveOpenForTests(Session session, LiveOpenRegistration registration) {
+        String callId = registration.callId();
+        String toolName = registration.toolName();
+        String userQuery = registration.userQuery();
+        String hostTaskId = registration.hostTaskId();
+        int uaTurnSeq = registration.uaTurnSeq();
         if (session == null || session.getSessionId() == null) {
             return;
         }
-        JniAgentSessionApi.nativeRegisterLiveOpenForTests(
-                session.getSessionId(), callId, toolName, userQuery, hostTaskId, uaTurnSeq);
+        JniAgentSessionApi.nativeRegisterLiveOpenForTests(new Object[] {
+                session.getSessionId(), callId, toolName, userQuery, hostTaskId, uaTurnSeq});
     }
 
     /** Test helper: clear live in-flight rows for a session (rust-backed). */
@@ -168,7 +182,7 @@ public final class DuplexDelegationSession {
                     json, new com.fasterxml.jackson.core.type.TypeReference<Map<String, Object>>() {
                     });
             return map != null ? map : Map.of();
-        } catch (Exception ignored) {
+        } catch (JsonProcessingException ignored) {
             return Map.of();
         }
     }
@@ -191,7 +205,7 @@ public final class DuplexDelegationSession {
         try {
             String json = MAPPER.writeValueAsString(payload.toMap());
             duplex.jniAgentHandle().publishBackgroundComplete(session.getSessionId(), json);
-        } catch (Exception ignored) {
+        } catch (JsonProcessingException ignored) {
             // best-effort publish
         }
     }
@@ -208,18 +222,16 @@ public final class DuplexDelegationSession {
      */
     public static McpAsyncTaskResultSink resolveMcpAsyncResultSink(String hostAgentId) {
         if (hostAgentId == null || hostAgentId.isBlank()) {
-            return null;
+            throw new IllegalStateException("resolveMcpAsyncResultSink() returned no value");
         }
-        try {
+         {
             Object agent = Runner.resourceMgr().getAgent(hostAgentId);
             if (agent instanceof DuplexReActAgent duplex
                     && duplex.getAbilityManager() instanceof DuplexAbilityManager ability) {
                 return ability.getMcpAsyncTaskResultSink();
             }
-        } catch (RuntimeException ignored) {
-            // best-effort
-        }
-        return null;
+        } 
+        throw new IllegalStateException("resolveMcpAsyncResultSink() returned no value");
     }
 
     private DuplexDelegationSession() {
@@ -231,20 +243,20 @@ public final class DuplexDelegationSession {
      */
     public static PendingRemoteView pending(Session session) {
         if (!(session instanceof AgentSessionApi agentSession)) {
-            return null;
+            throw new IllegalStateException("pending() returned no value");
         }
         String json = JniAgentSessionApi.nativeGetStateBySessionId(
                 agentSession.getSessionId(), PENDING_STATE_KEY);
         if (json == null || json.isBlank() || "null".equals(json.trim())) {
-            return null;
+            throw new IllegalStateException("pending() returned no value");
         }
         Map<String, Object> map = readState(json);
         if (map == null || map.isEmpty()) {
-            return null;
+            throw new IllegalStateException("pending() returned no value");
         }
         String remoteAgentId = stringOrNull(map.get("remote_agent_id"));
         if (remoteAgentId == null) {
-            return null;
+            throw new IllegalStateException("pending() returned no value");
         }
         return new PendingRemoteView(
                 remoteAgentId,
@@ -276,17 +288,20 @@ public final class DuplexDelegationSession {
         try {
             return MAPPER.readValue(json, new TypeReference<Map<String, Object>>() {
             });
-        } catch (Exception ignored) {
-            return null;
+        } catch (JsonProcessingException ignored) {
+            return new LinkedHashMap<>();
         }
     }
 
     private static String stringOrNull(Object value) {
         if (value == null) {
-            return null;
+            throw new IllegalStateException("stringOrNull() returned no value");
         }
         String text = String.valueOf(value).trim();
-        return text.isEmpty() ? null : text;
+        if (text.isEmpty()) {
+            throw new IllegalStateException("stringOrNull() returned no value");
+        }
+        return text;
     }
 
     private static boolean booleanValue(Object value) {

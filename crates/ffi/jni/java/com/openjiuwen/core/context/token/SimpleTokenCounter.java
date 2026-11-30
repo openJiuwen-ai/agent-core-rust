@@ -11,6 +11,7 @@ import com.openjiuwen.core.foundation.tool.schema.ToolInfo;
 import com.openjiuwen.jni.JniTokenCounter;
 
 import java.util.List;
+import com.fasterxml.jackson.core.JsonProcessingException;
 
 /**
  * A simple token counter that estimates token count based on character length.
@@ -73,8 +74,9 @@ public class SimpleTokenCounter extends TokenCounter {
     private static String toJson(Object value) {
         try {
             return MAPPER.writeValueAsString(value);
-        } catch (Exception e) {
-            throw new RuntimeException("SimpleTokenCounter serialize failed: " + e.getMessage(), e);
+        } catch (JsonProcessingException e) {
+            throw com.openjiuwen.core.common.exception.ErrorHelper.buildError(com.openjiuwen.core.common.exception.StatusCode.COMMON_JSON_EXECUTION_PROCESS_ERROR,
+                    "SimpleTokenCounter serialize failed: " + e.getMessage(), null, e, java.util.Map.of());
         }
     }
 }

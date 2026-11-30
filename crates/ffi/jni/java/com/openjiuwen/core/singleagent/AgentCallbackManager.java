@@ -104,17 +104,21 @@ public class AgentCallbackManager {
             }
         }
 
-        if (rail.getTools() != null && !rail.getTools().isEmpty()) {
-            if (agent instanceof BaseAgent baseAgent) {
-                for (var toolCard : rail.getTools()) {
-                    if (toolCard.getName() != null) {
-                        baseAgent.getAbilityManager().remove(toolCard.getName());
-                    }
-                }
-            }
-        }
+        removeRailTools(rail, agent);
 
         rail.uninit(agent);
+    }
+
+    /** 移除该 rail 注册的工具；用卫语句把嵌套压到 2 层以内。 */
+    private void removeRailTools(AgentRail rail, Object agent) {
+        if (!(agent instanceof BaseAgent baseAgent) || rail.getTools() == null || rail.getTools().isEmpty()) {
+            return;
+        }
+        for (var toolCard : rail.getTools()) {
+            if (toolCard.getName() != null) {
+                baseAgent.getAbilityManager().remove(toolCard.getName());
+            }
+        }
     }
 
     /**

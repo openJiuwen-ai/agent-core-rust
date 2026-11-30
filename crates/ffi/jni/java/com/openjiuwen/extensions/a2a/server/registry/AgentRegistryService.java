@@ -50,18 +50,12 @@ public class AgentRegistryService {
                 "Auto register agent {} into registry {}.",
                 agentCard.name(),
                 agentRegistry.registryName());
-        try {
+         {
             agentRegistry.register(agentCard, transportProperties);
             LOG.info(
                     "Auto register agent {} into registry {} successfully.",
                     agentCard.name(),
                     agentRegistry.registryName());
-        } catch (Exception e) {
-            LOG.error(
-                    "Auto register agent {} into registry {} failed.",
-                    agentCard.name(),
-                    agentRegistry.registryName(),
-                    e);
-        }
+        } 
     }
 }

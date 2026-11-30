@@ -68,7 +68,7 @@ public final class A2aClientSpecMapper {
     private static String toJson(Object value) {
         try {
             return new com.fasterxml.jackson.databind.ObjectMapper().writeValueAsString(value);
-        } catch (Exception e) {
+        } catch (com.fasterxml.jackson.core.JsonProcessingException e) {
             throw new IllegalStateException("Failed to serialize A2A payload: " + e.getMessage(), e);
         }
     }

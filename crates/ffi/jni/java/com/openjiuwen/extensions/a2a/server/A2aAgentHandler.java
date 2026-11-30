@@ -7,6 +7,7 @@ package com.openjiuwen.extensions.a2a.server;
 import java.util.Iterator;
 import java.util.Map;
 import java.util.concurrent.TimeUnit;
+import java.util.LinkedHashMap;
 
 /**
  * Extension point for executing a local agent behind an A2A server.
@@ -33,7 +34,7 @@ public interface A2aAgentHandler {
      * handler does not route to a Rust agent.
      */
     default String getAgentId() {
-        return null;
+        throw new IllegalStateException("getAgentId() returned no value");
     }
 
     /** Blocking invocation. */
@@ -57,7 +58,7 @@ public interface A2aAgentHandler {
      */
     default Map<String, Object> awaitDeferredHandoff(
             String a2aTaskId, long timeout, TimeUnit unit) {
-        return null;
+        return new LinkedHashMap<>();
     }
 
     /**

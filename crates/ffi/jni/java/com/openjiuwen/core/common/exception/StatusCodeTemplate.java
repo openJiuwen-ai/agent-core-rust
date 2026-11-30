@@ -42,7 +42,6 @@ public record StatusCodeTemplate(
         "EXECUTION_ERROR", "RUNTIME_ERROR", "PROCESS_ERROR", "TIMEOUT", "INTERRUPTED"
     );
 
-    // ==================== Factory ====================
 
     /**
      * Generate a {@link StatusCodeTemplate} from structured inputs.
@@ -76,7 +75,6 @@ public record StatusCodeTemplate(
         return generate(scope, subject, failureType, null);
     }
 
-    // ==================== Internal ====================
 
     private static String generateName(String scope, String subject, String detail, String failureType) {
         StringBuilder sb = new StringBuilder(scope);

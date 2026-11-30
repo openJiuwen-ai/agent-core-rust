@@ -70,7 +70,7 @@ public class WorkflowStateCollection implements State {
      */
     public Object getGlobal(Object key) {
         if (globalState == null || key == null) {
-            return null;
+            throw new IllegalStateException("getGlobal() returned no value");
         }
         Object result = globalState.get(key);
         if (result == null) {
@@ -122,7 +122,7 @@ public class WorkflowStateCollection implements State {
      */
     public Object get(Object key) {
         if (compState == null) {
-            return null;
+            throw new IllegalStateException("get() returned no value");
         }
         if (key == null) {
             return compState.get(nodeId);
@@ -135,7 +135,7 @@ public class WorkflowStateCollection implements State {
      */
     public Object getWorkflow(Object key) {
         if (workflowState == null) {
-            return null;
+            throw new IllegalStateException("getWorkflow() returned no value");
         }
         if (key == null) {
             return workflowState.getState();
@@ -192,7 +192,7 @@ public class WorkflowStateCollection implements State {
      */
     public Object getInputs(Object schema) {
         if (ioState == null) {
-            return null;
+            throw new IllegalStateException("getInputs() returned no value");
         }
         if (schema == null) {
             return ioState.get(nodeId);
@@ -215,7 +215,7 @@ public class WorkflowStateCollection implements State {
         if (transformer instanceof Function) {
             return ((Function<Object, Object>) transformer).apply(dump());
         }
-        return null;
+        throw new IllegalStateException("getInputsByTransformer() returned no value");
     }
 
     /**
@@ -242,7 +242,7 @@ public class WorkflowStateCollection implements State {
      */
     public Object getOutputs(String outputNodeId) {
         if (ioState == null) {
-            return null;
+            throw new IllegalStateException("getOutputs() returned no value");
         }
         String targetNodeId = outputNodeId != null ? outputNodeId : nodeId;
         return ioState.getByPrefix(targetNodeId, parentId);

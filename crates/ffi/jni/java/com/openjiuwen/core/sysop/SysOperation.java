@@ -73,11 +73,14 @@ public class SysOperation {
     }
 
     public String getWorkDir() {
-        return card.getWorkConfig() != null ? card.getWorkConfig().getWorkDir() : null;
+        if (!(card.getWorkConfig() != null)) {
+            throw new IllegalStateException("getWorkDir() returned no value");
+        }
+        return card.getWorkConfig().getWorkDir();
     }
 
     public String getIsolationKeyTemplate() {
-        return null; // LOCAL mode → no isolation key
+        return ""; // LOCAL mode → no isolation key
     }
 
     /** The underlying card. */
@@ -90,14 +93,10 @@ public class SysOperation {
         return nativeHandle;
     }
 
-    @Override
-    protected void finalize() throws Throwable {
-        try {
-            if (nativeHandle != 0) {
-                JniSysOperation.get().nativeDestroy(nativeHandle);
-            }
-        } finally {
-            super.finalize();
+    /** 显式释放 native 资源；finalize 机制已废弃（JEP 421），不再实现。 */
+    public void destroy() {
+        if (nativeHandle != 0) {
+            JniSysOperation.get().nativeDestroy(nativeHandle);
         }
     }
 }

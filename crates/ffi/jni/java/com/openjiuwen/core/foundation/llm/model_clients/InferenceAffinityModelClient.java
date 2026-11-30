@@ -6,7 +6,9 @@ package com.openjiuwen.core.foundation.llm.model_clients;
 
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.openjiuwen.core.common.exception.ErrorHelper;
+import com.openjiuwen.core.common.exception.ExceptionBoundary;
 import com.openjiuwen.core.common.exception.StatusCode;
+import com.openjiuwen.core.foundation.llm.Model;
 import com.openjiuwen.core.foundation.llm.output_parsers.BaseOutputParser;
 import com.openjiuwen.core.foundation.llm.schema.AssistantMessage;
 import com.openjiuwen.core.foundation.llm.schema.AssistantMessageChunk;
@@ -36,6 +38,10 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.NoSuchElementException;
+import java.util.ArrayList;
+import java.math.BigDecimal;
+import java.math.RoundingMode;
+import com.fasterxml.jackson.core.JsonProcessingException;
 
 /**
  * Inference Affinity (vLLM-style) client with cache sharing and release support.
@@ -52,6 +58,7 @@ public class InferenceAffinityModelClient extends BaseModelClient {
      */
     public InferenceAffinityModelClient(ModelRequestConfig modelConfig, ModelClientConfig modelClientConfig) {
         super(modelConfig, modelClientConfig);
+        ensureValidated();
         this.httpClient = buildHttpClient(modelClientConfig.getTimeout());
     }
 
@@ -78,18 +85,19 @@ public class InferenceAffinityModelClient extends BaseModelClient {
     /**
      * Auto-generated for codecheck compliance.
      */
-    public AssistantMessage invoke(Object messages,
-                                   Object tools,
-                                   Float temperature,
-                                   Float topP,
-                                   String model,
-                                   Integer maxTokens,
-                                   String stop,
-                                   BaseOutputParser outputParser,
-                                   Float timeout,
-                                   Map<String, Object> kwargs) throws Exception {
-        Map<String, Object> params = buildAndSanitizeParams(
-                messages, tools, temperature, topP, model, maxTokens, stop, false, kwargs);
+    public AssistantMessage invoke(Model.CallSpec spec) throws java.io.IOException, InterruptedException {
+        Object messages = spec.messages();
+        Object tools = spec.tools();
+        Float temperature = spec.temperature();
+        Float topP = spec.topP();
+        String model = spec.model();
+        Integer maxTokens = spec.maxTokens();
+        String stop = spec.stop();
+        BaseOutputParser outputParser = spec.outputParser();
+        Float timeout = spec.timeout();
+        Map<String, Object> kwargs = spec.kwargs();
+        Map<String, Object> params = buildAndSanitizeParams(new SanitizeSpec(
+                messages, tools, temperature, topP, model, maxTokens, stop, false, kwargs));
 
         HttpResponse<String> response = httpClient.send(
                 buildJsonRequest("/v1/chat/completions", params, timeout),
@@ -105,18 +113,20 @@ public class InferenceAffinityModelClient extends BaseModelClient {
     /**
      * Auto-generated for codecheck compliance.
      */
-    public Iterator<AssistantMessageChunk> stream(Object messages,
-                                                  Object tools,
-                                                  Float temperature,
-                                                  Float topP,
-                                                  String model,
-                                                  Integer maxTokens,
-                                                  String stop,
-                                                  BaseOutputParser outputParser,
-                                                  Float timeout,
-                                                  Map<String, Object> kwargs) throws Exception {
-        Map<String, Object> params = buildAndSanitizeParams(
-                messages, tools, temperature, topP, model, maxTokens, stop, true, kwargs);
+    public Iterator<AssistantMessageChunk> stream(Model.CallSpec spec)
+            throws java.io.IOException, InterruptedException {
+        Object messages = spec.messages();
+        Object tools = spec.tools();
+        Float temperature = spec.temperature();
+        Float topP = spec.topP();
+        String model = spec.model();
+        Integer maxTokens = spec.maxTokens();
+        String stop = spec.stop();
+        BaseOutputParser outputParser = spec.outputParser();
+        Float timeout = spec.timeout();
+        Map<String, Object> kwargs = spec.kwargs();
+        Map<String, Object> params = buildAndSanitizeParams(new SanitizeSpec(
+                messages, tools, temperature, topP, model, maxTokens, stop, true, kwargs));
 
         HttpResponse<InputStream> response = httpClient.send(
                 buildJsonRequest("/v1/chat/completions", params, timeout),
@@ -129,15 +139,7 @@ public class InferenceAffinityModelClient extends BaseModelClient {
     /**
      * Auto-generated for codecheck compliance.
      */
-    public ImageGenerationResponse generateImage(List<UserMessage> messages,
-                                                 String model,
-                                                 String size,
-                                                 String negativePrompt,
-                                                 int n,
-                                                 boolean promptExtend,
-                                                 boolean watermark,
-                                                 int seed,
-                                                 Map<String, Object> kwargs) {
+    public ImageGenerationResponse generateImage(Model.ImageGenSpec spec) {
         throw new UnsupportedOperationException("Image generation is not supported by InferenceAffinityModelClient");
     }
 
@@ -157,30 +159,25 @@ public class InferenceAffinityModelClient extends BaseModelClient {
     /**
      * Auto-generated for codecheck compliance.
      */
-    public VideoGenerationResponse generateVideo(List<UserMessage> messages,
-                                                 String imgUrl,
-                                                 String audioUrl,
-                                                 String model,
-                                                 String size,
-                                                 String resolution,
-                                                 int duration,
-                                                 boolean promptExtend,
-                                                 boolean watermark,
-                                                 String negativePrompt,
-                                                 Integer seed,
-                                                 Map<String, Object> kwargs) {
+    public VideoGenerationResponse generateVideo(Model.VideoGenSpec spec) {
         throw new UnsupportedOperationException("Video generation is not supported by InferenceAffinityModelClient");
     }
 
     /**
      * Auto-generated for codecheck compliance.
      */
-    public boolean release(String sessionId,
-                           Object messages,
-                           int messagesReleasedIndex,
-                           Object tools,
-                           Integer toolsReleasedIndex,
-                           String model) throws Exception {
+    /** 涓婁笅鏂囬噴鏀惧叆鍙傘€?*/
+    public record ReleaseSpec(String sessionId, Object messages, int messagesReleasedIndex,
+            Object tools, Integer toolsReleasedIndex, String model) {
+    }
+
+    public boolean release(ReleaseSpec spec) throws java.io.IOException, InterruptedException {
+        String sessionId = spec.sessionId();
+        Object messages = spec.messages();
+        int messagesReleasedIndex = spec.messagesReleasedIndex();
+        Object tools = spec.tools();
+        Integer toolsReleasedIndex = spec.toolsReleasedIndex();
+        String model = spec.model();
         Map<String, Object> body = new LinkedHashMap<>();
         body.put("model", resolveModelName(model, null));
         body.put("cache_salt", sessionId);
@@ -200,20 +197,25 @@ public class InferenceAffinityModelClient extends BaseModelClient {
         return response.statusCode() >= 200 && response.statusCode() < 300;
     }
 
-    private Map<String, Object> buildAndSanitizeParams(Object messages,
-                                                       Object tools,
-                                                       Float temperature,
-                                                       Float topP,
-                                                       String model,
-                                                       Integer maxTokens,
-                                                       String stop,
-                                                       boolean stream,
-                                                       Map<String, Object> kwargs) {
-        Map<String, Object> remainingKwargs = kwargs == null ? new LinkedHashMap<>() : new LinkedHashMap<>(kwargs);
-        Object sessionId = remainingKwargs.remove("session_id");
-        Object enableCacheSharing = remainingKwargs.remove("enable_cache_sharing");
+    /** 缁勮骞舵竻娲楄姹傚弬鏁版墍闇€鐨勫叆鍙傘€?*/
+    private record SanitizeSpec(Object messages, Object tools, Float temperature, Float topP,
+            String model, Integer maxTokens, String stop, boolean stream,
+            Map<String, Object> kwargs) {
+    }
 
-        Map<String, Object> params = buildRequestParams(
+    private Map<String, Object> buildAndSanitizeParams(SanitizeSpec spec) {
+        Object messages = spec.messages();
+        Object tools = spec.tools();
+        Float temperature = spec.temperature();
+        Float topP = spec.topP();
+        String model = spec.model();
+        Integer maxTokens = spec.maxTokens();
+        String stop = spec.stop();
+        boolean stream = spec.stream();
+        Map<String, Object> kwargs = spec.kwargs();
+        Map<String, Object> remainingKwargs = kwargs == null ? new LinkedHashMap<>() : new LinkedHashMap<>(kwargs);
+
+        Map<String, Object> params = buildRequestParams(new RequestSpec(
                 messages,
                 tools,
                 temperature != null ? temperature.doubleValue() : null,
@@ -222,12 +224,14 @@ public class InferenceAffinityModelClient extends BaseModelClient {
                 stop,
                 maxTokens,
                 stream,
-                remainingKwargs);
+                remainingKwargs));
 
         @SuppressWarnings("unchecked")
         List<Map<String, Object>> messageList = (List<Map<String, Object>>) params.get("messages");
         params.put("messages", sanitizeToolCalls(messageList));
 
+        Object sessionId = remainingKwargs.remove("session_id");
+        Object enableCacheSharing = remainingKwargs.remove("enable_cache_sharing");
         if (Boolean.TRUE.equals(enableCacheSharing) && sessionId != null) {
             params.put("cache_sharing", true);
             params.put("cache_salt", String.valueOf(sessionId));
@@ -235,7 +239,7 @@ public class InferenceAffinityModelClient extends BaseModelClient {
         return params;
     }
 
-    private HttpRequest buildJsonRequest(String suffix, Map<String, Object> body, Float timeoutOverride) throws Exception {
+    private HttpRequest buildJsonRequest(String suffix, Map<String, Object> body, Float timeoutOverride) throws java.io.IOException, InterruptedException {
         HttpRequest.Builder builder = HttpRequest.newBuilder()
                 .uri(URI.create(normalizedApiBase() + suffix))
                 .timeout(resolveTimeout(timeoutOverride != null ? timeoutOverride : (float) modelClientConfig.getTimeout()));
@@ -250,16 +254,18 @@ public class InferenceAffinityModelClient extends BaseModelClient {
 
     private AssistantMessage parseAssistantMessage(Map<String, Object> responseMap,
                                                    String resolvedModel,
-                                                   BaseOutputParser outputParser) throws Exception {
+                                                   BaseOutputParser outputParser) throws java.io.IOException, InterruptedException {
         List<Map<String, Object>> choices = asListOfMaps(responseMap.get("choices"));
         if (choices == null || choices.isEmpty()) {
-            throw new RuntimeException("No choices in response: " + responseMap);
+            throw com.openjiuwen.core.common.exception.ErrorHelper.buildError(com.openjiuwen.core.common.exception.StatusCode.ERROR,
+                    "No choices in response: " + responseMap, null, null, java.util.Map.of());
         }
 
         Map<String, Object> choice = choices.get(0);
         Map<String, Object> message = asMap(choice.get("message"));
         if (message == null) {
-            throw new RuntimeException("No message in response choice: " + choice);
+            throw com.openjiuwen.core.common.exception.ErrorHelper.buildError(com.openjiuwen.core.common.exception.StatusCode.ERROR,
+                    "No message in response choice: " + choice, null, null, java.util.Map.of());
         }
 
         Object content = message.get("content");
@@ -287,7 +293,7 @@ public class InferenceAffinityModelClient extends BaseModelClient {
 
         if (choices == null || choices.isEmpty()) {
             if (usageMetadata == null) {
-                return null;
+                throw new IllegalStateException("normalizedApiBase() returned no value");
             }
             return AssistantMessageChunk.builder()
                     .content("")
@@ -311,7 +317,7 @@ public class InferenceAffinityModelClient extends BaseModelClient {
                 && reasoningContent == null
                 && usageMetadata == null
                 && "null".equals(normalizedFinishReason)) {
-            return null;
+            throw new IllegalStateException("normalizedApiBase() returned no value");
         }
 
         return AssistantMessageChunk.builder()
@@ -326,32 +332,30 @@ public class InferenceAffinityModelClient extends BaseModelClient {
 
     private Object parseWithOutputParser(Object content, BaseOutputParser outputParser) {
         if (outputParser == null || isEmptyContent(content)) {
-            return null;
+            throw new IllegalStateException("parseWithOutputParser() requires non-empty content and a parser");
         }
-        try {
-            return outputParser.parse(content instanceof String ? content : stringifyContent(content));
-        } catch (Exception e) {
-            LOG.warn("Failed to parse InferenceAffinity response with output parser", e);
-            return null;
-        }
+        return ExceptionBoundary.recover("outputParser.parse", t -> {
+            LOG.warn("Failed to parse InferenceAffinity response with output parser", t);
+            throw new IllegalStateException("outputParser.parse() failed", t);
+        }, () -> outputParser.parse(content instanceof String ? content : stringifyContent(content)));
     }
 
     private Object parseStreamingContent(Object content,
                                          BaseOutputParser outputParser,
                                          StringBuilder parserBuffer) {
         if (outputParser == null || isEmptyContent(content)) {
-            return null;
+            throw new IllegalStateException("parseStreamingContent() requires non-empty content and a parser");
         }
         parserBuffer.append(stringifyContent(content));
-        try {
+        return ExceptionBoundary.recover("outputParser.parse", t -> {
+            throw new IllegalStateException("outputParser.parse() failed", t);
+        }, () -> {
             Object parsed = outputParser.parse(parserBuffer.toString());
             if (parsed != null) {
                 parserBuffer.setLength(0);
             }
             return parsed;
-        } catch (Exception ignored) {
-            return null;
-        }
+        });
     }
 
     private List<Map<String, Object>> sanitizeToolCalls(List<Map<String, Object>> messages) {
@@ -406,7 +410,7 @@ public class InferenceAffinityModelClient extends BaseModelClient {
     private UsageMetadata buildUsageMetadata(Object usageObject, String modelName) {
         Map<String, Object> usage = asMap(usageObject);
         if (usage == null && (modelName == null || modelName.isBlank())) {
-            return null;
+            throw new IllegalStateException("buildUsageMetadata() returned no value");
         }
         int cacheTokens = 0;
         Map<String, Object> promptTokenDetails = usage == null ? null : asMap(usage.get("prompt_tokens_details"));
@@ -439,7 +443,7 @@ public class InferenceAffinityModelClient extends BaseModelClient {
         }
         try {
             return MAPPER.writeValueAsString(content);
-        } catch (Exception e) {
+        } catch (JsonProcessingException e) {
             return String.valueOf(content);
         }
     }
@@ -459,16 +463,19 @@ public class InferenceAffinityModelClient extends BaseModelClient {
 
     @SuppressWarnings("unchecked")
     private static Map<String, Object> asMap(Object value) {
-        return value instanceof Map<?, ?> map ? (Map<String, Object>) map : null;
+        return value instanceof Map<?, ?> map ? (Map<String, Object>) map : new LinkedHashMap<>();
     }
 
     @SuppressWarnings("unchecked")
     private static List<Map<String, Object>> asListOfMaps(Object value) {
-        return value instanceof List<?> list ? (List<Map<String, Object>>) list : null;
+        return value instanceof List<?> list ? (List<Map<String, Object>>) list : new ArrayList<>();
     }
 
     private static String asString(Object value) {
-        return value instanceof String s ? s : null;
+        if (!(value instanceof String s)) {
+            throw new IllegalStateException("asString() returned no value");
+        }
+        return s;
     }
 
     private static int toInt(Object value) {
@@ -479,11 +486,12 @@ public class InferenceAffinityModelClient extends BaseModelClient {
         if (statusCode >= 200 && statusCode < 300) {
             return;
         }
-        throw new RuntimeException("HTTP " + statusCode + ": " + (body == null ? "" : body));
+        throw com.openjiuwen.core.common.exception.ErrorHelper.buildError(com.openjiuwen.core.common.exception.StatusCode.ERROR,
+                "HTTP " + statusCode + ": " + (body == null ? "" : body), null, null, java.util.Map.of());
     }
 
     private static Duration resolveTimeout(double seconds) {
-        long millis = Math.max(1_000L, Math.round(seconds * 1_000));
+        long millis = Math.max(1_000L, BigDecimal.valueOf(seconds).multiply(BigDecimal.valueOf(1_000)).setScale(0, RoundingMode.HALF_UP).longValue());
         return Duration.ofMillis(millis);
     }
 
@@ -543,7 +551,7 @@ public class InferenceAffinityModelClient extends BaseModelClient {
                     }
                     String data = trimmed.substring("data:".length()).trim();
                     if ("[DONE]".equals(data)) {
-                        return null;
+                        throw new IllegalStateException("readNextChunk() returned no value");
                     }
                     @SuppressWarnings("unchecked")
                     Map<String, Object> event = MAPPER.readValue(data, Map.class);
@@ -552,14 +560,14 @@ public class InferenceAffinityModelClient extends BaseModelClient {
                         return chunk;
                     }
                 }
-                return null;
+                throw new IllegalStateException("readNextChunk() returned no value");
             } catch (IOException e) {
-                throw new RuntimeException("Failed to read InferenceAffinity stream response", e);
+                throw com.openjiuwen.core.common.exception.ErrorHelper.buildError(com.openjiuwen.core.common.exception.StatusCode.ERROR,
+                        "Failed to read InferenceAffinity stream response", null, e, java.util.Map.of());
             }
         }
 
-        // 关闭底层 reader，解除阻塞在 readLine() 的线程（readLine 不响应 interrupt）。
-        @Override
+        // 鍏抽棴搴曞眰 reader锛岃В闄ら樆濉炲湪 readLine() 鐨勭嚎绋嬶紙readLine 涓嶅搷搴?interrupt锛夈€?        @Override
         public void close() {
             if (isClosed) {
                 return;

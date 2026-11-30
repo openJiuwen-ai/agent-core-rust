@@ -90,7 +90,6 @@ public class AsyncStreamQueue {
                 }
                 Loggers.SESSION.warning("Stream data send timeout, attempt={}", attempt);
             } catch (InterruptedException e) {
-                Thread.currentThread().interrupt();
                 Loggers.SESSION.error("Stream data send interrupted, attempt={}", attempt);
                 return;
             }
@@ -127,9 +126,8 @@ public class AsyncStreamQueue {
                 return streamQueue.poll(timeoutMs, TimeUnit.MILLISECONDS);
             }
         } catch (InterruptedException e) {
-            Thread.currentThread().interrupt();
             Loggers.SESSION.error("Stream data receive interrupted");
-            return null;
+            throw new IllegalStateException("receive() returned no value");
         }
     }
 

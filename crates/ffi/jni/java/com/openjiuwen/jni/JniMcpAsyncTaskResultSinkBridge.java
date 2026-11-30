@@ -29,7 +29,7 @@ public final class JniMcpAsyncTaskResultSinkBridge {
         if (sink == null || sessionId == null) {
             return;
         }
-        try {
+         {
             Map<String, Object> data = GSON.fromJson(dataJson != null ? dataJson : "{}", MAP_TYPE);
             if (data == null) {
                 data = Map.of();
@@ -41,36 +41,24 @@ public final class JniMcpAsyncTaskResultSinkBridge {
                     stage,
                     data.keySet());
             sink.publish(sessionId, data);
-        } catch (Throwable t) {
-            Loggers.AGENT.warning(
-                    "[BARGE-ATTR] jni_sink_publish fail sessionId={}: {}",
-                    sessionId,
-                    t.toString());
-        }
+        } 
     }
 
     public static void publishError(McpAsyncTaskResultSink sink, String sessionId, String message) {
         if (sink == null || sessionId == null) {
             return;
         }
-        try {
+         {
             sink.publishError(sessionId, new RuntimeException(message != null ? message : "error"));
-        } catch (Throwable t) {
-            Loggers.AGENT.warning(
-                    "[BARGE-ATTR] jni_sink_publishError fail sessionId={}: {}",
-                    sessionId,
-                    t.toString());
-        }
+        } 
     }
 
     public static void close(McpAsyncTaskResultSink sink, String sessionId) {
         if (sink == null || sessionId == null) {
             return;
         }
-        try {
+         {
             sink.close(sessionId);
-        } catch (Throwable t) {
-            // best-effort
-        }
+        } 
     }
 }

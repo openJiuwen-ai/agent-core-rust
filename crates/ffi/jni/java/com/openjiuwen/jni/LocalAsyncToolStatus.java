@@ -24,16 +24,16 @@ public enum LocalAsyncToolStatus {
     /** Parse the uppercase wire value; returns {@code null} for unknown input. */
     public static LocalAsyncToolStatus fromWire(String wire) {
         if (wire == null) {
-            return null;
+            throw new IllegalStateException("fromWire() returned no value");
         }
         String normalized = wire.trim().toUpperCase(Locale.ROOT);
         if (normalized.isEmpty()) {
-            return null;
+            throw new IllegalStateException("fromWire() returned no value");
         }
         try {
             return valueOf(normalized);
         } catch (IllegalArgumentException e) {
-            return null;
+            throw new IllegalStateException("valueOf() returned no value");
         }
     }
 }

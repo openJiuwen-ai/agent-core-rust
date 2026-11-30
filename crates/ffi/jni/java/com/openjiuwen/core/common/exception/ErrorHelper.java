@@ -157,7 +157,6 @@ public final class ErrorHelper {
         throw new Termination(status, params);
     }
 
-    // ==================== Internal ====================
 
     /**
      * Create exception with full details using reflection-free approach:

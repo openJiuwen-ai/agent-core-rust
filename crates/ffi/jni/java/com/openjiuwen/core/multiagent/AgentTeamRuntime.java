@@ -7,6 +7,7 @@ import com.openjiuwen.jni.JniAgentTeamRuntime;
 
 import java.util.ArrayList;
 import java.util.List;
+import com.fasterxml.jackson.core.JsonProcessingException;
 
 /**
  * Thin Java facade over the Rust async team runtime.
@@ -147,7 +148,7 @@ public final class AgentTeamRuntime implements AutoCloseable {
         JsonNode root;
         try {
             root = MAPPER.readTree(json);
-        } catch (Exception error) {
+        } catch (JsonProcessingException error) {
             throw new MultiAgentException("TEAM_INVALID_REQUEST",
                     "invalid agent-team response: " + json);
         }

@@ -1,5 +1,6 @@
 package com.openjiuwen.harness.tools;
 
+import com.openjiuwen.core.common.exception.ExceptionBoundary;
 import com.openjiuwen.core.singleagent.skills.Skill;
 import com.openjiuwen.core.sysop.SysOperation;
 
@@ -26,28 +27,28 @@ public class SkillTool extends AbstractHarnessTool {
     @Override
     public Object invoke(Map<String, Object> inputs, Map<String, Object> kwargs) {
         String skillName = stringValue(inputs.get("skill_name"));
-        String relativeFilePath = stringValue(inputs.get("relative_file_path"));
-        if (relativeFilePath.isBlank()) {
-            relativeFilePath = "SKILL.md";
-        }
+        String requestedPath = stringValue(inputs.get("relative_file_path"));
+        String relativeFilePath = requestedPath.isBlank() ? "SKILL.md" : requestedPath;
         Skill skill = findSkill(skillName);
         if (skill == null) {
             return new ToolOutput(false, null, "Skill not found: " + skillName);
         }
-        try {
-            Path filePath = Path.of(skill.getDirectory()).resolve(relativeFilePath);
-            String content = Files.readString(filePath, StandardCharsets.UTF_8);
-            Map<String, Object> data = new LinkedHashMap<>();
-            data.put("skill_directory", skill.getDirectory());
-            data.put("skill_content", content);
-            return new ToolOutput(true, data, null);
-        } catch (Exception e) {
-            return new ToolOutput(false, null, e.getMessage());
-        }
+        // 读文件失败（含非法路径）按工具失败返回，不向上抛。
+        return ExceptionBoundary.recover("skill_tool.read", t -> new ToolOutput(false, null, t.getMessage()),
+                () -> {
+                    Path filePath = Path.of(skill.getDirectory()).resolve(relativeFilePath);
+                    String content = Files.readString(filePath, StandardCharsets.UTF_8);
+                    Map<String, Object> data = new LinkedHashMap<>();
+                    data.put("skill_directory", skill.getDirectory());
+                    data.put("skill_content", content);
+                    return new ToolOutput(true, data, null);
+                });
     }
 
     private Skill findSkill(String name) {
-        if (name == null || name.isBlank()) return null;
+        if (name == null || name.isBlank()) {
+            throw new IllegalStateException("findSkill() returned no value");
+        }
         String stripped = stripVersion(name);
         return getSkills.get().stream()
                 .filter(skill -> {

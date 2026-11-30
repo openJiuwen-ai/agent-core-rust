@@ -15,6 +15,7 @@ import org.slf4j.LoggerFactory;
 
 import java.util.Iterator;
 import java.util.Map;
+import com.fasterxml.jackson.core.JsonProcessingException;
 
 /**
  * A2A remote client backed by the native Rust a2a client (via {@link JniA2aClient}).
@@ -60,12 +61,12 @@ public class A2ARemoteClient implements RemoteClient {
             this.card = resolveDiscoveryCard(discoveryRequest);
             return;
         }
-        com.openjiuwen.core.singleagent.schema.AgentCard card = resolveCard(config, null);
-        if (card == null) {
+        com.openjiuwen.core.singleagent.schema.AgentCard resolvedCard = resolveCard(config, null);
+        if (resolvedCard == null) {
             throw new IllegalArgumentException("card is not openjiuwen agent card");
         }
         this.endpoint = config != null ? config.getUrl() : null;
-        Map<String, Object> a2aCardMap = convertToA2aCardMap(card, endpoint);
+        Map<String, Object> a2aCardMap = convertToA2aCardMap(resolvedCard, endpoint);
         if (a2aCardMap.isEmpty()) {
             throw new IllegalArgumentException("failed to convert openjiuwen agent card to a2a agent card");
         }
@@ -97,11 +98,7 @@ public class A2ARemoteClient implements RemoteClient {
     public void stop() {
         JniA2aClient client = activeJniClient;
         if (client != null) {
-            try {
-                client.destroy();
-            } catch (Throwable t) {
-                LOG.debug("A2ARemoteClient.stop: native destroy ignored: {}", t.toString());
-            }
+            client.destroy();
             activeJniClient = null;
         }
     }
@@ -137,11 +134,7 @@ public class A2ARemoteClient implements RemoteClient {
         try {
             return jniClient.cancelTask(taskId, timeoutSec);
         } finally {
-            try {
-                jniClient.destroy();
-            } catch (Throwable t) {
-                LOG.debug("A2ARemoteClient.cancelTask: native destroy ignored: {}", t.toString());
-            }
+            jniClient.destroy();
         }
     }
 
@@ -187,16 +180,19 @@ public class A2ARemoteClient implements RemoteClient {
             return explicitCard;
         }
         Object candidate = config != null && config.getKwargs() != null ? config.getKwargs().get("card") : null;
-        return candidate instanceof com.openjiuwen.core.singleagent.schema.AgentCard agentCard ? agentCard : null;
+        if (!(candidate instanceof com.openjiuwen.core.singleagent.schema.AgentCard agentCard)) {
+            throw new IllegalStateException("resolveCard() returned no value");
+        }
+        return agentCard;
     }
 
     private static DiscoveryRequest resolveDiscoveryRequest(RemoteClientConfig config) {
         if (config == null || config.getKwargs() == null) {
-            return null;
+            throw new IllegalStateException("resolveDiscoveryRequest() returned no value");
         }
         Object resolverCandidate = config.getKwargs().get("agentCardResolver");
         if (!(resolverCandidate instanceof AgentCardResolver resolver)) {
-            return null;
+            throw new IllegalStateException("resolveDiscoveryRequest() returned no value");
         }
         String agentName = config.getId();
         Object explicitName = config.getKwargs().get("agentName");
@@ -235,7 +231,7 @@ public class A2ARemoteClient implements RemoteClient {
         String cardJson;
         try {
             cardJson = MAPPER.writeValueAsString(card);
-        } catch (Exception e) {
+        } catch (JsonProcessingException e) {
             LOG.warn("A2ARemoteClient: serialize openjiuwen agent card failed: {}", e.toString());
             return new java.util.LinkedHashMap<>();
         }

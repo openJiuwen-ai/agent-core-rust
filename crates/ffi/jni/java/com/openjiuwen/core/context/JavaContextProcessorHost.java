@@ -15,6 +15,7 @@ import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import com.fasterxml.jackson.core.JsonProcessingException;
 
 /**
  * Calls a Java {@link ContextProcessor} from the Rust context pipeline.
@@ -36,7 +37,7 @@ public final class JavaContextProcessorHost {
         }
         try {
             return MAPPER.readValue(configJson, Map.class);
-        } catch (Exception error) {
+        } catch (JsonProcessingException error) {
             return configJson;
         }
     }
@@ -110,7 +111,7 @@ public final class JavaContextProcessorHost {
         }
         try {
             return MAPPER.writeValueAsString(payload);
-        } catch (Exception error) {
+        } catch (JsonProcessingException error) {
             throw new IllegalStateException("序列化 ContextProcessor 结果失败", error);
         }
     }
@@ -132,7 +133,7 @@ public final class JavaContextProcessorHost {
             window.setSystemMessages(messagesFromNode(root.get("system_messages")));
             window.setContextMessages(messagesFromNode(root.get("context_messages")));
             return window;
-        } catch (Exception error) {
+        } catch (JsonProcessingException error) {
             throw new IllegalStateException("解析上下文窗口失败: " + error.getMessage(), error);
         }
     }
@@ -143,12 +144,12 @@ public final class JavaContextProcessorHost {
         }
         try {
             return messagesFromNode(MAPPER.readTree(json));
-        } catch (Exception error) {
+        } catch (JsonProcessingException error) {
             throw new IllegalStateException("解析上下文消息失败: " + error.getMessage(), error);
         }
     }
 
-    private static List<BaseMessage> messagesFromNode(JsonNode root) throws Exception {
+    private static List<BaseMessage> messagesFromNode(JsonNode root) throws JsonProcessingException {
         List<BaseMessage> messages = new ArrayList<>();
         if (root == null || !root.isArray()) {
             return messages;

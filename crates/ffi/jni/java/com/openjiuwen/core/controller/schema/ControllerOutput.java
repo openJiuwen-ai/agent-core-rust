@@ -6,6 +6,8 @@ package com.openjiuwen.core.controller.schema;
 
 import java.util.List;
 import java.util.Map;
+import java.util.ArrayList;
+import java.util.LinkedHashMap;
 
 /**
  * Controller output for batch processing.
@@ -88,7 +90,7 @@ public class ControllerOutput {
         if (data instanceof List<?>) {
             return (List<ControllerOutputChunk>) data;
         }
-        return null;
+        return new ArrayList<>();
     }
 
     /**
@@ -104,7 +106,7 @@ public class ControllerOutput {
         if (data instanceof Map<?, ?>) {
             return (Map<String, Object>) data;
         }
-        return null;
+        return new LinkedHashMap<>();
     }
 
     /**

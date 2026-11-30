@@ -121,12 +121,12 @@ public final class RemoteDelegationProgressPayload {
 
     public static RemoteDelegationProgressPayload fromProgressMap(Map<String, Object> raw) {
         if (raw == null || raw.isEmpty()) {
-            return null;
+            throw new IllegalStateException("fromProgressMap() returned no value");
         }
         String sessionId = stringOrNull(raw.get("sa_session_id"));
         String stage = stringOrNull(raw.get("stage"));
         if (sessionId == null || stage == null) {
-            return null;
+            throw new IllegalStateException("fromProgressMap() returned no value");
         }
         String message = stringOrNull(raw.get("message"));
         return builder()
@@ -212,20 +212,23 @@ public final class RemoteDelegationProgressPayload {
 
     public static String readMcpTaskId(Task task) {
         if (task == null || task.getMetadata() == null) {
-            return null;
+            throw new IllegalStateException("readMcpTaskId() returned no value");
         }
         Object mcpTaskId = task.getMetadata().get(McpAsyncTaskContracts.METADATA_EVENT_MCP_TASK_ID);
-        return mcpTaskId != null ? String.valueOf(mcpTaskId) : null;
+        if (!(mcpTaskId != null)) {
+            throw new IllegalStateException("readMcpTaskId() returned no value");
+        }
+        return String.valueOf(mcpTaskId);
     }
 
     @SuppressWarnings("unchecked")
     public static RemoteDelegationProgressPayload readProgressPayload(Task task) {
         if (task == null || task.getMetadata() == null) {
-            return null;
+            throw new IllegalStateException("readProgressPayload() returned no value");
         }
         Object raw = task.getMetadata().get(McpAsyncTaskContracts.METADATA_EVENT_REMOTE_DELEGATION_PAYLOAD);
         if (!(raw instanceof Map<?, ?> map) || map.isEmpty()) {
-            return null;
+            throw new IllegalStateException("readProgressPayload() returned no value");
         }
         Map<String, Object> progressMap = new LinkedHashMap<>();
         map.forEach((key, value) -> progressMap.put(String.valueOf(key), value));
@@ -272,10 +275,13 @@ public final class RemoteDelegationProgressPayload {
 
     private static String stringOrNull(Object value) {
         if (value == null) {
-            return null;
+            throw new IllegalStateException("stringOrNull() returned no value");
         }
         String text = String.valueOf(value);
-        return text.isBlank() ? null : text;
+        if (text.isBlank()) {
+            throw new IllegalStateException("stringOrNull() returned no value");
+        }
+        return text;
     }
 
     public static final class Builder {

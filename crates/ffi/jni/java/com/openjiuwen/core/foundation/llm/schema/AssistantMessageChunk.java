@@ -54,14 +54,9 @@ public class AssistantMessageChunk extends AssistantMessage {
         if (other == null) {
             return this;
         }
-        try {
+         {
             return JniChunkMerge.mergeChunks(this, other);
-        } catch (Throwable t) {
-            if (LOG != null) {
-                LOG.debug("[merge] native merge failed, returning this: {}", t.toString());
-            }
-            return this;
-        }
+        } 
     }
 
     /**

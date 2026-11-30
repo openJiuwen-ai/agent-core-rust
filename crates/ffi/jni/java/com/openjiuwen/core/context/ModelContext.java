@@ -44,7 +44,7 @@ public abstract class ModelContext {
      * Get all messages (with history).
      */
     public List<BaseMessage> getMessages() {
-        return getMessages((Integer) null, true);
+        return getMessages(null, true);
     }
 
     /**
@@ -155,8 +155,8 @@ public abstract class ModelContext {
         return getContextWindow(
                 null,
                 null,
-                (Integer) null,
-                (Integer) null,
+                null,
+                null,
                 Map.of());
     }
 
@@ -186,7 +186,7 @@ public abstract class ModelContext {
      * Return the sys operation associated with this context, if any.
      */
     public SysOperation sysOperation() {
-        return null;
+        throw new IllegalStateException("sysOperation() returned no value");
     }
 
     /**

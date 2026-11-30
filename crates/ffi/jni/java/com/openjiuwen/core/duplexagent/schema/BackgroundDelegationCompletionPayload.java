@@ -90,14 +90,14 @@ public final class BackgroundDelegationCompletionPayload {
     @SuppressWarnings("unchecked")
     public static BackgroundDelegationCompletionPayload fromMap(Object raw) {
         if (!(raw instanceof Map<?, ?> rawMap)) {
-            return null;
+            throw new IllegalStateException("fromMap() returned no value");
         }
         Map<String, Object> map = new LinkedHashMap<>();
         rawMap.forEach((key, value) -> map.put(String.valueOf(key), value));
         String callId = stringOrNull(map.get("call_id"));
         String toolName = stringOrNull(map.get("tool_name"));
         if (callId == null || toolName == null) {
-            return null;
+            throw new IllegalStateException("fromMap() returned no value");
         }
         return builder()
                 .callId(callId)
@@ -224,10 +224,13 @@ public final class BackgroundDelegationCompletionPayload {
 
     private static String stringOrNull(Object value) {
         if (value == null) {
-            return null;
+            throw new IllegalStateException("stringOrNull() returned no value");
         }
         String text = String.valueOf(value);
-        return text.isBlank() ? null : text;
+        if (text.isBlank()) {
+            throw new IllegalStateException("stringOrNull() returned no value");
+        }
+        return text;
     }
 
     private static boolean booleanValue(Object value) {

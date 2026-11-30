@@ -2,7 +2,9 @@ package com.openjiuwen.jni;
 
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
-
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
+import com.fasterxml.jackson.core.JsonProcessingException;
 /**
  * JNI bridge for the Rust duplex turn runtime (P5).
  *
@@ -18,7 +20,7 @@ import com.fasterxml.jackson.databind.ObjectMapper;
  * A new foreground turn supersedes the current one.
  */
 public final class JniDuplexTurnRuntime {
-
+    private static final Logger LOG = LoggerFactory.getLogger(JniDuplexTurnRuntime.class);
     static {
         NativeLibLoader.load();
     }
@@ -27,8 +29,11 @@ public final class JniDuplexTurnRuntime {
 
     private static final java.util.concurrent.ExecutorService DISPATCH =
             java.util.concurrent.Executors.newSingleThreadExecutor(runnable -> {
-                Thread thread = new Thread(runnable, "duplex-turn-events");
+                Thread thread = java.util.concurrent.Executors.defaultThreadFactory().newThread(runnable);
                 thread.setDaemon(true);
+                thread.setUncaughtExceptionHandler((failedThread, failure) ->
+                        com.openjiuwen.core.common.logging.Loggers.AGENT.error(
+                                "uncaught exception in " + failedThread.getName() + ": " + failure));
                 return thread;
             });
 
@@ -114,11 +119,9 @@ public final class JniDuplexTurnRuntime {
             if (current == null) {
                 return;
             }
-            try {
+             {
                 current.onEvent(eventJson);
-            } catch (Throwable t) {
-                System.err.println("[JniDuplexTurnRuntime] listener failed: " + t);
-            }
+            } 
         });
     }
 
@@ -130,7 +133,7 @@ public final class JniDuplexTurnRuntime {
                 throw new IllegalStateException("empty duplex-turn response");
             }
             return root;
-        } catch (Exception error) {
+        } catch (JsonProcessingException error) {
             throw new IllegalStateException("invalid duplex-turn response: " + json, error);
         }
     }

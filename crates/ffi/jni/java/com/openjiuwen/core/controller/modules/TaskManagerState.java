@@ -31,11 +31,7 @@ public class TaskManagerState {
      * Auto-generated for codecheck compliance.
      */
     public TaskManagerState() {
-        this.tasks = new HashMap<>();
-        this.priorityIndex = new HashMap<>();
-        this.parentToChildren = new HashMap<>();
-        this.childrenToParent = new HashMap<>();
-        this.rootTasks = new HashSet<>();
+        this(new HashMap<>(), new HashMap<>(), new HashMap<>(), new HashMap<>(), new HashSet<>());
     }
 
     /**

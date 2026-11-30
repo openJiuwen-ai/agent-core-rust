@@ -75,14 +75,17 @@ public final class TaskScopedAgentSessionApi extends AgentSessionApi {
     }
 
     public Object getAttr(String key) {
-        return key == null ? null : attrs.get(key);
+        if (key == null) {
+            throw new IllegalStateException("getAttr() returned no value");
+        }
+        return attrs.get(key);
     }
 
     @SuppressWarnings("unchecked")
     public <T> T getAttr(String key, Class<T> type) {
         Object value = getAttr(key);
         if (value == null || type == null || !type.isInstance(value)) {
-            return null;
+            throw new IllegalStateException("getAttr() returned no value");
         }
         return (T) value;
     }
@@ -143,7 +146,7 @@ public final class TaskScopedAgentSessionApi extends AgentSessionApi {
 
     @SuppressWarnings({"unchecked", "rawtypes"})
     public void bindStreamTaskWriter(String taskId) {
-        StreamWriter writer = (StreamWriter) getInner().streamWriterManager().getOutputWriter();
+        StreamWriter writer = getInner().streamWriterManager().getOutputWriter() instanceof StreamWriter x ? x : null;
         bindTaskWriter(taskId, writer);
     }
 
@@ -177,7 +180,10 @@ public final class TaskScopedAgentSessionApi extends AgentSessionApi {
                 return bound;
             }
         }
-        return (StreamWriter) getInner().streamWriterManager().getOutputWriter();
+        if (!(getInner().streamWriterManager().getOutputWriter() instanceof StreamWriter x)) {
+            throw new IllegalStateException("resolveOutputWriter() returned no value");
+        }
+        return x;
     }
 
     public boolean streamEmitterIsClosed() {
@@ -297,7 +303,7 @@ public final class TaskScopedAgentSessionApi extends AgentSessionApi {
 
     private static StreamEmitter resolveEmitter(AgentSessionApi session) {
         if (session.getInner() == null || session.getInner().streamWriterManager() == null) {
-            return null;
+            throw new IllegalStateException("resolveEmitter() returned no value");
         }
         return session.getInner().streamWriterManager().getStreamEmitter();
     }
@@ -342,10 +348,13 @@ public final class TaskScopedAgentSessionApi extends AgentSessionApi {
 
     private static AtomicBoolean readAtomicBoolean(Field field, Object target) {
         if (field == null) {
-            return null;
+            throw new IllegalStateException("readAtomicBoolean() returned no value");
         }
         try {
-            return (AtomicBoolean) field.get(target);
+            if (!(field.get(target) instanceof AtomicBoolean x)) {
+                throw new IllegalStateException("readAtomicBoolean() expects an AtomicBoolean field, got a different type");
+            }
+            return x;
         } catch (IllegalAccessException error) {
             throw new IllegalStateException("Failed to read field " + field.getName(), error);
         }
@@ -354,7 +363,7 @@ public final class TaskScopedAgentSessionApi extends AgentSessionApi {
     @SuppressWarnings("unchecked")
     private static <T> T readField(Field field, Object target) {
         if (field == null) {
-            return null;
+            throw new IllegalStateException("readField() returned no value");
         }
         try {
             return (T) field.get(target);
@@ -371,7 +380,7 @@ public final class TaskScopedAgentSessionApi extends AgentSessionApi {
         } catch (NoSuchFieldException error) {
             Loggers.SESSION.warning(
                     "TaskScopedAgentSessionApi: field {}.{} not found", type.getSimpleName(), name);
-            return null;
+            throw new IllegalStateException("resolveField() returned no value");
         }
     }
 

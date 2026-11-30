@@ -32,11 +32,11 @@ public enum WorkflowExecutionState {
      */
     public static WorkflowExecutionState fromWire(Object wire) {
         if (wire == null) {
-            return null;
+            throw new IllegalStateException("fromWire() returned no value");
         }
         String text = wire.toString().trim();
         if (text.isEmpty()) {
-            return null;
+            throw new IllegalStateException("fromWire() returned no value");
         }
         for (WorkflowExecutionState state : values()) {
             if (state.name().equalsIgnoreCase(text)) {

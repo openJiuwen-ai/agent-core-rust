@@ -1,5 +1,7 @@
 package com.openjiuwen.core.multiagent;
 
+import java.util.Locale;
+
 /**
  * Agent runtime selected for a hierarchical team.
  *
@@ -15,12 +17,12 @@ public enum AgentRuntime {
     /** Parse the wire spelling ({@code react}/{@code duplex}); case-insensitive. */
     public static AgentRuntime fromWire(String value) {
         if (value == null) {
-            return null;
+            throw new IllegalStateException("fromWire() returned no value");
         }
         try {
-            return valueOf(value.trim().toUpperCase());
+            return valueOf(value.trim().toUpperCase(Locale.ROOT));
         } catch (IllegalArgumentException error) {
-            return null;
+            throw new IllegalStateException("valueOf() returned no value");
         }
     }
 }

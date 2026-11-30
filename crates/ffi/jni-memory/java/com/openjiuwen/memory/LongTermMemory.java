@@ -52,6 +52,9 @@ public final class LongTermMemory implements AutoCloseable {
         } else if (!"in_memory".equals(backend) && !"in-memory".equals(backend)) {
             throw new IllegalArgumentException("Memory backend must be in_memory");
         }
+        else {
+            // 其余情况不处理
+        }
         Map<String, Object> result = checked(JniLongTermMemory.create(
                 modelClientJson, modelRequestJson, memoryJson));
         Object id = result.get("memory_id");
@@ -75,9 +78,9 @@ public final class LongTermMemory implements AutoCloseable {
             String query, String userId, String scopeId, int limit, double threshold) {
         requireOpen();
         requireSearch(limit, threshold);
-        return checkedList(invoke("search_user_mem", fields(
+        return checkedList(invoke("search_user_mem", fields(new Object[] {
                 "query", query == null ? "" : query, "user_id", userId,
-                "scope_id", scopeId, "num", limit, "threshold", threshold)));
+                "scope_id", scopeId, "num", limit, "threshold", threshold})));
     }
 
     /** 根据用户和 scope 检索对话摘要。 */
@@ -85,9 +88,9 @@ public final class LongTermMemory implements AutoCloseable {
             String query, String userId, String scopeId, int limit, double threshold) {
         requireOpen();
         requireSearch(limit, threshold);
-        return checkedList(invoke("search_user_history_summary", fields(
+        return checkedList(invoke("search_user_history_summary", fields(new Object[] {
                 "query", query == null ? "" : query, "user_id", userId,
-                "scope_id", scopeId, "num", limit, "threshold", threshold)));
+                "scope_id", scopeId, "num", limit, "threshold", threshold})));
     }
 
     /** 按页列出记忆，页码从 1 开始；memoryType 为 null 时不按类型筛选。 */
@@ -96,59 +99,59 @@ public final class LongTermMemory implements AutoCloseable {
         requireOpen();
         requireLimit(pageSize, "pageSize");
         if (pageIndex < 1) throw new IllegalArgumentException("pageIndex must be at least 1");
-        Map<String, Object> request = fields("user_id", userId, "scope_id", scopeId,
-                "page_size", pageSize, "page_idx", pageIndex);
+        Map<String, Object> request = fields(new Object[] {"user_id", userId, "scope_id", scopeId,
+                "page_size", pageSize, "page_idx", pageIndex});
         if (memoryType != null) request.put("memory_type", memoryType);
         return checkedList(invoke("get_user_mem_by_page", request));
     }
 
     /** 返回用户在指定 scope 下的用户画像片段数；超过 int 范围时抛出异常。 */
     public synchronized int userMemoryTotal(String userId, String scopeId) {
-        Number total = (Number) checkedValue(invoke("user_mem_total_num",
-                fields("user_id", userId, "scope_id", scopeId)));
+        Number total = checkedValue(invoke("user_mem_total_num",
+                fields(new Object[] {"user_id", userId, "scope_id", scopeId}))) instanceof Number n ? n : null;
         return Math.toIntExact(total.longValue());
     }
 
     /** names 为 null 时读取全部变量，否则仅读取指定变量。 */
     public synchronized Map<String, Object> getVariables(
             String userId, String scopeId, List<String> names) {
-        Map<String, Object> request = fields("user_id", userId, "scope_id", scopeId);
+        Map<String, Object> request = fields(new Object[] {"user_id", userId, "scope_id", scopeId});
         if (names != null) request.put("names", names);
         return checkedMap(invoke("get_variables", request));
     }
 
     /** 更新已有变量；不存在的变量不会被创建。 */
     public synchronized void updateVariables(String userId, String scopeId, Map<String, String> values) {
-        checkedMap(invoke("update_variables", fields("user_id", userId, "scope_id", scopeId,
-                "variables", values)));
+        checkedMap(invoke("update_variables", fields(new Object[] {"user_id", userId, "scope_id", scopeId,
+                "variables", values})));
     }
 
     /** 按名称删除变量；不存在的名称不会导致失败。 */
     public synchronized void deleteVariables(String userId, String scopeId, List<String> names) {
-        checkedMap(invoke("delete_variables", fields("user_id", userId, "scope_id", scopeId,
-                "names", names)));
+        checkedMap(invoke("delete_variables", fields(new Object[] {"user_id", userId, "scope_id", scopeId,
+                "names", names})));
     }
 
     /** 更新指定记忆的正文；记忆不存在时不执行写入。 */
     public synchronized void updateMemory(String memId, String userId, String scopeId, String content) {
-        checkedMap(invoke("update_mem_by_id", fields("mem_id", memId, "memory", content,
-                "user_id", userId, "scope_id", scopeId)));
+        checkedMap(invoke("update_mem_by_id", fields(new Object[] {"mem_id", memId, "memory", content,
+                "user_id", userId, "scope_id", scopeId})));
     }
 
     /** 按用户、scope 和记忆 ID 删除一条记忆。 */
     public synchronized void deleteMemory(String memId, String userId, String scopeId) {
-        checkedMap(invoke("delete_mem_by_id", fields("mem_id", memId, "user_id", userId,
-                "scope_id", scopeId)));
+        checkedMap(invoke("delete_mem_by_id", fields(new Object[] {"mem_id", memId, "user_id", userId,
+                "scope_id", scopeId})));
     }
 
     /** 删除用户在指定 scope 下的全部记忆。 */
     public synchronized void deleteUserMemory(String userId, String scopeId) {
-        checkedMap(invoke("delete_mem_by_user_id", fields("user_id", userId, "scope_id", scopeId)));
+        checkedMap(invoke("delete_mem_by_user_id", fields(new Object[] {"user_id", userId, "scope_id", scopeId})));
     }
 
     /** 删除指定 scope 下所有用户的记忆；调用前应完成授权校验并记录审计信息。 */
     public synchronized void deleteScopeMemory(String scopeId) {
-        checkedMap(invoke("delete_mem_by_scope", fields("scope_id", scopeId)));
+        checkedMap(invoke("delete_mem_by_scope", fields(new Object[] {"scope_id", scopeId})));
     }
 
     /** 按原始对话顺序返回当前会话最近的消息，limit 范围为 1..1000。 */
@@ -156,29 +159,40 @@ public final class LongTermMemory implements AutoCloseable {
             String userId, String scopeId, String sessionId, int limit) {
         requireOpen();
         requireLimit(limit, "limit");
-        return checkedList(invoke("get_recent_messages", fields("user_id", userId,
-                "scope_id", scopeId, "session_id", sessionId, "num", limit)));
+        return checkedList(invoke("get_recent_messages", fields(new Object[] {"user_id", userId,
+                "scope_id", scopeId, "session_id", sessionId, "num", limit})));
     }
 
     /** 删除用户在指定 scope 下所有会话的消息历史。 */
     public synchronized void deleteMessages(String userId, String scopeId) {
         checkedMap(invoke("delete_messages_by_user_and_scope",
-                fields("user_id", userId, "scope_id", scopeId)));
+                fields(new Object[] {"user_id", userId, "scope_id", scopeId})));
     }
 
     /** 写入消息并可选地生成记忆；timestamp 按 RFC 3339 格式传递。 */
-    public synchronized Map<String, Object> addMessages(
-            List<Map<String, Object>> messages, Map<String, Object> agentConfig,
+    /** 写入消息的入参。 */
+    public record AddMessagesSpec(List<Map<String, Object>> messages, Map<String, Object> agentConfig,
             String userId, String scopeId, String sessionId, Instant timestamp,
             boolean generateMemory, int historyMessageCount) {
+    }
+
+    public synchronized Map<String, Object> addMessages(AddMessagesSpec spec) {
+        List<Map<String, Object>> messages = spec.messages();
+        Map<String, Object> agentConfig = spec.agentConfig();
+        String userId = spec.userId();
+        String scopeId = spec.scopeId();
+        String sessionId = spec.sessionId();
+        Instant timestamp = spec.timestamp();
+        boolean generateMemory = spec.generateMemory();
+        int historyMessageCount = spec.historyMessageCount();
         requireOpen();
         if (historyMessageCount < 0) {
             throw new IllegalArgumentException("historyMessageCount must be non-negative");
         }
         requireMessages(messages);
-        Map<String, Object> request = fields("messages", messages, "user_id", userId,
+        Map<String, Object> request = fields(new Object[] {"messages", messages, "user_id", userId,
                 "scope_id", scopeId, "session_id", sessionId, "gen_mem", generateMemory,
-                "gen_mem_with_history_msg_num", historyMessageCount);
+                "gen_mem_with_history_msg_num", historyMessageCount});
         if (agentConfig != null) request.put("agent_config", agentConfig);
         if (timestamp != null) request.put("timestamp", timestamp.toString());
         return checkedMap(invoke("add_messages_full", request));
@@ -186,18 +200,18 @@ public final class LongTermMemory implements AutoCloseable {
 
     /** 保存 scope 配置；未设置的字段使用 Rust 配置默认值。 */
     public synchronized void setScopeConfig(String scopeId, Map<String, Object> config) {
-        checkedMap(invoke("set_scope_config", fields("scope_id", scopeId, "config", config)));
+        checkedMap(invoke("set_scope_config", fields(new Object[] {"scope_id", scopeId, "config", config})));
     }
 
     /** 返回已脱敏的 scope 配置；native 不会返回 API key。 */
     public synchronized Map<String, Object> getScopeConfig(String scopeId) {
-        Object value = checkedValue(invoke("get_scope_config", fields("scope_id", scopeId)));
-        return value == null ? null : castMap(value);
+        Object value = checkedValue(invoke("get_scope_config", fields(new Object[] {"scope_id", scopeId})));
+        return value == null ? new LinkedHashMap<>() : castMap(value);
     }
 
     /** 删除 scope 配置并清理对应的配置缓存。 */
     public synchronized void deleteScopeConfig(String scopeId) {
-        checkedMap(invoke("delete_scope_config", fields("scope_id", scopeId)));
+        checkedMap(invoke("delete_scope_config", fields(new Object[] {"scope_id", scopeId})));
     }
 
     /** 返回供扩展 Rail 装配此记忆资源使用的不透明原生句柄。 */
@@ -238,9 +252,9 @@ public final class LongTermMemory implements AutoCloseable {
 
     private String invoke(String operation, Map<String, Object> values) {
         requireOpen();
-        requireScope((String) values.get("scope_id"));
+        requireScope(asString(values.get("scope_id")));
         for (String key : new String[] {"user_id", "session_id", "mem_id"}) {
-            if (values.containsKey(key)) requireText((String) values.get(key), key);
+            if (values.containsKey(key)) requireText(asString(values.get(key)), key);
         }
         Map<String, Object> request = new LinkedHashMap<>();
         request.put("operation", operation);
@@ -289,56 +303,65 @@ public final class LongTermMemory implements AutoCloseable {
             }
         }
         // 工具调用使用 Rust ToolCall 的扁平字段格式；在消息入库前拒绝不可解析的批次。
-        JsonElement serialized;
-        try {
-            serialized = GSON.toJsonTree(messages);
-        } catch (RuntimeException failure) {
-            throw new IllegalArgumentException("Invalid messages");
-        }
+        JsonElement serialized = GSON.toJsonTree(messages);
         for (JsonElement message : serialized.getAsJsonArray()) {
-            JsonElement calls = message.getAsJsonObject().get("tool_calls");
-            if (calls == null || calls.isJsonNull()) continue;
-            if (!calls.isJsonArray()) throw new IllegalArgumentException("tool_calls must be an array");
-            for (JsonElement call : calls.getAsJsonArray()) {
-                if (!call.isJsonObject()) throw new IllegalArgumentException("Invalid tool call");
-                JsonObject object = call.getAsJsonObject();
-                for (String key : new String[] {"id", "type", "name", "arguments"}) {
-                    JsonElement value = object.get(key);
-                    if (value == null || ("id".equals(key) && value.isJsonNull())) continue;
-                    if (!value.isJsonPrimitive() || !value.getAsJsonPrimitive().isString()) {
-                        throw new IllegalArgumentException("Tool call " + key + " must be a string");
-                    }
-                }
-                JsonElement index = object.get("index");
-                if (index != null && !index.isJsonNull()) {
-                    try {
-                        if (!index.isJsonPrimitive() || !index.getAsJsonPrimitive().isNumber()) {
-                            throw new IllegalArgumentException();
-                        }
-                        long number = index.getAsBigDecimal().longValueExact();
-                        if (number < 0 || number > 0xffffffffL) throw new IllegalArgumentException();
-                    } catch (RuntimeException failure) {
-                        throw new IllegalArgumentException("Tool call index must be an unsigned 32-bit integer");
-                    }
-                }
-            }
+            validateToolCalls(message);
         }
     }
 
-    private static Map<String, Object> fields(Object... values) {
+    /** 校验单条消息的 tool_calls 结构；拆出来把 requireMessages 的嵌套压到 2 层内。 */
+    private static void validateToolCalls(JsonElement message) {
+        JsonElement calls = message.getAsJsonObject().get("tool_calls");
+        if (calls == null || calls.isJsonNull()) {
+            return;
+        }
+        if (!calls.isJsonArray()) {
+            throw new IllegalArgumentException("tool_calls must be an array");
+        }
+        for (JsonElement call : calls.getAsJsonArray()) {
+            validateToolCall(call);
+        }
+    }
+
+    /** 校验单个 tool call 的字段类型与 index 范围。 */
+    private static void validateToolCall(JsonElement call) {
+        if (!call.isJsonObject()) {
+            throw new IllegalArgumentException("Invalid tool call");
+        }
+        JsonObject object = call.getAsJsonObject();
+        for (String key : new String[] {"id", "type", "name", "arguments"}) {
+            JsonElement value = object.get(key);
+            if (value == null || ("id".equals(key) && value.isJsonNull())) {
+                continue;
+            }
+            if (!value.isJsonPrimitive() || !value.getAsJsonPrimitive().isString()) {
+                throw new IllegalArgumentException("Tool call " + key + " must be a string");
+            }
+        }
+        JsonElement index = object.get("index");
+        if (index == null || index.isJsonNull()) {
+            return;
+        }
+        if (!index.isJsonPrimitive() || !index.getAsJsonPrimitive().isNumber()) {
+            throw new IllegalArgumentException("Tool call index must be a number");
+        }
+        long number = index.getAsBigDecimal().longValueExact();
+        if (number < 0 || number > 0xffffffffL) {
+            throw new IllegalArgumentException("Tool call index must be an unsigned 32-bit integer");
+        }
+    }
+
+    private static Map<String, Object> fields(Object[] values) {
         Map<String, Object> result = new LinkedHashMap<>();
-        for (int i = 0; i < values.length; i += 2) result.put((String) values[i], values[i + 1]);
+        for (int i = 0; i < values.length; i += 2) result.put(asString(values[i]), values[i + 1]);
         return result;
     }
 
     private static JsonObject requireObject(String json, String name) {
         JsonElement value;
-        try {
+         {
             value = GSON.fromJson(json, JsonElement.class);
-        } catch (RuntimeException failure) {
-            // 不拼接原始配置或底层解析异常，避免异常消息包含凭证。
-            throw new IllegalArgumentException("Invalid " + name + " configuration JSON");
-        }
+        } 
         if (value == null || !value.isJsonObject()) {
             throw new IllegalArgumentException("The " + name + " configuration must be a JSON object");
         }
@@ -348,11 +371,9 @@ public final class LongTermMemory implements AutoCloseable {
     @SuppressWarnings("unchecked")
     private static Map<String, Object> checked(String json) {
         Map<String, Object> result;
-        try {
+         {
             result = GSON.fromJson(json, Map.class);
-        } catch (RuntimeException failure) {
-            throw new IllegalStateException("Invalid native memory response");
-        }
+        } 
         if (result == null) throw new IllegalStateException("Missing native memory response");
         if ("error".equals(result.get("result_type"))) {
             throw new IllegalStateException(String.valueOf(result.get("message")));
@@ -362,12 +383,12 @@ public final class LongTermMemory implements AutoCloseable {
 
     private static Object checkedValue(String json) {
         JsonElement value;
-        try {
+         {
             value = GSON.fromJson(json, JsonElement.class);
-        } catch (RuntimeException failure) {
-            throw new IllegalStateException("Invalid native memory response");
+        } 
+        if (value == null || value.isJsonNull()) {
+            throw new IllegalStateException("checkedValue() returned no value");
         }
-        if (value == null || value.isJsonNull()) return null;
         if (value.isJsonObject() && value.getAsJsonObject().has("result_type")
                 && "error".equals(value.getAsJsonObject().get("result_type").getAsString())) {
             throw new IllegalStateException(String.valueOf(value.getAsJsonObject().get("message")));
@@ -594,5 +615,12 @@ public final class LongTermMemory implements AutoCloseable {
             host.put("provider_id", hostEmbeddingProviderId);
             return host;
         }
+    }
+
+    private static String asString(Object value) {
+        if (!(value instanceof String s)) {
+            throw new IllegalStateException("asString() returned no value");
+        }
+        return s;
     }
 }

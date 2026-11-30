@@ -32,11 +32,20 @@ public class BaseError extends RuntimeException {
     private final String templateMessage;
     private final String message;
 
-    /** Whether this error is recoverable (can be retried). */
-    private final boolean recoverable;
+    /**
+     * Whether this error is recoverable (can be retried).
+     * <p>Lazily derived from {@link #defaultRecoverable()} on first access: the
+     * constructor must not call an overridable method (G.OBJ.02), and the
+     * subclass override is only meaningful once the subclass is constructed.
+     */
+    private Boolean recoverable;
 
-    /** Whether this error is fatal (must abort execution). */
-    private final boolean fatal;
+    /**
+     * Whether this error is fatal (must abort execution).
+     * <p>Lazily derived from {@link #defaultFatal()} on first access, same reason
+     * as {@link #recoverable}.
+     */
+    private Boolean fatal;
 
     /**
      * Construct a new BaseError.
@@ -56,8 +65,6 @@ public class BaseError extends RuntimeException {
         this.details = details;
         this.templateMessage = renderMessage(status, params);
         this.message = msg != null ? msg : this.templateMessage;
-        this.recoverable = defaultRecoverable();
-        this.fatal = defaultFatal();
     }
 
     /**
@@ -109,11 +116,8 @@ public class BaseError extends RuntimeException {
         if (params == null || params.isEmpty()) {
             return template;
         }
-        try {
-            return formatTemplate(template, params);
-        } catch (Exception e) {
-            return template;
-        }
+        // formatTemplate 只做字符串拼接与 Map 查表，不会抛异常，无需再包一层兜底。
+        return formatTemplate(template, params);
     }
 
     /**
@@ -132,27 +136,31 @@ public class BaseError extends RuntimeException {
         int i = 0;
         while (i < template.length()) {
             char c = template.charAt(i);
-            if (c == '{') {
-                int end = template.indexOf('}', i + 1);
-                if (end > i) {
-                    String key = template.substring(i + 1, end);
-                    if (params.containsKey(key)) {
-                        Object val = params.get(key);
-                        sb.append(val != null ? val.toString() : "null");
-                    } else {
-                        sb.append("<missing:").append(key).append('>');
-                    }
-                    i = end + 1;
-                } else {
-                    sb.append(c);
-                    i++;
-                }
-            } else {
+            if (c != '{') {
                 sb.append(c);
                 i++;
+                continue;
             }
+            int end = template.indexOf('}', i + 1);
+            if (end <= i) {
+                sb.append(c);
+                i++;
+                continue;
+            }
+            appendParam(sb, template.substring(i + 1, end), params);
+            i = end + 1;
         }
         return sb.toString();
+    }
+
+    /** 追加单个占位符的取值；缺参时写 {@code <missing:key>}。 */
+    private static void appendParam(StringBuilder sb, String key, Map<String, Object> params) {
+        if (!params.containsKey(key)) {
+            sb.append("<missing:").append(key).append('>');
+            return;
+        }
+        Object val = params.get(key);
+        sb.append(val != null ? val.toString() : "null");
     }
 
     // ======================== Structured output ========================
@@ -186,7 +194,6 @@ public class BaseError extends RuntimeException {
         }
     }
 
-    // ======================== Accessors ========================
 
     /**
      * Auto-generated for codecheck compliance.
@@ -235,6 +242,9 @@ public class BaseError extends RuntimeException {
      * Auto-generated for codecheck compliance.
      */
     public boolean isRecoverable() {
+        if (recoverable == null) {
+            recoverable = defaultRecoverable();
+        }
         return recoverable;
     }
 
@@ -242,6 +252,9 @@ public class BaseError extends RuntimeException {
      * Auto-generated for codecheck compliance.
      */
     public boolean isFatal() {
+        if (fatal == null) {
+            fatal = defaultFatal();
+        }
         return fatal;
     }
 

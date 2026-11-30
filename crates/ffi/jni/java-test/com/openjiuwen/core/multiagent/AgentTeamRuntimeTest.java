@@ -4,7 +4,6 @@
 
 package com.openjiuwen.core.multiagent;
 
-import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.openjiuwen.core.runner.Runner;
 import org.junit.jupiter.api.BeforeAll;

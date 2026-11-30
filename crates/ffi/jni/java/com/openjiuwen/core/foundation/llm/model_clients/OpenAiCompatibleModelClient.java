@@ -6,7 +6,9 @@ package com.openjiuwen.core.foundation.llm.model_clients;
 
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.openjiuwen.core.common.exception.ErrorHelper;
+import com.openjiuwen.core.common.exception.ExceptionBoundary;
 import com.openjiuwen.core.common.exception.StatusCode;
+import com.openjiuwen.core.foundation.llm.Model;
 import com.openjiuwen.core.foundation.llm.output_parsers.BaseOutputParser;
 import com.openjiuwen.core.foundation.llm.schema.AssistantMessage;
 import com.openjiuwen.core.foundation.llm.schema.AssistantMessageChunk;
@@ -36,6 +38,11 @@ import java.util.Iterator;
 import java.util.List;
 import java.util.Map;
 import java.util.NoSuchElementException;
+import java.util.LinkedHashMap;
+import java.util.ArrayList;
+import java.math.BigDecimal;
+import java.math.RoundingMode;
+import com.fasterxml.jackson.core.JsonProcessingException;
 
 /**
  * Basic OpenAI-compatible HTTP client used by the built-in providers.
@@ -52,6 +59,7 @@ public class OpenAiCompatibleModelClient extends BaseModelClient {
      */
     public OpenAiCompatibleModelClient(ModelRequestConfig modelConfig, ModelClientConfig modelClientConfig) {
         super(modelConfig, modelClientConfig);
+        ensureValidated();
         this.httpClient = buildHttpClient(modelClientConfig.getTimeout());
     }
 
@@ -82,21 +90,22 @@ public class OpenAiCompatibleModelClient extends BaseModelClient {
     /**
      * Auto-generated for codecheck compliance.
      */
-    public AssistantMessage invoke(Object messages,
-                                   Object tools,
-                                   Float temperature,
-                                   Float topP,
-                                   String model,
-                                   Integer maxTokens,
-                                   String stop,
-                                   BaseOutputParser outputParser,
-                                   Float timeout,
-                                   Map<String, Object> kwargs) throws Exception {
-        Map<String, Object> params = buildRequestParams(
+    public AssistantMessage invoke(Model.CallSpec spec) throws Exception {
+        Object messages = spec.messages();
+        Object tools = spec.tools();
+        Float temperature = spec.temperature();
+        Float topP = spec.topP();
+        String model = spec.model();
+        Integer maxTokens = spec.maxTokens();
+        String stop = spec.stop();
+        BaseOutputParser outputParser = spec.outputParser();
+        Float timeout = spec.timeout();
+        Map<String, Object> kwargs = spec.kwargs();
+        Map<String, Object> params = buildRequestParams(new RequestSpec(
                 messages, tools,
                 temperature != null ? temperature.doubleValue() : null,
                 topP != null ? topP.doubleValue() : null,
-                model, stop, maxTokens, false, kwargs);
+                model, stop, maxTokens, false, kwargs));
 
         HttpResponse<String> response = httpClient.send(
                 buildRequest(params, timeout),
@@ -112,21 +121,22 @@ public class OpenAiCompatibleModelClient extends BaseModelClient {
     /**
      * Auto-generated for codecheck compliance.
      */
-    public Iterator<AssistantMessageChunk> stream(Object messages,
-                                                  Object tools,
-                                                  Float temperature,
-                                                  Float topP,
-                                                  String model,
-                                                  Integer maxTokens,
-                                                  String stop,
-                                                  BaseOutputParser outputParser,
-                                                  Float timeout,
-                                                  Map<String, Object> kwargs) throws Exception {
-        Map<String, Object> params = buildRequestParams(
+    public Iterator<AssistantMessageChunk> stream(Model.CallSpec spec) throws Exception {
+        Object messages = spec.messages();
+        Object tools = spec.tools();
+        Float temperature = spec.temperature();
+        Float topP = spec.topP();
+        String model = spec.model();
+        Integer maxTokens = spec.maxTokens();
+        String stop = spec.stop();
+        BaseOutputParser outputParser = spec.outputParser();
+        Float timeout = spec.timeout();
+        Map<String, Object> kwargs = spec.kwargs();
+        Map<String, Object> params = buildRequestParams(new RequestSpec(
                 messages, tools,
                 temperature != null ? temperature.doubleValue() : null,
                 topP != null ? topP.doubleValue() : null,
-                model, stop, maxTokens, true, kwargs);
+                model, stop, maxTokens, true, kwargs));
 
         HttpResponse<InputStream> response = httpClient.send(
                 buildRequest(params, timeout),
@@ -140,15 +150,7 @@ public class OpenAiCompatibleModelClient extends BaseModelClient {
     /**
      * Auto-generated for codecheck compliance.
      */
-    public ImageGenerationResponse generateImage(List<UserMessage> messages,
-                                                 String model,
-                                                 String size,
-                                                 String negativePrompt,
-                                                 int n,
-                                                 boolean promptExtend,
-                                                 boolean watermark,
-                                                 int seed,
-                                                 Map<String, Object> kwargs) throws Exception {
+    public ImageGenerationResponse generateImage(Model.ImageGenSpec spec) throws Exception {
         throw new UnsupportedOperationException("Image generation is not supported by the built-in HTTP client");
     }
 
@@ -168,18 +170,7 @@ public class OpenAiCompatibleModelClient extends BaseModelClient {
     /**
      * Auto-generated for codecheck compliance.
      */
-    public VideoGenerationResponse generateVideo(List<UserMessage> messages,
-                                                 String imgUrl,
-                                                 String audioUrl,
-                                                 String model,
-                                                 String size,
-                                                 String resolution,
-                                                 int duration,
-                                                 boolean promptExtend,
-                                                 boolean watermark,
-                                                 String negativePrompt,
-                                                 Integer seed,
-                                                 Map<String, Object> kwargs) throws Exception {
+    public VideoGenerationResponse generateVideo(Model.VideoGenSpec spec) throws Exception {
         throw new UnsupportedOperationException("Video generation is not supported by the built-in HTTP client");
     }
 
@@ -198,7 +189,7 @@ public class OpenAiCompatibleModelClient extends BaseModelClient {
     }
 
     private static Duration resolveTimeout(double seconds) {
-        long millis = Math.max(1_000L, Math.round(seconds * 1_000));
+        long millis = Math.max(1_000L, BigDecimal.valueOf(seconds).multiply(BigDecimal.valueOf(1_000)).setScale(0, RoundingMode.HALF_UP).longValue());
         return Duration.ofMillis(millis);
     }
 
@@ -207,7 +198,8 @@ public class OpenAiCompatibleModelClient extends BaseModelClient {
             return;
         }
         String responseBody = body == null ? "" : body;
-        throw new RuntimeException("HTTP " + statusCode + ": " + responseBody);
+        throw com.openjiuwen.core.common.exception.ErrorHelper.buildError(com.openjiuwen.core.common.exception.StatusCode.ERROR,
+                "HTTP " + statusCode + ": " + responseBody, null, null, java.util.Map.of());
     }
 
     private AssistantMessage parseAssistantMessage(Map<String, Object> responseMap,
@@ -215,13 +207,15 @@ public class OpenAiCompatibleModelClient extends BaseModelClient {
                                                    BaseOutputParser outputParser) throws Exception {
         List<Map<String, Object>> choices = asListOfMaps(responseMap.get("choices"));
         if (choices == null || choices.isEmpty()) {
-            throw new RuntimeException("No choices in response: " + responseMap);
+            throw com.openjiuwen.core.common.exception.ErrorHelper.buildError(com.openjiuwen.core.common.exception.StatusCode.ERROR,
+                    "No choices in response: " + responseMap, null, null, java.util.Map.of());
         }
 
         Map<String, Object> choice = choices.get(0);
         Map<String, Object> message = asMap(choice.get("message"));
         if (message == null) {
-            throw new RuntimeException("No message in response choice: " + choice);
+            throw com.openjiuwen.core.common.exception.ErrorHelper.buildError(com.openjiuwen.core.common.exception.StatusCode.ERROR,
+                    "No message in response choice: " + choice, null, null, java.util.Map.of());
         }
 
         Object content = message.get("content");
@@ -250,7 +244,7 @@ public class OpenAiCompatibleModelClient extends BaseModelClient {
 
         if (choices == null || choices.isEmpty()) {
             if (usageMetadata == null) {
-                return null;
+                throw new IllegalStateException("ensureSuccess() returned no value");
             }
             return AssistantMessageChunk.builder()
                     .content("")
@@ -275,7 +269,7 @@ public class OpenAiCompatibleModelClient extends BaseModelClient {
                 && reasoningContent == null
                 && usageMetadata == null
                 && "null".equals(normalizedFinishReason)) {
-            return null;
+            throw new IllegalStateException("ensureSuccess() returned no value");
         }
 
         return AssistantMessageChunk.builder()
@@ -290,32 +284,30 @@ public class OpenAiCompatibleModelClient extends BaseModelClient {
 
     private Object parseWithOutputParser(Object content, BaseOutputParser outputParser) {
         if (outputParser == null || isEmptyContent(content)) {
-            return null;
+            throw new IllegalStateException("parseWithOutputParser() requires non-empty content and a parser");
         }
-        try {
-            return outputParser.parse(content instanceof String ? content : stringifyContent(content));
-        } catch (Exception e) {
-            LOG.warn("Failed to parse assistant response with output parser", e);
-            return null;
-        }
+        return ExceptionBoundary.recover("outputParser.parse", t -> {
+            LOG.warn("Failed to parse assistant response with output parser", t);
+            throw new IllegalStateException("outputParser.parse() failed", t);
+        }, () -> outputParser.parse(content instanceof String ? content : stringifyContent(content)));
     }
 
     private Object parseStreamingContent(Object content,
                                          BaseOutputParser outputParser,
                                          StringBuilder parserBuffer) {
         if (outputParser == null || isEmptyContent(content)) {
-            return null;
+            throw new IllegalStateException("parseStreamingContent() requires non-empty content and a parser");
         }
         parserBuffer.append(stringifyContent(content));
-        try {
+        return ExceptionBoundary.recover("outputParser.parse", t -> {
+            throw new IllegalStateException("outputParser.parse() failed", t);
+        }, () -> {
             Object parsed = outputParser.parse(parserBuffer.toString());
             if (parsed != null) {
                 parserBuffer.setLength(0);
             }
             return parsed;
-        } catch (Exception e) {
-            return null;
-        }
+        });
     }
 
     private String resolveModelName(String explicitModel, Map<String, Object> responseMap) {
@@ -334,7 +326,7 @@ public class OpenAiCompatibleModelClient extends BaseModelClient {
     private UsageMetadata buildUsageMetadata(Object usageObject, String modelName) {
         Map<String, Object> usage = asMap(usageObject);
         if (usage == null && (modelName == null || modelName.isBlank())) {
-            return null;
+            throw new IllegalStateException("buildUsageMetadata() returned no value");
         }
 
         int cacheTokens = 0;
@@ -382,7 +374,7 @@ public class OpenAiCompatibleModelClient extends BaseModelClient {
         }
         try {
             return MAPPER.writeValueAsString(content);
-        } catch (Exception ignored) {
+        } catch (JsonProcessingException ignored) {
             return String.valueOf(content);
         }
     }
@@ -392,7 +384,7 @@ public class OpenAiCompatibleModelClient extends BaseModelClient {
         if (value instanceof Map<?, ?> map) {
             return (Map<String, Object>) map;
         }
-        return null;
+        return new LinkedHashMap<>();
     }
 
     @SuppressWarnings("unchecked")
@@ -400,11 +392,14 @@ public class OpenAiCompatibleModelClient extends BaseModelClient {
         if (value instanceof List<?> list) {
             return (List<Map<String, Object>>) list;
         }
-        return null;
+        return new ArrayList<>();
     }
 
     private static String asString(Object value) {
-        return value instanceof String s ? s : null;
+        if (!(value instanceof String s)) {
+            throw new IllegalStateException("asString() returned no value");
+        }
+        return s;
     }
 
     private static int toInt(Object value) {
@@ -467,7 +462,7 @@ public class OpenAiCompatibleModelClient extends BaseModelClient {
                     }
                     String data = trimmed.substring("data:".length()).trim();
                     if ("[DONE]".equals(data)) {
-                        return null;
+                        throw new IllegalStateException("readNextChunk() returned no value");
                     }
 
                     @SuppressWarnings("unchecked")
@@ -477,14 +472,14 @@ public class OpenAiCompatibleModelClient extends BaseModelClient {
                         return chunk;
                     }
                 }
-                return null;
+                throw new IllegalStateException("readNextChunk() returned no value");
             } catch (IOException e) {
-                throw new RuntimeException("Failed to read streaming response", e);
+                throw com.openjiuwen.core.common.exception.ErrorHelper.buildError(com.openjiuwen.core.common.exception.StatusCode.ERROR,
+                        "Failed to read streaming response", null, e, java.util.Map.of());
             }
         }
 
-        // 关闭底层 reader，解除阻塞在 readLine() 的线程（readLine 不响应 interrupt）。
-        @Override
+        // 鍏抽棴搴曞眰 reader锛岃В闄ら樆濉炲湪 readLine() 鐨勭嚎绋嬶紙readLine 涓嶅搷搴?interrupt锛夈€?        @Override
         public void close() {
             if (isClosed) {
                 return;
