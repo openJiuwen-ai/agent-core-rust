@@ -9,7 +9,6 @@ members = [
     "crates/ffi/napi",
     "tests/e2e",
     "plugins/context/other",
-    "plugins/tool_search/jiuwen",
     "plugins/memory/jiuwen",
 ]
 # 有意排除（《jiuwen-core-feature切分-方案与计划》§7.3 ③ / §8-7）：
