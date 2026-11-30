@@ -1,33 +1,21 @@
-{
-  "plugins": {
-    "installs": {
-      "context_engine": {
-        "other": {
-          "installPath": "target/release/other_ctx.dll",
-          "version": "0.1.0",
-          "description": "External context-engine plugin (Java-style demo)"
-        }
-      },
-      "tool_search": {
-        "jiuwen": {
-          "installPath": "target/release/jiuwen_search.dll",
-          "version": "0.1.0",
-          "description": "External tool-search plugin (Java-style demo)"
-        },
-        "toollery": {
-          "installPath": "plugins/tool_search/toollery/target/release/toollery_search.dll",
-          "version": "0.1.0",
-          "description": "Toollery skill/tool shortlisting plugin (ported from TaiChu)"
-        }
-      },
-      "memory": {
-        "jiuwen_memory": {
-          "installPath": "target/release/jiuwen_memory.dll",
-          "version": "0.1.0",
-          "description": "External memory provider plugin"
-        }
-      }
-    }
-  }
-}
+{
+  "plugins": {
+    "installs": {
+      "context_engine": {
+        "other": {
+          "installPath": "target/release/other_ctx.dll",
+          "version": "0.1.0",
+          "description": "External context-engine plugin (Java-style demo)"
+        }
+      },
+      "memory": {
+        "jiuwen_memory": {
+          "installPath": "target/release/jiuwen_memory.dll",
+          "version": "0.1.0",
+          "description": "External memory provider plugin"
+        }
+      }
+    }
+  }
+}
 
