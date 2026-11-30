@@ -1786,15 +1786,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "openjiuwen-gateway-capi"
-version = "0.1.0"
-dependencies = [
- "openjiuwen-gateway",
- "serde_json",
- "tokio",
-]
-
-[[package]]
 name = "openjiuwen-harness"
 version = "0.1.0"
 dependencies = [

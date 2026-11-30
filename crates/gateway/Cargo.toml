@@ -33,3 +33,10 @@ base64 = { version = "0.22", optional = true }
 prost = { version = "0.14", optional = true }
 qrcode = { version = "0.14", default-features = false, features = ["svg"], optional = true }
 tokio-tungstenite = { version = "0.29", default-features = false, features = ["connect", "rustls-tls-webpki-roots"], optional = true }
+
+# `wechat_setup` 直接走 `channel::adapters::wechat` 与可选依赖 `qrcode`，
+# 必须在 `wechat` 打开时才构建（此前的消费者是已删除的 gateway_capi，
+# 靠工作区特性统一被动启用；显式声明后不再依赖这种偶然性）。
+[[example]]
+name = "wechat_setup"
+required-features = ["wechat"]
