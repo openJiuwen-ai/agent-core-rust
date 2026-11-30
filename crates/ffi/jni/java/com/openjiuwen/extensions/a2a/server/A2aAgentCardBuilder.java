@@ -25,8 +25,7 @@ public final class A2aAgentCardBuilder {
     private String description;
     // Mirrors the gold `A2aConstants` defaults (same values as rust a2a_constants).
     private String version = "1.0.0";
-    private List<String> defaultInputModes = List.of("text/plain", "application/json");
-    private List<String> defaultOutputModes = List.of("text/plain", "application/json");
+    private AgentCardModeDefaults modeDefaults = AgentCardModeDefaults.standard();
     private AgentCapabilities capabilities;
     private List<AgentSkill> skills = List.of();
 
@@ -53,12 +52,12 @@ public final class A2aAgentCardBuilder {
     }
 
     public A2aAgentCardBuilder defaultInputModes(List<String> defaultInputModes) {
-        this.defaultInputModes = defaultInputModes;
+        this.modeDefaults = modeDefaults.withInputModes(defaultInputModes);
         return this;
     }
 
     public A2aAgentCardBuilder defaultOutputModes(List<String> defaultOutputModes) {
-        this.defaultOutputModes = defaultOutputModes;
+        this.modeDefaults = modeDefaults.withOutputModes(defaultOutputModes);
         return this;
     }
 
@@ -117,8 +116,8 @@ public final class A2aAgentCardBuilder {
         inputs.put("description", resolveText(description, handler.getAgentDescription(), ""));
         inputs.put("version", version);
         inputs.put("jsonRpcUrl", deployment.resolveJsonRpcUrl());
-        inputs.put("inputModes", defaultInputModes);
-        inputs.put("outputModes", defaultOutputModes);
+        inputs.put("inputModes", modeDefaults.inputModes());
+        inputs.put("outputModes", modeDefaults.outputModes());
         inputs.put("skills", resolveSkills());
         inputs.put("capabilities", capabilities);
         return rehydrateAgentCard(JniA2aServer.buildJsonRpcCard(inputs));

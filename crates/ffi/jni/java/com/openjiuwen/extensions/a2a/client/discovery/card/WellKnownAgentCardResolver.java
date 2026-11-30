@@ -4,90 +4,73 @@
 
 package com.openjiuwen.extensions.a2a.client.discovery.card;
 
-import com.openjiuwen.jni.JniA2aClient;
-import org.a2aproject.sdk.jsonrpc.common.json.JsonProcessingException;
-import org.a2aproject.sdk.jsonrpc.common.json.JsonUtil;
 import org.a2aproject.sdk.spec.AgentCard;
 
 import java.util.Map;
 
 /**
- * Resolves {@link AgentCard} via the A2A Well-Known URI — **thin shell**.
+ * 通过标准 A2A 发现端点解析 Agent Card。
  *
- * <p>The HTTP fetch + auth-header injection + 30s timeout is sunk to Rust
- * ({@code openjiuwen_core::extension::a2a::discovery::fetch_well_known_agent_card},
- * backed by {@code reqwest}); this Java class only hydrates the returned JSON
- * into the SDK {@link AgentCard} via {@link JsonUtil}. Mirrors the transport
- * wire boundary: Rust owns the network, Java owns SDK type hydration.
- *
- * <p>See <a href="https://a2a-protocol.org/latest/topics/agent-discovery/#1-well-known-uri">Well-Known URI</a>.
+ * <p>该类型是 Java API 门面；网络访问和文档转换由包内发现组件完成。
  */
-public class WellKnownAgentCardResolver implements AgentCardResolver {
+public final class WellKnownAgentCardResolver implements AgentCardResolver {
 
-    private final String baseUrl;
-    private final String agentCardPath;
-    private final Map<String, String> authHeaders;
+    private final WellKnownAgentCardDiscovery discovery;
 
-    private WellKnownAgentCardResolver(
-            String baseUrl, String agentCardPath, Map<String, String> authHeaders) {
-        this.baseUrl = baseUrl;
-        this.agentCardPath = agentCardPath;
-        this.authHeaders = authHeaders;
+    private WellKnownAgentCardResolver(WellKnownAgentCardDiscovery discovery) {
+        this.discovery = discovery;
+    }
+
+    /**
+     * 创建 Agent Card Resolver Builder。
+     *
+     * @return 使用默认发现路径的新 Builder
+     */
+    public static Builder builder() {
+        return new Builder();
     }
 
     @Override
     public AgentCard getAgentCard(String agentName) {
-        String authHeadersJson = null;
-        if (authHeaders != null && !authHeaders.isEmpty()) {
-            try {
-                authHeadersJson = JsonUtil.toJson(authHeaders);
-            } catch (JsonProcessingException e) {
-                throw new IllegalStateException("Failed to serialize auth headers for " + baseUrl, e);
-            }
-        }
-        String body = JniA2aClient.fetchWellKnownAgentCard(
-                baseUrl, agentCardPath, authHeadersJson, 30L);
-        if (body == null || body.isBlank()) {
-            throw new IllegalStateException("Failed to fetch A2A agent card from " + baseUrl
-                    + ": Rust discovery returned null");
-        }
-        try {
-            return JsonUtil.fromJson(body, AgentCard.class);
-        } catch (JsonProcessingException e) {
-            throw new IllegalStateException("Failed to parse A2A agent card from " + baseUrl, e);
-        }
-    }
-
-    public static Builder builder() {
-        return new Builder();
+        return discovery.resolve();
     }
 
     public static final class Builder {
 
         private String baseUrl;
-        private String agentCardPath = "/.well-known/agent-card.json";
-        private Map<String, String> authHeaders = Map.of();
+        private String cardPath;
+        private Map<String, String> authHeaders;
 
+        /** 设置 Agent 服务根地址。 */
         public Builder baseUrl(String baseUrl) {
             this.baseUrl = baseUrl;
             return this;
         }
 
+        /** 设置相对于根地址的 Agent Card 路径。 */
         public Builder relativeCardPath(String relativeCardPath) {
-            this.agentCardPath = relativeCardPath;
+            this.cardPath = relativeCardPath;
             return this;
         }
 
+        /** 设置发现请求使用的认证头。 */
         public Builder authHeaders(Map<String, String> authHeaders) {
-            this.authHeaders = authHeaders != null ? authHeaders : Map.of();
+            this.authHeaders = authHeaders;
             return this;
         }
 
+        /**
+         * 构造 Resolver。
+         *
+         * @return 绑定当前发现配置的 Resolver
+         * @throws IllegalArgumentException 根地址为空时抛出
+         */
         public WellKnownAgentCardResolver build() {
             if (baseUrl == null || baseUrl.isBlank()) {
                 throw new IllegalArgumentException("baseUrl is required");
             }
-            return new WellKnownAgentCardResolver(baseUrl, agentCardPath, authHeaders);
+            return new WellKnownAgentCardResolver(
+                    WellKnownAgentCardDiscovery.forEndpoint(baseUrl, cardPath, authHeaders));
         }
     }
 }
