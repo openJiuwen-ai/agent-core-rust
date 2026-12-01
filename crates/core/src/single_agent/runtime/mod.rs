@@ -76,6 +76,18 @@ pub enum ToolDecision {
     RequestInput { request: InteractionRequest },
     Replace { call: ToolCall },
 }
+impl ToolOutcome {
+    /// A successful tool may carry a user-visible final answer under
+    /// `final_reply`. The runtime then completes the run with that text instead
+    /// of paying another model round to restate a finished result.
+    pub fn final_reply(&self) -> Option<String> {
+        let ToolOutcome::Success(value) = self else {
+            return None;
+        };
+        value.get("final_reply")?.as_str().map(str::to_string)
+    }
+}
+
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
 pub enum ToolOutcome {
     Success(Value),
