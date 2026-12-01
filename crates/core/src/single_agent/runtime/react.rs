@@ -487,6 +487,7 @@ impl ReactRuntime {
                 {
                     assistant.tool_calls = Some(s.prepared_calls.clone());
                 }
+                let mut direct_reply = None;
                 for result in &s.completed {
                     let mut outcome = serde_json::to_value(&result.outcome).unwrap_or(Value::Null);
                     render_byte_arrays_as_text(&mut outcome);
@@ -498,12 +499,46 @@ impl ReactRuntime {
                     );
                     m.tool_call_id = Some(result.call_id.clone());
                     s.messages.push(m);
+                    if direct_reply.is_none() {
+                        direct_reply = result.outcome.final_reply();
+                    }
                 }
                 s.react.as_mut().unwrap().batch_pending = false;
                 s.prepared_calls.clear();
                 s.completed.clear();
                 s.next_call = 0;
                 self.save(store.as_ref(), &mut s, "observations_saved")?;
+                // 工具已经产出用户可见答复（例如 CUA 任务完成）：直接结束，
+                // 不再为“复述结果”支付一轮模型调用。
+                if let Some(reply) = direct_reply {
+                    let mut m = message("assistant", Value::String(reply.clone()));
+                    m.metadata = Some(serde_json::json!({"direct_reply": true}));
+                    s.messages.push(m);
+                    s.react.as_mut().unwrap().output = Some(Value::String(reply));
+                    s.state = RunState::Completed;
+                    self.save(store.as_ref(), &mut s, "completed")?;
+                    if s.state == RunState::Queued {
+                        continue;
+                    }
+                    let accepted_output = s
+                        .react
+                        .as_ref()
+                        .unwrap()
+                        .output
+                        .clone()
+                        .unwrap_or(Value::Null);
+                    if let Err(error) = agent
+                        .durable_invoke_completed(&mut s, &accepted_output)
+                        .await
+                    {
+                        s.state = RunState::Failed;
+                        s.react.as_mut().unwrap().output = Some(serde_json::json!({"error":error}));
+                        self.save(store.as_ref(), &mut s, "completion_hook_failed")?;
+                        return Ok(s);
+                    }
+                    self.save(store.as_ref(), &mut s, "completion_hook_completed")?;
+                    return Ok(s);
+                }
             }
             if self.context.cancel.is_cancelled()
                 || self
