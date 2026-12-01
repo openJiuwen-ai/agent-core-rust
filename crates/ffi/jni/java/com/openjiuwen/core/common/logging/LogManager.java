@@ -4,11 +4,13 @@
 
 package com.openjiuwen.core.common.logging;
 
+import com.openjiuwen.core.common.logging.defaults.DefaultLogger;
+
 import java.util.Map;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.LinkedHashMap;
 
-/**
+    /**
  * Log Manager — provides logger creation, registration, and retrieval.
  * <p>
  * Thread-safe via ConcurrentHashMap. Lazy initialization of individual loggers.
@@ -43,7 +45,7 @@ public final class LogManager {
             return;
         }
         if (defaultLoggerFactory == null) {
-            defaultLoggerFactory = loadDefaultLoggerFactory();
+            defaultLoggerFactory = defaultFactory();
         }
 
         // Create standard loggers from default config
@@ -108,7 +110,7 @@ public final class LogManager {
         private LogConfigProvider() {
         }
 
-        /**
+    /**
          * Auto-generated for codecheck compliance.
          */
         public static void setProvider(java.util.function.Supplier<Map<String, Map<String, Object>>> p) {
@@ -121,46 +123,14 @@ public final class LogManager {
     }
 
     /**
-     * 通过反射加载 {@code DefaultLogger} 并构造默认日志器工厂。
+     * Build the default logger factory.
      *
-     * <p>反射是为了避免对 defaults 包的硬依赖；构造细节收在本方法内，
-     * 让 {@link #initialize()} 保持浅层控制流。
+     * <p>DefaultLogger lives in this same module and exposes a public constructor,
+     * so it is referenced directly instead of being loaded by class name.
      *
-     * @return 日志器工厂
+     * @return logger factory backed by DefaultLogger
      */
-    private static LoggerFactory loadDefaultLoggerFactory() {
-        try {
-            Class<?> cls = Class.forName(
-                    "com.openjiuwen.core.common.logging.defaults.DefaultLogger");
-            var ctor = cls.getConstructor(String.class, Map.class);
-            return (logType, config) -> newDefaultLogger(ctor, logType, config);
-        } catch (ClassNotFoundException | NoSuchMethodException | IllegalStateException e) {
-            throw com.openjiuwen.core.common.exception.ErrorHelper.buildError(
-                    com.openjiuwen.core.common.exception.StatusCode.ERROR,
-                    "No default logger factory set and cannot load DefaultLogger", null, e,
-                    java.util.Map.of());
-        }
-    }
-
-    /**
-     * 用已解析的构造器创建一个 {@link LoggerProtocol} 实例。
-     *
-     * @param ctor    DefaultLogger 构造器
-     * @param logType 日志类型
-     * @param config  配置
-     * @return 日志器
-     */
-    private static LoggerProtocol newDefaultLogger(
-            java.lang.reflect.Constructor<?> ctor, String logType, Map<String, Object> config) {
-        try {
-            if (!(ctor.newInstance(logType, config) instanceof LoggerProtocol logger)) {
-                throw new IllegalStateException("initialize() returned no value");
-            }
-            return logger;
-        } catch (ReflectiveOperationException reflectiveFailure) {
-            throw new IllegalStateException(
-                    "create default logger failed: " + reflectiveFailure.getMessage(),
-                    reflectiveFailure);
-        }
+    private static LoggerFactory defaultFactory() {
+        return DefaultLogger::new;
     }
 }
