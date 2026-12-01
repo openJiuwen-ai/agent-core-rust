@@ -146,7 +146,9 @@ public final class TaskScopedAgentSessionApi extends AgentSessionApi {
 
     @SuppressWarnings({"unchecked", "rawtypes"})
     public void bindStreamTaskWriter(String taskId) {
-        StreamWriter writer = getInner().streamWriterManager().getOutputWriter() instanceof StreamWriter x ? x : null;
+        // getOutputWriter() 静态类型已是 StreamWriter，直接赋值；
+        // 无条件 instanceof 模式在 Java 17（Android 档位）下不可用。
+        StreamWriter writer = getInner().streamWriterManager().getOutputWriter();
         bindTaskWriter(taskId, writer);
     }
 
@@ -180,10 +182,11 @@ public final class TaskScopedAgentSessionApi extends AgentSessionApi {
                 return bound;
             }
         }
-        if (!(getInner().streamWriterManager().getOutputWriter() instanceof StreamWriter x)) {
+        StreamWriter resolved = getInner().streamWriterManager().getOutputWriter();
+        if (resolved == null) {
             throw new IllegalStateException("resolveOutputWriter() returned no value");
         }
-        return x;
+        return resolved;
     }
 
     public boolean streamEmitterIsClosed() {
