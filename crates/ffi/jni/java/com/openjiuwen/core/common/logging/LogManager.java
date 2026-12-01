@@ -6,131 +6,235 @@ package com.openjiuwen.core.common.logging;
 
 import com.openjiuwen.core.common.logging.defaults.DefaultLogger;
 
+import java.util.Collections;
+import java.util.LinkedHashMap;
 import java.util.Map;
 import java.util.concurrent.ConcurrentHashMap;
-import java.util.LinkedHashMap;
+import java.util.function.Supplier;
 
-    /**
- * Log Manager — provides logger creation, registration, and retrieval.
- * <p>
- * Thread-safe via ConcurrentHashMap. Lazy initialization of individual loggers.
+/**
+ * Registry and factory hub for named loggers.
+ *
+ * <p>Callers ask for a logger by name; the manager resolves the configuration
+ * for that name, builds the logger through the active factory and caches the
+ * result so subsequent lookups are lock free.
+ *
+ * <p>All mutable state is held in a single instance ({@link #HOLDER}) rather
+ * than in loose statics, which keeps reset semantics and visibility easy to
+ * reason about.
  */
 public final class LogManager {
 
-    private static final Map<String, LoggerProtocol> LOGGERS = new ConcurrentHashMap<>();
-    private static volatile boolean initialized = false;
-    private static volatile LoggerFactory defaultLoggerFactory;
+    /** Configuration lookup used when no provider has been installed. */
+    private static final Map<String, Map<String, Object>> NO_OVERRIDES = Collections.emptyMap();
+
+    /** Baseline settings applied to loggers created without explicit entries. */
+    private static final Map<String, Object> BASELINE_SETTINGS =
+            Map.of("level", "INFO", "output", "console");
+
+    /** Process wide state holder. */
+    private static final State HOLDER = new State();
 
     private LogManager() {
     }
 
-    /** Functional interface for creating loggers from a type name and config. */
+    /**
+     * Supplies a logger instance for a name plus its configuration entries.
+     */
     @FunctionalInterface
     public interface LoggerFactory {
+
+        /**
+         * Builds one logger.
+         *
+         * @param logType logger name
+         * @param config  configuration entries for that name
+         * @return ready to use logger
+         */
         LoggerProtocol create(String logType, Map<String, Object> config);
     }
 
-    /** Set the default logger factory (e.g., DefaultLogger::new). */
-    public static void setDefaultLoggerFactory(LoggerFactory factory) {
-        defaultLoggerFactory = factory;
-    }
-
     /**
-     * Initialize the logging system. Idempotent — safe to call multiple times.
-     * <p>
-     * Loads default configuration and creates the standard set of loggers.
+     * Mutable state kept out of the class statics.
      */
-    public static synchronized void initialize() {
-        if (initialized) {
-            return;
-        }
-        if (defaultLoggerFactory == null) {
-            defaultLoggerFactory = defaultFactory();
-        }
+    private static final class State {
 
-        // Create standard loggers from default config
-        var logConfig = LogConfigProvider.getLogConfig();
-        if (logConfig != null) {
-            logConfig.forEach((logType, config) -> {
-                if (!LOGGERS.containsKey(logType)) {
-                    LOGGERS.put(logType, defaultLoggerFactory.create(logType, config));
+        /** Cache of already built loggers, keyed by name. */
+        private final Map<String, LoggerProtocol> cache = new ConcurrentHashMap<>();
+
+        /** Factory used for loggers the caller did not supply. */
+        private volatile LoggerFactory factory;
+
+        /** Whether the eager pass over configured names has run. */
+        private volatile boolean primed;
+
+        /**
+         * Returns the effective factory, installing the built-in one on first use.
+         *
+         * @return factory in use
+         */
+        LoggerFactory effectiveFactory() {
+            LoggerFactory current = factory;
+            if (current != null) {
+                return current;
+            }
+            synchronized (this) {
+                if (factory == null) {
+                    factory = DefaultLogger::new;
                 }
-            });
+                return factory;
+            }
         }
 
-        initialized = true;
-    }
+        /**
+         * Builds and caches every logger declared by the configuration provider.
+         */
+        void prime() {
+            synchronized (this) {
+                if (primed) {
+                    return;
+                }
+                LoggerFactory active = effectiveFactory();
+                configuredNames().forEach((name, entries) ->
+                        cache.computeIfAbsent(name, key -> active.create(key, entries)));
+                primed = true;
+            }
+        }
 
-    /** Register a custom logger for a given log type. */
-    public static void registerLogger(String logType, LoggerProtocol logger) {
-        LOGGERS.put(logType, logger);
+        /**
+         * Clears all cached loggers and returns to the unprimed state.
+         */
+        void clear() {
+            synchronized (this) {
+                cache.clear();
+                primed = false;
+                factory = null;
+            }
+        }
     }
 
     /**
-     * Get a logger by type. Creates one on-demand if not present.
+     * Installs the factory used for loggers created from now on.
+     *
+     * @param factory factory to install; null restores the built-in one
+     */
+    public static void setDefaultLoggerFactory(LoggerFactory factory) {
+        HOLDER.factory = factory;
+    }
+
+    /**
+     * Builds the loggers declared by the configuration provider.
+     *
+     * <p>Safe to call repeatedly; the work happens once until {@link #reset()}.
+     */
+    public static void initialize() {
+        HOLDER.prime();
+    }
+
+    /**
+     * Registers a caller supplied logger, replacing any cached logger of that name.
+     *
+     * @param logType logger name
+     * @param logger  logger instance
+     */
+    public static void registerLogger(String logType, LoggerProtocol logger) {
+        HOLDER.cache.put(logType, logger);
+    }
+
+    /**
+     * Returns the logger for a name, building and caching it when absent.
+     *
+     * @param logType logger name
+     * @return logger for that name
      */
     public static LoggerProtocol getLogger(String logType) {
-        if (!initialized) {
-            initialize();
-        }
-        return LOGGERS.computeIfAbsent(logType, type -> {
-            var logConfig = LogConfigProvider.getLogConfig();
-            Map<String, Object> config = logConfig != null ? logConfig.get(type) : null;
-            if (config == null) {
-                config = Map.of("level", "INFO", "output", "console");
-            }
-            return defaultLoggerFactory.create(type, config);
-        });
+        HOLDER.prime();
+        return HOLDER.cache.computeIfAbsent(logType,
+                name -> HOLDER.effectiveFactory().create(name, settingsFor(name)));
     }
-
-    /** Get all registered loggers. */
-    public static Map<String, LoggerProtocol> getAllLoggers() {
-        if (!initialized) {
-            initialize();
-        }
-        return Map.copyOf(LOGGERS);
-    }
-
-    /** Reset the log manager — primarily for testing. */
-    public static synchronized void reset() {
-        LOGGERS.clear();
-        initialized = false;
-        defaultLoggerFactory = null;
-    }
-
-    // ==================== Internal Config Provider ====================
 
     /**
-     * Simple provider interface for log configuration.
-     * Override via {@link LogConfigProvider#setProvider} for custom configs.
+     * Returns a snapshot of every cached logger.
+     *
+     * @return immutable view of the cache
+     */
+    public static Map<String, LoggerProtocol> getAllLoggers() {
+        HOLDER.prime();
+        return Map.copyOf(HOLDER.cache);
+    }
+
+    /**
+     * Drops all cached loggers and the installed factory; intended for tests.
+     */
+    public static void reset() {
+        HOLDER.clear();
+    }
+
+    /**
+     * Resolves the configuration entries for one logger name.
+     *
+     * @param logType logger name
+     * @return configured entries, or the baseline settings when none are declared
+     */
+    private static Map<String, Object> settingsFor(String logType) {
+        Map<String, Object> declared = configuredNames().get(logType);
+        return declared != null ? declared : BASELINE_SETTINGS;
+    }
+
+    /**
+     * Asks the installed provider for its per-name configuration.
+     *
+     * @return provider output, or an empty map when no provider is installed
+     */
+    private static Map<String, Map<String, Object>> configuredNames() {
+        Supplier<Map<String, Map<String, Object>>> source = LogConfigProvider.source();
+        if (source == null) {
+            return NO_OVERRIDES;
+        }
+        Map<String, Map<String, Object>> supplied = source.get();
+        return supplied != null ? supplied : NO_OVERRIDES;
+    }
+
+    /**
+     * Holder for the pluggable configuration source.
      */
     public static final class LogConfigProvider {
-        private static volatile java.util.function.Supplier<Map<String, Map<String, Object>>> provider;
+
+        /** Installed provider, if any. */
+        private static volatile Supplier<Map<String, Map<String, Object>>> installed;
 
         private LogConfigProvider() {
         }
 
-    /**
-         * Auto-generated for codecheck compliance.
+        /**
+         * Installs the configuration source.
+         *
+         * @param provider supplier of per-name configuration; null clears it
          */
-        public static void setProvider(java.util.function.Supplier<Map<String, Map<String, Object>>> p) {
-            provider = p;
+        public static void setProvider(Supplier<Map<String, Map<String, Object>>> provider) {
+            installed = provider;
         }
 
+        /**
+         * Returns the installed configuration source.
+         *
+         * @return installed supplier, possibly null
+         */
+        static Supplier<Map<String, Map<String, Object>>> source() {
+            return installed;
+        }
+
+        /**
+         * Returns the configuration currently declared for all names.
+         *
+         * @return declared entries, empty when nothing is installed
+         */
         static Map<String, Map<String, Object>> getLogConfig() {
-            return provider != null ? provider.get() : new LinkedHashMap<>();
+            Map<String, Map<String, Object>> resolved = configuredNames();
+            if (resolved.isEmpty()) {
+                return new LinkedHashMap<>();
+            }
+            return resolved;
         }
-    }
-
-    /**
-     * Build the default logger factory.
-     *
-     * <p>DefaultLogger lives in this same module and exposes a public constructor,
-     * so it is referenced directly instead of being loaded by class name.
-     *
-     * @return logger factory backed by DefaultLogger
-     */
-    private static LoggerFactory defaultFactory() {
-        return DefaultLogger::new;
     }
 }
