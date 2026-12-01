@@ -47,9 +47,10 @@ final class WellKnownAgentCardDiscovery {
         }
     }
 
+    /** 无鉴权头时返回空串：Rust 侧对空串与 null 等价处理（trim().is_empty() 即视为未配置）。 */
     private String encodeHeaders() {
         if (spec.authHeaders().isEmpty()) {
-            return null;
+            return "";
         }
         try {
             return JsonUtil.toJson(spec.authHeaders());

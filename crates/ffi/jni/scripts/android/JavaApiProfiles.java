@@ -15,11 +15,16 @@ import java.util.TreeSet;
 import java.util.jar.JarFile;
 import java.util.regex.Pattern;
 import javax.tools.ToolProvider;
-import org.slf4j.Logger;
-import org.slf4j.LoggerFactory;
+import java.util.logging.Level;
+import java.util.logging.Logger;
 /** Android Java 档位源码筛选和产物校验工具，仅依赖构建已有的 JDK 21。 */
 class JavaApiProfiles {
-    private static final Logger LOG = LoggerFactory.getLogger(JavaApiProfiles.class);
+    /**
+     * 构建期工具的日志器：用 JDK 自带的 java.util.logging。
+     * <p>本文件由脚本以 {@code java JavaApiProfiles.java} 单文件源码方式启动，
+     * 编译期没有任何外部 classpath，因此不能依赖 slf4j 等第三方日志门面。
+     */
+    private static final Logger LOG = Logger.getLogger(JavaApiProfiles.class.getName());
 
     private static final Pattern BEGIN = Pattern.compile(
             "// ANDROID_PROFILE_BEGIN:(cockipt_device|cockipt_device_no_mcp|l1|l2|workflow|a2a_remote|controller_agent|mcp)");
@@ -193,7 +198,7 @@ class JavaApiProfiles {
             Files.createDirectories(destination.getParent());
             Files.writeString(destination, source);
         }
-        LOG.info("Java API sources: " + output.resolve("sources"));
+        LOG.log(Level.INFO, "Java API sources: {0}", output.resolve("sources"));
     }
 
     private static String filter(
@@ -270,7 +275,7 @@ class JavaApiProfiles {
         probe(probes, jar, "WorkflowResource", "com.openjiuwen.core.runner.Runner.resourceMgr().getWorkflow(\"w\");", l2);
         boolean deviceOrL2 = device || l2;
         probeWorkflowAndServerApis(probes, jar, l2, deviceOrL2);
-        LOG.info("Java API verified: " + classes + " classes; consumer compile checks passed");
+        LOG.log(Level.INFO, "Java API verified: {0} classes; consumer compile checks passed", classes);
     }
 
     /** 核心面 probe：ReAct / 工具 / 记忆 / MCP / A2A / 模型客户端。 */
