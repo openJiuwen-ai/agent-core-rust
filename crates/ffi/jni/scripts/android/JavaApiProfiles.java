@@ -15,6 +15,7 @@ import java.util.TreeSet;
 import java.util.jar.JarFile;
 import java.util.regex.Pattern;
 import javax.tools.ToolProvider;
+import java.util.logging.Level;
 import java.util.logging.Logger;
 /** Android Java 档位源码筛选和产物校验工具，仅依赖构建已有的 JDK 21。 */
 class JavaApiProfiles {
@@ -197,7 +198,7 @@ class JavaApiProfiles {
             Files.createDirectories(destination.getParent());
             Files.writeString(destination, source);
         }
-        LOG.info("Java API sources: " + output.resolve("sources"));
+        LOG.log(Level.INFO, "Java API sources: {0}", output.resolve("sources"));
     }
 
     private static String filter(
@@ -274,7 +275,7 @@ class JavaApiProfiles {
         probe(probes, jar, "WorkflowResource", "com.openjiuwen.core.runner.Runner.resourceMgr().getWorkflow(\"w\");", l2);
         boolean deviceOrL2 = device || l2;
         probeWorkflowAndServerApis(probes, jar, l2, deviceOrL2);
-        LOG.info("Java API verified: " + classes + " classes; consumer compile checks passed");
+        LOG.log(Level.INFO, "Java API verified: {0} classes; consumer compile checks passed", classes);
     }
 
     /** 核心面 probe：ReAct / 工具 / 记忆 / MCP / A2A / 模型客户端。 */
