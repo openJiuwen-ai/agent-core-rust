@@ -14,69 +14,74 @@ import java.util.logging.Level;
 import java.util.logging.Logger;
 
 /**
- * LoggerProtocol 的默认实现，仅依赖 JDK 的 java.util.logging。
+ * LoggerProtocol implementation backed only by {@code java.util.logging}.
  *
- * <p>本类是本仓库自研的轻量实现：不做结构化事件、不加过滤器链、不引入
- * SLF4J/Logback，只把消息转交给 JUL 并按配置调整级别。日志器名称固定以
- * {@code openjiuwen.} 为前缀，便于宿主统一拦截。
+ * <p>Deliberately minimal: no structured events, no filter chain, no SLF4J or
+ * Logback dependency. Messages are handed to a JUL logger whose name is built
+ * from {@link #NAME_PREFIX} and the logger kind, so hosts can intercept all
+ * records by configuring that prefix once.
  *
- * <p>构造签名 {@code (String, Map)} 由 {@link com.openjiuwen.core.common.logging.LogManager}
- * 的默认工厂直接引用，不通过反射。
+ * <p>The {@code (String, Map)} constructor is referenced directly by
+ * {@link com.openjiuwen.core.common.logging.LogManager}; no reflective lookup
+ * is involved.
  */
 public class DefaultLogger implements LoggerProtocol {
 
-    /** 日志器名前缀，宿主可据此集中配置 handler。 */
+    /** Prefix for the underlying JUL logger name. */
     private static final String NAME_PREFIX = "openjiuwen.";
 
-    /** 构造参数缺失时使用的类型名。 */
+    /** Kind used when the caller passes no type name. */
     private static final String FALLBACK_NAME = "default";
 
-    /** 配置项里表示日志级别的键。 */
-    private static final String LEVEL_KEY = "level";
+    /** Level applied when configuration carries no {@code level} entry. */
+    private static final Level FALLBACK_LEVEL = Level.INFO;
 
-    /** 底层 JUL 日志器。 */
+    /** Thresholds mapping numeric severities onto JUL levels. */
+    private static final int THRESHOLD_SEVERE = 50;
+    private static final int THRESHOLD_WARNING = 40;
+    private static final int THRESHOLD_INFO = 20;
+
+    /** Backing JUL logger. */
     private final Logger sink;
 
-    /** 日志类型名（已归一化，可能为空串以外的值）。 */
+    /** Normalized logger kind; never blank. */
     private final String kind;
 
-    /** 当前配置快照；reconfigure 时整体替换。 */
-    private Map<String, Object> options;
+    /** Immutable configuration snapshot, replaced wholesale on reconfigure. */
+    private volatile Map<String, Object> settings;
 
     /**
-     * 构造默认日志器。
+     * Creates a logger.
      *
-     * @param logType 日志类型，为空时使用 {@code default}
-     * @param config  配置项，可为 null
+     * @param logType logger kind; blank or null falls back to {@code default}
+     * @param config  configuration entries; may be null
      */
     public DefaultLogger(String logType, Map<String, Object> config) {
         this.kind = normalizeKind(logType);
-        this.options = snapshot(config);
-        this.sink = Logger.getLogger(NAME_PREFIX + kind);
-        applyConfiguredLevel();
+        this.sink = Logger.getLogger(NAME_PREFIX + this.kind);
+        installSettings(config);
     }
 
     /**
-     * 归一化日志类型名。
+     * Normalizes a logger kind, substituting a fallback for blank input.
      *
-     * @param logType 原始类型名
-     * @return 非空类型名
+     * @param logType raw kind
+     * @return non-blank kind
      */
     private static String normalizeKind(String logType) {
-        if (logType == null) {
+        if (logType == null || logType.trim().isEmpty()) {
             return FALLBACK_NAME;
         }
-        String trimmed = logType.trim();
-        return trimmed.isEmpty() ? FALLBACK_NAME : trimmed;
+        return logType.trim();
     }
 
     /**
-     * 生成不可变配置快照。
+     * Produces an immutable copy of the supplied entries.
      *
-     * @param source 原始配置
-     * @return 不可变副本，入参为 null 时返回空表
+     * @param source entries to copy; null yields an empty map
+     * @return immutable copy
      */
-    private static Map<String, Object> snapshot(Map<String, Object> source) {
+    private static Map<String, Object> freeze(Map<String, Object> source) {
         if (source == null || source.isEmpty()) {
             return Collections.emptyMap();
         }
@@ -84,55 +89,75 @@ public class DefaultLogger implements LoggerProtocol {
     }
 
     /**
-     * 按当前配置里的 level 项设置底层日志器级别。
+     * Stores a new configuration snapshot and applies the level it implies.
+     *
+     * <p>Single place where {@link #settings} is assigned, so the field and the
+     * backing logger never drift apart.
+     *
+     * @param config configuration entries; may be null
      */
-    private void applyConfiguredLevel() {
-        Object configured = options.get(LEVEL_KEY);
-        String levelName = configured == null ? "INFO" : String.valueOf(configured);
-        sink.setLevel(fromText(levelName));
+    private void installSettings(Map<String, Object> config) {
+        this.settings = freeze(config);
+        this.sink.setLevel(configuredLevel());
     }
 
     /**
-     * 文本级别名转 JUL Level，无法识别时按 INFO 处理。
+     * Resolves the JUL level implied by the current configuration.
      *
-     * @param name 级别名（大小写不敏感）
-     * @return JUL 级别
+     * @return level named by the {@code level} entry, or the fallback
      */
-    private static Level fromText(String name) {
-        String upper = name == null ? "" : name.toUpperCase(Locale.ROOT);
-        return switch (upper) {
+    private Level configuredLevel() {
+        Object declared = settings.get("level");
+        if (declared == null) {
+            return FALLBACK_LEVEL;
+        }
+        return levelFromText(String.valueOf(declared));
+    }
+
+    /**
+     * Maps a textual level name onto a JUL level.
+     *
+     * @param name level name, case insensitive
+     * @return matching level, or the fallback when unrecognized
+     */
+    private static Level levelFromText(String name) {
+        return switch (name == null ? "" : name.toUpperCase(Locale.ROOT)) {
             case "DEBUG", "FINE" -> Level.FINE;
             case "WARNING", "WARN" -> Level.WARNING;
             case "ERROR", "SEVERE", "CRITICAL" -> Level.SEVERE;
-            default -> Level.INFO;
+            default -> FALLBACK_LEVEL;
         };
     }
 
     /**
-     * 数值级别转 JUL Level（0~60 语义与 SLF4J 对齐）。
+     * Maps an SLF4J-style numeric severity onto a JUL level.
      *
-     * @param level 数值级别
-     * @return JUL 级别
+     * @param severity numeric severity
+     * @return matching level
      */
-    private static Level fromNumber(int level) {
-        if (level >= 50) {
+    private static Level levelFromNumber(int severity) {
+        if (severity >= THRESHOLD_SEVERE) {
             return Level.SEVERE;
         }
-        if (level >= 40) {
+        if (severity >= THRESHOLD_WARNING) {
             return Level.WARNING;
         }
-        return level >= 20 ? Level.INFO : Level.FINE;
+        return severity >= THRESHOLD_INFO ? Level.INFO : Level.FINE;
     }
 
     /**
-     * 把 {@code {}} 占位符按顺序替换为参数文本。
+     * Substitutes {@code {}} placeholders with argument text, left to right.
      *
-     * <p>逐字符扫描而非正则：Android 的 ICU 正则实现会拒绝孤立的 {@code }}，
-     * 曾导致设备上带参数的所有日志调用抛异常。
+     * <p>Scanned character by character rather than through a regular
+     * expression: on Android the ICU-backed matcher rejects a lone closing
+     * brace, which previously made every argument-bearing call throw.
      *
-     * @param msg  消息模板
-     * @param args 参数
-     * @return 渲染后的消息
+     * <p>Surplus placeholders are preserved and surplus arguments ignored,
+     * matching the conventional logging behavior.
+     *
+     * @param msg  message template
+     * @param args substitution arguments
+     * @return rendered message, empty when the template is null
      */
     private static String render(String msg, Object[] args) {
         if (msg == null) {
@@ -143,25 +168,24 @@ public class DefaultLogger implements LoggerProtocol {
         }
         StringBuilder out = new StringBuilder(msg.length() + args.length * 8);
         int cursor = 0;
-        int used = 0;
-        while (cursor < msg.length() && used < args.length) {
-            int hole = msg.indexOf("{}", cursor);
-            if (hole < 0) {
+        int consumed = 0;
+        while (consumed < args.length) {
+            int slot = msg.indexOf("{}", cursor);
+            if (slot < 0) {
                 break;
             }
-            out.append(msg, cursor, hole).append(args[used]);
-            used++;
-            cursor = hole + 2;
+            out.append(msg, cursor, slot).append(args[consumed]);
+            consumed++;
+            cursor = slot + 2;
         }
-        out.append(msg, cursor, msg.length());
-        return out.toString();
+        return out.append(msg, cursor, msg.length()).toString();
     }
 
     @Override
     public void log(int level, String msg, Object[] args) {
-        // 先渲染再交给 JUL：日志参数里不出现方法调用，避免「参数不应要求求值」告警。
+        // Render first so the log call itself carries no method invocation.
         String text = render(msg, args);
-        sink.log(fromNumber(level), text);
+        sink.log(levelFromNumber(level), text);
     }
 
     @Override
@@ -177,7 +201,7 @@ public class DefaultLogger implements LoggerProtocol {
 
     @Override
     public void setLevel(int level) {
-        sink.setLevel(fromNumber(level));
+        sink.setLevel(levelFromNumber(level));
     }
 
     @Override
@@ -185,14 +209,25 @@ public class DefaultLogger implements LoggerProtocol {
         return sink;
     }
 
+    /**
+     * Returns the configuration currently in force.
+     *
+     * <p>The snapshot is immutable, so it is handed out directly.
+     *
+     * @return immutable entries, never null
+     */
     @Override
     public Map<String, Object> getConfig() {
-        return options;
+        return settings;
     }
 
+    /**
+     * Replaces the configuration and applies it immediately.
+     *
+     * @param newConfig new entries; null clears the configuration
+     */
     @Override
     public void reconfigure(Map<String, Object> newConfig) {
-        this.options = snapshot(newConfig);
-        applyConfiguredLevel();
+        installSettings(newConfig);
     }
 }
