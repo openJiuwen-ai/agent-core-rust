@@ -15,11 +15,15 @@ import java.util.TreeSet;
 import java.util.jar.JarFile;
 import java.util.regex.Pattern;
 import javax.tools.ToolProvider;
-import org.slf4j.Logger;
-import org.slf4j.LoggerFactory;
+import java.util.logging.Logger;
 /** Android Java 档位源码筛选和产物校验工具，仅依赖构建已有的 JDK 21。 */
 class JavaApiProfiles {
-    private static final Logger LOG = LoggerFactory.getLogger(JavaApiProfiles.class);
+    /**
+     * 构建期工具的日志器：用 JDK 自带的 java.util.logging。
+     * <p>本文件由脚本以 {@code java JavaApiProfiles.java} 单文件源码方式启动，
+     * 编译期没有任何外部 classpath，因此不能依赖 slf4j 等第三方日志门面。
+     */
+    private static final Logger LOG = Logger.getLogger(JavaApiProfiles.class.getName());
 
     private static final Pattern BEGIN = Pattern.compile(
             "// ANDROID_PROFILE_BEGIN:(cockipt_device|cockipt_device_no_mcp|l1|l2|workflow|a2a_remote|controller_agent|mcp)");
