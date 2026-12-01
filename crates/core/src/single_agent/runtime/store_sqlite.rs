@@ -208,6 +208,16 @@ impl SessionStore for SqliteSessionStore {
             .transpose()?;
         snapshot.map(ExecutionSnapshot::upgrade_schema).transpose()
     }
+    fn load_revision(&self, session: &str) -> Result<Option<u64>> {
+        let conn = self.0.lock().map_err(|_| storage())?;
+        conn.query_row(
+            "SELECT revision FROM coding_sessions WHERE session_id=?1",
+            [session],
+            |r| r.get(0),
+        )
+        .optional()
+        .map_err(|_| storage())
+    }
     fn commit(&self, snapshot: &ExecutionSnapshot, expected: u64) -> Result<()> {
         let mut conn = self.0.lock().map_err(|_| storage())?;
         let tx = conn
