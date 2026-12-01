@@ -54,11 +54,13 @@ public final class StreamingRemoteAgent implements A2aCapableRemoteAgent {
                 ? stringifyKeys(nestedKwargs)
                 : rawConfig;
         String url = rawConfig.get("url") != null ? String.valueOf(rawConfig.get("url")) : null;
+        String effectiveVersion = version != null ? version : "";
+        String effectiveTopic = topic != null ? topic : DistributedRunner.agentTopic(agentId, effectiveVersion);
         RemoteClientConfig clientConfig = RemoteClientConfig.builder()
                 .id(agentId)
-                .version(version != null ? version : "")
+                .version(effectiveVersion)
                 .description(description)
-                .topic(topic != null ? topic : DistributedRunner.agentTopic(agentId, version != null ? version : ""))
+                .topic(effectiveTopic)
                 .protocol(protocol != null ? protocol : ProtocolEnum.A2A)
                 .url(url)
                 .kwargs(kwargs)
@@ -251,19 +253,42 @@ public final class StreamingRemoteAgent implements A2aCapableRemoteAgent {
             }
             String resultType = String.valueOf(envelope.get("result_type"));
             if ("ok".equalsIgnoreCase(resultType)) {
-                Object data = envelope.get("data");
-                return data instanceof Map<?, ?> map ? stringifyKeys(map) : (data != null ? data : Map.of());
+                return extractOkData(envelope);
             }
-            // error envelope
-            String message = String.valueOf(envelope.get("message"));
-            Object code = envelope.get("code");
-            throw ErrorHelper.buildError(
-                    StatusCode.REMOTE_AGENT_EXECUTION_ERROR,
-                    null,
-                    message != null && !"null".equals(message) ? message : "A2A remote agent execution failed",
-                    null,
-                    Map.of("agent_id", agentId, "code", String.valueOf(code)));
+            throw buildEnvelopeError(envelope);
         });
+    }
+
+    /**
+     * ok 信封：Map 数据统一键类型，非 Map 原样返回，null 用空 Map 兜底。
+     *
+     * @param envelope 已解析的信封 Map
+     * @return 信封里的 data
+     */
+    private static Object extractOkData(Map<?, ?> envelope) {
+        Object data = envelope.get("data");
+        if (data instanceof Map<?, ?> map) {
+            return stringifyKeys(map);
+        }
+        return data != null ? data : Map.of();
+    }
+
+    /**
+     * error 信封：按原有错误类型与消息文本组装异常（调用方直接抛出）。
+     *
+     * @param envelope 已解析的信封 Map
+     * @return 待抛出的错误
+     */
+    private BaseError buildEnvelopeError(Map<?, ?> envelope) {
+        // error envelope
+        String message = String.valueOf(envelope.get("message"));
+        Object code = envelope.get("code");
+        return ErrorHelper.buildError(
+                StatusCode.REMOTE_AGENT_EXECUTION_ERROR,
+                null,
+                message != null && !"null".equals(message) ? message : "A2A remote agent execution failed",
+                null,
+                Map.of("agent_id", agentId, "code", String.valueOf(code)));
     }
 
     /**

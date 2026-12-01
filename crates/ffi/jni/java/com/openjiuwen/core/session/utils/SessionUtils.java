@@ -70,7 +70,8 @@ public final class SessionUtils {
      * Auto-generated for codecheck compliance.
      */
     public static List<Object> splitNestedPath(String nestedKey) {
-        if (nestedKey == null || !(nestedKey instanceof String)) {
+        // 入参已是 String，instanceof 恒真，只需判 null。
+        if (nestedKey == null) {
             return List.of();
         }
         if (!nestedKey.contains(NESTED_PATH_SPLIT)
@@ -156,37 +157,49 @@ public final class SessionUtils {
             return new PathEntry(nestedPath, source);
         }
         Object current = source;
-        for (int i = 0; i < paths.size(); i++) {
-            Object path = paths.get(i);
-            boolean isLast = (i == paths.size() - 1);
-            if (path instanceof String strPath) {
-                if (!(current instanceof Map<?, ?> map)) {
-                    return NOT_FOUND;
-                }
-                if (isLast) {
-                    return ensureMapLeaf(map, strPath, createIfAbsent);
-                }
-                Object next = ensureMapChild(map, strPath, createIfAbsent, nextIsInteger(paths, i));
-                if (next == ABSENT) {
-                    return NOT_FOUND;
-                }
-                current = next;
-            } else if (path instanceof Integer intPath) {
-                if (!(current instanceof List<?> list)) {
-                    return NOT_FOUND;
-                }
-                if (isLast) {
-                    return ensureListLeaf(list, intPath, createIfAbsent);
-                }
-                Object next = ensureListChild(list, intPath, createIfAbsent);
-                if (next == ABSENT) {
-                    return NOT_FOUND;
-                }
-                current = next;
+        for (int i = 0; i < paths.size() - 1; i++) {
+            current = descendPath(paths, i, current, createIfAbsent);
+            if (current == ABSENT) {
+                return NOT_FOUND;
             }
-            else {
-                // 其余情况不处理
-            }
+        }
+        return finishPath(paths.get(paths.size() - 1), current, createIfAbsent);
+    }
+
+    /**
+     * 中间层：按 {@code paths[index]} 从当前容器下钻一层。
+     *
+     * @param paths          路径分段列表
+     * @param index          当前段下标（非最后一段）
+     * @param current        当前容器
+     * @param createIfAbsent 缺失时是否补建
+     * @return 下一层容器；无法下钻时返回 {@link #ABSENT}
+     */
+    private static Object descendPath(List<Object> paths, int index, Object current, boolean createIfAbsent) {
+        Object path = paths.get(index);
+        if (path instanceof String strPath && current instanceof Map<?, ?> map) {
+            return ensureMapChild(map, strPath, createIfAbsent, nextIsInteger(paths, index));
+        }
+        if (path instanceof Integer intPath && current instanceof List<?> list) {
+            return ensureListChild(list, intPath, createIfAbsent);
+        }
+        return ABSENT;
+    }
+
+    /**
+     * 最后一层：按最后一段路径定位目标位置。
+     *
+     * @param path           最后一段路径（String 键或 Integer 下标）
+     * @param current        当前容器
+     * @param createIfAbsent 缺失时是否补建
+     * @return 目标位置的 {@link PathEntry}；容器类型不匹配时返回 {@link #NOT_FOUND}
+     */
+    private static PathEntry finishPath(Object path, Object current, boolean createIfAbsent) {
+        if (path instanceof String strPath && current instanceof Map<?, ?> map) {
+            return ensureMapLeaf(map, strPath, createIfAbsent);
+        }
+        if (path instanceof Integer intPath && current instanceof List<?> list) {
+            return ensureListLeaf(list, intPath, createIfAbsent);
         }
         return NOT_FOUND;
     }
@@ -304,45 +317,79 @@ public final class SessionUtils {
      * Auto-generated for codecheck compliance.
      */
     public static void updateByKey(Object key, Object newValue, Object source) {
-        if (source instanceof Map map) {
-            Object existing = map.get(key);
-            Object expandedValue = expandNestedStructure(newValue);
-            if (existing instanceof Map && expandedValue instanceof Map) {
-                updateDict((Map<String, Object>) expandedValue, (Map<String, Object>) existing, false);
-            } else {
-                map.put(key, expandedValue);
-            }
+        if (source instanceof Map) {
+            updateMapValue(key, newValue, (Map<?, ?>) source);
             return;
         }
-        if (source instanceof List list && key instanceof Number number) {
-            int index = normalizeListIndex(number.intValue(), list.size());
-            if (index < 0 || index >= list.size()) {
-                return;
-            }
-
-            Object existing = list.get(index);
-            Object expandedValue = expandNestedStructure(newValue);
-            if (existing instanceof Map && expandedValue instanceof Map) {
-                updateDict((Map<String, Object>) expandedValue, (Map<String, Object>) existing, false);
-            } else {
-                list.set(index, expandedValue);
-            }
+        if (source instanceof List<?> list && key instanceof Number number) {
+            updateListValueByNumber(list, number, newValue);
         } else if (source instanceof List<?> list && key instanceof Integer index) {
-            @SuppressWarnings("unchecked")
-            List<Object> writableList = (List<Object>) list;
-            if (index >= 0 && index < writableList.size()) {
-                Object existing = writableList.get(index);
-                if (existing instanceof Map && newValue instanceof Map) {
-                    updateDict((Map<String, Object>) newValue, (Map<String, Object>) existing, false);
-                } else {
-                    writableList.set(index, expandNestedStructure(newValue));
-                }
+            updateListValueByInteger(list, index, newValue);
+        }
+    }
+
+    /**
+     * Map 分支：新值与已有值同为 Map 时递归合并，否则直接覆盖。
+     *
+     * @param key      目标键
+     * @param newValue 新值
+     * @param map      被更新的 Map
+     */
+    @SuppressWarnings("unchecked")
+    private static void updateMapValue(Object key, Object newValue, Map<?, ?> map) {
+        Map<Object, Object> writable = (Map<Object, Object>) map;
+        Object existing = map.get(key);
+        Object expandedValue = expandNestedStructure(newValue);
+        if (existing instanceof Map && expandedValue instanceof Map) {
+            updateDict((Map<String, Object>) expandedValue, (Map<String, Object>) existing, false);
+        } else {
+            writable.put(key, expandedValue);
+        }
+    }
+
+    /**
+     * List 分支（Number 下标）：下标归一后越界即忽略，否则按 Map 合并或直接写入。
+     *
+     * @param list     被更新的 List
+     * @param number   下标
+     * @param newValue 新值
+     */
+    @SuppressWarnings("unchecked")
+    private static void updateListValueByNumber(List<?> list, Number number, Object newValue) {
+        List<Object> writable = (List<Object>) list;
+        int index = normalizeListIndex(number.intValue(), list.size());
+        if (index < 0 || index >= list.size()) {
+            return;
+        }
+
+        Object existing = list.get(index);
+        Object expandedValue = expandNestedStructure(newValue);
+        if (existing instanceof Map && expandedValue instanceof Map) {
+            updateDict((Map<String, Object>) expandedValue, (Map<String, Object>) existing, false);
+        } else {
+            writable.set(index, expandedValue);
+        }
+    }
+
+    /**
+     * List 分支（Integer 下标）：下标合法时按 Map 合并或展开后写入。
+     *
+     * @param list     被更新的 List
+     * @param index    下标
+     * @param newValue 新值
+     */
+    @SuppressWarnings("unchecked")
+    private static void updateListValueByInteger(List<?> list, Integer index, Object newValue) {
+        List<Object> writableList = (List<Object>) list;
+        if (index >= 0 && index < writableList.size()) {
+            Object existing = writableList.get(index);
+            if (existing instanceof Map && newValue instanceof Map) {
+                updateDict((Map<String, Object>) newValue, (Map<String, Object>) existing, false);
+            } else {
+                writableList.set(index, expandNestedStructure(newValue));
             }
         }
-    else {
-        // 其余情况不处理
     }
-}
 
     @SuppressWarnings("unchecked")
     /**
@@ -427,50 +474,91 @@ public final class SessionUtils {
      */
     public static Object getBySchema(Object schema, Map<String, Object> inputData, String nestedPath, boolean isRoot) {
         // G.MET.03：入参 inputData 不直接当临时变量反复改写，用局部变量承接。
-        Map<String, Object> data = inputData;
-        if (nestedPath != null && !nestedPath.isEmpty()) {
-            Object nested = getValueByNestedPath(nestedPath, inputData);
-            if (nested instanceof Map) {
-                @SuppressWarnings("unchecked")
-                Map<String, Object> nestedMap = (Map<String, Object>) nested;
-                data = nestedMap;
-            } else {
-                throw new IllegalStateException("getBySchema() nested path is not a map: " + nestedPath);
-            }
-        }
+        Map<String, Object> data = resolveSchemaData(inputData, nestedPath);
         if (schema == null || data == null) {
             throw new IllegalStateException("getBySchema() returned no value");
         }
+        Object result = schema;
         if (schema instanceof String strSchema) {
-            String originKey = extractOriginKey(strSchema);
-            if (originKey.equals(strSchema) && !isRoot) {
-                return strSchema;
-            }
-            return getValueByNestedPath(originKey, data);
+            result = resolveStringSchema(strSchema, data, isRoot);
         } else if (schema instanceof Map<?, ?> mapSchema) {
-            Map<String, Object> result = new LinkedHashMap<>();
-            for (Map.Entry<?, ?> entry : mapSchema.entrySet()) {
-                String targetKey = asString(entry.getKey());
-                Object targetSchema = entry.getValue();
-                if (targetSchema instanceof List || targetSchema instanceof Map
-                        || (targetSchema instanceof String && isRefPath((String) targetSchema))) {
-                    result.put(targetKey, getBySchema(targetSchema, data, null, false));
-                } else {
-                    result.put(targetKey, targetSchema);
-                }
-            }
-            return result;
+            result = resolveMapSchema(mapSchema, data);
         } else if (schema instanceof List<?> listSchema) {
-            List<Object> result = new ArrayList<>();
-            for (Object item : listSchema) {
-                result.add(getBySchema(item, data, null, false));
+            result = resolveListSchema(listSchema, data);
+        }
+        return result;
+    }
+
+    /**
+     * 解析嵌套路径前缀，返回真正用于取值的数据 Map。
+     *
+     * @param inputData  原始数据源
+     * @param nestedPath 可选嵌套路径前缀，null 或空串表示不下钻
+     * @return 下钻后的数据 Map；未指定前缀时原样返回 {@code inputData}
+     */
+    @SuppressWarnings("unchecked")
+    private static Map<String, Object> resolveSchemaData(Map<String, Object> inputData, String nestedPath) {
+        if (nestedPath == null || nestedPath.isEmpty()) {
+            return inputData;
+        }
+        Object nested = getValueByNestedPath(nestedPath, inputData);
+        if (nested instanceof Map) {
+            return (Map<String, Object>) nested;
+        }
+        throw new IllegalStateException("getBySchema() nested path is not a map: " + nestedPath);
+    }
+
+    /**
+     * String schema：非根层的普通字符串按字面值返回，其余按路径取值。
+     *
+     * @param strSchema schema 字符串
+     * @param data      数据源
+     * @param isRoot    是否根层调用
+     * @return schema 字面值或按路径取到的值
+     */
+    private static Object resolveStringSchema(String strSchema, Map<String, Object> data, boolean isRoot) {
+        String originKey = extractOriginKey(strSchema);
+        if (originKey.equals(strSchema) && !isRoot) {
+            return strSchema;
+        }
+        return getValueByNestedPath(originKey, data);
+    }
+
+    /**
+     * Map schema：逐字段取值，引用型字段递归解析，其余字段原样保留。
+     *
+     * @param mapSchema 字段名到子 schema 的映射
+     * @param data      数据源
+     * @return 字段名到取值的映射
+     */
+    private static Map<String, Object> resolveMapSchema(Map<?, ?> mapSchema, Map<String, Object> data) {
+        Map<String, Object> result = new LinkedHashMap<>();
+        for (Map.Entry<?, ?> entry : mapSchema.entrySet()) {
+            String targetKey = asString(entry.getKey());
+            Object targetSchema = entry.getValue();
+            if (targetSchema instanceof List || targetSchema instanceof Map
+                    || (targetSchema instanceof String && isRefPath((String) targetSchema))) {
+                result.put(targetKey, getBySchema(targetSchema, data, null, false));
+            } else {
+                result.put(targetKey, targetSchema);
             }
-            return result;
         }
-        else {
-            // 其余情况不处理
+        return result;
+    }
+
+    /**
+     * List schema：逐元素递归解析。
+     *
+     * @param listSchema 子 schema 列表
+     * @param data       数据源
+     * @return 解析后的取值列表
+     */
+    private static List<Object> resolveListSchema(List<?> listSchema, Map<String, Object> data) {
+        List<Object> result = new ArrayList<>();
+        for (Object item : listSchema) {
+            result.add(getBySchema(item, data, null, false));
         }
-        return schema;
+        return result;
     }
 
     /**
@@ -482,27 +570,32 @@ public final class SessionUtils {
      * @return true if extension succeeded or was not needed
      */
     public static boolean safeExtendContainer(List<Object> container, int targetIndex, boolean isFinalIndex) {
-        if (container == null) {
-            return false;
-        }
-        if (targetIndex < 0 || targetIndex > 10000) {
+        if (!canExtendContainer(container, targetIndex)) {
             return false;
         }
         int currentLength = container.size();
         if (targetIndex < currentLength) {
             return true;
         }
-        int expansionNeeded = targetIndex - currentLength + 1;
-        if (expansionNeeded > 10000) {
+        for (int i = currentLength; i < targetIndex; i++) {
+            container.add(null);
+        }
+        container.add(isFinalIndex ? new LinkedHashMap<>() : new ArrayList<>());
+        return true;
+    }
+
+    /**
+     * 判断容器与目标下标是否在允许的扩容范围内。
+     *
+     * @param container   待扩容的列表，允许为 null
+     * @param targetIndex 目标下标
+     * @return 容器非 null、下标在 [0,10000] 且需要扩容的长度不超过 10000 时返回 true
+     */
+    private static boolean canExtendContainer(List<Object> container, int targetIndex) {
+        if (container == null || targetIndex < 0 || targetIndex > 10000) {
             return false;
         }
-         {
-            for (int i = currentLength; i < targetIndex; i++) {
-                container.add(null);
-            }
-            container.add(isFinalIndex ? new LinkedHashMap<>() : new ArrayList<>());
-            return true;
-        } 
+        return targetIndex - container.size() + 1 <= 10000;
     }
 
     /**
@@ -575,18 +668,10 @@ public final class SessionUtils {
         }
         List<Object> currentList = (List<Object>) current;
         Integer adjustedIdx = normalizeIndex(idx, currentList.size());
-        if (adjustedIdx == null) {
+        if (adjustedIdx == null || !ensureIndexSlot(currentList, adjustedIdx, createIfAbsent, false)) {
             return ABSENT;
         }
-        if (adjustedIdx >= currentList.size()
-                && (!createIfAbsent || !safeExtendContainer(currentList, adjustedIdx, false))) {
-            return ABSENT;
-        }
-        Object next = currentList.get(adjustedIdx);
-        if (next != null && !(next instanceof List)) {
-            return ABSENT;
-        }
-        return next;
+        return checkedListChild(currentList, adjustedIdx);
     }
 
     /** 最后一层：必要时扩容，返回 {@code 下标 + list} 的 {@link PathEntry}。 */
@@ -597,14 +682,42 @@ public final class SessionUtils {
         }
         List<Object> finalList = (List<Object>) current;
         Integer adjustedFinalIdx = normalizeIndex(idx, finalList.size());
-        if (adjustedFinalIdx == null) {
-            return NOT_FOUND;
-        }
-        if (adjustedFinalIdx >= finalList.size()
-                && (!createIfAbsent || !safeExtendContainer(finalList, adjustedFinalIdx, true))) {
+        if (adjustedFinalIdx == null || !ensureIndexSlot(finalList, adjustedFinalIdx, createIfAbsent, true)) {
             return NOT_FOUND;
         }
         return new PathEntry(adjustedFinalIdx, finalList);
+    }
+
+    /**
+     * 必要时把列表扩到目标下标可达。
+     *
+     * @param list           目标列表
+     * @param index          目标下标（已归一，非负）
+     * @param createIfAbsent 是否允许扩容
+     * @param isFinalIndex   是否为最后一层（决定补位元素是 Map 还是 List）
+     * @return 下标已可达时返回 true；不允许扩容或扩容失败时返回 false
+     */
+    private static boolean ensureIndexSlot(List<Object> list, int index, boolean createIfAbsent,
+            boolean isFinalIndex) {
+        if (index < list.size()) {
+            return true;
+        }
+        return createIfAbsent && safeExtendContainer(list, index, isFinalIndex);
+    }
+
+    /**
+     * 取中间层的子容器。
+     *
+     * @param list  当前列表
+     * @param index 已确认可达的下标
+     * @return 子容器；值为非 null 且不是 List 时返回 {@link #ABSENT}
+     */
+    private static Object checkedListChild(List<Object> list, int index) {
+        Object next = list.get(index);
+        if (next != null && !(next instanceof List)) {
+            return ABSENT;
+        }
+        return next;
     }
 
 

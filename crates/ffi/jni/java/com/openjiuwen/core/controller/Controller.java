@@ -54,15 +54,16 @@ import java.util.function.Function;
  */
 public class Controller {
 
-    private BaseCard card;
-    private Object abilityManager;
-    private ControllerConfig config;
-    private ContextEngine contextEngine;
-    private TaskManager taskManager;
-    private EventQueue eventQueue;
-    private TaskScheduler taskScheduler;
-    private EventHandler eventHandler;
-    private volatile boolean started = false;
+    // 以下成员为包级可见：同包的 ControllerAccess 需要直接读写，避免反射提升可访问性。
+    BaseCard card;
+    Object abilityManager;
+    ControllerConfig config;
+    ContextEngine contextEngine;
+    TaskManager taskManager;
+    EventQueue eventQueue;
+    TaskScheduler taskScheduler;
+    EventHandler eventHandler;
+    volatile boolean started = false;
 
     public Controller() {
     }
@@ -211,20 +212,32 @@ public class Controller {
         if (session == null || taskManager == null) {
             return false;
         }
-         {
-            Object controllerState = session.getState("controller");
-            if (!(controllerState instanceof Map<?, ?> stateMap)) {
-                return false;
-            }
-            Object tmState = stateMap.get("task_manager_state");
-            if (!(tmState instanceof Map<?, ?>)) {
-                return false;
-            }
-            @SuppressWarnings("unchecked")
-            Map<String, Object> tmMap = (Map<String, Object>) tmState;
-            taskManager.loadState(TaskManagerState.fromMap(tmMap));
-            return true;
-        } 
+        java.util.Optional<Map<String, Object>> tmState = persistedTaskManagerState(session);
+        if (tmState.isEmpty()) {
+            return false;
+        }
+        taskManager.loadState(TaskManagerState.fromMap(tmState.get()));
+        return true;
+    }
+
+    /**
+     * 从 session 的 {@code controller} 状态块中取出 {@code task_manager_state} 快照。
+     *
+     * @param session 会话
+     * @return 已保存的 TaskManager 状态；缺失或类型不符时返回空
+     */
+    private static java.util.Optional<Map<String, Object>> persistedTaskManagerState(AgentSessionApi session) {
+        Object controllerState = session.getState("controller");
+        if (!(controllerState instanceof Map<?, ?> stateMap)) {
+            return java.util.Optional.empty();
+        }
+        Object tmState = stateMap.get("task_manager_state");
+        if (!(tmState instanceof Map<?, ?>)) {
+            return java.util.Optional.empty();
+        }
+        @SuppressWarnings("unchecked")
+        Map<String, Object> tmMap = (Map<String, Object>) tmState;
+        return java.util.Optional.of(tmMap);
     }
 
     /**
@@ -399,25 +412,31 @@ public class Controller {
             if (nextItem != null) {
                 return true;
             }
+            return advance();
+        }
+
+        /** 从底层流取下一条；遇到完成标记或流结束时收尾并返回 {@code false}。 */
+        private boolean advance() {
             while (delegate.hasNext()) {
                 Object item = delegate.next();
-
-                if (item instanceof ControllerOutputChunk chunk) {
-                    if (chunk.getControllerPayload() != null
-                            && ControllerOutputPayload.ALL_TASKS_PROCESSED.equals(
-                                    chunk.getControllerPayload().getType())) {
-                        finishStream();
-                        return false;
-                    }
+                if (isCompletionMarker(item)) {
+                    finishStream();
+                    return false;
                 }
-
                 nextItem = item;
                 return true;
             }
-
             // Stream ended naturally
             finishStream();
             return false;
+        }
+
+        /** 判断元素是否为 {@code all_tasks_processed} 完成标记。 */
+        private static boolean isCompletionMarker(Object item) {
+            return item instanceof ControllerOutputChunk chunk
+                    && chunk.getControllerPayload() != null
+                    && ControllerOutputPayload.ALL_TASKS_PROCESSED.equals(
+                            chunk.getControllerPayload().getType());
         }
 
         @Override

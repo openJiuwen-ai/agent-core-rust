@@ -68,7 +68,7 @@ class SystemAgentMatcherSpikeTest {
         card.setDescription("SystemAgent matcher dual-write spike");
 
         SpikeSystemAgent agent = new SpikeSystemAgent(card, runtimeConfig);
-        Object jniAgent = reflectField(agent, "jniAgent");
+        Object jniAgent = agent.nativeHandle();
         LOG.info("[sys-spike] jniAgent=" + jniAgent);
         assertNotNull(jniAgent, "rust handle must be live");
 
@@ -126,22 +126,6 @@ class SystemAgentMatcherSpikeTest {
             LOG.info("[sys-spike] " + label + " query=" + query);
             LOG.info("[sys-spike] " + label + " result=" + result);
         } 
-    }
-
-    private static Object reflectField(Object target, String name) {
-        Class<?> c = target.getClass();
-        while (c != null) {
-            try {
-                Field f = c.getDeclaredField(name);
-                f.setAccessible(true);
-                return f.get(target);
-            } catch (NoSuchFieldException e) {
-                c = c.getSuperclass();
-            } catch (IllegalAccessException e) {
-                return "access-failed:" + e.getMessage();
-            }
-        }
-        throw new IllegalStateException("reflectField() returned no value");
     }
 
     private static Session stubSession(String id) {

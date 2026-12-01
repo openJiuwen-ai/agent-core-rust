@@ -78,24 +78,28 @@ public final class ToolExposurePolicy {
         }
         List<ToolInfo> resolved = new ArrayList<>();
         for (ToolInfo tool : allTools) {
-            if (tool == null || tool.getName() == null) {
-                continue;
+            if (isToolVisible(tool)) {
+                resolved.add(tool);
             }
-            String name = tool.getName();
-            if (mode == Mode.ALLOW_LIST) {
-                if (matchesAny(name, allowList)) {
-                    resolved.add(tool);
-                }
-            } else if (mode == Mode.DENY_LIST) {
-                if (!matchesAny(name, denyList)) {
-                    resolved.add(tool);
-                }
-            }
-        else {
-            // 其余情况不处理
         }
-    }
         return resolved;
+    }
+
+    /**
+     * 判断单个工具在当前模式下是否对外暴露。
+     *
+     * @param tool 待判断的工具，可为 null
+     * @return 在白名单模式下列表命中、或在黑名单模式下列表未命中时为 true
+     */
+    private boolean isToolVisible(ToolInfo tool) {
+        if (tool == null || tool.getName() == null) {
+            return false;
+        }
+        String name = tool.getName();
+        if (mode == Mode.ALLOW_LIST) {
+            return matchesAny(name, allowList);
+        }
+        return mode == Mode.DENY_LIST && !matchesAny(name, denyList);
     }
 
     /**

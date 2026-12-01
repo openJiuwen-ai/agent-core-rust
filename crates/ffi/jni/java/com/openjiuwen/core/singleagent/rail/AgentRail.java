@@ -205,8 +205,8 @@ public abstract class AgentRail {
 
     private Consumer<AgentCallbackContext> buildCallback(String methodName) {
         try {
+            // getMethod 只返回 public 方法，无需 setAccessible 提升可访问性。
             Method method = this.getClass().getMethod(methodName, AgentCallbackContext.class);
-            method.setAccessible(true);
             return ctx -> {
                 try {
                     method.invoke(this, ctx);

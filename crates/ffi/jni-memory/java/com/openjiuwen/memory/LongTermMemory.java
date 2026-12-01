@@ -258,7 +258,8 @@ public final class LongTermMemory implements AutoCloseable {
         }
         Map<String, Object> request = new LinkedHashMap<>();
         request.put("operation", operation);
-        if (values != null) request.putAll(values);
+        // values 在上方已被解引用，这里不可能为 null。
+        request.putAll(values);
         return JniLongTermMemory.operate(memoryId, GSON.toJson(request));
     }
 
@@ -493,8 +494,9 @@ public final class LongTermMemory implements AutoCloseable {
          * AAR 保持零网络依赖）。
          */
         public Builder embedding(String modelName, String baseUrl, String apiKey, int dimension) {
-            if (modelName == null || modelName.isBlank() || baseUrl == null || baseUrl.isBlank()
-                    || dimension <= 0) {
+            boolean missingModelName = modelName == null || modelName.isBlank();
+            boolean missingBaseUrl = baseUrl == null || baseUrl.isBlank();
+            if (missingModelName || missingBaseUrl || dimension <= 0) {
                 throw new IllegalArgumentException("Embedding requires modelName, baseUrl and a positive dimension");
             }
             embedding = new LinkedHashMap<>();
@@ -564,34 +566,49 @@ public final class LongTermMemory implements AutoCloseable {
                 throw new IllegalArgumentException(
                         "embedding(...) cannot be combined with hostEmbedding(...)");
             }
-            if (storageAdapter != null) {
-                // 宿主模式与显式后端选择互斥：未选择（null）即默认走宿主存储。
-                if (backend != null) {
-                    throw new IllegalArgumentException(
-                            "storage(...) cannot be combined with sqlitePath(...) or inMemory()");
-                }
-                if (fastPathJson != null) {
-                    throw new IllegalArgumentException(
-                            "fastPath(String) is for the default backends; use MemoryStorageOptions.fastPath(...) in storage mode");
-                }
-                Map<String, Object> options = new LinkedHashMap<>();
-                options.put("allow_create_tables", storageOptions.allowCreateTables());
-                if (embedding != null) options.put("embedding", embedding);
-                if (hostEmbeddingProviderId != null) {
-                    options.put("host_embedding", hostEmbeddingJson());
-                }
-                String storageFastPath = storageOptions.fastPathJson();
-                if (storageFastPath != null && !storageFastPath.isBlank()) {
-                    options.put("fast_path", requireObject(storageFastPath, "fast_path"));
-                }
-                Map<String, Object> result = checked(JniLongTermMemory.createWithStorage(
-                        modelClientJson, modelRequestJson, GSON.toJson(options), storageAdapter));
-                Object id = result.get("memory_id");
-                if (!(id instanceof String) || ((String) id).isBlank()) {
-                    throw new IllegalStateException("Native memory creation did not return a handle");
-                }
-                return new LongTermMemory((String) id);
+            return storageAdapter != null ? buildWithStorage() : buildWithDefaultBackend();
+        }
+
+        /**
+         * 宿主接管存储模式：校验互斥配置后，用调用方的 storage 适配器创建原生资源。
+         *
+         * @return 新建的长期记忆门面
+         */
+        private LongTermMemory buildWithStorage() {
+            // 宿主模式与显式后端选择互斥：未选择（null）即默认走宿主存储。
+            if (backend != null) {
+                throw new IllegalArgumentException(
+                        "storage(...) cannot be combined with sqlitePath(...) or inMemory()");
             }
+            if (fastPathJson != null) {
+                throw new IllegalArgumentException(
+                        "fastPath(String) is for the default backends; use MemoryStorageOptions.fastPath(...) in storage mode");
+            }
+            Map<String, Object> options = new LinkedHashMap<>();
+            options.put("allow_create_tables", storageOptions.allowCreateTables());
+            if (embedding != null) options.put("embedding", embedding);
+            if (hostEmbeddingProviderId != null) {
+                options.put("host_embedding", hostEmbeddingJson());
+            }
+            String storageFastPath = storageOptions.fastPathJson();
+            if (storageFastPath != null && !storageFastPath.isBlank()) {
+                options.put("fast_path", requireObject(storageFastPath, "fast_path"));
+            }
+            Map<String, Object> result = checked(JniLongTermMemory.createWithStorage(
+                    modelClientJson, modelRequestJson, GSON.toJson(options), storageAdapter));
+            Object id = result.get("memory_id");
+            if (!(id instanceof String) || ((String) id).isBlank()) {
+                throw new IllegalStateException("Native memory creation did not return a handle");
+            }
+            return new LongTermMemory((String) id);
+        }
+
+        /**
+         * 默认后端模式：组装 backend / 向量 / 规则快链路配置，委托 {@code fromJson} 创建。
+         *
+         * @return 新建的长期记忆门面
+         */
+        private LongTermMemory buildWithDefaultBackend() {
             if ("sqlite".equals(backend)) {
                 // store-sqlite 不在商用窄面：与 fromJson 同语义的明确失败。
                 throw new IllegalArgumentException(

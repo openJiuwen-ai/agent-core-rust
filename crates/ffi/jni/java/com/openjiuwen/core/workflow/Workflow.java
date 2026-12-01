@@ -607,8 +607,11 @@ public class Workflow implements AutoCloseable {
             throw componentInvalid(compId, ability, "the component is null");
         }
         if (component instanceof ComponentComposable composable) {
+            // 在构造组件时读取当前运行的会话/上下文，lambda 内不再直接引用字段。
+            WorkflowSessionApi session = currentSession;
+            ModelContext context = currentContext;
             return inputsJson -> writeJson(composable.run(ability, fromJson(inputsJson),
-                    currentSession, currentContext));
+                    session, context));
         }
         if (component instanceof Function<?, ?> function) {
             @SuppressWarnings("unchecked")
@@ -741,23 +744,34 @@ public class Workflow implements AutoCloseable {
         if (session instanceof WorkflowSessionApi api) {
             return api;
         }
+        return sessionViewFromValue(session);
+    }
+
+    /**
+     * 从 String / Session / BaseSession 形态的入参构造 session 视图；非法类型报错。
+     *
+     * @param session 非 null 且不是 {@link WorkflowSessionApi} 的会话入参
+     * @return 会话视图
+     * @throws com.openjiuwen.core.common.exception.BaseError 入参类型不受支持时抛出
+     */
+    private WorkflowSessionApi sessionViewFromValue(Object session) {
         if (session instanceof String text) {
             return text.isBlank()
                     ? new WorkflowSessionApi(null, null, null)
                     : new WorkflowSessionApi(null, text, null);
         }
-        if (session instanceof Session base) {
-            String sessionId = base.getSessionId();
-            if (sessionId == null || sessionId.isBlank()) {
-                return new WorkflowSessionApi(null, null, null);
-            }
-            return new WorkflowSessionApi(base instanceof BaseSession parent ? parent : null,
-                    sessionId, null);
+        if (!(session instanceof Session base)) {
+            throw ErrorHelper.buildError(StatusCode.WORKFLOW_EXECUTE_SESSION_INVALID,
+                    "a session must be null, a String, a Session/BaseSession or a WorkflowSessionApi, got "
+                            + session.getClass().getName(), null, null,
+                    Map.of("workflow", String.valueOf(card.getId())));
         }
-        throw ErrorHelper.buildError(StatusCode.WORKFLOW_EXECUTE_SESSION_INVALID,
-                "a session must be null, a String, a Session/BaseSession or a WorkflowSessionApi, got "
-                        + session.getClass().getName(), null, null,
-                Map.of("workflow", String.valueOf(card.getId())));
+        String sessionId = base.getSessionId();
+        if (sessionId == null || sessionId.isBlank()) {
+            return new WorkflowSessionApi(null, null, null);
+        }
+        return new WorkflowSessionApi(base instanceof BaseSession parent ? parent : null,
+                sessionId, null);
     }
 
     // =========================================================================
@@ -830,17 +844,28 @@ public class Workflow implements AutoCloseable {
             return "{}";
         }
         if (inputs instanceof String text) {
-            if (text.isBlank()) {
-                return "{}";
-            }
-            if (tryParse(text) == null) {
-                throw ErrorHelper.buildError(StatusCode.WORKFLOW_EXECUTE_INPUT_INVALID,
-                        "a String input must hold JSON", null, null,
-                        Map.of("inputs", text, "workflow", String.valueOf(card.getId())));
-            }
-            return text;
+            return jsonTextOrEmpty(text);
         }
         return writeJson(inputs);
+    }
+
+    /**
+     * 校验字符串形态的 inputs：空白串按空对象处理，其余必须是合法 JSON。
+     *
+     * @param text 字符串形态的 inputs
+     * @return 原样返回的 JSON 文本，或空白串对应的 {@code "{}"}
+     * @throws com.openjiuwen.core.common.exception.BaseError 文本不是合法 JSON 时抛出
+     */
+    private String jsonTextOrEmpty(String text) {
+        if (text.isBlank()) {
+            return "{}";
+        }
+        if (tryParse(text) == null) {
+            throw ErrorHelper.buildError(StatusCode.WORKFLOW_EXECUTE_INPUT_INVALID,
+                    "a String input must hold JSON", null, null,
+                    Map.of("inputs", text, "workflow", String.valueOf(card.getId())));
+        }
+        return text;
     }
 
     private String edgeSourceJson(Object srcCompId) {

@@ -43,7 +43,7 @@ public class AgentSessionApi implements Session {
     private final AgentSession inner;
     private final Object card;
 
-    private final AtomicInteger runState = new AtomicInteger(0);
+    final AtomicInteger runState = new AtomicInteger(0);
     private SimpleAgentInteraction interaction;
 
     public AgentSessionApi(String sessionId, Map<String, Object> envs, Object card) {
@@ -126,9 +126,8 @@ public class AgentSessionApi implements Session {
 
     @SuppressWarnings({"unchecked", "rawtypes"})
     public void writeStream(Object data) {
-        // getOutputWriter() 静态类型已是 StreamWriter，直接赋值即可。
-        // 不能用 instanceof 模式：此处的模式是无条件模式，Java 17 不支持，
-        // 而 Android 档位（android/full 等）按 -source 17 编译。
+        // getOutputWriter() 静态类型已是 StreamWriter，直接赋值即可；
+        // 这里不能用 instanceof 模式（Java 17 不支持无条件模式，Android 档位要按 17 编译）。
         StreamWriter writer = inner.streamWriterManager().getOutputWriter();
         if (writer != null) {
             writer.write(data);

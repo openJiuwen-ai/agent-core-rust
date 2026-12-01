@@ -312,11 +312,9 @@ public class InferenceAffinityModelClient extends BaseModelClient {
         String finishReason = asString(choice.get("finish_reason"));
         String normalizedFinishReason = finishReason == null || finishReason.isBlank() ? "null" : finishReason;
 
-        if (isEmptyContent(content)
-                && (toolCalls == null || toolCalls.isEmpty())
-                && reasoningContent == null
-                && usageMetadata == null
-                && "null".equals(normalizedFinishReason)) {
+        boolean hasToolCalls = toolCalls != null && !toolCalls.isEmpty();
+        boolean hasPayload = hasToolCalls || reasoningContent != null || usageMetadata != null;
+        if (isEmptyContent(content) && !hasPayload && "null".equals(normalizedFinishReason)) {
             throw new IllegalStateException("normalizedApiBase() returned no value");
         }
 
@@ -364,37 +362,59 @@ public class InferenceAffinityModelClient extends BaseModelClient {
         }
         List<Map<String, Object>> result = new java.util.ArrayList<>();
         for (Map<String, Object> original : messages) {
-            Map<String, Object> message = new LinkedHashMap<>(original);
-            if (!"assistant".equals(message.get("role"))) {
-                result.add(message);
-                continue;
-            }
-            Object rawToolCalls = message.get("tool_calls");
-            if (!(rawToolCalls instanceof List<?> list)) {
-                result.add(message);
-                continue;
-            }
-            List<Map<String, Object>> cleaned = new java.util.ArrayList<>();
-            for (Object item : list) {
-                Map<String, Object> toolCall = asMap(item);
-                if (toolCall == null) {
-                    continue;
-                }
-                Map<String, Object> function = asMap(toolCall.get("function"));
-                Map<String, Object> cleanedToolCall = new LinkedHashMap<>();
-                cleanedToolCall.put("id", toolCall.getOrDefault("id", ""));
-                cleanedToolCall.put("type", "function");
-                cleanedToolCall.put("index", toolCall.get("index"));
-                cleanedToolCall.put("function", Map.of(
-                        "name", function != null ? String.valueOf(function.getOrDefault("name", "")) : "",
-                        "arguments", function != null ? String.valueOf(function.getOrDefault("arguments", "")) : ""
-                ));
-                cleaned.add(cleanedToolCall);
-            }
-            message.put("tool_calls", cleaned);
-            result.add(message);
+            result.add(sanitizeSingleMessage(original));
         }
         return result;
+    }
+
+    /**
+     * 规整单条消息：assistant 消息的 {@code tool_calls} 归一化为固定字段结构，
+     * 其他消息原样复制（保证调用方拿到的仍是新的 Map，不被就地改写）。
+     *
+     * @param original 原始消息
+     * @return 规整后的消息副本
+     */
+    private Map<String, Object> sanitizeSingleMessage(Map<String, Object> original) {
+        Map<String, Object> message = new LinkedHashMap<>(original);
+        Object rawToolCalls = message.get("tool_calls");
+        if (!"assistant".equals(message.get("role")) || !(rawToolCalls instanceof List<?> list)) {
+            return message;
+        }
+        message.put("tool_calls", sanitizeToolCallList(list));
+        return message;
+    }
+
+    /**
+     * 逐个规整工具调用列表；非 Map 条目由 {@link #asMap(Object)} 归一化为空 Map 后同样保留。
+     *
+     * @param list 原始工具调用列表
+     * @return 规整后的工具调用列表
+     */
+    private List<Map<String, Object>> sanitizeToolCallList(List<?> list) {
+        List<Map<String, Object>> cleaned = new java.util.ArrayList<>();
+        for (Object item : list) {
+            cleaned.add(sanitizeSingleToolCall(asMap(item)));
+        }
+        return cleaned;
+    }
+
+    /**
+     * 把单个工具调用归一化为 {@code id}/{@code type}/{@code index}/{@code function} 四字段结构。
+     *
+     * @param toolCall 原始工具调用
+     * @return 归一化后的工具调用
+     */
+    private static Map<String, Object> sanitizeSingleToolCall(Map<String, Object> toolCall) {
+        Map<String, Object> function = asMap(toolCall.get("function"));
+        Map<String, Object> cleanedToolCall = new LinkedHashMap<>();
+        cleanedToolCall.put("id", toolCall.getOrDefault("id", ""));
+        cleanedToolCall.put("type", "function");
+        cleanedToolCall.put("index", toolCall.get("index"));
+        cleanedToolCall.put("function", Map.of(
+                "name", function != null ? String.valueOf(function.getOrDefault("name", "")) : "",
+                "arguments", function != null ? String.valueOf(function.getOrDefault("arguments", "")) : ""
+        ));
+        return cleanedToolCall;
     }
 
     private String resolveModelName(String explicitModel, Map<String, Object> responseMap) {
@@ -419,11 +439,22 @@ public class InferenceAffinityModelClient extends BaseModelClient {
         }
         return UsageMetadata.builder()
                 .modelName(modelName == null ? "" : modelName)
-                .inputTokens(usage == null ? 0 : toInt(usage.get("prompt_tokens")))
-                .outputTokens(usage == null ? 0 : toInt(usage.get("completion_tokens")))
-                .totalTokens(usage == null ? 0 : toInt(usage.get("total_tokens")))
+                .inputTokens(usageInt(usage, "prompt_tokens"))
+                .outputTokens(usageInt(usage, "completion_tokens"))
+                .totalTokens(usageInt(usage, "total_tokens"))
                 .cacheTokens(cacheTokens)
                 .build();
+    }
+
+    /**
+     * 从 usage 字段中读取整型计数；usage 缺失时按 0 计。
+     *
+     * @param usage 已解析的 usage 映射，可为 null
+     * @param key   usage 中的字段名
+     * @return 该字段的整数值，缺失时为 0
+     */
+    private static int usageInt(Map<String, Object> usage, String key) {
+        return usage == null ? 0 : toInt(usage.get(key));
     }
 
     private String resolveFinishReason(Object finishReason, List<ToolCall> toolCalls) {
@@ -441,6 +472,16 @@ public class InferenceAffinityModelClient extends BaseModelClient {
         if (content instanceof String s) {
             return s;
         }
+        return writeContentAsJson(content);
+    }
+
+    /**
+     * 把非字符串内容序列化为 JSON 文本；序列化失败时退化为 {@code toString()}。
+     *
+     * @param content 待序列化的内容
+     * @return JSON 文本或内容的字符串形式
+     */
+    private static String writeContentAsJson(Object content) {
         try {
             return MAPPER.writeValueAsString(content);
         } catch (JsonProcessingException e) {
@@ -455,10 +496,7 @@ public class InferenceAffinityModelClient extends BaseModelClient {
         if (content instanceof String s) {
             return s.isBlank();
         }
-        if (content instanceof List<?> list) {
-            return list.isEmpty();
-        }
-        return false;
+        return content instanceof List<?> list && list.isEmpty();
     }
 
     @SuppressWarnings("unchecked")
@@ -519,6 +557,15 @@ public class InferenceAffinityModelClient extends BaseModelClient {
             if (nextChunk != null) {
                 return true;
             }
+            return loadNextChunk();
+        }
+
+        /**
+         * 拉取下一个分片；流已结束时返回 false，并静默关闭底层 reader。
+         *
+         * @return 是否还有下一个分片
+         */
+        private boolean loadNextChunk() {
             if (finished) {
                 return false;
             }

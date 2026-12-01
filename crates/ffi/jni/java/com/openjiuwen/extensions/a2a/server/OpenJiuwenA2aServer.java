@@ -20,8 +20,6 @@ import java.util.LinkedList;
 import java.util.List;
 import java.util.Objects;
 import java.util.Set;
-import java.util.concurrent.Executor;
-import java.util.concurrent.Executors;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.function.Consumer;
 
@@ -249,7 +247,6 @@ public class OpenJiuwenA2aServer {
         private A2aAgentCardBuilder cardBuilder = A2aAgentCardBuilder.builder();
         private AgentCard agentCard;
         private JsonRpcTransportWrapper jsonRpcTransportWrapper;
-        private Executor executor = Executors.newFixedThreadPool(16);
         private final Set<TransportProperties> supportedTransports = new HashSet<>();
         private final List<AgentRegistry> agentRegistries = new LinkedList<>();
         private AgentRegistryService agentRegistryService;
@@ -267,11 +264,6 @@ public class OpenJiuwenA2aServer {
 
         public Builder cardBuilder(A2aAgentCardBuilder cardBuilder) {
             this.cardBuilder = Objects.requireNonNull(cardBuilder, "cardBuilder");
-            return this;
-        }
-
-        public Builder executor(Executor executor) {
-            this.executor = Objects.requireNonNull(executor, "executor");
             return this;
         }
 

@@ -95,8 +95,13 @@ public final class DuplexDelegationSession {
         if (session == null || session.getSessionId() == null || agentId == null) {
             return false;
         }
-        PendingRemoteView view = pending(session);
-        return view != null && agentId.equalsIgnoreCase(view.remoteAgentId());
+        // pending() 在无挂起项时抛 IllegalStateException（原实现返回 null）；
+        // hasPending 的契约是只返回布尔，因此这里把「无挂起」映射为 false。
+        try {
+            return agentId.equalsIgnoreCase(pending(session).remoteAgentId());
+        } catch (IllegalStateException noPending) {
+            return false;
+        }
     }
 
     public static void parkGatedTool(Session session, GatedToolParked parked) {
@@ -144,6 +149,16 @@ public final class DuplexDelegationSession {
         if (json == null || json.isBlank()) {
             return List.of();
         }
+        return parseStringList(json);
+    }
+
+    /**
+     * 把 rust 返回的 JSON 数组解析成字符串列表。
+     *
+     * @param json rust 返回的 JSON 文本
+     * @return 解析出的字符串列表；解析失败时返回空列表
+     */
+    private static List<String> parseStringList(String json) {
         try {
             return MAPPER.readValue(json, new com.fasterxml.jackson.core.type.TypeReference<List<String>>() {
             });

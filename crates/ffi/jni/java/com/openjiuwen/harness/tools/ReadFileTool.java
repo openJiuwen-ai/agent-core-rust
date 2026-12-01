@@ -6,6 +6,8 @@ package com.openjiuwen.harness.tools;
 
 import com.openjiuwen.core.common.exception.StatusCode;
 import com.openjiuwen.core.sysop.SysOperation;
+import com.openjiuwen.core.sysop.result.ReadFileData;
+import com.openjiuwen.core.sysop.result.ReadFileResult;
 import com.openjiuwen.harness.tools.filesystem.FileReadRegistry;
 
 import java.util.LinkedHashMap;
@@ -29,16 +31,16 @@ public class ReadFileTool extends AbstractHarnessTool {
         if (path.isBlank()) {
             return new ToolOutput(false, null, "path cannot be empty");
         }
-        var result = sysOperation.fs().readFile(new com.openjiuwen.core.sysop.BaseFsOperation.ReadFileSpec(path, "text", null, null, null, "UTF-8", 0, Map.of()));
-        Integer code = readIntField(result, "code");
-        Object payload = readField(result, "data");
-        if (code == null || code != StatusCode.SUCCESS.getCode() || payload == null) {
-            return new ToolOutput(false, null, readStringField(result, "message"));
+        ReadFileResult result = sysOperation.fs().readFile(new com.openjiuwen.core.sysop.BaseFsOperation.ReadFileSpec(path, "text", null, null, null, "UTF-8", 0, Map.of()));
+        // 结果类型是强类型的，直接用 getter，不再按字段名反射。
+        ReadFileData payload = result.getData();
+        if (payload == null || result.getCode() != StatusCode.SUCCESS.getCode()) {
+            return new ToolOutput(false, null, result.getMessage());
         }
         Map<String, Object> data = new LinkedHashMap<>();
-        String resolvedPath = readStringField(payload, "path");
+        String resolvedPath = payload.getPath();
         data.put("path", resolvedPath);
-        Object content = readField(payload, "content");
+        Object content = payload.getContent();
         String textContent = content != null ? String.valueOf(content) : null;
         data.put("content", textContent);
         FileReadRegistry.remember(resolvedPath, textContent);

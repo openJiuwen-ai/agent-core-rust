@@ -159,9 +159,10 @@ class JavaApiProfiles {
         for (String line : Files.readAllLines(crate.resolve("scripts/android/java-api-tiers.tsv"))) {
             if (line.isBlank() || line.startsWith("#")) continue;
             String[] parts = line.split("\\t", -1);
-            if (parts.length != 2 || !parts[1].startsWith("com/openjiuwen/")
-                    || !parts[1].endsWith(".java") || parts[1].contains("..")
-                    || tiers.put(parts[1], level(parts[0])) != null) {
+            if (parts.length != 2 || !isApiPath(parts[1])) {
+                throw new IllegalArgumentException("Invalid or duplicate Java API entry: " + line);
+            }
+            if (tiers.put(parts[1], level(parts[0])) != null) {
                 throw new IllegalArgumentException("Invalid or duplicate Java API entry: " + line);
             }
         }
@@ -181,16 +182,21 @@ class JavaApiProfiles {
         return tiers;
     }
 
+    /**
+     * 判断档位表第二列是否为合法的 Java API 相对路径。
+     *
+     * @param path 档位表中的路径单元格
+     * @return 位于 {@code com/openjiuwen/} 下、以 {@code .java} 结尾且不含 {@code ..} 时返回 {@code true}
+     */
+    private static boolean isApiPath(String path) {
+        return path.startsWith("com/openjiuwen/")
+                && path.endsWith(".java")
+                && !path.contains("..");
+    }
+
     private static void prepare(
             Path crate, Path output, Map<String, Integer> tiers, Profile profile) throws IOException {
-        // 只清理固定档位目录中的生成源码和 class，避免旧档位、删掉的内部类或旧编译缓存被重新打包。
-        for (String name : List.of("sources", "classes", "maven-status", "generated-sources")) {
-            Path generated = output.resolve(name);
-            if (!Files.exists(generated)) continue;
-            try (var paths = Files.walk(generated)) {
-                for (Path path : paths.sorted(java.util.Comparator.reverseOrder()).toList()) Files.delete(path);
-            }
-        }
+        clearGenerated(output);
         for (var entry : tiers.entrySet()) {
             if (!profile.includes(entry.getKey())) continue;
             String source = filter(Files.readString(crate.resolve("java/" + entry.getKey())), tiers, profile);
@@ -201,35 +207,83 @@ class JavaApiProfiles {
         LOG.log(Level.INFO, "Java API sources: {0}", output.resolve("sources"));
     }
 
+    /**
+     * 清理固定档位目录中的生成源码和 class，避免旧档位、删掉的内部类或旧编译缓存被重新打包。
+     *
+     * @param output 档位输出目录
+     * @throws IOException 目录遍历或删除失败时抛出
+     */
+    private static void clearGenerated(Path output) throws IOException {
+        for (String name : List.of("sources", "classes", "maven-status", "generated-sources")) {
+            Path generated = output.resolve(name);
+            if (!Files.exists(generated)) continue;
+            try (var paths = Files.walk(generated)) {
+                for (Path path : paths.sorted(java.util.Comparator.reverseOrder()).toList()) Files.delete(path);
+            }
+        }
+    }
+
     private static String filter(
             String source, Map<String, Integer> tiers, Profile profile) {
         StringBuilder selected = new StringBuilder();
         ArrayDeque<String> regions = new ArrayDeque<>();
         for (String line : source.lines().toList()) {
-            String trimmed = line.strip();
-            var begin = BEGIN.matcher(trimmed);
-            if (begin.matches()) {
-                regions.push(begin.group(1));
-                continue;
+            if (keepLine(line, regions, tiers, profile)) {
+                selected.append(line).append('\n');
             }
-            if ("// ANDROID_PROFILE_END".equals(trimmed)) {
-                if (regions.isEmpty()) throw new IllegalArgumentException("Unmatched ANDROID_PROFILE_END");
-                regions.pop();
-                continue;
-            }
-            if (trimmed.contains("ANDROID_PROFILE_BEGIN")) throw new IllegalArgumentException("Invalid profile region: " + line);
-            if (regions.stream().anyMatch(region -> !profile.regionAllowed(region))) continue;
-            // import 与显式类清单使用同一边界，禁止 javac 通过原始源码目录隐式补编高档位类型。
-            var imported = IMPORT.matcher(trimmed);
-            if (imported.matches()) {
-                String path = imported.group(1).replace('.', '/') + ".java";
-                Integer required = tiers.get(path);
-                if (required != null && !profile.includes(path)) continue;
-            }
-            selected.append(line).append('\n');
         }
         if (!regions.isEmpty()) throw new IllegalArgumentException("Unclosed ANDROID_PROFILE_BEGIN");
         return selected.toString();
+    }
+
+    /**
+     * 处理源码中的一行：维护档位区域栈，并判断该行是否应写入筛选结果。
+     *
+     * @param line    原始行
+     * @param regions 档位区域栈（进入区域时压栈，遇到 END 时出栈）
+     * @param tiers   档位表
+     * @param profile 当前档位
+     * @return 该行属于当前档位时返回 {@code true}
+     */
+    private static boolean keepLine(
+            String line, ArrayDeque<String> regions, Map<String, Integer> tiers, Profile profile) {
+        String trimmed = line.strip();
+        var begin = BEGIN.matcher(trimmed);
+        boolean keep;
+        if (begin.matches()) {
+            regions.push(begin.group(1));
+            keep = false;
+        } else if ("// ANDROID_PROFILE_END".equals(trimmed)) {
+            if (regions.isEmpty()) throw new IllegalArgumentException("Unmatched ANDROID_PROFILE_END");
+            regions.pop();
+            keep = false;
+        } else if (trimmed.contains("ANDROID_PROFILE_BEGIN")) {
+            throw new IllegalArgumentException("Invalid profile region: " + line);
+        } else if (regions.stream().anyMatch(region -> !profile.regionAllowed(region))) {
+            keep = false;
+        } else {
+            keep = !isExcludedImport(trimmed, tiers, profile);
+        }
+        return keep;
+    }
+
+    /**
+     * 判断 import 行是否指向当前档位之外的类型。
+     * <p>import 与显式类清单使用同一边界，禁止 javac 通过原始源码目录隐式补编高档位类型。
+     *
+     * @param trimmed 去掉首尾空白的行
+     * @param tiers   档位表
+     * @param profile 当前档位
+     * @return 被裁掉类型的 import 行返回 {@code true}
+     */
+    private static boolean isExcludedImport(String trimmed, Map<String, Integer> tiers, Profile profile) {
+        var imported = IMPORT.matcher(trimmed);
+        if (!imported.matches()) {
+            return false;
+        }
+        String path = imported.group(1).replace('.', '/') + ".java";
+        Integer required = tiers.get(path);
+        return required != null && !profile.includes(path);
     }
 
     private static void verify(

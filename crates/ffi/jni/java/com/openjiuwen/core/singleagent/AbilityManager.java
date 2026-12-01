@@ -70,45 +70,40 @@ public class AbilityManager {
     }
 
     private boolean addSingle(Object ability) {
+        boolean added = false;
         if (ability instanceof ToolCard toolCard) {
             String key = (toolCard.getName() == null || toolCard.getName().isBlank())
                     ? toolCard.getId() : toolCard.getName();
-            boolean added = !tools.containsKey(key);
+            added = !tools.containsKey(key);
             tools.put(key, toolCard);
-            return added;
         }
         // ANDROID_PROFILE_BEGIN:workflow
         else if (ability instanceof WorkflowCard wfCard) {
             String key = (wfCard.getName() == null || wfCard.getName().isBlank())
                     ? wfCard.getId() : wfCard.getName();
-            boolean added = !workflows.containsKey(key);
+            added = !workflows.containsKey(key);
             workflows.put(key, wfCard);
-            return added;
         }
         // ANDROID_PROFILE_END
         else if (ability instanceof AgentCard agentCard) {
             String key = (agentCard.getName() == null || agentCard.getName().isBlank())
                     ? agentCard.getId() : agentCard.getName();
-            boolean added = !agents.containsKey(key);
+            added = !agents.containsKey(key);
             agents.put(key, agentCard);
             sinkAgentAbilityToRust(agentCard);
-            return added;
         }
         // ANDROID_PROFILE_BEGIN:l1
         else if (ability instanceof McpServerConfig mcpConfig) {
             String key = mcpConfig.getServerName();
-            boolean added = !mcpServers.containsKey(key);
+            added = !mcpServers.containsKey(key);
             mcpServers.put(key, mcpConfig);
-            return added;
         }
         // ANDROID_PROFILE_END
-
         else {
-            // 其余情况不处理
+            Loggers.AGENT.warning("Unknown ability type: "
+                    + (ability != null ? ability.getClass().getName() : "null"));
         }
-        Loggers.AGENT.warning("Unknown ability type: "
-                + (ability != null ? ability.getClass().getName() : "null"));
-        return false;
+        return added;
     }
 
     /**
@@ -284,15 +279,12 @@ public class AbilityManager {
      */
     public Object get(String name) {
         Object result = tools.get(name);
-        if (result != null) return result;
         // ANDROID_PROFILE_BEGIN:workflow
-        result = workflows.get(name);
-        if (result != null) return result;
+        if (result == null) result = workflows.get(name);
         // ANDROID_PROFILE_END
-        result = agents.get(name);
-        if (result != null) return result;
+        if (result == null) result = agents.get(name);
         // ANDROID_PROFILE_BEGIN:l1
-        result = mcpServers.get(name);
+        if (result == null) result = mcpServers.get(name);
         // ANDROID_PROFILE_END
         return result;
     }
@@ -332,21 +324,54 @@ public class AbilityManager {
      */
     public List<ToolInfo> listToolInfo(List<String> names, String mcpServerName) {
         List<ToolInfo> toolInfos = new ArrayList<>();
+        appendToolCardInfos(toolInfos, names);
+        // ANDROID_PROFILE_BEGIN:workflow
+        appendWorkflowInfos(toolInfos, names);
+        // ANDROID_PROFILE_END
+        appendAgentInfos(toolInfos, names);
+        // ANDROID_PROFILE_BEGIN:l1
+        appendMcpServerInfos(toolInfos, names, mcpServerName);
+        // ANDROID_PROFILE_END
+        return toolInfos;
+    }
 
+    /**
+     * 收集已注册 {@link ToolCard} 的 toolInfo。
+     *
+     * @param toolInfos 结果列表
+     * @param names     可选名称过滤；{@code null} 时收集全部
+     */
+    private void appendToolCardInfos(List<ToolInfo> toolInfos, List<String> names) {
         for (ToolCard toolCard : tools.values()) {
             if (names == null || names.contains(toolCard.getName())) {
                 appendToolInfo(toolInfos, toolCard.toolInfo());
             }
         }
+    }
 
-        // ANDROID_PROFILE_BEGIN:workflow
+    // ANDROID_PROFILE_BEGIN:workflow
+    /**
+     * 收集已注册 {@link WorkflowCard} 的 toolInfo。
+     *
+     * @param toolInfos 结果列表
+     * @param names     可选名称过滤；{@code null} 时收集全部
+     */
+    private void appendWorkflowInfos(List<ToolInfo> toolInfos, List<String> names) {
         for (WorkflowCard wfCard : workflows.values()) {
             if (names == null || names.contains(wfCard.getName())) {
                 appendToolInfo(toolInfos, wfCard.toolInfo());
             }
         }
+    }
+    // ANDROID_PROFILE_END
 
-        // ANDROID_PROFILE_END
+    /**
+     * 收集已注册 {@link AgentCard} 的 toolInfo。
+     *
+     * @param toolInfos 结果列表
+     * @param names     可选名称过滤；{@code null} 时收集全部
+     */
+    private void appendAgentInfos(List<ToolInfo> toolInfos, List<String> names) {
         for (AgentCard agentCard : agents.values()) {
             if (names == null || names.contains(agentCard.getName())) {
                 // AgentCard.toolInfo() is declared to return Object (inherits BaseCard.toolInfo():Object)
@@ -354,18 +379,24 @@ public class AbilityManager {
                 appendToolInfo(toolInfos, agentCard.toolInfo());
             }
         }
-
-        // ANDROID_PROFILE_BEGIN:l1
-        for (McpServerConfig mcpServer : mcpServers.values()) {
-            if (mcpServerName != null && !mcpServerName.equals(mcpServer.getServerName())) {
-                continue;
-            }
-            appendMcpToolInfos(toolInfos, names, mcpServer);
-        }
-
-        // ANDROID_PROFILE_END
-        return toolInfos;
     }
+
+    // ANDROID_PROFILE_BEGIN:l1
+    /**
+     * 按 server 名称过滤后收集 MCP 工具的 toolInfo。
+     *
+     * @param toolInfos     结果列表
+     * @param names         可选工具名称过滤；{@code null} 时收集全部
+     * @param mcpServerName 可选 server 名称过滤；{@code null} 时收集全部 server
+     */
+    private void appendMcpServerInfos(List<ToolInfo> toolInfos, List<String> names, String mcpServerName) {
+        for (McpServerConfig mcpServer : mcpServers.values()) {
+            if (mcpServerName == null || mcpServerName.equals(mcpServer.getServerName())) {
+                appendMcpToolInfos(toolInfos, names, mcpServer);
+            }
+        }
+    }
+    // ANDROID_PROFILE_END
 
     // ANDROID_PROFILE_BEGIN:l1
     /** Surface MCP tools for one server: query ResourceMgr, cache each card. */
@@ -572,17 +603,29 @@ public class AbilityManager {
         if (rawArgs == null || rawArgs.isBlank()) {
             return new LinkedHashMap<>();
         }
+        Map<String, Object> parsed;
         try {
             return MAPPER.readValue(rawArgs, new TypeReference<>() {});
         } catch (JsonProcessingException ignored) {
-            String normalized = normalizePythonLikeJson(rawArgs);
-            if (normalized != null && !normalized.isBlank()) {
-                try {
-                    return MAPPER.readValue(normalized, new TypeReference<>() {});
-                } catch (JsonProcessingException ignoredAgain) {
-                    return new LinkedHashMap<>();
-                }
-            }
+            parsed = parseNormalizedToolArgs(rawArgs);
+        }
+        return parsed;
+    }
+
+    /**
+     * 把 Python 风格字面量归一化后再解析一次 tool arguments。
+     *
+     * @param rawArgs 原始参数文本
+     * @return 解析结果；归一化后仍无法解析时返回空参数表
+     */
+    private static Map<String, Object> parseNormalizedToolArgs(String rawArgs) {
+        String normalized = normalizePythonLikeJson(rawArgs);
+        if (normalized == null || normalized.isBlank()) {
+            return new LinkedHashMap<>();
+        }
+        try {
+            return MAPPER.readValue(normalized, new TypeReference<>() {});
+        } catch (JsonProcessingException ignoredAgain) {
             return new LinkedHashMap<>();
         }
     }
@@ -731,7 +774,10 @@ public class AbilityManager {
             tools.put(directTool.get().getCard().getName(), directTool.get().getCard());
             return directTool;
         }
-        for (Tool tool : mcpToolsFrom(toolName, mcpServer)) {
+        // 只取首个候选，避免「最多一次迭代的循环」写法。
+        List<Tool> candidates = mcpToolsFrom(toolName, mcpServer);
+        if (!candidates.isEmpty()) {
+            Tool tool = candidates.get(0);
             tools.put(tool.getCard().getName(), tool.getCard());
             return java.util.Optional.of(tool);
         }

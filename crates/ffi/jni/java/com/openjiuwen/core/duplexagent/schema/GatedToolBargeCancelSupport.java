@@ -115,23 +115,18 @@ public final class GatedToolBargeCancelSupport {
             return 0;
         }
         List<ResumableRow> resumable = listResumableRows(sessionId);
-        if (resumable.isEmpty()) {
-            return 0;
-        }
-        String handle = contextHandle(modelContext);
-        if (handle == null) {
-            return 0;
-        }
         int closed = 0;
-        for (ResumableRow gated : resumable) {
-            if (gated == null || gated.callId() == null || gated.callId().isBlank()) {
-                continue;
-            }
-            String parked = firstNonBlank(gated.originalUserQuery(), defaultParkedUserQuery);
-            if (closeCallWithCancelMock(new CancelMockRequest(
-                    modelContext, sessionId, gated.callId(), gated.toolName(),
-                    gated.hostTaskId(), parked, side, formatter))) {
-                closed++;
+        if (!resumable.isEmpty() && contextHandle(modelContext) != null) {
+            for (ResumableRow gated : resumable) {
+                if (gated == null || gated.callId() == null || gated.callId().isBlank()) {
+                    continue;
+                }
+                String parked = firstNonBlank(gated.originalUserQuery(), defaultParkedUserQuery);
+                if (closeCallWithCancelMock(new CancelMockRequest(
+                        modelContext, sessionId, gated.callId(), gated.toolName(),
+                        gated.hostTaskId(), parked, side, formatter))) {
+                    closed++;
+                }
             }
         }
         return closed;
@@ -239,29 +234,38 @@ public final class GatedToolBargeCancelSupport {
             return List.of();
         }
         try {
-            JsonNode array = MAPPER.readTree(json);
-            if (array == null || !array.isArray()) {
-                return List.of();
-            }
-            List<ResumableRow> out = new ArrayList<>();
-            for (JsonNode node : array) {
-                if (node == null || !node.isObject()) {
-                    continue;
-                }
-                String callId = textOrEmpty(node.get("call_id"));
-                if (callId.isBlank()) {
-                    continue;
-                }
-                out.add(new ResumableRow(
-                        callId,
-                        textOrEmpty(node.get("tool_name")),
-                        textOrEmpty(node.get("host_task_id")),
-                        textOrEmpty(node.get("original_user_query"))));
-            }
-            return out;
+            return parseResumableRows(MAPPER.readTree(json));
         } catch (JsonProcessingException e) {
             return List.of();
         }
+    }
+
+    /**
+     * 把 rust 注册表 JSON 数组解析为可恢复行列表，非对象或空 callId 的行跳过。
+     *
+     * @param array rust 注册表 JSON 数组节点
+     * @return 可恢复行列表；非数组时为空列表
+     */
+    private static List<ResumableRow> parseResumableRows(JsonNode array) {
+        if (array == null || !array.isArray()) {
+            return List.of();
+        }
+        List<ResumableRow> out = new ArrayList<>();
+        for (JsonNode node : array) {
+            if (node == null || !node.isObject()) {
+                continue;
+            }
+            String callId = textOrEmpty(node.get("call_id"));
+            if (callId.isBlank()) {
+                continue;
+            }
+            out.add(new ResumableRow(
+                    callId,
+                    textOrEmpty(node.get("tool_name")),
+                    textOrEmpty(node.get("host_task_id")),
+                    textOrEmpty(node.get("original_user_query"))));
+        }
+        return out;
     }
 
     private static SyntheticTaContent parseTa(String json) {

@@ -450,28 +450,36 @@ public class DuplexReActAgent extends BaseAgent {
         List<ToolCard> cards = rail != null ? rail.getTools() : null;
         if (cards != null) {
             for (ToolCard card : cards) {
-                if (card == null) {
-                    continue;
-                }
-                String key = railToolKey(card);
-                try {
-                    getAbilityManager().remove(key);
-                } catch (IllegalStateException e) {
-                    Loggers.AGENT.warning("unregisterRail: duplex abilityManager.remove failed for '"
-                            + key + "': " + e.getMessage());
-                }
-                if (jniAgent != null) {
-                    try {
-                        jniAgent.removeTool(key);
-                    } catch (UnsatisfiedLinkError | RuntimeException e) {
-                        Loggers.AGENT.warning("unregisterRail: rust removeTool failed for '"
-                                + key + "': " + e.getMessage());
-                    }
+                if (card != null) {
+                    dropRailTool(card);
                 }
             }
         }
         super.unregisterRail(rail);
         return this;
+    }
+
+    /**
+     * 从 Java ability manager 与 Rust 侧卡片收件箱两层注册表中摘掉单个 rail 工具。
+     *
+     * @param card 待摘除的工具卡片
+     */
+    private void dropRailTool(ToolCard card) {
+        String key = railToolKey(card);
+        try {
+            getAbilityManager().remove(key);
+        } catch (IllegalStateException e) {
+            Loggers.AGENT.warning("unregisterRail: duplex abilityManager.remove failed for '"
+                    + key + "': " + e.getMessage());
+        }
+        if (jniAgent != null) {
+            try {
+                jniAgent.removeTool(key);
+            } catch (UnsatisfiedLinkError | RuntimeException e) {
+                Loggers.AGENT.warning("unregisterRail: rust removeTool failed for '"
+                        + key + "': " + e.getMessage());
+            }
+        }
     }
 
     /** Ability-manager key: name when present, else id (matches AbilityManager). */
@@ -496,6 +504,17 @@ public class DuplexReActAgent extends BaseAgent {
 
     public ContextEngine getContextEngine() {
         return contextEngine;
+    }
+
+    /**
+     * 返回底层 JNI 句柄（诊断与测试用，可能为 null）。
+     *
+     * <p>暴露句柄便于调用方做原生资源清理或实例识别，测试无需再反射私有字段。
+     *
+     * @return JNI 句柄
+     */
+    public JniDuplexReActAgent nativeHandle() {
+        return jniAgent;
     }
 
     public void releaseSession(String sessionId) {
@@ -639,15 +658,11 @@ public class DuplexReActAgent extends BaseAgent {
         if (!rustLive) {
             return true;
         }
-        String prop = System.getProperty("openjiuwen.duplex.java_legacy");
-        if (prop != null && !prop.isBlank()) {
-            return Boolean.parseBoolean(prop);
+        String configured = System.getProperty("openjiuwen.duplex.java_legacy");
+        if (configured == null || configured.isBlank()) {
+            configured = System.getenv("OPENJIUWEN_DUPLEX_JAVA_LEGACY");
         }
-        String env = System.getenv("OPENJIUWEN_DUPLEX_JAVA_LEGACY");
-        if (env != null && !env.isBlank()) {
-            return Boolean.parseBoolean(env);
-        }
-        return false;
+        return configured != null && !configured.isBlank() && Boolean.parseBoolean(configured);
     }
 
     /**
@@ -781,54 +796,74 @@ public class DuplexReActAgent extends BaseAgent {
 
     /** 走 rust 控制器的流式路径；不可用时返回 empty 交给 Java 兜底。 */
     private java.util.Optional<Iterator<Object>> streamViaRust(Object inputs, Session session) {
-        if (jniAgent != null) {
-            return ExceptionBoundary.recover("duplex.stream(rust)", t -> {
-                if (t instanceof BaseError be) {
-                    throw be;
-                }
-                refuseOrAllowJavaLegacy("stream", "rust_stream_failed: " + t.getMessage());
-                return java.util.Optional.empty();
-            }, () -> {
-                java.util.Map<String, Object> inputsMap = toInputsMap(inputs, session);
-                // Preserve the deferred-A2A task id on the inputs (the rust
-                // side stamps it onto the input-event metadata itself, so a
-                // plain query/conversation_id blob is enough).
-                if (inputs instanceof Map<?, ?> rawMap) {
-                    Object deferred = rawMap.get(McpAsyncTaskContracts.METADATA_EVENT_DEFERRED_A2A_TASK_ID);
-                    if (deferred != null && !String.valueOf(deferred).isBlank()) {
-                        inputsMap.put(McpAsyncTaskContracts.METADATA_EVENT_DEFERRED_A2A_TASK_ID,
-                                String.valueOf(deferred));
-                    }
-                }
-                String inputsJson = GSON.toJson(inputsMap);
-                String conversationId = inputsMap.get("conversation_id") != null
-                        ? String.valueOf(inputsMap.get("conversation_id"))
-                        : session.getSessionId();
-
-                // 1) True streaming via callback → queue-backed Iterator.
-                java.util.Optional<Iterator<Object>> streamed =
-                        streamViaCallback(inputsJson, conversationId);
-                if (streamed.isPresent()) {
-                    Loggers.AGENT.info(
-                            "[duplex-runtime] runtime=rust op=streamCb agentId={}",
-                            getCard() != null ? getCard().getId() : "?");
-                    return streamed;
-                }
-
-                // 2) Collect-all fallback.
-                String chunksJson = jniAgent.stream(inputsJson, conversationId);
-                java.util.Optional<Iterator<Object>> rustChunks = parseStreamChunks(chunksJson);
-                if (rustChunks.isPresent()) {
-                    Loggers.AGENT.info(
-                            "[duplex-runtime] runtime=rust op=stream_collect agentId={}",
-                            getCard() != null ? getCard().getId() : "?");
-                    return rustChunks;
-                }
-                refuseOrAllowJavaLegacy("stream", "unparseable_rust_chunks");
-                return java.util.Optional.empty();
-            });
+        if (jniAgent == null) {
+            return java.util.Optional.empty();
         }
+        return ExceptionBoundary.recover("duplex.stream(rust)", t -> {
+            if (t instanceof BaseError be) {
+                throw be;
+            }
+            refuseOrAllowJavaLegacy("stream", "rust_stream_failed: " + t.getMessage());
+            return java.util.Optional.empty();
+        }, () -> streamRustChunks(inputs, session));
+    }
+
+    /**
+     * 依次尝试 rust 的两种流式入口：回调真流式优先，collect-all 兜底。
+     *
+     * @param inputs  调用方输入
+     * @param session 当前会话
+     * @return 分片迭代器；两条路径都不可用时为 empty
+     */
+    private java.util.Optional<Iterator<Object>> streamRustChunks(Object inputs, Session session) {
+        java.util.Map<String, Object> inputsMap = toInputsMap(inputs, session);
+        stampDeferredA2aTaskId(inputs, inputsMap);
+        String inputsJson = GSON.toJson(inputsMap);
+        String conversationId = inputsMap.get("conversation_id") != null
+                ? String.valueOf(inputsMap.get("conversation_id"))
+                : session.getSessionId();
+
+        // 1) True streaming via callback → queue-backed Iterator.
+        java.util.Optional<Iterator<Object>> streamed =
+                streamViaCallback(inputsJson, conversationId);
+        if (streamed.isPresent()) {
+            Loggers.AGENT.info(
+                    "[duplex-runtime] runtime=rust op=streamCb agentId={}",
+                    getCard() != null ? getCard().getId() : "?");
+            return streamed;
+        }
+
+        // 2) Collect-all fallback.
+        String chunksJson = jniAgent.stream(inputsJson, conversationId);
+        java.util.Optional<Iterator<Object>> rustChunks = parseStreamChunks(chunksJson);
+        if (rustChunks.isPresent()) {
+            Loggers.AGENT.info(
+                    "[duplex-runtime] runtime=rust op=stream_collect agentId={}",
+                    getCard() != null ? getCard().getId() : "?");
+            return rustChunks;
+        }
+        refuseOrAllowJavaLegacy("stream", "unparseable_rust_chunks");
         return java.util.Optional.empty();
+    }
+
+    /**
+     * 把 inputs 上携带的 deferred-A2A task id 透传到发往 rust 的输入映射。
+     *
+     * <p>rust 侧会把它盖到 input-event metadata 上，所以纯
+     * query/conversation_id 的输入就够了，这里只补这一个键。
+     *
+     * @param inputs    调用方输入
+     * @param inputsMap 已构造好的 rust 输入映射，命中时被就地补键
+     */
+    private static void stampDeferredA2aTaskId(Object inputs, java.util.Map<String, Object> inputsMap) {
+        if (!(inputs instanceof Map<?, ?> rawMap)) {
+            return;
+        }
+        Object deferred = rawMap.get(McpAsyncTaskContracts.METADATA_EVENT_DEFERRED_A2A_TASK_ID);
+        if (deferred != null && !String.valueOf(deferred).isBlank()) {
+            inputsMap.put(McpAsyncTaskContracts.METADATA_EVENT_DEFERRED_A2A_TASK_ID,
+                    String.valueOf(deferred));
+        }
     }
 
 

@@ -63,16 +63,12 @@ public abstract class ComponentExecutable implements ComponentComposable {
     public Object run(ComponentAbility ability, Object inputs, WorkflowSessionApi session,
                       ModelContext context) {
         ComponentAbility requested = ability != null ? ability : ComponentAbility.INVOKE;
-        switch (requested) {
-            case STREAM:
-                return stream(inputs, session, context);
-            case COLLECT:
-                return collect(inputs, session, context);
-            case TRANSFORM:
-                return transform(inputs, session, context);
-            default:
-                return invoke(inputs, session, context);
-        }
+        return switch (requested) {
+            case STREAM -> stream(inputs, session, context);
+            case COLLECT -> collect(inputs, session, context);
+            case TRANSFORM -> transform(inputs, session, context);
+            default -> invoke(inputs, session, context);
+        };
     }
 
     private static UnsupportedOperationException notSupported(String ability) {

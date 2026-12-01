@@ -114,19 +114,17 @@ class DuplexRailToolBridgeTest {
         };
     }
 
-    /** The duplex agent has no public destroy(); reach the JNI handle directly. */
+    /** duplex agent 没有公开 destroy()：通过公开句柄访问器直接释放原生资源。 */
     private static void destroyQuietly(DuplexReActAgent agent) {
         if (agent == null) {
             return;
         }
         try {
-            Field f = agent.getClass().getDeclaredField("jniAgent");
-            f.setAccessible(true);
-            Object jni = f.get(agent);
-            if (jni instanceof JniDuplexReActAgent handle) {
+            JniDuplexReActAgent handle = agent.nativeHandle();
+            if (handle != null) {
                 handle.destroy();
             }
-        } catch (ReflectiveOperationException | RuntimeException ignored) {
+        } catch (RuntimeException ignored) {
             // best-effort cleanup only
         }
     }

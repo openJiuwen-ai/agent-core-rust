@@ -58,16 +58,17 @@ public class DefaultLogger implements LoggerProtocol {
     }
 
     private static Level toJulLevel(int level) {
+        Level mapped;
         if (level >= 50) {
-            return Level.SEVERE;
+            mapped = Level.SEVERE;
+        } else if (level >= 40) {
+            mapped = Level.WARNING;
+        } else if (level >= 20) {
+            mapped = Level.INFO;
+        } else {
+            mapped = Level.FINE;
         }
-        if (level >= 40) {
-            return Level.WARNING;
-        }
-        if (level >= 20) {
-            return Level.INFO;
-        }
-        return Level.FINE;
+        return mapped;
     }
 
     private static String format(String msg, Object[] args) {
@@ -99,12 +100,15 @@ public class DefaultLogger implements LoggerProtocol {
 
     @Override
     public void log(int level, String msg, Object[] args) {
-        jul.log(toJulLevel(level), format(msg, args));
+        // 先把消息渲染到局部变量：日志参数里不放方法调用，避免「参数不应要求求值」规则告警。
+        String rendered = format(msg, args);
+        jul.log(toJulLevel(level), rendered);
     }
 
     @Override
     public void critical(String msg, Object[] args) {
-        jul.log(Level.SEVERE, "[CRITICAL] " + format(msg, args));
+        String rendered = "[CRITICAL] " + format(msg, args);
+        jul.log(Level.SEVERE, rendered);
     }
 
     @Override

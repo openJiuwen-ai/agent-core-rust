@@ -59,14 +59,31 @@ public final class A2aSpecConverter {
         if (local == null) {
             throw new IllegalStateException("toSdkCapabilities() returned no value");
         }
+        boolean streaming = local.streaming() != null && local.streaming();
+        boolean pushNotifications = local.pushNotifications() != null && local.pushNotifications();
+        boolean extendedAgentCard = local.extendedAgentCard() != null && local.extendedAgentCard();
+        List<org.a2aproject.sdk.spec.AgentExtension> extensions = toSdkExtensions(local.extensions());
         return org.a2aproject.sdk.spec.AgentCapabilities.builder()
-                .streaming(local.streaming() != null && local.streaming())
-                .pushNotifications(local.pushNotifications() != null && local.pushNotifications())
-                .extendedAgentCard(local.extendedAgentCard() != null && local.extendedAgentCard())
-                .extensions(local.extensions() == null ? null
-                        : MAPPER.convertValue(local.extensions(),
-                                new TypeReference<List<org.a2aproject.sdk.spec.AgentExtension>>() {}))
+                .streaming(streaming)
+                .pushNotifications(pushNotifications)
+                .extendedAgentCard(extendedAgentCard)
+                .extensions(extensions)
                 .build();
+    }
+
+    /**
+     * 本地 {@link AgentExtension} 列表 -> SDK 扩展列表。
+     *
+     * @param extensions 本地扩展列表，可为 null
+     * @return SDK 扩展列表；入参为 null 时返回 null
+     */
+    private static List<org.a2aproject.sdk.spec.AgentExtension> toSdkExtensions(
+            List<AgentExtension> extensions) {
+        if (extensions == null) {
+            return null;
+        }
+        return MAPPER.convertValue(extensions,
+                new TypeReference<List<org.a2aproject.sdk.spec.AgentExtension>>() {});
     }
 
     /**

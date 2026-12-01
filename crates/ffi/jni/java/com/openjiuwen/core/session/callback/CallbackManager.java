@@ -20,6 +20,17 @@ public class CallbackManager {
     private final Map<String, BaseHandler> handlers = new ConcurrentHashMap<>();
     private final Map<String, List<String>> triggerEvents = new ConcurrentHashMap<>();
 
+    /** 反射调用补位时各原始类型的默认值。 */
+    private static final Map<Class<?>, Object> PRIMITIVE_DEFAULTS = Map.of(
+            boolean.class, false,
+            byte.class, (byte) 0,
+            short.class, (short) 0,
+            int.class, 0,
+            long.class, 0L,
+            float.class, 0F,
+            double.class, 0D,
+            char.class, '\0');
+
     /**
      * Auto-generated for codecheck compliance.
      */
@@ -65,15 +76,14 @@ public class CallbackManager {
         }
 
         try {
+            // findMethod 未命中时抛异常，不会返回 null。
             Method method = findMethod(handler, resolvedEventName);
-            if (method != null) {
-                if (method.getParameterCount() == 0) {
-                    method.invoke(handler);
-                } else if (method.getParameterCount() == 1 && method.getParameterTypes()[0] == Map.class) {
-                    method.invoke(handler, kwargs);
-                } else {
-                    method.invoke(handler, buildMethodArgs(method, kwargs).toArray());
-                }
+            if (method.getParameterCount() == 0) {
+                method.invoke(handler);
+            } else if (method.getParameterCount() == 1 && method.getParameterTypes()[0] == Map.class) {
+                method.invoke(handler, kwargs);
+            } else {
+                method.invoke(handler, buildMethodArgs(method, kwargs).toArray());
             }
         } catch (java.lang.reflect.InvocationTargetException e) {
             Loggers.SESSION.error("Failed to trigger event: handler={}, event={}", handlerClassName, eventName, e);
@@ -146,31 +156,11 @@ public class CallbackManager {
     }
 
     private static Object defaultPrimitiveValue(Class<?> primitiveType) {
-        if (primitiveType == boolean.class) {
-            return false;
+        Object defaultValue = primitiveType == null ? null : PRIMITIVE_DEFAULTS.get(primitiveType);
+        if (defaultValue == null) {
+            throw new IllegalStateException("defaultPrimitiveValue() returned no value");
         }
-        if (primitiveType == byte.class) {
-            return (byte) 0;
-        }
-        if (primitiveType == short.class) {
-            return (short) 0;
-        }
-        if (primitiveType == int.class) {
-            return 0;
-        }
-        if (primitiveType == long.class) {
-            return 0L;
-        }
-        if (primitiveType == float.class) {
-            return 0F;
-        }
-        if (primitiveType == double.class) {
-            return 0D;
-        }
-        if (primitiveType == char.class) {
-            return '\0';
-        }
-        throw new IllegalStateException("defaultPrimitiveValue() returned no value");
+        return defaultValue;
     }
 
     private static String snakeToCamel(String value) {

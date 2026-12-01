@@ -94,26 +94,7 @@ public class DashScopeModelClient extends OpenAiCompatibleModelClient {
         Map<String, Object> responseMap = callDashScopeApi(apiParams);
 
         // Extract image URLs
-        List<String> imageUrls = new ArrayList<>();
-        Map<String, Object> output = (Map<String, Object>) responseMap.get("output");
-        if (output != null) {
-            List<Map<String, Object>> choices = (List<Map<String, Object>>) output.get("choices");
-            if (choices != null) {
-                for (Map<String, Object> choice : choices) {
-                    Map<String, Object> message = (Map<String, Object>) choice.get("message");
-                    if (message != null) {
-                        List<Map<String, Object>> contentItems = (List<Map<String, Object>>) message.get("content");
-                        if (contentItems != null) {
-                            for (Map<String, Object> ci : contentItems) {
-                                if (ci.containsKey("image")) {
-                                    imageUrls.add(ci.get("image").toString());
-                                }
-                            }
-                        }
-                    }
-                }
-            }
-        }
+        List<String> imageUrls = collectImageUrls(responseMap);
 
         if (imageUrls.isEmpty()) {
             throw ErrorHelper.buildError(StatusCode.MODEL_CALL_FAILED,
@@ -126,6 +107,54 @@ public class DashScopeModelClient extends OpenAiCompatibleModelClient {
                 .model(resolvedModel)
                 .images(imageUrls)
                 .build();
+    }
+
+    /**
+     * 从 DashScope 图片生成响应中收集所有图片 URL。
+     *
+     * @param responseMap DashScope 响应体
+     * @return 按响应中出现的顺序收集到的图片 URL 列表；无有效输出时返回空列表
+     */
+    @SuppressWarnings("unchecked")
+    private static List<String> collectImageUrls(Map<String, Object> responseMap) {
+        List<String> imageUrls = new ArrayList<>();
+        Map<String, Object> output = (Map<String, Object>) responseMap.get("output");
+        if (output == null) {
+            return imageUrls;
+        }
+        List<Map<String, Object>> choices = (List<Map<String, Object>>) output.get("choices");
+        if (choices == null) {
+            return imageUrls;
+        }
+        for (Map<String, Object> choice : choices) {
+            imageUrls.addAll(collectChoiceImageUrls(choice));
+        }
+        return imageUrls;
+    }
+
+    /**
+     * 从单个 choice 中收集图片 URL。
+     *
+     * @param choice 响应 choices 数组中的单个元素
+     * @return 该 choice 内的图片 URL 列表；结构缺失时返回空列表
+     */
+    @SuppressWarnings("unchecked")
+    private static List<String> collectChoiceImageUrls(Map<String, Object> choice) {
+        List<String> imageUrls = new ArrayList<>();
+        Map<String, Object> message = (Map<String, Object>) choice.get("message");
+        if (message == null) {
+            return imageUrls;
+        }
+        List<Map<String, Object>> contentItems = (List<Map<String, Object>>) message.get("content");
+        if (contentItems == null) {
+            return imageUrls;
+        }
+        for (Map<String, Object> ci : contentItems) {
+            if (ci.containsKey("image")) {
+                imageUrls.add(ci.get("image").toString());
+            }
+        }
+        return imageUrls;
     }
 
     /** 组装图片生成请求参数；kwargs 最后覆盖。 */
@@ -305,16 +334,15 @@ public class DashScopeModelClient extends OpenAiCompatibleModelClient {
         if (url == null) {
             return "";
         }
+        String format = "";
         if (url.endsWith(".wav")) {
-            return "wav";
+            format = "wav";
+        } else if (url.endsWith(".mp3")) {
+            format = "mp3";
+        } else if (url.endsWith(".pcm")) {
+            format = "pcm";
         }
-        if (url.endsWith(".mp3")) {
-            return "mp3";
-        }
-        if (url.endsWith(".pcm")) {
-            return "pcm";
-        }
-        return "";
+        return format;
     }
 
 
@@ -325,17 +353,6 @@ public class DashScopeModelClient extends OpenAiCompatibleModelClient {
      */
     public VideoGenerationResponse generateVideo(Model.VideoGenSpec spec) throws Exception {
         List<UserMessage> messages = spec.messages();
-        String imgUrl = spec.imgUrl();
-        String audioUrl = spec.audioUrl();
-        String model = spec.model();
-        String size = spec.size();
-        String resolution = spec.resolution();
-        int duration = spec.duration();
-        boolean promptExtend = spec.promptExtend();
-        boolean watermark = spec.watermark();
-        String negativePrompt = spec.negativePrompt();
-        Integer seed = spec.seed();
-        Map<String, Object> kwargs = spec.kwargs();
         if (messages == null || messages.size() != 1) {
             throw ErrorHelper.buildError(StatusCode.MODEL_INVOKE_PARAM_ERROR,
                     "error_msg", "Video generation requires exactly one message, but got "
@@ -349,57 +366,96 @@ public class DashScopeModelClient extends OpenAiCompatibleModelClient {
                     "error_msg", "Video generation requires non-empty text content.");
         }
 
+        String model = spec.model();
         String resolvedModel = model != null ? model : modelConfig.getModelName();
 
-        Map<String, Object> apiParams = new LinkedHashMap<>();
-        apiParams.put("model", resolvedModel);
-        apiParams.put("prompt", prompt);
-        apiParams.put("prompt_extend", promptExtend);
-        apiParams.put("watermark", watermark);
-        apiParams.put("duration", duration);
-
-        if (negativePrompt != null) {
-            apiParams.put("negative_prompt", negativePrompt);
-        }
-        if (seed != null) {
-            apiParams.put("seed", seed);
-        }
-        if (audioUrl != null) {
-            apiParams.put("audio_url", audioUrl);
-        }
-
-        if (imgUrl != null) {
-            apiParams.put("img_url", imgUrl);
-            if (resolution != null) {
-                apiParams.put("resolution", resolution);
-            } else if (size != null) {
-                apiParams.put("size", size);
-            }
-            else {
-                // 其余情况不处理
-            }
-            LOG.info("Calling DashScope image-to-video generation API with model: {}, resolution: {}, duration: {}",
-                    resolvedModel, resolution != null ? resolution : size, duration);
-        } else {
-            if (size != null) {
-                apiParams.put("size", size);
-            } else if (resolution != null) {
-                apiParams.put("resolution", resolution);
-            }
-            else {
-                // 其余情况不处理
-            }
-            LOG.info("Calling DashScope text-to-video generation API with model: {}, size: {}, duration: {}",
-                    resolvedModel, size != null ? size : resolution, duration);
-        }
-
-        if (kwargs != null) {
-            apiParams.putAll(kwargs);
-        }
+        Map<String, Object> apiParams = buildVideoRequestParams(spec, resolvedModel, prompt);
 
         Map<String, Object> responseMap = callDashScopeApi(apiParams);
 
         return buildVideoResponse(responseMap, resolvedModel);
+    }
+
+    /**
+     * 组装 DashScope 视频生成请求参数；kwargs 最后覆盖，是否带首帧图片决定尺寸参数与日志分支。
+     *
+     * @param spec          视频生成入参
+     * @param resolvedModel 解析后的模型名
+     * @param prompt        已校验的非空提示词
+     * @return 可直接提交给 DashScope 的请求参数
+     */
+    private Map<String, Object> buildVideoRequestParams(Model.VideoGenSpec spec,
+                                                        String resolvedModel,
+                                                        String prompt) {
+        Map<String, Object> apiParams = new LinkedHashMap<>();
+        apiParams.put("model", resolvedModel);
+        apiParams.put("prompt", prompt);
+        apiParams.put("prompt_extend", spec.promptExtend());
+        apiParams.put("watermark", spec.watermark());
+        apiParams.put("duration", spec.duration());
+
+        if (spec.negativePrompt() != null) {
+            apiParams.put("negative_prompt", spec.negativePrompt());
+        }
+        if (spec.seed() != null) {
+            apiParams.put("seed", spec.seed());
+        }
+        if (spec.audioUrl() != null) {
+            apiParams.put("audio_url", spec.audioUrl());
+        }
+
+        putVideoFrameParams(apiParams, spec, resolvedModel);
+
+        if (spec.kwargs() != null) {
+            apiParams.putAll(spec.kwargs());
+        }
+        return apiParams;
+    }
+
+    /**
+     * 按是否提供首帧图片写入 img_url 与分辨率/尺寸参数，并记录对应的调用日志。
+     *
+     * @param apiParams     已组装好的请求参数，原地写入
+     * @param spec          视频生成入参
+     * @param resolvedModel 解析后的模型名，仅用于日志
+     */
+    private static void putVideoFrameParams(Map<String, Object> apiParams,
+                                            Model.VideoGenSpec spec,
+                                            String resolvedModel) {
+        String size = spec.size();
+        String resolution = spec.resolution();
+        String imgUrl = spec.imgUrl();
+        if (imgUrl == null) {
+            putFirstNonNull(apiParams, "size", size, "resolution", resolution);
+            LOG.info("Calling DashScope text-to-video generation API with model: {}, size: {}, duration: {}",
+                    resolvedModel, size != null ? size : resolution, spec.duration());
+            return;
+        }
+        apiParams.put("img_url", imgUrl);
+        putFirstNonNull(apiParams, "resolution", resolution, "size", size);
+        LOG.info("Calling DashScope image-to-video generation API with model: {}, resolution: {}, duration: {}",
+                resolvedModel, resolution != null ? resolution : size, spec.duration());
+    }
+
+    /**
+     * 把首个非空值写入请求参数，主参数缺失时退回到备用参数。
+     *
+     * @param apiParams   请求参数，原地写入
+     * @param primaryKey  主参数名
+     * @param primary     主参数值，可能为 null
+     * @param fallbackKey 备用参数名
+     * @param fallback    备用参数值，可能为 null
+     */
+    private static void putFirstNonNull(Map<String, Object> apiParams,
+                                        String primaryKey,
+                                        Object primary,
+                                        String fallbackKey,
+                                        Object fallback) {
+        if (primary != null) {
+            apiParams.put(primaryKey, primary);
+        } else if (fallback != null) {
+            apiParams.put(fallbackKey, fallback);
+        }
     }
 
     /** 解析 DashScope 视频生成响应并组装返回对象。 */
