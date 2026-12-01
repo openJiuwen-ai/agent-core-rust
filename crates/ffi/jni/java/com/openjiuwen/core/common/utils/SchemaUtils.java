@@ -12,16 +12,17 @@ import com.openjiuwen.core.common.exception.ValidationError;
 import java.util.*;
 
 /**
- * Schema utility class for handling JSON Schema validation, data formatting,
- * and default value population.
- * <p>
- * Java equivalent of Python's {@code SchemaUtils}. Uses Jackson for JSON
- * processing. Provides:
+ * JSON Schema 处理工具：校验、默认值填充与结构清理。
+ *
+ * <p>对外提供三类能力：
  * <ul>
- *   <li>{@link #formatWithSchema} — format data according to schema, filling defaults</li>
- *   <li>{@link #validateWithSchema} — validate data against a JSON Schema</li>
- *   <li>{@link #getSchemaDict} — extract schema from a class via Jackson</li>
+ *   <li>{@link #formatWithSchema}：按 schema 格式化数据并补默认值</li>
+ *   <li>{@link #validateWithSchema}：按 schema 校验数据结构</li>
+ *   <li>{@link #getSchemaDict}：由 Java 类反射推导 schema</li>
  * </ul>
+ *
+ * <p>校验覆盖必填项、类型、字符串长度、数值范围与数组长度；清理方法可递归
+ * 移除 map/list 中的空值。
  */
 public final class SchemaUtils {
 
@@ -31,12 +32,12 @@ public final class SchemaUtils {
     }
 
     /**
-     * Format data according to the provided JSON Schema, filling in default values
-     * for missing properties.
+     * 按 JSON Schema 格式化数据，并为缺失字段填充默认值。
+     * 
      *
-     * @param data   the data to format (may be null)
-     * @param schema JSON Schema dictionary
-     * @return formatted data with defaults populated
+     * @param data   待格式化的数据，可为 null
+     * @param schema JSON Schema 字典
+     * @return 填充默认值后的数据
      * @throws ValidationError if data is null or cannot be formatted
      */
     public static Map<String, Object> formatWithSchema(Map<String, Object> data,
@@ -45,8 +46,8 @@ public final class SchemaUtils {
     }
 
     /**
-     * Format data according to the provided JSON Schema, optionally skipping
-     * validation while still applying defaults.
+     * 按 JSON Schema 格式化数据；可选择跳过校验但仍应用默认值。
+     * 
      */
     public static Map<String, Object> formatWithSchema(Map<String, Object> data,
                                                        Map<String, Object> schema,
@@ -55,14 +56,13 @@ public final class SchemaUtils {
     }
 
     /**
-     * Format data according to the provided JSON Schema, optionally removing null
-     * values and/or skipping validation.
+     * 按 JSON Schema 格式化数据的完整入口，可选择先清理空值、并可跳过校验。
      *
-     * @param data          the data to format
-     * @param schema        JSON Schema dictionary
-     * @param skipNoneValue if true, recursively remove null values before formatting
-     * @param skipValidate  if true, skip schema validation
-     * @return formatted data with defaults populated
+     * @param data          待格式化的数据
+     * @param schema        JSON Schema 字典
+     * @param skipNoneValue 为 true 时先递归清理空值再格式化
+     * @param skipValidate  为 true 时跳过校验
+     * @return 填充默认值后的数据
      */
     @SuppressWarnings("unchecked")
     /**
@@ -90,14 +90,14 @@ public final class SchemaUtils {
     }
 
     /**
-     * Validate data against a JSON Schema dictionary.
+     * 按 JSON Schema 校验数据。
      * <p>
-     * Performs basic structural validation: required fields, type checking,
-     * string constraints (minLength, maxLength), numeric constraints (minimum, maximum).
+     * 覆盖必填项、类型、字符串长度（minLength / maxLength）与数值范围
+     * （minimum / maximum）四类约束。
      *
-     * @param data   the data to validate
-     * @param schema JSON Schema dictionary
-     * @throws ValidationError if validation fails
+     * @param data   待校验的数据
+     * @param schema JSON Schema 字典
+     * @throws ValidationError 校验不通过时抛出
      */
     @SuppressWarnings("unchecked")
     /**
@@ -115,17 +115,17 @@ public final class SchemaUtils {
             Map<String, Object> properties = getMapOrEmpty(schema, "properties");
             Object additionalProperties = schema.get("additionalProperties");
 
-            // Check for extra fields not in schema
-            // Default to false when additionalProperties is not specified (matches Python behavior)
+            // 检查 schema 未声明的多余字段
+            // 未声明 additionalProperties 时按不允许处理
             boolean allowAdditional = isAdditionalAllowed(properties, additionalProperties);
             if (!allowAdditional) {
                 checkNoUnexpectedFields(data, properties);
             }
 
-            // Check required fields
+            // 检查必填字段
             checkRequiredFields(data, getListOrEmpty(schema, "required"));
 
-            // Validate field constraints
+            // 校验字段约束
             validatePropertyConstraints(data, properties);
         } catch (ValidationError e) {
             throw e;
@@ -204,10 +204,10 @@ public final class SchemaUtils {
     }
 
     /**
-     * Get a schema dictionary representation from a Java class using Jackson.
+     * 由 Java 类的字段推断出 JSON Schema 形状的字典。
      *
-     * @param clazz the class to introspect
-     * @return JSON Schema-like dictionary
+     * @param clazz 待反射的类
+     * @return JSON Schema 形状的字典
      */
     public static Map<String, Object> getSchemaDict(Class<?> clazz) {
         if (clazz == null) {
@@ -225,10 +225,10 @@ public final class SchemaUtils {
         }
     }
 
-    // ==================== Internal helpers ====================
+    // ==================== 内部辅助方法 ====================
 
     /**
-     * Apply default values from schema to data for missing fields.
+     * 把 schema 中声明的默认值补到缺失字段上。
      */
     @SuppressWarnings("unchecked")
     private static Map<String, Object> applyDefaults(Map<String, Object> data,
@@ -343,7 +343,7 @@ public final class SchemaUtils {
     }
 
     /**
-     * Validate a single field value against its schema constraints.
+     * 按字段 schema 校验单个字段值。
      */
     @SuppressWarnings("unchecked")
     private static void validateField(String fieldName, Object value,
@@ -353,7 +353,7 @@ public final class SchemaUtils {
             return;
         }
 
-        // Type checking
+        // 类型检查
         switch (type) {
             case "string" -> validateStringField(fieldName, value, fieldSchema);
             case "integer" -> validateIntegerField(fieldName, value, fieldSchema);
@@ -361,7 +361,7 @@ public final class SchemaUtils {
             case "boolean" -> validateBooleanField(value);
             case "array" -> validateArrayField(fieldName, value, fieldSchema);
             case "object" -> validateObjectField(value);
-            default -> { /* no-op for unknown types */ }
+            default -> { /* 未知类型不处理 */ }
         }
     }
 
@@ -507,7 +507,7 @@ public final class SchemaUtils {
     }
 
     /**
-     * Build a basic schema dictionary from class fields via reflection.
+     * 通过反射由类字段构造基础 schema 字典。
      */
     private static Map<String, Object> buildSchemaFromClass(Class<?> clazz) {
         Map<String, Object> schema = new LinkedHashMap<>();
@@ -570,16 +570,15 @@ public final class SchemaUtils {
         throw new IllegalStateException("getIntOrNull() returned no value");
     }
 
-    // ==================== Null-value cleaning ====================
+    // ==================== 空值清理 ====================
 
     /**
-     * Recursively remove null values from a data structure.
+     * 递归移除数据结构中的空值。
      * <p>
-     * Traverses through maps and lists, removing any null values while
-     * preserving the structure for non-null values.
+     * 逐层遍历 map 与 list，剔除值为 null 的条目，非空值与原有层级结构保持不变。
      *
-     * @param data the input map to clean
-     * @return a new map without null values, or null if all values were null
+     * @param data 待清理的表
+     * @return 清理后的新表；全部值均为空时返回 null
      */
     @SuppressWarnings("unchecked")
     /**
@@ -599,7 +598,7 @@ public final class SchemaUtils {
     }
 
     /**
-     * Recursively clean a single value.
+     * 递归清理单个值。
      */
     @SuppressWarnings("unchecked")
     private static Object removeNoneValue(Object value) {

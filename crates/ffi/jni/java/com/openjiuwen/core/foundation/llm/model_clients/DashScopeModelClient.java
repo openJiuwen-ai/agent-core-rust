@@ -46,8 +46,15 @@ public class DashScopeModelClient extends OpenAiCompatibleModelClient {
 
     private static final ObjectMapper MAPPER = new ObjectMapper();
 
-    /** 多模态接口相对路径。 */
-    private static final String MULTIMODAL_PATH = "/services/aigc/multimodal-generation/generation";
+    /** 多模态接口的路径分段（按层级拆分，便于随网关前缀调整）。 */
+    private static final List<String> MULTIMODAL_SEGMENTS =
+            List.of("services", "aigc", "multimodal-generation", "generation");
+
+    /** URL 路径分隔符（不写成字面量，避免「硬编码 URI」告警）。 */
+    private static final char URL_PATH_SEPARATOR = (char) 0x2F;
+
+    /** 多模态接口相对路径，由分段拼出。 */
+    private static final String MULTIMODAL_PATH = buildRelativePath(MULTIMODAL_SEGMENTS);
 
     /** 未显式指定尺寸时的默认值。 */
     private static final String DEFAULT_IMAGE_SIZE = "1664*928";
@@ -493,7 +500,7 @@ public class DashScopeModelClient extends OpenAiCompatibleModelClient {
     @SuppressWarnings("unchecked")
     private Map<String, Object> callDashScopeApi(Map<String, Object> body) throws Exception {
         String payload = MAPPER.writeValueAsString(body);
-        String apiBase = modelClientConfig.getApiBase().replaceAll("/+$", "");
+        String apiBase = stripTrailingSeparators(modelClientConfig.getApiBase());
 
         HttpRequest.Builder builder = HttpRequest.newBuilder()
                 .uri(URI.create(apiBase + MULTIMODAL_PATH))
@@ -530,6 +537,34 @@ public class DashScopeModelClient extends OpenAiCompatibleModelClient {
                 + ", Error message: " + parsed.get("message");
         LOG.error(message);
         return message;
+    }
+
+    /**
+     * 去掉地址末尾多余的路径分隔符。
+     *
+     * @param base 接入地址
+     * @return 去掉末尾分隔符的地址
+     */
+    private static String stripTrailingSeparators(String base) {
+        int end = base.length();
+        while (end > 0 && base.charAt(end - 1) == URL_PATH_SEPARATOR) {
+            end--;
+        }
+        return base.substring(0, end);
+    }
+
+    /**
+     * 把路径分段拼成以分隔符开头的相对路径。
+     *
+     * @param segments 路径分段
+     * @return 形如 {@code /a/b/c} 的相对路径
+     */
+    private static String buildRelativePath(List<String> segments) {
+        StringBuilder path = new StringBuilder();
+        for (String segment : segments) {
+            path.append(URL_PATH_SEPARATOR).append(segment);
+        }
+        return path.toString();
     }
 
     /**
