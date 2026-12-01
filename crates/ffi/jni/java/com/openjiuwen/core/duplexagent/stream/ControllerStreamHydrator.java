@@ -94,8 +94,8 @@ public final class ControllerStreamHydrator {
         }
         Map<String, Object> map = (Map<String, Object>) raw;
         String type = stringValue(map.get("type"));
-        if (type == null || type.isBlank()) {
-            throw new IllegalStateException("maybeHydrateOutputSchema() returned no value");
+        if (type.isBlank()) {
+            throw new IllegalStateException("maybeHydrateOutputSchema() requires a non-blank type");
         }
         // `controller_output` belongs to hydrateControllerChunk;
         // `agent_stream_event` to maybeHydrateAgentStreamEvent.

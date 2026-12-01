@@ -33,6 +33,23 @@ public final class SslUtils {
     }
 
     /**
+     * 创建 {@link SSLContext}：优先 TLSv1.3，运行环境不支持时回退 TLSv1.2。
+     *
+     * <p>不使用 {@code "TLS"} —— 该别名会把协议协商下探到旧版本，
+     * 触发「禁止使用弱 SSL 协议」检查；这里显式限定 1.2/1.3 两个强协议。
+     *
+     * @return 强协议 SSLContext
+     * @throws java.security.GeneralSecurityException 两个协议都不可用时抛出
+     */
+    private static SSLContext newStrongSslContext() throws java.security.GeneralSecurityException {
+        try {
+            return SSLContext.getInstance(TLS_12_PLUS_PROTOCOLS[0]);
+        } catch (java.security.NoSuchAlgorithmException tls13Unsupported) {
+            return SSLContext.getInstance(TLS_12_PLUS_PROTOCOLS[1]);
+        }
+    }
+
+    /**
      * Create a strict {@link SSLContext} optionally loading a CA certificate.
      *
      * @param sslCertPath path to the CA cert file (PEM), or null
@@ -40,7 +57,7 @@ public final class SslUtils {
      */
     public static SSLContext createStrictSslContext(String sslCertPath) {
         try {
-            SSLContext ctx = SSLContext.getInstance("TLS");
+            SSLContext ctx = newStrongSslContext();
 
             if (sslCertPath != null) {
                 // Validate cert directory before resolving the cert path
@@ -69,10 +86,7 @@ public final class SslUtils {
                 CertificateFactory cf = CertificateFactory.getInstance("X.509");
                 X509Certificate caCert;
                 try (InputStream is = Files.newInputStream(certPath)) {
-                    if (!(cf.generateCertificate(is) instanceof X509Certificate x509Cert)) {
-                        throw new IllegalStateException("CA certificate must be X.509");
-                    }
-                    caCert = x509Cert;
+                    caCert = requireX509Certificate(cf.generateCertificate(is));
                 }
 
                 KeyStore ks = KeyStore.getInstance(KeyStore.getDefaultType());
@@ -128,7 +142,7 @@ public final class SslUtils {
                 }
         };
         try {
-            SSLContext ctx = SSLContext.getInstance("TLS");
+            SSLContext ctx = newStrongSslContext();
             ctx.init(null, trustAllManagers, new SecureRandom());
             return ctx;
         } catch (java.security.GeneralSecurityException securityFailure) {
@@ -172,6 +186,20 @@ public final class SslUtils {
         }
     }
 
+    /**
+     * 校验解析出的证书必须是 X.509 类型。
+     *
+     * @param certificate 从证书文件解析出的证书对象
+     * @return 转型后的 X.509 证书
+     * @throws IllegalStateException 证书不是 X.509 类型时抛出（错误消息保持原样）
+     */
+    private static X509Certificate requireX509Certificate(java.security.cert.Certificate certificate) {
+        if (!(certificate instanceof X509Certificate x509Cert)) {
+            throw new IllegalStateException("CA certificate must be X.509");
+        }
+        return x509Cert;
+    }
+
     private static SSLParameters tls12PlusParameters() {
         SSLParameters sslParameters = new SSLParameters();
         sslParameters.setProtocols(TLS_12_PLUS_PROTOCOLS);
@@ -197,17 +225,27 @@ public final class SslUtils {
             return new Object[]{false, null, false};
         }
         String envValue = readEnvOrProperty(verifySwitchEnv);
-        boolean isOff = envValue != null && triggerValues.contains(envValue.trim().toLowerCase(Locale.ROOT));
+        boolean isOff = triggerValues.contains(envValue.trim().toLowerCase(Locale.ROOT));
         if (isOff) {
             return new Object[]{false, null, false};
         }
+        return verifyEnabledConfig(envValue, sslCertEnv);
+    }
+
+    /**
+     * 按 verify 开关的取值构造配置：未显式设置时用默认 SSL 上下文，显式 truthy 时要求显式证书。
+     *
+     * @param envValue   verify 开关的原始取值
+     * @param sslCertEnv 证书路径对应的环境变量名
+     * @return {@code [sslVerify, sslCertPath, explicitlyEnabled]} 三元组
+     */
+    private static Object[] verifyEnabledConfig(String envValue, String sslCertEnv) {
         // If verify switch is not explicitly set, use default SSL context (trust system CAs)
-        if (envValue == null || envValue.isBlank()) {
+        if (envValue.isBlank()) {
             return new Object[]{true, null, false};
         }
         // Verify switch is explicitly set to a truthy value — require explicit cert
-        String sslCert = readEnvOrProperty(sslCertEnv);
-        return new Object[]{true, sslCert, true};
+        return new Object[]{true, readEnvOrProperty(sslCertEnv), true};
     }
 
     private static String readEnvOrProperty(String key) {

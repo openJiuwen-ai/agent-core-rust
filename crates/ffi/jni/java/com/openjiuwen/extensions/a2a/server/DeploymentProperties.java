@@ -17,7 +17,9 @@ public record DeploymentProperties(String host, int port, String contextPath, bo
     private static final String DEFAULT_HOST = "localhost";
 
     /** Mirrors the gold {@code A2aConstants.JSON_RPC_PATH}. */
-    private static final String JSON_RPC_PATH = "/a2a/jsonrpc";
+    private static final String JSON_RPC_DIR = "a2a/";
+    private static final String JSON_RPC_ENTRY = "jsonrpc";
+    private static final String JSON_RPC_PATH = "/" + JSON_RPC_DIR + JSON_RPC_ENTRY;
 
     public DeploymentProperties(String host, int port, String contextPath) {
         this(host, port, contextPath, false);

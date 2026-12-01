@@ -146,22 +146,39 @@ public class DuplexAbilityManager extends AbilityManager {
                 return viaRust;
             }
         }
+        return executeLocalToolCalls(ctx, toolCall, session, tag);
+    }
+
+    /**
+     * Java 兜底路径：按并行开关与批量规模分派单次/并行执行。
+     *
+     * @param ctx      父级回调上下文
+     * @param toolCall 待执行的工具调用（单个对象或列表）
+     * @param session  当前会话
+     * @param tag      可选 tag 过滤
+     * @return 每个工具调用的执行结果
+     */
+    private List<ToolExecutionEntry> executeLocalToolCalls(
+            AgentCallbackContext ctx,
+            Object toolCall,
+            Session session,
+            String tag
+    ) {
         List<ToolCall> toolCalls = normalizeToolCalls(toolCall);
         if (toolCalls.isEmpty()) {
             return List.of();
         }
 
-        if (parallelToolExecutionEnabled) {
-            if (toolCalls.size() == 1) {
-                return List.of(executeOneToolCall(ctx, toolCalls.get(0), session, tag));
+        List<ToolExecutionEntry> finalResults;
+        if (parallelToolExecutionEnabled && toolCalls.size() == 1) {
+            finalResults = List.of(executeOneToolCall(ctx, toolCalls.get(0), session, tag));
+        } else if (parallelToolExecutionEnabled) {
+            finalResults = executeInParallel(ctx, toolCalls, session, tag);
+        } else {
+            finalResults = new ArrayList<>();
+            for (ToolCall singleToolCall : toolCalls) {
+                finalResults.add(executeOneToolCallSequential(ctx, singleToolCall, session, tag));
             }
-
-            return executeInParallel(ctx, toolCalls, session, tag);
-        }
-
-        List<ToolExecutionEntry> finalResults = new ArrayList<>();
-        for (ToolCall singleToolCall : toolCalls) {
-            finalResults.add(executeOneToolCallSequential(ctx, singleToolCall, session, tag));
         }
         return finalResults;
     }
@@ -191,6 +208,8 @@ public class DuplexAbilityManager extends AbilityManager {
                 future.get();
             }
         } catch (InterruptedException interrupted) {
+            // 恢复中断标志再抛出领域错误，避免中断状态被吞掉。
+            Thread.currentThread().interrupt();
             throw com.openjiuwen.core.common.exception.ErrorHelper.buildError(
                     com.openjiuwen.core.common.exception.StatusCode.ERROR,
                     "Parallel tool execution interrupted", null, interrupted, java.util.Map.of());
@@ -281,30 +300,50 @@ public class DuplexAbilityManager extends AbilityManager {
             String tag
     ) {
         return ExceptionBoundary.recover("tool.execute", t -> handleToolFailure(parentCtx, toolCtx, singleToolCall, t),
-                () -> {
-                    ToolExecutionEntry result;
-                    try {
-                        result = railedExecuteSingleToolCall(toolCtx, singleToolCall, session, tag);
-                    } finally {
-                        toolCtx.getExtra().remove("_skip_tool");
-                    }
-                    mergeExtra(toolCtx, parentCtx);
-                    propagateForceFinish(toolCtx, parentCtx);
+                () -> executeRailedAndMerge(parentCtx, toolCtx, singleToolCall, session, tag));
+    }
 
-                    if (toolCtx.getInputs() instanceof ToolCallInputs inputs) {
-                        Object toolResult = inputs.getToolResult() != null
-                                ? inputs.getToolResult()
-                                : (result != null ? result.result() : null);
-                        ToolMessage toolMsg = inputs.getToolMsg() != null
-                                ? inputs.getToolMsg()
-                                : (result != null ? result.toolMessage() : null);
-                        if (Boolean.TRUE.equals(toolCtx.getExtra().get(McpAsyncTaskContracts.SUPPRESS_TOOL_RESULT))) {
-                            return new ToolExecutionEntry(toolResult, null);
-                        }
-                        return new ToolExecutionEntry(toolResult, toolMsg);
-                    }
-                    return result;
-                });
+    /**
+     * 经 rail 执行单次工具调用，并把 extra / force-finish 与 tool 输入快照回写到上下文。
+     *
+     * @param parentCtx      父级回调上下文
+     * @param toolCtx        本次工具调用的回调上下文
+     * @param singleToolCall 待执行的工具调用
+     * @param session        当前会话
+     * @param tag            可选 tag 过滤
+     * @return 工具执行记录
+     */
+    private ToolExecutionEntry executeRailedAndMerge(
+            AgentCallbackContext parentCtx,
+            AgentCallbackContext toolCtx,
+            ToolCall singleToolCall,
+            Session session,
+            String tag
+    ) {
+        ToolExecutionEntry result;
+        try {
+            result = railedExecuteSingleToolCall(toolCtx, singleToolCall, session, tag);
+        } finally {
+            toolCtx.getExtra().remove("_skip_tool");
+        }
+        mergeExtra(toolCtx, parentCtx);
+        propagateForceFinish(toolCtx, parentCtx);
+
+        if (!(toolCtx.getInputs() instanceof ToolCallInputs inputs)) {
+            return result;
+        }
+        Object toolResult = inputs.getToolResult();
+        if (toolResult == null && result != null) {
+            toolResult = result.result();
+        }
+        ToolMessage toolMsg = inputs.getToolMsg();
+        if (toolMsg == null && result != null) {
+            toolMsg = result.toolMessage();
+        }
+        if (Boolean.TRUE.equals(toolCtx.getExtra().get(McpAsyncTaskContracts.SUPPRESS_TOOL_RESULT))) {
+            return new ToolExecutionEntry(toolResult, null);
+        }
+        return new ToolExecutionEntry(toolResult, toolMsg);
     }
 
     /** 工具执行失败：先回写 extra/force-finish，再还原中断或构造错误 ToolMessage。 */
@@ -374,6 +413,8 @@ public class DuplexAbilityManager extends AbilityManager {
                 executor.shutdownNow();
             }
         } catch (InterruptedException e) {
+            // 恢复中断标志，调用方可据此判断是取消而非正常结束。
+            Thread.currentThread().interrupt();
             executor.shutdownNow();
         }
     }
@@ -417,39 +458,75 @@ public class DuplexAbilityManager extends AbilityManager {
                 AgentCallbackEvent.BEFORE_TOOL_CALL,
                 AgentCallbackEvent.AFTER_TOOL_CALL,
                 AgentCallbackEvent.ON_TOOL_EXCEPTION,
-                () -> {
-                    if (Boolean.TRUE.equals(ctx.getExtra().get("_skip_tool"))) {
-                        if (ctx.getInputs() instanceof ToolCallInputs inputs) {
-                            return new ToolExecutionEntry(inputs.getToolResult(), inputs.getToolMsg());
-                        }
-                        return new ToolExecutionEntry(null, null);
-                    }
-
-                    if (ctx.getInputs() instanceof ToolCallInputs inputs) {
-                        if (inputs.getToolName() != null && !inputs.getToolName().isEmpty()) {
-                            toolCall.setName(inputs.getToolName());
-                        }
-                        if (inputs.getToolArgs() != null) {
-                            toolCall.setArguments(
-                                    inputs.getToolArgs() instanceof String s
-                                            ? s
-                                            : MAPPER.writeValueAsString(inputs.getToolArgs())
-                            );
-                        }
-                    }
-
-                    ToolExecutionEntry result = executeSingleToolCallWithA2a(ctx, toolCall, session, tag);
-
-                    if (ctx.getInputs() instanceof ToolCallInputs inputs) {
-                        inputs.setToolCall(toolCall);
-                        inputs.setToolName(toolCall.getName());
-                        inputs.setToolArgs(toolCall.getArguments());
-                        inputs.setToolResult(result.result());
-                        inputs.setToolMsg(result.toolMessage());
-                    }
-                    return result;
-                }
+                () -> executeRailedBody(ctx, toolCall, session, tag)
         ).orElseGet(() -> new ToolExecutionEntry(null, null));
+    }
+
+    /**
+     * rail 包围的单次工具调用主体：处理 {@code _skip_tool} 提前返回，执行调用并回填输入快照。
+     *
+     * @param ctx      回调上下文
+     * @param toolCall 待执行的工具调用
+     * @param session  当前会话
+     * @param tag      可选 tag 过滤
+     * @return 工具执行记录
+     * @throws JsonProcessingException 参数序列化失败时抛出，交由 rail 边界处理
+     */
+    private ToolExecutionEntry executeRailedBody(
+            AgentCallbackContext ctx,
+            ToolCall toolCall,
+            Session session,
+            String tag
+    ) throws JsonProcessingException {
+        if (Boolean.TRUE.equals(ctx.getExtra().get("_skip_tool"))) {
+            return skipToolEntry(ctx);
+        }
+        applyToolInputs(ctx, toolCall);
+        ToolExecutionEntry result = executeSingleToolCallWithA2a(ctx, toolCall, session, tag);
+        if (ctx.getInputs() instanceof ToolCallInputs inputs) {
+            inputs.setToolCall(toolCall);
+            inputs.setToolName(toolCall.getName());
+            inputs.setToolArgs(toolCall.getArguments());
+            inputs.setToolResult(result.result());
+            inputs.setToolMsg(result.toolMessage());
+        }
+        return result;
+    }
+
+    /**
+     * {@code _skip_tool} 场景下直接取上下文里已有的工具结果。
+     *
+     * @param ctx 回调上下文
+     * @return 携带已有 result / toolMessage 的执行记录
+     */
+    private static ToolExecutionEntry skipToolEntry(AgentCallbackContext ctx) {
+        if (ctx.getInputs() instanceof ToolCallInputs inputs) {
+            return new ToolExecutionEntry(inputs.getToolResult(), inputs.getToolMsg());
+        }
+        return new ToolExecutionEntry(null, null);
+    }
+
+    /**
+     * 用 tool 输入快照覆盖待执行调用的 name / arguments。
+     *
+     * @param ctx      回调上下文
+     * @param toolCall 待执行的工具调用
+     * @throws JsonProcessingException 非字符串参数序列化失败时抛出
+     */
+    private static void applyToolInputs(AgentCallbackContext ctx, ToolCall toolCall) throws JsonProcessingException {
+        if (!(ctx.getInputs() instanceof ToolCallInputs inputs)) {
+            return;
+        }
+        if (inputs.getToolName() != null && !inputs.getToolName().isEmpty()) {
+            toolCall.setName(inputs.getToolName());
+        }
+        if (inputs.getToolArgs() != null) {
+            toolCall.setArguments(
+                    inputs.getToolArgs() instanceof String s
+                            ? s
+                            : MAPPER.writeValueAsString(inputs.getToolArgs())
+            );
+        }
     }
 
     /**
@@ -476,50 +553,64 @@ public class DuplexAbilityManager extends AbilityManager {
             return executeSingleToolCall(toolCall, session, tag, ctx);
         }
         return ExceptionBoundary.recover("a2a.invokeStreaming", t -> {
-            String detail = t instanceof BaseError be
-                    ? be.toString()
-                    : (t.getMessage() != null ? t.getMessage() : t.getClass().getSimpleName());
-            String errorMsg = "Agent execution error: " + detail;
+            String errorMsg = "Agent execution error: " + describeFailure(t);
             Loggers.AGENT.error(errorMsg, t);
             throw buildRemoteExecutionError(toolCall, errorMsg);
-        }, () -> {
-            Map<String, Object> toolArgs = parseToolArgs(toolCall.getArguments());
-            if (session != null) {
-                toolArgs.putIfAbsent(
-                        "conversation_id",
-                        session.getSessionId() + ":" + toolCall.getId());
-            }
-            Object result = remoteAgent.invokeStreaming(
-                    toolArgs,
-                    event -> {
-                        // Mid-flight remote-delegation progress U* reaches rust
-                        // core `remote_a2a_progress_speak_bridge` (parse /
-                        // stale-terminal tracking / async sink publish; speak +
-                        // context commit degrade to the None branches — the
-                        // Java-side ctx/engine are not crossable here). Tool
-                        // column deltas are owned by rust core
-                        // `remote_a2a_stream_bridge` / `JniRemoteToolColumn`.
-                        try {
-                            com.openjiuwen.jni.JniDuplexReActAgent.forwardRemoteProgress(
-                                    agentId,
-                                    toolCall.getName(),
-                                    MAPPER.writeValueAsString(event));
-                        } catch (JsonProcessingException ignored) {
-                            // progress forwarding is best-effort
-                        }
-                    });
-            if (result instanceof Map<?, ?> map) {
-                @SuppressWarnings("unchecked")
-                Map<String, Object> resultMap = (Map<String, Object>) map;
-                com.openjiuwen.jni.JniRemoteToolColumn.flushFinalOutput(resultMap, toolCall.getName());
-            }
-            String content = formatToolResultContent(result);
-            ToolMessage toolMessage = ToolMessage.builder()
-                    .content(content)
-                    .toolCallId(toolCall.getId())
-                    .build();
-            return new ToolExecutionEntry(result, toolMessage);
-        });
+        }, () -> invokeStreamingRemote(remoteAgent, agentId, toolCall, session));
+    }
+
+    /**
+     * 走远程 agent 的流式调用执行工具：中途进度转发给 rust 工具列，结果再包装成工具消息。
+     *
+     * @param remoteAgent 具备 A2A 流式能力的远程 agent
+     * @param agentId     远程 agent id
+     * @param toolCall    待执行的工具调用
+     * @param session     当前会话，可为 {@code null}
+     * @return 工具执行记录
+     * @throws Exception 远程调用失败时抛出，交由统一异常边界处理
+     */
+    private static ToolExecutionEntry invokeStreamingRemote(
+            com.openjiuwen.core.runner.drunner.remoteclient.A2aCapableRemoteAgent remoteAgent,
+            String agentId,
+            ToolCall toolCall,
+            Session session
+    ) throws Exception {
+        Map<String, Object> toolArgs = parseToolArgs(toolCall.getArguments());
+        if (session != null) {
+            toolArgs.putIfAbsent(
+                    "conversation_id",
+                    session.getSessionId() + ":" + toolCall.getId());
+        }
+        Object result = remoteAgent.invokeStreaming(
+                toolArgs,
+                event -> {
+                    // Mid-flight remote-delegation progress U* reaches rust
+                    // core `remote_a2a_progress_speak_bridge` (parse /
+                    // stale-terminal tracking / async sink publish; speak +
+                    // context commit degrade to the None branches — the
+                    // Java-side ctx/engine are not crossable here). Tool
+                    // column deltas are owned by rust core
+                    // `remote_a2a_stream_bridge` / `JniRemoteToolColumn`.
+                    try {
+                        com.openjiuwen.jni.JniDuplexReActAgent.forwardRemoteProgress(
+                                agentId,
+                                toolCall.getName(),
+                                MAPPER.writeValueAsString(event));
+                    } catch (JsonProcessingException ignored) {
+                        // progress forwarding is best-effort
+                    }
+                });
+        if (result instanceof Map<?, ?> map) {
+            @SuppressWarnings("unchecked")
+            Map<String, Object> resultMap = (Map<String, Object>) map;
+            com.openjiuwen.jni.JniRemoteToolColumn.flushFinalOutput(resultMap, toolCall.getName());
+        }
+        String content = formatToolResultContent(result);
+        ToolMessage toolMessage = ToolMessage.builder()
+                .content(content)
+                .toolCallId(toolCall.getId())
+                .build();
+        return new ToolExecutionEntry(result, toolMessage);
     }
 
     @Override
@@ -541,38 +632,65 @@ public class DuplexAbilityManager extends AbilityManager {
                 return viaRust.get(0);
             }
         }
+        return executeSingleToolCallLocally(toolCall, session, tag, ctx);
+    }
+
+    /**
+     * Java 兜底路径：按能力类型分派到已注册工具、workflow/agent、MCP 工具或资源管理器兜底。
+     *
+     * @param toolCall 待执行的工具调用
+     * @param session  当前会话
+     * @param tag      可选 tag 过滤
+     * @param ctx      父级回调上下文，可为 {@code null}
+     * @return 工具执行记录
+     */
+    private ToolExecutionEntry executeSingleToolCallLocally(
+            ToolCall toolCall,
+            Session session,
+            String tag,
+            AgentCallbackContext ctx
+    ) {
         String toolName = toolCall.getName();
         Map<String, Object> toolArgs = parseToolArgs(toolCall.getArguments());
         Map<String, Object> invokeKwargs = assembleToolKwargs(session, ctx);
+        Invocation inv = new Invocation(toolCall, session, ctx, toolArgs, invokeKwargs);
 
         Object ability = get(toolName);
-        if (ability instanceof ToolCard && !(ability instanceof WorkflowCard) && !(ability instanceof AgentCard)) {
-            return invokeRegisteredTool(
-                    new Invocation(toolCall, session, ctx, toolArgs, invokeKwargs), tag, (ToolCard) ability);
+        if (ability instanceof ToolCard toolCard
+                && !(ability instanceof WorkflowCard) && !(ability instanceof AgentCard)) {
+            return invokeRegisteredTool(inv, tag, toolCard);
         }
         if (ability instanceof WorkflowCard || ability instanceof AgentCard) {
             return super.executeSingleToolCall(toolCall, session, tag);
         }
+
+        Tool target = resolveToolTarget(ability, toolName, tag, toolCall);
+        return target != null
+                ? invokeResolvedTool(inv, target)
+                : super.executeSingleToolCall(toolCall, session, tag);
+    }
+
+    /**
+     * 解析本次调用真正要执行的工具：MCP server 名称直接执行时报错，其余按 MCP 工具、资源管理器顺序兜底。
+     *
+     * @param ability  能力卡对象
+     * @param toolName 工具名
+     * @param tag      可选 tag 过滤
+     * @param toolCall 待执行的工具调用（用于构造错误消息）
+     * @return 解析到的工具实现
+     */
+    private Tool resolveToolTarget(Object ability, String toolName, String tag, ToolCall toolCall) {
         // ANDROID_PROFILE_BEGIN:mcp
         if (ability instanceof McpServerConfig) {
             throw buildRemoteExecutionError(toolCall,
                     "MCP server name is not directly executable: " + toolName);
         }
-
         Tool mcpTool = resolveMcpToolByName(toolName, tag);
         if (mcpTool != null) {
-            return invokeResolvedTool(
-                        new Invocation(toolCall, session, ctx, toolArgs, invokeKwargs), mcpTool);
+            return mcpTool;
         }
         // ANDROID_PROFILE_END
-
-        Tool fallback = getToolFromResourceMgr(toolName, tag);
-        if (fallback != null) {
-            return invokeResolvedTool(
-                        new Invocation(toolCall, session, ctx, toolArgs, invokeKwargs), fallback);
-        }
-
-        return super.executeSingleToolCall(toolCall, session, tag);
+        return getToolFromResourceMgr(toolName, tag);
     }
 
     /** 一次工具调用的公共入参，避免层层传递超长参数表。 */
@@ -713,8 +831,10 @@ public class DuplexAbilityManager extends AbilityManager {
                 if (directTool != null && directTool.getCard() != null) {
                     return java.util.Optional.of(directTool);
                 }
-                for (Tool tool : mcpToolsFrom(toolName, mcpServer)) {
-                    return java.util.Optional.of(tool);
+                // 只取首个候选，避免「最多一次迭代的循环」写法。
+                List<Tool> candidates = mcpToolsFrom(toolName, mcpServer);
+                if (!candidates.isEmpty()) {
+                    return java.util.Optional.of(candidates.get(0));
                 }
                 return java.util.Optional.empty();
             });
@@ -788,16 +908,17 @@ public class DuplexAbilityManager extends AbilityManager {
             return "{}";
         }
         Object parsed = unwrapToolArgsJson(rawArgs);
+        String normalized = rawArgs;
         if (parsed instanceof Map<?, ?> map) {
             try {
                 Map<String, Object> result = new LinkedHashMap<>();
                 map.forEach((key, value) -> result.put(String.valueOf(key), value));
-                return MAPPER.writeValueAsString(result);
+                normalized = MAPPER.writeValueAsString(result);
             } catch (JsonProcessingException ignored) {
-                return rawArgs;
+                normalized = rawArgs;
             }
         }
-        return rawArgs;
+        return normalized;
     }
 
     /**
@@ -859,18 +980,20 @@ public class DuplexAbilityManager extends AbilityManager {
             return result;
         }
         Object output = resultMap.get("output");
-        if (output != null && !String.valueOf(output).isBlank()) {
-            return output;
-        }
         Object response = resultMap.get("response");
-        if (response != null && !String.valueOf(response).isBlank()) {
-            return response;
-        }
         Object inner = resultMap.get("result");
-        if (inner != null) {
-            return inner;
-        }
-        return result;
+        Object nested = hasText(output) ? output : (hasText(response) ? response : inner);
+        return nested != null ? nested : result;
+    }
+
+    /**
+     * 判断包装值是否「有内容」：非 {@code null} 且字符串形式非空白。
+     *
+     * @param value 待判断的包装值
+     * @return 有内容时返回 {@code true}
+     */
+    private static boolean hasText(Object value) {
+        return value != null && !String.valueOf(value).isBlank();
     }
 
     /**
@@ -884,17 +1007,34 @@ public class DuplexAbilityManager extends AbilityManager {
         if (result instanceof String text) {
             return text;
         }
-        if (result instanceof Map<?, ?>
+        return isJsonWritable(result) ? toJsonOrText(result) : String.valueOf(result);
+    }
+
+    /**
+     * 判断结果是否需要按 JSON 序列化（Map/List/Number/Boolean）。
+     *
+     * @param result 工具结果
+     * @return 需要 JSON 序列化时返回 {@code true}
+     */
+    private static boolean isJsonWritable(Object result) {
+        return result instanceof Map<?, ?>
                 || result instanceof List<?>
                 || result instanceof Number
-                || result instanceof Boolean) {
-            try {
-                return MAPPER.writeValueAsString(result);
-            } catch (JsonProcessingException ignored) {
-                return String.valueOf(result);
-            }
+                || result instanceof Boolean;
+    }
+
+    /**
+     * JSON 序列化工具结果；序列化失败时退回 {@link String#valueOf}。
+     *
+     * @param result 工具结果
+     * @return 序列化后的文本
+     */
+    private static String toJsonOrText(Object result) {
+        try {
+            return MAPPER.writeValueAsString(result);
+        } catch (JsonProcessingException ignored) {
+            return String.valueOf(result);
         }
-        return String.valueOf(result);
     }
 
     static String buildToolMessageContent(Object result) {
@@ -909,6 +1049,22 @@ public class DuplexAbilityManager extends AbilityManager {
                         .content(message)
                         .toolCallId(toolCall.getId())
                         .build());
+    }
+
+    /**
+     * 把失败原因压成一行可读文本：领域错误优先用其自带描述，其次 message，最后类型名。
+     *
+     * @param t 失败原因
+     * @return 一行描述
+     */
+    private static String describeFailure(Throwable t) {
+        if (t instanceof BaseError be) {
+            return be.toString();
+        }
+        if (t.getMessage() != null) {
+            return t.getMessage();
+        }
+        return t.getClass().getSimpleName();
     }
 
     // --- rust execute bridge (was BridgingDuplexAbilityManager) ---
@@ -1005,34 +1161,58 @@ public class DuplexAbilityManager extends AbilityManager {
 
     /**
      * Parse rust {@code executeTools} JSON array into Java entries.
-     * Returns {@code null} when the payload is an error envelope or unusable.
+     * Returns an empty list when the payload is an error envelope or unusable.
      */
     public static List<AbilityManager.ToolExecutionEntry> hydrateToolExecutionEntries(String resultJson) {
-        if (resultJson == null || resultJson.isBlank()) {
-            return new ArrayList<>();
+        JsonArray arr = parseToolCallArray(resultJson);
+        return hydrateEntries(arr);
+    }
+
+    /**
+     * 解析 rust {@code executeTools} 返回体为 tool call 数组；不可用时返回空数组。
+     *
+     * @param resultJson rust 返回的 JSON 文本
+     * @return tool call 数组；空文本、非法 JSON 或错误信封时返回空数组
+     */
+    private static JsonArray parseToolCallArray(String resultJson) {
+        java.util.Optional<JsonElement> root = parseEnvelope(resultJson);
+        if (root.isEmpty() || isErrorEnvelope(root.get())) {
+            return new JsonArray();
         }
-        JsonElement root;
-        try {
-            root = JsonParser.parseString(resultJson);
-        } catch (com.google.gson.JsonSyntaxException e) {
-            return new ArrayList<>();
-        }
-        if (root.isJsonObject()) {
-            JsonObject obj = root.getAsJsonObject();
-            if (obj.has("result_type")
-                    && "error".equals(String.valueOf(obj.get("result_type").getAsString()))) {
-                return new ArrayList<>();
-            }
-            if (obj.has("code") && obj.has("message")) {
-                return new ArrayList<>();
-            }
-        }
-        if (!root.isJsonArray()) {
+        JsonElement rootElement = root.get();
+        if (!rootElement.isJsonArray()) {
             throw new IllegalStateException("hydrateToolExecutionEntries() expects a JSON array but got: "
                     + resultJson);
         }
-        JsonArray arr = root.getAsJsonArray();
-        return hydrateEntries(root.getAsJsonArray());
+        return rootElement.getAsJsonArray();
+    }
+
+    /**
+     * 解析 JSON 文本。
+     *
+     * @param resultJson rust 返回的 JSON 文本
+     * @return 解析结果；文本为空或不是合法 JSON 时返回空
+     */
+    private static java.util.Optional<JsonElement> parseEnvelope(String resultJson) {
+        if (resultJson == null || resultJson.isBlank()) {
+            return java.util.Optional.empty();
+        }
+        try {
+            return java.util.Optional.of(JsonParser.parseString(resultJson));
+        } catch (com.google.gson.JsonSyntaxException e) {
+            return java.util.Optional.empty();
+        }
+    }
+
+    /** 判断返回体是否为错误信封（{@code result_type=error}，或同时带 code/message 的对象）。 */
+    private static boolean isErrorEnvelope(JsonElement root) {
+        if (!root.isJsonObject()) {
+            return false;
+        }
+        JsonObject obj = root.getAsJsonObject();
+        boolean errorType = obj.has("result_type")
+                && "error".equals(String.valueOf(obj.get("result_type").getAsString()));
+        return errorType || (obj.has("code") && obj.has("message"));
     }
 
     /** 把 rust 的 executeTools JSON 数组还原成执行记录。 */
@@ -1168,11 +1348,16 @@ public class DuplexAbilityManager extends AbilityManager {
                 Loggers.AGENT.warning("addTool (rust schema bridge) failed for tool "
                         + tc.getName() + ": " + t),
                 () -> {
+                    String id = tc.getId() != null ? tc.getId() : "";
+                    String name = tc.getName() != null ? tc.getName() : "";
+                    String description = tc.getDescription() != null ? tc.getDescription() : "";
+                    Map<String, Object> inputParams = tc.getInputParams() != null
+                            ? tc.getInputParams() : Map.of();
                     String cardJson = GSON.toJson(Map.of(
-                            "id", tc.getId() != null ? tc.getId() : "",
-                            "name", tc.getName() != null ? tc.getName() : "",
-                            "description", tc.getDescription() != null ? tc.getDescription() : "",
-                            "input_params", tc.getInputParams() != null ? tc.getInputParams() : Map.of()
+                            "id", id,
+                            "name", name,
+                            "description", description,
+                            "input_params", inputParams
                     ));
                     sink.addTool(cardJson);
                 });

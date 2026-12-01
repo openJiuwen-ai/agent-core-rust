@@ -174,7 +174,7 @@ public final class ReActAgentMemoryRail extends AgentRail implements NativeRailB
             if (method.getParameterCount() != 0 || method.getReturnType() != String.class) {
                 throw new NoSuchMethodException("nativeEngineInfo signature mismatch");
             }
-            method.setAccessible(true);
+            // 约定要求该方法是 public 的，getMethod 已能取到，无需 setAccessible。
             return method;
         } catch (NoSuchMethodException e) {
             throw new IllegalArgumentException(

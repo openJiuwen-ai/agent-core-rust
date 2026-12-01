@@ -128,25 +128,33 @@ public class RedisConnectionConfig {
             return redisClient.getClass().getSimpleName().contains("Cluster");
         }
 
-        if (clusterMode != null) {
-            return clusterMode;
+        Boolean declaredClusterMode = clusterMode;
+        if (declaredClusterMode == null && connectionArgs != null) {
+            declaredClusterMode = clusterModeFromArgs(connectionArgs);
+        }
+        if (declaredClusterMode != null) {
+            return declaredClusterMode;
         }
 
-        if (connectionArgs != null) {
-            Object argsClusterMode = connectionArgs.get("cluster_mode");
-            if (argsClusterMode instanceof Boolean booleanValue) {
-                return booleanValue;
-            }
-            if (argsClusterMode instanceof String stringValue) {
-                return Boolean.parseBoolean(stringValue);
-            }
-        }
+        return url != null
+            && (url.startsWith("redis+cluster://") || url.startsWith("rediss+cluster://"));
+    }
 
-        if (url != null) {
-            return url.startsWith("redis+cluster://") || url.startsWith("rediss+cluster://");
+    /**
+     * 从连接参数里读取显式声明的集群开关。
+     *
+     * @param args 连接参数字典
+     * @return 声明为布尔或字符串时返回对应开关值；未声明时返回 null，交由调用方回退到 URL 推断
+     */
+    private static Boolean clusterModeFromArgs(Map<String, Object> args) {
+        Object argsClusterMode = args.get("cluster_mode");
+        if (argsClusterMode instanceof Boolean booleanValue) {
+            return booleanValue;
         }
-
-        return false;
+        if (argsClusterMode instanceof String stringValue) {
+            return Boolean.parseBoolean(stringValue);
+        }
+        return null;
     }
 
     /**

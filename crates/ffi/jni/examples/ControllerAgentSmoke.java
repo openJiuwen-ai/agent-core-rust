@@ -132,27 +132,51 @@ public class ControllerAgentSmoke {
         if (node == null || node.isNull()) {
             return "";
         }
+        return searchText(node);
+    }
+
+    /**
+     * 按节点类型分派文本查找。
+     *
+     * @param node 待遍历节点（非 null）
+     * @return 第一个非空文本；找不到返回空串
+     */
+    private static String searchText(JsonNode node) {
         if (node.isObject()) {
-            JsonNode text = node.get("text");
-            if (text != null && text.isTextual() && !text.asText().isBlank()) {
-                return text.asText();
-            }
-            for (JsonNode child : node) {
-                String found = extractFirstText(child);
-                if (!found.isBlank()) {
-                    return found;
-                }
-            }
-        } else if (node.isArray()) {
-            for (JsonNode child : node) {
-                String found = extractFirstText(child);
-                if (!found.isBlank()) {
-                    return found;
-                }
-            }
+            return searchObjectText(node);
         }
-        else {
-            // 其余情况不处理
+        if (node.isArray()) {
+            return searchChildrenText(node);
+        }
+        return "";
+    }
+
+    /**
+     * 对象节点：先看自身的 {@code text} 字段，再递归子节点。
+     *
+     * @param node 对象节点
+     * @return 第一个非空文本；找不到返回空串
+     */
+    private static String searchObjectText(JsonNode node) {
+        JsonNode text = node.get("text");
+        if (text != null && text.isTextual() && !text.asText().isBlank()) {
+            return text.asText();
+        }
+        return searchChildrenText(node);
+    }
+
+    /**
+     * 依次递归子节点，返回第一个非空文本。
+     *
+     * @param node 父节点
+     * @return 第一个非空文本；找不到返回空串
+     */
+    private static String searchChildrenText(JsonNode node) {
+        for (JsonNode child : node) {
+            String found = extractFirstText(child);
+            if (!found.isBlank()) {
+                return found;
+            }
         }
         return "";
     }

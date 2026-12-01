@@ -70,6 +70,30 @@ public class AsyncStreamQueue {
     }
 
     /**
+     * 重新打开已关闭的队列（不发送结束哨兵）。
+     *
+     * <p>供 task 级会话复用同一条流时重置关闭标记，替代原先对私有字段的反射访问。
+     */
+    public void reopen() {
+        isClosed.set(false);
+    }
+
+    /**
+     * 清空底层队列中尚未消费的元素。
+     *
+     * @return 被清掉的元素个数
+     */
+    public int drainBackingQueue() {
+        int cleared = 0;
+        while (!streamQueue.isEmpty()) {
+            if (streamQueue.poll() != null) {
+                cleared++;
+            }
+        }
+        return cleared;
+    }
+
+    /**
      * Send data to the queue with retry logic.
      *
      * @param data           the data to send
@@ -90,6 +114,7 @@ public class AsyncStreamQueue {
                 }
                 Loggers.SESSION.warning("Stream data send timeout, attempt={}", attempt);
             } catch (InterruptedException e) {
+                Thread.currentThread().interrupt();
                 Loggers.SESSION.error("Stream data send interrupted, attempt={}", attempt);
                 return;
             }
@@ -126,8 +151,9 @@ public class AsyncStreamQueue {
                 return streamQueue.poll(timeoutMs, TimeUnit.MILLISECONDS);
             }
         } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
             Loggers.SESSION.error("Stream data receive interrupted");
-            throw new IllegalStateException("receive() returned no value");
+            throw new IllegalStateException("receive() interrupted while waiting for stream data");
         }
     }
 

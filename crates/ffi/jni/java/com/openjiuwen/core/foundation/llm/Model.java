@@ -351,25 +351,19 @@ public VideoGenerationResponse generateVideo(VideoGenSpec spec) throws Exception
      */
     @SuppressWarnings("unchecked")
     private static String toolsToJson(Object tools) throws com.fasterxml.jackson.core.JsonProcessingException {
-        if (tools == null) {
+        if (!(tools instanceof List<?> list) || list.isEmpty()) {
             return "";
         }
-        if (tools instanceof List<?> list) {
-            if (list.isEmpty()) {
-                return "";
-            }
-            if (list.get(0) instanceof Map) {
-                return JSON_MAPPER.writeValueAsString(tools);
-            }
-            List<ToolInfo> toolInfos = new ArrayList<>();
-            for (Object item : list) {
-                if (item instanceof ToolInfo toolInfo) {
-                    toolInfos.add(toolInfo);
-                }
-            }
-            return JSON_MAPPER.writeValueAsString(toolInfos);
+        if (list.get(0) instanceof Map) {
+            return JSON_MAPPER.writeValueAsString(tools);
         }
-        return "";
+        List<ToolInfo> toolInfos = new ArrayList<>();
+        for (Object item : list) {
+            if (item instanceof ToolInfo toolInfo) {
+                toolInfos.add(toolInfo);
+            }
+        }
+        return JSON_MAPPER.writeValueAsString(toolInfos);
     }
 
     /**
@@ -392,7 +386,9 @@ public VideoGenerationResponse generateVideo(VideoGenSpec spec) throws Exception
         boolean hasModel = model != null && !model.isEmpty();
         boolean hasMaxTokens = maxTokens != null;
         boolean hasStop = stop != null;
-        if (!hasTemp && !hasTopP && !hasModel && !hasMaxTokens && !hasStop) {
+        boolean hasSamplingOverride = hasTemp || hasTopP || hasModel;
+        boolean hasLimitOverride = hasMaxTokens || hasStop;
+        if (!hasSamplingOverride && !hasLimitOverride) {
             return "";
         }
         ModelRequestConfig cfg = new ModelRequestConfig();

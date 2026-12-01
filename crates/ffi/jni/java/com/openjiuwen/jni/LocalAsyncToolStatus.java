@@ -14,11 +14,10 @@ public enum LocalAsyncToolStatus {
 
     /** Terminal states never transition again. */
     public boolean isTerminal() {
-        return this == COMPLETED
-                || this == FAILED
-                || this == CANCELLED
-                || this == LATE
-                || this == ABANDONED;
+        return switch (this) {
+            case COMPLETED, FAILED, CANCELLED, LATE, ABANDONED -> true;
+            default -> false;
+        };
     }
 
     /** Parse the uppercase wire value; returns {@code null} for unknown input. */

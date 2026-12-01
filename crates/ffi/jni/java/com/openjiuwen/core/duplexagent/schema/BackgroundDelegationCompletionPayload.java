@@ -96,9 +96,7 @@ public final class BackgroundDelegationCompletionPayload {
         rawMap.forEach((key, value) -> map.put(String.valueOf(key), value));
         String callId = stringOrNull(map.get("call_id"));
         String toolName = stringOrNull(map.get("tool_name"));
-        if (callId == null || toolName == null) {
-            throw new IllegalStateException("fromMap() returned no value");
-        }
+        // stringOrNull 在缺失/空白时已抛异常，这里无需再判空。
         return builder()
                 .callId(callId)
                 .toolName(toolName)
@@ -112,10 +110,16 @@ public final class BackgroundDelegationCompletionPayload {
     }
 
     public static String formatToolContent(BackgroundDelegationCompletionPayload payload) {
-        if (payload == null) {
-            return "";
-        }
-        Object toolResult = payload.getToolResult();
+        return payload == null ? "" : formatToolResult(payload.getToolResult());
+    }
+
+    /**
+     * 把工具结果渲染成展示文本。
+     *
+     * @param toolResult 工具返回值（可能为 null）
+     * @return Map 结果优先取 {@code output}，其次取 {@code response}；其余非空值取其字符串形式；null 返回空串
+     */
+    private static String formatToolResult(Object toolResult) {
         if (toolResult instanceof Map<?, ?> resultMap) {
             Object output = resultMap.get("output");
             if (output == null) {

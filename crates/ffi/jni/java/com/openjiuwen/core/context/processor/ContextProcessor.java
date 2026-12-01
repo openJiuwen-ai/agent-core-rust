@@ -186,38 +186,55 @@ public abstract class ContextProcessor {
     if (messages == null || messages.isEmpty()) {
       throw new IllegalStateException("messages must not be empty");
     }
-    String handle =
-        target.handle() == null || target.handle().isEmpty()
-            ? UUID.randomUUID().toString().replace("-", "")
-            : target.handle();
+    String handle = resolveOffloadHandle(target);
     String type = target.type() == null || target.type().isEmpty() ? "in_memory" : target.type();
 
     if ("in_memory".equals(type)) {
       return offloadMessagesToMemory(request, handle, extraFields);
     }
     if ("filesystem".equals(type)) {
-      ModelContext context = request.context();
-      String sessionId = context != null ? context.sessionId() : "default_session_id";
-      String workspaceDir = context != null ? context.workspaceDir() : "";
-      String path = target.path();
-      String effectivePath =
-          path != null && !path.isBlank()
-              ? path
-              : generateOffloadPath(workspaceDir, sessionId, handle);
-      boolean isWriteSuccess =
-          writeOffloadToFile(
-              sessionId,
-              handle,
-              effectivePath,
-              messages,
-              context != null ? context.sysOperation() : null);
-      if (!isWriteSuccess) {
-        return offloadMessagesToMemory(request, handle, extraFields);
-      }
-      return offloadMessagesToFilesystem(
-          request.role(), request.content(), handle, effectivePath, extraFields);
+      return offloadToFilesystemOrMemory(request, target, handle, extraFields);
     }
     throw new IllegalStateException("unsupported offload type: " + type);
+  }
+
+  /**
+   * 解析 offload 句柄：优先使用目标对象携带的句柄，缺失时生成随机句柄。
+   *
+   * @param target offload 目标
+   * @return 非空的 offload 句柄
+   */
+  private static String resolveOffloadHandle(OffloadTarget target) {
+    return target.handle() == null || target.handle().isEmpty()
+        ? UUID.randomUUID().toString().replace("-", "")
+        : target.handle();
+  }
+
+  /**
+   * 按文件系统方式 offload；写文件失败时回退到内存存储。
+   *
+   * @param request     offload 请求
+   * @param target      offload 目标（提供可选路径）
+   * @param handle      offload 句柄
+   * @param extraFields 需要从原消息保留的附加字段
+   * @return 带 offload 标记的替换消息
+   */
+  private BaseMessage offloadToFilesystemOrMemory(OffloadRequest request, OffloadTarget target,
+      String handle, Map<String, Object> extraFields) {
+    ModelContext context = request.context();
+    String sessionId = context != null ? context.sessionId() : "default_session_id";
+    String workspaceDir = context != null ? context.workspaceDir() : "";
+    String path = target.path();
+    String effectivePath = path != null && !path.isBlank()
+        ? path
+        : generateOffloadPath(workspaceDir, sessionId, handle);
+    boolean isWriteSuccess = writeOffloadToFile(sessionId, handle, effectivePath, request.messages(),
+        context != null ? context.sysOperation() : null);
+    if (!isWriteSuccess) {
+      return offloadMessagesToMemory(request, handle, extraFields);
+    }
+    return offloadMessagesToFilesystem(
+        request.role(), request.content(), handle, effectivePath, extraFields);
   }
 
   /** 内存 offload：把消息挂到上下文并返回带标记的替换消息。 */
@@ -274,23 +291,49 @@ public abstract class ContextProcessor {
     try {
       String contentJson = MAPPER.writeValueAsString(payload);
       if (sysOperation == null) {
-        Path path = Paths.get(offloadPath);
-        if (!path.isAbsolute()) {
-          return false;
-        }
-        Files.createDirectories(path.getParent());
-        Files.writeString(path, contentJson);
-        return true;
+        return writeOffloadDirectly(offloadPath, contentJson);
       }
-      WriteFileResult result =
-          sysOperation
-              .fs()
-              .writeFile(new com.openjiuwen.core.sysop.BaseFsOperation.WriteFileSpec(
-                  offloadPath, contentJson, "text", false, false, true, "644", "utf-8", null));
-      return result.getCode() == 0;
+      return writeOffloadViaSysOperation(offloadPath, contentJson, sysOperation);
     } catch (IOException e) {
       return false;
     }
+  }
+
+  /**
+   * 直接用本地文件系统写入 offload 内容；非绝对路径视为失败。
+   *
+   * @param offloadPath 目标路径
+   * @param contentJson 待写入的 JSON 文本
+   * @return 写入成功返回 true，路径不是绝对路径返回 false
+   * @throws IOException 创建目录或写文件失败时抛出
+   */
+  private static boolean writeOffloadDirectly(String offloadPath, String contentJson)
+      throws IOException {
+    Path path = Paths.get(offloadPath);
+    if (!path.isAbsolute()) {
+      return false;
+    }
+    Files.createDirectories(path.getParent());
+    Files.writeString(path, contentJson);
+    return true;
+  }
+
+  /**
+   * 通过系统操作门面写入 offload 内容。
+   *
+   * @param offloadPath  目标路径
+   * @param contentJson  待写入的 JSON 文本
+   * @param sysOperation 系统操作门面
+   * @return 写入结果码为 0 时返回 true
+   */
+  private static boolean writeOffloadViaSysOperation(String offloadPath, String contentJson,
+      SysOperation sysOperation) {
+    WriteFileResult result =
+        sysOperation
+            .fs()
+            .writeFile(new com.openjiuwen.core.sysop.BaseFsOperation.WriteFileSpec(
+                offloadPath, contentJson, "text", false, false, true, "644", "utf-8", null));
+    return result.getCode() == 0;
   }
 
   private Map<String, Object> messageToMap(BaseMessage message) {

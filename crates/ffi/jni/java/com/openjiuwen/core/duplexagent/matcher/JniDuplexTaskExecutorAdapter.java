@@ -108,10 +108,8 @@ public final class JniDuplexTaskExecutorAdapter implements JniDuplexTaskExecutor
         List<Map<String, Object>> data = new ArrayList<>();
         if (payload.getData() != null) {
             for (DataFrame frame : payload.getData()) {
-                Map<String, Object> frameWire = toWireDataFrame(frame);
-                if (frameWire != null) {
-                    data.add(frameWire);
-                }
+                // toWireDataFrame 只返回转换结果或抛异常，不会返回 null。
+                data.add(toWireDataFrame(frame));
             }
         }
         wire.put("data", data);
@@ -127,24 +125,45 @@ public final class JniDuplexTaskExecutorAdapter implements JniDuplexTaskExecutor
         }
         Map<String, Object> wire = new LinkedHashMap<>();
         wire.put("type", frame.getType());
+        putFramePayload(wire, frame);
+        return wire;
+    }
+
+    /**
+     * 按帧的具体类型把载荷字段写入 wire 结构。
+     *
+     * @param wire  已完成 type 字段填充的 wire 结构，原地写入
+     * @param frame 非 null 的帧对象
+     */
+    private static void putFramePayload(Map<String, Object> wire, DataFrame frame) {
         if (frame instanceof DataFrame.TextDataFrame text) {
             wire.put("text", text.text() != null ? text.text() : "");
-        } else if (frame instanceof DataFrame.JsonDataFrame json) {
+            return;
+        }
+        if (frame instanceof DataFrame.JsonDataFrame json) {
             wire.put("data", json.data() != null ? json.data() : Map.of());
-        } else if (frame instanceof DataFrame.FileDataFrame file) {
-            wire.put("name", file.name() != null ? file.name() : "");
-            wire.put("mime_type", file.mimeType() != null ? file.mimeType() : "");
-            if (file.bytes() != null) {
-                wire.put("bytes", file.bytes());
-            }
-            if (file.uri() != null) {
-                wire.put("uri", file.uri());
-            }
+            return;
         }
-        else {
-            // 其余情况不处理
+        if (frame instanceof DataFrame.FileDataFrame file) {
+            putFileFramePayload(wire, file);
         }
-        return wire;
+    }
+
+    /**
+     * 写入文件帧的名称、MIME 类型以及可选的内容与 URI。
+     *
+     * @param wire 待填充的 wire 结构，原地写入
+     * @param file 非 null 的文件帧
+     */
+    private static void putFileFramePayload(Map<String, Object> wire, DataFrame.FileDataFrame file) {
+        wire.put("name", file.name() != null ? file.name() : "");
+        wire.put("mime_type", file.mimeType() != null ? file.mimeType() : "");
+        if (file.bytes() != null) {
+            wire.put("bytes", file.bytes());
+        }
+        if (file.uri() != null) {
+            wire.put("uri", file.uri());
+        }
     }
 
     @SuppressWarnings("unchecked")
@@ -191,35 +210,38 @@ public final class JniDuplexTaskExecutorAdapter implements JniDuplexTaskExecutor
         }
         Map<String, Object> map = (Map<String, Object>) frameMap;
         Object type = map.get("type");
-        if ("json".equalsIgnoreCase(String.valueOf(type)) && map.get("data") instanceof Map<?, ?> data) {
-            Map<String, Object> dataMap = (Map<String, Object>) data;
-            if (dataMap.containsKey("name") || dataMap.containsKey("arguments")) {
-                ToolCall call = new ToolCall();
-                Object id = dataMap.get("id");
-                if (id != null) {
-                    call.setId(String.valueOf(id));
-                }
-                Object name = dataMap.get("name");
-                if (name != null) {
-                    call.setName(String.valueOf(name));
-                }
-                Object args = dataMap.get("arguments");
-                if (args instanceof String s) {
-                    call.setArguments(s);
-                } else if (args != null) {
-                    call.setArguments(GSON.toJson(args));
-                }
-                else {
-                    // 其余情况不处理
-                }
-                return call;
-            }
-            return dataMap;
-        }
-        if (map.containsKey("name") || map.containsKey("arguments") || map.containsKey("action")) {
+        if (!"json".equalsIgnoreCase(String.valueOf(type)) || !(map.get("data") instanceof Map<?, ?> data)) {
             return map;
         }
-        return map;
+        return toToolCallOrData((Map<String, Object>) data);
+    }
+
+    /**
+     * 把 json 帧的 data 转换成 ToolCall；不含 name/arguments 时原样返回 data。
+     *
+     * @param dataMap 帧内 data 字段对应的 Map
+     * @return 组装好的 ToolCall，或原始 data Map
+     */
+    private static Object toToolCallOrData(Map<String, Object> dataMap) {
+        if (!dataMap.containsKey("name") && !dataMap.containsKey("arguments")) {
+            return dataMap;
+        }
+        ToolCall call = new ToolCall();
+        Object id = dataMap.get("id");
+        if (id != null) {
+            call.setId(String.valueOf(id));
+        }
+        Object name = dataMap.get("name");
+        if (name != null) {
+            call.setName(String.valueOf(name));
+        }
+        Object args = dataMap.get("arguments");
+        if (args instanceof String s) {
+            call.setArguments(s);
+        } else if (args != null) {
+            call.setArguments(GSON.toJson(args));
+        }
+        return call;
     }
 
     @Override

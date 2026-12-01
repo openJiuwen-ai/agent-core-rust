@@ -125,9 +125,7 @@ public final class RemoteDelegationProgressPayload {
         }
         String sessionId = stringOrNull(raw.get("sa_session_id"));
         String stage = stringOrNull(raw.get("stage"));
-        if (sessionId == null || stage == null) {
-            throw new IllegalStateException("fromProgressMap() returned no value");
-        }
+        // stringOrNull 在缺失/空白时已抛异常，这里无需再判空。
         String message = stringOrNull(raw.get("message"));
         return builder()
                 .saSessionId(sessionId)

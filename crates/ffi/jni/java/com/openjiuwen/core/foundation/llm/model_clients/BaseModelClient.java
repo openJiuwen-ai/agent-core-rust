@@ -211,31 +211,35 @@ public abstract class BaseModelClient {
      * Auto-generated for codecheck compliance.
      */
     protected List<Map<String, Object>> convertToolsToDict(Object tools) {
-        if (tools == null) {
-            return new ArrayList<>();
+        if (tools instanceof List<?> list && !list.isEmpty() && list.get(0) instanceof Map) {
+            return (List<Map<String, Object>>) tools;
         }
-        if (tools instanceof List<?> list) {
-            if (list.isEmpty()) {
-                return new ArrayList<>();
-            }
-            if (list.get(0) instanceof Map) {
-                return (List<Map<String, Object>>) tools;
-            }
-            List<Map<String, Object>> result = new ArrayList<>();
-            for (Object item : list) {
-                ToolInfo tool = item instanceof ToolInfo x ? x : null;
-                result.add(Map.of(
-                        "type", tool.getType(),
-                        "function", Map.of(
-                                "name", tool.getName(),
-                                "description", tool.getDescription() != null ? tool.getDescription() : "",
-                                "parameters", tool.getParameters() != null ? tool.getParameters() : Map.of()
-                        )
-                ));
-            }
-            return result;
+        if (tools instanceof List<?> list && !list.isEmpty()) {
+            return convertToolListToDict(list);
         }
         return new ArrayList<>();
+    }
+
+    /**
+     * 把 {@link ToolInfo} 列表逐项转成 OpenAI function 描述。
+     *
+     * @param list 工具列表（首元素不是 Map）
+     * @return OpenAI 格式的工具描述列表
+     */
+    private static List<Map<String, Object>> convertToolListToDict(List<?> list) {
+        List<Map<String, Object>> result = new ArrayList<>();
+        for (Object item : list) {
+            ToolInfo tool = item instanceof ToolInfo x ? x : null;
+            result.add(Map.of(
+                    "type", tool.getType(),
+                    "function", Map.of(
+                            "name", tool.getName(),
+                            "description", tool.getDescription() != null ? tool.getDescription() : "",
+                            "parameters", tool.getParameters() != null ? tool.getParameters() : Map.of()
+                    )
+            ));
+        }
+        return result;
     }
 
     /**
@@ -257,8 +261,12 @@ public abstract class BaseModelClient {
         Integer maxTokens = spec.maxTokens();
         boolean stream = spec.stream();
         Map<String, Object> extraKwargs = spec.extraKwargs();
-        String resolvedModel = model != null ? model
-                : (modelConfig != null ? modelConfig.getModelName() : null);
+        String resolvedModel = null;
+        if (model != null) {
+            resolvedModel = model;
+        } else if (modelConfig != null) {
+            resolvedModel = modelConfig.getModelName();
+        }
         if (resolvedModel == null) {
             throw ErrorHelper.buildError(StatusCode.MODEL_CONFIG_ERROR,
                     "error_msg", "The model cannot be None.");
@@ -291,32 +299,99 @@ public abstract class BaseModelClient {
     /** 把采样默认值写进 params，并返回日志要用的那几个值。 */
     private Sampling applySamplingParams(Map<String, Object> params, Double temperature, Double topP,
             String stop, Integer maxTokens) {
-        double finalTemp = temperature != null ? temperature
-                : (modelConfig != null && modelConfig.getTemperature() != null ? modelConfig.getTemperature() : 0.95);
+        double finalTemp = resolveTemperature(temperature);
         params.put("temperature", finalTemp);
 
-        double finalTopP = topP != null ? topP
-                : (modelConfig != null && modelConfig.getTopP() != null ? modelConfig.getTopP() : 0.1);
+        double finalTopP = resolveTopP(topP);
         params.put("top_p", finalTopP);
 
-        Integer finalMaxTokens = maxTokens != null ? maxTokens
-                : (modelConfig != null ? modelConfig.getMaxTokens() : null);
+        Integer finalMaxTokens = resolveMaxTokens(maxTokens);
         if (finalMaxTokens != null) {
             params.put("max_tokens", finalMaxTokens);
         }
 
-        if (modelConfig != null && modelConfig.getUser() != null) {
-            params.put("user", modelConfig.getUser());
-        }
-        if (modelConfig != null && modelConfig.getSeed() != null) {
-            params.put("seed", modelConfig.getSeed());
-        }
+        applyIdentityParams(params);
 
-        String finalStop = stop != null ? stop : (modelConfig != null ? modelConfig.getStop() : null);
+        String finalStop = resolveStop(stop);
         if (finalStop != null) {
             params.put("stop", finalStop);
         }
         return new Sampling(finalTemp, finalTopP, finalMaxTokens);
+    }
+
+    /**
+     * 采样温度：显式入参优先，其次配置，最后内置默认 0.95。
+     *
+     * @param temperature 调用方显式温度，可为 null
+     * @return 实际下发的温度
+     */
+    private double resolveTemperature(Double temperature) {
+        if (temperature != null) {
+            return temperature;
+        }
+        if (modelConfig != null && modelConfig.getTemperature() != null) {
+            return modelConfig.getTemperature();
+        }
+        return 0.95;
+    }
+
+    /**
+     * top_p：显式入参优先，其次配置，最后内置默认 0.1。
+     *
+     * @param topP 调用方显式 top_p，可为 null
+     * @return 实际下发的 top_p
+     */
+    private double resolveTopP(Double topP) {
+        if (topP != null) {
+            return topP;
+        }
+        if (modelConfig != null && modelConfig.getTopP() != null) {
+            return modelConfig.getTopP();
+        }
+        return 0.1;
+    }
+
+    /**
+     * max_tokens：显式入参优先，其次配置；都没有时返回 null（不下发该参数）。
+     *
+     * @param maxTokens 调用方显式 max_tokens，可为 null
+     * @return 实际下发的 max_tokens，可能为 null
+     */
+    private Integer resolveMaxTokens(Integer maxTokens) {
+        if (maxTokens != null) {
+            return maxTokens;
+        }
+        return modelConfig != null ? modelConfig.getMaxTokens() : null;
+    }
+
+    /**
+     * stop：显式入参优先，其次配置；都没有时返回 null。
+     *
+     * @param stop 调用方显式 stop，可为 null
+     * @return 实际下发的 stop，可能为 null
+     */
+    private String resolveStop(String stop) {
+        if (stop != null) {
+            return stop;
+        }
+        return modelConfig != null ? modelConfig.getStop() : null;
+    }
+
+    /**
+     * user / seed 只在配置里显式给出时才下发。
+     *
+     * @param params 待填充的请求参数
+     */
+    private void applyIdentityParams(Map<String, Object> params) {
+        if (modelConfig == null) {
+            return;
+        }
+        if (modelConfig.getUser() != null) {
+            params.put("user", modelConfig.getUser());
+        }
+        if (modelConfig.getSeed() != null) {
+            params.put("seed", modelConfig.getSeed());
+        }
     }
 
     /** 打点：请求参数落日志（Python 对齐口径）。 */

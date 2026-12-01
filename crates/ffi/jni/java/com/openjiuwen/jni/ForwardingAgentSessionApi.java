@@ -89,20 +89,27 @@ public final class ForwardingAgentSessionApi extends AgentSessionApi {
     private static Object decodeNativeStateValue(String raw) {
         String trimmed = raw.trim();
         if (trimmed.startsWith("{")) {
-            try {
-                return MAPPER.readValue(raw, Map.class);
-            } catch (JsonProcessingException ignored) {
-                return raw;
-            }
+            return readJsonOrRaw(raw, Map.class);
         }
         if (trimmed.startsWith("[")) {
-            try {
-                return MAPPER.readValue(raw, List.class);
-            } catch (JsonProcessingException ignored) {
-                return raw;
-            }
+            return readJsonOrRaw(raw, List.class);
         }
         return raw;
+    }
+
+    /**
+     * 按目标类型解析 JSON 文本，解析失败时退回原始文本。
+     *
+     * @param raw        原始 JSON 文本
+     * @param targetType 期望解析出的 Java 类型
+     * @return 解析结果，或原始文本
+     */
+    private static Object readJsonOrRaw(String raw, Class<?> targetType) {
+        try {
+            return MAPPER.readValue(raw, targetType);
+        } catch (JsonProcessingException ignored) {
+            return raw;
+        }
     }
 
     @Override

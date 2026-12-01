@@ -43,7 +43,7 @@ public class AgentSessionApi implements Session {
     private final AgentSession inner;
     private final Object card;
 
-    private final AtomicInteger runState = new AtomicInteger(0);
+    final AtomicInteger runState = new AtomicInteger(0);
     private SimpleAgentInteraction interaction;
 
     public AgentSessionApi(String sessionId, Map<String, Object> envs, Object card) {
@@ -126,7 +126,9 @@ public class AgentSessionApi implements Session {
 
     @SuppressWarnings({"unchecked", "rawtypes"})
     public void writeStream(Object data) {
-        StreamWriter writer = inner.streamWriterManager().getOutputWriter() instanceof StreamWriter x ? x : null;
+        // getOutputWriter() 静态类型已是 StreamWriter，直接赋值即可；
+        // 这里不能用 instanceof 模式（Java 17 不支持无条件模式，Android 档位要按 17 编译）。
+        StreamWriter writer = inner.streamWriterManager().getOutputWriter();
         if (writer != null) {
             writer.write(data);
         }
@@ -134,12 +136,12 @@ public class AgentSessionApi implements Session {
 
     @SuppressWarnings({"unchecked", "rawtypes"})
     public void writeCustomStream(Map<String, Object> data) {
-        StreamWriter writer = inner.streamWriterManager().getCustomWriter() instanceof StreamWriter x ? x : null;
+        StreamWriter writer = inner.streamWriterManager().getCustomWriter();
         if (writer != null) {
             writer.write(data);
             return;
         }
-        StreamWriter outputWriter = inner.streamWriterManager().getOutputWriter() instanceof StreamWriter x ? x : null;
+        StreamWriter outputWriter = inner.streamWriterManager().getOutputWriter();
         if (outputWriter != null) {
             outputWriter.write(new OutputSchema("custom", 0, data));
         }
@@ -147,7 +149,7 @@ public class AgentSessionApi implements Session {
 
     @SuppressWarnings({"unchecked", "rawtypes"})
     public void writeTraceStream(TraceSchema data) {
-        StreamWriter writer = inner.streamWriterManager().getTraceWriter() instanceof StreamWriter x ? x : null;
+        StreamWriter writer = inner.streamWriterManager().getTraceWriter();
         if (writer != null) {
             writer.write(data);
         }

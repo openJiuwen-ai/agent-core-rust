@@ -109,25 +109,56 @@ public class JniA2aClient {
         if (trimmed.startsWith("{")) {
             return true;
         }
+        return handleCancelError(trimmed);
+    }
+
+    /**
+     * 处理 cancel 的错误返回：任务已处于终态视为取消成功，其余错误记录告警并返回失败。
+     *
+     * @param trimmed 已 trim 的 rust 返回文本
+     * @return 任务已取消或已终态返回 true，其余错误返回 false
+     */
+    private boolean handleCancelError(String trimmed) {
         // Error: Rust returns a JSON-quoted string (jni_error_string). A task that
         // is already terminal surfaces as "Task cannot be canceled" / similar from
         // the server -> treat as already-canceled (true), matching the prior SDK
         // isTaskAlreadyTerminal behavior; other errors are real failures (false).
-        try {
-            Object parsed = MAPPER.readValue(trimmed, Object.class);
-            if (parsed instanceof String msg) {
-                if (msg.contains("cannot be canceled") || msg.contains("cannot be cancelled")
-                        || msg.contains("TaskNotCancelable")) {
-                    return true;
-                }
-                log.warn("JniA2aClient.cancelTask failed (endpoint={}): {}", endpoint, msg);
-                return false;
-            }
-        } catch (JsonProcessingException ignored) {
-            // fall through
+        String msg = readQuotedMessage(trimmed);
+        if (msg == null) {
+            log.warn("JniA2aClient.cancelTask unexpected result (endpoint={}): {}", endpoint, trimmed);
+            return false;
         }
-        log.warn("JniA2aClient.cancelTask unexpected result (endpoint={}): {}", endpoint, trimmed);
+        if (isTerminalCancelMessage(msg)) {
+            return true;
+        }
+        log.warn("JniA2aClient.cancelTask failed (endpoint={}): {}", endpoint, msg);
         return false;
+    }
+
+    /**
+     * 解析 rust 返回的 JSON 字符串错误文本。
+     *
+     * @param text 已 trim 的返回文本
+     * @return 错误文本；无法解析为 JSON 字符串时返回 null
+     */
+    private static String readQuotedMessage(String text) {
+        try {
+            Object parsed = MAPPER.readValue(text, Object.class);
+            return parsed instanceof String msg ? msg : null;
+        } catch (JsonProcessingException ignored) {
+            return null;
+        }
+    }
+
+    /**
+     * 判断错误文本是否表示任务已取消或已处于终态。
+     *
+     * @param msg 错误文本
+     * @return 属于终态语义返回 true
+     */
+    private static boolean isTerminalCancelMessage(String msg) {
+        return msg.contains("cannot be canceled") || msg.contains("cannot be cancelled")
+                || msg.contains("TaskNotCancelable");
     }
 
     /**
@@ -275,6 +306,18 @@ public class JniA2aClient {
         if (json == null || json.isEmpty()) {
             return new LinkedHashMap<>();
         }
+        Map<String, Object> merged = parseMergedMap(json);
+        return merged != null ? merged : new LinkedHashMap<>();
+    }
+
+    /**
+     * 解析 rust 返回的合并结果 JSON。
+     *
+     * @param json rust 返回的 JSON 文本
+     * @return 解析出的结果 Map；解析失败或结果不是对象时返回 null
+     */
+    @SuppressWarnings("unchecked")
+    private static Map<String, Object> parseMergedMap(String json) {
         try {
             Object parsed = MAPPER.readValue(json.trim(), Object.class);
             if (parsed instanceof Map) {
@@ -283,7 +326,7 @@ public class JniA2aClient {
         } catch (JsonProcessingException e) {
             log.error("JniA2aClient.mergeRawEvents parse failed: {}", e.toString());
         }
-        return new LinkedHashMap<>();
+        return null;
     }
 
     /** The configured endpoint URL. */

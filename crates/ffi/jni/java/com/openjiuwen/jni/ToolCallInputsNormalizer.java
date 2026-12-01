@@ -50,31 +50,33 @@ final class ToolCallInputsNormalizer {
             return inputs;
         }
         Object raw = inputs.getToolResult();
-        if (raw == null) {
-            return inputs;
-        }
-        if (isA2aMergedEnvelope(raw)) {
-            // SA-side rails consume the structured merged map (result_type /
-            // output / task_id / sessionId). Leave it as-is.
-            return inputs;
-        }
-        Object body = unwrapResultEnvelope(raw, gson);
-        String asJsonString = toJsonString(body, gson);
-        if (asJsonString == null) {
-            return inputs;
-        }
-        inputs.setToolResult(asJsonString);
-        ToolMessage msg = inputs.getToolMsg();
-        if (msg != null) {
-            Object content = msg.getContent();
-            if (content == null
-                    || content == raw
-                    || looksLikeMapDump(content)
-                    || sameEnvelope(content, raw)) {
-                msg.setContent(asJsonString);
-            }
+        String asJsonString = raw == null || isA2aMergedEnvelope(raw)
+                ? null
+                : toJsonString(unwrapResultEnvelope(raw, gson), gson);
+        if (asJsonString != null) {
+            applyNormalizedResult(inputs, raw, asJsonString);
         }
         return inputs;
+    }
+
+    /**
+     * 把归一化后的 JSON 字符串写回工具结果，并同步覆盖仍然沿用旧信封形态的 msg.content。
+     *
+     * @param inputs       被就地改写的工具调用入参
+     * @param raw          归一化前的原始结果
+     * @param asJsonString 归一化后的 JSON 字符串
+     */
+    private static void applyNormalizedResult(ToolCallInputs inputs, Object raw, String asJsonString) {
+        inputs.setToolResult(asJsonString);
+        ToolMessage msg = inputs.getToolMsg();
+        if (msg == null) {
+            return;
+        }
+        Object content = msg.getContent();
+        boolean sameAsSource = content == null || content == raw || sameEnvelope(content, raw);
+        if (sameAsSource || looksLikeMapDump(content)) {
+            msg.setContent(asJsonString);
+        }
     }
 
     /**
@@ -104,56 +106,68 @@ final class ToolCallInputsNormalizer {
      */
     @SuppressWarnings("unchecked")
     static Object unwrapResultEnvelope(Object raw, Gson gson) {
-        if (raw instanceof String s) {
-            String trimmed = s.trim();
-            if (trimmed.isEmpty()) {
-                return raw;
-            }
-             {
-                JsonElement el = JsonParser.parseString(trimmed);
-                if (el != null && el.isJsonObject()) {
-                    return unwrapJsonObject(el.getAsJsonObject(), gson);
-                }
-            } 
-            return raw;
+        if (raw instanceof String text) {
+            return unwrapJsonText(text, gson);
         }
         if (raw instanceof Map<?, ?> map) {
-            if (map.containsKey("toolResponse") || map.containsKey("places")) {
-                return raw;
-            }
-            Object inner = map.get("result");
-            if (inner == null) {
-                return raw;
-            }
-            if (inner instanceof String innerStr) {
-                return unwrapResultEnvelope(innerStr, gson);
-            }
-            if (inner instanceof Map<?, ?> || inner instanceof List<?>) {
-                return inner;
-            }
-            return inner;
+            return unwrapMapEnvelope(map, raw, gson);
         }
         return raw;
     }
 
+    /**
+     * 解开字符串形态的 MCP {@code result} 信封；不是 JSON 对象时原样返回原字符串。
+     *
+     * @param text 原始字符串结果
+     * @param gson 用于把 JSON 对象转换成 Java 结构的 Gson 实例
+     * @return 解信封后的 body，或原字符串
+     */
+    private static Object unwrapJsonText(String text, Gson gson) {
+        String trimmed = text.trim();
+        if (trimmed.isEmpty()) {
+            return text;
+        }
+        JsonElement el = JsonParser.parseString(trimmed);
+        return el != null && el.isJsonObject() ? unwrapJsonObject(el.getAsJsonObject(), gson) : text;
+    }
+
+    /**
+     * 解开 Map 形态的 MCP {@code result} 信封；没有信封时原样返回。
+     *
+     * @param map  原始的 Map 结果
+     * @param raw  原始结果对象（解不开时回退返回）
+     * @param gson 用于后续解析的 Gson 实例
+     * @return 信封内的 body，或原结果
+     */
+    private static Object unwrapMapEnvelope(Map<?, ?> map, Object raw, Gson gson) {
+        Object inner = map.get("result");
+        boolean hasBody = map.containsKey("toolResponse") || map.containsKey("places");
+        if (hasBody || inner == null) {
+            return raw;
+        }
+        return inner instanceof String innerStr ? unwrapResultEnvelope(innerStr, gson) : inner;
+    }
+
+    /**
+     * 解开 JSON 对象形态的 MCP {@code result} 信封。
+     *
+     * @param obj  JSON 对象
+     * @param gson 用于把 JSON 对象转换成 Java 结构的 Gson 实例
+     * @return 信封内的 body，或整个对象本身
+     */
     private static Object unwrapJsonObject(JsonObject obj, Gson gson) {
-        if (obj.has("toolResponse") || obj.has("places")) {
-            return gson.fromJson(obj, Object.class);
-        }
-        if (!obj.has("result")) {
-            return gson.fromJson(obj, Object.class);
-        }
         JsonElement inner = obj.get("result");
-        if (inner == null || inner.isJsonNull()) {
+        boolean hasBody = obj.has("toolResponse") || obj.has("places");
+        boolean hasResultBody = obj.has("result") && inner != null && !inner.isJsonNull();
+        if (hasBody || !hasResultBody) {
             return gson.fromJson(obj, Object.class);
         }
         if (inner.isJsonPrimitive() && inner.getAsJsonPrimitive().isString()) {
             return unwrapResultEnvelope(inner.getAsString(), gson);
         }
-        if (inner.isJsonObject()) {
-            return unwrapJsonObject(inner.getAsJsonObject(), gson);
-        }
-        return gson.fromJson(inner, Object.class);
+        return inner.isJsonObject()
+                ? unwrapJsonObject(inner.getAsJsonObject(), gson)
+                : gson.fromJson(inner, Object.class);
     }
 
     private static String toJsonString(Object body, Gson gson) {
