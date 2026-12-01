@@ -228,22 +228,23 @@ public class JniModelContext extends ModelContext {
         }
     }
 
+    /**
+     * 按消息 role 选择要反序列化的具体消息类型。
+     *
+     * @param role 消息 role，可为 null
+     * @return 对应的消息类型；role 为 null 或无法识别时返回 {@link BaseMessage}
+     */
     private static Class<? extends BaseMessage> messageSubtypeFor(String role) {
         if (role == null) {
             return BaseMessage.class;
         }
-        switch (role) {
-            case "system":
-                return SystemMessage.class;
-            case "user":
-                return UserMessage.class;
-            case "assistant":
-                return AssistantMessage.class;
-            case "tool":
-                return ToolMessage.class;
-            default:
-                return BaseMessage.class;
-        }
+        return switch (role) {
+            case "system" -> SystemMessage.class;
+            case "user" -> UserMessage.class;
+            case "assistant" -> AssistantMessage.class;
+            case "tool" -> ToolMessage.class;
+            default -> BaseMessage.class;
+        };
     }
 
     /**

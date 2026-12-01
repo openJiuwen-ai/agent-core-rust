@@ -81,10 +81,7 @@ public class WorkflowCard extends BaseCard {
         if (inputParams instanceof Map<?, ?> params) {
             return (Map<String, Object>) params;
         }
-        if (inputParams instanceof Class<?> clazz) {
-            return SchemaUtils.getSchemaDict(clazz);
-        }
-        return Map.of();
+        return inputParams instanceof Class<?> clazz ? SchemaUtils.getSchemaDict(clazz) : Map.of();
     }
 
     /**

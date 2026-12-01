@@ -29,7 +29,6 @@ import java.util.Map;
 @Builder
 public class AgentCallbackContext {
     private Object agent;
-    private AgentCallbackEvent event;
 
     /** Current event input data. For tool events this is a ToolCallInputs. */
     @Builder.Default
@@ -63,7 +62,6 @@ public class AgentCallbackContext {
      * react_loop_stream; this Java-side fire is a no-op stub.
      */
     public void fire(AgentCallbackEvent event) {
-        this.event = event;
         if (agent instanceof AgentCallbackFirer firer) {
             firer.fireCallbackEvent(event, this);
         }

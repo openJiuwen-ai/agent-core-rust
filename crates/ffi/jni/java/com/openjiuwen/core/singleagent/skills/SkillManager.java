@@ -219,14 +219,24 @@ public class SkillManager {
 
     /** 从前置 YAML 块里取 description；取不到返回空串。 */
     private static String parseFrontMatterDescription(String content) {
-        if (!content.startsWith("---")) {
-            return "";
+        String description = "";
+        if (content.startsWith("---")) {
+            String[] parts = content.split("---", 3);
+            if (parts.length >= 2) {
+                description = findFrontMatterDescription(parts[1]);
+            }
         }
-        String[] parts = content.split("---", 3);
-        if (parts.length < 2) {
-            return "";
-        }
-        for (String raw : parts[1].split("\n")) {
+        return description;
+    }
+
+    /**
+     * 在前置 YAML 文本里查找 {@code description:} 行。
+     *
+     * @param yamlBlock 两条 {@code ---} 之间的 YAML 文本
+     * @return description 的值；没有该行时返回空串
+     */
+    private static String findFrontMatterDescription(String yamlBlock) {
+        for (String raw : yamlBlock.split("\n")) {
             String line = raw.trim();
             if (line.startsWith("description:")) {
                 return line.substring("description:".length()).trim();

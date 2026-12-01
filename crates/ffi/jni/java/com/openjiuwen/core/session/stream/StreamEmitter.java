@@ -64,6 +64,15 @@ public class StreamEmitter {
     }
 
     /**
+     * 重新打开已关闭的发射器（不发送 END_FRAME）。
+     *
+     * <p>供 task 级会话在复用同一条流时重置关闭标记，替代原先对私有字段的反射访问。
+     */
+    public void reopen() {
+        isClosed.set(false);
+    }
+
+    /**
      * Close the emitter, sending END_FRAME sentinel.
      */
     public void close() {

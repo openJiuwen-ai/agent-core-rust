@@ -26,8 +26,9 @@ public class ToolOutput {
         return success;
     }
 
+    /** 兼容 getter 命名：委托给 {@link #isSuccess()}，避免两个方法实现完全相同。 */
     public boolean getSuccess() {
-        return success;
+        return isSuccess();
     }
 
     public Object getData() {

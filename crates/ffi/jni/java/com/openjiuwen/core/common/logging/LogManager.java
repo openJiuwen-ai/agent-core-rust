@@ -43,26 +43,7 @@ public final class LogManager {
             return;
         }
         if (defaultLoggerFactory == null) {
-            try {
-                // Attempt to load DefaultLogger via reflection to avoid hard dependency
-                Class<?> cls = Class.forName(
-                    "com.openjiuwen.core.common.logging.defaults.DefaultLogger");
-                var ctor = cls.getConstructor(String.class, Map.class);
-                defaultLoggerFactory = (logType, config) -> {
-                    try {
-                        if (!(ctor.newInstance(logType, config) instanceof LoggerProtocol x)) {
-                            throw new IllegalStateException("initialize() returned no value");
-                        }
-                        return x;
-                    } catch (ReflectiveOperationException reflectiveFailure) {
-                        throw new IllegalStateException(
-                                "create default logger failed: " + reflectiveFailure.getMessage(), reflectiveFailure);
-                    }
-                };
-            } catch (ClassNotFoundException | NoSuchMethodException | IllegalStateException e) {
-                throw com.openjiuwen.core.common.exception.ErrorHelper.buildError(com.openjiuwen.core.common.exception.StatusCode.ERROR,
-                        "No default logger factory set and cannot load DefaultLogger", null, e, java.util.Map.of());
-            }
+            defaultLoggerFactory = loadDefaultLoggerFactory();
         }
 
         // Create standard loggers from default config
@@ -136,6 +117,50 @@ public final class LogManager {
 
         static Map<String, Map<String, Object>> getLogConfig() {
             return provider != null ? provider.get() : new LinkedHashMap<>();
+        }
+    }
+
+    /**
+     * 通过反射加载 {@code DefaultLogger} 并构造默认日志器工厂。
+     *
+     * <p>反射是为了避免对 defaults 包的硬依赖；构造细节收在本方法内，
+     * 让 {@link #initialize()} 保持浅层控制流。
+     *
+     * @return 日志器工厂
+     */
+    private static LoggerFactory loadDefaultLoggerFactory() {
+        try {
+            Class<?> cls = Class.forName(
+                    "com.openjiuwen.core.common.logging.defaults.DefaultLogger");
+            var ctor = cls.getConstructor(String.class, Map.class);
+            return (logType, config) -> newDefaultLogger(ctor, logType, config);
+        } catch (ClassNotFoundException | NoSuchMethodException | IllegalStateException e) {
+            throw com.openjiuwen.core.common.exception.ErrorHelper.buildError(
+                    com.openjiuwen.core.common.exception.StatusCode.ERROR,
+                    "No default logger factory set and cannot load DefaultLogger", null, e,
+                    java.util.Map.of());
+        }
+    }
+
+    /**
+     * 用已解析的构造器创建一个 {@link LoggerProtocol} 实例。
+     *
+     * @param ctor    DefaultLogger 构造器
+     * @param logType 日志类型
+     * @param config  配置
+     * @return 日志器
+     */
+    private static LoggerProtocol newDefaultLogger(
+            java.lang.reflect.Constructor<?> ctor, String logType, Map<String, Object> config) {
+        try {
+            if (!(ctor.newInstance(logType, config) instanceof LoggerProtocol logger)) {
+                throw new IllegalStateException("initialize() returned no value");
+            }
+            return logger;
+        } catch (ReflectiveOperationException reflectiveFailure) {
+            throw new IllegalStateException(
+                    "create default logger failed: " + reflectiveFailure.getMessage(),
+                    reflectiveFailure);
         }
     }
 }

@@ -90,7 +90,8 @@ class NaviAgentRustSpikeTest {
 
         // Reflect jniAgent to confirm the rust handle is live (construction
         // success is the only hard assertion — everything after is recorded data).
-        Object jniAgent = reflectField(agent, "jniAgent");
+        // 直接用公开访问器确认 rust 句柄已创建（不再反射私有字段）。
+        Object jniAgent = agent.nativeHandle();
         LOG.info("[spike] step1 jniAgent (reflected) = " + jniAgent);
         assertNotNull(jniAgent, "rust handle must be built at construction (2a thin shell)");
 
@@ -283,21 +284,6 @@ class NaviAgentRustSpikeTest {
                     + tree.get("model_config_obj"));
         } catch (java.io.IOException | IllegalStateException t) {
             LOG.info("[spike-diag] serialize failed: " + t);
-        }
-    }
-
-    private static Object reflectField(Object target, String name) {
-        try {
-            Field f = target.getClass().getDeclaredField(name);
-            f.setAccessible(true);
-            return f.get(target);
-        } catch (NoSuchFieldException e) {
-            LOG.info("[spike] reflect " + name + " no such field on "
-                    + target.getClass().getName());
-            throw new IllegalStateException("reflectField() returned no value");
-        } catch (IllegalAccessException | IllegalStateException t) {
-            LOG.info("[spike] reflect " + name + " failed: " + t);
-            throw new IllegalStateException("reflectField() returned no value");
         }
     }
 

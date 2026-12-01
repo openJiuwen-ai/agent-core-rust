@@ -80,33 +80,46 @@ public class StreamWriterManager {
                              Consumer<Object> consumer) {
         boolean isFirstFrame = true;
         while (true) {
-            Object data;
-            if (isFirstFrame) {
-                data = streamEmitter.getStreamQueue().receive(firstFrameTimeoutMs);
-                if (data == null) {
-                    throw ErrorHelper.buildError(StatusCode.STREAM_OUTPUT_FIRST_CHUNK_INTERVAL_TIMEOUT,
-                            "timeout", formatTimeoutSeconds(firstFrameTimeoutMs),
-                            "reason", "");
-                }
-                isFirstFrame = false;
-            } else {
-                data = streamEmitter.getStreamQueue().receive(timeoutMs);
-                if (data == null) {
-                    throw ErrorHelper.buildError(StatusCode.STREAM_OUTPUT_CHUNK_INTERVAL_TIMEOUT,
-                            "timeout", formatTimeoutSeconds(timeoutMs),
-                            "reason", "");
-                }
-            }
-
+            long frameTimeoutMs = isFirstFrame ? firstFrameTimeoutMs : timeoutMs;
+            StatusCode timeoutStatus = isFirstFrame
+                    ? StatusCode.STREAM_OUTPUT_FIRST_CHUNK_INTERVAL_TIMEOUT
+                    : StatusCode.STREAM_OUTPUT_CHUNK_INTERVAL_TIMEOUT;
+            Object data = receiveFrame(frameTimeoutMs, timeoutStatus);
+            isFirstFrame = false;
             if (StreamEmitter.END_FRAME.equals(data)) {
-                if (needClose) {
-                    streamEmitter.getStreamQueue().close();
-                }
-                break;
-            } else {
-                Loggers.SESSION.debug("Stream data received, dataType={}", data.getClass().getSimpleName());
-                consumer.accept(data);
+                closeQueueIfNeeded(needClose);
+                return;
             }
+            Loggers.SESSION.debug("Stream data received, dataType={}", data.getClass().getSimpleName());
+            consumer.accept(data);
+        }
+    }
+
+    /**
+     * 按给定超时接收一帧；超时（收到 {@code null}）时抛出对应状态码的领域错误。
+     *
+     * @param frameTimeoutMs 本帧等待的毫秒数
+     * @param timeoutStatus  超时使用的状态码
+     * @return 收到的帧数据
+     */
+    private Object receiveFrame(long frameTimeoutMs, StatusCode timeoutStatus) {
+        Object data = streamEmitter.getStreamQueue().receive(frameTimeoutMs);
+        if (data == null) {
+            throw ErrorHelper.buildError(timeoutStatus,
+                    "timeout", formatTimeoutSeconds(frameTimeoutMs),
+                    "reason", "");
+        }
+        return data;
+    }
+
+    /**
+     * 按需关闭流队列。
+     *
+     * @param needClose 是否需要关闭
+     */
+    private void closeQueueIfNeeded(boolean needClose) {
+        if (needClose) {
+            streamEmitter.getStreamQueue().close();
         }
     }
 
@@ -141,21 +154,7 @@ public class StreamWriterManager {
                 if (done) {
                     return false;
                 }
-                if (nextItem != null) {
-                    return true;
-                }
-                nextItem = receiveNext(firstFrame ? firstFrameTimeoutMs : timeoutMs);
-                firstFrame = false;
-                if (StreamEmitter.END_FRAME.equals(nextItem)) {
-                    if (needClose) {
-                        streamEmitter.getStreamQueue().close();
-                    }
-                    done = true;
-                    nextItem = null;
-                    return false;
-                }
-                Loggers.SESSION.debug("Stream data received, dataType={}", nextItem.getClass().getSimpleName());
-                return true;
+                return nextItem != null || advance();
             }
 
             @Override
@@ -171,17 +170,38 @@ public class StreamWriterManager {
                 return current;
             }
 
+            /** 取下一帧；遇到 END_FRAME 时收尾并返回 {@code false}。 */
+            private boolean advance() {
+                nextItem = receiveNext(firstFrame ? firstFrameTimeoutMs : timeoutMs);
+                firstFrame = false;
+                if (StreamEmitter.END_FRAME.equals(nextItem)) {
+                    finishStream();
+                    return false;
+                }
+                Loggers.SESSION.debug("Stream data received, dataType={}", nextItem.getClass().getSimpleName());
+                return true;
+            }
+
+            /** 流结束时按需关闭队列并复位游标状态。 */
+            private void finishStream() {
+                if (needClose) {
+                    streamEmitter.getStreamQueue().close();
+                }
+                done = true;
+                nextItem = null;
+            }
+
             private Object receiveNext(long timeoutMs) {
                 Object data = streamEmitter.getStreamQueue().receive(timeoutMs);
-                if (data != null) {
-                    return data;
-                }
-                if (firstFrame) {
-                    throw ErrorHelper.buildError(StatusCode.STREAM_OUTPUT_FIRST_CHUNK_INTERVAL_TIMEOUT,
-                            "timeout", formatTimeoutSeconds(timeoutMs),
-                            "reason", "");
-                }
-                throw ErrorHelper.buildError(StatusCode.STREAM_OUTPUT_CHUNK_INTERVAL_TIMEOUT,
+                return java.util.Optional.ofNullable(data).orElseThrow(() -> timeoutError(timeoutMs));
+            }
+
+            /** 按是否首帧选择超时状态码，构造对应的领域错误。 */
+            private RuntimeException timeoutError(long timeoutMs) {
+                StatusCode timeoutStatus = firstFrame
+                        ? StatusCode.STREAM_OUTPUT_FIRST_CHUNK_INTERVAL_TIMEOUT
+                        : StatusCode.STREAM_OUTPUT_CHUNK_INTERVAL_TIMEOUT;
+                return ErrorHelper.buildError(timeoutStatus,
                         "timeout", formatTimeoutSeconds(timeoutMs),
                         "reason", "");
             }

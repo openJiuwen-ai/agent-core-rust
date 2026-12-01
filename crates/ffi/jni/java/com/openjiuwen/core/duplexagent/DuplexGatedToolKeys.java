@@ -120,16 +120,24 @@ public final class DuplexGatedToolKeys {
         if (resultMap == null || resultMap.isEmpty()) {
             return false;
         }
-        Object resultType = resultMap.get("result_type");
-        if (resultType != null
-                && RESULT_TYPE_TOOL_CALL_GATED.equalsIgnoreCase(String.valueOf(resultType).trim())) {
-            return true;
-        }
-        if (hasGateKind(resultMap.get("_meta")) || hasGateKind(resultMap.get("metadata"))) {
+        if (isGatedResultType(resultMap.get("result_type"))
+                || hasGateKind(resultMap.get("_meta"))
+                || hasGateKind(resultMap.get("metadata"))) {
             return true;
         }
         return looksLikeGatedOutput(resultMap.get("output"))
                 || looksLikeGatedOutput(resultMap.get("response"));
+    }
+
+    /**
+     * 判断 {@code result_type} 取值是否就是门控结果类型。
+     *
+     * @param resultType result_type 原始值，可为 {@code null}
+     * @return 与 {@link #RESULT_TYPE_TOOL_CALL_GATED} 忽略大小写（去空白）相等时返回 {@code true}
+     */
+    private static boolean isGatedResultType(Object resultType) {
+        return resultType != null
+                && RESULT_TYPE_TOOL_CALL_GATED.equalsIgnoreCase(String.valueOf(resultType).trim());
     }
 
     private static boolean hasGateKind(Object meta) {
@@ -140,8 +148,6 @@ public final class DuplexGatedToolKeys {
         if (kind != null && GATE_KIND_TOOL_CALL.equalsIgnoreCase(String.valueOf(kind))) {
             return true;
         }
-        Object nestedType = metaMap.get("result_type");
-        return nestedType != null
-                && RESULT_TYPE_TOOL_CALL_GATED.equalsIgnoreCase(String.valueOf(nestedType).trim());
+        return isGatedResultType(metaMap.get("result_type"));
     }
 }

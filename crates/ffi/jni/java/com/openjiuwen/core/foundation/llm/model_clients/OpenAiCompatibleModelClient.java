@@ -264,11 +264,7 @@ public class OpenAiCompatibleModelClient extends BaseModelClient {
         String normalizedFinishReason = finishReason == null || finishReason.isBlank() ? "null" : finishReason;
         Object parserContent = parseStreamingContent(content, outputParser, parserBuffer);
 
-        if (isEmptyContent(content)
-                && (toolCalls == null || toolCalls.isEmpty())
-                && reasoningContent == null
-                && usageMetadata == null
-                && "null".equals(normalizedFinishReason)) {
+        if (isEmptyStreamChunk(content, toolCalls, reasoningContent, usageMetadata, normalizedFinishReason)) {
             throw new IllegalStateException("ensureSuccess() returned no value");
         }
 
@@ -280,6 +276,27 @@ public class OpenAiCompatibleModelClient extends BaseModelClient {
                 .parserContent(parserContent)
                 .reasoningContent(reasoningContent)
                 .build();
+    }
+
+    /**
+     * 判断一个流式分片是否完全不携带有效内容（无正文、无工具调用、无推理内容、无用量信息且无结束原因）。
+     *
+     * @param content                分片正文，可能为 null
+     * @param toolCalls              分片中的工具调用列表，可能为 null
+     * @param reasoningContent       分片中的推理内容，可能为 null
+     * @param usageMetadata          分片中的用量信息，可能为 null
+     * @param normalizedFinishReason 规范化后的结束原因
+     * @return 分片为空返回 true，否则返回 false
+     */
+    private static boolean isEmptyStreamChunk(Object content,
+                                             List<ToolCall> toolCalls,
+                                             String reasoningContent,
+                                             UsageMetadata usageMetadata,
+                                             String normalizedFinishReason) {
+        boolean noToolCalls = toolCalls == null || toolCalls.isEmpty();
+        boolean emptyPayload = isEmptyContent(content) && noToolCalls
+                && reasoningContent == null && usageMetadata == null;
+        return emptyPayload && "null".equals(normalizedFinishReason);
     }
 
     private Object parseWithOutputParser(Object content, BaseOutputParser outputParser) {
@@ -310,12 +327,26 @@ public class OpenAiCompatibleModelClient extends BaseModelClient {
         });
     }
 
-    private String resolveModelName(String explicitModel, Map<String, Object> responseMap) {
+    /**
+     * 解析显式指定或配置中生效的模型名。
+     *
+     * @param explicitModel 调用方显式传入的模型名，可能为 null
+     * @return 优先返回显式模型名，其次返回配置中的模型名；两者均不可用时返回 null
+     */
+    private String resolveConfiguredModelName(String explicitModel) {
         if (explicitModel != null && !explicitModel.isBlank()) {
             return explicitModel;
         }
         if (modelConfig != null && modelConfig.getModelName() != null && !modelConfig.getModelName().isBlank()) {
             return modelConfig.getModelName();
+        }
+        return null;
+    }
+
+    private String resolveModelName(String explicitModel, Map<String, Object> responseMap) {
+        String configuredName = resolveConfiguredModelName(explicitModel);
+        if (configuredName != null) {
+            return configuredName;
         }
         if (responseMap != null) {
             return asString(responseMap.get("model"));
@@ -335,11 +366,16 @@ public class OpenAiCompatibleModelClient extends BaseModelClient {
             cacheTokens = toInt(promptTokenDetails.get("cached_tokens"));
         }
 
+        String resolvedModelName = modelName == null ? "" : modelName;
+        int inputTokens = usage == null ? 0 : toInt(usage.get("prompt_tokens"));
+        int outputTokens = usage == null ? 0 : toInt(usage.get("completion_tokens"));
+        int totalTokens = usage == null ? 0 : toInt(usage.get("total_tokens"));
+
         return UsageMetadata.builder()
-                .modelName(modelName == null ? "" : modelName)
-                .inputTokens(usage == null ? 0 : toInt(usage.get("prompt_tokens")))
-                .outputTokens(usage == null ? 0 : toInt(usage.get("completion_tokens")))
-                .totalTokens(usage == null ? 0 : toInt(usage.get("total_tokens")))
+                .modelName(resolvedModelName)
+                .inputTokens(inputTokens)
+                .outputTokens(outputTokens)
+                .totalTokens(totalTokens)
                 .cacheTokens(cacheTokens)
                 .build();
     }
@@ -359,10 +395,21 @@ public class OpenAiCompatibleModelClient extends BaseModelClient {
         if (content instanceof String s) {
             return s.isBlank();
         }
-        if (content instanceof List<?> list) {
-            return list.isEmpty();
+        return content instanceof List<?> list && list.isEmpty();
+    }
+
+    /**
+     * 将任意内容序列化为 JSON 文本。
+     *
+     * @param content 非 null、且不是 String 的内容对象
+     * @return 序列化后的 JSON 文本；序列化失败时退化为 {@link String#valueOf(Object)}
+     */
+    private static String serializeContentAsJson(Object content) {
+        try {
+            return MAPPER.writeValueAsString(content);
+        } catch (JsonProcessingException ignored) {
+            return String.valueOf(content);
         }
-        return false;
     }
 
     private static String stringifyContent(Object content) {
@@ -372,11 +419,7 @@ public class OpenAiCompatibleModelClient extends BaseModelClient {
         if (content instanceof String s) {
             return s;
         }
-        try {
-            return MAPPER.writeValueAsString(content);
-        } catch (JsonProcessingException ignored) {
-            return String.valueOf(content);
-        }
+        return serializeContentAsJson(content);
     }
 
     @SuppressWarnings("unchecked")
@@ -427,19 +470,14 @@ public class OpenAiCompatibleModelClient extends BaseModelClient {
 
         @Override
         public boolean hasNext() {
-            if (nextChunk != null) {
-                return true;
+            if (nextChunk == null && !finished) {
+                nextChunk = readNextChunk();
+                if (nextChunk == null) {
+                    finished = true;
+                    closeQuietly();
+                }
             }
-            if (finished) {
-                return false;
-            }
-            nextChunk = readNextChunk();
-            if (nextChunk == null) {
-                finished = true;
-                closeQuietly();
-                return false;
-            }
-            return true;
+            return nextChunk != null;
         }
 
         @Override

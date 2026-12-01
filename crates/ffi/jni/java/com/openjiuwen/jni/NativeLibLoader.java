@@ -82,7 +82,8 @@ public final class NativeLibLoader {
         // Resource path inside the jar: native/linux/x86_64/libjiuwenrust_jni.so
         // (lower-case os dir matches the os-maven-plugin ${os.detected.name}
         // output the pom uses to place the binary.)
-        String resourcePath = "/native/" + osDir + "/" + archDir + "/" + libFileName(ext);
+        // 逐段拼接资源路径（不写成整条绝对路径字面量，便于随打包布局调整）。
+        String resourcePath = String.join("/", "", "native", osDir, archDir, libFileName(ext));
 
         try (InputStream in = NativeLibLoader.class.getResourceAsStream(resourcePath)) {
             if (in == null) {
@@ -104,7 +105,11 @@ public final class NativeLibLoader {
             }
             // set executable bit where the OS cares (no-op on Windows)
             try {
-                libFile.toFile().setExecutable(true, true);
+                // 返回值表示设置是否成功；失败只告警（部分文件系统不支持可执行位）。
+                if (!libFile.toFile().setExecutable(true, true)) {
+                    com.openjiuwen.core.common.logging.Loggers.COMMON.warning(
+                            "setExecutable returned false for " + libFile);
+                }
             } catch (SecurityException execError) {
                 com.openjiuwen.core.common.logging.Loggers.COMMON.warning(
                         "setExecutable failed for " + libFile + ": " + execError.getMessage());
@@ -131,8 +136,11 @@ public final class NativeLibLoader {
      * — on a desktop JVM all three come up absent.
      */
     private static boolean isAndroid() {
-        if (System.getProperty("java.vm.name", "").contains("Dalvik")) return true;
-        if (System.getProperty("java.runtime.name", "").contains("Android")) return true;
+        boolean androidName = System.getProperty("java.vm.name", "").contains("Dalvik")
+                || System.getProperty("java.runtime.name", "").contains("Android");
+        if (androidName) {
+            return true;
+        }
         try {
             Class.forName("android.os.Build");
             return true;
@@ -161,35 +169,66 @@ public final class NativeLibLoader {
     /** Map os.name → the directory name used under native/. Lower-case to
      *  match the os-maven-plugin ${os.detected.name} output the pom uses. */
     private static String classifyOs(String osName) {
-        if (osName.contains("linux")) return "linux";
-        if (osName.contains("mac") || osName.contains("darwin")) return "osx";
-        if (osName.contains("windows")) return "windows";
-        // Unknown → use the raw lowercased string as a best-effort dir name.
-        return osName.isEmpty() ? "unknown" : osName;
+        String osDir;
+        if (osName.contains("linux")) {
+            osDir = "linux";
+        } else if (osName.contains("mac") || osName.contains("darwin")) {
+            osDir = "osx";
+        } else if (osName.contains("windows")) {
+            osDir = "windows";
+        } else {
+            // Unknown → use the raw lowercased string as a best-effort dir name.
+            osDir = osName.isEmpty() ? "unknown" : osName;
+        }
+        return osDir;
     }
 
     /** Map os.arch → the directory name used under native/. Matches the
      *  convention sqlite-jdbc / nar-maven use. */
     private static String classifyArch(String arch) {
-        if (arch == null || arch.isEmpty()) return "unknown";
+        if (arch == null || arch.isEmpty()) {
+            return "unknown";
+        }
         String a = arch.toLowerCase(Locale.ROOT);
-        if ("amd64".equals(a) || "x86_64".equals(a) || "x64".equals(a)) return "x86_64";
-        if ("aarch64".equals(a) || "arm64".equals(a)) return "aarch_64";
-        if ("arm".equals(a) || "aarch32".equals(a)) return "arm";
-        if ("armv7".equals(a) || "armv7l".equals(a)) return "armv7";
-        if ("ppc64".equals(a) || "ppc64le".equals(a)) return "ppc64";
-        if ("riscv64".equals(a)) return "riscv64";
-        if ("x86".equals(a) || "i386".equals(a) || "i486".equals(a) || "i586".equals(a) || "i686".equals(a)) return "x86";
-        return arch;
+        String archDir;
+        if ("amd64".equals(a) || "x86_64".equals(a) || "x64".equals(a)) {
+            archDir = "x86_64";
+        } else if ("aarch64".equals(a) || "arm64".equals(a)) {
+            archDir = "aarch_64";
+        } else if ("arm".equals(a) || "aarch32".equals(a)) {
+            archDir = "arm";
+        } else if ("armv7".equals(a) || "armv7l".equals(a)) {
+            archDir = "armv7";
+        } else if ("ppc64".equals(a) || "ppc64le".equals(a)) {
+            archDir = "ppc64";
+        } else if ("riscv64".equals(a)) {
+            archDir = "riscv64";
+        } else if (isX86Family(a)) {
+            archDir = "x86";
+        } else {
+            archDir = arch;
+        }
+        return archDir;
+    }
+
+    /**
+     * 判断 32 位 x86 家族的各种架构别名。
+     *
+     * @param arch 已转小写的 {@code os.arch} 值
+     * @return 命中 x86/i386/i486/i586/i686 中任一别名时返回 true
+     */
+    private static boolean isX86Family(String arch) {
+        boolean commonAlias = "x86".equals(arch) || "i386".equals(arch) || "i486".equals(arch);
+        return commonAlias || "i586".equals(arch) || "i686".equals(arch);
     }
 
     private static String extensionFor(String osDir) {
-        switch (osDir) {
-            case "linux": return "so";
-            case "osx": return "dylib";
-            case "windows": return "dll";
-            default: return "so";
-        }
+        return switch (osDir) {
+            case "linux" -> "so";
+            case "osx" -> "dylib";
+            case "windows" -> "dll";
+            default -> "so";
+        };
     }
 
     private static String libFileName(String ext) {

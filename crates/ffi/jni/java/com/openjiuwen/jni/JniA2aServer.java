@@ -57,11 +57,8 @@ public class JniA2aServer {
      */
     @SuppressWarnings("unchecked")
     public static Map<String, Object> buildJsonRpcCard(Map<String, Object> inputs) {
-        String inputsJson;
-        try {
-            inputsJson = MAPPER.writeValueAsString(inputs == null ? Map.of() : inputs);
-        } catch (JsonProcessingException e) {
-            log.error("JniA2aServer.buildJsonRpcCard: serialize inputs failed: {}", e.toString());
+        String inputsJson = serializeCardInputs(inputs);
+        if (inputsJson == null) {
             return new LinkedHashMap<>();
         }
         String json;
@@ -71,6 +68,33 @@ public class JniA2aServer {
         if (json == null || json.isEmpty()) {
             return new LinkedHashMap<>();
         }
+        Map<String, Object> card = parseCard(json);
+        return card != null ? card : new LinkedHashMap<>();
+    }
+
+    /**
+     * 序列化卡片输入；失败时记录错误日志。
+     *
+     * @param inputs 卡片字段，null 按空映射处理
+     * @return 序列化后的 JSON 文本；序列化失败返回 null
+     */
+    private static String serializeCardInputs(Map<String, Object> inputs) {
+        try {
+            return MAPPER.writeValueAsString(inputs == null ? Map.of() : inputs);
+        } catch (JsonProcessingException e) {
+            log.error("JniA2aServer.buildJsonRpcCard: serialize inputs failed: {}", e.toString());
+            return null;
+        }
+    }
+
+    /**
+     * 解析 rust 返回的卡片 JSON。
+     *
+     * @param json rust 返回的 JSON 文本
+     * @return 解析出的卡片字段映射；解析失败或结果不是对象时返回 null
+     */
+    @SuppressWarnings("unchecked")
+    private static Map<String, Object> parseCard(String json) {
         try {
             Object parsed = MAPPER.readValue(json.trim(), Object.class);
             if (parsed instanceof Map) {
@@ -79,7 +103,7 @@ public class JniA2aServer {
         } catch (JsonProcessingException e) {
             log.error("JniA2aServer.buildJsonRpcCard parse failed: {}", e.toString());
         }
-        return new LinkedHashMap<>();
+        return null;
     }
 
     private final long handle;

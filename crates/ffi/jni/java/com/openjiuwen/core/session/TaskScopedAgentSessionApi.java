@@ -35,11 +35,6 @@ public final class TaskScopedAgentSessionApi extends AgentSessionApi {
 
     private static final int POST_DONE = 0x2;
 
-    private static final Field RUN_STATE_FIELD = resolveField(AgentSessionApi.class, "runState");
-    private static final Field EMITTER_CLOSED_FIELD = resolveField(StreamEmitter.class, "isClosed");
-    private static final Field QUEUE_CLOSED_FIELD = resolveField(AsyncStreamQueue.class, "isClosed");
-    private static final Field QUEUE_BACKING_FIELD = resolveField(AsyncStreamQueue.class, "streamQueue");
-
     private final Map<String, StreamWriter<?>> taskWriters = new ConcurrentHashMap<>();
     private final ConcurrentHashMap<String, Object> attrs = new ConcurrentHashMap<>();
     private final List<BiConsumer<TaskScopedAgentSessionApi, Object>> preRunHooks = new ArrayList<>();
@@ -146,8 +141,7 @@ public final class TaskScopedAgentSessionApi extends AgentSessionApi {
 
     @SuppressWarnings({"unchecked", "rawtypes"})
     public void bindStreamTaskWriter(String taskId) {
-        // getOutputWriter() 静态类型已是 StreamWriter，直接赋值；
-        // 无条件 instanceof 模式在 Java 17（Android 档位）下不可用。
+        // getOutputWriter() 静态类型已是 StreamWriter，直接赋值（Java 17 不支持无条件 instanceof 模式）。
         StreamWriter writer = getInner().streamWriterManager().getOutputWriter();
         bindTaskWriter(taskId, writer);
     }
@@ -292,7 +286,7 @@ public final class TaskScopedAgentSessionApi extends AgentSessionApi {
     }
 
     private boolean markPostDone() {
-        AtomicInteger runState = readRunState(this);
+        // runState 是父类的包级字段，与子类同包，可直接访问（不再反射）。
         if (runState == null) {
             return true;
         }
@@ -300,7 +294,6 @@ public final class TaskScopedAgentSessionApi extends AgentSessionApi {
     }
 
     private boolean isPostDone() {
-        AtomicInteger runState = readRunState(this);
         return runState != null && (runState.get() & POST_DONE) != 0;
     }
 
@@ -312,78 +305,18 @@ public final class TaskScopedAgentSessionApi extends AgentSessionApi {
     }
 
     private static void reopenEmitter(StreamEmitter emitter) {
-        AtomicBoolean closedFlag = readAtomicBoolean(EMITTER_CLOSED_FIELD, emitter);
-        if (closedFlag != null) {
-            closedFlag.set(false);
-            return;
-        }
-        throw new IllegalStateException("Unable to reopen StreamEmitter: isClosed field not accessible");
+        // StreamEmitter 暴露了 reopen()，直接用公共 API，避免反射改私有字段。
+        emitter.reopen();
     }
 
     private static void reopenQueue(AsyncStreamQueue queue) {
-        AtomicBoolean closedFlag = readAtomicBoolean(QUEUE_CLOSED_FIELD, queue);
-        if (closedFlag != null) {
-            closedFlag.set(false);
-        } else {
-            throw new IllegalStateException("Unable to reopen AsyncStreamQueue: isClosed field not accessible");
-        }
+        queue.reopen();
     }
 
     private static void drainBackingQueue(AsyncStreamQueue queue) {
-        BlockingQueue<Object> backing = readField(QUEUE_BACKING_FIELD, queue);
-        if (backing == null) {
-            return;
-        }
-        int cleared = 0;
-        while (!backing.isEmpty()) {
-            if (backing.poll() != null) {
-                cleared++;
-            }
-        }
+        int cleared = queue.drainBackingQueue();
         if (cleared > 0) {
             Loggers.SESSION.info("[TASK-SESSION] stream queue cleared, clearedItems={}", cleared);
-        }
-    }
-
-    private static AtomicInteger readRunState(AgentSessionApi session) {
-        return readField(RUN_STATE_FIELD, session);
-    }
-
-    private static AtomicBoolean readAtomicBoolean(Field field, Object target) {
-        if (field == null) {
-            throw new IllegalStateException("readAtomicBoolean() returned no value");
-        }
-        try {
-            if (!(field.get(target) instanceof AtomicBoolean x)) {
-                throw new IllegalStateException("readAtomicBoolean() expects an AtomicBoolean field, got a different type");
-            }
-            return x;
-        } catch (IllegalAccessException error) {
-            throw new IllegalStateException("Failed to read field " + field.getName(), error);
-        }
-    }
-
-    @SuppressWarnings("unchecked")
-    private static <T> T readField(Field field, Object target) {
-        if (field == null) {
-            throw new IllegalStateException("readField() returned no value");
-        }
-        try {
-            return (T) field.get(target);
-        } catch (IllegalAccessException error) {
-            throw new IllegalStateException("Failed to read field " + field.getName(), error);
-        }
-    }
-
-    private static Field resolveField(Class<?> type, String name) {
-        try {
-            Field field = type.getDeclaredField(name);
-            field.setAccessible(true);
-            return field;
-        } catch (NoSuchFieldException error) {
-            Loggers.SESSION.warning(
-                    "TaskScopedAgentSessionApi: field {}.{} not found", type.getSimpleName(), name);
-            throw new IllegalStateException("resolveField() returned no value");
         }
     }
 

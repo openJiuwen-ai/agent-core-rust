@@ -88,7 +88,8 @@ public final class DuplexStreamSupport {
                 try {
                     chunkQueue.put(streamEnd);
                 } catch (InterruptedException ignored) {
-                    // 入队被中断：completed 已置真，消费侧据此收尾。
+                    // 入队被中断：恢复中断标志（否则取消语义丢失），completed 已置真，消费侧据此收尾。
+                    Thread.currentThread().interrupt();
                 }
             }
         };
@@ -111,10 +112,7 @@ public final class DuplexStreamSupport {
                 }
                 // Unmount Loom VT / yield carrier so Tomcat can flush SSE status
                 // before JNI streamCb pins follow-on work.
-                final long yieldNanos = flushYieldNanos();
-                if (yieldNanos > 0L) {
-                    LockSupport.parkNanos(yieldNanos);
-                }
+                yieldBeforeStreamStart();
                 // 流式线程不再手工命名，agentId 改记一条 debug 日志保留归属信息。
                 Loggers.AGENT.debug("[duplex-stream] start agentId={}", agentId);
                 java.util.concurrent.CompletableFuture.runAsync(streamTask);
@@ -122,30 +120,41 @@ public final class DuplexStreamSupport {
 
             @Override
             public boolean hasNext() {
-                if (done) {
-                    return false;
+                boolean available = nextChunk != null;
+                if (!available && !done) {
+                    ensureStarted();
+                    available = advance();
                 }
-                if (nextChunk != null) {
-                    return true;
-                }
-                ensureStarted();
-                // 后台已收尾且队列已空：不会再有 chunk 入队，直接结束。
-                if (completed.get() && chunkQueue.isEmpty()) {
+                return available;
+            }
+
+            /** 后台已收尾时直接结束，否则从队列取下一个 chunk。 */
+            private boolean advance() {
+                if (streamFinished(completed, chunkQueue)) {
                     done = true;
                     return false;
                 }
+                return takeChunk();
+            }
+
+            /** 阻塞取一个 chunk；取到哨兵或被中断时置 done 并返回 false。 */
+            private boolean takeChunk() {
+                Object chunk = null;
+                boolean interrupted = false;
                 try {
-                    nextChunk = chunkQueue.take();
+                    chunk = chunkQueue.take();
                 } catch (InterruptedException e) {
-                    done = true;
-                    return false;
+                    Thread.currentThread().interrupt();
+                    interrupted = true;
                 }
-                if (nextChunk == streamEnd) {
-                    nextChunk = null;
+                // 哨兵与中断都表示“不会再有 chunk”；正常 chunk 即便是 null 也照常下发。
+                boolean available = !interrupted && chunk != streamEnd;
+                if (!available) {
+                    chunk = null;
                     done = true;
-                    return false;
                 }
-                return true;
+                nextChunk = chunk;
+                return available;
             }
 
             @Override
@@ -158,6 +167,27 @@ public final class DuplexStreamSupport {
                 return chunk;
             }
         };
+    }
+
+    /**
+     * 启动 streamCb 前短暂让出线程，便于 Tomcat 先把 SSE 状态刷出去。
+     */
+    private static void yieldBeforeStreamStart() {
+        final long yieldNanos = flushYieldNanos();
+        if (yieldNanos > 0L) {
+            LockSupport.parkNanos(yieldNanos);
+        }
+    }
+
+    /**
+     * 后台流任务是否已收尾且队列已空 —— 此时不会再有 chunk 入队。
+     *
+     * @param completed  后台任务收尾标志
+     * @param chunkQueue chunk 队列
+     * @return 已收尾且队列为空时返回 true
+     */
+    private static boolean streamFinished(AtomicBoolean completed, LinkedBlockingQueue<Object> chunkQueue) {
+        return completed.get() && chunkQueue.isEmpty();
     }
 
 
@@ -199,18 +229,31 @@ public final class DuplexStreamSupport {
         if (chunksJson == null || chunksJson.isBlank()) {
             return new ArrayList<>();
         }
+        List<Object> parsed;
         try {
-            Object root = gson.fromJson(chunksJson, Object.class);
-            if (!(root instanceof List<?> list)) {
-                return new ArrayList<>();
-            }
-            List<Object> out = new ArrayList<>(list.size());
-            for (Object item : list) {
-                out.add(hydrateFrame(item));
-            }
-            return out;
+            parsed = parseChunkList(gson, chunksJson);
         } catch (IllegalStateException e) {
+            parsed = new ArrayList<>();
+        }
+        return parsed;
+    }
+
+    /**
+     * 解析 chunk JSON 数组，并逐项重建为运行时 chunk 对象。
+     *
+     * @param gson       解析用的 Gson 实例
+     * @param chunksJson 非空的 chunk JSON 文本
+     * @return 重建后的 chunk 列表；根节点不是数组时返回空列表
+     */
+    private static List<Object> parseChunkList(Gson gson, String chunksJson) {
+        Object root = gson.fromJson(chunksJson, Object.class);
+        if (!(root instanceof List<?> list)) {
             return new ArrayList<>();
         }
+        List<Object> out = new ArrayList<>(list.size());
+        for (Object item : list) {
+            out.add(hydrateFrame(item));
+        }
+        return out;
     }
 }
