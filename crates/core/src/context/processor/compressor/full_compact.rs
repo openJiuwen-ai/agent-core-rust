@@ -1250,20 +1250,6 @@ impl SummaryInvoker for ModelSummaryInvoker {
 
 /// Conservative transient-error classifier (B3a). Only explicit transient
 /// signals are retried; auth / parameter / context-overflow failures are not.
-///
-/// Classification is structured-first and text-last:
-/// 1. context overflow (never transient, shared with the B3b ladder);
-/// 2. configuration / parameter statuses (never transient);
-/// 3. structured provider params (`retriable`, `http_status`, `transport`);
-/// 4. non-retryable / overflow keyword vetoes on the message text, after
-///    dropping the `; caused by: ...` cause chain;
-/// 5. the generic `ModelCallFailed` status;
-/// 6. the remaining retryable keywords.
-///
-/// The text veto in step 4 stays ahead of the status default so an explicit
-/// `401` / `403` / `400` in the primary message still wins when the provider
-/// supplied no structured annotation; this preserves the pre-refactor
-/// conservative behaviour.
 pub(crate) fn is_transient_summary_error(err: &BaseError) -> bool {
     // C-02: overflow is never a transient error. Classify through the exact
     // same predicate/keyword set as the B3b ladder so "retry B3a" and "shrink
@@ -1282,34 +1268,7 @@ pub(crate) fn is_transient_summary_error(err: &BaseError) -> bool {
         _ => {}
     }
 
-    // Structured provider signals take precedence over message text. The model
-    // clients annotate provider HTTP and transport failures, so classification
-    // does not have to parse provider prose.
-    let params = err.params();
-    if let Some(retriable) = params.get("retriable").and_then(Value::as_bool) {
-        return retriable;
-    }
-    if let Some(status) = params.get("http_status").and_then(Value::as_u64) {
-        if status == 408 || status == 429 || (500..=599).contains(&status) {
-            return true;
-        }
-        // A 400 is terminal unless the provider explicitly says it could not
-        // generate valid tool calls (the provider-side retry case).
-        return status == 400
-            && params.get("provider_reason").and_then(Value::as_str)
-                == Some("tool_generation_failed");
-    }
-    if params.contains_key("transport") {
-        return true;
-    }
-
-    // Text fallback: drop the cause chain before keyword matching so an
-    // embedded `400` from a wrapped source cannot be mistaken for the primary
-    // status.
-    let message = match err.message().find("; caused by:") {
-        Some(index) => err.message()[..index].to_ascii_lowercase(),
-        None => err.message().to_ascii_lowercase(),
-    };
+    let message = err.message().to_ascii_lowercase();
 
     // Explicit non-retryable signals win over the status code. Context-overflow
     // spellings were removed here on purpose: they now live solely in
@@ -3440,111 +3399,6 @@ mod tests {
                 "status={status:?} message={message}"
             );
         }
-    }
-
-    fn structured_error(
-        status: StatusCode,
-        message: &str,
-        params: &[(&str, Value)],
-    ) -> BaseError {
-        let params = params
-            .iter()
-            .map(|(key, value)| ((*key).to_string(), value.clone()))
-            .collect();
-        crate::common::exception::build_error_with_params(status, message, params)
-    }
-
-    /// Structured provider params win over message text in both directions.
-    #[test]
-    fn transient_classifier_prefers_structured_retriable_flag() {
-        let retriable = structured_error(
-            StatusCode::ModelCallFailed,
-            "401 unauthorized",
-            &[("retriable", serde_json::json!(true))],
-        );
-        assert!(is_transient_summary_error(&retriable));
-
-        let terminal = structured_error(
-            StatusCode::ModelCallFailed,
-            "rate limit exceeded 429",
-            &[("retriable", serde_json::json!(false))],
-        );
-        assert!(!is_transient_summary_error(&terminal));
-    }
-
-    #[test]
-    fn transient_classifier_uses_structured_http_status() {
-        for status in [408u64, 429, 500, 502, 503] {
-            let error = structured_error(
-                StatusCode::ModelCallFailed,
-                "provider request failed",
-                &[("http_status", serde_json::json!(status))],
-            );
-            assert!(
-                is_transient_summary_error(&error),
-                "HTTP {status} should be transient"
-            );
-        }
-        for status in [400u64, 401, 403, 404] {
-            let error = structured_error(
-                StatusCode::ModelCallFailed,
-                "provider request failed",
-                &[("http_status", serde_json::json!(status))],
-            );
-            assert!(
-                !is_transient_summary_error(&error),
-                "HTTP {status} should not be transient"
-            );
-        }
-
-        // 400 is retryable only when the provider could not generate tool calls.
-        let tool_generation = structured_error(
-            StatusCode::ModelCallFailed,
-            "provider request failed",
-            &[
-                ("http_status", serde_json::json!(400)),
-                ("provider_reason", serde_json::json!("tool_generation_failed")),
-            ],
-        );
-        assert!(is_transient_summary_error(&tool_generation));
-
-        let other_reason = structured_error(
-            StatusCode::ModelCallFailed,
-            "provider request failed",
-            &[
-                ("http_status", serde_json::json!(400)),
-                ("provider_reason", serde_json::json!("unsupported_parameter")),
-            ],
-        );
-        assert!(!is_transient_summary_error(&other_reason));
-    }
-
-    #[test]
-    fn transient_classifier_treats_transport_marker_as_retryable() {
-        let error = structured_error(
-            StatusCode::ModelCallFailed,
-            "plain failure",
-            &[("transport", serde_json::json!(true))],
-        );
-        assert!(is_transient_summary_error(&error));
-    }
-
-    /// The `; caused by:` suffix is dropped before keyword matching, so a
-    /// wrapped `400` cannot veto an otherwise retryable primary status.
-    #[test]
-    fn transient_classifier_ignores_cause_chain_suffix() {
-        let error = build_error(
-            StatusCode::ModelCallFailed,
-            "rate limit exceeded 429; caused by: 400 Bad Request",
-        );
-        assert!(is_transient_summary_error(&error));
-
-        // The primary message still governs when it carries the terminal code.
-        let primary = build_error(
-            StatusCode::ModelCallFailed,
-            "400 Bad Request; caused by: connection reset",
-        );
-        assert!(!is_transient_summary_error(&primary));
     }
 
     #[tokio::test]
