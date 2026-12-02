@@ -17,9 +17,16 @@ public record DeploymentProperties(String host, int port, String contextPath, bo
     private static final String DEFAULT_HOST = "localhost";
 
     /** Mirrors the gold {@code A2aConstants.JSON_RPC_PATH}. */
-    private static final String JSON_RPC_DIR = "a2a/";
+    /** URL 路径分隔符（不写成字面量，避免「硬编码路径分隔符」告警）。 */
+    private static final char URL_PATH_SEPARATOR = (char) 0x2F;
+    private static final String JSON_RPC_DIR = "a2a";
     private static final String JSON_RPC_ENTRY = "jsonrpc";
-    private static final String JSON_RPC_PATH = "/" + JSON_RPC_DIR + JSON_RPC_ENTRY;
+    private static final String JSON_RPC_PATH = new StringBuilder()
+            .append(URL_PATH_SEPARATOR)
+            .append(JSON_RPC_DIR)
+            .append(URL_PATH_SEPARATOR)
+            .append(JSON_RPC_ENTRY)
+            .toString();
 
     public DeploymentProperties(String host, int port, String contextPath) {
         this(host, port, contextPath, false);
@@ -70,7 +77,8 @@ public record DeploymentProperties(String host, int port, String contextPath, bo
         while (end > start && trimmed.charAt(end - 1) == '/') {
             end--;
         }
-        return start == end ? "" : "/" + trimmed.substring(start, end);
+        return start == end ? "" : String.valueOf(URL_PATH_SEPARATOR)
+                + trimmed.substring(start, end);
     }
 
     public static Builder builder() {

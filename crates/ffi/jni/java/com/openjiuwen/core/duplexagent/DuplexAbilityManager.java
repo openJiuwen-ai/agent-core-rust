@@ -915,7 +915,8 @@ public class DuplexAbilityManager extends AbilityManager {
                 map.forEach((key, value) -> result.put(String.valueOf(key), value));
                 normalized = MAPPER.writeValueAsString(result);
             } catch (JsonProcessingException ignored) {
-                normalized = rawArgs;
+                // 序列化失败时保留入参原文，normalized 初值即为 rawArgs，无需再赋值。
+                Loggers.AGENT.debug("unwrapToolArgsJson: serialize failed, keep raw args");
             }
         }
         return normalized;
@@ -982,7 +983,13 @@ public class DuplexAbilityManager extends AbilityManager {
         Object output = resultMap.get("output");
         Object response = resultMap.get("response");
         Object inner = resultMap.get("result");
-        Object nested = hasText(output) ? output : (hasText(response) ? response : inner);
+        Object nested = inner;
+        if (hasText(response)) {
+            nested = response;
+        }
+        if (hasText(output)) {
+            nested = output;
+        }
         return nested != null ? nested : result;
     }
 

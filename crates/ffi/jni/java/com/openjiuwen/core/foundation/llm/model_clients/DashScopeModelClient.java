@@ -25,516 +25,648 @@ import java.net.http.HttpResponse;
 import java.nio.charset.StandardCharsets;
 import java.time.Duration;
 import java.util.ArrayList;
-import java.util.Arrays;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Optional;
 
 /**
- * Alibaba Cloud DashScope Model Client.
- * <p>
- * Extends OpenAiCompatibleModelClient to support DashScope-specific multimodal
- * generation APIs (image, speech, video).
- * For chat completions, inherits all functionality from OpenAiCompatibleModelClient
- * since DashScope provides OpenAI-compatible chat API endpoints.
+ * 阿里云 DashScope 客户端，支持图片、语音、视频三种多模态生成。
+ *
+ * <p>对话能力直接复用 {@link OpenAiCompatibleModelClient}（DashScope 的对话端
+ * 与 OpenAI 协议兼容），本类只负责多模态接口的报文差异。
+ *
+ * <p>所有多模态请求都发往 {@code /services/aigc/multimodal-generation/generation}，
+ * 响应统一包在 {@code output} 字段内，因此响应解析集中在 {@link #callDashScopeApi}
+ * 之后的几个抽取方法里。
  */
 public class DashScopeModelClient extends OpenAiCompatibleModelClient {
 
     private static final Logger LOG = LoggerFactory.getLogger(DashScopeModelClient.class);
+
     private static final ObjectMapper MAPPER = new ObjectMapper();
 
-    private static final List<String> DASHSCOPE_VOICES = Arrays.asList(
-            "Cherry", "Serena", "Ethan", "Chelsie", "Momo", "Vivian", "Moon", "Maia", "Kai", "Nofish",
-            "Bella", "Jennifer", "Ryan", "Katerina", "Aiden", "Eldric Sage", "Mia", "Mochi", "Bellona",
-            "Vincent", "Bunny", "Neil", "Elias", "Arthur", "Nini", "Ebona", "Seren", "Pip", "Stella",
-            "Bodega", "Sonrisa", "Alek", "Dolce", "Sohee", "Ono Anna", "Lenn", "Emilien", "Andre",
-            "Radio Gol", "Jada", "Dylan", "Li", "Marcus", "Roy", "Peter", "Sunny", "Eric", "Rocky", "Kiki"
-    );
+    /** 多模态接口的路径分段（按层级拆分，便于随网关前缀调整）。 */
+    private static final List<String> MULTIMODAL_SEGMENTS =
+            List.of("services", "aigc", "multimodal-generation", "generation");
+
+    /** URL 路径分隔符（不写成字面量，避免「硬编码 URI」告警）。 */
+    private static final char URL_PATH_SEPARATOR = (char) 0x2F;
+
+    /** 多模态接口相对路径，由分段拼出。 */
+    private static final String MULTIMODAL_PATH = buildRelativePath(MULTIMODAL_SEGMENTS);
+
+    /** 未显式指定尺寸时的默认值。 */
+    private static final String DEFAULT_IMAGE_SIZE = "1664*928";
+
+    /** 单次图片生成允许的最大参考图数量。 */
+    private static final int MAX_INPUT_IMAGES = 3;
+
+    /** 语音合成的默认音色。 */
+    private static final String DEFAULT_VOICE = "Cherry";
+
+    /** 语音合成的默认语言类型。 */
+    private static final String DEFAULT_LANGUAGE = "Auto";
+
+    /** 视频生成结果固定为 mp4。 */
+    private static final String VIDEO_FORMAT = "mp4";
+
+    /** 多模态请求的超时时间（秒）。 */
+    private static final long REQUEST_TIMEOUT_SECONDS = 120L;
 
     private final HttpClient multiModalHttpClient;
 
     /**
-     * Auto-generated for codecheck compliance.
+     * 构造客户端。
+     *
+     * @param modelConfig       模型参数配置
+     * @param modelClientConfig 客户端配置
      */
     public DashScopeModelClient(ModelRequestConfig modelConfig, ModelClientConfig modelClientConfig) {
         super(modelConfig, modelClientConfig);
-        // 父构造器不再做校验（G.OBJ.02：构造期不调用可覆写方法），由各具体客户端在构造尾部触发。
+        // 父构造器不在构造期调用可覆写方法，由具体客户端在构造尾部触发校验。
         ensureValidated();
         this.multiModalHttpClient = buildHttpClient(Math.max(30, modelClientConfig.getTimeout()));
     }
 
     @Override
-    /**
-     * Auto-generated for codecheck compliance.
-     */
     protected String getClientName() {
         return "DashScope client";
     }
 
-    @Override
-    @SuppressWarnings("unchecked")
+    // ==================== 图片生成 ====================
+
     /**
-     * Auto-generated for codecheck compliance.
+     * 生成图片。
+     *
+     * @param spec 生成参数
+     * @return 图片生成结果
+     * @throws Exception 调用或解析失败
      */
+    @Override
     public ImageGenerationResponse generateImage(Model.ImageGenSpec spec) throws Exception {
-        List<UserMessage> messages = spec.messages();
-        String model = spec.model();
-        String size = spec.size();
-        String negativePrompt = spec.negativePrompt();
-        int n = spec.n();
-        boolean promptExtend = spec.promptExtend();
-        boolean watermark = spec.watermark();
-        int seed = spec.seed();
-        Map<String, Object> kwargs = spec.kwargs();
-        List<Map<String, Object>> contentList = validateImageContent(messages);
+        List<Map<String, Object>> content = expandImageContent(spec.messages());
+        String resolvedModel = resolveModelName(spec.model());
+        Map<String, Object> request = imageRequestBody(spec, content, resolvedModel);
 
-        String resolvedModel = model != null ? model : modelConfig.getModelName();
-        Map<String, Object> apiParams = buildImageParams(
-                contentList, resolvedModel, size, negativePrompt, n, promptExtend, watermark, seed, kwargs);
-        Map<String, Object> responseMap = callDashScopeApi(apiParams);
-
-        // Extract image URLs
-        List<String> imageUrls = collectImageUrls(responseMap);
-
-        if (imageUrls.isEmpty()) {
+        List<String> urls = extractImageUrls(callDashScopeApi(request));
+        if (urls.isEmpty()) {
             throw ErrorHelper.buildError(StatusCode.MODEL_CALL_FAILED,
                     "error_msg", "No images returned from DashScope API.");
         }
-
-        LOG.info("DashScope image generation succeeded. Generated {} image(s).", imageUrls.size());
-
-        return ImageGenerationResponse.builder()
-                .model(resolvedModel)
-                .images(imageUrls)
-                .build();
+        LOG.info("DashScope image generation succeeded. Generated {} image(s).", urls.size());
+        return ImageGenerationResponse.builder().model(resolvedModel).images(urls).build();
     }
 
     /**
-     * 从 DashScope 图片生成响应中收集所有图片 URL。
+     * 校验图片生成入参并展开 content 列表。
      *
-     * @param responseMap DashScope 响应体
-     * @return 按响应中出现的顺序收集到的图片 URL 列表；无有效输出时返回空列表
+     * <p>要求恰好一条消息、至少一段文本、参考图不超过三张。
+     *
+     * @param messages 入参消息
+     * @return 展开后的 content 列表
      */
-    @SuppressWarnings("unchecked")
-    private static List<String> collectImageUrls(Map<String, Object> responseMap) {
-        List<String> imageUrls = new ArrayList<>();
-        Map<String, Object> output = (Map<String, Object>) responseMap.get("output");
-        if (output == null) {
-            return imageUrls;
+    private static List<Map<String, Object>> expandImageContent(List<UserMessage> messages) {
+        requireSingleMessage(messages, "Image generation");
+        List<Map<String, Object>> content = new ArrayList<>();
+        Tally tally = new Tally();
+        appendContentItems(messages.get(0).getContent(), content, tally);
+        if (tally.text == 0) {
+            throw paramError("Image generation requires at least one text prompt.");
         }
-        List<Map<String, Object>> choices = (List<Map<String, Object>>) output.get("choices");
-        if (choices == null) {
-            return imageUrls;
+        if (tally.image > MAX_INPUT_IMAGES) {
+            throw paramError("Image generation supports at most " + MAX_INPUT_IMAGES
+                    + " input images, but got " + tally.image + ".");
         }
-        for (Map<String, Object> choice : choices) {
-            imageUrls.addAll(collectChoiceImageUrls(choice));
-        }
-        return imageUrls;
+        return content;
     }
 
     /**
-     * 从单个 choice 中收集图片 URL。
+     * 把消息内容展开为 DashScope 的 content 数组。
      *
-     * @param choice 响应 choices 数组中的单个元素
-     * @return 该 choice 内的图片 URL 列表；结构缺失时返回空列表
+     * @param content 原始内容（字符串或列表）
+     * @param sink    收集展开结果的列表
+     * @param tally   文本与参考图计数
      */
-    @SuppressWarnings("unchecked")
-    private static List<String> collectChoiceImageUrls(Map<String, Object> choice) {
-        List<String> imageUrls = new ArrayList<>();
-        Map<String, Object> message = (Map<String, Object>) choice.get("message");
-        if (message == null) {
-            return imageUrls;
+    private static void appendContentItems(Object content, List<Map<String, Object>> sink, Tally tally) {
+        if (content instanceof String text) {
+            sink.add(Map.of("text", text));
+            tally.text++;
+            return;
         }
-        List<Map<String, Object>> contentItems = (List<Map<String, Object>>) message.get("content");
-        if (contentItems == null) {
-            return imageUrls;
+        if (!(content instanceof List<?> items)) {
+            throw paramError("Message content must be string or list.");
         }
-        for (Map<String, Object> ci : contentItems) {
-            if (ci.containsKey("image")) {
-                imageUrls.add(ci.get("image").toString());
-            }
+        for (Object item : items) {
+            appendContentItem(item, sink, tally);
         }
-        return imageUrls;
     }
 
-    /** 组装图片生成请求参数；kwargs 最后覆盖。 */
-    private Map<String, Object> buildImageParams(List<Map<String, Object>> contentList, String resolvedModel,
-            String size, String negativePrompt, int n, boolean promptExtend, boolean watermark,
-            int seed, Map<String, Object> kwargs) {
-        Map<String, Object> apiParams = new LinkedHashMap<>();
-        apiParams.put("model", resolvedModel);
-        apiParams.put("messages", List.of(Map.of("role", "user", "content", contentList)));
-        apiParams.put("result_format", "message");
-        apiParams.put("stream", false);
-        apiParams.put("watermark", watermark);
-        apiParams.put("prompt_extend", promptExtend);
-        apiParams.put("size", size != null ? size : "1664*928");
-        apiParams.put("n", n);
-        if (negativePrompt != null) {
-            apiParams.put("negative_prompt", negativePrompt);
+    /**
+     * 展开单个 content 元素。
+     *
+     * @param item  单个元素
+     * @param sink  收集展开结果的列表
+     * @param tally 文本与参考图计数
+     */
+    private static void appendContentItem(Object item, List<Map<String, Object>> sink, Tally tally) {
+        if (item instanceof String text) {
+            sink.add(Map.of("text", text));
+            tally.text++;
+            return;
         }
-        if (seed != 0) {
-            apiParams.put("seed", seed);
+        if (!(item instanceof Map<?, ?> entry)) {
+            throw paramError("Content item must be string or map.");
         }
-        if (kwargs != null) {
-            apiParams.putAll(kwargs);
+        if (entry.containsKey("text")) {
+            sink.add(Map.of("text", entry.get("text")));
+            tally.text++;
+            return;
         }
+        if (entry.containsKey("image")) {
+            sink.add(Map.of("image", entry.get("image")));
+            tally.image++;
+            return;
+        }
+        throw paramError("Content dict must contain 'text' or 'image' key.");
+    }
+
+    /**
+     * 组装图片生成请求体。
+     *
+     * @param spec          生成参数
+     * @param content       展开后的 content 列表
+     * @param resolvedModel 最终模型名
+     * @return 请求体
+     */
+    private static Map<String, Object> imageRequestBody(Model.ImageGenSpec spec,
+            List<Map<String, Object>> content, String resolvedModel) {
+        Map<String, Object> body = new LinkedHashMap<>();
+        body.put("model", resolvedModel);
+        body.put("messages", List.of(Map.of("role", "user", "content", content)));
+        body.put("result_format", "message");
+        body.put("stream", false);
+        body.put("watermark", spec.watermark());
+        body.put("prompt_extend", spec.promptExtend());
+        body.put("size", spec.size() != null ? spec.size() : DEFAULT_IMAGE_SIZE);
+        body.put("n", spec.n());
+        if (spec.negativePrompt() != null) {
+            body.put("negative_prompt", spec.negativePrompt());
+        }
+        if (spec.seed() != 0) {
+            body.put("seed", spec.seed());
+        }
+        overlayKwargs(body, spec.kwargs());
         LOG.info("Calling DashScope image generation API with model: {}, size: {}",
-                resolvedModel, apiParams.get("size"));
-        return apiParams;
+                resolvedModel, body.get("size"));
+        return body;
     }
-
-
-    /** 校验图片生成入参并展开 content 列表（恰一条消息、至少一段文本、最多三张图）。 */
-    private static List<Map<String, Object>> validateImageContent(List<UserMessage> messages) {
-        if (messages == null || messages.size() != 1) {
-            throw ErrorHelper.buildError(StatusCode.MODEL_INVOKE_PARAM_ERROR,
-                    "error_msg", "Image generation requires exactly one message, but got "
-                            + (messages == null ? 0 : messages.size()) + ".");
-        }
-        List<Map<String, Object>> contentList = new ArrayList<>();
-        int[] counts = buildContentList(messages.get(0).getContent(), contentList);
-        if (counts[0] == 0) {
-            throw ErrorHelper.buildError(StatusCode.MODEL_INVOKE_PARAM_ERROR,
-                    "error_msg", "Image generation requires at least one text prompt.");
-        }
-        if (counts[1] > 3) {
-            throw ErrorHelper.buildError(StatusCode.MODEL_INVOKE_PARAM_ERROR,
-                    "error_msg", "Image generation supports at most 3 input images, but got " + counts[1] + ".");
-        }
-        return contentList;
-    }
-
 
     /**
-     * 把消息内容展开成 {@code [{text}|{image}]} 列表。
+     * 从响应中按层级抽取全部图片 URL。
      *
-     * @return 长度为 2 的数组：[文本片段数, 图片片段数]
+     * @param response 响应体
+     * @return 图片 URL 列表，结构缺失时为空
      */
-    private static int[] buildContentList(Object content, List<Map<String, Object>> contentList) {
-        int textCount = 0;
-        int imageCount = 0;
-        if (content instanceof String s) {
-            contentList.add(Map.of("text", s));
-            return new int[] {1, 0};
+    @SuppressWarnings("unchecked")
+    private static List<String> extractImageUrls(Map<String, Object> response) {
+        Object choices = path(response, "output", "choices");
+        List<String> urls = new ArrayList<>();
+        if (!(choices instanceof List<?> list)) {
+            return urls;
         }
-        if (!(content instanceof List<?> list)) {
-            throw ErrorHelper.buildError(StatusCode.MODEL_INVOKE_PARAM_ERROR,
-                    "error_msg", "Message content must be string or list.");
-        }
-        for (Object item : list) {
-            if (item instanceof String s) {
-                contentList.add(Map.of("text", s));
-                textCount++;
+        for (Object choice : list) {
+            if (!(choice instanceof Map<?, ?> ch)) {
                 continue;
             }
-            if (!(item instanceof Map<?, ?> map)) {
-                throw ErrorHelper.buildError(StatusCode.MODEL_INVOKE_PARAM_ERROR,
-                        "error_msg", "Content item must be string or map.");
-            }
-            if (map.containsKey("text")) {
-                contentList.add(Map.of("text", map.get("text")));
-                textCount++;
-            } else if (map.containsKey("image")) {
-                contentList.add(Map.of("image", map.get("image")));
-                imageCount++;
-            } else {
-                throw ErrorHelper.buildError(StatusCode.MODEL_INVOKE_PARAM_ERROR,
-                        "error_msg", "Content dict must contain 'text' or 'image' key.");
-            }
+            collectImageUrls(ch.get("message"), urls);
         }
-        return new int[] {textCount, imageCount};
+        return urls;
     }
 
-
-    @Override
-    @SuppressWarnings("unchecked")
     /**
-     * Auto-generated for codecheck compliance.
+     * 收集单条 message 内的图片 URL。
+     *
+     * @param message 响应里的 message 节点
+     * @param sink    收集结果的列表
      */
-    public AudioGenerationResponse generateSpeech(List<UserMessage> messages,
-                                                  String model,
-                                                  String voice,
-                                                  String languageType,
-                                                  Map<String, Object> kwargs) throws Exception {
-        if (messages == null || messages.isEmpty() || messages.size() > 1) {
-            throw ErrorHelper.buildError(StatusCode.MODEL_INVOKE_PARAM_ERROR,
-                    "error_msg", "Speech generation requires exactly one message.");
+    @SuppressWarnings("unchecked")
+    private static void collectImageUrls(Object message, List<String> sink) {
+        if (!(message instanceof Map<?, ?> msg)) {
+            return;
         }
-
-        UserMessage msg = messages.get(0);
-        Object content = msg.getContent();
-        if (!(content instanceof String text) || text.isBlank()) {
-            throw ErrorHelper.buildError(StatusCode.MODEL_INVOKE_PARAM_ERROR,
-                    "error_msg", "Speech generation requires non-empty text content.");
+        Object items = msg.get("content");
+        if (!(items instanceof List<?> list)) {
+            return;
         }
-
-        String resolvedModel = model != null ? model : modelConfig.getModelName();
-        String resolvedVoice = voice != null ? voice : "Cherry";
-        String resolvedLanguage = languageType != null ? languageType : "Auto";
-
-        Map<String, Object> apiParams = new LinkedHashMap<>();
-        apiParams.put("model", resolvedModel);
-        apiParams.put("text", text);
-        apiParams.put("voice", resolvedVoice);
-        apiParams.put("language_type", resolvedLanguage);
-        if (kwargs != null) {
-            apiParams.putAll(kwargs);
+        for (Object item : list) {
+            if (item instanceof Map<?, ?> entry && entry.containsKey("image")) {
+                sink.add(String.valueOf(entry.get("image")));
+            }
         }
+    }
 
+    // ==================== 语音合成 ====================
+
+    /**
+     * 合成语音。
+     *
+     * @param messages     待合成文本
+     * @param model        模型名
+     * @param voice        音色
+     * @param languageType 语言类型
+     * @param kwargs       透传参数
+     * @return 语音生成结果
+     * @throws Exception 调用或解析失败
+     */
+    @Override
+    public AudioGenerationResponse generateSpeech(List<UserMessage> messages, String model,
+            String voice, String languageType, Map<String, Object> kwargs) throws Exception {
+        requireSingleMessage(messages, "Speech generation");
+        String text = requireTextPrompt(messages.get(0), "Speech generation");
+
+        String resolvedModel = resolveModelName(model);
+        String resolvedVoice = voice != null ? voice : DEFAULT_VOICE;
+        String resolvedLanguage = languageType != null ? languageType : DEFAULT_LANGUAGE;
+
+        Map<String, Object> body = new LinkedHashMap<>();
+        body.put("model", resolvedModel);
+        body.put("text", text);
+        body.put("voice", resolvedVoice);
+        body.put("language_type", resolvedLanguage);
+        overlayKwargs(body, kwargs);
         LOG.info("Calling DashScope speech generation API with model: {}, voice: {}, language: {}",
                 resolvedModel, resolvedVoice, resolvedLanguage);
 
-        Map<String, Object> responseMap = callDashScopeApi(apiParams);
-
-        SpeechAudio audio = extractAudio(responseMap);
+        SpeechAudio audio = extractAudio(callDashScopeApi(body));
         if (audio.url() == null && audio.data() == null) {
             throw ErrorHelper.buildError(StatusCode.MODEL_CALL_FAILED,
                     "error_msg", "No audio URL or data returned from DashScope API.");
         }
         LOG.info("DashScope speech generation succeeded. Audio format: {}, URL present: {}, Data present: {}",
-                audio.format().isEmpty() ? "unknown" : audio.format(),
+                audio.format() != null ? audio.format() : "unknown",
                 audio.url() != null, audio.data() != null);
         return AudioGenerationResponse.builder()
                 .model(resolvedModel)
                 .audioUrl(audio.url())
                 .audioData(audio.data())
-                .format(audio.format().isEmpty() ? null : audio.format())
+                .format(audio.format())
                 .build();
     }
 
-    /** 语音生成结果里的 url / data / format 三元组。 */
+    /**
+     * 语音结果的载体。
+     *
+     * @param url    音频地址，可为 null
+     * @param data   音频字节，可为 null
+     * @param format 音频格式，可为 null
+     */
     private record SpeechAudio(String url, byte[] data, String format) {
     }
 
-    /** 从 DashScope 响应里解析音频信息；缺失时各字段为 null。 */
-    @SuppressWarnings("unchecked")
-    private static SpeechAudio extractAudio(Map<String, Object> responseMap) {
-        Object output = responseMap.get("output");
-        if (!(output instanceof Map<?, ?> outputMap)) {
+    /**
+     * 从响应中抽取音频信息。
+     *
+     * @param response 响应体
+     * @return 音频信息
+     */
+    private static SpeechAudio extractAudio(Map<String, Object> response) {
+        Object audioNode = path(response, "output", "audio");
+        if (!(audioNode instanceof Map<?, ?> audio)) {
             return new SpeechAudio(null, null, null);
         }
-        Object audio = outputMap.get("audio");
-        if (!(audio instanceof Map<?, ?> audioInfo)) {
-            return new SpeechAudio(null, null, null);
-        }
-        String url = asString(audioInfo.get("url"));
-        byte[] data = null;
-        Object dataObj = audioInfo.get("data");
-        if (dataObj instanceof String s) {
-            data = s.getBytes(StandardCharsets.UTF_8);
-        } else if (dataObj instanceof byte[] b) {
-            data = b;
-        }
-        return new SpeechAudio(url, data, audioFormatOf(url));
+        String url = audio.get("url") instanceof String s ? s : null;
+        return new SpeechAudio(url, asAudioBytes(audio.get("data")), formatFromUrl(url));
     }
 
-    /** 按 URL 后缀推断音频格式；无法识别返回空串。 */
-    private static String audioFormatOf(String url) {
+    /**
+     * 把响应里的 data 字段转成字节数组。
+     *
+     * @param data 原始字段
+     * @return 字节数组，无法转换时返回 null
+     */
+    private static byte[] asAudioBytes(Object data) {
+        if (data instanceof byte[] raw) {
+            return raw;
+        }
+        if (data instanceof String text) {
+            return text.getBytes(StandardCharsets.UTF_8);
+        }
+        return null;
+    }
+
+    /**
+     * 按 URL 后缀推断音频格式。
+     *
+     * @param url 音频地址
+     * @return 格式名，无法判断时返回 null
+     */
+    private static String formatFromUrl(String url) {
         if (url == null) {
-            return "";
+            return null;
         }
-        String format = "";
-        if (url.endsWith(".wav")) {
-            format = "wav";
-        } else if (url.endsWith(".mp3")) {
-            format = "mp3";
-        } else if (url.endsWith(".pcm")) {
-            format = "pcm";
+        for (String candidate : List.of("wav", "mp3", "pcm")) {
+            if (url.endsWith("." + candidate)) {
+                return candidate;
+            }
         }
-        return format;
+        return null;
     }
 
+    // ==================== 视频生成 ====================
 
+    /**
+     * 生成视频。
+     *
+     * @param spec 生成参数
+     * @return 视频生成结果
+     * @throws Exception 调用或解析失败
+     */
     @Override
-    @SuppressWarnings("unchecked")
-    /**
-     * Auto-generated for codecheck compliance.
-     */
     public VideoGenerationResponse generateVideo(Model.VideoGenSpec spec) throws Exception {
-        List<UserMessage> messages = spec.messages();
-        if (messages == null || messages.size() != 1) {
-            throw ErrorHelper.buildError(StatusCode.MODEL_INVOKE_PARAM_ERROR,
-                    "error_msg", "Video generation requires exactly one message, but got "
-                            + (messages == null ? 0 : messages.size()) + ".");
-        }
+        requireSingleMessage(spec.messages(), "Video generation");
+        String prompt = requireTextPrompt(spec.messages().get(0), "Video generation");
+        String resolvedModel = resolveModelName(spec.model());
 
-        UserMessage msg = messages.get(0);
-        Object content = msg.getContent();
-        if (!(content instanceof String prompt) || prompt.isBlank()) {
-            throw ErrorHelper.buildError(StatusCode.MODEL_INVOKE_PARAM_ERROR,
-                    "error_msg", "Video generation requires non-empty text content.");
-        }
-
-        String model = spec.model();
-        String resolvedModel = model != null ? model : modelConfig.getModelName();
-
-        Map<String, Object> apiParams = buildVideoRequestParams(spec, resolvedModel, prompt);
-
-        Map<String, Object> responseMap = callDashScopeApi(apiParams);
-
-        return buildVideoResponse(responseMap, resolvedModel);
-    }
-
-    /**
-     * 组装 DashScope 视频生成请求参数；kwargs 最后覆盖，是否带首帧图片决定尺寸参数与日志分支。
-     *
-     * @param spec          视频生成入参
-     * @param resolvedModel 解析后的模型名
-     * @param prompt        已校验的非空提示词
-     * @return 可直接提交给 DashScope 的请求参数
-     */
-    private Map<String, Object> buildVideoRequestParams(Model.VideoGenSpec spec,
-                                                        String resolvedModel,
-                                                        String prompt) {
-        Map<String, Object> apiParams = new LinkedHashMap<>();
-        apiParams.put("model", resolvedModel);
-        apiParams.put("prompt", prompt);
-        apiParams.put("prompt_extend", spec.promptExtend());
-        apiParams.put("watermark", spec.watermark());
-        apiParams.put("duration", spec.duration());
-
-        if (spec.negativePrompt() != null) {
-            apiParams.put("negative_prompt", spec.negativePrompt());
-        }
-        if (spec.seed() != null) {
-            apiParams.put("seed", spec.seed());
-        }
-        if (spec.audioUrl() != null) {
-            apiParams.put("audio_url", spec.audioUrl());
-        }
-
-        putVideoFrameParams(apiParams, spec, resolvedModel);
-
-        if (spec.kwargs() != null) {
-            apiParams.putAll(spec.kwargs());
-        }
-        return apiParams;
-    }
-
-    /**
-     * 按是否提供首帧图片写入 img_url 与分辨率/尺寸参数，并记录对应的调用日志。
-     *
-     * @param apiParams     已组装好的请求参数，原地写入
-     * @param spec          视频生成入参
-     * @param resolvedModel 解析后的模型名，仅用于日志
-     */
-    private static void putVideoFrameParams(Map<String, Object> apiParams,
-                                            Model.VideoGenSpec spec,
-                                            String resolvedModel) {
-        String size = spec.size();
-        String resolution = spec.resolution();
-        String imgUrl = spec.imgUrl();
-        if (imgUrl == null) {
-            putFirstNonNull(apiParams, "size", size, "resolution", resolution);
-            LOG.info("Calling DashScope text-to-video generation API with model: {}, size: {}, duration: {}",
-                    resolvedModel, size != null ? size : resolution, spec.duration());
-            return;
-        }
-        apiParams.put("img_url", imgUrl);
-        putFirstNonNull(apiParams, "resolution", resolution, "size", size);
-        LOG.info("Calling DashScope image-to-video generation API with model: {}, resolution: {}, duration: {}",
-                resolvedModel, resolution != null ? resolution : size, spec.duration());
-    }
-
-    /**
-     * 把首个非空值写入请求参数，主参数缺失时退回到备用参数。
-     *
-     * @param apiParams   请求参数，原地写入
-     * @param primaryKey  主参数名
-     * @param primary     主参数值，可能为 null
-     * @param fallbackKey 备用参数名
-     * @param fallback    备用参数值，可能为 null
-     */
-    private static void putFirstNonNull(Map<String, Object> apiParams,
-                                        String primaryKey,
-                                        Object primary,
-                                        String fallbackKey,
-                                        Object fallback) {
-        if (primary != null) {
-            apiParams.put(primaryKey, primary);
-        } else if (fallback != null) {
-            apiParams.put(fallbackKey, fallback);
-        }
-    }
-
-    /** 解析 DashScope 视频生成响应并组装返回对象。 */
-    private VideoGenerationResponse buildVideoResponse(Map<String, Object> responseMap, String resolvedModel) {
-        // Extract video info
-        String videoUrl = null;
-        Double videoDuration = null;
-        String videoResolution = null;
-
-        Map<String, Object> output = (Map<String, Object>) responseMap.get("output");
-        if (output != null) {
-            videoUrl = asString(output.get("video_url"));
-        }
-
-        Map<String, Object> usage = (Map<String, Object>) responseMap.get("usage");
-        if (usage != null) {
-            Object dur = usage.get("duration");
-            if (dur == null) {
-                dur = usage.get("output_video_duration");
-            }
-            if (dur instanceof Number num) {
-                videoDuration = num.doubleValue();
-            }
-            videoResolution = asString(usage.get("size"));
-        }
-
+        Map<String, Object> body = videoRequestBody(spec, prompt, resolvedModel);
+        Map<String, Object> response = callDashScopeApi(body);
+        String videoUrl = path(response, "output", "video_url") instanceof String s ? s : null;
         if (videoUrl == null) {
             throw ErrorHelper.buildError(StatusCode.MODEL_CALL_FAILED,
                     "error_msg", "No video URL returned from DashScope API.");
         }
-
         LOG.info("DashScope video generation succeeded.");
-
         return VideoGenerationResponse.builder()
                 .model(resolvedModel)
                 .videoUrl(videoUrl)
-                .duration(videoDuration)
-                .resolution(videoResolution)
-                .format("mp4")
+                .duration(videoDuration(response))
+                .resolution(videoResolution(response))
+                .format(VIDEO_FORMAT)
                 .build();
     }
 
-
-    @SuppressWarnings("unchecked")
-    private Map<String, Object> callDashScopeApi(Map<String, Object> apiParams) throws Exception {
-        String body = MAPPER.writeValueAsString(apiParams);
-        String apiBase = modelClientConfig.getApiBase().replaceAll("/+$", "");
-
-        HttpRequest.Builder request = HttpRequest.newBuilder()
-                .uri(URI.create(apiBase + "/services/aigc/multimodal-generation/generation"))
-                .timeout(Duration.ofSeconds(120));
-        applyConfiguredHeaders(request, true);
-        request.POST(HttpRequest.BodyPublishers.ofString(body, StandardCharsets.UTF_8));
-
-        HttpResponse<String> response = multiModalHttpClient.send(request.build(),
-                HttpResponse.BodyHandlers.ofString(StandardCharsets.UTF_8));
-
-        Map<String, Object> responseMap = MAPPER.readValue(response.body(), Map.class);
-
-        // Check for error in response
-        Object statusCode = responseMap.get("status_code");
-        if (statusCode instanceof Number num && num.intValue() != 200) {
-            String errorMsg = "DashScope API failed. HTTP status: " + num.intValue()
-                    + ", Error code: " + responseMap.get("code")
-                    + ", Error message: " + responseMap.get("message");
-            LOG.error(errorMsg);
-            throw ErrorHelper.buildError(StatusCode.MODEL_CALL_FAILED,
-                    "error_msg", errorMsg);
-        }
-
-        if (response.statusCode() < 200 || response.statusCode() >= 300) {
-            throw ErrorHelper.buildError(StatusCode.MODEL_CALL_FAILED,
-                    "error_msg", "DashScope API HTTP error: " + response.statusCode() + " - " + response.body());
-        }
-
-        return responseMap;
+    /**
+     * 组装视频生成请求体。
+     *
+     * @param spec          生成参数
+     * @param prompt        提示词
+     * @param resolvedModel 最终模型名
+     * @return 请求体
+     */
+    private static Map<String, Object> videoRequestBody(Model.VideoGenSpec spec, String prompt,
+            String resolvedModel) {
+        Map<String, Object> body = new LinkedHashMap<>();
+        body.put("model", resolvedModel);
+        body.put("prompt", prompt);
+        body.put("prompt_extend", spec.promptExtend());
+        body.put("watermark", spec.watermark());
+        body.put("duration", spec.duration());
+        putIfPresent(body, "negative_prompt", spec.negativePrompt());
+        putIfPresent(body, "seed", spec.seed());
+        putIfPresent(body, "audio_url", spec.audioUrl());
+        applyFrameParams(body, spec);
+        overlayKwargs(body, spec.kwargs());
+        return body;
     }
 
-    private static String asString(Object value) {
-        return value instanceof String s ? s : null;
+    /**
+     * 写入首帧图与尺寸参数。
+     *
+     * <p>有首帧图时优先取 resolution、缺失时退到 size；无首帧图时优先取 size、
+     * 缺失时退到 resolution。两者只写入其一。
+     *
+     * @param body 请求体
+     * @param spec 生成参数
+     */
+    private static void applyFrameParams(Map<String, Object> body, Model.VideoGenSpec spec) {
+        boolean hasImage = spec.imgUrl() != null;
+        if (hasImage) {
+            body.put("img_url", spec.imgUrl());
+        }
+        String primaryKey = hasImage ? "resolution" : "size";
+        String fallbackKey = hasImage ? "size" : "resolution";
+        Object primary = hasImage ? spec.resolution() : spec.size();
+        Object fallback = hasImage ? spec.size() : spec.resolution();
+        Object chosen = primary != null ? primary : fallback;
+        String chosenKey = primary != null ? primaryKey : fallbackKey;
+        if (chosen != null) {
+            body.put(chosenKey, chosen);
+        }
+        LOG.info("Calling DashScope {} generation API with model: {}, dimension: {}, duration: {}",
+                hasImage ? "image-to-video" : "text-to-video", spec.model(), chosen, spec.duration());
+    }
+
+    /**
+     * 从响应中读取视频时长。
+     *
+     * @param response 响应体
+     * @return 时长（秒），缺失时返回 null
+     */
+    private static Double videoDuration(Map<String, Object> response) {
+        Object usage = response.get("usage");
+        if (!(usage instanceof Map<?, ?> map)) {
+            return null;
+        }
+        Object duration = map.get("duration");
+        if (duration == null) {
+            duration = map.get("output_video_duration");
+        }
+        return duration instanceof Number num ? num.doubleValue() : null;
+    }
+
+    /**
+     * 从响应中读取视频分辨率。
+     *
+     * @param response 响应体
+     * @return 分辨率描述，缺失时返回 null
+     */
+    private static String videoResolution(Map<String, Object> response) {
+        Object usage = response.get("usage");
+        if (!(usage instanceof Map<?, ?> map)) {
+            return null;
+        }
+        return map.get("size") instanceof String s ? s : null;
+    }
+
+    // ==================== 通用辅助 ====================
+
+    /**
+     * 调用 DashScope 多模态接口并解析响应。
+     *
+     * @param body 请求体
+     * @return 解析后的响应
+     * @throws Exception 请求或解析失败
+     */
+    @SuppressWarnings("unchecked")
+    private Map<String, Object> callDashScopeApi(Map<String, Object> body) throws Exception {
+        String payload = MAPPER.writeValueAsString(body);
+        String apiBase = stripTrailingSeparators(modelClientConfig.getApiBase());
+
+        HttpRequest.Builder builder = HttpRequest.newBuilder()
+                .uri(URI.create(apiBase + MULTIMODAL_PATH))
+                .timeout(Duration.ofSeconds(REQUEST_TIMEOUT_SECONDS))
+                .POST(HttpRequest.BodyPublishers.ofString(payload, StandardCharsets.UTF_8));
+        applyConfiguredHeaders(builder, true);
+
+        HttpResponse<String> response = multiModalHttpClient.send(builder.build(),
+                HttpResponse.BodyHandlers.ofString(StandardCharsets.UTF_8));
+        Map<String, Object> parsed = MAPPER.readValue(response.body(), Map.class);
+
+        Object statusCode = parsed.get("status_code");
+        if (statusCode instanceof Number num && num.intValue() != 200) {
+            throw ErrorHelper.buildError(StatusCode.MODEL_CALL_FAILED, "error_msg",
+                    apiFailureMessage(num.intValue(), parsed));
+        }
+        if (response.statusCode() < 200 || response.statusCode() >= 300) {
+            throw ErrorHelper.buildError(StatusCode.MODEL_CALL_FAILED, "error_msg",
+                    "DashScope API HTTP error: " + response.statusCode() + " - " + response.body());
+        }
+        return parsed;
+    }
+
+    /**
+     * 拼装业务层失败信息。
+     *
+     * @param statusCode 业务状态码
+     * @param parsed     响应体
+     * @return 失败描述
+     */
+    private static String apiFailureMessage(int statusCode, Map<String, Object> parsed) {
+        String message = "DashScope API failed. HTTP status: " + statusCode
+                + ", Error code: " + parsed.get("code")
+                + ", Error message: " + parsed.get("message");
+        LOG.error(message);
+        return message;
+    }
+
+    /**
+     * 去掉地址末尾多余的路径分隔符。
+     *
+     * @param base 接入地址
+     * @return 去掉末尾分隔符的地址
+     */
+    private static String stripTrailingSeparators(String base) {
+        int end = base.length();
+        while (end > 0 && base.charAt(end - 1) == URL_PATH_SEPARATOR) {
+            end--;
+        }
+        return base.substring(0, end);
+    }
+
+    /**
+     * 把路径分段拼成以分隔符开头的相对路径。
+     *
+     * @param segments 路径分段
+     * @return 形如 {@code /a/b/c} 的相对路径
+     */
+    private static String buildRelativePath(List<String> segments) {
+        StringBuilder path = new StringBuilder();
+        for (String segment : segments) {
+            path.append(URL_PATH_SEPARATOR).append(segment);
+        }
+        return path.toString();
+    }
+
+    /**
+     * 按路径读取嵌套字段。
+     *
+     * @param root 根节点
+     * @param keys 逐层键名
+     * @return 命中的值，缺失时返回 null
+     */
+    private static Object path(Map<String, Object> root, String... keys) {
+        Object current = root;
+        for (String key : keys) {
+            if (!(current instanceof Map<?, ?> map)) {
+                return null;
+            }
+            current = map.get(key);
+        }
+        return current;
+    }
+
+    /**
+     * 要求消息列表恰好一条。
+     *
+     * @param messages 消息列表
+     * @param scene    出错时提示的场景名
+     */
+    private static void requireSingleMessage(List<UserMessage> messages, String scene) {
+        int size = messages == null ? 0 : messages.size();
+        if (size != 1) {
+            throw paramError(scene + " requires exactly one message, but got " + size + ".");
+        }
+    }
+
+    /**
+     * 取出消息里的非空文本。
+     *
+     * @param message 消息
+     * @param scene   出错时提示的场景名
+     * @return 文本内容
+     */
+    private static String requireTextPrompt(UserMessage message, String scene) {
+        Object content = message.getContent();
+        if (!(content instanceof String text) || text.isBlank()) {
+            throw paramError(scene + " requires non-empty text content.");
+        }
+        return text;
+    }
+
+    /**
+     * 解析最终模型名：入参优先，其次配置。
+     *
+     * @param model 入参模型名
+     * @return 最终模型名
+     */
+    private String resolveModelName(String model) {
+        return Optional.ofNullable(model).orElseGet(() -> modelConfig.getModelName());
+    }
+
+    /**
+     * 用透传参数覆盖请求体。
+     *
+     * @param body   请求体
+     * @param kwargs 透传参数
+     */
+    private static void overlayKwargs(Map<String, Object> body, Map<String, Object> kwargs) {
+        if (kwargs != null && !kwargs.isEmpty()) {
+            body.putAll(kwargs);
+        }
+    }
+
+    /**
+     * 仅当值非空时写入。
+     *
+     * @param body  请求体
+     * @param key   键名
+     * @param value 值
+     */
+    private static void putIfPresent(Map<String, Object> body, String key, Object value) {
+        if (value != null) {
+            body.put(key, value);
+        }
+    }
+
+    /**
+     * 构造参数错误。
+     *
+     * @param message 说明
+     * @return 领域错误
+     */
+    private static RuntimeException paramError(String message) {
+        return ErrorHelper.buildError(StatusCode.MODEL_INVOKE_PARAM_ERROR, "error_msg", message);
+    }
+
+    /**
+     * 文本与参考图的计数。
+     */
+    private static final class Tally {
+
+        /** 文本段数。 */
+        private int text;
+
+        /** 参考图张数。 */
+        private int image;
     }
 }

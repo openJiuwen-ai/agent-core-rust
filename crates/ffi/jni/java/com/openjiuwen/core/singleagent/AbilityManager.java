@@ -72,38 +72,103 @@ public class AbilityManager {
     private boolean addSingle(Object ability) {
         boolean added = false;
         if (ability instanceof ToolCard toolCard) {
-            String key = (toolCard.getName() == null || toolCard.getName().isBlank())
-                    ? toolCard.getId() : toolCard.getName();
-            added = !tools.containsKey(key);
-            tools.put(key, toolCard);
+            added = addToolCard(toolCard);
         }
         // ANDROID_PROFILE_BEGIN:workflow
         else if (ability instanceof WorkflowCard wfCard) {
-            String key = (wfCard.getName() == null || wfCard.getName().isBlank())
-                    ? wfCard.getId() : wfCard.getName();
-            added = !workflows.containsKey(key);
-            workflows.put(key, wfCard);
+            added = addWorkflowCard(wfCard);
         }
         // ANDROID_PROFILE_END
         else if (ability instanceof AgentCard agentCard) {
-            String key = (agentCard.getName() == null || agentCard.getName().isBlank())
-                    ? agentCard.getId() : agentCard.getName();
-            added = !agents.containsKey(key);
-            agents.put(key, agentCard);
-            sinkAgentAbilityToRust(agentCard);
+            added = addAgentCard(agentCard);
         }
         // ANDROID_PROFILE_BEGIN:l1
         else if (ability instanceof McpServerConfig mcpConfig) {
-            String key = mcpConfig.getServerName();
-            added = !mcpServers.containsKey(key);
-            mcpServers.put(key, mcpConfig);
+            added = addMcpServerConfig(mcpConfig);
         }
         // ANDROID_PROFILE_END
         else {
-            Loggers.AGENT.warning("Unknown ability type: "
-                    + (ability != null ? ability.getClass().getName() : "null"));
+            warnUnknownAbility(ability);
         }
         return added;
+    }
+
+    /**
+     * 登记一个工具卡片。
+     *
+     * @param toolCard 工具卡片
+     * @return 是否为新登记（此前不存在同名/同 id 条目）
+     */
+    private boolean addToolCard(ToolCard toolCard) {
+        String key = abilityKey(toolCard.getName(), toolCard.getId());
+        boolean added = !tools.containsKey(key);
+        tools.put(key, toolCard);
+        return added;
+    }
+
+    // ANDROID_PROFILE_BEGIN:workflow
+    /**
+     * 登记一个工作流卡片。
+     *
+     * @param wfCard 工作流卡片
+     * @return 是否为新登记
+     */
+    private boolean addWorkflowCard(WorkflowCard wfCard) {
+        String key = abilityKey(wfCard.getName(), wfCard.getId());
+        boolean added = !workflows.containsKey(key);
+        workflows.put(key, wfCard);
+        return added;
+    }
+    // ANDROID_PROFILE_END
+
+    /**
+     * 登记一个 agent 卡片，并同步到 Rust 侧。
+     *
+     * @param agentCard agent 卡片
+     * @return 是否为新登记
+     */
+    private boolean addAgentCard(AgentCard agentCard) {
+        String key = abilityKey(agentCard.getName(), agentCard.getId());
+        boolean added = !agents.containsKey(key);
+        agents.put(key, agentCard);
+        sinkAgentAbilityToRust(agentCard);
+        return added;
+    }
+
+    // ANDROID_PROFILE_BEGIN:l1
+    /**
+     * 登记一个 MCP server 配置。
+     *
+     * @param mcpConfig MCP 配置
+     * @return 是否为新登记
+     */
+    private boolean addMcpServerConfig(McpServerConfig mcpConfig) {
+        String key = mcpConfig.getServerName();
+        boolean added = !mcpServers.containsKey(key);
+        mcpServers.put(key, mcpConfig);
+        return added;
+    }
+    // ANDROID_PROFILE_END
+
+    /**
+     * 登记键：优先用名称，名称缺失时回退到 id。
+     *
+     * @param name 名称
+     * @param id   id
+     * @return 登记键
+     */
+    private static String abilityKey(String name, String id) {
+        return (name == null || name.isBlank()) ? id : name;
+    }
+
+    /**
+     * 记录一条未知能力类型的告警。
+     *
+     * @param ability 未识别的能力对象
+     */
+    private static void warnUnknownAbility(Object ability) {
+        Loggers.AGENT.warning("Unknown ability type: "
+                + (ability != null ? ability.getClass().getName() : "null"));
     }
 
     /**

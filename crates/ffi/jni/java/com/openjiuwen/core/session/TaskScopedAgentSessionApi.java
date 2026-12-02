@@ -162,10 +162,9 @@ public final class TaskScopedAgentSessionApi extends AgentSessionApi {
 
     @SuppressWarnings({"unchecked", "rawtypes"})
     public void writeStreamForTask(String taskId, Object data) {
+        // resolveOutputWriter 无可用写入器时抛异常，不会返回 null。
         StreamWriter writer = resolveOutputWriter(taskId);
-        if (writer != null) {
-            writer.write(data);
-        }
+        writer.write(data);
     }
 
     @SuppressWarnings({"unchecked", "rawtypes"})
