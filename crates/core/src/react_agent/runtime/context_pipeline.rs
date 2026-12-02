@@ -123,7 +123,8 @@ pub(crate) async fn compact(
 /// Both knobs live on the chain surface for historical reasons but are enforced
 /// by [`FullCompactProcessor`]; without this mapping `Legacy`/`Drop` rollback
 /// was unreachable from product configuration (A0004 C-01). The chain defaults
-/// are the P0 defaults, so hosts that never touch them are unaffected.
+/// keep the new behaviour off (`Legacy` / `reject = false`), so hosts that
+/// never touch them stay on the pre-P0 pipeline.
 fn apply_p0_fallback_config(
     config: &mut FullCompactProcessorConfig,
     chain: &CompressionChainConfig,
@@ -889,10 +890,11 @@ mod migrate_tests {
             output_tokens: 1000,
             counter: Arc::new(ByteTokenCounter),
         };
-        let config = FullCompactProcessorConfig {
-            // The bounded fallback shrinks the history but the resulting
-            // request still exceeds the window, so it must not be applied.
-            fallback_policy: FallbackPolicy::Bounded {
+        // The bounded fallback shrinks the history but the resulting request
+        // still exceeds the window, so it must not be applied. The knobs are
+        // owned by the chain surface, which overrides the processor config.
+        let chain = CompressionChainConfig {
+            fallback: FallbackPolicy::Bounded {
                 max_summary_chars: 2000,
                 max_message_chars: 250,
             },
@@ -904,8 +906,8 @@ mod migrate_tests {
             &[],
             &budget,
             "",
-            config,
-            &CompressionChainConfig::default(),
+            FullCompactProcessorConfig::default(),
+            &chain,
             None,
         )
         .await
@@ -1043,7 +1045,7 @@ mod migrate_tests {
         assert!(!config.overflow_ladder.enabled);
         assert_eq!(config.overflow_ladder.ratios, before.overflow_ladder.ratios);
         // Defaults agree, but the source of truth is now the chain config.
-        assert_eq!(config.transient_retries, 2);
+        assert_eq!(config.transient_retries, 0);
         assert_eq!(config.retry_base_delay_ms, 1000);
     }
 
@@ -1095,26 +1097,30 @@ mod migrate_tests {
     }
 
     /// A0004 C-01: the B4 rollback knobs are reachable from the chain surface.
-    /// `Legacy`/`Drop`/`reject=false` must survive the mapping into the
-    /// processor config, and an untouched chain must leave P0 defaults alone.
+    /// `Legacy`/`Drop`/`Bounded`/`reject` must survive the mapping into the
+    /// processor config, and an untouched chain keeps the behaviour-off
+    /// defaults (P2: `Legacy` + `reject = false`).
     #[test]
     fn chain_fallback_config_reaches_processor_config() {
         let mut config = FullCompactProcessorConfig::default();
         apply_p0_fallback_config(&mut config, &CompressionChainConfig::default());
+        assert_eq!(config.fallback_policy, FallbackPolicy::Legacy);
+        assert!(!config.reject_fallback_over_budget);
+
+        let bounded = CompressionChainConfig {
+            fallback: FallbackPolicy::Bounded {
+                max_summary_chars: 8192,
+                max_message_chars: 4096,
+            },
+            reject_fallback_over_budget: true,
+            ..Default::default()
+        };
+        apply_p0_fallback_config(&mut config, &bounded);
         assert_eq!(config.fallback_policy, FallbackPolicy::Bounded {
             max_summary_chars: 8192,
             max_message_chars: 4096,
         });
         assert!(config.reject_fallback_over_budget);
-
-        let legacy = CompressionChainConfig {
-            fallback: FallbackPolicy::Legacy,
-            reject_fallback_over_budget: false,
-            ..Default::default()
-        };
-        apply_p0_fallback_config(&mut config, &legacy);
-        assert_eq!(config.fallback_policy, FallbackPolicy::Legacy);
-        assert!(!config.reject_fallback_over_budget);
 
         let drop = CompressionChainConfig {
             fallback: FallbackPolicy::Drop,

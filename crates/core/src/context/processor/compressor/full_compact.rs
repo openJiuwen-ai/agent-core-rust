@@ -225,11 +225,12 @@ fn first_number_field<'a>(text: &'a str, key: &str) -> Option<&'a str> {
 /// How the no-LLM fallback summary is built when the LLM is absent, fails, or
 /// returns empty content.
 ///
-/// * [`FallbackPolicy::Bounded`] — P0 default: skip earlier summaries and cap
-///   both per-message and total text, so a summary can never swallow / amplify
-///   an earlier summary.
-/// * [`FallbackPolicy::Legacy`] — the pre-P0 behaviour (byte-for-byte rollback
-///   switch).
+/// * [`FallbackPolicy::Bounded`] — opt-in: skip earlier summaries and cap both
+///   per-message and total text, so a summary can never swallow / amplify an
+///   earlier summary.
+/// * [`FallbackPolicy::Legacy`] — default: the pre-P0 behaviour (byte-for-byte
+///   rollback). Hosts opt into the other policies through
+///   [`CompressionChainConfig`](crate::react_agent::runtime::compression_chain::CompressionChainConfig).
 /// * [`FallbackPolicy::Drop`] — Python semantics: no fallback, leave the
 ///   original history untouched (opt-in).
 #[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
@@ -256,15 +257,15 @@ fn default_max_message_chars() -> u32 {
 }
 
 fn default_skip_existing_summary() -> bool {
-    true
+    false
 }
 
 fn default_reject_fallback_over_budget() -> bool {
-    true
+    false
 }
 
 fn default_transient_retries() -> u32 {
-    2
+    0
 }
 
 /// C-03: default B3a backoff base. The pre-A0004 50 ms backoff was too short
@@ -311,10 +312,10 @@ impl Default for OverflowLadderConfig {
 
 impl Default for FallbackPolicy {
     fn default() -> Self {
-        FallbackPolicy::Bounded {
-            max_summary_chars: default_max_summary_chars(),
-            max_message_chars: default_max_message_chars(),
-        }
+        // P2: the P0 bounded policy is opt-in; the default is the byte-for-byte
+        // legacy rollback. Hosts enable the new behaviour via
+        // `CompressionChainConfig`.
+        FallbackPolicy::Legacy
     }
 }
 
@@ -444,20 +445,23 @@ pub struct FullCompactProcessorConfig {
     pub session_memory_marker: String,
     pub session_memory_intro: String,
     /// P0 fallback policy (independent of `compression_chain.enabled`).
+    /// Defaults to [`FallbackPolicy::Legacy`].
     #[serde(default)]
     pub fallback_policy: FallbackPolicy,
     /// Skip messages already carrying `metadata.context_summary = true` when
     /// building a bounded fallback summary (P0; forbids summary-of-summary).
+    /// Defaults to `false`; opt in through the host config.
     #[serde(default = "default_skip_existing_summary")]
     pub skip_existing_summary: bool,
     /// Reject applying a fallback summary that still exceeds the context
-    /// window (P0; only the fallback path is tightened).
+    /// window (P0; only the fallback path is tightened). Defaults to `false`.
     #[serde(default = "default_reject_fallback_over_budget")]
     pub reject_fallback_over_budget: bool,
     /// Transient retries for the summary LLM call (B3a; 0 disables).
+    /// Defaults to 0; hosts enable retries explicitly.
     #[serde(default = "default_transient_retries")]
     pub transient_retries: u32,
-    /// Base backoff for retry n: `base * 2^n` ms (50ms, 100ms, ...).
+    /// Base backoff for retry n: `base * 2^n` ms (1s, 2s, ...).
     #[serde(default = "default_retry_base_delay_ms")]
     pub retry_base_delay_ms: u64,
     /// B3b overflow ladder (disabled by default).
@@ -1246,6 +1250,20 @@ impl SummaryInvoker for ModelSummaryInvoker {
 
 /// Conservative transient-error classifier (B3a). Only explicit transient
 /// signals are retried; auth / parameter / context-overflow failures are not.
+///
+/// Classification is structured-first and text-last:
+/// 1. context overflow (never transient, shared with the B3b ladder);
+/// 2. configuration / parameter statuses (never transient);
+/// 3. structured provider params (`retriable`, `http_status`, `transport`);
+/// 4. non-retryable / overflow keyword vetoes on the message text, after
+///    dropping the `; caused by: ...` cause chain;
+/// 5. the generic `ModelCallFailed` status;
+/// 6. the remaining retryable keywords.
+///
+/// The text veto in step 4 stays ahead of the status default so an explicit
+/// `401` / `403` / `400` in the primary message still wins when the provider
+/// supplied no structured annotation; this preserves the pre-refactor
+/// conservative behaviour.
 pub(crate) fn is_transient_summary_error(err: &BaseError) -> bool {
     // C-02: overflow is never a transient error. Classify through the exact
     // same predicate/keyword set as the B3b ladder so "retry B3a" and "shrink
@@ -1264,7 +1282,34 @@ pub(crate) fn is_transient_summary_error(err: &BaseError) -> bool {
         _ => {}
     }
 
-    let message = err.message().to_ascii_lowercase();
+    // Structured provider signals take precedence over message text. The model
+    // clients annotate provider HTTP and transport failures, so classification
+    // does not have to parse provider prose.
+    let params = err.params();
+    if let Some(retriable) = params.get("retriable").and_then(Value::as_bool) {
+        return retriable;
+    }
+    if let Some(status) = params.get("http_status").and_then(Value::as_u64) {
+        if status == 408 || status == 429 || (500..=599).contains(&status) {
+            return true;
+        }
+        // A 400 is terminal unless the provider explicitly says it could not
+        // generate valid tool calls (the provider-side retry case).
+        return status == 400
+            && params.get("provider_reason").and_then(Value::as_str)
+                == Some("tool_generation_failed");
+    }
+    if params.contains_key("transport") {
+        return true;
+    }
+
+    // Text fallback: drop the cause chain before keyword matching so an
+    // embedded `400` from a wrapped source cannot be mistaken for the primary
+    // status.
+    let message = match err.message().find("; caused by:") {
+        Some(index) => err.message()[..index].to_ascii_lowercase(),
+        None => err.message().to_ascii_lowercase(),
+    };
 
     // Explicit non-retryable signals win over the status code. Context-overflow
     // spellings were removed here on purpose: they now live solely in
@@ -1973,9 +2018,10 @@ impl FullCompactProcessor {
     }
 
     /// B3a: call the summary LLM with a small, conservative transient retry
-    /// loop. At most `transient_retries` retries (default 2), backing off
-    /// `retry_base_delay_ms * 2^n` (50ms, 100ms, ...). `remaining_calls` is the
-    /// shared budget across all overflow-ladder levels.
+    /// loop. At most `transient_retries` retries (default 0, i.e. disabled),
+    /// backing off `retry_base_delay_ms * 2^n` (1s, 2s, ...).
+    /// `remaining_calls` is the shared budget across all overflow-ladder
+    /// levels.
     async fn invoke_summary_with_retries(
         &self,
         invoker: &Arc<dyn SummaryInvoker>,
@@ -3396,6 +3442,111 @@ mod tests {
         }
     }
 
+    fn structured_error(
+        status: StatusCode,
+        message: &str,
+        params: &[(&str, Value)],
+    ) -> BaseError {
+        let params = params
+            .iter()
+            .map(|(key, value)| ((*key).to_string(), value.clone()))
+            .collect();
+        crate::common::exception::build_error_with_params(status, message, params)
+    }
+
+    /// Structured provider params win over message text in both directions.
+    #[test]
+    fn transient_classifier_prefers_structured_retriable_flag() {
+        let retriable = structured_error(
+            StatusCode::ModelCallFailed,
+            "401 unauthorized",
+            &[("retriable", serde_json::json!(true))],
+        );
+        assert!(is_transient_summary_error(&retriable));
+
+        let terminal = structured_error(
+            StatusCode::ModelCallFailed,
+            "rate limit exceeded 429",
+            &[("retriable", serde_json::json!(false))],
+        );
+        assert!(!is_transient_summary_error(&terminal));
+    }
+
+    #[test]
+    fn transient_classifier_uses_structured_http_status() {
+        for status in [408u64, 429, 500, 502, 503] {
+            let error = structured_error(
+                StatusCode::ModelCallFailed,
+                "provider request failed",
+                &[("http_status", serde_json::json!(status))],
+            );
+            assert!(
+                is_transient_summary_error(&error),
+                "HTTP {status} should be transient"
+            );
+        }
+        for status in [400u64, 401, 403, 404] {
+            let error = structured_error(
+                StatusCode::ModelCallFailed,
+                "provider request failed",
+                &[("http_status", serde_json::json!(status))],
+            );
+            assert!(
+                !is_transient_summary_error(&error),
+                "HTTP {status} should not be transient"
+            );
+        }
+
+        // 400 is retryable only when the provider could not generate tool calls.
+        let tool_generation = structured_error(
+            StatusCode::ModelCallFailed,
+            "provider request failed",
+            &[
+                ("http_status", serde_json::json!(400)),
+                ("provider_reason", serde_json::json!("tool_generation_failed")),
+            ],
+        );
+        assert!(is_transient_summary_error(&tool_generation));
+
+        let other_reason = structured_error(
+            StatusCode::ModelCallFailed,
+            "provider request failed",
+            &[
+                ("http_status", serde_json::json!(400)),
+                ("provider_reason", serde_json::json!("unsupported_parameter")),
+            ],
+        );
+        assert!(!is_transient_summary_error(&other_reason));
+    }
+
+    #[test]
+    fn transient_classifier_treats_transport_marker_as_retryable() {
+        let error = structured_error(
+            StatusCode::ModelCallFailed,
+            "plain failure",
+            &[("transport", serde_json::json!(true))],
+        );
+        assert!(is_transient_summary_error(&error));
+    }
+
+    /// The `; caused by:` suffix is dropped before keyword matching, so a
+    /// wrapped `400` cannot veto an otherwise retryable primary status.
+    #[test]
+    fn transient_classifier_ignores_cause_chain_suffix() {
+        let error = build_error(
+            StatusCode::ModelCallFailed,
+            "rate limit exceeded 429; caused by: 400 Bad Request",
+        );
+        assert!(is_transient_summary_error(&error));
+
+        // The primary message still governs when it carries the terminal code.
+        let primary = build_error(
+            StatusCode::ModelCallFailed,
+            "400 Bad Request; caused by: connection reset",
+        );
+        assert!(!is_transient_summary_error(&primary));
+    }
+
     #[tokio::test]
     async fn retry_succeeds_after_two_transient_failures_with_three_calls() {
         let fake = FakeInvoker::new(2, StatusCode::ModelCallFailed, "rate limit 429");
@@ -3508,7 +3659,8 @@ mod tests {
         assert!(!config.overflow_ladder.enabled);
         assert_eq!(config.overflow_ladder.ratios, vec![0.85, 0.65, 0.5]);
         assert_eq!(config.overflow_ladder.max_attempts, 3);
-        assert_eq!(config.transient_retries, 2);
+        // P2: retries are off by default.
+        assert_eq!(config.transient_retries, 0);
         // C-03: seconds-level B3a backoff base (was 50 ms).
         assert_eq!(config.retry_base_delay_ms, 1000);
     }
