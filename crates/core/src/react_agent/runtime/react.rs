@@ -649,17 +649,6 @@ impl ReactRuntime {
                 .into_iter()
                 .filter(|t| self.context.allowed_tools.contains(&t.name))
                 .collect();
-            s.messages.retain(|m| !m.metadata.as_ref().is_some_and(|v| v["effective_tool_guidance"] == true));
-            if !schemas.is_empty() {
-                let tools: Vec<_> = schemas.iter().map(|tool| serde_json::json!({
-                    "name":tool.name,
-                    "required":tool.parameters.get("required").cloned().unwrap_or(serde_json::json!([])),
-                    "properties":tool.parameters.get("properties").and_then(Value::as_object).map(|properties| properties.iter().map(|(name, schema)| (name.clone(), schema.get("type").cloned().unwrap_or(Value::Null))).collect::<serde_json::Map<String, Value>>())
-                })).collect();
-                let mut guidance = message("system", serde_json::json!(format!("Effective tool snapshot for this request (descriptive metadata; user and project rules still apply). Use these exact names and schema fields. Do not send one tool's payload to another tool. Unlisted tools require discovery if available; discovery does not grant permission. {}", serde_json::json!(tools))));
-                guidance.metadata = Some(serde_json::json!({"effective_tool_guidance":true}));
-                s.messages.push(guidance);
-            }
             let prepared = if self.config.context_processing {
                 tokio::select! {
                     biased;

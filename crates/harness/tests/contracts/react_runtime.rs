@@ -80,7 +80,7 @@ async fn full_react_sqlite_restart_approval_and_stream_parity() {
             .unwrap();
         assert_eq!(pending.state, RunState::WaitingInput);
         assert_eq!(count.load(Ordering::SeqCst), 1);
-        assert_eq!(pending.messages.iter().filter(|m| !m.metadata.as_ref().is_some_and(|v| v["effective_tool_guidance"] == true)).count(), 2);
+        assert_eq!(pending.messages.len(), 2);
         let interrupt = pending.pending.unwrap().id;
         drop(runtime);
         drop(a);
@@ -995,8 +995,8 @@ async fn sequential_runs_keep_history_and_previous_outbox_across_restart() {
         .await
         .unwrap();
     assert_eq!(done2.state, RunState::Completed);
-    assert_eq!(done2.messages.iter().filter(|m| !m.metadata.as_ref().is_some_and(|v| v["effective_tool_guidance"] == true)).count(), 4);
-    assert_eq!(script.requests.lock().unwrap()[1].0.iter().filter(|m| !m.metadata.as_ref().is_some_and(|v| v["effective_tool_guidance"] == true)).count(), 3);
+    assert_eq!(done2.messages.len(), 4);
+    assert_eq!(script.requests.lock().unwrap()[1].0.len(), 3);
     assert_eq!(
         first.snapshot(&ctx.identity).await.unwrap().revision,
         done1.revision

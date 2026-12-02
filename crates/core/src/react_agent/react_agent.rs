@@ -743,10 +743,6 @@ impl ReActAgent {
                 );
                 config
             });
-            ctx.extra.insert("coding.request_manifest".into(),
-                crate::react_agent::runtime::request_manifest::summarize(model_name,
-                    request_config.as_ref().unwrap_or(llm.request_config()), &messages,
-                    tools.as_deref().unwrap_or_default(), false));
             let result = if budget.is_some() {
                 llm.invoke_with_config(
                     model_name,
@@ -938,10 +934,6 @@ impl ReActAgent {
                 );
                 config
             });
-            ctx.extra.insert("coding.request_manifest".into(),
-                crate::react_agent::runtime::request_manifest::summarize(model_name,
-                    request_config.as_ref().unwrap_or(llm.request_config()), &messages,
-                    tools.as_deref().unwrap_or_default(), true));
             let mut stream = if budget.is_some() {
                 llm.stream_with_config(
                     model_name,
