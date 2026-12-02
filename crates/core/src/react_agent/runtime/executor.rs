@@ -390,6 +390,7 @@ impl DurableToolExecutor {
                     ToolOutcome::Failure {
                         code: code.clone(),
                         retriable: *retriable,
+                        message: None,
                     },
                 );
             }
@@ -397,6 +398,15 @@ impl DurableToolExecutor {
             RecoveryResolution::Abort => {
                 s.in_flight = None;
                 s.state = RunState::Failed;
+                // 与其它失败出口一致：原因写进 `react.output`，宿主只读这一处。
+                // 非 ReAct 运行没有这个位置，跳过即可。
+                if let Some(position) = s.react.as_mut() {
+                    position.output = Some(serde_json::json!({"error":{
+                        "kind":"RecoveryRequired",
+                        "message":format!("recovery aborted for uncertain call {id}"),
+                        "retriable":false
+                    }}));
+                }
             }
         }
         s.recovery_resolutions.push(request);
@@ -694,16 +704,35 @@ impl DurableToolExecutor {
                 }
                 ToolDecision::Allow => {}
             }
-            let tool = self.tools.get(&call.name).ok_or_else(|| {
-                RuntimeError::new(
-                    ErrorKind::NotFound,
-                    "tool is not registered in this executor",
-                )
-            })?;
+            let Some(tool) = self.tools.get(&call.name) else {
+                // 模型可能调到一个当前执行器没有注册的工具：静态提示词会推荐
+                // 运行时未启用的能力（例如未配置搜索服务时的 file_list），
+                // 动态工具也可能在轮间卸载。这是这一条调用的问题，不是整条
+                // run 的——按工具级失败交回模型改道，不让一次调用把 run 判死。
+                log::warn!(
+                    target: "openjiuwen.tool",
+                    "tool call: name={} outcome=unregistered",
+                    call.name
+                );
+                self.finish_call(
+                    &mut s,
+                    id.clone(),
+                    ToolOutcome::Failure {
+                        code: "NotFound".into(),
+                        retriable: false,
+                        message: None,
+                    },
+                );
+                self.save(&mut s, ctx, "tool_finished", Some(id))?;
+                continue;
+            };
             s.state = RunState::Running;
             s.in_flight = Some(id.clone());
             // Commit intent before any side effect. CAS excludes a second worker.
             self.save(&mut s, ctx, "tool_started", Some(id.clone()))?;
+            let started = std::time::Instant::now();
+            let args_bytes = call.arguments.len();
+            let target = tool_target(&call.arguments);
             let deadline = async {
                 match ctx.deadline {
                     Some(d) => tokio::time::sleep_until(d).await,
@@ -716,18 +745,48 @@ impl DurableToolExecutor {
                 _ = deadline => None,
                 result = tool.invoke(ctx, serde_json::from_str(&call.arguments).unwrap()) => Some(result),
             };
+            // 一次工具调用的规模与耗时。模型的一「步」可以是若干个工具调用，
+            // 只有工具层能回答这些步是必需动作还是原地打转（反复读同一文件、
+            // 写完又自检又改）。只记规模，不记参数与结果正文——那里可能有文件
+            // 内容与用户数据。
+            {
+                let (outcome, result_bytes) = match &result {
+                    Some(Ok(v)) => (
+                        "success".to_string(),
+                        serde_json::to_string(v).map_or(0, |s| s.len()),
+                    ),
+                    // 只记 kind 的话，同一个 RecoveryRequired 到底来自哪一处
+                    // 无从分辨；message 是固定文案，不带参数与用户数据。
+                    Some(Err(e)) => (format!("error:{:?}:{}", e.kind, e.message), 0),
+                    None => ("cancelled".to_string(), 0),
+                };
+                log::info!(
+                    target: "openjiuwen.tool",
+                    "tool call: name={} target={target} args_bytes={args_bytes} elapsed_ms={} \
+                     outcome={outcome} result_bytes={result_bytes}",
+                    call.name,
+                    started.elapsed().as_millis()
+                );
+            }
             let outcome = match result {
                 Some(Ok(v)) => ToolOutcome::Success(v),
                 Some(Err(e)) if e.kind == ErrorKind::RecoveryRequired => {
                     // An adapter may have completed a side effect before its receipt failed.
                     // Preserve the intent for host reconciliation; do not finish or replay it.
                     s.state = RunState::RecoveryRequired;
+                    // 与其它失败出口一致：原因写进 `react.output`，宿主只读这一处。
+                    // 不写的话，产品层拼出来的收尾原因永远是空的，用户只能看到
+                    // 状态名，排查时无从下手。
+                    if let Some(position) = s.react.as_mut() {
+                        position.output = Some(serde_json::json!({"error": e}));
+                    }
                     self.save(&mut s, ctx, "recovery_required", Some(id))?;
                     return Ok(s);
                 }
                 Some(Err(e)) => ToolOutcome::Failure {
                     code: format!("{:?}", e.kind),
                     retriable: e.retriable,
+                    message: Some(public_tool_diagnostic(&e.message)),
                 },
                 None => {
                     // Await B's explicit stop/join boundary when installed. Even a
@@ -746,6 +805,7 @@ impl DurableToolExecutor {
                                 ToolOutcome::Failure {
                                     code: "Cancelled".into(),
                                     retriable: true,
+                                    message: None,
                                 },
                             );
                             s.state = RunState::Cancelled;
@@ -770,5 +830,51 @@ impl DurableToolExecutor {
             self.save(&mut s, ctx, "completed", None)?;
         }
         Ok(s)
+    }
+}
+
+// Only bounded public diagnostic text crosses the tool-result boundary. Never
+// serialize RuntimeError wholesale (it may grow private fields in the future).
+fn public_tool_diagnostic(message: &str) -> String {
+    let lower = message.to_ascii_lowercase();
+    if [
+        "authorization",
+        "bearer ",
+        "token",
+        "password",
+        "secret",
+        "api_key",
+        "api-key",
+        "://",
+    ]
+    .iter()
+    .any(|marker| lower.contains(marker))
+    {
+        return "Tool failed; diagnostic withheld because it may contain credentials.".into();
+    }
+    message.chars().take(4096).collect()
+}
+
+#[cfg(test)]
+mod diagnostic_tests {
+    use super::*;
+    #[test]
+    fn public_diagnostics_are_bounded_and_credentials_are_withheld() {
+        assert_eq!(
+            public_tool_diagnostic("file does not exist"),
+            "file does not exist"
+        );
+        for secret in [
+            "Authorization: Basic abc",
+            "password=abc",
+            "https://user:pass@host",
+            "api_key=abc",
+        ] {
+            assert!(!public_tool_diagnostic(secret).contains("abc"));
+        }
+        assert_eq!(
+            public_tool_diagnostic(&"中".repeat(5000)).chars().count(),
+            4096
+        );
     }
 }

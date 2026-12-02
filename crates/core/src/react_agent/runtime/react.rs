@@ -9,6 +9,35 @@ use super::{
 use crate::{react_agent::react_agent::ReActAgent, tools::tool_info::ToolInfo};
 use std::{sync::Mutex, time::Duration};
 
+/// C10 (W6 第 2 单 v2-R1-01 方案 A)：循环层退避公式升级 —— base×2^retry＋jitter，
+/// 封顶 4s → 60s（裁定带 30–60s 的上沿：10 次预算累计 ≈ 4 分钟，恰好架住
+/// W5-3 §3.1 观测的 ~3-4 分钟限流窗口；Retry-After 精确通道在 HTTP 层，
+/// 见 openai_client 重试环）。
+fn model_retry_backoff(retry: u32) -> Duration {
+    let backoff = 250_u64.saturating_mul(1_u64 << retry.min(8)).min(60_000);
+    Duration::from_millis(backoff + jitter_ms())
+}
+
+/// A `select!` branch for the caller-owned run deadline. `None` never fires.
+/// Each select needs its own future, hence a constructor instead of one value.
+fn run_deadline(deadline: Option<tokio::time::Instant>) -> impl std::future::Future<Output = ()> {
+    async move {
+        match deadline {
+            Some(deadline) => tokio::time::sleep_until(deadline).await,
+            None => std::future::pending::<()>().await,
+        }
+    }
+}
+
+/// Additive jitter without a rand dependency: std seeds every `RandomState`
+/// with per-instance randomness, so a fresh hasher's empty-state finish is
+/// effectively random per call.
+fn jitter_ms() -> u64 {
+    use std::collections::hash_map::RandomState;
+    use std::hash::{BuildHasher, Hasher};
+    RandomState::new().build_hasher().finish() % 1000
+}
+
 /// Creates a fresh agent and its run-local callbacks on each start/resume.
 /// Configure providers here; credentials never belong in ExecutionSnapshot.
 pub trait ReactAgentFactory: Send + Sync {
@@ -30,14 +59,42 @@ where
         self(context)
     }
 }
+/// W6 第 3 单 v2-R2-03 A2 / W7 配套标定约束：单次模型调用耐心墙（W3-a 360s，
+/// 对齐 py `ModelClientConfig.timeout` 缺省 360.0）。
+pub const RETRY_ATTEMPT_WALL_SECS: u64 = 360;
+/// 循环层退避封顶（C10 `model_retry_backoff` 上限 60s）。
+pub const RETRY_BACKOFF_CAP_SECS: u64 = 60;
+
 #[derive(Clone)]
 pub struct ReactRuntimeConfig {
     pub streaming: bool,
     pub context_processing: bool,
     pub max_iterations: u32,
+    /// 重试分账（W7 v1-R1-03 / v2-R3-07）——循环层三本账：
+    /// ① `max_model_retries` = catch-all（传输/瞬时类，原共享计数器）；
+    /// ② `max_feedback_retries` = 内容类反馈（截断/空响应/未完成里程碑）；
+    /// ③ `max_repair_retries` = 坏 tool-call 修复。
+    /// py 同构：rail 双独立计数器（`model_anomaly_detection_rail.py:168-169`）、
+    /// 长度续跑独立预算（`agent_support.py:62` `_MAX_LENGTH_CONTINUATIONS`）。
     pub max_model_retries: u32,
+    pub max_feedback_retries: u32,
+    pub max_repair_retries: u32,
     pub lease_ttl: Duration,
     pub budget: RequestBudget,
+    /// W3b ③ (v1-R3-01 b / N01 b): when `true`, the coding-context-state
+    /// message is appended at the tail of the message list and reused in place
+    /// while its content is unchanged. `false` (default) keeps the pre-switch
+    /// head-inserted behavior byte-identical.
+    pub state_message_tail: bool,
+    /// Pluggable compression chain (B0/B1a). Default `enabled = false`, i.e.
+    /// the pre-existing context pipeline is byte-identical.
+    pub compression_chain: CompressionChainConfig,
+    /// A0005 R3：工具结果进入消息时，单个字符串字段的字符上限。
+    ///
+    /// 与 R1 的区别：截断发生在 **JSON 结构内部**（只缩短字符串字段），
+    /// 消息仍是合法 JSON；且只在结果产生时做一次，历史前缀不被改写，
+    /// 因此不破坏 KV 缓存。默认 8192，0 关闭。
+    pub max_tool_field_chars: usize,
 }
 impl ReactRuntimeConfig {
     /// Use a caller-supplied counter for the configured model's complete request.
@@ -61,6 +118,33 @@ impl ReactRuntimeConfig {
         config.budget.counter = counter;
         Ok(config)
     }
+
+    /// 标定上界：Σ(三本账预算次数) × (单次耐心墙 360s + 退避封顶 60s)。
+    /// 保守计法——反馈/修复路径实际不退避，仍按封顶计入。
+    pub fn retry_worst_case_wall_secs(&self) -> u64 {
+        let attempts = u64::from(self.max_model_retries)
+            + u64::from(self.max_feedback_retries)
+            + u64::from(self.max_repair_retries);
+        attempts.saturating_mul(RETRY_ATTEMPT_WALL_SECS + RETRY_BACKOFF_CAP_SECS)
+    }
+
+    /// 标定约束（W6 v2-R2-03 A2）：各账本最坏墙 ≤ run 级死线余量。
+    /// 返回 `Some(说明)` 表示超限；调用方据以告警或拒绝配置。
+    ///
+    /// `run_deadline_margin` 由执行器按真实 run 死线传入（A0004 C-04）。
+    /// 本 crate 不再内置 bench 反解的缺省常量：预算配置不以探针的执行参数
+    /// 为约束。
+    pub fn retry_calibration_violation(&self, run_deadline_margin: Duration) -> Option<String> {
+        let worst = self.retry_worst_case_wall_secs();
+        let margin = run_deadline_margin.as_secs();
+        (worst > margin).then(|| {
+            format!(
+                "retry budgets' worst-case wall {worst}s exceeds run deadline margin {margin}s \
+                 (constraint: Σbudgets × ({RETRY_ATTEMPT_WALL_SECS}s patience + \
+                 {RETRY_BACKOFF_CAP_SECS}s backoff cap) ≤ margin)"
+            )
+        })
+    }
 }
 impl Default for ReactRuntimeConfig {
     fn default() -> Self {
@@ -69,11 +153,16 @@ impl Default for ReactRuntimeConfig {
             context_processing: true,
             max_iterations: 30,
             max_model_retries: 2,
+            max_feedback_retries: 2,
+            max_repair_retries: 2,
+            state_message_tail: false,
+            compression_chain: CompressionChainConfig::default(),
+            max_tool_field_chars: 8192,
             lease_ttl: Duration::from_secs(30),
             budget: RequestBudget {
                 context_tokens: 128000,
                 output_tokens: 4096,
-                counter: Arc::new(super::budget::ByteTokenCounter),
+                counter: Arc::new(super::budget::EstimateTokenCounter),
             },
         }
     }
@@ -86,6 +175,18 @@ struct DurableTextSink {
     events: Option<Arc<dyn EventSink>>,
 }
 impl DurableTextSink {
+    fn observe_http(&self, payload: Value) -> Result<()> {
+        let _lock = self.writes.lock().unwrap();
+        let mut s = self.store.load_run(&self.identity)?.ok_or_else(|| RuntimeError::new(ErrorKind::NotFound, "HTTP observation run absent"))?;
+        let expected = s.revision;
+        s.revision += 1;
+        let event = RuntimeEvent { sequence:s.revision, identity:s.identity.clone(),kind:"provider_http_attempt".into(),call_id:None,
+            payload:serde_json::json!({"timestamp":chrono::Utc::now().timestamp_millis(),"model_attempt":s.compression.get("model_attempt"),"observation":payload}) };
+        s.outbox.push(event.clone());
+        self.store.commit(&s, expected)?;
+        if let Some(sink) = &self.events { sink.emit(&event); }
+        Ok(())
+    }
     fn deliver(&self, text: &str, reset: bool) -> Result<()> {
         if text.is_empty() && !reset {
             return Ok(());
@@ -299,7 +400,9 @@ impl ReactRuntime {
                 kind.into()
             },
             call_id: None,
-            payload: serde_json::json!({"timestamp":now,"context_usage":s.compression.get("context_usage")}),
+            payload: if kind == "model_request_observed" || kind == "model_started" {
+                serde_json::json!({"timestamp":now,"request_manifest":s.compression.get("request_manifest"),"context_usage":s.compression.get("context_usage"),"model_attempt":s.compression.get("model_attempt")})
+            } else { serde_json::json!({"timestamp":now,"context_usage":s.compression.get("context_usage")}) },
         };
         s.outbox.push(event.clone());
         store.commit(s, expected)?;
@@ -387,19 +490,58 @@ impl ReactRuntime {
                 {
                     assistant.tool_calls = Some(s.prepared_calls.clone());
                 }
+                let mut direct_reply = None;
                 for result in &s.completed {
+                    let mut outcome = serde_json::to_value(&result.outcome).unwrap_or(Value::Null);
+                    render_byte_arrays_as_text(&mut outcome);
+                    let outcome =
+                        cap_tool_outcome(&outcome, self.config.max_tool_field_chars);
                     let mut m = message(
                         "tool",
-                        Value::String(serde_json::to_string(&result.outcome).unwrap()),
+                        Value::String(serde_json::to_string(&outcome).unwrap()),
                     );
                     m.tool_call_id = Some(result.call_id.clone());
                     s.messages.push(m);
+                    if direct_reply.is_none() {
+                        direct_reply = result.outcome.final_reply();
+                    }
                 }
                 s.react.as_mut().unwrap().batch_pending = false;
                 s.prepared_calls.clear();
                 s.completed.clear();
                 s.next_call = 0;
                 self.save(store.as_ref(), &mut s, "observations_saved")?;
+                // 工具已经产出用户可见答复（例如 CUA 任务完成）：直接结束，
+                // 不再为“复述结果”支付一轮模型调用。
+                if let Some(reply) = direct_reply {
+                    let mut m = message("assistant", Value::String(reply.clone()));
+                    m.metadata = Some(serde_json::json!({"direct_reply": true}));
+                    s.messages.push(m);
+                    s.react.as_mut().unwrap().output = Some(Value::String(reply));
+                    s.state = RunState::Completed;
+                    self.save(store.as_ref(), &mut s, "completed")?;
+                    if s.state == RunState::Queued {
+                        continue;
+                    }
+                    let accepted_output = s
+                        .react
+                        .as_ref()
+                        .unwrap()
+                        .output
+                        .clone()
+                        .unwrap_or(Value::Null);
+                    if let Err(error) = agent
+                        .durable_invoke_completed(&mut s, &accepted_output)
+                        .await
+                    {
+                        s.state = RunState::Failed;
+                        s.react.as_mut().unwrap().output = Some(serde_json::json!({"error":error}));
+                        self.save(store.as_ref(), &mut s, "completion_hook_failed")?;
+                        return Ok(s);
+                    }
+                    self.save(store.as_ref(), &mut s, "completion_hook_completed")?;
+                    return Ok(s);
+                }
             }
             if self.context.cancel.is_cancelled()
                 || self
@@ -413,6 +555,12 @@ impl ReactRuntime {
             }
             if s.react.as_ref().unwrap().iteration >= self.config.max_iterations {
                 s.state = RunState::Failed;
+                // W1-4a2 (v2-R3-03): the iteration-limit Failed path used to be
+                // the only silent one — write the error payload like the other
+                // Failed exits so snapshots can attribute the stop.
+                s.react.as_mut().unwrap().output = Some(serde_json::json!({"error":{
+                    "kind":"InvalidInput","message":format!("iteration limit {} reached", self.config.max_iterations),"retriable":false
+                }}));
                 self.save(store.as_ref(), &mut s, "iteration_limit")?;
                 return Ok(s);
             }
@@ -441,29 +589,50 @@ impl ReactRuntime {
                         RuntimeError::new(ErrorKind::InvalidInput, "state serialization failed")
                     })?;
             }
-            s.messages.retain(|m| {
-                !m.metadata
-                    .as_ref()
-                    .is_some_and(|v| v.get("coding_context_state") == Some(&Value::Bool(true)))
+            // W3b ③ (v1-R3-01 b / N01 b, pluggable): with the switch off
+            // (default) this is byte-identical to the pre-switch shape — strip
+            // and rebuild the state message at position 0. With the switch on,
+            // the state message lives at the tail of the message list (python
+            // attachment parity) and an unchanged content reuses the persisted
+            // message in place, so the conversation prefix stays stable for
+            // prompt-cache reuse.
+            let state_content = (!s.product_state.is_null()).then(|| {
+                format!(
+                    "Current task state and project rules: {}",
+                    s.product_state
+                )
             });
-            if !s.product_state.is_null() {
-                let mut m = message(
-                    "system",
-                    Value::String(format!(
-                        "Current task state and project rules: {}",
-                        s.product_state
-                    )),
-                );
-                m.metadata = Some(serde_json::json!({"coding_context_state":true}));
-                s.messages.insert(0, m);
+            let mut state_reused = false;
+            s.messages.retain(|m| {
+                let is_state = m
+                    .metadata
+                    .as_ref()
+                    .is_some_and(|v| v.get("coding_context_state") == Some(&Value::Bool(true)));
+                if !is_state {
+                    return true;
+                }
+                if self.config.state_message_tail
+                    && !state_reused
+                    && matches!(&m.content, Value::String(text) if Some(text.as_str()) == state_content.as_deref())
+                {
+                    state_reused = true;
+                    return true;
+                }
+                false
+            });
+            if let Some(content) = state_content {
+                if !state_reused {
+                    let mut m = message("system", Value::String(content));
+                    m.metadata = Some(serde_json::json!({"coding_context_state":true}));
+                    if self.config.state_message_tail {
+                        s.messages.push(m);
+                    } else {
+                        s.messages.insert(0, m);
+                    }
+                }
             }
             self.factory.refresh_model(&self.context, &mut agent)?;
-            let deadline = async {
-                match self.context.deadline {
-                    Some(d) => tokio::time::sleep_until(d).await,
-                    None => std::future::pending::<()>().await,
-                }
-            };
+            let model_deadline = run_deadline(self.context.deadline);
             let schemas: Vec<_> = self
                 .schemas
                 .iter()
@@ -480,6 +649,17 @@ impl ReactRuntime {
                 .into_iter()
                 .filter(|t| self.context.allowed_tools.contains(&t.name))
                 .collect();
+            s.messages.retain(|m| !m.metadata.as_ref().is_some_and(|v| v["effective_tool_guidance"] == true));
+            if !schemas.is_empty() {
+                let tools: Vec<_> = schemas.iter().map(|tool| serde_json::json!({
+                    "name":tool.name,
+                    "required":tool.parameters.get("required").cloned().unwrap_or(serde_json::json!([])),
+                    "properties":tool.parameters.get("properties").and_then(Value::as_object).map(|properties| properties.iter().map(|(name, schema)| (name.clone(), schema.get("type").cloned().unwrap_or(Value::Null))).collect::<serde_json::Map<String, Value>>())
+                })).collect();
+                let mut guidance = message("system", serde_json::json!(format!("Effective tool snapshot for this request (descriptive metadata; user and project rules still apply). Use these exact names and schema fields. Do not send one tool's payload to another tool. Unlisted tools require discovery if available; discovery does not grant permission. {}", serde_json::json!(tools))));
+                guidance.metadata = Some(serde_json::json!({"effective_tool_guidance":true}));
+                s.messages.push(guidance);
+            }
             let prepared = if self.config.context_processing {
                 tokio::select! {
                     biased;
@@ -488,8 +668,20 @@ impl ReactRuntime {
                         self.save(store.as_ref(), &mut s, "cancelled")?;
                         return Ok(s);
                     },
-                    result = agent.durable_prepare_context(&mut s, &schemas, &self.config.budget) => match result {
+                    // C-05: compression (offload/summary/chain) shares the same
+                    // run deadline as the model step instead of running past it.
+                    _ = run_deadline(self.context.deadline) => {
+                        s.state = RunState::Cancelled;
+                        self.save(store.as_ref(), &mut s, "cancelled")?;
+                        return Ok(s);
+                    },
+                    result = agent.durable_prepare_context(&mut s, &schemas, &self.config.budget, &self.config.compression_chain, self.context.deadline) => match result {
                         Ok(prepared) => prepared,
+                        Err(error) if error.kind == ErrorKind::Deadline => {
+                            s.state = RunState::Cancelled;
+                            self.save(store.as_ref(), &mut s, "cancelled")?;
+                            return Ok(s);
+                        }
                         Err(error) => {
                             s.state = if error.kind == ErrorKind::RecoveryRequired { RunState::RecoveryRequired } else { RunState::Failed };
                             s.react.as_mut().unwrap().output = Some(serde_json::json!({"error":error}));
@@ -510,6 +702,11 @@ impl ReactRuntime {
                 "context_window_tokens": self.config.budget.context_tokens,
                 "estimated": true
             });
+            if let Some(compression) = s.compression.as_object_mut() {
+                compression.remove("request_manifest");
+            }
+            let attempt = s.compression["model_attempt"]["sequence"].as_u64().unwrap_or(0) + 1;
+            s.compression["model_attempt"] = serde_json::json!({"sequence":attempt,"scope":"runtime_model_step","status":"attempted","remote_execution":"unknown"});
             s.state = RunState::Running;
             s.react.as_mut().unwrap().model_in_flight = true;
             self.save(store.as_ref(), &mut s, "model_started")?;
@@ -524,19 +721,24 @@ impl ReactRuntime {
                 emitted: Mutex::new((0, 0)),
                 events: self.context.events.clone(),
             };
+            let http_sink = DurableTextSink { store:store.clone(), identity:s.identity.clone(), writes:self.writes.clone(), emitted:Mutex::new((0,0)), events:self.context.events.clone() };
+            let observer: crate::models::http_observation::Observer = Arc::new(move |payload| http_sink.observe_http(payload).map_err(|_| "persistence failed".to_string()));
             let response = tokio::select! {
                 biased;
                 _=self.context.cancel.cancelled()=>None,
-                _=deadline=>None,
-                r=agent.durable_model_step(&mut s,&schemas,self.config.streaming,&self.config.budget,Some(&text_sink))=>Some(r),
+                _=model_deadline=>None,
+                r=crate::models::http_observation::scope(observer, Box::pin(agent.durable_model_step(&mut s,&schemas,self.config.streaming,&self.config.budget,Some(&text_sink))))=>Some(r),
             };
             s.react.as_mut().unwrap().model_in_flight = false;
+            s.compression["model_attempt"]["status"] = serde_json::json!(match &response { None => "cancelled_or_deadline", Some(Err(_)) => "failed", Some(Ok(_)) => "completed" });
+            self.save(store.as_ref(), &mut s, "model_request_observed")?;
             let mut response = match response {
                 None => {
                     s.state = RunState::Cancelled;
                     self.save(store.as_ref(), &mut s, "cancelled")?;
                     return Ok(s);
                 }
+                // 分账账本①（catch-all）：传输/瞬时类可重试错误，独立预算。
                 Some(Err(error))
                     if error.retriable
                         && s.react.as_ref().unwrap().model_retries
@@ -546,7 +748,7 @@ impl ReactRuntime {
                     let retry = s.react.as_ref().unwrap().model_retries;
                     s.state = RunState::Queued;
                     self.save(store.as_ref(), &mut s, "model_retry_queued")?;
-                    let delay = Duration::from_millis(250 * (1_u64 << retry.min(4)));
+                    let delay = model_retry_backoff(retry);
                     tokio::select! { _=self.context.cancel.cancelled()=>(), _=tokio::time::sleep(delay)=>() }
                     continue;
                 }
@@ -582,8 +784,10 @@ impl ReactRuntime {
                 completion_feedback
             };
             if let Some(feedback) = unfinished {
-                if s.react.as_ref().unwrap().model_retries < self.config.max_model_retries {
-                    s.react.as_mut().unwrap().model_retries += 1;
+                // 分账账本②：内容类反馈（截断/空响应/未完成里程碑），
+                // 独立预算——py「内容反馈不占异常预算」。
+                if s.react.as_ref().unwrap().feedback_retries < self.config.max_feedback_retries {
+                    s.react.as_mut().unwrap().feedback_retries += 1;
                     s.messages.push(message("system", Value::String(feedback)));
                     s.state = RunState::Queued;
                     self.save(store.as_ref(), &mut s, "model_retry_queued")?;
@@ -621,8 +825,9 @@ impl ReactRuntime {
                 // Nothing from an invalid batch has executed. Ask the model to
                 // regenerate at this boundary, keeping prior tool results and
                 // excluding malformed assistant/tool messages from the wire.
-                if s.react.as_ref().unwrap().model_retries < self.config.max_model_retries {
-                    s.react.as_mut().unwrap().model_retries += 1;
+                // 分账账本③：坏 tool-call 修复，独立预算——py 一次性 repair 通道。
+                if s.react.as_ref().unwrap().repair_retries < self.config.max_repair_retries {
+                    s.react.as_mut().unwrap().repair_retries += 1;
                     s.messages.push(message("system", Value::String(format!(
                         "Your previous tool-call batch was rejected before execution: {reason}. Regenerate it with unique nonempty ids, tool names, and complete JSON object arguments. Keep each response short; split large file changes into smaller calls to avoid the output token limit. Previously completed tools must not be repeated."
                     ))));
@@ -652,6 +857,15 @@ impl ReactRuntime {
                     }
                 };
                 if let Some(feedback) = feedback {
+                    if s.react.as_ref().unwrap().feedback_retries >= self.config.max_feedback_retries {
+                        s.state = RunState::Failed;
+                        s.react.as_mut().unwrap().output = Some(serde_json::json!({"error":{
+                            "kind":"InvalidInput","message":"completion hook feedback retries exhausted","retriable":false},
+                            "last_feedback":feedback}));
+                        self.save(store.as_ref(), &mut s, "completion_feedback_exhausted")?;
+                        return Ok(s);
+                    }
+                    s.react.as_mut().unwrap().feedback_retries += 1;
                     s.messages.push(message(
                         "system",
                         format!("Completion hook requires further work: {}", feedback).into(),
@@ -677,7 +891,7 @@ impl ReactRuntime {
                 .map(|u| serde_json::json!({"usage":u}));
             s.messages.push(m);
             s.react.as_mut().unwrap().iteration += 1;
-            s.react.as_mut().unwrap().model_retries = 0;
+            s.react.as_mut().unwrap().reset_retry_counters();
             if calls.is_empty() {
                 s.react.as_mut().unwrap().output = Some(response.content);
                 s.state = RunState::Completed;
@@ -1073,5 +1287,254 @@ impl AgentRuntime for ReactRuntime {
             .into_iter()
             .filter(|e| e.sequence > after)
             .collect())
+    }
+}
+
+#[cfg(test)]
+mod retry_backoff_tests {
+    use super::*;
+
+    /// Test-only stand-in for a run deadline margin. The production constant
+    /// was a bench-derived value (W6 3600s) and is gone (A0004 C-04): callers
+    /// that know the real run deadline pass their own margin.
+    const TEST_RUN_DEADLINE_MARGIN_SECS: u64 = 3600;
+
+    /// C10 (W6 第 2 单 v2-R1-01 方案 A)：base×2^retry 攀升、封顶 60s、带抖动。
+    #[test]
+    fn model_retry_backoff_climbs_and_caps() {
+        // retry starts at 1 → 500ms base, plus 0..1000ms jitter.
+        let first = model_retry_backoff(1);
+        assert!(first >= Duration::from_millis(500), "first={first:?}");
+        assert!(first < Duration::from_millis(1500), "first={first:?}");
+
+        let second = model_retry_backoff(2);
+        assert!(second >= Duration::from_millis(1000), "second={second:?}");
+        assert!(second < Duration::from_millis(2000), "second={second:?}");
+
+        // Past the cap: 250<<8 = 64s clamps to 60s (+jitter ≤ 1s).
+        let capped = model_retry_backoff(20);
+        assert!(capped >= Duration::from_millis(60_000), "capped={capped:?}");
+        assert!(capped <= Duration::from_millis(61_000), "capped={capped:?}");
+    }
+
+    /// W7 分账：缺省三本账（2/2/2）最坏墙 2520s，落在 3600s run 死线余量内。
+    #[test]
+    fn default_retry_budgets_fit_run_deadline_margin() {
+        let config = ReactRuntimeConfig::default();
+        assert_eq!(config.retry_worst_case_wall_secs(), 6 * 420);
+        assert_eq!(
+            config.retry_calibration_violation(Duration::from_secs(
+                TEST_RUN_DEADLINE_MARGIN_SECS
+            )),
+            None
+        );
+    }
+
+    /// 标定约束可显形超限配置（W6 v2-R2-03 A2 组合失配）。
+    #[test]
+    fn oversized_retry_bucket_violates_calibration() {
+        let mut config = ReactRuntimeConfig::default();
+        config.max_model_retries = 10;
+        let violation = config
+            .retry_calibration_violation(Duration::from_secs(TEST_RUN_DEADLINE_MARGIN_SECS))
+            .expect("10+2+2 attempts × 420s must exceed 3600s");
+        assert!(violation.contains("exceeds"), "{violation}");
+        assert!(violation.contains("3600"), "{violation}");
+    }
+
+    /// 旧快照无 feedback/repair 字段 → 按 0 兼容（v2-R3-07 观测缺口配套）。
+    #[test]
+    fn legacy_position_defaults_new_retry_counters_to_zero() {
+        let legacy = serde_json::json!({
+            "iteration": 3,
+            "model_in_flight": false,
+            "model_retries": 2,
+            "batch_pending": false,
+            "callback_state": {},
+            "input_requests": {},
+            "queued_inputs": [],
+            "output": null
+        });
+        let position: ReactPosition = serde_json::from_value(legacy).unwrap();
+        assert_eq!(position.model_retries, 2);
+        assert_eq!(position.feedback_retries, 0);
+        assert_eq!(position.repair_retries, 0);
+    }
+
+    /// 整步成功边界统一清零三本账。
+    #[test]
+    fn successful_step_resets_all_retry_counters() {
+        let mut position = ReactPosition {
+            model_retries: 2,
+            feedback_retries: 1,
+            repair_retries: 3,
+            ..Default::default()
+        };
+        position.reset_retry_counters();
+        assert_eq!(
+            (
+                position.model_retries,
+                position.feedback_retries,
+                position.repair_retries
+            ),
+            (0, 0, 0)
+        );
+    }
+}
+
+/// A0005 R3：把工具结果里过长的**字符串字段**截短（head+tail＋标记）。
+///
+/// 只改字符串内容，JSON 结构保持合法；数字/布尔/空值原样保留。
+fn cap_tool_outcome(value: &Value, max_chars: usize) -> Value {
+    if max_chars == 0 {
+        return value.clone();
+    }
+    match value {
+        Value::String(text) => Value::String(cap_text(text, max_chars)),
+        Value::Array(items) => Value::Array(
+            items
+                .iter()
+                .map(|item| cap_tool_outcome(item, max_chars))
+                .collect(),
+        ),
+        Value::Object(map) => Value::Object(
+            map.iter()
+                .map(|(key, item)| (key.clone(), cap_tool_outcome(item, max_chars)))
+                .collect(),
+        ),
+        other => other.clone(),
+    }
+}
+
+fn cap_text(text: &str, max_chars: usize) -> String {
+    let total = text.chars().count();
+    if total <= max_chars {
+        return text.to_string();
+    }
+    let head_chars = max_chars * 3 / 4;
+    let tail_chars = max_chars - head_chars;
+    let head: String = text.chars().take(head_chars).collect();
+    let tail: String = text.chars().skip(total - tail_chars).collect();
+    format!(
+        "{head}\n…[truncated: kept {max_chars} of {total} chars (head+tail); middle omitted]…\n{tail}"
+    )
+}
+
+#[cfg(test)]
+mod tool_field_cap_tests {
+    use super::{cap_text, cap_tool_outcome};
+    use serde_json::json;
+
+    #[test]
+    fn short_strings_untouched_and_structure_kept() {
+        let value = json!({"stdout": "ok", "exit": 0, "ok": true, "nested": ["a", "b"]});
+        assert_eq!(cap_tool_outcome(&value, 64), value);
+    }
+
+    #[test]
+    fn long_field_truncated_but_json_valid() {
+        let value = json!({"stdout": "x".repeat(4000), "stderr": "", "exit": 1});
+        let capped = cap_tool_outcome(&value, 512);
+        let text = capped["stdout"].as_str().unwrap();
+        assert!(text.contains("truncated: kept 512 of 4000"));
+        assert!(text.len() < 800);
+        assert_eq!(capped["exit"], json!(1));
+        assert_eq!(capped["stderr"], json!(""));
+        // Still serializable / parseable.
+        let round: serde_json::Value =
+            serde_json::from_str(&serde_json::to_string(&capped).unwrap()).unwrap();
+        assert_eq!(round["exit"], json!(1));
+    }
+
+    #[test]
+    fn zero_disables_cap() {
+        let value = json!({"stdout": "y".repeat(1000)});
+        assert_eq!(cap_tool_outcome(&value, 0), value);
+    }
+
+    #[test]
+    fn unicode_text_is_char_safe() {
+        let out = cap_text(&"界".repeat(1000), 100);
+        assert!(out.contains("truncated: kept 100 of 1000"));
+    }
+}
+
+/// A0005 R4：把工具结果里的 `stdout`/`stderr` 字节数组还原成文本。
+///
+/// 进程结果以 `[45,45,45,...]`（每个字节一个十进制数）进入 JSON 时，
+/// 同一个字符要占约 4 个字符宽度（数字+逗号），实测占工具消息字符的 67%。
+/// 模型读到的应当是文本，而不是字节码；转换是 lossless（UTF-8 无效字节用
+/// U+FFFD 替代）。只处理 `stdout`/`stderr` 两个键，且要求元素全部是 0..=255
+/// 的整数，避免误伤普通数值数组。
+fn render_byte_arrays_as_text(value: &mut Value) {
+    match value {
+        Value::Object(map) => {
+            for key in ["stdout", "stderr"] {
+                if let Some(Value::Array(items)) = map.get(key) {
+                    let mut bytes = Vec::with_capacity(items.len());
+                    let mut all_bytes = true;
+                    for item in items {
+                        match item.as_u64() {
+                            Some(byte) if byte <= 255 => bytes.push(byte as u8),
+                            _ => {
+                                all_bytes = false;
+                                break;
+                            }
+                        }
+                    }
+                    if all_bytes && !bytes.is_empty() {
+                        map.insert(
+                            key.to_string(),
+                            Value::String(String::from_utf8_lossy(&bytes).into_owned()),
+                        );
+                    }
+                }
+            }
+            for item in map.values_mut() {
+                render_byte_arrays_as_text(item);
+            }
+        }
+        Value::Array(items) => {
+            for item in items.iter_mut() {
+                render_byte_arrays_as_text(item);
+            }
+        }
+        _ => {}
+    }
+}
+
+#[cfg(test)]
+mod tool_byte_array_tests {
+    use super::render_byte_arrays_as_text;
+    use serde_json::json;
+
+    #[test]
+    fn stdout_bytes_become_text() {
+        let mut value = json!({"Success": {"stdout": [104, 105, 10], "stderr": [], "exit": 0}});
+        render_byte_arrays_as_text(&mut value);
+        assert_eq!(value["Success"]["stdout"], json!("hi\n"));
+        assert_eq!(value["Success"]["exit"], json!(0));
+    }
+
+    #[test]
+    fn non_byte_arrays_untouched() {
+        let mut value = json!({"stdout": [1, 999, 3], "numbers": [104, 105]});
+        let before = value.clone();
+        render_byte_arrays_as_text(&mut value);
+        assert_eq!(value, before);
+    }
+
+    #[test]
+    fn nested_byte_arrays_handled() {
+        let mut value = json!({"a": {"b": [{"stdout": [65]}]}});
+        render_byte_arrays_as_text(&mut value);
+        assert_eq!(value["a"]["b"][0]["stdout"], json!("A"));
+    }
+
+    #[test]
+    fn invalid_utf8_is_lossy() {
+        let mut value = json!({"stderr": [255, 254]});
+        render_byte_arrays_as_text(&mut value);
+        assert!(value["stderr"].as_str().unwrap().contains('\u{FFFD}'));
     }
 }
