@@ -6,130 +6,228 @@ package com.openjiuwen.core.common.logging.defaults;
 
 import com.openjiuwen.core.common.logging.LoggerProtocol;
 
+import java.util.Collections;
+import java.util.HashMap;
+import java.util.Locale;
 import java.util.Map;
 import java.util.logging.Level;
 import java.util.logging.Logger;
-import java.util.Locale;
 
 /**
- * Default logger implementation backed by {@link java.util.logging} (JDK only).
- * <p>
- * Mirrors agent-core-java's {@code DefaultLogger} contract: a public constructor
- * {@code (String logType, Map<String, Object> config)} and the {@link LoggerProtocol}
- * surface, so it can be reflectively loaded by {@link com.openjiuwen.core.common.logging.LogManager}
- * when no explicit {@code LoggerFactory} is set.
- * <p>
- * The original is SLF4J/Logback-backed with structured event logging (MDC, JSON
- * events, control-char sanitization). This implementation keeps the dependency
- * surface small (JDK only) while preserving the protocol; records are forwarded
- * to a {@code java.util.logging.Logger} named {@code openjiuwen.<logType>} and
- * propagate to the root handlers (console by default). This is a thin logging
- * utility, not core agent behavior, so it stays in Java (core rule: Rust
- * implements behavior, Java is a thin delegation glue layer).
+ * LoggerProtocol implementation backed only by {@code java.util.logging}.
+ *
+ * <p>Deliberately minimal: no structured events, no filter chain, no SLF4J or
+ * Logback dependency. Messages are handed to a JUL logger whose name is built
+ * from {@link #NAME_PREFIX} and the logger kind, so hosts can intercept all
+ * records by configuring that prefix once.
+ *
+ * <p>The {@code (String, Map)} constructor is referenced directly by
+ * {@link com.openjiuwen.core.common.logging.LogManager}; no reflective lookup
+ * is involved.
  */
 public class DefaultLogger implements LoggerProtocol {
 
-    private final String logType;
-    private Map<String, Object> config;
-    private final Logger jul;
+    /** Prefix for the underlying JUL logger name. */
+    private static final String NAME_PREFIX = "openjiuwen.";
 
+    /** Kind used when the caller passes no type name. */
+    private static final String FALLBACK_NAME = "default";
+
+    /** Level applied when configuration carries no {@code level} entry. */
+    private static final Level FALLBACK_LEVEL = Level.INFO;
+
+    /** Thresholds mapping numeric severities onto JUL levels. */
+    private static final int THRESHOLD_SEVERE = 50;
+    private static final int THRESHOLD_WARNING = 40;
+    private static final int THRESHOLD_INFO = 20;
+
+    /** Backing JUL logger. */
+    private final Logger sink;
+
+    /** Normalized logger kind; never blank. */
+    private final String kind;
+
+    /** Immutable configuration snapshot, replaced wholesale on reconfigure. */
+    private volatile Map<String, Object> settings;
+
+    /**
+     * Creates a logger.
+     *
+     * @param logType logger kind; blank or null falls back to {@code default}
+     * @param config  configuration entries; may be null
+     */
     public DefaultLogger(String logType, Map<String, Object> config) {
-        this.logType = logType != null ? logType : "default";
-        this.config = config != null ? Map.copyOf(config) : Map.of();
-        this.jul = Logger.getLogger("openjiuwen." + this.logType);
-        applyLevel();
+        this.kind = normalizeKind(logType);
+        this.sink = Logger.getLogger(NAME_PREFIX + this.kind);
+        installSettings(config);
     }
 
-    private void applyLevel() {
-        Object lvl = config != null ? config.get("level") : null;
-        this.jul.setLevel(toJulLevel(lvl != null ? String.valueOf(lvl) : "INFO"));
-    }
-
-    private static Level toJulLevel(String name) {
-        if (name == null) {
-            return Level.INFO;
+    /**
+     * Normalizes a logger kind, substituting a fallback for blank input.
+     *
+     * @param logType raw kind
+     * @return non-blank kind
+     */
+    private static String normalizeKind(String logType) {
+        if (logType == null || logType.trim().isEmpty()) {
+            return FALLBACK_NAME;
         }
-        return switch (name.toUpperCase(Locale.ROOT)) {
+        return logType.trim();
+    }
+
+    /**
+     * Produces an immutable copy of the supplied entries.
+     *
+     * @param source entries to copy; null yields an empty map
+     * @return immutable copy
+     */
+    private static Map<String, Object> freeze(Map<String, Object> source) {
+        if (source == null || source.isEmpty()) {
+            return Collections.emptyMap();
+        }
+        return Collections.unmodifiableMap(new HashMap<>(source));
+    }
+
+    /**
+     * Stores a new configuration snapshot and applies the level it implies.
+     *
+     * <p>Single place where {@link #settings} is assigned, so the field and the
+     * backing logger never drift apart.
+     *
+     * @param config configuration entries; may be null
+     */
+    private void installSettings(Map<String, Object> config) {
+        this.settings = freeze(config);
+        this.sink.setLevel(configuredLevel());
+    }
+
+    /**
+     * Resolves the JUL level implied by the current configuration.
+     *
+     * @return level named by the {@code level} entry, or the fallback
+     */
+    private Level configuredLevel() {
+        Object declared = settings.get("level");
+        if (declared == null) {
+            return FALLBACK_LEVEL;
+        }
+        return levelFromText(String.valueOf(declared));
+    }
+
+    /**
+     * Maps a textual level name onto a JUL level.
+     *
+     * @param name level name, case insensitive
+     * @return matching level, or the fallback when unrecognized
+     */
+    private static Level levelFromText(String name) {
+        return switch (name == null ? "" : name.toUpperCase(Locale.ROOT)) {
             case "DEBUG", "FINE" -> Level.FINE;
             case "WARNING", "WARN" -> Level.WARNING;
             case "ERROR", "SEVERE", "CRITICAL" -> Level.SEVERE;
-            default -> Level.INFO;
+            default -> FALLBACK_LEVEL;
         };
     }
 
-    private static Level toJulLevel(int level) {
-        if (level >= 50) {
+    /**
+     * Maps an SLF4J-style numeric severity onto a JUL level.
+     *
+     * @param severity numeric severity
+     * @return matching level
+     */
+    private static Level levelFromNumber(int severity) {
+        if (severity >= THRESHOLD_SEVERE) {
             return Level.SEVERE;
         }
-        if (level >= 40) {
+        if (severity >= THRESHOLD_WARNING) {
             return Level.WARNING;
         }
-        if (level >= 20) {
-            return Level.INFO;
-        }
-        return Level.FINE;
+        return severity >= THRESHOLD_INFO ? Level.INFO : Level.FINE;
     }
 
-    private static String format(String msg, Object[] args) {
+    /**
+     * Substitutes {@code {}} placeholders with argument text, left to right.
+     *
+     * <p>Scanned character by character rather than through a regular
+     * expression: on Android the ICU-backed matcher rejects a lone closing
+     * brace, which previously made every argument-bearing call throw.
+     *
+     * <p>Surplus placeholders are preserved and surplus arguments ignored,
+     * matching the conventional logging behavior.
+     *
+     * @param msg  message template
+     * @param args substitution arguments
+     * @return rendered message, empty when the template is null
+     */
+    private static String render(String msg, Object[] args) {
         if (msg == null) {
             return "";
         }
         if (args == null || args.length == 0) {
             return msg;
         }
-        String formatted = msg;
-        for (Object arg : args) {
-            // Literal substitution of the first "{}" — deliberately not a regex.
-            // The previous `replaceFirst("\\{}", ...)` is legal on a desktop
-            // OpenJDK, where a lone '}' is an ordinary character, but Android's
-            // ICU-backed java.util.regex rejects it ("PatternSyntaxException:
-            // Syntax error in regexp pattern near index 3"), so on-device every
-            // argument-bearing log call threw while an agent was being built.
-            // Same semantics, same one-placeholder-per-argument ordering.
-            int at = formatted.indexOf("{}");
-            if (at < 0) {
+        StringBuilder out = new StringBuilder(msg.length() + args.length * 8);
+        int cursor = 0;
+        int consumed = 0;
+        while (consumed < args.length) {
+            int slot = msg.indexOf("{}", cursor);
+            if (slot < 0) {
                 break;
             }
-            formatted = formatted.substring(0, at)
-                    + String.valueOf(arg)
-                    + formatted.substring(at + 2);
+            out.append(msg, cursor, slot).append(args[consumed]);
+            consumed++;
+            cursor = slot + 2;
         }
-        return formatted;
+        return out.append(msg, cursor, msg.length()).toString();
     }
 
     @Override
     public void log(int level, String msg, Object[] args) {
-        jul.log(toJulLevel(level), format(msg, args));
+        // Render first so the log call itself carries no method invocation.
+        String text = render(msg, args);
+        sink.log(levelFromNumber(level), text);
     }
 
     @Override
     public void critical(String msg, Object[] args) {
-        jul.log(Level.SEVERE, "[CRITICAL] " + format(msg, args));
+        String text = "[CRITICAL] " + render(msg, args);
+        sink.log(Level.SEVERE, text);
     }
 
     @Override
     public void exception(String msg, Throwable t, Object[] args) {
-        jul.log(Level.SEVERE, format(msg, args), t);
+        sink.log(Level.SEVERE, render(msg, args), t);
     }
 
     @Override
     public void setLevel(int level) {
-        jul.setLevel(toJulLevel(level));
+        sink.setLevel(levelFromNumber(level));
     }
 
     @Override
     public Logger logger() {
-        return jul;
+        return sink;
     }
 
+    /**
+     * Returns the configuration currently in force.
+     *
+     * <p>The snapshot is immutable, so it is handed out directly.
+     *
+     * @return immutable entries, never null
+     */
     @Override
     public Map<String, Object> getConfig() {
-        return config;
+        return settings;
     }
 
+    /**
+     * Replaces the configuration and applies it immediately.
+     *
+     * @param newConfig new entries; null clears the configuration
+     */
     @Override
     public void reconfigure(Map<String, Object> newConfig) {
-        this.config = newConfig != null ? Map.copyOf(newConfig) : Map.of();
-        applyLevel();
+        installSettings(newConfig);
     }
 }

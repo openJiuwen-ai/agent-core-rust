@@ -402,6 +402,17 @@ public final class Runner {
             return new WorkflowSessionApi(null,
                     sessionId.isBlank() ? null : sessionId, null);
         }
+        return deriveWorkflowSession(session);
+    }
+
+    /**
+     * 把已有的会话对象转换成工作流会话：agent 会话派生工作流会话，其余支持的类型直接复用。
+     *
+     * @param session 非 null 的会话对象
+     * @return 工作流 shell 可用的会话对象
+     * @throws IllegalArgumentException 会话类型不受支持时抛出
+     */
+    private static Object deriveWorkflowSession(Object session) {
         if (session instanceof AgentSessionApi agentSessionApi) {
             return agentSessionApi.createWorkflowSession();
         }
@@ -713,37 +724,64 @@ public final class Runner {
         if (resultJson == null || resultJson.isEmpty()) {
             return Collections.<Object>emptyList().iterator();
         }
-        Object parsed;
+        Object parsed = parseJsonOrThrow(resultJson, "runAgentStreaming");
+        List<Object> chunks = Collections.emptyList();
+        if (parsed instanceof Map<?, ?> rawMap) {
+            throwIfStreamingError((Map<String, Object>) rawMap);
+        } else if (parsed instanceof List<?> list) {
+            chunks = toChunkList(list);
+        }
+        return chunks.iterator();
+    }
+
+    /**
+     * 解析 JSON 文本，解析失败时按统一格式抛出异常。
+     *
+     * @param resultJson 原始 JSON 文本
+     * @param opName     操作名，用于异常消息
+     * @return 解析得到的对象
+     */
+    private static Object parseJsonOrThrow(String resultJson, String opName) {
         try {
-            parsed = MAPPER.readValue(resultJson, Object.class);
+            return MAPPER.readValue(resultJson, Object.class);
         } catch (JsonProcessingException e) {
             throw com.openjiuwen.core.common.exception.ErrorHelper.buildError(com.openjiuwen.core.common.exception.StatusCode.COMMON_JSON_EXECUTION_PROCESS_ERROR,
-                    "Failed to parse Runner.runAgentStreaming result: " + e.getMessage(), null, e, java.util.Map.of());
+                    "Failed to parse Runner." + opName + " result: " + e.getMessage(), null, e, java.util.Map.of());
         }
-        if (parsed instanceof Map<?, ?> rawMap) {
-            Map<String, Object> map = (Map<String, Object>) rawMap;
-            Object errMsg = map.get("error");
-            if (errMsg == null) {
-                errMsg = map.get("message");
-            }
-            if (errMsg == null && map.containsKey("code")) {
-                errMsg = "code=" + map.get("code");
-            }
-            if (errMsg != null || "error".equals(map.get("result_type"))) {
-                throw com.openjiuwen.core.common.exception.ErrorHelper.buildError(com.openjiuwen.core.common.exception.StatusCode.ERROR,
-                        "Runner.runAgentStreaming failed: " + errMsg, null, null, java.util.Map.of());
-            }
-            return Collections.<Object>emptyList().iterator();
+    }
+
+    /**
+     * 流式结果对象中携带错误信息时抛出运行时异常。
+     *
+     * @param map 已解析的响应 Map
+     */
+    private static void throwIfStreamingError(Map<String, Object> map) {
+        Object errMsg = map.get("error");
+        if (errMsg == null) {
+            errMsg = map.get("message");
         }
-        if (parsed instanceof List<?> list) {
-            List<Object> chunks = new ArrayList<>();
-            for (Object item : list) {
-                if (item != null) {
-                    chunks.add(item);
-                }
-            }
-            return chunks.iterator();
+        if (errMsg == null && map.containsKey("code")) {
+            errMsg = "code=" + map.get("code");
         }
-        return Collections.<Object>emptyList().iterator();
+        if (errMsg != null || "error".equals(map.get("result_type"))) {
+            throw com.openjiuwen.core.common.exception.ErrorHelper.buildError(com.openjiuwen.core.common.exception.StatusCode.ERROR,
+                    "Runner.runAgentStreaming failed: " + errMsg, null, null, java.util.Map.of());
+        }
+    }
+
+    /**
+     * 收集流式结果数组中的非空分片。
+     *
+     * @param list 解析得到的 JSON 数组
+     * @return 分片列表，顺序与响应一致
+     */
+    private static List<Object> toChunkList(List<?> list) {
+        List<Object> chunks = new ArrayList<>();
+        for (Object item : list) {
+            if (item != null) {
+                chunks.add(item);
+            }
+        }
+        return chunks;
     }
 }

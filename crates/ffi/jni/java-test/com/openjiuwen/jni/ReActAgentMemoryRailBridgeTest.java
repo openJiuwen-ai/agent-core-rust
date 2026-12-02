@@ -24,6 +24,7 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
+import java.util.Collections;
 import java.util.List;
 import java.util.Map;
 import java.util.stream.Stream;
@@ -66,7 +67,7 @@ class ReActAgentMemoryRailBridgeTest {
                     + missingNative.getMessage());
             return;
         }
-        List<String> requestBodies = new ArrayList<>();
+        List<String> requestBodies = Collections.synchronizedList(new ArrayList<>());
         HttpServer server = startBridgeMockModel(requestBodies);
         ReActAgent agent = null;
         Object memory = null;
@@ -159,7 +160,7 @@ class ReActAgentMemoryRailBridgeTest {
                     + missingNative.getMessage());
             return;
         }
-        List<String> requestBodies = new ArrayList<>();
+        List<String> requestBodies = Collections.synchronizedList(new ArrayList<>());
         HttpServer server = startVariableAwareMockModel(requestBodies);
         ReActAgent agent = null;
         Object memory = null;
@@ -249,9 +250,8 @@ class ReActAgentMemoryRailBridgeTest {
         server.createContext("/chat/completions", exchange -> {
             String requestBody = new String(exchange.getRequestBody().readAllBytes(),
                     StandardCharsets.UTF_8);
-            synchronized (requestBodies) {
-                requestBodies.add(requestBody);
-            }
+            // requestBodies 由调用方传入线程安全列表，避免用方法参数当锁对象。
+            requestBodies.add(requestBody);
             String content;
             if (requestBody.contains("has_key_information")) {
                 content = requestBody.contains("ReActHome-bridge-vars")
@@ -287,9 +287,8 @@ class ReActAgentMemoryRailBridgeTest {
         server.createContext("/chat/completions", exchange -> {
             String requestBody = new String(exchange.getRequestBody().readAllBytes(),
                     StandardCharsets.UTF_8);
-            synchronized (requestBodies) {
-                requestBodies.add(requestBody);
-            }
+            // requestBodies 由调用方传入线程安全列表，避免用方法参数当锁对象。
+            requestBodies.add(requestBody);
             String content = requestBody.contains("has_key_information")
                     ? "{\"has_key_information\": false, \"variables\": [], \"summary\": \"\"}"
                     : "done";
@@ -359,10 +358,7 @@ class ReActAgentMemoryRailBridgeTest {
     }
 
     /** 从 ReActAgent 取原生实例 ID（waitForMemory 按实例标识等待）。 */
-    private static String instanceIdOf(ReActAgent agent) throws Exception {
-        var field = ReActAgent.class.getDeclaredField("jniAgent");
-        field.setAccessible(true);
-        Object jniAgent = field.get(agent);
-        return (String) jniAgent.getClass().getMethod("getInstanceId").invoke(jniAgent);
+    private static String instanceIdOf(ReActAgent agent) {
+        return agent.nativeHandle().getInstanceId();
     }
 }

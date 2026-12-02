@@ -1,8 +1,7 @@
-package com.openjiuwen.core.singleagent;
+package com.openjiuwen.core.memory;
 
 import com.openjiuwen.core.foundation.llm.schema.ModelClientConfig;
 import com.openjiuwen.core.foundation.llm.schema.ModelRequestConfig;
-import com.openjiuwen.core.memory.LongTermMemory;
 import com.openjiuwen.core.singleagent.rail.ReActAgentMemoryRail;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
@@ -160,9 +159,7 @@ class LongTermMemoryApiTest {
     @Test
     void closed_state_takes_precedence_over_parameter_validation() throws Exception {
         LongTermMemory memory = unbackedMemory();
-        var closed = LongTermMemory.class.getDeclaredField("closed");
-        closed.setAccessible(true);
-        closed.setBoolean(memory, true);
+        memory.closed = true;
         assertThrows(IllegalStateException.class,
                 () -> memory.searchUserMemory("query", "user", "scope", 0, Double.NaN));
         assertThrows(IllegalStateException.class,
@@ -263,9 +260,7 @@ class LongTermMemoryApiTest {
 
     /** 构造不关联原生资源的测试对象，只验证 Java 在跨 JNI 边界之前的错误处理。 */
     private static LongTermMemory unbackedMemory() throws Exception {
-        var constructor = LongTermMemory.class.getDeclaredConstructor(String.class);
-        constructor.setAccessible(true);
-        return constructor.newInstance("java-validation-only");
+        return new LongTermMemory("java-validation-only");
     }
 
     private static void assertRedacted(org.junit.jupiter.api.function.Executable action) {

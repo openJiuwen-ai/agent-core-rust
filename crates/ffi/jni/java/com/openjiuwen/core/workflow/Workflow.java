@@ -30,66 +30,22 @@ import java.util.Map;
 import java.util.function.Function;
 
 /**
- * The workflow facade: build a workflow call by call, then run it.
+ * 工作流门面：先逐个声明组件与连线，再运行。
  *
- * <p><b>The engine is Rust.</b> Every construction call is delegated through
- * {@code com.openjiuwen.jni.JniWorkflow} to {@code openjiuwen-core}, which owns
- * the graph, the scheduler and the run; this class holds the resulting handle
- * and adapts Java objects to the JSON-in / JSON-out callbacks the bridge calls
- * (core rule: Rust implements behavior, Java only delegates).
+ * <p><b>执行引擎由 Rust 实现。</b>所有构建与运行调用都经
+ * {@code com.openjiuwen.jni.JniWorkflow} 转交给 {@code openjiuwen-core}，
+ * 由它持有图结构、调度器与运行状态；本类只保存返回的句柄，并把 Java 对象
+ * 适配成桥接层所需的 JSON 进出回调（分工原则：行为在 Rust，Java 只做转接）。
  *
- * <p>That is also why this class is a facade over the bridge and not over a
- * Java {@code BaseWorkflow}: the Java reference implementation owns a
- * {@code PregelGraph} / {@code StreamGraph} / {@code ActorManager}, none of which
- * exist here. The signatures below mirror the reference surface
- * ({@code setStartComp} / {@code addWorkflowComp} / {@code setEndComp} /
- * {@code addConnection} / {@code addStreamConnection} /
- * {@code addConditionalConnection} / {@code invoke} / {@code stream} /
- * {@code draw}) but the behaviour is the Rust engine's.
- *
- * <h2>Which session does a component see?</h2>
- *
- * {@code invoke} / {@code stream} take a session the reference would wrap into a
- * {@code WorkflowSessionApi}; the shell does the same and hands that view to
- * every component callback of the run. Only the session <em>id</em> crosses the
- * JNI boundary (the engine keys its run on it), so the view's state, stream and
- * interaction surfaces are documentedly unwired: {@link WorkflowSessionApi}
- * carries no such methods to begin with, and a component that needs them needs
- * the Java engine this shell does not carry.
- *
- * <h2>Divergences from the Java reference (documented)</h2>
- *
- * <ol>
- *   <li>Components are JSON in / JSON out. A component is anything that is a
- *       {@link ComponentComposable} or a {@code Function<Object,Object>}; its
- *       inputs are the engine's projected inputs (a Map / List / scalar) and its
- *       return value is serialized as JSON. There is no Java graph engine to
- *       adapt an arbitrary object against, so an object of any other shape is
- *       rejected at registration ({@code WORKFLOW_COMPONENT_ABILITY_INVALID}).</li>
- *   <li>A component's return value is always serialized as JSON, so returning a
- *       bare {@code String} yields a JSON <em>string</em>; return a Map / List /
- *       {@code JsonNode} for a structured node output.</li>
- *   <li>{@code stream} is eager: the engine run completes inside the call and the
- *       chunks are then iterated, rather than being produced incrementally.</li>
- *   <li>{@code invoke}'s {@code isSub} and {@code skipInputsValidate} flags have
- *       no counterpart in the bridge: {@code isSub=true} raises (sub-workflow
- *       execution needs the Java engine) and {@code skipInputsValidate} is inert
- *       because the shell performs no input validation of its own.</li>
- *   <li>{@code draw} is Mermaid-only; {@code drawBytes} (png / svg) is not
- *       offered. The diagram is empty when the engine is not built with
- *       {@code WORKFLOW_DRAWABLE}.</li>
- *   <li>One instance runs one workflow at a time: a run is serialized on this
- *       object's monitor.</li>
- * </ol>
- *
- * <p>Close the workflow to drop its engine handle; the handle is a
- * process-global resource (see {@code JniWorkflow}).
+ * <p>因此本类是桥接层的门面，而不是 Java {@code BaseWorkflow} 的门面：
+ * Java 参考实现自带 {@code PregelGraph} / {@code StreamGraph} 等图模型，
+ * 而这里的图完全由引擎侧持有。
  */
 public class Workflow implements AutoCloseable {
 
     private static final ObjectMapper MAPPER = new ObjectMapper();
 
-    /** The card crosses the bridge with snake_case keys ({@code input_params}). */
+    /** 卡片以 snake_case 键跨桥传输（{@code input_params}). */
     private static final ObjectMapper CARD_MAPPER = new ObjectMapper()
             .setPropertyNamingStrategy(PropertyNamingStrategies.SNAKE_CASE);
 
@@ -104,14 +60,14 @@ public class Workflow implements AutoCloseable {
     private volatile ModelContext currentContext;
 
     /**
-     * Create a workflow with a generated card.
+     * 创建使用自动生成卡片的工作流。
      */
     public Workflow() {
         this(null);
     }
 
     /**
-     * Create a workflow.
+     * 创建工作流。
      *
      * @param card the workflow card; null asks for a generated one
      */
@@ -134,7 +90,7 @@ public class Workflow implements AutoCloseable {
     }
 
     /**
-     * The workflow card this facade was built with.
+     * 本次构建所用的工作流卡片。
      */
     public WorkflowCard getCard() {
         return card;
@@ -145,9 +101,9 @@ public class Workflow implements AutoCloseable {
     // =========================================================================
 
     /**
-     * Register the start component.
+     * 注册起始组件。
      *
-     * @param startCompId  the component id
+     * @param startCompId  组件 ID
      * @param component    a {@link ComponentComposable} or a
      *                     {@code Function<Object,Object>}
      * @param inputsSchema the start node's inputs schema (a Map, a POJO, or a
@@ -159,12 +115,12 @@ public class Workflow implements AutoCloseable {
     }
 
     /**
-     * Register the start component.
+     * 注册起始组件。
      *
-     * @param startCompId   the component id
-     * @param component     the node body
-     * @param inputsSchema  the inputs schema (or null)
-     * @param outputsSchema the outputs schema (or null)
+     * @param startCompId   组件 ID
+     * @param component     节点实现
+     * @param inputsSchema  输入 schema，可为 null
+     * @param outputsSchema 输出 schema，可为 null
      * @return this
      */
     public Workflow setStartComp(String startCompId, Object component, Object inputsSchema,
@@ -177,11 +133,11 @@ public class Workflow implements AutoCloseable {
     }
 
     /**
-     * Register an ordinary component (the {@code INVOKE} ability).
+     * 注册普通组件（默认使用 {@code INVOKE} 能力）。
      *
-     * @param compId        the component id
-     * @param component     the node body
-     * @param inputsSchema  the inputs schema (or null)
+     * @param compId        组件 ID
+     * @param component     节点实现
+     * @param inputsSchema  输入 schema，可为 null
      * @return this
      */
     public Workflow addWorkflowComp(String compId, Object component, Object inputsSchema) {
@@ -189,12 +145,12 @@ public class Workflow implements AutoCloseable {
     }
 
     /**
-     * Register an ordinary component (the {@code INVOKE} ability).
+     * 注册普通组件（默认使用 {@code INVOKE} 能力）。
      *
-     * @param compId         the component id
-     * @param component      the node body
-     * @param inputsSchema   the inputs schema (or null)
-     * @param outputsSchema  the outputs schema (or null)
+     * @param compId         组件 ID
+     * @param component      节点实现
+     * @param inputsSchema   输入 schema，可为 null
+     * @param outputsSchema  输出 schema，可为 null
      * @return this
      */
     public Workflow addWorkflowComp(String compId, Object component, Object inputsSchema,
@@ -203,14 +159,14 @@ public class Workflow implements AutoCloseable {
     }
 
     /**
-     * Register an ordinary component, declaring every registration arg.
+     * 注册普通组件，并完整声明所有注册参数。
      *
-     * @param compId              the component id
-     * @param component           the node body
-     * @param waitForAll          whether the node waits for all of its inputs; null
+     * @param compId              组件 ID
+     * @param component           节点实现
+     * @param waitForAll          是否等待全部输入就绪；null 表示沿用引擎默认值
      *                            leaves the engine default
-     * @param inputsSchema        the inputs schema (or null)
-     * @param outputsSchema       the outputs schema (or null)
+     * @param inputsSchema        输入 schema，可为 null
+     * @param outputsSchema       输出 schema，可为 null
      * @param streamInputsSchema  the streaming inputs schema (or null)
      * @param streamOutputsSchema the streaming outputs schema (or null)
      * @param compAbility         the abilities to register; null or empty means
@@ -256,11 +212,11 @@ public class Workflow implements AutoCloseable {
     }
 
     /**
-     * Register the end component (the {@code INVOKE} ability).
+     * 注册结束组件（默认使用 {@code INVOKE} 能力）。
      *
-     * @param endCompId     the component id
-     * @param component     the node body
-     * @param inputsSchema  the inputs schema (or null)
+     * @param endCompId     组件 ID
+     * @param component     节点实现
+     * @param inputsSchema  输入 schema，可为 null
      * @return this
      */
     public Workflow setEndComp(String endCompId, Object component, Object inputsSchema) {
@@ -268,12 +224,12 @@ public class Workflow implements AutoCloseable {
     }
 
     /**
-     * Register the end component (the {@code INVOKE} ability).
+     * 注册结束组件（默认使用 {@code INVOKE} 能力）。
      *
-     * @param endCompId      the component id
-     * @param component      the node body
-     * @param inputsSchema   the inputs schema (or null)
-     * @param outputsSchema  the outputs schema (or null)
+     * @param endCompId      组件 ID
+     * @param component      节点实现
+     * @param inputsSchema   输入 schema，可为 null
+     * @param outputsSchema  输出 schema，可为 null
      * @return this
      */
     public Workflow setEndComp(String endCompId, Object component, Object inputsSchema,
@@ -282,12 +238,12 @@ public class Workflow implements AutoCloseable {
     }
 
     /**
-     * Register the end component, declaring every registration arg.
+     * 注册结束组件，并完整声明所有注册参数。
      *
-     * @param endCompId           the component id
-     * @param component           the node body
-     * @param inputsSchema        the inputs schema (or null)
-     * @param outputsSchema       the outputs schema (or null)
+     * @param endCompId           组件 ID
+     * @param component           节点实现
+     * @param inputsSchema        输入 schema，可为 null
+     * @param outputsSchema       输出 schema，可为 null
      * @param streamInputsSchema  the streaming inputs schema (or null)
      * @param streamOutputsSchema the streaming outputs schema (or null)
      * @param responseMode        {@code "streaming"} makes the end node answer
@@ -325,10 +281,10 @@ public class Workflow implements AutoCloseable {
     }
 
     /**
-     * Add a data edge.
+     * 添加一条数据连线。
      *
-     * @param srcCompId    the source component id, or a list of source ids
-     * @param targetCompId the target component id
+     * @param srcCompId    源组件 ID, or a list of source ids
+     * @param targetCompId 目标组件 ID
      * @return this
      */
     public Workflow addConnection(Object srcCompId, String targetCompId) {
@@ -337,10 +293,10 @@ public class Workflow implements AutoCloseable {
     }
 
     /**
-     * Add a streaming data edge (the graph still gets a normal edge).
+     * 添加一条流式数据连线（图结构中仍按普通连线登记）。
      *
-     * @param srcCompId    the source component id
-     * @param targetCompId the target component id
+     * @param srcCompId    源组件 ID
+     * @param targetCompId 目标组件 ID
      * @return this
      */
     public Workflow addStreamConnection(String srcCompId, String targetCompId) {
@@ -349,9 +305,9 @@ public class Workflow implements AutoCloseable {
     }
 
     /**
-     * Add a conditional edge.
+     * 添加一条条件连线。
      *
-     * @param srcCompId the source component id
+     * @param srcCompId 源组件 ID
      * @param router    a {@link Router} / {@link BranchRouter}, any
      *                  {@code Function<Object,Object>}, or a lambda: it is handed
      *                  the source node's output and answers one target comp id, a
@@ -365,10 +321,10 @@ public class Workflow implements AutoCloseable {
     }
 
     /**
-     * Add a conditional edge (the lambda overload, {@code @FunctionalInterface}
+     * 添加一条条件连线（lambda 重载，{@code @FunctionalInterface}
      * friendly).
      *
-     * @param srcCompId the source component id
+     * @param srcCompId 源组件 ID
      * @param router    the routing function
      * @return this
      */
@@ -381,42 +337,42 @@ public class Workflow implements AutoCloseable {
     // =========================================================================
 
     /**
-     * Run the workflow to completion.
+     * 运行工作流直至结束。
      *
-     * @param inputs  the workflow inputs: a Map / POJO, or a String holding JSON
-     * @param session the session: null, a session id, a {@link Session} /
+     * @param inputs  工作流输入: a Map / POJO, or a String holding JSON
+     * @param session 会话: null, a session id, a {@link Session} /
      *                {@link BaseSession}, or a {@link WorkflowSessionApi}
-     * @param context the model context handed to this run's components (may be null)
-     * @return the run's output
+     * @param context 模型上下文 handed to this run's components (may be null)
+     * @return 运行结果
      */
     public WorkflowOutput invoke(Object inputs, Object session, ModelContext context) {
         return invoke(inputs, session, context, false);
     }
 
     /**
-     * Run the workflow to completion.
+     * 运行工作流直至结束。
      *
-     * @param inputs  the workflow inputs
-     * @param session the session
-     * @param context the model context
-     * @param isSub   must be false: sub-workflow execution needs the Java engine
-     * @return the run's output
+     * @param inputs  工作流输入
+     * @param session 会话
+     * @param context 模型上下文
+     * @param isSub   必须为 false；子工作流执行依赖 Java 引擎
+     * @return 运行结果
      */
     public WorkflowOutput invoke(Object inputs, Object session, ModelContext context, boolean isSub) {
         return invoke(inputs, session, context, isSub, false);
     }
 
     /**
-     * Run the workflow to completion.
+     * 运行工作流直至结束。
      *
-     * @param inputs            the workflow inputs
-     * @param session           the session
-     * @param context           the model context
-     * @param isSub             must be false: sub-workflow execution needs the
-     *                          Java engine
+     * @param inputs            工作流输入
+     * @param session           会话
+     * @param context           模型上下文
+     * @param isSub             必须为 false；子工作流执行依赖
+     *                          Java 图引擎
      * @param skipInputsValidate inert: the shell validates no inputs of its own
      *                          (the engine does)
-     * @return the run's output
+     * @return 运行结果
      */
     public WorkflowOutput invoke(Object inputs, Object session, ModelContext context, boolean isSub,
                                  boolean skipInputsValidate) {
@@ -438,26 +394,26 @@ public class Workflow implements AutoCloseable {
     }
 
     /**
-     * Run the workflow and collect its chunks (output mode).
+     * 运行工作流并收集输出分片（仅 OUTPUT 模式）。
      *
-     * @param inputs  the workflow inputs
-     * @param session the session
-     * @param context the model context
-     * @return the run's chunks, in emission order
+     * @param inputs  工作流输入
+     * @param session 会话
+     * @param context 模型上下文
+     * @return 按产出顺序返回的分片
      */
     public Iterator<WorkflowChunk> stream(Object inputs, Object session, ModelContext context) {
         return stream(inputs, session, context, List.of(StreamMode.OUTPUT));
     }
 
     /**
-     * Run the workflow and collect its chunks.
+     * 运行工作流并收集输出分片。
      *
-     * @param inputs      the workflow inputs
-     * @param session     the session
-     * @param context     the model context
-     * @param streamModes the stream modes to collect; null or empty means the
+     * @param inputs      工作流输入
+     * @param session     会话
+     * @param context     模型上下文
+     * @param streamModes 要收集的流模式；null 或空表示使用引擎默认值
      *                    engine default
-     * @return the run's chunks, in emission order
+     * @return 按产出顺序返回的分片
      */
     public Iterator<WorkflowChunk> stream(Object inputs, Object session, ModelContext context,
                                           List<StreamMode> streamModes) {
@@ -485,16 +441,16 @@ public class Workflow implements AutoCloseable {
     }
 
     /**
-     * Run the workflow and collect its chunks.
+     * 运行工作流并收集输出分片。
      *
-     * @param inputs            the workflow inputs
-     * @param session           the session
-     * @param context           the model context
+     * @param inputs            工作流输入
+     * @param session           会话
+     * @param context           模型上下文
      * @param streamModes       the stream modes to collect
      * @param isSub             must be false: sub-workflow streaming needs the
-     *                          Java engine
+     *                          Java 图引擎
      * @param skipInputsValidate inert
-     * @return the run's chunks, in emission order
+     * @return 按产出顺序返回的分片
      */
     public Iterator<WorkflowChunk> stream(Object inputs, Object session, ModelContext context,
                                           List<StreamMode> streamModes, boolean isSub,
@@ -511,9 +467,9 @@ public class Workflow implements AutoCloseable {
     // =========================================================================
 
     /**
-     * Render the workflow structure as Mermaid source.
+     * 把工作流结构渲染为 Mermaid 文本。
      *
-     * @return the Mermaid script, or an empty string when the engine is not
+     * @return Mermaid 文本, or an empty string when the engine is not
      *         built with {@code WORKFLOW_DRAWABLE}
      */
     public String draw() {
@@ -521,37 +477,37 @@ public class Workflow implements AutoCloseable {
     }
 
     /**
-     * Render the workflow structure as Mermaid source.
+     * 把工作流结构渲染为 Mermaid 文本。
      *
-     * @param title the diagram title (empty for the default)
-     * @return the Mermaid script
+     * @param title 图表标题 (empty for the default)
+     * @return Mermaid 文本
      */
     public String draw(String title) {
         return draw(title, "mermaid", false, false);
     }
 
     /**
-     * Render the workflow structure as Mermaid source.
+     * 把工作流结构渲染为 Mermaid 文本。
      *
-     * @param title          the diagram title
-     * @param outputFormat   {@code "mermaid"} (the only supported format)
-     * @param expandSubgraph {@code true} / {@code false}, or an integer level
-     * @return the Mermaid script
+     * @param title          图表标题
+     * @param outputFormat   "mermaid"（唯一支持的格式）
+     * @param expandSubgraph true/false 或整数层级
+     * @return Mermaid 文本
      */
     public String draw(Object title, String outputFormat, Object expandSubgraph) {
         return draw(title, outputFormat, expandSubgraph, false);
     }
 
     /**
-     * Render the workflow structure as Mermaid source.
+     * 把工作流结构渲染为 Mermaid 文本。
      *
-     * @param title           the diagram title
-     * @param outputFormat    {@code "mermaid"} (the only supported format); the
+     * @param title           图表标题
+     * @param outputFormat    "mermaid"（唯一支持的格式）; the
      *                        reference's png / svg are not offered
-     * @param expandSubgraph  {@code true} / {@code false}, or an integer level
+     * @param expandSubgraph  true/false 或整数层级
      * @param enableAnimation accepted for signature compatibility; the renderer
      *                        has no animation, so it is ignored
-     * @return the Mermaid script
+     * @return Mermaid 文本
      */
     public String draw(Object title, String outputFormat, Object expandSubgraph,
                        Object enableAnimation) {
@@ -580,7 +536,7 @@ public class Workflow implements AutoCloseable {
     // =========================================================================
 
     /**
-     * Drop the engine handle (idempotent). Every later call on this instance is
+     * 释放引擎句柄（幂等）。调用后本实例的其余方法均不可再用；
      * answered as an unknown handle.
      */
     @Override
@@ -598,17 +554,20 @@ public class Workflow implements AutoCloseable {
     // =========================================================================
 
     /**
-     * Adapt a Java object to the JSON-in / JSON-out callback the bridge calls.
-     * The returned body reads the run's session view and model context at call
-     * time (they are set per run by {@link #runBound}).
+     * 把 Java 对象适配为桥接层调用的 JSON 进出回调。
+     * 返回的回调在调用时读取本次运行的会话视图与模型上下文
+     * （两者由 {@link #runBound} 在每次运行时设置）。
      */
     private JniWorkflowComponent body(Object component, ComponentAbility ability, String compId) {
         if (component == null) {
             throw componentInvalid(compId, ability, "the component is null");
         }
         if (component instanceof ComponentComposable composable) {
+            // 在构造组件时读取当前运行的会话/上下文，lambda 内不再直接引用字段。
+            WorkflowSessionApi session = currentSession;
+            ModelContext context = currentContext;
             return inputsJson -> writeJson(composable.run(ability, fromJson(inputsJson),
-                    currentSession, currentContext));
+                    session, context));
         }
         if (component instanceof Function<?, ?> function) {
             @SuppressWarnings("unchecked")
@@ -628,7 +587,7 @@ public class Workflow implements AutoCloseable {
     }
 
     /**
-     * Adapt a router to the bridge's selection callback: the source node's
+     * 把路由适配为桥接层的选择回调：源节点的
      * output in, the selected target id(s) out.
      */
     private JniWorkflowRouter routerAdapter(Object router, String srcCompId) {
@@ -679,7 +638,7 @@ public class Workflow implements AutoCloseable {
     }
 
     /**
-     * The conditional edge's draw labels: the declared branch targets of a
+     * 条件连线用于绘图的标签：该路由器声明的各个分支目标；
      * {@link BranchRouter}, as a {@code {target: label}} object. A router with no
      * declaration contributes none.
      */
@@ -712,7 +671,7 @@ public class Workflow implements AutoCloseable {
     // =========================================================================
 
     /**
-     * Bind the run's session view and model context for the duration of one
+     * 在一次引擎调用期间绑定该次运行的会话视图与模型上下文，
      * engine call, so the component callbacks of that run can see them.
      */
     private String runBound(Object session, ModelContext context, Function<String, String> call) {
@@ -730,7 +689,7 @@ public class Workflow implements AutoCloseable {
     }
 
     /**
-     * The session view handed to this run's components and to the engine. A null
+     * 交给本次运行各组件与引擎的会话视图；
      * or blank session gets a generated id, so a component always sees a session
      * whose id is the engine's.
      */
@@ -741,23 +700,34 @@ public class Workflow implements AutoCloseable {
         if (session instanceof WorkflowSessionApi api) {
             return api;
         }
+        return sessionViewFromValue(session);
+    }
+
+    /**
+     * 从 String / Session / BaseSession 形态的入参构造 session 视图；非法类型报错。
+     *
+     * @param session 非 null 且不是 {@link WorkflowSessionApi} 的会话入参
+     * @return 会话视图
+     * @throws com.openjiuwen.core.common.exception.BaseError 入参类型不受支持时抛出
+     */
+    private WorkflowSessionApi sessionViewFromValue(Object session) {
         if (session instanceof String text) {
             return text.isBlank()
                     ? new WorkflowSessionApi(null, null, null)
                     : new WorkflowSessionApi(null, text, null);
         }
-        if (session instanceof Session base) {
-            String sessionId = base.getSessionId();
-            if (sessionId == null || sessionId.isBlank()) {
-                return new WorkflowSessionApi(null, null, null);
-            }
-            return new WorkflowSessionApi(base instanceof BaseSession parent ? parent : null,
-                    sessionId, null);
+        if (!(session instanceof Session base)) {
+            throw ErrorHelper.buildError(StatusCode.WORKFLOW_EXECUTE_SESSION_INVALID,
+                    "a session must be null, a String, a Session/BaseSession or a WorkflowSessionApi, got "
+                            + session.getClass().getName(), null, null,
+                    Map.of("workflow", String.valueOf(card.getId())));
         }
-        throw ErrorHelper.buildError(StatusCode.WORKFLOW_EXECUTE_SESSION_INVALID,
-                "a session must be null, a String, a Session/BaseSession or a WorkflowSessionApi, got "
-                        + session.getClass().getName(), null, null,
-                Map.of("workflow", String.valueOf(card.getId())));
+        String sessionId = base.getSessionId();
+        if (sessionId == null || sessionId.isBlank()) {
+            return new WorkflowSessionApi(null, null, null);
+        }
+        return new WorkflowSessionApi(base instanceof BaseSession parent ? parent : null,
+                sessionId, null);
     }
 
     // =========================================================================
@@ -797,7 +767,7 @@ public class Workflow implements AutoCloseable {
         return readJson(resultJson, what + " result");
     }
 
-    /** Null when the text is not JSON at all (used to tell source from an error object). */
+    /** 文本并非 JSON 时返回 null（用于区分绘图源码与错误对象or object). */
     private static Object tryParse(String text) {
         if (text == null || text.isEmpty()) {
             throw new IllegalStateException("tryParse() returned no value");
@@ -824,23 +794,34 @@ public class Workflow implements AutoCloseable {
         return readJson(inputsJson, "node inputs");
     }
 
-    /** The inputs the engine will see: a Map / POJO, or a String holding JSON. */
+    /** 引擎可见的入参：Map、POJO 或 JSON 字符串. */
     private String inputsJson(Object inputs) {
         if (inputs == null) {
             return "{}";
         }
         if (inputs instanceof String text) {
-            if (text.isBlank()) {
-                return "{}";
-            }
-            if (tryParse(text) == null) {
-                throw ErrorHelper.buildError(StatusCode.WORKFLOW_EXECUTE_INPUT_INVALID,
-                        "a String input must hold JSON", null, null,
-                        Map.of("inputs", text, "workflow", String.valueOf(card.getId())));
-            }
-            return text;
+            return jsonTextOrEmpty(text);
         }
         return writeJson(inputs);
+    }
+
+    /**
+     * 校验字符串形态的 inputs：空白串按空对象处理，其余必须是合法 JSON。
+     *
+     * @param text 字符串形态的 inputs
+     * @return 原样返回的 JSON 文本，或空白串对应的 {@code "{}"}
+     * @throws com.openjiuwen.core.common.exception.BaseError 文本不是合法 JSON 时抛出
+     */
+    private String jsonTextOrEmpty(String text) {
+        if (text.isBlank()) {
+            return "{}";
+        }
+        if (tryParse(text) == null) {
+            throw ErrorHelper.buildError(StatusCode.WORKFLOW_EXECUTE_INPUT_INVALID,
+                    "a String input must hold JSON", null, null,
+                    Map.of("inputs", text, "workflow", String.valueOf(card.getId())));
+        }
+        return text;
     }
 
     private String edgeSourceJson(Object srcCompId) {

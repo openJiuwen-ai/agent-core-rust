@@ -147,18 +147,13 @@ public class SessionModelContext extends ModelContext implements StatefulContext
         if (role == null) {
             return BaseMessage.class;
         }
-        switch (role) {
-            case "tool":
-                return ToolMessage.class;
-            case "assistant":
-                return AssistantMessage.class;
-            case "user":
-                return UserMessage.class;
-            case "system":
-                return SystemMessage.class;
-            default:
-                return BaseMessage.class;
-        }
+        return switch (role) {
+            case "tool" -> ToolMessage.class;
+            case "assistant" -> AssistantMessage.class;
+            case "user" -> UserMessage.class;
+            case "system" -> SystemMessage.class;
+            default -> BaseMessage.class;
+        };
     }
 
     @Override

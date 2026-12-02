@@ -83,10 +83,9 @@ public class ContextEngine {
         String contextHandle = JniContextEngine.createContext(new JniContextEngine.ContextCreateSpec(
                 handle, contextId, sessionId, processors, historyMessages, tokenCounter));
         ModelContext context = lookupContext(contextHandle);
-        if (context != null) {
-            contextPool.put(cacheKey, context);
-            loadStateFromSession(context, session, historyMessages, processedContextId);
-        }
+        // lookupContext 未命中时抛异常而不是返回 null，无需判空。
+        contextPool.put(cacheKey, context);
+        loadStateFromSession(context, session, historyMessages, processedContextId);
         return context;
     }
 

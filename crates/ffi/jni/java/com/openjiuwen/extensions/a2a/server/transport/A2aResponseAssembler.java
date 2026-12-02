@@ -96,34 +96,45 @@ public final class A2aResponseAssembler {
      * {@code StreamingEventKindTypeAdapter.read} key table.
      */
     private static StreamingEventKind toStreamingEvent(JsonObject result) {
-        if (result.has("task")) {
-            return fromJson(result.get("task"), Task.class);
-        }
-        if (result.has("message")) {
-            return fromJson(result.get("message"), Message.class);
-        }
-        if (result.has("statusUpdate")) {
-            return fromJson(result.get("statusUpdate"), TaskStatusUpdateEvent.class);
-        }
-        if (result.has("artifactUpdate")) {
-            return fromJson(result.get("artifactUpdate"), TaskArtifactUpdateEvent.class);
-        }
-        // Unary GetTask response: the JSON-RPC {@code result} IS the bare Task
-        // object itself (A2A spec: tasks/get returns Task, not an event envelope
-        // — unlike SendStreamingMessage which wraps in {task:{...}}). Rust
-        // dispatch faithfully mirrors this (dispatch.rs GET_TASK branch returns
-        // protojson_value(&r) unwrapped). Recognize the bare-Task shape (has both
-        // {@code id} and {@code status}) so it round-trips with its real
-        // {@code contextId}, instead of degenerating to an id/contextId-less
-        // "unknown" task whose null contextId the SDK Builder then rejects
-        // (Task$Builder.build Assert.checkNotNullParam → IAE 500).
-        if (result.has("id") && result.has("status")) {
-            return fromJson(result, Task.class);
+        StreamingEventKind knownEvent = toKnownEvent(result);
+        if (knownEvent != null) {
+            return knownEvent;
         }
         // Unknown event kind — emit a degenerate task so the SSE line still has
         // a valid {@code StreamingEventKind} (the SDK serializer requires one).
         LOG.warn("Unknown A2A streaming event kind: {}", result.keySet());
         return Task.builder().id("unknown").contextId("unknown").build();
+    }
+
+    /**
+     * 按事件键把 Rust result 分派到 SDK 的具体事件类型。
+     *
+     * @param result Rust {@code result} JSON 对象
+     * @return 对应的事件对象；事件键无法识别时返回 null
+     */
+    private static StreamingEventKind toKnownEvent(JsonObject result) {
+        StreamingEventKind event = null;
+        if (result.has("task")) {
+            event = fromJson(result.get("task"), Task.class);
+        } else if (result.has("message")) {
+            event = fromJson(result.get("message"), Message.class);
+        } else if (result.has("statusUpdate")) {
+            event = fromJson(result.get("statusUpdate"), TaskStatusUpdateEvent.class);
+        } else if (result.has("artifactUpdate")) {
+            event = fromJson(result.get("artifactUpdate"), TaskArtifactUpdateEvent.class);
+        } else if (result.has("id") && result.has("status")) {
+            // Unary GetTask response: the JSON-RPC {@code result} IS the bare Task
+            // object itself (A2A spec: tasks/get returns Task, not an event envelope
+            // — unlike SendStreamingMessage which wraps in {task:{...}}). Rust
+            // dispatch faithfully mirrors this (dispatch.rs GET_TASK branch returns
+            // protojson_value(&r) unwrapped). Recognize the bare-Task shape (has both
+            // {@code id} and {@code status}) so it round-trips with its real
+            // {@code contextId}, instead of degenerating to an id/contextId-less
+            // "unknown" task whose null contextId the SDK Builder then rejects
+            // (Task$Builder.build Assert.checkNotNullParam → IAE 500).
+            event = fromJson(result, Task.class);
+        }
+        return event;
     }
 
     /** Rebuild an {@link A2AError} from the Rust {@code error} object. */

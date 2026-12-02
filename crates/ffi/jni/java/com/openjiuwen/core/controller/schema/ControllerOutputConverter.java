@@ -25,34 +25,48 @@ public final class ControllerOutputConverter {
      * Convert batch controller output to the standard agent invoke result map.
      */
     public static Map<String, Object> toInvokeResult(ControllerOutput output) {
-        if (output == null) {
-            return emptyAnswer();
-        }
-
-        Map<String, Object> dataMap = output.getDataAsMap();
+        Map<String, Object> dataMap = output == null ? null : output.getDataAsMap();
         if (dataMap != null) {
             return normalizeInvokeMap(dataMap);
         }
 
-        if (output.getData() instanceof List<?> rawList) {
-            List<OutputSchema> interactions = extractInteractionSchemas(rawList);
-            if (!interactions.isEmpty()) {
-                Map<String, Object> interrupt = new LinkedHashMap<>();
-                interrupt.put("result_type", "interrupt");
-                interrupt.put("interactions", interactions);
-                return interrupt;
-            }
-            Map<String, Object> fromSchemas = extractAnswerFromOutputSchemas(rawList);
-            if (fromSchemas != null) {
-                return fillOutputFromLlmOutputChunks(rawList, fromSchemas);
-            }
-            Map<String, Object> fromChunks = extractAnswerFromChunks(rawList);
-            if (fromChunks != null) {
-                return fillOutputFromLlmOutputChunks(rawList, fromChunks);
-            }
+        if (output != null && output.getData() instanceof List<?> rawList) {
+            return convertRawList(rawList);
         }
-
         return emptyAnswer();
+    }
+
+    /**
+     * 依次按交互帧、OutputSchema、chunk 三种来源转换。
+     *
+     * @param rawList controller 输出的原始条目列表
+     * @return 标准 agent 结果 Map；都取不到时返回空答案
+     */
+    private static Map<String, Object> convertRawList(List<?> rawList) {
+        List<OutputSchema> interactions = extractInteractionSchemas(rawList);
+        if (!interactions.isEmpty()) {
+            return interruptResult(interactions);
+        }
+        Map<String, Object> fromSchemas = extractAnswerFromOutputSchemas(rawList);
+        // 该方法无结果时返回空容器而不是 null；空容器继续走下面的 chunk 兜底。
+        if (!fromSchemas.isEmpty()) {
+            return fillOutputFromLlmOutputChunks(rawList, fromSchemas);
+        }
+        // chunk 兜底：取到的候选答案同样要补齐 output（保持原来无条件补齐的口径）。
+        return fillOutputFromLlmOutputChunks(rawList, extractAnswerFromChunks(rawList));
+    }
+
+    /**
+     * 组装 interrupt 结果。
+     *
+     * @param interactions 交互帧列表
+     * @return 含 result_type=interrupt 的结果 Map
+     */
+    private static Map<String, Object> interruptResult(List<OutputSchema> interactions) {
+        Map<String, Object> interrupt = new LinkedHashMap<>();
+        interrupt.put("result_type", "interrupt");
+        interrupt.put("interactions", interactions);
+        return interrupt;
     }
 
     private static Map<String, Object> extractAnswerFromChunks(List<?> chunks) {
@@ -83,7 +97,17 @@ public final class ControllerOutputConverter {
         if (payload == null || payload.getData() == null) {
             return new LinkedHashMap<>();
         }
-        for (DataFrame frame : payload.getData()) {
+        return findAnswerInFrames(payload.getData());
+    }
+
+    /**
+     * 在 DataFrame 序列里找第一个答案。
+     *
+     * @param frames payload 里的 DataFrame 序列
+     * @return 找到的答案；找不到返回空 Map
+     */
+    private static Map<String, Object> findAnswerInFrames(List<DataFrame> frames) {
+        for (DataFrame frame : frames) {
             if (frame instanceof DataFrame.JsonDataFrame jsonFrame && jsonFrame.data() != null) {
                 Map<String, Object> data = jsonFrame.data();
                 if (data.containsKey("output") || data.containsKey("result_type")) {

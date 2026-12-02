@@ -36,24 +36,21 @@ public final class JniJulLogBridge {
         Logger.getLogger(name).log(toJulLevel(level), message);
     }
 
+    /**
+     * 把 native 侧的级别名映射为 JUL 级别。
+     *
+     * @param level {@code INFO}/{@code WARN}/{@code ERROR}/{@code DEBUG} 等，大小写不敏感，可为 null
+     * @return 对应的 JUL 级别；无法识别或为 null 时返回 {@link Level#INFO}
+     */
     private static Level toJulLevel(String level) {
         if (level == null) {
             return Level.INFO;
         }
-        switch (level.trim().toUpperCase(Locale.ROOT)) {
-            case "ERROR":
-            case "SEVERE":
-            case "CRITICAL":
-                return Level.SEVERE;
-            case "WARN":
-            case "WARNING":
-                return Level.WARNING;
-            case "DEBUG":
-            case "FINE":
-            case "TRACE":
-                return Level.FINE;
-            default:
-                return Level.INFO;
-        }
+        return switch (level.trim().toUpperCase(Locale.ROOT)) {
+            case "ERROR", "SEVERE", "CRITICAL" -> Level.SEVERE;
+            case "WARN", "WARNING" -> Level.WARNING;
+            case "DEBUG", "FINE", "TRACE" -> Level.FINE;
+            default -> Level.INFO;
+        };
     }
 }

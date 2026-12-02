@@ -25,23 +25,32 @@ public final class RemoteToolStreamTracker {
             return incoming;
         }
         StringBuilder buffer = buffers.computeIfAbsent(toolCallId, ignored -> new StringBuilder());
+        return appendIncremental(buffer, incoming);
+    }
+
+    /**
+     * 把此前未下发过的文本追加到轨道缓冲，并返回需要下发的增量。
+     *
+     * @param buffer   该 tool call 已累积的文本缓冲
+     * @param incoming 本次收到的文本（非 null 且非空）
+     * @return 需要下发的增量文本；重复事件或空后缀返回空串
+     */
+    private static String appendIncremental(StringBuilder buffer, String incoming) {
         String accumulated = buffer.toString();
-        if (incoming.equals(accumulated) || sameVisibleText(incoming, accumulated)) {
-            return "";
-        }
-        if (!accumulated.isEmpty() && incoming.startsWith(accumulated)) {
-            String suffix = incoming.substring(accumulated.length());
-            if (suffix.isEmpty()) {
-                return "";
+        String delta = "";
+        if (!incoming.equals(accumulated) && !sameVisibleText(incoming, accumulated)) {
+            if (!accumulated.isEmpty() && incoming.startsWith(accumulated)) {
+                String suffix = incoming.substring(accumulated.length());
+                if (!suffix.isEmpty()) {
+                    buffer.append(suffix);
+                    delta = suffix;
+                }
+            } else if (accumulated.isEmpty() || !accumulated.endsWith(incoming)) {
+                buffer.append(incoming);
+                delta = incoming;
             }
-            buffer.append(suffix);
-            return suffix;
         }
-        if (!accumulated.isEmpty() && accumulated.endsWith(incoming)) {
-            return "";
-        }
-        buffer.append(incoming);
-        return incoming;
+        return delta;
     }
 
     /** Whether incremental text has already been accumulated for {@code streamKey}. */
@@ -81,22 +90,33 @@ public final class RemoteToolStreamTracker {
             if (streamKey != null && streamKey.equals(entry.getKey())) {
                 continue;
             }
-            String accumulated = entry.getValue().toString().trim();
-            if (accumulated.isEmpty()) {
-                continue;
-            }
-            if (accumulated.equals(trimmed) || sameVisibleText(accumulated, trimmed)) {
-                return true;
-            }
-            if (trimmed.length() > 8 && accumulated.endsWith(trimmed)) {
-                return true;
-            }
-            String normalizedAccumulated = normalizeVisibleText(accumulated);
-            if (trimmed.length() > 8 && normalizedAccumulated.endsWith(normalizedIncoming)) {
+            if (matchesTrackText(entry.getValue(), trimmed, normalizedIncoming)) {
                 return true;
             }
         }
         return false;
+    }
+
+    /**
+     * 判断另一条轨道已累积的文本是否与本次文本重复。
+     *
+     * @param trackBuffer        另一条轨道的累积缓冲
+     * @param trimmed            本次文本（已去首尾空白）
+     * @param normalizedIncoming 本次文本归一化（去空白）后的形式
+     * @return 文本相同、可见文本相同或长文本被轨道尾部包含时返回 true
+     */
+    private static boolean matchesTrackText(StringBuilder trackBuffer, String trimmed,
+                                           String normalizedIncoming) {
+        String accumulated = trackBuffer.toString().trim();
+        boolean matched = false;
+        if (!accumulated.isEmpty()) {
+            boolean sameText = accumulated.equals(trimmed) || sameVisibleText(accumulated, trimmed);
+            boolean tailMatch = trimmed.length() > 8
+                    && (accumulated.endsWith(trimmed)
+                    || normalizeVisibleText(accumulated).endsWith(normalizedIncoming));
+            matched = sameText || tailMatch;
+        }
+        return matched;
     }
 
     static boolean sameVisibleText(String left, String right) {

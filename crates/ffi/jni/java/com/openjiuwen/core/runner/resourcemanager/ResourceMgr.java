@@ -227,11 +227,15 @@ public class ResourceMgr {
     /** Build the JSON card descriptor the Rust {@code nativeAddCallbackTool} expects. */
     private static String toolCardJson(Tool tool) {
         ToolCard card = tool.getCard();
+        String cardId = card.getId() != null ? card.getId() : "";
+        String cardName = card.getName() != null ? card.getName() : "";
+        String cardDescription = card.getDescription() != null ? card.getDescription() : "";
+        Object cardInputParams = card.getInputParams() != null ? card.getInputParams() : Map.of();
         return SINK_GSON.toJson(Map.of(
-                "id", card.getId() != null ? card.getId() : "",
-                "name", card.getName() != null ? card.getName() : "",
-                "description", card.getDescription() != null ? card.getDescription() : "",
-                "input_params", card.getInputParams() != null ? card.getInputParams() : Map.of()
+                "id", cardId,
+                "name", cardName,
+                "description", cardDescription,
+                "input_params", cardInputParams
         ));
     }
 
@@ -545,40 +549,71 @@ public class ResourceMgr {
         String sname = serverName == null ? "" : String.valueOf(serverName);
 
         // Normalize the requested names (null/empty = all tools of the server).
+        List<String> requestedNames = normalizeToolNames(name);
+        List<Tool> resolved = new ArrayList<>();
+        McpServerResource res = mcpServerResources.get(sid);
+        if (res != null) {
+            collectRegisteredTools(res, requestedNames, resolved);
+        } else if (!requestedNames.isEmpty()) {
+            collectFallbackTools(sid, sname, requestedNames, resolved);
+        }
+        return resolved;
+    }
+
+    /**
+     * 归一化请求的 MCP 工具名。
+     *
+     * @param name 工具名，可能是 List、单值或 null
+     * @return 归一化后的工具名列表；空列表表示不过滤（取服务端的全部工具）
+     */
+    private static List<String> normalizeToolNames(Object name) {
         List<String> requestedNames = new ArrayList<>();
         if (name instanceof List<?> list) {
             for (Object n : list) {
-                if (n != null) requestedNames.add(String.valueOf(n));
+                if (n != null) {
+                    requestedNames.add(String.valueOf(n));
+                }
             }
         } else if (name != null) {
             requestedNames.add(String.valueOf(name));
         }
+        return requestedNames;
+    }
 
-        else {
-            // 其余情况不处理
-        }
-        List<Tool> resolved = new ArrayList<>();
-        McpServerResource res = mcpServerResources.get(sid);
-        if (res != null) {
-            // Server is registered locally: return its tools (filtered by name).
-            for (Tool tool : res.tools) {
-                String toolName = tool.getCard() != null ? tool.getCard().getName() : null;
-                if (requestedNames.isEmpty() || (toolName != null && requestedNames.contains(toolName))) {
-                    resolved.add(tool);
-                }
-            }
-        } else if (!requestedNames.isEmpty()) {
-            // Fallback: synthesize composite ids and look them up in the tool registry.
-            for (String toolName : requestedNames) {
-                String toolId = ToolMgr.generateMcpToolId(sid, sname, toolName);
-                Tool tool = toolRegistry.get(toolId);
-                if (tool != null) resolved.add(tool);
+    /**
+     * 从已注册的 MCP 服务端资源里按名称过滤工具。
+     *
+     * @param res            已注册的服务端资源
+     * @param requestedNames 请求的工具名，空表示取全部
+     * @param resolved       结果收集容器
+     */
+    private static void collectRegisteredTools(McpServerResource res, List<String> requestedNames,
+            List<Tool> resolved) {
+        for (Tool tool : res.tools) {
+            String toolName = tool.getCard() != null ? tool.getCard().getName() : null;
+            if (requestedNames.isEmpty() || (toolName != null && requestedNames.contains(toolName))) {
+                resolved.add(tool);
             }
         }
-        else {
-            // 其余情况不处理
+    }
+
+    /**
+     * 兜底路径：拼出复合 id 后到工具注册表里查。
+     *
+     * @param sid            服务端 id
+     * @param sname          服务端名
+     * @param requestedNames 请求的工具名
+     * @param resolved       结果收集容器
+     */
+    private void collectFallbackTools(String sid, String sname, List<String> requestedNames,
+            List<Tool> resolved) {
+        for (String toolName : requestedNames) {
+            String toolId = ToolMgr.generateMcpToolId(sid, sname, toolName);
+            Tool tool = toolRegistry.get(toolId);
+            if (tool != null) {
+                resolved.add(tool);
+            }
         }
-        return resolved;
     }
 
     // ANDROID_PROFILE_END
@@ -621,40 +656,104 @@ public class ResourceMgr {
         if (serverId != null && mcpServerResources.containsKey(serverId)) {
             return List.of(new Ok<>(serverId));
         }
+        return connectAndRegisterMcpServer(config, serverId, serverName, tag);
+    }
 
-        McpClient client;
+    /** 一次 MCP 服务端发现的结果：成功时 {@code error} 为 null，失败时 {@code error} 是要返回的错误列表。 */
+    private record McpDiscovery(McpClient client, List<Object> cards, List<Result<String>> error) {
+    }
+
+    /**
+     * 连接 MCP 服务端并拉取工具卡片；失败时按原有错误类型返回错误列表。
+     *
+     * @param config     服务端配置
+     * @param serverName 服务端名（拼错误消息用）
+     * @return 发现结果；{@code error} 非 null 表示连接或拉取失败
+     * @throws java.io.IOException 客户端连接时抛出的 IO 异常照旧上抛
+     */
+    private McpDiscovery discoverMcpClient(McpServerConfig config, String serverName) throws java.io.IOException {
+        McpDiscovery connected = connectMcpClient(config, serverName);
+        if (connected.error() != null) {
+            return connected;
+        }
+        return listMcpCards(connected.client());
+    }
+
+    /**
+     * 创建并连接 MCP 客户端。
+     *
+     * @param config     服务端配置
+     * @param serverName 服务端名（拼错误消息用）
+     * @return 连接结果；{@code error} 非 null 表示创建或连接失败
+     * @throws java.io.IOException 客户端连接时抛出的 IO 异常照旧上抛
+     */
+    private McpDiscovery connectMcpClient(McpServerConfig config, String serverName) throws java.io.IOException {
         try {
             // Rust path: OfficialMcpClientFactory returns a JniMcpClient (rmcp-backed)
             // for streamable_http / stdio. This is the "core sinks to Rust" path.
-            client = com.openjiuwen.core.foundation.tool.mcp.sdk.OfficialMcpClientFactory.create(config);
+            McpClient client = com.openjiuwen.core.foundation.tool.mcp.sdk.OfficialMcpClientFactory.create(config);
             if (!client.connect()) {
-                return List.of(new Error<>(new RuntimeException(
-                        "MCP server connect returned false: " + serverName + " @ " + config.getServerPath())));
+                return new McpDiscovery(client, null, List.of(new Error<>(new RuntimeException(
+                        "MCP server connect returned false: " + serverName + " @ " + config.getServerPath()))));
             }
+            return new McpDiscovery(client, null, null);
         } catch (IllegalStateException e) {
-            return List.of(new Error<>(e));
+            return new McpDiscovery(null, null, List.of(new Error<>(e)));
         }
+    }
 
-        List<Object> rawCards;
+    /**
+     * 拉取 MCP 工具卡片；失败时断开连接并返回错误列表。
+     *
+     * @param client 已连接的客户端
+     * @return 工具卡片结果；{@code error} 非 null 表示拉取失败
+     */
+    private static McpDiscovery listMcpCards(McpClient client) {
         try {
-            rawCards = client.listTools();
+            return new McpDiscovery(client, client.listTools(), null);
         } catch (java.io.IOException e) {
-            try {
-                client.disconnect();
-            } catch (java.io.IOException disconnectError) {
-                com.openjiuwen.core.common.logging.Loggers.AGENT.warning(
-                        "disconnect after listTools failure: " + disconnectError.getMessage());
-            }
-            return List.of(new Error<>(e));
+            disconnectQuietly(client);
+            return new McpDiscovery(client, null, List.of(new Error<>(e)));
         }
+    }
 
+    /**
+     * 注册 MCP 工具并把服务端资源落到本地缓存。
+     *
+     * @param config     服务端配置
+     * @param serverId   服务端 id，可能为 null
+     * @param serverName 服务端名
+     * @param tag        归属 tag
+     * @return 成功时只含 Ok，失败时只含 Error
+     * @throws java.io.IOException 连接或拉取工具失败时向上抛出
+     */
+    private List<Result<String>> connectAndRegisterMcpServer(McpServerConfig config, String serverId,
+            String serverName, Object tag) throws java.io.IOException {
+        McpDiscovery discovery = discoverMcpClient(config, serverName);
+        if (discovery.error() != null) {
+            return discovery.error();
+        }
         String tagStr = tag == null ? null : String.valueOf(tag);
-        List<Tool> tools = registerMcpTools(client, rawCards, serverId, serverName, tagStr);
+        List<Tool> tools = registerMcpTools(discovery.client(), discovery.cards(), serverId, serverName, tagStr);
 
         if (serverId != null) {
-            mcpServerResources.put(serverId, new McpServerResource(config, client, tools));
+            mcpServerResources.put(serverId, new McpServerResource(config, discovery.client(), tools));
         }
         return List.of(new Ok<>(serverId));
+    }
+
+    /**
+     * 静默断开客户端：拉取工具失败时尽力释放连接，断开异常只记日志。
+     *
+     * @param client 待断开的客户端
+     */
+    private static void disconnectQuietly(McpClient client) {
+        try {
+            client.disconnect();
+        } catch (java.io.IOException disconnectError) {
+            com.openjiuwen.core.common.logging.Loggers.AGENT.warning(
+                    "disconnect after listTools failure: " + disconnectError.getMessage());
+        }
     }
 
     /** 把 MCP 返回的原始卡片转成 Tool 并注册；Rust 客户端再把卡片同步到 native。 */
@@ -715,38 +814,73 @@ public class ResourceMgr {
         String tagStr = tag == null ? null : String.valueOf(tag);
 
         // If we have a serverId match, remove that server's tools + disconnect.
-        McpServerResource res = sid.isEmpty() ? null : mcpServerResources.remove(sid);
-        if (res == null && !sname.isEmpty()) {
-            // Fallback: match by serverName.
-            for (var entry : mcpServerResources.entrySet()) {
-                if (sname.equals(entry.getValue().config.getServerName())) {
-                    res = mcpServerResources.remove(entry.getKey());
-                    break;
-                }
-            }
-        }
+        McpServerResource res = takeMcpServerResource(sid, sname);
         if (res == null) {
             if (shouldSkipMissingTag) {
                 results.add(new Ok<>(sid));
-                return results;
+            } else {
+                results.add(new Error<>(new RuntimeException(
+                        "MCP server not registered: id=" + sid + " name=" + sname)));
             }
-            results.add(new Error<>(new RuntimeException(
-                    "MCP server not registered: id=" + sid + " name=" + sname)));
             return results;
         }
+        removeServerTools(res, tag, tagMatchStrategy, shouldSkipMissingTag);
+        disconnectServer(res, sid);
+        results.add(new Ok<>(sid));
+        return results;
+    }
+
+    /**
+     * 取出并移除命中的 MCP 服务端资源：先按 id，未命中再兜底按服务端名。
+     *
+     * @param sid   服务端 id，空串表示未指定
+     * @param sname 服务端名，空串表示未指定
+     * @return 命中的资源；都没命中时返回 null
+     */
+    private McpServerResource takeMcpServerResource(String sid, String sname) {
+        McpServerResource res = sid.isEmpty() ? null : mcpServerResources.remove(sid);
+        if (res != null || sname.isEmpty()) {
+            return res;
+        }
+        // Fallback: match by serverName.
+        for (var entry : mcpServerResources.entrySet()) {
+            if (sname.equals(entry.getValue().config.getServerName())) {
+                return mcpServerResources.remove(entry.getKey());
+            }
+        }
+        return null;
+    }
+
+    /**
+     * 移除该服务端已注册的工具。
+     *
+     * @param res                  服务端资源
+     * @param tag                  归属 tag
+     * @param tagMatchStrategy     tag 匹配策略
+     * @param shouldSkipMissingTag 是否跳过缺失 tag
+     */
+    private void removeServerTools(McpServerResource res, Object tag, TagMatchStrategy tagMatchStrategy,
+            boolean shouldSkipMissingTag) {
         for (Tool tool : res.tools) {
             if (tool.getCard() != null && tool.getCard().getId() != null) {
                 removeTool(tool.getCard().getId(), tag, tagMatchStrategy, shouldSkipMissingTag);
             }
         }
+    }
+
+    /**
+     * 断开服务端连接；断开失败只记日志。
+     *
+     * @param res 服务端资源
+     * @param sid 服务端 id（日志用）
+     */
+    private static void disconnectServer(McpServerResource res, String sid) {
         try {
             res.client.disconnect();
         } catch (java.io.IOException disconnectError) {
             com.openjiuwen.core.common.logging.Loggers.AGENT.warning(
                     "disconnect failed for session " + sid + ": " + disconnectError.getMessage());
         }
-        results.add(new Ok<>(sid));
-        return results;
     }
 
     /**

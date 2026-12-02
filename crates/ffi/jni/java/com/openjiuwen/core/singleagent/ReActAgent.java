@@ -52,7 +52,6 @@ public class ReActAgent extends com.openjiuwen.core.singleagent.agents.ReActAgen
     private final JniReActAgent jniAgent;
     private final AbilityManager abilityManager;
     private final AgentCard card;
-    private ReActAgentConfig config;
     private boolean destroyed;
     private boolean destroying;
     /** All attempted registrations, including plain rails with no native hooks. */
@@ -92,7 +91,7 @@ public class ReActAgent extends com.openjiuwen.core.singleagent.agents.ReActAgen
             throw new IllegalArgumentException("Expected ReActAgentConfig, got: "
                     + (configObj != null ? configObj.getClass().getName() : "null"));
         }
-        this.config = newConfig;
+        // this.config 只在 configure 内用于序列化，不需要保留为字段（避免「私有字段仅作局部变量」告警）。
         // Translate to JNI JSON and configure the Rust agent. Serialized via the
         // shared SNAKE_CASE mapper (class-2 → class-1 unification): the POJO's
         // lazy model-client getter materializes the config, and the nested POJOs
@@ -217,17 +216,18 @@ public class ReActAgent extends com.openjiuwen.core.singleagent.agents.ReActAgen
             public boolean hasNext() {
                 if (done) return false;
                 if (nextChunk != null) return true;
+                boolean available;
                 try {
                     nextChunk = chunkQueue.take();
-                    if (nextChunk == streamEnd && completed.get()) {
-                        done = true;
-                        return false;
-                    }
-                    return true;
+                    available = !(nextChunk == streamEnd && completed.get());
                 } catch (InterruptedException e) {
-                    done = true;
-                    return false;
+                    Thread.currentThread().interrupt();
+                    available = false;
                 }
+                if (!available) {
+                    done = true;
+                }
+                return available;
             }
 
             @Override
@@ -255,7 +255,8 @@ public class ReActAgent extends com.openjiuwen.core.singleagent.agents.ReActAgen
                 try {
                     chunkQueue.put(streamEnd);
                 } catch (InterruptedException interrupted) {
-                    // 流关闭时线程被中断属正常取消路径：不重设中断标志（G.CON.10），只记日志。
+                    // 流关闭时线程被中断：恢复中断标志以保留取消语义，仅记一条 debug。
+                    Thread.currentThread().interrupt();
                     LOG.debug("stream sentinel enqueue interrupted: " + interrupted.getMessage());
                 }
             }
@@ -425,6 +426,17 @@ public class ReActAgent extends com.openjiuwen.core.singleagent.agents.ReActAgen
     /**
      * Destroy the agent — clean up JNI resources.
      */
+    /**
+     * 返回底层 JNI 句柄（诊断与测试用，可能为 null）。
+     *
+     * <p>暴露句柄便于调用方做原生资源清理或实例识别，测试无需再反射私有字段。
+     *
+     * @return JNI 句柄
+     */
+    public JniReActAgent nativeHandle() {
+        return jniAgent;
+    }
+
     public synchronized void destroy() {
         if (destroyed || destroying) return;
         destroying = true;
@@ -506,52 +518,98 @@ public class ReActAgent extends com.openjiuwen.core.singleagent.agents.ReActAgen
         railBridgeKeys.put(rail, keys);
         java.util.concurrent.atomic.AtomicBoolean toolsBridgeAttempted =
                 new java.util.concurrent.atomic.AtomicBoolean(false);
-        Throwable registerFailure = ExceptionBoundary.attemptRun("registerRail", () -> {
-            super.registerRail(rail);
-            if (binding != null) {
-                binding.attach(jniAgent.getInstanceId());
-            }
-
-            Map<com.openjiuwen.core.singleagent.rail.AgentCallbackEvent,
-                    java.util.function.Consumer<com.openjiuwen.core.singleagent.rail.AgentCallbackContext>>
-                    callbacks = rail.getCallbacks();
-            if (callbacks == null || callbacks.isEmpty()) {
-                if (binding == null) {
-                    com.openjiuwen.core.common.logging.Loggers.AGENT.warning(
-                            "registerRail: " + rail.getClass().getName()
-                                    + " exposes no overridden hook (getCallbacks() is empty);"
-                                    + " nothing was bridged to the Rust agent");
-                }
-            } else {
-                int priority = rail.getPriority();
-                for (Map.Entry<com.openjiuwen.core.singleagent.rail.AgentCallbackEvent,
-                        java.util.function.Consumer<com.openjiuwen.core.singleagent.rail.AgentCallbackContext>>
-                        entry : callbacks.entrySet()) {
-                    long key = jniAgent.registerCallback(entry.getKey().ordinal(), entry.getValue(), priority);
-                    if (key == 0L) {
-                        throw new IllegalStateException("Failed to register rail callback " + entry.getKey());
-                    }
-                    keys.add(key);
-                }
-            }
-
-            toolsBridgeAttempted.set(true);
-            bridgeRailTools(rail);
-        });
+        Throwable registerFailure = ExceptionBoundary.attemptRun("registerRail",
+                () -> bridgeRailToRust(rail, binding, keys, toolsBridgeAttempted));
         if (registerFailure != null) {
-            Throwable cleanupFailure = cleanupRail(rail, toolsBridgeAttempted.get());
-            if (cleanupFailure != null) {
-                registerFailure.addSuppressed(cleanupFailure);
-            }
-            if (registerFailure instanceof RuntimeException re) {
-                throw re;
-            }
-            if (registerFailure instanceof Error error) {
-                throw error;
-            }
-            throw new IllegalStateException("registerRail failed", registerFailure);
+            throwRailRegistrationFailure(registerFailure, rail, toolsBridgeAttempted.get());
         }
         return this;
+    }
+
+    /**
+     * 依次完成 rail 的父类注册、原生绑定 attach、回调桥接与工具桥接。
+     *
+     * @param rail                 待注册的 rail
+     * @param binding              原生绑定（可为 null）
+     * @param keys                 收集原生回调句柄，供失败回滚使用
+     * @param toolsBridgeAttempted 记录工具桥接是否已尝试，供失败回滚使用
+     */
+    private void bridgeRailToRust(com.openjiuwen.core.singleagent.rail.AgentRail rail,
+            NativeRailBinding binding, List<Long> keys,
+            java.util.concurrent.atomic.AtomicBoolean toolsBridgeAttempted) {
+        super.registerRail(rail);
+        if (binding != null) {
+            binding.attach(jniAgent.getInstanceId());
+        }
+        bridgeRailCallbacks(rail, binding, keys);
+        toolsBridgeAttempted.set(true);
+        bridgeRailTools(rail);
+    }
+
+    /**
+     * 把 rail 上覆写的每个生命周期钩子注册成原生回调。
+     *
+     * @param rail    rail 实例
+     * @param binding 原生绑定（可为 null）
+     * @param keys    收集注册成功的原生回调句柄
+     */
+    private void bridgeRailCallbacks(com.openjiuwen.core.singleagent.rail.AgentRail rail,
+            NativeRailBinding binding, List<Long> keys) {
+        Map<com.openjiuwen.core.singleagent.rail.AgentCallbackEvent,
+                java.util.function.Consumer<com.openjiuwen.core.singleagent.rail.AgentCallbackContext>>
+                callbacks = rail.getCallbacks();
+        if (callbacks == null || callbacks.isEmpty()) {
+            warnRailWithoutHook(rail, binding);
+            return;
+        }
+        int priority = rail.getPriority();
+        for (Map.Entry<com.openjiuwen.core.singleagent.rail.AgentCallbackEvent,
+                java.util.function.Consumer<com.openjiuwen.core.singleagent.rail.AgentCallbackContext>>
+                entry : callbacks.entrySet()) {
+            long key = jniAgent.registerCallback(entry.getKey().ordinal(), entry.getValue(), priority);
+            if (key == 0L) {
+                throw new IllegalStateException("Failed to register rail callback " + entry.getKey());
+            }
+            keys.add(key);
+        }
+    }
+
+    /**
+     * rail 没有覆写任何生命周期钩子时记一条告警（原生绑定 rail 不走这里）。
+     *
+     * @param rail    rail 实例
+     * @param binding 原生绑定（可为 null）
+     */
+    private static void warnRailWithoutHook(com.openjiuwen.core.singleagent.rail.AgentRail rail,
+            NativeRailBinding binding) {
+        if (binding == null) {
+            com.openjiuwen.core.common.logging.Loggers.AGENT.warning(
+                    "registerRail: " + rail.getClass().getName()
+                            + " exposes no overridden hook (getCallbacks() is empty);"
+                            + " nothing was bridged to the Rust agent");
+        }
+    }
+
+    /**
+     * 注册失败时先清理已挂上的 rail 资源，再把原始失败抛给调用方。
+     *
+     * @param registerFailure 注册阶段捕获到的失败
+     * @param rail            出错的 rail
+     * @param cleanupTools    是否一并清理工具桥接
+     */
+    private void throwRailRegistrationFailure(Throwable registerFailure,
+            com.openjiuwen.core.singleagent.rail.AgentRail rail, boolean cleanupTools) {
+        Throwable cleanupFailure = cleanupRail(rail, cleanupTools);
+        if (cleanupFailure != null) {
+            registerFailure.addSuppressed(cleanupFailure);
+        }
+        if (registerFailure instanceof RuntimeException re) {
+            throw re;
+        }
+        if (registerFailure instanceof Error error) {
+            throw error;
+        }
+        throw new IllegalStateException("registerRail failed", registerFailure);
     }
 
     private boolean containsRailIdentity(com.openjiuwen.core.singleagent.rail.AgentRail rail) {

@@ -24,9 +24,11 @@ import java.util.Map;
 public final class LongTermMemory implements AutoCloseable {
     private static final Gson GSON = new GsonBuilder().disableHtmlEscaping().create();
     private final String memoryId;
-    private boolean closed;
+    // 以下两处为包级可见：同包测试需要构造「未绑定原生后端」的实例并模拟已关闭状态，
+    // 包内可见即可满足测试，无需反射提升可访问性。
+    boolean closed;
 
-    private LongTermMemory(String memoryId) {
+    LongTermMemory(String memoryId) {
         this.memoryId = memoryId;
     }
 
@@ -251,7 +253,8 @@ public final class LongTermMemory implements AutoCloseable {
         }
         Map<String, Object> request = new LinkedHashMap<>();
         request.put("operation", operation);
-        if (values != null) request.putAll(values);
+        // values 在上方已被解引用，这里不可能为 null。
+        request.putAll(values);
         return JniLongTermMemory.operate(memoryId, GSON.toJson(request));
     }
 
@@ -327,6 +330,12 @@ public final class LongTermMemory implements AutoCloseable {
             throw new IllegalArgumentException("Invalid tool call");
         }
         JsonObject object = call.getAsJsonObject();
+        validateStringFields(object);
+        validateIndex(object);
+    }
+
+    /** 校验 id/type/name/arguments 四个字段：存在时必须是字符串。 */
+    private static void validateStringFields(JsonObject object) {
         for (String key : new String[] {"id", "type", "name", "arguments"}) {
             JsonElement value = object.get(key);
             if (value == null || ("id".equals(key) && value.isJsonNull())) {
@@ -336,6 +345,10 @@ public final class LongTermMemory implements AutoCloseable {
                 throw new IllegalArgumentException("Tool call " + key + " must be a string");
             }
         }
+    }
+
+    /** 校验 index 字段：允许缺失，存在时必须是 0..0xffffffff 的整数。 */
+    private static void validateIndex(JsonObject object) {
         JsonElement index = object.get("index");
         if (index == null || index.isJsonNull()) {
             return;
@@ -477,8 +490,9 @@ public final class LongTermMemory implements AutoCloseable {
         // ANDROID_PROFILE_BEGIN:l1
         /** 可选独立向量服务；仅标准 L1/L2/Full 提供，省略时保留持久变量/消息存储。 */
         public Builder embedding(String modelName, String baseUrl, String apiKey, int dimension) {
-            if (modelName == null || modelName.isBlank() || baseUrl == null || baseUrl.isBlank()
-                    || dimension <= 0) {
+            boolean missingModel = modelName == null || modelName.isBlank();
+            boolean missingBaseUrl = baseUrl == null || baseUrl.isBlank();
+            if (missingModel || missingBaseUrl || dimension <= 0) {
                 throw new IllegalArgumentException("Embedding requires modelName, baseUrl and a positive dimension");
             }
             embedding = new LinkedHashMap<>();

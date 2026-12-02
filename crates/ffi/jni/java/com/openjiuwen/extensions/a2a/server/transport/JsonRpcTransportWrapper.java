@@ -89,16 +89,27 @@ public class JsonRpcTransportWrapper {
         String kind = envelope.has("kind") && envelope.get("kind").isJsonPrimitive()
                 ? envelope.get("kind").getAsString() : null;
 
-        if ("error".equals(kind)) {
-            String message = envelope.has("message") && envelope.get("message").isJsonPrimitive()
-                    ? envelope.get("message").getAsString() : "dispatch error";
-            return new A2AErrorResponse(new InternalError(message));
-        }
-
         if ("stream".equals(kind)) {
             long streamHandle = envelope.has("handle") && envelope.get("handle").isJsonPrimitive()
                     ? envelope.get("handle").getAsLong() : 0L;
             return pollStream(streamHandle);
+        }
+
+        return buildUnaryOrError(envelope, kind);
+    }
+
+    /**
+     * 把非流式（unary / error）信封重新装配成 SDK 响应。
+     *
+     * @param envelope Rust 返回的信封对象，{@code kind} 为 {@code error} 或 unary
+     * @param kind     信封类型，可为 {@code null}（按 unary 处理）
+     * @return 错误响应，或 unary 分支装配出的 SDK 响应
+     */
+    private Object buildUnaryOrError(JsonObject envelope, String kind) {
+        if ("error".equals(kind)) {
+            String message = envelope.has("message") && envelope.get("message").isJsonPrimitive()
+                    ? envelope.get("message").getAsString() : "dispatch error";
+            return new A2AErrorResponse(new InternalError(message));
         }
 
         // Default: unary. Rust returns the full JsonRpcResponse JSON under "response".

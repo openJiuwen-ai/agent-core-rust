@@ -6,6 +6,8 @@ package com.openjiuwen.harness.tools;
 
 import com.openjiuwen.core.common.exception.StatusCode;
 import com.openjiuwen.core.sysop.SysOperation;
+import com.openjiuwen.core.sysop.result.ExecuteCodeData;
+import com.openjiuwen.core.sysop.result.ExecuteCodeResult;
 
 import java.util.LinkedHashMap;
 import java.util.Map;
@@ -31,21 +33,20 @@ public class CodeTool extends AbstractHarnessTool {
         if (code.isBlank()) {
             return new ToolOutput(false, null, "code cannot be empty");
         }
-        var result = sysOperation.code().executeCode(code, language, timeout, Map.of(), Map.of());
-        Integer codeValue = readIntField(result, "code");
-        Object payload = readField(result, "data");
-        if (codeValue == null || codeValue != StatusCode.SUCCESS.getCode() || payload == null) {
-            return new ToolOutput(false, null, readStringField(result, "message"));
+        ExecuteCodeResult result = sysOperation.code().executeCode(code, language, timeout, Map.of(), Map.of());
+        // 结果类型是强类型的，直接用 getter，不再按字段名反射。
+        ExecuteCodeData payload = result.getData();
+        if (payload == null || result.getCode() != StatusCode.SUCCESS.getCode()) {
+            return new ToolOutput(false, null, result.getMessage());
         }
         Map<String, Object> data = new LinkedHashMap<>();
-        data.put("stdout", readStringField(payload, "stdout"));
-        data.put("stderr", readStringField(payload, "stderr"));
-        data.put("exit_code", readIntField(payload, "exitCode"));
-        data.put("language", readStringField(payload, "language"));
-        Integer exitCode = readIntField(payload, "exitCode");
-        return new ToolOutput(exitCode != null && exitCode == 0,
-                data,
-                exitCode != null && exitCode == 0 ? null : readStringField(payload, "stderr"));
+        data.put("stdout", payload.getStdout());
+        data.put("stderr", payload.getStderr());
+        Integer exitCode = payload.getExitCode();
+        data.put("exit_code", exitCode);
+        data.put("language", payload.getLanguage());
+        boolean succeeded = exitCode != null && exitCode == 0;
+        return new ToolOutput(succeeded, data, succeeded ? null : payload.getStderr());
     }
 
     private static int intValue(Object value, int defaultValue) {

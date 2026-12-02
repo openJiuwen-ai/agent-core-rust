@@ -38,35 +38,31 @@ import java.math.RoundingMode;
 import com.fasterxml.jackson.core.JsonProcessingException;
 
 /**
- * LLM Model Client abstract base class.
- * <p>
- * All Model Client implementations must inherit from this class and implement
- * invoke, stream, generateImage, generateSpeech, generateVideo.
- * <p>
- * Mirrors Python's {@code BaseModelClient} ABC.
+ * 大模型客户端抽象基类。
+ *
+ * <p>子类需实现对话、流式对话、图片生成、语音合成、视频生成五个入口。
+ * 本类统一提供配置校验、HTTP 客户端构建、消息与工具格式转换、请求参数组装，
+ * 使各厂商实现只需关注自身协议的差异部分。
  */
 public abstract class BaseModelClient {
 
     private static final Logger LOG = LoggerFactory.getLogger(BaseModelClient.class);
     private static final ObjectMapper JSON_MAPPER = new ObjectMapper();
 
-    /**
-     * Auto-generated for codecheck compliance.
-     */
+    /** 模型参数配置（温度、top_p、模型名等）。 */
     protected final ModelRequestConfig modelConfig;
-    /**
-     * Auto-generated for codecheck compliance.
-     */
+
+    /** 客户端配置（密钥、接入地址、超时、证书等）。 */
     protected final ModelClientConfig modelClientConfig;
 
     /** 配置是否已校验；保证 {@link #ensureValidated()} 只真正校验一次。 */
     private boolean validated;
 
     /**
-     * Initialize the model client.
+     * 构造客户端。子类应在自身构造器末尾调用 {@link #ensureValidated()} 完成校验。
      *
-     * @param modelConfig       model parameter configuration (temperature, top_p, model_name, etc.)
-     * @param modelClientConfig client configuration (api_key, api_base, timeout, etc.)
+     * @param modelConfig       模型参数配置
+     * @param modelClientConfig 客户端配置
      */
     protected BaseModelClient(ModelRequestConfig modelConfig, ModelClientConfig modelClientConfig) {
         this.modelConfig = modelConfig;
@@ -88,14 +84,16 @@ public abstract class BaseModelClient {
     }
 
     /**
-     * Get client name for error messages. Subclasses can override.
+     * 返回用于错误提示的客户端名称，默认取类名。
+     *
+     * @return 客户端名称
      */
     protected String getClientName() {
         return getClass().getSimpleName();
     }
 
     /**
-     * Validate configuration parameters. Subclasses can override for custom validation.
+     * 校验必填配置项。子类可覆写以补充自身要求。
      */
     protected void validateConfig() {
         String clientName = getClientName();
@@ -109,10 +107,6 @@ public abstract class BaseModelClient {
                     "error_msg", "model client config api_base is required for " + clientName + ".");
         }
     }
-
-    /**
-     * Auto-generated for codecheck compliance.
-     */
     protected HttpClient buildHttpClient(double timeoutSeconds) {
         HttpClient.Builder builder = HttpClient.newBuilder()
                 .version(HttpClient.Version.HTTP_1_1)
@@ -124,10 +118,6 @@ public abstract class BaseModelClient {
                 modelClientConfig.getSslCert());
         return builder.build();
     }
-
-    /**
-     * Auto-generated for codecheck compliance.
-     */
     protected void applyConfiguredHeaders(HttpRequest.Builder builder, boolean includeJsonContentType) {
         if (includeJsonContentType) {
             builder.setHeader("Content-Type", "application/json");
@@ -146,12 +136,12 @@ public abstract class BaseModelClient {
     // ==================== Message / Tool Conversion ====================
 
     /**
-     * Convert messages to a list of dicts in OpenAI format.
+     * 把消息对象转换为 OpenAI 风格的角色/内容字典列表。
+     *
+     * @param messages 字符串、消息对象列表或已转换好的字典列表
+     * @return 字典列表
      */
     @SuppressWarnings("unchecked")
-    /**
-     * Auto-generated for codecheck compliance.
-     */
     protected List<Map<String, Object>> convertMessagesToDict(Object messages) {
         if (messages == null) {
             throw ErrorHelper.buildError(StatusCode.MODEL_INVOKE_PARAM_ERROR,
@@ -204,44 +194,57 @@ public abstract class BaseModelClient {
 
 
     /**
-     * Convert tools to OpenAI format.
+     * 把工具定义转换为 OpenAI 风格的结构。
+     *
+     * @param tools 工具列表
+     * @return 转换结果；无工具时返回 null
      */
     @SuppressWarnings("unchecked")
-    /**
-     * Auto-generated for codecheck compliance.
-     */
     protected List<Map<String, Object>> convertToolsToDict(Object tools) {
-        if (tools == null) {
-            return new ArrayList<>();
+        if (tools instanceof List<?> list && !list.isEmpty() && list.get(0) instanceof Map) {
+            return (List<Map<String, Object>>) tools;
         }
-        if (tools instanceof List<?> list) {
-            if (list.isEmpty()) {
-                return new ArrayList<>();
-            }
-            if (list.get(0) instanceof Map) {
-                return (List<Map<String, Object>>) tools;
-            }
-            List<Map<String, Object>> result = new ArrayList<>();
-            for (Object item : list) {
-                ToolInfo tool = item instanceof ToolInfo x ? x : null;
-                result.add(Map.of(
-                        "type", tool.getType(),
-                        "function", Map.of(
-                                "name", tool.getName(),
-                                "description", tool.getDescription() != null ? tool.getDescription() : "",
-                                "parameters", tool.getParameters() != null ? tool.getParameters() : Map.of()
-                        )
-                ));
-            }
-            return result;
+        if (tools instanceof List<?> list && !list.isEmpty()) {
+            return convertToolListToDict(list);
         }
         return new ArrayList<>();
     }
 
     /**
-     * Build OpenAI-compatible request parameters.
+     * 把 {@link ToolInfo} 列表逐项转成 OpenAI function 描述。
+     *
+     * @param list 工具列表（首元素不是 Map）
+     * @return OpenAI 格式的工具描述列表
      */
-    /** 组装请求参数的入参。 */
+    private static List<Map<String, Object>> convertToolListToDict(List<?> list) {
+        List<Map<String, Object>> result = new ArrayList<>();
+        for (Object item : list) {
+            ToolInfo tool = item instanceof ToolInfo x ? x : null;
+            result.add(Map.of(
+                    "type", tool.getType(),
+                    "function", Map.of(
+                            "name", tool.getName(),
+                            "description", tool.getDescription() != null ? tool.getDescription() : "",
+                            "parameters", tool.getParameters() != null ? tool.getParameters() : Map.of()
+                    )
+            ));
+        }
+        return result;
+    }
+
+    /**
+     * 组装请求参数的入参。
+     *
+     * @param messages    消息
+     * @param tools       工具定义
+     * @param temperature 采样温度
+     * @param topP        核采样阈值
+     * @param model       模型名
+     * @param stop        停止词
+     * @param maxTokens   最大生成 token 数
+     * @param stream      是否流式
+     * @param extraKwargs 透传参数
+     */
     public record RequestSpec(Object messages, Object tools, Double temperature, Double topP,
             String model, String stop, Integer maxTokens, boolean stream,
             Map<String, Object> extraKwargs) {
@@ -257,8 +260,12 @@ public abstract class BaseModelClient {
         Integer maxTokens = spec.maxTokens();
         boolean stream = spec.stream();
         Map<String, Object> extraKwargs = spec.extraKwargs();
-        String resolvedModel = model != null ? model
-                : (modelConfig != null ? modelConfig.getModelName() : null);
+        String resolvedModel = null;
+        if (model != null) {
+            resolvedModel = model;
+        } else if (modelConfig != null) {
+            resolvedModel = modelConfig.getModelName();
+        }
         if (resolvedModel == null) {
             throw ErrorHelper.buildError(StatusCode.MODEL_CONFIG_ERROR,
                     "error_msg", "The model cannot be None.");
@@ -291,32 +298,99 @@ public abstract class BaseModelClient {
     /** 把采样默认值写进 params，并返回日志要用的那几个值。 */
     private Sampling applySamplingParams(Map<String, Object> params, Double temperature, Double topP,
             String stop, Integer maxTokens) {
-        double finalTemp = temperature != null ? temperature
-                : (modelConfig != null && modelConfig.getTemperature() != null ? modelConfig.getTemperature() : 0.95);
+        double finalTemp = resolveTemperature(temperature);
         params.put("temperature", finalTemp);
 
-        double finalTopP = topP != null ? topP
-                : (modelConfig != null && modelConfig.getTopP() != null ? modelConfig.getTopP() : 0.1);
+        double finalTopP = resolveTopP(topP);
         params.put("top_p", finalTopP);
 
-        Integer finalMaxTokens = maxTokens != null ? maxTokens
-                : (modelConfig != null ? modelConfig.getMaxTokens() : null);
+        Integer finalMaxTokens = resolveMaxTokens(maxTokens);
         if (finalMaxTokens != null) {
             params.put("max_tokens", finalMaxTokens);
         }
 
-        if (modelConfig != null && modelConfig.getUser() != null) {
-            params.put("user", modelConfig.getUser());
-        }
-        if (modelConfig != null && modelConfig.getSeed() != null) {
-            params.put("seed", modelConfig.getSeed());
-        }
+        applyIdentityParams(params);
 
-        String finalStop = stop != null ? stop : (modelConfig != null ? modelConfig.getStop() : null);
+        String finalStop = resolveStop(stop);
         if (finalStop != null) {
             params.put("stop", finalStop);
         }
         return new Sampling(finalTemp, finalTopP, finalMaxTokens);
+    }
+
+    /**
+     * 采样温度：显式入参优先，其次配置，最后内置默认 0.95。
+     *
+     * @param temperature 调用方显式温度，可为 null
+     * @return 实际下发的温度
+     */
+    private double resolveTemperature(Double temperature) {
+        if (temperature != null) {
+            return temperature;
+        }
+        if (modelConfig != null && modelConfig.getTemperature() != null) {
+            return modelConfig.getTemperature();
+        }
+        return 0.95;
+    }
+
+    /**
+     * top_p：显式入参优先，其次配置，最后内置默认 0.1。
+     *
+     * @param topP 调用方显式 top_p，可为 null
+     * @return 实际下发的 top_p
+     */
+    private double resolveTopP(Double topP) {
+        if (topP != null) {
+            return topP;
+        }
+        if (modelConfig != null && modelConfig.getTopP() != null) {
+            return modelConfig.getTopP();
+        }
+        return 0.1;
+    }
+
+    /**
+     * max_tokens：显式入参优先，其次配置；都没有时返回 null（不下发该参数）。
+     *
+     * @param maxTokens 调用方显式 max_tokens，可为 null
+     * @return 实际下发的 max_tokens，可能为 null
+     */
+    private Integer resolveMaxTokens(Integer maxTokens) {
+        if (maxTokens != null) {
+            return maxTokens;
+        }
+        return modelConfig != null ? modelConfig.getMaxTokens() : null;
+    }
+
+    /**
+     * stop：显式入参优先，其次配置；都没有时返回 null。
+     *
+     * @param stop 调用方显式 stop，可为 null
+     * @return 实际下发的 stop，可能为 null
+     */
+    private String resolveStop(String stop) {
+        if (stop != null) {
+            return stop;
+        }
+        return modelConfig != null ? modelConfig.getStop() : null;
+    }
+
+    /**
+     * user / seed 只在配置里显式给出时才下发。
+     *
+     * @param params 待填充的请求参数
+     */
+    private void applyIdentityParams(Map<String, Object> params) {
+        if (modelConfig == null) {
+            return;
+        }
+        if (modelConfig.getUser() != null) {
+            params.put("user", modelConfig.getUser());
+        }
+        if (modelConfig.getSeed() != null) {
+            params.put("seed", modelConfig.getSeed());
+        }
     }
 
     /** 打点：请求参数落日志（Python 对齐口径）。 */
@@ -366,25 +440,45 @@ public abstract class BaseModelClient {
     // ==================== Abstract Methods ====================
 
     /**
-     * Invoke the LLM (synchronous, blocking via virtual thread).
+     * 同步调用模型。
+     *
+     * @param spec 调用参数
+     * @return 完整回复
+     * @throws Exception 调用失败
      */
     public abstract AssistantMessage invoke(com.openjiuwen.core.foundation.llm.Model.CallSpec spec)
             throws Exception;
 
     /**
-     * Stream invoke the LLM.
+     * 流式调用模型。
+     *
+     * @param spec 调用参数
+     * @return 增量回复迭代器
+     * @throws Exception 调用失败
      */
     public abstract Iterator<AssistantMessageChunk> stream(com.openjiuwen.core.foundation.llm.Model.CallSpec spec)
             throws Exception;
 
     /**
-     * Generate an image from a text prompt.
+     * 根据文本生成图片。
+     *
+     * @param spec 生成参数
+     * @return 图片生成结果
+     * @throws Exception 生成失败
      */
     public abstract ImageGenerationResponse generateImage(
             com.openjiuwen.core.foundation.llm.Model.ImageGenSpec spec) throws Exception;
 
     /**
-     * Generate speech audio from text.
+     * 根据文本合成语音。
+     *
+     * @param messages 待合成文本
+     * @param model    模型名
+     * @param voice    音色
+     * @param languageType 语言类型
+     * @param kwargs   透传参数
+     * @return 语音生成结果
+     * @throws Exception 生成失败
      */
     public abstract AudioGenerationResponse generateSpeech(List<UserMessage> messages,
                                                            String model,
@@ -393,7 +487,11 @@ public abstract class BaseModelClient {
                                                            Map<String, Object> kwargs) throws Exception;
 
     /**
-     * Generate video from a text prompt.
+     * 根据文本与参考素材生成视频。
+     *
+     * @param spec 生成参数
+     * @return 视频生成结果
+     * @throws Exception 生成失败
      */
     public abstract VideoGenerationResponse generateVideo(
             com.openjiuwen.core.foundation.llm.Model.VideoGenSpec spec) throws Exception;

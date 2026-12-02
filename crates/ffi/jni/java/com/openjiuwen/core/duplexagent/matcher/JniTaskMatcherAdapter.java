@@ -63,46 +63,83 @@ public final class JniTaskMatcherAdapter implements JniTaskMatcher {
 
     @SuppressWarnings("unchecked")
     private static MatchContext hydrateContext(String contextJson) {
-        String sessionId = null;
-        List<String> historyQueries = Collections.emptyList();
-        boolean ua = false;
-        if (contextJson != null && !contextJson.isBlank()) {
-            Map<String, Object> map = GSON.fromJson(contextJson, Map.class);
-            if (map != null) {
-                Object sid = map.get("sessionId");
-                if (sid == null) {
-                    sid = map.get("session_id");
-                }
-                if (sid != null) {
-                    sessionId = String.valueOf(sid);
-                }
-                Object hq = map.get("historyQueries");
-                if (hq == null) {
-                    hq = map.get("history_queries");
-                }
-                if (hq != null) {
-                    historyQueries = GSON.fromJson(GSON.toJson(hq), STRING_LIST);
-                    if (historyQueries == null) {
-                        historyQueries = Collections.emptyList();
-                    }
-                }
-                Object uaFlag = map.get("sessionUaAtomicityEnabled");
-                if (uaFlag == null) {
-                    uaFlag = map.get("session_ua_atomicity_enabled");
-                }
-                ua = Boolean.TRUE.equals(uaFlag) || "true".equalsIgnoreCase(String.valueOf(uaFlag));
-            }
-        }
+        Map<String, Object> map = parseContextMap(contextJson);
+        String sessionId = sessionIdFromMap(map);
         AgentSessionApi session = sessionId != null
                 ? new AgentSessionApi(sessionId)
                 : null;
         MatchContext ctx = new MatchContext(session);
-        for (String q : historyQueries) {
+        for (String q : historyQueriesFromMap(map)) {
             if (q != null) {
                 ctx.addHistoryQuery(q);
             }
         }
-        ctx.configureSessionUaAtomicity(ua);
+        ctx.configureSessionUaAtomicity(isUaAtomicityEnabled(map));
         return ctx;
+    }
+
+    /**
+     * 解析 matcher 上下文 JSON。
+     *
+     * @param contextJson 上下文 JSON（可能为 null 或空白）
+     * @return 解析出的键值表；入参为空或解析结果为 null 时返回空表
+     */
+    @SuppressWarnings("unchecked")
+    private static Map<String, Object> parseContextMap(String contextJson) {
+        if (contextJson == null || contextJson.isBlank()) {
+            return Collections.emptyMap();
+        }
+        Map<String, Object> map = GSON.fromJson(contextJson, Map.class);
+        return map != null ? map : Collections.emptyMap();
+    }
+
+    /**
+     * 从上下文里取会话 ID（驼峰键优先，其次下划线键）。
+     *
+     * @param map 上下文键值表
+     * @return 会话 ID；键缺失时返回 null
+     */
+    private static String sessionIdFromMap(Map<String, Object> map) {
+        Object sid = firstPresent(map, "sessionId", "session_id");
+        return sid == null ? null : String.valueOf(sid);
+    }
+
+    /**
+     * 从上下文里取历史 query 列表（驼峰键优先，其次下划线键）。
+     *
+     * @param map 上下文键值表
+     * @return 历史 query 列表；键缺失时返回空列表
+     */
+    private static List<String> historyQueriesFromMap(Map<String, Object> map) {
+        Object hq = firstPresent(map, "historyQueries", "history_queries");
+        if (hq == null) {
+            return Collections.emptyList();
+        }
+        List<String> historyQueries = GSON.fromJson(GSON.toJson(hq), STRING_LIST);
+        return historyQueries != null ? historyQueries : Collections.emptyList();
+    }
+
+    /**
+     * 判断会话 UA 原子性开关是否打开（驼峰键优先，其次下划线键）。
+     *
+     * @param map 上下文键值表
+     * @return 开关打开时返回 true
+     */
+    private static boolean isUaAtomicityEnabled(Map<String, Object> map) {
+        Object uaFlag = firstPresent(map, "sessionUaAtomicityEnabled", "session_ua_atomicity_enabled");
+        return Boolean.TRUE.equals(uaFlag) || "true".equalsIgnoreCase(String.valueOf(uaFlag));
+    }
+
+    /**
+     * 按顺序返回第一个存在的键值。
+     *
+     * @param map   上下文键值表
+     * @param key   首选键名
+     * @param alias 备用键名
+     * @return 命中的原始值；两个键都不存在时返回 null
+     */
+    private static Object firstPresent(Map<String, Object> map, String key, String alias) {
+        Object value = map.get(key);
+        return value != null ? value : map.get(alias);
     }
 }

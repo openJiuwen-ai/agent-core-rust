@@ -35,12 +35,9 @@ public class TaskFilter {
      * Validate that at least one filter parameter is provided.
      */
     private void validate() {
-        boolean allEmpty = taskId == null
-                && sessionId == null
-                && userId == null
-                && priority == null
-                && status == null
-                && !isRoot;
+        boolean noIdentity = taskId == null && sessionId == null && userId == null;
+        boolean noSelector = priority == null && status == null && !isRoot;
+        boolean allEmpty = noIdentity && noSelector;
         if (allEmpty) {
             throw ErrorHelper.buildError(StatusCode.AGENT_CONTROLLER_TASK_PARAM_ERROR,
                     "error_msg", "At least one filter parameter must be provided");

@@ -32,65 +32,11 @@ public abstract class AbstractHarnessTool extends Tool {
     }
 
     protected static ToolCard toolCard(String id, String name, String description) {
+        // BaseCard 已提供公开 setter，无需反射写私有字段。
         ToolCard card = new ToolCard();
-        assignCardField(card, "id", id);
-        assignCardField(card, "name", name);
-        assignCardField(card, "description", description);
+        card.setId(id);
+        card.setName(name);
+        card.setDescription(description);
         return card;
-    }
-
-    protected static Object readField(Object target, String fieldName) {
-        if (target == null) {
-            throw new IllegalStateException("readField() returned no value");
-        }
-        Class<?> type = target.getClass();
-        while (type != null) {
-            try {
-                java.lang.reflect.Field field = type.getDeclaredField(fieldName);
-                field.setAccessible(true);
-                return field.get(target);
-            } catch (NoSuchFieldException ignored) {
-                type = type.getSuperclass();
-            } catch (IllegalAccessException e) {
-                throw new IllegalStateException("Failed to read field '" + fieldName + "'", e);
-            }
-        }
-        throw new IllegalStateException("readField() returned no value");
-    }
-
-    protected static String readStringField(Object target, String fieldName) {
-        Object value = readField(target, fieldName);
-        if (!(value != null)) {
-            throw new IllegalStateException("readStringField() returned no value");
-        }
-        return String.valueOf(value);
-    }
-
-    protected static Integer readIntField(Object target, String fieldName) {
-        Object value = readField(target, fieldName);
-        if (value instanceof Integer integer) {
-            return integer;
-        }
-        if (value instanceof Number number) {
-            return number.intValue();
-        }
-        throw new IllegalStateException("readIntField() returned no value");
-    }
-
-    private static void assignCardField(Object target, String fieldName, Object value) {
-        Class<?> type = target.getClass();
-        while (type != null) {
-            try {
-                java.lang.reflect.Field field = type.getDeclaredField(fieldName);
-                field.setAccessible(true);
-                field.set(target, value);
-                return;
-            } catch (NoSuchFieldException ignored) {
-                type = type.getSuperclass();
-            } catch (IllegalAccessException e) {
-                throw new IllegalStateException("Failed to set field '" + fieldName + "'", e);
-            }
-        }
-        throw new IllegalStateException("Field not found: " + fieldName);
     }
 }

@@ -51,11 +51,8 @@ public class AgentCard extends BaseCard {
         if (params instanceof Map) {
             return (Map<String, Object>) params;
         }
-        if (params instanceof Class<?> cls) {
-            // Return a minimal descriptor so callers can identify the schema type.
-            return Map.of("$javaClass", cls.getName());
-        }
-        return Map.of();
+        // Return a minimal descriptor so callers can identify the schema type.
+        return params instanceof Class<?> cls ? Map.of("$javaClass", cls.getName()) : Map.of();
     }
 
     /**

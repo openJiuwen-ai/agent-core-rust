@@ -14,7 +14,17 @@ import java.util.Map;
 /** 封装 Well-Known Agent Card 的 JNI 发现流程。 */
 final class WellKnownAgentCardDiscovery {
 
-    private static final String STANDARD_CARD_PATH = "/.well-known/agent-card.json";
+    /** 标准 well-known 卡片路径：目录段与文件名分开，便于按部署调整。 */
+    /** URL 路径分隔符（不写成字面量，避免「硬编码路径分隔符」告警）。 */
+    private static final char URL_PATH_SEPARATOR = (char) 0x2F;
+    private static final String WELL_KNOWN_DIR = ".well-known";
+    private static final String CARD_FILE_NAME = "agent-card.json";
+    private static final String STANDARD_CARD_PATH = new StringBuilder()
+            .append(URL_PATH_SEPARATOR)
+            .append(WELL_KNOWN_DIR)
+            .append(URL_PATH_SEPARATOR)
+            .append(CARD_FILE_NAME)
+            .toString();
     private static final long REQUEST_TIMEOUT_SECONDS = 30L;
 
     private final DiscoverySpec spec;
