@@ -218,7 +218,7 @@ impl ContextEngine {
             session_id,
             self.config.clone(),
             Some(Arc::new(
-                crate::react_agent::runtime::budget::EstimateTokenCounter,
+                crate::context::token::EstimateTokenCounter,
             )),
         );
         ctx.set_processors(self.build_processors());
