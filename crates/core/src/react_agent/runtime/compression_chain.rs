@@ -70,7 +70,7 @@ fn default_max_llm_calls_per_prepare() -> u32 {
 }
 
 fn default_transient_retries() -> u32 {
-    0
+    2
 }
 
 fn default_retry_base_delay_ms() -> u64 {
@@ -99,7 +99,7 @@ pub struct CompressionChainConfig {
     pub overflow_ladder: OverflowLadderConfig,
     /// C-10: B3a transient retries for the summary call, independent of
     /// `overflow_ladder.enabled` (the pre-A0004 bug made these unreachable
-    /// while the ladder was off). Defaults to 0 (disabled); the host opts in.
+    /// while the ladder was off).
     #[serde(default = "default_transient_retries")]
     pub transient_retries: u32,
     /// C-10: B3a backoff base in milliseconds (`base * 2^n`).
@@ -108,10 +108,9 @@ pub struct CompressionChainConfig {
     /// P0 fallback policy for the FullCompact failure path. This module does
     /// not consume it; [`super::context_pipeline::prepare`] maps it onto
     /// `FullCompactProcessorConfig` before the processor is built (A0004 C-01).
-    /// Defaults to [`FallbackPolicy::Legacy`].
     pub fallback: FallbackPolicy,
     /// P0: reject a fallback summary that is still over budget. Mapped by the
-    /// context pipeline exactly like [`Self::fallback`]. Defaults to `false`.
+    /// context pipeline exactly like [`Self::fallback`].
     pub reject_fallback_over_budget: bool,
 }
 
@@ -127,10 +126,10 @@ impl Default for CompressionChainConfig {
             transient_retries: default_transient_retries(),
             retry_base_delay_ms: default_retry_base_delay_ms(),
             fallback: FallbackPolicy::default(),
-            // P2: the P0 bounded/reject behaviour is opt-in. The chain executor
-            // itself stays inert; the context pipeline maps these onto the
-            // FullCompact failure path (A0004 C-01).
-            reject_fallback_over_budget: false,
+            // P0 value (planning §5.2); the chain executor itself stays inert,
+            // the context pipeline maps this onto the FullCompact failure path
+            // (A0004 C-01).
+            reject_fallback_over_budget: true,
         }
     }
 }
@@ -990,12 +989,16 @@ mod tests {
         assert_eq!(config.overflow_ladder.ratios, vec![0.85, 0.65, 0.5]);
         assert_eq!(config.overflow_ladder.max_attempts, 3);
         // C-10: B3a knobs live on the chain config, independent of the ladder.
-        // P2: retries, bounded fallback and over-budget rejection are off by
-        // default; only the backoff base keeps its C-03 value.
-        assert_eq!(config.transient_retries, 0);
+        assert_eq!(config.transient_retries, 2);
         assert_eq!(config.retry_base_delay_ms, 1000);
-        assert_eq!(config.fallback, FallbackPolicy::Legacy);
-        assert!(!config.reject_fallback_over_budget);
+        assert_eq!(
+            config.fallback,
+            FallbackPolicy::Bounded {
+                max_summary_chars: 8192,
+                max_message_chars: 4096
+            }
+        );
+        assert!(config.reject_fallback_over_budget);
         assert_eq!(config.layers.len(), 3);
         assert!(config.layers.iter().all(|layer| !layer.enabled));
         assert_eq!(config.layers[0].kind, CompressionLayerKind::Dialogue);
@@ -1046,7 +1049,7 @@ mod tests {
         assert_eq!(config.target_ratio, 0.7);
         assert_eq!(config.max_llm_calls_per_prepare, 1);
         assert_eq!(config.layers.len(), 1);
-        assert_eq!(config.transient_retries, 0);
+        assert_eq!(config.transient_retries, 2);
         assert_eq!(config.retry_base_delay_ms, 1000);
     }
 

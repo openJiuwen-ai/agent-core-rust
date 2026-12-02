@@ -225,12 +225,11 @@ fn first_number_field<'a>(text: &'a str, key: &str) -> Option<&'a str> {
 /// How the no-LLM fallback summary is built when the LLM is absent, fails, or
 /// returns empty content.
 ///
-/// * [`FallbackPolicy::Bounded`] — opt-in: skip earlier summaries and cap both
-///   per-message and total text, so a summary can never swallow / amplify an
-///   earlier summary.
-/// * [`FallbackPolicy::Legacy`] — default: the pre-P0 behaviour (byte-for-byte
-///   rollback). Hosts opt into the other policies through
-///   [`CompressionChainConfig`](crate::react_agent::runtime::compression_chain::CompressionChainConfig).
+/// * [`FallbackPolicy::Bounded`] — P0 default: skip earlier summaries and cap
+///   both per-message and total text, so a summary can never swallow / amplify
+///   an earlier summary.
+/// * [`FallbackPolicy::Legacy`] — the pre-P0 behaviour (byte-for-byte rollback
+///   switch).
 /// * [`FallbackPolicy::Drop`] — Python semantics: no fallback, leave the
 ///   original history untouched (opt-in).
 #[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
@@ -257,15 +256,15 @@ fn default_max_message_chars() -> u32 {
 }
 
 fn default_skip_existing_summary() -> bool {
-    false
+    true
 }
 
 fn default_reject_fallback_over_budget() -> bool {
-    false
+    true
 }
 
 fn default_transient_retries() -> u32 {
-    0
+    2
 }
 
 /// C-03: default B3a backoff base. The pre-A0004 50 ms backoff was too short
@@ -312,10 +311,10 @@ impl Default for OverflowLadderConfig {
 
 impl Default for FallbackPolicy {
     fn default() -> Self {
-        // P2: the P0 bounded policy is opt-in; the default is the byte-for-byte
-        // legacy rollback. Hosts enable the new behaviour via
-        // `CompressionChainConfig`.
-        FallbackPolicy::Legacy
+        FallbackPolicy::Bounded {
+            max_summary_chars: default_max_summary_chars(),
+            max_message_chars: default_max_message_chars(),
+        }
     }
 }
 
@@ -445,23 +444,20 @@ pub struct FullCompactProcessorConfig {
     pub session_memory_marker: String,
     pub session_memory_intro: String,
     /// P0 fallback policy (independent of `compression_chain.enabled`).
-    /// Defaults to [`FallbackPolicy::Legacy`].
     #[serde(default)]
     pub fallback_policy: FallbackPolicy,
     /// Skip messages already carrying `metadata.context_summary = true` when
     /// building a bounded fallback summary (P0; forbids summary-of-summary).
-    /// Defaults to `false`; opt in through the host config.
     #[serde(default = "default_skip_existing_summary")]
     pub skip_existing_summary: bool,
     /// Reject applying a fallback summary that still exceeds the context
-    /// window (P0; only the fallback path is tightened). Defaults to `false`.
+    /// window (P0; only the fallback path is tightened).
     #[serde(default = "default_reject_fallback_over_budget")]
     pub reject_fallback_over_budget: bool,
     /// Transient retries for the summary LLM call (B3a; 0 disables).
-    /// Defaults to 0; hosts enable retries explicitly.
     #[serde(default = "default_transient_retries")]
     pub transient_retries: u32,
-    /// Base backoff for retry n: `base * 2^n` ms (1s, 2s, ...).
+    /// Base backoff for retry n: `base * 2^n` ms (50ms, 100ms, ...).
     #[serde(default = "default_retry_base_delay_ms")]
     pub retry_base_delay_ms: u64,
     /// B3b overflow ladder (disabled by default).
@@ -1977,10 +1973,9 @@ impl FullCompactProcessor {
     }
 
     /// B3a: call the summary LLM with a small, conservative transient retry
-    /// loop. At most `transient_retries` retries (default 0, i.e. disabled),
-    /// backing off `retry_base_delay_ms * 2^n` (1s, 2s, ...).
-    /// `remaining_calls` is the shared budget across all overflow-ladder
-    /// levels.
+    /// loop. At most `transient_retries` retries (default 2), backing off
+    /// `retry_base_delay_ms * 2^n` (50ms, 100ms, ...). `remaining_calls` is the
+    /// shared budget across all overflow-ladder levels.
     async fn invoke_summary_with_retries(
         &self,
         invoker: &Arc<dyn SummaryInvoker>,
@@ -3513,8 +3508,7 @@ mod tests {
         assert!(!config.overflow_ladder.enabled);
         assert_eq!(config.overflow_ladder.ratios, vec![0.85, 0.65, 0.5]);
         assert_eq!(config.overflow_ladder.max_attempts, 3);
-        // P2: retries are off by default.
-        assert_eq!(config.transient_retries, 0);
+        assert_eq!(config.transient_retries, 2);
         // C-03: seconds-level B3a backoff base (was 50 ms).
         assert_eq!(config.retry_base_delay_ms, 1000);
     }
