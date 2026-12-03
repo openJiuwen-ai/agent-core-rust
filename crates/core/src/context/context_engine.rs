@@ -211,9 +211,16 @@ impl ContextEngine {
     /// create_context and recover_context.
     fn fresh_context(&self, session_id: &str) -> ModelContext {
         // Pass the full config so get_context_window/compress_context can read
-        // window/round/token defaults. token_counter is None for now (stats
-        // degrade to 0 tokens; wire SimpleTokenCounter when real stats needed).
-        let mut ctx = ModelContext::with_config(session_id, self.config.clone(), None);
+        // window/round/token defaults. Inject the production default counter
+        // (EstimateTokenCounter, ÷3) so the counter channel is live instead of
+        // degrading token stats to 0.
+        let mut ctx = ModelContext::with_config(
+            session_id,
+            self.config.clone(),
+            Some(Arc::new(
+                crate::context::token::EstimateTokenCounter,
+            )),
+        );
         ctx.set_processors(self.build_processors());
         ctx
     }

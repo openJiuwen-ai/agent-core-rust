@@ -18,9 +18,21 @@ use async_stream::stream;
 use futures::{Stream, StreamExt};
 use std::pin::Pin;
 
-use crate::common::exception::{build_error, BaseError, StatusCode};
+use crate::common::exception::{build_error, build_error_with_params, BaseError, StatusCode};
 use crate::models::markdown::{MarkdownContent, MarkdownElement, MarkdownElementType};
 use crate::models::output_parser::BaseOutputParser;
+
+/// Serializing an in-memory `MarkdownContent` is deterministic: a failure here
+/// is not a transient model/network condition, so it is explicitly
+/// non-retriable under the W4-B default flip.
+#[allow(dead_code)] // the parser itself is not wired in this crate build
+fn markdown_serialization_error(error: serde_json::Error) -> BaseError {
+    build_error_with_params(
+        StatusCode::ModelCallFailed,
+        format!("markdown serialization failed: {}", error),
+        std::collections::HashMap::from([("retriable".to_string(), serde_json::json!(false))]),
+    )
+}
 
 /// Markdown output parser (mirrors java `MarkdownOutputParser`).
 pub struct MarkdownOutputParser;
@@ -474,12 +486,7 @@ impl BaseOutputParser for MarkdownOutputParser {
         let mc = Self::parse_markdown(&text);
         // java returns the MarkdownContent POJO; here we serialize it to JSON
         // so the trait's `Value` return type stays consistent.
-        serde_json::to_value(mc).map_err(|e| {
-            build_error(
-                StatusCode::ModelCallFailed,
-                format!("markdown serialization failed: {}", e),
-            )
-        })
+        serde_json::to_value(mc).map_err(markdown_serialization_error)
     }
 
     fn stream_parse(
@@ -517,10 +524,7 @@ impl BaseOutputParser for MarkdownOutputParser {
                     let mc = Self::parse_markdown(&buffer);
                     match serde_json::to_value(mc) {
                         Ok(v) => yield Ok(v),
-                        Err(e) => yield Err(build_error(
-                            StatusCode::ModelCallFailed,
-                            format!("markdown serialization failed: {}", e),
-                        )),
+                        Err(e) => yield Err(markdown_serialization_error(e)),
                     }
                     last_parsed_length = buffer.len();
                 }

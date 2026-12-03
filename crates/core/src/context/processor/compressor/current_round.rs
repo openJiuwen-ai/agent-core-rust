@@ -867,7 +867,7 @@ impl CurrentRoundCompressor {
         filled_prompt = filled_prompt.replace("{selected_messages}", &processed_messages);
 
         let summary = self
-            .invoke_model(&filled_prompt, "current-round compression")
+            .invoke_model(&filled_prompt, "current-round compression", context)
             .await?;
         if summary.trim().is_empty() {
             return None;
@@ -915,7 +915,9 @@ impl CurrentRoundCompressor {
                 &self.summary_merge_target_tokens.to_string(),
             )
             .replace("{compressed_blocks}", &blocks_str);
-        let summary = self.invoke_model(&filled_prompt, "summary merge").await?;
+        let summary = self
+            .invoke_model(&filled_prompt, "summary merge", context)
+            .await?;
         if summary.trim().is_empty() {
             log::info!(
                 "[{}] failed to compress {} old compressed messages",
@@ -936,7 +938,12 @@ impl CurrentRoundCompressor {
     /// failure (mirrors java `invokeModel` catching all exceptions and returning
     /// null). When `self.model` is None (no client injected / construction
     /// failed), also returns None - best-effort pass-through.
-    async fn invoke_model(&self, prompt: &str, phase: &str) -> Option<String> {
+    async fn invoke_model(
+        &self,
+        prompt: &str,
+        phase: &str,
+        context: &mut dyn ProcessorContext,
+    ) -> Option<String> {
         let model = match self.model.as_ref() {
             Some(m) => m,
             None => {
@@ -952,6 +959,8 @@ impl CurrentRoundCompressor {
         match model.invoke(&self.model_name, &prompt_msgs, None).await {
             Ok(response) => Some(response.content_str()),
             Err(err) => {
+                // C-11: report the provider failure to the chain executor.
+                context.record_error(&err);
                 log::warn!(
                     "[{}] compression model invoke failed during {}, skip current processor and continue remaining processors: {}",
                     self.processor_type(),

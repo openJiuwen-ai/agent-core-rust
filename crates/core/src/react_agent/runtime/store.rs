@@ -15,6 +15,13 @@ pub trait SessionStore: Send + Sync {
             .load(&identity.session_id)?
             .filter(|s| s.identity == *identity))
     }
+    /// Revision of the session's current snapshot without deserializing it.
+    /// Observers polling for changes use this to skip a full `load_run` when
+    /// nothing has been committed. `None` means the store cannot answer
+    /// cheaply and callers must fall back to reading the snapshot.
+    fn load_revision(&self, _session: &str) -> Result<Option<u64>> {
+        Ok(None)
+    }
     fn commit(&self, snapshot: &ExecutionSnapshot, expected_revision: u64) -> Result<()>;
     fn acquire_lease(
         &self,

@@ -92,6 +92,12 @@ pub trait ProcessorContext: Send {
         None
     }
 
+    /// Report a provider/model failure that a processor swallowed internally
+    /// (A0004 C-11). The compression-chain executor reads these reports to
+    /// distinguish "no work to do" from "provider failed". Default: no-op, so
+    /// existing contexts and test mocks are unaffected.
+    fn record_error(&mut self, _error: &crate::common::exception::BaseError) {}
+
     /// Downcast to `&mut dyn OffloadCapableContext` when supported. Processors
     /// use this for in-memory offload. Returns `None` for contexts that don't
     /// implement `OffloadCapableContext`.

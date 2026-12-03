@@ -17,6 +17,7 @@
 pub(crate) mod base_model_info;
 pub(crate) mod chunk;
 pub(crate) mod generation;
+pub(crate) mod http_observation;
 #[cfg(feature = "models-inference-affinity")]
 pub(crate) mod inference_affinity_model;
 pub(crate) mod json_output_parser;

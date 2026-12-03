@@ -21,16 +21,22 @@
 use std::collections::{HashMap, HashSet};
 use std::path::PathBuf;
 use std::sync::Arc;
+use std::time::Duration;
 
 use async_trait::async_trait;
 use serde_json::Value;
 
+use crate::common::exception::{build_error, BaseError, StatusCode};
 use crate::context::context_utils::{estimate_message_tokens, CONTEXT_MESSAGE_ID_KEY};
 use crate::context::processor::base::{ProcessResult, ProcessorContext};
+use crate::context::processor::offloader::message_summary::{
+    is_context_overflow_error, CONTEXT_OVERFLOW_KEYWORDS,
+};
 use crate::context::processor::{ContextEvent, ContextProcessor};
 use crate::context::session_memory::{
     find_last_completed_api_round_end, group_completed_api_rounds,
 };
+use crate::context::token::TokenCounter;
 use crate::models::message::{AssistantMessage, BaseMessage};
 use crate::models::model::Model;
 use crate::models::model_request_config::{ModelClientConfig, ModelRequestConfig};
@@ -216,6 +222,205 @@ fn first_number_field<'a>(text: &'a str, key: &str) -> Option<&'a str> {
 // Config (mirror FullCompactProcessorConfig).
 // ---------------------------------------------------------------------------
 
+/// How the no-LLM fallback summary is built when the LLM is absent, fails, or
+/// returns empty content.
+///
+/// * [`FallbackPolicy::Bounded`] — P0 default: skip earlier summaries and cap
+///   both per-message and total text, so a summary can never swallow / amplify
+///   an earlier summary.
+/// * [`FallbackPolicy::Legacy`] — the pre-P0 behaviour (byte-for-byte rollback
+///   switch).
+/// * [`FallbackPolicy::Drop`] — Python semantics: no fallback, leave the
+///   original history untouched (opt-in).
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub enum FallbackPolicy {
+    /// Bounded fallback with the two truncation limits (bytes).
+    Bounded {
+        #[serde(default = "default_max_summary_chars")]
+        max_summary_chars: u32,
+        #[serde(default = "default_max_message_chars")]
+        max_message_chars: u32,
+    },
+    /// Pre-P0 behaviour, kept for a bit-for-bit rollback.
+    Legacy,
+    /// No fallback: if the LLM summary is unavailable, do not compact.
+    Drop,
+}
+
+fn default_max_summary_chars() -> u32 {
+    8192
+}
+
+fn default_max_message_chars() -> u32 {
+    4096
+}
+
+fn default_skip_existing_summary() -> bool {
+    true
+}
+
+fn default_reject_fallback_over_budget() -> bool {
+    true
+}
+
+fn default_transient_retries() -> u32 {
+    2
+}
+
+/// C-03: default B3a backoff base. The pre-A0004 50 ms backoff was too short
+/// for real provider rate-limit windows; one second is the minimum useful
+/// step while the retry loop also honors `retry_after_secs` when the client
+/// surfaces it.
+fn default_retry_base_delay_ms() -> u64 {
+    1000
+}
+
+fn default_ladder_ratios() -> Vec<f32> {
+    vec![0.85, 0.65, 0.5]
+}
+
+fn default_ladder_max_attempts() -> u32 {
+    3
+}
+
+/// B3b: context-overflow ladder (planning §4.5).
+///
+/// When a summary call fails with a classified context-window overflow, the
+/// compact input is shrunk to each ratio in turn (a fraction of the original
+/// estimated token count, keeping a tail suffix) and retried. Disabled by
+/// default; when disabled the summary path is unchanged (`8a821c2`).
+#[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize)]
+#[serde(default)]
+pub struct OverflowLadderConfig {
+    pub enabled: bool,
+    /// Fractions of the original compact-input tokens to keep, in order.
+    pub ratios: Vec<f32>,
+    /// Maximum number of shrink-and-retry levels (bounded by `ratios.len()`).
+    pub max_attempts: u32,
+}
+
+impl Default for OverflowLadderConfig {
+    fn default() -> Self {
+        Self {
+            enabled: false,
+            ratios: default_ladder_ratios(),
+            max_attempts: default_ladder_max_attempts(),
+        }
+    }
+}
+
+impl Default for FallbackPolicy {
+    fn default() -> Self {
+        FallbackPolicy::Bounded {
+            max_summary_chars: default_max_summary_chars(),
+            max_message_chars: default_max_message_chars(),
+        }
+    }
+}
+
+/// Where a [`SummaryOutcome`] came from.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum SummarySource {
+    /// A non-empty summary returned by the LLM.
+    Llm,
+    /// The no-LLM fallback builder.
+    Fallback,
+    /// No summary at all (model-required mode or [`FallbackPolicy::Drop`]).
+    None,
+}
+
+/// Internal result of `generate_summary`: the text plus its provenance, so the
+/// caller can apply stricter acceptance rules to fallback summaries only.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct SummaryOutcome {
+    pub text: String,
+    pub source: SummarySource,
+    /// B3b: number of overflow-ladder shrink levels actually attempted (0
+    /// when the ladder is disabled or the first call did not overflow).
+    pub ladder_attempts: u32,
+    /// C-05: number of summary LLM invocations in this call sequence (first
+    /// attempts + B3a retries + every ladder level). The single accounting
+    /// definition; callers accumulate it per run.
+    pub summary_calls: u32,
+    /// C-05: number of B3a retry attempts (i.e. invocations beyond the first
+    /// one). With the independent summary client (`max_retries = 0`) this is
+    /// the only retry channel for compression calls.
+    pub client_retries: u32,
+    /// C-06: the ladder was enabled but exhausted; compaction was abandoned
+    /// and the original history kept (py semantics).
+    pub ladder_exhausted: bool,
+}
+
+impl SummaryOutcome {
+    fn none() -> Self {
+        Self {
+            text: String::new(),
+            source: SummarySource::None,
+            ladder_attempts: 0,
+            summary_calls: 0,
+            client_retries: 0,
+            ladder_exhausted: false,
+        }
+    }
+
+    fn none_with_attempts(ladder_attempts: u32, ladder_exhausted: bool) -> Self {
+        Self {
+            text: String::new(),
+            source: SummarySource::None,
+            ladder_attempts,
+            summary_calls: 0,
+            client_retries: 0,
+            ladder_exhausted,
+        }
+    }
+}
+
+/// Mutable accounting for one `generate_summary` call sequence.
+#[derive(Debug, Default, Clone, Copy)]
+struct SummaryCallStats {
+    calls: u32,
+    retries: u32,
+}
+
+/// Result of one summary call sequence (B3a retries + B3b ladder levels).
+enum LadderCallResult {
+    /// A summary was returned; `attempts` is the number of shrink levels used.
+    Ok {
+        assistant: AssistantMessage,
+        attempts: u32,
+    },
+    /// The ladder was enabled but could not recover from the overflow: every
+    /// level failed (or no smaller input was possible). Abandon compaction and
+    /// keep the original text.
+    Exhausted { attempts: u32 },
+    /// Pre-B3b failure semantics (non-overflow error or ladder disabled).
+    Failed(BaseError),
+}
+
+/// B3b: pure span calculation. Given per-message token estimates, return the
+/// index of the first retained message so that the retained tail suffix fits
+/// `budget_tokens`. Always keeps at least one message.
+pub(crate) fn ladder_tail_start(tokens: &[u32], budget_tokens: u64) -> usize {
+    if tokens.is_empty() {
+        return 0;
+    }
+    let mut used = 0u64;
+    let mut start = tokens.len();
+    for index in (0..tokens.len()).rev() {
+        let tokens_here = u64::from(tokens[index]);
+        if used.saturating_add(tokens_here) > budget_tokens {
+            break;
+        }
+        used += tokens_here;
+        start = index;
+    }
+    if start == tokens.len() {
+        tokens.len() - 1
+    } else {
+        start
+    }
+}
+
 /// Configuration for [`FullCompactProcessor`]. Mirrors Java
 /// `FullCompactProcessorConfig`.
 #[derive(Debug, Clone, serde::Deserialize)]
@@ -238,6 +443,26 @@ pub struct FullCompactProcessorConfig {
     pub recent_messages_notice: String,
     pub session_memory_marker: String,
     pub session_memory_intro: String,
+    /// P0 fallback policy (independent of `compression_chain.enabled`).
+    #[serde(default)]
+    pub fallback_policy: FallbackPolicy,
+    /// Skip messages already carrying `metadata.context_summary = true` when
+    /// building a bounded fallback summary (P0; forbids summary-of-summary).
+    #[serde(default = "default_skip_existing_summary")]
+    pub skip_existing_summary: bool,
+    /// Reject applying a fallback summary that still exceeds the context
+    /// window (P0; only the fallback path is tightened).
+    #[serde(default = "default_reject_fallback_over_budget")]
+    pub reject_fallback_over_budget: bool,
+    /// Transient retries for the summary LLM call (B3a; 0 disables).
+    #[serde(default = "default_transient_retries")]
+    pub transient_retries: u32,
+    /// Base backoff for retry n: `base * 2^n` ms (50ms, 100ms, ...).
+    #[serde(default = "default_retry_base_delay_ms")]
+    pub retry_base_delay_ms: u64,
+    /// B3b overflow ladder (disabled by default).
+    #[serde(default)]
+    pub overflow_ladder: OverflowLadderConfig,
 }
 
 impl Default for FullCompactProcessorConfig {
@@ -273,6 +498,12 @@ impl Default for FullCompactProcessorConfig {
             recent_messages_notice: FULL_COMPACT_RECENT_MESSAGES_NOTICE.to_string(),
             session_memory_marker: SESSION_MEMORY_BOUNDARY_MARKER.to_string(),
             session_memory_intro: SESSION_MEMORY_SUMMARY_INTRO.to_string(),
+            fallback_policy: FallbackPolicy::default(),
+            skip_existing_summary: default_skip_existing_summary(),
+            reject_fallback_over_budget: default_reject_fallback_over_budget(),
+            transient_retries: default_transient_retries(),
+            retry_base_delay_ms: default_retry_base_delay_ms(),
+            overflow_ladder: OverflowLadderConfig::default(),
         }
     }
 }
@@ -945,6 +1176,31 @@ fn safe_slice_from(text: &str, start: usize) -> String {
     text[s..].to_string()
 }
 
+/// `true` when a message already is a compaction summary (P0 skip predicate).
+fn is_context_summary_message(message: &BaseMessage) -> bool {
+    message
+        .metadata
+        .as_ref()
+        .and_then(|metadata| metadata.get("context_summary"))
+        == Some(&Value::Bool(true))
+}
+
+/// Truncate `text` to at most `max_bytes` **including** `marker`, on a UTF-8
+/// character boundary. The P0 bounded fallback relies on this hard cap.
+fn truncate_with_marker(text: &str, max_bytes: usize, marker: &str) -> String {
+    if text.len() <= max_bytes {
+        return text.to_string();
+    }
+    if max_bytes == 0 {
+        return String::new();
+    }
+    if max_bytes <= marker.len() {
+        return safe_slice_to(marker, max_bytes);
+    }
+    let keep = max_bytes - marker.len();
+    format!("{}{}", safe_slice_to(text, keep), marker)
+}
+
 /// Java's `FullCompactProcessor.apiRound`.
 fn api_round(messages: &[BaseMessage]) -> bool {
     if messages.is_empty() {
@@ -955,6 +1211,114 @@ fn api_round(messages: &[BaseMessage]) -> bool {
         return false;
     }
     rounds[rounds.len() - 1][1] == messages.len()
+}
+
+// ---------------------------------------------------------------------------
+// Summary invocation boundary (B3a).
+// ---------------------------------------------------------------------------
+
+/// Injection seam for the summary LLM call. Production uses
+/// [`ModelSummaryInvoker`]; unit tests inject a fake to exercise retry policy
+/// without a live endpoint.
+#[async_trait]
+pub(crate) trait SummaryInvoker: Send + Sync {
+    async fn invoke_summary(
+        &self,
+        model: &str,
+        messages: &[BaseMessage],
+    ) -> Result<AssistantMessage, BaseError>;
+}
+
+struct ModelSummaryInvoker {
+    model: Arc<Model>,
+}
+
+#[async_trait]
+impl SummaryInvoker for ModelSummaryInvoker {
+    async fn invoke_summary(
+        &self,
+        model: &str,
+        messages: &[BaseMessage],
+    ) -> Result<AssistantMessage, BaseError> {
+        self.model.invoke(model, messages, None).await
+    }
+}
+
+/// Conservative transient-error classifier (B3a). Only explicit transient
+/// signals are retried; auth / parameter / context-overflow failures are not.
+pub(crate) fn is_transient_summary_error(err: &BaseError) -> bool {
+    // C-02: overflow is never a transient error. Classify through the exact
+    // same predicate/keyword set as the B3b ladder so "retry B3a" and "shrink
+    // B3b" can never both claim one error.
+    if is_context_overflow_error(err) {
+        return false;
+    }
+
+    // Configuration / parameter errors are never transient.
+    match err.status() {
+        StatusCode::ModelInvokeParamError
+        | StatusCode::ModelConfigError
+        | StatusCode::ModelClientConfigInvalid
+        | StatusCode::ModelServiceConfigError
+        | StatusCode::ModelProviderInvalid => return false,
+        _ => {}
+    }
+
+    let message = err.message().to_ascii_lowercase();
+
+    // Explicit non-retryable signals win over the status code. Context-overflow
+    // spellings were removed here on purpose: they now live solely in
+    // `CONTEXT_OVERFLOW_KEYWORDS` and are handled by the check at the top.
+    const NON_RETRYABLE: &[&str] = &[
+        "401",
+        "403",
+        "400",
+        "unauthorized",
+        "forbidden",
+        "authentication",
+        "invalid api key",
+        "permission denied",
+        "invalid parameter",
+        "invalid request",
+        "not found",
+        "unknown model",
+        "unsupported model",
+    ];
+    if NON_RETRYABLE.iter().any(|needle| message.contains(needle)) {
+        return false;
+    }
+    // Belt-and-braces: the shared overflow set must never fall through to the
+    // retryable path even if the top check is refactored away.
+    if CONTEXT_OVERFLOW_KEYWORDS
+        .iter()
+        .any(|needle| message.contains(needle))
+    {
+        return false;
+    }
+
+    // `ModelCallFailed` is the generic provider failure. After the hard
+    // exclusions above it is treated as retryable, mirroring the plan.
+    if err.status() == StatusCode::ModelCallFailed {
+        return true;
+    }
+
+    const RETRYABLE: &[&str] = &[
+        "rate limit",
+        "rate_limit",
+        "429",
+        "timeout",
+        "timed out",
+        "temporar",
+        "unavailable",
+        "502",
+        "503",
+        "504",
+        "connection reset",
+        "connection refused",
+        "connection closed",
+        "broken pipe",
+    ];
+    RETRYABLE.iter().any(|needle| message.contains(needle))
 }
 
 // ---------------------------------------------------------------------------
@@ -982,8 +1346,29 @@ pub struct FullCompactProcessor {
     session_memory_intro: String,
     state_reinjector: FullCompactStateReinjector,
     model: Option<Arc<Model>>,
+    summary_invoker: Option<Arc<dyn SummaryInvoker>>,
     require_model_summary: bool,
     model_name: String,
+    fallback_policy: FallbackPolicy,
+    skip_existing_summary: bool,
+    transient_retries: u32,
+    retry_base_delay_ms: u64,
+    /// Provenance of the most recent summary built by this processor instance.
+    last_summary_source: Option<SummarySource>,
+    /// B3b: overflow-ladder levels attempted by the most recent summary.
+    last_ladder_attempts: u32,
+    /// C-05: summary LLM invocations in the most recent summary sequence.
+    last_summary_calls: u32,
+    /// C-05: B3a retry attempts in the most recent summary sequence.
+    last_client_retries: u32,
+    /// C-06: the most recent summary abandoned compaction because the ladder
+    /// was exhausted (py semantics: keep the original history).
+    last_ladder_exhausted: bool,
+    /// C-13: budget token counter injected by the pipeline so ladder sizing
+    /// uses the same metric as the overflow gate. `None` keeps the legacy
+    /// `estimate_message_tokens` behaviour for standalone processor use.
+    token_counter: Option<Arc<dyn TokenCounter>>,
+    token_counter_model: String,
 }
 
 /// Replacement plan built by `build_replacement_messages`.
@@ -1016,10 +1401,23 @@ impl FullCompactProcessor {
         let is_session_memory_enabled = config.session_memory_enabled;
         let session_memory_marker = config.session_memory_marker.clone();
         let session_memory_intro = config.session_memory_intro.clone();
+        let fallback_policy = config.fallback_policy.clone();
+        let skip_existing_summary = config.skip_existing_summary;
+        let transient_retries = config.transient_retries;
+        let retry_base_delay_ms = config.retry_base_delay_ms;
 
         // Java: `new Model(config.getModelClient(), config.getModel())` when both
         // are non-null; else null. Model::new does I/O (creates a client) and can
         // fail; Java propagates the exception, so we return Err.
+        //
+        // C-03 explicit diagnostics decision: the summary model is deliberately
+        // NEVER switched to `runtime_diagnostics`. Diagnostics would strip the
+        // provider body from HTTP errors, and `is_context_overflow_error`
+        // (keyword-based) would then silently stop firing the B3b ladder. The
+        // retry policy is instead pinned at the client config level: callers use
+        // an independent summary client with `max_retries = 0`, so the only
+        // retry channel is the observable B3a loop below (which honors
+        // Retry-After when it is present in error params).
         let (model, model_name) = match (&config.model, &config.model_client) {
             (Some(mcfg), Some(ccfg)) => {
                 let model_name = mcfg.model_name.clone();
@@ -1059,10 +1457,78 @@ impl FullCompactProcessor {
             session_memory_marker,
             session_memory_intro,
             state_reinjector,
+            summary_invoker: model
+                .as_ref()
+                .map(|m| Arc::new(ModelSummaryInvoker { model: m.clone() }) as Arc<dyn SummaryInvoker>),
             require_model_summary: false,
             model,
             model_name,
+            fallback_policy,
+            skip_existing_summary,
+            transient_retries,
+            retry_base_delay_ms,
+            last_summary_source: None,
+            last_ladder_attempts: 0,
+            last_summary_calls: 0,
+            last_client_retries: 0,
+            last_ladder_exhausted: false,
+            token_counter: None,
+            token_counter_model: String::new(),
         })
+    }
+
+    /// Test seam: replace the LLM invocation boundary (B3a retry tests).
+    #[cfg(test)]
+    pub(crate) fn set_summary_invoker(&mut self, invoker: Arc<dyn SummaryInvoker>) {
+        self.summary_invoker = Some(invoker);
+    }
+
+    /// C-13: inject the request-budget token counter (same source as the
+    /// overflow gate) for ladder input sizing.
+    pub(crate) fn set_token_counter(&mut self, counter: Arc<dyn TokenCounter>, model: &str) {
+        self.token_counter = Some(counter);
+        self.token_counter_model = model.to_string();
+    }
+
+    /// Provenance of the most recent summary; `None` when no summary was built.
+    pub(crate) fn last_summary_source(&self) -> Option<SummarySource> {
+        self.last_summary_source
+    }
+
+    /// B3b: overflow-ladder levels attempted by the most recent summary.
+    pub(crate) fn last_ladder_attempts(&self) -> u32 {
+        self.last_ladder_attempts
+    }
+
+    /// C-05: summary LLM invocations in the most recent summary sequence
+    /// (first attempts + B3a retries + ladder levels).
+    pub(crate) fn last_summary_calls(&self) -> u32 {
+        self.last_summary_calls
+    }
+
+    /// C-05: B3a retry attempts in the most recent summary sequence.
+    pub(crate) fn last_client_retries(&self) -> u32 {
+        self.last_client_retries
+    }
+
+    /// C-06: whether the most recent summary was abandoned because the
+    /// overflow ladder was exhausted.
+    pub(crate) fn last_ladder_exhausted(&self) -> bool {
+        self.last_ladder_exhausted
+    }
+
+    /// C-13: per-message token estimates for ladder sizing. Uses the injected
+    /// budget counter when present, otherwise the legacy character estimate.
+    fn ladder_token_estimates(&self, messages: &[BaseMessage]) -> Vec<u32> {
+        match self.token_counter.as_ref() {
+            Some(counter) => messages
+                .iter()
+                .map(|message| {
+                    counter.count_messages(std::slice::from_ref(message), &self.token_counter_model)
+                })
+                .collect(),
+            None => messages.iter().map(estimate_message_tokens).collect(),
+        }
     }
 
     /// Explicit compression reports provider failure instead of a fallback transcript.
@@ -1308,48 +1774,298 @@ impl FullCompactProcessor {
     /// need (the no-LLM fallback uses `build_fallback_summary` which is
     /// context-free). Dropping the param avoids holding a non-Send `&dyn
     /// ProcessorContext` across the `model.invoke().await` point.
-    async fn generate_summary(&self, messages: &[BaseMessage]) -> String {
-        let model = match self.model.as_ref() {
-            Some(m) => m,
+    async fn generate_summary(&self, messages: &[BaseMessage]) -> SummaryOutcome {
+        let invoker = match self.summary_invoker.as_ref() {
+            Some(invoker) => invoker,
             None => {
                 return if self.require_model_summary {
-                    String::new()
+                    SummaryOutcome::none()
                 } else {
-                    self.build_fallback_summary(messages)
+                    self.fallback_outcome(messages)
                 }
             }
         };
-        let prompt_messages = vec![
-            system_msg(BASE_COMPACT_PROMPT),
-            user_msg(&serialize_messages(messages)),
-        ];
-        let assistant: Result<AssistantMessage, _> =
-            model.invoke(&self.model_name, &prompt_messages, None).await;
-        match assistant {
-            Ok(a) => {
-                let content = a.content_str().trim().to_string();
+        let mut stats = SummaryCallStats::default();
+        let mut outcome = match self
+            .invoke_summary_with_ladder(invoker, messages, &mut stats)
+            .await
+        {
+            LadderCallResult::Ok {
+                assistant,
+                attempts,
+            } => {
+                let content = assistant.content_str().trim().to_string();
                 if content.is_empty() {
                     log::warn!("[FullCompact] LLM returned empty summary, falling back");
-                    return if self.require_model_summary {
-                        String::new()
+                    if self.require_model_summary {
+                        // Not a ladder exhaustion: the model answered empty.
+                        SummaryOutcome::none_with_attempts(attempts, false)
                     } else {
-                        self.build_fallback_summary(messages)
-                    };
+                        SummaryOutcome {
+                            ladder_attempts: attempts,
+                            ..self.fallback_outcome(messages)
+                        }
+                    }
+                } else {
+                    SummaryOutcome {
+                        text: format_summary(&content),
+                        source: SummarySource::Llm,
+                        ladder_attempts: attempts,
+                        summary_calls: 0,
+                        client_retries: 0,
+                        ladder_exhausted: false,
+                    }
                 }
-                format_summary(&content)
             }
-            Err(e) => {
+            LadderCallResult::Exhausted { attempts } => {
+                // B3b: the ladder is opt-in. When it is exhausted we must not
+                // silently fall back to a possibly-overflowing summary: abandon
+                // compaction and keep the original history (py semantics).
+                log::warn!(
+                    "[FullCompact] overflow ladder exhausted after {} shrink attempt(s); \
+                     abandoning compaction and keeping original history",
+                    attempts
+                );
+                SummaryOutcome::none_with_attempts(attempts, true)
+            }
+            LadderCallResult::Failed(e) => {
                 log::warn!("[FullCompact] LLM summary generation failed: {}", e);
                 if self.require_model_summary {
-                    String::new()
+                    SummaryOutcome::none()
                 } else {
-                    self.build_fallback_summary(messages)
+                    self.fallback_outcome(messages)
+                }
+            }
+        };
+        // C-05: attach the call accounting to every path (including fallback
+        // outcomes) so the pipeline can accumulate a per-run ledger.
+        outcome.summary_calls = stats.calls;
+        outcome.client_retries = stats.retries;
+        outcome
+    }
+
+    /// B3b: run the summary call, and when it fails with a classified
+    /// context-window overflow, shrink the compact input by each configured
+    /// ratio (0.85/0.65/0.5 by default) and retry. B3a transient retries still
+    /// apply inside each level, but the total number of LLM calls is bounded by
+    /// [`Self::summary_call_budget`] so the two mechanisms cannot multiply.
+    async fn invoke_summary_with_ladder(
+        &self,
+        invoker: &Arc<dyn SummaryInvoker>,
+        messages: &[BaseMessage],
+        stats: &mut SummaryCallStats,
+    ) -> LadderCallResult {
+        let ladder = &self.config.overflow_ladder;
+        let max_levels = if ladder.enabled {
+            ladder
+                .max_attempts
+                .min(ladder.ratios.len() as u32) as usize
+        } else {
+            0
+        };
+        // C-13: ladder sizing must use the same token counter as the budget
+        // gate. The counter is injected by the pipeline; when absent (standalone
+        // processor use) fall back to the legacy character estimate.
+        let base_tokens: Vec<u32> = self.ladder_token_estimates(messages);
+        let mut current = messages.to_vec();
+        let mut remaining_calls = self.summary_call_budget();
+        let mut attempts = 0u32;
+        let mut next_ratio = 0usize;
+
+        loop {
+            if remaining_calls == 0 {
+                // Budget exhausted before a call could be made. If any shrink
+                // level already ran, that is an abandonment; otherwise this is
+                // the pre-B3b failure path.
+                return if attempts > 0 {
+                    LadderCallResult::Exhausted { attempts }
+                } else {
+                    LadderCallResult::Failed(build_error(
+                        StatusCode::ModelCallFailed,
+                        "summary call budget exhausted",
+                    ))
+                };
+            }
+            let prompt_messages = vec![
+                system_msg(BASE_COMPACT_PROMPT),
+                user_msg(&serialize_messages(&current)),
+            ];
+            match self
+                .invoke_summary_with_retries(
+                    invoker,
+                    &prompt_messages,
+                    &mut remaining_calls,
+                    stats,
+                )
+                .await
+            {
+                Ok(assistant) => return LadderCallResult::Ok { assistant, attempts },
+                Err(error) => {
+                    if !ladder.enabled || !is_context_overflow_error(&error) {
+                        return LadderCallResult::Failed(error);
+                    }
+                    log::warn!(
+                        "[FullCompact] summary context overflow after {} shrink attempt(s): {}",
+                        attempts,
+                        error
+                    );
+                    // Find the next ratio that actually shrinks the input.
+                    let mut shrunk: Option<Vec<BaseMessage>> = None;
+                    while next_ratio < max_levels {
+                        let ratio = ladder.ratios[next_ratio];
+                        next_ratio += 1;
+                        if !(ratio > 0.0 && ratio < 1.0) {
+                            continue;
+                        }
+                        let candidate = self.shrink_compact_input(messages, &base_tokens, ratio);
+                        if candidate.len() < current.len() {
+                            shrunk = Some(candidate);
+                            break;
+                        }
+                    }
+                    match shrunk {
+                        Some(candidate) => {
+                            current = candidate;
+                            attempts = attempts.saturating_add(1);
+                        }
+                        None => {
+                            // No smaller input available (e.g. a single
+                            // message): the ladder is enabled but cannot make
+                            // progress, so abandon compaction and keep the
+                            // original history instead of falling back.
+                            return LadderCallResult::Exhausted { attempts };
+                        }
+                    }
                 }
             }
         }
     }
 
+    /// B3b: shrink `messages` to the tail suffix whose estimated tokens fit
+    /// `ratio × total`. Ratios are relative to the original compact input, so
+    /// levels are absolute fractions (0.85, 0.65, 0.5), not compounding.
+    fn shrink_compact_input(
+        &self,
+        messages: &[BaseMessage],
+        token_estimates: &[u32],
+        ratio: f32,
+    ) -> Vec<BaseMessage> {
+        let total: u64 = token_estimates.iter().map(|t| u64::from(*t)).sum();
+        let budget = (total as f64 * f64::from(ratio)).ceil() as u64;
+        let start = ladder_tail_start(token_estimates, budget);
+        let start = self.adjust_start_index_for_tool_pairs(messages, start);
+        messages[start..].to_vec()
+    }
+
+    /// B3b + B3a: hard upper bound on LLM calls for one `generate_summary`.
+    /// With the ladder disabled this is exactly `transient_retries + 1`
+    /// (unchanged from B3a).
+    fn summary_call_budget(&self) -> u32 {
+        let ladder = &self.config.overflow_ladder;
+        let ladder_levels = if ladder.enabled {
+            ladder.max_attempts.min(ladder.ratios.len() as u32)
+        } else {
+            0
+        };
+        self.transient_retries
+            .saturating_add(1)
+            .saturating_add(ladder_levels)
+    }
+
+    /// B3a: call the summary LLM with a small, conservative transient retry
+    /// loop. At most `transient_retries` retries (default 2), backing off
+    /// `retry_base_delay_ms * 2^n` (50ms, 100ms, ...). `remaining_calls` is the
+    /// shared budget across all overflow-ladder levels.
+    async fn invoke_summary_with_retries(
+        &self,
+        invoker: &Arc<dyn SummaryInvoker>,
+        prompt_messages: &[BaseMessage],
+        remaining_calls: &mut u32,
+        stats: &mut SummaryCallStats,
+    ) -> Result<AssistantMessage, BaseError> {
+        let attempts = self.transient_retries.saturating_add(1);
+        let mut last_error: Option<BaseError> = None;
+        for attempt in 0..attempts {
+            if *remaining_calls == 0 {
+                return Err(last_error.unwrap_or_else(|| {
+                    build_error(
+                        StatusCode::ModelCallFailed,
+                        "summary call budget exhausted",
+                    )
+                }));
+            }
+            *remaining_calls = remaining_calls.saturating_sub(1);
+            stats.calls = stats.calls.saturating_add(1);
+            match invoker
+                .invoke_summary(&self.model_name, prompt_messages)
+                .await
+            {
+                Ok(assistant) => return Ok(assistant),
+                Err(error) => {
+                    let retryable = is_transient_summary_error(&error);
+                    if attempt + 1 >= attempts || !retryable {
+                        return Err(error);
+                    }
+                    stats.retries = stats.retries.saturating_add(1);
+                    // C-03: exponential backoff from a seconds-level base. When
+                    // the client surfaces a provider Retry-After (diagnostic
+                    // path), wait at least that long. The summary model's
+                    // independent client has `max_retries = 0`, so this loop is
+                    // the only retry channel and the wait is observable.
+                    let mut delay_ms = self
+                        .retry_base_delay_ms
+                        .saturating_mul(1u64 << attempt.min(16));
+                    if let Some(seconds) = error
+                        .params()
+                        .get("retry_after_secs")
+                        .and_then(serde_json::Value::as_u64)
+                    {
+                        delay_ms = delay_ms.max(seconds.saturating_mul(1000));
+                    }
+                    log::warn!(
+                        "[FullCompact] transient summary failure (attempt {}), retrying in {}ms: {}",
+                        attempt + 1,
+                        delay_ms,
+                        error
+                    );
+                    if delay_ms > 0 {
+                        tokio::time::sleep(Duration::from_millis(delay_ms)).await;
+                    }
+                    last_error = Some(error);
+                }
+            }
+        }
+        Err(last_error.unwrap_or_else(|| {
+            build_error(StatusCode::ModelCallFailed, "summary invocation failed")
+        }))
+    }
+
+    /// Build the no-LLM fallback according to [`FallbackPolicy`].
+    fn fallback_outcome(&self, messages: &[BaseMessage]) -> SummaryOutcome {
+        match &self.fallback_policy {
+            FallbackPolicy::Drop => SummaryOutcome::none(),
+            FallbackPolicy::Legacy => SummaryOutcome {
+                text: self.build_fallback_summary(messages),
+                source: SummarySource::Fallback,
+                ..SummaryOutcome::none()
+            },
+            FallbackPolicy::Bounded {
+                max_summary_chars,
+                max_message_chars,
+            } => SummaryOutcome {
+                text: self.build_bounded_fallback_summary(
+                    messages,
+                    *max_summary_chars,
+                    *max_message_chars,
+                ),
+                source: SummarySource::Fallback,
+                ..SummaryOutcome::none()
+            },
+        }
+    }
+
     /// Java's `buildFallbackSummary`: numbered list of the last 20 messages.
+    /// Kept verbatim as the `Legacy` policy (rollback switch).
     fn build_fallback_summary(&self, messages: &[BaseMessage]) -> String {
         let mut lines = Vec::new();
         let size = messages.len() as i64;
@@ -1365,6 +2081,50 @@ impl FullCompactProcessor {
             ));
         }
         format!("Summary:\n{}", lines.join("\n"))
+    }
+
+    /// P0 bounded fallback:
+    /// 1. skip earlier summary messages (`metadata.context_summary == true`),
+    /// 2. cap each message's text at `max_message_chars`,
+    /// 3. cap the whole summary at `max_summary_chars`.
+    ///
+    /// Keeps the `[i] role:` prefix (1-based original index) for debugging.
+    fn build_bounded_fallback_summary(
+        &self,
+        messages: &[BaseMessage],
+        max_summary_chars: u32,
+        max_message_chars: u32,
+    ) -> String {
+        const TRUNCATION_MARKER: &str = "...[TRUNCATED]...";
+        let per_message_cap = max_message_chars as usize;
+        let total_cap = max_summary_chars as usize;
+
+        // Keep the last 20 eligible messages (same window as the legacy path).
+        let mut selected: Vec<(usize, &BaseMessage)> = messages
+            .iter()
+            .enumerate()
+            .filter(|(_, message)| {
+                !(self.skip_existing_summary && is_context_summary_message(message))
+            })
+            .collect();
+        if selected.len() > 20 {
+            selected.drain(..selected.len() - 20);
+        }
+
+        let mut lines = Vec::with_capacity(selected.len());
+        for (index, message) in selected {
+            let text = truncate_with_marker(
+                &message_to_text(message),
+                per_message_cap,
+                TRUNCATION_MARKER,
+            );
+            lines.push(format!("[{}] {}: {}", index + 1, message.role, text));
+        }
+        truncate_with_marker(
+            &format!("Summary:\n{}", lines.join("\n")),
+            total_cap,
+            TRUNCATION_MARKER,
+        )
     }
 
     /// Java's `buildSummaryMessage`.
@@ -1468,7 +2228,7 @@ impl FullCompactProcessor {
 
     /// Java's `buildFullCompactMessages`.
     async fn build_full_compact_messages(
-        &self,
+        &mut self,
         context: &mut dyn ProcessorContext,
         prefix: &[BaseMessage],
         active_messages: &[BaseMessage],
@@ -1482,11 +2242,17 @@ impl FullCompactProcessor {
         if compact_input.is_empty() {
             return None;
         }
-        let summary = self.generate_summary(&compact_input).await;
-        if summary.trim().is_empty() {
+        let outcome = self.generate_summary(&compact_input).await;
+        self.last_summary_source = Some(outcome.source);
+        self.last_ladder_attempts = outcome.ladder_attempts;
+        self.last_summary_calls = outcome.summary_calls;
+        self.last_client_retries = outcome.client_retries;
+        self.last_ladder_exhausted = outcome.ladder_exhausted;
+        if outcome.text.trim().is_empty() {
             log::warn!("[FullCompact] full_compact summary generation returned empty content");
             return None;
         }
+        let summary = outcome.text;
         let retained = self.select_messages_to_keep(active_messages);
         let summary_message = user_msg(&self.build_summary_message(&summary, !retained.is_empty()));
         let boundary = system_msg(&format!("{}\nConversation compacted", self.marker));
@@ -1735,10 +2501,15 @@ impl FullCompactProcessor {
 
     /// Java's `buildReplacementMessages`.
     async fn build_replacement_messages(
-        &self,
+        &mut self,
         context: &mut dyn ProcessorContext,
         all_messages: &[BaseMessage],
     ) -> Replacement {
+        self.last_summary_source = None;
+        self.last_ladder_attempts = 0;
+        self.last_summary_calls = 0;
+        self.last_client_retries = 0;
+        self.last_ladder_exhausted = false;
         let boundary_index = self.find_last_compaction_boundary_index(all_messages);
         let (prefix, active) =
             self.split_messages_at_compaction_boundary(all_messages, boundary_index);
@@ -1842,6 +2613,7 @@ mod tests {
     use super::*;
     use crate::context::processor::base::ProcessorContext;
     use crate::models::tool_call::ToolCall;
+    use crate::tools::tool_info::ToolInfo;
 
     struct MockCtx {
         messages: Vec<BaseMessage>,
@@ -2434,9 +3206,10 @@ mod tests {
             msg("assistant", "a2"),
         ];
         let summary = p.generate_summary(&msgs).await;
-        assert!(summary.starts_with("Summary:\n"));
-        assert!(summary.contains("[1] user: q1"));
-        assert!(summary.contains("[4] assistant: a2"));
+        assert_eq!(summary.source, SummarySource::Fallback);
+        assert!(summary.text.starts_with("Summary:\n"));
+        assert!(summary.text.contains("[1] user: q1"));
+        assert!(summary.text.contains("[4] assistant: a2"));
     }
 
     // ----- build_fallback_summary -----
@@ -2450,6 +3223,443 @@ mod tests {
         assert!(summary.starts_with("Summary:\n"));
         assert!(summary.contains("[6] user: u5"));
         assert!(summary.contains("[25] user: u24"));
+    }
+
+    // ----- B4: bounded fallback (P0) -----
+
+    fn bounded_config(max_summary_chars: u32, max_message_chars: u32) -> FullCompactProcessorConfig {
+        FullCompactProcessorConfig {
+            fallback_policy: FallbackPolicy::Bounded {
+                max_summary_chars,
+                max_message_chars,
+            },
+            ..no_model_config()
+        }
+    }
+
+    fn summary_message(content: &str) -> BaseMessage {
+        let mut message = msg("user", content);
+        message.metadata = Some(serde_json::json!({"context_summary": true}));
+        message
+    }
+
+    #[tokio::test]
+    async fn bounded_fallback_skips_old_summary_and_respects_caps() {
+        let p = FullCompactProcessor::new(bounded_config(500, 120)).unwrap();
+        let mut msgs = Vec::new();
+        for i in 0..10 {
+            msgs.push(msg("user", &format!("message-{i} {}", "x".repeat(400))));
+            msgs.push(msg("assistant", &format!("reply-{i} {}", "y".repeat(400))));
+        }
+        // A previous (poisoned) summary inside the last-20 window must never be
+        // re-summarised.
+        msgs.push(summary_message(&format!(
+            "OLD-SUMMARY-SECRET {}",
+            "s".repeat(2000)
+        )));
+        for i in 10..15 {
+            msgs.push(msg("user", &format!("message-{i} {}", "x".repeat(400))));
+            msgs.push(msg("assistant", &format!("reply-{i} {}", "y".repeat(400))));
+        }
+        let outcome = p.generate_summary(&msgs).await;
+        assert_eq!(outcome.source, SummarySource::Fallback);
+        assert!(!outcome.text.contains("OLD-SUMMARY-SECRET"));
+        assert!(outcome.text.len() <= 500, "len={}", outcome.text.len());
+        assert!(outcome.text.contains("...[TRUNCATED]..."));
+    }
+
+    #[tokio::test]
+    async fn bounded_fallback_length_does_not_grow_over_three_compactions() {
+        let p = FullCompactProcessor::new(bounded_config(600, 100)).unwrap();
+        let mut history: Vec<BaseMessage> = (0..8)
+            .map(|i| msg("user", &format!("round0-{i} {}", "a".repeat(300))))
+            .collect();
+        let mut lengths = Vec::new();
+        for _ in 0..3 {
+            let outcome = p.generate_summary(&history).await;
+            assert_eq!(outcome.source, SummarySource::Fallback);
+            lengths.push(outcome.text.len());
+            assert!(outcome.text.len() <= 600);
+            // The summary is re-injected, then more history accumulates.
+            history.push(summary_message(&outcome.text));
+            for i in 0..4 {
+                history.push(msg("assistant", &format!("follow-{i} {}", "b".repeat(300))));
+            }
+        }
+        assert!(
+            lengths.windows(2).all(|pair| pair[1] <= pair[0]),
+            "fallback summary grew across compactions: {lengths:?}"
+        );
+    }
+
+    #[tokio::test]
+    async fn drop_policy_returns_no_summary() {
+        let p = FullCompactProcessor::new(FullCompactProcessorConfig {
+            fallback_policy: FallbackPolicy::Drop,
+            ..no_model_config()
+        })
+        .unwrap();
+        let outcome = p.generate_summary(&[msg("user", "hello")]).await;
+        assert_eq!(outcome.source, SummarySource::None);
+        assert!(outcome.text.is_empty());
+    }
+
+    #[tokio::test]
+    async fn legacy_policy_keeps_pre_p0_output() {
+        let p = FullCompactProcessor::new(FullCompactProcessorConfig {
+            fallback_policy: FallbackPolicy::Legacy,
+            ..no_model_config()
+        })
+        .unwrap();
+        let msgs = vec![msg("user", &"x".repeat(10_000))];
+        let outcome = p.generate_summary(&msgs).await;
+        assert_eq!(outcome.source, SummarySource::Fallback);
+        // No caps in legacy mode.
+        assert!(outcome.text.len() > 8192);
+    }
+
+    // ----- B3a: transient retry -----
+
+    struct FakeInvoker {
+        calls: std::sync::atomic::AtomicUsize,
+        fail_first: usize,
+        fail_status: StatusCode,
+        fail_message: &'static str,
+        times: std::sync::Mutex<Vec<std::time::Instant>>,
+    }
+
+    impl FakeInvoker {
+        fn new(fail_first: usize, fail_status: StatusCode, fail_message: &'static str) -> Arc<Self> {
+            Arc::new(Self {
+                calls: std::sync::atomic::AtomicUsize::new(0),
+                fail_first,
+                fail_status,
+                fail_message,
+                times: std::sync::Mutex::new(Vec::new()),
+            })
+        }
+
+        fn calls(&self) -> usize {
+            self.calls.load(std::sync::atomic::Ordering::SeqCst)
+        }
+    }
+
+    #[async_trait]
+    impl SummaryInvoker for FakeInvoker {
+        async fn invoke_summary(
+            &self,
+            _model: &str,
+            _messages: &[BaseMessage],
+        ) -> Result<AssistantMessage, BaseError> {
+            let call = self
+                .calls
+                .fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+            self.times.lock().unwrap().push(std::time::Instant::now());
+            if call < self.fail_first {
+                Err(build_error(self.fail_status, self.fail_message))
+            } else {
+                Ok(AssistantMessage::new("<summary>LLM summary</summary>"))
+            }
+        }
+    }
+
+    fn retry_config(transient_retries: u32, retry_base_delay_ms: u64) -> FullCompactProcessorConfig {
+        FullCompactProcessorConfig {
+            transient_retries,
+            retry_base_delay_ms,
+            ..no_model_config()
+        }
+    }
+
+    #[test]
+    fn transient_classifier_is_conservative() {
+        let cases = [
+            (StatusCode::ModelCallFailed, "rate limit exceeded 429", true),
+            (StatusCode::ModelCallFailed, "503 service unavailable", true),
+            (StatusCode::ModelCallFailed, "connection reset by peer", true),
+            (StatusCode::ModelCallFailed, "temporary failure", true),
+            (StatusCode::ModelCallFailed, "plain failure", true),
+            (StatusCode::ModelCallFailed, "401 unauthorized", false),
+            (StatusCode::ModelCallFailed, "403 forbidden", false),
+            (StatusCode::ModelCallFailed, "invalid parameter temperature", false),
+            (StatusCode::ModelCallFailed, "context length exceeded", false),
+            (StatusCode::ModelInvokeParamError, "timeout", false),
+            (StatusCode::ModelConfigError, "rate limit 429", false),
+        ];
+        for (status, message, expected) in cases {
+            let error = build_error(status, message);
+            assert_eq!(
+                is_transient_summary_error(&error),
+                expected,
+                "status={status:?} message={message}"
+            );
+        }
+    }
+
+    #[tokio::test]
+    async fn retry_succeeds_after_two_transient_failures_with_three_calls() {
+        let fake = FakeInvoker::new(2, StatusCode::ModelCallFailed, "rate limit 429");
+        let mut p = FullCompactProcessor::new(retry_config(2, 0)).unwrap();
+        p.set_summary_invoker(fake.clone());
+        let outcome = p.generate_summary(&[msg("user", "hello")]).await;
+        assert_eq!(outcome.source, SummarySource::Llm);
+        assert_eq!(outcome.text, "Summary:\nLLM summary");
+        assert_eq!(fake.calls(), 3);
+        // C-05: B3a retries are observable as part of the summary accounting.
+        assert_eq!(outcome.summary_calls, 3);
+        assert_eq!(outcome.client_retries, 2);
+        assert!(!outcome.ladder_exhausted);
+    }
+
+    /// C-13: ladder sizing must use the injected budget counter, not the
+    /// character-based estimator.
+    #[test]
+    fn ladder_token_estimates_use_injected_budget_counter() {
+        struct FixedCounter;
+        impl crate::context::token::TokenCounter for FixedCounter {
+            fn count(&self, _text: &str, _model: &str) -> u32 {
+                0
+            }
+            fn count_messages(&self, messages: &[BaseMessage], _model: &str) -> u32 {
+                messages.len() as u32 * 7
+            }
+            fn count_tools(&self, _tools: &[ToolInfo], _model: &str) -> u32 {
+                0
+            }
+        }
+        let mut p = FullCompactProcessor::new(no_model_config()).unwrap();
+        let legacy = p.ladder_token_estimates(&ladder_messages());
+        assert_eq!(legacy.len(), 8);
+        assert!(
+            legacy.iter().all(|tokens| *tokens != 7),
+            "legacy character estimate must not be the injected counter"
+        );
+        p.set_token_counter(Arc::new(FixedCounter), "test-model");
+        assert_eq!(p.ladder_token_estimates(&ladder_messages()), vec![7; 8]);
+    }
+
+    #[tokio::test]
+    async fn retry_exhausts_at_three_calls_then_falls_back() {
+        let fake = FakeInvoker::new(usize::MAX, StatusCode::ModelCallFailed, "timed out");
+        let mut p = FullCompactProcessor::new(retry_config(2, 0)).unwrap();
+        p.set_summary_invoker(fake.clone());
+        let outcome = p.generate_summary(&[msg("user", "hello")]).await;
+        assert_eq!(fake.calls(), 3);
+        assert_eq!(outcome.source, SummarySource::Fallback);
+        assert!(outcome.text.starts_with("Summary:\n"));
+    }
+
+    #[tokio::test]
+    async fn non_transient_error_is_not_retried() {
+        let fake = FakeInvoker::new(usize::MAX, StatusCode::ModelInvokeParamError, "bad param");
+        let mut p = FullCompactProcessor::new(retry_config(2, 0)).unwrap();
+        p.set_summary_invoker(fake.clone());
+        let outcome = p.generate_summary(&[msg("user", "hello")]).await;
+        assert_eq!(fake.calls(), 1);
+        assert_eq!(outcome.source, SummarySource::Fallback);
+    }
+
+    #[tokio::test]
+    async fn retry_backoff_is_50_then_100_ms() {
+        let fake = FakeInvoker::new(usize::MAX, StatusCode::ModelCallFailed, "rate limit 429");
+        let mut p = FullCompactProcessor::new(retry_config(2, 50)).unwrap();
+        p.set_summary_invoker(fake.clone());
+        let _ = p.generate_summary(&[msg("user", "hello")]).await;
+        let times = fake.times.lock().unwrap().clone();
+        assert_eq!(times.len(), 3);
+        assert!(times[1].duration_since(times[0]) >= Duration::from_millis(45));
+        assert!(times[2].duration_since(times[1]) >= Duration::from_millis(95));
+    }
+
+    // ----- B3b: overflow ladder -----
+
+    fn ladder_config(max_attempts: u32, transient_retries: u32) -> FullCompactProcessorConfig {
+        FullCompactProcessorConfig {
+            trigger_total_tokens: 1,
+            compression_call_max_tokens: 100_000,
+            messages_to_keep: 10,
+            session_memory_enabled: false,
+            transient_retries,
+            retry_base_delay_ms: 0,
+            overflow_ladder: OverflowLadderConfig {
+                enabled: true,
+                ratios: vec![0.85, 0.65, 0.5],
+                max_attempts,
+            },
+            ..no_model_config()
+        }
+    }
+
+    /// Eight alternating messages with ~100 estimated tokens each (600 bytes
+    /// of content). At 0.85/0.65/0.5 of 800 tokens the tail keeps 6/5/4
+    /// messages respectively, so each level makes real progress.
+    fn ladder_messages() -> Vec<BaseMessage> {
+        (0..8)
+            .map(|index| {
+                let role = if index % 2 == 0 { "user" } else { "assistant" };
+                msg(role, &format!("{}{}", index, "x".repeat(299)))
+            })
+            .collect()
+    }
+
+    #[test]
+    fn ladder_default_config_is_disabled() {
+        let config = FullCompactProcessorConfig::default();
+        assert!(!config.overflow_ladder.enabled);
+        assert_eq!(config.overflow_ladder.ratios, vec![0.85, 0.65, 0.5]);
+        assert_eq!(config.overflow_ladder.max_attempts, 3);
+        assert_eq!(config.transient_retries, 2);
+        // C-03: seconds-level B3a backoff base (was 50 ms).
+        assert_eq!(config.retry_base_delay_ms, 1000);
+    }
+
+    #[test]
+    fn ladder_tail_start_keeps_expected_spans() {
+        let tokens = vec![100, 100, 100, 100, 100];
+        // 0.85 / 0.65 / 0.5 of 500 tokens -> keep 4 / 3 / 2 messages.
+        assert_eq!(ladder_tail_start(&tokens, 425), 1);
+        assert_eq!(ladder_tail_start(&tokens, 325), 2);
+        assert_eq!(ladder_tail_start(&tokens, 250), 3);
+        // Even a zero budget keeps at least the last message.
+        assert_eq!(ladder_tail_start(&tokens, 0), 4);
+        assert_eq!(ladder_tail_start(&[], 10), 0);
+    }
+
+    #[test]
+    fn ladder_overflow_classifier_is_shared_with_offloader() {
+        let overflow = build_error(
+            StatusCode::ModelCallFailed,
+            "This model's maximum context length is exceeded",
+        );
+        assert!(is_context_overflow_error(&overflow));
+        let transient = build_error(StatusCode::ModelCallFailed, "rate limit exceeded 429");
+        assert!(!is_context_overflow_error(&transient));
+    }
+
+    /// C-02: one keyword set governs both classifiers. Every formerly
+    /// mismatched spelling (`exceeds`, `context window`, `context overflow`,
+    /// `context_length`) must be overflow AND non-transient (ladder, not B3a).
+    #[test]
+    fn overflow_errors_are_never_transient_across_both_classifiers() {
+        for message in [
+            "This model's maximum context length is exceeded",
+            "request exceeds the context window",
+            "context overflow detected",
+            "error: context_length_exceeded",
+            "the input is too long for this model",
+        ] {
+            let error = build_error(StatusCode::ModelCallFailed, message);
+            assert!(
+                is_context_overflow_error(&error),
+                "expected overflow classification for {message}"
+            );
+            assert!(
+                !is_transient_summary_error(&error),
+                "overflow must not be retried by B3a: {message}"
+            );
+        }
+        // A genuine transient error still retries.
+        let transient = build_error(StatusCode::ModelCallFailed, "503 service unavailable");
+        assert!(is_transient_summary_error(&transient));
+        assert!(!is_context_overflow_error(&transient));
+    }
+
+    #[tokio::test]
+    async fn ladder_gives_up_after_three_levels_and_keeps_original_messages() {
+        let mut p = FullCompactProcessor::new(ladder_config(3, 2)).unwrap();
+        let fake = FakeInvoker::new(
+            usize::MAX,
+            StatusCode::ModelCallFailed,
+            "context length exceeded",
+        );
+        p.set_summary_invoker(fake.clone());
+        let messages = ladder_messages();
+        let original = messages.clone();
+        let mut ctx = MockCtx { messages };
+
+        let result = p.on_add_messages(&mut ctx, Vec::new()).await;
+
+        // Abandon compaction: no event, original history untouched.
+        assert!(result.event.is_none());
+        assert_eq!(ctx.messages, original);
+        assert_eq!(p.last_ladder_attempts(), 3);
+        assert_eq!(p.last_summary_source(), Some(SummarySource::None));
+        // C-06: exhaustion is observable (py semantics: no compaction).
+        assert!(p.last_ladder_exhausted());
+        assert_eq!(p.last_summary_calls(), 4);
+        assert_eq!(p.last_client_retries(), 0);
+        // One call per level (overflow is not transient), level 0 plus three
+        // shrink levels. The B3a+B3b call budget (2 + 1 + 3 = 6) is respected.
+        assert_eq!(fake.calls(), 4);
+        assert!(fake.calls() as u32 <= p.summary_call_budget());
+        assert_eq!(p.summary_call_budget(), 6);
+    }
+
+    #[tokio::test]
+    async fn ladder_success_after_first_shrink_records_attempts() {
+        let mut p = FullCompactProcessor::new(ladder_config(3, 0)).unwrap();
+        let fake = FakeInvoker::new(
+            1,
+            StatusCode::ModelCallFailed,
+            "context length exceeded",
+        );
+        p.set_summary_invoker(fake.clone());
+        let messages = ladder_messages();
+
+        let outcome = p.generate_summary(&messages).await;
+
+        assert_eq!(outcome.source, SummarySource::Llm);
+        assert_eq!(outcome.ladder_attempts, 1);
+        assert_eq!(fake.calls(), 2);
+    }
+
+    #[tokio::test]
+    async fn ladder_disabled_keeps_pre_b3b_fallback_semantics() {
+        // Defaults: ladder disabled, bounded fallback enabled.
+        let mut p = FullCompactProcessor::new(FullCompactProcessorConfig {
+            retry_base_delay_ms: 0,
+            ..no_model_config()
+        })
+        .unwrap();
+        let fake = FakeInvoker::new(
+            usize::MAX,
+            StatusCode::ModelCallFailed,
+            "context length exceeded",
+        );
+        p.set_summary_invoker(fake.clone());
+
+        let outcome = p.generate_summary(&[msg("user", "hello")]).await;
+
+        // Pre-B3b: a failed LLM call falls back to a bounded summary; the
+        // overflow keyword is not treated as transient, so exactly one call.
+        assert_eq!(outcome.source, SummarySource::Fallback);
+        assert!(!outcome.text.is_empty());
+        assert_eq!(outcome.ladder_attempts, 0);
+        assert_eq!(fake.calls(), 1);
+    }
+
+    #[tokio::test]
+    async fn ladder_disabled_keeps_pre_b3b_output_byte_identical() {
+        // Same fake + same input as the fallback test above; the produced text
+        // must match the bounded fallback builder exactly (no B3b drift).
+        let messages = ladder_messages();
+        let expected = {
+            let p = FullCompactProcessor::new(no_model_config()).unwrap();
+            p.build_bounded_fallback_summary(&messages, 8192, 4096)
+        };
+        let mut p = FullCompactProcessor::new(FullCompactProcessorConfig {
+            retry_base_delay_ms: 0,
+            ..no_model_config()
+        })
+        .unwrap();
+        let fake = FakeInvoker::new(
+            usize::MAX,
+            StatusCode::ModelCallFailed,
+            "context length exceeded",
+        );
+        p.set_summary_invoker(fake.clone());
+        let outcome = p.generate_summary(&messages).await;
+        assert_eq!(outcome.text, expected);
     }
 
     // ----- build_summary_message / build_session_memory_message -----

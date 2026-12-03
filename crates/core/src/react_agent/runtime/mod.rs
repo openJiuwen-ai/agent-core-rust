@@ -1,5 +1,6 @@
 //! Shared execution contracts. This module does not implement a second model loop.
 pub mod budget;
+pub mod compression_chain;
 pub mod context_pipeline;
 pub mod executor;
 pub mod lease;
@@ -9,6 +10,7 @@ pub mod store;
 // 与 `store` 面上的 `kv/sqlite.rs` / `db/sqlite.rs` 同进同出。
 #[cfg(feature = "store-sqlite")]
 pub mod store_sqlite;
+pub use compression_chain::{CompressionChain, CompressionChainConfig};
 use crate::models::{message::BaseMessage, tool_call::ToolCall};
 use async_trait::async_trait;
 use serde::{Deserialize, Serialize};
@@ -73,10 +75,27 @@ pub enum ToolDecision {
     RequestInput { request: InteractionRequest },
     Replace { call: ToolCall },
 }
+impl ToolOutcome {
+    /// A successful tool may carry a user-visible final answer under
+    /// `final_reply`. The runtime then completes the run with that text instead
+    /// of paying another model round to restate a finished result.
+    pub fn final_reply(&self) -> Option<String> {
+        let ToolOutcome::Success(value) = self else {
+            return None;
+        };
+        value.get("final_reply")?.as_str().map(str::to_string)
+    }
+}
+
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
 pub enum ToolOutcome {
     Success(Value),
-    Failure { code: String, retriable: bool },
+    Failure {
+        code: String,
+        retriable: bool,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        message: Option<String>,
+    },
     Denied { reason: String },
     Suspended { interrupt_id: String },
     Cancelled,
@@ -141,6 +160,74 @@ pub struct PendingInterrupt {
 
 fn default_interaction_kind() -> String {
     "tool_approval".into()
+}
+
+/// 一次调用作用在什么对象上：路径、命令或任务号。
+///
+/// 只有规模不够用——「读了 87 次文件」既可能是 20 个文件各读几遍，也可能是
+/// 同一个文件读了 87 遍。参数里的正文（`content` / `text` 之类）一律不取：
+/// 那里有文件内容与用户数据，日志与压缩提示词都不该承载它们。
+///
+/// 路径的识别信息在尾部（文件名），命令也一样——成员轮的 shell 几乎都是
+/// `cd <会话目录> && 真正的命令`，取头部只剩一截谁都不关心的前缀。
+pub(crate) fn tool_target(arguments: &str) -> String {
+    const TAIL_KEYS: [&str; 5] = ["path", "file_path", "filepath", "command", "cmd"];
+    const HEAD_KEYS: [&str; 1] = ["task_id"];
+    const MAX_CHARS: usize = 80;
+    let Ok(Value::Object(map)) = serde_json::from_str::<Value>(arguments) else {
+        return "-".into();
+    };
+    // 批量读一次作用在多个目标上：只记前两个与总数，否则一串路径会把
+    // 80 字符的预算全吃掉，反而看不出这次调用到底读了什么。
+    if let Some(Value::Array(items)) = map.get("files") {
+        let names: Vec<String> = items
+            .iter()
+            .filter_map(Value::as_str)
+            .map(|text| {
+                let flat = text.replace('\n', " ");
+                let count = flat.chars().count();
+                let keep = MAX_CHARS / 2;
+                if count <= keep {
+                    flat
+                } else {
+                    "…".to_string() + &flat.chars().skip(count - keep).collect::<String>()
+                }
+            })
+            .collect();
+        if !names.is_empty() {
+            let shown: Vec<&str> = names.iter().take(2).map(String::as_str).collect();
+            let more = names.len().saturating_sub(shown.len());
+            return format!(
+                "{} files: {}{}",
+                names.len(),
+                shown.join(", "),
+                if more > 0 {
+                    format!(" +{more} more")
+                } else {
+                    String::new()
+                }
+            );
+        }
+    }
+    for (keys, from_tail) in [
+        (HEAD_KEYS.as_slice(), false),
+        (TAIL_KEYS.as_slice(), true),
+    ] {
+        for key in keys {
+            if let Some(Value::String(text)) = map.get(*key) {
+                let flat = text.replace('\n', " ");
+                let count = flat.chars().count();
+                return if count <= MAX_CHARS {
+                    flat
+                } else if from_tail {
+                    "…".to_string() + &flat.chars().skip(count - MAX_CHARS).collect::<String>()
+                } else {
+                    flat.chars().take(MAX_CHARS).collect::<String>() + "…"
+                };
+            }
+        }
+    }
+    "-".into()
 }
 
 #[derive(Clone, Debug, Default, Serialize, Deserialize, PartialEq, Eq)]
@@ -282,8 +369,19 @@ impl ExecutionSnapshot {
 pub struct ReactPosition {
     pub iteration: u32,
     pub model_in_flight: bool,
+    /// 重试分账（W7 v1-R1-03 / v2-R3-07）：循环层 catch-all 账本——传输/瞬时类
+    /// 可重试错误。沿用原字段名，旧快照语义不变。
     #[serde(default)]
     pub model_retries: u32,
+    /// 重试分账：内容类反馈（截断/空响应/未完成里程碑）。py 同构 =
+    /// 长度续跑独立预算（`_MAX_LENGTH_CONTINUATIONS`），不占异常预算。
+    /// 旧快照缺字段按 0 兼容。
+    #[serde(default)]
+    pub feedback_retries: u32,
+    /// 重试分账：坏 tool-call 修复。py 同构 = 校验失败的一次性 repair
+    /// 通道，独立于异常预算。旧快照缺字段按 0 兼容。
+    #[serde(default)]
+    pub repair_retries: u32,
     pub batch_pending: bool,
     pub callback_state: std::collections::HashMap<String, Value>,
     pub input_requests: std::collections::BTreeMap<String, Value>,
@@ -296,6 +394,15 @@ pub struct ReactPosition {
     #[serde(default)]
     pub query_payload: Option<Value>,
     pub output: Option<Value>,
+}
+impl ReactPosition {
+    /// 三个分账计数器统一清零。整步成功（assistant 消息落盘）是当前
+    /// runtime 的重置边界，对应 py rail 的 `before_invoke` 重置。
+    pub fn reset_retry_counters(&mut self) {
+        self.model_retries = 0;
+        self.feedback_retries = 0;
+        self.repair_retries = 0;
+    }
 }
 #[async_trait]
 pub trait AgentRuntime: Send + Sync {
@@ -371,9 +478,35 @@ impl ContextualTool for CoreToolAdapter {
         self.0.card().name()
     }
     async fn invoke(&self, ctx: &ToolExecutionContext, args: Value) -> Result<Value> {
+        // 工具的真实失败原因（参数不合法、任务 id 不存在、权限不够……）是
+        // 模型自我纠正的唯一线索，也是宿主排查的唯一线索；只回一句
+        // 「tool execution failed」会让调用方既改不了也查不到。
         self.0
             .invoke_with_context(ctx, args)
             .await
-            .map_err(|_| RuntimeError::new(ErrorKind::Tool, "tool execution failed"))
+            .map_err(|error| RuntimeError::new(ErrorKind::Tool, error.message()))
+    }
+}
+
+#[cfg(test)]
+mod tool_target_tests {
+    use super::tool_target;
+
+    #[test]
+    fn batch_reads_name_the_targets_they_touched() {
+        let args = r#"{"files":["/a/b/one.txt","/a/b/two.txt","/a/b/three.txt"]}"#;
+        assert_eq!(
+            tool_target(args),
+            "3 files: /a/b/one.txt, /a/b/two.txt +1 more"
+        );
+    }
+
+    #[test]
+    fn long_paths_keep_their_tail() {
+        let path = format!("/home/someone/chats/chat-1793/{}", "x".repeat(120));
+        let args = serde_json::json!({ "path": path }).to_string();
+        let target = tool_target(&args);
+        assert!(target.starts_with('…'), "{target}");
+        assert!(target.ends_with(&"x".repeat(80)), "{target}");
     }
 }

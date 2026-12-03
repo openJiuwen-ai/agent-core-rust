@@ -25,6 +25,7 @@ use crate::models::generation::{
     AudioGenerationResponse, ImageGenerationResponse, VideoGenerationResponse,
 };
 use crate::models::message::{AssistantMessage, BaseMessage};
+use crate::models::model_clients::http_retry_observation::{record_4xx, HttpStatusPoint};
 use crate::models::model_request_config::{ModelClientConfig, ModelRequestConfig};
 use crate::tools::tool_info::ToolInfo;
 
@@ -224,6 +225,12 @@ impl DashScopeModelClient {
         // DashScope returns error status in the response body (status_code field).
         if let Some(status_code) = response_map.get("status_code").and_then(|v| v.as_u64()) {
             if status_code != 200 {
+                // A0004 遗留#4: count 4xx for later retry-waste analysis; the
+                // error construction/retriable decision is intentionally
+                // unchanged (observation first).
+                if let Ok(code) = u16::try_from(status_code) {
+                    record_4xx(HttpStatusPoint::DashScopeBody, code);
+                }
                 let code = response_map
                     .get("code")
                     .map(|v| v.to_string())
@@ -242,6 +249,10 @@ impl DashScopeModelClient {
         }
 
         if !status.is_success() {
+            // A0004 遗留#4: 4xx observation only.
+            if status.is_client_error() {
+                record_4xx(HttpStatusPoint::DashScopeHttp, status.as_u16());
+            }
             let err_msg = format!(
                 "DashScope API HTTP error: {} - {}",
                 status.as_u16(),

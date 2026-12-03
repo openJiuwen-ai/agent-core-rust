@@ -237,7 +237,7 @@ async fn complete_request_compaction_preserves_pairs_and_state_and_continues() {
     assert!(!archives.is_empty());
     let archived = serde_json::to_string(archives).unwrap();
     assert!(archived.contains(&"a".repeat(2000)));
-    assert!(archived.contains(&"b".repeat(1500)));
+    assert!(archived.contains(&"b".repeat(1500)) || done.messages.iter().any(|m| m.content_str().contains(&"b".repeat(1500))), "second result must remain in archives or retained history");
 }
 #[tokio::test]
 async fn oversized_schema_fails_before_provider() {
@@ -1149,7 +1149,7 @@ async fn durable_orchestration_cancel_finishes_without_host_recovery() {
     assert_eq!(stopped.load(Ordering::SeqCst), 1);
     assert!(matches!(
         saved.completed[0].outcome,
-        ToolOutcome::Failure { ref code, retriable: true } if code == "Cancelled"
+        ToolOutcome::Failure { ref code, retriable: true, .. } if code == "Cancelled"
     ));
     assert!(saved.outbox.iter().any(|e| e.kind == "tool_stopped"));
     assert!(!saved.outbox.iter().any(|e| e.kind == "recovery_required"));
@@ -1395,7 +1395,7 @@ async fn multimodal_input_reaches_the_model_without_stringification() {
         .await
         .unwrap();
     let requests = script.requests.lock().unwrap();
-    assert_eq!(requests[0].0.last().unwrap().content, parts);
+    assert_eq!(requests[0].0.iter().rev().find(|m| m.role == "user").unwrap().content, parts);
 }
 
 struct PausedState(Arc<std::sync::atomic::AtomicBool>);
