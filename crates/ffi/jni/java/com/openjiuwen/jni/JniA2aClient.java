@@ -296,18 +296,30 @@ public class JniA2aClient {
         if (events == null || events.isEmpty()) {
             return new LinkedHashMap<>();
         }
+        Map<String, Object> merged = mergeViaNative(events);
+        return merged != null ? merged : new LinkedHashMap<>();
+    }
+
+    /**
+     * 调用 rust 侧合并事件，并解析返回结果。
+     *
+     * <p>序列化失败、返回为空或解析失败时统一返回 null，由调用方决定兜底值。
+     *
+     * @param events wire-event 映射列表
+     * @return 合并结果；失败时返回 null
+     */
+    private static Map<String, Object> mergeViaNative(java.util.List<Map<String, Object>> events) {
         String json;
         try {
             json = nativeMergeRawEvents(MAPPER.writeValueAsString(events));
         } catch (JsonProcessingException t) {
             log.error("JniA2aClient.mergeRawEvents native error: {}", t.toString(), t);
-            return new LinkedHashMap<>();
+            return null;
         }
         if (json == null || json.isEmpty()) {
-            return new LinkedHashMap<>();
+            return null;
         }
-        Map<String, Object> merged = parseMergedMap(json);
-        return merged != null ? merged : new LinkedHashMap<>();
+        return parseMergedMap(json);
     }
 
     /**
