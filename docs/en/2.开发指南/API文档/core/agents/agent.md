@@ -56,7 +56,7 @@ The public path is `openjiuwen_core::agents::ReactTaskExecutor`. Its constructor
 
 `agents::runtime::compression_chain` provides a pluggable pre-compaction chain: after the offloader and before the terminal `FullCompactProcessor`, it runs enabled layers in configuration order and compresses messages down to a target budget. It throttles before terminal compaction and does not replace `FullCompactProcessor`; it is compiled with `react_agent`.
 
-**Disabled by default**: `CompressionChainConfig::default()` has `enabled = false`, so `CompressionChain::run` returns `Ok(None)` without constructing any processor and the existing context pipeline stays byte-for-byte identical. Hosts enable it by injecting a configuration through `ReactRuntimeConfig::compression_chain`; the `FullCompactProcessor` retry, fallback, and overflow-ladder settings are also disabled by default and must be enabled explicitly through the same configuration.
+**Chain disabled by default; fallback and retries enabled by default**: `CompressionChainConfig::default()` has `enabled = false`, so `CompressionChain::run` returns `Ok(None)` without constructing chain processors and the chain path leaves the existing pipeline unchanged. The `FullCompactProcessor` retries, fallback policy, and over-budget rejection are still applied by the context pipeline while the chain is off: `transient_retries=2`, `fallback=Bounded{max_summary_chars:8192,max_message_chars:4096}`, `skip_existing_summary=true`, and `reject_fallback_over_budget=true`; the overflow ladder (`overflow_ladder.enabled`) is off by default. To roll back to the previous behaviour, set `transient_retries=0`, `fallback=Legacy`, and `reject_fallback_over_budget=false`; hosts can override these values through `ReactRuntimeConfig::compression_chain`.
 
 **Public types**:
 
@@ -72,7 +72,7 @@ The public path is `openjiuwen_core::agents::ReactTaskExecutor`. Its constructor
 | `ChainOutcome` | Whole-chain result: `changed`, per-layer `layers`, and `stop_reason` |
 | `OverflowLadderConfig` | Context-overflow ladder: `enabled` (default `false`), `ratios` (default `[0.85, 0.65, 0.5]`), and `max_attempts` (default 3); when a summary call fails with context-window overflow, the input is shrunk by ratio and retried |
 
-Remaining `CompressionChainConfig` fields and defaults: `rule_compression.enabled=false`, `overflow_ladder.enabled=false`, `transient_retries=0` (transient retries for the summary call; 0 disables), `retry_base_delay_ms=1000`, `fallback=Legacy` (the pre-existing byte-for-byte rollback; other fallback policies are opt-in), and `reject_fallback_over_budget=false`. These FullCompact-related settings are also disabled by default; hosts enable the behaviour explicitly.
+Remaining `CompressionChainConfig` fields and defaults: `rule_compression.enabled=false`, `overflow_ladder.enabled=false`, `transient_retries=2` (transient retries for the summary call; 0 disables), `retry_base_delay_ms=1000`, `fallback=Bounded{max_summary_chars:8192,max_message_chars:4096}`, and `reject_fallback_over_budget=true`. `skip_existing_summary=true` exists only on `FullCompactProcessorConfig`; the chain configuration has no such field.
 
 ```rust
 use openjiuwen_core::agents::runtime::{CompressionChainConfig, CompressionLayerKind};
@@ -86,6 +86,20 @@ assert_eq!(config.layers[0].kind, CompressionLayerKind::Dialogue);
 ```
 
 The same configuration can be deserialized from its serde shape (every field has a default), for example `{"enabled": true, "layers": [{"kind": "Dialogue", "enabled": true}]}`.
+
+## Fallback policy and runtime settings
+
+`FallbackPolicy` controls how a fallback summary is built when the LLM summary is unavailable:
+
+- `Bounded { max_summary_chars, max_message_chars }`: the default (8192/4096). Skips messages already marked as summaries (`skip_existing_summary=true`) and truncates both per-message and total text;
+- `Legacy`: the previous implementation, concatenating the last messages verbatim (byte-for-byte rollback);
+- `Drop`: no fallback summary; keeps the original history.
+
+`FullCompactProcessorConfig::reject_fallback_over_budget=true` rejects a fallback summary that is still over the window and keeps the original history.
+
+New `ReactRuntimeConfig` fields: `state_message_tail` (default `false`, tail-anchored state message), `compression_chain` (default `enabled=false`), `max_tool_field_chars` (default 8192; 0 disables), `max_feedback_retries` (default 2), and `max_repair_retries` (default 2).
+
+`ToolOutcome::Failure` gains `message: Option<String>` (default `None`) for tool-failure diagnostics; `ReactPosition` gains `feedback_retries` and `repair_retries` (missing values in older snapshots default to 0).
 
 ## Budget counter EstimateTokenCounter
 

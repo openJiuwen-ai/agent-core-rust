@@ -77,7 +77,9 @@ pub struct ReactRuntimeConfig {
     /// py 同构：rail 双独立计数器（`model_anomaly_detection_rail.py:168-169`）、
     /// 长度续跑独立预算（`agent_support.py:62` `_MAX_LENGTH_CONTINUATIONS`）。
     pub max_model_retries: u32,
+    /// 内容类反馈重试上限（截断/空响应/未完成里程碑），与模型异常预算分账；默认 2。
     pub max_feedback_retries: u32,
+    /// 坏 tool-call 修复重试上限，独立于模型异常预算；默认 2。
     pub max_repair_retries: u32,
     pub lease_ttl: Duration,
     pub budget: RequestBudget,

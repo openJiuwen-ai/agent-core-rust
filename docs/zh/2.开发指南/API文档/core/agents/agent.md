@@ -56,7 +56,7 @@ fn install_rail<T: AgentRail + 'static>(_rail: T) {}
 
 `agents::runtime::compression_chain` 提供可插拔的预压缩链：在 offloader 之后、终态 `FullCompactProcessor` 之前，按配置顺序执行已启用的压缩层，把消息压到目标预算。它是终态压缩前的节流器，不替代 `FullCompactProcessor`；随 `react_agent` 编译。
 
-**默认关闭**：`CompressionChainConfig::default()` 的 `enabled` 为 `false`，此时 `CompressionChain::run` 直接返回 `Ok(None)`，不构造处理器，原有上下文管线逐字节不变。宿主通过 `ReactRuntimeConfig::compression_chain` 注入配置开启；`FullCompactProcessor` 的重试、回退和溢出阶梯默认同样关闭，需经同一配置显式开启。
+**链默认关闭，兜底与重试默认生效**：`CompressionChainConfig::default()` 的 `enabled` 为 `false`，此时 `CompressionChain::run` 直接返回 `Ok(None)`，不构造链处理器，链执行路径不改变原有管线。但 `FullCompactProcessor` 的重试、兜底策略与超预算拒绝由 context pipeline 在链关闭时同样应用，默认值为 `transient_retries=2`、`fallback=Bounded{max_summary_chars:8192,max_message_chars:4096}`、`skip_existing_summary=true`、`reject_fallback_over_budget=true`；溢出阶梯 `overflow_ladder.enabled` 默认关闭。需要回滚到旧行为时，显式配置 `transient_retries=0`、`fallback=Legacy`、`reject_fallback_over_budget=false`；宿主可通过 `ReactRuntimeConfig::compression_chain` 覆盖这些值。
 
 **公开类型**：
 
@@ -72,7 +72,7 @@ fn install_rail<T: AgentRail + 'static>(_rail: T) {}
 | `ChainOutcome` | 整链结果：`changed`、各层结果 `layers` 和 `stop_reason` |
 | `OverflowLadderConfig` | 上下文溢出阶梯：`enabled`（默认 `false`）、`ratios`（默认 `[0.85, 0.65, 0.5]`）、`max_attempts`（默认 3）；摘要调用因上下文窗口溢出失败时，按比例缩小输入后重试 |
 
-`CompressionChainConfig` 的其余字段与默认值：`rule_compression.enabled=false`、`overflow_ladder.enabled=false`、`transient_retries=0`（摘要调用瞬时重试，0 关闭）、`retry_base_delay_ms=1000`、`fallback=Legacy`（旧实现、逐字节回滚；其余回退策略需显式选择）、`reject_fallback_over_budget=false`。这些 FullCompact 相关项的默认值同样为关闭，行为由宿主显式接线开启。
+`CompressionChainConfig` 的其余字段与默认值：`rule_compression.enabled=false`、`overflow_ladder.enabled=false`、`transient_retries=2`（摘要调用瞬时重试，0 关闭）、`retry_base_delay_ms=1000`、`fallback=Bounded{max_summary_chars:8192,max_message_chars:4096}`、`reject_fallback_over_budget=true`。`skip_existing_summary=true` 仅存在于 `FullCompactProcessorConfig`，chain 配置面没有该字段。
 
 ```rust
 use openjiuwen_core::agents::runtime::{CompressionChainConfig, CompressionLayerKind};
@@ -86,6 +86,20 @@ assert_eq!(config.layers[0].kind, CompressionLayerKind::Dialogue);
 ```
 
 同一配置也可按 serde 结构反序列化（字段均有默认值），例如 `{"enabled": true, "layers": [{"kind": "Dialogue", "enabled": true}]}`。
+
+## 兜底策略与运行时配置
+
+`FallbackPolicy` 决定 LLM 摘要不可用时的兜底方式：
+
+- `Bounded { max_summary_chars, max_message_chars }`：默认策略（8192/4096），跳过已被标记为摘要的消息（`skip_existing_summary=true`），对单条消息与总长截断；
+- `Legacy`：旧实现，按原样拼接最后若干条消息，逐字节回滚；
+- `Drop`：不生成兜底摘要，保留原历史。
+
+`FullCompactProcessorConfig` 的 `reject_fallback_over_budget=true` 表示兜底摘要仍超窗时拒绝应用并保留原历史。
+
+`ReactRuntimeConfig` 新增字段：`state_message_tail`（默认 `false`，状态消息尾部化）、`compression_chain`（默认 `enabled=false`）、`max_tool_field_chars`（默认 8192，0 关闭）、`max_feedback_retries`（默认 2）、`max_repair_retries`（默认 2）。
+
+`ToolOutcome::Failure` 新增 `message: Option<String>`（默认 `None`，工具失败诊断回填）；`ReactPosition` 新增 `feedback_retries`、`repair_retries`（旧快照缺字段按 0 兼容）。
 
 ## 预算计数器 EstimateTokenCounter
 

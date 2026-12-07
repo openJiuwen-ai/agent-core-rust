@@ -457,7 +457,7 @@ pub struct FullCompactProcessorConfig {
     /// Transient retries for the summary LLM call (B3a; 0 disables).
     #[serde(default = "default_transient_retries")]
     pub transient_retries: u32,
-    /// Base backoff for retry n: `base * 2^n` ms (50ms, 100ms, ...).
+    /// Base backoff for retry n: `base * 2^n` ms (default 1000 ms → 1s, 2s, ...).
     #[serde(default = "default_retry_base_delay_ms")]
     pub retry_base_delay_ms: u64,
     /// B3b overflow ladder (disabled by default).
