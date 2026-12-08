@@ -56,3 +56,5 @@ pub use interaction::AgentInterrupt;
 pub use session_api::SessionApi;
 pub use session_ref::SessionRef;
 pub use session_stream_ref_registry::SessionStreamRefRegistry;
+// FFI（crates/ffi/py）需要显式绑定"当前会话"：
+pub use self::context_holder::{clear_current_session, get_current_session, set_current_session};
