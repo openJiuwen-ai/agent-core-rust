@@ -37,8 +37,12 @@ def kill_shell_processes_for_session(session_id: str) -> int:
 
 
 def build_adx_shared_scope_key(base_url: str, isolation_key: str | None = None) -> str:
-    """Build the provider shared-cache key for a base_url + isolation key."""
-    parts = [str(base_url).rstrip("/")]
-    if isinstance(isolation_key, str) and isolation_key:
-        parts.append(isolation_key)
-    return "|".join(parts)
+    """Build an unambiguous shared-cache key for a base_url + isolation key.
+
+    The length prefix on ``base`` keeps a ``|`` inside either component from
+    making two different scopes produce the same key.
+    """
+    base = str(base_url).rstrip("/")
+    if not (isinstance(isolation_key, str) and isolation_key):
+        return base
+    return f"{len(base)}:{base}|{isolation_key}"
