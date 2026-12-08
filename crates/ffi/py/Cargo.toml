@@ -1,0 +1,19 @@
+[package]
+name = "openjiuwen-py"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+description = "PyO3 bindings for openjiuwen-core (ffi/py)"
+
+[dependencies]
+openjiuwen-core = { path = "../../core", default-features = false, features = ["full"] }
+pyo3 = { workspace = true }
+serde_json = { workspace = true }
+tokio = { workspace = true }
+futures = { workspace = true }
+uuid = { workspace = true }
+
+[lib]
+name = "openjiuwen_py"
+crate-type = ["cdylib", "rlib"]
