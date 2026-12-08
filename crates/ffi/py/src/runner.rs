@@ -142,7 +142,7 @@ fn remote_client_stop(py: Python<'_>, handle: &str) -> PyResult<()> {
         .map_err(|e| PyRuntimeError::new_err(format!("{e}")))
 }
 
-pub fn register(m: &PyModule) -> PyResult<()> {
+pub fn register(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_function(wrap_pyfunction!(register_remote_client, m)?)?;
     m.add_function(wrap_pyfunction!(create_remote_client, m)?)?;
     m.add_function(wrap_pyfunction!(remote_client_invoke, m)?)?;

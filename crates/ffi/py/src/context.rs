@@ -28,7 +28,7 @@ fn request_usage_from_metadata(metadata_json: &str) -> PyResult<String> {
     .to_string())
 }
 
-pub fn register(m: &PyModule) -> PyResult<()> {
+pub fn register(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_function(wrap_pyfunction!(request_usage_from_metadata, m)?)?;
     Ok(())
 }

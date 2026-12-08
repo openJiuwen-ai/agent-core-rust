@@ -42,7 +42,7 @@ fn format_relation_definitions(language: &str) -> PyResult<String> {
     ))
 }
 
-pub fn register(m: &PyModule) -> PyResult<()> {
+pub fn register(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_function(wrap_pyfunction!(ensure_valid_language, m)?)?;
     m.add_function(wrap_pyfunction!(get_formatting_kwargs, m)?)?;
     m.add_function(wrap_pyfunction!(format_relation_definitions, m)?)?;

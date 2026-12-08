@@ -181,7 +181,7 @@ fn create_a2a_server_adapter(
     PyA2aServerAdapter::new(card_json, agent_id, host, port)
 }
 
-pub fn register(m: &PyModule) -> PyResult<()> {
+pub fn register(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_class::<PyA2aClient>()?;
     m.add_class::<PyA2aServerAdapter>()?;
     m.add_function(wrap_pyfunction!(create_a2a_remote_client, m)?)?;

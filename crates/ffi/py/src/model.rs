@@ -142,7 +142,7 @@ fn create_model_client(
     PyModel::from_config(client_config_json, model_config_json)
 }
 
-pub fn register(m: &PyModule) -> PyResult<()> {
+pub fn register(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_class::<PyModel>()?;
     m.add_function(wrap_pyfunction!(init_model, m)?)?;
     m.add_function(wrap_pyfunction!(create_model_client, m)?)?;

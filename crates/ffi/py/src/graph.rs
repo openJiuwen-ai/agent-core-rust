@@ -13,7 +13,7 @@ fn create_serializer() -> String {
     "json".to_string()
 }
 
-pub fn register(m: &PyModule) -> PyResult<()> {
+pub fn register(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_function(wrap_pyfunction!(create_state, m)?)?;
     m.add_function(wrap_pyfunction!(create_serializer, m)?)?;
     Ok(())

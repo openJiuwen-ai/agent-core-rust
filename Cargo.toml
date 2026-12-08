@@ -74,7 +74,7 @@ log = "0.4"
 # 的传递路径收口之一（另一处为 core 的 regex 直接依赖 optional 化）。
 # auto-color + humantime 保留，日志格式与现状一致。
 env_logger = { version = "0.11", default-features = false, features = ["auto-color", "humantime"] }
-pyo3 = { version = "0.20", features = ["extension-module"] }
+pyo3 = { version = "0.22", features = ["extension-module"] }
 pyo3-asyncio = { version = "0.20", features = ["tokio-runtime"] }
 lazy_static = "1"
 jni = "0.21"

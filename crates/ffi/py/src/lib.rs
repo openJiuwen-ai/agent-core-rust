@@ -31,7 +31,7 @@ fn version() -> &'static str {
 }
 
 #[pymodule]
-fn _rust(_py: Python<'_>, m: &PyModule) -> PyResult<()> {
+fn _rust(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_function(wrap_pyfunction!(version, m)?)?;
     a2a::register(m)?;
     common::register(m)?;

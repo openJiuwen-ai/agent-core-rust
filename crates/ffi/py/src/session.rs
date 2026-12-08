@@ -91,7 +91,7 @@ fn clear_current_session() {
     openjiuwen_core::session::clear_current_session();
 }
 
-pub fn register(m: &PyModule) -> PyResult<()> {
+pub fn register(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_function(wrap_pyfunction!(build_key, m)?)?;
     m.add_function(wrap_pyfunction!(build_key_with_namespace, m)?)?;
     m.add_function(wrap_pyfunction!(create_agent_session, m)?)?;

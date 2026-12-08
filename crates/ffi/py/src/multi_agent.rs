@@ -30,7 +30,7 @@ fn extract_handoff_signal(result_json: &str) -> PyResult<Option<String>> {
     }
 }
 
-pub fn register(m: &PyModule) -> PyResult<()> {
+pub fn register(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_function(wrap_pyfunction!(extract_handoff_signal, m)?)?;
     m.add_function(wrap_pyfunction!(make_team_session, m)?)?;
     Ok(())

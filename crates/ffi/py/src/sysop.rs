@@ -37,7 +37,7 @@ fn generate_isolation_key_template(
     ))
 }
 
-pub fn register(m: &PyModule) -> PyResult<()> {
+pub fn register(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_function(wrap_pyfunction!(generate_isolation_key_template, m)?)?;
     Ok(())
 }

@@ -230,7 +230,7 @@ fn match_answers(input_json: &str, pending_json: &str) -> PyResult<String> {
     Ok(json!({"answers": answers, "unmatched": unmatched}).to_string())
 }
 
-pub fn register(m: &PyModule) -> PyResult<()> {
+pub fn register(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_function(wrap_pyfunction!(is_approval_kind, m)?)?;
     m.add_function(wrap_pyfunction!(interrupt_answer, m)?)?;
     m.add_function(wrap_pyfunction!(interrupt_kind_of, m)?)?;

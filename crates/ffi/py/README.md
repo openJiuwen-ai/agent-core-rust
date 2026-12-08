@@ -52,10 +52,10 @@ cd crates/ffi/py
 PYO3_USE_ABI3_FORWARD_COMPATIBILITY=1 maturin develop
 ```
 
-`PYO3_USE_ABI3_FORWARD_COMPATIBILITY=1` is required on Python 3.13+ because the
-workspace pins PyO3 0.20 (max supported 3.12). The extension is built against
-the stable ABI, which Python 3.13/3.14 can load. If the workspace moves to a
-newer PyO3, this flag can be dropped.
+`PYO3_USE_ABI3_FORWARD_COMPATIBILITY=1` is required on Python 3.14 because the
+workspace pins PyO3 0.22 (max supported 3.13). The extension is built against
+the stable ABI, which Python 3.14 can load. PyO3 0.24+ supports 3.14 natively;
+upgrade before dropping the flag.
 
 ### Windows runtime note (verified locally)
 

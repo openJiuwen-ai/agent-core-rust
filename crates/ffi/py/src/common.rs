@@ -125,7 +125,7 @@ fn build_error(status_code: i64, message: &str) -> String {
     json!({"code": status_code, "message": message}).to_string()
 }
 
-pub fn register(m: &PyModule) -> PyResult<()> {
+pub fn register(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_function(wrap_pyfunction!(get_member_id, m)?)?;
     m.add_function(wrap_pyfunction!(set_member_id, m)?)?;
     m.add_function(wrap_pyfunction!(get_session_id, m)?)?;

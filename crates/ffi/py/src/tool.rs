@@ -50,7 +50,7 @@ fn default_client_output(result_json: &str, tool_name: Option<&str>) -> PyResult
     Ok(output.to_string())
 }
 
-pub fn register(m: &PyModule) -> PyResult<()> {
+pub fn register(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_function(wrap_pyfunction!(is_client_tool, m)?)?;
     m.add_function(wrap_pyfunction!(default_client_output, m)?)?;
     Ok(())

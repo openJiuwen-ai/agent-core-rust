@@ -97,7 +97,7 @@ fn checkpoint_get_default() -> String {
     "default".to_string()
 }
 
-pub fn register(m: &PyModule) -> PyResult<()> {
+pub fn register(m: &Bound<'_, PyModule>) -> PyResult<()> {
     for f in [
         wrap_pyfunction!(eq, m)?,
         wrap_pyfunction!(ne, m)?,
