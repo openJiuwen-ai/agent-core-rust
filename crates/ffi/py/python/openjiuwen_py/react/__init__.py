@@ -21,6 +21,7 @@ __all__ = [
     "pending_interrupts",
     "rail",
     "record_termination_reason",
+    "reset_termination_reason",
     "termination_reason_of",
 ]
 
@@ -34,6 +35,11 @@ def record_termination_reason(reason: str) -> bool:
         return False
     _TERMINATION_REASON.set(reason)
     return True
+
+
+def reset_termination_reason() -> None:
+    """Clear the reason so the next run in the same context starts clean."""
+    _TERMINATION_REASON.set(None)
 
 
 def current_termination_reason() -> str | None:

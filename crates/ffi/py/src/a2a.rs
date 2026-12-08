@@ -7,10 +7,11 @@ use std::sync::{Arc, Mutex};
 use pyo3::exceptions::{PyRuntimeError, PyValueError};
 use pyo3::prelude::*;
 use serde_json::Value;
+use tokio::net::TcpListener;
 use tokio::sync::oneshot;
 
 use openjiuwen_core::a2a::client::{build_client, A2aClient, A2aClientConfig};
-use openjiuwen_core::a2a::server::{build_card_from_json, serve_with_shutdown, RustA2aExecutor};
+use openjiuwen_core::a2a::server::{build_card_from_json, serve_with_listener, RustA2aExecutor};
 
 use crate::runtime::runtime;
 
@@ -99,6 +100,8 @@ pub struct PyA2aServerAdapter {
     addr: SocketAddr,
     shutdown: Mutex<Option<oneshot::Sender<()>>>,
     running: Arc<AtomicBool>,
+    last_error: Arc<Mutex<Option<String>>>,
+    bound_addr: Mutex<Option<SocketAddr>>,
 }
 
 #[pymethods]
@@ -115,29 +118,55 @@ impl PyA2aServerAdapter {
             addr,
             shutdown: Mutex::new(None),
             running: Arc::new(AtomicBool::new(false)),
+            last_error: Arc::new(Mutex::new(None)),
+            bound_addr: Mutex::new(None),
         })
     }
 
     /// Start serving; returns `false` if already running.
+    ///
+    /// The listener is bound before the serve task is spawned, so bind
+    /// failures (e.g. `EADDRINUSE`) are returned as `Err` instead of being
+    /// lost. Runtime errors after the listener is up are stored in
+    /// [`Self::last_error`].
     fn start(&self) -> PyResult<bool> {
-        if self.running.swap(true, Ordering::SeqCst) {
+        if self.running.load(Ordering::SeqCst) {
             return Ok(false);
         }
         let card_value = parse_json(&self.card_json, "card_json")?;
         let card = build_card_from_json(&card_value)
             .map_err(|e| PyRuntimeError::new_err(format!("{e}")))?;
         let executor = RustA2aExecutor::new(self.agent_id.clone());
-        let addr = self.addr;
+        let listener = runtime()
+            .block_on(TcpListener::bind(self.addr))
+            .map_err(|e| PyRuntimeError::new_err(format!("bind {}: {e}", self.addr)))?;
+        let bound = listener
+            .local_addr()
+            .map_err(|e| PyRuntimeError::new_err(format!("local_addr: {e}")))?;
+        if self.running.swap(true, Ordering::SeqCst) {
+            return Ok(false);
+        }
+        if let Ok(mut slot) = self.last_error.lock() {
+            *slot = None;
+        }
+        if let Ok(mut slot) = self.bound_addr.lock() {
+            *slot = Some(bound);
+        }
         let (tx, rx) = oneshot::channel();
         if let Ok(mut slot) = self.shutdown.lock() {
             *slot = Some(tx);
         }
         let running = self.running.clone();
+        let last_error = self.last_error.clone();
         runtime().spawn(async move {
             let shutdown = async {
                 let _ = rx.await;
             };
-            let _ = serve_with_shutdown(card, executor, addr, shutdown, None).await;
+            if let Err(e) = serve_with_listener(card, executor, listener, shutdown, None).await {
+                if let Ok(mut slot) = last_error.lock() {
+                    *slot = Some(format!("{e}"));
+                }
+            }
             running.store(false, Ordering::SeqCst);
         });
         Ok(true)
@@ -158,8 +187,21 @@ impl PyA2aServerAdapter {
         self.running.load(Ordering::SeqCst)
     }
 
+    /// Most recent bind/start/runtime error, if any.
+    fn last_error(&self) -> Option<String> {
+        self.last_error
+            .lock()
+            .ok()
+            .and_then(|slot| slot.clone())
+    }
+
     fn address(&self) -> String {
-        self.addr.to_string()
+        self.bound_addr
+            .lock()
+            .ok()
+            .and_then(|slot| *slot)
+            .unwrap_or(self.addr)
+            .to_string()
     }
 }
 

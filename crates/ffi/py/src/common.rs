@@ -1,7 +1,8 @@
 //! Common helpers: logging context and a simplified `build_error`.
 
+use std::cell::RefCell;
 use std::collections::HashMap;
-use std::sync::{Arc, Mutex, OnceLock};
+use std::sync::{Arc, OnceLock};
 
 use pyo3::exceptions::{PyRuntimeError, PyValueError};
 use pyo3::prelude::*;
@@ -16,15 +17,15 @@ fn task_manager() -> &'static Arc<AsyncTaskManager> {
     MGR.get_or_init(|| Arc::new(AsyncTaskManager::new(ControllerConfig::default())))
 }
 
-static CTX: Mutex<Option<HashMap<String, String>>> = Mutex::new(None);
+std::thread_local! {
+    static CTX: RefCell<HashMap<String, String>> = RefCell::new(HashMap::new());
+}
 
 fn with_ctx<F, R>(f: F) -> R
 where
     F: FnOnce(&mut HashMap<String, String>) -> R,
 {
-    let mut guard = CTX.lock().unwrap_or_else(|e| e.into_inner());
-    let map = guard.get_or_insert_with(HashMap::new);
-    f(map)
+    CTX.with(|cell| f(&mut cell.borrow_mut()))
 }
 
 #[pyfunction]

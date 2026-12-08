@@ -121,7 +121,15 @@ def build_plan_reinjected_content(ctx) -> str:
     if not slug:
         return ""
     workspace = _get(ctx, "workspace_root")
-    candidates = [Path(workspace) / ".plans" / f"{slug}.md"] if workspace else []
+    slug_path = Path(str(slug))
+    if (
+        not workspace
+        or slug_path.is_absolute()
+        or len(slug_path.parts) != 1
+        or slug_path.name in (".", "..")
+    ):
+        return ""
+    candidates = [Path(workspace) / ".plans" / f"{slug_path.name}.md"]
     for path in candidates:
         if path.exists():
             return _truncate(ctx, f"Current plan file: {path}\n\n{path.read_text(encoding='utf-8')}")
