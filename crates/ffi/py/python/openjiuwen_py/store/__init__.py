@@ -3,9 +3,23 @@
 import json as _json
 
 from .. import _rust
+from .._rust import (
+    BaseDbStore,
+    BaseKVStore,
+    BaseMemoryIndex,
+    BaseVectorStore,
+    SimpleMemoryIndex,
+    StorageCodec,
+)
 
 __all__ = [
+    "BaseDbStore",
+    "BaseKVStore",
+    "BaseMemoryIndex",
+    "BaseVectorStore",
     "QueryExpr",
+    "SimpleMemoryIndex",
+    "StorageCodec",
     "array_index",
     "chain_filters",
     "checkpoint_get_default",

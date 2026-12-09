@@ -11,6 +11,8 @@ re-exports only that module's bindings:
 - ``multi_agent``  ↔ ``src/multi_agent.rs``
 - ``react``        ↔ ``src/react.rs``
 - ``session``      ↔ ``src/session.rs``
+- ``single_agent`` ↔ ``src/session.rs`` (single-agent carriers)
+- ``skills``       ↔ ``src/skills.rs``
 - ``store``        ↔ ``src/store.rs``
 - ``sysop``        ↔ ``src/sysop.rs``
 - ``tool``         ↔ ``src/tool.rs``
@@ -28,6 +30,8 @@ from . import (  # noqa: F401
     react,
     runner,
     session,
+    single_agent,
+    skills,
     store,
     sysop,
     tool,
@@ -44,6 +48,8 @@ from .multi_agent import *  # noqa: F401,F403
 from .react import *  # noqa: F401,F403
 from .runner import *  # noqa: F401,F403
 from .session import *  # noqa: F401,F403
+from .single_agent import *  # noqa: F401,F403
+from .skills import *  # noqa: F401,F403
 from .store import *  # noqa: F401,F403
 from .sysop import *  # noqa: F401,F403
 from .tool import default_client_output, is_client_tool  # noqa: F401
@@ -51,10 +57,11 @@ from .workflow import *  # noqa: F401,F403
 
 __all__ = ["version",
            "a2a", "common", "context", "graph", "memory", "model",
-           "multi_agent", "react", "runner", "session", "store", "sysop",
+           "multi_agent", "react", "runner", "session", "single_agent", "skills", "store", "sysop",
            "tool", "workflow"]
 for _module in (a2a, common, context, graph, memory, model,
-                multi_agent, react, runner, session, store, sysop, tool, workflow):
+                multi_agent, react, runner, session, single_agent, skills, store, sysop, tool,
+                workflow):
     for _name in getattr(_module, "__all__", ()):
         if _name not in __all__:
             __all__.append(_name)

@@ -89,3 +89,6 @@ pub use merge_utils::{merge_maps, merge_parser_content};
 
 // prompt（拍平进门面根，物理 src/models/prompt_template.rs）
 pub use prompt_template::PromptTemplate;
+// FFI hosts bind the message-based template (graph prompts, `to_messages`)
+// through this alias; the `prompt` module itself stays crate-private.
+pub use prompt::PromptTemplate as MessagesPromptTemplate;

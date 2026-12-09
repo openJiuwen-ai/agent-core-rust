@@ -7,9 +7,12 @@ use std::sync::Arc;
 use pyo3::exceptions::{PyIOError, PyRuntimeError, PyValueError};
 use pyo3::prelude::*;
 
-use openjiuwen_core::models::{BaseMessage, Model, ModelClientConfig, ModelRequestConfig};
+use openjiuwen_core::models::{
+    BaseMessage, Model, ModelClientConfig, ModelRequestConfig, OpenAIModelClient,
+};
 
 use crate::runtime::runtime;
+use crate::util::arg;
 
 const OPENAI_ACCOUNT_PROVIDER: &str = "OpenAIAccount";
 
@@ -127,6 +130,78 @@ impl PyModel {
     }
 }
 
+impl PyModel {
+    /// Wrap an already-built core model (used by the resource registry).
+    pub(crate) fn from_arc(inner: Arc<Model>) -> Self {
+        Self { inner }
+    }
+
+    pub(crate) fn inner_arc(&self) -> Arc<Model> {
+        self.inner.clone()
+    }
+}
+
+/// Build a core model from a config document:
+/// `{"client_config": {...}, "model_config": {...}}` (both optional shapes
+/// accepted, `model_config` may be omitted).
+pub(crate) fn model_from_value(py: Python<'_>, value: &serde_json::Value) -> PyResult<Arc<Model>> {
+    let _ = py;
+    let client = value
+        .get("client_config")
+        .or_else(|| value.get("clientConfig"))
+        .ok_or_else(|| PyValueError::new_err("model: missing 'client_config'"))?;
+    let client_config: ModelClientConfig = serde_json::from_value(client.clone())
+        .map_err(|e| PyValueError::new_err(format!("client_config: {e}")))?;
+    let model_config: Option<ModelRequestConfig> = value
+        .get("model_config")
+        .or_else(|| value.get("modelConfig"))
+        .filter(|v| !v.is_null())
+        .map(|v| {
+            serde_json::from_value(v.clone())
+                .map_err(|e| PyValueError::new_err(format!("model_config: {e}")))
+        })
+        .transpose()?;
+    let model = Model::new(client_config, model_config)
+        .map_err(|e| PyRuntimeError::new_err(format!("{e}")))?;
+    Ok(Arc::new(model))
+}
+
+/// `OpenAIModelClient` — the OpenAI-compatible model client
+/// (`openjiuwen_core::models::OpenAIModelClient`), built from the request
+/// config and the client config exactly as the Python class is.
+#[pyclass(name = "OpenAIModelClient")]
+pub struct PyOpenAIModelClient {
+    inner: Arc<OpenAIModelClient>,
+}
+
+#[pymethods]
+impl PyOpenAIModelClient {
+    #[new]
+    fn new(
+        py: Python<'_>,
+        model_config: &Bound<'_, PyAny>,
+        model_client_config: &Bound<'_, PyAny>,
+    ) -> PyResult<Self> {
+        let model_config: ModelRequestConfig = arg!(py, "model_config", model_config)?;
+        let client_config: ModelClientConfig = arg!(py, "model_client_config", model_client_config)?;
+        let client = OpenAIModelClient::new(model_config, client_config)
+            .map_err(|e| PyRuntimeError::new_err(format!("{e}")))?;
+        Ok(Self {
+            inner: Arc::new(client),
+        })
+    }
+
+    /// `BaseModelClient.get_client_name()`.
+    #[getter]
+    fn client_name(&self) -> &'static str {
+        self.inner.get_client_name()
+    }
+
+    fn __repr__(&self) -> String {
+        format!("OpenAIModelClient({:?})", self.inner.get_client_name())
+    }
+}
+
 #[pyfunction]
 #[pyo3(signature = (client_config_json, model_config_json=None))]
 fn init_model(client_config_json: &str, model_config_json: Option<&str>) -> PyResult<PyModel> {
@@ -144,6 +219,7 @@ fn create_model_client(
 
 pub fn register(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_class::<PyModel>()?;
+    m.add_class::<PyOpenAIModelClient>()?;
     m.add_function(wrap_pyfunction!(init_model, m)?)?;
     m.add_function(wrap_pyfunction!(create_model_client, m)?)?;
     m.add_function(wrap_pyfunction!(normalize_provider, m)?)?;
