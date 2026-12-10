@@ -8,6 +8,7 @@ import uuid
 
 from .._rust import (
     Model,
+    OpenAIModelClient,
     create_model_client,
     init_model,
     is_openai_account_provider,
@@ -18,6 +19,7 @@ from .._rust import (
 
 __all__ = [
     "Model",
+    "OpenAIModelClient",
     "build_headers",
     "build_request_body",
     "convert_messages",

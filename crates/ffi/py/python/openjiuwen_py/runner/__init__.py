@@ -4,6 +4,14 @@ import asyncio
 import json
 
 from .._rust import (
+    CallbackFramework,
+    LocalFunction,
+    PromptTemplate,
+    ReActAgent,
+    ResourceMgr,
+    Runner,
+    Tool,
+    ToolCard,
     create_remote_client,
     register_remote_client,
     remote_client_invoke,
@@ -12,6 +20,14 @@ from .._rust import (
 )
 
 __all__ = [
+    "CallbackFramework",
+    "LocalFunction",
+    "PromptTemplate",
+    "ReActAgent",
+    "ResourceMgr",
+    "Runner",
+    "Tool",
+    "ToolCard",
     "create_remote_client",
     "deserialize_message_from_stream",
     "register_remote_client",

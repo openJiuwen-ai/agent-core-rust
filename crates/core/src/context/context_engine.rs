@@ -60,7 +60,11 @@ pub fn has_processor(processor_type: &str) -> bool {
 }
 
 /// Instantiate a processor from a ProcessorSpec via the registry.
-fn create_processor(spec: &ProcessorSpec) -> Result<Box<dyn ContextProcessor + Send>, BaseError> {
+///
+/// Public so language bindings (the Python FFI layer) can build a concrete
+/// processor instance for a registered type and drive its hooks directly;
+/// in-crate callers go through [`ContextEngine`] instead.
+pub fn create_processor(spec: &ProcessorSpec) -> Result<Box<dyn ContextProcessor + Send>, BaseError> {
     let factory = {
         let map = factory_map()
             .lock()
