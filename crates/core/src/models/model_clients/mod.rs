@@ -15,6 +15,7 @@
 
 // —— 面（models-core，恒在）——
 pub mod client;
+pub mod http_retry_observation;
 pub mod model_call_id_build_request_params;
 pub mod model_call_id_observability_registrar;
 // 跨 .so 双 tokio 桥：把客户端调用钉扎回归属运行时（memory AAR 场景使用）。

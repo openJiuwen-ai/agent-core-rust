@@ -283,15 +283,25 @@ pub fn is_compression_processor(processor_type: &str, module_name: &str) -> bool
     pt.contains("compressor") || pt.contains("compact") || mn.contains(".processor.compressor.")
 }
 
+/// Estimate token count for a string: `max(len/3, 1)`.
+///
+/// Sole definition point of the production ÷3 formula — both `estimate_tokens`
+/// and `EstimateTokenCounter` delegate here.
+pub fn estimate_str(s: &str) -> u32 {
+    std::cmp::max(s.len() as u32 / 3, 1)
+}
+
 /// Estimate token count for an arbitrary JSON value.
 ///
 /// Strings: `max(len/3, 1)`. Anything else: `max(json_len/3, 1)`.
 pub fn estimate_tokens(content: &Value) -> u32 {
-    let len = match content {
-        Value::String(s) => s.len(),
-        other => other.to_string().len(),
-    };
-    std::cmp::max(len as u32 / 3, 1)
+    match content {
+        Value::String(s) => estimate_str(s),
+        other => {
+            let len = other.to_string().len();
+            std::cmp::max(len as u32 / 3, 1)
+        }
+    }
 }
 
 /// Estimate token count for a single message (based on its content).

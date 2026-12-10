@@ -1,19 +1,26 @@
 //! Checkpointable adapter for the existing context compressor.
 use super::budget::RequestBudget;
+use super::compression_chain::is_coding_context_state_message;
 use super::*;
 use crate::context::processor::compressor::full_compact::{
-    FullCompactProcessor, FullCompactProcessorConfig,
+    FULL_COMPACT_BOUNDARY_MARKER, FullCompactProcessor, FullCompactProcessorConfig, SummarySource,
 };
 use crate::context::processor::{base::ProcessorContext, ContextProcessor};
 use crate::tools::tool_info::ToolInfo;
 use std::collections::HashMap;
 
-struct Context<'a> {
-    messages: Vec<BaseMessage>,
-    snapshot: &'a ExecutionSnapshot,
-    budget: &'a RequestBudget,
-    model: &'a str,
-    archives: HashMap<String, Vec<BaseMessage>>,
+/// Processor view shared by the offloader, the terminal full compactor and the
+/// pluggable compression chain. `pub(crate)` so [`super::compression_chain`]
+/// reuses the exact same context/counter semantics instead of duplicating them.
+pub(crate) struct Context<'a> {
+    pub(crate) messages: Vec<BaseMessage>,
+    pub(crate) snapshot: &'a ExecutionSnapshot,
+    pub(crate) budget: &'a RequestBudget,
+    pub(crate) model: &'a str,
+    pub(crate) archives: HashMap<String, Vec<BaseMessage>>,
+    /// C-11: processor-reported provider failures (bounded; first wins is used
+    /// by the chain executor to distinguish "no work" from "provider failed").
+    pub(crate) errors: Vec<String>,
 }
 impl ProcessorContext for Context<'_> {
     fn messages(&self) -> &[BaseMessage] {
@@ -34,6 +41,13 @@ impl ProcessorContext for Context<'_> {
     fn count_messages_tokens(&self, messages: &[BaseMessage]) -> Option<u32> {
         Some(self.budget.counter.count_messages(messages, self.model))
     }
+    /// C-11: collect provider failures reported by a chain layer. The string is
+    /// bounded to the error's own message (no prompts/headers).
+    fn record_error(&mut self, error: &crate::common::exception::BaseError) {
+        if self.errors.len() < 4 {
+            self.errors.push(error.message().to_string());
+        }
+    }
     fn as_offload_capable(
         &mut self,
     ) -> Option<&mut dyn crate::context::schema::OffloadCapableContext> {
@@ -53,14 +67,41 @@ pub fn reload_archive(snapshot: &ExecutionSnapshot, handle: &str) -> Result<Vec<
         .map_err(|_| RuntimeError::new(ErrorKind::Storage, "invalid context archive"))
 }
 
+/// 当前轮的用户输入位置：最后一条尚未被摘要替代的 user 消息。
+///
+/// 压缩会把「当前轮输入」原样保留在摘要之后。找不到时必须返回 `None`——若这
+/// 一步兜底成下标 0，保留下来的就是 `messages[0]`，即系统提示词。`save()` 会给
+/// 每条消息补 `timestamp`/`run_id`，所以用 `metadata.is_none()` 判「原始输入」
+/// 的写法在第一次落盘后就再也命中不了，于是每压缩一次就复制一份系统提示词，
+/// 直到请求预算装不下（`protected context and output reserve exceed token
+/// budget`）。
+fn current_user_index(messages: &[BaseMessage]) -> Option<usize> {
+    messages.iter().rposition(|m| {
+        m.role == "user"
+            && !m
+                .metadata
+                .as_ref()
+                .is_some_and(|v| v.get("context_summary") == Some(&Value::Bool(true)))
+    })
+}
+
+/// Prepare the context for the next model step.
+///
+/// `deadline` is the caller-owned run deadline (A0004 C-05): when it expires
+/// while compression is still running, preparation returns
+/// [`ErrorKind::Deadline`] instead of running past the run's wall clock. The
+/// pipeline never invents its own deadline; `None` keeps the previous
+/// unbounded behaviour for callers without one.
 pub async fn prepare(
     snapshot: &mut ExecutionSnapshot,
     tools: &[ToolInfo],
     budget: &RequestBudget,
     model: &str,
     config: FullCompactProcessorConfig,
+    chain: &CompressionChainConfig,
+    deadline: Option<tokio::time::Instant>,
 ) -> Result<bool> {
-    prepare_inner(snapshot, tools, budget, model, config, false).await
+    prepare_inner(snapshot, tools, budget, model, config, chain, false, deadline).await
 }
 
 /// Explicit compression bypasses the automatic context-window threshold.
@@ -72,15 +113,185 @@ pub(crate) async fn compact(
     model: &str,
     config: FullCompactProcessorConfig,
 ) -> Result<bool> {
-    prepare_inner(snapshot, tools, budget, model, config, true).await
+    // Manual compaction is the terminal full-compact path only; the pluggable
+    // chain never runs here (planning §3.4).
+    let chain = CompressionChainConfig::default();
+    prepare_inner(snapshot, tools, budget, model, config, &chain, true, None).await
 }
 
+/// Wire the host-facing B0 fallback knobs into the terminal processor (B4).
+/// Both knobs live on the chain surface for historical reasons but are enforced
+/// by [`FullCompactProcessor`]; without this mapping `Legacy`/`Drop` rollback
+/// was unreachable from product configuration (A0004 C-01). The chain defaults
+/// are the P0 defaults, so hosts that never touch them are unaffected.
+fn apply_p0_fallback_config(
+    config: &mut FullCompactProcessorConfig,
+    chain: &CompressionChainConfig,
+) {
+    config.fallback_policy = chain.fallback.clone();
+    config.reject_fallback_over_budget = chain.reject_fallback_over_budget;
+}
+
+/// A0004 C-08: the durable loop's C7 switch either inserts the state message
+/// at index 0 (`state_message_tail = false`, default) or at the tail. In tail
+/// mode an unchanged state message is reused **in place**, so with every new
+/// turn it drifts into the middle of the history. Full-compact normally
+/// re-collects every system message to the front; that silently moves the
+/// drifted state message back to index 0 and forfeits C7's prefix-cache win.
+///
+/// Position is the only signal available here (`prepare` does not receive the
+/// C7 switch): a state message at index 0 is the default/head layout and is
+/// left exactly as before; a state message anywhere else can only come from
+/// the tail layout and is re-appended after compaction. With no state message,
+/// or with the default head layout, the output is byte-identical to the
+/// pre-A0004 pipeline.
+fn state_message_is_tail_anchored(messages: &[BaseMessage]) -> bool {
+    match messages
+        .iter()
+        .position(is_coding_context_state_message)
+    {
+        // Index 0 is the default head layout (state_message_tail = false).
+        Some(0) => false,
+        Some(_) => true,
+        None => false,
+    }
+}
+
+fn move_state_messages_to_tail(messages: &mut Vec<BaseMessage>) {
+    let mut states = Vec::new();
+    messages.retain(|message| {
+        if is_coding_context_state_message(message) {
+            states.push(message.clone());
+            false
+        } else {
+            true
+        }
+    });
+    messages.extend(states);
+}
+
+/// Copy the host-facing B3b ladder settings into the terminal processor config.
+/// Only the ladder surface is authoritative here; when the ladder is disabled
+/// the processor keeps its own ladder defaults (byte-identical legacy path).
+///
+/// C-10: the B3a knobs (`transient_retries` / `retry_base_delay_ms`) are copied
+/// **unconditionally** from the chain config's own fields — they no longer ride
+/// on `overflow_ladder.enabled`, so transient retries can be tuned while the
+/// ladder (or the whole chain) stays off.
+fn apply_overflow_ladder_config(
+    config: &mut FullCompactProcessorConfig,
+    chain: &CompressionChainConfig,
+) {
+    let ladder = &chain.overflow_ladder;
+    config.overflow_ladder.enabled = ladder.enabled;
+    if ladder.enabled {
+        config.overflow_ladder.ratios = ladder.ratios.clone();
+        config.overflow_ladder.max_attempts = ladder.max_attempts;
+    }
+    config.transient_retries = chain.transient_retries;
+    config.retry_base_delay_ms = chain.retry_base_delay_ms;
+}
+
+/// C-05/C-12: accumulate a compression LLM-call counter in the per-run ledger
+/// (`snapshot.compression["llm_calls"]`, which persists for the whole run).
+///
+/// Field definitions ("口径"):
+/// - `summary_calls`: summary LLM invocations (first attempts + B3a retries +
+///   ladder levels);
+/// - `client_retries`: B3a retry attempts (the only retry channel, because the
+///   independent summary client has `max_retries = 0`);
+/// - `ladder_attempts`: overflow-ladder shrink levels actually attempted;
+/// - `chain_calls`: compression-chain layer model calls;
+/// - `offload_calls`: offload-summary model calls;
+/// - `total`: `summary_calls + chain_calls + offload_calls` (retries and ladder
+///   levels are already included in `summary_calls`).
+pub(crate) fn record_llm_calls(
+    snapshot: &mut ExecutionSnapshot,
+    field: &str,
+    delta: u32,
+) {
+    if delta == 0 {
+        return;
+    }
+    if !snapshot.compression.is_object() {
+        snapshot.compression = serde_json::json!({});
+    }
+    if !snapshot.compression["llm_calls"].is_object() {
+        snapshot.compression["llm_calls"] = serde_json::json!({});
+    }
+    let current = snapshot.compression["llm_calls"][field]
+        .as_u64()
+        .unwrap_or(0);
+    snapshot.compression["llm_calls"][field] = current.saturating_add(delta as u64).into();
+    let summary = snapshot.compression["llm_calls"]["summary_calls"]
+        .as_u64()
+        .unwrap_or(0);
+    let chain = snapshot.compression["llm_calls"]["chain_calls"]
+        .as_u64()
+        .unwrap_or(0);
+    let offload = snapshot.compression["llm_calls"]["offload_calls"]
+        .as_u64()
+        .unwrap_or(0);
+    snapshot.compression["llm_calls"]["total"] = serde_json::json!(summary + chain + offload);
+}
+
+/// C-06: observe consecutive prepares that re-run the overflow ladder on the
+/// same run. `exhausted` is the current prepare's outcome; the counter resets
+/// as soon as a prepare does not exhaust the ladder. Only written when there is
+/// something to report (keeps the disabled/default path byte-identical).
+pub(crate) fn record_ladder_exhaustion(snapshot: &mut ExecutionSnapshot, exhausted: bool) {
+    if exhausted {
+        if !snapshot.compression.is_object() {
+            snapshot.compression = serde_json::json!({});
+        }
+        let previous = snapshot.compression["ladder_exhausted_repeats"]
+            .as_u64()
+            .unwrap_or(0);
+        snapshot.compression["ladder_exhausted_repeats"] = previous.saturating_add(1).into();
+    } else if snapshot
+        .compression
+        .get("ladder_exhausted_repeats")
+        .is_some()
+    {
+        snapshot.compression["ladder_exhausted_repeats"] = 0.into();
+    }
+}
+
+/// Enforce the caller-owned run deadline around the whole compression pass.
+/// The offload / chain / full-compact calls each own their own model client and
+/// retry budget, so without this wrapper one prepare could outlive the run
+/// deadline by minutes (A0004 C-05). `None` is the previous unbounded path.
 async fn prepare_inner(
     snapshot: &mut ExecutionSnapshot,
     tools: &[ToolInfo],
     budget: &RequestBudget,
     model: &str,
+    config: FullCompactProcessorConfig,
+    chain: &CompressionChainConfig,
+    manual: bool,
+    deadline: Option<tokio::time::Instant>,
+) -> Result<bool> {
+    let work = prepare_inner_work(snapshot, tools, budget, model, config, chain, manual);
+    match deadline {
+        Some(deadline) => tokio::select! {
+            biased;
+            _ = tokio::time::sleep_until(deadline) => Err(RuntimeError::new(
+                ErrorKind::Deadline,
+                "context preparation exceeded the run deadline",
+            )),
+            result = work => result,
+        },
+        None => work.await,
+    }
+}
+
+async fn prepare_inner_work(
+    snapshot: &mut ExecutionSnapshot,
+    tools: &[ToolInfo],
+    budget: &RequestBudget,
+    model: &str,
     mut config: FullCompactProcessorConfig,
+    chain: &CompressionChainConfig,
     manual: bool,
 ) -> Result<bool> {
     let offloaded = if manual {
@@ -88,20 +299,30 @@ async fn prepare_inner(
     } else {
         offload(snapshot, budget, model, &config).await?
     };
+    // Pluggable pre-compaction chain: after offload, before the 4/5 gate.
+    // With `chain.enabled == false` this branch is skipped entirely and the
+    // legacy path below is byte-identical (B0 acceptance 1).
+    let mut changed = offloaded;
+    if !manual && chain.enabled {
+        if let Some(outcome) =
+            CompressionChain::run(snapshot, tools, budget, model, &config, chain).await?
+        {
+            changed |= outcome.changed;
+        }
+    }
     if !manual
         && budget.measure(&snapshot.messages, tools, model)
             <= u64::from(budget.context_tokens) * 4 / 5
     {
-        return Ok(offloaded);
+        // C-06: no ladder ran in this prepare, so any consecutive-exhaustion
+        // streak is over.
+        record_ladder_exhaustion(snapshot, false);
+        return Ok(changed);
     }
     // Automatic compression keeps the active turn verbatim. Explicit
     // compression runs only after completion, so the entire closed history
     // may be summarized, including a long first turn.
-    let user = snapshot
-        .messages
-        .iter()
-        .rposition(|m| m.role == "user" && m.metadata.is_none())
-        .unwrap_or(0);
+    let user = current_user_index(&snapshot.messages);
     let end = if manual {
         snapshot.messages.len()
     } else {
@@ -109,21 +330,21 @@ async fn prepare_inner(
             .messages
             .iter()
             .rposition(|m| m.role == "assistant")
-            .map(|assistant| assistant.max(user))
-            .unwrap_or(user)
+            .map(|assistant| assistant.max(user.unwrap_or(0)))
+            .unwrap_or(user.unwrap_or(0))
     };
     let prefix: Vec<_> = snapshot.messages[..end]
         .iter()
         .enumerate()
-        .filter(|(i, m)| m.role != "system" && (manual || *i != user))
+        .filter(|(i, m)| m.role != "system" && (manual || Some(*i) != user))
         .map(|(_, m)| m.clone())
         .collect();
     if prefix.is_empty() {
-        return Ok(offloaded);
+        return Ok(changed);
     }
     for call in prefix.iter().flat_map(|m| m.tool_calls.iter().flatten()) {
         if !prefix.iter().any(|m| m.tool_call_id == call.id) {
-            return Ok(offloaded);
+            return Ok(changed);
         }
     }
     config.messages_to_keep = 0;
@@ -132,12 +353,27 @@ async fn prepare_inner(
         .context_tokens
         .saturating_sub(budget.output_tokens)
         .max(1);
+    // B3b: the overflow ladder is a FullCompact failure-path repair. It is
+    // configured on the chain surface but stays independent of
+    // `chain.enabled` (same rule as the P0 knobs).
+    if !manual {
+        apply_overflow_ladder_config(&mut config, chain);
+        // P0 knobs are read straight from the processor config and stay
+        // effective regardless of any chain-level `enabled` switch. Map the B0
+        // host surface onto them before construction so `Legacy`/`Drop`
+        // rollback is reachable (A0004 C-01). Manual compaction keeps its own
+        // processor config: it intentionally ignores the chain surface.
+        apply_p0_fallback_config(&mut config, chain);
+    }
+    let reject_fallback_over_budget = config.reject_fallback_over_budget;
     let mut processor = FullCompactProcessor::new(config).map_err(|_| {
         RuntimeError::new(
             ErrorKind::Provider,
             "context processor initialization failed",
         )
     })?;
+    // C-13: ladder sizing uses the same counter as the overflow gate.
+    processor.set_token_counter(budget.counter.clone(), model);
     if manual {
         processor.require_model_summary();
     }
@@ -147,8 +383,31 @@ async fn prepare_inner(
         budget,
         model,
         archives: HashMap::new(),
+        errors: Vec::new(),
     };
     let result = processor.on_add_messages(&mut context, Vec::new()).await;
+    // B3b telemetry: record ladder attempts whether the ladder succeeded or was
+    // exhausted (exhaustion abandons compaction and keeps the original text).
+    let ladder_attempts = processor.last_ladder_attempts();
+    let summary_calls = processor.last_summary_calls();
+    let client_retries = processor.last_client_retries();
+    let ladder_exhausted = processor.last_ladder_exhausted();
+    let produced_messages = std::mem::take(&mut context.messages);
+    drop(context);
+    if ladder_attempts > 0 {
+        if !snapshot.compression.is_object() {
+            snapshot.compression = serde_json::json!({});
+        }
+        // Per-prepare value (existing contract); the per-run cumulative value
+        // lives in `llm_calls.ladder_attempts`.
+        snapshot.compression["ladder_attempts"] = ladder_attempts.into();
+    }
+    // C-05: per-run compression call ledger.
+    record_llm_calls(snapshot, "summary_calls", summary_calls);
+    record_llm_calls(snapshot, "client_retries", client_retries);
+    record_llm_calls(snapshot, "ladder_attempts", ladder_attempts);
+    // C-06: consecutive ladder re-runs on the same run/context.
+    record_ladder_exhaustion(snapshot, ladder_exhausted);
     if result.event.is_none() {
         if manual {
             return Err(RuntimeError::new(
@@ -156,26 +415,52 @@ async fn prepare_inner(
                 "context summary generation failed; original history retained",
             ));
         }
-        return Ok(offloaded);
+        return Ok(changed);
     }
+    // C-08: remember the state-message layout before this compaction rewrites
+    // the history. Only a drifted (non-index-0) state message is tail layout.
+    let state_message_tail_layout = state_message_is_tail_anchored(&snapshot.messages);
     let mut messages: Vec<_> = snapshot.messages[..end]
         .iter()
-        .filter(|m| m.role == "system")
+        .filter(|m| {
+            m.role == "system" && !m.content_str().starts_with(FULL_COMPACT_BOUNDARY_MARKER)
+        })
         .cloned()
         .collect();
-    for mut message in context.messages {
+    for mut message in produced_messages {
         if message.role == "user" {
             message.metadata = Some(serde_json::json!({"context_summary":true}));
         }
         messages.push(message);
     }
-    if !manual && user < end {
-        messages.push(snapshot.messages[user].clone());
+    if let (false, Some(user)) = (manual, user) {
+        if user < end {
+            messages.push(snapshot.messages[user].clone());
+        }
     }
     messages.extend_from_slice(&snapshot.messages[end..]);
+    // C-08: keep the tail layout tail-anchored after the system-message
+    // re-collection above. Default head layout is untouched.
+    if state_message_tail_layout {
+        move_state_messages_to_tail(&mut messages);
+    }
+    // P0: a fallback summary must actually get the request inside the window.
+    // A fallback that merely shrinks the history but still overflows would
+    // feed the 120004 amplification loop, so refuse it and keep the original
+    // history (LLM summaries keep the old "smaller wins" rule).
+    if reject_fallback_over_budget
+        && processor.last_summary_source() == Some(SummarySource::Fallback)
+        && budget.measure(&messages, tools, model) > u64::from(budget.context_tokens)
+    {
+        if !snapshot.compression.is_object() {
+            snapshot.compression = serde_json::json!({});
+        }
+        snapshot.compression["fallback_rejected"] = "over_budget".into();
+        return Ok(offloaded);
+    }
     // Do not replace a history with an equally large fallback summary.
     if budget.measure(&messages, tools, model) >= budget.measure(&snapshot.messages, tools, model) {
-        return Ok(offloaded);
+        return Ok(changed);
     }
     let handle = uuid::Uuid::new_v4().to_string();
     if !snapshot.compression.is_object() {
@@ -197,7 +482,7 @@ async fn prepare_inner(
         }
     }
     if budget.measure(&messages, tools, model) >= budget.measure(&snapshot.messages, tools, model) {
-        return Ok(offloaded);
+        return Ok(changed);
     }
     snapshot.compression["archives"][&handle] = serde_json::to_value(prefix).unwrap();
     snapshot.compression["latest_archive"] = handle.into();
@@ -256,6 +541,7 @@ async fn offload(
         budget,
         model,
         archives: HashMap::new(),
+        errors: Vec::new(),
     };
     if !processor.trigger_add_messages(&context, &snapshot.messages) {
         return Ok(false);
@@ -284,6 +570,9 @@ async fn offload(
         }
     }
     let archives = context.archives;
+    // C-05: offload-summary LLM calls are part of the per-run compression
+    // ledger even when the offload is ultimately discarded below.
+    record_llm_calls(snapshot, "offload_calls", processor.llm_calls());
     if archives.is_empty() {
         return Ok(false);
     }
@@ -314,6 +603,10 @@ async fn offload(
 mod migrate_tests {
     use super::*;
     use super::budget::ByteTokenCounter;
+    use crate::context::processor::compressor::full_compact::FallbackPolicy;
+    use super::compression_chain::{
+        CompressionChainConfig, CompressionLayerConfig, CompressionLayerKind,
+    };
     use crate::models::tool_call::ToolCall;
     use std::sync::Arc;
 
@@ -395,7 +688,9 @@ mod migrate_tests {
             &[],
             &budget,
             "",
-            FullCompactProcessorConfig::default()
+            FullCompactProcessorConfig::default(),
+            &CompressionChainConfig::default(),
+            None,
         )
         .await
         .unwrap());
@@ -415,6 +710,114 @@ mod migrate_tests {
             tail
         );
         assert!(reload_archive(&restored, "missing").is_err());
+    }
+
+    fn state_message(content: &str) -> BaseMessage {
+        let mut message: BaseMessage =
+            serde_json::from_value(serde_json::json!({"role":"system","content":content})).unwrap();
+        message.metadata = Some(serde_json::json!({"coding_context_state": true}));
+        message
+    }
+
+    /// A0004 C-08: a tail-layout state message that drifted into the compressed
+    /// prefix must be re-appended at the tail instead of being hoisted to
+    /// index 0 by the system-message re-collection.
+    #[tokio::test]
+    async fn tail_anchored_state_message_is_reappended_after_compaction() {
+        let temp = Temp::new();
+        let mut snapshot = ExecutionSnapshot::new(&context(&temp.0), vec![]);
+        let msg = |role: &str, content: String| -> BaseMessage {
+            serde_json::from_value(serde_json::json!({"role":role,"content":content})).unwrap()
+        };
+        for i in 0..40 {
+            snapshot.messages.push(msg(
+                "user",
+                format!("Question {i}: {}", "historical detail ".repeat(30)),
+            ));
+            snapshot
+                .messages
+                .push(msg("assistant", format!("Answer {i}: durable tool fact")));
+        }
+        let state = state_message("Current task state and project rules: {\"todo\":1}");
+        snapshot.messages.insert(41, state.clone());
+        snapshot
+            .messages
+            .push(msg("user", "Continue coding".into()));
+        let budget = RequestBudget {
+            context_tokens: 8000,
+            output_tokens: 1000,
+            counter: Arc::new(ByteTokenCounter),
+        };
+        assert!(prepare(
+            &mut snapshot,
+            &[],
+            &budget,
+            "",
+            FullCompactProcessorConfig::default(),
+            &CompressionChainConfig::default(),
+            None,
+        )
+        .await
+        .unwrap());
+        assert_eq!(
+            snapshot
+                .messages
+                .iter()
+                .filter(|m| m.metadata.as_ref().is_some_and(|v| {
+                    v.get("coding_context_state") == Some(&serde_json::Value::Bool(true))
+                }))
+                .count(),
+            1,
+            "the state message must survive exactly once"
+        );
+        assert_eq!(
+            snapshot.messages.last(),
+            Some(&state),
+            "tail layout must stay tail-anchored after compaction"
+        );
+    }
+
+    /// A0004 C-08 guard: the default head layout (state message at index 0)
+    /// keeps its pre-A0004 position — zero behaviour change on the default path.
+    #[tokio::test]
+    async fn head_anchored_state_message_keeps_index_zero_after_compaction() {
+        let temp = Temp::new();
+        let mut snapshot = ExecutionSnapshot::new(&context(&temp.0), vec![]);
+        let msg = |role: &str, content: String| -> BaseMessage {
+            serde_json::from_value(serde_json::json!({"role":role,"content":content})).unwrap()
+        };
+        let state = state_message("Current task state and project rules: {\"todo\":2}");
+        snapshot.messages.push(state.clone());
+        for i in 0..40 {
+            snapshot.messages.push(msg(
+                "user",
+                format!("Question {i}: {}", "historical detail ".repeat(30)),
+            ));
+            snapshot
+                .messages
+                .push(msg("assistant", format!("Answer {i}: durable tool fact")));
+        }
+        snapshot
+            .messages
+            .push(msg("user", "Continue coding".into()));
+        let budget = RequestBudget {
+            context_tokens: 8000,
+            output_tokens: 1000,
+            counter: Arc::new(ByteTokenCounter),
+        };
+        assert!(prepare(
+            &mut snapshot,
+            &[],
+            &budget,
+            "",
+            FullCompactProcessorConfig::default(),
+            &CompressionChainConfig::default(),
+            None,
+        )
+        .await
+        .unwrap());
+        assert_eq!(snapshot.messages.first(), Some(&state));
+        assert_eq!(snapshot.messages.last().unwrap().role, "user");
     }
 
     #[tokio::test]
@@ -441,7 +844,9 @@ mod migrate_tests {
             &[],
             &budget,
             "",
-            FullCompactProcessorConfig::default()
+            FullCompactProcessorConfig::default(),
+            &CompressionChainConfig::default(),
+            None,
         )
         .await
         .unwrap());
@@ -460,5 +865,291 @@ mod migrate_tests {
         let original =
             reload_archive(&snapshot, archives.keys().next().unwrap()).unwrap();
         assert_eq!(original[0].content_str(), "test facts ".repeat(3000));
+    }
+
+    #[tokio::test]
+    async fn fallback_summary_over_budget_is_rejected_and_history_is_kept() {
+        let temp = Temp::new();
+        let mut snapshot = ExecutionSnapshot::new(&context(&temp.0), vec![]);
+        let msg = |role: &str, content: String| -> BaseMessage {
+            serde_json::from_value(serde_json::json!({"role":role,"content":content})).unwrap()
+        };
+        for i in 0..4 {
+            snapshot.messages.push(msg(
+                "user",
+                format!("Question {i}: {}", "historical detail ".repeat(20)),
+            ));
+            snapshot
+                .messages
+                .push(msg("assistant", format!("Answer {i}: durable fact")));
+        }
+        let original = serde_json::to_value(&snapshot.messages).unwrap();
+        let budget = RequestBudget {
+            context_tokens: 2000,
+            output_tokens: 1000,
+            counter: Arc::new(ByteTokenCounter),
+        };
+        let config = FullCompactProcessorConfig {
+            // The bounded fallback shrinks the history but the resulting
+            // request still exceeds the window, so it must not be applied.
+            fallback_policy: FallbackPolicy::Bounded {
+                max_summary_chars: 2000,
+                max_message_chars: 250,
+            },
+            reject_fallback_over_budget: true,
+            ..Default::default()
+        };
+        assert!(!prepare(
+            &mut snapshot,
+            &[],
+            &budget,
+            "",
+            config,
+            &CompressionChainConfig::default(),
+            None,
+        )
+        .await
+        .unwrap());
+        assert_eq!(serde_json::to_value(&snapshot.messages).unwrap(), original);
+        assert_eq!(snapshot.compression["fallback_rejected"], "over_budget");
+    }
+
+    #[tokio::test]
+    async fn disabled_chain_leaves_snapshot_byte_identical_below_threshold() {
+        let temp = Temp::new();
+        let mut snapshot = ExecutionSnapshot::new(&context(&temp.0), vec![]);
+        let msg = |value| -> BaseMessage { serde_json::from_value(value).unwrap() };
+        snapshot.messages = vec![
+            msg(serde_json::json!({"role":"user","content":"hello"})),
+            msg(serde_json::json!({"role":"assistant","content":"world"})),
+        ];
+        let before = serde_json::to_value(&snapshot).unwrap();
+        let budget = RequestBudget {
+            context_tokens: 128_000,
+            output_tokens: 4096,
+            counter: Arc::new(ByteTokenCounter),
+        };
+        let prepared = prepare(
+            &mut snapshot,
+            &[],
+            &budget,
+            "",
+            FullCompactProcessorConfig::default(),
+            &CompressionChainConfig::default(),
+            None,
+        )
+        .await
+        .unwrap();
+        assert!(!prepared);
+        assert_eq!(serde_json::to_value(&snapshot).unwrap(), before);
+    }
+
+    #[tokio::test]
+    async fn enabled_chain_runs_between_offload_and_full_compact() {
+        let temp = Temp::new();
+        let mut snapshot = ExecutionSnapshot::new(&context(&temp.0), vec![]);
+        let msg = |role: &str, content: String| -> BaseMessage {
+            serde_json::from_value(serde_json::json!({"role":role,"content":content})).unwrap()
+        };
+        let chunk = "historical detail ".repeat(80);
+        for index in 0..3 {
+            snapshot
+                .messages
+                .push(msg("user", format!("Question {index}: {chunk}")));
+            snapshot
+                .messages
+                .push(msg("assistant", format!("Answer {index}: {chunk}")));
+        }
+        let budget = RequestBudget {
+            context_tokens: 12_000,
+            output_tokens: 100,
+            counter: Arc::new(ByteTokenCounter),
+        };
+        let chain = CompressionChainConfig {
+            enabled: true,
+            layers: vec![compression_chain::CompressionLayerConfig {
+                kind: compression_chain::CompressionLayerKind::RoundLevel,
+                enabled: true,
+                trigger_ratio: Some(0.1),
+                keep_recent: None,
+                options: serde_json::Value::Null,
+            }],
+            max_llm_calls_per_prepare: 1,
+            ..Default::default()
+        };
+        let prepared = prepare(
+            &mut snapshot,
+            &[],
+            &budget,
+            "",
+            FullCompactProcessorConfig::default(),
+            &chain,
+            None,
+        )
+        .await
+        .unwrap();
+        assert!(prepared, "the chain truncation must be applied");
+        assert_eq!(snapshot.messages.len(), 1);
+        assert_eq!(snapshot.compression["processor"], "CompressionChain");
+        assert_eq!(snapshot.compression["chain"]["layers"][0]["kind"], "RoundLevel");
+        assert_eq!(snapshot.compression["chain"]["layers"][0]["changed"], true);
+    }
+
+    #[test]
+    fn overflow_ladder_config_is_applied_independently_of_chain_switch() {
+        let mut config = FullCompactProcessorConfig::default();
+        // `chain.enabled = false` must not disable the failure-path ladder.
+        let chain = CompressionChainConfig {
+            overflow_ladder: compression_chain::OverflowLadderConfig {
+                enabled: true,
+                ratios: vec![0.9, 0.4],
+                max_attempts: 2,
+            },
+            transient_retries: 1,
+            retry_base_delay_ms: 7,
+            ..Default::default()
+        };
+        apply_overflow_ladder_config(&mut config, &chain);
+        assert!(config.overflow_ladder.enabled);
+        assert_eq!(config.overflow_ladder.ratios, vec![0.9, 0.4]);
+        assert_eq!(config.overflow_ladder.max_attempts, 2);
+        assert_eq!(config.transient_retries, 1);
+        assert_eq!(config.retry_base_delay_ms, 7);
+    }
+
+    /// C-10: the B3a knobs must be effective even with the ladder (and the whole
+    /// chain) disabled — the pre-A0004 bug gated them on `ladder.enabled`.
+    #[test]
+    fn transient_retries_apply_without_overflow_ladder_or_chain() {
+        let mut config = FullCompactProcessorConfig::default();
+        let chain = CompressionChainConfig {
+            enabled: false,
+            overflow_ladder: compression_chain::OverflowLadderConfig::default(),
+            transient_retries: 5,
+            retry_base_delay_ms: 2500,
+            ..Default::default()
+        };
+        apply_overflow_ladder_config(&mut config, &chain);
+        assert!(!config.overflow_ladder.enabled);
+        assert_eq!(config.transient_retries, 5);
+        assert_eq!(config.retry_base_delay_ms, 2500);
+    }
+
+    #[test]
+    fn disabled_overflow_ladder_keeps_ladder_defaults_but_applies_b3a_knobs() {
+        let mut config = FullCompactProcessorConfig::default();
+        let before = config.clone();
+        apply_overflow_ladder_config(&mut config, &CompressionChainConfig::default());
+        assert!(!config.overflow_ladder.enabled);
+        assert_eq!(config.overflow_ladder.ratios, before.overflow_ladder.ratios);
+        // Defaults agree, but the source of truth is now the chain config.
+        assert_eq!(config.transient_retries, 2);
+        assert_eq!(config.retry_base_delay_ms, 1000);
+    }
+
+    /// C-05/C-12: the per-run ledger accumulates across prepares without
+    /// double-counting retries/ladder levels into `total`.
+    #[test]
+    fn llm_call_ledger_accumulates_per_run() {
+        let temp = Temp::new();
+        let mut snapshot = ExecutionSnapshot::new(&context(&temp.0), vec![]);
+        record_llm_calls(&mut snapshot, "summary_calls", 3);
+        record_llm_calls(&mut snapshot, "client_retries", 2);
+        record_llm_calls(&mut snapshot, "ladder_attempts", 1);
+        record_llm_calls(&mut snapshot, "chain_calls", 2);
+        record_llm_calls(&mut snapshot, "offload_calls", 1);
+        // A second prepare keeps accumulating (per-run, not per-prepare).
+        record_llm_calls(&mut snapshot, "summary_calls", 1);
+        let ledger = &snapshot.compression["llm_calls"];
+        assert_eq!(ledger["summary_calls"], 4);
+        assert_eq!(ledger["client_retries"], 2);
+        assert_eq!(ledger["ladder_attempts"], 1);
+        assert_eq!(ledger["chain_calls"], 2);
+        assert_eq!(ledger["offload_calls"], 1);
+        assert_eq!(ledger["total"], 7);
+    }
+
+    /// C-06: consecutive ladder-exhausted prepares are counted; a prepare that
+    /// does not exhaust the ladder resets the counter.
+    #[test]
+    fn ladder_exhaustion_repeat_counter_tracks_consecutive_prepares() {
+        let temp = Temp::new();
+        let mut snapshot = ExecutionSnapshot::new(&context(&temp.0), vec![]);
+        record_ladder_exhaustion(&mut snapshot, true);
+        record_ladder_exhaustion(&mut snapshot, true);
+        assert_eq!(snapshot.compression["ladder_exhausted_repeats"], 2);
+        record_ladder_exhaustion(&mut snapshot, false);
+        assert_eq!(snapshot.compression["ladder_exhausted_repeats"], 0);
+    }
+
+    /// Golden guard: a prepare that does nothing (below the gate) must not gain
+    /// any of the new observation keys.
+    #[test]
+    fn ledger_helpers_are_inert_with_zero_delta() {
+        let temp = Temp::new();
+        let mut snapshot = ExecutionSnapshot::new(&context(&temp.0), vec![]);
+        let before = serde_json::to_value(&snapshot).unwrap();
+        record_llm_calls(&mut snapshot, "summary_calls", 0);
+        record_ladder_exhaustion(&mut snapshot, false);
+        assert_eq!(serde_json::to_value(&snapshot).unwrap(), before);
+    }
+
+    /// A0004 C-01: the B4 rollback knobs are reachable from the chain surface.
+    /// `Legacy`/`Drop`/`reject=false` must survive the mapping into the
+    /// processor config, and an untouched chain must leave P0 defaults alone.
+    #[test]
+    fn chain_fallback_config_reaches_processor_config() {
+        let mut config = FullCompactProcessorConfig::default();
+        apply_p0_fallback_config(&mut config, &CompressionChainConfig::default());
+        assert_eq!(config.fallback_policy, FallbackPolicy::Bounded {
+            max_summary_chars: 8192,
+            max_message_chars: 4096,
+        });
+        assert!(config.reject_fallback_over_budget);
+
+        let legacy = CompressionChainConfig {
+            fallback: FallbackPolicy::Legacy,
+            reject_fallback_over_budget: false,
+            ..Default::default()
+        };
+        apply_p0_fallback_config(&mut config, &legacy);
+        assert_eq!(config.fallback_policy, FallbackPolicy::Legacy);
+        assert!(!config.reject_fallback_over_budget);
+
+        let drop = CompressionChainConfig {
+            fallback: FallbackPolicy::Drop,
+            ..Default::default()
+        };
+        apply_p0_fallback_config(&mut config, &drop);
+        assert_eq!(config.fallback_policy, FallbackPolicy::Drop);
+    }
+
+    /// A0004 C-05: the caller-owned run deadline cancels a prepare that would
+    /// otherwise run unbounded.
+    #[tokio::test]
+    async fn prepare_returns_deadline_error_when_run_deadline_expired() {
+        let temp = Temp::new();
+        let mut snapshot = ExecutionSnapshot::new(&context(&temp.0), vec![]);
+        snapshot.messages.push(
+            serde_json::from_value(serde_json::json!({"role":"user","content":"hello"})).unwrap(),
+        );
+        let budget = RequestBudget {
+            context_tokens: 128_000,
+            output_tokens: 4096,
+            counter: Arc::new(ByteTokenCounter),
+        };
+        let expired = tokio::time::Instant::now() - std::time::Duration::from_millis(1);
+        let error = prepare(
+            &mut snapshot,
+            &[],
+            &budget,
+            "",
+            FullCompactProcessorConfig::default(),
+            &CompressionChainConfig::default(),
+            Some(expired),
+        )
+        .await
+        .expect_err("an expired run deadline must stop context preparation");
+        assert_eq!(error.kind, ErrorKind::Deadline, "{error}");
     }
 }

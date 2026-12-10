@@ -1602,7 +1602,7 @@
       "version": "0.1.0"
     },
     "openjiuwen_core::context::ProcessorContext": {
-      "fingerprint": "d46c2a66125ad5fb915d86b6c632655be8a092b5cb0b7024c305be024916c9d8",
+      "fingerprint": "1dd8333191b20ff0f56d35a6fde6606155c7e11987867223b107cf8cb6c8b712",
       "content": [
         "context",
         "openjiuwen_core::context::ProcessorContext",
@@ -6032,7 +6032,7 @@
       "version": "0.1.0"
     },
     "openjiuwen_core::models::BaseModelClient": {
-      "fingerprint": "c262dbe1ed5bc78be092c01ee407cd0fb9b103084da3300bd1be28792aaf6d81",
+      "fingerprint": "fb7f459fdfb470826be3bf2159263ac33f677dabb031b2267633014767f11d59",
       "content": [
         "models",
         "openjiuwen_core::models::BaseModelClient",
@@ -6052,7 +6052,7 @@
       "version": "0.1.0"
     },
     "openjiuwen_core::models::OpenAIModelClient": {
-      "fingerprint": "549a0cd856d52c412a8ddaf674e89dfed85fa6e28f257dda81d443b5cb219503",
+      "fingerprint": "d966e6a254e1a157085d7050bf738e47f5ed2e3286fa12deb285eeee7477e488",
       "content": [
         "models",
         "openjiuwen_core::models::OpenAIModelClient",

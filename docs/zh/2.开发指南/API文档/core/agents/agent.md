@@ -24,7 +24,7 @@
 
 - `agents::rail`：`AgentRail`、`AgentCallbackContext`、`AgentCallbackEvent`、`RailExecutor`、`RailOutcome`、重试和强制结束请求。
 - `agents::skills`：`Skill`、`SkillManager`、`SkillUtil`、`GitHubTree`，始终公开。
-- `agents::runtime`：可恢复 ReAct runtime、Tool 决策、交互请求、执行快照、会话存储和预算类型；需要 `react_agent`。
+- `agents::runtime`：可恢复 ReAct runtime、Tool 决策、交互请求、执行快照、会话存储、预算类型和上下文压缩链；需要 `react_agent`。
 - `agents::agent_registry`：ReAct / Controller Agent 的进程内注册表，条目分别需要 `react_agent` / `controller_agent`，见[注册表接口](agent_registry.md)。
 
 `MemoryRail` 需要 `memory-external`；`ReActAgentMemoryRail` 需要 `memory-longterm`。这两个类型不存在于不含对应 feature 的构建中。
@@ -51,6 +51,59 @@ fn install_rail<T: AgentRail + 'static>(_rail: T) {}
 需要同时启用 `react_agent` 和 `controller`。独立使用 ReActAgent 时无需此适配器；仅启用 `react_agent` 不会编译它，也不会启用 Controller 运行时。需要该适配器的消费方应在现有 `react_agent` 配置中显式增加 `controller`；默认 `full` 配置已包含两者。
 
 公开路径为 `openjiuwen_core::agents::ReactTaskExecutor`，构造函数为 `new(card: AgentCard, react_config: ReActConfig, task_manager: Arc<AsyncTaskManager>) -> Self`，其中 `AsyncTaskManager` 从 `openjiuwen_core::controller` 导入。它为每个任务创建 ReAct Agent 和独立会话，输出任务完成或失败块；当前不支持暂停和取消。旧的 `controller::ReactTaskExecutor` 路径已移除。
+
+## 上下文压缩链（Compression Chain）
+
+`agents::runtime::compression_chain` 提供可插拔的预压缩链：在 offloader 之后、终态 `FullCompactProcessor` 之前，按配置顺序执行已启用的压缩层，把消息压到目标预算。它是终态压缩前的节流器，不替代 `FullCompactProcessor`；随 `react_agent` 编译。
+
+**链默认关闭，兜底与重试默认生效**：`CompressionChainConfig::default()` 的 `enabled` 为 `false`，此时 `CompressionChain::run` 直接返回 `Ok(None)`，不构造链处理器，链执行路径不改变原有管线。但 `FullCompactProcessor` 的重试、兜底策略与超预算拒绝由 context pipeline 在链关闭时同样应用，默认值为 `transient_retries=2`、`fallback=Bounded{max_summary_chars:8192,max_message_chars:4096}`、`skip_existing_summary=true`、`reject_fallback_over_budget=true`；溢出阶梯 `overflow_ladder.enabled` 默认关闭。需要回滚到旧行为时，显式配置 `transient_retries=0`、`fallback=Legacy`、`reject_fallback_over_budget=false`；宿主可通过 `ReactRuntimeConfig::compression_chain` 覆盖这些值。
+
+**公开类型**：
+
+| 类型 | 说明 |
+| --- | --- |
+| `CompressionChain` | 无状态执行器。`run` 按配置顺序执行已启用层；禁用时返回 `Ok(None)`，成功时返回 `Option<ChainOutcome>`，并把链遥测写入 `ExecutionSnapshot::compression["chain"]` |
+| `CompressionChainConfig` | 整链配置。`enabled` 主开关（默认 `false`）；`layers` 有序层列表（默认 Dialogue、CurrentRound、RoundLevel 三层且全部关闭）；`target_ratio` 停止阈值比例（默认 0.7）；`max_llm_calls_per_prepare` 每次预处理的 LLM 调用上限（默认 1） |
+| `CompressionLayerConfig` | 单层配置：`kind`、`enabled`（默认 `false`）、可选 `trigger_ratio`、`keep_recent` 和层专属 `options` |
+| `CompressionLayerKind` | `Dialogue`、`CurrentRound`、`RoundLevel`、`SessionMemory`、`MicroCompact`；当前执行前三种，后两种只解析并在遥测中标记为跳过 |
+| `RuleCompressionConfig` | 规则压缩开关；当前仅保留 `enabled` 字段（默认 `false`），尚未执行 |
+| `ChainStopReason` | 停止原因：`TargetReached`、`LlmBudgetExhausted`、`LayersExhausted` |
+| `ChainLayerOutcome` | 单层遥测：是否执行/触发/改变、压缩前后 Token、移除条数、耗时、跳过或拒绝原因、失败标记与首个错误 |
+| `ChainOutcome` | 整链结果：`changed`、各层结果 `layers` 和 `stop_reason` |
+| `OverflowLadderConfig` | 上下文溢出阶梯：`enabled`（默认 `false`）、`ratios`（默认 `[0.85, 0.65, 0.5]`）、`max_attempts`（默认 3）；摘要调用因上下文窗口溢出失败时，按比例缩小输入后重试 |
+
+`CompressionChainConfig` 的其余字段与默认值：`rule_compression.enabled=false`、`overflow_ladder.enabled=false`、`transient_retries=2`（摘要调用瞬时重试，0 关闭）、`retry_base_delay_ms=1000`、`fallback=Bounded{max_summary_chars:8192,max_message_chars:4096}`、`reject_fallback_over_budget=true`。`skip_existing_summary=true` 仅存在于 `FullCompactProcessorConfig`，chain 配置面没有该字段。
+
+```rust
+use openjiuwen_core::agents::runtime::{CompressionChainConfig, CompressionLayerKind};
+
+let mut config = CompressionChainConfig::default();
+assert!(!config.enabled);
+config.enabled = true;
+// 默认层顺序为 Dialogue → CurrentRound → RoundLevel，默认均关闭。
+config.layers[0].enabled = true;
+assert_eq!(config.layers[0].kind, CompressionLayerKind::Dialogue);
+```
+
+同一配置也可按 serde 结构反序列化（字段均有默认值），例如 `{"enabled": true, "layers": [{"kind": "Dialogue", "enabled": true}]}`。
+
+## 兜底策略与运行时配置
+
+`FallbackPolicy` 决定 LLM 摘要不可用时的兜底方式：
+
+- `Bounded { max_summary_chars, max_message_chars }`：默认策略（8192/4096），跳过已被标记为摘要的消息（`skip_existing_summary=true`），对单条消息与总长截断；
+- `Legacy`：旧实现，按原样拼接最后若干条消息，逐字节回滚；
+- `Drop`：不生成兜底摘要，保留原历史。
+
+`FullCompactProcessorConfig` 的 `reject_fallback_over_budget=true` 表示兜底摘要仍超窗时拒绝应用并保留原历史。
+
+`ReactRuntimeConfig` 新增字段：`state_message_tail`（默认 `false`，状态消息尾部化）、`compression_chain`（默认 `enabled=false`）、`max_tool_field_chars`（默认 8192，0 关闭）、`max_feedback_retries`（默认 2）、`max_repair_retries`（默认 2）。
+
+`ToolOutcome::Failure` 新增 `message: Option<String>`（默认 `None`，工具失败诊断回填）；`ReactPosition` 新增 `feedback_retries`、`repair_retries`（旧快照缺字段按 0 兼容）。
+
+## 预算计数器 EstimateTokenCounter
+
+`agents::runtime::budget::EstimateTokenCounter` 实现 `context::TokenCounter`，以 `max(len/3, 1)` 估算 Token，与仓库内统一的 ÷3 估算公式共用同一定义点。它的测量范围与 `ByteTokenCounter` 相同（消息和工具 Schema 的完整 JSON 序列化），只是除数由 1 改为 3；`ReactRuntimeConfig::default()` 与 `ContextEngine` 默认使用它。估算结果只用于窗口预算，不应作为 Provider 的最终计费数据。
 
 ## 生命周期约束
 

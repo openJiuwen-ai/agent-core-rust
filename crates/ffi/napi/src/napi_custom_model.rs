@@ -7,7 +7,9 @@
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex};
 
-use openjiuwen_core::common::exception::{build_error, BaseError, StatusCode};
+use openjiuwen_core::common::exception::{
+    build_error, build_error_with_params, BaseError, StatusCode,
+};
 use openjiuwen_core::models::{CustomModelEvent, CustomModelEventSink, CustomModelRequest};
 
 struct PendingCall {
@@ -34,6 +36,17 @@ fn remove_pending(call_id: &str) -> Option<PendingCall> {
     PENDING_CALLS.lock().unwrap().remove(call_id)
 }
 
+/// Bridge contract violations (malformed/unknown events) are deterministic:
+/// retrying the same model call cannot repair them. Explicitly non-retriable
+/// under the W4-B default flip.
+fn bridge_contract_error(message: String) -> BaseError {
+    build_error_with_params(
+        StatusCode::ModelCallFailed,
+        message,
+        HashMap::from([("retriable".to_string(), serde_json::json!(false))]),
+    )
+}
+
 /// Parse and route one ArkTS event. Kept outside the OHOS-gated surface so
 /// event protocol behavior can be unit-tested on the host.
 fn route_event(call_id: &str, event_type: &str, payload_json: &str) -> bool {
@@ -55,10 +68,9 @@ fn route_event(call_id: &str, event_type: &str, payload_json: &str) -> bool {
             Ok(chunk) => CustomModelEvent::Chunk(chunk),
             Err(error) => {
                 remove_pending(call_id);
-                CustomModelEvent::Failed(build_error(
-                    StatusCode::ModelCallFailed,
-                    format!("invalid custom model chunk JSON: {error}"),
-                ))
+                CustomModelEvent::Failed(bridge_contract_error(format!(
+                    "invalid custom model chunk JSON: {error}"
+                )))
             }
         },
         "completed" => {
@@ -92,10 +104,9 @@ fn route_event(call_id: &str, event_type: &str, payload_json: &str) -> bool {
         }
         other => {
             remove_pending(call_id);
-            CustomModelEvent::Failed(build_error(
-                StatusCode::ModelCallFailed,
-                format!("unknown custom model event type: {other}"),
-            ))
+            CustomModelEvent::Failed(bridge_contract_error(format!(
+                "unknown custom model event type: {other}"
+            )))
         }
     };
     sink(event);
@@ -163,10 +174,10 @@ mod napi_custom_model_surface {
         ) -> Result<(), BaseError> {
             let call_id = request.call_id.clone();
             let request_json = serde_json::to_string(&request).map_err(|error| {
-                build_error(
-                    StatusCode::ModelCallFailed,
-                    format!("failed to serialize custom model request: {error}"),
-                )
+                // Deterministic serialization failure: retrying cannot help.
+                bridge_contract_error(format!(
+                    "failed to serialize custom model request: {error}"
+                ))
             })?;
             install_pending(&self.client_id, &call_id, sink);
             if !enqueue(self.submit_tsfn, request_json) {

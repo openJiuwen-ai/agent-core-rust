@@ -150,6 +150,33 @@ impl TokenCounter for SimpleTokenCounter {
     }
 }
 
+/// ÷3 estimate counter — the production default. Measurement scope mirrors
+/// the byte counter in `react_agent::runtime::budget` (full JSON serialization
+/// of messages/tools); only the divisor changes (1 → 3), delegating to
+/// [`crate::context::context_utils::estimate_str`] so the whole crate shares
+/// one formula definition point.
+pub struct EstimateTokenCounter;
+impl TokenCounter for EstimateTokenCounter {
+    fn count(&self, text: &str, _: &str) -> u32 {
+        crate::context::context_utils::estimate_str(text)
+    }
+    fn count_messages(&self, messages: &[BaseMessage], model: &str) -> u32 {
+        self.count(&serde_json::to_string(messages).unwrap_or_default(), model)
+    }
+    fn count_tools(&self, tools: &[ToolInfo], model: &str) -> u32 {
+        self.count(
+            &serde_json::to_string(
+                &tools
+                    .iter()
+                    .map(ToolInfo::to_openai_tool)
+                    .collect::<Vec<_>>(),
+            )
+            .unwrap_or_default(),
+            model,
+        )
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
