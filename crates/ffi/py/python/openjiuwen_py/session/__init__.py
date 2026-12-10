@@ -7,6 +7,14 @@ from contextlib import contextmanager
 from dataclasses import dataclass, field
 
 from .._rust import (
+    Checkpointer,
+    CheckpointerConfig,
+    CheckpointerFactory,
+    CheckpointerProvider,
+    GraphStore,
+    PersistenceCheckpointer,
+    Session,
+    Storage,
     build_key,
     build_key_with_namespace,
     clear_current_session,
@@ -18,6 +26,14 @@ from .._rust import (
 )
 
 __all__ = [
+    "Checkpointer",
+    "CheckpointerConfig",
+    "CheckpointerFactory",
+    "CheckpointerProvider",
+    "GraphStore",
+    "PersistenceCheckpointer",
+    "Session",
+    "Storage",
     "VersioningConfig",
     "VersioningManager",
     "build_backend",

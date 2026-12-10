@@ -9,6 +9,9 @@
 
 pub(crate) mod agent_team_bridge;
 pub(crate) mod callback;
+// FFI hosts (PyO3/JNI/NAPI) bind the callback framework through this facade;
+// the module stays crate-private so its internals are not a stable surface.
+pub use callback::CallbackFramework;
 // P2: duplex agent adapters. runner is the only layer allowed to name both
 // `duplexagent` and `multi_agent` (arch gates forbid both directions).
 // Public: FFI hosts pre-build the async agent and wrap it in a sync factory.

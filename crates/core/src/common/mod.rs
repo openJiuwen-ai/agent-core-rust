@@ -4,7 +4,7 @@
 //    深路径不变，只是 crate 外不再可达。
 pub(crate) mod constants;
 pub mod exception;
-pub(crate) mod result;
+pub mod result;
 pub(crate) mod tag_match_strategy;
 pub(crate) mod llm_task_scope;
 pub mod logging;

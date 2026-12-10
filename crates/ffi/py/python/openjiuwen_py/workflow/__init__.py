@@ -1,8 +1,41 @@
 """`openjiuwen.core.workflow` bindings."""
 
-from .._rust import generate_workflow_key
+from .._rust import (
+    ArrayCondition,
+    BranchComponent,
+    BranchRouter,
+    End,
+    ExpressionCondition,
+    FuncCondition,
+    IntentDetectionComponent,
+    LLMComponent,
+    NumberCondition,
+    QuestionerComponent,
+    ToolComponent,
+    Workflow,
+    WorkflowCard,
+    WorkflowComponent,
+    generate_workflow_key,
+)
 
-__all__ = ["generate_workflow_key", "workflow_provider"]
+__all__ = [
+    "ArrayCondition",
+    "BranchComponent",
+    "BranchRouter",
+    "End",
+    "ExpressionCondition",
+    "FuncCondition",
+    "IntentDetectionComponent",
+    "LLMComponent",
+    "NumberCondition",
+    "QuestionerComponent",
+    "ToolComponent",
+    "Workflow",
+    "WorkflowCard",
+    "WorkflowComponent",
+    "generate_workflow_key",
+    "workflow_provider",
+]
 
 
 def workflow_provider(func):

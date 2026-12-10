@@ -2,15 +2,24 @@
 
 from __future__ import annotations
 
+import asyncio
 import contextlib
 import contextvars
+import hashlib
 import json
 import time
 import urllib.request
+from dataclasses import dataclass, field
+from dataclasses import fields as dataclass_fields
+from typing import Any, Protocol, runtime_checkable
 
 from .._rust import (
-    build_error,
+    LogManager,
+    Logger,
+    TaskManager,
     create_task,
+    error_to_map,
+    status_code_info,
     get_current_task_id,
     get_member_id,
     get_session_id,
@@ -25,12 +34,19 @@ from .._rust import (
 )
 
 __all__ = [
+    "BackgroundTask",
+    "BaseError",
     "ConnectorPool",
+    "ConnectorPoolConfig",
     "ConnectorPoolManager",
     "HttpClient",
     "HttpSession",
     "HttpSessionManager",
-    "build_error",
+    "LogManager",
+    "Logger",
+    "LoggerProtocol",
+    "TaskManager",
+    "create_background_task",
     "create_log_event",
     "create_task",
     "get_client_registry",
@@ -50,8 +66,92 @@ __all__ = [
     "set_member_id",
     "set_session_id",
     "set_task_group",
+    "start_background_task",
     "validate_event",
 ]
+
+
+# ---------------------------------------------------------------- BaseError
+
+
+class BaseError(Exception):
+    """`openjiuwen.core.common.exception.BaseError` counterpart.
+
+    Core errors cross the FFI as a `to_map()` document (`code`, `status`,
+    `message`, `params`, `raw_message`, `details`); this class rebuilds the
+    same attributes so `except BaseError` and `to_dict()` behave like the
+    Python package.
+    """
+
+    fatal = False
+    recoverable = False
+
+    def __init__(self, status=None, *, msg=None, details=None, cause=None,
+                 params=None, code=None, raw_message=None):
+        self.status = status
+        self.code = code if code is not None else _status_code(status)
+        self.params = dict(params or {})
+        self.details = details
+        self.cause = cause
+        self.raw_message = raw_message or ""
+        self.message = msg if msg is not None else self.raw_message
+        if cause is not None:
+            self.__cause__ = cause
+        super().__init__(self.message)
+
+    @classmethod
+    def _from_map(cls, document):
+        import json
+
+        data = json.loads(document) if isinstance(document, str) else dict(document)
+        params = data.get("params") or {}
+        if not isinstance(params, dict):
+            params = {"params": params}
+        return cls(
+            data.get("status"),
+            msg=data.get("message"),
+            details=data.get("details"),
+            params=params,
+            code=data.get("code"),
+            raw_message=data.get("raw_message"),
+        )
+
+    def to_dict(self):
+        return {
+            "code": self.code,
+            "status": self.status,
+            "message": self.raw_message or self.message,
+            "params": self.params,
+            "raw_message": self.raw_message,
+            "details": self.details,
+        }
+
+    def to_json(self):
+        import json
+
+        return json.dumps(self.to_dict(), ensure_ascii=False)
+
+    def __str__(self):
+        return f"[{self.code}] {self.message}"
+
+
+def _status_code(status):
+    if status is None:
+        return -1
+    try:
+        return status_code_info(str(status))["code"]
+    except Exception:
+        return -1
+
+
+def build_error(status, msg=None, details=None, cause=None, **params):
+    """Build a `BaseError` from a StatusCode name (`"RUNNER_ERROR"`)."""
+    doc = error_to_map(str(status), msg, params or None, details)
+    return BaseError._from_map(doc["map"])
+
+
+def raise_error(status, msg=None, details=None, cause=None, **params):
+    raise build_error(status, msg=msg, details=details, cause=cause, **params)
 
 
 # ---------------------------------------------------------------- HTTP clients
@@ -249,3 +349,230 @@ def normalize_run_context(value):
         "context_mode": context_mode,
         "extra": extra,
     }
+
+
+# ---------------------------------------------------------------- background tasks
+async def _wait_until(awaitable, timeout):
+    """Await ``awaitable``, giving up after ``timeout`` seconds.
+
+    The ``anyio.move_on_after`` counterpart: a timeout abandons the wait
+    without raising, and the cancelled-inner ``CancelledError`` is swallowed
+    the same way.
+    """
+    if timeout is None:
+        return await awaitable
+    try:
+        return await asyncio.wait_for(awaitable, timeout)
+    except asyncio.TimeoutError:
+        return None
+    except asyncio.CancelledError:
+        return None
+
+
+class BackgroundTask:
+    """Handle for one background task (`common.background_tasks.BackgroundTask`).
+
+    The handle is bound either to an existing ``asyncio.Task``
+    (:meth:`from_asyncio_task`) or to a host-side task-manager ``Task``
+    (:meth:`set_manager_task`); ``wait`` / ``cancel`` / ``done`` go through
+    whichever one it holds. With no backend bound yet, ``done`` is ``False``,
+    ``wait`` blocks until one is bound, and ``cancel`` only waits.
+    """
+
+    def __init__(self, *, group: str):
+        self._group = group
+        self._manager_task = None
+        self._asyncio_task = None
+        self._ready = asyncio.Event()
+
+    @classmethod
+    def from_asyncio_task(cls, task: asyncio.Task, *, group: str) -> "BackgroundTask":
+        """Wrap an already-created ``asyncio.Task``."""
+        handle = cls(group=group)
+        handle._asyncio_task = task
+        handle._ready.set()
+        return handle
+
+    def set_manager_task(self, task) -> None:
+        """Bind the task-manager ``Task`` that owns this work."""
+        self._manager_task = task
+        self._ready.set()
+
+    @property
+    def group(self) -> str:
+        return self._group
+
+    def done(self) -> bool:
+        """Whether the underlying task has finished."""
+        if self._manager_task is not None:
+            return bool(getattr(self._manager_task, "is_terminal", False))
+        if self._asyncio_task is not None:
+            return self._asyncio_task.done()
+        return False
+
+    async def wait(self):
+        """Wait for the underlying task and return its result."""
+        await self._ready.wait()
+        if self._manager_task is not None:
+            return await self._manager_task.wait()
+        task = self._asyncio_task
+        if task is None:
+            return None
+        # ``asyncio.wait`` keeps the task out of this waiter's ``_fut_waiter``,
+        # so cancelling the waiter cannot forward a cancel into the work
+        # (Python 3.13+ forwards ``cancel()`` to ``_fut_waiter``). Only an
+        # explicit ``cancel()`` stops it.
+        await asyncio.wait({task})
+        return task.result()
+
+    async def cancel(self, *, reason: str = "background_task_cancelled", timeout: float = 1.0) -> None:
+        """Cancel the underlying task, giving up on the wait after ``timeout``."""
+        await self._ready.wait()
+        if self._manager_task is not None:
+            await self._manager_task.cancel(reason=reason)
+            await _wait_until(self._manager_task.wait(), timeout)
+            return
+        task = self._asyncio_task
+        if task is None:
+            return
+        if not task.done():
+            task.cancel()
+        try:
+            await _wait_until(task, timeout)
+        except asyncio.CancelledError:
+            pass
+
+    def __repr__(self) -> str:
+        return f"BackgroundTask(group={self._group!r}, done={self.done()})"
+
+
+async def create_background_task(
+    coro,
+    *,
+    name: str,
+    group: str,
+    fallback_to_asyncio: bool = True,
+) -> BackgroundTask:
+    """Create a background task from an async context.
+
+    The FFI layer schedules with ``asyncio``; ``fallback_to_asyncio=False``
+    reproduces the Python package's error when no task-manager task group is
+    active. ``name`` is accepted for signature parity (the asyncio task keeps
+    its own name).
+    """
+    del name
+    if not fallback_to_asyncio:
+        raise RuntimeError("task manager root task group is not available")
+    return BackgroundTask.from_asyncio_task(asyncio.create_task(coro), group=group)
+
+
+def start_background_task(
+    coro,
+    *,
+    name: str,
+    group: str,
+    fallback_to_asyncio: bool = True,
+) -> BackgroundTask:
+    """Start a background task from a synchronous lifecycle method."""
+    del name
+    if not fallback_to_asyncio:
+        raise RuntimeError("task manager root task group is not available")
+    return BackgroundTask.from_asyncio_task(asyncio.create_task(coro), group=group)
+
+
+# ---------------------------------------------------------------- connector pool config
+@dataclass(frozen=True)
+class ConnectorPoolConfig:
+    """Connection-pool configuration (`common.clients.ConnectorPoolConfig`).
+
+    Frozen, with positive-value validation on the numeric fields and no extra
+    fields - the same contract as the Python pydantic model.
+    """
+
+    limit: int = 100
+    limit_per_host: int = 30
+    ssl_verify: bool = True
+    ssl_cert: str | None = None
+    force_close: bool = False
+    keepalive_timeout: float | None = 60.0
+    ttl: int | None = 3600
+    max_idle_time: int | None = 300
+    extend_params: dict[str, Any] = field(default_factory=dict)
+
+    def __post_init__(self):
+        for name in ("limit", "limit_per_host", "ttl", "max_idle_time", "keepalive_timeout"):
+            value = getattr(self, name)
+            if value is not None and value <= 0:
+                raise ValueError(f"{name} must be positive")
+
+    def generate_key(self) -> str:
+        """Unique md5 key for this configuration.
+
+        Fields are visited in sorted order, ``None`` fields are skipped,
+        booleans are lowercased and ``extend_params`` is sorted, so two
+        configs that differ only in dict insertion order collapse to one key.
+        """
+        parts = []
+        for item in sorted(dataclass_fields(self), key=lambda item: item.name):
+            value = getattr(self, item.name)
+            if value is None:
+                continue
+            if item.name == "extend_params":
+                value_str = str(sorted(value.items())) if value else "{}"
+            elif isinstance(value, bool):
+                value_str = str(value).lower()
+            else:
+                value_str = str(value)
+            parts.append(f"{item.name}:{value_str}")
+        return hashlib.md5("&".join(parts).encode()).hexdigest()
+
+
+# ---------------------------------------------------------------- logger protocol
+@runtime_checkable
+class LoggerProtocol(Protocol):
+    """Structural logger contract (`common.logging.protocol.LoggerProtocol`)."""
+
+    def debug(self, msg: str, *args, **kwargs) -> None:
+        """Log a debug-level message."""
+
+    def info(self, msg: str, *args, **kwargs) -> None:
+        """Log an info-level message."""
+
+    def warning(self, msg: str, *args, **kwargs) -> None:
+        """Log a warning-level message."""
+
+    def error(self, msg: str, *args, **kwargs) -> None:
+        """Log an error-level message."""
+
+    def critical(self, msg: str, *args, **kwargs) -> None:
+        """Log a critical-level message."""
+
+    def exception(self, msg: str, *args, **kwargs) -> None:
+        """Log an exception with its stack trace."""
+
+    def log(self, level: int, msg: str, *args, **kwargs) -> None:
+        """Log at an explicit level."""
+
+    def set_level(self, level: int) -> None:
+        """Set the logger level."""
+
+    def add_handler(self, handler) -> None:
+        """Attach a log handler."""
+
+    def logger(self):
+        """Return the inner logger."""
+
+    def remove_handler(self, handler) -> None:
+        """Detach a log handler."""
+
+    def add_filter(self, filter) -> None:
+        """Attach a log filter."""
+
+    def remove_filter(self, filter) -> None:
+        """Detach a log filter."""
+
+    def get_config(self) -> dict[str, Any]:
+        """Return the logger configuration."""
+
+    def reconfigure(self, config: dict[str, Any]) -> None:
+        """Apply a new logger configuration."""

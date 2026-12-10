@@ -11,7 +11,13 @@ import threading
 import time
 from pathlib import Path
 
-from .._rust import request_usage_from_metadata
+from .._rust import (
+    ContextEngine,
+    ContextProcessor,
+    ContextWindow,
+    ModelContext,
+    request_usage_from_metadata,
+)
 
 __all__ = [
     "build_file_reinjected_content",
@@ -23,7 +29,11 @@ __all__ = [
     "build_todo_reinjected_content",
     "build_tool_result_hint_reinjected_content",
     "clear_cancellation_cause",
+    "ContextEngine",
+    "ContextProcessor",
+    "ContextWindow",
     "mark_cancellation_cause",
+    "ModelContext",
     "request_usage_from_metadata",
     "resolve_cancellation_cause",
 ]

@@ -20,9 +20,11 @@ mod react;
 mod runner;
 mod runtime;
 mod session;
+mod skills;
 mod store;
 mod sysop;
 mod tool;
+mod util;
 mod workflow;
 
 #[pyfunction]
@@ -43,6 +45,7 @@ fn _rust(m: &Bound<'_, PyModule>) -> PyResult<()> {
     react::register(m)?;
     runner::register(m)?;
     session::register(m)?;
+    skills::register(m)?;
     store::register(m)?;
     sysop::register(m)?;
     tool::register(m)?;

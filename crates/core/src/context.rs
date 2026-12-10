@@ -33,11 +33,13 @@ pub(crate) mod token;
 // —— 公开门面：context 对外只暴露下列条目 ——
 
 pub use context_engine::{
-    ContextEngine, ProcessorFactory, has_processor, register_processor,
+    create_processor, has_processor, register_processor, ContextEngine, ProcessorFactory,
 };
 pub use context_engine_config::ContextEngineConfig;
 pub use model_context::ModelContext;
-pub use processor::base::{ContextProcessor, ProcessResult, ProcessorContext};
+pub use processor::base::{
+    offload_messages, ContextProcessor, OffloadType, ProcessResult, ProcessorContext,
+};
 pub use schema::{ContextStats, ContextWindow, ProcessorSpec};
 // ProcessorContext::as_offload_capable / ModelContext(StatefulContext impl) 的
 // 签名闭合所需。
