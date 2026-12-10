@@ -20,11 +20,14 @@ use async_trait::async_trait;
 use futures::{Stream, StreamExt};
 use std::pin::Pin;
 
-use crate::common::exception::{build_error, build_error_with_cause, BaseError, StatusCode};
+use crate::common::exception::{
+    build_error, build_error_with_cause, build_error_with_params, BaseError, StatusCode,
+};
 use crate::common::security::configure_http_client_ssl;
 use crate::models::chunk::AssistantMessageChunk;
 use crate::models::client::{merge_request_config, BaseModelClient, ModelClientFactory};
 use crate::models::message::{AssistantMessage, BaseMessage};
+use crate::models::model_clients::http_retry_observation::{record_4xx, HttpStatusPoint};
 use crate::models::model_request_config::{ModelClientConfig, ModelRequestConfig};
 use crate::models::tool_call::ToolCall;
 use crate::models::usage::UsageMetadata;
@@ -489,6 +492,17 @@ impl InferenceAffinityModelClient {
     }
 }
 
+/// vLLM has no image/speech/video endpoint: the capability is absent by
+/// design, so retrying the same call cannot succeed. Explicitly non-retriable
+/// under the W4-B default flip.
+fn unsupported_generation(operation: &str) -> BaseError {
+    build_error_with_params(
+        StatusCode::ModelCallFailed,
+        format!("{operation} generation is not supported by InferenceAffinityModelClient"),
+        std::collections::HashMap::from([("retriable".to_string(), serde_json::json!(false))]),
+    )
+}
+
 #[async_trait]
 impl BaseModelClient for InferenceAffinityModelClient {
     async fn invoke(
@@ -531,6 +545,10 @@ impl BaseModelClient for InferenceAffinityModelClient {
 
         if !response.status().is_success() {
             let status = response.status();
+            // A0004 遗留#4: 4xx observation only (no retriable change).
+            if status.is_client_error() {
+                record_4xx(HttpStatusPoint::InferenceInvoke, status.as_u16());
+            }
             let error_text = response.text().await.unwrap_or_default();
             log::error!(
                 "InferenceAffinity API error: status={}, body={}",
@@ -586,6 +604,10 @@ impl BaseModelClient for InferenceAffinityModelClient {
 
             if !response.status().is_success() {
                 let status = response.status();
+                // A0004 遗留#4: 4xx observation only (no retriable change).
+                if status.is_client_error() {
+                    record_4xx(HttpStatusPoint::InferenceStream, status.as_u16());
+                }
                 let error_text = response.text().await.unwrap_or_default();
                 log::error!("InferenceAffinity API stream error: status={}, body={}", status, error_text);
                 yield Err(build_error(
@@ -768,10 +790,7 @@ impl BaseModelClient for InferenceAffinityModelClient {
             watermark,
             seed,
         );
-        Err(build_error(
-            StatusCode::ModelCallFailed,
-            "Image generation is not supported by InferenceAffinityModelClient",
-        ))
+        Err(unsupported_generation("Image"))
     }
 
     async fn generate_speech(
@@ -782,10 +801,7 @@ impl BaseModelClient for InferenceAffinityModelClient {
         language_type: &str,
     ) -> Result<crate::models::generation::AudioGenerationResponse, BaseError> {
         let _ = (model, messages, voice, language_type);
-        Err(build_error(
-            StatusCode::ModelCallFailed,
-            "Speech generation is not supported by InferenceAffinityModelClient",
-        ))
+        Err(unsupported_generation("Speech"))
     }
 
     async fn generate_video(
@@ -815,10 +831,7 @@ impl BaseModelClient for InferenceAffinityModelClient {
             negative_prompt,
             seed,
         );
-        Err(build_error(
-            StatusCode::ModelCallFailed,
-            "Video generation is not supported by InferenceAffinityModelClient",
-        ))
+        Err(unsupported_generation("Video"))
     }
 
     /// vLLM supports KV-cache release — surface this to `Model` so it can
@@ -1139,6 +1152,31 @@ mod tests {
         let resp = serde_json::json!({});
         let err = InferenceAffinityModelClient::parse_assistant_message(&resp, "m").unwrap_err();
         assert_eq!(err.status(), StatusCode::ModelCallFailed);
+    }
+
+    /// W4-B / A0003 C2 guard: vLLM's unavailable capabilities stay terminal
+    /// after the `ModelCallFailed` default flip, with byte-identical messages.
+    #[test]
+    fn unsupported_generation_errors_are_explicitly_non_retriable() {
+        for (operation, message) in [
+            (
+                "Image",
+                "Image generation is not supported by InferenceAffinityModelClient",
+            ),
+            (
+                "Speech",
+                "Speech generation is not supported by InferenceAffinityModelClient",
+            ),
+            (
+                "Video",
+                "Video generation is not supported by InferenceAffinityModelClient",
+            ),
+        ] {
+            let error = unsupported_generation(operation);
+            assert_eq!(error.status(), StatusCode::ModelCallFailed);
+            assert_eq!(error.params()["retriable"], serde_json::json!(false));
+            assert_eq!(error.message(), message);
+        }
     }
 
     #[test]
