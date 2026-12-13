@@ -7,7 +7,7 @@ use std::sync::{Arc, OnceLock};
 
 use pyo3::exceptions::{PyRuntimeError, PyValueError};
 use pyo3::prelude::*;
-use pyo3::types::PyList;
+use pyo3::types::{PyDict, PyList};
 use serde_json::{json, Value};
 
 use openjiuwen_core::common::exception::{build_error_full, BaseError, StatusCode};
@@ -158,13 +158,24 @@ fn status_from_name(name: &str) -> PyResult<StatusCode> {
 }
 
 /// Python `BaseError` exception built from a core error (`to_map` document).
+///
+/// `to_map` 文档不携带错误类别标志，这里把 `fatal` / `recoverable`
+/// 作为关键字参数一并传给 `BaseError._from_map`，保证 Rust 侧抛出的
+/// 错误在 Python 侧保留与参考实现一致的控制语义。
 pub fn base_error_to_py(error: &BaseError) -> PyErr {
     let map = error.to_map().to_string();
+    let fatal = error.is_fatal();
+    let recoverable = error.is_recoverable();
     Python::with_gil(|py| {
         let built = py
             .import_bound("openjiuwen_py.common")
             .and_then(|module| module.getattr("BaseError"))
-            .and_then(|cls| cls.call_method1("_from_map", (map.clone(),)));
+            .and_then(|cls| {
+                let kwargs = PyDict::new_bound(py);
+                kwargs.set_item("fatal", fatal)?;
+                kwargs.set_item("recoverable", recoverable)?;
+                cls.call_method("_from_map", (map.clone(),), Some(&kwargs))
+            });
         match built {
             Ok(instance) => PyErr::from_value_bound(instance),
             Err(_) => PyRuntimeError::new_err(map),

@@ -74,6 +74,34 @@ __all__ = [
 # ---------------------------------------------------------------- BaseError
 
 
+class _SafeDict(dict):
+    """模板渲染的缺键兜底：返回 ``<missing:key>`` 而不是抛 KeyError。
+
+    错误路径上不能再抛出二次异常，与参考实现
+    ``openjiuwen.core.common.exception.errors._SafeDict`` 保持一致。
+    """
+
+    def __missing__(self, key):
+        return f"<missing:{key}>"
+
+
+def _format_template(template, params):
+    """安全渲染 errmsg 模板；缺参占位符原样保留为 ``<missing:key>``。
+
+    与参考实现的 ``_format_template`` 同语义：非字符串参数先转 str，
+    渲染失败时退回原模板，保证错误构造不抛异常。
+    """
+    if not template:
+        return ""
+    safe = _SafeDict()
+    if params:
+        safe.update({k: (v if isinstance(v, str) else str(v)) for k, v in params.items()})
+    try:
+        return template.format_map(safe)
+    except Exception:
+        return template
+
+
 class BaseError(Exception):
     """`openjiuwen.core.common.exception.BaseError` counterpart.
 
@@ -81,6 +109,11 @@ class BaseError(Exception):
     `message`, `params`, `raw_message`, `details`); this class rebuilds the
     same attributes so `except BaseError` and `to_dict()` behave like the
     Python package.
+
+    字段口径与参考实现对齐：``message`` 是显式消息（缺省时回落到渲染后的
+    模板），``to_dict()["message"]`` 是渲染后的模板，``to_dict()["raw_message"]``
+    是 ``self.message``；core 文档里的 ``raw_message`` 只是未渲染的原始
+    errmsg 模板，仅作为渲染输入保存在同名属性中。
     """
 
     fatal = False
@@ -93,36 +126,55 @@ class BaseError(Exception):
         self.params = dict(params or {})
         self.details = details
         self.cause = cause
+        # core to_map 的 raw_message 是未渲染的 errmsg 模板（Termination 时缺省）
         self.raw_message = raw_message or ""
-        self.message = msg if msg is not None else self.raw_message
+        self._template_message = self._render_message()
+        self.message = msg if msg else self._template_message
         if cause is not None:
             self.__cause__ = cause
-        super().__init__(self.message)
+        super().__init__(self._template_message)
+
+    def _render_message(self):
+        """渲染 errmsg 模板，口径同参考实现的 ``_render_message``。"""
+        template = self.raw_message
+        if not template and self.status is not None:
+            try:
+                template = status_code_info(str(self.status))["errmsg"] or ""
+            except Exception:
+                template = ""
+        return _format_template(template, self.params)
 
     @classmethod
-    def _from_map(cls, document):
+    def _from_map(cls, document, *, cause=None, fatal=None, recoverable=None):
         import json
 
         data = json.loads(document) if isinstance(document, str) else dict(document)
         params = data.get("params") or {}
         if not isinstance(params, dict):
             params = {"params": params}
-        return cls(
+        error = cls(
             data.get("status"),
             msg=data.get("message"),
             details=data.get("details"),
             params=params,
             code=data.get("code"),
             raw_message=data.get("raw_message"),
+            cause=cause,
         )
+        # 控制语义标志由调用方随文档传递（参考实现里它们挂在异常子类上）
+        if fatal is not None:
+            error.fatal = bool(fatal)
+        if recoverable is not None:
+            error.recoverable = bool(recoverable)
+        return error
 
     def to_dict(self):
         return {
             "code": self.code,
             "status": self.status,
-            "message": self.raw_message or self.message,
+            "message": self._template_message,
             "params": self.params,
-            "raw_message": self.raw_message,
+            "raw_message": self.message,
             "details": self.details,
         }
 
@@ -132,7 +184,7 @@ class BaseError(Exception):
         return json.dumps(self.to_dict(), ensure_ascii=False)
 
     def __str__(self):
-        return f"[{self.code}] {self.message}"
+        return f"[{self.code}] {self.message if self.message else self._template_message}"
 
 
 def _status_code(status):
@@ -147,7 +199,12 @@ def _status_code(status):
 def build_error(status, msg=None, details=None, cause=None, **params):
     """Build a `BaseError` from a StatusCode name (`"RUNNER_ERROR"`)."""
     doc = error_to_map(str(status), msg, params or None, details)
-    return BaseError._from_map(doc["map"])
+    return BaseError._from_map(
+        doc["map"],
+        cause=cause,
+        fatal=doc.get("fatal"),
+        recoverable=doc.get("recoverable"),
+    )
 
 
 def raise_error(status, msg=None, details=None, cause=None, **params):
