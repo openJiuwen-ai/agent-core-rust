@@ -9,13 +9,14 @@ package com.openjiuwen.memory;
  * 建表或迁移。两种取值下 AAR 都不生成任何 DDL。</p>
  *
  * <p>{@code fastPathJson}（可选）：K-V 规则快链路配置的 JSON 文本
- * （{@code fast_path} 段，含开关与词典资产）；null 或空白时不启用，
- * 内容非法在引擎构造期 fail-fast。</p>
+ * （{@code fast_path} 段，含开关与词典资产）。lite 引擎（0.2.0）的
+ * {@code write} 只走规则快链路——未配置词典时写入为 no-op；词典是核心
+ * 配置资产，内容非法在引擎构造期 fail-fast。</p>
  */
 public final class MemoryStorageOptions {
 
     /** 当前契约版本（与 native 侧 HOST_STORAGE_CONTRACT_VERSION 对齐）。 */
-    public static final int CONTRACT_VERSION = 1;
+    public static final int CONTRACT_VERSION = 4;
 
     private final boolean allowCreateTables;
     private final String fastPathJson;

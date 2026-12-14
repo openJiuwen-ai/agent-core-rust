@@ -48,7 +48,8 @@ Redis 与 HTTP embedding/reranker 后端均不启用；设备档可用宿主 Emb
 | context | `context` | — | 上下文管理 | Yes | Yes | Yes | Yes |
 | skills | `skills` | — | `SKILL.md` 技能资产、GitHub 拉取与技能提示词 | — | — | Yes | Yes |
 | memory | `memory` | `memory-core` | 记忆契约、错误与事件基础面 | — | Yes | Yes | Yes |
-| memory | `memory` | `memory-longterm` | 长期记忆引擎 | — | Yes | Yes | Yes |
+| memory | `memory` | `memory-longterm` | 长期记忆引擎（模型抽取 + 搜索 + 管理面） | — | Yes | Yes | Yes |
+| memory | — | `memory-longterm-lite` | 独立 Lite 长期记忆引擎，按需显式开启 | — | — | — | — |
 | memory | `memory` | `memory-graph` | 知识图谱记忆引擎 | — | — | Yes | Yes |
 | memory | `memory` | `memory-lite` | 文件式编码记忆及 SQLite 索引 | — | — | Yes | Yes |
 | memory | `memory` | `memory-external` | 外部记忆 provider 接入框架 | — | Yes | Yes | Yes |
@@ -72,6 +73,7 @@ Redis 与 HTTP embedding/reranker 后端均不启用；设备档可用宿主 Emb
 | `*-core` | 是已声明的 feature 名称，其对应基础接口当前常驻编译。因此 L0 未启用 `memory-core`，仍有记忆契约、错误与事件接口。 |
 | `models-dashscope` | 控制多模态客户端；文本 chat 的 `DashScope` 注册由 `models-openai` 提供。 |
 | `memory-longterm` | 当前有效名称，不是 `memory-long-term`。 |
+| `memory-longterm-lite` vs `memory-lite` | 前者是长期记忆引擎的快链路精简版（三元组 K-V，宿主存储模式，memory AAR 0.2.0 的编译面）；后者是文件式编码记忆引擎（`memory::lite`，独立 SQLite 索引），两者互不相关。 |
 | `memory-external-openjiuwen` | L1 不包含此适配；同时开启 `memory-longterm` 和 `memory-external` 也不会自动启用它。 |
 
 ### 1.3 内部辅助 feature
@@ -127,6 +129,7 @@ Cargo feature 按并集合并：开启 `l0` 不会关闭已经启用的 `full`�
 | `store-sqlite` / `store-redis` | `store-core`，分别加 `dep:rusqlite` / `dep:redis` | 引入对应数据库依赖 |
 | `store-net` | `store-core`、`net-http` | HTTP embedding / reranker 后端的 HTTP 客户端 |
 | `memory-lite` | `memory-core`、`memory-longterm`、`dep:rusqlite`、`dep:regex`、`net-http` | 引入长期记忆和自身 SQLite 索引；分词与文件名判定用 regex；HTTP embedding 通道走 reqwest；不会启用 `store-sqlite` |
+| `memory-longterm-lite` | `memory-core` | 长期记忆 lite 引擎（2026-12 从 `memory::long_term` 拆出的快链路精简实现，**不依赖 `memory-longterm`**：fastpath 数据文件为复制件独立演化）；无模型抽取、无 SQL 存储、无三方依赖 |
 | `memory-graph` | `memory-core`、`dep:regex` | LLM 响应解析用 regex |
 | `memory-external` | `memory-core`、`net-http` | mem0 / HTTP provider 走 reqwest |
 | `memory-external-openjiuwen` | `memory-external`、`memory-longterm` | 启用 OpenJiuwen 记忆适配所需的两个引擎面 |

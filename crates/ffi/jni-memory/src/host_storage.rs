@@ -18,22 +18,37 @@ use std::sync::atomic::Ordering;
 use std::sync::Arc;
 
 use jni::objects::{JClass, JObject, JString, JValue};
-use jni::sys::{jobject, jstring};
+use jni::sys::jstring;
 use jni::JNIEnv;
 use openjiuwen_core::common::exception::BaseError;
-use openjiuwen_core::memory::long_term::host_storage::{
-    HostMemoryStorage, HostStorageInitRequest, HostStorageWriteBatch,
+use openjiuwen_core::memory::long_term_memory_lite::{
+    FastPathConfig, HostMemoryStorage, HostStorageInitRequest, HostStorageWriteBatch,
 };
-use openjiuwen_core::models::{Model, ModelClientConfig, ModelRequestConfig};
+use openjiuwen_core::store::RuntimePinnedEmbedding;
 use serde_json::Value;
 
-use crate::agent_memory::{
-    build_fast_path, config_error, extract_fast_path_dictionary, EmbeddingSettings,
-    FastPathOptions, HostEmbeddingSettings,
-};
+use crate::agent_memory::config_error;
 use crate::helpers::{jni_error_json, new_jstring};
 use crate::JVM_RAW;
-use openjiuwen_core::store::RuntimePinnedEmbedding;
+
+/// **不可用**（HTTP embedding 需 store-net，不在本 AAR 面）：保留字段仅为
+/// 给出明确拒绝信息，引导宿主改用 `host_embedding` 回调；字段只参与反序列化、
+/// 不读取，故放行 `dead_code`。
+#[allow(dead_code)]
+#[derive(serde::Deserialize)]
+pub(crate) struct EmbeddingSettings {
+    pub(crate) model_name: String,
+    pub(crate) base_url: String,
+    #[serde(default)]
+    pub(crate) api_key: Option<String>,
+    pub(crate) dimension: i64,
+}
+
+/// 宿主侧 embedding（本 AAR 的 `JniEmbeddingProvider`）回调配置。
+#[derive(serde::Deserialize)]
+pub(crate) struct HostEmbeddingSettings {
+    pub(crate) provider_id: String,
+}
 
 /// Java 适配器接口的回调方法签名（`com.openjiuwen.memory.MemoryStorageAdapter`）。
 const ADAPTER_CLASS: &str = "com/openjiuwen/memory/MemoryStorageAdapter";
@@ -83,9 +98,19 @@ fn call_adapter(
     let method_error =
         |stage: &str| config_error(format!("storage adapter {name} failed at {stage}"));
 
-    let result = env
-        .call_method(adapter.as_obj(), name, sig, args)
-        .map_err(|_| method_error("dispatch"))?;
+    let result = match env.call_method(adapter.as_obj(), name, sig, args) {
+        Ok(result) => result,
+        Err(error) => {
+            // 清理 Java pending exception，避免它影响同一线程后续的宿主回调。
+            let _ = env.exception_clear();
+            if matches!(error, jni::errors::Error::JavaException) {
+                return Err(config_error(format!(
+                    "storage adapter {name} raised an exception"
+                )));
+            }
+            return Err(method_error("dispatch"));
+        }
+    };
 
     if env.exception_check().unwrap_or(false) {
         // 异常即失败：清除后归一为契约错误（不泄漏 Java 栈到 Rust 错误面）。
@@ -95,13 +120,21 @@ fn call_adapter(
         )));
     }
 
-    let taken = result.l().map_err(|_| method_error("result conversion"))?;
+    let taken = result
+        .l()
+        .inspect_err(|_| {
+            let _ = env.exception_clear();
+        })
+        .map_err(|_| method_error("result conversion"))?;
     if taken.is_null() {
         return Ok(None);
     }
     let taken = JString::from(taken);
     let text = env
         .get_string(&taken)
+        .inspect_err(|_| {
+            let _ = env.exception_clear();
+        })
         .map_err(|_| method_error("result string"))?;
     Ok(Some(text.into()))
 }
@@ -137,11 +170,15 @@ impl HostMemoryStorage for JniHostStorage {
             .attach_current_thread()
             .map_err(|_| config_error("failed to attach the JVM thread"))?;
 
+        let is_record_query = operation == "memory_records_query";
         let operation = env
             .new_string(operation)
             .map_err(|_| config_error("failed to build the operation string"))?;
         let payload_text = serde_json::to_string(payload)
             .map_err(|_| config_error("failed to serialize the read request"))?;
+        if is_record_query {
+            crate::diagnostics::info("storage.query.input", || payload_text.clone());
+        }
         let payload = env
             .new_string(payload_text)
             .map_err(|_| config_error("failed to build the payload string"))?;
@@ -158,6 +195,9 @@ impl HostMemoryStorage for JniHostStorage {
         )?
         .ok_or_else(|| config_error("storage adapter read returned null"))?;
 
+        if is_record_query {
+            crate::diagnostics::info("storage.query.output", || response.clone());
+        }
         serde_json::from_str(&response)
             .map_err(|_| config_error("storage adapter read returned invalid JSON"))
     }
@@ -171,6 +211,9 @@ impl HostMemoryStorage for JniHostStorage {
 
         let batch_text = serde_json::to_string(batch)
             .map_err(|_| config_error("failed to serialize the write batch"))?;
+        if batch.write_context.is_some() {
+            crate::diagnostics::info("storage.commit.input", || batch_text.clone());
+        }
         let batch = env
             .new_string(batch_text)
             .map_err(|_| config_error("failed to build the batch string"))?;
@@ -200,76 +243,68 @@ impl HostMemoryStorage for JniHostStorage {
 /// }
 /// ```
 ///
-/// `host_embedding` 可选：缺省时为纯变量/消息模式（无向量检索），指向本
-/// AAR `JniEmbeddingProvider` 注册的端侧回调（与默认后端共用同一张注册
-/// 表）。`embedding`（HTTP 向量）需 store-net——已随商用窄面出图，配置被
-/// 明确拒绝。`fast_path` 为可选的 K-V 规则快链路配置（缺省不启用）；
-/// 其 `dictionary` 子树不在此反序列化，由构造入口摘出后经
-/// [`build_fast_path`] 单次解析组装（避免 serde 二次树重建）。
+/// `host_embedding` 可选：缺省时向量召回路关闭（K-V 直查仍可用），指向本
+/// AAR `JniEmbeddingProvider` 注册的端侧回调（与宿主存储模式共用同一张
+/// 注册表）。`embedding`（HTTP 向量）需 store-net——不在本 AAR 面，配置被
+/// 明确拒绝。`fast_path` 为 K-V 规则快链路配置（lite 写入的唯一产出路，
+/// 缺省时 `write` 为 no-op）。
 #[derive(serde::Deserialize)]
 pub(crate) struct HostModeOptions {
     #[serde(default)]
     pub(crate) allow_create_tables: bool,
-    /// **不可用**（需 store-net，已出面）：保留字段仅为给出明确拒绝信息。
+    /// **不可用**（需 store-net，不在面）：保留字段仅为给出明确拒绝信息。
     #[serde(default)]
     pub(crate) embedding: Option<EmbeddingSettings>,
     #[serde(default)]
     pub(crate) host_embedding: Option<HostEmbeddingSettings>,
     #[serde(default)]
-    pub(crate) fast_path: Option<FastPathOptions>,
+    pub(crate) fast_path: Option<FastPathConfig>,
 }
 
-/// 构造宿主模式引擎并注册句柄。任何一个阶段失败都保证：
+fn parse_options(raw: &str) -> Result<HostModeOptions, BaseError> {
+    // 直接解析保留重复字段校验，只为词典构建 Value 子树。
+    serde_json::from_str(raw).map_err(|_| config_error("Invalid storage options JSON"))
+}
+
+/// 构造 lite 引擎并注册句柄。任何一个阶段失败都保证：
 /// Java 侧异常已清除、引擎未注册（失败不占句柄表）。
+///
+/// 0.2.0（lite 切换）：不再接收模型配置（write 只走规则快链路，零模型）；
+/// 引擎构造 = 宿主存储握手 + 快链路词典装配 + （有 embedding 回调时）
+/// 从宿主表全量重建句子向量索引。
 pub(crate) fn create_with_storage(
     env: &mut JNIEnv,
-    client_raw: &str,
-    request_raw: &str,
     options_raw: &str,
     adapter: &JObject,
 ) -> Result<Value, BaseError> {
-    let client: ModelClientConfig = serde_json::from_str(client_raw)
-        .map_err(|_| config_error("Invalid memory model client JSON"))?;
-    let request: ModelRequestConfig = serde_json::from_str(request_raw)
-        .map_err(|_| config_error("Invalid memory model request JSON"))?;
-    // 词典子树在 options 反序列化前摘出，交 build_fast_path 单次解析
-    //（理由同 create_memory：避免 serde 通道的词典二次树重建）。
-    let mut options_value: Value = serde_json::from_str(options_raw)
-        .map_err(|_| config_error("Invalid storage options JSON"))?;
-    let dictionary_value = extract_fast_path_dictionary(&mut options_value);
-    let mut options: HostModeOptions = serde_json::from_value(options_value)
-        .map_err(|_| config_error("Invalid storage options JSON"))?;
+    let options = parse_options(options_raw)?;
     validate_options(&options)?;
-    let fast_path = build_fast_path(options.fast_path.take(), dictionary_value)?;
 
     // 引擎构造期间持全局引用；失败时随栈释放，不留悬挂全局。
     let storage = Arc::new(JniHostStorage::new(env, adapter)?);
 
-    // 跨 .so 双 tokio 桥：Model 客户端与 embedding 的钉扎依赖
-    // Handle::try_current 取归属 runtime 句柄，必须在 block_on 上下文内
-    // 创建——两者从 block_on 之外移入闭包，绝不能先构造再进（那样钉到
-    // 的是空句柄上下文，直接配置错误）。
+    // 跨 .so 双 tokio 桥：embedding 的钉扎依赖 Handle::try_current 取
+    // 归属 runtime 句柄，必须在 block_on 上下文内创建——从 block_on 之外
+    // 移入闭包，绝不能先构造再进（那样钉到的是空句柄上下文）。
     let engine = crate::TOKIO_RUNTIME.block_on(async {
-        let model = Model::new(client, Some(request))?.pin_client_to_current_runtime()?;
         let embedding = resolve_options_embedding(&options)?
             .map(RuntimePinnedEmbedding::new)
             .transpose()?
             .map(|pinned| Arc::new(pinned) as Arc<dyn openjiuwen_core::store::Embedding>);
-        let engine_config = openjiuwen_core::memory::long_term::MemoryEngineConfig {
-            fast_path,
-            ..Default::default()
-        };
-        openjiuwen_core::memory::long_term::host_storage::with_host_storage_with_config(
-            storage,
-            options.allow_create_tables,
-            model,
-            embedding,
-            engine_config,
-        )
-        .await
+        let mut builder =
+            openjiuwen_core::memory::long_term_memory_lite::LongTermMemoryLite::builder()
+                .storage(storage, options.allow_create_tables);
+        if let Some(embedding) = embedding {
+            builder = builder.embedding(embedding);
+        }
+        if let Some(fast_path) = options.fast_path.clone() {
+            builder = builder.fast_path(fast_path);
+        }
+        builder.build().await
     })?;
+    let secrets = Vec::new();
 
-    let memory_id = crate::long_term_memory::register_engine(Arc::new(engine))?;
+    let memory_id = crate::long_term_memory::register_engine(Arc::new(engine), secrets)?;
     Ok(serde_json::json!({ "status": "ok", "memory_id": memory_id }))
 }
 
@@ -303,14 +338,12 @@ fn resolve_options_embedding(
     Ok(None)
 }
 
-/// `JniLongTermMemory.createWithStorage` 的 native 入口。
+/// `JniLongTermMemoryLite.createWithStorage` 的 native 入口。
 // 安全性：`extern "system"` + JNIEnv 生命周期由 JVM 保证；adapter 局部引用
 // 仅在本调用内使用，`JniHostStorage::new` 提升后即不再依赖它。
 pub(crate) extern "system" fn native_create_with_storage(
     mut env: JNIEnv,
     _class: JClass,
-    client: JString,
-    request: JString,
     options: JString,
     adapter: JObject,
 ) -> jstring {
@@ -326,11 +359,9 @@ pub(crate) extern "system" fn native_create_with_storage(
                 .map(|value| value.into())
                 .map_err(|_| config_error("Invalid storage argument string"))
         };
-        let client = read_arg(&mut env, &client)?;
-        let request = read_arg(&mut env, &request)?;
         let options = read_arg(&mut env, &options)?;
         let _ = ADAPTER_CLASS; // 仅作文档锚点：注册面见 long_term_memory.rs
-        create_with_storage(&mut env, &client, &request, &options, &adapter)
+        create_with_storage(&mut env, &options, &adapter)
     })();
     match result {
         Ok(value) => new_jstring(&mut env, &value.to_string()),
@@ -338,25 +369,23 @@ pub(crate) extern "system" fn native_create_with_storage(
     }
 }
 
-/// 向 `JniLongTermMemory` 注册宿主模式入口。与旧三方法同表注册；
+/// 向 `JniLongTermMemoryLite` 注册宿主模式入口。其余方法与类注册同表；
 /// Java 类缺方法时 JNI 会在首次调用报 `UnsatisfiedLinkError`（注册期不炸）。
 pub(crate) fn register_host_storage_methods(env: &mut JNIEnv) {
     use jni::NativeMethod;
     let methods = [NativeMethod {
         name: "createWithStorage".into(),
-        sig: "(Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Lcom/openjiuwen/memory/MemoryStorageAdapter;)Ljava/lang/String;".into(),
+        sig: "(Ljava/lang/String;Lcom/openjiuwen/memory/MemoryStorageAdapter;)Ljava/lang/String;"
+            .into(),
         fn_ptr: native_create_with_storage as *mut std::ffi::c_void,
     }];
     if let Err(error) =
-        env.register_native_methods("com/openjiuwen/memory/JniLongTermMemory", &methods)
+        env.register_native_methods("com/openjiuwen/memory/JniLongTermMemoryLite", &methods)
     {
         let _ = env.exception_clear();
         log::warn!("createWithStorage unavailable: {error}");
     }
 }
-
-/// 供 `long_term_memory.rs` 注册表使用的重导出（保持注册入口集中）。
-pub(crate) use native_create_with_storage as create_with_storage_entry;
 
 #[cfg(test)]
 mod tests {
@@ -380,26 +409,38 @@ mod tests {
     }
 
     #[test]
-    fn options_json_assembles_the_fast_path_dictionary_out_of_band() {
-        // createWithStorage 的 options 形态：词典子树先摘出、再单次解析
-        // 组装（与 create_memory 同一机制）。
-        let mut options_value: Value = serde_json::from_str(
-            r#"{"allow_create_tables":false,
-                "fast_path":{"directive_gated":true,"kv_write_fast_path":true,
-                "dictionary":{"dictionary":[{"key":"氛围灯颜色","type":"enum","values":["红"]}]}}}"#,
+    fn options_json_preserves_fast_path_shapes_and_errors() {
+        for raw in ["{}", r#"{"fast_path":null}"#] {
+            assert!(parse_options(raw).unwrap().fast_path.is_none());
+        }
+        for raw in [
+            r#"{"fast_path":{}}"#,
+            r#"{"fast_path":{"dictionary":null}}"#,
+        ] {
+            assert!(parse_options(raw)
+                .unwrap()
+                .fast_path
+                .unwrap()
+                .dictionary
+                .is_none());
+        }
+        let options = parse_options(
+            r#"{"fast_path":[true,true,null,
+                {"dictionary":[{"key":"氛围灯颜色","type":"enum","values":["红"]}]}]}"#,
         )
-        .expect("fast path options");
-        let dictionary_value = extract_fast_path_dictionary(&mut options_value);
-        let options: HostModeOptions =
-            serde_json::from_value(options_value).expect("options without dictionary");
-        let fast_path = build_fast_path(options.fast_path, dictionary_value)
-            .expect("assemble fast path")
-            .expect("fast path configured");
-        assert!(fast_path
-            .dictionary
-            .expect("dictionary")
-            .by_key("氛围灯颜色")
-            .is_some());
+        .unwrap();
+        let dictionary = options.fast_path.unwrap().dictionary.expect("dictionary");
+        let value = serde_json::to_value(dictionary).expect("serialize dictionary");
+        assert_eq!(value["dictionary"][0]["key"], "氛围灯颜色");
+        for raw in [
+            r#"{"fast_path":null,"fast_path":null}"#,
+            r#"{"fast_path":{"dictionary":null,"dictionary":null}}"#,
+            r#"{"fast_path":{"dictionary":{"dictionary":[]}}}"#,
+        ] {
+            let error = parse_options(raw).err().expect("invalid options");
+            assert_eq!(error.code(), 188000);
+            assert_eq!(error.message(), "Invalid storage options JSON");
+        }
     }
 
     #[test]

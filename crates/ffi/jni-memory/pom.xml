@@ -6,13 +6,14 @@
 
     <groupId>com.openjiuwen</groupId>
     <artifactId>memory-core-rust</artifactId>
-    <version>0.1.0</version>
+    <version>0.2.0</version>
     <packaging>jar</packaging>
 
     <name>memory-core-rust</name>
     <description>Memory Core Rust - JNI-backed long-term-memory API over the Rust
-        openjiuwen-core engine, shipped as the memory-core-rust AAR.
-        The memory-only counterpart
+        openjiuwen-core lite engine (memory-longterm-lite: fast-path K-V triples,
+        zero-model writes, host-storage persistence), shipped as the
+        memory-core-rust AAR. The memory-only counterpart
         of agent-core-rust: one facade, no third-party deps.</description>
 
     <properties>
@@ -46,7 +47,7 @@
         </profile>
     </profiles>
 
-    <!-- LongTermMemory 门面用 gson 解析/组装 JSON（requireObject/invoke）。
+    <!-- LongTermMemoryLite 门面用 gson 解析/组装 JSON（requireObject/invoke）。
          AAR 以 files(...) 方式消费时不带 POM，运行时 gson 由消费方自补——
          与主线 agent-core-rust AAR 的「本地 AAR 无 POM」口径一致
          （版本对齐主线 pom / demo 的 2.11.0）。 -->
