@@ -407,6 +407,11 @@ store-net = ["store-core", "net-http"]
 # memory 组（§3.2；组内依赖是 §3.3 的样例边）
 memory-core = []
 memory-longterm = ["memory-core"]
+# memory-longterm-lite：从 long_term 拆出的快链路精简引擎（2026-12，memory AAR
+# 商用窄面）。**不依赖 memory-longterm**——fastpath 数据文件为复制件、独立
+# 演化；宿主存储 adapter + 端侧 embedding 回调 + K-V 快链路，无模型抽取、
+# 无 SQL 存储。供 `crates/ffi/jni-memory`（memory-core-rust AAR）显式启用。
+memory-longterm-lite = ["memory-core"]
 # `dep:regex`：extraction 的代码块/PR pattern 与 ISO 日期解析用 regex。
 memory-graph = ["memory-core", "dep:regex"]
 # memory-lite 另带 `dep:rusqlite`：`lite/manager.rs` 是 rusqlite 的**独立**生产

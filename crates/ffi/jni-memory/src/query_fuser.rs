@@ -12,7 +12,7 @@ use jni::objects::{JClass, JString};
 use jni::sys::jstring;
 use jni::JNIEnv;
 use openjiuwen_core::common::exception::BaseError;
-use openjiuwen_core::memory::long_term::fastpath::{fuse, KvDictionary};
+use openjiuwen_core::memory::long_term_memory_lite::{fuse, KvDictionary};
 
 const CLASS_PATH: &str = "com/openjiuwen/memory/KvQueryFuser";
 

@@ -48,13 +48,28 @@ struct JniHostEmbedding {
 #[async_trait::async_trait]
 impl Embedding for JniHostEmbedding {
     async fn embed_query(&self, text: &str) -> Result<Vec<f64>, BaseError> {
-        let mut rows = self.embed_documents(&[text.to_owned()], None).await?;
+        let mut rows = self.embed_texts("query", &[text.to_owned()], None).await?;
         rows.pop()
             .ok_or_else(|| embedding_error("host embedding returned no vector for a single query"))
     }
 
     async fn embed_documents(
         &self,
+        texts: &[String],
+        batch_size: Option<i64>,
+    ) -> Result<Vec<Vec<f64>>, BaseError> {
+        self.embed_texts("documents", texts, batch_size).await
+    }
+
+    fn dimension(&self) -> i64 {
+        self.dimension
+    }
+}
+
+impl JniHostEmbedding {
+    async fn embed_texts(
+        &self,
+        kind: &str,
         texts: &[String],
         batch_size: Option<i64>,
     ) -> Result<Vec<Vec<f64>>, BaseError> {
@@ -68,24 +83,30 @@ impl Embedding for JniHostEmbedding {
             "dimension": self.dimension,
         })
         .to_string();
+        crate::diagnostics::info("embedding.input", || format!("kind={kind} {request}"));
         let callback = Arc::clone(&self.callback);
         let expected = texts.len();
         let dimension = self.dimension;
         let provider_id = self.provider_id.clone();
         // 宿主回调可能同步阻塞（端侧推理或自管 HTTP），不能占着 async worker。
-        let reply =
+        let result =
             tokio::task::spawn_blocking(move || host_embed_call(callback.as_ref(), &request))
                 .await
                 .map_err(|error| {
                     embedding_error(format!(
                         "host embedding join failed for {provider_id}: {error}"
                     ))
-                })??;
-        parse_host_embeddings(&reply, expected, dimension)
-    }
-
-    fn dimension(&self) -> i64 {
-        self.dimension
+                })
+                .and_then(std::convert::identity)
+                .and_then(|reply| parse_host_embeddings(&reply, expected, dimension));
+        crate::diagnostics::info("embedding.output", || match &result {
+            Ok(vectors) => format!(
+                "kind={kind} provider_id={provider_id} vectors={} dimension={dimension}",
+                vectors.len()
+            ),
+            Err(_) => format!("kind={kind} provider_id={provider_id} status=error"),
+        });
+        result
     }
 }
 

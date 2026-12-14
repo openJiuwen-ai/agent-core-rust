@@ -24,9 +24,8 @@ import java.util.UUID;
  * <p>Two memory facades are accepted. The classic
  * {@code com.openjiuwen.core.memory.LongTermMemory} rides the mainline registry
  * of this AAR. Any facade exposing {@code public String nativeEngineInfo()}
- * (the memory AAR's {@code com.openjiuwen.memory.LongTermMemory}) crosses the
- * .so boundary via a borrowed engine pointer guarded by a build-fingerprint
- * check; the caller keeps the one-liner
+ * crosses the .so boundary via a borrowed engine pointer guarded by a
+ * build-fingerprint check; the caller keeps the one-liner
  * {@code new ReActAgentMemoryRail(memory, scope, config)} experience either way.</p>
  *
  * <p>The JNI compatibility layer assembles the native memory rail, including
