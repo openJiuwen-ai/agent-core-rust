@@ -51,7 +51,8 @@ for configuration, Java API boundaries and migration. Core presets remain unchan
 | context | `context` | — | Context management | Yes | Yes | Yes | Yes |
 | skills | `skills` | — | `SKILL.md` skill assets, GitHub fetch, and skill prompt text | — | — | Yes | Yes |
 | memory | `memory` | `memory-core` | Shared memory contracts, errors, and events | — | Yes | Yes | Yes |
-| memory | `memory` | `memory-longterm` | Long-term memory engine | — | Yes | Yes | Yes |
+| memory | `memory` | `memory-longterm` | Long-term memory engine (model extraction + search + management surface) | — | Yes | Yes | Yes |
+| memory | — | `memory-longterm-lite` | Standalone Lite long-term memory engine, enabled explicitly | — | — | — | — |
 | memory | `memory` | `memory-graph` | Knowledge graph memory engine | — | — | Yes | Yes |
 | memory | `memory` | `memory-lite` | File-based coding memory and SQLite indexes | — | — | Yes | Yes |
 | memory | `memory` | `memory-external` | External memory provider framework | — | Yes | Yes | Yes |
@@ -75,6 +76,7 @@ for configuration, Java API boundaries and migration. Core presets remain unchan
 | `*-core` | These feature names are declared, but their foundational interfaces are currently always compiled. L0 does not enable `memory-core`, yet memory contracts, errors, and events remain available. |
 | `models-dashscope` | Controls the multimodal client. The text-chat `DashScope` registration is provided by `models-openai`. |
 | `memory-longterm` | This is the valid feature name; `memory-long-term` is not. |
+| `memory-longterm-lite` vs `memory-lite` | The former is the fast-path subset of the long-term memory engine (K-V triples, host-storage mode, the compile surface of memory AAR 0.2.0); the latter is the file-based coding memory engine (`memory::lite`, own SQLite index). The two are unrelated. |
 | `memory-external-openjiuwen` | L1 does not include this adapter. Enabling both `memory-longterm` and `memory-external` does not automatically enable it. |
 
 ### 1.3 Internal support features
@@ -130,6 +132,7 @@ Beyond the four aggregates, the following dependencies affect combined capabilit
 | `store-sqlite` / `store-redis` | `store-core`, plus `dep:rusqlite` / `dep:redis` respectively | Adds the corresponding database dependency |
 | `store-net` | `store-core`, `net-http` | HTTP client for the embedding / reranker backends |
 | `memory-lite` | `memory-core`, `memory-longterm`, `dep:rusqlite`, `dep:regex`, `net-http` | Adds long-term memory and its own SQLite index; regex for tokenization and file-name checks; reqwest for the HTTP embedding channel; does not enable `store-sqlite` |
+| `memory-longterm-lite` | `memory-core` | The long-term memory lite engine (the fast-path subset split out of `memory::long_term` in 2026-12, **does not depend on `memory-longterm`**: the fastpath data files are copied and evolve independently); no model extraction, no SQL storage, no third-party dependencies |
 | `memory-graph` | `memory-core`, `dep:regex` | Regex for LLM response parsing |
 | `memory-external` | `memory-core`, `net-http` | mem0 / HTTP providers use reqwest |
 | `memory-external-openjiuwen` | `memory-external`, `memory-longterm` | Adds the two engine surfaces needed by the OpenJiuwen memory adapter |

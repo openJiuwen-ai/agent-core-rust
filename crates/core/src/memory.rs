@@ -121,4 +121,6 @@ pub mod lite;
 #[cfg(feature = "memory-longterm")]
 pub mod long_term;
 pub mod long_term_memory_contract;
+#[cfg(feature = "memory-longterm-lite")]
+pub mod long_term_memory_lite;
 pub mod memory_events;
