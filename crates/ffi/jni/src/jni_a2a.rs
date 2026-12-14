@@ -714,7 +714,7 @@ pub fn register_a2a_server_methods(env: &mut JNIEnv) {
 
 /// Register JniA2aClient native methods - called from JNI_OnLoad.
 pub fn register_a2a_methods(env: &mut JNIEnv) {
-    let methods = vec![
+    let mut methods = vec![
         jni::NativeMethod {
             name: jni::strings::JNIString::from("nativeCreate"),
             sig: jni::strings::JNIString::from("(Ljava/lang/String;)J"),
@@ -730,13 +730,18 @@ pub fn register_a2a_methods(env: &mut JNIEnv) {
             sig: jni::strings::JNIString::from("(J)V"),
             fn_ptr: a2a_native_destroy as *mut std::ffi::c_void,
         },
-        jni::NativeMethod {
-            name: jni::strings::JNIString::from("nativeFetchAgentCard"),
-            sig: jni::strings::JNIString::from(
-                "(Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;J)Ljava/lang/String;",
-            ),
-            fn_ptr: a2a_native_fetch_agent_card as *mut std::ffi::c_void,
-        },
+    ];
+    // well-known 卡片拉取走 core `a2a/client/discovery` 的 HTTP 实现，而该 re-export
+    // 折叠进 core 的 `a2a_remote`；标准 L1 只带 `a2a_client`，因此只在 L2 / Full 注册。
+    #[cfg(any(feature = "l2", feature = "full"))]
+    methods.push(jni::NativeMethod {
+        name: jni::strings::JNIString::from("nativeFetchAgentCard"),
+        sig: jni::strings::JNIString::from(
+            "(Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;J)Ljava/lang/String;",
+        ),
+        fn_ptr: a2a_native_fetch_agent_card as *mut std::ffi::c_void,
+    });
+    methods.extend([
         jni::NativeMethod {
             name: jni::strings::JNIString::from("nativeResolveServiceBaseUrl"),
             sig: jni::strings::JNIString::from("(Ljava/lang/String;)Ljava/lang/String;"),
@@ -769,7 +774,7 @@ pub fn register_a2a_methods(env: &mut JNIEnv) {
             sig: jni::strings::JNIString::from("(Ljava/lang/String;)Ljava/lang/String;"),
             fn_ptr: a2a_native_merge_raw_events as *mut std::ffi::c_void,
         },
-    ];
+    ]);
 
     env.register_native_methods(CLASS_PATH, &methods)
         .unwrap_or_else(|e| log::error!("Failed to register JniA2aClient native methods: {}", e));
@@ -782,6 +787,10 @@ pub fn register_a2a_methods(env: &mut JNIEnv) {
 /// `AgentCard` via `JsonUtil.fromJson`), or a JSON-encoded error string on
 /// failure (the Java side catches + throws). Mirrors the discovery sink:
 /// Rust owns the HTTP fetch (`reqwest`), Java owns SDK type hydration.
+///
+/// 只在 L2 / Full 编译：core 的 `a2a/client/discovery` re-export 折叠进
+/// `a2a_remote`，标准 L1 只有 `a2a_client`。
+#[cfg(any(feature = "l2", feature = "full"))]
 #[no_mangle]
 pub extern "system" fn a2a_native_fetch_agent_card(
     mut env: JNIEnv,

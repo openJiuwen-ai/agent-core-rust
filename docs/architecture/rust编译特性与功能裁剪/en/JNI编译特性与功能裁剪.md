@@ -8,16 +8,14 @@ This guide explains how Java / Android builds trim Rust Core, JNI bridges, and t
 
 JNI `l0`, `l1`, `l2`, and `full` directly forward the matching Core presets and stay aligned with Rust. **`cockipt_device` exists only in JNI** and does not add or change a Core preset. Core currently defines `l2 = ["full"]`, so JNI L2 and Full have the same capabilities and Java API.
 
-`cockipt_device` is a **non-linear** profile: it adds custom models, SQLite, long-term memory, and core `multi_agent` / `duplex_local` on top of `l0` (`duplex_local` brings `tools-mcp`), but excludes standard-L1 A2A, `store-net` embedding / reranker, `memory-external`, Workflow / ControllerAgent, and full `duplex_agent` (with remote A2A). JNI bridges and the Java API use profile names as the only switches; there are no JNI-local `multi_agent` / `duplex_local` features.
+`cockipt_device` is a **non-linear** profile: it adds custom models, SQLite, long-term memory, and core `multi_agent` / `duplex_core` (the local Duplex core) on top of `l0`, but excludes standard-L1 A2A, `store-net` embedding / reranker, `memory-external`, Workflow / ControllerAgent, and full `duplex_agent` (with remote A2A). `duplex_core` does not include `tools-mcp`, so the profile **does not link `rmcp` / `reqwest-sdk` and registers or packages no MCP JNI method or MCP Java class**; it targets hosts that only register local-function tools but still need local async tools and merge/one-speak. JNI bridges and the Java API use profile names as the only switches; there are no JNI-local `multi_agent` / `duplex_core` features.
 
-`cockipt_device_no_mcp` is the **no-MCP variant** of `cockipt_device`: it keeps the device basics (custom models, SQLite, long-term memory, host Embedding), `multi_agent`, and `duplex_core` (the local Duplex core), but **not** `tools-mcp`. Its `.so` therefore does not link `rmcp` / `reqwest-sdk`, and no MCP JNI method or MCP Java class is registered or packaged. It targets hosts that only register local-function tools but still need local async tools and merge/one-speak.
-
-| Capability | cockipt_device | cockipt_device_no_mcp |
-| --- | :---: | :---: |
-| Custom models / SQLite / long-term memory / host Embedding | ✓ | ✓ |
-| `multi_agent` + local Duplex core | ✓ (`duplex_local`) | ✓ (`duplex_core`) |
-| MCP client/tool/async-task (`tools-mcp`) | ✓ | — |
-| A2A / Workflow / ControllerAgent / `memory-external` | — | — |
+| Capability | cockipt_device |
+| --- | :---: |
+| Custom models / SQLite / long-term memory / host Embedding | ✓ |
+| `multi_agent` + local Duplex core (`duplex_core`) | ✓ |
+| MCP client/tool/async-task (`tools-mcp`) | — |
+| A2A / Workflow / ControllerAgent / `memory-external` | — |
 
 ### 1.1 Module matrix aligned with Core
 
@@ -53,7 +51,8 @@ The layer / feature columns match section 1.2 of the [Core matrix](Rust编译特
 | workflow | `workflow` | — | Workflows and their graph execution engine | — | — | — | Yes |
 | react_agent | `react_agent` | — | ReAct Agent | Yes | Yes | Yes | Yes |
 | controller_agent | `controller_agent` | — | Controller Agent | — | — | — | Yes |
-| duplex_agent | `duplex_local` | — | Local Duplex surface (no A2A) | — | Yes | — | Yes |
+| duplex_agent | `duplex_core` | — | Local Duplex core without MCP / A2A (DuplexReActAgent, controller, duplex turns, in-process P2P) | — | Yes | — | Yes |
+| duplex_agent | `duplex_local` | — | Local Duplex surface (no A2A) | — | — | — | Yes |
 | duplex_agent | `duplex_agent` | — | Full Duplex Agent (local + remote A2A) | — | — | — | Yes |
 | runner | `runner` | — | Runner MQ / server adapter extensions | Yes | Yes | Yes | Yes |
 | A2A Server | `a2a_server` | — | A2A server and hosted Agent execution | — | — | — | Yes |
@@ -61,7 +60,7 @@ The layer / feature columns match section 1.2 of the [Core matrix](Rust编译特
 | A2A Remote | `a2a_remote` | — | A2A remote Agent attachment, registration, and stream wrappers | — | — | — | Yes |
 | multi_agent | `multi_agent` | — | Multi-Agent orchestration | — | Yes | — | Yes |
 
-`cockipt_device` is not a subset of standard L1: it adds `multi_agent` / `duplex_local` while omitting A2A client, `store-net`, `store-redis`, `memory-external`, DashScope / Inference Affinity, `tools-rest`, and related capabilities.
+`cockipt_device` is not a subset of standard L1: it adds `multi_agent` / `duplex_core` while omitting A2A client, `store-net`, `store-redis`, `memory-external`, DashScope / Inference Affinity, `tools-rest`, `tools-mcp`, and related capabilities.
 
 | feature | Enabled by | L0 | cockipt_device | L1 | L2 / Full |
 | --- | --- | :---: | :---: | :---: | :---: |
@@ -72,7 +71,7 @@ The layer / feature columns match section 1.2 of the [Core matrix](Rust编译特
 
 ### 1.2 Device combination
 
-Exact combination (enable core features only; JNI `cfg` keys off profile names `cockipt_device` / `cockipt_device_no_mcp` / `l2` / `full`):
+Exact combination (enable core features only; JNI `cfg` keys off profile names `cockipt_device` / `l2` / `full`):
 
 ```toml
 # [features] in crates/ffi/jni/Cargo.toml
@@ -82,24 +81,15 @@ cockipt_device = [
     "openjiuwen-core/store-sqlite",
     "openjiuwen-core/memory-longterm",
     "openjiuwen-core/multi_agent",
-    "openjiuwen-core/duplex_local",
-]
-
-cockipt_device_no_mcp = [
-    "openjiuwen-core/l0",
-    "openjiuwen-core/models-custom",
-    "openjiuwen-core/store-sqlite",
-    "openjiuwen-core/memory-longterm",
-    "openjiuwen-core/multi_agent",
     "openjiuwen-core/duplex_core",
 ]
 ```
 
-`duplex_core` is the local Duplex core without MCP; `duplex_local = duplex_core + tools-mcp`; `duplex_agent = duplex_local + a2a_remote`. The `cockipt_device_no_mcp` `.so` therefore does not link `rmcp` / `reqwest-sdk` and registers no MCP or A2A bridges.
+`duplex_core` is the local Duplex core without MCP; `duplex_local = duplex_core + tools-mcp`; `duplex_agent = duplex_local + a2a_remote`. The `cockipt_device` `.so` therefore does not link `rmcp` / `reqwest-sdk` and registers no MCP or A2A bridges.
 
 ### 1.3 Where the Java surface differs from Core features
 
-Java membership follows `java-api-tiers.tsv` / `java-api-cockipt-device.tsv` / `java-api-cockipt-device-no-mcp.tsv` and profile markers. Multi-Agent / local Duplex Java types are present in both device profiles; `cockipt_device_no_mcp` omits MCP client/tool/JNI classes. Network `Builder.embedding(...)` starts at standard L1; host Embedding is available on the device profiles.
+Java membership follows `java-api-tiers.tsv` / `java-api-cockipt-device.tsv` and profile markers. Multi-Agent / local Duplex Java types are present on the device profile; MCP client/tool/JNI classes are not. Network `Builder.embedding(...)` starts at standard L1; host Embedding is available on the device profile.
 
 ## 2. Building an AAR from configuration
 
@@ -111,7 +101,7 @@ log_feature=max_level_debug
 
 | Key | Values |
 | --- | --- |
-| `core_profile` | `l0`, `l1`, `l2`, `cockipt_device`, `cockipt_device_no_mcp`, `full` |
+| `core_profile` | `l0`, `l1`, `l2`, `cockipt_device`, `full` |
 | `cargo_profile` | `release`, `size` |
 | `log_feature` | one `max_level_*` |
 
@@ -122,7 +112,7 @@ sh crates/ffi/jni/scripts/android/assemble-aar.sh
 
 ## 3. How Java and JNI stay trimmed together
 
-`cockipt_device` and `cockipt_device_no_mcp` are non-linear; their exact Java sets are maintained in `java-api-cockipt-device.tsv` and `java-api-cockipt-device-no-mcp.tsv`. MCP-only source regions use `ANDROID_PROFILE_BEGIN:mcp`; only `cockipt_device` and standard L1+ include them. Standard profiles follow the tier ladder. Long-term memory, host Embedding, and local Multi-Agent / Duplex start at the device profiles; MCP at `cockipt_device` / L1+; basic A2A at standard L1; Workflow / full Duplex (with remote A2A) at L2 / Full.
+`cockipt_device` is non-linear; its exact Java set is maintained in `java-api-cockipt-device.tsv`. MCP-only source regions use `ANDROID_PROFILE_BEGIN:mcp`; only standard L1+ includes them. Standard profiles follow the tier ladder. Long-term memory, host Embedding, and local Multi-Agent / Duplex start at the device profile; MCP at standard L1+; basic A2A at standard L1 (well-known card discovery at L2 / Full); Workflow / full Duplex (with remote A2A) at L2 / Full.
 
 ## 4. Verification and migration
 

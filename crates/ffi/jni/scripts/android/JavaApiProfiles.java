@@ -27,7 +27,7 @@ class JavaApiProfiles {
     private static final Logger LOG = Logger.getLogger(JavaApiProfiles.class.getName());
 
     private static final Pattern BEGIN = Pattern.compile(
-            "// ANDROID_PROFILE_BEGIN:(cockipt_device|cockipt_device_no_mcp|l1|l2|workflow|a2a_remote|controller_agent|mcp)");
+            "// ANDROID_PROFILE_BEGIN:(cockipt_device|l1|l2|workflow|a2a_remote|controller_agent|mcp)");
     private static final Pattern IMPORT = Pattern.compile("import (com\\.openjiuwen\\.[\\w.]+);");
     private static final Pattern CLASS_REFERENCE = Pattern.compile("com/openjiuwen/[\\w$/]+");
 
@@ -87,15 +87,14 @@ class JavaApiProfiles {
         return new Profile(name, level, included);
     }
 
-    /** Allowlist-based (non-linear) JNI profiles and their Java member lists. */
+    /** Allowlist-based (non-linear) JNI profile and its Java member list. */
     private static boolean isAllowlistProfile(String name) {
-        return "cockipt_device".equals(name) || "cockipt_device_no_mcp".equals(name);
+        return "cockipt_device".equals(name);
     }
 
     private static String allowlistFile(String name) {
         return switch (name) {
             case "cockipt_device" -> "java-api-cockipt-device.tsv";
-            case "cockipt_device_no_mcp" -> "java-api-cockipt-device-no-mcp.tsv";
             default -> throw new IllegalArgumentException("Unknown allowlist profile: " + name);
         };
     }
@@ -103,13 +102,13 @@ class JavaApiProfiles {
     private static int level(String profile) {
         return switch (profile) {
             case "l0" -> 0;
-            // cockipt_device / cockipt_device_no_mcp 在 java-api-tiers.tsv 中仍作
-            // 「设备面」最低档标记（序号 1）；其完整成员集合改由 allowlist 给出。
-            case "cockipt_device", "cockipt_device_no_mcp" -> 1;
+            // cockipt_device 在 java-api-tiers.tsv 中仍作「设备面」最低档标记（序号 1）；
+            // 其完整成员集合改由 allowlist 给出。
+            case "cockipt_device" -> 1;
             case "l1" -> 2;
             case "l2", "full" -> 3;
             // 正交能力标记：workflow/a2a_remote/controller_agent 仅 L2/Full；
-            // mcp 从标准 L1 起（cockipt_device 显式包含）。
+            // mcp 从标准 L1 起；设备档 cockipt_device 不含 MCP。
             case "workflow", "a2a_remote", "controller_agent" -> 3;
             case "mcp" -> 2;
             default -> throw new IllegalArgumentException("Unknown core profile: " + profile);
@@ -126,29 +125,19 @@ class JavaApiProfiles {
             return isAllowlistProfile(name);
         }
 
-        boolean isNoMcp() {
-            return "cockipt_device_no_mcp".equals(name);
-        }
-
         boolean supportsL2() {
             return level >= 3 && !isDevice();
         }
 
         /**
          * 源码内 `ANDROID_PROFILE_BEGIN:<region>` 的裁剪判断。
-         * cockipt_device 包含设备面、MCP 与 L2 的 duplex/multi-agent 区域；
-         * cockipt_device_no_mcp 只保留 L2 区域，排除设备面的 MCP/embedding、
-         * 标准 L1、A2A、workflow 与 controller_agent。
+         * cockipt_device 是设备面，没有 MCP，也不含标准 L1、A2A、workflow 与
+         * controller_agent；只保留设备面自身的区域和 L2 的 duplex/multi-agent 区域。
          */
         boolean regionAllowed(String region) {
-            if (isNoMcp()) {
+            if (isDevice()) {
                 // 设备面的 host embedding 等仍保留；MCP 区域与标准 L1 排除。
                 return "cockipt_device".equals(region) || "l2".equals(region);
-            }
-            if (isDevice()) {
-                return "cockipt_device".equals(region)
-                        || "mcp".equals(region)
-                        || "l2".equals(region);
             }
             return JavaApiProfiles.level(region) <= level;
         }
@@ -313,16 +302,14 @@ class JavaApiProfiles {
         }
         // 从外部调用方视角验证：只用最终 classes.jar，既检查支持接口能编译，也检查越档调用必须失败。
         boolean device = profile.isDevice();
-        boolean noMcp = profile.isNoMcp();
         boolean l2 = profile.supportsL2();
         boolean l1Plus = profile.level() >= 2 && !device;
         boolean memory = profile.level() >= 1 || device;
         Path probes = output.resolve("consumer-check");
         Files.createDirectories(probes);
-        // cockipt_device（经 duplex_local）与标准 L1+ 提供 MCP；
-        // cockipt_device_no_mcp 使用 duplex_core，不提供 MCP。
-        boolean mcp = (device && !noMcp) || l1Plus;
-        probeCoreApis(probes, jar, memory, l1Plus, mcp);
+        // MCP 只在标准 L1+ 提供；cockipt_device 使用 duplex_core，不含 MCP。
+        boolean mcp = l1Plus;
+        probeCoreApis(probes, jar, memory, l1Plus, l2, mcp);
         probeSystemApis(probes, jar);
         probe(probes, jar, "StreamingRemote", "com.openjiuwen.core.runner.drunner.remoteclient.A2aCapableRemoteAgent.streaming(\"a\", \"d\", null, true);", l2);
         probe(probes, jar, "Workflow", "com.openjiuwen.core.runner.Runner.runWorkflow(null, null, null, null);", l2);
@@ -333,7 +320,7 @@ class JavaApiProfiles {
     }
 
     /** 核心面 probe：ReAct / 工具 / 记忆 / MCP / A2A / 模型客户端。 */
-    private static void probeCoreApis(Path probes, Path jar, boolean memory, boolean l1Plus, boolean mcp) throws IOException {
+    private static void probeCoreApis(Path probes, Path jar, boolean memory, boolean l1Plus, boolean l2, boolean mcp) throws IOException {
         probe(probes, jar, "ReAct", "Object x = com.openjiuwen.core.singleagent.ReActAgent.class; com.openjiuwen.core.runner.Runner.release(\"s\");", true);
         probe(probes, jar, "LocalFunction", "Object x = com.openjiuwen.core.foundation.tool.function.LocalFunction.class;", true);
         probe(probes, jar, "Memory", "Object x = com.openjiuwen.core.memory.LongTermMemory.class;", memory);
@@ -342,7 +329,7 @@ class JavaApiProfiles {
         probe(probes, jar, "Mcp", "com.openjiuwen.core.runner.Runner.resourceMgr().addMcpServer(null, null, null);", mcp);
         probe(probes, jar, "McpBridge", "com.openjiuwen.jni.JniRunner.nativeRegisterMcpTools(0L, null, null);", mcp);
         probe(probes, jar, "A2aClient", "Object x = com.openjiuwen.jni.JniA2aClient.class;", l1Plus);
-        probe(probes, jar, "A2aDiscovery", "Object x = com.openjiuwen.extensions.a2a.client.discovery.card.WellKnownAgentCardResolver.class;", l1Plus);
+        probe(probes, jar, "A2aDiscovery", "Object x = com.openjiuwen.extensions.a2a.client.discovery.card.WellKnownAgentCardResolver.class;", l2);
         probe(probes, jar, "A2aCard", "Object x = com.openjiuwen.extensions.a2a.spec.A2aSpecConverter.class;", l1Plus);
         probe(probes, jar, "DashScope", "Object x = com.openjiuwen.core.foundation.llm.model_clients.DashScopeModelClient.class;", l1Plus);
         probe(probes, jar, "InferenceAffinity", "Object x = com.openjiuwen.core.foundation.llm.model_clients.InferenceAffinityModelClient.class;", l1Plus);
