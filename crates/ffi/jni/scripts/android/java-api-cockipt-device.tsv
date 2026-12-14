@@ -93,7 +93,6 @@ com/openjiuwen/core/controller/schema/TaskStatus.java
 com/openjiuwen/core/duplexagent/DuplexAbilityManager.java
 com/openjiuwen/core/duplexagent/DuplexAgentStream.java
 com/openjiuwen/core/duplexagent/DuplexAgentTurnRuntime.java
-com/openjiuwen/core/duplexagent/DuplexAsyncDelegationHandoff.java
 com/openjiuwen/core/duplexagent/DuplexController.java
 com/openjiuwen/core/duplexagent/DuplexDelegationSession.java
 com/openjiuwen/core/duplexagent/DuplexGatedToolKeys.java
@@ -150,14 +149,6 @@ com/openjiuwen/core/foundation/llm/schema/VideoGenerationResponse.java
 com/openjiuwen/core/foundation/tool/Tool.java
 com/openjiuwen/core/foundation/tool/ToolCard.java
 com/openjiuwen/core/foundation/tool/function/LocalFunction.java
-com/openjiuwen/core/foundation/tool/mcp/McpClient.java
-com/openjiuwen/core/foundation/tool/mcp/McpServerConfig.java
-com/openjiuwen/core/foundation/tool/mcp/McpTool.java
-com/openjiuwen/core/foundation/tool/mcp/McpToolCard.java
-com/openjiuwen/core/foundation/tool/mcp/McpToolsChangeListener.java
-com/openjiuwen/core/foundation/tool/mcp/sdk/OfficialMcpClientFactory.java
-com/openjiuwen/core/foundation/tool/mcp/task/McpTaskStatusMessages.java
-com/openjiuwen/core/foundation/tool/mcp/task/McpTaskToolCard.java
 com/openjiuwen/core/foundation/tool/schema/McpToolInfo.java
 com/openjiuwen/core/foundation/tool/schema/ToolInfo.java
 com/openjiuwen/core/memory/LongTermMemory.java
@@ -310,9 +301,6 @@ com/openjiuwen/jni/JniInMemoryCheckpointer.java
 com/openjiuwen/jni/JniLocalAsyncToolListener.java
 com/openjiuwen/jni/JniLocalAsyncToolRuntime.java
 com/openjiuwen/jni/JniLongTermMemory.java
-com/openjiuwen/jni/JniMcpAsyncTaskOps.java
-com/openjiuwen/jni/JniMcpAsyncTaskResultSinkBridge.java
-com/openjiuwen/jni/JniMcpClient.java
 com/openjiuwen/jni/JniModelClient.java
 com/openjiuwen/jni/JniModelProvider.java
 com/openjiuwen/jni/JniEmbeddingProvider.java
@@ -322,7 +310,6 @@ com/openjiuwen/jni/JniReActAgentMemoryRail.java
 com/openjiuwen/jni/JniRedisStore.java
 com/openjiuwen/jni/JniRemoteToolColumn.java
 com/openjiuwen/jni/JniRunner.java
-com/openjiuwen/jni/JniRunnerMcp.java
 com/openjiuwen/jni/JniStreamCallback.java
 com/openjiuwen/jni/JniSysOperation.java
 com/openjiuwen/jni/JniTaskManager.java

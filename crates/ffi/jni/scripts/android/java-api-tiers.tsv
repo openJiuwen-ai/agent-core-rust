@@ -308,8 +308,8 @@ l2	com/openjiuwen/core/workflow/WorkflowUtils.java
 l1	com/openjiuwen/extensions/a2a/client/A2aClientSpecMapper.java
 l1	com/openjiuwen/extensions/a2a/client/A2ARemoteClient.java
 l1	com/openjiuwen/extensions/a2a/client/discovery/card/AgentCardResolver.java
-l1	com/openjiuwen/extensions/a2a/client/discovery/card/WellKnownAgentCardDiscovery.java
-l1	com/openjiuwen/extensions/a2a/client/discovery/card/WellKnownAgentCardResolver.java
+l2	com/openjiuwen/extensions/a2a/client/discovery/card/WellKnownAgentCardDiscovery.java
+l2	com/openjiuwen/extensions/a2a/client/discovery/card/WellKnownAgentCardResolver.java
 l1	com/openjiuwen/extensions/a2a/client/JiuwenA2aRemoteClientFactory.java
 l1	com/openjiuwen/extensions/a2a/client/JiuwenA2aRemoteClientProvider.java
 l1	com/openjiuwen/extensions/a2a/client/merge/A2aEventResultMerger.java

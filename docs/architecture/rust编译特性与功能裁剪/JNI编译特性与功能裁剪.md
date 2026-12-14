@@ -8,16 +8,14 @@
 
 JNI 的 `l0`、`l1`、`l2`、`full` 分别直接转发 Core 的同名预设，与 Rust 档位保持一致。`cockipt_device` 是 **仅在 JNI 定义** 的设备专用组合，不新增或修改 Rust Core 预设。当前 Core 的 `l2 = ["full"]`，因此 JNI L2 与 Full 的能力和 Java API 相同。
 
-`cockipt_device` 是**非线性**档位：在 `l0` 上增加自定义模型、SQLite、长期记忆，以及 core 的 `multi_agent` / `duplex_local`（后者会带入 `tools-mcp`），但排除标准 L1 的 A2A、`store-net` embedding / reranker、`memory-external`，以及 Workflow / ControllerAgent / 完整 `duplex_agent`（含远程 A2A）。JNI 桥接与 Java API 都以档位名为唯一开关，不再另设 `multi_agent` / `duplex_local` 本地 feature。
+`cockipt_device` 是**非线性**档位：在 `l0` 上增加自定义模型、SQLite、长期记忆，以及 core 的 `multi_agent` / `duplex_core`（Duplex 本地核心），但排除标准 L1 的 A2A、`store-net` embedding / reranker、`memory-external`，以及 Workflow / ControllerAgent / 完整 `duplex_agent`（含远程 A2A）。`duplex_core` 不含 `tools-mcp`，因此该档**不链 `rmcp` / `reqwest-sdk`，也不注册 MCP JNI 方法或打包 MCP Java 类**，面向只用 local-function 工具、但需要本地异步工具与合并播报的设备宿主。JNI 桥接与 Java API 都以档位名为唯一开关，不再另设 `multi_agent` / `duplex_core` 本地 feature。
 
-`cockipt_device_no_mcp` 是 `cockipt_device` 的**去 MCP** 变体：保留设备基础面（自定义模型、SQLite、长期记忆、宿主 Embedding）、`multi_agent` 与 `duplex_core`（Duplex 本地核心），但**不包含** `tools-mcp`，因此不链 `rmcp` / `reqwest-sdk`，也不注册 MCP JNI 方法或打包 MCP Java 类。它面向只用 local-function 工具、但需要本地异步工具与合并播报的设备宿主。
-
-| 能力 | cockipt_device | cockipt_device_no_mcp |
-| --- | :---: | :---: |
-| 自定义模型 / SQLite / 长期记忆 / 宿主 Embedding | ✓ | ✓ |
-| `multi_agent` + Duplex 本地核心 | ✓（`duplex_local`） | ✓（`duplex_core`） |
-| MCP client/tool/async-task（`tools-mcp`） | ✓ | — |
-| A2A / Workflow / ControllerAgent / `memory-external` | — | — |
+| 能力 | cockipt_device |
+| --- | :---: |
+| 自定义模型 / SQLite / 长期记忆 / 宿主 Embedding | ✓ |
+| `multi_agent` + Duplex 本地核心（`duplex_core`） | ✓ |
+| MCP client/tool/async-task（`tools-mcp`） | — |
+| A2A / Workflow / ControllerAgent / `memory-external` | — |
 
 ### 1.1 与 Core 相同的模块对照
 
@@ -53,7 +51,8 @@ JNI 的 `l0`、`l1`、`l2`、`full` 分别直接转发 Core 的同名预设，�
 | workflow | `workflow` | — | 工作流及其图执行引擎 | — | — | — | Yes |
 | react_agent | `react_agent` | — | ReAct Agent | Yes | Yes | Yes | Yes |
 | controller_agent | `controller_agent` | — | Controller Agent | — | — | — | Yes |
-| duplex_agent | `duplex_local` | — | Duplex 本地执行面（无 A2A） | — | Yes | — | Yes |
+| duplex_agent | `duplex_core` | — | Duplex 本地核心（无 MCP / A2A：DuplexReActAgent、controller、duplex turns、进程内 P2P） | — | Yes | — | Yes |
+| duplex_agent | `duplex_local` | — | Duplex 本地执行面（无 A2A） | — | — | — | Yes |
 | duplex_agent | `duplex_agent` | — | Duplex Agent 全量（本地 + 远程 A2A） | — | — | — | Yes |
 | runner | `runner` | — | Runner 的 MQ / 服务适配扩展 | Yes | Yes | Yes | Yes |
 | A2A Server | `a2a_server` | — | A2A 服务端及 Agent 托管执行 | — | — | — | Yes |
@@ -61,11 +60,11 @@ JNI 的 `l0`、`l1`、`l2`、`full` 分别直接转发 Core 的同名预设，�
 | A2A Remote | `a2a_remote` | — | A2A 远程 Agent 挂载、注册与流式包装 | — | — | — | Yes |
 | multi_agent | `multi_agent` | — | 多 Agent 编排 | — | Yes | — | Yes |
 
-`cockipt_device` 不是标准 L1 的子集：它比 L1 多了 `multi_agent` / `duplex_local`，又缺少 A2A 客户端、`store-net`、`store-redis`、`memory-external`、DashScope / Inference Affinity、`tools-rest` 等。
+`cockipt_device` 不是标准 L1 的子集：它比 L1 多了 `multi_agent` / `duplex_core`，又缺少 A2A 客户端、`store-net`、`store-redis`、`memory-external`、DashScope / Inference Affinity、`tools-rest`、`tools-mcp` 等。
 
 | feature | 自动带入方 | L0 | cockipt_device | L1 | L2 / Full |
 | --- | --- | :---: | :---: | :---: | :---: |
-| `controller` | `controller_agent`、`duplex_agent` / `duplex_local` | — | Yes | — | Yes |
+| `controller` | `controller_agent`、`duplex_agent` / `duplex_core` | — | Yes | — | Yes |
 | `operator` | `react_agent` | Yes | Yes | Yes | Yes |
 | `global_resource_registry` | `react_agent`、`multi_agent` | Yes | Yes | Yes | Yes |
 | `multi_agent_bridge` | `multi_agent` | — | Yes | — | Yes |
@@ -82,33 +81,24 @@ cockipt_device = [
     "openjiuwen-core/store-sqlite",
     "openjiuwen-core/memory-longterm",
     "openjiuwen-core/multi_agent",
-    "openjiuwen-core/duplex_local",
-]
-
-cockipt_device_no_mcp = [
-    "openjiuwen-core/l0",
-    "openjiuwen-core/models-custom",
-    "openjiuwen-core/store-sqlite",
-    "openjiuwen-core/memory-longterm",
-    "openjiuwen-core/multi_agent",
     "openjiuwen-core/duplex_core",
 ]
 ```
 
-`duplex_core` 只包含 Duplex 本地核心（controller / turns / 本地 delegation / 进程内 P2P），不含 MCP；`duplex_local = duplex_core + tools-mcp`；`duplex_agent = duplex_local + a2a_remote`。因此 `cockipt_device_no_mcp` 的 `.so` 不链 `rmcp` / `reqwest-sdk`，也不注册 MCP 或 A2A 桥接方法。
+`duplex_core` 只包含 Duplex 本地核心（controller / turns / 本地 delegation / 进程内 P2P），不含 MCP；`duplex_local = duplex_core + tools-mcp`；`duplex_agent = duplex_local + a2a_remote`。因此 `cockipt_device` 的 `.so` 不链 `rmcp` / `reqwest-sdk`，也不注册 MCP 或 A2A 桥接方法。
 
 SQLite 变量、消息、配置和不依赖向量的管理操作仍可用。设备档 Java Builder 没有网络 `embedding(...)`；可用 `JniEmbeddingProvider.register` + `Builder.hostEmbedding(providerId)` 注入宿主回调。模型调用仍可能需要网络。
 
 ### 1.3 Java 公开面与 Core feature 的差别
 
-上表描述 Rust feature 是否编进 `.so`。Java 类和方法还要看 `java-api-tiers.tsv` / `java-api-cockipt-device.tsv` / `java-api-cockipt-device-no-mcp.tsv` 和源码档位标记。
+上表描述 Rust feature 是否编进 `.so`。Java 类和方法还要看 `java-api-tiers.tsv` / `java-api-cockipt-device.tsv` 和源码档位标记。
 
 | Java 表面 | 最低档位 | 与 Core 行的关系 |
 | --- | --- | --- |
 | `SysOperation` | 全部档位 | JNI 共享 API |
 | `RedisStore` / `JniRedisStore` | L0 | 进程内 KV；Core `store-redis` 仍从标准 L1 起 |
 | `LongTermMemory`、`ReActAgentMemoryRail` | cockipt_device | 跟随 `memory-longterm` |
-| 多智能体 / Duplex 本地 Java 类 | cockipt_device | 跟随 `multi_agent` + `duplex_local`；完整远程 A2A Duplex 仍在 L2 / Full |
+| 多智能体 / Duplex 本地 Java 类 | cockipt_device | 跟随 `multi_agent` + `duplex_core`；完整远程 A2A Duplex 仍在 L2 / Full |
 | `LongTermMemory.Builder.embedding(...)` | L1 | 依赖 `store-net` |
 | `JniEmbeddingProvider` / `Builder.hostEmbedding(...)` | cockipt_device | 宿主回调，不依赖 `store-net` |
 | `Skill` / `SkillManager` / `SkillTool` | L0 | Java 本地技能注册；Core `skills` 仍只在 L2 / Full |
@@ -127,7 +117,7 @@ log_feature=max_level_debug
 
 | 配置项 | 可选值 | 作用 |
 | --- | --- | --- |
-| `core_profile` | `l0`、`l1`、`l2`、`cockipt_device`、`cockipt_device_no_mcp`、`full` | 同时选择 Core、JNI 与 Java API 边界 |
+| `core_profile` | `l0`、`l1`、`l2`、`cockipt_device`、`full` | 同时选择 Core、JNI 与 Java API 边界 |
 | `cargo_profile` | `release`、`size` | 优化与原生输出目录 |
 | `log_feature` | `max_level_off/error/warn/info/debug/trace` | 编译期日志上限 |
 
@@ -140,7 +130,7 @@ sh crates/ffi/jni/scripts/android/assemble-aar.sh
 ## 3. Java 与 JNI 如何同步裁剪
 
 1. `java-api-tiers.tsv` 声明每个 Java 源文件的最低档位标记。
-2. 共享文件使用 `ANDROID_PROFILE_BEGIN:...` / `END`。标准档位可按阶梯理解；`cockipt_device` / `cockipt_device_no_mcp` 是非线性档位，精确成员分别由 `java-api-cockipt-device.tsv` / `java-api-cockipt-device-no-mcp.tsv` 维护。MCP 专用区域内标记为 `:mcp`，仅 `cockipt_device` 与标准 L1+ 包含。
+2. 共享文件使用 `ANDROID_PROFILE_BEGIN:...` / `END`。标准档位可按阶梯理解；`cockipt_device` 是非线性档位，精确成员由 `java-api-cockipt-device.tsv` 维护。MCP 专用区域内标记为 `:mcp`，仅标准 L1+ 包含。
 3. Rust 模块与 `JNI_OnLoad` 与第 1.1 节边界一致：长期记忆、宿主 Embedding、MCP、本地多智能体 / Duplex 进入 `cockipt_device`；A2A 基础客户端进入标准 L1；Workflow / 完整 Duplex（含远程 A2A）进入 L2 / Full。
 4. `JavaApiProfiles.java` 校验 `classes.jar` 精确类集合与消费方正反向编译。
 

@@ -72,8 +72,11 @@ public class JniA2aClient {
     private native void nativeDestroy(long handle);
     // Chunk G: well-known agent-card discovery (Rust owns the HTTP fetch via
     // reqwest; Java rehydrates the body into the SDK AgentCard via JsonUtil).
+    // ANDROID_PROFILE_BEGIN:l2
+    // core 的 discovery re-export 折叠进 a2a_remote，标准 L1 不提供该能力。
     private static native String nativeFetchAgentCard(
             String baseUrl, String path, String authHeadersJson, long timeoutSecs);
+    // ANDROID_PROFILE_END
     // Chunk H: card/URL wire-map conversions (Rust owns the logic; Java thin
     // shell serializes inputs to JSON and rehydrates the result map back).
     private static native String nativeResolveServiceBaseUrl(String cardJson);
@@ -167,6 +170,9 @@ public class JniA2aClient {
      * sink. Returns the raw card JSON body, or {@code null} on error (the
      * caller logs + throws).
      *
+     * <p>Only available from L2 / Full: core folds the discovery re-export into
+     * {@code a2a_remote}, which standard L1 does not enable.
+     *
      * @param baseUrl         the agent's base URL (e.g. {@code http://host:8083})
      * @param path            the card path, or {@code null}/empty for the
      *                        default {@code /.well-known/agent-card.json}
@@ -174,10 +180,12 @@ public class JniA2aClient {
      * @param timeoutSecs     fetch timeout in seconds (0 = default 30s)
      * @return the raw card JSON body, or {@code null} on failure
      */
+    // ANDROID_PROFILE_BEGIN:l2
     public static String fetchWellKnownAgentCard(
             String baseUrl, String path, String authHeadersJson, long timeoutSecs) {
         return nativeFetchAgentCard(baseUrl, path, authHeadersJson, timeoutSecs);
     }
+    // ANDROID_PROFILE_END
 
     /**
      * Resolve the service base URL (scheme + host + port, JSON-RPC path

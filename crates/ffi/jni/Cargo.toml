@@ -42,7 +42,7 @@ default = ["max_level_debug", "full"]
 # JNI 的标准档位直接转发 openjiuwen-core 的同名预设，保证 Android AAR 与 Rust
 # 原生构建使用同一套能力边界。桌面默认仍然使用 full；Android 脚本通过
 # --no-default-features 显式选择其中一个档位。
-# Rust 桥接模块的 cfg 只认档位名（l0/l1/l2/full/cockipt_device/cockipt_device_no_mcp），
+# Rust 桥接模块的 cfg 只认档位名（l0/l1/l2/full/cockipt_device），
 # 与 Java API 裁剪同一套开关；不再另设 multi_agent / duplex_local 本地刀。
 l0 = ["openjiuwen-core/l0"]
 l1 = ["openjiuwen-core/l1", "dep:axum"]
@@ -50,24 +50,12 @@ l2 = ["openjiuwen-core/l2", "dep:axum"]
 full = ["openjiuwen-core/full", "dep:axum"]
 
 # 面向设备 Demo 的专用组合。在 L0 上增加自定义模型、SQLite、长期记忆，以及
-# core 的 multi_agent / duplex_local（后者带入 tools-mcp）。**不含** a2a_*、
-# memory-external、Redis / HTTP embedding、DashScope / Inference Affinity、REST。
-# 相对标准 L1 / L2 是非线性组合：有本地多智能体与 Duplex，但无 A2A。
+# core 的 multi_agent / duplex_core。**不含** a2a_*、memory-external、Redis /
+# HTTP embedding、DashScope / Inference Affinity、REST；`duplex_core` 不带
+# `tools-mcp`，因此 **不链 rmcp / reqwest-sdk，也不注册 JNI MCP 桥接**。
+# 相对标准 L1 / L2 是非线性组合：有本地多智能体与 Duplex 本地核心，但无 A2A、无 MCP。
 # SysOperation 是 JNI 的共享基础 API，仍由 lib.rs 在所有档位注册。
 cockipt_device = [
-    "openjiuwen-core/l0",
-    "openjiuwen-core/models-custom",
-    "openjiuwen-core/store-sqlite",
-    "openjiuwen-core/memory-longterm",
-    "openjiuwen-core/multi_agent",
-    "openjiuwen-core/duplex_local",
-]
-
-# 设备档去 MCP：与 cockipt_device 相同的本地能力（自定义模型、SQLite、长期记忆、
-# multi_agent、duplex），但使用 core 的 `duplex_core`（不含 tools-mcp），因此
-# **不链 rmcp / reqwest-sdk，也不注册 JNI MCP 桥接**。面向只用 local_function
-# 工具、但需要 Duplex 本地执行面 / 本地异步 / 合并播报的设备宿主。
-cockipt_device_no_mcp = [
     "openjiuwen-core/l0",
     "openjiuwen-core/models-custom",
     "openjiuwen-core/store-sqlite",
