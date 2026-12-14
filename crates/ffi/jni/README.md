@@ -6,7 +6,7 @@ of this crate, from the same Java sources and the same Rust library:
 | Artifact | Consumer |
 |---|---|
 | `agent-core-rust-<version>.jar` | desktop / server-side Java agents (unchanged) |
-| `agent-core-rust-<version>-<profile>.aar` | Android apps (arm64-v8a, minSdk 26), profile: `l0`, `l1`, `l2`, `cockipt_device`, `cockipt_device_no_mcp`, `full` |
+| `agent-core-rust-<version>-<profile>.aar` | Android apps (arm64-v8a, minSdk 26), profile: `l0`, `l1`, `l2`, `cockipt_device`, `full` |
 
 The desktop jar keeps its `native/<os>/<arch>/libjiuwenrust_jni.<ext>` layout and
 is loaded by `NativeLibLoader` at runtime. The Android AAR is documented below.
@@ -190,26 +190,25 @@ sh crates/ffi/jni/scripts/android/profile-matrix.sh --java-only
 | Profile | Capabilities |
 | --- | --- |
 | L0 | ReAct, OpenAI-compatible models, local tools, context, basic Session / Runner, SysOperation |
-| cockipt_device | L0 plus custom models, SQLite, long-term memory, Multi-Agent and local Duplex (`duplex_local`, which brings MCP). Excludes A2A, Workflow, ControllerAgent, external-memory framework, network Redis, HTTP embedding / reranker, DashScope multimodal, Inference Affinity, and REST |
-| cockipt_device_no_mcp | `cockipt_device` without MCP: Multi-Agent plus the local Duplex core (`duplex_core`), local-function tools, local async tool runtime and merge/one-speak. Excludes MCP, A2A, Workflow, ControllerAgent, network Redis, HTTP embedding / reranker, DashScope, Inference Affinity and REST |
+| cockipt_device | L0 plus custom models, SQLite, long-term memory, Multi-Agent and the local Duplex core (`duplex_core`, no MCP). Excludes MCP, A2A, Workflow, ControllerAgent, external-memory framework, network Redis, HTTP embedding / reranker, DashScope multimodal, Inference Affinity, and REST |
 | Standard L1 | Direct Core L1 forwarding: extended models, MCP, REST, SQLite, Redis, HTTP embedding, long-term and external memory, and the basic A2A client |
 | L2 / Full | Direct full Core forwarding; adds Controller, Duplex, Workflow, Multi-Agent, A2A server and remote Agent hosting / streaming |
 
-JNI `l0/l1/l2/full` now directly forward Core presets; `cockipt_device` and
-`cockipt_device_no_mcp` are JNI-only and leave Core presets unchanged. A Core
+JNI `l0/l1/l2/full` now directly forward Core presets; `cockipt_device` is
+JNI-only and leaves Core presets unchanged. A Core
 feature does not imply a complete Java wrapper. SysOperation remains in every
 profile. `RedisStore` / `JniRedisStore` currently bridge to an in-process KV
 implementation, not network Redis. Device memory excludes network
 `Builder.embedding(...)` (needs `store-net`) and rejects that HTTP embedding in JSON.
 Host-callback vectors are available via `JniEmbeddingProvider.register` and
-`Builder.hostEmbedding(providerId)`. A2A discovery / card conversion / cancellation
-start at standard L1, while `A2aCapableRemoteAgent` and its streaming factory
-require L2 / Full. The Android `java.net.http` limitation above still applies;
+`Builder.hostEmbedding(providerId)`. A2A card conversion / cancellation
+start at standard L1; well-known card discovery (`WellKnownAgentCardResolver`),
+`A2aCapableRemoteAgent` and its streaming factory require L2 / Full. The Android `java.net.http` limitation above still applies;
 model calls should use JNI.
 
-`cockipt_device_no_mcp` targets hosts that only register local-function tools but
+`cockipt_device` targets hosts that only register local-function tools but
 still need Multi-Agent + Duplex local execution, local async tools and
-merge/one-speak. It compiles `duplex_core` instead of `duplex_local`, so the
+merge/one-speak. It compiles `duplex_core`, so the
 native library does not link `rmcp` / `reqwest-sdk`, and no MCP JNI method or
 MCP Java API is registered or packaged.
 
@@ -226,10 +225,9 @@ references and positive / negative consumer compilation. Update
 `java-api-tiers.tsv` for every added or removed Java source; shared-source regions
 use `ANDROID_PROFILE_BEGIN:cockipt_device`, `:l1`, `:l2`, `:workflow`,
 `:a2a_remote`, `:controller_agent` or `:mcp` with `ANDROID_PROFILE_END`.
-`cockipt_device` and `cockipt_device_no_mcp` are non-linear and read their exact
-Java membership from `java-api-cockipt-device.tsv` and
-`java-api-cockipt-device-no-mcp.tsv`; add every new Java class those profiles
-need there. See the [JNI feature guide](../../../docs/architecture/rust编译特性与功能裁剪/en/JNI编译特性与功能裁剪.md)
+`cockipt_device` is non-linear and reads its exact
+Java membership from `java-api-cockipt-device.tsv`; add every new Java class that
+profile needs there. See the [JNI feature guide](../../../docs/architecture/rust编译特性与功能裁剪/en/JNI编译特性与功能裁剪.md)
 for the complete capability matrix, configuration and migration rules.
 
 Prerequisites for the Android track: an Android NDK (r28 or newer; r28 aligns
