@@ -77,7 +77,7 @@ a2a-server-lf = { workspace = true, optional = true }
 # 该版本须与 workspace 中的 a2a-client-lf、a2a-server-lf、a2a-lf 保持同组精确钉版。
 # **随 `a2a_server` 刀 optional 化（P7a）**：唯一使用点
 # `a2a/server/transport/json_rpc_transport_wrapper.rs`。
-a2a-pb = { version = "=0.3.0", optional = true }
+a2a-pb = { version = "=0.3.2", optional = true }
 # axum: the HTTP framework `a2a-server-lf` serves through; core 自身只在
 # `a2a/server/{lf_axum_server,transport/json_rpc_transport_wrapper}.rs` 直接命名它。
 # **随 `a2a_server` 刀 optional 化（P7a）**（rlib 6.1M，本刀体积主项）。

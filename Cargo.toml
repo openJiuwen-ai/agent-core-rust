@@ -80,12 +80,12 @@ lazy_static = "1"
 jni = "0.21"
 rmcp = { version = "1.8", features = ["client", "transport-child-process", "transport-streamable-http-client-reqwest", "reqwest"] }
 # A2A SDK 的客户端和服务端共用 a2a-lf、a2a-pb 中的协议类型，四个包须精确钉版并成组升级。
-# 当前组合中 a2a-client-lf 0.2.6 与 a2a-server-lf 0.5.0 均使用 a2a-lf 0.4.0、a2a-pb 0.3.0。
+# 当前组合中 a2a-client-lf 0.2.9 与 a2a-server-lf 0.5.3 均使用 a2a-lf 0.4.2、a2a-pb 0.3.2。
 # 放宽版本范围可能在全新解析时引入多份同名协议类型，导致 core 的 A2A 模块类型不兼容。
 # 客户端使用 rustls-tls；服务端关闭默认特性，axum 是硬依赖且无需 axum-server TLS。
-a2a-lf = { version = "=0.4.0" }
-a2a-client-lf = { version = "=0.2.6", default-features = false, features = ["rustls-tls"] }
-a2a-server-lf = { version = "=0.5.0", default-features = false }
+a2a-lf = { version = "=0.4.2" }
+a2a-client-lf = { version = "=0.2.9", default-features = false, features = ["rustls-tls"] }
+a2a-server-lf = { version = "=0.5.3", default-features = false }
 # axum is a hard dep of a2a-server-lf; keep the reviewed version for our serve() helper.
 axum = "=0.8.4"
 # flate2: gzip/deflate response decompression for foundation/tool/service_api parser.
