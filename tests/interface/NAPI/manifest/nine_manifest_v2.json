@@ -1,0 +1,2630 @@
+[
+ {
+  "id": "TPL-0001",
+  "tc": "TC_IF_NAPI_NINE_IF_0180",
+  "fn": "controllerInvoke",
+  "verdict": "SKIP"
+ },
+ {
+  "id": "TPL-0002",
+  "tc": "TC_IF_NAPI_NINE_IF_0181",
+  "fn": "controllerInvoke",
+  "verdict": "SKIP"
+ },
+ {
+  "id": "TPL-0003",
+  "tc": "TC_IF_NAPI_NINE_IF_0182",
+  "fn": "controllerInvoke",
+  "verdict": "SKIP"
+ },
+ {
+  "id": "TPL-0004",
+  "tc": "TC_IF_NAPI_NINE_IF_0183",
+  "fn": "controllerInvoke",
+  "verdict": "SKIP"
+ },
+ {
+  "id": "TPL-0005",
+  "tc": "TC_IF_NAPI_NINE_IF_0184",
+  "fn": "controllerStream",
+  "verdict": "SKIP"
+ },
+ {
+  "id": "TPL-0006",
+  "tc": "TC_IF_NAPI_NINE_IF_0185",
+  "fn": "controllerStream",
+  "verdict": "SKIP"
+ },
+ {
+  "id": "TPL-0007",
+  "tc": "TC_IF_NAPI_NINE_IF_0186",
+  "fn": "controllerStream",
+  "verdict": "SKIP"
+ },
+ {
+  "id": "TPL-0008",
+  "tc": "TC_IF_NAPI_NINE_IF_0187",
+  "fn": "controllerStream",
+  "verdict": "SKIP"
+ },
+ {
+  "id": "TPL-0009",
+  "tc": "TC_IF_NAPI_NINE_IF_0188",
+  "fn": "controllerGetCard",
+  "verdict": "RUN"
+ },
+ {
+  "id": "TPL-0010",
+  "tc": "TC_IF_NAPI_NINE_IF_0189",
+  "fn": "controllerDestroy",
+  "verdict": "RUN"
+ },
+ {
+  "id": "TPL-0011",
+  "tc": "TC_IF_NAPI_NINE_IF_0190",
+  "fn": "controllerExtractAnswer",
+  "verdict": "RUN"
+ },
+ {
+  "id": "TPL-0012",
+  "tc": "TC_IF_NAPI_NINE_IF_0191",
+  "fn": "controllerExtractChunkAnswer",
+  "verdict": "RUN"
+ },
+ {
+  "id": "TPL-0013",
+  "tc": "TC_IF_NAPI_NINE_IF_0192",
+  "fn": "duplexAgentCreate",
+  "verdict": "RUN"
+ },
+ {
+  "id": "TPL-0014",
+  "tc": "TC_IF_NAPI_NINE_IF_0193",
+  "fn": "duplexAgentCreate",
+  "verdict": "RUN"
+ },
+ {
+  "id": "TPL-0015",
+  "tc": "TC_IF_NAPI_NINE_IF_0194",
+  "fn": "duplexAgentCreate",
+  "verdict": "RUN"
+ },
+ {
+  "id": "TPL-0016",
+  "tc": "TC_IF_NAPI_NINE_IF_0195",
+  "fn": "duplexAgentCreate",
+  "verdict": "RUN"
+ },
+ {
+  "id": "TPL-0017",
+  "tc": "TC_IF_NAPI_NINE_IF_0196",
+  "fn": "duplexAgentCreate",
+  "verdict": "RUN"
+ },
+ {
+  "id": "TPL-0018",
+  "tc": "TC_IF_NAPI_NINE_IF_0197",
+  "fn": "duplexAgentCreate",
+  "verdict": "RUN"
+ },
+ {
+  "id": "TPL-0019",
+  "tc": "TC_IF_NAPI_NINE_IF_0198",
+  "fn": "duplexAgentConfigure",
+  "verdict": "RUN"
+ },
+ {
+  "id": "TPL-0020",
+  "tc": "TC_IF_NAPI_NINE_IF_0199",
+  "fn": "duplexAgentConfigure",
+  "verdict": "RUN"
+ },
+ {
+  "id": "TPL-0021",
+  "tc": "TC_IF_NAPI_NINE_IF_0200",
+  "fn": "duplexAgentConfigure",
+  "verdict": "RUN"
+ },
+ {
+  "id": "TPL-0022",
+  "tc": "TC_IF_NAPI_NINE_IF_0201",
+  "fn": "duplexAgentGetConfig",
+  "verdict": "RUN"
+ },
+ {
+  "id": "TPL-0023",
+  "tc": "TC_IF_NAPI_NINE_IF_0202",
+  "fn": "duplexAgentGetCard",
+  "verdict": "RUN"
+ },
+ {
+  "id": "TPL-0024",
+  "tc": "TC_IF_NAPI_NINE_IF_0203",
+  "fn": "duplexAgentAddTool",
+  "verdict": "RUN"
+ },
+ {
+  "id": "TPL-0025",
+  "tc": "TC_IF_NAPI_NINE_IF_0204",
+  "fn": "duplexAgentAddTool",
+  "verdict": "RUN"
+ },
+ {
+  "id": "TPL-0026",
+  "tc": "TC_IF_NAPI_NINE_IF_0205",
+  "fn": "duplexAgentAddTool",
+  "verdict": "RUN"
+ },
+ {
+  "id": "TPL-0027",
+  "tc": "TC_IF_NAPI_NINE_IF_0206",
+  "fn": "duplexAgentInvoke",
+  "verdict": "RUN"
+ },
+ {
+  "id": "TPL-0028",
+  "tc": "TC_IF_NAPI_NINE_IF_0207",
+  "fn": "duplexAgentInvoke",
+  "verdict": "RUN"
+ },
+ {
+  "id": "TPL-0029",
+  "tc": "TC_IF_NAPI_NINE_IF_0208",
+  "fn": "duplexAgentInvoke",
+  "verdict": "RUN"
+ },
+ {
+  "id": "TPL-0030",
+  "tc": "TC_IF_NAPI_NINE_IF_0209",
+  "fn": "duplexAgentInvoke",
+  "verdict": "RUN"
+ },
+ {
+  "id": "TPL-0031",
+  "tc": "TC_IF_NAPI_NFR_IF_002",
+  "fn": "duplexAgentStream",
+  "verdict": "RUN"
+ },
+ {
+  "id": "TPL-0032",
+  "tc": "TC_IF_NAPI_NFR_IF_010",
+  "fn": "duplexAgentStream",
+  "verdict": "RUN"
+ },
+ {
+  "id": "TPL-0033",
+  "tc": "TC_IF_NAPI_NINE_IF_0210",
+  "fn": "duplexAgentStream",
+  "verdict": "RUN"
+ },
+ {
+  "id": "TPL-0034",
+  "tc": "TC_IF_NAPI_NINE_IF_0211",
+  "fn": "duplexAgentStream",
+  "verdict": "RUN"
+ },
+ {
+  "id": "TPL-0035",
+  "tc": "TC_IF_NAPI_NINE_IF_0212",
+  "fn": "duplexAgentStream",
+  "verdict": "RUN"
+ },
+ {
+  "id": "TPL-0036",
+  "tc": "TC_IF_NAPI_NINE_IF_0213",
+  "fn": "duplexAgentStream",
+  "verdict": "RUN"
+ },
+ {
+  "id": "TPL-0037",
+  "tc": "TC_IF_NAPI_NINE_IF_0214",
+  "fn": "duplexAgentStream",
+  "verdict": "RUN"
+ },
+ {
+  "id": "TPL-0038",
+  "tc": "TC_IF_NAPI_NINE_IF_0215",
+  "fn": "duplexAgentReleaseSession",
+  "verdict": "RUN"
+ },
+ {
+  "id": "TPL-0039",
+  "tc": "TC_IF_NAPI_NINE_IF_0216",
+  "fn": "duplexAgentReleaseSession",
+  "verdict": "RUN"
+ },
+ {
+  "id": "TPL-0040",
+  "tc": "TC_IF_NAPI_NINE_IF_0217",
+  "fn": "duplexAgentReleaseSession",
+  "verdict": "RUN"
+ },
+ {
+  "id": "TPL-0041",
+  "tc": "TC_IF_NAPI_NINE_IF_0218",
+  "fn": "duplexAgentReleaseSession",
+  "verdict": "RUN"
+ },
+ {
+  "id": "TPL-0042",
+  "tc": "TC_IF_NAPI_NINE_IF_0219",
+  "fn": "duplexAgentReleaseSession",
+  "verdict": "RUN"
+ },
+ {
+  "id": "TPL-0043",
+  "tc": "TC_IF_NAPI_NINE_IF_0220",
+  "fn": "duplexAgentDestroy",
+  "verdict": "RUN"
+ },
+ {
+  "id": "TPL-0044",
+  "tc": "TC_IF_NAPI_NINE_IF_0221",
+  "fn": "duplexAgentSetLivePushHandler",
+  "verdict": "SKIP"
+ },
+ {
+  "id": "TPL-0045",
+  "tc": "TC_IF_NAPI_NINE_IF_0222",
+  "fn": "duplexAgentForwardHostEvent",
+  "verdict": "SKIP"
+ },
+ {
+  "id": "TPL-0046",
+  "tc": "TC_IF_NAPI_NINE_IF_0223",
+  "fn": "duplexAgentForwardHostEvent",
+  "verdict": "SKIP"
+ },
+ {
+  "id": "TPL-0047",
+  "tc": "TC_IF_NAPI_NINE_IF_0224",
+  "fn": "duplexAgentForwardHostEvent",
+  "verdict": "SKIP"
+ },
+ {
+  "id": "TPL-0048",
+  "tc": "TC_IF_NAPI_NINE_IF_0225",
+  "fn": "duplexAgentForwardHostEvent",
+  "verdict": "SKIP"
+ },
+ {
+  "id": "TPL-0049",
+  "tc": "TC_IF_NAPI_NINE_IF_0226",
+  "fn": "duplexAgentForwardHostEvent",
+  "verdict": "SKIP"
+ },
+ {
+  "id": "TPL-0050",
+  "tc": "TC_IF_NAPI_NINE_IF_0227",
+  "fn": "duplexAgentFlushFinalOutput",
+  "verdict": "RUN"
+ },
+ {
+  "id": "TPL-0051",
+  "tc": "TC_IF_NAPI_NINE_IF_0228",
+  "fn": "duplexAgentFlushFinalOutput",
+  "verdict": "RUN"
+ },
+ {
+  "id": "TPL-0052",
+  "tc": "TC_IF_NAPI_NINE_IF_0229",
+  "fn": "duplexAgentFlushFinalOutput",
+  "verdict": "RUN"
+ },
+ {
+  "id": "TPL-0053",
+  "tc": "TC_IF_NAPI_NINE_IF_0230",
+  "fn": "duplexAgentFlushFinalOutput",
+  "verdict": "RUN"
+ },
+ {
+  "id": "TPL-0054",
+  "tc": "TC_IF_NAPI_NINE_IF_0231",
+  "fn": "duplexAgentFlushFinalOutput",
+  "verdict": "RUN"
+ },
+ {
+  "id": "TPL-0055",
+  "tc": "TC_IF_NAPI_NINE_IF_0232",
+  "fn": "duplexAgentSetGatedReleaseTimeoutMs",
+  "verdict": "RUN"
+ },
+ {
+  "id": "TPL-0056",
+  "tc": "TC_IF_NAPI_NINE_IF_0233",
+  "fn": "duplexAgentParkGatedToolCall",
+  "verdict": "RUN"
+ },
+ {
+  "id": "TPL-0057",
+  "tc": "TC_IF_NAPI_NINE_IF_0234",
+  "fn": "duplexAgentParkGatedToolCall",
+  "verdict": "RUN"
+ },
+ {
+  "id": "TPL-0058",
+  "tc": "TC_IF_NAPI_NINE_IF_0235",
+  "fn": "duplexAgentParkGatedToolCall",
+  "verdict": "RUN"
+ },
+ {
+  "id": "TPL-0059",
+  "tc": "TC_IF_NAPI_NINE_IF_0236",
+  "fn": "duplexAgentParkGatedToolCall",
+  "verdict": "RUN"
+ },
+ {
+  "id": "TPL-0060",
+  "tc": "TC_IF_NAPI_NINE_IF_0237",
+  "fn": "duplexAgentParkGatedToolCall",
+  "verdict": "RUN"
+ },
+ {
+  "id": "TPL-0061",
+  "tc": "TC_IF_NAPI_NINE_IF_0238",
+  "fn": "duplexAgentApproveGatedToolCall",
+  "verdict": "RUN"
+ },
+ {
+  "id": "TPL-0062",
+  "tc": "TC_IF_NAPI_NINE_IF_0239",
+  "fn": "duplexAgentApproveGatedToolCall",
+  "verdict": "RUN"
+ },
+ {
+  "id": "TPL-0063",
+  "tc": "TC_IF_NAPI_NINE_IF_0240",
+  "fn": "duplexAgentApproveGatedToolCall",
+  "verdict": "RUN"
+ },
+ {
+  "id": "TPL-0064",
+  "tc": "TC_IF_NAPI_NINE_IF_0241",
+  "fn": "duplexAgentApproveGatedToolCall",
+  "verdict": "RUN"
+ },
+ {
+  "id": "TPL-0065",
+  "tc": "TC_IF_NAPI_NINE_IF_0242",
+  "fn": "duplexAgentApproveGatedToolCall",
+  "verdict": "RUN"
+ },
+ {
+  "id": "TPL-0066",
+  "tc": "TC_IF_NAPI_NINE_IF_0243",
+  "fn": "duplexAgentApproveGatedToolCall",
+  "verdict": "RUN"
+ },
+ {
+  "id": "TPL-0067",
+  "tc": "TC_IF_NAPI_NINE_IF_0244",
+  "fn": "duplexAgentMarkGatedToolCallBackground",
+  "verdict": "RUN"
+ },
+ {
+  "id": "TPL-0068",
+  "tc": "TC_IF_NAPI_NINE_IF_0245",
+  "fn": "duplexAgentMarkGatedToolCallBackground",
+  "verdict": "RUN"
+ },
+ {
+  "id": "TPL-0069",
+  "tc": "TC_IF_NAPI_NINE_IF_0246",
+  "fn": "duplexAgentMarkGatedToolCallBackground",
+  "verdict": "RUN"
+ },
+ {
+  "id": "TPL-0070",
+  "tc": "TC_IF_NAPI_NINE_IF_0247",
+  "fn": "duplexAgentMarkGatedToolCallBackground",
+  "verdict": "RUN"
+ },
+ {
+  "id": "TPL-0071",
+  "tc": "TC_IF_NAPI_NINE_IF_0248",
+  "fn": "duplexAgentMarkGatedToolCallBackground",
+  "verdict": "RUN"
+ },
+ {
+  "id": "TPL-0072",
+  "tc": "TC_IF_NAPI_NINE_IF_0249",
+  "fn": "duplexAgentMarkGatedToolCallBackground",
+  "verdict": "RUN"
+ },
+ {
+  "id": "TPL-0073",
+  "tc": "TC_IF_NAPI_NINE_IF_0250",
+  "fn": "duplexAgentCompleteGatedToolCall",
+  "verdict": "RUN"
+ },
+ {
+  "id": "TPL-0074",
+  "tc": "TC_IF_NAPI_NINE_IF_0251",
+  "fn": "duplexAgentCompleteGatedToolCall",
+  "verdict": "RUN"
+ },
+ {
+  "id": "TPL-0075",
+  "tc": "TC_IF_NAPI_NINE_IF_0252",
+  "fn": "duplexAgentCompleteGatedToolCall",
+  "verdict": "RUN"
+ },
+ {
+  "id": "TPL-0076",
+  "tc": "TC_IF_NAPI_NINE_IF_0253",
+  "fn": "duplexAgentCompleteGatedToolCall",
+  "verdict": "RUN"
+ },
+ {
+  "id": "TPL-0077",
+  "tc": "TC_IF_NAPI_NINE_IF_0254",
+  "fn": "duplexAgentCompleteGatedToolCall",
+  "verdict": "RUN"
+ },
+ {
+  "id": "TPL-0078",
+  "tc": "TC_IF_NAPI_NINE_IF_0255",
+  "fn": "duplexAgentCompleteGatedToolCall",
+  "verdict": "RUN"
+ },
+ {
+  "id": "TPL-0079",
+  "tc": "TC_IF_NAPI_NINE_IF_0256",
+  "fn": "duplexAgentGetGatedToolCall",
+  "verdict": "RUN"
+ },
+ {
+  "id": "TPL-0080",
+  "tc": "TC_IF_NAPI_NINE_IF_0257",
+  "fn": "duplexAgentGetGatedToolCall",
+  "verdict": "RUN"
+ },
+ {
+  "id": "TPL-0081",
+  "tc": "TC_IF_NAPI_NINE_IF_0258",
+  "fn": "duplexAgentGetGatedToolCall",
+  "verdict": "RUN"
+ },
+ {
+  "id": "TPL-0082",
+  "tc": "TC_IF_NAPI_NINE_IF_0259",
+  "fn": "duplexAgentListResumableGatedToolCalls",
+  "verdict": "RUN"
+ },
+ {
+  "id": "TPL-0083",
+  "tc": "TC_IF_NAPI_NINE_IF_0260",
+  "fn": "duplexAgentIsGatedToolCall",
+  "verdict": "RUN"
+ },
+ {
+  "id": "TPL-0084",
+  "tc": "TC_IF_NAPI_NINE_IF_0261",
+  "fn": "duplexAgentIsGatedToolCall",
+  "verdict": "RUN"
+ },
+ {
+  "id": "TPL-0085",
+  "tc": "TC_IF_NAPI_NINE_IF_0262",
+  "fn": "duplexAgentIsGatedToolCall",
+  "verdict": "RUN"
+ },
+ {
+  "id": "TPL-0086",
+  "tc": "TC_IF_NAPI_NINE_IF_0263",
+  "fn": "duplexAgentIsGatedToolCall",
+  "verdict": "RUN"
+ },
+ {
+  "id": "TPL-0087",
+  "tc": "TC_IF_NAPI_NINE_IF_0264",
+  "fn": "duplexAgentIsGatedToolCallWaiting",
+  "verdict": "RUN"
+ },
+ {
+  "id": "TPL-0088",
+  "tc": "TC_IF_NAPI_NINE_IF_0265",
+  "fn": "duplexAgentIsGatedToolCallWaiting",
+  "verdict": "RUN"
+ },
+ {
+  "id": "TPL-0089",
+  "tc": "TC_IF_NAPI_NINE_IF_0266",
+  "fn": "duplexAgentIsGatedToolCallWaiting",
+  "verdict": "RUN"
+ },
+ {
+  "id": "TPL-0090",
+  "tc": "TC_IF_NAPI_NINE_IF_0267",
+  "fn": "duplexAgentIsGatedToolCallApproved",
+  "verdict": "RUN"
+ },
+ {
+  "id": "TPL-0091",
+  "tc": "TC_IF_NAPI_NINE_IF_0268",
+  "fn": "duplexAgentIsGatedToolCallApproved",
+  "verdict": "RUN"
+ },
+ {
+  "id": "TPL-0092",
+  "tc": "TC_IF_NAPI_NINE_IF_0269",
+  "fn": "duplexAgentIsGatedToolCallApproved",
+  "verdict": "RUN"
+ },
+ {
+  "id": "TPL-0093",
+  "tc": "TC_IF_NAPI_NINE_IF_0270",
+  "fn": "duplexAgentCanExecuteGatedToolCall",
+  "verdict": "RUN"
+ },
+ {
+  "id": "TPL-0094",
+  "tc": "TC_IF_NAPI_NINE_IF_0271",
+  "fn": "duplexAgentCanExecuteGatedToolCall",
+  "verdict": "RUN"
+ },
+ {
+  "id": "TPL-0095",
+  "tc": "TC_IF_NAPI_NINE_IF_0272",
+  "fn": "duplexAgentCanExecuteGatedToolCall",
+  "verdict": "RUN"
+ },
+ {
+  "id": "TPL-0096",
+  "tc": "TC_IF_NAPI_NINE_IF_0273",
+  "fn": "duplexAgentCanExecuteGatedToolCall",
+  "verdict": "RUN"
+ },
+ {
+  "id": "TPL-0097",
+  "tc": "TC_IF_NAPI_NINE_IF_0274",
+  "fn": "duplexAgentHasGatedWaitingForHost",
+  "verdict": "RUN"
+ },
+ {
+  "id": "TPL-0098",
+  "tc": "TC_IF_NAPI_NINE_IF_0275",
+  "fn": "duplexAgentHasGatedWaitingForHost",
+  "verdict": "RUN"
+ },
+ {
+  "id": "TPL-0099",
+  "tc": "TC_IF_NAPI_NINE_IF_0276",
+  "fn": "duplexAgentHasGatedWaitingForHost",
+  "verdict": "RUN"
+ },
+ {
+  "id": "TPL-0100",
+  "tc": "TC_IF_NAPI_NINE_IF_0277",
+  "fn": "duplexAgentListGatedWaitingForHost",
+  "verdict": "RUN"
+ },
+ {
+  "id": "TPL-0101",
+  "tc": "TC_IF_NAPI_NINE_IF_0278",
+  "fn": "duplexAgentListGatedWaitingForHost",
+  "verdict": "RUN"
+ },
+ {
+  "id": "TPL-0102",
+  "tc": "TC_IF_NAPI_NINE_IF_0279",
+  "fn": "duplexAgentListGatedWaitingForHost",
+  "verdict": "RUN"
+ },
+ {
+  "id": "TPL-0103",
+  "tc": "TC_IF_NAPI_NINE_IF_0280",
+  "fn": "duplexAgentListGatedApprovedForHost",
+  "verdict": "RUN"
+ },
+ {
+  "id": "TPL-0104",
+  "tc": "TC_IF_NAPI_NINE_IF_0281",
+  "fn": "duplexAgentListGatedApprovedForHost",
+  "verdict": "RUN"
+ },
+ {
+  "id": "TPL-0105",
+  "tc": "TC_IF_NAPI_NINE_IF_0282",
+  "fn": "duplexAgentListGatedApprovedForHost",
+  "verdict": "RUN"
+ },
+ {
+  "id": "TPL-0106",
+  "tc": "TC_IF_NAPI_NINE_IF_0283",
+  "fn": "duplexAgentClearGatedSession",
+  "verdict": "RUN"
+ },
+ {
+  "id": "TPL-0107",
+  "tc": "TC_IF_NAPI_NINE_IF_0284",
+  "fn": "duplexAgentSetDeferredHandoffTimeoutSeconds",
+  "verdict": "RUN"
+ },
+ {
+  "id": "TPL-0108",
+  "tc": "TC_IF_NAPI_NINE_IF_0285",
+  "fn": "duplexAgentSetDeferredHandoffTimeoutSeconds",
+  "verdict": "RUN"
+ },
+ {
+  "id": "TPL-0109",
+  "tc": "TC_IF_NAPI_NINE_IF_0286",
+  "fn": "duplexAgentSetRemoteA2aCancelHandler",
+  "verdict": "RUN"
+ },
+ {
+  "id": "TPL-0110",
+  "tc": "TC_IF_NAPI_NINE_IF_0287",
+  "fn": "duplexAgentResolveToolExposurePolicy",
+  "verdict": "RUN"
+ },
+ {
+  "id": "TPL-0111",
+  "tc": "TC_IF_NAPI_NINE_IF_0288",
+  "fn": "duplexAgentCancelAsyncTask",
+  "verdict": "RUN"
+ },
+ {
+  "id": "TPL-0112",
+  "tc": "TC_IF_NAPI_NINE_IF_0289",
+  "fn": "duplexAgentCancelAsyncTask",
+  "verdict": "RUN"
+ },
+ {
+  "id": "TPL-0113",
+  "tc": "TC_IF_NAPI_NINE_IF_0290",
+  "fn": "duplexAgentResolveAsyncTaskProgress",
+  "verdict": "RUN"
+ },
+ {
+  "id": "TPL-0114",
+  "tc": "TC_IF_NAPI_NINE_IF_0291",
+  "fn": "duplexAgentEmitAsyncTaskProgressSettled",
+  "verdict": "RUN"
+ },
+ {
+  "id": "TPL-0115",
+  "tc": "TC_IF_NAPI_NINE_IF_0292",
+  "fn": "duplexAgentEmitAsyncTaskProgressSettled",
+  "verdict": "RUN"
+ },
+ {
+  "id": "TPL-0116",
+  "tc": "TC_IF_NAPI_NINE_IF_0293",
+  "fn": "duplexAgentEmitAsyncTaskProgressSettled",
+  "verdict": "RUN"
+ },
+ {
+  "id": "TPL-0117",
+  "tc": "TC_IF_NAPI_NINE_IF_0294",
+  "fn": "duplexAgentEmitAsyncTaskProgressSettled",
+  "verdict": "RUN"
+ },
+ {
+  "id": "TPL-0118",
+  "tc": "TC_IF_NAPI_NINE_IF_0295",
+  "fn": "duplexAgentSetAsyncTaskDelegationId",
+  "verdict": "RUN"
+ },
+ {
+  "id": "TPL-0119",
+  "tc": "TC_IF_NAPI_NINE_IF_0296",
+  "fn": "duplexAgentSetAsyncTaskDelegationId",
+  "verdict": "RUN"
+ },
+ {
+  "id": "TPL-0120",
+  "tc": "TC_IF_NAPI_NINE_IF_0297",
+  "fn": "duplexAgentSetAsyncTaskDelegationId",
+  "verdict": "RUN"
+ },
+ {
+  "id": "TPL-0121",
+  "tc": "TC_IF_NAPI_NINE_IF_0298",
+  "fn": "sessionWriteStream",
+  "verdict": "RUN"
+ },
+ {
+  "id": "TPL-0122",
+  "tc": "TC_IF_NAPI_NINE_IF_0299",
+  "fn": "sessionWriteStream",
+  "verdict": "RUN"
+ },
+ {
+  "id": "TPL-0123",
+  "tc": "TC_IF_NAPI_NINE_IF_0300",
+  "fn": "sessionGetEnv",
+  "verdict": "RUN"
+ },
+ {
+  "id": "TPL-0124",
+  "tc": "TC_IF_NAPI_NINE_IF_0301",
+  "fn": "sessionGetEnv",
+  "verdict": "RUN"
+ },
+ {
+  "id": "TPL-0125",
+  "tc": "TC_IF_NAPI_NINE_IF_0302",
+  "fn": "sessionGetState",
+  "verdict": "RUN"
+ },
+ {
+  "id": "TPL-0126",
+  "tc": "TC_IF_NAPI_NINE_IF_0303",
+  "fn": "sessionGetState",
+  "verdict": "RUN"
+ },
+ {
+  "id": "TPL-0127",
+  "tc": "TC_IF_NAPI_NINE_IF_0304",
+  "fn": "sessionUpdateState",
+  "verdict": "RUN"
+ },
+ {
+  "id": "TPL-0128",
+  "tc": "TC_IF_NAPI_NINE_IF_0305",
+  "fn": "sessionUpdateState",
+  "verdict": "RUN"
+ },
+ {
+  "id": "TPL-0129",
+  "tc": "TC_IF_NAPI_NINE_IF_0306",
+  "fn": "sessionUpdateState",
+  "verdict": "RUN"
+ },
+ {
+  "id": "TPL-0130",
+  "tc": "TC_IF_NAPI_NINE_IF_0307",
+  "fn": "sessionMarkSuperseded",
+  "verdict": "RUN"
+ },
+ {
+  "id": "TPL-0131",
+  "tc": "TC_IF_NAPI_NINE_IF_0308",
+  "fn": "sessionMarkSuperseded",
+  "verdict": "RUN"
+ },
+ {
+  "id": "TPL-0132",
+  "tc": "TC_IF_NAPI_NINE_IF_0309",
+  "fn": "sessionMarkSuperseded",
+  "verdict": "RUN"
+ },
+ {
+  "id": "TPL-0133",
+  "tc": "TC_IF_NAPI_NINE_IF_0310",
+  "fn": "sessionMarkSuperseded",
+  "verdict": "RUN"
+ },
+ {
+  "id": "TPL-0134",
+  "tc": "TC_IF_NAPI_NINE_IF_0311",
+  "fn": "sessionMarkSuperseded",
+  "verdict": "RUN"
+ },
+ {
+  "id": "TPL-0135",
+  "tc": "TC_IF_NAPI_NINE_IF_0312",
+  "fn": "sessionMarkSuperseded",
+  "verdict": "RUN"
+ },
+ {
+  "id": "TPL-0136",
+  "tc": "TC_IF_NAPI_NINE_IF_0313",
+  "fn": "sessionMarkSuperseded",
+  "verdict": "RUN"
+ },
+ {
+  "id": "TPL-0137",
+  "tc": "TC_IF_NAPI_NINE_IF_0314",
+  "fn": "remoteAgentAccessCreate",
+  "verdict": "RUN"
+ },
+ {
+  "id": "TPL-0138",
+  "tc": "TC_IF_NAPI_NINE_IF_0315",
+  "fn": "remoteAgentAccessCreate",
+  "verdict": "RUN"
+ },
+ {
+  "id": "TPL-0139",
+  "tc": "TC_IF_NAPI_NINE_IF_0316",
+  "fn": "remoteAgentAccessCreate",
+  "verdict": "RUN"
+ },
+ {
+  "id": "TPL-0140",
+  "tc": "TC_IF_NAPI_NINE_IF_0317",
+  "fn": "remoteAgentAccessCreate",
+  "verdict": "RUN"
+ },
+ {
+  "id": "TPL-0141",
+  "tc": "TC_IF_NAPI_NINE_IF_0318",
+  "fn": "remoteAgentAccessCreate",
+  "verdict": "RUN"
+ },
+ {
+  "id": "TPL-0142",
+  "tc": "TC_IF_NAPI_NINE_IF_0319",
+  "fn": "remoteAgentAccessInvoke",
+  "verdict": "RUN"
+ },
+ {
+  "id": "TPL-0143",
+  "tc": "TC_IF_NAPI_NINE_IF_0320",
+  "fn": "remoteAgentAccessInvoke",
+  "verdict": "RUN"
+ },
+ {
+  "id": "TPL-0144",
+  "tc": "TC_IF_NAPI_NINE_IF_0321",
+  "fn": "remoteAgentAccessInvoke",
+  "verdict": "RUN"
+ },
+ {
+  "id": "TPL-0145",
+  "tc": "TC_IF_NAPI_NINE_IF_0322",
+  "fn": "remoteAgentAccessInvokeStreaming",
+  "verdict": "RUN"
+ },
+ {
+  "id": "TPL-0146",
+  "tc": "TC_IF_NAPI_NINE_IF_0323",
+  "fn": "remoteAgentAccessInvokeStreaming",
+  "verdict": "RUN"
+ },
+ {
+  "id": "TPL-0147",
+  "tc": "TC_IF_NAPI_NINE_IF_0324",
+  "fn": "remoteAgentAccessInvokeStreaming",
+  "verdict": "RUN"
+ },
+ {
+  "id": "TPL-0148",
+  "tc": "TC_IF_NAPI_NINE_IF_0325",
+  "fn": "remoteAgentAccessCancel",
+  "verdict": "RUN"
+ },
+ {
+  "id": "TPL-0149",
+  "tc": "TC_IF_NAPI_NINE_IF_0326",
+  "fn": "remoteAgentAccessCancel",
+  "verdict": "RUN"
+ },
+ {
+  "id": "TPL-0150",
+  "tc": "TC_IF_NAPI_NINE_IF_0327",
+  "fn": "remoteAgentAccessStop",
+  "verdict": "RUN"
+ },
+ {
+  "id": "TPL-0151",
+  "tc": "TC_IF_NAPI_NINE_IF_0328",
+  "fn": "remoteAgentAccessDestroy",
+  "verdict": "RUN"
+ },
+ {
+  "id": "TPL-0152",
+  "tc": "TC_IF_NAPI_NINE_IF_0329",
+  "fn": "a2aServerStart",
+  "verdict": "RUN"
+ },
+ {
+  "id": "TPL-0153",
+  "tc": "TC_IF_NAPI_NINE_IF_0330",
+  "fn": "a2aServerStart",
+  "verdict": "RUN"
+ },
+ {
+  "id": "TPL-0154",
+  "tc": "TC_IF_NAPI_NINE_IF_0331",
+  "fn": "a2aServerRegisterHandler",
+  "verdict": "RUN"
+ },
+ {
+  "id": "TPL-0155",
+  "tc": "TC_IF_NAPI_NINE_IF_0332",
+  "fn": "a2aServerRegisterHandler",
+  "verdict": "RUN"
+ },
+ {
+  "id": "TPL-0156",
+  "tc": "TC_IF_NAPI_NINE_IF_0333",
+  "fn": "a2aServerRegisterHandler",
+  "verdict": "RUN"
+ },
+ {
+  "id": "TPL-0157",
+  "tc": "TC_IF_NAPI_NINE_IF_0334",
+  "fn": "a2aServerUnregisterHandler",
+  "verdict": "RUN"
+ },
+ {
+  "id": "TPL-0158",
+  "tc": "TC_IF_NAPI_NINE_IF_0335",
+  "fn": "a2aServerEmitStreamFrame",
+  "verdict": "RUN"
+ },
+ {
+  "id": "TPL-0159",
+  "tc": "TC_IF_NAPI_NINE_IF_0336",
+  "fn": "a2aServerEmitStreamFrame",
+  "verdict": "RUN"
+ },
+ {
+  "id": "TPL-0160",
+  "tc": "TC_IF_NAPI_NINE_IF_0337",
+  "fn": "a2aServerEmitStreamFrame",
+  "verdict": "RUN"
+ },
+ {
+  "id": "TPL-0161",
+  "tc": "TC_IF_NAPI_NINE_IF_0338",
+  "fn": "a2aServerEmitStreamFrame",
+  "verdict": "RUN"
+ },
+ {
+  "id": "TPL-0162",
+  "tc": "TC_IF_NAPI_NINE_IF_0339",
+  "fn": "a2aServerEmitStreamEnd",
+  "verdict": "RUN"
+ },
+ {
+  "id": "TPL-0163",
+  "tc": "TC_IF_NAPI_NINE_IF_0340",
+  "fn": "a2aServerEmitStreamEnd",
+  "verdict": "RUN"
+ },
+ {
+  "id": "TPL-0164",
+  "tc": "TC_IF_NAPI_NINE_IF_0341",
+  "fn": "a2aServerEmitStreamEnd",
+  "verdict": "RUN"
+ },
+ {
+  "id": "TPL-0165",
+  "tc": "TC_IF_NAPI_NINE_IF_0342",
+  "fn": "a2aServerEmitStreamEnd",
+  "verdict": "RUN"
+ },
+ {
+  "id": "TPL-0166",
+  "tc": "TC_IF_NAPI_NINE_IF_0343",
+  "fn": "a2aServerRegisterExecutor",
+  "verdict": "RUN"
+ },
+ {
+  "id": "TPL-0167",
+  "tc": "TC_IF_NAPI_NINE_IF_0344",
+  "fn": "a2aServerSetTaskStoreInMemory",
+  "verdict": "RUN"
+ },
+ {
+  "id": "TPL-0168",
+  "tc": "TC_IF_NAPI_NINE_IF_0345",
+  "fn": "a2aServerSetTaskStoreInMemory",
+  "verdict": "RUN"
+ },
+ {
+  "id": "TPL-0169",
+  "tc": "TC_IF_NAPI_NINE_IF_0346",
+  "fn": "a2aServerSetTaskStoreRedis",
+  "verdict": "RUN"
+ },
+ {
+  "id": "TPL-0170",
+  "tc": "TC_IF_NAPI_NINE_IF_0347",
+  "fn": "a2aServerSetTaskStoreRedis",
+  "verdict": "RUN"
+ },
+ {
+  "id": "TPL-0171",
+  "tc": "TC_IF_NAPI_NINE_IF_0348",
+  "fn": "a2aServerSetTaskStoreRedis",
+  "verdict": "RUN"
+ },
+ {
+  "id": "TPL-0172",
+  "tc": "TC_IF_NAPI_NINE_IF_0349",
+  "fn": "a2aServerSetTaskStoreRedis",
+  "verdict": "RUN"
+ },
+ {
+  "id": "TPL-0173",
+  "tc": "TC_IF_NAPI_NINE_IF_0350",
+  "fn": "a2aServerHandleRequest",
+  "verdict": "RUN"
+ },
+ {
+  "id": "TPL-0174",
+  "tc": "TC_IF_NAPI_NINE_IF_0351",
+  "fn": "a2aServerHandleRequest",
+  "verdict": "RUN"
+ },
+ {
+  "id": "TPL-0175",
+  "tc": "TC_IF_NAPI_NINE_IF_0352",
+  "fn": "a2aServerHandleRequest",
+  "verdict": "RUN"
+ },
+ {
+  "id": "TPL-0176",
+  "tc": "TC_IF_NAPI_NINE_IF_0353",
+  "fn": "a2aServerHandleRequest",
+  "verdict": "RUN"
+ },
+ {
+  "id": "TPL-0177",
+  "tc": "TC_IF_NAPI_NINE_IF_0354",
+  "fn": "a2aServerHandleRequest",
+  "verdict": "RUN"
+ },
+ {
+  "id": "TPL-0178",
+  "tc": "TC_IF_NAPI_NINE_IF_0355",
+  "fn": "a2aServerHandleRequest",
+  "verdict": "RUN"
+ },
+ {
+  "id": "TPL-0179",
+  "tc": "TC_IF_NAPI_NINE_IF_0356",
+  "fn": "a2aServerCancelTaskExecution",
+  "verdict": "RUN"
+ },
+ {
+  "id": "TPL-0180",
+  "tc": "TC_IF_NAPI_NINE_IF_0357",
+  "fn": "a2aServerCancelTaskExecution",
+  "verdict": "RUN"
+ },
+ {
+  "id": "TPL-0181",
+  "tc": "TC_IF_NAPI_NINE_IF_0358",
+  "fn": "a2aServerBuildJsonRpcCard",
+  "verdict": "RUN"
+ },
+ {
+  "id": "TPL-0182",
+  "tc": "TC_IF_NAPI_NINE_IF_0359",
+  "fn": "a2aServerBuildRequestContext",
+  "verdict": "RUN"
+ },
+ {
+  "id": "TPL-0183",
+  "tc": "TC_IF_NAPI_NINE_IF_0360",
+  "fn": "a2aServerBuildRequestContext",
+  "verdict": "RUN"
+ },
+ {
+  "id": "TPL-0184",
+  "tc": "TC_IF_NAPI_NINE_IF_0361",
+  "fn": "a2aServerBuildRequestContext",
+  "verdict": "RUN"
+ },
+ {
+  "id": "TPL-0185",
+  "tc": "TC_IF_NAPI_NINE_IF_0362",
+  "fn": "a2aServerBuildRequestContext",
+  "verdict": "RUN"
+ },
+ {
+  "id": "TPL-0186",
+  "tc": "TC_IF_NAPI_NINE_IF_0363",
+  "fn": "a2aServerConvertMessage",
+  "verdict": "RUN"
+ },
+ {
+  "id": "TPL-0187",
+  "tc": "TC_IF_NAPI_NINE_IF_0364",
+  "fn": "a2aServerConvertMessage",
+  "verdict": "RUN"
+ },
+ {
+  "id": "TPL-0188",
+  "tc": "TC_IF_NAPI_NINE_IF_0365",
+  "fn": "a2aServerConvertMessage",
+  "verdict": "RUN"
+ },
+ {
+  "id": "TPL-0189",
+  "tc": "TC_IF_NAPI_NINE_IF_0366",
+  "fn": "a2aCreate",
+  "verdict": "RUN"
+ },
+ {
+  "id": "TPL-0190",
+  "tc": "TC_IF_NAPI_NINE_IF_0367",
+  "fn": "a2aDestroy",
+  "verdict": "RUN"
+ },
+ {
+  "id": "TPL-0191",
+  "tc": "TC_IF_NAPI_NINE_IF_0368",
+  "fn": "a2aSendMessage",
+  "verdict": "RUN"
+ },
+ {
+  "id": "TPL-0192",
+  "tc": "TC_IF_NAPI_NINE_IF_0369",
+  "fn": "a2aSendMessage",
+  "verdict": "RUN"
+ },
+ {
+  "id": "TPL-0193",
+  "tc": "TC_IF_NAPI_NINE_IF_0370",
+  "fn": "a2aGetTask",
+  "verdict": "RUN"
+ },
+ {
+  "id": "TPL-0194",
+  "tc": "TC_IF_NAPI_NINE_IF_0371",
+  "fn": "a2aGetTask",
+  "verdict": "RUN"
+ },
+ {
+  "id": "TPL-0195",
+  "tc": "TC_IF_NAPI_NINE_IF_0372",
+  "fn": "a2aGetTask",
+  "verdict": "RUN"
+ },
+ {
+  "id": "TPL-0196",
+  "tc": "TC_IF_NAPI_NINE_IF_0373",
+  "fn": "a2aCancelTask",
+  "verdict": "RUN"
+ },
+ {
+  "id": "TPL-0197",
+  "tc": "TC_IF_NAPI_NINE_IF_0374",
+  "fn": "a2aCancelTask",
+  "verdict": "RUN"
+ },
+ {
+  "id": "TPL-0198",
+  "tc": "TC_IF_NAPI_NINE_IF_0375",
+  "fn": "a2aCancelTask",
+  "verdict": "RUN"
+ },
+ {
+  "id": "TPL-0199",
+  "tc": "TC_IF_NAPI_NINE_IF_0376",
+  "fn": "a2aCancelTask",
+  "verdict": "RUN"
+ },
+ {
+  "id": "TPL-0200",
+  "tc": "TC_IF_NAPI_NINE_IF_0377",
+  "fn": "a2aSendStreamingStart",
+  "verdict": "RUN"
+ },
+ {
+  "id": "TPL-0201",
+  "tc": "TC_IF_NAPI_NINE_IF_0378",
+  "fn": "a2aSendStreamingStart",
+  "verdict": "RUN"
+ },
+ {
+  "id": "TPL-0202",
+  "tc": "TC_IF_NAPI_NINE_IF_0379",
+  "fn": "a2aSendStreamingStart",
+  "verdict": "RUN"
+ },
+ {
+  "id": "TPL-0203",
+  "tc": "TC_IF_NAPI_NINE_IF_0380",
+  "fn": "a2aPollEvent",
+  "verdict": "RUN"
+ },
+ {
+  "id": "TPL-0204",
+  "tc": "TC_IF_NAPI_NINE_IF_0381",
+  "fn": "a2aPollEvent",
+  "verdict": "RUN"
+ },
+ {
+  "id": "TPL-0205",
+  "tc": "TC_IF_NAPI_NFR_IF_006",
+  "fn": "a2aSendStreamingStop",
+  "verdict": "RUN"
+ },
+ {
+  "id": "TPL-0206",
+  "tc": "TC_IF_NAPI_NINE_IF_0382",
+  "fn": "a2aSendStreamingStop",
+  "verdict": "RUN"
+ },
+ {
+  "id": "TPL-0207",
+  "tc": "TC_IF_NAPI_NINE_IF_0383",
+  "fn": "a2aFetchAgentCard",
+  "verdict": "RUN"
+ },
+ {
+  "id": "TPL-0208",
+  "tc": "TC_IF_NAPI_NINE_IF_0384",
+  "fn": "a2aFetchAgentCard",
+  "verdict": "RUN"
+ },
+ {
+  "id": "TPL-0209",
+  "tc": "TC_IF_NAPI_NINE_IF_0385",
+  "fn": "a2aFetchAgentCard",
+  "verdict": "RUN"
+ },
+ {
+  "id": "TPL-0210",
+  "tc": "TC_IF_NAPI_NINE_IF_0386",
+  "fn": "a2aFetchAgentCard",
+  "verdict": "RUN"
+ },
+ {
+  "id": "TPL-0211",
+  "tc": "TC_IF_NAPI_NINE_IF_0387",
+  "fn": "a2aMergeEvents",
+  "verdict": "RUN"
+ },
+ {
+  "id": "TPL-0212",
+  "tc": "TC_IF_NAPI_NINE_IF_0388",
+  "fn": "a2aFromA2aResponse",
+  "verdict": "RUN"
+ },
+ {
+  "id": "TPL-0213",
+  "tc": "TC_IF_NAPI_NINE_IF_0389",
+  "fn": "a2aResolveServiceBaseUrl",
+  "verdict": "RUN"
+ },
+ {
+  "id": "TPL-0214",
+  "tc": "TC_IF_NAPI_NINE_IF_0390",
+  "fn": "a2aNormalizeJsonRpcUrl",
+  "verdict": "RUN"
+ },
+ {
+  "id": "TPL-0215",
+  "tc": "TC_IF_NAPI_NINE_IF_0391",
+  "fn": "a2aFromAgentCard",
+  "verdict": "RUN"
+ },
+ {
+  "id": "TPL-0216",
+  "tc": "TC_IF_NAPI_NINE_IF_0392",
+  "fn": "a2aBuildSendMessageRequest",
+  "verdict": "RUN"
+ },
+ {
+  "id": "TPL-0217",
+  "tc": "TC_IF_NAPI_NINE_IF_0393",
+  "fn": "a2aFromA2aMessage",
+  "verdict": "RUN"
+ },
+ {
+  "id": "TPL-0218",
+  "tc": "TC_IF_NAPI_NINE_IF_0394",
+  "fn": "a2aExtractTextFromParts",
+  "verdict": "RUN"
+ },
+ {
+  "id": "TPL-0219",
+  "tc": "TC_IF_NAPI_NINE_IF_0395",
+  "fn": "workflowCreate",
+  "verdict": "RUN"
+ },
+ {
+  "id": "TPL-0220",
+  "tc": "TC_IF_NAPI_NFR_IF_008",
+  "fn": "workflowDestroy",
+  "verdict": "RUN"
+ },
+ {
+  "id": "TPL-0221",
+  "tc": "TC_IF_NAPI_NINE_IF_0396",
+  "fn": "workflowDestroy",
+  "verdict": "RUN"
+ },
+ {
+  "id": "TPL-0222",
+  "tc": "TC_IF_NAPI_NINE_IF_0397",
+  "fn": "workflowGetCard",
+  "verdict": "RUN"
+ },
+ {
+  "id": "TPL-0223",
+  "tc": "TC_IF_NAPI_NINE_IF_0398",
+  "fn": "workflowIsStreaming",
+  "verdict": "RUN"
+ },
+ {
+  "id": "TPL-0224",
+  "tc": "TC_IF_NAPI_NINE_IF_0399",
+  "fn": "workflowGetEndCompId",
+  "verdict": "RUN"
+ },
+ {
+  "id": "TPL-0225",
+  "tc": "TC_IF_NAPI_NINE_IF_0400",
+  "fn": "workflowSetStartComp",
+  "verdict": "RUN"
+ },
+ {
+  "id": "TPL-0226",
+  "tc": "TC_IF_NAPI_NINE_IF_0401",
+  "fn": "workflowSetStartComp",
+  "verdict": "RUN"
+ },
+ {
+  "id": "TPL-0227",
+  "tc": "TC_IF_NAPI_NINE_IF_0402",
+  "fn": "workflowSetStartComp",
+  "verdict": "RUN"
+ },
+ {
+  "id": "TPL-0228",
+  "tc": "TC_IF_NAPI_NINE_IF_0403",
+  "fn": "workflowAddComponent",
+  "verdict": "RUN"
+ },
+ {
+  "id": "TPL-0229",
+  "tc": "TC_IF_NAPI_NINE_IF_0404",
+  "fn": "workflowAddComponent",
+  "verdict": "RUN"
+ },
+ {
+  "id": "TPL-0230",
+  "tc": "TC_IF_NAPI_NINE_IF_0405",
+  "fn": "workflowAddComponent",
+  "verdict": "RUN"
+ },
+ {
+  "id": "TPL-0231",
+  "tc": "TC_IF_NAPI_NINE_IF_0406",
+  "fn": "workflowSetEndComp",
+  "verdict": "RUN"
+ },
+ {
+  "id": "TPL-0232",
+  "tc": "TC_IF_NAPI_NINE_IF_0407",
+  "fn": "workflowSetEndComp",
+  "verdict": "RUN"
+ },
+ {
+  "id": "TPL-0233",
+  "tc": "TC_IF_NAPI_NINE_IF_0408",
+  "fn": "workflowSetEndComp",
+  "verdict": "RUN"
+ },
+ {
+  "id": "TPL-0234",
+  "tc": "TC_IF_NAPI_NINE_IF_0409",
+  "fn": "workflowSetEndComp",
+  "verdict": "RUN"
+ },
+ {
+  "id": "TPL-0235",
+  "tc": "TC_IF_NAPI_NINE_IF_0410",
+  "fn": "workflowSetEndComp",
+  "verdict": "RUN"
+ },
+ {
+  "id": "TPL-0236",
+  "tc": "TC_IF_NAPI_NINE_IF_0411",
+  "fn": "workflowAddConnection",
+  "verdict": "RUN"
+ },
+ {
+  "id": "TPL-0237",
+  "tc": "TC_IF_NAPI_NINE_IF_0412",
+  "fn": "workflowAddConnection",
+  "verdict": "RUN"
+ },
+ {
+  "id": "TPL-0238",
+  "tc": "TC_IF_NAPI_NINE_IF_0413",
+  "fn": "workflowAddConnection",
+  "verdict": "RUN"
+ },
+ {
+  "id": "TPL-0239",
+  "tc": "TC_IF_NAPI_NINE_IF_0414",
+  "fn": "workflowAddConnection",
+  "verdict": "RUN"
+ },
+ {
+  "id": "TPL-0240",
+  "tc": "TC_IF_NAPI_NINE_IF_0415",
+  "fn": "workflowAddStreamConnection",
+  "verdict": "RUN"
+ },
+ {
+  "id": "TPL-0241",
+  "tc": "TC_IF_NAPI_NINE_IF_0416",
+  "fn": "workflowAddStreamConnection",
+  "verdict": "RUN"
+ },
+ {
+  "id": "TPL-0242",
+  "tc": "TC_IF_NAPI_NINE_IF_0417",
+  "fn": "workflowAddStreamConnection",
+  "verdict": "RUN"
+ },
+ {
+  "id": "TPL-0243",
+  "tc": "TC_IF_NAPI_NINE_IF_0418",
+  "fn": "workflowAddStreamConnection",
+  "verdict": "RUN"
+ },
+ {
+  "id": "TPL-0244",
+  "tc": "TC_IF_NAPI_NINE_IF_0419",
+  "fn": "workflowAddConditionalConnection",
+  "verdict": "RUN"
+ },
+ {
+  "id": "TPL-0245",
+  "tc": "TC_IF_NAPI_NINE_IF_0420",
+  "fn": "workflowAddConditionalConnection",
+  "verdict": "RUN"
+ },
+ {
+  "id": "TPL-0246",
+  "tc": "TC_IF_NAPI_NINE_IF_0421",
+  "fn": "workflowAddConditionalConnection",
+  "verdict": "RUN"
+ },
+ {
+  "id": "TPL-0247",
+  "tc": "TC_IF_NAPI_NINE_IF_0422",
+  "fn": "workflowDraw",
+  "verdict": "RUN"
+ },
+ {
+  "id": "TPL-0248",
+  "tc": "TC_IF_NAPI_NINE_IF_0423",
+  "fn": "workflowDraw",
+  "verdict": "RUN"
+ },
+ {
+  "id": "TPL-0249",
+  "tc": "TC_IF_NAPI_NINE_IF_0424",
+  "fn": "workflowDraw",
+  "verdict": "RUN"
+ },
+ {
+  "id": "TPL-0250",
+  "tc": "TC_IF_NAPI_NFR_IF_003",
+  "fn": "workflowInvokeAsync",
+  "verdict": "SKIP"
+ },
+ {
+  "id": "TPL-0251",
+  "tc": "TC_IF_NAPI_NINE_IF_0425",
+  "fn": "workflowInvokeAsync",
+  "verdict": "SKIP"
+ },
+ {
+  "id": "TPL-0252",
+  "tc": "TC_IF_NAPI_NINE_IF_0426",
+  "fn": "workflowInvokeAsync",
+  "verdict": "SKIP"
+ },
+ {
+  "id": "TPL-0253",
+  "tc": "TC_IF_NAPI_NINE_IF_0427",
+  "fn": "workflowInvokeAsync",
+  "verdict": "SKIP"
+ },
+ {
+  "id": "TPL-0254",
+  "tc": "TC_IF_NAPI_NINE_IF_0428",
+  "fn": "workflowInvokeAsync",
+  "verdict": "SKIP"
+ },
+ {
+  "id": "TPL-0255",
+  "tc": "TC_IF_NAPI_NFR_IF_004",
+  "fn": "workflowStream",
+  "verdict": "SKIP"
+ },
+ {
+  "id": "TPL-0256",
+  "tc": "TC_IF_NAPI_NINE_IF_0429",
+  "fn": "workflowStream",
+  "verdict": "SKIP"
+ },
+ {
+  "id": "TPL-0257",
+  "tc": "TC_IF_NAPI_NINE_IF_0430",
+  "fn": "workflowStream",
+  "verdict": "SKIP"
+ },
+ {
+  "id": "TPL-0258",
+  "tc": "TC_IF_NAPI_NINE_IF_0431",
+  "fn": "workflowStream",
+  "verdict": "SKIP"
+ },
+ {
+  "id": "TPL-0259",
+  "tc": "TC_IF_NAPI_NINE_IF_0432",
+  "fn": "workflowStream",
+  "verdict": "SKIP"
+ },
+ {
+  "id": "TPL-0260",
+  "tc": "TC_IF_NAPI_NINE_IF_0433",
+  "fn": "workflowStream",
+  "verdict": "SKIP"
+ },
+ {
+  "id": "TPL-0261",
+  "tc": "TC_IF_NAPI_NINE_IF_0434",
+  "fn": "multiAgentCreate",
+  "verdict": "RUN"
+ },
+ {
+  "id": "TPL-0262",
+  "tc": "TC_IF_NAPI_NINE_IF_0435",
+  "fn": "multiAgentDestroy",
+  "verdict": "RUN"
+ },
+ {
+  "id": "TPL-0263",
+  "tc": "TC_IF_NAPI_NINE_IF_0436",
+  "fn": "multiAgentGetCard",
+  "verdict": "RUN"
+ },
+ {
+  "id": "TPL-0264",
+  "tc": "TC_IF_NAPI_NINE_IF_0437",
+  "fn": "multiAgentConfigure",
+  "verdict": "RUN"
+ },
+ {
+  "id": "TPL-0265",
+  "tc": "TC_IF_NAPI_NINE_IF_0438",
+  "fn": "multiAgentConfigure",
+  "verdict": "RUN"
+ },
+ {
+  "id": "TPL-0266",
+  "tc": "TC_IF_NAPI_NINE_IF_0439",
+  "fn": "multiAgentStart",
+  "verdict": "RUN"
+ },
+ {
+  "id": "TPL-0267",
+  "tc": "TC_IF_NAPI_NINE_IF_0440",
+  "fn": "multiAgentStop",
+  "verdict": "RUN"
+ },
+ {
+  "id": "TPL-0268",
+  "tc": "TC_IF_NAPI_NINE_IF_0441",
+  "fn": "multiAgentIsRunning",
+  "verdict": "RUN"
+ },
+ {
+  "id": "TPL-0269",
+  "tc": "TC_IF_NAPI_NINE_IF_0442",
+  "fn": "multiAgentAddAgent",
+  "verdict": "RUN"
+ },
+ {
+  "id": "TPL-0270",
+  "tc": "TC_IF_NAPI_NINE_IF_0443",
+  "fn": "multiAgentAddAgent",
+  "verdict": "RUN"
+ },
+ {
+  "id": "TPL-0271",
+  "tc": "TC_IF_NAPI_NINE_IF_0444",
+  "fn": "multiAgentRemoveAgent",
+  "verdict": "RUN"
+ },
+ {
+  "id": "TPL-0272",
+  "tc": "TC_IF_NAPI_NINE_IF_0445",
+  "fn": "multiAgentRemoveAgent",
+  "verdict": "RUN"
+ },
+ {
+  "id": "TPL-0273",
+  "tc": "TC_IF_NAPI_NINE_IF_0446",
+  "fn": "multiAgentListAgents",
+  "verdict": "RUN"
+ },
+ {
+  "id": "TPL-0274",
+  "tc": "TC_IF_NAPI_NINE_IF_0447",
+  "fn": "multiAgentGetAgentCount",
+  "verdict": "RUN"
+ },
+ {
+  "id": "TPL-0275",
+  "tc": "TC_IF_NAPI_NINE_IF_0448",
+  "fn": "multiAgentGetAgentCard",
+  "verdict": "RUN"
+ },
+ {
+  "id": "TPL-0276",
+  "tc": "TC_IF_NAPI_NINE_IF_0449",
+  "fn": "multiAgentGetAgentCard",
+  "verdict": "RUN"
+ },
+ {
+  "id": "TPL-0277",
+  "tc": "TC_IF_NAPI_NFR_IF_005",
+  "fn": "multiAgentInvokeAsync",
+  "verdict": "SKIP"
+ },
+ {
+  "id": "TPL-0278",
+  "tc": "TC_IF_NAPI_NINE_IF_0450",
+  "fn": "multiAgentInvokeAsync",
+  "verdict": "SKIP"
+ },
+ {
+  "id": "TPL-0279",
+  "tc": "TC_IF_NAPI_NINE_IF_0451",
+  "fn": "multiAgentStream",
+  "verdict": "SKIP"
+ },
+ {
+  "id": "TPL-0280",
+  "tc": "TC_IF_NAPI_NINE_IF_0452",
+  "fn": "multiAgentStream",
+  "verdict": "SKIP"
+ },
+ {
+  "id": "TPL-0281",
+  "tc": "TC_IF_NAPI_NINE_IF_0453",
+  "fn": "multiAgentSendAsync",
+  "verdict": "SKIP"
+ },
+ {
+  "id": "TPL-0282",
+  "tc": "TC_IF_NAPI_NINE_IF_0454",
+  "fn": "multiAgentSendAsync",
+  "verdict": "SKIP"
+ },
+ {
+  "id": "TPL-0283",
+  "tc": "TC_IF_NAPI_NINE_IF_0455",
+  "fn": "multiAgentSendAsync",
+  "verdict": "SKIP"
+ },
+ {
+  "id": "TPL-0284",
+  "tc": "TC_IF_NAPI_NINE_IF_0456",
+  "fn": "multiAgentSendAsync",
+  "verdict": "SKIP"
+ },
+ {
+  "id": "TPL-0285",
+  "tc": "TC_IF_NAPI_NINE_IF_0457",
+  "fn": "multiAgentSendAsync",
+  "verdict": "SKIP"
+ },
+ {
+  "id": "TPL-0286",
+  "tc": "TC_IF_NAPI_NINE_IF_0458",
+  "fn": "multiAgentSendAsync",
+  "verdict": "SKIP"
+ },
+ {
+  "id": "TPL-0287",
+  "tc": "TC_IF_NAPI_NINE_IF_0459",
+  "fn": "multiAgentSendAsync",
+  "verdict": "SKIP"
+ },
+ {
+  "id": "TPL-0288",
+  "tc": "TC_IF_NAPI_NINE_IF_0460",
+  "fn": "multiAgentPublish",
+  "verdict": "RUN"
+ },
+ {
+  "id": "TPL-0289",
+  "tc": "TC_IF_NAPI_NINE_IF_0461",
+  "fn": "multiAgentPublish",
+  "verdict": "RUN"
+ },
+ {
+  "id": "TPL-0290",
+  "tc": "TC_IF_NAPI_NINE_IF_0462",
+  "fn": "multiAgentPublish",
+  "verdict": "RUN"
+ },
+ {
+  "id": "TPL-0291",
+  "tc": "TC_IF_NAPI_NINE_IF_0463",
+  "fn": "multiAgentPublish",
+  "verdict": "RUN"
+ },
+ {
+  "id": "TPL-0292",
+  "tc": "TC_IF_NAPI_NINE_IF_0464",
+  "fn": "multiAgentPublish",
+  "verdict": "RUN"
+ },
+ {
+  "id": "TPL-0293",
+  "tc": "TC_IF_NAPI_NINE_IF_0465",
+  "fn": "multiAgentPublish",
+  "verdict": "RUN"
+ },
+ {
+  "id": "TPL-0294",
+  "tc": "TC_IF_NAPI_NINE_IF_0466",
+  "fn": "multiAgentPublish",
+  "verdict": "RUN"
+ },
+ {
+  "id": "TPL-0295",
+  "tc": "TC_IF_NAPI_NINE_IF_0467",
+  "fn": "multiAgentSubscribe",
+  "verdict": "RUN"
+ },
+ {
+  "id": "TPL-0296",
+  "tc": "TC_IF_NAPI_NINE_IF_0468",
+  "fn": "multiAgentSubscribe",
+  "verdict": "RUN"
+ },
+ {
+  "id": "TPL-0297",
+  "tc": "TC_IF_NAPI_NINE_IF_0469",
+  "fn": "multiAgentSubscribe",
+  "verdict": "RUN"
+ },
+ {
+  "id": "TPL-0298",
+  "tc": "TC_IF_NAPI_NINE_IF_0470",
+  "fn": "multiAgentSubscribe",
+  "verdict": "RUN"
+ },
+ {
+  "id": "TPL-0299",
+  "tc": "TC_IF_NAPI_NINE_IF_0471",
+  "fn": "multiAgentUnsubscribe",
+  "verdict": "RUN"
+ },
+ {
+  "id": "TPL-0300",
+  "tc": "TC_IF_NAPI_NINE_IF_0472",
+  "fn": "multiAgentUnsubscribe",
+  "verdict": "RUN"
+ },
+ {
+  "id": "TPL-0301",
+  "tc": "TC_IF_NAPI_NINE_IF_0473",
+  "fn": "multiAgentUnsubscribe",
+  "verdict": "RUN"
+ },
+ {
+  "id": "TPL-0302",
+  "tc": "TC_IF_NAPI_NINE_IF_0474",
+  "fn": "multiAgentUnsubscribe",
+  "verdict": "RUN"
+ },
+ {
+  "id": "TPL-0303",
+  "tc": "TC_IF_NAPI_NINE_IF_0475",
+  "fn": "multiAgentListSubscriptions",
+  "verdict": "RUN"
+ },
+ {
+  "id": "TPL-0304",
+  "tc": "TC_IF_NAPI_NINE_IF_0476",
+  "fn": "multiAgentListSubscriptions",
+  "verdict": "RUN"
+ },
+ {
+  "id": "TPL-0305",
+  "tc": "TC_IF_NAPI_NINE_IF_0477",
+  "fn": "multiAgentGetSubscriptionCount",
+  "verdict": "RUN"
+ },
+ {
+  "id": "TPL-0306",
+  "tc": "TC_IF_NAPI_NINE_IF_0478",
+  "fn": "modelCreate",
+  "verdict": "RUN"
+ },
+ {
+  "id": "TPL-0307",
+  "tc": "TC_IF_NAPI_NINE_IF_0479",
+  "fn": "modelCreate",
+  "verdict": "RUN"
+ },
+ {
+  "id": "TPL-0308",
+  "tc": "TC_IF_NAPI_NINE_IF_0480",
+  "fn": "modelInvoke",
+  "verdict": "RUN"
+ },
+ {
+  "id": "TPL-0309",
+  "tc": "TC_IF_NAPI_NINE_IF_0481",
+  "fn": "modelInvoke",
+  "verdict": "RUN"
+ },
+ {
+  "id": "TPL-0310",
+  "tc": "TC_IF_NAPI_NINE_IF_0482",
+  "fn": "modelInvoke",
+  "verdict": "RUN"
+ },
+ {
+  "id": "TPL-0311",
+  "tc": "TC_IF_NAPI_NINE_IF_0483",
+  "fn": "modelInvoke",
+  "verdict": "RUN"
+ },
+ {
+  "id": "TPL-0312",
+  "tc": "TC_IF_NAPI_NINE_IF_0484",
+  "fn": "modelInvoke",
+  "verdict": "RUN"
+ },
+ {
+  "id": "TPL-0313",
+  "tc": "TC_IF_NAPI_NINE_IF_0485",
+  "fn": "modelInvoke",
+  "verdict": "RUN"
+ },
+ {
+  "id": "TPL-0314",
+  "tc": "TC_IF_NAPI_NINE_IF_0486",
+  "fn": "modelStream",
+  "verdict": "RUN"
+ },
+ {
+  "id": "TPL-0315",
+  "tc": "TC_IF_NAPI_NINE_IF_0487",
+  "fn": "modelStream",
+  "verdict": "RUN"
+ },
+ {
+  "id": "TPL-0316",
+  "tc": "TC_IF_NAPI_NINE_IF_0488",
+  "fn": "modelStream",
+  "verdict": "RUN"
+ },
+ {
+  "id": "TPL-0317",
+  "tc": "TC_IF_NAPI_NINE_IF_0489",
+  "fn": "modelStream",
+  "verdict": "RUN"
+ },
+ {
+  "id": "TPL-0318",
+  "tc": "TC_IF_NAPI_NINE_IF_0490",
+  "fn": "modelStream",
+  "verdict": "RUN"
+ },
+ {
+  "id": "TPL-0319",
+  "tc": "TC_IF_NAPI_NINE_IF_0491",
+  "fn": "modelStream",
+  "verdict": "RUN"
+ },
+ {
+  "id": "TPL-0320",
+  "tc": "TC_IF_NAPI_NINE_IF_0492",
+  "fn": "modelDestroy",
+  "verdict": "RUN"
+ },
+ {
+  "id": "TPL-0321",
+  "tc": "TC_IF_NAPI_NINE_IF_0493",
+  "fn": "modelGenerateImage",
+  "verdict": "RUN"
+ },
+ {
+  "id": "TPL-0322",
+  "tc": "TC_IF_NAPI_NINE_IF_0494",
+  "fn": "modelGenerateImage",
+  "verdict": "RUN"
+ },
+ {
+  "id": "TPL-0323",
+  "tc": "TC_IF_NAPI_NINE_IF_0495",
+  "fn": "modelGenerateImage",
+  "verdict": "RUN"
+ },
+ {
+  "id": "TPL-0324",
+  "tc": "TC_IF_NAPI_NINE_IF_0496",
+  "fn": "modelGenerateImage",
+  "verdict": "RUN"
+ },
+ {
+  "id": "TPL-0325",
+  "tc": "TC_IF_NAPI_NINE_IF_0497",
+  "fn": "modelGenerateImage",
+  "verdict": "RUN"
+ },
+ {
+  "id": "TPL-0326",
+  "tc": "TC_IF_NAPI_NINE_IF_0498",
+  "fn": "modelGenerateImage",
+  "verdict": "RUN"
+ },
+ {
+  "id": "TPL-0327",
+  "tc": "TC_IF_NAPI_NINE_IF_0499",
+  "fn": "modelGenerateImage",
+  "verdict": "RUN"
+ },
+ {
+  "id": "TPL-0328",
+  "tc": "TC_IF_NAPI_NINE_IF_0500",
+  "fn": "modelGenerateImage",
+  "verdict": "RUN"
+ },
+ {
+  "id": "TPL-0329",
+  "tc": "TC_IF_NAPI_NINE_IF_0501",
+  "fn": "modelGenerateImage",
+  "verdict": "RUN"
+ },
+ {
+  "id": "TPL-0330",
+  "tc": "TC_IF_NAPI_NINE_IF_0502",
+  "fn": "modelGenerateImage",
+  "verdict": "RUN"
+ },
+ {
+  "id": "TPL-0331",
+  "tc": "TC_IF_NAPI_NINE_IF_0503",
+  "fn": "modelGenerateImage",
+  "verdict": "RUN"
+ },
+ {
+  "id": "TPL-0332",
+  "tc": "TC_IF_NAPI_NINE_IF_0504",
+  "fn": "modelGenerateSpeech",
+  "verdict": "RUN"
+ },
+ {
+  "id": "TPL-0333",
+  "tc": "TC_IF_NAPI_NINE_IF_0505",
+  "fn": "modelGenerateSpeech",
+  "verdict": "RUN"
+ },
+ {
+  "id": "TPL-0334",
+  "tc": "TC_IF_NAPI_NINE_IF_0506",
+  "fn": "modelGenerateSpeech",
+  "verdict": "RUN"
+ },
+ {
+  "id": "TPL-0335",
+  "tc": "TC_IF_NAPI_NINE_IF_0507",
+  "fn": "modelGenerateSpeech",
+  "verdict": "RUN"
+ },
+ {
+  "id": "TPL-0336",
+  "tc": "TC_IF_NAPI_NINE_IF_0508",
+  "fn": "modelGenerateSpeech",
+  "verdict": "RUN"
+ },
+ {
+  "id": "TPL-0337",
+  "tc": "TC_IF_NAPI_NINE_IF_0509",
+  "fn": "modelGenerateVideo",
+  "verdict": "RUN"
+ },
+ {
+  "id": "TPL-0338",
+  "tc": "TC_IF_NAPI_NINE_IF_0510",
+  "fn": "modelGenerateVideo",
+  "verdict": "RUN"
+ },
+ {
+  "id": "TPL-0339",
+  "tc": "TC_IF_NAPI_NINE_IF_0511",
+  "fn": "modelGenerateVideo",
+  "verdict": "RUN"
+ },
+ {
+  "id": "TPL-0340",
+  "tc": "TC_IF_NAPI_NINE_IF_0512",
+  "fn": "modelGenerateVideo",
+  "verdict": "RUN"
+ },
+ {
+  "id": "TPL-0341",
+  "tc": "TC_IF_NAPI_NINE_IF_0513",
+  "fn": "modelGenerateVideo",
+  "verdict": "RUN"
+ },
+ {
+  "id": "TPL-0342",
+  "tc": "TC_IF_NAPI_NINE_IF_0514",
+  "fn": "modelGenerateVideo",
+  "verdict": "RUN"
+ },
+ {
+  "id": "TPL-0343",
+  "tc": "TC_IF_NAPI_NINE_IF_0515",
+  "fn": "modelGenerateVideo",
+  "verdict": "RUN"
+ },
+ {
+  "id": "TPL-0344",
+  "tc": "TC_IF_NAPI_NINE_IF_0516",
+  "fn": "modelGenerateVideo",
+  "verdict": "RUN"
+ },
+ {
+  "id": "TPL-0345",
+  "tc": "TC_IF_NAPI_NINE_IF_0517",
+  "fn": "modelGenerateVideo",
+  "verdict": "RUN"
+ },
+ {
+  "id": "TPL-0346",
+  "tc": "TC_IF_NAPI_NINE_IF_0518",
+  "fn": "modelGenerateVideo",
+  "verdict": "RUN"
+ },
+ {
+  "id": "TPL-0347",
+  "tc": "TC_IF_NAPI_NINE_IF_0519",
+  "fn": "modelGenerateVideo",
+  "verdict": "RUN"
+ },
+ {
+  "id": "TPL-0348",
+  "tc": "TC_IF_NAPI_NINE_IF_0520",
+  "fn": "modelGenerateVideo",
+  "verdict": "RUN"
+ },
+ {
+  "id": "TPL-0349",
+  "tc": "TC_IF_NAPI_NINE_IF_0521",
+  "fn": "modelCallIdSet",
+  "verdict": "RUN"
+ },
+ {
+  "id": "TPL-0350",
+  "tc": "TC_IF_NAPI_NINE_IF_0522",
+  "fn": "modelCallIdSet",
+  "verdict": "RUN"
+ },
+ {
+  "id": "TPL-0351",
+  "tc": "TC_IF_NAPI_NINE_IF_0523",
+  "fn": "modelCallIdGet",
+  "verdict": "RUN"
+ },
+ {
+  "id": "TPL-0352",
+  "tc": "TC_IF_NAPI_NINE_IF_0524",
+  "fn": "modelCallIdClear",
+  "verdict": "RUN"
+ },
+ {
+  "id": "TPL-0353",
+  "tc": "TC_IF_NAPI_NINE_IF_0525",
+  "fn": "modelRegisterCustom",
+  "verdict": "RUN"
+ },
+ {
+  "id": "TPL-0354",
+  "tc": "TC_IF_NAPI_NINE_IF_0526",
+  "fn": "modelEmitCustomEvent",
+  "verdict": "SKIP"
+ },
+ {
+  "id": "TPL-0355",
+  "tc": "TC_IF_NAPI_NINE_IF_0527",
+  "fn": "modelEmitCustomEvent",
+  "verdict": "SKIP"
+ },
+ {
+  "id": "TPL-0356",
+  "tc": "TC_IF_NAPI_NINE_IF_0528",
+  "fn": "modelEmitCustomEvent",
+  "verdict": "SKIP"
+ },
+ {
+  "id": "TPL-0357",
+  "tc": "TC_IF_NAPI_NINE_IF_0529",
+  "fn": "modelEmitCustomEvent",
+  "verdict": "SKIP"
+ },
+ {
+  "id": "TPL-0358",
+  "tc": "TC_IF_NAPI_NINE_IF_0530",
+  "fn": "modelUnregisterCustom",
+  "verdict": "RUN"
+ },
+ {
+  "id": "TPL-0359",
+  "tc": "TC_IF_NAPI_NINE_IF_0531",
+  "fn": "mcpCreate",
+  "verdict": "RUN"
+ },
+ {
+  "id": "TPL-0360",
+  "tc": "TC_IF_NAPI_NINE_IF_0532",
+  "fn": "mcpConnect",
+  "verdict": "RUN"
+ },
+ {
+  "id": "TPL-0361",
+  "tc": "TC_IF_NAPI_NINE_IF_0533",
+  "fn": "mcpConnect",
+  "verdict": "RUN"
+ },
+ {
+  "id": "TPL-0362",
+  "tc": "TC_IF_NAPI_NINE_IF_0534",
+  "fn": "mcpDisconnect",
+  "verdict": "RUN"
+ },
+ {
+  "id": "TPL-0363",
+  "tc": "TC_IF_NAPI_NINE_IF_0535",
+  "fn": "mcpDisconnect",
+  "verdict": "RUN"
+ },
+ {
+  "id": "TPL-0364",
+  "tc": "TC_IF_NAPI_NINE_IF_0536",
+  "fn": "mcpListTools",
+  "verdict": "RUN"
+ },
+ {
+  "id": "TPL-0365",
+  "tc": "TC_IF_NAPI_NINE_IF_0537",
+  "fn": "mcpCallTool",
+  "verdict": "RUN"
+ },
+ {
+  "id": "TPL-0366",
+  "tc": "TC_IF_NAPI_NINE_IF_0538",
+  "fn": "mcpCallTool",
+  "verdict": "RUN"
+ },
+ {
+  "id": "TPL-0367",
+  "tc": "TC_IF_NAPI_NINE_IF_0539",
+  "fn": "mcpCallTool",
+  "verdict": "RUN"
+ },
+ {
+  "id": "TPL-0368",
+  "tc": "TC_IF_NAPI_NINE_IF_0540",
+  "fn": "mcpCallTool",
+  "verdict": "RUN"
+ },
+ {
+  "id": "TPL-0369",
+  "tc": "TC_IF_NAPI_NINE_IF_0541",
+  "fn": "mcpSendCustomRequest",
+  "verdict": "RUN"
+ },
+ {
+  "id": "TPL-0370",
+  "tc": "TC_IF_NAPI_NINE_IF_0542",
+  "fn": "mcpSendCustomRequest",
+  "verdict": "RUN"
+ },
+ {
+  "id": "TPL-0371",
+  "tc": "TC_IF_NAPI_NINE_IF_0543",
+  "fn": "mcpSendCustomRequest",
+  "verdict": "RUN"
+ },
+ {
+  "id": "TPL-0372",
+  "tc": "TC_IF_NAPI_NINE_IF_0544",
+  "fn": "mcpSendCustomRequest",
+  "verdict": "RUN"
+ },
+ {
+  "id": "TPL-0373",
+  "tc": "TC_IF_NAPI_NINE_IF_0545",
+  "fn": "mcpDestroy",
+  "verdict": "RUN"
+ },
+ {
+  "id": "TPL-0374",
+  "tc": "TC_IF_NAPI_NINE_IF_0546",
+  "fn": "mcpAttachToAgent",
+  "verdict": "RUN"
+ },
+ {
+  "id": "TPL-0375",
+  "tc": "TC_IF_NAPI_NINE_IF_0547",
+  "fn": "mcpAttachToAgent",
+  "verdict": "RUN"
+ },
+ {
+  "id": "TPL-0376",
+  "tc": "TC_IF_NAPI_NINE_IF_0548",
+  "fn": "mcpAttachToAgent",
+  "verdict": "RUN"
+ },
+ {
+  "id": "TPL-0377",
+  "tc": "TC_IF_NAPI_NINE_IF_0549",
+  "fn": "mcpAttachToAgent",
+  "verdict": "RUN"
+ },
+ {
+  "id": "TPL-0378",
+  "tc": "TC_IF_NAPI_NINE_IF_0550",
+  "fn": "mcpAttachToAgentAsync",
+  "verdict": "SKIP"
+ },
+ {
+  "id": "TPL-0379",
+  "tc": "TC_IF_NAPI_NINE_IF_0551",
+  "fn": "mcpAttachToAgentAsync",
+  "verdict": "SKIP"
+ },
+ {
+  "id": "TPL-0380",
+  "tc": "TC_IF_NAPI_NINE_IF_0552",
+  "fn": "memoryCreateMem0Provider",
+  "verdict": "RUN"
+ },
+ {
+  "id": "TPL-0381",
+  "tc": "TC_IF_NAPI_NINE_IF_0553",
+  "fn": "memoryCreateMem0Provider",
+  "verdict": "RUN"
+ },
+ {
+  "id": "TPL-0382",
+  "tc": "TC_IF_NAPI_NINE_IF_0554",
+  "fn": "memoryCreateMem0Provider",
+  "verdict": "RUN"
+ },
+ {
+  "id": "TPL-0383",
+  "tc": "TC_IF_NAPI_NINE_IF_0555",
+  "fn": "memoryCreateMem0Provider",
+  "verdict": "RUN"
+ },
+ {
+  "id": "TPL-0384",
+  "tc": "TC_IF_NAPI_NINE_IF_0556",
+  "fn": "memoryDestroyMem0Provider",
+  "verdict": "RUN"
+ },
+ {
+  "id": "TPL-0385",
+  "tc": "TC_IF_NAPI_NINE_IF_0557",
+  "fn": "memoryInitializeMem0Provider",
+  "verdict": "RUN"
+ },
+ {
+  "id": "TPL-0386",
+  "tc": "TC_IF_NAPI_NINE_IF_0558",
+  "fn": "memoryInitializeMem0Provider",
+  "verdict": "RUN"
+ },
+ {
+  "id": "TPL-0387",
+  "tc": "TC_IF_NAPI_NINE_IF_0559",
+  "fn": "memoryGetMem0ProviderName",
+  "verdict": "RUN"
+ },
+ {
+  "id": "TPL-0388",
+  "tc": "TC_IF_NAPI_NINE_IF_0560",
+  "fn": "memoryIsMem0ProviderAvailable",
+  "verdict": "RUN"
+ },
+ {
+  "id": "TPL-0389",
+  "tc": "TC_IF_NAPI_NINE_IF_0561",
+  "fn": "memoryIsMem0ProviderInitialized",
+  "verdict": "RUN"
+ },
+ {
+  "id": "TPL-0390",
+  "tc": "TC_IF_NAPI_NINE_IF_0562",
+  "fn": "memoryGetMem0ProviderToolSchemas",
+  "verdict": "RUN"
+ },
+ {
+  "id": "TPL-0391",
+  "tc": "TC_IF_NAPI_NINE_IF_0563",
+  "fn": "memoryGetMem0ProviderSystemPromptBlock",
+  "verdict": "RUN"
+ },
+ {
+  "id": "TPL-0392",
+  "tc": "TC_IF_NAPI_NINE_IF_0564",
+  "fn": "memoryHandleMem0ProviderToolCall",
+  "verdict": "RUN"
+ },
+ {
+  "id": "TPL-0393",
+  "tc": "TC_IF_NAPI_NINE_IF_0565",
+  "fn": "memoryHandleMem0ProviderToolCall",
+  "verdict": "RUN"
+ },
+ {
+  "id": "TPL-0394",
+  "tc": "TC_IF_NAPI_NINE_IF_0566",
+  "fn": "memoryHandleMem0ProviderToolCall",
+  "verdict": "RUN"
+ },
+ {
+  "id": "TPL-0395",
+  "tc": "TC_IF_NAPI_NINE_IF_0567",
+  "fn": "memoryHandleMem0ProviderToolCall",
+  "verdict": "RUN"
+ },
+ {
+  "id": "TPL-0396",
+  "tc": "TC_IF_NAPI_NINE_IF_0568",
+  "fn": "memoryPrefetchMem0Provider",
+  "verdict": "RUN"
+ },
+ {
+  "id": "TPL-0397",
+  "tc": "TC_IF_NAPI_NINE_IF_0569",
+  "fn": "memoryPrefetchMem0Provider",
+  "verdict": "RUN"
+ },
+ {
+  "id": "TPL-0398",
+  "tc": "TC_IF_NAPI_NINE_IF_0570",
+  "fn": "memoryPrefetchMem0Provider",
+  "verdict": "RUN"
+ },
+ {
+  "id": "TPL-0399",
+  "tc": "TC_IF_NAPI_NINE_IF_0571",
+  "fn": "memorySyncMem0ProviderTurn",
+  "verdict": "RUN"
+ },
+ {
+  "id": "TPL-0400",
+  "tc": "TC_IF_NAPI_NINE_IF_0572",
+  "fn": "memorySyncMem0ProviderTurn",
+  "verdict": "RUN"
+ },
+ {
+  "id": "TPL-0401",
+  "tc": "TC_IF_NAPI_NINE_IF_0573",
+  "fn": "memorySyncMem0ProviderTurn",
+  "verdict": "RUN"
+ },
+ {
+  "id": "TPL-0402",
+  "tc": "TC_IF_NAPI_NINE_IF_0574",
+  "fn": "memorySyncMem0ProviderTurn",
+  "verdict": "RUN"
+ },
+ {
+  "id": "TPL-0403",
+  "tc": "TC_IF_NAPI_NINE_IF_0575",
+  "fn": "memorySyncMem0ProviderTurn",
+  "verdict": "RUN"
+ },
+ {
+  "id": "TPL-0404",
+  "tc": "TC_IF_NAPI_NINE_IF_0576",
+  "fn": "memoryNotifyMem0ProviderSessionEnd",
+  "verdict": "RUN"
+ },
+ {
+  "id": "TPL-0405",
+  "tc": "TC_IF_NAPI_NINE_IF_0577",
+  "fn": "memoryNotifyMem0ProviderSessionEnd",
+  "verdict": "RUN"
+ },
+ {
+  "id": "TPL-0406",
+  "tc": "TC_IF_NAPI_NINE_IF_0578",
+  "fn": "memoryShutdownMem0Provider",
+  "verdict": "RUN"
+ },
+ {
+  "id": "TPL-0407",
+  "tc": "TC_IF_NAPI_NINE_IF_0579",
+  "fn": "pluginCreateManager",
+  "verdict": "RUN"
+ },
+ {
+  "id": "TPL-0408",
+  "tc": "TC_IF_NAPI_NINE_IF_0580",
+  "fn": "pluginLoadSlots",
+  "verdict": "RUN"
+ },
+ {
+  "id": "TPL-0409",
+  "tc": "TC_IF_NAPI_NINE_IF_0581",
+  "fn": "pluginGetExternalLibrary",
+  "verdict": "RUN"
+ },
+ {
+  "id": "TPL-0410",
+  "tc": "TC_IF_NAPI_NINE_IF_0582",
+  "fn": "pluginGetExternalLibrary",
+  "verdict": "RUN"
+ },
+ {
+  "id": "TPL-0411",
+  "tc": "TC_IF_NAPI_NINE_IF_0583",
+  "fn": "pluginDestroyManager",
+  "verdict": "RUN"
+ },
+ {
+  "id": "TPL-0412",
+  "tc": "TC_IF_NAPI_NINE_IF_0584",
+  "fn": "pluginCreateInstance",
+  "verdict": "RUN"
+ },
+ {
+  "id": "TPL-0413",
+  "tc": "TC_IF_NAPI_NINE_IF_0585",
+  "fn": "pluginInitializeInstance",
+  "verdict": "RUN"
+ },
+ {
+  "id": "TPL-0414",
+  "tc": "TC_IF_NAPI_NINE_IF_0586",
+  "fn": "pluginInitializeInstance",
+  "verdict": "RUN"
+ },
+ {
+  "id": "TPL-0415",
+  "tc": "TC_IF_NAPI_NINE_IF_0587",
+  "fn": "pluginInitializeInstance",
+  "verdict": "RUN"
+ },
+ {
+  "id": "TPL-0416",
+  "tc": "TC_IF_NAPI_NINE_IF_0588",
+  "fn": "pluginInitializeInstance",
+  "verdict": "RUN"
+ },
+ {
+  "id": "TPL-0417",
+  "tc": "TC_IF_NAPI_NINE_IF_0589",
+  "fn": "pluginInitializeInstance",
+  "verdict": "RUN"
+ },
+ {
+  "id": "TPL-0418",
+  "tc": "TC_IF_NAPI_NINE_IF_0590",
+  "fn": "pluginCompact",
+  "verdict": "RUN"
+ },
+ {
+  "id": "TPL-0419",
+  "tc": "TC_IF_NAPI_NINE_IF_0591",
+  "fn": "pluginCompact",
+  "verdict": "RUN"
+ },
+ {
+  "id": "TPL-0420",
+  "tc": "TC_IF_NAPI_NINE_IF_0592",
+  "fn": "pluginAssemble",
+  "verdict": "RUN"
+ },
+ {
+  "id": "TPL-0421",
+  "tc": "TC_IF_NAPI_NINE_IF_0593",
+  "fn": "pluginAssemble",
+  "verdict": "RUN"
+ },
+ {
+  "id": "TPL-0422",
+  "tc": "TC_IF_NAPI_NINE_IF_0594",
+  "fn": "pluginSearchTool",
+  "verdict": "RUN"
+ },
+ {
+  "id": "TPL-0423",
+  "tc": "TC_IF_NAPI_NINE_IF_0595",
+  "fn": "pluginSearchTool",
+  "verdict": "RUN"
+ },
+ {
+  "id": "TPL-0424",
+  "tc": "TC_IF_NAPI_NINE_IF_0596",
+  "fn": "pluginDestroyInstance",
+  "verdict": "RUN"
+ },
+ {
+  "id": "TPL-0425",
+  "tc": "TC_IF_NAPI_FUNC_IF_001",
+  "fn": "a2aAppendJsonRpcPath",
+  "verdict": "RUN"
+ },
+ {
+  "id": "TPL-0426",
+  "tc": "TC_IF_NAPI_FUNC_IF_002",
+  "fn": "a2aAppendJsonRpcPath",
+  "verdict": "RUN"
+ },
+ {
+  "id": "TPL-0427",
+  "tc": "TC_IF_NAPI_FUNC_IF_003",
+  "fn": "a2aAppendJsonRpcPath",
+  "verdict": "RUN"
+ },
+ {
+  "id": "TPL-0428",
+  "tc": "TC_IF_NAPI_FUNC_IF_004",
+  "fn": "a2aAppendJsonRpcPath",
+  "verdict": "RUN"
+ },
+ {
+  "id": "TPL-0429",
+  "tc": "TC_IF_NAPI_NINE_IF_0597",
+  "fn": "a2aAppendJsonRpcPath",
+  "verdict": "RUN"
+ },
+ {
+  "id": "TPL-0430",
+  "tc": "TC_IF_NAPI_FUNC_IF_005",
+  "fn": "memoryQueueMem0ProviderPrefetch",
+  "verdict": "RUN"
+ },
+ {
+  "id": "TPL-0431",
+  "tc": "TC_IF_NAPI_FUNC_IF_006",
+  "fn": "memoryQueueMem0ProviderPrefetch",
+  "verdict": "RUN"
+ },
+ {
+  "id": "TPL-0432",
+  "tc": "TC_IF_NAPI_FUNC_IF_007",
+  "fn": "memoryQueueMem0ProviderPrefetch",
+  "verdict": "RUN"
+ },
+ {
+  "id": "TPL-0433",
+  "tc": "TC_IF_NAPI_FUNC_IF_008",
+  "fn": "memoryQueueMem0ProviderPrefetch",
+  "verdict": "RUN"
+ },
+ {
+  "id": "TPL-0434",
+  "tc": "TC_IF_NAPI_FUNC_IF_009",
+  "fn": "memoryQueueMem0ProviderPrefetch",
+  "verdict": "RUN"
+ },
+ {
+  "id": "TPL-0435",
+  "tc": "TC_IF_NAPI_FUNC_IF_010",
+  "fn": "memoryQueueMem0ProviderPrefetch",
+  "verdict": "RUN"
+ },
+ {
+  "id": "TPL-0436",
+  "tc": "TC_IF_NAPI_NINE_IF_0598",
+  "fn": "memoryQueueMem0ProviderPrefetch",
+  "verdict": "RUN"
+ },
+ {
+  "id": "TPL-0437",
+  "tc": "TC_IF_NAPI_NINE_IF_0599",
+  "fn": "memoryQueueMem0ProviderPrefetch",
+  "verdict": "RUN"
+ },
+ {
+  "id": "TPL-0438",
+  "tc": "TC_IF_NAPI_NINE_IF_0600",
+  "fn": "memoryQueueMem0ProviderPrefetch",
+  "verdict": "RUN"
+ }
+]

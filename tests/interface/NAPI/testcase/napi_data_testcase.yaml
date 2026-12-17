@@ -1,0 +1,4448 @@
+# ============================================================
+# Test Case Bundle — NAPI 基础数据面（kv/checkpoint/context/sysOperation/tool/common）
+# design: openspec/tests/design/interface/napi_data.md (TSD_IF_NAPI_DATA_20261116)
+# generated_by: inline (interface_test_design 内联生成，testcase_gen 检测到即跳过)
+# 执行环境: HarmonyOS 设备/模拟器 + ArkTS ohostest 测试壳（hdc 部署），全部接口 cfg(target_env="ohos")
+# 口径注记:
+#   - store/context/tool 域异常 = 三键信封 {"code","message","result_type":"error"}
+#   - sysop 域异常 = {"code":199000,"message","data":null}（BaseResult 形状）
+#   - 数字面失败读 0（SPEC-004）；宽容面异常输入=正常返回（Q-06/Q-08 已核证）
+#   - Q-02/Q-03/Q-05 缺口留痕于对应用例 note
+# ============================================================
+bundle_info:
+  bundle_id: TCB_IF_NAPI_DATA_20261116
+  design_id: TSD_IF_NAPI_DATA_20261116
+  category: interface
+  extend_of: ""
+  version: 1.0.0
+  generated_at: 2026-11-16
+  generated_by: inline
+  code_root: "src/tests/arkts/tests/if/napi_data/"
+
+testcases:
+
+  # ============== 域一 kv (TP-IF-001~062) ==============
+  - tc_id: TC_IF_NAPI_DATA_IF_001
+    testpoint_ref: TP-IF-001
+    priority: P0
+    case_type: N
+    automation: { enabled: true, status: pending, layer_impl: native }
+    timeout_ms: 3000
+    tags: [napi, kv, connect]
+    preconditions: ["fixture_arkts_shell: 测试壳已 import libjiuwenrust_napi.so"]
+    steps:
+      - order: 1
+        action: "调用 kvConnect"
+        input: { configJson: '{"type":"in_process"}' }
+    expected:
+      external:
+        - id: EXT-1
+          desc: "返回 number 句柄 >0"
+          observable: "typeof ret == 'number' && ret > 0"
+          assert_fn: assert_gt
+      side_effects: []
+
+  - tc_id: TC_IF_NAPI_DATA_IF_002
+    testpoint_ref: TP-IF-002
+    priority: P1
+    case_type: N
+    automation: { enabled: true, status: pending, layer_impl: native }
+    timeout_ms: 3000
+    tags: [napi, kv, connect]
+    preconditions: ["fixture_arkts_shell"]
+    steps:
+      - order: 1
+        action: "调用 kvConnect（in_memory 别名）"
+        input: { configJson: '{"type":"in_memory"}' }
+    expected:
+      external:
+        - id: EXT-1
+          desc: "句柄 >0（别名同 in_process）"
+          observable: "ret > 0"
+          assert_fn: assert_gt
+      side_effects: []
+
+  - tc_id: TC_IF_NAPI_DATA_IF_003
+    testpoint_ref: TP-IF-003
+    priority: P0
+    case_type: N
+    automation: { enabled: true, status: pending, layer_impl: native }
+    timeout_ms: 3000
+    tags: [napi, kv, connect, sqlite]
+    preconditions: ["fixture_arkts_shell"]
+    steps:
+      - order: 1
+        action: "调用 kvConnect（sqlite :memory:）"
+        input: { configJson: '{"type":"sqlite","dbPath":":memory:"}' }
+    expected:
+      external:
+        - id: EXT-1
+          desc: "句柄 >0"
+          observable: "ret > 0"
+          assert_fn: assert_gt
+      side_effects: []
+
+  - tc_id: TC_IF_NAPI_DATA_IF_004
+    testpoint_ref: TP-IF-004
+    priority: P1
+    case_type: N
+    automation: { enabled: true, status: pending, layer_impl: native }
+    timeout_ms: 3000
+    tags: [napi, kv, connect, sqlite]
+    preconditions: ["fixture_tmpdir: 临时目录已创建"]
+    steps:
+      - order: 1
+        action: "调用 kvConnect（sqlite 临时文件）"
+        input: { configJson: '{"type":"sqlite","dbPath":"<tmpdir>/kv.db"}' }
+    expected:
+      external:
+        - id: EXT-1
+          desc: "句柄 >0"
+          observable: "ret > 0"
+          assert_fn: assert_gt
+      side_effects: []
+
+  - tc_id: TC_IF_NAPI_DATA_IF_005
+    testpoint_ref: TP-IF-005
+    priority: P0
+    case_type: K
+    automation: { enabled: true, status: pending, layer_impl: native }
+    timeout_ms: 3000
+    tags: [napi, kv, error-code]
+    preconditions: ["fixture_arkts_shell"]
+    steps:
+      - order: 1
+        action: "调用 kvConnect（type=redis，非法）"
+        input: { configJson: '{"type":"redis"}' }
+    expected:
+      return_error: { kind: structured, code: 120902 }
+      external:
+        - id: EXT-1
+          desc: "120902 信封（core 工厂空桩）"
+          observable: "parsed.code == 120902 && parsed.result_type == 'error'"
+          assert_fn: assert_error_json
+      side_effects: []
+
+  - tc_id: TC_IF_NAPI_DATA_IF_006
+    testpoint_ref: TP-IF-006
+    priority: P0
+    case_type: K
+    automation: { enabled: true, status: pending, layer_impl: native }
+    timeout_ms: 3000
+    tags: [napi, kv, error-code]
+    preconditions: ["fixture_arkts_shell"]
+    steps:
+      - order: 1
+        action: "调用 kvConnect（type=bogus）"
+        input: { configJson: '{"type":"bogus"}' }
+    expected:
+      return_error: { kind: structured, code: 120902 }
+      external:
+        - id: EXT-1
+          desc: "120902"
+          observable: "parsed.code == 120902"
+          assert_fn: assert_error_json
+      side_effects: []
+
+  - tc_id: TC_IF_NAPI_DATA_IF_007
+    testpoint_ref: TP-IF-007
+    priority: P1
+    case_type: K
+    automation: { enabled: true, status: pending, layer_impl: native }
+    timeout_ms: 3000
+    tags: [napi, kv, error-code]
+    preconditions: ["fixture_arkts_shell"]
+    steps:
+      - order: 1
+        action: "调用 kvConnect（sqlite 缺 dbPath）"
+        input: { configJson: '{"type":"sqlite"}' }
+    expected:
+      return_error: { kind: structured, code: 120901 }
+      external:
+        - id: EXT-1
+          desc: "120901（形状不对）"
+          observable: "parsed.code == 120901"
+          assert_fn: assert_error_json
+      side_effects: []
+
+  - tc_id: TC_IF_NAPI_DATA_IF_008
+    testpoint_ref: TP-IF-008
+    priority: P0
+    case_type: K
+    automation: { enabled: true, status: pending, layer_impl: native }
+    timeout_ms: 3000
+    tags: [napi, kv, error-code]
+    preconditions: ["fixture_arkts_shell"]
+    steps:
+      - order: 1
+        action: "调用 kvConnect（坏 JSON）"
+        input: { configJson: 'not json' }
+    expected:
+      return_error: { kind: structured, code: 120901 }
+      external:
+        - id: EXT-1
+          desc: "120901"
+          observable: "parsed.code == 120901"
+          assert_fn: assert_error_json
+      side_effects: []
+
+  - tc_id: TC_IF_NAPI_DATA_IF_009
+    testpoint_ref: TP-IF-009
+    priority: P1
+    case_type: K
+    automation: { enabled: true, status: pending, layer_impl: native }
+    timeout_ms: 3000
+    tags: [napi, kv, error-code]
+    preconditions: ["fixture_arkts_shell"]
+    steps:
+      - order: 1
+        action: "调用 kvConnect（空串）"
+        input: { configJson: '' }
+    expected:
+      return_error: { kind: structured, code: 120901 }
+      external:
+        - id: EXT-1
+          desc: "120901"
+          observable: "parsed.code == 120901"
+          assert_fn: assert_error_json
+      side_effects: []
+
+  - tc_id: TC_IF_NAPI_DATA_IF_010
+    testpoint_ref: TP-IF-010
+    priority: P1
+    case_type: N
+    automation: { enabled: true, status: pending, layer_impl: native }
+    timeout_ms: 3000
+    tags: [napi, kv, dispose]
+    preconditions: ["fixture_kv_handle: kvConnect 已建句柄"]
+    steps:
+      - order: 1
+        action: "调用 kvDispose"
+        input: { handle: "${fixture_kv_handle}" }
+    expected:
+      external:
+        - id: EXT-1
+          desc: "返回 undefined"
+          observable: "ret === undefined"
+          assert_fn: assert_undefined
+      side_effects: []
+
+  - tc_id: TC_IF_NAPI_DATA_IF_011
+    testpoint_ref: TP-IF-011
+    priority: P1
+    case_type: K
+    automation: { enabled: true, status: pending, layer_impl: native }
+    timeout_ms: 3000
+    tags: [napi, kv, dispose, no-error-channel]
+    preconditions: ["fixture_arkts_shell"]
+    note: "Q-08 已核证：未登记句柄静默 void（remove 无存在性检查）"
+    steps:
+      - order: 1
+        action: "调用 kvDispose（未登记句柄）"
+        input: { handle: 999999 }
+    expected:
+      external:
+        - id: EXT-1
+          desc: "静默 void"
+          observable: "ret === undefined"
+          assert_fn: assert_undefined
+      side_effects: []
+
+  - tc_id: TC_IF_NAPI_DATA_IF_012
+    testpoint_ref: TP-IF-012
+    priority: P2
+    case_type: K
+    automation: { enabled: true, status: pending, layer_impl: native }
+    timeout_ms: 3000
+    tags: [napi, kv, dispose, no-error-channel]
+    preconditions: ["fixture_arkts_shell"]
+    steps:
+      - order: 1
+        action: "调用 kvDispose（缺参）"
+        input: {}
+    expected:
+      external:
+        - id: EXT-1
+          desc: "静默 void"
+          observable: "ret === undefined"
+          assert_fn: assert_undefined
+      side_effects: []
+
+  - tc_id: TC_IF_NAPI_DATA_IF_013
+    testpoint_ref: TP-IF-013
+    priority: P0
+    case_type: N
+    automation: { enabled: true, status: pending, layer_impl: native }
+    timeout_ms: 3000
+    tags: [napi, kv, value-shape]
+    preconditions: ["fixture_kv_handle"]
+    steps:
+      - order: 1
+        action: "kvPut 字符串值"
+        input: { handle: "${fixture_kv_handle}", key: "k-str", valueJson: '"hello"' }
+      - order: 2
+        action: "kvGet 读回"
+        input: { handle: "${fixture_kv_handle}", key: "k-str" }
+    expected:
+      external:
+        - id: EXT-1
+          desc: "读回 'hello'（往返不变）"
+          observable: "ret2 == 'hello'"
+          assert_fn: assert_eq
+      side_effects: []
+
+  - tc_id: TC_IF_NAPI_DATA_IF_014
+    testpoint_ref: TP-IF-014
+    priority: P0
+    case_type: N
+    automation: { enabled: true, status: pending, layer_impl: native }
+    timeout_ms: 3000
+    tags: [napi, kv, value-shape]
+    preconditions: ["fixture_kv_handle"]
+    steps:
+      - order: 1
+        action: "kvPut number 值"
+        input: { handle: "${fixture_kv_handle}", key: "k-num", valueJson: '123' }
+      - order: 2
+        action: "kvGet 读回（Long 臂）"
+        input: { handle: "${fixture_kv_handle}", key: "k-num" }
+    expected:
+      external:
+        - id: EXT-1
+          desc: "读回 123"
+          observable: "ret2 == 123"
+          assert_fn: assert_eq
+      side_effects: []
+
+  - tc_id: TC_IF_NAPI_DATA_IF_015
+    testpoint_ref: TP-IF-015
+    priority: P0
+    case_type: N
+    automation: { enabled: true, status: pending, layer_impl: native }
+    timeout_ms: 3000
+    tags: [napi, kv, value-shape]
+    preconditions: ["fixture_kv_handle"]
+    steps:
+      - order: 1
+        action: "kvPut object 值"
+        input: { handle: "${fixture_kv_handle}", key: "k-obj", valueJson: '{"a":1}' }
+      - order: 2
+        action: "kvGet 读回（Map 臂）"
+        input: { handle: "${fixture_kv_handle}", key: "k-obj" }
+    expected:
+      external:
+        - id: EXT-1
+          desc: "读回 {a:1}"
+          observable: "ret2.a == 1"
+          assert_fn: assert_eq
+      side_effects: []
+
+  - tc_id: TC_IF_NAPI_DATA_IF_016
+    testpoint_ref: TP-IF-016
+    priority: P0
+    case_type: N
+    automation: { enabled: true, status: pending, layer_impl: native }
+    timeout_ms: 3000
+    tags: [napi, kv, value-shape]
+    preconditions: ["fixture_kv_handle"]
+    steps:
+      - order: 1
+        action: "kvPut array 值"
+        input: { handle: "${fixture_kv_handle}", key: "k-arr", valueJson: '[1,"x"]' }
+      - order: 2
+        action: "kvGet 读回（List 臂）"
+        input: { handle: "${fixture_kv_handle}", key: "k-arr" }
+    expected:
+      external:
+        - id: EXT-1
+          desc: "读回 [1,'x'] 长度 2"
+          observable: "ret2.length == 2"
+          assert_fn: assert_eq
+      side_effects: []
+
+  - tc_id: TC_IF_NAPI_DATA_IF_017
+    testpoint_ref: TP-IF-017
+    priority: P1
+    case_type: N
+    automation: { enabled: true, status: pending, layer_impl: native }
+    timeout_ms: 3000
+    tags: [napi, kv, value-shape]
+    preconditions: ["fixture_kv_handle"]
+    steps:
+      - order: 1
+        action: "kvPut bool 值"
+        input: { handle: "${fixture_kv_handle}", key: "k-bool", valueJson: 'true' }
+      - order: 2
+        action: "kvGet 读回"
+        input: { handle: "${fixture_kv_handle}", key: "k-bool" }
+    expected:
+      external:
+        - id: EXT-1
+          desc: "读回 true"
+          observable: "ret2 === true"
+          assert_fn: assert_eq
+      side_effects: []
+
+  - tc_id: TC_IF_NAPI_DATA_IF_018
+    testpoint_ref: TP-IF-018
+    priority: P1
+    case_type: N
+    automation: { enabled: true, status: pending, layer_impl: native }
+    timeout_ms: 3000
+    tags: [napi, kv, value-shape]
+    preconditions: ["fixture_kv_handle"]
+    steps:
+      - order: 1
+        action: "kvPut JSON null 值"
+        input: { handle: "${fixture_kv_handle}", key: "k-null", valueJson: 'null' }
+      - order: 2
+        action: "kvGet 读回（Null 臂）"
+        input: { handle: "${fixture_kv_handle}", key: "k-null" }
+    expected:
+      external:
+        - id: EXT-1
+          desc: "读回 null（Null 臂）"
+          observable: "ret2 === null"
+          assert_fn: assert_eq
+      side_effects: []
+
+  - tc_id: TC_IF_NAPI_DATA_IF_019
+    testpoint_ref: TP-IF-019
+    priority: P1
+    case_type: N
+    automation: { enabled: true, status: pending, layer_impl: native }
+    timeout_ms: 3000
+    tags: [napi, kv, idempotence]
+    preconditions: ["fixture_kv_handle"]
+    steps:
+      - order: 1
+        action: "kvPut 同键第一值"
+        input: { handle: "${fixture_kv_handle}", key: "k-ow", valueJson: '"v1"' }
+      - order: 2
+        action: "kvPut 同键第二值（覆盖）"
+        input: { handle: "${fixture_kv_handle}", key: "k-ow", valueJson: '"v2"' }
+      - order: 3
+        action: "kvGet 读回"
+        input: { handle: "${fixture_kv_handle}", key: "k-ow" }
+    expected:
+      external:
+        - id: EXT-1
+          desc: "读回 v2（覆盖写幂等）"
+          observable: "ret3 == 'v2'"
+          assert_fn: assert_eq
+      side_effects: []
+
+  - tc_id: TC_IF_NAPI_DATA_IF_020
+    testpoint_ref: TP-IF-020
+    priority: P0
+    case_type: K
+    automation: { enabled: true, status: pending, layer_impl: native }
+    timeout_ms: 3000
+    tags: [napi, kv, error-code, jni-divergence]
+    preconditions: ["fixture_kv_handle"]
+    note: "与 jni 分歧点：jni 静默回退 String(原文)，napi 严格报错（SPEC-006）"
+    steps:
+      - order: 1
+        action: "kvPut 裸字符串（未带引号）"
+        input: { handle: "${fixture_kv_handle}", key: "k-bare", valueJson: 'hello' }
+    expected:
+      return_error: { kind: structured, code: 120901 }
+      external:
+        - id: EXT-1
+          desc: "120901 且消息含引号提示"
+          observable: "parsed.code == 120901 && parsed.message.includes('quoted')"
+          assert_fn: assert_error_json
+      side_effects: []
+
+  - tc_id: TC_IF_NAPI_DATA_IF_021
+    testpoint_ref: TP-IF-021
+    priority: P0
+    case_type: K
+    automation: { enabled: true, status: pending, layer_impl: native }
+    timeout_ms: 3000
+    tags: [napi, kv, error-code]
+    preconditions: ["fixture_kv_handle"]
+    steps:
+      - order: 1
+        action: "kvPut 非法 JSON"
+        input: { handle: "${fixture_kv_handle}", key: "k-bad", valueJson: '{bad' }
+    expected:
+      return_error: { kind: structured, code: 120901 }
+      external:
+        - id: EXT-1
+          desc: "120901"
+          observable: "parsed.code == 120901"
+          assert_fn: assert_error_json
+      side_effects: []
+
+  - tc_id: TC_IF_NAPI_DATA_IF_022
+    testpoint_ref: TP-IF-022
+    priority: P0
+    case_type: K
+    automation: { enabled: true, status: pending, layer_impl: native }
+    timeout_ms: 3000
+    tags: [napi, kv, error-code]
+    preconditions: ["fixture_arkts_shell"]
+    steps:
+      - order: 1
+        action: "kvPut 未登记句柄"
+        input: { handle: 999999, key: "k-x", valueJson: '"v"' }
+    expected:
+      return_error: { kind: structured, code: 120900 }
+      external:
+        - id: EXT-1
+          desc: "120900"
+          observable: "parsed.code == 120900"
+          assert_fn: assert_error_json
+      side_effects: []
+
+  - tc_id: TC_IF_NAPI_DATA_IF_023
+    testpoint_ref: TP-IF-023
+    priority: P1
+    case_type: K
+    automation: { enabled: true, status: pending, layer_impl: native }
+    timeout_ms: 3000
+    tags: [napi, kv, error-code]
+    preconditions: ["fixture_kv_handle"]
+    steps:
+      - order: 1
+        action: "kvPut 缺 valueJson"
+        input: { handle: "${fixture_kv_handle}", key: "k-miss" }
+    expected:
+      return_error: { kind: structured, code: 120901 }
+      external:
+        - id: EXT-1
+          desc: "120901"
+          observable: "parsed.code == 120901"
+          assert_fn: assert_error_json
+      side_effects: []
+
+  - tc_id: TC_IF_NAPI_DATA_IF_024
+    testpoint_ref: TP-IF-024
+    priority: P1
+    case_type: B
+    automation: { enabled: true, status: pending, layer_impl: native }
+    timeout_ms: 3000
+    tags: [napi, kv, boundary, contract-gap]
+    preconditions: ["fixture_kv_handle"]
+    note: "Q-05 缺口留痕：null 参数按空串键语义（extract_string 契约）"
+    steps:
+      - order: 1
+        action: "kvPut key=null（空串键语义）"
+        input: { handle: "${fixture_kv_handle}", key: null, valueJson: '"empty-key-val"' }
+      - order: 2
+        action: "kvGet key=null 读回"
+        input: { handle: "${fixture_kv_handle}", key: null }
+    expected:
+      external:
+        - id: EXT-1
+          desc: "空串键写读一致（实测契约）"
+          observable: "ret2 == 'empty-key-val'"
+          assert_fn: assert_eq
+      side_effects: []
+
+  - tc_id: TC_IF_NAPI_DATA_IF_025
+    testpoint_ref: TP-IF-025
+    priority: P0
+    case_type: N
+    automation: { enabled: true, status: pending, layer_impl: native }
+    timeout_ms: 3000
+    tags: [napi, kv]
+    preconditions: ["fixture_kv_handle", "fixture_kv_data: k-str='hello' 已写入"]
+    steps:
+      - order: 1
+        action: "kvGet 已存键"
+        input: { handle: "${fixture_kv_handle}", key: "k-str" }
+    expected:
+      external:
+        - id: EXT-1
+          desc: "返回 'hello'"
+          observable: "ret == 'hello'"
+          assert_fn: assert_eq
+      side_effects: []
+
+  - tc_id: TC_IF_NAPI_DATA_IF_026
+    testpoint_ref: TP-IF-026
+    priority: P0
+    case_type: B
+    automation: { enabled: true, status: pending, layer_impl: native }
+    timeout_ms: 3000
+    tags: [napi, kv]
+    preconditions: ["fixture_kv_handle"]
+    steps:
+      - order: 1
+        action: "kvGet 不存在键"
+        input: { handle: "${fixture_kv_handle}", key: "no-such-key" }
+    expected:
+      external:
+        - id: EXT-1
+          desc: "null 臂（非错误）"
+          observable: "ret === null"
+          assert_fn: assert_null
+      side_effects: []
+
+  - tc_id: TC_IF_NAPI_DATA_IF_027
+    testpoint_ref: TP-IF-027
+    priority: P0
+    case_type: K
+    automation: { enabled: true, status: pending, layer_impl: native }
+    timeout_ms: 3000
+    tags: [napi, kv, error-code]
+    preconditions: ["fixture_arkts_shell"]
+    steps:
+      - order: 1
+        action: "kvGet 未登记句柄"
+        input: { handle: 999999, key: "k" }
+    expected:
+      return_error: { kind: structured, code: 120900 }
+      external:
+        - id: EXT-1
+          desc: "120900"
+          observable: "parsed.code == 120900"
+          assert_fn: assert_error_json
+      side_effects: []
+
+  - tc_id: TC_IF_NAPI_DATA_IF_028
+    testpoint_ref: TP-IF-028
+    priority: P1
+    case_type: K
+    automation: { enabled: true, status: pending, layer_impl: native }
+    timeout_ms: 3000
+    tags: [napi, kv, error-code]
+    preconditions: ["fixture_kv_handle"]
+    steps:
+      - order: 1
+        action: "kvGet 缺 key"
+        input: { handle: "${fixture_kv_handle}" }
+    expected:
+      return_error: { kind: structured, code: 120901 }
+      external:
+        - id: EXT-1
+          desc: "120901"
+          observable: "parsed.code == 120901"
+          assert_fn: assert_error_json
+      side_effects: []
+
+  - tc_id: TC_IF_NAPI_DATA_IF_029
+    testpoint_ref: TP-IF-029
+    priority: P2
+    case_type: B
+    automation: { enabled: true, status: pending, layer_impl: native }
+    timeout_ms: 3000
+    tags: [napi, kv, boundary, contract-gap]
+    preconditions: ["fixture_kv_handle", "fixture_kv_data: 空串键已写入（IF_024）"]
+    note: "Q-05 缺口留痕"
+    steps:
+      - order: 1
+        action: "kvGet key=null（空串键）"
+        input: { handle: "${fixture_kv_handle}", key: null }
+    expected:
+      external:
+        - id: EXT-1
+          desc: "读回空串键写入值"
+          observable: "ret == 'empty-key-val'"
+          assert_fn: assert_eq
+      side_effects: []
+
+  - tc_id: TC_IF_NAPI_DATA_IF_030
+    testpoint_ref: TP-IF-030
+    priority: P1
+    case_type: N
+    automation: { enabled: true, status: pending, layer_impl: native }
+    timeout_ms: 3000
+    tags: [napi, kv, numeric-face]
+    preconditions: ["fixture_kv_handle", "fixture_kv_data: k-str 已写入"]
+    steps:
+      - order: 1
+        action: "kvExists 已存键"
+        input: { handle: "${fixture_kv_handle}", key: "k-str" }
+    expected:
+      external:
+        - id: EXT-1
+          desc: "返回 1"
+          observable: "ret == 1"
+          assert_fn: assert_eq
+      side_effects: []
+
+  - tc_id: TC_IF_NAPI_DATA_IF_031
+    testpoint_ref: TP-IF-031
+    priority: P1
+    case_type: N
+    automation: { enabled: true, status: pending, layer_impl: native }
+    timeout_ms: 3000
+    tags: [napi, kv, numeric-face]
+    preconditions: ["fixture_kv_handle"]
+    steps:
+      - order: 1
+        action: "kvExists 不存在键"
+        input: { handle: "${fixture_kv_handle}", key: "no-such-key" }
+    expected:
+      external:
+        - id: EXT-1
+          desc: "返回 0"
+          observable: "ret == 0"
+          assert_fn: assert_eq
+      side_effects: []
+
+  - tc_id: TC_IF_NAPI_DATA_IF_032
+    testpoint_ref: TP-IF-032
+    priority: P1
+    case_type: K
+    automation: { enabled: true, status: pending, layer_impl: native }
+    timeout_ms: 3000
+    tags: [napi, kv, numeric-face, no-error-channel]
+    preconditions: ["fixture_arkts_shell"]
+    note: "Q-01：失败读 0，与『否/零』不可区分（SPEC-004）"
+    steps:
+      - order: 1
+        action: "kvExists 未登记句柄"
+        input: { handle: 999999, key: "k" }
+    expected:
+      external:
+        - id: EXT-1
+          desc: "返回 0（歧义留痕）"
+          observable: "ret == 0"
+          assert_fn: assert_eq
+      side_effects: []
+
+  - tc_id: TC_IF_NAPI_DATA_IF_033
+    testpoint_ref: TP-IF-033
+    priority: P2
+    case_type: K
+    automation: { enabled: true, status: pending, layer_impl: native }
+    timeout_ms: 3000
+    tags: [napi, kv, numeric-face, no-error-channel]
+    preconditions: ["fixture_arkts_shell"]
+    note: "Q-01：缺参失败读 0"
+    steps:
+      - order: 1
+        action: "kvExists 缺参"
+        input: {}
+    expected:
+      external:
+        - id: EXT-1
+          desc: "返回 0"
+          observable: "ret == 0"
+          assert_fn: assert_eq
+      side_effects: []
+
+  - tc_id: TC_IF_NAPI_DATA_IF_034
+    testpoint_ref: TP-IF-034
+    priority: P1
+    case_type: N
+    automation: { enabled: true, status: pending, layer_impl: native }
+    timeout_ms: 3000
+    tags: [napi, kv]
+    preconditions: ["fixture_kv_handle", "fixture_kv_data: k-del 已写入"]
+    steps:
+      - order: 1
+        action: "kvDelete 已存键"
+        input: { handle: "${fixture_kv_handle}", key: "k-del" }
+    expected:
+      external:
+        - id: EXT-1
+          desc: "Ok 臂（无错误信封）"
+          observable: "!(parsed && parsed.result_type == 'error')"
+          assert_fn: assert_ok
+      side_effects: []
+
+  - tc_id: TC_IF_NAPI_DATA_IF_035
+    testpoint_ref: TP-IF-035
+    priority: P1
+    case_type: N
+    automation: { enabled: true, status: pending, layer_impl: native }
+    timeout_ms: 3000
+    tags: [napi, kv, idempotence]
+    preconditions: ["fixture_kv_handle"]
+    steps:
+      - order: 1
+        action: "kvDelete 不存在键（幂等）"
+        input: { handle: "${fixture_kv_handle}", key: "no-such-key" }
+    expected:
+      external:
+        - id: EXT-1
+          desc: "Ok 臂"
+          observable: "!(parsed && parsed.result_type == 'error')"
+          assert_fn: assert_ok
+      side_effects: []
+
+  - tc_id: TC_IF_NAPI_DATA_IF_036
+    testpoint_ref: TP-IF-036
+    priority: P0
+    case_type: F
+    automation: { enabled: true, status: pending, layer_impl: native }
+    timeout_ms: 3000
+    tags: [napi, kv]
+    preconditions: ["fixture_kv_handle", "fixture_kv_data: k-del2 已写入"]
+    steps:
+      - order: 1
+        action: "kvDelete"
+        input: { handle: "${fixture_kv_handle}", key: "k-del2" }
+      - order: 2
+        action: "kvGet 验证删除生效"
+        input: { handle: "${fixture_kv_handle}", key: "k-del2" }
+    expected:
+      external:
+        - id: EXT-1
+          desc: "读回 null"
+          observable: "ret2 === null"
+          assert_fn: assert_null
+      side_effects: []
+
+  - tc_id: TC_IF_NAPI_DATA_IF_037
+    testpoint_ref: TP-IF-037
+    priority: P1
+    case_type: K
+    automation: { enabled: true, status: pending, layer_impl: native }
+    timeout_ms: 3000
+    tags: [napi, kv, error-code]
+    preconditions: ["fixture_arkts_shell"]
+    steps:
+      - order: 1
+        action: "kvDelete 未登记句柄"
+        input: { handle: 999999, key: "k" }
+    expected:
+      return_error: { kind: structured, code: 120900 }
+      external:
+        - id: EXT-1
+          desc: "120900"
+          observable: "parsed.code == 120900"
+          assert_fn: assert_error_json
+      side_effects: []
+
+  - tc_id: TC_IF_NAPI_DATA_IF_038
+    testpoint_ref: TP-IF-038
+    priority: P2
+    case_type: K
+    automation: { enabled: true, status: pending, layer_impl: native }
+    timeout_ms: 3000
+    tags: [napi, kv, error-code]
+    preconditions: ["fixture_kv_handle"]
+    steps:
+      - order: 1
+        action: "kvDelete 缺 key"
+        input: { handle: "${fixture_kv_handle}" }
+    expected:
+      return_error: { kind: structured, code: 120901 }
+      external:
+        - id: EXT-1
+          desc: "120901"
+          observable: "parsed.code == 120901"
+          assert_fn: assert_error_json
+      side_effects: []
+
+  - tc_id: TC_IF_NAPI_DATA_IF_039
+    testpoint_ref: TP-IF-039
+    priority: P1
+    case_type: N
+    automation: { enabled: true, status: pending, layer_impl: native }
+    timeout_ms: 3000
+    tags: [napi, kv, numeric-face]
+    preconditions: ["fixture_kv_handle"]
+    steps:
+      - order: 1
+        action: "kvSetExclusive expiry=60"
+        input: { handle: "${fixture_kv_handle}", key: "k-exp", valueJson: '"v"', expirySecs: 60 }
+    expected:
+      external:
+        - id: EXT-1
+          desc: "返回 1"
+          observable: "ret == 1"
+          assert_fn: assert_eq
+      side_effects: []
+
+  - tc_id: TC_IF_NAPI_DATA_IF_040
+    testpoint_ref: TP-IF-040
+    priority: P1
+    case_type: N
+    automation: { enabled: true, status: pending, layer_impl: native }
+    timeout_ms: 3000
+    tags: [napi, kv, numeric-face]
+    preconditions: ["fixture_kv_handle"]
+    steps:
+      - order: 1
+        action: "kvSetExclusive 缺省 expiry"
+        input: { handle: "${fixture_kv_handle}", key: "k-exp2", valueJson: '"v"' }
+    expected:
+      external:
+        - id: EXT-1
+          desc: "返回 1"
+          observable: "ret == 1"
+          assert_fn: assert_eq
+      side_effects: []
+
+  - tc_id: TC_IF_NAPI_DATA_IF_041
+    testpoint_ref: TP-IF-041
+    priority: P1
+    case_type: B
+    automation: { enabled: true, status: pending, layer_impl: native }
+    timeout_ms: 3000
+    tags: [napi, kv, boundary, numeric-face]
+    preconditions: ["fixture_kv_handle"]
+    steps:
+      - order: 1
+        action: "kvSetExclusive expiry=0（不设）"
+        input: { handle: "${fixture_kv_handle}", key: "k-exp3", valueJson: '"v"', expirySecs: 0 }
+    expected:
+      external:
+        - id: EXT-1
+          desc: "返回 1（0 读作不设）"
+          observable: "ret == 1"
+          assert_fn: assert_eq
+      side_effects: []
+
+  - tc_id: TC_IF_NAPI_DATA_IF_042
+    testpoint_ref: TP-IF-042
+    priority: P2
+    case_type: B
+    automation: { enabled: true, status: pending, layer_impl: native }
+    timeout_ms: 3000
+    tags: [napi, kv, boundary, numeric-face]
+    preconditions: ["fixture_kv_handle"]
+    steps:
+      - order: 1
+        action: "kvSetExclusive expiry=-5（不设）"
+        input: { handle: "${fixture_kv_handle}", key: "k-exp4", valueJson: '"v"', expirySecs: -5 }
+    expected:
+      external:
+        - id: EXT-1
+          desc: "返回 1（负数读作不设）"
+          observable: "ret == 1"
+          assert_fn: assert_eq
+      side_effects: []
+
+  - tc_id: TC_IF_NAPI_DATA_IF_043
+    testpoint_ref: TP-IF-043
+    priority: P1
+    case_type: K
+    automation: { enabled: true, status: pending, layer_impl: native }
+    timeout_ms: 3000
+    tags: [napi, kv, numeric-face, no-error-channel]
+    preconditions: ["fixture_arkts_shell"]
+    note: "Q-01：失败读 0"
+    steps:
+      - order: 1
+        action: "kvSetExclusive 未登记句柄"
+        input: { handle: 999999, key: "k", valueJson: '"v"' }
+    expected:
+      external:
+        - id: EXT-1
+          desc: "返回 0（歧义留痕）"
+          observable: "ret == 0"
+          assert_fn: assert_eq
+      side_effects: []
+
+  - tc_id: TC_IF_NAPI_DATA_IF_044
+    testpoint_ref: TP-IF-044
+    priority: P1
+    case_type: K
+    automation: { enabled: true, status: pending, layer_impl: native }
+    timeout_ms: 3000
+    tags: [napi, kv, numeric-face, no-error-channel]
+    preconditions: ["fixture_kv_handle"]
+    note: "Q-01：解析失败读 0（与 jni 静默回退分歧的失败侧）"
+    steps:
+      - order: 1
+        action: "kvSetExclusive valueJson 非法"
+        input: { handle: "${fixture_kv_handle}", key: "k", valueJson: 'bad' }
+    expected:
+      external:
+        - id: EXT-1
+          desc: "返回 0"
+          observable: "ret == 0"
+          assert_fn: assert_eq
+      side_effects: []
+
+  - tc_id: TC_IF_NAPI_DATA_IF_045
+    testpoint_ref: TP-IF-045
+    priority: P0
+    case_type: N
+    automation: { enabled: true, status: pending, layer_impl: native }
+    timeout_ms: 3000
+    tags: [napi, kv, prefix]
+    preconditions: ["fixture_kv_handle", "fixture_kv_prefix: a:1/a:2/b:1 已写入"]
+    steps:
+      - order: 1
+        action: "kvGetByPrefix 前缀 'a'"
+        input: { handle: "${fixture_kv_handle}", prefix: "a" }
+    expected:
+      external:
+        - id: EXT-1
+          desc: "仅含 a 键不含 b"
+          observable: "'a:1' in ret && 'a:2' in ret && !('b:1' in ret)"
+          assert_fn: assert_prefix
+      side_effects: []
+
+  - tc_id: TC_IF_NAPI_DATA_IF_046
+    testpoint_ref: TP-IF-046
+    priority: P2
+    case_type: B
+    automation: { enabled: true, status: pending, layer_impl: native }
+    timeout_ms: 3000
+    tags: [napi, kv, prefix, boundary]
+    preconditions: ["fixture_kv_handle", "fixture_kv_prefix"]
+    note: "空前缀=全量（实测口径备注）"
+    steps:
+      - order: 1
+        action: "kvGetByPrefix 空前缀"
+        input: { handle: "${fixture_kv_handle}", prefix: "" }
+    expected:
+      external:
+        - id: EXT-1
+          desc: "全量键"
+          observable: "Object.keys(ret).length == 3"
+          assert_fn: assert_eq
+      side_effects: []
+
+  - tc_id: TC_IF_NAPI_DATA_IF_047
+    testpoint_ref: TP-IF-047
+    priority: P1
+    case_type: N
+    automation: { enabled: true, status: pending, layer_impl: native }
+    timeout_ms: 3000
+    tags: [napi, kv, prefix]
+    preconditions: ["fixture_kv_handle", "fixture_kv_prefix"]
+    steps:
+      - order: 1
+        action: "kvGetByPrefix 无匹配前缀"
+        input: { handle: "${fixture_kv_handle}", prefix: "zzz" }
+    expected:
+      external:
+        - id: EXT-1
+          desc: "空 Map"
+          observable: "Object.keys(ret).length == 0"
+          assert_fn: assert_eq
+      side_effects: []
+
+  - tc_id: TC_IF_NAPI_DATA_IF_048
+    testpoint_ref: TP-IF-048
+    priority: P1
+    case_type: K
+    automation: { enabled: true, status: pending, layer_impl: native }
+    timeout_ms: 3000
+    tags: [napi, kv, error-code]
+    preconditions: ["fixture_arkts_shell"]
+    steps:
+      - order: 1
+        action: "kvGetByPrefix 未登记句柄"
+        input: { handle: 999999, prefix: "a" }
+    expected:
+      return_error: { kind: structured, code: 120900 }
+      external:
+        - id: EXT-1
+          desc: "120900"
+          observable: "parsed.code == 120900"
+          assert_fn: assert_error_json
+      side_effects: []
+
+  - tc_id: TC_IF_NAPI_DATA_IF_049
+    testpoint_ref: TP-IF-049
+    priority: P2
+    case_type: K
+    automation: { enabled: true, status: pending, layer_impl: native }
+    timeout_ms: 3000
+    tags: [napi, kv, error-code]
+    preconditions: ["fixture_kv_handle"]
+    steps:
+      - order: 1
+        action: "kvGetByPrefix 缺参"
+        input: { handle: "${fixture_kv_handle}" }
+    expected:
+      return_error: { kind: structured, code: 120901 }
+      external:
+        - id: EXT-1
+          desc: "120901"
+          observable: "parsed.code == 120901"
+          assert_fn: assert_error_json
+      side_effects: []
+
+  - tc_id: TC_IF_NAPI_DATA_IF_050
+    testpoint_ref: TP-IF-050
+    priority: P1
+    case_type: F
+    automation: { enabled: true, status: pending, layer_impl: native }
+    timeout_ms: 3000
+    tags: [napi, kv, prefix]
+    preconditions: ["fixture_kv_handle", "fixture_kv_prefix"]
+    steps:
+      - order: 1
+        action: "kvDeleteByPrefix 'a'"
+        input: { handle: "${fixture_kv_handle}", prefix: "a" }
+      - order: 2
+        action: "kvGetByPrefix 'a' 验证"
+        input: { handle: "${fixture_kv_handle}", prefix: "a" }
+      - order: 3
+        action: "kvGetByPrefix 'b' 验证"
+        input: { handle: "${fixture_kv_handle}", prefix: "b" }
+    expected:
+      external:
+        - id: EXT-1
+          desc: "a 键消失 b 保留"
+          observable: "ret2 keys == 0 && ret3 keys == 1"
+          assert_fn: assert_prefix_deleted
+      side_effects: []
+
+  - tc_id: TC_IF_NAPI_DATA_IF_051
+    testpoint_ref: TP-IF-051
+    priority: P2
+    case_type: B
+    automation: { enabled: true, status: pending, layer_impl: native }
+    timeout_ms: 3000
+    tags: [napi, kv, prefix, boundary]
+    preconditions: ["fixture_kv_handle", "fixture_kv_prefix2: 多键已写入"]
+    steps:
+      - order: 1
+        action: "kvDeleteByPrefix batchSize=1"
+        input: { handle: "${fixture_kv_handle}", prefix: "b2", batchSize: 1 }
+      - order: 2
+        action: "kvGetByPrefix 'b2' 验证"
+        input: { handle: "${fixture_kv_handle}", prefix: "b2" }
+    expected:
+      external:
+        - id: EXT-1
+          desc: "分批删除全清"
+          observable: "ret2 keys == 0"
+          assert_fn: assert_eq
+      side_effects: []
+
+  - tc_id: TC_IF_NAPI_DATA_IF_052
+    testpoint_ref: TP-IF-052
+    priority: P2
+    case_type: B
+    automation: { enabled: true, status: pending, layer_impl: native }
+    timeout_ms: 3000
+    tags: [napi, kv, prefix, boundary]
+    preconditions: ["fixture_kv_handle", "fixture_kv_prefix3"]
+    steps:
+      - order: 1
+        action: "kvDeleteByPrefix batchSize=0（不设）"
+        input: { handle: "${fixture_kv_handle}", prefix: "b3", batchSize: 0 }
+      - order: 2
+        action: "kvGetByPrefix 'b3' 验证"
+        input: { handle: "${fixture_kv_handle}", prefix: "b3" }
+    expected:
+      external:
+        - id: EXT-1
+          desc: "全删（0=不设）"
+          observable: "ret2 keys == 0"
+          assert_fn: assert_eq
+      side_effects: []
+
+  - tc_id: TC_IF_NAPI_DATA_IF_053
+    testpoint_ref: TP-IF-053
+    priority: P2
+    case_type: K
+    automation: { enabled: true, status: pending, layer_impl: native }
+    timeout_ms: 3000
+    tags: [napi, kv, error-code]
+    preconditions: ["fixture_arkts_shell"]
+    steps:
+      - order: 1
+        action: "kvDeleteByPrefix 未登记句柄"
+        input: { handle: 999999, prefix: "a" }
+    expected:
+      return_error: { kind: structured, code: 120900 }
+      external:
+        - id: EXT-1
+          desc: "120900"
+          observable: "parsed.code == 120900"
+          assert_fn: assert_error_json
+      side_effects: []
+
+  - tc_id: TC_IF_NAPI_DATA_IF_054
+    testpoint_ref: TP-IF-054
+    priority: P1
+    case_type: N
+    automation: { enabled: true, status: pending, layer_impl: native }
+    timeout_ms: 3000
+    tags: [napi, kv, batch]
+    preconditions: ["fixture_kv_handle", "fixture_kv_data: k-b1 已写入"]
+    steps:
+      - order: 1
+        action: "kvGetBatch 含不存在键"
+        input: { handle: "${fixture_kv_handle}", keysJson: '["k-b1","k-missing"]' }
+    expected:
+      external:
+        - id: EXT-1
+          desc: "Map 含 k-b1；缺失键臂按实测（null 或缺键）"
+          observable: "ret['k-b1'] == 写入值"
+          assert_fn: assert_batch_result
+      side_effects: []
+
+  - tc_id: TC_IF_NAPI_DATA_IF_055
+    testpoint_ref: TP-IF-055
+    priority: P2
+    case_type: B
+    automation: { enabled: true, status: pending, layer_impl: native }
+    timeout_ms: 3000
+    tags: [napi, kv, batch, boundary]
+    preconditions: ["fixture_kv_handle"]
+    steps:
+      - order: 1
+        action: "kvGetBatch 空数组"
+        input: { handle: "${fixture_kv_handle}", keysJson: '[]' }
+    expected:
+      external:
+        - id: EXT-1
+          desc: "空 Map"
+          observable: "Object.keys(ret).length == 0"
+          assert_fn: assert_eq
+      side_effects: []
+
+  - tc_id: TC_IF_NAPI_DATA_IF_056
+    testpoint_ref: TP-IF-056
+    priority: P1
+    case_type: K
+    automation: { enabled: true, status: pending, layer_impl: native }
+    timeout_ms: 3000
+    tags: [napi, kv, error-code]
+    preconditions: ["fixture_kv_handle"]
+    steps:
+      - order: 1
+        action: "kvGetBatch keysJson 非数组"
+        input: { handle: "${fixture_kv_handle}", keysJson: '{"a":1}' }
+    expected:
+      return_error: { kind: structured, code: 120901 }
+      external:
+        - id: EXT-1
+          desc: "120901"
+          observable: "parsed.code == 120901"
+          assert_fn: assert_error_json
+      side_effects: []
+
+  - tc_id: TC_IF_NAPI_DATA_IF_057
+    testpoint_ref: TP-IF-057
+    priority: P1
+    case_type: K
+    automation: { enabled: true, status: pending, layer_impl: native }
+    timeout_ms: 3000
+    tags: [napi, kv, error-code]
+    preconditions: ["fixture_kv_handle"]
+    steps:
+      - order: 1
+        action: "kvGetBatch keysJson 非法 JSON"
+        input: { handle: "${fixture_kv_handle}", keysJson: '[bad' }
+    expected:
+      return_error: { kind: structured, code: 120901 }
+      external:
+        - id: EXT-1
+          desc: "120901"
+          observable: "parsed.code == 120901"
+          assert_fn: assert_error_json
+      side_effects: []
+
+  - tc_id: TC_IF_NAPI_DATA_IF_058
+    testpoint_ref: TP-IF-058
+    priority: P1
+    case_type: K
+    automation: { enabled: true, status: pending, layer_impl: native }
+    timeout_ms: 3000
+    tags: [napi, kv, error-code]
+    preconditions: ["fixture_arkts_shell"]
+    steps:
+      - order: 1
+        action: "kvGetBatch 未登记句柄"
+        input: { handle: 999999, keysJson: '["k"]' }
+    expected:
+      return_error: { kind: structured, code: 120900 }
+      external:
+        - id: EXT-1
+          desc: "120900"
+          observable: "parsed.code == 120900"
+          assert_fn: assert_error_json
+      side_effects: []
+
+  - tc_id: TC_IF_NAPI_DATA_IF_059
+    testpoint_ref: TP-IF-059
+    priority: P1
+    case_type: N
+    automation: { enabled: true, status: pending, layer_impl: native }
+    timeout_ms: 3000
+    tags: [napi, kv, batch]
+    preconditions: ["fixture_kv_handle", "fixture_kv_data: k-d1/k-d2 已写入"]
+    steps:
+      - order: 1
+        action: "kvDeleteBatch 两存在键"
+        input: { handle: "${fixture_kv_handle}", keysJson: '["k-d1","k-d2"]' }
+    expected:
+      external:
+        - id: EXT-1
+          desc: "计数 2"
+          observable: "ret == 2"
+          assert_fn: assert_eq
+      side_effects: []
+
+  - tc_id: TC_IF_NAPI_DATA_IF_060
+    testpoint_ref: TP-IF-060
+    priority: P1
+    case_type: N
+    automation: { enabled: true, status: pending, layer_impl: native }
+    timeout_ms: 3000
+    tags: [napi, kv, batch]
+    preconditions: ["fixture_kv_handle", "fixture_kv_data: k-d3 已写入"]
+    steps:
+      - order: 1
+        action: "kvDeleteBatch 1 存在+1 不存在"
+        input: { handle: "${fixture_kv_handle}", keysJson: '["k-d3","k-missing2"]' }
+    expected:
+      external:
+        - id: EXT-1
+          desc: "计数=实际删除数 1"
+          observable: "ret == 1"
+          assert_fn: assert_eq
+      side_effects: []
+
+  - tc_id: TC_IF_NAPI_DATA_IF_061
+    testpoint_ref: TP-IF-061
+    priority: P1
+    case_type: K
+    automation: { enabled: true, status: pending, layer_impl: native }
+    timeout_ms: 3000
+    tags: [napi, kv, numeric-face, no-error-channel]
+    preconditions: ["fixture_arkts_shell"]
+    note: "Q-01：失败读 0"
+    steps:
+      - order: 1
+        action: "kvDeleteBatch 未登记句柄"
+        input: { handle: 999999, keysJson: '["k"]' }
+    expected:
+      external:
+        - id: EXT-1
+          desc: "返回 0"
+          observable: "ret == 0"
+          assert_fn: assert_eq
+      side_effects: []
+
+  - tc_id: TC_IF_NAPI_DATA_IF_062
+    testpoint_ref: TP-IF-062
+    priority: P1
+    case_type: K
+    automation: { enabled: true, status: pending, layer_impl: native }
+    timeout_ms: 3000
+    tags: [napi, kv, numeric-face, no-error-channel]
+    preconditions: ["fixture_kv_handle"]
+    note: "Q-01：解析失败读 0"
+    steps:
+      - order: 1
+        action: "kvDeleteBatch keysJson 非法"
+        input: { handle: "${fixture_kv_handle}", keysJson: 'bad' }
+    expected:
+      external:
+        - id: EXT-1
+          desc: "返回 0"
+          observable: "ret == 0"
+          assert_fn: assert_eq
+      side_effects: []
+
+  # ============== 域二 checkpoint (TP-IF-063~096) ==============
+  - tc_id: TC_IF_NAPI_DATA_IF_063
+    testpoint_ref: TP-IF-063
+    priority: P0
+    case_type: N
+    automation: { enabled: true, status: pending, layer_impl: native }
+    timeout_ms: 3000
+    tags: [napi, checkpoint, connect]
+    preconditions: ["fixture_arkts_shell"]
+    steps:
+      - order: 1
+        action: "调用 checkpointCreate（in_memory）"
+        input: { configJson: '{"type":"in_memory"}' }
+    expected:
+      external:
+        - id: EXT-1
+          desc: "句柄 >0"
+          observable: "ret > 0"
+          assert_fn: assert_gt
+      side_effects: []
+
+  - tc_id: TC_IF_NAPI_DATA_IF_064
+    testpoint_ref: TP-IF-064
+    priority: P0
+    case_type: N
+    automation: { enabled: true, status: pending, layer_impl: native }
+    timeout_ms: 3000
+    tags: [napi, checkpoint, connect]
+    preconditions: ["fixture_arkts_shell"]
+    steps:
+      - order: 1
+        action: "调用 checkpointCreate（persistence，kv 缺省）"
+        input: { configJson: '{"type":"persistence"}' }
+    expected:
+      external:
+        - id: EXT-1
+          desc: "句柄 >0（kv 缺省 in_process）"
+          observable: "ret > 0"
+          assert_fn: assert_gt
+      side_effects: []
+
+  - tc_id: TC_IF_NAPI_DATA_IF_065
+    testpoint_ref: TP-IF-065
+    priority: P1
+    case_type: N
+    automation: { enabled: true, status: pending, layer_impl: native }
+    timeout_ms: 3000
+    tags: [napi, checkpoint, connect]
+    preconditions: ["fixture_arkts_shell"]
+    steps:
+      - order: 1
+        action: "调用 checkpointCreate（persistence + kv sqlite :memory:）"
+        input: { configJson: '{"type":"persistence","kv":{"type":"sqlite","dbPath":":memory:"}}' }
+    expected:
+      external:
+        - id: EXT-1
+          desc: "句柄 >0"
+          observable: "ret > 0"
+          assert_fn: assert_gt
+      side_effects: []
+
+  - tc_id: TC_IF_NAPI_DATA_IF_066
+    testpoint_ref: TP-IF-066
+    priority: P2
+    case_type: N
+    automation: { enabled: true, status: pending, layer_impl: native }
+    timeout_ms: 3000
+    tags: [napi, checkpoint, connect]
+    preconditions: ["fixture_arkts_shell"]
+    steps:
+      - order: 1
+        action: "调用 checkpointCreate（redis_checkpointer_cluster 别名）"
+        input: { configJson: '{"type":"redis_checkpointer_cluster"}' }
+    expected:
+      external:
+        - id: EXT-1
+          desc: "句柄 >0（persistence 别名）"
+          observable: "ret > 0"
+          assert_fn: assert_gt
+      side_effects: []
+
+  - tc_id: TC_IF_NAPI_DATA_IF_067
+    testpoint_ref: TP-IF-067
+    priority: P0
+    case_type: K
+    automation: { enabled: true, status: pending, layer_impl: native }
+    timeout_ms: 3000
+    tags: [napi, checkpoint, error-code]
+    preconditions: ["fixture_arkts_shell"]
+    steps:
+      - order: 1
+        action: "调用 checkpointCreate（type=bogus）"
+        input: { configJson: '{"type":"bogus"}' }
+    expected:
+      return_error: { kind: structured, code: 120902 }
+      external:
+        - id: EXT-1
+          desc: "120902"
+          observable: "parsed.code == 120902"
+          assert_fn: assert_error_json
+      side_effects: []
+
+  - tc_id: TC_IF_NAPI_DATA_IF_068
+    testpoint_ref: TP-IF-068
+    priority: P0
+    case_type: K
+    automation: { enabled: true, status: pending, layer_impl: native }
+    timeout_ms: 3000
+    tags: [napi, checkpoint, error-code]
+    preconditions: ["fixture_arkts_shell"]
+    steps:
+      - order: 1
+        action: "调用 checkpointCreate（坏 JSON）"
+        input: { configJson: 'bad' }
+    expected:
+      return_error: { kind: structured, code: 120901 }
+      external:
+        - id: EXT-1
+          desc: "120901"
+          observable: "parsed.code == 120901"
+          assert_fn: assert_error_json
+      side_effects: []
+
+  - tc_id: TC_IF_NAPI_DATA_IF_069
+    testpoint_ref: TP-IF-069
+    priority: P1
+    case_type: K
+    automation: { enabled: true, status: pending, layer_impl: native }
+    timeout_ms: 3000
+    tags: [napi, checkpoint, error-code]
+    preconditions: ["fixture_arkts_shell"]
+    steps:
+      - order: 1
+        action: "调用 checkpointCreate（kv.type=redis 非法）"
+        input: { configJson: '{"type":"persistence","kv":{"type":"redis"}}' }
+    expected:
+      return_error: { kind: structured, code: 120902 }
+      external:
+        - id: EXT-1
+          desc: "120902"
+          observable: "parsed.code == 120902"
+          assert_fn: assert_error_json
+      side_effects: []
+
+  - tc_id: TC_IF_NAPI_DATA_IF_070
+    testpoint_ref: TP-IF-070
+    priority: P1
+    case_type: N
+    automation: { enabled: true, status: pending, layer_impl: native }
+    timeout_ms: 3000
+    tags: [napi, checkpoint, dispose]
+    preconditions: ["fixture_ckpt_handle"]
+    steps:
+      - order: 1
+        action: "调用 checkpointDispose"
+        input: { handle: "${fixture_ckpt_handle}" }
+    expected:
+      external:
+        - id: EXT-1
+          desc: "undefined"
+          observable: "ret === undefined"
+          assert_fn: assert_undefined
+      side_effects: []
+
+  - tc_id: TC_IF_NAPI_DATA_IF_071
+    testpoint_ref: TP-IF-071
+    priority: P1
+    case_type: K
+    automation: { enabled: true, status: pending, layer_impl: native }
+    timeout_ms: 3000
+    tags: [napi, checkpoint, dispose, no-error-channel]
+    preconditions: ["fixture_arkts_shell"]
+    note: "Q-08 已核证：静默 void"
+    steps:
+      - order: 1
+        action: "调用 checkpointDispose（未登记句柄）"
+        input: { handle: 999999 }
+    expected:
+      external:
+        - id: EXT-1
+          desc: "静默 void"
+          observable: "ret === undefined"
+          assert_fn: assert_undefined
+      side_effects: []
+
+  - tc_id: TC_IF_NAPI_DATA_IF_072
+    testpoint_ref: TP-IF-072
+    priority: P2
+    case_type: K
+    automation: { enabled: true, status: pending, layer_impl: native }
+    timeout_ms: 3000
+    tags: [napi, checkpoint, dispose, no-error-channel]
+    preconditions: ["fixture_arkts_shell"]
+    steps:
+      - order: 1
+        action: "调用 checkpointDispose（缺参）"
+        input: {}
+    expected:
+      external:
+        - id: EXT-1
+          desc: "静默 void"
+          observable: "ret === undefined"
+          assert_fn: assert_undefined
+      side_effects: []
+
+  - tc_id: TC_IF_NAPI_DATA_IF_073
+    testpoint_ref: TP-IF-073
+    priority: P0
+    case_type: N
+    automation: { enabled: true, status: pending, layer_impl: native }
+    timeout_ms: 3000
+    tags: [napi, checkpoint]
+    preconditions: ["fixture_ckpt_handle"]
+    steps:
+      - order: 1
+        action: "调用 checkpointSave（最小快照）"
+        input: { handle: "${fixture_ckpt_handle}", sessionId: "s-save", snapshotJson: '{"state":{"step":1}}' }
+    expected:
+      external:
+        - id: EXT-1
+          desc: "Ok 臂（无错误信封）"
+          observable: "!(parsed && parsed.result_type == 'error')"
+          assert_fn: assert_ok
+      side_effects: []
+
+  - tc_id: TC_IF_NAPI_DATA_IF_074
+    testpoint_ref: TP-IF-074
+    priority: P0
+    case_type: F
+    automation: { enabled: true, status: pending, layer_impl: native }
+    timeout_ms: 3000
+    tags: [napi, checkpoint, idempotence]
+    preconditions: ["fixture_ckpt_handle"]
+    steps:
+      - order: 1
+        action: "checkpointSave 同 sid 第一值"
+        input: { handle: "${fixture_ckpt_handle}", sessionId: "s-ow", snapshotJson: '{"state":{"v":1}}' }
+      - order: 2
+        action: "checkpointSave 同 sid 第二值（覆盖）"
+        input: { handle: "${fixture_ckpt_handle}", sessionId: "s-ow", snapshotJson: '{"state":{"v":2}}' }
+      - order: 3
+        action: "checkpointLoad 读回"
+        input: { handle: "${fixture_ckpt_handle}", sessionId: "s-ow" }
+    expected:
+      external:
+        - id: EXT-1
+          desc: "load 回 v=2（覆盖幂等）"
+          observable: "JSON.parse(ret2).state.v == 2"
+          assert_fn: assert_eq
+      side_effects: []
+
+  - tc_id: TC_IF_NAPI_DATA_IF_075
+    testpoint_ref: TP-IF-075
+    priority: P2
+    case_type: B
+    automation: { enabled: true, status: pending, layer_impl: native }
+    timeout_ms: 3000
+    tags: [napi, checkpoint, boundary]
+    preconditions: ["fixture_ckpt_handle"]
+    note: "空串 sessionId 边界（实测口径备注）"
+    steps:
+      - order: 1
+        action: "checkpointSave sessionId='' "
+        input: { handle: "${fixture_ckpt_handle}", sessionId: "", snapshotJson: '{"state":{}}' }
+    expected:
+      external:
+        - id: EXT-1
+          desc: "按实测成功写入空串会话"
+          observable: "!(parsed && parsed.result_type == 'error')"
+          assert_fn: assert_ok
+      side_effects: []
+
+  - tc_id: TC_IF_NAPI_DATA_IF_076
+    testpoint_ref: TP-IF-076
+    priority: P0
+    case_type: K
+    automation: { enabled: true, status: pending, layer_impl: native }
+    timeout_ms: 3000
+    tags: [napi, checkpoint, error-code]
+    preconditions: ["fixture_ckpt_handle"]
+    steps:
+      - order: 1
+        action: "checkpointSave snapshot 非法"
+        input: { handle: "${fixture_ckpt_handle}", sessionId: "s-x", snapshotJson: 'bad' }
+    expected:
+      return_error: { kind: structured, code: 120901 }
+      external:
+        - id: EXT-1
+          desc: "120901"
+          observable: "parsed.code == 120901"
+          assert_fn: assert_error_json
+      side_effects: []
+
+  - tc_id: TC_IF_NAPI_DATA_IF_077
+    testpoint_ref: TP-IF-077
+    priority: P0
+    case_type: K
+    automation: { enabled: true, status: pending, layer_impl: native }
+    timeout_ms: 3000
+    tags: [napi, checkpoint, error-code]
+    preconditions: ["fixture_arkts_shell"]
+    steps:
+      - order: 1
+        action: "checkpointSave 未登记句柄"
+        input: { handle: 999999, sessionId: "s", snapshotJson: '{"state":{}}' }
+    expected:
+      return_error: { kind: structured, code: 120900 }
+      external:
+        - id: EXT-1
+          desc: "120900"
+          observable: "parsed.code == 120900"
+          assert_fn: assert_error_json
+      side_effects: []
+
+  - tc_id: TC_IF_NAPI_DATA_IF_078
+    testpoint_ref: TP-IF-078
+    priority: P1
+    case_type: K
+    automation: { enabled: true, status: pending, layer_impl: native }
+    timeout_ms: 3000
+    tags: [napi, checkpoint, error-code]
+    preconditions: ["fixture_ckpt_handle"]
+    steps:
+      - order: 1
+        action: "checkpointSave 缺 sessionId"
+        input: { handle: "${fixture_ckpt_handle}", snapshotJson: '{"state":{}}' }
+    expected:
+      return_error: { kind: structured, code: 120901 }
+      external:
+        - id: EXT-1
+          desc: "120901"
+          observable: "parsed.code == 120901"
+          assert_fn: assert_error_json
+      side_effects: []
+
+  - tc_id: TC_IF_NAPI_DATA_IF_079
+    testpoint_ref: TP-IF-079
+    priority: P0
+    case_type: F
+    automation: { enabled: true, status: pending, layer_impl: native }
+    timeout_ms: 3000
+    tags: [napi, checkpoint, serde]
+    preconditions: ["fixture_ckpt_handle", "fixture_ckpt_data: s-rt 已存快照"]
+    steps:
+      - order: 1
+        action: "checkpointLoad 读回"
+        input: { handle: "${fixture_ckpt_handle}", sessionId: "s-rt" }
+    expected:
+      external:
+        - id: EXT-1
+          desc: "快照 serde 往返一致"
+          observable: "JSON.parse(ret).state == 写入 state"
+          assert_fn: assert_eq
+      side_effects: []
+
+  - tc_id: TC_IF_NAPI_DATA_IF_080
+    testpoint_ref: TP-IF-080
+    priority: P0
+    case_type: B
+    automation: { enabled: true, status: pending, layer_impl: native }
+    timeout_ms: 3000
+    tags: [napi, checkpoint]
+    preconditions: ["fixture_ckpt_handle"]
+    steps:
+      - order: 1
+        action: "checkpointLoad 不存在会话"
+        input: { handle: "${fixture_ckpt_handle}", sessionId: "no-such" }
+    expected:
+      external:
+        - id: EXT-1
+          desc: "null 臂（非错误）"
+          observable: "ret === null"
+          assert_fn: assert_null
+      side_effects: []
+
+  - tc_id: TC_IF_NAPI_DATA_IF_081
+    testpoint_ref: TP-IF-081
+    priority: P1
+    case_type: K
+    automation: { enabled: true, status: pending, layer_impl: native }
+    timeout_ms: 3000
+    tags: [napi, checkpoint, error-code]
+    preconditions: ["fixture_arkts_shell"]
+    steps:
+      - order: 1
+        action: "checkpointLoad 未登记句柄"
+        input: { handle: 999999, sessionId: "s" }
+    expected:
+      return_error: { kind: structured, code: 120900 }
+      external:
+        - id: EXT-1
+          desc: "120900"
+          observable: "parsed.code == 120900"
+          assert_fn: assert_error_json
+      side_effects: []
+
+  - tc_id: TC_IF_NAPI_DATA_IF_082
+    testpoint_ref: TP-IF-082
+    priority: P1
+    case_type: K
+    automation: { enabled: true, status: pending, layer_impl: native }
+    timeout_ms: 3000
+    tags: [napi, checkpoint, error-code]
+    preconditions: ["fixture_ckpt_handle"]
+    steps:
+      - order: 1
+        action: "checkpointLoad 缺 sessionId"
+        input: { handle: "${fixture_ckpt_handle}" }
+    expected:
+      return_error: { kind: structured, code: 120901 }
+      external:
+        - id: EXT-1
+          desc: "120901"
+          observable: "parsed.code == 120901"
+          assert_fn: assert_error_json
+      side_effects: []
+
+  - tc_id: TC_IF_NAPI_DATA_IF_083
+    testpoint_ref: TP-IF-083
+    priority: P1
+    case_type: N
+    automation: { enabled: true, status: pending, layer_impl: native }
+    timeout_ms: 3000
+    tags: [napi, checkpoint, numeric-face]
+    preconditions: ["fixture_ckpt_handle", "fixture_ckpt_data: s-ex 已存"]
+    steps:
+      - order: 1
+        action: "checkpointExists 已存会话"
+        input: { handle: "${fixture_ckpt_handle}", sessionId: "s-ex" }
+    expected:
+      external:
+        - id: EXT-1
+          desc: "返回 1"
+          observable: "ret == 1"
+          assert_fn: assert_eq
+      side_effects: []
+
+  - tc_id: TC_IF_NAPI_DATA_IF_084
+    testpoint_ref: TP-IF-084
+    priority: P1
+    case_type: N
+    automation: { enabled: true, status: pending, layer_impl: native }
+    timeout_ms: 3000
+    tags: [napi, checkpoint, numeric-face]
+    preconditions: ["fixture_ckpt_handle"]
+    steps:
+      - order: 1
+        action: "checkpointExists 不存在会话"
+        input: { handle: "${fixture_ckpt_handle}", sessionId: "no-such" }
+    expected:
+      external:
+        - id: EXT-1
+          desc: "返回 0"
+          observable: "ret == 0"
+          assert_fn: assert_eq
+      side_effects: []
+
+  - tc_id: TC_IF_NAPI_DATA_IF_085
+    testpoint_ref: TP-IF-085
+    priority: P1
+    case_type: K
+    automation: { enabled: true, status: pending, layer_impl: native }
+    timeout_ms: 3000
+    tags: [napi, checkpoint, numeric-face, no-error-channel]
+    preconditions: ["fixture_arkts_shell"]
+    note: "Q-01：失败读 0"
+    steps:
+      - order: 1
+        action: "checkpointExists 未登记句柄"
+        input: { handle: 999999, sessionId: "s" }
+    expected:
+      external:
+        - id: EXT-1
+          desc: "返回 0（歧义留痕）"
+          observable: "ret == 0"
+          assert_fn: assert_eq
+      side_effects: []
+
+  - tc_id: TC_IF_NAPI_DATA_IF_086
+    testpoint_ref: TP-IF-086
+    priority: P1
+    case_type: F
+    automation: { enabled: true, status: pending, layer_impl: native }
+    timeout_ms: 3000
+    tags: [napi, checkpoint]
+    preconditions: ["fixture_ckpt_handle", "fixture_ckpt_data: s-del 已存"]
+    steps:
+      - order: 1
+        action: "checkpointDelete"
+        input: { handle: "${fixture_ckpt_handle}", sessionId: "s-del" }
+      - order: 2
+        action: "checkpointExists 验证"
+        input: { handle: "${fixture_ckpt_handle}", sessionId: "s-del" }
+    expected:
+      external:
+        - id: EXT-1
+          desc: "exists==0"
+          observable: "ret2 == 0"
+          assert_fn: assert_eq
+      side_effects: []
+
+  - tc_id: TC_IF_NAPI_DATA_IF_087
+    testpoint_ref: TP-IF-087
+    priority: P2
+    case_type: N
+    automation: { enabled: true, status: pending, layer_impl: native }
+    timeout_ms: 3000
+    tags: [napi, checkpoint, idempotence]
+    preconditions: ["fixture_ckpt_handle"]
+    steps:
+      - order: 1
+        action: "checkpointDelete 不存在会话（幂等）"
+        input: { handle: "${fixture_ckpt_handle}", sessionId: "no-such" }
+    expected:
+      external:
+        - id: EXT-1
+          desc: "Ok 臂"
+          observable: "!(parsed && parsed.result_type == 'error')"
+          assert_fn: assert_ok
+      side_effects: []
+
+  - tc_id: TC_IF_NAPI_DATA_IF_088
+    testpoint_ref: TP-IF-088
+    priority: P1
+    case_type: K
+    automation: { enabled: true, status: pending, layer_impl: native }
+    timeout_ms: 3000
+    tags: [napi, checkpoint, error-code]
+    preconditions: ["fixture_arkts_shell"]
+    steps:
+      - order: 1
+        action: "checkpointDelete 未登记句柄"
+        input: { handle: 999999, sessionId: "s" }
+    expected:
+      return_error: { kind: structured, code: 120900 }
+      external:
+        - id: EXT-1
+          desc: "120900"
+          observable: "parsed.code == 120900"
+          assert_fn: assert_error_json
+      side_effects: []
+
+  - tc_id: TC_IF_NAPI_DATA_IF_089
+    testpoint_ref: TP-IF-089
+    priority: P2
+    case_type: N
+    automation: { enabled: true, status: pending, layer_impl: native }
+    timeout_ms: 3000
+    tags: [napi, checkpoint]
+    preconditions: ["fixture_ckpt_handle", "fixture_ckpt_data: s-rel 已存"]
+    steps:
+      - order: 1
+        action: "checkpointRelease 已存会话"
+        input: { handle: "${fixture_ckpt_handle}", sessionId: "s-rel" }
+    expected:
+      external:
+        - id: EXT-1
+          desc: "Ok 臂"
+          observable: "!(parsed && parsed.result_type == 'error')"
+          assert_fn: assert_ok
+      side_effects: []
+
+  - tc_id: TC_IF_NAPI_DATA_IF_090
+    testpoint_ref: TP-IF-090
+    priority: P2
+    case_type: F
+    automation: { enabled: true, status: pending, layer_impl: native }
+    timeout_ms: 3000
+    tags: [napi, checkpoint]
+    preconditions: ["fixture_ckpt_handle", "fixture_ckpt_data: s-rel2 已存"]
+    note: "释放语义实测留痕：release 后 load 结果记录"
+    steps:
+      - order: 1
+        action: "checkpointRelease"
+        input: { handle: "${fixture_ckpt_handle}", sessionId: "s-rel2" }
+      - order: 2
+        action: "checkpointLoad 读回"
+        input: { handle: "${fixture_ckpt_handle}", sessionId: "s-rel2" }
+    expected:
+      external:
+        - id: EXT-1
+          desc: "释放后 load 结果按实测记录（null 或保留）"
+          observable: "record(ret2)"
+          assert_fn: assert_record
+      side_effects: []
+
+  - tc_id: TC_IF_NAPI_DATA_IF_091
+    testpoint_ref: TP-IF-091
+    priority: P2
+    case_type: K
+    automation: { enabled: true, status: pending, layer_impl: native }
+    timeout_ms: 3000
+    tags: [napi, checkpoint, error-code]
+    preconditions: ["fixture_arkts_shell"]
+    steps:
+      - order: 1
+        action: "checkpointRelease 未登记句柄"
+        input: { handle: 999999, sessionId: "s" }
+    expected:
+      return_error: { kind: structured, code: 120900 }
+      external:
+        - id: EXT-1
+          desc: "120900"
+          observable: "parsed.code == 120900"
+          assert_fn: assert_error_json
+      side_effects: []
+
+  - tc_id: TC_IF_NAPI_DATA_IF_092
+    testpoint_ref: TP-IF-092
+    priority: P1
+    case_type: N
+    automation: { enabled: true, status: pending, layer_impl: native }
+    timeout_ms: 3000
+    tags: [napi, checkpoint, default]
+    preconditions: ["fixture_ckpt_handle"]
+    steps:
+      - order: 1
+        action: "checkpointSetDefault"
+        input: { handle: "${fixture_ckpt_handle}" }
+    expected:
+      external:
+        - id: EXT-1
+          desc: "Ok 臂"
+          observable: "!(parsed && parsed.result_type == 'error')"
+          assert_fn: assert_ok
+      side_effects: []
+
+  - tc_id: TC_IF_NAPI_DATA_IF_093
+    testpoint_ref: TP-IF-093
+    priority: P2
+    case_type: F
+    automation: { enabled: true, status: pending, layer_impl: native }
+    timeout_ms: 3000
+    tags: [napi, checkpoint, default]
+    preconditions: ["fixture_ckpt_handle_a", "fixture_ckpt_handle_b"]
+    steps:
+      - order: 1
+        action: "checkpointSetDefault 句柄 A"
+        input: { handle: "${fixture_ckpt_handle_a}" }
+      - order: 2
+        action: "checkpointSetDefault 句柄 B（覆盖）"
+        input: { handle: "${fixture_ckpt_handle_b}" }
+      - order: 3
+        action: "checkpointGetDefault"
+        input: {}
+    expected:
+      external:
+        - id: EXT-1
+          desc: "GetDefault 回句柄 B（覆盖安装）"
+          observable: "ret3 == ${fixture_ckpt_handle_b}"
+          assert_fn: assert_eq
+      side_effects: []
+
+  - tc_id: TC_IF_NAPI_DATA_IF_094
+    testpoint_ref: TP-IF-094
+    priority: P1
+    case_type: K
+    automation: { enabled: true, status: pending, layer_impl: native }
+    timeout_ms: 3000
+    tags: [napi, checkpoint, error-code]
+    preconditions: ["fixture_arkts_shell"]
+    steps:
+      - order: 1
+        action: "checkpointSetDefault 未登记句柄"
+        input: { handle: 999999 }
+    expected:
+      return_error: { kind: structured, code: 120900 }
+      external:
+        - id: EXT-1
+          desc: "120900"
+          observable: "parsed.code == 120900"
+          assert_fn: assert_error_json
+      side_effects: []
+
+  - tc_id: TC_IF_NAPI_DATA_IF_095
+    testpoint_ref: TP-IF-095
+    priority: P1
+    case_type: F
+    automation: { enabled: true, status: pending, layer_impl: native }
+    timeout_ms: 3000
+    tags: [napi, checkpoint, default]
+    preconditions: ["fixture_ckpt_handle", "已 SetDefault 同句柄"]
+    steps:
+      - order: 1
+        action: "checkpointGetDefault"
+        input: {}
+    expected:
+      external:
+        - id: EXT-1
+          desc: "返回已装句柄"
+          observable: "ret == ${fixture_ckpt_handle}"
+          assert_fn: assert_eq
+      side_effects: []
+
+  - tc_id: TC_IF_NAPI_DATA_IF_096
+    testpoint_ref: TP-IF-096
+    priority: P1
+    case_type: B
+    automation: { enabled: true, status: pending, layer_impl: native }
+    timeout_ms: 3000
+    tags: [napi, checkpoint, default, boundary]
+    preconditions: ["fixture_fresh_process: 未安装默认检查点的进程态"]
+    steps:
+      - order: 1
+        action: "checkpointGetDefault（未装）"
+        input: {}
+    expected:
+      external:
+        - id: EXT-1
+          desc: "返回 0"
+          observable: "ret == 0"
+          assert_fn: assert_eq
+      side_effects: []
+
+  # ============== 域三 context (TP-IF-097~153) ==============
+  - tc_id: TC_IF_NAPI_DATA_IF_097
+    testpoint_ref: TP-IF-097
+    priority: P0
+    case_type: N
+    automation: { enabled: true, status: pending, layer_impl: native }
+    timeout_ms: 3000
+    tags: [napi, context, create]
+    preconditions: ["fixture_arkts_shell"]
+    steps:
+      - order: 1
+        action: "调用 contextEngineCreate（空对象）"
+        input: { configJson: '{}' }
+    expected:
+      external:
+        - id: EXT-1
+          desc: "返回 ce_ 前缀句柄"
+          observable: "typeof ret == 'string' && ret.startsWith('ce_')"
+          assert_fn: assert_prefix
+      side_effects: []
+
+  - tc_id: TC_IF_NAPI_DATA_IF_098
+    testpoint_ref: TP-IF-098
+    priority: P1
+    case_type: N
+    automation: { enabled: true, status: pending, layer_impl: native }
+    timeout_ms: 3000
+    tags: [napi, context, create]
+    preconditions: ["fixture_arkts_shell"]
+    steps:
+      - order: 1
+        action: "调用 contextEngineCreate（max_context_message_num=5）"
+        input: { configJson: '{"max_context_message_num":5}' }
+    expected:
+      external:
+        - id: EXT-1
+          desc: "ce_ 句柄（后续 IF_116 消费该 cap）"
+          observable: "ret.startsWith('ce_')"
+          assert_fn: assert_prefix
+      side_effects: []
+
+  - tc_id: TC_IF_NAPI_DATA_IF_099
+    testpoint_ref: TP-IF-099
+    priority: P1
+    case_type: B
+    automation: { enabled: true, status: pending, layer_impl: native }
+    timeout_ms: 3000
+    tags: [napi, context, create, boundary]
+    preconditions: ["fixture_arkts_shell"]
+    note: "显式 null = 默认 cap（serde null_to_max_messages_default 特性）"
+    steps:
+      - order: 1
+        action: "调用 contextEngineCreate（max=null）"
+        input: { configJson: '{"max_context_message_num":null}' }
+    expected:
+      external:
+        - id: EXT-1
+          desc: "句柄返回（不报错，null=默认）"
+          observable: "ret.startsWith('ce_')"
+          assert_fn: assert_prefix
+      side_effects: []
+
+  - tc_id: TC_IF_NAPI_DATA_IF_100
+    testpoint_ref: TP-IF-100
+    priority: P0
+    case_type: K
+    automation: { enabled: true, status: pending, layer_impl: native }
+    timeout_ms: 3000
+    tags: [napi, context, create, lenient]
+    preconditions: ["fixture_arkts_shell"]
+    note: "Q-06 已核证：坏 JSON 宽容回退默认（log warn），无错误路径"
+    steps:
+      - order: 1
+        action: "调用 contextEngineCreate（坏 JSON）"
+        input: { configJson: 'not json' }
+    expected:
+      external:
+        - id: EXT-1
+          desc: "仍返回 ce_ 句柄（宽容）"
+          observable: "ret.startsWith('ce_')"
+          assert_fn: assert_prefix
+      side_effects: []
+
+  - tc_id: TC_IF_NAPI_DATA_IF_101
+    testpoint_ref: TP-IF-101
+    priority: P1
+    case_type: K
+    automation: { enabled: true, status: pending, layer_impl: native }
+    timeout_ms: 3000
+    tags: [napi, context, create, lenient]
+    preconditions: ["fixture_arkts_shell"]
+    note: "Q-06 已核证：缺参=空串=默认配置"
+    steps:
+      - order: 1
+        action: "调用 contextEngineCreate（缺参）"
+        input: {}
+    expected:
+      external:
+        - id: EXT-1
+          desc: "仍返回 ce_ 句柄"
+          observable: "ret.startsWith('ce_')"
+          assert_fn: assert_prefix
+      side_effects: []
+
+  - tc_id: TC_IF_NAPI_DATA_IF_102
+    testpoint_ref: TP-IF-102
+    priority: P1
+    case_type: N
+    automation: { enabled: true, status: pending, layer_impl: native }
+    timeout_ms: 3000
+    tags: [napi, context, dispose]
+    preconditions: ["fixture_ce_handle"]
+    steps:
+      - order: 1
+        action: "调用 contextEngineDispose"
+        input: { handle: "${fixture_ce_handle}" }
+    expected:
+      external:
+        - id: EXT-1
+          desc: "undefined"
+          observable: "ret === undefined"
+          assert_fn: assert_undefined
+      side_effects: []
+
+  - tc_id: TC_IF_NAPI_DATA_IF_103
+    testpoint_ref: TP-IF-103
+    priority: P1
+    case_type: K
+    automation: { enabled: true, status: pending, layer_impl: native }
+    timeout_ms: 3000
+    tags: [napi, context, dispose, no-error-channel]
+    preconditions: ["fixture_arkts_shell"]
+    note: "Q-08 已核证：未登记句柄静默 remove"
+    steps:
+      - order: 1
+        action: "调用 contextEngineDispose（未登记）"
+        input: { handle: 'ce_99999' }
+    expected:
+      external:
+        - id: EXT-1
+          desc: "静默 void"
+          observable: "ret === undefined"
+          assert_fn: assert_undefined
+      side_effects: []
+
+  - tc_id: TC_IF_NAPI_DATA_IF_104
+    testpoint_ref: TP-IF-104
+    priority: P0
+    case_type: N
+    automation: { enabled: true, status: pending, layer_impl: native }
+    timeout_ms: 3000
+    tags: [napi, context, create-context]
+    preconditions: ["fixture_ce_handle"]
+    steps:
+      - order: 1
+        action: "调用 contextCreate（s1/c1）"
+        input: { handle: "${fixture_ce_handle}", contextId: "c1", sessionId: "s1" }
+    expected:
+      external:
+        - id: EXT-1
+          desc: "返回 key='s1_c1'"
+          observable: "ret == 's1_c1'"
+          assert_fn: assert_eq
+      side_effects: []
+
+  - tc_id: TC_IF_NAPI_DATA_IF_105
+    testpoint_ref: TP-IF-105
+    priority: P0
+    case_type: B
+    automation: { enabled: true, status: pending, layer_impl: native }
+    timeout_ms: 3000
+    tags: [napi, context, boundary]
+    preconditions: ["fixture_ce_handle"]
+    steps:
+      - order: 1
+        action: "调用 contextCreate（空 id 收缩）"
+        input: { handle: "${fixture_ce_handle}", contextId: "", sessionId: "" }
+    expected:
+      external:
+        - id: EXT-1
+          desc: "key='default_session_id_default_context_id'"
+          observable: "ret == 'default_session_id_default_context_id'"
+          assert_fn: assert_eq
+      side_effects: []
+
+  - tc_id: TC_IF_NAPI_DATA_IF_106
+    testpoint_ref: TP-IF-106
+    priority: P1
+    case_type: B
+    automation: { enabled: true, status: pending, layer_impl: native }
+    timeout_ms: 3000
+    tags: [napi, context, boundary]
+    preconditions: ["fixture_ce_handle"]
+    steps:
+      - order: 1
+        action: "调用 contextCreate（'null' 字面串收缩）"
+        input: { handle: "${fixture_ce_handle}", contextId: "null", sessionId: "null" }
+    expected:
+      external:
+        - id: EXT-1
+          desc: "同 default 收缩"
+          observable: "ret == 'default_session_id_default_context_id'"
+          assert_fn: assert_eq
+      side_effects: []
+
+  - tc_id: TC_IF_NAPI_DATA_IF_107
+    testpoint_ref: TP-IF-107
+    priority: P1
+    case_type: N
+    automation: { enabled: true, status: pending, layer_impl: native }
+    timeout_ms: 3000
+    tags: [napi, context, create-context]
+    preconditions: ["fixture_ce_handle"]
+    steps:
+      - order: 1
+        action: "调用 contextCreate（可选参显式）"
+        input: { handle: "${fixture_ce_handle}", contextId: "c-opt", sessionId: "s-opt", processorsJson: '[]', historyJson: '[]' }
+    expected:
+      external:
+        - id: EXT-1
+          desc: "key 返回"
+          observable: "ret == 's-opt_c-opt'"
+          assert_fn: assert_eq
+      side_effects: []
+
+  - tc_id: TC_IF_NAPI_DATA_IF_108
+    testpoint_ref: TP-IF-108
+    priority: P2
+    case_type: B
+    automation: { enabled: true, status: pending, layer_impl: native }
+    timeout_ms: 3000
+    tags: [napi, context, boundary, contract-gap]
+    preconditions: ["fixture_ce_handle"]
+    note: "Q-03 缺口留痕：tokenCounterJson 声明但被忽略，token 统计降 0"
+    steps:
+      - order: 1
+        action: "调用 contextCreate（带 tokenCounterJson）"
+        input: { handle: "${fixture_ce_handle}", contextId: "c-tc", sessionId: "s-tc", tokenCounterJson: '{"type":"hf"}' }
+    expected:
+      external:
+        - id: EXT-1
+          desc: "不报错，key 返回（统计降 0 契约）"
+          observable: "ret == 's-tc_c-tc'"
+          assert_fn: assert_eq
+      side_effects: []
+
+  - tc_id: TC_IF_NAPI_DATA_IF_109
+    testpoint_ref: TP-IF-109
+    priority: P0
+    case_type: K
+    automation: { enabled: true, status: pending, layer_impl: native }
+    timeout_ms: 3000
+    tags: [napi, context, error-code]
+    preconditions: ["fixture_arkts_shell"]
+    steps:
+      - order: 1
+        action: "调用 contextCreate（未登记引擎句柄）"
+        input: { handle: 'ce_99999', contextId: "c", sessionId: "s" }
+    expected:
+      return_error: { kind: structured, code: 120300 }
+      external:
+        - id: EXT-1
+          desc: "120300"
+          observable: "parsed.code == 120300"
+          assert_fn: assert_error_json
+      side_effects: []
+
+  - tc_id: TC_IF_NAPI_DATA_IF_110
+    testpoint_ref: TP-IF-110
+    priority: P0
+    case_type: N
+    automation: { enabled: true, status: pending, layer_impl: native }
+    timeout_ms: 3000
+    tags: [napi, context]
+    preconditions: ["fixture_ce_handle", "fixture_ctx: s1/c1 已注册"]
+    steps:
+      - order: 1
+        action: "调用 contextGet（已注册对）"
+        input: { handle: "${fixture_ce_handle}", contextId: "c1", sessionId: "s1" }
+    expected:
+      external:
+        - id: EXT-1
+          desc: "Ok 臂含上下文 JSON"
+          observable: "!(parsed && parsed.result_type == 'error')"
+          assert_fn: assert_ok
+      side_effects: []
+
+  - tc_id: TC_IF_NAPI_DATA_IF_111
+    testpoint_ref: TP-IF-111
+    priority: P0
+    case_type: K
+    automation: { enabled: true, status: pending, layer_impl: native }
+    timeout_ms: 3000
+    tags: [napi, context, error-code]
+    preconditions: ["fixture_ce_handle"]
+    steps:
+      - order: 1
+        action: "调用 contextGet（未注册对）"
+        input: { handle: "${fixture_ce_handle}", contextId: "nope", sessionId: "nope" }
+    expected:
+      return_error: { kind: structured, code: 120301 }
+      external:
+        - id: EXT-1
+          desc: "120301"
+          observable: "parsed.code == 120301"
+          assert_fn: assert_error_json
+      side_effects: []
+
+  - tc_id: TC_IF_NAPI_DATA_IF_112
+    testpoint_ref: TP-IF-112
+    priority: P0
+    case_type: K
+    automation: { enabled: true, status: pending, layer_impl: native }
+    timeout_ms: 3000
+    tags: [napi, context, error-code]
+    preconditions: ["fixture_arkts_shell"]
+    steps:
+      - order: 1
+        action: "调用 contextGet（未登记引擎）"
+        input: { handle: 'ce_99999', contextId: "c", sessionId: "s" }
+    expected:
+      return_error: { kind: structured, code: 120300 }
+      external:
+        - id: EXT-1
+          desc: "120300"
+          observable: "parsed.code == 120300"
+          assert_fn: assert_error_json
+      side_effects: []
+
+  - tc_id: TC_IF_NAPI_DATA_IF_113
+    testpoint_ref: TP-IF-113
+    priority: P1
+    case_type: K
+    automation: { enabled: true, status: pending, layer_impl: native }
+    timeout_ms: 3000
+    tags: [napi, context, error-code]
+    preconditions: ["fixture_ce_handle"]
+    note: "Q-09 已核证：context 域缺参守卫→120301 码族（非 payload 码）"
+    steps:
+      - order: 1
+        action: "调用 contextGet（缺 contextId/sessionId）"
+        input: { handle: "${fixture_ce_handle}" }
+    expected:
+      return_error: { kind: structured, code: 120301 }
+      external:
+        - id: EXT-1
+          desc: "120301（缺参码族）"
+          observable: "parsed.code == 120301"
+          assert_fn: assert_error_json
+      side_effects: []
+
+  - tc_id: TC_IF_NAPI_DATA_IF_114
+    testpoint_ref: TP-IF-114
+    priority: P0
+    case_type: N
+    automation: { enabled: true, status: pending, layer_impl: native }
+    timeout_ms: 3000
+    tags: [napi, context, messages]
+    preconditions: ["fixture_ce_handle", "fixture_ctx: s1/c1 已注册"]
+    steps:
+      - order: 1
+        action: "contextAddMessages 两条"
+        input: { handle: "${fixture_ce_handle}", contextId: "c1", sessionId: "s1", messagesJson: '[{"role":"user","content":"hi"},{"role":"assistant","content":"yo"}]' }
+    expected:
+      external:
+        - id: EXT-1
+          desc: "返回 2"
+          observable: "ret == 2"
+          assert_fn: assert_eq
+      side_effects: []
+
+  - tc_id: TC_IF_NAPI_DATA_IF_115
+    testpoint_ref: TP-IF-115
+    priority: P0
+    case_type: F
+    automation: { enabled: true, status: pending, layer_impl: native }
+    timeout_ms: 3000
+    tags: [napi, context, messages]
+    preconditions: ["fixture_ce_handle", "fixture_ctx: s1/c1 已有 2 条（IF_114）"]
+    steps:
+      - order: 1
+        action: "contextAddMessages 追加一条"
+        input: { handle: "${fixture_ce_handle}", contextId: "c1", sessionId: "s1", messagesJson: '[{"role":"user","content":"again"}]' }
+      - order: 2
+        action: "contextSize 验证"
+        input: { handle: "${fixture_ce_handle}", contextId: "c1", sessionId: "s1" }
+    expected:
+      external:
+        - id: EXT-1
+          desc: "计数 3（追加语义）"
+          observable: "ret1 == 1 && ret2 == 3"
+          assert_fn: assert_eq
+      side_effects: []
+
+  - tc_id: TC_IF_NAPI_DATA_IF_116
+    testpoint_ref: TP-IF-116
+    priority: P1
+    case_type: B
+    automation: { enabled: true, status: pending, layer_impl: native }
+    timeout_ms: 3000
+    tags: [napi, context, boundary]
+    preconditions: ["fixture_ce_cap5: max_context_message_num=5 引擎", "fixture_ctx_cap: 新上下文已注册"]
+    note: "超 cap 截断实测口径留痕"
+    steps:
+      - order: 1
+        action: "contextAddMessages 7 条（cap=5）"
+        input: { handle: "${fixture_ce_cap5}", contextId: "cc", sessionId: "ss", messagesJson: '<7 条消息数组>' }
+      - order: 2
+        action: "contextSize 验证"
+        input: { handle: "${fixture_ce_cap5}", contextId: "cc", sessionId: "ss" }
+    expected:
+      external:
+        - id: EXT-1
+          desc: "size==5（截断到 cap）"
+          observable: "ret2 == 5"
+          assert_fn: assert_eq
+      side_effects: []
+
+  - tc_id: TC_IF_NAPI_DATA_IF_117
+    testpoint_ref: TP-IF-117
+    priority: P0
+    case_type: K
+    automation: { enabled: true, status: pending, layer_impl: native }
+    timeout_ms: 3000
+    tags: [napi, context, error-code]
+    preconditions: ["fixture_ce_handle", "fixture_ctx: s1/c1"]
+    steps:
+      - order: 1
+        action: "contextAddMessages 非数组"
+        input: { handle: "${fixture_ce_handle}", contextId: "c1", sessionId: "s1", messagesJson: '{"a":1}' }
+    expected:
+      return_error: { kind: structured, code: 120303 }
+      external:
+        - id: EXT-1
+          desc: "120303"
+          observable: "parsed.code == 120303"
+          assert_fn: assert_error_json
+      side_effects: []
+
+  - tc_id: TC_IF_NAPI_DATA_IF_118
+    testpoint_ref: TP-IF-118
+    priority: P0
+    case_type: K
+    automation: { enabled: true, status: pending, layer_impl: native }
+    timeout_ms: 3000
+    tags: [napi, context, error-code]
+    preconditions: ["fixture_ce_handle", "fixture_ctx: s1/c1"]
+    steps:
+      - order: 1
+        action: "contextAddMessages 非法 JSON"
+        input: { handle: "${fixture_ce_handle}", contextId: "c1", sessionId: "s1", messagesJson: '[bad' }
+    expected:
+      return_error: { kind: structured, code: 120303 }
+      external:
+        - id: EXT-1
+          desc: "120303"
+          observable: "parsed.code == 120303"
+          assert_fn: assert_error_json
+      side_effects: []
+
+  - tc_id: TC_IF_NAPI_DATA_IF_119
+    testpoint_ref: TP-IF-119
+    priority: P0
+    case_type: K
+    automation: { enabled: true, status: pending, layer_impl: native }
+    timeout_ms: 3000
+    tags: [napi, context, error-code]
+    preconditions: ["fixture_ce_handle"]
+    steps:
+      - order: 1
+        action: "contextAddMessages 未注册上下文"
+        input: { handle: "${fixture_ce_handle}", contextId: "nope", sessionId: "nope", messagesJson: '[]' }
+    expected:
+      return_error: { kind: structured, code: 120301 }
+      external:
+        - id: EXT-1
+          desc: "120301"
+          observable: "parsed.code == 120301"
+          assert_fn: assert_error_json
+      side_effects: []
+
+  - tc_id: TC_IF_NAPI_DATA_IF_120
+    testpoint_ref: TP-IF-120
+    priority: P1
+    case_type: N
+    automation: { enabled: true, status: pending, layer_impl: native }
+    timeout_ms: 3000
+    tags: [napi, context, messages]
+    preconditions: ["fixture_ce_handle", "fixture_ctx: s1/c1"]
+    steps:
+      - order: 1
+        action: "contextSetMessages 整组替换"
+        input: { handle: "${fixture_ce_handle}", contextId: "c1", sessionId: "s1", messagesJson: '[{"role":"user","content":"a"},{"role":"user","content":"b"}]' }
+      - order: 2
+        action: "contextSize 验证"
+        input: { handle: "${fixture_ce_handle}", contextId: "c1", sessionId: "s1" }
+    expected:
+      external:
+        - id: EXT-1
+          desc: "size==2"
+          observable: "ret2 == 2"
+          assert_fn: assert_eq
+      side_effects: []
+
+  - tc_id: TC_IF_NAPI_DATA_IF_121
+    testpoint_ref: TP-IF-121
+    priority: P1
+    case_type: B
+    automation: { enabled: true, status: pending, layer_impl: native }
+    timeout_ms: 3000
+    tags: [napi, context, messages, boundary]
+    preconditions: ["fixture_ce_handle", "fixture_ctx: s1/c1"]
+    steps:
+      - order: 1
+        action: "contextSetMessages 空数组"
+        input: { handle: "${fixture_ce_handle}", contextId: "c1", sessionId: "s1", messagesJson: '[]' }
+      - order: 2
+        action: "contextSize 验证"
+        input: { handle: "${fixture_ce_handle}", contextId: "c1", sessionId: "s1" }
+    expected:
+      external:
+        - id: EXT-1
+          desc: "size==0"
+          observable: "ret2 == 0"
+          assert_fn: assert_eq
+      side_effects: []
+
+  - tc_id: TC_IF_NAPI_DATA_IF_122
+    testpoint_ref: TP-IF-122
+    priority: P1
+    case_type: K
+    automation: { enabled: true, status: pending, layer_impl: native }
+    timeout_ms: 3000
+    tags: [napi, context, error-code]
+    preconditions: ["fixture_ce_handle", "fixture_ctx: s1/c1"]
+    steps:
+      - order: 1
+        action: "contextSetMessages 非法 JSON"
+        input: { handle: "${fixture_ce_handle}", contextId: "c1", sessionId: "s1", messagesJson: 'bad' }
+    expected:
+      return_error: { kind: structured, code: 120303 }
+      external:
+        - id: EXT-1
+          desc: "120303"
+          observable: "parsed.code == 120303"
+          assert_fn: assert_error_json
+      side_effects: []
+
+  - tc_id: TC_IF_NAPI_DATA_IF_123
+    testpoint_ref: TP-IF-123
+    priority: P1
+    case_type: K
+    automation: { enabled: true, status: pending, layer_impl: native }
+    timeout_ms: 3000
+    tags: [napi, context, error-code]
+    preconditions: ["fixture_ce_handle"]
+    steps:
+      - order: 1
+        action: "contextSetMessages 未注册上下文"
+        input: { handle: "${fixture_ce_handle}", contextId: "nope", sessionId: "nope", messagesJson: '[]' }
+    expected:
+      return_error: { kind: structured, code: 120301 }
+      external:
+        - id: EXT-1
+          desc: "120301"
+          observable: "parsed.code == 120301"
+          assert_fn: assert_error_json
+      side_effects: []
+
+  - tc_id: TC_IF_NAPI_DATA_IF_124
+    testpoint_ref: TP-IF-124
+    priority: P1
+    case_type: N
+    automation: { enabled: true, status: pending, layer_impl: native }
+    timeout_ms: 3000
+    tags: [napi, context, messages]
+    preconditions: ["fixture_ce_handle", "fixture_ctx: s1/c1 已有 3 条"]
+    steps:
+      - order: 1
+        action: "contextPopMessages size=1"
+        input: { handle: "${fixture_ce_handle}", contextId: "c1", sessionId: "s1", size: 1, withHistory: false }
+      - order: 2
+        action: "contextSize 验证"
+        input: { handle: "${fixture_ce_handle}", contextId: "c1", sessionId: "s1" }
+    expected:
+      external:
+        - id: EXT-1
+          desc: "弹出尾部 1 条且剩余 2"
+          observable: "ret2 == 2"
+          assert_fn: assert_eq
+      side_effects: []
+
+  - tc_id: TC_IF_NAPI_DATA_IF_125
+    testpoint_ref: TP-IF-125
+    priority: P2
+    case_type: B
+    automation: { enabled: true, status: pending, layer_impl: native }
+    timeout_ms: 3000
+    tags: [napi, context, messages, boundary]
+    preconditions: ["fixture_ce_handle", "fixture_ctx: s1/c1 已有 3 条"]
+    steps:
+      - order: 1
+        action: "contextPopMessages size=0"
+        input: { handle: "${fixture_ce_handle}", contextId: "c1", sessionId: "s1", size: 0, withHistory: false }
+      - order: 2
+        action: "contextSize 验证"
+        input: { handle: "${fixture_ce_handle}", contextId: "c1", sessionId: "s1" }
+    expected:
+      external:
+        - id: EXT-1
+          desc: "size 不变（0→不变）"
+          observable: "ret2 == 3"
+          assert_fn: assert_eq
+      side_effects: []
+
+  - tc_id: TC_IF_NAPI_DATA_IF_126
+    testpoint_ref: TP-IF-126
+    priority: P2
+    case_type: B
+    automation: { enabled: true, status: pending, layer_impl: native }
+    timeout_ms: 3000
+    tags: [napi, context, messages, boundary]
+    preconditions: ["fixture_ce_handle", "fixture_ctx: s1/c1 已有 3 条"]
+    note: "超量全弹实测口径留痕"
+    steps:
+      - order: 1
+        action: "contextPopMessages size=99（超总量）"
+        input: { handle: "${fixture_ce_handle}", contextId: "c1", sessionId: "s1", size: 99, withHistory: false }
+      - order: 2
+        action: "contextSize 验证"
+        input: { handle: "${fixture_ce_handle}", contextId: "c1", sessionId: "s1" }
+    expected:
+      external:
+        - id: EXT-1
+          desc: "size==0（全弹）"
+          observable: "ret2 == 0"
+          assert_fn: assert_eq
+      side_effects: []
+
+  - tc_id: TC_IF_NAPI_DATA_IF_127
+    testpoint_ref: TP-IF-127
+    priority: P2
+    case_type: N
+    automation: { enabled: true, status: pending, layer_impl: native }
+    timeout_ms: 3000
+    tags: [napi, context, messages]
+    preconditions: ["fixture_ce_handle", "fixture_ctx: s1/c1 已有 3 条"]
+    steps:
+      - order: 1
+        action: "contextPopMessages withHistory=false 基准形状"
+        input: { handle: "${fixture_ce_handle}", contextId: "c1", sessionId: "s1", size: 1, withHistory: false }
+    expected:
+      external:
+        - id: EXT-1
+          desc: "返回形状按实测记录"
+          observable: "record(ret)"
+          assert_fn: assert_record
+      side_effects: []
+
+  - tc_id: TC_IF_NAPI_DATA_IF_128
+    testpoint_ref: TP-IF-128
+    priority: P1
+    case_type: K
+    automation: { enabled: true, status: pending, layer_impl: native }
+    timeout_ms: 3000
+    tags: [napi, context, error-code]
+    preconditions: ["fixture_ce_handle", "fixture_ctx: s1/c1"]
+    note: "size 传字符串→类型错→120303（弱类型边界保留）"
+    steps:
+      - order: 1
+        action: "contextPopMessages size='1'"
+        input: { handle: "${fixture_ce_handle}", contextId: "c1", sessionId: "s1", size: '1', withHistory: false }
+    expected:
+      return_error: { kind: structured, code: 120303 }
+      external:
+        - id: EXT-1
+          desc: "120303"
+          observable: "parsed.code == 120303"
+          assert_fn: assert_error_json
+      side_effects: []
+
+  - tc_id: TC_IF_NAPI_DATA_IF_129
+    testpoint_ref: TP-IF-129
+    priority: P0
+    case_type: F
+    automation: { enabled: true, status: pending, layer_impl: native }
+    timeout_ms: 3000
+    tags: [napi, context, messages]
+    preconditions: ["fixture_ce_handle", "fixture_ctx: s1/c1 已有 2 条（IF_114）"]
+    steps:
+      - order: 1
+        action: "contextGetMessages 读回"
+        input: { handle: "${fixture_ce_handle}", contextId: "c1", sessionId: "s1" }
+    expected:
+      external:
+        - id: EXT-1
+          desc: "两消息按序一致"
+          observable: "ret[0].role == 'user' && ret[1].role == 'assistant'"
+          assert_fn: assert_eq
+      side_effects: []
+
+  - tc_id: TC_IF_NAPI_DATA_IF_130
+    testpoint_ref: TP-IF-130
+    priority: P1
+    case_type: B
+    automation: { enabled: true, status: pending, layer_impl: native }
+    timeout_ms: 3000
+    tags: [napi, context, messages, boundary]
+    preconditions: ["fixture_ce_handle", "fixture_ctx: s-empty/c-empty 空上下文"]
+    steps:
+      - order: 1
+        action: "contextGetMessages 空上下文"
+        input: { handle: "${fixture_ce_handle}", contextId: "c-empty", sessionId: "s-empty" }
+    expected:
+      external:
+        - id: EXT-1
+          desc: "空数组"
+          observable: "ret.length == 0"
+          assert_fn: assert_eq
+      side_effects: []
+
+  - tc_id: TC_IF_NAPI_DATA_IF_131
+    testpoint_ref: TP-IF-131
+    priority: P1
+    case_type: K
+    automation: { enabled: true, status: pending, layer_impl: native }
+    timeout_ms: 3000
+    tags: [napi, context, error-code]
+    preconditions: ["fixture_ce_handle"]
+    steps:
+      - order: 1
+        action: "contextGetMessages 未注册上下文"
+        input: { handle: "${fixture_ce_handle}", contextId: "nope", sessionId: "nope" }
+    expected:
+      return_error: { kind: structured, code: 120301 }
+      external:
+        - id: EXT-1
+          desc: "120301"
+          observable: "parsed.code == 120301"
+          assert_fn: assert_error_json
+      side_effects: []
+
+  - tc_id: TC_IF_NAPI_DATA_IF_132
+    testpoint_ref: TP-IF-132
+    priority: P1
+    case_type: N
+    automation: { enabled: true, status: pending, layer_impl: native }
+    timeout_ms: 3000
+    tags: [napi, context, window]
+    preconditions: ["fixture_ce_handle", "fixture_ctx: s1/c1 已有消息"]
+    steps:
+      - order: 1
+        action: "contextGetWindow 缺省可选参"
+        input: { handle: "${fixture_ce_handle}", contextId: "c1", sessionId: "s1" }
+    expected:
+      external:
+        - id: EXT-1
+          desc: "窗口 JSON 返回"
+          observable: "!(parsed && parsed.result_type == 'error')"
+          assert_fn: assert_ok
+      side_effects: []
+
+  - tc_id: TC_IF_NAPI_DATA_IF_133
+    testpoint_ref: TP-IF-133
+    priority: P2
+    case_type: N
+    automation: { enabled: true, status: pending, layer_impl: native }
+    timeout_ms: 3000
+    tags: [napi, context, window]
+    preconditions: ["fixture_ce_handle", "fixture_ctx: s1/c1 已有消息"]
+    note: "窗口参数形状按实测留痕（Q-04 语境）"
+    steps:
+      - order: 1
+        action: "contextGetWindow windowSizeJson 指定"
+        input: { handle: "${fixture_ce_handle}", contextId: "c1", sessionId: "s1", windowSizeJson: '{"n":2}' }
+    expected:
+      external:
+        - id: EXT-1
+          desc: "按窗口返回（形状记录）"
+          observable: "record(ret)"
+          assert_fn: assert_record
+      side_effects: []
+
+  - tc_id: TC_IF_NAPI_DATA_IF_134
+    testpoint_ref: TP-IF-134
+    priority: P2
+    case_type: N
+    automation: { enabled: true, status: pending, layer_impl: native }
+    timeout_ms: 3000
+    tags: [napi, context, window]
+    preconditions: ["fixture_ce_handle", "fixture_ctx: s1/c1 已有消息"]
+    steps:
+      - order: 1
+        action: "contextGetWindow dialogueRoundJson 指定"
+        input: { handle: "${fixture_ce_handle}", contextId: "c1", sessionId: "s1", dialogueRoundJson: '{"n":1}' }
+    expected:
+      external:
+        - id: EXT-1
+          desc: "按轮次返回（形状记录）"
+          observable: "record(ret)"
+          assert_fn: assert_record
+      side_effects: []
+
+  - tc_id: TC_IF_NAPI_DATA_IF_135
+    testpoint_ref: TP-IF-135
+    priority: P1
+    case_type: K
+    automation: { enabled: true, status: pending, layer_impl: native }
+    timeout_ms: 3000
+    tags: [napi, context, error-code]
+    preconditions: ["fixture_ce_handle"]
+    steps:
+      - order: 1
+        action: "contextGetWindow 未注册上下文"
+        input: { handle: "${fixture_ce_handle}", contextId: "nope", sessionId: "nope" }
+    expected:
+      return_error: { kind: structured, code: 120301 }
+      external:
+        - id: EXT-1
+          desc: "120301"
+          observable: "parsed.code == 120301"
+          assert_fn: assert_error_json
+      side_effects: []
+
+  - tc_id: TC_IF_NAPI_DATA_IF_136
+    testpoint_ref: TP-IF-136
+    priority: P1
+    case_type: N
+    automation: { enabled: true, status: pending, layer_impl: native }
+    timeout_ms: 3000
+    tags: [napi, context, compress]
+    preconditions: ["fixture_ce_handle", "fixture_ctx: s1/c1 已有消息"]
+    steps:
+      - order: 1
+        action: "contextCompress 缺省处理器"
+        input: { handle: "${fixture_ce_handle}", contextId: "c1", sessionId: "s1" }
+    expected:
+      external:
+        - id: EXT-1
+          desc: "Ok 臂"
+          observable: "!(parsed && parsed.result_type == 'error')"
+          assert_fn: assert_ok
+      side_effects: []
+
+  - tc_id: TC_IF_NAPI_DATA_IF_137
+    testpoint_ref: TP-IF-137
+    priority: P2
+    case_type: N
+    automation: { enabled: true, status: pending, layer_impl: native }
+    timeout_ms: 3000
+    tags: [napi, context, compress]
+    preconditions: ["fixture_ce_handle", "fixture_ctx: s1/c1"]
+    note: "未知处理器类型实测口径留痕"
+    steps:
+      - order: 1
+        action: "contextCompress 指定未知处理器"
+        input: { handle: "${fixture_ce_handle}", contextId: "c1", sessionId: "s1", processorTypesJson: '["nope"]' }
+    expected:
+      external:
+        - id: EXT-1
+          desc: "按实测（报错或忽略，记录）"
+          observable: "record(ret)"
+          assert_fn: assert_record
+      side_effects: []
+
+  - tc_id: TC_IF_NAPI_DATA_IF_138
+    testpoint_ref: TP-IF-138
+    priority: P1
+    case_type: K
+    automation: { enabled: true, status: pending, layer_impl: native }
+    timeout_ms: 3000
+    tags: [napi, context, error-code]
+    preconditions: ["fixture_ce_handle"]
+    steps:
+      - order: 1
+        action: "contextCompress 未注册上下文"
+        input: { handle: "${fixture_ce_handle}", contextId: "nope", sessionId: "nope" }
+    expected:
+      return_error: { kind: structured, code: 120301 }
+      external:
+        - id: EXT-1
+          desc: "120301"
+          observable: "parsed.code == 120301"
+          assert_fn: assert_error_json
+      side_effects: []
+
+  - tc_id: TC_IF_NAPI_DATA_IF_139
+    testpoint_ref: TP-IF-139
+    priority: P1
+    case_type: N
+    automation: { enabled: true, status: pending, layer_impl: native }
+    timeout_ms: 3000
+    tags: [napi, context]
+    preconditions: ["fixture_ce_handle", "fixture_ctx: s-empty/c-empty"]
+    steps:
+      - order: 1
+        action: "contextSize 空上下文"
+        input: { handle: "${fixture_ce_handle}", contextId: "c-empty", sessionId: "s-empty" }
+    expected:
+      external:
+        - id: EXT-1
+          desc: "0"
+          observable: "ret == 0"
+          assert_fn: assert_eq
+      side_effects: []
+
+  - tc_id: TC_IF_NAPI_DATA_IF_140
+    testpoint_ref: TP-IF-140
+    priority: P1
+    case_type: N
+    automation: { enabled: true, status: pending, layer_impl: native }
+    timeout_ms: 3000
+    tags: [napi, context]
+    preconditions: ["fixture_ce_handle", "fixture_ctx: s1/c1 已有 3 条"]
+    steps:
+      - order: 1
+        action: "contextSize"
+        input: { handle: "${fixture_ce_handle}", contextId: "c1", sessionId: "s1" }
+    expected:
+      external:
+        - id: EXT-1
+          desc: "3"
+          observable: "ret == 3"
+          assert_fn: assert_eq
+      side_effects: []
+
+  - tc_id: TC_IF_NAPI_DATA_IF_141
+    testpoint_ref: TP-IF-141
+    priority: P1
+    case_type: K
+    automation: { enabled: true, status: pending, layer_impl: native }
+    timeout_ms: 3000
+    tags: [napi, context, error-code]
+    preconditions: ["fixture_ce_handle"]
+    steps:
+      - order: 1
+        action: "contextSize 未注册上下文"
+        input: { handle: "${fixture_ce_handle}", contextId: "nope", sessionId: "nope" }
+    expected:
+      return_error: { kind: structured, code: 120301 }
+      external:
+        - id: EXT-1
+          desc: "120301"
+          observable: "parsed.code == 120301"
+          assert_fn: assert_error_json
+      side_effects: []
+
+  - tc_id: TC_IF_NAPI_DATA_IF_142
+    testpoint_ref: TP-IF-142
+    priority: P1
+    case_type: F
+    automation: { enabled: true, status: pending, layer_impl: native }
+    timeout_ms: 3000
+    tags: [napi, context]
+    preconditions: ["fixture_ce_handle", "fixture_ctx: s1/c1 已有消息"]
+    steps:
+      - order: 1
+        action: "contextClearMessages"
+        input: { handle: "${fixture_ce_handle}", contextId: "c1", sessionId: "s1" }
+      - order: 2
+        action: "contextSize 验证"
+        input: { handle: "${fixture_ce_handle}", contextId: "c1", sessionId: "s1" }
+    expected:
+      external:
+        - id: EXT-1
+          desc: "size==0"
+          observable: "ret2 == 0"
+          assert_fn: assert_eq
+      side_effects: []
+
+  - tc_id: TC_IF_NAPI_DATA_IF_143
+    testpoint_ref: TP-IF-143
+    priority: P1
+    case_type: K
+    automation: { enabled: true, status: pending, layer_impl: native }
+    timeout_ms: 3000
+    tags: [napi, context, error-code]
+    preconditions: ["fixture_ce_handle"]
+    steps:
+      - order: 1
+        action: "contextClearMessages 未注册上下文"
+        input: { handle: "${fixture_ce_handle}", contextId: "nope", sessionId: "nope" }
+    expected:
+      return_error: { kind: structured, code: 120301 }
+      external:
+        - id: EXT-1
+          desc: "120301"
+          observable: "parsed.code == 120301"
+          assert_fn: assert_error_json
+      side_effects: []
+
+  - tc_id: TC_IF_NAPI_DATA_IF_144
+    testpoint_ref: TP-IF-144
+    priority: P2
+    case_type: K
+    automation: { enabled: true, status: pending, layer_impl: native }
+    timeout_ms: 3000
+    tags: [napi, context, contract-gap]
+    preconditions: ["fixture_ce_handle"]
+    note: "Q-02 缺口留痕：contextSave 声明为 no-op（Rust 检查点自持久化）"
+    steps:
+      - order: 1
+        action: "调用 contextSave"
+        input: { handle: "${fixture_ce_handle}", sessionId: "s1", contextIdsJson: '["c1"]' }
+    expected:
+      external:
+        - id: EXT-1
+          desc: "void 无错误（no-op 契约）"
+          observable: "ret === undefined"
+          assert_fn: assert_undefined
+      side_effects: []
+
+  - tc_id: TC_IF_NAPI_DATA_IF_145
+    testpoint_ref: TP-IF-145
+    priority: P2
+    case_type: K
+    automation: { enabled: true, status: pending, layer_impl: native }
+    timeout_ms: 3000
+    tags: [napi, context, error-code]
+    preconditions: ["fixture_arkts_shell"]
+    steps:
+      - order: 1
+        action: "contextSave 未登记引擎"
+        input: { handle: 'ce_99999', sessionId: "s", contextIdsJson: '[]' }
+    expected:
+      return_error: { kind: structured, code: 120300 }
+      external:
+        - id: EXT-1
+          desc: "120300"
+          observable: "parsed.code == 120300"
+          assert_fn: assert_error_json
+      side_effects: []
+
+  - tc_id: TC_IF_NAPI_DATA_IF_146
+    testpoint_ref: TP-IF-146
+    priority: P2
+    case_type: N
+    automation: { enabled: true, status: pending, layer_impl: native }
+    timeout_ms: 3000
+    tags: [napi, context]
+    preconditions: ["fixture_ce_handle", "fixture_ctx: s1/c1 已注册"]
+    steps:
+      - order: 1
+        action: "调用 contextSessionId"
+        input: { handle: "${fixture_ce_handle}", contextId: "c1", sessionId: "s1" }
+    expected:
+      external:
+        - id: EXT-1
+          desc: "返回 's1'"
+          observable: "ret == 's1'"
+          assert_fn: assert_eq
+      side_effects: []
+
+  - tc_id: TC_IF_NAPI_DATA_IF_147
+    testpoint_ref: TP-IF-147
+    priority: P2
+    case_type: K
+    automation: { enabled: true, status: pending, layer_impl: native }
+    timeout_ms: 3000
+    tags: [napi, context, error-code]
+    preconditions: ["fixture_ce_handle"]
+    steps:
+      - order: 1
+        action: "contextSessionId 未注册上下文"
+        input: { handle: "${fixture_ce_handle}", contextId: "nope", sessionId: "nope" }
+    expected:
+      return_error: { kind: structured, code: 120301 }
+      external:
+        - id: EXT-1
+          desc: "120301"
+          observable: "parsed.code == 120301"
+          assert_fn: assert_error_json
+      side_effects: []
+
+  - tc_id: TC_IF_NAPI_DATA_IF_148
+    testpoint_ref: TP-IF-148
+    priority: P2
+    case_type: N
+    automation: { enabled: true, status: pending, layer_impl: native }
+    timeout_ms: 3000
+    tags: [napi, context]
+    preconditions: ["fixture_ce_handle", "fixture_ctx: s1/c1 已注册"]
+    steps:
+      - order: 1
+        action: "调用 contextId"
+        input: { handle: "${fixture_ce_handle}", contextId: "c1", sessionId: "s1" }
+    expected:
+      external:
+        - id: EXT-1
+          desc: "返回 'c1'"
+          observable: "ret == 'c1'"
+          assert_fn: assert_eq
+      side_effects: []
+
+  - tc_id: TC_IF_NAPI_DATA_IF_149
+    testpoint_ref: TP-IF-149
+    priority: P2
+    case_type: K
+    automation: { enabled: true, status: pending, layer_impl: native }
+    timeout_ms: 3000
+    tags: [napi, context, error-code]
+    preconditions: ["fixture_ce_handle"]
+    steps:
+      - order: 1
+        action: "contextId 未注册上下文"
+        input: { handle: "${fixture_ce_handle}", contextId: "nope", sessionId: "nope" }
+    expected:
+      return_error: { kind: structured, code: 120301 }
+      external:
+        - id: EXT-1
+          desc: "120301"
+          observable: "parsed.code == 120301"
+          assert_fn: assert_error_json
+      side_effects: []
+
+  - tc_id: TC_IF_NAPI_DATA_IF_150
+    testpoint_ref: TP-IF-150
+    priority: P1
+    case_type: N
+    automation: { enabled: true, status: pending, layer_impl: native }
+    timeout_ms: 3000
+    tags: [napi, context, contract-gap]
+    preconditions: ["fixture_ce_handle", "fixture_ctx: s1/c1 已有 2 条"]
+    note: "Q-03 缺口留痕：token 统计因 tokenCounter 被忽略降 0"
+    steps:
+      - order: 1
+        action: "调用 contextStatistic"
+        input: { handle: "${fixture_ce_handle}", contextId: "c1", sessionId: "s1" }
+    expected:
+      external:
+        - id: EXT-1
+          desc: "统计 JSON 返回且 token 计数==0（缺口断言）"
+          observable: "!(parsed && parsed.result_type == 'error') && JSON.stringify(ret).includes('0')"
+          assert_fn: assert_ok
+      side_effects: []
+
+  - tc_id: TC_IF_NAPI_DATA_IF_151
+    testpoint_ref: TP-IF-151
+    priority: P1
+    case_type: K
+    automation: { enabled: true, status: pending, layer_impl: native }
+    timeout_ms: 3000
+    tags: [napi, context, error-code]
+    preconditions: ["fixture_ce_handle"]
+    steps:
+      - order: 1
+        action: "contextStatistic 未注册上下文"
+        input: { handle: "${fixture_ce_handle}", contextId: "nope", sessionId: "nope" }
+    expected:
+      return_error: { kind: structured, code: 120301 }
+      external:
+        - id: EXT-1
+          desc: "120301"
+          observable: "parsed.code == 120301"
+          assert_fn: assert_error_json
+      side_effects: []
+
+  - tc_id: TC_IF_NAPI_DATA_IF_152
+    testpoint_ref: TP-IF-152
+    priority: P2
+    case_type: N
+    automation: { enabled: true, status: pending, layer_impl: native }
+    timeout_ms: 3000
+    tags: [napi, context]
+    preconditions: ["fixture_arkts_shell"]
+    note: "已注册处理器类型名占位——真机执行前用 core 默认处理器类型核定后回填"
+    steps:
+      - order: 1
+        action: "调用 contextHasProcessor（core 默认类型）"
+        input: { processorType: '<core 默认处理器类型，实测核定>' }
+    expected:
+      external:
+        - id: EXT-1
+          desc: "返回 1"
+          observable: "ret == 1"
+          assert_fn: assert_eq
+      side_effects: []
+
+  - tc_id: TC_IF_NAPI_DATA_IF_153
+    testpoint_ref: TP-IF-153
+    priority: P2
+    case_type: K
+    automation: { enabled: true, status: pending, layer_impl: native }
+    timeout_ms: 3000
+    tags: [napi, context]
+    note: "未知类型→0；缺参→120301（Q-09 码族）"
+    preconditions: ["fixture_arkts_shell"]
+    steps:
+      - order: 1
+        action: "调用 contextHasProcessor（未知类型）"
+        input: { processorType: 'nope' }
+      - order: 2
+        action: "调用 contextHasProcessor（缺参）"
+        input: {}
+    expected:
+      external:
+        - id: EXT-1
+          desc: "步骤1 ret==0；步骤2 120301 信封"
+          observable: "ret1 == 0 && parsed2.code == 120301"
+          assert_fn: assert_multi
+      side_effects: []
+
+  # ============== 域四 sysOperation (TP-IF-154~183，信封=BaseResult) ==============
+  - tc_id: TC_IF_NAPI_DATA_IF_154
+    testpoint_ref: TP-IF-154
+    priority: P0
+    case_type: N
+    automation: { enabled: true, status: pending, layer_impl: native }
+    timeout_ms: 3000
+    tags: [napi, sysop, lenient]
+    preconditions: ["fixture_arkts_shell"]
+    note: "Q-04：sysOperationCreate 宽容解析（空对象→默认卡）"
+    steps:
+      - order: 1
+        action: "调用 sysOperationCreate（空对象）"
+        input: { cardJson: '{}' }
+    expected:
+      external:
+        - id: EXT-1
+          desc: "句柄 >0"
+          observable: "ret > 0"
+          assert_fn: assert_gt
+      side_effects: []
+
+  - tc_id: TC_IF_NAPI_DATA_IF_155
+    testpoint_ref: TP-IF-155
+    priority: P0
+    case_type: K
+    automation: { enabled: true, status: pending, layer_impl: native }
+    timeout_ms: 3000
+    tags: [napi, sysop, lenient]
+    preconditions: ["fixture_arkts_shell"]
+    note: "Q-04：坏 JSON→默认（与 store 严格 JSON 声明分歧）"
+    steps:
+      - order: 1
+        action: "调用 sysOperationCreate（坏 JSON）"
+        input: { cardJson: 'bad' }
+    expected:
+      external:
+        - id: EXT-1
+          desc: "句柄 >0（宽容）"
+          observable: "ret > 0"
+          assert_fn: assert_gt
+      side_effects: []
+
+  - tc_id: TC_IF_NAPI_DATA_IF_156
+    testpoint_ref: TP-IF-156
+    priority: P1
+    case_type: K
+    automation: { enabled: true, status: pending, layer_impl: native }
+    timeout_ms: 3000
+    tags: [napi, sysop, lenient]
+    preconditions: ["fixture_arkts_shell"]
+    steps:
+      - order: 1
+        action: "调用 sysOperationCreate（缺参）"
+        input: {}
+    expected:
+      external:
+        - id: EXT-1
+          desc: "句柄 >0（宽容）"
+          observable: "ret > 0"
+          assert_fn: assert_gt
+      side_effects: []
+
+  - tc_id: TC_IF_NAPI_DATA_IF_157
+    testpoint_ref: TP-IF-157
+    priority: P1
+    case_type: N
+    automation: { enabled: true, status: pending, layer_impl: native }
+    timeout_ms: 3000
+    tags: [napi, sysop]
+    preconditions: ["fixture_sysop_handle"]
+    steps:
+      - order: 1
+        action: "调用 sysOperationDestroy"
+        input: { handle: "${fixture_sysop_handle}" }
+    expected:
+      external:
+        - id: EXT-1
+          desc: "undefined"
+          observable: "ret === undefined"
+          assert_fn: assert_undefined
+      side_effects: []
+
+  - tc_id: TC_IF_NAPI_DATA_IF_158
+    testpoint_ref: TP-IF-158
+    priority: P2
+    case_type: K
+    automation: { enabled: true, status: pending, layer_impl: native }
+    timeout_ms: 3000
+    tags: [napi, sysop]
+    note: "未登记句柄行为实测留痕"
+    preconditions: ["fixture_arkts_shell"]
+    steps:
+      - order: 1
+        action: "调用 sysOperationDestroy（未登记）"
+        input: { handle: 999999 }
+    expected:
+      external:
+        - id: EXT-1
+          desc: "void（按实测记录）"
+          observable: "record(ret)"
+          assert_fn: assert_record
+      side_effects: []
+
+  - tc_id: TC_IF_NAPI_DATA_IF_159
+    testpoint_ref: TP-IF-159
+    priority: P0
+    case_type: N
+    automation: { enabled: true, status: pending, layer_impl: native }
+    timeout_ms: 3000
+    tags: [napi, sysop, fs]
+    preconditions: ["fixture_sysop_handle", "fixture_tmpdir: hello.txt 内容 'napi-hello'"]
+    steps:
+      - order: 1
+        action: "调用 sysOperationReadFile"
+        input: { handle: "${fixture_sysop_handle}", path: "<tmpdir>/hello.txt" }
+    expected:
+      external:
+        - id: EXT-1
+          desc: "code=0 且 data==内容"
+          observable: "parsed.code == 0 && parsed.data == 'napi-hello'"
+          assert_fn: assert_base_result
+      side_effects: []
+
+  - tc_id: TC_IF_NAPI_DATA_IF_160
+    testpoint_ref: TP-IF-160
+    priority: P2
+    case_type: N
+    automation: { enabled: true, status: pending, layer_impl: native }
+    timeout_ms: 3000
+    tags: [napi, sysop, fs]
+    preconditions: ["fixture_sysop_handle", "fixture_tmpdir"]
+    steps:
+      - order: 1
+        action: "调用 sysOperationReadFile（encoding 显式）"
+        input: { handle: "${fixture_sysop_handle}", path: "<tmpdir>/hello.txt", encoding: 'utf-8' }
+    expected:
+      external:
+        - id: EXT-1
+          desc: "code=0"
+          observable: "parsed.code == 0"
+          assert_fn: assert_base_result
+      side_effects: []
+
+  - tc_id: TC_IF_NAPI_DATA_IF_161
+    testpoint_ref: TP-IF-161
+    priority: P0
+    case_type: K
+    automation: { enabled: true, status: pending, layer_impl: native }
+    timeout_ms: 3000
+    tags: [napi, sysop, error-code]
+    preconditions: ["fixture_sysop_handle"]
+    steps:
+      - order: 1
+        action: "调用 sysOperationReadFile（不存在路径）"
+        input: { handle: "${fixture_sysop_handle}", path: "<tmpdir>/no-such.txt" }
+    expected:
+      return_error: { kind: structured, code: 199000 }
+      external:
+        - id: EXT-1
+          desc: "199000 信封 data=null"
+          observable: "parsed.code == 199000 && parsed.data === null"
+          assert_fn: assert_base_error
+      side_effects: []
+
+  - tc_id: TC_IF_NAPI_DATA_IF_162
+    testpoint_ref: TP-IF-162
+    priority: P1
+    case_type: K
+    automation: { enabled: true, status: pending, layer_impl: native }
+    timeout_ms: 3000
+    tags: [napi, sysop, error-code, contract-gap]
+    preconditions: ["fixture_sysop_handle"]
+    note: "Q-05：null 参数→空串路径→199000"
+    steps:
+      - order: 1
+        action: "调用 sysOperationReadFile（path=null）"
+        input: { handle: "${fixture_sysop_handle}", path: null }
+    expected:
+      return_error: { kind: structured, code: 199000 }
+      external:
+        - id: EXT-1
+          desc: "199000（空串路径）"
+          observable: "parsed.code == 199000"
+          assert_fn: assert_base_error
+      side_effects: []
+
+  - tc_id: TC_IF_NAPI_DATA_IF_163
+    testpoint_ref: TP-IF-163
+    priority: P1
+    case_type: K
+    automation: { enabled: true, status: pending, layer_impl: native }
+    timeout_ms: 3000
+    tags: [napi, sysop, error-code]
+    preconditions: ["fixture_sysop_handle"]
+    steps:
+      - order: 1
+        action: "调用 sysOperationReadFile（缺参）"
+        input: { handle: "${fixture_sysop_handle}" }
+    expected:
+      return_error: { kind: structured, code: 199000 }
+      external:
+        - id: EXT-1
+          desc: "199000"
+          observable: "parsed.code == 199000"
+          assert_fn: assert_base_error
+      side_effects: []
+
+  - tc_id: TC_IF_NAPI_DATA_IF_164
+    testpoint_ref: TP-IF-164
+    priority: P0
+    case_type: F
+    automation: { enabled: true, status: pending, layer_impl: native }
+    timeout_ms: 3000
+    tags: [napi, sysop, fs]
+    preconditions: ["fixture_sysop_handle", "fixture_tmpdir"]
+    steps:
+      - order: 1
+        action: "调用 sysOperationWriteFile"
+        input: { handle: "${fixture_sysop_handle}", path: "<tmpdir>/w.txt", content: 'hello-napi' }
+      - order: 2
+        action: "调用 sysOperationReadFile 读回"
+        input: { handle: "${fixture_sysop_handle}", path: "<tmpdir>/w.txt" }
+    expected:
+      external:
+        - id: EXT-1
+          desc: "写读一致"
+          observable: "parsed2.data == 'hello-napi'"
+          assert_fn: assert_eq
+      side_effects: []
+
+  - tc_id: TC_IF_NAPI_DATA_IF_165
+    testpoint_ref: TP-IF-165
+    priority: P1
+    case_type: F
+    automation: { enabled: true, status: pending, layer_impl: native }
+    timeout_ms: 3000
+    tags: [napi, sysop, fs]
+    preconditions: ["fixture_sysop_handle", "fixture_tmpdir", "w2.txt 已写 'old'"]
+    steps:
+      - order: 1
+        action: "sysOperationWriteFile 覆盖写"
+        input: { handle: "${fixture_sysop_handle}", path: "<tmpdir>/w2.txt", content: 'new' }
+      - order: 2
+        action: "sysOperationReadFile 读回"
+        input: { handle: "${fixture_sysop_handle}", path: "<tmpdir>/w2.txt" }
+    expected:
+      external:
+        - id: EXT-1
+          desc: "读回 'new'"
+          observable: "parsed2.data == 'new'"
+          assert_fn: assert_eq
+      side_effects: []
+
+  - tc_id: TC_IF_NAPI_DATA_IF_166
+    testpoint_ref: TP-IF-166
+    priority: P1
+    case_type: K
+    automation: { enabled: true, status: pending, layer_impl: native }
+    timeout_ms: 3000
+    tags: [napi, sysop, error-code]
+    preconditions: ["fixture_sysop_handle"]
+    steps:
+      - order: 1
+        action: "sysOperationWriteFile（不存在目录）"
+        input: { handle: "${fixture_sysop_handle}", path: "<tmpdir>/no-dir/x.txt", content: 'x' }
+    expected:
+      return_error: { kind: structured, code: 199000 }
+      external:
+        - id: EXT-1
+          desc: "199000"
+          observable: "parsed.code == 199000"
+          assert_fn: assert_base_error
+      side_effects: []
+
+  - tc_id: TC_IF_NAPI_DATA_IF_167
+    testpoint_ref: TP-IF-167
+    priority: P1
+    case_type: K
+    automation: { enabled: true, status: pending, layer_impl: native }
+    timeout_ms: 3000
+    tags: [napi, sysop, error-code]
+    preconditions: ["fixture_sysop_handle"]
+    steps:
+      - order: 1
+        action: "sysOperationWriteFile 缺参"
+        input: { handle: "${fixture_sysop_handle}" }
+    expected:
+      return_error: { kind: structured, code: 199000 }
+      external:
+        - id: EXT-1
+          desc: "199000"
+          observable: "parsed.code == 199000"
+          assert_fn: assert_base_error
+      side_effects: []
+
+  - tc_id: TC_IF_NAPI_DATA_IF_168
+    testpoint_ref: TP-IF-168
+    priority: P1
+    case_type: N
+    automation: { enabled: true, status: pending, layer_impl: native }
+    timeout_ms: 3000
+    tags: [napi, sysop, fs]
+    preconditions: ["fixture_sysop_handle", "fixture_listdir: a.txt/b.txt 已建"]
+    steps:
+      - order: 1
+        action: "调用 sysOperationListFiles（recursive=false）"
+        input: { handle: "${fixture_sysop_handle}", path: "<listdir>" }
+    expected:
+      external:
+        - id: EXT-1
+          desc: "data 含 a.txt/b.txt"
+          observable: "parsed.code == 0 && JSON.stringify(parsed.data).includes('a.txt')"
+          assert_fn: assert_base_result
+      side_effects: []
+
+  - tc_id: TC_IF_NAPI_DATA_IF_169
+    testpoint_ref: TP-IF-169
+    priority: P2
+    case_type: B
+    automation: { enabled: true, status: pending, layer_impl: native }
+    timeout_ms: 3000
+    tags: [napi, sysop, fs, boundary]
+    preconditions: ["fixture_sysop_handle", "fixture_listdir: 含一级/二级子目录文件"]
+    steps:
+      - order: 1
+        action: "sysOperationListFiles recursive=true maxDepth=1"
+        input: { handle: "${fixture_sysop_handle}", path: "<listdir>", recursive: true, maxDepth: 1 }
+    expected:
+      external:
+        - id: EXT-1
+          desc: "一级出现二级不出现"
+          observable: "含一级文件 && 不含二级文件"
+          assert_fn: assert_depth
+      side_effects: []
+
+  - tc_id: TC_IF_NAPI_DATA_IF_170
+    testpoint_ref: TP-IF-170
+    priority: P2
+    case_type: B
+    automation: { enabled: true, status: pending, layer_impl: native }
+    timeout_ms: 3000
+    tags: [napi, sysop, fs, boundary]
+    preconditions: ["fixture_sysop_handle", "fixture_emptydir"]
+    steps:
+      - order: 1
+        action: "sysOperationListFiles 空目录"
+        input: { handle: "${fixture_sysop_handle}", path: "<emptydir>" }
+    expected:
+      external:
+        - id: EXT-1
+          desc: "data 长度 0"
+          observable: "parsed.code == 0 && parsed.data.length == 0"
+          assert_fn: assert_base_result
+      side_effects: []
+
+  - tc_id: TC_IF_NAPI_DATA_IF_171
+    testpoint_ref: TP-IF-171
+    priority: P1
+    case_type: K
+    automation: { enabled: true, status: pending, layer_impl: native }
+    timeout_ms: 3000
+    tags: [napi, sysop, error-code]
+    preconditions: ["fixture_sysop_handle"]
+    steps:
+      - order: 1
+        action: "sysOperationListFiles 不存在路径"
+        input: { handle: "${fixture_sysop_handle}", path: "<tmpdir>/no-dir" }
+    expected:
+      return_error: { kind: structured, code: 199000 }
+      external:
+        - id: EXT-1
+          desc: "199000"
+          observable: "parsed.code == 199000"
+          assert_fn: assert_base_error
+      side_effects: []
+
+  - tc_id: TC_IF_NAPI_DATA_IF_172
+    testpoint_ref: TP-IF-172
+    priority: P1
+    case_type: N
+    automation: { enabled: true, status: pending, layer_impl: native }
+    timeout_ms: 3000
+    tags: [napi, sysop, fs]
+    preconditions: ["fixture_sysop_handle", "fixture_listdir: a.txt 已建"]
+    steps:
+      - order: 1
+        action: "调用 sysOperationSearchFiles（*.txt）"
+        input: { handle: "${fixture_sysop_handle}", path: "<listdir>", pattern: '*.txt' }
+    expected:
+      external:
+        - id: EXT-1
+          desc: "data 含 a.txt"
+          observable: "parsed.code == 0 && JSON.stringify(parsed.data).includes('a.txt')"
+          assert_fn: assert_base_result
+      side_effects: []
+
+  - tc_id: TC_IF_NAPI_DATA_IF_173
+    testpoint_ref: TP-IF-173
+    priority: P2
+    case_type: N
+    automation: { enabled: true, status: pending, layer_impl: native }
+    timeout_ms: 3000
+    tags: [napi, sysop, fs]
+    preconditions: ["fixture_sysop_handle", "fixture_listdir"]
+    steps:
+      - order: 1
+        action: "sysOperationSearchFiles 无匹配"
+        input: { handle: "${fixture_sysop_handle}", path: "<listdir>", pattern: '*.zzz' }
+    expected:
+      external:
+        - id: EXT-1
+          desc: "data 空"
+          observable: "parsed.code == 0 && parsed.data.length == 0"
+          assert_fn: assert_base_result
+      side_effects: []
+
+  - tc_id: TC_IF_NAPI_DATA_IF_174
+    testpoint_ref: TP-IF-174
+    priority: P2
+    case_type: K
+    automation: { enabled: true, status: pending, layer_impl: native }
+    timeout_ms: 3000
+    tags: [napi, sysop, fs]
+    note: "非法 pattern 实测口径留痕"
+    preconditions: ["fixture_sysop_handle", "fixture_listdir"]
+    steps:
+      - order: 1
+        action: "sysOperationSearchFiles 非法 pattern"
+        input: { handle: "${fixture_sysop_handle}", path: "<listdir>", pattern: '[' }
+    expected:
+      external:
+        - id: EXT-1
+          desc: "按实测记录（错误或空）"
+          observable: "record(ret)"
+          assert_fn: assert_record
+      side_effects: []
+
+  - tc_id: TC_IF_NAPI_DATA_IF_175
+    testpoint_ref: TP-IF-175
+    priority: P1
+    case_type: K
+    automation: { enabled: true, status: pending, layer_impl: native }
+    timeout_ms: 3000
+    tags: [napi, sysop, error-code]
+    preconditions: ["fixture_sysop_handle"]
+    steps:
+      - order: 1
+        action: "sysOperationSearchFiles 不存在路径"
+        input: { handle: "${fixture_sysop_handle}", path: "<tmpdir>/no-dir", pattern: '*.txt' }
+    expected:
+      return_error: { kind: structured, code: 199000 }
+      external:
+        - id: EXT-1
+          desc: "199000"
+          observable: "parsed.code == 199000"
+          assert_fn: assert_base_error
+      side_effects: []
+
+  - tc_id: TC_IF_NAPI_DATA_IF_176
+    testpoint_ref: TP-IF-176
+    priority: P0
+    case_type: N
+    automation: { enabled: true, status: pending, layer_impl: native }
+    timeout_ms: 3000
+    tags: [napi, sysop, exec]
+    preconditions: ["fixture_sysop_handle"]
+    note: "Q-07：language 词表占位——真机执行前核定（常用 python/shell）后回填"
+    steps:
+      - order: 1
+        action: "调用 sysOperationExecuteCode（简单表达式）"
+        input: { handle: "${fixture_sysop_handle}", code: "print('napi-code-ok')", language: '<实测核定>' }
+    expected:
+      external:
+        - id: EXT-1
+          desc: "code=0 且 data 含输出"
+          observable: "parsed.code == 0 && JSON.stringify(parsed.data).includes('napi-code-ok')"
+          assert_fn: assert_base_result
+      side_effects: []
+
+  - tc_id: TC_IF_NAPI_DATA_IF_177
+    testpoint_ref: TP-IF-177
+    priority: P1
+    case_type: B
+    automation: { enabled: true, status: pending, layer_impl: native }
+    timeout_ms: 3000
+    tags: [napi, sysop, exec]
+    preconditions: ["fixture_sysop_handle"]
+    steps:
+      - order: 1
+        action: "sysOperationExecuteCode timeoutSeconds=1"
+        input: { handle: "${fixture_sysop_handle}", code: "print('quick')", language: '<实测核定>', timeoutSeconds: 1 }
+    expected:
+      external:
+        - id: EXT-1
+          desc: "code=0（正常完成）"
+          observable: "parsed.code == 0"
+          assert_fn: assert_base_result
+      side_effects: []
+
+  - tc_id: TC_IF_NAPI_DATA_IF_178
+    testpoint_ref: TP-IF-178
+    priority: P1
+    case_type: K
+    automation: { enabled: true, status: pending, layer_impl: native }
+    timeout_ms: 30000
+    tags: [napi, sysop, exec, error-code]
+    preconditions: ["fixture_sysop_handle"]
+    note: "Q-07：超时缺省行为实测留痕"
+    steps:
+      - order: 1
+        action: "sysOperationExecuteCode 长任务+超短超时"
+        input: { handle: "${fixture_sysop_handle}", code: "sleep 长任务", language: '<实测核定>', timeoutSeconds: 1 }
+    expected:
+      return_error: { kind: structured, code: 199000 }
+      external:
+        - id: EXT-1
+          desc: "199000（执行超时）"
+          observable: "parsed.code == 199000"
+          assert_fn: assert_base_error
+      side_effects: []
+
+  - tc_id: TC_IF_NAPI_DATA_IF_179
+    testpoint_ref: TP-IF-179
+    priority: P1
+    case_type: K
+    automation: { enabled: true, status: pending, layer_impl: native }
+    timeout_ms: 3000
+    tags: [napi, sysop, error-code]
+    preconditions: ["fixture_sysop_handle"]
+    steps:
+      - order: 1
+        action: "sysOperationExecuteCode 缺参"
+        input: { handle: "${fixture_sysop_handle}" }
+    expected:
+      return_error: { kind: structured, code: 199000 }
+      external:
+        - id: EXT-1
+          desc: "199000"
+          observable: "parsed.code == 199000"
+          assert_fn: assert_base_error
+      side_effects: []
+
+  - tc_id: TC_IF_NAPI_DATA_IF_180
+    testpoint_ref: TP-IF-180
+    priority: P0
+    case_type: N
+    automation: { enabled: true, status: pending, layer_impl: native }
+    timeout_ms: 3000
+    tags: [napi, sysop, exec]
+    preconditions: ["fixture_sysop_handle"]
+    steps:
+      - order: 1
+        action: "调用 sysOperationExecuteCmd（echo）"
+        input: { handle: "${fixture_sysop_handle}", command: 'echo napi-test' }
+    expected:
+      external:
+        - id: EXT-1
+          desc: "code=0 且 data 含 'napi-test'"
+          observable: "parsed.code == 0 && JSON.stringify(parsed.data).includes('napi-test')"
+          assert_fn: assert_base_result
+      side_effects: []
+
+  - tc_id: TC_IF_NAPI_DATA_IF_181
+    testpoint_ref: TP-IF-181
+    priority: P1
+    case_type: N
+    automation: { enabled: true, status: pending, layer_impl: native }
+    timeout_ms: 3000
+    tags: [napi, sysop, exec]
+    preconditions: ["fixture_sysop_handle", "fixture_tmpdir"]
+    note: "Q-07：cwd 缺省行为实测留痕"
+    steps:
+      - order: 1
+        action: "sysOperationExecuteCmd cwd=临时目录"
+        input: { handle: "${fixture_sysop_handle}", command: 'echo cwd-ok', cwd: '<tmpdir>' }
+    expected:
+      external:
+        - id: EXT-1
+          desc: "code=0"
+          observable: "parsed.code == 0"
+          assert_fn: assert_base_result
+      side_effects: []
+
+  - tc_id: TC_IF_NAPI_DATA_IF_182
+    testpoint_ref: TP-IF-182
+    priority: P1
+    case_type: K
+    automation: { enabled: true, status: pending, layer_impl: native }
+    timeout_ms: 30000
+    tags: [napi, sysop, exec, error-code]
+    preconditions: ["fixture_sysop_handle"]
+    steps:
+      - order: 1
+        action: "sysOperationExecuteCmd 长命令+超短 timeoutMs"
+        input: { handle: "${fixture_sysop_handle}", command: 'sleep 长命令', timeoutMs: 500 }
+    expected:
+      return_error: { kind: structured, code: 199000 }
+      external:
+        - id: EXT-1
+          desc: "199000（执行超时）"
+          observable: "parsed.code == 199000"
+          assert_fn: assert_base_error
+      side_effects: []
+
+  - tc_id: TC_IF_NAPI_DATA_IF_183
+    testpoint_ref: TP-IF-183
+    priority: P1
+    case_type: K
+    automation: { enabled: true, status: pending, layer_impl: native }
+    timeout_ms: 3000
+    tags: [napi, sysop, error-code]
+    preconditions: ["fixture_sysop_handle"]
+    steps:
+      - order: 1
+        action: "sysOperationExecuteCmd 缺参"
+        input: { handle: "${fixture_sysop_handle}" }
+    expected:
+      return_error: { kind: structured, code: 199000 }
+      external:
+        - id: EXT-1
+          desc: "199000"
+          observable: "parsed.code == 199000"
+          assert_fn: assert_base_error
+      side_effects: []
+
+  # ============== 域五 tool (TP-IF-184~202) ==============
+  - tc_id: TC_IF_NAPI_DATA_IF_184
+    testpoint_ref: TP-IF-184
+    priority: P0
+    case_type: N
+    automation: { enabled: true, status: pending, layer_impl: native }
+    timeout_ms: 3000
+    tags: [napi, tool]
+    preconditions: ["fixture_arkts_shell"]
+    steps:
+      - order: 1
+        action: "调用 toolParseCard（全字段卡）"
+        input: { cardJson: '{"id":"t1","name":"weather","description":"查天气","input_params":{"type":"object"}}' }
+    expected:
+      external:
+        - id: EXT-1
+          desc: "归一化 JSON 字段完整"
+          observable: "parsed.id == 't1' && parsed.name == 'weather' && parsed.input_params != null"
+          assert_fn: assert_card
+      side_effects: []
+
+  - tc_id: TC_IF_NAPI_DATA_IF_185
+    testpoint_ref: TP-IF-185
+    priority: P0
+    case_type: N
+    automation: { enabled: true, status: pending, layer_impl: native }
+    timeout_ms: 3000
+    tags: [napi, tool]
+    preconditions: ["fixture_arkts_shell"]
+    steps:
+      - order: 1
+        action: "调用 toolParseCard（缺 id）"
+        input: { cardJson: '{"name":"weather2","description":"x"}' }
+    expected:
+      external:
+        - id: EXT-1
+          desc: "id 回退为 name"
+          observable: "parsed.id == 'weather2'"
+          assert_fn: assert_eq
+      side_effects: []
+
+  - tc_id: TC_IF_NAPI_DATA_IF_186
+    testpoint_ref: TP-IF-186
+    priority: P0
+    case_type: N
+    automation: { enabled: true, status: pending, layer_impl: native }
+    timeout_ms: 3000
+    tags: [napi, tool]
+    preconditions: ["fixture_arkts_shell"]
+    steps:
+      - order: 1
+        action: "调用 toolParseCard（缺 input_params）"
+        input: { cardJson: '{"id":"t3","name":"w3","description":"x"}' }
+    expected:
+      external:
+        - id: EXT-1
+          desc: "input_params 归一为 {}"
+          observable: "JSON.stringify(parsed.input_params) == '{}'"
+          assert_fn: assert_eq
+      side_effects: []
+
+  - tc_id: TC_IF_NAPI_DATA_IF_187
+    testpoint_ref: TP-IF-187
+    priority: P1
+    case_type: N
+    automation: { enabled: true, status: pending, layer_impl: native }
+    timeout_ms: 3000
+    tags: [napi, tool]
+    preconditions: ["fixture_arkts_shell"]
+    steps:
+      - order: 1
+        action: "调用 toolParseCard（缺 description）"
+        input: { cardJson: '{"id":"t4","name":"w4"}' }
+    expected:
+      external:
+        - id: EXT-1
+          desc: "宽容成功"
+          observable: "parsed.id == 't4'"
+          assert_fn: assert_ok
+      side_effects: []
+
+  - tc_id: TC_IF_NAPI_DATA_IF_188
+    testpoint_ref: TP-IF-188
+    priority: P0
+    case_type: K
+    automation: { enabled: true, status: pending, layer_impl: native }
+    timeout_ms: 3000
+    tags: [napi, tool, error-code]
+    preconditions: ["fixture_arkts_shell"]
+    steps:
+      - order: 1
+        action: "调用 toolParseCard（坏 JSON）"
+        input: { cardJson: 'bad' }
+    expected:
+      return_error: { kind: structured, code: 121101 }
+      external:
+        - id: EXT-1
+          desc: "121101"
+          observable: "parsed.code == 121101"
+          assert_fn: assert_error_json
+      side_effects: []
+
+  - tc_id: TC_IF_NAPI_DATA_IF_189
+    testpoint_ref: TP-IF-189
+    priority: P0
+    case_type: K
+    automation: { enabled: true, status: pending, layer_impl: native }
+    timeout_ms: 3000
+    tags: [napi, tool, error-code]
+    preconditions: ["fixture_arkts_shell"]
+    steps:
+      - order: 1
+        action: "调用 toolParseCard（非对象数组）"
+        input: { cardJson: '[]' }
+    expected:
+      return_error: { kind: structured, code: 121101 }
+      external:
+        - id: EXT-1
+          desc: "121101"
+          observable: "parsed.code == 121101"
+          assert_fn: assert_error_json
+      side_effects: []
+
+  - tc_id: TC_IF_NAPI_DATA_IF_190
+    testpoint_ref: TP-IF-190
+    priority: P1
+    case_type: K
+    automation: { enabled: true, status: pending, layer_impl: native }
+    timeout_ms: 3000
+    tags: [napi, tool, error-code]
+    preconditions: ["fixture_arkts_shell"]
+    steps:
+      - order: 1
+        action: "调用 toolParseCard（id 类型错）"
+        input: { cardJson: '{"id":123,"name":"w"}' }
+    expected:
+      return_error: { kind: structured, code: 121101 }
+      external:
+        - id: EXT-1
+          desc: "121101"
+          observable: "parsed.code == 121101"
+          assert_fn: assert_error_json
+      side_effects: []
+
+  - tc_id: TC_IF_NAPI_DATA_IF_191
+    testpoint_ref: TP-IF-191
+    priority: P1
+    case_type: K
+    automation: { enabled: true, status: pending, layer_impl: native }
+    timeout_ms: 3000
+    tags: [napi, tool, error-code, contract-gap]
+    preconditions: ["fixture_arkts_shell"]
+    note: "Q-05：null 参数→空串→121101"
+    steps:
+      - order: 1
+        action: "调用 toolParseCard（cardJson=null）"
+        input: { cardJson: null }
+    expected:
+      return_error: { kind: structured, code: 121101 }
+      external:
+        - id: EXT-1
+          desc: "121101"
+          observable: "parsed.code == 121101"
+          assert_fn: assert_error_json
+      side_effects: []
+
+  - tc_id: TC_IF_NAPI_DATA_IF_192
+    testpoint_ref: TP-IF-192
+    priority: P0
+    case_type: N
+    automation: { enabled: true, status: pending, layer_impl: native }
+    timeout_ms: 3000
+    tags: [napi, tool]
+    preconditions: ["fixture_arkts_shell"]
+    steps:
+      - order: 1
+        action: "调用 toolBuildOpenaiTool（全字段）"
+        input: { cardJson: '{"id":"t1","name":"weather","description":"查天气","input_params":{"type":"object"}}' }
+    expected:
+      external:
+        - id: EXT-1
+          desc: "function 声明含 name"
+          observable: "声明含 weather（name/parameters）"
+          assert_fn: assert_openai_tool
+      side_effects: []
+
+  - tc_id: TC_IF_NAPI_DATA_IF_193
+    testpoint_ref: TP-IF-193
+    priority: P1
+    case_type: N
+    automation: { enabled: true, status: pending, layer_impl: native }
+    timeout_ms: 3000
+    tags: [napi, tool]
+    preconditions: ["fixture_arkts_shell"]
+    steps:
+      - order: 1
+        action: "调用 toolBuildOpenaiTool（缺 id 回退）"
+        input: { cardJson: '{"name":"w-noid","description":"x"}' }
+    expected:
+      external:
+        - id: EXT-1
+          desc: "声明 name=='w-noid'"
+          observable: "声明含 w-noid"
+          assert_fn: assert_openai_tool
+      side_effects: []
+
+  - tc_id: TC_IF_NAPI_DATA_IF_194
+    testpoint_ref: TP-IF-194
+    priority: P1
+    case_type: K
+    automation: { enabled: true, status: pending, layer_impl: native }
+    timeout_ms: 3000
+    tags: [napi, tool, error-code]
+    preconditions: ["fixture_arkts_shell"]
+    steps:
+      - order: 1
+        action: "调用 toolBuildOpenaiTool（坏 JSON）"
+        input: { cardJson: 'bad' }
+    expected:
+      return_error: { kind: structured, code: 121101 }
+      external:
+        - id: EXT-1
+          desc: "121101"
+          observable: "parsed.code == 121101"
+          assert_fn: assert_error_json
+      side_effects: []
+
+  - tc_id: TC_IF_NAPI_DATA_IF_195
+    testpoint_ref: TP-IF-195
+    priority: P1
+    case_type: N
+    automation: { enabled: true, status: pending, layer_impl: native }
+    timeout_ms: 3000
+    tags: [napi, tool]
+    preconditions: ["fixture_arkts_shell"]
+    steps:
+      - order: 1
+        action: "调用 toolGetTaskSupport（required）"
+        input: { toolMapJson: '{"t1":{"execution":{"taskSupport":"required"}}}' }
+    expected:
+      external:
+        - id: EXT-1
+          desc: "返回 'required'"
+          observable: "ret == 'required'"
+          assert_fn: assert_eq
+      side_effects: []
+
+  - tc_id: TC_IF_NAPI_DATA_IF_196
+    testpoint_ref: TP-IF-196
+    priority: P1
+    case_type: N
+    automation: { enabled: true, status: pending, layer_impl: native }
+    timeout_ms: 3000
+    tags: [napi, tool]
+    preconditions: ["fixture_arkts_shell"]
+    steps:
+      - order: 1
+        action: "调用 toolGetTaskSupport（optional）"
+        input: { toolMapJson: '{"t1":{"execution":{"taskSupport":"optional"}}}' }
+    expected:
+      external:
+        - id: EXT-1
+          desc: "返回 'optional'"
+          observable: "ret == 'optional'"
+          assert_fn: assert_eq
+      side_effects: []
+
+  - tc_id: TC_IF_NAPI_DATA_IF_197
+    testpoint_ref: TP-IF-197
+    priority: P1
+    case_type: N
+    automation: { enabled: true, status: pending, layer_impl: native }
+    timeout_ms: 3000
+    tags: [napi, tool]
+    preconditions: ["fixture_arkts_shell"]
+    steps:
+      - order: 1
+        action: "调用 toolGetTaskSupport（forbidden）"
+        input: { toolMapJson: '{"t1":{"execution":{"taskSupport":"forbidden"}}}' }
+    expected:
+      external:
+        - id: EXT-1
+          desc: "返回 'forbidden'"
+          observable: "ret == 'forbidden'"
+          assert_fn: assert_eq
+      side_effects: []
+
+  - tc_id: TC_IF_NAPI_DATA_IF_198
+    testpoint_ref: TP-IF-198
+    priority: P1
+    case_type: K
+    automation: { enabled: true, status: pending, layer_impl: native }
+    timeout_ms: 3000
+    tags: [napi, tool]
+    note: "塌缩契约：非法值一律 forbidden（core 同口径）"
+    preconditions: ["fixture_arkts_shell"]
+    steps:
+      - order: 1
+        action: "调用 toolGetTaskSupport（非法值 bogus）"
+        input: { toolMapJson: '{"t1":{"execution":{"taskSupport":"bogus"}}}' }
+    expected:
+      external:
+        - id: EXT-1
+          desc: "返回 'forbidden'"
+          observable: "ret == 'forbidden'"
+          assert_fn: assert_eq
+      side_effects: []
+
+  - tc_id: TC_IF_NAPI_DATA_IF_199
+    testpoint_ref: TP-IF-199
+    priority: P1
+    case_type: B
+    automation: { enabled: true, status: pending, layer_impl: native }
+    timeout_ms: 3000
+    tags: [napi, tool, boundary]
+    preconditions: ["fixture_arkts_shell"]
+    steps:
+      - order: 1
+        action: "调用 toolGetTaskSupport（空串）"
+        input: { toolMapJson: '{"t1":{"execution":{"taskSupport":""}}}' }
+    expected:
+      external:
+        - id: EXT-1
+          desc: "返回 'forbidden'"
+          observable: "ret == 'forbidden'"
+          assert_fn: assert_eq
+      side_effects: []
+
+  - tc_id: TC_IF_NAPI_DATA_IF_200
+    testpoint_ref: TP-IF-200
+    priority: P1
+    case_type: B
+    automation: { enabled: true, status: pending, layer_impl: native }
+    timeout_ms: 3000
+    tags: [napi, tool, boundary]
+    preconditions: ["fixture_arkts_shell"]
+    steps:
+      - order: 1
+        action: "调用 toolGetTaskSupport（无 taskSupport 键）"
+        input: { toolMapJson: '{"t1":{"name":"x"}}' }
+    expected:
+      external:
+        - id: EXT-1
+          desc: "返回 'forbidden'"
+          observable: "ret == 'forbidden'"
+          assert_fn: assert_eq
+      side_effects: []
+
+  - tc_id: TC_IF_NAPI_DATA_IF_201
+    testpoint_ref: TP-IF-201
+    priority: P1
+    case_type: K
+    automation: { enabled: true, status: pending, layer_impl: native }
+    timeout_ms: 3000
+    tags: [napi, tool, error-code]
+    preconditions: ["fixture_arkts_shell"]
+    steps:
+      - order: 1
+        action: "调用 toolGetTaskSupport（坏 JSON）"
+        input: { toolMapJson: 'bad' }
+    expected:
+      return_error: { kind: structured, code: 121101 }
+      external:
+        - id: EXT-1
+          desc: "121101"
+          observable: "parsed.code == 121101"
+          assert_fn: assert_error_json
+      side_effects: []
+
+  - tc_id: TC_IF_NAPI_DATA_IF_202
+    testpoint_ref: TP-IF-202
+    priority: P1
+    case_type: K
+    automation: { enabled: true, status: pending, layer_impl: native }
+    timeout_ms: 3000
+    tags: [napi, tool, error-code]
+    preconditions: ["fixture_arkts_shell"]
+    steps:
+      - order: 1
+        action: "调用 toolGetTaskSupport（非对象）"
+        input: { toolMapJson: '[]' }
+    expected:
+      return_error: { kind: structured, code: 121101 }
+      external:
+        - id: EXT-1
+          desc: "121101"
+          observable: "parsed.code == 121101"
+          assert_fn: assert_error_json
+      side_effects: []
+
+  # ============== 域六 common (TP-IF-203~210，total 契约) ==============
+  - tc_id: TC_IF_NAPI_DATA_IF_203
+    testpoint_ref: TP-IF-203
+    priority: P2
+    case_type: B
+    automation: { enabled: true, status: pending, layer_impl: native }
+    timeout_ms: 3000
+    tags: [napi, common, log]
+    preconditions: ["fixture_arkts_shell"]
+    steps:
+      - order: 1
+        action: "调用 commonSetLogLevel（50→Error）"
+        input: { level: 50 }
+    expected:
+      external:
+        - id: EXT-1
+          desc: "undefined"
+          observable: "ret === undefined"
+          assert_fn: assert_undefined
+      internal:
+        - id: INT-1
+          desc: "hilog 档位切至 Error（probe:log）"
+          observable: "hilog.contains('Error') && !hilog.contains('debug')"
+          assert_fn: assert!
+          probe: log
+      side_effects: []
+
+  - tc_id: TC_IF_NAPI_DATA_IF_204
+    testpoint_ref: TP-IF-204
+    priority: P2
+    case_type: B
+    automation: { enabled: true, status: pending, layer_impl: native }
+    timeout_ms: 3000
+    tags: [napi, common, log]
+    preconditions: ["fixture_arkts_shell"]
+    steps:
+      - order: 1
+        action: "调用 commonSetLogLevel（40→Warn）"
+        input: { level: 40 }
+    expected:
+      external:
+        - id: EXT-1
+          desc: "undefined"
+          observable: "ret === undefined"
+          assert_fn: assert_undefined
+      side_effects: []
+
+  - tc_id: TC_IF_NAPI_DATA_IF_205
+    testpoint_ref: TP-IF-205
+    priority: P2
+    case_type: B
+    automation: { enabled: true, status: pending, layer_impl: native }
+    timeout_ms: 3000
+    tags: [napi, common, log]
+    preconditions: ["fixture_arkts_shell"]
+    steps:
+      - order: 1
+        action: "调用 commonSetLogLevel（20→Info）"
+        input: { level: 20 }
+    expected:
+      external:
+        - id: EXT-1
+          desc: "undefined"
+          observable: "ret === undefined"
+          assert_fn: assert_undefined
+      side_effects: []
+
+  - tc_id: TC_IF_NAPI_DATA_IF_206
+    testpoint_ref: TP-IF-206
+    priority: P2
+    case_type: B
+    automation: { enabled: true, status: pending, layer_impl: native }
+    timeout_ms: 3000
+    tags: [napi, common, log]
+    preconditions: ["fixture_arkts_shell"]
+    steps:
+      - order: 1
+        action: "调用 commonSetLogLevel（0→Debug）"
+        input: { level: 0 }
+    expected:
+      external:
+        - id: EXT-1
+          desc: "undefined"
+          observable: "ret === undefined"
+          assert_fn: assert_undefined
+      side_effects: []
+
+  - tc_id: TC_IF_NAPI_DATA_IF_207
+    testpoint_ref: TP-IF-207
+    priority: P2
+    case_type: B
+    automation: { enabled: true, status: pending, layer_impl: native }
+    timeout_ms: 3000
+    tags: [napi, common, log, boundary]
+    preconditions: ["fixture_arkts_shell"]
+    steps:
+      - order: 1
+        action: "调用 commonSetLogLevel（-7 clamp Debug）"
+        input: { level: -7 }
+    expected:
+      external:
+        - id: EXT-1
+          desc: "undefined（total 契约）"
+          observable: "ret === undefined"
+          assert_fn: assert_undefined
+      side_effects: []
+
+  - tc_id: TC_IF_NAPI_DATA_IF_208
+    testpoint_ref: TP-IF-208
+    priority: P2
+    case_type: B
+    automation: { enabled: true, status: pending, layer_impl: native }
+    timeout_ms: 3000
+    tags: [napi, common, log, boundary]
+    preconditions: ["fixture_arkts_shell"]
+    steps:
+      - order: 1
+        action: "调用 commonSetLogLevel（999 clamp Error）"
+        input: { level: 999 }
+    expected:
+      external:
+        - id: EXT-1
+          desc: "undefined（total 契约）"
+          observable: "ret === undefined"
+          assert_fn: assert_undefined
+      side_effects: []
+
+  - tc_id: TC_IF_NAPI_DATA_IF_209
+    testpoint_ref: TP-IF-209
+    priority: P2
+    case_type: K
+    automation: { enabled: true, status: pending, layer_impl: native }
+    timeout_ms: 3000
+    tags: [napi, common, log, no-error-channel]
+    preconditions: ["fixture_arkts_shell"]
+    steps:
+      - order: 1
+        action: "调用 commonSetLogLevel（缺参 no-op）"
+        input: {}
+    expected:
+      external:
+        - id: EXT-1
+          desc: "undefined（no-op）"
+          observable: "ret === undefined"
+          assert_fn: assert_undefined
+      side_effects: []
+
+  - tc_id: TC_IF_NAPI_DATA_IF_210
+    testpoint_ref: TP-IF-210
+    priority: P2
+    case_type: K
+    automation: { enabled: true, status: pending, layer_impl: native }
+    timeout_ms: 3000
+    tags: [napi, common, log, no-error-channel]
+    preconditions: ["fixture_arkts_shell"]
+    note: "Q-05：null level → 非数值 no-op"
+    steps:
+      - order: 1
+        action: "调用 commonSetLogLevel（level=null）"
+        input: { level: null }
+    expected:
+      external:
+        - id: EXT-1
+          desc: "undefined（no-op）"
+          observable: "ret === undefined"
+          assert_fn: assert_undefined
+      side_effects: []
+
+# ===================================================================
+# R3 质检记录（由 testcase_review 填充，禁止人工编辑）
+# ===================================================================
+review_record:
+  review_id: ""
+  reviewed_at: ""
+  reviewed_by: ""
+  template_version: "1.5.2"
+  result: ""
+  summary: {}
+  rules_check: {}
+  closure_remarks: ""

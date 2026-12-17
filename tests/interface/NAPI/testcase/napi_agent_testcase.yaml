@@ -1,0 +1,2189 @@
+# ============================================================
+# Test Case Bundle — NAPI Agent 执行面（agent/runner/controller）
+# design: openspec/tests/design/interface/napi_agent.md (TSD_IF_NAPI_AGENT_20261116)
+# generated_by: inline (interface_test_design 内联生成，testcase_gen 检测到即跳过)
+# 执行环境: HarmonyOS 设备/模拟器 + ArkTS ohostest 测试壳（hdc 部署）
+# 模型替身: 设备本地 OpenAI 兼容 stub server（CONST-007，关卡 1 裁定）
+# 口径注记:
+#   - 未登记/缺参/销毁后 → 120100 三键信封（Q-09 码族）
+#   - skill path 非法 → 120103；kind 非法/资源面缺参 → 121300
+#   - 六个"实测留痕"用例断言可解析返回 + record，不预设码值
+#   - D5 死锁约束：callback tool 用例全部走 stream 路径（SPEC-004）
+# ============================================================
+bundle_info:
+  bundle_id: TCB_IF_NAPI_AGENT_20261116
+  design_id: TSD_IF_NAPI_AGENT_20261116
+  category: interface
+  extend_of: ""
+  version: 1.0.0
+  generated_at: 2026-11-17
+  generated_by: inline
+  code_root: "src/tests/arkts/tests/if/napi_agent/"
+
+testcases:
+
+  # ============== 域一 agent (TP-IF-001~049) ==============
+  - tc_id: TC_IF_NAPI_AGENT_IF_001
+    testpoint_ref: TP-IF-001
+    priority: P0
+    case_type: N
+    automation: { enabled: true, status: pending, layer_impl: native }
+    timeout_ms: 3000
+    tags: [napi, agent, create]
+    preconditions: ["fixture_arkts_shell"]
+    steps:
+      - order: 1
+        action: "调用 agentCreate"
+        input: { agentId: "agt-1", name: "测试Agent", description: "簇②测试" }
+    expected:
+      external:
+        - id: EXT-1
+          desc: "返回 agentId"
+          observable: "ret == 'agt-1'"
+          assert_fn: assert_eq
+      side_effects: []
+
+  - tc_id: TC_IF_NAPI_AGENT_IF_002
+    testpoint_ref: TP-IF-002
+    priority: P1
+    case_type: B
+    automation: { enabled: true, status: pending, layer_impl: native }
+    timeout_ms: 3000
+    tags: [napi, agent, create]
+    preconditions: ["fixture_arkts_shell", "fixture_agent: agt-1 已创建"]
+    note: "Q-05 实测留痕：同 id 重复 create 行为"
+    steps:
+      - order: 1
+        action: "调用 agentCreate（同 id 第二次）"
+        input: { agentId: "agt-1", name: "测试Agent", description: "簇②测试" }
+    expected:
+      external:
+        - id: EXT-1
+          desc: "按实测记录（覆盖/报错）"
+          observable: "record(ret)"
+          assert_fn: assert_record
+      side_effects: []
+
+  - tc_id: TC_IF_NAPI_AGENT_IF_003
+    testpoint_ref: TP-IF-003
+    priority: P1
+    case_type: K
+    automation: { enabled: true, status: pending, layer_impl: native }
+    timeout_ms: 3000
+    tags: [napi, agent, error-code]
+    preconditions: ["fixture_arkts_shell"]
+    note: "Q-09 码族：缺参→120100"
+    steps:
+      - order: 1
+        action: "调用 agentCreate（缺参）"
+        input: {}
+    expected:
+      return_error: { kind: structured, code: 120100 }
+      external:
+        - id: EXT-1
+          desc: "120100 信封"
+          observable: "parsed.code == 120100"
+          assert_fn: assert_error_json
+      side_effects: []
+
+  - tc_id: TC_IF_NAPI_AGENT_IF_004
+    testpoint_ref: TP-IF-004
+    priority: P2
+    case_type: B
+    automation: { enabled: true, status: pending, layer_impl: native }
+    timeout_ms: 3000
+    tags: [napi, agent, boundary]
+    preconditions: ["fixture_arkts_shell"]
+    note: "空 id 注册边界（Q-05 族实测留痕）"
+    steps:
+      - order: 1
+        action: "调用 agentCreate（agentId=''）"
+        input: { agentId: "", name: "n", description: "d" }
+    expected:
+      external:
+        - id: EXT-1
+          desc: "按实测记录"
+          observable: "record(ret)"
+          assert_fn: assert_record
+      side_effects: []
+
+  - tc_id: TC_IF_NAPI_AGENT_IF_005
+    testpoint_ref: TP-IF-005
+    priority: P0
+    case_type: N
+    automation: { enabled: true, status: pending, layer_impl: native }
+    timeout_ms: 3000
+    tags: [napi, agent, configure]
+    preconditions: ["fixture_agent: agt-1 已创建", "fixture_stub_server: OpenAI 兼容 stub 已启动"]
+    steps:
+      - order: 1
+        action: "调用 agentConfigure（指向 stub）"
+        input: { agentId: "agt-1", configJson: '{"model_provider":"OpenAI","api_base":"http://127.0.0.1:<stub_port>/v1","model_name":"stub","api_key":"stub"}' }
+    expected:
+      external:
+        - id: EXT-1
+          desc: "undefined"
+          observable: "ret === undefined"
+          assert_fn: assert_undefined
+      side_effects: []
+
+  - tc_id: TC_IF_NAPI_AGENT_IF_006
+    testpoint_ref: TP-IF-006
+    priority: P1
+    case_type: N
+    automation: { enabled: true, status: pending, layer_impl: native }
+    timeout_ms: 3000
+    tags: [napi, agent, configure]
+    preconditions: ["fixture_agent: agt-1 已创建"]
+    steps:
+      - order: 1
+        action: "调用 agentConfigure（空对象默认）"
+        input: { agentId: "agt-1", configJson: "{}" }
+    expected:
+      external:
+        - id: EXT-1
+          desc: "undefined"
+          observable: "ret === undefined"
+          assert_fn: assert_undefined
+      side_effects: []
+
+  - tc_id: TC_IF_NAPI_AGENT_IF_007
+    testpoint_ref: TP-IF-007
+    priority: P0
+    case_type: K
+    automation: { enabled: true, status: pending, layer_impl: native }
+    timeout_ms: 3000
+    tags: [napi, agent, error-code]
+    preconditions: ["fixture_arkts_shell"]
+    steps:
+      - order: 1
+        action: "调用 agentConfigure（未登记 id）"
+        input: { agentId: "no-such-agent", configJson: "{}" }
+    expected:
+      return_error: { kind: structured, code: 120100 }
+      external:
+        - id: EXT-1
+          desc: "120100"
+          observable: "parsed.code == 120100"
+          assert_fn: assert_error_json
+      side_effects: []
+
+  - tc_id: TC_IF_NAPI_AGENT_IF_008
+    testpoint_ref: TP-IF-008
+    priority: P1
+    case_type: K
+    automation: { enabled: true, status: pending, layer_impl: native }
+    timeout_ms: 3000
+    tags: [napi, agent]
+    preconditions: ["fixture_agent: agt-1"]
+    note: "守卫外路径：坏 JSON 实测留痕，不预设码值"
+    steps:
+      - order: 1
+        action: "调用 agentConfigure（坏 JSON）"
+        input: { agentId: "agt-1", configJson: "bad" }
+    expected:
+      external:
+        - id: EXT-1
+          desc: "按实测记录"
+          observable: "record(parsed)"
+          assert_fn: assert_record
+      side_effects: []
+
+  - tc_id: TC_IF_NAPI_AGENT_IF_009
+    testpoint_ref: TP-IF-009
+    priority: P1
+    case_type: K
+    automation: { enabled: true, status: pending, layer_impl: native }
+    timeout_ms: 3000
+    tags: [napi, agent, error-code]
+    preconditions: ["fixture_agent: agt-1"]
+    steps:
+      - order: 1
+        action: "调用 agentConfigure（缺参）"
+        input: { agentId: "agt-1" }
+    expected:
+      return_error: { kind: structured, code: 120100 }
+      external:
+        - id: EXT-1
+          desc: "120100（Q-09 码族）"
+          observable: "parsed.code == 120100"
+          assert_fn: assert_error_json
+      side_effects: []
+
+  - tc_id: TC_IF_NAPI_AGENT_IF_010
+    testpoint_ref: TP-IF-010
+    priority: P0
+    case_type: N
+    automation: { enabled: true, status: pending, layer_impl: native }
+    timeout_ms: 30000
+    tags: [napi, agent, invoke, stub]
+    preconditions: ["fixture_agent_stub: agt-1 已创建并 configure 指向 stub"]
+    steps:
+      - order: 1
+        action: "调用 agentInvoke"
+        input: { agentId: "agt-1", inputsJson: '{"query":"hi"}' }
+    expected:
+      external:
+        - id: EXT-1
+          desc: "answer 形状"
+          observable: "parsed.result_type == 'answer' && parsed.output 非空"
+          assert_fn: assert_invoke_result
+      side_effects: []
+
+  - tc_id: TC_IF_NAPI_AGENT_IF_011
+    testpoint_ref: TP-IF-011
+    priority: P1
+    case_type: N
+    automation: { enabled: true, status: pending, layer_impl: native }
+    timeout_ms: 30000
+    tags: [napi, agent, invoke]
+    preconditions: ["fixture_agent_stub"]
+    steps:
+      - order: 1
+        action: "agentInvoke（conversationId 显式）"
+        input: { agentId: "agt-1", inputsJson: '{"query":"hi"}', conversationId: "conv-1" }
+    expected:
+      external:
+        - id: EXT-1
+          desc: "Ok 臂"
+          observable: "parsed.result_type == 'answer'"
+          assert_fn: assert_invoke_result
+      side_effects: []
+
+  - tc_id: TC_IF_NAPI_AGENT_IF_012
+    testpoint_ref: TP-IF-012
+    priority: P1
+    case_type: B
+    automation: { enabled: true, status: pending, layer_impl: native }
+    timeout_ms: 30000
+    tags: [napi, agent, invoke, boundary]
+    preconditions: ["fixture_agent_stub"]
+    note: "extract_optional_string 契约：空串→None→core 生成 UUID"
+    steps:
+      - order: 1
+        action: "agentInvoke（conversationId=''）"
+        input: { agentId: "agt-1", inputsJson: '{"query":"hi"}', conversationId: "" }
+    expected:
+      external:
+        - id: EXT-1
+          desc: "Ok 臂（UUID 由 core 生成）"
+          observable: "parsed.result_type == 'answer'"
+          assert_fn: assert_invoke_result
+      side_effects: []
+
+  - tc_id: TC_IF_NAPI_AGENT_IF_013
+    testpoint_ref: TP-IF-013
+    priority: P1
+    case_type: F
+    automation: { enabled: true, status: pending, layer_impl: native }
+    timeout_ms: 30000
+    tags: [napi, agent, invoke]
+    preconditions: ["fixture_agent_stub"]
+    steps:
+      - order: 1
+        action: "agentInvoke 同会话第一次"
+        input: { agentId: "agt-1", inputsJson: '{"query":"q1"}', conversationId: "conv-2" }
+      - order: 2
+        action: "agentInvoke 同会话第二次"
+        input: { agentId: "agt-1", inputsJson: '{"query":"q2"}', conversationId: "conv-2" }
+    expected:
+      external:
+        - id: EXT-1
+          desc: "两次均 answer（会话复用）"
+          observable: "parsed1.result_type == 'answer' && parsed2.result_type == 'answer'"
+          assert_fn: assert_invoke_result
+      side_effects: []
+
+  - tc_id: TC_IF_NAPI_AGENT_IF_014
+    testpoint_ref: TP-IF-014
+    priority: P0
+    case_type: K
+    automation: { enabled: true, status: pending, layer_impl: native }
+    timeout_ms: 3000
+    tags: [napi, agent, error-code]
+    preconditions: ["fixture_arkts_shell"]
+    steps:
+      - order: 1
+        action: "agentInvoke（未登记 id）"
+        input: { agentId: "no-such-agent", inputsJson: '{"query":"hi"}' }
+    expected:
+      return_error: { kind: structured, code: 120100 }
+      external:
+        - id: EXT-1
+          desc: "120100"
+          observable: "parsed.code == 120100"
+          assert_fn: assert_error_json
+      side_effects: []
+
+  - tc_id: TC_IF_NAPI_AGENT_IF_015
+    testpoint_ref: TP-IF-015
+    priority: P1
+    case_type: K
+    automation: { enabled: true, status: pending, layer_impl: native }
+    timeout_ms: 3000
+    tags: [napi, agent]
+    preconditions: ["fixture_agent_stub"]
+    note: "守卫外路径：inputsJson 非法实测留痕"
+    steps:
+      - order: 1
+        action: "agentInvoke（inputsJson 非法）"
+        input: { agentId: "agt-1", inputsJson: "bad" }
+    expected:
+      external:
+        - id: EXT-1
+          desc: "按实测记录"
+          observable: "record(parsed)"
+          assert_fn: assert_record
+      side_effects: []
+
+  - tc_id: TC_IF_NAPI_AGENT_IF_016
+    testpoint_ref: TP-IF-016
+    priority: P1
+    case_type: K
+    automation: { enabled: true, status: pending, layer_impl: native }
+    timeout_ms: 3000
+    tags: [napi, agent, error-code]
+    preconditions: ["fixture_agent_stub"]
+    steps:
+      - order: 1
+        action: "agentInvoke（缺参）"
+        input: { agentId: "agt-1" }
+    expected:
+      return_error: { kind: structured, code: 120100 }
+      external:
+        - id: EXT-1
+          desc: "120100"
+          observable: "parsed.code == 120100"
+          assert_fn: assert_error_json
+      side_effects: []
+
+  - tc_id: TC_IF_NAPI_AGENT_IF_017
+    testpoint_ref: TP-IF-017
+    priority: P1
+    case_type: N
+    automation: { enabled: true, status: pending, layer_impl: native }
+    timeout_ms: 3000
+    tags: [napi, agent, card]
+    preconditions: ["fixture_agent: agt-1"]
+    steps:
+      - order: 1
+        action: "调用 agentGetCard"
+        input: { agentId: "agt-1" }
+    expected:
+      external:
+        - id: EXT-1
+          desc: "卡片 name 匹配"
+          observable: "parsed.name == '测试Agent'"
+          assert_fn: assert_eq
+      side_effects: []
+
+  - tc_id: TC_IF_NAPI_AGENT_IF_018
+    testpoint_ref: TP-IF-018
+    priority: P1
+    case_type: K
+    automation: { enabled: true, status: pending, layer_impl: native }
+    timeout_ms: 3000
+    tags: [napi, agent, error-code]
+    preconditions: ["fixture_arkts_shell"]
+    steps:
+      - order: 1
+        action: "agentGetCard（未登记）"
+        input: { agentId: "no-such-agent" }
+    expected:
+      return_error: { kind: structured, code: 120100 }
+      external:
+        - id: EXT-1
+          desc: "120100"
+          observable: "parsed.code == 120100"
+          assert_fn: assert_error_json
+      side_effects: []
+
+  - tc_id: TC_IF_NAPI_AGENT_IF_019
+    testpoint_ref: TP-IF-019
+    priority: P2
+    case_type: K
+    automation: { enabled: true, status: pending, layer_impl: native }
+    timeout_ms: 3000
+    tags: [napi, agent, error-code]
+    preconditions: ["fixture_arkts_shell"]
+    steps:
+      - order: 1
+        action: "agentGetCard（缺参）"
+        input: {}
+    expected:
+      return_error: { kind: structured, code: 120100 }
+      external:
+        - id: EXT-1
+          desc: "120100"
+          observable: "parsed.code == 120100"
+          assert_fn: assert_error_json
+      side_effects: []
+
+  - tc_id: TC_IF_NAPI_AGENT_IF_020
+    testpoint_ref: TP-IF-020
+    priority: P1
+    case_type: N
+    automation: { enabled: true, status: pending, layer_impl: native }
+    timeout_ms: 3000
+    tags: [napi, agent, destroy]
+    preconditions: ["fixture_agent: agt-destroy 已创建"]
+    steps:
+      - order: 1
+        action: "调用 agentDestroy"
+        input: { agentId: "agt-destroy" }
+    expected:
+      external:
+        - id: EXT-1
+          desc: "undefined"
+          observable: "ret === undefined"
+          assert_fn: assert_undefined
+      side_effects: []
+
+  - tc_id: TC_IF_NAPI_AGENT_IF_021
+    testpoint_ref: TP-IF-021
+    priority: P0
+    case_type: F
+    automation: { enabled: true, status: pending, layer_impl: native }
+    timeout_ms: 3000
+    tags: [napi, agent, destroy]
+    preconditions: ["fixture_agent: agt-destroy2 已创建"]
+    steps:
+      - order: 1
+        action: "agentDestroy"
+        input: { agentId: "agt-destroy2" }
+      - order: 2
+        action: "agentInvoke 验证不可用"
+        input: { agentId: "agt-destroy2", inputsJson: '{"query":"hi"}' }
+    expected:
+      external:
+        - id: EXT-1
+          desc: "120100（销毁后不可用）"
+          observable: "parsed2.code == 120100"
+          assert_fn: assert_error_json
+      side_effects: []
+
+  - tc_id: TC_IF_NAPI_AGENT_IF_022
+    testpoint_ref: TP-IF-022
+    priority: P1
+    case_type: K
+    automation: { enabled: true, status: pending, layer_impl: native }
+    timeout_ms: 3000
+    tags: [napi, agent, error-code]
+    preconditions: ["fixture_arkts_shell"]
+    steps:
+      - order: 1
+        action: "agentDestroy（未登记）"
+        input: { agentId: "no-such-agent" }
+    expected:
+      return_error: { kind: structured, code: 120100 }
+      external:
+        - id: EXT-1
+          desc: "120100"
+          observable: "parsed.code == 120100"
+          assert_fn: assert_error_json
+      side_effects: []
+
+  - tc_id: TC_IF_NAPI_AGENT_IF_023
+    testpoint_ref: TP-IF-023
+    priority: P0
+    case_type: N
+    automation: { enabled: true, status: pending, layer_impl: native }
+    timeout_ms: 3000
+    tags: [napi, agent, tool]
+    preconditions: ["fixture_agent: agt-1"]
+    steps:
+      - order: 1
+        action: "调用 agentAddTool（全字段卡）"
+        input: { agentId: "agt-1", toolCardJson: '{"id":"t1","name":"weather","description":"查天气","input_params":{"type":"object"}}' }
+    expected:
+      external:
+        - id: EXT-1
+          desc: "added_{name} 确认串"
+          observable: "ret == 'added_weather'"
+          assert_fn: assert_eq
+      side_effects: []
+
+  - tc_id: TC_IF_NAPI_AGENT_IF_024
+    testpoint_ref: TP-IF-024
+    priority: P0
+    case_type: N
+    automation: { enabled: true, status: pending, layer_impl: native }
+    timeout_ms: 3000
+    tags: [napi, agent, tool]
+    preconditions: ["fixture_agent: agt-1"]
+    steps:
+      - order: 1
+        action: "agentAddTool（缺 id 回退 name）"
+        input: { agentId: "agt-1", toolCardJson: '{"name":"weather2","description":"x"}' }
+    expected:
+      external:
+        - id: EXT-1
+          desc: "added_weather2"
+          observable: "ret == 'added_weather2'"
+          assert_fn: assert_eq
+      side_effects: []
+
+  - tc_id: TC_IF_NAPI_AGENT_IF_025
+    testpoint_ref: TP-IF-025
+    priority: P1
+    case_type: F
+    automation: { enabled: true, status: pending, layer_impl: native }
+    timeout_ms: 3000
+    tags: [napi, agent, tool]
+    preconditions: ["fixture_agent: agt-1"]
+    steps:
+      - order: 1
+        action: "agentAddTool"
+        input: { agentId: "agt-1", toolCardJson: '{"id":"t-ls","name":"listcheck","description":"x"}' }
+      - order: 2
+        action: "agentListTools 验证"
+        input: { agentId: "agt-1" }
+    expected:
+      external:
+        - id: EXT-1
+          desc: "列表含该工具"
+          observable: "JSON.stringify(ret2).includes('listcheck')"
+          assert_fn: assert_contains
+      side_effects: []
+
+  - tc_id: TC_IF_NAPI_AGENT_IF_026
+    testpoint_ref: TP-IF-026
+    priority: P1
+    case_type: K
+    automation: { enabled: true, status: pending, layer_impl: native }
+    timeout_ms: 3000
+    tags: [napi, agent, error-code]
+    preconditions: ["fixture_arkts_shell"]
+    steps:
+      - order: 1
+        action: "agentAddTool（未登记 id）"
+        input: { agentId: "no-such-agent", toolCardJson: '{"id":"t","name":"w","description":"x"}' }
+    expected:
+      return_error: { kind: structured, code: 120100 }
+      external:
+        - id: EXT-1
+          desc: "120100"
+          observable: "parsed.code == 120100"
+          assert_fn: assert_error_json
+      side_effects: []
+
+  - tc_id: TC_IF_NAPI_AGENT_IF_027
+    testpoint_ref: TP-IF-027
+    priority: P1
+    case_type: K
+    automation: { enabled: true, status: pending, layer_impl: native }
+    timeout_ms: 3000
+    tags: [napi, agent]
+    preconditions: ["fixture_agent: agt-1"]
+    note: "守卫外路径实测留痕"
+    steps:
+      - order: 1
+        action: "agentAddTool（坏卡 JSON）"
+        input: { agentId: "agt-1", toolCardJson: "bad" }
+    expected:
+      external:
+        - id: EXT-1
+          desc: "按实测记录"
+          observable: "record(parsed)"
+          assert_fn: assert_record
+      side_effects: []
+
+  - tc_id: TC_IF_NAPI_AGENT_IF_028
+    testpoint_ref: TP-IF-028
+    priority: P1
+    case_type: K
+    automation: { enabled: true, status: pending, layer_impl: native }
+    timeout_ms: 3000
+    tags: [napi, agent, error-code]
+    preconditions: ["fixture_agent: agt-1"]
+    steps:
+      - order: 1
+        action: "agentAddTool（缺参）"
+        input: { agentId: "agt-1" }
+    expected:
+      return_error: { kind: structured, code: 120100 }
+      external:
+        - id: EXT-1
+          desc: "120100"
+          observable: "parsed.code == 120100"
+          assert_fn: assert_error_json
+      side_effects: []
+
+  - tc_id: TC_IF_NAPI_AGENT_IF_029
+    testpoint_ref: TP-IF-029
+    priority: P1
+    case_type: F
+    automation: { enabled: true, status: pending, layer_impl: native }
+    timeout_ms: 3000
+    tags: [napi, agent, config]
+    preconditions: ["fixture_agent: agt-1"]
+    steps:
+      - order: 1
+        action: "agentConfigure（最小合法）"
+        input: { agentId: "agt-1", configJson: '{"max_iterations":3}' }
+      - order: 2
+        action: "agentGetConfig 读回"
+        input: { agentId: "agt-1" }
+    expected:
+      external:
+        - id: EXT-1
+          desc: "配置可解析"
+          observable: "JSON.parse(ret2) 为对象"
+          assert_fn: assert_ok
+      side_effects: []
+
+  - tc_id: TC_IF_NAPI_AGENT_IF_030
+    testpoint_ref: TP-IF-030
+    priority: P1
+    case_type: K
+    automation: { enabled: true, status: pending, layer_impl: native }
+    timeout_ms: 3000
+    tags: [napi, agent, error-code]
+    preconditions: ["fixture_arkts_shell"]
+    steps:
+      - order: 1
+        action: "agentGetConfig（未登记）"
+        input: { agentId: "no-such-agent" }
+    expected:
+      return_error: { kind: structured, code: 120100 }
+      external:
+        - id: EXT-1
+          desc: "120100"
+          observable: "parsed.code == 120100"
+          assert_fn: assert_error_json
+      side_effects: []
+
+  - tc_id: TC_IF_NAPI_AGENT_IF_031
+    testpoint_ref: TP-IF-031
+    priority: P1
+    case_type: N
+    automation: { enabled: true, status: pending, layer_impl: native }
+    timeout_ms: 3000
+    tags: [napi, agent, tool]
+    preconditions: ["fixture_agent: agt-fresh 新建未加工具"]
+    steps:
+      - order: 1
+        action: "agentListTools（空）"
+        input: { agentId: "agt-fresh" }
+    expected:
+      external:
+        - id: EXT-1
+          desc: "空列表"
+          observable: "ret.length == 0"
+          assert_fn: assert_eq
+      side_effects: []
+
+  - tc_id: TC_IF_NAPI_AGENT_IF_032
+    testpoint_ref: TP-IF-032
+    priority: P1
+    case_type: F
+    automation: { enabled: true, status: pending, layer_impl: native }
+    timeout_ms: 3000
+    tags: [napi, agent, tool]
+    preconditions: ["fixture_agent: agt-1 已加 2 工具（IF_023/024）"]
+    steps:
+      - order: 1
+        action: "agentListTools"
+        input: { agentId: "agt-1" }
+    expected:
+      external:
+        - id: EXT-1
+          desc: "2 项"
+          observable: "ret.length == 2"
+          assert_fn: assert_eq
+      side_effects: []
+
+  - tc_id: TC_IF_NAPI_AGENT_IF_033
+    testpoint_ref: TP-IF-033
+    priority: P1
+    case_type: K
+    automation: { enabled: true, status: pending, layer_impl: native }
+    timeout_ms: 3000
+    tags: [napi, agent, error-code]
+    preconditions: ["fixture_arkts_shell"]
+    steps:
+      - order: 1
+        action: "agentListTools（未登记）"
+        input: { agentId: "no-such-agent" }
+    expected:
+      return_error: { kind: structured, code: 120100 }
+      external:
+        - id: EXT-1
+          desc: "120100"
+          observable: "parsed.code == 120100"
+          assert_fn: assert_error_json
+      side_effects: []
+
+  - tc_id: TC_IF_NAPI_AGENT_IF_034
+    testpoint_ref: TP-IF-034
+    priority: P1
+    case_type: F
+    automation: { enabled: true, status: pending, layer_impl: native }
+    timeout_ms: 3000
+    tags: [napi, agent, tool]
+    preconditions: ["fixture_agent: agt-1 已加 t1（IF_023）"]
+    note: "Q-06 假设断言：移除→1，实测留痕"
+    steps:
+      - order: 1
+        action: "agentRemoveTool（已注册工具）"
+        input: { agentId: "agt-1", toolName: "weather" }
+    expected:
+      external:
+        - id: EXT-1
+          desc: "返回 1"
+          observable: "ret == 1"
+          assert_fn: assert_eq
+      side_effects: []
+
+  - tc_id: TC_IF_NAPI_AGENT_IF_035
+    testpoint_ref: TP-IF-035
+    priority: P1
+    case_type: N
+    automation: { enabled: true, status: pending, layer_impl: native }
+    timeout_ms: 3000
+    tags: [napi, agent, tool]
+    preconditions: ["fixture_agent: agt-1"]
+    steps:
+      - order: 1
+        action: "agentRemoveTool（不存在工具）"
+        input: { agentId: "agt-1", toolName: "no-such-tool" }
+    expected:
+      external:
+        - id: EXT-1
+          desc: "返回 0"
+          observable: "ret == 0"
+          assert_fn: assert_eq
+      side_effects: []
+
+  - tc_id: TC_IF_NAPI_AGENT_IF_036
+    testpoint_ref: TP-IF-036
+    priority: P1
+    case_type: K
+    automation: { enabled: true, status: pending, layer_impl: native }
+    timeout_ms: 3000
+    tags: [napi, agent, error-code]
+    preconditions: ["fixture_arkts_shell"]
+    steps:
+      - order: 1
+        action: "agentRemoveTool（未登记 id）"
+        input: { agentId: "no-such-agent", toolName: "w" }
+    expected:
+      return_error: { kind: structured, code: 120100 }
+      external:
+        - id: EXT-1
+          desc: "120100"
+          observable: "parsed.code == 120100"
+          assert_fn: assert_error_json
+      side_effects: []
+
+  - tc_id: TC_IF_NAPI_AGENT_IF_037
+    testpoint_ref: TP-IF-037
+    priority: P1
+    case_type: N
+    automation: { enabled: true, status: pending, layer_impl: native }
+    timeout_ms: 3000
+    tags: [napi, agent, skill]
+    preconditions: ["fixture_agent: agt-1", "fixture_skill_path: 合法 skill 目录已部署"]
+    steps:
+      - order: 1
+        action: "agentRegisterSkill（路径数组）"
+        input: { agentId: "agt-1", skillPathJson: '["<skill_path>"]' }
+    expected:
+      external:
+        - id: EXT-1
+          desc: "undefined"
+          observable: "ret === undefined"
+          assert_fn: assert_undefined
+      side_effects: []
+
+  - tc_id: TC_IF_NAPI_AGENT_IF_038
+    testpoint_ref: TP-IF-038
+    priority: P1
+    case_type: N
+    automation: { enabled: true, status: pending, layer_impl: native }
+    timeout_ms: 3000
+    tags: [napi, agent, skill]
+    preconditions: ["fixture_agent: agt-1", "fixture_skill_path"]
+    steps:
+      - order: 1
+        action: "agentRegisterSkill（非空单串）"
+        input: { agentId: "agt-1", skillPathJson: '"<skill_path>"' }
+    expected:
+      external:
+        - id: EXT-1
+          desc: "undefined"
+          observable: "ret === undefined"
+          assert_fn: assert_undefined
+      side_effects: []
+
+  - tc_id: TC_IF_NAPI_AGENT_IF_039
+    testpoint_ref: TP-IF-039
+    priority: P0
+    case_type: K
+    automation: { enabled: true, status: pending, layer_impl: native }
+    timeout_ms: 3000
+    tags: [napi, agent, error-code]
+    preconditions: ["fixture_agent: agt-1"]
+    note: "120103 = ERR_AGENT_PAYLOAD（napi 独有码）"
+    steps:
+      - order: 1
+        action: "agentRegisterSkill（空串非法）"
+        input: { agentId: "agt-1", skillPathJson: "" }
+    expected:
+      return_error: { kind: structured, code: 120103 }
+      external:
+        - id: EXT-1
+          desc: "120103"
+          observable: "parsed.code == 120103"
+          assert_fn: assert_error_json
+      side_effects: []
+
+  - tc_id: TC_IF_NAPI_AGENT_IF_040
+    testpoint_ref: TP-IF-040
+    priority: P1
+    case_type: K
+    automation: { enabled: true, status: pending, layer_impl: native }
+    timeout_ms: 3000
+    tags: [napi, agent, error-code]
+    preconditions: ["fixture_arkts_shell"]
+    steps:
+      - order: 1
+        action: "agentRegisterSkill（未登记 id）"
+        input: { agentId: "no-such-agent", skillPathJson: '["<skill_path>"]' }
+    expected:
+      return_error: { kind: structured, code: 120100 }
+      external:
+        - id: EXT-1
+          desc: "120100"
+          observable: "parsed.code == 120100"
+          assert_fn: assert_error_json
+      side_effects: []
+
+  - tc_id: TC_IF_NAPI_AGENT_IF_041
+    testpoint_ref: TP-IF-041
+    priority: P0
+    case_type: N
+    automation: { enabled: true, status: pending, layer_impl: native }
+    timeout_ms: 3000
+    tags: [napi, agent, stream, tsfn]
+    preconditions: ["fixture_agent_stub: agt-1 已 configure 指向 stub"]
+    steps:
+      - order: 1
+        action: "调用 agentStream"
+        input: { agentId: "agt-1", query: '{"query":"hi"}', conversationId: "conv-s", onChunk: "<arkts 回调>" }
+    expected:
+      external:
+        - id: EXT-1
+          desc: "立即返回 'started'"
+          observable: "ret == 'started'"
+          assert_fn: assert_eq
+      side_effects: []
+
+  - tc_id: TC_IF_NAPI_AGENT_IF_042
+    testpoint_ref: TP-IF-042
+    priority: P0
+    case_type: F
+    automation: { enabled: true, status: pending, layer_impl: native }
+    timeout_ms: 30000
+    tags: [napi, agent, stream, tsfn]
+    preconditions: ["fixture_agent_stub"]
+    steps:
+      - order: 1
+        action: "agentStream 并收集 onChunk 序列至 stream_end"
+        input: { agentId: "agt-1", query: '{"query":"hi"}', conversationId: "conv-s2", onChunk: "<收集回调>" }
+    expected:
+      external:
+        - id: EXT-1
+          desc: "存在 answer chunk 且末帧 stream_end"
+          observable: "frames 存在 type=='answer' && last.type == 'stream_end'"
+          assert_fn: assert_stream_frames
+      side_effects: []
+
+  - tc_id: TC_IF_NAPI_AGENT_IF_043
+    testpoint_ref: TP-IF-043
+    priority: P1
+    case_type: N
+    automation: { enabled: true, status: pending, layer_impl: native }
+    timeout_ms: 30000
+    tags: [napi, agent, stream, tsfn]
+    preconditions: ["fixture_agent_stub"]
+    steps:
+      - order: 1
+        action: "agentStream 并逐帧 JSON.parse payload"
+        input: { agentId: "agt-1", query: '{"query":"hi"}', conversationId: "conv-s3", onChunk: "<parse 回调>" }
+    expected:
+      external:
+        - id: EXT-1
+          desc: "每帧 payload 可 parse"
+          observable: "all frames JSON.parse succeed"
+          assert_fn: assert_parse_all
+      side_effects: []
+
+  - tc_id: TC_IF_NAPI_AGENT_IF_044
+    testpoint_ref: TP-IF-044
+    priority: P0
+    case_type: K
+    automation: { enabled: true, status: pending, layer_impl: native }
+    timeout_ms: 3000
+    tags: [napi, agent, stream, error-code]
+    preconditions: ["fixture_arkts_shell"]
+    steps:
+      - order: 1
+        action: "agentStream（未登记 id，同步错误臂）"
+        input: { agentId: "no-such-agent", query: "{}", conversationId: "c", onChunk: "<回调>" }
+    expected:
+      return_error: { kind: structured, code: 120100 }
+      external:
+        - id: EXT-1
+          desc: "120100"
+          observable: "parsed.code == 120100"
+          assert_fn: assert_error_json
+      side_effects: []
+
+  - tc_id: TC_IF_NAPI_AGENT_IF_045
+    testpoint_ref: TP-IF-045
+    priority: P1
+    case_type: K
+    automation: { enabled: true, status: pending, layer_impl: native }
+    timeout_ms: 3000
+    tags: [napi, agent, stream]
+    preconditions: ["fixture_agent_stub"]
+    note: "守卫外路径实测留痕"
+    steps:
+      - order: 1
+        action: "agentStream（缺 onChunk）"
+        input: { agentId: "agt-1", query: "{}", conversationId: "c" }
+    expected:
+      external:
+        - id: EXT-1
+          desc: "按实测记录"
+          observable: "record(ret)"
+          assert_fn: assert_record
+      side_effects: []
+
+  - tc_id: TC_IF_NAPI_AGENT_IF_046
+    testpoint_ref: TP-IF-046
+    priority: P0
+    case_type: N
+    automation: { enabled: true, status: pending, layer_impl: native }
+    timeout_ms: 3000
+    tags: [napi, agent, callback-tool]
+    preconditions: ["fixture_agent_stub: agt-1"]
+    steps:
+      - order: 1
+        action: "调用 agentAddCallbackTool"
+        input: { agentId: "agt-1", toolCardJson: '{"id":"cb1","name":"hosttool","description":"宿主工具"}', arkTsFn: "<同步 JSON 返回回调>" }
+    expected:
+      external:
+        - id: EXT-1
+          desc: "确认串非错误信封"
+          observable: "ret 含 'added_hosttool'"
+          assert_fn: assert_contains
+      side_effects: []
+
+  - tc_id: TC_IF_NAPI_AGENT_IF_047
+    testpoint_ref: TP-IF-047
+    priority: P0
+    case_type: F
+    automation: { enabled: true, status: pending, layer_impl: native }
+    timeout_ms: 30000
+    tags: [napi, agent, callback-tool, d5-compliant]
+    preconditions: ["fixture_agent_stub", "cb1 已注册（IF_046）"]
+    note: "D5 合规路径：callback tool 仅经 stream 驱动"
+    steps:
+      - order: 1
+        action: "agentStream 触发宿主工具调用"
+        input: { agentId: "agt-1", query: '{"query":"调用 hosttool"}', conversationId: "conv-cb", onChunk: "<收集回调>" }
+    expected:
+      external:
+        - id: EXT-1
+          desc: "回调执行且流含工具产出"
+          observable: "frames 含工具结果 chunk"
+          assert_fn: assert_stream_frames
+      side_effects: []
+
+  - tc_id: TC_IF_NAPI_AGENT_IF_048
+    testpoint_ref: TP-IF-048
+    priority: P1
+    case_type: F
+    automation: { enabled: true, status: pending, layer_impl: native }
+    timeout_ms: 30000
+    tags: [napi, agent, callback-tool, promise]
+    preconditions: ["fixture_agent_stub", "agt-1 注册 Promise 形态回调工具"]
+    steps:
+      - order: 1
+        action: "agentAddCallbackTool（arkTsFn 返回 Promise）"
+        input: { agentId: "agt-1", toolCardJson: '{"id":"cb2","name":"hosttool2","description":"x"}', arkTsFn: "<Promise 回调>" }
+      - order: 2
+        action: "agentStream 触发"
+        input: { agentId: "agt-1", query: '{"query":"调用 hosttool2"}', conversationId: "conv-cb2", onChunk: "<收集回调>" }
+    expected:
+      external:
+        - id: EXT-1
+          desc: "Promise settle 后流含产出"
+          observable: "frames 含工具结果"
+          assert_fn: assert_stream_frames
+      side_effects: []
+
+  - tc_id: TC_IF_NAPI_AGENT_IF_049
+    testpoint_ref: TP-IF-049
+    priority: P1
+    case_type: K
+    automation: { enabled: true, status: pending, layer_impl: native }
+    timeout_ms: 3000
+    tags: [napi, agent, error-code]
+    preconditions: ["fixture_arkts_shell"]
+    steps:
+      - order: 1
+        action: "agentAddCallbackTool（未登记 id）"
+        input: { agentId: "no-such-agent", toolCardJson: '{"id":"cb","name":"w","description":"x"}', arkTsFn: "<回调>" }
+    expected:
+      return_error: { kind: structured, code: 120100 }
+      external:
+        - id: EXT-1
+          desc: "120100"
+          observable: "parsed.code == 120100"
+          assert_fn: assert_error_json
+      side_effects: []
+
+  # ============== 域二 runner (TP-IF-050~085) ==============
+  - tc_id: TC_IF_NAPI_AGENT_IF_050
+    testpoint_ref: TP-IF-050
+    priority: P1
+    case_type: N
+    automation: { enabled: true, status: pending, layer_impl: native }
+    timeout_ms: 3000
+    tags: [napi, runner, lifecycle]
+    preconditions: ["fixture_runner_stopped: Runner 处于停止态"]
+    steps:
+      - order: 1
+        action: "调用 runnerStart"
+        input: {}
+    expected:
+      external:
+        - id: EXT-1
+          desc: "undefined"
+          observable: "ret === undefined"
+          assert_fn: assert_undefined
+      side_effects: []
+
+  - tc_id: TC_IF_NAPI_AGENT_IF_051
+    testpoint_ref: TP-IF-051
+    priority: P1
+    case_type: F
+    automation: { enabled: true, status: pending, layer_impl: native }
+    timeout_ms: 3000
+    tags: [napi, runner, lifecycle]
+    preconditions: ["fixture_runner_stopped"]
+    steps:
+      - order: 1
+        action: "runnerStart"
+        input: {}
+      - order: 2
+        action: "runnerIsStarted 验证"
+        input: {}
+    expected:
+      external:
+        - id: EXT-1
+          desc: "IsStarted==1"
+          observable: "ret2 == 1"
+          assert_fn: assert_eq
+      side_effects: []
+
+  - tc_id: TC_IF_NAPI_AGENT_IF_052
+    testpoint_ref: TP-IF-052
+    priority: P1
+    case_type: N
+    automation: { enabled: true, status: pending, layer_impl: native }
+    timeout_ms: 3000
+    tags: [napi, runner, lifecycle]
+    preconditions: ["fixture_runner_started"]
+    steps:
+      - order: 1
+        action: "调用 runnerStop"
+        input: {}
+    expected:
+      external:
+        - id: EXT-1
+          desc: "undefined"
+          observable: "ret === undefined"
+          assert_fn: assert_undefined
+      side_effects: []
+
+  - tc_id: TC_IF_NAPI_AGENT_IF_053
+    testpoint_ref: TP-IF-053
+    priority: P1
+    case_type: F
+    automation: { enabled: true, status: pending, layer_impl: native }
+    timeout_ms: 3000
+    tags: [napi, runner, lifecycle]
+    preconditions: ["fixture_runner_started"]
+    steps:
+      - order: 1
+        action: "runnerStop"
+        input: {}
+      - order: 2
+        action: "runnerIsStarted 验证"
+        input: {}
+    expected:
+      external:
+        - id: EXT-1
+          desc: "IsStarted==0"
+          observable: "ret2 == 0"
+          assert_fn: assert_eq
+      side_effects: []
+
+  - tc_id: TC_IF_NAPI_AGENT_IF_054
+    testpoint_ref: TP-IF-054
+    priority: P2
+    case_type: B
+    automation: { enabled: true, status: pending, layer_impl: native }
+    timeout_ms: 3000
+    tags: [napi, runner, lifecycle, boundary]
+    preconditions: ["fixture_runner_stopped"]
+    note: "未启动 Stop 幂等实测留痕"
+    steps:
+      - order: 1
+        action: "runnerStop（未启动态）"
+        input: {}
+    expected:
+      external:
+        - id: EXT-1
+          desc: "undefined（按实测记录）"
+          observable: "record(ret)"
+          assert_fn: assert_record
+      side_effects: []
+
+  - tc_id: TC_IF_NAPI_AGENT_IF_055
+    testpoint_ref: TP-IF-055
+    priority: P1
+    case_type: N
+    automation: { enabled: true, status: pending, layer_impl: native }
+    timeout_ms: 3000
+    tags: [napi, runner, lifecycle]
+    preconditions: ["fixture_runner_stopped: 全新进程态"]
+    steps:
+      - order: 1
+        action: "runnerIsStarted（初始态）"
+        input: {}
+    expected:
+      external:
+        - id: EXT-1
+          desc: "0"
+          observable: "ret == 0"
+          assert_fn: assert_eq
+      side_effects: []
+
+  - tc_id: TC_IF_NAPI_AGENT_IF_056
+    testpoint_ref: TP-IF-056
+    priority: P1
+    case_type: F
+    automation: { enabled: true, status: pending, layer_impl: native }
+    timeout_ms: 3000
+    tags: [napi, runner, lifecycle]
+    preconditions: ["fixture_runner_stopped"]
+    steps:
+      - order: 1
+        action: "start"
+        input: {}
+      - order: 2
+        action: "stop"
+        input: {}
+      - order: 3
+        action: "isStarted 终态验证"
+        input: {}
+    expected:
+      external:
+        - id: EXT-1
+          desc: "启停循环后 0"
+          observable: "ret3 == 0"
+          assert_fn: assert_eq
+      side_effects: []
+
+  - tc_id: TC_IF_NAPI_AGENT_IF_057
+    testpoint_ref: TP-IF-057
+    priority: P2
+    case_type: N
+    automation: { enabled: true, status: pending, layer_impl: native }
+    timeout_ms: 3000
+    tags: [napi, runner]
+    preconditions: ["fixture_runner_started"]
+    note: "Q-08：释放语义按实测留痕"
+    steps:
+      - order: 1
+        action: "runnerRelease"
+        input: { sessionId: "s-run" }
+    expected:
+      external:
+        - id: EXT-1
+          desc: "undefined"
+          observable: "record(ret)"
+          assert_fn: assert_record
+      side_effects: []
+
+  - tc_id: TC_IF_NAPI_AGENT_IF_058
+    testpoint_ref: TP-IF-058
+    priority: P2
+    case_type: B
+    automation: { enabled: true, status: pending, layer_impl: native }
+    timeout_ms: 3000
+    tags: [napi, runner]
+    preconditions: ["fixture_runner_started"]
+    steps:
+      - order: 1
+        action: "runnerRelease（不存在会话，幂等）"
+        input: { sessionId: "no-such-session" }
+    expected:
+      external:
+        - id: EXT-1
+          desc: "undefined（幂等）"
+          observable: "ret === undefined"
+          assert_fn: assert_undefined
+      side_effects: []
+
+  - tc_id: TC_IF_NAPI_AGENT_IF_059
+    testpoint_ref: TP-IF-059
+    priority: P1
+    case_type: N
+    automation: { enabled: true, status: pending, layer_impl: native }
+    timeout_ms: 3000
+    tags: [napi, runner, config]
+    preconditions: ["fixture_runner_started"]
+    note: "Q-07：最小 config 写入"
+    steps:
+      - order: 1
+        action: "runnerSetConfig"
+        input: { configJson: '{"session_timeout_ms":30000}' }
+    expected:
+      external:
+        - id: EXT-1
+          desc: "undefined"
+          observable: "ret === undefined"
+          assert_fn: assert_undefined
+      side_effects: []
+
+  - tc_id: TC_IF_NAPI_AGENT_IF_060
+    testpoint_ref: TP-IF-060
+    priority: P1
+    case_type: K
+    automation: { enabled: true, status: pending, layer_impl: native }
+    timeout_ms: 3000
+    tags: [napi, runner]
+    preconditions: ["fixture_runner_started"]
+    note: "守卫外路径实测留痕"
+    steps:
+      - order: 1
+        action: "runnerSetConfig（坏 JSON）"
+        input: { configJson: "bad" }
+    expected:
+      external:
+        - id: EXT-1
+          desc: "按实测记录"
+          observable: "record(parsed)"
+          assert_fn: assert_record
+      side_effects: []
+
+  - tc_id: TC_IF_NAPI_AGENT_IF_061
+    testpoint_ref: TP-IF-061
+    priority: P1
+    case_type: F
+    automation: { enabled: true, status: pending, layer_impl: native }
+    timeout_ms: 3000
+    tags: [napi, runner, config]
+    preconditions: ["fixture_runner_started"]
+    steps:
+      - order: 1
+        action: "runnerSetConfig"
+        input: { configJson: '{"session_timeout_ms":60000}' }
+      - order: 2
+        action: "runnerGetConfig 读回"
+        input: {}
+    expected:
+      external:
+        - id: EXT-1
+          desc: "读回与写入一致（对称）"
+          observable: "JSON.stringify(parsed2) 含写入字段"
+          assert_fn: assert_contains
+      side_effects: []
+
+  - tc_id: TC_IF_NAPI_AGENT_IF_062
+    testpoint_ref: TP-IF-062
+    priority: P2
+    case_type: N
+    automation: { enabled: true, status: pending, layer_impl: native }
+    timeout_ms: 3000
+    tags: [napi, runner, config]
+    preconditions: ["fixture_runner_started: 未 set 默认态"]
+    steps:
+      - order: 1
+        action: "runnerGetConfig（默认）"
+        input: {}
+    expected:
+      external:
+        - id: EXT-1
+          desc: "Ok 臂可解析"
+          observable: "JSON.parse(ret) 为对象"
+          assert_fn: assert_ok
+      side_effects: []
+
+  - tc_id: TC_IF_NAPI_AGENT_IF_063
+    testpoint_ref: TP-IF-063
+    priority: P0
+    case_type: N
+    automation: { enabled: true, status: pending, layer_impl: native }
+    timeout_ms: 30000
+    tags: [napi, runner, run-agent, stub]
+    preconditions: ["fixture_agent_stub: agt-1 已配置", "fixture_runner_started"]
+    steps:
+      - order: 1
+        action: "runnerRunAgent（ReAct agent）"
+        input: { agentId: "agt-1", inputsJson: '{"query":"hi"}' }
+    expected:
+      external:
+        - id: EXT-1
+          desc: "归约形状 answer"
+          observable: "parsed.result_type == 'answer'"
+          assert_fn: assert_invoke_result
+      side_effects: []
+
+  - tc_id: TC_IF_NAPI_AGENT_IF_064
+    testpoint_ref: TP-IF-064
+    priority: P0
+    case_type: F
+    automation: { enabled: true, status: pending, layer_impl: native }
+    timeout_ms: 30000
+    tags: [napi, runner, controller, cross]
+    preconditions: ["fixture_controller_stub: controller agent 已创建配置", "fixture_runner_started"]
+    steps:
+      - order: 1
+        action: "runnerRunAgent（controller agent）"
+        input: { agentId: "<controller_id>", inputsJson: '{"query":"hi"}' }
+    expected:
+      external:
+        - id: EXT-1
+          desc: "归约结果 answer（CONST-005 交叉）"
+          observable: "parsed.result_type == 'answer'"
+          assert_fn: assert_invoke_result
+      side_effects: []
+
+  - tc_id: TC_IF_NAPI_AGENT_IF_065
+    testpoint_ref: TP-IF-065
+    priority: P1
+    case_type: N
+    automation: { enabled: true, status: pending, layer_impl: native }
+    timeout_ms: 30000
+    tags: [napi, runner, run-agent]
+    preconditions: ["fixture_agent_stub", "fixture_runner_started"]
+    steps:
+      - order: 1
+        action: "runnerRunAgent（sessionId 显式）"
+        input: { agentId: "agt-1", inputsJson: '{"query":"hi"}', sessionId: "s-1" }
+    expected:
+      external:
+        - id: EXT-1
+          desc: "Ok 臂"
+          observable: "parsed.result_type == 'answer'"
+          assert_fn: assert_invoke_result
+      side_effects: []
+
+  - tc_id: TC_IF_NAPI_AGENT_IF_066
+    testpoint_ref: TP-IF-066
+    priority: P0
+    case_type: K
+    automation: { enabled: true, status: pending, layer_impl: native }
+    timeout_ms: 3000
+    tags: [napi, runner, error-code]
+    preconditions: ["fixture_runner_started"]
+    steps:
+      - order: 1
+        action: "runnerRunAgent（未登记 id）"
+        input: { agentId: "no-such-agent", inputsJson: '{"query":"hi"}' }
+    expected:
+      return_error: { kind: structured, code: 120100 }
+      external:
+        - id: EXT-1
+          desc: "120100（Agent not found）"
+          observable: "parsed.code == 120100"
+          assert_fn: assert_error_json
+      side_effects: []
+
+  - tc_id: TC_IF_NAPI_AGENT_IF_067
+    testpoint_ref: TP-IF-067
+    priority: P1
+    case_type: K
+    automation: { enabled: true, status: pending, layer_impl: native }
+    timeout_ms: 3000
+    tags: [napi, runner, error-code]
+    preconditions: ["fixture_runner_started"]
+    steps:
+      - order: 1
+        action: "runnerRunAgent（缺参）"
+        input: { agentId: "agt-1" }
+    expected:
+      return_error: { kind: structured, code: 120100 }
+      external:
+        - id: EXT-1
+          desc: "120100（Q-09）"
+          observable: "parsed.code == 120100"
+          assert_fn: assert_error_json
+      side_effects: []
+
+  - tc_id: TC_IF_NAPI_AGENT_IF_068
+    testpoint_ref: TP-IF-068
+    priority: P0
+    case_type: N
+    automation: { enabled: true, status: pending, layer_impl: native }
+    timeout_ms: 30000
+    tags: [napi, runner, streaming]
+    preconditions: ["fixture_agent_stub", "fixture_runner_started"]
+    note: "Q-04 留痕：runnerRunAgentStreaming=归约变体"
+    steps:
+      - order: 1
+        action: "runnerRunAgentStreaming"
+        input: { agentId: "agt-1", inputsJson: '{"query":"hi"}' }
+    expected:
+      external:
+        - id: EXT-1
+          desc: "归约流形状（record 留痕）"
+          observable: "record(parsed)"
+          assert_fn: assert_record
+      side_effects: []
+
+  - tc_id: TC_IF_NAPI_AGENT_IF_069
+    testpoint_ref: TP-IF-069
+    priority: P1
+    case_type: K
+    automation: { enabled: true, status: pending, layer_impl: native }
+    timeout_ms: 3000
+    tags: [napi, runner, error-code]
+    preconditions: ["fixture_runner_started"]
+    steps:
+      - order: 1
+        action: "runnerRunAgentStreaming（未登记）"
+        input: { agentId: "no-such-agent", inputsJson: '{"query":"hi"}' }
+    expected:
+      return_error: { kind: structured, code: 120100 }
+      external:
+        - id: EXT-1
+          desc: "120100"
+          observable: "parsed.code == 120100"
+          assert_fn: assert_error_json
+      side_effects: []
+
+  - tc_id: TC_IF_NAPI_AGENT_IF_070
+    testpoint_ref: TP-IF-070
+    priority: P1
+    case_type: N
+    automation: { enabled: true, status: pending, layer_impl: native }
+    timeout_ms: 3000
+    tags: [napi, runner, workflow-key]
+    preconditions: ["fixture_arkts_shell"]
+    steps:
+      - order: 1
+        action: "runnerGenerateWorkflowKey（id+version）"
+        input: { workflowId: "wf1", workflowVersion: "v2" }
+    expected:
+      external:
+        - id: EXT-1
+          desc: "'wf1_v2'"
+          observable: "ret == 'wf1_v2'"
+          assert_fn: assert_eq
+      side_effects: []
+
+  - tc_id: TC_IF_NAPI_AGENT_IF_071
+    testpoint_ref: TP-IF-071
+    priority: P1
+    case_type: B
+    automation: { enabled: true, status: pending, layer_impl: native }
+    timeout_ms: 3000
+    tags: [napi, runner, workflow-key, boundary]
+    preconditions: ["fixture_arkts_shell"]
+    steps:
+      - order: 1
+        action: "runnerGenerateWorkflowKey（version 缺省）"
+        input: { workflowId: "wf1" }
+    expected:
+      external:
+        - id: EXT-1
+          desc: "'wf1_'"
+          observable: "ret == 'wf1_'"
+          assert_fn: assert_eq
+      side_effects: []
+
+  - tc_id: TC_IF_NAPI_AGENT_IF_072
+    testpoint_ref: TP-IF-072
+    priority: P1
+    case_type: B
+    automation: { enabled: true, status: pending, layer_impl: native }
+    timeout_ms: 3000
+    tags: [napi, runner, workflow-key, boundary]
+    preconditions: ["fixture_arkts_shell"]
+    steps:
+      - order: 1
+        action: "runnerGenerateWorkflowKey（version 空串）"
+        input: { workflowId: "wf1", workflowVersion: "" }
+    expected:
+      external:
+        - id: EXT-1
+          desc: "'wf1_'（空串同缺省）"
+          observable: "ret == 'wf1_'"
+          assert_fn: assert_eq
+      side_effects: []
+
+  - tc_id: TC_IF_NAPI_AGENT_IF_073
+    testpoint_ref: TP-IF-073
+    priority: P2
+    case_type: B
+    automation: { enabled: true, status: pending, layer_impl: native }
+    timeout_ms: 3000
+    tags: [napi, runner, workflow-key, boundary]
+    preconditions: ["fixture_arkts_shell"]
+    note: "空 id 边界实测留痕"
+    steps:
+      - order: 1
+        action: "runnerGenerateWorkflowKey（空 id）"
+        input: { workflowId: "" }
+    expected:
+      external:
+        - id: EXT-1
+          desc: "按实测记录"
+          observable: "record(ret)"
+          assert_fn: assert_record
+      side_effects: []
+
+  - tc_id: TC_IF_NAPI_AGENT_IF_074
+    testpoint_ref: TP-IF-074
+    priority: P1
+    case_type: N
+    automation: { enabled: true, status: pending, layer_impl: native }
+    timeout_ms: 3000
+    tags: [napi, runner, callback-tool]
+    preconditions: ["fixture_runner_started"]
+    steps:
+      - order: 1
+        action: "runnerAddCallbackTool（tag 形态）"
+        input: { arkTsFn: "<同步回调>", toolCardJson: '{"id":"rt1","name":"runtool","description":"x"}', tag: "tag-1" }
+    expected:
+      external:
+        - id: EXT-1
+          desc: "确认非错误信封"
+          observable: "!(parsed && parsed.result_type == 'error')"
+          assert_fn: assert_ok
+      side_effects: []
+
+  - tc_id: TC_IF_NAPI_AGENT_IF_075
+    testpoint_ref: TP-IF-075
+    priority: P1
+    case_type: F
+    automation: { enabled: true, status: pending, layer_impl: native }
+    timeout_ms: 30000
+    tags: [napi, runner, callback-tool, d5-compliant]
+    preconditions: ["fixture_agent_stub", "rt1 已注册（IF_074）"]
+    note: "D5 合规：经 agentStream 路径触发进程级回调工具"
+    steps:
+      - order: 1
+        action: "agentStream 触发 runner 注册的回调工具"
+        input: { agentId: "agt-1", query: '{"query":"调用 runtool"}', conversationId: "conv-rt", onChunk: "<收集回调>" }
+    expected:
+      external:
+        - id: EXT-1
+          desc: "回调执行且流含产出"
+          observable: "frames 含工具结果"
+          assert_fn: assert_stream_frames
+      side_effects: []
+
+  - tc_id: TC_IF_NAPI_AGENT_IF_076
+    testpoint_ref: TP-IF-076
+    priority: P2
+    case_type: K
+    automation: { enabled: true, status: pending, layer_impl: native }
+    timeout_ms: 3000
+    tags: [napi, runner]
+    preconditions: ["fixture_runner_started"]
+    note: "守卫外路径实测留痕"
+    steps:
+      - order: 1
+        action: "runnerAddCallbackTool（坏卡）"
+        input: { arkTsFn: "<回调>", toolCardJson: "bad", tag: "t" }
+    expected:
+      external:
+        - id: EXT-1
+          desc: "按实测记录"
+          observable: "record(parsed)"
+          assert_fn: assert_record
+      side_effects: []
+
+  - tc_id: TC_IF_NAPI_AGENT_IF_077
+    testpoint_ref: TP-IF-077
+    priority: P1
+    case_type: N
+    automation: { enabled: true, status: pending, layer_impl: native }
+    timeout_ms: 3000
+    tags: [napi, runner, resources]
+    preconditions: ["fixture_runner_fresh_registry: 注册表为空态"]
+    steps:
+      - order: 1
+        action: "runnerListResources（空表）"
+        input: {}
+    expected:
+      external:
+        - id: EXT-1
+          desc: "可解析空态"
+          observable: "JSON.parse(ret) 为空集合形状"
+          assert_fn: assert_ok
+      side_effects: []
+
+  - tc_id: TC_IF_NAPI_AGENT_IF_078
+    testpoint_ref: TP-IF-078
+    priority: P1
+    case_type: F
+    automation: { enabled: true, status: pending, layer_impl: native }
+    timeout_ms: 3000
+    tags: [napi, runner, resources]
+    preconditions: ["fixture_runner_started", "rt2 已注册（runnerAddCallbackTool tag-2）"]
+    steps:
+      - order: 1
+        action: "runnerListResources（注册后）"
+        input: {}
+    expected:
+      external:
+        - id: EXT-1
+          desc: "含注册资源"
+          observable: "JSON.stringify(parsed).includes('rt2') 或 tag-2"
+          assert_fn: assert_contains
+      side_effects: []
+
+  - tc_id: TC_IF_NAPI_AGENT_IF_079
+    testpoint_ref: TP-IF-079
+    priority: P0
+    case_type: N
+    automation: { enabled: true, status: pending, layer_impl: native }
+    timeout_ms: 3000
+    tags: [napi, runner, resources]
+    preconditions: ["fixture_runner_started", "rt3 已注册（kind=tool）"]
+    steps:
+      - order: 1
+        action: "runnerGetResource（存在 id）"
+        input: { kind: "tool", id: "rt3" }
+    expected:
+      external:
+        - id: EXT-1
+          desc: "found:true"
+          observable: "parsed.found == true"
+          assert_fn: assert_eq
+      side_effects: []
+
+  - tc_id: TC_IF_NAPI_AGENT_IF_080
+    testpoint_ref: TP-IF-080
+    priority: P0
+    case_type: N
+    automation: { enabled: true, status: pending, layer_impl: native }
+    timeout_ms: 3000
+    tags: [napi, runner, resources]
+    preconditions: ["fixture_runner_started"]
+    steps:
+      - order: 1
+        action: "runnerGetResource（缺失 id，幂等）"
+        input: { kind: "tool", id: "no-such-resource" }
+    expected:
+      external:
+        - id: EXT-1
+          desc: "found:false（非错误）"
+          observable: "parsed.found == false"
+          assert_fn: assert_eq
+      side_effects: []
+
+  - tc_id: TC_IF_NAPI_AGENT_IF_081
+    testpoint_ref: TP-IF-081
+    priority: P0
+    case_type: K
+    automation: { enabled: true, status: pending, layer_impl: native }
+    timeout_ms: 3000
+    tags: [napi, runner, error-code]
+    preconditions: ["fixture_runner_started"]
+    steps:
+      - order: 1
+        action: "runnerGetResource（kind 非法）"
+        input: { kind: "bogus", id: "x" }
+    expected:
+      return_error: { kind: structured, code: 121300 }
+      external:
+        - id: EXT-1
+          desc: "121300"
+          observable: "parsed.code == 121300"
+          assert_fn: assert_error_json
+      side_effects: []
+
+  - tc_id: TC_IF_NAPI_AGENT_IF_082
+    testpoint_ref: TP-IF-082
+    priority: P1
+    case_type: K
+    automation: { enabled: true, status: pending, layer_impl: native }
+    timeout_ms: 3000
+    tags: [napi, runner, error-code]
+    preconditions: ["fixture_runner_started"]
+    note: "Q-09：资源面缺参→resource_error(121300)"
+    steps:
+      - order: 1
+        action: "runnerGetResource（缺参）"
+        input: {}
+    expected:
+      return_error: { kind: structured, code: 121300 }
+      external:
+        - id: EXT-1
+          desc: "121300"
+          observable: "parsed.code == 121300"
+          assert_fn: assert_error_json
+      side_effects: []
+
+  - tc_id: TC_IF_NAPI_AGENT_IF_083
+    testpoint_ref: TP-IF-083
+    priority: P1
+    case_type: F
+    automation: { enabled: true, status: pending, layer_impl: native }
+    timeout_ms: 3000
+    tags: [napi, runner, resources]
+    preconditions: ["fixture_runner_started", "rt4 已注册"]
+    steps:
+      - order: 1
+        action: "runnerRemoveResource（已注册）"
+        input: { kind: "tool", id: "rt4" }
+    expected:
+      external:
+        - id: EXT-1
+          desc: "removed:true"
+          observable: "parsed.removed == true"
+          assert_fn: assert_eq
+      side_effects: []
+
+  - tc_id: TC_IF_NAPI_AGENT_IF_084
+    testpoint_ref: TP-IF-084
+    priority: P1
+    case_type: N
+    automation: { enabled: true, status: pending, layer_impl: native }
+    timeout_ms: 3000
+    tags: [napi, runner, resources]
+    preconditions: ["fixture_runner_started"]
+    steps:
+      - order: 1
+        action: "runnerRemoveResource（缺失 id，幂等）"
+        input: { kind: "tool", id: "no-such-resource" }
+    expected:
+      external:
+        - id: EXT-1
+          desc: "removed:false"
+          observable: "parsed.removed == false"
+          assert_fn: assert_eq
+      side_effects: []
+
+  - tc_id: TC_IF_NAPI_AGENT_IF_085
+    testpoint_ref: TP-IF-085
+    priority: P1
+    case_type: K
+    automation: { enabled: true, status: pending, layer_impl: native }
+    timeout_ms: 3000
+    tags: [napi, runner, error-code]
+    preconditions: ["fixture_runner_started"]
+    steps:
+      - order: 1
+        action: "runnerRemoveResource（kind 非法）"
+        input: { kind: "bogus", id: "x" }
+    expected:
+      return_error: { kind: structured, code: 121300 }
+      external:
+        - id: EXT-1
+          desc: "121300"
+          observable: "parsed.code == 121300"
+          assert_fn: assert_error_json
+      side_effects: []
+
+  # ============== 域三 controller (TP-IF-086~103) ==============
+  - tc_id: TC_IF_NAPI_AGENT_IF_086
+    testpoint_ref: TP-IF-086
+    priority: P0
+    case_type: N
+    automation: { enabled: true, status: pending, layer_impl: native }
+    timeout_ms: 3000
+    tags: [napi, controller, create]
+    preconditions: ["fixture_arkts_shell", "fixture_stub_server"]
+    steps:
+      - order: 1
+        action: "调用 controllerCreate（显式 config）"
+        input: { id: "ctrl-1", name: "控制器", description: "簇②", configJson: '{"react_config":{"model_provider":"OpenAI","api_base":"http://127.0.0.1:<stub_port>/v1","model_name":"stub","api_key":"stub"}}' }
+    expected:
+      external:
+        - id: EXT-1
+          desc: "返回 id"
+          observable: "ret == 'ctrl-1'"
+          assert_fn: assert_eq
+      side_effects: []
+
+  - tc_id: TC_IF_NAPI_AGENT_IF_087
+    testpoint_ref: TP-IF-087
+    priority: P0
+    case_type: N
+    automation: { enabled: true, status: pending, layer_impl: native }
+    timeout_ms: 3000
+    tags: [napi, controller, create]
+    preconditions: ["fixture_arkts_shell"]
+    note: "CONST-004：缺省 config 仍装配 ReactTaskExecutor（默认 'react' 任务类型）"
+    steps:
+      - order: 1
+        action: "调用 controllerCreate（config 缺省）"
+        input: { id: "ctrl-2", name: "控制器2", description: "簇②" }
+    expected:
+      external:
+        - id: EXT-1
+          desc: "返回 id（装配生效）"
+          observable: "ret == 'ctrl-2'"
+          assert_fn: assert_eq
+      side_effects: []
+
+  - tc_id: TC_IF_NAPI_AGENT_IF_088
+    testpoint_ref: TP-IF-088
+    priority: P1
+    case_type: N
+    automation: { enabled: true, status: pending, layer_impl: native }
+    timeout_ms: 3000
+    tags: [napi, controller, create]
+    preconditions: ["fixture_arkts_shell", "fixture_stub_server"]
+    steps:
+      - order: 1
+        action: "controllerCreate（config 含 react_config 子对象）"
+        input: { id: "ctrl-3", name: "控制器3", description: "簇②", configJson: '{"task_types":["react"],"react_config":{"max_iterations":2}}' }
+    expected:
+      external:
+        - id: EXT-1
+          desc: "返回 id"
+          observable: "ret == 'ctrl-3'"
+          assert_fn: assert_eq
+      side_effects: []
+
+  - tc_id: TC_IF_NAPI_AGENT_IF_089
+    testpoint_ref: TP-IF-089
+    priority: P1
+    case_type: K
+    automation: { enabled: true, status: pending, layer_impl: native }
+    timeout_ms: 3000
+    tags: [napi, controller]
+    preconditions: ["fixture_arkts_shell"]
+    note: "守卫外路径实测留痕"
+    steps:
+      - order: 1
+        action: "controllerCreate（坏 configJson）"
+        input: { id: "ctrl-bad", name: "n", description: "d", configJson: "bad" }
+    expected:
+      external:
+        - id: EXT-1
+          desc: "按实测记录"
+          observable: "record(ret)"
+          assert_fn: assert_record
+      side_effects: []
+
+  - tc_id: TC_IF_NAPI_AGENT_IF_090
+    testpoint_ref: TP-IF-090
+    priority: P1
+    case_type: K
+    automation: { enabled: true, status: pending, layer_impl: native }
+    timeout_ms: 3000
+    tags: [napi, controller, error-code]
+    preconditions: ["fixture_arkts_shell"]
+    steps:
+      - order: 1
+        action: "controllerCreate（缺参）"
+        input: {}
+    expected:
+      return_error: { kind: structured, code: 120100 }
+      external:
+        - id: EXT-1
+          desc: "120100（Q-09 码族）"
+          observable: "parsed.code == 120100"
+          assert_fn: assert_error_json
+      side_effects: []
+
+  - tc_id: TC_IF_NAPI_AGENT_IF_091
+    testpoint_ref: TP-IF-091
+    priority: P0
+    case_type: F
+    automation: { enabled: true, status: pending, layer_impl: native }
+    timeout_ms: 30000
+    tags: [napi, controller, cross, stub]
+    preconditions: ["fixture_controller_stub: ctrl-1 已创建配置", "fixture_runner_started"]
+    note: "CONST-005：controllerInvoke 与 runnerRunAgent 双入口同路径"
+    steps:
+      - order: 1
+        action: "controllerInvoke"
+        input: { agentId: "ctrl-1", inputsJson: '{"query":"hi"}' }
+      - order: 2
+        action: "runnerRunAgent（同 agent）"
+        input: { agentId: "ctrl-1", inputsJson: '{"query":"hi"}' }
+    expected:
+      external:
+        - id: EXT-1
+          desc: "两入口结果一致"
+          observable: "parsed1.result_type == parsed2.result_type"
+          assert_fn: assert_eq
+      side_effects: []
+
+  - tc_id: TC_IF_NAPI_AGENT_IF_092
+    testpoint_ref: TP-IF-092
+    priority: P0
+    case_type: K
+    automation: { enabled: true, status: pending, layer_impl: native }
+    timeout_ms: 3000
+    tags: [napi, controller, error-code]
+    preconditions: ["fixture_arkts_shell"]
+    steps:
+      - order: 1
+        action: "controllerInvoke（未登记 id）"
+        input: { agentId: "no-such-agent", inputsJson: '{"query":"hi"}' }
+    expected:
+      return_error: { kind: structured, code: 120100 }
+      external:
+        - id: EXT-1
+          desc: "120100"
+          observable: "parsed.code == 120100"
+          assert_fn: assert_error_json
+      side_effects: []
+
+  - tc_id: TC_IF_NAPI_AGENT_IF_093
+    testpoint_ref: TP-IF-093
+    priority: P0
+    case_type: N
+    automation: { enabled: true, status: pending, layer_impl: native }
+    timeout_ms: 30000
+    tags: [napi, controller, stream]
+    preconditions: ["fixture_controller_stub"]
+    note: "Q-04 留痕：controllerStream=raw chunk 数组（未归约），与 runner 归约变体形状分歧"
+    steps:
+      - order: 1
+        action: "调用 controllerStream"
+        input: { agentId: "ctrl-1", inputsJson: '{"query":"hi"}' }
+    expected:
+      external:
+        - id: EXT-1
+          desc: "raw 数组形状"
+          observable: "Array.isArray(parsed) && parsed.length >= 1"
+          assert_fn: assert_raw_chunks
+      side_effects: []
+
+  - tc_id: TC_IF_NAPI_AGENT_IF_094
+    testpoint_ref: TP-IF-094
+    priority: P0
+    case_type: K
+    automation: { enabled: true, status: pending, layer_impl: native }
+    timeout_ms: 3000
+    tags: [napi, controller, error-code]
+    preconditions: ["fixture_arkts_shell"]
+    steps:
+      - order: 1
+        action: "controllerStream（未登记 id）"
+        input: { agentId: "no-such-agent", inputsJson: '{"query":"hi"}' }
+    expected:
+      return_error: { kind: structured, code: 120100 }
+      external:
+        - id: EXT-1
+          desc: "120100"
+          observable: "parsed.code == 120100"
+          assert_fn: assert_error_json
+      side_effects: []
+
+  - tc_id: TC_IF_NAPI_AGENT_IF_095
+    testpoint_ref: TP-IF-095
+    priority: P1
+    case_type: N
+    automation: { enabled: true, status: pending, layer_impl: native }
+    timeout_ms: 3000
+    tags: [napi, controller, card]
+    preconditions: ["fixture_controller_stub"]
+    steps:
+      - order: 1
+        action: "调用 controllerGetCard"
+        input: { agentId: "ctrl-1" }
+    expected:
+      external:
+        - id: EXT-1
+          desc: "卡片 name 匹配"
+          observable: "parsed.name == '控制器'"
+          assert_fn: assert_eq
+      side_effects: []
+
+  - tc_id: TC_IF_NAPI_AGENT_IF_096
+    testpoint_ref: TP-IF-096
+    priority: P1
+    case_type: K
+    automation: { enabled: true, status: pending, layer_impl: native }
+    timeout_ms: 3000
+    tags: [napi, controller, error-code]
+    preconditions: ["fixture_arkts_shell"]
+    steps:
+      - order: 1
+        action: "controllerGetCard（未登记）"
+        input: { agentId: "no-such-agent" }
+    expected:
+      return_error: { kind: structured, code: 120100 }
+      external:
+        - id: EXT-1
+          desc: "120100"
+          observable: "parsed.code == 120100"
+          assert_fn: assert_error_json
+      side_effects: []
+
+  - tc_id: TC_IF_NAPI_AGENT_IF_097
+    testpoint_ref: TP-IF-097
+    priority: P1
+    case_type: N
+    automation: { enabled: true, status: pending, layer_impl: native }
+    timeout_ms: 3000
+    tags: [napi, controller, destroy]
+    preconditions: ["fixture_controller: ctrl-d 已创建"]
+    steps:
+      - order: 1
+        action: "调用 controllerDestroy"
+        input: { agentId: "ctrl-d" }
+    expected:
+      external:
+        - id: EXT-1
+          desc: "undefined"
+          observable: "ret === undefined"
+          assert_fn: assert_undefined
+      side_effects: []
+
+  - tc_id: TC_IF_NAPI_AGENT_IF_098
+    testpoint_ref: TP-IF-098
+    priority: P0
+    case_type: F
+    automation: { enabled: true, status: pending, layer_impl: native }
+    timeout_ms: 3000
+    tags: [napi, controller, destroy]
+    preconditions: ["fixture_controller: ctrl-d2 已创建"]
+    steps:
+      - order: 1
+        action: "controllerDestroy"
+        input: { agentId: "ctrl-d2" }
+      - order: 2
+        action: "controllerInvoke 验证不可用"
+        input: { agentId: "ctrl-d2", inputsJson: '{"query":"hi"}' }
+    expected:
+      external:
+        - id: EXT-1
+          desc: "120100（销毁后不可用）"
+          observable: "parsed2.code == 120100"
+          assert_fn: assert_error_json
+      side_effects: []
+
+  - tc_id: TC_IF_NAPI_AGENT_IF_099
+    testpoint_ref: TP-IF-099
+    priority: P1
+    case_type: N
+    automation: { enabled: true, status: pending, layer_impl: native }
+    timeout_ms: 3000
+    tags: [napi, controller, extract]
+    preconditions: ["fixture_arkts_shell"]
+    note: "纯函数面：合法形状实测核定后回填"
+    steps:
+      - order: 1
+        action: "调用 controllerExtractAnswer"
+        input: { outputJson: '<合法 ControllerOutput 形状，实测核定>' }
+    expected:
+      external:
+        - id: EXT-1
+          desc: "提取答案（形状实测留痕）"
+          observable: "record(ret)"
+          assert_fn: assert_record
+      side_effects: []
+
+  - tc_id: TC_IF_NAPI_AGENT_IF_100
+    testpoint_ref: TP-IF-100
+    priority: P2
+    case_type: B
+    automation: { enabled: true, status: pending, layer_impl: native }
+    timeout_ms: 3000
+    tags: [napi, controller, extract, boundary]
+    preconditions: ["fixture_arkts_shell"]
+    steps:
+      - order: 1
+        action: "controllerExtractAnswer（空对象）"
+        input: { outputJson: "{}" }
+    expected:
+      external:
+        - id: EXT-1
+          desc: "按实测记录"
+          observable: "record(ret)"
+          assert_fn: assert_record
+      side_effects: []
+
+  - tc_id: TC_IF_NAPI_AGENT_IF_101
+    testpoint_ref: TP-IF-101
+    priority: P2
+    case_type: K
+    automation: { enabled: true, status: pending, layer_impl: native }
+    timeout_ms: 3000
+    tags: [napi, controller, extract]
+    preconditions: ["fixture_arkts_shell"]
+    note: "守卫外路径实测留痕"
+    steps:
+      - order: 1
+        action: "controllerExtractAnswer（坏 JSON）"
+        input: { outputJson: "bad" }
+    expected:
+      external:
+        - id: EXT-1
+          desc: "按实测记录"
+          observable: "record(ret)"
+          assert_fn: assert_record
+      side_effects: []
+
+  - tc_id: TC_IF_NAPI_AGENT_IF_102
+    testpoint_ref: TP-IF-102
+    priority: P1
+    case_type: N
+    automation: { enabled: true, status: pending, layer_impl: native }
+    timeout_ms: 3000
+    tags: [napi, controller, extract]
+    preconditions: ["fixture_arkts_shell"]
+    note: "纯函数面：合法 chunk 形状实测核定后回填"
+    steps:
+      - order: 1
+        action: "调用 controllerExtractChunkAnswer"
+        input: { chunkJson: '<合法 chunk 形状，实测核定>' }
+    expected:
+      external:
+        - id: EXT-1
+          desc: "提取答案（形状实测留痕）"
+          observable: "record(ret)"
+          assert_fn: assert_record
+      side_effects: []
+
+  - tc_id: TC_IF_NAPI_AGENT_IF_103
+    testpoint_ref: TP-IF-103
+    priority: P2
+    case_type: B
+    automation: { enabled: true, status: pending, layer_impl: native }
+    timeout_ms: 3000
+    tags: [napi, controller, extract, boundary]
+    preconditions: ["fixture_arkts_shell"]
+    steps:
+      - order: 1
+        action: "controllerExtractChunkAnswer（空数组）"
+        input: { chunkJson: "[]" }
+    expected:
+      external:
+        - id: EXT-1
+          desc: "按实测记录"
+          observable: "record(ret)"
+          assert_fn: assert_record
+      side_effects: []
+
+# ===================================================================
+# R3 质检记录（由 testcase_review 填充，禁止人工编辑）
+# ===================================================================
+review_record:
+  review_id: ""
+  reviewed_at: ""
+  reviewed_by: ""
+  template_version: "1.5.2"
+  result: ""
+  summary: {}
+  rules_check: {}
+  closure_remarks: ""

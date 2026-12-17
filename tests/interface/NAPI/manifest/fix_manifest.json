@@ -1,0 +1,322 @@
+[
+ {
+  "id": "FIX-0001",
+  "tc": "TC_IF_NAPI_DUPLEX_IF_001"
+ },
+ {
+  "id": "FIX-0002",
+  "tc": "TC_IF_NAPI_DUPLEX_IF_002"
+ },
+ {
+  "id": "FIX-0003",
+  "tc": "TC_IF_NAPI_DUPLEX_IF_008"
+ },
+ {
+  "id": "FIX-0004",
+  "tc": "TC_IF_NAPI_DUPLEX_IF_018"
+ },
+ {
+  "id": "FIX-0005",
+  "tc": "TC_IF_NAPI_DUPLEX_IF_023"
+ },
+ {
+  "id": "FIX-0006",
+  "tc": "TC_IF_NAPI_DUPLEX_IF_047"
+ },
+ {
+  "id": "FIX-0007",
+  "tc": "TC_IF_NAPI_DUPLEX_IF_050"
+ },
+ {
+  "id": "FIX-0008",
+  "tc": "TC_IF_NAPI_DUPLEX_IF_056"
+ },
+ {
+  "id": "FIX-0009",
+  "tc": "TC_IF_NAPI_DUPLEX_IF_058"
+ },
+ {
+  "id": "FIX-0010",
+  "tc": "TC_IF_NAPI_DUPLEX_IF_062"
+ },
+ {
+  "id": "FIX-0011",
+  "tc": "TC_IF_NAPI_DUPLEX_IF_069"
+ },
+ {
+  "id": "FIX-0012",
+  "tc": "TC_IF_NAPI_DUPLEX_IF_072"
+ },
+ {
+  "id": "FIX-0013",
+  "tc": "TC_IF_NAPI_A2A_IF_001"
+ },
+ {
+  "id": "FIX-0014",
+  "tc": "TC_IF_NAPI_A2A_IF_003"
+ },
+ {
+  "id": "FIX-0015",
+  "tc": "TC_IF_NAPI_A2A_IF_008"
+ },
+ {
+  "id": "FIX-0016",
+  "tc": "TC_IF_NAPI_A2A_IF_051"
+ },
+ {
+  "id": "FIX-0017",
+  "tc": "TC_IF_NAPI_DATA_IF_180"
+ },
+ {
+  "id": "FIX-0018",
+  "tc": "TC_IF_NAPI_DATA_IF_181"
+ },
+ {
+  "id": "FIX-0019",
+  "tc": "TC_IF_NAPI_DATA_IF_159"
+ },
+ {
+  "id": "FIX-0020",
+  "tc": "TC_IF_NAPI_DATA_IF_160"
+ },
+ {
+  "id": "FIX-0021",
+  "tc": "TC_IF_NAPI_DATA_IF_025"
+ },
+ {
+  "id": "FIX-0022",
+  "tc": "TC_IF_NAPI_DATA_IF_029"
+ },
+ {
+  "id": "FIX-0023",
+  "tc": "TC_IF_NAPI_DATA_IF_030"
+ },
+ {
+  "id": "FIX-0024",
+  "tc": "TC_IF_NAPI_DATA_IF_059"
+ },
+ {
+  "id": "FIX-0025",
+  "tc": "TC_IF_NAPI_DATA_IF_060"
+ },
+ {
+  "id": "FIX-0026",
+  "tc": "TC_IF_NAPI_DATA_IF_083"
+ },
+ {
+  "id": "FIX-0027",
+  "tc": "TC_IF_NAPI_DATA_IF_096"
+ },
+ {
+  "id": "FIX-0028",
+  "tc": "TC_IF_NAPI_DATA_IF_139"
+ },
+ {
+  "id": "FIX-0029",
+  "tc": "TC_IF_NAPI_DATA_IF_140"
+ },
+ {
+  "id": "FIX-0030",
+  "tc": "TC_IF_NAPI_DATA_IF_146"
+ },
+ {
+  "id": "FIX-0031",
+  "tc": "TC_IF_NAPI_DATA_IF_148"
+ },
+ {
+  "id": "FIX-0032",
+  "tc": "TC_IF_NAPI_AGENT_IF_034"
+ },
+ {
+  "id": "FIX-0033",
+  "tc": "TC_IF_NAPI_AGENT_IF_079"
+ },
+ {
+  "id": "FIX-0034",
+  "tc": "TC_IF_NAPI_AGENT_IF_080"
+ },
+ {
+  "id": "FIX-0035",
+  "tc": "TC_IF_NAPI_AGENT_IF_083"
+ },
+ {
+  "id": "FIX-0036",
+  "tc": "TC_IF_NAPI_AGENT_IF_084"
+ },
+ {
+  "id": "FIX-0037",
+  "tc": "TC_IF_NAPI_ORCH_IF_067"
+ },
+ {
+  "id": "FIX-0038",
+  "tc": "TC_IF_NAPI_ORCH_IF_090"
+ },
+ {
+  "id": "FIX-0039",
+  "tc": "TC_IF_NAPI_DATA_IF_152"
+ },
+ {
+  "id": "FIX-0040",
+  "tc": "TC_IF_NAPI_DATA_IF_168"
+ },
+ {
+  "id": "FIX-0041",
+  "tc": "TC_IF_NAPI_DATA_IF_170"
+ },
+ {
+  "id": "FIX-0042",
+  "tc": "TC_IF_NAPI_DATA_IF_172"
+ },
+ {
+  "id": "FIX-0043",
+  "tc": "TC_IF_NAPI_DATA_IF_173"
+ },
+ {
+  "id": "FIX-0044",
+  "tc": "TC_IF_NAPI_DATA_IF_176"
+ },
+ {
+  "id": "FIX-0045",
+  "tc": "TC_IF_NAPI_DATA_IF_177"
+ },
+ {
+  "id": "FIX-0046",
+  "tc": "TC_IF_NAPI_DATA_IF_178"
+ },
+ {
+  "id": "FIX-0047",
+  "tc": "TC_IF_NAPI_AGENT_IF_038"
+ },
+ {
+  "id": "FIX-0048",
+  "tc": "TC_IF_NAPI_AGENT_IF_041"
+ },
+ {
+  "id": "FIX-0049",
+  "tc": "TC_IF_NAPI_AGENT_IF_044"
+ },
+ {
+  "id": "FIX-0050",
+  "tc": "TC_IF_NAPI_AGENT_IF_049"
+ },
+ {
+  "id": "FIX-0051",
+  "tc": "TC_IF_NAPI_AGENT_IF_064"
+ },
+ {
+  "id": "FIX-0052",
+  "tc": "TC_IF_NAPI_AGENT_IF_074"
+ },
+ {
+  "id": "FIX-0053",
+  "tc": "TC_IF_NAPI_DUPLEX_IF_029"
+ },
+ {
+  "id": "FIX-0054",
+  "tc": "TC_IF_NAPI_DUPLEX_IF_085"
+ },
+ {
+  "id": "FIX-0055",
+  "tc": "TC_IF_NAPI_DUPLEX_IF_087"
+ },
+ {
+  "id": "FIX-0056",
+  "tc": "TC_IF_NAPI_DUPLEX_IF_089"
+ },
+ {
+  "id": "FIX-0057",
+  "tc": "TC_IF_NAPI_DUPLEX_IF_100"
+ },
+ {
+  "id": "FIX-0058",
+  "tc": "TC_IF_NAPI_DUPLEX_IF_102"
+ },
+ {
+  "id": "FIX-0059",
+  "tc": "TC_IF_NAPI_DUPLEX_IF_105"
+ },
+ {
+  "id": "FIX-0060",
+  "tc": "TC_IF_NAPI_DUPLEX_IF_108"
+ },
+ {
+  "id": "FIX-0061",
+  "tc": "TC_IF_NAPI_DUPLEX_IF_110"
+ },
+ {
+  "id": "FIX-0062",
+  "tc": "TC_IF_NAPI_DUPLEX_IF_113"
+ },
+ {
+  "id": "FIX-0063",
+  "tc": "TC_IF_NAPI_DUPLEX_IF_115"
+ },
+ {
+  "id": "FIX-0064",
+  "tc": "TC_IF_NAPI_DUPLEX_IF_126"
+ },
+ {
+  "id": "FIX-0065",
+  "tc": "TC_IF_NAPI_A2A_IF_002"
+ },
+ {
+  "id": "FIX-0066",
+  "tc": "TC_IF_NAPI_A2A_IF_011"
+ },
+ {
+  "id": "FIX-0067",
+  "tc": "TC_IF_NAPI_A2A_IF_012"
+ },
+ {
+  "id": "FIX-0068",
+  "tc": "TC_IF_NAPI_A2A_IF_019"
+ },
+ {
+  "id": "FIX-0069",
+  "tc": "TC_IF_NAPI_A2A_IF_021"
+ },
+ {
+  "id": "FIX-0070",
+  "tc": "TC_IF_NAPI_A2A_IF_022"
+ },
+ {
+  "id": "FIX-0071",
+  "tc": "TC_IF_NAPI_A2A_IF_023"
+ },
+ {
+  "id": "FIX-0072",
+  "tc": "TC_IF_NAPI_A2A_IF_025"
+ },
+ {
+  "id": "FIX-0073",
+  "tc": "TC_IF_NAPI_A2A_IF_026"
+ },
+ {
+  "id": "FIX-0074",
+  "tc": "TC_IF_NAPI_A2A_IF_047"
+ },
+ {
+  "id": "FIX-0075",
+  "tc": "TC_IF_NAPI_ORCH_IF_015"
+ },
+ {
+  "id": "FIX-0076",
+  "tc": "TC_IF_NAPI_ORCH_IF_024"
+ },
+ {
+  "id": "FIX-0077",
+  "tc": "TC_IF_NAPI_ORCH_IF_025"
+ },
+ {
+  "id": "FIX-0078",
+  "tc": "TC_IF_NAPI_ORCH_IF_082"
+ },
+ {
+  "id": "FIX-0079",
+  "tc": "TC_IF_NAPI_ORCH_IF_084"
+ },
+ {
+  "id": "FIX-0080",
+  "tc": "TC_IF_NAPI_CAP_IF_039"
+ }
+]
