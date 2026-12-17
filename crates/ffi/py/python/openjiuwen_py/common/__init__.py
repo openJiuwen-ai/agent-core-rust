@@ -132,7 +132,7 @@ class BaseError(Exception):
         self.message = msg if msg else self._template_message
         if cause is not None:
             self.__cause__ = cause
-        super().__init__(self._template_message)
+        super().__init__(self.message)
 
     def _render_message(self):
         """渲染 errmsg 模板，口径同参考实现的 ``_render_message``。"""
@@ -176,6 +176,8 @@ class BaseError(Exception):
             "params": self.params,
             "raw_message": self.message,
             "details": self.details,
+            "fatal": self.fatal,
+            "recoverable": self.recoverable,
         }
 
     def to_json(self):
