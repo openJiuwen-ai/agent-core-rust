@@ -447,3 +447,11 @@ max_level_warn = ["log/max_level_warn"]
 max_level_info = ["log/max_level_info"]
 max_level_debug = ["log/max_level_debug"]
 max_level_trace = ["log/max_level_trace"]
+
+# 插件 ABI 契约测试（对应 tests/interface/Plugin-ABI/plugin_abi_test.rs）
+# plugin 模块按 `#[cfg(feature = "plugin")]` 门控，声明 required-features 让 cargo
+# 在不开 --features plugin 时跳过而非编译失败。
+[[test]]
+name = "plugin_abi_test"
+path = "../../tests/interface/Plugin-ABI/plugin_abi_test.rs"
+required-features = ["plugin"]

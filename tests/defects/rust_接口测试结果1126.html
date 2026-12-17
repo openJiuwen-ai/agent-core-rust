@@ -1,0 +1,779 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>rust_接口测试结果1126</title>
+<style>
+*{box-sizing:border-box}
+body{margin:0;background:#eef1f5;color:#1f2328;font-family:"Segoe UI","Microsoft YaHei","PingFang SC",sans-serif;font-size:15px;line-height:1.75}
+.page{max-width:1100px;margin:0 auto;padding:30px 40px 70px;background:#fff;min-height:100vh;box-shadow:0 0 24px rgba(0,0,0,.07)}
+header.doc{border-bottom:3px solid #0d2b45;padding-bottom:14px;margin-bottom:18px}
+header.doc h1{font-size:27px;margin:0 0 8px;color:#0d2b45;letter-spacing:.5px}
+header.doc .sub{color:#57606a;font-size:13.5px}
+.toc{background:#f6f9fc;border:1px solid #d5deea;border-radius:10px;padding:14px 20px;margin:18px 0 26px}
+.toc h2{font-size:16px;margin:0 0 8px;color:#0d2b45;border:none;padding:0}
+.toc ol{margin:0;padding-left:22px}
+.toc li{margin:4px 0}
+.toc a{color:#0969da;text-decoration:none}
+.toc a:hover{text-decoration:underline}
+.rate{display:inline-block;font-size:12px;font-weight:600;padding:0 8px;border-radius:10px;margin-left:8px;vertical-align:1px}
+.rate.g{background:#dafbe1;color:#1a7f37}
+.rate.y{background:#fff8c5;color:#9a6700}
+h2.ch{font-size:21px;color:#0d2b45;border-left:5px solid #2f6fdb;padding:4px 12px;background:#f2f6fb;margin:40px 0 6px;scroll-margin-top:12px}
+.src{font-size:12.5px;color:#6a737d;margin:0 0 14px}
+h3{font-size:17.5px;color:#123c66;margin:26px 0 8px;border-bottom:1px solid #d8dee6;padding-bottom:4px}
+h4{font-size:15.5px;color:#1f3a5f;margin:20px 0 6px}
+table{border-collapse:collapse;width:100%;margin:10px 0 14px;font-size:13.5px}
+th{background:#eaf0f8;color:#123c66;text-align:left}
+th,td{border:1px solid #ccd6e0;padding:6px 10px;vertical-align:top}
+tbody tr:nth-child(even) td{background:#f8fafc}
+tr.total td{background:#eef3fa;font-weight:700}
+blockquote{background:#f6f8fa;border-left:4px solid #2f6fdb;margin:10px 0;padding:8px 14px;color:#424a53;font-size:13.5px}
+blockquote p{margin:4px 0}
+code{background:#eff1f3;padding:1px 5px;border-radius:4px;font-family:Consolas,"Courier New",monospace;font-size:.92em;color:#b35900}
+ul{margin:8px 0;padding-left:26px}
+li{margin:4px 0}
+.top{float:right;font-size:12px;margin:0 0 10px}
+.top a{color:#8b949e;text-decoration:none}
+footer.doc{margin-top:46px;border-top:1px solid #d8dee6;padding-top:12px;color:#6a737d;font-size:12.5px}
+@media print{body{background:#fff}.page{box-shadow:none;max-width:none;padding:10mm}}
+</style>
+</head>
+<body>
+<div class="page">
+
+<header class="doc">
+<h1>Rust 接口测试结果汇总（2026-11-26）</h1>
+<div class="sub">NAPI · A2A · Java/JNI · Python/PyO3 · 插件 ABI —— 五面批跑结果合并文档（rust_接口测试结果1126.md，与 rust_接口测试结果1126.html 同内容）</div>
+</header>
+
+<div class="toc" id="toc">
+<h2>目录</h2>
+<ol>
+<li><a href="#ov">总览（合并口径）</a></li>
+<li><a href="#napi">一、NAPI 接口测试用例批跑结果分析（2026-11-23~26）</a><span class="rate g">99.5%</span></li>
+<li><a href="#a2a">二、A2A 接口测试用例批跑结果分析（2026-11-24~25）</a><span class="rate y">93.6%</span></li>
+<li><a href="#jni">三、Java/JNI 接口测试批跑结果分析（2026-11-25）</a><span class="rate y">91.4%</span></li>
+<li><a href="#py">四、Python/PyO3 接口测试用例批跑结果分析（2026-11-25）</a><span class="rate y">96.9%</span></li>
+<li><a href="#abi">五、插件 ABI 接口测试批跑结果分析（2026-11-25）</a><span class="rate g">100%</span></li>
+</ol>
+</div>
+
+<h2 class="ch" id="ov">总览（合并口径）</h2>
+<table>
+<thead><tr><th>测试面</th><th>接口/测试点数</th><th>用例数</th><th>执行用例数</th><th>通过</th><th>失败</th><th>跳过</th><th>通过率</th></tr></thead>
+<tbody>
+<tr><td>NAPI（NAPI binding · 真机）</td><td>245</td><td>4922</td><td>4720</td><td>4695</td><td>25</td><td>202</td><td>99.5%</td></tr>
+<tr><td>A2A 协议面（cargo test）</td><td>14</td><td>458</td><td>435</td><td>407</td><td>28</td><td>23</td><td>93.6%</td></tr>
+<tr><td>Java/JNI</td><td>43</td><td>2572</td><td>1390</td><td>1270</td><td>120</td><td>1182</td><td>91.4%</td></tr>
+<tr><td>Python/PyO3</td><td>50（测试点）</td><td>955</td><td>955</td><td>925</td><td>30</td><td>0</td><td>96.9%</td></tr>
+<tr><td>插件 ABI</td><td>6</td><td>39</td><td>39</td><td>39</td><td>0</td><td>0</td><td>100%</td></tr>
+<tr class="total"><td>合计</td><td>358</td><td>8946</td><td>7539</td><td>7336</td><td>203</td><td>1407</td><td>97.3%</td></tr>
+</tbody>
+</table>
+<blockquote><p>通过率 = 通过 ÷ 执行用例数，跳过行不计入分母</p></blockquote>
+
+<h2 class="ch" id="napi">一、NAPI 接口测试用例批跑结果分析（2026-11-23~26）</h2>
+<div class="top"><a href="#toc">↑ 返回目录</a></div>
+<p class="src">来源文档：E:\01_ADS\04_rust\jiuwen-core\NAPI接口测试用例批跑结果分析_2026-11-23.md</p>
+
+<ul>
+<li><strong>测试对象</strong>：NAPI接口测试用例说明_v4.md 全量 <strong>4922 行</strong>（245 接口 / 509 参数；a2aGetTask 的 1 条场景用例已按用户决定移除——同步流程无 taskId 可构造，见 §四）；判定数据来源 = 真机 hilog 流水 last-wins（按批跑页 tag 归属 + 行内时间戳排序，2026-11-26 终态，含 2026-11-25 两轮修复复跑结果）。</li>
+</ul>
+
+<h3>一、全量统计</h3>
+<table>
+<thead><tr><th>bundle</th><th>接口数</th><th>用例数</th><th>执行用例数</th><th>通过</th><th>失败</th><th>跳过</th><th>通过率</th></tr></thead>
+<tbody>
+<tr><td>① napi_data（基础数据与元数据面）</td><td>48</td><td>1046</td><td>1046</td><td>1038</td><td>8</td><td>0</td><td>99.2%</td></tr>
+<tr><td>② napi_agent（Agent 执行面）</td><td>32</td><td>642</td><td>603</td><td>599</td><td>4</td><td>39</td><td>99.3%</td></tr>
+<tr><td>③ napi_duplex（Duplex 集群）</td><td>50</td><td>962</td><td>946</td><td>941</td><td>5</td><td>16</td><td>99.5%</td></tr>
+<tr><td>④ napi_a2a（A2A 面）</td><td>33</td><td>590</td><td>590</td><td>589</td><td>1</td><td>0</td><td>99.8%</td></tr>
+<tr><td>⑤ napi_orch（编排面）</td><td>34</td><td>686</td><td>581</td><td>575</td><td>6</td><td>105</td><td>99.0%</td></tr>
+<tr><td>⑥ napi_cap（模型与能力面）</td><td>48</td><td>996</td><td>954</td><td>953</td><td>1</td><td>42</td><td>99.9%</td></tr>
+<tr class="total"><td>合计</td><td>245</td><td>4922</td><td>4720</td><td>4695</td><td>25</td><td>202</td><td>99.5%</td></tr>
+</tbody>
+</table>
+
+<h3>二、问题统计</h3>
+<p>失败共 <strong>25 条</strong>。</p>
+
+<h4>2.1 失败按 bundle 分布</h4>
+<table>
+<thead><tr><th>bundle</th><th>用例数</th><th>执行用例数</th><th>失败用例数</th><th>失败用例占比</th></tr></thead>
+<tbody>
+<tr><td>① napi_data</td><td>1046</td><td>1046</td><td>8</td><td>0.8%</td></tr>
+<tr><td>② napi_agent</td><td>642</td><td>603</td><td>4</td><td>0.7%</td></tr>
+<tr><td>③ napi_duplex</td><td>962</td><td>946</td><td>5</td><td>0.5%</td></tr>
+<tr><td>④ napi_a2a</td><td>590</td><td>590</td><td>1</td><td>0.2%</td></tr>
+<tr><td>⑤ napi_orch</td><td>686</td><td>581</td><td>6</td><td>1.0%</td></tr>
+<tr><td>⑥ napi_cap</td><td>996</td><td>954</td><td>1</td><td>0.1%</td></tr>
+<tr class="total"><td>合计</td><td>4922</td><td>4720</td><td>25</td><td>0.5%</td></tr>
+</tbody>
+</table>
+<blockquote><p>失败用例占比 = 失败用例数 ÷ 执行用例数（跳过行不参与计算）。</p></blockquote>
+
+<h4>2.2 失败按接口分布</h4>
+<table>
+<thead><tr><th>接口</th><th>执行用例数</th><th>失败用例数</th><th>问题描述</th></tr></thead>
+<tbody>
+<tr><td>kvGet</td><td>17</td><td>1</td><td>缺 key 调用本应返回错误码 120901，实际直接返回 <code>null</code>，把缺参当成了正常查询（028）</td></tr>
+<tr><td>kvDelete</td><td>17</td><td>1</td><td>缺 key 调用本应返回 120901，实际返回 <code>{"result_type":"ok"}</code>，把缺参当成了删除成功（038）</td></tr>
+<tr><td>kvGetByPrefix</td><td>19</td><td>1</td><td>缺参调用本应返回 120901，实际返回空对象 <code>{}</code>（049）</td></tr>
+<tr><td>checkpointLoad</td><td>20</td><td>1</td><td>缺参调用本应返回 120901，实际返回 <code>null</code>（082）</td></tr>
+<tr><td>sysOperationWriteFile</td><td>27</td><td>1</td><td>向非法/不可写路径写入本应被拒绝返回 199000，实际 code=0 且写入成功（路径校验缺失，166）</td></tr>
+<tr><td>sysOperationListFiles</td><td>26</td><td>1</td><td>列不存在的目录本应返回 199000，实际 code=0，把自动创建出来的空目录当成了成功结果（171）</td></tr>
+<tr><td>sysOperationSearchFiles</td><td>25</td><td>1</td><td>搜索不存在的路径本应返回 199000，实际 code=0 返回空列表（175）</td></tr>
+<tr><td>toolGetTaskSupport</td><td>19</td><td>1</td><td>toolMapJson 传非对象本应返回 121101，实际返回字符串 <code>"forbidden"</code>（202）</td></tr>
+<tr><td>agentInvoke</td><td>34</td><td>1</td><td>缺 agentId 调用本应返回 120100「Agent not found」，实际照常执行并返回 <code>mock-reply</code> 答案（016）</td></tr>
+<tr><td>agentAddTool</td><td>26</td><td>1</td><td>缺 agentId 本应返回 120100，实际返回非 JSON 的 <code>added_</code> 成功串（028）</td></tr>
+<tr><td>runnerRunAgent</td><td>27</td><td>1</td><td>缺 agentId 本应返回 120100，实际照常执行并返回答案（067）</td></tr>
+<tr><td>controllerCreate</td><td>38</td><td>1</td><td>缺 id 调用本应返回 120100，实际返回非 JSON 结果（090）</td></tr>
+<tr><td>duplexAgentConfigure</td><td>26</td><td>1</td><td>给已存在 agent 传非法 configJson 本应返回 120102，实际宽容收下返回 <code>{"configured":true}</code>，坏配置被当成正常配置（008）</td></tr>
+<tr><td>duplexAgentAddTool</td><td>25</td><td>1</td><td>传非法 toolCardJson 本应返回 120102，实际宽容收下返回 <code>{"added":""}</code>（空工具名照常登记，018）</td></tr>
+<tr><td>duplexAgentInvoke</td><td>31</td><td>1</td><td>传坏 inputsJson 本应返回 120102，实际透传到 agent 层报「Input map must contain non-blank 'query'」，边界没有拦（023）</td></tr>
+<tr><td>sessionGetEnv</td><td>23</td><td>1</td><td>缺 key 调用本应按 SPEC-007 返回字符串 <code>"null"</code>，实际返回 121001「requires a non-empty sessionId and key」（105）</td></tr>
+<tr><td>sessionGetState</td><td>21</td><td>1</td><td>缺 key 调用同上，本应返回 <code>"null"</code>，实际返回 121001（110）</td></tr>
+<tr><td>workflowAddConditionalConnection</td><td>24</td><td>1</td><td>缺 router 回调本应返回 120701，实际宽容受理返回 <code>{"result_type":"ok"}</code>（025）</td></tr>
+<tr><td>a2aServerBuildJsonRpcCard</td><td>13</td><td>1</td><td>坏 inputsJson 本应返回 120403，实际返回 120303「inputsJson parse failed」（码位不一致，032）</td></tr>
+<tr><td>workflowSetStartComp</td><td>30</td><td>1</td><td>非法参数本应返回 120701，实际透传 core 内部码 100010（WORKFLOW_COMPONENT_ID_INVALID，013）</td></tr>
+<tr><td>workflowAddComponent</td><td>30</td><td>1</td><td>非法参数本应返回 120701，实际透传 core 内部码 100010（016）</td></tr>
+<tr><td>workflowSetEndComp</td><td>28</td><td>1</td><td>非法参数本应返回 120701，实际透传 core 内部码 100010（019）</td></tr>
+<tr><td>workflowAddStreamConnection</td><td>26</td><td>1</td><td>坏的连接参数本应返回 120701，实际透传 core 内部码 100015（WORKFLOW_STREAM_EDGE_INVALID，023）</td></tr>
+<tr><td>workflowDraw</td><td>24</td><td>1</td><td>坏参数本应返回 120701，实际返回空串 <code>""</code>（029）</td></tr>
+<tr><td>pluginCompact</td><td>18</td><td>1</td><td>kind 传乱值本应返回 121201，实际返回 121200「plugin instance handle not found」（079）</td></tr>
+</tbody>
+</table>
+<blockquote><p>执行用例数 = 该接口全部用例行数 − 跳过行数（上表 26 个接口的跳过均为 0）；toolGetTaskSupport 为 ①17 + ⑥2 两节合计。</p></blockquote>
+
+<h3>三、失败用例分析</h3>
+<blockquote><p>定责口径：<strong>开发侧</strong> = 冻结契约在 NAPI binding 未实现 / 守卫缺失；<strong>契约缺口·待拍板</strong> = 行为有守卫但码位/形状与契约分歧，或错误臂口径冲突，需产品或架构拍板；<strong>待复核</strong> = 测试侧还需深挖源码确认正确用法后才能定性。</p></blockquote>
+
+<h4>3.1 agent/runner/controller 句柄校验未落地（120100 未实现）——4 条</h4>
+<table>
+<tbody>
+<tr><th style="width:110px">项</th><th>内容</th></tr>
+<tr><td>用例</td><td>agentInvoke_agentId_缺参_016、agentAddTool_agentId_缺参_028、runnerRunAgent_agentId_缺参_067、controllerCreate_id_缺参_090</td></tr>
+<tr><td>预期 vs 实测</td><td>预期 120100「Agent not found」错误信封；实测静默当正常调用执行（返回 mock-reply answer / added_ / 非 JSON）</td></tr>
+<tr><td>根因</td><td>这 4 个接口在进入业务逻辑前没有检查 agentId / id 是否指向一个真实存在的 agent：既没判断参数是否缺失，也没判断句柄是否已注册。冻结契约要求这种情况返回 120100 错误信封；实际实现把缺失或无效的 id 当成普通参数继续执行，于是 agentInvoke 跑到模型侧返回答案、agentAddTool 返回 added_ 成功串、controllerCreate 返回非 JSON。结果是客户端按 120100 写的错误分支永远走不到</td></tr>
+<tr><td>影响范围</td><td>agent 域全部 12 接口的失败分支客户端代码走不到；错误被掩盖、排障方向误导</td></tr>
+<tr><td>定责</td><td><strong>开发侧</strong>（120100 冻结契约未实现）；回归锚点：AGT-003/007/009 等基线行</td></tr>
+<tr><td>修复建议</td><td>在 agentInvoke / agentAddTool / runnerRunAgent / controllerCreate 的入口统一做 agentId / id 存在性校验（未注册、已销毁、缺参都算），命中时返回 <code>{code:120100, message:"Agent xxx not found", result_type:"error"}</code>；补对应单元测试；回归这 4 条基线用例</td></tr>
+</tbody>
+</table>
+
+<h4>3.2 sysOperation 非法路径守卫缺失——3 条</h4>
+<table>
+<tbody>
+<tr><th style="width:110px">项</th><th>内容</th></tr>
+<tr><td>用例</td><td>sysOperationWriteFile_非法写路径_166、sysOperationListFiles_不存在目录_171、sysOperationSearchFiles_不存在路径_175</td></tr>
+<tr><td>预期 vs 实测</td><td>预期 199000（路径非法拒绝）；实测 code=0 成功写入/列出（系统自动落到 /data/storage/el2/base/cache/no-dir/ 等）</td></tr>
+<tr><td>根因</td><td>sysOperation 的文件类接口只把 path 原样交给底层文件操作，没有先判断路径是否存在、是否可写。底层文件系统对不存在的父目录做了自动创建、对不可写位置做了兜底，于是「非法路径」被当成了「写入/列出成功」。同一组路径在 sysOperationReadFile 上却报 199000（因为那里读不到文件），说明路径合法性校验整体缺失、各接口表现还不一致</td></tr>
+<tr><td>影响范围</td><td>sysOperation 六接口的路径参数均无守卫；脏数据可写入任意缓存路径</td></tr>
+<tr><td>定责</td><td><strong>开发侧</strong>（守卫缺失，待登记缺陷）</td></tr>
+<tr><td>修复建议</td><td>在 sysOperationWriteFile / ListFiles / SearchFiles 操作前先校验 path：父目录不存在、无写权限、路径非法时直接返回 199000，不再交给底层兜底创建；补路径校验单测；回归 166/171/175</td></tr>
+</tbody>
+</table>
+
+<h4>3.3 kv/checkpoint 静默宽容语义（缺 key 不报错）——4 条</h4>
+<table>
+<tbody>
+<tr><th style="width:110px">项</th><th>内容</th></tr>
+<tr><td>用例</td><td>kvGet_缺 key_028、kvDelete_缺 key_038、kvGetByPrefix_缺参_049、checkpointLoad_缺参_082</td></tr>
+<tr><td>预期 vs 实测</td><td>预期 120901 校验拒绝；实测返回 JSON null / {"result_type":"ok"} / {} ——静默收下</td></tr>
+<tr><td>根因</td><td>kv / checkpoint 面刻意采用「宽容语义」：参数缺失或 key 不存在时不报错，而是返回默认值（null / {} / ok）。但 V4 用例和全局错误信封规范要求这类非法输入返回 120901（参数校验失败）。这不是实现崩溃或异常，而是契约口径冲突：实现选择宽容，用例选择严格，两边对「缺参该不该报错」没有统一</td></tr>
+<tr><td>影响范围</td><td>配置错误被掩盖；按错误臂设计的客户端走不到失败分支</td></tr>
+<tr><td>定责</td><td><strong>契约缺口·待拍板</strong>（宽容 vs 严格）；回归锚点=各面缺 key 行</td></tr>
+<tr><td>修复建议</td><td>先由产品/架构拍板口径：若走严格语义，在 kvGet / kvDelete / kvGetByPrefix / checkpointLoad 的参数入口补 120901 校验；若确认宽容语义是设计意图，则修订这 4 条用例的预期，并在 TSD 中明确写明「缺 key/缺参返回默认值」。二选一后回归</td></tr>
+</tbody>
+</table>
+
+<h4>3.4 workflow core 码透传（不映射 120701）——5 条</h4>
+<table>
+<tbody>
+<tr><th style="width:110px">项</th><th>内容</th></tr>
+<tr><td>用例</td><td>workflowSetStartComp_013、workflowAddComponent_016、workflowSetEndComp_019、workflowAddStreamConnection_023、workflowDraw_029</td></tr>
+<tr><td>预期 vs 实测</td><td>预期 120701；实测 core StatusCode 原始码 100010/100015 或空串 ""（status=WORKFLOW_COMPONENT_ID_INVALID 等）</td></tr>
+<tr><td>根因</td><td>工作流（workflow）的 Rust core 层在参数非法时返回自己的内部状态码（如 100010 WORKFLOW_COMPONENT_ID_INVALID、100015 WORKFLOW_STREAM_EDGE_INVALID）。NAPI 层没有加「core 码 → NAPI 120701」的映射，直接把 core 的 code/status 原样返回给 ArkTS，所以调用方看到的是内部码，而不是 TSD 约定的 120701。workflowDraw 更特殊：底层直接返回空串，连码都没有</td></tr>
+<tr><td>影响范围</td><td>workflow 全域错误臂客户端永远匹配不到 TSD 钉定的 120701；监控告警混入 core 原始码噪音</td></tr>
+<tr><td>定责</td><td><strong>契约缺口·待拍板</strong>（映射层缺失 vs 透传为既定行为）</td></tr>
+<tr><td>修复建议</td><td>在 NAPI workflow 面加 core StatusCode → 120701 的映射层（100010 / 100015 等统一映射为 120701，并保证 workflowDraw 不再返回空串）；若确认「透传 core 码」是既定行为，则修订 TSD 与这 5 条用例的预期码。拍板后回归</td></tr>
+</tbody>
+</table>
+
+<h4>3.5 duplex 域载荷宽容收下（120102 边界校验未实现）——3 条</h4>
+<table>
+<tbody>
+<tr><th style="width:110px">项</th><th>内容</th></tr>
+<tr><td>用例</td><td>duplexAgentConfigure_008、AddTool_018、Invoke_023</td></tr>
+<tr><td>预期 vs 实测</td><td>用例意图=已存在 agent + 非法 configJson/toolCardJson/inputsJson → 预期 120102；实测 create 成功后（模型配置已注入）<strong>宽容收下</strong>：008 → <code>{"configured":true}</code>、018 → <code>{"added":""}</code>（空工具名照常登记）、023 → 透传到 agent 层报「Input map must contain non-blank 'query'」（非边界 120102）</td></tr>
+<tr><td>根因</td><td>实现的载荷校验为宽容语义（源码实证：parse_config_json 坏 JSON → 空对象继续执行；addTool 坏卡 → 空名受理）；d.ts 只记载成功形状、未记载 120102 错误臂；TSD 钉的 120102 在该 binding 未实现。这组与 3.1 同类但码位不同：agent 域是缺句柄校验（120100），duplex 域是坏载荷校验（120102）</td></tr>
+<tr><td>影响范围</td><td>duplex 交互面全部错误臂客户端走不到 TSD 钉的分支；坏配置/坏卡被静默吞掉</td></tr>
+<tr><td>定责</td><td><strong>契约缺口·待拍板</strong>（严格校验 vs 宽容受理，需产品/架构拍板；已计入 3.10 契约 18 条）</td></tr>
+<tr><td>修复建议</td><td>若走严格语义：duplexAgentConfigure / AddTool / Invoke 的载荷解析失败时返回 120102 信封（复用 ERR_DUPLEX_PAYLOAD）；若确认宽容受理为设计意图，修订 TSD 与这 3 条用例预期。拍板后回归。复跑观测已随 V4 备注"FIX 补跑 FAIL：实测=…"留痕（FIX-0003/0004/0005）</td></tr>
+</tbody>
+</table>
+
+<h4>3.6 sessionGetEnv/GetState 缺参守卫与 SPEC-007 分歧——2 条</h4>
+<table>
+<tbody>
+<tr><th style="width:110px">项</th><th>内容</th></tr>
+<tr><td>用例</td><td>sessionGetEnv_sessionId-key_缺参_105、sessionGetState_sessionId-key_缺参_110</td></tr>
+<tr><td>预期 vs 实测</td><td>doc SPEC-007 口径：缺参时按字符串 <code>"null"</code> 返回；实测实现有显式守卫，返回 121001「requires a non-empty sessionId and key」</td></tr>
+<tr><td>根因</td><td>文档（SPEC-007）认为缺参应回落成 <code>"null"</code> 字符串返回给宿主；实现则在入口直接校验非空并拒绝。两套口径相反——是「宽容回落」还是「显式守卫」的契约分歧</td></tr>
+<tr><td>影响范围</td><td>duplex session 环境变量/状态查询面的缺参分支行为不一致</td></tr>
+<tr><td>定责</td><td><strong>契约缺口·待拍板</strong></td></tr>
+<tr><td>修复建议</td><td>拍板二选一：守卫口径（维持 121001，修订 SPEC-007 与用例预期）或回落口径（缺参返回 "null"，撤守卫）。拍板后回归 105/110</td></tr>
+</tbody>
+</table>
+
+<h4>3.7 workflowAddConditionalConnection 缺 router 宽容受理——1 条</h4>
+<table>
+<tbody>
+<tr><th style="width:110px">项</th><th>内容</th></tr>
+<tr><td>用例</td><td>workflowAddConditionalConnection_缺 router_025</td></tr>
+<tr><td>预期 vs 实测</td><td>缺 router 回调本应返回 120701，实测宽容受理返回 <code>{"result_type":"ok"}</code></td></tr>
+<tr><td>根因</td><td>条件路由连接在 router 缺失时没有参数校验拦截，直接受理（后续路由时才会出问题）；与 3.4 同属 workflow 错误臂口径问题，但这条连 core 内部码都没有，是纯静默受理</td></tr>
+<tr><td>影响范围</td><td>条件路由的坏配置被静默吞掉，排障困难</td></tr>
+<tr><td>定责</td><td><strong>契约缺口·待拍板</strong></td></tr>
+<tr><td>修复建议</td><td>与 3.4 一并拍板：补参数校验返回 120701，或确认宽容受理并修订用例预期</td></tr>
+</tbody>
+</table>
+
+<h4>3.8 码位分歧——3 条</h4>
+<table>
+<tbody>
+<tr><th style="width:110px">项</th><th>内容</th></tr>
+<tr><td>用例</td><td>a2aServerBuildJsonRpcCard_032、toolGetTaskSupport_202、pluginCompact_079</td></tr>
+<tr><td>预期 vs 实测</td><td>032：坏 inputsJson 预期卡面码 120403，实测通用解析码 120303；202：toolMapJson 非对象预期 121101，实测静默返回 <code>"forbidden"</code>；079：kind 乱值预期 121201，实测先查句柄报 121200「plugin instance handle not found」</td></tr>
+<tr><td>根因</td><td>三条共同点：实现先做了别的判断（通用解析 / 直接返回字符串 / 先查句柄），没有走到用例约定的参数校验码</td></tr>
+<tr><td>影响范围</td><td>依赖这些错误码做分支处理的客户端得不到约定码；错误类型被误判</td></tr>
+<tr><td>定责</td><td><strong>契约缺口·待拍板</strong></td></tr>
+<tr><td>修复建议</td><td>逐条确认码位归属（120403 vs 120303、121101 vs "forbidden"、121201 vs 121200），或补实现校验顺序、或修订 TSD/用例；确认后回归</td></tr>
+</tbody>
+</table>
+
+<h4>3.9 定责汇总</h4>
+<table>
+<thead><tr><th>定责</th><th>条数</th><th>后续路径</th></tr></thead>
+<tbody>
+<tr><td>契约缺口·待拍板</td><td>18</td><td>kv/checkpoint 静默 4 + workflow 码透传 5 + duplex 载荷宽容 3 + sessionGetEnv/GetState 2 + AddConditionalConnection 1 + 码位分歧 3；产品/架构拍板后：或修订用例按实测钉定，或开发补校验/映射后翻绿</td></tr>
+<tr><td>开发侧</td><td>7</td><td>120100 句柄校验落地（4 条）+ sysOperation 路径守卫补齐（3 条）后复跑</td></tr>
+<tr class="total"><td>合计</td><td>25</td><td>—</td></tr>
+</tbody>
+</table>
+
+<h2 class="ch" id="a2a">二、A2A 接口测试用例批跑结果分析（2026-11-24~25）</h2>
+<div class="top"><a href="#toc">↑ 返回目录</a></div>
+<p class="src">来源文档：E:\01_ADS\04_rust\mimi\hebing\A2A接口测试用例批跑结果分析_2026-11-24.md</p>
+
+<ul>
+<li><strong>测试对象</strong>：<code>openspec/tests/testcases/interface/a2a_protocol_surface_testcase.yaml</code> 全量 <strong>458 条</strong>（14 接口 / 38 参数）；判定数据来源 = 全量执行 <code>cargo test -j 2 -p openjiuwen-core --test a2a_protocol_surface -- --nocapture</code>（2026-11-24 快照，2026-11-25 复跑结果一致：<code>30 passed; 4 failed; 23 ignored</code>）。</li>
+<li><strong>快照说明</strong>：YAML 与测试代码当前均为 <strong>458 条</strong>基线（R4 复审通过），本报告即该基线的一次全量执行结果；其中 <code>008_017</code> 的预期存在口径问题，见 §3.6（尚未回填 YAML）。</li>
+<li><strong>用例数核对（2026-11-25）</strong>：YAML 458 个唯一 <code>tc_id</code> = 数据表 434 + 独立唯一性用例 <code>003_017</code> 1 + 显式 <code>#[ignore]</code> 23（三集合无交集、无缺失、无多余）；实际执行 435 = 通过 407 + 失败 28。</li>
+</ul>
+
+<h3>一、全量统计</h3>
+<table>
+<thead><tr><th>接口</th><th>用例数</th><th>执行用例数</th><th>通过</th><th>失败</th><th>跳过</th><th>通过率</th></tr></thead>
+<tbody>
+<tr><td>A2A-01 SendMessage</td><td>204</td><td>202</td><td>181</td><td>21</td><td>2</td><td>89.6%</td></tr>
+<tr><td>A2A-02 SendStreamingMessage</td><td>40</td><td>36</td><td>31</td><td>5</td><td>4</td><td>86.1%</td></tr>
+<tr><td>A2A-03 GetTask</td><td>16</td><td>16</td><td>16</td><td>0</td><td>0</td><td>100%</td></tr>
+<tr><td>A2A-04 ListTasks</td><td>26</td><td>26</td><td>26</td><td>0</td><td>0</td><td>100%</td></tr>
+<tr><td>A2A-05 CancelTask</td><td>16</td><td>16</td><td>16</td><td>0</td><td>0</td><td>100%</td></tr>
+<tr><td>A2A-06 CreatePushConfig</td><td>20</td><td>20</td><td>20</td><td>0</td><td>0</td><td>100%</td></tr>
+<tr><td>A2A-07 GetPushConfig</td><td>12</td><td>12</td><td>12</td><td>0</td><td>0</td><td>100%</td></tr>
+<tr><td>A2A-08 ListPushConfigs</td><td>16</td><td>16</td><td>16</td><td>0</td><td>0</td><td>100%</td></tr>
+<tr><td>A2A-09 DeletePushConfig</td><td>12</td><td>12</td><td>12</td><td>0</td><td>0</td><td>100%</td></tr>
+<tr><td>A2A-10 GetExtendedAgentCard</td><td>8</td><td>8</td><td>8</td><td>0</td><td>0</td><td>100%</td></tr>
+<tr><td>A2A-11 SubscribeToTask</td><td>14</td><td>12</td><td>12</td><td>0</td><td>2</td><td>100%</td></tr>
+<tr><td>A2A-12 AgentCard</td><td>20</td><td>14</td><td>14</td><td>0</td><td>6</td><td>100%</td></tr>
+<tr><td>A2A-13 Transport</td><td>22</td><td>19</td><td>19</td><td>0</td><td>3</td><td>100%</td></tr>
+<tr><td>A2A-14 Errors</td><td>32</td><td>26</td><td>24</td><td>2</td><td>6</td><td>92.3%</td></tr>
+<tr class="total"><td>合计</td><td>458</td><td>435</td><td>407</td><td>28</td><td>23</td><td>93.6%</td></tr>
+</tbody>
+</table>
+<blockquote>
+<p>执行用例数 = 用例数 − 跳过；通过率 = 通过 ÷ 执行用例数（跳过行未产生有效判定，不计入分母）。</p>
+<p>跳过 23 条构成：component 20 条（缺 executor / transformer / card builder / route 夹具）、非缺陷 conditional 2 条（-32006、-32008 无触发路径）、live 1 条（JNI 宿主差异，LF axum 与 JNI 错误码不同）。</p>
+</blockquote>
+
+<h3>二、问题统计</h3>
+<p>失败共 <strong>28 条</strong>，全部集中在 SendMessage（21）、Stream（5）、Errors（2）三个接口；其余 11 个接口执行通过率 100%。</p>
+
+<h4>2.1 失败按接口分布</h4>
+<table>
+<thead><tr><th>接口</th><th>执行用例数</th><th>失败用例数</th><th>失败用例占比</th></tr></thead>
+<tbody>
+<tr><td>A2A-01 SendMessage</td><td>202</td><td>21</td><td>10.4%</td></tr>
+<tr><td>A2A-02 SendStreamingMessage</td><td>36</td><td>5</td><td>13.9%</td></tr>
+<tr><td>A2A-14 Errors</td><td>26</td><td>2</td><td>7.7%</td></tr>
+<tr><td>其余 11 接口</td><td>171</td><td>0</td><td>0%</td></tr>
+<tr class="total"><td>合计</td><td>435</td><td>28</td><td>6.4%</td></tr>
+</tbody>
+</table>
+
+<h4>2.2 失败按问题类型分布</h4>
+<blockquote><p>每条问题均按「本来应该是什么结果 → 实际跑出来是什么结果」写明。</p></blockquote>
+<table>
+<thead><tr><th>问题类型</th><th>条数</th><th>所属接口</th><th>预期 → 实测</th></tr></thead>
+<tbody>
+<tr><td>必选参数为空/缺失/空集合</td><td>14</td><td>SendMessage 9、Stream 5</td><td>预期 <code>-32602</code> → 实测 HTTP 200 成功（<code>message</code> 缺失/null/<code>{}</code>，<code>messageId</code> 缺失/<code>""</code>，<code>parts</code> 缺失/null/<code>[]</code>，<code>parts[0]={}</code>）</td></tr>
+<tr><td>257 边界（契约未声明上限）</td><td>9</td><td>SendMessage</td><td>预期 <code>-32602</code> 或 error 非空 → 实测 200 成功（<code>messageId</code>/<code>contextId</code>/<code>taskId</code>/<code>tenant</code>/<code>text</code>/<code>parts</code> 数量/<code>extensions</code>/<code>referenceTaskIds</code>/<code>acceptedOutputModes</code> 均为 257）</td></tr>
+<tr><td>错误码偏差</td><td>2</td><td>Errors</td><td>预期 <code>-32007</code> → 实测 <code>-32004</code>；预期 <code>-32009</code> → 实测 200（版本头被忽略）</td></tr>
+<tr><td>参数组合约束缺失</td><td>1</td><td>SendMessage</td><td><code>taskId</code> 与 <code>contextId</code> 不匹配应拒绝 → 实测 200 成功</td></tr>
+<tr><td>ID 唯一性缺失</td><td>1</td><td>SendMessage</td><td>同一 <code>messageId</code> 第二次应报错 → 实测仍 200</td></tr>
+<tr><td>可选类型错</td><td>1</td><td>SendMessage</td><td>预期 <code>-32700</code> → 实测 200；经核对数字字符串属合法 ProtoJSON，用例预期应改为成功（尚未回填），见 §3.6</td></tr>
+</tbody>
+</table>
+
+<h3>三、失败用例分析</h3>
+<blockquote><p>定责口径：<strong>开发侧</strong> = 契约要求的校验/映射在实现中缺失；<strong>契约缺口·待拍板</strong> = 实现行为合理但契约未定义该限制，需产品/架构拍板；<strong>测试侧/环境</strong> = 夹具或宿主环境限制导致，修夹具后可翻绿。</p></blockquote>
+
+<h4>3.1 必选参数校验缺失（DEF-001）——14 条</h4>
+<table>
+<tbody>
+<tr><th style="width:110px">项</th><th>内容</th></tr>
+<tr><td>用例</td><td>SendMessage：<code>002_001/002/004</code>（message 缺失/null/<code>{}</code>）、<code>003_009/010</code>（messageId 缺失/空串）、<code>005_002/003/004</code>（parts 缺失/null/<code>[]</code>）、<code>102_018</code>（<code>parts[0]={}</code>）；Stream：<code>102_003/006/009/010</code>、<code>006_017</code>（空 Part）</td></tr>
+<tr><td>预期 vs 实测</td><td>预期 <code>-32602 INVALID_PARAMS</code>；实测 HTTP 200 + <code>result.task</code> 正常返回</td></tr>
+<tr><td>根因</td><td><code>SendMessage</code> / <code>SendStreamingMessage</code> 的入参解析走 ProtoJSON 反序列化，<code>message</code>、<code>messageId</code>、<code>parts</code> 缺失或为空时实现回退默认值（默认 Message、空串 ID、空数组 parts），没有进入必填校验分支；<code>parts[0]={}</code> 也不校验 Part 四选一。契约 §2.1 / MC-01 声明必填，代码内未落地</td></tr>
+<tr><td>影响范围</td><td>客户端按 <code>-32602</code> 写的错误分支永远走不到；空消息被当成正常任务执行，产生空任务与脏数据</td></tr>
+<tr><td>定责</td><td><strong>开发侧</strong>（DEF-001，契约必填校验未实现）</td></tr>
+<tr><td>修复建议</td><td>在 JSON-RPC 入口对 <code>message</code>、<code>messageId</code>、<code>parts</code> 做非空校验（缺失、null、空对象、空数组均拒绝），<code>parts</code> 元素校验四选一；命中返回 <code>-32602</code>。补单测并回归这 14 条</td></tr>
+</tbody>
+</table>
+
+<h4>3.2 长度/数量上限未入契约——9 条</h4>
+<table>
+<tbody>
+<tr><th style="width:110px">项</th><th>内容</th></tr>
+<tr><td>用例</td><td><code>003_008</code>（messageId）、<code>007_013/014/047/056</code>（contextId/taskId/tenant/text）、<code>008_019</code>（acceptedOutputModes）、<code>009_012</code>（parts 数量）、<code>012_011/013</code>（extensions/referenceTaskIds）</td></tr>
+<tr><td>预期 vs 实测</td><td>预期 <code>-32602</code> 或 error 非空；实测 200 成功，257 长度/数量全部接受</td></tr>
+<tr><td>根因</td><td>契约只声明字段类型，<strong>未声明 256 上限</strong>；这些用例的期望来自《参数取值约定》的方法边界（<code>boundary_source=manual</code>），不是契约条款。实现没有长度校验，与约定不一致</td></tr>
+<tr><td>影响范围</td><td>超长 ID / 超大 parts 会被完整接收并落库，存在资源放大风险；是否拒绝取决于产品口径</td></tr>
+<tr><td>定责</td><td><strong>契约缺口·待拍板</strong>（不是实现缺陷；按 v2.3 §0，约定判异常即预期失败，实现放行不得改预期）</td></tr>
+<tr><td>修复建议</td><td>二选一：① 产品确认 256 上限并写入契约，实现补长度/数量校验后回归；② 确认无上限，则修订约定与这 9 条预期为成功。拍板前维持失败签署，不转 known-gap</td></tr>
+</tbody>
+</table>
+
+<h4>3.3 错误码映射偏差——2 条</h4>
+<table>
+<tbody>
+<tr><th style="width:110px">项</th><th>内容</th></tr>
+<tr><td>用例</td><td><code>114_025</code>（GetExtendedAgentCard 未配置）、<code>114_027</code>（<code>A2A-Version: 99.0</code>）</td></tr>
+<tr><td>预期 vs 实测</td><td>预期 <code>-32007 EXTENDED_AGENT_CARD_NOT_CONFIGURED</code> → 实测 <code>-32004 UNSUPPORTED_OPERATION</code>；预期 <code>-32009 VERSION_NOT_SUPPORTED</code> → 实测 200 成功</td></tr>
+<tr><td>根因</td><td>① 未配置扩展卡时实现走通用「不支持操作」分支，未区分专用错误码；② 实现完全不读取 <code>A2A-Version</code> 请求头，版本协商未落地，非法版本被当成正常请求处理</td></tr>
+<tr><td>影响范围</td><td>客户端无法区分「能力未配置」与「操作不支持」；版本不兼容无法被识别，跨版本调用静默执行</td></tr>
+<tr><td>定责</td><td><strong>开发侧</strong>（契约已定错误码，映射/校验未落地）</td></tr>
+<tr><td>修复建议</td><td>扩展卡未配置时返回 <code>-32007</code>；在请求入口解析 <code>A2A-Version</code>，不支持的版本返回 <code>-32009</code>；回归 2 条</td></tr>
+</tbody>
+</table>
+
+<h4>3.4 参数组合约束缺失——1 条</h4>
+<table>
+<tbody>
+<tr><th style="width:110px">项</th><th>内容</th></tr>
+<tr><td>用例</td><td><code>007_060</code>（<code>taskId=known-task-1</code> + <code>contextId=wrong-context</code>）</td></tr>
+<tr><td>预期 vs 实测</td><td>契约要求 <code>contextId</code> 与 <code>taskId</code> 必须匹配，期望 error 非空；实测 200 成功</td></tr>
+<tr><td>根因</td><td>实现只校验 taskId 是否存在，未比对 message 携带的 contextId 与任务归属 context 是否一致</td></tr>
+<tr><td>影响范围</td><td>可向他人上下文的任务追加消息，存在串话风险</td></tr>
+<tr><td>定责</td><td><strong>开发侧</strong></td></tr>
+<tr><td>修复建议</td><td>在 SendMessage 入口比对 <code>taskId</code> 所属 contextId 与请求携带值，不一致返回 <code>-32602</code></td></tr>
+</tbody>
+</table>
+
+<h4>3.5 ID 唯一性缺失——1 条</h4>
+<table>
+<tbody>
+<tr><th style="width:110px">项</th><th>内容</th></tr>
+<tr><td>用例</td><td><code>003_017</code>（同一 <code>messageId</code> 连续提交两次）</td></tr>
+<tr><td>预期 vs 实测</td><td>契约声明 messageId 为 unique identifier，第二次应报错；实测两次均 200</td></tr>
+<tr><td>根因</td><td>实现未做 messageId 去重，重复消息被当成两条新消息处理</td></tr>
+<tr><td>影响范围</td><td>重试/重放会产生重复任务；幂等语义缺失</td></tr>
+<tr><td>定责</td><td>契约语义待澄清（<code>unique identifier</code> 是否要求服务端强制去重）+ 实现未落地</td></tr>
+<tr><td>修复建议</td><td>明确去重窗口与冲突错误码后补实现；若确认不强制去重，则修订契约措辞与用例预期</td></tr>
+</tbody>
+</table>
+
+<h4>3.6 用例预期待修正（不属实现缺陷）——1 条</h4>
+<table>
+<thead><tr><th>用例</th><th>当前预期</th><th>核对结论</th></tr></thead>
+<tbody>
+<tr><td><code>008_017</code> <code>historyLength="10"</code></td><td><code>-32700</code> 解析失败</td><td><code>pbjson::private::NumberDeserialize</code> 允许 int32 以数字字符串表示，属合法 ProtoJSON，预期应改为成功；<strong>YAML 尚未回填</strong>，本快照仍计为失败</td></tr>
+</tbody>
+</table>
+
+<h4>3.7 定责汇总</h4>
+<table>
+<thead><tr><th>定责</th><th>条数</th><th>后续路径</th></tr></thead>
+<tbody>
+<tr><td>开发侧（必选校验 14 + 组合约束 1 + ID 唯一性 1 + 错误码映射 2）</td><td>18</td><td>修复后回归，DEF-001 关闭</td></tr>
+<tr><td>契约缺口·待拍板（257 长度/数量上限）</td><td>9</td><td>拍板后：补契约+实现，或修订约定与预期</td></tr>
+<tr><td>用例预期待修正（不属实现缺陷）</td><td>1</td><td>回填 YAML 为成功预期后复跑转绿</td></tr>
+<tr class="total"><td>合计</td><td>28</td><td>—</td></tr>
+</tbody>
+</table>
+
+<h3>四、未执行用例分析（23 条）</h3>
+<blockquote><p>以下 23 条<strong>未执行，不计入通过</strong>；本报告按"已执行结果 + 未执行原因"提交，不把未执行算作通过或失败。</p></blockquote>
+<table>
+<thead><tr><th>用例/组</th><th>条数</th><th>未执行原因</th><th>解除条件</th></tr></thead>
+<tbody>
+<tr><td><code>114_024</code>（-32006）</td><td>1</td><td>无 agent 非法响应校验路径，缺 <code>BadAgentResponseExecutor</code></td><td>实现响应校验 + 补夹具</td></tr>
+<tr><td><code>114_026</code>（-32008）</td><td>1</td><td>无扩展协商字段/入口，构造不出触发请求</td><td>实现扩展协商入口或补错误路径夹具</td></tr>
+<tr><td><code>001_005/006</code></td><td>2</td><td>缺 OrderedExecutor / 终态 executor 夹具</td><td>补 executor 夹具</td></tr>
+<tr><td><code>102_036-039</code></td><td>4</td><td>缺 Artifact / StatusOnly / Streaming / NoIdArtifact executor 夹具</td><td>补 executor 夹具</td></tr>
+<tr><td><code>111_013/014</code></td><td>2</td><td>缺订阅流 artifact / status-only 夹具</td><td>补订阅流夹具</td></tr>
+<tr><td><code>112_016-021</code></td><td>6</td><td>缺可注入自定义 AgentCard 的启动方式</td><td>补 card builder 夹具</td></tr>
+<tr><td><code>113_021-023</code></td><td>3</td><td>缺 card URL 注入、路由归一化、gRPC 拒绝配置</td><td>补 transport/route 夹具</td></tr>
+<tr><td><code>114_013/014/018</code></td><td>3</td><td>缺 Transformer 调用路径、TaskState 全映射、FailingExecutor</td><td>补 Transformer / executor 夹具</td></tr>
+<tr><td><code>114_017</code></td><td>1</td><td>需要 JNI 宿主环境；LF axum 与 JNI 错误码不同</td><td>在 JNI 环境执行</td></tr>
+<tr class="total"><td>合计</td><td>23</td><td>—</td><td>—</td></tr>
+</tbody>
+</table>
+
+<h3>五、结论</h3>
+<ul>
+<li>458 条快照：执行 435 条，通过 407 条（93.6%），失败 28 条，未执行 23 条（均有明确原因）。</li>
+<li>失败集中在 SendMessage / Stream 的入参校验（23 条）与 Errors 的错误码映射（2 条）；其余 11 个接口 100% 通过。</li>
+<li>18 条属实现缺陷（DEF-001 及错误码/组合/唯一性），9 条待契约拍板，1 条（<code>008_017</code>）为用例预期待修正。</li>
+<li>23 条未执行全部是夹具或宿主环境限制，补齐夹具后可纳入执行。</li>
+</ul>
+
+<h2 class="ch" id="jni">三、Java/JNI 接口测试批跑结果分析（2026-11-25）</h2>
+<div class="top"><a href="#toc">↑ 返回目录</a></div>
+<p class="src">来源文档：E:\01_ADS\04_rust\mimi\hebing\Java-JNI接口测试结果分析.md</p>
+
+<ul>
+<li><strong>测试对象</strong>：<code>interface/java-jni/</code> 全量 <strong>43 接口 / 2572 用例</strong>；判定数据来源 = JUnit 5 + native 库（jiuwenrust_jni）直连执行，<strong>以 surefire-reports 实测为准</strong>，2026-11-25 终态。</li>
+</ul>
+
+<h3>一、全量统计</h3>
+<table>
+<thead><tr><th>bundle</th><th>接口数</th><th>用例数</th><th>执行用例数</th><th>通过</th><th>失败</th><th>跳过</th><th>通过率</th></tr></thead>
+<tbody>
+<tr><td>① A2A 服务端面</td><td>12</td><td>616</td><td>339</td><td>319</td><td>20</td><td>277</td><td>94.1%</td></tr>
+<tr><td>② A2A 客户端面</td><td>3</td><td>21</td><td>21</td><td>21</td><td>0</td><td>0</td><td>100.0%</td></tr>
+<tr><td>③ KV/Redis 存储面</td><td>4</td><td>218</td><td>90</td><td>79</td><td>11</td><td>128</td><td>87.8%</td></tr>
+<tr><td>④ 系统操作与 Harness</td><td>8</td><td>565</td><td>310</td><td>275</td><td>35</td><td>255</td><td>88.7%</td></tr>
+<tr><td>⑤ Agent 主体面</td><td>5</td><td>566</td><td>283</td><td>259</td><td>24</td><td>283</td><td>91.5%</td></tr>
+<tr><td>⑥ 工作流与会话面</td><td>4</td><td>223</td><td>135</td><td>121</td><td>14</td><td>88</td><td>89.6%</td></tr>
+<tr><td>⑦ 工具与技能面</td><td>4</td><td>241</td><td>131</td><td>118</td><td>13</td><td>110</td><td>90.1%</td></tr>
+<tr><td>⑧ 公共工具面</td><td>3</td><td>122</td><td>81</td><td>78</td><td>3</td><td>41</td><td>96.3%</td></tr>
+<tr class="total"><td>合计</td><td>43</td><td>2572</td><td>1390</td><td>1270</td><td>120</td><td>1182</td><td>91.4%</td></tr>
+</tbody>
+</table>
+<blockquote>
+<p>口径（以 surefire 实测为准）：</p>
+<ul>
+<li><strong>用例数</strong> = 规格层全量用例 2572 行（含「不可测」「实际不可测剔除」「真实不可测」标注）。</li>
+<li><strong>执行用例数</strong> = 实际产生 PASS/FAIL 判定的调用数 <strong>1390</strong> = surefire「Tests run 1395」− 5 个 @Disabled 类容器占位（每个 "run 1 / skip 1"）。</li>
+<li><strong>通过 = 执行 − 失败 = 1390 − 120 = 1270</strong>；<strong>跳过 = 用例数 − 执行 = 2572 − 1390 = 1182</strong>；通过率 = 1270 ÷ 1390。</li>
+<li><strong>跳过 1182 行构成</strong>：方法参数「需模型/副作用」<strong>613</strong> 条 + @Disabled 真实不可测 5 接口 <strong>265</strong> 条 + 原始类型/未接线结构体可测性剔除 <strong>304</strong> 条。</li>
+<li><strong>上一版口径错误已纠正</strong>：此前用规格文档「是否可测=可测」列（1007 行）当执行数，但该列把结构体叶子统一标「实际不可测剔除」共 687 条，其中 <strong>383 条已被 StructBuilder 接线并真实执行</strong>（SysOperationCard/ReActAgent.card 等叶子字段校验，恰是 120 缺校验失败的主来源），导致执行被低估 383、跳过被高估到 1565。现统一改为 surefire 实测。</li>
+<li>断言口径：F/B 合法应接受；必选参数 null/空应拒绝（assertThrows）；可选参数 null/空应接受（assertDoesNotThrow）；超长/越界/类型错/重复值应拒绝；两两组合 FF/FN/NF/NN 已接入。</li>
+</ul>
+</blockquote>
+
+<h3>二、问题统计</h3>
+<p>失败共 <strong>120 条</strong>，全部为「缺校验（该拒没拒）」——门面对非法入参容错不抛异常，0 条过度拒绝。</p>
+
+<h4>2.1 失败按 bundle 分布</h4>
+<table>
+<thead><tr><th>bundle</th><th>用例数</th><th>执行用例数</th><th>失败用例数</th><th>失败用例占比</th></tr></thead>
+<tbody>
+<tr><td>① A2A 服务端面</td><td>616</td><td>339</td><td>20</td><td>5.9%</td></tr>
+<tr><td>② A2A 客户端面</td><td>21</td><td>21</td><td>0</td><td>0%</td></tr>
+<tr><td>③ KV/Redis 存储面</td><td>218</td><td>90</td><td>11</td><td>12.2%</td></tr>
+<tr><td>④ 系统操作与 Harness</td><td>565</td><td>310</td><td>35</td><td>11.3%</td></tr>
+<tr><td>⑤ Agent 主体面</td><td>566</td><td>283</td><td>24</td><td>8.5%</td></tr>
+<tr><td>⑥ 工作流与会话面</td><td>223</td><td>135</td><td>14</td><td>10.4%</td></tr>
+<tr><td>⑦ 工具与技能面</td><td>241</td><td>131</td><td>13</td><td>9.9%</td></tr>
+<tr><td>⑧ 公共工具面</td><td>122</td><td>81</td><td>3</td><td>3.7%</td></tr>
+<tr class="total"><td>合计</td><td>2572</td><td>1390</td><td>120</td><td>8.6%</td></tr>
+</tbody>
+</table>
+<blockquote><p>失败用例占比 = 失败用例数 ÷ 执行用例数（跳过行不参与计算）。</p></blockquote>
+
+<h4>2.2 失败按接口分布</h4>
+<table>
+<thead><tr><th>接口</th><th>执行用例数</th><th>失败用例数</th><th>问题描述</th></tr></thead>
+<tbody>
+<tr><td>SysOperationCard</td><td>130</td><td>16</td><td>builder 字段（id/name/description/mode/workConfig/gatewayConfig/cardId/opType 等）直接赋值不校验，空串/null/超长/非法枚举全接受</td></tr>
+<tr><td>RedisStore 基础读写</td><td>55</td><td>9</td><td>key/value/expiry 的 null/空/类型错容错</td></tr>
+<tr><td>AgentSession</td><td>78</td><td>8</td><td>构造器对 sessionId/config/checkpointer/card 的 null/空容错（null→默认值）</td></tr>
+<tr><td>A2aAgentCardBuilder</td><td>153</td><td>7</td><td>setter（name/description/version/modes/skills）直接赋值不校验</td></tr>
+<tr><td>ReActAgent</td><td>57</td><td>7</td><td>card 叶子字段（name/description/inputParams/outputParams）空/null/超长不校验</td></tr>
+<tr><td>ControllerAgent</td><td>63</td><td>6</td><td>card/controller/config 的 null 容错（controller null→跳过 init）</td></tr>
+<tr><td>DuplexReActAgent</td><td>59</td><td>6</td><td>card/runtimeConfig 的 null/空容错</td></tr>
+<tr><td>LocalFunction</td><td>59</td><td>6</td><td>card 叶子字段 null/空不校验</td></tr>
+<tr><td>StreamingRemoteAgent</td><td>104</td><td>5</td><td>agentId/version/description/topic/protocol/config 的 null 全走 default</td></tr>
+<tr><td>SysOperation</td><td>55</td><td>5</td><td>card 叶子字段（id/name/description/mode）超长/非法枚举不校验</td></tr>
+<tr><td>OutputSchema</td><td>36</td><td>5</td><td>type/index/payload 的 null/类型错容错</td></tr>
+<tr><td>JsonRpcTransportWrapper</td><td>31</td><td>5</td><td>body/headers/metadata 的 null/类型错容错</td></tr>
+<tr><td>AgentSessionApi</td><td>34</td><td>4</td><td>sessionId/envs/card 的 null 容错</td></tr>
+<tr><td>CodeTool</td><td>15</td><td>4</td><td>sysOperation/inputs/kwargs 的 null 容错</td></tr>
+<tr><td>SslUtils</td><td>60</td><td>3</td><td>证书/环境串 null/空容错</td></tr>
+<tr><td>A2aTaskStore</td><td>33</td><td>3</td><td>redisUrl/taskId/task 的 null/空容错</td></tr>
+<tr><td>RedisA2aTaskStore</td><td>33</td><td>3</td><td>redisUrl/taskId/redisStore/task 的 null/空容错</td></tr>
+<tr><td>RedisStore 批量/前缀</td><td>33</td><td>2</td><td>prefix/keys/batchSize 的 null/空/类型错容错</td></tr>
+<tr><td>LocalFsOperation</td><td>28</td><td>2</td><td>path/encoding 空/超长容错</td></tr>
+<tr><td>LocalCodeOperation</td><td>28</td><td>2</td><td>code/language 空/超长容错</td></tr>
+<tr><td>LocalShellOperation</td><td>28</td><td>2</td><td>command/cwd 空容错</td></tr>
+<tr><td>WorkflowSessionApi</td><td>20</td><td>2</td><td>parent/sessionId 的 null 容错</td></tr>
+<tr><td>SkillTool</td><td>17</td><td>2</td><td>sysOperation/getSkills 的 null 容错</td></tr>
+<tr><td>SkillManager</td><td>15</td><td>2</td><td>sysOperationId 空容错</td></tr>
+<tr><td>ReadFileTool</td><td>9</td><td>2</td><td>sysOperation/inputs 的 null 容错</td></tr>
+<tr><td>WellKnownAgentCardResolver.getAgentCard</td><td>72</td><td>1</td><td>baseUrl 空/缺时容错</td></tr>
+<tr><td>A2aEventResultMerger.merge</td><td>6</td><td>1</td><td>events 空容错</td></tr>
+</tbody>
+</table>
+<blockquote><p>参数级取值与「本应→实际」明细见 <code>result/Java-JNI缺陷单-接口测试发现.md</code>（27 接口 / 120 条）。</p></blockquote>
+
+<h3>三、失败用例分析</h3>
+
+<h4>3.1 纯 POJO / builder 不校验字段——约 45 条</h4>
+<p><code>SysOperationCard</code>(16)、<code>A2aAgentCardBuilder</code>(7)、<code>JsonRpcTransportWrapper</code>(5)、<code>OutputSchema</code>(5) 等 setter/builder 是「直接赋值」，空串/null/超长/非法枚举全部照单全收。这是「结构体字段级校验缺失」，占 ④/① 面主体。</p>
+
+<h4>3.2 构造器「null 容错走默认」——约 45 条</h4>
+<p><code>AgentSession</code>(8)、<code>StreamingRemoteAgent</code>(5)、<code>ControllerAgent</code>(6)、<code>ReActAgent</code>(7)、<code>DuplexReActAgent</code>(6) 等构造器，对 null 入参用 <code>!= null ? x : default</code> 容错（如 version null→""、controller null→跳过 init），不抛异常。属「可选/缺省语义被当成必选校验缺失」（⑤/⑥ 面主体）。</p>
+
+<h4>3.3 返回值/静默语义 + 存储类——约 30 条</h4>
+<p><code>RedisStoreBasic/Batch</code>(11+2)、<code>A2aTaskStore/RedisA2aTaskStore</code>(3+3)、<code>LocalFunction</code>(6) 等存储/工具类，对 null/空/类型错静默接受，部分用返回值表达错误而非抛异常。</p>
+
+<h4>3.4 定责汇总</h4>
+<table>
+<thead><tr><th>归因</th><th>条数</th><th>定责</th></tr></thead>
+<tbody>
+<tr><td>纯 POJO/builder 不校验</td><td>~45</td><td>开发侧缺校验（P2）</td></tr>
+<tr><td>构造器 null 容错走默认</td><td>~45</td><td>开发侧缺校验（P2）</td></tr>
+<tr><td>返回值/静默语义</td><td>~30</td><td>开发侧缺校验（P2）</td></tr>
+</tbody>
+</table>
+<ul>
+<li><strong>120 条全部为开发侧「缺校验」</strong>，对应缺陷单 <code>result/Java-JNI缺陷单-接口测试发现.md</code>（27 接口 / 120 条）。</li>
+<li>0 条测试侧问题（无过度拒绝、无断言误报）。</li>
+<li>@Disabled 5 接口（AgentRegistry/DuplexAgentTurnRuntime/OpenJiuwenA2aServer.create/Builder/BaseKVStore）为「真实不可测」（interface/真起 server/抽象 SPI/JNI 注册），非缺测，已在清单标注。</li>
+</ul>
+
+<h2 class="ch" id="py">四、Python/PyO3 接口测试用例批跑结果分析（2026-11-25）</h2>
+<div class="top"><a href="#toc">↑ 返回目录</a></div>
+<p class="src">来源文档：E:\01_ADS\04_rust\mimi\hebing\Python-PyO3接口测试用例批跑结果分析_2026-11-25.md</p>
+
+<ul>
+<li><strong>测试对象</strong>：<code>openspec/tests/testcases/interface/pybind_surface_testcase.yaml</code> 全量 <strong>955 条</strong>（50 个测试点：TP-IF-001~040、042~044、047~053）；测试代码 <code>crates/ffi/py/tests/if/fea-pybindsurface/</code> 15 个文件、955 个 pytest 函数，与 YAML 一一对应。</li>
+<li><strong>执行命令</strong>：<code>.venv/Scripts/python.exe -m pytest crates/ffi/py/tests/if/fea-pybindsurface -q</code></li>
+<li><strong>判定数据来源</strong>：2026-11-25 单次全量执行，<code>925 passed, 30 failed, 0 skipped in 40.48s</code>。</li>
+<li><strong>判定口径</strong>：按《参数取值约定-v2.3》§0，正常/边界取值预期成功，异常取值预期失败；实现与预期不符记缺陷，不改预期转绿。</li>
+<li><strong>用例数核对</strong>：YAML 955 个唯一 <code>tc_id</code> = pytest 收集 955 = 执行 955（通过 925 + 预期失败 30），逐条一一对应，无重复、无缺失、无静默跳过；未执行 0。</li>
+<li><strong>执行状态口径</strong>：30 条 failed 是<strong>已执行且按 v2.3 §0 预期失败</strong>（用例期望抛错、实测成功放行），状态为「已执行-预期失败/实现缺陷待修复」，<strong>不是"不能执行/未执行"</strong>，也不是测试代码或用例设计错误。</li>
+</ul>
+
+<h3>一、全量统计</h3>
+<table>
+<thead><tr><th>批次</th><th>文件</th><th>测试点</th><th>用例数</th><th>执行用例数</th><th>通过</th><th>预期失败</th><th>跳过</th><th>通过率</th></tr></thead>
+<tbody>
+<tr><td>B1</td><td>test_if_001_004.py</td><td>TP-IF-001~004</td><td>40</td><td>40</td><td>40</td><td>0</td><td>0</td><td>100%</td></tr>
+<tr><td>B2</td><td>test_if_005_008.py</td><td>TP-IF-005~008</td><td>74</td><td>74</td><td>73</td><td>1</td><td>0</td><td>98.6%</td></tr>
+<tr><td>B3</td><td>test_if_009_012.py</td><td>TP-IF-009~012</td><td>84</td><td>84</td><td>84</td><td>0</td><td>0</td><td>100%</td></tr>
+<tr><td>B4</td><td>test_if_013_016.py</td><td>TP-IF-013~016</td><td>78</td><td>78</td><td>78</td><td>0</td><td>0</td><td>100%</td></tr>
+<tr><td>B5</td><td>test_if_017_020.py</td><td>TP-IF-017~020</td><td>91</td><td>91</td><td>91</td><td>0</td><td>0</td><td>100%</td></tr>
+<tr><td>B6</td><td>test_if_021_024.py</td><td>TP-IF-021~024</td><td>115</td><td>115</td><td>114</td><td>1</td><td>0</td><td>99.1%</td></tr>
+<tr><td>B7</td><td>test_if_025_028.py</td><td>TP-IF-025~028</td><td>99</td><td>99</td><td>99</td><td>0</td><td>0</td><td>100%</td></tr>
+<tr><td>B8</td><td>test_if_029_032.py</td><td>TP-IF-029~032</td><td>84</td><td>84</td><td>84</td><td>0</td><td>0</td><td>100%</td></tr>
+<tr><td>B9</td><td>test_if_033_036.py</td><td>TP-IF-033~036</td><td>80</td><td>80</td><td>80</td><td>0</td><td>0</td><td>100%</td></tr>
+<tr><td>B10</td><td>test_if_037_044.py</td><td>TP-IF-037~040、042~044</td><td>65</td><td>65</td><td>65</td><td>0</td><td>0</td><td>100%</td></tr>
+<tr><td>B11</td><td>test_if_047_049.py</td><td>TP-IF-047~049</td><td>51</td><td>51</td><td>48</td><td>3</td><td>0</td><td>94.1%</td></tr>
+<tr><td>S20</td><td>test_if_050.py</td><td>TP-IF-050</td><td>20</td><td>20</td><td>20</td><td>0</td><td>0</td><td>100%</td></tr>
+<tr><td>S21</td><td>test_if_051.py</td><td>TP-IF-051</td><td>30</td><td>30</td><td>30</td><td>0</td><td>0</td><td>100%</td></tr>
+<tr><td>S22</td><td>test_if_052.py</td><td>TP-IF-052</td><td>26</td><td>26</td><td>17</td><td>9</td><td>0</td><td>65.4%</td></tr>
+<tr><td>S23</td><td>test_if_053.py</td><td>TP-IF-053</td><td>18</td><td>18</td><td>2</td><td>16</td><td>0</td><td>11.1%</td></tr>
+<tr class="total"><td>合计</td><td>—</td><td><strong>50 个测试点</strong></td><td><strong>955</strong></td><td><strong>955</strong></td><td><strong>925</strong></td><td><strong>30</strong></td><td><strong>0</strong></td><td><strong>96.9%</strong></td></tr>
+</tbody>
+</table>
+<blockquote>
+<p>执行用例数 = 用例数 − 跳过；通过率 = 通过 ÷ 执行用例数。</p>
+<p>用例类型分布：F 481 / N 274 / B 200；优先级 P0 281 / P1 590 / P2 79 / P3 5；known-gap 58；return_error 271。</p>
+</blockquote>
+
+<h3>二、问题统计（30 条预期失败）</h3>
+<p>当前 <strong>0 条不能执行、0 条用例/测试代码错误</strong>。30 条 failed 全部是 v2.3 §0 判定的异常取值未被实现拒绝：<strong>用例期望抛错，实测成功放行</strong>，定性为「预期失败 + 实现缺陷 + 待修复」，修复实现后即可回归转绿。</p>
+
+<h4>2.1 预期失败按接口分布</h4>
+<table>
+<thead><tr><th>测试点/接口</th><th>执行用例数</th><th>预期失败用例数</th><th>预期失败占比</th></tr></thead>
+<tbody>
+<tr><td>TP-IF-006 AgentCard</td><td>14</td><td>1</td><td>7.1%</td></tr>
+<tr><td>TP-IF-024 A2aClient</td><td>39</td><td>1</td><td>2.6%</td></tr>
+<tr><td>TP-IF-049 S19 参数取值补差</td><td>17</td><td>3</td><td>17.6%</td></tr>
+<tr><td>TP-IF-052 S22 v2.3 257/必填缺失</td><td>26</td><td>9</td><td>34.6%</td></tr>
+<tr><td>TP-IF-053 S23 必填空值/类型补充</td><td>18</td><td>16</td><td>88.9%</td></tr>
+<tr><td>其余 45 个测试点</td><td>841</td><td>0</td><td>0%</td></tr>
+<tr class="total"><td>合计</td><td>955</td><td>30</td><td>3.1%</td></tr>
+</tbody>
+</table>
+<blockquote><p>预期失败占比 = 预期失败用例数 ÷ 执行用例数。</p></blockquote>
+
+<h4>2.2 预期失败按问题类型分布</h4>
+<blockquote><p>每条问题均按「本来应该是什么结果 → 实际跑出来是什么结果」写明。</p></blockquote>
+<table>
+<thead><tr><th>问题类型</th><th>条数</th><th>所属接口</th><th>预期 → 实测</th></tr></thead>
+<tbody>
+<tr><td>string 257 字节未拒绝</td><td>9</td><td>TP-IF-049（1）、TP-IF-052（8）</td><td>预期 <code>ValueError</code> → 实测接受（BaseCard/AgentCard/ToolCard/ModelRequestConfig 的 name/id/description/model）</td></tr>
+<tr><td>array/map 257 元素未拒绝</td><td>2</td><td>TP-IF-049</td><td>预期 <code>ValueError</code> → 实测接受（<code>prompt_template</code> 257 元素、<code>input_params</code> 257 键）</td></tr>
+<tr><td>pydantic 配置无 max_length</td><td>1</td><td>TP-IF-052</td><td>预期 <code>ValidationError</code> → 实测接受（<code>McpServerConfig.server_name</code> 257 字节）</td></tr>
+<tr><td>必填空串/空集合未拒绝</td><td>17</td><td>TP-IF-006（1）、TP-IF-024（1）、TP-IF-053（15）</td><td>预期 <code>ValueError</code>/<code>RuntimeError</code>/<code>ValidationError</code> → 实测接受（必选 id/name/description/api_key/api_base/model/payload 等传 <code>""</code>、<code>{}</code>、<code>[]</code>）</td></tr>
+<tr><td>必填非 callable 未拒绝</td><td>1</td><td>TP-IF-053</td><td>预期 <code>TypeError</code> → 实测接受（<code>LocalFunction(..., 123)</code>）</td></tr>
+<tr class="total"><td>合计</td><td>30</td><td>—</td><td>—</td></tr>
+</tbody>
+</table>
+
+<h3>三、预期失败用例分析</h3>
+<blockquote>
+<p>定责口径：<strong>开发侧</strong> = v2.3 已声明为异常取值，绑定层构造器/配置模型未实现对应校验；<strong>契约缺口·待拍板</strong> = 约定与契约均未定义；<strong>测试侧/环境</strong> = 夹具或环境限制。30 条均无契约缺口成分。</p>
+<p>这 30 条均已实际执行，结果为 <code>FAILED</code>（用例期望 <code>ValueError</code>/<code>RuntimeError</code>/<code>TypeError</code>/<code>ValidationError</code>，实测未抛错）；<strong>用例预期正确，缺陷在实现侧</strong>，修复后回归即转绿，不得改成 known-gap 或改预期转绿。</p>
+</blockquote>
+
+<h4>3.1 string 257 字节未拒绝——9 条</h4>
+<table>
+<tbody>
+<tr><th style="width:110px">项</th><th>内容</th></tr>
+<tr><td>用例</td><td><code>049_001</code>（BaseCard.name）、<code>052_001</code>（BaseCard.description）、<code>052_002/003/004</code>（AgentCard.id/name/description）、<code>052_005/006/007</code>（ToolCard.id/name/description）、<code>052_008</code>（ModelRequestConfig.model）</td></tr>
+<tr><td>预期 vs 实测</td><td>预期 <code>ValueError</code>（257 字节越界）；实测构造成功，<code>a*257</code> 被原样接收</td></tr>
+<tr><td>根因</td><td>PyO3 构造器只做类型转换，没有做 UTF-8 字节长度校验；<code>BaseCard</code> / <code>AgentCard</code> / <code>ToolCard</code> / <code>ModelRequestConfig</code> 共用同一套入参校验入口，该入口缺少上限判断</td></tr>
+<tr><td>影响范围</td><td>超长 ID/名称/描述进入注册表、日志与持久化；下游按 256 设计的索引/存储存在截断与碰撞风险</td></tr>
+<tr><td>定责</td><td><strong>开发侧</strong></td></tr>
+<tr><td>修复建议</td><td>在共享入参校验层统一加「UTF-8 字节数 ≤ 256」判断，超限抛 <code>ValueError</code>；四个构造器复用同一实现，避免各写一套；回归这 9 条</td></tr>
+</tbody>
+</table>
+
+<h4>3.2 array/map 257 元素未拒绝——2 条</h4>
+<table>
+<tbody>
+<tr><th style="width:110px">项</th><th>内容</th></tr>
+<tr><td>用例</td><td><code>049_002</code>（<code>configure_prompt_template([{}]*257)</code>）、<code>049_003</code>（<code>ToolCard.input_params</code> 257 个键）</td></tr>
+<tr><td>预期 vs 实测</td><td>预期 <code>ValueError</code>（257 元素/键越界）；实测接受</td></tr>
+<tr><td>根因</td><td>容器类参数未做元素数量校验，仅做逐元素类型转换</td></tr>
+<tr><td>影响范围</td><td>超大模板/参数表被整体写入配置，存在内存与序列化放大风险</td></tr>
+<tr><td>定责</td><td><strong>开发侧</strong></td></tr>
+<tr><td>修复建议</td><td>在容器转换入口加元素上限校验（与 3.1 同口径，256），超限抛 <code>ValueError</code>；回归 2 条</td></tr>
+</tbody>
+</table>
+
+<h4>3.3 pydantic 配置无 max_length——1 条</h4>
+<table>
+<tbody>
+<tr><th style="width:110px">项</th><th>内容</th></tr>
+<tr><td>用例</td><td><code>052_010</code>（<code>McpServerConfig(server_name='a'*257, server_path='/x')</code>）</td></tr>
+<tr><td>预期 vs 实测</td><td>预期 <code>ValidationError</code>；实测构造成功</td></tr>
+<tr><td>根因</td><td><code>McpServerConfig</code> 由 pydantic 模型定义，字段未声明 <code>max_length</code>，与 PyO3 侧 256 口径不统一；同族 <code>053_010/011</code> 的 <code>min_length</code> 也缺失</td></tr>
+<tr><td>影响范围</td><td>纯 Python 路径与 PyO3 路径对同一字段的校验强度不一致，行为随调用方式变化</td></tr>
+<tr><td>定责</td><td><strong>开发侧</strong></td></tr>
+<tr><td>修复建议</td><td>在 pydantic 模型补 <code>Field(max_length=256)</code>（长度类）与 <code>min_length=1</code>（必填类），与 Rust 侧校验表共用同一组常量；回归 052_010、053_010/011</td></tr>
+</tbody>
+</table>
+
+<h4>3.4 必填空串/空集合未拒绝——17 条</h4>
+<table>
+<tbody>
+<tr><th style="width:110px">项</th><th>内容</th></tr>
+<tr><td>用例</td><td><code>006_005</code>（<code>AgentCard('')</code>）、<code>024_039</code>（<code>A2aClient('{"endpoint":""}')</code>）、<code>053_001~015</code>（ToolCard/ModelClientConfig/ModelRequestConfig/OutputSchema/McpServerConfig/McpClient/ReActAgentConfig 的必填字段传 <code>""</code>、<code>{}</code>、<code>[]</code>）</td></tr>
+<tr><td>预期 vs 实测</td><td>预期 <code>ValueError</code>/<code>RuntimeError</code>/<code>ValidationError</code>；实测接受空值并完成构造</td></tr>
+<tr><td>根因</td><td>必填字段只校验「是否传入」，不校验「是否为空」；Python 侧 <code>str</code> 的 <code>""</code>、<code>dict</code> 的 <code>{}</code>、<code>list</code> 的 <code>[]</code> 都是合法值，直接穿透到 Rust 侧</td></tr>
+<tr><td>影响范围</td><td>空 ID/空 endpoint/空 api_key 进入运行时，故障延迟到首次调用才暴露，排障成本高</td></tr>
+<tr><td>定责</td><td><strong>开发侧</strong></td></tr>
+<tr><td>修复建议</td><td>对 v2.3 标注为「必填非空」的字段统一做非空判断（字符串 trim 后非空、容器非空），命中抛 <code>ValueError</code>；<code>McpClient</code> 的 JSON 入口同步校验并抛 <code>RuntimeError</code>；回归 17 条</td></tr>
+</tbody>
+</table>
+
+<h4>3.5 必填非 callable 未拒绝——1 条</h4>
+<table>
+<tbody>
+<tr><th style="width:110px">项</th><th>内容</th></tr>
+<tr><td>用例</td><td><code>053_016</code>（<code>LocalFunction(ToolCard('t','t','d'), 123)</code>）</td></tr>
+<tr><td>预期 vs 实测</td><td>预期 <code>TypeError</code>（<code>func</code> 必须 callable）；实测接受 <code>123</code></td></tr>
+<tr><td>根因</td><td>构造器未检查 <code>func</code> 的 <code>__call__</code> 能力，只在首次调用时才会失败</td></tr>
+<tr><td>影响范围</td><td>非法函数对象注册成功，错误推迟到工具执行期，且可能与「工具不存在」混淆</td></tr>
+<tr><td>定责</td><td><strong>开发侧</strong></td></tr>
+<tr><td>修复建议</td><td>构造期用 <code>callable(func)</code> 校验，不满足抛 <code>TypeError</code>；与 <code>022 CallbackTool</code> 的 callable 校验保持同一实现；回归 1 条</td></tr>
+</tbody>
+</table>
+
+<h4>3.6 定责汇总</h4>
+<table>
+<thead><tr><th>定责</th><th>条数</th><th>后续路径</th></tr></thead>
+<tbody>
+<tr><td>开发侧（257 越界 12 + 必填空值 17 + 非 callable 1）</td><td>30</td><td>按 §3.1~3.5 补校验后回归，逐项关闭</td></tr>
+<tr><td>契约缺口·待拍板</td><td>0</td><td>—</td></tr>
+<tr><td>测试侧/环境</td><td>0</td><td>—</td></tr>
+<tr class="total"><td>合计</td><td>30</td><td>—</td></tr>
+</tbody>
+</table>
+
+<h3>四、未执行用例分析（0 条）</h3>
+<blockquote><p>以下 0 条<strong>未执行</strong>；955 条全部产生执行判定，无静默跳过。§二/§三的 30 条属于<strong>已执行但预期失败</strong>，不是未执行或不能执行。</p></blockquote>
+<table>
+<thead><tr><th>类别</th><th>条数</th><th>说明</th></tr></thead>
+<tbody>
+<tr><td>打包/环境</td><td>0</td><td>已移出接口套件，改由 CI packaging suite 覆盖</td></tr>
+<tr><td>API 可观测性/夹具</td><td>0</td><td>已通过测试专用入口（<code>_test_remove_agent</code> 等）解锁</td></tr>
+<tr class="total"><td>合计</td><td>0</td><td>—</td></tr>
+</tbody>
+</table>
+
+<h3>五、结论</h3>
+<ul>
+<li>955 条用例：<strong>收集 955 = 执行 955</strong>，通过 925 条（96.9%），预期失败 30 条（实现缺陷待修复），未执行/不能执行 0 条。</li>
+<li>30 条预期失败全部是 v2.3 声明的异常取值未被拒绝：257 越界 12 条、必填空值/类型 18 条（17 条空串/空集合 + 1 条非 callable）；均为实现缺陷，用例预期正确，不以 known-gap 或修改预期转绿。</li>
+<li>预期失败集中在补充批次：S23（16/18）、S22（9/26），说明 v2.3 新增口径尚未在绑定层落地；基线批次仅 2 条。</li>
+<li>A2A 协议面 wire 层（JSON-RPC 入参）的 28 条失败属 A2A 套件判定，本面用例集不含该层用例，不重复计入；详见 <code>A2A接口测试用例批跑结果分析_2026-11-24.md</code>。</li>
+</ul>
+
+<h2 class="ch" id="abi">五、插件 ABI 接口测试批跑结果分析（2026-11-25）</h2>
+<div class="top"><a href="#toc">↑ 返回目录</a></div>
+<p class="src">来源文档：E:\01_ADS\04_rust\mimi\hebing\插件ABI接口测试结果分析.md</p>
+
+<ul>
+<li><strong>测试对象</strong>：<code>interface/plugin-abi/plugin_abi_test.rs</code> 覆盖 plugin_sdk 全部 <strong>6 个接口 / 39 个 test</strong>；判定数据来源 = cargo test 直连执行，2026-11-25 终态。</li>
+</ul>
+
+<h3>一、全量统计</h3>
+<table>
+<thead><tr><th>bundle</th><th>接口数</th><th>用例数</th><th>执行用例数</th><th>通过</th><th>失败</th><th>跳过</th><th>通过率</th></tr></thead>
+<tbody>
+<tr><td>plugin_entry</td><td>1</td><td>3</td><td>3</td><td>3</td><td>0</td><td>0</td><td>100.0%</td></tr>
+<tr><td>PluginHandle</td><td>1</td><td>3</td><td>3</td><td>3</td><td>0</td><td>0</td><td>100.0%</td></tr>
+<tr><td>ContextEngineVTable</td><td>1</td><td>9</td><td>9</td><td>9</td><td>0</td><td>0</td><td>100.0%</td></tr>
+<tr><td>ToolSearchVTable</td><td>1</td><td>2</td><td>2</td><td>2</td><td>0</td><td>0</td><td>100.0%</td></tr>
+<tr><td>MemoryVTable</td><td>1</td><td>19</td><td>19</td><td>19</td><td>0</td><td>0</td><td>100.0%</td></tr>
+<tr><td>MemoryHostServices</td><td>1</td><td>3</td><td>3</td><td>3</td><td>0</td><td>0</td><td>100.0%</td></tr>
+<tr class="total"><td>合计</td><td>6</td><td>39</td><td>39</td><td>39</td><td>0</td><td>0</td><td>100.0%</td></tr>
+</tbody>
+</table>
+<blockquote><p>口径：ABI v4 与源码一致（<code>plugin_sdk.h:6 #define JIUWEN_PLUGIN_ABI_VERSION 4u</code>）。39 个 test 覆盖 6 接口，跳过 0 条。通过率 100%。</p></blockquote>
+
+<h3>二、问题统计</h3>
+<p>失败 <strong>0 条</strong>。插件 ABI 无缺陷。</p>
+
+<h3>三、失败用例分析</h3>
+<p>无失败用例。注解：</p>
+<ul>
+<li><code>memory_v4_optional_slots_null_ok</code> 已验证 v4 的 <code>configure</code>/<code>on_turn_end</code>/<code>flush</code> 三个可选槽传 null 不崩。</li>
+</ul>
+
+<h3>附：定责</h3>
+<ul>
+<li>无开发侧缺陷、无测试侧问题。</li>
+<li>前期审计曾误判「文档 v4 与工程 v3 错位」，已核实为<strong>误报</strong>（本机 <code>plugin_sdk.h:6</code> = v4、<code>MemoryHostServices</code>/<code>configure</code>/<code>on_turn_end</code>/<code>flush</code> 均存在），文档与代码一致，无需修改。</li>
+</ul>
+
+<footer class="doc">
+<p>本文件由以下 5 份来源文档于 2026-11-26 合并生成：各章内容与来源文档一致（仅调整标题层级并入统一文档，未改写数据与结论），「总览」为合并新增汇总。</p>
+<p>来源：① E:\01_ADS\04_rust\jiuwen-core\NAPI接口测试用例批跑结果分析_2026-11-23.md　② E:\01_ADS\04_rust\mimi\hebing\A2A接口测试用例批跑结果分析_2026-11-24.md　③ E:\01_ADS\04_rust\mimi\hebing\Java-JNI接口测试结果分析.md　④ E:\01_ADS\04_rust\mimi\hebing\Python-PyO3接口测试用例批跑结果分析_2026-11-25.md　⑤ E:\01_ADS\04_rust\mimi\hebing\插件ABI接口测试结果分析.md</p>
+</footer>
+
+</div>
+</body>
+</html>

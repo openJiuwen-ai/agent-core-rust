@@ -1,0 +1,1820 @@
+# ============================================================
+# Test Case Bundle — NAPI 模型与能力面（model/custom_model/mcp/memory/plugin）
+# design: openspec/tests/design/interface/napi_cap.md (TSD_IF_NAPI_CAP_20261117)
+# generated_by: inline (interface_test_design 内联生成，testcase_gen 检测到即跳过)
+# 执行环境: HarmonyOS 设备/模拟器 + ArkTS ohostest 测试壳（hdc 部署）
+# fixture: stub server（模型）+ 不可达端点（mem0/MCP 错误路径零成本）+ 占位资产（stdio MCP 脚本/plugin dylib）
+# 口径注记:
+#   - 三键信封（121100/120800/120801/121200/121201）；model 面 A 类透传实测留痕
+#   - memory REST 七面仅错误路径可测（SPEC-004 替身缝不可达为源码声明契约）
+#   - memory 构造无失败路径（无 CREATE 码；API key 缺失=A 类 158007 透传）
+# ============================================================
+bundle_info:
+  bundle_id: TCB_IF_NAPI_CAP_20261117
+  design_id: TSD_IF_NAPI_CAP_20261117
+  category: interface
+  extend_of: ""
+  version: 1.0.0
+  generated_at: 2026-11-17
+  generated_by: inline
+  code_root: "src/tests/arkts/tests/if/napi_cap/"
+
+testcases:
+
+  # ============== 域一 model (TP-IF-001~019) ==============
+  - tc_id: TC_IF_NAPI_CAP_IF_001
+    testpoint_ref: TP-IF-001
+    priority: P0
+    case_type: N
+    automation: { enabled: true, status: pending, layer_impl: native }
+    timeout_ms: 3000
+    tags: [napi, model, create]
+    preconditions: ["fixture_stub_server"]
+    steps:
+      - order: 1
+        action: "调用 modelCreate"
+        input: { clientConfigJson: '{"provider":"OpenAI","api_base":"http://127.0.0.1:<stub_port>/v1","model_name":"stub","api_key":"stub"}' }
+    expected:
+      external:
+        - id: EXT-1
+          desc: "句柄 model_{n} 形状"
+          observable: "ret.startsWith('model_')"
+          assert_fn: assert_prefix
+      side_effects: []
+
+  - tc_id: TC_IF_NAPI_CAP_IF_002
+    testpoint_ref: TP-IF-002
+    priority: P1
+    case_type: K
+    automation: { enabled: true, status: pending, layer_impl: native }
+    timeout_ms: 3000
+    tags: [napi, model]
+    note: "守卫外路径实测留痕（A 类透传）"
+    preconditions: ["fixture_arkts_shell"]
+    steps:
+      - order: 1
+        action: "modelCreate（坏 config）"
+        input: { clientConfigJson: "bad" }
+    expected:
+      external:
+        - id: EXT-1
+          desc: "按实测记录"
+          observable: "record(ret)"
+          assert_fn: assert_record
+      side_effects: []
+
+  - tc_id: TC_IF_NAPI_CAP_IF_003
+    testpoint_ref: TP-IF-003
+    priority: P0
+    case_type: N
+    automation: { enabled: true, status: pending, layer_impl: native }
+    timeout_ms: 30000
+    tags: [napi, model, invoke]
+    preconditions: ["fixture_model_handle: modelCreate 已建（stub）"]
+    steps:
+      - order: 1
+        action: "调用 modelInvoke"
+        input: { handle: "${fixture_model_handle}", messagesJson: '[{"role":"user","content":"hi"}]' }
+    expected:
+      external:
+        - id: EXT-1
+          desc: "响应可解析"
+          observable: "JSON.parse(ret) 为对象"
+          assert_fn: assert_ok
+      side_effects: []
+
+  - tc_id: TC_IF_NAPI_CAP_IF_004
+    testpoint_ref: TP-IF-004
+    priority: P1
+    case_type: N
+    automation: { enabled: true, status: pending, layer_impl: native }
+    timeout_ms: 30000
+    tags: [napi, model, invoke]
+    preconditions: ["fixture_model_handle"]
+    steps:
+      - order: 1
+        action: "modelInvoke（toolsJson 显式）"
+        input: { handle: "${fixture_model_handle}", messagesJson: '[{"role":"user","content":"hi"}]', toolsJson: "[]" }
+    expected:
+      external:
+        - id: EXT-1
+          desc: "Ok"
+          observable: "JSON.parse(ret) 为对象"
+          assert_fn: assert_ok
+      side_effects: []
+
+  - tc_id: TC_IF_NAPI_CAP_IF_005
+    testpoint_ref: TP-IF-005
+    priority: P1
+    case_type: K
+    automation: { enabled: true, status: pending, layer_impl: native }
+    timeout_ms: 3000
+    tags: [napi, model]
+    note: "未登记 handle 实测留痕"
+    preconditions: ["fixture_arkts_shell"]
+    steps:
+      - order: 1
+        action: "modelInvoke（未登记 handle）"
+        input: { handle: "model_99999", messagesJson: "[]" }
+    expected:
+      external:
+        - id: EXT-1
+          desc: "按实测记录"
+          observable: "record(ret)"
+          assert_fn: assert_record
+      side_effects: []
+
+  - tc_id: TC_IF_NAPI_CAP_IF_006
+    testpoint_ref: TP-IF-006
+    priority: P1
+    case_type: K
+    automation: { enabled: true, status: pending, layer_impl: native }
+    timeout_ms: 3000
+    tags: [napi, model]
+    note: "守卫外路径实测留痕"
+    preconditions: ["fixture_model_handle"]
+    steps:
+      - order: 1
+        action: "modelInvoke（messagesJson 坏）"
+        input: { handle: "${fixture_model_handle}", messagesJson: "bad" }
+    expected:
+      external:
+        - id: EXT-1
+          desc: "按实测记录"
+          observable: "record(ret)"
+          assert_fn: assert_record
+      side_effects: []
+
+  - tc_id: TC_IF_NAPI_CAP_IF_007
+    testpoint_ref: TP-IF-007
+    priority: P0
+    case_type: N
+    automation: { enabled: true, status: pending, layer_impl: native }
+    timeout_ms: 30000
+    tags: [napi, model, stream]
+    preconditions: ["fixture_model_handle"]
+    steps:
+      - order: 1
+        action: "调用 modelStream（收满）"
+        input: { handle: "${fixture_model_handle}", messagesJson: '[{"role":"user","content":"hi"}]' }
+    expected:
+      external:
+        - id: EXT-1
+          desc: "流收集响应可解析"
+          observable: "JSON.parse(ret) 为对象"
+          assert_fn: assert_ok
+      side_effects: []
+
+  - tc_id: TC_IF_NAPI_CAP_IF_008
+    testpoint_ref: TP-IF-008
+    priority: P1
+    case_type: K
+    automation: { enabled: true, status: pending, layer_impl: native }
+    timeout_ms: 3000
+    tags: [napi, model, stream]
+    preconditions: ["fixture_model_handle"]
+    steps:
+      - order: 1
+        action: "modelStream（messagesJson 坏）"
+        input: { handle: "${fixture_model_handle}", messagesJson: "bad" }
+    expected:
+      external:
+        - id: EXT-1
+          desc: "按实测记录"
+          observable: "record(ret)"
+          assert_fn: assert_record
+      side_effects: []
+
+  - tc_id: TC_IF_NAPI_CAP_IF_009
+    testpoint_ref: TP-IF-009
+    priority: P1
+    case_type: N
+    automation: { enabled: true, status: pending, layer_impl: native }
+    timeout_ms: 3000
+    tags: [napi, model, destroy]
+    preconditions: ["fixture_model_handle"]
+    steps:
+      - order: 1
+        action: "调用 modelDestroy"
+        input: { handle: "${fixture_model_handle}" }
+    expected:
+      external:
+        - id: EXT-1
+          desc: "undefined"
+          observable: "ret === undefined"
+          assert_fn: assert_undefined
+      side_effects: []
+
+  - tc_id: TC_IF_NAPI_CAP_IF_010
+    testpoint_ref: TP-IF-010
+    priority: P1
+    case_type: F
+    automation: { enabled: true, status: pending, layer_impl: native }
+    timeout_ms: 3000
+    tags: [napi, model, destroy]
+    preconditions: ["fixture_model_handle_d 已销毁"]
+    note: "销毁后实测留痕"
+    steps:
+      - order: 1
+        action: "modelDestroy"
+        input: { handle: "${fixture_model_handle_d}" }
+      - order: 2
+        action: "modelInvoke 验证不可用"
+        input: { handle: "${fixture_model_handle_d}", messagesJson: "[]" }
+    expected:
+      external:
+        - id: EXT-1
+          desc: "按实测记录"
+          observable: "record(ret2)"
+          assert_fn: assert_record
+      side_effects: []
+
+  - tc_id: TC_IF_NAPI_CAP_IF_011
+    testpoint_ref: TP-IF-011
+    priority: P1
+    case_type: N
+    automation: { enabled: true, status: pending, layer_impl: native }
+    timeout_ms: 30000
+    tags: [napi, model, generate]
+    preconditions: ["fixture_model_handle"]
+    note: "Q-04：stub 支持度实测留痕"
+    steps:
+      - order: 1
+        action: "调用 modelGenerateImage"
+        input: { handle: "${fixture_model_handle}", messagesJson: '[{"role":"user","content":"画一只猫"}]' }
+    expected:
+      external:
+        - id: EXT-1
+          desc: "按实测记录"
+          observable: "record(ret)"
+          assert_fn: assert_record
+      side_effects: []
+
+  - tc_id: TC_IF_NAPI_CAP_IF_012
+    testpoint_ref: TP-IF-012
+    priority: P2
+    case_type: K
+    automation: { enabled: true, status: pending, layer_impl: native }
+    timeout_ms: 3000
+    tags: [napi, model, generate]
+    note: "缺参实测留痕"
+    preconditions: ["fixture_model_handle"]
+    steps:
+      - order: 1
+        action: "modelGenerateImage（缺参）"
+        input: { handle: "${fixture_model_handle}" }
+    expected:
+      external:
+        - id: EXT-1
+          desc: "按实测记录"
+          observable: "record(ret)"
+          assert_fn: assert_record
+      side_effects: []
+
+  - tc_id: TC_IF_NAPI_CAP_IF_013
+    testpoint_ref: TP-IF-013
+    priority: P2
+    case_type: N
+    automation: { enabled: true, status: pending, layer_impl: native }
+    timeout_ms: 30000
+    tags: [napi, model, generate]
+    preconditions: ["fixture_model_handle"]
+    steps:
+      - order: 1
+        action: "调用 modelGenerateSpeech"
+        input: { handle: "${fixture_model_handle}", messagesJson: '[{"role":"user","content":"朗读"}]' }
+    expected:
+      external:
+        - id: EXT-1
+          desc: "按实测记录"
+          observable: "record(ret)"
+          assert_fn: assert_record
+      side_effects: []
+
+  - tc_id: TC_IF_NAPI_CAP_IF_014
+    testpoint_ref: TP-IF-014
+    priority: P2
+    case_type: K
+    automation: { enabled: true, status: pending, layer_impl: native }
+    timeout_ms: 3000
+    tags: [napi, model, generate]
+    preconditions: ["fixture_model_handle"]
+    steps:
+      - order: 1
+        action: "modelGenerateSpeech（缺参）"
+        input: { handle: "${fixture_model_handle}" }
+    expected:
+      external:
+        - id: EXT-1
+          desc: "按实测记录"
+          observable: "record(ret)"
+          assert_fn: assert_record
+      side_effects: []
+
+  - tc_id: TC_IF_NAPI_CAP_IF_015
+    testpoint_ref: TP-IF-015
+    priority: P2
+    case_type: N
+    automation: { enabled: true, status: pending, layer_impl: native }
+    timeout_ms: 30000
+    tags: [napi, model, generate]
+    preconditions: ["fixture_model_handle"]
+    steps:
+      - order: 1
+        action: "调用 modelGenerateVideo"
+        input: { handle: "${fixture_model_handle}", messagesJson: '[{"role":"user","content":"生成视频"}]' }
+    expected:
+      external:
+        - id: EXT-1
+          desc: "按实测记录"
+          observable: "record(ret)"
+          assert_fn: assert_record
+      side_effects: []
+
+  - tc_id: TC_IF_NAPI_CAP_IF_016
+    testpoint_ref: TP-IF-016
+    priority: P2
+    case_type: K
+    automation: { enabled: true, status: pending, layer_impl: native }
+    timeout_ms: 3000
+    tags: [napi, model, generate]
+    preconditions: ["fixture_model_handle"]
+    steps:
+      - order: 1
+        action: "modelGenerateVideo（缺参）"
+        input: { handle: "${fixture_model_handle}" }
+    expected:
+      external:
+        - id: EXT-1
+          desc: "按实测记录"
+          observable: "record(ret)"
+          assert_fn: assert_record
+      side_effects: []
+
+  - tc_id: TC_IF_NAPI_CAP_IF_017
+    testpoint_ref: TP-IF-017
+    priority: P1
+    case_type: N
+    automation: { enabled: true, status: pending, layer_impl: native }
+    timeout_ms: 3000
+    tags: [napi, model, call-id]
+    preconditions: ["fixture_arkts_shell"]
+    steps:
+      - order: 1
+        action: "调用 modelCallIdSet"
+        input: { callId: "call-1" }
+    expected:
+      external:
+        - id: EXT-1
+          desc: "undefined"
+          observable: "ret === undefined"
+          assert_fn: assert_undefined
+      side_effects: []
+
+  - tc_id: TC_IF_NAPI_CAP_IF_018
+    testpoint_ref: TP-IF-018
+    priority: P1
+    case_type: F
+    automation: { enabled: true, status: pending, layer_impl: native }
+    timeout_ms: 3000
+    tags: [napi, model, call-id]
+    preconditions: ["call-1 已 set（IF_017）"]
+    steps:
+      - order: 1
+        action: "modelCallIdSet"
+        input: { callId: "call-1" }
+      - order: 2
+        action: "modelCallIdGet 读回"
+        input: { handle: "${fixture_model_handle}" }
+    expected:
+      external:
+        - id: EXT-1
+          desc: "读回一致"
+          observable: "ret2 == 'call-1'"
+          assert_fn: assert_eq
+      side_effects: []
+
+  - tc_id: TC_IF_NAPI_CAP_IF_019
+    testpoint_ref: TP-IF-019
+    priority: P2
+    case_type: F
+    automation: { enabled: true, status: pending, layer_impl: native }
+    timeout_ms: 3000
+    tags: [napi, model, call-id]
+    preconditions: ["call-1 已 set"]
+    steps:
+      - order: 1
+        action: "modelCallIdClear"
+        input: { handle: "${fixture_model_handle}" }
+      - order: 2
+        action: "modelCallIdGet 读回"
+        input: { handle: "${fixture_model_handle}" }
+    expected:
+      external:
+        - id: EXT-1
+          desc: "清后为空"
+          observable: "ret2 == ''"
+          assert_fn: assert_eq
+      side_effects: []
+
+  # ============== 域二 custom_model (TP-IF-020~024) ==============
+  - tc_id: TC_IF_NAPI_CAP_IF_020
+    testpoint_ref: TP-IF-020
+    priority: P0
+    case_type: N
+    automation: { enabled: true, status: pending, layer_impl: native }
+    timeout_ms: 3000
+    tags: [napi, custom-model]
+    preconditions: ["fixture_arkts_shell"]
+    note: "Q-05：注册签名占位实测核定"
+    steps:
+      - order: 1
+        action: "调用 modelRegisterCustom"
+        input: { clientId: "cm-1", "<回调签名占位>" }
+    expected:
+      external:
+        - id: EXT-1
+          desc: "按实测记录"
+          observable: "record(ret)"
+          assert_fn: assert_record
+      side_effects: []
+
+  - tc_id: TC_IF_NAPI_CAP_IF_021
+    testpoint_ref: TP-IF-021
+    priority: P1
+    case_type: B
+    automation: { enabled: true, status: pending, layer_impl: native }
+    timeout_ms: 3000
+    tags: [napi, custom-model, boundary]
+    preconditions: ["cm-1 已注册（IF_020）"]
+    note: "重复注册实测留痕"
+    steps:
+      - order: 1
+        action: "modelRegisterCustom（同 clientId 二次）"
+        input: { clientId: "cm-1", "<回调签名占位>" }
+    expected:
+      external:
+        - id: EXT-1
+          desc: "按实测记录"
+          observable: "record(ret2)"
+          assert_fn: assert_record
+      side_effects: []
+
+  - tc_id: TC_IF_NAPI_CAP_IF_022
+    testpoint_ref: TP-IF-022
+    priority: P1
+    case_type: N
+    automation: { enabled: true, status: pending, layer_impl: native }
+    timeout_ms: 3000
+    tags: [napi, custom-model]
+    preconditions: ["cm-1 已注册"]
+    note: "Q-05：事件参数占位"
+    steps:
+      - order: 1
+        action: "调用 modelEmitCustomEvent"
+        input: { clientId: "cm-1", "<事件参数占位>" }
+    expected:
+      external:
+        - id: EXT-1
+          desc: "按实测记录"
+          observable: "record(ret)"
+          assert_fn: assert_record
+      side_effects: []
+
+  - tc_id: TC_IF_NAPI_CAP_IF_023
+    testpoint_ref: TP-IF-023
+    priority: P1
+    case_type: F
+    automation: { enabled: true, status: pending, layer_impl: native }
+    timeout_ms: 3000
+    tags: [napi, custom-model]
+    preconditions: ["cm-1 已注册"]
+    steps:
+      - order: 1
+        action: "调用 modelUnregisterCustom"
+        input: { clientId: "cm-1" }
+    expected:
+      external:
+        - id: EXT-1
+          desc: "1"
+          observable: "ret == 1"
+          assert_fn: assert_eq
+      side_effects: []
+
+  - tc_id: TC_IF_NAPI_CAP_IF_024
+    testpoint_ref: TP-IF-024
+    priority: P1
+    case_type: N
+    automation: { enabled: true, status: pending, layer_impl: native }
+    timeout_ms: 3000
+    tags: [napi, custom-model]
+    preconditions: ["fixture_arkts_shell"]
+    steps:
+      - order: 1
+        action: "modelUnregisterCustom（未注册）"
+        input: { clientId: "no-such-client" }
+    expected:
+      external:
+        - id: EXT-1
+          desc: "0"
+          observable: "ret == 0"
+          assert_fn: assert_eq
+      side_effects: []
+
+  # ============== 域三 mcp (TP-IF-025~042) ==============
+  - tc_id: TC_IF_NAPI_CAP_IF_025
+    testpoint_ref: TP-IF-025
+    priority: P0
+    case_type: N
+    automation: { enabled: true, status: pending, layer_impl: native }
+    timeout_ms: 3000
+    tags: [napi, mcp, create]
+    preconditions: ["fixture_arkts_shell"]
+    steps:
+      - order: 1
+        action: "调用 mcpCreate（http 不可达端点）"
+        input: { configJson: '{"transport":"streamable_http","url":"http://127.0.0.1:1/mcp"}' }
+    expected:
+      external:
+        - id: EXT-1
+          desc: "句柄 >0（创建不连接）"
+          observable: "ret > 0"
+          assert_fn: assert_gt
+      side_effects: []
+
+  - tc_id: TC_IF_NAPI_CAP_IF_026
+    testpoint_ref: TP-IF-026
+    priority: P1
+    case_type: N
+    automation: { enabled: true, status: pending, layer_impl: native }
+    timeout_ms: 3000
+    tags: [napi, mcp, create]
+    preconditions: ["fixture_stdio_script: 最小 stdio MCP echo 脚本（占位资产）"]
+    note: "Q-06：stdio transport 形状占位"
+    steps:
+      - order: 1
+        action: "mcpCreate（stdio echo 脚本）"
+        input: { configJson: '{"transport":"stdio","command":"<echo 脚本占位>"}' }
+    expected:
+      external:
+        - id: EXT-1
+          desc: "按实测记录"
+          observable: "record(ret)"
+          assert_fn: assert_record
+      side_effects: []
+
+  - tc_id: TC_IF_NAPI_CAP_IF_027
+    testpoint_ref: TP-IF-027
+    priority: P1
+    case_type: K
+    automation: { enabled: true, status: pending, layer_impl: native }
+    timeout_ms: 3000
+    tags: [napi, mcp]
+    note: "守卫外路径实测留痕"
+    preconditions: ["fixture_arkts_shell"]
+    steps:
+      - order: 1
+        action: "mcpCreate（坏 config）"
+        input: { configJson: "bad" }
+    expected:
+      external:
+        - id: EXT-1
+          desc: "按实测记录"
+          observable: "record(ret)"
+          assert_fn: assert_record
+      side_effects: []
+
+  - tc_id: TC_IF_NAPI_CAP_IF_028
+    testpoint_ref: TP-IF-028
+    priority: P0
+    case_type: K
+    automation: { enabled: true, status: pending, layer_impl: native }
+    timeout_ms: 30000
+    tags: [napi, mcp, connect]
+    preconditions: ["fixture_mcp_handle: 不可达端点句柄（IF_025）"]
+    steps:
+      - order: 1
+        action: "调用 mcpConnect（不可达）"
+        input: { handle: "${fixture_mcp_handle}", timeout: 5 }
+    expected:
+      external:
+        - id: EXT-1
+          desc: "失败臂（按实测记录 0/错误信封）"
+          observable: "record(ret)"
+          assert_fn: assert_record
+      side_effects: []
+
+  - tc_id: TC_IF_NAPI_CAP_IF_029
+    testpoint_ref: TP-IF-029
+    priority: P1
+    case_type: N
+    automation: { enabled: true, status: pending, layer_impl: native }
+    timeout_ms: 30000
+    tags: [napi, mcp, connect]
+    preconditions: ["fixture_stdio_script", "stdio 句柄已建（IF_026）"]
+    note: "占位资产具备后启用"
+    steps:
+      - order: 1
+        action: "mcpConnect（stdio echo 成功）"
+        input: { handle: "${fixture_stdio_handle}" }
+    expected:
+      external:
+        - id: EXT-1
+          desc: "按实测记录"
+          observable: "record(ret)"
+          assert_fn: assert_record
+      side_effects: []
+
+  - tc_id: TC_IF_NAPI_CAP_IF_030
+    testpoint_ref: TP-IF-030
+    priority: P2
+    case_type: B
+    automation: { enabled: true, status: pending, layer_impl: native }
+    timeout_ms: 3000
+    tags: [napi, mcp]
+    note: "未连接 disconnect 实测留痕"
+    preconditions: ["fixture_mcp_handle"]
+    steps:
+      - order: 1
+        action: "mcpDisconnect（未连接）"
+        input: { handle: "${fixture_mcp_handle}" }
+    expected:
+      external:
+        - id: EXT-1
+          desc: "按实测记录"
+          observable: "record(ret)"
+          assert_fn: assert_record
+      side_effects: []
+
+  - tc_id: TC_IF_NAPI_CAP_IF_031
+    testpoint_ref: TP-IF-031
+    priority: P1
+    case_type: K
+    automation: { enabled: true, status: pending, layer_impl: native }
+    timeout_ms: 30000
+    tags: [napi, mcp]
+    note: "不可达实测留痕"
+    preconditions: ["fixture_mcp_handle"]
+    steps:
+      - order: 1
+        action: "mcpListTools（不可达）"
+        input: { handle: "${fixture_mcp_handle}", timeoutSeconds: 5 }
+    expected:
+      external:
+        - id: EXT-1
+          desc: "按实测记录"
+          observable: "record(parsed)"
+          assert_fn: assert_record
+      side_effects: []
+
+  - tc_id: TC_IF_NAPI_CAP_IF_032
+    testpoint_ref: TP-IF-032
+    priority: P1
+    case_type: N
+    automation: { enabled: true, status: pending, layer_impl: native }
+    timeout_ms: 30000
+    tags: [napi, mcp]
+    preconditions: ["fixture_stdio_script", "stdio 已连接"]
+    note: "占位资产具备后启用"
+    steps:
+      - order: 1
+        action: "mcpListTools（stdio 成功）"
+        input: { handle: "${fixture_stdio_handle}" }
+    expected:
+      external:
+        - id: EXT-1
+          desc: "按实测记录"
+          observable: "record(parsed)"
+          assert_fn: assert_record
+      side_effects: []
+
+  - tc_id: TC_IF_NAPI_CAP_IF_033
+    testpoint_ref: TP-IF-033
+    priority: P1
+    case_type: K
+    automation: { enabled: true, status: pending, layer_impl: native }
+    timeout_ms: 30000
+    tags: [napi, mcp]
+    note: "不可达实测留痕"
+    preconditions: ["fixture_mcp_handle"]
+    steps:
+      - order: 1
+        action: "mcpCallTool（不可达）"
+        input: { handle: "${fixture_mcp_handle}", toolName: "echo", argsJson: "{}", timeoutSeconds: 5 }
+    expected:
+      external:
+        - id: EXT-1
+          desc: "按实测记录"
+          observable: "record(parsed)"
+          assert_fn: assert_record
+      side_effects: []
+
+  - tc_id: TC_IF_NAPI_CAP_IF_034
+    testpoint_ref: TP-IF-034
+    priority: P1
+    case_type: N
+    automation: { enabled: true, status: pending, layer_impl: native }
+    timeout_ms: 30000
+    tags: [napi, mcp]
+    preconditions: ["fixture_stdio_script", "stdio 已连接"]
+    note: "占位资产具备后启用"
+    steps:
+      - order: 1
+        action: "mcpCallTool（stdio 成功）"
+        input: { handle: "${fixture_stdio_handle}", toolName: "echo", argsJson: '{"text":"hi"}' }
+    expected:
+      external:
+        - id: EXT-1
+          desc: "按实测记录"
+          observable: "record(parsed)"
+          assert_fn: assert_record
+      side_effects: []
+
+  - tc_id: TC_IF_NAPI_CAP_IF_035
+    testpoint_ref: TP-IF-035
+    priority: P2
+    case_type: K
+    automation: { enabled: true, status: pending, layer_impl: native }
+    timeout_ms: 30000
+    tags: [napi, mcp]
+    note: "不可达实测留痕"
+    preconditions: ["fixture_mcp_handle"]
+    steps:
+      - order: 1
+        action: "mcpSendCustomRequest（不可达）"
+        input: { handle: "${fixture_mcp_handle}", method: "custom/method", paramsJson: "{}", timeoutSeconds: 5 }
+    expected:
+      external:
+        - id: EXT-1
+          desc: "按实测记录"
+          observable: "record(parsed)"
+          assert_fn: assert_record
+      side_effects: []
+
+  - tc_id: TC_IF_NAPI_CAP_IF_036
+    testpoint_ref: TP-IF-036
+    priority: P1
+    case_type: N
+    automation: { enabled: true, status: pending, layer_impl: native }
+    timeout_ms: 3000
+    tags: [napi, mcp, destroy]
+    preconditions: ["fixture_mcp_handle"]
+    steps:
+      - order: 1
+        action: "调用 mcpDestroy"
+        input: { handle: "${fixture_mcp_handle}" }
+    expected:
+      external:
+        - id: EXT-1
+          desc: "undefined"
+          observable: "ret === undefined"
+          assert_fn: assert_undefined
+      side_effects: []
+
+  - tc_id: TC_IF_NAPI_CAP_IF_037
+    testpoint_ref: TP-IF-037
+    priority: P0
+    case_type: F
+    automation: { enabled: true, status: pending, layer_impl: native }
+    timeout_ms: 3000
+    tags: [napi, mcp, destroy]
+    preconditions: ["fixture_mcp_handle_d 已销毁"]
+    steps:
+      - order: 1
+        action: "mcpDestroy"
+        input: { handle: "${fixture_mcp_handle_d}" }
+      - order: 2
+        action: "mcpListTools 验证不可用"
+        input: { handle: "${fixture_mcp_handle_d}" }
+    expected:
+      return_error: { kind: structured, code: 121100 }
+      external:
+        - id: EXT-1
+          desc: "121100（销毁后不可用）"
+          observable: "parsed2.code == 121100"
+          assert_fn: assert_error_json
+      side_effects: []
+
+  - tc_id: TC_IF_NAPI_CAP_IF_039
+    testpoint_ref: TP-IF-039
+    priority: P0
+    case_type: K
+    automation: { enabled: true, status: pending, layer_impl: native }
+    timeout_ms: 3000
+    tags: [napi, mcp, attach, error-code]
+    preconditions: ["fixture_arkts_shell"]
+    steps:
+      - order: 1
+        action: "mcpAttachToAgent（未登记 handle）"
+        input: { handle: 999999, agentId: "<agent id>" }
+    expected:
+      return_error: { kind: structured, code: 121100 }
+      external:
+        - id: EXT-1
+          desc: "121100"
+          observable: "parsed.code == 121100"
+          assert_fn: assert_error_json
+      side_effects: []
+
+  - tc_id: TC_IF_NAPI_CAP_IF_040
+    testpoint_ref: TP-IF-040
+    priority: P1
+    case_type: N
+    automation: { enabled: true, status: pending, layer_impl: native }
+    timeout_ms: 30000
+    tags: [napi, mcp, attach]
+    preconditions: ["fixture_agent: agentCreate 已建", "fixture_stdio_script"]
+    note: "占位资产具备后启用"
+    steps:
+      - order: 1
+        action: "mcpAttachToAgent（挂载到 agent）"
+        input: { handle: "<stdio handle>", agentId: "<agent id>" }
+    expected:
+      external:
+        - id: EXT-1
+          desc: "按实测记录"
+          observable: "record(parsed)"
+          assert_fn: assert_record
+      side_effects: []
+
+  - tc_id: TC_IF_NAPI_CAP_IF_041
+    testpoint_ref: TP-IF-041
+    priority: P1
+    case_type: N
+    automation: { enabled: true, status: pending, layer_impl: native }
+    timeout_ms: 30000
+    tags: [napi, mcp, attach, tsfn]
+    preconditions: ["fixture_agent", "fixture_stdio_script"]
+    note: "唯二 tsfn 面之一；占位资产具备后启用"
+    steps:
+      - order: 1
+        action: "调用 mcpAttachToAgentAsync"
+        input: { handle: "<stdio handle>", agentId: "<agent id>", onDone: "<回调>" }
+    expected:
+      external:
+        - id: EXT-1
+          desc: "按实测记录"
+          observable: "record(ret)"
+          assert_fn: assert_record
+      side_effects: []
+
+  - tc_id: TC_IF_NAPI_CAP_IF_042
+    testpoint_ref: TP-IF-042
+    priority: P1
+    case_type: K
+    automation: { enabled: true, status: pending, layer_impl: native }
+    timeout_ms: 3000
+    tags: [napi, mcp, attach, error-code]
+    preconditions: ["fixture_arkts_shell"]
+    steps:
+      - order: 1
+        action: "mcpAttachToAgentAsync（未登记 handle）"
+        input: { handle: 999999, agentId: "<agent id>", onDone: "<回调>" }
+    expected:
+      return_error: { kind: structured, code: 121100 }
+      external:
+        - id: EXT-1
+          desc: "121100"
+          observable: "parsed.code == 121100"
+          assert_fn: assert_error_json
+      side_effects: []
+
+  # ============== 域四 memory (TP-IF-043~062，Mem0 provider) ==============
+  - tc_id: TC_IF_NAPI_CAP_IF_043
+    testpoint_ref: TP-IF-043
+    priority: P0
+    case_type: N
+    automation: { enabled: true, status: pending, layer_impl: native }
+    timeout_ms: 3000
+    tags: [napi, memory, create]
+    preconditions: ["fixture_arkts_shell"]
+    note: "Q-01：create 签名占位实测核定"
+    steps:
+      - order: 1
+        action: "调用 memoryCreateMem0Provider"
+        input: { "<签名占位>": "<userId/agentId/配置>" }
+    expected:
+      external:
+        - id: EXT-1
+          desc: "句柄 >0"
+          observable: "ret > 0"
+          assert_fn: assert_gt
+      side_effects: []
+
+  - tc_id: TC_IF_NAPI_CAP_IF_044
+    testpoint_ref: TP-IF-044
+    priority: P1
+    case_type: N
+    automation: { enabled: true, status: pending, layer_impl: native }
+    timeout_ms: 3000
+    tags: [napi, memory, create]
+    preconditions: ["fixture_mem0_provider: provider 已建"]
+    steps:
+      - order: 1
+        action: "memoryCreateMem0Provider 第二实例"
+        input: { "<签名占位同 IF_043>" }
+    expected:
+      external:
+        - id: EXT-1
+          desc: "句柄独立"
+          observable: "ret2 != ${fixture_mem0_handle} && ret2 > 0"
+          assert_fn: assert_not_eq
+      side_effects: []
+
+  - tc_id: TC_IF_NAPI_CAP_IF_045
+    testpoint_ref: TP-IF-045
+    priority: P1
+    case_type: N
+    automation: { enabled: true, status: pending, layer_impl: native }
+    timeout_ms: 3000
+    tags: [napi, memory, destroy]
+    preconditions: ["fixture_mem0_provider_2"]
+    steps:
+      - order: 1
+        action: "调用 memoryDestroyMem0Provider"
+        input: { handle: "${fixture_mem0_handle_2}" }
+    expected:
+      external:
+        - id: EXT-1
+          desc: "undefined"
+          observable: "ret === undefined"
+          assert_fn: assert_undefined
+      side_effects: []
+
+  - tc_id: TC_IF_NAPI_CAP_IF_046
+    testpoint_ref: TP-IF-046
+    priority: P1
+    case_type: K
+    automation: { enabled: true, status: pending, layer_impl: native }
+    timeout_ms: 3000
+    tags: [napi, memory, error-code]
+    preconditions: ["fixture_mem0_handle_2 已销毁（IF_045）"]
+    steps:
+      - order: 1
+        action: "memoryDestroyMem0Provider"
+        input: { handle: "${fixture_mem0_handle_2}" }
+      - order: 2
+        action: "memoryGetMem0ProviderName 验证不可用"
+        input: { handle: "${fixture_mem0_handle_2}" }
+    expected:
+      return_error: { kind: structured, code: 120800 }
+      external:
+        - id: EXT-1
+          desc: "120800"
+          observable: "parsed2.code == 120800"
+          assert_fn: assert_error_json
+      side_effects: []
+
+  - tc_id: TC_IF_NAPI_CAP_IF_047
+    testpoint_ref: TP-IF-047
+    priority: P0
+    case_type: K
+    automation: { enabled: true, status: pending, layer_impl: native }
+    timeout_ms: 30000
+    tags: [napi, memory, rest]
+    preconditions: ["fixture_mem0_handle: 指向不可达 mem0 端点"]
+    note: "SPEC-004：REST 错误路径（替身缝不可达为源码声明契约）"
+    steps:
+      - order: 1
+        action: "调用 memoryInitializeMem0Provider"
+        input: { handle: "${fixture_mem0_handle}", contextJson: "{}" }
+    expected:
+      external:
+        - id: EXT-1
+          desc: "REST 错误路径（按实测记录）"
+          observable: "record(parsed)"
+          assert_fn: assert_record
+      side_effects: []
+
+  - tc_id: TC_IF_NAPI_CAP_IF_048
+    testpoint_ref: TP-IF-048
+    priority: P1
+    case_type: K
+    automation: { enabled: true, status: pending, layer_impl: native }
+    timeout_ms: 3000
+    tags: [napi, memory, error-code]
+    preconditions: ["fixture_mem0_handle"]
+    note: "Q-08：坏 contextJson→120801"
+    steps:
+      - order: 1
+        action: "memoryInitializeMem0Provider（坏 contextJson）"
+        input: { handle: "${fixture_mem0_handle}", contextJson: "bad" }
+    expected:
+      return_error: { kind: structured, code: 120801 }
+      external:
+        - id: EXT-1
+          desc: "120801"
+          observable: "parsed.code == 120801"
+          assert_fn: assert_error_json
+      side_effects: []
+
+  - tc_id: TC_IF_NAPI_CAP_IF_049
+    testpoint_ref: TP-IF-049
+    priority: P1
+    case_type: N
+    automation: { enabled: true, status: pending, layer_impl: native }
+    timeout_ms: 3000
+    tags: [napi, memory, local]
+    preconditions: ["fixture_mem0_handle"]
+    steps:
+      - order: 1
+        action: "调用 memoryGetMem0ProviderName"
+        input: { handle: "${fixture_mem0_handle}" }
+    expected:
+      external:
+        - id: EXT-1
+          desc: "名称串非错误"
+          observable: "!(parsed && parsed.result_type == 'error')"
+          assert_fn: assert_ok
+      side_effects: []
+
+  - tc_id: TC_IF_NAPI_CAP_IF_050
+    testpoint_ref: TP-IF-050
+    priority: P1
+    case_type: K
+    automation: { enabled: true, status: pending, layer_impl: native }
+    timeout_ms: 3000
+    tags: [napi, memory, error-code]
+    preconditions: ["fixture_arkts_shell"]
+    steps:
+      - order: 1
+        action: "memoryGetMem0ProviderName（未登记 handle）"
+        input: { handle: 999999 }
+    expected:
+      return_error: { kind: structured, code: 120800 }
+      external:
+        - id: EXT-1
+          desc: "120800"
+          observable: "parsed.code == 120800"
+          assert_fn: assert_error_json
+      side_effects: []
+
+  - tc_id: TC_IF_NAPI_CAP_IF_051
+    testpoint_ref: TP-IF-051
+    priority: P1
+    case_type: N
+    automation: { enabled: true, status: pending, layer_impl: native }
+    timeout_ms: 3000
+    tags: [napi, memory, local]
+    preconditions: ["fixture_mem0_handle"]
+    steps:
+      - order: 1
+        action: "调用 memoryIsMem0ProviderAvailable"
+        input: { handle: "${fixture_mem0_handle}" }
+    expected:
+      external:
+        - id: EXT-1
+          desc: "0/1（实测口径）"
+          observable: "record(ret)"
+          assert_fn: assert_record
+      side_effects: []
+
+  - tc_id: TC_IF_NAPI_CAP_IF_052
+    testpoint_ref: TP-IF-052
+    priority: P1
+    case_type: N
+    automation: { enabled: true, status: pending, layer_impl: native }
+    timeout_ms: 3000
+    tags: [napi, memory, local]
+    preconditions: ["fixture_mem0_handle"]
+    steps:
+      - order: 1
+        action: "调用 memoryIsMem0ProviderInitialized（初始化前）"
+        input: { handle: "${fixture_mem0_handle}" }
+    expected:
+      external:
+        - id: EXT-1
+          desc: "0"
+          observable: "ret == 0"
+          assert_fn: assert_eq
+      side_effects: []
+
+  - tc_id: TC_IF_NAPI_CAP_IF_053
+    testpoint_ref: TP-IF-053
+    priority: P1
+    case_type: F
+    automation: { enabled: true, status: pending, layer_impl: native }
+    timeout_ms: 30000
+    tags: [napi, memory, local]
+    preconditions: ["initialize 已尝试且失败（IF_047）"]
+    steps:
+      - order: 1
+        action: "memoryInitializeMem0Provider（不可达，失败）"
+        input: { handle: "${fixture_mem0_handle}", contextJson: "{}" }
+      - order: 2
+        action: "memoryIsMem0ProviderInitialized 探测"
+        input: { handle: "${fixture_mem0_handle}" }
+    expected:
+      external:
+        - id: EXT-1
+          desc: "仍 0（REST 失败不误置位）"
+          observable: "ret2 == 0"
+          assert_fn: assert_eq
+      side_effects: []
+
+  - tc_id: TC_IF_NAPI_CAP_IF_054
+    testpoint_ref: TP-IF-054
+    priority: P1
+    case_type: N
+    automation: { enabled: true, status: pending, layer_impl: native }
+    timeout_ms: 3000
+    tags: [napi, memory, local]
+    preconditions: ["fixture_mem0_handle"]
+    steps:
+      - order: 1
+        action: "调用 memoryGetMem0ProviderToolSchemas"
+        input: { handle: "${fixture_mem0_handle}" }
+    expected:
+      external:
+        - id: EXT-1
+          desc: "schema 可解析"
+          observable: "JSON.parse(ret) 为对象"
+          assert_fn: assert_ok
+      side_effects: []
+
+  - tc_id: TC_IF_NAPI_CAP_IF_055
+    testpoint_ref: TP-IF-055
+    priority: P1
+    case_type: N
+    automation: { enabled: true, status: pending, layer_impl: native }
+    timeout_ms: 3000
+    tags: [napi, memory, local]
+    preconditions: ["fixture_mem0_handle"]
+    steps:
+      - order: 1
+        action: "调用 memoryGetMem0ProviderSystemPromptBlock"
+        input: { handle: "${fixture_mem0_handle}" }
+    expected:
+      external:
+        - id: EXT-1
+          desc: "prompt 块可解析"
+          observable: "JSON.parse(ret) 为对象"
+          assert_fn: assert_ok
+      side_effects: []
+
+  - tc_id: TC_IF_NAPI_CAP_IF_056
+    testpoint_ref: TP-IF-056
+    priority: P1
+    case_type: K
+    automation: { enabled: true, status: pending, layer_impl: native }
+    timeout_ms: 30000
+    tags: [napi, memory, rest]
+    preconditions: ["fixture_mem0_handle"]
+    note: "Q-02：参数形状占位"
+    steps:
+      - order: 1
+        action: "调用 memoryHandleMem0ProviderToolCall"
+        input: { handle: "${fixture_mem0_handle}", "<参数占位>" }
+    expected:
+      external:
+        - id: EXT-1
+          desc: "按实测记录"
+          observable: "record(parsed)"
+          assert_fn: assert_record
+      side_effects: []
+
+  - tc_id: TC_IF_NAPI_CAP_IF_057
+    testpoint_ref: TP-IF-057
+    priority: P1
+    case_type: K
+    automation: { enabled: true, status: pending, layer_impl: native }
+    timeout_ms: 30000
+    tags: [napi, memory, rest]
+    note: "Q-02：参数形状占位"
+    preconditions: ["fixture_mem0_handle"]
+    steps:
+      - order: 1
+        action: "调用 memoryPrefetchMem0Provider"
+        input: { handle: "${fixture_mem0_handle}", "<参数占位>" }
+    expected:
+      external:
+        - id: EXT-1
+          desc: "按实测记录"
+          observable: "record(parsed)"
+          assert_fn: assert_record
+      side_effects: []
+
+  - tc_id: TC_IF_NAPI_CAP_IF_058
+    testpoint_ref: TP-IF-058
+    priority: P1
+    case_type: K
+    automation: { enabled: true, status: pending, layer_impl: native }
+    timeout_ms: 30000
+    tags: [napi, memory, rest]
+    note: "Q-02：参数形状占位"
+    preconditions: ["fixture_mem0_handle"]
+    steps:
+      - order: 1
+        action: "调用 memorySyncMem0ProviderTurn"
+        input: { handle: "${fixture_mem0_handle}", "<参数占位>" }
+    expected:
+      external:
+        - id: EXT-1
+          desc: "按实测记录"
+          observable: "record(parsed)"
+          assert_fn: assert_record
+      side_effects: []
+
+  - tc_id: TC_IF_NAPI_CAP_IF_059
+    testpoint_ref: TP-IF-059
+    priority: P1
+    case_type: K
+    automation: { enabled: true, status: pending, layer_impl: native }
+    timeout_ms: 30000
+    tags: [napi, memory, rest]
+    preconditions: ["fixture_mem0_handle"]
+    steps:
+      - order: 1
+        action: "调用 memoryNotifyMem0ProviderSessionEnd"
+        input: { handle: "${fixture_mem0_handle}", messagesJson: "[]" }
+    expected:
+      external:
+        - id: EXT-1
+          desc: "按实测记录"
+          observable: "record(parsed)"
+          assert_fn: assert_record
+      side_effects: []
+
+  - tc_id: TC_IF_NAPI_CAP_IF_060
+    testpoint_ref: TP-IF-060
+    priority: P1
+    case_type: K
+    automation: { enabled: true, status: pending, layer_impl: native }
+    timeout_ms: 30000
+    tags: [napi, memory, rest]
+    preconditions: ["fixture_mem0_handle"]
+    steps:
+      - order: 1
+        action: "调用 memoryShutdownMem0Provider"
+        input: { handle: "${fixture_mem0_handle}" }
+    expected:
+      external:
+        - id: EXT-1
+          desc: "按实测记录"
+          observable: "record(parsed)"
+          assert_fn: assert_record
+      side_effects: []
+
+  - tc_id: TC_IF_NAPI_CAP_IF_061
+    testpoint_ref: TP-IF-061
+    priority: P2
+    case_type: B
+    automation: { enabled: true, status: pending, layer_impl: native }
+    timeout_ms: 3000
+    tags: [napi, memory, boundary]
+    preconditions: ["fixture_arkts_shell"]
+    note: "OBJ-003 契约：两 provider 可共享同一 userId/agentId 对"
+    steps:
+      - order: 1
+        action: "memoryCreateMem0Provider（同 id 对两次）"
+        input: { "<签名占位同 id 对>" }
+    expected:
+      external:
+        - id: EXT-1
+          desc: "两句柄独立"
+          observable: "ret1 > 0 && ret2 > 0 && ret1 != ret2"
+          assert_fn: assert_not_eq
+      side_effects: []
+
+  - tc_id: TC_IF_NAPI_CAP_IF_062
+    testpoint_ref: TP-IF-062
+    priority: P1
+    case_type: K
+    automation: { enabled: true, status: pending, layer_impl: native }
+    timeout_ms: 3000
+    tags: [napi, memory, error-code]
+    preconditions: ["fixture_arkts_shell"]
+    steps:
+      - order: 1
+        action: "memoryIsMem0ProviderAvailable（未登记 handle）"
+        input: { handle: 999999 }
+    expected:
+      return_error: { kind: structured, code: 120800 }
+      external:
+        - id: EXT-1
+          desc: "120800"
+          observable: "parsed.code == 120800"
+          assert_fn: assert_error_json
+      side_effects: []
+
+  # ============== 域五 plugin (TP-IF-063~086) ==============
+  - tc_id: TC_IF_NAPI_CAP_IF_063
+    testpoint_ref: TP-IF-063
+    priority: P2
+    case_type: N
+    automation: { enabled: true, status: pending, layer_impl: native }
+    timeout_ms: 3000
+    tags: [napi, plugin]
+    preconditions: ["fixture_arkts_shell"]
+    steps:
+      - order: 1
+        action: "调用 pluginGetAbiVersion"
+        input: {}
+    expected:
+      external:
+        - id: EXT-1
+          desc: "number"
+          observable: "typeof ret == 'number'"
+          assert_fn: assert_ok
+      side_effects: []
+
+  - tc_id: TC_IF_NAPI_CAP_IF_064
+    testpoint_ref: TP-IF-064
+    priority: P0
+    case_type: N
+    automation: { enabled: true, status: pending, layer_impl: native }
+    timeout_ms: 3000
+    tags: [napi, plugin, manager]
+    preconditions: ["fixture_arkts_shell"]
+    note: "空数组 paths（无插件库）仍建 manager"
+    steps:
+      - order: 1
+        action: "调用 pluginCreateManager"
+        input: { pathsJson: "[]" }
+    expected:
+      external:
+        - id: EXT-1
+          desc: "句柄 >0"
+          observable: "ret > 0"
+          assert_fn: assert_gt
+      side_effects: []
+
+  - tc_id: TC_IF_NAPI_CAP_IF_065
+    testpoint_ref: TP-IF-065
+    priority: P0
+    case_type: K
+    automation: { enabled: true, status: pending, layer_impl: native }
+    timeout_ms: 3000
+    tags: [napi, plugin, error-code]
+    preconditions: ["fixture_arkts_shell"]
+    steps:
+      - order: 1
+        action: "pluginCreateManager（pathsJson 非数组）"
+        input: { pathsJson: "{}" }
+    expected:
+      return_error: { kind: structured, code: 121200 }
+      external:
+        - id: EXT-1
+          desc: "121200"
+          observable: "parsed.code == 121200"
+          assert_fn: assert_error_json
+      side_effects: []
+
+  - tc_id: TC_IF_NAPI_CAP_IF_066
+    testpoint_ref: TP-IF-066
+    priority: P0
+    case_type: K
+    automation: { enabled: true, status: pending, layer_impl: native }
+    timeout_ms: 3000
+    tags: [napi, plugin, error-code]
+    preconditions: ["fixture_arkts_shell"]
+    steps:
+      - order: 1
+        action: "pluginCreateManager（坏 JSON）"
+        input: { pathsJson: "bad" }
+    expected:
+      return_error: { kind: structured, code: 121200 }
+      external:
+        - id: EXT-1
+          desc: "121200"
+          observable: "parsed.code == 121200"
+          assert_fn: assert_error_json
+      side_effects: []
+
+  - tc_id: TC_IF_NAPI_CAP_IF_067
+    testpoint_ref: TP-IF-067
+    priority: P1
+    case_type: N
+    automation: { enabled: true, status: pending, layer_impl: native }
+    timeout_ms: 3000
+    tags: [napi, plugin, manager]
+    preconditions: ["fixture_plugin_manager"]
+    note: "Q-07：slots 形状占位（无 dylib 产物时按实测）"
+    steps:
+      - order: 1
+        action: "调用 pluginLoadSlots"
+        input: { managerHandle: "${fixture_plugin_manager}", slotsJson: '{"ctx":"libctx"}' }
+    expected:
+      external:
+        - id: EXT-1
+          desc: "按实测记录"
+          observable: "record(parsed)"
+          assert_fn: assert_record
+      side_effects: []
+
+  - tc_id: TC_IF_NAPI_CAP_IF_068
+    testpoint_ref: TP-IF-068
+    priority: P1
+    case_type: K
+    automation: { enabled: true, status: pending, layer_impl: native }
+    timeout_ms: 3000
+    tags: [napi, plugin, error-code]
+    preconditions: ["fixture_plugin_manager"]
+    steps:
+      - order: 1
+        action: "pluginLoadSlots（非映射 slotsJson）"
+        input: { managerHandle: "${fixture_plugin_manager}", slotsJson: "[]" }
+    expected:
+      return_error: { kind: structured, code: 121200 }
+      external:
+        - id: EXT-1
+          desc: "121200"
+          observable: "parsed.code == 121200"
+          assert_fn: assert_error_json
+      side_effects: []
+
+  - tc_id: TC_IF_NAPI_CAP_IF_069
+    testpoint_ref: TP-IF-069
+    priority: P1
+    case_type: K
+    automation: { enabled: true, status: pending, layer_impl: native }
+    timeout_ms: 3000
+    tags: [napi, plugin, error-code]
+    preconditions: ["fixture_arkts_shell"]
+    steps:
+      - order: 1
+        action: "pluginLoadSlots（未登记 manager）"
+        input: { managerHandle: 999999, slotsJson: "{}" }
+    expected:
+      return_error: { kind: structured, code: 121200 }
+      external:
+        - id: EXT-1
+          desc: "121200"
+          observable: "parsed.code == 121200"
+          assert_fn: assert_error_json
+      side_effects: []
+
+  - tc_id: TC_IF_NAPI_CAP_IF_070
+    testpoint_ref: TP-IF-070
+    priority: P2
+    case_type: N
+    automation: { enabled: true, status: pending, layer_impl: native }
+    timeout_ms: 3000
+    tags: [napi, plugin, manager]
+    preconditions: ["fixture_plugin_manager"]
+    note: "占位：无 dylib 产物时按实测"
+    steps:
+      - order: 1
+        action: "调用 pluginGetExternalLibrary"
+        input: { managerHandle: "${fixture_plugin_manager}", slot: "ctx" }
+    expected:
+      external:
+        - id: EXT-1
+          desc: "按实测记录"
+          observable: "record(parsed)"
+          assert_fn: assert_record
+      side_effects: []
+
+  - tc_id: TC_IF_NAPI_CAP_IF_071
+    testpoint_ref: TP-IF-071
+    priority: P1
+    case_type: K
+    automation: { enabled: true, status: pending, layer_impl: native }
+    timeout_ms: 3000
+    tags: [napi, plugin, error-code]
+    preconditions: ["fixture_arkts_shell"]
+    steps:
+      - order: 1
+        action: "pluginGetExternalLibrary（未登记 manager）"
+        input: { managerHandle: 999999, slot: "ctx" }
+    expected:
+      return_error: { kind: structured, code: 121200 }
+      external:
+        - id: EXT-1
+          desc: "121200"
+          observable: "parsed.code == 121200"
+          assert_fn: assert_error_json
+      side_effects: []
+
+  - tc_id: TC_IF_NAPI_CAP_IF_072
+    testpoint_ref: TP-IF-072
+    priority: P1
+    case_type: N
+    automation: { enabled: true, status: pending, layer_impl: native }
+    timeout_ms: 3000
+    tags: [napi, plugin, manager]
+    preconditions: ["fixture_plugin_manager"]
+    steps:
+      - order: 1
+        action: "调用 pluginDestroyManager"
+        input: { handle: "${fixture_plugin_manager}" }
+    expected:
+      external:
+        - id: EXT-1
+          desc: "undefined"
+          observable: "ret === undefined"
+          assert_fn: assert_undefined
+      side_effects: []
+
+  - tc_id: TC_IF_NAPI_CAP_IF_073
+    testpoint_ref: TP-IF-073
+    priority: P1
+    case_type: F
+    automation: { enabled: true, status: pending, layer_impl: native }
+    timeout_ms: 3000
+    tags: [napi, plugin, manager]
+    preconditions: ["fixture_plugin_manager 已销毁（IF_072）"]
+    steps:
+      - order: 1
+        action: "pluginDestroyManager"
+        input: { handle: "${fixture_plugin_manager}" }
+      - order: 2
+        action: "pluginLoadSlots 验证不可用"
+        input: { managerHandle: "${fixture_plugin_manager}", slotsJson: "{}" }
+    expected:
+      return_error: { kind: structured, code: 121200 }
+      external:
+        - id: EXT-1
+          desc: "121200"
+          observable: "parsed2.code == 121200"
+          assert_fn: assert_error_json
+      side_effects: []
+
+  - tc_id: TC_IF_NAPI_CAP_IF_074
+    testpoint_ref: TP-IF-074
+    priority: P1
+    case_type: N
+    automation: { enabled: true, status: pending, layer_impl: native }
+    timeout_ms: 3000
+    tags: [napi, plugin, instance]
+    preconditions: ["fixture_plugin_manager"]
+    note: "Q-07：无 dylib 产物时按实测"
+    steps:
+      - order: 1
+        action: "调用 pluginCreateInstance"
+        input: { managerHandle: "${fixture_plugin_manager}", slot: "ctx" }
+    expected:
+      external:
+        - id: EXT-1
+          desc: "按实测记录"
+          observable: "record(ret)"
+          assert_fn: assert_record
+      side_effects: []
+
+  - tc_id: TC_IF_NAPI_CAP_IF_075
+    testpoint_ref: TP-IF-075
+    priority: P1
+    case_type: K
+    automation: { enabled: true, status: pending, layer_impl: native }
+    timeout_ms: 3000
+    tags: [napi, plugin, error-code]
+    preconditions: ["fixture_plugin_manager"]
+    steps:
+      - order: 1
+        action: "pluginCreateInstance（未登记 slot）"
+        input: { managerHandle: "${fixture_plugin_manager}", slot: "no-such-slot" }
+    expected:
+      return_error: { kind: structured, code: 121200 }
+      external:
+        - id: EXT-1
+          desc: "121200"
+          observable: "parsed.code == 121200"
+          assert_fn: assert_error_json
+      side_effects: []
+
+  - tc_id: TC_IF_NAPI_CAP_IF_076
+    testpoint_ref: TP-IF-076
+    priority: P1
+    case_type: N
+    automation: { enabled: true, status: pending, layer_impl: native }
+    timeout_ms: 3000
+    tags: [napi, plugin, instance]
+    preconditions: ["fixture_plugin_instance: 实例已建（占位）"]
+    note: "Q-03：初始化参数占位"
+    steps:
+      - order: 1
+        action: "调用 pluginInitializeInstance"
+        input: { instanceHandle: "${fixture_plugin_instance}", "<参数占位>" }
+    expected:
+      external:
+        - id: EXT-1
+          desc: "按实测记录"
+          observable: "record(parsed)"
+          assert_fn: assert_record
+      side_effects: []
+
+  - tc_id: TC_IF_NAPI_CAP_IF_077
+    testpoint_ref: TP-IF-077
+    priority: P1
+    case_type: K
+    automation: { enabled: true, status: pending, layer_impl: native }
+    timeout_ms: 3000
+    tags: [napi, plugin, error-code]
+    preconditions: ["fixture_arkts_shell"]
+    steps:
+      - order: 1
+        action: "pluginInitializeInstance（未登记 instance）"
+        input: { instanceHandle: 999999 }
+    expected:
+      return_error: { kind: structured, code: 121200 }
+      external:
+        - id: EXT-1
+          desc: "121200"
+          observable: "parsed.code == 121200"
+          assert_fn: assert_error_json
+      side_effects: []
+
+  - tc_id: TC_IF_NAPI_CAP_IF_078
+    testpoint_ref: TP-IF-078
+    priority: P1
+    case_type: N
+    automation: { enabled: true, status: pending, layer_impl: native }
+    timeout_ms: 3000
+    tags: [napi, plugin, call]
+    preconditions: ["fixture_plugin_instance"]
+    note: "Q-07：无 dylib 产物时按实测"
+    steps:
+      - order: 1
+        action: "调用 pluginCompact"
+        input: { instanceHandle: "${fixture_plugin_instance}", input: '{"messages":[]}' }
+    expected:
+      external:
+        - id: EXT-1
+          desc: "按实测记录"
+          observable: "record(parsed)"
+          assert_fn: assert_record
+      side_effects: []
+
+  - tc_id: TC_IF_NAPI_CAP_IF_079
+    testpoint_ref: TP-IF-079
+    priority: P1
+    case_type: K
+    automation: { enabled: true, status: pending, layer_impl: native }
+    timeout_ms: 3000
+    tags: [napi, plugin, call, kind-mismatch]
+    preconditions: ["fixture_plugin_toolsearch_instance: tool-search kind 实例（占位 dylib）"]
+    note: "Q-07/SPEC-005：kind 错配→121201（需 tool-search dylib 资产）"
+    steps:
+      - order: 1
+        action: "pluginCompact（tool-search 实例错配）"
+        input: { instanceHandle: "${fixture_plugin_toolsearch_instance}", input: "{}" }
+    expected:
+      return_error: { kind: structured, code: 121201 }
+      external:
+        - id: EXT-1
+          desc: "121201"
+          observable: "parsed.code == 121201"
+          assert_fn: assert_error_json
+      side_effects: []
+
+  - tc_id: TC_IF_NAPI_CAP_IF_080
+    testpoint_ref: TP-IF-080
+    priority: P1
+    case_type: K
+    automation: { enabled: true, status: pending, layer_impl: native }
+    timeout_ms: 3000
+    tags: [napi, plugin, error-code]
+    preconditions: ["fixture_arkts_shell"]
+    steps:
+      - order: 1
+        action: "pluginCompact（未登记 instance）"
+        input: { instanceHandle: 999999, input: "{}" }
+    expected:
+      return_error: { kind: structured, code: 121200 }
+      external:
+        - id: EXT-1
+          desc: "121200"
+          observable: "parsed.code == 121200"
+          assert_fn: assert_error_json
+      side_effects: []
+
+  - tc_id: TC_IF_NAPI_CAP_IF_081
+    testpoint_ref: TP-IF-081
+    priority: P1
+    case_type: N
+    automation: { enabled: true, status: pending, layer_impl: native }
+    timeout_ms: 3000
+    tags: [napi, plugin, call]
+    preconditions: ["fixture_plugin_instance"]
+    note: "占位"
+    steps:
+      - order: 1
+        action: "调用 pluginAssemble"
+        input: { instanceHandle: "${fixture_plugin_instance}", input: "{}" }
+    expected:
+      external:
+        - id: EXT-1
+          desc: "按实测记录"
+          observable: "record(parsed)"
+          assert_fn: assert_record
+      side_effects: []
+
+  - tc_id: TC_IF_NAPI_CAP_IF_082
+    testpoint_ref: TP-IF-082
+    priority: P1
+    case_type: K
+    automation: { enabled: true, status: pending, layer_impl: native }
+    timeout_ms: 3000
+    tags: [napi, plugin, error-code]
+    preconditions: ["fixture_arkts_shell"]
+    steps:
+      - order: 1
+        action: "pluginAssemble（未登记 instance）"
+        input: { instanceHandle: 999999, input: "{}" }
+    expected:
+      return_error: { kind: structured, code: 121200 }
+      external:
+        - id: EXT-1
+          desc: "121200"
+          observable: "parsed.code == 121200"
+          assert_fn: assert_error_json
+      side_effects: []
+
+  - tc_id: TC_IF_NAPI_CAP_IF_083
+    testpoint_ref: TP-IF-083
+    priority: P1
+    case_type: N
+    automation: { enabled: true, status: pending, layer_impl: native }
+    timeout_ms: 3000
+    tags: [napi, plugin, call]
+    preconditions: ["fixture_plugin_instance"]
+    note: "占位"
+    steps:
+      - order: 1
+        action: "调用 pluginSearchTool"
+        input: { instanceHandle: "${fixture_plugin_instance}", query: "weather" }
+    expected:
+      external:
+        - id: EXT-1
+          desc: "按实测记录"
+          observable: "record(parsed)"
+          assert_fn: assert_record
+      side_effects: []
+
+  - tc_id: TC_IF_NAPI_CAP_IF_084
+    testpoint_ref: TP-IF-084
+    priority: P1
+    case_type: K
+    automation: { enabled: true, status: pending, layer_impl: native }
+    timeout_ms: 3000
+    tags: [napi, plugin, error-code]
+    preconditions: ["fixture_arkts_shell"]
+    steps:
+      - order: 1
+        action: "pluginSearchTool（未登记 instance）"
+        input: { instanceHandle: 999999, query: "q" }
+    expected:
+      return_error: { kind: structured, code: 121200 }
+      external:
+        - id: EXT-1
+          desc: "121200"
+          observable: "parsed.code == 121200"
+          assert_fn: assert_error_json
+      side_effects: []
+
+  - tc_id: TC_IF_NAPI_CAP_IF_085
+    testpoint_ref: TP-IF-085
+    priority: P1
+    case_type: N
+    automation: { enabled: true, status: pending, layer_impl: native }
+    timeout_ms: 3000
+    tags: [napi, plugin, instance]
+    preconditions: ["fixture_plugin_instance"]
+    steps:
+      - order: 1
+        action: "调用 pluginDestroyInstance"
+        input: { instanceHandle: "${fixture_plugin_instance}" }
+    expected:
+      external:
+        - id: EXT-1
+          desc: "undefined"
+          observable: "ret === undefined"
+          assert_fn: assert_undefined
+      side_effects: []
+
+  - tc_id: TC_IF_NAPI_CAP_IF_086
+    testpoint_ref: TP-IF-086
+    priority: P1
+    case_type: F
+    automation: { enabled: true, status: pending, layer_impl: native }
+    timeout_ms: 3000
+    tags: [napi, plugin, instance]
+    preconditions: ["fixture_plugin_instance 已销毁（IF_085）"]
+    steps:
+      - order: 1
+        action: "pluginDestroyInstance"
+        input: { instanceHandle: "${fixture_plugin_instance}" }
+      - order: 2
+        action: "pluginCompact 验证不可用"
+        input: { instanceHandle: "${fixture_plugin_instance}", input: "{}" }
+    expected:
+      return_error: { kind: structured, code: 121200 }
+      external:
+        - id: EXT-1
+          desc: "121200"
+          observable: "parsed2.code == 121200"
+          assert_fn: assert_error_json
+      side_effects: []
+
+# ===================================================================
+# R3 质检记录（由 testcase_review 填充，禁止人工编辑）
+# ===================================================================
+review_record:
+  review_id: ""
+  reviewed_at: ""
+  reviewed_by: ""
+  template_version: "1.5.2"
+  result: ""
+  summary: {}
+  rules_check: {}
+  closure_remarks: ""
