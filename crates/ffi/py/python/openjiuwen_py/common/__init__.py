@@ -146,6 +146,10 @@ class BaseError(Exception):
 
     @classmethod
     def _from_map(cls, document, *, cause=None, fatal=None, recoverable=None):
+        # 注意：core to_map 的字段口径与 Java/Python 对外 toMap/to_dict 不同：
+        # - core "message" = 显式消息，"raw_message" = 未渲染模板
+        # - 对外 "message" = 渲染后模板，"raw_message" = 显式消息
+        # 输入侧按 core 语义解析，输出侧按参考实现语义输出。
         import json
 
         data = json.loads(document) if isinstance(document, str) else dict(document)
