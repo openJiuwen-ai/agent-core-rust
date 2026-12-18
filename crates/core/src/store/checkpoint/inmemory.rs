@@ -18,7 +18,7 @@
 //! [`GraphStore`] face (sunk from `graph::store` on 2026-10-08).
 
 use std::collections::{HashMap, HashSet};
-use std::sync::{Arc, Mutex, OnceLock};
+use std::sync::{Arc, Mutex};
 
 use async_trait::async_trait;
 use serde_json::{Map, Value};
@@ -778,16 +778,7 @@ impl Checkpointer for InMemoryCheckpointer {
             store.entry(session_id).or_default();
         }
         self.recover_agent_state(session)?;
-        if let Some(inputs) = inputs {
-            // Java: `state.update(Map.of(INTERACTIVE_INPUT, List.of(inputs)))`.
-            let mut m = Map::new();
-            m.insert(
-                INTERACTIVE_INPUT.to_string(),
-                Value::Array(vec![inputs.clone()]),
-            );
-            session.update_state(m)?;
-        }
-        Ok(())
+        super::seed_agent_input(session, inputs)
     }
 
     fn interrupt_agent_execute(&self, session: &dyn CheckpointSession) -> Result<(), BaseError> {
@@ -913,10 +904,7 @@ impl CheckpointerProvider for InMemoryCheckpointerProvider {
     }
 
     fn create(&self, _conf: &HashMap<String, Value>) -> Result<SharedCheckpointer, BaseError> {
-        static INSTANCE: OnceLock<SharedCheckpointer> = OnceLock::new();
-        Ok(INSTANCE
-            .get_or_init(|| Arc::new(InMemoryCheckpointer::new()))
-            .clone())
+        Ok(super::default_inmemory_singleton())
     }
 }
 

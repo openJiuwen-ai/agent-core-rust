@@ -45,6 +45,18 @@ use std::sync::{Arc, Mutex};
 use async_trait::async_trait;
 use serde_json::Value;
 
+use crate::agent_base::ability::{
+    parse_tool_args, Ability, AbilityManager, AddAbilityResult, BaseAbilityManager,
+    ToolExecutionEntry,
+};
+use crate::agent_base::ability_execution_error::AbilityExecutionError;
+use crate::agent_base::agent_card::AgentCard;
+#[cfg(test)]
+use crate::agent_base::rail::SessionRef;
+use crate::agent_base::rail::{
+    AgentCallbackContext, AgentCallbackEvent, AgentCallbackFirer, RailError, RailExecutor,
+    RailOutcome, ToolCallInputsWithMeta,
+};
 use crate::context::context_engine::ContextEngine;
 use crate::duplexagent::ability::duplex_mcp_tool_adapter::{error_entry, DuplexMcpToolAdapter};
 use crate::duplexagent::ability::tool_call_json_support::build_tool_message_content;
@@ -63,25 +75,13 @@ use crate::duplexagent::schema::in_flight_delegation_keys::InFlightDelegationKey
 use crate::duplexagent::schema::react_round_context as rrc;
 use crate::models::message::ToolMessage;
 use crate::models::tool_call::ToolCall;
+use crate::session::session::Session;
 #[cfg(feature = "tools-mcp")]
 use crate::tools::mcp::task::McpTaskClientCapabilities;
 #[cfg(feature = "tools-mcp")]
 use crate::tools::mcp::McpServerConfig;
 use crate::tools::tool_card::{Tool, ToolCard};
 use crate::tools::tool_info::ToolInfo;
-use crate::session::session::Session;
-use crate::agent_base::ability::{
-    parse_tool_args, Ability, AbilityManager, AddAbilityResult, BaseAbilityManager,
-    ToolExecutionEntry,
-};
-use crate::agent_base::ability_execution_error::AbilityExecutionError;
-use crate::agent_base::agent_card::AgentCard;
-#[cfg(test)]
-use crate::agent_base::rail::SessionRef;
-use crate::agent_base::rail::{
-    AgentCallbackContext, AgentCallbackEvent, AgentCallbackFirer, RailError, RailExecutor,
-    RailOutcome, ToolCallInputsWithMeta,
-};
 
 /// `_skip_tool` extra key (java `ctx.getExtra().get("_skip_tool")`).
 const SKIP_TOOL_EXTRA_KEY: &str = "_skip_tool";
@@ -389,22 +389,24 @@ impl DuplexAbilityManager {
         // fallback so dispatch reaches the `Ability::Agent` branch for them.
         // The registry is id-keyed ([`Self::add_agent_card`]) while the LLM
         // calls by card name, so match either form.
-        self.base.get_ability(name).or_else(|| {
-            let cards = self
-                .agent_cards
-                .lock()
-                .unwrap_or_else(|poisoned| poisoned.into_inner());
-            cards
-                .get(name)
-                .or_else(|| cards.values().find(|c| c.name() == name))
-                .cloned()
-                .map(Ability::Agent)
-        })
-        // Late-registered local tool cards (shared inbox) project the same
-        // way: dispatch resolves the instance through the resource manager
-        // by the card's id/name (see `invoke_registered_tool`), so the card
-        // alone closes the loop.
-        .or_else(|| self.late_tool_ability(name))
+        self.base
+            .get_ability(name)
+            .or_else(|| {
+                let cards = self
+                    .agent_cards
+                    .lock()
+                    .unwrap_or_else(|poisoned| poisoned.into_inner());
+                cards
+                    .get(name)
+                    .or_else(|| cards.values().find(|c| c.name() == name))
+                    .cloned()
+                    .map(Ability::Agent)
+            })
+            // Late-registered local tool cards (shared inbox) project the same
+            // way: dispatch resolves the instance through the resource manager
+            // by the card's id/name (see `invoke_registered_tool`), so the card
+            // alone closes the loop.
+            .or_else(|| self.late_tool_ability(name))
     }
 
     /// Schema-only projection of a late-registered local tool (the
@@ -560,22 +562,20 @@ impl DuplexAbilityManager {
                 // MCP Path C `submit_mcp_input_resp`): the synthetic tool result
                 // + msg were staged on `tool_ctx.inputs`. Still fire after so
                 // rails see the skip.
-                let synthetic =
-                    serde_json::from_value::<crate::agent_base::rail::ToolCallInputs>(
-                        tool_ctx.inputs.clone(),
-                    )
-                    .map(|i| ToolExecutionEntry {
-                        result: i.tool_result.unwrap_or(Value::Null),
-                        tool_message: i.tool_msg.map(|m| {
+                let synthetic = serde_json::from_value::<crate::agent_base::rail::ToolCallInputs>(
+                    tool_ctx.inputs.clone(),
+                )
+                .map(|i| {
+                    ToolExecutionEntry::skipped(
+                        i.tool_result.unwrap_or(Value::Null),
+                        i.tool_msg.map(|m| {
                             serde_json::from_value::<ToolMessage>(m).unwrap_or_else(|_| {
                                 ToolMessage::new(single_tool_call.id.as_deref().unwrap_or(""), "")
                             })
                         }),
-                    })
-                    .unwrap_or_else(|_| ToolExecutionEntry {
-                        result: Value::Null,
-                        tool_message: None,
-                    });
+                    )
+                })
+                .unwrap_or_else(|_| ToolExecutionEntry::skipped(Value::Null, None));
                 tool_ctx
                     .fire(AgentCallbackEvent::AfterToolCall, firer)
                     .await;
@@ -672,6 +672,8 @@ impl DuplexAbilityManager {
         ToolExecutionEntry {
             result: tool_result,
             tool_message,
+            execution_error: entry.execution_error,
+            dispatched: entry.dispatched,
         }
     }
 
@@ -695,10 +697,7 @@ impl DuplexAbilityManager {
             .unwrap_or_else(|poisoned| poisoned.into_inner())
             .clone();
         if let Some(dispatch) = agent_dispatch {
-            if let Some(entry) = dispatch
-                .dispatch_agent_tool(tool_call, session, tag)
-                .await
-            {
+            if let Some(entry) = dispatch.dispatch_agent_tool(tool_call, session, tag).await {
                 return entry;
             }
         }
@@ -798,7 +797,12 @@ fn inject_tool_call_context(
             .id
             .as_deref()
             .filter(|value| !value.trim().is_empty())
-            .or_else(|| original.id.as_deref().filter(|value| !value.trim().is_empty()));
+            .or_else(|| {
+                original
+                    .id
+                    .as_deref()
+                    .filter(|value| !value.trim().is_empty())
+            });
         if let Some(call_id) = call_id {
             args.insert(
                 "_ojw_host_tool_call_id".to_string(),
@@ -1035,14 +1039,14 @@ fn rebuild_tool_message_after_rails(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::agent_base::rail::AgentRef;
     use crate::common::exception::BaseError;
     use crate::common::schema::BaseCard;
+    use crate::runner::Runner;
+    use crate::session::agent_session::{AgentCard as SessionAgentCard, AgentSessionApi};
     use crate::tools::function::LocalFunction;
     use crate::tools::mcp::task::McpTaskClient;
     use crate::tools::mcp::{McpClient, McpTool, McpToolCard, McpToolResult};
-    use crate::runner::Runner;
-    use crate::session::agent_session::{AgentCard as SessionAgentCard, AgentSessionApi};
-    use crate::agent_base::rail::AgentRef;
     use async_trait::async_trait;
     use serde_json::json;
 
@@ -1527,10 +1531,10 @@ mod tests {
 
     // --- assemble_tool_kwargs controller/session wiring (mcp.task direct) ----
 
+    use crate::agent_base::react_config::ReActConfig;
     use crate::duplexagent::duplex_react_agent::DuplexReActAgent;
     use crate::duplexagent::react::ReactRuntimeConfig;
     use crate::session::agent_session::TaskScopedAgentSessionApi;
-    use crate::agent_base::react_config::ReActConfig;
 
     fn sink_test_card() -> AgentCard {
         AgentCard::new("react-ctrl-1", "DuplexReActAgent", "test host")
@@ -1644,10 +1648,11 @@ mod tests {
                     .lock()
                     .unwrap_or_else(|poisoned| poisoned.into_inner())
                     .push(tool_call.name.clone());
-                Some(ToolExecutionEntry {
-                    result: json!({"output": "p2p-ok"}),
-                    tool_message: None,
-                })
+                Some(ToolExecutionEntry::ok(
+                    json!({"output": "p2p-ok"}),
+                    None,
+                    true,
+                ))
             } else {
                 None
             }

@@ -37,6 +37,13 @@ use futures::Stream;
 use serde_json::{json, Value};
 use tokio_util::sync::CancellationToken;
 
+use crate::agent_base::ability::{AbilityManager, BaseAbilityManager, ToolExecutionEntry};
+use crate::agent_base::agent_callback_manager::AgentCallbackManager;
+use crate::agent_base::agent_card::AgentCard;
+use crate::agent_base::base_agent::BaseAgent;
+use crate::agent_base::prompt_builder::SystemPromptBuilder;
+use crate::agent_base::rail::{AgentCallbackContext, AgentCallbackEvent, AgentRail};
+use crate::agent_base::react_config::ReActConfig;
 use crate::common::exception::{build_error, BaseError, StatusCode};
 use crate::controller::schema::controller_output::ControllerOutput;
 use crate::controller::schema::controller_output_converter::ControllerOutputConverter;
@@ -64,13 +71,6 @@ use crate::runner::duplex_turns::{
 use crate::session::session::Session;
 use crate::session::stream::OutputSchema;
 use crate::session::SessionApi;
-use crate::agent_base::ability::{AbilityManager, BaseAbilityManager, ToolExecutionEntry};
-use crate::agent_base::agent_callback_manager::AgentCallbackManager;
-use crate::agent_base::agent_card::AgentCard;
-use crate::agent_base::base_agent::BaseAgent;
-use crate::agent_base::prompt_builder::SystemPromptBuilder;
-use crate::agent_base::rail::{AgentCallbackContext, AgentCallbackEvent, AgentRail};
-use crate::agent_base::react_config::ReActConfig;
 
 mod progress;
 
@@ -634,10 +634,13 @@ impl DuplexAgentToolDispatch for P2PDuplexDispatch {
             Err(error) => {
                 let message = error.inner().message().to_string();
                 let call_id = tool_call.id.as_deref().unwrap_or("");
-                ToolExecutionEntry {
-                    result: json!({"error": message}),
-                    tool_message: Some(ToolMessage::new(call_id, &message)),
-                }
+                let err = crate::common::exception::build_error(error.inner().status(), &message);
+                ToolExecutionEntry::failed(
+                    json!({"error": message}),
+                    Some(ToolMessage::new(call_id, &message)),
+                    Arc::new(err),
+                    false,
+                )
             }
         };
         // The worker parked its real T for the placeholder scan. When the

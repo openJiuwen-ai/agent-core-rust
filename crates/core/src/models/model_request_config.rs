@@ -37,7 +37,7 @@ impl std::fmt::Display for ProviderType {
 }
 
 /// Configuration for connecting to an LLM provider.
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct ModelClientConfig {
     pub client_id: String,
     pub client_provider: String,
@@ -60,6 +60,15 @@ pub struct ModelClientConfig {
     /// names distinct.
     #[serde(default)]
     pub headers: Option<serde_json::Value>,
+    /// 是否复用进程级 LLM HTTP 连接池。默认关闭，指定自定义证书时始终使用独立连接池。
+    #[serde(default)]
+    pub use_shared_llm_http_client: bool,
+    /// 流式请求等待首个数据片的超时时间（秒）。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub stream_first_chunk_timeout: Option<f64>,
+    /// 流式请求片间最大空闲等待时间（秒）。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub stream_idle_timeout: Option<f64>,
     /// Extra connection-level config keys flattened from java
     /// `ModelClientConfig.extraFields` (`@JsonAnyGetter`/`@JsonAnySetter`).
     /// Captures every JSON key not claimed by a named field above (`headers`
@@ -90,6 +99,9 @@ impl ModelClientConfig {
             verify_ssl: false,
             ssl_cert: None,
             headers: None,
+            use_shared_llm_http_client: false,
+            stream_first_chunk_timeout: None,
+            stream_idle_timeout: None,
             extra_fields: None,
         }
     }
@@ -101,6 +113,24 @@ impl ModelClientConfig {
 
     pub fn with_headers(mut self, headers: serde_json::Value) -> Self {
         self.headers = Some(headers);
+        self
+    }
+
+    /// 配置是否复用进程级共享 LLM HTTP 客户端连接池。
+    pub fn with_use_shared_llm_http_client(mut self, use_shared: bool) -> Self {
+        self.use_shared_llm_http_client = use_shared;
+        self
+    }
+
+    /// 配置流式首片等待超时（秒）。
+    pub fn with_stream_first_chunk_timeout(mut self, seconds: Option<f64>) -> Self {
+        self.stream_first_chunk_timeout = seconds;
+        self
+    }
+
+    /// 配置流式片间空闲超时（秒）。
+    pub fn with_stream_idle_timeout(mut self, seconds: Option<f64>) -> Self {
+        self.stream_idle_timeout = seconds;
         self
     }
 
@@ -143,7 +173,7 @@ impl ModelClientConfig {
 /// and `OpenAIModelClient::build_request_body_with_config` forwards them to
 /// the provider - otherwise they deserialize into nothing (serde drops
 /// unknown keys silently, no `deny_unknown_fields`).
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct ModelRequestConfig {
     #[serde(default, alias = "model")]
     pub model_name: String,

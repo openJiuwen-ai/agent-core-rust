@@ -23,6 +23,11 @@ pub struct ToolCard {
     /// [`DEFAULT_TOOL_TIMEOUT`]; `Some(0)` explicitly disables the timeout.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub timeout_ms: Option<u64>,
+    /// 是否允许与其他并行安全工具在同一批内并发执行。
+    /// `None` 时回退检查 `properties["parallel_safe"]`，缺省视为 `true`。
+    /// 设为 `Some(false)` 的工具在并行模式下作为独占屏障串行执行。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub parallel_safe: Option<bool>,
 }
 
 impl ToolCard {
@@ -32,6 +37,7 @@ impl ToolCard {
             input_params: serde_json::Value::Object(serde_json::Map::new()),
             properties: serde_json::Value::Object(serde_json::Map::new()),
             timeout_ms: None,
+            parallel_safe: None,
         }
     }
 
@@ -44,6 +50,31 @@ impl ToolCard {
     pub fn with_timeout_ms(mut self, timeout_ms: u64) -> Self {
         self.timeout_ms = Some(timeout_ms);
         self
+    }
+
+    /// Set whether this tool is safe to execute in parallel with other tools.
+    pub fn with_parallel_safe(mut self, parallel_safe: bool) -> Self {
+        self.parallel_safe = Some(parallel_safe);
+        self
+    }
+
+    /// Return whether this tool can run concurrently with other parallel-safe tools.
+    pub fn is_parallel_safe(&self) -> bool {
+        if let Some(flag) = self.parallel_safe {
+            return flag;
+        }
+        self.properties
+            .get("parallel_safe")
+            .and_then(|v| v.as_bool())
+            .unwrap_or(true)
+    }
+
+    /// Optional shared-resource identifier for serializing calls to the same resource.
+    pub fn resource_key(&self) -> Option<&str> {
+        self.properties
+            .get("resource_key")
+            .and_then(|v| v.as_str())
+            .filter(|s| !s.trim().is_empty())
     }
 
     pub fn id(&self) -> &str {

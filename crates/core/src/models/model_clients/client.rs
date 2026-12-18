@@ -24,6 +24,215 @@ use crate::models::message::{AssistantMessage, BaseMessage};
 use crate::models::model_request_config::{ModelClientConfig, ModelRequestConfig};
 use crate::tools::tool_info::ToolInfo;
 
+#[cfg(any(
+    feature = "models-openai",
+    feature = "models-inference-affinity",
+    feature = "models-custom"
+))]
+fn stream_chunk_timeout_error(is_first_chunk: bool, limit: std::time::Duration) -> BaseError {
+    let phase = if is_first_chunk {
+        "first chunk"
+    } else {
+        "idle chunk"
+    };
+    let msg = format!(
+        "LLM stream {} timed out after {:.3}s",
+        phase,
+        limit.as_secs_f64()
+    );
+    let params = HashMap::from([
+        ("retriable".to_string(), serde_json::json!(true)),
+        ("transport".to_string(), serde_json::json!(true)),
+        ("transport_kind".to_string(), serde_json::json!("timeout")),
+    ]);
+    let details = serde_json::json!({
+        "transport_kind": "timeout",
+        "phase": if is_first_chunk { "first_chunk" } else { "idle" },
+        "timeout_secs": limit.as_secs_f64(),
+    });
+    crate::common::exception::build_error_full(
+        StatusCode::ModelCallFailed,
+        msg,
+        params,
+        Some(details),
+    )
+}
+
+/// 对解析后的模型片段计时，覆盖连接和响应头等待，SSE 注释、半包不会重置计时。
+#[cfg(any(
+    feature = "models-openai",
+    feature = "models-inference-affinity",
+    feature = "models-custom"
+))]
+pub(super) fn with_stream_timeouts(
+    stream: impl Stream<Item = Result<AssistantMessageChunk, BaseError>> + Send + 'static,
+    config: &ModelClientConfig,
+) -> Pin<Box<dyn Stream<Item = Result<AssistantMessageChunk, BaseError>> + Send>> {
+    use futures::StreamExt;
+    use std::time::Duration;
+
+    let duration = |seconds: f64| {
+        Duration::try_from_secs_f64(seconds)
+            .ok()
+            .filter(|d| !d.is_zero())
+    };
+    let first = config.stream_first_chunk_timeout.and_then(duration);
+    let idle = config.stream_idle_timeout.and_then(duration);
+    if first.is_none() && idle.is_none() {
+        return Box::pin(stream);
+    }
+    Box::pin(async_stream::stream! {
+        // 在交付超时错误前丢弃底层流，保证回调式客户端立即收到取消通知。
+        let timeout = {
+            futures::pin_mut!(stream);
+            let mut awaiting_first = true;
+            loop {
+                let limit = if awaiting_first { first } else { idle };
+                let item = match limit {
+                    Some(limit) => match tokio::time::timeout(limit, stream.next()).await {
+                        Ok(item) => item,
+                        Err(_) => break stream_chunk_timeout_error(awaiting_first, limit),
+                    },
+                    None => stream.next().await,
+                };
+                let Some(item) = item else { return };
+                awaiting_first = false;
+                yield item;
+            }
+        };
+        yield Err(timeout);
+    })
+}
+
+#[cfg(feature = "net-http")]
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+struct ClientPoolKey {
+    is_https: bool,
+    verify_ssl: bool,
+    timeout_ms: u64,
+    no_proxy: bool,
+}
+
+/// 共享 LLM HTTP 连接池最大条目上限，避免调用方传入动态超时导致进程内缓存无限增长。
+#[cfg(feature = "net-http")]
+const MAX_SHARED_LLM_HTTP_CLIENTS: usize = 64;
+
+#[cfg(feature = "net-http")]
+type ClientPool = Mutex<HashMap<ClientPoolKey, reqwest::Client>>;
+
+#[cfg(feature = "net-http")]
+fn api_base_is_https(api_base: &str) -> bool {
+    api_base
+        .trim()
+        .split("://")
+        .next()
+        .map(|s| s.eq_ignore_ascii_case("https"))
+        .unwrap_or(false)
+}
+
+#[cfg(feature = "net-http")]
+fn api_base_is_loopback(api_base: &str) -> bool {
+    let Ok(url) = url::Url::parse(api_base) else {
+        return false;
+    };
+    match url.host() {
+        Some(url::Host::Domain(host)) => host.eq_ignore_ascii_case("localhost"),
+        Some(url::Host::Ipv4(ip)) => ip.is_loopback(),
+        Some(url::Host::Ipv6(ip)) => ip.is_loopback(),
+        None => false,
+    }
+}
+
+/// 构造或从进程级连接池复用 `reqwest::Client`。
+///
+/// 显式启用共享且未指定自定义证书时，按
+/// `(is_https, verify_ssl, timeout_ms, no_proxy)` 复用共享 `reqwest::Client`
+/// （最多缓存 [`MAX_SHARED_LLM_HTTP_CLIENTS`] 组，超限直接返回独立实例避免泄漏）；
+/// 设为 `false` 时返回独立连接池实例（随客户端 drop 释放）。
+#[cfg(feature = "net-http")]
+pub(crate) fn build_or_get_llm_http_client(
+    config: &ModelClientConfig,
+    timeout_secs: f64,
+    client_name: &str,
+) -> Result<reqwest::Client, BaseError> {
+    static POOL: OnceLock<ClientPool> = OnceLock::new();
+    build_http_client(
+        config,
+        timeout_secs,
+        client_name,
+        POOL.get_or_init(ClientPool::default),
+    )
+}
+
+#[cfg(feature = "net-http")]
+fn build_http_client(
+    config: &ModelClientConfig,
+    timeout_secs: f64,
+    client_name: &str,
+    pool: &ClientPool,
+) -> Result<reqwest::Client, BaseError> {
+    use std::time::Duration;
+
+    let clamped_secs = if timeout_secs.is_finite() && timeout_secs > 0.0 {
+        timeout_secs
+    } else {
+        60.0
+    };
+    let timeout_ms = (clamped_secs * 1000.0).round() as u64;
+    let is_https = api_base_is_https(&config.api_base);
+    let no_proxy = api_base_is_loopback(&config.api_base);
+    // 证书内容和 SAFE_CERT_DIR 可能变化，每次创建客户端都需要重新校验并加载。
+    let shared = config.use_shared_llm_http_client && config.ssl_cert.is_none();
+    let key = ClientPoolKey {
+        is_https,
+        verify_ssl: config.verify_ssl,
+        timeout_ms,
+        no_proxy,
+    };
+
+    if shared {
+        let guard = pool.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+        if let Some(existing) = guard.get(&key) {
+            return Ok(existing.clone());
+        }
+    }
+
+    let mut builder = reqwest::Client::builder()
+        .timeout(Duration::from_millis(timeout_ms))
+        .pool_idle_timeout(Duration::from_secs(50))
+        .pool_max_idle_per_host(20)
+        .tcp_keepalive(Duration::from_secs(15));
+    if no_proxy {
+        builder = builder.no_proxy();
+    }
+    let builder = crate::common::security::configure_http_client_ssl(
+        builder,
+        &config.api_base,
+        config.verify_ssl,
+        config.ssl_cert.as_deref(),
+    );
+    let client = builder.build().map_err(|e| {
+        crate::common::exception::build_error_with_cause(
+            StatusCode::ModelServiceConfigError,
+            format!("Failed to create HTTP client for {}: {}", client_name, e),
+            e,
+        )
+    })?;
+
+    if shared {
+        let mut guard = pool.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+        if let Some(existing) = guard.get(&key) {
+            return Ok(existing.clone());
+        }
+        if guard.len() < MAX_SHARED_LLM_HTTP_CLIENTS {
+            guard.insert(key, client.clone());
+        }
+        return Ok(client);
+    }
+
+    Ok(client)
+}
+
 // Tests only — production request paths emit the wire tag from the aware layer
 // (see `model_call_id_aware_openai_compatible_model_client`).
 #[cfg(test)]
@@ -625,5 +834,53 @@ mod tests {
         let cc = ModelClientConfig::new("CustomProvider", "key", "https://x/v1");
         let mc = ModelRequestConfig::new("m");
         assert!(create_model_client(&cc, &mc).is_err()); // dummy errors
+    }
+
+    #[test]
+    #[cfg(feature = "net-http")]
+    fn only_loopback_hosts_bypass_the_proxy() {
+        assert!(api_base_is_loopback("http://localhost:8080"));
+        assert!(api_base_is_loopback("http://127.0.0.2"));
+        assert!(api_base_is_loopback("http://[::1]:8080"));
+        assert!(!api_base_is_loopback("http://127.example.org"));
+    }
+
+    #[test]
+    #[cfg(feature = "net-http")]
+    fn shared_llm_http_client_pool_separates_http_and_https_and_caps_size() {
+        // 填满测试专用池，避免其他并发测试改变计数或丢失连接复用。
+        let pool = ClientPool::default();
+        let pool_size = || pool.lock().unwrap().len();
+        let http = ModelClientConfig::new("OpenAI", "k", "http://example.invalid/v1")
+            .with_use_shared_llm_http_client(true);
+        let https = ModelClientConfig::new("OpenAI", "k", "https://example.invalid/v1")
+            .with_use_shared_llm_http_client(true);
+        build_http_client(&http, 60.0, "test", &pool).unwrap();
+        build_http_client(&https, 60.0, "test", &pool).unwrap();
+        assert_eq!(pool_size(), 2);
+        build_http_client(&https, 60.0, "test", &pool).unwrap();
+        let private = http.with_use_shared_llm_http_client(false);
+        build_http_client(&private, 90.0, "test", &pool).unwrap();
+        assert_eq!(pool_size(), 2);
+
+        for i in 0..(MAX_SHARED_LLM_HTTP_CLIENTS + 10) {
+            build_http_client(&https, 100.0 + i as f64, "test", &pool).unwrap();
+        }
+        assert_eq!(pool_size(), MAX_SHARED_LLM_HTTP_CLIENTS);
+    }
+
+    #[test]
+    #[cfg(feature = "net-http")]
+    fn default_and_custom_certificate_clients_do_not_enter_the_shared_pool() {
+        let pool = ClientPool::default();
+        let mut config =
+            ModelClientConfig::new("OpenAI", "k", "https://example.invalid").with_verify_ssl(true);
+        build_http_client(&config, 60.0, "test", &pool).unwrap();
+        assert!(pool.lock().unwrap().is_empty());
+
+        config.use_shared_llm_http_client = true;
+        config.ssl_cert = Some("test-cert.pem".into());
+        build_http_client(&config, 60.0, "test", &pool).unwrap();
+        assert!(pool.lock().unwrap().is_empty());
     }
 }

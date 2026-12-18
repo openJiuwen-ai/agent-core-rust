@@ -51,26 +51,11 @@ impl InferenceAffinityModelClient {
         model_client_config: ModelClientConfig,
     ) -> Result<Self, BaseError> {
         Self::validate_config(&model_client_config)?;
-        let builder = reqwest::Client::builder().timeout(std::time::Duration::from_secs(
-            model_client_config.timeout.max(1.0) as u64,
-        ));
-        let builder = configure_http_client_ssl(
-            builder,
-            &model_client_config.api_base,
-            model_client_config.verify_ssl,
-            model_client_config.ssl_cert.as_deref(),
-        );
-        let http_client = builder.build().map_err(|e| {
-            build_error_with_cause(
-                StatusCode::ModelServiceConfigError,
-                format!(
-                    "Failed to create HTTP client for {}: {}",
-                    Self::CLIENT_NAME,
-                    e
-                ),
-                e,
-            )
-        })?;
+        let http_client = super::client::build_or_get_llm_http_client(
+            &model_client_config,
+            model_client_config.timeout.max(1.0),
+            Self::CLIENT_NAME,
+        )?;
         Ok(Self {
             model_config,
             model_client_config,
@@ -763,7 +748,7 @@ impl BaseModelClient for InferenceAffinityModelClient {
             }
         };
 
-        Box::pin(stream)
+        super::client::with_stream_timeouts(stream, &self.model_client_config)
     }
 
     /// vLLM does not support image / speech / video generation — mirror the

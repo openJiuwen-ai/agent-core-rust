@@ -19,7 +19,6 @@ use std::time::Duration;
 use crate::common::exception::{
     build_error, build_error_with_cause, build_error_with_params, BaseError, StatusCode,
 };
-use crate::common::security::configure_http_client_ssl;
 use crate::models::chunk::AssistantMessageChunk;
 use crate::models::message::{AssistantMessage, BaseMessage};
 use crate::models::model_request_config::{ModelClientConfig, ModelRequestConfig};
@@ -27,7 +26,8 @@ use crate::models::tool_call::ToolCall;
 use crate::tools::tool_info::ToolInfo;
 
 use super::client::{
-    convert_messages_to_dict, merge_request_config, BaseModelClient, ModelClientFactory,
+    build_or_get_llm_http_client, convert_messages_to_dict, merge_request_config, BaseModelClient,
+    ModelClientFactory,
 };
 
 /// OpenAI-compatible API client.
@@ -49,49 +49,11 @@ impl OpenAIModelClient {
         model_client_config: ModelClientConfig,
     ) -> Result<Self, BaseError> {
         Self::validate_config(&model_client_config)?;
-        // SSL/TLS config mirrors java `BaseModelClient.buildHttpClient` ->
-        // `SslUtils.configureHttpClientSsl(builder, apiBase, verifySsl, sslCert)`:
-        // strict (default CAs + optional pinned cert via SAFE_CERT_DIR) when
-        // verify_ssl, danger_accept_invalid_certs when not. Reuses the common
-        // SslUtils so cert-path validation + rustls TLS 1.2+ floor stay uniform
-        // across HTTP clients (previously this was a reqwest-only
-        // danger_accept_invalid_certs shortcut that skipped `ssl_cert`).
-        let mut builder = reqwest::Client::builder()
-            .timeout(std::time::Duration::from_secs(
-                model_client_config.timeout as u64,
-            ))
-            // C5 (W5 v1-R1-05): pool keepalive tuning aligned with the py client
-            // (openai_model_client.py:1171-1174). reqwest's 90s default idle
-            // timeout outlives the ~60s idle cutoff of common gateways/LBs, so
-            // a thinking pause of 1-2 minutes used to hand back server-closed
-            // "dead" connections (connection reset). Drop idle connections at
-            // 50s — under the cutoff — and probe liveness with a 15s TCP
-            // keepalive; keep up to 20 idle connections per host.
-            .pool_idle_timeout(std::time::Duration::from_secs(50))
-            .pool_max_idle_per_host(20)
-            .tcp_keepalive(std::time::Duration::from_secs(15));
-        // A machine-wide proxy returns 502 for 127.0.0.1 instead of a local
-        // connection error. Loopback stays direct.
-        if api_base_is_loopback(&model_client_config.api_base) {
-            builder = builder.no_proxy();
-        }
-        let builder = configure_http_client_ssl(
-            builder,
-            &model_client_config.api_base,
-            model_client_config.verify_ssl,
-            model_client_config.ssl_cert.as_deref(),
-        );
-        let http_client = builder.build().map_err(|e| {
-            build_error_with_cause(
-                StatusCode::ModelServiceConfigError,
-                format!(
-                    "Failed to create HTTP client for {}: {}",
-                    Self::CLIENT_NAME,
-                    e
-                ),
-                e,
-            )
-        })?;
+        let http_client = build_or_get_llm_http_client(
+            &model_client_config,
+            model_client_config.timeout,
+            Self::CLIENT_NAME,
+        )?;
 
         Ok(Self {
             model_config,
@@ -498,14 +460,10 @@ fn parse_retry_after_header(headers: &reqwest::header::HeaderMap) -> Option<u64>
     if let Ok(secs) = raw.parse::<u64>() {
         return Some(secs);
     }
-    chrono::DateTime::parse_from_rfc2822(raw)
-        .ok()
-        .map(|at| {
-            let now = chrono::Utc::now();
-            at.timestamp()
-                .saturating_sub(now.timestamp())
-                .max(0) as u64
-        })
+    chrono::DateTime::parse_from_rfc2822(raw).ok().map(|at| {
+        let now = chrono::Utc::now();
+        at.timestamp().saturating_sub(now.timestamp()).max(0) as u64
+    })
 }
 
 fn with_retry_after_param(error: BaseError, secs: u64) -> BaseError {
@@ -555,8 +513,7 @@ async fn request_with_retry<T>(
     runtime_diagnostics: bool,
     streaming: bool,
     operation: &'static str,
-    finish: impl Fn(reqwest::Response)
-        -> futures::future::BoxFuture<'static, Result<T, BaseError>>,
+    finish: impl Fn(reqwest::Response) -> futures::future::BoxFuture<'static, Result<T, BaseError>>,
 ) -> Result<T, BaseError> {
     let mut attempt: u32 = 0;
     let mut rate_limit_fallbacks: u32 = 0;
@@ -578,13 +535,27 @@ async fn request_with_retry<T>(
             )
         })?;
         http_sequence += 1;
-        let mut observation = crate::models::http_observation::Attempt::begin(http_sequence, streaming, body)?;
+        let mut observation =
+            crate::models::http_observation::Attempt::begin(http_sequence, streaming, body)?;
         match request.send().await {
             Ok(response) if response.status().is_success() => {
                 let status = Some(response.status().as_u16());
                 let error = match finish(response).await {
-                    Ok(value) => { observation.end(if streaming { "headers_received" } else { "completed" }, status)?; return Ok(value); },
-                    Err(error) => { observation.end("response_invalid", status)?; error },
+                    Ok(value) => {
+                        observation.end(
+                            if streaming {
+                                "headers_received"
+                            } else {
+                                "completed"
+                            },
+                            status,
+                        )?;
+                        return Ok(value);
+                    }
+                    Err(error) => {
+                        observation.end("response_invalid", status)?;
+                        error
+                    }
                 };
                 if error_is_retriable(&error) && attempt < max_retries {
                     attempt += 1;
@@ -616,8 +587,8 @@ async fn request_with_retry<T>(
                     }
                     if attempt < max_retries {
                         attempt += 1;
-                        let wait_ms = transport_backoff_ms(attempt)
-                            .max(secs.saturating_add(1) * 1000);
+                        let wait_ms =
+                            transport_backoff_ms(attempt).max(secs.saturating_add(1) * 1000);
                         tokio::time::sleep(Duration::from_millis(wait_ms)).await;
                         continue;
                     }
@@ -738,16 +709,6 @@ async fn provider_response_error(mut response: reqwest::Response) -> BaseError {
     let body = serde_json::from_slice(&bytes).unwrap_or(serde_json::Value::Null);
     classify_provider_http_error(status, &body)
 }
-fn api_base_is_loopback(api_base: &str) -> bool {
-    let Ok(url) = url::Url::parse(api_base) else {
-        return false;
-    };
-    match url.host_str() {
-        Some("localhost") | Some("::1") => true,
-        Some(host) => host == "127.0.0.1" || host.starts_with("127."),
-        None => false,
-    }
-}
 
 /// T0020／A′-1：传输层失败**默认可重试**。
 ///
@@ -784,7 +745,9 @@ fn format_error_chain(error: &dyn std::error::Error) -> String {
 
 /// [`provider_transport_error`] 的参数面，抽成纯函数以便单测（`reqwest::Error`
 /// 没法直接构造）。
-fn transport_error_params(is_builder: bool) -> std::collections::HashMap<String, serde_json::Value> {
+fn transport_error_params(
+    is_builder: bool,
+) -> std::collections::HashMap<String, serde_json::Value> {
     std::collections::HashMap::from([
         ("retriable".into(), serde_json::json!(!is_builder)),
         ("transport".into(), serde_json::json!(true)),
@@ -973,7 +936,6 @@ impl BaseModelClient for OpenAIModelClient {
             use futures::StreamExt;
 
             let mut byte_stream = Box::pin(byte_stream);
-
             while let Some(chunk_result) = byte_stream.next().await {
                 let bytes = match chunk_result {
                     Ok(b) => b,
@@ -982,7 +944,6 @@ impl BaseModelClient for OpenAIModelClient {
                         return;
                     }
                 };
-
                 buffer.push_str(&String::from_utf8_lossy(&bytes));
 
                 while let Some(pos) = buffer.find('\n') {
@@ -1079,7 +1040,7 @@ impl BaseModelClient for OpenAIModelClient {
             }
         };
 
-        Box::pin(stream)
+        super::client::with_stream_timeouts(stream, &self.model_client_config)
     }
 }
 
@@ -1391,7 +1352,10 @@ mod coding_provider_errors {
             !transport_retry_allowed(2, 10, 2),
             "第 3 次重试必须被独立预算挡住，即使 max_retries 还有余额"
         );
-        assert!(!transport_retry_allowed(0, 0, 0), "全局预算更小时以全局为准");
+        assert!(
+            !transport_retry_allowed(0, 0, 0),
+            "全局预算更小时以全局为准"
+        );
     }
 
     #[test]
@@ -1495,7 +1459,10 @@ mod coding_provider_errors {
     #[test]
     fn retry_after_header_parses_seconds_and_http_date() {
         let mut headers = reqwest::header::HeaderMap::new();
-        headers.insert("Retry-After", reqwest::header::HeaderValue::from_static("37"));
+        headers.insert(
+            "Retry-After",
+            reqwest::header::HeaderValue::from_static("37"),
+        );
         assert_eq!(parse_retry_after_header(&headers), Some(37));
 
         let mut headers = reqwest::header::HeaderMap::new();
@@ -1512,7 +1479,10 @@ mod coding_provider_errors {
             reqwest::header::HeaderValue::from_static("not-a-date"),
         );
         assert_eq!(parse_retry_after_header(&headers), None);
-        assert_eq!(parse_retry_after_header(&reqwest::header::HeaderMap::new()), None);
+        assert_eq!(
+            parse_retry_after_header(&reqwest::header::HeaderMap::new()),
+            None
+        );
     }
 
     /// C6-B (W5 v2-R1-05): headerless 429 fallback walks 30/60/120s (held) with

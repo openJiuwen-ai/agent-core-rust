@@ -46,6 +46,30 @@ fn install_rail<T: AgentRail + 'static>(_rail: T) {}
 
 字段支持 serde 默认值，部分 JSON 配置可以反序列化。旧名 `ReActAgentConfig` 保留为带 `#[deprecated]` 的类型别名，JSON 字段名不因 Rust 类型改名而改变。新代码使用 `ReActConfig`；Java/JNI 的 `ReActAgentConfig` 类名以 Java 绑定为准。
 
+`ReActAgent::configure` 会比较 `model_client_config` 和 `model_config_obj`。任一配置变化时，Core 在下一次调用时重建自动创建的模型。仅更新提示词或迭代上限会保留模型。显式调用 `set_llm(Some(model))` 注入的模型只在顶层 `model_provider`、`api_key` 或 `api_base` 变化时自动清除。调用 `set_llm(None)` 可恢复按配置创建模型。
+
+`parallel_tool_calls` 默认为 `false`。调用 `configure_parallel_tool_calls(true)` 后，ReAct 会按[工具卡](../tools/tool.md)的并行限制分组。组内工具各自持有 `extra` 快照，完成后按模型给出的顺序合并顶层写入、删除和工具消息。`BaseAbilityManager::allow_global_tools(false)` 关闭进程级工具查找。`inject_host_tool_call_id(false)` 关闭内部调用 ID 参数注入。
+
+`ToolExecutionEntry::ok`、`skipped` 和 `failed` 分别表示执行成功、跳过和失败。旧的结构体字面量需补齐 `execution_error` 和 `dispatched`。含 `error` 字段的业务返回值不会触发 `OnToolException`。单次和批量执行都直接将字符串结果作为工具消息正文。远端派发后无法确认执行结果时，`dispatched=true` 且阶段为 `dispatch_unknown`，不能据此判定远端已完成动作。
+
+`OnToolException` 改写的 `tool_msg` 和元数据会传给 `AfterToolCall` 及下一轮模型。工具调用 ID 由原调用确定。只有异常回调显式调用 `request_retry` 且请求未被其他回调消费时，ReAct 才重新执行该工具，最多重试 100 次。每次尝试都会调用 `BeforeToolCall`，最终仅收尾一次。拒绝、取消、强制结束、派发结果未知和工具完成后的转换或通知失败均禁止重试。仅结果转换失败时，跳过异常回调，执行收尾并向调用方返回错误。对有副作用的工具，宿主应先确认可以安全重放。
+
+`tool_result` 帧的 `payload.tool_result` 是 JSON 字符串。工具正常返回时保留原始业务数据，包括表示业务失败的对象。执行抛出异常时，最终失败帧在 `AfterToolCall` 完成后生成，`error` 字段使用最终的 `tool_msg.content`。回调移除已有异常消息时，调用报错，避免回退到原始异常。需要重试时，中间失败帧只含固定错误说明。参数和正常业务数据不受异常消息脱敏保护。
+
+`react_loop_invoke_shared_session` 和 `react_loop_stream_shared_session` 借用 `&Session`。Rail 可通过 `ctx.invocation.get::<tokio::sync::Mutex<ModelContext>>(SHARED_MODEL_CONTEXT_KEY)` 获取当前上下文，常量由 `agents::rail` 导出。`BeforeModelCall` 的消息修改对当轮请求生效，调用其他回调前须释放锁。另见 [Python ReActAgent](../../py/single_agent.README.md)。
+
+同时修改模型输入和共享上下文时，同一新增消息按出现次数合并。窗口已裁掉的历史消息不会因临时插入的提示词重新进入当轮请求。未提供显式业务会话 ID 时，`InvokeInputs.conversation_id` 为空。需要持久化标识的回调应从 Session 读取。
+
+## 会话上下文和取消
+
+`ReActAgent::session_context_mut(&mut self, session_id)` 按存储 ID 借用本 Agent 已加载的上下文。不存在时返回 `None`。编辑后调用 `save_session_context(&session).await`，持久化错误以 `BaseError` 返回。`clear_session_context(session_id)` 只移除本地副本。回调和系统提示词使用显式业务会话标识，工具改写后按最终目标检查独占与资源约束。独立资源允许先行，已启动的调用不会被抢占。改写到同一资源时需等待占用者退出。
+
+宿主可在分发前获取 `InvocationContext::cancellation_token()`。调用令牌的 `cancel()` 会中断等待中的模型或工具调用，并执行调用级收尾。取消后最多等待 1 秒让 `AfterInvoke` 完成。若在该回调中取消，Core 跳过 `InvokeCompleted`。正常收尾不受此时限约束。宿主应等待执行返回，自行管理已派发到外部的操作。
+
+模型主动取消时，Core 跳过 `OnModelException`、重试和兜底回复。工具组收到取消或 `request_force_finish` 后停止派发排队项。注册未参与本轮调用的独占工具不会阻塞其他独立工具。
+
+流式调用在 `AfterInvoke` 确定结果且 `InvokeCompleted` 成功后发送最终帧。停止结果使用 `answer` 帧和 `payload.result_type="stopped"`。模型或工具回调请求停止时，Core 保存已接纳的上下文，工具组只保留能与结果配对的调用。异常中断时，Core 按当前上下文的轮次边界丢弃不完整的工具组。重复的用户消息不会重置该边界。
+
 ## ReactTaskExecutor
 
 需要同时启用 `react_agent` 和 `controller`。独立使用 ReActAgent 时无需此适配器；仅启用 `react_agent` 不会编译它，也不会启用 Controller 运行时。需要该适配器的消费方应在现有 `react_agent` 配置中显式增加 `controller`；默认 `full` 配置已包含两者。

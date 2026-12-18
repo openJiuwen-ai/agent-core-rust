@@ -5,11 +5,9 @@
 //!   `create_*_session`, the thread-bound current session);
 //! - the checkpointer / storage handles (`openjiuwen.core.session.checkpointer`),
 //!   which wrap the `openjiuwen_core::store::checkpoint` traits. The
-//!   checkpointer hooks take a `CheckpointSession`; core's seam is deliberately
-//!   value-only (`store/checkpoint/mod.rs`), so Python passes a session
-//!   **view** — a session id, or `{"session_id": ..., "state": {...}, ...}` —
-//!   and the hook returns the resulting state map instead of mutating a live
-//!   session object.
+//!   checkpointer hooks take a `CheckpointSession`. They accept a live agent
+//!   session or a value-backed view, such as a session id or a dict with
+//!   `session_id` and `state`.
 
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex, OnceLock};
@@ -310,9 +308,22 @@ fn session_view(what: &str, obj: &Bound<'_, PyAny>) -> PyResult<FfiSession> {
     Ok(session)
 }
 
+/// 保留真实会话的状态分区及恢复时的原地写回。旧的字符串和字典仍使用值视图。
+fn checkpoint_session(obj: &Bound<'_, PyAny>) -> PyResult<Arc<dyn CheckpointSession>> {
+    if let Ok(session) = obj.extract::<PyRef<'_, PySession>>() {
+        return Ok(session.inner.clone());
+    }
+    if let Ok(inner) = obj.getattr("_inner") {
+        if let Ok(session) = inner.extract::<PyRef<'_, PySession>>() {
+            return Ok(session.inner.clone());
+        }
+    }
+    Ok(Arc::new(session_view("session", obj)?))
+}
+
 /// The state map a hook left on the session view, as a Python dict.
-fn session_state_out(py: Python<'_>, session: &FfiSession) -> PyResult<PyObject> {
-    value_to_py(py, &Value::Object(session.state_map_snapshot()))
+fn session_state_out(py: Python<'_>, session: &dyn CheckpointSession) -> PyResult<PyObject> {
+    value_to_py(py, &Value::Object(session.state_map()))
 }
 
 /// An optional Python value (`None` / omitted -> `None`).
@@ -388,12 +399,14 @@ impl PyCheckpointer {
         session: &Bound<'_, PyAny>,
         inputs: Option<&Bound<'_, PyAny>>,
     ) -> PyResult<PyObject> {
-        let session = session_view("session", session)?;
+        let session = checkpoint_session(session)?;
         let inputs = optional_value(py, "inputs", inputs)?;
-        self.inner
-            .pre_workflow_execute(&session, inputs.as_ref())
-            .map_err(err)?;
-        session_state_out(py, &session)
+        py.allow_threads(|| {
+            self.inner
+                .pre_workflow_execute(session.as_ref(), inputs.as_ref())
+        })
+        .map_err(err)?;
+        session_state_out(py, session.as_ref())
     }
 
     /// Save on interrupt / exception, clear on completion.
@@ -408,15 +421,17 @@ impl PyCheckpointer {
         result: Option<&Bound<'_, PyAny>>,
         exception: Option<&Bound<'_, PyAny>>,
     ) -> PyResult<()> {
-        let session = session_view("session", session)?;
+        let session = checkpoint_session(session)?;
         let result = optional_value(py, "result", result)?;
         let exception = match exception {
             Some(obj) => exception_of(obj)?,
             None => None,
         };
-        self.inner
-            .post_workflow_execute(&session, result.as_ref(), exception.as_ref())
-            .map_err(err)
+        py.allow_threads(|| {
+            self.inner
+                .post_workflow_execute(session.as_ref(), result.as_ref(), exception.as_ref())
+        })
+        .map_err(err)
     }
 
     /// Recover agent state before execution; returns the restored state map.
@@ -427,24 +442,59 @@ impl PyCheckpointer {
         session: &Bound<'_, PyAny>,
         inputs: Option<&Bound<'_, PyAny>>,
     ) -> PyResult<PyObject> {
-        let session = session_view("session", session)?;
+        let session = checkpoint_session(session)?;
         let inputs = optional_value(py, "inputs", inputs)?;
-        self.inner
-            .pre_agent_execute(&session, inputs.as_ref())
-            .map_err(err)?;
-        session_state_out(py, &session)
+        py.allow_threads(|| {
+            self.inner
+                .pre_agent_execute(session.as_ref(), inputs.as_ref())
+        })
+        .map_err(err)?;
+        session_state_out(py, session.as_ref())
     }
 
     /// Save the agent checkpoint on interrupt.
     fn interrupt_agent_execute(&self, session: &Bound<'_, PyAny>) -> PyResult<()> {
-        let session = session_view("session", session)?;
-        self.inner.interrupt_agent_execute(&session).map_err(err)
+        let inner = checkpoint_session(session)?;
+        session
+            .py()
+            .allow_threads(|| self.inner.interrupt_agent_execute(inner.as_ref()))
+            .map_err(err)
     }
 
     /// Save the agent checkpoint on completion.
     fn post_agent_execute(&self, session: &Bound<'_, PyAny>) -> PyResult<()> {
-        let session = session_view("session", session)?;
-        self.inner.post_agent_execute(&session).map_err(err)
+        let inner = checkpoint_session(session)?;
+        session
+            .py()
+            .allow_threads(|| self.inner.post_agent_execute(inner.as_ref()))
+            .map_err(err)
+    }
+
+    /// 恢复按团队 ID 保存的全局状态，返回恢复后的状态快照。
+    #[pyo3(signature = (session, inputs=None))]
+    fn pre_agent_team_execute(
+        &self,
+        py: Python<'_>,
+        session: &Bound<'_, PyAny>,
+        inputs: Option<&Bound<'_, PyAny>>,
+    ) -> PyResult<PyObject> {
+        let session = checkpoint_session(session)?;
+        let inputs = optional_value(py, "inputs", inputs)?;
+        py.allow_threads(|| {
+            self.inner
+                .pre_agent_team_execute(session.as_ref(), inputs.as_ref())
+        })
+        .map_err(err)?;
+        session_state_out(py, session.as_ref())
+    }
+
+    /// 保存当前团队的全局状态。
+    fn post_agent_team_execute(&self, session: &Bound<'_, PyAny>) -> PyResult<()> {
+        let inner = checkpoint_session(session)?;
+        session
+            .py()
+            .allow_threads(|| self.inner.post_agent_team_execute(inner.as_ref()))
+            .map_err(err)
     }
 
     /// Whether any checkpointed state exists for `session_id`.
@@ -463,6 +513,27 @@ impl PyCheckpointer {
         let checkpointer = self.inner.clone();
         let session_id = session_id.to_string();
         block(py, async move { checkpointer.release(&session_id).await }).map_err(err)
+    }
+
+    /// 异步检查任意通道是否含有指定会话的检查点。
+    fn session_exists_async(&self, py: Python<'_>, session_id: String) -> PyResult<PyObject> {
+        let checkpointer = self.inner.clone();
+        crate::bridge::into_coroutine(py, async move {
+            let exists = checkpointer
+                .session_exists(&session_id)
+                .await
+                .map_err(err)?;
+            Ok(Python::with_gil(|py| exists.into_py(py)))
+        })
+    }
+
+    /// 异步释放指定会话的所有检查点通道。
+    fn release_async(&self, py: Python<'_>, session_id: String) -> PyResult<PyObject> {
+        let checkpointer = self.inner.clone();
+        crate::bridge::into_coroutine(py, async move {
+            checkpointer.release(&session_id).await.map_err(err)?;
+            Ok(Python::with_gil(|py| py.None()))
+        })
     }
 
     /// The workflow-graph checkpoint store, when the backend has one.
@@ -897,6 +968,47 @@ fn session_output_schema(value: Value) -> PyResult<openjiuwen_core::session::Out
     ))
 }
 
+type StreamReceiver = tokio::sync::mpsc::Receiver<openjiuwen_core::session::OutputSchema>;
+pub(crate) type SessionReceiver = Arc<tokio::sync::Mutex<StreamReceiver>>;
+
+/// 在两次读取之间也持有接收器，避免其他迭代器或 Agent 消费半条消息流。
+#[pyclass]
+struct SessionStreamReader {
+    receiver: Arc<Mutex<Option<tokio::sync::OwnedMutexGuard<StreamReceiver>>>>,
+}
+
+#[pymethods]
+impl SessionStreamReader {
+    /// 收到结束标记后返回 None，不把内部控制帧暴露给 Python。
+    fn read(&self, py: Python<'_>) -> PyResult<PyObject> {
+        let receiver = Arc::clone(&self.receiver);
+        crate::bridge::into_coroutine(py, async move {
+            // 只在 poll 期间短暂加锁。取消时 Python 可以同步归还接收器，
+            // 无需等到 Tokio 调度被取消的任务并销毁其 future。
+            let frame = std::future::poll_fn(|cx| {
+                let mut guard = receiver.lock().unwrap_or_else(|e| e.into_inner());
+                match guard.as_mut() {
+                    Some(rx) => rx.poll_recv(cx),
+                    None => std::task::Poll::Ready(None),
+                }
+            })
+            .await;
+            Python::with_gil(|py| match frame {
+                Some(chunk) if chunk.type_ != "end_frame" => crate::util::to_py!(py, &chunk),
+                _ => Ok(py.None()),
+            })
+        })
+    }
+
+    /// 即使等待中的读取任务尚未销毁，也立即解除独占。
+    fn close(&self) {
+        self.receiver
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .take();
+    }
+}
+
 /// `openjiuwen.core.single_agent.Session` — the agent session carrier.
 ///
 /// Construction mirrors Python's `Session(session_id=None, envs=None,
@@ -906,7 +1018,8 @@ fn session_output_schema(value: Value) -> PyResult<openjiuwen_core::session::Out
 /// Python constructor take process-local objects and are not bound.
 #[pyclass(name = "Session")]
 pub struct PySession {
-    inner: Arc<openjiuwen_core::session::Session>,
+    pub(crate) receiver: SessionReceiver,
+    pub(crate) inner: Arc<openjiuwen_core::session::Session>,
 }
 
 #[pymethods]
@@ -925,7 +1038,7 @@ impl PySession {
             _ => None,
         };
         let agent_id = agent_id.or_else(|| card.as_ref().map(|card| card.id().to_string()));
-        let session = match agent_id {
+        let mut session = match agent_id {
             Some(id) => openjiuwen_core::session::Session::with_agent(session_id, &id),
             None => openjiuwen_core::session::Session::new(session_id),
         };
@@ -935,8 +1048,12 @@ impl PySession {
                 session.config().set_envs(&envs);
             }
         }
+        let rx = session
+            .take_stream_rx()
+            .ok_or_else(|| PyRuntimeError::new_err("session receiver already taken"))?;
         Ok(Self {
             inner: Arc::new(session),
+            receiver: Arc::new(tokio::sync::Mutex::new(rx)),
         })
     }
 
@@ -965,6 +1082,11 @@ impl PySession {
             Some(obj) => Ok(obj.to_object(py)),
             None => Ok(py.None()),
         }
+    }
+
+    /// 读取当前会话配置的环境变量快照，包含宿主创建会话时写入的值。
+    fn get_envs(&self, py: Python<'_>) -> PyResult<PyObject> {
+        crate::util::to_py!(py, &self.inner.config().get_envs())
     }
 
     /// `update_state(data)` — merge `data` into the session global state.
@@ -1011,6 +1133,64 @@ impl PySession {
             .map_err(|e| PyRuntimeError::new_err(format!("write_custom_stream: {e}")))
     }
 
+    /// 在 Tokio 上等待流队列可写，不阻塞负责消费流的 Python 事件循环。
+    fn write_stream_async(&self, py: Python<'_>, data: &Bound<'_, PyAny>) -> PyResult<PyObject> {
+        let schema = session_output_schema(arg_value(py, "data", data)?)?;
+        let session = Arc::clone(&self.inner);
+        crate::bridge::into_coroutine(py, async move {
+            session
+                .write_stream(schema)
+                .await
+                .map_err(PyRuntimeError::new_err)?;
+            Ok(Python::with_gil(|py| py.None()))
+        })
+    }
+
+    /// 将自定义流数据异步写入会话。
+    fn write_custom_stream_async(
+        &self,
+        py: Python<'_>,
+        data: &Bound<'_, PyAny>,
+    ) -> PyResult<PyObject> {
+        let value = arg_value(py, "data", data)?;
+        let session = Arc::clone(&self.inner);
+        crate::bridge::into_coroutine(py, async move {
+            session
+                .write_custom_stream(value)
+                .await
+                .map_err(PyRuntimeError::new_err)?;
+            Ok(Python::with_gil(|py| py.None()))
+        })
+    }
+
+    /// 流迭代器和 Agent 运行期共享同一接收器，重复消费时立即报错。
+    fn _stream_reader(&self) -> PyResult<SessionStreamReader> {
+        let guard = self.receiver.clone().try_lock_owned().map_err(|_| {
+            PyRuntimeError::new_err("session stream already has an active consumer")
+        })?;
+        Ok(SessionStreamReader {
+            receiver: Arc::new(Mutex::new(Some(guard))),
+        })
+    }
+
+    /// 结束当前输出流，不提交检查点。
+    fn close_stream_async(&self, py: Python<'_>) -> PyResult<PyObject> {
+        let session = Arc::clone(&self.inner);
+        crate::bridge::into_coroutine(py, async move {
+            session.close_stream().await;
+            Ok(Python::with_gil(|py| py.None()))
+        })
+    }
+
+    /// 保存当前会话状态，不关闭输出流。
+    fn commit_async(&self, py: Python<'_>) -> PyResult<PyObject> {
+        let session = Arc::clone(&self.inner);
+        crate::bridge::into_coroutine(py, async move {
+            session.commit().map_err(err)?;
+            Ok(Python::with_gil(|py| py.None()))
+        })
+    }
+
     /// `pre_run(inputs=None)` — checkpointer `pre_agent_execute` hook. Idempotent.
     #[pyo3(signature = (inputs=None))]
     fn pre_run(&self, py: Python<'_>, inputs: Option<&Bound<'_, PyAny>>) -> PyResult<()> {
@@ -1022,10 +1202,37 @@ impl PySession {
         block(py, async move { session.pre_run(inputs).await }).map_err(err)
     }
 
+    /// `pre_run_async(inputs=None)` — 原生协程入口（跨事件循环可复用）。
+    #[pyo3(signature = (inputs=None))]
+    fn pre_run_async(
+        &self,
+        py: Python<'_>,
+        inputs: Option<&Bound<'_, PyAny>>,
+    ) -> PyResult<PyObject> {
+        let inputs = match inputs {
+            Some(obj) if !obj.is_none() => Some(arg_value(py, "inputs", obj)?),
+            _ => None,
+        };
+        let session = Arc::clone(&self.inner);
+        crate::bridge::into_coroutine(py, async move {
+            session.pre_run(inputs).await.map_err(err)?;
+            Ok(Python::with_gil(|py| py.None()))
+        })
+    }
+
     /// `post_run()` — close the stream (standalone sessions) then commit. Idempotent.
     fn post_run(&self, py: Python<'_>) -> PyResult<()> {
         let session = Arc::clone(&self.inner);
         block(py, async move { session.post_run().await }).map_err(err)
+    }
+
+    /// `post_run_async()` — 原生协程入口（跨事件循环可复用）。
+    fn post_run_async(&self, py: Python<'_>) -> PyResult<PyObject> {
+        let session = Arc::clone(&self.inner);
+        crate::bridge::into_coroutine(py, async move {
+            session.post_run().await.map_err(err)?;
+            Ok(Python::with_gil(|py| py.None()))
+        })
     }
 
     fn __repr__(&self) -> String {

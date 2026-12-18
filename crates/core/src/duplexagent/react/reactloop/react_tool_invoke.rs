@@ -3,13 +3,13 @@
 //!
 //! Mirrors Java `com.openjiuwen.core.duplexagent.react.reactloop.ReactToolInvoke`.
 
+use crate::agent_base::rail::AgentCallbackContext;
 use crate::models::message::{BaseMessage, ToolMessage};
 use crate::models::tool_call::ToolCall;
 use crate::session::session::Session;
+use crate::session::stream::OutputSchema;
 use crate::session::SessionApi;
 use crate::tools::tool_info::ToolInfo;
-use crate::session::stream::OutputSchema;
-use crate::agent_base::rail::AgentCallbackContext;
 
 use super::react_loop_stream_support as stream;
 use super::react_loop_utils as utils;
@@ -73,9 +73,9 @@ pub(crate) async fn invoke_tools(
             Some(agent_session.session_id()),
             agent_tag.unwrap_or_default(),
         );
-        if let Some(turn_id) = agent_session.get_state(
-            crate::duplexagent::duplex_react_agent::TEAM_TURN_ID_STATE_KEY,
-        ) {
+        if let Some(turn_id) =
+            agent_session.get_state(crate::duplexagent::duplex_react_agent::TEAM_TURN_ID_STATE_KEY)
+        {
             let mut state = std::collections::HashMap::new();
             state.insert(
                 crate::duplexagent::duplex_react_agent::TEAM_TURN_ID_STATE_KEY.to_string(),
@@ -103,6 +103,7 @@ pub(crate) async fn invoke_tools(
         let crate::agent_base::ability::ToolExecutionEntry {
             result,
             tool_message,
+            ..
         } = entry;
         // Java `preview(entry.toolMessage() != null ?
         // String.valueOf(toolMessage.getContent()) : String.valueOf(entry.result()))`
@@ -132,10 +133,8 @@ pub(crate) async fn invoke_tools(
             // tools stay loop-internal.
             if preview_text.contains("/photos/") {
                 if let Some(session) = session {
-                    let args: serde_json::Value =
-                        serde_json::from_str(&tool_call.arguments).unwrap_or(
-                            serde_json::Value::String(tool_call.arguments.clone()),
-                        );
+                    let args: serde_json::Value = serde_json::from_str(&tool_call.arguments)
+                        .unwrap_or(serde_json::Value::String(tool_call.arguments.clone()));
                     let _ = session
                         .write_stream(OutputSchema::tool_result(
                             &tool_call.name,
@@ -261,11 +260,11 @@ mod tests_moved {
         use std::any::Any;
         use std::sync::Mutex;
 
-        use crate::session::agent_session::AgentSessionApi;
         use crate::agent_base::ability::{AbilityManager, ToolExecutionEntry};
         use crate::agent_base::ability_execution_error::AbilityExecutionError;
         use crate::agent_base::agent_card::AgentCard;
         use crate::models::message::ToolMessage;
+        use crate::session::agent_session::AgentSessionApi;
 
         struct RecordingManager {
             seen: Mutex<Option<(String, Option<Value>)>>,
@@ -341,7 +340,10 @@ mod tests_moved {
 
         assert_eq!(
             manager.seen.lock().expect("seen lock").clone(),
-            Some(("turn-sess".to_string(), Some(Value::String("turn-1".into()))))
+            Some((
+                "turn-sess".to_string(),
+                Some(Value::String("turn-1".into()))
+            ))
         );
     }
 }

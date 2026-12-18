@@ -15,6 +15,7 @@
 | Java/JNI | [OpenJiuwen Rust API（JNI）文档](<OpenJiuwen Rust API (JNI) 文档.md>) | Java、Android 或其他 JVM 宿主开发者 | `com.openjiuwen.*` Java 类、公开方法及跨语言调用约定 |
 | Android 档位 API 汇总 | [L0](jni/L0/L0_api.md) · [cockipt_device](jni/cokpit_device/cokpit_device_api.md) · [L1](jni/L1/L1_api.md) · [L2](jni/L2/L2_api.md) | 按 `core_profile` 核对 AAR 公开面的开发者 | 各档能力边界与 Java 源文件清单 |
 | memory 专属 AAR | [jni-memory 模块 API](jni-memory/memory.README.md) | 只需长期记忆能力的 Android 轻端（独立轻量 AAR `memory-core-rust`） | `com.openjiuwen.memory` Java 门面与原生记忆操作 |
+| Python 绑定 | [Python 绑定 API 索引](py.README.md) | 通过 `openjiuwen_py` 使用 Rust Core 的 Python 开发者 | `openjiuwen_py.*` Python 类与函数、异步约定、跨语言调用边界 |
 
 Rust 和 Java/JNI 文档描述同一个 Rust Core，但面向不同调用边界，接口名称、所有权模型和生命周期管理方式不能直接混用。
 
@@ -28,12 +29,12 @@ Rust 和 Java/JNI 文档描述同一个 Rust Core，但面向不同调用边界�
 | 模块 | 主要能力 | 推荐查阅位置 |
 | --- | --- | --- |
 | Runner / ResourceMgr | 运行时启动停止，Agent、Tool、Model、Prompt 和 MCP 资源管理 | [Rust](core/runner.README.md) / [Java/JNI 2.1](<OpenJiuwen Rust API (JNI) 文档.md#21-runner-与-resourcemgr>) |
-| Agents | `BaseAgent`、`ReActAgent`、Agent Card 和能力管理 | [Rust](core/agents.README.md) / [Java/JNI 完整示例](<OpenJiuwen Rust API (JNI) 文档.md#46-相对完整的-demo>) |
-| Models | Model、模型客户端、消息、流式增量和输出解析器 | [Rust](core/models.README.md) / [Java/JNI 2.2](<OpenJiuwen Rust API (JNI) 文档.md#22-llm-功能-api>) |
+| Agents | `BaseAgent`、`ReActAgent`、Agent Card 和能力管理 | [Rust](core/agents.README.md) · [ReActConfig](core/agents/agent.md#reactconfig) / [Java/JNI 完整示例](<OpenJiuwen Rust API (JNI) 文档.md#46-相对完整的-demo>) |
+| Models | Model、模型客户端、消息、流式增量和输出解析器 | [Rust](core/models.README.md) · [ModelClientConfig](core/models/model.md#modelclientconfig) / [Java/JNI 2.2](<OpenJiuwen Rust API (JNI) 文档.md#22-llm-功能-api>) |
 | Context | 上下文创建、消息窗口、Processor、压缩和持久化 | [Rust](core/context.README.md) / [Java/JNI 2.3](<OpenJiuwen Rust API (JNI) 文档.md#23-contextengine-与-modelcontext>) |
-| Session | 会话配置、状态、检查点和流式输出 | [Rust](core/session.README.md) / [Java/JNI 2.4](<OpenJiuwen Rust API (JNI) 文档.md#24-agentsessionapi>) |
+| Session | 会话配置、状态、检查点和流式输出 | [Rust](core/session.README.md) · [Session](core/session/session.md) / [Java/JNI 2.4](<OpenJiuwen Rust API (JNI) 文档.md#24-agentsessionapi>) |
 | Controller | 任务、事件、TaskExecutor、TaskManager 和 TaskScheduler | [Rust](core/controller.README.md) / [Java/JNI 2.5](<OpenJiuwen Rust API (JNI) 文档.md#25-controllertaskexecutor-与-dataframe>) |
-| Tools / MCP | 本地函数 Tool、MCP 客户端、Provider 和资源访问 | [Rust](core/tools.README.md) / [Java/JNI 2.6](<OpenJiuwen Rust API (JNI) 文档.md#26-tool-与-mcp>) |
+| Tools / MCP | 本地函数 Tool、MCP 客户端、Provider 和资源访问 | [Rust](core/tools.README.md) · [ToolCard](core/tools/tool.md#struct-toolcard) / [Java/JNI 2.6](<OpenJiuwen Rust API (JNI) 文档.md#26-tool-与-mcp>) |
 | AgentRail | Agent、模型和 Tool 生命周期回调 | [Rust](core/agents/rail.README.md) / [Java/JNI 2.7](<OpenJiuwen Rust API (JNI) 文档.md#27-agentrail日志与异常>) |
 | Memory | Rust 后端注入、Java/JNI 记忆管理、消息历史和 scope 配置 | [Rust](core/memory.README.md) / [Java/JNI](jni/memory.README.md) |
 | Duplex Agent | 双工 Controller、并行任务、Matcher、流事件和异步任务 | [Rust](core/duplexagent.README.md) / [Java/JNI 第 3 章](<OpenJiuwen Rust API (JNI) 文档.md#3-duplex-agent-扩展模块-api>) / [Java/JNI 示例](<OpenJiuwen Rust API (JNI) 文档.md#47-duplex-agent-使用说明>) |
@@ -72,7 +73,7 @@ API 文档按“语言/绑定 → 模块 → 接口页”归档；同一主题�
 | --- | --- |
 | 原生 Rust 模块总览 / 接口页 | `core/<模块>.README.md` / `core/<模块>/<接口>.md` |
 | Java/JNI 模块总览 / 接口页 | `jni/<模块>.README.md` / `jni/<模块>/<接口>.md` |
-| 其他语言绑定 | 独立绑定目录，沿用“模块总览 + 同名模块目录”的结构 |
+| 其他语言绑定 | 独立绑定目录，沿用“模块总览 + 同名模块目录”的结构（Python：`py.README.md` / `py/<模块>.README.md` / `py/<模块>/<接口>.md`） |
 | Rust API 统计 | `rust-api-<crate版本>.xlsx` |
 
 移动或新增接口页时，同步维护模块总览、中英文对应页、本入口和文档目录导航；跨语言内容通过链接关联。

@@ -24,6 +24,10 @@ pub fn with_timeout_ms(self, timeout_ms: u64) -> Self;
 pub fn tool_info(&self) -> ToolInfo;
 ```
 
+`with_parallel_safe(false)` makes [ReAct](../agents/agent.md#reactconfig) run this tool exclusively. `is_parallel_safe()` checks `parallel_safe`, then `properties["parallel_safe"]`, defaulting to `true`. `resource_key()` reads a nonblank `properties["resource_key"]`. Calls sharing that resource run in sequence. Older JSON may omit `parallel_safe`. Add `parallel_safe: None` to existing Rust struct literals. See [Python ToolCard](../../py/tool/tool_card.md).
+
+With parallel execution enabled and no static key on the card, ReAct calls `AbilityManager::tool_resource_key(&ToolCall)`. The default returns `Ok(None)`. Hosts can return `Ok(Some(key))` based on the arguments or a `BaseError` to stop dispatch on resolution failure. After a hook rewrites the name or arguments, the scheduler resolves the final call again. The Python binding uses this method to normalize file tool paths.
+
 ## trait Tool
 
 ```rust

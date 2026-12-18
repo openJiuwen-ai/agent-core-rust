@@ -26,10 +26,14 @@ use async_trait::async_trait;
 use futures::Stream;
 use serde_json::{Map, Value};
 
+use crate::agent_base::ability::{AbilityManager, BaseAbilityManager};
+use crate::agent_base::agent_callback_manager::AgentCallbackManager;
+use crate::agent_base::agent_card::AgentCard;
+use crate::agent_base::base_agent::BaseAgent;
+use crate::agent_base::prompt_builder::SystemPromptBuilder;
+use crate::agent_base::rail::{AgentCallbackEvent, AgentRail, AgentRef};
 use crate::common::exception::{build_error, BaseError, StatusCode};
-use crate::context::{
-    context_engine::ContextEngine, context_engine_config::ContextEngineConfig,
-};
+use crate::context::{context_engine::ContextEngine, context_engine_config::ContextEngineConfig};
 use crate::controller::modules::event_queue::EventQueue;
 use crate::controller::modules::task_executor::TaskExecutorDependencies;
 use crate::controller::schema::controller_output::ControllerOutput;
@@ -50,19 +54,13 @@ use crate::duplexagent::scheduler::routing_event_handler::RoutingEventHandler;
 use crate::duplexagent::schema::gated_tool_barge_cancel_support::GatedBargeCancelHandler;
 use crate::duplexagent::schema::in_flight_delegation_keys::InFlightDelegationKeys;
 use crate::duplexagent::schema::synthetic_ta_content::InFlightPlaceholderFormatter;
-use crate::tools::tool_card::ToolCard;
-use crate::store::checkpoint::get_default_checkpointer;
 use crate::session::agent_session::{
     AgentCard as SessionAgentCard, AgentSessionApi, TaskScopedAgentSessionApi,
 };
 use crate::session::session::Session;
 use crate::session::stream::{OutputSchema, StreamMode};
-use crate::agent_base::ability::{AbilityManager, BaseAbilityManager};
-use crate::agent_base::agent_callback_manager::AgentCallbackManager;
-use crate::agent_base::agent_card::AgentCard;
-use crate::agent_base::base_agent::BaseAgent;
-use crate::agent_base::prompt_builder::SystemPromptBuilder;
-use crate::agent_base::rail::{AgentCallbackEvent, AgentRail, AgentRef};
+use crate::store::checkpoint::get_default_checkpointer;
+use crate::tools::tool_card::ToolCard;
 
 /// Session-state key carrying the duplex team turn id (`team.turnId`).
 ///
@@ -1094,13 +1092,15 @@ impl AgentRef for DuplexReActAgent {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::duplexagent::react::background_completion_policy::ResultDelivery;
-    use crate::duplexagent::duplex_ability_manager::{DuplexAgentToolDispatch, DuplexAbilityManager};
-    use crate::models::tool_call::ToolCall;
-    use crate::session::session::Session;
     use crate::agent_base::ability::{AbilityManager, ToolExecutionEntry};
     use crate::agent_base::agent_card::AgentCard;
     use crate::agent_base::react_config::ReActConfig;
+    use crate::duplexagent::duplex_ability_manager::{
+        DuplexAbilityManager, DuplexAgentToolDispatch,
+    };
+    use crate::duplexagent::react::background_completion_policy::ResultDelivery;
+    use crate::models::tool_call::ToolCall;
+    use crate::session::session::Session;
     use serde_json::json;
 
     fn test_card() -> AgentCard {
@@ -1164,10 +1164,11 @@ mod tests {
                 _session: Option<&Session>,
                 _tag: Option<&str>,
             ) -> Option<ToolExecutionEntry> {
-                Some(ToolExecutionEntry {
-                    result: json!({"output": "p2p-ok"}),
-                    tool_message: None,
-                })
+                Some(ToolExecutionEntry::ok(
+                    json!({"output": "p2p-ok"}),
+                    None,
+                    true,
+                ))
             }
         }
         manager.set_agent_dispatch(Some(Arc::new(Hook)));
@@ -1565,8 +1566,8 @@ mod tests {
 
     #[tokio::test]
     async fn register_rail_shared_folds_tools_into_ability_manager() {
-        use crate::tools::tool_card::ToolCard;
         use crate::agent_base::rail::{AgentCallbackContext, AgentRail};
+        use crate::tools::tool_card::ToolCard;
         use async_trait::async_trait;
 
         struct ToolsRail {

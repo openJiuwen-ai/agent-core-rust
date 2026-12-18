@@ -46,6 +46,30 @@ fn install_rail<T: AgentRail + 'static>(_rail: T) {}
 
 Fields have serde defaults, allowing partial JSON configurations. `ReActAgentConfig` remains a type alias marked `#[deprecated]`; the Rust type rename does not change JSON keys. Use `ReActConfig` in new code. The Java/JNI `ReActAgentConfig` class name follows the Java binding.
 
+`ReActAgent::configure` compares `model_client_config` and `model_config_obj`. A change to either makes Core rebuild an automatically created model on the next call. Changing only the prompt or iteration limit keeps the model. Core clears a model injected with `set_llm(Some(model))` only when the top-level `model_provider`, `api_key` or `api_base` changes. Call `set_llm(None)` to resume creation from configuration.
+
+`parallel_tool_calls` defaults to `false`. With `configure_parallel_tool_calls(true)`, ReAct groups calls according to the [tool card](../tools/tool.md). Each concurrent call has its own `extra` snapshot. Top-level writes, deletions and tool messages merge in model order. `BaseAbilityManager::allow_global_tools(false)` disables global tool lookup. `inject_host_tool_call_id(false)` disables internal call ID injection.
+
+Use `ToolExecutionEntry::ok`, `skipped` or `failed` to describe an outcome. Existing struct literals need `execution_error` and `dispatched`. An `error` field in a business result does not trigger `OnToolException`. Single and batch calls use plain text for string results. If the remote outcome is unknown after dispatch, `dispatched=true` and stage `dispatch_unknown` indicate an attempt. Completion remains unconfirmed.
+
+Changes to `tool_msg` and its metadata in `OnToolException` reach `AfterToolCall` and the next model request. The original call determines the ID. ReAct retries only the failed tool when an exception hook calls `request_retry` and no later hook consumes the request. The limit is 100 retries. Each attempt starts with `BeforeToolCall` and the tool has one final cleanup. Rejection, cancellation, forced completion, an unknown dispatch outcome, and conversion or notification failure after completion prevent retries. A result conversion failure skips the exception hook, runs cleanup and returns the error. Check that an action can safely be repeated before requesting a retry.
+
+In a `tool_result` frame, `payload.tool_result` is a JSON string. A normal return preserves the original data, including business failures. For an execution exception, Core emits the final failure frame after `AfterToolCall` and uses the final `tool_msg.content` for `error`. Removing an existing exception message causes the call to fail to prevent exposing the original exception. Intermediate failures during retries carry a fixed error description. Redacting the exception message leaves arguments and normal return values unchanged.
+
+`react_loop_invoke_shared_session` and `react_loop_stream_shared_session` borrow `&Session`. Rails can use `ctx.invocation.get::<tokio::sync::Mutex<ModelContext>>(SHARED_MODEL_CONTEXT_KEY)` with the key exported by `agents::rail`. Message updates in `BeforeModelCall` affect the current request. Release the lock before invoking other callbacks. See [Python ReActAgent](../../py/single_agent.README.md).
+
+When a hook edits the input and the shared context, the merge preserves the number of identical additions and excludes history trimmed by the context window. Without an explicit business conversation ID, `InvokeInputs.conversation_id` is absent. Read the storage ID from the session.
+
+## Session context and cancellation
+
+`ReActAgent::session_context_mut(&mut self, session_id)` borrows the loaded context by storage ID or returns `None`. After editing, call `save_session_context(&session).await`. Persistence errors return `BaseError`. The method `clear_session_context(session_id)` removes only the local copy. Callback inputs and prompt templates use the explicit business ID. Tool redirects recheck exclusivity and resource constraints against the final target. Independent resources may proceed early. Redirects to a busy resource wait for its current user to finish.
+
+Before dispatch, a host can obtain `InvocationContext::cancellation_token()`. Calling `cancel()` interrupts model or tool waits and runs invocation cleanup. Core allows up to one second for `AfterInvoke` to finish after cancellation. Cancellation during that hook suppresses `InvokeCompleted`. The time limit applies only to cancellation. Wait for completion and manage any external operations already dispatched.
+
+Model cancellation bypasses `OnModelException`, retries and fallback replies. Cancellation or `request_force_finish` stops queued calls in the tool group. Registering an unused exclusive tool does not block independent tools.
+
+The stream emits its final frame after `AfterInvoke` resolves the result and `InvokeCompleted` succeeds. A stopped result uses an `answer` frame with `payload.result_type="stopped"`. When a model or tool hook requests a stop, Core saves the admitted context and keeps tool calls that can be paired with their results. On failure or cancellation, Core discards incomplete tool groups from the current turn. Repeating a user message does not reset the turn boundary.
+
 ## ReactTaskExecutor
 
 Requires both `react_agent` and `controller`. Standalone ReActAgent calls do not need this adapter. Enabling only `react_agent` excludes it and does not enable the Controller runtime. Consumers using the adapter must explicitly add `controller` to their existing `react_agent` selection; the default `full` configuration already includes both.

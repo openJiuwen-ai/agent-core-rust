@@ -8,9 +8,7 @@
 //! mirrors it (recover at entry, save per completed tool round, save the final
 //! answer).
 //!
-//! Everything here is observed through the fake model's `messages` argument —
-//! what the agent actually sends — which is the only place the loss is visible
-//! from outside.
+//! 同时检查发给模型的请求、内存上下文和检查点，避免重启后出现不同的历史。
 
 use std::{
     pin::Pin,
@@ -20,6 +18,7 @@ use std::{
 use async_trait::async_trait;
 use futures::Stream;
 use openjiuwen_core::{
+    agents::rail::{AgentCallbackContext, AgentCallbackEvent, AgentRail},
     agents::{AgentCard, BaseAgent, ReActAgent},
     common::exception::{build_error, BaseError, StatusCode},
     models::{
@@ -27,7 +26,7 @@ use openjiuwen_core::{
         ModelClientConfig, ToolCall,
     },
     session::{create_agent_session, OutputSchema, Session},
-    store::checkpoint::{inmemory::InMemoryCheckpointer, SharedCheckpointer},
+    store::checkpoint::{inmemory::InMemoryCheckpointer, SessionSnapshot, SharedCheckpointer},
     tools::{LocalFunction, ToolCard, ToolInfo},
 };
 use serde_json::json;
@@ -384,9 +383,9 @@ async fn completed_tool_round_survives_a_later_failure() {
         .await
         .unwrap()
         .expect("the completed tool round must have been saved");
-    assert_contains_in_order(
-        &snapshot.messages,
-        &["user:use the tool", "assistant:", "tool:{\"value\":1}"],
+    assert_eq!(
+        summarize(&snapshot.messages),
+        ["user:use the tool", "assistant:", "tool:{\"value\":1}"],
     );
 
     // …and the next turn actually consumes it.
@@ -408,4 +407,201 @@ async fn completed_tool_round_survives_a_later_failure() {
             "user:carry on",
         ],
     );
+}
+
+#[tokio::test]
+async fn model_error_only_marks_the_interrupted_turn() {
+    for streaming in [false, true] {
+        let cp: SharedCheckpointer = Arc::new(InMemoryCheckpointer::new());
+        let mut session = session_on(&cp, "failed-model");
+        // 历史中有同名问题和孤立工具消息。中断清理不能顺带修复先前轮次。
+        let prefix: Vec<BaseMessage> = serde_json::from_value(json!([
+            {"role": "user", "content": "repeat"},
+            {"role": "tool", "tool_call_id": "old", "content": "preserve"}
+        ]))
+        .unwrap();
+        cp.save("failed-model", &SessionSnapshot::from_messages(&prefix))
+            .await
+            .unwrap();
+        let mut agent = agent_without_tools(FakeModel::new(|_| {
+            Err(build_error(StatusCode::Error, "model unavailable"))
+        }));
+        let result = if streaming {
+            agent.react_loop_stream(&mut session, "repeat").await
+        } else {
+            agent.react_loop_invoke(&mut session, "repeat").await
+        };
+        assert!(result.unwrap_err().message().contains("model unavailable"));
+        let saved = cp.recover("failed-model").await.unwrap().unwrap().messages;
+        assert_eq!(
+            agent
+                .session_context_mut("failed-model")
+                .unwrap()
+                .get_messages(),
+            saved
+        );
+        assert_eq!(&saved[..prefix.len()], prefix);
+        assert_eq!(
+            summarize(&saved[prefix.len()..]),
+            [
+                "user:repeat",
+                "assistant:[Request interrupted by an unexpected error]"
+            ]
+        );
+    }
+}
+
+struct CancelSecondTool;
+
+#[async_trait]
+impl AgentRail for CancelSecondTool {
+    async fn before_tool_call(&self, ctx: &mut AgentCallbackContext<'_>) {
+        if ctx.inputs["tool_args"]["value"] == 2 {
+            ctx.invocation.cancellation_token().cancel();
+            std::future::pending::<()>().await;
+        }
+    }
+}
+
+#[tokio::test]
+async fn cancellation_drops_partial_tool_block_even_with_duplicate_call_ids() {
+    for streaming in [false, true] {
+        let cp: SharedCheckpointer = Arc::new(InMemoryCheckpointer::new());
+        let mut session = session_on(&cp, "cancelled-tool");
+        let mut agent = agent_with_tool(FakeModel::new(|_| {
+            Ok(AssistantMessage::with_tool_calls(
+                "",
+                vec![
+                    ToolCall::new("same", "echo", r#"{"value":1}"#),
+                    ToolCall::new("same", "echo", r#"{"value":2}"#),
+                ],
+            ))
+        }));
+        agent
+            .register_rail(Box::new(CancelSecondTool))
+            .await
+            .unwrap();
+        let result = tokio::time::timeout(std::time::Duration::from_secs(5), async {
+            if streaming {
+                agent.react_loop_stream(&mut session, "use tools").await
+            } else {
+                agent.react_loop_invoke(&mut session, "use tools").await
+            }
+        })
+        .await
+        .expect("in-flight tool cancellation must reach cleanup");
+        assert!(result.unwrap_err().is_termination());
+        let saved = cp
+            .recover("cancelled-tool")
+            .await
+            .unwrap()
+            .unwrap()
+            .messages;
+        assert_eq!(
+            agent
+                .session_context_mut("cancelled-tool")
+                .unwrap()
+                .get_messages(),
+            saved
+        );
+        assert_eq!(
+            summarize(&saved),
+            ["user:use tools", "assistant:[Request cancelled by user]"]
+        );
+    }
+}
+
+struct RejectInvoke;
+
+#[async_trait]
+impl AgentRail for RejectInvoke {
+    async fn fire_mut(
+        &self,
+        event: AgentCallbackEvent,
+        _: &mut AgentCallbackContext<'_>,
+    ) -> Result<(), BaseError> {
+        match event {
+            AgentCallbackEvent::BeforeInvoke => Err(build_error(StatusCode::Error, "rejected")),
+            AgentCallbackEvent::AfterInvoke => {
+                Err(build_error(StatusCode::Error, "cleanup failed"))
+            }
+            _ => Ok(()),
+        }
+    }
+}
+
+#[tokio::test]
+async fn rejected_query_never_reaches_history_and_cleanup_keeps_original_error() {
+    for streaming in [false, true] {
+        let cp: SharedCheckpointer = Arc::new(InMemoryCheckpointer::new());
+        let mut session = session_on(&cp, "rejected");
+        let mut agent = agent_without_tools(FakeModel::new(|_| panic!("model should not run")));
+        agent.register_rail(Box::new(RejectInvoke)).await.unwrap();
+        let result = if streaming {
+            agent.react_loop_stream(&mut session, "private").await
+        } else {
+            agent.react_loop_invoke(&mut session, "private").await
+        };
+        assert!(result.unwrap_err().message().contains("rejected"));
+        assert!(cp.recover("rejected").await.unwrap().is_none());
+        assert!(agent
+            .session_context_mut("rejected")
+            .unwrap()
+            .get_messages()
+            .is_empty());
+    }
+}
+
+struct StopAfterFirstTool;
+
+#[async_trait]
+impl AgentRail for StopAfterFirstTool {
+    async fn after_tool_call(&self, ctx: &mut AgentCallbackContext<'_>) {
+        ctx.request_force_finish(json!({"output": "halt", "result_type": "stopped"}));
+    }
+}
+
+#[tokio::test]
+async fn forced_stop_preserves_only_completed_tool_pairs() {
+    for streaming in [false, true] {
+        let cp: SharedCheckpointer = Arc::new(InMemoryCheckpointer::new());
+        let mut session = session_on(&cp, "stop-tool");
+        let mut rx = session.take_stream_rx().unwrap();
+        let mut agent = agent_with_tool(FakeModel::new(|_| {
+            Ok(AssistantMessage::with_tool_calls(
+                "",
+                vec![
+                    ToolCall::new("executed", "echo", r#"{"value":1}"#),
+                    ToolCall::new("pending", "echo", r#"{"value":2}"#),
+                ],
+            ))
+        }));
+        agent
+            .register_rail(Box::new(StopAfterFirstTool))
+            .await
+            .unwrap();
+        let result = if streaming {
+            agent.react_loop_stream(&mut session, "stop").await
+        } else {
+            agent.react_loop_invoke(&mut session, "stop").await
+        }
+        .unwrap();
+        assert_eq!(result, json!({"output":"halt", "result_type":"stopped"}));
+        let mut answers = vec![];
+        while let Ok(frame) = rx.try_recv() {
+            if frame.type_ == "answer" {
+                answers.push(frame.payload);
+            }
+        }
+        assert_eq!(answers, if streaming { vec![result] } else { vec![] });
+        let saved = cp.recover("stop-tool").await.unwrap().unwrap().messages;
+        assert_eq!(
+            summarize(&saved),
+            ["user:stop", "assistant:", r#"tool:{"value":1}"#]
+        );
+        let calls = saved[1].tool_calls.as_ref().unwrap();
+        assert_eq!(calls.len(), 1);
+        assert_eq!(calls[0].id.as_deref(), Some("executed"));
+        assert_eq!(saved[2].tool_call_id, calls[0].id);
+    }
 }

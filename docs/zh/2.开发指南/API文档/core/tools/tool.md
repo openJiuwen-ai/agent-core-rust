@@ -24,6 +24,10 @@ pub fn with_timeout_ms(self, timeout_ms: u64) -> Self;
 pub fn tool_info(&self) -> ToolInfo;
 ```
 
+`with_parallel_safe(false)` 让 [ReAct](../agents/agent.md#reactconfig) 单独执行该工具。`is_parallel_safe()` 先读 `parallel_safe`，再读 `properties["parallel_safe"]`，缺省为 `true`。`resource_key()` 返回 `properties["resource_key"]` 中的非空字符串，同资源调用按顺序执行。旧 JSON 可省略 `parallel_safe`，Rust 结构体字面量需补 `parallel_safe: None`。另见 [Python ToolCard](../../py/tool/tool_card.md)。
+
+启用并行执行且工具卡没有静态键时，ReAct 会调用 `AbilityManager::tool_resource_key(&ToolCall)`。默认返回 `Ok(None)`。宿主可按参数返回 `Ok(Some(key))`，解析失败时返回 `BaseError` 停止派发。回调改写工具名或参数后，调度器会按最终调用重新解析资源。Python 绑定使用此接口对文件工具的路径做归一化。
+
 ## trait Tool
 
 ```rust

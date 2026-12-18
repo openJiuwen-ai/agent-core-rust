@@ -201,7 +201,8 @@ impl BaseKVStore for SqliteKVStore {
         let conn = self.conn.lock().map_err(|e| {
             StoreError::operation("get_by_prefix", format!("conn lock poisoned: {e}"))
         })?;
-        let plen = prefix.len() as i64;
+        // SQLite 对 TEXT 的 substr 按字符计数，不能传 UTF-8 字节长度。
+        let plen = prefix.chars().count() as i64;
         let mut stmt = conn
             .prepare("SELECT key, value FROM kv WHERE substr(key, 1, ?1) = ?2")
             .map_err(|e| StoreError::operation("get_by_prefix", format!("sqlite prepare: {e}")))?;
@@ -221,11 +222,34 @@ impl BaseKVStore for SqliteKVStore {
         Ok(out)
     }
 
+    fn visit_key_batches(
+        &self,
+        prefix: &str,
+        visit: &mut dyn FnMut(&[String]) -> Result<bool, StoreError>,
+    ) -> Result<(), StoreError> {
+        // 主键索引按字节排序，按页查询时无需读取 value 或对整列执行 substr。
+        super::base::visit_ordered_keys(prefix, visit, |start, limit| {
+            let error =
+                |e: rusqlite::Error| StoreError::operation("visit_key_batches", e.to_string());
+            let conn = self
+                .conn
+                .lock()
+                .map_err(|e| StoreError::operation("visit_key_batches", e.to_string()))?;
+            let mut stmt = conn
+                .prepare("SELECT key FROM kv WHERE key >= ?1 ORDER BY key LIMIT ?2")
+                .map_err(error)?;
+            let rows = stmt
+                .query_map(params![start, limit as i64], |row| row.get(0))
+                .map_err(error)?;
+            rows.collect::<Result<Vec<String>, _>>().map_err(error)
+        })
+    }
+
     fn delete_by_prefix(&self, prefix: &str, _batch_size: Option<u32>) -> Result<(), StoreError> {
         let conn = self.conn.lock().map_err(|e| {
             StoreError::operation("delete_by_prefix", format!("conn lock poisoned: {e}"))
         })?;
-        let plen = prefix.len() as i64;
+        let plen = prefix.chars().count() as i64;
         conn.execute(
             "DELETE FROM kv WHERE substr(key, 1, ?1) = ?2",
             params![plen, prefix],
@@ -482,6 +506,50 @@ mod tests {
         let out = s.get_by_prefix("key%with").unwrap();
         assert_eq!(out.len(), 1);
         assert_eq!(out.get("key%with"), Some(&RedisValue::String("v1".into())));
+    }
+
+    #[test]
+    fn unicode_prefix_matches_the_same_keys_for_read_and_delete() {
+        let store = fresh_store();
+        for key in ["会话🐟:a", "会话🐟:b", "会话🐠:a"] {
+            store.set(key, &RedisValue::from_string(key)).unwrap();
+        }
+        let keys = store.get_by_prefix("会话🐟:").unwrap();
+        assert_eq!(keys.len(), 2);
+        store.delete_by_prefix("会话🐟:", None).unwrap();
+        assert!(!store.is_exists("会话🐟:a").unwrap());
+        assert!(!store.is_exists("会话🐟:b").unwrap());
+        assert!(store.is_exists("会话🐠:a").unwrap());
+    }
+
+    #[test]
+    fn visit_key_batches_pages_without_loading_values_or_skipping_on_delete() {
+        let store = fresh_store();
+        // TEXT 不能按本后端的 BLOB 规则解码，遍历键名不应读取这些值。
+        store
+            .conn
+            .lock()
+            .unwrap()
+            .execute_batch(
+                "WITH RECURSIVE seq(i) AS (SELECT 0 UNION ALL SELECT i+1 FROM seq WHERE i<1024)
+             INSERT INTO kv SELECT '会话%_:' || i, 'text' FROM seq;",
+            )
+            .unwrap();
+        store
+            .set("会话x_:a", &RedisValue::from_string("other"))
+            .unwrap();
+        let mut sizes = Vec::new();
+        store
+            .visit_key_batches("会话%_:", &mut |batch| {
+                sizes.push(batch.len());
+                let keys: Vec<_> = batch.iter().map(String::as_str).collect();
+                store.batch_delete(&keys, None)?;
+                Ok(true)
+            })
+            .unwrap();
+        assert_eq!(sizes, [512, 512, 1]);
+        assert_eq!(store.get_by_prefix("").unwrap().len(), 1);
+        assert!(store.is_exists("会话x_:a").unwrap());
     }
 
     #[test]

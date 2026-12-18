@@ -191,6 +191,25 @@ pub trait CheckpointSession: Send + Sync {
     }
 }
 
+/// 将本轮输入写入 Agent 的交互输入队列，保留宿主已准备好的其他状态。
+///
+/// # Errors
+/// 会话拒绝更新状态时返回对应错误。
+pub(crate) fn seed_agent_input(
+    session: &dyn CheckpointSession,
+    inputs: Option<&Value>,
+) -> Result<(), BaseError> {
+    if let Some(inputs) = inputs {
+        let mut update = Map::new();
+        update.insert(
+            crate::common::constants::INTERACTIVE_INPUT.to_owned(),
+            Value::Array(vec![inputs.clone()]),
+        );
+        session.update_state(update)?;
+    }
+    Ok(())
+}
+
 /// Snapshot of session state to persist.
 ///
 /// MVP: only conversation messages. Add fields here as scope grows
@@ -464,24 +483,15 @@ pub fn set_default_checkpointer(cp: SharedCheckpointer) {
     log::debug!("set_default_checkpointer: default checkpointer installed");
 }
 
-/// Get the process-default checkpointer. Falls back to `default_inmemory()`
-/// if `set_default_checkpointer` was never called.
+/// 读取进程默认检查点。未设置时使用内置内存检查点单例。
 ///
-/// The fallback is itself a process-singleton (cached in `FALLBACK_INMEMORY`)
-/// — `default_inmemory()` returns a fresh `InMemoryCheckpointer` each call, so
-/// calling `unwrap_or_else(default_inmemory)` directly would hand every
-/// `Session::new` a DIFFERENT empty checkpointer. save/recover would then
-/// cross wires: a save on one instance is invisible to the next session's
-/// recover → history never resumes → (when a persistent backend is later
-/// wired) the "snowballing duplicates" pattern surfaces because recover picks
-/// up stale/partial state. Caching the fallback once keeps all sessions on the
-/// same in-memory store when no host-backed checkpointer is installed.
+/// 默认会话与 `CheckpointerFactory::get_checkpointer(None)` 必须共享同一实例，
+/// 否则工厂无法查询或释放会话保存的历史。
 pub fn get_default_checkpointer() -> SharedCheckpointer {
-    if let Some(cp) = DEFAULT_CHECKPOINTER.get() {
-        return cp.clone();
-    }
-    static FALLBACK_INMEMORY: std::sync::OnceLock<SharedCheckpointer> = std::sync::OnceLock::new();
-    FALLBACK_INMEMORY.get_or_init(default_inmemory).clone()
+    DEFAULT_CHECKPOINTER
+        .get()
+        .cloned()
+        .unwrap_or_else(default_inmemory_singleton)
 }
 
 /// Check whether a real (non-in-memory) default checkpointer was installed.
@@ -675,10 +685,7 @@ impl CheckpointerFactory {
                 }
             }
         }
-        if has_persistent_default() {
-            return get_default_checkpointer();
-        }
-        default_inmemory_singleton()
+        get_default_checkpointer()
     }
 
     /// Resolve the default checkpointer (Java `getCheckpointer()`).
@@ -718,14 +725,10 @@ fn fill_redis_aliases(reg: &mut HashMap<String, Arc<dyn CheckpointerProvider>>, 
     }
 }
 
-/// Shared in-memory singleton (Java `DEFAULT_INMEMORY_CHECKPOINTER`) - a single
-/// `InMemoryCheckpointer` reused across `get_checkpointer("in_memory")` calls so
-/// save/recover stay correlated.
+/// 内置内存提供者和未显式设置后端的会话共享这份存储。
 fn default_inmemory_singleton() -> SharedCheckpointer {
     static SINGLETON: std::sync::OnceLock<SharedCheckpointer> = std::sync::OnceLock::new();
-    SINGLETON
-        .get_or_init(|| Arc::new(inmemory::InMemoryCheckpointer::new()))
-        .clone()
+    SINGLETON.get_or_init(default_inmemory).clone()
 }
 
 // ---------------------------------------------------------------------------
@@ -778,6 +781,8 @@ mod tests {
         // In test processes set_default_checkpointer is never called, so the
         // default must be a usable (in-memory) checkpointer.
         let cp = get_default_checkpointer();
+        let factory = CheckpointerFactory::get_checkpointer(None);
+        assert!(Arc::ptr_eq(&cp, &factory));
         // Round-trip via the trait to confirm it behaves as a checkpointer.
         let rt = tokio::runtime::Runtime::new().unwrap();
         let snap = SessionSnapshot::from_messages(&[]);
@@ -787,8 +792,9 @@ mod tests {
             .block_on(async { cp.recover("test-default").await })
             .unwrap();
         assert!(got.is_some());
-        rt.block_on(async { cp.clear("test-default").await })
+        rt.block_on(async { factory.release("test-default").await })
             .unwrap();
+        assert!(!rt.block_on(cp.session_exists("test-default")).unwrap());
     }
 }
 
@@ -1101,6 +1107,9 @@ mod migrate_tests {
         let cp = CheckpointerFactory::create_from_config(&cfg).unwrap();
         let singleton = InMemoryCheckpointerProvider::new().create(&HashMap::new()).unwrap();
         assert!(Arc::ptr_eq(&cp, &singleton));
+        let fallback = CheckpointerFactory::get_checkpointer(Some(TYPE_IN_MEMORY));
+        assert!(Arc::ptr_eq(&cp, &fallback));
+        assert!(!Arc::ptr_eq(&cp, &super::default_inmemory()));
     }
 
     #[test]

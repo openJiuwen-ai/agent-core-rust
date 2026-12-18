@@ -20,13 +20,13 @@ use crate::common::exception::{build_error, build_error_with_cause, BaseError, S
 use crate::models::chunk::AssistantMessageChunk;
 use crate::models::client::{BaseModelClient, ModelClientFactory};
 // chat 半边委托 OpenAI 兼容客户端（组内单向边：`models-dashscope → models-openai`）
-use crate::models::openai_client::OpenAIModelClient;
 use crate::models::generation::{
     AudioGenerationResponse, ImageGenerationResponse, VideoGenerationResponse,
 };
 use crate::models::message::{AssistantMessage, BaseMessage};
 use crate::models::model_clients::http_retry_observation::{record_4xx, HttpStatusPoint};
 use crate::models::model_request_config::{ModelClientConfig, ModelRequestConfig};
+use crate::models::openai_client::OpenAIModelClient;
 use crate::tools::tool_info::ToolInfo;
 
 /// Default voice when the caller does not specify one (java: "Cherry").
@@ -126,25 +126,12 @@ impl DashScopeModelClient {
         // (max(30, timeout)) since generation jobs are long-running.
         let multimodal_timeout = model_client_config
             .timeout
-            .max(MIN_MULTIMODAL_TIMEOUT_SECS as f64) as u64;
-        let builder = reqwest::Client::builder().timeout(Duration::from_secs(multimodal_timeout));
-        let builder = crate::common::security::configure_http_client_ssl(
-            builder,
-            &model_client_config.api_base,
-            model_client_config.verify_ssl,
-            model_client_config.ssl_cert.as_deref(),
-        );
-        let multi_modal_http_client = builder.build().map_err(|e| {
-            build_error_with_cause(
-                StatusCode::ModelServiceConfigError,
-                format!(
-                    "Failed to create multimodal HTTP client for {}: {}",
-                    Self::CLIENT_NAME,
-                    e
-                ),
-                e,
-            )
-        })?;
+            .max(MIN_MULTIMODAL_TIMEOUT_SECS as f64);
+        let multi_modal_http_client = super::client::build_or_get_llm_http_client(
+            &model_client_config,
+            multimodal_timeout,
+            Self::CLIENT_NAME,
+        )?;
 
         Ok(Self {
             model_config,

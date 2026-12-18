@@ -481,6 +481,15 @@ impl BaseKVStore for RedisStore {
         Ok(result)
     }
 
+    fn visit_key_batches(
+        &self,
+        prefix: &str,
+        visit: &mut dyn FnMut(&[String]) -> Result<bool, StoreError>,
+    ) -> Result<(), StoreError> {
+        // RedisClient.scan 一次返回全部键名，避免额外逐键读取值。
+        super::base::visit_batches(&self.scan_keys(prefix)?, visit)
+    }
+
     fn delete_by_prefix(&self, prefix: &str, batch_size: Option<u32>) -> Result<(), StoreError> {
         let keys = self
             .scan_keys(prefix)

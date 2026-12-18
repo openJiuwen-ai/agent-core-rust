@@ -7,8 +7,8 @@
 //! - `com.openjiuwen.core.foundation.store.kv.InMemoryKVStore` — the pure
 //!   in-memory `BaseKVStore`.
 //!
-//! Both are `HashMap<String, Object>` + `HashMap<String, expiry_at>` with
-//! lazy expiry cleanup. Rust unifies them into one type that implements
+//! Rust uses an ordered key map for paginated scans and a separate expiry
+//! map with lazy cleanup. One type implements
 //! *both* [`RedisClient`] (so it can back a `RedisStore`) and [`BaseKVStore`]
 //! (so it can stand alone as an in-memory store, as `InMemoryKVStore` does).
 //!
@@ -28,7 +28,7 @@
 //! Clock>` so the struct stays `Send + Sync` (the clock is only read, never
 //! mutated, hence `Sync`).
 
-use std::collections::HashMap;
+use std::collections::{BTreeMap, HashMap};
 use std::sync::Arc;
 use std::sync::Mutex;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
@@ -107,7 +107,7 @@ impl Clock for SharedManualClock {
 /// before any read/write/scan touches it. Mirrors Java exactly — Java's
 /// `cleanupIfExpired` runs on every `get`/`isExists`/`getByPrefix` path.
 pub struct InProcessRedisClient {
-    values: Mutex<HashMap<String, RedisValue>>,
+    values: Mutex<BTreeMap<String, RedisValue>>,
     expiry_at: Mutex<HashMap<String, u64>>,
     cluster: bool,
     clock: Box<dyn Clock>,
@@ -132,7 +132,7 @@ impl InProcessRedisClient {
     /// Build with the wall clock (production).
     pub fn with_clock(clock: Box<dyn Clock>) -> Self {
         Self {
-            values: Mutex::new(HashMap::new()),
+            values: Mutex::new(BTreeMap::new()),
             expiry_at: Mutex::new(HashMap::new()),
             cluster: false,
             clock,
@@ -145,7 +145,7 @@ impl InProcessRedisClient {
     pub fn with_manual_clock(start: u64) -> (Self, Arc<ManualClock>) {
         let mc = Arc::new(ManualClock::new(start));
         let store = Self {
-            values: Mutex::new(HashMap::new()),
+            values: Mutex::new(BTreeMap::new()),
             expiry_at: Mutex::new(HashMap::new()),
             cluster: false,
             clock: Box::new(SharedManualClock { inner: mc.clone() }),
@@ -492,6 +492,31 @@ impl BaseKVStore for InProcessRedisClient {
             }
         }
         Ok(out)
+    }
+
+    fn visit_key_batches(
+        &self,
+        prefix: &str,
+        visit: &mut dyn FnMut(&[String]) -> Result<bool, StoreError>,
+    ) -> Result<(), StoreError> {
+        super::base::visit_ordered_keys(prefix, visit, |start, limit| {
+            let now = self.clock.now_secs();
+            let values = self
+                .values
+                .lock()
+                .map_err(|e| StoreError::operation("visit_key_batches", e.to_string()))?;
+            let expiry = self
+                .expiry_at
+                .lock()
+                .map_err(|e| StoreError::operation("visit_key_batches", e.to_string()))?;
+            Ok(values
+                .range(start.to_owned()..)
+                .take_while(|(key, _)| key.starts_with(prefix))
+                .filter(|(key, _)| expiry.get(*key).is_none_or(|&until| until > now))
+                .take(limit)
+                .map(|(key, _)| key.clone())
+                .collect())
+        })
     }
 
     fn delete_by_prefix(&self, prefix: &str, _batch_size: Option<u32>) -> Result<(), StoreError> {

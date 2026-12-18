@@ -42,6 +42,10 @@ pub struct ReActConfig {
     pub prompt_mode: String,
     #[serde(default = "default_max_iterations")]
     pub max_iterations: u32,
+    /// 单轮多 tool_call 是否启用并行批执行（Rust 侧默认 `false` 保护既有串行语义；
+    /// Python FFI 侧 `ReActAgentConfig` 默认 `True`）。
+    #[serde(default = "default_parallel_tool_calls")]
+    pub parallel_tool_calls: bool,
     #[serde(default)]
     pub model_client_config: Option<ModelClientConfig>,
     #[serde(default)]
@@ -68,6 +72,9 @@ fn default_max_iterations() -> u32 {
 fn default_prompt_mode() -> String {
     "full".to_string()
 }
+fn default_parallel_tool_calls() -> bool {
+    false
+}
 
 impl ReActConfig {
     pub fn new() -> Self {
@@ -81,6 +88,7 @@ impl ReActConfig {
             prompt_template: Vec::new(),
             prompt_mode: default_prompt_mode(),
             max_iterations: default_max_iterations(),
+            parallel_tool_calls: default_parallel_tool_calls(),
             model_client_config: None,
             model_config_obj: None,
             sys_operation_id: None,
@@ -188,6 +196,12 @@ impl ReActConfig {
         self.model_provider = provider.to_string();
         self.api_key = api_key.to_string();
         self.api_base = api_base.to_string();
+        self
+    }
+
+    /// Configure whether multiple tool calls in one round may run in parallel.
+    pub fn configure_parallel_tool_calls(&mut self, parallel: bool) -> &mut Self {
+        self.parallel_tool_calls = parallel;
         self
     }
 
