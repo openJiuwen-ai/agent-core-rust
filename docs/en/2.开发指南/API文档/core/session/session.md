@@ -22,6 +22,14 @@ Checkpoint APIs moved to `openjiuwen_core::store::checkpoint`; they are no longe
 
 The Session id links context, Store, and stream registration. Use `SessionRef` or API traits when sharing a Session across async tasks, and avoid holding `&mut Session` across `.await`. Output flows through `OutputSchema` / `TraceSchema`; consumers must handle closure, errors, and cancellation.
 
+Sessions and `CheckpointerFactory::get_checkpointer(None)` share the process default. With no configured backend, the built-in memory provider shares that instance. The function `default_inmemory()` creates a separate store. Use the storage session ID when releasing history.
+
+`PersistenceCheckpointer` matches only complete session IDs with a known owner in `session_exists` and `release`. Releasing `foo` preserves `foo:child` and unrelated KV entries. Unambiguous existing keys keep their original format and need no migration.
+
+The legacy format does not escape colons. Session `foo` with entity `child:agent:worker` and session `foo:agent:child` with entity `worker` produce the same agent state key. Neither session counts, restores, overwrites, or deletes that legacy record. Each pair uses a separate versioned key starting with `@ojcp2|`, with the UTF-8 bytes of the session ID and entity ID encoded separately. Older releases cannot read these keys. To restore ambiguous records, confirm ownership against application records before saving them again through the corresponding storage API.
+
+`Session::take_stream_rx(&mut self)` returns the receiver only once. Streaming hosts that reuse a session should keep this receiver and call `Session::begin_turn(inputs)` at the start of each turn. The caller must own the session exclusively through the end of the turn. Concurrent turns and reentry from callbacks are unsupported. When the host already called `pre_run` before the first turn, the new input is applied to the prepared state. With a checkpointer configured, the next turn clears local state from the previous managed turn, restores the latest committed checkpoint, and seeds the current input. Call `post_run().await` on success and only `close_stream().await` on failure. Keep draining output and end frames. Single-run hosts can continue to use the idempotent `pre_run` and `post_run` methods.
+
 ```rust
 use openjiuwen_core::session::{create_agent_session, OutputSchema, StreamMode};
 

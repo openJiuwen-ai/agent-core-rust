@@ -18,7 +18,15 @@ use std::sync::{Arc, Mutex};
 
 use serde_json::{Map, Value};
 
+use crate::agent_base::ability::{
+    is_cancelled_error, parse_tool_args, remote_dispatch_error, tool_error_dispatched,
+    tool_error_stage, Ability, AbilityManager, BaseAbilityManager, ToolExecutionEntry,
+};
+use crate::agent_base::ability_execution_error::AbilityExecutionError;
+use crate::agent_base::interrupt::ToolInterruptError;
+use crate::agent_base::rail::AgentCallbackContext;
 use crate::common::exception::BaseError;
+use crate::common::TagMatchStrategy;
 #[cfg(feature = "tools-mcp")]
 use crate::duplexagent::async_tasks::api::mcp_async_task_prompt_config::McpAsyncTaskPromptConfig;
 #[cfg(feature = "tools-mcp")]
@@ -29,20 +37,13 @@ use crate::duplexagent::async_tasks::tool::async_mcp_tool::{invoke_mcp_task_tool
 use crate::duplexagent::base::duplex_host_agent::DuplexHostAgent;
 use crate::models::message::ToolMessage;
 use crate::models::tool_call::ToolCall;
+use crate::session::agent_session::TaskScopedAgentSessionApi;
+use crate::session::session::Session;
 #[cfg(feature = "tools-mcp")]
 use crate::tools::mcp::task::{upgrade, McpTaskClient, McpTaskClientCapabilities};
 use crate::tools::tool_card::{with_tool_timeout, Tool, ToolCard};
 #[cfg(feature = "tools-mcp")]
 use crate::tools::tool_info::ToolInfo;
-use crate::common::TagMatchStrategy;
-use crate::session::agent_session::TaskScopedAgentSessionApi;
-use crate::session::session::Session;
-use crate::agent_base::ability::{
-    parse_tool_args, Ability, AbilityManager, BaseAbilityManager, ToolExecutionEntry,
-};
-use crate::agent_base::ability_execution_error::AbilityExecutionError;
-use crate::agent_base::interrupt::ToolInterruptError;
-use crate::agent_base::rail::AgentCallbackContext;
 
 use super::tool_call_json_support::build_tool_message_content;
 
@@ -193,15 +194,27 @@ impl DuplexMcpToolAdapter {
             Err(e) => {
                 let msg = format!("Tool execution error: {}", e.message());
                 log::error!("{}", msg);
-                return error_entry(tool_call, &msg);
+                // 对端可能已经执行。保留工具明确给出的阶段和取消信号。
+                let dispatched = tool_error_dispatched(&e);
+                let error = if is_cancelled_error(&e) || tool_error_stage(&e).is_some() {
+                    e
+                } else {
+                    remote_dispatch_error(&msg, dispatched)
+                };
+                return ToolExecutionEntry::failed(
+                    Value::String(msg.clone()),
+                    Some(ToolMessage::new(
+                        tool_call.id.as_deref().unwrap_or(""),
+                        &msg,
+                    )),
+                    Arc::new(error),
+                    dispatched,
+                );
             }
         };
         let content = build_tool_message_content(&result);
         let tool_message = ToolMessage::new(tool_call.id.as_deref().unwrap_or(""), &content);
-        ToolExecutionEntry {
-            result,
-            tool_message: Some(tool_message),
-        }
+        ToolExecutionEntry::ok(result, Some(tool_message), true)
     }
 
     /// Mirror Java `invokeRegisteredTool`.
@@ -497,10 +510,16 @@ pub async fn get_tool_from_resource_mgr(tool_id: &str, tag: Option<&str>) -> Opt
 /// the manager re-exports for its own catch paths).
 pub fn error_entry(tool_call: &ToolCall, msg: &str) -> ToolExecutionEntry {
     let tool_message = ToolMessage::new(tool_call.id.as_deref().unwrap_or(""), msg);
-    ToolExecutionEntry {
-        result: Value::String(msg.to_string()),
-        tool_message: Some(tool_message),
-    }
+    let err = crate::common::exception::build_error(
+        crate::common::exception::StatusCode::AgentToolExecutionError,
+        msg,
+    );
+    ToolExecutionEntry::failed(
+        Value::String(msg.to_string()),
+        Some(tool_message),
+        Arc::new(err),
+        false,
+    )
 }
 
 /// Mirror Java `DuplexAbilityManager.unwrapToolInterrupt`: walk the exception
@@ -540,8 +559,37 @@ fn interrupt_entry(tool_call: &ToolCall, interrupt: &ToolInterruptError) -> Tool
         );
     }
     let _ = tool_call;
-    ToolExecutionEntry {
-        result: Value::Object(result),
-        tool_message: None,
+    ToolExecutionEntry::ok(Value::Object(result), None, true)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::agent_base::ability::TOOL_STAGE_DISPATCH_UNKNOWN;
+    use crate::common::exception::{build_error, StatusCode};
+    use crate::tools::function::LocalFunction;
+
+    #[tokio::test]
+    async fn resolved_failure_cannot_be_treated_as_an_unstarted_tool() {
+        let card = ToolCard::new("action", "action", "fails after dispatch");
+        let action = LocalFunction::new(card, |_| {
+            Err(build_error(StatusCode::ToolExecutionError, "no response"))
+        });
+        let call = ToolCall::new("id", "action", "{}");
+        let entry = DuplexMcpToolAdapter::new()
+            .invoke_resolved_tool(
+                &call,
+                &serde_json::json!({}),
+                None,
+                &AsyncTaskKwargs::default(),
+                Arc::new(action),
+            )
+            .await;
+        assert!(entry.dispatched);
+        assert_eq!(
+            entry.execution_error.as_deref().and_then(tool_error_stage),
+            Some(TOOL_STAGE_DISPATCH_UNKNOWN)
+        );
+        assert!(!error_entry(&call, "missing").dispatched);
     }
 }

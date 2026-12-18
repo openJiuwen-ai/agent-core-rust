@@ -22,6 +22,12 @@ use super::rail_directives::{ForceFinishRequest, RetryRequest};
 // AgentCallbackContext
 // ---------------------------------------------------------------------------
 
+/// `InvocationContext` 扩展键：存放本次调用共享的可写 `ModelContext` 句柄
+///（`Arc<tokio::sync::Mutex<crate::context::ModelContext>>`）。
+///
+/// 锁纪律：任何回调或模型调用前必须释放锁，严禁持锁 `.await` 外部回调。
+pub const SHARED_MODEL_CONTEXT_KEY: &str = "openjiuwen.shared_model_context";
+
 /// Stable request metadata and independent extension state for one invocation.
 ///
 /// Clones share extension values through `Arc`, while new invocations start
@@ -35,6 +41,20 @@ pub struct InvocationContext {
 }
 
 impl InvocationContext {
+    /// 获取本次 ReAct 执行的协作式取消令牌。宿主应在分发或克隆上下文前获取令牌。
+    ///
+    /// 调用 `cancel()` 会中断在途的模型或工具等待，并保留调用级收尾回调。
+    /// 宿主仍需等待执行返回。令牌不负责停止已交给外部设备的工作。
+    pub fn cancellation_token(&mut self) -> tokio_util::sync::CancellationToken {
+        const KEY: &str = "openjiuwen.react.cancellation";
+        if let Some(token) = self.get::<tokio_util::sync::CancellationToken>(KEY) {
+            return token.as_ref().clone();
+        }
+        let token = tokio_util::sync::CancellationToken::new();
+        self.insert(KEY, Arc::new(token.clone()));
+        token
+    }
+
     pub fn insert<T: Any + Send + Sync>(&mut self, key: impl Into<String>, value: Arc<T>) {
         self.extensions.insert(key.into(), value);
     }

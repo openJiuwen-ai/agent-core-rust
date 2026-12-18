@@ -17,6 +17,14 @@ Facade: `crates/core/src/models.rs`. The former `foundation::llm` surface was me
 
 Provider implementations are feature-gated: `OpenAIModelClient` requires `models-openai`; custom callback models require `models-custom`; inference-affinity models require `models-inference-affinity`; DashScope multimodal support requires `models-dashscope`.
 
+## ModelClientConfig
+
+New Rust clients and older JSON configurations that omit `use_shared_llm_http_client` use independent HTTP pools by default. Set `with_use_shared_llm_http_client(true)` to enable process-wide sharing. A client with `ssl_cert` always gets a private pool so each new client rechecks the certificate path and file. Recreate the client after rotating the certificate.
+
+OpenAI, InferenceAffinity and Custom streams accept `with_stream_first_chunk_timeout(Some(seconds))` and `with_stream_idle_timeout(Some(seconds))`. The first limit applies to the first model chunk. The second applies to each subsequent wait. Each defaults to `None`, which disables that limit. For HTTP clients the first limit includes connection setup, retries and response headers. SSE comments do not reset the timers. The overall HTTP timeout still applies. On a stream timeout the runtime requests cancellation from the custom handler. Stopping the work depends on the handler's cancellation support.
+
+Add these three fields to existing Rust struct literals. [Python configuration](../../py/model/configs.md) explicitly supplies its own defaults.
+
 ## struct Model
 
 ### new / with_client / invoke / stream

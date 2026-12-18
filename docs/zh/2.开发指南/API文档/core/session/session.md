@@ -24,6 +24,14 @@
 
 `Session` 的 id 是上下文、Store 和流注册的关联键。调用方应在跨多个异步任务共享 Session 时使用 `SessionRef` 或 API trait，避免把 `&mut Session` 跨 `.await` 持有。输出通过 `OutputSchema`/`TraceSchema` 写入流，消费者必须处理关闭、错误和取消。
 
+默认会话和 `CheckpointerFactory::get_checkpointer(None)` 共用进程默认检查点。未配置后端时，内置内存提供者也使用同一实例。`default_inmemory()` 仍创建独立实例。释放时使用存储会话 ID。
+
+`PersistenceCheckpointer` 的 `session_exists` 和 `release` 只匹配归属明确的完整会话 ID。释放 `foo` 会保留 `foo:child` 和无关的 KV 项。可唯一解析的旧键沿用原格式，无需迁移。
+
+旧格式未转义冒号。例如，会话 `foo` 搭配实体 `child:agent:worker`，与会话 `foo:agent:child` 搭配实体 `worker`，会生成同一个 Agent 状态键。系统不会将这条旧记录计入任何会话，也不会自动恢复、覆盖或删除它。两组标识各自使用以 `@ojcp2|` 开头的版本化键，按 UTF-8 字节分别编码会话和实体 ID。旧版本无法读取这些新键。需要恢复歧义旧数据时，请先根据业务记录确认原始会话和实体，再通过对应存储接口重新保存。
+
+`Session::take_stream_rx(&mut self)` 只能成功取出一次接收端。按轮托管流式执行的宿主应保留接收端，并在每轮开始时调用 `Session::begin_turn(inputs)`。调用方必须独占会话直至本轮结束，禁止并发启动或在回调中重入。如果宿主已在首轮调用 `pre_run`，则只补充本轮输入并保留宿主暂存的状态。配置检查点时，下一轮会清除前一托管轮次的本地状态，从已提交的检查点恢复并写入当前输入。成功后调用 `post_run().await`，失败只调用 `close_stream().await`。宿主应持续消费输出和结束帧。只运行一次时，仍可使用幂等的 `pre_run` 和 `post_run`。
+
 ```rust
 use openjiuwen_core::session::{create_agent_session, OutputSchema, StreamMode};
 

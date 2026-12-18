@@ -6,11 +6,31 @@ import json
 import re
 import uuid
 
-from .._rust import (
+from .kv_cache import KV_CACHE_AFFINITY_PARENT_SESSION_ID_ENV, KV_CACHE_AFFINITY_SESSION_ID_ENV
+from .types import (
+    AssistantMessage,
+    AssistantMessageChunk,
+    ModelClientConfig,
+    ModelRequestConfig,
+    SystemMessage,
+    ToolCall,
+    ToolMessage,
+    UsageMetadata,
+    UserMessage,
+)
+from .base import (
+    BaseModelClient,
     Model,
+    RustModel,
+    build_sync_model,
+    clear_model_clients,
+    list_model_clients,
+    register_model_client,
+    resolve_model_client,
+    unregister_model_client,
+)
+from .._rust import (
     OpenAIModelClient,
-    create_model_client,
-    init_model,
     is_openai_account_provider,
     load_settings_json,
     normalize_provider,
@@ -18,9 +38,23 @@ from .._rust import (
 )
 
 __all__ = [
+    "KV_CACHE_AFFINITY_PARENT_SESSION_ID_ENV",
+    "KV_CACHE_AFFINITY_SESSION_ID_ENV",
+    "AssistantMessage",
+    "BaseModelClient",
+    "AssistantMessageChunk",
     "Model",
+    "ModelClientConfig",
+    "ModelRequestConfig",
     "OpenAIModelClient",
+    "SystemMessage",
+    "ToolCall",
+    "ToolMessage",
+    "UsageMetadata",
+    "UserMessage",
+    "RustModel",
     "build_headers",
+    "clear_model_clients",
     "build_request_body",
     "convert_messages",
     "convert_tools",
@@ -29,15 +63,19 @@ __all__ = [
     "init_model",
     "is_openai_account_provider",
     "iter_sse_events",
+    "list_model_clients",
     "load_settings_json",
     "message_from_stream_chunk",
     "normalize_model_client_config",
     "normalize_provider",
     "parse_response",
     "parse_sse_block",
+    "register_model_client",
     "raise_for_http_error",
+    "resolve_model_client",
     "save_settings_json",
     "summarize_provider_error_text",
+    "unregister_model_client",
 ]
 
 _MAX_ERROR_CHARS = 500
@@ -321,3 +359,18 @@ def raise_for_http_error(status_code: int, body="") -> None:
     """Raise for a non-2xx Responses HTTP status."""
     if int(status_code) >= 400:
         raise RuntimeError(f"HTTP {status_code}: {summarize_provider_error_text(body)}")
+
+
+def init_model(client_config_json: str, model_config_json: str | None = None) -> RustModel:
+    """Build a synchronous `RustModel` from JSON config documents (compat entry).
+
+    保持旧绑定行为：返回底层同步句柄（`invoke(model_name, messages_json)`），配置
+    先过 `from_wire` 归一（缺 `client_id` 也能用）。需要 openjiuwen 语义的异步门面
+    请用 `Model(...)`。
+    """
+    return build_sync_model(client_config_json, model_config_json)
+
+
+def create_model_client(client_config_json: str, model_config_json: str | None = None) -> RustModel:
+    """Alias of `init_model` kept for openjiuwen parity（同样返回同步句柄）。"""
+    return build_sync_model(client_config_json, model_config_json)

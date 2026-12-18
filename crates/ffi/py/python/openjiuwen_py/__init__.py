@@ -52,7 +52,15 @@ from .single_agent import *  # noqa: F401,F403
 from .skills import *  # noqa: F401,F403
 from .store import *  # noqa: F401,F403
 from .sysop import *  # noqa: F401,F403
-from .tool import default_client_output, is_client_tool  # noqa: F401
+from .tool import (  # noqa: F401
+    LocalFunction,
+    Tool,
+    ToolCard,
+    ToolExposure,
+    ToolOutput,
+    default_client_output,
+    is_client_tool,
+)
 from .workflow import *  # noqa: F401,F403
 
 __all__ = ["version",

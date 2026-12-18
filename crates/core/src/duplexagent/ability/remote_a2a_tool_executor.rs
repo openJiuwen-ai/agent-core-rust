@@ -30,6 +30,10 @@ use futures::StreamExt;
 use serde_json::{Map, Value};
 
 #[cfg(feature = "a2a_remote")]
+use crate::agent_base::ability::{parse_tool_args, ToolExecutionEntry};
+use crate::agent_base::ability_execution_error::AbilityExecutionError;
+use crate::agent_base::rail::SessionRef;
+#[cfg(feature = "a2a_remote")]
 use crate::duplexagent::async_tasks::tool::async_mcp_tool::AsyncTaskKwargs;
 use crate::duplexagent::delegation::delegation_tool_args_util;
 #[cfg(feature = "a2a_remote")]
@@ -45,10 +49,6 @@ use crate::models::tool_call::ToolCall;
 use crate::remote_agent_access::{get_remote_agent, A2aCapableRemoteAgent, RemoteStreamFrame};
 use crate::session::session::Session;
 use crate::session::session_api::SessionApi;
-#[cfg(feature = "a2a_remote")]
-use crate::agent_base::ability::{parse_tool_args, ToolExecutionEntry};
-use crate::agent_base::ability_execution_error::AbilityExecutionError;
-use crate::agent_base::rail::SessionRef;
 
 /// Fill missing remote-agent tool args that Java rails normally inject before
 /// dispatch (`DemoRemoteAgentArgsRail` subtask→query / `deviceId`,
@@ -286,10 +286,11 @@ pub async fn execute_remote_a2a_streaming(
         .unwrap_or_else(|| merged_value.clone());
     let content = super::tool_call_json_support::format_tool_result_content(&unwrapped);
     let tool_message = ToolMessage::new(tc.id.as_deref().unwrap_or(""), &content);
-    Ok(Some(ToolExecutionEntry {
-        result: merged_value,
-        tool_message: Some(tool_message),
-    }))
+    Ok(Some(ToolExecutionEntry::ok(
+        merged_value,
+        Some(tool_message),
+        true,
+    )))
 }
 
 /// Mirror Java `ToolExecutionEntry(result, toolMessage)` helper used by the

@@ -14,6 +14,7 @@ use openjiuwen_core::a2a::client::{build_client, A2aClient, A2aClientConfig};
 use openjiuwen_core::a2a::server::{build_card_from_json, serve_with_listener, RustA2aExecutor};
 
 use crate::runtime::runtime;
+use crate::util::block;
 
 fn parse_json(text: &str, label: &str) -> PyResult<Value> {
     serde_json::from_str(text).map_err(|e| PyValueError::new_err(format!("{label}: {e}")))
@@ -49,7 +50,7 @@ impl PyA2aClient {
     ) -> PyResult<String> {
         let request = parse_json(request_json, "request_json")?;
         let inner = self.inner.clone();
-        py.allow_threads(|| runtime().block_on(inner.send_message(&request, timeout)))
+        block(py, inner.send_message(&request, timeout))
             .map_err(|e| PyRuntimeError::new_err(format!("{e}")))
     }
 
@@ -57,8 +58,7 @@ impl PyA2aClient {
     #[pyo3(signature = (task_id, timeout = -1.0))]
     fn get_task(&self, py: Python<'_>, task_id: &str, timeout: f32) -> PyResult<String> {
         let inner = self.inner.clone();
-        let task = py
-            .allow_threads(|| runtime().block_on(inner.get_task(task_id, timeout)))
+        let task = block(py, inner.get_task(task_id, timeout))
             .map_err(|e| PyRuntimeError::new_err(format!("{e}")))?;
         serde_json::to_string(&task)
             .map_err(|e| PyValueError::new_err(format!("serialize task: {e}")))
@@ -68,8 +68,7 @@ impl PyA2aClient {
     #[pyo3(signature = (task_id, timeout = -1.0))]
     fn cancel_task(&self, py: Python<'_>, task_id: &str, timeout: f32) -> PyResult<String> {
         let inner = self.inner.clone();
-        let task = py
-            .allow_threads(|| runtime().block_on(inner.cancel_task(task_id, timeout)))
+        let task = block(py, inner.cancel_task(task_id, timeout))
             .map_err(|e| PyRuntimeError::new_err(format!("{e}")))?;
         serde_json::to_string(&task)
             .map_err(|e| PyValueError::new_err(format!("serialize task: {e}")))
@@ -78,7 +77,7 @@ impl PyA2aClient {
     /// `client.destroy()`.
     fn destroy(&self, py: Python<'_>) -> PyResult<()> {
         let inner = self.inner.clone();
-        py.allow_threads(|| runtime().block_on(inner.destroy()))
+        block(py, inner.destroy())
             .map_err(|e| PyRuntimeError::new_err(format!("{e}")))
     }
 

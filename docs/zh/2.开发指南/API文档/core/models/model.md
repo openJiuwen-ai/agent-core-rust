@@ -19,6 +19,14 @@
 
 Provider 实现按 feature 拆分：`OpenAIModelClient` 需要 `models-openai`，自定义回调式模型需要 `models-custom`，推理亲和模型需要 `models-inference-affinity`；DashScope 多模态能力需要 `models-dashscope`。
 
+## ModelClientConfig
+
+Rust 新建的客户端和省略 `use_shared_llm_http_client` 的旧 JSON 默认使用独立 HTTP 连接池。调用 `with_use_shared_llm_http_client(true)` 可启用进程内共享。指定 `ssl_cert` 后始终使用独立客户端，确保每次构造时重新检查证书路径和文件。更换证书后请重新创建客户端。
+
+OpenAI、InferenceAffinity 和 Custom 的流式调用支持 `with_stream_first_chunk_timeout(Some(seconds))` 和 `with_stream_idle_timeout(Some(seconds))`，分别限制等待首个模型分片和后续各分片的时间。两个字段默认为 `None`，不设置对应时限。HTTP 客户端的首片时限包含建连、重试和等待响应头，SSE 注释不会重置计时。请求总超时仍然生效。自定义客户端在流超时时会收到取消请求，实际停止取决于处理器的取消实现。
+
+使用 Rust 结构体字面量的调用方需要补齐上述三个字段。[Python 配置](../../py/model/configs.md)显式传入自己的默认值。
+
 ## struct Model
 
 ### new / with_client / invoke / stream

@@ -75,17 +75,18 @@ use futures::future::join_all;
 use serde_json::Value;
 use tokio::sync::Semaphore;
 
+use crate::agent_base::ability::{
+    parse_tool_args, remote_dispatch_error, tool_error_dispatched, AbilityManager,
+    AddAbilityResult, BaseAbilityManager, ToolExecutionEntry,
+};
+use crate::agent_base::ability_execution_error::AbilityExecutionError;
+use crate::agent_base::agent_card::AgentCard;
+use crate::agent_base::rail::AgentCallbackContext;
 use crate::models::message::ToolMessage;
 use crate::models::tool_call::ToolCall;
 use crate::multi_agent::team_runtime::CommunicableAgent;
 use crate::multi_agent_bridge::team_metadata;
 use crate::session::session::Session;
-use crate::agent_base::ability::{
-    parse_tool_args, AbilityManager, AddAbilityResult, BaseAbilityManager, ToolExecutionEntry,
-};
-use crate::agent_base::ability_execution_error::AbilityExecutionError;
-use crate::agent_base::agent_card::AgentCard;
-use crate::agent_base::rail::AgentCallbackContext;
 use crate::tools::tool_info::ToolInfo;
 
 /// 未给 `max_parallel_sub_agents` 时的并发上限（Python 默认参数 `10`）。
@@ -336,10 +337,7 @@ impl AbilityManager for P2PAbilityManager {
             .and_then(|value| value.as_str().map(str::to_string))
             .filter(|id| !id.is_empty())
         {
-            metadata.insert(
-                team_metadata::TURN_ID.to_string(),
-                Value::String(turn_id),
-            );
+            metadata.insert(team_metadata::TURN_ID.to_string(), Value::String(turn_id));
         }
         // The worker parks its result under the supervisor's stable agent
         // session so the placeholder scan can close with the real T.
@@ -365,16 +363,18 @@ impl AbilityManager for P2PAbilityManager {
             .and_then(Value::as_str)
             .filter(|id| !id.is_empty())
             .map(str::to_string)
-            .or_else(|| match (
-                session_id.as_deref(),
-                metadata.get(team_metadata::TURN_ID).and_then(Value::as_str),
-            ) {
-                (Some(base), Some(turn))
-                    if !base.is_empty() && !turn.is_empty() && !base.contains('#') =>
-                {
-                    Some(format!("{base}#{turn}"))
+            .or_else(|| {
+                match (
+                    session_id.as_deref(),
+                    metadata.get(team_metadata::TURN_ID).and_then(Value::as_str),
+                ) {
+                    (Some(base), Some(turn))
+                        if !base.is_empty() && !turn.is_empty() && !base.contains('#') =>
+                    {
+                        Some(format!("{base}#{turn}"))
+                    }
+                    _ => session_id.clone(),
                 }
-                _ => session_id.clone(),
             });
 
         log::debug!(
@@ -383,6 +383,12 @@ impl AbilityManager for P2PAbilityManager {
             card.id()
         );
 
+        // 只有本地路由已明确不可用时才能断言未派发。响应失败不能证明远端没有执行。
+        let routable = self
+            .link
+            .runtime()
+            .is_ok_and(|runtime| runtime.has_agent(card.id()))
+            && self.link.agent_id().is_ok_and(|id| !id.is_empty());
         let send_result = self
             .link
             .send_with_metadata(
@@ -407,7 +413,7 @@ impl AbilityManager for P2PAbilityManager {
             Err(error) => {
                 let message = format!("P2P dispatch to '{tool_name}' failed: {}", error.message());
                 log::warn!("[P2PAbilityManager] {message}");
-                return Err(build_execution_error(tool_call, &message));
+                return Err(build_execution_error(tool_call, &message, routable));
             }
         };
 
@@ -415,10 +421,7 @@ impl AbilityManager for P2PAbilityManager {
             tool_call.id.as_deref().unwrap_or(""),
             &tool_message_content(&result),
         );
-        Ok(ToolExecutionEntry {
-            result,
-            tool_message: Some(tool_message),
-        })
+        Ok(ToolExecutionEntry::ok(result, Some(tool_message), true))
     }
 }
 
@@ -430,13 +433,17 @@ fn parallel_failure_entry(
 ) -> ToolExecutionEntry {
     let message = format!("P2P parallel dispatch failed: {}", error.inner().message());
     log::error!("[P2PAbilityManager] {message}");
-    ToolExecutionEntry {
-        result: serde_json::Value::Null,
-        tool_message: Some(ToolMessage::new(
+    let dispatched = tool_error_dispatched(error.inner());
+    let err = remote_dispatch_error(&message, dispatched);
+    ToolExecutionEntry::failed(
+        serde_json::Value::Null,
+        Some(ToolMessage::new(
             tool_call.id.as_deref().unwrap_or(""),
             &message,
         )),
-    }
+        std::sync::Arc::new(err),
+        dispatched,
+    )
 }
 
 /// Python `str(result)` 的 Rust 近似（差异 6）。
@@ -448,13 +455,13 @@ fn tool_message_content(result: &serde_json::Value) -> String {
 }
 
 /// 差异 7：java `buildExecutionError(toolCall, message)` 的同形重建。
-fn build_execution_error(tool_call: &ToolCall, message: &str) -> AbilityExecutionError {
+fn build_execution_error(
+    tool_call: &ToolCall,
+    message: &str,
+    dispatched: bool,
+) -> AbilityExecutionError {
     let tool_message = ToolMessage::new(tool_call.id.as_deref().unwrap_or(""), message);
-    AbilityExecutionError::new(
-        crate::common::exception::StatusCode::AgentToolExecutionError,
-        message,
-        tool_message,
-    )
+    AbilityExecutionError::from_base_error(remote_dispatch_error(message, dispatched), tool_message)
 }
 
 #[cfg(test)]
@@ -842,7 +849,10 @@ mod tests {
         manager.execute(&ctx(), &calls, Some(&session), None).await;
 
         let dispatched = dispatches(&executor)[0].2.clone().expect("session id");
-        assert_ne!(dispatched, "sess-42", "must not share the supervisor session");
+        assert_ne!(
+            dispatched, "sess-42",
+            "must not share the supervisor session"
+        );
         assert!(uuid::Uuid::parse_str(&dispatched).is_ok(), "{dispatched}");
     }
 
@@ -947,6 +957,7 @@ mod tests {
         let entries = manager.execute(&ctx(), &calls, None, None).await;
 
         assert_eq!(entries.len(), 1);
+        assert!(entries[0].dispatched);
         assert_eq!(entries[0].result, Value::Null);
         let content = entries[0]
             .tool_message
@@ -1127,6 +1138,7 @@ mod tests {
         let calls = vec![tool_call("ghost_agent", "tc1")];
         let entries = manager.execute(&ctx(), &calls, None, None).await;
 
+        assert!(!entries[0].dispatched);
         assert_eq!(entries[0].result, Value::Null);
         let content = entries[0]
             .tool_message
