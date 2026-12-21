@@ -49,18 +49,19 @@ public abstract class AgentRail {
      * <p>Mirrors Python's {@code EVENT_METHOD_MAP} exported in
      * {@code rail.__all__}.</p>
      */
-    public static final Map<AgentCallbackEvent, String> EVENT_METHOD_MAP =
-            Collections.unmodifiableMap(new EnumMap<>(AgentCallbackEvent.class));
+    public static final Map<AgentCallbackEvent, String> EVENT_METHOD_MAP;
 
     static {
-        EVENT_METHOD_MAP.put(AgentCallbackEvent.BEFORE_INVOKE, "beforeInvoke");
-        EVENT_METHOD_MAP.put(AgentCallbackEvent.AFTER_INVOKE, "afterInvoke");
-        EVENT_METHOD_MAP.put(AgentCallbackEvent.BEFORE_MODEL_CALL, "beforeModelCall");
-        EVENT_METHOD_MAP.put(AgentCallbackEvent.AFTER_MODEL_CALL, "afterModelCall");
-        EVENT_METHOD_MAP.put(AgentCallbackEvent.ON_MODEL_EXCEPTION, "onModelException");
-        EVENT_METHOD_MAP.put(AgentCallbackEvent.BEFORE_TOOL_CALL, "beforeToolCall");
-        EVENT_METHOD_MAP.put(AgentCallbackEvent.AFTER_TOOL_CALL, "afterToolCall");
-        EVENT_METHOD_MAP.put(AgentCallbackEvent.ON_TOOL_EXCEPTION, "onToolException");
+        EnumMap<AgentCallbackEvent, String> eventMethodMap = new EnumMap<>(AgentCallbackEvent.class);
+        eventMethodMap.put(AgentCallbackEvent.BEFORE_INVOKE, "beforeInvoke");
+        eventMethodMap.put(AgentCallbackEvent.AFTER_INVOKE, "afterInvoke");
+        eventMethodMap.put(AgentCallbackEvent.BEFORE_MODEL_CALL, "beforeModelCall");
+        eventMethodMap.put(AgentCallbackEvent.AFTER_MODEL_CALL, "afterModelCall");
+        eventMethodMap.put(AgentCallbackEvent.ON_MODEL_EXCEPTION, "onModelException");
+        eventMethodMap.put(AgentCallbackEvent.BEFORE_TOOL_CALL, "beforeToolCall");
+        eventMethodMap.put(AgentCallbackEvent.AFTER_TOOL_CALL, "afterToolCall");
+        eventMethodMap.put(AgentCallbackEvent.ON_TOOL_EXCEPTION, "onToolException");
+        EVENT_METHOD_MAP = Collections.unmodifiableMap(eventMethodMap);
     }
 
     private int priority = 50;
