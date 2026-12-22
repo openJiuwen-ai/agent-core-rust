@@ -58,7 +58,9 @@ public final class JniContextEngine {
 
     public static native void nativeDispose(String handle);
 
-    public static native String nativeCreateContext(Object[] args);
+    public static native String nativeCreateContext(String handle, String contextId, String sessionId,
+                                                    String processorsJson, String historyJson,
+                                                    String tokenCounterJson);
 
     public static native String nativeGetContext(String handle, String contextId, String sessionId);
 
@@ -85,7 +87,11 @@ public final class JniContextEngine {
 
     public static native String nativeContextStatistic(String handle);
 
-    public static native String nativeContextGetContextWindow(Object[] args);
+    public static native String nativeContextGetContextWindow(String handle,
+                                                              String systemMessagesJson, String toolsJson,
+                                                              String windowSizeJson,
+                                                              String dialogueRoundJson,
+                                                              String kwargsJson);
 
     public static native String nativeContextCompress(
             String handle, String processorTypesJson, String kwargsJson);
@@ -115,13 +121,13 @@ public final class JniContextEngine {
         Object history = spec.history();
         Object tokenCounter = spec.tokenCounter();
         try {
-            return nativeCreateContext(new Object[] {
-                    handle,
-                    contextId != null ? contextId : "null",
-                    sessionId != null ? sessionId : "null",
-                    processors != null ? MAPPER.writeValueAsString(processors) : "null",
-                    history != null ? MAPPER.writeValueAsString(history) : "null",
-                    tokenCounter != null ? MAPPER.writeValueAsString(tokenCounter) : "null"});
+            String contextIdValue = contextId != null ? contextId : "null";
+            String sessionIdValue = sessionId != null ? sessionId : "null";
+            String processorsJson = processors != null ? MAPPER.writeValueAsString(processors) : "null";
+            String historyJson = history != null ? MAPPER.writeValueAsString(history) : "null";
+            String tokenCounterJson = tokenCounter != null ? MAPPER.writeValueAsString(tokenCounter) : "null";
+            return nativeCreateContext(handle, contextIdValue, sessionIdValue, processorsJson,
+                    historyJson, tokenCounterJson);
         } catch (JsonProcessingException e) {
             throw com.openjiuwen.core.common.exception.ErrorHelper.buildError(com.openjiuwen.core.common.exception.StatusCode.COMMON_JSON_EXECUTION_PROCESS_ERROR,
                     "JniContextEngine.createContext serialize failed: " + e.getMessage(), null, e, java.util.Map.of());

@@ -98,13 +98,13 @@ public class JniModelContext extends ModelContext {
             Integer windowSize,
             Integer dialogueRound,
             Map<String, Object> kwargs) {
-        String json = JniContextEngine.nativeContextGetContextWindow(new Object[] {
+        String json = JniContextEngine.nativeContextGetContextWindow(
                 contextHandle,
                 toJson(systemMessages),
                 toJson(tools),
                 toJson(windowSize),
                 toJson(dialogueRound),
-                toJson(kwargs != null ? kwargs : Map.of())});
+                toJson(kwargs != null ? kwargs : Map.of()));
         try {
             ContextWindow window = MAPPER.readValue(json, ContextWindow.class);
             // readValue deserializes contextMessages into a plain List<BaseMessage>
