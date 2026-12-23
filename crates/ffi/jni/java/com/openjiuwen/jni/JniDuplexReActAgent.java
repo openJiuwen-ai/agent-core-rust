@@ -429,6 +429,14 @@ public class JniDuplexReActAgent {
             String contextMessagesJson) {
     }
 
+    /** ABI used by Rust JniCallbackRail, retained alongside the Java record overload. */
+    public static String dispatchCallback(Object callback, String inputsJson, String exceptionMsg,
+            Object agent, String roundContextJson, String sessionId, String extraJson,
+            String contextMessagesJson) {
+        return dispatchCallback(new CallbackDispatch(callback, inputsJson, exceptionMsg, agent,
+                roundContextJson, sessionId, extraJson, contextMessagesJson));
+    }
+
     public static String dispatchCallback(CallbackDispatch dispatch) {
         Object callback = dispatch.callback();
         String inputsJson = dispatch.inputsJson();

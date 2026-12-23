@@ -113,7 +113,9 @@ public final class JniModelClient {
      * @return {@link com.openjiuwen.core.foundation.llm.schema.ImageGenerationResponse} JSON,
      *         or an error object
      */
-    public static native String nativeGenerateImage(Object[] args);
+    public static native String nativeGenerateImage(String handle, String messagesJson, String model,
+                                                    String size, String negativePrompt, int n,
+                                                    boolean promptExtend, boolean watermark, int seed);
 
     /**
      * Generate speech audio via the Rust {@code Model} (non-streaming).
@@ -148,7 +150,11 @@ public final class JniModelClient {
      * @return {@link com.openjiuwen.core.foundation.llm.schema.VideoGenerationResponse} JSON,
      *         or an error object
      */
-    public static native String nativeGenerateVideo(Object[] args);
+    public static native String nativeGenerateVideo(String handle, String messagesJson, String imgUrl,
+                                                    String audioUrl, String model, String size,
+                                                    String resolution, int duration,
+                                                    boolean promptExtend, boolean watermark,
+                                                    String negativePrompt, int seed);
 
     /**
      * Drop the Rust {@code Arc<Model>} from the registry.
@@ -193,8 +199,8 @@ public String generateImage(ImageReqSpec spec) {
         boolean promptExtend = spec.promptExtend();
         boolean watermark = spec.watermark();
         int seed = spec.seed();
-        return nativeGenerateImage(new Object[] {handle, messagesJson, model, size, negativePrompt,
-                n, promptExtend, watermark, seed});
+        return nativeGenerateImage(handle, messagesJson, model, size, negativePrompt,
+                n, promptExtend, watermark, seed);
     }
 
     /**
@@ -224,8 +230,8 @@ public String generateVideo(VideoReqSpec spec) {
         boolean watermark = spec.watermark();
         String negativePrompt = spec.negativePrompt();
         int seed = spec.seed();
-        return nativeGenerateVideo(new Object[] {handle, messagesJson, imgUrl, audioUrl, model, size,
-                resolution, duration, promptExtend, watermark, negativePrompt, seed});
+        return nativeGenerateVideo(handle, messagesJson, imgUrl, audioUrl, model, size,
+                resolution, duration, promptExtend, watermark, negativePrompt, seed);
     }
 
     public void destroy() {

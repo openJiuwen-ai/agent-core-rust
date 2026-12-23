@@ -208,6 +208,13 @@ public class JniReActAgent {
             String extraJson, String sessionId, String contextMessagesJson) {
     }
 
+    /** ABI used by Rust JniCallbackRail, retained alongside the Java record overload. */
+    public static String dispatchCallbackWithWriteback(Object callback, String inputsJson,
+            String exceptionMsg, String extraJson, String sessionId, String contextMessagesJson) {
+        return dispatchCallbackWithWriteback(new CallbackWriteback(callback, inputsJson, exceptionMsg,
+                extraJson, sessionId, contextMessagesJson));
+    }
+
     public static String dispatchCallbackWithWriteback(CallbackWriteback request) {
         Object callback = request.callback();
         String inputsJson = request.inputsJson();
