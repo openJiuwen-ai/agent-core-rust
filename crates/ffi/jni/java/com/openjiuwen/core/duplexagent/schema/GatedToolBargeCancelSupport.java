@@ -190,7 +190,7 @@ public final class GatedToolBargeCancelSupport {
                 && !hasToolResponse(modelContext, callId)) {
             CancelTaFormatter resolved = formatter != null ? formatter : CancelTaFormatter.DEFAULT;
             SyntheticTaContent content = resolved.format(toolName, parkedUserQuery, side);
-            wrote = JniGatedBargeCancel.nativeGatedCloseCallWithCancelMock(new Object[] {
+            wrote = JniGatedBargeCancel.nativeGatedCloseCallWithCancelMock(
                     handle,
                     sessionId,
                     callId,
@@ -199,7 +199,7 @@ public final class GatedToolBargeCancelSupport {
                     parkedUserQuery,
                     side == Side.DELEGATE,
                     content.toolMessageContent(),
-                    content.assistantMessageContent()});
+                    content.assistantMessageContent());
         }
         if (sessionId != null && callId != null && !callId.isBlank()) {
             JniGatedBargeCancel.nativeGatedComplete(sessionId, callId);

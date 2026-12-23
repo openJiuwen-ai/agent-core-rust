@@ -53,5 +53,8 @@ public final class JniGatedBargeCancel {
             String toolName, String message, String stage, String mcpTaskId);
     public static native String nativeMcpAsyncTaskProgressQuery(
             String message, String stage, String mcpTaskId);
-    public static native boolean nativeGatedCloseCallWithCancelMock(Object[] args);
+    public static native boolean nativeGatedCloseCallWithCancelMock(
+            String contextHandle, String sessionId, String callId, String toolName,
+            String hostTaskId, String parkedUserQuery, boolean delegate,
+            String toolContent, String assistantContent);
 }
