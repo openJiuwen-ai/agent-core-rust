@@ -33,3 +33,11 @@ fn use_session_type() {
 ```
 
 `Config` reads built-in defaults, then overlays process environment and thread-local Workflow variables. Cloning a config creates a snapshot. Restoring context or task state also requires coordinating Session checkpoints, ContextEngine, and Controller lifecycles.
+
+## Session isolation in persistent checkpoints
+
+`PersistenceCheckpointer` matches only complete session IDs with a known owner in `session_exists` and `release`. Releasing `foo` preserves `foo:child` and unrelated KV entries. Unambiguous existing keys keep their original format and need no migration.
+
+The legacy format does not escape colons. Session `foo` with entity `child:agent:worker` and session `foo:agent:child` with entity `worker` produce the same agent state key. Neither session counts, restores, overwrites, or deletes that legacy record. Each pair uses a separate versioned key starting with `@ojcp2|`, with the UTF-8 bytes of the session ID and entity ID encoded separately. Older releases cannot read these keys. To restore ambiguous records, confirm ownership against application records before saving them again through the corresponding storage API.
+
+Before mixing releases or rolling back, back up the data and check that all readers and writers support the new keys. Older versions may read stale records and may delete other sessions’ legacy keys during prefix cleanup.
