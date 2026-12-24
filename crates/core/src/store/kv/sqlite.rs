@@ -25,9 +25,8 @@
 //! `InProcessRedisClient` uses plain `String::starts_with` (no wildcard
 //! semantics). A naive SQLite `LIKE prefix || '%'` would mis-match on keys
 //! containing `%` or `_`. To match the in-memory backend's literal-prefix
-//! semantics, prefix scans use `substr(key, 1, len(prefix)) = prefix` — a pure
-//! byte-prefix match with no wildcard expansion. Checkpointer prefixes are
-//! `session_id:` (no wildcards), so this is both correct and future-proof.
+//! semantics, both reads and deletes require the literal prefix at position
+//! one. Prefix reads also accept TEXT values from other writers.
 
 use std::collections::BTreeMap;
 use std::sync::Mutex;
@@ -196,19 +195,18 @@ impl BaseKVStore for SqliteKVStore {
     }
 
     fn get_by_prefix(&self, prefix: &str) -> Result<BTreeMap<String, RedisValue>, StoreError> {
-        // Literal prefix match via substr — no LIKE wildcard expansion. Mirrors
-        // InProcessRedisClient's `String::starts_with` semantics exactly.
+        // instr 直接匹配起始位置，避免混用字节数和字符数，也能匹配内嵌 NUL。
         let conn = self.conn.lock().map_err(|e| {
             StoreError::operation("get_by_prefix", format!("conn lock poisoned: {e}"))
         })?;
-        let plen = prefix.len() as i64;
         let mut stmt = conn
-            .prepare("SELECT key, value FROM kv WHERE substr(key, 1, ?1) = ?2")
+            .prepare("SELECT key, value FROM kv WHERE instr(key, ?1) = 1")
             .map_err(|e| StoreError::operation("get_by_prefix", format!("sqlite prepare: {e}")))?;
         let rows = stmt
-            .query_map(params![plen, prefix], |row| {
+            .query_map(params![prefix], |row| {
                 let key: String = row.get(0)?;
-                let value: Vec<u8> = row.get(1)?;
+                // 共享表中的其他写入方可能使用 TEXT，按原始字节读取两种存储类型。
+                let value = row.get_ref(1)?.as_bytes()?.to_vec();
                 Ok((key, value))
             })
             .map_err(|e| StoreError::operation("get_by_prefix", format!("sqlite query: {e}")))?;
@@ -225,12 +223,10 @@ impl BaseKVStore for SqliteKVStore {
         let conn = self.conn.lock().map_err(|e| {
             StoreError::operation("delete_by_prefix", format!("conn lock poisoned: {e}"))
         })?;
-        let plen = prefix.len() as i64;
-        conn.execute(
-            "DELETE FROM kv WHERE substr(key, 1, ?1) = ?2",
-            params![plen, prefix],
-        )
-        .map_err(|e| StoreError::operation("delete_by_prefix", format!("sqlite delete: {e}")))?;
+        conn.execute("DELETE FROM kv WHERE instr(key, ?1) = 1", params![prefix])
+            .map_err(|e| {
+                StoreError::operation("delete_by_prefix", format!("sqlite delete: {e}"))
+            })?;
         Ok(())
     }
 
@@ -482,6 +478,50 @@ mod tests {
         let out = s.get_by_prefix("key%with").unwrap();
         assert_eq!(out.len(), 1);
         assert_eq!(out.get("key%with"), Some(&RedisValue::String("v1".into())));
+    }
+
+    #[test]
+    fn unicode_prefix_matches_the_same_keys_for_read_and_delete() {
+        let store = fresh_store();
+        for key in ["会话🐟:a", "会话🐟:b", "会话🐠:a"] {
+            store.set(key, &RedisValue::from_string(key)).unwrap();
+        }
+        let keys = store.get_by_prefix("会话🐟:").unwrap();
+        assert_eq!(keys.len(), 2);
+        store.delete_by_prefix("会话🐟:", None).unwrap();
+        assert!(!store.is_exists("会话🐟:a").unwrap());
+        assert!(!store.is_exists("会话🐟:b").unwrap());
+        assert!(store.is_exists("会话🐠:a").unwrap());
+    }
+
+    #[test]
+    fn literal_prefix_can_include_nul() {
+        let store = fresh_store();
+        for key in ["a\0b:1", "a\0c:1", "xa\0b:1"] {
+            store.set(key, &RedisValue::from_string(key)).unwrap();
+        }
+        let keys = store.get_by_prefix("a\0b:").unwrap();
+        assert_eq!(keys.into_keys().collect::<Vec<_>>(), ["a\0b:1"]);
+        store.delete_by_prefix("a\0b:", None).unwrap();
+        assert!(!store.is_exists("a\0b:1").unwrap());
+        assert!(store.is_exists("a\0c:1").unwrap());
+        assert!(store.is_exists("xa\0b:1").unwrap());
+    }
+
+    #[test]
+    fn prefix_query_preserves_text_and_binary_values() {
+        let store = fresh_store();
+        store
+            .conn
+            .lock()
+            .unwrap()
+            .execute("INSERT INTO kv VALUES ('foo:text', '文本')", [])
+            .unwrap();
+        let binary = RedisValue::Bytes(vec![0, 0xff]);
+        store.set("foo:blob", &binary).unwrap();
+        let entries = store.get_by_prefix("foo:").unwrap();
+        assert_eq!(entries["foo:text"].as_str(), Some("文本"));
+        assert_eq!(entries["foo:blob"], binary);
     }
 
     #[test]
