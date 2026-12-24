@@ -216,40 +216,46 @@ public class JniReActAgent {
     }
 
     public static String dispatchCallbackWithWriteback(CallbackWriteback request) {
-        Object callback = request.callback();
-        String inputsJson = request.inputsJson();
-        String exceptionMsg = request.exceptionMsg();
-        String extraJson = request.extraJson();
-        String sessionId = request.sessionId();
-        String contextMessagesJson = request.contextMessagesJson();
-        Object inputs = parseInputs(inputsJson);
-        com.openjiuwen.core.session.Session session = null;
-        if (sessionId != null && !sessionId.isBlank()) {
-            // L0/L1 的 ReAct 回调使用本地会话；L2/Full 才具备转接到 Rust Duplex 会话的桥接。
-            // ANDROID_PROFILE_BEGIN:l2
-            session = new ForwardingAgentSessionApi(sessionId);
-            // ANDROID_PROFILE_END
-            if (session == null) {
-                session = new com.openjiuwen.core.session.AgentSessionApi(sessionId);
+        try {
+            Object callback = request.callback();
+            String inputsJson = request.inputsJson();
+            String exceptionMsg = request.exceptionMsg();
+            String extraJson = request.extraJson();
+            String sessionId = request.sessionId();
+            String contextMessagesJson = request.contextMessagesJson();
+            Object inputs = parseInputs(inputsJson);
+            com.openjiuwen.core.session.Session session = null;
+            if (sessionId != null && !sessionId.isBlank()) {
+                // L0/L1 的 ReAct 回调使用本地会话；L2/Full 才具备转接到 Rust Duplex 会话的桥接。
+                // ANDROID_PROFILE_BEGIN:l2
+                session = new ForwardingAgentSessionApi(sessionId);
+                // ANDROID_PROFILE_END
+                if (session == null) {
+                    session = new com.openjiuwen.core.session.AgentSessionApi(sessionId);
+                }
             }
+            com.openjiuwen.core.context.RailModelContext railContext =
+                    buildRailContext(contextMessagesJson, sessionId);
+            com.openjiuwen.core.singleagent.rail.AgentCallbackContext ctx =
+                    com.openjiuwen.core.singleagent.rail.AgentCallbackContext.builder()
+                            .inputs(inputs instanceof com.openjiuwen.core.singleagent.rail.EventInputs
+                                    ? (com.openjiuwen.core.singleagent.rail.EventInputs) inputs
+                                    : null)
+                            .exception(exceptionMsg != null ? new RuntimeException(exceptionMsg) : null)
+                            .session(session)
+                            .context(railContext)
+                            .extra(parseExtra(extraJson))
+                            .build();
+            @SuppressWarnings("unchecked")
+            java.util.function.Consumer<com.openjiuwen.core.singleagent.rail.AgentCallbackContext> consumer =
+                    (java.util.function.Consumer<com.openjiuwen.core.singleagent.rail.AgentCallbackContext>) callback;
+            consumer.accept(ctx);
+            return serializeRailWriteback(ctx, railContext);
+        } catch (IllegalStateException e) {
+            // Swallow — a callback failure must never break the Rust react loop
+            LOG.error("dispatchCallbackWithWriteback error: " + e.getMessage());
+            return "{}";
         }
-        com.openjiuwen.core.context.RailModelContext railContext =
-                buildRailContext(contextMessagesJson, sessionId);
-        com.openjiuwen.core.singleagent.rail.AgentCallbackContext ctx =
-                com.openjiuwen.core.singleagent.rail.AgentCallbackContext.builder()
-                        .inputs(inputs instanceof com.openjiuwen.core.singleagent.rail.EventInputs
-                                ? (com.openjiuwen.core.singleagent.rail.EventInputs) inputs
-                                : null)
-                        .exception(exceptionMsg != null ? new RuntimeException(exceptionMsg) : null)
-                        .session(session)
-                        .context(railContext)
-                        .extra(parseExtra(extraJson))
-                        .build();
-        @SuppressWarnings("unchecked")
-        java.util.function.Consumer<com.openjiuwen.core.singleagent.rail.AgentCallbackContext> consumer =
-                (java.util.function.Consumer<com.openjiuwen.core.singleagent.rail.AgentCallbackContext>) callback;
-        consumer.accept(ctx);
-        return serializeRailWriteback(ctx, railContext);
     }
 
     /**
@@ -262,13 +268,11 @@ public class JniReActAgent {
         if (contextMessagesJson == null
                 || contextMessagesJson.isBlank()
                 || "null".equals(contextMessagesJson)) {
-            throw new IllegalStateException("dispatchCallbackWithWriteback() returned no value");
+            return null;
         }
-         {
-            java.util.List<com.openjiuwen.core.foundation.llm.schema.BaseMessage> messages =
-                    ModelCallInputsHydrator.hydrateMessages(contextMessagesJson, GSON);
-            return new com.openjiuwen.core.context.RailModelContext(messages, sessionId, "");
-        } 
+        java.util.List<com.openjiuwen.core.foundation.llm.schema.BaseMessage> messages =
+                ModelCallInputsHydrator.hydrateMessages(contextMessagesJson, GSON);
+        return new com.openjiuwen.core.context.RailModelContext(messages, sessionId, "");
     }
 
     /**

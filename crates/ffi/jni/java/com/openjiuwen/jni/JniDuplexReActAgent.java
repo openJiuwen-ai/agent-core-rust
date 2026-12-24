@@ -488,7 +488,7 @@ public class JniDuplexReActAgent {
         if (contextMessagesJson == null
                 || contextMessagesJson.isBlank()
                 || "null".equals(contextMessagesJson)) {
-            throw new IllegalStateException("dispatchCallback() returned no value");
+            return null;
         }
         try {
             java.util.List<com.openjiuwen.core.foundation.llm.schema.BaseMessage> messages =
