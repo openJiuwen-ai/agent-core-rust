@@ -1,0 +1,25 @@
+[package]
+name = "a2a-interface-tests"
+version = "0.1.0"
+edition = "2021"
+publish = false
+description = "A2A protocol surface interface tests (delivery snapshot)"
+autotests = false
+
+# 独立 workspace：避免被仓库根 workspace 自动收养。
+# 依赖 openjiuwen-core 的 a2a_server 能力，路径指向仓库内 core。
+[workspace]
+
+[[test]]
+name = "a2a_protocol_surface"
+path = "code/a2a_protocol_surface.rs"
+
+[dependencies]
+openjiuwen-core = { path = "../../../crates/core", features = ["a2a_server"] }
+a2a-server-lf = { version = "=0.4.0", default-features = false }
+a2a-lf = { version = "=0.3.0" }
+axum = "=0.8.4"
+tokio = { version = "1", features = ["full"] }
+reqwest = { version = "0.12", default-features = false, features = ["json", "stream", "rustls-tls", "system-proxy"] }
+serde_json = { version = "1", features = ["preserve_order"] }
+futures = "0.3"
