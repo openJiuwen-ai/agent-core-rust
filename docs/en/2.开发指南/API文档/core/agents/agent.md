@@ -27,6 +27,8 @@ Facade: `crates/core/src/agents.rs`. Shared contracts, ReAct, and Controller Age
 - `agents::runtime`: resumable ReAct runtime, Tool decisions, interaction requests, execution snapshots, session storage, budget types, and the context compression chain; requires `react_agent`.
 - `agents::agent_registry`: process-local ReAct / Controller Agent registries; entries require `react_agent` / `controller_agent` respectively. See [registry APIs](agent_registry.md).
 
+`ReActAgent` preserves the order of tool calls within a batch in both invoke and stream mode. When `BeforeToolCall` changes a name or arguments, the agent checks the original call at its batch position and updates that history entry while preserving the ID. Reused IDs do not cause one call to overwrite another. If the model provider requires unique IDs, callers must still supply them.
+
 `MemoryRail` requires `memory-external`; `ReActAgentMemoryRail` requires `memory-longterm`. These types are absent when their features are disabled.
 
 ```rust
