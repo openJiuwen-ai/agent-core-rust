@@ -32,6 +32,10 @@ fn accepts_store<I: BaseMemoryIndex + ?Sized>(_index: &I) {
 
 Storage errors 使用 `StoreError` 或 `BaseError`；调用方应保留原始错误上下文，尤其是 Redis、SQLite 和远程 Embedding 的超时/连接失败。
 
+## KV 字面前缀
+
+`BaseKVStore::get_by_prefix` 与 `delete_by_prefix` 按完整的字面前缀匹配。SQLite 直接检查前缀是否位于键名开头，支持中文和内嵌 NUL，前缀查询可同时读取同表中的 TEXT 和 BLOB 值。RedisStore 以首个模式字符之前的部分发起扫描，再校验完整前缀。例如，前缀 `a[1]:` 只匹配以这五个字符开头的键，保留 `a1:x`。前缀以模式字符开头时，适配器可能扫描全部键。
+
 ## SQLite 连接行为
 
 `store::kv::sqlite::SqliteKVStore::new(db_path)` 与 `store::SqliteDbStore::open(path)` 需要 `store-sqlite`。两者在打开连接时设置 5 秒 `busy_timeout`，让遇到数据库锁的写入等待；超过等待时间仍可能返回锁错误。构造还会尝试启用 WAL；数据库不支持 WAL 或切换失败时记录日志并保留当前日志模式，内存数据库可继续使用。连接、超时配置、建表等其他初始化错误仍按各自的 `StoreError` / `BaseError` 返回。
