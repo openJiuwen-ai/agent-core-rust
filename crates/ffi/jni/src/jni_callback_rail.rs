@@ -175,7 +175,7 @@ impl JniCallbackRail {
         } else {
             String::new()
         };
-        #[cfg(not(any(feature = "l2", feature = "full")))]
+        #[cfg(not(any(feature = "cockipt_device", feature = "l2", feature = "full")))]
         let round_context_json = String::new();
         // Live transcript published by the react loop right before this fire.
         // `ctx.context` is only a pre-loop clone, so it must not be used here.
@@ -184,7 +184,7 @@ impl JniCallbackRail {
         // `ctx.getContext() == null` just like the duplex ones.
         #[cfg(any(feature = "cockipt_device", feature = "l2", feature = "full"))]
         let context_messages_json = rrc::current_rail_context_messages().unwrap_or_default();
-        #[cfg(not(any(feature = "l2", feature = "full")))]
+        #[cfg(not(any(feature = "cockipt_device", feature = "l2", feature = "full")))]
         let context_messages_json = String::new();
 
         tokio::task::block_in_place(|| {
