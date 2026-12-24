@@ -36,8 +36,27 @@ impl std::fmt::Display for ProviderType {
     }
 }
 
+/// 可选的模型传输策略，默认使用独立客户端且不限制流式输出间隔。
+///
+/// 可调用 [`ModelClientConfig::with_transport_options`] 设置，或从客户端 JSON 的
+/// `openjiuwen.transport` 对象读取。缺省字段沿用默认值。
+#[derive(Debug, Clone, Copy, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+#[non_exhaustive]
+pub struct ModelTransportOptions {
+    /// 允许共享 HTTP 连接池。自定义证书始终使用独立客户端。
+    pub use_shared_llm_http_client: bool,
+    /// 等待首个有效输出的秒数。仅有限正数生效，`None` 表示关闭。
+    pub stream_first_chunk_timeout: Option<f64>,
+    /// 有效输出之间的最长等待秒数。仅有限正数生效，`None` 表示关闭。
+    pub stream_idle_timeout: Option<f64>,
+}
+
+// 旧配置中的同名顶层键属于厂商扩展，只有显式指定此命名空间才启用传输策略。
+const TRANSPORT_OPTIONS: &str = "openjiuwen.transport";
+
 /// Configuration for connecting to an LLM provider.
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct ModelClientConfig {
     pub client_id: String,
     pub client_provider: String,
@@ -67,6 +86,15 @@ pub struct ModelClientConfig {
     /// `ModelRequestConfig.extra_fields` so provider-specific connection
     /// overrides survive the java->rust JSON crossing instead of being
     /// silently dropped by serde (no `deny_unknown_fields`).
+    ///
+    /// 下列保留键在客户端 JSON 顶层以含点的完整键名出现。加载旧配置时同样生效，
+    /// 请先将同名业务扩展迁移到自有命名空间。
+    /// - `openjiuwen.transport` 存放 [`ModelTransportOptions`]。缺省使用独立连接池，
+    ///   不额外限制首片或空闲时间。
+    /// - `openjiuwen.http.preserve_timeout_fraction` 为布尔值 `true` 时保留 HTTP
+    ///   超时的小数秒，默认按整秒处理。
+    /// - `openjiuwen.inference_affinity.omit_null_sampling` 为布尔值 `true` 时，
+    ///   InferenceAffinity 省略值为 `null` 的 `temperature` 和 `top_p`，默认保留。
     #[serde(default, flatten, skip_serializing_if = "Option::is_none")]
     pub extra_fields: Option<serde_json::Value>,
 }
@@ -102,6 +130,41 @@ impl ModelClientConfig {
     pub fn with_headers(mut self, headers: serde_json::Value) -> Self {
         self.headers = Some(headers);
         self
+    }
+
+    /// 写入或替换 `openjiuwen.transport` 的完整对象，原有的其他扩展键保持不变。
+    ///
+    /// `extra_fields` 需是 JSON 对象或 `None`，与展平序列化的要求一致。
+    /// 仅修改一项时，先用 [`Self::take_transport_options`] 取出已有策略再更新。
+    pub fn with_transport_options(mut self, options: ModelTransportOptions) -> Self {
+        let extra = self
+            .extra_fields
+            .get_or_insert_with(|| serde_json::json!({}));
+        if let Some(map) = extra.as_object_mut() {
+            map.insert(TRANSPORT_OPTIONS.into(), serde_json::json!(options));
+        }
+        self
+    }
+
+    /// 读取显式配置的传输策略。缺省或无法解析时返回 `None`。
+    pub(super) fn transport_options(&self) -> Option<ModelTransportOptions> {
+        let value = self.extra_fields.as_ref()?.get(TRANSPORT_OPTIONS)?;
+        // serde 也允许按字段顺序从数组读取结构体。保留键只接受具名对象。
+        if !value.is_object() {
+            return None;
+        }
+        ModelTransportOptions::deserialize(value).ok()
+    }
+
+    /// 取出传输策略并移除整个 `openjiuwen.transport` 对象，包含其中的未知字段。
+    /// 未配置或无法解析时返回 `None`，保留原扩展字段。
+    pub fn take_transport_options(&mut self) -> Option<ModelTransportOptions> {
+        let options = self.transport_options()?;
+        self.extra_fields
+            .as_mut()?
+            .as_object_mut()?
+            .remove(TRANSPORT_OPTIONS);
+        Some(options)
     }
 
     /// Validate and normalize client_provider string.
@@ -143,7 +206,7 @@ impl ModelClientConfig {
 /// and `OpenAIModelClient::build_request_body_with_config` forwards them to
 /// the provider - otherwise they deserialize into nothing (serde drops
 /// unknown keys silently, no `deny_unknown_fields`).
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct ModelRequestConfig {
     #[serde(default, alias = "model")]
     pub model_name: String,
@@ -215,6 +278,33 @@ mod tests {
         assert_eq!(cfg.timeout, 60.0);
         assert_eq!(cfg.max_retries, 3);
         assert!(!cfg.verify_ssl);
+    }
+
+    #[test]
+    fn client_json_reads_only_the_reserved_transport_key_and_preserves_invalid_values() {
+        let mut wire = serde_json::to_value(ModelClientConfig::new("Custom", "", "")).unwrap();
+        wire["stream_first_chunk_timeout"] = serde_json::json!(0.1);
+        wire["openjiuwen.transport"] = serde_json::json!({"stream_first_chunk_timeout": 0.25});
+        let mut config: ModelClientConfig = serde_json::from_value(wire.clone()).unwrap();
+        let options = config.take_transport_options().unwrap();
+        assert_eq!(options.stream_first_chunk_timeout, Some(0.25));
+        assert!(!options.use_shared_llm_http_client);
+        assert_eq!(options.stream_idle_timeout, None);
+        assert_eq!(config.take_transport_options(), None);
+        assert_eq!(
+            serde_json::to_value(config).unwrap()["stream_first_chunk_timeout"],
+            0.1
+        );
+
+        for value in [
+            serde_json::json!({"stream_first_chunk_timeout": "bad"}),
+            serde_json::json!([true, 0.01, null]),
+        ] {
+            wire["openjiuwen.transport"] = value;
+            let mut invalid: ModelClientConfig = serde_json::from_value(wire.clone()).unwrap();
+            assert_eq!(invalid.take_transport_options(), None);
+            assert_eq!(serde_json::to_value(invalid).unwrap(), wire);
+        }
     }
 
     #[test]

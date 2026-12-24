@@ -778,16 +778,7 @@ impl Checkpointer for InMemoryCheckpointer {
             store.entry(session_id).or_default();
         }
         self.recover_agent_state(session)?;
-        if let Some(inputs) = inputs {
-            // Java: `state.update(Map.of(INTERACTIVE_INPUT, List.of(inputs)))`.
-            let mut m = Map::new();
-            m.insert(
-                INTERACTIVE_INPUT.to_string(),
-                Value::Array(vec![inputs.clone()]),
-            );
-            session.update_state(m)?;
-        }
-        Ok(())
+        super::seed_agent_input(session, inputs)
     }
 
     fn interrupt_agent_execute(&self, session: &dyn CheckpointSession) -> Result<(), BaseError> {

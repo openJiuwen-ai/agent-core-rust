@@ -45,8 +45,20 @@ use std::sync::{Arc, Mutex};
 use async_trait::async_trait;
 use serde_json::Value;
 
+use crate::agent_base::ability::{
+    global_tool_policy, parse_tool_args, Ability, AbilityManager, AddAbilityResult,
+    BaseAbilityManager, ToolExecutionEntry, ToolExecutionOutcome,
+};
+use crate::agent_base::ability_execution_error::AbilityExecutionError;
+use crate::agent_base::agent_card::AgentCard;
+#[cfg(test)]
+use crate::agent_base::rail::SessionRef;
+use crate::agent_base::rail::{
+    AgentCallbackContext, AgentCallbackEvent, AgentCallbackFirer, RailError, RailExecutor,
+    RailOutcome, ToolCallInputsWithMeta,
+};
 use crate::context::context_engine::ContextEngine;
-use crate::duplexagent::ability::duplex_mcp_tool_adapter::{error_entry, DuplexMcpToolAdapter};
+use crate::duplexagent::ability::duplex_mcp_tool_adapter::{error_outcome, DuplexMcpToolAdapter};
 use crate::duplexagent::ability::tool_call_json_support::build_tool_message_content;
 use crate::duplexagent::ability::tool_info_list_support::dedupe_tool_infos_by_name;
 use crate::duplexagent::async_tasks::api::mcp_async_task_prompt_config::McpAsyncTaskPromptConfig;
@@ -63,25 +75,13 @@ use crate::duplexagent::schema::in_flight_delegation_keys::InFlightDelegationKey
 use crate::duplexagent::schema::react_round_context as rrc;
 use crate::models::message::ToolMessage;
 use crate::models::tool_call::ToolCall;
+use crate::session::session::Session;
 #[cfg(feature = "tools-mcp")]
 use crate::tools::mcp::task::McpTaskClientCapabilities;
 #[cfg(feature = "tools-mcp")]
 use crate::tools::mcp::McpServerConfig;
 use crate::tools::tool_card::{Tool, ToolCard};
 use crate::tools::tool_info::ToolInfo;
-use crate::session::session::Session;
-use crate::agent_base::ability::{
-    parse_tool_args, Ability, AbilityManager, AddAbilityResult, BaseAbilityManager,
-    ToolExecutionEntry,
-};
-use crate::agent_base::ability_execution_error::AbilityExecutionError;
-use crate::agent_base::agent_card::AgentCard;
-#[cfg(test)]
-use crate::agent_base::rail::SessionRef;
-use crate::agent_base::rail::{
-    AgentCallbackContext, AgentCallbackEvent, AgentCallbackFirer, RailError, RailExecutor,
-    RailOutcome, ToolCallInputsWithMeta,
-};
 
 /// `_skip_tool` extra key (java `ctx.getExtra().get("_skip_tool")`).
 const SKIP_TOOL_EXTRA_KEY: &str = "_skip_tool";
@@ -389,22 +389,24 @@ impl DuplexAbilityManager {
         // fallback so dispatch reaches the `Ability::Agent` branch for them.
         // The registry is id-keyed ([`Self::add_agent_card`]) while the LLM
         // calls by card name, so match either form.
-        self.base.get_ability(name).or_else(|| {
-            let cards = self
-                .agent_cards
-                .lock()
-                .unwrap_or_else(|poisoned| poisoned.into_inner());
-            cards
-                .get(name)
-                .or_else(|| cards.values().find(|c| c.name() == name))
-                .cloned()
-                .map(Ability::Agent)
-        })
-        // Late-registered local tool cards (shared inbox) project the same
-        // way: dispatch resolves the instance through the resource manager
-        // by the card's id/name (see `invoke_registered_tool`), so the card
-        // alone closes the loop.
-        .or_else(|| self.late_tool_ability(name))
+        self.base
+            .get_ability(name)
+            .or_else(|| {
+                let cards = self
+                    .agent_cards
+                    .lock()
+                    .unwrap_or_else(|poisoned| poisoned.into_inner());
+                cards
+                    .get(name)
+                    .or_else(|| cards.values().find(|c| c.name() == name))
+                    .cloned()
+                    .map(Ability::Agent)
+            })
+            // Late-registered local tool cards (shared inbox) project the same
+            // way: dispatch resolves the instance through the resource manager
+            // by the card's id/name (see `invoke_registered_tool`), so the card
+            // alone closes the loop.
+            .or_else(|| self.late_tool_ability(name))
     }
 
     /// Schema-only projection of a late-registered local tool (the
@@ -451,14 +453,14 @@ impl DuplexAbilityManager {
 
     /// Mirror Java `runSingleToolCall`: run the railed single-tool call, write
     /// result/msg + response_meta back into `tool_ctx.inputs`, then fold the
-    /// result into a `ToolExecutionEntry` (honoring `SUPPRESS_TOOL_RESULT`).
+    /// result into a `ToolExecutionOutcome` (honoring `SUPPRESS_TOOL_RESULT`).
     async fn run_single_tool_call<'a>(
         &self,
         tool_ctx: &mut AgentCallbackContext<'a>,
         single_tool_call: &ToolCall,
         session: Option<&Session>,
         tag: Option<&str>,
-    ) -> ToolExecutionEntry {
+    ) -> ToolExecutionOutcome {
         let invoke_kwargs = self
             .mcp_tool_adapter
             .assemble_tool_kwargs(session, Some(&*tool_ctx))
@@ -544,7 +546,7 @@ impl DuplexAbilityManager {
                     let entry = self
                         .dispatch_with_kwargs(&call, session, tag, &kwargs)
                         .await;
-                    Ok::<ToolExecutionEntry, RailError>(entry)
+                    Ok::<ToolExecutionOutcome, RailError>(entry)
                 }
             },
         )
@@ -560,22 +562,20 @@ impl DuplexAbilityManager {
                 // MCP Path C `submit_mcp_input_resp`): the synthetic tool result
                 // + msg were staged on `tool_ctx.inputs`. Still fire after so
                 // rails see the skip.
-                let synthetic =
-                    serde_json::from_value::<crate::agent_base::rail::ToolCallInputs>(
-                        tool_ctx.inputs.clone(),
-                    )
-                    .map(|i| ToolExecutionEntry {
-                        result: i.tool_result.unwrap_or(Value::Null),
-                        tool_message: i.tool_msg.map(|m| {
+                let synthetic = serde_json::from_value::<crate::agent_base::rail::ToolCallInputs>(
+                    tool_ctx.inputs.clone(),
+                )
+                .map(|i| {
+                    ToolExecutionOutcome::skipped(
+                        i.tool_result.unwrap_or(Value::Null),
+                        i.tool_msg.map(|m| {
                             serde_json::from_value::<ToolMessage>(m).unwrap_or_else(|_| {
                                 ToolMessage::new(single_tool_call.id.as_deref().unwrap_or(""), "")
                             })
                         }),
-                    })
-                    .unwrap_or_else(|_| ToolExecutionEntry {
-                        result: Value::Null,
-                        tool_message: None,
-                    });
+                    )
+                })
+                .unwrap_or_else(|_| ToolExecutionOutcome::skipped(Value::Null, None));
                 tool_ctx
                     .fire(AgentCallbackEvent::AfterToolCall, firer)
                     .await;
@@ -592,7 +592,7 @@ impl DuplexAbilityManager {
                 tool_ctx
                     .fire(AgentCallbackEvent::AfterToolCall, firer)
                     .await;
-                return error_entry(single_tool_call, &msg);
+                return error_outcome(single_tool_call, &msg);
             }
         };
 
@@ -669,9 +669,11 @@ impl DuplexAbilityManager {
             tool_message = None;
         }
 
-        ToolExecutionEntry {
+        ToolExecutionOutcome {
             result: tool_result,
             tool_message,
+            execution_error: entry.execution_error,
+            dispatched: entry.dispatched,
         }
     }
 
@@ -685,7 +687,7 @@ impl DuplexAbilityManager {
         session: Option<&Session>,
         tag: Option<&str>,
         invoke_kwargs: &AsyncTaskKwargs,
-    ) -> ToolExecutionEntry {
+    ) -> ToolExecutionOutcome {
         // P0 seam: agent-card tools (P2P workers) go through the host hook
         // first. The hook is `None` by default, so the local tool/MCP path is
         // unchanged for every existing duplex user.
@@ -695,11 +697,8 @@ impl DuplexAbilityManager {
             .unwrap_or_else(|poisoned| poisoned.into_inner())
             .clone();
         if let Some(dispatch) = agent_dispatch {
-            if let Some(entry) = dispatch
-                .dispatch_agent_tool(tool_call, session, tag)
-                .await
-            {
-                return entry;
+            if let Some(entry) = dispatch.dispatch_agent_tool(tool_call, session, tag).await {
+                return entry.into();
             }
         }
 
@@ -716,7 +715,7 @@ impl DuplexAbilityManager {
         // silently bypasses every late-registered card.
         let ability = self.get_ability(&tool_name);
         self.mcp_tool_adapter
-            .execute_single_tool_call(
+            .execute_single_tool_call_detailed(
                 &self.base,
                 tool_call,
                 &tool_args,
@@ -734,7 +733,7 @@ impl DuplexAbilityManager {
         single_tool_call: &ToolCall,
         session: Option<&Session>,
         tag: Option<&str>,
-    ) -> ToolExecutionEntry {
+    ) -> ToolExecutionOutcome {
         let extra = ctx.extra.clone();
         let mut tool_ctx = Self::build_tool_context(ctx, single_tool_call, extra);
         let entry = self
@@ -798,7 +797,12 @@ fn inject_tool_call_context(
             .id
             .as_deref()
             .filter(|value| !value.trim().is_empty())
-            .or_else(|| original.id.as_deref().filter(|value| !value.trim().is_empty()));
+            .or_else(|| {
+                original
+                    .id
+                    .as_deref()
+                    .filter(|value| !value.trim().is_empty())
+            });
         if let Some(call_id) = call_id {
             args.insert(
                 "_ojw_host_tool_call_id".to_string(),
@@ -872,6 +876,38 @@ impl AbilityManager for DuplexAbilityManager {
         self
     }
 
+    fn tool_policy(
+        &self,
+        call: &ToolCall,
+    ) -> Result<(bool, Option<String>), crate::common::exception::BaseError> {
+        Ok(match self.get_ability(&call.name) {
+            Some(Ability::Tool(card)) => {
+                let id = if card.id().is_empty() {
+                    card.name()
+                } else {
+                    card.id()
+                };
+                global_tool_policy(id, Some(&card))
+            }
+            Some(Ability::Agent(_)) => (true, None),
+            Some(Ability::Workflow(_)) => return self.base.tool_policy(call),
+            Some(Ability::Mcp(_)) => (false, None),
+            None => {
+                // 适配器优先按 MCP 服务查找，不能用同名的普通工具代替其执行约束。
+                #[cfg(feature = "tools-mcp")]
+                if self
+                    .base
+                    .list_all()
+                    .iter()
+                    .any(|a| matches!(a, Ability::Mcp(_)))
+                {
+                    return Ok((false, None));
+                }
+                global_tool_policy(&call.name, None)
+            }
+        })
+    }
+
     fn list_tool_info(&self) -> Vec<ToolInfo> {
         // Merge the base registry's ToolInfo with the late-registered
         // `shared_tool_cards` (JNI `&self` path, 2c-β-4). Short lock to snapshot
@@ -908,6 +944,20 @@ impl AbilityManager for DuplexAbilityManager {
         session: Option<&Session>,
         tag: Option<&str>,
     ) -> Vec<ToolExecutionEntry> {
+        self.execute_detailed(ctx, tool_calls, session, tag)
+            .await
+            .into_iter()
+            .map(Into::into)
+            .collect()
+    }
+
+    async fn execute_detailed(
+        &self,
+        ctx: &AgentCallbackContext<'_>,
+        tool_calls: &[ToolCall],
+        session: Option<&Session>,
+        tag: Option<&str>,
+    ) -> Vec<ToolExecutionOutcome> {
         if tool_calls.is_empty() {
             return Vec::new();
         }
@@ -951,12 +1001,13 @@ impl AbilityManager for DuplexAbilityManager {
             .await;
         Ok(self
             .dispatch_with_kwargs(tool_call, session, tag, &kwargs)
-            .await)
+            .await
+            .into())
     }
 }
 
 /// 每个调用一完成就保存/交接结果，不能等整批 join_all 后才通知后继窗口。
-fn record_completed_tool(ctx: &AgentCallbackContext<'_>, entry: &ToolExecutionEntry) {
+fn record_completed_tool(ctx: &AgentCallbackContext<'_>, entry: &ToolExecutionOutcome) {
     let Some(session) = ctx.session.and_then(|s| s.as_agent_session_api()) else {
         return;
     };
@@ -1035,14 +1086,14 @@ fn rebuild_tool_message_after_rails(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::agent_base::rail::AgentRef;
     use crate::common::exception::BaseError;
     use crate::common::schema::BaseCard;
+    use crate::runner::Runner;
+    use crate::session::agent_session::{AgentCard as SessionAgentCard, AgentSessionApi};
     use crate::tools::function::LocalFunction;
     use crate::tools::mcp::task::McpTaskClient;
     use crate::tools::mcp::{McpClient, McpTool, McpToolCard, McpToolResult};
-    use crate::runner::Runner;
-    use crate::session::agent_session::{AgentCard as SessionAgentCard, AgentSessionApi};
-    use crate::agent_base::rail::AgentRef;
     use async_trait::async_trait;
     use serde_json::json;
 
@@ -1527,10 +1578,10 @@ mod tests {
 
     // --- assemble_tool_kwargs controller/session wiring (mcp.task direct) ----
 
+    use crate::agent_base::react_config::ReActConfig;
     use crate::duplexagent::duplex_react_agent::DuplexReActAgent;
     use crate::duplexagent::react::ReactRuntimeConfig;
     use crate::session::agent_session::TaskScopedAgentSessionApi;
-    use crate::agent_base::react_config::ReActConfig;
 
     fn sink_test_card() -> AgentCard {
         AgentCard::new("react-ctrl-1", "DuplexReActAgent", "test host")
@@ -1644,10 +1695,7 @@ mod tests {
                     .lock()
                     .unwrap_or_else(|poisoned| poisoned.into_inner())
                     .push(tool_call.name.clone());
-                Some(ToolExecutionEntry {
-                    result: json!({"output": "p2p-ok"}),
-                    tool_message: None,
-                })
+                Some(ToolExecutionOutcome::ok(json!({"output": "p2p-ok"}), None, true).into())
             } else {
                 None
             }
@@ -1725,6 +1773,23 @@ mod tests {
             }
             other => panic!("expected Ability::Agent, got {other:?}"),
         }
+    }
+
+    #[tokio::test]
+    async fn tool_policy_observes_global_instances_for_direct_and_late_registration() {
+        let id = "duplex_policy_registry_id";
+        let mut actual = ToolCard::new(id, id, "");
+        actual.properties = json!({"parallel_safe": false});
+        Runner::global()
+            .write()
+            .await
+            .add_tool(Arc::new(LocalFunction::new(actual, Ok)), false);
+        let manager = DuplexAbilityManager::new();
+        let by_id = ToolCall::new("one", id, "{}");
+        assert!(!manager.tool_policy(&by_id).unwrap().0);
+        manager.add_tool_shared(ToolCard::new(id, "late_alias", ""));
+        let by_name = ToolCall::new("two", "late_alias", "{}");
+        assert!(!manager.tool_policy(&by_name).unwrap().0);
     }
 
     #[test]

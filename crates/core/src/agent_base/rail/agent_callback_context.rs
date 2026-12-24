@@ -22,6 +22,14 @@ use super::rail_directives::{ForceFinishRequest, RetryRequest};
 // AgentCallbackContext
 // ---------------------------------------------------------------------------
 
+/// 共享会话入口的 `InvocationContext` 扩展键，提供本轮可写的 `ModelContext` 句柄
+///（`Arc<tokio::sync::Mutex<crate::context::ModelContext>>`）。
+///
+/// 原生普通入口和 `_with_context` 入口只查询宿主扩展。共享会话入口中，
+/// 同名同类型的宿主扩展优先。`InvocationContext` 仅持有本轮句柄的弱引用。
+/// 调用其他回调或模型前必须释放锁。
+pub const SHARED_MODEL_CONTEXT_KEY: &str = "openjiuwen.shared_model_context";
+
 /// Stable request metadata and independent extension state for one invocation.
 ///
 /// Clones share extension values through `Arc`, while new invocations start
@@ -32,15 +40,42 @@ pub struct InvocationContext {
     pub conversation_id: Option<String>,
     pub query_payload: Option<serde_json::Value>,
     extensions: HashMap<String, Arc<dyn Any + Send + Sync>>,
+    // 内部信号不占用宿主的字符串键。克隆调用元数据也不应延长整段对话的生命周期。
+    cancellation: Option<tokio_util::sync::CancellationToken>,
+    pub(crate) model_context: std::sync::Weak<tokio::sync::Mutex<crate::context::ModelContext>>,
 }
 
 impl InvocationContext {
+    /// 获取本次 ReAct 执行的协作式取消令牌。宿主应在分发或克隆上下文前获取令牌。
+    ///
+    /// 调用 `cancel()` 会中断在途的模型或工具等待，并保留调用级收尾回调。
+    /// 宿主仍需等待执行返回。令牌不负责停止已交给外部设备的工作。
+    /// 取消后若收尾回调需异步等待，Tokio 运行时须启用时间驱动。
+    pub fn cancellation_token(&mut self) -> tokio_util::sync::CancellationToken {
+        self.cancellation
+            .get_or_insert_with(Default::default)
+            .clone()
+    }
+
+    /// 按键写入宿主扩展。同名扩展会被替换，内部取消令牌和模型上下文不受影响。
     pub fn insert<T: Any + Send + Sync>(&mut self, key: impl Into<String>, value: Arc<T>) {
         self.extensions.insert(key.into(), value);
     }
 
+    /// 按键和类型读取宿主扩展。仅在共享会话入口，找不到匹配的扩展时再查本轮句柄。
     pub fn get<T: Any + Send + Sync>(&self, key: &str) -> Option<Arc<T>> {
-        self.extensions.get(key)?.clone().downcast().ok()
+        if let Some(value) = self
+            .extensions
+            .get(key)
+            .and_then(|v| v.clone().downcast().ok())
+        {
+            return Some(value);
+        }
+        if key == SHARED_MODEL_CONTEXT_KEY {
+            let shared: Arc<dyn Any + Send + Sync> = self.model_context.upgrade()?;
+            return shared.downcast().ok();
+        }
+        None
     }
 }
 

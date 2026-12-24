@@ -3,15 +3,15 @@ use indexmap::IndexMap;
 use std::collections::HashMap;
 use std::sync::Arc;
 
-use crate::common::exception::{build_error, BaseError, StatusCode};
+use crate::agent_base::ability_execution_error::AbilityExecutionError;
+use crate::agent_base::agent_card::AgentCard;
+use crate::agent_base::rail::AgentCallbackContext;
+use crate::common::exception::{build_error, build_error_full, BaseError, StatusCode};
 use crate::models::message::ToolMessage;
 use crate::models::tool_call::ToolCall;
 use crate::operator::tool_call::{ToolExecutionResult, ToolExecutor, ToolRegistry};
 use crate::session::session::Session;
 use crate::session::session_api::SessionApi;
-use crate::agent_base::ability_execution_error::AbilityExecutionError;
-use crate::agent_base::agent_card::AgentCard;
-use crate::agent_base::rail::AgentCallbackContext;
 use crate::tools::tool_card::{Tool, ToolCard};
 use crate::tools::tool_info::ToolInfo;
 
@@ -113,6 +113,15 @@ pub trait AbilityManager: Send + Sync {
     /// List all tool info for the LLM (java `listToolInfo()`).
     fn list_tool_info(&self) -> Vec<ToolInfo>;
 
+    /// 按实际派发目标返回（是否可并行，互斥资源键）。默认可并行且无资源限制。
+    /// 实现方应优先读取工具卡，再按参数解析动态资源键。回调改写目标后会重新查询。
+    ///
+    /// # Errors
+    /// 无法安全判定资源时返回错误，本批未开始的调用停止派发。
+    fn tool_policy(&self, _call: &ToolCall) -> Result<(bool, Option<String>), BaseError> {
+        Ok((true, None))
+    }
+
     /// Execute one or more tool calls within a rail callback context.
     ///
     /// Mirrors java `execute(AgentCallbackContext ctx, Object toolCall, Session
@@ -127,6 +136,22 @@ pub trait AbilityManager: Send + Sync {
         session: Option<&Session>,
         tag: Option<&str>,
     ) -> Vec<ToolExecutionEntry>;
+
+    /// 返回显式执行状态。旧派发器返回的条目视为正常业务结果，不按字段名推断异常。
+    /// 需要向回调传递失败阶段或实际派发状态的实现可覆盖此方法。
+    async fn execute_detailed(
+        &self,
+        ctx: &AgentCallbackContext<'_>,
+        tool_calls: &[ToolCall],
+        session: Option<&Session>,
+        tag: Option<&str>,
+    ) -> Vec<ToolExecutionOutcome> {
+        self.execute(ctx, tool_calls, session, tag)
+            .await
+            .into_iter()
+            .map(Into::into)
+            .collect()
+    }
 
     /// Execute a single tool call (java `executeSingleToolCall(toolCall, session,
     /// tag)`). Dispatches by ability type; the duplex override routes MCP tools
@@ -342,14 +367,12 @@ impl BaseAbilityManager {
         let result_map = match agent.invoke(inputs, 0.0).await {
             Ok(map) => map,
             Err(e) => {
-                return Some(Err(build_execution_error(
-                    tool_call,
-                    &format!("Remote A2A agent invocation failed: {}", e.message()),
-                )))
+                let message = format!("Remote A2A agent invocation failed: {}", e.message());
+                return Some(Err(remote_invocation_error(tool_call, e, &message)));
             }
         };
         let result = serde_json::Value::Object(result_map.into_iter().collect());
-        let content = serde_json::to_string(&result).unwrap_or_default();
+        let content = result.to_string();
         let tool_message = ToolMessage::new(tool_call.id.as_deref().unwrap_or(""), &content);
         Some(Ok(ToolExecutionEntry {
             result,
@@ -452,6 +475,17 @@ impl AbilityManager for BaseAbilityManager {
         self
     }
 
+    fn tool_policy(&self, call: &ToolCall) -> Result<(bool, Option<String>), BaseError> {
+        let declared = self.tools.get(&call.name);
+        if let Some(tool) = self.tool_instances.get(&call.name) {
+            return Ok(resolved_tool_policy(declared, Some(tool.card())));
+        }
+        if self.allow_global_tools {
+            return Ok(global_tool_policy(&call.name, declared));
+        }
+        Ok(resolved_tool_policy(declared, None))
+    }
+
     /// List tool definitions in registration order. Re-registering an existing
     /// tool updates its card in place; removing and registering it again moves
     /// it to the end. This order is preserved when building the model request.
@@ -473,11 +507,25 @@ impl AbilityManager for BaseAbilityManager {
     /// Execute tool calls.
     async fn execute(
         &self,
+        ctx: &AgentCallbackContext<'_>,
+        tool_calls: &[ToolCall],
+        session: Option<&Session>,
+        tag: Option<&str>,
+    ) -> Vec<ToolExecutionEntry> {
+        self.execute_detailed(ctx, tool_calls, session, tag)
+            .await
+            .into_iter()
+            .map(ToolExecutionOutcome::into_legacy_tool_entry)
+            .collect()
+    }
+
+    async fn execute_detailed(
+        &self,
         _ctx: &AgentCallbackContext<'_>,
         tool_calls: &[ToolCall],
         _session: Option<&Session>,
         _tag: Option<&str>,
-    ) -> Vec<ToolExecutionEntry> {
+    ) -> Vec<ToolExecutionOutcome> {
         let mut results = Vec::new();
 
         for tc in tool_calls {
@@ -490,13 +538,21 @@ impl AbilityManager for BaseAbilityManager {
                     Some(args) => args,
                     None => {
                         let message = "Tool arguments must be a JSON object";
-                        results.push(ToolExecutionEntry {
-                            result: serde_json::json!({"error": message}),
-                            tool_message: Some(ToolMessage::new(
-                                tc.id.as_deref().unwrap_or(""),
-                                message,
-                            )),
-                        });
+                        let err = build_error_full(
+                            StatusCode::AgentToolExecutionError,
+                            message,
+                            HashMap::new(),
+                            Some(serde_json::json!({
+                                TOOL_STAGE_KEY: TOOL_STAGE_VALIDATION,
+                                TOOL_DISPATCHED_KEY: false,
+                            })),
+                        );
+                        results.push(ToolExecutionOutcome::failed(
+                            serde_json::json!({"error": message}),
+                            Some(ToolMessage::new(tc.id.as_deref().unwrap_or(""), message)),
+                            Arc::new(err),
+                            false,
+                        ));
                         continue;
                     }
                 }
@@ -534,16 +590,16 @@ impl AbilityManager for BaseAbilityManager {
             #[cfg(feature = "a2a_remote")]
             if let Some(outcome) = self.dispatch_remote_agent_card(tc, &args, _session).await {
                 match outcome {
-                    Ok(entry) => results.push(entry),
+                    Ok(entry) => results.push(entry.into()),
                     Err(e) => {
                         let message = e.inner().message().to_string();
-                        results.push(ToolExecutionEntry {
-                            result: serde_json::json!({"error": message}),
-                            tool_message: Some(ToolMessage::new(
-                                tc.id.as_deref().unwrap_or(""),
-                                &message,
-                            )),
-                        });
+                        let dispatched = tool_error_dispatched(e.inner());
+                        results.push(ToolExecutionOutcome::failed(
+                            serde_json::json!({"error": message}),
+                            Some(e.tool_message),
+                            Arc::new(e.inner),
+                            dispatched,
+                        ));
                     }
                 }
                 continue;
@@ -578,32 +634,53 @@ impl AbilityManager for BaseAbilityManager {
                 };
                 match invocation {
                     Ok(result) => {
-                        let tool_msg = ToolMessage::new(
-                            tc.id.as_deref().unwrap_or(""),
-                            &serde_json::to_string(&result).unwrap_or_default(),
-                        );
-                        results.push(ToolExecutionEntry {
-                            result,
-                            tool_message: Some(tool_msg),
-                        });
+                        let content = result
+                            .as_str()
+                            .map(str::to_owned)
+                            .unwrap_or_else(|| result.to_string());
+                        let tool_msg = ToolMessage::new(tc.id.as_deref().unwrap_or(""), &content);
+                        results.push(ToolExecutionOutcome::ok(result, Some(tool_msg), true));
                     }
                     Err(e) => {
+                        let dispatched = tool_error_dispatched(&e);
+                        let stage = tool_error_stage(&e);
                         let error_msg =
                             format!("Tool '{}' execution error: {}", tool_name, e.message());
+                        let result_value = if stage == Some(TOOL_STAGE_RESULT_CONVERSION) {
+                            e.details()
+                                .and_then(|d| d.get("raw_result"))
+                                .cloned()
+                                .unwrap_or_else(|| serde_json::json!({"error": error_msg}))
+                        } else {
+                            serde_json::json!({"error": error_msg})
+                        };
                         let tool_msg = ToolMessage::new(tc.id.as_deref().unwrap_or(""), &error_msg);
-                        results.push(ToolExecutionEntry {
-                            result: serde_json::json!({"error": error_msg}),
-                            tool_message: Some(tool_msg),
-                        });
+                        results.push(ToolExecutionOutcome::failed(
+                            result_value,
+                            Some(tool_msg),
+                            Arc::new(e),
+                            dispatched,
+                        ));
                     }
                 }
             } else {
                 let error_msg = format!("Tool '{}' not found", tool_name);
                 let tool_msg = ToolMessage::new(tc.id.as_deref().unwrap_or(""), &error_msg);
-                results.push(ToolExecutionEntry {
-                    result: serde_json::json!({"error": error_msg}),
-                    tool_message: Some(tool_msg),
-                });
+                let err = build_error_full(
+                    StatusCode::AgentToolExecutionError,
+                    error_msg.clone(),
+                    HashMap::new(),
+                    Some(serde_json::json!({
+                        TOOL_STAGE_KEY: TOOL_STAGE_NOT_FOUND,
+                        TOOL_DISPATCHED_KEY: false,
+                    })),
+                );
+                results.push(ToolExecutionOutcome::failed(
+                    serde_json::json!({"error": error_msg}),
+                    Some(tool_msg),
+                    Arc::new(err),
+                    false,
+                ));
             }
         }
 
@@ -630,6 +707,20 @@ impl AbilityManager for BaseAbilityManager {
     /// `ToolMessage` for the LLM context), matching java's
     /// `buildExecutionError` + `AbilityExecutionError` shape.
     async fn execute_single_tool_call(
+        &self,
+        tool_call: &ToolCall,
+        session: Option<&Session>,
+        tag: Option<&str>,
+    ) -> Result<ToolExecutionEntry, AbilityExecutionError> {
+        self.execute_single_tool_call_detailed(tool_call, session, tag)
+            .await
+            .map_err(legacy_execution_error)
+    }
+}
+
+impl BaseAbilityManager {
+    // Duplex 的详细派发需要保留 A2A 原始错误，供取消和重试决策使用。
+    pub(crate) async fn execute_single_tool_call_detailed(
         &self,
         tool_call: &ToolCall,
         session: Option<&Session>,
@@ -710,7 +801,7 @@ impl AbilityManager for BaseAbilityManager {
             }
         };
 
-        let content = serde_json::to_string(&result).unwrap_or_default();
+        let content = result.to_string();
         let tool_message = ToolMessage::new(tool_call.id.as_deref().unwrap_or(""), &content);
         // session is currently unused on the rust invoke path (the global
         // registry's `Tool::invoke` takes only args); the java path threads
@@ -720,6 +811,38 @@ impl AbilityManager for BaseAbilityManager {
             result,
             tool_message: Some(tool_message),
         })
+    }
+}
+
+// 仅注册工具卡的 Agent 也可能通过全局注册表执行。同步策略查询不能阻塞异步运行时。
+pub(crate) fn global_tool_policy(
+    name: &str,
+    declared: Option<&ToolCard>,
+) -> (bool, Option<String>) {
+    let Some(registry) = crate::global_tool_registry::global() else {
+        return resolved_tool_policy(declared, None);
+    };
+    let tool = match registry.try_read() {
+        Ok(guard) => guard.get_tool(name),
+        Err(_) => return (false, None),
+    };
+    resolved_tool_policy(declared, tool.as_ref().map(|tool| tool.card()))
+}
+
+fn resolved_tool_policy(
+    declared: Option<&ToolCard>,
+    actual: Option<&ToolCard>,
+) -> (bool, Option<String>) {
+    // 明确不存在的工具名可能是回调别名。允许并发准备，改写后由调度器再次查询。
+    // 任一侧要求独占都必须遵守。两个不同资源无法用单个互斥键表达，整次调用串行。
+    let parallel = actual.is_none_or(ToolCard::is_parallel_safe)
+        && declared.is_none_or(ToolCard::is_parallel_safe);
+    match (
+        declared.and_then(ToolCard::resource_key),
+        actual.and_then(ToolCard::resource_key),
+    ) {
+        (Some(a), Some(b)) if a != b => (false, None),
+        (a, b) => (parallel, a.or(b).map(str::to_owned)),
     }
 }
 
@@ -828,6 +951,20 @@ fn build_execution_error(tool_call: &ToolCall, message: &str) -> AbilityExecutio
     AbilityExecutionError::new(StatusCode::AgentToolExecutionError, message, tool_message)
 }
 
+// 单次调用的既有契约要求统一错误码，并与已包装的工具消息保持一致。
+pub(crate) fn legacy_execution_error(error: AbilityExecutionError) -> AbilityExecutionError {
+    let message = error
+        .tool_message
+        .content
+        .as_str()
+        .unwrap_or_else(|| error.inner.message());
+    AbilityExecutionError::new(
+        StatusCode::AgentToolExecutionError,
+        message.to_owned(),
+        error.tool_message,
+    )
+}
+
 /// Result of adding an ability.
 #[derive(Debug, Clone)]
 pub struct AddAbilityResult {
@@ -836,14 +973,202 @@ pub struct AddAbilityResult {
     pub reason: String,
 }
 
-/// A single tool-execution result entry: the raw result payload and the
-/// `ToolMessage` to feed back to the LLM. Mirrors java
-/// `AbilityManager.ToolExecutionEntry` record. The result is an opaque
-/// `serde_json::Value` (java `Object`).
+/// `BaseError.details` 键：工具执行阶段标记。
+pub const TOOL_STAGE_KEY: &str = "tool_stage";
+/// `BaseError.details` 键：工具业务函数体是否已开始派发执行。
+pub const TOOL_DISPATCHED_KEY: &str = "dispatched";
+/// 工具执行阶段：输入转换失败（未派发）。
+pub const TOOL_STAGE_INPUT_CONVERSION: &str = "input_conversion";
+/// 工具执行阶段：参数/Schema/签名校验失败（未派发）。
+pub const TOOL_STAGE_VALIDATION: &str = "validation";
+/// 工具执行阶段：工具不存在或未授权（未派发）。
+pub const TOOL_STAGE_NOT_FOUND: &str = "not_found";
+/// 工具执行阶段：工具已执行，结果转换失败（已派发）。
+pub const TOOL_STAGE_RESULT_CONVERSION: &str = "result_conversion";
+/// 工具执行阶段：用户取消。
+pub const TOOL_STAGE_CANCELLED: &str = "cancelled";
+
+/// `BaseError.details` 键：Rail 回调错误来源分类。
+pub const RAIL_ERROR_KIND_KEY: &str = "rail_error_kind";
+/// Rail 业务主动拒绝（如 `AbortError`）。
+pub const RAIL_ERROR_KIND_ABORT: &str = "abort";
+/// 用户取消信号。
+pub const RAIL_ERROR_KIND_CANCELLED: &str = "cancelled";
+
+/// `ctx.extra` 键：向 `OnToolException` / `AfterToolCall` 透出当次工具派发状态。
+pub const EXTRA_TOOL_DISPATCHED_KEY: &str = "openjiuwen.tool_dispatched";
+/// `ctx.extra` 键：向 `OnToolException` / `AfterToolCall` 透出当次工具阶段。
+pub const EXTRA_TOOL_STAGE_KEY: &str = "openjiuwen.tool_stage";
+
+/// 从 `BaseError.details` 解析工具阶段标记。
+pub(crate) fn tool_error_stage(err: &BaseError) -> Option<&str> {
+    err.details()
+        .and_then(|d| d.get(TOOL_STAGE_KEY))
+        .and_then(|v| v.as_str())
+}
+
+/// 判定工具执行错误发生时是否已进入工具业务函数体。
+pub(crate) fn tool_error_dispatched(err: &BaseError) -> bool {
+    if let Some(flag) = err
+        .details()
+        .and_then(|d| d.get(TOOL_DISPATCHED_KEY))
+        .and_then(|v| v.as_bool())
+    {
+        return flag;
+    }
+    if let Some(stage) = tool_error_stage(err) {
+        if matches!(
+            stage,
+            TOOL_STAGE_INPUT_CONVERSION | TOOL_STAGE_VALIDATION | TOOL_STAGE_NOT_FOUND
+        ) {
+            return false;
+        }
+    }
+    !matches!(err, BaseError::Validation { .. })
+}
+
+/// 已尝试派发但无法确认远端是否执行，禁止据此重放。
+pub(crate) const TOOL_STAGE_DISPATCH_UNKNOWN: &str = "dispatch_unknown";
+
+// A2A 已进入远端调用，传输失败不能证明远端没有执行。保留主动取消和明确的派发前错误。
+#[cfg(feature = "a2a_remote")]
+pub(crate) fn remote_invocation_error(
+    call: &ToolCall,
+    error: BaseError,
+    message: &str,
+) -> AbilityExecutionError {
+    let inner = if is_cancelled_error(&error) || !tool_error_dispatched(&error) {
+        error
+    } else {
+        remote_dispatch_error(message, true)
+    };
+    AbilityExecutionError::from_base_error(
+        inner,
+        ToolMessage::new(call.id.as_deref().unwrap_or(""), message),
+    )
+}
+
+pub(crate) fn remote_dispatch_error(message: &str, dispatched: bool) -> BaseError {
+    let stage = if dispatched {
+        TOOL_STAGE_DISPATCH_UNKNOWN
+    } else {
+        TOOL_STAGE_NOT_FOUND
+    };
+    build_error_full(
+        StatusCode::AgentToolExecutionError,
+        message,
+        HashMap::new(),
+        Some(serde_json::json!({ TOOL_STAGE_KEY: stage, TOOL_DISPATCHED_KEY: dispatched })),
+    )
+}
+
+/// 仅识别明确标记的调用、回调或工具取消。普通控制流终止不代表用户取消。
+pub fn is_cancelled_error(err: &BaseError) -> bool {
+    // 终止错误没有 details，协作式取消将同一标记放在 params 中。
+    let kind = if err.is_termination() {
+        err.params().get(RAIL_ERROR_KIND_KEY)
+    } else {
+        err.details().and_then(|d| d.get(RAIL_ERROR_KIND_KEY))
+    };
+    kind.and_then(serde_json::Value::as_str) == Some(RAIL_ERROR_KIND_CANCELLED)
+        || tool_error_stage(err) == Some(TOOL_STAGE_CANCELLED)
+}
+
+/// 判定 Rail 错误是否为业务主动拒绝（`AbortError`）。
+#[cfg(feature = "react_agent")]
+pub(crate) fn is_abort_rail_error(err: &BaseError) -> bool {
+    err.details()
+        .and_then(|d| d.get(RAIL_ERROR_KIND_KEY))
+        .and_then(|v| v.as_str())
+        == Some(RAIL_ERROR_KIND_ABORT)
+}
+
+/// 工具调用的原始结果和供模型读取的消息。
 #[derive(Debug, Clone)]
 pub struct ToolExecutionEntry {
     pub result: serde_json::Value,
     pub tool_message: Option<ToolMessage>,
+}
+
+impl From<ToolExecutionOutcome> for ToolExecutionEntry {
+    fn from(outcome: ToolExecutionOutcome) -> Self {
+        Self {
+            result: outcome.result,
+            tool_message: outcome.tool_message,
+        }
+    }
+}
+
+impl From<ToolExecutionEntry> for ToolExecutionOutcome {
+    fn from(entry: ToolExecutionEntry) -> Self {
+        Self::ok(entry.result, entry.tool_message, true)
+    }
+}
+
+/// 包含执行状态的详细结果。调用方可区分业务数据中的 error 字段与执行异常。
+#[derive(Debug, Clone)]
+pub struct ToolExecutionOutcome {
+    pub result: serde_json::Value,
+    pub tool_message: Option<ToolMessage>,
+    /// 工具执行层本身是否失败（Err(BaseError) / 工具不存在 / 非法参数）。
+    /// 正常返回 Ok(Value) 时恒为 None，严禁通过 result["error"] 推断异常。
+    pub execution_error: Option<Arc<BaseError>>,
+    /// 是否已进入工具业务函数体。仅进入 invoke 包装层不算派发。
+    /// 机器人动作是否已派发由 Symbiosis 独立记录。
+    pub dispatched: bool,
+}
+
+impl ToolExecutionOutcome {
+    // 旧批量工具接口按 JSON 编码字符串，执行失败时只返回错误对象。
+    pub(crate) fn into_legacy_tool_entry(mut self) -> ToolExecutionEntry {
+        if let Some(message) = &mut self.tool_message {
+            if self.execution_error.is_some() {
+                self.result = serde_json::json!({"error": message.content});
+            } else if self.result.is_string() {
+                message.content = self.result.to_string().into();
+            }
+        }
+        self.into()
+    }
+
+    /// 构造正常返回的工具执行条目（`execution_error = None`）。
+    pub(crate) fn ok(
+        result: serde_json::Value,
+        tool_message: Option<ToolMessage>,
+        dispatched: bool,
+    ) -> Self {
+        Self {
+            result,
+            tool_message,
+            execution_error: None,
+            dispatched,
+        }
+    }
+
+    /// 构造被 `BeforeToolCall` 快捷结果跳过的条目（`execution_error = None`, `dispatched = false`）。
+    pub(crate) fn skipped(result: serde_json::Value, tool_message: Option<ToolMessage>) -> Self {
+        Self {
+            result,
+            tool_message,
+            execution_error: None,
+            dispatched: false,
+        }
+    }
+
+    /// 构造执行层失败的工具条目，显式携带异常与派发状态。
+    pub(crate) fn failed(
+        result: serde_json::Value,
+        tool_message: Option<ToolMessage>,
+        error: Arc<BaseError>,
+        dispatched: bool,
+    ) -> Self {
+        Self {
+            result,
+            tool_message,
+            execution_error: Some(error),
+            dispatched,
+        }
+    }
 }
 
 impl Default for BaseAbilityManager {
@@ -1068,6 +1393,34 @@ mod tests {
         );
     }
 
+    #[tokio::test]
+    async fn tool_policy_does_not_relax_global_or_local_restrictions() {
+        let name = "global_tool_policy_test";
+        let mut card = ToolCard::new(name, name, "");
+        card.properties = serde_json::json!({"parallel_safe": false, "resource_key": "camera"});
+        let call = ToolCall::new("id", name, "{}");
+        let mut manager = BaseAbilityManager::new();
+        let registry = Runner::global();
+        let mut guard = registry.write().await;
+        guard.add_tool(Arc::new(LocalFunction::new(card, Ok)), false);
+        // 同步策略查询不能等待注册表写锁，查询失败时也不能放行并行。
+        assert_eq!(manager.tool_policy(&call).unwrap(), (false, None));
+        drop(guard);
+
+        manager.add(ToolCard::new(name, name, ""));
+        assert!(!manager.tool_policy(&call).unwrap().0);
+        manager.allow_global_tools(false);
+        assert_eq!(manager.tool_policy(&call).unwrap(), (true, None));
+        let mut local = ToolCard::new(name, name, "");
+        local.properties = serde_json::json!({"resource_key": "local"});
+        manager.add_tool(Arc::new(LocalFunction::new(local, Ok)));
+        manager.allow_global_tools(true);
+        assert_eq!(
+            manager.tool_policy(&call).unwrap(),
+            (true, Some("local".into()))
+        );
+    }
+
     // -----------------------------------------------------------------------
     // New Step-2 tests: multi-ability maps, parse_tool_args, execute_single.
     // -----------------------------------------------------------------------
@@ -1098,11 +1451,21 @@ mod tests {
     fn list_tool_info_includes_agent_cards() {
         let mut mgr = BaseAbilityManager::new();
         mgr.add(ToolCard::new("t1", "local_tool", "a local tool"));
-        mgr.add_agent(AgentCard::new("a1", "remote-agent-x", "a remote capability"));
+        mgr.add_agent(AgentCard::new(
+            "a1",
+            "remote-agent-x",
+            "a remote capability",
+        ));
         let infos = AbilityManager::list_tool_info(&mgr);
         let names: Vec<&str> = infos.iter().map(|i| i.name.as_str()).collect();
-        assert!(names.contains(&"local_tool"), "local tool listed: {names:?}");
-        assert!(names.contains(&"remote-agent-x"), "agent card listed: {names:?}");
+        assert!(
+            names.contains(&"local_tool"),
+            "local tool listed: {names:?}"
+        );
+        assert!(
+            names.contains(&"remote-agent-x"),
+            "agent card listed: {names:?}"
+        );
     }
 
     /// A same-name local tool shadows the agent card in the listing —
@@ -1203,6 +1566,30 @@ mod tests {
         let entry = mgr.execute_single_tool_call(&tc, None, None).await.unwrap();
         assert_eq!(entry.result["msg"], "hi");
         assert_eq!(entry.tool_message.unwrap().tool_call_id, "tc1");
+    }
+
+    #[tokio::test]
+    async fn legacy_results_use_json_and_detailed_results_keep_plain_text() {
+        let mut manager = BaseAbilityManager::new();
+        let card = ToolCard::new("echo", "echo", "returns plain text");
+        manager.add_tool(Arc::new(LocalFunction::new(card, |_| Ok("hello".into()))));
+        let call = ToolCall::new("id", "echo", "{}");
+        let single = manager
+            .execute_single_tool_call(&call, None, None)
+            .await
+            .unwrap();
+        let ctx = AgentCallbackContext::new();
+        let mut batch =
+            AbilityManager::execute(&manager, &ctx, std::slice::from_ref(&call), None, None).await;
+        for entry in [single, batch.pop().unwrap()] {
+            assert_eq!(entry.result, "hello");
+            assert_eq!(entry.tool_message.unwrap().content, r#""hello""#);
+        }
+        let mut detailed = manager.execute_detailed(&ctx, &[call], None, None).await;
+        assert_eq!(
+            detailed.pop().unwrap().tool_message.unwrap().content,
+            "hello"
+        );
     }
 
     #[tokio::test]

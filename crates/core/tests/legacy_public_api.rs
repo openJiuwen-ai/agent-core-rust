@@ -2,7 +2,10 @@
 use async_trait::async_trait;
 use futures::{Stream, StreamExt};
 use openjiuwen_core::{
-    agents::{rail::AgentCallbackContext, AbilityManager, AgentCallback, BaseAbilityManager},
+    agents::{
+        rail::AgentCallbackContext, AbilityManager, AgentCallback, BaseAbilityManager, ReActConfig,
+        ToolExecutionEntry,
+    },
     common::exception::BaseError,
     context::{ModelContext, OffloadCapableContext, ProcessorContext, StatefulContext},
     models::{
@@ -20,14 +23,16 @@ use std::{collections::HashMap, pin::Pin, sync::Arc};
 #[tokio::test]
 async fn matcher_registry_runner_are_available_through_public_facade() {
     use openjiuwen_core::duplexagent::matcher::{
-        MatchContext, MatcherRegistry, MatcherRunner, MatcherRunResult, TimelineTracker,
+        MatchContext, MatcherRegistry, MatcherRunResult, MatcherRunner, TimelineTracker,
     };
     use openjiuwen_core::session::AgentSessionApi;
     let registry = MatcherRegistry::new();
     let runner = MatcherRunner::new(registry.get_matchers());
     let context = MatchContext::new(Arc::new(AgentSessionApi::with_id(Some("public-matcher"))));
     let mut tracker = TimelineTracker::new();
-    let result: MatcherRunResult = runner.run_with_priority_wait("query", &context, Some(&mut tracker)).await;
+    let result: MatcherRunResult = runner
+        .run_with_priority_wait("query", &context, Some(&mut tracker))
+        .await;
     assert!(!result.has_match());
 }
 
@@ -208,4 +213,102 @@ async fn ordinary_provider_errors_keep_legacy_messages_and_runtime_is_opt_in() {
     client.enable_runtime_diagnostics();
     let error = client.invoke("legacy", &[], None).await.unwrap_err();
     assert_eq!(error.message(), "LLM transport failed");
+}
+
+// 故意不使用 .. 语法，完整覆盖旧版结构体的构造和解构。
+#[test]
+fn legacy_configuration_literals_and_serialization_are_stable() {
+    let old = ReActConfig::new();
+    let wire = serde_json::to_value(&old).unwrap();
+    let ReActConfig {
+        model_name,
+        model_provider,
+        api_key,
+        api_base,
+        custom_headers,
+        prompt_template_name,
+        prompt_template,
+        prompt_mode,
+        max_iterations,
+        model_client_config,
+        model_config_obj,
+        sys_operation_id,
+        context_engine_config,
+        context_processors,
+        workspace,
+    } = old;
+    let rebuilt = ReActConfig {
+        model_name,
+        model_provider,
+        api_key,
+        api_base,
+        custom_headers,
+        prompt_template_name,
+        prompt_template,
+        prompt_mode,
+        max_iterations,
+        model_client_config,
+        model_config_obj,
+        sys_operation_id,
+        context_engine_config,
+        context_processors,
+        workspace,
+    };
+    assert_eq!(serde_json::to_value(rebuilt).unwrap(), wire);
+    assert!(wire.get("parallel_tool_calls").is_none());
+    let old = ModelClientConfig::new("OpenAI", "", "");
+    let wire = serde_json::to_value(&old).unwrap();
+    let ModelClientConfig {
+        client_id,
+        client_provider,
+        api_key,
+        api_base,
+        timeout,
+        max_retries,
+        verify_ssl,
+        ssl_cert,
+        headers,
+        extra_fields,
+    } = old;
+    let rebuilt = ModelClientConfig {
+        client_id,
+        client_provider,
+        api_key,
+        api_base,
+        timeout,
+        max_retries,
+        verify_ssl,
+        ssl_cert,
+        headers,
+        extra_fields,
+    };
+    assert_eq!(serde_json::to_value(rebuilt).unwrap(), wire);
+    assert!(wire.get("stream_first_chunk_timeout").is_none());
+    assert!(wire.get("stream_idle_timeout").is_none());
+    assert!(wire.get("use_shared_llm_http_client").is_none());
+    let old = ToolCard::new("tool", "tool", "");
+    let wire = serde_json::to_value(&old).unwrap();
+    let ToolCard {
+        base,
+        input_params,
+        properties,
+        timeout_ms,
+    } = old;
+    let rebuilt = ToolCard {
+        base,
+        input_params,
+        properties,
+        timeout_ms,
+    };
+    assert_eq!(serde_json::to_value(rebuilt).unwrap(), wire);
+    assert!(wire.get("parallel_safe").is_none());
+    let ToolExecutionEntry {
+        result,
+        tool_message,
+    } = ToolExecutionEntry {
+        result: json!("ok"),
+        tool_message: None,
+    };
+    assert_eq!(result, "ok");
+    assert!(tool_message.is_none());
 }

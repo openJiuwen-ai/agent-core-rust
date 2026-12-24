@@ -39,8 +39,7 @@
 //! 3. **信号量构造期即建**：Python 惰性创建是为了绑对事件循环；Rust 的
 //!    `tokio::sync::Semaphore` 不绑循环，故 `new` 里直接建（方案 §12 的处置）。
 //! 4. **`parallel_tool_calls=False` 抛 `ValueError` 不移植**：[`AbilityManager::execute`]
-//!    的签名里没有这个参数（ReAct 循环恒并发），"关掉并发"在本移植里不是可达
-//!    状态。
+//!    的签名里没有这个参数，ReAct 循环负责按配置和实际工具卡约束分组。
 //! 5. **`(result, ToolMessage)` → [`ToolExecutionEntry`]**：Python 的 `result`
 //!    可为 `None`（派发失败时），Rust 用 `Value::Null`；`tool_message` 在 Python
 //!    恒有值，Rust 的类型是 `Option`（基类同类型）。
@@ -75,17 +74,19 @@ use futures::future::join_all;
 use serde_json::Value;
 use tokio::sync::Semaphore;
 
+use crate::agent_base::ability::{
+    legacy_execution_error, parse_tool_args, remote_dispatch_error, tool_error_dispatched,
+    AbilityManager, AddAbilityResult, BaseAbilityManager, ToolExecutionEntry, ToolExecutionOutcome,
+};
+use crate::agent_base::ability_execution_error::AbilityExecutionError;
+use crate::agent_base::agent_card::AgentCard;
+use crate::agent_base::rail::AgentCallbackContext;
+use crate::common::exception::BaseError;
 use crate::models::message::ToolMessage;
 use crate::models::tool_call::ToolCall;
 use crate::multi_agent::team_runtime::CommunicableAgent;
 use crate::multi_agent_bridge::team_metadata;
 use crate::session::session::Session;
-use crate::agent_base::ability::{
-    parse_tool_args, AbilityManager, AddAbilityResult, BaseAbilityManager, ToolExecutionEntry,
-};
-use crate::agent_base::ability_execution_error::AbilityExecutionError;
-use crate::agent_base::agent_card::AgentCard;
-use crate::agent_base::rail::AgentCallbackContext;
 use crate::tools::tool_info::ToolInfo;
 
 /// 未给 `max_parallel_sub_agents` 时的并发上限（Python 默认参数 `10`）。
@@ -212,6 +213,14 @@ impl AbilityManager for P2PAbilityManager {
         self
     }
 
+    fn tool_policy(&self, call: &ToolCall) -> Result<(bool, Option<String>), BaseError> {
+        // 子 Agent 的派发优先级和并发上限由本管理器决定，其他调用走本地工具表。
+        if self.agents.contains_key(&call.name) {
+            return Ok((true, None));
+        }
+        self.base.tool_policy(call)
+    }
+
     /// 差异 8：基类工具 + 自有 agent 卡，合并后按 `name` 稳定排序。
     fn list_tool_info(&self) -> Vec<ToolInfo> {
         let mut infos = self.base.list_tool_info();
@@ -229,6 +238,27 @@ impl AbilityManager for P2PAbilityManager {
         session: Option<&Session>,
         tag: Option<&str>,
     ) -> Vec<ToolExecutionEntry> {
+        self.execute_detailed(ctx, tool_calls, session, tag)
+            .await
+            .into_iter()
+            .zip(tool_calls)
+            .map(|(outcome, call)| {
+                if self.has_agent_card(&call.name) {
+                    outcome.into()
+                } else {
+                    outcome.into_legacy_tool_entry()
+                }
+            })
+            .collect()
+    }
+
+    async fn execute_detailed(
+        &self,
+        ctx: &AgentCallbackContext<'_>,
+        tool_calls: &[ToolCall],
+        session: Option<&Session>,
+        tag: Option<&str>,
+    ) -> Vec<ToolExecutionOutcome> {
         if tool_calls.is_empty() {
             return Vec::new();
         }
@@ -241,7 +271,10 @@ impl AbilityManager for P2PAbilityManager {
             .collect();
         // 没有 agent 段：整批交给基类（Python 的快路径）。
         if agent_indices.is_empty() {
-            return self.base.execute(ctx, tool_calls, session, tag).await;
+            return self
+                .base
+                .execute_detailed(ctx, tool_calls, session, tag)
+                .await;
         }
         let other_indices: Vec<usize> = (0..tool_calls.len())
             .filter(|index| !agent_indices.contains(index))
@@ -256,24 +289,24 @@ impl AbilityManager for P2PAbilityManager {
                     .iter()
                     .map(|index| tool_calls[*index].clone())
                     .collect();
-                self.base.execute(ctx, &calls, session, tag).await
+                self.base.execute_detailed(ctx, &calls, session, tag).await
             }
         };
         let dispatched = join_all(agent_indices.iter().map(|index| async move {
             // 信号量护住整段派发（Python `async with semaphore`）。
             let _permit = self.semaphore.acquire().await.ok();
-            self.execute_single_tool_call(&tool_calls[*index], session, tag)
+            self.execute_single_tool_call_detailed(&tool_calls[*index], session, tag)
                 .await
         }));
 
         let (other_results, agent_results) = futures::future::join(others, dispatched).await;
 
         // 按原入参顺序拼回（Python 的 `final[idx] = …`）。
-        let mut merged: Vec<Option<ToolExecutionEntry>> =
+        let mut merged: Vec<Option<ToolExecutionOutcome>> =
             (0..tool_calls.len()).map(|_| None).collect();
         for (index, outcome) in agent_indices.iter().zip(agent_results) {
             merged[*index] = Some(match outcome {
-                Ok(entry) => entry,
+                Ok(entry) => entry.into(),
                 // Python `return_exceptions=True` 之后的分支：异常转 error 条目。
                 Err(error) => parallel_failure_entry(&tool_calls[*index], &error),
             });
@@ -300,11 +333,25 @@ impl AbilityManager for P2PAbilityManager {
         session: Option<&Session>,
         tag: Option<&str>,
     ) -> Result<ToolExecutionEntry, AbilityExecutionError> {
+        self.execute_single_tool_call_detailed(tool_call, session, tag)
+            .await
+            .map_err(legacy_execution_error)
+    }
+}
+
+impl P2PAbilityManager {
+    // 仅详细派发需要保留远端是否已收到请求的标记，原单次入口沿用统一错误包装。
+    async fn execute_single_tool_call_detailed(
+        &self,
+        tool_call: &ToolCall,
+        session: Option<&Session>,
+        tag: Option<&str>,
+    ) -> Result<ToolExecutionEntry, AbilityExecutionError> {
         let tool_name = tool_call.name.as_str();
         let Some(card) = self.agents.get(tool_name) else {
             return self
                 .base
-                .execute_single_tool_call(tool_call, session, tag)
+                .execute_single_tool_call_detailed(tool_call, session, tag)
                 .await;
         };
 
@@ -336,10 +383,7 @@ impl AbilityManager for P2PAbilityManager {
             .and_then(|value| value.as_str().map(str::to_string))
             .filter(|id| !id.is_empty())
         {
-            metadata.insert(
-                team_metadata::TURN_ID.to_string(),
-                Value::String(turn_id),
-            );
+            metadata.insert(team_metadata::TURN_ID.to_string(), Value::String(turn_id));
         }
         // The worker parks its result under the supervisor's stable agent
         // session so the placeholder scan can close with the real T.
@@ -365,16 +409,18 @@ impl AbilityManager for P2PAbilityManager {
             .and_then(Value::as_str)
             .filter(|id| !id.is_empty())
             .map(str::to_string)
-            .or_else(|| match (
-                session_id.as_deref(),
-                metadata.get(team_metadata::TURN_ID).and_then(Value::as_str),
-            ) {
-                (Some(base), Some(turn))
-                    if !base.is_empty() && !turn.is_empty() && !base.contains('#') =>
-                {
-                    Some(format!("{base}#{turn}"))
+            .or_else(|| {
+                match (
+                    session_id.as_deref(),
+                    metadata.get(team_metadata::TURN_ID).and_then(Value::as_str),
+                ) {
+                    (Some(base), Some(turn))
+                        if !base.is_empty() && !turn.is_empty() && !base.contains('#') =>
+                    {
+                        Some(format!("{base}#{turn}"))
+                    }
+                    _ => session_id.clone(),
                 }
-                _ => session_id.clone(),
             });
 
         log::debug!(
@@ -385,7 +431,7 @@ impl AbilityManager for P2PAbilityManager {
 
         let send_result = self
             .link
-            .send_with_metadata(
+            .send_with_metadata_detailed(
                 tool_args,
                 card.id(),
                 worker_session_id.as_deref(),
@@ -404,10 +450,17 @@ impl AbilityManager for P2PAbilityManager {
         }
         let result = match send_result {
             Ok(result) => result,
-            Err(error) => {
-                let message = format!("P2P dispatch to '{tool_name}' failed: {}", error.message());
+            Err(failure) => {
+                let message = format!(
+                    "P2P dispatch to '{tool_name}' failed: {}",
+                    failure.error.message()
+                );
                 log::warn!("[P2PAbilityManager] {message}");
-                return Err(build_execution_error(tool_call, &message));
+                return Err(build_execution_error(
+                    tool_call,
+                    &message,
+                    failure.dispatch_attempted,
+                ));
             }
         };
 
@@ -427,16 +480,20 @@ impl AbilityManager for P2PAbilityManager {
 fn parallel_failure_entry(
     tool_call: &ToolCall,
     error: &AbilityExecutionError,
-) -> ToolExecutionEntry {
+) -> ToolExecutionOutcome {
     let message = format!("P2P parallel dispatch failed: {}", error.inner().message());
     log::error!("[P2PAbilityManager] {message}");
-    ToolExecutionEntry {
-        result: serde_json::Value::Null,
-        tool_message: Some(ToolMessage::new(
+    let dispatched = tool_error_dispatched(error.inner());
+    let err = remote_dispatch_error(&message, dispatched);
+    ToolExecutionOutcome::failed(
+        serde_json::Value::Null,
+        Some(ToolMessage::new(
             tool_call.id.as_deref().unwrap_or(""),
             &message,
         )),
-    }
+        std::sync::Arc::new(err),
+        dispatched,
+    )
 }
 
 /// Python `str(result)` 的 Rust 近似（差异 6）。
@@ -448,13 +505,13 @@ fn tool_message_content(result: &serde_json::Value) -> String {
 }
 
 /// 差异 7：java `buildExecutionError(toolCall, message)` 的同形重建。
-fn build_execution_error(tool_call: &ToolCall, message: &str) -> AbilityExecutionError {
+fn build_execution_error(
+    tool_call: &ToolCall,
+    message: &str,
+    dispatched: bool,
+) -> AbilityExecutionError {
     let tool_message = ToolMessage::new(tool_call.id.as_deref().unwrap_or(""), message);
-    AbilityExecutionError::new(
-        crate::common::exception::StatusCode::AgentToolExecutionError,
-        message,
-        tool_message,
-    )
+    AbilityExecutionError::from_base_error(remote_dispatch_error(message, dispatched), tool_message)
 }
 
 #[cfg(test)]
@@ -842,7 +899,10 @@ mod tests {
         manager.execute(&ctx(), &calls, Some(&session), None).await;
 
         let dispatched = dispatches(&executor)[0].2.clone().expect("session id");
-        assert_ne!(dispatched, "sess-42", "must not share the supervisor session");
+        assert_ne!(
+            dispatched, "sess-42",
+            "must not share the supervisor session"
+        );
         assert!(uuid::Uuid::parse_str(&dispatched).is_ok(), "{dispatched}");
     }
 
@@ -944,9 +1004,26 @@ mod tests {
         manager.add(sub_card("fail_ag"));
 
         let calls = vec![tool_call("fail_ag", "tf1")];
-        let entries = manager.execute(&ctx(), &calls, None, None).await;
+        let legacy = manager
+            .execute_single_tool_call(&calls[0], None, None)
+            .await
+            .unwrap_err();
+        assert_eq!(
+            legacy.inner().status(),
+            crate::common::exception::StatusCode::AgentToolExecutionError
+        );
+        assert!(legacy.inner().details().is_none());
+        assert!(legacy
+            .inner()
+            .message()
+            .contains("P2P dispatch to 'fail_ag' failed"));
+        assert_eq!(legacy.tool_message.tool_call_id, "tf1");
+        let entries = manager.execute_detailed(&ctx(), &calls, None, None).await;
 
         assert_eq!(entries.len(), 1);
+        assert!(entries[0].dispatched);
+        let error = entries[0].execution_error.as_deref().unwrap();
+        assert_eq!(error.details().unwrap()["tool_stage"], "dispatch_unknown");
         assert_eq!(entries[0].result, Value::Null);
         let content = entries[0]
             .tool_message
@@ -962,6 +1039,40 @@ mod tests {
             content.contains("P2P dispatch to 'fail_ag' failed"),
             "内层文案同 Python：{content}"
         );
+    }
+
+    #[tokio::test]
+    async fn detailed_dispatch_reports_the_runtime_decision_for_each_recipient() {
+        // 登记空 ID 后查表会命中，但实际发送仍须拒绝它。仅凭查表结果无法判断派发阶段。
+        let (mut manager, executor, runtime) =
+            manager_with(StubExecutor::failing_for("worker"), &["", "worker"], 1).await;
+        assert!(runtime.has_agent(""));
+        manager.add(AgentCard::new("", "empty", ""));
+        manager.add(sub_card("missing"));
+        manager.add(sub_card("worker"));
+        let calls = [
+            tool_call("empty", "t1"),
+            tool_call("missing", "t2"),
+            tool_call("worker", "t3"),
+        ];
+        let entries = manager.execute_detailed(&ctx(), &calls, None, None).await;
+
+        assert_eq!(entries.len(), 3);
+        for (entry, reason) in entries.iter().zip([
+            "recipient is required",
+            "Recipient 'missing' not registered in runtime",
+        ]) {
+            let error = entry.execution_error.as_deref().unwrap();
+            assert!(error.message().contains(reason), "{}", error.message());
+            assert_eq!(error.details().unwrap()["tool_stage"], "not_found");
+            assert!(!entry.dispatched);
+        }
+        let failure = entries[2].execution_error.as_deref().unwrap();
+        assert_eq!(failure.details().unwrap()["tool_stage"], "dispatch_unknown");
+        assert!(entries[2].dispatched);
+        let attempts = dispatches(&executor);
+        assert_eq!(attempts.len(), 1);
+        assert_eq!(attempts[0].0, "worker");
     }
 
     /// Python `test_p2p_error_tool_message_has_original_call_id`。
@@ -1073,6 +1184,56 @@ mod tests {
         assert_eq!(entries[1].result, json!("r2"));
     }
 
+    #[tokio::test]
+    async fn legacy_batches_encode_local_results_without_rewriting_agent_messages() {
+        use crate::common::exception::{build_error_full, StatusCode};
+
+        let (mut manager, _, _runtime) =
+            manager_with(StubExecutor::new(json!("worker reply")), &["worker"], 1).await;
+        manager.add(sub_card("worker"));
+        manager.base_mut().add_tool(Arc::new(LocalFunction::new(
+            ToolCard::new("text", "text", ""),
+            |_| Ok(json!("hello")),
+        )));
+        manager.base_mut().add_tool(Arc::new(LocalFunction::new(
+            ToolCard::new("broken", "broken", ""),
+            |_| {
+                Err(build_error_full(
+                    StatusCode::ToolExecutionError,
+                    "conversion failed",
+                    HashMap::new(),
+                    Some(json!({"tool_stage": "result_conversion", "raw_result": 42})),
+                ))
+            },
+        )));
+        let mut calls = vec![tool_call("text", "t"), tool_call("broken", "b")];
+        for mixed in [false, true] {
+            if mixed {
+                calls.push(tool_call("worker", "w"));
+            }
+            let legacy = manager.execute(&ctx(), &calls, None, None).await;
+            assert_eq!(legacy[0].result, "hello");
+            assert_eq!(
+                legacy[0].tool_message.as_ref().unwrap().content,
+                r#""hello""#
+            );
+            assert_eq!(
+                legacy[1].result,
+                json!({"error": "Tool 'broken' execution error: conversion failed"})
+            );
+            if mixed {
+                assert_eq!(
+                    legacy[2].tool_message.as_ref().unwrap().content,
+                    "worker reply"
+                );
+            }
+            let detailed = manager.execute_detailed(&ctx(), &calls, None, None).await;
+            assert_eq!(detailed[0].tool_message.as_ref().unwrap().content, "hello");
+            assert_eq!(detailed[1].result, 42);
+            assert!(detailed[1].execution_error.is_some());
+        }
+    }
+
     /// Python `test_mixed_agent_and_tool_calls_both_executed`：一批里既有 agent 卡
     /// 也有普通工具，两条路都跑到，且顺序按入参。
     #[tokio::test]
@@ -1125,8 +1286,16 @@ mod tests {
         manager.add(sub_card("ghost_agent"));
 
         let calls = vec![tool_call("ghost_agent", "tc1")];
-        let entries = manager.execute(&ctx(), &calls, None, None).await;
+        let legacy = manager
+            .execute_single_tool_call(&calls[0], None, None)
+            .await
+            .unwrap_err();
+        assert!(legacy.inner().details().is_none());
+        let entries = manager.execute_detailed(&ctx(), &calls, None, None).await;
 
+        assert!(!entries[0].dispatched);
+        let error = entries[0].execution_error.as_deref().unwrap();
+        assert_eq!(error.details().unwrap()["tool_stage"], "not_found");
         assert_eq!(entries[0].result, Value::Null);
         let content = entries[0]
             .tool_message

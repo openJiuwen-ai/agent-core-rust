@@ -223,12 +223,24 @@ impl SystemPromptBuilder {
     /// priority ascending, rendered in the builder language, joined by
     /// `\n\n`, skipping empty renders. Mirrors java `build()`.
     pub fn build(&self) -> String {
+        self.build_for_turn(None)
+    }
+
+    /// 只对系统模板替换本轮输入，保留其他 rail 的提示词原文和持久配置。
+    pub(crate) fn build_for_turn(&self, fields: Option<&serde_json::Value>) -> String {
         let mut ordered = self.sections_for_build();
         ordered.sort_by_key(|s| s.priority);
 
         let mut parts = Vec::with_capacity(ordered.len());
         for section in &ordered {
-            let rendered = section.render(&self.language);
+            let mut rendered = section.render(&self.language);
+            if section.name == "identity" && fields.is_some() && rendered.contains("{{") {
+                let template = crate::models::MessagesPromptTemplate::new(&rendered);
+                match template.format(fields) {
+                    Ok(value) => rendered = value.text().unwrap_or(&rendered).to_owned(),
+                    Err(_) => log::warn!("系统提示词变量解析失败，保留原始模板"),
+                }
+            }
             if !rendered.trim().is_empty() {
                 parts.push(rendered);
             }

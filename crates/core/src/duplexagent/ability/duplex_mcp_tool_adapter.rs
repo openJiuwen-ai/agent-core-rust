@@ -18,7 +18,16 @@ use std::sync::{Arc, Mutex};
 
 use serde_json::{Map, Value};
 
+use crate::agent_base::ability::{
+    is_cancelled_error, parse_tool_args, remote_dispatch_error, tool_error_dispatched,
+    tool_error_stage, Ability, AbilityManager, BaseAbilityManager, ToolExecutionEntry,
+    ToolExecutionOutcome,
+};
+use crate::agent_base::ability_execution_error::AbilityExecutionError;
+use crate::agent_base::interrupt::ToolInterruptError;
+use crate::agent_base::rail::AgentCallbackContext;
 use crate::common::exception::BaseError;
+use crate::common::TagMatchStrategy;
 #[cfg(feature = "tools-mcp")]
 use crate::duplexagent::async_tasks::api::mcp_async_task_prompt_config::McpAsyncTaskPromptConfig;
 #[cfg(feature = "tools-mcp")]
@@ -29,20 +38,13 @@ use crate::duplexagent::async_tasks::tool::async_mcp_tool::{invoke_mcp_task_tool
 use crate::duplexagent::base::duplex_host_agent::DuplexHostAgent;
 use crate::models::message::ToolMessage;
 use crate::models::tool_call::ToolCall;
+use crate::session::agent_session::TaskScopedAgentSessionApi;
+use crate::session::session::Session;
 #[cfg(feature = "tools-mcp")]
 use crate::tools::mcp::task::{upgrade, McpTaskClient, McpTaskClientCapabilities};
 use crate::tools::tool_card::{with_tool_timeout, Tool, ToolCard};
 #[cfg(feature = "tools-mcp")]
 use crate::tools::tool_info::ToolInfo;
-use crate::common::TagMatchStrategy;
-use crate::session::agent_session::TaskScopedAgentSessionApi;
-use crate::session::session::Session;
-use crate::agent_base::ability::{
-    parse_tool_args, Ability, AbilityManager, BaseAbilityManager, ToolExecutionEntry,
-};
-use crate::agent_base::ability_execution_error::AbilityExecutionError;
-use crate::agent_base::interrupt::ToolInterruptError;
-use crate::agent_base::rail::AgentCallbackContext;
 
 use super::tool_call_json_support::build_tool_message_content;
 
@@ -180,6 +182,19 @@ impl DuplexMcpToolAdapter {
         invoke_kwargs: &AsyncTaskKwargs,
         tool: Arc<dyn Tool>,
     ) -> ToolExecutionEntry {
+        self.invoke_resolved_tool_detailed(tool_call, tool_args, session, invoke_kwargs, tool)
+            .await
+            .into()
+    }
+
+    pub(crate) async fn invoke_resolved_tool_detailed(
+        &self,
+        tool_call: &ToolCall,
+        tool_args: &Value,
+        session: Option<&Session>,
+        invoke_kwargs: &AsyncTaskKwargs,
+        tool: Arc<dyn Tool>,
+    ) -> ToolExecutionOutcome {
         let executable = self.resolve_duplex_mcp_tool(&tool);
         let result = match invoke_tool_direct(
             &executable,
@@ -193,15 +208,27 @@ impl DuplexMcpToolAdapter {
             Err(e) => {
                 let msg = format!("Tool execution error: {}", e.message());
                 log::error!("{}", msg);
-                return error_entry(tool_call, &msg);
+                // 对端可能已经执行。保留工具明确给出的阶段和取消信号。
+                let dispatched = tool_error_dispatched(&e);
+                let error = if is_cancelled_error(&e) || tool_error_stage(&e).is_some() {
+                    e
+                } else {
+                    remote_dispatch_error(&msg, dispatched)
+                };
+                return ToolExecutionOutcome::failed(
+                    Value::String(msg.clone()),
+                    Some(ToolMessage::new(
+                        tool_call.id.as_deref().unwrap_or(""),
+                        &msg,
+                    )),
+                    Arc::new(error),
+                    dispatched,
+                );
             }
         };
         let content = build_tool_message_content(&result);
         let tool_message = ToolMessage::new(tool_call.id.as_deref().unwrap_or(""), &content);
-        ToolExecutionEntry {
-            result,
-            tool_message: Some(tool_message),
-        }
+        ToolExecutionOutcome::ok(result, Some(tool_message), true)
     }
 
     /// Mirror Java `invokeRegisteredTool`.
@@ -214,6 +241,27 @@ impl DuplexMcpToolAdapter {
         invoke_kwargs: &AsyncTaskKwargs,
         card: &ToolCard,
     ) -> ToolExecutionEntry {
+        self.invoke_registered_tool_detailed(
+            tool_call,
+            tool_args,
+            session,
+            tag,
+            invoke_kwargs,
+            card,
+        )
+        .await
+        .into()
+    }
+
+    pub(crate) async fn invoke_registered_tool_detailed(
+        &self,
+        tool_call: &ToolCall,
+        tool_args: &Value,
+        session: Option<&Session>,
+        tag: Option<&str>,
+        invoke_kwargs: &AsyncTaskKwargs,
+        card: &ToolCard,
+    ) -> ToolExecutionOutcome {
         let tool_id = if !card.id().is_empty() {
             card.id().to_string()
         } else {
@@ -221,10 +269,16 @@ impl DuplexMcpToolAdapter {
         };
         match get_tool_from_resource_mgr(&tool_id, tag).await {
             Some(tool) => {
-                self.invoke_resolved_tool(tool_call, tool_args, session, invoke_kwargs, tool)
-                    .await
+                self.invoke_resolved_tool_detailed(
+                    tool_call,
+                    tool_args,
+                    session,
+                    invoke_kwargs,
+                    tool,
+                )
+                .await
             }
-            None => error_entry(
+            None => error_outcome(
                 tool_call,
                 &format!("Tool instance not found in resource_mgr: {}", tool_id),
             ),
@@ -370,16 +424,48 @@ impl DuplexMcpToolAdapter {
         invoke_kwargs: &AsyncTaskKwargs,
         ability: Option<&Ability>,
     ) -> ToolExecutionEntry {
+        self.execute_single_tool_call_detailed(
+            base,
+            tool_call,
+            tool_args,
+            session,
+            tag,
+            invoke_kwargs,
+            ability,
+        )
+        .await
+        .into()
+    }
+
+    /// Like [`Self::execute_single_tool_call`], preserving dispatch status and any execution error.
+    pub(crate) async fn execute_single_tool_call_detailed(
+        &self,
+        base: &BaseAbilityManager,
+        tool_call: &ToolCall,
+        tool_args: &Value,
+        session: Option<&Session>,
+        tag: Option<&str>,
+        invoke_kwargs: &AsyncTaskKwargs,
+        ability: Option<&Ability>,
+    ) -> ToolExecutionOutcome {
         let tool_name = tool_call.name.clone();
         match ability {
             Some(Ability::Tool(card)) => {
-                self.invoke_registered_tool(tool_call, tool_args, session, tag, invoke_kwargs, card)
-                    .await
+                self.invoke_registered_tool_detailed(
+                    tool_call,
+                    tool_args,
+                    session,
+                    tag,
+                    invoke_kwargs,
+                    card,
+                )
+                .await
             }
             Some(Ability::Workflow(_)) => {
                 // super wrapper handles workflow non-streaming.
                 AbilityManager::execute_single_tool_call(base, tool_call, session, tag)
                     .await
+                    .map(Into::into)
                     .unwrap_or_else(|e| {
                         // Mirror Java `DuplexAbilityManager` catch: an
                         // interrupt in the exception chain surfaces as the
@@ -388,7 +474,7 @@ impl DuplexMcpToolAdapter {
                         // genuine error becomes an error entry.
                         match unwrap_tool_interrupt(&e) {
                             Some(interrupt) => interrupt_entry(tool_call, interrupt),
-                            None => error_entry(tool_call, e.inner().message()),
+                            None => error_outcome(tool_call, e.inner().message()),
                         }
                     })
             }
@@ -404,7 +490,7 @@ impl DuplexMcpToolAdapter {
                 {
                     let agent_id =
                         crate::agent_base::ability::remote_agent_id_for_card(card).to_string();
-                    match super::remote_a2a_tool_executor::execute_remote_a2a_streaming(
+                    match super::remote_a2a_tool_executor::execute_remote_a2a_streaming_detailed(
                         tool_call,
                         session,
                         &agent_id,
@@ -412,21 +498,19 @@ impl DuplexMcpToolAdapter {
                     )
                     .await
                     {
-                        Ok(Some(entry)) => return entry,
+                        Ok(Some(entry)) => return entry.into(),
                         Ok(None) => {}
-                        Err(e) => return error_entry(tool_call, e.inner().message()),
+                        Err(e) => return agent_error_entry(tool_call, e),
                     }
                 }
                 #[cfg(not(feature = "a2a_remote"))]
                 let _ = card;
-                AbilityManager::execute_single_tool_call(base, tool_call, session, tag)
+                base.execute_single_tool_call_detailed(tool_call, session, tag)
                     .await
-                    .unwrap_or_else(|e| match unwrap_tool_interrupt(&e) {
-                        Some(interrupt) => interrupt_entry(tool_call, interrupt),
-                        None => error_entry(tool_call, e.inner().message()),
-                    })
+                    .map(Into::into)
+                    .unwrap_or_else(|e| agent_error_entry(tool_call, e))
             }
-            Some(Ability::Mcp(_)) => error_entry(
+            Some(Ability::Mcp(_)) => error_outcome(
                 tool_call,
                 &format!("MCP server name is not directly executable: {}", tool_name),
             ),
@@ -434,18 +518,31 @@ impl DuplexMcpToolAdapter {
                 #[cfg(feature = "tools-mcp")]
                 if let Some(tool) = self.resolve_mcp_tool_by_name(base, &tool_name, tag).await {
                     return self
-                        .invoke_resolved_tool(tool_call, tool_args, session, invoke_kwargs, tool)
+                        .invoke_resolved_tool_detailed(
+                            tool_call,
+                            tool_args,
+                            session,
+                            invoke_kwargs,
+                            tool,
+                        )
                         .await;
                 }
                 if let Some(tool) = get_tool_from_resource_mgr(&tool_name, tag).await {
-                    self.invoke_resolved_tool(tool_call, tool_args, session, invoke_kwargs, tool)
-                        .await
+                    self.invoke_resolved_tool_detailed(
+                        tool_call,
+                        tool_args,
+                        session,
+                        invoke_kwargs,
+                        tool,
+                    )
+                    .await
                 } else {
                     AbilityManager::execute_single_tool_call(base, tool_call, session, tag)
                         .await
+                        .map(Into::into)
                         .unwrap_or_else(|e| match unwrap_tool_interrupt(&e) {
                             Some(interrupt) => interrupt_entry(tool_call, interrupt),
-                            None => error_entry(tool_call, e.inner().message()),
+                            None => error_outcome(tool_call, e.inner().message()),
                         })
                 }
             }
@@ -493,14 +590,39 @@ pub async fn get_tool_from_resource_mgr(tool_id: &str, tag: Option<&str>) -> Opt
     }
 }
 
-/// Build an error `ToolExecutionEntry` (kept here so the adapter can produce it;
+fn agent_error_entry(tool_call: &ToolCall, error: AbilityExecutionError) -> ToolExecutionOutcome {
+    if let Some(interrupt) = unwrap_tool_interrupt(&error) {
+        return interrupt_entry(tool_call, interrupt);
+    }
+    // 未命中远端注册表也可能走到此处，只有已发出的调用才标为已派发。
+    let dispatched = is_cancelled_error(&error.inner)
+        || (tool_error_stage(&error.inner).is_some() && tool_error_dispatched(&error.inner));
+    ToolExecutionOutcome::failed(
+        error.tool_message.content.clone(),
+        Some(error.tool_message),
+        Arc::new(error.inner),
+        dispatched,
+    )
+}
+
+/// Build an error `ToolExecutionOutcome` (kept here so the adapter can produce it;
 /// the manager re-exports for its own catch paths).
 pub fn error_entry(tool_call: &ToolCall, msg: &str) -> ToolExecutionEntry {
+    error_outcome(tool_call, msg).into()
+}
+
+pub(crate) fn error_outcome(tool_call: &ToolCall, msg: &str) -> ToolExecutionOutcome {
     let tool_message = ToolMessage::new(tool_call.id.as_deref().unwrap_or(""), msg);
-    ToolExecutionEntry {
-        result: Value::String(msg.to_string()),
-        tool_message: Some(tool_message),
-    }
+    let err = crate::common::exception::build_error(
+        crate::common::exception::StatusCode::AgentToolExecutionError,
+        msg,
+    );
+    ToolExecutionOutcome::failed(
+        Value::String(msg.to_string()),
+        Some(tool_message),
+        Arc::new(err),
+        false,
+    )
 }
 
 /// Mirror Java `DuplexAbilityManager.unwrapToolInterrupt`: walk the exception
@@ -518,13 +640,13 @@ fn unwrap_tool_interrupt(err: &AbilityExecutionError) -> Option<&ToolInterruptEr
     None
 }
 
-/// Build the interrupt entry — java `new ToolExecutionEntry(interruptException,
+/// Build the interrupt entry — java `new ToolExecutionOutcome(interruptException,
 /// null)`: the interrupt payload becomes the tool result with a null tool
 /// message. The result carries a `__tool_interrupt` marker + the
 /// `InterruptRequest` / `ToolCall` so a future resume path can recognize and
 /// replay it (rust has no interrupt rail wired yet; the entry shape mirrors
 /// java's `toolResult instanceof ToolInterruptException` consumer).
-fn interrupt_entry(tool_call: &ToolCall, interrupt: &ToolInterruptError) -> ToolExecutionEntry {
+fn interrupt_entry(tool_call: &ToolCall, interrupt: &ToolInterruptError) -> ToolExecutionOutcome {
     let mut result = Map::new();
     result.insert("__tool_interrupt".to_string(), Value::Bool(true));
     if let Some(req) = interrupt.request() {
@@ -540,8 +662,166 @@ fn interrupt_entry(tool_call: &ToolCall, interrupt: &ToolInterruptError) -> Tool
         );
     }
     let _ = tool_call;
-    ToolExecutionEntry {
-        result: Value::Object(result),
-        tool_message: None,
+    ToolExecutionOutcome::ok(Value::Object(result), None, true)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::agent_base::ability::TOOL_STAGE_DISPATCH_UNKNOWN;
+    use crate::common::exception::{build_error, StatusCode};
+    use crate::tools::function::LocalFunction;
+
+    #[cfg(feature = "a2a_remote")]
+    #[tokio::test]
+    async fn remote_failures_preserve_dispatch_and_cancellation_in_both_modes() {
+        use crate::agent_base::ability::{RAIL_ERROR_KIND_CANCELLED, RAIL_ERROR_KIND_KEY};
+        use crate::agent_base::agent_card::AgentCard;
+        use crate::common::exception::build_error_full;
+        use crate::duplexagent::ability::remote_a2a_tool_executor::execute_remote_a2a_streaming;
+        use crate::duplexagent::duplex_ability_manager::DuplexAbilityManager;
+        use crate::remote_agent_access::{
+            register_remote_agent, unregister_remote_agent, A2aCapableRemoteAgent,
+            RemoteStreamFrame,
+        };
+        use std::collections::HashMap;
+        use std::sync::atomic::{AtomicUsize, Ordering};
+
+        struct Remote {
+            streaming: bool,
+            calls: AtomicUsize,
+        }
+
+        #[async_trait::async_trait]
+        impl A2aCapableRemoteAgent for Remote {
+            fn agent_id(&self) -> &str {
+                "duplex-unconfirmed-action"
+            }
+            fn is_streaming_enabled(&self) -> bool {
+                self.streaming
+            }
+            async fn invoke(
+                &self,
+                inputs: HashMap<String, Value>,
+                _: f64,
+            ) -> Result<HashMap<String, Value>, BaseError> {
+                self.calls.fetch_add(1, Ordering::SeqCst);
+                if inputs.contains_key("cancel") {
+                    return Err(build_error_full(
+                        StatusCode::ToolExecutionError,
+                        "cancelled",
+                        HashMap::new(),
+                        Some(serde_json::json!({RAIL_ERROR_KIND_KEY: RAIL_ERROR_KIND_CANCELLED})),
+                    ));
+                }
+                if inputs.contains_key("reject") {
+                    return Err(build_error_full(
+                        StatusCode::ToolExecutionError,
+                        "bad input",
+                        HashMap::new(),
+                        Some(serde_json::json!({"tool_stage": "validation"})),
+                    ));
+                }
+                Err(build_error(
+                    StatusCode::AgentToolExecutionError,
+                    "response lost",
+                ))
+            }
+            async fn invoke_streaming(
+                &self,
+                inputs: HashMap<String, Value>,
+                _: futures::channel::mpsc::Sender<RemoteStreamFrame>,
+            ) -> Result<HashMap<String, Value>, BaseError> {
+                self.invoke(inputs, 0.0).await
+            }
+            async fn cancel_remote_task(&self, _: &str) -> Result<bool, BaseError> {
+                Ok(false)
+            }
+            async fn stop(&self) -> Result<(), BaseError> {
+                Ok(())
+            }
+        }
+
+        for streaming in [false, true] {
+            let remote = Arc::new(Remote {
+                streaming,
+                calls: AtomicUsize::new(0),
+            });
+            let id = remote.agent_id();
+            let mut manager = DuplexAbilityManager::new();
+            // 非流式分支回落到基础管理器，卡片必须在共享前注册。
+            manager.add_agent(AgentCard::new(id, id, ""));
+            register_remote_agent(id, remote.clone());
+            for (args, detail) in [
+                ("{}", "response lost"),
+                (r#"{"cancel":true}"#, "cancelled"),
+                (r#"{"reject":true}"#, "bad input"),
+            ] {
+                let call = ToolCall::new("call", id, args);
+                let calls = std::slice::from_ref(&call);
+                let ctx = AgentCallbackContext::new();
+                let before = remote.calls.load(Ordering::SeqCst);
+                let entries = manager.execute_detailed(&ctx, calls, None, None).await;
+                assert_eq!(remote.calls.load(Ordering::SeqCst), before + 1);
+                assert_eq!(entries.len(), 1);
+                assert_eq!(entries[0].dispatched, detail != "bad input");
+                let error = entries[0].execution_error.as_deref().unwrap();
+                assert_eq!(is_cancelled_error(error), detail == "cancelled");
+                if detail == "response lost" {
+                    assert_eq!(tool_error_stage(error), Some(TOOL_STAGE_DISPATCH_UNKNOWN));
+                } else {
+                    assert_eq!(error.status(), StatusCode::ToolExecutionError);
+                    assert_eq!(error.message(), detail);
+                }
+
+                let (legacy, prefix) = if streaming {
+                    let failure =
+                        execute_remote_a2a_streaming(&call, None, id, &AsyncTaskKwargs::default())
+                            .await
+                            .unwrap_err();
+                    (failure, "Agent execution error")
+                } else {
+                    let failure = manager
+                        .base()
+                        .execute_single_tool_call(&call, None, None)
+                        .await
+                        .unwrap_err();
+                    (failure, "Remote A2A agent invocation failed")
+                };
+                let expected = format!("{prefix}: {detail}");
+                assert_eq!(legacy.inner.status(), StatusCode::AgentToolExecutionError);
+                assert_eq!(legacy.inner.message(), expected);
+                assert!(legacy.inner.details().is_none());
+                assert_eq!(legacy.tool_message.content, expected);
+                assert_eq!(legacy.tool_message.tool_call_id, "call");
+                let legacy_entries = manager.execute(&ctx, calls, None, None).await;
+                assert_eq!(legacy_entries[0].result, expected);
+            }
+            unregister_remote_agent(id);
+        }
+    }
+
+    #[tokio::test]
+    async fn resolved_failure_cannot_be_treated_as_an_unstarted_tool() {
+        let card = ToolCard::new("action", "action", "fails after dispatch");
+        let action = LocalFunction::new(card, |_| {
+            Err(build_error(StatusCode::ToolExecutionError, "no response"))
+        });
+        let call = ToolCall::new("id", "action", "{}");
+        let entry = DuplexMcpToolAdapter::new()
+            .invoke_resolved_tool_detailed(
+                &call,
+                &serde_json::json!({}),
+                None,
+                &AsyncTaskKwargs::default(),
+                Arc::new(action),
+            )
+            .await;
+        assert!(entry.dispatched);
+        assert_eq!(
+            entry.execution_error.as_deref().and_then(tool_error_stage),
+            Some(TOOL_STAGE_DISPATCH_UNKNOWN)
+        );
+        assert!(!error_outcome(&call, "missing").dispatched);
     }
 }
