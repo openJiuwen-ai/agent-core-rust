@@ -22,6 +22,8 @@ Checkpoint APIs moved to `openjiuwen_core::store::checkpoint`; they are no longe
 
 The Session id links context, Store, and stream registration. Use `SessionRef` or API traits when sharing a Session across async tasks, and avoid holding `&mut Session` across `.await`. Output flows through `OutputSchema` / `TraceSchema`; consumers must handle closure, errors, and cancellation.
 
+Concurrent calls to `pre_run` on the same `Session` wait for the current preparation and ignore further inputs after success. Concurrent calls to `post_run` skip stream closure and commit after success. A failure allows retrying the whole method, so retrying a failed commit can send another end frame. The two methods are independent. Await preparation before running and committing the task. A checkpoint hook must avoid waiting on the same method on the same session, as that would deadlock.
+
 ```rust
 use openjiuwen_core::session::{create_agent_session, OutputSchema, StreamMode};
 

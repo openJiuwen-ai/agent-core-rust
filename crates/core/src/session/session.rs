@@ -1,7 +1,6 @@
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
 use std::collections::HashMap;
-use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use tokio::sync::mpsc;
 use uuid::Uuid;
@@ -60,12 +59,9 @@ pub struct Session {
     /// `true` for a standalone session (its `post_run` ends the stream),
     /// `false` for a team child (the team owns the stream lifetime).
     close_stream_on_post_run: bool,
-    /// Python `Session._pre_run_done` / `._post_run_done`. `AtomicBool` (not
-    /// `bool` in a `Mutex`) because both flags are one-bit state and the
-    /// lifecycle methods take `&self` - the same interior-mutability reason as
-    /// `current_operator_id` above.
-    pre_run_done: AtomicBool,
-    post_run_done: AtomicBool,
+    // 分别保护准备和提交的整个过程，避免同类调用同时通过完成状态检查。
+    pre_run_done: tokio::sync::Mutex<bool>,
+    post_run_done: tokio::sync::Mutex<bool>,
 }
 
 /// Keyword-argument bundle for the full `create_agent_session` construction
@@ -170,8 +166,8 @@ impl Session {
             source_metadata: options.source_metadata,
             shared_stream: options.shared_stream,
             close_stream_on_post_run: options.close_stream_on_post_run,
-            pre_run_done: AtomicBool::new(false),
-            post_run_done: AtomicBool::new(false),
+            pre_run_done: tokio::sync::Mutex::new(false),
+            post_run_done: tokio::sync::Mutex::new(false),
         }
     }
 
@@ -262,36 +258,47 @@ impl Session {
 
     /// Python `Session.pre_run` (`session/agent.py:253`): run the
     /// checkpointer's `pre_agent_execute` hook (recover + interactive-input
-    /// seeding). Idempotent; the flag is only set after the hook succeeds, so
-    /// a failed `pre_run` can be retried (Python parity).
+    /// seeding). Concurrent callers wait for the first successful preparation
+    /// and ignore further inputs. The hook must not await another `pre_run` on
+    /// the same session. Await preparation before calling [`Self::post_run`]
+    /// when the commit depends on recovered state.
     ///
     /// The `AGENT_SESSION_CREATED` callback Python triggers first is not
     /// ported: Rust's [`CallbackManager`](crate::session::callback) is
     /// per-agent, not per-session, so there is no session-created event on
     /// this seam (see the multi_agent plan's §8.1 divergence note).
+    ///
+    /// # Errors
+    /// Returns the recovery error. A waiting or later caller can retry.
     pub async fn pre_run(&self, inputs: Option<Value>) -> Result<(), BaseError> {
-        if self.pre_run_done.load(Ordering::Acquire) {
+        let mut prepared = self.pre_run_done.lock().await;
+        if *prepared {
             return Ok(());
         }
         if let Some(cp) = &self.checkpointer {
             cp.pre_agent_execute(self, inputs.as_ref())?;
         }
-        self.pre_run_done.store(true, Ordering::Release);
+        *prepared = true;
         Ok(())
     }
 
     /// Python `Session.post_run` (`session/agent.py:278`): close the stream
     /// (standalone sessions only - a team child leaves the stream to its team)
-    /// then commit. Idempotent.
+    /// then commit. Concurrent callers wait and skip both steps after success.
+    /// The hook must not await another `post_run` on the same session.
+    ///
+    /// # Errors
+    /// Returns the commit error. A waiting or later caller can retry both steps.
     pub async fn post_run(&self) -> Result<(), BaseError> {
-        if self.post_run_done.load(Ordering::Acquire) {
+        let mut committed = self.post_run_done.lock().await;
+        if *committed {
             return Ok(());
         }
         if self.close_stream_on_post_run {
             self.close_stream().await;
         }
         self.commit()?;
-        self.post_run_done.store(true, Ordering::Release);
+        *committed = true;
         Ok(())
     }
 
