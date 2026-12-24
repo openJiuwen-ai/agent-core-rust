@@ -73,7 +73,7 @@ public final class DuplexDelegationSession {
         if (session == null || session.getSessionId() == null) {
             return;
         }
-        JniAgentSessionApi.nativeUpsertPending(new Object[] {
+        JniAgentSessionApi.nativeUpsertPending(
                 session.getSessionId(),
                 remoteAgentId,
                 childConversationId,
@@ -81,7 +81,7 @@ public final class DuplexDelegationSession {
                 mcpTaskId,
                 pendingPrompt,
                 remoteBaseUrl,
-                asyncMcpInFlight});
+                asyncMcpInFlight);
     }
 
     public static void clearPending(Session session) {
@@ -113,8 +113,8 @@ public final class DuplexDelegationSession {
         if (session == null || session.getSessionId() == null) {
             return;
         }
-        JniAgentSessionApi.nativeParkGatedTool(new Object[] {
-                session.getSessionId(), callId, toolName, argumentsJson, hostTaskId, originalUserQuery});
+        JniAgentSessionApi.nativeParkGatedTool(
+                session.getSessionId(), callId, toolName, argumentsJson, hostTaskId, originalUserQuery);
     }
 
     /** Host task id stamped on the assistant message, or null. */
@@ -177,8 +177,8 @@ public final class DuplexDelegationSession {
         if (session == null || session.getSessionId() == null) {
             return;
         }
-        JniAgentSessionApi.nativeRegisterLiveOpenForTests(new Object[] {
-                session.getSessionId(), callId, toolName, userQuery, hostTaskId, uaTurnSeq});
+        JniAgentSessionApi.nativeRegisterLiveOpenForTests(
+                session.getSessionId(), callId, toolName, userQuery, hostTaskId, uaTurnSeq);
     }
 
     /** Test helper: clear live in-flight rows for a session (rust-backed). */
