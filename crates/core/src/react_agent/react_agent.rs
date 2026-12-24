@@ -1610,7 +1610,7 @@ impl ReActAgent {
                     iteration
                 );
 
-                for original in &tool_calls {
+                for (index, original) in tool_calls.iter().enumerate() {
                     let original_args = serde_json::from_str(&original.arguments)
                         .unwrap_or(serde_json::Value::String(original.arguments.clone()));
                     let original_json = serde_json::json!({"id":original.id,"name":original.name,"arguments":original.arguments});
@@ -1630,19 +1630,7 @@ impl ReActAgent {
                         break;
                     }
                     let effective = effective_tool_call(&ctx, original)?;
-                    let mut transcript = context.get_messages().to_vec();
-                    if let Some(message) =
-                        transcript.iter_mut().rev().find(|m| m.tool_calls.is_some())
-                    {
-                        if let Some(call) = message
-                            .tool_calls
-                            .as_mut()
-                            .and_then(|calls| calls.iter_mut().find(|c| c.id == original.id))
-                        {
-                            *call = effective.clone();
-                        }
-                    }
-                    context.set_messages(transcript);
+                    record_effective_tool_call(&mut context, index, original, &effective);
                     let args: serde_json::Value = serde_json::from_str(&effective.arguments)
                         .unwrap_or(serde_json::Value::String(effective.arguments.clone()));
                     let tc_json = serde_json::json!({"id":effective.id,"name":effective.name,"arguments":effective.arguments});
@@ -1971,7 +1959,7 @@ impl ReActAgent {
                     iteration
                 );
 
-                for original in &tool_calls {
+                for (index, original) in tool_calls.iter().enumerate() {
                     let original_args = serde_json::from_str(&original.arguments)
                         .unwrap_or(serde_json::Value::String(original.arguments.clone()));
                     let original_json = serde_json::json!({"id":original.id,"name":original.name,"arguments":original.arguments});
@@ -1991,19 +1979,7 @@ impl ReActAgent {
                         break;
                     }
                     let effective = effective_tool_call(&ctx, original)?;
-                    let mut transcript = context.get_messages().to_vec();
-                    if let Some(message) =
-                        transcript.iter_mut().rev().find(|m| m.tool_calls.is_some())
-                    {
-                        if let Some(call) = message
-                            .tool_calls
-                            .as_mut()
-                            .and_then(|calls| calls.iter_mut().find(|c| c.id == original.id))
-                        {
-                            *call = effective.clone();
-                        }
-                    }
-                    context.set_messages(transcript);
+                    record_effective_tool_call(&mut context, index, original, &effective);
                     let args: serde_json::Value = serde_json::from_str(&effective.arguments)
                         .unwrap_or(serde_json::Value::String(effective.arguments.clone()));
                     let tc_json = serde_json::json!({"id":effective.id,"name":effective.name,"arguments":effective.arguments});
@@ -2417,6 +2393,28 @@ fn active_dispatch<'a>(
     match custom {
         Some(dispatch) => dispatch.as_ref(),
         None => fallback,
+    }
+}
+
+fn record_effective_tool_call(
+    context: &mut ModelContext,
+    index: usize,
+    original: &crate::models::tool_call::ToolCall,
+    effective: &crate::models::tool_call::ToolCall,
+) {
+    if original == effective {
+        return;
+    }
+    // 同批调用可能复用 ID。按批内原位置回写，并核对原调用，避免覆盖已被改动的历史。
+    let mut transcript = context.get_messages().to_vec();
+    let call = transcript
+        .iter_mut()
+        .rev()
+        .find_map(|message| message.tool_calls.as_mut())
+        .and_then(|calls| calls.get_mut(index));
+    if let Some(call) = call.filter(|call| **call == *original) {
+        *call = effective.clone();
+        context.set_messages(transcript);
     }
 }
 

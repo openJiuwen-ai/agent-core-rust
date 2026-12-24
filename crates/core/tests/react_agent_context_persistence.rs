@@ -20,6 +20,7 @@ use std::{
 use async_trait::async_trait;
 use futures::Stream;
 use openjiuwen_core::{
+    agents::rail::{AgentCallbackContext, AgentRail},
     agents::{AgentCard, BaseAgent, ReActAgent},
     common::exception::{build_error, BaseError, StatusCode},
     models::{
@@ -347,6 +348,91 @@ async fn history_survives_a_sqlite_backed_checkpointer() {
     );
 
     let _ = std::fs::remove_file(&db_path);
+}
+
+struct RewriteSecondEcho;
+
+#[async_trait]
+impl AgentRail for RewriteSecondEcho {
+    async fn before_tool_call(&self, ctx: &mut AgentCallbackContext<'_>) {
+        if ctx.inputs["tool_args"]["value"] == 2 {
+            ctx.inputs["tool_args"]["value"] = json!(3);
+        }
+    }
+}
+
+async fn assert_duplicate_call_history(streaming: bool, rewrite: bool) {
+    let model = FakeModel::new(|messages| {
+        if messages.iter().any(|m| m.role == "tool") {
+            return Ok(AssistantMessage::new("done"));
+        }
+        Ok(AssistantMessage::with_tool_calls(
+            "",
+            vec![
+                ToolCall::new("same", "echo", r#"{"value":1}"#),
+                ToolCall::new("same", "echo", r#"{"value":2}"#),
+            ],
+        ))
+    });
+    let seen = model.seen.clone();
+    let mut agent = agent_with_tool(model);
+    if rewrite {
+        agent
+            .register_rail(Box::new(RewriteSecondEcho))
+            .await
+            .unwrap();
+    }
+    let mut session = create_agent_session(None, Some("persist"));
+    if streaming {
+        agent.react_loop_stream(&mut session, "echo").await.unwrap();
+    } else {
+        agent.react_loop_invoke(&mut session, "echo").await.unwrap();
+    }
+
+    let seen = seen.lock().unwrap();
+    assert_eq!(seen.len(), 2);
+    let expected = [
+        r#"{"value":1}"#,
+        if rewrite {
+            r#"{"value":3}"#
+        } else {
+            r#"{"value":2}"#
+        },
+    ];
+    // echo 原样返回实际收到的参数，下一轮模型看到的调用历史必须与之逐项一致。
+    let results: Vec<_> = seen[1]
+        .iter()
+        .filter(|m| m.role == "tool")
+        .map(|m| m.content_str())
+        .collect();
+    assert_eq!(results, expected);
+    let calls = seen[1].iter().find_map(|m| m.tool_calls.as_ref()).unwrap();
+    assert_eq!(calls.len(), 2);
+    for (call, args) in calls.iter().zip(expected) {
+        assert_eq!(call.id.as_deref(), Some("same"));
+        assert_eq!(call.name, "echo");
+        assert_eq!(call.arguments, args);
+    }
+}
+
+#[tokio::test]
+async fn invoke_preserves_duplicate_call_history() {
+    assert_duplicate_call_history(false, false).await;
+}
+
+#[tokio::test]
+async fn stream_preserves_duplicate_call_history() {
+    assert_duplicate_call_history(true, false).await;
+}
+
+#[tokio::test]
+async fn invoke_rewrites_only_the_second_duplicate_call() {
+    assert_duplicate_call_history(false, true).await;
+}
+
+#[tokio::test]
+async fn stream_rewrites_only_the_second_duplicate_call() {
+    assert_duplicate_call_history(true, true).await;
 }
 
 /// A completed tool round is saved *before* the run ends, so a run that later

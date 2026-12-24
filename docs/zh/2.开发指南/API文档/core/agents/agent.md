@@ -27,6 +27,8 @@
 - `agents::runtime`：可恢复 ReAct runtime、Tool 决策、交互请求、执行快照、会话存储、预算类型和上下文压缩链；需要 `react_agent`。
 - `agents::agent_registry`：ReAct / Controller Agent 的进程内注册表，条目分别需要 `react_agent` / `controller_agent`，见[注册表接口](agent_registry.md)。
 
+`ReActAgent` 在普通和流式调用中都保留同一批工具调用的原始顺序。`BeforeToolCall` 改写工具名或参数后，Agent 按批内位置核对并更新当前调用的历史，保留原始 ID。即使同批调用复用了 ID，也不会覆盖另一项。模型服务如要求唯一 ID，调用方仍需满足该要求。
+
 `MemoryRail` 需要 `memory-external`；`ReActAgentMemoryRail` 需要 `memory-longterm`。这两个类型不存在于不含对应 feature 的构建中。
 
 ```rust
