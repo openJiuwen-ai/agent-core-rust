@@ -35,3 +35,11 @@ fn use_session_type() {
 ```
 
 `Config` 读取内建默认值，再叠加进程环境和线程局部 Workflow 变量；配置对象可以被克隆，但克隆的是快照。需要恢复上下文或任务状态时，应同时协调 Session checkpoint、ContextEngine 和 Controller 的生命周期。
+
+## 持久化检查点的会话隔离
+
+`PersistenceCheckpointer` 的 `session_exists` 和 `release` 只匹配归属明确的完整会话 ID。释放 `foo` 会保留 `foo:child` 和无关的 KV 项。可唯一解析的旧键沿用原格式，无需迁移。
+
+旧格式未转义冒号。例如，会话 `foo` 搭配实体 `child:agent:worker`，与会话 `foo:agent:child` 搭配实体 `worker`，会生成同一个 Agent 状态键。系统不会将这条旧记录计入任何会话，也不会自动恢复、覆盖或删除它。两组标识各自使用以 `@ojcp2|` 开头的版本化键，按 UTF-8 字节分别编码会话和实体 ID。旧版本无法读取这些新键。需要恢复歧义旧数据时，请先根据业务记录确认原始会话和实体，再通过对应存储接口重新保存。
+
+混合部署和回滚前请备份数据，并确认所有读写方都支持新键。旧版本可能读到保留的旧记录，按前缀清理时也可能误删其他会话的旧键。
