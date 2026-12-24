@@ -30,6 +30,12 @@ use futures::StreamExt;
 use serde_json::{Map, Value};
 
 #[cfg(feature = "a2a_remote")]
+use crate::agent_base::ability::{
+    legacy_execution_error, parse_tool_args, remote_invocation_error, ToolExecutionEntry,
+};
+use crate::agent_base::ability_execution_error::AbilityExecutionError;
+use crate::agent_base::rail::SessionRef;
+#[cfg(feature = "a2a_remote")]
 use crate::duplexagent::async_tasks::tool::async_mcp_tool::AsyncTaskKwargs;
 use crate::duplexagent::delegation::delegation_tool_args_util;
 #[cfg(feature = "a2a_remote")]
@@ -45,10 +51,6 @@ use crate::models::tool_call::ToolCall;
 use crate::remote_agent_access::{get_remote_agent, A2aCapableRemoteAgent, RemoteStreamFrame};
 use crate::session::session::Session;
 use crate::session::session_api::SessionApi;
-#[cfg(feature = "a2a_remote")]
-use crate::agent_base::ability::{parse_tool_args, ToolExecutionEntry};
-use crate::agent_base::ability_execution_error::AbilityExecutionError;
-use crate::agent_base::rail::SessionRef;
 
 /// Fill missing remote-agent tool args that Java rails normally inject before
 /// dispatch (`DemoRemoteAgentArgsRail` subtask→query / `deviceId`,
@@ -184,6 +186,18 @@ pub async fn execute_remote_a2a_streaming(
     agent_id: &str,
     invoke_kwargs: &AsyncTaskKwargs,
 ) -> Result<Option<ToolExecutionEntry>, AbilityExecutionError> {
+    execute_remote_a2a_streaming_detailed(tool_call, session, agent_id, invoke_kwargs)
+        .await
+        .map_err(legacy_execution_error)
+}
+
+#[cfg(feature = "a2a_remote")]
+pub(super) async fn execute_remote_a2a_streaming_detailed(
+    tool_call: &ToolCall,
+    session: Option<&Session>,
+    agent_id: &str,
+    invoke_kwargs: &AsyncTaskKwargs,
+) -> Result<Option<ToolExecutionEntry>, AbilityExecutionError> {
     let Some(agent) = get_remote_agent(agent_id) else {
         return Ok(None);
     };
@@ -266,8 +280,8 @@ pub async fn execute_remote_a2a_streaming(
     };
     let (merged, ()) = tokio::join!(invoke, drain);
     let merged = merged.map_err(|e| {
-        let detail = e.message();
-        build_remote_execution_error(tool_call, &format!("Agent execution error: {detail}"))
+        let message = format!("Agent execution error: {}", e.message());
+        remote_invocation_error(tool_call, e, &message)
     })?;
     let merged_value = serde_json::to_value(&merged).unwrap_or(Value::Null);
     // Mirrors Java: bridge flush right after invoke returns (a barged navi

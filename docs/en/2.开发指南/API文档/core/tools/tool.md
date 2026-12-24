@@ -24,6 +24,23 @@ pub fn with_timeout_ms(self, timeout_ms: u64) -> Self;
 pub fn tool_info(&self) -> ToolInfo;
 ```
 
+In [parallel mode](../agents/agent.md#reactconfig), tools allow concurrent execution by default. Set `properties["parallel_safe"]` to `false` to run a tool exclusively. For tools that allow concurrency, set a nonblank `properties["resource_key"]` to serialize calls that use the same resource.
+
+```rust
+use openjiuwen_core::tools::ToolCard;
+use serde_json::json;
+
+let mut exclusive = ToolCard::new("move", "move", "Move the arm");
+exclusive.properties["parallel_safe"] = json!(false);
+
+let mut capture = ToolCard::new("capture", "capture", "Take a photo");
+capture.properties["resource_key"] = json!("camera");
+```
+
+[Python ToolCard](../../py/tool/tool_card.md) still accepts the top-level `parallel_safe` argument. The binding maps an explicit boolean to the matching property and preserves other properties such as `resource_key`. If the raw card omits the argument or supplies `null`, the binding leaves the existing properties intact.
+
+With parallel execution enabled, ReAct asks the active dispatcher for `AbilityManager::tool_policy(&ToolCall)`. The return type is `Result<(bool, Option<String>), BaseError>`. The pair specifies whether concurrent execution is allowed and an optional resource key. The default is `Ok((true, None))`. Built-in managers read the tool card. The supervisor’s P2P manager checks its local tool registry. The Python binding derives a key from the file path when the card has no static key. ReAct checks again after a hook rewrites the tool or arguments. A resolution error stops pending dispatches.
+
 ## trait Tool
 
 ```rust

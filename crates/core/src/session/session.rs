@@ -1,7 +1,6 @@
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
 use std::collections::HashMap;
-use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use tokio::sync::mpsc;
 use uuid::Uuid;
@@ -17,6 +16,15 @@ use crate::session::stream::{
 };
 use crate::session::stream_emitter::{StreamWriterManager, END_FRAME};
 use crate::store::checkpoint::{CheckpointSession, Checkpointer, SharedCheckpointer};
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum RunPhase {
+    // 宿主的准备和提交各自幂等，只有显式进入托管轮次才会重置。
+    Host { prepared: bool, committed: bool },
+    Managed,
+    Closed,
+    Finished,
+}
 
 /// Session — represents a single agent conversation session.
 ///
@@ -60,12 +68,8 @@ pub struct Session {
     /// `true` for a standalone session (its `post_run` ends the stream),
     /// `false` for a team child (the team owns the stream lifetime).
     close_stream_on_post_run: bool,
-    /// Python `Session._pre_run_done` / `._post_run_done`. `AtomicBool` (not
-    /// `bool` in a `Mutex`) because both flags are one-bit state and the
-    /// lifecycle methods take `&self` - the same interior-mutability reason as
-    /// `current_operator_id` above.
-    pre_run_done: AtomicBool,
-    post_run_done: AtomicBool,
+    // 宿主预处理和托管轮次分开标记，未提交的托管轮次可能已被取消。
+    phase: Mutex<RunPhase>,
 }
 
 /// Keyword-argument bundle for the full `create_agent_session` construction
@@ -170,8 +174,10 @@ impl Session {
             source_metadata: options.source_metadata,
             shared_stream: options.shared_stream,
             close_stream_on_post_run: options.close_stream_on_post_run,
-            pre_run_done: AtomicBool::new(false),
-            post_run_done: AtomicBool::new(false),
+            phase: Mutex::new(RunPhase::Host {
+                prepared: false,
+                committed: false,
+            }),
         }
     }
 
@@ -205,6 +211,21 @@ impl Session {
     /// the ReAct loop calls `checkpointer.recover()` at loop start.
     pub fn set_checkpointer(&mut self, cp: Option<SharedCheckpointer>) {
         self.checkpointer = cp;
+    }
+
+    /// 配置流的关闭责任和输出来源。应在首次写入或交给运行时前调用。
+    ///
+    /// 当 `close_stream_on_post_run` 为 `false` 时，宿主负责调用
+    /// [`Self::close_stream`]。来源字段会覆盖输出载荷中的同名字段。
+    /// 默认在提交前关闭流，且不添加来源字段。
+    pub fn with_stream_options(
+        mut self,
+        close_stream_on_post_run: bool,
+        source_metadata: Map<String, Value>,
+    ) -> Self {
+        self.close_stream_on_post_run = close_stream_on_post_run;
+        self.source_metadata = source_metadata;
+        self
     }
 
     /// This session's source tags (Python `get_source_metadata`,
@@ -262,36 +283,110 @@ impl Session {
 
     /// Python `Session.pre_run` (`session/agent.py:253`): run the
     /// checkpointer's `pre_agent_execute` hook (recover + interactive-input
-    /// seeding). Idempotent; the flag is only set after the hook succeeds, so
-    /// a failed `pre_run` can be retried (Python parity).
+    /// seeding). A host prepares the session once, even across `post_run` and
+    /// `close_stream`. After a managed [`Self::begin_turn`] ends, a host can
+    /// take over by calling `pre_run` to restore the last committed checkpoint.
+    /// Await preparation before executing and committing the turn. The host
+    /// must serialize calls to this method on the same session.
+    ///
+    /// # Errors
+    /// A failed checkpoint recovery or input update can be retried.
     ///
     /// The `AGENT_SESSION_CREATED` callback Python triggers first is not
     /// ported: Rust's [`CallbackManager`](crate::session::callback) is
     /// per-agent, not per-session, so there is no session-created event on
     /// this seam (see the multi_agent plan's §8.1 divergence note).
     pub async fn pre_run(&self, inputs: Option<Value>) -> Result<(), BaseError> {
-        if self.pre_run_done.load(Ordering::Acquire) {
+        let phase = *self.phase();
+        if matches!(
+            phase,
+            RunPhase::Host { prepared: true, .. } | RunPhase::Managed
+        ) {
             return Ok(());
         }
-        if let Some(cp) = &self.checkpointer {
-            cp.pre_agent_execute(self, inputs.as_ref())?;
+        self.prepare_turn(phase, inputs.as_ref())?;
+        // 恢复期间 post_run 可能已提交，保留最新的提交标记。
+        let mut current = self.phase();
+        if let RunPhase::Host { prepared, .. } = &mut *current {
+            *prepared = true;
+        } else {
+            *current = RunPhase::Host {
+                prepared: true,
+                committed: false,
+            };
         }
-        self.pre_run_done.store(true, Ordering::Release);
+        Ok(())
+    }
+
+    fn phase(&self) -> std::sync::MutexGuard<'_, RunPhase> {
+        self.phase.lock().unwrap_or_else(|e| e.into_inner())
+    }
+
+    /// 开始新的托管轮次，恢复已提交的检查点并写入本轮输入。
+    ///
+    /// 适用于按轮复用同一会话和接收器的流式宿主。调用方必须独占会话直至
+    /// 本轮结束，禁止并发启动或在回调中重入。成功后调用 [`Self::post_run`]，
+    /// 失败时只关闭流。已调用 [`Self::pre_run`] 的首轮只补充输入，避免覆盖
+    /// 宿主准备的状态。配置检查点时，下一轮会丢弃上个托管轮次未提交的本地状态。
+    ///
+    /// # Errors
+    /// 检查点恢复或输入写入失败时返回对应错误，可以重新开始本轮。
+    pub fn begin_turn(&self, inputs: Option<&Value>) -> Result<(), BaseError> {
+        let phase = *self.phase();
+        self.prepare_turn(phase, inputs)?;
+        *self.phase() = RunPhase::Managed;
+        Ok(())
+    }
+
+    fn prepare_turn(&self, phase: RunPhase, inputs: Option<&Value>) -> Result<(), BaseError> {
+        if let Some(cp) = &self.checkpointer {
+            match phase {
+                RunPhase::Host {
+                    prepared: true,
+                    committed: false,
+                } => crate::store::checkpoint::seed_agent_input(self, inputs)?,
+                RunPhase::Host {
+                    prepared: false, ..
+                } => cp.pre_agent_execute(self, inputs)?,
+                _ => {
+                    // 未提交过的失败轮次没有可恢复的检查点，不能让其状态混入下次提交。
+                    self.state.clear();
+                    cp.pre_agent_execute(self, inputs)?;
+                }
+            }
+        }
         Ok(())
     }
 
     /// Python `Session.post_run` (`session/agent.py:278`): close the stream
     /// (standalone sessions only - a team child leaves the stream to its team)
-    /// then commit. Idempotent.
+    /// then commit. After success, later calls skip both steps. The host
+    /// must serialize calls to this method on the same session.
+    ///
+    /// # Errors
+    /// A failed checkpoint commit can be retried.
     pub async fn post_run(&self) -> Result<(), BaseError> {
-        if self.post_run_done.load(Ordering::Acquire) {
+        let phase = *self.phase();
+        if matches!(
+            phase,
+            RunPhase::Finished
+                | RunPhase::Host {
+                    committed: true,
+                    ..
+                }
+        ) {
             return Ok(());
         }
-        if self.close_stream_on_post_run {
+        if self.close_stream_on_post_run && phase != RunPhase::Closed {
             self.close_stream().await;
         }
         self.commit()?;
-        self.post_run_done.store(true, Ordering::Release);
+        let mut current = self.phase();
+        if let RunPhase::Host { committed, .. } = &mut *current {
+            *committed = true;
+        } else {
+            *current = RunPhase::Finished;
+        }
         Ok(())
     }
 
@@ -333,6 +428,11 @@ impl Session {
                     .await;
             }
         }
+        // 只结束托管轮次。普通宿主关闭流不改变会话的准备和提交状态。
+        let mut phase = self.phase();
+        if *phase == RunPhase::Managed {
+            *phase = RunPhase::Closed;
+        }
     }
 
     /// Take the stream receiver (can only be called once).
@@ -367,7 +467,9 @@ impl Session {
 /// `&dyn ToolSessionChannel`; everything else never sees the session.
 #[async_trait::async_trait]
 impl crate::tools::ToolSessionChannel for Session {
-    fn channel_agent_id(&self) -> Option<&str> { self.agent_id() }
+    fn channel_agent_id(&self) -> Option<&str> {
+        self.agent_id()
+    }
     fn channel_session_id(&self) -> &str {
         self.get_session_id()
     }
@@ -448,6 +550,9 @@ pub fn create_workflow_session(session_id: Option<&str>) -> Arc<dyn BaseSession>
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::common::exception::{build_error, StatusCode};
+    use crate::store::checkpoint::SessionSnapshot;
+    use std::sync::atomic::{AtomicUsize, Ordering};
 
     #[test]
     fn session_new_auto_id() {
@@ -524,6 +629,202 @@ mod tests {
         assert!(rx.is_some());
         let rx2 = session.take_stream_rx();
         assert!(rx2.is_none());
+    }
+
+    #[tokio::test]
+    async fn first_managed_turn_preserves_prepared_state_and_seeds_current_input() {
+        let mut session = Session::new(None);
+        session.set_checkpointer(Some(crate::store::checkpoint::default_inmemory()));
+        session.pre_run(None).await.unwrap();
+        session.commit().unwrap();
+        SessionApi::update_state(
+            &session,
+            &HashMap::from([("staged".into(), Value::Bool(true))]),
+        )
+        .unwrap();
+        session.begin_turn(Some(&Value::from("current"))).unwrap();
+        assert_eq!(session.get_state("staged"), Some(Value::Bool(true)));
+        assert_eq!(
+            session.get_state("__interactive_input__"),
+            Some(serde_json::json!(["current"]))
+        );
+    }
+
+    #[tokio::test]
+    async fn host_lifecycle_does_not_restart_after_post_or_close() {
+        let mut session = Session::new(None);
+        let cp = crate::store::checkpoint::default_inmemory();
+        session.set_checkpointer(Some(cp.clone()));
+        let mut receiver = session.take_stream_rx().unwrap();
+        session.pre_run(Some("accepted".into())).await.unwrap();
+        session.pre_run(Some("duplicate".into())).await.unwrap();
+        session.close_stream().await;
+        assert_eq!(receiver.try_recv().unwrap().type_, "end_frame");
+        session.pre_run(Some("after close".into())).await.unwrap();
+        session.post_run().await.unwrap();
+        assert_eq!(receiver.try_recv().unwrap().type_, "end_frame");
+
+        SessionApi::update_state(
+            &session,
+            &HashMap::from([("pending".into(), Value::Bool(true))]),
+        )
+        .unwrap();
+        session.pre_run(Some("rejected".into())).await.unwrap();
+        assert_eq!(session.get_state("pending"), Some(Value::Bool(true)));
+        assert_eq!(
+            session.get_state("__interactive_input__"),
+            Some(serde_json::json!(["accepted"]))
+        );
+        session.post_run().await.unwrap();
+        assert!(receiver.try_recv().is_err());
+        let mut restored = Session::new(Some(session.get_session_id()));
+        restored.set_checkpointer(Some(cp));
+        restored.pre_run(None).await.unwrap();
+        assert_eq!(restored.get_state("pending"), None);
+    }
+
+    #[derive(Default)]
+    struct HookCheckpointer {
+        fail_first: bool,
+        preparations: AtomicUsize,
+        commits: AtomicUsize,
+    }
+
+    #[async_trait::async_trait]
+    impl Checkpointer for HookCheckpointer {
+        async fn save(&self, _: &str, _: &SessionSnapshot) -> Result<(), BaseError> {
+            Ok(())
+        }
+
+        async fn recover(&self, _: &str) -> Result<Option<SessionSnapshot>, BaseError> {
+            Ok(None)
+        }
+
+        async fn clear(&self, _: &str) -> Result<(), BaseError> {
+            Ok(())
+        }
+
+        fn pre_agent_execute(
+            &self,
+            _: &dyn CheckpointSession,
+            _: Option<&Value>,
+        ) -> Result<(), BaseError> {
+            if self.preparations.fetch_add(1, Ordering::SeqCst) == 0 && self.fail_first {
+                return Err(build_error(StatusCode::SessionError, "recovery failed"));
+            }
+            Ok(())
+        }
+
+        fn post_agent_execute(&self, _: &dyn CheckpointSession) -> Result<(), BaseError> {
+            if self.commits.fetch_add(1, Ordering::SeqCst) == 0 && self.fail_first {
+                return Err(build_error(StatusCode::SessionError, "commit failed"));
+            }
+            Ok(())
+        }
+    }
+
+    #[tokio::test]
+    async fn waiting_post_run_preserves_preparation() {
+        let mut session = Session::new(None);
+        session.set_checkpointer(Some(crate::store::checkpoint::default_inmemory()));
+        let mut receiver = session.take_stream_rx().unwrap();
+        // 在提交等待结束帧期间完成准备，阶段更新应保留这次准备的结果。
+        let sender = session.stream_sender();
+        let permits = sender.reserve_many(sender.max_capacity()).await.unwrap();
+        let mut commit = std::pin::pin!(session.post_run());
+        assert!(futures::poll!(&mut commit).is_pending());
+        session.pre_run(Some("accepted".into())).await.unwrap();
+        drop(permits);
+        commit.await.unwrap();
+        session.pre_run(Some("ignored".into())).await.unwrap();
+        assert_eq!(
+            session.get_state("__interactive_input__"),
+            Some(serde_json::json!(["accepted"]))
+        );
+        assert_eq!(receiver.try_recv().unwrap().type_, "end_frame");
+        assert!(receiver.try_recv().is_err());
+    }
+
+    #[tokio::test]
+    async fn failed_hooks_are_retryable_and_managed_stream_closes_once() {
+        let cp = Arc::new(HookCheckpointer {
+            fail_first: true,
+            ..Default::default()
+        });
+        let mut session = Session::new(None);
+        session.set_checkpointer(Some(cp.clone()));
+        let mut receiver = session.take_stream_rx().unwrap();
+        assert!(session.pre_run(None).await.is_err());
+        session.pre_run(None).await.unwrap();
+        session.begin_turn(None).unwrap();
+        assert!(session.post_run().await.is_err());
+        session.post_run().await.unwrap();
+        session.post_run().await.unwrap();
+        assert_eq!(cp.preparations.load(Ordering::SeqCst), 2);
+        assert_eq!(cp.commits.load(Ordering::SeqCst), 2);
+        assert_eq!(receiver.try_recv().unwrap().type_, "end_frame");
+        assert!(receiver.try_recv().is_err());
+    }
+
+    #[tokio::test]
+    async fn host_can_resume_after_a_cancelled_managed_turn() {
+        let mut session = Session::new(None);
+        session.set_checkpointer(Some(crate::store::checkpoint::default_inmemory()));
+        session.begin_turn(Some(&Value::from("cancelled"))).unwrap();
+        SessionApi::update_state(
+            &session,
+            &HashMap::from([("pending".into(), Value::Bool(true))]),
+        )
+        .unwrap();
+        session.close_stream().await;
+        session.pre_run(Some("accepted".into())).await.unwrap();
+        assert_eq!(session.get_state("pending"), None);
+        assert_eq!(
+            session.get_state("__interactive_input__"),
+            Some(serde_json::json!(["accepted"]))
+        );
+        session.post_run().await.unwrap();
+    }
+
+    #[tokio::test]
+    async fn managed_turns_recover_only_committed_state_and_close_each_stream_once() {
+        let mut session = Session::new(None);
+        let checkpointer = crate::store::checkpoint::default_inmemory();
+        session.set_checkpointer(Some(checkpointer.clone()));
+        let mut receiver = session.take_stream_rx().unwrap();
+
+        session
+            .begin_turn(Some(&serde_json::json!("rejected")))
+            .unwrap();
+        SessionApi::update_state(
+            &session,
+            &HashMap::from([("pending".into(), Value::Bool(true))]),
+        )
+        .unwrap();
+        session.close_stream().await;
+        assert_eq!(receiver.try_recv().unwrap().type_, "end_frame");
+        for query in ["one", "two"] {
+            let input = serde_json::json!({"query": query});
+            session.begin_turn(Some(&input)).unwrap();
+            assert!(session.get_state("pending").is_none());
+            assert_eq!(
+                session.get_state("__interactive_input__"),
+                Some(serde_json::json!([input]))
+            );
+            SessionApi::update_state(
+                &session,
+                &HashMap::from([("last".into(), Value::from(query))]),
+            )
+            .unwrap();
+            session.post_run().await.unwrap();
+            session.post_run().await.unwrap();
+            assert_eq!(receiver.try_recv().unwrap().type_, "end_frame");
+            assert!(receiver.try_recv().is_err());
+            let mut restored = Session::new(Some(session.get_session_id()));
+            restored.set_checkpointer(Some(checkpointer.clone()));
+            restored.pre_run(None).await.unwrap();
+            assert_eq!(restored.get_state("last"), Some(Value::from(query)));
+        }
     }
 
     #[test]

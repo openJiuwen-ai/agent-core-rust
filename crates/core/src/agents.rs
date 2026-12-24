@@ -15,10 +15,10 @@ pub use crate::agent_base::base_agent::BaseAgent;
 #[cfg(feature = "memory-longterm")]
 pub use crate::agent_base::rail::ReActAgentMemoryRail;
 pub use crate::common::constants::{ControllerType, TaskType};
-#[cfg(feature = "react_agent")]
-pub use crate::react_agent::ReActAgent;
 #[cfg(all(feature = "react_agent", feature = "controller"))]
 pub use crate::react_agent::ReactTaskExecutor;
+#[cfg(feature = "react_agent")]
+pub use crate::react_agent::{IterationLimitAction, ReActAgent, ReActExecutionOptions};
 // 随 `memory-external` 刀（§3.2 memory 组）：`MemoryRail` 的 provider 面即
 // `crate::memory::external::MemoryProvider`，与 `agent_base/rail/mod.rs` 的 `mod`
 // 门控同行。
@@ -33,7 +33,13 @@ pub use crate::agent_base::react_config::ReActConfig;
 pub type ReActAgentConfig = ReActConfig;
 
 // —— 支撑类型（拍平，直接挂 agents:: 根）——
-pub use crate::agent_base::ability::{normalize_python_like_json, parse_tool_args, Ability};
+pub use crate::agent_base::ability::{
+    is_cancelled_error, normalize_python_like_json, parse_tool_args, Ability, ToolExecutionEntry,
+    ToolExecutionOutcome, EXTRA_TOOL_DISPATCHED_KEY, EXTRA_TOOL_STAGE_KEY, RAIL_ERROR_KIND_ABORT,
+    RAIL_ERROR_KIND_CANCELLED, RAIL_ERROR_KIND_KEY, TOOL_DISPATCHED_KEY, TOOL_STAGE_CANCELLED,
+    TOOL_STAGE_INPUT_CONVERSION, TOOL_STAGE_KEY, TOOL_STAGE_NOT_FOUND,
+    TOOL_STAGE_RESULT_CONVERSION, TOOL_STAGE_VALIDATION,
+};
 pub use crate::agent_base::ability_execution_error::AbilityExecutionError;
 pub use crate::agent_base::agent_callback_manager::{AgentCallback, AgentCallbackManager};
 pub use crate::agent_base::agent_card::{AgentResult, Artifact, Part};
@@ -63,7 +69,7 @@ pub mod rail {
         fire_rail_event, AgentCallbackContext, AgentCallbackEvent, AgentCallbackFirer, AgentRail,
         AgentRef, ForceFinishRequest, InvocationContext, InvokeInputs, ModelCallInputs, RailError,
         RailExecutor, RailOutcome, RetryRequest, SessionRef, ToolCallInputs,
-        ToolCallInputsWithMeta,
+        ToolCallInputsWithMeta, SHARED_MODEL_CONTEXT_KEY,
     };
 }
 #[cfg(feature = "skills")]

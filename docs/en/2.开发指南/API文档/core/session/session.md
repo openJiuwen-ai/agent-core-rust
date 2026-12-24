@@ -22,6 +22,14 @@ Checkpoint APIs moved to `openjiuwen_core::store::checkpoint`; they are no longe
 
 The Session id links context, Store, and stream registration. Use `SessionRef` or API traits when sharing a Session across async tasks, and avoid holding `&mut Session` across `.await`. Output flows through `OutputSchema` / `TraceSchema`; consumers must handle closure, errors, and cancellation.
 
+Without a configured backend, `Session::new`, `CheckpointerFactory::get_checkpointer(None)` and the in-memory provider cache separate instances. To share checkpoints across entry points, explicitly assign the same `SharedCheckpointer` to the sessions.
+
+`Session::take_stream_rx(&mut self)` returns the receiver only once. Streaming hosts that reuse a session should keep this receiver and call `Session::begin_turn(inputs)` at the start of each turn. The caller must own the session exclusively through the end of the turn. Concurrent turns and reentry from callbacks are unsupported. When the host already called `pre_run` before the first turn, the new input is applied to the prepared state. With a checkpointer configured, the next turn clears local state from the previous managed turn, restores the latest committed checkpoint, and seeds the current input. Call `post_run().await` on success and only `close_stream().await` on failure. Keep draining output and end frames. Single-run hosts can continue to use the idempotent `pre_run` and `post_run` methods.
+
+Hosts should finish `pre_run` before running the task and calling `post_run`. Avoid concurrent calls to the same method on one session. Preparation and commit track completion independently. Sequential calls skip completed work and can retry after failure. Repeating `pre_run` after `close_stream` or `post_run` preserves local state. Explicitly call `begin_turn` to manage each turn. Once a managed turn ends or closes, a host can take over with `pre_run`, which restores the last committed state if a checkpointer is configured.
+
+Call `Session::with_stream_options(close_stream_on_post_run, source_metadata)` before the first write. The first argument defaults to `true`. Set it to `false` when the host owns stream closure. Source fields override matching payload fields. Scalar payloads move under `value` when metadata is present.
+
 ```rust
 use openjiuwen_core::session::{create_agent_session, OutputSchema, StreamMode};
 

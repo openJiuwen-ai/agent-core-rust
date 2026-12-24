@@ -23,7 +23,6 @@ use std::pin::Pin;
 use crate::common::exception::{
     build_error, build_error_with_cause, build_error_with_params, BaseError, StatusCode,
 };
-use crate::common::security::configure_http_client_ssl;
 use crate::models::chunk::AssistantMessageChunk;
 use crate::models::client::{merge_request_config, BaseModelClient, ModelClientFactory};
 use crate::models::message::{AssistantMessage, BaseMessage};
@@ -51,16 +50,11 @@ impl InferenceAffinityModelClient {
         model_client_config: ModelClientConfig,
     ) -> Result<Self, BaseError> {
         Self::validate_config(&model_client_config)?;
-        let builder = reqwest::Client::builder().timeout(std::time::Duration::from_secs(
-            model_client_config.timeout.max(1.0) as u64,
-        ));
-        let builder = configure_http_client_ssl(
-            builder,
-            &model_client_config.api_base,
-            model_client_config.verify_ssl,
-            model_client_config.ssl_cert.as_deref(),
-        );
-        let http_client = builder.build().map_err(|e| {
+        let http_client = super::client::build_provider_http_client(
+            &model_client_config,
+            super::client::http_timeout(&model_client_config, 1),
+        )
+        .map_err(|e| {
             build_error_with_cause(
                 StatusCode::ModelServiceConfigError,
                 format!(
@@ -324,6 +318,21 @@ impl InferenceAffinityModelClient {
         if let Some(serde_json::Value::Object(extra)) = &request_config.extra_fields {
             for (key, value) in extra {
                 params[key] = value.clone();
+            }
+        }
+        // 仅在宿主明确要求时省略空采样参数，保留原有显式 null 的请求语义。
+        if self
+            .model_client_config
+            .extra_fields
+            .as_ref()
+            .and_then(|extra| extra.get("openjiuwen.inference_affinity.omit_null_sampling"))
+            .and_then(serde_json::Value::as_bool)
+            .unwrap_or(false)
+        {
+            if let Some(fields) = params.as_object_mut() {
+                fields.retain(|key, value| {
+                    !matches!(key.as_str(), "temperature" | "top_p") || !value.is_null()
+                });
             }
         }
         if let Some(tool_infos) = tools {
@@ -763,7 +772,7 @@ impl BaseModelClient for InferenceAffinityModelClient {
             }
         };
 
-        Box::pin(stream)
+        super::client::with_stream_timeouts(stream, &self.model_client_config)
     }
 
     /// vLLM does not support image / speech / video generation — mirror the
@@ -951,6 +960,51 @@ mod tests {
 
     fn client_config() -> ModelClientConfig {
         ModelClientConfig::new("InferenceAffinity", "", "http://localhost:8000")
+    }
+
+    #[test]
+    fn transport_options_do_not_change_explicit_null_sampling() {
+        use crate::models::ModelTransportOptions;
+
+        let mut request = ModelRequestConfig::new("m");
+        request.extra_fields = Some(serde_json::json!({"temperature": null, "top_p": 0.0}));
+        let shared = ModelTransportOptions {
+            use_shared_llm_http_client: true,
+            ..Default::default()
+        };
+        for config in [
+            client_config(),
+            client_config().with_transport_options(ModelTransportOptions::default()),
+            client_config().with_transport_options(shared),
+        ] {
+            let client = InferenceAffinityModelClient::new(request.clone(), config).unwrap();
+            let params = client.build_and_sanitize_params("m", &[], None, false, None);
+            assert_eq!(params.get("temperature"), Some(&serde_json::Value::Null));
+            assert_eq!(params["top_p"], 0.0);
+        }
+    }
+
+    #[test]
+    fn omit_null_sampling_requires_a_boolean_opt_in_and_preserves_zero() {
+        let mut request = ModelRequestConfig::new("m");
+        request.extra_fields = Some(serde_json::json!({"temperature": null, "top_p": 0.0}));
+        for flag in [
+            serde_json::json!(false),
+            serde_json::json!("true"),
+            serde_json::json!(true),
+        ] {
+            let mut config = client_config();
+            config.extra_fields = Some(serde_json::json!({
+                "openjiuwen.inference_affinity.omit_null_sampling": flag
+            }));
+            let client = InferenceAffinityModelClient::new(request.clone(), config).unwrap();
+            let params = client.build_and_sanitize_params("m", &[], None, false, None);
+            assert_eq!(
+                params.get("temperature").is_none(),
+                flag.as_bool() == Some(true)
+            );
+            assert_eq!(params["top_p"], 0.0);
+        }
     }
 
     #[test]

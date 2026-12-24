@@ -60,7 +60,9 @@ pub use tool_call::ToolCall;
 pub use base_model_info::BaseModelInfo;
 pub use model::Model;
 pub use model_config::ModelConfig;
-pub use model_request_config::{ModelClientConfig, ModelRequestConfig, ProviderType};
+pub use model_request_config::{
+    ModelClientConfig, ModelRequestConfig, ModelTransportOptions, ProviderType,
+};
 
 // 模型客户端面（provider 无关，恒在；factory 注册面供 capi 等外部绑定实现宿主
 // 模型 provider，get_factory 供绑定层查询）

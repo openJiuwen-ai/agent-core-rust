@@ -191,6 +191,25 @@ pub trait CheckpointSession: Send + Sync {
     }
 }
 
+/// 将本轮输入写入 Agent 的交互输入队列，保留宿主已准备好的其他状态。
+///
+/// # Errors
+/// 会话拒绝更新状态时返回对应错误。
+pub(crate) fn seed_agent_input(
+    session: &dyn CheckpointSession,
+    inputs: Option<&Value>,
+) -> Result<(), BaseError> {
+    if let Some(inputs) = inputs {
+        let mut update = Map::new();
+        update.insert(
+            crate::common::constants::INTERACTIVE_INPUT.to_owned(),
+            Value::Array(vec![inputs.clone()]),
+        );
+        session.update_state(update)?;
+    }
+    Ok(())
+}
+
 /// Snapshot of session state to persist.
 ///
 /// MVP: only conversation messages. Add fields here as scope grows
@@ -437,7 +456,7 @@ pub fn default_inmemory() -> SharedCheckpointer {
 /// `CheckpointerFactory.set_default_checkpointer`: a process-wide checkpointer
 /// used by `Session::new` when no per-session checkpointer is set.
 ///
-/// Binding hosts (Java via JNI, Python via PyO3) call `set_default_checkpointer`
+/// Binding hosts (e.g. Java via JNI) call `set_default_checkpointer`
 /// once at startup to inject a host-backed KV store; pure-Rust hosts can
 /// inject a `SqliteCheckpointer` instead. If never set, sessions fall back to
 /// `default_inmemory()` (no persistence — contexts live only for the process
@@ -778,11 +797,24 @@ mod tests {
         // In test processes set_default_checkpointer is never called, so the
         // default must be a usable (in-memory) checkpointer.
         let cp = get_default_checkpointer();
+        let factory = CheckpointerFactory::get_checkpointer(None);
+        let provider = inmemory::InMemoryCheckpointerProvider::new()
+            .create(&HashMap::new())
+            .unwrap();
+        assert!(Arc::ptr_eq(&cp, &get_default_checkpointer()));
+        assert!(!Arc::ptr_eq(&cp, &factory));
+        assert!(!Arc::ptr_eq(&cp, &provider));
+        assert!(!Arc::ptr_eq(&factory, &provider));
         // Round-trip via the trait to confirm it behaves as a checkpointer.
         let rt = tokio::runtime::Runtime::new().unwrap();
         let snap = SessionSnapshot::from_messages(&[]);
         rt.block_on(async { cp.save("test-default", &snap).await })
             .unwrap();
+        assert!(!rt.block_on(factory.session_exists("test-default")).unwrap());
+        assert!(!rt
+            .block_on(provider.session_exists("test-default"))
+            .unwrap());
+        rt.block_on(factory.release("test-default")).unwrap();
         let got = rt
             .block_on(async { cp.recover("test-default").await })
             .unwrap();

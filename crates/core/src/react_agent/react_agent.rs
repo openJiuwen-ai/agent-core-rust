@@ -1,31 +1,35 @@
+use super::execution::{IterationLimitAction, ReActExecutionOptions, ToolFacts, TOOL_FACTS};
 use async_trait::async_trait;
 use futures::Stream;
 use std::collections::HashMap;
 use std::pin::Pin;
 use std::sync::Arc;
 
-use crate::common::exception::{build_error, BaseError, StatusCode};
-use crate::context::context_engine::ContextEngine;
-use crate::context::model_context::ModelContext;
-use crate::models::chunk::AssistantMessageChunk;
-use crate::models::message::{AssistantMessage, BaseMessage, ToolMessage};
-use crate::models::model::Model;
-use crate::models::model_request_config::ModelClientConfig;
-use crate::session::session::{create_agent_session, Session};
-use crate::session::stream::OutputSchema;
 use crate::agent_base::ability::{
-    AbilityManager, BaseAbilityManager, ToolExecutionEntry, ToolRegistrationState,
+    is_abort_rail_error, is_cancelled_error, tool_error_stage, AbilityManager, BaseAbilityManager,
+    ToolExecutionOutcome, ToolRegistrationState, EXTRA_TOOL_DISPATCHED_KEY, EXTRA_TOOL_STAGE_KEY,
+    RAIL_ERROR_KIND_CANCELLED, RAIL_ERROR_KIND_KEY, TOOL_STAGE_DISPATCH_UNKNOWN,
+    TOOL_STAGE_RESULT_CONVERSION,
 };
 use crate::agent_base::agent_callback_manager::{AgentCallback, AgentCallbackManager};
 use crate::agent_base::agent_card::AgentCard;
 use crate::agent_base::base_agent::BaseAgent;
 use crate::agent_base::prompt_builder::{PromptSection, SystemPromptBuilder};
 use crate::agent_base::rail::{
-    step_shortcut,
-    AgentCallbackContext, AgentCallbackEvent, AgentCallbackFirer, AgentRail, InvocationContext,
-    InvokeInputs, ModelCallInputs,
+    step_shortcut, AgentCallbackContext, AgentCallbackEvent, AgentCallbackFirer, AgentRail,
+    InvocationContext, InvokeInputs, ModelCallInputs,
 };
 use crate::agent_base::react_config::ReActConfig;
+use crate::common::exception::{build_error, BaseError, StatusCode};
+use crate::context::context_engine::ContextEngine;
+use crate::context::model_context::{ModelContext, ModelContextMutationLog};
+use crate::models::chunk::AssistantMessageChunk;
+use crate::models::message::{AssistantMessage, BaseMessage, ToolMessage};
+use crate::models::model::Model;
+use crate::models::model_request_config::ModelClientConfig;
+use crate::models::ToolCall;
+use crate::session::session::{create_agent_session, Session};
+use crate::session::stream::OutputSchema;
 #[cfg(feature = "skills")]
 use crate::skills::{GitHubTree, SkillUtil};
 use crate::tools::tool_info::ToolInfo;
@@ -143,6 +147,7 @@ pub struct ReActAgent {
     ability_manager: BaseAbilityManager,
     prompt_builder: SystemPromptBuilder,
     llm: Option<Model>,
+    llm_overridden: bool,
     context_engine: ContextEngine,
     /// Callback/rail registry. Absorbs java `BaseAgent.agentCallbackManager`
     /// (rails + standalone callbacks), dispatching in-process via
@@ -173,6 +178,85 @@ pub struct ReActAgent {
     /// dispatcher is expected to delegate the non-agent path back to it (see
     /// `multi_agent`'s `P2PAbilityManager`).
     tool_dispatch: Option<Box<dyn AbilityManager>>,
+    execution: Option<ReActExecutionOptions>,
+}
+
+#[derive(Clone, Copy)]
+enum ReActMode {
+    Invoke,
+    Stream,
+}
+
+// 原入口沿用 Rust 的回调和历史契约，共享会话入口由宿主管理调用生命周期。
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum TurnLifecycle {
+    Legacy,
+    SharedSession,
+}
+
+// 旧模型和回调的错误详情是宿主数据，只有显式扩展模式才解释取消标记。
+#[derive(Clone, Copy)]
+enum CancellationPolicy {
+    TokenOnly,
+    TokenOrMarker,
+}
+
+impl CancellationPolicy {
+    fn recognizes(self, error: &BaseError) -> bool {
+        matches!(self, Self::TokenOrMarker) && is_cancelled_error(error)
+    }
+}
+
+// 原生入口独占本轮上下文。只有共享会话的回调能持有可写句柄。
+// 完整工具轮次还需继续运行，保存时复制快照。最后一轮可以直接移交本地上下文。
+#[derive(Clone)]
+enum TurnContext<'a> {
+    Local(Box<ModelContext>),
+    Shared(&'a tokio::sync::Mutex<ModelContext>),
+}
+
+impl TurnContext<'_> {
+    // 同步读取或修改，避免在调用模型、工具或其他回调时持锁。
+    async fn access<T>(&mut self, f: impl FnOnce(&mut ModelContext) -> T) -> T {
+        match self {
+            Self::Local(context) => f(context),
+            Self::Shared(shared) => f(&mut *shared.lock().await),
+        }
+    }
+
+    async fn add_message(&mut self, message: BaseMessage) {
+        match self {
+            Self::Local(context) => context.add_message(message).await,
+            Self::Shared(shared) => shared.lock().await.add_message(message).await,
+        }
+    }
+
+    // 清理中断轮次和生成快照必须在同一次加锁内完成，避免回调插入未配对的消息。
+    async fn into_snapshot(self, prepare: impl FnOnce(&mut ModelContext)) -> ModelContext {
+        match self {
+            Self::Local(mut local) => {
+                prepare(&mut local);
+                *local
+            }
+            Self::Shared(shared) => {
+                let mut guard = shared.lock().await;
+                prepare(&mut guard);
+                guard.clone()
+            }
+        }
+    }
+}
+
+enum FailedStep {
+    Model,
+    Tools,
+}
+
+enum TurnCheckpoint {
+    Answer(TurnLifecycle),
+    ToolRound(TurnLifecycle),
+    Stopped,
+    Interrupted(&'static str, Option<Arc<ToolFacts>>),
 }
 
 impl crate::agent_base::rail::AgentRef for ReActAgent {}
@@ -189,6 +273,7 @@ impl ReActAgent {
             ability_manager: BaseAbilityManager::new(),
             prompt_builder: SystemPromptBuilder::new(),
             llm: None,
+            llm_overridden: false,
             context_engine,
             callback_manager: AgentCallbackManager::new(card.id()),
             #[cfg(feature = "skills")]
@@ -196,6 +281,7 @@ impl ReActAgent {
             rail_resources: RailResourceRegistry::default(),
             durable_invocation: None,
             tool_dispatch: None,
+            execution: None,
         };
         // java `BaseAgent` ctor calls `lazyInitSkill()`; with the default config
         // `sys_operation_id` is `None`, so this is a no-op here (parity).
@@ -214,6 +300,7 @@ impl ReActAgent {
             ability_manager: BaseAbilityManager::new(),
             prompt_builder: SystemPromptBuilder::new(),
             llm: None,
+            llm_overridden: false,
             context_engine,
             callback_manager: AgentCallbackManager::new(card.id()),
             #[cfg(feature = "skills")]
@@ -221,15 +308,21 @@ impl ReActAgent {
             rail_resources: RailResourceRegistry::default(),
             durable_invocation: None,
             tool_dispatch: None,
+            execution: None,
         };
-        // Parity with java ctor: lazy-init the skill registry if the config
-        // carries a sys_operation_id. The prompt builder is intentionally left
-        // empty here (matching the prior rust behavior) - it is populated by
-        // `configure()` / `rebuild_prompt_builder_from_config()` when the host
-        // applies a config explicitly.
+        // 字面量配置构造保留空提示词构建器，宿主调用 configure 时才应用模板。
         #[cfg(feature = "skills")]
         agent.lazy_init_skill();
         agent
+    }
+
+    /// Opt into explicit tool failures, retry callbacks and iteration limit handling.
+    ///
+    /// Pass `None` to restore serial execution and the original single-event
+    /// callback contract. Options survive calls to [`Self::configure`].
+    pub fn configure_execution(&mut self, options: Option<ReActExecutionOptions>) -> &mut Self {
+        self.execution = options;
+        self
     }
 
     /// Install a custom tool dispatcher (python: a subclass assigning
@@ -257,22 +350,20 @@ impl ReActAgent {
         }
     }
 
-    /// Configure the agent. Replaces config and resets LLM if provider changed.
-    ///
-    /// Mirrors java `ReActAgent.configure(ReActAgentConfig)`: resets the LLM
-    /// when the model provider/key/base changes, rebuilds the context engine
-    /// when its config changes, (re)inits the skill registry when
-    /// `sys_operation_id` changes, and rebuilds the prompt builder from the
-    /// new config.
+    /// 替换配置并更新提示词、上下文引擎和技能注册表。
+    /// 启用执行选项后，客户端或请求配置变化时将在下次调用重建自动创建的模型。
+    /// 显式注入的模型仅在顶层服务商、密钥或地址变化时清除。
     pub fn configure(&mut self, config: ReActConfig) -> &mut Self {
         let old_config = std::mem::replace(&mut self.config, config);
 
-        // Reset LLM if model config changed.
-        if old_config.model_provider != self.config.model_provider
+        let provider_changed = old_config.model_provider != self.config.model_provider
             || old_config.api_key != self.config.api_key
-            || old_config.api_base != self.config.api_base
-        {
-            self.llm = None;
+            || old_config.api_base != self.config.api_base;
+        // ensure_llm 同时捕获连接参数和请求默认值。显式注入的模型由调用方管理。
+        let model_changed = old_config.model_client_config != self.config.model_client_config
+            || old_config.model_config_obj != self.config.model_config_obj;
+        if provider_changed || (self.execution.is_some() && !self.llm_overridden && model_changed) {
+            self.set_llm(None);
         }
 
         // Rebuild context engine if its config changed.
@@ -344,6 +435,22 @@ impl ReActAgent {
         } else {
             self.skill_util = Some(SkillUtil::new(sysop));
         }
+    }
+
+    /// 借用本 Agent 已加载的会话上下文，供宿主在两轮执行之间查询和编辑。
+    ///
+    /// 使用真实存储会话 ID。未加载或已清理时返回 `None`，不创建上下文。
+    /// 编辑后应调用 [`Self::save_session_context`]，避免下一轮恢复时被旧检查点覆盖。
+    pub fn session_context_mut(&mut self, session_id: &str) -> Option<&mut ModelContext> {
+        self.context_engine.get_context_mut(session_id)
+    }
+
+    /// 将本 Agent 已加载的会话上下文写入该 Session 的检查点。未加载时不做操作。
+    ///
+    /// # Errors
+    /// 检查点保存失败时返回原有会话错误，便于宿主决定是否重试。
+    pub async fn save_session_context(&self, session: &Session) -> Result<(), BaseError> {
+        self.context_engine.save_contexts(session).await
     }
 
     /// Forget the in-process conversation state for a session.
@@ -492,6 +599,7 @@ impl ReActAgent {
     /// `setLlm(Model)`: a `None` clears the override and lets the agent lazily
     /// rebuild from configuration on the next [`Self::ensure_llm`].
     pub fn set_llm(&mut self, llm: Option<Model>) {
+        self.llm_overridden = llm.is_some();
         self.llm = llm;
     }
 
@@ -516,16 +624,72 @@ impl ReActAgent {
         Ok(())
     }
 
-    /// Build messages for LLM from context + system prompt.
-    fn build_messages(&self, context: &ModelContext) -> Vec<BaseMessage> {
-        let system_prompt = self.prompt_builder.build();
+    /// 回调载荷只暴露调用方的业务标识，原生记忆 rail 在业务标识缺失时仍可沿用会话键。
+    fn bind_conversation_id(
+        invocation: &mut InvocationContext,
+        session: &Session,
+    ) -> Option<String> {
+        let public_id = invocation.conversation_id.clone().or_else(|| {
+            invocation
+                .query_payload
+                .as_ref()?
+                .get("conversation_id")?
+                .as_str()
+                .map(str::to_owned)
+        });
+        invocation.conversation_id = public_id
+            .clone()
+            .or_else(|| Some(session.get_session_id().to_owned()));
+        public_id
+    }
 
+    /// 只使用本轮显式输入的字符串和记忆变量，避免把内部存储键带入提示词。
+    fn system_prompt_for_turn(
+        &self,
+        ctx: &AgentCallbackContext<'_>,
+        conversation_id: Option<&str>,
+    ) -> String {
+        let has_template = self
+            .prompt_builder
+            .get_section("identity")
+            .is_some_and(|s| s.content.values().any(|text| text.contains("{{")));
+        if !has_template {
+            return self.prompt_builder.build();
+        }
+        fn extend_strings(
+            fields: &mut serde_json::Map<String, serde_json::Value>,
+            values: &serde_json::Map<String, serde_json::Value>,
+        ) {
+            for (key, value) in values {
+                if value.is_string() {
+                    fields.insert(key.clone(), value.clone());
+                }
+            }
+        }
+        let mut fields = serde_json::Map::new();
+        if let Some(serde_json::Value::Object(input)) = &ctx.invocation.query_payload {
+            extend_strings(&mut fields, input);
+        } else if let Some(query) = &ctx.invocation.query {
+            fields.insert("query".into(), query.clone().into());
+        }
+        if let Some(id) = conversation_id {
+            fields.insert("conversation_id".into(), id.into());
+        }
+        if let Some(serde_json::Value::Object(variables)) = ctx.extra.get("memory_variables") {
+            extend_strings(&mut fields, variables);
+        }
+        self.prompt_builder
+            .build_for_turn(Some(&serde_json::Value::Object(fields)))
+    }
+
+    /// 与 rail 重建请求共用同一份本轮系统提示词，避免清理上下文后丢失变量值。
+    fn build_messages_with(system_prompt: &str, context: &ModelContext) -> Vec<BaseMessage> {
         let mut messages = Vec::new();
 
         if !system_prompt.is_empty() {
             messages.push(BaseMessage {
                 role: "system".to_string(),
-                content: serde_json::Value::String(system_prompt),
+                content: serde_json::Value::String(system_prompt.to_owned()),
                 name: None,
                 tool_call_id: None,
                 tool_calls: None,
@@ -539,6 +703,108 @@ impl ReActAgent {
         }
 
         messages
+    }
+
+    async fn begin_shared_context_tracking(
+        shared_context: Option<&Arc<tokio::sync::Mutex<ModelContext>>>,
+        inputs: &serde_json::Value,
+    ) -> Option<serde_json::Value> {
+        let shared = shared_context?;
+        shared.lock().await.begin_mutation_tracking();
+        // 仅当 Rail 能同时修改上下文与输入时，合并逻辑才需要原始消息。
+        inputs.get("messages").cloned()
+    }
+
+    async fn finish_shared_context_tracking(
+        shared_context: Option<&Arc<tokio::sync::Mutex<ModelContext>>>,
+        system_prompt: Option<&str>,
+    ) -> (ModelContextMutationLog, Option<Vec<BaseMessage>>) {
+        let Some(shared) = shared_context else {
+            return (ModelContextMutationLog::default(), None);
+        };
+        let mut guard = shared.lock().await;
+        let log = guard.take_mutation_tracking();
+        let rebuilt = if log.mutated {
+            Some(match system_prompt {
+                Some(prompt) => Self::build_messages_with(prompt, &guard),
+                None => guard.get_messages().to_vec(),
+            })
+        } else {
+            None
+        };
+        (log, rebuilt)
+    }
+
+    fn resolve_model_inputs_after_before_call(
+        ctx: &mut AgentCallbackContext<'_>,
+        fallback_messages: &[BaseMessage],
+        fallback_tools: Option<&[ToolInfo]>,
+        initial_inputs_messages: Option<&serde_json::Value>,
+        mutation_log: ModelContextMutationLog,
+        rebuilt_messages: Option<Vec<BaseMessage>>,
+    ) -> Result<(Vec<BaseMessage>, Option<Vec<ToolInfo>>), BaseError> {
+        let (mut effective_messages, tools) =
+            Self::effective_model_inputs(ctx, fallback_messages, fallback_tools)?;
+        if !mutation_log.mutated {
+            return Ok((effective_messages, tools));
+        }
+
+        let inputs_messages_changed = ctx.inputs.get("messages") != initial_inputs_messages;
+        let final_messages = if !inputs_messages_changed || mutation_log.cleared_or_replaced {
+            rebuilt_messages.unwrap_or(effective_messages)
+        } else {
+            // 输入和上下文都被改写时，每个显式新增项最多抵消一条相同的追加。
+            // 窗口淘汰只移除仍存在的旧消息，保留回调插入或替换的临时输入。
+            let mut original = HashMap::new();
+            if let Some(items) = initial_inputs_messages.and_then(|v| v.as_array()) {
+                for value in items {
+                    *original.entry(value).or_insert(0usize) += 1;
+                }
+            }
+            let mut trimmed = HashMap::new();
+            for message in mutation_log.trimmed {
+                *trimmed
+                    .entry(serde_json::to_value(message).unwrap_or_default())
+                    .or_insert(0usize) += 1;
+            }
+            let mut added = HashMap::new();
+            effective_messages.retain(|message| {
+                let value = serde_json::to_value(message).unwrap_or_default();
+                if let Some(count) = original.get_mut(&value).filter(|n| **n > 0) {
+                    *count -= 1;
+                    if let Some(left) = trimmed.get_mut(&value).filter(|n| **n > 0) {
+                        *left -= 1;
+                        return false;
+                    }
+                } else {
+                    *added.entry(value).or_insert(0usize) += 1;
+                }
+                true
+            });
+            for message in mutation_log.appended {
+                let value = serde_json::to_value(&message).unwrap_or_default();
+                if let Some(count) = added.get_mut(&value).filter(|n| **n > 0) {
+                    *count -= 1;
+                } else {
+                    effective_messages.push(message);
+                }
+            }
+            effective_messages
+        };
+
+        if let Some(obj) = ctx.inputs.as_object_mut() {
+            obj.insert(
+                "messages".to_string(),
+                serde_json::Value::Array(
+                    final_messages
+                        .iter()
+                        .map(|m| serde_json::to_value(m).unwrap_or(serde_json::Value::Null))
+                        .collect(),
+                ),
+            );
+        }
+
+        Ok((final_messages, tools))
     }
 
     // ---- Rail-wrapped model calls (singleagent 2b) -------------------------
@@ -668,6 +934,32 @@ impl ReActAgent {
         tools: Option<&[ToolInfo]>,
         budget: Option<&crate::react_agent::runtime::budget::RequestBudget>,
     ) -> Result<Option<AssistantMessage>, BaseError> {
+        Self::railed_model_call_inner(
+            ctx,
+            llm,
+            firer,
+            model_name,
+            messages,
+            tools,
+            budget,
+            None,
+            CancellationPolicy::TokenOnly,
+        )
+        .await
+    }
+
+    async fn railed_model_call_inner(
+        ctx: &mut AgentCallbackContext<'_>,
+        llm: &Model,
+        firer: Option<&dyn AgentCallbackFirer>,
+        model_name: &str,
+        messages: &[BaseMessage],
+        tools: Option<&[ToolInfo]>,
+        budget: Option<&crate::react_agent::runtime::budget::RequestBudget>,
+        system_prompt: Option<&str>,
+        cancellation: CancellationPolicy,
+    ) -> Result<Option<AssistantMessage>, BaseError> {
+        let shared_context = ctx.invocation.model_context.upgrade();
         let mut attempt: u32 = 0;
         loop {
             // Per-attempt reset (parity with RailExecutor::execute).
@@ -675,8 +967,14 @@ impl ReActAgent {
             ctx.retry_attempt = attempt;
             ctx.exception = None;
 
-            ctx.fire_checked(AgentCallbackEvent::BeforeModelCall, firer)
-                .await?;
+            let initial_inputs_messages =
+                Self::begin_shared_context_tracking(shared_context.as_ref(), &ctx.inputs).await;
+            let before_res = ctx
+                .fire_checked(AgentCallbackEvent::BeforeModelCall, firer)
+                .await;
+            let (mutation_log, rebuilt_messages) =
+                Self::finish_shared_context_tracking(shared_context.as_ref(), system_prompt).await;
+            before_res?;
             // Drain a model-call rail's write-back force-finish (foreign rails
             // cannot mutate `ctx` directly — see
             // [`rail_writeback::stash_model_call_force_finish`]).
@@ -704,7 +1002,14 @@ impl ReActAgent {
             // Clear a marker left by an earlier skipped round before the real
             // call: `ctx` outlives the round and `extra` is not reset.
             ctx.extra.remove(SKIPPED_BY_RAIL_KEY);
-            let (mut messages, tools) = Self::effective_model_inputs(ctx, messages, tools)?;
+            let (mut messages, tools) = Self::resolve_model_inputs_after_before_call(
+                ctx,
+                messages,
+                tools,
+                initial_inputs_messages.as_ref(),
+                mutation_log,
+                rebuilt_messages,
+            )?;
             if let Some(budget) = budget {
                 let removed = budget
                     .fit(
@@ -760,6 +1065,7 @@ impl ReActAgent {
                     Self::fire_after_model(ctx, firer).await?;
                     return Self::effective_model_response(ctx, ai_message).map(Some);
                 }
+                Err(e) if cancellation.recognizes(&e) => return Err(e),
                 Err(e) => {
                     ctx.exception = Some(e.message().to_string());
                     ctx.fire_checked(AgentCallbackEvent::OnModelException, firer)
@@ -771,10 +1077,8 @@ impl ReActAgent {
                     // that wants "retry twice, then fall back" writes the
                     // response only once `retry_attempt` reaches its limit.
                     if let Some(supplied) = step_shortcut::supplied_model_response(ctx)? {
-                        ctx.extra.insert(
-                            "model.exception.handled".into(),
-                            serde_json::json!(true),
-                        );
+                        ctx.extra
+                            .insert("model.exception.handled".into(), serde_json::json!(true));
                         Self::stash_model_response(ctx, &supplied);
                         Self::fire_after_model(ctx, firer).await?;
                         let message = Self::effective_model_response(ctx, supplied)?;
@@ -806,11 +1110,12 @@ impl ReActAgent {
         }
     }
 
-    /// Build an `AssistantMessage` from an accumulated chunk stream (parity
-    /// with the prior inline `accumulated` -> `AssistantMessage` build).
-    fn assistant_from_accumulated(accumulated: AssistantMessageChunk) -> AssistantMessage {
-        AssistantMessage {
-            role: "assistant".to_string(),
+    // 原流式入口和持久化循环只向 AfterModelCall 暴露原有字段。
+    fn assistant_from_accumulated(
+        accumulated: AssistantMessageChunk,
+        lifecycle: TurnLifecycle,
+    ) -> AssistantMessage {
+        let mut message = AssistantMessage {
             content: accumulated
                 .content
                 .map(serde_json::Value::String)
@@ -819,13 +1124,17 @@ impl ReActAgent {
             usage_metadata: accumulated.usage_metadata,
             finish_reason: accumulated.finish_reason,
             reasoning_content: accumulated.reasoning_content,
-            prompt_token_ids: None,
-            completion_token_ids: None,
-            logprobs: None,
-            name: None,
-            metadata: None,
-            parser_content: None,
+            ..AssistantMessage::new("")
+        };
+        if lifecycle == TurnLifecycle::SharedSession {
+            message.prompt_token_ids = accumulated.prompt_token_ids;
+            message.completion_token_ids = accumulated.completion_token_ids;
+            message.logprobs = accumulated.logprobs;
+            message.name = accumulated.name;
+            message.metadata = accumulated.metadata;
+            message.parser_content = accumulated.parser_content;
         }
+        message
     }
 
     /// Railed streaming model call - port of java `railedModelStreamCall`.
@@ -844,6 +1153,39 @@ impl ReActAgent {
         budget: Option<&crate::react_agent::runtime::budget::RequestBudget>,
         text_sink: Option<&dyn crate::react_agent::runtime::ModelTextSink>,
     ) -> Result<Option<AssistantMessage>, BaseError> {
+        Self::railed_model_stream_call_inner(
+            ctx,
+            llm,
+            firer,
+            session,
+            model_name,
+            messages,
+            tools,
+            budget,
+            text_sink,
+            None,
+            TurnLifecycle::Legacy,
+            CancellationPolicy::TokenOnly,
+        )
+        .await
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    async fn railed_model_stream_call_inner(
+        ctx: &mut AgentCallbackContext<'_>,
+        llm: &Model,
+        firer: Option<&dyn AgentCallbackFirer>,
+        session: &Session,
+        model_name: &str,
+        messages: &[BaseMessage],
+        tools: Option<&[ToolInfo]>,
+        budget: Option<&crate::react_agent::runtime::budget::RequestBudget>,
+        text_sink: Option<&dyn crate::react_agent::runtime::ModelTextSink>,
+        system_prompt: Option<&str>,
+        lifecycle: TurnLifecycle,
+        cancellation: CancellationPolicy,
+    ) -> Result<Option<AssistantMessage>, BaseError> {
+        let shared_context = ctx.invocation.model_context.upgrade();
         let mut attempt: u32 = 0;
         loop {
             if attempt > 0 {
@@ -860,8 +1202,14 @@ impl ReActAgent {
             ctx.retry_attempt = attempt;
             ctx.exception = None;
 
-            ctx.fire_checked(AgentCallbackEvent::BeforeModelCall, firer)
-                .await?;
+            let initial_inputs_messages =
+                Self::begin_shared_context_tracking(shared_context.as_ref(), &ctx.inputs).await;
+            let before_res = ctx
+                .fire_checked(AgentCallbackEvent::BeforeModelCall, firer)
+                .await;
+            let (mutation_log, rebuilt_messages) =
+                Self::finish_shared_context_tracking(shared_context.as_ref(), system_prompt).await;
+            before_res?;
             // Drain a model-call rail's write-back force-finish (see
             // `railed_model_call`).
             crate::agent_base::rail_writeback::apply_model_call_force_finish(ctx);
@@ -895,7 +1243,14 @@ impl ReActAgent {
             // Body: drain the chunk stream, writing each to the session stream
             // and accumulating into a merged AssistantMessage.
             let mut accumulated = AssistantMessageChunk::empty();
-            let (mut messages, tools) = Self::effective_model_inputs(ctx, messages, tools)?;
+            let (mut messages, tools) = Self::resolve_model_inputs_after_before_call(
+                ctx,
+                messages,
+                tools,
+                initial_inputs_messages.as_ref(),
+                mutation_log,
+                rebuilt_messages,
+            )?;
             if let Some(budget) = budget {
                 let removed = budget
                     .fit(
@@ -974,6 +1329,7 @@ impl ReActAgent {
                         // after the stream closes (parity with prior behavior).
                         accumulated.add(&chunk);
                     }
+                    Err(e) if cancellation.recognizes(&e) => return Err(e),
                     Err(e) => {
                         let _ = session.write_stream(OutputSchema::error(e.message())).await;
                         stream_err = Some(e);
@@ -988,7 +1344,7 @@ impl ReActAgent {
                     if let Some(usage) = &accumulated.usage_metadata {
                         let _ = session.write_stream(OutputSchema::llm_usage(usage)).await;
                     }
-                    let ai_message = Self::assistant_from_accumulated(accumulated);
+                    let ai_message = Self::assistant_from_accumulated(accumulated, lifecycle);
                     Self::stash_model_response(ctx, &ai_message);
                     Self::fire_after_model(ctx, firer).await?;
                     return Self::effective_model_response(ctx, ai_message).map(Some);
@@ -1001,10 +1357,8 @@ impl ReActAgent {
                     // rail-supplied reply swallows the error and outranks a
                     // retry request (decision D4).
                     if let Some(supplied) = step_shortcut::supplied_model_response(ctx)? {
-                        ctx.extra.insert(
-                            "model.exception.handled".into(),
-                            serde_json::json!(true),
-                        );
+                        ctx.extra
+                            .insert("model.exception.handled".into(), serde_json::json!(true));
                         let text = supplied.content_str();
                         if !text.is_empty() {
                             if let Some(sink) = text_sink {
@@ -1053,16 +1407,20 @@ impl ReActAgent {
     async fn call_model(
         &mut self,
         ctx: &mut AgentCallbackContext<'_>,
-        context: &ModelContext,
+        context: &mut TurnContext<'_>,
         tools: &[ToolInfo],
+        system_prompt: &str,
+        lifecycle: TurnLifecycle,
     ) -> Result<Option<AssistantMessage>, BaseError> {
-        let messages = self.build_messages(context);
+        let messages = context
+            .access(|current| Self::build_messages_with(system_prompt, current))
+            .await;
         self.ensure_llm()?;
         let llm = self.llm.as_ref().expect("llm ensured");
         let firer: &dyn AgentCallbackFirer = &self.callback_manager;
         Self::prepare_model_call_inputs(ctx, &messages, tools);
         let model_name = self.config.model_name.clone();
-        Self::railed_model_call(
+        Self::railed_model_call_inner(
             ctx,
             llm,
             Some(firer),
@@ -1070,6 +1428,8 @@ impl ReActAgent {
             &messages,
             Some(tools),
             None,
+            Some(system_prompt),
+            self.cancellation_policy(lifecycle),
         )
         .await
     }
@@ -1079,17 +1439,21 @@ impl ReActAgent {
     async fn call_model_stream(
         &mut self,
         ctx: &mut AgentCallbackContext<'_>,
-        context: &ModelContext,
+        context: &mut TurnContext<'_>,
         tools: &[ToolInfo],
-        session: &mut Session,
+        session: &Session,
+        system_prompt: &str,
+        lifecycle: TurnLifecycle,
     ) -> Result<Option<AssistantMessage>, BaseError> {
-        let messages = self.build_messages(context);
+        let messages = context
+            .access(|current| Self::build_messages_with(system_prompt, current))
+            .await;
         self.ensure_llm()?;
         let llm = self.llm.as_ref().expect("llm ensured");
         let firer: &dyn AgentCallbackFirer = &self.callback_manager;
         Self::prepare_model_call_inputs(ctx, &messages, tools);
         let model_name = self.config.model_name.clone();
-        Self::railed_model_stream_call(
+        Self::railed_model_stream_call_inner(
             ctx,
             llm,
             Some(firer),
@@ -1099,6 +1463,9 @@ impl ReActAgent {
             Some(tools),
             None,
             None,
+            Some(system_prompt),
+            lifecycle,
+            self.cancellation_policy(lifecycle),
         )
         .await
     }
@@ -1354,7 +1721,9 @@ impl ReActAgent {
             .await
         };
         if let Some(manifest) = ctx.extra.remove("coding.request_manifest") {
-            if !snapshot.compression.is_object() { snapshot.compression = serde_json::json!({}); }
+            if !snapshot.compression.is_object() {
+                snapshot.compression = serde_json::json!({});
+            }
             snapshot.compression["request_manifest"] = manifest;
         }
         if let Some(messages) = ctx.extra.remove("coding.compacted_messages") {
@@ -1404,13 +1773,11 @@ impl ReActAgent {
             "user",
             query.into(),
         )]);
-        self.build_messages(&context)
+        Self::build_messages_with(&self.prompt_builder.build(), &context)
     }
 
-    /// Drain pending steering instructions and inject them as a user message
-    /// into the context. Port of java `injectPendingSteering`. No-op when no
-    /// steering queue is bound or the queue is empty.
-    async fn inject_pending_steering(ctx: &AgentCallbackContext<'_>, context: &mut ModelContext) {
+    // 在下次调用模型前消费队列，与普通用户消息走同一个上下文处理流程。
+    async fn inject_turn_steering(ctx: &AgentCallbackContext<'_>, context: &mut TurnContext<'_>) {
         let steering = ctx.drain_steering();
         if steering.is_empty() {
             return;
@@ -1445,71 +1812,491 @@ impl ReActAgent {
         query: &str,
         invocation: InvocationContext,
     ) -> Result<serde_json::Value, BaseError> {
-        if crate::common::llm_task_scope::current_task_id().is_some() {
-            return self
-                .react_loop_invoke_scoped(session, query, invocation)
-                .await;
-        }
-        crate::common::llm_task_scope::bind_scope(
-            Some(uuid::Uuid::new_v4().to_string()),
-            self.react_loop_invoke_scoped(session, query, invocation),
+        self.run_turn(
+            session,
+            query,
+            invocation,
+            ReActMode::Invoke,
+            TurnLifecycle::Legacy,
         )
         .await
     }
 
-    async fn react_loop_invoke_scoped(
+    /// Invoke borrowing an `Arc`-shared `Session` (`&Session`, interior-mutable stream/state).
+    ///
+    /// Rails can access the writable turn context through `SHARED_MODEL_CONTEXT_KEY`.
+    /// After admission, model and tool failures save interrupted history and run
+    /// `AfterInvoke` with the original invocation inputs. A failed `BeforeInvoke`
+    /// skips both persistence and `AfterInvoke` on all entry points.
+    pub async fn react_loop_invoke_shared_session(
         &mut self,
-        session: &mut Session,
+        session: &Session,
         query: &str,
-        mut invocation: InvocationContext,
+        invocation: InvocationContext,
     ) -> Result<serde_json::Value, BaseError> {
-        // Recover the session's conversation history from its checkpointer (or
-        // start a fresh context when there is none) - same entry point as the
-        // streaming loop, so a non-streaming turn continues the conversation
-        // instead of starting from an empty context every time.
-        let mut context = self.context_engine.recover_context(session).await?;
+        self.run_turn(
+            session,
+            query,
+            invocation,
+            ReActMode::Invoke,
+            TurnLifecycle::SharedSession,
+        )
+        .await
+    }
 
+    async fn run_turn(
+        &mut self,
+        session: &Session,
+        query: &str,
+        invocation: InvocationContext,
+        mode: ReActMode,
+        lifecycle: TurnLifecycle,
+    ) -> Result<serde_json::Value, BaseError> {
+        // 作用域只借用已固定的本轮任务，避免为同一个执行循环重复预留空间。
+        let turn = self.run_scoped_turn(session, query, invocation, mode, lifecycle);
+        tokio::pin!(turn);
+        if crate::common::llm_task_scope::current_task_id().is_some() {
+            return turn.await;
+        }
+        crate::common::llm_task_scope::bind_scope(Some(uuid::Uuid::new_v4().to_string()), turn)
+            .await
+    }
+
+    fn cancellation_policy(&self, lifecycle: TurnLifecycle) -> CancellationPolicy {
+        if lifecycle == TurnLifecycle::SharedSession || self.execution.is_some() {
+            CancellationPolicy::TokenOrMarker
+        } else {
+            CancellationPolicy::TokenOnly
+        }
+    }
+
+    fn cancellation_error(message: &str) -> BaseError {
+        BaseError::Termination {
+            status: StatusCode::RunnerTerminationError,
+            message: message.into(),
+            params: HashMap::from([(RAIL_ERROR_KIND_KEY.into(), RAIL_ERROR_KIND_CANCELLED.into())]),
+        }
+    }
+
+    // 取消优先于尚未开始的业务调用和成功事件。
+    async fn cancellable<T>(
+        token: &tokio_util::sync::CancellationToken,
+        work: impl std::future::Future<Output = Result<T, BaseError>>,
+    ) -> Result<T, BaseError> {
+        tokio::select! {
+            biased;
+            _ = token.cancelled() => Err(Self::cancellation_error("ReAct invocation cancelled")),
+            result = work => result,
+        }
+    }
+
+    async fn append_turn_query(context: &mut ModelContext, query: &str) {
+        context.begin_turn();
         context
-            .add_message(BaseMessage {
-                role: "user".to_string(),
-                content: serde_json::Value::String(query.to_string()),
-                name: None,
-                tool_call_id: None,
-                tool_calls: None,
-                reasoning_content: None,
-                metadata: None,
+            .add_message(crate::react_agent::runtime::react::message(
+                "user",
+                query.into(),
+            ))
+            .await;
+    }
+
+    // 只清理本轮。每条工具结果只能使用一次，包括模型重复使用同一个 id 的情况。
+    fn sanitize_incomplete_turn(
+        messages: &[BaseMessage],
+        start: usize,
+        interruption: Option<&str>,
+    ) -> Vec<BaseMessage> {
+        let mut kept = messages[..start].to_vec();
+        let mut turn = messages[start..].iter().peekable();
+        while let Some(message) = turn.next() {
+            if message.role == "tool" {
+                continue;
+            }
+            let calls = message.tool_calls.as_deref().unwrap_or_default();
+            if message.role != "assistant" || calls.is_empty() {
+                kept.push(message.clone());
+                continue;
+            }
+
+            let mut results = HashMap::<_, std::collections::VecDeque<_>>::new();
+            while let Some(result) = turn.next_if(|item| item.role == "tool") {
+                if let Some(id) = result.tool_call_id.as_deref().filter(|id| !id.is_empty()) {
+                    results.entry(id).or_default().push_back(result);
+                }
+            }
+            let matched: Vec<_> = calls
+                .iter()
+                .filter_map(|call| {
+                    let result = results.get_mut(call.id.as_deref()?)?.pop_front()?;
+                    Some((call, result))
+                })
+                .collect();
+            if matched.is_empty() {
+                continue;
+            }
+            let mut assistant = message.clone();
+            if matched.len() != calls.len() {
+                // 异常中断时丢弃不完整的工具组。主动停止则保留可确定归属的已完成调用。
+                let mut ids = std::collections::HashSet::new();
+                if interruption.is_some() || calls.iter().any(|call| !ids.insert(&call.id)) {
+                    continue;
+                }
+                assistant.tool_calls =
+                    Some(matched.iter().map(|(call, _)| (*call).clone()).collect());
+            }
+            kept.push(assistant);
+            kept.extend(matched.into_iter().map(|(_, result)| result.clone()));
+        }
+        if let Some(marker) = interruption {
+            if kept.len() > start && kept.last().is_some_and(|message| message.role == "user") {
+                kept.push(crate::react_agent::runtime::react::message(
+                    "assistant",
+                    marker.into(),
+                ));
+            }
+        }
+        kept
+    }
+
+    // 中断时先清理不完整的工具对，再释放共享锁并写入检查点。
+    async fn save_turn_context(
+        &mut self,
+        session: &Session,
+        context: TurnContext<'_>,
+        checkpoint: TurnCheckpoint,
+    ) {
+        let snapshot = context
+            .into_snapshot(|context| {
+                let messages = context.get_messages();
+                let start = context.turn_start();
+                let kept = match &checkpoint {
+                    TurnCheckpoint::Interrupted(marker, Some(facts)) => {
+                        facts.retain(messages, start, marker)
+                    }
+                    TurnCheckpoint::Interrupted(marker, None) => {
+                        Self::sanitize_incomplete_turn(messages, start, Some(marker))
+                    }
+                    TurnCheckpoint::Stopped => {
+                        Self::sanitize_incomplete_turn(messages, start, None)
+                    }
+                    TurnCheckpoint::Answer(_) | TurnCheckpoint::ToolRound(_) => return,
+                };
+                context.set_messages(kept);
             })
             .await;
+        self.context_engine
+            .update_context(session.get_session_id(), snapshot);
+        if let Err(error) = self.context_engine.save_contexts(session).await {
+            let stage = match checkpoint {
+                TurnCheckpoint::Answer(TurnLifecycle::Legacy) => "answer",
+                TurnCheckpoint::ToolRound(TurnLifecycle::Legacy) => "tool round",
+                // 共享会话和中断快照不把宿主的存储错误详情写入日志。
+                _ => {
+                    log::warn!("ReAct checkpoint save failed: {}", error.code());
+                    return;
+                }
+            };
+            log::warn!(
+                "checkpointer save ({}) failed for session {}: {}",
+                stage,
+                session.get_session_id(),
+                error.message()
+            );
+        }
+    }
 
+    // 取消后给已启动的收尾回调留出清理时间。继续轮询同一个 future，避免重复派发。
+    // 正常调用不设截止时间，回调自身返回的取消也适用同一上限。
+    async fn fire_after_invoke(
+        &self,
+        ctx: &mut AgentCallbackContext<'_>,
+        cancelled: bool,
+    ) -> Result<(), BaseError> {
+        const CANCEL_GRACE: std::time::Duration = std::time::Duration::from_secs(1);
+        let token = ctx.invocation.cancellation_token();
+        let cleanup = ctx.fire_checked(
+            AgentCallbackEvent::AfterInvoke,
+            Some(&self.callback_manager),
+        );
+        tokio::pin!(cleanup);
+        if cancelled {
+            // 同步完成的清理无需创建计时器，也可在没有时间驱动的运行时完成。
+            if let std::task::Poll::Ready(result) = futures::poll!(&mut cleanup) {
+                return result;
+            }
+        } else {
+            tokio::select! {
+                biased;
+                result = &mut cleanup => return result,
+                _ = token.cancelled() => {}
+            }
+        }
+        tokio::time::timeout(CANCEL_GRACE, cleanup)
+            .await
+            .map_err(|_| {
+                Self::cancellation_error("ReAct cancellation timed out waiting for AfterInvoke")
+            })?
+    }
+
+    // 只有通过 BeforeInvoke 的调用才能进入收尾。中断收尾保留原始异常。
+    async fn finish_failed_invoke(
+        &mut self,
+        ctx: &mut AgentCallbackContext<'_>,
+        invoke_inputs: impl FnOnce() -> serde_json::Value,
+        error: BaseError,
+        session: &Session,
+        lifecycle: TurnLifecycle,
+        step: FailedStep,
+        context: TurnContext<'_>,
+    ) -> BaseError {
+        let cancelled = ctx.invocation.cancellation_token().is_cancelled()
+            || self.cancellation_policy(lifecycle).recognizes(&error);
+        let facts = ctx.invocation.get::<ToolFacts>(TOOL_FACTS);
+        let retain_tools = matches!(step, FailedStep::Tools) && facts.is_some();
+        if lifecycle == TurnLifecycle::SharedSession || cancelled || retain_tools {
+            let marker = if cancelled {
+                "[Request cancelled by user]"
+            } else {
+                "[Request interrupted by an unexpected error]"
+            };
+            self.save_turn_context(session, context, TurnCheckpoint::Interrupted(marker, facts))
+                .await;
+            ctx.inputs = invoke_inputs();
+            ctx.exception = Some(error.message().to_owned());
+        } else {
+            // 原入口的工具失败直接返回，模型失败则按原回调顺序优先返回收尾错误。
+            return match step {
+                FailedStep::Tools => error,
+                FailedStep::Model => self
+                    .fire_after_invoke(ctx, cancelled)
+                    .await
+                    .err()
+                    .unwrap_or(error),
+            };
+        }
+        if let Err(cleanup) = self.fire_after_invoke(ctx, cancelled).await {
+            log::warn!("AfterInvoke cleanup failed: {}", cleanup.code());
+        }
+        error
+    }
+
+    // 普通与流式调用共用同一结果。收尾回调可以覆盖结果，取消或收尾失败不能先发成功帧。
+    async fn finish_successful_invoke(
+        &self,
+        ctx: &mut AgentCallbackContext<'_>,
+        invoke_inputs: serde_json::Value,
+        loop_result: Option<serde_json::Value>,
+        stream: Option<&Session>,
+        lifecycle: TurnLifecycle,
+    ) -> Result<serde_json::Value, BaseError> {
+        ctx.inputs = invoke_inputs;
+        ctx.inputs["result"] = loop_result.clone().unwrap_or_default();
+        self.fire_after_invoke(ctx, false).await?;
+        let result = ctx
+            .consume_force_finish()
+            .map(|ff| ff.result)
+            .or(loop_result);
+        if lifecycle == TurnLifecycle::Legacy && result.is_none() {
+            if let Some(session) = stream {
+                let _ = session
+                    .write_stream(OutputSchema::error("Max iterations reached"))
+                    .await;
+            }
+        }
+        let result = result.unwrap_or_else(|| {
+            serde_json::json!({
+                "output": "Max iterations reached without completion",
+                "result_type": "error",
+            })
+        });
+        ctx.inputs["result"] = result.clone();
+        let cancellation = ctx.invocation.cancellation_token();
+        Self::cancellable(
+            &cancellation,
+            ctx.fire_checked(
+                AgentCallbackEvent::InvokeCompleted,
+                Some(&self.callback_manager),
+            ),
+        )
+        .await?;
+        if let Some(session) = stream.filter(|_| lifecycle == TurnLifecycle::SharedSession) {
+            let kind = if result.get("result_type").and_then(|v| v.as_str()) == Some("error") {
+                "error"
+            } else {
+                "answer"
+            };
+            let _ = session
+                .write_stream(OutputSchema::new(kind, 0, result.clone()))
+                .await;
+        }
+        Ok(result)
+    }
+
+    async fn append_assistant(
+        context: &mut TurnContext<'_>,
+        message: &AssistantMessage,
+        lifecycle: TurnLifecycle,
+    ) {
+        // 原入口只记录回答、工具调用和推理内容，避免将供应商附加字段带入后续请求。
+        let (name, metadata) = match lifecycle {
+            TurnLifecycle::Legacy => (None, None),
+            TurnLifecycle::SharedSession => (message.name.clone(), message.metadata.clone()),
+        };
+        context
+            .add_message(BaseMessage {
+                role: "assistant".into(),
+                content: message.content.clone(),
+                name,
+                tool_call_id: None,
+                tool_calls: message.tool_calls.clone(),
+                reasoning_content: message.reasoning_content.clone(),
+                metadata,
+            })
+            .await;
+    }
+
+    async fn finish_iteration_limit(
+        &mut self,
+        ctx: &mut AgentCallbackContext<'_>,
+        context: &mut TurnContext<'_>,
+        prompt: &str,
+        action: IterationLimitAction,
+        lifecycle: TurnLifecycle,
+    ) -> Result<serde_json::Value, BaseError> {
+        let mut result = serde_json::json!({
+            "output": "Max iterations reached without completion",
+            "result_type": "error", "termination_reason": "max_iterations",
+            "iterations_used": self.config.max_iterations, "max_iterations": self.config.max_iterations,
+            "truncated_by_max_iterations": true,
+            "finalization_attempted": false, "finalization_succeeded": false,
+        });
+        if action == IterationLimitAction::Error {
+            return Ok(result);
+        }
+        {
+            result["observations"] = context
+                .access(|current| super::execution::observations(current))
+                .await;
+            if action == IterationLimitAction::ReturnObservations {
+                return Ok(result);
+            }
+            let mut instruction = crate::react_agent::runtime::react::message("user",
+                "The tool iteration limit has been reached. Do not call any more tools. Give a best-effort final answer using the evidence already collected. Clearly state any missing information or unfinished work.".into());
+            instruction.metadata =
+                Some(serde_json::json!({"_openjiuwen_message_source_kind":"iteration_limit"}));
+            context.add_message(instruction).await;
+        }
+        // 最后一次请求只允许生成回答，即使模型再次请求工具也不再派发。
+        result["finalization_attempted"] = true.into();
+        ctx.extra
+            .insert("_finalizing_max_iterations".into(), true.into());
+        let answer = self.call_model(ctx, context, &[], prompt, lifecycle).await;
+        ctx.extra.remove("_finalizing_max_iterations");
+        if let Some(finish) = ctx.consume_force_finish() {
+            return Ok(finish.result);
+        }
+        match answer {
+            Err(error) if is_cancelled_error(&error) || is_abort_rail_error(&error) => {
+                return Err(error)
+            }
+            Err(error) => result["finalization_error"] = error.message().into(),
+            Ok(Some(message))
+                if !message.has_tool_calls()
+                    && !message.content_str().trim().is_empty()
+                    && !message.content.is_null() =>
+            {
+                let reason = message
+                    .finish_reason
+                    .as_deref()
+                    .unwrap_or_default()
+                    .trim()
+                    .to_ascii_lowercase();
+                if matches!(
+                    reason.as_str(),
+                    "length" | "max_tokens" | "content_filter" | "error" | "failed"
+                ) {
+                    result["finalization_error"] =
+                        format!("Finalization did not complete: {reason}").into();
+                } else {
+                    Self::append_assistant(context, &message, lifecycle).await;
+                    result["result_type"] = "answer".into();
+                    result["output"] = message.content;
+                    result["finalization_succeeded"] = true.into();
+                }
+            }
+            _ => {
+                result["finalization_error"] =
+                    "Finalization did not produce a tool-free answer".into()
+            }
+        }
+        Ok(result)
+    }
+
+    async fn run_scoped_turn(
+        &mut self,
+        session: &Session,
+        query: &str,
+        mut invocation: InvocationContext,
+        mode: ReActMode,
+        lifecycle: TurnLifecycle,
+    ) -> Result<serde_json::Value, BaseError> {
+        let mut context = self.context_engine.recover_context(session).await?;
+        Self::append_turn_query(&mut context, query).await;
+
+        // 宿主可能将上次回调的元数据再次传入。每次调用只绑定自己的上下文。
+        let shared;
+        let mut context = match lifecycle {
+            TurnLifecycle::Legacy => {
+                invocation.model_context = Default::default();
+                TurnContext::Local(Box::new(context))
+            }
+            TurnLifecycle::SharedSession => {
+                shared = Arc::new(tokio::sync::Mutex::new(context));
+                invocation.model_context = Arc::downgrade(&shared);
+                TurnContext::Shared(&shared)
+            }
+        };
         let tools = active_dispatch(&self.ability_manager, &self.tool_dispatch).list_tool_info();
 
-        // Invoke-scoped callback context (java builds one `AgentCallbackContext`
-        // in `invoke()` and reuses it across BeforeInvoke, each model call, and
-        // AfterInvoke). `agent`/`session`/`context` are left `None`: binding
-        // `self`/`session` would conflict with the `&mut self` / `&mut session`
-        // borrows the loop needs (java has no borrow checker), and no rail reads
-        // them on this path - `JniCallbackRail` dispatches only `inputs` +
-        // `exception` to Java. `steering` is unbound until a production
-        // `SteeringQueue` exists (none today).
         invocation.query = Some(query.to_owned());
-        invocation.conversation_id = Some(session.get_session_id().to_owned());
-        let query_payload = invocation.query_payload.clone();
+        let conversation_id = if lifecycle == TurnLifecycle::SharedSession {
+            Self::bind_conversation_id(&mut invocation, session)
+        } else {
+            invocation.conversation_id = Some(session.get_session_id().to_owned());
+            invocation.conversation_id.clone()
+        };
+        if self
+            .execution
+            .is_some_and(|opts| opts.retain_tool_facts_on_abort)
+        {
+            invocation.insert(TOOL_FACTS, Arc::new(ToolFacts::default()));
+        }
         let mut ctx = AgentCallbackContext::new();
         ctx.config = Some(serde_json::to_value(&self.config).unwrap_or(serde_json::Value::Null));
-        ctx.inputs = serde_json::to_value(&InvokeInputs {
-            query: Some(query.to_string()),
-            query_payload: query_payload.clone(),
-            conversation_id: Some(session.get_session_id().to_string()),
-            result: None,
-        })
-        .unwrap_or(serde_json::Value::Null);
+        // 只保留可能被 Rail 改写的原始载荷。query 在收尾时按需重建，
+        // 不在模型和工具执行期间常驻一份完整的 InvokeInputs 副本。
+        let query_payload = invocation.query_payload.clone();
+        let invoke_inputs = || {
+            serde_json::to_value(InvokeInputs {
+                query: Some(query.to_owned()),
+                query_payload: query_payload.clone(),
+                conversation_id: conversation_id.clone(),
+                result: None,
+            })
+            .unwrap_or_default()
+        };
+        ctx.inputs = invoke_inputs();
         ctx.invocation = invocation;
         ctx.bind_steering_queue(None);
 
-        // BeforeInvoke (java fires BEFORE_INVOKE before the loop).
-        ctx.fire_checked(
-            AgentCallbackEvent::BeforeInvoke,
-            Some(&self.callback_manager as &dyn AgentCallbackFirer),
+        let cancellation = ctx.invocation.cancellation_token();
+        // 前置回调拒绝的请求尚未进入调用范围，不保存输入或触发 AfterInvoke。
+        Self::cancellable(
+            &cancellation,
+            ctx.fire_checked(
+                AgentCallbackEvent::BeforeInvoke,
+                Some(&self.callback_manager),
+            ),
         )
         .await?;
 
@@ -1517,35 +2304,78 @@ impl ReActAgent {
         let mut loop_result: Option<serde_json::Value> =
             ctx.consume_force_finish().map(|ff| ff.result);
 
+        let mut final_checkpoint = None;
         if loop_result.is_none() {
+            let system_prompt = if lifecycle == TurnLifecycle::SharedSession {
+                self.system_prompt_for_turn(&ctx, conversation_id.as_deref())
+            } else {
+                self.prompt_builder.build()
+            };
             for iteration in 0..self.config.max_iterations {
-                log::info!(
-                    "ReAct iteration {}/{}",
-                    iteration + 1,
-                    self.config.max_iterations
-                );
+                match mode {
+                    ReActMode::Invoke => log::info!(
+                        "ReAct iteration {}/{}",
+                        iteration + 1,
+                        self.config.max_iterations
+                    ),
+                    ReActMode::Stream => log::debug!("react_loop_stream: iter={}", iteration),
+                }
 
                 // injectPendingSteering: drain any steering instructions queued
                 // by a rail and inject them as a user message.
-                Self::inject_pending_steering(&ctx, &mut context).await;
+                Self::inject_turn_steering(&ctx, &mut context).await;
 
-                // callModel (railed: BeforeModelCall -> invoke -> AfterModelCall,
-                // with OnModelException + retry on failure). On a terminal error
-                // (no retry requested) AfterInvoke still fires (java finally).
-                let model_outcome = match self.call_model(&mut ctx, &context, &tools).await {
+                // 流式模型负责逐片写入，两种入口共用取消、工具执行和检查点逻辑。
+                let outcome = {
+                    let call = async {
+                        match mode {
+                            ReActMode::Invoke => {
+                                self.call_model(
+                                    &mut ctx,
+                                    &mut context,
+                                    &tools,
+                                    &system_prompt,
+                                    lifecycle,
+                                )
+                                .await
+                            }
+                            ReActMode::Stream => {
+                                self.call_model_stream(
+                                    &mut ctx,
+                                    &mut context,
+                                    &tools,
+                                    session,
+                                    &system_prompt,
+                                    lifecycle,
+                                )
+                                .await
+                            }
+                        }
+                    };
+                    tokio::pin!(call);
+                    Self::cancellable(&cancellation, call).await
+                };
+                let model_outcome = match outcome {
                     Ok(o) => o,
-                    Err(e) => {
-                        ctx.fire_checked(
-                            AgentCallbackEvent::AfterInvoke,
-                            Some(&self.callback_manager as &dyn AgentCallbackFirer),
-                        )
-                        .await?;
-                        return Err(e);
+                    Err(error) => {
+                        return Err(self
+                            .finish_failed_invoke(
+                                &mut ctx,
+                                invoke_inputs,
+                                error,
+                                session,
+                                lifecycle,
+                                FailedStep::Model,
+                                context,
+                            )
+                            .await);
                     }
                 };
 
-                // Force-finish requested during the model call -> break.
                 if let Some(ff) = ctx.consume_force_finish() {
+                    if lifecycle == TurnLifecycle::SharedSession {
+                        final_checkpoint = Some(TurnCheckpoint::Stopped);
+                    }
                     loop_result = Some(ff.result);
                     break;
                 }
@@ -1563,37 +2393,16 @@ impl ReActAgent {
                     }
                 };
 
-                // Add assistant message to context (preserving tool_calls and
-                // reasoning_content for the next LLM round).
-                context
-                    .add_message(BaseMessage {
-                        role: "assistant".to_string(),
-                        content: ai_message.content.clone(),
-                        name: None,
-                        tool_call_id: None,
-                        tool_calls: ai_message.tool_calls.clone(),
-                        reasoning_content: ai_message.reasoning_content.clone(),
-                        metadata: None,
-                    })
-                    .await;
+                Self::append_assistant(&mut context, &ai_message, lifecycle).await;
 
                 if !ai_message.has_tool_calls() {
-                    // post_agent_execute: persist the completed conversation
-                    // (final answer included) so a restart resumes from here -
-                    // mirrors the streaming loop's save (and Python's
-                    // `context_engine.save_contexts(session)` before the answer
-                    // break). `create_context`/`recover_context` hand out a
-                    // clone, so the engine's copy is only current once we write
-                    // this one back.
-                    self.context_engine
-                        .update_context(session.get_session_id(), context);
-                    if let Err(e) = self.context_engine.save_contexts(session).await {
-                        log::warn!(
-                            "checkpointer save (answer) failed for session {}: {}",
-                            session.get_session_id(),
-                            e.message()
-                        );
+                    if lifecycle == TurnLifecycle::Legacy && matches!(mode, ReActMode::Stream) {
+                        // 旧流式接口在 AfterInvoke 前发布模型原始回答。
+                        let _ = session
+                            .write_stream(OutputSchema::answer(&ai_message.content_str()))
+                            .await;
                     }
+                    final_checkpoint = Some(TurnCheckpoint::Answer(lifecycle));
                     loop_result = Some(serde_json::json!({
                         "output": ai_message.content_str(),
                         "result_type": "answer",
@@ -1605,200 +2414,93 @@ impl ReActAgent {
                 let tool_calls = ai_message.tool_calls.unwrap_or_default();
 
                 log::debug!(
-                    "react_loop tool_calls len={} iter={}",
+                    "{} tool_calls len={} iter={}",
+                    match mode {
+                        ReActMode::Invoke => "react_loop",
+                        ReActMode::Stream => "react_loop_stream",
+                    },
                     tool_calls.len(),
                     iteration
                 );
 
-                for original in &tool_calls {
-                    let original_args = serde_json::from_str(&original.arguments)
-                        .unwrap_or(serde_json::Value::String(original.arguments.clone()));
-                    let original_json = serde_json::json!({"id":original.id,"name":original.name,"arguments":original.arguments});
-                    self.fire_tool_event(
-                        &mut ctx,
-                        AgentCallbackEvent::BeforeToolCall,
-                        &original_json,
-                        &original.name,
-                        &original_args,
-                        None,
-                        None,
-                        None,
-                    )
-                    .await?;
-                    // Check immediately: later calls must never run after a stop.
-                    if ctx.has_force_finish_request() {
-                        break;
-                    }
-                    let effective = effective_tool_call(&ctx, original)?;
-                    let mut transcript = context.get_messages().to_vec();
-                    if let Some(message) =
-                        transcript.iter_mut().rev().find(|m| m.tool_calls.is_some())
-                    {
-                        if let Some(call) = message
-                            .tool_calls
-                            .as_mut()
-                            .and_then(|calls| calls.iter_mut().find(|c| c.id == original.id))
-                        {
-                            *call = effective.clone();
-                        }
-                    }
-                    context.set_messages(transcript);
-                    let args: serde_json::Value = serde_json::from_str(&effective.arguments)
-                        .unwrap_or(serde_json::Value::String(effective.arguments.clone()));
-                    let tc_json = serde_json::json!({"id":effective.id,"name":effective.name,"arguments":effective.arguments});
-                    let tool_name = effective.name.as_str();
-                    let tc_id = effective.id.as_deref();
-                    let _ = session
-                        .write_stream(OutputSchema::tool_call(tool_name, args.clone(), tc_id))
-                        .await;
-                    // A BeforeToolCall rail that wrote `tool_result` has already
-                    // answered this call: skip `execute` entirely (decision D3 —
-                    // no `_skip_tool`; "skip with an empty result" is `{}`).
-                    let effective_id = effective.id.as_deref().unwrap_or("");
-                    let shortcut =
-                        step_shortcut::take_tool_shortcut(&ctx, effective_id)?;
-                    let skipped = shortcut.is_some();
-                    let entry = match shortcut {
-                        Some(sc) => ToolExecutionEntry {
-                            // 先落 ToolMessage 再取走 result：`tool_message_for`
-                            // 需要读 sc 的两个字段，先 move result 会截断借用。
-                            tool_message: Some(step_shortcut::tool_message_for(
-                                &sc,
-                                effective_id,
-                                tool_name,
-                            )),
-                            result: sc.result,
-                        },
-                        None => active_dispatch(&self.ability_manager, &self.tool_dispatch)
-                            .execute(
-                                &ctx,
-                                std::slice::from_ref(&effective),
-                                Some(&*session),
-                                None,
-                            )
-                            .await
-                            .into_iter()
-                            .next()
-                            .ok_or_else(|| {
-                                build_error(
-                                    StatusCode::AgentToolExecutionError,
-                                    "Missing tool outcome",
-                                )
-                            })?,
-                    };
-                    let result = &entry.result;
-                    let tool_msg = &entry.tool_message;
-                    let result_str = serde_json::to_string(result).unwrap_or_default();
-                    let is_error = result.get("error").is_some();
-                    let schema =
-                        OutputSchema::tool_result(tool_name, &result_str, args.clone(), tc_id);
-                    let _ = session.write_stream(schema).await;
-                    // Skip is not a failure: exactly one event per call, and the
-                    // existing two paths are untouched (`is_error && !skipped`
-                    // reduces to `is_error` when nothing was skipped).
-                    let raised_error = is_error && !skipped;
-                    let exception_msg = if raised_error {
-                        result
-                            .get("error")
-                            .and_then(|e| e.as_str())
-                            .map(|s| s.to_string())
-                    } else {
-                        None
-                    };
-                    self.fire_tool_event(
-                        &mut ctx,
-                        if raised_error {
-                            AgentCallbackEvent::OnToolException
-                        } else {
-                            AgentCallbackEvent::AfterToolCall
-                        },
-                        &tc_json,
-                        tool_name,
-                        &args,
-                        Some(result),
-                        tool_msg.as_ref().map(tool_msg_to_rail_json),
-                        exception_msg.as_deref(),
-                    )
-                    .await?;
-
-                    // A rail may have replaced the ToolMessage (content and/or
-                    // metadata). Java rails mutate the same in-process object;
-                    // across the JNI rail boundary it has to be read back
-                    // explicitly, or the Context Hub ref keys written by
-                    // CmsPoiCaptureRail never reach the transcript.
-                    let tc_id = effective.id.as_deref().unwrap_or("");
-                    let effective_msg = tool_msg_after_rails(&ctx, tool_msg.as_ref(), tc_id);
-                    if let Some(msg) = effective_msg.as_ref() {
-                        context
-                            .add_message(BaseMessage {
-                                role: "tool".to_string(),
-                                content: msg.content.clone(),
-                                name: msg.name.clone(),
-                                tool_call_id: Some(tc_id.to_string()),
-                                tool_calls: None,
-                                reasoning_content: None,
-                                metadata: msg.metadata.clone(),
-                            })
-                            .await;
-                    }
+                if let Some(facts) = ctx.invocation.get::<ToolFacts>(TOOL_FACTS) {
+                    facts.clear();
+                }
+                // 只有模型请求了工具才分配批次调度和重试所需的任务空间。
+                let batch = Box::pin(self.execute_tool_calls_batch(
+                    &mut ctx,
+                    &mut context,
+                    session,
+                    &tool_calls,
+                    lifecycle,
+                ));
+                if let Err(error) = Self::cancellable(&cancellation, batch).await {
+                    return Err(self
+                        .finish_failed_invoke(
+                            &mut ctx,
+                            invoke_inputs,
+                            error,
+                            session,
+                            lifecycle,
+                            FailedStep::Tools,
+                            context,
+                        )
+                        .await);
                 }
 
-                // Force-finish requested during tool execution -> break.
+                // 共享会话记录已完成的工具对，原入口保留上一个完整轮次的检查点。
                 if let Some(ff) = ctx.consume_force_finish() {
+                    if lifecycle == TurnLifecycle::SharedSession {
+                        final_checkpoint = Some(TurnCheckpoint::Stopped);
+                    }
                     loop_result = Some(ff.result);
                     break;
                 }
-
-                // after_tool_call: persist conversation (assistant tool_calls +
-                // tool results) so an interrupt/crash mid-loop resumes from the
-                // last completed tool round, not from scratch - the same
-                // per-round save the streaming loop performs. Clone into the
-                // engine (the local `context` stays alive for the next
-                // iteration) - ModelContext is cheap to clone (Vec of messages).
-                self.context_engine
-                    .update_context(session.get_session_id(), context.clone());
-                if let Err(e) = self.context_engine.save_contexts(session).await {
-                    log::warn!(
-                        "checkpointer save (tool round) failed for session {}: {}",
-                        session.get_session_id(),
-                        e.message()
-                    );
+                self.save_turn_context(
+                    session,
+                    context.clone(),
+                    TurnCheckpoint::ToolRound(lifecycle),
+                )
+                .await;
+            }
+            if let (None, Some(options)) = (&loop_result, self.execution) {
+                let exhausted = Box::pin(self.finish_iteration_limit(
+                    &mut ctx,
+                    &mut context,
+                    &system_prompt,
+                    options.on_max_iterations,
+                    lifecycle,
+                ));
+                match Self::cancellable(&cancellation, exhausted).await {
+                    Ok(value) => {
+                        if options.on_max_iterations == IterationLimitAction::FinalAnswer {
+                            final_checkpoint = Some(TurnCheckpoint::Answer(lifecycle));
+                        }
+                        loop_result = Some(value);
+                    }
+                    Err(error) => {
+                        return Err(self
+                            .finish_failed_invoke(
+                                &mut ctx,
+                                invoke_inputs,
+                                error,
+                                session,
+                                lifecycle,
+                                FailedStep::Model,
+                                context,
+                            )
+                            .await)
+                    }
                 }
             }
         }
 
-        // Expose the invocation result to lifecycle callbacks.
-        ctx.inputs = serde_json::to_value(InvokeInputs {
-            query: Some(query.to_string()),
-            query_payload,
-            conversation_id: Some(session.get_session_id().to_string()),
-            result: loop_result.clone(),
-        })
-        .unwrap_or(serde_json::Value::Null);
-        // AfterInvoke (java fires AFTER_INVOKE in a finally block).
-        ctx.fire_checked(
-            AgentCallbackEvent::AfterInvoke,
-            Some(&self.callback_manager as &dyn AgentCallbackFirer),
-        )
-        .await?;
-        // An AfterInvoke rail may override the result with a force-finish.
-        let result = if let Some(ff) = ctx.consume_force_finish() {
-            ff.result
-        } else {
-            loop_result.unwrap_or_else(|| {
-                serde_json::json!({
-                    "output": "Max iterations reached without completion",
-                    "result_type": "error",
-                })
-            })
-        };
-        ctx.inputs["result"] = result.clone();
-        ctx.fire_checked(
-            AgentCallbackEvent::InvokeCompleted,
-            Some(&self.callback_manager),
-        )
-        .await?;
-        Ok(result)
+        if let Some(checkpoint) = final_checkpoint {
+            self.save_turn_context(session, context, checkpoint).await;
+        }
+        let stream = matches!(mode, ReActMode::Stream).then_some(session);
+        self.finish_successful_invoke(&mut ctx, invoke_inputs(), loop_result, stream, lifecycle)
+            .await
     }
 
     /// Core ReAct loop - stream mode.
@@ -1818,353 +2520,517 @@ impl ReActAgent {
         query: &str,
         invocation: InvocationContext,
     ) -> Result<serde_json::Value, BaseError> {
-        if crate::common::llm_task_scope::current_task_id().is_some() {
-            return self
-                .react_loop_stream_scoped(session, query, invocation)
-                .await;
-        }
-        crate::common::llm_task_scope::bind_scope(
-            Some(uuid::Uuid::new_v4().to_string()),
-            self.react_loop_stream_scoped(session, query, invocation),
+        self.run_turn(
+            session,
+            query,
+            invocation,
+            ReActMode::Stream,
+            TurnLifecycle::Legacy,
         )
         .await
     }
 
-    async fn react_loop_stream_scoped(
+    /// Stream borrowing an `Arc`-shared `Session` (`&Session`, interior-mutable stream/state).
+    ///
+    /// Uses the same failure lifecycle as [`Self::react_loop_invoke_shared_session`].
+    pub async fn react_loop_stream_shared_session(
         &mut self,
-        session: &mut Session,
+        session: &Session,
         query: &str,
-        mut invocation: InvocationContext,
+        invocation: InvocationContext,
     ) -> Result<serde_json::Value, BaseError> {
-        // Recover prior conversation history from the checkpointer (if any).
-        // On a fresh session this is a no-op; on a resumed session it loads
-        // prior messages into the context so the LLM sees the full history.
-        let mut context = self.context_engine.recover_context(session).await?;
-
-        context
-            .add_message(BaseMessage {
-                role: "user".to_string(),
-                content: serde_json::Value::String(query.to_string()),
-                name: None,
-                tool_call_id: None,
-                tool_calls: None,
-                reasoning_content: None,
-                metadata: None,
-            })
-            .await;
-
-        let tools = active_dispatch(&self.ability_manager, &self.tool_dispatch).list_tool_info();
-
-        // Invoke-scoped callback context (see react_loop_invoke for rationale:
-        // agent/session/context left None due to borrow constraints; JniCallbackRail
-        // dispatches only inputs + exception to Java).
-        invocation.query = Some(query.to_owned());
-        invocation.conversation_id = Some(session.get_session_id().to_owned());
-        let query_payload = invocation.query_payload.clone();
-        let mut ctx = AgentCallbackContext::new();
-        ctx.config = Some(serde_json::to_value(&self.config).unwrap_or(serde_json::Value::Null));
-        ctx.inputs = serde_json::to_value(&InvokeInputs {
-            query: Some(query.to_string()),
-            query_payload: query_payload.clone(),
-            conversation_id: Some(session.get_session_id().to_string()),
-            result: None,
-        })
-        .unwrap_or(serde_json::Value::Null);
-        ctx.invocation = invocation;
-        ctx.bind_steering_queue(None);
-
-        // BeforeInvoke (java fires BEFORE_INVOKE before the loop).
-        ctx.fire_checked(
-            AgentCallbackEvent::BeforeInvoke,
-            Some(&self.callback_manager as &dyn AgentCallbackFirer),
+        self.run_turn(
+            session,
+            query,
+            invocation,
+            ReActMode::Stream,
+            TurnLifecycle::SharedSession,
         )
-        .await?;
+        .await
+    }
 
-        // Early force-finish: a BeforeInvoke rail may short-circuit the invoke.
-        let mut loop_result: Option<serde_json::Value> =
-            ctx.consume_force_finish().map(|ff| ff.result);
+    fn tool_policy(&self, call: &ToolCall) -> Result<(bool, Option<String>), BaseError> {
+        // 外部派发器可持有独立的工具表，只有执行目标能确定最终的并行约束。
+        active_dispatch(&self.ability_manager, &self.tool_dispatch).tool_policy(call)
+    }
 
-        if loop_result.is_none() {
-            for iteration in 0..self.config.max_iterations {
-                log::debug!("react_loop_stream: iter={}", iteration);
-
-                // injectPendingSteering: drain any steering instructions queued
-                // by a rail and inject them as a user message.
-                Self::inject_pending_steering(&ctx, &mut context).await;
-
-                // callModel (railed streaming: BeforeModelCall -> stream ->
-                // AfterModelCall, chunks written to session, OnModelException +
-                // retry on failure). On a terminal error AfterInvoke still fires.
-                let model_outcome = match self
-                    .call_model_stream(&mut ctx, &context, &tools, session)
-                    .await
+    // 独占工具和重复资源结束当前并发组。串行模式也走同一条单次执行路径。
+    async fn execute_tool_calls_batch(
+        &self,
+        ctx: &mut AgentCallbackContext<'_>,
+        context: &mut TurnContext<'_>,
+        session: &Session,
+        tool_calls: &[ToolCall],
+        lifecycle: TurnLifecycle,
+    ) -> Result<(), BaseError> {
+        let legacy_serial = lifecycle == TurnLifecycle::Legacy && self.execution.is_none();
+        let mut group = Vec::new();
+        let mut resources = std::collections::HashSet::new();
+        for (index, call) in tool_calls.iter().enumerate() {
+            let (parallel, resource) = if self
+                .execution
+                .is_some_and(|options| options.parallel_tool_calls)
+                && tool_calls.len() > 1
+            {
+                self.tool_policy(call)?
+            } else {
+                (false, None)
+            };
+            if !group.is_empty()
+                && (!parallel || resource.as_ref().is_some_and(|key| resources.contains(key)))
+            {
+                self.run_tool_group(ctx, context, session, &group).await?;
+                if ctx.has_force_finish_request() {
+                    return Ok(());
+                }
+                group.clear();
+                resources.clear();
+            }
+            let job = ToolJob {
+                // 原串行入口按 ID 回写。共享会话及显式执行策略按整批原位置合并。
+                history_index: (!legacy_serial).then_some(index),
+                call,
+                resource,
+            };
+            if parallel {
+                if let Some(key) = &job.resource {
+                    resources.insert(key.clone());
+                }
+                group.push(job);
+            } else {
+                let progress = self.run_single_tool(ctx, context, session, &job).await?;
+                // 嵌套回调可改写 ctx.event，停止阶段必须取自实际派发流程。
+                // 原串行入口在后置回调结束时仍允许下一项收到前置通知。
+                if progress == ToolProgress::StoppedBeforeDispatch
+                    || (!legacy_serial && ctx.has_force_finish_request())
                 {
-                    Ok(o) => o,
-                    Err(e) => {
-                        ctx.fire_checked(
-                            AgentCallbackEvent::AfterInvoke,
-                            Some(&self.callback_manager as &dyn AgentCallbackFirer),
-                        )
-                        .await?;
-                        return Err(e);
-                    }
-                };
-
-                // Force-finish requested during the model call -> break.
-                if let Some(ff) = ctx.consume_force_finish() {
-                    loop_result = Some(ff.result);
-                    break;
-                }
-
-                let ai_message = match model_outcome {
-                    Some(msg) => msg,
-                    // Skipped (force-finish before body) is handled above; if we
-                    // reach here with None, treat as an empty answer.
-                    None => {
-                        loop_result = Some(serde_json::json!({
-                            "output": "",
-                            "result_type": "answer",
-                        }));
-                        break;
-                    }
-                };
-
-                context
-                    .add_message(BaseMessage {
-                        role: "assistant".to_string(),
-                        content: ai_message.content.clone(),
-                        name: None,
-                        tool_call_id: None,
-                        tool_calls: ai_message.tool_calls.clone(),
-                        reasoning_content: ai_message.reasoning_content.clone(),
-                        metadata: None,
-                    })
-                    .await;
-
-                if !ai_message.has_tool_calls() {
-                    let output = ai_message.content_str();
-                    let _ = session.write_stream(OutputSchema::answer(&output)).await;
-                    // post_agent_execute: persist the completed conversation (final
-                    // answer included) so a restart resumes from here. Mirrors
-                    // Python's post_agent_execute -> agent_storage.save(session).
-                    self.context_engine
-                        .update_context(session.get_session_id(), context);
-                    if let Err(e) = self.context_engine.save_contexts(session).await {
-                        log::warn!(
-                            "checkpointer save (answer) failed for session {}: {}",
-                            session.get_session_id(),
-                            e.message()
-                        );
-                    }
-                    loop_result = Some(serde_json::json!({
-                        "output": output,
-                        "result_type": "answer",
-                    }));
-                    break;
-                }
-
-                let tool_calls = ai_message.tool_calls.unwrap_or_default();
-
-                log::debug!(
-                    "react_loop_stream tool_calls len={} iter={}",
-                    tool_calls.len(),
-                    iteration
-                );
-
-                for original in &tool_calls {
-                    let original_args = serde_json::from_str(&original.arguments)
-                        .unwrap_or(serde_json::Value::String(original.arguments.clone()));
-                    let original_json = serde_json::json!({"id":original.id,"name":original.name,"arguments":original.arguments});
-                    self.fire_tool_event(
-                        &mut ctx,
-                        AgentCallbackEvent::BeforeToolCall,
-                        &original_json,
-                        &original.name,
-                        &original_args,
-                        None,
-                        None,
-                        None,
-                    )
-                    .await?;
-                    // Check immediately: later calls must never run after a stop.
-                    if ctx.has_force_finish_request() {
-                        break;
-                    }
-                    let effective = effective_tool_call(&ctx, original)?;
-                    let mut transcript = context.get_messages().to_vec();
-                    if let Some(message) =
-                        transcript.iter_mut().rev().find(|m| m.tool_calls.is_some())
-                    {
-                        if let Some(call) = message
-                            .tool_calls
-                            .as_mut()
-                            .and_then(|calls| calls.iter_mut().find(|c| c.id == original.id))
-                        {
-                            *call = effective.clone();
-                        }
-                    }
-                    context.set_messages(transcript);
-                    let args: serde_json::Value = serde_json::from_str(&effective.arguments)
-                        .unwrap_or(serde_json::Value::String(effective.arguments.clone()));
-                    let tc_json = serde_json::json!({"id":effective.id,"name":effective.name,"arguments":effective.arguments});
-                    let tool_name = effective.name.as_str();
-                    let tc_id = effective.id.as_deref();
-                    let _ = session
-                        .write_stream(OutputSchema::tool_call(tool_name, args.clone(), tc_id))
-                        .await;
-                    // Same skip contract as the non-streaming loop: a
-                    // BeforeToolCall rail that wrote `tool_result` means the
-                    // tool never runs and its value is the call's result.
-                    let effective_id = effective.id.as_deref().unwrap_or("");
-                    let shortcut =
-                        step_shortcut::take_tool_shortcut(&ctx, effective_id)?;
-                    let skipped = shortcut.is_some();
-                    let entry = match shortcut {
-                        Some(sc) => ToolExecutionEntry {
-                            tool_message: Some(step_shortcut::tool_message_for(
-                                &sc,
-                                effective_id,
-                                tool_name,
-                            )),
-                            result: sc.result,
-                        },
-                        None => active_dispatch(&self.ability_manager, &self.tool_dispatch)
-                            .execute(
-                                &ctx,
-                                std::slice::from_ref(&effective),
-                                Some(&*session),
-                                None,
-                            )
-                            .await
-                            .into_iter()
-                            .next()
-                            .ok_or_else(|| {
-                                build_error(
-                                    StatusCode::AgentToolExecutionError,
-                                    "Missing tool outcome",
-                                )
-                            })?,
-                    };
-                    let result = &entry.result;
-                    let tool_msg = &entry.tool_message;
-                    let result_str = serde_json::to_string(result).unwrap_or_default();
-                    let is_error = result.get("error").is_some();
-                    let schema =
-                        OutputSchema::tool_result(tool_name, &result_str, args.clone(), tc_id);
-                    let _ = session.write_stream(schema).await;
-
-                    // Fire AFTER_TOOL_CALL (or ON_TOOL_EXCEPTION if the result is
-                    // an error) so JiuwenSaAgent can emit the tool_result card.
-                    // A skipped call is never an exception (decision D2).
-                    let raised_error = is_error && !skipped;
-                    let exception_msg = if raised_error {
-                        result
-                            .get("error")
-                            .and_then(|e| e.as_str())
-                            .map(|s| s.to_string())
-                    } else {
-                        None
-                    };
-                    self.fire_tool_event(
-                        &mut ctx,
-                        if raised_error {
-                            AgentCallbackEvent::OnToolException
-                        } else {
-                            AgentCallbackEvent::AfterToolCall
-                        },
-                        &tc_json,
-                        tool_name,
-                        &args,
-                        Some(result),
-                        tool_msg.as_ref().map(tool_msg_to_rail_json),
-                        exception_msg.as_deref(),
-                    )
-                    .await?;
-
-                    // A rail may have replaced the ToolMessage (content and/or
-                    // metadata). Java rails mutate the same in-process object;
-                    // across the JNI rail boundary it has to be read back
-                    // explicitly, or the Context Hub ref keys written by
-                    // CmsPoiCaptureRail never reach the transcript.
-                    let tc_id = effective.id.as_deref().unwrap_or("");
-                    let effective_msg = tool_msg_after_rails(&ctx, tool_msg.as_ref(), tc_id);
-                    if let Some(msg) = effective_msg.as_ref() {
-                        context
-                            .add_message(BaseMessage {
-                                role: "tool".to_string(),
-                                content: msg.content.clone(),
-                                name: msg.name.clone(),
-                                tool_call_id: Some(tc_id.to_string()),
-                                tool_calls: None,
-                                reasoning_content: None,
-                                metadata: msg.metadata.clone(),
-                            })
-                            .await;
-                    }
-                }
-
-                // Force-finish requested during tool execution -> break.
-                if let Some(ff) = ctx.consume_force_finish() {
-                    loop_result = Some(ff.result);
-                    break;
-                }
-
-                // after_tool_call: persist conversation (assistant tool_calls +
-                // tool results) so an interrupt/crash mid-loop resumes from the
-                // last completed tool round, not from scratch. Mirrors Python's
-                // save_contexts(session) calls after each tool round. Clone into
-                // the engine (the local `context` stays alive for the next
-                // iteration) - ModelContext is cheap to clone (Vec of messages).
-                self.context_engine
-                    .update_context(session.get_session_id(), context.clone());
-                if let Err(e) = self.context_engine.save_contexts(session).await {
-                    log::warn!(
-                        "checkpointer save (tool round) failed for session {}: {}",
-                        session.get_session_id(),
-                        e.message()
-                    );
+                    return Ok(());
                 }
             }
         }
+        self.run_tool_group(ctx, context, session, &group).await
+    }
 
-        // Expose the invocation result to lifecycle callbacks.
-        ctx.inputs = serde_json::to_value(InvokeInputs {
-            query: Some(query.to_string()),
-            query_payload,
-            conversation_id: Some(session.get_session_id().to_string()),
-            result: loop_result.clone(),
-        })
-        .unwrap_or(serde_json::Value::Null);
-        // AfterInvoke (java fires AFTER_INVOKE in a finally block).
-        ctx.fire_checked(
-            AgentCallbackEvent::AfterInvoke,
-            Some(&self.callback_manager as &dyn AgentCallbackFirer),
-        )
-        .await?;
-        // An AfterInvoke rail may override the result with a force-finish.
-        let result = if let Some(ff) = ctx.consume_force_finish() {
-            ff.result
-        } else {
-            match loop_result {
-                Some(result) => result,
-                None => {
-                    let _ = session
-                        .write_stream(OutputSchema::error("Max iterations reached"))
-                        .await;
-                    serde_json::json!({
-                    "output": "Max iterations reached without completion",
-                    "result_type": "error",
-                    })
+    async fn run_single_tool(
+        &self,
+        ctx: &mut AgentCallbackContext<'_>,
+        context: &mut TurnContext<'_>,
+        session: &Session,
+        job: &ToolJob<'_>,
+    ) -> Result<ToolProgress, BaseError> {
+        let result = self
+            .run_tool(ctx, session, job, ToolRun::Serial(context))
+            .await;
+        // 原串行回调可在 AfterInvoke 读取末次工具异常和未消费的重试请求。
+        if self.execution.is_some() {
+            ctx.exception = None;
+            ctx.consume_retry_request();
+        }
+        let Some(output) = result? else {
+            return Ok(ToolProgress::StoppedBeforeDispatch);
+        };
+        output.commit(context, session, job).await;
+        Ok(ToolProgress::Completed)
+    }
+
+    async fn run_tool_group(
+        &self,
+        ctx: &mut AgentCallbackContext<'_>,
+        context: &mut TurnContext<'_>,
+        session: &Session,
+        group: &[ToolJob<'_>],
+    ) -> Result<(), BaseError> {
+        if group.is_empty() {
+            return Ok(());
+        }
+        if let [job] = group {
+            self.run_single_tool(ctx, context, session, job).await?;
+            return Ok(());
+        }
+
+        // 组内提前结束只阻止尚未派发的调用，已经开始执行的工具仍需收尾。
+        let stop = tokio_util::sync::CancellationToken::new();
+        let slots = tokio::sync::watch::Sender::new(
+            group
+                .iter()
+                .map(|job| ToolSlot::Pending {
+                    name: job.call.name.clone(),
+                    resource: job.resource.clone(),
+                })
+                .collect(),
+        );
+        let parent_extra = ctx.extra.clone();
+        let runs = group.iter().enumerate().map(|(position, job)| {
+            let slot = ToolDispatchSlot {
+                slots: &slots,
+                position,
+                stop: &stop,
+            };
+            let mut child = AgentCallbackContext::new();
+            child.extra = parent_extra.clone();
+            child.invocation = ctx.invocation.clone();
+            child.invocation_state = ctx.invocation_state.clone();
+            child.config = ctx.config.clone();
+            async move {
+                let outcome = self
+                    .run_tool(&mut child, session, job, ToolRun::Parallel(&slot))
+                    .await;
+                if outcome.is_err() || child.has_force_finish_request() {
+                    slot.stop.cancel();
+                }
+                let finish = child.consume_force_finish();
+                (outcome, child.extra, finish)
+            }
+        });
+        let mut first_error = None;
+        let outcomes = futures::future::join_all(runs).await;
+        for (job, (result, extra, finish)) in group.iter().zip(outcomes) {
+            match result {
+                Err(e) => {
+                    first_error.get_or_insert(e);
+                }
+                Ok(None) => continue,
+                Ok(Some(output)) => {
+                    output.commit(context, session, job).await;
+                    // 仅合并相对父快照的变化，防止覆盖前项的写入或删除。
+                    for key in parent_extra.keys() {
+                        if !extra.contains_key(key) {
+                            ctx.extra.remove(key);
+                        }
+                    }
+                    for (key, value) in extra {
+                        if parent_extra.get(&key) != Some(&value) {
+                            ctx.extra.insert(key, value);
+                        }
+                    }
+                    if !ctx.has_force_finish_request() {
+                        if let Some(request) = finish {
+                            ctx.request_force_finish(request.result);
+                        }
+                    }
                 }
             }
+        }
+        first_error.map_or(Ok(()), Err)
+    }
+
+    // 串行立即发帧，并行按原始顺序提交。回调、实际执行、重试和收尾的规则完全相同。
+    async fn run_tool(
+        &self,
+        ctx: &mut AgentCallbackContext<'_>,
+        session: &Session,
+        job: &ToolJob<'_>,
+        mut run: ToolRun<'_, '_>,
+    ) -> Result<Option<ToolOutput>, BaseError> {
+        let slot = match &run {
+            ToolRun::Serial(_) => None,
+            ToolRun::Parallel(slot) => Some(*slot),
         };
-        ctx.inputs["result"] = result.clone();
+        let original = job.call;
+        let call_id = original.id.as_deref().unwrap_or("");
+        let original_args = tool_args(original);
+        let original_json = tool_call_json(original);
+        let mut output = ToolOutput::default();
+        let mut attempt = 0;
+        loop {
+            let detailed = self.execution.is_some();
+            if detailed {
+                ctx.extra.remove(EXTRA_TOOL_DISPATCHED_KEY);
+                ctx.extra.remove(EXTRA_TOOL_STAGE_KEY);
+                ctx.retry_attempt = attempt;
+                ctx.consume_retry_request();
+            }
+            let before = self.fire_tool_event(
+                ctx,
+                AgentCallbackEvent::BeforeToolCall,
+                &original_json,
+                &original.name,
+                &original_args,
+                None,
+                None,
+                None,
+            );
+            let prepared = if let Some(slot) = slot {
+                tokio::select! {
+                    biased;
+                    _ = slot.stop.cancelled() => return Ok(None),
+                    result = before => result,
+                }
+            } else {
+                before.await
+            };
+            if let Err(error) = prepared {
+                if !detailed || is_cancelled_error(&error) || !is_abort_rail_error(&error) {
+                    return Err(error);
+                }
+                let rejection = ToolMessage::new(call_id, error.message());
+                ctx.extra
+                    .insert(EXTRA_TOOL_DISPATCHED_KEY.into(), false.into());
+                ctx.extra
+                    .insert(EXTRA_TOOL_STAGE_KEY.into(), "before_tool_abort".into());
+                self.fire_tool_event(
+                    ctx,
+                    AgentCallbackEvent::OnToolException,
+                    &original_json,
+                    &original.name,
+                    &original_args,
+                    None,
+                    Some(tool_msg_to_rail_json(&rejection)),
+                    Some(error.message()),
+                )
+                .await?;
+                output.message = self
+                    .finish_tool_error(ctx, Some(&rejection), call_id)
+                    .await?;
+                return Ok(Some(output));
+            }
+            if ctx.has_force_finish_request() {
+                // 串行调用用空结果通知外层立即结束。并行子调用仍需合并状态和重试事件。
+                return if slot.is_none() {
+                    Ok(None)
+                } else {
+                    Ok(Some(output))
+                };
+            }
+
+            let effective = effective_tool_call(ctx, original)?;
+            let name = &effective.name;
+            let args = tool_args(&effective);
+            let shortcut = step_shortcut::take_tool_shortcut(ctx, call_id)?;
+            if let Some(slot) = slot {
+                if shortcut.is_none() {
+                    // 前置回调可改写工具和实参，派发时以最终目标重新判断资源冲突。
+                    let (parallel, resource) = self.tool_policy(&effective)?;
+                    tokio::select! {
+                        biased;
+                        _ = slot.stop.cancelled() => return Ok(None),
+                        _ = slot.enter(name, parallel, resource) => {}
+                    }
+                }
+            } else if let ToolRun::Serial(context) = &mut run {
+                let previous = output.effective.as_ref().unwrap_or(original);
+                record_effective_tool_call(context, job.history_index, previous, &effective).await;
+            }
+            let stream = slot.is_none().then_some(session);
+            output
+                .emit(
+                    stream,
+                    OutputSchema::tool_call(name, args.clone(), effective.id.as_deref()),
+                )
+                .await;
+            let facts = ctx.invocation.get::<ToolFacts>(TOOL_FACTS);
+            if let Some(facts) = &facts {
+                facts.started(call_id);
+            }
+            let skipped = shortcut.is_some();
+            let dispatcher = active_dispatch(&self.ability_manager, &self.tool_dispatch);
+            let entry = match shortcut {
+                Some(sc) => ToolExecutionOutcome::skipped(
+                    sc.result.clone(),
+                    Some(step_shortcut::tool_message_for(&sc, call_id, name)),
+                ),
+                None => {
+                    let calls = std::slice::from_ref(&effective);
+                    if detailed {
+                        dispatcher
+                            .execute_detailed(ctx, calls, Some(session), None)
+                            .await
+                            .into_iter()
+                            .next()
+                    } else {
+                        dispatcher
+                            .execute(ctx, calls, Some(session), None)
+                            .await
+                            .into_iter()
+                            .next()
+                            .map(Into::into)
+                    }
+                }
+                .ok_or_else(|| {
+                    build_error(StatusCode::AgentToolExecutionError, "Missing tool outcome")
+                })?,
+            };
+            if let Some(slot) = slot {
+                slot.release();
+            }
+            let result_frame = |result: &serde_json::Value| {
+                OutputSchema::tool_result(
+                    name,
+                    &result.to_string(),
+                    args.clone(),
+                    effective.id.as_deref(),
+                )
+            };
+            if !detailed {
+                // 旧调用先交付原始结果，再按 error 字段二选一触发回调。快捷结果始终视为成功。
+                output.emit(stream, result_frame(&entry.result)).await;
+                let error = entry.result.get("error").filter(|_| !skipped);
+                let event = if error.is_some() {
+                    AgentCallbackEvent::OnToolException
+                } else {
+                    AgentCallbackEvent::AfterToolCall
+                };
+                let message = entry.tool_message.as_ref();
+                self.fire_tool_event(
+                    ctx,
+                    event,
+                    &tool_call_json(&effective),
+                    name,
+                    &args,
+                    Some(&entry.result),
+                    message.map(tool_msg_to_rail_json),
+                    error.and_then(serde_json::Value::as_str),
+                )
+                .await?;
+                output.message = tool_msg_after_rails(ctx, message, call_id);
+                output.effective = Some(effective);
+                return Ok(Some(output));
+            }
+            ctx.extra
+                .insert(EXTRA_TOOL_DISPATCHED_KEY.into(), entry.dispatched.into());
+            let error = entry.execution_error.as_deref();
+            if let Some(facts) = &facts {
+                if !error.is_some_and(is_cancelled_error) {
+                    facts.returned(call_id, name, error.is_some());
+                }
+            }
+            // 业务返回值保留原始结构。执行异常必须等回调完成后才能生成对外事件。
+            if error.is_none() {
+                output.emit(stream, result_frame(&entry.result)).await;
+            }
+            if let Some(cancelled) = error.filter(|err| is_cancelled_error(err)) {
+                return Err(clone_base_error(cancelled));
+            }
+            let stage = error.and_then(tool_error_stage);
+            if let Some(stage) = stage {
+                ctx.extra.insert(EXTRA_TOOL_STAGE_KEY.into(), stage.into());
+            }
+            let message = entry.tool_message.as_ref();
+            // 结果转换失败发生在工具完成之后，只做收尾并返回原始错误。
+            let on_error = error.filter(|_| stage != Some(TOOL_STAGE_RESULT_CONVERSION));
+            let event = if on_error.is_some() {
+                AgentCallbackEvent::OnToolException
+            } else {
+                AgentCallbackEvent::AfterToolCall
+            };
+            ctx.consume_retry_request();
+            self.fire_tool_event(
+                ctx,
+                event,
+                &tool_call_json(&effective),
+                name,
+                &args,
+                Some(&entry.result),
+                message.map(tool_msg_to_rail_json),
+                on_error.map(BaseError::message),
+            )
+            .await?;
+            if let Some(error) = on_error {
+                if Self::wait_for_tool_retry(ctx, error, slot).await {
+                    // 重试前不执行 AfterToolCall，使用固定消息配对本次 tool_call。
+                    let retry = serde_json::json!({"error": "Tool execution failed, retrying"});
+                    output.emit(stream, result_frame(&retry)).await;
+                    output.effective = Some(effective);
+                    attempt += 1;
+                    continue;
+                }
+                output.message = self.finish_tool_error(ctx, message, call_id).await?;
+                let result = match &output.message {
+                    Some(msg) => serde_json::json!({"error": msg.content}),
+                    None => serde_json::json!({"error": "Tool execution failed"}),
+                };
+                output.emit(stream, result_frame(&result)).await;
+            } else if let Some(error) = error {
+                return Err(clone_base_error(error));
+            } else {
+                output.message = tool_msg_after_rails(ctx, message, call_id);
+            }
+            if let (Some(facts), Some(message)) = (&facts, &output.message) {
+                facts.processed(call_id, message);
+            }
+            output.effective = Some(effective);
+            return Ok(Some(output));
+        }
+    }
+
+    // 只接受异常回调明确请求的重试。前置拒绝和结果转换失败不进入本路径。
+    async fn wait_for_tool_retry(
+        ctx: &mut AgentCallbackContext<'_>,
+        error: &BaseError,
+        slot: Option<&ToolDispatchSlot<'_>>,
+    ) -> bool {
+        const MAX_TOOL_RETRIES: u32 = 100;
+        let Some(request) = ctx.consume_retry_request() else {
+            return false;
+        };
+        if ctx.retry_attempt >= MAX_TOOL_RETRIES
+            || ctx.has_force_finish_request()
+            || is_abort_rail_error(error)
+            || matches!(
+                tool_error_stage(error),
+                Some(
+                    "runner_finished" | "infra" | "before_tool_abort" | TOOL_STAGE_DISPATCH_UNKNOWN
+                )
+            )
+        {
+            return false;
+        }
+        let Ok(delay) = std::time::Duration::try_from_secs_f64(request.delay_seconds) else {
+            return false;
+        };
+        if let Some(slot) = slot {
+            // 组内其他调用提前结束时，已执行的失败尝试仍要走 AfterToolCall。
+            if delay.is_zero() {
+                return !slot.stop.is_cancelled();
+            }
+            tokio::select! {
+                biased;
+                _ = slot.stop.cancelled() => false,
+                _ = tokio::time::sleep(delay) => true,
+            }
+        } else {
+            if !delay.is_zero() {
+                tokio::time::sleep(delay).await;
+            }
+            true
+        }
+    }
+
+    async fn finish_tool_error(
+        &self,
+        ctx: &mut AgentCallbackContext<'_>,
+        message: Option<&ToolMessage>,
+        call_id: &str,
+    ) -> Result<Option<ToolMessage>, BaseError> {
+        // 保留异常回调写回的脱敏消息和元数据，仅恢复不可改写的关联 ID。
+        if let Some(msg) = ctx
+            .inputs
+            .get_mut("tool_msg")
+            .and_then(|v| v.as_object_mut())
+        {
+            msg.insert("tool_call_id".into(), call_id.into());
+        }
+        if let Some(call) = ctx
+            .inputs
+            .get_mut("tool_call")
+            .and_then(|v| v.as_object_mut())
+        {
+            call.insert("id".into(), call_id.into());
+        }
         ctx.fire_checked(
-            AgentCallbackEvent::InvokeCompleted,
+            AgentCallbackEvent::AfterToolCall,
             Some(&self.callback_manager),
         )
         .await?;
-        Ok(result)
+        // 已有异常消息被回调移除或写坏时，不能回退到未经处理的原始错误。
+        let resolved = tool_msg_after_rails(ctx, None, call_id);
+        if message.is_some() && resolved.is_none() {
+            return Err(build_error(
+                StatusCode::AgentToolExecutionError,
+                "Tool exception callback must preserve tool_msg",
+            ));
+        }
+        Ok(resolved)
     }
 
     /// Fire a tool-call lifecycle event to all registered rails.
@@ -2422,6 +3288,234 @@ fn active_dispatch<'a>(
 
 /// Tool identity is immutable across a rail rewrite; name and object arguments
 /// may change, but execution still resolves only registered abilities.
+fn clone_base_error(err: &BaseError) -> BaseError {
+    match err {
+        BaseError::Termination {
+            status,
+            message,
+            params,
+        } => BaseError::Termination {
+            status: *status,
+            message: message.clone(),
+            params: params.clone(),
+        },
+        BaseError::RunnerTermination {
+            status,
+            reason,
+            params,
+        } => BaseError::RunnerTermination {
+            status: *status,
+            reason: reason.clone(),
+            params: params.clone(),
+        },
+        _ => crate::common::exception::build_error_full(
+            err.status(),
+            err.message().to_string(),
+            err.params().clone(),
+            err.details().cloned(),
+        ),
+    }
+}
+
+#[derive(PartialEq, Eq)]
+enum ToolProgress {
+    Completed,
+    StoppedBeforeDispatch,
+}
+
+// 串行派发在执行前直接更新历史，并行派发只在整组结束后按原始顺序提交。
+enum ToolRun<'a, 'turn> {
+    Serial(&'a mut TurnContext<'turn>),
+    Parallel(&'a ToolDispatchSlot<'a>),
+}
+
+struct ToolJob<'a> {
+    history_index: Option<usize>,
+    call: &'a ToolCall,
+    resource: Option<String>,
+}
+
+#[derive(Default)]
+struct ToolOutput {
+    effective: Option<ToolCall>,
+    events: Vec<OutputSchema>,
+    message: Option<ToolMessage>,
+}
+
+impl ToolOutput {
+    async fn emit(&mut self, stream: Option<&Session>, event: OutputSchema) {
+        if let Some(session) = stream {
+            let _ = session.write_stream(event).await;
+        } else {
+            self.events.push(event);
+        }
+    }
+
+    async fn commit(self, context: &mut TurnContext<'_>, session: &Session, job: &ToolJob<'_>) {
+        if !self.events.is_empty() {
+            if let Some(effective) = self.effective {
+                record_effective_tool_call(context, job.history_index, job.call, &effective).await;
+            }
+            for event in self.events {
+                let _ = session.write_stream(event).await;
+            }
+        }
+        if let Some(message) = self.message {
+            context
+                .add_message(BaseMessage {
+                    role: "tool".into(),
+                    content: message.content,
+                    name: message.name,
+                    tool_call_id: Some(job.call.id.clone().unwrap_or_default()),
+                    tool_calls: None,
+                    reasoning_content: None,
+                    metadata: message.metadata,
+                })
+                .await;
+        }
+    }
+}
+
+fn tool_args(call: &ToolCall) -> serde_json::Value {
+    serde_json::from_str(&call.arguments)
+        .unwrap_or_else(|_| serde_json::Value::String(call.arguments.clone()))
+}
+
+fn tool_call_json(call: &ToolCall) -> serde_json::Value {
+    serde_json::json!({"id": call.id, "name": call.name, "arguments": call.arguments})
+}
+
+// before 尚未返回时只能根据原声明判断依赖。返回后以实际目标排队，
+// 已经在执行的工具即使位于后方也必须遵守互斥约束。
+enum ToolSlot {
+    Pending {
+        name: String,
+        resource: Option<String>,
+    },
+    WaitingExclusive,
+    WaitingShared(Option<String>),
+    Exclusive,
+    Shared(Option<String>),
+    Finished,
+}
+
+struct ToolDispatchSlot<'a> {
+    stop: &'a tokio_util::sync::CancellationToken,
+    slots: &'a tokio::sync::watch::Sender<Vec<ToolSlot>>,
+    position: usize,
+}
+
+impl ToolDispatchSlot<'_> {
+    fn release(&self) {
+        self.slots.send_if_modified(|slots| {
+            if matches!(slots[self.position], ToolSlot::Finished) {
+                return false;
+            }
+            slots[self.position] = ToolSlot::Finished;
+            true
+        });
+    }
+
+    async fn enter(&self, tool_name: &str, parallel: bool, resource: Option<String>) {
+        let redirected = matches!(
+            &self.slots.borrow()[self.position],
+            ToolSlot::Pending { name, resource: key } if name != tool_name || key != &resource
+        );
+        self.slots.send_modify(|slots| {
+            slots[self.position] = if parallel {
+                ToolSlot::WaitingShared(resource.clone())
+            } else {
+                ToolSlot::WaitingExclusive
+            };
+        });
+        // 让本次 before 已经唤醒的前项先发布实际目标。若前项仍在等待其他
+        // 工具的 after，独立调用必须能继续，不能根据未被调用的工具猜测屏障。
+        if parallel
+            && self.slots.borrow()[..self.position]
+                .iter()
+                .any(|slot| matches!(slot, ToolSlot::Pending { .. }))
+        {
+            tokio::task::yield_now().await;
+        }
+        let mut changed = self.slots.subscribe();
+        loop {
+            // 检查与占用必须原子完成，执行工具和回调时不持有锁。
+            let entered = self.slots.send_if_modified(|slots| {
+                for (index, slot) in slots.iter().enumerate() {
+                    let blocked = match slot {
+                        ToolSlot::Pending { resource: key, .. } => {
+                            // 原声明明确独立的资源允许先行，否则 before 等待另一项
+                            // after 的回调会互锁。重定向到新资源时需等前项确认。
+                            index < self.position
+                                && (!parallel
+                                    || (resource.is_some() && (redirected || key == &resource)))
+                        }
+                        ToolSlot::WaitingExclusive => index < self.position,
+                        ToolSlot::WaitingShared(key) => {
+                            index < self.position
+                                && (!parallel || (resource.is_some() && key == &resource))
+                        }
+                        ToolSlot::Exclusive => true,
+                        ToolSlot::Shared(key) => {
+                            !parallel || (resource.is_some() && key == &resource)
+                        }
+                        ToolSlot::Finished => false,
+                    };
+                    if blocked {
+                        return false;
+                    }
+                }
+                slots[self.position] = if parallel {
+                    ToolSlot::Shared(resource.clone())
+                } else {
+                    ToolSlot::Exclusive
+                };
+                true
+            });
+            if entered {
+                return;
+            }
+            // 此处持有发送端引用，等待期间通道不会关闭。
+            let _ = changed.changed().await;
+        }
+    }
+}
+
+impl Drop for ToolDispatchSlot<'_> {
+    fn drop(&mut self) {
+        // before 拒绝、取消和提前结束同样需要唤醒后续调用。
+        self.release();
+    }
+}
+
+async fn record_effective_tool_call(
+    context: &mut TurnContext<'_>,
+    history_index: Option<usize>,
+    original: &crate::models::ToolCall,
+    effective: &crate::models::ToolCall,
+) {
+    if history_index.is_some() && original == effective {
+        return;
+    }
+    context
+        .access(|context| {
+            let mut transcript = context.get_messages().to_vec();
+            let call = transcript
+                .iter_mut()
+                .rev()
+                .find_map(|message| message.tool_calls.as_mut())
+                .and_then(|calls| match history_index {
+                    Some(index) => calls.get_mut(index).filter(|call| **call == *original),
+                    None => calls.iter_mut().find(|call| call.id == original.id),
+                });
+            if let Some(call) = call {
+                *call = effective.clone();
+                context.set_messages(transcript);
+            }
+        })
+        .await;
+}
+
 fn effective_tool_call(
     ctx: &AgentCallbackContext<'_>,
     original: &crate::models::tool_call::ToolCall,
@@ -2472,19 +3566,12 @@ pub(crate) fn tool_msg_to_rail_json(msg: &ToolMessage) -> serde_json::Value {
     })
 }
 
-/// Rebuild a `ToolMessage` from the rail-boundary JSON a foreign rail wrote
-/// back, preserving `metadata`. `fallback_call_id` is used when the rail's
-/// message omits `tool_call_id`.
+/// 从回调写回的消息恢复内容和元数据，关联 ID 始终取自原始工具调用。
 pub(crate) fn tool_msg_from_rail_json(
     value: &serde_json::Value,
-    fallback_call_id: &str,
+    call_id: &str,
 ) -> Option<ToolMessage> {
     let map = value.as_object()?;
-    let call_id = map
-        .get("tool_call_id")
-        .and_then(|v| v.as_str())
-        .filter(|s| !s.trim().is_empty())
-        .unwrap_or(fallback_call_id);
     let mut msg = ToolMessage::new(call_id, "");
     if let Some(content) = map.get("content") {
         msg.content = content.clone();
@@ -2504,13 +3591,13 @@ pub(crate) fn tool_msg_from_rail_json(
 pub(crate) fn tool_msg_after_rails(
     ctx: &AgentCallbackContext<'_>,
     original: Option<&ToolMessage>,
-    fallback_call_id: &str,
+    call_id: &str,
 ) -> Option<ToolMessage> {
     let written = ctx
         .inputs
         .get("tool_msg")
         .filter(|v| !v.is_null())
-        .and_then(|v| tool_msg_from_rail_json(v, fallback_call_id));
+        .and_then(|v| tool_msg_from_rail_json(v, call_id));
     written.or_else(|| original.cloned())
 }
 
@@ -2751,7 +3838,11 @@ mod tests {
             ssl_cert: Some("cert".into()),
             headers: Some(serde_json::json!({"x": "y"})),
             extra_fields: None,
-        };
+        }
+        .with_transport_options(ModelTransportOptions {
+            use_shared_llm_http_client: true,
+            ..Default::default()
+        });
         let summary = super::summary_client_config(&base);
         assert_eq!(summary.max_retries, 0);
         assert_eq!(summary.client_provider, base.client_provider);
@@ -2759,6 +3850,7 @@ mod tests {
         assert_eq!(summary.api_key, base.api_key);
         assert_eq!(summary.timeout, base.timeout);
         assert_eq!(summary.client_id, base.client_id);
+        assert_eq!(summary.extra_fields, base.extra_fields);
         // The main client is untouched (derivation must not mutate the source).
         assert_eq!(base.max_retries, 10);
     }
@@ -2856,7 +3948,10 @@ mod tests {
         let timeout = build_error_with_params(
             StatusCode::ModelCallFailed,
             "LLM transport failed",
-            std::collections::HashMap::from([("transport_kind".into(), serde_json::json!("timeout"))]),
+            std::collections::HashMap::from([(
+                "transport_kind".into(),
+                serde_json::json!("timeout"),
+            )]),
         );
         assert_eq!(
             super::durable_model_error_message(&timeout),
@@ -2870,20 +3965,16 @@ mod tests {
         );
     }
     use super::*;
-    use crate::models::client::BaseModelClient;
-    use crate::models::model_request_config::ModelClientConfig;
     use crate::agent_base::prompt_builder::PromptSection;
     use crate::agent_base::rail::SteeringQueue;
+    use crate::models::client::BaseModelClient;
+    use crate::models::model_request_config::{ModelClientConfig, ModelTransportOptions};
     use crate::tools::tool_card::ToolCard;
     use std::sync::{Arc, Mutex};
 
     /// Build a config with the given system-role prompt content, prompt mode,
     /// and optional `sys_operation_id`.
-    fn config_with(
-        system_content: &str,
-        prompt_mode: &str,
-        sysop: Option<&str>,
-    ) -> ReActConfig {
+    fn config_with(system_content: &str, prompt_mode: &str, sysop: Option<&str>) -> ReActConfig {
         let mut cfg = ReActConfig::default();
         if !system_content.is_empty() {
             cfg.prompt_template = vec![serde_json::json!({
@@ -2910,6 +4001,51 @@ mod tests {
         assert!(agent.peek_llm().is_none());
     }
 
+    #[cfg(feature = "models-openai")]
+    #[test]
+    fn configure_invalidates_only_the_affected_model() {
+        let mut config = ReActConfig::default();
+        config.configure_model_client("OpenAI", "key", "http://localhost", "test", true);
+        let mut agent = ReActAgent::with_config(AgentCard::new("a1", "A", ""), config.clone());
+        agent.ensure_llm().unwrap();
+        config.model_config_obj.as_mut().unwrap().max_tokens = Some(11);
+        agent.configure(config.clone());
+        // 旧配置入口继续复用已创建的模型。
+        assert_ne!(
+            agent.peek_llm().unwrap().request_config().max_tokens,
+            Some(11)
+        );
+        agent.configure_execution(Some(ReActExecutionOptions::default()));
+        config.max_iterations += 1;
+        agent.configure(config.clone());
+        assert!(agent.peek_llm().is_some());
+
+        let client = config.model_client_config.as_mut().unwrap();
+        let mut options = client.take_transport_options().unwrap_or_default();
+        options.stream_idle_timeout = Some(2.0);
+        *client = client.clone().with_transport_options(options);
+        agent.configure(config.clone());
+        assert!(agent.peek_llm().is_none());
+        agent.ensure_llm().unwrap();
+        config.model_config_obj.as_mut().unwrap().max_tokens = Some(17);
+        agent.configure(config.clone());
+        assert!(agent.peek_llm().is_none());
+        agent.ensure_llm().unwrap();
+        assert_eq!(
+            agent.peek_llm().unwrap().request_config().max_tokens,
+            Some(17)
+        );
+
+        agent.set_llm(Some(stub_model("manual")));
+        config.model_client_config.as_mut().unwrap().verify_ssl = false;
+        config.model_config_obj.as_mut().unwrap().max_tokens = Some(9);
+        agent.configure(config.clone());
+        assert_eq!(agent.peek_llm().unwrap().model_name(), "");
+        config.api_key = "rotated".into();
+        agent.configure(config);
+        assert!(agent.peek_llm().is_none());
+    }
+
     #[cfg(feature = "skills")]
     #[test]
     fn lazy_init_skill_noop_without_sysop() {
@@ -2932,6 +4068,33 @@ mod tests {
         let mut agent = ReActAgent::new(AgentCard::new("a1", "A", ""));
         agent.configure(config_with("hello-system", "full", None));
         assert!(agent.prompt_builder().build().contains("hello-system"));
+    }
+
+    #[test]
+    fn turn_prompt_prefers_explicit_conversation_id_and_never_uses_storage_fallback() {
+        let config = config_with("id={{conversation_id}}", "full", None);
+        let mut agent = ReActAgent::with_config(AgentCard::new("a1", "A", ""), config.clone());
+        assert!(agent.prompt_builder().build().is_empty());
+        agent.configure(config);
+        let session = create_agent_session(Some("private"), Some("a1"));
+        let mut ctx = AgentCallbackContext::new();
+        ctx.invocation.query_payload = Some(serde_json::json!({"conversation_id": "payload"}));
+        ctx.invocation.conversation_id = Some("explicit".into());
+        let id = ReActAgent::bind_conversation_id(&mut ctx.invocation, &session);
+        assert_eq!(id.as_deref(), Some("explicit"));
+        assert_eq!(
+            agent.system_prompt_for_turn(&ctx, id.as_deref()),
+            "id=explicit"
+        );
+
+        let mut ctx = AgentCallbackContext::new();
+        let id = ReActAgent::bind_conversation_id(&mut ctx.invocation, &session);
+        assert_eq!(id, None);
+        assert_eq!(ctx.invocation.conversation_id.as_deref(), Some("private"));
+        assert_eq!(
+            agent.system_prompt_for_turn(&ctx, None),
+            "id={{conversation_id}}"
+        );
     }
 
     #[test]
@@ -3333,15 +4496,30 @@ mod tests {
         let mut ctx = AgentCallbackContext::new();
         ctx.inputs = serde_json::json!({
             "tool_msg": {
-                "tool_call_id": "call-1",
+                "tool_call_id": "changed",
                 "content": "友好文案",
                 "metadata": cms_ref_metadata(),
             }
         });
         let original = ToolMessage::new("call-1", "raw");
         let resolved = tool_msg_after_rails(&ctx, Some(&original), "call-1").expect("resolved");
+        assert_eq!(resolved.tool_call_id, "call-1");
         assert_eq!(resolved.content, serde_json::json!("友好文案"));
         assert_eq!(resolved.metadata, Some(cms_ref_metadata()));
+    }
+
+    #[tokio::test]
+    async fn invalid_exception_message_never_restores_original_error() {
+        let agent = ReActAgent::new(AgentCard::new("a1", "A", ""));
+        let mut ctx = AgentCallbackContext::new();
+        let original = ToolMessage::new("call-1", "private");
+        ctx.inputs = serde_json::json!({"tool_msg": null});
+        let error = agent
+            .finish_tool_error(&mut ctx, Some(&original), "call-1")
+            .await
+            .unwrap_err();
+        assert!(error.message().contains("tool_msg"));
+        assert!(!error.message().contains("private"));
     }
 
     #[test]
@@ -3679,21 +4857,17 @@ mod tests {
             ..SupplyingFirer::with_before_model(serde_json::Value::Null)
         };
         let mut ctx = AgentCallbackContext::new();
-        let outcome = ReActAgent::railed_model_call(
-            &mut ctx,
-            &model,
-            Some(&firer),
-            "stub",
-            &[],
-            None,
-            None,
-        )
-        .await
-        .expect("a supplied fallback turns the failure into a success");
+        let outcome =
+            ReActAgent::railed_model_call(&mut ctx, &model, Some(&firer), "stub", &[], None, None)
+                .await
+                .expect("a supplied fallback turns the failure into a success");
 
         assert_eq!(outcome.unwrap().content_str(), "fallback answer");
         assert_eq!(*calls.lock().unwrap(), 1, "no retry after a fallback reply");
-        assert_eq!(ctx.exception, None, "the error must not leak to AfterInvoke");
+        assert_eq!(
+            ctx.exception, None,
+            "the error must not leak to AfterInvoke"
+        );
         assert_eq!(
             ctx.extra.get("model.exception.handled"),
             Some(&serde_json::json!(true))
@@ -3733,17 +4907,10 @@ mod tests {
             ..SupplyingFirer::with_before_model(serde_json::Value::Null)
         };
         let mut ctx = AgentCallbackContext::new();
-        let outcome = ReActAgent::railed_model_call(
-            &mut ctx,
-            &model,
-            Some(&firer),
-            "stub",
-            &[],
-            None,
-            None,
-        )
-        .await
-        .unwrap();
+        let outcome =
+            ReActAgent::railed_model_call(&mut ctx, &model, Some(&firer), "stub", &[], None, None)
+                .await
+                .unwrap();
 
         assert_eq!(outcome.unwrap().content_str(), "fallback");
         assert_eq!(*calls.lock().unwrap(), 1, "the retry must not run");
@@ -3871,17 +5038,10 @@ mod tests {
         }));
         let events = firer.events.clone();
         let mut ctx = AgentCallbackContext::new();
-        let outcome = ReActAgent::railed_model_call(
-            &mut ctx,
-            &model,
-            Some(&firer),
-            "stub",
-            &[],
-            None,
-            None,
-        )
-        .await
-        .unwrap();
+        let outcome =
+            ReActAgent::railed_model_call(&mut ctx, &model, Some(&firer), "stub", &[], None, None)
+                .await
+                .unwrap();
 
         assert_eq!(outcome.unwrap().content_str(), "from rail");
         assert_eq!(*calls.lock().unwrap(), 0, "the LLM must not be called");
@@ -3918,25 +5078,20 @@ mod tests {
             "tool_calls": [{"name": "search", "arguments": "{\"q\":\"x\"}"}],
         }));
         let mut ctx = AgentCallbackContext::new();
-        let outcome = ReActAgent::railed_model_call(
-            &mut ctx,
-            &model,
-            Some(&firer),
-            "stub",
-            &[],
-            None,
-            None,
-        )
-        .await
-        .unwrap()
-        .expect("a supplied reply is a normal round, not a skipped invoke");
+        let outcome =
+            ReActAgent::railed_model_call(&mut ctx, &model, Some(&firer), "stub", &[], None, None)
+                .await
+                .unwrap()
+                .expect("a supplied reply is a normal round, not a skipped invoke");
 
         assert_eq!(*calls.lock().unwrap(), 0);
         assert!(outcome.has_tool_calls());
         let call = &outcome.tool_calls.unwrap()[0];
         assert_eq!(call.name, "search");
         assert!(
-            call.id.as_deref().is_some_and(|id| id.starts_with("rail_call_")),
+            call.id
+                .as_deref()
+                .is_some_and(|id| id.starts_with("rail_call_")),
             "empty tool_call id must be filled in for pairing"
         );
     }
@@ -3966,17 +5121,10 @@ mod tests {
             }))
         };
         let mut ctx = AgentCallbackContext::new();
-        let outcome = ReActAgent::railed_model_call(
-            &mut ctx,
-            &model,
-            Some(&firer),
-            "stub",
-            &[],
-            None,
-            None,
-        )
-        .await
-        .unwrap();
+        let outcome =
+            ReActAgent::railed_model_call(&mut ctx, &model, Some(&firer), "stub", &[], None, None)
+                .await
+                .unwrap();
 
         assert_eq!(outcome.unwrap().content_str(), "rewritten");
         assert_eq!(*calls.lock().unwrap(), 0);
@@ -4061,7 +5209,7 @@ mod tests {
         }
     }
 
-    /// In-memory `SteeringQueue` for `inject_pending_steering` tests.
+    /// 用于验证本轮指令注入的内存队列。
     struct MemQueue {
         items: Arc<Mutex<Vec<String>>>,
     }
@@ -4081,8 +5229,9 @@ mod tests {
         };
         let mut ctx = AgentCallbackContext::new();
         ctx.bind_steering_queue(Some(&queue));
-        let mut context = ModelContext::new("sess-steer", 100);
-        ReActAgent::inject_pending_steering(&ctx, &mut context).await;
+        let mut turn = TurnContext::Local(Box::new(ModelContext::new("sess-steer", 100)));
+        ReActAgent::inject_turn_steering(&ctx, &mut turn).await;
+        let context = turn.into_snapshot(|_| {}).await;
         // Queue drained.
         assert!(queue.items.lock().unwrap().is_empty());
         // A [STEERING] user message was appended.
@@ -4100,10 +5249,10 @@ mod tests {
     async fn inject_pending_steering_noop_without_queue() {
         // No steering queue bound -> no-op (no message added).
         let ctx = AgentCallbackContext::new();
-        let mut context = ModelContext::new("sess-none", 100);
-        let before = context.get_messages().len();
-        ReActAgent::inject_pending_steering(&ctx, &mut context).await;
-        assert_eq!(context.get_messages().len(), before);
+        let shared = tokio::sync::Mutex::new(ModelContext::new("sess-none", 100));
+        let mut turn = TurnContext::Shared(&shared);
+        ReActAgent::inject_turn_steering(&ctx, &mut turn).await;
+        assert!(shared.into_inner().get_messages().is_empty());
     }
 
     /// Rail that records the invoke lifecycle events (BeforeInvoke/AfterInvoke).
@@ -4545,7 +5694,11 @@ mod coding_execution_tests {
     async fn run_skip_tool_scenario(
         streaming: bool,
         injected: serde_json::Value,
-    ) -> (serde_json::Value, usize, Arc<Mutex<Vec<AgentCallbackEvent>>>) {
+    ) -> (
+        serde_json::Value,
+        usize,
+        Arc<Mutex<Vec<AgentCallbackEvent>>>,
+    ) {
         let mut agent = ReActAgent::new(AgentCard::new("a", "a", ""));
         let writes = Arc::new(Mutex::new(vec![]));
         agent.ability_manager.add_tool(Arc::new(RecordingTool {
@@ -4627,8 +5780,7 @@ mod coding_execution_tests {
     #[tokio::test]
     async fn before_tool_empty_object_is_a_valid_skip() {
         for streaming in [false, true] {
-            let (_, tool_runs, _) =
-                run_skip_tool_scenario(streaming, serde_json::json!({})).await;
+            let (_, tool_runs, _) = run_skip_tool_scenario(streaming, serde_json::json!({})).await;
             assert_eq!(tool_runs, 0, "explicit {{}} means skip with empty result");
         }
     }

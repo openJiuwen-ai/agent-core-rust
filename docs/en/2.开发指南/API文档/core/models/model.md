@@ -9,13 +9,49 @@ Facade: `crates/core/src/models.rs`. The former `foundation::llm` surface was me
 | Messages | `BaseMessage`, `UserMessage`, `AssistantMessage`, `ToolMessage`, `AssistantMessageChunk` |
 | Tool calls | `ToolCall` |
 | Models | `Model`, `ModelConfig`, `BaseModelInfo` |
-| Request configuration | `ModelClientConfig`, `ModelRequestConfig`, `ProviderType` |
+| Request configuration | `ModelClientConfig`, `ModelTransportOptions`, `ModelRequestConfig`, `ProviderType` |
 | Provider SPI | `BaseModelClient`, `ModelClientFactory`, `get_factory`, `register_factory` |
 | Parsers | `BaseOutputParser`, `JsonOutputParser` |
 | Prompt | `PromptTemplate` |
 | Scope | `model_call_id_context` set/get/clear functions |
 
 Provider implementations are feature-gated: `OpenAIModelClient` requires `models-openai`; custom callback models require `models-custom`; inference-affinity models require `models-inference-affinity`; DashScope multimodal support requires `models-dashscope`.
+
+## ModelClientConfig and ModelTransportOptions
+
+Existing `ModelClientConfig` literals and JSON remain valid. Each client gets a private HTTP pool and no additional stream deadlines by default. Start with `ModelTransportOptions::default()`, set the desired fields and use `with_transport_options` to write the full policy.
+
+```rust
+use openjiuwen_core::models::{ModelClientConfig, ModelTransportOptions};
+
+let mut options = ModelTransportOptions::default();
+options.use_shared_llm_http_client = true;
+options.stream_first_chunk_timeout = Some(300.0);
+options.stream_idle_timeout = Some(180.0);
+let mut client = ModelClientConfig::new("OpenAI", "key", "https://example.invalid/v1")
+    .with_transport_options(options);
+
+let mut updated = client.take_transport_options().unwrap_or_default();
+updated.stream_idle_timeout = None;
+client = client.with_transport_options(updated);
+assert!(client.clone().take_transport_options().unwrap().use_shared_llm_http_client);
+```
+
+- On success, `take_transport_options()` removes the entire policy object, including any unknown fields. An absent or invalid policy returns `None` and leaves the configuration unchanged. For read-only access, extract from a clone.
+- Pool sharing applies within one process. A custom `ssl_cert` always selects a private pool. Recreate the client after certificate rotation.
+- OpenAI, InferenceAffinity and Custom streams accept finite positive limits in seconds for the wait until the first output and between outputs. Set either limit to `None` to disable it. Text, reasoning, tool names and argument fragments count as output. Roles, heartbeats and usage frames do not reset the timer. Time spent processing a chunk by the consumer is excluded. The first HTTP deadline includes connection setup, retries and response headers. The total HTTP timeout still applies. Cancellation of custom models depends on handler support.
+
+### Reserved client configuration keys
+
+`ModelClientConfig.extra_fields` flattens into the top level of the client JSON. Dots are part of each literal key. **Check existing configurations before upgrading** and move conflicting application keys into your own namespace. Valid settings loaded from JSON take effect even if the application never calls `with_transport_options`.
+
+| Reserved key | Rust default | How to enable and what changes |
+| --- | --- | --- |
+| `openjiuwen.transport` | Private connection pool and no extra stream deadlines | Call `with_transport_options` or supply a valid policy object. Its fields control pool sharing, the first output deadline and the idle deadline independently |
+| `openjiuwen.http.preserve_timeout_fraction` | Whole seconds for the total HTTP timeout | Boolean `true` preserves fractional seconds for valid durations |
+| `openjiuwen.inference_affinity.omit_null_sampling` | InferenceAffinity preserves explicit null sampling parameters | Boolean `true` omits `temperature` and `top_p` when their value is `null`. Numeric zero is preserved |
+
+Native Rust treats standalone top-level fields such as `stream_first_chunk_timeout` as provider extensions. The [Python binding](../../py/model/configs.md) converts those fields to transport options and sets the two boolean flags independently when needed. The string `"true"` leaves both flags disabled.
 
 ## struct Model
 

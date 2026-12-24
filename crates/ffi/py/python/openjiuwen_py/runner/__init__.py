@@ -5,22 +5,26 @@ import json
 
 from .._rust import (
     CallbackFramework,
-    LocalFunction,
     PromptTemplate,
     ReActAgent,
     ResourceMgr,
     Runner,
-    Tool,
-    ToolCard,
     create_remote_client,
     register_remote_client,
     remote_client_invoke,
     remote_client_start,
     remote_client_stop,
 )
+from .._rust import LocalFunction as LegacyLocalFunction
+from .._rust import Tool as LegacyTool
+from .._rust import ToolCard as LegacyToolCard
+from ..tool import LocalFunction, Tool, ToolCard
 
 __all__ = [
     "CallbackFramework",
+    "LegacyLocalFunction",
+    "LegacyTool",
+    "LegacyToolCard",
     "LocalFunction",
     "PromptTemplate",
     "ReActAgent",
