@@ -150,7 +150,8 @@ impl OpenAIModelClient {
         ModelHttpRequest::from_request(
             request,
             !self.model_client_config.verify_ssl,
-            Self::resolve_timeout(self.model_client_config.timeout),
+            super::super::client::precise_http_timeout(&self.model_client_config)
+                .unwrap_or_else(|| Self::resolve_timeout(self.model_client_config.timeout)),
         )
         .map_err(|e| build_error(StatusCode::ModelCallFailed, e))
     }
@@ -223,6 +224,18 @@ mod tests {
         assert!(OpenAIModelClient::ensure_success(299).is_ok());
         assert!(OpenAIModelClient::ensure_success(300).is_err());
     }
+    #[test]
+    fn explicit_fractional_timeout_reaches_the_engine_request() {
+        let mut cfg = ModelClientConfig::new("OpenAI", "key", "https://example.org/v1");
+        cfg.timeout = 0.25;
+        cfg.extra_fields =
+            Some(serde_json::json!({"openjiuwen.http.preserve_timeout_fraction":true}));
+        let client = OpenAIModelClient::new(ModelRequestConfig::new("m"), cfg).unwrap();
+        let request = client.build_request(&serde_json::json!({}));
+        let request = client.build_engine_request(request).unwrap();
+        assert_eq!(request.timeout, Some(Duration::from_millis(250)));
+    }
+
     #[test]
     fn custom_headers_replace_defaults_without_duplicate_credentials() {
         let mut cfg = ModelClientConfig::new("OpenAI", "default", "https://example.org/v1");

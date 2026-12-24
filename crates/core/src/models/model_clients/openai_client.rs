@@ -16,14 +16,14 @@ use futures::Stream;
 use std::pin::Pin;
 use std::time::Duration;
 
+use super::chat_completion_stream::chat_completion_stream;
+use super::chat_completions_streaming_support::ChatCompletionsStreamingSupport;
 use crate::common::exception::{
     build_error, build_error_with_cause, build_error_with_params, BaseError, StatusCode,
 };
 use crate::models::http::{
     model_http_engine::ModelHttpEngine, model_http_engines, model_http_transport_support,
 };
-use super::chat_completion_stream::chat_completion_stream;
-use super::chat_completions_streaming_support::ChatCompletionsStreamingSupport;
 use std::sync::Arc;
 
 mod engine_backed_open_ai_compatible_model_client;
@@ -34,7 +34,7 @@ use crate::models::tool_call::ToolCall;
 use crate::tools::tool_info::ToolInfo;
 
 use super::client::{
-    merge_request_config, BaseModelClient, ModelClientFactory,
+    merge_request_config, with_stream_timeouts, BaseModelClient, ModelClientFactory,
 };
 
 /// OpenAI-compatible API client.
@@ -378,14 +378,10 @@ fn parse_retry_after_header(headers: &reqwest::header::HeaderMap) -> Option<u64>
     if let Ok(secs) = raw.parse::<u64>() {
         return Some(secs);
     }
-    chrono::DateTime::parse_from_rfc2822(raw)
-        .ok()
-        .map(|at| {
-            let now = chrono::Utc::now();
-            at.timestamp()
-                .saturating_sub(now.timestamp())
-                .max(0) as u64
-        })
+    chrono::DateTime::parse_from_rfc2822(raw).ok().map(|at| {
+        let now = chrono::Utc::now();
+        at.timestamp().saturating_sub(now.timestamp()).max(0) as u64
+    })
 }
 
 fn with_retry_after_param(error: BaseError, secs: u64) -> BaseError {
@@ -435,8 +431,7 @@ async fn request_with_retry<T>(
     runtime_diagnostics: bool,
     streaming: bool,
     operation: &'static str,
-    finish: impl Fn(reqwest::Response)
-        -> futures::future::BoxFuture<'static, Result<T, BaseError>>,
+    finish: impl Fn(reqwest::Response) -> futures::future::BoxFuture<'static, Result<T, BaseError>>,
 ) -> Result<T, BaseError> {
     let mut attempt: u32 = 0;
     let mut rate_limit_fallbacks: u32 = 0;
@@ -458,13 +453,27 @@ async fn request_with_retry<T>(
             )
         })?;
         http_sequence += 1;
-        let mut observation = crate::models::http_observation::Attempt::begin(http_sequence, streaming, body)?;
+        let mut observation =
+            crate::models::http_observation::Attempt::begin(http_sequence, streaming, body)?;
         match request.send().await {
             Ok(response) if response.status().is_success() => {
                 let status = Some(response.status().as_u16());
                 let error = match finish(response).await {
-                    Ok(value) => { observation.end(if streaming { "headers_received" } else { "completed" }, status)?; return Ok(value); },
-                    Err(error) => { observation.end("response_invalid", status)?; error },
+                    Ok(value) => {
+                        observation.end(
+                            if streaming {
+                                "headers_received"
+                            } else {
+                                "completed"
+                            },
+                            status,
+                        )?;
+                        return Ok(value);
+                    }
+                    Err(error) => {
+                        observation.end("response_invalid", status)?;
+                        error
+                    }
                 };
                 if error_is_retriable(&error) && attempt < max_retries {
                     attempt += 1;
@@ -496,8 +505,8 @@ async fn request_with_retry<T>(
                     }
                     if attempt < max_retries {
                         attempt += 1;
-                        let wait_ms = transport_backoff_ms(attempt)
-                            .max(secs.saturating_add(1) * 1000);
+                        let wait_ms =
+                            transport_backoff_ms(attempt).max(secs.saturating_add(1) * 1000);
                         tokio::time::sleep(Duration::from_millis(wait_ms)).await;
                         continue;
                     }
@@ -618,6 +627,7 @@ async fn provider_response_error(mut response: reqwest::Response) -> BaseError {
     let body = serde_json::from_slice(&bytes).unwrap_or(serde_json::Value::Null);
     classify_provider_http_error(status, &body)
 }
+
 /// T0020／A′-1：传输层失败**默认可重试**。
 ///
 /// 旧实现把可重试面收窄成 `is_timeout() || is_connect() || is_body()`，三者
@@ -653,7 +663,9 @@ fn format_error_chain(error: &dyn std::error::Error) -> String {
 
 /// [`provider_transport_error`] 的参数面，抽成纯函数以便单测（`reqwest::Error`
 /// 没法直接构造）。
-fn transport_error_params(is_builder: bool) -> std::collections::HashMap<String, serde_json::Value> {
+fn transport_error_params(
+    is_builder: bool,
+) -> std::collections::HashMap<String, serde_json::Value> {
     std::collections::HashMap::from([
         ("retriable".into(), serde_json::json!(!is_builder)),
         ("transport".into(), serde_json::json!(true)),
@@ -783,7 +795,8 @@ impl BaseModelClient for OpenAIModelClient {
         let resolved_model =
             ChatCompletionsStreamingSupport::resolve_model_name(&self.model_config, model);
         if let Some(engine) = &self.engine {
-            return self.stream_engine(engine.as_ref(), request, resolved_model);
+            let stream = self.stream_engine(engine.as_ref(), request, resolved_model);
+            return with_stream_timeouts(stream, &self.model_client_config);
         }
         let runtime_diagnostics = self.runtime_diagnostics;
         let max_retries = effective_max_retries(self.model_client_config.max_retries);
@@ -806,9 +819,10 @@ impl BaseModelClient for OpenAIModelClient {
             )
             .await
         };
-        chat_completion_stream(open, resolved_model, move |e| {
+        let stream = chat_completion_stream(open, resolved_model, move |e| {
             transport_error(e, runtime_diagnostics, "stream read error")
-        })
+        });
+        with_stream_timeouts(stream, &self.model_client_config)
     }
 }
 
@@ -1120,7 +1134,10 @@ mod coding_provider_errors {
             !transport_retry_allowed(2, 10, 2),
             "第 3 次重试必须被独立预算挡住，即使 max_retries 还有余额"
         );
-        assert!(!transport_retry_allowed(0, 0, 0), "全局预算更小时以全局为准");
+        assert!(
+            !transport_retry_allowed(0, 0, 0),
+            "全局预算更小时以全局为准"
+        );
     }
 
     #[test]
@@ -1224,7 +1241,10 @@ mod coding_provider_errors {
     #[test]
     fn retry_after_header_parses_seconds_and_http_date() {
         let mut headers = reqwest::header::HeaderMap::new();
-        headers.insert("Retry-After", reqwest::header::HeaderValue::from_static("37"));
+        headers.insert(
+            "Retry-After",
+            reqwest::header::HeaderValue::from_static("37"),
+        );
         assert_eq!(parse_retry_after_header(&headers), Some(37));
 
         let mut headers = reqwest::header::HeaderMap::new();
@@ -1241,7 +1261,10 @@ mod coding_provider_errors {
             reqwest::header::HeaderValue::from_static("not-a-date"),
         );
         assert_eq!(parse_retry_after_header(&headers), None);
-        assert_eq!(parse_retry_after_header(&reqwest::header::HeaderMap::new()), None);
+        assert_eq!(
+            parse_retry_after_header(&reqwest::header::HeaderMap::new()),
+            None
+        );
     }
 
     /// C6-B (W5 v2-R1-05): headerless 429 fallback walks 30/60/120s (held) with

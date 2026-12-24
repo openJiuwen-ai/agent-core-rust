@@ -10,13 +10,11 @@ use crate::context::context_utils::{
     resolve_context_max,
 };
 use crate::context::processor::base::{ContextProcessor, ProcessorContext};
-use crate::context::schema::{
-    ContextStats, ContextWindow, OffloadCapableContext, StatefulContext,
-};
+use crate::context::schema::{ContextStats, ContextWindow, OffloadCapableContext, StatefulContext};
 use crate::context::token::TokenCounter;
 use crate::models::message::BaseMessage;
-use crate::tools::tool_info::ToolInfo;
 use crate::sys_operation::runtime::SysOperationRuntime;
+use crate::tools::tool_info::ToolInfo;
 
 /// Model context — holds conversation history and manages context window.
 ///
@@ -32,6 +30,19 @@ use crate::sys_operation::runtime::SysOperationRuntime;
 /// `tokio::sync::MutexGuard` is `Send`, keeping the surrounding future `Send`
 /// (the ReAct loop is `tokio::spawn`ed from the JNI layer).
 pub(crate) type SharedProcessor = Arc<tokio::sync::Mutex<Box<dyn ContextProcessor + Send>>>;
+
+/// 记录单次 `BeforeModelCall` 窗口内对 `ModelContext` 的变更。
+#[derive(Debug, Clone, Default)]
+pub(crate) struct ModelContextMutationLog {
+    /// 窗口内是否发生过任何消息变更。
+    pub(crate) mutated: bool,
+    /// 窗口内是否发生过清空、整表替换或删除（需要以完整上下文重建）。
+    pub(crate) cleared_or_replaced: bool,
+    /// 窗口内通过 `add_message`/`add_messages` 实际追加的消息批次。
+    pub(crate) appended: Vec<BaseMessage>,
+    /// 仅记录窗口裁掉的原有消息，被裁掉的新增消息直接从 appended 移除。
+    pub(crate) trimmed: Vec<BaseMessage>,
+}
 
 /// Model context - holds conversation history and manages context window.
 ///
@@ -73,6 +84,10 @@ pub struct ModelContext {
     /// `ToolResultBudgetProcessor`) reach this via `as_offload_capable()`; a
     /// future reload tool reads it back via [`ModelContext::get_offloaded_messages`].
     offload_buffer: HashMap<String, Vec<BaseMessage>>,
+    /// 当处于 `BeforeModelCall` 窗口内时启用的变更追踪器。
+    mutation_log: Option<ModelContextMutationLog>,
+    /// 当前调用开始前仍保留的消息数。只在本次调用内有效，不写入检查点。
+    turn_start: usize,
 }
 
 impl ModelContext {
@@ -104,6 +119,8 @@ impl ModelContext {
             token_counter,
             sys_operation: None,
             offload_buffer: HashMap::new(),
+            mutation_log: None,
+            turn_start: 0,
         }
     }
 
@@ -117,21 +134,19 @@ impl ModelContext {
         self.sys_operation = Some(sys_op);
     }
 
+    /// 经处理器追加一条消息，按配置裁剪窗口。
     pub async fn add_message(&mut self, message: BaseMessage) {
-        // Route the incoming batch through the processor pipeline before
-        // appending. A processor's `trigger_add_messages` decides whether it
-        // intervenes; if so, `on_add_messages` may transform/replace the
-        // batch (mirrors Java `ModelContext.addMessage` -> processor chain).
-        // Pass-through processors (trigger=false) leave the batch untouched.
-        let mut batch = vec![message];
-        batch = self.run_add_messages_processors(batch).await;
-        self.message_buffer.add_back(&batch);
-        // Truncate if exceeds limit
-        let cap = self.config.max_context_message_num as usize;
-        if self.message_buffer.len() > cap {
-            let excess = self.message_buffer.len() - cap;
-            self.message_buffer.drain_front(excess);
-        }
+        self.add_messages(vec![message]).await;
+    }
+
+    /// 记录调用开始时的历史边界，后续追加同内容消息不会移动它。
+    pub(crate) fn begin_turn(&mut self) {
+        self.turn_start = self.message_buffer.len();
+    }
+
+    /// 取得随窗口裁剪和消息替换调整后的本轮起点。
+    pub(crate) fn turn_start(&self) -> usize {
+        self.turn_start
     }
 
     /// Run the `on_add_messages` processor pipeline over `batch`.
@@ -186,7 +201,20 @@ impl ModelContext {
     /// — `add_message` would truncate a long history to `max_messages`, which
     /// is wrong for restore. This replaces wholesale (buffer history reset).
     pub fn set_messages(&mut self, messages: Vec<BaseMessage>) {
+        // 整表替换后只有原样保留的历史前缀仍可视作已提交。
+        self.turn_start = self
+            .get_messages()
+            .iter()
+            .take(self.turn_start)
+            .zip(&messages)
+            .take_while(|(old, new)| old == new)
+            .count();
         self.message_buffer.replace_all(messages);
+        if let Some(log) = self.mutation_log.as_mut() {
+            log.mutated = true;
+            log.cleared_or_replaced = true;
+            log.appended.clear();
+        }
     }
 
     pub fn set_tools(&mut self, tools: Vec<ToolInfo>) {
@@ -199,6 +227,22 @@ impl ModelContext {
 
     pub fn clear_messages(&mut self) {
         self.message_buffer.clear();
+        self.turn_start = 0;
+        if let Some(log) = self.mutation_log.as_mut() {
+            log.mutated = true;
+            log.cleared_or_replaced = true;
+            log.appended.clear();
+        }
+    }
+
+    /// 开启 `BeforeModelCall` 窗口变更追踪。
+    pub(crate) fn begin_mutation_tracking(&mut self) {
+        self.mutation_log = Some(ModelContextMutationLog::default());
+    }
+
+    /// 结束并取出 `BeforeModelCall` 窗口内的变更记录。
+    pub(crate) fn take_mutation_tracking(&mut self) -> ModelContextMutationLog {
+        self.mutation_log.take().unwrap_or_default()
     }
 
     /// Attach context processors (mirrors Java `createContext(..., specs)`
@@ -247,7 +291,16 @@ impl ModelContext {
     /// Remove and return the oldest `size` messages (mirrors Java
     /// `ModelContext.popMessages(int size, boolean withHistory)`).
     pub fn pop_messages(&mut self, size: usize, with_history: bool) -> Vec<BaseMessage> {
-        self.message_buffer.pop_back(Some(size), with_history)
+        let popped = self.message_buffer.pop_back(Some(size), with_history);
+        if !popped.is_empty() {
+            self.turn_start = self.turn_start.min(self.message_buffer.len());
+            if let Some(log) = self.mutation_log.as_mut() {
+                log.mutated = true;
+                log.cleared_or_replaced = true;
+                log.appended.clear();
+            }
+        }
+        popped
     }
 
     /// Read back messages offloaded under `handle` (cloned). Mirrors the
@@ -279,9 +332,21 @@ impl ModelContext {
         batch = self.run_add_messages_processors(batch).await;
         let cap = self.config.max_context_message_num as usize;
         self.message_buffer.add_back(&batch);
-        if self.message_buffer.len() > cap {
-            let excess = self.message_buffer.len() - cap;
+        let excess = self.message_buffer.len().saturating_sub(cap);
+        if let Some(log) = self.mutation_log.as_mut() {
+            log.mutated = true;
+            if !log.cleared_or_replaced {
+                log.appended.extend_from_slice(&batch);
+                let original = self.message_buffer.len() - log.appended.len();
+                let trimmed = excess.min(original);
+                log.trimmed
+                    .extend_from_slice(&self.message_buffer.messages()[..trimmed]);
+                log.appended.drain(..excess - trimmed);
+            }
+        }
+        if excess > 0 {
             self.message_buffer.drain_front(excess);
+            self.turn_start = self.turn_start.saturating_sub(excess);
         }
         batch
     }
@@ -599,6 +664,8 @@ impl Clone for ModelContext {
             token_counter: self.token_counter.clone(),
             sys_operation: self.sys_operation.clone(),
             offload_buffer: self.offload_buffer.clone(),
+            mutation_log: None,
+            turn_start: 0,
         }
     }
 }
@@ -617,7 +684,7 @@ impl ProcessorContext for ModelContext {
     }
 
     fn set_messages(&mut self, messages: Vec<BaseMessage>) {
-        self.message_buffer.replace_all(messages);
+        ModelContext::set_messages(self, messages);
     }
 
     fn size(&self) -> usize {
@@ -876,6 +943,27 @@ mod tests {
         c.default_window_round_num = None;
         c.default_window_message_num = None;
         c
+    }
+
+    #[tokio::test]
+    async fn turn_start_tracks_window_trimming_and_replacement() {
+        let mut ctx = ModelContext::new("turn", 3);
+        ctx.set_messages(vec![
+            helper_msg("user", "same"),
+            helper_msg("assistant", "ok"),
+        ]);
+        ctx.begin_turn();
+        ctx.add_message(helper_msg("user", "same")).await;
+        assert_eq!(ctx.turn_start(), 2);
+        ctx.add_messages(vec![helper_msg("user", "same")]).await;
+        assert_eq!(ctx.turn_start(), 1);
+        ctx.set_messages(vec![
+            helper_msg("assistant", "ok"),
+            helper_msg("user", "changed"),
+        ]);
+        assert_eq!(ctx.turn_start(), 1);
+        ctx.set_messages(vec![helper_msg("user", "changed")]);
+        assert_eq!(ctx.turn_start(), 0);
     }
 
     #[tokio::test]
