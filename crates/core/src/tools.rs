@@ -62,3 +62,21 @@ pub use mcp::task::mcp_task_support_mode::McpTaskSupportMode;
 pub use mcp::task::mcp_task_tool_cards::{register_task_support, upgrade};
 #[cfg(feature = "tools-mcp")]
 pub use mcp::task::{McpTaskClient, McpTaskClientCapabilities, McpTaskState};
+
+#[cfg(feature = "tools-mcp")]
+pub use mcp::{
+    client::{
+        jdk_mcp_http_wire::JdkMcpHttpWire,
+        mcp_auth_headers_provider::McpAuthHeadersProvider,
+        mcp_client_transports::{
+            clear_mcp_transport, register_mcp_transport, McpTransportRegistration,
+        },
+        mcp_dynamic_auth_headers::McpDynamicAuthHeaders,
+        mcp_http_wire::{McpHttpResponse, McpHttpWire},
+        mcp_list_tools_meta::{with_list_tools_meta, McpListToolsMeta},
+        mcp_server_version_check::{probe_mcp_version, McpServerVersionCheck, ProbeSupplier},
+        sdk_mcp_client::SdkMcpClient,
+        wire_backed_mcp_client_transport::WireBackedMcpClientTransport,
+    },
+    mcp_client_registry::McpClientRegistry,
+};

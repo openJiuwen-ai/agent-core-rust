@@ -152,8 +152,7 @@ impl<'a> ReactLoopStages<'a> {
                     staging_ref,
                     iteration,
                     self.loop_.is_session_ua_atomicity_enabled(),
-                    // Loop body (mirrors java `this::invokeModelBody`).
-                    false,
+                    model_invoke::DeliveryMode::Direct,
                 )
                 .await?;
                 carry.ai_message = response;

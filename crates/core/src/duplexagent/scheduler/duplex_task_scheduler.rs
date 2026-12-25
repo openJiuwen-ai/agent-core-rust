@@ -116,6 +116,8 @@ pub struct DuplexTaskScheduler {
     session_ua_gate: Arc<RwLock<Option<Arc<SessionUaGate>>>>,
     /// Whether the live loop is running (mirrors Java `running`).
     running: Arc<AtomicBool>,
+    pub(in crate::duplexagent) session_bridge:
+        std::sync::OnceLock<Arc<crate::duplexagent::session_bridge::SessionBridge>>,
 }
 
 impl DuplexTaskScheduler {
@@ -180,6 +182,7 @@ impl DuplexTaskScheduler {
             running_tasks,
             session_ua_gate,
             running: Arc::new(AtomicBool::new(false)),
+            session_bridge: std::sync::OnceLock::new(),
         }
     }
 
@@ -745,6 +748,13 @@ impl DuplexTaskScheduler {
     /// running entry's executor, negotiate `canCancel`/`cancel`, abort the
     /// task handle, mark CANCELED, mark the UA turn skipped.
     pub async fn cancel_task(&self, task_id: &str) -> bool {
+        if self
+            .session_bridge
+            .get()
+            .is_some_and(|bridge| bridge.cancel(task_id, "task cancelled"))
+        {
+            return true;
+        }
         let tasks = self
             .task_manager
             .get_task(&TaskFilter::by_task_id(task_id))

@@ -1,12 +1,12 @@
 # cockipt_device (device) Java/JNI API summary
 
-[简体中文](../../../../zh/2.开发指南/API文档/jni/cokpit_device/cokpit_device_api.md)
+[简体中文](../../../../../zh/2.开发指南/API文档/jni/cokpit_device/cokpit_device_api.md)
 
-This page summarizes the public Java API for Android / JNI profile **`cockipt_device`**. Full method signatures: [OpenJiuwen Rust API (JNI) guide](<../../../../zh/2.开发指南/API文档/OpenJiuwen Rust API (JNI) 文档.md>) (Chinese). Feature trimming: [JNI guide](../../../architecture/rust编译特性与功能裁剪/en/JNI编译特性与功能裁剪.md), [Rust guide](../../../architecture/rust编译特性与功能裁剪/en/Rust编译特性与功能裁剪.md).
+This page summarizes the public Java API for Android / JNI profile **`cockipt_device`**. Full method signatures: [OpenJiuwen Rust API (JNI) guide](<../../../../../zh/2.开发指南/API文档/OpenJiuwen Rust API (JNI) 文档.md>) (Chinese). Feature trimming: [JNI guide](../../../../../architecture/rust编译特性与功能裁剪/en/JNI编译特性与功能裁剪.md), [Rust guide](../../../../../architecture/rust编译特性与功能裁剪/en/Rust编译特性与功能裁剪.md).
 
 ## 1. Profile
 
-JNI-only **non-linear** profile: L0 plus custom models, SQLite, long-term memory, host Embedding, local Multi-Agent and Duplex (MCP via `duplex_local`). **Not** an L1 subset: adds local multi-agent/Duplex vs L1, but excludes A2A, Redis/store-net, memory-external, DashScope/IA, REST, and Workflow execution. Folder `cokpit_device` maps to `core_profile=cockipt_device`.
+This JNI device profile adds custom models, SQLite, long-term memory, host embeddings, local multi-agent support and duplex voice to L0. It uses `duplex_core` for local duplex execution. MCP transport, A2A, Redis, external memory, DashScope, inference affinity, REST and Workflow execution are excluded. The `cokpit_device` folder corresponds to `core_profile=cockipt_device`.
 
 Build config:
 
@@ -16,9 +16,9 @@ core_profile=cockipt_device
 
 ### 1.1 Layout rules
 
-1. The **Module** column matches the Layer / module names in [JNI compilation features](../../../architecture/rust编译特性与功能裁剪/en/JNI编译特性与功能裁剪.md) §1.1 (`models`, `tools`, `runner`, `react_agent`, `duplex_agent`, `multi_agent`, `a2a_client`, …). Modules not enabled on this profile are omitted.
+1. The **Module** column matches the Layer / module names in [JNI compilation features](../../../../../architecture/rust编译特性与功能裁剪/en/JNI编译特性与功能裁剪.md) `1.1 (`models`, `tools`, `runner`, `react_agent`, `duplex_agent`, `multi_agent`, `a2a_client`, …). Modules not enabled on this profile are omitted.
 2. **`common (shared base)`** is not a Cargo-matrix row; it documents shared SysOperation / logging / error types present on every profile.
-3. **Table 1 (functional APIs)**: the Interface column uses method / entry symbols; Description is English prose. Full signatures: [JNI API guide](<../../../../zh/2.开发指南/API文档/OpenJiuwen Rust API (JNI) 文档.md>).
+3. **Table 1 (functional APIs)**: the Interface column uses method / entry symbols; Description is English prose. Full signatures: [JNI API guide](<../../../../../zh/2.开发指南/API文档/OpenJiuwen Rust API (JNI) 文档.md>).
 4. **Table 2 (data structures)**: type names only (schema / config / result / enum); Description is English prose.
 5. **Device profile is non-linear**: do not assume L0 ⊂ L1 ⊂ L2 for `cockipt_device`; follow this page and the matrix column.
 
@@ -33,7 +33,6 @@ core_profile=cockipt_device
 | runner | `Runner` | `release(sessionId)` | Release session checkpoint and stream resources |
 | runner | `ResourceMgr` | `addAgent` / `getAgent` / `removeAgent` | Register, look up, or remove Agent factories |
 | runner | `ResourceMgr` | `addTool` / `getTool` / `listTools` | Register and look up local Tools |
-| runner | `ResourceMgr` | `addMcpServer` / `getMcpTool` / `refreshMcpServer` | Register MCP servers and sync tools |
 | runner | `ResourceMgr` | `addSysOperation` / `getSysOperation` | Register and get SysOperation capabilities |
 | models | `Model` | `Model(config, requestConfig)` | Create the model facade |
 | models | `Model` | `invoke(...)` | Invoke the model synchronously |
@@ -42,7 +41,6 @@ core_profile=cockipt_device
 | models | `OpenAiCompatibleModelClient` | `invoke` / `stream` | Default OpenAI-compatible client from L0 |
 | tools | `Tool` | `invoke(...)` / `getToolInfo()` | Tool top-level contract (extension point) |
 | tools | `LocalFunction` | `invoke(...)` | Local function tool |
-| tools | `McpClient` / `McpClientFactory` | `create` / `listTools` / `callTool` | MCP tool access (device profile via duplex_local) |
 | store | `RedisStore` / `JniRedisStore` | `get` / `set` / `delete` | In-process KV wrapper on all profiles; not network Redis |
 | store | `JniCheckpointer` / `JniInMemoryCheckpointer` | `save` / `load` / `delete` | Session checkpoint surface; durable backends follow the profile |
 | session | `AgentSessionApi` | `create` / `get` / `update` / `setStreamMode` | Top-level session API |
@@ -61,9 +59,10 @@ core_profile=cockipt_device
 | react_agent | `AgentRail` | `onModelCall` / `onToolCall` | Model/tool call interception extension point |
 | duplex_agent | `DuplexReActAgent` | `invoke` / `stream` | Local Duplex surface; full remote A2A only on L2 |
 | duplex_agent | `DuplexAgentStream` | `subscribe` / `iterator` | Subscribe to duplex stream events |
-| duplex_agent | `DuplexDelegationSession` | `delegate` / `settle` | Local/remote delegation session |
+| duplex_agent | `DuplexDelegationSession` | `delegate` / `settle` | Local delegation session |
 | duplex_agent | `AbstractTaskMatcher` | `match(...)` | Matcher fast-path extension point |
 | duplex_agent | `DuplexAgentTurnRuntime` | `attach` / `startTurn` / `cancelTurn` / `status` / `listTurns` / `sweep` | Single-agent duplex turn runtime: supersede turns and merge late tool results |
+| duplex_agent | `DuplexVoiceRuntime` | `attach` / `setListener` / `start` / `pushAudio` / `onAsrSpeechStarted` / `onAsrFinal` / `onVoiceState` / `state` / `stop` / `close` | Send PCM16 and ASR results. Receive tool, reply, rejection and playback events per instance. |
 | multi_agent | `JniMultiAgent` / `JniAgentTeamRuntime` | `run` / `addAgent` | Local multi-agent on device profile and L2 |
 | common (shared base) | `SysOperation` | `executeCmd` / `readFile` / `writeFile` | SysOperation surface retained on all profiles |
 | common (shared base) | `Loggers` | `getLogger(...)` | Unified logging entry |
@@ -82,7 +81,6 @@ core_profile=cockipt_device
 | models | `ToolCall` / `ToolMessage` | Tool call description and tool result message |
 | models | `UsageMetadata` | Token usage metadata |
 | tools | `ToolCard` / `ToolInfo` | Tool card and metadata |
-| tools | `McpServerConfig` / `McpToolCard` | MCP server config and tool card |
 | session | `StreamMode` / `OutputSchema` | Stream mode and output schema |
 | context | `ContextEngine.ProcessorSpec` | Context processor spec |
 | react_agent | `AgentCard` | Agent capability card |
@@ -90,15 +88,20 @@ core_profile=cockipt_device
 | react_agent | `AgentCallbackContext` / `ModelCallInputs` / `ToolCallInputs` | Rail callback context and call inputs |
 | memory | LongTermMemory builder / scope config | Long-term memory build and scope config |
 | duplex_agent | `DuplexControllerConfig` / `ReactRuntimeConfig` | Duplex controller and ReAct runtime config |
+| duplex_agent | `DuplexVoiceRuntime.Config` / `DuplexVoiceRuntime.Listener` | Audio model configuration and asynchronous JSON event callback |
 | duplex_agent | `AgentStreamEvent` / `AgentStreamEventType` | Duplex stream event body and type |
 | duplex_agent | `MatchContext` / `MatchResult` | Matcher input and result |
 | duplex_agent | `PendingRemoteView` / completion payloads | Remote/background delegation views and payloads |
 | workflow | `WorkflowCard` / `WorkflowChunk` | Workflow card/chunk; device may keep schema without run APIs |
 | common (shared base) | `StatusCode` | Status code enum |
 
+### 3.1 Voice sessions
+
+Register the agent, call `DuplexVoiceRuntime.attach(agent, sessionId, config)` and install a listener before `start()`. Supply a full endpoint, model and system prompt in `Config`. `pushAudio` accepts mono PCM16 at 16 kHz by default. Submit each utterance with `onAsrFinal`. Use a distinct ID for each pending utterance. The successor waits up to `mergeWindowMs` milliseconds (4000 by default) and summarizes results together. JNI retains `mergeExtendMs` for compatibility and ignores its value. An ASR `reject` discards the new recording without stopping an existing reply. For overlapping utterances, model rejection preserves the prior answer. Accepted commands run tools only after the session commits their plan. `textFallbackOnAudioReject` enables a transcript retry only on audio rejection. `fcAnswerAfterTools` enables result summaries. Both options default to false. The host owns audio capture and playback. Handle `TOOL_CALL`, `TOOL_RESULT`, `REPLY`, `REJECT` and `ERROR` asynchronously. `stop()` cancels pending turns and clears audio. `close()` releases the listener and handle. See [Rust voice APIs](../../core/duplexagent/duplexagent.md).
+
 ## 4. Related links
 
-- [OpenJiuwen Rust API (JNI) guide](<../../../../zh/2.开发指南/API文档/OpenJiuwen Rust API (JNI) 文档.md>)
-- [JNI compilation features](../../../architecture/rust编译特性与功能裁剪/en/JNI编译特性与功能裁剪.md)
+- [OpenJiuwen Rust API (JNI) guide](<../../../../../zh/2.开发指南/API文档/OpenJiuwen Rust API (JNI) 文档.md>)
+- [JNI compilation features](../../../../../architecture/rust编译特性与功能裁剪/en/JNI编译特性与功能裁剪.md)
 - [memory (Java/JNI)](../memory.README.md)
 - Sibling profiles: [L0](../L0/L0_api.md) · [cockipt_device](../cokpit_device/cokpit_device_api.md) · [L1](../L1/L1_api.md) · [L2](../L2/L2_api.md)

@@ -55,37 +55,13 @@ fn call_java_format_in_flight(
     tool_name: Option<&str>,
     user_query: Option<&str>,
 ) -> Option<InFlightPlaceholderContent> {
-    let host = crate::jni_bg_completion_formatter::get_java_host(agent_id)?;
-    let vm =
-        unsafe { jni::JavaVM::from_raw(crate::JVM_RAW.load(std::sync::atomic::Ordering::SeqCst)) }
-            .ok()?;
-    let mut env = vm.attach_current_thread_permanently().ok()?;
-    let class = crate::helpers::find_class(&mut env, "com/openjiuwen/jni/JniDuplexReActAgent").ok()?;
-    let tool_jstr = env.new_string(tool_name.unwrap_or("")).ok()?;
-    let query_jstr = env.new_string(user_query.unwrap_or("")).ok()?;
-    let host_obj = host.as_obj();
-    let ret = env
-        .call_static_method(
-            class,
-            "formatInFlightSyntheticTa",
-            "(Ljava/lang/Object;Ljava/lang/String;Ljava/lang/String;)Ljava/lang/String;",
-            &[
-                JValue::Object(&host_obj),
-                JValue::Object(&JObject::from(tool_jstr)),
-                JValue::Object(&JObject::from(query_jstr)),
-            ],
-        )
-        .ok()?;
-    let obj = ret.l().ok()?;
-    if obj.is_null() {
-        return None;
-    }
-    let jstr = JString::from(obj);
-    let json: String = env.get_string(&jstr).ok()?.into();
-    if json.trim().is_empty() {
-        return None;
-    }
-    serde_json::from_str::<InFlightPlaceholderContent>(&json).ok()
+    let json = call_host(
+        agent_id,
+        "formatInFlightSyntheticTa",
+        tool_name.unwrap_or_default(),
+        user_query.unwrap_or_default(),
+    )?;
+    serde_json::from_str(&json).ok()
 }
 
 /// Rust session-history loader delegating to the bound Java host's
@@ -113,35 +89,48 @@ fn call_java_load_history(
     agent_id: &str,
     session_id: &str,
 ) -> Option<Vec<BaseMessage>> {
-    let host = crate::jni_bg_completion_formatter::get_java_host(host_agent_id)?;
-    let vm =
-        unsafe { jni::JavaVM::from_raw(crate::JVM_RAW.load(std::sync::atomic::Ordering::SeqCst)) }
-            .ok()?;
-    let mut env = vm.attach_current_thread_permanently().ok()?;
-    let class = crate::helpers::find_class(&mut env, "com/openjiuwen/jni/JniDuplexReActAgent").ok()?;
-    let agent_jstr = env.new_string(agent_id).ok()?;
-    let session_jstr = env.new_string(session_id).ok()?;
-    let host_obj = host.as_obj();
-    let ret = env
-        .call_static_method(
-            class,
-            "loadSessionHistory",
-            "(Ljava/lang/Object;Ljava/lang/String;Ljava/lang/String;)Ljava/lang/String;",
-            &[
-                JValue::Object(&host_obj),
-                JValue::Object(&JObject::from(agent_jstr)),
-                JValue::Object(&JObject::from(session_jstr)),
-            ],
-        )
-        .ok()?;
-    let obj = ret.l().ok()?;
-    if obj.is_null() {
+    let json = call_host(host_agent_id, "loadSessionHistory", agent_id, session_id)?;
+    serde_json::from_str(&json).ok()
+}
+
+fn call_host(host_id: &str, method: &str, first: &str, second: &str) -> Option<String> {
+    let host = crate::jni_bg_completion_formatter::get_java_host(host_id)?;
+    let raw = crate::JVM_RAW.load(std::sync::atomic::Ordering::SeqCst);
+    if raw.is_null() {
         return None;
     }
-    let jstr = JString::from(obj);
-    let json: String = env.get_string(&jstr).ok()?.into();
-    if json.trim().is_empty() {
-        return None;
+    // SAFETY: JVM_RAW 来自 JNI_OnLoad，调用期间持有宿主的全局引用。
+    let vm = unsafe { jni::JavaVM::from_raw(raw) }.ok()?;
+    let mut env = vm.attach_current_thread_as_daemon().ok()?;
+    let result: jni::errors::Result<Option<String>> = env.with_local_frame(16, |env| {
+        let class = crate::helpers::find_class(env, "com/openjiuwen/jni/JniDuplexReActAgent")?;
+        let first = JObject::from(env.new_string(first)?);
+        let second = JObject::from(env.new_string(second)?);
+        let result = env
+            .call_static_method(
+                class,
+                method,
+                "(Ljava/lang/Object;Ljava/lang/String;Ljava/lang/String;)Ljava/lang/String;",
+                &[
+                    JValue::Object(host.as_obj()),
+                    JValue::Object(&first),
+                    JValue::Object(&second),
+                ],
+            )?
+            .l()?;
+        if result.is_null() {
+            return Ok(None);
+        }
+        let json: String = env.get_string(&JString::from(result))?.into();
+        Ok((!json.trim().is_empty()).then_some(json))
+    });
+    match result {
+        Ok(value) => value,
+        Err(e) => {
+            // 此处已按契约回退默认值，不能把 Java 异常留给同一线程上的下一次回调。
+            let _ = env.exception_clear();
+            log::warn!("Duplex host strategy {method} failed: {e}");
+            None
+        }
     }
-    serde_json::from_str::<Vec<BaseMessage>>(&json).ok()
 }

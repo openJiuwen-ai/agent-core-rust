@@ -16,6 +16,7 @@
 
 // 子模块一律 crate 内可见：外部只走下面的摊平门面，crate 内部
 // `crate::context::xxx::` 深路径不受影响。
+#[path = "foundation/context/concurrent_context_engine.rs"]
 pub(crate) mod concurrent_context_engine;
 pub(crate) mod context_engine;
 pub(crate) mod context_engine_config;

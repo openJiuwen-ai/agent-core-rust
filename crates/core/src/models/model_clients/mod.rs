@@ -16,6 +16,7 @@
 // —— 面（models-core，恒在）——
 pub mod client;
 pub mod http_retry_observation;
+#[path = "../../foundation/foundation/llm/model_clients/model_call_id_build_request_params.rs"]
 pub mod model_call_id_build_request_params;
 pub mod model_call_id_observability_registrar;
 // 跨 .so 双 tokio 桥：把客户端调用钉扎回归属运行时（memory AAR 场景使用）。
@@ -23,6 +24,7 @@ pub mod runtime_pinned;
 
 // —— provider 面：各随一刀 ——
 #[cfg(feature = "models-openai")]
+#[path = "../../foundation/foundation/llm/model_clients/model_call_id_aware_open_ai_compatible_model_client.rs"]
 pub mod model_call_id_aware_openai_compatible_model_client;
 #[cfg(feature = "models-openai")]
 pub mod openai_client;
@@ -36,3 +38,39 @@ pub mod inference_affinity_client;
 pub mod model_call_id_aware_inference_affinity_model_client;
 #[cfg(feature = "models-custom")]
 pub mod function_client;
+
+#[cfg(feature = "models-custom")]
+#[path = "../../foundation/foundation/llm/model_clients/model_invoke.rs"]
+pub(crate) mod model_invoke;
+
+#[cfg(feature = "models-custom")]
+#[path = "../../foundation/foundation/llm/model_clients/model_stream.rs"]
+pub(crate) mod model_stream;
+
+#[cfg(feature = "models-custom")]
+#[path = "../../foundation/foundation/llm/model_clients/model_image_generation.rs"]
+pub(crate) mod model_image_generation;
+
+#[cfg(feature = "models-custom")]
+#[path = "../../foundation/foundation/llm/model_clients/model_speech_generation.rs"]
+pub(crate) mod model_speech_generation;
+
+#[cfg(feature = "models-custom")]
+#[path = "../../foundation/foundation/llm/model_clients/model_video_generation.rs"]
+pub(crate) mod model_video_generation;
+
+#[cfg(feature = "models-custom")]
+#[path = "../../foundation/foundation/llm/model_clients/framework_model_client.rs"]
+pub(crate) mod framework_model_client;
+
+#[cfg(feature = "models-openai")]
+#[path = "../../foundation/foundation/llm/model_clients/chat_completions_sse_iterator.rs"]
+pub(crate) mod chat_completions_sse_iterator;
+
+#[cfg(feature = "models-openai")]
+#[path = "../../foundation/foundation/llm/model_clients/chat_completions_streaming_support.rs"]
+pub(crate) mod chat_completions_streaming_support;
+
+#[cfg(feature = "models-openai")]
+#[path = "../../foundation/foundation/llm/model_clients/engine_streaming_chunk_iterator.rs"]
+pub(crate) mod engine_streaming_chunk_iterator;

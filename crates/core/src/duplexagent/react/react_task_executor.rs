@@ -432,7 +432,7 @@ fn resolve_pending_query(
 /// answer over A2A/SSE). Mirrors Java `streamingCompletionPayload`. The two
 /// session-derived flags (`has_output_stream`, `llm_output_streamed`) are
 /// resolved by the caller so the core logic is pure and testable.
-fn streaming_completion_payload(
+pub(crate) fn streaming_completion_payload(
     result: &Value,
     has_output_stream: bool,
     llm_output_streamed: bool,

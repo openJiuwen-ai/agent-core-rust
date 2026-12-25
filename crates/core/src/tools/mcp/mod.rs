@@ -1,51 +1,30 @@
-//! MCP (Model Context Protocol) client — Rust implementation.
+//! MCP 客户端、任务 RPC 和工具适配。
 //!
-//! Mirrors Python `openjiuwen.core.foundation.tool.mcp`:
-//! - [`McpClient`] trait: `connect / disconnect / list_tools / call_tool` (async).
-//! - [`StdioMcpClient`]: stdio transport via the `rmcp` crate (TokioChildProcess
-//!   + ClientSession), aligning with Python's `StdioClient` (which uses the
-//!   `mcp` Python SDK's `stdio_client`).
-//! - [`StreamableHttpMcpClient`]: streamable HTTP transport via rmcp 1.7+
-//!   (`StreamableHttpClientTransport::from_uri`), aligning with Python's
-//!   `StreamableHttpClient`. Used for modelscope-hosted MCP servers.
-//! - [`create_client`]: factory that picks the concrete client by
-//!   `McpServerConfig.client_type` ("sse" | "stdio" | "streamable_http" |
-//!   "openapi" | "playwright") — mirrors Java `McpClientFactory.create`
-//!   (override registry first, unknown types error).
-//! - [`extract_result_content`]: compact a `CallToolResult` to a single value,
-//!   mirroring Python's `extract_mcp_tool_result_content`.
+//! [`create_client`] 按 [`McpServerConfig`] 的客户端类型选择传输。标准输入输出使用
+//! rmcp，SSE 和流式 HTTP 共用 SDK 连接管理、动态认证和可替换的 HTTP 传输。
+//! [`create_client_with_task_view`] 可同时提供普通调用与分步任务接口。
+//! 普通工具返回紧凑的 [`McpToolResult`]。Duplex 的异步工具通过任务接口取得完整内容、
+//! 错误标志和响应元数据，再按 Java 工具结果规则转换。
 //!
-//! Storage of the client itself is host-specific: a binding (JNI/napi/PyO3)
-//! constructs a client via [`create_client`] from a `McpServerConfig`, holds it,
-//! and exposes `list_tools` / `call_tool` to the host language. The Rust ReAct
-//! loop does not directly reference MCP — tools surfaced from MCP are wrapped
-//! into the ability manager by the host (see jiuwen_sa_java's McpToolRegistrar).
-//!
-//! # Java gold (`openjiuwen_extension` …/foundation/tool/mcp) mapping
-//!
-//! Task/contract types under [`task`] are near 1:1 with Java. Official MCP SDK
-//! adapter classes from Java extension have **no same-named modules** here —
-//! rust uses rmcp / native HTTP instead:
-//!
-//! | Java gold | Rust equivalent |
-//! |-----------|-----------------|
-//! | `client/SdkMcpClient` | `client/sdk_mcp_client` (facade over stdio/streamable/sse/openapi/playwright + task client) |
-//! | `client/SdkTransportSupport` | `client/sdk_transport_support` (normalize / parse target / auth query) |
-//! | `client/SdkMcpToolResultMapper` | `client/sdk_mcp_tool_result_mapper` (SDK result → normalized map; consumed by `mcp_invoke_result_normalizer` via the async-mcp-tool invoke path) |
-//! | `client/McpDynamicAuthRequestCustomizer` | `client/mcp_dynamic_auth_request_customizer` |
-//! | `client/McpTransportHttpClientSupport` | `client/mcp_transport_http_client_support` |
-//! | `client/McpTaskClientRegistrar` | `register_provider` / `create_client` (no SPI registrar class) |
-//! | `task/McpSdkRpcSupport` | `McpClient::send_custom_request` / peer `send_request` (see `task::mcp_task_rpc_steps`) |
-//! | `McpInvokeResultNormalizer` | `mcp_invoke_result_normalizer` |
-//! | `McpTransportFailures` | `mcp_transport_failures` |
+//! 与 Java 扩展逐文件对应的实现位于 `src/protocol/mcp/foundation/tool/mcp`，
+//! 公开入口集中在 [`crate::tools`]。
+
 pub mod abstract_http_client;
 pub mod client;
-pub mod mcp_transport_failures;
+#[path = "../../protocol/mcp/foundation/tool/mcp/codec/mod.rs"]
+pub(crate) mod codec;
+#[path = "../../protocol/mcp/foundation/tool/mcp/mcp_client_registry.rs"]
+pub(crate) mod mcp_client_registry;
+#[path = "../../protocol/mcp/foundation/tool/mcp/mcp_invoke_result_normalizer.rs"]
+pub mod mcp_invoke_result_normalizer;
 pub mod mcp_server_config;
 pub mod mcp_server_config_utils;
 pub mod mcp_task_tool_handle;
 pub mod mcp_tool_card;
-pub mod mcp_invoke_result_normalizer;
+#[path = "../../protocol/mcp/foundation/tool/mcp/mcp_transport_failures.rs"]
+pub mod mcp_transport_failures;
+#[path = "../../protocol/mcp/foundation/tool/mcp/normalized_mcp_invoke_result.rs"]
+pub(crate) mod normalized_mcp_invoke_result;
 pub mod openapi_client;
 pub mod playwright_client;
 pub mod provider;
@@ -191,33 +170,15 @@ pub trait McpClient: Send + Sync {
 // McpClientProvider SPI + McpClientFactory registry
 // ---------------------------------------------------------------------------
 
-/// Provider SPI for [`McpClient`] - mirrors Java `McpClientProvider`.
-///
-/// `type_name()` is the transport key (e.g. `"streamable_http"`, `"sse"`);
-/// `create()` builds a client from a config. Overrides go through
-/// [`register_provider`] (mirror of Java `McpClientFactory.register`); the
-/// built-in entries are seeded at lazy init, and their composition already
-/// includes Java's `McpTaskClientRegistrar` upgrade (facade for sse /
-/// streamable_http), so no host registration is required for the default
-/// behavior.
-pub trait McpClientProvider: Send + Sync {
-    fn type_name(&self) -> &str;
-    fn create(&self, config: McpServerConfig) -> Arc<dyn McpClient>;
+/// 同一客户端的基础接口和可选任务接口，在类型擦除前一起获取。
+pub(crate) type McpClientViews = (
+    Arc<dyn McpClient>,
+    Option<Arc<dyn task::McpTaskClientCapabilities>>,
+);
 
-    /// Optional second view over the created client: the task-capability
-    /// trait object built from the *same* client in one construction.
-    /// Providers whose concrete client implements
-    /// [`task::McpTaskClientCapabilities`] return both views here; in Java the
-    /// one object *is* both interfaces (`instanceof`), rust has no cross-trait
-    /// downcast, so the views must be produced before the type is erased.
-    /// Default `None` — callers fall back to wrapping the erased client in
-    /// [`task::mcp_task_client::McpTaskClient`].
-    fn create_with_task_view(
-        &self,
-        config: McpServerConfig,
-    ) -> Option<(Arc<dyn McpClient>, Arc<dyn task::McpTaskClientCapabilities>)> {
-        None
-    }
+pub(crate) trait McpClientProvider: Send + Sync {
+    fn type_name(&self) -> &str;
+    fn create(&self, config: McpServerConfig) -> Result<McpClientViews, BaseError>;
 }
 
 /// Registry of `McpClientProvider` overrides - mirrors Java
@@ -231,54 +192,27 @@ static MCP_PROVIDER_MAP: OnceLock<Mutex<HashMap<String, Arc<dyn McpClientProvide
     OnceLock::new();
 
 fn provider_map() -> &'static Mutex<HashMap<String, Arc<dyn McpClientProvider>>> {
-    MCP_PROVIDER_MAP.get_or_init(|| {
-        // Mirrors Java `McpClientFactory`'s static block: the
-        // ServiceLoader-discovered built-in providers populate REGISTRY before
-        // any lookup, so `create` needs only one registry path — there is no
-        // built-in dispatch fallback. [`register_provider`] overwrites these
-        // entries afterwards (Java `register`), so overrides always win.
-        let mut map: HashMap<String, Arc<dyn McpClientProvider>> = HashMap::new();
-        map.insert(
-            "stdio".to_string(),
-            Arc::new(provider::StdioMcpClientProvider),
-        );
-        map.insert(
-            "streamable_http".to_string(),
-            Arc::new(provider::StreamableHttpMcpClientProvider),
-        );
-        map.insert("sse".to_string(), Arc::new(provider::SseMcpClientProvider));
-        map.insert(
-            "openapi".to_string(),
-            Arc::new(provider::OpenApiMcpClientProvider),
-        );
-        map.insert(
-            "playwright".to_string(),
-            Arc::new(provider::PlaywrightMcpClientProvider),
-        );
-        Mutex::new(map)
-    })
+    client::mcp_task_client_registrar::ensure_registered();
+    MCP_PROVIDER_MAP
+        .get()
+        .expect("MCP provider registry initialized")
 }
 
-/// Normalize a `client_type` for registry lookup: lowercase, and
-/// `streamable-http` -> `streamable_http` (mirrors Java `McpClientFactory.create`).
 fn normalize_client_type(client_type: &str) -> String {
-    let lower = client_type.to_ascii_lowercase();
-    if lower == "streamable-http" {
-        "streamable_http".to_string()
-    } else {
-        lower
-    }
+    client::sdk_transport_support::normalize_client_type(Some(client_type))
 }
 
 /// Register an MCP client provider under its `type_name` (mirrors Java
 /// `McpClientFactory.register`). The provider overrides the built-in transport
 /// for that type. Lookup is case-insensitive (so a Java `"SSE"` registration
 /// matches a lowercase `"sse"` lookup).
-pub fn register_provider(provider: Arc<dyn McpClientProvider>) {
+pub(crate) fn register_provider(provider: Arc<dyn McpClientProvider>) {
     let name = normalize_client_type(provider.type_name());
-    if let Ok(mut map) = provider_map().lock() {
-        map.insert(name, provider);
-    }
+    let previous = provider_map()
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .insert(name, provider);
+    drop(previous);
 }
 
 /// Whether a provider can serve `type_name` (mirrors Java
@@ -292,37 +226,19 @@ pub fn has_provider(type_name: &str) -> bool {
         .unwrap_or(false)
 }
 
-/// Create a client from config (mirrors Java `McpClientFactory.create`).
+/// 根据配置创建客户端。SSE 和流式 HTTP 共用支持任务的 SDK 客户端。
 ///
-/// Single registry path, exactly like Java: normalize `client_type`
-/// (lowercase; `streamable-http` -> `streamable_http`), look up the provider
-/// map — seeded with the five built-in providers (Java's ServiceLoader static
-/// block) plus any host overrides via [`register_provider`] — and delegate to
-/// `provider.create(config)`. There is no built-in dispatch fallback.
-///
-/// The built-in composition mirrors Java's live wiring: `sse` /
-/// `streamable_http` resolve to the [`client::sdk_mcp_client::SdkMcpClient`]
-/// facade (task_client / lock / on_reconnect, via Java's
-/// `McpTaskClientRegistrar`), while `stdio` / `openapi` / `playwright` resolve
-/// to raw transports.
-///
-/// Mirrors Java's strict contract: an unknown client type fails with
-/// [`StatusCode::ToolMcpClientNotSupported`] (Java throws
-/// `UnsupportedOperationException`).
+/// # Errors
+/// 不支持的传输类型或非法的任务有效期会返回配置错误。
 pub fn create_client(config: McpServerConfig) -> Result<Arc<dyn McpClient>, BaseError> {
     create_client_with_task_view(config).map(|(client, _task)| client)
 }
 
-/// Create a client plus its optional task-capability view, from one
-/// construction (mirrors Java's "the client object *is* the task view via
-/// `instanceof`" — see [`McpClientProvider::create_with_task_view`]).
+/// 创建客户端和可选任务接口。两种接口共享连接、认证和重连状态。
+/// 空类型按 SSE 处理，`http` 和 `streamable-http` 均指向 `streamable_http`。
 ///
-/// Same registry path as [`create_client`]: normalize `client_type`, look up
-/// the provider (built-ins + host overrides), and delegate. Providers that
-/// override `create_with_task_view` (the `sse` / `streamable_http`
-/// [`client::sdk_mcp_client::SdkMcpClient`] facade) return both views of the
-/// same client; all others fall back to the erased client with a `None` task
-/// view (callers then wrap via [`task::mcp_task_client::McpTaskClient`]).
+/// # Errors
+/// 配置非法或传输类型不受支持时返回错误。
 pub fn create_client_with_task_view(
     config: McpServerConfig,
 ) -> Result<
@@ -333,18 +249,20 @@ pub fn create_client_with_task_view(
     BaseError,
 > {
     let ct = normalize_client_type(&config.client_type);
-    let provider = provider_map().lock().ok().and_then(|m| m.get(&ct).cloned());
+    let provider = provider_map()
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .get(&ct)
+        .cloned();
     match provider {
         Some(p) => {
             log::debug!(
-                "create_client: using registered provider '{}' for server '{}'",
+                "MCP provider={} transport={} server={}",
+                p.type_name(),
                 ct,
-                config.server_name
+                config.server_id
             );
-            if let Some((client, task_view)) = p.create_with_task_view(config.clone()) {
-                return Ok((client, Some(task_view)));
-            }
-            Ok((p.create(config), None))
+            p.create(config)
         }
         None => Err(build_error(
             StatusCode::ToolMcpClientNotSupported,
@@ -433,7 +351,10 @@ impl Tool for McpTool {
         Some(self)
     }
 
-    async fn invoke_inner(&self, inputs: serde_json::Value) -> Result<serde_json::Value, BaseError> {
+    async fn invoke_inner(
+        &self,
+        inputs: serde_json::Value,
+    ) -> Result<serde_json::Value, BaseError> {
         // Schema-validate/format inputs against the card's input_params when
         // non-empty — mirrors Java McpTool.invoke's
         // SchemaUtils.formatWithSchema(arguments, inputParams).

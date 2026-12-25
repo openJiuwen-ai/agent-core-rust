@@ -37,7 +37,7 @@ pub struct AsyncTaskKwargs {
     /// `Arc<Mutex<Map>>` so the drain can write back. `None` == absent (java
     /// `drainIntoSink` no-ops on a non-`Map`/empty sink).
     pub response_meta_sink: Option<Arc<Mutex<Map<String, Value>>>>,
-    /// `mcp_timeout` seconds (java `Number`; absent -> [`NO_TIMEOUT`]).
+    /// `mcp_timeout` 的秒数。未提供时不设置本次调用的超时。
     pub timeout: Option<f32>,
     /// `force_mcp_tasks` (java `Boolean.TRUE`).
     pub force_mcp_tasks: bool,
@@ -65,5 +65,16 @@ impl Default for AsyncTaskKwargs {
             // to true when the key is absent.
             skip_none_value: true,
         }
+    }
+}
+
+impl AsyncTaskKwargs {
+    /// 每次调度都重新读取回调写入的请求元数据，避免重试时沿用前一次的值。
+    pub(crate) fn with_rail_inputs(mut self, inputs: &Value) -> Self {
+        self.request_meta = inputs
+            .get("tool_request_meta")
+            .filter(|meta| meta.as_object().is_some_and(|map| !map.is_empty()))
+            .cloned();
+        self
     }
 }

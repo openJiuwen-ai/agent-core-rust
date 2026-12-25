@@ -27,9 +27,17 @@ use crate::agent_base::rail::{AgentCallbackContext, AgentCallbackEvent};
 use crate::agent_base::react_config::ReActConfig;
 
 use super::react_force_finish_support as force_finish;
+use crate::duplexagent::session_bridge::Delivery;
+
 use super::react_loop_stream_support as stream;
 use super::react_loop_utils as utils;
 use super::react_tool_invoke as tool_invoke;
+
+pub(in crate::duplexagent) enum DeliveryMode<'a, 'b> {
+    Speculative,
+    Direct,
+    Session(&'a mut Delivery<'b>),
+}
 
 /// Model + config view handed to the invoke helpers. Mirrors the Java
 /// `ReactLoop` holding a `private final Model model` (the runtime config is
@@ -292,7 +300,7 @@ pub(crate) fn log_llm_output(
 /// enables it, mirrors Java `this::invokeModelBody`); `true` = the plan-only
 /// body (never streams, mirrors Java `this::invokeSpeculativeModelBody` used
 /// by `invokePlanModelOnly`).
-pub(crate) async fn railed_call_model<'a>(
+pub(in crate::duplexagent) async fn railed_call_model<'a>(
     model: &Model,
     runtime_config: &ReactRuntimeConfig,
     agent: Option<&'_ dyn BaseAgent>,
@@ -309,7 +317,7 @@ pub(crate) async fn railed_call_model<'a>(
     staging_t: &[ToolMessage],
     ta_commit_round: i32,
     session_ua_atomicity_enabled: bool,
-    speculative: bool,
+    delivery: DeliveryMode<'_, '_>,
 ) -> Result<Option<AssistantMessage>, String> {
     let mi = ModelInvoke::new(model, runtime_config);
     mi.prepare_model_call_inputs_query(ctx, model_context, tools, deferred_query);
@@ -336,25 +344,37 @@ pub(crate) async fn railed_call_model<'a>(
     let response = if ctx.has_force_finish_request() {
         None
     } else {
-        let response = if speculative {
-            // Plan-only path: java passes `this::invokeSpeculativeModelBody` —
-            // no streaming session setup, no event emitter / usage payload,
-            // always the plain `model.invoke`.
-            invoke_speculative_model_body(model, runtime_config, model_context, tools, config, ctx)
+        let response = match delivery {
+            DeliveryMode::Speculative => {
+                invoke_speculative_model_body(
+                    model,
+                    runtime_config,
+                    model_context,
+                    tools,
+                    config,
+                    ctx,
+                )
                 .await
-        } else {
-            invoke_model_body(
-                model,
-                runtime_config,
-                model_context,
-                tools,
-                config,
-                session,
-                event_emitter.as_deref(),
-                stream_tracker,
-                ctx,
-            )
-            .await
+            }
+            mode => {
+                let delivery = match mode {
+                    DeliveryMode::Session(target) => Some(target),
+                    _ => None,
+                };
+                invoke_model_body(
+                    model,
+                    runtime_config,
+                    model_context,
+                    tools,
+                    config,
+                    session,
+                    event_emitter,
+                    stream_tracker,
+                    ctx,
+                    delivery,
+                )
+                .await
+            }
         };
         let response = match response {
             Ok(response) => response,
@@ -485,12 +505,26 @@ async fn invoke_speculative_model_body(
     } else {
         Some(&tool_list_owned)
     };
+    if let Some(result) = voice_handoff(model_context.session_id(), &messages).await {
+        return result;
+    }
     model.invoke(&config.model_name, &messages, tool_list).await
+}
+
+// 后台交接没有原始音频，继续使用宿主为该语音会话注册的文本 FC。
+async fn voice_handoff(
+    session_id: &str,
+    messages: &[BaseMessage],
+) -> Option<Result<AssistantMessage, crate::common::exception::BaseError>> {
+    use crate::duplexagent::voice::registry;
+    let session = registry::get_session(session_id)?;
+    let voice = registry::VoiceTurnContext::text_only(session_id, &session);
+    Some(registry::invoke_voice_round(&voice, messages).await)
 }
 
 /// Mirror Java `ReactLoop.invokeModelBody`. The actual model call — streaming
 /// when the runtime enables it, sync otherwise.
-pub(crate) async fn invoke_model_body(
+async fn invoke_model_body(
     model: &Model,
     runtime_config: &ReactRuntimeConfig,
     model_context: &ModelContext,
@@ -502,6 +536,7 @@ pub(crate) async fn invoke_model_body(
     >,
     stream_tracker: &mut RemoteToolStreamTracker,
     ctx: &AgentCallbackContext<'_>,
+    mut delivery: Option<&mut Delivery<'_>>,
 ) -> Result<AssistantMessage, crate::common::exception::BaseError> {
     use crate::models::message::AssistantMessage;
     use futures::StreamExt;
@@ -514,6 +549,14 @@ pub(crate) async fn invoke_model_body(
     };
     // Session stream-shaped gate (java `shouldStreamModel(session)`): without
     // it the model is invoked synchronously and no chunk frames are emitted.
+    if let Some(voice) = delivery.as_ref().and_then(|d| d.voice) {
+        return crate::duplexagent::voice::registry::propose_voice_round(voice, &messages).await;
+    }
+    if delivery.is_none() {
+        if let Some(result) = voice_handoff(model_context.session_id(), &messages).await {
+            return result;
+        }
+    }
     let should_stream = session
         .map(|s| stream::should_stream_model(s))
         .unwrap_or(false);
@@ -572,14 +615,18 @@ pub(crate) async fn invoke_model_body(
             Some(merged) => merged.add(&chunk),
             None => merged_chunk = Some(chunk.clone()),
         }
-        stream::write_stream_chunk(
-            session,
-            &mut chunk_index_ref,
-            &chunk,
-            event_emitter.as_deref(),
-            async_emitter.as_deref(),
-            stream_tracker,
-        );
+        if let Some(target) = delivery.as_deref_mut() {
+            target.push(&chunk);
+        } else {
+            stream::write_stream_chunk(
+                session,
+                &mut chunk_index_ref,
+                &chunk,
+                event_emitter.as_deref(),
+                async_emitter.as_deref(),
+                stream_tracker,
+            );
+        }
     }
     let final_chunk = merged_chunk.unwrap_or_else(AssistantMessageChunk::empty);
     let usage_map = stream::build_usage_payload(Some(&final_chunk));

@@ -32,6 +32,11 @@
 //! - PyO3: `openjiuwen-py/src/lib.rs` `#[pymodule] fn _rust`
 //! - JNI:   `openjiuwen-jni/src/lib.rs` `JNI_OnLoad`
 
+#[path = "../foundation/logging/build_stamp.rs"]
+pub(crate) mod build_stamp;
+#[path = "../foundation/logging/ojw_log_support.rs"]
+pub(crate) mod ojw_log_support;
+
 use log::{Level, LevelFilter};
 use serde_json::Value;
 use std::sync::{Once, OnceLock};
@@ -289,8 +294,9 @@ pub fn init() {
         .try_init();
 
         log::info!(
-            "openjiuwen-core logging initialized (compile-time ceiling = {}, \
+            "openjiuwen-core logging initialized (build = {}, compile-time ceiling = {}, \
              runtime default = debug, override via RUST_LOG)",
+            build_stamp::value(),
             compile_time_ceiling()
         );
     });

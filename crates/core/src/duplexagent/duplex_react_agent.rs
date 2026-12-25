@@ -71,13 +71,11 @@ use crate::agent_base::rail::{AgentCallbackEvent, AgentRail, AgentRef};
 /// P2P manager use the same wire key.
 pub(crate) const TEAM_TURN_ID_STATE_KEY: &str = "team.turnId";
 
-/// ReAct controller agent - Matcher-routed, [`ReactLoop`]-executed host.
+/// 根据匹配器、模型和工具处理多轮输入的双工智能体。
 ///
-/// Mirrors java `DuplexReActAgent extends BaseAgent implements
-/// DuplexHostAgent`. Rust has no inheritance: the agent OWNS a
-/// [`DuplexController`] + [`ReactLoop`] + [`DuplexAbilityManager`] and implements
-/// [`BaseAgent`] + [`DuplexHostAgent`] + [`AgentRef`] (the cross-downcasts java
-/// gets via `instanceof`).
+/// 内置控制器把用户输入提交到 [`SessionEngine`](super::session::SessionEngine)，
+/// 并在同一会话中投递工具回执和后续输出。自定义事件处理器或任务执行器
+/// 沿用控制器的路由接口。通过 [`BaseAgent`] 接入宿主的智能体生命周期。
 pub struct DuplexReActAgent {
     card: AgentCard,
     /// Rail registry + callback firer. The ReactLoop dispatches
@@ -185,6 +183,7 @@ impl DuplexReActAgent {
             Arc::clone(&self.react_loop),
             Arc::clone(&owner),
         ));
+        let native_executor = Arc::downgrade(&executor);
         self.controller
             .add_task_executor(ReActTaskExecutor::TASK_TYPE, executor)
             .await;
@@ -200,13 +199,33 @@ impl DuplexReActAgent {
             self.controller.task_manager(),
             self.controller.task_scheduler(),
         );
-        self.controller.set_event_handler(Arc::new(handler)).await;
+        let handler: Arc<dyn crate::controller::modules::event_handler::EventHandler> =
+            Arc::new(handler);
+        let bridge = super::session_bridge::SessionBridge::new(
+            Arc::downgrade(self),
+            native_executor,
+            Arc::downgrade(&handler),
+        );
+        let _ = self
+            .controller
+            .task_scheduler()
+            .session_bridge
+            .set(Arc::new(bridge));
+        self.controller.set_event_handler(handler).await;
 
         // java `controller.wireUaAtomicity(reactLoop)`.
         self.controller
             .wire_ua_atomicity(Some(self.react_loop.as_ref()))
             .await;
         Ok(())
+    }
+
+    /// 仅取消宿主指定的轮次，避免同会话的新输入被旧轮次的取消误伤。
+    pub(crate) async fn cancel_host_turn(&self, session_id: &str, turn_id: &str) -> bool {
+        if let Some(bridge) = self.controller.task_scheduler().session_bridge.get() {
+            return bridge.cancel_host_turn(session_id, turn_id) || bridge.native(self).await;
+        }
+        false
     }
 
     /// Construct a fully-wired agent. Returns `Arc<Self>` (the host back-ref
@@ -254,6 +273,9 @@ impl DuplexReActAgent {
     /// unsubscribe the controller's event queue for this (agent, session) pair
     /// and clear persisted state via the default checkpointer.
     pub async fn release_session(&self, session_id: &str) {
+        if let Some(bridge) = self.controller.task_scheduler().session_bridge.get() {
+            bridge.release(session_id).await;
+        }
         self.controller
             .event_queue()
             .unsubscribe(self.card.id(), session_id)

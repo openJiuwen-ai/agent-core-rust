@@ -206,8 +206,10 @@ impl McpClient for StdioMcpClient {
     }
 
     async fn list_tools(&self, _timeout: f32) -> Result<Vec<McpToolCard>, BaseError> {
+        use super::client::mcp_list_tools_meta::{list_all, snapshot_for};
+        let snapshot = snapshot_for(&self.config.server_id);
         let peer = self.peer()?;
-        let tools = peer.list_all_tools().await.map_err(|e| {
+        let tools = list_all(&peer, snapshot).await.map_err(|e| {
             build_error(
                 StatusCode::ToolExecutionError,
                 format!(

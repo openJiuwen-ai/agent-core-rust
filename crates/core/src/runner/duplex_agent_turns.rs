@@ -1,6 +1,6 @@
 //! 单 Agent duplex turn 执行器。
 //!
-//! 把通用的 [`DuplexTurnRegistry`] 绑定到一个存活的 [`DuplexReActAgent`]。
+//! 把通用的 [`DuplexTurnRegistry`](super::duplex_turns::DuplexTurnRegistry) 绑定到一个存活的 [`DuplexReActAgent`]。
 //! 与团队运行时不同，所有前台 turn 都跑在 Agent 的 **base** session 上，
 //! 因此 controller 的 UA gate、占位扫描和 late-result 合并 rail 看到的是同一段
 //! 对话。新的前台 turn 会接管当前 turn；随后到达的 DA/工具迟到真实结果会在
@@ -75,6 +75,19 @@ impl SingleAgentTurnExecutor {
     /// one conversation uses the same session id so the controller's UA gate,
     /// placeholder scan, and late-result store all key on one context.
     async fn invoke(&self, context: &DuplexTurnContext, query: String) -> Result<Value, BaseError> {
+        let inputs = json!({
+            "query": query,
+            "conversation_id": context.session_id,
+        });
+        self.invoke_with_inputs(context, inputs).await
+    }
+
+    /// 语音与普通文本共享同一会话，额外携带语音标记和片段标识。
+    pub(crate) async fn invoke_with_inputs(
+        &self,
+        context: &DuplexTurnContext,
+        inputs: Value,
+    ) -> Result<Value, BaseError> {
         let session = create_agent_session(Some(&context.session_id), Some(&self.agent_id));
         // Stamp the turn id so the duplex ability manager can inject
         // `_ojw_turn_id` into local tool args (per-turn merge group; a newer
@@ -91,10 +104,6 @@ impl SingleAgentTurnExecutor {
                 error.message()
             );
         }
-        let inputs = json!({
-            "query": query,
-            "conversation_id": context.session_id,
-        });
         let output = self.agent.invoke_controller(inputs, &session).await?;
         Ok(ControllerOutputConverter::to_invoke_result(Some(&output)))
     }
@@ -299,6 +308,13 @@ impl DuplexTurnExecutor for SingleAgentTurnExecutor {
                     )
                     .await
                     .unwrap_or(0);
+                if self
+                    .agent
+                    .cancel_host_turn(&context.session_id, &context.turn_id)
+                    .await
+                {
+                    return;
+                }
                 let controller = self.agent.controller();
                 let task_manager = controller.task_manager();
                 let tasks = task_manager
@@ -355,7 +371,7 @@ pub async fn prepare_single_agent_turn(agent: &Arc<DuplexReActAgent>) -> Result<
 }
 
 /// First user-visible text in a `to_invoke_result` value.
-fn visible_text(value: &Value) -> Option<String> {
+pub(crate) fn visible_text(value: &Value) -> Option<String> {
     match value {
         Value::String(text) => (!text.trim().is_empty()).then(|| text.clone()),
         Value::Array(items) => items.iter().find_map(visible_text),

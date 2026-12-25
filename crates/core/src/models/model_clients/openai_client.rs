@@ -19,7 +19,16 @@ use std::time::Duration;
 use crate::common::exception::{
     build_error, build_error_with_cause, build_error_with_params, BaseError, StatusCode,
 };
-use crate::common::security::configure_http_client_ssl;
+use crate::models::http::{
+    model_http_engine::ModelHttpEngine, model_http_engines, model_http_transport_support,
+};
+use super::chat_completions_sse_iterator::ChatCompletionsSseIterator;
+use super::chat_completions_streaming_support::ChatCompletionsStreamingSupport;
+use super::engine_streaming_chunk_iterator::LineBuffer;
+use std::sync::Arc;
+
+#[path = "../../foundation/foundation/llm/model_clients/engine_backed_open_ai_compatible_model_client.rs"]
+mod engine_backed_open_ai_compatible_model_client;
 use crate::models::chunk::AssistantMessageChunk;
 use crate::models::message::{AssistantMessage, BaseMessage};
 use crate::models::model_request_config::{ModelClientConfig, ModelRequestConfig};
@@ -27,7 +36,7 @@ use crate::models::tool_call::ToolCall;
 use crate::tools::tool_info::ToolInfo;
 
 use super::client::{
-    convert_messages_to_dict, merge_request_config, BaseModelClient, ModelClientFactory,
+    merge_request_config, BaseModelClient, ModelClientFactory,
 };
 
 /// OpenAI-compatible API client.
@@ -38,65 +47,31 @@ pub struct OpenAIModelClient {
     model_config: ModelRequestConfig,
     model_client_config: ModelClientConfig,
     http_client: reqwest::Client,
+    engine: Option<Arc<dyn ModelHttpEngine>>,
+    stream_idle_timeout: Option<Duration>,
     runtime_diagnostics: bool,
 }
 
 impl OpenAIModelClient {
     const CLIENT_NAME: &'static str = "OpenAIModelClient";
 
+    /// 创建客户端并固定当前注册的传输。无外部引擎时沿用内建重试和诊断。
+    ///
+    /// # Errors
+    /// 缺少密钥、地址或 HTTP 初始化失败时返回模型配置错误。
     pub fn new(
         model_config: ModelRequestConfig,
         model_client_config: ModelClientConfig,
     ) -> Result<Self, BaseError> {
         Self::validate_config(&model_client_config)?;
-        // SSL/TLS config mirrors java `BaseModelClient.buildHttpClient` ->
-        // `SslUtils.configureHttpClientSsl(builder, apiBase, verifySsl, sslCert)`:
-        // strict (default CAs + optional pinned cert via SAFE_CERT_DIR) when
-        // verify_ssl, danger_accept_invalid_certs when not. Reuses the common
-        // SslUtils so cert-path validation + rustls TLS 1.2+ floor stay uniform
-        // across HTTP clients (previously this was a reqwest-only
-        // danger_accept_invalid_certs shortcut that skipped `ssl_cert`).
-        let mut builder = reqwest::Client::builder()
-            .timeout(std::time::Duration::from_secs(
-                model_client_config.timeout as u64,
-            ))
-            // C5 (W5 v1-R1-05): pool keepalive tuning aligned with the py client
-            // (openai_model_client.py:1171-1174). reqwest's 90s default idle
-            // timeout outlives the ~60s idle cutoff of common gateways/LBs, so
-            // a thinking pause of 1-2 minutes used to hand back server-closed
-            // "dead" connections (connection reset). Drop idle connections at
-            // 50s — under the cutoff — and probe liveness with a 15s TCP
-            // keepalive; keep up to 20 idle connections per host.
-            .pool_idle_timeout(std::time::Duration::from_secs(50))
-            .pool_max_idle_per_host(20)
-            .tcp_keepalive(std::time::Duration::from_secs(15));
-        // A machine-wide proxy returns 502 for 127.0.0.1 instead of a local
-        // connection error. Loopback stays direct.
-        if api_base_is_loopback(&model_client_config.api_base) {
-            builder = builder.no_proxy();
-        }
-        let builder = configure_http_client_ssl(
-            builder,
-            &model_client_config.api_base,
-            model_client_config.verify_ssl,
-            model_client_config.ssl_cert.as_deref(),
-        );
-        let http_client = builder.build().map_err(|e| {
-            build_error_with_cause(
-                StatusCode::ModelServiceConfigError,
-                format!(
-                    "Failed to create HTTP client for {}: {}",
-                    Self::CLIENT_NAME,
-                    e
-                ),
-                e,
-            )
-        })?;
-
+        let http_client = model_http_transport_support::build_client(&model_client_config)?;
+        let engine = model_http_engines::external(&model_client_config);
         Ok(Self {
             model_config,
             model_client_config,
             http_client,
+            engine,
+            stream_idle_timeout: None,
             runtime_diagnostics: false,
         })
     }
@@ -157,91 +132,16 @@ impl OpenAIModelClient {
         stream: bool,
         request_config: &ModelRequestConfig,
     ) -> serde_json::Value {
-        // Mirrors java `BaseModelClient.convertMessagesToDict` (see
-        // `convert_messages_to_dict` for why the nested tool_calls shape is
-        // load-bearing).
-        let msg_array = convert_messages_to_dict(messages);
-
-        let mut body = serde_json::json!({
-            "model": model,
-            "messages": msg_array,
-            "temperature": request_config.temperature,
-            "top_p": request_config.top_p,
-            "stream": stream,
-        });
-
-        // When streaming, ask OpenAI-compatible endpoints to include a final
-        // chunk with `usage`. Without this most providers never send usage in
-        // stream mode, so token tracking (llm_usage → MODEL_CALL_END) stays 0.
-        if stream {
-            body["stream_options"] = serde_json::json!({"include_usage": true});
-        }
-
-        if let Some(max_tokens) = request_config.max_tokens {
-            body["max_tokens"] = serde_json::Value::Number(max_tokens.into());
-        }
-
-        if let Some(stop) = &request_config.stop {
-            body["stop"] = serde_json::Value::String(stop.clone());
-        }
-
-        // Forward OpenAI `user` (end-user id) and `seed` (deterministic
-        // sampling) when the config carries them - mirrors java
-        // `ModelRequestConfig.user`/`seed` which flatten to top-level request
-        // keys. Without this the params survive the java->rust JSON crossing
-        // but never reach the provider.
-        if let Some(user) = &request_config.user {
-            body["user"] = serde_json::Value::String(user.clone());
-        }
-        if let Some(seed) = request_config.seed {
-            body["seed"] = serde_json::Value::Number(seed.into());
-        }
-
-        // Flatten extra provider-specific params (frequency_penalty /
-        // presence_penalty / logit_bias / ...) to top-level keys, matching
-        // java `ModelRequestConfig` `@JsonAnyGetter` flattening. Keys already
-        // set above can be overridden by extra_fields, as in Python kwargs.
-        if let Some(serde_json::Value::Object(extra)) = &request_config.extra_fields {
-            for (key, value) in extra {
-                body[key] = value.clone();
-            }
-        }
-
-        // Optional sampling fields are absent when configured as null.
-        // The shared request config can still carry those keys as JSON null.
-        for name in ["temperature", "top_p"] {
-            if body.get(name).is_some_and(serde_json::Value::is_null) {
-                body.as_object_mut()
-                    .expect("request body is an object")
-                    .remove(name);
-            }
-        }
-
-        if let Some(tool_infos) = tools {
-            let tools_json: Vec<serde_json::Value> = tool_infos
-                .iter()
-                .map(|t| {
-                    serde_json::json!({
-                        "type": "function",
-                        "function": {
-                            "name": t.name,
-                            "description": t.description,
-                            "parameters": t.parameters,
-                        }
-                    })
-                })
-                .collect();
-            body["tools"] = serde_json::Value::Array(tools_json);
-            // Tool_choice auto with tools — mirrors Java ModelCallIdBuildRequestParams.
-            body["tool_choice"] = serde_json::Value::String("auto".to_string());
-        }
-
-        // Call-id aware layer (mirrors Java extension
-        // `ModelCallIdAwareOpenAiCompatibleModelClient` overriding
-        // `buildRequestParams` to route through `ModelCallIdBuildRequestParams.build`):
-        // framework Before-request log + `[LLM-WIRE-IN]` parser tag.
+        let model = ChatCompletionsStreamingSupport::resolve_model_name(&self.model_config, model);
+        let body = super::model_call_id_build_request_params::build(
+            &model,
+            messages,
+            tools,
+            stream,
+            request_config,
+        );
         super::model_call_id_aware_openai_compatible_model_client::log_before_request_ready(
-            model,
+            &model,
             &self.model_client_config.client_provider,
             messages,
             &body,
@@ -253,28 +153,8 @@ impl OpenAIModelClient {
     }
 
     fn build_request(&self, body: &serde_json::Value) -> reqwest::RequestBuilder {
-        let url = format!("{}/chat/completions", self.model_client_config.api_base);
-        let mut request = self
-            .http_client
-            .post(&url)
-            .header(
-                "Authorization",
-                format!("Bearer {}", self.model_client_config.api_key),
-            )
-            .header("Content-Type", "application/json")
-            .json(body);
-
-        if let Some(headers) = &self.model_client_config.headers {
-            if let serde_json::Value::Object(map) = headers {
-                for (key, value) in map {
-                    if let serde_json::Value::String(v) = value {
-                        request = request.header(key.as_str(), v.as_str());
-                    }
-                }
-            }
-        }
-
-        request
+        let url = ChatCompletionsStreamingSupport::endpoint(&self.model_client_config);
+        self.build_headers(self.http_client.post(url)).json(body)
     }
 
     fn parse_invoke_response(
@@ -380,7 +260,9 @@ impl OpenAIModelClient {
     /// gateways expose a top-level cache-hit/cache-read counter. Keep those
     /// aliases here so both streaming and non-streaming calls feed the same
     /// durable usage metadata.
-    fn parse_usage_metadata(usage: &serde_json::Value) -> crate::models::usage::UsageMetadata {
+    pub(super) fn parse_usage_metadata(
+        usage: &serde_json::Value,
+    ) -> crate::models::usage::UsageMetadata {
         let input_tokens = usage
             .get("prompt_tokens")
             .or_else(|| usage.get("input_tokens"))
@@ -738,17 +620,6 @@ async fn provider_response_error(mut response: reqwest::Response) -> BaseError {
     let body = serde_json::from_slice(&bytes).unwrap_or(serde_json::Value::Null);
     classify_provider_http_error(status, &body)
 }
-fn api_base_is_loopback(api_base: &str) -> bool {
-    let Ok(url) = url::Url::parse(api_base) else {
-        return false;
-    };
-    match url.host_str() {
-        Some("localhost") | Some("::1") => true,
-        Some(host) => host == "127.0.0.1" || host.starts_with("127."),
-        None => false,
-    }
-}
-
 /// T0020／A′-1：传输层失败**默认可重试**。
 ///
 /// 旧实现把可重试面收窄成 `is_timeout() || is_connect() || is_body()`，三者
@@ -814,7 +685,13 @@ async fn response_error(response: reqwest::Response, runtime: bool, streaming: b
     } else {
         "LLM API error"
     };
-    log::error!("{}: status={}, body={}", label, status, body);
+    use crate::common::logging::ojw_log_support::{redact_json, truncate};
+    log::error!(
+        "{}: status={}, body={}",
+        label,
+        status,
+        truncate(Some(&redact_json(&body)), 0)
+    );
     // Non-runtime fallback: same rationale as `transport_error`.
     build_error_with_params(
         StatusCode::ModelCallFailed,
@@ -835,43 +712,7 @@ impl BaseModelClient for OpenAIModelClient {
         messages: &[BaseMessage],
         tools: Option<&[ToolInfo]>,
     ) -> Result<AssistantMessage, BaseError> {
-        let body = self.build_request_body(model, messages, tools, false);
-        let request = self.build_request(&body);
-
-        // C1 (W4 v1-R1-02 family, parse-failure site): a 200 whose body fails
-        // to parse is the gateway-flake shape (HTML error page / truncated
-        // body) — transient, proven by cross-batch completions. Annotate
-        // retriable (switched from `build_error_with_cause`, whose cause was
-        // log-only; the message keeps the parse error and its prefix stays
-        // byte-identical for `durable_model_error_message` mapping) so this
-        // loop and the loop layer can retry it.
-        let finish = |response: reqwest::Response| {
-            Box::pin(async move {
-                let response_json: serde_json::Value = response.json().await.map_err(|e| {
-                    log::error!("Failed to parse LLM response: {}", e);
-                    build_error_with_params(
-                        StatusCode::ModelCallFailed,
-                        format!("Failed to parse LLM response: {}", e),
-                        std::collections::HashMap::from([(
-                            "retriable".to_string(),
-                            serde_json::json!(true),
-                        )]),
-                    )
-                })?;
-                Self::parse_invoke_response(&response_json)
-            })
-                as futures::future::BoxFuture<'static, Result<AssistantMessage, BaseError>>
-        };
-        request_with_retry(
-            &request,
-            &body,
-            effective_max_retries(self.model_client_config.max_retries),
-            self.runtime_diagnostics,
-            false,
-            "invoke request failed",
-            finish,
-        )
-        .await
+        self.invoke_with_config(model, messages, tools, None).await
     }
 
     fn stream(
@@ -897,6 +738,9 @@ impl BaseModelClient for OpenAIModelClient {
 
         // C1 (W4 v1-R1-02 family, parse-failure site) — same annotation as
         // `invoke`; see there for the rationale.
+        if let Some(engine) = &self.engine {
+            return self.execute_engine(engine.as_ref(), request, model).await;
+        }
         let finish = |response: reqwest::Response| {
             Box::pin(async move {
                 let response_json: serde_json::Value = response.json().await.map_err(|e| {
@@ -938,6 +782,11 @@ impl BaseModelClient for OpenAIModelClient {
             self.build_request_body_with_config(model, messages, tools, true, &request_config);
         let request = self.build_request(&body);
 
+        let resolved_model =
+            ChatCompletionsStreamingSupport::resolve_model_name(&self.model_config, model);
+        if let Some(engine) = &self.engine {
+            return self.stream_engine(engine.as_ref(), request, resolved_model);
+        }
         let runtime_diagnostics = self.runtime_diagnostics;
         let max_retries = effective_max_retries(self.model_client_config.max_retries);
         // Use reqwest's built-in SSE stream support via bytes_stream
@@ -967,119 +816,29 @@ impl BaseModelClient for OpenAIModelClient {
                 }
             };
 
-            let mut buffer = String::new();
-
-            let byte_stream = response.bytes_stream();
+            // 传输分块可能落在 UTF-8 字符或 CRLF 中间，遇到完整行再解码。
+            let mut buffer = LineBuffer::default();
+            let mut byte_stream = Box::pin(response.bytes_stream());
             use futures::StreamExt;
-
-            let mut byte_stream = Box::pin(byte_stream);
-
-            while let Some(chunk_result) = byte_stream.next().await {
-                let bytes = match chunk_result {
-                    Ok(b) => b,
+            while let Some(chunk) = byte_stream.next().await {
+                let bytes = match chunk {
+                    Ok(bytes) => bytes,
                     Err(e) => {
                         yield Err(transport_error(e, runtime_diagnostics, "stream read error"));
                         return;
                     }
                 };
-
-                buffer.push_str(&String::from_utf8_lossy(&bytes));
-
-                while let Some(pos) = buffer.find('\n') {
-                    let line = buffer[..pos].trim().to_string();
-                    buffer = buffer[pos + 1..].to_string();
-
-                    if line == "data: [DONE]" {
-                        // The SSE protocol is complete even when a proxy keeps
-                        // the HTTP body open. Waiting for transport EOF here
-                        // can turn a finished response into a later body error.
-                        return;
-                    }
-                    if line.is_empty() {
-                        continue;
-                    }
-
-                    if let Some(data) = line.strip_prefix("data: ") {
-                        if let Ok(json) = serde_json::from_str::<serde_json::Value>(data) {
-                            // `finish_reason` rides on the choice (null
-                            // mid-stream, set on the final chunk). Hoist the
-                            // choice once so both the delta and usage branches
-                            // can read it.
-                            let choice = json.get("choices").and_then(|c| c.get(0));
-                            let finish_reason = choice
-                                .and_then(|c| c.get("finish_reason"))
-                                .and_then(|v| v.as_str())
-                                .map(|s| s.to_string());
-                            if let Some(delta) = choice.and_then(|c| c.get("delta"))
-                            {
-                                let content = delta.get("content")
-                                    .and_then(|c| c.as_str())
-                                    .map(|s| s.to_string());
-
-                                let reasoning_content = delta.get("reasoning_content")
-                                    .and_then(|c| c.as_str())
-                                    .map(|s| s.to_string());
-
-                                // Parse tool_call deltas from this SSE chunk
-                                let chunk_tool_calls: Option<Vec<ToolCall>> = delta.get("tool_calls")
-                                    .and_then(|tc_delta| tc_delta.as_array())
-                                    .map(|tc_array| {
-                                        tc_array.iter().map(|tc_item| {
-                                            let idx = tc_item.get("index")
-                                                .and_then(|v| v.as_u64())
-                                                .unwrap_or(0) as u32;
-                                            let function = tc_item.get("function")
-                                                .unwrap_or(&serde_json::Value::Null);
-                                            ToolCall {
-                                                id: tc_item.get("id").and_then(|v| v.as_str()).map(|s| s.to_string()),
-                                                type_: tc_item.get("type").and_then(|v| v.as_str()).unwrap_or("function").to_string(),
-                                                name: function.get("name").and_then(|v| v.as_str()).unwrap_or("").to_string(),
-                                                arguments: function.get("arguments").and_then(|v| v.as_str()).unwrap_or("").to_string(),
-                                                index: Some(idx),
-                                            }
-                                        }).collect()
-                                    });
-
-                                yield Ok(AssistantMessageChunk {
-                                    content,
-                                    reasoning_content,
-                                    tool_calls: chunk_tool_calls,
-                                    usage_metadata: None,
-                                    finish_reason: finish_reason.clone(),
-                                    prompt_token_ids: None,
-                                    completion_token_ids: None,
-                                    logprobs: None,
-                                    role: None,
-                                    name: None,
-                                    metadata: None,
-                                    parser_content: None,
-                                });
-                            }
-
-                            if let Some(usage) = json.get("usage") {
-                                let metadata = OpenAIModelClient::parse_usage_metadata(usage);
-                                yield Ok(AssistantMessageChunk {
-                                    content: None,
-                                    reasoning_content: None,
-                                    tool_calls: None,
-                                    usage_metadata: Some(metadata),
-                                    finish_reason: finish_reason.clone(),
-                                    prompt_token_ids: None,
-                                    completion_token_ids: None,
-                                    logprobs: None,
-                                    role: None,
-                                    name: None,
-                                    metadata: None,
-                                    parser_content: None,
-                                });
-                            }
-                        }
-                    }
+                let lines = buffer.on_raw_chunk(&bytes);
+                if !lines.is_empty() {
+                    yield Ok(lines);
                 }
             }
+            let tail = buffer.take_lines(true);
+            if !tail.is_empty() {
+                yield Ok(tail);
+            }
         };
-
-        Box::pin(stream)
+        ChatCompletionsSseIterator::new(Box::pin(stream), resolved_model).into_stream()
     }
 }
 

@@ -50,6 +50,21 @@
 
 ## 依赖规则
 
+### Duplex 的源文件和模块归属
+
+[Java 与 Rust 源文件清单](duplex-java-rust.csv)以 Java 工程 `579cc7d4` 的 `openjiuwen_extension/` 对应 `crates/core/src/`，只去掉各子工程通用的 `src/main/java/com/openjiuwen/core/`。目录用于跨语言定位，Rust 依赖方向仍由模块声明及其原有 feature 决定。
+
+- `duplex/` 和 `protocol/*/duplexagent/sessionadapter/` 属于第 4 层 `duplexagent`。会话循环仅使用本代快照，通过端口接收宿主能力。会话适配器要求 `duplex_core`，MCP 另需 `tools-mcp`，A2A 另需 `a2a_remote`，不能直接引用 `a2a` 或 `runner`。
+- `foundation/` 的公共原语、模型、上下文、控制器、Rail 实现归属对应的 `common`、`models`、`context`、`controller`、`agent_base` 模块。`protocol/mcp/foundation/tool/mcp/` 归属 `tools::mcp`，共享 SSE 解码归属 `common`。各层不通过这些目录增加上行依赖。
+- 语音契约和紧凑工具调用解析归属 `duplexagent::voice`，Runner 注入音频及工具执行端口。网络客户端只在 `net-http` 下编译。语音和 JNI 适配不计入 132 个对应文件。
+
+在仓库根目录使用 Bash、Python 3.9+ 和仓库指定的 Rust 工具链运行[映射检查脚本](../../scripts/ci/check-duplex-alignment.py)。`JAVA_REPO` 指向包含 `openjiuwen_extension` 的 Java 仓库根目录。省略 `--java-root "$JAVA_REPO"` 可仅检查 Rust 侧和清单。加上 `--check-build` 后，脚本还会从同一次 Cargo 构建的依赖清单核对全部 132 个源文件。行为回归由单独的集成测试覆盖。
+
+```bash
+python3 scripts/ci/check-duplex-alignment.py --java-root "$JAVA_REPO" --check-build
+cargo test --locked -p openjiuwen-core --test duplex_alignment
+```
+
 ### 默认方向
 
 - 任一模块不得依赖比自身更高的层。

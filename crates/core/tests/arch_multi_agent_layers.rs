@@ -186,6 +186,9 @@ fn intra_band_edge_must_not_leak_backwards() {
         "src/agent_base",
         "src/controller_agent",
         "src/duplexagent",
+        "src/duplex",
+        "src/foundation",
+        "src/protocol",
     ] {
         rust_files(&manifest().join(dir), &mut files);
     }

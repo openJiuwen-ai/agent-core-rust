@@ -119,6 +119,8 @@ struct TurnRecord {
     worker_task_ids: Vec<String>,
     host_task_ids: Vec<String>,
     superseded_by: Option<String>,
+    /// 这个 turn 接管的前台 turn id（它 supersede 了谁）。
+    supersedes: Option<String>,
     supersede_mode: Option<SupersedeMode>,
     started_at_ms: i64,
     updated_at_ms: i64,
@@ -179,12 +181,22 @@ pub struct DuplexTurnRegistry {
     event_sink: RwLock<Option<Arc<dyn DuplexTurnEventSink>>>,
     config: DuplexTurnConfig,
     next_turn_id: AtomicU64,
+    restore_on_reject: bool,
 }
 
 static GLOBAL_REGISTRY: OnceLock<Arc<DuplexTurnRegistry>> = OnceLock::new();
 
 impl DuplexTurnRegistry {
     pub fn new(config: DuplexTurnConfig) -> Arc<Self> {
+        Self::create(config, false)
+    }
+
+    /// 语音识别可将打断判定为噪声。保留被接管轮次的结果，等待首段推理确认。
+    pub(crate) fn for_voice(config: DuplexTurnConfig) -> Arc<Self> {
+        Self::create(config, true)
+    }
+
+    fn create(config: DuplexTurnConfig, restore_on_reject: bool) -> Arc<Self> {
         Arc::new(Self {
             state: Mutex::new(TurnState {
                 turns: HashMap::new(),
@@ -194,6 +206,7 @@ impl DuplexTurnRegistry {
             event_sink: RwLock::new(Some(Arc::new(BridgeTurnEventSink))),
             config,
             next_turn_id: AtomicU64::new(0),
+            restore_on_reject,
         })
     }
 
@@ -336,6 +349,7 @@ impl DuplexTurnRegistry {
             worker_task_ids: Vec::new(),
             host_task_ids: Vec::new(),
             superseded_by: None,
+            supersedes: None,
             supersede_mode: None,
             started_at_ms: now,
             updated_at_ms: now,
@@ -402,6 +416,9 @@ impl DuplexTurnRegistry {
                     let old_status = state.turns.get(&old_id).map(|record| record.status);
                     match old_status {
                         Some(DuplexTurnStatus::Running) | Some(DuplexTurnStatus::Accepted) => {
+                            if let Some(new_record) = state.turns.get_mut(&turn_id) {
+                                new_record.supersedes = Some(old_id.clone());
+                            }
                             let old = state
                                 .turns
                                 .get_mut(&old_id)
@@ -557,13 +574,29 @@ impl DuplexTurnRegistry {
                 if retired {
                     return;
                 }
+                let should_cancel = {
+                    let state = registry.lock();
+                    state
+                        .turns
+                        .get(&old_id_bg)
+                        .map(|old| {
+                            old.status == DuplexTurnStatus::Superseding
+                                // voice 需要老 turn 跑完以便 reject 时补播，不能
+                                // 提前 hard cancel 丢掉 output。
+                                && !registry.restore_on_reject
+                        })
+                        .unwrap_or(false)
+                };
+                if !should_cancel {
+                    return;
+                }
                 executor
                     .cancel_turn(&context, TurnCancelReason::Superseded)
                     .await;
                 let event = {
                     let mut state = registry.lock();
                     if let Some(old) = state.turns.get_mut(&old_id_bg) {
-                        if !old.status.is_terminal() {
+                        if old.status == DuplexTurnStatus::Superseding {
                             old.status = DuplexTurnStatus::Superseded;
                             old.supersede_mode = Some(SupersedeMode::HardCancel);
                             old.delivered = true;
@@ -587,7 +620,12 @@ impl DuplexTurnRegistry {
         // 4. Start the latest queued turn (a third query may have replaced it).
         let next = {
             let mut state = self.lock();
-            let session = state.sessions.entry(session_id).or_default();
+            let Some(session) = state.sessions.get_mut(&session_id) else {
+                return;
+            };
+            if session.current.as_deref() != Some(&old_id) {
+                return;
+            }
             let next = session.queued.take();
             session.current = next.clone();
             next
@@ -718,6 +756,9 @@ impl DuplexTurnRegistry {
             let Some(record) = state.turns.get(source_turn_id) else {
                 return LateAsyncRoute::NotRouted;
             };
+            if record.session_id != session_id {
+                return LateAsyncRoute::NotRouted;
+            }
             (record.status, record.config.late_result_policy)
         };
         if matches!(status, DuplexTurnStatus::Cancelled) {
@@ -809,8 +850,9 @@ impl DuplexTurnRegistry {
         .await;
 
         let outcome = tokio::select! {
-            result = executor.run_turn(context) => Some(result),
+            biased;
             _ = cancel.cancelled() => None,
+            result = executor.run_turn(context) => Some(result),
         };
         match outcome {
             Some(Ok(output)) => self.complete_turn(turn_id, output).await,
@@ -931,6 +973,126 @@ impl DuplexTurnRegistry {
             self.publish_unmerged_late_results(&session_id);
         }
         self.schedule_waiting_background(turn_id);
+    }
+
+    /// 一次停掉语音会话内的当前轮、排队轮和等候拒识判定的旧轮。
+    /// 逐个异步取消会在取消当前轮时错误地启动下一轮。
+    pub(crate) fn stop_voice_session(&self, session_id: &str) {
+        let cancelled = {
+            let mut state = self.lock();
+            state.sessions.remove(session_id);
+            let mut cancelled = Vec::new();
+            state.turns.retain(|_, record| {
+                if record.session_id != session_id {
+                    return true;
+                }
+                if !record.status.is_terminal() {
+                    record.cancel.cancel();
+                    record.mark_done();
+                    cancelled.push((record.executor.clone(), record.context.clone()));
+                }
+                false
+            });
+            cancelled
+        };
+        if let Ok(runtime) = tokio::runtime::Handle::try_current() {
+            for (executor, context) in cancelled {
+                runtime.spawn(async move {
+                    executor
+                        .cancel_turn(&context, TurnCancelReason::Explicit)
+                        .await;
+                });
+            }
+        }
+    }
+
+    /// 查询被当前拒识轮暂时接管的前台轮次。
+    pub(crate) fn superseded_turn_id(&self, reject_turn_id: &str) -> Option<String> {
+        let state = self.lock();
+        let reject = state.turns.get(reject_turn_id)?;
+        if !self.restore_on_reject {
+            return None;
+        }
+        reject.supersedes.clone()
+    }
+
+    /// 新 turn 首段 FC reject 时，恢复被它 supersede、尚未播报的前台 turn。
+    ///
+    /// 返回 `(old_turn_id, still_running)`：`still_running=true` 时调用方应把
+    /// runtime 的 current_turn_id 指回老 turn；`false` 表示老 turn 已结束，
+    /// 这里补发了它存下的输出/错误事件。
+    pub(crate) async fn release_superseded_turn(
+        self: &Arc<Self>,
+        session_id: &str,
+        reject_turn_id: &str,
+    ) -> Option<(String, bool)> {
+        let (events, released) = {
+            let mut state = self.lock();
+            let (release_enabled, old_id) = {
+                let reject = state.turns.get(reject_turn_id)?;
+                if reject.session_id != session_id
+                    || state.sessions.get(session_id)?.current.as_deref() != Some(reject_turn_id)
+                {
+                    return None;
+                }
+                (self.restore_on_reject, reject.supersedes.clone()?)
+            };
+            if !release_enabled {
+                return None;
+            }
+            let old_status = state.turns.get(&old_id).map(|record| record.status)?;
+            match old_status {
+                DuplexTurnStatus::Superseding => {
+                    let old = state.turns.get_mut(&old_id).expect("old turn exists");
+                    old.status = DuplexTurnStatus::Running;
+                    old.supersede_mode = None;
+                    old.superseded_by = None;
+                    // 恢复后允许下一次 supersede 重新 spawn driver；否则新 turn
+                    // 会永远留在 queued，既不建档也不启动。
+                    old.supersede_driver_started = false;
+                    old.updated_at_ms = now_ms();
+                    let session = state.sessions.entry(session_id.to_string()).or_default();
+                    if session.queued.as_deref() == Some(reject_turn_id) {
+                        session.queued = None;
+                    }
+                    session.current = Some(old_id.clone());
+                    (Vec::new(), Some((old_id.clone(), true)))
+                }
+                DuplexTurnStatus::Superseded => {
+                    let old = state.turns.get_mut(&old_id).expect("old turn exists");
+                    let output = old.output.take();
+                    let events = if let Some(output) = output {
+                        vec![
+                            merged_event(old, Some(&output), false),
+                            completed_event(old),
+                        ]
+                    } else if old.error.is_some() {
+                        vec![failed_event(old)]
+                    } else {
+                        Vec::new()
+                    };
+                    let session = state.sessions.entry(session_id.to_string()).or_default();
+                    if session.current.as_deref() == Some(reject_turn_id) {
+                        session.current = None;
+                    }
+                    (events, Some((old_id.clone(), false)))
+                }
+                _ => (Vec::new(), None),
+            }
+        };
+        if let Some((old_id, still_running)) = &released {
+            if *still_running
+                && crate::duplexagent::react::merge_window::owner(session_id).is_some()
+            {
+                // 把 merge window 重新交给恢复的老 turn：链式 supersede 时，
+                // 更早 turn 的 T 可能还在这个窗口里，老 turn 的第二段 FC 需要取到。
+                merge_window_record_supersede(session_id, old_id, [], []);
+            }
+        }
+        for event in events {
+            self.emit(event).await;
+        }
+        released
     }
 
     /// 前台结束/失败或后台结束后唤醒等待项；run_turn 会再次原子检查空闲状态。

@@ -145,13 +145,30 @@ public class OpenJiuwenA2aServer {
         }
     }
 
-    /**
-     * 监听三元组：端口 + 可选 host + 可选 contextPath。
-     *
-     * <p>三个 create 工厂原先各自摊开这三个入参，参数表超长；收敛成 record 后每个工厂都降到
-     * 5 个参数以内。
-     */
+    /** 端口、可选监听地址和服务上下文路径。 */
     public record Endpoint(int port, String address, String contextPath) {
+    }
+
+    /**
+     * 兼容按端口、地址和上下文路径分别传参的宿主，卡片与任务存储沿用主工厂的默认规则。
+     *
+     * @param agentId 已注册的非空 Agent 标识
+     * @param port 服务端口
+     * @param address 监听地址，可为空
+     * @param contextPath 服务上下文路径，可为空
+     * @param cardSpec 可选的 Agent Card 配置
+     * @param taskStore 可选的任务存储
+     * @param registries 可选的注册中心
+     * @return 使用相同监听参数构造的服务
+     * @throws IllegalArgumentException 当 agentId 为空时抛出
+     * @deprecated 新调用方使用 {@link #create(String, Endpoint, CardSpec, A2aTaskStore, Iterable)}。
+     */
+    @Deprecated
+    public static OpenJiuwenA2aServer create(
+            String agentId, int port, String address, String contextPath,
+            CardSpec cardSpec, A2aTaskStore taskStore,
+            Iterable<? extends AgentRegistry> registries) {
+        return create(agentId, new Endpoint(port, address, contextPath), cardSpec, taskStore, registries);
     }
 
     /**

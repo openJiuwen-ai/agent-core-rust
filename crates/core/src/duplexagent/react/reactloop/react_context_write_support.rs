@@ -152,10 +152,11 @@ pub(crate) async fn prepare_model_context(
             }
         }
     }
-    let mut model_context = context_engine.create_context(&context_key);
-    if let Some(id) = context_id_override.filter(|s| !s.is_empty()) {
-        model_context.set_context_id(id);
-    }
+    let mut model_context = crate::context::concurrent_context_engine::create_context(
+        context_engine,
+        session.session_id(),
+        context_id_override,
+    );
     hydrate_model_context_from_shared_checkpoint(
         &mut model_context,
         session.session_id(),

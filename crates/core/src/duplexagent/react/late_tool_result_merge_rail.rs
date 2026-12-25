@@ -985,6 +985,12 @@ fn is_synthetic_in_flight(message: &Value) -> bool {
     )
 }
 
+/// 仅等待中的工具占位消息可以由后台完成结果覆盖。
+pub(in crate::duplexagent) fn is_pending_tool_result(message: &BaseMessage) -> bool {
+    message.role == "tool"
+        && (is_synthetic_base(message) || is_pending_accepted_content(&message.content))
+}
+
 fn is_synthetic_base(message: &BaseMessage) -> bool {
     if let Some(metadata) = message.metadata.as_ref().and_then(Value::as_object) {
         let flag = |key: &str| metadata.get(key).and_then(Value::as_bool).unwrap_or(false);

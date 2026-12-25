@@ -11,12 +11,14 @@
 | 任务、事件和调度 | [controller](core/controller.README.md) |
 | Tool 与 MCP | [tools](core/tools.README.md) |
 | 生命周期回调和记忆 Rail | [rail](core/agents/rail.README.md) |
-| 双工 Agent 与远程访问 | [duplexagent](core/duplexagent.README.md)、[remote_agent_access](core/remote_agent_access.README.md)、[a2a](core/a2a.README.md) |
+| 双工 Agent 与远程访问 | [duplexagent](core/duplexagent.README.md) · [SessionEngine / VoiceTurnRuntime / RPC](core/duplexagent/duplexagent.md)、[remote_agent_access](core/remote_agent_access.README.md)、[a2a](core/a2a.README.md) |
 | 记忆和存储 | [memory](core/memory.README.md)、[store](core/store.README.md)、[LongTermMemory](core/memory/long_term_memory.md) |
 | 多 Agent、Workflow 及其他模块 | [完整模块导航](core.README.md#模块导航) |
 
 
 以上名称对应原生 Rust。Java/JNI 的类名和生命周期约定见 [Java/JNI API](<OpenJiuwen Rust API (JNI) 文档.md>)，不能直接按 Rust 类型改名。
+
+双工相关的源文件路径见 [Java 与 Rust 映射清单](../../../architecture/duplex-java-rust.csv)。会话、协议和语音接口见 [双工接入说明](core/duplexagent/duplexagent.md)。
 
 依赖配置、Rustdoc 校验命令和 feature 条件见 [core 总览](core.README.md#使用前提)。
 
@@ -199,7 +201,7 @@
 | 174 | controller | `openjiuwen_core::controller::ControllerOutput` | `结构体` | controller输出结构体。 | `crates/core/src/controller/schema/controller_output.rs` | 0.1.0 |
 | 175 | controller | `openjiuwen_core::controller::ControllerOutputChunk` | `结构体` | controller输出chunk结构体。 | `crates/core/src/controller/schema/controller_output.rs` | 0.1.0 |
 | 176 | controller | `openjiuwen_core::controller::ControllerOutputPayload` | `结构体` | controller输出payload结构体。 | `crates/core/src/controller/schema/controller_output.rs` | 0.1.0 |
-| 177 | controller | `openjiuwen_core::controller::ControllerOutputConverter` | `结构体` | controller输出converter结构体。 | `crates/core/src/controller/schema/controller_output_converter.rs` | 0.1.0 |
+| 177 | controller | `openjiuwen_core::controller::ControllerOutputConverter` | `结构体` | controller输出converter结构体。 | `crates/core/src/foundation/controller/schema/controller_output_converter.rs` | 0.1.0 |
 | 178 | controller | `openjiuwen_core::controller::DataFrame` | `枚举` | dataframe枚举。 | `crates/core/src/controller/schema/data_frame.rs` | 0.1.0 |
 | 179 | controller | `openjiuwen_core::controller::ControllerEvent` | `枚举` | controller事件枚举。 | `crates/core/src/controller/schema/event.rs` | 0.1.0 |
 | 180 | controller | `openjiuwen_core::controller::Event` | `结构体` | 事件结构体。 | `crates/core/src/controller/schema/event.rs` | 0.1.0 |
@@ -605,13 +607,13 @@
 | 580 | memory | `openjiuwen_core::memory::memory_events::events::MEMORY_UPDATED` | `常量` | 记忆updated常量。 | `crates/core/src/memory/memory_events.rs` | 0.1.0 |
 | 581 | memory | `openjiuwen_core::memory::memory_events::events::MEMORY_DELETED` | `常量` | 记忆deleted常量。 | `crates/core/src/memory/memory_events.rs` | 0.1.0 |
 | 582 | memory | `openjiuwen_core::memory::memory_events::MemoryEvent` | `枚举` | 记忆事件枚举。 | `crates/core/src/memory/memory_events.rs` | 0.1.0 |
-| 583 | models | `openjiuwen_core::models::model_call_id_context::EXTRA_KEY` | `常量` | extrakey常量。 | `crates/core/src/models/model_call_id_context.rs` | 0.1.0 |
-| 584 | models | `openjiuwen_core::models::model_call_id_context::set` | `函数` | 设置。 | `crates/core/src/models/model_call_id_context.rs` | 0.1.0 |
-| 585 | models | `openjiuwen_core::models::model_call_id_context::get` | `函数` | 获取。 | `crates/core/src/models/model_call_id_context.rs` | 0.1.0 |
-| 586 | models | `openjiuwen_core::models::model_call_id_context::clear` | `函数` | clear。 | `crates/core/src/models/model_call_id_context.rs` | 0.1.0 |
-| 587 | models | `openjiuwen_core::models::model_call_id_context::new_id` | `函数` | 新建id。 | `crates/core/src/models/model_call_id_context.rs` | 0.1.0 |
-| 588 | models | `openjiuwen_core::models::model_call_id_context::bind` | `函数` | bind。 | `crates/core/src/models/model_call_id_context.rs` | 0.1.0 |
-| 589 | models | `openjiuwen_core::models::model_call_id_context::ensure_bound` | `函数` | ensurebound。 | `crates/core/src/models/model_call_id_context.rs` | 0.1.0 |
+| 583 | models | `openjiuwen_core::models::model_call_id_context::EXTRA_KEY` | `常量` | extrakey常量。 | `crates/core/src/foundation/foundation/llm/model_call_id_context.rs` | 0.1.0 |
+| 584 | models | `openjiuwen_core::models::model_call_id_context::set` | `函数` | 设置。 | `crates/core/src/foundation/foundation/llm/model_call_id_context.rs` | 0.1.0 |
+| 585 | models | `openjiuwen_core::models::model_call_id_context::get` | `函数` | 获取。 | `crates/core/src/foundation/foundation/llm/model_call_id_context.rs` | 0.1.0 |
+| 586 | models | `openjiuwen_core::models::model_call_id_context::clear` | `函数` | clear。 | `crates/core/src/foundation/foundation/llm/model_call_id_context.rs` | 0.1.0 |
+| 587 | models | `openjiuwen_core::models::model_call_id_context::new_id` | `函数` | 新建id。 | `crates/core/src/foundation/foundation/llm/model_call_id_context.rs` | 0.1.0 |
+| 588 | models | `openjiuwen_core::models::model_call_id_context::bind` | `函数` | bind。 | `crates/core/src/foundation/foundation/llm/model_call_id_context.rs` | 0.1.0 |
+| 589 | models | `openjiuwen_core::models::model_call_id_context::ensure_bound` | `函数` | ensurebound。 | `crates/core/src/foundation/foundation/llm/model_call_id_context.rs` | 0.1.0 |
 | 590 | models | `openjiuwen_core::models::AssistantMessageChunk` | `结构体` | assistant消息chunk结构体。 | `crates/core/src/models/chunk.rs` | 0.1.0 |
 | 591 | models | `openjiuwen_core::models::AssistantMessage` | `结构体` | assistant消息结构体。 | `crates/core/src/models/message.rs` | 0.1.0 |
 | 592 | models | `openjiuwen_core::models::BaseMessage` | `结构体` | base消息结构体。 | `crates/core/src/models/message.rs` | 0.1.0 |
@@ -1067,15 +1069,15 @@
 | 1042 | tools | `openjiuwen_core::tools::McpToolCard` | `结构体` | mcp工具卡片结构体。 | `crates/core/src/tools/mcp/mcp_tool_card.rs` | 0.1.0 |
 | 1043 | tools | `openjiuwen_core::tools::McpToolResult` | `枚举` | mcp工具结果枚举。 | `crates/core/src/tools/mcp/mod.rs` | 0.1.0 |
 | 1044 | tools | `openjiuwen_core::tools::NO_TIMEOUT` | `常量` | notimeout常量。 | `crates/core/src/a2a/common/a2a_constants.rs` | 0.1.0 |
-| 1045 | tools | `openjiuwen_core::tools::set_request_timeout_override_seconds` | `函数` | 设置请求timeoutoverrideseconds。 | `crates/core/src/tools/mcp/client/sdk_mcp_client.rs` | 0.1.0 |
+| 1045 | tools | `openjiuwen_core::tools::set_request_timeout_override_seconds` | `函数` | 设置请求timeoutoverrideseconds。 | `crates/core/src/protocol/mcp/foundation/tool/mcp/client/sdk_mcp_client.rs` | 0.1.0 |
 | 1046 | tools | `openjiuwen_core::tools::StdioMcpClient` | `结构体` | stdiomcp客户端结构体。 | `crates/core/src/tools/mcp/stdio_client.rs` | 0.1.0 |
-| 1047 | tools | `openjiuwen_core::tools::task_support_from_tool_map` | `函数` | 任务supportfrom工具map。 | `crates/core/src/tools/mcp/task/mcp_task_metadata.rs` | 0.1.0 |
-| 1048 | tools | `openjiuwen_core::tools::McpTaskSupportMode` | `枚举` | mcp任务support模式枚举。 | `crates/core/src/tools/mcp/task/mcp_task_support_mode.rs` | 0.1.0 |
-| 1049 | tools | `openjiuwen_core::tools::register_task_support` | `函数` | 注册任务support。 | `crates/core/src/tools/mcp/task/mcp_task_tool_cards.rs` | 0.1.0 |
-| 1050 | tools | `openjiuwen_core::tools::upgrade` | `函数` | upgrade。 | `crates/core/src/tools/mcp/task/mcp_task_tool_cards.rs` | 0.1.0 |
+| 1047 | tools | `openjiuwen_core::tools::task_support_from_tool_map` | `函数` | 任务supportfrom工具map。 | `crates/core/src/protocol/mcp/foundation/tool/mcp/task/mcp_task_metadata.rs` | 0.1.0 |
+| 1048 | tools | `openjiuwen_core::tools::McpTaskSupportMode` | `枚举` | mcp任务support模式枚举。 | `crates/core/src/protocol/mcp/foundation/tool/mcp/task/mcp_task_support_mode.rs` | 0.1.0 |
+| 1049 | tools | `openjiuwen_core::tools::register_task_support` | `函数` | 注册任务support。 | `crates/core/src/protocol/mcp/foundation/tool/mcp/task/mcp_task_tool_cards.rs` | 0.1.0 |
+| 1050 | tools | `openjiuwen_core::tools::upgrade` | `函数` | upgrade。 | `crates/core/src/protocol/mcp/foundation/tool/mcp/task/mcp_task_tool_cards.rs` | 0.1.0 |
 | 1051 | tools | `openjiuwen_core::tools::McpTaskClient` | `结构体` | mcp任务客户端结构体。 | `crates/core/src/tools/mcp/task/mcp_task_client.rs` | 0.1.0 |
-| 1052 | tools | `openjiuwen_core::tools::McpTaskClientCapabilities` | `trait` | mcp任务客户端capabilitiestrait。 | `crates/core/src/tools/mcp/task/mcp_task_client_capabilities.rs` | 0.1.0 |
-| 1053 | tools | `openjiuwen_core::tools::McpTaskState` | `结构体` | mcp任务状态结构体。 | `crates/core/src/tools/mcp/task/mcp_task_state.rs` | 0.1.0 |
+| 1052 | tools | `openjiuwen_core::tools::McpTaskClientCapabilities` | `trait` | mcp任务客户端capabilitiestrait。 | `crates/core/src/protocol/mcp/foundation/tool/mcp/task/mcp_task_client_capabilities.rs` | 0.1.0 |
+| 1053 | tools | `openjiuwen_core::tools::McpTaskState` | `结构体` | mcp任务状态结构体。 | `crates/core/src/protocol/mcp/foundation/tool/mcp/task/mcp_task_state.rs` | 0.1.0 |
 | 1054 | workflow | `openjiuwen_core::workflow::generate_workflow_key` | `函数` | generate工作流key。 | `crates/core/src/runner/runner.rs` | 0.1.0 |
 | 1055 | workflow | `openjiuwen_core::workflow::WorkflowCard` | `结构体` | 工作流卡片结构体。 | `crates/core/src/workflow/base.rs` | 0.1.0 |
 | 1056 | workflow | `openjiuwen_core::workflow::WorkflowChunkType` | `枚举` | 工作流chunk类型枚举。 | `crates/core/src/workflow/base.rs` | 0.1.0 |
@@ -1213,7 +1215,7 @@
 | 1188 | agents | `openjiuwen_core::agents::RetryRequest` | `结构体` | retry请求结构体。 | `crates/core/src/agent_base/rail/rail_directives.rs` | 0.1.0 |
 | 1189 | agents | `openjiuwen_core::agents::SessionRef` | `trait` | 会话reftrait。 | `crates/core/src/session/session_ref.rs` | 0.1.0 |
 | 1190 | agents | `openjiuwen_core::agents::ToolCallInputs` | `结构体` | 工具callinputs结构体。 | `crates/core/src/agent_base/rail/event_inputs.rs` | 0.1.0 |
-| 1191 | agents | `openjiuwen_core::agents::ToolCallInputsWithMeta` | `结构体` | 工具callinputswithmeta结构体。 | `crates/core/src/agent_base/rail/tool_call_inputs_with_meta.rs` | 0.1.0 |
+| 1191 | agents | `openjiuwen_core::agents::ToolCallInputsWithMeta` | `结构体` | 工具callinputswithmeta结构体。 | `crates/core/src/foundation/singleagent/rail/tool_call_inputs_with_meta.rs` | 0.1.0 |
 | 1192 | agents | `openjiuwen_core::agents::GitHubTree` | `结构体` | githubtree结构体。 | `crates/core/src/skills/github_tree.rs` | 0.1.0 |
 | 1193 | agents | `openjiuwen_core::agents::Skill` | `结构体` | skill结构体。 | `crates/core/src/skills/Skill.rs` | 0.1.0 |
 | 1194 | agents | `openjiuwen_core::agents::SkillManager` | `结构体` | skill管理器结构体。 | `crates/core/src/skills/skill_manager.rs` | 0.1.0 |

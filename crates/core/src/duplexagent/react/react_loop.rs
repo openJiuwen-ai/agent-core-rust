@@ -504,7 +504,7 @@ impl ReactLoop {
             &[], // no staging tool messages in the plan round
             0,   // no TA commit round
             self.is_session_ua_atomicity_enabled(),
-            true, // speculative body (java `this::invokeSpeculativeModelBody`)
+            super::reactloop::react_model_invoke::DeliveryMode::Speculative,
         )
         .await
         .map_err(|e| format!("invoke_plan_model_only failed: {}", e))?;

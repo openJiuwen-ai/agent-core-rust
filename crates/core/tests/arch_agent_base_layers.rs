@@ -174,13 +174,22 @@ fn agent_base_must_not_name_agent_impl_modules_or_upper_layers() {
 #[test]
 fn duplexagent_must_not_name_agent_impl_modules() {
     let mut files = Vec::new();
-    rust_files(&manifest().join("src/duplexagent"), &mut files);
+    for dir in [
+        "src/duplexagent",
+        "src/duplex",
+        "src/protocol",
+        "src/foundation",
+    ] {
+        rust_files(&manifest().join(dir), &mut files);
+    }
 
-    // 扫描面自检：按名字锚定主实现与注册表两个关键文件。
+    // 同时覆盖旧入口、注册表、会话接口和会话循环，防止移动源码后门禁漏扫。
     let rels: Vec<String> = files.iter().map(|f| rel_path(f)).collect();
     for anchor in [
         "src/duplexagent/duplex_react_agent.rs",
         "src/duplexagent/agent_registry.rs",
+        "src/duplex/api/duplexagent/api/session/session_api.rs",
+        "src/duplex/core/duplexagent/sessionloop/async_react_loop.rs",
     ] {
         assert!(
             rels.iter().any(|r| r == anchor),

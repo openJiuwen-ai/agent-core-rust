@@ -31,6 +31,9 @@ pub mod duplex_turns;
 pub mod duplex_turn_support;
 #[cfg(feature = "duplex_core")]
 pub mod duplex_agent_turns;
+/// 语音输入、轮次接管和播报的宿主适配。
+#[cfg(feature = "duplex_core")]
+pub mod voice;
 pub(crate) mod resource;
 pub(crate) mod runner;
 // —— 2026-10-14（P7b）：**mq 面**随 `runner`（§8-12「MQ 半边与 `dmq` 同侧」）。

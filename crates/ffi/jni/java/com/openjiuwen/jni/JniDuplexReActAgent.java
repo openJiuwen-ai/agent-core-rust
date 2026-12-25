@@ -175,8 +175,8 @@ public class JniDuplexReActAgent {
     /**
      * Load session-history seed messages via the bound host's
      * {@code ReactRuntimeConfig.getSessionHistoryLoader()}. Called from Rust;
-     * returns a snake_case JSON array of {@code BaseMessage} or {@code null}
-     * (Rust falls back to empty seeds).
+     * returns a snake_case JSON array of {@code BaseMessage}. Without a loader
+     * the array is empty. Rust uses empty history if the loader fails.
      */
     public static String loadSessionHistory(Object hostAgent, String agentId, String sessionId) {
         if (hostAgent == null) {
@@ -188,7 +188,7 @@ public class JniDuplexReActAgent {
             }
             com.openjiuwen.core.duplexagent.react.ReactRuntimeConfig rc = duplex.getRuntimeConfig();
             if (rc == null || rc.getSessionHistoryLoader() == null) {
-                throw new IllegalStateException("loadSessionHistory requires a sessionHistoryLoader");
+                return "[]";
             }
             java.util.List<com.openjiuwen.core.foundation.llm.schema.BaseMessage> msgs =
                     rc.getSessionHistoryLoader().load(agentId, sessionId);
@@ -762,4 +762,3 @@ public class JniDuplexReActAgent {
 
     // 资源由显式 close()/destroy() 释放；finalize 机制已废弃（JEP 421），不再实现。
 }
-

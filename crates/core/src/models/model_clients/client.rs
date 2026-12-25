@@ -86,7 +86,9 @@ pub fn convert_messages_to_dict(messages: &[BaseMessage]) -> Vec<serde_json::Val
         .collect()
 }
 
+/// 保留 Java 日志的字段顺序，仅在序列化日志时隐藏凭据。
 pub fn messages_to_log_json(messages: &[BaseMessage]) -> String {
+    use crate::common::logging::ojw_log_support::redact_value;
     #[derive(serde::Serialize)]
     struct ToolCallJson<'a> {
         id: Option<&'a str>,
@@ -97,12 +99,12 @@ pub fn messages_to_log_json(messages: &[BaseMessage]) -> String {
     #[derive(serde::Serialize)]
     struct FunctionJson<'a> {
         name: &'a str,
-        arguments: &'a str,
+        arguments: serde_json::Value,
     }
     #[derive(serde::Serialize)]
     struct MessageJson<'a> {
         role: &'a str,
-        content: &'a serde_json::Value,
+        content: serde_json::Value,
         #[serde(skip_serializing_if = "Option::is_none")]
         tool_calls: Option<Vec<ToolCallJson<'a>>>,
         #[serde(skip_serializing_if = "Option::is_none")]
@@ -123,14 +125,20 @@ pub fn messages_to_log_json(messages: &[BaseMessage]) -> String {
                         type_: &c.type_,
                         function: FunctionJson {
                             name: &c.name,
-                            arguments: &c.arguments,
+                            arguments: {
+                                let mut args = serde_json::Value::String(c.arguments.clone());
+                                redact_value(&mut args);
+                                args
+                            },
                         },
                     })
                     .collect()
             });
+            let mut content = m.content.clone();
+            redact_value(&mut content);
             MessageJson {
                 role: &m.role,
-                content: &m.content,
+                content,
                 tool_calls,
                 tool_call_id: m.tool_call_id.as_deref(),
                 name: m.name.as_deref(),
@@ -480,6 +488,40 @@ mod tests {
             text.contains(r#""role":"user","content":"#),
             "role must precede content, got: {text}"
         );
+    }
+
+    #[test]
+    fn logs_hide_structured_secrets_without_modifying_call_or_content() {
+        let msg = BaseMessage {
+            role: "assistant".into(),
+            content: serde_json::json!([{"data":"{\"api_key\":\"private-value\"}"}]),
+            name: None,
+            tool_call_id: None,
+            tool_calls: Some(vec![crate::models::ToolCall::new(
+                "c",
+                "tool",
+                r#"{"Authorization":"private-header","label":"ok"}"#,
+            )]),
+            reasoning_content: None,
+            metadata: None,
+        };
+        let text = messages_to_log_json(std::slice::from_ref(&msg));
+        assert!(!text.contains("private-"));
+        let logged: serde_json::Value = serde_json::from_str(&text).unwrap();
+        let args: serde_json::Value = serde_json::from_str(
+            logged[0]["tool_calls"][0]["function"]["arguments"]
+                .as_str()
+                .unwrap(),
+        )
+        .unwrap();
+        assert_eq!(
+            args,
+            serde_json::json!({"Authorization":"***","label":"ok"})
+        );
+        assert!(msg.content.to_string().contains("private-value"));
+        assert!(msg.tool_calls.unwrap()[0]
+            .arguments
+            .contains("private-header"));
     }
 
     #[test]

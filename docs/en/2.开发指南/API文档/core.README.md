@@ -48,7 +48,7 @@ cargo tree --locked -p openjiuwen-core -e features
 | [`common`](core/common.README.md) | Errors, logging, schemas, and runtime configuration | Always present |
 | [`context`](core/context.README.md) | Context engine, windows, processors, and token counting | Always present |
 | [`controller`](core/controller.README.md) | Tasks, events, executors, and scheduling | Shared data and configuration are always available; execution, scheduling, task management, and event queues require `controller` |
-| [`duplexagent`](core/duplexagent.README.md) | Duplex Agent, delegation, concurrent tasks, and stream events | `duplex_agent` |
+| [`duplexagent`](core/duplexagent.README.md) | Local sessions, voice, controllers, MCP and A2A | `duplex_core` / `duplex_local` / `duplex_agent` |
 | [`graph`](core/graph.README.md) | Public routing and node-ability types for graph execution | `workflow` |
 | [`memory`](core/memory.README.md) | Long-term, graph, lite, and external memory | Root contracts are always present; engines follow `memory-*` features |
 | [`models`](core/models.README.md) | Messages, model clients, providers, prompts, and parsers | Core types are always present; providers follow feature gates |

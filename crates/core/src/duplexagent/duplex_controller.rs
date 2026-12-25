@@ -238,9 +238,34 @@ impl DuplexController {
     /// Mirrors Java `Controller.stop` (inherited): stop the scheduler, stop the
     /// event queue, clear started.
     pub async fn stop(&self) {
+        if let Some(bridge) = self.task_scheduler.session_bridge.get() {
+            bridge.stop().await;
+        }
         self.task_scheduler.stop().await;
         self.event_queue.stop().await;
         *self.started.lock().await = false;
+    }
+
+    async fn dispatch_input(
+        &self,
+        inputs: &InputEvent,
+        session: &Arc<TaskScopedAgentSessionApi>,
+        task_id: Option<&str>,
+    ) -> Result<Option<String>, BaseError> {
+        if let Some(bridge) = self.task_scheduler.session_bridge.get() {
+            if let Some(id) = bridge.submit(inputs, Arc::clone(session), task_id).await? {
+                return Ok(Some(id));
+            }
+        }
+        // 显式替换的事件处理器或执行器仍通过宿主队列接收输入。
+        self.event_queue
+            .publish_event(
+                self.card.id(),
+                session.session_id(),
+                ControllerEvent::Input(inputs.clone()),
+            )
+            .await?;
+        Ok(None)
     }
 
     /// Auto-start if not yet started (mirrors java `if (!started) start()` in
@@ -408,21 +433,17 @@ impl DuplexController {
             // (java `super.stream` does none of these — they are
             // `streamParallel`-only).
 
-            self.event_queue
-                .publish_event(
-                    &agent_id,
-                    &session_id,
-                    ControllerEvent::Input(inputs.clone()),
-                )
-                .await?;
+            let native_task_id = self.dispatch_input(inputs, &session, None).await?;
 
             // emitCompletionSignalIfIdle(session) — the scheduler helper is
             // gated on `is_parallel_session_queries_enabled` (no-op in
             // parallel), so in non-parallel mode it writes the
             // `all_tasks_processed` terminal chunk when no task is outstanding.
-            self.task_scheduler
-                .ensure_session_completion_signal(&session_id)
-                .await;
+            if native_task_id.is_none() {
+                self.task_scheduler
+                    .ensure_session_completion_signal(&session_id)
+                    .await;
+            }
 
             let rx = session.take_stream_receiver().ok_or_else(|| {
                 build_error(
@@ -431,12 +452,14 @@ impl DuplexController {
                 )
             })?;
 
-            Ok(ParallelControllerStream::new_non_parallel(
+            let mut stream = ParallelControllerStream::new_non_parallel(
                 rx,
                 Arc::clone(&self),
                 agent_id.clone(),
                 session_id.clone(),
-            ))
+            );
+            stream.native_task_id = native_task_id;
+            Ok(stream)
         }
         .await;
 
@@ -532,12 +555,8 @@ impl DuplexController {
                 .await;
 
             // eventQueue.publishEvent(agentId, session, inputs).
-            self.event_queue
-                .publish_event(
-                    &agent_id,
-                    &session_id,
-                    ControllerEvent::Input(inputs.clone()),
-                )
+            let native_task_id = self
+                .dispatch_input(inputs, &session, Some(&stream_task_id))
                 .await?;
 
             // session.streamIterator() — take the single-consumer receiver.
@@ -548,13 +567,15 @@ impl DuplexController {
                 )
             })?;
 
-            Ok(ParallelControllerStream::new(
+            let mut stream = ParallelControllerStream::new(
                 rx,
                 Arc::clone(&self),
                 agent_id.clone(),
                 session_id.clone(),
                 stream_task_id,
-            ))
+            );
+            stream.native_task_id = native_task_id;
+            Ok(stream)
         }
         .await;
 
@@ -1229,7 +1250,7 @@ impl StreamFrame {
         match self {
             StreamFrame::Chunk(c) => c,
             StreamFrame::Raw(schema) => ControllerOutputChunk::new(
-                0,
+                schema.index,
                 crate::controller::schema::controller_output::ControllerOutputPayload {
                     type_: schema.type_.clone(),
                     data: vec![crate::controller::schema::data_frame::DataFrame::json(
@@ -1265,6 +1286,7 @@ pub struct ParallelControllerStream {
     /// Whether the buffered item is the terminal chunk — yield it once, then
     /// finish (java `finishAfterNext`).
     finish_after_next: bool,
+    native_task_id: Option<String>,
 }
 
 impl ParallelControllerStream {
@@ -1308,6 +1330,7 @@ impl ParallelControllerStream {
             next_item: None,
             done: false,
             finish_after_next: false,
+            native_task_id: None,
         }
     }
 
@@ -1531,6 +1554,12 @@ impl Drop for ParallelControllerStream {
         // no-op.
         if self.done {
             return;
+        }
+        if let (Some(id), Some(bridge)) = (
+            self.native_task_id.as_deref(),
+            self.controller.task_scheduler.session_bridge.get(),
+        ) {
+            bridge.cancel(id, "stream dropped");
         }
         self.done = true;
         let controller = Arc::clone(&self.controller);

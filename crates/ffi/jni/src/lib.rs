@@ -45,6 +45,10 @@ mod jni_callback_duplex_task_executor;
 mod jni_callback_matcher;
 #[cfg(any(feature = "cockipt_device", feature = "l2", feature = "full"))]
 mod jni_duplex_turns;
+#[cfg(any(feature = "cockipt_device", feature = "l2", feature = "full"))]
+mod jni_voice_runtime;
+#[cfg(any(feature = "l2", feature = "full"))]
+mod jni_session;
 
 // 基础 ReAct callbacks 留在 L0；桥接文件内部会单独门控 Duplex 专属实现。
 mod jni_callback_rail;
@@ -258,6 +262,10 @@ pub extern "system" fn JNI_OnLoad(
     jni_agent_team_runtime::register_agent_team_runtime_methods(&mut env);
     #[cfg(any(feature = "cockipt_device", feature = "l2", feature = "full"))]
     jni_duplex_turns::register_duplex_turn_methods(&mut env);
+    #[cfg(any(feature = "cockipt_device", feature = "l2", feature = "full"))]
+    jni_voice_runtime::register_voice_runtime_methods(&mut env);
+    #[cfg(any(feature = "l2", feature = "full"))]
+    jni_session::register(&mut env);
     // The async team ledger is only useful when the runner executor reports
     // agent lifecycle; install once per process (idempotent).
     #[cfg(any(feature = "cockipt_device", feature = "l2", feature = "full"))]

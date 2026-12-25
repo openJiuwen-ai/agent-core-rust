@@ -73,6 +73,9 @@ Android Java 模型客户端受 `java.net.http` 平台限制，模型调用应�
 | 扩展模块·必选 | Duplex Agent | `com.openjiuwen.core.duplexagent.DuplexReActAgent` | 双工 Agent 入口 |
 | 扩展模块·必选 | Duplex Agent | `com.openjiuwen.core.duplexagent.DuplexAgentStream` | 双工流式门面 |
 | 扩展模块·必选 | Duplex Agent | `com.openjiuwen.core.duplexagent.DuplexAgentTurnRuntime` | 单 Agent duplex turn 运行时（接管与迟到结果合并） |
+| 扩展模块 | Duplex Agent | `com.openjiuwen.core.duplexagent.DuplexVoiceRuntime` | 本地语音轮次管理和事件回调 |
+| 扩展模块 | Duplex Agent | `com.openjiuwen.core.duplexagent.sessionloop.SessionEngine` | [会话、协议和工具端口](jni/duplexagent/session_engine.md) |
+| 扩展模块 | Duplex Agent | `com.openjiuwen.core.duplexagent.DuplexVoiceRuntime.Listener` | 接收异步语音事件 |
 | 扩展模块·必选 | Duplex Agent | `com.openjiuwen.core.duplexagent.DuplexAsyncDelegationHandoff` | A2A settle 门面 |
 | 扩展模块·必选 | Duplex Agent | `com.openjiuwen.core.duplexagent.DuplexDelegationSession` | 会话级委派 API |
 | 扩展模块·必选 | Duplex Agent | `com.openjiuwen.core.duplexagent.DuplexGatedToolKeys` | 门控协议常量及判断工具 |
@@ -142,6 +145,7 @@ Android Java 模型客户端受 `java.net.http` 平台限制，模型调用应�
 | 扩展模块 | Duplex Agent | `com.openjiuwen.core.duplexagent.stream.AgentStreamEvent` | 双工流式事件体 |
 | 扩展模块 | Duplex Agent | `com.openjiuwen.core.duplexagent.stream.AgentStreamEventType` | 双工流式事件类型枚举 |
 | 扩展模块 | Duplex Agent | `com.openjiuwen.core.duplexagent.DuplexAgentTurnRuntime.TurnHandle` | 单 Agent turn 句柄（turnId + 状态） |
+| 扩展模块 | Duplex Agent | `com.openjiuwen.core.duplexagent.DuplexVoiceRuntime.Config` | 语音模型、工具和音频缓冲配置 |
 | 扩展模块 | MCP | `com.openjiuwen.core.foundation.tool.mcp.task.McpTaskStatusMessages` | MCP 任务状态文案 |
 | 扩展模块 | MCP | `com.openjiuwen.core.foundation.tool.mcp.task.McpTaskToolCard` | MCP 任务工具卡片 |
 
@@ -371,7 +375,7 @@ AgentRail 是允许继承的回调扩展点，用于在 Agent、模型和工具�
 
 ## 3. Duplex Agent 扩展模块 API
 
-本章重点说明 Duplex Agent、异步 MCP、A2A 委派和双工流式交互使用的扩展接口。覆盖当前 Demo 使用的 31 个公开类型：Duplex/core 功能接口 14 个、A2A 功能接口 4 个、数据结构 13 个。
+本章重点说明 Duplex Agent、异步 MCP、A2A 委派和双工流式交互使用的扩展接口。接口按使用场景组织，实际可用范围以构建档位为准。
 
 应用只应使用本章列出的公开门面和 SPI。`DuplexAbilityManager`、`DuplexDelegationRails`、内部 delegation store、JNI handle 及 `com.openjiuwen.jni.*` 不属于应用接口。
 
@@ -380,6 +384,7 @@ AgentRail 是允许继承的回调扩展点，用于在 Agent、模型和工具�
 | 使用场景 | 必要接口 | 说明 |
 | --- | --- | --- |
 | 基础 Duplex Agent | `DuplexReActAgent`、`ReactRuntimeConfig`、`DuplexControllerConfig`、`TaskScopedAgentSessionApi` | 构建双工 Agent、配置控制器并提供任务级会话。 |
+| 语音双工 | `DuplexVoiceRuntime`、`Config`、`Listener` | 从已注册的智能体创建本地语音运行时。 |
 | 带过程标签的流式输出 | `DuplexAgentStream`、`AgentStreamEvent`、`AgentStreamEventType` | 输出模型、工具和 Agent 生命周期事件。 |
 | Matcher 快速路由 | `AbstractTaskMatcher`、`MatchContext`、`MatchResult`、`MatcherToolCallUtils` | 在进入 LLM 前将请求路由到固定任务或 ToolCall。 |
 | 异步 MCP 结果补推 | `McpAsyncTaskResultSink`、`McpAsyncTaskProgressPayload` | 主对话结束后继续向 UI 推送后台进度和结果。 |
@@ -404,6 +409,7 @@ AgentRail 是允许继承的回调扩展点，用于在 Agent、模型和工具�
 | `com.openjiuwen.core.duplexagent.matcher.MatcherToolCallUtils` | `fromMap(id, toolName, args)`、`single(...)` | 将 Matcher 产生的参数转换为框架 `ToolCall`。 | Matcher 需要直接生成工具调用时使用。 |
 | `com.openjiuwen.core.duplexagent.DuplexReActAgent` | public：构造函数、`configure(...)`、`registerRail(...)`、`setParallelToolExecutionEnabled(...)`、`setMcpAsyncTaskResultSink(...)`、`executeTools(...)`、`releaseSession(...)`；protected：`addMatcher(...)`、`addTaskExecutor(...)` | Duplex Agent 主入口，组合 ReAct、Matcher、Controller、Rail、工具和流式能力。 | 所有 Duplex Agent 场景的标准入口。应用直接调用 public 门面；自定义子类仅通过标明的 protected 钩子装配 Matcher 或 TaskExecutor。 |
 | `com.openjiuwen.core.duplexagent.DuplexAgentTurnRuntime` | `attach(agent)`、`startTurn(sessionId, messageJson, turnId)`、`cancelTurn(turnId)`、`status(turnId)`、`listTurns(sessionId)`、`sweep()` | 单 Agent duplex turn 运行时：把 turn registry 绑定到一个 Agent，新输入接管旧 turn，迟到的 DA/工具结果合并进后继回答。 | 需要单 Agent 多轮接管/合并播报时使用；与团队运行时共用进程级 registry，一个进程只保留一个 `TURN_*` 监听器。 |
+| `com.openjiuwen.core.duplexagent.DuplexVoiceRuntime` | `attach`、`setListener`、`start`、`pushAudio`、`onAsrSpeechStarted`、`onAsrFinal`、`onVoiceState`、`state`、`stop`、`close` | 接入宿主音频、识别、工具和播报，详见第 3.4 节。 |
 | `com.openjiuwen.core.duplexagent.schema.BackgroundCompletionQueryFormatter` | `format(BackgroundDelegationCompletionPayload)` | 自定义后台委派完成后送入模型的合成用户请求。通过 `ReactRuntimeConfig` 注册。 | 有后台完成播报时使用；未配置时使用框架默认实现。 |
 | `com.openjiuwen.core.duplexagent.schema.InFlightSyntheticTaFormatter` | `format(toolName, userQuery)` | 在用户打断在途委派时生成合成 Tool/Assistant 文案。通过 `ReactRuntimeConfig` 注册。 | 启用 in-flight placeholder 或会话原子性时使用。 |
 | `com.openjiuwen.core.runner.drunner.remoteclient.A2aCapableRemoteAgent` | `streaming(agentId, description, resolver, streaming)`、`invokeStreaming(inputs, consumer)` | 创建支持 A2A 的远程 Agent，并在调用时消费远程流。 | 注册远程 Agent 或执行 sticky resume 时必须使用。 |
@@ -420,6 +426,54 @@ AgentRail 是允许继承的回调扩展点，用于在 Agent、模型和工具�
 7. 会话完成后调用 `Runner.release(sessionId)` 或 `DuplexReActAgent.releaseSession(sessionId)`；A2A Server 和外部连接同时执行对应的 `shutdown()` 或 `close()`。
 
 `DuplexRoundContext` 是线程本地的 round-scoped 状态，切换线程后不可读取；`PendingRemoteView` 是只读视图，业务代码不得绕过 `DuplexDelegationSession` 修改内部 Store；门控协议必须使用 `DuplexGatedToolKeys`，不得在应用中复制常量。
+
+### 3.4 DuplexVoiceRuntime
+
+`com.openjiuwen.core.duplexagent.DuplexVoiceRuntime` 适用于 `cockipt_device`、`l2` 和 `full`。先注册并配置 `DuplexReActAgent`。同一智能体和会话 ID 可在文字与语音调用之间复用历史。宿主负责采集、ASR、DVM 和播报，核心负责轮次、模型请求、工具调用和事件。对应的 [Rust 模块](core/duplexagent/duplexagent.md) 提供可替换的端口。
+
+1. 用 `new DuplexVoiceRuntime.Config(fcEndpoint, fcApiKey, fcModel, fcSystemPrompt)` 设置完整请求地址、可选凭据、模型名和系统提示。地址、模型名、系统提示和 `sessionId` 不能为空。凭据从运行环境读取。调试录音路径 `debugAudioPath` 默认关闭。
+2. 调用 `attach(agent, sessionId, config)` 获得句柄。用 `setListener` 接收异步 JSON 事件，回调若需更新界面，请切换到 UI 线程。每个句柄的事件独立分发。
+3. 调用 `start()`，使用 `pushAudio(byte[])` 输入 16 kHz 单声道 PCM16，或传入采样率和声道数。每帧必须包含完整采样。开始说话时调用 `onAsrSpeechStarted()` 保留最近 300 毫秒。用 `onAsrFinal(utteranceId, text, rejectionType)` 结束语音段。空标识由 JNI 生成，处理中不要复用同一标识。重复标识会触发错误并保留下一句的录音。`reject` 直接拒识，`multiturn` 和空值进入正常处理。`onVoiceState("interrupt")` 只标记可能的打断。
+4. `state()` 返回 `idle`、`listening`、`thinking` 或 `speaking`。`stop()` 取消当前和排队的语音轮、清空缓冲，可重新启动。`close()` 注销监听器并释放句柄，再次操作已关闭的句柄会抛出 `IllegalStateException`。对话结束后另行释放 Agent 会话。
+
+两段语音重叠时，模型拒识会保留上一轮回答。接受新指令后，工具只在正式会话提交计划后执行。
+
+| 配置或事件 | 行为 |
+| --- | --- |
+| `fcToolsJson`、`toolCallConfigJson` | 传入工具定义和紧凑调用解析配置。工具仍需在智能体中注册。 |
+| `fcTimeoutMs`、`maxToolRounds`、`includeHistoryInAudio` | 默认请求超时 90 秒，首轮音频后最多 3 轮工具续调，音频请求默认带历史。 |
+| `mergeWindowMs`、`mergeExtendMs` | 语音后继轮在工具续调前等待前一轮结果，默认上限为 4000 毫秒。窗口内的结果由后继轮汇总一次。保留 `mergeExtendMs` 以兼容旧配置，JNI 只读取 `mergeWindowMs`。 |
+| `textFallbackOnAudioReject` | 默认关闭。开启后，仅音频模型拒识才使用转写文本补试。 |
+| `fcAnswerAfterTools` | 默认关闭。开启后优先使用宿主播报模板汇总工具结果。现有宿主可继续用 `JniVoiceRuntime.setToolResultSummarizer` 安装进程级汇总回调，卸载时传入 `null`。 |
+| `TOOL_CALL`、`TOOL_RESULT` | `turnId` 关联已采纳的首批工具调用及工具返回。 |
+| `REPLY`、`REJECT`、`ERROR` | 分别读取 `text`、`reason`、`message`。拒识时不播报新答案。 |
+| `STATE`、`INTERRUPT`、`TTS_STOP`、`TTS_SPEAK`、`DVM_FEED_TEXT`、`DVM_TEXT_END` | 分别处理状态、打断、语音播放及 DVM 文本输入。 |
+
+下面的片段接收已注册的智能体、配置和监听器。宿主需持有返回的运行时，等异步事件处理完成后再调用 `close()`。
+
+```java
+import com.openjiuwen.core.duplexagent.DuplexReActAgent;
+import com.openjiuwen.core.duplexagent.DuplexVoiceRuntime;
+
+final class VoiceSession {
+    static DuplexVoiceRuntime open(DuplexReActAgent agent, String sessionId,
+                                   DuplexVoiceRuntime.Config config,
+                                   DuplexVoiceRuntime.Listener listener) {
+        DuplexVoiceRuntime voice = DuplexVoiceRuntime.attach(agent, sessionId, config);
+        voice.setListener(listener);
+        voice.start();
+        return voice;
+    }
+}
+```
+
+### 3.5 A2A 服务端兼容入口
+
+`OpenJiuwenA2aServer.create(agentId, port, address, contextPath, cardSpec, taskStore, registries)` 保留旧项目使用的签名并标为弃用。新调用方将监听参数放入 `new OpenJiuwenA2aServer.Endpoint(port, address, contextPath)`，调用接收 `Endpoint` 的重载，结束时调用 `shutdown()`。该服务端需要提供 A2A 的构建档位。
+
+### 3.6 AgentCommonSDK 会话
+
+`com.openjiuwen.core.duplexagent.sessionloop.SessionEngine` 通过 `start`、`context` 组装 `api.session.SessionApi` 端口。`sessionadapter` 提供 MCP 目录和任务、A2A 委派及 HTTP 流式传输。Java 端使用 `com.openjiuwen.core.awareness.expression.ExpressionEngine.evaluate` 计算条件。详见 [接口、生命周期与 SDK 验证](jni/duplexagent/session_engine.md)。
 
 ## 4. OpenJiuwen-JNI使用示例
 

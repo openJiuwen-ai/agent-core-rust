@@ -98,6 +98,7 @@ com/openjiuwen/core/duplexagent/DuplexDelegationSession.java
 com/openjiuwen/core/duplexagent/DuplexGatedToolKeys.java
 com/openjiuwen/core/duplexagent/DuplexReActAgent.java
 com/openjiuwen/core/duplexagent/DuplexRoundContext.java
+com/openjiuwen/core/duplexagent/DuplexVoiceRuntime.java
 com/openjiuwen/core/duplexagent/async/api/McpAsyncTaskContracts.java
 com/openjiuwen/core/duplexagent/async/api/McpAsyncTaskProgressPayload.java
 com/openjiuwen/core/duplexagent/async/api/McpAsyncTaskProgressQueryFormatter.java
@@ -317,6 +318,7 @@ com/openjiuwen/jni/JniTaskMatcher.java
 com/openjiuwen/jni/JniTaskScheduler.java
 com/openjiuwen/jni/JniTokenCounter.java
 com/openjiuwen/jni/JniToolCallback.java
+com/openjiuwen/jni/JniVoiceRuntime.java
 com/openjiuwen/jni/LocalAsyncToolHandle.java
 com/openjiuwen/jni/LocalAsyncToolStatus.java
 com/openjiuwen/jni/ModelCallInputsHydrator.java

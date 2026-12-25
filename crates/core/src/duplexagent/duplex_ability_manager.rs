@@ -515,7 +515,7 @@ impl DuplexAbilityManager {
             Some(AgentCallbackEvent::OnToolException),
             firer,
             |ctx| {
-                let kwargs = invoke_kwargs.clone();
+                let kwargs = invoke_kwargs.clone().with_rail_inputs(&ctx.inputs);
                 // Mirror Java `railedExecuteSingleToolCall` body:
                 //   if (inputs.getToolArgs() != null) toolCall.setArguments(...)
                 // Prefer `tool_args` over nested `tool_call.arguments` so HOST
@@ -596,36 +596,16 @@ impl DuplexAbilityManager {
             }
         };
 
-        // Write result/msg + response_meta back into `tool_ctx.inputs` BEFORE
-        // AfterToolCall (Java RemoteAgentDelegationRail needs the Map).
-        // `tool_msg` MUST be a ToolMessage-shaped object (not a bare string):
-        // JNI `JniDuplexReActAgent.parseInputs` deserializes into Java
-        // `ToolCallInputs.toolMsg: ToolMessage`. A JSON string there makes
-        // GSON fail → inputs=null → every after* rail silently no-ops
-        // (no `[RAIL] after tool call`, no skipU*).
-        if let Ok(mut inputs) =
+        // AfterToolCall 需要同时看到执行结果、调用前改写的参数和 MCP 响应元数据。
+        if let Ok(inputs) =
             serde_json::from_value::<ToolCallInputsWithMeta>(tool_ctx.inputs.clone())
         {
-            inputs.base.tool_result = Some(entry.result.clone());
-            if let Some(tm) = &entry.tool_message {
-                inputs.base.tool_msg = serde_json::to_value(tm).ok().or_else(|| {
-                    Some(serde_json::json!({
-                        "role": "tool",
-                        "content": tm.content.clone(),
-                        "tool_call_id": tm.tool_call_id,
-                        "name": tm.name,
-                    }))
-                });
-            }
-            if let Some(sink) = &response_sink {
-                let meta = sink.lock().unwrap().clone();
-                if !meta.is_empty() {
-                    inputs.tool_response_meta = Some(meta);
-                }
-            }
+            let meta = response_sink
+                .map(|sink| sink.lock().unwrap_or_else(|err| err.into_inner()).clone());
+            let inputs =
+                inputs.with_response(entry.result.clone(), entry.tool_message.as_ref(), meta);
             tool_ctx.inputs = serde_json::to_value(&inputs).unwrap_or(Value::Null);
         }
-
         tool_ctx
             .fire(AgentCallbackEvent::AfterToolCall, firer)
             .await;
@@ -1292,12 +1272,85 @@ mod tests {
         }
         async fn send_custom_request(
             &self,
-            _: &str,
-            _: &Value,
+            method: &str,
+            params: &Value,
             _: f32,
         ) -> Result<Value, BaseError> {
-            Ok(json!({}))
+            if method != "tools/call" || params["name"] != "metadataLookup" {
+                return Ok(json!({}));
+            }
+            assert!(params.get("task").is_none());
+            Ok(json!({
+                "content": [{"type":"text","text":"first"}, {"type":"text","text":"second"}],
+                "isError": params["arguments"]["fail"] == true,
+                "structuredContent": {"count": 2},
+                "_meta": {"trace": params["_meta"]["trace"], "fromServer": true}
+            }))
         }
+    }
+
+    #[tokio::test]
+    async fn sdk_response_metadata_survives_duplex_tool_success_and_error() {
+        use crate::tools::SdkMcpClient;
+
+        let config = serde_json::from_value(json!({
+            "server_id": "meta-test",
+            "server_name": "test",
+            "server_path": "http://127.0.0.1:1/mcp"
+        }))
+        .unwrap();
+        let sdk = SdkMcpClient::from_config(config).unwrap();
+        sdk.replace_sync_client(Arc::new(StubMcpClient), None)
+            .await
+            .unwrap();
+        let raw = sdk
+            .call_tool_with_meta("metadataLookup", &json!({}), None, 1.)
+            .await
+            .unwrap();
+        assert_eq!(raw["structuredContent"]["count"], 2);
+        assert_eq!(raw["content"].as_array().unwrap().len(), 2);
+        let card = McpToolCard {
+            base: BaseCard::with_id("meta-test.test.metadataLookup", "metadataLookup", "test"),
+            server_name: "test".into(),
+            server_id: "meta-test".into(),
+            input_params: json!({}),
+        };
+        let tool: Arc<dyn Tool> = Arc::new(McpTool::new(
+            sdk.clone(),
+            card,
+            "meta-test.test.metadataLookup".into(),
+            Some(sdk.clone()),
+        ));
+        let adapter = DuplexAbilityManager::new().mcp_tool_adapter;
+        for fail in [false, true] {
+            let kwargs = adapter
+                .assemble_tool_kwargs(None, None)
+                .await
+                .with_rail_inputs(
+                    &json!({"tool_request_meta": {"trace": if fail { "bad" } else { "ok" }}}),
+                );
+            let entry = adapter
+                .invoke_resolved_tool(
+                    &ToolCall::new("c", "metadataLookup", "{}"),
+                    &json!({"fail": fail}),
+                    None,
+                    &kwargs,
+                    tool.clone(),
+                )
+                .await;
+            if fail {
+                let message = entry.result.as_str().unwrap();
+                assert!(message.starts_with("Tool execution error:"), "{message}");
+                assert!(message.contains("first\nsecond"), "{message}");
+            } else {
+                assert_eq!(entry.result, json!("first\nsecond"));
+            }
+            let meta = kwargs.response_meta_sink.unwrap();
+            let response = meta.lock().unwrap();
+            assert_eq!(response["trace"], if fail { "bad" } else { "ok" });
+            assert_eq!(response["fromServer"], true);
+        }
+        sdk.disconnect(1.).await.unwrap();
     }
 
     #[test]
@@ -1447,6 +1500,37 @@ mod tests {
             "contextHubLocalRef": "poi_search@1",
             "contextHubInfoPayload": [{"label": "陆家嘴", "detail": "上海市浦东新区"}],
         })
+    }
+
+    #[test]
+    fn tool_metadata_follows_rail_rewrites_and_preserves_call_result() {
+        let call = ToolCall::new("c-1", "lookup", "{}");
+        let mut inputs = ToolCallInputsWithMeta::from_tool_call(&call);
+        let mut kwargs = AsyncTaskKwargs::default();
+        kwargs.request_meta = Some(serde_json::json!({"old": true}));
+        inputs.base.tool_args = serde_json::json!({"value": "new"});
+        inputs.tool_request_meta = Some(serde_json::Map::from_iter([(
+            "trace".into(),
+            serde_json::json!("current"),
+        )]));
+        let kwargs = kwargs.with_rail_inputs(&serde_json::to_value(&inputs).unwrap());
+        assert_eq!(
+            kwargs.request_meta,
+            Some(serde_json::json!({"trace": "current"}))
+        );
+        let response = serde_json::Map::from_iter([("server".into(), serde_json::json!(7))]);
+        let updated = inputs.with_response(
+            serde_json::json!({"ok": true}),
+            Some(&ToolMessage::new("c-1", "done")),
+            Some(response),
+        );
+        assert_eq!(updated.base.tool_args["value"], "new");
+        assert_eq!(updated.base.tool_msg.unwrap()["tool_call_id"], "c-1");
+        assert_eq!(updated.base.tool_result.unwrap()["ok"], true);
+        assert_eq!(updated.tool_request_meta.unwrap()["trace"], "current");
+        assert_eq!(updated.tool_response_meta.unwrap()["server"], 7);
+        let cleared = kwargs.with_rail_inputs(&serde_json::json!({"tool_request_meta": {}}));
+        assert!(cleared.request_meta.is_none());
     }
 
     #[test]

@@ -1,6 +1,6 @@
-//! `models` — LLM 侧模块根兼门面（物理实现 `src/models/`，本文件即 `models` 模块根）。
+//! `models` — LLM 侧模块根兼门面（本文件是 `models` 模块根）。
 //!
-//! 原 `foundation::llm` 已物理并入此处，`foundation::prompt` 拍平为
+//! 与 Java 扩展对齐的模型实现位于 `src/foundation/foundation/llm`，`foundation::prompt` 拍平为
 //! `src/models/prompt_template.rs`（方案见 hupii_docs《jiuwen-core-foundation拆解-方案与计划》）。
 //! 可见性分层：子模块一律 `pub(crate)`（crate 内深路径可达），对外只走下方
 //! "公开门面清单"；原 llm 根 re-export 清单中门面未收录的条目已随合并裁撤，
@@ -16,7 +16,13 @@
 // provider 面各随一刀：`models-{openai,dashscope,inference-affinity,custom}`。
 pub(crate) mod base_model_info;
 pub(crate) mod chunk;
+#[cfg(feature = "models-custom")]
+#[path = "foundation/foundation/llm/framework_model_client_factory.rs"]
+mod framework_model_client_factory;
 pub(crate) mod generation;
+#[cfg(feature = "models-openai")]
+#[path = "foundation/foundation/llm/http/mod.rs"]
+pub(crate) mod http;
 pub(crate) mod http_observation;
 #[cfg(feature = "models-inference-affinity")]
 pub(crate) mod inference_affinity_model;
@@ -37,6 +43,7 @@ pub(crate) mod tool_call;
 pub(crate) mod usage;
 
 // —— 整模块放行（task 作用域 set/get/clear，外部路径 models::model_call_id_context）——
+#[path = "foundation/foundation/llm/model_call_id_context.rs"]
 pub mod model_call_id_context;
 
 // —— crate 内浅路径/深别名（原 llm 根 backward-compat 组；仅保留实际使用者）——
@@ -93,3 +100,39 @@ pub use prompt_template::PromptTemplate;
 // FFI hosts bind the message-based template (graph prompts, `to_messages`)
 // through this alias; the `prompt` module itself stays crate-private.
 pub use prompt::PromptTemplate as MessagesPromptTemplate;
+
+// 自定义模型接入只暴露构造器、回调及其返回值。
+#[cfg(feature = "models-custom")]
+pub use framework_model_client_factory::FrameworkModelClientFactory;
+#[cfg(feature = "models-custom")]
+pub use generation::{AudioGenerationResponse, ImageGenerationResponse, VideoGenerationResponse};
+#[cfg(feature = "models-custom")]
+pub use model_clients::{
+    framework_model_client::FrameworkModelClient,
+    model_image_generation::ModelImageGeneration,
+    model_invoke::ModelInvoke,
+    model_speech_generation::ModelSpeechGeneration,
+    model_stream::{ModelChunks, ModelStream},
+    model_video_generation::ModelVideoGeneration,
+};
+
+/// 宿主替换模型 HTTP 传输所需的请求、响应和注册入口。
+#[cfg(feature = "models-openai")]
+pub mod model_http {
+    pub use super::http::{
+        framework_model_http_engine::FrameworkModelHttpEngine,
+        model_http_cancellation::ModelHttpCancellation,
+        model_http_engine::{EngineStream, ModelHttpEngine},
+        model_http_engine_provider::ModelHttpEngineProvider,
+        model_http_engine_registry::{
+            clear, clear_if_current, current, has_external, register, PROVIDER_DEFAULT,
+            PROVIDER_PROPERTY,
+        },
+        model_http_engines::{create, create_jdk},
+        model_http_execute::ModelHttpExecute,
+        model_http_request::ModelHttpRequest,
+        model_http_response::ModelHttpResponse,
+        model_http_stream::ModelHttpStream,
+        model_http_stream_exception::{ModelHttpStreamException, ModelStreamFailure},
+    };
+}

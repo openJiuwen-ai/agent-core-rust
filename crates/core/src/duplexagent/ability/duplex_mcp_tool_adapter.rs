@@ -137,16 +137,7 @@ impl DuplexMcpToolAdapter {
             kwargs.session = Some(scoped);
         }
         if let Some(ctx) = ctx {
-            if let Ok(inputs) = serde_json::from_value::<
-                crate::agent_base::rail::ToolCallInputsWithMeta,
-            >(ctx.inputs.clone())
-            {
-                if let Some(req) = inputs.tool_request_meta {
-                    if !req.is_empty() {
-                        kwargs.request_meta = Some(Value::Object(req));
-                    }
-                }
-            }
+            kwargs = kwargs.with_rail_inputs(&ctx.inputs);
             let controller = ctx
                 .agent
                 .and_then(|a| a.as_duplex_host_agent())
