@@ -10,7 +10,7 @@ Source facade: `crates/core/src/runner/mod.rs`. Runner is the process execution 
 | `AgentRef` | Select an execution object by registered id or Agent instance |
 | `ResourceMgr` | Register/query Agents, Tools, Models, Prompts, system operations, and (when enabled) MCP servers |
 
-`runner::duplex_team` requires both `duplex_agent` and `multi_agent`; `runner::duplex_turns` requires only `duplex_agent`. These are public host/FFI adapter surfaces. Other Runner submodules remain internal.
+With `duplex_core`, register `DuplexReActAgent::agent_factory()` and use `AgentRef::Id` or `AgentRef::Instance` in `run_agent` and `run_agent_streaming`. Supply a session with the same ID to reuse history. `Runner::release` handles checkpoints. Call `release_session` on the original agent to clear engine history. See [registration, streaming and voice control](../duplexagent/duplexagent.md).
 
 ## struct Runner
 

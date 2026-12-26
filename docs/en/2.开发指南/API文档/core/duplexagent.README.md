@@ -1,13 +1,12 @@
 # duplexagent
 
-Source: `crates/core/src/duplexagent/`. The whole module is gated by `duplex_agent`. It supports continued user input, concurrent tasks, Host/Worker delegation, and background completion events.
+Use `duplex_core` for local sessions and voice ports. `duplex_local` adds MCP, and `duplex_agent` also includes remote A2A.
 
-**Features**: `duplex_agent`
-
-**Types / traits / submodules**:
-
-| API | Description |
+| API | Purpose |
 | --- | --- |
-| [DuplexReActAgent / DuplexControllerConfig](duplexagent/duplexagent.md) | Core interfaces, usage contracts, and examples |
+| [DuplexReActAgent / DuplexStream / DuplexTurnRegistry](duplexagent/duplexagent.md) | BaseAgent, Runner and A2A Server integration, local text requests, streaming and turn cancellation |
+| [SessionEngine / Bindings / Session](duplexagent/duplexagent.md) | Session contract and a runnable local example |
+| [McpCallAdapter / A2aCallAdapter](duplexagent/duplexagent.md) | Tool calls, tasks and remote delegation |
+| [VoiceTurnRuntime / VoiceAgentTurnExecutor](duplexagent/duplexagent.md) | Voice turns, rejection and shutdown |
 
-[Back to core overview](../core.README.md)
+[Back to the core overview](../core.README.md)

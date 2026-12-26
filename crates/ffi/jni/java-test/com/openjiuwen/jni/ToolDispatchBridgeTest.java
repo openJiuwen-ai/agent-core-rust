@@ -7,8 +7,6 @@ package com.openjiuwen.jni;
 import com.openjiuwen.core.foundation.tool.ToolCard;
 import com.openjiuwen.core.foundation.tool.function.LocalFunction;
 import com.openjiuwen.core.foundation.tool.mcp.McpServerConfig;
-import com.openjiuwen.core.duplexagent.DuplexReActAgent;
-import com.openjiuwen.core.duplexagent.react.ReactRuntimeConfig;
 import com.openjiuwen.core.singleagent.agents.ReActAgentConfig;
 import com.openjiuwen.core.singleagent.schema.AgentCard;
 
@@ -72,32 +70,16 @@ class ToolDispatchBridgeTest {
                 "java registry must still resolve the tool by name");
     }
 
-    /**
-     * 2c-β-8 MCP tool visibility bridge: {@code abilityManager.add(McpServerConfig)}
-     * now also forwards the server's already-registered tool cards to the rust
-     * side (mirroring {@code AbilityManager.appendMcpToolInfos}). With no such
-     * server in resourceMgr the expansion resolves zero cards — the java-side
-     * add must still succeed (swallow-and-warn contract) and store the config.
-     * The real expansion (cards reaching the rust loop) is verified by the
-     * demo e2e against the live mcp-tool-service.
-     */
     @Test
     void abilityManagerAddMcpServerConfig_does_not_break_java_add() {
-        ReActAgentConfig rc = new ReActAgentConfig();
-        rc.configureModelClient("OpenAI", "ci-dummy-key", "http://127.0.0.1:1", "ci-dummy-model", false);
-        ReactRuntimeConfig runtimeConfig = new ReactRuntimeConfig(rc, "ci");
-        AgentCard card = new AgentCard();
-        card.setName("mcp_bridge_ci");
-        card.setDescription("ci");
-        DuplexReActAgent agent = new DuplexReActAgent(card, runtimeConfig, null);
-
+        var abilities = new com.openjiuwen.core.singleagent.AbilityManager();
         McpServerConfig config = McpServerConfig.builder()
                 .serverId("ci-mcp-server")
                 .serverName("ci-mcp-server")
                 .serverPath("http://127.0.0.1:1/mcp/none")
                 .build();
-        assertDoesNotThrow(() -> agent.getAbilityManager().add(config));
-        assertNotNull(agent.getAbilityManager().get("ci-mcp-server"),
+        assertDoesNotThrow(() -> abilities.add(config));
+        assertNotNull(abilities.get("ci-mcp-server"),
                 "java ability manager must store the McpServerConfig");
     }
 
@@ -113,19 +95,13 @@ class ToolDispatchBridgeTest {
      */
     @Test
     void abilityManagerAddAgentCard_sinks_executable_wrapper_to_resource_mgr() {
-        ReActAgentConfig rc = new ReActAgentConfig();
-        rc.configureModelClient("OpenAI", "ci-dummy-key", "http://127.0.0.1:1", "ci-dummy-model", false);
-        ReactRuntimeConfig runtimeConfig = new ReactRuntimeConfig(rc, "ci");
-        AgentCard owner = new AgentCard();
-        owner.setName("agent_ability_ci_owner");
-        owner.setDescription("ci");
-        DuplexReActAgent agent = new DuplexReActAgent(owner, runtimeConfig, null);
+        var abilities = new com.openjiuwen.core.singleagent.AbilityManager();
 
         AgentCard remote = new AgentCard();
         remote.setId("ci-remote-agent");
         remote.setName("ci-remote-agent");
         remote.setDescription("ci remote");
-        assertDoesNotThrow(() -> agent.getAbilityManager().add(remote));
+        assertDoesNotThrow(() -> abilities.add(remote));
 
         com.openjiuwen.core.foundation.tool.Tool wrapper =
                 com.openjiuwen.core.runner.Runner.resourceMgr().getTool("ci-remote-agent");

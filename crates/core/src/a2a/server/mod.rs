@@ -9,11 +9,7 @@
 //! 除非它确实属另一把刀。
 
 pub mod a2a_agent_card_builder;
-// —— 分层 feature 刀（§3.1 注③ / §4.6）：下面这一簇是 **a2a server 的 duplex 宿主
-//    agent 执行器**（`RustA2aExecutor` 的驱动链 + 它的流式 settle/map 助手 + 处理器
-//    抽象），直连 `crate::duplexagent`，故随 `a2a_server` 刀门控——`a2a_server` 的声明式
-//    闭包带 `duplex_agent`（Cargo.toml），故"有 server 必有 duplexagent"，不会出现残缺态。
-//    L0/L1 两刀皆无 ⇒ 整簇出图；L2/`full` 恒在。 ——
+// 通用控制器和 ReAct 执行器由 a2a_server 门控。
 #[cfg(feature = "a2a_server")]
 pub mod a2a_agent_handler;
 pub mod a2a_request_context;
@@ -48,7 +44,7 @@ pub use a2a_request_context::A2aRequestContext;
 // 归位到本命名空间——`a2a` 自 C09/C10 起拆成 `a2a::client` + `a2a::server` 两个对外
 // 命名空间（清单文档 Q6）。**只收实测有外部消费方的那几项**（jni / jiuwen-va）：
 // 其余根别名（`stream_mapper` / `stream_settle` / `agent_card_builder` /
-// `duplex_agent_handler` / `agent_registry_service` …）零外部消费者 ⇒ 只在
+// `agent_registry_service` …）零外部消费者 ⇒ 只在
 // `a2a/mod.rs` 留 `pub(crate) use`，不在此给对外名。
 //
 // 本模块的子模块**仍为 `pub mod`**（与 `a2a::client` 同，C09 亦未下沉）——见施工方案

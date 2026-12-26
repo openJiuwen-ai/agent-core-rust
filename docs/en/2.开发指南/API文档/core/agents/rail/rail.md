@@ -53,7 +53,6 @@ The executor schedules rails around the actual call and handles completion, retr
 | --- | --- |
 | `as_base_agent()` | Returns `Option<&dyn BaseAgent>`; defaults to `None` |
 | `is_controller_agent()` | Returns `bool`; defaults to `false`; the Controller Agent implementation returns `true` |
-| `as_duplex_host_agent()` | Returns `Option<&dyn DuplexHostAgent>`; defaults to `None`; available only with `duplex_agent` |
 
 The former `as_controller_agent()` method has been removed. Custom references should implement `is_controller_agent()` for the type check.
 

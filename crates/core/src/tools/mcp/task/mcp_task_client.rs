@@ -15,23 +15,11 @@
 //! `send_custom_request`, reusing [`mcp_task_json_rpc`]'s wire-codec builders and
 //! [`mcp_task_rpc_steps`]'s state helpers). The wire shape is identical to the Java
 //! SDK path (`SdkMcpClient`).
-//!
-//! This is the **fallback** task view for the duplex mcp.task sink: providers
-//! whose concrete client implements `McpTaskClientCapabilities` (the
-//! `SdkMcpClient` facade for sse / streamable_http) carry that view from the
-//! creation point ([`McpClientProvider::create_with_task_view`](crate::tools::mcp::McpClientProvider::create_with_task_view)),
-//! and the duplex adapter prefers it. When no task view was carried (stdio /
-//! openapi / playwright / custom providers), the adapter wraps the erased
-//! `Arc<dyn McpClient>` in this type so the task-capable tool handle
-//! ([`McpTaskToolHandle`](crate::tools::mcp::McpTaskToolHandle)) can
-//! still drive task RPC without the Java reflection bridge.
 
 use async_trait::async_trait;
 use serde_json::Value;
 
-use super::mcp_task_json_rpc::{
-    build_task_tool_call_params, is_direct_tool_result, parse_task_state,
-};
+use super::mcp_task_json_rpc::{is_direct_tool_result, parse_task_state};
 use super::mcp_task_rpc_steps as rpc_steps;
 use super::mcp_task_state::McpTaskState;
 use super::DEFAULT_TASK_TTL_MS;
@@ -43,7 +31,7 @@ use crate::tools::mcp::{McpClient, McpToolCard, McpToolResult};
 /// Construct with [`McpTaskClient::new`] wrapping any `McpClient` that
 /// supports `send_custom_request` (the stdio / sse / streamable_http
 /// implementations do). The same underlying client is exposed through both
-/// the [`McpClient`] and [`McpTaskClientCapabilities`] trait views — rust has
+/// the [`McpClient`] and [`crate::tools::McpTaskClientCapabilities`] trait views — rust has
 /// no cross-trait downcast, so the wrapper holds the one `Arc<dyn McpClient>`
 /// and re-implements both traits against it.
 ///
@@ -52,13 +40,21 @@ use crate::tools::mcp::{McpClient, McpToolCard, McpToolResult};
 /// capabilities.
 pub struct McpTaskClient {
     client: std::sync::Arc<dyn McpClient>,
+    task_ttl_ms: u64,
 }
 
 impl McpTaskClient {
     /// Wrap an underlying Rust MCP client. The client must support
     /// `send_custom_request`; the task methods invoke it for every JSON-RPC.
     pub fn new(client: std::sync::Arc<dyn McpClient>) -> Self {
-        Self { client }
+        Self::with_task_ttl(client, DEFAULT_TASK_TTL_MS)
+    }
+
+    pub(crate) fn with_task_ttl(client: std::sync::Arc<dyn McpClient>, task_ttl_ms: u64) -> Self {
+        Self {
+            client,
+            task_ttl_ms,
+        }
     }
 
     /// Shared reference to the underlying client (for callers that need the
@@ -118,7 +114,9 @@ impl McpClient for McpTaskClient {
         params: &Value,
         timeout: f32,
     ) -> Result<Value, BaseError> {
-        self.client.send_custom_request(method, params, timeout).await
+        self.client
+            .send_custom_request(method, params, timeout)
+            .await
     }
 }
 
@@ -136,7 +134,10 @@ impl super::McpTaskClientCapabilities for McpTaskClient {
         meta: Option<&Value>,
         timeout: f32,
     ) -> Result<Value, BaseError> {
-        let params = build_task_tool_call_params(tool_name, arguments, DEFAULT_TASK_TTL_MS, meta);
+        let mut params = serde_json::json!({"name":tool_name,"arguments":arguments});
+        if let Some(value) = meta.filter(|v| v.as_object().is_some_and(|m| !m.is_empty())) {
+            params["_meta"] = value.clone();
+        }
         let response = rpc_steps::normalize_response(
             self.client
                 .send_custom_request("tools/call", &params, timeout)
@@ -160,7 +161,15 @@ impl super::McpTaskClientCapabilities for McpTaskClient {
         meta: Option<&Value>,
         timeout: f32,
     ) -> Result<McpTaskState, BaseError> {
-        rpc_steps::create_task(self.client.as_ref(), tool_name, arguments, meta, timeout).await
+        rpc_steps::create_task_with_ttl(
+            self.client.as_ref(),
+            tool_name,
+            arguments,
+            meta,
+            timeout,
+            self.task_ttl_ms,
+        )
+        .await
     }
 
     /// Fetch the current state of a task (`tasks/get`). Mirrors Java
@@ -313,6 +322,20 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn configured_task_lifetime_reaches_the_wire_without_changing_rpc_timeout() {
+        assert_eq!(DEFAULT_TASK_TTL_MS, 90_000);
+        let (_, fake) = make_client(vec![json!({"taskId":"custom","status":"working"})]);
+        let client = McpTaskClient::with_task_ttl(fake.clone(), 13456);
+        client
+            .create_task("nav", &json!({}), None, 2.0)
+            .await
+            .unwrap();
+        let calls = fake.calls();
+        assert_eq!(calls[0].1["task"]["ttl"], 13456);
+        assert_eq!(calls[0].2, 2.0);
+    }
+
+    #[tokio::test]
     async fn create_task_folds_direct_tool_result_to_completed_state() {
         // A direct CallToolResult (no taskId) folds to a terminal completed
         // state with a synthetic `direct-` id.
@@ -321,7 +344,6 @@ mod tests {
         assert_eq!(st.status, McpTaskStatus::Completed);
         assert!(st.task_id.starts_with("direct-"));
     }
-
     #[tokio::test]
     async fn get_task_sends_tasks_get_with_no_timeout() {
         let state = json!({"taskId":"t2","status":"completed"});
@@ -365,8 +387,8 @@ mod tests {
         // state carries no inlined final_result. Empty result response ->
         // to_call_tool_result yields an error result.
         let (c, fake) = make_client(vec![
-            json!({}),                                          // popped 2nd (tasks/result)
-            json!({"taskId":"t4","status":"completed"}),        // popped 1st (tasks/get)
+            json!({}),                                   // popped 2nd (tasks/result)
+            json!({"taskId":"t4","status":"completed"}), // popped 1st (tasks/get)
         ]);
         let r = c.fetch_final_result("t4").await.unwrap();
         assert_eq!(r["isError"], json!(true));

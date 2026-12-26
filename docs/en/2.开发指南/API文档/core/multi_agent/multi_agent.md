@@ -23,4 +23,4 @@ fn team_card(card: openjiuwen_core::multi_agent::TeamCard) {
 }
 ```
 
-Team behavior and its relationship with `duplexagent` and `runner` follow the feature closure and architecture constraints. Register member Agents before creating a Team session, and ensure their `AgentCard`, resource tags, and Session scope can be resolved. `TeamSession` and Controller coordinate failure, cancellation, and task-state recovery.
+Teams use ReAct agents. Register members before creating the team session and ensure their `AgentCard`, resource tags and session scope can be resolved. Duplex applications manage their own [local turns and voice](../duplexagent/duplexagent.md).

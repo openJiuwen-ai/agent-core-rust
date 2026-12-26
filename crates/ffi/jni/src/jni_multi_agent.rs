@@ -7,12 +7,8 @@
 //!
 //! JSON contract:
 //! - team spec: `{"apiVersion":1,"kind":"hierarchical"|"handoff","card":{...},"config":{...}}`
-//! - member spec: `{"kind":"react"|"supervisor"|"duplex_supervisor"|"duplex", ...}`
+//! - member spec: {"kind":"react"|"supervisor", ...}
 //! - responses: `{"result_type":"ok"|"result"|"streamed"|"error", ...}`
-//!
-//! `duplex_supervisor` builds the P2 duplex supervisor: an async
-//! `DuplexReActAgent` is pre-built here (inside the JNI runtime) and the sync
-//! provider clones the shared `Arc` + P2P dispatch handle per run.
 //!
 //! Team execution uses standalone sessions (`team.invoke(message, None)`), so
 //! multi-turn continuation is driven by `message.conversation_id`.
@@ -28,8 +24,7 @@ use jni::JNIEnv;
 use serde_json::{json, Value};
 
 use openjiuwen_core::agents::{AgentCard, BaseAgent, ReActAgent, ReActConfig};
-use openjiuwen_core::common::exception::{build_error, BaseError, StatusCode};
-use openjiuwen_core::duplexagent::DuplexReActAgent;
+use openjiuwen_core::common::exception::BaseError;
 use openjiuwen_core::models::{ModelClientConfig, ModelRequestConfig};
 use openjiuwen_core::multi_agent::team_runtime::TeamRuntime;
 use openjiuwen_core::multi_agent::teams::hierarchical_msgbus::p2p_ability_manager::DEFAULT_MAX_PARALLEL_SUB_AGENTS;
@@ -39,10 +34,6 @@ use openjiuwen_core::multi_agent::teams::{
     SupervisorAgent,
 };
 use openjiuwen_core::multi_agent::{BaseTeam, TeamCard};
-use openjiuwen_core::runner::duplex_team::{
-    supervisor_runtime_config, DuplexProgressMode, DuplexTeamAgent,
-};
-use openjiuwen_core::runner::duplex_turns::{DuplexLateResultPolicy, DuplexTurnConfig};
 use openjiuwen_core::tools::ToolCard;
 
 use crate::helpers::{extract_jstring, new_jstring};
@@ -67,15 +58,6 @@ type Provider = Arc<dyn Fn() -> Box<dyn BaseAgent> + Send + Sync>;
 struct Member {
     card: AgentCard,
     provider: Provider,
-    /// P5: handle to a pre-built duplex supervisor (sendInput/cancelTurn).
-    duplex_supervisor: Option<DuplexSupervisorHandle>,
-}
-
-/// Control handle captured when a `duplex_supervisor` member is built.
-#[derive(Clone)]
-pub(crate) struct DuplexSupervisorHandle {
-    pub(crate) agent: Arc<DuplexReActAgent>,
-    pub(crate) agent_id: String,
 }
 
 #[derive(Clone)]
@@ -90,8 +72,6 @@ struct TeamSpec {
     card: TeamCard,
     members: Vec<Member>,
     agent_runtime: AgentRuntime,
-    /// `config.duplex` (max concurrent turns / output policy / TTL).
-    duplex: DuplexTurnConfig,
 }
 
 enum LiveTeam {
@@ -124,34 +104,14 @@ impl LiveTeam {
             Self::Msgbus(team) => Box::new(team),
         }
     }
-
-    /// P5: concurrent duplex turns share the team through `&self`; react keeps
-    /// the exclusive `&mut` path.
-    async fn invoke_shared(
-        &self,
-        message: Value,
-        timeout: Option<f64>,
-    ) -> Result<Value, BaseError> {
-        match self {
-            Self::Msgbus(team) => team.invoke_shared(message, None, timeout).await,
-            Self::Handoff(_) => Err(build_error(
-                StatusCode::Error,
-                "duplex turns require kind `hierarchical`",
-            )),
-        }
-    }
 }
 
 pub(crate) struct TeamEntry {
     spec: Mutex<TeamSpec>,
-    /// P5: read/write split — react invoke takes a write guard, concurrent
-    /// duplex turns take read guards (`HierarchicalTeam::invoke_shared`).
     live: tokio::sync::RwLock<LiveTeam>,
     /// Serializes invoke/stream on one handle. Invoke also holds `live`;
     /// mutation faces use `try_write` and report `ERR_BUSY`.
     execution: tokio::sync::Mutex<()>,
-    /// Pre-built supervisor handle for the duplex turn API.
-    duplex_supervisor: Mutex<Option<DuplexSupervisorHandle>>,
 }
 
 impl TeamEntry {
@@ -165,33 +125,6 @@ impl TeamEntry {
         live.as_base_mut().invoke(message, None).await
     }
 
-    /// P5: one duplex turn. Read guard only — concurrent turns share the team.
-    pub(crate) async fn invoke_shared(
-        &self,
-        message: Value,
-        timeout: Option<f64>,
-    ) -> Result<Value, BaseError> {
-        let live = self.live.read().await;
-        live.invoke_shared(message, timeout).await
-    }
-
-    /// The pre-built duplex supervisor for `sendInput` (P5).
-    pub(crate) fn duplex_supervisor(&self) -> Option<DuplexSupervisorHandle> {
-        self.duplex_supervisor
-            .lock()
-            .unwrap_or_else(|poisoned| poisoned.into_inner())
-            .clone()
-    }
-
-    /// Team-level duplex turn config (`config.duplex`).
-    pub(crate) fn duplex_config(&self) -> DuplexTurnConfig {
-        self.spec
-            .lock()
-            .unwrap_or_else(|poisoned| poisoned.into_inner())
-            .duplex
-            .clone()
-    }
-
     pub(crate) fn team_id(&self) -> String {
         self.spec
             .lock()
@@ -201,9 +134,8 @@ impl TeamEntry {
             .to_string()
     }
 
-    /// Selected agent runtime (`react` default / `duplex` opt-in). Provider
-    /// construction is host-owned; this is the JNI/Java read seam.
-    pub(crate) fn agent_runtime(&self) -> AgentRuntime {
+    /// 当前团队使用的单智能体执行方式。
+    fn agent_runtime(&self) -> AgentRuntime {
         self.spec
             .lock()
             .unwrap_or_else(|poisoned| poisoned.into_inner())
@@ -277,7 +209,7 @@ fn check_api_version(value: &Value) -> Result<(), String> {
     }
 }
 
-pub(crate) fn parse_team_spec(raw: &str) -> Result<TeamSpec, String> {
+fn parse_team_spec(raw: &str) -> Result<TeamSpec, String> {
     let value: Value =
         serde_json::from_str(raw).map_err(|e| format!("specJson is not valid JSON: {e}"))?;
     check_api_version(&value)?;
@@ -298,11 +230,7 @@ pub(crate) fn parse_team_spec(raw: &str) -> Result<TeamSpec, String> {
             .map_err(|e| format!("`agentRuntime` is invalid: {e}"))?,
         None => AgentRuntime::React,
     };
-    if agent_runtime == AgentRuntime::Duplex && kind != "hierarchical" {
-        return Err("`agentRuntime: duplex` is only supported for kind `hierarchical`".to_string());
-    }
     let config_value = value.get("config");
-    let duplex = parse_duplex_config(config_value)?;
 
     let kind_config = match kind {
         "hierarchical" => {
@@ -340,83 +268,10 @@ pub(crate) fn parse_team_spec(raw: &str) -> Result<TeamSpec, String> {
         card,
         members: Vec::new(),
         agent_runtime,
-        duplex,
     })
 }
 
-/// P5: parse `config.duplex` (camelCase wire keys). Absent → defaults
-/// (single foreground, merge late results, 10min TTL, 1024 retained).
-fn parse_duplex_config(config: Option<&Value>) -> Result<DuplexTurnConfig, String> {
-    let mut duplex = DuplexTurnConfig::default();
-    let Some(raw) = config.and_then(|config| config.get("duplex")) else {
-        return Ok(duplex);
-    };
-    if raw.get("maxConcurrentTurns").is_some() || raw.get("outputPolicy").is_some() {
-        log::warn!(
-            "[duplex] maxConcurrentTurns/outputPolicy are no longer supported; \
-             the duplex runtime uses a single foreground turn"
-        );
-    }
-    if let Some(value) = raw.get("lateResultPolicy").and_then(Value::as_str) {
-        duplex.late_result_policy = DuplexLateResultPolicy::parse(value).ok_or_else(|| {
-            format!(
-                "`duplex.lateResultPolicy` is invalid: `{value}` (expected `auto` | `merge` | `background` | `drop`)"
-            )
-        })?;
-    }
-    if let Some(value) = raw.get("uaBoundaryWaitMs").and_then(Value::as_u64) {
-        duplex.ua_boundary_wait_ms = value;
-    }
-    if let Some(value) = raw.get("lateMergeGraceMs").and_then(Value::as_u64) {
-        duplex.late_merge_grace_ms = value;
-    }
-    if let Some(values) = raw.get("interruptOnSupersede").and_then(Value::as_array) {
-        duplex.interrupt_on_supersede = values
-            .iter()
-            .filter_map(Value::as_str)
-            .map(str::trim)
-            .filter(|value| !value.is_empty())
-            .map(str::to_string)
-            .collect();
-    }
-    if let Some(value) = raw.get("ttlMs").and_then(Value::as_i64) {
-        duplex.ttl_ms = value;
-    }
-    if let Some(value) = raw.get("maxRetainedTurns").and_then(Value::as_u64) {
-        duplex.max_retained_turns = value as usize;
-    }
-    Ok(duplex)
-}
-
-/// P5: configure a duplex agent for the single-foreground model.
-///
-/// This is the Rust counterpart of the cloud SDK's
-/// `FullDuplexIngressSupport.applySingleForegroundSlot`: one foreground React
-/// per session, UA atomicity + in-flight placeholders + background completion.
-/// The supervisor is the host; workers are workers.
-///
-/// The controller's parallel session streams stay enabled: a steer input opens
-/// a follow-up round on the same session while the first round hands off. The
-/// turn registry still enforces one foreground *turn*.
-async fn configure_single_foreground(
-    agent: &DuplexReActAgent,
-    supervisor: bool,
-) -> Result<(), String> {
-    let config = json!({
-        "enable_session_ua_atomicity": true,
-        "enable_in_flight_delegation_placeholder": true,
-        "enable_background_completion_event": true,
-        "rail_role": if supervisor { "NONE" } else { "WORKER" },
-    });
-    agent.configure_shared(config).await.map_err(|error| {
-        format!(
-            "duplex single-foreground config failed: {}",
-            error.message()
-        )
-    })
-}
-
-pub(crate) async fn parse_member_spec(raw: &str) -> Result<Member, String> {
+async fn parse_member_spec(raw: &str) -> Result<Member, String> {
     let value: Value =
         serde_json::from_str(raw).map_err(|e| format!("memberJson is not valid JSON: {e}"))?;
     check_api_version(&value)?;
@@ -455,11 +310,7 @@ pub(crate) async fn parse_member_spec(raw: &str) -> Result<Member, String> {
                 }
                 Box::new(agent)
             });
-            Ok(Member {
-                card,
-                provider,
-                duplex_supervisor: None,
-            })
+            Ok(Member { card, provider })
         }
         "supervisor" => {
             let fields = parse_supervisor_fields(&value, "supervisor")?;
@@ -473,114 +324,14 @@ pub(crate) async fn parse_member_spec(raw: &str) -> Result<Member, String> {
                 fields.max_parallel_sub_agents,
             )
             .map_err(|e| format!("supervisor provider could not be built: {}", e.message()))?;
-            Ok(Member {
-                card,
-                provider,
-                duplex_supervisor: None,
-            })
-        }
-        "duplex_supervisor" => {
-            let fields = parse_supervisor_fields(&value, "duplex_supervisor")?;
-            if fields.agents.is_empty() {
-                return Err("`agents` must not be empty for kind `duplex_supervisor`".to_string());
-            }
-            let runtime_config = supervisor_runtime_config(
-                &fields.model.model_client,
-                &fields.model.model_request,
-                &fields.model.system_prompt,
-                fields.model.max_iterations,
-            );
-            // `DuplexReActAgent::new` is async; build it once here and let the
-            // sync provider clone the shared Arc + P2P state per run.
-            let template = DuplexTeamAgent::new_supervisor_with_workers(
-                card.clone(),
-                runtime_config,
-                None,
-                &fields.agents,
-                fields.max_parallel_sub_agents,
-            )
-            .await
-            .map_err(|e| {
-                format!(
-                    "duplex supervisor provider could not be built: {}",
-                    e.message()
-                )
-            })?;
-            let inner = Arc::clone(template.inner());
-            configure_single_foreground(template.inner(), true).await?;
-            let p2p = template.p2p_handle();
-            let handle = DuplexSupervisorHandle {
-                agent: Arc::clone(&inner),
-                agent_id: card.id().to_string(),
-            };
-            let provider: Provider = Arc::new(move || {
-                Box::new(DuplexTeamAgent::from_arc_with_p2p(
-                    Arc::clone(&inner),
-                    true,
-                    p2p.clone(),
-                ))
-            });
-            Ok(Member {
-                card,
-                provider,
-                duplex_supervisor: Some(handle),
-            })
-        }
-        "duplex" => {
-            // P3.1: a duplex P2P worker. Workers use the same model fields as
-            // the supervisor kinds plus `toolCards` and a P3 `progress` level.
-            let model = parse_model_fields(&value, "duplex")?;
-            let tool_cards: Vec<ToolCard> = match value.get("toolCards") {
-                Some(cards) => serde_json::from_value(cards.clone())
-                    .map_err(|e| format!("`toolCards` is not a list of ToolCard: {e}"))?,
-                None => Vec::new(),
-            };
-            let progress = match value.get("progress").and_then(Value::as_str) {
-                Some(raw) => DuplexProgressMode::parse(raw).ok_or_else(|| {
-                    format!(
-                        "`progress` is invalid: `{raw}` (expected `off` | `steps` | `tokens`)"
-                    )
-                })?,
-                None => DuplexProgressMode::Steps,
-            };
-            let runtime_config = supervisor_runtime_config(
-                &model.model_client,
-                &model.model_request,
-                &model.system_prompt,
-                model.max_iterations,
-            );
-            let worker = DuplexTeamAgent::new_worker(card.clone(), runtime_config, None)
-                .await
-                .map_err(|e| {
-                    format!("duplex worker provider could not be built: {}", e.message())
-                })?;
-            for tool_card in tool_cards {
-                worker
-                    .inner()
-                    .add_tool_shared(tool_card)
-                    .await
-                    .map_err(|e| format!("duplex worker tool card failed: {}", e.message()))?;
-            }
-            configure_single_foreground(worker.inner(), false).await?;
-            let inner = Arc::clone(worker.inner());
-            let provider: Provider = Arc::new(move || {
-                Box::new(
-                    DuplexTeamAgent::from_arc(Arc::clone(&inner), false).with_progress(progress),
-                )
-            });
-            Ok(Member {
-                card,
-                provider,
-                duplex_supervisor: None,
-            })
+            Ok(Member { card, provider })
         }
         other => Err(format!(
-            "unknown member kind `{other}` (expected `react` | `supervisor` | `duplex_supervisor` | `duplex`)"
+            "unknown member kind `{other}` (expected `react` | `supervisor`)"
         )),
     }
 }
 
-/// Model fields shared by `supervisor`, `duplex_supervisor` and `duplex`.
 struct ModelFields {
     model_client: ModelClientConfig,
     model_request: ModelRequestConfig,
@@ -621,7 +372,6 @@ fn parse_model_fields(value: &Value, kind: &str) -> Result<ModelFields, String> 
     })
 }
 
-/// Shared `supervisor` / `duplex_supervisor` fields: model config + workers.
 struct SupervisorFields {
     agents: Vec<AgentCard>,
     model: ModelFields,
@@ -777,7 +527,6 @@ pub extern "system" fn multi_agent_native_create(
         spec: Mutex::new(spec.clone()),
         live: tokio::sync::RwLock::new(build_team(&spec)),
         execution: tokio::sync::Mutex::new(()),
-        duplex_supervisor: Mutex::new(None),
     });
     TEAM_REGISTRY
         .lock()
@@ -801,8 +550,6 @@ pub extern "system" fn multi_agent_native_add_agent(
         return respond(&mut env, handle_error());
     };
     let raw = extract_jstring(&mut env, member_json);
-    // `duplex_supervisor` pre-builds its async agent here (JNI thread, outside
-    // the runtime); react/supervisor return immediately.
     let member = match TOKIO_RUNTIME.block_on(parse_member_spec(&raw)) {
         Ok(member) => member,
         Err(message) => return respond(&mut env, error_response(ERR_PAYLOAD, message)),
@@ -820,7 +567,6 @@ pub extern "system" fn multi_agent_native_add_agent(
 
     match result {
         Ok(()) => {
-            let supervisor = member.duplex_supervisor.clone();
             {
                 let mut spec = entry
                     .spec
@@ -835,12 +581,6 @@ pub extern "system" fn multi_agent_native_add_agent(
                     spec.card.agent_cards.push(member.card.clone());
                 }
                 spec.members.push(member);
-            }
-            if let Some(supervisor) = supervisor {
-                *entry
-                    .duplex_supervisor
-                    .lock()
-                    .unwrap_or_else(|poisoned| poisoned.into_inner()) = Some(supervisor);
             }
             respond(&mut env, ok_response(json!({})))
         }
@@ -1114,7 +854,6 @@ pub fn register_multi_agent_methods(env: &mut JNIEnv) {
 mod tests {
     use super::*;
     use openjiuwen_core::agents::AbilityManager;
-    use openjiuwen_core::multi_agent::team_runtime::CommunicableAgent;
 
     fn react_member_json(tool_names: &[&str]) -> String {
         let tool_cards: Vec<Value> = tool_names
@@ -1196,103 +935,6 @@ mod tests {
         assert!(error.contains("modelClient"));
     }
 
-    fn duplex_supervisor_member_json(agents: &str) -> String {
-        format!(
-            r#"{{"kind":"duplex_supervisor",
-                "card":{{"id":"sup","name":"sup","description":"supervisor"}},
-                "agents":{agents},
-                "modelClient":{{"client_id":"c1","client_provider":"OpenAI",
-                                "api_key":"key","api_base":"https://x/v1"}},
-                "modelRequest":{{"model":"test-model"}},
-                "systemPrompt":"you are the supervisor",
-                "maxIterations":3,
-                "maxParallelSubAgents":2}}"#
-        )
-    }
-
-    /// P2.1/P2.3: a `duplex_supervisor` member pre-builds the duplex agent and
-    /// the sync provider returns communicable wrappers per run; `prompt_builder`
-    /// is a non-panicking placeholder (the duplex loop uses the runtime-config
-    /// prompt instead).
-    #[tokio::test]
-    async fn duplex_supervisor_member_builds_a_communicable_duplex_agent() {
-        let worker = r#"[{"id":"worker","name":"worker","description":"worker"}]"#;
-        let member = parse_member_spec(&duplex_supervisor_member_json(worker))
-            .await
-            .expect("duplex supervisor member");
-        assert_eq!(member.card.id(), "sup");
-
-        let mut first = (member.provider)();
-        let mut second = (member.provider)();
-        for agent in [first.as_mut(), second.as_mut()] {
-            assert_eq!(agent.card().id(), "sup");
-            assert!(
-                agent
-                    .mixin_state_mut()
-                    .and_then(|state| state.downcast_mut::<CommunicableAgent>())
-                    .is_some(),
-                "TeamRuntime auto-binding needs the communicable mixin"
-            );
-            let _ = agent.prompt_builder();
-        }
-    }
-
-    /// P2.1: an empty worker list is rejected instead of building a supervisor
-    /// that cannot dispatch anything.
-    #[tokio::test]
-    async fn duplex_supervisor_member_requires_agents() {
-        let error = match parse_member_spec(&duplex_supervisor_member_json("[]")).await {
-            Ok(_) => panic!("empty agents must fail"),
-            Err(error) => error,
-        };
-        assert!(error.contains("must not be empty"), "{error}");
-    }
-
-    fn duplex_worker_member_json(progress: &str) -> String {
-        format!(
-            r#"{{"kind":"duplex",
-                "card":{{"id":"car-agent","name":"car-agent","description":"worker"}},
-                "modelClient":{{"client_id":"c1","client_provider":"OpenAI",
-                                "api_key":"key","api_base":"https://x/v1"}},
-                "modelRequest":{{"model":"test-model"}},
-                "systemPrompt":"you are the car worker",
-                "maxIterations":4,
-                "progress":"{progress}",
-                "toolCards":[{{"id":"carStatus","name":"carStatus",
-                               "description":"status","input_params":{{}}}}]}}"#
-        )
-    }
-
-    /// P3.1: a `duplex` member pre-builds a worker wrapper (no communicable
-    /// mixin) and accepts the progress level.
-    #[tokio::test]
-    async fn duplex_worker_member_builds_a_worker_provider() {
-        let member = parse_member_spec(&duplex_worker_member_json("tokens"))
-            .await
-            .expect("duplex worker member");
-        assert_eq!(member.card.id(), "car-agent");
-        let mut first = (member.provider)();
-        let mut second = (member.provider)();
-        for agent in [first.as_mut(), second.as_mut()] {
-            assert_eq!(agent.card().id(), "car-agent");
-            assert!(
-                agent.mixin_state_mut().is_none(),
-                "P2P workers do not need the communicable mixin"
-            );
-            let _ = agent.prompt_builder();
-        }
-    }
-
-    /// P3.3: progress is restricted to `off` / `steps` / `tokens`.
-    #[tokio::test]
-    async fn duplex_worker_member_rejects_unknown_progress() {
-        let error = match parse_member_spec(&duplex_worker_member_json("verbose")).await {
-            Ok(_) => panic!("unknown progress must fail"),
-            Err(error) => error,
-        };
-        assert!(error.contains("expected `off` | `steps` | `tokens`"), "{error}");
-    }
-
     #[test]
     fn unsupported_api_version_is_rejected() {
         let error = match parse_team_spec(
@@ -1320,31 +962,14 @@ mod tests {
     }
 
     #[test]
-    fn duplex_agent_runtime_is_parsed_and_mirrored_into_the_config() {
-        let spec = parse_team_spec(
-            r#"{"kind":"hierarchical","agentRuntime":"duplex","card":{"id":"t","name":"t","description":"t"},"config":{"supervisor_agent":{"id":"s","name":"s","description":"s"}}}"#,
+    fn removed_team_runtime_is_rejected_instead_of_falling_back() {
+        let error = parse_team_spec(
+            r#"{"kind":"hierarchical","agentRuntime":"duplex","card":{"id":"t","name":"t","description":"t"}}"#,
         )
-        .expect("duplex spec");
-        assert_eq!(spec.agent_runtime, AgentRuntime::Duplex);
-        match &spec.kind {
-            KindConfig::Hierarchical(config) => {
-                assert_eq!(config.agent_runtime, AgentRuntime::Duplex)
-            }
-            _ => panic!("expected hierarchical"),
-        }
+        .err()
+        .expect("removed runtime should be rejected");
+        assert!(error.contains("agentRuntime"));
     }
-
-    #[test]
-    fn duplex_agent_runtime_rejects_handoff() {
-        let error = match parse_team_spec(
-            r#"{"kind":"handoff","agentRuntime":"duplex","card":{"id":"t","name":"t","description":"t"}}"#,
-        ) {
-            Ok(_) => panic!("duplex handoff must fail"),
-            Err(error) => error,
-        };
-        assert!(error.contains("only supported for kind `hierarchical`"));
-    }
-
     #[test]
     fn unsupported_agent_runtime_is_rejected() {
         let error = match parse_team_spec(

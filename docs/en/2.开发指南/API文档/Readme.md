@@ -34,7 +34,7 @@ When adding or moving a reference page, update its module overview, both languag
 | `common` | [common](core/common.README.md) |
 | `context` | [context](core/context.README.md) |
 | `controller` | [controller](core/controller.README.md) |
-| `duplexagent` | [duplexagent](core/duplexagent.README.md) |
+| `duplexagent` | [duplexagent](core/duplexagent.README.md) · [Session and voice APIs](core/duplexagent/duplexagent.md) · [AgentCommonSDK sessions](jni/duplexagent/session_engine.md) |
 | `graph` | [graph](core/graph.README.md) |
 | `memory` | [memory](core/memory.README.md) |
 | `models` | [models](core/models.README.md) |

@@ -164,7 +164,7 @@ fn spawn_stream_driver(
 
 /// Run an async future on `TOKIO_RUNTIME` without `Runtime::block_on` on the
 /// caller thread. Mirrors jni `runtime_spawn_join`. Why not just `block_on`:
-/// `a2aPollEvent` may run while a duplex `streamCb` drain also needs the
+/// `a2aPollEvent` may run while a `streamCb` drain also needs the
 /// runtime; nested `block_on` from the poll path can starve session drain so
 /// tool deltas only flush after `invoke` returns. Spawn + std mpsc keeps the
 /// caller parked off-runtime.

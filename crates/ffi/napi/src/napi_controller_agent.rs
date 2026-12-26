@@ -105,7 +105,7 @@ pub(crate) fn parse_controller_config(
 
 /// The default task type the single-agent controller hard-codes for the
 /// built-in ReAct executor (mirrors jni `controller_agent.rs:104`). Gold
-/// `ControllerConfig` has no `default_task_type` (duplex owns it); the
+/// `ControllerConfig` has no `default_task_type`; the
 /// single-agent controller hard-codes `"react"`.
 #[cfg_attr(not(target_env = "ohos"), allow(dead_code))]
 pub(crate) const DEFAULT_TASK_TYPE: &str = "react";

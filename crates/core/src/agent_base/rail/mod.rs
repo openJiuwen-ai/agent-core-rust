@@ -14,10 +14,13 @@ mod builtin;
 mod event_inputs;
 mod rail_directives;
 mod rail_executor;
+#[cfg(feature = "react_agent")]
+pub(crate) mod resources;
 // 步骤级短路的判定函数：react_agent 内联循环与后续 duplex 对齐都要复用，
 // 故按 crate 内可见开放（非对外公开 API）。
 pub(crate) mod step_shortcut;
 mod tool_call_inputs_with_meta;
+mod tool_call_inputs_with_meta_builder;
 
 #[cfg(test)]
 mod tests;

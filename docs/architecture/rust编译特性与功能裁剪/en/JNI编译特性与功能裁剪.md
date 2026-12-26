@@ -51,7 +51,7 @@ The layer / feature columns match section 1.2 of the [Core matrix](Rust编译特
 | workflow | `workflow` | — | Workflows and their graph execution engine | — | — | — | Yes |
 | react_agent | `react_agent` | — | ReAct Agent | Yes | Yes | Yes | Yes |
 | controller_agent | `controller_agent` | — | Controller Agent | — | — | — | Yes |
-| duplex_agent | `duplex_core` | — | Local Duplex core without MCP / A2A (DuplexReActAgent, controller, duplex turns, in-process P2P) | — | Yes | — | Yes |
+| duplex_agent | `duplex_core` | — | Local Duplex sessions, text turns and voice runtime without MCP or A2A | — | Yes | — | Yes |
 | duplex_agent | `duplex_local` | — | Local Duplex surface (no A2A) | — | — | — | Yes |
 | duplex_agent | `duplex_agent` | — | Full Duplex Agent (local + remote A2A) | — | — | — | Yes |
 | runner | `runner` | — | Runner MQ / server adapter extensions | Yes | Yes | Yes | Yes |
@@ -85,7 +85,7 @@ cockipt_device = [
 ]
 ```
 
-`duplex_core` is the local Duplex core without MCP; `duplex_local = duplex_core + tools-mcp`; `duplex_agent = duplex_local + a2a_remote`. The `cockipt_device` `.so` therefore does not link `rmcp` / `reqwest-sdk` and registers no MCP or A2A bridges.
+`duplex_core` includes local models, tools, text turns and the voice runtime. `duplex_local` adds `tools-mcp` and `duplex_agent` also includes `a2a_remote`. The `cockipt_device` `.so` therefore does not link `rmcp` / `reqwest-sdk` and registers no MCP or A2A bridges.
 
 ### 1.3 Where the Java surface differs from Core features
 

@@ -56,9 +56,7 @@ async-stream = { workspace = true }
 log = { workspace = true }
 env_logger = { workspace = true }
 # rmcp: the MCP client SDK. **随 `tools-mcp` 刀 optional 化（§3.2 tools 组）**。
-# 全 crate 真实使用点只有 `tools/mcp/**`（随本刀整块出图）+ 一个 duplexagent 文件
-# （`async_tasks/progress/mcp_async_task_poll_failures.rs:8` 的 `rmcp::ServiceError`，
-# 而 `duplex_agent` 的声明式闭包已含 `tools-mcp`，恒同进同出）——实测 2026-10-13。
+# MCP 客户端实现位于 tools/mcp。
 # 单刀 rlib 20.6M，是本方案体积口径最大的一刀；L0（`tools{core,local}`）出图。
 rmcp = { workspace = true, optional = true }
 a2a-lf = { workspace = true }
@@ -98,12 +96,7 @@ redis = { workspace = true, optional = true }
 # chrono: DateTime for A2A Task.status.timestamp (mirrors the a2a crate's own
 # use). Used by task_store tests to exercise the sort-by-timestamp path.
 chrono = { workspace = true }
-# regex: 历史上为 JsonOutputParser / MarkdownOutputParser 引入——两者已改
-# 字面量扫描，该理由失效。真实消费者 = duplexagent 的 XML 对齐/闭合
-# （duplex_core 刀）、memory-graph 的 LLM 响应解析、memory-lite 的分词与
-# 日记文件名判定、workflow 的意图识别与占位符替换——全部在各自刀内，
-# 随刀 optional 化（2026-11-26 AAR 瘦身：regex 从窄面出图；fastpath 词典
-# 匹配与 session/context 底座已先行改手写扫描器）。
+# regex 供 memory-graph、memory-lite 和 workflow 等模块使用，按 feature 引入。
 regex = { version = "1", optional = true }
 # base64: DashScope speech audio_data 编码（历史注释同上，保留直接声明）。
 base64 = "0.22"
@@ -231,7 +224,7 @@ default = ["max_level_debug", "full"]
 # （§8-4；P2–P4 期间那五条临时项已删，理由见该行注释）⇒ 默认档语义与切分前**逐面一致**
 # （全量模块面 + debug 日志上限）。`full` 不含 `max_level_*`，故日志轴单独列。
 # `duplex_agent` 的**改名与整刀已随 P5 落地**（§3.1 注③）：旧名 `duplex` 全 crate
-# 不复存在；`pub mod duplexagent;` 与 runner 的 team 面连同门控。
+# 不复存在；`pub mod duplexagent;` 随 `duplex_core` 启用。
 # ═════════════════════════════════════════════════════════════════════════════
 
 # ── 一级刀：切片 = 同名源码目录（§3.1 表） ───────────────────────────────────
@@ -284,25 +277,11 @@ workflow = ["react_agent", "dep:pest", "dep:pest_derive", "dep:regex", "net-http
 # 独立 ReAct 只带入执行和资源管理基础能力；Controller 适配器需另开 controller。
 react_agent = ["operator", "global_resource_registry"]
 controller_agent = ["controller"]
-# duplex_core（2026-11-09 拆出）：duplex 的**本地核心面**——`DuplexReActAgent`、
-# controller、duplex turns、本地 delegation 与进程内 P2P。本刀**不含 MCP 与远程 A2A**，
-# 供 JNI `cockipt_device_no_mcp` 档在只用 local_function 的前提下获得 duplex 能力。
-# `dep:regex`：duplexagent 的 XML 对齐/闭合/进度解析用 regex（见 dependencies
-# 段 regex 注释）。
+# 端侧会话、模型、前台轮次与语音运行时。JNI 设备档使用此组合，不引入 MCP 与远程 A2A。
 duplex_core = ["react_agent", "controller", "dep:regex"]
-# duplex_local（2026-11-05 拆出）：duplex 的**本地执行面** = `duplex_core` + MCP。
-# 本刀不含远程 A2A 委托；供 JNI `cockipt_device` 档在无 `a2a_client` 的前提下获得
-# duplex + MCP 能力。
+# 本地核心与 MCP 会话协议适配。
 duplex_local = ["duplex_core", "tools-mcp"]
-# duplex_agent（P5 起为**整刀**；旧名 `duplex` 已删，§3.1 注③）。
-# 本刀门控：`lib.rs` 的 `pub mod duplexagent;`（P5 落，此前是**半刀**——E 批
-# 2026-10-10 只落了下面这一处 cfg，`duplexagent/` 整模块未门控，故 P0 之后
-# L0/L1 仍报 7 个 E0599，P5 一并收口）；provider 侧
-# `agent_base/rail/agent_ref.rs` 里 `AgentRef::as_duplex_host_agent` 的**定义**
-# （E 批落）与其在 `duplexagent/` 内的 9 个调用点（随整模块门控，无需各自 cfg）；
-# `a2a/server` 侧 4 个直连 `crate::duplexagent` 的文件（随 `a2a_server` 闭包）。
-# 2026-11-05 起 = `duplex_local`（本地面）+ `a2a_remote`（远程 A2A 半边）；
-# `a2a_client` 仍由 `a2a_remote` 硬闭包带入。`tools-mcp` 随 `duplex_local`。
+# 同时启用 MCP、A2A 会话协议适配和远程客户端。
 duplex_agent = ["duplex_local", "a2a_remote"]
 # a2a_remote（2026-10-28 拆出）：`remote_agent_access::remoteclient` 的 **A2A 半边**
 # 源码面（attach / card_adapter / photo_attachment / remote_agent_registry /
@@ -324,11 +303,7 @@ a2a_remote = ["a2a_client", "net-http"]
 # `multi_agent_bridge`）都还没门控——两端口文件只依赖 `common` + `session`（恒在），
 # 出图收益为零，故 P5 不动它们（待 P7/P8 收 `runner`/`session` 时一并处理）。
 runner = []
-# a2a_server 的 agent executor 本就是**跑 duplex 宿主 agent** 的执行器
-# （`openjiuwen_a2a_agent_executor{,_mapper,_settle}.rs` / `runner_a2a_agent_handler.rs`
-# 直连 `crate::duplexagent`）⇒ 声明式闭包带 `duplex_agent`，判据同
-# `duplex_agent ⇒ a2a_client`：**非叶子、且没有任何档位是"有 server 无 duplex_agent"**
-# （§4.6 —— L0/L1 两者皆无、L2/`full` 两者皆有）。P7a 只管 axum/a2a-server-lf 出图。
+# A2A 服务端使用 ControllerAgent 和 ReActAgent，保留现有档位的 feature 闭包。
 # `store-redis` 一并带上：`RedisA2aTaskStore`（`a2a/server/tasks/`）是 `redis`
 # crate 在 `a2a` 内的唯一落点，属服务端托管能力的一部分（P6 落）。
 # **P7a 落**：本刀另带三个 `dep:`——`a2a-server-lf`（wire server）+ `axum`（其 HTTP

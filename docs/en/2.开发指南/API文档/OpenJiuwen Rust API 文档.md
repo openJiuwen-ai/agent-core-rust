@@ -11,7 +11,7 @@
 | Tasks, events, and scheduling | [controller](core/controller.README.md) |
 | Tools and MCP | [tools](core/tools.README.md) |
 | Lifecycle callbacks and memory rails | [rail](core/agents/rail.README.md) |
-| Duplex Agents and remote access | [duplexagent](core/duplexagent.README.md), [remote_agent_access](core/remote_agent_access.README.md), [a2a](core/a2a.README.md) |
+| Duplex Agents and remote access | [duplexagent](core/duplexagent.README.md) · [SessionEngine / VoiceTurnRuntime / RPC](core/duplexagent/duplexagent.md), [remote_agent_access](core/remote_agent_access.README.md), [a2a](core/a2a.README.md) |
 | Memory and storage | [memory](core/memory.README.md), [store](core/store.README.md), [LongTermMemory](core/memory/long_term_memory.md) |
 | Multi-Agent, Workflow, and other modules | [Full module navigation](core.README.md#module-index) |
 
@@ -27,13 +27,15 @@ multimodal, Inference Affinity, REST / OpenAPI tools, A2A server, Controller,
 Duplex, workflow and multi-agent; remote-agent hosting and the streaming factory
 require L2/Full. SysOperation and its context APIs remain available in every JNI
 profile. JNI `l0`, `l1`, `l2` and `full` directly forward the matching Rust Core
-presets; `cockipt_device` is the JNI-only combination for the device demo. It does not
-enable `tools-mcp`, `multi_agent`, or `memory-external`, and it excludes Redis and
-network-store features. DashScope text chat through
+presets; `cockipt_device` is the JNI-only combination for the device demo. It enables
+`duplex_core` and `multi_agent`, and excludes `tools-mcp`, `memory-external`, Redis
+and network-store features. DashScope text chat through
 an OpenAI-compatible endpoint remains supported.
 Unsupported typed calls fail at Java compilation; shared methods such as
 `Runner.runWorkflow` also require L2/Full. Desktop keeps its default Full API.
 Use one profile per application and recompile consumers when switching. See the
 [JNI build guide](../../../../crates/ffi/jni/README.md#building-the-artifacts).
+
+Local text and voice adapters live under `crates/core/src/duplex_agent/duplex/runtime/` and `crates/core/src/duplex_agent/duplex/voice/`. Both use the public `openjiuwen_core::duplexagent` path. The [Java to Rust source map](../../../architecture/duplex-java-rust.csv) lists 132 file pairs, including the Rust implementations of Java's `foundation` components in their respective modules. See the [Duplex guide](core/duplexagent/duplexagent.md) for the session, protocol and voice APIs.
 
 See the [core overview](core.README.md#prerequisites) for dependency configuration, Rustdoc validation commands, and feature conditions.

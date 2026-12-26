@@ -18,4 +18,6 @@ Source: `crates/core/src/workflow/mod.rs`.
 
 LLM components also require the selected model provider. Tool components use instances from the `tools` facade. Knowledge retrieval uses an injected backend. Internal Loop, Memory, and SubWorkflow implementations are not exported by the current `workflow` root facade; Python deep import paths do not apply.
 
+`ExpressionCondition::evaluate_variables(&variables)` evaluates a `serde_json::Map<String, Value>` and returns `Result<bool, BaseError>`. For `${speed}`, the full placeholder key takes precedence over `speed`. Missing variables resolve to null. An empty expression returns true. Syntax and evaluation errors return `BaseError`.
+
 [Component contracts](components.md) · [Back to components overview](../components.README.md)

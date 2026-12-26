@@ -1,8 +1,7 @@
 //! Public agent facade — the curated entry point for the agent modules.
 //!
-//! The agent-side modules (`agent_base` / `react_agent` /
-//! `controller_agent` / `duplexagent`) are crate-private (`mod …;` in lib.rs);
-//! everything below is the entire external surface.
+//! 通用 Agent 契约、ReAct 和 Controller 类型从此门面导出。
+//! 双工会话和语音入口保留在 `duplexagent`，共用这里的 BaseAgent 契约。
 //!
 //! Conventions:
 //! - Core agent types and most support types are flattened to `agents::`.
@@ -11,7 +10,7 @@
 //!   narrow it once it stabilises.
 
 // —— 核心 5 类（平铺）——
-pub use crate::agent_base::base_agent::BaseAgent;
+pub use crate::agent_base::base_agent::{AgentFactory, BaseAgent};
 #[cfg(feature = "memory-longterm")]
 pub use crate::agent_base::rail::ReActAgentMemoryRail;
 pub use crate::common::constants::{ControllerType, TaskType};
@@ -86,4 +85,26 @@ pub mod agent_registry {
         get_react_agent, get_react_agent_instance, register_react_agent, remove_react_agent,
         take_react_agent, take_react_agent_if_matches, take_react_agent_instance,
     };
+
+    /// 专用实例沿用原有流式接口，统一工厂则为每次调用创建独立句柄。
+    #[cfg(feature = "a2a_server")]
+    pub(crate) enum RegisteredAgent {
+        Controller(std::sync::Arc<tokio::sync::Mutex<super::ControllerAgent>>),
+        ReAct(std::sync::Arc<tokio::sync::Mutex<super::ReActAgent>>),
+        Base(Box<dyn super::BaseAgent>),
+    }
+
+    /// 保持专用注册表的优先级，不新建设备或协议专属的双工实例表。
+    #[cfg(feature = "a2a_server")]
+    pub(crate) async fn resolve(id: &str) -> Option<RegisteredAgent> {
+        if let Some(agent) = get_controller_agent(id) {
+            return Some(RegisteredAgent::Controller(agent));
+        }
+        if let Some(agent) = get_react_agent(id) {
+            return Some(RegisteredAgent::ReAct(agent));
+        }
+        let registry = crate::global_resource_registry::agents::global()?;
+        let agent = registry.read().await.get_agent(id)?;
+        Some(RegisteredAgent::Base(agent))
+    }
 }

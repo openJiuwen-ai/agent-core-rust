@@ -100,8 +100,7 @@ max_level_trace = ["openjiuwen-core/max_level_trace"]
 #        `napi_registry_react::get_react_agent`；
 #      * `runner → react_agent, controller_agent`：`napi_runner` 要两个注册表 +
 #        `napi_callback_tool`（其 `runnerRunAgent` 双路解析）；
-#      * `duplex_agent → react_agent`：`napi_duplex_agent` 的
-#        `duplexAgentAddTool` 用 react 侧那支宽松 `parse_tool_card`；
+#      * duplex_agent 保留原有 react_agent 依赖和预设档位，绑定仅导出 remoteAgentAccess；
 #      * **`controller_agent → runner`**：反向那条**不用 feature 依赖解**（会与
 #        `runner → controller_agent` 成对把两刀拉平），改把
 #        `extract_controller_answer` / `…chunk_answer` 两函数从 `napi_runner`

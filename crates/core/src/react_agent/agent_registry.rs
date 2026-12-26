@@ -1,8 +1,6 @@
 //! `ReActAgent` registry — maps `agent_id` to live `ReActAgent` instances.
 //!
-//! 2026-11-01（C06）从 `duplexagent/agent_registry.rs` 三拆而来：注册表随所存
-//! 类型归属，本半只认 `ReActAgent`（原文件里同列了 controller / duplex 两半）。
-//! 语义与原实现逐字一致（两份 `OnceLock` 各自独立，无跨表耦合）。
+//! 注册表按智能体类型独立维护。这里仅保存 `ReActAgent` 实例。
 //!
 //! 对外路径：`openjiuwen_core::agents::agent_registry::{…}`（门面在
 //! `src/agents.rs`，条目随 `react_agent` 刀门控）。

@@ -14,8 +14,8 @@
 //! module keeps java's flat `set`/`get`/`clear` API over it.
 
 use crate::common::llm_task_scope as scope;
-#[cfg(test)]
-use crate::duplexagent::schema::react_round_context as rrc;
+use serde_json::Value;
+use std::collections::HashMap;
 
 /// Callback `extra` / log field key (mirrors java `ModelCallIdContext.EXTRA_KEY`).
 pub const EXTRA_KEY: &str = "model_call_id";
@@ -50,7 +50,7 @@ pub fn new_id() -> String {
 /// Reuse `extra["model_call_id"]` when non-blank, else allocate one and stamp
 /// it back; binds the result to the task scope. Mirrors java
 /// `ModelCallIdContext.bind(Map)`.
-pub fn bind(extra: &mut std::collections::HashMap<String, serde_json::Value>) -> String {
+pub fn bind(extra: &mut HashMap<String, Value>) -> String {
     let existing = extra
         .get(EXTRA_KEY)
         .and_then(|v| match v {
@@ -69,6 +69,20 @@ pub fn bind(extra: &mut std::collections::HashMap<String, serde_json::Value>) ->
         }
     };
     set(&id);
+    id
+}
+
+/// 给可选的回调附加数据绑定调用标识。仅当调用方未提供映射时，才把新映射交给回调保存。
+pub fn bind_with_sink(
+    extra: Option<&mut HashMap<String, Value>>,
+    mut extra_sink: impl FnMut(HashMap<String, Value>),
+) -> String {
+    if let Some(existing) = extra {
+        return bind(existing);
+    }
+    let mut created = HashMap::new();
+    let id = bind(&mut created);
+    extra_sink(created);
     id
 }
 
@@ -91,7 +105,7 @@ mod tests {
     use std::collections::HashMap;
 
     async fn in_scope<R, F: std::future::Future<Output = R>>(f: F) -> R {
-        rrc::bind_task_scope(Some("task-mcid".into()), f).await
+        scope::bind_scope(Some("task-mcid".into()), f).await
     }
 
     #[tokio::test]
@@ -204,6 +218,27 @@ mod tests {
             extra.get(EXTRA_KEY).and_then(|v| v.as_str()),
             Some(id.as_str())
         );
+    }
+
+    #[tokio::test]
+    async fn bind_sends_only_new_maps_after_installing_the_id() {
+        in_scope(async {
+            let mut saved = None;
+            let id = bind_with_sink(None, |map| {
+                assert_eq!(map[EXTRA_KEY], get());
+                saved = Some(map);
+            });
+            let mut extra = saved.unwrap();
+            assert_eq!(extra[EXTRA_KEY], id);
+            extra.insert(EXTRA_KEY.into(), serde_json::json!(123));
+            assert_eq!(
+                bind_with_sink(Some(&mut extra), |_| panic!("must reuse extra")),
+                "123"
+            );
+            assert_eq!(get(), "123");
+            assert_eq!(extra[EXTRA_KEY], 123);
+        })
+        .await;
     }
 
     #[tokio::test]

@@ -1331,7 +1331,36 @@ impl ExpressionCondition {
     /// `_evaluate_expression` (`expression.py:66-128`): resolve the variables,
     /// parse, check the depth, evaluate.
     fn evaluate(&self, session: &dyn BaseSession) -> Result<Value, BaseError> {
-        let inputs = self.resolve_inputs(Some(session));
+        self.evaluate_inputs(self.resolve_inputs(Some(session)))
+    }
+
+    /// 直接计算宿主提供的条件变量，无需创建工作流会话。
+    ///
+    /// 空表达式为真。变量优先取完整占位符键，再取去除占位符标记后的键；
+    /// 缺失的变量按 null 处理。显式占位符键还可以通过 inputs 读取。
+    ///
+    /// # Errors
+    /// 表达式无法解析、计算失败或超过求值上限时返回对应的表达式错误。
+    pub fn evaluate_variables(&self, variables: &Map<String, Value>) -> Result<bool, BaseError> {
+        if self.expression.is_empty() {
+            return Ok(true);
+        }
+        let mut inputs = Map::new();
+        for full in &self.matches {
+            let path = &full[2..full.len() - 1];
+            let value = variables.get(full).or_else(|| variables.get(path));
+            inputs.insert(full.clone(), value.cloned().unwrap_or(Value::Null));
+        }
+        for (key, value) in variables {
+            if key.starts_with("${") && key.ends_with('}') && !inputs.contains_key(key) {
+                inputs.insert(key.clone(), value.clone());
+            }
+        }
+        self.evaluate_inputs(inputs)
+            .map(|result| is_truthy(&result))
+    }
+
+    fn evaluate_inputs(&self, inputs: Map<String, Value>) -> Result<Value, BaseError> {
         let mut vars: HashMap<String, Value> = HashMap::with_capacity(self.matches.len());
         for (full, value) in &inputs {
             let path = &full[2..full.len() - 1];

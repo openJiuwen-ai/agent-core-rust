@@ -1,0 +1,111 @@
+//! U 使用到达顺序，T 使用放行顺序。重试保留原来的位置。
+use super::{
+    pending_input::{PendingInput, Subject},
+    received_input::ReceivedInput,
+    values::Time,
+};
+use indexmap::IndexMap;
+
+#[derive(Default)]
+pub(super) struct PendingInputs {
+    users: IndexMap<String, PendingInput>,
+    batches: IndexMap<String, PendingInput>,
+    serial: u64,
+}
+impl PendingInputs {
+    pub(super) fn add_user(&mut self, arrival: ReceivedInput) -> String {
+        let key = format!("user-{}", arrival.seq);
+        let input = PendingInput {
+            key: key.clone(),
+            ready_seq: 0,
+            reply: arrival.event.reply_to.clone(),
+            deadline: arrival.deadline,
+            attempt: 0,
+            retry_at: None,
+            subject: Subject::User(arrival.into()),
+        };
+        self.users.insert(key.clone(), input);
+        key
+    }
+    pub(super) fn add_batch(
+        &mut self,
+        members: Vec<String>,
+        reply: Option<String>,
+    ) -> Option<&PendingInput> {
+        if members.is_empty() {
+            return None;
+        }
+        self.serial += 1;
+        let key = format!("batch-{}", self.serial);
+        self.batches.insert(
+            key.clone(),
+            PendingInput {
+                key,
+                ready_seq: self.serial,
+                reply,
+                deadline: Time::MAX,
+                attempt: 0,
+                retry_at: None,
+                subject: Subject::Batch(members.into()),
+            },
+        );
+        self.batches.last().map(|(_, entry)| entry)
+    }
+    pub(super) fn select_next(&self) -> Option<&PendingInput> {
+        self.users
+            .values()
+            .find(|u| u.attempt == 0)
+            .or_else(|| self.users.values().find(|u| u.retry_at.is_none()))
+            .or_else(|| {
+                self.batches
+                    .values()
+                    .next()
+                    .filter(|b| b.retry_at.is_none())
+            })
+    }
+    pub(super) fn waiting_user(&self, except: &str) -> bool {
+        self.users
+            .values()
+            .any(|u| u.key != except && u.attempt == 0)
+    }
+    pub(super) fn waiting_retry(&self, except: &str) -> Option<&PendingInput> {
+        self.users
+            .values()
+            .find(|u| u.key != except && u.attempt > 0)
+    }
+    pub(super) fn user(&self, id: &str) -> Option<&PendingInput> {
+        self.users
+            .values()
+            .find(|u| u.user().is_some_and(|v| v.event.input_id == id))
+    }
+    pub(super) fn get(&self, key: &str) -> Option<&PendingInput> {
+        self.users.get(key).or_else(|| self.batches.get(key))
+    }
+    pub(super) fn get_mut(&mut self, key: &str) -> Option<&mut PendingInput> {
+        self.users
+            .get_mut(key)
+            .or_else(|| self.batches.get_mut(key))
+    }
+    pub(super) fn remove(&mut self, key: &str) {
+        self.users.shift_remove(key);
+        self.batches.shift_remove(key);
+    }
+    pub(super) fn batches(&self) -> impl Iterator<Item = &PendingInput> {
+        self.batches.values()
+    }
+    pub(super) fn references(&self, id: &str) -> bool {
+        self.batches().any(|b| b.members().iter().any(|x| x == id))
+    }
+    pub(super) fn by_reply<'a>(
+        &'a self,
+        target: &'a str,
+    ) -> impl Iterator<Item = &'a PendingInput> {
+        self.users
+            .values()
+            .chain(self.batches())
+            .filter(move |u| u.reply.as_deref() == Some(target))
+    }
+    pub(super) fn is_empty(&self) -> bool {
+        self.users.is_empty() && self.batches.is_empty()
+    }
+}

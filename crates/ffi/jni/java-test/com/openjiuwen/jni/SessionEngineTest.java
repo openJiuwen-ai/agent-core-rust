@@ -1,0 +1,312 @@
+package com.openjiuwen.jni;
+
+import com.openjiuwen.core.duplexagent.api.session.SessionApi.*;
+import com.openjiuwen.core.duplexagent.sessionloop.SessionEngine;
+import com.openjiuwen.core.duplexagent.sessionadapter.A2aIngressAdapter;
+import com.openjiuwen.core.duplexagent.sessionadapter.A2aRpcHandler;
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.Timeout;
+
+import java.time.Duration;
+import java.util.*;
+import java.util.concurrent.*;
+import java.util.concurrent.atomic.AtomicInteger;
+import java.util.function.Consumer;
+import java.util.stream.Stream;
+
+import static java.util.concurrent.CompletableFuture.completedStage;
+import static org.junit.jupiter.api.Assertions.*;
+
+@Timeout(15)
+class SessionEngineTest {
+    private static final Scope SCOPE = new Scope("tenant", "host", "device", "session");
+    private static final Definition DEFINITION = new Definition("host", "SA", "{}", List.of(), List.of());
+
+    private static Receipt applied(String id, long version) {
+        return new Receipt(id, "APPLIED", "", version, Optional.empty());
+    }
+
+    private static Input input(String id) {
+        return new Input(id, "问候 👋", Optional.empty(), Duration.ofSeconds(6), Map.of("trace", "jvm"));
+    }
+
+    private static Handle handle(Consumer<String> cancel, CompletionStage<Receipt> stopped) {
+        return new Handle() {
+            @Override public void cancel(String reason) { cancel.accept(reason); }
+            @Override public CompletionStage<Receipt> stopped() { return stopped; }
+        };
+    }
+
+    private static <T> T await(CompletionStage<T> stage) throws Exception {
+        return stage.toCompletableFuture().get(5, TimeUnit.SECONDS);
+    }
+
+    private static class Harness implements Hooks, Output {
+        final BlockingQueue<Write> writes = new LinkedBlockingQueue<>();
+        final BlockingQueue<String> sent = new LinkedBlockingQueue<>();
+        final CompletableFuture<String> outputSealed = new CompletableFuture<>();
+        final BlockingQueue<Answer> answers = new LinkedBlockingQueue<>();
+        final AtomicInteger opened = new AtomicInteger();
+
+        Agent start(Model model) {
+            return start(model, Map.of(), Optional.empty());
+        }
+
+        Agent start(Model model, Map<String, Tools> tools, Optional<Replies> replies) {
+            var ports = new Bindings(this, (scope, generation) -> {
+                opened.incrementAndGet();
+                return SessionEngine.context(minimum -> completedStage(
+                                new Snapshot(minimum, List.of(), Map.of(), Map.of(), false)),
+                        (round, use) -> completedStage(Stream.concat(round.view().history().stream(), round.input().stream()).toList()),
+                        (write, view) -> write, write -> {
+                            writes.add(write);
+                            var receipts = new HashMap<String,Receipt>();
+                            write.parts().keySet().forEach(k -> receipts.put(k, applied(k, write.revision())));
+                            return completedStage(receipts);
+                        }, commit -> completedStage(Map.of()));
+            }, this, model, Map.of(), tools, replies);
+            var definition = replies.isPresent()
+                    ? new Definition("host", "DA", "{}", List.of(), List.of()) : DEFINITION;
+            return SessionEngine.start(definition, ports);
+        }
+
+        @Override public CompletionStage<View> beforeRound(View view) { return completedStage(view); }
+        @Override public CompletionStage<RoundInput> beforeModelCall(RoundInput input) { return completedStage(input); }
+        @Override public CompletionStage<Answer> afterModelCall(RoundInput input, Answer answer) { return completedStage(answer); }
+        @Override public CompletionStage<Answer> afterRound(RoundInput input, Answer answer, String completion) {
+            answers.add(answer);
+            return completedStage(answer);
+        }
+        @Override public CompletionStage<Answer> failure(View view, List<Message> input, String reason) {
+            return CompletableFuture.failedStage(new IllegalStateException(reason));
+        }
+        @Override public CompletionStage<Receipt> send(View view, long seq, String text) {
+            sent.add(text);
+            return completedStage(applied(view.originId(), view.revision()));
+        }
+        @Override public CompletionStage<Receipt> seal(View view, long cursor, String completion) {
+            outputSealed.complete(completion);
+            return Output.super.seal(view, cursor, completion);
+        }
+        @Override public CompletionStage<Receipt> end(View view, String reason) {
+            return completedStage(applied(view.originId(), view.revision()));
+        }
+    }
+
+    @Test void reconnectAndCommitThroughNativeLoop() throws Exception {
+        var test = new Harness();
+        var observed = new CompletableFuture<RoundInput>();
+        var agent = test.start((round, sink) -> {
+            observed.complete(round);
+            sink.accept(new Frame(1, "你好", false, Optional.empty()));
+            var answer = new Answer("你好🌍", List.of(), false, Map.of("finishReason", "stop"));
+            sink.accept(new Frame(2, "", false, Optional.of(answer)));
+            return handle(reason -> {}, completedStage(applied("stopped", 0)));
+        });
+        try {
+            var first = agent.openSession(SCOPE, Map.of());
+            var second = agent.openSession(SCOPE, Map.of());
+            var session = await(first);
+            assertSame(session, await(second));
+            assertEquals(1, test.opened.get());
+            var turn = session.submit(input("first"));
+            var terminal = await(turn.completed());
+            assertEquals("COMMITTED", terminal.status(), terminal::toString);
+            assertEquals("问候 👋", await(observed).input().getFirst().content());
+            assertEquals("stop", test.answers.element().completionMetadata().get("finishReason"));
+            var write = test.writes.poll(2, TimeUnit.SECONDS);
+            assertNotNull(write);
+            assertEquals("你好🌍", write.segment().getLast().content());
+            // COMMITTED 表示回合已提交，输出队列仍可能在异步发送最后一帧。
+            assertEquals("COMPLETE", await(test.outputSealed));
+            assertEquals("你好🌍", String.join("", test.sent));
+            assertEquals(await(session.release("done")), await(session.released()));
+            assertNotSame(session, await(agent.openSession(SCOPE, Map.of())));
+            assertEquals(2, test.opened.get());
+        } finally {
+            await(agent.stop("CANCEL"));
+        }
+    }
+
+    @Test void invalidStopDoesNotShutDownTheAgentAndObserversAreIndependent() throws Exception {
+        var test = new Harness();
+        var agent = test.start((round, sink) -> { throw new AssertionError("unexpected model invocation"); });
+        try {
+            var rejected = await(agent.stop("invalid"));
+            assertEquals("REJECTED", rejected.status());
+            assertEquals("mode", rejected.reason());
+            var published = await(agent.reloadDefinition(DEFINITION));
+            assertEquals("APPLIED", published.status());
+
+            var session = await(agent.openSession(SCOPE, Map.of()));
+            var first = session.released().toCompletableFuture();
+            var second = session.released();
+            assertTrue(first.cancel(false));
+            assertFalse(second.toCompletableFuture().isDone());
+
+            var releases = new ArrayList<CompletionStage<Receipt>>();
+            for (int i = 0; i < 24; i++) {
+                releases.add(CompletableFuture.supplyAsync(() -> session.release("done")).thenCompose(stage -> stage));
+            }
+            var result = await(second);
+            for (var stage : releases) assertEquals(result, await(stage));
+            assertEquals(result, await(session.released()));
+            assertEquals("REJECTED", await(session.submit(input("late")).admitted()).status());
+
+            var stopped = await(agent.stop("CANCEL"));
+            assertEquals("APPLIED", stopped.status());
+            assertEquals(stopped, await(agent.stop("DRAIN")));
+            var late = await(agent.reloadDefinition(DEFINITION));
+            assertEquals("REJECTED", late.status());
+            assertEquals(published.version(), late.version());
+            assertThrows(ExecutionException.class, () -> await(agent.openSession(SCOPE, Map.of())));
+        } finally {
+            await(agent.stop("CANCEL"));
+        }
+    }
+
+    @Test void cancellationBeforeHandleIsInstalledAndLateFrames() throws Exception {
+        var test = new Harness();
+        var started = new CompletableFuture<FrameSink>();
+        var gate = new CompletableFuture<Void>();
+        var cancelled = new CompletableFuture<String>();
+        var stopped = new CompletableFuture<Receipt>();
+        var agent = test.start((round, sink) -> {
+            started.complete(sink);
+            gate.join();
+            return handle(reason -> {
+                cancelled.complete(reason);
+                stopped.complete(applied("stopped", 0));
+            }, stopped);
+        });
+        try {
+            var session = await(agent.openSession(SCOPE, Map.of()));
+            var turn = session.submit(input("cancel"));
+            var sink = await(started);
+            var cancel = session.cancel(new Target("INPUT", "cancel"), "abort");
+            await(cancel);
+            gate.complete(null);
+            assertNotNull(await(cancelled));
+            assertNotEquals("COMMITTED", await(turn.completed()).status());
+            assertNotEquals("APPLIED", sink.accept(new Frame(1, "late", false, Optional.empty())).status());
+            assertTrue(test.writes.isEmpty());
+        } finally {
+            gate.complete(null);
+            stopped.complete(applied("stopped", 0));
+            await(agent.stop("CANCEL"));
+        }
+    }
+
+    @Test void failedReceiverDoesNotAcknowledgeTheReplyOrChangeItsIdentity() throws Exception {
+        var test = new Harness();
+        var ingress = new A2aIngressAdapter();
+        var seen = new CopyOnWriteArrayList<String>();
+        var agent = test.start((round, sink) -> {
+            sink.accept(new Frame(1, "", false, Optional.of(new Answer("ok", List.of(), false))));
+            return handle(reason -> {}, completedStage(applied("model", 0)));
+        }, Map.of(), Optional.of(ingress));
+        try {
+            var session = await(agent.openSession(SCOPE, Map.of()));
+            var message = new Input("delegated", "go", Optional.of("task"), Duration.ofSeconds(6), Map.of());
+            var submission = ingress.submit(session, message, "link", reply -> {
+                seen.add(reply.receiptId());
+                if (seen.size() == 1) throw new IllegalStateException("host delivery failed");
+            });
+            assertEquals("REPLIED", await(submission.completed()).status());
+            assertEquals(2, seen.size());
+            assertEquals(seen.getFirst(), seen.getLast());
+        } finally {
+            await(agent.stop("CANCEL"));
+        }
+    }
+
+    @Test void cancellationReturnsAControlStageWhileTerminalDeliveryIsInProgress() throws Exception {
+        var ingress = new A2aIngressAdapter();
+        var rpc = new A2aRpcHandler(ingress);
+        var delivering = new CompletableFuture<Void>();
+        var allowDelivery = new CompletableFuture<Void>();
+        var agent = new Harness().start((round, sink) -> {
+            sink.accept(new Frame(1, "", false, Optional.of(new Answer("ok", List.of(), false))));
+            return handle(reason -> {}, completedStage(applied("model", 0)));
+        }, Map.of(), Optional.of(ingress));
+        try {
+            var session = await(agent.openSession(SCOPE, Map.of()));
+            var message = new Input("delegated", "go", Optional.of("task"), Duration.ofSeconds(8), Map.of());
+            var submission = ingress.submit(session, message, reply -> {
+                delivering.complete(null);
+                allowDelivery.join();
+            });
+            await(delivering);
+            var body = """
+                    {"jsonrpc":"2.0","id":"cancel","method":"tasks/cancel","params":{"id":"task"}}
+                    """;
+            var request = await(CompletableFuture.supplyAsync(() -> rpc.parse(body, Map.of())));
+            assertNull(request.send());
+            assertNotNull(request.control());
+            assertFalse(request.control().toCompletableFuture().isDone());
+            allowDelivery.complete(null);
+            assertTrue(await(request.control()).contains("TASK_STATE_REJECTED"));
+            assertEquals("REPLIED", await(submission.completed()).status());
+        } finally {
+            allowDelivery.complete(null);
+            await(agent.stop("CANCEL"));
+        }
+    }
+
+    @Test void retainedToolChannelOutlivesThePhysicalHandleButCannotCrossGenerations() throws Exception {
+        var test = new Harness();
+        var channel = new CompletableFuture<BoundCall>();
+        var projected = new CompletableFuture<Boolean>();
+        var tool = new Tools() {
+            @Override public CompletionStage<Map<String, Policy>> refresh(String tenant, String source) {
+                return completedStage(Map.of("lookup", new Policy("SHORT", false, false, false, true, 0)));
+            }
+            @Override public CompletionStage<Call> beforeToolCall(Execution execution) {
+                return completedStage(execution.call());
+            }
+            @Override public Handle execute(Execution execution, BoundCall bound) {
+                channel.complete(bound);
+                bound.report(report(ReportKind.COMPLETED, "answer", true));
+                return handle(reason -> {}, completedStage(applied("tool", 0)));
+            }
+            private java.util.function.BooleanSupplier grant;
+            @Override public CompletionStage<Report> afterToolCall(Execution request, Report report,
+                    java.util.function.BooleanSupplier live, Consumer<Map<String, String>> effects) {
+                grant = live;
+                effects.accept(Map.of("accepted", "ok"));
+                return completedStage(report);
+            }
+            @Override public void confirm(Execution execution, String delivery, long version, Map<String, String> effects) {
+                projected.complete(grant.getAsBoolean() && "answer".equals(delivery) && "ok".equals(effects.get("accepted")));
+            }
+        };
+        var completed = new CompletableFuture<Void>();
+        var agent = test.start((round, sink) -> {
+            boolean user = round.view().source().equals("U");
+            var calls = user ? List.of(new Call("call", "lookup", "{}")) : List.<Call>of();
+            sink.accept(new Frame(1, "", user, Optional.of(new Answer(user ? "" : "done", calls, user))));
+            if (!user) completed.complete(null);
+            return handle(reason -> {}, completedStage(applied("model", 0)));
+        }, Map.of("tools", tool), Optional.empty());
+        try {
+            assertEquals("APPLIED", await(agent.refreshCapabilities("tenant", "tools")).status());
+            var session = await(agent.openSession(SCOPE, Map.of()));
+            await(session.submit(input("first")).completed());
+            assertTrue(await(projected));
+            await(completed);
+            var retained = await(channel);
+            var late = report(ReportKind.WORKING, "late", false);
+            assertEquals("ACCEPTED", retained.report(late).status());
+            await(session.release("done"));
+            assertNotSame(session, await(agent.openSession(SCOPE, Map.of())));
+            assertEquals("CLOSED", retained.report(late).status());
+        } finally {
+            await(agent.stop("CANCEL"));
+        }
+    }
+
+    private static Report report(ReportKind kind, String id, boolean answerable) {
+        return new Report(kind, id, 1, "{}", Optional.empty(), Optional.empty(), Optional.empty(),
+                SendEvidence.SENT, answerable, false);
+    }
+}

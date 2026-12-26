@@ -1,27 +1,6 @@
 // Copyright (c) Huawei Technologies Co., Ltd. 2026-2026. All rights reserved.
 
-//! Converts controller-level [`ControllerOutput`] / [`ControllerOutputChunk`]
-//! into the standard agent invoke/stream contract used by `DuplexReActAgent`:
-//! `{"output": "...", "result_type": "answer|error|interrupt"}`.
-//!
-//! Faithful port of java `controller/schema/ControllerOutputConverter.java`.
-//!
-//! # Model divergence (documented)
-//! Java `ControllerOutput.getData()` is a heterogeneous `List<Object>` that may
-//! hold both `ControllerOutputChunk` *and* streamed `OutputSchema` items, so the
-//! java converter has branches that scan for `__interaction__` schemas, a final
-//! `workflow_final`/`answer` schema, and rebuild `output` by aggregating
-//! `llm_output` schemas. Rust's [`OutputData`] is typed -
-//! `Chunks(Vec<ControllerOutputChunk>)` or `Map(Map)` - and the duplex
-//! [`DuplexController::invoke`](crate::duplexagent::DuplexController::invoke)
-//! always produces `Chunks`. The duplex `ParallelControllerStream` wraps
-//! non-controller `OutputSchema` frames (`llm_output`, …) into chunks whose
-//! payload keeps the schema's type and JSON payload, so the `llm_output`
-//! aggregation branch *is* expressible and ported here
-//! (`fill_output_from_llm_output_chunks`), and the terminal chunk branches
-//! (`task_completion` / `task_failed` / `task_interaction`) are all ported.
-//! The `__interaction__` / `workflow_final` raw-schema branches remain
-//! java-only (the duplex invoke never produces them as bare schemas).
+//! 将控制器结果统一为答复、失败或交互。原始流帧由控制器保留类型并包成 JSON 帧。
 
 use serde_json::{Map, Value};
 
@@ -30,8 +9,7 @@ use crate::controller::schema::controller_output::{
 };
 use crate::controller::schema::data_frame::DataFrame;
 
-/// Stateless converter (java `final class` with a private ctor + static
-/// methods). Constructing it is pointless but allowed for API parity.
+/// 统一同步调用和流式收集后的结果。
 pub struct ControllerOutputConverter;
 
 /// Task-completion payload type (mirrors java `EventType.TASK_COMPLETION`).
@@ -42,9 +20,10 @@ const TASK_FAILED: &str = "task_failed";
 const TASK_INTERACTION: &str = "task_interaction";
 
 impl ControllerOutputConverter {
-    /// Convert a batch controller output to the standard agent invoke result.
-    /// Mirrors Java `toInvokeResult` — a `null` output throws
-    /// `IllegalArgumentException("output must not be null")`.
+    /// 优先返回交互请求，其次选最后的答复帧，再检查控制器终态。
+    ///
+    /// # Panics
+    /// 未提供控制器输出时触发，与 Java 的非空前置条件一致。
     pub fn to_invoke_result(output: Option<&ControllerOutput>) -> Value {
         let Some(output) = output else {
             panic!("output must not be null");
@@ -52,10 +31,46 @@ impl ControllerOutputConverter {
         match &output.data {
             OutputData::Map(map) => normalize_invoke_map(map.clone()),
             OutputData::Chunks(chunks) => {
-                let candidate = extract_result_from_chunks(chunks).unwrap_or_else(empty_answer);
-                fill_output_from_llm_output_chunks(chunks, candidate)
+                let interactions: Vec<_> = chunks
+                    .iter()
+                    .filter(|c| c.controller_payload.type_ == "__interaction__")
+                    .filter_map(|c| {
+                        schema_payload(c).map(|payload| {
+                            serde_json::json!({
+                                "type":"__interaction__", "index":c.index, "payload":payload
+                            })
+                        })
+                    })
+                    .collect();
+                if !interactions.is_empty() {
+                    return serde_json::json!({"result_type":"interrupt", "interactions":interactions});
+                }
+                let candidate = chunks
+                    .iter()
+                    .rev()
+                    .find(|c| {
+                        matches!(
+                            c.controller_payload.type_.as_str(),
+                            "workflow_final" | "answer"
+                        )
+                    })
+                    .and_then(schema_payload)
+                    .and_then(Value::as_object)
+                    .filter(|map| map.contains_key("output") || map.contains_key("result_type"))
+                    .map(|map| normalize_invoke_map(map.clone()))
+                    .or_else(|| extract_result_from_chunks(chunks));
+                candidate
+                    .map(|item| fill_output_from_llm_output_chunks(chunks, item))
+                    .unwrap_or_else(empty_answer)
             }
         }
+    }
+}
+
+fn schema_payload(chunk: &ControllerOutputChunk) -> Option<&Value> {
+    match chunk.controller_payload.data.first()? {
+        DataFrame::Json { data } => Some(data),
+        _ => None,
     }
 }
 
@@ -189,9 +204,9 @@ fn extract_failure_result(
             DataFrame::File { .. } => {}
         }
     }
-    result
-        .entry("output")
-        .or_insert_with(|| Value::String(String::new()));
+    if result.get("output").is_none_or(Value::is_null) {
+        result.insert("output".into(), "".into());
+    }
     result.insert(
         "result_type".to_string(),
         Value::String("error".to_string()),
@@ -224,8 +239,9 @@ fn stringified(v: &Value) -> String {
 /// `putIfAbsent("result_type", "answer")`). Java stringifies keys via
 /// `String.valueOf`; rust keys are already `String`.
 fn normalize_invoke_map(mut map: Map<String, Value>) -> Value {
-    map.entry("result_type")
-        .or_insert_with(|| Value::String("answer".to_string()));
+    if map.get("result_type").is_none_or(Value::is_null) {
+        map.insert("result_type".into(), "answer".into());
+    }
     Value::Object(map)
 }
 

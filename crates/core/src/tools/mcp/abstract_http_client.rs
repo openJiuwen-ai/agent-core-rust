@@ -85,17 +85,17 @@ impl AbstractHttpMcpClient {
         if timeout != NO_TIMEOUT && timeout > 0.0 {
             req = req.timeout(Duration::from_millis((timeout * 1000.0) as u64));
         }
-        req = McpDynamicAuthRequestCustomizer::new(&self.config).customize(req);
+        req = McpDynamicAuthRequestCustomizer::new(&self.config).customize(req)?;
         let resp = req.send().await.map_err(|e| {
             build_error(
                 StatusCode::ToolMcpExecutionError,
-                format!("call_rpc {} send failed: {}", method, e),
+                format!("call_rpc {} send failed: {}", method, e.without_url()),
             )
         })?;
         let payload: serde_json::Value = resp.json().await.map_err(|e| {
             build_error(
                 StatusCode::ToolMcpExecutionError,
-                format!("call_rpc {} decode failed: {}", method, e),
+                format!("call_rpc {} decode failed: {}", method, e.without_url()),
             )
         })?;
         if let Some(err) = payload.get("error") {
@@ -115,7 +115,7 @@ impl AbstractHttpMcpClient {
         if !self.connected.load(Ordering::SeqCst) {
             return Err(build_error(
                 StatusCode::ToolMcpExecutionError,
-                format!("MCP client is not connected: {}", self.config.server_path),
+                format!("MCP client is not connected: {}", self.config.server_id),
             ));
         }
         Ok(())

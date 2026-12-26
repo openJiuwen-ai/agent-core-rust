@@ -219,10 +219,6 @@ struct Chat {
     try {
       log('plugin', `abiVersion=${jiuwen.pluginGetAbiVersion()}`);
     } catch (e) { log('plugin', `ERR ${e}`); }
-    // duplexagent — process-level stream-bridge probes (B03).
-    try {
-      log('duplex', `list=${jiuwen.duplexAgentList().slice(0, 80)} hasEmitter=${jiuwen.duplexAgentHasEmitter()}`);
-    } catch (e) { log('duplex', `ERR ${e}`); }
     // tools — ToolCard → OpenAI function declaration (B09/B10).
     const cardJson: string =
       '{"name":"demo_echo","description":"echo tool","input_params":{"q":{"type":"string"}}}';
@@ -276,10 +272,6 @@ struct Chat {
       jiuwen.multiAgentDestroy(h);
       log('multiAgent', `create+destroy ok handle=${h}`);
     } catch (e) { log('multiAgent', `ERR ${e}`); }
-    // session — process-level state read; missing key ⇒ "null" (B09).
-    try {
-      log('session', `getState=${jiuwen.sessionGetState('demo-session', 'deviceId')}`);
-    } catch (e) { log('session', `ERR ${e}`); }
   }
 
   private send(): void {

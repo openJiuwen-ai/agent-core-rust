@@ -15,13 +15,16 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
  */
 class JniCallbackAbiTest {
 
+
     @Test
-    void duplexDispatchCallbackObjectOverloadExists() throws Exception {
-        Class<?> type = Class.forName(
-                "com.openjiuwen.jni.JniDuplexReActAgent", false, getClass().getClassLoader());
-        Method method = type.getMethod("dispatchCallback", Object.class, String.class,
-                String.class, Object.class, String.class, String.class, String.class, String.class);
-        assertEquals(String.class, method.getReturnType());
+    void duplexTurnAndModelSignaturesMatchNativeRegistration() throws Exception {
+        Class<?> agent = Class.forName("com.openjiuwen.jni.JniDuplexReActAgent", false, getClass().getClassLoader());
+        assertEquals(String.class, agent.getMethod("invoke", String.class, String.class).getReturnType());
+        assertEquals(String.class, agent.getMethod("addTool", String.class).getReturnType());
+        Class<?> turns = Class.forName("com.openjiuwen.jni.JniDuplexTurnRuntime", false, getClass().getClassLoader());
+        assertEquals(String.class, turns.getMethod("nativeStartAgentTurn",
+                String.class, String.class, String.class, String.class).getReturnType());
+        assertEquals(boolean.class, turns.getMethod("nativeCancelTurn", String.class).getReturnType());
     }
 
     @Test

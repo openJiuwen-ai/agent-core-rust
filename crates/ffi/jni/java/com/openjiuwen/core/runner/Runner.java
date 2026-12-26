@@ -166,7 +166,7 @@ public final class Runner {
                     "A2A remote agent invoke failed (" + remote.getAgentId() + "): " + failureDetail(t),
                     null, t, java.util.Map.of());
         }, () -> {
-            // Streaming path: mid-flight onEvent / JniRemoteToolColumn while poll runs.
+            // 使用远端实例配置的流式或普通传输。
             if (remote.isStreamingEnabled()) {
                 return remote.invokeStreaming(inputsMap, null);
             }

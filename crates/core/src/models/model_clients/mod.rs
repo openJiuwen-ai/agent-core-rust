@@ -36,3 +36,30 @@ pub mod inference_affinity_client;
 pub mod model_call_id_aware_inference_affinity_model_client;
 #[cfg(feature = "models-custom")]
 pub mod function_client;
+
+#[cfg(feature = "models-custom")]
+pub(crate) mod model_invoke;
+
+#[cfg(feature = "models-custom")]
+pub(crate) mod model_stream;
+
+#[cfg(feature = "models-custom")]
+pub(crate) mod model_image_generation;
+
+#[cfg(feature = "models-custom")]
+pub(crate) mod model_speech_generation;
+
+#[cfg(feature = "models-custom")]
+pub(crate) mod model_video_generation;
+
+#[cfg(feature = "models-custom")]
+pub(crate) mod framework_model_client;
+
+#[cfg(feature = "models-openai")]
+pub(crate) mod chat_completions_sse_iterator;
+
+#[cfg(feature = "models-openai")]
+pub(crate) mod chat_completions_streaming_support;
+
+#[cfg(feature = "models-openai")]
+pub(crate) mod engine_streaming_chunk_iterator;

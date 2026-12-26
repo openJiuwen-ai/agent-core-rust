@@ -32,32 +32,25 @@
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
-use crate::multi_agent::config::TeamConfig;
 use crate::agent_base::agent_card::AgentCard;
+use crate::multi_agent::config::TeamConfig;
 
 /// Python `HierarchicalTeamConfig` 的 `timeout` 缺省（秒）。
 pub const DEFAULT_P2P_TIMEOUT_SECONDS: f64 = 1800.0;
 
-/// Agent runtime selected for a hierarchical team.
-///
-/// `React` is the default and keeps the existing `SupervisorAgent`/`ReActAgent`
-/// behavior. `Duplex` selects the DuplexReActAgent adapters and is only
-/// meaningful for `kind: hierarchical`; provider construction/validation lives
-/// in the host layer (JNI/assembly) so this enum stays free of duplexagent
-/// types.
+/// 多智能体团队使用的 ReAct 运行时。
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize)]
 #[serde(rename_all = "lowercase")]
 pub enum AgentRuntime {
     #[default]
     React,
-    Duplex,
 }
 
 impl AgentRuntime {
+    /// 返回 Java 和 Rust 共享的线格式名称。
     pub fn as_str(self) -> &'static str {
         match self {
             Self::React => "react",
-            Self::Duplex => "duplex",
         }
     }
 }
@@ -70,9 +63,8 @@ impl<'de> Deserialize<'de> for AgentRuntime {
         let raw = String::deserialize(deserializer)?;
         match raw.trim().to_ascii_lowercase().as_str() {
             "react" => Ok(Self::React),
-            "duplex" => Ok(Self::Duplex),
             other => Err(serde::de::Error::custom(format!(
-                "unsupported agentRuntime `{other}` (expected `react` | `duplex`)"
+                "unsupported agentRuntime `{other}` (expected `react`)"
             ))),
         }
     }
@@ -124,7 +116,7 @@ impl HierarchicalTeamConfig {
         }
     }
 
-    /// Select the agent runtime (`react` default / `duplex` opt-in).
+    /// 设定团队使用的运行时。
     pub fn with_agent_runtime(mut self, runtime: AgentRuntime) -> Self {
         self.agent_runtime = runtime;
         self
@@ -262,10 +254,10 @@ mod tests {
         let card = json!({"id": "sv-1", "name": "SV", "description": "supervisor"});
         let java: HierarchicalTeamConfig = serde_json::from_value(json!({
             "supervisor_agent": card,
-            "agentRuntime": "duplex"
+            "agentRuntime": "react"
         }))
         .expect("agentRuntime");
-        assert_eq!(java.agent_runtime(), AgentRuntime::Duplex);
+        assert_eq!(java.agent_runtime(), AgentRuntime::React);
 
         let snake: HierarchicalTeamConfig = serde_json::from_value(json!({
             "supervisor_agent": {"id": "sv-2", "name": "SV", "description": "supervisor"},
