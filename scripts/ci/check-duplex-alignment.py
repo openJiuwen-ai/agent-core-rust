@@ -13,9 +13,22 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[2]
 MANIFEST = ROOT / "docs/architecture/duplex-java-rust.csv"
 SOURCES = ROOT / "crates/core/src"
+DUPLEX_AGENT = SOURCES / "duplex_agent"
 JAVA_ROOT = "openjiuwen_extension"
 PACKAGE = "/src/main/java/com/openjiuwen/core/"
 COUNTS = {"duplex": 30, "foundation": 35, "protocol": 67}
+# Java 的 foundation 子工程跨越多个 Rust 模块。按包校验归属，避免把同目录的
+# 其他 Rust 源文件也算进这份清单。
+FOUNDATION_PACKAGES = {
+    "common/llm_task_scope": "common",
+    "logging": "common/logging",
+    "context": "context",
+    "controller/schema": "controller/schema",
+    "foundation/llm": "models",
+    "foundation/llm/http": "models/http",
+    "foundation/llm/model_clients": "models/model_clients",
+    "singleagent/rail": "agent_base/rail",
+}
 
 
 def rust_path(java):
@@ -31,7 +44,18 @@ def rust_path(java):
     name = source.stem
     name = re.sub(r"([A-Z]+)([A-Z][a-z])", r"\1_\2", name)
     name = re.sub(r"([a-z0-9])([A-Z])", r"\1_\2", name).lower()
-    return SOURCES / base / source.parent / f"{name}.rs"
+    if base == Path("foundation"):
+        package = source.parent.as_posix()
+        if package not in FOUNDATION_PACKAGES:
+            raise ValueError(f"未指定 Rust 模块的 Java 包 {package}")
+        directory = SOURCES / FOUNDATION_PACKAGES[package]
+        # 保留 OpenAI 客户端的私有子模块及既有的 openai 模块拼写。
+        if source.name == "EngineBackedOpenAiCompatibleModelClient.java":
+            directory /= "openai_client"
+        elif source.name == "ModelCallIdAwareOpenAiCompatibleModelClient.java":
+            name = "model_call_id_aware_openai_compatible_model_client"
+        return directory / f"{name}.rs"
+    return DUPLEX_AGENT / base / source.parent / f"{name}.rs"
 
 
 def compare(expected, actual, label, exact=True):
@@ -94,7 +118,7 @@ def main():
                 errors.append(f"重复映射 {source}")
             java.add(source)
             rust.add(target)
-            counts[target.relative_to(SOURCES).parts[0]] += 1
+            counts[Path(source).relative_to(JAVA_ROOT).parts[0]] += 1
             if not target.is_file():
                 errors.append(f"缺少 Rust 源码 {target}")
                 continue
@@ -104,15 +128,16 @@ def main():
     if counts != COUNTS:
         errors.append(f"模块统计偏离 {dict(counts)}")
     # 根目录只保留公开入口文件。嵌套在 Java 映射路径里的 duplexagent 是合法包名。
-    for name in ("duplexagent", "duplex_host"):
+    for name in ("duplexagent", "duplex_host", "duplex", "protocol"):
         if (SOURCES / name).exists():
-            errors.append(f"检测到旧版双工源码目录 {name}，宿主能力应放在 duplex/ 下")
-    # 端侧模型和语音没有对应的 Java 主源码，独立校验。其余目录仍要求逐文件对齐。
-    extensions = (SOURCES / "duplex/runtime", SOURCES / "duplex/voice")
+            errors.append(f"检测到旧版双工源码目录 src/{name}/，会话和协议应放在 src/duplex_agent/ 下")
+    if (SOURCES / "foundation").exists():
+        errors.append("共享组件应放在各自的 Rust 模块中，不能恢复 src/foundation/ 目录")
+    # 只有 duplex 与 protocol 保留 Java 的目录结构。端侧模型和语音独立校验。
+    extensions = (DUPLEX_AGENT / "duplex/runtime", DUPLEX_AGENT / "duplex/voice")
     rust_files = {
         path
-        for module in COUNTS
-        for path in (SOURCES / module).rglob("*.rs")
+        for path in DUPLEX_AGENT.rglob("*.rs")
         if path.name != "mod.rs"
         and not any(path.is_relative_to(root) for root in extensions)
     }
@@ -130,16 +155,28 @@ def main():
         inputs = cargo_inputs()
         errors.extend(compare({path.resolve() for path in rust}, inputs, "rustc 输入", exact=False))
         # 仅比对 CSV 会漏掉错误地断开宿主或语音入口的情况。
-        for entry in ("duplexagent.rs", "duplex/runtime/mod.rs", "duplex/runtime/turns.rs",
-                      "duplex/runtime/inference.rs", "duplex/runtime/tools.rs",
-                      "duplex/voice/mod.rs", "duplex/voice/voice_turn_runtime.rs",
-                      "duplex/voice/voice_agent_turn_executor.rs"):
-            if (SOURCES / entry).resolve() not in inputs:
-                errors.append(f"rustc 未编译双工入口 {entry}")
+        for entry in (
+            SOURCES / "duplex_agent.rs",
+            DUPLEX_AGENT / "duplex/runtime/mod.rs",
+            DUPLEX_AGENT / "duplex/runtime/turns.rs",
+            DUPLEX_AGENT / "duplex/runtime/inference.rs",
+            DUPLEX_AGENT / "duplex/runtime/tools.rs",
+            DUPLEX_AGENT / "duplex/voice/mod.rs",
+            DUPLEX_AGENT / "duplex/voice/voice_turn_runtime.rs",
+            DUPLEX_AGENT / "duplex/voice/voice_agent_turn_executor.rs",
+        ):
+            if entry.resolve() not in inputs:
+                errors.append(f"rustc 未编译双工入口 {entry.relative_to(SOURCES)}")
     if errors:
         print("\n".join(errors), file=sys.stderr)
         return 1
     print(f"{len(java)} Java ↔ {len(rust)} Rust  {dict(counts)}")
+    rust_counts = Counter(
+        "/".join(path.relative_to(SOURCES).parts[:2]) if path.is_relative_to(DUPLEX_AGENT)
+        else path.relative_to(SOURCES).parts[0]
+        for path in rust
+    )
+    print(f"Rust 源码目录 {dict(sorted(rust_counts.items()))}")
     if args.java_root:
         print("Java 主源码清单一致")
     if args.check_build:

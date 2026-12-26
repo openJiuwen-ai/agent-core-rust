@@ -2,9 +2,9 @@
 
 [Module overview](../duplexagent.README.md) · [Java/JNI voice API](../../jni/cokpit_device/cokpit_device_api.md) · [Java to Rust source map](../../../../../architecture/duplex-java-rust.csv) · [Java/JNI session API](../../jni/duplexagent/session_engine.md)
 
-The public entry point is `crates/core/src/duplexagent.rs`. The session implementation lives in `crates/core/src/duplex/`, alongside `foundation/` and `protocol/`. Use the public Rust paths below when importing the types.
+The public entry point is `crates/core/src/duplex_agent.rs`. Session code lives in `duplex_agent/duplex/` and protocol adapters live in `duplex_agent/protocol/`. The Rust counterparts of Java's `foundation` sources live in `common/`, `models/`, `context/`, `controller/` and `agent_base/`. Use the public Rust paths below when importing the types.
 
-Local text and turn handling live in `duplex/runtime/`. Audio ports and the voice runtime live in `duplex/voice/`. Both paths use `session::SessionEngine`. Text and voice can read each other’s committed history when they share the agent instance and session ID.
+Local text and turn handling live in `duplex_agent/duplex/runtime/`. Audio ports and the voice runtime live in `duplex_agent/duplex/voice/`. Both paths use `session::SessionEngine`. Text and voice can read each other’s committed history when they share the agent instance and session ID.
 
 ## Entry points and dependencies
 

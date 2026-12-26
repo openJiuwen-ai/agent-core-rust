@@ -4,12 +4,11 @@
 //    深路径不变，只是 crate 外不再可达。
 pub(crate) mod constants;
 #[cfg(any(feature = "tools-mcp", feature = "a2a_remote"))]
-#[path = "../protocol/common/protocol/common/sse_decoder.rs"]
+#[path = "../duplex_agent/protocol/common/protocol/common/sse_decoder.rs"]
 pub(crate) mod sse_decoder;
 pub mod exception;
 pub mod result;
 pub(crate) mod tag_match_strategy;
-#[path = "../foundation/common/llm_task_scope/llm_task_scope.rs"]
 pub(crate) mod llm_task_scope;
 pub mod logging;
 pub(crate) mod message_queue;

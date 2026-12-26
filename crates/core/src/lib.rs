@@ -48,6 +48,7 @@ pub mod controller;
 mod controller_agent;
 // 宿主适配和会话循环共用 duplex_core 门控。
 #[cfg(feature = "duplex_core")]
+#[path = "duplex_agent.rs"]
 pub mod duplexagent;
 // —— 分层 feature 刀（§3.1）：`graph` **折进 `workflow` 的闭包**（表中唯一
 //    「消费方只 1 刀」的折叠案例——实测 `crate::graph` 生产只被 `workflow` 命名），

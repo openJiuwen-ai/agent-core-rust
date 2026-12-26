@@ -5,23 +5,23 @@
 //! [`create_client_with_task_view`] 可同时提供普通调用与分步任务接口。
 //! 普通调用返回紧凑的 [`McpToolResult`]。任务接口保留完整内容、错误标志和响应元数据。
 //!
-//! 与 Java 扩展逐文件对应的实现位于 `src/protocol/mcp/foundation/tool/mcp`，
+//! 与 Java 扩展逐文件对应的实现位于 `src/duplex_agent/protocol/mcp/foundation/tool/mcp`，
 //! 公开入口集中在 [`crate::tools`]。
 
 pub mod abstract_http_client;
 pub mod client;
-#[path = "../../protocol/mcp/foundation/tool/mcp/codec/mod.rs"]
+#[path = "../../duplex_agent/protocol/mcp/foundation/tool/mcp/codec/mod.rs"]
 pub(crate) mod codec;
-#[path = "../../protocol/mcp/foundation/tool/mcp/mcp_client_registry.rs"]
+#[path = "../../duplex_agent/protocol/mcp/foundation/tool/mcp/mcp_client_registry.rs"]
 pub(crate) mod mcp_client_registry;
-#[path = "../../protocol/mcp/foundation/tool/mcp/mcp_invoke_result_normalizer.rs"]
+#[path = "../../duplex_agent/protocol/mcp/foundation/tool/mcp/mcp_invoke_result_normalizer.rs"]
 pub mod mcp_invoke_result_normalizer;
 pub mod mcp_server_config;
 pub mod mcp_server_config_utils;
 pub mod mcp_tool_card;
-#[path = "../../protocol/mcp/foundation/tool/mcp/mcp_transport_failures.rs"]
+#[path = "../../duplex_agent/protocol/mcp/foundation/tool/mcp/mcp_transport_failures.rs"]
 pub mod mcp_transport_failures;
-#[path = "../../protocol/mcp/foundation/tool/mcp/normalized_mcp_invoke_result.rs"]
+#[path = "../../duplex_agent/protocol/mcp/foundation/tool/mcp/normalized_mcp_invoke_result.rs"]
 pub(crate) mod normalized_mcp_invoke_result;
 pub mod openapi_client;
 pub mod playwright_client;

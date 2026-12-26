@@ -1,5 +1,4 @@
 pub mod controller_output;
-#[path = "../../foundation/controller/schema/controller_output_converter.rs"]
 pub mod controller_output_converter;
 pub mod data_frame;
 pub mod event;

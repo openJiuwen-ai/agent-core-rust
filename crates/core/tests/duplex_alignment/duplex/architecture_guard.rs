@@ -25,7 +25,7 @@ pub(super) fn production_sources(folder: &str) -> Vec<(String, String)> {
     let mut files = vec![];
     visit(
         &Path::new(env!("CARGO_MANIFEST_DIR"))
-            .join("src")
+            .join("src/duplex_agent")
             .join(folder),
         &mut files,
     );

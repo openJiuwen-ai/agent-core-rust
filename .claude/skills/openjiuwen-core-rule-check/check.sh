@@ -69,8 +69,11 @@ show 断言二 \
   'crate::(controller|graph|operator|workflow|react_agent|agent_base|duplexagent|runner|a2a|remote_agent_access|global_(tool|resource)_registry)' \
   session context
 
-# 和 arch_agent_base_layers.rs 一并检查门面、会话实现和协议适配器。
-duplex_sources=(duplexagent.rs duplex foundation protocol)
+# 与 arch_agent_base_layers.rs 一致，检查门面、会话、协议和共享组件。
+duplex_sources=(
+  duplex_agent.rs duplex_agent/duplex duplex_agent/protocol
+  common models context controller/schema agent_base/rail
+)
 for source in "${duplex_sources[@]}"; do
   if [[ ! -e "$source" ]]; then
     echo "ERR: 缺少双工扫描目标 $source" >&2

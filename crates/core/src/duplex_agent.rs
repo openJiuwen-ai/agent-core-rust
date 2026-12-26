@@ -6,12 +6,12 @@
 
 /// 供宿主把 MCP 和 A2A 连接到会话端口，能力随各自协议 feature 启用。
 #[cfg(any(feature = "tools-mcp", feature = "a2a_remote"))]
-#[path = "protocol/mod.rs"]
+#[path = "duplex_agent/protocol/mod.rs"]
 pub mod protocol;
 
-#[path = "duplex/api/duplexagent/api/session/session_api.rs"]
+#[path = "duplex_agent/duplex/api/duplexagent/api/session/session_api.rs"]
 mod session_api;
-#[path = "duplex/core/duplexagent/sessionloop/mod.rs"]
+#[path = "duplex_agent/duplex/core/duplexagent/sessionloop/mod.rs"]
 mod sessionloop;
 
 /// 基于单代会话邮箱的双工引擎，供自定义模型、工具和输出适配器使用。
@@ -21,15 +21,15 @@ pub mod session {
 }
 
 /// 端侧模型配置。
-#[path = "duplex/runtime/config.rs"]
+#[path = "duplex_agent/duplex/runtime/config.rs"]
 pub mod react;
-#[path = "duplex/runtime/mod.rs"]
+#[path = "duplex_agent/duplex/runtime/mod.rs"]
 mod runtime;
 /// 语音音频、模型、工具及播报端口。
-#[path = "duplex/voice/mod.rs"]
+#[path = "duplex_agent/duplex/voice/mod.rs"]
 pub mod voice;
 pub use runtime::{DuplexReActAgent, DuplexStream, StreamFrame};
 
 /// 供端侧宿主提交前台轮次并接收轮次事件。
-#[path = "duplex/runtime/turns.rs"]
+#[path = "duplex_agent/duplex/runtime/turns.rs"]
 pub mod turns;

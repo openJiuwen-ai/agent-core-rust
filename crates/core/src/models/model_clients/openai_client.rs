@@ -27,7 +27,6 @@ use super::chat_completions_streaming_support::ChatCompletionsStreamingSupport;
 use super::engine_streaming_chunk_iterator::LineBuffer;
 use std::sync::Arc;
 
-#[path = "../../foundation/foundation/llm/model_clients/engine_backed_open_ai_compatible_model_client.rs"]
 mod engine_backed_open_ai_compatible_model_client;
 use crate::models::chunk::AssistantMessageChunk;
 use crate::models::message::{AssistantMessage, BaseMessage};

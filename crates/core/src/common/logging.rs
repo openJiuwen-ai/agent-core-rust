@@ -32,9 +32,7 @@
 //! - PyO3: `openjiuwen-py/src/lib.rs` `#[pymodule] fn _rust`
 //! - JNI:   `openjiuwen-jni/src/lib.rs` `JNI_OnLoad`
 
-#[path = "../foundation/logging/build_stamp.rs"]
 pub(crate) mod build_stamp;
-#[path = "../foundation/logging/ojw_log_support.rs"]
 pub(crate) mod ojw_log_support;
 
 use log::{Level, LevelFilter};

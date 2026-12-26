@@ -2,9 +2,9 @@
 
 [模块总览](../duplexagent.README.md) · [Java/JNI 语音接口](<../../OpenJiuwen Rust API (JNI) 文档.md#34-duplexvoiceruntime>) · [Java 与 Rust 源文件映射](../../../../../architecture/duplex-java-rust.csv) · [Java/JNI 会话接口](../../jni/duplexagent/session_engine.md)
 
-通过 `crates/core/src/duplexagent.rs` 导出双工接口。会话实现位于 `crates/core/src/duplex/`，共享组件和协议实现分别位于同级的 `foundation/`、`protocol/`。目录名不改变调用方的 Rust 导入路径。
+双工接口由 `crates/core/src/duplex_agent.rs` 导出。会话实现位于 `duplex_agent/duplex/`，协议适配器位于 `duplex_agent/protocol/`。Java `foundation` 对应的共享组件按职责分布在 `common/`、`models/`、`context/`、`controller/` 和 `agent_base/`。调用方使用下文列出的公开 Rust 路径。
 
-端侧文本适配和轮次管理位于 `duplex/runtime/`，音频端口与语音运行时位于 `duplex/voice/`。两条路径使用同一个 `session::SessionEngine`。持有同一个智能体并复用会话 ID 时，语音和文本可以读取对方已提交的历史。
+端侧文本适配和轮次管理位于 `duplex_agent/duplex/runtime/`，音频端口与语音运行时位于 `duplex_agent/duplex/voice/`。两条路径使用同一个 `session::SessionEngine`。持有同一个智能体并复用会话 ID 时，语音和文本可以读取对方已提交的历史。
 
 ## 入口与依赖
 

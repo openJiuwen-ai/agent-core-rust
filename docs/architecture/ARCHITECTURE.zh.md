@@ -52,12 +52,13 @@
 
 ### Duplex 的源文件和模块归属
 
-[Java 与 Rust 源文件清单](duplex-java-rust.csv)以 Java 工程 `579cc7d4` 的 `openjiuwen_extension/` 对应 `crates/core/src/`，只去掉各子工程通用的 `src/main/java/com/openjiuwen/core/`。目录用于跨语言定位，Rust 依赖方向仍由模块声明及其原有 feature 决定。
+[Java 与 Rust 源文件清单](duplex-java-rust.csv)以 Java 工程 `579cc7d4` 的 `openjiuwen_extension/` 为基准，逐一对应 132 个 Java 主源码文件和 132 个 Rust 实现文件。按 Java 子工程统计，`duplex` 有 30 个，`foundation` 有 35 个，`protocol` 有 67 个。`duplex` 和 `protocol` 在 `crates/core/src/duplex_agent/` 下保留 Java 目录结构，省去通用的 `src/main/java/com/openjiuwen/core/` 前缀。共享组件按 Rust 模块职责归档，依赖方向和 feature 边界由所属模块决定。
 
-- `duplex/` 和 `protocol/*/duplexagent/sessionadapter/` 属于第 4 层 `duplexagent`。会话循环仅使用本代快照，通过端口接收宿主能力。会话适配器要求 `duplex_core`，MCP 另需 `tools-mcp`，A2A 另需 `a2a_remote`，不能直接引用 `a2a` 或 `runner`。
-- `foundation/` 的公共原语、模型、上下文、控制器、Rail 实现归属对应的 `common`、`models`、`context`、`controller`、`agent_base` 模块。`protocol/mcp/foundation/tool/mcp/` 归属 `tools::mcp`，共享 SSE 解码归属 `common`。各层不通过这些目录增加上行依赖。
-- `duplexagent.rs` 保留公开路径。`duplex/runtime/` 将本地模型、工具和文本轮次接入 `duplex/core/duplexagent/sessionloop/`。会话引擎统一处理模型请求、工具续轮和历史提交。禁止在宿主侧复制会话循环或通过定时轮询驱动内置模型。
-- `duplex/voice/` 通过 `duplexagent::voice` 提供语音运行时、紧凑工具调用解析及音频端口，宿主注入音频和工具执行能力。网络客户端只在 `net-http` 下编译。`duplex/runtime/`、`duplex/voice/` 和 JNI 适配不计入 132 个对应文件。
+- `duplex_agent/duplex/` 和 `duplex_agent/protocol/*/duplexagent/sessionadapter/` 属于第 4 层 `duplexagent`。会话循环仅使用本代快照，通过端口接收宿主能力。会话适配器要求 `duplex_core`，MCP 另需 `tools-mcp`，A2A 另需 `a2a_remote`，不能直接引用 `a2a` 或 `runner`。
+- Java `foundation` 的 35 个文件分布在 `common/`（3 个）、`models/`（28 个）、`context/`（1 个）、`controller/schema/`（1 个）和 `agent_base/rail/`（2 个）。Rust 不设顶层 `src/foundation/`。模型 HTTP 传输位于 `models/http/`，其 `mod.rs` 只声明模块，不计入映射。模型客户端位于 `models/model_clients/`，OpenAI 客户端私有实现位于其 `openai_client/` 子目录。
+- `duplex_agent/protocol/mcp/foundation/tool/mcp/` 归属 `tools::mcp`，共享 SSE 解码归属 `common`。各层不通过这些目录增加上行依赖。
+- `duplex_agent.rs` 通过 `openjiuwen_core::duplexagent` 公开双工接口。`duplex_agent/duplex/runtime/` 将本地模型、工具和文本轮次接入 `duplex_agent/duplex/core/duplexagent/sessionloop/`。会话引擎统一处理模型请求、工具续轮和历史提交。禁止在宿主侧复制会话循环或通过定时轮询驱动内置模型。
+- `duplex_agent/duplex/voice/` 通过 `duplexagent::voice` 提供语音运行时、紧凑工具调用解析及音频端口，宿主注入音频和工具执行能力。网络客户端只在 `net-http` 下编译。`duplex_agent/duplex/runtime/`、`duplex_agent/duplex/voice/` 和 JNI 适配不计入 132 个对应文件。
 
 在仓库根目录使用 Bash、Python 3.9+ 和仓库指定的 Rust 工具链运行[映射检查脚本](../../scripts/ci/check-duplex-alignment.py)。`JAVA_REPO` 指向包含 `openjiuwen_extension` 的 Java 仓库根目录。省略 `--java-root "$JAVA_REPO"` 可仅检查 Rust 侧和清单。加上 `--check-build` 后，脚本还会从同一次 Cargo 构建的依赖清单核对全部 132 个源文件。行为回归由单独的集成测试覆盖。
 
@@ -147,7 +148,7 @@ cargo test --locked -p openjiuwen-core --test duplex_alignment
 
 架构目标是生产代码零违例。架构门禁扫描生产代码时会忽略 `#[cfg(test)]` 后的测试代码；测试中的跨层引用不能因此被当作生产依赖，但新增测试例外也必须明确记录在权威规则中。
 
-当前测试代码中的登记项包括：`store/checkpoint` 测试对 `session` 的引用、`session` 测试对 `graph::GraphInterrupt` 的引用、`global_resource_registry` 测试对 `runner` 的引用，`duplex/voice/voice_agent_turn_executor.rs` 的本地工具集成测试对 `runner::Runner` 的引用，以及 `agent_base/rail/builtin/memory_rail.rs` 测试对 `react_agent::ReActAgent` 的引用。修改或清理这些项目时同步更新权威规则的在案表。注释或文档中的路径说明不是代码依赖，机器门禁结果优先于粗略 grep 结果。
+当前测试代码中的登记项包括：`store/checkpoint` 测试对 `session` 的引用、`session` 测试对 `graph::GraphInterrupt` 的引用、`global_resource_registry` 测试对 `runner` 的引用，`duplex_agent/duplex/voice/voice_agent_turn_executor.rs` 的本地工具集成测试对 `runner::Runner` 的引用，以及 `agent_base/rail/builtin/memory_rail.rs` 测试对 `react_agent::ReActAgent` 的引用。修改或清理这些项目时同步更新权威规则的在案表。注释或文档中的路径说明不是代码依赖，机器门禁结果优先于粗略 grep 结果。
 
 ## 架构门禁与验证
 

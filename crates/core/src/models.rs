@@ -1,7 +1,7 @@
 //! `models` — LLM 侧模块根兼门面（本文件是 `models` 模块根）。
 //!
-//! 与 Java 扩展对齐的模型实现位于 `src/foundation/foundation/llm`，`foundation::prompt` 拍平为
-//! `src/models/prompt_template.rs`（方案见 hupii_docs《jiuwen-core-foundation拆解-方案与计划》）。
+//! 模型客户端位于 `models/model_clients/`，模型 HTTP 传输位于 `models/http/`。
+//! 客户端工厂与调用标识上下文由本模块统一导出。
 //! 可见性分层：子模块一律 `pub(crate)`（crate 内深路径可达），对外只走下方
 //! "公开门面清单"；原 llm 根 re-export 清单中门面未收录的条目已随合并裁撤，
 //! 仅保留 crate 内实际使用的浅路径别名。外部路径即 `openjiuwen_core::models::…`。
@@ -17,11 +17,9 @@
 pub(crate) mod base_model_info;
 pub(crate) mod chunk;
 #[cfg(feature = "models-custom")]
-#[path = "foundation/foundation/llm/framework_model_client_factory.rs"]
 mod framework_model_client_factory;
 pub(crate) mod generation;
 #[cfg(feature = "models-openai")]
-#[path = "foundation/foundation/llm/http/mod.rs"]
 pub(crate) mod http;
 pub(crate) mod http_observation;
 #[cfg(feature = "models-inference-affinity")]
@@ -43,7 +41,6 @@ pub(crate) mod tool_call;
 pub(crate) mod usage;
 
 // —— 整模块放行（task 作用域 set/get/clear，外部路径 models::model_call_id_context）——
-#[path = "foundation/foundation/llm/model_call_id_context.rs"]
 pub mod model_call_id_context;
 
 // —— crate 内浅路径/深别名（原 llm 根 backward-compat 组；仅保留实际使用者）——

@@ -93,9 +93,9 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
 `agent_base`、`react_agent`、`controller_agent` 通过 `agents` 公开类型，例如
 `agents::{ReActAgent, ReActConfig, AgentCard}`。`ReActAgentConfig` 是 `ReActConfig` 的已弃用别名。
 
-启用 `duplex_core` 后，双工接口由 `duplexagent.rs` 通过 `openjiuwen_core::duplexagent` 公开。
-`duplex/`、`foundation/` 和 `protocol/` 按 [Java 源码清单](../../docs/architecture/duplex-java-rust.csv) 组织。
-`duplex/runtime/` 将本地模型、工具和文本轮次接入 `session::SessionEngine`。`duplex/voice/` 包含音频、拒识与播报，可用 `openjiuwen_core::duplexagent::voice` 接入。
+启用 `duplex_core` 后，双工接口由 `duplex_agent.rs` 通过 `openjiuwen_core::duplexagent` 公开。
+见 [Java 与 Rust 源文件清单](../../docs/architecture/duplex-java-rust.csv)。`duplex_agent/duplex/` 和 `duplex_agent/protocol/` 保留 Java 包的目录结构。Java `foundation` 的共享组件按职责放在 `common/`、`models/`、`context/`、`controller/` 和 `agent_base/`。
+`duplex_agent/duplex/runtime/` 将本地模型、工具和文本轮次接入 `session::SessionEngine`。`duplex_agent/duplex/voice/` 包含音频、拒识与播报，可用 `openjiuwen_core::duplexagent::voice` 接入。
 
 ## Rust 编译特性与功能裁剪
 

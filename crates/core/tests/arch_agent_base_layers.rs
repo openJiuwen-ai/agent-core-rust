@@ -21,7 +21,7 @@
 //!      不剥 feature cfg，文件级除名，见断言 6 同款口径）；其余**按行**例外：
 //!    - `crate::controller` 只许 `crate::controller::task::TaskStatus` 这一型
 //!      （`AgentResult::status` 的类型，第 3 层下行取值，不构成编排依赖）。
-//! 2. 双工和协议适配只通过端口使用模型和远程调用，不直接引用其他 Agent 实现、Runner 或 A2A 栈。
+//! 2. 双工、协议适配及其共享组件不直接引用其他 Agent 实现、Runner 或 A2A 栈。
 //!    文本和语音通过同一 SessionEngine 提交轮次。
 //! 3. 扫描面自检（按锚点文件名断言）：目录被搬走或改名时本文件不得静默通过。
 
@@ -118,6 +118,8 @@ fn agent_base_must_not_name_agent_impl_modules_or_upper_layers() {
         "src/agent_base/base_agent.rs",
         "src/agent_base/agent_card.rs",
         "src/agent_base/rail/agent_ref.rs",
+        "src/agent_base/rail/tool_call_inputs_with_meta.rs",
+        "src/agent_base/rail/tool_call_inputs_with_meta_builder.rs",
     ] {
         assert!(
             rels.iter().any(|r| r == anchor),
@@ -159,25 +161,39 @@ fn agent_base_must_not_name_agent_impl_modules_or_upper_layers() {
     );
 }
 
-/// 断言 2：双工执行、语音与协议适配均保持单向依赖。
+/// 断言 2：双工执行、语音、协议适配及其共享组件均保持单向依赖。
 #[test]
 fn duplexagent_must_not_name_agent_impl_modules() {
-    let mut files = vec![manifest().join("src/duplexagent.rs")];
-    for dir in ["src/duplex", "src/protocol", "src/foundation"] {
+    let mut files = vec![manifest().join("src/duplex_agent.rs")];
+    // 共享实现按所属模块扫描，Rail 由上面的 agent_base 断言覆盖。
+    for dir in [
+        "src/duplex_agent",
+        "src/common",
+        "src/models",
+        "src/context",
+        "src/controller/schema",
+    ] {
         rust_files(&manifest().join(dir), &mut files);
     }
 
     // 同时覆盖宿主入口、工具、语音、会话接口和会话循环。
     let rels: Vec<String> = files.iter().map(|f| rel_path(f)).collect();
     for anchor in [
-        "src/duplex/runtime/mod.rs",
-        "src/duplex/runtime/turns.rs",
-        "src/duplex/runtime/tools.rs",
-        "src/duplex/runtime/inference.rs",
-        "src/duplex/voice/voice_turn_runtime.rs",
-        "src/duplex/voice/voice_agent_turn_executor.rs",
-        "src/duplex/api/duplexagent/api/session/session_api.rs",
-        "src/duplex/core/duplexagent/sessionloop/async_react_loop.rs",
+        "src/duplex_agent/duplex/runtime/mod.rs",
+        "src/duplex_agent/duplex/runtime/turns.rs",
+        "src/duplex_agent/duplex/runtime/tools.rs",
+        "src/duplex_agent/duplex/runtime/inference.rs",
+        "src/duplex_agent/duplex/voice/voice_turn_runtime.rs",
+        "src/duplex_agent/duplex/voice/voice_agent_turn_executor.rs",
+        "src/duplex_agent/duplex/api/duplexagent/api/session/session_api.rs",
+        "src/duplex_agent/duplex/core/duplexagent/sessionloop/async_react_loop.rs",
+        "src/duplex_agent/protocol/common/duplexagent/sessionadapter/rpc_transport.rs",
+        "src/common/llm_task_scope.rs",
+        "src/common/logging/ojw_log_support.rs",
+        "src/models/http/model_http_engine.rs",
+        "src/models/model_clients/framework_model_client.rs",
+        "src/context/concurrent_context_engine.rs",
+        "src/controller/schema/controller_output_converter.rs",
     ] {
         assert!(
             rels.iter().any(|r| r == anchor),
@@ -202,7 +218,7 @@ fn duplexagent_must_not_name_agent_impl_modules() {
 
     assert!(
         violations.is_empty(),
-        "duplexagent 直接引用了其他 Agent 实现、Runner 或远程传输栈（架构门禁：第 4 层带内边界，{} 处；\
+        "双工模块或共享组件直接引用了其他 Agent 实现、Runner 或远程传输栈（{} 处；\
          禁 {:?}）：\n{}",
         violations.len(),
         FORBIDDEN_IN_DUPLEX,
@@ -214,12 +230,12 @@ fn duplexagent_must_not_name_agent_impl_modules() {
 #[test]
 fn duplex_runtime_must_use_the_session_engine() {
     let root = manifest().join("src");
-    for dir in ["duplexagent", "duplex_host"] {
+    for dir in ["duplexagent", "duplex_host", "duplex", "protocol"] {
         assert!(!root.join(dir).exists(), "重复的双工模块目录 {dir}");
     }
     let mut files = Vec::new();
     for dir in ["duplex/runtime", "duplex/voice"] {
-        rust_files(&root.join(dir), &mut files);
+        rust_files(&root.join("duplex_agent").join(dir), &mut files);
     }
     let mut engines = Vec::new();
     for file in files {
@@ -238,5 +254,5 @@ fn duplex_runtime_must_use_the_session_engine() {
             );
         }
     }
-    assert_eq!(engines, ["src/duplex/runtime/mod.rs"]);
+    assert_eq!(engines, ["src/duplex_agent/duplex/runtime/mod.rs"]);
 }

@@ -2,7 +2,7 @@
 
 需要 `tools-mcp` feature 和 Tokio runtime。网络 transport 需要可访问的 MCP Server；stdio transport 需要对应可执行程序。
 
-客户端入口在 `crates/core/src/tools/mcp/mod.rs`，SDK、HTTP 传输和任务实现在 `crates/core/src/protocol/mcp/foundation/tool/mcp/`。
+客户端入口在 `crates/core/src/tools/mcp/mod.rs`，SDK、HTTP 传输和任务实现在 `crates/core/src/duplex_agent/protocol/mcp/foundation/tool/mcp/`。
 
 ## 会话与传输
 

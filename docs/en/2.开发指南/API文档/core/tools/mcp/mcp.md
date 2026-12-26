@@ -2,7 +2,7 @@
 
 Requires `tools-mcp` and a Tokio runtime. Network transports require a reachable MCP server; stdio requires the corresponding executable.
 
-The client entry point is in `crates/core/src/tools/mcp/mod.rs`. The SDK, HTTP transport and task implementations are in `crates/core/src/protocol/mcp/foundation/tool/mcp/`.
+The client entry point is in `crates/core/src/tools/mcp/mod.rs`. The SDK, HTTP transport and task implementations are in `crates/core/src/duplex_agent/protocol/mcp/foundation/tool/mcp/`.
 
 ## Sessions and transport
 

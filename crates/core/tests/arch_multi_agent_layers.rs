@@ -173,17 +173,19 @@ fn multi_agent_must_not_reach_runner_or_duplexagent() {
 }
 
 /// 断言 4（反向）：带内边不得反向外溢——`react_agent` /
-/// `duplexagent` 不得引用 `crate::multi_agent`。
+/// `duplexagent` 及其共享组件不得引用 `crate::multi_agent`。
 #[test]
 fn intra_band_edge_must_not_leak_backwards() {
-    let mut files = vec![manifest().join("src/duplexagent.rs")];
+    let mut files = vec![manifest().join("src/duplex_agent.rs")];
     for dir in [
         "src/react_agent",
         "src/agent_base",
         "src/controller_agent",
-        "src/duplex",
-        "src/foundation",
-        "src/protocol",
+        "src/duplex_agent",
+        "src/common",
+        "src/models",
+        "src/context",
+        "src/controller/schema",
     ] {
         rust_files(&manifest().join(dir), &mut files);
     }
