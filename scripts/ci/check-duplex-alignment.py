@@ -103,12 +103,18 @@ def main():
                 errors.append(f"存在空文件或占位实现 {target}")
     if counts != COUNTS:
         errors.append(f"模块统计偏离 {dict(counts)}")
-    # 三个目录仅放映射源文件和 Rust 模块入口。宿主适配与语音扩展保留在原模块。
+    # 根目录只保留公开入口文件。嵌套在 Java 映射路径里的 duplexagent 是合法包名。
+    for name in ("duplexagent", "duplex_host"):
+        if (SOURCES / name).exists():
+            errors.append(f"检测到旧版双工源码目录 {name}，宿主能力应放在 duplex/ 下")
+    # 端侧模型和语音没有对应的 Java 主源码，独立校验。其余目录仍要求逐文件对齐。
+    extensions = (SOURCES / "duplex/runtime", SOURCES / "duplex/voice")
     rust_files = {
         path
         for module in COUNTS
         for path in (SOURCES / module).rglob("*.rs")
         if path.name != "mod.rs"
+        and not any(path.is_relative_to(root) for root in extensions)
     }
     for path in sorted(rust_files - rust):
         errors.append(f"Rust 主源码未映射 {path.relative_to(ROOT)}")
@@ -121,7 +127,15 @@ def main():
         }
         errors.extend(compare(java, observed, "Java 主源码"))
     if args.check_build:
-        errors.extend(compare({path.resolve() for path in rust}, cargo_inputs(), "rustc 输入", exact=False))
+        inputs = cargo_inputs()
+        errors.extend(compare({path.resolve() for path in rust}, inputs, "rustc 输入", exact=False))
+        # 仅比对 CSV 会漏掉错误地断开宿主或语音入口的情况。
+        for entry in ("duplexagent.rs", "duplex/runtime/mod.rs", "duplex/runtime/turns.rs",
+                      "duplex/runtime/inference.rs", "duplex/runtime/tools.rs",
+                      "duplex/voice/mod.rs", "duplex/voice/voice_turn_runtime.rs",
+                      "duplex/voice/voice_agent_turn_executor.rs"):
+            if (SOURCES / entry).resolve() not in inputs:
+                errors.append(f"rustc 未编译双工入口 {entry}")
     if errors:
         print("\n".join(errors), file=sys.stderr)
         return 1

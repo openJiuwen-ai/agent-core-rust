@@ -18,18 +18,10 @@ async fn host(streaming: bool) -> (Arc<DuplexReActAgent>, TcpListener) {
     let mut config = ReActConfig::new();
     let base = format!("http://{}/v1", server.local_addr().unwrap());
     config.configure_model_client("OpenAI", "test", &base, "test-model", false);
-    let runtime = ReactRuntimeConfig::builder()
-        .react_config(config)
-        .system_prompt("主机指令")
-        .llm_streaming(streaming)
-        .build();
-    let agent = DuplexReActAgent::new(
-        AgentCard::new("control", "control", "控制器"),
-        runtime,
-        None,
-    )
-    .await
-    .unwrap();
+    let runtime = ReactRuntimeConfig::new(config, "主机指令").with_streaming(streaming);
+    let agent = DuplexReActAgent::new(AgentCard::new("control", "control", "控制器"), runtime)
+        .await
+        .unwrap();
     (agent, server)
 }
 
@@ -103,7 +95,7 @@ async fn invoke_reuses_history_without_duplication() {
             assert_eq!(result["output"], expected, "{result}");
         }
         agent.release_session("history").await;
-        agent.controller().stop().await;
+        agent.stop().await;
     };
     timeout(Duration::from_secs(8), async {
         tokio::join!(server, client)
@@ -154,7 +146,7 @@ async fn streamed_answer_has_one_copy_and_a_single_terminal() {
         }
         assert_eq!(deltas, ["Hello", " ", "世界"]);
         assert_eq!(terminals, 1);
-        agent.controller().stop().await;
+        agent.stop().await;
     };
     timeout(Duration::from_secs(8), async {
         tokio::join!(server, client)
@@ -211,7 +203,7 @@ async fn tool_result_precedes_followup_and_is_not_replayed() {
         let value = ControllerOutputConverter::to_invoke_result(Some(&result));
         assert_eq!(value["output"], "结果为 7", "{value}");
         assert_eq!(count.load(Ordering::SeqCst), 1);
-        agent.controller().stop().await;
+        agent.stop().await;
     };
     timeout(Duration::from_secs(8), async {
         tokio::join!(server, client)
@@ -255,7 +247,7 @@ async fn dropping_a_stream_cancels_only_its_turn() {
             assert_eq!(reply["output"], "新答复", "{reply}");
         };
         tokio::join!(server, client);
-        agent.controller().stop().await;
+        agent.stop().await;
     })
     .await
     .unwrap();
@@ -308,7 +300,7 @@ async fn failed_followup_does_not_complete_as_an_empty_answer() {
             }
         }
         assert_eq!(terminals, ["task_failed"]);
-        agent.controller().stop().await;
+        agent.stop().await;
     };
     timeout(Duration::from_secs(8), async {
         tokio::join!(server, client)
@@ -341,7 +333,7 @@ async fn explicit_release_starts_fresh_even_when_session_id_is_reused() {
                 .unwrap();
             agent.release_session("reopen").await;
         }
-        agent.controller().stop().await;
+        agent.stop().await;
     };
     timeout(Duration::from_secs(8), async {
         tokio::join!(server, client)
@@ -413,5 +405,40 @@ async fn serial_tools_in_one_turn_do_not_block_a_second_session() {
     })
     .await
     .unwrap();
-    agent.controller().stop().await;
+    agent.stop().await;
+}
+
+#[tokio::test]
+async fn public_foreground_executor_uses_the_shared_base_session() {
+    use openjiuwen_core::duplexagent::turns::{
+        DuplexTurnContext, DuplexTurnExecutor, SingleAgentTurnExecutor,
+    };
+    let (agent, listener) = host(false).await;
+    let executor = SingleAgentTurnExecutor::new(agent.clone());
+    let server = async {
+        for count in 0..2 {
+            let (socket, body) = next_request(&listener).await;
+            assert_eq!(body["messages"].as_array().unwrap().len(), 2 + 2 * count);
+            complete(socket, json!({"role":"assistant","content":"完成"})).await;
+        }
+    };
+    let client = async {
+        for idx in 0..2 {
+            let output = executor
+                .run_turn(DuplexTurnContext::new(
+                    format!("turn-{idx}"),
+                    "same",
+                    json!({"query":"继续"}),
+                ))
+                .await
+                .unwrap();
+            assert_eq!(output["output"], "完成");
+        }
+        agent.stop().await;
+    };
+    timeout(Duration::from_secs(8), async {
+        tokio::join!(server, client)
+    })
+    .await
+    .unwrap();
 }

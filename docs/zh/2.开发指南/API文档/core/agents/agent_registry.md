@@ -51,4 +51,4 @@ fn register_then_remove() -> Result<(), ()> {
 
 ## 路径迁移
 
-ReAct 和 Controller 注册函数已从 `duplexagent::agent_registry` 迁到本页的 `agents::agent_registry`。Duplex 注册函数仍位于 `openjiuwen_core::duplexagent::agent_registry`，需要 `duplex_agent`，见[双工 Agent](../duplexagent/duplexagent.md)。
+通过 `agents::agent_registry` 注册 ReAct 和 Controller 智能体。双工实例由调用方保留 `DuplexReActAgent::new` 返回的 `Arc`，详见[双工 Agent](../duplexagent/duplexagent.md)。

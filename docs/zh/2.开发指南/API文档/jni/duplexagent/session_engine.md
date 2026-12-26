@@ -76,3 +76,11 @@ cargo test --locked -p openjiuwen-core --lib mcp_transport_failures
 如果自检中的 `test_selected_methods_run_once_and_preserve_their_xml` 将刚生成的模拟报告判为过期，检查 WSL 临时文件的修改时间精度。可以在 Windows 临时目录的 WSL 挂载路径下为本轮自检新建空目录，再用 `PYTEST_ADDOPTS="--basetemp=该目录/pytest"` 执行 `--check-harness`。pytest 会清空指定的子目录，请勿指向已有数据。保留系统默认的 `TMPDIR` 和原判定器的时间检查。
 
 `-Dopenjiuwen.session.trace=true` 启用 `[SESSION]` 和 `[RPC]` 事件。诊断默认关闭，会话事件可能带原始对话。会话和 RPC 的 `at` 以及调度的 `deadline` 使用同一进程内的单调纳秒时钟，不能作为墙上时间或跨进程排序依据。RPC 事件只包含关联标识、方法、时限及必要的命令信息。开启诊断时，`RpcTransport.Observer` 通过 `ServiceLoader` 接收调用前通知，回调应快速返回。仅隔离的媒体测试包接入原金标轮询屏障。
+
+## 本地文本和语音接入
+
+桌面 JAR、`l2`、`full` 和 `cockipt_device` 提供 `DuplexReActAgent`。通过 `ReactRuntimeConfig.builder()` 指定 `reactConfig`、系统提示词和 `llmStreaming`，再传入构造函数。卡片 ID 非空，配置中的 `agentId` 如有设置必须与它相同。`getConfig()` 返回的 `DuplexControllerConfig` 固定开启会话原子提交。`configure` 接受该配置或仅含 `enableSessionUaAtomicity=true` 的 Map。`getController()` 用于读取卡片、配置和能力，不提供 Java 任务调度器。
+
+通过 `Runner.resourceMgr().addTool(tool, agentId)` 注册本地实现并用 `agent.getAbilityManager().add(tool.getCard())` 声明能力。`Runner.runAgent` 传入含 `query` 的 Map 和会话 ID。使用 `DuplexAgentTurnRuntime.attach(agent)` 时，先安装 `setListener`，再用 `startTurn(sessionId, messageJson, turnId)` 提交请求。`messageJson` 含 `query`，可选 `merge_window_ms` 和 `merge_extend_ms`。轮次 ID 为空时由内核生成。
+
+返回句柄表示已受理。监听器接收异步 JSON，按 `sessionId` 和 `turnId` 分发。文本 API 共用一个进程级监听器，重复安装会替换前一个。使用 `cancelTurn(handle.turnId())` 取消活动轮次。`close()` 解除该运行时的监听，不会关闭智能体。停止音频输入并关闭 [DuplexVoiceRuntime](../cokpit_device/cokpit_device_api.md) 后再释放共用会话。`agent.releaseSession(id)` 清空该 ID 的原生历史和 Runner 检查点，`agent.close()` 释放实例。参见 [本地 Java 示例](<../../OpenJiuwen Rust API (JNI) 文档.md#47-duplex-agent-使用说明>)。

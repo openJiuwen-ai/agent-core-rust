@@ -87,32 +87,6 @@ use crate::a2a::{
 };
 
 // ---------------------------------------------------------------------------
-// Final-output flush hook（依赖倒置：本模块不回指 duplexagent）
-// ---------------------------------------------------------------------------
-
-/// Process-wide hook that forwards a merged final output to the duplexagent
-/// stream bridge. Installed by `remote_a2a_stream_bridge::bind` before any
-/// streaming invoke runs; no-op until installed (mirrors the
-/// `RemoteClientFactory::global()` OnceLock pattern). This inverts the former
-/// direct call into `duplexagent`, keeping `remote_agent_access` free of any
-/// upward dependency.
-#[cfg(feature = "a2a_remote")]
-static FINAL_OUTPUT_FLUSH_HOOK: OnceLock<
-    Arc<dyn Fn(&serde_json::Value, &str, Option<&str>) + Send + Sync>,
-> =
-    OnceLock::new();
-
-/// Install the final-output flush hook (idempotent; first installation wins).
-/// 随 `a2a_remote` 刀（P7b）：安装方（`duplexagent/remote_a2a_stream_bridge.rs`）
-/// 与读者（本文件的 A2A invoke 路径）都只在该刀内。
-#[cfg(feature = "a2a_remote")]
-pub fn set_final_output_flush_hook(
-    hook: Arc<dyn Fn(&serde_json::Value, &str, Option<&str>) + Send + Sync>,
-) {
-    let _ = FINAL_OUTPUT_FLUSH_HOOK.set(hook);
-}
-
-// ---------------------------------------------------------------------------
 // ProtocolEnum
 // ---------------------------------------------------------------------------
 
@@ -475,7 +449,7 @@ impl RemoteClientFactory {
 // A2aRemoteClient - RemoteClient backed by the A2A LF SDK
 // —— 以下至 `A2aRemoteClientProvider` 的 impl 结束，整段是 **A2A 半边**（P7b）：
 //    凡命名 `LfA2aClient` / `client_stream` / `event_merger` / `spec_mapper` /
-//    `transformer` / 两个 a2a 日志面或 flush hook 的项，一律随 `a2a_remote` 刀。 ——
+//    `transformer` 和日志适配随 `a2a_remote` 启用。
 // ---------------------------------------------------------------------------
 
 /// A [`RemoteClient`] backed by the A2A protocol, delegating to an internal
@@ -486,9 +460,8 @@ impl RemoteClientFactory {
 /// null)` — it drives the native streaming poll loop
 /// ([`client_stream::send_streaming`], the same driver the JNI poll loop used),
 /// merges the raw events ([`event_merger`]), injects `task_id` /
-/// `remote_base_url`, and flushes the final output to the tool column (the
-/// no-onEvent path); `stream` yields the raw A2A events as frames (the caller
-/// merges). This client is the pure-Rust transport — the JNI host resolves the
+/// `remote_base_url`. Streaming callers receive the raw A2A frames.
+/// The JNI host resolves the
 /// per-invoke endpoint (dynamic `agentCardResolver` discovery) and supplies it
 /// via the config, so no Java client object is wrapped on the hot path.
 #[cfg(feature = "a2a_remote")]
@@ -664,10 +637,7 @@ impl RemoteClient for A2aRemoteClient {
         inputs: HashMap<String, serde_json::Value>,
         timeout: f64,
     ) -> Result<RemoteInvokeResult, BaseError> {
-        // Mirrors Java `A2ARemoteClient.invoke` = `invokeStreaming(inputs,
-        // null)`: stream all events, merge the raw events, inject `task_id` +
-        // `remote_base_url`, and flush the final output to the tool column (the
-        // no-onEvent path). A mid-stream error throws, like Java's poll loop.
+        // 完整调用复用流式处理，在这里合并事件并补充任务和服务标识。
         self.ensure_started();
         let mut request = serde_json::to_value(&inputs)
             .unwrap_or_else(|_| serde_json::Value::Object(serde_json::Map::new()));
@@ -751,15 +721,6 @@ impl RemoteClient for A2aRemoteClient {
             merged_task_id,
             &merged_value,
         );
-        // Final output flush (mirrors Java `JniRemoteToolColumn.flushFinalOutput`
-        // on the no-onEvent path).
-        let host_tool_call_id = request
-            .as_object()
-            .and_then(|o| o.get(client_stream::HOST_TOOL_CALL_ID_KEY))
-            .and_then(serde_json::Value::as_str);
-        if let Some(hook) = FINAL_OUTPUT_FLUSH_HOOK.get() {
-            hook(&merged_value, "", host_tool_call_id);
-        }
         Ok(map)
     }
 

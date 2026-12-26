@@ -66,12 +66,8 @@ core_profile=l2
 | react_agent | `AgentRail` | `onModelCall` / `onToolCall` | Model/tool call interception extension point |
 | controller_agent | `ControllerAgent` | `invoke` | Controller-style scheduled Agent |
 | controller_agent | `TaskExecutor` | `execute(...)` | Task executor base (extension point) |
-| duplex_agent | `DuplexReActAgent` | `invoke` / `stream` | Local Duplex surface; full remote A2A only on L2 |
-| duplex_agent | `DuplexAgentStream` | `subscribe` / `iterator` | Subscribe to duplex stream events |
-| duplex_agent | `DuplexDelegationSession` | `delegate` / `settle` | Local/remote delegation session |
-| duplex_agent | `AbstractTaskMatcher` | `match(...)` | Matcher fast-path extension point |
-| duplex_agent | `DuplexAsyncDelegationHandoff` | `handoff` / `settle` | Remote delegation settle (needs L2 remote surface) |
-| duplex_agent | `DuplexAgentTurnRuntime` | `attach` / `startTurn` / `cancelTurn` / `status` / `listTurns` / `sweep` | Single-agent duplex turn runtime: supersede turns and merge late tool results |
+| duplex_agent | `DuplexReActAgent` | `configure` / `invoke` / `stream` / `releaseSession` / `close` | Local inference and session release |
+| duplex_agent | `DuplexAgentTurnRuntime` | `attach` / `setListener` / `startTurn` / `cancelTurn` / `close` | Text turns, supersession and merged results |
 | duplex_agent | `DuplexVoiceRuntime` | `attach` / `setListener` / `start` / `pushAudio` / `onAsrSpeechStarted` / `onAsrFinal` / `onVoiceState` / `state` / `stop` / `close` | Send PCM16 and ASR results. Receive tool, reply, rejection and playback events per instance. |
 | duplex_agent | [SessionEngine](../duplexagent/session_engine.md) / `SessionApi.Agent` / `SessionApi.Session` | `start` / `context` / `openSession` / `submit` / `cancel` / `release` / `stop` | Session startup, context, receipts and release |
 | duplex_agent | `McpCallAdapter` / `McpCatalog` / `A2aCallAdapter` / `A2aIngressAdapter` / `A2aRpcHandler` / `RpcTransport` | `execute` / `probe` / `list` / `submit` / `parse` / `exchange` | MCP catalogs, delegation and transport |
@@ -110,13 +106,11 @@ core_profile=l2
 | controller_agent | `Task` / `TaskStatus` | Task data and status enum |
 | controller_agent | `DataFrame` / `ControllerOutput*` | Controller streaming output structures |
 | controller_agent | `Event` / `EventType` | Controller event structures |
-| duplex_agent | `DuplexControllerConfig` / `ReactRuntimeConfig` | Duplex controller and ReAct runtime config |
+| duplex_agent | `DuplexControllerConfig` / `ReactRuntimeConfig` | Read-only session atomicity and local model configuration |
 | duplex_agent | `DuplexVoiceRuntime.Config` / `DuplexVoiceRuntime.Listener` | Audio model configuration and asynchronous JSON event callback |
 | duplex_agent | `SessionApi` / `Bindings` / `RequestReceipt` / `Handle` | Session ports and immutable values |
 | duplex_agent | `McpToolDescriptor` / `McpPayload` / `McpResult` / `RpcCallbacks` / `McpHttpWire` / `A2aRpcRequest` | Remote routes, tool parameters, results and callbacks |
-| duplex_agent | `AgentStreamEvent` / `AgentStreamEventType` | Duplex stream event body and type |
-| duplex_agent | `MatchContext` / `MatchResult` | Matcher input and result |
-| duplex_agent | `PendingRemoteView` / completion payloads | Remote/background delegation views and payloads |
+| duplex_agent | `DuplexAgentTurnRuntime.TurnHandle` / `DuplexAgentTurnRuntime.Listener` | Turn ID, admission status and JSON event callback |
 | a2a_client | A2A AgentCard / Skill specs | A2A protocol card and skill specs |
 | a2a_server | `A2aTaskStore` contracts | Multi-instance A2A task store |
 | workflow | `WorkflowCard` / `WorkflowChunk` | Workflow card/chunk; device may keep schema without run APIs |

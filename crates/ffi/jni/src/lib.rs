@@ -29,20 +29,8 @@ mod jni_agent_lifecycle;
 #[cfg(any(feature = "l1", feature = "l2", feature = "full"))]
 mod jni_a2a;
 
-// 会话转接、团队运行时和 duplex turn 管理依赖 duplex 本地执行面；
-// multi_agent 专属桥接再叠加 `multi_agent`。
-#[cfg(any(feature = "cockipt_device", feature = "l2", feature = "full"))]
-mod jni_agent_session;
 #[cfg(any(feature = "cockipt_device", feature = "l2", feature = "full"))]
 mod jni_agent_team_runtime;
-#[cfg(any(feature = "cockipt_device", feature = "l2", feature = "full"))]
-mod jni_barge_mirror;
-#[cfg(any(feature = "cockipt_device", feature = "l2", feature = "full"))]
-mod jni_bg_completion_formatter;
-#[cfg(any(feature = "cockipt_device", feature = "l2", feature = "full"))]
-mod jni_callback_duplex_task_executor;
-#[cfg(any(feature = "cockipt_device", feature = "l2", feature = "full"))]
-mod jni_callback_matcher;
 #[cfg(any(feature = "cockipt_device", feature = "l2", feature = "full"))]
 mod jni_duplex_turns;
 #[cfg(any(feature = "cockipt_device", feature = "l2", feature = "full"))]
@@ -50,23 +38,16 @@ mod jni_voice_runtime;
 #[cfg(any(feature = "l2", feature = "full"))]
 mod jni_session;
 
-// 基础 ReAct callbacks 留在 L0；桥接文件内部会单独门控 Duplex 专属实现。
 mod jni_callback_rail;
 mod jni_callback_tool;
 mod jni_checkpointer;
 mod jni_chunk_merge;
 mod jni_context_engine;
 mod jni_java_context_processor;
-#[cfg(any(feature = "l2", feature = "full"))]
-mod jni_deferred_a2a_settle;
 #[cfg(any(feature = "cockipt_device", feature = "l2", feature = "full"))]
 mod jni_event_queue;
-#[cfg(any(feature = "cockipt_device", feature = "l2", feature = "full"))]
-mod jni_gated_barge_cancel;
 mod jni_inmemory_checkpointer;
 mod jni_jul_log;
-#[cfg(any(feature = "cockipt_device", feature = "l2", feature = "full"))]
-mod jni_local_async_tool;
 
 // MCP Client：标准 L1+ 提供。设备档 cockipt_device 使用 `duplex_core`（不含
 // `tools-mcp`），既不编译本桥接，也不注册 MCP JNI 方法。
@@ -76,12 +57,6 @@ mod jni_local_async_tool;
     feature = "full"
 ))]
 mod jni_mcp;
-#[cfg(any(feature = "l2", feature = "full"))]
-mod jni_mcp_async_prompt;
-#[cfg(any(feature = "l2", feature = "full"))]
-mod jni_mcp_async_sink;
-#[cfg(any(feature = "l2", feature = "full"))]
-mod jni_mcp_async_task_ops;
 
 mod jni_model;
 // 自定义模型回调依赖 core 的 models-custom；L0 不包含该能力，因此只在
@@ -104,15 +79,7 @@ mod jni_embedding_provider;
 #[cfg(any(feature = "cockipt_device", feature = "l2", feature = "full"))]
 mod jni_multi_agent;
 mod jni_redis_store;
-#[cfg(any(feature = "cockipt_device", feature = "l2", feature = "full"))]
-mod jni_remote_a2a_cancel;
-#[cfg(any(feature = "l2", feature = "full"))]
-mod jni_remote_tool_column;
 mod jni_runner;
-#[cfg(any(feature = "cockipt_device", feature = "l2", feature = "full"))]
-mod jni_runtime_config_bridges;
-
-// stream callback 的 ReAct 基础传输留在 L0；Duplex 的事件路由在文件内门控。
 mod jni_stream_callback;
 #[cfg(any(feature = "l2", feature = "full"))]
 mod jni_streaming_remote_agent;
@@ -255,8 +222,6 @@ pub extern "system" fn JNI_OnLoad(
     #[cfg(any(feature = "cockipt_device", feature = "l2", feature = "full"))]
     jni_task_scheduler::register_task_scheduler_methods(&mut env);
     #[cfg(any(feature = "cockipt_device", feature = "l2", feature = "full"))]
-    jni_local_async_tool::register_local_async_tool_methods(&mut env);
-    #[cfg(any(feature = "cockipt_device", feature = "l2", feature = "full"))]
     jni_multi_agent::register_multi_agent_methods(&mut env);
     #[cfg(any(feature = "cockipt_device", feature = "l2", feature = "full"))]
     jni_agent_team_runtime::register_agent_team_runtime_methods(&mut env);
@@ -270,24 +235,6 @@ pub extern "system" fn JNI_OnLoad(
     // agent lifecycle; install once per process (idempotent).
     #[cfg(any(feature = "cockipt_device", feature = "l2", feature = "full"))]
     openjiuwen_core::multi_agent::execution::install_global_observer();
-    #[cfg(any(feature = "l2", feature = "full"))]
-    jni_remote_tool_column::register_methods(&mut env);
-    #[cfg(any(feature = "l2", feature = "full"))]
-    jni_mcp_async_task_ops::register_mcp_async_task_ops_methods(&mut env);
-    #[cfg(any(feature = "l2", feature = "full"))]
-    jni_mcp_async_sink::register_mcp_async_sink_methods(&mut env);
-    #[cfg(any(feature = "l2", feature = "full"))]
-    jni_mcp_async_prompt::register_mcp_async_prompt_methods(&mut env);
-    #[cfg(any(feature = "cockipt_device", feature = "l2", feature = "full"))]
-    jni_agent_session::register_agent_session_methods(&mut env);
-    #[cfg(any(feature = "cockipt_device", feature = "l2", feature = "full"))]
-    jni_barge_mirror::register_barge_mirror(&mut env);
-    #[cfg(any(feature = "cockipt_device", feature = "l2", feature = "full"))]
-    jni_gated_barge_cancel::register_gated_barge_cancel_methods(&mut env);
-    #[cfg(any(feature = "l2", feature = "full"))]
-    jni_deferred_a2a_settle::register_deferred_a2a_settle_methods(&mut env);
-    #[cfg(any(feature = "cockipt_device", feature = "l2", feature = "full"))]
-    jni_remote_a2a_cancel::install_remote_a2a_cancel_handler();
 
     log::info!("openjiuwen-jni JNI_OnLoad complete");
 

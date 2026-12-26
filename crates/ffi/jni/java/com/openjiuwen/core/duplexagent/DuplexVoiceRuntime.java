@@ -53,7 +53,7 @@ public final class DuplexVoiceRuntime implements AutoCloseable {
         public Integer fcMaxTokens;
         /** 后继轮在工具续调前等待前一轮结果的毫秒数。 */
         public long mergeWindowMs = 4_000L;
-        /** 保留旧配置字段，当前 JNI 只使用 mergeWindowMs。 */
+        /** 最新轮次的工具仍在执行时，合并窗口可延长一次。 */
         public long mergeExtendMs = 2_000L;
         public Integer maxUtteranceBytes;
         /** Max tool rounds per voice turn after the audio FC; default 3. */
@@ -115,7 +115,7 @@ public final class DuplexVoiceRuntime implements AutoCloseable {
         }
         String configJson = buildConfig(config);
         JsonNode root = requireOk(JniVoiceRuntime.nativeCreate(
-                agent.getCard().getId(), sessionId, configJson));
+                agent.handle(), sessionId, configJson));
         long handle = root.path("handle").asLong(0L);
         if (handle <= 0L) {
             throw new MultiAgentException("VOICE_INVALID_REQUEST",

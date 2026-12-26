@@ -439,14 +439,8 @@ pub extern "system" fn runner_native_generate_workflow_key(
 }
 
 /// 2c-β-6 tool dispatch bridge: sink a Java tool instance into the Rust
-/// `Runner::global()` resource manager as a [`JniCallbackTool`]. Java
-/// `ResourceMgr.addTool(tool, tag)` calls this after its local registration,
-/// so the duplex `get_tool_from_resource_mgr` (which reads the Rust global
-/// registry, not the Java one) resolves the instance and the ReactLoop can
-/// really execute it. Registration mirrors Java's `addTool` key set: the
-/// card id AND the card name, both carrying `tag` (the loop looks up by the
-/// LLM's tool-call name with the agent tag — a name-only entry without the
-/// tag would miss the `TagMatchStrategy::All` query).
+/// `Runner::global()` resource manager as a [`JniCallbackTool`].
+/// JNI 和 Java 以相同的标签、工具 ID 和名字查找本地实现。
 #[no_mangle]
 pub extern "system" fn runner_native_add_callback_tool(
     mut env: JNIEnv,
@@ -498,9 +492,7 @@ pub extern "system" fn runner_native_add_callback_tool(
 }
 
 /// Register MCP tool instances as native Rust [`McpTool`] in `Runner::global()`,
-/// sharing the live [`JniMcpClient`] handle from `MCP_REGISTRY`. Enables the
-/// duplex rust path to wrap tools as [`AsyncMcpTool`] instead of routing
-/// through [`JniCallbackTool`].
+/// sharing the live [`JniMcpClient`] handle from `MCP_REGISTRY`.
 #[cfg(any(
     feature = "l1",
     feature = "l2",
@@ -758,7 +750,7 @@ mod tests {
         feature = "full"
     ))]
     #[tokio::test]
-    async fn register_mcp_tools_exposes_as_mcp_tool_for_duplex_wrap() {
+    async fn register_mcp_tools_preserves_the_native_mcp_type() {
         let tag = "mcp-bridge-tag";
         let tools_json = serde_json::json!([{
             "id": "srv.mock.echo",
@@ -785,7 +777,7 @@ mod tests {
             .expect("tool registered by name+tag");
         assert!(
             tool.as_mcp_tool().is_some(),
-            "duplex resolve_duplex_mcp_tool requires as_mcp_tool()"
+            "registered MCP tool should retain its concrete client"
         );
     }
 }

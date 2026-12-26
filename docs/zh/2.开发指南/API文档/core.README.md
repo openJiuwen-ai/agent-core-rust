@@ -48,7 +48,7 @@ cargo tree --locked -p openjiuwen-core -e features
 | [`common`](core/common.README.md) | 异常、日志、Schema 和运行配置 | 始终存在 |
 | [`context`](core/context.README.md) | 上下文引擎、窗口、处理器和 Token 计数 | 始终存在 |
 | [`controller`](core/controller.README.md) | 任务、事件、执行器和调度器 | 共享数据与配置常驻；执行、调度、任务管理和事件队列需要 `controller` |
-| [`duplexagent`](core/duplexagent.README.md) | 本地会话、语音、控制器、MCP 和 A2A | `duplex_core` / `duplex_local` / `duplex_agent` |
+| [`duplexagent`](core/duplexagent.README.md) | 会话引擎、本地文本与语音轮次、MCP 和 A2A 协议适配 | `duplex_core` / `duplex_local` / `duplex_agent` |
 | [`graph`](core/graph.README.md) | Pregel 图执行器公开的路由与节点能力类型 | `workflow` |
 | [`memory`](core/memory.README.md) | 长期记忆、图记忆、轻量记忆和外部记忆 | 根契约始终存在；各记忆引擎按 `memory-*` 提供 |
 | [`models`](core/models.README.md) | 消息、模型客户端、Provider、Prompt 和解析器 | 核心类型始终存在；Provider 按 feature 提供 |

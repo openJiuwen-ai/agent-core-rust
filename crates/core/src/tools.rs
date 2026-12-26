@@ -46,11 +46,6 @@ pub use function::LocalFunction;
 
 // MCP（mcp 根 + client/task 深路径拍平；随 `tools-mcp`）
 #[cfg(feature = "tools-mcp")]
-pub use mcp::{
-    create_client, create_client_with_task_view, generate_mcp_tool_id, McpClient, McpServerConfig,
-    McpTaskToolHandle, McpTool, McpToolCard, McpToolResult, NO_TIMEOUT,
-};
-#[cfg(feature = "tools-mcp")]
 pub use mcp::client::sdk_mcp_client::set_request_timeout_override_seconds;
 #[cfg(feature = "tools-mcp")]
 pub use mcp::stdio_client::StdioMcpClient;
@@ -62,6 +57,11 @@ pub use mcp::task::mcp_task_support_mode::McpTaskSupportMode;
 pub use mcp::task::mcp_task_tool_cards::{register_task_support, upgrade};
 #[cfg(feature = "tools-mcp")]
 pub use mcp::task::{McpTaskClient, McpTaskClientCapabilities, McpTaskState};
+#[cfg(feature = "tools-mcp")]
+pub use mcp::{
+    create_client, create_client_with_task_view, generate_mcp_tool_id, McpClient, McpServerConfig,
+    McpTool, McpToolCard, McpToolResult, NO_TIMEOUT,
+};
 
 #[cfg(feature = "tools-mcp")]
 pub use mcp::{

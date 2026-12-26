@@ -53,7 +53,6 @@
 | --- | --- |
 | `as_base_agent()` | 返回 `Option<&dyn BaseAgent>`，默认 `None` |
 | `is_controller_agent()` | 返回 `bool`，默认 `false`；Controller Agent 实现返回 `true` |
-| `as_duplex_host_agent()` | 返回 `Option<&dyn DuplexHostAgent>`，默认 `None`；仅在 `duplex_agent` 下存在 |
 
 旧方法 `as_controller_agent()` 已移除。自定义引用应使用 `is_controller_agent()` 实现类型判定。
 

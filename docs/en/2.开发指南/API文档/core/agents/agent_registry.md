@@ -51,4 +51,4 @@ These functions require `controller_agent`.
 
 ## Path migration
 
-ReAct and Controller registration functions moved from `duplexagent::agent_registry` to `agents::agent_registry`. Duplex functions remain at `openjiuwen_core::duplexagent::agent_registry` and require `duplex_agent`; see [duplex Agents](../duplexagent/duplexagent.md).
+Register ReAct and Controller agents through `agents::agent_registry`. For local Duplex agents keep the `Arc` returned by `DuplexReActAgent::new`. See [Duplex agents](../duplexagent/duplexagent.md).

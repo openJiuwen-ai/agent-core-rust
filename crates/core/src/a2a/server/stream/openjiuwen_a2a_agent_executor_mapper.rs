@@ -9,32 +9,28 @@ use std::collections::HashMap;
 
 use serde_json::Value;
 
-use crate::controller::schema::controller_output::{
-    ControllerOutputChunk, ControllerOutputPayload,
-};
-use crate::controller::schema::data_frame::DataFrame;
-use crate::duplexagent::schema::gated_tool_call_keys::GatedToolCallKeys;
-use crate::duplexagent::schema::in_flight_delegation_keys::InFlightDelegationKeys;
-use crate::duplexagent::stream::agent_stream_event::AgentStreamEvent;
-use crate::duplexagent::stream::agent_stream_event_type::AgentStreamEventType;
 use crate::a2a::server::server_message_convert_util;
 use crate::a2a::server::{
     Artifact, Message, Part, Role, StreamResponse, Task, TaskArtifactUpdateEvent, TaskState,
     TaskStatus, TaskStatusUpdateEvent,
 };
+use crate::common::gated_tool_call_keys::GatedToolCallKeys;
+use crate::controller::schema::controller_output::{
+    ControllerOutputChunk, ControllerOutputPayload,
+};
+use crate::controller::schema::data_frame::DataFrame;
 use crate::session::stream::OutputSchema;
 
 use crate::a2a::stream_settle::{
-    A2A_ARTIFACT_STATUS_ANSWER_COMPLETE, A2A_ARTIFACT_STATUS_DELEGATION_PROGRESS,
-    A2A_ARTIFACT_STATUS_ERROR_OR_CANCELLED, A2A_ARTIFACT_STATUS_INPUT_REQUIRED,
-    A2A_ARTIFACT_STATUS_KEY, A2A_ARTIFACT_STATUS_TOOL_CALL_GATED,
-    INPUT_REQUIRED_FALLBACK_PROMPT, SUPERSEDED_HANDOFF_FALLBACK_OUTPUT,
-    attach_terminal_message, complete_responses,
-    extract_payload_text, input_required_artifact_status, is_terminal_task_response,
+    attach_terminal_message, complete_responses, extract_payload_text,
+    input_required_artifact_status, is_terminal_task_response,
     payload_result_type_is_background_handoff, payload_result_type_is_input_required,
-    settle_text_from_accumulated, with_deferred_a2a_task_id,
+    settle_text_from_accumulated, A2A_ARTIFACT_STATUS_ANSWER_COMPLETE,
+    A2A_ARTIFACT_STATUS_DELEGATION_PROGRESS, A2A_ARTIFACT_STATUS_ERROR_OR_CANCELLED,
+    A2A_ARTIFACT_STATUS_INPUT_REQUIRED, A2A_ARTIFACT_STATUS_KEY,
+    A2A_ARTIFACT_STATUS_TOOL_CALL_GATED, INPUT_REQUIRED_FALLBACK_PROMPT,
+    SUPERSEDED_HANDOFF_FALLBACK_OUTPUT,
 };
-
 
 /// Map a controller output chunk to zero or more `StreamResponse`s.
 pub fn map_controller_chunk(
@@ -154,22 +150,9 @@ pub fn map_controller_chunk(
                 )]
             })
             .unwrap_or_default(),
-        // Session-mpsc fallback for AgentStreamEvents (A2A path has no streamCb /
-        // live_drain). Without this arm DA→SA progress never reaches SA-A2A.
         "agent_stream_event" => map_agent_stream_event_payload(payload, task_id, context_id),
         _ => Vec::new(),
     }
-}
-
-pub fn parse_agent_stream_event(payload: &ControllerOutputPayload) -> Option<AgentStreamEvent> {
-    for df in &payload.data {
-        if let DataFrame::Json { data } = df {
-            let obj = data.as_object()?;
-            // Wrapper may be the event map itself, or {type, reply_id, payload}.
-            return AgentStreamEvent::from_map(obj).ok();
-        }
-    }
-    None
 }
 
 /// Lift a photo-bearing `tool_result` OutputSchema chunk into a structured
@@ -208,11 +191,16 @@ fn photo_url_from_tool_result(data: &Value) -> Option<String> {
             if !s.contains("/photos/") {
                 return None;
             }
-            serde_json::from_str::<Value>(s)
-                .ok()
-                .and_then(|v| v.get("photo_url").and_then(Value::as_str).map(str::to_string))
+            serde_json::from_str::<Value>(s).ok().and_then(|v| {
+                v.get("photo_url")
+                    .and_then(Value::as_str)
+                    .map(str::to_string)
+            })
         }
-        Value::Object(o) => o.get("photo_url").and_then(Value::as_str).map(str::to_string),
+        Value::Object(o) => o
+            .get("photo_url")
+            .and_then(Value::as_str)
+            .map(str::to_string),
         _ => None,
     };
     url.filter(|u| !u.trim().is_empty())
@@ -247,19 +235,23 @@ pub fn map_agent_stream_event_payload(
     task_id: &str,
     context_id: &str,
 ) -> Vec<StreamResponse> {
-    let Some(event) = parse_agent_stream_event(payload) else {
+    // 只读取 A2A 所需的控制器线格式，无需在服务侧构造双工事件对象。
+    let Some(event) = payload.data.iter().find_map(|df| match df {
+        DataFrame::Json { data } => Some(data),
+        _ => None,
+    }) else {
         return Vec::new();
     };
-    let text = match event.event_type() {
-        AgentStreamEventType::ToolResultTextDelta | AgentStreamEventType::TextBlockDelta => {
-            event.text()
-        }
-        AgentStreamEventType::ToolCallStart => {
-            let name = event
-                .payload()
-                .get("tool_name")
-                .and_then(|v| v.as_str())
-                .unwrap_or("tool");
+    let kind = event["type"].as_str().unwrap_or_default();
+    let data = &event["payload"];
+    let text = match kind {
+        "TOOL_RESULT_TEXT_DELTA" | "TEXT_BLOCK_DELTA" => match &data["text"] {
+            Value::String(text) => Some(text.clone()),
+            Value::Null => None,
+            value => Some(value.to_string()),
+        },
+        "TOOL_CALL_START" => {
+            let name = data["tool_name"].as_str().unwrap_or("tool");
             Some(format!("▶ 调用 {name}"))
         }
         _ => None,
@@ -274,18 +266,18 @@ pub fn map_agent_stream_event_payload(
     }
     let meta = {
         let mut m = HashMap::new();
-        if let Some(style) = event.payload().get("display_style").cloned() {
+        if let Some(style) = data.get("display_style").cloned() {
             if !style.is_null() {
                 m.insert("display_style".to_string(), style);
             }
         }
-        if let Some(status) = event.payload().get("status").cloned() {
+        if let Some(status) = data.get("status").cloned() {
             if !status.is_null() {
                 m.insert("status".to_string(), status);
             }
         }
         // Tool-call start is a status channel marker when style absent.
-        if event.event_type() == AgentStreamEventType::ToolCallStart {
+        if kind == "TOOL_CALL_START" {
             m.entry("display_style".to_string())
                 .or_insert(Value::String("status".to_string()));
         }
@@ -623,10 +615,10 @@ pub fn status_update(state: TaskState, task_id: &str, context_id: &str) -> Strea
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::controller::schema::controller_output::ControllerOutputPayload;
-    use crate::controller::schema::data_frame::DataFrame;
     use crate::a2a::server::PartContent;
     use crate::a2a::stream_settle::complete_responses_with_settled;
+    use crate::controller::schema::controller_output::ControllerOutputPayload;
+    use crate::controller::schema::data_frame::DataFrame;
     use serde_json::json;
 
     fn chunk(payload: ControllerOutputPayload) -> ControllerOutputChunk {
@@ -747,17 +739,11 @@ mod tests {
 
     #[test]
     fn map_controller_agent_stream_tool_result_delta_yields_artifact() {
-        let event = AgentStreamEvent::tool_result_text_delta(
-            "r1",
-            "tc1",
-            "poi_search",
-            "陆家嘴地铁站",
-            Some("result"),
-            Some(200),
-        );
+        let event = json!({"type":"TOOL_RESULT_TEXT_DELTA","reply_id":"r1","payload":{
+    "text":"陆家嘴地铁站","display_style":"result","status":200,"tool_call_id":"tc1","tool_name":"poi_search"}});
         let c = chunk(ControllerOutputPayload {
             type_: "agent_stream_event".to_string(),
-            data: vec![DataFrame::json(Value::Object(event.to_map()))],
+            data: vec![DataFrame::json(event)],
             metadata: None,
         });
         let rs = map_controller_chunk(&c, "t1", "c1");
@@ -777,23 +763,13 @@ mod tests {
 
     #[test]
     fn map_controller_agent_stream_lifecycle_is_dropped() {
-        let event = AgentStreamEvent::agent_start("r1");
+        let event = json!({"type":"AGENT_START","reply_id":"r1","payload":{}});
         let c = chunk(ControllerOutputPayload {
             type_: "agent_stream_event".to_string(),
-            data: vec![DataFrame::json(Value::Object(event.to_map()))],
+            data: vec![DataFrame::json(event)],
             metadata: None,
         });
         assert!(map_controller_chunk(&c, "t1", "c1").is_empty());
-    }
-
-    #[test]
-    fn with_deferred_a2a_task_id_stamps_inputs() {
-        let out = with_deferred_a2a_task_id(json!({"query": "导航去陆家嘴"}), "a2a-99");
-        assert_eq!(
-            out.get(InFlightDelegationKeys::METADATA_EVENT_DEFERRED_A2A_TASK_ID)
-                .and_then(|v| v.as_str()),
-            Some("a2a-99")
-        );
     }
 
     /// The POI-pick force-finish the demo actually produces: a `task_completion`
@@ -1413,13 +1389,7 @@ mod tests {
                 "message":"任务完成"
             }
         });
-        let rs = complete_responses_with_settled(
-            "done",
-            "t1",
-            "c1",
-            false,
-            Some(&settled),
-        );
+        let rs = complete_responses_with_settled("done", "t1", "c1", false, Some(&settled));
         let StreamResponse::ArtifactUpdate(artifact) = &rs[0] else {
             panic!("artifact");
         };

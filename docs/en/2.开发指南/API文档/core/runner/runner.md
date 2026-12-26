@@ -10,7 +10,7 @@ Source facade: `crates/core/src/runner/mod.rs`. Runner is the process execution 
 | `AgentRef` | Select an execution object by registered id or Agent instance |
 | `ResourceMgr` | Register/query Agents, Tools, Models, Prompts, system operations, and (when enabled) MCP servers |
 
-`runner::duplex_team` requires both `duplex_agent` and `multi_agent`; `runner::duplex_turns` requires only `duplex_agent`. These are public host/FFI adapter surfaces. Other Runner submodules remain internal.
+Use [`duplexagent::turns` and `duplexagent::voice`](../duplexagent/duplexagent.md) with `duplex_core` for local text and voice turns. The generic Runner provides tool registration.
 
 ## struct Runner
 

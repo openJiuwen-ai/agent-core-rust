@@ -5,10 +5,6 @@
 //! Java maps taskId → worker `Thread` and cancels via `Thread.interrupt()`.
 //! Rust maps taskId → the drive task's `AbortHandle` and cancels via
 //! `abort()`.
-//!
-//! The deferred handoff settle registry is deliberately NOT here — it mirrors
-//! Java `DeferredA2aHandoffSettle` (a different gold file) and lives in
-//! `duplexagent/schema/deferred_a2a_handoff_settle`.
 
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex, OnceLock};

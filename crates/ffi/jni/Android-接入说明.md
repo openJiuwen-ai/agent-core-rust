@@ -471,19 +471,9 @@ Runner.setConfig(cfg);
 |---|---|---|
 | 按事件回调 | `agent.registerCallback(AgentCallbackEvent, Consumer<AgentCallbackContext>, int)` | ✅ **生效**（10 个事件里 8 个能到，见 §7.1） |
 | `AgentRail` 子类挂在**单 agent** `ReActAgent` 上 | `agent.registerRail(AgentRail)` | ✅ **生效**（见 §7.2；含 rail 桥接修复的构建起，此前是死路） |
-| `AgentRail` 子类挂在**双工** `DuplexReActAgent` 上 | `agent.registerRail(AgentRail)` | ✅ **生效**（同样 override 了这个方法，逐事件桥到 Rust） |
+| 本地双工文本和语音 | `DuplexAgentTurnRuntime.setListener` / `DuplexVoiceRuntime.setListener` | 接收各自的轮次事件，见第 8.2 节 |
 
-> **两种 agent 都能用 `registerRail`。** **单 agent** `ReActAgent`
-> （`com.openjiuwen.core.singleagent.ReActAgent`）和**双工** `DuplexReActAgent`
-> （`com.openjiuwen.core.duplexagent.DuplexReActAgent`，应用侧的典型形态是继承它）都 override 了
-> `registerRail`：把 rail 里每个**被覆盖的** hook 反射出来（`getCallbacks()`）、逐个包成回调注册进 Rust。
-> **jiuwen-bbp 的 demo 走的正是这条路**。整 rail 的注销（`unregisterRail`）见 §7.2，rail 自带的工具见 §7.3，
-> 四条边界也都在 §7.2 末尾——**挂之前请读那四条**。
->
-> **版本提醒**：单 agent 上的这条桥是 **2026-10-18 才合入**的（`!45`）。在那之前产出的包在单 agent 上
-> `registerRail` 仍是死路（rail 只进 Java 侧列表，Rust 循环永远读不到；双工一直正常）——**§1 里记录的那份
-> 产物就是这个时点的，Java 侧还没有这条桥**。拿到旧包时同一份 rail 会在双工上正常、在单 agent 上静默
-> 无反应；**用本节之前请按 §1 的指纹核一下，或照 §1 的脚本重新出包**。
+> 本节的 Rail 回调桥适用于 `ReActAgent`。双工会话使用自己的模型、工具和事件端口。
 
 ### 7.1 用 `registerCallback` 按事件回调
 
@@ -549,9 +539,7 @@ agent.unregisterRail(rail);      // 单 agent：已桥接的 hook 与 rail 自�
 实现口径（`java/com/openjiuwen/core/singleagent/ReActAgent.java:431`）：先 `super.registerRail(rail)` 存 Java 侧，
 再把 `rail.getCallbacks()` 里的每个 hook 逐个 `jniAgent.registerCallback(ordinal, cb, priority)`
 桥进 Rust 并**记下返回的 key**（`unregisterRail` 靠这些 key 真撤销），最后 `bridgeRailTools(rail)`
-（见 §7.3）。**同一个 rail 的用法在双工 `DuplexReActAgent` 上完全一致**——两个类各自 override 了
-`registerRail`，jiuwen-bbp 的 demo 走的就是这条路（双工那条是
-`JniDuplexReActAgent.registerCallback(ordinal, cb, this, priority)`，多传一个 `this` 供 `ctx.agent` 用）。
+（见第 7.3 节）。
 
 **四条边界（挂之前读）**：
 
@@ -564,8 +552,8 @@ agent.unregisterRail(rail);      // 单 agent：已桥接的 hook 与 rail 自�
    ⚠️ 源码里两个 native `registerCallback` 的 javadoc 都还留着 `lower runs first (currently unused)`
    一句，**是错的**（实现为降序、且 priority 一直在用），别照它写——另有一条只挂在
    `JniReActAgent` 上的旧 javadoc 已被订正为 `higher runs first`，两条叠在一起，以订正的那条为准。
-3. **`ctx.getAgent()` 在单 agent 上恒为 `null`**（双工侧会注入 `ctx.agent`，见 §16 #6）。rail 里要用 agent
-   就自己持有引用。其余成员照常：`getInputs()` / `getSession()` / `getContext()` / `getException()` /
+3. `ctx.getAgent()` 在单智能体回调中为 `null`。需要智能体时由宿主持有引用。其余成员包括
+   `getInputs()` / `getSession()` / `getContext()` / `getException()` /
    `getExtra()`，以及 `requestRetry(double)` / `consumeRetryRequest()` / `requestForceFinish(Map)` /
    `consumeForceFinish()` / `hasForceFinishRequest()`。
 4. **`BEFORE/AFTER_TASK_ITERATION` 到不了**，与 §7.1 同因：Rust 单 agent 循环没有这两个边界
@@ -575,13 +563,9 @@ agent.unregisterRail(rail);      // 单 agent：已桥接的 hook 与 rail 自�
 
 - **混用两种挂法**：同一事件上，`registerRail` 的 hook 与 `registerCallback` 的回调**都会被调用**，
   先后由 priority 降序统一决定（不是"rail 整体先于/后于回调"）。
-- **只有单 agent 侧的注销是对称的**。`ReActAgent.unregisterRail` 既按 key `unregisterCallback` 摘掉
-  已桥接的 hook、又摘掉 rail 自带的工具；**双工侧目前只摘工具、不摘 hook**
-  （`DuplexReActAgent.unregisterRail` 移除能力卡，但已注册的回调仍在——`JniDuplexReActAgent.registerCallback`
-  不返回 key，没有可撤销的句柄，见 §16 #5）——双工上注销后 rail 的 hook **仍会继续回调**。
-  真需要撤销请用单 agent，或避免在双工上注销。
+- `ReActAgent.unregisterRail` 按回调 key 解除挂接，并移除 Rail 自带的工具。
 
-<small>源码：`java/com/openjiuwen/core/singleagent/ReActAgent.java:431-463,586-598`、`java/com/openjiuwen/core/duplexagent/DuplexReActAgent.java:388-413,450-476`、`java/com/openjiuwen/core/singleagent/rail/AgentRail.java:93,181`（`getPriority` / `getCallbacks` 的反射口径）、`java/com/openjiuwen/core/singleagent/BaseAgent.java:139,176`（Java 侧存储与 `fireCallbackEvent`）、`java/com/openjiuwen/jni/JniReActAgent.java:95,103`、`java/com/openjiuwen/jni/JniDuplexReActAgent.java:336`、`crates/core/src/agent_base/agent_callback_manager.rs:368-375`（降序排序）</small>
+源码见 `java/com/openjiuwen/core/singleagent/ReActAgent.java`。
 
 ### 7.3 rail 自带的工具会在 `registerRail` 时挂上 agent
 
@@ -611,8 +595,7 @@ class MyRail extends AgentRail {
   要能跑，请把实例也注册进资源管理器（§5.2），或干脆在 `rail.init(agent)` 里自己 `agent.registerTool(...)`。
 - **行为变更**：此前 rail 自带的 `getTools()` **静默不生效**（只进 Java 列表）；现在会真的挂上。
   如果你的 rail 里写了 tools 而从未指望它们生效，升级后模型请求的 `tools[]` 会多出这些条目——请检查一遍。
-- **双工侧**也桥工具（`DuplexReActAgent` 有一份自己的 `bridgeRailTools`，`:426`，与单 agent 那份是
-  各自独立的实现），同样"有实例才可执行"；但注销只摘工具（见 §7.2 注意事项）。
+- 双工工具需要分别注册实现和工具卡片，见第 8.1 节。
 
 <small>源码：`java/com/openjiuwen/core/singleagent/ReActAgent.java:477-514`（`bridgeRailTools`）、`:515-542`（`unbridgeRailTools`）、`:543-547`（`railToolKey`）、`:548-571`（`findToolInstance`）</small>
 
@@ -715,7 +698,7 @@ agent.getAbilityManager();                                            // 工具�
 
 ### 8.1 变体：DuplexReActAgent（system-local 样例）
 
-`DuplexReActAgent` 是 `ReActAgent` 的多会话/控制器版本。**API 与 ReAct 有三处关键差异**，照抄上面的 ReAct 写法会踩坑：
+`DuplexReActAgent` 将端侧模型、工具和音频接入同一个 Rust 会话引擎。创建实例后由应用持有它，按需绑定文本轮次或语音运行时。
 
 | 差异 | `ReActAgent` | `DuplexReActAgent` |
 |---|---|---|
@@ -856,18 +839,18 @@ private static List<String> fields(Object raw) {
 #### 3) 运行
 
 ```java
-DuplexReActAgent agent = SystemLocalAgent.create(API_BASE, API_KEY, "qwen3.5-122b-a10b");
-SystemLocalAgent.registerTools(agent, new AndroidDeviceStatePort(context));
-
-Object result = Runner.runAgent(
-        agent,                                         // 必须传实例，不能传 "system-local"
-        Map.of("query", "现在电量和音量是多少",
-                "conversation_id", "android-1"),        // 会话身份
-        "session-1",                                   // 实例路径下 session 不能为 null
-        null);
-System.out.println(result);                            // {result_type=answer, output=…}，Gson LinkedTreeMap
-
-Runner.stop();                                         // 收尾；但进程不会自己退出（见 §12）
+// 片段，使用上文的工厂和 Android 端口。
+try (var agent = SystemLocalAgent.create(API_BASE, API_KEY, MODEL_NAME)) {
+    SystemLocalAgent.registerTools(agent, new AndroidDeviceStatePort(context));
+    String sessionId = "session-1";
+    try {
+        Object result = Runner.runAgent(
+                agent, Map.of("query", "现在电量和音量是多少"), sessionId, null);
+        System.out.println(result);
+    } finally {
+        agent.releaseSession(sessionId);
+    }
+}
 ```
 
 #### 4) Android 侧：真实设备端口 + 后台执行
@@ -941,7 +924,7 @@ executor.submit(() -> {
 
 // onDestroy
 executor.shutdownNow();
-Runner.stop();
+// 在后台等在途调用结束，停止语音和文本运行时，随后释放会话与智能体。
 ```
 
 #### 5) 定义文件
@@ -966,18 +949,16 @@ Runner.stop();
 
 - **不要用 `Runner.runAgent(agentId, ...)` 跑 `DuplexReActAgent`**：它只注册在 Rust duplex registry，不在 `jni_runner` 注册表；传 agent 实例才会走 `invokeJavaAgent`。
 - **传实例时 `session` 不能是 `null`**：可以传字符串 id（`resolveJavaSession` 会转成 `AgentSessionApi`），也可以传 `Session` 实例。
-- **`DuplexReActAgent` 没有 `destroy()`**：进程级收尾用 `Runner.stop()`；单会话释放用 `Runner.release(sessionId)`。
-- **双工跑完进程不会自己退出**：即使 `llmStreaming(false)` 也一样（实测残留一个非 daemon 的 `Thread-0`，
-  见 §12）——CLI / 单元测试里补 `System.exit(0)`；真机上进程回收不受影响。
+- 离开页面时先停止输入，停止并关闭语音运行时，取消剩余文本轮次并移除监听器。对话结束后调用 `agent.releaseSession(id)`，实例不再使用时调用 `agent.close()`。
 - **只使用公开包**：`com.openjiuwen.core.*` / `com.openjiuwen.extensions.*`，不要 import `com.openjiuwen.jni.*`。
 - **Android 权限**：`INTERNET`、`ACCESS_NETWORK_STATE`、`MODIFY_AUDIO_SETTINGS`；`setBrightness` 还需要 `WRITE_SETTINGS` 特殊授权；普通应用无法直接 `setScreen`。
 - **AAR 只有 `arm64-v8a`**：需要 arm64 真机或 arm64 模拟器。
 
-<small>样例：`Jiuwen-BBP/mock_services/system-local-android`（`MainActivity` / `AndroidDeviceStatePort` / `app/build.gradle.kts`）与 `mock_services/system-local`（`SystemLocalAgentFactory` / `DeviceStatusTool` / `DeviceControlTool`）。源码：`java/com/openjiuwen/core/duplexagent/DuplexReActAgent.java`、`java/com/openjiuwen/core/runner/Runner.java:112-138,536-593`、`java/com/openjiuwen/core/singleagent/ReActAgent.java:368`。</small>
+相关入口见 `java/com/openjiuwen/core/duplexagent/DuplexReActAgent.java` 和 `java/com/openjiuwen/core/duplexagent/DuplexVoiceRuntime.java`。
 
 ### 8.2 单 Agent turn runtime（可选）
 
-需要「新输入接管旧轮 + 旧轮工具结果并入新轮回答」时，用 `DuplexAgentTurnRuntime` 把通用 turn registry 绑定到单个 `DuplexReActAgent`：
+通过 `DuplexAgentTurnRuntime.attach(agent)` 订阅本地文本轮次。以下片段演示提交和主动取消，实际调用时请保留运行时直至收到所需事件。
 
 ```java
 import com.openjiuwen.core.duplexagent.DuplexAgentTurnRuntime;
@@ -993,10 +974,10 @@ runtime.close();   // 只解除本门面的监听，不影响进程级 registry
 
 约束：
 
-- `attach` 必须在构造 Agent 之后、第一轮 turn 之前调用一次；同一个 Agent 重复 `attach` 是幂等的。
-- 一个会话的所有 turn 共享 Agent 的 base session；新 turn 会接管当前 turn，迟到结果由 merge rail 合入后继回答。
-- `turnId` 可省略（registry 自动生成）；把它同时用作 local-async 工具的 merge group，迟到结果才能路由回后继 turn。
-- 进程级 registry 与团队运行时共用，一个进程只保留一个 `TURN_*` 监听器。
+- 文本运行时共用一个进程级监听器，按 `sessionId` 和 `turnId` 分发回调。关闭运行时会移除它安装的监听器。
+- `startTurn` 的第三个参数传 `null` 或空字符串时自动生成 ID。句柄的 `status()` 是受理状态，完成和失败由异步事件通知。
+- 同一会话的新输入可接管前台。消息中可用 `merge_window_ms` 和 `merge_extend_ms` 调整合并窗口。处理 `TURN_MERGED` 时读取 `payload.output`，迟到的文本结果可能带有 `payload.background=true`。
+- 语音使用 `DuplexVoiceRuntime.attach(agent, sessionId, config)`。安装监听器并 `start()` 后送入 PCM16 音频和 ASR 结果。音频模式拒识时保留上一轮，停止时清空音频缓冲。
 - 该 API 只在 `l2` / `full` / `cockipt_device` 档位提供，`l0` / `l1` AAR 中没有这个类。
 
 ---
@@ -1220,14 +1201,8 @@ agent.destroy();                   // 单个 agent，从注册表摘除
   - `registerCallback` 注册的 `Consumer<AgentCallbackContext>`、以及 `LocalFunction` 的函数体，
     都跑在 **tokio 工作线程**上。
   - 实现要**短**、要**线程安全**；不要在回调里做重活或长时间阻塞。
-  - `agent.stream(...)` 内部另起一个 daemon 线程喂队列，迭代器在**你的线程**上消费。
-- ⚠️ **跑过 `stream`（或双工 `DuplexReActAgent`）之后，JVM 不会自己退出**：Rust 侧
-  `attach_current_thread_permanently` 把线程永久 attach 到 JVM，这个线程是**非 daemon** 的
-  （只跑单 agent `invoke` 的进程 1.2 s 内正常退出；跑过 `stream` 的、以及**双工跑一轮之后**的进程
-  会一直挂着——双工即便 `llmStreaming(false)` 也一样：`jcmd <pid> Thread.print` 里能看到一个非 daemon
-  的 `Thread-0`，Java 栈是空的，就是那条 attach 上来的原生线程）。桌面 / CI 里用 `System.exit(0)`
-  或 `timeout` 收尾；真机上是 app 进程，正常的 `onDestroy`/进程回收不受影响——
-  但**别在单元测试里等它自然退出**。
+  - 普通 `ReActAgent.stream` 通过后台线程向队列写入数据。双工 Java `stream` 在 JNI 侧收集帧后返回迭代器，需要异步通知时使用轮次监听器。
+- 双工日志和本地工具回调以守护线程接入 JVM。宿主应主动关闭运行时和智能体。`DuplexLocalRuntimeTest` 使用独立 JVM 验证轮次结束后进程能自然退出。
 
 Rust 在多处使用 `attach_current_thread_permanently`。ART 把「已 attach 的线程退出」视为致命错误，
 这是目前最大的运行时未知项——**首次上真机时请把长跑 soak 列入必测**（见 §14）。
@@ -1290,12 +1265,7 @@ AAR 的 `proguard.txt` 里对它们做了 `-dontwarn`，R8 不会因此报错。
   `db_type`/`db_path` 时按 §11.2 打 WARN 并回落；`kvStoreConfig` 等三个槽位被忽略时有 WARN。
   同一批探针还实测出：**非流式 `invoke` 曾经同进程就丢历史**（已修，现在与 `stream` 一致）、
   跑过流式后 JVM 不退出（见 §12）。
-- **双工 agent 在桌面 JVM 上端到端跑过（假模型服务 + 两轮对话）**：`new DuplexReActAgent(card, runtimeConfig)`
-  → 两步挂工具 → `Runner.runAgent(agent 实例, inputs, session, null)` 全链路通；
-  第一轮发给模型的 `tools[]` 里确有挂上的工具，第二轮请求带上了第一轮历史，结果形状为
-  `{result_type=answer, output=…}`（Gson `LinkedTreeMap`，**平层就有 `output`**，不用往 `ControllerOutput`
-  里找）。§8.1 的代码块就是这份探针跑通后摘出来的，并过了一次 javac。同一批还实测出：
-  **双工跑完 JVM 也不自己退出**（即便非流式，见 §12）。
+- 桌面 JVM 的 `DuplexLocalRuntimeTest` 验证了两轮对话、同 ID 会话释放、文本与语音历史共享、工具接管与迟到结果、取消和错误终态。`DuplexVoiceRuntimeTest` 覆盖语音回调与拒识。
 
 **没验证的**：真机运行。首次上机建议覆盖四项：一次 ReAct 调用、一次流式消费、
 一次 MCP 工具调用、一轮长跑。Rust 在多处 `attach_current_thread_permanently` 把线程永久
@@ -1327,19 +1297,18 @@ attach 到 JVM，而 ART 对已 attach 线程退出是致命的——这是目�
 |---|---|---|
 | `Unsupported session for Java agent invocation: null` | `Runner.runAgent(agent 实例, …, session=null, …)` | `session` 传字符串 id（如 `"c-1"`）或 `Session` 实例；或直接调 `agent.invoke(inputs, null)` |
 | 多轮对话没接上上下文 | ①会话身份取自 `inputs` 的 `conversation_id`，不是 `session` 参数；②0.1.12 及以前**非流式 `invoke` 完全不维护历史**（同进程第二轮就丢，已修） | 每轮把同一个 `conversation_id` 放进 `inputs`；升级到修复后的版本 |
-| 单 agent 上 `registerRail` 没反应、一个 hook 都不回调 | 手上那份产物里 `singleagent.ReActAgent` 还没 override 它（rail 桥接是 2026-10-18 才合入的），rail 只留在 Java 列表里、无人派发（双工一直正常） | 用含该修复的构建重新出包（§1、§7.2），或临时改用 `agent.registerCallback(事件, Consumer, priority)` |
+| 单 agent 上 `registerRail` 没反应、一个 hook 都不回调 | 手上那份产物里 `singleagent.ReActAgent` 还没 override 它（rail 桥接是 2026-10-18 才合入的），rail 只留在 Java 列表里、无人派发 | 用含该修复的构建重新出包（§1、§7.2），或临时改用 `agent.registerCallback(事件, Consumer, priority)` |
 | `registerRail` 后还是没回调，日志里有 `getCallbacks() is empty` | rail 没有覆盖任何 hook——只有**被覆盖**的 hook 才会被注册 | 覆盖需要的事件方法（§7.2 边界 1）；或改用 `registerCallback` 直接挂单个事件 |
-| 双工上 `unregisterRail` 后 rail 的 hook 还在回调 | 双工侧的注销只摘工具卡、不摘已注册的回调（§16 #5） | 单 agent 侧是对称的（§7.2）；双工上暂不要依赖注销，或改用单 agent |
+| 双工监听器收不到事件 | 新监听器替换了此前的进程级文本监听器 | 统一注册文本监听器，再按会话和轮次 ID 分发 |
 | `registerCallback` 收不到 `BEFORE/AFTER_TASK_ITERATION` | 这两个事件在 Rust 单 agent 循环里没有对应边界 | 用 invoke / model / tool 三类事件替代 |
 | `registerCallback` 没有工具事件 | 任务全在模型调用阶段就失败了（如模型连不上） | 先看 `status` / `message`，工具事件只在真的走到工具调用时才发 |
 | 流式迭代器一个元素都没有 | 用 `AgentStreamEvents.cast(...)` 包了裸 `Map` 流 | 直接消费 `Map`（`{type, payload}`），`cast` 会静默过滤 |
 | MCP 连上了但没工具 | `clientType` 没给，默认 `"sse"` 未接通 | 显式给 `"streamable_http"`（手机）或 `"stdio"`（桌面） |
 | 上下文重启后没了 | 三种可能：`type` 名不在四个合法名里、`conf` 里没有 `db_type`/`db_path`、`db_path` 是相对路径 | 按 §11.2 配 `persistence` + sqlite + **绝对** `db_path`；看日志里有没有 `falling back to the in-process InMemory checkpointer` |
 | 配了 `kvStoreConfig` / `vectorStoreConfig` / `objectStorageConfig` 没反应 | Rust 侧没有这三个槽位的消费方 | 只有 `checkpointerConfig` 生效；日志里有对应 WARN |
-| 跑过流式后进程不退出 | `attach_current_thread_permanently` 留下的非 daemon 线程 | 桌面/CI 用 `System.exit(0)` / `timeout`；真机进程回收不受影响（见 §12） |
+| 普通 ReAct 流式回调后 JVM 不退出 | 部分回调会在非守护线程上运行 | 检查活动线程和回调生命周期，区分普通流和双工运行时 |
 | 双工 `DuplexReActAgent` 上 `registerTool` 编译不过 | 它继承 `BaseAgent`，没有这个方法 | 两步挂：`Runner.resourceMgr().addTool(tool, agentId)` + `agent.getAbilityManager().add(tool.getCard())`（§8.1） |
-| 双工 `Runner.runAgent("agent-id", …)` 跑不起来 | 双工 agent 在 Rust 的**双工注册表**里，不在 `Runner` 的 id 注册表里 | 第一个参数传 **agent 实例**（§8.1） |
-| 双工跑完 JVM 不退出（即使非流式） | 同「跑过流式后进程不退出」——双工同样会 attach 非 daemon 线程 | 同上；桌面/CI 补 `System.exit(0)`（§12） |
+| 双工 `Runner.runAgent("agent-id", …)` 找不到实例 | 双工实例由应用持有 | 第一个参数传智能体实例，见第 8.1 节 |
 | `getConfig()` 抛 `UnsupportedOperationException` | 公开 `ReActAgent` 未覆写它 | 自己持有 config 对象，别从 agent 上取 |
 | `configure(...)` 抛 `IllegalArgumentException` | 传的不是 `ReActAgentConfig` | 用 `ReActAgentConfig.builder()` 构造 |
 | 手工拼配置 JSON 后 TLS 校验被关掉 | Rust 侧 `verify_ssl` 缺省是 `false` | 别手拼，走 `configure(POJO)` |
@@ -1358,6 +1327,5 @@ attach 到 JVM，而 ART 对已 attach 线程退出是致命的——这是目�
 | 1 | 把 **Java 侧存储实例**（`BaseKVStore`，如 `RedisStore`）装成默认检查点 | `JniCheckpointer.setDefault(BaseKVStore)` 在内部包，公开 API 装不上 | 需要走"门面收窄"那套流程新增公开面；当前替代方案是 §11.2 的声明式配置 |
 | 2 | **真 Redis** 检查点 | Rust 侧 `redis` 只是 `persistence` 的**别名**，没有 Redis 协议栈 | 需要宿主注入 KV 客户端（Android 上优先级低） |
 | 3 | Java `ContextEngine` 与 agent 内部引擎是**两个实例**，`saveContexts` 为 no-op | 要引入"按 session 找 agent 引擎"的语义 | 当前请走检查点 + `recover`（§11.3） |
-| 4 | 跑过流式后 **JVM 不退出** | `attach_current_thread_permanently` 留下非 daemon 线程（**双工跑一轮同样如此**，即便非流式） | 待首次真机结果后再决定是否改成 daemon attach（见 §12、§14） |
-| 5 | **双工** `DuplexReActAgent` 上 `unregisterRail` 撤销不彻底 | 它摘掉 rail 自带的工具卡，但**已桥接的 hook 不摘**（`JniDuplexReActAgent.registerCallback` 不返回 key，没有可撤销的句柄） | 单 agent 侧已对称（§7.2）；双工侧待与 native 签名一并整改 |
-| 6 | 单 agent rail 里拿不到 **`ctx.getAgent()`** | 单 agent 的回调派发不注入 `ctx.agent`（双工侧经 `JniDuplexReActAgent.registerCallback(…, this, …)` 注入） | rail 要用 agent 请自己持有引用；见 §7.2 边界 3 |
+| 4 | 普通 ReAct 流式调用后的 JVM 退出 | 部分原生回调仍通过 `attach_current_thread_permanently` 连接 JVM | 桌面应用检查回调与线程生命周期 |
+| 5 | 单智能体 Rail 里无法读取 `ctx.getAgent()` | 单智能体回调没有注入 `ctx.agent` | 由调用方保留智能体引用 |

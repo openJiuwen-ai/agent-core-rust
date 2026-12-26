@@ -46,12 +46,7 @@ pub mod controller;
 //    C06：整块随 `controller_agent` 刀出图（含其注册表；`a2a_server` 闭包已补）。 ——
 #[cfg(feature = "controller_agent")]
 mod controller_agent;
-// —— 分层 feature 刀（§3.1）：`duplexagent` 整模块随 `duplex_core` 刀出图
-//    （`duplex_local` / `duplex_agent` 均蕴含本刀）。provider 侧
-//    `agent_base::rail::AgentRef::as_duplex_host_agent` 的定义/override
-//    同行门控（E 批 2026-10-10 落，见 `agent_base/rail/agent_ref.rs`）；`duplexagent/`
-//    内 9 个调用点随本行消失，无需各自 cfg。关刀后 a2a/server 的宿主执行器一族
-//    也随之出图（`a2a_server` 声明式闭包带本刀）。 ——
+// 宿主适配和会话循环共用 duplex_core 门控。
 #[cfg(feature = "duplex_core")]
 pub mod duplexagent;
 // —— 分层 feature 刀（§3.1）：`graph` **折进 `workflow` 的闭包**（表中唯一

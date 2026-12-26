@@ -18,14 +18,10 @@
 //!    引用 `crate::multi_agent`）同样禁止——即「带内只留一条边」。
 //! 5. （2026-10-10 新增门禁）agent 侧（`react_agent/**` + `agent_base/**` +
 //!    `controller_agent/**`）不得命名
-//!    `crate::duplexagent`——例外仅 `src/agent_base/rail/agent_ref.rs` 整文件除名
-//!    （其中的 `AgentRef::as_duplex_host_agent` 随 `duplex` feature 门控，
-//!    粗口径扫描不剥 feature cfg）。
+//!    `crate::duplexagent`，包括底座的 rail 契约。
 //! 6. （2026-10-11 新增门禁）agent 侧（`react_agent/**` + `agent_base/**` +
 //!    `controller_agent/**`）+ `src/agents.rs`
-//!    不得命名 `crate::remote_agent_access`——架构文档将该栈的消费方
-//!    收窄为两个（`duplexagent` 两半都取 / `runner/server_adapter` 只取 `dmq`
-//!    半边），`react_agent` 实测零命名并已从架构文档的允许依赖表移出；当前应零命中。
+//!    只允许 `agent_base/ability.rs` 的远端派发分支命名 `crate::remote_agent_access`。
 
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -180,12 +176,11 @@ fn multi_agent_must_not_reach_runner_or_duplexagent() {
 /// `duplexagent` 不得引用 `crate::multi_agent`。
 #[test]
 fn intra_band_edge_must_not_leak_backwards() {
-    let mut files = Vec::new();
+    let mut files = vec![manifest().join("src/duplexagent.rs")];
     for dir in [
         "src/react_agent",
         "src/agent_base",
         "src/controller_agent",
-        "src/duplexagent",
         "src/duplex",
         "src/foundation",
         "src/protocol",
@@ -212,37 +207,15 @@ fn intra_band_edge_must_not_leak_backwards() {
     );
 }
 
-/// 断言 5（2026-10-10 新增）：`react_agent` 不得命名
-/// `crate::duplexagent`。
-///
-/// 第 4 层带内**反向**边此前**无任何门禁**——旧说明曾笼统写作“带内互引合法”，
-/// 覆盖，故断言 4（只守 `crate::multi_agent`）与 `arch_*.rs` 其余各件都不拦它。
-/// E 批（`54a5746`）把 4 处生产命中清成「3 处彻底消除 + 1 处随 `duplex_agent`
-/// feature 门控」，本断言即那道边界。
-///
-/// **例外为文件级**（与远程访问门禁中的文件级例外采用相同方式）：
-/// `src/agent_base/rail/agent_ref.rs`（C04 随底座搬到 `agent_base/rail/`，C04c 把
-/// `rail/mod.rs` 拆成薄门面后例外面收窄到 `agent_ref.rs`，与架构文档一致）
-/// 整文件除名——其中的
-/// `AgentRef::as_duplex_host_agent` 及其唯一 override 随
-/// `#[cfg(feature = "duplex_agent")]` 门控，而 `code_lines()` 只截 `#[cfg(test)]`、
-/// 不剥 feature cfg。已知粗糙面：该文件内其余位置若出现 `crate::duplexagent`
-/// 亦不会被拦（留白——P5 已把 `pub mod duplexagent;` 整模块门控，本文件的两处
-/// 命中随之消失；cfg 感知门禁仍待后续需要时再做）。
+/// 断言 5：单智能体实现和共享底座均不得依赖双工模块。
 #[test]
 fn react_agent_must_not_name_duplexagent() {
-    /// 例外：`AgentRef::as_duplex_host_agent` 的声明所在文件（见上）。
-    /// 2026-11-01（C04）：rail 随底座搬到 `agent_base/rail/`，例外路径同步。
-    const EXCEPTED: &[&str] = &["src/agent_base/rail/agent_ref.rs"];
-
     let mut files = Vec::new();
     for dir in ["src/react_agent", "src/agent_base", "src/controller_agent"] {
         rust_files(&manifest().join(dir), &mut files);
     }
 
-    // 扫描面自检：目录若被搬走或改名，本断言不得静默通过——按**名字**锚定
-    // 两个关键文件（E 批的主战场 `rail_writeback.rs` 与例外文件 `rail/agent_ref.rs`），
-    // 比按数量锚定稳。
+    // 自检扫描范围，尤其是旧宿主钩子所在的 AgentRef。
     let rels: Vec<String> = files
         .iter()
         .map(|f| {
@@ -270,9 +243,6 @@ fn react_agent_must_not_name_duplexagent() {
             .unwrap_or(file)
             .to_string_lossy()
             .replace('\\', "/");
-        if EXCEPTED.contains(&rel.as_str()) {
-            continue;
-        }
         let src =
             fs::read_to_string(file).unwrap_or_else(|e| panic!("read {}: {e}", file.display()));
         for (lineno, line) in code_lines(&src) {
@@ -284,10 +254,8 @@ fn react_agent_must_not_name_duplexagent() {
 
     assert!(
         violations.is_empty(),
-        "react_agent 命名了 duplexagent（架构门禁：Agent 编排允许边界，{} 处；\
-         例外仅 {}）：\n{}",
+        "单智能体实现或底座引用了 duplexagent（{} 处）：\n{}",
         violations.len(),
-        EXCEPTED.join(" / "),
         violations.join("\n")
     );
 }

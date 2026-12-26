@@ -56,7 +56,8 @@
 
 - `duplex/` 和 `protocol/*/duplexagent/sessionadapter/` 属于第 4 层 `duplexagent`。会话循环仅使用本代快照，通过端口接收宿主能力。会话适配器要求 `duplex_core`，MCP 另需 `tools-mcp`，A2A 另需 `a2a_remote`，不能直接引用 `a2a` 或 `runner`。
 - `foundation/` 的公共原语、模型、上下文、控制器、Rail 实现归属对应的 `common`、`models`、`context`、`controller`、`agent_base` 模块。`protocol/mcp/foundation/tool/mcp/` 归属 `tools::mcp`，共享 SSE 解码归属 `common`。各层不通过这些目录增加上行依赖。
-- 语音契约和紧凑工具调用解析归属 `duplexagent::voice`，Runner 注入音频及工具执行端口。网络客户端只在 `net-http` 下编译。语音和 JNI 适配不计入 132 个对应文件。
+- `duplexagent.rs` 保留公开路径。`duplex/runtime/` 将本地模型、工具和文本轮次接入 `duplex/core/duplexagent/sessionloop/`。会话引擎统一处理模型请求、工具续轮和历史提交。禁止在宿主侧复制会话循环或通过定时轮询驱动内置模型。
+- `duplex/voice/` 通过 `duplexagent::voice` 提供语音运行时、紧凑工具调用解析及音频端口，宿主注入音频和工具执行能力。网络客户端只在 `net-http` 下编译。`duplex/runtime/`、`duplex/voice/` 和 JNI 适配不计入 132 个对应文件。
 
 在仓库根目录使用 Bash、Python 3.9+ 和仓库指定的 Rust 工具链运行[映射检查脚本](../../scripts/ci/check-duplex-alignment.py)。`JAVA_REPO` 指向包含 `openjiuwen_extension` 的 Java 仓库根目录。省略 `--java-root "$JAVA_REPO"` 可仅检查 Rust 侧和清单。加上 `--check-build` 后，脚本还会从同一次 Cargo 构建的依赖清单核对全部 132 个源文件。行为回归由单独的集成测试覆盖。
 
@@ -93,13 +94,13 @@ cargo test --locked -p openjiuwen-core --test duplex_alignment
 | `controller` | 第 2 层全部、`common`；仅限 `agent_base` 的 `AgentCard`、`BaseAbilityManager` | 不得依赖 `graph`、`operator`、`react_agent`、`controller_agent`、`duplexagent`、`multi_agent`、`workflow`、`runner`、`a2a` 或桥接/注册表端口。 |
 | `graph` | 第 0 至第 2 层 | 不得依赖同层模块、第 4/5 层、`a2a`、`runner` 或进程级端口。主要由 `workflow` 消费。 |
 | `operator` | 第 0 至第 2 层 | 不得依赖同层模块、第 4/5 层、桥接/注册表端口。可由 `agent_base` 消费。 |
-| `agent_base` | 第 0 至第 2 层全部、`common`、`operator`；`global_resource_registry` 的工具视图；仅 `controller::task::TaskStatus` 一型；`remote_agent_access` 的 A2A 半边（仅 `a2a_remote` feature 下的 `ability.rs` 远端派发分支） | 不得依赖 `controller` 的其余部分、`react_agent`、`controller_agent`、`duplexagent`（下文登记的 cfg 例外除外）、`multi_agent`、`workflow`、`runner`、`a2a`、`agents`；`remote_agent_access` 仅限上述刀控分支，`crate::a2a` 直连仍禁。 |
+| `agent_base` | 第 0 至第 2 层全部、`common`、`operator`；`global_resource_registry` 的工具视图；仅 `controller::task::TaskStatus` 一型；`remote_agent_access` 的 A2A 半边（仅 `a2a_remote` feature 下的 `ability.rs` 远端派发分支） | 不得依赖 `controller` 的其余部分、`react_agent`、`controller_agent`、`duplexagent`、`multi_agent`、`workflow`、`runner`、`a2a`、`agents`；`remote_agent_access` 仅限上述刀控分支，`crate::a2a` 直连仍禁。 |
 | `react_agent` | 第 2、3 层、`common`；`agent_base`；`global_resource_registry` 的工具视图 | 不得依赖 `controller_agent`、`duplexagent`、`multi_agent`、`remote_agent_access`、`a2a` 或 `runner`。整块随 `react_agent` 刀门控，注册表与运行时同进同出。 |
 | `controller_agent` | 第 2、3 层、`common`；`agent_base` | 不得依赖 `react_agent`、`duplexagent`、`multi_agent`、`workflow`、`runner`、`a2a` 或 `agents`。整块随 `controller_agent` 刀门控，注册表同进同出。 |
-| `duplexagent` | 第 2、3 层、`common`；`agent_base`；`remote_agent_access`；`global_resource_registry` 的工具视图 | 不得依赖 `react_agent`、`controller_agent`、`multi_agent`、`runner` 或 `a2a/server`。直接访问 `a2a/client` / `a2a/common` 仅限下文列出的三个文件。 |
+| `duplexagent` | 第 2、3 层、`common`、`agent_base`、`global_resource_registry` 的工具视图 | 不得依赖 `react_agent`、`controller_agent`、`multi_agent`、`runner`、`remote_agent_access` 或 `a2a`。远端请求通过协议适配器和宿主传输端口完成。 |
 | `multi_agent` | 第 2、3 层、`common`；`agent_base`；`react_agent::ReActAgent`（supervisor 一型）；`global_resource_registry`、`multi_agent_bridge` | 不得依赖 `duplexagent` 或 `runner`。 |
 | `workflow` | 第 0 至第 2 层、`graph`；`agent_base`；`global_resource_registry` 的模型视图 | 只有 `workflow/components/` 可依赖 `react_agent`；`workflow` 其他部分不得依赖 Agent 编排模块。 |
-| `remote_agent_access` | `a2a/client`、`a2a/common` 的共用接口 | 不得依赖 `a2a/server` 或第 4 层及以上模块。消费方限 `duplexagent`（两半都取）、`runner/server_adapter`（只取 `dmq` 面）与 `agent_base`（只取 A2A 半边，随 `a2a_remote` feature）。 |
+| `remote_agent_access` | `a2a/client`、`a2a/common` 的共用接口 | 不得依赖 `a2a/server` 或第 4 层及以上模块。消费方限 `runner/server_adapter`（只取 `dmq` 面）与 `agent_base`（只取 A2A 半边，随 `a2a_remote` feature）。 |
 | `a2a/client` | 仅下层接口 | 不得依赖 `a2a/server`、`runner`、Agent 编排层或其他上层模块。 |
 | `a2a/server`、`runner` | 第 2 至第 4 层；按需经 `remote_agent_access` 使用客户端接口 | `global_resource_registry` 和 `multi_agent_bridge` 不得反向依赖 `runner`。 |
 
@@ -122,16 +123,14 @@ cargo test --locked -p openjiuwen-core --test duplex_alignment
 | `store → models`、`session → models` | 仅作为基建数据面使用，例如模型消息类型；不构成同层模块之间任意互引的许可。 |
 | `context → session` | 单向使用 `BaseSession`、`AgentSessionApi` 接口。`session → context` 和 `context → memory` 均不允许。 |
 | `session → store` | Session 持有检查点句柄并实现 `CheckpointSession` 数据视图；这是第 2 层到第 1 层之间明确登记的边。 |
-| `duplexagent → agent_base`、`multi_agent → agent_base`、`controller_agent → agent_base` | 仅限编排必须的类型面，且由调用方自建或包装实例，不得借此经注册表取得实例。纯常量或便利包装不适用此例外。反向 `agent_base → duplexagent`（仅下表 cfg 例外）、`duplexagent → multi_agent`、`multi_agent → duplexagent` 均不允许。 |
+| `duplexagent → agent_base`、`multi_agent → agent_base`、`controller_agent → agent_base` | 仅限编排必须的类型面，且由调用方自建或包装实例，不得借此经注册表取得实例。纯常量或便利包装不适用此例外。反向 `agent_base → duplexagent`、`duplexagent → multi_agent`、`multi_agent → duplexagent` 均不允许。 |
 | `multi_agent → react_agent` | 仅 `react_agent::ReActAgent`（`supervisor_agent.rs` 镜像 Python 多重继承）。`multi_agent` 不得依赖 `react_agent` 的其他类型。 |
 | `controller ↔ agent_base` | 全局唯一的第 3/4 层双向边。`controller` 侧只使用 `agent_base` 的 `AgentCard`、`BaseAbilityManager`；`controller` 对其他第 4 层及以上模块仍禁止依赖（含 `react_agent` / `controller_agent`）。由 `arch_controller_layers.rs` 逐项校验。 |
-| `agent_base → duplexagent` | 仅 `agent_base/rail/agent_ref.rs`（原 `rail/mod.rs`）的 `AgentRef::as_duplex_host_agent`，且随 `#[cfg(feature = "duplex_core")]` 门控——`duplex_core` 刀关闭时该边与唯一 override 一并出图。其他任何位置、类型或文件均不允许。 |
-| `duplexagent → a2a/client`、`duplexagent → a2a/common` | 仅 `duplexagent/remote_a2a_stream_bridge.rs`、`duplexagent/delegation/remote_a2a_progress_event_parser.rs`、`duplexagent/delegation/remote_agent_delegation_rail.rs`。只能使用 client/common 面，禁止使用 `a2a/server`。同类新文件须先更新权威规则和门禁。 |
 | `workflow/components → react_agent`、`workflow/components → agent_base` | 仅 `workflow/components/` 下的组件。`workflow` 的 engine、门面、base、config 等其他部分不得依赖 Agent 编排层。 |
 
 ### 端口与远程访问
 
-- `remote_agent_access` 是 Agent 远程访问到 `a2a/client` / `a2a/common` 的下沉接口面。消费方为 `duplexagent`（两半都取）、`runner/server_adapter`（只消费 `dmq` 面）与 `agent_base`（只消费 A2A 半边，随 `a2a_remote` feature；`crate::a2a` 直连仍禁，仅经 `ability.rs` 的远端派发分支消费）。`react_agent` / `controller_agent` 对 A2A 面零接触。
+- `remote_agent_access` 是 Agent 远程访问到 `a2a/client` / `a2a/common` 的下沉接口面。消费方为 `runner/server_adapter`（只消费 `dmq` 面）与 `agent_base`（只消费 A2A 半边，随 `a2a_remote` feature；`crate::a2a` 直连仍禁，仅经 `ability.rs` 的远端派发分支消费）。`react_agent` / `controller_agent` 对 A2A 面零接触。
 - `global_resource_registry` 是进程级 A 类资源端口。`tools`、`models`、`agents` 三个视图来自同一个 `ResourceMgr`，在 `Runner::global()` 初始化。合法消费方是 Agent 编排层、`runner`，以及 `workflow/components/` 中的模型视图使用方。
 - 端口自身允许依赖 `common`、工具视图 `tools::Tool`、模型视图 `models::model::Model` 和 `agent_base` 的 `AgentCard`、`BaseAgent`、`AgentFactory`。其他第 2 层及以上依赖禁止；不得反向依赖 `runner`。旧名 `global_tool_registry`、`global_model_registry` 是 re-export 别名，仍按同一端口黑名单检查。
 - `multi_agent_bridge` 是 B 类运行时端口，只承载 `TeamAgentExecutor` 和 `TeamEvents` 两类依赖运行时单例的能力。由 `multi_agent` 和 `runner` 消费；端口只使用 `common` / `session` 类型，不存在 Agent 编排层例外。未安装 runner 时返回 `None` 是合法状态，端口不得反向依赖 `runner`。
@@ -148,7 +147,7 @@ cargo test --locked -p openjiuwen-core --test duplex_alignment
 
 架构目标是生产代码零违例。架构门禁扫描生产代码时会忽略 `#[cfg(test)]` 后的测试代码；测试中的跨层引用不能因此被当作生产依赖，但新增测试例外也必须明确记录在权威规则中。
 
-当前测试代码中的登记项包括：`store/checkpoint` 测试对 `session` 的引用、`session` 测试对 `graph::GraphInterrupt` 的引用、`global_resource_registry` 测试对 `runner` 的引用，以及 `models/model_call_id_context.rs` 测试对 `duplexagent` 的引用、`agent_base/rail/builtin/memory_rail.rs` 测试对 `react_agent::ReActAgent` 的引用。修改或清理这些项目时同步更新权威规则的在案表。注释或文档中的路径说明不是代码依赖，机器门禁结果优先于粗略 grep 结果。
+当前测试代码中的登记项包括：`store/checkpoint` 测试对 `session` 的引用、`session` 测试对 `graph::GraphInterrupt` 的引用、`global_resource_registry` 测试对 `runner` 的引用，`duplex/voice/voice_agent_turn_executor.rs` 的本地工具集成测试对 `runner::Runner` 的引用，以及 `agent_base/rail/builtin/memory_rail.rs` 测试对 `react_agent::ReActAgent` 的引用。修改或清理这些项目时同步更新权威规则的在案表。注释或文档中的路径说明不是代码依赖，机器门禁结果优先于粗略 grep 结果。
 
 ## 架构门禁与验证
 

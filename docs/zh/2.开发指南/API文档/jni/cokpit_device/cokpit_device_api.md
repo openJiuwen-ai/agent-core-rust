@@ -57,11 +57,8 @@ core_profile=cockipt_device
 | react_agent | `ReActAgent` | `invoke` / `stream` | 单 Agent ReAct 入口 |
 | react_agent | `BaseAgent` | `invoke` / `getCard` | Agent 公共契约（抽象扩展点） |
 | react_agent | `AgentRail` | `onModelCall` / `onToolCall` | 模型/工具调用拦截扩展点 |
-| duplex_agent | `DuplexReActAgent` | `invoke` / `stream` | 本地 Duplex 执行面；完整远程 A2A 仅 L2 |
-| duplex_agent | `DuplexAgentStream` | `subscribe` / `iterator` | 订阅双工流事件 |
-| duplex_agent | `DuplexDelegationSession` | `delegate` / `settle` | 本地委派会话 |
-| duplex_agent | `AbstractTaskMatcher` | `match(...)` | Matcher 快路径扩展点 |
-| duplex_agent | `DuplexAgentTurnRuntime` | `attach` / `startTurn` / `cancelTurn` / `status` / `listTurns` / `sweep` | 单 Agent duplex turn 运行时：接管旧 turn、合并迟到工具结果 |
+| duplex_agent | `DuplexReActAgent` | `configure` / `invoke` / `stream` / `releaseSession` / `close` | 端侧本地模型调用和会话释放 |
+| duplex_agent | `DuplexAgentTurnRuntime` | `attach` / `setListener` / `startTurn` / `cancelTurn` / `close` | 文本轮次、接管与迟到结果合并 |
 | duplex_agent | `DuplexVoiceRuntime` | `attach` / `setListener` / `start` / `pushAudio` / `onAsrSpeechStarted` / `onAsrFinal` / `onVoiceState` / `state` / `stop` / `close` | 宿主送入 PCM16 和 ASR 结果，按运行时接收工具、回答、拒识和播报事件 |
 | multi_agent | `JniMultiAgent` / `JniAgentTeamRuntime` | `run` / `addAgent` | 设备档与 L2 提供本地多智能体 |
 | common（共享底座） | `SysOperation` | `executeCmd` / `readFile` / `writeFile` | 各档保留的系统操作面 |
@@ -87,11 +84,9 @@ core_profile=cockipt_device
 | react_agent | `ReActAgentConfig` | ReAct Agent 配置 |
 | react_agent | `AgentCallbackContext` / `ModelCallInputs` / `ToolCallInputs` | Rail 回调上下文与调用输入 |
 | memory | LongTermMemory builder / scope config | 长期记忆构建与检索范围配置 |
-| duplex_agent | `DuplexControllerConfig` / `ReactRuntimeConfig` | 双工控制器与 ReAct 运行时配置 |
+| duplex_agent | `DuplexControllerConfig` / `ReactRuntimeConfig` | 只读的会话原子性与模型运行配置 |
 | duplex_agent | `DuplexVoiceRuntime.Config` / `DuplexVoiceRuntime.Listener` | 音频模型配置和异步 JSON 事件回调 |
-| duplex_agent | `AgentStreamEvent` / `AgentStreamEventType` | 双工流式事件体与类型 |
-| duplex_agent | `MatchContext` / `MatchResult` | Matcher 输入与结果 |
-| duplex_agent | `PendingRemoteView` / completion payloads | 远程/后台委派视图与载荷 |
+| duplex_agent | `DuplexAgentTurnRuntime.TurnHandle` / `DuplexAgentTurnRuntime.Listener` | 轮次 ID、受理状态和 JSON 事件回调 |
 | workflow | `WorkflowCard` / `WorkflowChunk` | 工作流卡片与分片；设备档可保留 schema 但不含执行 API |
 | common（共享底座） | `StatusCode` | 状态码枚举 |
 

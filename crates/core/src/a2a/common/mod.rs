@@ -9,5 +9,4 @@ pub mod a2a_sdk_agent_card_factory;
 pub mod a2a_task_state;
 pub mod a2a_timing_log;
 pub mod a2a_transformer;
-pub mod a2a_transformer_host_event;
 pub mod a2a_url_utils;

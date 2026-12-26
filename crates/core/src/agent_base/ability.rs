@@ -501,8 +501,7 @@ impl AbilityManager for BaseAbilityManager {
                     }
                 }
             };
-            // Host tool_call id for A2A mid-flight tool-column routing (Java
-            // AbilityManager LocalFunction → JniRemoteToolColumn.forCall).
+            // 宿主按调用 ID 关联本地工具或远端应答。
             if let Some(id) = tc
                 .id
                 .as_deref()

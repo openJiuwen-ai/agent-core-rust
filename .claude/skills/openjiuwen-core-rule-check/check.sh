@@ -16,7 +16,7 @@ gate() {
 
 # show 断言名 pattern 目录/文件...
 # 可选环境变量 XRE：命中行先经 `grep -vE "$XRE"` 过滤（用于"除名 / 白名单"判据，
-# 例：断言三 的成文例外文件、断言六 的 agent_base 两型白名单）。
+# 如断言六的 agent_base 两型白名单）。
 show() {
   local name="$1" pat="$2"; shift 2
   local prod=0 test=0 out g
@@ -69,15 +69,17 @@ show 断言二 \
   'crate::(controller|graph|operator|workflow|react_agent|agent_base|duplexagent|runner|a2a|remote_agent_access|global_(tool|resource)_registry)' \
   session context
 
-echo "== 断言三 agent编排层(duplexagent/react_agent)不得直连 a2a（须经 remote_agent_access，规则二）"
-echo "   （例外文件及允许的 A2A 面见架构文档“明确允许的例外”）"
-XRE='duplexagent/(remote_a2a_stream_bridge\.rs|delegation/(remote_a2a_progress_event_parser|remote_agent_delegation_rail)\.rs)' \
-  show 断言三 'crate::a2a' duplexagent react_agent agent_base controller_agent agents.rs
-echo "   断言三·边界：例外文件只许 client 面（a2a::client / a2a::common / 顶层 client 别名）"
-show 断言三-边界 'crate::a2a::(server|server_message_convert_util)' \
-  duplexagent/remote_a2a_stream_bridge.rs \
-  duplexagent/delegation/remote_a2a_progress_event_parser.rs \
-  duplexagent/delegation/remote_agent_delegation_rail.rs
+# 和 arch_agent_base_layers.rs 一并检查门面、会话实现和协议适配器。
+duplex_sources=(duplexagent.rs duplex foundation protocol)
+for source in "${duplex_sources[@]}"; do
+  if [[ ! -e "$source" ]]; then
+    echo "ERR: 缺少双工扫描目标 $source" >&2
+    exit 1
+  fi
+done
+
+echo "== 断言三 Agent 编排层不得直连 a2a"
+show 断言三 'crate::a2a' "${duplex_sources[@]}" react_agent agent_base controller_agent agents.rs
 
 echo "== 断言四 session/基建层不得读进程级端口（规则三/四）"
 show 断言四 'crate::global_(tool|resource)_registry|crate::multi_agent_bridge' \
@@ -136,34 +138,21 @@ show 断言十五 \
 XRE='BaseAbilityManager|AgentCard' \
   show 断言十五-白名单 'crate::agent_base' controller
 
-echo "== 断言十六 react_agent 不得命名 duplexagent（2026-10-10 E 批；"
-echo "   机器门禁 tests/arch_multi_agent_layers.rs::react_agent_must_not_name_duplexagent）"
-echo "   ——第4层带内【反向】边，此前无任何断言把守（断言九只守 multi_agent、"
-echo "   断言三只守 duplexagent→a2a）。E 批消除 4 处生产命中（3 处彻底消除、"
-echo "   1 处随 duplex feature 门控）；唯一例外为文件级除名 agent_base/rail/agent_ref.rs（C04c 拆分后收窄，原 rail/mod.rs）"
-echo "   （其中的 AgentRef::as_duplex_host_agent 随 #[cfg(feature=\"duplex\")] 门控，"
-echo "   本粗口径 grep 不剥 feature cfg；精确边界由配套 Rust 架构门禁检查。"
-XRE='agent_base/rail/agent_ref.rs' \
-  show 断言十六 'crate::duplexagent' react_agent agent_base controller_agent
+echo "== 断言十六 react_agent、agent_base 和 controller_agent 不得引用 duplexagent"
+echo "   对应 tests/arch_multi_agent_layers.rs::react_agent_must_not_name_duplexagent"
+show 断言十六 'crate::duplexagent' react_agent agent_base controller_agent
 
-echo "== 断言十七 react_agent 不得命名 remote_agent_access（2026-10-11；"
-echo "   机器门禁 tests/arch_multi_agent_layers.rs::react_agent_must_not_name_remote_agent_access）"
-echo "   ——架构文档“按模块允许的依赖”将该栈消费方限定为两个：duplexagent（两半都取）与"
-echo "   runner/server_adapter（只取 dmq 半边）。原写的 {duplexagent, react_agent} 里"
-echo "   react_agent 是把【允许方向】写成了【现存边】，runner 则被漏记，两处一并更正。"
-echo "   react_agent 对 a2a 面因此零接触（断言三禁其直连、本断言断掉经旁路）；"
-echo "   日后如需接入，先按架构文档“修改流程”更新规则和门禁。期望零命中（无例外文件）。"
+echo "== 断言十七 react_agent 与 controller_agent 不得引用 remote_agent_access"
+echo "   这里同时列出 agent_base 命中。ability.rs 的远端派发分支按架构文档和 Rust 门禁单独核对。"
 show 断言十七 'crate::remote_agent_access' react_agent agent_base controller_agent agents.rs
 
-echo "== 断言十八 duplexagent 不得命名 react_agent / controller_agent（2026-11-01 C07；"
-echo "   机器门禁 tests/arch_agent_base_layers.rs::duplexagent_must_not_name_agent_impl_modules）"
-echo "   ——本方案的核心验收线：注册表三拆后 duplex 半边只认 DuplexReActAgent，"
-echo "   不再牵动另两个 agent 实现模块。期望零命中（无例外文件）。"
-show 断言十八 'crate::(react_agent|controller_agent)' duplexagent
+echo "== 断言十八 双工会话不得依赖其他 Agent 实现、Runner 或远程传输栈"
+echo "   断言三另查 a2a。生产代码口径见 tests/arch_agent_base_layers.rs。"
+show 断言十八 'crate::(react_agent|controller_agent|multi_agent|runner|remote_agent_access)' "${duplex_sources[@]}"
 
-echo "完成。PROD>0 的断言即违例；TEST 命中核对架构文档“测试代码记录项”是否在案；"
+echo "完成。除明确允许的例外，PROD 命中即违例。TEST 命中核对“测试代码记录项”。"
 echo "允许依赖边见架构文档“明确允许的例外”：session→store、session→models、store→models、"
 echo "models→tools::tool_info::{ToolInfo,McpToolInfo}、controller↔agent_base（两型："
 echo "AgentCard / BaseAbilityManager；controller 对其余第 4 层模块照旧禁名）、"
-echo "duplexagent 三文件的 a2a client 面、workflow/components→react_agent（仅 components/）。"
+echo "agent_base/ability.rs 的远端派发、workflow/components→react_agent（仅 components/）。"
 echo "react_agent→duplexagent 的反向带内边已于 2026-10-10（E 批）消除，见断言十六。"

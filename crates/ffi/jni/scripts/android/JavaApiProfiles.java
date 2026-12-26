@@ -353,6 +353,9 @@ class JavaApiProfiles {
         probe(probes, jar, "MultiAgent", "Object x = com.openjiuwen.jni.JniMultiAgent.class;", deviceOrL2);
         probe(probes, jar, "AgentTeam", "Object x = com.openjiuwen.jni.JniAgentTeamRuntime.class;", deviceOrL2);
         probe(probes, jar, "DuplexTurns", "Object x = com.openjiuwen.jni.JniDuplexTurnRuntime.class;", deviceOrL2);
+        probe(probes, jar, "DuplexVoice", "Object x = com.openjiuwen.core.duplexagent.DuplexVoiceRuntime.class;", deviceOrL2);
+        probe(probes, jar, "DuplexSession", "Object x = com.openjiuwen.jni.JniSession.class;", l2);
+        probe(probes, jar, "RetiredDuplexTask", "Object x = com.openjiuwen.jni.JniDuplexTaskExecutor.class;", false);
         probe(probes, jar, "WorkflowSession", "new com.openjiuwen.core.session.AgentSessionApi().createWorkflowSession();", l2);
         probe(probes, jar, "WorkflowBridge", "com.openjiuwen.jni.JniRunner.nativeGenerateWorkflowKey(\"a\", \"b\");", l2);
         probe(probes, jar, "ServerCard", "com.openjiuwen.jni.JniA2aClient.buildJsonRpcCard(null);", l2);

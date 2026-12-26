@@ -60,7 +60,7 @@ for configuration, Java API boundaries and migration. Core presets remain unchan
 | workflow | `workflow` | — | Workflows and their graph execution engine | — | — | Yes | Yes |
 | react_agent | `react_agent` | — | ReAct Agent | Yes | Yes | Yes | Yes |
 | controller_agent | `controller_agent` | — | Controller Agent | — | — | Yes | Yes |
-| duplex_agent | `duplex_core` | — | Local Duplex core without MCP / A2A (DuplexReActAgent, controller, duplex turns, in-process P2P) | — | — | Yes | Yes |
+| duplex_agent | `duplex_core` | — | Local Duplex sessions, text turns and voice runtime without MCP or A2A | — | — | Yes | Yes |
 | duplex_agent | `duplex_local` | — | Local Duplex surface = `duplex_core` + MCP (no A2A) | — | — | Yes | Yes |
 | duplex_agent | `duplex_agent` | — | Full Duplex Agent (local surface + remote A2A) | — | — | Yes | Yes |
 | runner | `runner` | — | Runner MQ / server adapter extensions | Yes | Yes | Yes | Yes |
@@ -116,8 +116,8 @@ Beyond the four aggregates, the following dependencies affect combined capabilit
 | `react_agent` | `operator`, `global_resource_registry` | Includes execution and resource management foundations without enabling the Controller runtime |
 | `controller_agent` | `controller` | Includes the shared Controller |
 | `workflow` | `react_agent`, `dep:pest`, `dep:pest_derive`, `dep:regex`, `net-http` | Includes ReAct component dependencies; regex for condition and llm component parsing; reqwest for the http tool component; graph execution is compiled with Workflow |
-| `duplex_core` | `react_agent`, `controller`, `dep:regex` | Local Duplex core: controller, turns, P2P; no MCP / A2A; regex for XML alignment / closing / progress parsing |
-| `duplex_local` | `duplex_core`, `tools-mcp` | Local Duplex surface: adds MCP tasks, no A2A |
+| `duplex_core` | `react_agent`, `controller`, `dep:regex` | Duplex session engine, text and voice turns without MCP or A2A |
+| `duplex_local` | `duplex_core`, `tools-mcp` | Adds MCP session adapters without A2A |
 | `duplex_agent` | `duplex_local`, `a2a_remote` | Adds A2A remote access and the SDK client |
 | `multi_agent` | `react_agent`, `multi_agent_bridge`, `global_resource_registry` | Includes ReAct and team bridging |
 | `a2a_server` | `duplex_agent`, `controller_agent`, `store-redis`, `dep:a2a-server-lf`, `dep:axum`, `dep:a2a-pb` | Includes Duplex, the client, and Redis |

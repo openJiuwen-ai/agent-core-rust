@@ -36,7 +36,7 @@ Rust 和 Java/JNI 文档描述同一个 Rust Core，但面向不同调用边界�
 | Tools / MCP | 本地函数 Tool、MCP 客户端、Provider 和资源访问 | [Rust](core/tools.README.md) / [Java/JNI 2.6](<OpenJiuwen Rust API (JNI) 文档.md#26-tool-与-mcp>) |
 | AgentRail | Agent、模型和 Tool 生命周期回调 | [Rust](core/agents/rail.README.md) / [Java/JNI 2.7](<OpenJiuwen Rust API (JNI) 文档.md#27-agentrail日志与异常>) |
 | Memory | Rust 后端注入、Java/JNI 记忆管理、消息历史和 scope 配置 | [Rust](core/memory.README.md) / [Java/JNI](jni/memory.README.md) |
-| Duplex Agent | 本地会话、语音轮次、Matcher、工具调用和远程委托 | [Rust](core/duplexagent.README.md) / [Java/JNI 第 3 章](<OpenJiuwen Rust API (JNI) 文档.md#3-duplex-agent-扩展模块-api>) / [Java/JNI 示例](<OpenJiuwen Rust API (JNI) 文档.md#47-duplex-agent-使用说明>) · [AgentCommonSDK 会话](jni/duplexagent/session_engine.md) |
+| Duplex Agent | 本地文本和语音轮次、会话引擎、工具调用与协议适配 | [Rust](core/duplexagent.README.md) / [Java/JNI 第 3 章](<OpenJiuwen Rust API (JNI) 文档.md#3-duplex-agent-扩展模块-api>) / [Java/JNI 示例](<OpenJiuwen Rust API (JNI) 文档.md#47-duplex-agent-使用说明>) · [AgentCommonSDK 会话](jni/duplexagent/session_engine.md) |
 | A2A | 远程 Agent 客户端、服务端和流式协议数据 | [Rust](core/a2a.README.md) / [Java/JNI 扩展接口](<OpenJiuwen Rust API (JNI) 文档.md#112-扩展模块>) |
 | Common / Logging / Error | 日志初始化、`BaseError` 和 `StatusCode` | [Rust](core/common.README.md) / [Java/JNI 2.7.2](<OpenJiuwen Rust API (JNI) 文档.md#272-loggersbaseerror-与-errorhelper>) |
 

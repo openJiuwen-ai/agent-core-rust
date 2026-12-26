@@ -51,7 +51,7 @@ JNI 的 `l0`、`l1`、`l2`、`full` 分别直接转发 Core 的同名预设，�
 | workflow | `workflow` | — | 工作流及其图执行引擎 | — | — | — | Yes |
 | react_agent | `react_agent` | — | ReAct Agent | Yes | Yes | Yes | Yes |
 | controller_agent | `controller_agent` | — | Controller Agent | — | — | — | Yes |
-| duplex_agent | `duplex_core` | — | Duplex 本地核心（无 MCP / A2A：DuplexReActAgent、controller、duplex turns、进程内 P2P） | — | Yes | — | Yes |
+| duplex_agent | `duplex_core` | — | 本地双工会话、文本轮次和语音运行时，不含 MCP / A2A | — | Yes | — | Yes |
 | duplex_agent | `duplex_local` | — | Duplex 本地执行面（无 A2A） | — | — | — | Yes |
 | duplex_agent | `duplex_agent` | — | Duplex Agent 全量（本地 + 远程 A2A） | — | — | — | Yes |
 | runner | `runner` | — | Runner 的 MQ / 服务适配扩展 | Yes | Yes | Yes | Yes |
@@ -85,7 +85,7 @@ cockipt_device = [
 ]
 ```
 
-`duplex_core` 只包含 Duplex 本地核心（controller / turns / 本地 delegation / 进程内 P2P），不含 MCP；`duplex_local = duplex_core + tools-mcp`；`duplex_agent = duplex_local + a2a_remote`。因此 `cockipt_device` 的 `.so` 不链 `rmcp` / `reqwest-sdk`，也不注册 MCP 或 A2A 桥接方法。
+`duplex_core` 包含本地模型、工具、文本轮次和语音运行时。`duplex_local` 增加 `tools-mcp`，`duplex_agent` 再增加 `a2a_remote`。因此 `cockipt_device` 的 `.so` 不链 `rmcp` / `reqwest-sdk`，也不注册 MCP 或 A2A 桥接方法。
 
 SQLite 变量、消息、配置和不依赖向量的管理操作仍可用。设备档 Java Builder 没有网络 `embedding(...)`；可用 `JniEmbeddingProvider.register` + `Builder.hostEmbedding(providerId)` 注入宿主回调。模型调用仍可能需要网络。
 

@@ -2,17 +2,14 @@
 //!
 //! 原 `runner/drunner` 客户端侧（定名史：drunner → remote → remote_agent_access，
 //! 见方案 §13）：把远端 agent 包装成本地可编程对象（A2A 协议路径 + MQ 总线路径）。
-//! 依赖单向：向下消费 `extension/a2a`（协议层）与 `common`；被 `duplexagent`
-//! （远程委托工具）、`runner/server_adapter`（把本地 agent 挂上总线）与
-//! FFI（jni）消费，**不回头**。Java origin：`com.openjiuwen.core.runner.drunner.*`
+//! 依赖 a2a 协议与 common，供 runner/server_adapter 和语言绑定使用。
 //!（文件头注释保留各类的 Java 出身说明）。
 
 // —— 2026-10-14（P7b）：本模块**按面拆门控**（§8-12 定案）。
 //    `remoteclient` 是一包两面的 Java 镜像（`com.openjiuwen.core.runner.drunner.remoteclient`）：
 //      · **A2A 半边**（`mod.rs` 的 `A2aRemoteClient` 一族 + `a2a_capable_remote_agent` /
 //        `streaming_remote_agent` / `remote_agent_registry` 三文件）——SDK 落点，
-//        随 **`a2a_remote`**（独立刀：消费方为 `duplex_agent`（闭包透传）
-//        与 `react_agent` 组合场景）；
+//        随 a2a_remote 启用。
 //      · **MQ 半边**（`mq_remote_client.rs`）——零 `crate::a2a`、只用 `dmq`，随 **`runner`**；
 //      · 两者之间的**共享抽象**（`ProtocolEnum` / `RemoteClientConfig` / `RemoteClient` /
 //        `RemoteClientProvider` / `RemoteClientFactory` / `RemoteStreamFrame` /
@@ -30,24 +27,20 @@ pub mod remoteclient;
 #[cfg(feature = "runner")]
 pub(crate) mod dmq;
 
-// 平铺门面：duplexagent / jni 消费的 13 项（jni 9 项 + core 内消费的 4 个抽象）
+// 按协议区分共享客户端抽象和 A2A 类型。
 // —— P7b 起按面拆成两条 `pub use`：共享抽象随 `any(runner, a2a_remote)`、
 // A2A 半边随 `a2a_remote`（对外路径不变，仅可见性随刀）。
+#[cfg(feature = "a2a_remote")]
+pub use remoteclient::{
+    get_remote_agent, register_remote_agent, unregister_remote_agent, A2aCapableRemoteAgent,
+    A2aRemoteClient, A2aTransportProvider, ResolvedTransport, StreamingRemoteAgent,
+};
 #[cfg(any(feature = "runner", feature = "a2a_remote"))]
 pub use remoteclient::{
     RemoteClient, RemoteClientConfig, RemoteClientFactory, RemoteClientProvider, RemoteStreamFrame,
 };
-#[cfg(feature = "a2a_remote")]
-pub use remoteclient::{
-    get_remote_agent, register_remote_agent, set_final_output_flush_hook, unregister_remote_agent,
-    A2aCapableRemoteAgent,
-    A2aRemoteClient,
-    A2aTransportProvider, ResolvedTransport, StreamingRemoteAgent,
-};
 
-// 远端 A2A 接入增量：attach/detach 入口（供 capi 薄封装调用）与 Card 适配、
-// ability 生命周期 hook（expose/remove 入口在 duplexagent 侧——单向依赖
-// 规则禁止本模块回指 duplexagent）。A2A 半边，随 `a2a_remote`。
+// A2A 设备发现、能力生命周期与卡片适配。宿主可监听远端的更新和移除。
 #[cfg(feature = "a2a_remote")]
 pub use remoteclient::{
     attach_remote_a2a_agent, attached_agent_id_by_device, attached_remote_agent_ids,

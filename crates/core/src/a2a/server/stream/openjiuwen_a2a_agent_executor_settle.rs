@@ -10,22 +10,18 @@ use std::collections::HashMap;
 
 use serde_json::Value;
 
-use crate::controller::schema::controller_output::{
-    ControllerOutputChunk, ControllerOutputPayload,
-};
-use crate::controller::schema::data_frame::DataFrame;
-use crate::duplexagent::schema::gated_tool_call_keys::GatedToolCallKeys;
-use crate::duplexagent::schema::in_flight_delegation_keys::InFlightDelegationKeys;
-use crate::duplexagent::stream::agent_stream_event::AgentStreamEvent;
 use crate::a2a::server::{
     Artifact, Message, Part, Role, StreamResponse, TaskArtifactUpdateEvent, TaskState,
     TaskStatusUpdateEvent,
 };
+use crate::common::gated_tool_call_keys::GatedToolCallKeys;
+use crate::controller::schema::controller_output::{
+    ControllerOutputChunk, ControllerOutputPayload,
+};
+use crate::controller::schema::data_frame::DataFrame;
 // Re-import functions kept in stream_mapper (cross-dependency: settle calls
 // mapper's artifact_update_with_meta / task_state).
-use crate::a2a::stream_mapper::{
-    artifact_update_with_meta, chunk_metadata_from_value, task_state,
-};
+use crate::a2a::stream_mapper::{artifact_update_with_meta, chunk_metadata_from_value, task_state};
 
 // Lifecycle codes live in common (Java `A2aArtifactStatus`); re-export so
 // existing `stream_settle::A2A_ARTIFACT_STATUS_*` call sites keep working.
@@ -42,20 +38,6 @@ pub(crate) const SUPERSEDED_HANDOFF_FALLBACK_OUTPUT: &str = "委派已取消（�
 /// Java `OpenJiuwenA2aAgentExecutor.processStreaming` prompt fallback when the
 /// force-finish chunk carries no `output`/`response` text.
 pub(crate) const INPUT_REQUIRED_FALLBACK_PROMPT: &str = "请补充所需信息后继续";
-
-/// Java `withDeferredA2aTaskId` — stamp A2A task id onto duplex inputs.
-pub(crate) fn with_deferred_a2a_task_id(mut inputs: Value, a2a_task_id: &str) -> Value {
-    if a2a_task_id.trim().is_empty() {
-        return inputs;
-    }
-    if let Value::Object(ref mut map) = inputs {
-        map.insert(
-            InFlightDelegationKeys::METADATA_EVENT_DEFERRED_A2A_TASK_ID.to_string(),
-            Value::String(a2a_task_id.to_string()),
-        );
-    }
-    inputs
-}
 
 pub(crate) fn is_terminal_task_response(resp: &StreamResponse) -> bool {
     matches!(

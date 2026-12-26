@@ -15,17 +15,14 @@
 //! | 号段 | 域 | 状态 |
 //! |---|---|---|
 //! | `120100` | agent 句柄不存在 | 冻结（jni 既有，26+ 处） |
-//! | `120101`–`120102` | duplexagent 专用 | 冻结（jni 既有；napi 自 **B03** 起在用） |
 //! | `120103` | agent 入参（skill path 非法） | B10 新增（napi 独有） |
 //! | `120200` | —— A 类占用（`AgentToolNotFound`）⇒ **B 类禁占** | 禁占 |
 //! | `120300`–`120303` | context 引擎（引擎/上下文/序列化/JSON） | 冻结（jni + napi 一致） |
 //! | `120400`–`120499` | a2a（client + server） | 已用 `120400` / `120401` / `120403` / `120404` |
-//! | `120500`–`120599` | duplexAgent | 已用 `120500` / `120501`（B03）/ `120502`（B04） |
 //! | `120600`–`120699` | multiAgent | 已用 `120600`–`120603`（B07） |
 //! | `120700`–`120799` | workflow | 已用 `120700` / `120701` / `120702`（B05）；`120703` 预留（busy） |
 //! | `120800`–`120899` | memory | 已用 `120800` / `120801`（B08） |
 //! | `120900`–`120999` | checkpoint / kv（store） | 已用 `120900` / `120901` / `120902` / `120903`（B06） |
-//! | `121000`–`121099` | session | 已用 `121000` / `121001`（B09） |
 //! | `121100`–`121199` | model / mcp / tool | 已用 `121100`（`ERR_MCP_HANDLE`）/ `121101`（`ERR_TOOL_PAYLOAD`，B09） |
 //! | `121200`–`121299` | plugin / remoteAgentAccess | 已用 `121200` / `121201`（plugin，B11）/ `121202`（`ERR_REMOTE_AGENT_HANDLE`，B11） |
 //! | `121300`–`121399` | common / runner | 已用 `121300`（`ERR_RUNNER_RESOURCE`，B09） |
@@ -46,23 +43,6 @@
 /// bindings stay in lockstep (spec §7.3).
 #[cfg_attr(not(target_env = "ohos"), allow(dead_code))]
 pub const ERR_AGENT_NOT_FOUND: i32 = 120100;
-
-/// B-class: a duplex-agent call was missing its `sessionId` (or was passed a
-/// blank one).
-///
-/// **Value frozen at `120101`** — the jni condition is identical
-/// (`crates/ffi/jni/src/duplex_react_agent.rs`, "sessionId is required"),
-/// so the number is shared rather than re-minted (spec §7.3).
-#[cfg_attr(not(target_env = "ohos"), allow(dead_code))]
-pub const ERR_DUPLEX_SESSION_ID: i32 = 120101;
-
-/// B-class: a duplex-agent call had a missing / invalid payload — a required
-/// argument was absent, or a JSON argument could not be used.
-///
-/// **Value frozen at `120102`** — matches jni
-/// (`crates/ffi/jni/src/duplex_react_agent.rs`, invalid/missing payload).
-#[cfg_attr(not(target_env = "ohos"), allow(dead_code))]
-pub const ERR_DUPLEX_PAYLOAD: i32 = 120102;
 
 /// B-class: an `agent` argument was missing or unusable — the `skillPathJson`
 /// passed to `agentRegisterSkill` was not a non-empty JSON string or an array
@@ -118,28 +98,6 @@ pub const ERR_A2A_SERVER_START: i32 = 120403;
 #[allow(dead_code)]
 #[cfg_attr(not(target_env = "ohos"), allow(dead_code))]
 pub const ERR_A2A_TASK_STORE: i32 = 120404;
-
-/// B-class: constructing a duplex agent failed — a bad card / runtime config /
-/// context-engine config, or the async `DuplexReActAgent::new` returned a core
-/// error and there was no agent id to hand back (`duplexAgentCreate`).
-/// napi-originated (jni logs the same condition but keeps no code for it).
-#[cfg_attr(not(target_env = "ohos"), allow(dead_code))]
-pub const ERR_DUPLEX_CREATE: i32 = 120500;
-
-/// B-class: a duplex-agent stream could not be set up or ended abnormally — a
-/// missing `onChunk` callback, a failed threadsafe-function creation, or an
-/// error surfaced mid-drain (which also rides the terminal `stream_end` frame).
-/// napi-originated (`duplexAgentStream`, `duplexAgentSetLivePushHandler`).
-#[cfg_attr(not(target_env = "ohos"), allow(dead_code))]
-pub const ERR_DUPLEX_STREAM: i32 = 120501;
-
-/// B-class: installing a process-level duplex-agent **host handler** failed —
-/// the threadsafe function wrapping the ArkTS callback could not be created
-/// (`duplexAgentSetRemoteA2aCancelHandler` / `duplexAgentSetReplyIdBindHandler`
-/// / `duplexAgentSetStreamTaskBindHandler`). napi-originated (B04); jni installs
-/// the same three handlers as Java statics and has no boundary code for this.
-#[cfg_attr(not(target_env = "ohos"), allow(dead_code))]
-pub const ERR_DUPLEX_HANDLER: i32 = 120502;
 
 /// B-class: a workflow handle has no live entry in the napi-local registry
 /// (`workflowGetCard` / `workflowDestroy` / the builder faces / the two async
@@ -240,25 +198,6 @@ pub const ERR_MEMORY_PAYLOAD: i32 = 120801;
 #[cfg_attr(not(target_env = "ohos"), allow(dead_code))]
 pub const ERR_MCP_HANDLE: i32 = 121100;
 
-/// B-class: a `session` call named a `sessionId` that no live duplex session
-/// answers to — the id is unknown, or its agent has already released the
-/// session (`sessionWriteStream` / `sessionGetEnv` / `sessionGetState` /
-/// `sessionUpdateState`). napi-originated (B09); jni logs the same condition
-/// ("no live duplex session for sessionId=…") and keeps no code for it.
-#[cfg_attr(not(target_env = "ohos"), allow(dead_code))]
-pub const ERR_SESSION_HANDLE: i32 = 121000;
-
-/// B-class: a `session` argument was missing or unusable — an empty
-/// `sessionId` / `key`, a `dataJson` that is not an `OutputSchema` object, or a
-/// `stateJson` that is not a non-empty object (`sessionWriteStream` /
-/// `sessionGetEnv` / `sessionGetState` / `sessionUpdateState`).
-///
-/// `sessionMarkSuperseded` has **no** payload error on purpose: it synthesizes
-/// an id-carrying `AgentSessionApi` itself, so it is a total function that
-/// returns `void` (mirrors jni `native_mark_superseded`). napi-originated (B09).
-#[cfg_attr(not(target_env = "ohos"), allow(dead_code))]
-pub const ERR_SESSION_PAYLOAD: i32 = 121001;
-
 /// B-class: a `tool` argument was missing or unusable — a `cardJson` that does
 /// not map onto a `ToolCard`, or a `toolMapJson` that is not valid JSON
 /// (`toolParseCard` / `toolBuildOpenaiTool` / `toolGetTaskSupport`).
@@ -316,8 +255,6 @@ mod tests {
     fn boundary_codes_are_unique_and_in_their_segments() {
         let all = [
             ERR_AGENT_NOT_FOUND,
-            ERR_DUPLEX_SESSION_ID,
-            ERR_DUPLEX_PAYLOAD,
             ERR_AGENT_PAYLOAD,
             ERR_ENGINE_NOT_FOUND,
             ERR_CONTEXT_NOT_FOUND,
@@ -327,9 +264,6 @@ mod tests {
             ERR_A2A_ENV,
             ERR_A2A_SERVER_START,
             ERR_A2A_TASK_STORE,
-            ERR_DUPLEX_CREATE,
-            ERR_DUPLEX_STREAM,
-            ERR_DUPLEX_HANDLER,
             ERR_WORKFLOW_NOT_FOUND,
             ERR_WORKFLOW_PAYLOAD,
             ERR_WORKFLOW_HANDLER,
@@ -344,8 +278,6 @@ mod tests {
             ERR_MEMORY_HANDLE,
             ERR_MEMORY_PAYLOAD,
             ERR_MCP_HANDLE,
-            ERR_SESSION_HANDLE,
-            ERR_SESSION_PAYLOAD,
             ERR_TOOL_PAYLOAD,
             ERR_RUNNER_RESOURCE,
             ERR_PLUGIN_HANDLE,
@@ -358,8 +290,6 @@ mod tests {
         assert_eq!(sorted.len(), all.len(), "B-class codes must be unique");
 
         assert_eq!(ERR_AGENT_NOT_FOUND, 120100);
-        assert_eq!(ERR_DUPLEX_SESSION_ID, 120101);
-        assert_eq!(ERR_DUPLEX_PAYLOAD, 120102);
         assert_eq!(ERR_AGENT_PAYLOAD, 120103);
         assert!((120300..120400).contains(&ERR_ENGINE_NOT_FOUND));
         assert!((120300..120400).contains(&ERR_CONTEXT_NOT_FOUND));
@@ -369,9 +299,6 @@ mod tests {
         assert!((120400..120500).contains(&ERR_A2A_ENV));
         assert!((120400..120500).contains(&ERR_A2A_SERVER_START));
         assert!((120400..120500).contains(&ERR_A2A_TASK_STORE));
-        assert!((120500..120600).contains(&ERR_DUPLEX_CREATE));
-        assert!((120500..120600).contains(&ERR_DUPLEX_STREAM));
-        assert!((120500..120600).contains(&ERR_DUPLEX_HANDLER));
         assert!((120700..120800).contains(&ERR_WORKFLOW_NOT_FOUND));
         assert!((120700..120800).contains(&ERR_WORKFLOW_PAYLOAD));
         assert!((120700..120800).contains(&ERR_WORKFLOW_HANDLER));
@@ -386,8 +313,6 @@ mod tests {
         assert!((120800..120900).contains(&ERR_MEMORY_HANDLE));
         assert!((120800..120900).contains(&ERR_MEMORY_PAYLOAD));
         assert!((121100..121200).contains(&ERR_MCP_HANDLE));
-        assert!((121000..121100).contains(&ERR_SESSION_HANDLE));
-        assert!((121000..121100).contains(&ERR_SESSION_PAYLOAD));
         assert!((121100..121200).contains(&ERR_TOOL_PAYLOAD));
         assert!((121300..121400).contains(&ERR_RUNNER_RESOURCE));
         assert!((121200..121300).contains(&ERR_PLUGIN_HANDLE));
@@ -401,8 +326,6 @@ mod tests {
     fn b_class_avoids_the_a_class_reserved_slot() {
         let codes = [
             ERR_AGENT_NOT_FOUND,
-            ERR_DUPLEX_SESSION_ID,
-            ERR_DUPLEX_PAYLOAD,
             ERR_AGENT_PAYLOAD,
             ERR_ENGINE_NOT_FOUND,
             ERR_CONTEXT_NOT_FOUND,
@@ -412,9 +335,6 @@ mod tests {
             ERR_A2A_ENV,
             ERR_A2A_SERVER_START,
             ERR_A2A_TASK_STORE,
-            ERR_DUPLEX_CREATE,
-            ERR_DUPLEX_STREAM,
-            ERR_DUPLEX_HANDLER,
             ERR_WORKFLOW_NOT_FOUND,
             ERR_WORKFLOW_PAYLOAD,
             ERR_WORKFLOW_HANDLER,
@@ -429,8 +349,6 @@ mod tests {
             ERR_MEMORY_HANDLE,
             ERR_MEMORY_PAYLOAD,
             ERR_MCP_HANDLE,
-            ERR_SESSION_HANDLE,
-            ERR_SESSION_PAYLOAD,
             ERR_TOOL_PAYLOAD,
             ERR_RUNNER_RESOURCE,
             ERR_PLUGIN_HANDLE,

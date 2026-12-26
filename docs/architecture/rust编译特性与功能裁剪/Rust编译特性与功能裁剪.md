@@ -58,7 +58,7 @@ Redis 与 HTTP embedding/reranker 后端均不启用；设备档可用宿主 Emb
 | workflow | `workflow` | — | 工作流及其图执行引擎 | — | — | Yes | Yes |
 | react_agent | `react_agent` | — | ReAct Agent | Yes | Yes | Yes | Yes |
 | controller_agent | `controller_agent` | — | Controller Agent | — | — | Yes | Yes |
-| duplex_agent | `duplex_core` | — | Duplex 本地核心（无 MCP / A2A：DuplexReActAgent、controller、duplex turns、进程内 P2P） | — | — | Yes | Yes |
+| duplex_agent | `duplex_core` | — | 本地双工会话、文本轮次和语音运行时，不含 MCP / A2A | — | — | Yes | Yes |
 | duplex_agent | `duplex_local` | — | Duplex 本地执行面 = `duplex_core` + MCP（无 A2A） | — | — | Yes | Yes |
 | duplex_agent | `duplex_agent` | — | Duplex Agent 全量（本地执行面 + 远程 A2A） | — | — | Yes | Yes |
 | runner | `runner` | — | Runner 的 MQ / 服务适配扩展 | Yes | Yes | Yes | Yes |
@@ -114,8 +114,8 @@ Cargo feature 按并集合并：开启 `l0` 不会关闭已经启用的 `full`�
 | `react_agent` | `operator`、`global_resource_registry` | 带入执行和资源管理基础能力；不启用 Controller 运行时 |
 | `controller_agent` | `controller` | 带入共享 Controller |
 | `workflow` | `react_agent`、`dep:pest`、`dep:pest_derive`、`dep:regex`、`net-http` | 包含 ReAct 组件依赖；条件表达式与 llm 组件解析用 regex；http 工具组件走 reqwest；图引擎随 Workflow 编译 |
-| `duplex_core` | `react_agent`、`controller`、`dep:regex` | Duplex 本地核心：controller、turns、P2P，不含 MCP / A2A；XML 对齐/闭合/进度解析用 regex |
-| `duplex_local` | `duplex_core`、`tools-mcp` | Duplex 本地执行面：在本地核心上增加 MCP task，不含 A2A |
+| `duplex_core` | `react_agent`、`controller`、`dep:regex` | 双工会话引擎、文本与语音轮次，不含 MCP 或 A2A |
+| `duplex_local` | `duplex_core`、`tools-mcp` | 在本地会话上增加 MCP 协议适配，不含 A2A |
 | `duplex_agent` | `duplex_local`、`a2a_remote` | 在本地执行面上增加 A2A 远程接入和 SDK 客户端 |
 | `multi_agent` | `react_agent`、`multi_agent_bridge`、`global_resource_registry` | 自动包含 ReAct 及团队桥接能力 |
 | `a2a_server` | `duplex_agent`、`controller_agent`、`store-redis`、`dep:a2a-server-lf`、`dep:axum`、`dep:a2a-pb` | 服务端会连带 Duplex、客户端和 Redis |

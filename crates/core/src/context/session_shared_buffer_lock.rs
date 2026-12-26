@@ -11,9 +11,6 @@
 //! granularity vs one-big-engine-lock is a possible perf optimization, not a
 //! correctness gap (report: SessionSharedBufferLock card, aligned/done).
 //!
-//! NOTE: this is NOT `duplexagent/ua/session_shared_context_buffer.rs` (that is
-//! barge-time cross-clone message visibility in `UaCommitHelper`); do not
-//! confuse the two.
 
 /// The shared-buffer sentinel context id (Java `SHARED_CONTEXT_ID`).
 pub const SHARED_CONTEXT_ID: &str = "default_context_id";

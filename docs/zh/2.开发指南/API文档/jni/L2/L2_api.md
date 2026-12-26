@@ -66,12 +66,8 @@ core_profile=l2
 | react_agent | `AgentRail` | `onModelCall` / `onToolCall` | 模型/工具调用拦截扩展点 |
 | controller_agent | `ControllerAgent` | `invoke` | 任务调度型 Agent |
 | controller_agent | `TaskExecutor` | `execute(...)` | 任务执行器基类（扩展点） |
-| duplex_agent | `DuplexReActAgent` | `invoke` / `stream` | 本地 Duplex 执行面；完整远程 A2A 仅 L2 |
-| duplex_agent | `DuplexAgentStream` | `subscribe` / `iterator` | 订阅双工流事件 |
-| duplex_agent | `DuplexDelegationSession` | `delegate` / `settle` | 本地/远程委派会话 |
-| duplex_agent | `AbstractTaskMatcher` | `match(...)` | Matcher 快路径扩展点 |
-| duplex_agent | `DuplexAsyncDelegationHandoff` | `handoff` / `settle` | 远程委派 settle（需 L2 远程面） |
-| duplex_agent | `DuplexAgentTurnRuntime` | `attach` / `startTurn` / `cancelTurn` / `status` / `listTurns` / `sweep` | 单 Agent duplex turn 运行时：接管旧 turn、合并迟到工具结果 |
+| duplex_agent | `DuplexReActAgent` | `configure` / `invoke` / `stream` / `releaseSession` / `close` | 端侧本地模型调用和会话释放 |
+| duplex_agent | `DuplexAgentTurnRuntime` | `attach` / `setListener` / `startTurn` / `cancelTurn` / `close` | 文本轮次、接管与迟到结果合并 |
 | duplex_agent | `DuplexVoiceRuntime` | `attach` / `setListener` / `start` / `pushAudio` / `onAsrSpeechStarted` / `onAsrFinal` / `onVoiceState` / `state` / `stop` / `close` | 宿主送入 PCM16 和 ASR 结果，按运行时接收工具、回答、拒识和播报事件 |
 | duplex_agent | [SessionEngine](../duplexagent/session_engine.md) / `SessionApi.Agent` / `SessionApi.Session` | `start` / `context` / `openSession` / `submit` / `cancel` / `release` / `stop` | 会话启动、上下文、回执与释放 |
 | duplex_agent | `McpCallAdapter` / `McpCatalog` / `A2aCallAdapter` / `A2aIngressAdapter` / `A2aRpcHandler` / `RpcTransport` | `execute` / `probe` / `list` / `submit` / `parse` / `exchange` | MCP 工具目录、远程委派和传输 |
@@ -110,13 +106,11 @@ core_profile=l2
 | controller_agent | `Task` / `TaskStatus` | 任务数据与状态枚举 |
 | controller_agent | `DataFrame` / `ControllerOutput*` | 控制器流式输出结构 |
 | controller_agent | `Event` / `EventType` | 控制器事件结构 |
-| duplex_agent | `DuplexControllerConfig` / `ReactRuntimeConfig` | 双工控制器与 ReAct 运行时配置 |
+| duplex_agent | `DuplexControllerConfig` / `ReactRuntimeConfig` | 只读的会话原子性与模型运行配置 |
 | duplex_agent | `DuplexVoiceRuntime.Config` / `DuplexVoiceRuntime.Listener` | 音频模型配置和异步 JSON 事件回调 |
 | duplex_agent | `SessionApi` / `Bindings` / `RequestReceipt` / `Handle` | 会话端口和不可变数据 |
 | duplex_agent | `McpToolDescriptor` / `McpPayload` / `McpResult` / `RpcCallbacks` / `McpHttpWire` / `A2aRpcRequest` | 远程路由、工具参数、结果和回调 |
-| duplex_agent | `AgentStreamEvent` / `AgentStreamEventType` | 双工流式事件体与类型 |
-| duplex_agent | `MatchContext` / `MatchResult` | Matcher 输入与结果 |
-| duplex_agent | `PendingRemoteView` / completion payloads | 远程/后台委派视图与载荷 |
+| duplex_agent | `DuplexAgentTurnRuntime.TurnHandle` / `DuplexAgentTurnRuntime.Listener` | 轮次 ID、受理状态和 JSON 事件回调 |
 | a2a_client | A2A AgentCard / Skill specs | A2A 协议卡片与技能描述 |
 | a2a_server | `A2aTaskStore` contracts | 多实例 A2A 任务存储 |
 | workflow | `WorkflowCard` / `WorkflowChunk` | 工作流卡片与分片；设备档可保留 schema 但不含执行 API |

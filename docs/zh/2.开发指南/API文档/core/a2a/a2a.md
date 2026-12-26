@@ -40,7 +40,7 @@ fn inspect(config: A2aClientConfig, event: A2aEvent) {
 
 ## 服务端 API
 
-`a2a_server` 会同时启用 `duplex_agent`、`controller_agent`、Redis 存储及服务端传输依赖。普通 ReAct / Controller Agent 的注册函数从 [`agents::agent_registry`](../agents/agent_registry.md) 导入；Duplex 注册函数仍从 `duplexagent::agent_registry` 导入。
+`a2a_server` 同时启用 `duplex_agent`、`controller_agent`、Redis 存储和服务端传输依赖。服务端通过 [`agents::agent_registry`](../agents/agent_registry.md) 解析普通 Controller 和 ReAct 智能体。双工会话的入站委派使用 [`A2aIngressAdapter`](../duplexagent/duplexagent.md)。
 
 启用 `a2a_server` 后，可将 `A2aAgentHandler` 或 `RustA2aExecutor` 接入 `serve`。`A2aRequestContext` 提供 task id、session id、metadata 和 HTTP headers；`RedisA2aTaskStore` 需要 Redis 后端，用于跨进程恢复任务。服务端依赖 axum 和 A2A LF SDK，部署时应同时检查监听地址、TLS 终止层和任务存储的生命周期。
 

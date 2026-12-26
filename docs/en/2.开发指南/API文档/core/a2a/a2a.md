@@ -40,7 +40,7 @@ fn inspect(config: A2aClientConfig, event: A2aEvent) {
 
 ## Server API
 
-`a2a_server` also enables `duplex_agent`, `controller_agent`, Redis storage, and server transport dependencies. Import ordinary ReAct / Controller Agent registration functions from [`agents::agent_registry`](../agents/agent_registry.md); Duplex registration functions remain under `duplexagent::agent_registry`.
+`a2a_server` also enables `duplex_agent`, `controller_agent`, Redis storage and server transports. The server resolves Controller and ReAct agents through [`agents::agent_registry`](../agents/agent_registry.md). For incoming delegations to a Duplex session use [`A2aIngressAdapter`](../duplexagent/duplexagent.md).
 
 With `a2a_server`, connect an `A2aAgentHandler` or `RustA2aExecutor` to `serve`. `A2aRequestContext` provides task id, session id, metadata, and HTTP headers. `RedisA2aTaskStore` requires the Redis backend and supports cross-process task recovery. Deployments should coordinate the listener address, TLS termination, and task-store lifecycle.
 

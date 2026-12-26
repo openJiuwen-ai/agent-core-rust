@@ -71,16 +71,6 @@
       ],
       "version": "0.1.0"
     },
-    "openjiuwen_core::a2a::client::a2a_client_task_support::set_host_event_forward_hook": {
-      "fingerprint": "052ac91c8856953dcdbe8137e74f6b4724a271c9fc94d0c36653cbfff3f9b247",
-      "content": [
-        "a2a",
-        "openjiuwen_core::a2a::client::a2a_client_task_support::set_host_event_forward_hook",
-        "函数",
-        "设置host事件forwardhook。"
-      ],
-      "version": "0.1.0"
-    },
     "openjiuwen_core::a2a::client::a2a_client_task_support::DEFAULT_GET_TASK_POLL_INTERVAL": {
       "fingerprint": "9f8a9e26cb9c977efd393c242c76db5ce3870f195542a1ce164b98ba2d562043",
       "content": [
@@ -117,7 +107,7 @@
         "a2a",
         "openjiuwen_core::a2a::client::a2a_client_task_support::HOST_TOOL_CALL_ID_KEY",
         "常量",
-        "host工具callidkey常量。"
+        "兼容旧宿主传入的调用标识，向远程服务发送前必须剔除。"
       ],
       "version": "0.1.0"
     },
@@ -452,7 +442,7 @@
       "version": "0.1.0"
     },
     "openjiuwen_core::a2a::server::a2a_agent_handler::A2aAgentHandler": {
-      "fingerprint": "b77499bfab92a0639eaaad94d461b0143702ed33737888edb2ee5da801249d31",
+      "fingerprint": "785ad2f6d1e722f0b8c4e511a477804c412a2259a2e1ac08bec9276eb550c446",
       "content": [
         "a2a",
         "openjiuwen_core::a2a::server::a2a_agent_handler::A2aAgentHandler",
@@ -867,7 +857,7 @@
         "a2a",
         "openjiuwen_core::a2a::server::openjiuwen_a2a_agent_executor::RustA2aExecutor",
         "结构体",
-        "rusta2a执行器结构体。"
+        "A2A server executor backed by a Rust agent in the registry. 从 ControllerAgent 和 ReActAgent 注册表依次查找智能体。"
       ],
       "version": "0.1.0"
     },
@@ -922,12 +912,12 @@
       "version": "0.1.0"
     },
     "openjiuwen_core::a2a::server::runner_a2a_agent_handler::RunnerA2aAgentHandler": {
-      "fingerprint": "6c70c837b33a3b7a48b68ad9864fb0df90905d2b0250000131f51fa53c8b4ccb",
+      "fingerprint": "28fd8af8dd8cd8764114c2ca314263fa481c09fe72346affbc6b26fa796c6483",
       "content": [
         "a2a",
         "openjiuwen_core::a2a::server::runner_a2a_agent_handler::RunnerA2aAgentHandler",
         "结构体",
-        "运行器a2a智能体处理器结构体。"
+        "按智能体 ID 路由 A2A 请求。"
       ],
       "version": "0.1.0"
     },
@@ -1022,7 +1012,7 @@
       "version": "0.1.0"
     },
     "openjiuwen_core::a2a::server::A2aAgentHandler": {
-      "fingerprint": "b77499bfab92a0639eaaad94d461b0143702ed33737888edb2ee5da801249d31",
+      "fingerprint": "785ad2f6d1e722f0b8c4e511a477804c412a2259a2e1ac08bec9276eb550c446",
       "content": [
         "a2a",
         "openjiuwen_core::a2a::server::A2aAgentHandler",
@@ -1047,7 +1037,7 @@
         "a2a",
         "openjiuwen_core::a2a::server::RustA2aExecutor",
         "结构体",
-        "rusta2a执行器结构体。"
+        "A2A server executor backed by a Rust agent in the registry. 从 ControllerAgent 和 ReActAgent 注册表依次查找智能体。"
       ],
       "version": "0.1.0"
     },
@@ -1871,2273 +1861,1393 @@
       ],
       "version": "0.1.0"
     },
-    "openjiuwen_core::duplexagent::ability::duplex_mcp_tool_adapter::DuplexMcpToolAdapter": {
-      "fingerprint": "52ce0855ce437aa313a320c72cdbe4f5d5f4db2e953a2c4c132059451f529cf6",
+    "openjiuwen_core::duplexagent::protocol::RpcKind": {
+      "fingerprint": "a6d3d581057d78c4efde5f9c0968828b63ce9ae3cf6bf32a03bd10beada9b103",
       "content": [
         "duplexagent",
-        "openjiuwen_core::duplexagent::ability::duplex_mcp_tool_adapter::DuplexMcpToolAdapter",
-        "结构体",
-        "duplexmcp工具adapter结构体。"
-      ],
-      "version": "0.1.0"
-    },
-    "openjiuwen_core::duplexagent::ability::duplex_mcp_tool_adapter::new": {
-      "fingerprint": "7cc68d10caa3bcac11d3db287cf32147e1fccf4f4cfffb4512940690e0760cb8",
-      "content": [
-        "duplexagent",
-        "openjiuwen_core::duplexagent::ability::duplex_mcp_tool_adapter::new",
-        "函数",
-        "构造一个新实例。"
-      ],
-      "version": "0.1.0"
-    },
-    "openjiuwen_core::duplexagent::ability::duplex_mcp_tool_adapter::resolve_mcp_tool_by_name": {
-      "fingerprint": "aa302020e5ce320424df7c0ebb3572f644609dc0c5b69656074f45d99f513a3a",
-      "content": [
-        "duplexagent",
-        "openjiuwen_core::duplexagent::ability::duplex_mcp_tool_adapter::resolve_mcp_tool_by_name",
-        "函数",
-        "resolvemcp工具byname。"
-      ],
-      "version": "0.1.0"
-    },
-    "openjiuwen_core::duplexagent::ability::duplex_mcp_tool_adapter::resolve_task_client_capabilities": {
-      "fingerprint": "c82b7502420edcc6d176c85e2a9a77ea57e305821bd472ec949f58798c651a2b",
-      "content": [
-        "duplexagent",
-        "openjiuwen_core::duplexagent::ability::duplex_mcp_tool_adapter::resolve_task_client_capabilities",
-        "函数",
-        "resolve任务客户端capabilities。"
-      ],
-      "version": "0.1.0"
-    },
-    "openjiuwen_core::duplexagent::ability::duplex_mcp_tool_adapter::execute_single_tool_call": {
-      "fingerprint": "34365d21d884fc20bce299c55cc04aa4e75895472f0b6cd5b2474f07202d8e8f",
-      "content": [
-        "duplexagent",
-        "openjiuwen_core::duplexagent::ability::duplex_mcp_tool_adapter::execute_single_tool_call",
-        "函数",
-        "executesingle工具call。"
-      ],
-      "version": "0.1.0"
-    },
-    "openjiuwen_core::duplexagent::ability::duplex_mcp_tool_adapter::invoke_tool_direct": {
-      "fingerprint": "a01cabe16efdbbd704c5bf6e75257c663e3a6da111430f867269ddc61eed2c5f",
-      "content": [
-        "duplexagent",
-        "openjiuwen_core::duplexagent::ability::duplex_mcp_tool_adapter::invoke_tool_direct",
-        "函数",
-        "invoke工具direct。"
-      ],
-      "version": "0.1.0"
-    },
-    "openjiuwen_core::duplexagent::ability::duplex_mcp_tool_adapter::get_tool_from_resource_mgr": {
-      "fingerprint": "b52f9fc39b3cf48388cfc4335a02042ea06dc48f79a131de46a84487b90a15b3",
-      "content": [
-        "duplexagent",
-        "openjiuwen_core::duplexagent::ability::duplex_mcp_tool_adapter::get_tool_from_resource_mgr",
-        "函数",
-        "获取工具fromresourcemgr。"
-      ],
-      "version": "0.1.0"
-    },
-    "openjiuwen_core::duplexagent::ability::duplex_mcp_tool_adapter::error_entry": {
-      "fingerprint": "b5b7a11de154669f12706e10d9300bfe104e93a7505f1d8122a0243a0ba6f6ba",
-      "content": [
-        "duplexagent",
-        "openjiuwen_core::duplexagent::ability::duplex_mcp_tool_adapter::error_entry",
-        "函数",
-        "错误entry。"
-      ],
-      "version": "0.1.0"
-    },
-    "openjiuwen_core::duplexagent::ability::remote_a2a_tool_executor::apply_remote_agent_arg_defaults": {
-      "fingerprint": "f28d2a4b2385d4fa9a2989ae19d304e8b6fff382e11df0bad8a4e9a8df7d2b5c",
-      "content": [
-        "duplexagent",
-        "openjiuwen_core::duplexagent::ability::remote_a2a_tool_executor::apply_remote_agent_arg_defaults",
-        "函数",
-        "apply远程智能体argdefaults。"
-      ],
-      "version": "0.1.0"
-    },
-    "openjiuwen_core::duplexagent::ability::remote_a2a_tool_executor::build_remote_execution_error": {
-      "fingerprint": "18314f26ba0abff1bed2ec6da0e7df5e49f9718b670c17bfa16f2a06097417d2",
-      "content": [
-        "duplexagent",
-        "openjiuwen_core::duplexagent::ability::remote_a2a_tool_executor::build_remote_execution_error",
-        "函数",
-        "创建远程execution错误。"
-      ],
-      "version": "0.1.0"
-    },
-    "openjiuwen_core::duplexagent::ability::remote_a2a_tool_executor::execute_remote_a2a_streaming": {
-      "fingerprint": "0ca9b0ae7a601d083b032d0e3661bd46eb094166656e7e397698d366a9a8333e",
-      "content": [
-        "duplexagent",
-        "openjiuwen_core::duplexagent::ability::remote_a2a_tool_executor::execute_remote_a2a_streaming",
-        "函数",
-        "execute远程a2astreaming。"
-      ],
-      "version": "0.1.0"
-    },
-    "openjiuwen_core::duplexagent::ability::remote_a2a_tool_executor::stringify_remote_result": {
-      "fingerprint": "c329f4b5dc65e3e32a8c3be94a94a0b76beb86ade00951def7046a6684793c32",
-      "content": [
-        "duplexagent",
-        "openjiuwen_core::duplexagent::ability::remote_a2a_tool_executor::stringify_remote_result",
-        "函数",
-        "stringify远程结果。"
-      ],
-      "version": "0.1.0"
-    },
-    "openjiuwen_core::duplexagent::ability::tool_call_json_support::parse_tool_args_to_mutable_map": {
-      "fingerprint": "346dfdb7b811cca6ffd2d45df23cf69234b8f50996f6d34273642b7e85ff9b7b",
-      "content": [
-        "duplexagent",
-        "openjiuwen_core::duplexagent::ability::tool_call_json_support::parse_tool_args_to_mutable_map",
-        "函数",
-        "解析工具argstomutablemap。"
-      ],
-      "version": "0.1.0"
-    },
-    "openjiuwen_core::duplexagent::ability::tool_call_json_support::normalize_tool_call_arguments_json": {
-      "fingerprint": "8faeec990e209832168c94f756cdeab6a59c6b928c641a5f14d3c2b5d784f4b9",
-      "content": [
-        "duplexagent",
-        "openjiuwen_core::duplexagent::ability::tool_call_json_support::normalize_tool_call_arguments_json",
-        "函数",
-        "normalize工具callargumentsjson。"
-      ],
-      "version": "0.1.0"
-    },
-    "openjiuwen_core::duplexagent::ability::tool_call_json_support::normalize_tool_calls_for_history": {
-      "fingerprint": "516ed2782c90e971ff30c230e8e0811aff0311e4dca5ea975a2cab555789baaa",
-      "content": [
-        "duplexagent",
-        "openjiuwen_core::duplexagent::ability::tool_call_json_support::normalize_tool_calls_for_history",
-        "函数",
-        "normalize工具callsforhistory。"
-      ],
-      "version": "0.1.0"
-    },
-    "openjiuwen_core::duplexagent::ability::tool_call_json_support::unwrap_tool_result": {
-      "fingerprint": "a3bb4f17ae52ce563126cdf6eb2dd958ec2c40d132b9b8381a808c8e0e1e4bb7",
-      "content": [
-        "duplexagent",
-        "openjiuwen_core::duplexagent::ability::tool_call_json_support::unwrap_tool_result",
-        "函数",
-        "unwrap工具结果。"
-      ],
-      "version": "0.1.0"
-    },
-    "openjiuwen_core::duplexagent::ability::tool_call_json_support::format_tool_result_content": {
-      "fingerprint": "be4419dc991cc5e64a454368570db588916274ea1a3fb5dd408c0ecfc6347f1b",
-      "content": [
-        "duplexagent",
-        "openjiuwen_core::duplexagent::ability::tool_call_json_support::format_tool_result_content",
-        "函数",
-        "format工具结果content。"
-      ],
-      "version": "0.1.0"
-    },
-    "openjiuwen_core::duplexagent::ability::tool_call_json_support::build_tool_message_content": {
-      "fingerprint": "a58a15a890c81394ede74e7a544d24b54426c4314f5e99c71e375bd7d72efd59",
-      "content": [
-        "duplexagent",
-        "openjiuwen_core::duplexagent::ability::tool_call_json_support::build_tool_message_content",
-        "函数",
-        "创建工具消息content。"
-      ],
-      "version": "0.1.0"
-    },
-    "openjiuwen_core::duplexagent::ability::tool_call_json_support::stringify_remote_result": {
-      "fingerprint": "52f41d2ac69f717f7edaf4cabb3f3f33efcd377b2d6851b3469c4dbb05162d25",
-      "content": [
-        "duplexagent",
-        "openjiuwen_core::duplexagent::ability::tool_call_json_support::stringify_remote_result",
-        "函数",
-        "stringify远程结果。"
-      ],
-      "version": "0.1.0"
-    },
-    "openjiuwen_core::duplexagent::ability::tool_call_json_support::build_error_tool_message": {
-      "fingerprint": "068b357f8927b54d9be22e248fd447a0897b1ffd5485bf429ac8de3e52932bba",
-      "content": [
-        "duplexagent",
-        "openjiuwen_core::duplexagent::ability::tool_call_json_support::build_error_tool_message",
-        "函数",
-        "创建错误工具消息。"
-      ],
-      "version": "0.1.0"
-    },
-    "openjiuwen_core::duplexagent::ability::tool_call_json_support::value_to_str": {
-      "fingerprint": "16bf3ae60e35507c295cc39bb2953eaca51f20dc1e9603114f855715f8dfe7fd",
-      "content": [
-        "duplexagent",
-        "openjiuwen_core::duplexagent::ability::tool_call_json_support::value_to_str",
-        "函数",
-        "valuetostr。"
-      ],
-      "version": "0.1.0"
-    },
-    "openjiuwen_core::duplexagent::ability::tool_info_list_support::tool_info_schema_richness": {
-      "fingerprint": "89b7f9c3a0e26d41e8fd55149ca0fffa731db85bc47bd94dfc0d79f5f63b831d",
-      "content": [
-        "duplexagent",
-        "openjiuwen_core::duplexagent::ability::tool_info_list_support::tool_info_schema_richness",
-        "函数",
-        "工具infoschemarichness。"
-      ],
-      "version": "0.1.0"
-    },
-    "openjiuwen_core::duplexagent::ability::tool_info_list_support::dedupe_tool_infos_by_name": {
-      "fingerprint": "39b56d50b810743fa936653f02132b467a26015b6c514bc00c8ff0d41765f4d8",
-      "content": [
-        "duplexagent",
-        "openjiuwen_core::duplexagent::ability::tool_info_list_support::dedupe_tool_infos_by_name",
-        "函数",
-        "dedupe工具infosbyname。"
-      ],
-      "version": "0.1.0"
-    },
-    "openjiuwen_core::duplexagent::async_tasks::McpAsyncTaskProgressPayload": {
-      "fingerprint": "c621ccfc997d5f5e8ef7588b6ccea928fa83d4a56d5821f9530887096220a667",
-      "content": [
-        "duplexagent",
-        "openjiuwen_core::duplexagent::async_tasks::McpAsyncTaskProgressPayload",
-        "结构体",
-        "mcpasync任务progresspayload结构体。"
-      ],
-      "version": "0.1.0"
-    },
-    "openjiuwen_core::duplexagent::async_tasks::McpAsyncTaskProgressQueryFormatter": {
-      "fingerprint": "cf3700561a75d48ad5d5865f76e3dc0b8871fd99c24d1c9ad1dcdd0d5f6100ef",
-      "content": [
-        "duplexagent",
-        "openjiuwen_core::duplexagent::async_tasks::McpAsyncTaskProgressQueryFormatter",
-        "trait",
-        "mcpasync任务progressqueryformattertrait。"
-      ],
-      "version": "0.1.0"
-    },
-    "openjiuwen_core::duplexagent::async_tasks::after_progress_settled": {
-      "fingerprint": "ed262bc768b506da29a654377cb483371d2a7739dc1b5c45271bff2eeaeed44e",
-      "content": [
-        "duplexagent",
-        "openjiuwen_core::duplexagent::async_tasks::after_progress_settled",
-        "函数",
-        "afterprogresssettled。"
-      ],
-      "version": "0.1.0"
-    },
-    "openjiuwen_core::duplexagent::async_tasks::resolve_progress_payload": {
-      "fingerprint": "8d41235f80bb587d0254994250bcd584d021a09693267cf243854355e65bd0d9",
-      "content": [
-        "duplexagent",
-        "openjiuwen_core::duplexagent::async_tasks::resolve_progress_payload",
-        "函数",
-        "resolveprogresspayload。"
-      ],
-      "version": "0.1.0"
-    },
-    "openjiuwen_core::duplexagent::async_tasks::McpAsyncTaskResultSink": {
-      "fingerprint": "2a7ac27330d7b69cae8e055023708b4effe6b3f46e901af2c24454d72d31a0e2",
-      "content": [
-        "duplexagent",
-        "openjiuwen_core::duplexagent::async_tasks::McpAsyncTaskResultSink",
-        "trait",
-        "mcpasync任务结果sinktrait。"
-      ],
-      "version": "0.1.0"
-    },
-    "openjiuwen_core::duplexagent::async_tasks::McpAsyncTaskContext": {
-      "fingerprint": "d32aa6af258c47dfa98dfef3067973ac198d0a382bc7d751e1edc21b4b6b76af",
-      "content": [
-        "duplexagent",
-        "openjiuwen_core::duplexagent::async_tasks::McpAsyncTaskContext",
-        "结构体",
-        "mcpasync任务上下文结构体。"
-      ],
-      "version": "0.1.0"
-    },
-    "openjiuwen_core::duplexagent::async_tasks::AsyncTaskKwargs": {
-      "fingerprint": "fea6e0a276f6456d2ec420c4e114f4a25333803b124ec479dc93e0c5ed281bbd",
-      "content": [
-        "duplexagent",
-        "openjiuwen_core::duplexagent::async_tasks::AsyncTaskKwargs",
-        "结构体",
-        "async任务kwargs结构体。"
-      ],
-      "version": "0.1.0"
-    },
-    "openjiuwen_core::duplexagent::base::DuplexControllerApi": {
-      "fingerprint": "330331a5c43067c89f5ca3f22cd28330ac3ef197ce81f643708ec2fe9841e543",
-      "content": [
-        "duplexagent",
-        "openjiuwen_core::duplexagent::base::DuplexControllerApi",
-        "trait",
-        "duplexcontrollerapitrait。"
-      ],
-      "version": "0.1.0"
-    },
-    "openjiuwen_core::duplexagent::base::DuplexControllerConfig": {
-      "fingerprint": "48edb3b55ecc3077e1978defe551dea4a208b8bdd942491e46d866da5885c8f8",
-      "content": [
-        "duplexagent",
-        "openjiuwen_core::duplexagent::base::DuplexControllerConfig",
-        "结构体",
-        "duplexcontroller配置结构体。"
-      ],
-      "version": "0.1.0"
-    },
-    "openjiuwen_core::duplexagent::base::RailRole": {
-      "fingerprint": "7dd6dd7c82f716fda5065f1ea84eb13d42d3b06b2fb2ab39d9e3aaab1eb397a2",
-      "content": [
-        "duplexagent",
-        "openjiuwen_core::duplexagent::base::RailRole",
+        "openjiuwen_core::duplexagent::protocol::RpcKind",
         "枚举",
-        "railrole枚举。"
+        "业务方法名不会改变 HTTP 动作，也不能授权读取额外的响应头。需启用 feature：duplex_core + (tools-mcp 或 a2a_remote)。"
       ],
       "version": "0.1.0"
     },
-    "openjiuwen_core::duplexagent::base::WorkerBgHistoryMode": {
-      "fingerprint": "08c7befc15d06368d821be4903b1a8d458454734217d53496310f3ec932158f2",
+    "openjiuwen_core::duplexagent::protocol::check_status": {
+      "fingerprint": "f96ef4d69a4fe933a87a690e991dc7361d44f1de8a7f32c36d19ddf1f78d2fbd",
       "content": [
         "duplexagent",
-        "openjiuwen_core::duplexagent::base::WorkerBgHistoryMode",
-        "枚举",
-        "workerbghistory模式枚举。"
-      ],
-      "version": "0.1.0"
-    },
-    "openjiuwen_core::duplexagent::base::DuplexHostAgent": {
-      "fingerprint": "fc016694ea7de2642daf3348c6181464db3eb0a9da8b3436fe940916a73880d9",
-      "content": [
-        "duplexagent",
-        "openjiuwen_core::duplexagent::base::DuplexHostAgent",
-        "trait",
-        "duplexhost智能体trait。"
-      ],
-      "version": "0.1.0"
-    },
-    "openjiuwen_core::duplexagent::delegation::remote_a2a_progress_speak_bridge::handle_terminal_mcp_cancelled_from_tool_result": {
-      "fingerprint": "889cabf9a51a6f3105935c042244228f46860f05ecd653498d6a7faa44a3cdf8",
-      "content": [
-        "duplexagent",
-        "openjiuwen_core::duplexagent::delegation::remote_a2a_progress_speak_bridge::handle_terminal_mcp_cancelled_from_tool_result",
+        "openjiuwen_core::duplexagent::protocol::check_status",
         "函数",
-        "handle终态mcpcancelledfrom工具结果。"
+        "解析协议状态。需启用 feature：duplex_core + (tools-mcp 或 a2a_remote)。"
       ],
       "version": "0.1.0"
     },
-    "openjiuwen_core::duplexagent::delegation::remote_a2a_progress_speak_bridge::forward": {
-      "fingerprint": "3ced41a338a8b7916f511e6da877985e33e10f78d8c6b5191f2c014e1cc88bed",
+    "openjiuwen_core::duplexagent::protocol::A2aCallAdapter": {
+      "fingerprint": "7877b54b1ae0a22be04901e40b09abd0afbc7004752a7dc1d888333d61828712",
       "content": [
         "duplexagent",
-        "openjiuwen_core::duplexagent::delegation::remote_a2a_progress_speak_bridge::forward",
-        "函数",
-        "forward。"
-      ],
-      "version": "0.1.0"
-    },
-    "openjiuwen_core::duplexagent::delegation::InFlightDelegationRegistry": {
-      "fingerprint": "0c455d9cb60a43a8e899c9d4534ccdff64f4a9cf76a87ee158644824179b53b6",
-      "content": [
-        "duplexagent",
-        "openjiuwen_core::duplexagent::delegation::InFlightDelegationRegistry",
+        "openjiuwen_core::duplexagent::protocol::A2aCallAdapter",
         "结构体",
-        "inflightdelegation注册表结构体。"
+        "将会话工具调用转换为一次 A2A 流式委派。需启用 feature：duplex_core + a2a_remote。"
       ],
       "version": "0.1.0"
     },
-    "openjiuwen_core::duplexagent::delegation::set_remote_a2a_cancel_handler": {
-      "fingerprint": "b2b707eb2289747bfdb09a471cb9ec414b53fd60b37c176d10fada58ccd38d6d",
+    "openjiuwen_core::duplexagent::protocol::A2aHttp": {
+      "fingerprint": "143c4dacf68f1683a5bb81c865381191c486de0cb68a91f03bd02cfc43790b07",
       "content": [
         "duplexagent",
-        "openjiuwen_core::duplexagent::delegation::set_remote_a2a_cancel_handler",
-        "函数",
-        "设置远程a2acancel处理器。"
+        "openjiuwen_core::duplexagent::protocol::A2aHttp",
+        "结构体",
+        "绑定宿主的 HTTP 实现。需启用 feature：duplex_core + a2a_remote。"
       ],
       "version": "0.1.0"
     },
-    "openjiuwen_core::duplexagent::delegation::RemoteA2aCancelHandler": {
-      "fingerprint": "801f73de6e1ecad6a6ef57318475da7e06945960606bdabac66e8a5a7fb08ff4",
+    "openjiuwen_core::duplexagent::protocol::A2aHttpRequest": {
+      "fingerprint": "eacb1c42432082ec879aefc33421b0d756b5f8566f249e75fb43eafd3d7009fd",
       "content": [
         "duplexagent",
-        "openjiuwen_core::duplexagent::delegation::RemoteA2aCancelHandler",
+        "openjiuwen_core::duplexagent::protocol::A2aHttpRequest",
+        "结构体",
+        "给宿主 HTTP 实现的完整请求。需启用 feature：duplex_core + a2a_remote。"
+      ],
+      "version": "0.1.0"
+    },
+    "openjiuwen_core::duplexagent::protocol::A2aIngressAdapter": {
+      "fingerprint": "d156d2a059db6d66a0b9882bbffed3fa1952b6ab20b14d42da396110bc6ee6b8",
+      "content": [
+        "duplexagent",
+        "openjiuwen_core::duplexagent::protocol::A2aIngressAdapter",
+        "结构体",
+        "DA 会话的委派回复端口。需启用 feature：duplex_core + a2a_remote。"
+      ],
+      "version": "0.1.0"
+    },
+    "openjiuwen_core::duplexagent::protocol::A2aRoute": {
+      "fingerprint": "61c5c4a4b5e79f42ae225eb82b0a9796dc51adaca025c6b715c8b2dfca6f7474",
+      "content": [
+        "duplexagent",
+        "openjiuwen_core::duplexagent::protocol::A2aRoute",
+        "结构体",
+        "委派目标。需启用 feature：duplex_core + a2a_remote。"
+      ],
+      "version": "0.1.0"
+    },
+    "openjiuwen_core::duplexagent::protocol::A2aRpcHandler": {
+      "fingerprint": "4524786231b492d82282d67cc91854ed1dbe5441facf82d91c41e1ee7a105992",
+      "content": [
+        "duplexagent",
+        "openjiuwen_core::duplexagent::protocol::A2aRpcHandler",
+        "结构体",
+        "每个服务注册独享的入站 JSON-RPC 处理器。需启用 feature：duplex_core + a2a_remote。"
+      ],
+      "version": "0.1.0"
+    },
+    "openjiuwen_core::duplexagent::protocol::A2aRpcPublisher": {
+      "fingerprint": "01360a8b11f351df7647e576ed570e96345d085d3bfee5e3a407e9c7c82864c2",
+      "content": [
+        "duplexagent",
+        "openjiuwen_core::duplexagent::protocol::A2aRpcPublisher",
+        "结构体",
+        "绑定 RPC 请求标识、任务快照和流接收者。需启用 feature：duplex_core + a2a_remote。"
+      ],
+      "version": "0.1.0"
+    },
+    "openjiuwen_core::duplexagent::protocol::A2aRpcRequest": {
+      "fingerprint": "fee814a2cb3974941f47f743ba57fa532efd331a4340931bdc9cf12492ae15f3",
+      "content": [
+        "duplexagent",
+        "openjiuwen_core::duplexagent::protocol::A2aRpcRequest",
+        "结构体",
+        "解析结果。需启用 feature：duplex_core + a2a_remote。"
+      ],
+      "version": "0.1.0"
+    },
+    "openjiuwen_core::duplexagent::protocol::A2aRpcSend": {
+      "fingerprint": "fd5713deb54ec05003698aa583600726bae272a5f7e7a2da3d5ad019df8bf7fb",
+      "content": [
+        "duplexagent",
+        "openjiuwen_core::duplexagent::protocol::A2aRpcSend",
+        "结构体",
+        "已校验的委派内容。需启用 feature：duplex_core + a2a_remote。"
+      ],
+      "version": "0.1.0"
+    },
+    "openjiuwen_core::duplexagent::protocol::HttpRpcTransport": {
+      "fingerprint": "df64c7f41a9ed2c4f34eec0f506a3549c93332d969e31867bc225ce41d031754",
+      "content": [
+        "duplexagent",
+        "openjiuwen_core::duplexagent::protocol::HttpRpcTransport",
+        "结构体",
+        "禁用重定向和隐式重试的原生 HTTP 传输。需启用 feature：duplex_core + (tools-mcp 或 a2a_remote)。"
+      ],
+      "version": "0.1.0"
+    },
+    "openjiuwen_core::duplexagent::protocol::McpCallAdapter": {
+      "fingerprint": "cc356bdc017ec3e981123d8bd4f44c4144b9de7a0b42309800eb40ee52748c92",
+      "content": [
+        "duplexagent",
+        "openjiuwen_core::duplexagent::protocol::McpCallAdapter",
+        "结构体",
+        "MCP 会话端口。需启用 feature：duplex_core + tools-mcp。"
+      ],
+      "version": "0.1.0"
+    },
+    "openjiuwen_core::duplexagent::protocol::McpCatalog": {
+      "fingerprint": "121fc7721c972cd69f41a2f41371d491b38d7c546978e4fb1b354b05ab0d968f",
+      "content": [
+        "duplexagent",
+        "openjiuwen_core::duplexagent::protocol::McpCatalog",
+        "结构体",
+        "绑定服务器、租户首部和目录过滤条件的快照。需启用 feature：duplex_core + tools-mcp。"
+      ],
+      "version": "0.1.0"
+    },
+    "openjiuwen_core::duplexagent::protocol::McpDiscovery": {
+      "fingerprint": "d58e8abc4f072a462fdf217e1625694c241de06aea971da57b2634c8b2006550",
+      "content": [
+        "duplexagent",
+        "openjiuwen_core::duplexagent::protocol::McpDiscovery",
+        "结构体",
+        "按服务端顺序拼接的完整目录以及可复用的无状态协议版本。需启用 feature：duplex_core + tools-mcp。"
+      ],
+      "version": "0.1.0"
+    },
+    "openjiuwen_core::duplexagent::protocol::McpHttp": {
+      "fingerprint": "b90174787a614c65ef162df9b85093d939fa8eb5c9b49da199b9c4f501acb876",
+      "content": [
+        "duplexagent",
+        "openjiuwen_core::duplexagent::protocol::McpHttp",
+        "结构体",
+        "将宿主 HTTP 处理器绑定到 MCP，工具调用读取原始分块，协商和目录请求读取完整响应。需启用 feature：duplex_core + tools-mcp。"
+      ],
+      "version": "0.1.0"
+    },
+    "openjiuwen_core::duplexagent::protocol::McpPayload": {
+      "fingerprint": "e6ef1e56a33e552e500bc69a7e477e7a6cffa56bbd9a2ce4a0603a43abcd0c5d",
+      "content": [
+        "duplexagent",
+        "openjiuwen_core::duplexagent::protocol::McpPayload",
+        "结构体",
+        "在工具最终参数上填充缺省值并校验当前目录的 JSON Schema。需启用 feature：duplex_core + tools-mcp。"
+      ],
+      "version": "0.1.0"
+    },
+    "openjiuwen_core::duplexagent::protocol::McpResult": {
+      "fingerprint": "8e0fd405cbd6d34cc612462ce5f76b4d241d90faa05b45728aa0a77e12aa1286",
+      "content": [
+        "duplexagent",
+        "openjiuwen_core::duplexagent::protocol::McpResult",
+        "结构体",
+        "结构化输出优先。需启用 feature：duplex_core + tools-mcp。"
+      ],
+      "version": "0.1.0"
+    },
+    "openjiuwen_core::duplexagent::protocol::McpRoute": {
+      "fingerprint": "2b29f59274b82103455a293fb4ec1f6824be73c83f4c77a2b649ac774712b7a3",
+      "content": [
+        "duplexagent",
+        "openjiuwen_core::duplexagent::protocol::McpRoute",
+        "结构体",
+        "一次调用确定的 MCP 目标、工具与请求选项。需启用 feature：duplex_core + tools-mcp。"
+      ],
+      "version": "0.1.0"
+    },
+    "openjiuwen_core::duplexagent::protocol::McpStop": {
+      "fingerprint": "a3598cb0742dcb3b0c62c4635afe681730025821f6dfe60316d2435153a4c705",
+      "content": [
+        "duplexagent",
+        "openjiuwen_core::duplexagent::protocol::McpStop",
+        "结构体",
+        "独立停止命令。需启用 feature：duplex_core + tools-mcp。"
+      ],
+      "version": "0.1.0"
+    },
+    "openjiuwen_core::duplexagent::protocol::McpToolDescriptor": {
+      "fingerprint": "4dcd45171487f42139b26ff782af6295bd02a7b72470d3c4e9bfe37b587e691e",
+      "content": [
+        "duplexagent",
+        "openjiuwen_core::duplexagent::protocol::McpToolDescriptor",
+        "结构体",
+        "一条目录记录。需启用 feature：duplex_core + tools-mcp。"
+      ],
+      "version": "0.1.0"
+    },
+    "openjiuwen_core::duplexagent::protocol::RpcCallbacks": {
+      "fingerprint": "f53922e6c69ba87bcbc523f88bc8adf028b96edfc21baf4151c509cc2f1c672c",
+      "content": [
+        "duplexagent",
+        "openjiuwen_core::duplexagent::protocol::RpcCallbacks",
+        "结构体",
+        "宿主 HTTP 推送接口。需启用 feature：duplex_core + (tools-mcp 或 a2a_remote)。"
+      ],
+      "version": "0.1.0"
+    },
+    "openjiuwen_core::duplexagent::protocol::RpcFailure": {
+      "fingerprint": "08c79188783a1c266d3e4d07b0f7049b1eeda9531b5b9ff2305ba08c839a65f0",
+      "content": [
+        "duplexagent",
+        "openjiuwen_core::duplexagent::protocol::RpcFailure",
+        "结构体",
+        "可供重试决策使用的传输证据。需启用 feature：duplex_core + (tools-mcp 或 a2a_remote)。"
+      ],
+      "version": "0.1.0"
+    },
+    "openjiuwen_core::duplexagent::protocol::RpcFrames": {
+      "fingerprint": "83a3ce282f1b5fd623c8bb8d33ef372f54d074d6986fe4e018ab358ead76217c",
+      "content": [
+        "duplexagent",
+        "openjiuwen_core::duplexagent::protocol::RpcFrames",
+        "结构体",
+        "记录请求送出和响应到达。需启用 feature：duplex_core + (tools-mcp 或 a2a_remote)。"
+      ],
+      "version": "0.1.0"
+    },
+    "openjiuwen_core::duplexagent::protocol::RpcHttpResponse": {
+      "fingerprint": "39ae8fc1c031eeb7594c12188076200e5e69a9e05c0475b8fb564cffa95c519a",
+      "content": [
+        "duplexagent",
+        "openjiuwen_core::duplexagent::protocol::RpcHttpResponse",
+        "结构体",
+        "宿主 HTTP 回调返回的原始状态、首部和字节正文。需启用 feature：duplex_core + (tools-mcp 或 a2a_remote)。"
+      ],
+      "version": "0.1.0"
+    },
+    "openjiuwen_core::duplexagent::protocol::RpcRequest": {
+      "fingerprint": "3de1f1dbc93fc967e8324c4b32953c9695c57da835f26da4eb25a705451a0ab7",
+      "content": [
+        "duplexagent",
+        "openjiuwen_core::duplexagent::protocol::RpcRequest",
+        "结构体",
+        "单次交换的地址、剩余时间和协议参数。需启用 feature：duplex_core + (tools-mcp 或 a2a_remote)。"
+      ],
+      "version": "0.1.0"
+    },
+    "openjiuwen_core::duplexagent::protocol::RpcTransport": {
+      "fingerprint": "bcc16cfc138e89c64614a9a448111e7250170ceae246fa855835db1c7dcbe005",
+      "content": [
+        "duplexagent",
+        "openjiuwen_core::duplexagent::protocol::RpcTransport",
+        "trait",
+        "可替换的单次传输。需启用 feature：duplex_core + (tools-mcp 或 a2a_remote)。"
+      ],
+      "version": "0.1.0"
+    },
+    "openjiuwen_core::duplexagent::protocol::RpcCancel": {
+      "fingerprint": "9a95f4ec01a519e703331743151be5e7f7ca8eb510a1d51fe0dafd0d39f870a7",
+      "content": [
+        "duplexagent",
+        "openjiuwen_core::duplexagent::protocol::RpcCancel",
         "类型别名",
-        "远程a2acancel处理器类型别名。"
+        "提前停止接收、预算耗尽或溢出时，释放一次宿主流。需启用 feature：duplex_core + (tools-mcp 或 a2a_remote)。"
       ],
       "version": "0.1.0"
     },
-    "openjiuwen_core::duplexagent::delegation::SupersededHostTaskStore": {
-      "fingerprint": "6fdffe3ce33d26d03469b249dacc122e0b7557c5ff5e70c21ed4fdad509ec1e5",
+    "openjiuwen_core::duplexagent::protocol::RpcResult": {
+      "fingerprint": "daebc606fdbb0771dcf1bb95ef40ebe504b6cf8c7edeb4749c317c4842e3aedc",
       "content": [
         "duplexagent",
-        "openjiuwen_core::duplexagent::delegation::SupersededHostTaskStore",
-        "结构体",
-        "supersededhost任务存储结构体。"
-      ],
-      "version": "0.1.0"
-    },
-    "openjiuwen_core::duplexagent::local_async::events::LocalAsyncToolEventType": {
-      "fingerprint": "ff2eed679ba89a55ddbceb81ba9bf048948c2ee415639bae2625f3ce7d6b952c",
-      "content": [
-        "duplexagent",
-        "openjiuwen_core::duplexagent::local_async::events::LocalAsyncToolEventType",
-        "枚举",
-        "localasync工具事件类型枚举。"
-      ],
-      "version": "0.1.0"
-    },
-    "openjiuwen_core::duplexagent::local_async::events::LocalAsyncToolEvent": {
-      "fingerprint": "7eb9389a2c0ef39651b9ebfdf4d60fabc04c36c2cd9078ceafb46e736dceea49",
-      "content": [
-        "duplexagent",
-        "openjiuwen_core::duplexagent::local_async::events::LocalAsyncToolEvent",
-        "结构体",
-        "localasync工具事件结构体。"
-      ],
-      "version": "0.1.0"
-    },
-    "openjiuwen_core::duplexagent::local_async::events::AsyncToolEventSink": {
-      "fingerprint": "0b53b7b3225467a79b9aa4af23457302af460d7db2ce2aff899e76c0f0fb5d9c",
-      "content": [
-        "duplexagent",
-        "openjiuwen_core::duplexagent::local_async::events::AsyncToolEventSink",
-        "trait",
-        "async工具事件sinktrait。"
-      ],
-      "version": "0.1.0"
-    },
-    "openjiuwen_core::duplexagent::local_async::merge::MergeWindowStatus": {
-      "fingerprint": "da2ea8ed8b7481d3ebcd6b26101c09e2f01b109234129ba9693a0a1996cfeecb",
-      "content": [
-        "duplexagent",
-        "openjiuwen_core::duplexagent::local_async::merge::MergeWindowStatus",
-        "枚举",
-        "合并windowstatus枚举。"
-      ],
-      "version": "0.1.0"
-    },
-    "openjiuwen_core::duplexagent::local_async::merge::MergeDecisionAction": {
-      "fingerprint": "b7d1d0ce5690ace09867d56b1534d523352d9570428053e700c529714952d0f6",
-      "content": [
-        "duplexagent",
-        "openjiuwen_core::duplexagent::local_async::merge::MergeDecisionAction",
-        "枚举",
-        "合并decisionaction枚举。"
-      ],
-      "version": "0.1.0"
-    },
-    "openjiuwen_core::duplexagent::local_async::merge::MergeSettings": {
-      "fingerprint": "04c8c59706280d3211c134e4b9cf5dcb79ac3fb80fde480dae85cc4dee0d6ba9",
-      "content": [
-        "duplexagent",
-        "openjiuwen_core::duplexagent::local_async::merge::MergeSettings",
-        "结构体",
-        "合并settings结构体。"
-      ],
-      "version": "0.1.0"
-    },
-    "openjiuwen_core::duplexagent::local_async::merge::MergeArrival": {
-      "fingerprint": "77b7d26a73b4d466e7d82c437518657f05261bcffdc03f70129a7ba2d8b02f75",
-      "content": [
-        "duplexagent",
-        "openjiuwen_core::duplexagent::local_async::merge::MergeArrival",
-        "结构体",
-        "合并arrival结构体。"
-      ],
-      "version": "0.1.0"
-    },
-    "openjiuwen_core::duplexagent::local_async::merge::new": {
-      "fingerprint": "bcbec49f53168d4cdc476273fa146661577815e5a68951ac792aff63386a621f",
-      "content": [
-        "duplexagent",
-        "openjiuwen_core::duplexagent::local_async::merge::new",
-        "函数",
-        "构造一个新实例。"
-      ],
-      "version": "0.1.0"
-    },
-    "openjiuwen_core::duplexagent::local_async::merge::MergeEmitPlan": {
-      "fingerprint": "80c823a626b5c8c865eded7a0b3a9e965ddde6fbf6422b78ec8e35eff982544e",
-      "content": [
-        "duplexagent",
-        "openjiuwen_core::duplexagent::local_async::merge::MergeEmitPlan",
-        "结构体",
-        "合并emitplan结构体。"
-      ],
-      "version": "0.1.0"
-    },
-    "openjiuwen_core::duplexagent::local_async::merge::MergeDecision": {
-      "fingerprint": "a7349ffff5e8556eabae1f85e6f4fe9ad5dc1e68cb628cb10b0ae84e2b9b6a20",
-      "content": [
-        "duplexagent",
-        "openjiuwen_core::duplexagent::local_async::merge::MergeDecision",
-        "结构体",
-        "合并decision结构体。"
-      ],
-      "version": "0.1.0"
-    },
-    "openjiuwen_core::duplexagent::local_async::merge::MergeWindowSnapshot": {
-      "fingerprint": "f4384c820e37677ec838b37b3d024aa34af06cd5c0f7f2632ddabbe1a6098b8b",
-      "content": [
-        "duplexagent",
-        "openjiuwen_core::duplexagent::local_async::merge::MergeWindowSnapshot",
-        "结构体",
-        "合并windowsnapshot结构体。"
-      ],
-      "version": "0.1.0"
-    },
-    "openjiuwen_core::duplexagent::local_async::merge::MergePolicy": {
-      "fingerprint": "450dc83ff70406957cc1f203498a34612c7763c7927e441c11d569df5c435b09",
-      "content": [
-        "duplexagent",
-        "openjiuwen_core::duplexagent::local_async::merge::MergePolicy",
-        "trait",
-        "合并policytrait。"
-      ],
-      "version": "0.1.0"
-    },
-    "openjiuwen_core::duplexagent::local_async::merge::DefaultMergePolicy": {
-      "fingerprint": "80a788e73581ff2c4bc3378874ef77d1c5d3c6eea819cab53972ef364f415221",
-      "content": [
-        "duplexagent",
-        "openjiuwen_core::duplexagent::local_async::merge::DefaultMergePolicy",
-        "结构体",
-        "default合并policy结构体。"
-      ],
-      "version": "0.1.0"
-    },
-    "openjiuwen_core::duplexagent::local_async::merge::LateResultPolicy": {
-      "fingerprint": "eba68f68c3e7de6ca05626a05b0ebdb5aca4064e5606e32f1df0c482b1250835",
-      "content": [
-        "duplexagent",
-        "openjiuwen_core::duplexagent::local_async::merge::LateResultPolicy",
-        "枚举",
-        "late结果policy枚举。"
-      ],
-      "version": "0.1.0"
-    },
-    "openjiuwen_core::duplexagent::local_async::merge::LateResultReconciler": {
-      "fingerprint": "e2f5f5f7edd1c61d444cb61bf30a2de4e00556d1a982feeac9f5466a20ce3abc",
-      "content": [
-        "duplexagent",
-        "openjiuwen_core::duplexagent::local_async::merge::LateResultReconciler",
-        "结构体",
-        "late结果reconciler结构体。"
-      ],
-      "version": "0.1.0"
-    },
-    "openjiuwen_core::duplexagent::local_async::merge::LateResultDecision": {
-      "fingerprint": "5391b2af6b491b957b19fe4bef91833821d6c6602d034eeb6262a8436d5b4b85",
-      "content": [
-        "duplexagent",
-        "openjiuwen_core::duplexagent::local_async::merge::LateResultDecision",
-        "枚举",
-        "late结果decision枚举。"
-      ],
-      "version": "0.1.0"
-    },
-    "openjiuwen_core::duplexagent::local_async::merge::delivery": {
-      "fingerprint": "34b5202a0081f34f4eea0b718ff47c8e01d5eec8ae202ccfe0a4ffd0b6b8723a",
-      "content": [
-        "duplexagent",
-        "openjiuwen_core::duplexagent::local_async::merge::delivery",
-        "函数",
-        "delivery。"
-      ],
-      "version": "0.1.0"
-    },
-    "openjiuwen_core::duplexagent::local_async::registry::MAX_TASKS": {
-      "fingerprint": "5f2482c4c4f9777d89c98e0ff08c295a9c5c1a348f2f234ee7bec6164d484298",
-      "content": [
-        "duplexagent",
-        "openjiuwen_core::duplexagent::local_async::registry::MAX_TASKS",
-        "常量",
-        "maxtasks常量。"
-      ],
-      "version": "0.1.0"
-    },
-    "openjiuwen_core::duplexagent::local_async::registry::CompletionInfo": {
-      "fingerprint": "6cd54b3d0f19d572e4193b8adc0d3c67d16bcf517df58b4061c4c56a62f425f9",
-      "content": [
-        "duplexagent",
-        "openjiuwen_core::duplexagent::local_async::registry::CompletionInfo",
-        "结构体",
-        "completioninfo结构体。"
-      ],
-      "version": "0.1.0"
-    },
-    "openjiuwen_core::duplexagent::local_async::registry::LocalAsyncToolRegistry": {
-      "fingerprint": "9981630aeadb8d1cec9ab35691bce3ce78373cb524327027806e1996db5f9b0c",
-      "content": [
-        "duplexagent",
-        "openjiuwen_core::duplexagent::local_async::registry::LocalAsyncToolRegistry",
-        "结构体",
-        "localasync工具注册表结构体。"
-      ],
-      "version": "0.1.0"
-    },
-    "openjiuwen_core::duplexagent::local_async::runtime::LocalAsyncToolService": {
-      "fingerprint": "b05f526334059ae382ca03d9a3f2deea5c53d68fb2252508dceccb64be5936b8",
-      "content": [
-        "duplexagent",
-        "openjiuwen_core::duplexagent::local_async::runtime::LocalAsyncToolService",
-        "结构体",
-        "localasync工具service结构体。"
-      ],
-      "version": "0.1.0"
-    },
-    "openjiuwen_core::duplexagent::local_async::runtime::new": {
-      "fingerprint": "e2db0c21db6f705575cb62bf8d2a6113eae5d6310014763678d1c55c8b4dd48c",
-      "content": [
-        "duplexagent",
-        "openjiuwen_core::duplexagent::local_async::runtime::new",
-        "函数",
-        "构造一个新实例。"
-      ],
-      "version": "0.1.0"
-    },
-    "openjiuwen_core::duplexagent::local_async::runtime::cancel": {
-      "fingerprint": "3796c76f458f6a9f2811662d2b0ede367863bbc6b882a4b07b72916f23f800dc",
-      "content": [
-        "duplexagent",
-        "openjiuwen_core::duplexagent::local_async::runtime::cancel",
-        "函数",
-        "cancel。"
-      ],
-      "version": "0.1.0"
-    },
-    "openjiuwen_core::duplexagent::local_async::runtime::cancel_by_session": {
-      "fingerprint": "ebe93e5d79ecf6df76e82f91d11849d61644b2641ab4d4f10cd25575c258cbbd",
-      "content": [
-        "duplexagent",
-        "openjiuwen_core::duplexagent::local_async::runtime::cancel_by_session",
-        "函数",
-        "cancelby会话。"
-      ],
-      "version": "0.1.0"
-    },
-    "openjiuwen_core::duplexagent::local_async::runtime::cancel_by_call_id": {
-      "fingerprint": "ae6969c367f60c2384c4e050a7143ef63419639ae3d620883932609355f69288",
-      "content": [
-        "duplexagent",
-        "openjiuwen_core::duplexagent::local_async::runtime::cancel_by_call_id",
-        "函数",
-        "cancelbycallid。"
-      ],
-      "version": "0.1.0"
-    },
-    "openjiuwen_core::duplexagent::local_async::runtime::cancel_by_group": {
-      "fingerprint": "2c5ca5aa59d08e343b447212bdba07234e5b2a35973010b8415b05bef9ef4f5f",
-      "content": [
-        "duplexagent",
-        "openjiuwen_core::duplexagent::local_async::runtime::cancel_by_group",
-        "函数",
-        "cancelbygroup。"
-      ],
-      "version": "0.1.0"
-    },
-    "openjiuwen_core::duplexagent::local_async::runtime::is_cancelled": {
-      "fingerprint": "a94d1a77c851f3ff6168d626362dc181dcc7adafdac13d1d896e1f5305f29595",
-      "content": [
-        "duplexagent",
-        "openjiuwen_core::duplexagent::local_async::runtime::is_cancelled",
-        "函数",
-        "判断cancelled是否成立。"
-      ],
-      "version": "0.1.0"
-    },
-    "openjiuwen_core::duplexagent::local_async::runtime::status": {
-      "fingerprint": "69f9dfe511da0291adaeb6bc983e4d0c574e8b61999f600ff03de6140931dd02",
-      "content": [
-        "duplexagent",
-        "openjiuwen_core::duplexagent::local_async::runtime::status",
-        "函数",
-        "status。"
-      ],
-      "version": "0.1.0"
-    },
-    "openjiuwen_core::duplexagent::local_async::runtime::result": {
-      "fingerprint": "2e2e36c1b48344d4e8166fea23c5fb1bc53e85b54f3b0bcbaa9cb92f327aebb0",
-      "content": [
-        "duplexagent",
-        "openjiuwen_core::duplexagent::local_async::runtime::result",
-        "函数",
-        "结果。"
-      ],
-      "version": "0.1.0"
-    },
-    "openjiuwen_core::duplexagent::local_async::runtime::list_open": {
-      "fingerprint": "f008cae2b3dc168e2e013ec6adbbf8cb5e03b1ffc122a23e8bf4d12bfc41c472",
-      "content": [
-        "duplexagent",
-        "openjiuwen_core::duplexagent::local_async::runtime::list_open",
-        "函数",
-        "listopen。"
-      ],
-      "version": "0.1.0"
-    },
-    "openjiuwen_core::duplexagent::local_async::runtime::release_session": {
-      "fingerprint": "fac2ad2844682b5fc0689182498c7152e6e5f8d493b50c985fad08617de401e7",
-      "content": [
-        "duplexagent",
-        "openjiuwen_core::duplexagent::local_async::runtime::release_session",
-        "函数",
-        "release会话。"
-      ],
-      "version": "0.1.0"
-    },
-    "openjiuwen_core::duplexagent::local_async::runtime::sweep": {
-      "fingerprint": "df17369f7c16e87ae2a072b4645f96d088c7c7e1cc82fb5f136cd6d1e0b0ff1e",
-      "content": [
-        "duplexagent",
-        "openjiuwen_core::duplexagent::local_async::runtime::sweep",
-        "函数",
-        "sweep。"
-      ],
-      "version": "0.1.0"
-    },
-    "openjiuwen_core::duplexagent::local_async::runtime::sweep_merges": {
-      "fingerprint": "af761c1cbd27821aadeaddfaf5ca3d5a975f3913421181201062c5f6da1adc20",
-      "content": [
-        "duplexagent",
-        "openjiuwen_core::duplexagent::local_async::runtime::sweep_merges",
-        "函数",
-        "/// Close merge windows whose wait window expired, publish one Merged /// event per window (missing results become 执行中 placeholders), and reap /// closed window"
-      ],
-      "version": "0.1.0"
-    },
-    "openjiuwen_core::duplexagent::local_async::task::LocalAsyncToolStatus": {
-      "fingerprint": "90a70aec059d8dd4c9a2e0aba381c4e83367e13d82ab785bd81ade3b5fa44adc",
-      "content": [
-        "duplexagent",
-        "openjiuwen_core::duplexagent::local_async::task::LocalAsyncToolStatus",
-        "枚举",
-        "localasync工具status枚举。"
-      ],
-      "version": "0.1.0"
-    },
-    "openjiuwen_core::duplexagent::local_async::task::is_terminal": {
-      "fingerprint": "5aa6c6d38053cf3723bfc8ed0bb5080687ca2eaa1d7998c177b9180fdea34fb5",
-      "content": [
-        "duplexagent",
-        "openjiuwen_core::duplexagent::local_async::task::is_terminal",
-        "函数",
-        "判断终态是否成立。"
-      ],
-      "version": "0.1.0"
-    },
-    "openjiuwen_core::duplexagent::local_async::task::LocalAsyncToolErrorCode": {
-      "fingerprint": "ac04266810d17b9b327bfdbab48a6b14df9aa902732ea66d82fbd2f584f27c7c",
-      "content": [
-        "duplexagent",
-        "openjiuwen_core::duplexagent::local_async::task::LocalAsyncToolErrorCode",
-        "枚举",
-        "localasync工具错误code枚举。"
-      ],
-      "version": "0.1.0"
-    },
-    "openjiuwen_core::duplexagent::local_async::AsyncToolEventSink": {
-      "fingerprint": "0b53b7b3225467a79b9aa4af23457302af460d7db2ce2aff899e76c0f0fb5d9c",
-      "content": [
-        "duplexagent",
-        "openjiuwen_core::duplexagent::local_async::AsyncToolEventSink",
-        "trait",
-        "async工具事件sinktrait。"
-      ],
-      "version": "0.1.0"
-    },
-    "openjiuwen_core::duplexagent::local_async::LocalAsyncToolEvent": {
-      "fingerprint": "7eb9389a2c0ef39651b9ebfdf4d60fabc04c36c2cd9078ceafb46e736dceea49",
-      "content": [
-        "duplexagent",
-        "openjiuwen_core::duplexagent::local_async::LocalAsyncToolEvent",
-        "结构体",
-        "localasync工具事件结构体。"
-      ],
-      "version": "0.1.0"
-    },
-    "openjiuwen_core::duplexagent::local_async::LocalAsyncToolEventType": {
-      "fingerprint": "ff2eed679ba89a55ddbceb81ba9bf048948c2ee415639bae2625f3ce7d6b952c",
-      "content": [
-        "duplexagent",
-        "openjiuwen_core::duplexagent::local_async::LocalAsyncToolEventType",
-        "枚举",
-        "localasync工具事件类型枚举。"
-      ],
-      "version": "0.1.0"
-    },
-    "openjiuwen_core::duplexagent::local_async::DefaultMergePolicy": {
-      "fingerprint": "80a788e73581ff2c4bc3378874ef77d1c5d3c6eea819cab53972ef364f415221",
-      "content": [
-        "duplexagent",
-        "openjiuwen_core::duplexagent::local_async::DefaultMergePolicy",
-        "结构体",
-        "default合并policy结构体。"
-      ],
-      "version": "0.1.0"
-    },
-    "openjiuwen_core::duplexagent::local_async::LateResultDecision": {
-      "fingerprint": "5391b2af6b491b957b19fe4bef91833821d6c6602d034eeb6262a8436d5b4b85",
-      "content": [
-        "duplexagent",
-        "openjiuwen_core::duplexagent::local_async::LateResultDecision",
-        "枚举",
-        "late结果decision枚举。"
-      ],
-      "version": "0.1.0"
-    },
-    "openjiuwen_core::duplexagent::local_async::LateResultPolicy": {
-      "fingerprint": "eba68f68c3e7de6ca05626a05b0ebdb5aca4064e5606e32f1df0c482b1250835",
-      "content": [
-        "duplexagent",
-        "openjiuwen_core::duplexagent::local_async::LateResultPolicy",
-        "枚举",
-        "late结果policy枚举。"
-      ],
-      "version": "0.1.0"
-    },
-    "openjiuwen_core::duplexagent::local_async::LateResultReconciler": {
-      "fingerprint": "e2f5f5f7edd1c61d444cb61bf30a2de4e00556d1a982feeac9f5466a20ce3abc",
-      "content": [
-        "duplexagent",
-        "openjiuwen_core::duplexagent::local_async::LateResultReconciler",
-        "结构体",
-        "late结果reconciler结构体。"
-      ],
-      "version": "0.1.0"
-    },
-    "openjiuwen_core::duplexagent::local_async::MergeArrival": {
-      "fingerprint": "77b7d26a73b4d466e7d82c437518657f05261bcffdc03f70129a7ba2d8b02f75",
-      "content": [
-        "duplexagent",
-        "openjiuwen_core::duplexagent::local_async::MergeArrival",
-        "结构体",
-        "合并arrival结构体。"
-      ],
-      "version": "0.1.0"
-    },
-    "openjiuwen_core::duplexagent::local_async::MergeDecision": {
-      "fingerprint": "a7349ffff5e8556eabae1f85e6f4fe9ad5dc1e68cb628cb10b0ae84e2b9b6a20",
-      "content": [
-        "duplexagent",
-        "openjiuwen_core::duplexagent::local_async::MergeDecision",
-        "结构体",
-        "合并decision结构体。"
-      ],
-      "version": "0.1.0"
-    },
-    "openjiuwen_core::duplexagent::local_async::MergeDecisionAction": {
-      "fingerprint": "b7d1d0ce5690ace09867d56b1534d523352d9570428053e700c529714952d0f6",
-      "content": [
-        "duplexagent",
-        "openjiuwen_core::duplexagent::local_async::MergeDecisionAction",
-        "枚举",
-        "合并decisionaction枚举。"
-      ],
-      "version": "0.1.0"
-    },
-    "openjiuwen_core::duplexagent::local_async::MergeEmitPlan": {
-      "fingerprint": "80c823a626b5c8c865eded7a0b3a9e965ddde6fbf6422b78ec8e35eff982544e",
-      "content": [
-        "duplexagent",
-        "openjiuwen_core::duplexagent::local_async::MergeEmitPlan",
-        "结构体",
-        "合并emitplan结构体。"
-      ],
-      "version": "0.1.0"
-    },
-    "openjiuwen_core::duplexagent::local_async::MergePolicy": {
-      "fingerprint": "450dc83ff70406957cc1f203498a34612c7763c7927e441c11d569df5c435b09",
-      "content": [
-        "duplexagent",
-        "openjiuwen_core::duplexagent::local_async::MergePolicy",
-        "trait",
-        "合并policytrait。"
-      ],
-      "version": "0.1.0"
-    },
-    "openjiuwen_core::duplexagent::local_async::MergeSettings": {
-      "fingerprint": "04c8c59706280d3211c134e4b9cf5dcb79ac3fb80fde480dae85cc4dee0d6ba9",
-      "content": [
-        "duplexagent",
-        "openjiuwen_core::duplexagent::local_async::MergeSettings",
-        "结构体",
-        "合并settings结构体。"
-      ],
-      "version": "0.1.0"
-    },
-    "openjiuwen_core::duplexagent::local_async::MergeWindowCoordinator": {
-      "fingerprint": "c7081f8440909c32f3c906fd963400473cde8ffbced710a3d513deb54f46e852",
-      "content": [
-        "duplexagent",
-        "openjiuwen_core::duplexagent::local_async::MergeWindowCoordinator",
-        "结构体",
-        "合并windowcoordinator结构体。"
-      ],
-      "version": "0.1.0"
-    },
-    "openjiuwen_core::duplexagent::local_async::MergeWindowSnapshot": {
-      "fingerprint": "f4384c820e37677ec838b37b3d024aa34af06cd5c0f7f2632ddabbe1a6098b8b",
-      "content": [
-        "duplexagent",
-        "openjiuwen_core::duplexagent::local_async::MergeWindowSnapshot",
-        "结构体",
-        "合并windowsnapshot结构体。"
-      ],
-      "version": "0.1.0"
-    },
-    "openjiuwen_core::duplexagent::local_async::MergeWindowStatus": {
-      "fingerprint": "da2ea8ed8b7481d3ebcd6b26101c09e2f01b109234129ba9693a0a1996cfeecb",
-      "content": [
-        "duplexagent",
-        "openjiuwen_core::duplexagent::local_async::MergeWindowStatus",
-        "枚举",
-        "合并windowstatus枚举。"
-      ],
-      "version": "0.1.0"
-    },
-    "openjiuwen_core::duplexagent::local_async::CompletionInfo": {
-      "fingerprint": "6cd54b3d0f19d572e4193b8adc0d3c67d16bcf517df58b4061c4c56a62f425f9",
-      "content": [
-        "duplexagent",
-        "openjiuwen_core::duplexagent::local_async::CompletionInfo",
-        "结构体",
-        "completioninfo结构体。"
-      ],
-      "version": "0.1.0"
-    },
-    "openjiuwen_core::duplexagent::local_async::LocalAsyncToolRegistry": {
-      "fingerprint": "9981630aeadb8d1cec9ab35691bce3ce78373cb524327027806e1996db5f9b0c",
-      "content": [
-        "duplexagent",
-        "openjiuwen_core::duplexagent::local_async::LocalAsyncToolRegistry",
-        "结构体",
-        "localasync工具注册表结构体。"
-      ],
-      "version": "0.1.0"
-    },
-    "openjiuwen_core::duplexagent::local_async::LocalAsyncToolService": {
-      "fingerprint": "b05f526334059ae382ca03d9a3f2deea5c53d68fb2252508dceccb64be5936b8",
-      "content": [
-        "duplexagent",
-        "openjiuwen_core::duplexagent::local_async::LocalAsyncToolService",
-        "结构体",
-        "localasync工具service结构体。"
-      ],
-      "version": "0.1.0"
-    },
-    "openjiuwen_core::duplexagent::local_async::AsyncToolCompletion": {
-      "fingerprint": "483e7c388cf2749347ed13325503465dbc9a7762f865b77b6397b4193dd49e78",
-      "content": [
-        "duplexagent",
-        "openjiuwen_core::duplexagent::local_async::AsyncToolCompletion",
-        "结构体",
-        "async工具completion结构体。"
-      ],
-      "version": "0.1.0"
-    },
-    "openjiuwen_core::duplexagent::local_async::AsyncToolFailure": {
-      "fingerprint": "c8ce153ee9d4d65664ff676e690d5ee91732a182cc4a8deb716e3c81255cb156",
-      "content": [
-        "duplexagent",
-        "openjiuwen_core::duplexagent::local_async::AsyncToolFailure",
-        "结构体",
-        "async工具failure结构体。"
-      ],
-      "version": "0.1.0"
-    },
-    "openjiuwen_core::duplexagent::local_async::AsyncToolHandle": {
-      "fingerprint": "10c7a86600e45afe3733d21401c2e24f3d7196b17d38ec4dfa5700ee95f7a59a",
-      "content": [
-        "duplexagent",
-        "openjiuwen_core::duplexagent::local_async::AsyncToolHandle",
-        "结构体",
-        "async工具handle结构体。"
-      ],
-      "version": "0.1.0"
-    },
-    "openjiuwen_core::duplexagent::local_async::AsyncToolProgress": {
-      "fingerprint": "5b00bab10e36daefdf1b6c8e3c4b2d2cade5433d9239b9410fd3a3a1498cf83f",
-      "content": [
-        "duplexagent",
-        "openjiuwen_core::duplexagent::local_async::AsyncToolProgress",
-        "结构体",
-        "async工具progress结构体。"
-      ],
-      "version": "0.1.0"
-    },
-    "openjiuwen_core::duplexagent::local_async::AsyncToolSnapshot": {
-      "fingerprint": "613d35c1a6f06517030732d58db2232204b0545689a1c9ada7bf57edb5ea9a84",
-      "content": [
-        "duplexagent",
-        "openjiuwen_core::duplexagent::local_async::AsyncToolSnapshot",
-        "结构体",
-        "async工具snapshot结构体。"
-      ],
-      "version": "0.1.0"
-    },
-    "openjiuwen_core::duplexagent::local_async::CancelReason": {
-      "fingerprint": "d3db6a3977e4cadc70e4f20d4df8e6ba33ae7565194c8ee5d4583bf5be2e0e36",
-      "content": [
-        "duplexagent",
-        "openjiuwen_core::duplexagent::local_async::CancelReason",
-        "枚举",
-        "cancelreason枚举。"
-      ],
-      "version": "0.1.0"
-    },
-    "openjiuwen_core::duplexagent::local_async::LocalAsyncToolErrorCode": {
-      "fingerprint": "ac04266810d17b9b327bfdbab48a6b14df9aa902732ea66d82fbd2f584f27c7c",
-      "content": [
-        "duplexagent",
-        "openjiuwen_core::duplexagent::local_async::LocalAsyncToolErrorCode",
-        "枚举",
-        "localasync工具错误code枚举。"
-      ],
-      "version": "0.1.0"
-    },
-    "openjiuwen_core::duplexagent::local_async::LocalAsyncToolStatus": {
-      "fingerprint": "90a70aec059d8dd4c9a2e0aba381c4e83367e13d82ab785bd81ade3b5fa44adc",
-      "content": [
-        "duplexagent",
-        "openjiuwen_core::duplexagent::local_async::LocalAsyncToolStatus",
-        "枚举",
-        "localasync工具status枚举。"
-      ],
-      "version": "0.1.0"
-    },
-    "openjiuwen_core::duplexagent::local_async::StartAsyncToolRequest": {
-      "fingerprint": "c34b0e9dfe5f674e71860974b6304c6d1a2d2df38c9128deea88c8f9fbd55d4c",
-      "content": [
-        "duplexagent",
-        "openjiuwen_core::duplexagent::local_async::StartAsyncToolRequest",
-        "结构体",
-        "startasync工具请求结构体。"
-      ],
-      "version": "0.1.0"
-    },
-    "openjiuwen_core::duplexagent::matcher::MatchContext": {
-      "fingerprint": "cbdf72adcb00391cf83a3842312bc2fc813285a60d468066914571d47bfc59de",
-      "content": [
-        "duplexagent",
-        "openjiuwen_core::duplexagent::matcher::MatchContext",
-        "结构体",
-        "match上下文结构体。"
-      ],
-      "version": "0.1.0"
-    },
-    "openjiuwen_core::duplexagent::matcher::MatchResult": {
-      "fingerprint": "4d9498056f10aa2333ed5af561be0edece500353c535a1a5e835809d59ea67e4",
-      "content": [
-        "duplexagent",
-        "openjiuwen_core::duplexagent::matcher::MatchResult",
-        "结构体",
-        "match结果结构体。"
-      ],
-      "version": "0.1.0"
-    },
-    "openjiuwen_core::duplexagent::matcher::TaskMatcher": {
-      "fingerprint": "e2d64b908ea3f113e4e3cce9b9bdcdb141bb0a77068d8345e208faf394d745b8",
-      "content": [
-        "duplexagent",
-        "openjiuwen_core::duplexagent::matcher::TaskMatcher",
-        "trait",
-        "任务matchertrait。"
-      ],
-      "version": "0.1.0"
-    },
-    "openjiuwen_core::duplexagent::matcher::MatcherRegistry": {
-      "fingerprint": "089690389ddc4e07059c0dec8dfa1a09dacc359ae2575bebcb989b00d3d4f71b",
-      "content": [
-        "duplexagent",
-        "openjiuwen_core::duplexagent::matcher::MatcherRegistry",
-        "结构体",
-        "matcher注册表结构体。"
-      ],
-      "version": "0.1.0"
-    },
-    "openjiuwen_core::duplexagent::matcher::MatcherRunner": {
-      "fingerprint": "d459233e70d9eee3ba72e9bab4a772a0421f6126cecfb0138f0c0589e9355423",
-      "content": [
-        "duplexagent",
-        "openjiuwen_core::duplexagent::matcher::MatcherRunner",
-        "结构体",
-        "matcher运行器结构体。"
-      ],
-      "version": "0.1.0"
-    },
-    "openjiuwen_core::duplexagent::matcher::MatcherRunResult": {
-      "fingerprint": "9c0bdaa44d5d08be66af96c9435ab9c723f8e2d5ea69197f53219f5c61bdba2b",
-      "content": [
-        "duplexagent",
-        "openjiuwen_core::duplexagent::matcher::MatcherRunResult",
-        "结构体",
-        "matcherrun结果结构体。"
-      ],
-      "version": "0.1.0"
-    },
-    "openjiuwen_core::duplexagent::matcher::TimelineTracker": {
-      "fingerprint": "6c73435db2b5bf08d75ea0a606e7d7cdbc28e05e9087d2c84731ac820d6b7e7e",
-      "content": [
-        "duplexagent",
-        "openjiuwen_core::duplexagent::matcher::TimelineTracker",
-        "结构体",
-        "timelinetracker结构体。"
-      ],
-      "version": "0.1.0"
-    },
-    "openjiuwen_core::duplexagent::react::cockpit_xml_aligner::contains_cockpit_xml": {
-      "fingerprint": "0d1df495ca3373c8b34a3660c5448a28a9dddeeaf94e81bc89cf70ac9d343d7d",
-      "content": [
-        "duplexagent",
-        "openjiuwen_core::duplexagent::react::cockpit_xml_aligner::contains_cockpit_xml",
-        "函数",
-        "containscockpitxml。"
-      ],
-      "version": "0.1.0"
-    },
-    "openjiuwen_core::duplexagent::react::cockpit_xml_aligner::AlignedOutput": {
-      "fingerprint": "033c23c48a0ae0e1275eff62e0c708cc74580eb286991329344dee4760463b79",
-      "content": [
-        "duplexagent",
-        "openjiuwen_core::duplexagent::react::cockpit_xml_aligner::AlignedOutput",
-        "结构体",
-        "aligned输出结构体。"
-      ],
-      "version": "0.1.0"
-    },
-    "openjiuwen_core::duplexagent::react::cockpit_xml_aligner::align": {
-      "fingerprint": "723550bd91fe88dd2602d288de3aa9412838b60766abcb01cd2a599a06042445",
-      "content": [
-        "duplexagent",
-        "openjiuwen_core::duplexagent::react::cockpit_xml_aligner::align",
-        "函数",
-        "align。"
-      ],
-      "version": "0.1.0"
-    },
-    "openjiuwen_core::duplexagent::react::cockpit_xml_aligner::parse_tool_calls": {
-      "fingerprint": "4eba8eecfaf35061c462fb9ff02af8f3bc5462aab5e107524d11658d400e1dcf",
-      "content": [
-        "duplexagent",
-        "openjiuwen_core::duplexagent::react::cockpit_xml_aligner::parse_tool_calls",
-        "函数",
-        "解析工具calls。"
-      ],
-      "version": "0.1.0"
-    },
-    "openjiuwen_core::duplexagent::react::cockpit_xml_aligner::extract_visible_content": {
-      "fingerprint": "b778ad336460cf43558a92e8d681b7055789e844ef00fa74bf7c289d78f5fb38",
-      "content": [
-        "duplexagent",
-        "openjiuwen_core::duplexagent::react::cockpit_xml_aligner::extract_visible_content",
-        "函数",
-        "extractvisiblecontent。"
-      ],
-      "version": "0.1.0"
-    },
-    "openjiuwen_core::duplexagent::react::cockpit_xml_aligner::align_assistant_message": {
-      "fingerprint": "d9f7498f5fa6b26928e3d295a0e64f0bb65dc55f6fb426067a39e33599a5e80f",
-      "content": [
-        "duplexagent",
-        "openjiuwen_core::duplexagent::react::cockpit_xml_aligner::align_assistant_message",
-        "函数",
-        "alignassistant消息。"
-      ],
-      "version": "0.1.0"
-    },
-    "openjiuwen_core::duplexagent::react::BackgroundCompletionPolicy": {
-      "fingerprint": "1727d438c44cec28c807b1eea2b465676afb9aa76f9447115a2a2fbe43992019",
-      "content": [
-        "duplexagent",
-        "openjiuwen_core::duplexagent::react::BackgroundCompletionPolicy",
-        "结构体",
-        "backgroundcompletionpolicy结构体。"
+        "openjiuwen_core::duplexagent::protocol::RpcResult",
+        "类型别名",
+        "远程调用的返回值或带有发送状态的错误。需启用 feature：duplex_core + (tools-mcp 或 a2a_remote)。"
       ],
       "version": "0.1.0"
     },
     "openjiuwen_core::duplexagent::react::ReactRuntimeConfig": {
-      "fingerprint": "c244a41bd764cdbc4da181e0d87f76b96a914f7e7f6adfac7a41ff3162e84e2c",
+      "fingerprint": "e7c2c941cfb481922dfeeb491cd156d79266201700b3dfc00320347c57981ab0",
       "content": [
         "duplexagent",
         "openjiuwen_core::duplexagent::react::ReactRuntimeConfig",
         "结构体",
-        "ReActruntime配置结构体。"
+        "端侧本地回合的模型、提示词和增量输出选项。需启用 feature：duplex_core。"
       ],
       "version": "0.1.0"
     },
-    "openjiuwen_core::duplexagent::react::ReActTaskExecutor": {
-      "fingerprint": "27ec48d1b867b5b77fa4c4ccd40863ead542993ff288e81bbb64cc9c2923874d",
+    "openjiuwen_core::duplexagent::session::ExecutionClass": {
+      "fingerprint": "0a109a1fa3895820555cd021c1043a468e342469f7c2369ff582be778539bda4",
       "content": [
         "duplexagent",
-        "openjiuwen_core::duplexagent::react::ReActTaskExecutor",
-        "结构体",
-        "ReAct任务执行器结构体。"
-      ],
-      "version": "0.1.0"
-    },
-    "openjiuwen_core::duplexagent::react::ToolExposureMode": {
-      "fingerprint": "d61b404192b57fd56224da9e5a6a52e93cec39acca06f3126923968eee175df7",
-      "content": [
-        "duplexagent",
-        "openjiuwen_core::duplexagent::react::ToolExposureMode",
+        "openjiuwen_core::duplexagent::session::ExecutionClass",
         "枚举",
-        "工具exposure模式枚举。"
+        "工具执行类别，控制长短任务之间的抢占。需启用 feature：duplex_core。"
       ],
       "version": "0.1.0"
     },
-    "openjiuwen_core::duplexagent::react::ToolExposurePolicy": {
-      "fingerprint": "1969aa3f5f45ae7fd438a5d1a9c5e5b18cc300646f26a5d9d019193e2954c3a0",
+    "openjiuwen_core::duplexagent::session::FinishScope": {
+      "fingerprint": "dec5364470cb5178367c89f64fe785ba506aa609bfd0e85b3c6e44ab950d0c14",
       "content": [
         "duplexagent",
-        "openjiuwen_core::duplexagent::react::ToolExposurePolicy",
-        "结构体",
-        "工具exposurepolicy结构体。"
-      ],
-      "version": "0.1.0"
-    },
-    "openjiuwen_core::duplexagent::remote_a2a_stream_bridge::LivePushHandler": {
-      "fingerprint": "e4b41dad8d9a5de1310c148feb12f6121228ae952768c88ac4e9044da04a3384",
-      "content": [
-        "duplexagent",
-        "openjiuwen_core::duplexagent::remote_a2a_stream_bridge::LivePushHandler",
-        "类型别名",
-        "livepush处理器类型别名。"
-      ],
-      "version": "0.1.0"
-    },
-    "openjiuwen_core::duplexagent::remote_a2a_stream_bridge::clear": {
-      "fingerprint": "e739e42be4311e2c4ab7408ba695bf21bc7f466e72b5dbafeef6a8a7f0982cea",
-      "content": [
-        "duplexagent",
-        "openjiuwen_core::duplexagent::remote_a2a_stream_bridge::clear",
-        "函数",
-        "clear。"
-      ],
-      "version": "0.1.0"
-    },
-    "openjiuwen_core::duplexagent::remote_a2a_stream_bridge::clear_all": {
-      "fingerprint": "da731bf8c345274538b08ed55ef05e665005e91bddc2bfc4f5d849480397eef9",
-      "content": [
-        "duplexagent",
-        "openjiuwen_core::duplexagent::remote_a2a_stream_bridge::clear_all",
-        "函数",
-        "clearall。"
-      ],
-      "version": "0.1.0"
-    },
-    "openjiuwen_core::duplexagent::remote_a2a_stream_bridge::has_emitter": {
-      "fingerprint": "534fd68f043bdc1c34bfb7c8b16bb154f0a31c3c68636e7071a7d3fde0ef56b1",
-      "content": [
-        "duplexagent",
-        "openjiuwen_core::duplexagent::remote_a2a_stream_bridge::has_emitter",
-        "函数",
-        "判断是否拥有emitter。"
-      ],
-      "version": "0.1.0"
-    },
-    "openjiuwen_core::duplexagent::remote_a2a_stream_bridge::forward_host_event": {
-      "fingerprint": "6f65916336814e19ddb9234cb7ba177e3c09b3da3b2d728cc5ef0396d23da565",
-      "content": [
-        "duplexagent",
-        "openjiuwen_core::duplexagent::remote_a2a_stream_bridge::forward_host_event",
-        "函数",
-        "forwardhost事件。"
-      ],
-      "version": "0.1.0"
-    },
-    "openjiuwen_core::duplexagent::remote_a2a_stream_bridge::forward_host_event_for_call": {
-      "fingerprint": "afec972aaf1485564ed183add4095f06458b5502f72cdc648a21627b0ffa3c83",
-      "content": [
-        "duplexagent",
-        "openjiuwen_core::duplexagent::remote_a2a_stream_bridge::forward_host_event_for_call",
-        "函数",
-        "forwardhost事件forcall。"
-      ],
-      "version": "0.1.0"
-    },
-    "openjiuwen_core::duplexagent::remote_a2a_stream_bridge::flush_final_output": {
-      "fingerprint": "09e4ea28211460ae86f4866c99f25c639fffbce86a36ce5def89b253be1cc752",
-      "content": [
-        "duplexagent",
-        "openjiuwen_core::duplexagent::remote_a2a_stream_bridge::flush_final_output",
-        "函数",
-        "flushfinal输出。"
-      ],
-      "version": "0.1.0"
-    },
-    "openjiuwen_core::duplexagent::remote_a2a_stream_bridge::flush_final_output_for_call": {
-      "fingerprint": "e53c2c2f8e46fe37b2c442932e929ed5cd8de669689159443abc9e8db0dfb652",
-      "content": [
-        "duplexagent",
-        "openjiuwen_core::duplexagent::remote_a2a_stream_bridge::flush_final_output_for_call",
-        "函数",
-        "flushfinal输出forcall。"
-      ],
-      "version": "0.1.0"
-    },
-    "openjiuwen_core::duplexagent::scheduler::DuplexTaskExecutor": {
-      "fingerprint": "d5e79cd341534bf60951f8895d44a19d87699dc70a41487567e87b65baa30dc2",
-      "content": [
-        "duplexagent",
-        "openjiuwen_core::duplexagent::scheduler::DuplexTaskExecutor",
-        "trait",
-        "duplex任务执行器trait。"
-      ],
-      "version": "0.1.0"
-    },
-    "openjiuwen_core::duplexagent::scheduler::PendingFirstDuplexTaskExecutor": {
-      "fingerprint": "4744a760c8aefcdcace2fe1f205b7bb833ecd869f1cbdb07f437833593244e12",
-      "content": [
-        "duplexagent",
-        "openjiuwen_core::duplexagent::scheduler::PendingFirstDuplexTaskExecutor",
-        "结构体",
-        "pendingfirstduplex任务执行器结构体。"
-      ],
-      "version": "0.1.0"
-    },
-    "openjiuwen_core::duplexagent::schema::deferred_a2a_handoff_settle::DEFERRED_HANDOFF_TIMEOUT_PROPERTY": {
-      "fingerprint": "6e9cd0415bd0e1878741cd009f636a3aa271e0c83fa21b5156781b711c7da947",
-      "content": [
-        "duplexagent",
-        "openjiuwen_core::duplexagent::schema::deferred_a2a_handoff_settle::DEFERRED_HANDOFF_TIMEOUT_PROPERTY",
-        "常量",
-        "deferredhandofftimeoutproperty常量。"
-      ],
-      "version": "0.1.0"
-    },
-    "openjiuwen_core::duplexagent::schema::deferred_a2a_handoff_settle::bind_for_host_task": {
-      "fingerprint": "6ae79a283ca4af6f3b6ecd514eec236964102034c1f25ca6cba2b53092edff6e",
-      "content": [
-        "duplexagent",
-        "openjiuwen_core::duplexagent::schema::deferred_a2a_handoff_settle::bind_for_host_task",
-        "函数",
-        "bindforhost任务。"
-      ],
-      "version": "0.1.0"
-    },
-    "openjiuwen_core::duplexagent::schema::deferred_a2a_handoff_settle::bind_a2a_task_id": {
-      "fingerprint": "4a7a742cef021fb3ec8450307d469abd113cadc0579d07b3827f0e855af567c1",
-      "content": [
-        "duplexagent",
-        "openjiuwen_core::duplexagent::schema::deferred_a2a_handoff_settle::bind_a2a_task_id",
-        "函数",
-        "binda2a任务id。"
-      ],
-      "version": "0.1.0"
-    },
-    "openjiuwen_core::duplexagent::schema::deferred_a2a_handoff_settle::set_current_a2a_task_id": {
-      "fingerprint": "f4715462e6ad923424a4001f56c8b0314f46e8b35e0272c9c2ca1a36f7358ffe",
-      "content": [
-        "duplexagent",
-        "openjiuwen_core::duplexagent::schema::deferred_a2a_handoff_settle::set_current_a2a_task_id",
-        "函数",
-        "设置currenta2a任务id。"
-      ],
-      "version": "0.1.0"
-    },
-    "openjiuwen_core::duplexagent::schema::deferred_a2a_handoff_settle::clear_current_a2a_task_id": {
-      "fingerprint": "e4eedc5a20d0367e821e7559a287ae3af807a309ebc93fd5a4cea0138493e803",
-      "content": [
-        "duplexagent",
-        "openjiuwen_core::duplexagent::schema::deferred_a2a_handoff_settle::clear_current_a2a_task_id",
-        "函数",
-        "clearcurrenta2a任务id。"
-      ],
-      "version": "0.1.0"
-    },
-    "openjiuwen_core::duplexagent::schema::deferred_a2a_handoff_settle::current_a2a_task_id": {
-      "fingerprint": "831cc79a52a4920138c324ee9f8fa6dd50a7627e829bd718f3047e9c0451adaa",
-      "content": [
-        "duplexagent",
-        "openjiuwen_core::duplexagent::schema::deferred_a2a_handoff_settle::current_a2a_task_id",
-        "函数",
-        "currenta2a任务id。"
-      ],
-      "version": "0.1.0"
-    },
-    "openjiuwen_core::duplexagent::schema::deferred_a2a_handoff_settle::register": {
-      "fingerprint": "946c2714e3de3e24757636c5037698a963be4257e971b2181c0f3ed93a4c6c0e",
-      "content": [
-        "duplexagent",
-        "openjiuwen_core::duplexagent::schema::deferred_a2a_handoff_settle::register",
-        "函数",
-        "注册。"
-      ],
-      "version": "0.1.0"
-    },
-    "openjiuwen_core::duplexagent::schema::deferred_a2a_handoff_settle::has_pending": {
-      "fingerprint": "4e195907f1b1c379a46f28afe260272d8d4077a4b2ecb868504a4ab422174ddc",
-      "content": [
-        "duplexagent",
-        "openjiuwen_core::duplexagent::schema::deferred_a2a_handoff_settle::has_pending",
-        "函数",
-        "判断是否拥有pending。"
-      ],
-      "version": "0.1.0"
-    },
-    "openjiuwen_core::duplexagent::schema::deferred_a2a_handoff_settle::complete": {
-      "fingerprint": "f3481a31e57d769fdedf9cf8476aefa6626d796fa83d149824efd0c25ea48b53",
-      "content": [
-        "duplexagent",
-        "openjiuwen_core::duplexagent::schema::deferred_a2a_handoff_settle::complete",
-        "函数",
-        "complete。"
-      ],
-      "version": "0.1.0"
-    },
-    "openjiuwen_core::duplexagent::schema::deferred_a2a_handoff_settle::fail": {
-      "fingerprint": "b408ed27c6a869f442ebbdeb03cc62a6e3b0eb133b7b1e5acc5d8ebcb994fd0b",
-      "content": [
-        "duplexagent",
-        "openjiuwen_core::duplexagent::schema::deferred_a2a_handoff_settle::fail",
-        "函数",
-        "fail。"
-      ],
-      "version": "0.1.0"
-    },
-    "openjiuwen_core::duplexagent::schema::deferred_a2a_handoff_settle::await_result": {
-      "fingerprint": "976b96693d09576a039cebaeb57284cdd4907c13f811eff091994b88fbade905",
-      "content": [
-        "duplexagent",
-        "openjiuwen_core::duplexagent::schema::deferred_a2a_handoff_settle::await_result",
-        "函数",
-        "await结果。"
-      ],
-      "version": "0.1.0"
-    },
-    "openjiuwen_core::duplexagent::schema::deferred_a2a_handoff_settle::clear_all": {
-      "fingerprint": "632274105dc12e4e3f965ebe34c8dcb8c3e364f4022ab390f5b878a96c30d828",
-      "content": [
-        "duplexagent",
-        "openjiuwen_core::duplexagent::schema::deferred_a2a_handoff_settle::clear_all",
-        "函数",
-        "clearall。"
-      ],
-      "version": "0.1.0"
-    },
-    "openjiuwen_core::duplexagent::schema::deferred_a2a_handoff_settle::is_delegation_progress_type": {
-      "fingerprint": "1e5fb3c4bf8498f3ce8ec927f28f2c944047aef9dc9007b6f41c1a5d0e7e0749",
-      "content": [
-        "duplexagent",
-        "openjiuwen_core::duplexagent::schema::deferred_a2a_handoff_settle::is_delegation_progress_type",
-        "函数",
-        "判断delegationprogress类型是否成立。"
-      ],
-      "version": "0.1.0"
-    },
-    "openjiuwen_core::duplexagent::schema::deferred_a2a_handoff_settle::set_deferred_handoff_timeout_override": {
-      "fingerprint": "5c6e412ce9d307e1ac611c71d79b928116b8268d46f5169f0590a59b9f04e79f",
-      "content": [
-        "duplexagent",
-        "openjiuwen_core::duplexagent::schema::deferred_a2a_handoff_settle::set_deferred_handoff_timeout_override",
-        "函数",
-        "设置deferredhandofftimeoutoverride。"
-      ],
-      "version": "0.1.0"
-    },
-    "openjiuwen_core::duplexagent::schema::deferred_a2a_handoff_settle::resolve_deferred_handoff_timeout_seconds": {
-      "fingerprint": "133de983e9aa2762893b1e7c1a690d9a1488770ad5ff26dbf96aa47627781dfb",
-      "content": [
-        "duplexagent",
-        "openjiuwen_core::duplexagent::schema::deferred_a2a_handoff_settle::resolve_deferred_handoff_timeout_seconds",
-        "函数",
-        "resolvedeferredhandofftimeoutseconds。"
-      ],
-      "version": "0.1.0"
-    },
-    "openjiuwen_core::duplexagent::schema::react_round_context::CONTEXT_ENGINE_EXTRA_KEY": {
-      "fingerprint": "597f134cb933bc2ffd44acb48ec419f0e402c42f3b5be9a7edc9022a481d0ed7",
-      "content": [
-        "duplexagent",
-        "openjiuwen_core::duplexagent::schema::react_round_context::CONTEXT_ENGINE_EXTRA_KEY",
-        "常量",
-        "上下文engineextrakey常量。"
-      ],
-      "version": "0.1.0"
-    },
-    "openjiuwen_core::duplexagent::schema::react_round_context::FORCE_FINISH_TA_ASSISTANT": {
-      "fingerprint": "a6d1252da1b7cf6c65cab5f8fdf45a58ab05f4a011d5721728e301c2ce0b7f1f",
-      "content": [
-        "duplexagent",
-        "openjiuwen_core::duplexagent::schema::react_round_context::FORCE_FINISH_TA_ASSISTANT",
-        "常量",
-        "forcefinishtaassistant常量。"
-      ],
-      "version": "0.1.0"
-    },
-    "openjiuwen_core::duplexagent::schema::react_round_context::bind_task_scope": {
-      "fingerprint": "aec4b44b2fcc21cac96d73f42a02e6ea1031e4f70d32e9b16448e37498fc6649",
-      "content": [
-        "duplexagent",
-        "openjiuwen_core::duplexagent::schema::react_round_context::bind_task_scope",
-        "函数",
-        "bind任务作用域。"
-      ],
-      "version": "0.1.0"
-    },
-    "openjiuwen_core::duplexagent::schema::react_round_context::current_task_id": {
-      "fingerprint": "62bf1e6dddb6fcee37761fce4f3ba7c9c553f82b382852864494ab48735425b0",
-      "content": [
-        "duplexagent",
-        "openjiuwen_core::duplexagent::schema::react_round_context::current_task_id",
-        "函数",
-        "current任务id。"
-      ],
-      "version": "0.1.0"
-    },
-    "openjiuwen_core::duplexagent::schema::react_round_context::current_host_task_id": {
-      "fingerprint": "66ec6be37a7503bf36d5e4b79d6976ab7783695409119abb46fe85faa677e11a",
-      "content": [
-        "duplexagent",
-        "openjiuwen_core::duplexagent::schema::react_round_context::current_host_task_id",
-        "函数",
-        "currenthost任务id。"
-      ],
-      "version": "0.1.0"
-    },
-    "openjiuwen_core::duplexagent::schema::react_round_context::current_ua_turn_seq": {
-      "fingerprint": "a901c0952e12ced282b9cef3fe4519a763a987f9ebf6aac748e5cf49733d29d8",
-      "content": [
-        "duplexagent",
-        "openjiuwen_core::duplexagent::schema::react_round_context::current_ua_turn_seq",
-        "函数",
-        "currentuaturnseq。"
-      ],
-      "version": "0.1.0"
-    },
-    "openjiuwen_core::duplexagent::schema::react_round_context::current_host_ua_turn_seq": {
-      "fingerprint": "65f5b7ed0aed2c9a5f1c5a73c85e5931187bf2b3dfdf680e961abc8cb7de0785",
-      "content": [
-        "duplexagent",
-        "openjiuwen_core::duplexagent::schema::react_round_context::current_host_ua_turn_seq",
-        "函数",
-        "currenthostuaturnseq。"
-      ],
-      "version": "0.1.0"
-    },
-    "openjiuwen_core::duplexagent::schema::react_round_context::stamp_round_or_null": {
-      "fingerprint": "ec41b28a5ae331ebbb65ee12ddef9a623bd50f5d2b4ba2bcfaa60757d3bbaaab",
-      "content": [
-        "duplexagent",
-        "openjiuwen_core::duplexagent::schema::react_round_context::stamp_round_or_null",
-        "函数",
-        "stamproundornull。"
-      ],
-      "version": "0.1.0"
-    },
-    "openjiuwen_core::duplexagent::schema::react_round_context::set_stamp_round": {
-      "fingerprint": "b87c7648421775e935e75f437ce09a61dddf2f4c7924fe2357c8d95de3055a92",
-      "content": [
-        "duplexagent",
-        "openjiuwen_core::duplexagent::schema::react_round_context::set_stamp_round",
-        "函数",
-        "设置stampround。"
-      ],
-      "version": "0.1.0"
-    },
-    "openjiuwen_core::duplexagent::schema::react_round_context::clear_stamp_round": {
-      "fingerprint": "6d800fb0206f0b6df4605fc31443c6a1992677e9e4ad07a290f24cde0ab6864c",
-      "content": [
-        "duplexagent",
-        "openjiuwen_core::duplexagent::schema::react_round_context::clear_stamp_round",
-        "函数",
-        "clearstampround。"
-      ],
-      "version": "0.1.0"
-    },
-    "openjiuwen_core::duplexagent::schema::react_round_context::bind_ua_turn_seq": {
-      "fingerprint": "ea630877f06571b12a368287300718d09818a3092272d4f6a3cd8f03480dbe00",
-      "content": [
-        "duplexagent",
-        "openjiuwen_core::duplexagent::schema::react_round_context::bind_ua_turn_seq",
-        "函数",
-        "binduaturnseq。"
-      ],
-      "version": "0.1.0"
-    },
-    "openjiuwen_core::duplexagent::schema::react_round_context::bind_merge_shared_session_history": {
-      "fingerprint": "54af2beba2e1690879f247d0a634ee496d68204cc2d76f793d2271f2e6537420",
-      "content": [
-        "duplexagent",
-        "openjiuwen_core::duplexagent::schema::react_round_context::bind_merge_shared_session_history",
-        "函数",
-        "bind合并shared会话history。"
-      ],
-      "version": "0.1.0"
-    },
-    "openjiuwen_core::duplexagent::schema::react_round_context::should_merge_shared_session_history": {
-      "fingerprint": "02ddf9fcbec99f60f62b7e93be857217f9c1d091ba41487d9b38f79d68fdf89d",
-      "content": [
-        "duplexagent",
-        "openjiuwen_core::duplexagent::schema::react_round_context::should_merge_shared_session_history",
-        "函数",
-        "should合并shared会话history。"
-      ],
-      "version": "0.1.0"
-    },
-    "openjiuwen_core::duplexagent::schema::react_round_context::bind_background_completion_round": {
-      "fingerprint": "aef2ef9cfae58c00f252a14a575cf34779c6b7a0ba9246067f6d39fc808f73df",
-      "content": [
-        "duplexagent",
-        "openjiuwen_core::duplexagent::schema::react_round_context::bind_background_completion_round",
-        "函数",
-        "bindbackgroundcompletionround。"
-      ],
-      "version": "0.1.0"
-    },
-    "openjiuwen_core::duplexagent::schema::react_round_context::is_background_completion_round": {
-      "fingerprint": "632d0ac444c224b9ebe02f360e8eeb8738c8cb26ff3fc57fe8aa11e92c8a287c",
-      "content": [
-        "duplexagent",
-        "openjiuwen_core::duplexagent::schema::react_round_context::is_background_completion_round",
-        "函数",
-        "判断backgroundcompletionround是否成立。"
-      ],
-      "version": "0.1.0"
-    },
-    "openjiuwen_core::duplexagent::schema::react_round_context::bind_remote_delegation_progress_stage": {
-      "fingerprint": "7f1e348ae49332103d15e9190b0d36c2dffc45f9d3aaf246fd299392a5aed9fd",
-      "content": [
-        "duplexagent",
-        "openjiuwen_core::duplexagent::schema::react_round_context::bind_remote_delegation_progress_stage",
-        "函数",
-        "bind远程delegationprogressstage。"
-      ],
-      "version": "0.1.0"
-    },
-    "openjiuwen_core::duplexagent::schema::react_round_context::get_remote_delegation_progress_stage": {
-      "fingerprint": "fa8710d116786bd2421bb4ea847ef55cf15b4bda2fec8ca63cf8a62dd43d419f",
-      "content": [
-        "duplexagent",
-        "openjiuwen_core::duplexagent::schema::react_round_context::get_remote_delegation_progress_stage",
-        "函数",
-        "获取远程delegationprogressstage。"
-      ],
-      "version": "0.1.0"
-    },
-    "openjiuwen_core::duplexagent::schema::react_round_context::set_model_call_id": {
-      "fingerprint": "9a84fb7022f7e1fdd6e43840365e8506bc0198f49b9030cc8ca025dbc8c28410",
-      "content": [
-        "duplexagent",
-        "openjiuwen_core::duplexagent::schema::react_round_context::set_model_call_id",
-        "函数",
-        "设置模型callid。"
-      ],
-      "version": "0.1.0"
-    },
-    "openjiuwen_core::duplexagent::schema::react_round_context::current_model_call_id": {
-      "fingerprint": "ac4ad92a5acd7549211fcd8a11048a5c1870de62cec8855359f21ccd44a49db8",
-      "content": [
-        "duplexagent",
-        "openjiuwen_core::duplexagent::schema::react_round_context::current_model_call_id",
-        "函数",
-        "current模型callid。"
-      ],
-      "version": "0.1.0"
-    },
-    "openjiuwen_core::duplexagent::schema::react_round_context::set_rail_context_messages": {
-      "fingerprint": "978779a5bb589a43113a7fe208d84c95767f09e252fb400a7697fcaf1331ce2d",
-      "content": [
-        "duplexagent",
-        "openjiuwen_core::duplexagent::schema::react_round_context::set_rail_context_messages",
-        "函数",
-        "设置rail上下文messages。"
-      ],
-      "version": "0.1.0"
-    },
-    "openjiuwen_core::duplexagent::schema::react_round_context::current_rail_context_messages": {
-      "fingerprint": "0e385078a86bbb51271c6c7b65fe18640bdad5e1db58325bb9683f850e57043e",
-      "content": [
-        "duplexagent",
-        "openjiuwen_core::duplexagent::schema::react_round_context::current_rail_context_messages",
-        "函数",
-        "currentrail上下文messages。"
-      ],
-      "version": "0.1.0"
-    },
-    "openjiuwen_core::duplexagent::schema::react_round_context::clear_model_call_id": {
-      "fingerprint": "b49113d512226c23f7c8d0dc3b6281e82019e76703451856daaed1f741ac7172",
-      "content": [
-        "duplexagent",
-        "openjiuwen_core::duplexagent::schema::react_round_context::clear_model_call_id",
-        "函数",
-        "clear模型callid。"
-      ],
-      "version": "0.1.0"
-    },
-    "openjiuwen_core::duplexagent::schema::react_round_context::bind_remote_delegation_progress_payload": {
-      "fingerprint": "264244cf05eef6c15a434a8bc29536173ac4eb8d8dcca678e54df8299322b461",
-      "content": [
-        "duplexagent",
-        "openjiuwen_core::duplexagent::schema::react_round_context::bind_remote_delegation_progress_payload",
-        "函数",
-        "bind远程delegationprogresspayload。"
-      ],
-      "version": "0.1.0"
-    },
-    "openjiuwen_core::duplexagent::schema::react_round_context::get_remote_delegation_progress_payload": {
-      "fingerprint": "0b0d80ae8181f537adb5db5ce21dab43c7fc0ccd2b9639268ba8a045338a047a",
-      "content": [
-        "duplexagent",
-        "openjiuwen_core::duplexagent::schema::react_round_context::get_remote_delegation_progress_payload",
-        "函数",
-        "获取远程delegationprogresspayload。"
-      ],
-      "version": "0.1.0"
-    },
-    "openjiuwen_core::duplexagent::schema::react_round_context::remote_progress_stage": {
-      "fingerprint": "64b06e4652b789b2f2cf86eebe2a5c32f83ba3ef4bc70b88596739e4b4332a91",
-      "content": [
-        "duplexagent",
-        "openjiuwen_core::duplexagent::schema::react_round_context::remote_progress_stage",
-        "函数",
-        "远程progressstage。"
-      ],
-      "version": "0.1.0"
-    },
-    "openjiuwen_core::duplexagent::schema::react_round_context::remote_progress_message": {
-      "fingerprint": "c12dafba50020b86b388479a8942ed3660744fdab65f4508e1461185efabc1bd",
-      "content": [
-        "duplexagent",
-        "openjiuwen_core::duplexagent::schema::react_round_context::remote_progress_message",
-        "函数",
-        "远程progress消息。"
-      ],
-      "version": "0.1.0"
-    },
-    "openjiuwen_core::duplexagent::schema::react_round_context::remote_progress_mcp_task_id": {
-      "fingerprint": "7f71b5809793fa531cd411f73022522f419fb1e8f421bb9d0b9449c303308929",
-      "content": [
-        "duplexagent",
-        "openjiuwen_core::duplexagent::schema::react_round_context::remote_progress_mcp_task_id",
-        "函数",
-        "远程progressmcp任务id。"
-      ],
-      "version": "0.1.0"
-    },
-    "openjiuwen_core::duplexagent::schema::react_round_context::remote_progress_a2a_task_id": {
-      "fingerprint": "5f4b722b8e120589b185f745b71d827644df30869f934e95ce934d70e4586d8d",
-      "content": [
-        "duplexagent",
-        "openjiuwen_core::duplexagent::schema::react_round_context::remote_progress_a2a_task_id",
-        "函数",
-        "远程progressa2a任务id。"
-      ],
-      "version": "0.1.0"
-    },
-    "openjiuwen_core::duplexagent::schema::react_round_context::remote_progress_tool_name": {
-      "fingerprint": "d919ce12092f8a6e9e22752bc47cefae0a3a7d0d6de71519e69ec4e1f7b83829",
-      "content": [
-        "duplexagent",
-        "openjiuwen_core::duplexagent::schema::react_round_context::remote_progress_tool_name",
-        "函数",
-        "远程progress工具name。"
-      ],
-      "version": "0.1.0"
-    },
-    "openjiuwen_core::duplexagent::schema::react_round_context::bind_mcp_async_task_progress_payload": {
-      "fingerprint": "8c18414aea6565b0c084696a88889d59a1e7dacda70e56407dcf38e8ce526122",
-      "content": [
-        "duplexagent",
-        "openjiuwen_core::duplexagent::schema::react_round_context::bind_mcp_async_task_progress_payload",
-        "函数",
-        "bindmcpasync任务progresspayload。"
-      ],
-      "version": "0.1.0"
-    },
-    "openjiuwen_core::duplexagent::schema::react_round_context::get_mcp_async_task_progress_payload": {
-      "fingerprint": "7b44ee6cce428b9d5a4d892f70f2282a37de408eb0787d83d0fdc680f456b216",
-      "content": [
-        "duplexagent",
-        "openjiuwen_core::duplexagent::schema::react_round_context::get_mcp_async_task_progress_payload",
-        "函数",
-        "获取mcpasync任务progresspayload。"
-      ],
-      "version": "0.1.0"
-    },
-    "openjiuwen_core::duplexagent::schema::react_round_context::set_stream_event_emitter": {
-      "fingerprint": "2b73e4617895d7e0b52ab94fc46ccc65eed0228880fac90855dd64a2d8c0ec33",
-      "content": [
-        "duplexagent",
-        "openjiuwen_core::duplexagent::schema::react_round_context::set_stream_event_emitter",
-        "函数",
-        "设置流事件emitter。"
-      ],
-      "version": "0.1.0"
-    },
-    "openjiuwen_core::duplexagent::schema::react_round_context::current_stream_event_emitter": {
-      "fingerprint": "b3a98a1627411138f7dab0780f911a61f5c45cc35a3e9b4da0a5f2d519fc8463",
-      "content": [
-        "duplexagent",
-        "openjiuwen_core::duplexagent::schema::react_round_context::current_stream_event_emitter",
-        "函数",
-        "current流事件emitter。"
-      ],
-      "version": "0.1.0"
-    },
-    "openjiuwen_core::duplexagent::schema::react_round_context::set_background_async_event_emitter": {
-      "fingerprint": "496fd445e38d338c2fe3cc30f51ff415d0f2e512c5e515984166f6e5d40dc95f",
-      "content": [
-        "duplexagent",
-        "openjiuwen_core::duplexagent::schema::react_round_context::set_background_async_event_emitter",
-        "函数",
-        "设置backgroundasync事件emitter。"
-      ],
-      "version": "0.1.0"
-    },
-    "openjiuwen_core::duplexagent::schema::react_round_context::current_background_async_event_emitter": {
-      "fingerprint": "411053b6c344c354bd133d1630879d9d06ef6fd83b2719385885676463f4f549",
-      "content": [
-        "duplexagent",
-        "openjiuwen_core::duplexagent::schema::react_round_context::current_background_async_event_emitter",
-        "函数",
-        "currentbackgroundasync事件emitter。"
-      ],
-      "version": "0.1.0"
-    },
-    "openjiuwen_core::duplexagent::schema::react_round_context::set_task_scoped_session": {
-      "fingerprint": "56baf73432bc3c195bb50c551988528f2bc87bcf2c32b68cb63df3fe9920c7d5",
-      "content": [
-        "duplexagent",
-        "openjiuwen_core::duplexagent::schema::react_round_context::set_task_scoped_session",
-        "函数",
-        "设置任务scoped会话。"
-      ],
-      "version": "0.1.0"
-    },
-    "openjiuwen_core::duplexagent::schema::react_round_context::current_task_scoped_session": {
-      "fingerprint": "1738f439976599817b0769efbe168a29b7545c416b8c313caecaa3665b0d4454",
-      "content": [
-        "duplexagent",
-        "openjiuwen_core::duplexagent::schema::react_round_context::current_task_scoped_session",
-        "函数",
-        "current任务scoped会话。"
-      ],
-      "version": "0.1.0"
-    },
-    "openjiuwen_core::duplexagent::schema::react_round_context::clear_task_scope": {
-      "fingerprint": "abc8aa3c3c52ae2f98bc4b6977d70cdefcdf7a0313e2b71388d2e67f8498437e",
-      "content": [
-        "duplexagent",
-        "openjiuwen_core::duplexagent::schema::react_round_context::clear_task_scope",
-        "函数",
-        "clear任务作用域。"
-      ],
-      "version": "0.1.0"
-    },
-    "openjiuwen_core::duplexagent::schema::BackgroundCompletionQueryFormatter": {
-      "fingerprint": "4cca575956e864f7e6036a833c56b6f16468b839be2d11974ae29a02cb55d913",
-      "content": [
-        "duplexagent",
-        "openjiuwen_core::duplexagent::schema::BackgroundCompletionQueryFormatter",
-        "trait",
-        "backgroundcompletionqueryformattertrait。"
-      ],
-      "version": "0.1.0"
-    },
-    "openjiuwen_core::duplexagent::schema::DefaultBackgroundCompletionQueryFormatter": {
-      "fingerprint": "7a96b3c68401b430329df90206659a18452b8a00c0e03115651730a95d213092",
-      "content": [
-        "duplexagent",
-        "openjiuwen_core::duplexagent::schema::DefaultBackgroundCompletionQueryFormatter",
-        "结构体",
-        "defaultbackgroundcompletionqueryformatter结构体。"
-      ],
-      "version": "0.1.0"
-    },
-    "openjiuwen_core::duplexagent::schema::BackgroundDelegationCompletionPayload": {
-      "fingerprint": "cc05ff1f050916e32a507670cfe1ebc02f7802e39a58e15b35aa405503f07f89",
-      "content": [
-        "duplexagent",
-        "openjiuwen_core::duplexagent::schema::BackgroundDelegationCompletionPayload",
-        "结构体",
-        "backgrounddelegationcompletionpayload结构体。"
-      ],
-      "version": "0.1.0"
-    },
-    "openjiuwen_core::duplexagent::schema::GatedCancelSide": {
-      "fingerprint": "97b4e2d67ecd466f415e9566e86def7360011df7699f2df11daeb32625ba5167",
-      "content": [
-        "duplexagent",
-        "openjiuwen_core::duplexagent::schema::GatedCancelSide",
+        "openjiuwen_core::duplexagent::session::FinishScope",
         "枚举",
-        "gatedcancelside枚举。"
+        "强制结束的作用范围。需启用 feature：duplex_core。"
       ],
       "version": "0.1.0"
     },
-    "openjiuwen_core::duplexagent::schema::CancelTaFormatter": {
-      "fingerprint": "88aa13b0f280a0753a4f1d489f182b3385bbde47231232d32d70f9edfac274cc",
+    "openjiuwen_core::duplexagent::session::Match": {
+      "fingerprint": "ac8eb73a89e76a4f41a4bb8fd03e89568a7f64f5011dc702ca927e5f458185fe",
       "content": [
         "duplexagent",
-        "openjiuwen_core::duplexagent::schema::CancelTaFormatter",
-        "trait",
-        "canceltaformattertrait。"
-      ],
-      "version": "0.1.0"
-    },
-    "openjiuwen_core::duplexagent::schema::GatedBargeCancelHandler": {
-      "fingerprint": "d9aac8e89002223823521faa42fbe4bfd30a7a1d1d7defa83757f831d7cabbcb",
-      "content": [
-        "duplexagent",
-        "openjiuwen_core::duplexagent::schema::GatedBargeCancelHandler",
-        "trait",
-        "gatedbargecancel处理器trait。"
-      ],
-      "version": "0.1.0"
-    },
-    "openjiuwen_core::duplexagent::schema::GatedToolCall": {
-      "fingerprint": "4bbc4f74623cb81ad029c977544a52de6bbd78ef4c17563f60aee8ea1b1992d2",
-      "content": [
-        "duplexagent",
-        "openjiuwen_core::duplexagent::schema::GatedToolCall",
-        "结构体",
-        "gated工具call结构体。"
-      ],
-      "version": "0.1.0"
-    },
-    "openjiuwen_core::duplexagent::schema::GatedToolCallKeys": {
-      "fingerprint": "b94c1e4a3984c389e6319ab5f51cd817052a6c2a22b0123d833905b02756b3bf",
-      "content": [
-        "duplexagent",
-        "openjiuwen_core::duplexagent::schema::GatedToolCallKeys",
-        "结构体",
-        "gated工具callkeys结构体。"
-      ],
-      "version": "0.1.0"
-    },
-    "openjiuwen_core::duplexagent::schema::default_registry": {
-      "fingerprint": "9b9a5881c7a5488a294818792c3a6e346abbb23d33679f1b731f09156a3dfb66",
-      "content": [
-        "duplexagent",
-        "openjiuwen_core::duplexagent::schema::default_registry",
-        "函数",
-        "default注册表。"
-      ],
-      "version": "0.1.0"
-    },
-    "openjiuwen_core::duplexagent::schema::InFlightDelegationKeys": {
-      "fingerprint": "ebfffc4ed2e8b85d53b9a8fe526f9f8816dfaa0274e8ada1cd44697e3a8d834c",
-      "content": [
-        "duplexagent",
-        "openjiuwen_core::duplexagent::schema::InFlightDelegationKeys",
-        "结构体",
-        "inflightdelegationkeys结构体。"
-      ],
-      "version": "0.1.0"
-    },
-    "openjiuwen_core::duplexagent::schema::DefaultInFlightPlaceholderFormatter": {
-      "fingerprint": "effe128536ac79261a22d8106461fddf3bda00ab1562d98fca99a0d81d5cb7de",
-      "content": [
-        "duplexagent",
-        "openjiuwen_core::duplexagent::schema::DefaultInFlightPlaceholderFormatter",
-        "结构体",
-        "defaultinflightplaceholderformatter结构体。"
-      ],
-      "version": "0.1.0"
-    },
-    "openjiuwen_core::duplexagent::schema::InFlightPlaceholderFormatter": {
-      "fingerprint": "cf49478854f620a28e719e139b22bae2c0fbe4b2293db247021f63a9be2ce354",
-      "content": [
-        "duplexagent",
-        "openjiuwen_core::duplexagent::schema::InFlightPlaceholderFormatter",
-        "trait",
-        "inflightplaceholderformattertrait。"
-      ],
-      "version": "0.1.0"
-    },
-    "openjiuwen_core::duplexagent::schema::RemoteDelegationProgressPayload": {
-      "fingerprint": "2fae406c7a586185cd410a2045b205a9bae94b41a85475154d363c7d1aa29248",
-      "content": [
-        "duplexagent",
-        "openjiuwen_core::duplexagent::schema::RemoteDelegationProgressPayload",
-        "结构体",
-        "远程delegationprogresspayload结构体。"
-      ],
-      "version": "0.1.0"
-    },
-    "openjiuwen_core::duplexagent::schema::RemoteDelegationProgressQueryFormatter": {
-      "fingerprint": "a69066a83ceb2c16803bdeb915bec34728c98dc96860d01ca0dab3c7db009d8e",
-      "content": [
-        "duplexagent",
-        "openjiuwen_core::duplexagent::schema::RemoteDelegationProgressQueryFormatter",
-        "trait",
-        "远程delegationprogressqueryformattertrait。"
-      ],
-      "version": "0.1.0"
-    },
-    "openjiuwen_core::duplexagent::schema::InFlightPlaceholderContent": {
-      "fingerprint": "3ddb1edaaf6c70936d106176f5d6884c64d307075390e5d1e2fc65ce6b2279fe",
-      "content": [
-        "duplexagent",
-        "openjiuwen_core::duplexagent::schema::InFlightPlaceholderContent",
-        "结构体",
-        "inflightplaceholdercontent结构体。"
-      ],
-      "version": "0.1.0"
-    },
-    "openjiuwen_core::duplexagent::schema::SyntheticTaContent": {
-      "fingerprint": "4949d6e4dbf90d91e697d2d022054da13fe03f38f495b878bc2ed6ae6d5ed2ae",
-      "content": [
-        "duplexagent",
-        "openjiuwen_core::duplexagent::schema::SyntheticTaContent",
-        "类型别名",
-        "synthetictacontent类型别名。"
-      ],
-      "version": "0.1.0"
-    },
-    "openjiuwen_core::duplexagent::stream::agent_stream_session_support::AgentStreamLiveDrainHandler": {
-      "fingerprint": "0e0c267f5f46a6647ce2fb090149aece4c9e1d2976ecf9f29c8e83afdfa8ccb8",
-      "content": [
-        "duplexagent",
-        "openjiuwen_core::duplexagent::stream::agent_stream_session_support::AgentStreamLiveDrainHandler",
-        "类型别名",
-        "智能体流livedrain处理器类型别名。"
-      ],
-      "version": "0.1.0"
-    },
-    "openjiuwen_core::duplexagent::stream::agent_stream_session_support::StreamTaskBindHandler": {
-      "fingerprint": "8de48736895faf66d407bb2b345030e5c14d33180231ed9532017d0beb59772d",
-      "content": [
-        "duplexagent",
-        "openjiuwen_core::duplexagent::stream::agent_stream_session_support::StreamTaskBindHandler",
-        "类型别名",
-        "流任务bind处理器类型别名。"
-      ],
-      "version": "0.1.0"
-    },
-    "openjiuwen_core::duplexagent::stream::agent_stream_session_support::set_agent_stream_live_drain_handler": {
-      "fingerprint": "bbe231bacfd605def39b6cbca974510f9a0326400d893e2b55650905be1fb151",
-      "content": [
-        "duplexagent",
-        "openjiuwen_core::duplexagent::stream::agent_stream_session_support::set_agent_stream_live_drain_handler",
-        "函数",
-        "设置智能体流livedrain处理器。"
-      ],
-      "version": "0.1.0"
-    },
-    "openjiuwen_core::duplexagent::stream::agent_stream_session_support::set_reply_id_bind_handler": {
-      "fingerprint": "efb8dc1bd8b1bafa6226aaf36c139de3fdaed46584b346d3b1250770820a8b7c",
-      "content": [
-        "duplexagent",
-        "openjiuwen_core::duplexagent::stream::agent_stream_session_support::set_reply_id_bind_handler",
-        "函数",
-        "设置replyidbind处理器。"
-      ],
-      "version": "0.1.0"
-    },
-    "openjiuwen_core::duplexagent::stream::agent_stream_session_support::set_stream_task_bind_handler": {
-      "fingerprint": "82aa8f060f1231bf466a932b57ed2820d479e5e5fb7350cb008fb7b42ede8841",
-      "content": [
-        "duplexagent",
-        "openjiuwen_core::duplexagent::stream::agent_stream_session_support::set_stream_task_bind_handler",
-        "函数",
-        "设置流任务bind处理器。"
-      ],
-      "version": "0.1.0"
-    },
-    "openjiuwen_core::duplexagent::stream::agent_stream_session_support::notify_reply_id_bound": {
-      "fingerprint": "1a5eceb8430b9cf6e77bd3d624be774219147bb95bff24cb8db298e13265588b",
-      "content": [
-        "duplexagent",
-        "openjiuwen_core::duplexagent::stream::agent_stream_session_support::notify_reply_id_bound",
-        "函数",
-        "notifyreplyidbound。"
-      ],
-      "version": "0.1.0"
-    },
-    "openjiuwen_core::duplexagent::stream::agent_stream_session_support::notify_stream_task_bound": {
-      "fingerprint": "5ed56edc67777461b0c03d78714dc6bfec98fcbc6d57f9e3f7188348280eece7",
-      "content": [
-        "duplexagent",
-        "openjiuwen_core::duplexagent::stream::agent_stream_session_support::notify_stream_task_bound",
-        "函数",
-        "notify流任务bound。"
-      ],
-      "version": "0.1.0"
-    },
-    "openjiuwen_core::duplexagent::stream::agent_stream_session_support::AGENT_EVENTS_ENABLED_STATE_KEY": {
-      "fingerprint": "7d567cad4d56c8287d9f231bb1c6f61818d55e39df4f68cb230488a316c9b60e",
-      "content": [
-        "duplexagent",
-        "openjiuwen_core::duplexagent::stream::agent_stream_session_support::AGENT_EVENTS_ENABLED_STATE_KEY",
-        "常量",
-        "智能体eventsenabled状态key常量。"
-      ],
-      "version": "0.1.0"
-    },
-    "openjiuwen_core::duplexagent::stream::agent_stream_session_support::ensure_stream_modes": {
-      "fingerprint": "1d79a33c229c5608c1e7fe43d8809e16e475081e257d14ebd9bf6875faf3004f",
-      "content": [
-        "duplexagent",
-        "openjiuwen_core::duplexagent::stream::agent_stream_session_support::ensure_stream_modes",
-        "函数",
-        "ensure流modes。"
-      ],
-      "version": "0.1.0"
-    },
-    "openjiuwen_core::duplexagent::stream::agent_stream_session_support::enable_agent_events": {
-      "fingerprint": "394978e266a5872a54b601844fc5296ac6a6c362206abc54178760d245dbaf1c",
-      "content": [
-        "duplexagent",
-        "openjiuwen_core::duplexagent::stream::agent_stream_session_support::enable_agent_events",
-        "函数",
-        "enable智能体events。"
-      ],
-      "version": "0.1.0"
-    },
-    "openjiuwen_core::duplexagent::stream::agent_stream_session_support::prepare_streaming_session": {
-      "fingerprint": "43d7bf9c628d1521bf1725e4e03dba96698ee23f99559b2536b5de79b79fa66b",
-      "content": [
-        "duplexagent",
-        "openjiuwen_core::duplexagent::stream::agent_stream_session_support::prepare_streaming_session",
-        "函数",
-        "preparestreaming会话。"
-      ],
-      "version": "0.1.0"
-    },
-    "openjiuwen_core::duplexagent::stream::agent_stream_session_support::has_agent_events": {
-      "fingerprint": "617a4241d717ae4522faa02c861aff1cc70a8815b5b1bb6feaa3a97b64a9a3c0",
-      "content": [
-        "duplexagent",
-        "openjiuwen_core::duplexagent::stream::agent_stream_session_support::has_agent_events",
-        "函数",
-        "判断是否拥有智能体events。"
-      ],
-      "version": "0.1.0"
-    },
-    "openjiuwen_core::duplexagent::stream::agent_stream_session_support::has_output_stream": {
-      "fingerprint": "394896d388d42955e398b42a0ec93d987a55acb69b8225932e88838cdabb912b",
-      "content": [
-        "duplexagent",
-        "openjiuwen_core::duplexagent::stream::agent_stream_session_support::has_output_stream",
-        "函数",
-        "判断是否拥有输出流。"
-      ],
-      "version": "0.1.0"
-    },
-    "openjiuwen_core::duplexagent::stream::agent_stream_session_support::should_stream_model": {
-      "fingerprint": "01ec63359d9c28e8978985f5978f9c34fde9f9668ed2059187e72ee9f1da864c",
-      "content": [
-        "duplexagent",
-        "openjiuwen_core::duplexagent::stream::agent_stream_session_support::should_stream_model",
-        "函数",
-        "should流模型。"
-      ],
-      "version": "0.1.0"
-    },
-    "openjiuwen_core::duplexagent::stream::agent_stream_session_support::write_agent_stream_event": {
-      "fingerprint": "f1317ea0b51f9ed044cb2e07f631f29977e9b11ffe1d2b8f5d209c5e81e7c879",
-      "content": [
-        "duplexagent",
-        "openjiuwen_core::duplexagent::stream::agent_stream_session_support::write_agent_stream_event",
-        "函数",
-        "write智能体流事件。"
-      ],
-      "version": "0.1.0"
-    },
-    "openjiuwen_core::duplexagent::stream::AgentStreamEvent": {
-      "fingerprint": "885e785a7640bb3141cbee694ce822bf54e82e1e5c268d18398afa04c90fed11",
-      "content": [
-        "duplexagent",
-        "openjiuwen_core::duplexagent::stream::AgentStreamEvent",
-        "结构体",
-        "智能体流事件结构体。"
-      ],
-      "version": "0.1.0"
-    },
-    "openjiuwen_core::duplexagent::stream::AgentStreamEventEmitter": {
-      "fingerprint": "85c61ccf28a5b56336f7e52826f44b5bedc9237294074c1b5e6cd258cec82daf",
-      "content": [
-        "duplexagent",
-        "openjiuwen_core::duplexagent::stream::AgentStreamEventEmitter",
-        "结构体",
-        "智能体流事件emitter结构体。"
-      ],
-      "version": "0.1.0"
-    },
-    "openjiuwen_core::duplexagent::stream::AgentStreamEventType": {
-      "fingerprint": "2d584e4b6d215067cdd889710dedb5326fb80e95c55236313f2d14725f17b9d3",
-      "content": [
-        "duplexagent",
-        "openjiuwen_core::duplexagent::stream::AgentStreamEventType",
+        "openjiuwen_core::duplexagent::session::Match",
         "枚举",
-        "智能体流事件类型枚举。"
+        "匹配结果。需启用 feature：duplex_core。"
       ],
       "version": "0.1.0"
     },
-    "openjiuwen_core::duplexagent::ua::commit_ta_pair": {
-      "fingerprint": "b4f27e3787e3ff1b83d99711472fccc494b979661fd98defd0f5d69aff0cfd06",
+    "openjiuwen_core::duplexagent::session::PortError": {
+      "fingerprint": "b8293a34c495dc6d2bb02ab694daf73c7597fd09749f58ec0ec3ea4d035c50df",
       "content": [
         "duplexagent",
-        "openjiuwen_core::duplexagent::ua::commit_ta_pair",
+        "openjiuwen_core::duplexagent::session::PortError",
+        "枚举",
+        "跨端口的失败。需启用 feature：duplex_core。"
+      ],
+      "version": "0.1.0"
+    },
+    "openjiuwen_core::duplexagent::session::PreparedCall": {
+      "fingerprint": "717c650680e3004002cc6e39861b929832d4928087d67f00964fc28d1b9bf84a",
+      "content": [
+        "duplexagent",
+        "openjiuwen_core::duplexagent::session::PreparedCall",
+        "枚举",
+        "调用前策略可以改写参数或直接提供未发送的本地结果。需启用 feature：duplex_core。"
+      ],
+      "version": "0.1.0"
+    },
+    "openjiuwen_core::duplexagent::session::ReportKind": {
+      "fingerprint": "074da31b42593daaa2aa970319e6ec776ab1e057be3a39504fa0ffdc0acb5e25",
+      "content": [
+        "duplexagent",
+        "openjiuwen_core::duplexagent::session::ReportKind",
+        "枚举",
+        "工具事实类型。需启用 feature：duplex_core。"
+      ],
+      "version": "0.1.0"
+    },
+    "openjiuwen_core::duplexagent::session::SendEvidence": {
+      "fingerprint": "a0a516ea62f66288a6a9515797c32b539a2e03b9572eca8c2eebfe40595dcc30",
+      "content": [
+        "duplexagent",
+        "openjiuwen_core::duplexagent::session::SendEvidence",
+        "枚举",
+        "工具发送或执行的证据，决定非幂等调用是否允许重试。需启用 feature：duplex_core。"
+      ],
+      "version": "0.1.0"
+    },
+    "openjiuwen_core::duplexagent::session::Target": {
+      "fingerprint": "08c3031c4db8211dfc164ee33d7005bbdfc6df32cb155d930fde5e236b6ea05f",
+      "content": [
+        "duplexagent",
+        "openjiuwen_core::duplexagent::session::Target",
+        "枚举",
+        "取消目标。需启用 feature：duplex_core。"
+      ],
+      "version": "0.1.0"
+    },
+    "openjiuwen_core::duplexagent::session::WindowUse": {
+      "fingerprint": "72dd60b7f94d4b467adf73889f4f9db3e7d24bc343488de5a399156ba19ce914",
+      "content": [
+        "duplexagent",
+        "openjiuwen_core::duplexagent::session::WindowUse",
+        "枚举",
+        "读取上下文的用途。需启用 feature：duplex_core。"
+      ],
+      "version": "0.1.0"
+    },
+    "openjiuwen_core::duplexagent::session::Agent": {
+      "fingerprint": "ef1788f9076a72e53675afe02f50c56172cb9e651b6eafb0ce87edb4433d7843",
+      "content": [
+        "duplexagent",
+        "openjiuwen_core::duplexagent::session::Agent",
+        "结构体",
+        "共享定义和容量池的智能体句柄。需启用 feature：duplex_core。"
+      ],
+      "version": "0.1.0"
+    },
+    "openjiuwen_core::duplexagent::session::Answer": {
+      "fingerprint": "0b2bf9a8b0a3ad10873ec8995180283a3350b9c83fe560139c59b7baa46cb120",
+      "content": [
+        "duplexagent",
+        "openjiuwen_core::duplexagent::session::Answer",
+        "结构体",
+        "最终答复。需启用 feature：duplex_core。"
+      ],
+      "version": "0.1.0"
+    },
+    "openjiuwen_core::duplexagent::session::Bindings": {
+      "fingerprint": "bf865259603f84f9002ca28d9a4fb865dd29dbd4734a3a1978d20428e762c467",
+      "content": [
+        "duplexagent",
+        "openjiuwen_core::duplexagent::session::Bindings",
+        "结构体",
+        "组装时固定的宿主端口。需启用 feature：duplex_core。"
+      ],
+      "version": "0.1.0"
+    },
+    "openjiuwen_core::duplexagent::session::BoundCall": {
+      "fingerprint": "95e2c4032b274ace982d85198c7a5187417331ec66febc9330437b2b2b22e5ab",
+      "content": [
+        "duplexagent",
+        "openjiuwen_core::duplexagent::session::BoundCall",
+        "结构体",
+        "只允许向已绑定调用报告事实。需启用 feature：duplex_core。"
+      ],
+      "version": "0.1.0"
+    },
+    "openjiuwen_core::duplexagent::session::Call": {
+      "fingerprint": "fc662fff7defaea4638a07e7b79c0a759373bf5c8a74060589d31ffe0c6ba19e",
+      "content": [
+        "duplexagent",
+        "openjiuwen_core::duplexagent::session::Call",
+        "结构体",
+        "模型或匹配器给出的工具调用计划。需启用 feature：duplex_core。"
+      ],
+      "version": "0.1.0"
+    },
+    "openjiuwen_core::duplexagent::session::Completion": {
+      "fingerprint": "9dc450d3a618e3d8b2395d63c5e5406abc6c824cc9b573253c441a0ca228bcab",
+      "content": [
+        "duplexagent",
+        "openjiuwen_core::duplexagent::session::Completion",
+        "结构体",
+        "轮次结束时传给宿主的只读信息。需启用 feature：duplex_core。"
+      ],
+      "version": "0.1.0"
+    },
+    "openjiuwen_core::duplexagent::session::Definition": {
+      "fingerprint": "94ca19e86347f88684c80b6b765bc73c29eb0045f74b0fd828d20f139345cd40",
+      "content": [
+        "duplexagent",
+        "openjiuwen_core::duplexagent::session::Definition",
+        "结构体",
+        "智能体配置。需启用 feature：duplex_core。"
+      ],
+      "version": "0.1.0"
+    },
+    "openjiuwen_core::duplexagent::session::Execution": {
+      "fingerprint": "6b8cfed2fb9e58cef4b28a0ecd5f889f255292d03c12b0a5aba3fe26699b922d",
+      "content": [
+        "duplexagent",
+        "openjiuwen_core::duplexagent::session::Execution",
+        "结构体",
+        "已绑定作用域的单次执行。需启用 feature：duplex_core。"
+      ],
+      "version": "0.1.0"
+    },
+    "openjiuwen_core::duplexagent::session::Frame": {
+      "fingerprint": "da0045ca828b8ca0f031ac8e9d6357da2f385133151bbfc43b1d799afb77abe4",
+      "content": [
+        "duplexagent",
+        "openjiuwen_core::duplexagent::session::Frame",
+        "结构体",
+        "从 1 递增的生成帧。需启用 feature：duplex_core。"
+      ],
+      "version": "0.1.0"
+    },
+    "openjiuwen_core::duplexagent::session::FrameSink": {
+      "fingerprint": "8ebf42fbaab4bc31a78bf500ca5565923c89c564b12ddf89629551f82403d907",
+      "content": [
+        "duplexagent",
+        "openjiuwen_core::duplexagent::session::FrameSink",
+        "结构体",
+        "仅绑定到本次模型尝试的回调。需启用 feature：duplex_core。"
+      ],
+      "version": "0.1.0"
+    },
+    "openjiuwen_core::duplexagent::session::Handle": {
+      "fingerprint": "d1ea0ae57593f42719853cdc572811c26dd7a9da7b1c9af7792c3fa7f8d154da",
+      "content": [
+        "duplexagent",
+        "openjiuwen_core::duplexagent::session::Handle",
+        "结构体",
+        "物理执行句柄。需启用 feature：duplex_core。"
+      ],
+      "version": "0.1.0"
+    },
+    "openjiuwen_core::duplexagent::session::Input": {
+      "fingerprint": "211c40101c99bf1b339c26bf7d701988947b49cc45b030d689d9eab76e89f79a",
+      "content": [
+        "duplexagent",
+        "openjiuwen_core::duplexagent::session::Input",
+        "结构体",
+        "一次用户请求。需启用 feature：duplex_core。"
+      ],
+      "version": "0.1.0"
+    },
+    "openjiuwen_core::duplexagent::session::Live": {
+      "fingerprint": "b79d91f93fd0465527f5a719544a54df1d0cacd190ec3b6489976c994f5fbd57",
+      "content": [
+        "duplexagent",
+        "openjiuwen_core::duplexagent::session::Live",
+        "结构体",
+        "受阶段期限约束的只读存活信号。需启用 feature：duplex_core。"
+      ],
+      "version": "0.1.0"
+    },
+    "openjiuwen_core::duplexagent::session::MemoryContext": {
+      "fingerprint": "ea28d9a1a5c2ae579e998d6396f8da02e35f3c0e2358aee08425eead37abb8e0",
+      "content": [
+        "duplexagent",
+        "openjiuwen_core::duplexagent::session::MemoryContext",
+        "结构体",
+        "一代会话的内存上下文，无外部存储。需启用 feature：duplex_core。"
+      ],
+      "version": "0.1.0"
+    },
+    "openjiuwen_core::duplexagent::session::Message": {
+      "fingerprint": "d5671b838585a572e80fb020e15df68f5c4c080f1b032fde2765995825618bbc",
+      "content": [
+        "duplexagent",
+        "openjiuwen_core::duplexagent::session::Message",
+        "结构体",
+        "历史行。需启用 feature：duplex_core。"
+      ],
+      "version": "0.1.0"
+    },
+    "openjiuwen_core::duplexagent::session::NoHooks": {
+      "fingerprint": "47d6a288f0fa546aeb69562fd79ee01d184e074220b4bfaae6f3fa7d2ef1f81b",
+      "content": [
+        "duplexagent",
+        "openjiuwen_core::duplexagent::session::NoHooks",
+        "结构体",
+        "默认钩子。需启用 feature：duplex_core。"
+      ],
+      "version": "0.1.0"
+    },
+    "openjiuwen_core::duplexagent::session::Policy": {
+      "fingerprint": "31d623c8e01458e2fd5db3dbe80fa5497994bd91e7b20ebd21a613c84644db41",
+      "content": [
+        "duplexagent",
+        "openjiuwen_core::duplexagent::session::Policy",
+        "结构体",
+        "目录中固定到调用的策略。需启用 feature：duplex_core。"
+      ],
+      "version": "0.1.0"
+    },
+    "openjiuwen_core::duplexagent::session::RailChain": {
+      "fingerprint": "8c17b66265729704ebe7abdca4cc6c4b98c4c096583a0a13a4744596ceb83460",
+      "content": [
+        "duplexagent",
+        "openjiuwen_core::duplexagent::session::RailChain",
+        "结构体",
+        "预编译的钩子订阅链。需启用 feature：duplex_core。"
+      ],
+      "version": "0.1.0"
+    },
+    "openjiuwen_core::duplexagent::session::Receipt": {
+      "fingerprint": "021467aff4a8ebc39f116538dd2ef7d9e3501337062b5bd3df7f411ee152e876",
+      "content": [
+        "duplexagent",
+        "openjiuwen_core::duplexagent::session::Receipt",
+        "结构体",
+        "单项操作回执。需启用 feature：duplex_core。"
+      ],
+      "version": "0.1.0"
+    },
+    "openjiuwen_core::duplexagent::session::Reply": {
+      "fingerprint": "57ca3fb1bb303786a801400972c5ea3da14e87fc6a451e99f36c501f013c87ed",
+      "content": [
+        "duplexagent",
+        "openjiuwen_core::duplexagent::session::Reply",
+        "结构体",
+        "委派回复。需启用 feature：duplex_core。"
+      ],
+      "version": "0.1.0"
+    },
+    "openjiuwen_core::duplexagent::session::Report": {
+      "fingerprint": "dc79263ad8d426350bb2419c2e35fa061b0735cb7e40d217cf0853918b1e7208",
+      "content": [
+        "duplexagent",
+        "openjiuwen_core::duplexagent::session::Report",
+        "结构体",
+        "工具的一条版本化事实。需启用 feature：duplex_core。"
+      ],
+      "version": "0.1.0"
+    },
+    "openjiuwen_core::duplexagent::session::RequestReceipt": {
+      "fingerprint": "220b3000e1cbb2917142ce3441919e176ba679618a62d9505277dc0df428a92f",
+      "content": [
+        "duplexagent",
+        "openjiuwen_core::duplexagent::session::RequestReceipt",
+        "结构体",
+        "同一输入的接收和终止回执，相同 input_id 共享结果。需启用 feature：duplex_core。"
+      ],
+      "version": "0.1.0"
+    },
+    "openjiuwen_core::duplexagent::session::RoundInput": {
+      "fingerprint": "9886bc1eb5e09b5a9f55d776f511c5a5505691cb1428010ef22a37955f345273",
+      "content": [
+        "duplexagent",
+        "openjiuwen_core::duplexagent::session::RoundInput",
+        "结构体",
+        "冻结后的输入，input 至少包含一个用户行或一批工具行。需启用 feature：duplex_core。"
+      ],
+      "version": "0.1.0"
+    },
+    "openjiuwen_core::duplexagent::session::Scope": {
+      "fingerprint": "efbe39148c21adf2c746912d32cb762546cf9fa10a713a4a1c00636a607480b1",
+      "content": [
+        "duplexagent",
+        "openjiuwen_core::duplexagent::session::Scope",
+        "结构体",
+        "租户、智能体、设备和会话共同确定隔离范围。需启用 feature：duplex_core。"
+      ],
+      "version": "0.1.0"
+    },
+    "openjiuwen_core::duplexagent::session::Session": {
+      "fingerprint": "49f3ca716a34d0754ccbc1e8bac5631d0fdc28d84445bea9b3e4d17efddfbf26",
+      "content": [
+        "duplexagent",
+        "openjiuwen_core::duplexagent::session::Session",
+        "结构体",
+        "绑定单个作用域和代的会话句柄。需启用 feature：duplex_core。"
+      ],
+      "version": "0.1.0"
+    },
+    "openjiuwen_core::duplexagent::session::SessionEngine": {
+      "fingerprint": "c0c33a87af4f9a45693bb1359b9a05a9c284b0e1bf9dc92bfbf36867d4bd7d0a",
+      "content": [
+        "duplexagent",
+        "openjiuwen_core::duplexagent::session::SessionEngine",
+        "结构体",
+        "双工会话引擎的组装入口。需启用 feature：duplex_core。"
+      ],
+      "version": "0.1.0"
+    },
+    "openjiuwen_core::duplexagent::session::Snapshot": {
+      "fingerprint": "4a608e7d01015a090039e1baa44a74fad5ed91e46333341021bace1f223f3304",
+      "content": [
+        "duplexagent",
+        "openjiuwen_core::duplexagent::session::Snapshot",
+        "结构体",
+        "一代会话载入的历史和环境。需启用 feature：duplex_core。"
+      ],
+      "version": "0.1.0"
+    },
+    "openjiuwen_core::duplexagent::session::View": {
+      "fingerprint": "7763a746c491f5ad89efd8047412abccec9484722c88829c4a259847d6345f0a",
+      "content": [
+        "duplexagent",
+        "openjiuwen_core::duplexagent::session::View",
+        "结构体",
+        "某次准备或生成所见的只读快照。需启用 feature：duplex_core。"
+      ],
+      "version": "0.1.0"
+    },
+    "openjiuwen_core::duplexagent::session::Write": {
+      "fingerprint": "722b193ef5f10c3bc65cdff61a10cfbe59de84794801f734b299cc8f92e9fc55",
+      "content": [
+        "duplexagent",
+        "openjiuwen_core::duplexagent::session::Write",
+        "结构体",
+        "连续版本的一次提交。需启用 feature：duplex_core。"
+      ],
+      "version": "0.1.0"
+    },
+    "openjiuwen_core::duplexagent::session::Context": {
+      "fingerprint": "1c202e289de93814a7585f5760616810438f554d89d88b44c2280bbe8def5bf7",
+      "content": [
+        "duplexagent",
+        "openjiuwen_core::duplexagent::session::Context",
+        "trait",
+        "一代会话独占的上下文端口。需启用 feature：duplex_core。"
+      ],
+      "version": "0.1.0"
+    },
+    "openjiuwen_core::duplexagent::session::Hooks": {
+      "fingerprint": "9554c36e2e719843c02616641a30f113b8b6605799aae4fb537c49fdc53517c2",
+      "content": [
+        "duplexagent",
+        "openjiuwen_core::duplexagent::session::Hooks",
+        "trait",
+        "会话钩子。需启用 feature：duplex_core。"
+      ],
+      "version": "0.1.0"
+    },
+    "openjiuwen_core::duplexagent::session::Matcher": {
+      "fingerprint": "ee796e3cdda96e6ac6fdd1711c83d488c91e46484e0cc175f7515462105539df",
+      "content": [
+        "duplexagent",
+        "openjiuwen_core::duplexagent::session::Matcher",
+        "trait",
+        "接收只读匹配窗口的前置或竞速匹配器。需启用 feature：duplex_core。"
+      ],
+      "version": "0.1.0"
+    },
+    "openjiuwen_core::duplexagent::session::Model": {
+      "fingerprint": "da09be02a1779230b215e87820bf4cdf17d5e74c37aba607c43fd4282030b1d9",
+      "content": [
+        "duplexagent",
+        "openjiuwen_core::duplexagent::session::Model",
+        "trait",
+        "流式模型端口。需启用 feature：duplex_core。"
+      ],
+      "version": "0.1.0"
+    },
+    "openjiuwen_core::duplexagent::session::Output": {
+      "fingerprint": "fb66c12da8f4c37815169d3e09f9862ef1d86361b02ac761cd4442cfc90f6765",
+      "content": [
+        "duplexagent",
+        "openjiuwen_core::duplexagent::session::Output",
+        "trait",
+        "按目标有序交付的文本通道。需启用 feature：duplex_core。"
+      ],
+      "version": "0.1.0"
+    },
+    "openjiuwen_core::duplexagent::session::Replies": {
+      "fingerprint": "1a483c35d10135d5badf9b64af68669a7a462c49b66365b105af0fe7b3f1c0fd",
+      "content": [
+        "duplexagent",
+        "openjiuwen_core::duplexagent::session::Replies",
+        "trait",
+        "DA 需要的委派回复通道。需启用 feature：duplex_core。"
+      ],
+      "version": "0.1.0"
+    },
+    "openjiuwen_core::duplexagent::session::Tools": {
+      "fingerprint": "bde6af3980e2038e732b68432a6053ba1648e48b6a204f3c5837cedcab93ac79",
+      "content": [
+        "duplexagent",
+        "openjiuwen_core::duplexagent::session::Tools",
+        "trait",
+        "提供工具目录、执行及结果投影的宿主端口。需启用 feature：duplex_core。"
+      ],
+      "version": "0.1.0"
+    },
+    "openjiuwen_core::duplexagent::session::Attributes": {
+      "fingerprint": "3b7a48a69c3228d8af2c9cd46710cb78a32917557ce35600ef584b2e679edfb6",
+      "content": [
+        "duplexagent",
+        "openjiuwen_core::duplexagent::session::Attributes",
+        "类型别名",
+        "会话属性、引用及持久化分片。需启用 feature：duplex_core。"
+      ],
+      "version": "0.1.0"
+    },
+    "openjiuwen_core::duplexagent::session::ContextFactory": {
+      "fingerprint": "ca7987467b8a40fde201c0c39fd4c71e18336159a0071d7b0b6703b373eb6fce",
+      "content": [
+        "duplexagent",
+        "openjiuwen_core::duplexagent::session::ContextFactory",
+        "类型别名",
+        "每次打开新代时调用的上下文工厂。需启用 feature：duplex_core。"
+      ],
+      "version": "0.1.0"
+    },
+    "openjiuwen_core::duplexagent::session::PortResult": {
+      "fingerprint": "b9ed355609d0fee263b10daa7980d86cf949313b8e87869079b086be611ebfa1",
+      "content": [
+        "duplexagent",
+        "openjiuwen_core::duplexagent::session::PortResult",
+        "类型别名",
+        "端口返回的结果。需启用 feature：duplex_core。"
+      ],
+      "version": "0.1.0"
+    },
+    "openjiuwen_core::duplexagent::session::Receipts": {
+      "fingerprint": "9f73376e9987c213a4a9941cc76d82afb2f811e50654cca7e8a4cd29cac79487",
+      "content": [
+        "duplexagent",
+        "openjiuwen_core::duplexagent::session::Receipts",
+        "类型别名",
+        "单次持久化结果，键为分片标识。需启用 feature：duplex_core。"
+      ],
+      "version": "0.1.0"
+    },
+    "openjiuwen_core::duplexagent::session::ToolEffects": {
+      "fingerprint": "d11fab47366d62d40040c954d8a28d75e512916613c6e948944ccbfb2cad3ccd",
+      "content": [
+        "duplexagent",
+        "openjiuwen_core::duplexagent::session::ToolEffects",
+        "类型别名",
+        "工具回执确认时按插入顺序提交的副作用，供外部 Tools 实现使用。需启用 feature：duplex_core。"
+      ],
+      "version": "0.1.0"
+    },
+    "openjiuwen_core::duplexagent::turns::DuplexTurnContext": {
+      "fingerprint": "a903a2825b3b2cd3fb44826dbdc66491439950bc2e2700e5c1aec423efd37a61",
+      "content": [
+        "duplexagent",
+        "openjiuwen_core::duplexagent::turns::DuplexTurnContext",
+        "结构体",
+        "执行器收到的输入，会话标识跨轮次不变。需启用 feature：duplex_core。"
+      ],
+      "version": "0.1.0"
+    },
+    "openjiuwen_core::duplexagent::turns::DuplexTurnRegistry": {
+      "fingerprint": "5807212339701f9671921e3036d39451ad9b4a1efc749f6cbdaae1d3287132e4",
+      "content": [
+        "duplexagent",
+        "openjiuwen_core::duplexagent::turns::DuplexTurnRegistry",
+        "结构体",
+        "端侧前台调度。需启用 feature：duplex_core。"
+      ],
+      "version": "0.1.0"
+    },
+    "openjiuwen_core::duplexagent::turns::DuplexTurnStartRequest": {
+      "fingerprint": "911eb8476c93887b0ae6905ff3c2528a1adf1690866ef8336163599514b02554",
+      "content": [
+        "duplexagent",
+        "openjiuwen_core::duplexagent::turns::DuplexTurnStartRequest",
+        "结构体",
+        "宿主提交的前台请求。需启用 feature：duplex_core。"
+      ],
+      "version": "0.1.0"
+    },
+    "openjiuwen_core::duplexagent::turns::SingleAgentTurnExecutor": {
+      "fingerprint": "3a1a369cb1bc0ce893c6fdae86c2b7051eb514daeb96ffcba54b44dad065b493",
+      "content": [
+        "duplexagent",
+        "openjiuwen_core::duplexagent::turns::SingleAgentTurnExecutor",
+        "结构体",
+        "将端侧前台轮次送入同一个双工会话引擎。需启用 feature：duplex_core。"
+      ],
+      "version": "0.1.0"
+    },
+    "openjiuwen_core::duplexagent::turns::DuplexTurnEventSink": {
+      "fingerprint": "fe1bcee3c6fb02729837d7ebbf706e9556b09d7adfe8c37c1e85cf8c8cb3af07",
+      "content": [
+        "duplexagent",
+        "openjiuwen_core::duplexagent::turns::DuplexTurnEventSink",
+        "trait",
+        "轮次事件接收端，按产生顺序在锁外调用。需启用 feature：duplex_core。"
+      ],
+      "version": "0.1.0"
+    },
+    "openjiuwen_core::duplexagent::turns::DuplexTurnExecutor": {
+      "fingerprint": "abba3ba6166106b5eca9bd2e8f58b270489f8d3902506d5e301519826d42627b",
+      "content": [
+        "duplexagent",
+        "openjiuwen_core::duplexagent::turns::DuplexTurnExecutor",
+        "trait",
+        "轮次执行器。需启用 feature：duplex_core。"
+      ],
+      "version": "0.1.0"
+    },
+    "openjiuwen_core::duplexagent::voice::AsrRejection": {
+      "fingerprint": "29f54c901bfe4b7e5a266e7f74fb6ef746c2dab79e06f3a2a07a00b458049c7d",
+      "content": [
+        "duplexagent",
+        "openjiuwen_core::duplexagent::voice::AsrRejection",
+        "枚举",
+        "车机 ASR 的拒识类型，映射云侧 AsrRecognizePayload.rejection。需启用 feature：duplex_core。"
+      ],
+      "version": "0.1.0"
+    },
+    "openjiuwen_core::duplexagent::voice::AudioFormat": {
+      "fingerprint": "0cc8f591746babec3bb9edc901198e7769dac622149b80796e651717946d66d1",
+      "content": [
+        "duplexagent",
+        "openjiuwen_core::duplexagent::voice::AudioFormat",
+        "枚举",
+        "编码后的音频格式；P0 只声明蓝区已验证的两种容器。需启用 feature：duplex_core。"
+      ],
+      "version": "0.1.0"
+    },
+    "openjiuwen_core::duplexagent::voice::FcOutcome": {
+      "fingerprint": "7b9ac8d64c1653ee8fb6399430b966dd2c31d43ffdf1edccd1f57a86d7b7263c",
+      "content": [
+        "duplexagent",
+        "openjiuwen_core::duplexagent::voice::FcOutcome",
+        "枚举",
+        "蓝区 FC 的输出，也是本轮的门控结果。需启用 feature：duplex_core。"
+      ],
+      "version": "0.1.0"
+    },
+    "openjiuwen_core::duplexagent::voice::VoiceMatchResult": {
+      "fingerprint": "1d835c49315ec75658f9eb6e685e015f37b9fa0c76e665028d5016593ec69429",
+      "content": [
+        "duplexagent",
+        "openjiuwen_core::duplexagent::voice::VoiceMatchResult",
+        "枚举",
+        "matcher 结果。需启用 feature：duplex_core。"
+      ],
+      "version": "0.1.0"
+    },
+    "openjiuwen_core::duplexagent::voice::VoiceRuntimeState": {
+      "fingerprint": "a4cbd35f2d2cb51813400e78804322633b882b25f265dacad3d9ee48dd0d49be",
+      "content": [
+        "duplexagent",
+        "openjiuwen_core::duplexagent::voice::VoiceRuntimeState",
+        "枚举",
+        "端侧 voice turn 的编排状态（与 DVM 声学状态区分）。需启用 feature：duplex_core。"
+      ],
+      "version": "0.1.0"
+    },
+    "openjiuwen_core::duplexagent::voice::VoiceSpeakEvent": {
+      "fingerprint": "57c58a020daf332a6b474af2eda23ef5702076e0f2e9bbfad682dfbe8e9bffc2",
+      "content": [
+        "duplexagent",
+        "openjiuwen_core::duplexagent::voice::VoiceSpeakEvent",
+        "枚举",
+        "播报生命周期事件；供宿主/JNI 回调使用。需启用 feature：duplex_core。"
+      ],
+      "version": "0.1.0"
+    },
+    "openjiuwen_core::duplexagent::voice::VoiceState": {
+      "fingerprint": "251c4ed3a96ea7d4e89ba586ab8dad7e739d3afa22d8716a61e466b9165762cf",
+      "content": [
+        "duplexagent",
+        "openjiuwen_core::duplexagent::voice::VoiceState",
+        "枚举",
+        "DVM 的声学状态；不用于语义拒识。需启用 feature：duplex_core。"
+      ],
+      "version": "0.1.0"
+    },
+    "openjiuwen_core::duplexagent::voice::VoiceTaskState": {
+      "fingerprint": "27185679b0f6a76044589ccc0d31ca47a0bb0772181bc0fae6c18b27d9dcf291",
+      "content": [
+        "duplexagent",
+        "openjiuwen_core::duplexagent::voice::VoiceTaskState",
+        "枚举",
+        "turn 状态。需启用 feature：duplex_core。"
+      ],
+      "version": "0.1.0"
+    },
+    "openjiuwen_core::duplexagent::voice::contains_compact_tool_call": {
+      "fingerprint": "1ea91d42e751e4b28545777903ac9fae07dc5af7105b1f5674beaf908c5b890c",
+      "content": [
+        "duplexagent",
+        "openjiuwen_core::duplexagent::voice::contains_compact_tool_call",
         "函数",
-        "committapair。"
+        "文本是否仍包含 compact <tool_call> 标记（含 HTML 转义形式）。需启用 feature：duplex_core。"
       ],
       "version": "0.1.0"
     },
-    "openjiuwen_core::duplexagent::DuplexAgentStream": {
-      "fingerprint": "b991518bab57425fe44f4bf1f79ff97a8998f412dcf0c144323d18c84c007119",
+    "openjiuwen_core::duplexagent::voice::parse_fc_output": {
+      "fingerprint": "90e412d1267b6e03c662cb4e6b13bc9a332c16dc7a9f853031f4c86b54a91102",
       "content": [
         "duplexagent",
-        "openjiuwen_core::duplexagent::DuplexAgentStream",
-        "结构体",
-        "duplex智能体流结构体。"
+        "openjiuwen_core::duplexagent::voice::parse_fc_output",
+        "函数",
+        "使用空配置解析一段 compact <tool_call> 文本。需启用 feature：duplex_core。"
       ],
       "version": "0.1.0"
     },
-    "openjiuwen_core::duplexagent::DuplexAsyncDelegationHandoff": {
-      "fingerprint": "c1c39ca7cea9867bfe875bcde673c6b679c19b3e6287f6f1add9bf0dd98823e8",
+    "openjiuwen_core::duplexagent::voice::parse_fc_output_with_config": {
+      "fingerprint": "d1e3f4aae3edab29eb0b5d0047756e293a51dbc66c3467fe95a1f71d8b71c421",
       "content": [
         "duplexagent",
-        "openjiuwen_core::duplexagent::DuplexAsyncDelegationHandoff",
+        "openjiuwen_core::duplexagent::voice::parse_fc_output_with_config",
+        "函数",
+        "使用注入配置解析一段 compact <tool_call> 文本。需启用 feature：duplex_core。"
+      ],
+      "version": "0.1.0"
+    },
+    "openjiuwen_core::duplexagent::voice::validate_audio_segment": {
+      "fingerprint": "c9ee59af102b2480bd245572cc6394b0b645f821b85700afd205fe35e28e027e",
+      "content": [
+        "duplexagent",
+        "openjiuwen_core::duplexagent::voice::validate_audio_segment",
+        "函数",
+        "校验音频段长度与采样参数；宿主/JNI 入口可复用。需启用 feature：duplex_core。"
+      ],
+      "version": "0.1.0"
+    },
+    "openjiuwen_core::duplexagent::voice::AsrConfig": {
+      "fingerprint": "0b89bfa63d3ac44ceb636d23f295d7b884b4d45572bc342434543026770baee2",
+      "content": [
+        "duplexagent",
+        "openjiuwen_core::duplexagent::voice::AsrConfig",
         "结构体",
-        "duplexasyncdelegationhandoff结构体。"
+        "ASR 端口配置。需启用 feature：duplex_core。"
+      ],
+      "version": "0.1.0"
+    },
+    "openjiuwen_core::duplexagent::voice::AsrFinal": {
+      "fingerprint": "e94b2418903f8b63a687395ead59713ebacd4114957293842a2fb283d048c216",
+      "content": [
+        "duplexagent",
+        "openjiuwen_core::duplexagent::voice::AsrFinal",
+        "结构体",
+        "ASR 的一次最终结果。需启用 feature：duplex_core。"
+      ],
+      "version": "0.1.0"
+    },
+    "openjiuwen_core::duplexagent::voice::AudioFcRequest": {
+      "fingerprint": "d9cf964d57fb55019267b34e15327aab6fe94a962825aab49a44836327a03d67",
+      "content": [
+        "duplexagent",
+        "openjiuwen_core::duplexagent::voice::AudioFcRequest",
+        "结构体",
+        "第一段音频 FC 请求。需启用 feature：duplex_core。"
+      ],
+      "version": "0.1.0"
+    },
+    "openjiuwen_core::duplexagent::voice::AudioFrame": {
+      "fingerprint": "5b1e6a2e3802aa0707c1668f0f7761a2025b64d63465fd3e23b2c9d3533b56c8",
+      "content": [
+        "duplexagent",
+        "openjiuwen_core::duplexagent::voice::AudioFrame",
+        "结构体",
+        "一帧宿主采集的 PCM16 音频。需启用 feature：duplex_core。"
+      ],
+      "version": "0.1.0"
+    },
+    "openjiuwen_core::duplexagent::voice::AudioSegment": {
+      "fingerprint": "e3650a6b478cc6fe0327f6fb436e302945b6a0334262d5eb86c8cf1b73f81ce5",
+      "content": [
+        "duplexagent",
+        "openjiuwen_core::duplexagent::voice::AudioSegment",
+        "结构体",
+        "一个 Utterance 的完整 PCM16 音频缓冲。需启用 feature：duplex_core。"
+      ],
+      "version": "0.1.0"
+    },
+    "openjiuwen_core::duplexagent::voice::CompactToolCallConfig": {
+      "fingerprint": "f5ab2ab42dbe815f0e123c19dd6378ab09830a3b925c451c7bb5f7af5265dc7f",
+      "content": [
+        "duplexagent",
+        "openjiuwen_core::duplexagent::voice::CompactToolCallConfig",
+        "结构体",
+        "紧凑工具调用的可注入归一配置。需启用 feature：duplex_core。"
+      ],
+      "version": "0.1.0"
+    },
+    "openjiuwen_core::duplexagent::voice::CompactToolCallParser": {
+      "fingerprint": "09f8ef5a4be6fb0c4acc6a049b9c8e7deb1f4bf4589f02bd5058b465de6b1a1b",
+      "content": [
+        "duplexagent",
+        "openjiuwen_core::duplexagent::voice::CompactToolCallParser",
+        "结构体",
+        "带注入配置的紧凑工具调用解析器。需启用 feature：duplex_core。"
+      ],
+      "version": "0.1.0"
+    },
+    "openjiuwen_core::duplexagent::voice::DuplexVoiceConfig": {
+      "fingerprint": "da26c5e20d04974f6afee00767f84a8f19cd6134802a72fa9bd6c46dc1452f03",
+      "content": [
+        "duplexagent",
+        "openjiuwen_core::duplexagent::voice::DuplexVoiceConfig",
+        "结构体",
+        "DVM 端口配置。需启用 feature：duplex_core。"
+      ],
+      "version": "0.1.0"
+    },
+    "openjiuwen_core::duplexagent::voice::HttpAudioFcClient": {
+      "fingerprint": "f76010a85b807642bc42cfde12459d4231c50a4fc13728c3c186d3f1b1d2e3e5",
+      "content": [
+        "duplexagent",
+        "openjiuwen_core::duplexagent::voice::HttpAudioFcClient",
+        "结构体",
+        "OpenAI 兼容音频 FC 的 HTTP/SSE 客户端。需启用 feature：duplex_core + net-http。"
+      ],
+      "version": "0.1.0"
+    },
+    "openjiuwen_core::duplexagent::voice::HttpAudioFcConfig": {
+      "fingerprint": "6888648190153f42cce84ce6a2e4b929294a87283efcf80947abc7eeef8dfbf3",
+      "content": [
+        "duplexagent",
+        "openjiuwen_core::duplexagent::voice::HttpAudioFcConfig",
+        "结构体",
+        "OpenAI 兼容音频 FC 连接配置。需启用 feature：duplex_core + net-http。"
+      ],
+      "version": "0.1.0"
+    },
+    "openjiuwen_core::duplexagent::voice::InMemoryAudioSegmentStore": {
+      "fingerprint": "02b0cf4decea234bf5afffd2953604c81a081be1cc98601d3f458f38f59c9d36",
+      "content": [
+        "duplexagent",
+        "openjiuwen_core::duplexagent::voice::InMemoryAudioSegmentStore",
+        "结构体",
+        "进程内默认实现。需启用 feature：duplex_core。"
+      ],
+      "version": "0.1.0"
+    },
+    "openjiuwen_core::duplexagent::voice::NoopVoiceTurnListener": {
+      "fingerprint": "75d0b4c5a112de11b57ec03026c37ff2be5bbbe5d7c0560caf5fa1032899ecec",
+      "content": [
+        "duplexagent",
+        "openjiuwen_core::duplexagent::voice::NoopVoiceTurnListener",
+        "结构体",
+        "测试/宿主可用的空 listener。需启用 feature：duplex_core。"
+      ],
+      "version": "0.1.0"
+    },
+    "openjiuwen_core::duplexagent::voice::ParsedFcOutput": {
+      "fingerprint": "2ca4062b072aacd6f22eba774962b3ffc3042f372c161977bfe73f03ef0a7c20",
+      "content": [
+        "duplexagent",
+        "openjiuwen_core::duplexagent::voice::ParsedFcOutput",
+        "结构体",
+        "解析结果；errors 非空时调用方应把本轮视为 FcOutcome::Error，不要执行 calls 中的任何工具。需启用 feature：duplex_core。"
+      ],
+      "version": "0.1.0"
+    },
+    "openjiuwen_core::duplexagent::voice::TextFcRequest": {
+      "fingerprint": "f86a5134beb19ea473e7441264ff46c71bf0b9778faf7d53a461f864c149b0e7",
+      "content": [
+        "duplexagent",
+        "openjiuwen_core::duplexagent::voice::TextFcRequest",
+        "结构体",
+        "第二段纯文本 FC 请求。需启用 feature：duplex_core。"
+      ],
+      "version": "0.1.0"
+    },
+    "openjiuwen_core::duplexagent::voice::TextFcRound": {
+      "fingerprint": "2fa8ced0325d586455f6bdeaf7e58aa0b875a9d5417b8907fe6cf2b1a44eeb5e",
+      "content": [
+        "duplexagent",
+        "openjiuwen_core::duplexagent::voice::TextFcRound",
+        "结构体",
+        "一次 text FC 工具轮：模型输出的工具调用 + 对应执行结果。需启用 feature：duplex_core。"
+      ],
+      "version": "0.1.0"
+    },
+    "openjiuwen_core::duplexagent::voice::VoiceAgentTurnExecutor": {
+      "fingerprint": "d6341f01e8b0f79371f5064f7f8b5fb9b8d953d597e75be794f65ee829c58598",
+      "content": [
+        "duplexagent",
+        "openjiuwen_core::duplexagent::voice::VoiceAgentTurnExecutor",
+        "结构体",
+        "语音前台执行器，首轮使用音频推理，后续以文本和工具回执收尾。需启用 feature：duplex_core。"
+      ],
+      "version": "0.1.0"
+    },
+    "openjiuwen_core::duplexagent::voice::VoiceHistoryMessage": {
+      "fingerprint": "5cec902cad9de62e34349a890dc60f4e59c7b7e0be136341cba6497bd02db491",
+      "content": [
+        "duplexagent",
+        "openjiuwen_core::duplexagent::voice::VoiceHistoryMessage",
+        "结构体",
+        "写入历史的一条文本消息；字段与 Java 历史消息保持兼容。需启用 feature：duplex_core。"
+      ],
+      "version": "0.1.0"
+    },
+    "openjiuwen_core::duplexagent::voice::VoiceMatchContext": {
+      "fingerprint": "a438830d9c82d8e58444f18966e23856b31897be6365546f67e9946764c125e4",
+      "content": [
+        "duplexagent",
+        "openjiuwen_core::duplexagent::voice::VoiceMatchContext",
+        "结构体",
+        "matcher 上下文；对应 openjiuwen_extension 的 matcher 概念。需启用 feature：duplex_core。"
+      ],
+      "version": "0.1.0"
+    },
+    "openjiuwen_core::duplexagent::voice::VoiceSessionStatus": {
+      "fingerprint": "220476c5239730eb60520382e7c33a09eed69438c460e0c838b1af7272c9e2fa",
+      "content": [
+        "duplexagent",
+        "openjiuwen_core::duplexagent::voice::VoiceSessionStatus",
+        "结构体",
+        "DVM 会话状态。需启用 feature：duplex_core。"
+      ],
+      "version": "0.1.0"
+    },
+    "openjiuwen_core::duplexagent::voice::VoiceToolResult": {
+      "fingerprint": "8ed8719aa0cdaeaa6745d6d6785d62065dfbbdd1e6cf6d6302a02f9de55cc7e9",
+      "content": [
+        "duplexagent",
+        "openjiuwen_core::duplexagent::voice::VoiceToolResult",
+        "结构体",
+        "工具执行结果；voice 本地类型，避免依赖 tools。需启用 feature：duplex_core。"
+      ],
+      "version": "0.1.0"
+    },
+    "openjiuwen_core::duplexagent::voice::VoiceTurnRuntime": {
+      "fingerprint": "54b77dcbf308c56955135be8e82ec69aa0f306612f2056c82bc5d93bb943b490",
+      "content": [
+        "duplexagent",
+        "openjiuwen_core::duplexagent::voice::VoiceTurnRuntime",
+        "结构体",
+        "语音 turn 运行时。需启用 feature：duplex_core。"
+      ],
+      "version": "0.1.0"
+    },
+    "openjiuwen_core::duplexagent::voice::VoiceTurnRuntimeConfig": {
+      "fingerprint": "276d94aa381d9da62e6338c9a696e26d19487d7ae2a28eb7c16b6dd7e1b47a1a",
+      "content": [
+        "duplexagent",
+        "openjiuwen_core::duplexagent::voice::VoiceTurnRuntimeConfig",
+        "结构体",
+        "语音 runtime 配置。需启用 feature：duplex_core。"
+      ],
+      "version": "0.1.0"
+    },
+    "openjiuwen_core::duplexagent::voice::VoiceTurnRuntimeDeps": {
+      "fingerprint": "606403e357c5f2ddadffa90f10e4e452ed1af2ef15f92e88d4864e6f8a67c337",
+      "content": [
+        "duplexagent",
+        "openjiuwen_core::duplexagent::voice::VoiceTurnRuntimeDeps",
+        "结构体",
+        "一次语音会话的宿主依赖。需启用 feature：duplex_core。"
+      ],
+      "version": "0.1.0"
+    },
+    "openjiuwen_core::duplexagent::voice::AsrPort": {
+      "fingerprint": "4d94416fc658d026546143ba2e486d85d50671afbf7a7afd116b5b952b8df111",
+      "content": [
+        "duplexagent",
+        "openjiuwen_core::duplexagent::voice::AsrPort",
+        "trait",
+        "流式 ASR 端口。需启用 feature：duplex_core。"
+      ],
+      "version": "0.1.0"
+    },
+    "openjiuwen_core::duplexagent::voice::AudioFcPort": {
+      "fingerprint": "1121d9327fbf1f57ffa81accaf3c53c337747ab2eb90ff52b2a2b829702ff1b7",
+      "content": [
+        "duplexagent",
+        "openjiuwen_core::duplexagent::voice::AudioFcPort",
+        "trait",
+        "蓝区 FC 端口；生产实现是 HTTP/SSE，测试使用 mock。需启用 feature：duplex_core。"
+      ],
+      "version": "0.1.0"
+    },
+    "openjiuwen_core::duplexagent::voice::AudioSegmentStore": {
+      "fingerprint": "5337b8149f17bb7e038e0f271cd25ac8c0a4e0c8450c8443c104b2105665eb00",
+      "content": [
+        "duplexagent",
+        "openjiuwen_core::duplexagent::voice::AudioSegmentStore",
+        "trait",
+        "Utterance 音频的存取端口；turn executor 只拿 utterance_id，不把大段 base64 放进 turn message。需启用 feature：duplex_core。"
+      ],
+      "version": "0.1.0"
+    },
+    "openjiuwen_core::duplexagent::voice::DuplexVoicePort": {
+      "fingerprint": "e41ea7020144efb9254375082e2464a6bf89b5cb46763ac41f4598759a42c1d8",
+      "content": [
+        "duplexagent",
+        "openjiuwen_core::duplexagent::voice::DuplexVoicePort",
+        "trait",
+        "DVM 的声学控制面；只提供状态与 text/text_end 回灌，不提供语义拒识。需启用 feature：duplex_core。"
+      ],
+      "version": "0.1.0"
+    },
+    "openjiuwen_core::duplexagent::voice::FcStreamSink": {
+      "fingerprint": "00cdf5c5541b0770cf7ac8424c925953948567017d9ca5b7815b8a74499853a7",
+      "content": [
+        "duplexagent",
+        "openjiuwen_core::duplexagent::voice::FcStreamSink",
+        "trait",
+        "FC 流式输出回调；实现可以只使用需要的回调。需启用 feature：duplex_core。"
+      ],
+      "version": "0.1.0"
+    },
+    "openjiuwen_core::duplexagent::voice::TtsPort": {
+      "fingerprint": "7e86d444184286c766f134826692961802a8cc2508e75c1ed95ba5c7eb193c36",
+      "content": [
+        "duplexagent",
+        "openjiuwen_core::duplexagent::voice::TtsPort",
+        "trait",
+        "TTS 端口；宿主实现 Android TTS / 车机 TTS。需启用 feature：duplex_core。"
+      ],
+      "version": "0.1.0"
+    },
+    "openjiuwen_core::duplexagent::voice::VoiceInterruptSink": {
+      "fingerprint": "b521a8613e8f9a76c7feb3edc967c8ff9a635cf0adb8b10dc08541c58c201818",
+      "content": [
+        "duplexagent",
+        "openjiuwen_core::duplexagent::voice::VoiceInterruptSink",
+        "trait",
+        "对齐云侧 UserInteractionNotifyStreamState(interrupt) 的宿主中断通知。需启用 feature：duplex_core。"
+      ],
+      "version": "0.1.0"
+    },
+    "openjiuwen_core::duplexagent::voice::VoiceMatcher": {
+      "fingerprint": "c23271d323c606cc81b726ea4da042ede54327c018239d25083cf2495f585400",
+      "content": [
+        "duplexagent",
+        "openjiuwen_core::duplexagent::voice::VoiceMatcher",
+        "trait",
+        "matcher 扩展点；对应 openjiuwen_extension 的 TaskMatcher。需启用 feature：duplex_core。"
+      ],
+      "version": "0.1.0"
+    },
+    "openjiuwen_core::duplexagent::voice::VoiceToolExecutor": {
+      "fingerprint": "6f215660a0d61d7a7743b322644047ac894e6ba12207a09221ab4356a4db542c",
+      "content": [
+        "duplexagent",
+        "openjiuwen_core::duplexagent::voice::VoiceToolExecutor",
+        "trait",
+        "语音 turn 的工具执行端口；由宿主/JNI 接到现有工具能力。需启用 feature：duplex_core。"
+      ],
+      "version": "0.1.0"
+    },
+    "openjiuwen_core::duplexagent::voice::VoiceToolResultSummarizer": {
+      "fingerprint": "6a29888055b4c1b3cef2afa4f6a9b0fe046a5144bef5eea4529ff81365d603c9",
+      "content": [
+        "duplexagent",
+        "openjiuwen_core::duplexagent::voice::VoiceToolResultSummarizer",
+        "trait",
+        "语音 turn 的宿主事件监听；JNI 后续映射为 VoiceListener。需启用 feature：duplex_core。"
+      ],
+      "version": "0.1.0"
+    },
+    "openjiuwen_core::duplexagent::voice::VoiceTurnControl": {
+      "fingerprint": "b0d639cbe37f3dae03d4f190093ee0ab05bdc1f78a14b5d6b72b72d382d90cc3",
+      "content": [
+        "duplexagent",
+        "openjiuwen_core::duplexagent::voice::VoiceTurnControl",
+        "trait",
+        "turn 控制端口；供宿主/JNI 取消和查询。需启用 feature：duplex_core。"
+      ],
+      "version": "0.1.0"
+    },
+    "openjiuwen_core::duplexagent::voice::VoiceTurnGate": {
+      "fingerprint": "35fee1e4d2c7454a692c2c28b4ca6983d8f47ac080c4250c1c5762610ffcd965",
+      "content": [
+        "duplexagent",
+        "openjiuwen_core::duplexagent::voice::VoiceTurnGate",
+        "trait",
+        "语音 turn 的 UA 原子化门控；由 SessionUaGate 适配，供自定义 executor 使用。需启用 feature：duplex_core。"
+      ],
+      "version": "0.1.0"
+    },
+    "openjiuwen_core::duplexagent::voice::VoiceTurnListener": {
+      "fingerprint": "db112ed41893cff884b9f4ab80d334e36033377c0aea40fa714efc8369ece48e",
+      "content": [
+        "duplexagent",
+        "openjiuwen_core::duplexagent::voice::VoiceTurnListener",
+        "trait",
+        "语音会话事件监听器。需启用 feature：duplex_core。"
+      ],
+      "version": "0.1.0"
+    },
+    "openjiuwen_core::duplexagent::voice::VoiceTurnProjection": {
+      "fingerprint": "df639a4af7f44d3616291aedef8a454a40e40bbb21effb26ecb61d98c478c921",
+      "content": [
+        "duplexagent",
+        "openjiuwen_core::duplexagent::voice::VoiceTurnProjection",
+        "trait",
+        "把第一段 FC 的 A(tool_call) 和工具 T(result) 投影到 turn 历史/事件。需启用 feature：duplex_core。"
+      ],
+      "version": "0.1.0"
+    },
+    "openjiuwen_core::duplexagent::voice::VoiceResult": {
+      "fingerprint": "9e30b2dfd634dab42e8ebea3b99f0aedd576e44f087b423573c872e5263661cb",
+      "content": [
+        "duplexagent",
+        "openjiuwen_core::duplexagent::voice::VoiceResult",
+        "类型别名",
+        "语音链路统一返回类型。需启用 feature：duplex_core。"
       ],
       "version": "0.1.0"
     },
     "openjiuwen_core::duplexagent::StreamFrame": {
-      "fingerprint": "4a8470bac9c70bd1e3dbd66e11d4122ff764fcc1d08000a6c63ed9c9705eaff6",
+      "fingerprint": "127400631340448ef6b6bd10d73c79e9adc9aae53f431a2ff355ef9b2c7ee56a",
       "content": [
         "duplexagent",
         "openjiuwen_core::duplexagent::StreamFrame",
         "枚举",
-        "流frame枚举。"
-      ],
-      "version": "0.1.0"
-    },
-    "openjiuwen_core::duplexagent::DuplexDelegationSession": {
-      "fingerprint": "3ce8583c0e7f2c1386b07c1a3073d9512c87614e30d597f5d83e12ba99376d2e",
-      "content": [
-        "duplexagent",
-        "openjiuwen_core::duplexagent::DuplexDelegationSession",
-        "结构体",
-        "duplexdelegation会话结构体。"
-      ],
-      "version": "0.1.0"
-    },
-    "openjiuwen_core::duplexagent::DuplexGatedToolKeys": {
-      "fingerprint": "0e91225f6252c3ef86b4f9781d095ef0fdb2114ca37d14969a22fb8f66b29aec",
-      "content": [
-        "duplexagent",
-        "openjiuwen_core::duplexagent::DuplexGatedToolKeys",
-        "结构体",
-        "duplexgated工具keys结构体。"
+        "端侧智能体的文本增量或最终控制器分片。需启用 feature：duplex_core。"
       ],
       "version": "0.1.0"
     },
     "openjiuwen_core::duplexagent::DuplexReActAgent": {
-      "fingerprint": "848ccf0e0d9717c29e5ecc7dac44c1f099b8a2ce64919d8b6273f09945633118",
+      "fingerprint": "023dcbd162871252be3e7746b969ff469a20547550a16e45f241a5051ebcc01d",
       "content": [
         "duplexagent",
         "openjiuwen_core::duplexagent::DuplexReActAgent",
         "结构体",
-        "duplexreact智能体结构体。"
+        "面向端侧 Java 和 Rust Runner 的单智能体双工入口。需启用 feature：duplex_core。"
+      ],
+      "version": "0.1.0"
+    },
+    "openjiuwen_core::duplexagent::DuplexStream": {
+      "fingerprint": "5194afd58644673f31773de04e7229bffb918615cba72de8a96c1502df3be12d",
+      "content": [
+        "duplexagent",
+        "openjiuwen_core::duplexagent::DuplexStream",
+        "结构体",
+        "持有单个输入的输出读端。需启用 feature：duplex_core。"
       ],
       "version": "0.1.0"
     },
@@ -6672,7 +5782,7 @@
       "version": "0.1.0"
     },
     "openjiuwen_core::multi_agent::teams::hierarchical_msgbus::AgentRuntime": {
-      "fingerprint": "cf6e7cad0cc9dfcd903004674edc696c8d81445f1f92c8ac45ebbeee08e22d91",
+      "fingerprint": "20f615300f61876d9b571c9974b327a541f85310a480384bc5a005fe0139a039",
       "content": [
         "multi_agent",
         "openjiuwen_core::multi_agent::teams::hierarchical_msgbus::AgentRuntime",
@@ -7022,7 +6132,7 @@
       "version": "0.1.0"
     },
     "openjiuwen_core::multi_agent::teams::AgentRuntime": {
-      "fingerprint": "cf6e7cad0cc9dfcd903004674edc696c8d81445f1f92c8ac45ebbeee08e22d91",
+      "fingerprint": "20f615300f61876d9b571c9974b327a541f85310a480384bc5a005fe0139a039",
       "content": [
         "multi_agent",
         "openjiuwen_core::multi_agent::teams::AgentRuntime",
@@ -7132,7 +6242,7 @@
       "version": "0.1.0"
     },
     "openjiuwen_core::multi_agent::AgentRef": {
-      "fingerprint": "be1894befe2a8fe1b3f431ecd4c202857b6e6c802133f2f2507972e2c309db28",
+      "fingerprint": "7f43022486ffdee6c40a8169ec62010371da500d6c5438c777dbf94edfbaf9d8",
       "content": [
         "multi_agent",
         "openjiuwen_core::multi_agent::AgentRef",
@@ -7597,7 +6707,7 @@
         "remote_agent_access",
         "openjiuwen_core::remote_agent_access::remoteclient::set_remote_ability_lifecycle_hook",
         "函数",
-        "设置远程abilitylifecyclehook。"
+        "注册进程级的生命周期监听器，重复设置时保留首次安装的监听器。"
       ],
       "version": "0.1.0"
     },
@@ -7718,16 +6828,6 @@
         "openjiuwen_core::remote_agent_access::remoteclient::StreamingRemoteAgent",
         "结构体",
         "streaming远程智能体结构体。"
-      ],
-      "version": "0.1.0"
-    },
-    "openjiuwen_core::remote_agent_access::remoteclient::set_final_output_flush_hook": {
-      "fingerprint": "635c211628b93d984089b114d91d4ea74e85b98b3451742c89886074b666365b",
-      "content": [
-        "remote_agent_access",
-        "openjiuwen_core::remote_agent_access::remoteclient::set_final_output_flush_hook",
-        "函数",
-        "设置final输出flushhook。"
       ],
       "version": "0.1.0"
     },
@@ -7901,16 +7001,6 @@
       ],
       "version": "0.1.0"
     },
-    "openjiuwen_core::remote_agent_access::set_final_output_flush_hook": {
-      "fingerprint": "635c211628b93d984089b114d91d4ea74e85b98b3451742c89886074b666365b",
-      "content": [
-        "remote_agent_access",
-        "openjiuwen_core::remote_agent_access::set_final_output_flush_hook",
-        "函数",
-        "设置final输出flushhook。"
-      ],
-      "version": "0.1.0"
-    },
     "openjiuwen_core::remote_agent_access::unregister_remote_agent": {
       "fingerprint": "d8ed66acbcf278b4402106a8e7f7204196e02883d6c7e93c3cbd231408d07db0",
       "content": [
@@ -7932,7 +7022,7 @@
       "version": "0.1.0"
     },
     "openjiuwen_core::remote_agent_access::A2aRemoteClient": {
-      "fingerprint": "eed7c59532cd606cbe52e052c72fb134a3d71fe8b60885ff08a07780c8beb4b0",
+      "fingerprint": "9213a024bfba2c61de2a8f94a635dbd99f87e2c34d680a7059befc3eddbfdbdf",
       "content": [
         "remote_agent_access",
         "openjiuwen_core::remote_agent_access::A2aRemoteClient",
@@ -8047,7 +7137,7 @@
         "remote_agent_access",
         "openjiuwen_core::remote_agent_access::set_remote_ability_lifecycle_hook",
         "函数",
-        "设置远程abilitylifecyclehook。"
+        "注册进程级的生命周期监听器，重复设置时保留首次安装的监听器。"
       ],
       "version": "0.1.0"
     },
@@ -8071,586 +7161,6 @@
       ],
       "version": "0.1.0"
     },
-    "openjiuwen_core::runner::duplex_team::forward_progress_event_to_team_events": {
-      "fingerprint": "938e4fa4d3279ec1f09f4208f0f104e157c5499e75be6806eff25901088e7458",
-      "content": [
-        "runner",
-        "openjiuwen_core::runner::duplex_team::forward_progress_event_to_team_events",
-        "函数",
-        "forwardprogress事件to团队events。"
-      ],
-      "version": "0.1.0"
-    },
-    "openjiuwen_core::runner::duplex_team::set_global_progress_sink": {
-      "fingerprint": "9dbd122e79ece5e092b56aa2190dead5342bad17a6a88be9ce3197407d7b77e1",
-      "content": [
-        "runner",
-        "openjiuwen_core::runner::duplex_team::set_global_progress_sink",
-        "函数",
-        "设置globalprogresssink。"
-      ],
-      "version": "0.1.0"
-    },
-    "openjiuwen_core::runner::duplex_team::DuplexProgressMode": {
-      "fingerprint": "408b3d1cec8d7908d2f9a7edbeb0a0f831bfc3b520a0da3cc6c12cca63fb105b",
-      "content": [
-        "runner",
-        "openjiuwen_core::runner::duplex_team::DuplexProgressMode",
-        "枚举",
-        "duplexprogress模式枚举。"
-      ],
-      "version": "0.1.0"
-    },
-    "openjiuwen_core::runner::duplex_team::DuplexProgressSink": {
-      "fingerprint": "3503cee1cc805c86cfb53e5e2db8730e5f4bf45d7bc33fe2f5a04308e5427204",
-      "content": [
-        "runner",
-        "openjiuwen_core::runner::duplex_team::DuplexProgressSink",
-        "trait",
-        "duplexprogresssinktrait。"
-      ],
-      "version": "0.1.0"
-    },
-    "openjiuwen_core::runner::duplex_team::supersede_duplex_turn": {
-      "fingerprint": "508a09399876c0fbd1b2e2807a852ad5623a295d9dcf8b8cdcc76b9671de256e",
-      "content": [
-        "runner",
-        "openjiuwen_core::runner::duplex_team::supersede_duplex_turn",
-        "函数",
-        "把旧宿主标记为 superseded，并在共享 Agent 上下文上执行占位扫描。"
-      ],
-      "version": "0.1.0"
-    },
-    "openjiuwen_core::runner::duplex_team::supervisor_runtime_config": {
-      "fingerprint": "6d67c4f10e59a4506ec3f37157cd47bff96b67c2db03c59657393cbdf7537005",
-      "content": [
-        "runner",
-        "openjiuwen_core::runner::duplex_team::supervisor_runtime_config",
-        "函数",
-        "supervisorruntime配置。"
-      ],
-      "version": "0.1.0"
-    },
-    "openjiuwen_core::runner::duplex_team::DuplexWorkerSnapshot": {
-      "fingerprint": "0f652a6983e00159de33875c065d8214e3aea8c6852c915cea701b83d1f88b3e",
-      "content": [
-        "runner",
-        "openjiuwen_core::runner::duplex_team::DuplexWorkerSnapshot",
-        "结构体",
-        "duplexworkersnapshot结构体。"
-      ],
-      "version": "0.1.0"
-    },
-    "openjiuwen_core::runner::duplex_team::DuplexTeamAgent": {
-      "fingerprint": "ef450c5ec180bfa703c91be39e3187ee0a7e97fb73035a12a8434b670cb793f8",
-      "content": [
-        "runner",
-        "openjiuwen_core::runner::duplex_team::DuplexTeamAgent",
-        "结构体",
-        "duplex团队智能体结构体。"
-      ],
-      "version": "0.1.0"
-    },
-    "openjiuwen_core::runner::duplex_team::new_supervisor_with_workers": {
-      "fingerprint": "0cbab7ac203a0fb6aacafd1b41c48ad87cbe8179e0bca24689f5015cfb686ddb",
-      "content": [
-        "runner",
-        "openjiuwen_core::runner::duplex_team::new_supervisor_with_workers",
-        "函数",
-        "新建supervisorwithworkers。"
-      ],
-      "version": "0.1.0"
-    },
-    "openjiuwen_core::runner::duplex_team::new_worker": {
-      "fingerprint": "a3b3603c9f7fdf14ae8c4d575f9a138968e34e3075c6dfc93074cb94bb7c95ba",
-      "content": [
-        "runner",
-        "openjiuwen_core::runner::duplex_team::new_worker",
-        "函数",
-        "新建worker。"
-      ],
-      "version": "0.1.0"
-    },
-    "openjiuwen_core::runner::duplex_team::from_arc": {
-      "fingerprint": "4056aeb86c554c0dc3ac358d16cb3005a37eb9fb4ed3c4dbbeb20af22dbdc6f6",
-      "content": [
-        "runner",
-        "openjiuwen_core::runner::duplex_team::from_arc",
-        "函数",
-        "fromarc。"
-      ],
-      "version": "0.1.0"
-    },
-    "openjiuwen_core::runner::duplex_team::from_arc_with_p2p": {
-      "fingerprint": "5d4ea9be27ddc5e846ee218d0023a0bc3765b262130b6875e502bda888df64db",
-      "content": [
-        "runner",
-        "openjiuwen_core::runner::duplex_team::from_arc_with_p2p",
-        "函数",
-        "fromarcwithp2p。"
-      ],
-      "version": "0.1.0"
-    },
-    "openjiuwen_core::runner::duplex_team::with_progress": {
-      "fingerprint": "a4c603753b21e45ccddbc2837f49e3cb5e303c5ffbb68d61f14b9f18fb53cea6",
-      "content": [
-        "runner",
-        "openjiuwen_core::runner::duplex_team::with_progress",
-        "函数",
-        "withprogress。"
-      ],
-      "version": "0.1.0"
-    },
-    "openjiuwen_core::runner::duplex_team::with_progress_sink": {
-      "fingerprint": "80c1bec76c72be783f6ff943cbd5d1ab8f2eb86b87c88caa66986f5597049c41",
-      "content": [
-        "runner",
-        "openjiuwen_core::runner::duplex_team::with_progress_sink",
-        "函数",
-        "withprogresssink。"
-      ],
-      "version": "0.1.0"
-    },
-    "openjiuwen_core::runner::duplex_team::p2p_handle": {
-      "fingerprint": "9a08be377262d7c203da540645eeee6fc2118631d57ebb920568fead2b18875c",
-      "content": [
-        "runner",
-        "openjiuwen_core::runner::duplex_team::p2p_handle",
-        "函数",
-        "p2phandle。"
-      ],
-      "version": "0.1.0"
-    },
-    "openjiuwen_core::runner::duplex_team::attach_p2p_workers": {
-      "fingerprint": "7a3edeccd4980c2d099d1483206d3500576504785fed35086f61c1c606ab7cde",
-      "content": [
-        "runner",
-        "openjiuwen_core::runner::duplex_team::attach_p2p_workers",
-        "函数",
-        "attachp2pworkers。"
-      ],
-      "version": "0.1.0"
-    },
-    "openjiuwen_core::runner::duplex_team::inner": {
-      "fingerprint": "b054b3108c59200875261f23c7ad8e2f88357c495d55e0bcbf6f5ce5a55f3201",
-      "content": [
-        "runner",
-        "openjiuwen_core::runner::duplex_team::inner",
-        "函数",
-        "inner。"
-      ],
-      "version": "0.1.0"
-    },
-    "openjiuwen_core::runner::duplex_team::invoke_shared": {
-      "fingerprint": "617ee2fc2cc1d393322fba7c65c7648a8a751b2eed3c22b8cfd7525b07219016",
-      "content": [
-        "runner",
-        "openjiuwen_core::runner::duplex_team::invoke_shared",
-        "函数",
-        "invokeshared。"
-      ],
-      "version": "0.1.0"
-    },
-    "openjiuwen_core::runner::duplex_team::send_input": {
-      "fingerprint": "7f266b83e6f2ae5ed671fa209893a5baa5a5b6788bf2b8695d8b1d1acb3234c5",
-      "content": [
-        "runner",
-        "openjiuwen_core::runner::duplex_team::send_input",
-        "函数",
-        "send输入。"
-      ],
-      "version": "0.1.0"
-    },
-    "openjiuwen_core::runner::duplex_team::send_input_to_duplex_agent": {
-      "fingerprint": "d85bb7c3dca755d71fa346765efbfdd908b6f8f031fb92e901323783e4924598",
-      "content": [
-        "runner",
-        "openjiuwen_core::runner::duplex_team::send_input_to_duplex_agent",
-        "函数",
-        "send输入toduplex智能体。"
-      ],
-      "version": "0.1.0"
-    },
-    "openjiuwen_core::runner::duplex_team::cancel_duplex_workers_for_turn": {
-      "fingerprint": "a14540e120085d2c4fa8dccb72660588a884d336882fbdf900dcebb419dc1046",
-      "content": [
-        "runner",
-        "openjiuwen_core::runner::duplex_team::cancel_duplex_workers_for_turn",
-        "函数",
-        "cancelduplexworkersforturn。"
-      ],
-      "version": "0.1.0"
-    },
-    "openjiuwen_core::runner::duplex_turns::forward_turn_event_to_team_events": {
-      "fingerprint": "f3edeec2ac80f0531c35daced67d1d1a0c4e62bee9a26a73925f82e5028ea1fa",
-      "content": [
-        "runner",
-        "openjiuwen_core::runner::duplex_turns::forward_turn_event_to_team_events",
-        "函数",
-        "forwardturn事件to团队events。"
-      ],
-      "version": "0.1.0"
-    },
-    "openjiuwen_core::runner::duplex_turns::DuplexLateResultPolicy": {
-      "fingerprint": "884a1abc5db3e1732e4621a6042f63141bb64f356d5c7c1542ee91a56440e00e",
-      "content": [
-        "runner",
-        "openjiuwen_core::runner::duplex_turns::DuplexLateResultPolicy",
-        "枚举",
-        "duplexlate结果policy枚举。"
-      ],
-      "version": "0.1.0"
-    },
-    "openjiuwen_core::runner::duplex_turns::DuplexTurnConfig": {
-      "fingerprint": "8021f55e6a6d9f20cb53da34819c6c95fded29d1c6dbcc2dc8b3eb6709708b93",
-      "content": [
-        "runner",
-        "openjiuwen_core::runner::duplex_turns::DuplexTurnConfig",
-        "结构体",
-        "duplexturn配置结构体。"
-      ],
-      "version": "0.1.0"
-    },
-    "openjiuwen_core::runner::duplex_turns::DuplexTurnContext": {
-      "fingerprint": "e616f5a1697156ecbfcafb01bea82b25ac3898c41f6fa5486e507c226b51aecf",
-      "content": [
-        "runner",
-        "openjiuwen_core::runner::duplex_turns::DuplexTurnContext",
-        "结构体",
-        "duplexturn上下文结构体。"
-      ],
-      "version": "0.1.0"
-    },
-    "openjiuwen_core::runner::duplex_turns::DuplexTurnEventSink": {
-      "fingerprint": "b19457c5e8b65cbde56c6e444de038898d4451c4673fb8e7780979ccf2189c9f",
-      "content": [
-        "runner",
-        "openjiuwen_core::runner::duplex_turns::DuplexTurnEventSink",
-        "trait",
-        "duplexturn事件sinktrait。"
-      ],
-      "version": "0.1.0"
-    },
-    "openjiuwen_core::runner::duplex_turns::DuplexTurnExecutor": {
-      "fingerprint": "1c3055d74837baac47c31204f4a2c6425f911b44b45719d99ab517d47419059a",
-      "content": [
-        "runner",
-        "openjiuwen_core::runner::duplex_turns::DuplexTurnExecutor",
-        "trait",
-        "duplexturn执行器trait。"
-      ],
-      "version": "0.1.0"
-    },
-    "openjiuwen_core::runner::duplex_turns::DuplexTurnSnapshot": {
-      "fingerprint": "35f8cf9ed7943d7b9512cb04256fb5757cf3e43f910b50c3853739f4fd281e14",
-      "content": [
-        "runner",
-        "openjiuwen_core::runner::duplex_turns::DuplexTurnSnapshot",
-        "结构体",
-        "duplexturnsnapshot结构体。"
-      ],
-      "version": "0.1.0"
-    },
-    "openjiuwen_core::runner::duplex_turns::DuplexTurnStartRequest": {
-      "fingerprint": "8c15ab3ab62ae36d2f4b01ac222ec89a11dfa85f4b42c1406d32c7be99048d38",
-      "content": [
-        "runner",
-        "openjiuwen_core::runner::duplex_turns::DuplexTurnStartRequest",
-        "结构体",
-        "duplexturnstart请求结构体。"
-      ],
-      "version": "0.1.0"
-    },
-    "openjiuwen_core::runner::duplex_turns::DuplexTurnStatus": {
-      "fingerprint": "0e1257afb76ff1ca2d1cd6301ec3977dad5a7bea0e7fd51c6910fe9f76e42361",
-      "content": [
-        "runner",
-        "openjiuwen_core::runner::duplex_turns::DuplexTurnStatus",
-        "枚举",
-        "duplexturnstatus枚举。"
-      ],
-      "version": "0.1.0"
-    },
-    "openjiuwen_core::runner::duplex_turns::LateDelivery": {
-      "fingerprint": "e1ca25403a18a2298719038eba7043eff09c3669ab46e77b4cff8f035359cfb3",
-      "content": [
-        "runner",
-        "openjiuwen_core::runner::duplex_turns::LateDelivery",
-        "枚举",
-        "latedelivery枚举。"
-      ],
-      "version": "0.1.0"
-    },
-    "openjiuwen_core::runner::duplex_turns::LateWorkerResult": {
-      "fingerprint": "90adc6b3ca74eadb16e608b126c537be565960dad98b26e07d8805673fb31c41",
-      "content": [
-        "runner",
-        "openjiuwen_core::runner::duplex_turns::LateWorkerResult",
-        "结构体",
-        "lateworker结果结构体。"
-      ],
-      "version": "0.1.0"
-    },
-    "openjiuwen_core::runner::duplex_turns::SupersedeAck": {
-      "fingerprint": "cbea4c29663e4eebed2be1de95114d761bf23b23c37afa8d45a61ce65b3a175f",
-      "content": [
-        "runner",
-        "openjiuwen_core::runner::duplex_turns::SupersedeAck",
-        "结构体",
-        "supersedeack结构体。"
-      ],
-      "version": "0.1.0"
-    },
-    "openjiuwen_core::runner::duplex_turns::SupersedeMode": {
-      "fingerprint": "3f731714c888cdcd4c0ab6bd034c82e021d64d445a3ddcb8a71c252ee6d3b661",
-      "content": [
-        "runner",
-        "openjiuwen_core::runner::duplex_turns::SupersedeMode",
-        "枚举",
-        "supersede模式枚举。"
-      ],
-      "version": "0.1.0"
-    },
-    "openjiuwen_core::runner::duplex_turns::SupersedeRequest": {
-      "fingerprint": "de9a0de856ea8f5d77fe4dea57fe225f0ea5b69de87581ac5fdab3a032e97782",
-      "content": [
-        "runner",
-        "openjiuwen_core::runner::duplex_turns::SupersedeRequest",
-        "结构体",
-        "supersede请求结构体。"
-      ],
-      "version": "0.1.0"
-    },
-    "openjiuwen_core::runner::duplex_turns::TurnCancelReason": {
-      "fingerprint": "49101a2b899d3cd0a34acc216bad45fefc2e9b30e32bf717692f3f15d6764ed1",
-      "content": [
-        "runner",
-        "openjiuwen_core::runner::duplex_turns::TurnCancelReason",
-        "枚举",
-        "turncancelreason枚举。"
-      ],
-      "version": "0.1.0"
-    },
-    "openjiuwen_core::runner::duplex_turns::TurnKind": {
-      "fingerprint": "193c0af27b76d6b5bbf4a9ee26e0da10fa5867cc8816209d47d4a2d687404790",
-      "content": [
-        "runner",
-        "openjiuwen_core::runner::duplex_turns::TurnKind",
-        "枚举",
-        "turnkind枚举。"
-      ],
-      "version": "0.1.0"
-    },
-    "openjiuwen_core::runner::duplex_turns::DEFAULT_LATE_MERGE_GRACE_MS": {
-      "fingerprint": "c200170bfcb0bb88a609d7e5e06c0d23abfaf98f61e95a9595b669a9c4e58846",
-      "content": [
-        "runner",
-        "openjiuwen_core::runner::duplex_turns::DEFAULT_LATE_MERGE_GRACE_MS",
-        "常量",
-        "defaultlate合并gracems常量。"
-      ],
-      "version": "0.1.0"
-    },
-    "openjiuwen_core::runner::duplex_turns::DEFAULT_MAX_RETAINED_TURNS": {
-      "fingerprint": "018b0330253ad8386e11449a1d1cd0dbf00b74afe3cb72e643808033aa3aa421",
-      "content": [
-        "runner",
-        "openjiuwen_core::runner::duplex_turns::DEFAULT_MAX_RETAINED_TURNS",
-        "常量",
-        "defaultmaxretainedturns常量。"
-      ],
-      "version": "0.1.0"
-    },
-    "openjiuwen_core::runner::duplex_turns::DEFAULT_TURN_TTL_MS": {
-      "fingerprint": "75a67f49d05224031125a25ab3d79219af788323636ca65d7fc8cbd50bde473a",
-      "content": [
-        "runner",
-        "openjiuwen_core::runner::duplex_turns::DEFAULT_TURN_TTL_MS",
-        "常量",
-        "defaultturnttlms常量。"
-      ],
-      "version": "0.1.0"
-    },
-    "openjiuwen_core::runner::duplex_turns::DEFAULT_UA_BOUNDARY_WAIT_MS": {
-      "fingerprint": "15ce650b3b84cf4b8c5f65fdd781aff0f6ecc2c6aa71c5a650610ef1969e6a24",
-      "content": [
-        "runner",
-        "openjiuwen_core::runner::duplex_turns::DEFAULT_UA_BOUNDARY_WAIT_MS",
-        "常量",
-        "defaultuaboundarywaitms常量。"
-      ],
-      "version": "0.1.0"
-    },
-    "openjiuwen_core::runner::duplex_turns::TEAM_AGENT_SESSION_ID_KEY": {
-      "fingerprint": "a0cc5435b9b3c18b7608399beddc182ad2beff540ddf59f148b8502fa8337946",
-      "content": [
-        "runner",
-        "openjiuwen_core::runner::duplex_turns::TEAM_AGENT_SESSION_ID_KEY",
-        "常量",
-        "团队智能体会话idkey常量。"
-      ],
-      "version": "0.1.0"
-    },
-    "openjiuwen_core::runner::duplex_turns::TEAM_TURN_ID_KEY": {
-      "fingerprint": "9c8e352d88950e8c50db889226664fbcb9d58d5b8b9b60824129f51a819d79e1",
-      "content": [
-        "runner",
-        "openjiuwen_core::runner::duplex_turns::TEAM_TURN_ID_KEY",
-        "常量",
-        "团队turnidkey常量。"
-      ],
-      "version": "0.1.0"
-    },
-    "openjiuwen_core::runner::duplex_turns::LateAsyncRoute": {
-      "fingerprint": "ccebd56b2cc535866a92092009b7c5b2facd2223f4b24c5c0e87c4c8234cadb3",
-      "content": [
-        "runner",
-        "openjiuwen_core::runner::duplex_turns::LateAsyncRoute",
-        "枚举",
-        "lateasyncroute枚举。"
-      ],
-      "version": "0.1.0"
-    },
-    "openjiuwen_core::runner::duplex_turns::DuplexTurnRegistry": {
-      "fingerprint": "de28dbf5b35606ff6ece9396f804e171a94dac2d23db29550b284a70f4214a80",
-      "content": [
-        "runner",
-        "openjiuwen_core::runner::duplex_turns::DuplexTurnRegistry",
-        "结构体",
-        "duplexturn注册表结构体。"
-      ],
-      "version": "0.1.0"
-    },
-    "openjiuwen_core::runner::duplex_turns::new": {
-      "fingerprint": "752cdf275ed7800e6adcaeffdad246c7ab2164d860e076badab9e9439823f024",
-      "content": [
-        "runner",
-        "openjiuwen_core::runner::duplex_turns::new",
-        "函数",
-        "构造一个新实例。"
-      ],
-      "version": "0.1.0"
-    },
-    "openjiuwen_core::runner::duplex_turns::route_late_async_result": {
-      "fingerprint": "7d9bc8f972fd20282cdcac0e9895288004a87f65d2d6ac8e0665222d840e5c86",
-      "content": [
-        "runner",
-        "openjiuwen_core::runner::duplex_turns::route_late_async_result",
-        "函数",
-        "/// 把已完成的 **local async** 结果路由到 turn runtime。"
-      ],
-      "version": "0.1.0"
-    },
-    "openjiuwen_core::runner::duplex_turns::send_input": {
-      "fingerprint": "6c8e0332858875629213c7008349bac1e4074165e07448a91f742dc6a35c2f11",
-      "content": [
-        "runner",
-        "openjiuwen_core::runner::duplex_turns::send_input",
-        "函数",
-        "send输入。"
-      ],
-      "version": "0.1.0"
-    },
-    "openjiuwen_core::runner::duplex_turns::cancel_turn": {
-      "fingerprint": "887ea08202467bc8b6ce046a2d7995947075128dea8b4cede6568d5e041074ff",
-      "content": [
-        "runner",
-        "openjiuwen_core::runner::duplex_turns::cancel_turn",
-        "函数",
-        "cancelturn。"
-      ],
-      "version": "0.1.0"
-    },
-    "openjiuwen_core::runner::duplex_turns::note_host_task": {
-      "fingerprint": "aa8f3871daa9d8494a7b41755223b492dc3a7fc0020c96737bf33356008fe71f",
-      "content": [
-        "runner",
-        "openjiuwen_core::runner::duplex_turns::note_host_task",
-        "函数",
-        "notehost任务。"
-      ],
-      "version": "0.1.0"
-    },
-    "openjiuwen_core::runner::duplex_turns::turn_status": {
-      "fingerprint": "b6b043741e013f563e11933b1a2a2f0e20e8b825e18b30339f72e5a6c20b1c10",
-      "content": [
-        "runner",
-        "openjiuwen_core::runner::duplex_turns::turn_status",
-        "函数",
-        "turnstatus。"
-      ],
-      "version": "0.1.0"
-    },
-    "openjiuwen_core::runner::duplex_turns::list_turns": {
-      "fingerprint": "fe21ef166fb99123982fedcc78cc3b7d5b5fd6d43cd1aa6b0e710ccec0b060c7",
-      "content": [
-        "runner",
-        "openjiuwen_core::runner::duplex_turns::list_turns",
-        "函数",
-        "listturns。"
-      ],
-      "version": "0.1.0"
-    },
-    "openjiuwen_core::runner::duplex_turns::note_worker_task": {
-      "fingerprint": "3e8f1fcfa8067822ebd2fca9642637c066be99c9966b71803af8ae88d492dc81",
-      "content": [
-        "runner",
-        "openjiuwen_core::runner::duplex_turns::note_worker_task",
-        "函数",
-        "noteworker任务。"
-      ],
-      "version": "0.1.0"
-    },
-    "openjiuwen_core::runner::duplex_turns::sweep": {
-      "fingerprint": "eb97f03191b7e479c117636b73a0911da76b22c7f903a44c3687f1d1cf2b0303",
-      "content": [
-        "runner",
-        "openjiuwen_core::runner::duplex_turns::sweep",
-        "函数",
-        "sweep。"
-      ],
-      "version": "0.1.0"
-    },
-    "openjiuwen_core::runner::duplex_turn_support::supersede_duplex_turn": {
-      "fingerprint": "508a09399876c0fbd1b2e2807a852ad5623a295d9dcf8b8cdcc76b9671de256e",
-      "content": [
-        "runner",
-        "openjiuwen_core::runner::duplex_turn_support::supersede_duplex_turn",
-        "函数",
-        "把旧宿主标记为 superseded，并在共享 Agent 上下文上执行占位扫描。"
-      ],
-      "version": "0.1.0"
-    },
-    "openjiuwen_core::runner::duplex_agent_turns::SingleAgentTurnExecutor": {
-      "fingerprint": "ae83bd019bded573525b386b507204e6d830261fb81e225706575da0903aeecb",
-      "content": [
-        "runner",
-        "openjiuwen_core::runner::duplex_agent_turns::SingleAgentTurnExecutor",
-        "结构体",
-        "在存活的单个 [DuplexReActAgent] 上执行一轮 duplex turn。"
-      ],
-      "version": "0.1.0"
-    },
-    "openjiuwen_core::runner::duplex_agent_turns::new": {
-      "fingerprint": "f5701c85cadceb6ee8d9912b480014f2575b2f0197ff36298d3abc1f88c0f8bd",
-      "content": [
-        "runner",
-        "openjiuwen_core::runner::duplex_agent_turns::new",
-        "函数",
-        "/// 为存活的单 DuplexReActAgent 创建 turn 执行器。"
-      ],
-      "version": "0.1.0"
-    },
-    "openjiuwen_core::runner::duplex_agent_turns::prepare_single_agent_turn": {
-      "fingerprint": "0a0d4fd52958a643219251c210e84077359e9294fbc2b64edd3b427a2844f730",
-      "content": [
-        "runner",
-        "openjiuwen_core::runner::duplex_agent_turns::prepare_single_agent_turn",
-        "函数",
-        "在单个 Agent 上注册 late-result 合并 rail。"
-      ],
-      "version": "0.1.0"
-    },
     "openjiuwen_core::runner::ResourceMgr": {
       "fingerprint": "abbe77586535cfa3df7e26e7d042457ac658da17aed83e82d0dca6526aa9d7f1",
       "content": [
@@ -8662,7 +7172,7 @@
       "version": "0.1.0"
     },
     "openjiuwen_core::runner::AgentRef": {
-      "fingerprint": "be1894befe2a8fe1b3f431ecd4c202857b6e6c802133f2f2507972e2c309db28",
+      "fingerprint": "7f43022486ffdee6c40a8169ec62010371da500d6c5438c777dbf94edfbaf9d8",
       "content": [
         "runner",
         "openjiuwen_core::runner::AgentRef",
@@ -10202,7 +8712,7 @@
       "version": "0.1.0"
     },
     "openjiuwen_core::tools::Tool": {
-      "fingerprint": "714242d0d56c20f89060231c187407c213aee4d302ec902a6bed1cf448b71607",
+      "fingerprint": "58456ab288503ad04e7e255be88bd295318eb60bb31c92ecb0df1b0dcdb05ae0",
       "content": [
         "tools",
         "openjiuwen_core::tools::Tool",
@@ -10347,17 +8857,17 @@
         "tools",
         "openjiuwen_core::tools::create_client",
         "函数",
-        "创建客户端。"
+        "根据配置创建客户端。"
       ],
       "version": "0.1.0"
     },
     "openjiuwen_core::tools::create_client_with_task_view": {
-      "fingerprint": "628dc54bf9f10ffb6a947163accdf329a70e78390743624aad71f052404641b2",
+      "fingerprint": "0d2a3a4c01f48a94e731fee7372fa5ce4ff0799dd1d8b842b04f7148618d7a91",
       "content": [
         "tools",
         "openjiuwen_core::tools::create_client_with_task_view",
         "函数",
-        "创建客户端with任务view。"
+        "创建客户端和可选任务接口。"
       ],
       "version": "0.1.0"
     },
@@ -10391,18 +8901,8 @@
       ],
       "version": "0.1.0"
     },
-    "openjiuwen_core::tools::McpTaskToolHandle": {
-      "fingerprint": "808921b88e0a4533b92c9e1bb7d79f3a19c3d4d272c4e1e34c370a6ee4ee7706",
-      "content": [
-        "tools",
-        "openjiuwen_core::tools::McpTaskToolHandle",
-        "结构体",
-        "mcp任务工具handle结构体。"
-      ],
-      "version": "0.1.0"
-    },
     "openjiuwen_core::tools::McpTool": {
-      "fingerprint": "55bab61e61540bfb7623c4699c64c93b15137e28df25e9b1ae2c3bb52f2b9717",
+      "fingerprint": "399d86021e1dc1c26ff9f50e69ee0c69c67c0bc5d01d9517a8ed5b5628266a49",
       "content": [
         "tools",
         "openjiuwen_core::tools::McpTool",
@@ -10502,7 +9002,7 @@
       "version": "0.1.0"
     },
     "openjiuwen_core::tools::McpTaskClient": {
-      "fingerprint": "5a6ea27b07bb94b2b74b025030b0586cda74185b646b1f83d73308b6753734b7",
+      "fingerprint": "5b18714d4f7b918e23a670ab61904191e4c5baa1e3db85d3f83ccffece78ebdc",
       "content": [
         "tools",
         "openjiuwen_core::tools::McpTaskClient",
@@ -11792,7 +10292,7 @@
       "version": "0.1.0"
     },
     "openjiuwen_core::agents::AgentRef": {
-      "fingerprint": "be1894befe2a8fe1b3f431ecd4c202857b6e6c802133f2f2507972e2c309db28",
+      "fingerprint": "7f43022486ffdee6c40a8169ec62010371da500d6c5438c777dbf94edfbaf9d8",
       "content": [
         "agents",
         "openjiuwen_core::agents::AgentRef",

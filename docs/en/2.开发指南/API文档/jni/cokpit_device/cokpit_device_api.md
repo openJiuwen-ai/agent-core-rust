@@ -57,11 +57,8 @@ core_profile=cockipt_device
 | react_agent | `ReActAgent` | `invoke` / `stream` | Single-agent ReAct entry |
 | react_agent | `BaseAgent` | `invoke` / `getCard` | Agent base contract (abstract extension point) |
 | react_agent | `AgentRail` | `onModelCall` / `onToolCall` | Model/tool call interception extension point |
-| duplex_agent | `DuplexReActAgent` | `invoke` / `stream` | Local Duplex surface; full remote A2A only on L2 |
-| duplex_agent | `DuplexAgentStream` | `subscribe` / `iterator` | Subscribe to duplex stream events |
-| duplex_agent | `DuplexDelegationSession` | `delegate` / `settle` | Local delegation session |
-| duplex_agent | `AbstractTaskMatcher` | `match(...)` | Matcher fast-path extension point |
-| duplex_agent | `DuplexAgentTurnRuntime` | `attach` / `startTurn` / `cancelTurn` / `status` / `listTurns` / `sweep` | Single-agent duplex turn runtime: supersede turns and merge late tool results |
+| duplex_agent | `DuplexReActAgent` | `configure` / `invoke` / `stream` / `releaseSession` / `close` | Local inference and session release |
+| duplex_agent | `DuplexAgentTurnRuntime` | `attach` / `setListener` / `startTurn` / `cancelTurn` / `close` | Text turns, supersession and merged results |
 | duplex_agent | `DuplexVoiceRuntime` | `attach` / `setListener` / `start` / `pushAudio` / `onAsrSpeechStarted` / `onAsrFinal` / `onVoiceState` / `state` / `stop` / `close` | Send PCM16 and ASR results. Receive tool, reply, rejection and playback events per instance. |
 | multi_agent | `JniMultiAgent` / `JniAgentTeamRuntime` | `run` / `addAgent` | Local multi-agent on device profile and L2 |
 | common (shared base) | `SysOperation` | `executeCmd` / `readFile` / `writeFile` | SysOperation surface retained on all profiles |
@@ -87,11 +84,9 @@ core_profile=cockipt_device
 | react_agent | `ReActAgentConfig` | ReAct Agent config |
 | react_agent | `AgentCallbackContext` / `ModelCallInputs` / `ToolCallInputs` | Rail callback context and call inputs |
 | memory | LongTermMemory builder / scope config | Long-term memory build and scope config |
-| duplex_agent | `DuplexControllerConfig` / `ReactRuntimeConfig` | Duplex controller and ReAct runtime config |
+| duplex_agent | `DuplexControllerConfig` / `ReactRuntimeConfig` | Read-only session atomicity and local model configuration |
 | duplex_agent | `DuplexVoiceRuntime.Config` / `DuplexVoiceRuntime.Listener` | Audio model configuration and asynchronous JSON event callback |
-| duplex_agent | `AgentStreamEvent` / `AgentStreamEventType` | Duplex stream event body and type |
-| duplex_agent | `MatchContext` / `MatchResult` | Matcher input and result |
-| duplex_agent | `PendingRemoteView` / completion payloads | Remote/background delegation views and payloads |
+| duplex_agent | `DuplexAgentTurnRuntime.TurnHandle` / `DuplexAgentTurnRuntime.Listener` | Turn ID, admission status and JSON event callback |
 | workflow | `WorkflowCard` / `WorkflowChunk` | Workflow card/chunk; device may keep schema without run APIs |
 | common (shared base) | `StatusCode` | Status code enum |
 

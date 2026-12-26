@@ -6,9 +6,7 @@ pub mod a2a_client_task_support;
 //    落点，连同其 `a2a-client-lf` / `reqwest-sdk` 两个依赖随 `a2a_client` 刀出图
 //    （P7b；闭包见 `Cargo.toml`）。其余子模块（spec_mapper / client_stream / merge /
 //    discovery）**零 SDK 依赖**、恒在——它们是协议面（值类型 + 事件合并），L0 也在。
-//    消费方：`duplexagent` 的三个 Java 镜像文件（其闭包硬带 `a2a_client`）、
-//    `remote_agent_access/remoteclient` 的 A2A 半边（随 `duplex_agent`）、
-//    `a2a/server/**`（随 `a2a_server`）、FFI 四桥（钉 `full`）。 ——
+//    SDK 客户端供 remote_agent_access 的 A2A 实现和各语言绑定使用。
 #[cfg(feature = "a2a_client")]
 pub mod a2a_remote_client;
 pub mod discovery;

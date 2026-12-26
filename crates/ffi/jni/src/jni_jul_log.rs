@@ -75,14 +75,8 @@ fn forward_to_jul(target: &str, level: Level, message: &str) {
     let Ok(vm) = (unsafe { jni::JavaVM::from_raw(vm_ptr) }) else {
         return;
     };
-    let Ok(mut env) = vm.attach_current_thread_permanently() else {
-        return;
-    };
-    let Ok(class) = crate::helpers::find_class(&mut env, BRIDGE_CLASS) else {
-        let _ = env.exception_clear();
-        return;
-    };
-    let Ok(j_target) = env.new_string(target) else {
+    // Tokio 工作线程与进程同寿命，普通永久挂接会让独立 JVM 在主线程退出后仍保持运行。
+    let Ok(mut env) = vm.attach_current_thread_as_daemon() else {
         return;
     };
     let level_name = match level {
@@ -91,22 +85,24 @@ fn forward_to_jul(target: &str, level: Level, message: &str) {
         Level::Info => "INFO",
         Level::Debug | Level::Trace => "DEBUG",
     };
-    let Ok(j_level) = env.new_string(level_name) else {
-        return;
-    };
-    let Ok(j_msg) = env.new_string(message) else {
-        return;
-    };
-    let result = env.call_static_method(
-        class,
-        "log",
-        "(Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;)V",
-        &[
-            JValue::Object(&JObject::from(j_target)),
-            JValue::Object(&JObject::from(j_level)),
-            JValue::Object(&JObject::from(j_msg)),
-        ],
-    );
+    // 复用的线程不会在每条日志后自动清理 JNI 局部引用。
+    let result = env.with_local_frame(16, |env| -> jni::errors::Result<()> {
+        let class = crate::helpers::find_class(env, BRIDGE_CLASS)?;
+        let target = JObject::from(env.new_string(target)?);
+        let level = JObject::from(env.new_string(level_name)?);
+        let message = JObject::from(env.new_string(message)?);
+        env.call_static_method(
+            class,
+            "log",
+            "(Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;)V",
+            &[
+                JValue::Object(&target),
+                JValue::Object(&level),
+                JValue::Object(&message),
+            ],
+        )?;
+        Ok(())
+    });
     if result.is_err() {
         let _ = env.exception_clear();
     }

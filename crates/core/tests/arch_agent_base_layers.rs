@@ -15,18 +15,14 @@
 //! 断言（三条）：
 //! 1. `src/agent_base/**` 不得命名 `crate::react_agent` / `crate::controller_agent` /
 //!    `crate::multi_agent` / `crate::workflow` / `crate::runner` / `crate::a2a` /
-//!    `crate::remote_agent_access` / `crate::agents`；例外：
+//!    `crate::duplexagent` / `crate::remote_agent_access` / `crate::agents`；例外：
 //!    - `ability.rs` 的远端派发分支可命名 `crate::remote_agent_access`（该分支
 //!      整体挂 `a2a_remote` feature，架构文档"端口与远程访问"节；粗口径扫描
 //!      不剥 feature cfg，文件级除名，见断言 6 同款口径）；其余**按行**例外：
-//!    - `rail/agent_ref.rs` 里带 `as_duplex_host_agent` 的行可命名
-//!      `crate::duplexagent`（该钩子随 `duplex_agent` 刀门控，粗口径扫描不剥
-//!      feature cfg）；
 //!    - `crate::controller` 只许 `crate::controller::task::TaskStatus` 这一型
 //!      （`AgentResult::status` 的类型，第 3 层下行取值，不构成编排依赖）。
-//! 2. `src/duplexagent/**` 不得命名 `crate::react_agent` / `crate::controller_agent`
-//!    ——本方案的**核心验收线**（注册表三拆后 duplex 半边只认
-//!    `DuplexReActAgent`）。
+//! 2. 双工和协议适配只通过端口使用模型和远程调用，不直接引用其他 Agent 实现、Runner 或 A2A 栈。
+//!    文本和语音通过同一 SessionEngine 提交轮次。
 //! 3. 扫描面自检（按锚点文件名断言）：目录被搬走或改名时本文件不得静默通过。
 
 use std::fs;
@@ -36,6 +32,7 @@ use std::path::{Path, PathBuf};
 const FORBIDDEN_IN_AGENT_BASE: &[&str] = &[
     "crate::react_agent",
     "crate::controller_agent",
+    "crate::duplexagent",
     "crate::multi_agent",
     "crate::workflow",
     "crate::runner",
@@ -44,13 +41,15 @@ const FORBIDDEN_IN_AGENT_BASE: &[&str] = &[
     "crate::agents",
 ];
 
-/// `duplexagent` 不得命名的 agent 实现模块（断言 2，核心验收线）。
-const FORBIDDEN_IN_DUPLEX: &[&str] = &["crate::react_agent", "crate::controller_agent"];
-
-/// 唯一允许 `crate::duplexagent` 的文件（断言 1 的按行例外）。
-const DUPLEX_EXCEPTION_FILE: &str = "src/agent_base/rail/agent_ref.rs";
-/// 该文件里允许的行锚点：`AgentRef::as_duplex_host_agent`。
-const DUPLEX_EXCEPTION_ANCHOR: &str = "as_duplex_host_agent";
+/// 会话适配器不得绕过宿主端口访问其他 Agent 实现或远程传输栈。
+const FORBIDDEN_IN_DUPLEX: &[&str] = &[
+    "crate::react_agent",
+    "crate::controller_agent",
+    "crate::multi_agent",
+    "crate::runner",
+    "crate::remote_agent_access",
+    "crate::a2a",
+];
 
 /// 唯一允许 `crate::remote_agent_access` 的文件（断言 1 的文件级例外）：
 /// `a2a_remote` feature 下的远端派发分支（`resolve_remote_agent_by_card`）。
@@ -141,15 +140,6 @@ fn agent_base_must_not_name_agent_impl_modules_or_upper_layers() {
                     violations.push(format!("{rel}:{lineno}: {line}"));
                 }
             }
-            // 按行例外：`rail/agent_ref.rs` 的 `as_duplex_host_agent` 一行。
-            if line.contains("crate::duplexagent")
-                && !(rel == DUPLEX_EXCEPTION_FILE && line.contains(DUPLEX_EXCEPTION_ANCHOR))
-            {
-                violations.push(format!(
-                    "{rel}:{lineno}: {line}  <- crate::duplexagent 例外只到 \
-                     {DUPLEX_EXCEPTION_FILE} 的 {DUPLEX_EXCEPTION_ANCHOR} 行"
-                ));
-            }
             // `crate::controller` 只许 `task::TaskStatus` 一型。
             if line.contains("crate::controller") && !line.contains(CONTROLLER_ALLOWED) {
                 violations.push(format!(
@@ -169,25 +159,23 @@ fn agent_base_must_not_name_agent_impl_modules_or_upper_layers() {
     );
 }
 
-/// 断言 2：`duplexagent` 不得命名 `crate::react_agent` / `crate::controller_agent`
-/// ——本方案的核心验收线（C06 注册表三拆后 duplex 半边只认 `DuplexReActAgent`）。
+/// 断言 2：双工执行、语音与协议适配均保持单向依赖。
 #[test]
 fn duplexagent_must_not_name_agent_impl_modules() {
-    let mut files = Vec::new();
-    for dir in [
-        "src/duplexagent",
-        "src/duplex",
-        "src/protocol",
-        "src/foundation",
-    ] {
+    let mut files = vec![manifest().join("src/duplexagent.rs")];
+    for dir in ["src/duplex", "src/protocol", "src/foundation"] {
         rust_files(&manifest().join(dir), &mut files);
     }
 
-    // 同时覆盖旧入口、注册表、会话接口和会话循环，防止移动源码后门禁漏扫。
+    // 同时覆盖宿主入口、工具、语音、会话接口和会话循环。
     let rels: Vec<String> = files.iter().map(|f| rel_path(f)).collect();
     for anchor in [
-        "src/duplexagent/duplex_react_agent.rs",
-        "src/duplexagent/agent_registry.rs",
+        "src/duplex/runtime/mod.rs",
+        "src/duplex/runtime/turns.rs",
+        "src/duplex/runtime/tools.rs",
+        "src/duplex/runtime/inference.rs",
+        "src/duplex/voice/voice_turn_runtime.rs",
+        "src/duplex/voice/voice_agent_turn_executor.rs",
         "src/duplex/api/duplexagent/api/session/session_api.rs",
         "src/duplex/core/duplexagent/sessionloop/async_react_loop.rs",
     ] {
@@ -214,10 +202,41 @@ fn duplexagent_must_not_name_agent_impl_modules() {
 
     assert!(
         violations.is_empty(),
-        "duplexagent 命名了 agent 实现模块（架构门禁：第 4 层带内边界，{} 处；\
-         禁 {:?}；duplex 注册表只认 DuplexReActAgent）：\n{}",
+        "duplexagent 直接引用了其他 Agent 实现、Runner 或远程传输栈（架构门禁：第 4 层带内边界，{} 处；\
+         禁 {:?}）：\n{}",
         violations.len(),
         FORBIDDEN_IN_DUPLEX,
         violations.join("\n")
     );
+}
+
+/// 内核只有一套会话入口，语音分段与设备工具不另起轮询循环。
+#[test]
+fn duplex_runtime_must_use_the_session_engine() {
+    let root = manifest().join("src");
+    for dir in ["duplexagent", "duplex_host"] {
+        assert!(!root.join(dir).exists(), "重复的双工模块目录 {dir}");
+    }
+    let mut files = Vec::new();
+    for dir in ["duplex/runtime", "duplex/voice"] {
+        rust_files(&root.join(dir), &mut files);
+    }
+    let mut engines = Vec::new();
+    for file in files {
+        if file.ends_with("tests.rs") {
+            continue;
+        }
+        let src = fs::read_to_string(&file).unwrap();
+        for (lineno, line) in code_lines(&src) {
+            if line.contains("SessionEngine::start(") {
+                engines.push(rel_path(&file));
+            }
+            assert!(
+                !line.contains("schedule_interval") && !line.contains("time::interval("),
+                "轮次应由事件驱动，见 {}:{lineno}",
+                rel_path(&file)
+            );
+        }
+    }
+    assert_eq!(engines, ["src/duplex/runtime/mod.rs"]);
 }

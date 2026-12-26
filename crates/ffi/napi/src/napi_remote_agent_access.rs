@@ -40,9 +40,6 @@
 //! * `register_remote_agent` / `get_remote_agent` — the registry is written by
 //!   `remoteAgentAccessCreate` and read by core's direct-dispatch path; a host
 //!   addresses agents by handle, not by registry key.
-//! * `set_final_output_flush_hook` — takes an `Arc<dyn Fn…>`; in practice the
-//!   host never calls it (`duplexagent::remote_a2a_stream_bridge` installs it
-//!   internally, driven by the existing `duplexAgent*` stream faces).
 //! * `RemoteClientFactory` / `RemoteClientProvider` — the only write path
 //!   (`register`) takes `Arc<dyn RemoteClientProvider>`, so the read-only
 //!   `has_provider` has no host-drivable purpose; the provider set is fixed to

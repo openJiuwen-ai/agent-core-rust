@@ -9,14 +9,14 @@ use jni::sys::{jint, jlong, jstring};
 use jni::JNIEnv;
 use serde_json::{json, Value};
 
-use openjiuwen_core::duplexagent::agent_registry::get_duplex_react_agent;
+use crate::duplex_react_agent::get_duplex_react_agent;
 use openjiuwen_core::duplexagent::voice::{
     AsrFinal, AsrRejection, AudioFrame, AudioSegmentStore, CompactToolCallConfig,
     DuplexVoiceConfig, DuplexVoicePort, InMemoryAudioSegmentStore, TtsPort, VoiceInterruptSink,
     VoiceResult, VoiceRuntimeState, VoiceSessionStatus, VoiceState, VoiceToolResult,
     VoiceToolResultSummarizer, VoiceTurnListener,
 };
-use openjiuwen_core::runner::voice::{
+use openjiuwen_core::duplexagent::voice::{
     HttpAudioFcClient, HttpAudioFcConfig, VoiceAgentTurnExecutor, VoiceTurnRuntime,
     VoiceTurnRuntimeConfig, VoiceTurnRuntimeDeps,
 };
@@ -373,17 +373,12 @@ extern "system" fn voice_runtime_native_create(
     let callbacks = Arc::new(JavaCallbacks(handle));
     let listener: Arc<dyn VoiceTurnListener> = callbacks.clone();
     let summarizer: Arc<dyn VoiceToolResultSummarizer> = callbacks.clone();
-    let session_fc = Arc::clone(&fc);
     let executor = Arc::new(
         VoiceAgentTurnExecutor::new(agent, fc, segments.clone(), max_tool_rounds)
             .with_listener(Arc::clone(&listener))
             .with_summarizer(Arc::clone(&summarizer)),
     );
 
-    let merge_window_ms = config_value
-        .get("mergeWindowMs")
-        .and_then(Value::as_u64)
-        .unwrap_or(4_000);
     let max_utterance_bytes = config_value
         .get("maxUtteranceBytes")
         .and_then(Value::as_u64)
@@ -398,9 +393,6 @@ extern "system" fn voice_runtime_native_create(
         voice: Some(callbacks),
         asr: None,
         listener: Some(listener),
-        summarizer: Some(summarizer),
-        fc: Some(session_fc),
-        max_tool_rounds,
         config: VoiceTurnRuntimeConfig {
             // DVM 传输由 Java 持有；core 只需要一个已启用的 DVM 端口来
             // 接收 feed_text 事件，endpoint 不参与路由。
@@ -410,7 +402,8 @@ extern "system" fn voice_runtime_native_create(
                 sample_rate_hz: 16_000,
                 frame_ms: 240,
             }),
-            merge_window_ms,
+            merge_window_ms: config_value["mergeWindowMs"].as_u64().unwrap_or(4000),
+            merge_extend_ms: config_value["mergeExtendMs"].as_u64().unwrap_or(2000),
             max_utterance_bytes,
             ..VoiceTurnRuntimeConfig::default()
         },

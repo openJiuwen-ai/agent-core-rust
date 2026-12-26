@@ -27,6 +27,8 @@ use tokio_util::sync::CancellationToken;
 
 struct StreamWaiter {
     id: String,
+    // 只有端侧控制器能附带逐轮窗口，普通 SessionApi 输入使用定义中的策略。
+    window: Option<(u64, u64)>,
     done: tokio::sync::oneshot::Sender<PortResult<()>>,
     result: PortResult<()>,
 }
@@ -176,7 +178,20 @@ impl AsyncReactLoop {
             Release(reason) => self.close(&reason),
             Input(input, done) => {
                 if let Some(done) = done {
+                    let window = input
+                        .attributes
+                        .get("host.mergeWaitMs")
+                        .and_then(|ms| ms.parse().ok())
+                        .map(|wait| {
+                            let extend = input
+                                .attributes
+                                .get("host.mergeExtendMs")
+                                .and_then(|ms| ms.parse().ok())
+                                .unwrap_or(0);
+                            (wait, extend)
+                        });
                     self.stream_waiters.push(StreamWaiter {
+                        window,
                         id: input.input_id.clone(),
                         done,
                         result: Ok(()),
@@ -505,11 +520,30 @@ impl AsyncReactLoop {
             self.respond(&user.event.input_id, status, reason);
         }
     }
+    fn controller_window(&self, group: &ToolGroup) -> Option<(u64, u64)> {
+        let id = group.input_attributes.get("inputId")?;
+        self.stream_waiters.iter().find(|w| w.id == *id)?.window
+    }
+
     fn original_attributes(&self, input: &PendingInput) -> Attributes {
         if let Some(user) = input.user() {
             let mut attrs = user.event.attributes.clone();
             attrs.insert("inputId".into(), user.event.input_id.clone());
             return attrs;
+        }
+        // 合并后的本地工具回合归最新前台输入。常规 SDK 仍按原始首个回执路由。
+        if !self.stream_waiters.is_empty() {
+            let owner = input
+                .members()
+                .iter()
+                .filter_map(|id| self.state.calls.get(id))
+                .filter(|call| call.pending.is_some())
+                .map(|call| &self.state.groups[&call.group])
+                .filter(|group| self.controller_window(group).is_some())
+                .max_by_key(|group| group.turn);
+            if let Some(group) = owner {
+                return group.input_attributes.clone();
+            }
         }
         input
             .members()
@@ -2300,11 +2334,12 @@ impl AsyncReactLoop {
     }
 
     fn register_window(&mut self, mut group: ToolGroup) {
+        let host = self.controller_window(&group);
         if let Some(id) = group.members.iter().find(|id| {
-            self.state.calls[*id]
-                .strategy
-                .as_ref()
-                .is_some_and(|p| MergeWindow::eligible(&self.state.config, &group.source, p))
+            self.state.calls[*id].strategy.as_ref().is_some_and(|p| {
+                MergeWindow::eligible(&self.state.config, &group.source, p)
+                    || (host.is_some() && group.source == "U" && p.policy.window_eligible)
+            })
         }) {
             group.in_window = true;
             self.state.window_cycle += 1;
@@ -2312,7 +2347,7 @@ impl AsyncReactLoop {
                 self.state.window_cycle,
                 group.turn,
                 self.now,
-                self.state.config.window_ms,
+                host.map_or(self.state.config.window_ms, |(wait, _)| wait),
             );
             self.state
                 .deadlines
@@ -2345,11 +2380,15 @@ impl AsyncReactLoop {
                 }
             }
         }
-        let (extension, placeholders) = w.at_boundary(
-            missing,
-            self.state.config.extend_ms,
-            self.state.config.timeout_settle,
-        );
+        let extend = self
+            .state
+            .groups
+            .values()
+            .find(|g| g.in_window && g.turn == w.latest_turn)
+            .and_then(|g| self.controller_window(g))
+            .map_or(self.state.config.extend_ms, |(_, ms)| ms);
+        let (extension, placeholders) =
+            w.at_boundary(missing, extend, self.state.config.timeout_settle);
         if let Some(next) = extension {
             self.state.window = Some(next);
             self.state.deadlines.set(Kind::Window, "window", next.until);

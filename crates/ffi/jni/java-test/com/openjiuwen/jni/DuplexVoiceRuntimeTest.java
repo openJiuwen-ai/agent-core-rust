@@ -34,17 +34,14 @@ import static org.junit.jupiter.api.Assertions.*;
 class DuplexVoiceRuntimeTest {
     private static final ObjectMapper JSON = new ObjectMapper();
 
-    private static DuplexReActAgent agent(String name, String endpoint,
-                                         com.openjiuwen.core.context.SessionHistoryLoader loader) {
+    private static DuplexReActAgent agent(String name, String endpoint) {
         ReActAgentConfig config = new ReActAgentConfig();
         config.configureModelClient("OpenAI", "test", endpoint, "text-model", false);
         AgentCard card = new AgentCard();
+        card.setId(name);
         card.setName(name);
         card.setDescription("本地语音测试");
         var runtime = ReactRuntimeConfig.builder().reactConfig(config).systemPrompt("回答用户的问题");
-        if (loader != null) {
-            runtime.sessionHistoryLoader(loader);
-        }
         return new DuplexReActAgent(card, runtime.build());
     }
 
@@ -87,11 +84,10 @@ class DuplexVoiceRuntimeTest {
         });
         server.start();
         String base = "http://127.0.0.1:" + server.getAddress().getPort();
-        AtomicInteger historyLoads = new AtomicInteger();
-        DuplexReActAgent agent = agent("voice_tool_bridge", base, (agentId, sessionId) -> {
-            historyLoads.incrementAndGet();
-            throw new IllegalArgumentException("历史暂时不可用");
-        });
+        DuplexReActAgent agent = agent("voice_tool_bridge", base);
+        agent.configure(Map.of("enableSessionUaAtomicity", true));
+        assertTrue(((com.openjiuwen.core.duplexagent.base.DuplexControllerConfig)
+                agent.getConfig()).isEnableSessionUaAtomicity());
         AtomicInteger invocations = new AtomicInteger();
         AtomicReference<String> summaryInput = new AtomicReference<>();
         try (DuplexAgentTurnRuntime text = DuplexAgentTurnRuntime.attach(agent)) {
@@ -104,7 +100,7 @@ class DuplexVoiceRuntimeTest {
                 invocations.incrementAndGet();
                 return Map.of("action", "setWindow", "value", args.get("value"));
             });
-            Runner.resourceMgr().addTool(tool, text.agentId());
+            Runner.resourceMgr().addTool(tool, agent.getCard().getId());
             agent.getAbilityManager().add(card);
             DuplexVoiceRuntime.Config config = new DuplexVoiceRuntime.Config(
                     base + "/voice", "", "audio-model", "处理车窗请求");
@@ -130,7 +126,6 @@ class DuplexVoiceRuntimeTest {
                 List<JsonNode> received = until(events, "REPLY");
                 assertEquals("车窗已打开一半", received.get(received.size() - 1).path("text").asText(),
                         received::toString);
-                assertEquals(1, historyLoads.get(), "历史加载异常应当回退为空历史");
                 assertEquals(1, invocations.get());
                 assertTrue(summaryInput.get().contains("setWindow"));
                 for (String kind : List.of("TOOL_CALL", "TOOL_RESULT", "TTS_STOP", "INTERRUPT", "TTS_SPEAK", "DVM_FEED_TEXT")) {
@@ -163,7 +158,7 @@ class DuplexVoiceRuntimeTest {
             }
         } finally {
             JniVoiceRuntime.setToolResultSummarizer(null);
-            agent.nativeHandle().destroy();
+            agent.close();
             server.stop(0);
         }
     }
@@ -171,7 +166,7 @@ class DuplexVoiceRuntimeTest {
     @Test
     void callbacksStayWithTheRuntimeAndAsrRejectSkipsTheModel() throws Exception {
         String unused = "http://127.0.0.1:1";
-        DuplexReActAgent agent = agent("voice_isolation", unused, null);
+        DuplexReActAgent agent = agent("voice_isolation", unused);
         DuplexVoiceRuntime.Config config = new DuplexVoiceRuntime.Config(unused, "", "audio", "测试");
         BlockingQueue<String> first = new LinkedBlockingQueue<>();
         BlockingQueue<String> second = new LinkedBlockingQueue<>();
@@ -192,7 +187,7 @@ class DuplexVoiceRuntimeTest {
             one.close();
             assertThrows(IllegalStateException.class, one::state);
         } finally {
-            agent.nativeHandle().destroy();
+            agent.close();
         }
     }
 
@@ -245,7 +240,7 @@ class DuplexVoiceRuntimeTest {
         });
         server.start();
         String base = "http://127.0.0.1:" + server.getAddress().getPort();
-        DuplexReActAgent agent = agent("voice_barge_" + interruption, base, null);
+        DuplexReActAgent agent = agent("voice_barge_" + interruption, base);
         var config = new DuplexVoiceRuntime.Config(base + "/overlap", "", "audio", "处理语音请求");
         config.fcAnswerAfterTools = true;
         config.fcToolsJson = "[{\"type\":\"function\",\"function\":{\"name\":\"setFan\"}}]";
@@ -262,7 +257,7 @@ class DuplexVoiceRuntimeTest {
             Runner.resourceMgr().addTool(new LocalFunction(card, args -> {
                 toolCalls.incrementAndGet();
                 return Map.of("action", "setFan", "speed", args.get("speed"));
-            }), text.agentId());
+            }), agent.getCard().getId());
             agent.getAbilityManager().add(card);
             JniVoiceRuntime.setToolResultSummarizer(input -> "风速已调到三档");
             try (DuplexVoiceRuntime runtime = DuplexVoiceRuntime.attach(agent, session, config)) {
@@ -301,7 +296,7 @@ class DuplexVoiceRuntimeTest {
         } finally {
             release.countDown();
             JniVoiceRuntime.setToolResultSummarizer(null);
-            agent.nativeHandle().destroy();
+            agent.close();
             server.stop(0);
             handlers.shutdownNow();
         }
@@ -343,7 +338,7 @@ class DuplexVoiceRuntimeTest {
         });
         server.start();
         String base = "http://127.0.0.1:" + server.getAddress().getPort();
-        var agent = agent("voice_merge_" + handoff, base, null);
+        var agent = agent("voice_merge_" + handoff, base);
         var config = new DuplexVoiceRuntime.Config(base + "/merge", "", "audio", "处理语音请求");
         config.fcAnswerAfterTools = true;
         config.mergeWindowMs = handoff == ToolHandoff.LATE ? 120 : 3000;
@@ -374,7 +369,7 @@ class DuplexVoiceRuntimeTest {
                     }
                 }
                 return Map.of("action", "setFan", "speed", args.get("speed"));
-            }), text.agentId());
+            }), agent.getCard().getId());
             agent.getAbilityManager().add(card);
             JniVoiceRuntime.setToolResultSummarizer(input -> {
                 summaries.add(input);
@@ -432,7 +427,7 @@ class DuplexVoiceRuntimeTest {
         } finally {
             release.countDown();
             JniVoiceRuntime.setToolResultSummarizer(null);
-            agent.nativeHandle().destroy();
+            agent.close();
             server.stop(0);
         }
     }

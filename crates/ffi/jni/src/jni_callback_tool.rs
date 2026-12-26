@@ -18,6 +18,7 @@ pub struct JniCallbackTool {
 }
 
 impl JniCallbackTool {
+    /// 持有宿主传入的工具卡片和 Java 回调全局引用，供异步工具调用使用。
     pub fn new(card: ToolCard, callback_ref: jni::objects::GlobalRef) -> Self {
         Self {
             card,
@@ -85,12 +86,11 @@ impl Tool for JniCallbackTool {
         &self.card
     }
 
-    async fn invoke_inner(&self, inputs: serde_json::Value) -> Result<serde_json::Value, BaseError> {
-        // Use spawn_blocking (not block_in_place): A2A / remote tools can hold
-        // the Java callback for many seconds. block_in_place pins the current
-        // tokio worker, so duplex_native_stream_cb's drain task cannot pull
-        // session AgentStreamEvent frames mid-flight. spawn_blocking yields the
-        // worker and runs the JNI call on the blocking pool instead.
+    async fn invoke_inner(
+        &self,
+        inputs: serde_json::Value,
+    ) -> Result<serde_json::Value, BaseError> {
+        // 阻塞的 Java 工具调用不能占用负责模型输出和接管事件的 Tokio 工作线程。
         let callback_ref = Arc::clone(&self.callback_ref);
         let inputs_json = serde_json::to_string(&inputs).unwrap_or_default();
         tokio::task::spawn_blocking(move || {
@@ -109,15 +109,14 @@ impl Tool for JniCallbackTool {
                 )
             })?;
 
-            let mut env = vm.attach_current_thread_permanently().map_err(|e| {
+            let mut env = vm.attach_current_thread_as_daemon().map_err(|e| {
                 build_error(
                     StatusCode::ToolExecutionError,
                     format!("Failed to attach to JVM: {}", e),
                 )
             })?;
 
-            // Run the upcall inside a local frame: blocking-pool threads are
-            // permanently attached, so local refs would otherwise accumulate.
+            // 阻塞池会复用守护线程，每次回调结束时释放局部引用。
             crate::helpers::run_in_local_frame(&mut env, StatusCode::ToolExecutionError, |env| {
                 call_java_callback(env, callback_ref.as_ref(), &inputs_json)
             })

@@ -3,8 +3,7 @@
 //! [`create_client`] 按 [`McpServerConfig`] 的客户端类型选择传输。标准输入输出使用
 //! rmcp，SSE 和流式 HTTP 共用 SDK 连接管理、动态认证和可替换的 HTTP 传输。
 //! [`create_client_with_task_view`] 可同时提供普通调用与分步任务接口。
-//! 普通工具返回紧凑的 [`McpToolResult`]。Duplex 的异步工具通过任务接口取得完整内容、
-//! 错误标志和响应元数据，再按 Java 工具结果规则转换。
+//! 普通调用返回紧凑的 [`McpToolResult`]。任务接口保留完整内容、错误标志和响应元数据。
 //!
 //! 与 Java 扩展逐文件对应的实现位于 `src/protocol/mcp/foundation/tool/mcp`，
 //! 公开入口集中在 [`crate::tools`]。
@@ -19,7 +18,6 @@ pub(crate) mod mcp_client_registry;
 pub mod mcp_invoke_result_normalizer;
 pub mod mcp_server_config;
 pub mod mcp_server_config_utils;
-pub mod mcp_task_tool_handle;
 pub mod mcp_tool_card;
 #[path = "../../protocol/mcp/foundation/tool/mcp/mcp_transport_failures.rs"]
 pub mod mcp_transport_failures;
@@ -34,7 +32,6 @@ pub mod streamable_http_client;
 pub mod task;
 
 pub use mcp_server_config::McpServerConfig;
-pub use mcp_task_tool_handle::McpTaskToolHandle;
 pub use mcp_tool_card::McpToolCard;
 
 use std::collections::HashMap;
@@ -284,20 +281,9 @@ pub fn create_client_with_task_view(
 pub struct McpTool {
     client: Arc<dyn McpClient>,
     tool_card: ToolCard,
-    /// The original MCP tool card (carries `server_id`/`server_name`, which the
-    /// flattened `ToolCard` loses). Retained so the duplex ability manager's
-    /// mcp.task direct-connection chain can build an `AsyncMcpTool` wrapper with
-    /// the correct `server_id` (needed for `McpTaskToolCards::upgrade` +
-    /// `requires_task_mode`). Mirrors java `McpTool` holding its `McpToolCard`.
+    /// 保留原始 MCP 工具卡片中的服务器标识，普通工具卡片不包含这些字段。
     mcp_card: McpToolCard,
-    /// Task-capability view of the same client, carried from the creation
-    /// point (mirrors Java: `McpTool.mcpClient` *is* the task view via
-    /// `instanceof`; rust has no cross-trait downcast, so the provider hands
-    /// both views out before the type is erased — see
-    /// [`McpClientProvider::create_with_task_view`]). `Some` only for the
-    /// facade path (sse / streamable_http); the duplex adapter falls back to
-    /// wrapping [`McpClient`] in [`task::mcp_task_client::McpTaskClient`]
-    /// when `None`.
+    /// 同一客户端可选的任务视图，在擦除具体类型前由提供方创建。
     task_client: Option<Arc<dyn task::McpTaskClientCapabilities>>,
 }
 
@@ -334,8 +320,7 @@ impl McpTool {
         self.task_client.as_ref()
     }
 
-    /// The original MCP tool card (with `server_id`/`server_name`). Used by the
-    /// duplex mcp.task direct-connection chain to build an `AsyncMcpTool`.
+    /// 取得保留 `server_id` 和 `server_name` 的原始 MCP 工具卡片。
     pub fn mcp_card(&self) -> &McpToolCard {
         &self.mcp_card
     }

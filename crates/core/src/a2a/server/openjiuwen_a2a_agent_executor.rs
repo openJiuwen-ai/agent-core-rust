@@ -20,13 +20,8 @@
 //! - react `result_type=delegation_progress` -> non-terminal `ArtifactUpdate` only
 //! - react `llm_output`/`llm_reasoning` -> non-terminal `ArtifactUpdate` (token deltas)
 //! - react `error`                  -> `Task(Failed)`
-//!
-//! Deferred handoff settle: after a non-settling `background_delegation_handoff`
-//! stream end, [`settle_duplex_stream_end`] mirrors Java
-//! `tryCompleteFromDeferredHandoffSettle` — await the U*d slot (with
-//! `delegation_progress` → rearm loop), then Complete only on
-//! answer/error/interrupted (or InputRequired).
 
+#[cfg(test)]
 use std::collections::HashMap;
 
 use futures::stream::{self, BoxStream, StreamExt};
@@ -34,42 +29,23 @@ use serde_json::{Map, Value};
 use tokio::sync::mpsc;
 use tokio_stream::wrappers::ReceiverStream;
 
-use crate::common::exception::{build_error, BaseError, StatusCode};
-use crate::controller::schema::event::InputEvent;
-use crate::duplexagent::schema::deferred_a2a_handoff_settle as deferred_a2a_settle;
 use crate::a2a::common::{a2a_json_trace_log, a2a_timing_log};
 use crate::a2a::server::{
     a2a_task_execution_registry, server_message_convert_util, A2AError, A2aRequestContext,
-    AgentExecutor, ExecutorContext, Message, Part, Role, StreamResponse, Task, TaskState,
-    TaskStatus,
+    AgentExecutor, ExecutorContext, StreamResponse, Task, TaskState, TaskStatus,
 };
 use crate::a2a::stream_mapper::{
-    artifact_update, artifact_update_with_meta, llm_delta_text, map_controller_chunk,
-    map_react_schema, status_update, task_state,
+    artifact_update_with_meta, map_controller_chunk, map_react_schema, status_update,
 };
-use crate::a2a::stream_settle::{
-    attach_terminal_message, complete_responses,
-    extract_payload_text, is_terminal_task_response, settle_text_from_accumulated,
-    with_deferred_a2a_task_id, SUPERSEDED_HANDOFF_FALLBACK_OUTPUT,
-    A2A_ARTIFACT_STATUS_DELEGATION_PROGRESS, A2A_ARTIFACT_STATUS_KEY,
-};
-use crate::session::session::create_agent_session;
-use crate::session::stream::StreamMode;
-
+use crate::common::exception::{build_error, BaseError, StatusCode};
+use crate::controller::schema::event::InputEvent;
 use crate::controller_agent::agent_registry::get_controller_agent;
-use crate::duplexagent::agent_registry::get_duplex_react_agent;
 use crate::react_agent::agent_registry::get_react_agent;
-use crate::a2a::duplex_agent_handler::{
-    drive_duplex_react_agent, is_deferred_input_required_type, is_settling_complete_type,
-    settle_duplex_stream_end,
-};
+use crate::session::session::create_agent_session;
 
 /// A2A server executor backed by a Rust agent in the registry.
 ///
-/// `agent_id` resolves against the controller-agent registry first, then the
-/// duplex ReAct registry (demo thin-shell agents, e.g. navi-agent), then the
-/// react-agent registry. The duplex arm replaces the pre-sink java path's
-/// `Runner.runAgent` -> `resolveJavaAgent` resolution.
+/// 从 ControllerAgent 和 ReActAgent 注册表依次查找智能体。
 pub struct RustA2aExecutor {
     pub agent_id: String,
 }
@@ -135,7 +111,11 @@ impl AgentExecutor for RustA2aExecutor {
                 &a2a_timing_log::message_correlation(
                     Some(&task_id),
                     Some(&context_id),
-                    if message_id.trim().is_empty() { None } else { Some(&message_id) },
+                    if message_id.trim().is_empty() {
+                        None
+                    } else {
+                        Some(&message_id)
+                    },
                 ),
             );
         }
@@ -149,9 +129,8 @@ impl AgentExecutor for RustA2aExecutor {
         // Mirror Java A2aTaskExecutionRegistry: taskId → worker, so `cancel`
         // can abort the drive (Java interrupts the worker thread).
         let worker_agent_id = agent_id.clone();
-        let worker = tokio::spawn(async move {
-            drive_agent(&agent_id, inputs, &request_ctx, tx).await
-        });
+        let worker =
+            tokio::spawn(async move { drive_agent(&agent_id, inputs, &request_ctx, tx).await });
         let execution = a2a_task_execution_registry::register(&task_id, worker.abort_handle());
         let worker_task_id = task_id.clone();
         tokio::spawn(async move {
@@ -215,14 +194,8 @@ impl AgentExecutor for RustA2aExecutor {
     }
 }
 
-// Wire-map + message→inputs conversion now live in
-// `server::server_message_convert_util` (mirrors Java
-// `ServerMessageConvertUtil`); executor only calls them.
-
-/// Resolve `agent_id` against the registries and feed mapped `StreamResponse`s
-/// into `tx`. Mirrors `runner_native_run_agent_streaming`'s lookup + collection
-/// logic, but streams mapped responses instead of collecting a JSON array.
-async fn drive_agent(
+/// 供 HTTP 执行器和 Runner 处理器共用的流式入口。
+pub(super) async fn drive_agent(
     agent_id: &str,
     inputs: Value,
     request_ctx: &A2aRequestContext,
@@ -256,19 +229,6 @@ async fn drive_agent(
         return Ok(());
     }
 
-    // Duplex ReAct-agent registry — where the demo thin-shell agents live
-    // (navi-agent & friends register here from `duplex_native_create`). The
-    // pre-sink java path resolved these via the JAVA Runner registry +
-    // thin-shell invoke (`Runner.runAgent` -> `resolveJavaAgent`); the rust
-    // executor must check this registry or every demo SendMessage fails with
-    // "not found in any registry". Stream yields `ControllerOutputChunk`s,
-    // same mapping as the controller branch. Session id = A2A contextId so
-    // multi-turn context (engine keyed by session id) survives across turns.
-    // Full `inputs` (query + metadata.deviceId + conversation_id) — not query-only.
-    if let Some(arc) = get_duplex_react_agent(agent_id) {
-        return drive_duplex_react_agent(arc, inputs, agent_id, request_ctx, tx).await;
-    }
-
     // React-agent registry (token streaming; no input-required).
     if let Some(arc) = get_react_agent(agent_id) {
         let mut session = create_agent_session(None, Some(agent_id));
@@ -288,9 +248,7 @@ async fn drive_agent(
         // replay), so the terminal artifact would carry no text — and the
         // caller's merge resolves the envelope to the LAST token delta,
         // truncating the answer to a fragment. Emit the accumulated text as
-        // a full-text terminal artifact before the Completed state goes out
-        // (duplex parity: its task_completion artifact carries the full
-        // text, which is why the duplex path never truncated).
+        // a full-text terminal artifact before the Completed state goes out.
         let mut delta_text = String::new();
         while let Some(schema) = s.next().await {
             if schema.type_ == "llm_output" {
@@ -307,13 +265,7 @@ async fn drive_agent(
                     .unwrap_or(false)
                 && !delta_text.trim().is_empty()
             {
-                let full = artifact_update_with_meta(
-                    &delta_text,
-                    task_id,
-                    context_id,
-                    true,
-                    None,
-                );
+                let full = artifact_update_with_meta(&delta_text, task_id, context_id, true, None);
                 if tx.send(Ok(full)).await.is_err() {
                     break;
                 }
@@ -334,72 +286,11 @@ async fn drive_agent(
     ))
 }
 
-/// Drive a duplex ReAct DA (navi/…) for one A2A task.
-///
-/// Mirrors Java `RunnerA2aAgentHandler.stream` + `OpenJiuwenA2aAgentExecutor.processStreaming`:
-/// - inject/register `background_delegation_a2a_task_id` so barge handoff can settle
-/// - map mid-flight `agent_stream_event` frames to ArtifactUpdates (SA-A2A tab)
-/// - the round-end TASK_COMPLETION chunk ends the parallel stream (Java
-///   `ReActTaskExecutor` round-end guarantee), so the loop exits on `Ok(None)`
-///   and settles via the deferred/U*d chain — no stream-side grace needed
 #[cfg(test)]
 mod tests {
     use super::*;
 
-    /// Regression for the demo regression found 2026-08-02: after the A2A
-    /// transport sink, demo agents (navi-agent) live ONLY in the duplex
-    /// registry — `drive_agent` used to check controller/react registries and
-    /// fail every SendMessage with "not found in any registry". A registered
-    /// duplex agent must be found (the drive then fails later on the offline
-    /// model call, but never with the not-found error).
-    #[tokio::test]
-    async fn drive_agent_finds_duplex_registry_agents() {
-        use crate::duplexagent::agent_registry::{register_duplex_react_agent, remove_duplex_react_agent};
-        use crate::duplexagent::duplex_react_agent::DuplexReActAgent;
-        use crate::duplexagent::react::react_runtime_config::ReactRuntimeConfig;
-        use crate::agent_base::agent_card::AgentCard;
-        use crate::agent_base::react_config::ReActConfig;
-        use std::sync::Arc;
-
-        let mut rc = ReActConfig::new();
-        rc.configure_model_client("OpenAI", "key", "https://x/v1", "m", false);
-        let card = AgentCard::new("a2a-duplex-test", "A2aDuplexTest", "test host");
-        let agent = DuplexReActAgent::new(card, ReactRuntimeConfig::new(rc, "sys"), None)
-            .await
-            .expect("offline agent builds");
-        register_duplex_react_agent("a2a-duplex-test", Arc::clone(&agent));
-
-        let (tx, mut rx) = mpsc::channel(8);
-        let request_ctx = A2aRequestContext::builder().task_id("t1").session_id("c1").build();
-        let result = drive_agent(
-            "a2a-duplex-test",
-            serde_json::json!({"query": "hi"}),
-            &request_ctx,
-            tx,
-        )
-        .await;
-        remove_duplex_react_agent("a2a-duplex-test");
-        let mut emitted = Vec::new();
-        while let Ok(r) = rx.try_recv() {
-            emitted.push(r);
-        }
-
-        match result {
-            // The duplex controller maps the offline-model loop failure into a
-            // terminal `task_failed` chunk rather than propagating — so Ok(())
-            // here means the agent WAS resolved and driven end-to-end.
-            Ok(()) => assert!(
-                !emitted.is_empty(),
-                "duplex agent driven: the loop failure must surface as an emitted task, got nothing"
-            ),
-            Err(e) => assert!(
-                !e.message().contains("not found in any registry"),
-                "duplex-registered agent must be resolved, got: {}",
-                e.message()
-            ),
-        }
-    }
-
+    use crate::a2a::server::{Message, Part, Role};
     #[test]
     fn message_to_agent_inputs_copies_metadata_device_id() {
         let mut meta = HashMap::new();
@@ -411,7 +302,9 @@ mod tests {
         message.metadata = Some(meta);
 
         let inputs = server_message_convert_util::message_to_inputs(
-            &message, "task-fallback", "ctx-fallback",
+            &message,
+            "task-fallback",
+            "ctx-fallback",
         );
         assert_eq!(
             inputs.get("deviceId").and_then(|v| v.as_str()),

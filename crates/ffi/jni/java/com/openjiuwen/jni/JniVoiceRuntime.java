@@ -10,7 +10,7 @@ import java.util.concurrent.Executors;
  *
  * <p>Turn lifecycle, FC calls, tool execution, reject/accept gating and
  * TTS/DVM callbacks live in Rust
- * ({@code openjiuwen_core::runner::voice::VoiceTurnRuntime}). This class only
+ * ({@code openjiuwen_core::duplexagent::voice::VoiceTurnRuntime}). This class only
  * forwards Java events into native code and dispatches native events back to
  * the installed {@link Listener} on a single daemon thread.
  *

@@ -4,19 +4,26 @@
 
 The public entry point is `crates/core/src/duplexagent.rs`. The session implementation lives in `crates/core/src/duplex/`, alongside `foundation/` and `protocol/`. Use the public Rust paths below when importing the types.
 
+Local text and turn handling live in `duplex/runtime/`. Audio ports and the voice runtime live in `duplex/voice/`. Both paths use `session::SessionEngine`. Text and voice can read each other’s committed history when they share the agent instance and session ID.
+
 ## Entry points and dependencies
 
 | Use case | Public API | Required features |
 | --- | --- | --- |
-| Configure a local agent, register matchers and consume events | `DuplexReActAgent`, `base::DuplexControllerConfig`, `react::ReactRuntimeConfig`, `matcher::TaskMatcher`, `StreamFrame` | `duplex_core` |
+| Create a local agent and read streamed text and terminal output | `DuplexReActAgent`, `react::ReactRuntimeConfig`, `DuplexStream`, `StreamFrame` | `duplex_core` |
+| Start and cancel turns, observe supersession and merged answers | `turns::{DuplexTurnRegistry, DuplexTurnStartRequest, SingleAgentTurnExecutor}` | `duplex_core` |
 | Supply a model, tools, context and output | `session::{SessionEngine, Definition, Bindings, Agent, Session}` | `duplex_core` |
-| Process audio and manage turns | `voice::{AudioFrame, AsrFinal, AudioFcPort}`, `openjiuwen_core::runner::voice::{VoiceTurnRuntime, VoiceAgentTurnExecutor}` | `duplex_core`, plus `net-http` for the HTTP client |
+| Process audio and manage turns | `voice::{AudioFrame, AsrFinal, AudioFcPort}`, `voice::{VoiceTurnRuntime, VoiceAgentTurnExecutor}` | `duplex_core`, plus `net-http` for the HTTP client |
 | Call MCP tools and query tasks | `protocol::{McpCallAdapter, McpRoute, McpCatalog}` | `duplex_local` includes `duplex_core` and `tools-mcp` |
 | Delegate to A2A agents, receive tasks and publish replies | `protocol::{A2aCallAdapter, A2aIngressAdapter, A2aRpcHandler}` | `duplex_core` with `a2a_remote`, or `duplex_agent` to include MCP |
 
-The default `DuplexReActAgent` sends user input to the session loop. The controller waits for tool follow-ups, output and persistence before reporting a terminal task status. Custom routers and executors retain their controller extension points. Keep reading the event stream. Dropping a parallel stream cancels its input. Call `release_session` to close a conversation. Reopening the same ID loads history again. Shut down the controller with `agent.controller().stop().await`.
+Call `DuplexReActAgent::new(card, config).await` from Tokio. It returns an `Arc<DuplexReActAgent>` on success. Set `react.model_client_config` before passing the configuration to `ReactRuntimeConfig::new(react, prompt)`. Enable `models-openai` to use the built-in OpenAI client. Requests default to non-streaming. Use `with_streaming(true)` to enable streaming. Register each tool with `Runner` under the agent ID and call `add_tool_shared(card).await` to expose it on the next submission.
 
-`agent_registry` stores `Arc<DuplexReActAgent>` by ID. Use `register_duplex_react_agent`, `get_duplex_react_agent`, `list_duplex_react_agents`, `take_duplex_react_agent` and `remove_duplex_react_agent` to manage entries. A repeated registration replaces the old entry. Removing an entry leaves cloned handles valid. For other agents, see [agents::agent_registry](../agents/agent_registry.md).
+- `invoke_controller(inputs, &session)` collects one answer. Text requests require a nonblank `query`. Validation and startup errors use `Result`. A failed model request can also produce a `task_failed` terminal chunk.
+- `stream_via_controller(inputs, &session, modes)` returns a `DuplexStream`. Read `next_frame().await` until it returns `None`. Handle `StreamFrame::Raw` text deltas and a terminal `StreamFrame::Chunk`. Text deltas require absent or empty modes or a list containing `Output`. Dropping the stream early cancels the input.
+- Share the returned `Arc` between callers. `release_session(id).await` clears active input and history for the ID. Reusing it creates a new session. Call `stop().await` at shutdown. Use `session::Bindings` to supply custom model, tool and output implementations.
+
+When migrating, retain the returned handle in place of the global Duplex agent registry. The multi-agent Runner and the generic A2A server no longer resolve Duplex instances by ID. See the protocol adapters below for remote calls.
 
 ## Session contract
 
@@ -123,14 +130,12 @@ Both call adapters offer `with_rpc_observer` for request, send and receive event
 
 ## Voice
 
-`runner::voice::VoiceTurnRuntime::new` takes `VoiceTurnRuntimeDeps`. The host provides segment storage, an executor, TTS and an interrupt sink. ASR and duplex voice ports are optional. After `start_session`, feed complete PCM16 frames to `on_audio_frame`. Keep the sample rate and channel count constant within an utterance. Call `on_asr_final` in a Tokio runtime. The first model call uses audio and follow-ups use text. Use a nonempty `utterance_id` that is unique among pending turns. A repeated ID returns an error and leaves the next recording intact. A prefilter rejection for a new utterance discards only the new recording. `stop_session` cancels outstanding voice turns and clears the buffer. Supply fresh audio after restarting.
+`voice::VoiceTurnRuntime::new` takes `VoiceTurnRuntimeDeps`. The host provides segment storage, an executor, TTS and an interrupt sink. ASR and duplex voice ports are optional. After `start_session`, feed complete PCM16 frames to `on_audio_frame`. Keep the sample rate and channel count constant within an utterance. Call `on_asr_final` in a Tokio runtime. The first model call uses audio and follow-ups use text. Use a nonempty `utterance_id` that is unique among pending turns. A repeated ID returns an error and leaves the next recording intact. A prefilter rejection for a new utterance discards only the new recording. `stop_session` cancels outstanding voice turns and clears the buffer. Supply fresh audio after restarting.
 
 When two utterances overlap in one session, the built-in executor evaluates the new input against the published history. If it rejects the input, the prior answer can still play and the noise stays out of history. If it accepts the input, the session reuses the first decision and runs tools only after committing the plan. Already committed tools keep running. Before the next model call, the successor waits up to `VoiceTurnRuntimeConfig.merge_window_ms` milliseconds (4000 by default) and summarizes the available results together. A late result after the window closes does not trigger another voice summary.
 
 ## Single-agent turn takeover and merging
 
-When using `SingleAgentTurnExecutor` (`DuplexAgentTurnRuntime` in Java) with session UA atomicity enabled:
+`turns::DuplexTurnRegistry::global()` manages foreground text turns. Register an event sink with `set_event_sink`, then call `start_turn` in Tokio with a `SingleAgentTurnExecutor` and `DuplexTurnStartRequest`. Supply a nonblank session ID, a message containing `query` and an optional turn ID. Active IDs must be unique. Pass the turn ID to `cancel_turn`. It returns `false` for an unknown turn.
 
-1. U2 arriving before A1 waits until the real A1, including tool calls, is persisted. U1 tools still execute, and calls planned by a delayed A1 are registered in the successor window before the gate opens.
-2. U2 tools execute immediately. Before the next model call, the successor waits up to `DuplexTurnConfig.merge_window_ms` (2000 ms by default). Each old tool result is recorded independently; the window closes early when all registered calls finish. Real results and “still executing” placeholders enter that model call together. No initial answer followed by an additional merge-only model call is generated.
-3. Results arriving after closure create U* turns capable of continuing ReAct. While a foreground turn is active, U* remains `ACCEPTED`; completion or failure wakes it, and background turns execute serially. U* uses the single agent's ordinary ReAct configuration and shared session. This window does not switch execution to `BackgroundCompletionPolicy` or change the iteration limit to 6.
+A new text turn in the same session supersedes the previous one, emitting `TURN_SUPERSEDED`. Dispatched tools can still finish. In the request message `merge_window_ms` defaults to 2000 milliseconds and `merge_extend_ms` to zero. The successor can combine results received in the window. A late tool response that produces text can emit `TURN_MERGED` with `payload.background` set to `true` after the foreground turn ends. Voice has its own window and rejection rules and does not replay late results.

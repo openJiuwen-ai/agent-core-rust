@@ -12,7 +12,7 @@
 | `AgentRef` | 以注册 id 或 Agent 实例选择执行对象 |
 | `ResourceMgr` | 注册和查询 Agent、Tool、Model、Prompt、系统操作和（启用时）MCP Server |
 
-`runner::duplex_team` 在同时启用 `duplex_agent` 和 `multi_agent` 时公开；`runner::duplex_turns` 只需要 `duplex_agent`。它们供 FFI/宿主适配使用，其余 Runner 子模块保持 crate 内可见。
+本地双工轮次和语音使用 [`duplexagent::turns` 和 `duplexagent::voice`](../duplexagent/duplexagent.md)，需要 `duplex_core`。通用 Runner 保留本地工具注册。
 
 ## struct Runner
 

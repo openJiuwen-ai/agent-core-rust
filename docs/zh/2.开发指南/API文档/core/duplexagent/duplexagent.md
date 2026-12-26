@@ -4,19 +4,26 @@
 
 通过 `crates/core/src/duplexagent.rs` 导出双工接口。会话实现位于 `crates/core/src/duplex/`，共享组件和协议实现分别位于同级的 `foundation/`、`protocol/`。目录名不改变调用方的 Rust 导入路径。
 
+端侧文本适配和轮次管理位于 `duplex/runtime/`，音频端口与语音运行时位于 `duplex/voice/`。两条路径使用同一个 `session::SessionEngine`。持有同一个智能体并复用会话 ID 时，语音和文本可以读取对方已提交的历史。
+
 ## 入口与依赖
 
 | 使用场景 | 公开入口 | 最小 feature |
 | --- | --- | --- |
-| 装配本地智能体、注册匹配器、消费事件 | `DuplexReActAgent`、`base::DuplexControllerConfig`、`react::ReactRuntimeConfig`、`matcher::TaskMatcher`、`StreamFrame` | `duplex_core` |
+| 创建本地智能体，读取文本增量和终态 | `DuplexReActAgent`、`react::ReactRuntimeConfig`、`DuplexStream`、`StreamFrame` | `duplex_core` |
+| 提交和取消轮次，监听接管与合并事件 | `turns::{DuplexTurnRegistry, DuplexTurnStartRequest, SingleAgentTurnExecutor}` | `duplex_core` |
 | 自行接入模型、工具、上下文和输出 | `session::{SessionEngine, Definition, Bindings, Agent, Session}` | `duplex_core` |
-| 语音输入和轮次管理 | `voice::{AudioFrame, AsrFinal, AudioFcPort}`、`openjiuwen_core::runner::voice::{VoiceTurnRuntime, VoiceAgentTurnExecutor}` | `duplex_core`，HTTP 客户端另需 `net-http` |
+| 语音输入和轮次管理 | `voice::{AudioFrame, AsrFinal, AudioFcPort}`、`voice::{VoiceTurnRuntime, VoiceAgentTurnExecutor}` | `duplex_core`，HTTP 客户端另需 `net-http` |
 | MCP 调用与任务查询 | `protocol::{McpCallAdapter, McpRoute, McpCatalog}` | `duplex_local` 包含 `duplex_core` 和 `tools-mcp` |
 | A2A 出站委托、入站任务和回复 | `protocol::{A2aCallAdapter, A2aIngressAdapter, A2aRpcHandler}` | `duplex_core` 与 `a2a_remote`，也可使用包含 MCP 的 `duplex_agent` |
 
-默认的 `DuplexReActAgent` 通过会话循环处理用户输入。控制器在工具续轮、输出和保存结束后发送任务终态。自定义路由或任务执行器仍通过控制器扩展点调度。流式调用需要持续消费事件，丢弃并行流会取消该流对应的输入。结束对话时调用 `release_session` 释放会话，再用同一 ID 打开时会重新加载历史。关闭控制器使用 `agent.controller().stop().await`。
+在 Tokio 运行时中调用 `DuplexReActAgent::new(card, config).await`，成功时返回 `Arc<DuplexReActAgent>`。`ReactRuntimeConfig::new(react, prompt)` 要求 `react.model_client_config` 已配置。使用内置 OpenAI 客户端时还需启用 `models-openai`。模型请求默认非流式，可用 `with_streaming(true)` 开启。通过 `Runner` 按智能体 ID 注册工具后，调用 `add_tool_shared(card).await`，新工具从下一次提交生效。
 
-`agent_registry` 按 ID 保存 `Arc<DuplexReActAgent>`。使用 `register_duplex_react_agent`、`get_duplex_react_agent`、`list_duplex_react_agents`、`take_duplex_react_agent` 和 `remove_duplex_react_agent` 管理句柄。同 ID 注册覆盖旧记录，移除后已有的克隆仍有效。其他智能体见 [agents::agent_registry](../agents/agent_registry.md)。
+- `invoke_controller(inputs, &session)` 收集一次回答。文本输入需要非空字符串 `query`。参数和启动错误通过 `Result` 返回，模型执行失败也可能表现为 `task_failed` 终态。
+- `stream_via_controller(inputs, &session, modes)` 返回 `DuplexStream`。循环调用 `next_frame().await`，依次处理 `StreamFrame::Raw` 增量和 `StreamFrame::Chunk` 终态，直到返回 `None`。省略模式、传入空列表或包含 `Output` 时才推送文本增量。提前丢弃流会取消该输入。
+- 宿主持有并共享返回的 `Arc`。`release_session(id).await` 清空该 ID 的活动输入和历史，复用 ID 会创建新会话。最后调用 `stop().await` 停止引擎。模型、工具和输出的自定义实现可直接注入 `session::Bindings`。
+
+从旧版迁移时，请用实例句柄替换按 ID 查找双工智能体的全局注册表。标准多智能体 Runner 和通用 A2A 服务端不再代为查找双工实例。协议适配器的使用见下文。
 
 ## 会话契约
 
@@ -123,14 +130,12 @@ async fn main() -> PortResult<()> {
 
 ## 语音
 
-`runner::voice::VoiceTurnRuntime::new` 接收 `VoiceTurnRuntimeDeps`。宿主提供音频段存储、执行器、TTS 和打断通知，按需接入 ASR 和语音端口。调用 `start_session` 后使用 `on_audio_frame` 输入完整的 PCM16 帧，同一语音段保持采样率和声道数不变。`on_asr_final` 在 Tokio 中启动语音轮。首轮使用音频，工具续轮使用文字。`utterance_id` 应非空且在处理中保持唯一。若收到仍在处理的 ID，运行时返回错误并保留下一段音频。新语音段预拒识只丢弃当前录音。调用 `stop_session` 取消未完成的语音轮并清空缓冲，重新启动必须送入新音频。
+`voice::VoiceTurnRuntime::new` 接收 `VoiceTurnRuntimeDeps`。宿主提供音频段存储、执行器、TTS 和打断通知，按需接入 ASR 和语音端口。调用 `start_session` 后使用 `on_audio_frame` 输入完整的 PCM16 帧，同一语音段保持采样率和声道数不变。`on_asr_final` 在 Tokio 中启动语音轮。首轮使用音频，工具续轮使用文字。`utterance_id` 应非空且在处理中保持唯一。若收到仍在处理的 ID，运行时返回错误并保留下一段音频。新语音段预拒识只丢弃当前录音。调用 `stop_session` 取消未完成的语音轮并清空缓冲，重新启动必须送入新音频。
 
 当同一会话的上一段语音仍在处理时，内置执行器先对照已发布的历史判断新输入。若新输入被拒识，上一轮可以继续播报，噪声不会写入历史。若新输入被接受，正式会话复用首轮判断结果，提交后才执行工具。前一轮已提交的工具可以继续执行，后继轮在工具续调前最多等待 `VoiceTurnRuntimeConfig.merge_window_ms` 毫秒（默认 4000），把窗口内返回的结果一起汇总。窗口关闭后的迟到结果不会再次触发语音汇总。
 
-## 单 Agent turn 接管与合并
+## 文本轮次接管与合并
 
-通过 `SingleAgentTurnExecutor`（Java 对应 `DuplexAgentTurnRuntime`）运行，并启用会话 UA 原子性时：
+`turns::DuplexTurnRegistry::global()` 管理文本前台轮次。先用 `set_event_sink` 订阅事件，再在 Tokio 中用 `start_turn` 提交 `SingleAgentTurnExecutor` 和 `DuplexTurnStartRequest`。请求包含会话 ID、带 `query` 的消息及可选轮次 ID。会话 ID 不能为空，活动轮次 ID 不得重复。取消时传入轮次 ID，`cancel_turn` 对不存在的轮次返回 `false`。
 
-1. U2 早于 A1 到达，也必须等真实 A1（含 tool_calls）持久化后才能进入模型。U1 的工具照常执行，并在 A1 提交时补登记到后继窗口。
-2. U2 的工具直接执行。下一次模型调用前等待合并窗（`DuplexTurnConfig.merge_window_ms`，默认 2000 ms）；旧轮工具逐项记账，全数返回则提前关闭。真实结果与未完成调用的“执行中”占位一起进入这次模型调用，不先生成初版回答再调用一次模型补播。
-3. 关窗后的迟到结果生成可继续 ReAct 的 U*。前台仍运行时，U* 保留为 `ACCEPTED`；前台结束或失败后再启动，多个后台轮串行执行。U* 沿用单 Agent 的普通 ReAct 配置和共享会话，不会因这个窗口自动改成 `BackgroundCompletionPolicy` 的执行路径，也不会自动把迭代上限改为 6。
+同一会话出现新的文本轮次时，上一轮收到 `TURN_SUPERSEDED`。已发出的工具可能仍会返回。消息中的 `merge_window_ms` 控制等候时间，默认为 2000 毫秒，`merge_extend_ms` 默认为 0。窗口内完成的结果可一起生成回答。迟到的工具结果触发有效文本时，前台结束后可收到 `payload.background` 为 `true` 的 `TURN_MERGED`。语音使用独立的窗口配置和拒识流程，不补播迟到结果。
