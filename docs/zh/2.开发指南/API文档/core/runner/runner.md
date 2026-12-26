@@ -12,7 +12,7 @@
 | `AgentRef` | 以注册 id 或 Agent 实例选择执行对象 |
 | `ResourceMgr` | 注册和查询 Agent、Tool、Model、Prompt、系统操作和（启用时）MCP Server |
 
-本地双工轮次和语音使用 [`duplexagent::turns` 和 `duplexagent::voice`](../duplexagent/duplexagent.md)，需要 `duplex_core`。通用 Runner 保留本地工具注册。
+双工智能体启用 `duplex_core` 后可用 `DuplexReActAgent::agent_factory()` 注册，再用 `AgentRef::Id` 或 `AgentRef::Instance` 调用 `run_agent` 和 `run_agent_streaming`。要复用历史，请传入同一会话 ID 的 Session。`Runner::release` 处理检查点，双工引擎的历史由原实例的 `release_session` 清理。详见[注册、流式输出与语音控制](../duplexagent/duplexagent.md)。
 
 ## struct Runner
 

@@ -158,6 +158,7 @@ def main():
         for entry in (
             SOURCES / "duplex_agent.rs",
             DUPLEX_AGENT / "duplex/runtime/mod.rs",
+            DUPLEX_AGENT / "duplex/runtime/base.rs",
             DUPLEX_AGENT / "duplex/runtime/turns.rs",
             DUPLEX_AGENT / "duplex/runtime/inference.rs",
             DUPLEX_AGENT / "duplex/runtime/tools.rs",

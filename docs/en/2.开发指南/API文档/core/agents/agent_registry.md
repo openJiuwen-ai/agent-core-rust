@@ -51,4 +51,4 @@ These functions require `controller_agent`.
 
 ## Path migration
 
-Register ReAct and Controller agents through `agents::agent_registry`. For local Duplex agents keep the `Arc` returned by `DuplexReActAgent::new`. See [Duplex agents](../duplexagent/duplexagent.md).
+Register ReAct and Controller agents through `agents::agent_registry`. For Duplex use `Runner::resource_mgr().write().await.add_agent(card, agent.agent_factory(), tag)`. Runner and A2A Server use the same factory. Keep the `Arc` returned by `DuplexReActAgent::new` for session management and shutdown. See [Duplex agents](../duplexagent/duplexagent.md).

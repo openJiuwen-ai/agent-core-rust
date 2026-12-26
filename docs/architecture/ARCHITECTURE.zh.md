@@ -58,6 +58,7 @@
 - Java `foundation` 的 35 个文件分布在 `common/`（3 个）、`models/`（28 个）、`context/`（1 个）、`controller/schema/`（1 个）和 `agent_base/rail/`（2 个）。Rust 不设顶层 `src/foundation/`。模型 HTTP 传输位于 `models/http/`，其 `mod.rs` 只声明模块，不计入映射。模型客户端位于 `models/model_clients/`，OpenAI 客户端私有实现位于其 `openai_client/` 子目录。
 - `duplex_agent/protocol/mcp/foundation/tool/mcp/` 归属 `tools::mcp`，共享 SSE 解码归属 `common`。各层不通过这些目录增加上行依赖。
 - `duplex_agent.rs` 通过 `openjiuwen_core::duplexagent` 公开双工接口。`duplex_agent/duplex/runtime/` 将本地模型、工具和文本轮次接入 `duplex_agent/duplex/core/duplexagent/sessionloop/`。会话引擎统一处理模型请求、工具续轮和历史提交。禁止在宿主侧复制会话循环或通过定时轮询驱动内置模型。
+- `duplex_agent/duplex/runtime/base.rs` 为 `DuplexReActAgent` 实现 `BaseAgent`。工厂为每次调用创建独立句柄并共享会话引擎。第 4 层的 `agents::agent_registry` 负责在专用实例和通用工厂之间选择，Runner 和 A2A Server 均可使用同一工厂。执行期间不持有注册表读锁。工具、提示词和 Rail 资源恢复由 `agent_base` 提供。双工实现不引用两种调用入口。
 - `duplex_agent/duplex/voice/` 通过 `duplexagent::voice` 提供语音运行时、紧凑工具调用解析及音频端口，宿主注入音频和工具执行能力。网络客户端只在 `net-http` 下编译。`duplex_agent/duplex/runtime/`、`duplex_agent/duplex/voice/` 和 JNI 适配不计入 132 个对应文件。
 
 在仓库根目录使用 Bash、Python 3.9+ 和仓库指定的 Rust 工具链运行[映射检查脚本](../../scripts/ci/check-duplex-alignment.py)。`JAVA_REPO` 指向包含 `openjiuwen_extension` 的 Java 仓库根目录。省略 `--java-root "$JAVA_REPO"` 可仅检查 Rust 侧和清单。加上 `--check-build` 后，脚本还会从同一次 Cargo 构建的依赖清单核对全部 132 个源文件。行为回归由单独的集成测试覆盖。

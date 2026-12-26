@@ -23,7 +23,49 @@
 - `stream_via_controller(inputs, &session, modes)` 返回 `DuplexStream`。循环调用 `next_frame().await`，依次处理 `StreamFrame::Raw` 增量和 `StreamFrame::Chunk` 终态，直到返回 `None`。省略模式、传入空列表或包含 `Output` 时才推送文本增量。提前丢弃流会取消该输入。
 - 宿主持有并共享返回的 `Arc`。`release_session(id).await` 清空该 ID 的活动输入和历史，复用 ID 会创建新会话。最后调用 `stop().await` 停止引擎。模型、工具和输出的自定义实现可直接注入 `session::Bindings`。
 
-从旧版迁移时，请用实例句柄替换按 ID 查找双工智能体的全局注册表。标准多智能体 Runner 和通用 A2A 服务端不再代为查找双工实例。协议适配器的使用见下文。
+## 通过 BaseAgent、Runner 和 A2A Server 调用
+
+`DuplexReActAgent` 实现 [`BaseAgent`](../agents/agent.md)。`agent_factory()` 返回 `agents::AgentFactory`。每次调用工厂都得到一个新的 `Box<dyn BaseAgent>`，各句柄共享原有 `SessionEngine`。同一会话可以在前一轮结束前继续提交输入，抢占时机由引擎策略决定。
+
+- **注册和配置**。先用 `Arc::make_mut(&mut agent)` 配置 `ability_manager_mut()`、`prompt_builder_mut()`、`register_callback` 或 `register_rail`，再创建工厂。工厂保留配置快照，之后对单个句柄的修改只作用于该句柄。`add_tool_shared` 注册的宿主工具从下一轮起对所有句柄可见。本地工具实例优先，全局查找仍校验 Agent 标签。`configure` 可修改 `system_prompt`，更换模型、流式模式或轮次上限需要新建实例。`get_config` 不返回模型凭据。
+- **调用和会话**。`invoke` 和 `stream` 接受字符串或含非空 `query` 的对象。直接调用时优先采用显式 Session，缺省时采用 `conversation_id`，再缺省时生成新 ID。[Runner](../runner/runner.md) 省略 Session 时会创建新会话。若需延续历史，请每次传入具有相同 ID 的 Session。不同用户或租户应使用隔离的会话 ID。
+- **结果和取消**。`invoke` 返回含 `result_type` 和 `output` 的结果，执行失败返回 `Err`。`stream` 转发 `llm_output` 和工具进度，最后发送一次 `answer`、`cancelled` 或 `error`。增量文本已发出时，`answer` 不重复携带正文。工具进度不能占用模型增量和上述终态类型。提前丢弃流只取消对应输入。`release_session` 释放指定会话，`stop` 会停止所有共享句柄的引擎。
+- **回调**。标准调用触发调用、模型、工具和完成事件。Rail 可提供模型响应或工具结果。卸载时先释放共享同一 Rail 的工厂和句柄，按注册前的对象地址调用 `unregister_rail_by_key`。排空失败或仍有共享引用时返回错误。成功后恢复原工具和提示词。
+- **A2A**。启用 `a2a_server` 后，将同一 ID 传给 [`RustA2aExecutor::new`](../a2a/a2a.md) 即可使用已注册的工厂。`contextId` 控制会话历史，`taskId` 标识取消目标。需要 `reply_to` 的委派走 `A2aIngressAdapter`，语音和轮次接管继续使用 `voice` 和 `turns`。
+
+下面的片段接收已在 Tokio 中构造好的独占示例实例，依赖 `openjiuwen-core` 的 `duplex_core`、已配置的模型提供方和 `serde_json`。示例结束时注销并停止该实例。长期运行的服务应在所有请求结束后再执行清理。
+
+```rust
+use openjiuwen_core::{
+    agents::AgentFactory,
+    common::TagMatchStrategy,
+    duplexagent::DuplexReActAgent,
+    runner::{AgentRef, Runner},
+    session::create_agent_session,
+};
+use serde_json::json;
+
+async fn run_once(agent: &DuplexReActAgent) {
+    let id = agent.card().id();
+    let factory: AgentFactory = agent.agent_factory();
+    let resources = Runner::resource_mgr();
+    resources.write().await.add_agent(agent.card().clone(), factory, "local");
+    let session = create_agent_session(Some("conversation-1"), Some(id));
+    let result = Runner::run_agent(
+        AgentRef::Id(id.to_owned()), json!({"query":"Hello"}), Some(session),
+    ).await;
+    if let Some(reply) = result.get_value() {
+        println!("{reply}");
+    } else {
+        eprintln!("{:?}", result.get_error());
+    }
+    resources.write().await.remove_agent(
+        id, &["local".to_owned()], TagMatchStrategy::All, false,
+    ).expect("registered agent");
+    agent.release_session("conversation-1").await;
+    agent.stop().await;
+}
+```
 
 ## 会话契约
 

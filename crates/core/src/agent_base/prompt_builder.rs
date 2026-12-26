@@ -134,6 +134,7 @@ pub const MINIMAL_SECTIONS: &[&str] =
 /// System prompt builder — assembles sections into a system prompt.
 ///
 /// Java `com.openjiuwen.core.singleagent.prompts.SystemPromptBuilder`.
+#[derive(Clone)]
 pub struct SystemPromptBuilder {
     language: String,
     mode: PromptMode,

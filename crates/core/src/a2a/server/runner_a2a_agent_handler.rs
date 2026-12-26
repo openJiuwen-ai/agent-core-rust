@@ -1,9 +1,10 @@
-//! 使用与 A2A HTTP 服务相同的 ControllerAgent 和 ReActAgent 注册表。
-use crate::a2a::server::openjiuwen_a2a_agent_executor::drive_agent;
+//! 与 A2A HTTP 服务共用专用 Agent 注册表、统一 Agent 工厂和任务取消逻辑。
+use crate::a2a::server::openjiuwen_a2a_agent_executor::RegisteredDrive;
 use crate::a2a::server::{
     a2a_task_execution_registry, A2AError, A2aAgentHandler, A2aRequestContext, StreamResponse,
+    TaskState,
 };
-use crate::common::exception::BaseError;
+use crate::common::exception::{build_error, BaseError, StatusCode};
 use async_trait::async_trait;
 use serde_json::{json, Value};
 use tokio::sync::mpsc;
@@ -62,6 +63,12 @@ impl A2aAgentHandler for RunnerA2aAgentHandler {
             let mut terminal = String::new();
             while let Some(Ok(resp)) = rx.recv().await {
                 if let StreamResponse::Task(task) = resp {
+                    if matches!(task.status.state, TaskState::Failed | TaskState::Canceled) {
+                        return Err(build_error(
+                            StatusCode::SysOperationError,
+                            format!("A2A task {} ended with {:?}", task.id, task.status.state),
+                        ));
+                    }
                     if let Some(msg) = task.status.message {
                         for part in msg.parts {
                             if let Some(text) = part.as_text() {
@@ -72,11 +79,11 @@ impl A2aAgentHandler for RunnerA2aAgentHandler {
                 }
             }
 
-            terminal
+            Ok::<_, BaseError>(terminal)
         };
         let (result, terminal) = tokio::join!(self.stream(inputs, context, tx), drain);
         result?;
-        Ok(json!({ "response": terminal }))
+        Ok(json!({ "response": terminal? }))
     }
 
     async fn stream(
@@ -85,7 +92,10 @@ impl A2aAgentHandler for RunnerA2aAgentHandler {
         context: &A2aRequestContext,
         tx: mpsc::Sender<Result<StreamResponse, A2AError>>,
     ) -> Result<(), BaseError> {
-        drive_agent(&self.agent_id, inputs, context, tx).await
+        RegisteredDrive::start(self.agent_id.clone(), inputs, context.clone(), tx)
+            .join()
+            .await
+            .map_err(|error| build_error(StatusCode::SysOperationError, error.to_string()))?
     }
 
     fn cancel(&self, task_id: &str) {

@@ -33,6 +33,7 @@ use std::{
 };
 use tokio::sync::mpsc;
 
+mod base;
 mod context;
 mod inference;
 mod tools;
@@ -72,6 +73,9 @@ fn plan(calls: Vec<ToolCall>) -> Vec<Call> {
 struct Turn {
     id: String,
     session_id: String,
+    state: Arc<base::AgentState>,
+    cards: BTreeMap<String, ToolCard>,
+    hooks: Option<Arc<base::Invocation>>,
     query: String,
     host_turn_id: String,
     tool_answer: Arc<AtomicBool>,
@@ -197,6 +201,8 @@ struct Ports {
     config: ReactRuntimeConfig,
     client: Arc<Client>,
     tools: Mutex<BTreeMap<String, ToolCard>>,
+    policy_names: Mutex<HashSet<String>>,
+    catalog: tokio::sync::Mutex<Option<HashSet<String>>>,
     active: Mutex<Active>,
     // 仅保存已提交的语音快照，用于旁路判断新音频是否应打断当前回答。
     voice_history: Mutex<HashMap<String, Arc<[Message]>>>,
@@ -263,11 +269,12 @@ impl Drop for DuplexStream {
 }
 
 /// 面向端侧 Java 和 Rust Runner 的单智能体双工入口。
+#[derive(Clone)]
 pub struct DuplexReActAgent {
     card: AgentCard,
     ports: Arc<Ports>,
     engine: Agent,
-    catalog: tokio::sync::Mutex<Option<HashSet<String>>>,
+    state: Arc<base::AgentState>,
 }
 
 impl DuplexReActAgent {
@@ -282,11 +289,14 @@ impl DuplexReActAgent {
             .ok_or_else(|| controller_error("model_client_config is required"))?;
         let client =
             Client::new(params, config.react.model_config_obj.clone()).map_err(controller_error)?;
+        let state = Arc::new(base::AgentState::new(card.id(), &config));
         let ports = Arc::new(Ports {
             agent_id: card.id().to_string(),
             config,
             client: Arc::new(client),
             tools: Default::default(),
+            policy_names: Default::default(),
+            catalog: Default::default(),
             active: Default::default(),
             voice_history: Default::default(),
         });
@@ -313,7 +323,7 @@ impl DuplexReActAgent {
             card,
             ports,
             engine,
-            catalog: Default::default(),
+            state,
         }))
     }
 
@@ -359,7 +369,9 @@ impl DuplexReActAgent {
         session: &HostSession,
         tool_answer: Arc<AtomicBool>,
     ) -> Result<ControllerOutput, BaseError> {
-        let mut stream = self.start(inputs, session, false, tool_answer).await?;
+        let mut stream = self
+            .start(inputs, session, false, tool_answer, None)
+            .await?;
         while let Some(frame) = stream.next_frame().await? {
             if let StreamFrame::Chunk(chunk) = frame {
                 return Ok(ControllerOutput::new(
@@ -388,6 +400,7 @@ impl DuplexReActAgent {
                 .as_ref()
                 .is_none_or(|m| m.is_empty() || m.contains(&StreamMode::Output)),
             Default::default(),
+            None,
         )
         .await
     }
@@ -398,6 +411,7 @@ impl DuplexReActAgent {
         host: &HostSession,
         stream: bool,
         tool_answer: Arc<AtomicBool>,
+        hooks: Option<Arc<base::Invocation>>,
     ) -> Result<DuplexStream, BaseError> {
         let session_id = host.get_session_id();
         let turn_id = host
@@ -434,10 +448,17 @@ impl DuplexReActAgent {
                 inputs["merge_extend_ms"].as_u64().unwrap_or(0).to_string(),
             );
         }
+        let mut cards = lock(&self.ports.tools).clone();
+        for card in self.state.abilities.tool_cards() {
+            cards.insert(card.name().to_owned(), card.clone());
+        }
         let (output, rx) = mpsc::channel(64);
         let turn = Arc::new(Turn {
             id: uuid::Uuid::new_v4().to_string(),
             session_id: session_id.to_owned(),
+            state: self.state.clone(),
+            cards,
+            hooks,
             query,
             host_turn_id: turn_id,
             tool_answer,
@@ -454,12 +475,15 @@ impl DuplexReActAgent {
             text: Default::default(),
         });
         // 同一引擎先刷新工具名再提交。模型和工具本身不占用这个锁。
-        let mut catalog = self.catalog.lock().await;
-        let names = lock(&self.ports.tools)
-            .keys()
-            .cloned()
-            .collect::<HashSet<_>>();
+        let mut catalog = self.ports.catalog.lock().await;
+        // 引擎按设备缓存调度策略。保留在途轮次的策略，工具授权和执行仍按各轮快照隔离。
+        let mut names = turn.cards.keys().cloned().collect::<HashSet<_>>();
+        for active in lock(&self.ports.active).inputs.values() {
+            names.extend(active.cards.keys().cloned());
+        }
         if catalog.as_ref() != Some(&names) {
+            *catalog = None;
+            lock(&self.ports.policy_names).clone_from(&names);
             let receipt = self.engine.refresh_capabilities("local", "local").await;
             if receipt.status != "APPLIED" {
                 return Err(controller_error(receipt.reason));
@@ -515,7 +539,7 @@ impl DuplexReActAgent {
 
     /// 取消该会话的输入并清除历史，再次使用相同 ID 会创建新一代会话。
     pub async fn release_session(&self, id: &str) {
-        let _guard = self.catalog.lock().await;
+        let _guard = self.ports.catalog.lock().await;
         let turns = lock(&self.ports.active)
             .inputs
             .values()
@@ -531,7 +555,7 @@ impl DuplexReActAgent {
 
     /// 停止引擎，取消仍在执行的输入。
     pub async fn stop(&self) {
-        let _guard = self.catalog.lock().await;
+        let _guard = self.ports.catalog.lock().await;
         self.engine.stop("CANCEL").await;
         lock(&self.ports.voice_history).clear();
     }

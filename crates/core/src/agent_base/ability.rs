@@ -148,6 +148,7 @@ pub trait AbilityManager: Send + Sync {
 /// - Store available ability cards (metadata only, no instances)
 /// - Convert cards to ToolInfo for LLM usage
 /// - Execute tool calls (get instances from ResourceManager)
+#[derive(Clone)]
 pub struct BaseAbilityManager {
     tools: IndexMap<String, ToolCard>,
     allow_global_tools: bool,
@@ -188,6 +189,21 @@ impl BaseAbilityManager {
     /// Existing managers retain global-tool fallback; isolated coding sessions disable it explicitly.
     pub fn allow_global_tools(&mut self, allow: bool) {
         self.allow_global_tools = allow;
+    }
+
+    #[cfg(feature = "duplex_core")]
+    pub(crate) fn tool_cards(&self) -> impl Iterator<Item = &ToolCard> {
+        self.tools.values()
+    }
+
+    #[cfg(feature = "duplex_core")]
+    pub(crate) fn local_tool(&self, name: &str) -> Option<Arc<dyn Tool>> {
+        self.tool_instances.get(name).cloned()
+    }
+
+    #[cfg(feature = "duplex_core")]
+    pub(crate) fn allows_global_tools(&self) -> bool {
+        self.allow_global_tools
     }
 
     /// Legacy host adapters consume the call id as an internal argument.

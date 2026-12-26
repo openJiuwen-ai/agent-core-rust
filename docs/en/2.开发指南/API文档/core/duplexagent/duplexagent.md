@@ -23,7 +23,49 @@ Call `DuplexReActAgent::new(card, config).await` from Tokio. It returns an `Arc<
 - `stream_via_controller(inputs, &session, modes)` returns a `DuplexStream`. Read `next_frame().await` until it returns `None`. Handle `StreamFrame::Raw` text deltas and a terminal `StreamFrame::Chunk`. Text deltas require absent or empty modes or a list containing `Output`. Dropping the stream early cancels the input.
 - Share the returned `Arc` between callers. `release_session(id).await` clears active input and history for the ID. Reusing it creates a new session. Call `stop().await` at shutdown. Use `session::Bindings` to supply custom model, tool and output implementations.
 
-When migrating, retain the returned handle in place of the global Duplex agent registry. The multi-agent Runner and the generic A2A server no longer resolve Duplex instances by ID. See the protocol adapters below for remote calls.
+## Calling through BaseAgent, Runner and A2A Server
+
+`DuplexReActAgent` implements [`BaseAgent`](../agents/agent.md). `agent_factory()` returns an `agents::AgentFactory`. Each call to the factory yields a fresh `Box<dyn BaseAgent>` backed by the same `SessionEngine`. You can submit another input before the previous turn ends. The engine applies its existing preemption policy.
+
+- **Registration and configuration**. Use `Arc::make_mut(&mut agent)` to configure `ability_manager_mut()`, `prompt_builder_mut()`, `register_callback` or `register_rail` before creating the factory. The factory captures a snapshot. Later changes to an individual handle stay local. Hosts can use `add_tool_shared` to make tools visible to all handles on the next turn. Local tool instances take precedence. Global lookup checks the agent tag. `configure` accepts `system_prompt`. Create a new agent to change the model, streaming mode or iteration limit. `get_config` omits model credentials.
+- **Calls and sessions**. `invoke` and `stream` accept a string or an object with a nonempty `query`. Direct calls use the supplied session, then `conversation_id`, then a generated ID. [Runner](../runner/runner.md) creates a fresh session when none is supplied. Pass a session with the same ID to continue a conversation. Use distinct IDs across users and tenants.
+- **Output and cancellation**. `invoke` returns `result_type` and `output` or an `Err` on execution failure. `stream` forwards `llm_output` and tool progress, then one `answer`, `cancelled` or `error` frame. After text deltas, `answer` omits the text. Tools must reserve model and terminal frame types for the agent. Dropping a stream cancels just its input. `release_session` clears one session. `stop` shuts down the engine for all handles.
+- **Callbacks**. Standard calls fire invocation, model, tool and completion events. Rails can supply a model response or tool result. To unload a rail, first drop factories and handles sharing it. Call `unregister_rail_by_key` with its object address captured before registration. Draining errors and outstanding shared references prevent removal. Successful removal restores previous tools and prompt sections.
+- **A2A**. With `a2a_server`, pass the registered ID to [`RustA2aExecutor::new`](../a2a/a2a.md). `contextId` selects history and `taskId` identifies the cancellation target. Use `A2aIngressAdapter` for delegations requiring `reply_to`, and retain `voice` and `turns` for voice and turn control.
+
+This snippet takes an agent already initialized in Tokio for exclusive use by the example. It requires `openjiuwen-core` with `duplex_core`, a configured model provider and `serde_json`. It unregisters and stops the agent on exit. Long-running servers should perform cleanup after serving all requests.
+
+```rust
+use openjiuwen_core::{
+    agents::AgentFactory,
+    common::TagMatchStrategy,
+    duplexagent::DuplexReActAgent,
+    runner::{AgentRef, Runner},
+    session::create_agent_session,
+};
+use serde_json::json;
+
+async fn run_once(agent: &DuplexReActAgent) {
+    let id = agent.card().id();
+    let factory: AgentFactory = agent.agent_factory();
+    let resources = Runner::resource_mgr();
+    resources.write().await.add_agent(agent.card().clone(), factory, "local");
+    let session = create_agent_session(Some("conversation-1"), Some(id));
+    let result = Runner::run_agent(
+        AgentRef::Id(id.to_owned()), json!({"query":"Hello"}), Some(session),
+    ).await;
+    if let Some(reply) = result.get_value() {
+        println!("{reply}");
+    } else {
+        eprintln!("{:?}", result.get_error());
+    }
+    resources.write().await.remove_agent(
+        id, &["local".to_owned()], TagMatchStrategy::All, false,
+    ).expect("registered agent");
+    agent.release_session("conversation-1").await;
+    agent.stop().await;
+}
+```
 
 ## Session contract
 

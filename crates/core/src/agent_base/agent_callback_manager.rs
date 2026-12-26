@@ -81,6 +81,7 @@ pub trait AgentCallback: Send + Sync {
 /// A registered standalone callback: the callback object, the event it is
 /// bound to, and its priority (higher runs first; ties broken by registration
 /// order — Rust's stable sort preserves insertion order for equal keys).
+#[derive(Clone)]
 struct RegisteredCallback {
     callback: Arc<dyn AgentCallback>,
     event: AgentCallbackEvent,
@@ -104,26 +105,12 @@ pub struct AgentCallbackManager {
     agent_id: String,
     /// Registered rails, in registration order. Each rail is fired for every
     /// event via [`AgentRail::fire_mut`]; unoverridden hooks are no-ops.
-    rails: Vec<Box<dyn AgentRail>>,
+    // 保留 Box 的地址作为注册键。多个调用快照可以共享 Rail，最后一个持有者才可卸载。
+    rails: Vec<Arc<Box<dyn AgentRail>>>,
     /// Registered standalone callbacks, in registration order.
     callbacks: Vec<RegisteredCallback>,
-    /// Rails registered AFTER the host agent was wrapped in its process-global
-    /// `Arc` (e.g. duplex `registerCallback` via JNI, which arrives at the
-    /// thin shell after `new()`/`init()` wired the controller handlers). The
-    /// duplex registry stores `Arc<DuplexReActAgent>` with no inner
-    /// `Mutex`, so `register_rail(&mut self, ...)` (the trait entry) is served
-    /// by `take` + `Arc::get_mut` + re-insert — but `init()` stashed a `Weak`
-    /// back-ref into the controller's executor/handler (cycle break), and
-    /// `Arc::get_mut` returns `None` while ANY `Weak` points at the `Arc`
-    /// (regardless of `strong_count`). So late-registered rails can't reach
-    /// `&mut self`. This inbox holds them under an internal `Mutex` reachable
-    /// via `&self` ([`Self::register_rail_shared`]); [`Self::execute`] drains
-    /// a snapshot (cheap `Arc` clones) before firing, so no lock is held across
-    /// the awaited fire calls. The existing `rails`/`register_rail`/
-    /// `unregister_rail` path (and its identity test) is untouched — only the
-    /// duplex JNI late-registration path uses this. See
-    /// `.plan-phase2d-spike-results.md` (core-rust-sink 2c-β-1).
-    shared_rails: Mutex<Vec<Arc<dyn AgentRail>>>,
+    /// 持有共享句柄时追加的 Rail。执行前复制引用，回调等待期间不持有集合锁。
+    shared_rails: Arc<Mutex<Vec<Arc<dyn AgentRail>>>>,
 }
 
 impl AgentCallbackManager {
@@ -133,7 +120,17 @@ impl AgentCallbackManager {
             agent_id: agent_id.into(),
             rails: Vec::new(),
             callbacks: Vec::new(),
-            shared_rails: Mutex::new(Vec::new()),
+            shared_rails: Default::default(),
+        }
+    }
+
+    #[cfg(feature = "duplex_core")]
+    pub(crate) fn snapshot(&self) -> Self {
+        Self {
+            agent_id: self.agent_id.clone(),
+            rails: self.rails.clone(),
+            callbacks: self.callbacks.clone(),
+            shared_rails: self.shared_rails.clone(),
         }
     }
 
@@ -142,22 +139,15 @@ impl AgentCallbackManager {
     /// agent's `AbilityManager`. Returns the registered rail as a `&dyn` for
     /// callers that need to call further methods on the just-registered rail.
     pub fn register_rail(&mut self, rail: Box<dyn AgentRail>) -> &dyn AgentRail {
-        self.rails.push(rail);
+        self.rails.push(Arc::new(rail));
         // Borrow the just-pushed rail and return a trait object reference. The
         // lifetime is tied to `&self` (the caller cannot outlive the manager).
-        let rail_ref: &dyn AgentRail = self.rails.last().unwrap().as_ref();
+        let rail_ref: &dyn AgentRail = self.rails.last().unwrap().as_ref().as_ref();
         rail_ref
     }
 
-    /// `&self` variant of [`register_rail`] for the duplex JNI late-registration
-    /// path, where `&mut self` is unreachable (`Arc::get_mut` is blocked by the
-    /// `init()`-stashed `Weak` back-ref — see [`Self::shared_rails`]). Wraps the
-    /// `Box` as an `Arc` and pushes into the internal-`Mutex` inbox; [`execute`]
-    /// drains a snapshot before firing. Does NOT return the `&dyn` reference
-    /// (no caller needs it — the duplex `register_rail_shared` path ignores the
-    /// return, unlike the trait `register_rail` identity-test path). Mirrors the
-    /// storage-only contract of [`register_rail`]; the caller is responsible
-    /// for `rail.init(agent)` + `rail.tools()` side-effects.
+    /// 通过共享引用追加 Rail 并返回注册键，同一模板派生的调用也可见。
+    /// 仅注册回调，调用方负责初始化和资源声明。
     pub async fn register_rail_shared(&self, rail: Box<dyn AgentRail>) -> usize {
         let mut shared = self.shared_rails.lock().await;
         let arc: Arc<dyn AgentRail> = Arc::from(rail);
@@ -173,12 +163,7 @@ impl AgentCallbackManager {
         key
     }
 
-    /// Unregister a late-registered rail by pointer identity - the `shared_rails`
-    /// (duplex JNI late-registration) store's counterpart of `unregister_rail`.
-    /// Needed for reconfigure idempotency: the auto-rail install path must drop
-    /// the rails a previous configure installed before installing fresh ones
-    /// (mirrors Java `autoDelegationRails` unregister-then-clear). Returns the
-    /// removed rail, or `None` when the identity is not present.
+    /// 根据对象地址移除通过共享引用注册的 Rail，返回持有的引用。
     pub async fn unregister_rail_shared(&self, rail: &dyn AgentRail) -> Option<Arc<dyn AgentRail>> {
         let key = rail as *const dyn AgentRail as *const () as usize;
         self.unregister_rail_shared_by_key(key).await
@@ -219,12 +204,16 @@ impl AgentCallbackManager {
     /// borrow checker would otherwise reject holding the reference across the
     /// mutable call). The key is used purely for identity comparison; it is
     /// never dereferenced.
+    /// 若仍有其他调用快照持有同一 Rail，保持注册并返回 None。
     pub fn unregister_rail_by_key(&mut self, key: usize) -> Option<Box<dyn AgentRail>> {
         let pos = self.rails.iter().position(|r| {
-            let stored: &dyn AgentRail = r.as_ref();
+            let stored: &dyn AgentRail = r.as_ref().as_ref();
             (stored as *const dyn AgentRail as *const () as usize) == key
         })?;
-        Some(self.rails.remove(pos))
+        if Arc::strong_count(&self.rails[pos]) != 1 {
+            return None;
+        }
+        Arc::try_unwrap(self.rails.remove(pos)).ok()
     }
 
     /// Register a standalone callback for an event with a priority (higher runs
@@ -302,7 +291,12 @@ impl AgentCallbackManager {
     /// optimization in `ReActAgent::fire_tool_event` (skip building a context
     // when there is nothing to fire).
     pub fn has_hooks(&self, event: AgentCallbackEvent) -> bool {
-        !self.rails.is_empty() || self.callbacks.iter().any(|r| r.event == event)
+        !self.rails.is_empty()
+            || self.callbacks.iter().any(|r| r.event == event)
+            || self
+                .shared_rails
+                .try_lock()
+                .map_or(true, |rails| !rails.is_empty())
     }
 
     /// Execute all hooks for an event in priority order (higher runs first;
@@ -322,13 +316,7 @@ impl AgentCallbackManager {
     ) where
         'a: 'b,
     {
-        // Stamp the current event onto the ctx so rails that guard on
-        // `ctx.event` (e.g. the JNI callback rail, which only dispatches back
-        // into Java when `ctx.event == self.event`) match correctly. The
-        // singleagent `ctx.fire` path sets this before delegating to the firer;
-        // the duplex ReactLoop calls `fire_callback_event` directly (bypassing
-        // `fire`), so without this stamp the ctx.event would be stale/None and
-        // event-guarded rails would no-op. Idempotent for the `fire` path.
+        // 直接分发与通过上下文分发需要给回调提供一致的事件标识。
         ctx.set_event(event);
         if ctx.callback_error.is_some() {
             return;
@@ -353,7 +341,7 @@ impl AgentCallbackManager {
 
         let mut entries: Vec<Entry<'_>> = Vec::new();
         for rail in &self.rails {
-            entries.push(Entry::Rail(rail.as_ref(), rail.priority()));
+            entries.push(Entry::Rail(rail.as_ref().as_ref(), rail.priority()));
         }
         // Drain a snapshot of the late-registered (shared) rails. Short lock:
         // cheap `Arc` clones out, guard dropped before the fire loop below.
@@ -422,7 +410,7 @@ impl AgentCallbackManager {
     /// unregister it while preserving the rail if draining fails.
     pub async fn drain_rail_by_key(&self, key: usize) -> Result<bool, BaseError> {
         let rail = self.rails.iter().find_map(|rail| {
-            let stored: &dyn AgentRail = rail.as_ref();
+            let stored: &dyn AgentRail = rail.as_ref().as_ref();
             ((stored as *const dyn AgentRail as *const () as usize) == key).then_some(stored)
         });
         if let Some(rail) = rail {

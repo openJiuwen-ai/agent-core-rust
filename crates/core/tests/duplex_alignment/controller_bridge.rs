@@ -13,13 +13,20 @@ use tokio::{
     time::timeout,
 };
 
+#[path = "agent_bridge.rs"]
+mod agent_bridge;
+
 async fn host(streaming: bool) -> (Arc<DuplexReActAgent>, TcpListener) {
+    named_host("control", streaming).await
+}
+
+async fn named_host(id: &str, streaming: bool) -> (Arc<DuplexReActAgent>, TcpListener) {
     let server = TcpListener::bind("127.0.0.1:0").await.unwrap();
     let mut config = ReActConfig::new();
     let base = format!("http://{}/v1", server.local_addr().unwrap());
     config.configure_model_client("OpenAI", "test", &base, "test-model", false);
     let runtime = ReactRuntimeConfig::new(config, "主机指令").with_streaming(streaming);
-    let agent = DuplexReActAgent::new(AgentCard::new("control", "control", "控制器"), runtime)
+    let agent = DuplexReActAgent::new(AgentCard::new(id, id, "控制器"), runtime)
         .await
         .unwrap();
     (agent, server)

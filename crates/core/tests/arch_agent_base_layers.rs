@@ -180,6 +180,7 @@ fn duplexagent_must_not_name_agent_impl_modules() {
     let rels: Vec<String> = files.iter().map(|f| rel_path(f)).collect();
     for anchor in [
         "src/duplex_agent/duplex/runtime/mod.rs",
+        "src/duplex_agent/duplex/runtime/base.rs",
         "src/duplex_agent/duplex/runtime/turns.rs",
         "src/duplex_agent/duplex/runtime/tools.rs",
         "src/duplex_agent/duplex/runtime/inference.rs",

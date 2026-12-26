@@ -1,11 +1,10 @@
 //! Rust A2A server executor (Stage B-1): bridges a2a-server-lf's `AgentExecutor`
-//! trait to the Rust agent registry (controller + react agents), replacing the
+//! trait to the Rust agent registries (controller, react, then BaseAgent), replacing the
 //! Java `OpenJiuwenA2aAgentExecutor` + SDK server transport when the server is
 //! started via `nativeServe`.
 //!
 //! `execute` spawns a background task on the tokio runtime that drives the
-//! resolved Rust agent (controller first, then react - same lookup order as
-//! `runner_native_run_agent`) and feeds mapped `StreamResponse`s through an mpsc
+//! resolved Rust agent and feeds mapped `StreamResponse`s through an mpsc
 //! channel. This avoids `block_on`-from-within-runtime panics (execute is
 //! invoked from inside the axum handler, i.e. already on the runtime) and lets
 //! the LF server pull events as a `BoxStream`.
@@ -35,22 +34,26 @@ use crate::a2a::server::{
     AgentExecutor, ExecutorContext, StreamResponse, Task, TaskState, TaskStatus,
 };
 use crate::a2a::stream_mapper::{
-    artifact_update_with_meta, map_controller_chunk, map_react_schema, status_update,
+    artifact_update_with_meta, map_controller_chunk, map_react_schema, status_update, task_state,
+};
+use crate::a2a::stream_settle::{attach_terminal_message, is_terminal_task_response};
+use crate::agents::{
+    agent_registry::{self, RegisteredAgent},
+    BaseAgent,
 };
 use crate::common::exception::{build_error, BaseError, StatusCode};
 use crate::controller::schema::event::InputEvent;
-use crate::controller_agent::agent_registry::get_controller_agent;
-use crate::react_agent::agent_registry::get_react_agent;
 use crate::session::session::create_agent_session;
 
 /// A2A server executor backed by a Rust agent in the registry.
 ///
-/// 从 ControllerAgent 和 ReActAgent 注册表依次查找智能体。
+/// 依次查找 Controller、ReAct 专用实例和统一注册的 BaseAgent 工厂。
 pub struct RustA2aExecutor {
     pub agent_id: String,
 }
 
 impl RustA2aExecutor {
+    /// 绑定要提供服务的智能体 ID。每次请求开始时解析最新的注册项。
     pub fn new(agent_id: impl Into<String>) -> Self {
         Self {
             agent_id: agent_id.into(),
@@ -129,14 +132,16 @@ impl AgentExecutor for RustA2aExecutor {
         // Mirror Java A2aTaskExecutionRegistry: taskId → worker, so `cancel`
         // can abort the drive (Java interrupts the worker thread).
         let worker_agent_id = agent_id.clone();
-        let worker =
-            tokio::spawn(async move { drive_agent(&agent_id, inputs, &request_ctx, tx).await });
-        let execution = a2a_task_execution_registry::register(&task_id, worker.abort_handle());
+        let worker = RegisteredDrive::start(agent_id, inputs, request_ctx, tx.clone());
         let worker_task_id = task_id.clone();
         tokio::spawn(async move {
-            let drive_result = worker.await;
-            if let Some(reg) = &execution {
-                a2a_task_execution_registry::unregister(&worker_task_id, reg);
+            let drive_result = worker.join().await;
+            if matches!(&drive_result, Ok(Err(_)))
+                || matches!(&drive_result, Err(e) if !e.is_cancelled())
+            {
+                let _ = tx
+                    .send(Ok(task_state(TaskState::Failed, &task_id, &context_id)))
+                    .await;
             }
             match drive_result {
                 Err(join_err) if join_err.is_cancelled() => {
@@ -194,8 +199,46 @@ impl AgentExecutor for RustA2aExecutor {
     }
 }
 
-/// 供 HTTP 执行器和 Runner 处理器共用的流式入口。
-pub(super) async fn drive_agent(
+/// HTTP 执行器和进程内处理器按任务 ID 取消。调用方提前退出也要释放对应的流和注册项。
+pub(super) struct RegisteredDrive {
+    task_id: String,
+    registration: Option<std::sync::Arc<a2a_task_execution_registry::RegisteredExecution>>,
+    worker: tokio::task::JoinHandle<Result<(), BaseError>>,
+}
+
+impl RegisteredDrive {
+    pub(super) fn start(
+        agent_id: String,
+        inputs: Value,
+        request: A2aRequestContext,
+        tx: mpsc::Sender<Result<StreamResponse, A2AError>>,
+    ) -> Self {
+        let task_id = request.task_id().to_owned();
+        let worker =
+            tokio::spawn(async move { drive_agent(&agent_id, inputs, &request, tx).await });
+        let registration = a2a_task_execution_registry::register(&task_id, worker.abort_handle());
+        Self {
+            task_id,
+            registration,
+            worker,
+        }
+    }
+
+    pub(super) async fn join(mut self) -> Result<Result<(), BaseError>, tokio::task::JoinError> {
+        (&mut self.worker).await
+    }
+}
+
+impl Drop for RegisteredDrive {
+    fn drop(&mut self) {
+        self.worker.abort();
+        if let Some(registration) = &self.registration {
+            a2a_task_execution_registry::unregister(&self.task_id, registration);
+        }
+    }
+}
+
+async fn drive_agent(
     agent_id: &str,
     inputs: Value,
     request_ctx: &A2aRequestContext,
@@ -209,8 +252,8 @@ pub(super) async fn drive_agent(
         .unwrap_or("")
         .to_string();
 
-    // Controller-agent registry first (navi-style; task_interaction -> input-required).
-    if let Some(arc) = get_controller_agent(agent_id) {
+    let agent = agent_registry::resolve(agent_id).await;
+    if let Some(RegisteredAgent::Controller(arc)) = agent {
         let agent = arc.lock().await;
         let session = create_agent_session(None, Some(agent_id));
         let input_event = if query.is_empty() {
@@ -230,7 +273,7 @@ pub(super) async fn drive_agent(
     }
 
     // React-agent registry (token streaming; no input-required).
-    if let Some(arc) = get_react_agent(agent_id) {
+    if let Some(RegisteredAgent::ReAct(arc)) = agent {
         let mut session = create_agent_session(None, Some(agent_id));
         let rx = session.take_stream_rx().unwrap_or_else(|| {
             let (_, rx) = tokio::sync::mpsc::channel(1);
@@ -280,10 +323,87 @@ pub(super) async fn drive_agent(
         return Ok(());
     }
 
+    if let Some(RegisteredAgent::Base(agent)) = agent {
+        return drive_base_agent(agent, inputs, request_ctx, tx).await;
+    }
+
     Err(build_error(
         StatusCode::SysOperationError,
         format!("Agent {} not found in any registry", agent_id),
     ))
+}
+
+async fn drive_base_agent(
+    agent: Box<dyn BaseAgent>,
+    inputs: Value,
+    request: &A2aRequestContext,
+    tx: mpsc::Sender<Result<StreamResponse, A2AError>>,
+) -> Result<(), BaseError> {
+    let task_id = request.task_id();
+    let context_id = request.session_id();
+    let session_id = [context_id, task_id]
+        .into_iter()
+        .find(|id| !id.trim().is_empty());
+    let session = create_agent_session(session_id, Some(agent.card().id()));
+    let mut stream = agent.stream(inputs, Some(session));
+    let mut deltas = String::new();
+    loop {
+        // 接收端断开时立即丢弃本轮的流，不能等到下一个模型输出才取消。
+        let next = tokio::select! {
+            biased;
+            _ = tx.closed() => return Ok(()),
+            next = stream.next() => next,
+        };
+        let Some(mut schema) = next else {
+            let _ = tx
+                .send(Ok(task_state(TaskState::Failed, task_id, context_id)))
+                .await;
+            return Ok(());
+        };
+        if schema.type_ == "llm_output" {
+            if let Some(text) = schema.payload.get("content").and_then(Value::as_str) {
+                deltas.push_str(text);
+            }
+        }
+        let mut responses = match schema.type_.as_str() {
+            "cancelled" => vec![task_state(TaskState::Canceled, task_id, context_id)],
+            "answer" => {
+                if !deltas.is_empty()
+                    && schema
+                        .payload
+                        .get("output")
+                        .and_then(Value::as_str)
+                        .is_none_or(str::is_empty)
+                {
+                    schema.payload["output"] = Value::String(deltas.clone());
+                }
+                let mut mapped = map_react_schema(&schema, task_id, context_id);
+                // 最后一帧提供完整答案。覆盖已发送的增量，避免客户端重复拼接。
+                if !deltas.is_empty() {
+                    for response in &mut mapped {
+                        if let StreamResponse::ArtifactUpdate(event) = response {
+                            event.append = Some(false);
+                        }
+                    }
+                }
+                mapped
+            }
+            _ => map_react_schema(&schema, task_id, context_id),
+        };
+        let terminal = responses.iter().any(is_terminal_task_response);
+        if terminal {
+            let text = schema.payload.get("output").and_then(Value::as_str);
+            attach_terminal_message(&mut responses, text, task_id, context_id);
+        }
+        for response in responses {
+            if tx.send(Ok(response)).await.is_err() {
+                return Ok(());
+            }
+        }
+        if terminal {
+            return Ok(());
+        }
+    }
 }
 
 #[cfg(test)]
