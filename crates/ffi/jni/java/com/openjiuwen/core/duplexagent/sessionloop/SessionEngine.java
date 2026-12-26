@@ -72,15 +72,14 @@ public final class SessionEngine {
 
         @Override public synchronized CompletionStage<Receipt> stop(String mode) {
             boolean valid = "CANCEL".equals(mode) || "DRAIN".equals(mode);
-            if (stopped != null) {
-                if (valid) return stopped.copy();
-                return stopped.thenApply(r -> new Receipt(r.id(), "REJECTED", "mode", 0, Optional.empty()));
+            if (stopped == null) {
+                var result = request("stop", Objects.requireNonNull(mode), Receipt.class);
+                if (!valid) return result;
+                stopped = result;
+                stopped.whenComplete((r, error) -> drop());
             }
-            var result = request("stop", Objects.requireNonNull(mode), Receipt.class);
-            if (!valid) return result;
-            stopped = result;
-            stopped.whenComplete((r, error) -> drop());
-            return stopped.copy();
+            return valid ? stopped.copy()
+                    : stopped.thenApply(r -> new Receipt(r.id(), "REJECTED", "mode", 0, Optional.empty()));
         }
     }
 

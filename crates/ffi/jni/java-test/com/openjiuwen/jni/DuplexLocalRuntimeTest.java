@@ -26,6 +26,7 @@ import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.LinkedBlockingQueue;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicBoolean;
 
 import static org.junit.jupiter.api.Assertions.*;
 
@@ -166,12 +167,16 @@ class DuplexLocalRuntimeTest {
     void cancellationAndModelFailureAreTerminalWithoutAnAnswer() throws Exception {
         var entered = new CountDownLatch(1);
         var release = new CountDownLatch(1);
+        var timedOut = new AtomicBoolean();
         var server = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0);
         server.createContext("/chat/completions", exchange -> {
             try (exchange) {
                 JSON.readTree(exchange.getRequestBody());
                 entered.countDown();
-                release.await(8, TimeUnit.SECONDS);
+                if (!release.await(8, TimeUnit.SECONDS)) {
+                    timedOut.set(true);
+                    return;
+                }
                 exchange.sendResponseHeaders(400, -1);
             } catch (InterruptedException e) {
                 Thread.currentThread().interrupt();
@@ -192,6 +197,7 @@ class DuplexLocalRuntimeTest {
             runtime.startTurn("local", "{\"query\":\"再试\"}", "fail");
             take(events, "TURN_STARTED", "fail");
             var error = take(events, "TURN_FAILED", "fail");
+            assertFalse(timedOut.get(), "模拟模型等待取消超时");
             assertFalse(error.at("/error/message").asText().isBlank());
             assertFalse(runtime.cancelTurn("fail"));
         } finally {
@@ -246,6 +252,26 @@ class DuplexLocalRuntimeTest {
         return event.path("payload");
     }
 
+    private static Map<String, String> controlFan(Map<String, Object> input, List<JsonNode> args,
+                                                  CountDownLatch entered, CountDownLatch release,
+                                                  CountDownLatch second) {
+        args.add(JSON.valueToTree(input));
+        if (args.size() == 1) {
+            entered.countDown();
+            try {
+                if (!release.await(15, TimeUnit.SECONDS)) {
+                    return Map.of("error", "等候测试释放超时");
+                }
+            } catch (InterruptedException e) {
+                Thread.currentThread().interrupt();
+                return Map.of("error", "工具被中断");
+            }
+        } else {
+            second.countDown();
+        }
+        return Map.of("output", "风速" + ((Number) input.get("speed")).intValue());
+    }
+
     private static void checkHandoff(boolean late) throws Exception {
         var requests = new CopyOnWriteArrayList<JsonNode>();
         var server = model(2, requests);
@@ -262,23 +288,8 @@ class DuplexLocalRuntimeTest {
             card.setDescription("调节风速");
             card.setInputParams(Map.of("type", "object", "properties",
                     Map.of("speed", Map.of("type", "integer"))));
-            Runner.resourceMgr().addTool(new LocalFunction(card, input -> {
-                args.add(JSON.valueToTree(input));
-                if (args.size() == 1) {
-                    entered.countDown();
-                    try {
-                        if (!release.await(15, TimeUnit.SECONDS)) {
-                            return Map.of("error", "等候测试释放超时");
-                        }
-                    } catch (InterruptedException e) {
-                        Thread.currentThread().interrupt();
-                        return Map.of("error", "工具被中断");
-                    }
-                } else {
-                    second.countDown();
-                }
-                return Map.of("output", "风速" + ((Number) input.get("speed")).intValue());
-            }), agent.getCard().getId());
+            var tool = new LocalFunction(card, input -> controlFan(input, args, entered, release, second));
+            Runner.resourceMgr().addTool(tool, agent.getCard().getId());
             agent.getAbilityManager().add(card);
             runtime.setListener(events::offer);
             String first = "{\"query\":\"一档\",\"merge_window_ms\":4000}";

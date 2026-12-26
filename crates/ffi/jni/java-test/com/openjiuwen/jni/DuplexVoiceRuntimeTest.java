@@ -11,9 +11,11 @@ import com.openjiuwen.core.foundation.tool.function.LocalFunction;
 import com.openjiuwen.core.runner.Runner;
 import com.openjiuwen.core.singleagent.agents.ReActAgentConfig;
 import com.openjiuwen.core.singleagent.schema.AgentCard;
+import com.sun.net.httpserver.HttpExchange;
 import com.sun.net.httpserver.HttpServer;
 import org.junit.jupiter.api.Test;
 
+import java.io.IOException;
 import java.net.InetSocketAddress;
 import java.nio.charset.StandardCharsets;
 import java.time.Duration;
@@ -28,6 +30,7 @@ import java.util.concurrent.LinkedBlockingQueue;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicReference;
+import java.util.function.Function;
 
 import static org.junit.jupiter.api.Assertions.*;
 
@@ -61,6 +64,14 @@ class DuplexVoiceRuntimeTest {
         }
     }
 
+    private static void sendModelReply(HttpExchange exchange, String output) throws IOException {
+        byte[] body = JSON.writeValueAsBytes(Map.of("choices",
+                List.of(Map.of("message", Map.of("role", "assistant", "content", output)))));
+        exchange.getResponseHeaders().set("Content-Type", "application/json");
+        exchange.sendResponseHeaders(200, body.length);
+        exchange.getResponseBody().write(body);
+    }
+
     @Test
     void hostControlsAudioAndReceivesToolSummaryAndReply() throws Exception {
         HttpServer server = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0);
@@ -75,11 +86,7 @@ class DuplexVoiceRuntimeTest {
                     case 4 -> "文字回退成功";
                     default -> "收到";
                 };
-                byte[] body = JSON.writeValueAsBytes(Map.of("choices",
-                        List.of(Map.of("message", Map.of("role", "assistant", "content", output)))));
-                exchange.getResponseHeaders().set("Content-Type", "application/json");
-                exchange.sendResponseHeaders(200, body.length);
-                exchange.getResponseBody().write(body);
+                sendModelReply(exchange, output);
             }
         });
         server.start();
@@ -203,6 +210,26 @@ class DuplexVoiceRuntimeTest {
 
     private enum Interruption { NOISE, COMMAND }
 
+    private static void registerFan(DuplexReActAgent agent, Function<Map<String, Object>, Object> action) {
+        ToolCard card = new ToolCard();
+        card.setName("setFan");
+        card.setDescription("调节风速");
+        card.setInputParams(Map.of("type", "object", "properties",
+                Map.of("speed", Map.of("type", "integer"))));
+        Runner.resourceMgr().addTool(new LocalFunction(card, action), agent.getCard().getId());
+        agent.getAbilityManager().add(card);
+    }
+
+    private static boolean waitForRelease(CountDownLatch entered, CountDownLatch release) {
+        entered.countDown();
+        try {
+            return release.await(15, TimeUnit.SECONDS);
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+            return false;
+        }
+    }
+
     private static void verifyOverlappingSpeech(Interruption interruption) throws Exception {
         boolean noise = interruption == Interruption.NOISE;
         HttpServer server = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0);
@@ -215,27 +242,15 @@ class DuplexVoiceRuntimeTest {
             try (exchange) {
                 requests.add(JSON.readTree(exchange.getRequestBody()));
                 int seq = requests.size();
-                if (seq == 1) {
-                    entered.countDown();
-                    try {
-                        if (!release.await(15, TimeUnit.SECONDS)) {
-                            return;
-                        }
-                    } catch (InterruptedException e) {
-                        Thread.currentThread().interrupt();
-                        return;
-                    }
+                if (seq == 1 && !waitForRelease(entered, release)) {
+                    return;
                 }
                 String output = switch (seq) {
                     case 1 -> "上一轮回答";
                     case 2 -> noise ? "<tool_call>reject()</tool_call>" : "<tool_call>setFan(speed=3)</tool_call>";
                     default -> "下一轮回答";
                 };
-                byte[] body = JSON.writeValueAsBytes(Map.of("choices",
-                        List.of(Map.of("message", Map.of("role", "assistant", "content", output)))));
-                exchange.getResponseHeaders().set("Content-Type", "application/json");
-                exchange.sendResponseHeaders(200, body.length);
-                exchange.getResponseBody().write(body);
+                sendModelReply(exchange, output);
             }
         });
         server.start();
@@ -249,16 +264,10 @@ class DuplexVoiceRuntimeTest {
         AtomicInteger toolCalls = new AtomicInteger();
         String session = "voice-barge-" + interruption;
         try (DuplexAgentTurnRuntime text = DuplexAgentTurnRuntime.attach(agent)) {
-            ToolCard card = new ToolCard();
-            card.setName("setFan");
-            card.setDescription("调节风速");
-            card.setInputParams(Map.of("type", "object", "properties",
-                    Map.of("speed", Map.of("type", "integer"))));
-            Runner.resourceMgr().addTool(new LocalFunction(card, args -> {
+            registerFan(agent, args -> {
                 toolCalls.incrementAndGet();
                 return Map.of("action", "setFan", "speed", args.get("speed"));
-            }), agent.getCard().getId());
-            agent.getAbilityManager().add(card);
+            });
             JniVoiceRuntime.setToolResultSummarizer(input -> "风速已调到三档");
             try (DuplexVoiceRuntime runtime = DuplexVoiceRuntime.attach(agent, session, config)) {
                 runtime.setListener(events::add);
@@ -319,8 +328,7 @@ class DuplexVoiceRuntimeTest {
 
     private enum ToolHandoff { MERGED, LATE, REJECTED }
 
-    private static void verifyToolHandoff(ToolHandoff handoff) throws Exception {
-        var modelCalls = new AtomicInteger();
+    private static HttpServer handoffModel(ToolHandoff handoff, AtomicInteger modelCalls) throws IOException {
         HttpServer server = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0);
         server.createContext("/merge", exchange -> {
             try (exchange) {
@@ -329,14 +337,27 @@ class DuplexVoiceRuntimeTest {
                 String output = handoff == ToolHandoff.REJECTED && speed == 3
                         ? "<tool_call>reject()</tool_call>"
                         : "<tool_call>setFan(speed=" + speed + ")</tool_call>";
-                byte[] body = JSON.writeValueAsBytes(Map.of("choices",
-                        List.of(Map.of("message", Map.of("role", "assistant", "content", output)))));
-                exchange.getResponseHeaders().set("Content-Type", "application/json");
-                exchange.sendResponseHeaders(200, body.length);
-                exchange.getResponseBody().write(body);
+                sendModelReply(exchange, output);
             }
         });
         server.start();
+        return server;
+    }
+
+    private static void registerBlockingFan(DuplexReActAgent agent, AtomicInteger invocations,
+                                            CountDownLatch firstEntered, CountDownLatch release) {
+        registerFan(agent, args -> {
+            if (invocations.incrementAndGet() == 1 && !waitForRelease(firstEntered, release)) {
+                String error = Thread.currentThread().isInterrupted() ? "工具被中断" : "等待测试释放工具超时";
+                return Map.of("error", error);
+            }
+            return Map.of("action", "setFan", "speed", args.get("speed"));
+        });
+    }
+
+    private static void verifyToolHandoff(ToolHandoff handoff) throws Exception {
+        var modelCalls = new AtomicInteger();
+        var server = handoffModel(handoff, modelCalls);
         String base = "http://127.0.0.1:" + server.getAddress().getPort();
         var agent = agent("voice_merge_" + handoff, base);
         var config = new DuplexVoiceRuntime.Config(base + "/merge", "", "audio", "处理语音请求");
@@ -351,26 +372,7 @@ class DuplexVoiceRuntimeTest {
         var summaries = new LinkedBlockingQueue<String>();
         var invocations = new AtomicInteger();
         try (DuplexAgentTurnRuntime text = DuplexAgentTurnRuntime.attach(agent)) {
-            ToolCard card = new ToolCard();
-            card.setName("setFan");
-            card.setDescription("调节风速");
-            card.setInputParams(Map.of("type", "object", "properties",
-                    Map.of("speed", Map.of("type", "integer"))));
-            Runner.resourceMgr().addTool(new LocalFunction(card, args -> {
-                if (invocations.incrementAndGet() == 1) {
-                    firstEntered.countDown();
-                    try {
-                        if (!release.await(15, TimeUnit.SECONDS)) {
-                            return Map.of("error", "等待测试释放工具超时");
-                        }
-                    } catch (InterruptedException e) {
-                        Thread.currentThread().interrupt();
-                        return Map.of("error", "工具被中断");
-                    }
-                }
-                return Map.of("action", "setFan", "speed", args.get("speed"));
-            }), agent.getCard().getId());
-            agent.getAbilityManager().add(card);
+            registerBlockingFan(agent, invocations, firstEntered, release);
             JniVoiceRuntime.setToolResultSummarizer(input -> {
                 summaries.add(input);
                 return handoff == ToolHandoff.REJECTED ? "风速二档" : "风速三档";
@@ -398,23 +400,7 @@ class DuplexVoiceRuntimeTest {
                 if (handoff != ToolHandoff.LATE) {
                     release.countDown();
                 }
-                var after = until(events, "REPLY");
-                var reply = after.get(after.size() - 1);
-                assertEquals((rejected ? firstCall : second).path("turnId"), reply.path("turnId"),
-                        after::toString);
-                assertEquals(rejected ? "风速二档" : "风速三档", reply.path("text").asText());
-                assertEquals(1, after.stream().filter(e -> e.path("type").asText().equals("TTS_SPEAK")).count());
-                assertEquals(1, summaries.size(), summaries::toString);
-                JsonNode results = JSON.readTree(summaries.remove());
-                if (handoff == ToolHandoff.MERGED) {
-                    assertEquals(2, results.size(), results::toString);
-                    assertNotEquals(results.get(0).path("call_id"), results.get(1).path("call_id"));
-                    assertEquals(java.util.Set.of(2, 3),
-                            java.util.Set.of(speedIn(results.get(0)), speedIn(results.get(1))));
-                } else {
-                    assertEquals(1, results.size(), results::toString);
-                    assertEquals(rejected ? 2 : 3, speedIn(results.get(0)), results::toString);
-                }
+                assertToolReply(handoff, rejected ? firstCall : second, until(events, "REPLY"), summaries);
                 if (handoff == ToolHandoff.LATE) {
                     release.countDown();
                     var late = until(events, "TOOL_RESULT");
@@ -429,6 +415,26 @@ class DuplexVoiceRuntimeTest {
             JniVoiceRuntime.setToolResultSummarizer(null);
             agent.close();
             server.stop(0);
+        }
+    }
+
+    private static void assertToolReply(ToolHandoff handoff, JsonNode owner, List<JsonNode> after,
+                                        BlockingQueue<String> summaries) throws Exception {
+        boolean rejected = handoff == ToolHandoff.REJECTED;
+        var reply = after.get(after.size() - 1);
+        assertEquals(owner.path("turnId"), reply.path("turnId"), after::toString);
+        assertEquals(rejected ? "风速二档" : "风速三档", reply.path("text").asText());
+        assertEquals(1, after.stream().filter(e -> e.path("type").asText().equals("TTS_SPEAK")).count());
+        assertEquals(1, summaries.size(), summaries::toString);
+        JsonNode results = JSON.readTree(summaries.remove());
+        if (handoff == ToolHandoff.MERGED) {
+            assertEquals(2, results.size(), results::toString);
+            assertNotEquals(results.get(0).path("call_id"), results.get(1).path("call_id"));
+            assertEquals(java.util.Set.of(2, 3),
+                    java.util.Set.of(speedIn(results.get(0)), speedIn(results.get(1))));
+        } else {
+            assertEquals(1, results.size(), results::toString);
+            assertEquals(rejected ? 2 : 3, speedIn(results.get(0)), results::toString);
         }
     }
 

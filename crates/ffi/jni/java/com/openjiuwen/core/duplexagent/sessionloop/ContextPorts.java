@@ -98,24 +98,35 @@ final class ContextPorts implements Session.AsyncContextEngine {
                     default -> throw new IllegalArgumentException(op);
                 };
             }
-            if (!"process".equals(op)) {
-                String commit = "lookup".equals(op) ? data.get("commitId").getAsString()
-                        : data.getAsJsonObject("write").get("commitId").getAsString();
-                var receipts = pending.get(commit);
-                if (receipts == null) return completedStage(Map.of());
-                return receipts.whenComplete((result, error) -> pending.remove(commit, receipts));
-            }
+            return "process".equals(op) ? processWrite(data) : pendingReceipts(op, data);
+        }
+
+        private CompletionStage<Map<String,Receipt>> pendingReceipts(String op, JsonObject data) {
+            String commit = "lookup".equals(op) ? data.get("commitId").getAsString()
+                    : data.getAsJsonObject("write").get("commitId").getAsString();
+            var receipts = pending.get(commit);
+            if (receipts == null) return completedStage(Map.of());
+            return receipts.whenComplete((result, error) -> pending.remove(commit, receipts));
+        }
+
+        private CompletionStage<List<Message>> processWrite(JsonObject data) {
             var write = read(data, "write", Write.class);
             var receipts = new CompletableFuture<Map<String,Receipt>>();
             pending.put(write.commitId(), receipts);
             try {
-                var after = context.addMessages(write, read(data, "origin", View.class), () -> !closed, receipts::complete);
+                var after = context.addMessages(write, read(data, "origin", View.class),
+                        this::repairAllowed, receipts::complete);
                 var history = after.history();
                 return completedStage(history.subList(history.size() - write.segment().size(), history.size()));
             } catch (Throwable error) {
                 receipts.completeExceptionally(error);
                 throw error;
             }
+        }
+
+        // 持久化回调可能晚于 close，须在尝试修复时读取当前代际的关闭状态。
+        private boolean repairAllowed() {
+            return !closed;
         }
 
         CompletionStage<Void> close() {
