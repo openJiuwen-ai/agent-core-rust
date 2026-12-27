@@ -289,7 +289,7 @@ ReActAgent 输出结果 >>> 冰箱辞职了，因为它心太冷。
 
 ### 模型与工具
 
-`foundation::llm` 提供模型客户端和请求配置，支持 OpenAI 兼容接口及多个 provider。`foundation::tool` 提供函数工具、MCP、REST/OpenAPI 等工具适配能力。
+`models` 提供模型客户端和请求配置，支持 OpenAI 兼容接口及多个 provider。`tools` 提供函数工具、MCP、REST/OpenAPI 等工具适配能力。
 
 ### 会话、上下文与持久化
 

@@ -19,6 +19,14 @@
 
 Provider 实现按 feature 拆分：`OpenAIModelClient` 需要 `models-openai`，自定义回调式模型需要 `models-custom`，推理亲和模型需要 `models-inference-affinity`；DashScope 多模态能力需要 `models-dashscope`。
 
+## 模型传输与回调
+
+`models-openai` 开启 `models::model_http` 和 `OpenAIModelClient::engine_backed`。实现 `ModelHttpEngine` 可接入宿主的普通和流式 HTTP 请求。`register` 注册进程内提供方，`clear_if_current` 仅在同一提供方仍生效时清理。流式调用通过 `ModelHttpCancellation` 传播取消，分块解码保留文本中的空格。
+
+`OpenAIModelClient::invoke_with_parser` 和 `stream_with_parser` 接收模型名、消息、可选工具、可选请求配置和 `BaseOutputParser`。单次调用借用解析器，流式调用持有 `Arc<dyn BaseOutputParser>`。解析值写入 `parser_content`，原始 `content` 保持不变。流式解析未完成时继续累加非空白片段，成功解析一个值后重新开始。已解析出模型名时，即使内容为空字符串也保留携带模型信息的片段。
+
+`models-custom` 提供 `FrameworkModelClient` 及 `ModelInvoke`、`ModelStream` 等回调接口。只需跟踪请求时，使用 `model_call_id_context::bind_with_sink` 在调用作用域绑定标识和监听器。双工会话还可实现 [session::Model](../duplexagent/duplexagent.md) 直接送入模型帧。
+
 ## struct Model
 
 ### new / with_client / invoke / stream

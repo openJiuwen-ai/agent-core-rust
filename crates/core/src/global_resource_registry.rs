@@ -43,7 +43,7 @@ pub use crate::agent_base::base_agent::AgentFactory;
 /// 工具视图 —— 读写工具实例的统一入口（Java origin：
 /// `Runner.resourceMgr().getTool*` / `addTool(tool, tag)` 的静态访问习惯）。
 ///
-/// 读路径服务于 `agent_base::ability` / `duplexagent::ability`（不再回指
+/// 读路径服务于 `agent_base::ability` / `duplex::runtime::tools`（不再回指
 /// `runner`）；写路径只开一个口（[`add_tool_with_tag`]），供 multi_agent 的
 /// handoff 容器把 `HandoffTool` 注入到目标 agent 的 tag 下
 /// （Python `teams/handoff/container_agent.py:52`
@@ -65,10 +65,7 @@ pub trait GlobalToolRegistry: Send + Sync {
     /// against the server's registered name, so it stays on the port rather
     /// than being inlined by callers.
     ///
-    /// **随 `tools-mcp` 刀门控**（§4.2）：本方法本身只命名 `Arc<dyn Tool>`，但它读的
-    /// 是 `ResourceMgr` 的 MCP 注册槽——关刀时该槽不存在，唯一实现方
-    /// （`runner/resource.rs`）随之出图；唯一消费方 `duplexagent` 的 mcp 面随
-    /// `duplex_agent`（其闭包含 `tools-mcp`）。故两边同刀，形状随 feature 增减。
+    /// 与 ResourceMgr 的 MCP 注册槽同步按 tools-mcp 裁剪。
     #[cfg(feature = "tools-mcp")]
     fn get_mcp_tool(&self, tool_name: &str, server_id: &str) -> Option<Arc<dyn Tool>>;
 

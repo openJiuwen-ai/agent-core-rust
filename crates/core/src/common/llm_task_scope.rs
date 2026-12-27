@@ -59,7 +59,11 @@ pub fn current_task_id() -> Option<String> {
 /// Bind whether this round is a true background completion - mirrored by
 /// `ReactRoundContext::bind_background_completion_round`.
 pub fn bind_background_completion_round(enabled: bool) {
-    let _ = with_state(|s| s.bg_completion = enabled);
+    if enabled {
+        let _ = with_state(|s| s.bg_completion = true);
+    } else {
+        clear();
+    }
 }
 
 /// Whether this round is a background completion round (default `false`
@@ -108,4 +112,35 @@ pub fn clear_all() {
         s.bg_completion = false;
         s.model_call_id = None;
     });
+}
+
+/// 仅退出后台补全轮次。任务与本次模型调用仍属于当前作用域。
+pub(crate) fn clear() {
+    let _ = with_state(|s| s.bg_completion = false);
+}
+
+#[tokio::test]
+async fn clearing_round_preserves_ids_and_outer_scope() {
+    clear();
+    bind_scope(Some("outer".into()), async {
+        bind_background_completion_round(true);
+        bind_scope(Some("inner".into()), async {
+            set_model_call_id("model");
+            bind_background_completion_round(true);
+            tokio::task::yield_now().await;
+            clear();
+            assert!(!is_background_completion_round());
+            assert_eq!(current_task_id().as_deref(), Some("inner"));
+            assert_eq!(current_model_call_id().as_deref(), Some("model"));
+            clear_all();
+            assert!(current_task_id().is_none());
+            assert!(current_model_call_id().is_none());
+        })
+        .await;
+        assert!(is_background_completion_round());
+        assert_eq!(current_task_id().as_deref(), Some("outer"));
+        bind_background_completion_round(false);
+        assert!(!is_background_completion_round());
+    })
+    .await;
 }

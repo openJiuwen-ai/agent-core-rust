@@ -4,6 +4,6 @@
 
 - [构建 ReActAgent](构建ReActAgent.md)：创建 Java ReActAgent，配置模型并注册 Java 工具。
 - [构建 ControllerAgent](构建ControllerAgent.md)：组装 Controller、事件处理器和任务执行器。
-- [构建 DuplexAgent](构建duplexAgent.md)：配置 `ReactRuntimeConfig`、双工 Controller 和会话流。
+- [构建 DuplexAgent](构建duplexAgent.md) 介绍如何使用 JNI 创建智能体、提交和取消轮次、接入语音。
 
 当前 Maven 坐标和 JNI 原生库要求请先阅读 [基础功能/Java 版本](../../基础功能/Java版本/Readme.md)。

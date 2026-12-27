@@ -17,6 +17,14 @@ Facade: `crates/core/src/models.rs`. The former `foundation::llm` surface was me
 
 Provider implementations are feature-gated: `OpenAIModelClient` requires `models-openai`; custom callback models require `models-custom`; inference-affinity models require `models-inference-affinity`; DashScope multimodal support requires `models-dashscope`.
 
+## Model transport and callbacks
+
+`models-openai` enables `models::model_http` and `OpenAIModelClient::engine_backed`. Implement `ModelHttpEngine` for host HTTP requests and streaming. `register` installs a process-wide provider, and `clear_if_current` removes it only if it is still active. Streams propagate cancellation via `ModelHttpCancellation` and preserve whitespace when decoding chunks.
+
+`OpenAIModelClient::invoke_with_parser` and `stream_with_parser` take a model name, messages, optional tools, an optional request configuration and a `BaseOutputParser`. Unary calls borrow the parser. Streams hold an `Arc<dyn BaseOutputParser>`. Parsed values populate `parser_content` and leave `content` intact. Each stream accumulates nonblank fragments until the parser returns a value, then starts a fresh buffer. A resolved model name keeps metadata-bearing chunks even when the content is an empty string.
+
+`models-custom` exposes `FrameworkModelClient` and callbacks including `ModelInvoke` and `ModelStream`. Use `model_call_id_context::bind_with_sink` to bind a call ID and observer for a request. A duplex host can also implement [session::Model](../duplexagent/duplexagent.md) to supply frames directly.
+
 ## struct Model
 
 ### new / with_client / invoke / stream

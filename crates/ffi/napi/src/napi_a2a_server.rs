@@ -548,8 +548,7 @@ pub(crate) fn host_bridge(agent_id: &str) -> Option<Arc<dyn HostA2aBridge>> {
 }
 
 /// The executor behind an A2A endpoint for `agent_id`: the host bridge when one
-/// is registered, else [`RustA2aExecutor`] (the core registry: controller →
-/// duplex ReAct → ReAct).
+/// is registered, else [`RustA2aExecutor`] (the core registry: controller → ReAct).
 pub(crate) fn executor_for(agent_id: &str) -> Arc<dyn AgentExecutor> {
     match host_bridge(agent_id) {
         Some(bridge) => Arc::new(HostA2aExecutor::new(bridge)),

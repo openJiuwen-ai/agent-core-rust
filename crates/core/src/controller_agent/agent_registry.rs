@@ -1,8 +1,7 @@
 //! `ControllerAgent` registry — maps `agent_id` to live `ControllerAgent`
 //! instances.
 //!
-//! 2026-11-01（C06）从 `duplexagent/agent_registry.rs` 三拆而来：注册表随所存
-//! 类型归属，本半只认 `ControllerAgent`。语义与原实现逐字一致。
+//! 注册表按智能体类型独立维护。这里仅保存 `ControllerAgent` 实例。
 //!
 //! 对外路径：`openjiuwen_core::agents::agent_registry::{…}`（门面在
 //! `src/agents.rs`，条目随 `controller_agent` 刀门控）。

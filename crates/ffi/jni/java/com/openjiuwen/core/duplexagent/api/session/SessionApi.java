@@ -1,0 +1,477 @@
+package com.openjiuwen.core.duplexagent.api.session;
+
+import java.time.Duration;
+import java.util.*;
+import java.util.function.*;
+import java.util.concurrent.CompletionStage;
+
+/** 不可变的会话值和按作用域绑定的端口。回执仅确认其中指明的操作。 */
+public final class SessionApi {
+    private SessionApi() {}
+
+    private static void id(String value) {
+        if (value.isBlank()) throw new IllegalArgumentException("blank id");
+    }
+
+    public enum ReportKind { STARTED, ATTEMPT_FAILED, CONTROL, WORKING, COMPLETED, FAILED,
+        NEEDS_INPUT, REPLY_ANSWER, REPLY_QUESTION, CANCEL_REQUESTED, CANCELLED, HANDLED_EXTERNALLY, FORCE_FINISH }
+    public enum FinishScope { CALL, GROUP }
+    public enum SendEvidence { NONE, NOT_SENT, NOT_EXECUTED, SENT, UNKNOWN }
+
+    /** 仅适用于这次尚未启动的调用。策略或参数校验原因不得包含异常详情。 */
+    public static final class ToolRejected extends RuntimeException {
+        private final String payloadJson;
+        public ToolRejected(String payloadJson) {
+            super("tool rejected");
+            this.payloadJson=Objects.requireNonNull(payloadJson);
+        }
+        public String payloadJson() { return payloadJson; }
+    }
+
+    public static final class RoundStop extends RuntimeException {
+        private final Optional<Answer> safeAnswer;
+        public RoundStop(String reason, Optional<Answer> safeAnswer) {
+            super(Objects.requireNonNull(reason));
+            this.safeAnswer = Objects.requireNonNull(safeAnswer);
+        }
+        public Optional<Answer> safeAnswer() { return safeAnswer; }
+    }
+
+    public record Scope(String tenantId,
+            String agentId,
+            String deviceId,
+            String sessionId) {
+        public Scope {
+            SessionApi.id(tenantId);
+            SessionApi.id(agentId);
+            SessionApi.id(deviceId);
+            SessionApi.id(sessionId);
+        }
+    }
+
+    public record Definition(String agentId,
+            String role,
+            String configJson,
+            List<String> pre,
+            List<String> race) {
+        public Definition {
+            SessionApi.id(agentId);
+            Objects.requireNonNull(role);
+            Objects.requireNonNull(configJson);
+            pre = List.copyOf(pre);
+            race = List.copyOf(race);
+            if (!Set.of("SA","DA").contains(role)) throw new IllegalArgumentException("role");
+        }
+    }
+
+    public record Input(String inputId,
+            String text,
+            Optional<String> replyTo,
+            Duration remaining,
+            Map<String,String> attributes) {
+        public Input {
+            SessionApi.id(inputId);
+            Objects.requireNonNull(text);
+            Objects.requireNonNull(replyTo);
+            Objects.requireNonNull(remaining);
+            attributes = Map.copyOf(attributes);
+            if (remaining.isNegative() || remaining.isZero()) throw new IllegalArgumentException("remaining");
+            replyTo.ifPresent(SessionApi::id);
+        }
+    }
+
+    public record View(Scope scope,
+            long generation,
+            long epoch,
+            long revision,
+            long definitionVersion,
+            long catalogRevision,
+            String source,
+            String originId,
+            String outputTarget,
+            long segmentSeq,
+            List<Message> history,
+            Map<String,String> environment) {
+        public View {
+            Objects.requireNonNull(scope);
+            Objects.requireNonNull(source);
+            SessionApi.id(originId);
+            Objects.requireNonNull(outputTarget);
+            history = List.copyOf(history);
+            environment = Map.copyOf(environment);
+        }
+    }
+
+    public record Message(String id,
+            String role,
+            String content,
+            List<Call> calls,
+            Optional<String> callId,
+            Optional<String> deliveryId,
+            long version,
+            boolean incomplete,
+            Optional<String> preparedText,
+            boolean progress,
+            String metadataJson) {
+        public Message(String id,String role,String content,List<Call> calls,Optional<String> callId,
+                       Optional<String> deliveryId,long version,boolean incomplete,Optional<String> preparedText,boolean progress) {
+            this(id,role,content,calls,callId,deliveryId,version,incomplete,preparedText,progress,"{}");
+        }
+        public Message {
+            Objects.requireNonNull(metadataJson);
+            SessionApi.id(id);
+            Objects.requireNonNull(role);
+            Objects.requireNonNull(content);
+            calls = List.copyOf(calls);
+            Objects.requireNonNull(callId);
+            Objects.requireNonNull(deliveryId);
+            Objects.requireNonNull(preparedText);
+            if (!Set.of("U","A","T").contains(role) || (!role.equals("A") && (incomplete || !calls.isEmpty())))
+                throw new IllegalArgumentException("message shape");
+            if (progress && !role.equals("T")) throw new IllegalArgumentException("progress requires T");
+            if (role.equals("T") && (callId.isEmpty() || deliveryId.isEmpty())) throw new IllegalArgumentException("T key");
+        }
+    }
+
+    public record Call(String callId,
+            String name,
+            String argumentsJson) {
+        public Call {
+            SessionApi.id(callId);
+            Objects.requireNonNull(name);
+            Objects.requireNonNull(argumentsJson);
+        }
+    }
+
+    public record Answer(String text,
+            List<Call> calls,
+            boolean silent,
+            Map<String,String> completionMetadata) {
+        public Answer(String text,List<Call> calls,boolean silent) {
+            this(text,calls,silent,Map.of());
+        }
+        public Answer {
+            completionMetadata=Map.copyOf(completionMetadata);
+            Objects.requireNonNull(text);
+            calls = List.copyOf(calls);
+        }
+    }
+
+    public record RoundInput(View view,
+            List<Message> input,
+            boolean toolsAllowed,
+            Duration remaining) {
+        public RoundInput {
+            Objects.requireNonNull(view);
+            input = List.copyOf(input);
+            Objects.requireNonNull(remaining);
+            if (input.isEmpty()) throw new IllegalArgumentException("empty round");
+        }
+    }
+
+    public record Match(String outcome,
+            Optional<Answer> answer,
+            Set<String> coveredIds) {
+        public Match {
+            Objects.requireNonNull(outcome);
+            Objects.requireNonNull(answer);
+            coveredIds = Set.copyOf(coveredIds);
+            if (!Set.of("HIT","MISS","DENY").contains(outcome) || (outcome.equals("HIT") && answer.isEmpty()))
+                throw new IllegalArgumentException("match");
+        }
+    }
+
+    public record Frame(long seq,
+            String textDelta,
+            boolean hasToolDelta,
+            Optional<Answer> finalAnswer) {
+        public Frame {
+            Objects.requireNonNull(textDelta);
+            Objects.requireNonNull(finalAnswer);
+        }
+    }
+
+    public record Policy(String executionClass,
+            boolean parallelExempt,
+            boolean windowEligible,
+            boolean progressAllowed,
+            boolean idempotent,
+            int maxRetries) {
+        public Policy {
+            Objects.requireNonNull(executionClass);
+            if (!Set.of("LONG","SHORT").contains(executionClass) || maxRetries < 0) throw new IllegalArgumentException("policy");
+        }
+    }
+
+    public record Execution(Scope scope,
+            String groupId,
+            Call call,
+            int attempt,
+            String operationKey,
+            long catalogRevision,
+            Duration remaining,
+            Optional<String> replyTo,
+            boolean fromMatcher, String planSource, long generation, String policy) {
+        public Execution {
+            if (!Set.of("U","T").contains(planSource)) throw new IllegalArgumentException("plan source");
+            Objects.requireNonNull(scope);
+            SessionApi.id(groupId);
+            Objects.requireNonNull(call);
+            Objects.requireNonNull(operationKey);
+            Objects.requireNonNull(remaining);
+            Objects.requireNonNull(replyTo);
+        }
+    }
+
+    public record Report(ReportKind kind,
+            String deliveryId,
+            long version,
+            String payloadJson,
+            Optional<String> preparedText,
+            Optional<String> receiptId,
+            Optional<FinishScope> finishScope,
+            SendEvidence evidence,
+            boolean answerable,
+            boolean retryable) {
+        /** 结果投影必须保留原注册标识和发送证据。 */
+        public Report project(String body, Optional<String> prepared, Optional<String> closeScope) {
+            return new Report(closeScope.isPresent() ? ReportKind.FORCE_FINISH : kind, deliveryId, version, body,
+                    prepared, receiptId, closeScope.map(FinishScope::valueOf), evidence, answerable, false);
+        }
+        public Report {
+            Objects.requireNonNull(kind);
+            SessionApi.id(deliveryId);
+            Objects.requireNonNull(payloadJson);
+            Objects.requireNonNull(preparedText);
+            Objects.requireNonNull(receiptId);
+            Objects.requireNonNull(finishScope);
+            Objects.requireNonNull(evidence);
+            if (finishScope.isPresent() != (kind == ReportKind.FORCE_FINISH)) throw new IllegalArgumentException("scope");
+            if (retryable && kind != ReportKind.ATTEMPT_FAILED) throw new IllegalArgumentException("retry");
+        }
+    }
+
+    public record Target(String kind,
+            String id) {
+        public Target {
+            Objects.requireNonNull(kind);
+            SessionApi.id(id);
+            if (!Set.of("INPUT","CALL","DELEGATION").contains(kind)) throw new IllegalArgumentException("target");
+        }
+    }
+
+    public record Receipt(String id,
+            String status,
+            String reason,
+            long version,
+            Optional<Boolean> answeringTools) {
+        public Receipt {
+            SessionApi.id(id);
+            Objects.requireNonNull(status);
+            Objects.requireNonNull(reason);
+            Objects.requireNonNull(answeringTools);
+        }
+    }
+
+    public record RequestReceipt(String inputId,
+            CompletionStage<Receipt> admitted,
+            CompletionStage<Receipt> completed) {
+        public RequestReceipt {
+            SessionApi.id(inputId);
+            Objects.requireNonNull(admitted);
+            Objects.requireNonNull(completed);
+        }
+    }
+
+    public record Snapshot(long revision,
+            List<Message> history,
+            Map<String,String> references,
+            Map<String,String> environment,
+            boolean degraded) {
+        public Snapshot {
+            history = List.copyOf(history);
+            references = Map.copyOf(references);
+            environment = Map.copyOf(environment);
+        }
+    }
+
+    public record Write(Scope scope,
+            String commitId,
+            long expectedRevision,
+            long revision,
+            List<Message> segment,
+            Map<String,String> parts) {
+        public Write {
+            Objects.requireNonNull(scope);
+            SessionApi.id(commitId);
+            segment = List.copyOf(segment);
+            parts = Map.copyOf(parts);
+        }
+    }
+
+    public record Reply(String target,
+            String receiptId,
+            String kind,
+            String reason,
+            String payloadJson) {
+        public Reply {
+            Objects.requireNonNull(target);
+            SessionApi.id(receiptId);
+            Objects.requireNonNull(kind);
+            Objects.requireNonNull(reason);
+            Objects.requireNonNull(payloadJson);
+        }
+    }
+
+    public record Bindings(Hooks hooks,
+            BiFunction<Scope,Long,Session.AsyncContextEngine> contextFactory,
+            Output output,
+            Model model,
+            Map<String,Matcher> matchers,
+            Map<String,Tools> executors,
+            Optional<Replies> replies) {
+        public Bindings {
+            Objects.requireNonNull(hooks);
+            Objects.requireNonNull(contextFactory);
+            Objects.requireNonNull(output);
+            Objects.requireNonNull(model);
+            matchers = Map.copyOf(matchers);
+            executors = Map.copyOf(executors);
+            Objects.requireNonNull(replies);
+        }
+    }
+
+    public interface Agent {
+        CompletionStage<Receipt> reloadDefinition(Definition definition);
+        CompletionStage<Receipt> refreshCapabilities(String tenantId, String source);
+        CompletionStage<Session> openSession(Scope scope, Map<String,String> initialContext);
+        CompletionStage<Receipt> stop(String mode);
+    }
+
+    public interface Session {
+        /** 每代会话独占一个上下文引擎。持久化回执不发布历史。 */
+        interface AsyncContextEngine {
+            String MATCHER="MATCHER", MODEL="MODEL";
+            CompletionStage<Snapshot> load(long minimumRevision);
+            CompletionStage<List<Message>> getContextWindow(RoundInput input,String use);
+            Snapshot addMessages(Write accepted,View origin,BooleanSupplier repairAllowed,
+                                 Consumer<Map<String,Receipt>> persisted);
+            CompletionStage<Void> close();
+        }
+
+        RequestReceipt submit(Input input);
+        CompletionStage<Receipt> cancel(Target target, String reason);
+        CompletionStage<Receipt> release(String reason);
+        /** 只观察本代会话的终态回执，包括空闲回收，不主动请求释放。 */
+        CompletionStage<Receipt> released();
+    }
+
+    @FunctionalInterface
+    public interface Merge<R,T,P> { T apply(R rule,T current,P patch); }
+
+    /** 在装配 Agent 时编译类型化订阅，不暴露会话句柄。 */
+    public interface Chains {
+        <R,T,P> BiFunction<T,BooleanSupplier,CompletionStage<T>> chain(
+                List<R> rules, Predicate<R> subscribed, Function<R,String> id, ToIntFunction<R> priority,
+                BiFunction<R,T,CompletionStage<P>> invoke, Merge<R,T,P> merge, Predicate<T> stop);
+    }
+
+    public interface Hooks {
+        default CompletionStage<Input> beforeInvoke(Scope scope,long generation,Input input) {
+            return java.util.concurrent.CompletableFuture.completedStage(input);
+        }
+        default CompletionStage<Void> afterInvoke(Scope scope,long generation,Input input,Receipt terminal) {
+            return java.util.concurrent.CompletableFuture.completedStage(null);
+        }
+        default CompletionStage<Void> onModelException(RoundInput input,int attempt,String reason) {
+            return java.util.concurrent.CompletableFuture.completedStage(null);
+        }
+        default void bind(Chains chains) {}
+        default CompletionStage<View> beforeRound(View view, Duration budget, BooleanSupplier live) {
+            return beforeRound(view);
+        }
+        default CompletionStage<RoundInput> beforeModelCall(RoundInput input, BooleanSupplier live) {
+            return beforeModelCall(input);
+        }
+        default CompletionStage<Answer> afterModelCall(RoundInput input, Answer answer, String prefix, BooleanSupplier live) {
+            return afterModelCall(input,answer);
+        }
+        default CompletionStage<Answer> afterRound(RoundInput input, Answer answer, String completion,
+                                                    String prefix,String winner,String commit,long revision,BooleanSupplier live) {
+            return afterRound(input,answer,completion);
+        }
+        CompletionStage<View> beforeRound(View view);
+        CompletionStage<RoundInput> beforeModelCall(RoundInput request);
+        CompletionStage<Answer> afterModelCall(RoundInput request, Answer answer);
+        CompletionStage<Answer> afterRound(RoundInput request, Answer answer, String completion);
+        CompletionStage<Answer> failure(View view, List<Message> input, String reason);
+    }
+
+    public interface Matcher {
+        CompletionStage<Match> match(RoundInput request);
+    }
+
+    public interface Model {
+        Handle generate(RoundInput request, FrameSink sink);
+    }
+
+    public interface FrameSink {
+        Receipt accept(Frame frame);
+        Receipt fail(String reason, boolean retryable);
+    }
+
+    public interface Tools {
+        default CompletionStage<Void> onToolException(Execution execution,SendEvidence evidence,String reason) {
+            return java.util.concurrent.CompletableFuture.completedStage(null);
+        }
+        CompletionStage<Map<String,Policy>> refresh(String tenantId, String source);
+        CompletionStage<Call> beforeToolCall(Execution execution);
+        default CompletionStage<Call> beforeToolCall(Execution execution,BooleanSupplier live,Consumer<Report> local) {
+            return beforeToolCall(execution);
+        }
+        default CompletionStage<Report> afterToolCall(Execution execution,Report fact,BooleanSupplier live,
+                                                       Consumer<Map<String,String>> effects) {
+            return java.util.concurrent.CompletableFuture.completedStage(fact);
+        }
+        default void confirm(Execution execution,String delivery,long version,Map<String,String> effects) {}
+        Handle execute(Execution execution, BoundCall bound);
+        default Optional<ToolCompletion> completionObserver() { return Optional.empty(); }
+    }
+
+    /** 邮箱外通知已接收的 COMPLETED 或 FAILED 结果，此端口不能调度任务或访问历史。 */
+    @FunctionalInterface
+    public interface ToolCompletion {
+        void accepted(String groupId,String callId,int attempt,long version);
+    }
+
+    public interface BoundCall {
+        Receipt report(Report report);
+    }
+
+    public interface Handle {
+        void cancel(String reason);
+        /**
+         * STOPPED 或 APPLIED 表示物理任务已经停止，NOT_STARTED 表示尚未启动。
+         * 仅请求取消或结果未知时，不能释放预留的执行容量。
+         */
+        CompletionStage<Receipt> stopped();
+    }
+
+    public interface Output {
+        CompletionStage<Receipt> send(View view, long seq, String text);
+        /**
+         * 按顺序结束已提交的文本段。刷新传输尾部时应避免重放文本。
+         * 游标记录已授权分片数，独立于技术故障的 end() 回调。
+         */
+        default CompletionStage<Receipt> seal(View view, long cursor, String completion) {
+            return java.util.concurrent.CompletableFuture.completedStage(
+                    new Receipt(view.originId(), "APPLIED", completion, view.revision(), Optional.empty()));
+        }
+        CompletionStage<Receipt> end(View view, String reason);
+    }
+
+    public interface Replies {
+        CompletionStage<Receipt> reply(Reply reply);
+    }
+
+}

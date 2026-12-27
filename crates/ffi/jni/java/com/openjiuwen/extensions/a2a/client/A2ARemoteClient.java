@@ -6,7 +6,6 @@ package com.openjiuwen.extensions.a2a.client;
 
 import com.openjiuwen.core.runner.drunner.remoteclient.RemoteClient;
 import com.openjiuwen.core.runner.drunner.remoteclient.RemoteClientConfig;
-import com.openjiuwen.core.duplexagent.DuplexAsyncDelegationHandoff;
 import com.openjiuwen.extensions.a2a.client.discovery.card.AgentCardResolver;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.openjiuwen.jni.JniA2aClient;
@@ -165,13 +164,16 @@ public class A2ARemoteClient implements RemoteClient {
     }
 
     static long resolveStreamingWaitTimeoutSeconds() {
-        // L1 的发现/取消请求不加载 Duplex 宿主，使用协议客户端的默认等待上限。
-        // L2/Full 继续读取既有的后台委派超时配置，保持桌面端原有行为。
-        long timeoutSeconds = 600L;
-        // ANDROID_PROFILE_BEGIN:l2
-        timeoutSeconds = DuplexAsyncDelegationHandoff.resolveDeferredHandoffTimeoutSeconds();
-        // ANDROID_PROFILE_END
-        return timeoutSeconds;
+        // 沿用本地已配置的流式等待时限，默认十分钟。
+        String configured = System.getProperty("openjiuwen.a2a.deferred-handoff-timeout-seconds");
+        if (configured != null && !configured.isBlank()) {
+            try {
+                return Long.parseLong(configured.trim());
+            } catch (NumberFormatException ignored) {
+                return 600L;
+            }
+        }
+        return 600L;
     }
 
     private static com.openjiuwen.core.singleagent.schema.AgentCard resolveCard(

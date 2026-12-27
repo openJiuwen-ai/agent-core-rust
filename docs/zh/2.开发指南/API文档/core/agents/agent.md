@@ -8,7 +8,8 @@
 
 | API | 用途 |
 | --- | --- |
-| `BaseAgent` | Agent 的调用、流式调用和资源释放契约；自定义 Agent 时实现此 trait |
+| `BaseAgent` | Agent 的调用、流式调用、能力管理、提示词和回调契约。实现包括 [DuplexReActAgent](../duplexagent/duplexagent.md) |
+| `AgentFactory` | 供 `ResourceMgr::add_agent` 注册的线程安全工厂。无参调用返回 `Box<dyn BaseAgent>` |
 | `ReActConfig` | 模型、Prompt、上下文和迭代配置；始终公开 |
 | `ReActAgent` | 内置 ReAct Agent；需要 `react_agent` |
 | `ReactTaskExecutor` | 将 ReAct 调用接入 Controller 的 `TaskExecutor`；需要同时启用 `react_agent` 和 `controller` |

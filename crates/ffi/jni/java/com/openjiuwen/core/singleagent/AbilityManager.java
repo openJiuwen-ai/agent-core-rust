@@ -253,17 +253,7 @@ public class AbilityManager {
             Session host = SessionContextHolder.getCurrentSession();
             if (host != null && host.getSessionId() != null
                     && !host.getSessionId().isBlank()) {
-                conversationId = com.openjiuwen.core.duplexagent.DuplexDelegationSession
-                        .childConversationId(host.getSessionId(), agentId);
-                com.openjiuwen.core.duplexagent.schema.PendingRemoteView pending =
-                        com.openjiuwen.core.duplexagent.DuplexDelegationSession
-                                .pending(host);
-                if (pending != null
-                        && agentId.equalsIgnoreCase(pending.remoteAgentId())
-                        && pending.childConversationId() != null
-                        && !pending.childConversationId().isBlank()) {
-                    conversationId = pending.childConversationId();
-                }
+                conversationId = host.getSessionId() + ":delegate:" + agentId;
             }
         }
         // ANDROID_PROFILE_END
@@ -275,46 +265,15 @@ public class AbilityManager {
     }
 
     // ANDROID_PROFILE_BEGIN:a2a_remote
-    /**
-     * A2A 远程 agent 的 streaming 分支：中途帧（display_style status/result）需要
-     * 在 rust React 桥接期间实时回推，失败统一换成 {@link IllegalStateException}。
-     */
     private Object invokeA2aStreaming(
             com.openjiuwen.core.runner.drunner.remoteclient.A2aCapableRemoteAgent remote,
             java.util.Map<String, Object> args, String agentId, String name) {
-        // Prefer A2A streaming so mid-flight frames (display_style
-        // status/result — gray italic DA plan + bold tool body) reach
-        // the SA tool column while the rust React bridge is bound.
-        // The host tool_call_id stays in args: the rust
-        // client_stream strips it (never sent on the wire) and uses
-        // it to pin the exact barge slot, so rust is the single
-        // tool-column forwarder — no JVM onEvent round-trip.
         return ExceptionBoundary.recover("a2a.invokeStreaming", t -> {
             throw new IllegalStateException(
                     "A2A remote agent invokeStreaming failed (" + agentId + "): "
                             + t.getMessage(),
                     t);
-        }, () -> {
-            String hostCallId = firstNonBlankArg(args.get("_ojw_host_tool_call_id"));
-            String agentName = name;
-            Loggers.AGENT.info(
-                    "[BARGE-ATTR] invokeStreaming start agent={} hostCallId={}",
-                    agentName,
-                    hostCallId);
-            Object result = remote.invokeStreaming(args, null);
-            if (result instanceof java.util.Map<?, ?> map) {
-                @SuppressWarnings("unchecked")
-                java.util.Map<String, Object> resultMap =
-                        (java.util.Map<String, Object>) map;
-                com.openjiuwen.jni.JniRemoteToolColumn.flushFinalOutput(
-                        resultMap, agentName, hostCallId);
-            }
-            Loggers.AGENT.info(
-                    "[BARGE-ATTR] invokeStreaming done agent={} hostCallId={}",
-                    agentName,
-                    hostCallId);
-            return result;
-        });
+        }, () -> remote.invokeStreaming(args, null));
     }
     // ANDROID_PROFILE_END
 

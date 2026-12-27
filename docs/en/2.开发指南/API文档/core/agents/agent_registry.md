@@ -51,4 +51,4 @@ These functions require `controller_agent`.
 
 ## Path migration
 
-ReAct and Controller registration functions moved from `duplexagent::agent_registry` to `agents::agent_registry`. Duplex functions remain at `openjiuwen_core::duplexagent::agent_registry` and require `duplex_agent`; see [duplex Agents](../duplexagent/duplexagent.md).
+Register ReAct and Controller agents through `agents::agent_registry`. For Duplex use `Runner::resource_mgr().write().await.add_agent(card, agent.agent_factory(), tag)`. Runner and A2A Server use the same factory. Keep the `Arc` returned by `DuplexReActAgent::new` for session management and shutdown. See [Duplex agents](../duplexagent/duplexagent.md).
