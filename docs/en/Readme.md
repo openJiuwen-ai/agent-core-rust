@@ -59,6 +59,8 @@
         - [Component contracts](2.开发指南/API文档/core/workflow/components/components.md)
         - [Built-in components](2.开发指南/API文档/core/workflow/components/builtin.md)
   - [Rust API path migration](<2.开发指南/API文档/OpenJiuwen Rust API 文档.md>)
+  - [Java/JNI duplex sessions](2.开发指南/API文档/jni/duplexagent.README.md)
+    - [SessionEngine](2.开发指南/API文档/jni/duplexagent/session_engine.md)
   - [Java/JNI memory](2.开发指南/API文档/jni/memory.README.md)
     - [LongTermMemory](2.开发指南/API文档/jni/memory/long_term_memory.md)
   - [JNI profile API · L0](2.开发指南/API文档/jni/L0/L0_api.md)

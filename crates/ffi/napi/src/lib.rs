@@ -125,14 +125,7 @@ mod napi_a2a_client;
 #[cfg(feature = "a2a_server")]
 mod napi_a2a_server;
 
-// ── duplex_agent（含 session / remote_agent_access 两个子面） ──
-// 同 runner 的道理：`napi_duplex_agent` 用 react 侧的 `parse_tool_card`。
-#[cfg(feature = "duplex_agent")]
-mod napi_duplex_agent;
-#[cfg(feature = "duplex_agent")]
-mod napi_duplex_agent_interaction;
-#[cfg(feature = "duplex_agent")]
-mod napi_session;
+// 远程 Agent 访问仍沿用 duplex_agent 编译开关。
 #[cfg(feature = "duplex_agent")]
 mod napi_remote_agent_access;
 
@@ -617,18 +610,6 @@ pub(crate) unsafe extern "C" fn module_init(env: napi_env, exports: napi_value) 
     // HandleRequest/CancelTaskExecution) + BuildJsonRpcCard/ConvertMessage.
     #[cfg(feature = "a2a_server")]
     props.extend(crate::napi_a2a_server::a2a_server_property_descriptors());
-    // B03 duplexagent 基座 — duplexAgent{Create,Configure,GetConfig,GetCard,
-    // AddTool,Invoke,Stream,ReleaseSession,List,Destroy} (the main type +
-    // agent_registry) and the four process-level stream-bridge faces
-    // (HasEmitter/SetLivePushHandler/ForwardHostEvent/FlushFinalOutput).
-    #[cfg(feature = "duplex_agent")]
-    props.extend(crate::napi_duplex_agent::duplex_agent_property_descriptors());
-    // B04 duplexagent 交互面 — the gated-tool-call registry (15), deferred
-    // handoff settle (2), the three process-level host handlers (remote cancel
-    // / reply-id bind / stream-task bind, 3), tool-exposure policy (1) and the
-    // MCP async-task ops (4).
-    #[cfg(feature = "duplex_agent")]
-    props.extend(crate::napi_duplex_agent_interaction::duplex_agent_interaction_property_descriptors());
     // B05 workflow — handle lifecycle + the builder (host node bodies and
     // conditional routers) + draw + the two async execution faces.
     #[cfg(feature = "workflow")]
@@ -648,13 +629,6 @@ pub(crate) unsafe extern "C" fn module_init(env: napi_env, exports: napi_value) 
     // Rust 长期记忆已支持外部构建，但本模块尚未提供对应的 NAPI 绑定。
     #[cfg(feature = "memory")]
     props.extend(crate::napi_memory::memory_property_descriptors());
-    // B09 session — the live-session bridges (write an output frame, read env /
-    // state, merge state, mark a barge-in supersede). Sessions are addressed by
-    // business id and resolved against the live duplex-agent registry, exactly
-    // as jni's `JniAgentSessionApi` does; the handle-based reserve natives are
-    // not ported.
-    #[cfg(feature = "duplex_agent")]
-    props.extend(crate::napi_session::session_property_descriptors());
     // B09 tools — the pure metadata face (card parse/normalize + the LLM
     // function declaration + MCP task-support read). Register / dispatch / list
     // live on the agent and `runner` faces; `tools::service_api` is `pub(crate)`.

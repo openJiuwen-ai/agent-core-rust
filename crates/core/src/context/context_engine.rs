@@ -338,9 +338,7 @@ impl ContextEngine {
     /// ReAct loop can decide whether to continue. A failed save must not
     /// silently drop conversation state.
     ///
-    /// This overload takes a concrete `&Session` (the `react_agent` runner
-    /// path). The duplexagent react loop holds an `AgentSessionApi` (not a
-    /// `Session`); use [`Self::save_contexts_for_agent_session`] for that.
+    /// 传入具体的 Session。持有 AgentSessionApi 时请使用 [`Self::save_contexts_for_agent_session`]。
     pub async fn save_contexts(
         &self,
         session: &crate::session::session::Session,
@@ -356,12 +354,7 @@ impl ContextEngine {
         self.save_snapshot(session_id, cp).await
     }
 
-    /// `ContextEngine.saveContexts(AgentSessionApi)` overload for the
-    /// duplexagent react loop. Mirrors Java `ReactLoop`'s `finally` call
-    /// `contextEngine.saveContexts(session, null)` where `session` is the
-    /// `AgentSessionApi` held by the loop. Resolves the inner `AgentSession`
-    /// (which impls `BaseSession: CheckpointSession`) to recover the session
-    /// id + checkpointer, then delegates to [`Self::save_snapshot`].
+    /// 使用 AgentSessionApi 内部会话的 ID 和检查点保存上下文快照。
     ///
     /// **API-gap rationale**: Rust's `save_contexts(&Session)` takes the
     /// concrete `Session` struct (java's `Session` is an interface both

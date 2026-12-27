@@ -90,7 +90,7 @@ use openjiuwen_core::tools::Tool;
 
 /// Register a callback tool into `Runner::global()` under both its card id
 /// and card name with `tag` (mirrors Java `ResourceMgr.addTool`, which keys
-/// the instance by id, by name, and by `tag:id`). The duplex ReactLoop
+/// the instance by id, by name, and by `tag:id`). The agent
 /// resolves tools by the LLM's tool-call NAME with the agent card id as tag
 /// (`get_tool_with_tag(name, [tag], All)`), and `invoke_registered_tool` by
 /// the card ID with the same tag — so the bridge must register both keys
@@ -139,7 +139,7 @@ mod register_callback_tool_tests {
         }
     }
 
-    /// The duplex loop resolves tools by the LLM's tool-call NAME with the
+    /// The agent resolves tools by the LLM's tool-call NAME with the
     /// agent card id as tag (`get_tool_with_tag(name, [tag], All)`), and
     /// `invoke_registered_tool` by the card ID with the same tag. The bridge
     /// registration must satisfy both lookups, while an unrelated tag must not
@@ -161,7 +161,7 @@ mod register_callback_tool_tests {
             guard
                 .get_tool_with_tag("b6_test_tool", &[tag.to_string()], TagMatchStrategy::All)
                 .is_some(),
-            "name+tag lookup must hit (the duplex dispatch path)"
+            "name+tag lookup must hit (the tagged dispatch path)"
         );
         assert!(
             guard
@@ -515,7 +515,7 @@ pub unsafe extern "C" fn runner_generate_workflow_key_cb(
 /// Sinks an ArkTS function as a Rust [`Tool`] (`NapiCallbackTool` — the SAME
 /// M3 type `addCallbackTool` installs on an agent's ability manager) and
 /// registers it into `Runner::global()` under both card id and card name with
-/// `tag`. The duplex ReactLoop resolves tools by NAME+tag and
+/// `tag`. The agent resolves tools by NAME+tag and
 /// `invoke_registered_tool` by ID+tag, so both keys must carry the tag.
 ///
 /// Uses a long-lived tsfn (created via the M3 `create_tsfn`). Mirrors jni

@@ -1,37 +1,12 @@
-//! Built-in `McpClientProvider` implementations + example config builders —
-//! mirrors Java `com.openjiuwen.core.foundation.tool.mcp.provider.*` and
-//! `McpExampleSupport`.
-//!
-//! Java ships five built-in providers (Stdio / StreamableHttp / Sse / OpenApi /
-//! Playwright), one per concrete `McpClient`. The rust port mirrors them as
-//! five trivial structs implementing [`McpClientProvider`]. They are seeded
-//! into the registry by `provider_map`'s lazy init — rust's equivalent of
-//! Java's `ServiceLoader` static block in `McpClientFactory` — so
-//! [`create_client`] needs only one registry path (no built-in dispatch
-//! fallback).
-//!
-//! The composition mirrors the Java *live* wiring, not the raw ServiceLoader
-//! entries: Java's `McpTaskClientRegistrar` replaces `sse` / `streamable_http`
-//! with the `SdkMcpClient` facade (task_client / lock / on_reconnect), while
-//! `stdio` / `openapi` / `playwright` stay raw core providers. The rust sse
-//! and streamable_http providers therefore create the facade and hand out
-//! *both* views of it via `create_with_task_view` — Java's one object is both
-//! interfaces (`instanceof`), rust has no cross-trait downcast, so the task
-//! view must be produced here, before the `Arc<dyn McpClient>` erase. The
-//! carried view lets the duplex mcp.task chain use the facade's own
-//! `McpTaskClientCapabilities` impl (lock / timeout / reconnect + read
-//! retry). Host overrides via [`register_provider`] replace these entries
-//! (Java `McpClientFactory.register`); providers without a task view keep
-//! the duplex fallback (`McpTaskClient::new` over the erased client).
+//! 内建 stdio、OpenAPI 和 Playwright 客户端。两个 HTTP 类型在任务注册器中共用 SDK 工厂。
 
 use std::sync::Arc;
 
-use crate::tools::mcp::client::sdk_mcp_client::SdkMcpClient;
+use crate::common::exception::BaseError;
 use crate::tools::mcp::openapi_client::OpenApiClient;
 use crate::tools::mcp::playwright_client::PlaywrightClient;
 use crate::tools::mcp::stdio_client::StdioMcpClient;
-use crate::tools::mcp::task::McpTaskClientCapabilities;
-use crate::tools::mcp::{McpClient, McpClientProvider, McpServerConfig};
+use crate::tools::mcp::{McpClientProvider, McpClientViews, McpServerConfig};
 
 /// Built-in provider for stdio transport. Mirrors Java
 /// `StdioMcpClientProvider` (type "stdio" → `StdioMcpClient`).
@@ -41,79 +16,8 @@ impl McpClientProvider for StdioMcpClientProvider {
     fn type_name(&self) -> &str {
         "stdio"
     }
-    fn create(&self, config: McpServerConfig) -> Arc<dyn McpClient> {
-        Arc::new(StdioMcpClient::new(config))
-    }
-}
-
-/// Built-in provider for streamable HTTP transport. Mirrors Java's *live*
-/// wiring for `streamable_http`: `McpTaskClientRegistrar` registers
-/// `SdkMcpClient` (facade with task_client / lock / on_reconnect) over the
-/// raw `StreamableHttpMcpClientProvider` entry.
-pub struct StreamableHttpMcpClientProvider;
-
-impl McpClientProvider for StreamableHttpMcpClientProvider {
-    fn type_name(&self) -> &str {
-        "streamable_http"
-    }
-    fn create(&self, config: McpServerConfig) -> Arc<dyn McpClient> {
-        // from_config cannot fail here: the registry key already matched a
-        // built-in type, and from_config re-normalizes the config's
-        // client_type the same way.
-        SdkMcpClient::from_config(config)
-            .expect("builtin streamable_http provider: from_config must not fail for registry-matched type")
-    }
-    fn create_with_task_view(
-        &self,
-        config: McpServerConfig,
-    ) -> Option<(Arc<dyn McpClient>, Arc<dyn McpTaskClientCapabilities>)> {
-        // Same construction as `create`, but both trait views are produced
-        // from the concrete `Arc<SdkMcpClient>` before the type is erased —
-        // the duplex task chain then uses the facade's own task impl (lock /
-        // timeout / reconnect + read retry) instead of a re-wrapped
-        // `McpTaskClient`.
-        let sdk = SdkMcpClient::from_config(config).expect(
-            "builtin streamable_http provider: from_config must not fail for registry-matched type",
-        );
-        Some((
-            Arc::clone(&sdk) as Arc<dyn McpClient>,
-            sdk as Arc<dyn McpTaskClientCapabilities>,
-        ))
-    }
-}
-
-/// Built-in provider for SSE transport. Mirrors Java's *live* wiring for
-/// `sse`: `McpTaskClientRegistrar` registers `SdkMcpClient` (facade with
-/// task_client / lock / on_reconnect) over the raw `SseMcpClientProvider`
-/// entry.
-pub struct SseMcpClientProvider;
-
-impl McpClientProvider for SseMcpClientProvider {
-    fn type_name(&self) -> &str {
-        "sse"
-    }
-    fn create(&self, config: McpServerConfig) -> Arc<dyn McpClient> {
-        // from_config cannot fail here: the registry key already matched a
-        // built-in type, and from_config re-normalizes the config's
-        // client_type the same way.
-        SdkMcpClient::from_config(config)
-            .expect("builtin sse provider: from_config must not fail for registry-matched type")
-    }
-    fn create_with_task_view(
-        &self,
-        config: McpServerConfig,
-    ) -> Option<(Arc<dyn McpClient>, Arc<dyn McpTaskClientCapabilities>)> {
-        // Same construction as `create`, but both trait views are produced
-        // from the concrete `Arc<SdkMcpClient>` before the type is erased —
-        // the duplex task chain then uses the facade's own task impl (lock /
-        // timeout / reconnect + read retry) instead of a re-wrapped
-        // `McpTaskClient`.
-        let sdk = SdkMcpClient::from_config(config)
-            .expect("builtin sse provider: from_config must not fail for registry-matched type");
-        Some((
-            Arc::clone(&sdk) as Arc<dyn McpClient>,
-            sdk as Arc<dyn McpTaskClientCapabilities>,
-        ))
+    fn create(&self, config: McpServerConfig) -> Result<McpClientViews, BaseError> {
+        Ok((Arc::new(StdioMcpClient::new(config)), None))
     }
 }
 
@@ -125,8 +29,8 @@ impl McpClientProvider for OpenApiMcpClientProvider {
     fn type_name(&self) -> &str {
         "openapi"
     }
-    fn create(&self, config: McpServerConfig) -> Arc<dyn McpClient> {
-        Arc::new(OpenApiClient::new(config))
+    fn create(&self, config: McpServerConfig) -> Result<McpClientViews, BaseError> {
+        Ok((Arc::new(OpenApiClient::new(config)), None))
     }
 }
 
@@ -138,8 +42,8 @@ impl McpClientProvider for PlaywrightMcpClientProvider {
     fn type_name(&self) -> &str {
         "playwright"
     }
-    fn create(&self, config: McpServerConfig) -> Arc<dyn McpClient> {
-        Arc::new(PlaywrightClient::new(config))
+    fn create(&self, config: McpServerConfig) -> Result<McpClientViews, BaseError> {
+        Ok((Arc::new(PlaywrightClient::new(config)), None))
     }
 }
 
@@ -299,8 +203,8 @@ mod tests {
             ssl_cert: None,
         };
         for t in ["sse", "streamable_http", "stdio", "openapi", "playwright"] {
-            let client = create_client(cfg(t))
-                .unwrap_or_else(|e| panic!("create_client({t}) failed: {e}"));
+            let client =
+                create_client(cfg(t)).unwrap_or_else(|e| panic!("create_client({t}) failed: {e}"));
             assert_eq!(client.server_path(), "http://h/mcp");
         }
     }
@@ -322,10 +226,9 @@ mod tests {
             verify_ssl: true,
             ssl_cert: None,
         };
-        for t in ["sse", "streamable_http"] {
-            let (client, task) =
-                crate::tools::mcp::create_client_with_task_view(cfg(t))
-                    .unwrap_or_else(|e| panic!("create_client_with_task_view({t}) failed: {e}"));
+        for t in ["sse", "streamable_http", " HTTP ", "Streamable-HTTP", ""] {
+            let (client, task) = crate::tools::mcp::create_client_with_task_view(cfg(t))
+                .unwrap_or_else(|e| panic!("create_client_with_task_view({t}) failed: {e}"));
             let task = task.expect("facade provider must carry a task view");
             // Same object behind both views (compare the data pointers across
             // the two different trait objects).
@@ -336,9 +239,8 @@ mod tests {
             );
         }
         for t in ["stdio", "openapi", "playwright"] {
-            let (client, task) =
-                crate::tools::mcp::create_client_with_task_view(cfg(t))
-                    .unwrap_or_else(|e| panic!("create_client_with_task_view({t}) failed: {e}"));
+            let (client, task) = crate::tools::mcp::create_client_with_task_view(cfg(t))
+                .unwrap_or_else(|e| panic!("create_client_with_task_view({t}) failed: {e}"));
             assert!(task.is_none(), "{t} must carry no task view");
             assert_eq!(client.server_path(), "http://h/mcp");
         }
@@ -403,11 +305,12 @@ mod tests {
     #[test]
     fn providers_report_correct_type_names() {
         assert_eq!(StdioMcpClientProvider.type_name(), "stdio");
-        assert_eq!(
-            StreamableHttpMcpClientProvider.type_name(),
-            "streamable_http"
-        );
-        assert_eq!(SseMcpClientProvider.type_name(), "sse");
+        let providers = crate::tools::mcp::provider_map().lock().unwrap();
+        assert_eq!(providers["sse"].type_name(), "duplex_sdk");
+        assert!(Arc::ptr_eq(
+            &providers["sse"],
+            &providers["streamable_http"]
+        ));
         assert_eq!(OpenApiMcpClientProvider.type_name(), "openapi");
         assert_eq!(PlaywrightMcpClientProvider.type_name(), "playwright");
     }

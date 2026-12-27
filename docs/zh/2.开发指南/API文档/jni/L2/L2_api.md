@@ -1,8 +1,8 @@
 # L2 / Full 档位 Java/JNI API 汇总
 
-[English](../../../../en/2.开发指南/API文档/jni/L2/L2_api.md)
+[English](../../../../../en/2.开发指南/API文档/jni/L2/L2_api.md)
 
-本文汇总 Android / JNI 档位 **`l2`** 的对外 Java API。完整方法签名与示例见 [OpenJiuwen Rust API（JNI）文档](<../../OpenJiuwen Rust API (JNI) 文档.md>)；档位与 feature 裁剪见 [JNI 编译特性与功能裁剪](../../../architecture/rust编译特性与功能裁剪/JNI编译特性与功能裁剪.md)、[Rust 编译特性与功能裁剪](../../../architecture/rust编译特性与功能裁剪/Rust编译特性与功能裁剪.md)。
+本文汇总 Android / JNI 档位 **`l2`** 的对外 Java API。完整方法签名与示例见 [OpenJiuwen Rust API（JNI）文档](<../../OpenJiuwen Rust API (JNI) 文档.md>)；档位与 feature 裁剪见 [JNI 编译特性与功能裁剪](../../../../../architecture/rust编译特性与功能裁剪/JNI编译特性与功能裁剪.md)、[Rust 编译特性与功能裁剪](../../../../../architecture/rust编译特性与功能裁剪/Rust编译特性与功能裁剪.md)。
 
 ## 1. 档位说明
 
@@ -16,7 +16,7 @@ core_profile=l2
 
 ### 1.1 文档版式与约束
 
-1. **模块列**与 [JNI 编译特性与功能裁剪](../../../architecture/rust编译特性与功能裁剪/JNI编译特性与功能裁剪.md) 第 1.1 节「层级 / 模块」对齐（如 `models`、`tools`、`runner`、`react_agent`、`duplex_agent`、`multi_agent`、`a2a_client`）。本档未启用的模块不出现。
+1. **模块列**与 [JNI 编译特性与功能裁剪](../../../../../architecture/rust编译特性与功能裁剪/JNI编译特性与功能裁剪.md) 第 1.1 节「层级 / 模块」对齐（如 `models`、`tools`、`runner`、`react_agent`、`duplex_agent`、`multi_agent`、`a2a_client`）。本档未启用的模块不出现。
 2. **`common（共享底座）`** 不在 feature 矩阵独立成行，表示 SysOperation / 日志 / 异常等各档共享能力，四档写法统一。
 3. **表 1（功能接口）** 的「接口」列填写方法名 / 入口符号（代码标识），简介列用中文；细节签名见 [JNI 总文档](<../../OpenJiuwen Rust API (JNI) 文档.md>)。
 4. **表 2（数据结构）** 只列 schema / config / result / enum 等类型名，简介列用中文。
@@ -66,17 +66,17 @@ core_profile=l2
 | react_agent | `AgentRail` | `onModelCall` / `onToolCall` | 模型/工具调用拦截扩展点 |
 | controller_agent | `ControllerAgent` | `invoke` | 任务调度型 Agent |
 | controller_agent | `TaskExecutor` | `execute(...)` | 任务执行器基类（扩展点） |
-| duplex_agent | `DuplexReActAgent` | `invoke` / `stream` | 本地 Duplex 执行面；完整远程 A2A 仅 L2 |
-| duplex_agent | `DuplexAgentStream` | `subscribe` / `iterator` | 订阅双工流事件 |
-| duplex_agent | `DuplexDelegationSession` | `delegate` / `settle` | 本地/远程委派会话 |
-| duplex_agent | `AbstractTaskMatcher` | `match(...)` | Matcher 快路径扩展点 |
-| duplex_agent | `DuplexAsyncDelegationHandoff` | `handoff` / `settle` | 远程委派 settle（需 L2 远程面） |
-| duplex_agent | `DuplexAgentTurnRuntime` | `attach` / `startTurn` / `cancelTurn` / `status` / `listTurns` / `sweep` | 单 Agent duplex turn 运行时：接管旧 turn、合并迟到工具结果 |
+| duplex_agent | `DuplexReActAgent` | `configure` / `invoke` / `stream` / `releaseSession` / `close` | 端侧本地模型调用和会话释放 |
+| duplex_agent | `DuplexAgentTurnRuntime` | `attach` / `setListener` / `startTurn` / `cancelTurn` / `close` | 文本轮次、接管与迟到结果合并 |
+| duplex_agent | `DuplexVoiceRuntime` | `attach` / `setListener` / `start` / `pushAudio` / `onAsrSpeechStarted` / `onAsrFinal` / `onVoiceState` / `state` / `stop` / `close` | 宿主送入 PCM16 和 ASR 结果，按运行时接收工具、回答、拒识和播报事件 |
+| duplex_agent | [SessionEngine](../duplexagent/session_engine.md) / `SessionApi.Agent` / `SessionApi.Session` | `start` / `context` / `openSession` / `submit` / `cancel` / `release` / `stop` | 会话启动、上下文、回执与释放 |
+| duplex_agent | `McpCallAdapter` / `McpCatalog` / `A2aCallAdapter` / `A2aIngressAdapter` / `A2aRpcHandler` / `RpcTransport` | `execute` / `probe` / `list` / `submit` / `parse` / `exchange` | MCP 工具目录、远程委派和传输 |
+| workflow | `ExpressionEngine` | `evaluate` | 宿主变量条件求值 |
 | workflow | `Workflow` / `JniWorkflow` | `run` / `stream` | 图执行与组件编排 |
 | multi_agent | `JniMultiAgent` / `JniAgentTeamRuntime` | `run` / `addAgent` | 设备档与 L2 提供本地多智能体 |
 | a2a_client | `JniA2aClient` | `send` / `cancel` / `getCard` | 标准 L1+ A2A 基础客户端 |
 | a2a_client | `AgentCardResolver` | `resolve(...)` | 远程 Agent Card 解析 SPI |
-| a2a_server | `OpenJiuwenA2aServer` | `start` / `stop` | A2A HTTP 服务端托管 |
+| a2a_server | `OpenJiuwenA2aServer` | `create` / `postEndpointReady` / `shutdown` | 优先使用 `Endpoint` 重载，保留旧七参数入口 |
 | a2a_remote | `A2aCapableRemoteAgent` | `stream` / remote factory | 远程 Agent 挂载完整面 |
 | plugin | `Plugin` loader types | `load` / `register` | Core plugin feature，仅 L2/Full |
 | common（共享底座） | `SysOperation` | `executeCmd` / `readFile` / `writeFile` | 各档保留的系统操作面 |
@@ -106,18 +106,23 @@ core_profile=l2
 | controller_agent | `Task` / `TaskStatus` | 任务数据与状态枚举 |
 | controller_agent | `DataFrame` / `ControllerOutput*` | 控制器流式输出结构 |
 | controller_agent | `Event` / `EventType` | 控制器事件结构 |
-| duplex_agent | `DuplexControllerConfig` / `ReactRuntimeConfig` | 双工控制器与 ReAct 运行时配置 |
-| duplex_agent | `AgentStreamEvent` / `AgentStreamEventType` | 双工流式事件体与类型 |
-| duplex_agent | `MatchContext` / `MatchResult` | Matcher 输入与结果 |
-| duplex_agent | `PendingRemoteView` / completion payloads | 远程/后台委派视图与载荷 |
+| duplex_agent | `DuplexControllerConfig` / `ReactRuntimeConfig` | 只读的会话原子性与模型运行配置 |
+| duplex_agent | `DuplexVoiceRuntime.Config` / `DuplexVoiceRuntime.Listener` | 音频模型配置和异步 JSON 事件回调 |
+| duplex_agent | `SessionApi` / `Bindings` / `RequestReceipt` / `Handle` | 会话端口和不可变数据 |
+| duplex_agent | `McpToolDescriptor` / `McpPayload` / `McpResult` / `RpcCallbacks` / `McpHttpWire` / `A2aRpcRequest` | 远程路由、工具参数、结果和回调 |
+| duplex_agent | `DuplexAgentTurnRuntime.TurnHandle` / `DuplexAgentTurnRuntime.Listener` | 轮次 ID、受理状态和 JSON 事件回调 |
 | a2a_client | A2A AgentCard / Skill specs | A2A 协议卡片与技能描述 |
 | a2a_server | `A2aTaskStore` contracts | 多实例 A2A 任务存储 |
 | workflow | `WorkflowCard` / `WorkflowChunk` | 工作流卡片与分片；设备档可保留 schema 但不含执行 API |
 | common（共享底座） | `StatusCode` | 状态码枚举 |
 
+### 3.1 语音会话
+
+注册智能体后调用 `DuplexVoiceRuntime.attach` 并设置监听器，再启动会话。`pushAudio` 默认接收 16 kHz 单声道 PCM16。`onAsrFinal` 提交一段语音，`reject` 只丢弃本次录音。不要复用处理中的语音段标识。`mergeWindowMs` 控制后继轮等待工具结果的时长（默认 4000 毫秒），`mergeExtendMs` 为兼容保留字段。`stop` 取消在途轮次并清空缓冲。`close` 注销监听器并释放句柄。参见 [语音配置和调用示例](<../../OpenJiuwen Rust API (JNI) 文档.md#34-duplexvoiceruntime>)。
+
 ## 4. 相关链接
 
 - [OpenJiuwen Rust API（JNI）文档](<../../OpenJiuwen Rust API (JNI) 文档.md>)
-- [JNI 编译特性与功能裁剪](../../../architecture/rust编译特性与功能裁剪/JNI编译特性与功能裁剪.md)
+- [JNI 编译特性与功能裁剪](../../../../../architecture/rust编译特性与功能裁剪/JNI编译特性与功能裁剪.md)
 - [memory（Java/JNI）](../memory.README.md)
 - 同级其他档位：[L0](../L0/L0_api.md) · [cockipt_device](../cokpit_device/cokpit_device_api.md) · [L1](../L1/L1_api.md) · [L2](../L2/L2_api.md)

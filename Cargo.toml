@@ -22,9 +22,8 @@ exclude = ["scripts/ci/l0-rss-probe"]
 version = "0.1.0"
 edition = "2021"
 license = "Apache-2.0"
-# 1.86 起 trait upcasting coercion 稳定——core 有真依赖：
-# `controller/modules/event_handler.rs:28`（`&dyn EventHandler` → `&dyn Any`，
-# `EventHandler: Any`）与 `duplexagent/duplex_controller_ua_support.rs:78`。
+# Rust 1.86 支持 trait 向上转型。Core 的 EventHandler 继承 Any，
+# 调用方可将 `&dyn EventHandler` 转为 `&dyn Any` 后检查具体类型。
 rust-version = "1.86"
 
 [workspace.dependencies]

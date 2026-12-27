@@ -8,7 +8,8 @@ Facade: `crates/core/src/agents.rs`. Shared contracts, ReAct, and Controller Age
 
 | API | Purpose |
 | --- | --- |
-| `BaseAgent` | Invoke, stream, and resource-release contract for Agents |
+| `BaseAgent` | Contract for invocation, streaming, abilities, prompts and callbacks. Implementations include [DuplexReActAgent](../duplexagent/duplexagent.md) |
+| `AgentFactory` | Thread-safe factory for `ResourceMgr::add_agent`. Calling it without arguments returns a `Box<dyn BaseAgent>` |
 | `ReActConfig` | Model, prompt, context, and iteration configuration; always exported |
 | `ReActAgent` | Built-in ReAct Agent; requires `react_agent` |
 | `ReactTaskExecutor` | Adapts ReAct calls to the Controller `TaskExecutor`; requires both `react_agent` and `controller` |

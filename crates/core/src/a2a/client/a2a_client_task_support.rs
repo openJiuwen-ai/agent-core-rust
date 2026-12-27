@@ -8,7 +8,7 @@
 //! enrichment of a thin `input_required` event from the remote TaskStore.
 
 use std::collections::HashSet;
-use std::sync::{Arc, OnceLock};
+use std::sync::Arc;
 use std::time::Duration;
 
 use async_stream::stream;
@@ -21,29 +21,8 @@ use crate::common::gated_tool_call_keys::GatedToolCallKeys;
 use crate::a2a::common::a2a_transformer::{
     extract_task_id, is_input_required_client_event, is_releasable_client_event, is_releasable_task,
 };
-use crate::a2a::common::a2a_transformer_host_event::to_host_event;
 use crate::a2a::event_merger::{client_event_to_map, merge_raw_events};
 use crate::a2a::{A2aClient, A2aEvent, A2aEventStream};
-
-// ---------------------------------------------------------------------------
-// Host-event forward hook（依赖倒置：本模块不回指 duplexagent）
-// ---------------------------------------------------------------------------
-
-/// Process-wide hook that forwards a host-shaped event into the duplexagent
-/// stream bridge. Installed by `remote_a2a_stream_bridge::bind` before any
-/// streaming invoke runs; no-op until installed. This inverts the former
-/// direct call into `duplexagent`, keeping `a2a::client` free of
-/// any upward dependency.
-static HOST_EVENT_FORWARD_HOOK: OnceLock<
-    Arc<dyn Fn(&serde_json::Value, &str, Option<&str>) + Send + Sync>,
-> = OnceLock::new();
-
-/// Install the host-event forward hook (idempotent; first installation wins).
-pub fn set_host_event_forward_hook(
-    hook: Arc<dyn Fn(&serde_json::Value, &str, Option<&str>) + Send + Sync>,
-) {
-    let _ = HOST_EVENT_FORWARD_HOOK.set(hook);
-}
 
 /// Java's A2A client checks TaskStore every 500 ms while waiting for SSE.
 pub const DEFAULT_GET_TASK_POLL_INTERVAL: Duration = Duration::from_millis(500);
@@ -65,13 +44,7 @@ pub fn resolve_get_task_poll_interval() -> Duration {
     Duration::from_millis(millis.max(MIN_GET_TASK_POLL_INTERVAL.as_millis() as u64))
 }
 
-/// Reserved request key carrying the SA tool_call_id for tool-column routing.
-///
-/// The JVM ability wrapper (`AbilityManager`) adds `_ojw_host_tool_call_id`
-/// to the flat host inputs so barge multi-slot forwarding lands on the exact
-/// tool-column slot. It is stripped here before the request reaches
-/// `build_send_message_request`, so the reserved key never leaks onto the
-/// wire as A2A message metadata.
+/// 兼容旧宿主传入的调用标识，向远程服务发送前必须剔除。
 pub const HOST_TOOL_CALL_ID_KEY: &str = "_ojw_host_tool_call_id";
 
 /// Wrap a wire stream with the framework-level A2A client lifecycle.
@@ -120,21 +93,10 @@ async fn send_streaming_with_poll_interval(
     timeout_seconds: f32,
     poll_interval: Duration,
 ) -> Result<A2aEventStream, BaseError> {
-    // Strip the JVM host tool_call_id routing key before the request is sent;
-    // it is not A2A wire metadata and must never reach the remote server.
-    let host_tool_call_id = request
-        .as_object()
-        .and_then(|obj| obj.get(HOST_TOOL_CALL_ID_KEY))
-        .and_then(serde_json::Value::as_str)
-        .map(str::to_string);
-    let wire_request = match request.as_object() {
-        Some(obj) if host_tool_call_id.is_some() => {
-            let mut stripped = obj.clone();
-            stripped.remove(HOST_TOOL_CALL_ID_KEY);
-            serde_json::Value::Object(stripped)
-        }
-        _ => request.clone(),
-    };
+    let mut wire_request = request.clone();
+    if let Some(obj) = wire_request.as_object_mut() {
+        obj.remove(HOST_TOOL_CALL_ID_KEY);
+    }
     let source = client
         .send_streaming(&wire_request, timeout_seconds)
         .await?;
@@ -246,40 +208,7 @@ async fn send_streaming_with_poll_interval(
         }
     };
 
-    // Forward each event to the SA tool column on the rust side (the JVM
-    // A2ATransformer / JniRemoteToolColumn round-trip is gone). The JVM host
-    // tool_call_id (when present) routes to the exact barge slot, so
-    // overlapping barge turns keep their own column; an absent call id falls
-    // back to the unique-slot resolution.
-    let forwarded = stream! {
-        let mut pinned = Box::pin(coordinated);
-        while let Some(item) = pinned.next().await {
-            forward_to_tool_column(&item, host_tool_call_id.as_deref());
-            yield item;
-        }
-    };
-    Ok(Box::pin(forwarded))
-}
-
-/// Convert one wire event into a host-shaped tool-column event and forward it.
-/// `host_tool_call_id` (the stripped JVM routing key) pins the exact slot when
-/// overlapping barge turns are active; `None` falls back to unique-slot
-/// resolution inside the bridge.
-fn forward_to_tool_column(item: &Result<A2aEvent, BaseError>, host_tool_call_id: Option<&str>) {
-    let Ok(event) = item else {
-        return;
-    };
-    let wire = match event {
-        A2aEvent::Task { task } => serde_json::json!({ "task": task }),
-        A2aEvent::Message { message } => serde_json::json!({ "message": message }),
-        A2aEvent::StatusUpdate { event } => serde_json::json!({ "status_update": event }),
-        A2aEvent::ArtifactUpdate { event } => serde_json::json!({ "artifact_update": event }),
-    };
-    if let Some(host) = to_host_event(&wire) {
-        if let Some(hook) = HOST_EVENT_FORWARD_HOOK.get() {
-            hook(&host, "", host_tool_call_id);
-        }
-    }
+    Ok(Box::pin(coordinated))
 }
 
 fn needs_input_required_enrichment(events: &[serde_json::Value]) -> bool {

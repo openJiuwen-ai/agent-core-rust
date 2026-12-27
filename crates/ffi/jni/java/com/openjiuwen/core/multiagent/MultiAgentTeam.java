@@ -106,11 +106,7 @@ public final class MultiAgentTeam implements AutoCloseable {
                 .path("card").toString();
     }
 
-    /**
-     * Agent runtime selected in the team spec ({@code react} default,
-     * {@code duplex} opt-in). Provider construction is host-owned; the runtime
-     * value is the configuration/read seam.
-     */
+    /** 团队使用的运行时。 */
     public AgentRuntime agentRuntime() {
         JsonNode root = requireType(JniMultiAgent.nativeAgentRuntime(handle), "ok");
         AgentRuntime runtime = AgentRuntime.fromWire(root.path("agentRuntime").asText(""));
@@ -119,16 +115,6 @@ public final class MultiAgentTeam implements AutoCloseable {
                     "unexpected agent runtime: " + root.path("agentRuntime"));
         }
         return runtime;
-    }
-
-    /**
-     * Attach the duplex turn runtime to this team. The team must have been
-     * created with {@code agentRuntime=duplex} and carry a
-     * {@code duplex_supervisor} member; otherwise turn calls report
-     * {@code TEAM_DUPLEX_DISABLED}.
-     */
-    public DuplexTeamRuntime duplexRuntime() {
-        return DuplexTeamRuntime.attach(handle);
     }
 
     /** Remove the native handle. Idempotent. */

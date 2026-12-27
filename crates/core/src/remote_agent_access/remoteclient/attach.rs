@@ -124,11 +124,7 @@ fn attach_state() -> &'static Mutex<AttachState> {
     STATE.get_or_init(|| Mutex::new(AttachState::default()))
 }
 
-/// Lifecycle hook for remote-ability exposure bookkeeping. The exposure
-/// registry lives in `duplexagent` (the one-way dependency rule forbids
-/// `remote_agent_access` from naming it); the host installs this hook and
-/// attach/detach drive it. Mirrors [`set_final_output_flush_hook`] (process-wide,
-/// idempotent; first installation wins).
+/// 宿主可监听远端 Agent 的更新和移除，同步本地的能力信息。
 #[async_trait::async_trait]
 pub trait RemoteAbilityLifecycle: Send + Sync {
     /// Cascade-remove every exposure of `agent_id` (detach path) — best-effort
@@ -148,8 +144,7 @@ pub trait RemoteAbilityLifecycle: Send + Sync {
 
 static REMOTE_ABILITY_LIFECYCLE_HOOK: OnceLock<Arc<dyn RemoteAbilityLifecycle>> = OnceLock::new();
 
-/// Install the remote-ability lifecycle hook (idempotent; first installation
-/// wins — mirrors [`set_final_output_flush_hook`]).
+/// 注册进程级的生命周期监听器，重复设置时保留首次安装的监听器。
 pub fn set_remote_ability_lifecycle_hook(hook: Arc<dyn RemoteAbilityLifecycle>) {
     let _ = REMOTE_ABILITY_LIFECYCLE_HOOK.set(hook);
 }

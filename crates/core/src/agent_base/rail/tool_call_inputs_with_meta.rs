@@ -1,40 +1,18 @@
-//! `ToolCallInputs` extension carrying MCP request/response `_meta`.
-//!
-//! Mirrors Java `com.openjiuwen.core.singleagent.rail.ToolCallInputsWithMeta`
-//! (its only leaf under the `rail` package). Extracted into an independent
-//! file so the rust path mirrors the Java package layout
-//! (`agent_base/rail/`).
-//!
-//! The struct flattens `ToolCallInputs` fields plus two MCP `_meta` maps into
-//! one struct (rust has no inheritance); it (de)serializes the same JSON shape
-//! as the java subclass, so `ctx.inputs` (a `Value`) round-trips through it.
+//! 双工工具回调使用的 MCP 请求和响应元数据。通过展平基础字段兼容其他工具回调。
 
 use serde::{Deserialize, Serialize};
 
 use super::{EventInputs, ToolCallInputs};
 
-/// Extension of [`ToolCallInputs`] carrying MCP request/response `_meta`.
-///
-/// Mirrors Java `ToolCallInputsWithMeta` (and the near-identical
-/// `CockpitToolCallInputs`), which `extends ToolCallInputs` adding
-/// `toolRequestMeta` (outbound MCP `_meta`, e.g. `{"session": sessionMap}`)
-/// and `toolResponseMeta` (inbound MCP `_meta` from the server response). Rust
-/// has no inheritance, so this flattens the `ToolCallInputs` fields plus the
-/// two meta maps into one struct; it (de)serializes the same JSON shape as the
-/// java subclass, so `ctx.inputs` (a `Value`) round-trips through it.
-///
-/// The duplex ability manager (Chunk C) reads `tool_request_meta` from
-/// `ctx.inputs` (java `ctx.getInputs() instanceof ToolCallInputsWithMeta`) in
-/// `assembleToolKwargs` to seed the `mcp_request_meta` kwarg, and writes
-/// `tool_response_meta` back after the tool runs.
+/// 保留基础工具调用字段，另携带请求和响应各自的 MCP `_meta`。
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 pub struct ToolCallInputsWithMeta {
     #[serde(flatten)]
     pub base: ToolCallInputs,
-    /// Outbound MCP `_meta` (java `toolRequestMeta`).
+    /// 发往 MCP 服务的请求元数据。
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub tool_request_meta: Option<serde_json::Map<String, serde_json::Value>>,
-    /// Inbound MCP `_meta` from the server response (java `toolResponseMeta`).
+    /// MCP 服务返回的响应元数据。
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub tool_response_meta: Option<serde_json::Map<String, serde_json::Value>>,
 }
@@ -42,22 +20,47 @@ pub struct ToolCallInputsWithMeta {
 impl EventInputs for ToolCallInputsWithMeta {}
 
 impl ToolCallInputsWithMeta {
-    /// Mirror Java `ToolCallInputsWithMeta.from(ToolCall)`: seed `tool_call`,
-    /// `tool_name`, and `tool_args` from the call, leaving both `_meta` maps
-    /// unset (java leaves them null). `tool_call` is serialized to a JSON value
-    /// to match the `ToolCallInputs.tool_call: Option<Value>` storage shape.
-    pub fn from_tool_call(tool_call: &crate::models::tool_call::ToolCall) -> Self {
-        Self {
-            base: ToolCallInputs {
-                tool_call: serde_json::to_value(tool_call).ok(),
-                tool_name: tool_call.name.clone(),
-                tool_args: serde_json::Value::String(tool_call.arguments.clone()),
-                tool_result: None,
-                tool_msg: None,
-            },
-            tool_request_meta: None,
-            tool_response_meta: None,
+    /// 保留调用前回调改写的参数和请求元数据，再写入执行结果供调用后回调读取。
+    #[cfg(feature = "duplex_core")]
+    pub(crate) fn with_response(
+        self,
+        result: serde_json::Value,
+        message: Option<&crate::models::ToolMessage>,
+        response: Option<serde_json::Map<String, serde_json::Value>>,
+    ) -> Self {
+        let mut builder =
+            super::tool_call_inputs_with_meta_builder::ToolCallInputsWithMetaBuilder::from_inputs(
+                self.base,
+            )
+            .tool_result(result);
+        if let Some(msg) = message {
+            builder = builder.tool_msg(msg);
         }
+        if let Some(meta) = self.tool_request_meta {
+            builder = builder.tool_request_meta(meta);
+        }
+        if let Some(meta) = response
+            .filter(|m| !m.is_empty())
+            .or(self.tool_response_meta)
+        {
+            builder = builder.tool_response_meta(meta);
+        }
+        builder.build()
+    }
+
+    /// 使用当前工具调用初始化回调输入，请求和响应元数据默认为空。
+    pub fn from_tool_call(tool_call: &crate::models::tool_call::ToolCall) -> Self {
+        Self::from(tool_call)
+    }
+}
+
+impl From<&crate::models::tool_call::ToolCall> for ToolCallInputsWithMeta {
+    fn from(tool_call: &crate::models::tool_call::ToolCall) -> Self {
+        super::tool_call_inputs_with_meta_builder::ToolCallInputsWithMetaBuilder::default()
+            .tool_call(tool_call)
+            .tool_name(tool_call.name.clone())
+            .tool_args(serde_json::Value::String(tool_call.arguments.clone()))
+            .build()
     }
 }
 
@@ -72,6 +75,15 @@ mod tests {
     fn tool_call_inputs_with_meta_from_tool_call() {
         let tc = ToolCall::new("tc-1", "search", r#"{"q": "rust"}"#);
         let inputs = ToolCallInputsWithMeta::from_tool_call(&tc);
+        let direct = ToolCallInputsWithMeta::from(&tc);
+        assert_eq!(
+            serde_json::to_value(&direct).unwrap(),
+            serde_json::to_value(&inputs).unwrap()
+        );
+        assert_eq!(
+            direct.base.tool_call,
+            Some(serde_json::to_value(&tc).unwrap())
+        );
         assert_eq!(inputs.base.tool_name, "search");
         assert_eq!(
             inputs.base.tool_args,

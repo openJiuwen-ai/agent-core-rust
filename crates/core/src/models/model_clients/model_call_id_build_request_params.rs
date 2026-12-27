@@ -1,17 +1,79 @@
-//! Build-time LLM request-params helpers (mirrors Java
-//! `com.openjiuwen.core.foundation.llm.model_clients.ModelCallIdBuildRequestParams`).
-//!
-//! Java keeps one class per provider client (`OpenAIModelClient` /
-//! `InferenceAffinityModelClient` / `DashScopeModelClient`) delegating their
-//! `buildRequestParams` to `ModelCallIdBuildRequestParams.build`, which
-//! assembles the OpenAI-compatible request body AND emits the framework
-//! `Before request chat model` + `[LLM-WIRE-IN]` logs.
-//!
-//! In Rust the providers keep their own `build_*_params` bodies (they differ on
-//! request sanitization / cache keys), but the stable parser tag
-//! [`format_wire_in`] (+ blank-`-` helper) lives here so both clients share the
-//! exact line shape the demo-eval-log-parser consumes (`WIRE_IN` events +
-//! `fg_wire_in_ids`).
+//! 组装 OpenAI 兼容请求并生成调用日志。流式和非流式路径共用同一批参数。
+
+#[cfg(feature = "models-openai")]
+pub(super) fn build(
+    model: &str,
+    messages: &[crate::models::BaseMessage],
+    tools: Option<&[crate::tools::tool_info::ToolInfo]>,
+    stream: bool,
+    request_config: &crate::models::ModelRequestConfig,
+) -> serde_json::Value {
+    use super::client::convert_messages_to_dict;
+    let msg_array = convert_messages_to_dict(messages);
+
+    let mut body = serde_json::json!({
+        "model": model,
+        "messages": msg_array,
+        "temperature": request_config.temperature,
+        "top_p": request_config.top_p,
+        "stream": stream,
+    });
+
+    if stream {
+        body["stream_options"] = serde_json::json!({"include_usage": true});
+    }
+
+    if let Some(max_tokens) = request_config.max_tokens {
+        body["max_tokens"] = serde_json::Value::Number(max_tokens.into());
+    }
+
+    if let Some(stop) = &request_config.stop {
+        body["stop"] = serde_json::Value::String(stop.clone());
+    }
+
+    if let Some(user) = &request_config.user {
+        body["user"] = serde_json::Value::String(user.clone());
+    }
+    if let Some(seed) = request_config.seed {
+        body["seed"] = serde_json::Value::Number(seed.into());
+    }
+
+    if let Some(tool_infos) = tools.filter(|tools| !tools.is_empty()) {
+        let tools_json: Vec<serde_json::Value> = tool_infos
+            .iter()
+            .map(|t| {
+                serde_json::json!({
+                    "type": "function",
+                    "function": {
+                        "name": t.name,
+                        "description": t.description,
+                        "parameters": t.parameters,
+                    }
+                })
+            })
+            .collect();
+        body["tools"] = serde_json::Value::Array(tools_json);
+        // Tool_choice auto with tools — mirrors Java ModelCallIdBuildRequestParams.
+        body["tool_choice"] = serde_json::Value::String("auto".to_string());
+    }
+
+    // 供应商可扩展请求，解析器及内部回调参数不进入 HTTP 正文。
+    if let Some(serde_json::Value::Object(extra)) = &request_config.extra_fields {
+        for (key, value) in extra {
+            if !matches!(key.as_str(), "parser" | "output_parser") {
+                body[key] = value.clone();
+            }
+        }
+    }
+    for name in ["temperature", "top_p"] {
+        if body.get(name).is_some_and(serde_json::Value::is_null) {
+            if let Some(map) = body.as_object_mut() {
+                map.remove(name);
+            }
+        }
+    }
+    body
+}
 
 /// Stable parser tag for the actual provider request payload after all
 /// BEFORE_MODEL rails — mirrors java `ModelCallIdBuildRequestParams.formatWireIn`

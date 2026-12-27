@@ -25,4 +25,4 @@ fn team_card(card: openjiuwen_core::multi_agent::TeamCard) {
 }
 ```
 
-Team 与 `duplexagent`、`runner` 的关系由 feature 闭包和架构约束决定。创建团队会话前，应先注册成员 Agent，并确保每个成员的 `AgentCard`、资源标签和 Session scope 可解析；团队任务的失败、取消和状态恢复由 `TeamSession` 与 Controller 协同完成。
+团队成员使用普通 ReAct 智能体。创建团队会话前注册成员，确保 `AgentCard`、资源标签和会话作用域可以解析。双工应用单独管理其[本地轮次和语音](../duplexagent/duplexagent.md)。

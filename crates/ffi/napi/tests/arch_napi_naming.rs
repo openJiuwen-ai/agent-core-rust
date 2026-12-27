@@ -31,20 +31,9 @@ use std::path::{Path, PathBuf};
 /// `full` 档的接口总数（spec §9：三处契约同数）。**增删接口必须改这里**——这正是本
 /// 断言的意义：接口面变动不可能悄悄溜过评审。
 ///
-/// 沿革：B01 重写批落地后 86；**B02（a2a server 面）新增 15 ⇒ 101**；
-/// **B03（duplexagent 基座）新增 14 ⇒ 115**；
-/// **B04（duplexagent 交互面）新增 25 ⇒ 140**；
-/// **B05（workflow 面）新增 14 ⇒ 154**；
-/// **B06（store 面）新增 20 ⇒ 174**；
-/// **B07（multi_agent 面）新增 20 ⇒ 194**；
-/// **B08（memory 面）新增 14 ⇒ 208**；
-/// **B09（session + controller + runner + tools）新增 13 ⇒ 221**；
-/// **B10（agents 补面 + context + common）新增 7 ⇒ 228**；
-/// **B11（plugin + remoteAgentAccess）新增 17 ⇒ 245**。
-///
 /// NB2（2026-10-14）起本常量只钉 **`full` 档**这一条回归线（防切刀顺手删面）；
 /// 其余档位的期望集由 [`expected_names`] 从 `surfaces.toml` 算，不再硬编码。
-const EXPECTED_EXPORT_COUNT: usize = 245;
+const EXPECTED_EXPORT_COUNT: usize = 201;
 
 /// 源真值文件（§16.2 方案 A）：surface 名 → 所属刀 + 模块 → 刀。
 const MANIFEST_FILE: &str = "surfaces.toml";
@@ -69,12 +58,10 @@ const B_CLASS_CENTRAL_MODULE: &str = "napi_error_codes.rs";
 const DOMAIN_PREFIXES: &[&str] = &[
     "a2aServer",
     "a2a",
-    "duplexAgent",
     "multiAgent",
     "agent",
     "workflow",
     "controller",
-    "session",
     "contextEngine",
     "context",
     "memory",
@@ -103,10 +90,6 @@ const VERBS: &[&str] = &[
     "configure", "generate", "release", "call", "attach", "read", "write", "execute", "search",
     "save", "compress", "pop", "clear", "cancel", "fetch", "merge", "from", "resolve",
     "normalize", "build", "extract", "append", "convert", "handle",
-    // B03（duplexagent 基座）补入的完整动词——流桥的两张推送面
-    "forward", "flush",
-    // B04（duplexagent 交互面）补入的完整动词——门控工具登记表的生命周期
-    "park", "approve", "mark", "complete",
     // B05（workflow 面）补入的完整动词——`workflowDraw` 的 Mermaid 渲染
     "draw",
     // B06（store 面）补入的完整动词——KV 面的三个存储动词
@@ -135,13 +118,7 @@ const VERBS: &[&str] = &[
     // 六个都是**完整动词**，`set` / `call` / `start` / `stop` / `send` 都不是它们的
     // 同义词（`initialize` ≠ `start`：它建连接并置初始化位，core 里是独立方法名）。
     "initialize", "prefetch", "sync", "notify", "shutdown", "queue",
-    // B09（session + controller + runner + tools 面）补入的两个完整动词：
-    // `update`（`sessionUpdateState`：把一段 JSON 合并进会话的全局状态；jni
-    // `nativeUpdateStateBySessionId`、core `AgentSessionApi::update_state` 同名，
-    // `set` 不是它的同义词——它 merge 而不 replace）、
-    // `parse`（`toolParseCard`：把一份 `cardJson` 解析成规范化后的 ToolCard 字段
-    // 面；`get` / `read` 都不是这个 JSON→struct 动作的词）。
-    "update", "parse",
+    "parse",
     // B11（plugin 面）补入的两个完整动词——上下文插件的两个 ABI 调用，沿 core
     // `ContextEngineRef::compact` / `assemble` 的同名方法（`plugin_sdk` 的
     // `ContextEngineVTable` 也如此命名）。`compress`
@@ -872,7 +849,7 @@ fn export_count_is_expected() {
 // 断言 4（NB2 起按档）：`full` 档回归线 + 各档期望集
 // ---------------------------------------------------------------
 
-/// `full` 档仍注册全部 245 面——切刀不许顺手删面（§16.3 的回归线）。
+/// `full` 档仍注册全部 201 面——切刀不许顺手删面（§16.3 的回归线）。
 #[test]
 fn full_tier_still_names_every_surface() {
     let m = read_manifest();
@@ -1335,7 +1312,7 @@ fn knife_modules_are_gated_by_their_knife() {
 
     // 扫描面自检：别在空集上"通过"。
     assert!(
-        checked_mods >= 21 && checked_regs >= 19,
+        checked_mods == 18 && checked_regs == 16,
         "扫描面自检失败：只核了 {checked_mods} 个 mod 声明 / {checked_regs} 个注册点"
     );
     assert!(bad.is_empty(), "随刀出图的模块三处都须挂该刀的 cfg：\n  {}", bad.join("\n  "));

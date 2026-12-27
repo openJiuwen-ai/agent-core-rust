@@ -179,7 +179,7 @@ public class JniReActAgent {
     /**
      * Singleagent dispatch that returns the rail's mutations to Rust.
      *
-     * <p>Counterpart of {@link JniDuplexReActAgent#dispatchCallback} for the
+     * <p>Counterpart of the Java callback bridge for the
      * singleagent loop (navi-agent). The void overloads above dropped every
      * rail mutation on the floor: pure Java keeps ONE ctx per invoke and rails
      * mutate the live {@code ToolCallInputs} / {@code ModelContext} in place,
@@ -196,7 +196,7 @@ public class JniReActAgent {
      * never bound {@code navi_search@1 <- poi_search@1}.
      *
      * @param sessionId            rust session id; non-blank installs a
-     *                             {@link ForwardingAgentSessionApi} so rails
+     *                             {@code AgentSessionApi} so rails
      *                             that need {@code ctx.getSession()} (e.g.
      *                             {@code CmsFactScope.require}) work
      * @param contextMessagesJson  live transcript snapshot; null/blank keeps
@@ -226,13 +226,7 @@ public class JniReActAgent {
             Object inputs = parseInputs(inputsJson);
             com.openjiuwen.core.session.Session session = null;
             if (sessionId != null && !sessionId.isBlank()) {
-                // L0/L1 的 ReAct 回调使用本地会话；L2/Full 才具备转接到 Rust Duplex 会话的桥接。
-                // ANDROID_PROFILE_BEGIN:l2
-                session = new ForwardingAgentSessionApi(sessionId);
-                // ANDROID_PROFILE_END
-                if (session == null) {
                     session = new com.openjiuwen.core.session.AgentSessionApi(sessionId);
-                }
             }
             com.openjiuwen.core.context.RailModelContext railContext =
                     buildRailContext(contextMessagesJson, sessionId);
@@ -277,7 +271,7 @@ public class JniReActAgent {
 
     /**
      * Ship the rail's mutations back to Rust. Same shape as
-     * {@code JniDuplexReActAgent.serializeRailWriteback}: transcript writes
+     * {@code JniReActAgent.serializeRailWriteback}: transcript writes
      * under {@code context_messages} (only when a rail actually wrote, so an
      * untouched snapshot never clobbers the live rust context), plus
      * force-finish / suppress / tool_result / tool_msg / full inputs.
@@ -292,13 +286,8 @@ public class JniReActAgent {
         if (railContext != null && railContext.isMutated()) {
             out.put("context_messages", railContext.snapshot());
         }
-        // 后台委派属于 L2；低档位保持普通工具结果写回，不引用 Duplex 专属协议常量。
-        boolean suppress = false;
-        // ANDROID_PROFILE_BEGIN:l2
-        suppress = ctx.getExtra() != null
-                && Boolean.TRUE.equals(ctx.getExtra().get(
-                        com.openjiuwen.core.duplexagent.async.api.McpAsyncTaskContracts.SUPPRESS_TOOL_RESULT));
-        // ANDROID_PROFILE_END
+        boolean suppress = ctx.getExtra() != null && Boolean.TRUE.equals(
+                ctx.getExtra().get("_background_delegation_suppress_tool_result"));
         out.put("suppress_tool_result", suppress);
         java.util.Map<String, Object> extraOut = wireSafeExtra(ctx.getExtra());
         if (!extraOut.isEmpty()) {
@@ -330,7 +319,7 @@ public class JniReActAgent {
     /**
      * Project {@code ctx.getExtra()} down to JSON-safe scalars for the rust
      * writeback — same contract as
-     * {@code JniDuplexReActAgent.wireSafeExtra}. The JNI bridge rebuilds the
+     * {@code JniReActAgent.wireSafeExtra}. The JNI bridge rebuilds the
      * Java ctx per dispatch, so rail scratch state kept in {@code extra} needs an
      * explicit round trip to survive; live Java objects are dropped rather than
      * serialized.

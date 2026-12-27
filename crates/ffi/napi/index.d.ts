@@ -283,114 +283,6 @@ export function a2aServerBuildRequestContext(taskId: string, sessionId?: string,
 export function a2aServerConvertMessage(messageJson: string, taskId?: string, contextId?: string): string;
 
 // ---------------------------------------------------------------------------
-// B03 — duplexagent 基座 (`duplexAgent*`)
-//
-// The duplex agent is the bidirectional (full-duplex) ReAct agent: a normal
-// agent plus a controller-side event queue, so an agent turn can be driven by
-// live events (barge-in, remote A2A deltas) rather than one request/response.
-// This block is the *base* half — create / drive / stream / destroy. The
-// interaction faces (matcher, barge-cancel, deferred settle, remote cancel,
-// rail write-back) are B04.
-//
-// Registry: these agents live in CORE's `duplexagent::agent_registry`, the same
-// table `a2aServerStart({agentId})` resolves through — so a `duplexAgentCreate`
-// followed by `a2aServerStart` serves the ArkTS-created duplex agent with no
-// extra wiring (and `duplexAgentDestroy` removes it from both).
-//
-// Return shapes (spec §4): errors are the two documented JSON dicts — core
-// domain errors (`{code,status,message}`) and boundary errors
-// (`{code,message,result_type:"error"}`).
-//   duplexAgentCreate          → the agent id (raw string)
-//   duplexAgentGetConfig       → the ReactRuntimeConfig JSON
-//   duplexAgentGetCard         → `{"id","name","description"}` ({} if unknown)
-//   duplexAgentList            → an array of those card objects
-//   duplexAgentConfigure       → `{"configured":true}`
-//   duplexAgentAddTool         → `{"added":"<toolName>"}`
-//   duplexAgentInvoke          → `{"output":…,"result_type":"answer"}` (reduced,
-//                                like `agentInvoke` — not the raw ControllerOutput
-//                                that `controllerInvoke` returns)
-//   duplexAgentReleaseSession  → void
-//   duplexAgentDestroy         → void (idempotent)
-//
-// `duplexAgentStream(agentId, inputsJson, conversationId?, onChunk)` is form A
-// (spec §6.2/§6.3) like `agentStream`: it returns `{"result_type":"started"}`
-// immediately and then calls `onChunk(type, payloadJson)` on the ArkTS main
-// thread — one frame per controller chunk (`type` = that chunk's own type), then
-// a terminal `onChunk("stream_end", "{}")` (or, on failure,
-// `onChunk("stream_end", {"code","message","result_type":"error"})`, readable by
-// the normal §4.4 dispatch). Omit `conversationId` and pass `onChunk` third.
-//
-// Process-level stream bridge — the four host-facing faces of
-// `duplexagent::remote_a2a_stream_bridge`, a process-scoped slot table that the
-// React tool-invoke site binds per `toolCallId`:
-//   duplexAgentSetLivePushHandler(cb?) — install the SSE-style delta sink
-//       `cb(sessionId, toolCallId, toolName, delta, displayStyle?)`; call with no
-//       argument (or null) to clear it.
-//   duplexAgentHasEmitter()           — 1 while a handler is installed, else 0.
-//   duplexAgentForwardHostEvent(eventJson, toolName) — push one host-shaped A2A
-//       event into that tool's bound column (non-object / null → ignored).
-//   duplexAgentFlushFinalOutput(resultJson, toolName) — emit the merged final
-//       output/response that did not already stream as deltas.
-// Both push faces return void: a miss (no column bound) is logged, not signalled.
-// ---------------------------------------------------------------------------
-export function duplexAgentCreate(agentId: string, name: string, description: string, configJson?: string): string;
-export function duplexAgentConfigure(agentId: string, configJson: string): string;
-export function duplexAgentGetConfig(agentId: string): string;
-export function duplexAgentGetCard(agentId: string): string;
-export function duplexAgentAddTool(agentId: string, toolCardJson: string): string;
-export function duplexAgentInvoke(agentId: string, inputsJson: string, conversationId?: string): string;
-export function duplexAgentStream(
-  agentId: string,
-  inputsJson: string,
-  conversationId?: string,
-  onChunk: (type: string, payloadJson: string) => void,
-): string;
-export function duplexAgentReleaseSession(agentId: string, sessionId: string): void;
-export function duplexAgentList(): string;
-export function duplexAgentDestroy(agentId: string): void;
-export function duplexAgentHasEmitter(): number;
-export function duplexAgentSetLivePushHandler(
-  callback?: (sessionId: string, toolCallId: string, toolName: string, delta: string, displayStyle?: string) => boolean,
-): void;
-export function duplexAgentForwardHostEvent(eventJson: string, toolName: string): void;
-export function duplexAgentFlushFinalOutput(resultJson: string, toolName: string): void;
-
-// B04 — duplexagent 交互面：门控工具登记表（15）/ 延迟结算（2）/ 进程级宿主 handler（3）
-// / 工具暴露策略（1）/ MCP 异步任务（4）。
-// ---------------------------------------------------------------------------
-export function duplexAgentSetGatedReleaseTimeoutMs(ms: number): void;
-export function duplexAgentParkGatedToolCall(sessionId: string, callJson: string): void;
-export function duplexAgentApproveGatedToolCall(sessionId: string, callId: string): void;
-export function duplexAgentMarkGatedToolCallBackground(sessionId: string, callId: string): void;
-export function duplexAgentCompleteGatedToolCall(sessionId: string, callId: string): void;
-export function duplexAgentGetGatedToolCall(sessionId: string, callId: string): string;
-export function duplexAgentListResumableGatedToolCalls(sessionId: string): string;
-export function duplexAgentIsGatedToolCall(sessionId: string, callId: string): number;
-export function duplexAgentIsGatedToolCallWaiting(sessionId: string, callId: string): number;
-export function duplexAgentIsGatedToolCallApproved(sessionId: string, callId: string): number;
-export function duplexAgentCanExecuteGatedToolCall(sessionId: string, callId: string): number;
-export function duplexAgentHasGatedWaitingForHost(sessionId: string, hostTaskId: string): number;
-export function duplexAgentListGatedWaitingForHost(sessionId: string, hostTaskId: string): string;
-export function duplexAgentListGatedApprovedForHost(sessionId: string, hostTaskId: string): string;
-export function duplexAgentClearGatedSession(sessionId: string): void;
-export function duplexAgentSetDeferredHandoffTimeoutSeconds(seconds: number): void;
-export function duplexAgentGetDeferredHandoffTimeoutSeconds(): number;
-export function duplexAgentSetRemoteA2aCancelHandler(
-  callback?: (remoteAgentId: string, a2aTaskId: string) => void,
-): void;
-export function duplexAgentSetReplyIdBindHandler(
-  callback?: (replyId: string, reactTaskId?: string) => void,
-): void;
-export function duplexAgentSetStreamTaskBindHandler(
-  callback?: (streamTaskId: string) => void,
-): void;
-export function duplexAgentResolveToolExposurePolicy(policyJson: string): string;
-export function duplexAgentCancelAsyncTask(mcpTaskId: string): number;
-export function duplexAgentResolveAsyncTaskProgress(mcpTaskId: string): string;
-export function duplexAgentEmitAsyncTaskProgressSettled(mcpTaskId: string, stage: string): void;
-export function duplexAgentSetAsyncTaskDelegationId(mcpTaskId: string, a2aTaskId: string): number;
-
-// ---------------------------------------------------------------------------
 // B05 — workflow：句柄生命周期（5）/ 构图含宿主节点与条件路由（7）/ 异步执行（2）。
 // 执行面只有异步形态（`workflowInvokeAsync` / `workflowStream`）——同步 invoke 在
 // ArkTS 主线程上必然死锁（引擎 await 宿主节点回调、回调却只能在主线程跑）。
@@ -572,23 +464,6 @@ export function memoryQueueMem0ProviderPrefetch(
   query: string,
   topK?: number,
 ): string;
-
-// ---- session (B09) ----
-// Live-session bridges, addressed by the SESSION ID the host already passed to
-// `duplexAgentInvoke` / `agentStream` (a session is created by the scheduler
-// during a run — the host never constructs one). Mirrors jni's five wired
-// `JniAgentSessionApi` natives; jni's handle-based reserve methods are not
-// ported. Env / state reads return the value as a JSON document, `"null"` when
-// the key is unset.
-export function sessionWriteStream(sessionId: string, dataJson: string): string;
-export function sessionGetEnv(sessionId: string, key: string): string;
-export function sessionGetState(sessionId: string, key: string): string;
-export function sessionUpdateState(sessionId: string, stateJson: string): string;
-export function sessionMarkSuperseded(
-  sessionId: string,
-  hostTaskId?: string,
-  abandonedCallId?: string,
-): void;
 
 // ---- tools (B09) ----
 // The pure metadata face. Register / dispatch / list live on the agent and

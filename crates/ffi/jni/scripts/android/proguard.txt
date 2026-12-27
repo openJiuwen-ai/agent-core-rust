@@ -16,9 +16,8 @@
 #      a runtime UnsatisfiedLinkError, not a build error.
 #   2. Rust holds class and member names as string literals and resolves them
 #      at call time (env.find_class + call_static_method / get_field_string):
-#      com/openjiuwen/jni/** (26 classes — JniDuplexReActAgent, JniReActAgent,
-#      JniAgentSessionApi, JniMcpClient, JniWorkflow, ...), plus
-#      com.openjiuwen.core.duplexagent.DuplexAsyncDelegationHandoff,
+#      com/openjiuwen/jni/** (JniDuplexReActAgent, JniReActAgent,
+#      JniSession, JniVoiceRuntime, JniMcpClient, JniWorkflow, ...), plus
 #      com.openjiuwen.core.runner.drunner.remoteclient.StreamingRemoteAgent,
 #      com.openjiuwen.core.foundation.llm.ModelCallIdContext,
 #      com.openjiuwen.core.common.logging.JniJulLogBridge, and the agentId
@@ -49,7 +48,7 @@
 # Consumers implement these and hand the instance to the library; Rust keeps a
 # global ref and calls back into it by name. Keeping the interfaces above
 # already pins the method names of every implementation (an override cannot be
-# renamed while its kept declaration keeps its name), so these eight lines are
+# renamed while its kept declaration keeps its name), so these six lines are
 # belt-and-braces: they hold the guarantee even if the keep above is ever
 # narrowed. Expect R8 to report them as "does not match anything" in a run that
 # has no implementing class in the program set (a library-only R8 invocation) —
@@ -57,8 +56,6 @@
 -keep class * implements com.openjiuwen.jni.JniStreamCallback { *; }
 -keep class * implements com.openjiuwen.jni.JniToolCallback { *; }
 -keep class * implements com.openjiuwen.jni.JniTaskExecutor { *; }
--keep class * implements com.openjiuwen.jni.JniTaskMatcher { *; }
--keep class * implements com.openjiuwen.jni.JniDuplexTaskExecutor { *; }
 -keep class * implements com.openjiuwen.jni.JniWorkflowComponent { *; }
 -keep class * implements com.openjiuwen.jni.JniWorkflowRouter { *; }
 -keep class * implements com.openjiuwen.jni.JniEventHandler { *; }

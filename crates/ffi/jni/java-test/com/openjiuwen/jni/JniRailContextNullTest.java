@@ -29,17 +29,4 @@ class JniRailContextNullTest {
             assertNull(seen.get().getContext());
         }
     }
-
-    @Test
-    void duplexDispatchWithoutSnapshotKeepsContextNull() {
-        for (String snapshot : new String[] {null, "", "null"}) {
-            AtomicReference<AgentCallbackContext> seen = new AtomicReference<>();
-            String result = JniDuplexReActAgent.dispatchCallback(
-                    (java.util.function.Consumer<AgentCallbackContext>) seen::set,
-                    "{}", null, null, null, null, null, snapshot);
-            assertNotNull(result);
-            assertNotNull(seen.get());
-            assertNull(seen.get().getContext());
-        }
-    }
 }

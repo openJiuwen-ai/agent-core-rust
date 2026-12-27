@@ -84,8 +84,6 @@ pub mod transformer {
         client_event_to_map, merge_events, merge_raw_events,
     };
 }
-pub(crate) use common::a2a_transformer_host_event;
-pub(crate) use common::a2a_transformer_host_event as host_event;
 pub(crate) use common::a2a_url_utils;
 pub(crate) use common::a2a_url_utils as url_utils;
 // —— 2026-10-11（C09 门面收窄）：client 面在根上的别名转 `pub(crate) use`——
@@ -142,8 +140,6 @@ pub(crate) use server::openjiuwen_a2a_agent_executor;
 pub(crate) use server::openjiuwen_a2a_agent_executor as executor;
 #[cfg(feature = "a2a_server")]
 pub(crate) use server::runner_a2a_agent_handler;
-#[cfg(feature = "a2a_server")]
-pub(crate) use server::runner_a2a_agent_handler as duplex_agent_handler;
 #[cfg(feature = "a2a_server")]
 pub(crate) use server::stream::openjiuwen_a2a_agent_executor_mapper;
 #[cfg(feature = "a2a_server")]

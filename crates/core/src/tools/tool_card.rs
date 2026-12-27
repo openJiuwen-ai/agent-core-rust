@@ -79,8 +79,7 @@ impl ToolCard {
 
 /// Session channel — the narrow, session-scoped capability view handed to a
 /// tool on dispatch. Defined in the tools layer (which must not depend on
-/// `session`); implemented by `session::Session`. Same "data view sinks to
-/// the lower layer" convention as `as_mcp_tool` / `as_mcp_task_tool` below.
+/// `session`); implemented by `session::Session`.
 ///
 /// Only the two capabilities a session-aware tool may legitimately need are
 /// exposed: the owning session's identity and its output stream.
@@ -246,34 +245,9 @@ pub trait Tool: Send + Sync {
         }
     }
 
-    /// Checked downcast to the backing `McpTool`, mirroring Java
-    /// `tool instanceof McpTool`. Default `None`; `McpTool` overrides to
-    /// `Some(self)`. Used by the duplex ability manager's mcp.task
-    /// direct-connection chain to resolve the MCP client and build an
-    /// `AsyncMcpTool` wrapper. Non-`Any` (avoids the `'static`/TypeId downcast
-    /// traps) - same pattern as `SessionRef::as_agent_session_api` /
-    /// `AgentRef::as_duplex_host_agent`.
-    ///
-    /// **随 `tools-mcp` 刀门控**（§4.3 走方案②：`Tool` 的公开形状随 feature 变，
-    /// 与 §4.1 的 `Runner` 同款代价）。关刀时本方法不存在——刀外覆写点只有
-    /// `mcp::McpTool`（同刀）与 `duplexagent::AsyncMcpTool`（随 `duplex_agent`，
-    /// 其声明式闭包含 `tools-mcp`），调用点同在 `duplexagent`，故关刀即整条链出图。
+    /// 提供本地 MCP 工具的只读视图，其余工具默认返回 None。
     #[cfg(feature = "tools-mcp")]
     fn as_mcp_tool(&self) -> Option<&crate::tools::mcp::McpTool> {
-        None
-    }
-
-    /// Checked downcast to the backing [`McpTaskToolHandle`] (the tools-layer
-    /// data view of a task-capable MCP tool: extension card + LLM card +
-    /// the two client trait views). Default `None`; `AsyncMcpTool` overrides
-    /// to `Some(&self.handle)`. Used by the duplex ability manager to invoke
-    /// an already task-capable tool directly with MCP kwargs — the task
-    /// orchestration itself lives in
-    /// `duplexagent::async_tasks::tool::async_mcp_tool::invoke_mcp_task_tool`,
-    /// so the hook stays a data view (no upward edge into duplexagent;
-    /// 2026-09-30 §5.3).
-    #[cfg(feature = "tools-mcp")]
-    fn as_mcp_task_tool(&self) -> Option<&crate::tools::mcp::McpTaskToolHandle> {
         None
     }
 

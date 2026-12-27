@@ -2,19 +2,11 @@ package com.openjiuwen.core.multiagent;
 
 import java.util.Locale;
 
-/**
- * Agent runtime selected for a hierarchical team.
- *
- * <p>{@link #REACT} is the default and keeps the existing
- * {@code SupervisorAgent}/{@code ReActAgent} behavior. {@link #DUPLEX} is the
- * opt-in duplex runtime; provider construction is host-owned, so this enum is
- * only the configuration/read seam.</p>
- */
+/** 标准团队所使用的运行时。 */
 public enum AgentRuntime {
-    REACT,
-    DUPLEX;
+    REACT;
 
-    /** Parse the wire spelling ({@code react}/{@code duplex}); case-insensitive. */
+    /** 解析线格式名称。 */
     public static AgentRuntime fromWire(String value) {
         if (value == null) {
             throw new IllegalStateException("fromWire() returned no value");

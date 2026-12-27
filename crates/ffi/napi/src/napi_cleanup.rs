@@ -45,7 +45,7 @@ use crate::napi_env;
 ///
 /// Drains, in order: ReAct agent registry, controller-agent registry, model
 /// registry, mcp registry, context-engine registries, a2a client + stream
-/// registries, a2a server tables, the duplex agents + live-push handler, sysop
+/// registries, a2a server tables, sysop
 /// registry, runner. Each `clear()` releases the `Arc`s;
 /// whichever agent drop impls need the runtime will find it still alive (it's
 /// process-global). We do NOT `block_on` here — see the module safety note.
@@ -71,16 +71,6 @@ pub unsafe extern "C" fn env_cleanup_cb(_arg: *mut std::ffi::c_void) {
     // tsfns wrapping its ArkTS callbacks.
     #[cfg(feature = "a2a_server")]
     let _ = crate::napi_a2a_server::clear_a2a_server_registries();
-    // B03: the duplex agents (core's `duplexagent::agent_registry`) plus the
-    // process-level live-push handler — clearing the handler releases the tsfn
-    // wrapping the ArkTS callback (the closure owns it).
-    #[cfg(feature = "duplex_agent")]
-    let _ = crate::napi_duplex_agent::clear_duplex_agent_state();
-    // B04: the duplex-agent *interaction* face — the three process-level bind
-    // handlers (remote-cancel / reply-id / stream-task; dropping each releases
-    // its tsfn) plus the deferred-handoff settle tables.
-    #[cfg(feature = "duplex_agent")]
-    let _ = crate::napi_duplex_agent_interaction::clear_duplex_agent_interaction_state();
     // B05: the workflow handles — dropping each `WorkflowEntry` drops the
     // `CallbackComponent` / router Arcs inside it, which releases the tsfns
     // wrapping the ArkTS node-body and router callbacks.

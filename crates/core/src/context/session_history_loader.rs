@@ -1,9 +1,6 @@
 //! Loads conversation history to seed a new session before the first user
 //! message. Mirrors Java `com.openjiuwen.core.context.SessionHistoryLoader`
-//! (Java `core/context/` package) — moved here from
-//! [`duplexagent::react`](crate::duplexagent::react) so the rust path mirrors
-//! the Java package layout; re-exported from `duplexagent::react` for
-//! back-compat.
+//! (Java "core/context/" package).
 //!
 //! Invoked only when the session has no persisted `context` state yet.
 

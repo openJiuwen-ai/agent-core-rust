@@ -135,9 +135,7 @@ impl HierarchicalTeam {
         &self.config
     }
 
-    /// Agent runtime selected in the team config (`react` default / `duplex`
-    /// opt-in). Provider construction is host-owned; this accessor is the
-    /// stable seam the JNI/assembly reads.
+    /// 返回团队配置中的运行时。
     pub fn agent_runtime(&self) -> AgentRuntime {
         self.config.agent_runtime
     }
@@ -175,7 +173,7 @@ impl HierarchicalTeam {
         self.invoke_shared(message, session, timeout).await
     }
 
-    /// `&self` invoke used by concurrent-turn hosts (Duplex team P0).
+    /// 在共享的运行时上执行独立会话。
     ///
     /// The body only reads `core.runtime()`, `core.card()`, `supervisor_id`
     /// and the config; it does not mutate the team. The `&mut self` trait

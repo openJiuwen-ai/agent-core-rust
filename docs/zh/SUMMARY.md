@@ -91,6 +91,8 @@
           - [内置组件](2.开发指南/API文档/core/workflow/components/builtin.md)
     - [Rust API 模块导航](<2.开发指南/API文档/OpenJiuwen Rust API 文档.md>)
     - [Rust API 接口统计（0.1.0）](2.开发指南/API文档/rust-api-0.1.0.xlsx)
+    - [Java/JNI 双工会话](2.开发指南/API文档/jni/duplexagent.README.md)
+      - [SessionEngine](2.开发指南/API文档/jni/duplexagent/session_engine.md)
     - [Java/JNI memory](2.开发指南/API文档/jni/memory.README.md)
       - [LongTermMemory](2.开发指南/API文档/jni/memory/long_term_memory.md)
     - [JNI 档位 API 汇总 · L0](2.开发指南/API文档/jni/L0/L0_api.md)

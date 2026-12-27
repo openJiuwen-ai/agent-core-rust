@@ -3,6 +3,9 @@
 //    调用，故零 sweep。其余子模块转 `pub(crate)`：crate 内 `crate::common::…`
 //    深路径不变，只是 crate 外不再可达。
 pub(crate) mod constants;
+#[cfg(any(feature = "tools-mcp", feature = "a2a_remote"))]
+#[path = "../duplex_agent/protocol/common/protocol/common/sse_decoder.rs"]
+pub(crate) mod sse_decoder;
 pub mod exception;
 pub mod result;
 pub(crate) mod tag_match_strategy;

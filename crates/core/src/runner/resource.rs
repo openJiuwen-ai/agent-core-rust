@@ -1840,10 +1840,16 @@ mod tests {
         fn type_name(&self) -> &str {
             "test_mock_mcp_v1"
         }
-        fn create(&self, config: McpServerConfig) -> Arc<dyn McpClient> {
-            Arc::new(MockMcpClient {
-                server_path: config.server_path.clone(),
-            })
+        fn create(
+            &self,
+            config: McpServerConfig,
+        ) -> Result<crate::tools::mcp::McpClientViews, BaseError> {
+            Ok((
+                Arc::new(MockMcpClient {
+                    server_path: config.server_path,
+                }),
+                None,
+            ))
         }
     }
 

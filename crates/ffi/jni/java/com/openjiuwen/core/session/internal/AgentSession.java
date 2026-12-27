@@ -21,11 +21,7 @@ import java.util.List;
 /**
  * Agent session providing full session lifecycle for an agent execution.
  *
- * <p>This is a thin delegator skeleton (Phase 3c). The public surface mirrors the
- * vendored {@code openjiuwen_src} original so consuming subclasses compile unchanged,
- * but the behavioral backing is the Rust {@code AgentSession} via {@code JniAgentSessionApi}
- * (full behavior sink + native registration lands in Phase 3d). Methods not exercised on
- * production paths throw {@link UnsupportedOperationException}.
+ * <p>保存当前执行的会话标识、配置及运行状态。
  *
  * <p>Mirrors Python's {@code openjiuwen.core.session.internal.agent.AgentSession}.
  */

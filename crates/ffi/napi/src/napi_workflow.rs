@@ -43,7 +43,7 @@
 //!   `onChunk("stream_error", <错误字典>)`（帧协议没有别的错误信道）。
 //! * `workflowInvokeAsync(…, onDone)`：跑完一帧 `onDone(outputJson)`——成功是
 //!   `WorkflowOutput`（含 `state`），失败是 A 类错误字典（含 `result_type:"error"`）。
-//! * 两者**立即返回** `{"result_type":"started"}`（与 B03 `duplexAgentStream` 同形）。
+//! * 两者**立即返回** `{"result_type":"started"}`。
 //! * **无 poll**（规范 §6.2：poll 语义只留给 `a2aSendStreaming*`）。
 //!
 //! # 宿主回调约定（与 B02 / B03 一致）
@@ -141,8 +141,7 @@ impl WorkflowEntry {
 
 lazy_static::lazy_static! {
     /// handle → workflow. A process-global table (mirrors the jni crate's
-    /// `WORKFLOW_REGISTRY`; workflow has no core-side registry to delegate to,
-    /// unlike duplex agents).
+    /// `WORKFLOW_REGISTRY`; workflow has no core-side registry to delegate to).
     static ref WORKFLOW_REGISTRY: Mutex<HashMap<u64, Arc<WorkflowEntry>>> =
         Mutex::new(HashMap::new());
 }
@@ -496,7 +495,7 @@ unsafe fn opt_string(env: napi_env, argv: &[napi_value], idx: usize) -> Option<S
     argv.get(idx).and_then(|v| extract_optional_string(env, *v))
 }
 
-/// The standard "started" ack (B03 `duplexAgentStream` uses the same shape).
+/// The standard "started" ack.
 unsafe fn started_ack(env: napi_env) -> napi_value {
     napi_ok_json(env, &json!({"result_type": "started"}))
 }

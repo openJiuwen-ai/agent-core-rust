@@ -40,9 +40,11 @@ fn inspect(config: A2aClientConfig, event: A2aEvent) {
 
 ## Server API
 
-`a2a_server` also enables `duplex_agent`, `controller_agent`, Redis storage, and server transport dependencies. Import ordinary ReAct / Controller Agent registration functions from [`agents::agent_registry`](../agents/agent_registry.md); Duplex registration functions remain under `duplexagent::agent_registry`.
+`a2a_server` also enables `duplex_agent`, `controller_agent`, Redis storage and server transports. `RustA2aExecutor` and `RunnerA2aAgentHandler` use the [agent registry](../agents/agent_registry.md) to resolve dedicated Controller instances, dedicated ReAct instances and generic `BaseAgent` factories in that order. Use unique IDs to avoid shadowing a factory.
 
-With `a2a_server`, connect an `A2aAgentHandler` or `RustA2aExecutor` to `serve`. `A2aRequestContext` provides task id, session id, metadata, and HTTP headers. `RedisA2aTaskStore` requires the Redis backend and supports cross-process task recovery. Deployments should coordinate the listener address, TLS termination, and task-store lifecycle.
+With a [DuplexReActAgent factory](../duplexagent/duplexagent.md), `contextId` selects the session. An empty value falls back to `taskId`. If both are empty the agent creates a fresh session. The final artifact replaces earlier deltas and `Task.status.message` contains the full answer. Canceling a task or closing its response stream ends just that input. Use `A2aIngressAdapter` for inbound delegations that require `reply_to`.
+
+Pass `RustA2aExecutor::new(id)` to `serve` or `serve_with_listener`. For in-process calls, use `RunnerA2aAgentHandler` with `A2aAgentHandler::invoke` or `stream`. `A2aRequestContext` provides task ID, session ID, metadata and HTTP headers. `RedisA2aTaskStore` uses a Redis backend for cross-process task recovery.
 
 This workspace uses `a2a-server-lf 0.5.3`. It validates `A2A-Version`, so direct requests to the v1 server must send `A2A-Version: 1.0`. Its `TaskStore` contract also requires an atomic `begin_cancel` implementation. The Redis store performs that transition through `RedisBackend::compare_and_set`, so custom `RedisBackend` implementations must provide atomic compare-and-write behavior.
 

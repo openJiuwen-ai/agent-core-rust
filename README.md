@@ -289,7 +289,7 @@ ReActAgent output >>> The output depends on the model you configure.
 
 ### Models and tools
 
-`foundation::llm` provides model clients and request configuration, supporting OpenAI-compatible endpoints and multiple providers. `foundation::tool` provides tool adapters such as function tools, MCP, and REST/OpenAPI.
+`models` provides model clients and request configuration, supporting OpenAI-compatible endpoints and multiple providers. `tools` provides tool adapters such as function tools, MCP, and REST/OpenAPI.
 
 ### Sessions, context, and persistence
 

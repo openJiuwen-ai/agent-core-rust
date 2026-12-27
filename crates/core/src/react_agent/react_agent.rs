@@ -1,6 +1,5 @@
 use async_trait::async_trait;
 use futures::Stream;
-use std::collections::HashMap;
 use std::pin::Pin;
 use std::sync::Arc;
 
@@ -14,12 +13,13 @@ use crate::models::model_request_config::ModelClientConfig;
 use crate::session::session::{create_agent_session, Session};
 use crate::session::stream::OutputSchema;
 use crate::agent_base::ability::{
-    AbilityManager, BaseAbilityManager, ToolExecutionEntry, ToolRegistrationState,
+    AbilityManager, BaseAbilityManager, ToolExecutionEntry,
 };
 use crate::agent_base::agent_callback_manager::{AgentCallback, AgentCallbackManager};
 use crate::agent_base::agent_card::AgentCard;
 use crate::agent_base::base_agent::BaseAgent;
 use crate::agent_base::prompt_builder::{PromptSection, SystemPromptBuilder};
+use crate::agent_base::rail::resources::RailResourceRegistry;
 use crate::agent_base::rail::{
     step_shortcut,
     AgentCallbackContext, AgentCallbackEvent, AgentCallbackFirer, AgentRail, InvocationContext,
@@ -38,21 +38,6 @@ use crate::tools::tool_info::ToolInfo;
 /// for a whole invoke and `extra` is never cleared per round, so a real call
 /// must remove it (see `railed_model_call`) or later rounds would be misread.
 const SKIPPED_BY_RAIL_KEY: &str = "llm.skipped_by_rail";
-
-#[derive(Default)]
-struct RailResourceLayer {
-    tool_cards: Vec<crate::tools::tool_card::ToolCard>,
-    tool_instances: Vec<Arc<dyn crate::tools::tool_card::Tool>>,
-    prompt_sections: Vec<PromptSection>,
-}
-
-#[derive(Default)]
-struct RailResourceRegistry {
-    order: Vec<usize>,
-    layers: HashMap<usize, RailResourceLayer>,
-    tool_baselines: HashMap<String, ToolRegistrationState>,
-    prompt_baselines: HashMap<String, Option<PromptSection>>,
-}
 
 /// C-03: derive the independent compression/summary client config from the main
 /// client. All connection fields are preserved; only the client-level retry
@@ -2227,181 +2212,8 @@ impl ReActAgent {
         let removed = self.callback_manager.unregister_rail_by_key(key);
         if let Some(mut rail) = removed {
             rail.uninit(self as &dyn crate::agent_base::rail::AgentRef);
-            self.restore_rail_resources(key);
-        }
-    }
-
-    fn register_rail_resources(
-        &mut self,
-        key: usize,
-        tool_cards: Vec<crate::tools::tool_card::ToolCard>,
-        tool_instances: Vec<Arc<dyn crate::tools::tool_card::Tool>>,
-        prompt_sections: Vec<PromptSection>,
-    ) {
-        let mut declared_tools = std::collections::HashSet::new();
-        for card in &tool_cards {
-            declared_tools.insert(card.name().to_owned());
-        }
-        for tool in &tool_instances {
-            declared_tools.insert(tool.card().name().to_owned());
-        }
-        let mut declared_sections = std::collections::HashSet::new();
-        for section in &prompt_sections {
-            if !section.name().trim().is_empty() {
-                declared_sections.insert(section.name().to_owned());
-            }
-        }
-
-        for name in declared_tools {
             self.rail_resources
-                .tool_baselines
-                .entry(name.clone())
-                .or_insert_with(|| self.ability_manager.tool_registration_state(&name));
-        }
-        for name in declared_sections {
-            self.rail_resources
-                .prompt_baselines
-                .entry(name.clone())
-                .or_insert_with(|| self.prompt_builder.get_section(&name).cloned());
-        }
-
-        for card in &tool_cards {
-            self.ability_manager.add(card.clone());
-        }
-        for tool in &tool_instances {
-            self.ability_manager.add_tool(Arc::clone(tool));
-        }
-        for section in &prompt_sections {
-            self.prompt_builder.add_section(section.clone());
-        }
-
-        self.rail_resources
-            .order
-            .retain(|existing| *existing != key);
-        self.rail_resources.layers.insert(
-            key,
-            RailResourceLayer {
-                tool_cards,
-                tool_instances,
-                prompt_sections,
-            },
-        );
-        self.rail_resources.order.push(key);
-    }
-
-    fn restore_rail_resources(&mut self, key: usize) {
-        let Some(layer) = self.rail_resources.layers.remove(&key) else {
-            return;
-        };
-        self.rail_resources
-            .order
-            .retain(|registered| *registered != key);
-
-        let mut tool_names = std::collections::HashSet::new();
-        for card in &layer.tool_cards {
-            tool_names.insert(card.name().to_owned());
-        }
-        for tool in &layer.tool_instances {
-            tool_names.insert(tool.card().name().to_owned());
-        }
-        for name in tool_names {
-            let baseline = self
-                .rail_resources
-                .tool_baselines
-                .get(&name)
-                .cloned()
-                .unwrap_or_default();
-            self.ability_manager
-                .set_tool_registration_state(&name, &baseline);
-
-            for owner in &self.rail_resources.order {
-                let Some(active_layer) = self.rail_resources.layers.get(owner) else {
-                    continue;
-                };
-                for card in active_layer
-                    .tool_cards
-                    .iter()
-                    .filter(|card| card.name() == name)
-                {
-                    self.ability_manager.add(card.clone());
-                }
-                for tool in active_layer
-                    .tool_instances
-                    .iter()
-                    .filter(|tool| tool.card().name() == name)
-                {
-                    self.ability_manager.add_tool(Arc::clone(tool));
-                }
-            }
-
-            let still_declared = self.rail_resources.order.iter().any(|owner| {
-                self.rail_resources
-                    .layers
-                    .get(owner)
-                    .is_some_and(|active_layer| {
-                        active_layer
-                            .tool_cards
-                            .iter()
-                            .any(|card| card.name() == name)
-                            || active_layer
-                                .tool_instances
-                                .iter()
-                                .any(|tool| tool.card().name() == name)
-                    })
-            });
-            if !still_declared {
-                self.rail_resources.tool_baselines.remove(&name);
-            }
-        }
-
-        let mut section_names = std::collections::HashSet::new();
-        for section in &layer.prompt_sections {
-            if !section.name().trim().is_empty() {
-                section_names.insert(section.name().to_owned());
-            }
-        }
-        for name in section_names {
-            let baseline = self
-                .rail_resources
-                .prompt_baselines
-                .get(&name)
-                .cloned()
-                .unwrap_or(None);
-            match baseline {
-                Some(section) => {
-                    self.prompt_builder.add_section(section);
-                }
-                None => {
-                    self.prompt_builder.remove_section(&name);
-                }
-            }
-
-            for owner in &self.rail_resources.order {
-                if let Some(active_layer) = self.rail_resources.layers.get(owner) {
-                    for section in active_layer
-                        .prompt_sections
-                        .iter()
-                        .filter(|section| section.name() == name)
-                    {
-                        self.prompt_builder.add_section(section.clone());
-                    }
-                }
-            }
-
-            let still_declared = self.rail_resources.order.iter().any(|owner| {
-                self.rail_resources
-                    .layers
-                    .get(owner)
-                    .is_some_and(|active_layer| {
-                        active_layer
-                            .prompt_sections
-                            .iter()
-                            .any(|section| section.name() == name)
-                    })
-            });
-            if !still_declared {
-                self.rail_resources.prompt_baselines.remove(&name);
-            }
+                .restore(key, &mut self.ability_manager, &mut self.prompt_builder);
         }
     }
 }
@@ -2640,10 +2452,12 @@ impl BaseAgent for ReActAgent {
         // `init` receives the agent as an opaque `AgentRef` (Java: `init(Object
         // agent)`). ReActAgent implements the empty AgentRef marker trait.
         rail.init(self as &dyn crate::agent_base::rail::AgentRef);
-        let tool_cards = rail.tools();
-        let tool_instances = rail.tool_instances();
-        let prompt_sections = rail.prompt_sections();
-        self.register_rail_resources(key, tool_cards, tool_instances, prompt_sections);
+        self.rail_resources.register(
+            key,
+            rail.as_ref(),
+            &mut self.ability_manager,
+            &mut self.prompt_builder,
+        );
         self.callback_manager.register_rail(rail);
         Ok(())
     }

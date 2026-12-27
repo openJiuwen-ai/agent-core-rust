@@ -7,9 +7,7 @@
 //! Rust has no decorator twin: serialization is carried by the engine-level
 //! `Arc<Mutex<ContextEngine>>` (always locked) plus the clone-out idiom — a
 //! short lock, clone the buffer, release, mutate the clone, short lock write
-//! back; no lock is held across an await. The UA barge path uses
-//! `duplexagent/ua/session_shared_context_buffer.rs` for cross-clone
-//! visibility instead of `unwrapFully`.
+//! back; no lock is held across an await.
 //!
 //! This file is the name-mirror: it documents the contract and re-exports the
 //! engine types so callers porting the decorator find the rust-native path.
