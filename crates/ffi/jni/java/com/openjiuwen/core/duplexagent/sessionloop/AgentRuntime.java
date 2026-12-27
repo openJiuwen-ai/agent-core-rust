@@ -24,7 +24,10 @@ final class AgentRuntime {
             trace.accept(JniSession.read(data, "event", Effect.Trace.class));
         } else {
             var mailbox = mailboxes.computeIfAbsent(generation, key -> new SessionMailbox());
-            if (mailbox.transition(status)) mailboxes.remove(generation, mailbox);
+            mailbox.transition(status);
+            if (mailbox.status() == SessionMailbox.Status.CLOSED) {
+                mailboxes.remove(generation, mailbox);
+            }
         }
     }
 }
