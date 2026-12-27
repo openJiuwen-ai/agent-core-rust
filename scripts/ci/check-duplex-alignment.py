@@ -16,7 +16,7 @@ SOURCES = ROOT / "crates/core/src"
 DUPLEX_AGENT = SOURCES / "duplex_agent"
 JAVA_ROOT = "openjiuwen_extension"
 PACKAGE = "/src/main/java/com/openjiuwen/core/"
-COUNTS = {"duplex": 30, "foundation": 35, "protocol": 67}
+COUNTS = {"duplex": 32, "foundation": 35, "protocol": 67}
 # Java 的 foundation 子工程跨越多个 Rust 模块。按包校验归属，避免把同目录的
 # 其他 Rust 源文件也算进这份清单。
 FOUNDATION_PACKAGES = {

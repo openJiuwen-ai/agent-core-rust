@@ -18,7 +18,7 @@
 
 以上名称对应原生 Rust。Java/JNI 的类名和生命周期约定见 [Java/JNI API](<OpenJiuwen Rust API (JNI) 文档.md>)，不能直接按 Rust 类型改名。
 
-Rust 端侧适配和语音运行时分别位于 `crates/core/src/duplex_agent/duplex/runtime/` 和 `crates/core/src/duplex_agent/duplex/voice/`，公开入口是 `openjiuwen_core::duplexagent`。[Java 与 Rust 映射清单](../../../architecture/duplex-java-rust.csv)列出了 132 对源文件，包括分布在各 Rust 模块中的 Java `foundation` 对应实现。会话、协议和语音接口见 [双工接入说明](core/duplexagent/duplexagent.md)。
+Rust 端侧适配和语音运行时分别位于 `crates/core/src/duplex_agent/duplex/runtime/` 和 `crates/core/src/duplex_agent/duplex/voice/`，公开入口是 `openjiuwen_core::duplexagent`。[Java 与 Rust 映射清单](../../../architecture/duplex-java-rust.csv)列出了 134 对源文件，包括分布在各 Rust 模块中的 Java `foundation` 对应实现。会话、协议和语音接口见 [双工接入说明](core/duplexagent/duplexagent.md)。
 
 依赖配置、Rustdoc 校验命令和 feature 条件见 [core 总览](core.README.md#使用前提)。
 
