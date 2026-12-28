@@ -121,7 +121,7 @@ async fn unary_response_without_choices_should_error() {
 }
 
 #[tokio::test]
-async fn utf8_character_split_across_chunks_is_lossy_decoded() {
+async fn utf8_character_split_across_chunks_should_not_corrupt() {
     let expected_content = "你好";
     // Valid OpenAI SSE frame whose payload contains Chinese; split inside 你.
     let body = format!(
@@ -141,18 +141,11 @@ async fn utf8_character_split_across_chunks_is_lossy_decoded() {
             text.push_str(&content);
         }
     }
-    // Current Rust behavior: each transport byte chunk is decoded independently
-    // with `from_utf8_lossy`, so a UTF-8 char split across chunks becomes
-    // replacement characters plus the remaining suffix.
-    assert!(
-        text.ends_with('好'),
-        "expected lossy-decoded text ending with 好, got {text:?}"
-    );
-    assert_ne!(text, expected_content, "split char should be corrupted: {text:?}");
+    assert_eq!(text, expected_content, "chunks corrupted: {text}");
 }
 
 #[tokio::test]
-async fn malformed_sse_frame_is_silently_ignored() {
+async fn malformed_sse_frame_should_error_on_iteration() {
     let port = start_server(
         http_response(200, "text/event-stream", "data: not-json\n\n"),
         None,
@@ -160,15 +153,12 @@ async fn malformed_sse_frame_is_silently_ignored() {
     );
     let client = new_client(port);
     let mut stream = client.stream("demo", &[user_message("hi")], None);
-    let mut ok_chunks = 0usize;
-    let mut errors = 0usize;
+    let mut saw_error = false;
     while let Some(item) = stream.next().await {
-        match item {
-            Ok(_) => ok_chunks += 1,
-            Err(_) => errors += 1,
+        if item.is_err() {
+            saw_error = true;
+            break;
         }
     }
-    // Current Rust behavior: malformed `data:` lines are skipped without error.
-    assert_eq!(errors, 0);
-    assert_eq!(ok_chunks, 0);
+    assert!(saw_error, "malformed SSE frame should yield an error");
 }

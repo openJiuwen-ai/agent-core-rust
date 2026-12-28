@@ -334,19 +334,23 @@ async fn context_messages_should_be_isolated_per_session_and_support_cleanup() {
 }
 
 #[test]
-fn summary_offloader_currently_accepts_keep_greater_or_equal_threshold() {
+fn summary_offloader_should_reject_keep_greater_or_equal_threshold() {
     let _engine = ContextEngine::new(ContextEngineConfig::default());
     let equal_spec = ProcessorSpec::new(
         "MessageSummaryOffloader",
         json!({"messages_to_keep": 20, "messages_threshold": 20}),
     );
-    // Current Rust behavior: validation does not reject keep == threshold.
-    assert!(create_processor(&equal_spec).is_ok());
+    assert!(
+        create_processor(&equal_spec).is_err(),
+        "messagesToKeep == messagesThreshold should be rejected"
+    );
 
     let greater_spec = ProcessorSpec::new(
         "MessageSummaryOffloader",
         json!({"messages_to_keep": 30, "messages_threshold": 20}),
     );
-    // Current Rust behavior: validation does not reject keep > threshold.
-    assert!(create_processor(&greater_spec).is_ok());
+    assert!(
+        create_processor(&greater_spec).is_err(),
+        "messagesToKeep > messagesThreshold should be rejected"
+    );
 }

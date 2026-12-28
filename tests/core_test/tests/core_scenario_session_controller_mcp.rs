@@ -174,7 +174,7 @@ async fn ability_manager_should_register_abilities_and_return_entry_for_missing_
 }
 
 #[tokio::test]
-async fn ability_manager_returns_tool_not_found_for_mcp_server_name_and_prefers_tool_routing() {
+async fn ability_manager_should_reject_direct_mcp_server_call_and_prefer_tool_routing() {
     let mut manager = BaseAbilityManager::new();
     manager.add_mcp_server(json!({
         "serverId": "fs23-mcp-route-id",
@@ -198,10 +198,8 @@ async fn ability_manager_returns_tool_not_found_for_mcp_server_name_and_prefers_
         .as_ref()
         .expect("missing MCP server call should return a tool message");
     let content = msg.content.as_str().unwrap_or_default();
-    // Current Rust behavior: MCP server names are not special-cased and fall
-    // through to normal tool resolution.
     assert!(
-        content.contains("Tool 'fs23_mcp_server' not found"),
+        content.contains("MCP server name is not directly executable"),
         "content={content}"
     );
 

@@ -137,7 +137,7 @@ fn tool_call(
 }
 
 #[test]
-fn multiple_interleaved_chunks_merge_no_index_fallback_into_slot_zero() {
+fn multiple_interleaved_chunks_should_merge_into_complete_tool_calls_and_metadata() {
     let mut first = AssistantMessageChunk {
         content: Some(String::new()),
         tool_calls: Some(vec![
@@ -179,11 +179,10 @@ fn multiple_interleaved_chunks_merge_no_index_fallback_into_slot_zero() {
     let call_b = &calls[1];
     assert_eq!(call_a.id.as_deref(), Some("call_a"));
     assert_eq!(call_a.name, "lookup_status");
-    // Current Rust behavior: a fragment without index merges into slot 0.
-    assert_eq!(call_a.arguments, "{\"value\":\"alpha\"}ta\"}");
+    assert_eq!(call_a.arguments, "{\"value\":\"alpha\"}");
     assert_eq!(call_b.id.as_deref(), Some("call_b"));
     assert_eq!(call_b.name, "lookup_detail");
-    assert_eq!(call_b.arguments, "{\"value\":\"be");
+    assert_eq!(call_b.arguments, "{\"value\":\"beta\"}");
 }
 
 #[tokio::test]

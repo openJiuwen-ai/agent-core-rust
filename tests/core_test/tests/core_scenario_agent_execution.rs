@@ -425,7 +425,7 @@ async fn react_agent_should_execute_tool_then_final_when_max_iterations_is_two()
 }
 
 #[tokio::test]
-async fn react_agent_fragmented_tool_call_name_is_overwritten_by_last_fragment() {
+async fn react_agent_should_merge_fragmented_tool_call_name_and_execute_merged_call() {
     let model = scripted_model(
         Arc::new(|_messages| Ok(AssistantMessage::new("unused"))),
         Arc::new(|messages| {
@@ -481,13 +481,10 @@ async fn react_agent_fragmented_tool_call_name_is_overwritten_by_last_fragment()
         .collect()
         .await;
 
-    // Current Rust chunk merge replaces the fragmented tool name with the
-    // last fragment ("status"), so the registered `lookup_status` tool is not
-    // invoked and the model receives a not-found tool message.
-    assert!(executed.lock().unwrap().is_empty());
+    assert_eq!(*executed.lock().unwrap(), vec!["stream tool round"]);
     let output = final_output(&chunks);
     assert!(
-        output.contains("FINAL:") && output.contains("not found"),
+        output.contains("FINAL:tool:stream tool round:fs04-fragmented-tool-session"),
         "unexpected output: {output} chunks={chunks:?}"
     );
 }

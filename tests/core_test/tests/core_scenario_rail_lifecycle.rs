@@ -377,7 +377,7 @@ async fn model_exception_rail_retry_should_retry_model_call_and_succeed() {
 }
 
 #[tokio::test]
-async fn tool_exception_rail_retry_is_not_consumed_by_react() {
+async fn tool_exception_rail_retry_should_retry_tool_call_and_succeed() {
     let tool_attempts = Arc::new(AtomicUsize::new(0));
     let tool_inputs = Arc::new(Mutex::new(Vec::new()));
     let tool = Arc::new(RetryTool {
@@ -422,16 +422,13 @@ async fn tool_exception_rail_retry_is_not_consumed_by_react() {
         .await
         .unwrap();
 
-    // Current Rust behavior: on_tool_exception fires and requests retry, but
-    // ReAct does not consume it to retry the tool call; the error is fed back
-    // to the model instead.
-    assert_eq!(tool_attempts.load(Ordering::SeqCst), 1);
+    assert_eq!(tool_attempts.load(Ordering::SeqCst), 2);
     assert_eq!(hooks.load(Ordering::SeqCst), 1);
-    assert_eq!(*tool_inputs.lock().unwrap(), vec!["retry-value"]);
+    assert_eq!(*tool_inputs.lock().unwrap(), vec!["retry-value", "retry-value"]);
     assert_eq!(model_calls.load(Ordering::SeqCst), 2);
     let output = result["output"].as_str().unwrap_or_default();
     assert!(
-        output.contains("FINAL:") && output.contains("tool fail first attempt"),
+        output.contains("FINAL:") && output.contains("tool-ok:retry-value"),
         "unexpected output: {output}"
     );
 }
