@@ -38,7 +38,7 @@ Core capabilities:
 │       ├── jni-memory/        # Memory-only Java/JNI package
 │       ├── napi/              # HarmonyOS NAPI (Cargo package openjiuwen-napi)
 ├── plugins/                   # External dynamic plugin crates
-├── tests/e2e/                 # Migration and end-to-end tests
+├── tests/core_test/           # Core contract/component tests
 ├── docs/                      # Design, data structure, and integration documentation
 └── build.sh                   # Build script for the JNI library and Java wrapper package
 ```

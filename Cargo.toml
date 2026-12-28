@@ -8,7 +8,7 @@ members = [
     "crates/ffi/jni-memory",
     "crates/ffi/napi",
     "crates/ffi/py",
-    "tests/e2e",
+    "tests/core_test",
     "plugins/context/other",
     "plugins/memory/jiuwen",
 ]
