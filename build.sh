@@ -5,7 +5,7 @@
 #   1. openjiuwen-jni         — `cargo build -p openjiuwen-jni` (debug) produces
 #      the native .so jiuwen_sa_java loads via -Djava.library.path; then
 #   2. `mvn -DskipTests install` publishes the Java wrapper jar
-#      (com.openjiuwen:agent-core-rust:0.1.12) to ~/.m2 — the fat-jar build in
+#      (com.openjiuwen:agent-core-rust:<version>) to ~/.m2 — the fat-jar build in
 #      hupii_agent/build.sh pulls wrapper classes from here.
 #
 # This script does NOT build any consumer (jiuwen_sa / jiuwen_sa_java fat jar).
@@ -93,8 +93,8 @@ echo "[$TIMESTAMP] Native target dir for Maven packaging: $NATIVE_TARGET_DIR" | 
 # ── 2. agent-core-rust wrapper jar ───────────────────────────────────────────
 # The .so above is the native lib; this step builds/publishes the Java wrapper
 # classes (JniReActAgent, JniMcpClient, OfficialMcpClientFactory, ...) bundled
-# in agent-core-rust-0.1.12.jar. hupii_agent/build.sh's fat-jar step depends on
-# com.openjiuwen:agent-core-rust:0.1.12 and pulls wrapper classes from ~/.m2.
+# in agent-core-rust-<version>.jar. Consumers must use the version declared
+# in crates/ffi/jni/pom.xml to pick up these wrapper classes from ~/.m2.
 #
 # Without --install: mvn package (compile + jar into this crate's target/) only
 #   — verifies the Java compiles, writes nothing to ~/.m2. Consumers keep the
@@ -131,7 +131,13 @@ fi
 
 # Verify the jar landed in ~/.m2 (only meaningful after --install).
 if [ "$DO_INSTALL" = 1 ]; then
-    INSTALLED_JAR="$HOME/.m2/repository/com/openjiuwen/agent-core-rust/0.1.12/agent-core-rust-0.1.12.jar"
+    # 与桌面 JAR 和 Android AAR 打包脚本一样，从 JNI POM 读取项目版本。
+    JNI_VERSION=$(sed -n 's:.*<version>\([^<]*\)</version>.*:\1:p' "$JNI_DIR/pom.xml" | head -1)
+    if [ -z "$JNI_VERSION" ]; then
+        echo "ERROR: cannot read project version from $JNI_DIR/pom.xml" >&2
+        exit 1
+    fi
+    INSTALLED_JAR="$HOME/.m2/repository/com/openjiuwen/agent-core-rust/$JNI_VERSION/agent-core-rust-$JNI_VERSION.jar"
     if [ -f "$INSTALLED_JAR" ]; then
         echo "[$TIMESTAMP] Installed jar: $INSTALLED_JAR" | tee -a "$LOG_FILE"
     else

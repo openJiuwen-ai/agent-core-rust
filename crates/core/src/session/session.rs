@@ -18,6 +18,64 @@ use crate::session::stream::{
 use crate::session::stream_emitter::{StreamWriterManager, END_FRAME};
 use crate::store::checkpoint::{CheckpointSession, Checkpointer, SharedCheckpointer};
 
+/// 固定宿主选定的存储及独立的消息键。持有它无需保留会话的输出管道和回调。
+#[cfg(feature = "duplex_core")]
+pub(crate) struct MessageCheckpoint {
+    store: SharedCheckpointer,
+    key: String,
+}
+
+#[cfg(feature = "duplex_core")]
+impl MessageCheckpoint {
+    /// 为宿主会话绑定独立消息空间。显式禁用检查点的会话不会回退到全局存储。
+    pub(crate) fn bind(session: &Session, key: String) -> Option<Self> {
+        Some(Self {
+            store: session.checkpointer()?,
+            key,
+        })
+    }
+
+    /// 同一个键在不同的宿主存储之间相互独立。
+    pub(crate) fn same_target(&self, other: &Self) -> bool {
+        self.key == other.key && Arc::ptr_eq(&self.store, &other.store)
+    }
+
+    /// 空记录代表首次打开，损坏或不支持的版本必须报错，避免覆盖原记录。
+    pub(crate) async fn load(
+        &self,
+    ) -> Result<Option<Vec<crate::models::message::BaseMessage>>, BaseError> {
+        use crate::store::checkpoint::SessionSnapshot;
+        let Some(snapshot) = self.store.recover(&self.key).await? else {
+            return Ok(None);
+        };
+        if snapshot.version != SessionSnapshot::VERSION {
+            return Err(crate::common::exception::build_error(
+                crate::common::exception::StatusCode::SessionError,
+                "unsupported session snapshot version",
+            ));
+        }
+        Ok(Some(snapshot.messages))
+    }
+
+    /// 一次替换完整的消息快照，避免多次写入留下不完整的历史。
+    pub(crate) async fn save(
+        &self,
+        messages: Vec<crate::models::message::BaseMessage>,
+    ) -> Result<(), BaseError> {
+        use crate::store::checkpoint::SessionSnapshot;
+        let snapshot = SessionSnapshot {
+            version: SessionSnapshot::VERSION,
+            messages,
+        };
+        self.store.save(&self.key, &snapshot).await
+    }
+
+    /// 仅清除绑定的消息键，不影响宿主会话的其他检查点。
+    pub(crate) async fn clear(&self) -> Result<(), BaseError> {
+        self.store.clear(&self.key).await
+    }
+}
+
 /// Session — represents a single agent conversation session.
 ///
 /// Manages:
@@ -367,7 +425,9 @@ impl Session {
 /// `&dyn ToolSessionChannel`; everything else never sees the session.
 #[async_trait::async_trait]
 impl crate::tools::ToolSessionChannel for Session {
-    fn channel_agent_id(&self) -> Option<&str> { self.agent_id() }
+    fn channel_agent_id(&self) -> Option<&str> {
+        self.agent_id()
+    }
     fn channel_session_id(&self) -> &str {
         self.get_session_id()
     }

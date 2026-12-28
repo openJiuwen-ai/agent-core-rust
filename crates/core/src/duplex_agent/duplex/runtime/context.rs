@@ -15,14 +15,21 @@ pub(super) fn is_candidate(scope: &Scope) -> bool {
 pub(super) struct History {
     candidate: bool,
     id: String,
+    writer: Option<Arc<checkpoint::Writer>>,
     ports: Arc<Ports>,
 }
 
 impl History {
     pub(super) fn new(scope: &Scope, ports: Arc<Ports>) -> Self {
+        let candidate = is_candidate(scope);
         Self {
-            candidate: is_candidate(scope),
+            candidate,
             id: scope.session_id.clone(),
+            writer: if candidate || !ports.config.session_checkpoint {
+                None
+            } else {
+                ports.checkpoints.get(&scope.session_id)
+            },
             ports,
         }
     }
@@ -30,13 +37,18 @@ impl History {
 
 #[async_trait]
 impl Context for History {
-    async fn load(&self, _minimum: u64) -> PortResult<Snapshot> {
+    async fn load(&self, minimum: u64) -> PortResult<Snapshot> {
         let mut snapshot = Snapshot::default();
         if self.candidate {
             snapshot.history = lock(&self.ports.voice_history)
                 .get(&self.id)
                 .cloned()
                 .unwrap_or_default();
+        } else if let Some(writer) = &self.writer {
+            snapshot = writer.load(minimum).await?;
+            lock(&self.ports.voice_history).insert(self.id.clone(), snapshot.history.clone());
+        } else if self.ports.config.session_checkpoint {
+            return Err(PortError::invalid("missing duplex checkpoint binding"));
         }
         Ok(snapshot)
     }
@@ -45,16 +57,19 @@ impl Context for History {
         if self.candidate {
             return Ok(write.segment.clone());
         }
-        let turn = self.ports.turn(origin)?;
         // 端侧文字和音频共用会话。候选音频也必须看到文字轮次已提交的历史。
-        let history = origin
-            .history
-            .iter()
-            .chain(&write.segment)
-            .cloned()
-            .collect::<Vec<_>>();
-        lock(&self.ports.voice_history).insert(self.id.clone(), history.into());
+        let history = match &self.writer {
+            Some(writer) => writer.publish(write)?,
+            None => origin
+                .history
+                .iter()
+                .chain(&write.segment)
+                .cloned()
+                .collect(),
+        };
+        lock(&self.ports.voice_history).insert(self.id.clone(), history);
         if let Some(plan) = write.segment.last().filter(|row| !row.calls.is_empty()) {
+            let turn = self.ports.turn(origin)?;
             if turn.voice.is_some() {
                 turn.voice_plan
                     .get_or_init(|| plan.calls.iter().map(host_call).collect());
@@ -64,6 +79,20 @@ impl Context for History {
                 .insert(write.commit_id.clone(), Arc::downgrade(&turn));
         }
         Ok(write.segment.clone())
+    }
+
+    async fn persist(&self, write: &Write) -> PortResult<Receipts> {
+        match &self.writer {
+            Some(writer) => writer.persist(write).await,
+            None => MemoryContext.persist(write).await,
+        }
+    }
+
+    async fn lookup(&self, commit: &str) -> PortResult<Receipts> {
+        match &self.writer {
+            Some(writer) => writer.lookup(commit).await,
+            None => MemoryContext.lookup(commit).await,
+        }
     }
 }
 
@@ -109,15 +138,8 @@ impl Matcher for Ports {
     }
 }
 
-pub(super) fn base(row: &Message, history: &[Message]) -> BaseMessage {
-    let name = row.call_id.as_ref().and_then(|id| {
-        history
-            .iter()
-            .rev()
-            .flat_map(|m| &m.calls)
-            .find(|c| &c.call_id == id)
-            .map(|c| c.name.clone())
-    });
+/// 原始工具回执保留 JSON 字符串的引号，只有投影到模型时才对其解码。
+pub(super) fn raw_message(row: &Message) -> BaseMessage {
     BaseMessage {
         role: match row.role.as_str() {
             "U" => "user",
@@ -125,20 +147,31 @@ pub(super) fn base(row: &Message, history: &[Message]) -> BaseMessage {
             _ => "assistant",
         }
         .into(),
-        content: if row.role == "T" {
-            Value::String(
-                serde_json::from_str::<String>(&row.content)
-                    .unwrap_or_else(|_| row.content.clone()),
-            )
-        } else {
-            Value::String(row.content.clone())
-        },
-        name,
+        content: Value::String(row.content.clone()),
+        name: None,
         tool_call_id: row.call_id.clone(),
         tool_calls: (!row.calls.is_empty()).then(|| row.calls.iter().map(host_call).collect()),
         reasoning_content: None,
         metadata: None,
     }
+}
+
+pub(super) fn base(row: &Message, history: &[Message]) -> BaseMessage {
+    let mut message = raw_message(row);
+    message.name = row.call_id.as_ref().and_then(|id| {
+        history
+            .iter()
+            .rev()
+            .flat_map(|m| &m.calls)
+            .find(|c| &c.call_id == id)
+            .map(|c| c.name.clone())
+    });
+    if row.role == "T" {
+        if let Ok(text) = serde_json::from_str::<String>(&row.content) {
+            message.content = Value::String(text);
+        }
+    }
+    message
 }
 
 pub(super) fn messages(input: &RoundInput, system: &str, voice: bool) -> Vec<BaseMessage> {

@@ -83,4 +83,12 @@ cargo test --locked -p openjiuwen-core --lib mcp_transport_failures
 
 通过 `Runner.resourceMgr().addTool(tool, agentId)` 注册本地实现并用 `agent.getAbilityManager().add(tool.getCard())` 声明能力。`Runner.runAgent` 传入含 `query` 的 Map 和会话 ID。使用 `DuplexAgentTurnRuntime.attach(agent)` 时，先安装 `setListener`，再用 `startTurn(sessionId, messageJson, turnId)` 提交请求。`messageJson` 含 `query`，可选 `merge_window_ms` 和 `merge_extend_ms`。轮次 ID 为空时由内核生成。
 
-返回句柄表示已受理。监听器接收异步 JSON，按 `sessionId` 和 `turnId` 分发。文本 API 共用一个进程级监听器，重复安装会替换前一个。使用 `cancelTurn(handle.turnId())` 取消活动轮次。`close()` 解除该运行时的监听，不会关闭智能体。停止音频输入并关闭 [DuplexVoiceRuntime](../cokpit_device/cokpit_device_api.md) 后再释放共用会话。`agent.releaseSession(id)` 清空该 ID 的原生历史和 Runner 检查点，`agent.close()` 释放实例。参见 [本地 Java 示例](<../../OpenJiuwen Rust API (JNI) 文档.md#47-duplex-agent-使用说明>)。
+返回句柄表示已受理。监听器接收异步 JSON，按 `sessionId` 和 `turnId` 分发。文本 API 共用一个进程级监听器，重复安装会替换前一个。使用 `cancelTurn(handle.turnId())` 取消活动轮次。`close()` 解除该运行时的监听，不会关闭智能体。停止音频输入并关闭 [DuplexVoiceRuntime](../cokpit_device/cokpit_device_api.md) 后再释放共用会话。参见 [本地 Java 示例](<../../OpenJiuwen Rust API (JNI) 文档.md#47-duplex-agent-使用说明>)。
+
+### 跨实例恢复历史
+
+在 `ReactRuntimeConfig.builder()` 上调用 `enableSessionCheckpoint(true)`，通过 `isSessionCheckpointEnabled()` 查询。默认关闭，关闭时历史随实例释放，`agent.releaseSession(id)` 仍会调用 `Runner.release(id)`。此开关不改变 AgentCommonSDK 提供的上下文端口。
+
+1. 默认使用进程内存。要跨进程恢复，在 `Runner.start()` 前通过 `RunnerConfig.builder().checkpointerConfig(...)` 指定 `type=persistence`，并在 `conf` 中设置 `db_type=sqlite` 和同一个绝对路径 `db_path`。
+2. 等待轮次终态，先关闭绑定的运行时，再调用 `agent.close()`。新实例启用相同配置并复用卡片 ID 和会话 ID，即可恢复已提交的问答、打断标记和工具结果。语音拒识不会进入历史，在途工具不会重跑。每个用户和独立对话使用不同的会话 ID。
+3. 启用后，`agent.releaseSession(id)` 仅删除对应双工检查点，普通 ReAct 的同名历史保持不变。`Runner.release(id)` 无法代替这一步。其他实例持有写入权或删除失败时，调用抛出 `IllegalStateException`。跨进程切换前先停止原写入者。

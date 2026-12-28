@@ -11,11 +11,8 @@
 //! the String back, which Rust deserializes into `SessionSnapshot`. Two
 //! layers of wrapping, but reuses the existing Java KV store verbatim.
 //!
-//! Threading: same pattern as `JniCallbackTool` — `block_in_place` +
-//! `attach_current_thread_permanently`, because the tokio worker calling
-//! `save/recover` is not a JNI thread.
-
-use std::sync::Arc;
+//! 与 `JniCallbackTool` 一致，将 Tokio 工作线程作为守护线程挂接到 JVM，
+//! 避免常驻线程在检查点回调结束后阻止 JVM 退出。
 
 use async_trait::async_trait;
 use jni::objects::{JString, JValue};
@@ -31,14 +28,13 @@ use openjiuwen_core::store::checkpoint::{Checkpointer, SessionSnapshot};
 /// default so every `Session::new` picks it up.
 pub struct JniKvStoreCheckpointer {
     /// Global reference to the Java `BaseKVStore` instance.
-    kvstore_ref: Arc<jni::objects::GlobalRef>,
+    kvstore_ref: jni::objects::GlobalRef,
 }
 
 impl JniKvStoreCheckpointer {
+    /// 持有宿主存储的全局引用，直到检查点后端释放。
     pub fn new(kvstore_ref: jni::objects::GlobalRef) -> Self {
-        Self {
-            kvstore_ref: Arc::new(kvstore_ref),
-        }
+        Self { kvstore_ref }
     }
 }
 
@@ -46,10 +42,7 @@ impl JniKvStoreCheckpointer {
 ///
 /// Shared by save/recover/clear. Returns a BaseError on attach failure so the
 /// ReAct loop's save warning fires (a failed save must not crash the loop).
-fn with_jni_env<R>(
-    kvstore_ref: &jni::objects::GlobalRef,
-    f: impl FnOnce(&mut JNIEnv, &jni::objects::GlobalRef) -> Result<R, BaseError>,
-) -> Result<R, BaseError> {
+fn with_jni_env<R>(f: impl FnOnce(&mut JNIEnv) -> Result<R, BaseError>) -> Result<R, BaseError> {
     tokio::task::block_in_place(|| {
         let vm_ptr = crate::JVM_RAW.load(std::sync::atomic::Ordering::SeqCst);
         if vm_ptr.is_null() {
@@ -62,9 +55,15 @@ fn with_jni_env<R>(
             build_error(StatusCode::SessionError, format!("reconstruct JavaVM: {e}"))
         })?;
         let mut env = vm
-            .attach_current_thread_permanently()
+            .attach_current_thread_as_daemon()
             .map_err(|e| build_error(StatusCode::SessionError, format!("attach JVM: {e}")))?;
-        f(&mut env, kvstore_ref)
+        // 检查点可能在同一个常驻线程上连续读写。及时回收局部引用，并将宿主异常
+        // 转成检查点错误，避免带着待处理异常继续发起下一次 JNI 调用。
+        let result = crate::helpers::run_in_local_frame(&mut env, StatusCode::SessionError, f);
+        if result.is_err() {
+            let _ = env.exception_clear();
+        }
+        result
     })
 }
 
@@ -78,8 +77,7 @@ impl Checkpointer for JniKvStoreCheckpointer {
             build_error(StatusCode::SessionError, format!("snapshot serialize: {e}"))
         })?;
 
-        let kv_ref = self.kvstore_ref.clone();
-        with_jni_env(kv_ref.as_ref(), |env, kv| {
+        with_jni_env(|env| {
             let j_key = env.new_string(&key).map_err(|e| {
                 build_error(StatusCode::SessionError, format!("new_string key: {e}"))
             })?;
@@ -89,7 +87,7 @@ impl Checkpointer for JniKvStoreCheckpointer {
             // BaseKVStore.set(String key, Object value) — pass the JSON string
             // as the Object arg (String is an Object).
             env.call_method(
-                kv,
+                self.kvstore_ref.as_obj(),
                 "set",
                 "(Ljava/lang/String;Ljava/lang/Object;)V",
                 &[JValue::Object(&j_key.into()), JValue::Object(&j_val.into())],
@@ -106,16 +104,14 @@ impl Checkpointer for JniKvStoreCheckpointer {
 
     async fn recover(&self, session_id: &str) -> Result<Option<SessionSnapshot>, BaseError> {
         let key = session_id.to_string();
-        let kv_ref = self.kvstore_ref.clone();
-
-        let value_json_opt: Option<String> = with_jni_env(kv_ref.as_ref(), |env, kv| {
+        let value_json_opt: Option<String> = with_jni_env(|env| {
             let j_key = env.new_string(&key).map_err(|e| {
                 build_error(StatusCode::SessionError, format!("new_string key: {e}"))
             })?;
             // BaseKVStore.get(String key) → Object (the stored String, or null)
             let result = env
                 .call_method(
-                    kv,
+                    self.kvstore_ref.as_obj(),
                     "get",
                     "(Ljava/lang/String;)Ljava/lang/Object;",
                     &[JValue::Object(&j_key.into())],
@@ -166,14 +162,13 @@ impl Checkpointer for JniKvStoreCheckpointer {
 
     async fn clear(&self, session_id: &str) -> Result<(), BaseError> {
         let key = session_id.to_string();
-        let kv_ref = self.kvstore_ref.clone();
-        with_jni_env(kv_ref.as_ref(), |env, kv| {
+        with_jni_env(|env| {
             let j_key = env.new_string(&key).map_err(|e| {
                 build_error(StatusCode::SessionError, format!("new_string key: {e}"))
             })?;
             // BaseKVStore.delete(String key)
             env.call_method(
-                kv,
+                self.kvstore_ref.as_obj(),
                 "delete",
                 "(Ljava/lang/String;)V",
                 &[JValue::Object(&j_key.into())],
