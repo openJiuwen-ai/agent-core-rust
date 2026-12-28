@@ -29,6 +29,7 @@ public final class DuplexReActAgent extends BaseAgent implements AutoCloseable {
     private final DuplexControllerConfig config = new DuplexControllerConfig();
     private final JniDuplexReActAgent agent;
     private final AbilityManager abilities;
+    private final boolean sessionCheckpoint;
 
     public DuplexReActAgent(AgentCard card, ReactRuntimeConfig runtime) {
         super(Objects.requireNonNull(card, "card"));
@@ -37,9 +38,11 @@ public final class DuplexReActAgent extends BaseAgent implements AutoCloseable {
                 || (runtime.getAgentId() != null && !runtime.getAgentId().equals(card.getId()))) {
             throw new IllegalArgumentException("A matching, non-blank agent ID is required");
         }
+        sessionCheckpoint = runtime.isSessionCheckpointEnabled();
         Map<String, Object> options = Map.of(
                 "react_config", BridgeMappers.SNAKE.convertValue(runtime.getReactConfig(), Map.class),
                 "system_prompt", runtime.getSystemPrompt(),
+                "enable_session_checkpoint", sessionCheckpoint,
                 "llm_streaming", runtime.isLlmStreaming());
         agent = new JniDuplexReActAgent(card.getId(), card.getName(),
                 Objects.requireNonNullElse(card.getDescription(), ""), encode(options));
@@ -58,13 +61,15 @@ public final class DuplexReActAgent extends BaseAgent implements AutoCloseable {
         return controller;
     }
 
-    /** 释放本实例的会话与 Runner 检查点。重复释放安全，复用 ID 将创建新会话。 */
+    /** 启用检查点时仅清除本智能体的双工历史。默认模式沿用 Runner 的会话释放行为。 */
     public void releaseSession(String sessionId) {
         if (sessionId == null || sessionId.isBlank()) {
             throw new IllegalArgumentException("sessionId is required");
         }
         agent.releaseSession(sessionId);
-        Runner.release(sessionId);
+        if (!sessionCheckpoint) {
+            Runner.release(sessionId);
+        }
     }
 
     @Override
@@ -139,6 +144,7 @@ public final class DuplexReActAgent extends BaseAgent implements AutoCloseable {
         }
     }
 
+    /** 关闭实例。已启用的双工检查点保留到显式释放会话为止。 */
     @Override
     public void close() {
         agent.close();

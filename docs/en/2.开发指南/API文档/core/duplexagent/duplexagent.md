@@ -23,6 +23,15 @@ Call `DuplexReActAgent::new(card, config).await` from Tokio. It returns an `Arc<
 - `stream_via_controller(inputs, &session, modes)` returns a `DuplexStream`. Read `next_frame().await` until it returns `None`. Handle `StreamFrame::Raw` text deltas and a terminal `StreamFrame::Chunk`. Text deltas require absent or empty modes or a list containing `Output`. Dropping the stream early cancels the input.
 - Share the returned `Arc` between callers. `release_session(id).await` clears active input and history for the ID. Reusing it creates a new session. Call `stop().await` at shutdown. Use `session::Bindings` to supply custom model, tool and output implementations.
 
+### Restoring history across instances
+
+Call `ReactRuntimeConfig::with_session_checkpoint(true)` to enable local duplex checkpoints. The default is off. The first turn binds `Session::checkpointer()`. The in-memory default supports new instances in the same process. To restore history after a restart, enable `store-sqlite` and configure the same SQLite file at startup. Custom backends must preserve message metadata. A session with its checkpointer explicitly disabled cannot use this option.
+
+- History is scoped by tenant, agent, device and session. Local tenant and device IDs are both `local`. Use distinct session IDs for different users. Ordinary ReAct history has its own key.
+- Wait for the terminal result, call `stop().await`, then reopen with the same card ID, session ID and storage. Only one instance can write to a scope on the same store handle in a process. Stop the old writer before switching processes.
+- Recovery includes committed text, voice, interruption markers and matched tool results. Rejected audio stays out of history. In-flight inference and tools are never restarted. A corrupt record fails session startup. A missing record starts a fresh conversation.
+- To erase history, check the result of `try_release_session(id).await`. It reports blank IDs, ownership conflicts and deletion failures. The existing `release_session` logs errors. Clear a custom store before stopping the instance bound to it.
+
 ## Calling through BaseAgent, Runner and A2A Server
 
 `DuplexReActAgent` implements [`BaseAgent`](../agents/agent.md). `agent_factory()` returns an `agents::AgentFactory`. Each call to the factory yields a fresh `Box<dyn BaseAgent>` backed by the same `SessionEngine`. You can submit another input before the previous turn ends. The engine applies its existing preemption policy.

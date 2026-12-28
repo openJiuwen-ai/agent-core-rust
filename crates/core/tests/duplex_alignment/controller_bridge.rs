@@ -3,6 +3,7 @@ use openjiuwen_core::{
     agents::{AgentCard, ReActConfig},
     controller::ControllerOutputConverter,
     duplexagent::{react::ReactRuntimeConfig, DuplexReActAgent, StreamFrame},
+    models::model_http::{PROVIDER_DEFAULT, PROVIDER_PROPERTY},
     session::{create_agent_session, StreamMode},
 };
 use serde_json::{json, Value};
@@ -15,17 +16,32 @@ use tokio::{
 
 #[path = "agent_bridge.rs"]
 mod agent_bridge;
+#[path = "checkpoint_bridge.rs"]
+mod checkpoint_bridge;
 
 async fn host(streaming: bool) -> (Arc<DuplexReActAgent>, TcpListener) {
     named_host("control", streaming).await
 }
 
 async fn named_host(id: &str, streaming: bool) -> (Arc<DuplexReActAgent>, TcpListener) {
+    configured_host(id, streaming, false).await
+}
+
+async fn configured_host(
+    id: &str,
+    streaming: bool,
+    checkpoint: bool,
+) -> (Arc<DuplexReActAgent>, TcpListener) {
     let server = TcpListener::bind("127.0.0.1:0").await.unwrap();
     let mut config = ReActConfig::new();
     let base = format!("http://{}/v1", server.local_addr().unwrap());
     config.configure_model_client("OpenAI", "test", &base, "test-model", false);
-    let runtime = ReactRuntimeConfig::new(config, "主机指令").with_streaming(streaming);
+    // 请求必须到达本用例的回环服务，避免被并行测试临时注册的全局模型引擎截获。
+    let client = config.model_client_config.as_mut().unwrap();
+    client.extra_fields = Some(json!({(PROVIDER_PROPERTY): PROVIDER_DEFAULT}));
+    let runtime = ReactRuntimeConfig::new(config, "主机指令")
+        .with_streaming(streaming)
+        .with_session_checkpoint(checkpoint);
     let agent = DuplexReActAgent::new(AgentCard::new(id, id, "控制器"), runtime)
         .await
         .unwrap();

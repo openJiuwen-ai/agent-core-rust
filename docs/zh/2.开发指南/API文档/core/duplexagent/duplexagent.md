@@ -23,6 +23,15 @@
 - `stream_via_controller(inputs, &session, modes)` 返回 `DuplexStream`。循环调用 `next_frame().await`，依次处理 `StreamFrame::Raw` 增量和 `StreamFrame::Chunk` 终态，直到返回 `None`。省略模式、传入空列表或包含 `Output` 时才推送文本增量。提前丢弃流会取消该输入。
 - 宿主持有并共享返回的 `Arc`。`release_session(id).await` 清空该 ID 的活动输入和历史，复用 ID 会创建新会话。最后调用 `stop().await` 停止引擎。模型、工具和输出的自定义实现可直接注入 `session::Bindings`。
 
+### 跨实例恢复历史
+
+`ReactRuntimeConfig::with_session_checkpoint(true)` 开启本地双工检查点，默认关闭。首次打开会话时绑定 `Session::checkpointer()`。默认内存后端支持进程内重建实例，启用 `store-sqlite` 并在启动时配置同一个 SQLite 文件后可跨进程恢复。自定义后端须保留消息的元数据，显式禁用检查点的 Session 无法启用恢复。
+
+- 同一租户、智能体、设备和会话共享一份双工历史。本地租户和设备均为 `local`，多用户应用应分配彼此隔离的会话 ID。普通 ReAct 历史使用独立的键。
+- 等待终态后调用 `stop().await`，再用相同的卡片 ID、会话 ID 和存储打开新实例。一个进程内同一存储句柄的同一作用域只允许一个写入实例。跨进程交接须先停止旧写入者。
+- 恢复已提交的文本、语音、打断标记和已配对的工具结果。拒识音频不会写入历史，在途推理和工具不会重新执行。损坏的检查点导致打开失败，未找到记录则开始新对话。
+- 要删除历史，调用 `try_release_session(id).await` 并检查返回结果。空白 ID、写入权冲突或删除失败返回错误。`release_session` 记录错误日志。使用自定义后端时，应在停止绑定该后端的实例前清除历史。
+
 ## 通过 BaseAgent、Runner 和 A2A Server 调用
 
 `DuplexReActAgent` 实现 [`BaseAgent`](../agents/agent.md)。`agent_factory()` 返回 `agents::AgentFactory`。每次调用工厂都得到一个新的 `Box<dyn BaseAgent>`，各句柄共享原有 `SessionEngine`。同一会话可以在前一轮结束前继续提交输入，抢占时机由引擎策略决定。
