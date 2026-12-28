@@ -38,13 +38,18 @@ class DuplexVoiceRuntimeTest {
     private static final ObjectMapper JSON = new ObjectMapper();
 
     private static DuplexReActAgent agent(String name, String endpoint) {
+        return agent(name, endpoint, false);
+    }
+
+    private static DuplexReActAgent agent(String name, String endpoint, boolean checkpoint) {
         ReActAgentConfig config = new ReActAgentConfig();
         config.configureModelClient("OpenAI", "test", endpoint, "text-model", false);
         AgentCard card = new AgentCard();
         card.setId(name);
         card.setName(name);
         card.setDescription("本地语音测试");
-        var runtime = ReactRuntimeConfig.builder().reactConfig(config).systemPrompt("回答用户的问题");
+        var runtime = ReactRuntimeConfig.builder().reactConfig(config).systemPrompt("回答用户的问题")
+                .enableSessionCheckpoint(checkpoint);
         return new DuplexReActAgent(card, runtime.build());
     }
 
@@ -70,6 +75,61 @@ class DuplexVoiceRuntimeTest {
         exchange.getResponseHeaders().set("Content-Type", "application/json");
         exchange.sendResponseHeaders(200, body.length);
         exchange.getResponseBody().write(body);
+    }
+
+    @Test
+    void firstAudioAfterRestartUsesCommittedHistoryAndRejectedAudioIsNeverStored() throws Exception {
+        var server = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0);
+        var text = new LinkedBlockingQueue<JsonNode>();
+        var voice = new LinkedBlockingQueue<JsonNode>();
+        server.createContext("/chat/completions", exchange -> {
+            try (exchange) {
+                text.add(JSON.readTree(exchange.getRequestBody()));
+                sendModelReply(exchange, "文字确认");
+            }
+        });
+        server.createContext("/voice", exchange -> {
+            try (exchange) {
+                voice.add(JSON.readTree(exchange.getRequestBody()));
+                sendModelReply(exchange, voice.size() == 1 ? "<tool_call>reject()</tool_call>" : "语音确认");
+            }
+        });
+        server.start();
+        String base = "http://127.0.0.1:" + server.getAddress().getPort();
+        String id = "voice_history_restart";
+        String sid = "voice-history";
+        var config = new DuplexVoiceRuntime.Config(base + "/voice", "", "audio-model", "语音助手");
+        config.includeHistoryInAudio = true;
+        config.textFallbackOnAudioReject = false;
+        try {
+            try (var first = agent(id, base, true)) {
+                Runner.runAgent(first, Map.of("query", "前一条文字"), sid, null);
+            }
+            try (var second = agent(id, base, true);
+                 var runtime = DuplexVoiceRuntime.attach(second, sid, config)) {
+                var events = new LinkedBlockingQueue<String>();
+                runtime.setListener(events::add);
+                runtime.start();
+                runtime.pushAudio(new byte[7680]);
+                runtime.onAsrFinal("noise", "车外噪声", "");
+                until(events, "REJECT");
+                String initial = voice.element().path("messages").toString();
+                assertTrue(initial.contains("前一条文字") && initial.contains("文字确认"));
+                runtime.pushAudio(new byte[7680]);
+                runtime.onAsrFinal("real", "有效语音", "");
+                until(events, "REPLY");
+                runtime.stop();
+            }
+            try (var third = agent(id, base, true)) {
+                Runner.runAgent(third, Map.of("query", "继续"), sid, null);
+                assertEquals(2, text.size());
+                assertEquals(List.of("回答用户的问题", "前一条文字", "文字确认", "有效语音", "语音确认", "继续"),
+                        text.toArray(JsonNode[]::new)[1].path("messages").findValuesAsText("content"));
+                third.releaseSession(sid);
+            }
+        } finally {
+            server.stop(0);
+        }
     }
 
     @Test

@@ -40,6 +40,8 @@ struct Config {
     system_prompt: String,
     #[serde(default)]
     llm_streaming: bool,
+    #[serde(default)]
+    enable_session_checkpoint: bool,
 }
 const CLASS_PATH: &str = "com/openjiuwen/jni/JniDuplexReActAgent";
 
@@ -125,7 +127,8 @@ extern "system" fn duplex_native_create(
         }
     };
     let runtime = ReactRuntimeConfig::new(config.react_config, config.system_prompt)
-        .with_streaming(config.llm_streaming);
+        .with_streaming(config.llm_streaming)
+        .with_session_checkpoint(config.enable_session_checkpoint);
     match crate::TOKIO_RUNTIME.block_on(DuplexReActAgent::new(card, runtime)) {
         Ok(agent) => {
             let key = uuid::Uuid::new_v4().to_string();
@@ -250,7 +253,9 @@ extern "system" fn duplex_native_release_session(mut env: JNIEnv, obj: JObject, 
         let _ = env.throw_new("java/lang/IllegalStateException", "duplex agent is closed");
         return;
     };
-    crate::TOKIO_RUNTIME.block_on(agent.release_session(&session_id));
+    if let Err(error) = crate::TOKIO_RUNTIME.block_on(agent.try_release_session(&session_id)) {
+        let _ = env.throw_new("java/lang/IllegalStateException", error.message());
+    }
 }
 
 #[no_mangle]

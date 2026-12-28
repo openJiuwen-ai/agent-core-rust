@@ -34,6 +34,7 @@ use std::{
 use tokio::sync::mpsc;
 
 mod base;
+mod checkpoint;
 mod context;
 mod inference;
 mod tools;
@@ -204,6 +205,8 @@ struct Ports {
     policy_names: Mutex<HashSet<String>>,
     catalog: tokio::sync::Mutex<Option<HashSet<String>>>,
     active: Mutex<Active>,
+    stopped: AtomicBool,
+    checkpoints: checkpoint::Checkpoints,
     // 仅保存已提交的语音快照，用于旁路判断新音频是否应打断当前回答。
     voice_history: Mutex<HashMap<String, Arc<[Message]>>>,
 }
@@ -298,6 +301,8 @@ impl DuplexReActAgent {
             policy_names: Default::default(),
             catalog: Default::default(),
             active: Default::default(),
+            stopped: AtomicBool::new(false),
+            checkpoints: Default::default(),
             voice_history: Default::default(),
         });
         let mut bindings = Bindings::new(ports.clone(), ports.clone());
@@ -414,6 +419,9 @@ impl DuplexReActAgent {
         hooks: Option<Arc<base::Invocation>>,
     ) -> Result<DuplexStream, BaseError> {
         let session_id = host.get_session_id();
+        if session_id.trim().is_empty() {
+            return Err(controller_error("session ID is required"));
+        }
         let turn_id = host
             .get_state("team.turnId")
             .as_ref()
@@ -476,6 +484,9 @@ impl DuplexReActAgent {
         });
         // 同一引擎先刷新工具名再提交。模型和工具本身不占用这个锁。
         let mut catalog = self.ports.catalog.lock().await;
+        if self.ports.stopped.load(Ordering::Acquire) {
+            return Err(controller_error("duplex agent stopped"));
+        }
         // 引擎按设备缓存调度策略。保留在途轮次的策略，工具授权和执行仍按各轮快照隔离。
         let mut names = turn.cards.keys().cloned().collect::<HashSet<_>>();
         for active in lock(&self.ports.active).inputs.values() {
@@ -491,6 +502,12 @@ impl DuplexReActAgent {
             *catalog = Some(names);
         }
         let scope = self.scope(session_id);
+        if self.ports.config.session_checkpoint {
+            self.ports
+                .checkpoints
+                .bind(&scope, host)
+                .map_err(controller_error)?;
+        }
         let session = self
             .engine
             .begin_session(scope.clone(), Attributes::new())
@@ -538,7 +555,21 @@ impl DuplexReActAgent {
     }
 
     /// 取消该会话的输入并清除历史，再次使用相同 ID 会创建新一代会话。
+    /// 清除检查点失败时记录警告。需要确认清理结果时使用 [Self::try_release_session]。
     pub async fn release_session(&self, id: &str) {
+        if let Err(error) = self.try_release_session(id).await {
+            log::warn!("duplex session release failed: {}", error.message());
+        }
+    }
+
+    /// 取消该会话，清除语音缓存和所绑定的双工检查点。不会清除普通 Agent 的同名会话。
+    ///
+    /// # Errors
+    /// 会话标识为空、其他实例正在写入或检查点删除失败时返回错误。
+    pub async fn try_release_session(&self, id: &str) -> Result<(), BaseError> {
+        if id.trim().is_empty() {
+            return Err(controller_error("session ID is required"));
+        }
         let _guard = self.ports.catalog.lock().await;
         let turns = lock(&self.ports.active)
             .inputs
@@ -549,14 +580,21 @@ impl DuplexReActAgent {
         for t in turns {
             t.cancel("session released");
         }
-        self.engine.release_scope(&self.scope(id)).await;
+        let scope = self.scope(id);
+        self.engine.release_scope(&scope).await;
         lock(&self.ports.voice_history).remove(id);
+        if self.ports.config.session_checkpoint {
+            self.ports.checkpoints.clear(&scope).await?;
+        }
+        Ok(())
     }
 
-    /// 停止引擎，取消仍在执行的输入。
+    /// 停止引擎，取消仍在执行的输入，尝试保存已经提交的历史并释放写入权。
     pub async fn stop(&self) {
         let _guard = self.ports.catalog.lock().await;
+        self.ports.stopped.store(true, Ordering::Release);
         self.engine.stop("CANCEL").await;
+        self.ports.checkpoints.stop().await;
         lock(&self.ports.voice_history).clear();
     }
 
