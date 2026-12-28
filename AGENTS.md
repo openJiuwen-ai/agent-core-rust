@@ -24,7 +24,7 @@ jiuwen agent core rust 是agent core的rust版本，提供AI Agent开发、运�
 | `crates/ffi/jni` | JNI 原生库和 Java 包装 API |
 | `crates/ffi/jni-memory` | `openjiuwen-memory-jni`：长期记忆专属 JNI 桥（`com.openjiuwen.memory`），产 `memory-core-rust-*.aar`；0.2.0 起显式启用 `memory-longterm-lite`，保持 Core 预设档位不变，主线 `crates/ffi/jni` 零改动 |
 | `crates/ffi/napi` | HarmonyOS/NAPI 原生模块 |
-| `tests/e2e` | 独立的迁移测试 crate `openjiuwen-tests` |
+| `tests/core_test` | 核心契约与组件测试 crate `openjiuwen-agent-core-tests` |
 | `plugins/` | 外部插件 crate（context、tool search、memory） |
 | `scripts/ci` | feature、体积、L0、NAPI 和交叉编译门禁 |
 | `docs/architecture` | 架构约束与按 feature 编译权威说明 |

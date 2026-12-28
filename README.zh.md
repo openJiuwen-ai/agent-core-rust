@@ -38,7 +38,7 @@
 │       ├── jni-memory/        # 长期记忆专用 Java/JNI 包
 │       ├── napi/              # HarmonyOS NAPI（Cargo 包名 openjiuwen-napi）
 ├── plugins/                   # 外部动态插件 crate
-├── tests/e2e/                 # 迁移与端到端测试
+├── tests/core_test/           # 核心契约与组件测试
 ├── docs/                      # 设计、数据结构和集成文档
 └── build.sh                   # JNI 库和 Java 包装包构建脚本
 ```
