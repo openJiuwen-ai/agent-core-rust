@@ -43,7 +43,7 @@ pub use crate::agent_base::base_agent::AgentFactory;
 /// 工具视图 —— 读写工具实例的统一入口（Java origin：
 /// `Runner.resourceMgr().getTool*` / `addTool(tool, tag)` 的静态访问习惯）。
 ///
-/// 读路径服务于 `agent_base::ability` / `duplex::runtime::tools`（不再回指
+/// 读路径服务于 `agent_base::ability` / `duplexagent::agent::tools`（不再回指
 /// `runner`）；写路径只开一个口（[`add_tool_with_tag`]），供 multi_agent 的
 /// handoff 容器把 `HandoffTool` 注入到目标 agent 的 tag 下
 /// （Python `teams/handoff/container_agent.py:52`

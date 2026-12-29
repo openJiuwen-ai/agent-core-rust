@@ -4,7 +4,7 @@
 
 双工接口由 `crates/core/src/duplex_agent.rs` 导出。会话实现位于 `duplex_agent/duplex/`，协议适配器位于 `duplex_agent/protocol/`。Java `foundation` 对应的共享组件按职责分布在 `common/`、`models/`、`context/`、`controller/` 和 `agent_base/`。调用方使用下文列出的公开 Rust 路径。
 
-端侧文本适配和轮次管理位于 `duplex_agent/duplex/runtime/`，音频端口与语音运行时位于 `duplex_agent/duplex/voice/`。两条路径使用同一个 `session::SessionEngine`。持有同一个智能体并复用会话 ID 时，语音和文本可以读取对方已提交的历史。
+端侧文本适配和轮次管理位于 `duplex_agent/duplex/agent/`，音频端口与语音运行时位于 `duplex_agent/duplex/voice/`。两条路径使用同一个 `session::SessionEngine`。持有同一个智能体并复用会话 ID 时，语音和文本可以读取对方已提交的历史。
 
 ## 入口与依赖
 
@@ -183,10 +183,18 @@ async fn main() -> PortResult<()> {
 
 `voice::VoiceTurnRuntime::new` 接收 `VoiceTurnRuntimeDeps`。宿主提供音频段存储、执行器、TTS 和打断通知，按需接入 ASR 和语音端口。调用 `start_session` 后使用 `on_audio_frame` 输入完整的 PCM16 帧，同一语音段保持采样率和声道数不变。`on_asr_final` 在 Tokio 中启动语音轮。首轮使用音频，工具续轮使用文字。`utterance_id` 应非空且在处理中保持唯一。若收到仍在处理的 ID，运行时返回错误并保留下一段音频。新语音段预拒识只丢弃当前录音。调用 `stop_session` 取消未完成的语音轮并清空缓冲，重新启动必须送入新音频。
 
-当同一会话的上一段语音仍在处理时，内置执行器先对照已发布的历史判断新输入。若新输入被拒识，上一轮可以继续播报，噪声不会写入历史。若新输入被接受，正式会话复用首轮判断结果，提交后才执行工具。前一轮已提交的工具可以继续执行，后继轮在工具续调前最多等待 `VoiceTurnRuntimeConfig.merge_window_ms` 毫秒（默认 4000），把窗口内返回的结果一起汇总。窗口关闭后的迟到结果不会再次触发语音汇总。
+每段音频通过所属邮箱读取已提交的会话快照，借用智能体的模型额度进行一次判定。宿主按登记顺序处理输入接管，已入队的工具仍归原会话调度。若新输入被拒识，上一轮可以继续播报，噪声不会写入历史。若新输入被接受，正式会话复用首轮判断结果，提交后才执行工具。前一轮已提交的工具可以继续执行。`SessionEngine` 负责合并窗口和后续工具轮。语音窗口的基础等待时间 `VoiceTurnRuntimeConfig.merge_window_ms` 默认为 4000 毫秒，延长时间 `merge_extend_ms` 默认为 2000 毫秒。符合条件的结果到齐后可提前处理。窗口关闭后，仍有效的真实回执可以触发新的工具轮。举例来说，先收到车窗回执，风速回执在窗外才到，第二次模板只收到风速结果。
+
+`AudioFcPort::answer_after_tools()` 返回 `true` 时，PRE 匹配器将本批全部真实回执交给宿主模板，排除进度占位，模板没有返回有效文本时使用本地兜底。返回 `false` 时，将同批回执按会话顺序放入同一条工具结果消息，交给文本模型继续推理。Java 对应的配置是 `fcAnswerAfterTools`。请直接消费模板参数中的结果，跨批次缓存可能导致重复播报。补播使用原轮次 ID，不发送新的打断或停播指令。
 
 ## 文本轮次接管与合并
 
-`turns::DuplexTurnRegistry::global()` 管理文本前台轮次。先用 `set_event_sink` 订阅事件，再在 Tokio 中用 `start_turn` 提交 `SingleAgentTurnExecutor` 和 `DuplexTurnStartRequest`。请求包含会话 ID、带 `query` 的消息及可选轮次 ID。会话 ID 不能为空，活动轮次 ID 不得重复。取消时传入轮次 ID，`cancel_turn` 对不存在的轮次返回 `false`。
+持续会话通过事件回调接收每一批答复。宿主无需逐条调用 `BaseAgent::invoke`，也无需为每条输入创建 `DuplexStream`。会话引擎负责合并、工具等待和取消，并在该输入的相关工作结束后发出内部结束通知。这个通知用于释放资源或结束单次调用。输入被接管时，可能没有独立的最终答复。
 
-同一会话出现新的文本轮次时，上一轮收到 `TURN_SUPERSEDED`。已发出的工具可能仍会返回。消息中的 `merge_window_ms` 控制等候时间，默认为 2000 毫秒，`merge_extend_ms` 默认为 0。窗口内完成的结果可一起生成回答。迟到的工具结果触发有效文本时，前台结束后可收到 `payload.background` 为 `true` 的 `TURN_MERGED`。语音使用独立的窗口配置和拒识流程，不补播迟到结果。
+`turns::DuplexTurnRegistry::global()` 管理文本调用的事件交付。先用 `set_event_sink` 订阅事件，再在 Tokio 中用 `start_turn` 提交 `SingleAgentTurnExecutor` 和 `DuplexTurnStartRequest`。请求包含会话 ID、带 `query` 的消息及可选轮次 ID。会话 ID 不能为空，活动轮次 ID 不得重复。取消时传入轮次 ID，`cancel_turn` 对不存在的轮次返回 `false`。
+
+同一会话出现新的文本轮次时，上一轮收到 `TURN_SUPERSEDED`。已发出的工具可能仍会返回。消息中的 `merge_window_ms` 控制等候时间，默认为 2000 毫秒，`merge_extend_ms` 默认为 0。窗口内完成的结果可一起生成回答。迟到的工具结果触发有效文本时，较新输入的第一段答复交付后即可收到 `payload.background` 为 `true` 的 `TURN_MERGED`。同一输入分批得到工具答复时，每段收口后单独交付，后续补充答复标为后台事件。`TURN_COMPLETED` 表示该轮结束，已交付的文本不会重复发送。
+
+普通会话按工具组提交顺序，将答复交给本批首个有回执的输入。`DuplexReActAgent` 在会话定义中开启 `mergeBindLatestInput`，选择本批最后一个有回执的输入。两种规则都保留工具回执的原顺序。例如，先调温再调风量，两项结果合并时交给调风量的请求。若调温结果在窗口外才返回，单独的调温答复仍交给原调温请求。没有参与该批次的输入不会收到这条答复。
+
+每个符合合并条件的工具组开窗时，同时确定等待和延长时长。宿主可为一次输入指定时长，未指定的值沿用会话配置。纯文本答复不会刷新在途窗口。关闭合并时，传入时长也不会开启合并。
