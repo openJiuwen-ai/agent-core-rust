@@ -2,7 +2,6 @@
 use super::{
     react::ReactRuntimeConfig,
     session::*,
-    turns::TurnObserver,
     voice::registry::{self as voice, VoiceTurnContext},
 };
 use crate::{
@@ -21,7 +20,7 @@ use crate::{
     tools::tool_card::ToolCard,
 };
 use async_trait::async_trait;
-use futures::{future::BoxFuture, FutureExt};
+use futures::FutureExt;
 use serde_json::{json, Value};
 use std::{
     collections::{BTreeMap, HashMap, HashSet},
@@ -38,8 +37,19 @@ use tokio_util::sync::CancellationToken;
 mod base;
 mod checkpoint;
 mod context;
+mod duplex_stream;
 mod inference;
+mod invocation;
+mod local_tools;
+mod ports;
+mod session_output;
 mod tools;
+
+pub use duplex_stream::{DuplexStream, StreamFrame};
+pub(crate) use invocation::Delivery;
+use invocation::{BoundInput, InputPorts, LocalReply};
+use ports::Ports;
+pub use session_output::{Endpoint, SessionObserver, SessionOutput};
 
 fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
     mutex.lock().unwrap_or_else(|e| e.into_inner())
@@ -73,239 +83,11 @@ fn plan(calls: Vec<ToolCall>) -> Vec<Call> {
         .collect()
 }
 
-struct Turn {
-    id: String,
-    session_id: String,
-    state: Arc<base::AgentState>,
-    cards: BTreeMap<String, ToolCard>,
-    hooks: Option<Arc<base::Invocation>>,
-    query: String,
-    host_turn_id: String,
-    observer: Option<TurnObserver>,
-    wait_ms: Option<u64>,
-    extend_ms: Option<u64>,
-    output: Option<mpsc::Sender<StreamFrame>>,
-    serial_tools: tokio::sync::Mutex<()>,
-    voice: Option<Arc<VoiceTurnContext>>,
-    voice_plan: OnceLock<Vec<ToolCall>>,
-    accepted: OnceLock<Answer>,
-    session: Mutex<Option<Session>>,
-    cancelled: CancellationToken,
-    seq: AtomicU32,
-    text: Mutex<String>,
-}
-
-impl Turn {
-    fn id(&self) -> &str {
-        &self.id
-    }
-    fn cancel(&self, reason: &str) -> bool {
-        let binding = lock(&self.session);
-        if self.cancelled.is_cancelled() {
-            return false;
-        }
-        self.cancelled.cancel();
-        if let Some(session) = binding.as_ref() {
-            session.cancel_observed(self.id(), reason);
-        }
-        true
-    }
-    fn post(&self, session: &Session) -> BoxFuture<'static, PortResult<Receipt>> {
-        let mut binding = lock(&self.session);
-        let request = Input {
-            input_id: self.id().into(),
-            text: self.query.clone(),
-            reply_to: None,
-            remaining: Duration::from_secs(300),
-            attributes: Attributes::new(),
-        };
-        let submit = || session.submit_observed(request, self.wait_ms, self.extend_ms);
-        let pending = match &self.observer {
-            _ if self.cancelled.is_cancelled() => None,
-            Some(host) => host.submit_if_active(&self.session_id, submit),
-            None => Some(submit()),
-        };
-        let Some(completion) = pending else {
-            let receipt = Receipt::new(
-                self.id(),
-                "CANCELLED",
-                "cancelled before submit",
-                session.generation(),
-            );
-            return futures::future::ready(Ok(receipt)).boxed();
-        };
-        *binding = Some(session.clone());
-        completion.boxed()
-    }
-
-    // 同一会话只提交通过判定的输入。拒识不参与抢占、工具调度或历史提交。
-    async fn review_and_post(self: Arc<Self>, session: Session) -> PortResult<Receipt> {
-        let voice = self.voice.as_ref().expect("bound voice input");
-        let review = session.evaluate(|history| async move {
-            let prior = context::voice_messages(&history, &history);
-            voice::review_audio(voice, &prior)
-                .await
-                .map_err(|e| PortError::invalid(e.to_string()))
-        });
-        let response = tokio::select! {
-            biased;
-            _ = self.cancelled.cancelled() => return Ok(Receipt::new(self.id(), "CANCELLED", "cancelled", session.generation())),
-            answer = tokio::time::timeout(Duration::from_secs(300), review) =>
-                answer.map_err(|_| PortError::invalid("voice decision timeout"))??,
-        };
-        let text = text(&response.content);
-        if text == voice::VOICE_REJECT_SENTINEL {
-            *lock(&self.text) = text;
-            return Ok(Receipt::new(
-                self.id(),
-                "COMMITTED",
-                "",
-                session.generation(),
-            ));
-        }
-        let answer = Answer {
-            text,
-            calls: plan(response.tool_calls.unwrap_or_default()),
-            ..Default::default()
-        };
-        self.accepted
-            .set(answer)
-            .map_err(|_| PortError::invalid("duplicate voice decision"))?;
-        self.post(&session).await
-    }
-
-    fn result(&self, receipt: Receipt) -> Result<Value, String> {
-        if self.cancelled.is_cancelled()
-            || matches!(receipt.status.as_str(), "CANCELLED" | "INTERRUPTED")
-        {
-            return Ok(json!({"result_type":"cancelled","output":""}));
-        }
-        if receipt.status != "COMMITTED" {
-            return Err(if receipt.reason.is_empty() {
-                receipt.status
-            } else {
-                receipt.reason
-            });
-        }
-        let mut body = json!({"result_type":"answer"});
-        if self.seq.load(Ordering::Acquire) == 0 {
-            body["output"] = Value::String(std::mem::take(&mut *lock(&self.text)));
-        }
-        Ok(body)
-    }
-}
-
-// 持有一次输入的端口绑定。宿主丢弃任务时只撤销本输入，不关闭共享会话。
-struct RunningInput {
-    turn: Arc<Turn>,
-    ports: Arc<Ports>,
-    completion: BoxFuture<'static, PortResult<Receipt>>,
-    finished: bool,
-}
-
-impl RunningInput {
-    async fn finish(mut self) -> Result<Value, String> {
-        let result = AssertUnwindSafe(&mut self.completion)
-            .catch_unwind()
-            .await
-            .map_err(|_| "input completion panicked".to_owned())?;
-        self.finished = true;
-        self.turn.result(result.map_err(|error| error.to_string())?)
-    }
-}
-
-impl Drop for RunningInput {
-    fn drop(&mut self) {
-        if !self.finished {
-            self.turn.cancel("input dropped");
-        }
-        self.ports.remove(self.turn.id());
-    }
-}
-
-#[derive(Default)]
-struct Active {
-    inputs: HashMap<String, Arc<Turn>>,
-    groups: HashMap<String, Weak<Turn>>,
-}
-
-struct Ports {
-    agent_id: String,
-    config: ReactRuntimeConfig,
-    client: Arc<Client>,
-    tools: Mutex<BTreeMap<String, ToolCard>>,
-    policy_names: Mutex<HashSet<String>>,
-    catalog: tokio::sync::Mutex<Option<HashSet<String>>>,
-    active: Mutex<Active>,
-    stopped: AtomicBool,
-    checkpoints: checkpoint::Checkpoints,
-}
-
-impl Ports {
-    fn turn(&self, view: &View) -> PortResult<Arc<Turn>> {
-        let key = view.environment.get("inputId").unwrap_or(&view.origin_id);
-        lock(&self.active)
-            .inputs
-            .get(key)
-            .cloned()
-            .ok_or_else(|| PortError::invalid("turn released"))
-    }
-    fn remove(&self, id: &str) {
-        let mut active = lock(&self.active);
-        active.inputs.remove(id);
-        active
-            .groups
-            .retain(|_, turn| turn.upgrade().is_some_and(|t| t.id() != id));
-    }
-}
-
-/// 端侧智能体的文本增量或最终控制器分片。
-#[derive(Debug, Clone, PartialEq)]
-pub enum StreamFrame {
-    /// 控制器终态。每个回合至多返回一次。
-    Chunk(ControllerOutputChunk),
-    /// 模型输出的文本增量。
-    Raw(OutputSchema),
-}
-
-/// 持有单个输入的输出读端。提前释放只取消该次输入。
-pub struct DuplexStream {
-    turn: Arc<Turn>,
-    rx: mpsc::Receiver<StreamFrame>,
-    done: bool,
-}
-
-impl DuplexStream {
-    /// 顺序读取文本增量及最终分片。终态后返回空，底层异常关闭时返回错误。
-    /// # Errors
-    /// 若发送端在交付终态之前关闭，返回控制器错误。
-    pub async fn next_frame(&mut self) -> Result<Option<StreamFrame>, BaseError> {
-        if self.done {
-            return Ok(None);
-        }
-        let frame = self
-            .rx
-            .recv()
-            .await
-            .ok_or_else(|| controller_error("turn ended without completion"))?;
-        self.done = matches!(frame, StreamFrame::Chunk(_));
-        Ok(Some(frame))
-    }
-}
-
-impl Drop for DuplexStream {
-    fn drop(&mut self) {
-        if !self.done {
-            self.turn.cancel("stream dropped");
-        }
-    }
-}
-
 /// 面向端侧 Java 和 Rust Runner 的单智能体双工入口。
 #[derive(Clone)]
 pub struct DuplexReActAgent {
     card: AgentCard,
-    ports: Arc<Ports>,
+    ports: Option<Arc<Ports>>,
     engine: Agent,
     state: Arc<base::AgentState>,
 }
@@ -322,25 +104,7 @@ impl DuplexReActAgent {
             .ok_or_else(|| controller_error("model_client_config is required"))?;
         let client =
             Client::new(params, config.react.model_config_obj.clone()).map_err(controller_error)?;
-        let state = Arc::new(base::AgentState::new(card.id(), &config));
-        let ports = Arc::new(Ports {
-            agent_id: card.id().to_string(),
-            config,
-            client: Arc::new(client),
-            tools: Default::default(),
-            policy_names: Default::default(),
-            catalog: Default::default(),
-            active: Default::default(),
-            stopped: AtomicBool::new(false),
-            checkpoints: Default::default(),
-        });
-        let mut bindings = Bindings::new(ports.clone(), ports.clone());
-        bindings.executors.insert("local".into(), ports.clone());
-        bindings.matchers.insert("voice".into(), ports.clone());
-        bindings.hooks = ports.clone();
-        let history = ports.clone();
-        bindings.context_factory =
-            Arc::new(move |scope, _| Arc::new(context::History::new(scope, history.clone())));
+        let (ports, bindings) = Ports::create(card.id().to_owned(), config, client);
         let definition = Definition {
             agent_id: card.id().to_owned(),
             role: "SA".into(),
@@ -359,13 +123,107 @@ impl DuplexReActAgent {
             pre: vec!["voice".into()],
             race: Vec::new(),
         };
-        let engine = SessionEngine::start(definition, bindings).map_err(controller_error)?;
+        *lock(&ports.initial) = Some(definition.clone());
+        Self::assemble(
+            card,
+            Some(ports),
+            definition,
+            bindings,
+            ReceiptBoundary::AfterFollowUps,
+            None,
+        )
+        .map_err(controller_error)
+    }
+
+    /// 宿主自备模型、工具、上下文及输出端口。SA 与 DA 都通过 open_session 使用，
+    /// DA 还须提供委派回复端口。单次控制器调用和本地工具注册使用 new 创建的实例。
+    ///
+    /// # Errors
+    /// 定义、工具、匹配器或 DA 回复通道不符合约束时返回错误。
+    pub fn for_sessions(definition: Definition, bindings: Bindings) -> PortResult<Arc<Self>> {
+        Self::for_sessions_with_options(definition, bindings, ReceiptBoundary::Commit, None)
+    }
+
+    /// 与 [Self::for_sessions] 共享同一引擎。按实例绑定回执边界和可选的诊断回调。
+    /// 诊断事件可能包含对话内容，回调须快速返回且不可重入会话。
+    ///
+    /// # Errors
+    /// 配置、工具、匹配器或回复通道不满足定义时返回错误。
+    pub fn for_sessions_with_options(
+        definition: Definition,
+        bindings: Bindings,
+        boundary: ReceiptBoundary,
+        diagnostics: Option<SessionDiagnostics>,
+    ) -> PortResult<Arc<Self>> {
+        let id = &definition.agent_id;
+        let card = AgentCard::new(id, id, "");
+        Self::assemble(card, None, definition, bindings, boundary, diagnostics)
+    }
+
+    fn assemble(
+        card: AgentCard,
+        ports: Option<Arc<Ports>>,
+        definition: Definition,
+        bindings: Bindings,
+        boundary: ReceiptBoundary,
+        diagnostics: Option<SessionDiagnostics>,
+    ) -> PortResult<Arc<Self>> {
+        let state = Arc::new(base::AgentState::new(
+            card.id(),
+            ports.as_ref().map(|p| &p.config),
+        ));
+        let engine =
+            SessionEngine::start_with_options(definition, bindings, boundary, diagnostics)?;
         Ok(Arc::new(Self {
             card,
             ports,
             engine,
             state,
         }))
+    }
+
+    /// 为持续会话刷新指定租户的能力快照。失败原因由回执携带。
+    pub async fn refresh_capabilities(&self, tenant: &str, source: &str) -> Receipt {
+        self.engine.refresh_capabilities(tenant, source).await
+    }
+
+    /// 更新外部装配的定义。已有会话沿用打开时的快照，本地实例由装配方法配置。
+    pub fn reload_definition(&self, definition: Definition) -> Receipt {
+        if self.ports.is_some() {
+            return Receipt::new(definition.agent_id, "REJECTED", "local agent", 0);
+        }
+        self.engine.reload_definition(definition)
+    }
+
+    fn local_ports(&self) -> Result<&Arc<Ports>, BaseError> {
+        self.ports
+            .as_ref()
+            .ok_or_else(|| controller_error("use open_session with host bindings"))
+    }
+
+    /// 在首次打开本地会话前配置合并窗口，单位为毫秒。窗口已固定时返回 false。
+    ///
+    /// # Errors
+    /// 非本地实例、配置无效或引擎已关闭时返回错误。
+    pub fn configure_window(&self, wait_ms: u64, extend_ms: u64) -> Result<bool, BaseError> {
+        let ports = self.local_ports()?;
+        if ports.stopped.load(Ordering::Acquire) {
+            return Err(controller_error("duplex agent stopped"));
+        }
+        let mut initial = lock(&ports.initial);
+        let Some(mut next) = initial.clone() else {
+            return Ok(false);
+        };
+        let mut json: Value = serde_json::from_str(&next.config_json).map_err(controller_error)?;
+        json["mergeWaitMs"] = json!(wait_ms);
+        json["mergeWindowExtendMs"] = json!(extend_ms);
+        next.config_json = json.to_string();
+        let receipt = self.engine.reload_definition(next);
+        if receipt.status != "APPLIED" {
+            return Err(controller_error(receipt.reason));
+        }
+        *initial = None;
+        Ok(true)
     }
 
     /// 返回当前实例注册的卡片。
@@ -380,11 +238,11 @@ impl DuplexReActAgent {
         if card.name().trim().is_empty() {
             return Err(controller_error("tool name is required"));
         }
-        lock(&self.ports.tools).insert(card.name().to_owned(), card);
+        lock(&self.local_ports()?.tools).insert(card.name().to_owned(), card);
         Ok(())
     }
 
-    fn scope(&self, id: &str) -> Scope {
+    pub(crate) fn scope(&self, id: &str) -> Scope {
         Scope {
             tenant_id: "local".into(),
             device_id: "local".into(),
@@ -440,49 +298,128 @@ impl DuplexReActAgent {
         hooks: Option<Arc<base::Invocation>>,
     ) -> Result<DuplexStream, BaseError> {
         let (output, rx) = mpsc::channel(if stream { 64 } else { 1 });
-        let input = self
-            .bind_input(inputs, host, None, hooks, stream.then(|| output.clone()))
-            .await?;
-        let turn = input.turn.clone();
+        let scope = self.scope(host.get_session_id());
+        let session = self.open_local(scope, Attributes::new(), host).await?;
+        let mut binding = self.bind_input(
+            &session,
+            inputs,
+            host,
+            None,
+            hooks,
+            stream.then(|| output.clone()),
+        )?;
+        let owner = Arc::downgrade(&binding.owner);
+        let receipt = if binding.accept().await? {
+            Some(session.submit(binding.input()))
+        } else {
+            None
+        };
         tokio::spawn(async move {
-            let payload = match input.finish().await {
+            let result = match receipt {
+                Some(receipt) => binding.finish(receipt).await,
+                None => Ok(json!({"result_type":"reject","output":""})),
+            };
+            let payload = match result {
                 Ok(answer) => {
                     ControllerOutputPayload::task_completion(vec![DataFrame::json(answer)])
                 }
-                Err(error) => ControllerOutputPayload::task_failed(&error),
+                Err(error) => ControllerOutputPayload::task_failed(error.message()),
             };
             let chunk = ControllerOutputChunk::new(0, payload).with_last_chunk();
             let _ = output.send(StreamFrame::Chunk(chunk)).await;
         });
-        Ok(DuplexStream {
-            turn,
-            rx,
-            done: false,
-        })
+        Ok(DuplexStream::new(owner, rx))
     }
 
-    // 持续会话按封口事件交付每一批答复，结束通知只负责返回最终状态和解绑。
-    pub(super) async fn listen(
-        &self,
-        inputs: Value,
-        host: &HostSession,
-        observer: Option<TurnObserver>,
-    ) -> Result<Value, BaseError> {
-        self.bind_input(inputs, host, observer, None, None)
-            .await?
-            .finish()
+    /// 打开或复用当前代的持续会话。宿主端口直接调用 Session::submit，
+    /// 本地 Android 入口在投递前另绑定本次输入的工具、语音及输出观察者。
+    ///
+    /// # Errors
+    /// 作用域不匹配、目录刷新失败、载入历史失败或实例关闭时返回错误。
+    pub async fn open_session(&self, scope: Scope, context: Attributes) -> PortResult<Session> {
+        if self.ports.is_none() {
+            return self.engine.open_session(scope, context).await;
+        }
+        if scope != self.scope(&scope.session_id) {
+            return Err(PortError::invalid("unexpected local scope"));
+        }
+        let host =
+            crate::session::create_agent_session(Some(&scope.session_id), Some(self.card.id()));
+        self.open_local(scope, context, &host)
             .await
-            .map_err(controller_error)
+            .map_err(|e| PortError::invalid(e.to_string()))
     }
 
-    async fn bind_input(
+    fn cards(&self, ports: &Ports) -> BTreeMap<String, ToolCard> {
+        let mut cards = lock(&ports.tools).clone();
+        for card in self.state.abilities.tool_cards() {
+            cards.insert(card.name().to_owned(), card.clone());
+        }
+        cards
+    }
+
+    async fn open_local(
         &self,
+        scope: Scope,
+        context: Attributes,
+        host: &HostSession,
+    ) -> Result<Session, BaseError> {
+        let ports = self.local_ports()?;
+        if scope.session_id.trim().is_empty() {
+            return Err(controller_error("session ID is required"));
+        }
+        let mut catalog = ports.catalog.lock().await;
+        if ports.stopped.load(Ordering::Acquire) {
+            return Err(controller_error("duplex agent stopped"));
+        }
+        lock(&ports.initial).take();
+        // 工具授权按绑定时的快照隔离。刷新目录时保留仍有在途工作的工具名。
+        let mut names: HashSet<_> = self.cards(ports).into_keys().collect();
+        ports.include_active_tools(&mut names);
+        if catalog.as_ref() != Some(&names) {
+            *catalog = None;
+            lock(&ports.policy_names).clone_from(&names);
+            let receipt = self.engine.refresh_capabilities("local", "local").await;
+            if receipt.status != "APPLIED" {
+                return Err(controller_error(receipt.reason));
+            }
+            *catalog = Some(names);
+        }
+        if ports.config.session_checkpoint {
+            ports
+                .checkpoints
+                .bind(&scope, host)
+                .map_err(controller_error)?;
+        }
+        let session = self
+            .engine
+            .begin_session(scope, context)
+            .map_err(controller_error)?;
+        drop(catalog);
+        session.ready().await.map_err(controller_error)?;
+        Ok(session)
+    }
+
+    pub(crate) fn bind(
+        &self,
+        session: &Session,
         inputs: Value,
         host: &HostSession,
-        observer: Option<TurnObserver>,
+        observer: Option<Delivery>,
+    ) -> Result<BoundInput, BaseError> {
+        self.bind_input(session, inputs, host, observer, None, None)
+    }
+
+    fn bind_input(
+        &self,
+        session: &Session,
+        inputs: Value,
+        host: &HostSession,
+        observer: Option<Delivery>,
         hooks: Option<Arc<base::Invocation>>,
         output: Option<mpsc::Sender<StreamFrame>>,
-    ) -> Result<RunningInput, BaseError> {
+    ) -> Result<BoundInput, BaseError> {
+        let ports = self.local_ports()?;
         let session_id = host.get_session_id();
         if session_id.trim().is_empty() {
             return Err(controller_error("session ID is required"));
@@ -507,81 +444,36 @@ impl DuplexReActAgent {
         if voice.is_none() && query.trim().is_empty() {
             return Err(controller_error("query is required"));
         }
-        let interactive = !turn_id.is_empty();
-        let cancelled = match &observer {
-            Some(host) => host
-                .before_submit(session_id)
-                .ok_or_else(|| controller_error("turn superseded"))?,
-            None => CancellationToken::new(),
-        };
-        let mut cards = lock(&self.ports.tools).clone();
-        for card in self.state.abilities.tool_cards() {
-            cards.insert(card.name().to_owned(), card.clone());
-        }
-        let turn = Arc::new(Turn {
+        let cancelled = CancellationToken::new();
+        let reply = Arc::new(LocalReply {
+            observer,
+            output,
+            seq: AtomicU32::new(0),
+            answer: Mutex::default(),
+            interrupted: AtomicBool::new(false),
+            cancelled: cancelled.clone(),
+        });
+        let owner = Arc::new(InputPorts {
             id: uuid::Uuid::new_v4().to_string(),
             session_id: session_id.to_owned(),
             state: self.state.clone(),
-            cards,
+            cards: self.cards(ports),
             hooks,
-            query,
             host_turn_id: turn_id,
-            observer,
-            wait_ms: inputs["merge_window_ms"].as_u64().filter(|_| interactive),
-            extend_ms: inputs["merge_extend_ms"].as_u64().filter(|_| interactive),
-            output,
             voice,
             voice_plan: Default::default(),
             accepted: Default::default(),
             serial_tools: Default::default(),
-            session: Default::default(),
+            session: session.clone(),
             cancelled,
-            seq: AtomicU32::new(0),
-            text: Default::default(),
+            endpoint: Arc::new(Endpoint::new(reply.clone())),
+            reply,
         });
-        // 同一引擎先刷新工具名再提交。模型和工具本身不占用这个锁。
-        let mut catalog = self.ports.catalog.lock().await;
-        if self.ports.stopped.load(Ordering::Acquire) {
-            return Err(controller_error("duplex agent stopped"));
-        }
-        // 引擎按设备缓存调度策略。保留在途轮次的策略，工具授权和执行仍按各轮快照隔离。
-        let mut names = turn.cards.keys().cloned().collect::<HashSet<_>>();
-        for active in lock(&self.ports.active).inputs.values() {
-            names.extend(active.cards.keys().cloned());
-        }
-        if catalog.as_ref() != Some(&names) {
-            *catalog = None;
-            lock(&self.ports.policy_names).clone_from(&names);
-            let receipt = self.engine.refresh_capabilities("local", "local").await;
-            if receipt.status != "APPLIED" {
-                return Err(controller_error(receipt.reason));
-            }
-            *catalog = Some(names);
-        }
-        let scope = self.scope(session_id);
-        if self.ports.config.session_checkpoint {
-            self.ports
-                .checkpoints
-                .bind(&scope, host)
-                .map_err(controller_error)?;
-        }
-        let session = self
-            .engine
-            .begin_session(scope, Attributes::new())
-            .map_err(controller_error)?;
-        lock(&self.ports.active)
-            .inputs
-            .insert(turn.id.clone(), turn.clone());
-        // 首句也先判定拒识，避免把噪声和内部拒识标记提交到会话历史。
-        let completion = if turn.voice.is_none() {
-            turn.post(&session)
-        } else {
-            turn.clone().review_and_post(session).boxed()
-        };
-        Ok(RunningInput {
-            turn,
-            ports: self.ports.clone(),
-            completion,
+        ports.attach(owner.clone());
+        Ok(BoundInput {
+            owner,
+            ports: ports.clone(),
+            query,
             finished: false,
         })
     }
@@ -602,30 +494,35 @@ impl DuplexReActAgent {
         if id.trim().is_empty() {
             return Err(controller_error("session ID is required"));
         }
-        let _guard = self.ports.catalog.lock().await;
-        let turns = lock(&self.ports.active)
-            .inputs
-            .values()
-            .filter(|t| t.session_id == id)
-            .cloned()
-            .collect::<Vec<_>>();
-        for t in turns {
-            t.cancel("session released");
-        }
+        let ports = self.local_ports()?;
+        let _guard = ports.catalog.lock().await;
+        ports.cancel_session(id);
         let scope = self.scope(id);
         self.engine.release_scope(&scope).await;
-        if self.ports.config.session_checkpoint {
-            self.ports.checkpoints.clear(&scope).await?;
+        if ports.config.session_checkpoint {
+            ports.checkpoints.clear(&scope).await?;
         }
         Ok(())
     }
 
     /// 停止引擎，取消仍在执行的输入，尝试保存已经提交的历史并释放写入权。
     pub async fn stop(&self) {
-        let _guard = self.ports.catalog.lock().await;
-        self.ports.stopped.store(true, Ordering::Release);
-        self.engine.stop("CANCEL").await;
-        self.ports.checkpoints.stop().await;
+        self.stop_sessions("CANCEL").await;
+    }
+
+    /// 以 CANCEL 或 DRAIN 关闭会话引擎，返回物理收尾回执。未识别的模式不会关闭引擎。
+    pub async fn stop_sessions(&self, mode: &str) -> Receipt {
+        let Some(ports) = &self.ports else {
+            return self.engine.stop(mode).await;
+        };
+        if !matches!(mode, "CANCEL" | "DRAIN") {
+            return self.engine.stop(mode).await;
+        }
+        let _guard = ports.catalog.lock().await;
+        ports.stopped.store(true, Ordering::Release);
+        let receipt = self.engine.stop(mode).await;
+        ports.checkpoints.stop().await;
+        receipt
     }
 
     #[cfg(test)]

@@ -10,7 +10,7 @@
 
 | SDK 调用方 | Java 入口 | 行为 |
 | --- | --- | --- |
-| 会话注册、模型及工具 | `api.session.SessionApi`、`sessionloop.SessionEngine.start` | 用 `Definition`、`Bindings` 绑定模型、输出、钩子、匹配器、执行器和回复端口 |
+| 会话注册、模型及工具 | `api.session.SessionApi`、`DuplexReActAgent.forSessions`, `sessionloop.SessionEngine.start` | 用 `Definition`、`Bindings` 绑定模型、输出、钩子、匹配器、执行器和回复端口 |
 | 上下文及持久化 | `SessionEngine.context`、`SessionApi.Session.AsyncContextEngine` | 每代独立加载快照，分别读取模型和匹配器窗口，按提交标识持久化和查询回执 |
 | 远端委派 | `sessionadapter.A2aCallAdapter`、`A2aIngressAdapter`、`A2aRpcHandler`、`A2aRpcRequest`、`A2aRpcSend`、`A2aRpcPublisher` | 解析路由和请求，按连接键绑定任务，发布进度与终态，处理查询及取消 |
 | 工具发现及执行 | `sessionadapter.McpCallAdapter`、`McpCatalog`、`McpToolDescriptor`、`McpPayload`、`McpResult` | 协商协议、校验目录版本、准备实参、轮询任务及解析返回值 |
@@ -21,13 +21,28 @@
 
 发现目录时，`A2aCallAdapter.rpc` 接受相对路径或空路径，补齐 `/a2a/jsonrpc`，保留已有的 `/jsonrpc` 后缀。实际发起委派仍需要有效的 HTTP(S) 地址。候选实例必须使用绝对地址，HTTPS 服务不能降级到 HTTP。
 
+## SDK 持续会话
+
+`DuplexReActAgent.forSessions(definition, bindings)` 接入 SA 和 DA 自有的模型、工具、输出和上下文。持有实例至服务注销，按注册名刷新能力，然后复用会话。下面的代码假定调用方已经提供定义、绑定、作用域和输入。
+
+```java
+var agent = DuplexReActAgent.forSessions(definition, bindings);
+var session = agent.openSession(scope, Map.of()).toCompletableFuture().join();
+var first = session.submit(u1);
+var next = session.submit(u2);
+```
+
+七参数 `SessionApi.Bindings` 默认使用 `ReceiptBoundary.COMMIT`。U1 提交后，U2 可以在旧工具尚未结束时提交，工具结果仍然通过 `SessionOutput.Endpoint` 交付。需要等待关联工具、输出和写入时，用第八个参数选择 `ReceiptBoundary.AFTER_FOLLOW_UPS`。DA 使用委派终态。`completed()` 只给出状态。宿主应保留端点直到输出交付完成，并在结束时释放会话和关闭智能体。
+
+`sessionadapter.RemoteAgent` 为普通 A2A 提供 `invoke` 和 `stream`。将同一个代理传给 `A2aCallAdapter` 可共享协议、任务控制和连接释放。SA 可以合并来自不同 DA 的工具结果，DA 可独立关闭合并。用 `release(scope)` 分离同名会话的不同代次。
+
 ## 会话与回执
 
-1. 以 `SA` 或 `DA` 角色调用 `SessionEngine.start`。`DA` 必须注册回复端口。配置和匹配器名称在启动时校验。定义变更通过 `Agent.reloadDefinition` 发布。
-2. 调用 `Agent.refreshCapabilities(tenantId, source)`，其中 `source` 为执行器注册名。随后调用 `openSession(scope, initialContext)`。并发打开同一作用域时，同代会话共享 Java 对象。重开后，旧回调不能写入新代。
-3. `Session.submit(input)` 返回 `RequestReceipt`。分别等待 `admitted()` 和 `completed()`，并检查 `Receipt.status()` 与 `reason()`。宿主从 `FrameSink` 返回模型帧，从 `BoundCall` 返回带版本的工具事实。异步端口可在不同线程回调，应遵守剩余时间以及 `BooleanSupplier` 提供的有效期。
+1. 以 `SA` 或 `DA` 角色调用 `DuplexReActAgent.forSessions`。`DA` 必须注册回复端口。配置和匹配器名称在启动时校验。定义变更通过 `DuplexReActAgent.reloadDefinition` 发布。
+2. 调用 `DuplexReActAgent.refreshCapabilities(tenantId, source)`，其中 `source` 为执行器注册名。随后调用 `openSession(scope, initialContext)`。并发打开同一作用域时，同代会话共享 Java 对象。重开后，旧回调不能写入新代。
+3. `Session.submit(input)` 返回 `RequestReceipt`。按需观察 `admitted()` 和 `completed()`，并检查 `Receipt.status()` 与 `reason()`。宿主从 `FrameSink` 返回模型帧，从 `BoundCall` 返回带版本的工具事实。异步端口可在不同线程回调，应遵守剩余时间以及 `BooleanSupplier` 提供的有效期。
 4. `Session.cancel(target, reason)` 请求取消。宿主通过 `Handle.stopped()` 确认物理任务已经停止。保留的 `BoundCall` 仍绑定原邮箱，重复和迟到的回执由该邮箱判定。A2A 接收者抛出异常时不会提前确认，重试沿用原回执标识。入站任务取消通过 `A2aRpcRequest.control()` 异步返回结果。接收线程不必等待正在交付的终态。
-5. 等待 `Session.release(reason)` 或通过 `released()` 观察被动回收。注销时等待 `Agent.stop("DRAIN")` 或 `Agent.stop("CANCEL")`。使用 JNI 的线程应避免在回调内同步等待同一会话。
+5. 等待 `Session.release(reason)` 或通过 `released()` 观察被动回收。实例注销时调用 `agent.close()`。使用 JNI 的线程应避免在回调内同步等待同一会话。
 
 单工具委派中，如果 `WORKING` 进度带有可提交的预备文本，Rust 会在本地确认工具结果后再发出进度回执。若终态先到并撤销了仍在处理的进度，宿主只收到终态。没有预备文本的状态消息和多工具组的 `CONTROL` 通知仍然直接转发。
 
@@ -79,11 +94,11 @@ cargo test --locked -p openjiuwen-core --lib mcp_transport_failures
 
 ## 本地文本和语音接入
 
-桌面 JAR、`l2`、`full` 和 `cockipt_device` 提供 `DuplexReActAgent`。通过 `ReactRuntimeConfig.builder()` 指定 `reactConfig`、系统提示词和 `llmStreaming`，再传入构造函数。卡片 ID 非空，配置中的 `agentId` 如有设置必须与它相同。`getConfig()` 返回的 `DuplexControllerConfig` 固定开启会话原子提交。`configure` 接受该配置或仅含 `enableSessionUaAtomicity=true` 的 Map。`getController()` 用于读取卡片、配置和能力，不提供 Java 任务调度器。
+桌面 JAR、`l2`、`full` 和 `cockipt_device` 提供 `DuplexReActAgent`。通过 `ReactRuntimeConfig.builder()` 指定 `reactConfig`、系统提示词和 `llmStreaming`，再传入构造函数。卡片 ID 非空，配置中的 `agentId` 如有设置必须与它相同。`getConfig()` 返回的 `DuplexControllerConfig` 固定开启会话原子提交。`configure` 接受该配置或含 `enableSessionUaAtomicity=true` 的单项 Map。首次开会话前可以调用 `agent.configure(Map.of("mergeWaitMs", 2000L, "mergeWindowExtendMs", 0L))` 固定窗口。`getController()` 用于读取卡片、配置和能力，不提供 Java 任务调度器。
 
-通过 `Runner.resourceMgr().addTool(tool, agentId)` 注册本地实现并用 `agent.getAbilityManager().add(tool.getCard())` 声明能力。`Runner.runAgent` 传入含 `query` 的 Map 和会话 ID。使用 `DuplexAgentTurnRuntime.attach(agent)` 时，先安装 `setListener`，再用 `startTurn(sessionId, messageJson, turnId)` 提交请求。`messageJson` 含 `query`，可选 `merge_window_ms` 和 `merge_extend_ms`。轮次 ID 为空时由内核生成。
+通过 `Runner.resourceMgr().addTool(tool, agentId)` 注册本地实现并用 `agent.getAbilityManager().add(tool.getCard())` 声明能力。`Runner.runAgent` 传入含 `query` 的 Map 和会话 ID。使用 `DuplexAgentTurnRuntime.attach(agent)` 时，先安装 `setListener`，再用 `startTurn(sessionId, messageJson, turnId)` 提交请求。`messageJson` 含 `query`。轮次 ID 为空时由内核生成。
 
-返回句柄表示已受理。监听器接收异步 JSON，按 `sessionId` 和 `turnId` 分发。文本 API 共用一个进程级监听器，重复安装会替换前一个。使用 `cancelTurn(handle.turnId())` 取消活动轮次。`close()` 解除该运行时的监听，不会关闭智能体。停止音频输入并关闭 [DuplexVoiceRuntime](../cokpit_device/cokpit_device_api.md) 后再释放共用会话。参见 [本地 Java 示例](<../../OpenJiuwen Rust API (JNI) 文档.md#47-duplex-agent-使用说明>)。
+返回句柄表示已受理。监听器接收异步 JSON，按 `sessionId` 和 `turnId` 分发。每个 `attach` 实例有独立的监听器和取消范围。使用 `cancelTurn(handle.turnId())` 取消活动轮次。`close()` 解除该运行时的监听，不会关闭智能体。停止音频输入并关闭 [DuplexVoiceRuntime](../cokpit_device/cokpit_device_api.md) 后再释放共用会话。参见 [本地 Java 示例](<../../OpenJiuwen Rust API (JNI) 文档.md#47-duplex-agent-使用说明>)。
 
 ### 跨实例恢复历史
 

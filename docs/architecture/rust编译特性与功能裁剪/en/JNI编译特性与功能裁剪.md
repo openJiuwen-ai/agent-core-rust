@@ -91,6 +91,8 @@ cockipt_device = [
 
 Java membership follows `java-api-tiers.tsv` / `java-api-cockipt-device.tsv` and profile markers. Multi-Agent / local Duplex Java types are present on the device profile; MCP client/tool/JNI classes are not. Network `Builder.embedding(...)` starts at standard L1; host Embedding is available on the device profile.
 
+The Java `session` region is enabled in `l2` and `full`. The desktop JAR offers the same SDK entry points. They include `DuplexReActAgent.forSessions`, `SessionOutput`, `OutputQueue` and the duplex protocol `RemoteAgent`. The text and voice facades on `cockipt_device` open sessions natively and omit the SDK ports and A2A client. `JavaApiProfiles` verifies both inclusion and exclusion with compilation probes.
+
 ## 2. Building an AAR from configuration
 
 ```ini

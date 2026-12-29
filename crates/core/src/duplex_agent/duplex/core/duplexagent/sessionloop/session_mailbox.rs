@@ -18,7 +18,7 @@ struct Sender {
     seq: u64,
 }
 
-pub(super) type Observer = Arc<dyn Fn(u64, &str, serde_json::Value) + Send + Sync>;
+pub(super) use super::super::session_api::SessionDiagnostics as Observer;
 
 impl SessionMailbox {
     pub(super) fn new(clock: Clock) -> (Self, mpsc::UnboundedReceiver<Envelope>) {

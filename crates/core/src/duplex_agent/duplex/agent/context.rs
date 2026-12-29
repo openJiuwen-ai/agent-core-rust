@@ -36,14 +36,12 @@ impl Context for History {
             writer.publish(write)?;
         }
         if let Some(plan) = write.segment.last().filter(|row| !row.calls.is_empty()) {
-            let turn = self.ports.turn(origin)?;
+            let turn = self.ports.lookup(origin)?;
             if turn.voice.is_some() {
                 turn.voice_plan
                     .get_or_init(|| plan.calls.iter().map(host_call).collect());
             }
-            lock(&self.ports.active)
-                .groups
-                .insert(write.commit_id.clone(), Arc::downgrade(&turn));
+            self.ports.bind_group(write.commit_id.clone(), &turn);
         }
         Ok(write.segment.clone())
     }
@@ -78,8 +76,8 @@ impl Hooks for Ports {
                 .get("awaitingToolAnswer")
                 .is_some_and(|v| v == "true")
         {
-            let turn = self.turn(&view)?;
-            if turn.observer.is_some() && turn.voice.is_none() {
+            let turn = self.lookup(&view)?;
+            if turn.reply.observer.is_some() && turn.voice.is_none() {
                 view.environment
                     .insert("annotateInterrupt".into(), "true".into());
             }
@@ -91,7 +89,7 @@ impl Hooks for Ports {
 #[async_trait]
 impl Matcher for Ports {
     async fn match_input(&self, input: RoundInput) -> PortResult<Match> {
-        let turn = self.turn(&input.view)?;
+        let turn = self.lookup(&input.view)?;
         let Some(voice) = &turn.voice else {
             return Ok(Match::Miss);
         };

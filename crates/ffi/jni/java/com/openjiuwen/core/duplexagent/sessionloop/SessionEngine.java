@@ -26,7 +26,8 @@ public final class SessionEngine {
         Objects.requireNonNull(definition);
         var ports = new SessionPorts(Objects.requireNonNull(bindings));
         return new NativeAgent(JniSession.create("agent", ports, Map.of(
-                "definition", definition, "tracing", ports.tracing(), "matchers", bindings.matchers().keySet(),
+                "definition", definition, "tracing", ports.tracing(),
+                "receiptBoundary", bindings.receiptBoundary(), "matchers", bindings.matchers().keySet(),
                 "executors", bindings.executors().keySet(), "replies", bindings.replies().isPresent())));
     }
 

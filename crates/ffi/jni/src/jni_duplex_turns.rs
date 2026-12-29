@@ -7,8 +7,8 @@ use openjiuwen_core::duplexagent::turns::{
 };
 use serde_json::{json, Value};
 use std::sync::{
-    atomic::{AtomicBool, Ordering},
-    Arc, OnceLock,
+    atomic::{AtomicI64, Ordering},
+    Arc, Mutex, OnceLock,
 };
 
 use crate::duplex_react_agent::get_duplex_react_agent;
@@ -17,7 +17,8 @@ use crate::TOKIO_RUNTIME;
 use openjiuwen_core::common::exception::BaseError;
 
 const CLASS_PATH: &str = "com/openjiuwen/jni/JniDuplexTurnRuntime";
-use jni::sys::{jboolean, jstring, JNI_FALSE, JNI_TRUE};
+use jni::sys::{jboolean, jlong, jstring, JNI_FALSE, JNI_TRUE};
+use std::collections::HashMap;
 fn respond(env: &mut JNIEnv, value: Value) -> jstring {
     let text = serde_json::to_string(&value).unwrap_or_else(|_| "{\"ok\":false}".to_string());
     new_jstring(env, &text)
@@ -40,15 +41,49 @@ fn error_from_core(error: &BaseError) -> Value {
         .unwrap_or(message);
     error_response(code, message)
 }
-#[no_mangle]
-pub extern "system" fn duplex_turn_native_cancel(
-    mut env: JNIEnv,
-    _class: JClass,
-    turn_id: JString,
-) -> jboolean {
+fn hosts() -> &'static Mutex<HashMap<i64, Arc<DuplexTurnRegistry>>> {
+    static HOSTS: OnceLock<Mutex<HashMap<i64, Arc<DuplexTurnRegistry>>>> = OnceLock::new();
+    HOSTS.get_or_init(|| {
+        let fallback = DuplexTurnRegistry::global();
+        fallback.set_event_sink(Some(Arc::new(JavaTurnEventSink(0))));
+        Mutex::new(HashMap::from([(0, fallback)]))
+    })
+}
+fn host(id: i64) -> Option<Arc<DuplexTurnRegistry>> {
+    hosts()
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .get(&id)
+        .cloned()
+}
+extern "system" fn open_host(_: JNIEnv, _: JClass) -> jlong {
+    static NEXT: AtomicI64 = AtomicI64::new(1);
+    let id = NEXT.fetch_add(1, Ordering::Relaxed);
+    let registry = Arc::new(DuplexTurnRegistry::default());
+    registry.set_event_sink(Some(Arc::new(JavaTurnEventSink(id))));
+    hosts()
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .insert(id, registry);
+    id
+}
+extern "system" fn close_host(_: JNIEnv, _: JClass, id: jlong) {
+    if id == 0 {
+        return;
+    }
+    let registry = hosts()
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .remove(&id);
+    if let Some(registry) = registry {
+        registry.close();
+    }
+}
+extern "system" fn cancel(mut env: JNIEnv, _: JClass, owner: jlong, turn_id: JString) -> jboolean {
+    let Some(registry) = host(owner) else {
+        return JNI_FALSE;
+    };
     let turn_id = extract_jstring(&mut env, turn_id);
-    let registry = DuplexTurnRegistry::global();
-
     let _guard = TOKIO_RUNTIME.enter();
     if registry.cancel_turn(&turn_id) {
         JNI_TRUE
@@ -56,20 +91,10 @@ pub extern "system" fn duplex_turn_native_cancel(
         JNI_FALSE
     }
 }
-#[no_mangle]
-pub extern "system" fn duplex_turn_native_set_listener_enabled(
-    _env: JNIEnv,
-    _class: JClass,
-    enabled: jboolean,
-) {
-    turn_sink()
-        .java_enabled
-        .store(enabled != JNI_FALSE, Ordering::SeqCst);
-}
-#[no_mangle]
-pub extern "system" fn duplex_turn_native_start_agent(
+extern "system" fn start(
     mut env: JNIEnv,
     _class: JClass,
+    owner: jlong,
     agent_id: JString,
     session_id: JString,
     message_json: JString,
@@ -118,36 +143,23 @@ pub extern "system" fn duplex_turn_native_start_agent(
     let mut request = DuplexTurnStartRequest::new(session_id, message);
     request.turn_id = (!requested_turn_id.is_empty()).then(|| requested_turn_id.to_owned());
     let _guard = TOKIO_RUNTIME.enter();
-    match DuplexTurnRegistry::global().start_turn(executor, request) {
+    let Some(registry) = host(owner) else {
+        return respond(&mut env, error_response("TURN_INACTIVE", "host closed"));
+    };
+    match registry.start_turn(executor, request) {
         Ok(id) => respond(&mut env, json!({"ok":true,"turnId":id,"status":"ACCEPTED"})),
         Err(error) => respond(&mut env, error_from_core(&error)),
     }
 }
-struct JavaTurnEventSink {
-    java_enabled: AtomicBool,
-}
-
-static TURN_SINK: OnceLock<Arc<JavaTurnEventSink>> = OnceLock::new();
-
-fn turn_sink() -> &'static Arc<JavaTurnEventSink> {
-    TURN_SINK.get_or_init(|| {
-        let sink = Arc::new(JavaTurnEventSink {
-            java_enabled: AtomicBool::new(false),
-        });
-        DuplexTurnRegistry::global().set_event_sink(Some(sink.clone()));
-        sink
-    })
-}
+struct JavaTurnEventSink(i64);
 
 #[async_trait]
 impl DuplexTurnEventSink for JavaTurnEventSink {
     async fn emit(&self, event: Value) {
-        if self.java_enabled.load(Ordering::SeqCst) {
-            dispatch_to_java(&event);
-        }
+        dispatch_to_java(self.0, &event);
     }
 }
-fn dispatch_to_java(event: &Value) {
+fn dispatch_to_java(owner: i64, event: &Value) {
     let payload = event.to_string();
     let vm_ptr = crate::JVM_RAW.load(Ordering::SeqCst);
     if vm_ptr.is_null() {
@@ -173,9 +185,9 @@ fn dispatch_to_java(event: &Value) {
         let event = JObject::from(env.new_string(&payload)?);
         env.call_static_method(
             class,
-            "dispatchEvent",
-            "(Ljava/lang/String;)V",
-            &[JValue::Object(&event)],
+            "dispatch",
+            "(JLjava/lang/String;)V",
+            &[JValue::Long(owner), JValue::Object(&event)],
         )?;
         Ok(())
     });
@@ -187,24 +199,20 @@ fn dispatch_to_java(event: &Value) {
 
 /// 只在端侧双工档位注册前台轮次入口。
 pub fn register_duplex_turn_methods(env: &mut JNIEnv) {
-    let _ = turn_sink();
     let methods = [
         jni::NativeMethod {
-            name: jni::strings::JNIString::from("nativeCancelTurn"),
-            sig: jni::strings::JNIString::from("(Ljava/lang/String;)Z"),
-            fn_ptr: duplex_turn_native_cancel as *mut std::ffi::c_void,
+            name: "open".into(), sig: "()J".into(), fn_ptr: open_host as *mut _,
         },
         jni::NativeMethod {
-            name: jni::strings::JNIString::from("nativeSetListenerEnabled"),
-            sig: jni::strings::JNIString::from("(Z)V"),
-            fn_ptr: duplex_turn_native_set_listener_enabled as *mut std::ffi::c_void,
+            name: "release".into(), sig: "(J)V".into(), fn_ptr: close_host as *mut _,
         },
         jni::NativeMethod {
-            name: jni::strings::JNIString::from("nativeStartAgentTurn"),
-            sig: jni::strings::JNIString::from(
-                "(Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;)Ljava/lang/String;",
-            ),
-            fn_ptr: duplex_turn_native_start_agent as *mut std::ffi::c_void,
+            name: "cancel".into(), sig: "(JLjava/lang/String;)Z".into(), fn_ptr: cancel as *mut _,
+        },
+        jni::NativeMethod {
+            name: "start".into(),
+            sig: "(JLjava/lang/String;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;)Ljava/lang/String;".into(),
+            fn_ptr: start as *mut _,
         },
     ];
 

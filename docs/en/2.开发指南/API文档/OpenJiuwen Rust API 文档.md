@@ -36,6 +36,6 @@ Unsupported typed calls fail at Java compilation; shared methods such as
 Use one profile per application and recompile consumers when switching. See the
 [JNI build guide](../../../../crates/ffi/jni/README.md#building-the-artifacts).
 
-Local text and voice adapters live under `crates/core/src/duplex_agent/duplex/agent/` and `crates/core/src/duplex_agent/duplex/voice/`. Both use the public `openjiuwen_core::duplexagent` path. The [Java to Rust source map](../../../architecture/duplex-java-rust.csv) lists 134 file pairs, including the Rust implementations of Java's `foundation` components in their respective modules. See the [Duplex guide](core/duplexagent/duplexagent.md) for the session, protocol and voice APIs.
+`openjiuwen_core::duplexagent` exposes local agents and host-bound sessions. Under `crates/core/src/duplex_agent/duplex/`, `agent/` assembles ports, `voice/` provides audio capabilities and `host/` owns device policy. See the [156 primary file pairs](../../../architecture/duplex-java-rust.csv), [shared Java and JNI host files](../../../architecture/duplex-java-host-rust.csv) and the [duplex guide](core/duplexagent/duplexagent.md).
 
 See the [core overview](core.README.md#prerequisites) for dependency configuration, Rustdoc validation commands, and feature conditions.

@@ -491,6 +491,8 @@ async fn cancel_during_merged_inference(cancel_first: bool) {
         "cancel_owner"
     };
     let (agent, listener) = named_host(id, false).await;
+    assert!(agent.configure_window(6000, 0).unwrap());
+    assert!(!agent.configure_window(1, 0).unwrap());
     let name = format!("merged_tool_{id}");
     let card = ToolCard::new(&name, &name, "验证合并后撤销单个输入");
     let (start_tx, mut starts) = tokio::sync::mpsc::unbounded_channel();
@@ -520,9 +522,7 @@ async fn cancel_during_merged_inference(cancel_first: bool) {
                 .run_turn(DuplexTurnContext::new(
                     input,
                     "session",
-                    json!({
-                        "query":input,"merge_window_ms":6000,"merge_extend_ms":0
-                    }),
+                    json!({"query":input}),
                 ))
                 .await
         })

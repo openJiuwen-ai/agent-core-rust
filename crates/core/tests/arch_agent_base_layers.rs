@@ -181,14 +181,22 @@ fn duplexagent_must_not_name_agent_impl_modules() {
     for anchor in [
         "src/duplex_agent/duplex/agent/mod.rs",
         "src/duplex_agent/duplex/agent/base.rs",
-        "src/duplex_agent/duplex/agent/turns.rs",
+        "src/duplex_agent/duplex/agent/invocation.rs",
+        "src/duplex_agent/duplex/agent/local_tools.rs",
+        "src/duplex_agent/duplex/agent/ports.rs",
+        "src/duplex_agent/duplex/agent/duplex_stream.rs",
+        "src/duplex_agent/duplex/agent/session_output.rs",
+        "src/duplex_agent/duplex/host/android.rs",
+        "src/duplex_agent/duplex/host/output_queue.rs",
         "src/duplex_agent/duplex/agent/tools.rs",
         "src/duplex_agent/duplex/agent/inference.rs",
-        "src/duplex_agent/duplex/voice/voice_turn_runtime.rs",
+        "src/duplex_agent/duplex/host/voice_turn_runtime.rs",
         "src/duplex_agent/duplex/voice/voice_agent_turn_executor.rs",
         "src/duplex_agent/duplex/api/duplexagent/api/session/session_api.rs",
         "src/duplex_agent/duplex/core/duplexagent/sessionloop/async_react_loop.rs",
         "src/duplex_agent/protocol/common/duplexagent/sessionadapter/rpc_transport.rs",
+        "src/duplex_agent/protocol/a2a/duplexagent/sessionadapter/remote_agent.rs",
+        "src/duplex_agent/protocol/a2a/duplexagent/sessionadapter/a2a_remote_client.rs",
         "src/common/llm_task_scope.rs",
         "src/common/logging/ojw_log_support.rs",
         "src/models/http/model_http_engine.rs",
@@ -235,7 +243,7 @@ fn duplex_runtime_must_use_the_session_engine() {
         assert!(!root.join(dir).exists(), "重复的双工模块目录 {dir}");
     }
     let mut files = Vec::new();
-    for dir in ["duplex/agent", "duplex/voice"] {
+    for dir in ["duplex/agent", "duplex/voice", "duplex/host"] {
         rust_files(&root.join("duplex_agent").join(dir), &mut files);
     }
     let mut engines = Vec::new();
@@ -245,11 +253,14 @@ fn duplex_runtime_must_use_the_session_engine() {
         }
         let src = fs::read_to_string(&file).unwrap();
         for (lineno, line) in code_lines(&src) {
-            if line.contains("SessionEngine::start(") {
+            if line.contains("SessionEngine::start") {
                 engines.push(rel_path(&file));
             }
             assert!(
-                !line.contains("schedule_interval") && !line.contains("time::interval("),
+                !line.contains("schedule_interval")
+                    && !line.contains("time::interval(")
+                    && !line.contains("submit_observed")
+                    && !line.contains("submit_if_active"),
                 "轮次应由事件驱动，见 {}:{lineno}",
                 rel_path(&file)
             );

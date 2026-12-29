@@ -35,8 +35,51 @@ struct State {
     cleanup: Option<Box<dyn FnOnce() + Send>>,
 }
 
+/// 普通远程调用没有工具轮次。只提取本次传输和追踪需要的字段，不构造虚拟 Execution。
+pub(super) struct AttemptInfo {
+    pub(super) operation_key: String,
+    remaining: Duration,
+    tool: Option<ToolTrace>,
+    all_progress: bool,
+}
+
+struct ToolTrace {
+    session: String,
+    group: String,
+    call: String,
+    name: String,
+    attempt: u32,
+}
+
+impl AttemptInfo {
+    pub(super) fn tool(call: &Execution) -> Self {
+        Self {
+            operation_key: call.operation_key.clone(),
+            remaining: call.remaining,
+            tool: Some(ToolTrace {
+                session: call.scope.session_id.clone(),
+                group: call.group_id.clone(),
+                call: call.call.call_id.clone(),
+                name: call.call.name.clone(),
+                attempt: call.attempt,
+            }),
+            all_progress: false,
+        }
+    }
+
+    #[cfg(feature = "a2a_remote")]
+    pub(super) fn remote(key: &str, remaining: Duration, all_progress: bool) -> Self {
+        Self {
+            operation_key: key.to_owned(),
+            remaining,
+            tool: None,
+            all_progress,
+        }
+    }
+}
+
 pub(super) struct ProtocolAttempt {
-    pub(super) request: Execution,
+    pub(super) request: AttemptInfo,
     pub(super) transport: Arc<dyn RpcTransport>,
     until: Instant,
     channel: BoundCall,
@@ -46,7 +89,7 @@ pub(super) struct ProtocolAttempt {
 
 impl ProtocolAttempt {
     pub(super) fn start<F: Future<Output = RpcResult<()>> + Send + 'static>(
-        request: Execution,
+        request: AttemptInfo,
         channel: BoundCall,
         transport: Arc<dyn RpcTransport>,
         observer: Option<RpcObserver>,
@@ -248,7 +291,9 @@ impl ProtocolAttempt {
         answerable: bool,
     ) {
         let mut state = self.lock();
-        if state.terminal || (kind == ReportKind::Working && state.working) {
+        if state.terminal
+            || (kind == ReportKind::Working && state.working && !self.request.all_progress)
+        {
             return;
         }
         state.working |= kind == ReportKind::Working;
@@ -385,16 +430,18 @@ impl ProtocolAttempt {
 }
 
 // 仅记录受控字段，不得输出地址、鉴权首部、工具参数或会话元数据。
-fn observation(call: &Execution, request: &RpcRequest) -> Value {
+fn observation(call: &AttemptInfo, request: &RpcRequest) -> Value {
     let mut row = json!({
         "method": request.method,
-        "remainingMs": request.remaining.as_millis(),
-        "sessionId": call.scope.session_id,
-        "groupId": call.group_id,
-        "callId": call.call.call_id,
-        "name": call.call.name,
-        "attempt": call.attempt
+        "remainingMs": request.remaining.as_millis()
     });
+    if let Some(tool) = &call.tool {
+        row["sessionId"] = json!(tool.session);
+        row["groupId"] = json!(tool.group);
+        row["callId"] = json!(tool.call);
+        row["name"] = json!(tool.name);
+        row["attempt"] = json!(tool.attempt);
+    }
     if request.method == "tools/call" {
         row["command"] = json!(request.params["name"].as_str().unwrap_or_default());
         row["control"] = json!(request

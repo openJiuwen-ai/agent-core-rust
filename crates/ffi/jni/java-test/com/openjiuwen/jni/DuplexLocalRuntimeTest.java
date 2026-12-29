@@ -206,6 +206,32 @@ class DuplexLocalRuntimeTest {
         }
     }
 
+    @Test
+    void independentHostsCanReuseBothSessionAndTurnIds() throws Exception {
+        var requests = new CopyOnWriteArrayList<JsonNode>();
+        var server = model(0, requests);
+        var a = new LinkedBlockingQueue<String>();
+        var b = new LinkedBlockingQueue<String>();
+        try (var first = agent(server, "host_a"); var second = agent(server, "host_b");
+             var left = DuplexAgentTurnRuntime.attach(first); var right = DuplexAgentTurnRuntime.attach(second)) {
+            left.setListener(a::offer);
+            right.setListener(b::offer);
+            left.startTurn("same", "{\"query\":\"左侧\"}", "same");
+            right.startTurn("same", "{\"query\":\"右侧\"}", "same");
+            for (var events : List.of(a, b)) {
+                take(events, "TURN_STARTED", "same");
+                take(events, "TURN_MERGED", "same");
+                take(events, "TURN_COMPLETED", "same");
+            }
+            left.close();
+            right.startTurn("same", "{\"query\":\"继续\"}", "same");
+            take(b, "TURN_STARTED", "same");
+            take(b, "TURN_MERGED", "same");
+            take(b, "TURN_COMPLETED", "same");
+            assertTrue(a.isEmpty() && b.isEmpty());
+        } finally { server.stop(0); }
+    }
+
     // 测试框架会主动结束测试进程，须用独立 JVM 检测阻止正常退出的原生线程。
     @Test
     void closingLocalTurnsAllowsJvmShutdown(@org.junit.jupiter.api.io.TempDir Path temp) throws Exception {
@@ -292,8 +318,9 @@ class DuplexLocalRuntimeTest {
             Runner.resourceMgr().addTool(tool, agent.getCard().getId());
             agent.getAbilityManager().add(card);
             runtime.setListener(events::offer);
-            String first = "{\"query\":\"一档\",\"merge_window_ms\":4000}";
-            String next = JSON.writeValueAsString(Map.of("query", "两档", "merge_window_ms", late ? 150 : 4000));
+            agent.configure(Map.of("mergeWaitMs", late ? 150 : 4000, "mergeWindowExtendMs", 0));
+            String first = JSON.writeValueAsString(Map.of("query", "一档"));
+            String next = JSON.writeValueAsString(Map.of("query", "两档"));
             assertEquals("first", runtime.startTurn(session, first, "first").turnId());
             take(events, "TURN_STARTED", "first");
             assertTrue(entered.await(6, TimeUnit.SECONDS), () -> events + " 请求 " + requests);

@@ -4,7 +4,7 @@
 
 双工接口由 `crates/core/src/duplex_agent.rs` 导出。会话实现位于 `duplex_agent/duplex/`，协议适配器位于 `duplex_agent/protocol/`。Java `foundation` 对应的共享组件按职责分布在 `common/`、`models/`、`context/`、`controller/` 和 `agent_base/`。调用方使用下文列出的公开 Rust 路径。
 
-端侧文本适配和轮次管理位于 `duplex_agent/duplex/agent/`，音频端口与语音运行时位于 `duplex_agent/duplex/voice/`。两条路径使用同一个 `session::SessionEngine`。持有同一个智能体并复用会话 ID 时，语音和文本可以读取对方已提交的历史。
+`duplex_agent/duplex/agent/` 装配智能体，`duplex/voice/` 提供音频端口，`duplex/host/` 管理设备端的前台接管、拒识恢复和补充答复。使用同一智能体和会话 ID 的文本和语音共享已经提交的历史。
 
 ## 入口与依赖
 
@@ -12,10 +12,10 @@
 | --- | --- | --- |
 | 创建本地智能体，读取文本增量和终态 | `DuplexReActAgent`、`react::ReactRuntimeConfig`、`DuplexStream`、`StreamFrame` | `duplex_core` |
 | 提交和取消轮次，监听接管与合并事件 | `turns::{DuplexTurnRegistry, DuplexTurnStartRequest, SingleAgentTurnExecutor}` | `duplex_core` |
-| 自行接入模型、工具、上下文和输出 | `session::{SessionEngine, Definition, Bindings, Agent, Session}` | `duplex_core` |
+| 自行接入模型、工具、上下文和输出 | `DuplexReActAgent::for_sessions`, `SessionOutput`, `session::{SessionEngine, Definition, Bindings, Agent, Session}` | `duplex_core` |
 | 语音输入和轮次管理 | `voice::{AudioFrame, AsrFinal, AudioFcPort}`、`voice::{VoiceTurnRuntime, VoiceAgentTurnExecutor}` | `duplex_core`，HTTP 客户端另需 `net-http` |
 | MCP 调用与任务查询 | `protocol::{McpCallAdapter, McpRoute, McpCatalog}` | `duplex_local` 包含 `duplex_core` 和 `tools-mcp` |
-| A2A 出站委托、入站任务和回复 | `protocol::{A2aCallAdapter, A2aIngressAdapter, A2aRpcHandler}` | `duplex_core` 与 `a2a_remote`，也可使用包含 MCP 的 `duplex_agent` |
+| A2A 出站委托、入站任务和回复 | `protocol::{RemoteAgent, RemoteCall, RemoteMessage, RemoteResult, A2aCallAdapter, A2aIngressAdapter, A2aRpcHandler}` | `duplex_core` 与 `a2a_remote`，也可使用包含 MCP 的 `duplex_agent` |
 
 在 Tokio 运行时中调用 `DuplexReActAgent::new(card, config).await`，成功时返回 `Arc<DuplexReActAgent>`。`ReactRuntimeConfig::new(react, prompt)` 要求 `react.model_client_config` 已配置。使用内置 OpenAI 客户端时还需启用 `models-openai`。模型请求默认非流式，可用 `with_streaming(true)` 开启。通过 `Runner` 按智能体 ID 注册工具后，调用 `add_tool_shared(card).await`，新工具从下一次提交生效。
 
@@ -76,13 +76,21 @@ async fn run_once(agent: &DuplexReActAgent) {
 }
 ```
 
+## 持续会话与输出端点
+
+SDK 使用 `DuplexReActAgent::for_sessions(definition, bindings)` 创建长期实例。先调用 `refresh_capabilities`，再调用 `open_session(scope, context)`。每条输入只调用 `session.submit(input)`。U2 可以在 U1 工具返回前提交。`reload_definition` 更新后续会话使用的定义，`stop_sessions("DRAIN")` 可以等待工作收尾。自定义绑定的实例从端口接收输入输出，`invoke_controller` 等本地入口需要本地构造函数。
+
+`SessionOutput::new(lookup)` 由宿主按作用域、代次和 `view.environment["inputId"]` 查找 `Arc<Endpoint>`。工具轮的 `origin_id` 标识批次。`Endpoint::new(observer)` 将逐段文本、封口和结束分别交给 `SessionObserver::on_segment`、`on_sealed` 和 `on_end`。跳号或交付失败时 `on_failure` 接收错误，重复片段和重复封口会被忽略。端点已经解绑时返回 `CLOSED`。
+
+默认 `ReceiptBoundary::Commit` 在 U 提交后发布 `completed()`，端点仍可收到 T。`for_sessions_with_options(definition, bindings, ReceiptBoundary::AfterFollowUps, None)` 会等到关联工具、输出和写入收尾。本地调用用它回收绑定。已提交的请求在工作收尾前被取消时返回 `CANCELLED`，会话提前关闭时返回 `FAILED`。DA 使用委派终态。两种等待方式都通过 `Output` 交付正常回答。
+
 ## 会话契约
 
-1. 在 Tokio 运行时中调用 `SessionEngine::start`。角色 `SA` 处理本地输入，`DA` 需要提供 `Bindings.replies`。配置为 JSON 对象，匹配器名必须存在于 `bindings.matchers`，且在 `pre`、`race` 中唯一。配置不合法时返回 `PortError`。
-2. `Agent::open_session` 用租户、智能体、设备和会话 ID 定位一个实例。四项均不能为空，智能体 ID 必须与定义相同。同一作用域并发打开共享首次加载。历史有最低版本要求时在初始属性传入 `minRevision`。
+1. 在 Tokio 运行时中调用 `DuplexReActAgent::for_sessions`。角色 `SA` 处理本地输入，`DA` 需要提供 `Bindings.replies`。配置为 JSON 对象，匹配器名必须存在于 `bindings.matchers`，且在 `pre`、`race` 中唯一。配置不合法时返回 `PortError`。
+2. `DuplexReActAgent::open_session` 用租户、智能体、设备和会话 ID 定位一个实例。四项均不能为空，智能体 ID 必须与定义相同。同一作用域并发打开共享首次加载。历史有最低版本要求时在初始属性传入 `minRevision`。
 3. `Session::submit` 接收非空 `input_id` 和正的剩余时间。仅 `DA` 输入需要非空 `reply_to`。同一代会话内重用输入 ID 会取得同一回执。通过 `admitted()` 观察接纳，通过 `completed()` 观察输入处理结果。`SA` 的 `COMMITTED` 表示本轮已提交，工具后续输出通过 `Output` 送达。
 4. `Model::generate` 依次提交从 1 开始的帧，用 `final_answer` 结束。执行器使用 `BoundCall::report` 绑定当前调用。取消请求后，模型或工具实际停止时才释放容量。保存超时后先用 `Context::lookup` 核对未确认的部分，再按配置重试。
-5. `Session::cancel` 取消指定目标，`Session::release` 关闭单个作用域。`Agent::stop("DRAIN")` 等待在途工作，默认最多 30 秒，`"CANCEL"` 立即请求关闭。重复停止共享同一回执。
+5. `Session::cancel` 取消指定目标，`Session::release` 关闭单个作用域。`DuplexReActAgent::stop_sessions("DRAIN")` 等待在途工作，默认最多 30 秒，`"CANCEL"` 立即请求关闭。重复停止共享同一回执。
 
 `SessionEngine::start_with_diagnostics` 可选地接收代际、邮箱状态或 `TRACE` 和 JSON 事件。观察器按每个邮箱的处理顺序调用，不应阻塞或重入会话。诊断事件可能包含原始对话。默认入口 `SessionEngine::start` 不采集这些事件。`Handle::canceller` 返回与停止确认分离的取消函数，`ToolEffects` 保存 `Tools::confirm` 按顺序提交的操作。
 
@@ -106,9 +114,10 @@ tokio = { version = "1", features = ["macros", "rt"] }
 
 ```rust
 use async_trait::async_trait;
+use openjiuwen_core::duplexagent::DuplexReActAgent;
 use openjiuwen_core::duplexagent::session::{
     Answer, Attributes, Bindings, Definition, Frame, FrameSink, Handle, Input,
-    Model, Output, PortResult, Receipt, RoundInput, Scope, SessionEngine, View,
+Model, Output, PortResult, Receipt, RoundInput, Scope, View,
 };
 use std::{sync::Arc, time::Duration};
 
@@ -148,7 +157,7 @@ async fn main() -> PortResult<()> {
         pre: vec![],
         race: vec![],
     };
-    let agent = SessionEngine::start(definition, Bindings::new(Arc::new(Local), Arc::new(Local)))?;
+let agent = DuplexReActAgent::for_sessions(definition, Bindings::new(Arc::new(Local), Arc::new(Local)))?;
     let scope = Scope {
         tenant_id: "local".into(),
         agent_id: "demo".into(),
@@ -164,7 +173,7 @@ async fn main() -> PortResult<()> {
         attributes: Attributes::new(),
     });
     let receipt = request.completed().await;
-    let stopped = agent.stop("DRAIN").await;
+let stopped = agent.stop_sessions("DRAIN").await;
     assert_eq!(receipt.status, "COMMITTED");
     assert_eq!(stopped.status, "APPLIED");
     Ok(())
@@ -172,6 +181,8 @@ async fn main() -> PortResult<()> {
 ```
 
 ## 远端调用
+
+使用 `protocol::RemoteAgent::new(transport)` 持有按会话作用域隔离的 A2A 客户端。`invoke(call, message).await` 发送 `SendMessage`，`stream(call, message, receiver)` 交付业务进度和终态。`stream_with_async_route` 在等待宿主路由期间固定客户端。调用 `A2aCallAdapter::with_remote_agent` 复用同一代理时，工具通路只选择首个业务进度并保留任务控制事实。取消后等待 `Handle::stopped`，关闭作用域时调用 `release`。这里的 `RemoteAgent` 属于双工协议包，Runner 的远端代理 API 保持原样。
 
 将 `McpCallAdapter` 或 `A2aCallAdapter` 作为 `Tools` 注册到 `Bindings.executors`。打开会话前可以调用 `Agent::refresh_capabilities(tenant, source)`，其中 `source` 是执行器的注册名。刷新按租户发布，重名工具会导致刷新失败。使用 `RpcTransport` 注入传输，`HttpRpcTransport` 支持 HTTP 和流式响应。对已经发出且结果未知的调用，不要在业务层直接重放。关联的任务只向原路由查询。另见 [MCP 客户端与任务](../tools/mcp/mcp.md) 和 [模型传输](../models/model.md)。
 
@@ -191,10 +202,10 @@ async fn main() -> PortResult<()> {
 
 持续会话通过事件回调接收每一批答复。宿主无需逐条调用 `BaseAgent::invoke`，也无需为每条输入创建 `DuplexStream`。会话引擎负责合并、工具等待和取消，并在该输入的相关工作结束后发出内部结束通知。这个通知用于释放资源或结束单次调用。输入被接管时，可能没有独立的最终答复。
 
-`turns::DuplexTurnRegistry::global()` 管理文本调用的事件交付。先用 `set_event_sink` 订阅事件，再在 Tokio 中用 `start_turn` 提交 `SingleAgentTurnExecutor` 和 `DuplexTurnStartRequest`。请求包含会话 ID、带 `query` 的消息及可选轮次 ID。会话 ID 不能为空，活动轮次 ID 不得重复。取消时传入轮次 ID，`cancel_turn` 对不存在的轮次返回 `false`。
+为每个宿主创建 `Arc::new(turns::DuplexTurnRegistry::default())`。需要共享的调用方也可以使用 `turns::DuplexTurnRegistry::global()`。先用 `set_event_sink` 订阅事件，再在 Tokio 中用 `start_turn` 提交 `SingleAgentTurnExecutor` 和 `DuplexTurnStartRequest`。请求包含会话 ID、带 `query` 的消息及可选轮次 ID。会话 ID 不能为空，活动轮次 ID 不得重复。取消时传入轮次 ID，`cancel_turn` 对不存在的轮次返回 `false`。
 
-同一会话出现新的文本轮次时，上一轮收到 `TURN_SUPERSEDED`。已发出的工具可能仍会返回。消息中的 `merge_window_ms` 控制等候时间，默认为 2000 毫秒，`merge_extend_ms` 默认为 0。窗口内完成的结果可一起生成回答。迟到的工具结果触发有效文本时，较新输入的第一段答复交付后即可收到 `payload.background` 为 `true` 的 `TURN_MERGED`。同一输入分批得到工具答复时，每段收口后单独交付，后续补充答复标为后台事件。`TURN_COMPLETED` 表示该轮结束，已交付的文本不会重复发送。
+同一会话出现新的文本轮次时，上一轮收到 `TURN_SUPERSEDED`。已发出的工具可能仍会返回。文本智能体默认等待 2000 毫秒，默认延长时间为 0。窗口内完成的结果可一起生成回答。迟到的工具结果触发有效文本时，较新输入的第一段答复交付后即可收到 `payload.background` 为 `true` 的 `TURN_MERGED`。同一输入分批得到工具答复时，每段收口后单独交付，后续补充答复标为后台事件。`TURN_COMPLETED` 表示该轮结束，已交付的文本不会重复发送。
 
-普通会话按工具组提交顺序，将答复交给本批首个有回执的输入。`DuplexReActAgent` 在会话定义中开启 `mergeBindLatestInput`，选择本批最后一个有回执的输入。两种规则都保留工具回执的原顺序。例如，先调温再调风量，两项结果合并时交给调风量的请求。若调温结果在窗口外才返回，单独的调温答复仍交给原调温请求。没有参与该批次的输入不会收到这条答复。
+普通会话按工具组提交顺序，将答复交给本批首个有回执的输入。本地构造的 `DuplexReActAgent` 在会话定义中开启 `mergeBindLatestInput`，选择本批最后一个有回执的输入。两种规则都保留工具回执的原顺序。例如，先调温再调风量，两项结果合并时交给调风量的请求。若调温结果在窗口外才返回，单独的调温答复仍交给原调温请求。没有参与该批次的输入不会收到这条答复。
 
-每个符合合并条件的工具组开窗时，同时确定等待和延长时长。宿主可为一次输入指定时长，未指定的值沿用会话配置。纯文本答复不会刷新在途窗口。关闭合并时，传入时长也不会开启合并。
+本地智能体在首次打开会话之前调用 `configure_window(wait_ms, extend_ms)` 固定合并窗口。窗口已固定时返回 `Ok(false)`，逐条输入无需指定时长。语音运行时在启动时尝试装配一次，相同实例的后续输入沿用同一配置。纯文本回答不会刷新在途窗口。
