@@ -24,6 +24,8 @@
 
 `Session` 的 id 是上下文、Store 和流注册的关联键。调用方应在跨多个异步任务共享 Session 时使用 `SessionRef` 或 API trait，避免把 `&mut Session` 跨 `.await` 持有。输出通过 `OutputSchema`/`TraceSchema` 写入流，消费者必须处理关闭、错误和取消。
 
+同一 `Session` 上并发调用 `pre_run` 时，后续调用等待当前准备完成，成功后忽略后续输入。并发调用 `post_run` 时，成功后跳过重复关流和提交。失败后可重试整个方法，若提交失败前已经关流，重试可能再次发送结束帧。两种方法各自独立，宿主应先等待准备完成，再执行和提交。检查点钩子中请勿等待同一会话上的同一方法，以免相互等待。
+
 ```rust
 use openjiuwen_core::session::{create_agent_session, OutputSchema, StreamMode};
 
