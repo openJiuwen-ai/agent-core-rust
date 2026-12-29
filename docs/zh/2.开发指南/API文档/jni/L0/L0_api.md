@@ -1,8 +1,8 @@
 # L0 档位 Java/JNI API 汇总
 
-[English](../../../../en/2.开发指南/API文档/jni/L0/L0_api.md)
+[English](../../../../../en/2.开发指南/API文档/jni/L0/L0_api.md)
 
-本文汇总 Android / JNI 档位 **`l0`** 的对外 Java API。完整方法签名与示例见 [OpenJiuwen Rust API（JNI）文档](<../../OpenJiuwen Rust API (JNI) 文档.md>)；档位与 feature 裁剪见 [JNI 编译特性与功能裁剪](../../../architecture/rust编译特性与功能裁剪/JNI编译特性与功能裁剪.md)、[Rust 编译特性与功能裁剪](../../../architecture/rust编译特性与功能裁剪/Rust编译特性与功能裁剪.md)。
+本文汇总 Android / JNI 档位 **`l0`** 的对外 Java API。完整方法签名与示例见 [OpenJiuwen Rust API（JNI）文档](<../../OpenJiuwen Rust API (JNI) 文档.md>)；档位与 feature 裁剪见 [JNI 编译特性与功能裁剪](../../../../../architecture/rust编译特性与功能裁剪/JNI编译特性与功能裁剪.md)、[Rust 编译特性与功能裁剪](../../../../../architecture/rust编译特性与功能裁剪/Rust编译特性与功能裁剪.md)。
 
 ## 1. 档位说明
 
@@ -16,7 +16,7 @@ core_profile=l0
 
 ### 1.1 文档版式与约束
 
-1. **模块列**与 [JNI 编译特性与功能裁剪](../../../architecture/rust编译特性与功能裁剪/JNI编译特性与功能裁剪.md) 第 1.1 节「层级 / 模块」对齐（如 `models`、`tools`、`runner`、`react_agent`、`duplex_agent`、`multi_agent`、`a2a_client`）。本档未启用的模块不出现。
+1. **模块列**与 [JNI 编译特性与功能裁剪](../../../../../architecture/rust编译特性与功能裁剪/JNI编译特性与功能裁剪.md) 第 1.1 节「层级 / 模块」对齐（如 `models`、`tools`、`runner`、`react_agent`、`duplex_agent`、`multi_agent`、`a2a_client`）。本档未启用的模块不出现。
 2. **`common（共享底座）`** 不在 feature 矩阵独立成行，表示 SysOperation / 日志 / 异常等各档共享能力，四档写法统一。
 3. **表 1（功能接口）** 的「接口」列填写方法名 / 入口符号（代码标识），简介列用中文；细节签名见 [JNI 总文档](<../../OpenJiuwen Rust API (JNI) 文档.md>)。
 4. **表 2（数据结构）** 只列 schema / config / result / enum 等类型名，简介列用中文。
@@ -77,6 +77,6 @@ core_profile=l0
 ## 4. 相关链接
 
 - [OpenJiuwen Rust API（JNI）文档](<../../OpenJiuwen Rust API (JNI) 文档.md>)
-- [JNI 编译特性与功能裁剪](../../../architecture/rust编译特性与功能裁剪/JNI编译特性与功能裁剪.md)
+- [JNI 编译特性与功能裁剪](../../../../../architecture/rust编译特性与功能裁剪/JNI编译特性与功能裁剪.md)
 - [memory（Java/JNI）](../memory.README.md)
 - 同级其他档位：[L0](../L0/L0_api.md) · [cockipt_device](../cokpit_device/cokpit_device_api.md) · [L1](../L1/L1_api.md) · [L2](../L2/L2_api.md)
