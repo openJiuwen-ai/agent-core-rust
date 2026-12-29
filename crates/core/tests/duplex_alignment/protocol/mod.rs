@@ -163,6 +163,8 @@ mod mcp_payload_test;
 mod mcp_protocol_test;
 #[cfg(feature = "a2a_remote")]
 mod protocol_adapter_test;
+#[cfg(feature = "a2a_remote")]
+mod remote_agent_test;
 #[cfg(feature = "tools-mcp")]
 mod rpc_stream_test;
 #[cfg(feature = "tools-mcp")]

@@ -381,8 +381,11 @@ impl McpCallAdapter {
         }
     }
 
-    async fn run(attempt: Arc<ProtocolAttempt>, mut route: McpRoute) -> RpcResult<()> {
-        let call = &attempt.request;
+    async fn run(
+        attempt: Arc<ProtocolAttempt>,
+        call: &Execution,
+        mut route: McpRoute,
+    ) -> RpcResult<()> {
         let binding = json!({"toolCallId":call.call.call_id,"operationKey":call.operation_key,"session":route.session});
         let params = route.params(call, &binding)?;
         let mut headers = route.headers;
@@ -508,13 +511,13 @@ impl Tools for McpCallAdapter {
         };
         let resolver = self.resolver.clone();
         ProtocolAttempt::start(
-            execution,
+            super::super::protocol_attempt::AttemptInfo::tool(&execution),
             channel,
             self.transport.clone(),
             self.observer.clone(),
             move |a| async move {
-                let route = resolver(&a.request)?;
-                Self::run(a, route).await
+                let route = resolver(&execution)?;
+                Self::run(a, &execution, route).await
             },
         )
     }

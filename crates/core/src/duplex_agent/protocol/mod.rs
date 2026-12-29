@@ -36,5 +36,6 @@ mod a2a;
 #[cfg(feature = "a2a_remote")]
 pub use a2a::{
     A2aCallAdapter, A2aHttp, A2aHttpRequest, A2aIngressAdapter, A2aRoute, A2aRpcHandler,
-    A2aRpcPublisher, A2aRpcRequest, A2aRpcSend,
+    A2aRpcPublisher, A2aRpcRequest, A2aRpcSend, RemoteAgent, RemoteCall, RemoteMessage,
+    RemoteResult,
 };
