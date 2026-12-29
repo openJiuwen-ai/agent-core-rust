@@ -33,7 +33,8 @@ pub(super) struct SessionState {
     pub(super) deadlines: DeadlineIndex,
     pub(super) window: Option<MergeWindow>,
     pub(super) window_cycle: u64,
-    pub(super) window_extension_ms: u64,
+    // 只保留已提交且仍需等待工具、输出或写入确认的输入。
+    pub(super) completions: IndexMap<String, Receipt>,
     pub(super) epoch: u64,
     pub(super) permit: u64,
     pub(super) segment: u64,
@@ -71,7 +72,7 @@ impl SessionState {
             deadlines: DeadlineIndex::default(),
             window: None,
             window_cycle: 0,
-            window_extension_ms: 0,
+            completions: IndexMap::new(),
             epoch: 0,
             permit: 0,
             segment: 0,

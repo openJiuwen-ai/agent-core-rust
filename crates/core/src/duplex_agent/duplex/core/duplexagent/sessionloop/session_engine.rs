@@ -10,7 +10,16 @@ impl SessionEngine {
     /// # Errors
     /// 定义、匹配器注册或 DA 回复通道不符合契约时返回校验错误。
     pub fn start(definition: Definition, bindings: Bindings) -> PortResult<Agent> {
-        Agent::start(definition, bindings, None)
+        Self::start_with_options(definition, bindings, ReceiptBoundary::Commit, None)
+    }
+
+    pub(crate) fn start_with_options(
+        definition: Definition,
+        bindings: Bindings,
+        boundary: ReceiptBoundary,
+        diagnostics: Option<SessionDiagnostics>,
+    ) -> PortResult<Agent> {
+        Agent::start(definition, bindings, boundary, diagnostics)
     }
 
     /// 启动带有会话诊断的智能体，供宿主在可控环境中记录调度和投递顺序。
@@ -26,6 +35,11 @@ impl SessionEngine {
         bindings: Bindings,
         observer: impl Fn(u64, &str, serde_json::Value) + Send + Sync + 'static,
     ) -> PortResult<Agent> {
-        Agent::start(definition, bindings, Some(std::sync::Arc::new(observer)))
+        Self::start_with_options(
+            definition,
+            bindings,
+            ReceiptBoundary::Commit,
+            Some(std::sync::Arc::new(observer)),
+        )
     }
 }

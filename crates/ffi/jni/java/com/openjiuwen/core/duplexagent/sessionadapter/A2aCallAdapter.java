@@ -11,8 +11,8 @@ import java.util.function.*;
 
 import static java.util.concurrent.CompletableFuture.completedStage;
 
-/** 每个适配器拥有独立的 Rust A2A 亲和表。 */
-public final class A2aCallAdapter extends JniSession.Resource implements Tools {
+/** 双工工具端口。和普通委派共用同一 Rust RemoteAgent。 */
+public final class A2aCallAdapter implements Tools {
     public static List<URI> instances(List<String> addresses, String serviceUrl) {
         if (addresses == null || addresses.isEmpty()) return List.of();
         var service = Optional.ofNullable(serviceUrl).filter(url -> URI.create(url).isAbsolute());
@@ -39,10 +39,7 @@ public final class A2aCallAdapter extends JniSession.Resource implements Tools {
             instances=List.copyOf(instances);
             headers=Map.copyOf(headers);
             Objects.requireNonNull(observer);
-            var parsed=JsonParser.parseString(metadataJson);
-            if (!(parsed instanceof JsonObject fields) || !java.util.Collections.disjoint(fields.keySet(),
-                    Set.of("session","callId","remainingMs","minRevision")))
-                throw new IllegalArgumentException("reserved or invalid A2A metadata");
+            RemoteMessage.validateMetadata(metadataJson);
         }
         public Route(String remote,URI address,Map<String,String> headers,String sessionJson,String query) {
             this(remote,address,headers,sessionJson,query,"{}",Optional.empty());
@@ -51,7 +48,7 @@ public final class A2aCallAdapter extends JniSession.Resource implements Tools {
 
     private final Map<String,Policy> policies;
     private final Function<Execution,Route> resolver;
-    private final Executor workers;
+    private final RemoteAgent remote;
 
     public A2aCallAdapter(Map<String,Policy> policies, Function<Execution,Route> resolver,
                           RpcTransport transport, Executor workers) {
@@ -60,18 +57,14 @@ public final class A2aCallAdapter extends JniSession.Resource implements Tools {
 
     public A2aCallAdapter(Map<String,Policy> policies, Function<Execution,Route> resolver,
                           RpcTransport transport, Executor workers, Consumer<String> releaseGroup) {
-        super(create(NativeWire.of(transport), Objects.requireNonNull(releaseGroup)));
-        this.policies = Map.copyOf(policies);
-        this.resolver = Objects.requireNonNull(resolver);
-        this.workers = Objects.requireNonNull(workers);
+        this(policies, resolver, new RemoteAgent(transport, workers, releaseGroup));
     }
 
-    private static long create(NativeWire wire, Consumer<String> releaseGroup) {
-        return JniSession.create("a2a", (ticket, op, args) -> {
-            if ("rpcTrace".equals(op)) return ProtocolAttempt.observe(args);
-            releaseGroup.accept(args.get("group").getAsString());
-            return completedStage(null);
-        }, Map.of("wire", wire.key(), "tracing", ProtocolAttempt.TRACE), wire);
+    /** 普通调用和双工工具可显式共用同一个远端客户端。 */
+    public A2aCallAdapter(Map<String,Policy> policies, Function<Execution,Route> resolver, RemoteAgent remote) {
+        this.policies = Map.copyOf(policies);
+        this.resolver = Objects.requireNonNull(resolver);
+        this.remote = Objects.requireNonNull(remote);
     }
 
     @Override public CompletionStage<Map<String,Policy>> refresh(String tenant, String source) {
@@ -83,23 +76,14 @@ public final class A2aCallAdapter extends JniSession.Resource implements Tools {
     }
 
     public void release(Scope scope) {
-        sync("releaseScope", scope, Void.class);
+        remote.release(scope);
     }
 
     @Override public Handle execute(Execution request, BoundCall channel) {
-        return new ProtocolCall(workers, () -> {
+        return remote.execute(request, channel, () -> {
             var route = resolver.apply(request);
-            var data = Map.of("remote", route.remote(), "address", route.address(), "headers", route.headers(),
-                    "session", JsonParser.parseString(route.sessionJson()), "query", route.query(),
-                    "metadata", JsonParser.parseString(route.metadataJson()), "instances", route.instances(),
-                    "observe", route.observer().isPresent());
-            return JniSession.create("a2aAttempt", (ticket, op, args) -> {
-                if ("observe".equals(op)) {
-                    route.observer().ifPresent(handler -> handler.accept(args.get("frame").getAsString()));
-                    return completedStage(null);
-                }
-                return completedStage(channel.report(JniSession.read(args, "report", Report.class)));
-            }, Map.of("adapter", id(), "execution", request, "route", data), this);
+            return new RemoteMessage(route.remote(), route.address(), route.headers(), route.sessionJson(),
+                    route.query(), route.metadataJson(), route.observer(), route.instances(), 0);
         });
     }
 }

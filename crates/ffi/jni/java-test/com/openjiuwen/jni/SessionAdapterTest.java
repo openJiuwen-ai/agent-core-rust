@@ -1,5 +1,6 @@
 package com.openjiuwen.jni;
 
+import com.google.gson.JsonParser;
 import com.openjiuwen.core.awareness.expression.ExpressionEngine;
 import com.openjiuwen.core.awareness.expression.ExpressionError;
 import com.openjiuwen.core.duplexagent.api.session.SessionApi.*;
@@ -16,6 +17,36 @@ import static org.junit.jupiter.api.Assertions.*;
 
 @Timeout(15)
 class SessionAdapterTest {
+    @Test void releasingScopeBeforeStreamDispatchCannotMoveOldRevisionsToNewClient() throws Exception {
+        var queue = new LinkedBlockingQueue<Runnable>();
+        var revisions = new CopyOnWriteArrayList<Long>();
+        RpcTransport peer = (req, data, sent) -> {
+            var metadata = JsonParser.parseString(req.paramsJson()).getAsJsonObject()
+                    .getAsJsonObject("message").getAsJsonObject("metadata");
+            revisions.add(metadata.get("minRevision").getAsLong());
+            sent.run();
+            data.accept("""
+                    {"id":"task","status":{"state":"COMPLETED","message":{
+                        "parts":[{"text":"done"}],"metadata":{"revision":7}}}}
+                    """);
+            return Optional.empty();
+        };
+        var scope = new Scope("tenant", "host", "device", "s");
+        var remote = new RemoteAgent(peer, queue::add, ignored -> {});
+        var message = new RemoteMessage("car", URI.create("http://localhost"), "查询");
+        var budget = Duration.ofSeconds(5);
+        assertEquals("done", remote.invoke(new RemoteCall(scope, "car", "a", budget), message).text());
+        var result = new CompletableFuture<RemoteResult>();
+        var stream = remote.stream(new RemoteCall(scope, "car", "b", budget), message, result::complete);
+        remote.release(scope);
+        queue.remove().run();
+        stream.stopped().toCompletableFuture().get(5, TimeUnit.SECONDS);
+        assertEquals("done", result.get(5, TimeUnit.SECONDS).text());
+        assertEquals("done", remote.invoke(new RemoteCall(scope, "car", "c", budget), message).text());
+        assertEquals(List.of(0L, 7L, 0L), revisions);
+        remote.release(scope);
+    }
+
     @Test void discoversRelativeA2aServicesWithoutRelaxingInstanceValidation() {
         assertEquals(URI.create("/a2a/jsonrpc"), A2aCallAdapter.rpc(""));
         assertEquals(URI.create("navi/a2a/jsonrpc"), A2aCallAdapter.rpc("navi///"));

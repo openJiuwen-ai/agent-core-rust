@@ -6,7 +6,7 @@ use async_trait::async_trait;
 use serde::Deserialize;
 use std::time::Duration;
 
-pub(super) fn start(host: Host, args: Value) -> BridgeResult<Agent> {
+pub(super) fn start(host: Host, args: Value) -> BridgeResult<Arc<DuplexReActAgent>> {
     let definition = field(&args, "definition")?;
     let mut ports = Bindings::new(Arc::new(host.clone()), Arc::new(host.clone()));
     ports.hooks = Arc::new(host.clone());
@@ -41,21 +41,21 @@ pub(super) fn start(host: Host, args: Value) -> BridgeResult<Agent> {
             generation,
         })
     });
-    let agent = if field(&args, "tracing")? {
-        SessionEngine::start_with_diagnostics(
-            definition,
-            ports,
-            move |generation, status, event| {
-                let _ = host.now::<()>(
-                    "diagnostics",
-                    json!({
-                        "generation":generation,"status":status,"event":event
-                    }),
-                );
-            },
-        )
+    let boundary = field::<Option<ReceiptBoundary>>(&args, "receiptBoundary")?.unwrap_or_default();
+    let diagnostics: Option<SessionDiagnostics> = if field(&args, "tracing")? {
+        Some(Arc::new(move |generation, status, event| {
+            let _ = host.now::<()>(
+                "diagnostics",
+                json!({"generation":generation,"status":status,"event":event}),
+            );
+        }))
     } else {
-        SessionEngine::start(definition, ports)
+        None
+    };
+    let agent = if boundary == ReceiptBoundary::Commit && diagnostics.is_none() {
+        DuplexReActAgent::for_sessions(definition, ports)
+    } else {
+        DuplexReActAgent::for_sessions_with_options(definition, ports, boundary, diagnostics)
     };
     agent.map_err(|e| e.to_string())
 }

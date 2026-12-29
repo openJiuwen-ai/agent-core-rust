@@ -56,6 +56,8 @@ pub(crate) mod model_video_generation;
 pub(crate) mod framework_model_client;
 
 #[cfg(feature = "models-openai")]
+pub(crate) mod chat_completion_stream;
+#[cfg(feature = "models-openai")]
 pub(crate) mod chat_completions_sse_iterator;
 
 #[cfg(feature = "models-openai")]

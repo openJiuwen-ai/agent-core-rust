@@ -22,9 +22,12 @@ pub(super) struct AgentState {
 }
 
 impl AgentState {
-    pub(super) fn new(id: &str, config: &ReactRuntimeConfig) -> Self {
-        let mut prompts = SystemPromptBuilder::with_language_mode("", &config.react.prompt_mode);
-        if !config.prompt.is_empty() {
+    pub(super) fn new(id: &str, config: Option<&ReactRuntimeConfig>) -> Self {
+        let mode = config
+            .map(|config| config.react.prompt_mode.as_str())
+            .unwrap_or_default();
+        let mut prompts = SystemPromptBuilder::with_language_mode("", mode);
+        if let Some(config) = config.filter(|config| !config.prompt.is_empty()) {
             prompts.add_section(PromptSection::single(
                 prompts.language(),
                 "identity",
@@ -285,7 +288,10 @@ impl BaseAgent for DuplexReActAgent {
     }
 
     fn get_config(&self) -> Value {
-        let config = &self.ports.config;
+        let Some(ports) = &self.ports else {
+            return json!({"agent_id": self.card.id(), "sessions": true});
+        };
+        let config = &ports.config;
         json!({
             "model_name":config.react.model_name,
             "max_iterations":config.react.max_iterations.max(1),

@@ -4,7 +4,7 @@
 
 The public entry point is `crates/core/src/duplex_agent.rs`. Session code lives in `duplex_agent/duplex/` and protocol adapters live in `duplex_agent/protocol/`. The Rust counterparts of Java's `foundation` sources live in `common/`, `models/`, `context/`, `controller/` and `agent_base/`. Use the public Rust paths below when importing the types.
 
-Local text and turn handling live in `duplex_agent/duplex/agent/`. Audio ports and the voice runtime live in `duplex_agent/duplex/voice/`. Both paths use `session::SessionEngine`. Text and voice can read each other’s committed history when they share the agent instance and session ID.
+Under `duplex_agent/duplex/`, `agent/` assembles the agent, `voice/` provides audio ports and `host/` handles device takeover, rejection recovery and follow-up delivery. Text and voice using the same agent and session ID share committed history.
 
 ## Entry points and dependencies
 
@@ -12,10 +12,10 @@ Local text and turn handling live in `duplex_agent/duplex/agent/`. Audio ports a
 | --- | --- | --- |
 | Create a local agent and read streamed text and terminal output | `DuplexReActAgent`, `react::ReactRuntimeConfig`, `DuplexStream`, `StreamFrame` | `duplex_core` |
 | Start and cancel turns, observe supersession and merged answers | `turns::{DuplexTurnRegistry, DuplexTurnStartRequest, SingleAgentTurnExecutor}` | `duplex_core` |
-| Supply a model, tools, context and output | `session::{SessionEngine, Definition, Bindings, Agent, Session}` | `duplex_core` |
+| Supply a model, tools, context and output | `DuplexReActAgent::for_sessions`, `SessionOutput`, `session::{SessionEngine, Definition, Bindings, Agent, Session}` | `duplex_core` |
 | Process audio and manage turns | `voice::{AudioFrame, AsrFinal, AudioFcPort}`, `voice::{VoiceTurnRuntime, VoiceAgentTurnExecutor}` | `duplex_core`, plus `net-http` for the HTTP client |
 | Call MCP tools and query tasks | `protocol::{McpCallAdapter, McpRoute, McpCatalog}` | `duplex_local` includes `duplex_core` and `tools-mcp` |
-| Delegate to A2A agents, receive tasks and publish replies | `protocol::{A2aCallAdapter, A2aIngressAdapter, A2aRpcHandler}` | `duplex_core` with `a2a_remote`, or `duplex_agent` to include MCP |
+| Delegate to A2A agents, receive tasks and publish replies | `protocol::{RemoteAgent, RemoteCall, RemoteMessage, RemoteResult, A2aCallAdapter, A2aIngressAdapter, A2aRpcHandler}` | `duplex_core` with `a2a_remote`, or `duplex_agent` to include MCP |
 
 Call `DuplexReActAgent::new(card, config).await` from Tokio. It returns an `Arc<DuplexReActAgent>` on success. Set `react.model_client_config` before passing the configuration to `ReactRuntimeConfig::new(react, prompt)`. Enable `models-openai` to use the built-in OpenAI client. Requests default to non-streaming. Use `with_streaming(true)` to enable streaming. Register each tool with `Runner` under the agent ID and call `add_tool_shared(card).await` to expose it on the next submission.
 
@@ -76,13 +76,21 @@ async fn run_once(agent: &DuplexReActAgent) {
 }
 ```
 
+## Continuous sessions and output endpoints
+
+Create a long-lived instance with `DuplexReActAgent::for_sessions(definition, bindings)`. Call `refresh_capabilities` and `open_session(scope, context)`, then use `session.submit(input)` for each request. U2 can arrive while a tool from U1 is running. Use `reload_definition` to update the definition for future sessions and `stop_sessions("DRAIN")` to drain work. Controller invocation requires a locally constructed agent.
+
+Use `SessionOutput::new(lookup)` to resolve an `Arc<Endpoint>` by scope, generation and `view.environment["inputId"]`. In a tool round `origin_id` identifies the batch. `Endpoint::new(observer)` delivers deltas, sealed segments and termination through `SessionObserver::on_segment`, `on_sealed` and `on_end`. Gaps and delivery errors reach `on_failure`. Replayed segments and seals are ignored. Missing endpoints return `CLOSED`.
+
+The default `ReceiptBoundary::Commit` publishes `completed()` when the user round commits. Keep the endpoint for later tool output. `for_sessions_with_options(definition, bindings, ReceiptBoundary::AfterFollowUps, None)` waits for associated tools, output and writes. Local callers use this boundary to release bindings. Cancellation after commit yields `CANCELLED`. Closing while follow-ups are outstanding yields `FAILED`. DA requests use the delegation terminal result. Both boundaries deliver normal replies through `Output`.
+
 ## Session contract
 
-1. Call `SessionEngine::start` within a Tokio runtime. Use `SA` for local requests. A `DA` requires `Bindings.replies`. Provide a JSON object for configuration. Matcher names must exist in `bindings.matchers` and be unique across `pre` and `race`. Invalid definitions return a `PortError`.
-2. `Agent::open_session` identifies a session by tenant, agent, device and session ID. Each ID must be nonblank and the agent must match the definition. Concurrent opens of one scope share the first load. Set the initial attribute `minRevision` to require a minimum history revision.
+1. Call `DuplexReActAgent::for_sessions` within a Tokio runtime. Use `SA` for local requests. A `DA` requires `Bindings.replies`. Provide a JSON object for configuration. Matcher names must exist in `bindings.matchers` and be unique across `pre` and `race`. Invalid definitions return a `PortError`.
+2. `DuplexReActAgent::open_session` identifies a session by tenant, agent, device and session ID. Each ID must be nonblank and the agent must match the definition. Concurrent opens of one scope share the first load. Set the initial attribute `minRevision` to require a minimum history revision.
 3. `Session::submit` takes a nonblank `input_id` and a positive remaining duration. Supply a nonblank `reply_to` only for `DA`. Reusing an input ID in the same generation returns the same receipt. Observe admission with `admitted()` and the input result with `completed()`. For `SA`, `COMMITTED` confirms that round. Tool follow-ups arrive through `Output`.
 4. `Model::generate` emits sequential frames starting at 1 and finishes with `final_answer`. Executors report through the attempt's `BoundCall::report`. Cancellation releases capacity when the model or tool has stopped. On a save timeout, the loop calls `Context::lookup` for unconfirmed parts before retrying.
-5. `Session::cancel` targets a request or call. `Session::release` closes one scope. `Agent::stop("DRAIN")` waits for pending work for up to 30 seconds by default. `"CANCEL"` requests immediate shutdown. Subsequent stops return the same receipt.
+5. `Session::cancel` targets a request or call. `Session::release` closes one scope. `DuplexReActAgent::stop_sessions("DRAIN")` waits for pending work for up to 30 seconds by default. `"CANCEL"` requests immediate shutdown. Subsequent stops return the same receipt.
 
 `SessionEngine::start_with_diagnostics` supplies an observer with the generation, a mailbox state or `TRACE`, and a JSON event. Observers run in mailbox order and should avoid blocking or reentering the session. Events may include the original conversation. The default `SessionEngine::start` does not collect them. `Handle::canceller` returns a cancellation function independent of stop confirmation. `ToolEffects` preserves the order of actions passed to `Tools::confirm`.
 
@@ -106,9 +114,10 @@ tokio = { version = "1", features = ["macros", "rt"] }
 
 ```rust
 use async_trait::async_trait;
+use openjiuwen_core::duplexagent::DuplexReActAgent;
 use openjiuwen_core::duplexagent::session::{
     Answer, Attributes, Bindings, Definition, Frame, FrameSink, Handle, Input,
-    Model, Output, PortResult, Receipt, RoundInput, Scope, SessionEngine, View,
+Model, Output, PortResult, Receipt, RoundInput, Scope, View,
 };
 use std::{sync::Arc, time::Duration};
 
@@ -148,7 +157,7 @@ async fn main() -> PortResult<()> {
         pre: vec![],
         race: vec![],
     };
-    let agent = SessionEngine::start(definition, Bindings::new(Arc::new(Local), Arc::new(Local)))?;
+let agent = DuplexReActAgent::for_sessions(definition, Bindings::new(Arc::new(Local), Arc::new(Local)))?;
     let scope = Scope {
         tenant_id: "local".into(),
         agent_id: "demo".into(),
@@ -164,7 +173,7 @@ async fn main() -> PortResult<()> {
         attributes: Attributes::new(),
     });
     let receipt = request.completed().await;
-    let stopped = agent.stop("DRAIN").await;
+let stopped = agent.stop_sessions("DRAIN").await;
     assert_eq!(receipt.status, "COMMITTED");
     assert_eq!(stopped.status, "APPLIED");
     Ok(())
@@ -172,6 +181,8 @@ async fn main() -> PortResult<()> {
 ```
 
 ## Remote calls
+
+Create `protocol::RemoteAgent::new(transport)` to isolate A2A clients by scope. `invoke(call, message).await` sends `SendMessage`. `stream(call, message, receiver)` delivers business progress and a terminal event. `stream_with_async_route` pins the current client before awaiting a route. Share the proxy through `A2aCallAdapter::with_remote_agent` to select the first business progress event and preserve task control facts for tools. After cancellation await `Handle::stopped`. Use `release` to detach the scope. The proxy lives in the duplex protocol package. Runner retains its own remote agent API.
 
 Register `McpCallAdapter` or `A2aCallAdapter` as a `Tools` implementation in `Bindings.executors`. Call `Agent::refresh_capabilities(tenant, source)` with the executor's registration name before opening a session. Catalogs are scoped to a tenant. Conflicting names fail the refresh. Inject an `RpcTransport`, or use `HttpRpcTransport` for HTTP and streamed responses. Avoid replaying a sent call with an unknown result. Query a bound task through its original route. See [MCP clients and tasks](../tools/mcp/mcp.md) and [model transport](../models/model.md).
 
@@ -191,10 +202,10 @@ When `AudioFcPort::answer_after_tools()` returns `true`, the PRE matcher passes 
 
 In a continuous session the host receives each batch through the event sink. It does not have to call `BaseAgent::invoke` or create a `DuplexStream` for every input. The session engine handles merging, pending tools and cancellation. Its internal completion notification signals when work for an input has settled so resources can be released or a single invocation can finish. A superseded input may have no final answer of its own.
 
-`turns::DuplexTurnRegistry::global()` delivers events for text requests. Register an event sink with `set_event_sink`, then call `start_turn` in Tokio with a `SingleAgentTurnExecutor` and `DuplexTurnStartRequest`. Supply a nonblank session ID, a message containing `query` and an optional turn ID. Active IDs must be unique. Pass the turn ID to `cancel_turn`. It returns `false` for an unknown turn.
+Use `Arc::new(turns::DuplexTurnRegistry::default())` for a dedicated host or `turns::DuplexTurnRegistry::global()` for deliberate sharing. Register an event sink with `set_event_sink`, then call `start_turn` in Tokio with a `SingleAgentTurnExecutor` and `DuplexTurnStartRequest`. Supply a nonblank session ID, a message containing `query` and an optional turn ID. Active IDs must be unique. Pass the turn ID to `cancel_turn`. It returns `false` for an unknown turn.
 
-A new text turn in the same session supersedes the previous one, emitting `TURN_SUPERSEDED`. Dispatched tools can still finish. In the request message `merge_window_ms` defaults to 2000 milliseconds and `merge_extend_ms` to zero. The successor can combine results received in the window. A late tool response that produces text can emit `TURN_MERGED` with `payload.background` set to `true` as soon as the newer request has delivered its first answer. If one input produces several tool answers, each segment is delivered when sealed. Subsequent replies are marked as background events. `TURN_COMPLETED` ends the turn without repeating delivered text.
+A new text turn in the same session supersedes the previous one, emitting `TURN_SUPERSEDED`. Dispatched tools can still finish. Text agents default to a 2000 ms window with zero extension. The successor can combine results received in the window. A late tool response that produces text can emit `TURN_MERGED` with `payload.background` set to `true` as soon as the newer request has delivered its first answer. If one input produces several tool answers, each segment is delivered when sealed. Subsequent replies are marked as background events. `TURN_COMPLETED` ends the turn without repeating delivered text.
 
-By default, a session routes a merged answer to the first input with a pending result in tool group commit order. `DuplexReActAgent` sets `mergeBindLatestInput` in its session definition to select the last participating input. Both policies preserve the order of results. For example, if a temperature request precedes a fan speed request, the combined answer goes to the fan speed request. If the temperature result arrives after the window closes, its separate answer goes to the original temperature request. An unrelated later input cannot take over either answer.
+By default, a session routes a merged answer to the first input with a pending result in tool group commit order. A locally constructed `DuplexReActAgent` sets `mergeBindLatestInput` in its session definition to select the last participating input. Both policies preserve the order of results. For example, if a temperature request precedes a fan speed request, the combined answer goes to the fan speed request. If the temperature result arrives after the window closes, its separate answer goes to the original temperature request. An unrelated later input cannot take over either answer.
 
-When an eligible tool group opens a window, the engine fixes both the wait and extension durations. Each duration defaults to the session setting unless the host supplies a value for that input. A text answer without tools leaves the current window unchanged. Specifying durations cannot enable merging when it is disabled.
+Call `configure_window(wait_ms, extend_ms)` on the local agent before its first session opens. Once the configuration is fixed the method returns `Ok(false)`. The voice runtime attempts this setup on start. Individual messages cannot override the durations. A plain text reply leaves an active window unchanged.

@@ -184,23 +184,21 @@ async fn submission_follows_arrival_even_when_voice_decisions_finish_out_of_orde
     };
     let running = start("running");
     let ongoing = running.before_submit("s").unwrap();
-    assert_eq!(running.submit_if_active("s", || 1), Some(1));
+    let admit = |observer: &TurnObserver| registry.lock().accept("s", observer.task, true);
+    assert!(admit(&running));
     let stale = start("stale");
     let cancelled = stale.before_submit("s").unwrap();
     let accepted = start("accepted");
     let newer = start("newer");
-    assert_eq!(accepted.submit_if_active("s", || 2), Some(2));
+    assert!(admit(&accepted));
     assert!(cancelled.is_cancelled());
     assert!(!ongoing.is_cancelled());
-    assert!(stale
-        .submit_if_active("s", || panic!("stale input"))
-        .is_none());
-    assert!(accepted
-        .submit_if_active("s", || panic!("duplicate input"))
-        .is_none());
-    assert_eq!(newer.submit_if_active("s", || 3), Some(3));
-    running.on_sealed("s", "running", "温度已调整");
-    newer.on_sealed("s", "newer", "风量已调整");
+    assert!(!admit(&stale));
+    assert!(!admit(&accepted));
+    assert!(admit(&newer));
+    running.on_sealed("s", "running", "U", "被接管的直答");
+    running.on_sealed("s", "running", "T", "温度已调整");
+    newer.on_sealed("s", "newer", "T", "风量已调整");
     wait_event(&sink, "TURN_MERGED", "running").await;
     assert_eq!(
         sink.merged_for("running").unwrap()["payload"]["background"],
@@ -231,7 +229,7 @@ async fn a_tool_sealed_during_voice_review_is_delivered_once_after_the_new_answe
     registry
         .start_turn(next.clone(), request("s", "new"))
         .unwrap();
-    observer.on_sealed("s", "old", "风速已调到二档");
+    observer.on_sealed("s", "old", "T", "风速已调到二档");
     assert_eq!(registry.lock().sessions["s"].deferred.len(), 1);
     old.0.add_permits(1);
     next.0.add_permits(1);
@@ -259,9 +257,9 @@ async fn stopping_a_voice_session_discards_buffered_and_later_tool_answers() {
         task: registry.lock().sessions["s"].tasks[0].abort.id(),
     };
     registry.start_turn(pending, request("s", "new")).unwrap();
-    observer.on_sealed("s", "old", "queued");
+    observer.on_sealed("s", "old", "T", "queued");
     registry.stop_voice_session("s");
-    observer.on_sealed("s", "old", "stale");
+    observer.on_sealed("s", "old", "T", "stale");
     let state = registry.lock();
     assert!(state.events.is_empty() && state.sessions.is_empty());
 }
@@ -283,10 +281,10 @@ async fn old_result_waits_for_one_new_answer_even_when_other_tools_are_running()
     };
     let old = observer(0);
     let new = observer(1);
-    old.on_sealed("s", "first", "原先的车窗");
-    new.on_sealed("s", "second", "现在的空调");
-    old.on_sealed("s", "first", "原先的座椅");
-    new.on_sealed("s", "second", "现在的风速");
+    old.on_sealed("s", "first", "T", "原先的车窗");
+    new.on_sealed("s", "second", "T", "现在的空调");
+    old.on_sealed("s", "first", "T", "原先的座椅");
+    new.on_sealed("s", "second", "T", "现在的风速");
     wait_event(&sink, "TURN_MERGED", "first").await;
     for _ in 0..100 {
         if sink.events().len() == 6 {
@@ -331,12 +329,12 @@ async fn cancelling_a_buffered_sender_only_discards_its_own_task() {
         task: registry.lock().sessions["s"].tasks[0].abort.id(),
     };
     registry.start_turn(delayed, request("s", "next")).unwrap();
-    old.on_sealed("s", "reuse", "已撤销的答复");
+    old.on_sealed("s", "reuse", "T", "已撤销的答复");
     assert!(registry.cancel_turn("reuse"));
     registry
         .start_turn(Arc::new(EchoExecutor), request("s", "reuse"))
         .unwrap();
-    old.on_sealed("s", "reuse", "迟到的旧答复");
+    old.on_sealed("s", "reuse", "T", "迟到的旧答复");
     wait_event(&sink, "TURN_COMPLETED", "reuse").await;
     assert_eq!(
         sink.types_for("reuse")

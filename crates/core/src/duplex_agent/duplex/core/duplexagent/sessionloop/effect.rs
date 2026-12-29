@@ -42,6 +42,7 @@ pub(super) enum Effect {
     ToolFault(Arc<Invocation>, SendEvidence, String),
     Closed(String),
     Response(Receipt),
+    Settled(Receipt),
     Cancelled(u64, Receipt),
     Prepare(Arc<View>, Arc<Authority>),
     Reserve(Permit),

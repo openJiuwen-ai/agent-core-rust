@@ -1,5 +1,5 @@
 use super::{
-    protocol_attempt::{ProtocolAttempt, RpcObserver},
+    protocol_attempt::{AttemptInfo, ProtocolAttempt, RpcObserver},
     rpc_transport::{header, set_header},
     RpcCallbacks, RpcCancel, RpcFailure, RpcFrames, RpcHttpResponse, RpcRequest, RpcResult,
     RpcTransport,
@@ -23,14 +23,19 @@ mod a2a_call_adapter;
 mod a2a_http;
 mod a2a_http_request;
 mod a2a_ingress_adapter;
+mod a2a_remote_client;
 mod a2a_rpc_handler;
 mod a2a_rpc_publisher;
 mod a2a_rpc_request;
 mod a2a_rpc_send;
 mod a2a_task_stream;
+mod remote_agent;
+mod remote_call;
+mod remote_message;
+mod remote_result;
 mod task_snapshots;
 
-pub use a2a_call_adapter::{A2aCallAdapter, A2aRoute};
+pub use a2a_call_adapter::A2aCallAdapter;
 pub use a2a_http::A2aHttp;
 pub use a2a_http_request::A2aHttpRequest;
 pub use a2a_ingress_adapter::A2aIngressAdapter;
@@ -38,6 +43,10 @@ pub use a2a_rpc_handler::A2aRpcHandler;
 pub use a2a_rpc_publisher::A2aRpcPublisher;
 pub use a2a_rpc_request::A2aRpcRequest;
 pub use a2a_rpc_send::A2aRpcSend;
+pub use remote_agent::RemoteAgent;
+pub use remote_call::RemoteCall;
+pub use remote_message::{A2aRoute, RemoteMessage};
+pub use remote_result::RemoteResult;
 
 const AFFINITY: &str = "x-jiuwen-a2a-affinity-key";
 type Observer = Arc<dyn Fn(&Value) + Send + Sync>;

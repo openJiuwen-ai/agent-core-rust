@@ -4,6 +4,7 @@ use std::panic::{catch_unwind, AssertUnwindSafe};
 
 pub(super) struct A2aTaskStream {
     attempt: Arc<ProtocolAttempt>,
+    call: RemoteCall,
     address: Url,
     headers: Attributes,
     confirm: Box<dyn Fn(u64) + Send + Sync>,
@@ -16,6 +17,7 @@ pub(super) struct A2aTaskStream {
 impl A2aTaskStream {
     pub(super) fn new(
         attempt: Arc<ProtocolAttempt>,
+        call: RemoteCall,
         address: Url,
         headers: Attributes,
         confirm: Box<dyn Fn(u64) + Send + Sync>,
@@ -23,6 +25,7 @@ impl A2aTaskStream {
     ) -> Self {
         Self {
             attempt,
+            call,
             address,
             headers,
             confirm,
@@ -42,9 +45,14 @@ impl A2aTaskStream {
             remaining,
         )
     }
-    pub(super) async fn send(mut self, params: Value) -> RpcResult<()> {
+    pub(super) async fn send(mut self, params: Value, stream: bool) -> RpcResult<()> {
         let attempt = self.attempt.clone();
-        let send = self.request("SendStreamingMessage", params, attempt.remaining()?);
+        let method = if stream {
+            "SendStreamingMessage"
+        } else {
+            "SendMessage"
+        };
+        let send = self.request(method, params, attempt.remaining()?);
         let sent = attempt
             .rpc(send, true, |frame| {
                 self.accept(frame, false)?;
@@ -226,9 +234,9 @@ impl A2aTaskStream {
                 (self.confirm)(rev);
             }
         }
-        let call = &self.attempt.request;
-        meta["sourceAgent"] = json!(call.call.name);
-        meta["sourceCallId"] = json!(call.call.call_id);
+        let call = &self.call;
+        meta["sourceAgent"] = json!(call.name);
+        meta["sourceCallId"] = json!(call.call_id);
         meta["operationKey"] = json!(call.operation_key);
         if !self.task_id.is_empty() {
             meta["remoteTaskId"] = json!(self.task_id);

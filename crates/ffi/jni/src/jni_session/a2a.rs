@@ -6,22 +6,17 @@ use openjiuwen_core::duplexagent::protocol::*;
 pub(super) fn create(args: Value, release: Host) -> BridgeResult<i64> {
     let key = field(&args, "wire")?;
     let diagnostic = release.clone();
-    let adapter = A2aCallAdapter::new(
-        HashMap::new(),
-        |_| Err(wire::invalid("missing invocation route")),
-        wire::transport(key)?,
-    )
-    .with_group_release(move |group| {
+    let remote = RemoteAgent::new(wire::transport(key)?).with_group_release(move |group| {
         if let Err(error) = release.now::<()>("releaseGroup", json!({"group":group})) {
             log::warn!("释放 A2A 连接组失败: {error}");
         }
     });
-    let adapter = if field(&args, "tracing")? {
-        adapter.with_rpc_observer(move |stage, event| diagnostic.rpc_trace(stage, event))
+    let remote = if field(&args, "tracing")? {
+        remote.with_rpc_observer(move |stage, event| diagnostic.rpc_trace(stage, event))
     } else {
-        adapter
+        remote
     };
-    Ok(store(adapter))
+    Ok(store(remote))
 }
 
 fn route(data: Value, host: Host) -> BridgeResult<A2aRoute> {
@@ -47,15 +42,71 @@ fn route(data: Value, host: Host) -> BridgeResult<A2aRoute> {
     Ok(route)
 }
 
+// 绑定客户端后再等待 JVM 工作线程，旧宿主也可以直接提供解析完毕的路由。
+async fn resolve_route(data: Value, host: &Host) -> RpcResult<Value> {
+    if !data.is_null() {
+        return Ok(data);
+    }
+    host.call::<Value>("route", json!({}), None)
+        .await
+        .map_err(|e| wire::invalid(e.to_string()))
+}
+
 pub(super) fn start(host: Host, mut args: Value) -> BridgeResult<Handle> {
-    let adapter = get::<A2aCallAdapter>(field(&args, "adapter")?)?;
+    let remote = get::<RemoteAgent>(field(&args, "adapter")?)?;
     let channel = bound(host.clone());
     let data = args["route"].take();
+    let adapter = A2aCallAdapter::with_remote_agent(
+        HashMap::new(),
+        |_| Err(wire::invalid("missing invocation route")),
+        (*remote).clone(),
+    );
     Ok(
-        adapter.execute_with_route(field(&args, "execution")?, channel, move |_| {
-            route(data, host).map_err(wire::invalid)
+        adapter.execute_with_async_route(
+            field(&args, "execution")?,
+            channel,
+            move |_| async move {
+                let route_data = resolve_route(data, &host).await?;
+                route(route_data, host).map_err(wire::invalid)
+            },
+        ),
+    )
+}
+
+fn remote_message(data: Value, host: Host) -> BridgeResult<RemoteMessage> {
+    let min_revision = field(&data, "minRevision")?;
+    Ok(RemoteMessage {
+        route: route(data, host)?,
+        min_revision,
+    })
+}
+
+pub(super) fn stream(host: Host, mut args: Value) -> BridgeResult<Handle> {
+    let remote = get::<RemoteAgent>(field(&args, "adapter")?)?;
+    let data = args["route"].take();
+    let sink = bound(host.clone());
+    let resolve = async move {
+        let data = resolve_route(data, &host).await?;
+        remote_message(data, host).map_err(wire::invalid)
+    };
+    Ok(
+        remote.stream_with_async_route(field(&args, "call")?, resolve, move |result| {
+            sink.report(result.report);
         }),
     )
+}
+
+pub(super) async fn invoke(
+    remote: Arc<RemoteAgent>,
+    host: Host,
+    mut args: Value,
+) -> BridgeResult<Value> {
+    let message = remote_message(args["route"].take(), host)?;
+    let result = remote
+        .invoke(field(&args, "call")?, message)
+        .await
+        .map_err(|e| e.to_string())?;
+    encode(result.report)
 }
 
 pub(super) fn handler(key: i64) -> BridgeResult<i64> {
@@ -122,7 +173,7 @@ pub(super) fn sync(key: i64, op: &str, args: Value) -> BridgeResult<Value> {
             encode(urls.iter().map(|url| url.as_str()).collect::<Vec<_>>())
         }
         "releaseScope" => {
-            get::<A2aCallAdapter>(key)?.release(&decode(args)?);
+            get::<RemoteAgent>(key)?.release(&decode(args)?);
             Ok(Value::Null)
         }
         "clearTasks" => {

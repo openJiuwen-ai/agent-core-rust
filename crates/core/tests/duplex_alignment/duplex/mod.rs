@@ -49,6 +49,7 @@ mod retry_test;
 mod runtime_handoff_test;
 mod scenario;
 mod session_boundary_test;
+mod session_entry_test;
 mod session_interleaving_test;
 mod settlement_test;
 mod tool_attempt_test;

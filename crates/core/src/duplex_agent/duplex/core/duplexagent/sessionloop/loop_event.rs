@@ -22,14 +22,6 @@ pub(super) struct Projected {
     pub(super) actions: IndexMap<String, String>,
 }
 
-// 只给需要结束通知的输入登记观察者。普通 submit 仍使用两阶段回执。
-pub(super) struct Observation {
-    pub(super) settled: tokio::sync::oneshot::Sender<PortResult<()>>,
-    pub(super) result: PortResult<()>,
-    pub(super) wait_ms: u64,
-    pub(super) extend_ms: u64,
-}
-
 pub(super) enum LoopEvent {
     Tick,
     Advance,
@@ -42,7 +34,7 @@ pub(super) enum LoopEvent {
         ticket: u32,
     },
     Evaluate(tokio::sync::oneshot::Sender<(Arc<[Message]>, Permit)>),
-    Input(Input, Option<Observation>),
+    Input(Input),
     Cancel(Option<u64>, Target, String),
     Refreshed(Arc<Catalog>),
     Prepared(u64, u64, Attributes),

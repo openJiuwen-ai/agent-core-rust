@@ -16,7 +16,7 @@ SOURCES = ROOT / "crates/core/src"
 DUPLEX_AGENT = SOURCES / "duplex_agent"
 JAVA_ROOT = "openjiuwen_extension"
 PACKAGE = "/src/main/java/com/openjiuwen/core/"
-COUNTS = {"duplex": 32, "foundation": 35, "protocol": 67}
+COUNTS = {"duplex": 48, "foundation": 36, "protocol": 72}
 # Java 的 foundation 子工程跨越多个 Rust 模块。按包校验归属，避免把同目录的
 # 其他 Rust 源文件也算进这份清单。
 FOUNDATION_PACKAGES = {
@@ -30,28 +30,40 @@ FOUNDATION_PACKAGES = {
     "singleagent/rail": "agent_base/rail",
 }
 
-# 接入层按职责对应。一个 Rust 模块可由多个 Java 类承担，保留公共层的逐文件校验。
-HOST_UNITS = {
-    "agent/Invocation": ("base",),
-    "agent/DuplexReActAgent": ("mod", "config"),
-    "agent/DuplexTurn": ("mod",),
-    "agent/DuplexStream": ("mod",),
-    "agent/react/ReactRuntimeConfig": ("config",),
-    "agent/DuplexModelPort": ("inference",),
-    "agent/DuplexPorts": ("context", "inference"),
-    "agent/DuplexHistory": ("context", "checkpoint", "checkpoint/codec"),
-    "agent/DuplexToolPort": ("tools",),
-    "agent/DuplexLocalTools": ("tools",),
-    "agent/DuplexAgentTurnRuntime": ("turns",),
-    "voice/DuplexVoiceRuntime": ("mod", "types"),
-    "voice/VoiceTurnRuntime": ("voice_turn_runtime",),
-    "voice/VoiceAgentTurnExecutor": ("voice_agent_turn_executor", "registry"),
-    "voice/VoiceContext": ("registry",),
-    "voice/voice/CompactToolCallParser": ("parser",),
-    "voice/voice/HttpAudioFcClient": ("http_audio_fc_client",),
-    "voice/voice/VoiceTypes": ("types",),
+# 可共用相同目录的文件按包名和类型名推导，其余文件逐一指定主实现。
+# 双工本地适配、宿主共享队列和语音端口现在都进入同一张逐文件清单。
+DUPLEX_UNITS = {
+    "agent/DuplexHistory": "agent/context",
+    "agent/DuplexLocalTools": "agent/local_tools",
+    "agent/DuplexModelPort": "agent/inference",
+    "agent/DuplexPorts": "agent/ports",
+    "agent/DuplexReActAgent": "agent/mod",
+    "agent/DuplexStream": "agent/duplex_stream",
+    "agent/DuplexToolPort": "agent/tools",
+    "agent/Invocation": "agent/invocation",
+    "agent/SessionOutput": "agent/session_output",
+    "agent/react/ReactRuntimeConfig": "agent/config",
+    "host/host/OutputQueue": "host/output_queue",
+    "voice/VoiceAgentTurnExecutor": "voice/voice_agent_turn_executor",
+    "voice/VoiceContext": "voice/registry",
+    "voice/voice/CompactToolCallParser": "voice/parser",
+    "voice/voice/HttpAudioFcClient": "voice/http_audio_fc_client",
+    "voice/voice/VoiceTypes": "voice/types",
 }
-
+# 这些模块没有独立的扩展层 Java 对应文件。Android 侧的对应关系在宿主清单中。
+AUXILIARY = {
+    "duplex/agent/base.rs",
+    "duplex/agent/checkpoint.rs",
+    "duplex/agent/checkpoint/codec.rs",
+    "duplex/core/duplexagent/sessionloop/mod.rs",
+    "duplex/host/android.rs",
+    "duplex/host/voice_turn_runtime.rs",
+    "duplex/voice/mod.rs",
+    "protocol/mod.rs",
+    "protocol/a2a/duplexagent/sessionadapter/mod.rs",
+    "protocol/mcp/duplexagent/sessionadapter/mod.rs",
+    "protocol/mcp/foundation/tool/mcp/codec/mod.rs",
+}
 
 
 def rust_path(java):
@@ -64,6 +76,10 @@ def rust_path(java):
         raise ValueError(f"无效源码路径 {java}")
     if source.suffix != ".java" or not base.parts or base.parts[0] not in COUNTS:
         raise ValueError(f"超出 Duplex 清单范围 {java}")
+    if len(base.parts) == 2 and base.parts[0] == "duplex" and source.parts[0] == "duplexagent":
+        key = f"{base.name}/{source.relative_to('duplexagent').with_suffix('')}"
+        if key in DUPLEX_UNITS:
+            return DUPLEX_AGENT / "duplex" / f"{DUPLEX_UNITS[key]}.rs"
     name = source.stem
     name = re.sub(r"([A-Z]+)([A-Z][a-z])", r"\1_\2", name)
     name = re.sub(r"([a-z0-9])([A-Z])", r"\1_\2", name).lower()
@@ -120,6 +136,33 @@ def cargo_inputs():
     return paths
 
 
+def check_hosts(java_root, errors):
+    """宿主文件可复用同一份 Java 源码。共享文件不虚构 Rust 副本。"""
+    seen = set()
+    with MANIFEST.with_name("duplex-java-host-rust.csv").open(encoding="utf-8", newline="") as manifest:
+        reader = csv.DictReader(manifest)
+        if reader.fieldnames != ["java", "rust", "kind", "note"]:
+            raise ValueError("宿主清单列必须为 java,rust,kind,note")
+        for row in reader:
+            java = Path(row["java"])
+            if java in seen or java.suffix != ".java" or java.is_absolute() or ".." in java.parts:
+                errors.append(f"重复或非法的宿主路径 {java}")
+            seen.add(java)
+            if java_root and not (java_root / java).is_file():
+                errors.append(f"缺少 Java 宿主文件 {java}")
+            if row["kind"] not in {"shared", "adapter", "native"} or not row["note"]:
+                errors.append(f"宿主分类或说明缺失 {java}")
+            if row["kind"] == "shared" and not row["rust"]:
+                continue
+            target = Path(row["rust"])
+            if (target.suffix != ".rs" or target.is_absolute() or ".." in target.parts
+                    or not (ROOT / target).is_file()):
+                errors.append(f"宿主映射目标无效 {java} → {target}")
+    if len(seen) != 15:
+        errors.append(f"宿主文件统计偏离 {len(seen)}")
+    return len(seen)
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--java-root", type=Path, help="包含 openjiuwen_extension 的 Java 项目根目录")
@@ -156,23 +199,13 @@ def main():
             errors.append(f"检测到旧版双工源码目录 src/{name}/，会话和协议应放在 src/duplex_agent/ 下")
     if (SOURCES / "foundation").exists():
         errors.append("共享组件应放在各自的 Rust 模块中，不能恢复 src/foundation/ 目录")
-    # 只有 duplex 与 protocol 保留 Java 的目录结构。端侧模型和语音独立校验。
-    extensions = (DUPLEX_AGENT / "duplex/agent", DUPLEX_AGENT / "duplex/voice")
-    rust_files = {
-        path
-        for path in DUPLEX_AGENT.rglob("*.rs")
-        if path.name != "mod.rs"
-        and not any(path.is_relative_to(root) for root in extensions)
-    }
-    for path in sorted(rust_files - rust):
-        errors.append(f"Rust 主源码未映射 {path.relative_to(ROOT)}")
-    host_java, host_rust = set(), set()
-    for name, modules in HOST_UNITS.items():
-        layer, unit = name.split("/", 1)
-        host_java.add(f"{JAVA_ROOT}/duplex/{layer}{PACKAGE}duplexagent/{unit}.java")
-        host_rust.update(DUPLEX_AGENT / "duplex" / layer / f"{module}.rs" for module in modules)
-    host_files = {path for root in extensions for path in root.rglob("*.rs") if path.name != "tests.rs"}
-    errors.extend(compare(host_rust, host_files, "Rust 接入层主源码"))
+    auxiliary = {DUPLEX_AGENT / name for name in AUXILIARY}
+    rust_files = {path for path in DUPLEX_AGENT.rglob("*.rs") if path.name != "tests.rs"}
+    primary = {path for path in rust if path.is_relative_to(DUPLEX_AGENT)}
+    errors.extend(compare(primary | auxiliary, rust_files, "Rust 双工主源码"))
+    if primary & auxiliary:
+        errors.append("Rust 辅助文件不能重复计入主映射")
+    hosts = check_hosts(args.java_root, errors)
     if args.java_root:
         observed = {
             path.relative_to(args.java_root).as_posix()
@@ -180,16 +213,16 @@ def main():
             for path in (args.java_root / JAVA_ROOT / module).rglob("*.java")
             if "/src/main/java/" in path.as_posix()
         }
-        errors.extend(compare(java | host_java, observed, "Java 主源码"))
+        errors.extend(compare(java, observed, "Java 主源码"))
     if args.check_build:
         inputs = cargo_inputs()
-        expected = rust | host_rust | {SOURCES / "duplex_agent.rs"}
+        expected = rust | auxiliary | {SOURCES / "duplex_agent.rs"}
         errors.extend(compare({path.resolve() for path in expected}, inputs, "rustc 输入", exact=False))
     if errors:
         print("\n".join(errors), file=sys.stderr)
         return 1
     print(f"{len(java)} Java ↔ {len(rust)} Rust  {dict(counts)}")
-    print(f"接入层 {len(host_java)} Java ↔ {len(host_rust)} Rust（按职责）")
+    print(f"补充清单 {hosts} 个 Java 宿主文件，{len(auxiliary)} 个 Rust 辅助模块")
     rust_counts = Counter(
         "/".join(path.relative_to(SOURCES).parts[:2]) if path.is_relative_to(DUPLEX_AGENT)
         else path.relative_to(SOURCES).parts[0]

@@ -101,6 +101,11 @@ def configure_runtime(pom, excludes, jar):
 def configure_source(pom, version):
     # 独立进行仅依赖 JNI 的源码编译，保留 SDK 设置的日志提供者排除项。
     tree = ET.parse(pom)
+    # JNI 已提供宿主队列。源码核验中不能留下 Java 扩展提供的同名 class。
+    dependencies = tree.getroot().find(NS + "dependencies")
+    for item in list(dependencies):
+        if (item.findtext(NS + "groupId"), item.findtext(NS + "artifactId")) == ("com.openjiuwen", "duplex-host"):
+            dependencies.remove(item)
     dep = exactly_one((d for d in tree.iter(NS + "dependency")
                        if d.findtext(NS + "artifactId") == LEGACY[0]), LEGACY[0])
     dep.find(NS + "groupId").text = "com.openjiuwen"
@@ -123,6 +128,7 @@ def verify_reports(sdk, jar):
         require(cp is not None, f"No classpath in {report.name}")
         paths = [Path(item) for item in cp.get("value").split(os.pathsep)]
         kernels = [item for item in paths if item.name.startswith("agent-core-")]
+        require(not any(p.name.startswith("duplex-host-") for p in paths), "Unexpected duplex-host runtime")
         require(kernels == [jar], f"Unexpected runtime kernels in {report.name}: {kernels}")
         modules.add(report.parents[2].name)
     expected = {p.name for p in sdk.iterdir()
@@ -205,7 +211,7 @@ def verify_contracts(bbp, sdk, started):
 
 
 def boot_pom(pom, version, excludes):
-    # 编译阶段沿用宿主完整的传递依赖，重打包时仅移除两个旧内核。
+    # 编译阶段沿用宿主完整的传递依赖，重打包时移除 Java 内核及已由 JNI 提供的宿主队列。
     tree = ET.parse(pom)
     project = tree.getroot()
     dependency = ET.SubElement(project.find(NS + "dependencies"), NS + "dependency")
@@ -353,7 +359,8 @@ def verify(args, workspace, jar, version):
 
     # 复用部署 POM 中的传递依赖。扩展必须用同一个工作树构建，缓存里的同名快照可能较旧。
     extension = workspace / "openjiuwen_extension"
-    maven(extension, "install" if args.services else "package", "-DskipTests")
+    # SDK 编译时直接依赖 duplex-host。将当前构建安装到独立仓库，避免误用本地旧快照。
+    maven(extension, "install", "-DskipTests")
     full = extension / "distribution" / "full" / "target"
     cockpit = exactly_one(full.glob("agent-core-java-cockpit-*.jar"), "Java cockpit")
     bom = ET.parse(sdk / "agent-common-sdk-bom" / "pom.xml").getroot()
@@ -362,7 +369,7 @@ def verify(args, workspace, jar, version):
     pom = args.cache / group.replace(".", "/") / LEGACY[0] / revision / f"{LEGACY[0]}-{revision}.pom"
     require(pom.is_file(), f"Prepare the BBP Maven cache first. Missing {pom.name}")
     add_artifact(repo, group, LEGACY[0], revision, cockpit, pom)
-    excludes = [(coords[name][0], name) for name in LEGACY]
+    excludes = [(coords[name][0], name) for name in LEGACY] + [("com.openjiuwen", "duplex-host")]
     parent = sdk / "pom.xml"
     original = parent.read_bytes()
     configure_runtime(parent, excludes, jar)

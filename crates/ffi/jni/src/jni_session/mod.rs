@@ -21,6 +21,7 @@ use jni::sys::{jboolean, jlong, jstring};
 use jni::{JNIEnv, NativeMethod};
 use openjiuwen_core::duplexagent::protocol::A2aIngressAdapter;
 use openjiuwen_core::duplexagent::session::*;
+use openjiuwen_core::duplexagent::DuplexReActAgent;
 use serde::{de::DeserializeOwned, Serialize};
 use serde_json::{json, Value};
 
@@ -40,8 +41,12 @@ fn lock<T>(state: &Mutex<T>) -> MutexGuard<'_, T> {
 }
 
 fn store<T: Any + Send + Sync>(value: T) -> i64 {
+    store_resource(Arc::new(value))
+}
+
+fn store_resource(value: Resource) -> i64 {
     let key = NEXT.fetch_add(1, Ordering::Relaxed);
-    lock(&RESOURCES).insert(key, Arc::new(value));
+    lock(&RESOURCES).insert(key, value);
     key
 }
 
@@ -134,11 +139,12 @@ extern "system" fn allocate(
         let args = params(env, data)?;
         let host = Host::optional(env, port)?;
         match kind.as_str() {
-            "agent" => ports::start(Host::required(host)?, args).map(store),
+            "agent" => ports::start(Host::required(host)?, args).map(|agent| store_resource(agent)),
             "ingress" => Ok(store(A2aIngressAdapter::default())),
             "reports" => callbacks::bind_reports(decode(args)?),
             "a2a" => a2a::create(args, Host::required(host)?),
             "a2aAttempt" => a2a::start(Host::required(host)?, args).map(attempt),
+            "remoteStream" => a2a::stream(Host::required(host)?, args).map(attempt),
             "mcpAttempt" => mcp::start(Host::required(host)?, args).map(attempt),
             "rpcHandler" => a2a::handler(decode(args)?),
             "publisher" => a2a::publisher(decode(args)?, Host::required(host)?),
@@ -153,7 +159,7 @@ extern "system" fn dispose(_: JNIEnv, _: JClass, key: jlong) {
 
 fn sync(key: i64, op: &str, args: Value) -> BridgeResult<Value> {
     match op {
-        "reload" => encode(get::<Agent>(key)?.reload_definition(decode(args)?)),
+        "reload" => encode(get::<DuplexReActAgent>(key)?.reload_definition(decode(args)?)),
         "report" => encode(get::<BoundCall>(key)?.report(decode(args)?)),
         "frame" | "fail" | "rpcSent" | "rpcResult" | "httpData" | "httpError" | "httpComplete" => {
             callbacks::event(key, op, args)
@@ -215,13 +221,13 @@ async fn operation(
 ) -> BridgeResult<Value> {
     match op.as_str() {
         "refresh" => {
-            let agent = typed::<Agent>(resource)?;
+            let agent = typed::<DuplexReActAgent>(resource)?;
             let tenant: String = field(&args, "tenant")?;
             let source: String = field(&args, "source")?;
             encode(agent.refresh_capabilities(&tenant, &source).await)
         }
         "open" => {
-            let agent = typed::<Agent>(resource)?;
+            let agent = typed::<DuplexReActAgent>(resource)?;
             let session = agent
                 .open_session(field(&args, "scope")?, field(&args, "context")?)
                 .await
@@ -230,8 +236,8 @@ async fn operation(
             Ok(json!({"id":store(session),"generation":generation}))
         }
         "stop" => encode(
-            typed::<Agent>(resource)?
-                .stop(&decode::<String>(args)?)
+            typed::<DuplexReActAgent>(resource)?
+                .stop_sessions(&decode::<String>(args)?)
                 .await,
         ),
         "cancel" => encode(
@@ -254,6 +260,7 @@ async fn operation(
             })(&group);
             Ok(Value::Null)
         }
+        "remoteInvoke" => a2a::invoke(typed(resource)?, Host::required(host)?, args).await,
         "ingressCancel" | "ingressReply" => a2a::ingress(typed(resource)?, &op, args).await,
         "probe" | "list" | "discover" => mcp::catalog(typed(resource)?, &op, args).await,
         "attemptStopped" => {

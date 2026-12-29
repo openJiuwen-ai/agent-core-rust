@@ -28,8 +28,10 @@ pub mod react;
 /// 语音音频、模型、工具及播报端口。
 #[path = "duplex_agent/duplex/voice/mod.rs"]
 pub mod voice;
-pub use agent::{DuplexReActAgent, DuplexStream, StreamFrame};
+pub use agent::{
+    DuplexReActAgent, DuplexStream, Endpoint, SessionObserver, SessionOutput, StreamFrame,
+};
 
 /// 供端侧宿主提交前台轮次并接收轮次事件。
-#[path = "duplex_agent/duplex/agent/turns.rs"]
+#[path = "duplex_agent/duplex/host/android.rs"]
 pub mod turns;

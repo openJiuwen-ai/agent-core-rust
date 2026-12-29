@@ -18,7 +18,7 @@
 
 以上名称对应原生 Rust。Java/JNI 的类名和生命周期约定见 [Java/JNI API](<OpenJiuwen Rust API (JNI) 文档.md>)，不能直接按 Rust 类型改名。
 
-Rust 端侧适配和语音运行时分别位于 `crates/core/src/duplex_agent/duplex/agent/` 和 `crates/core/src/duplex_agent/duplex/voice/`，公开入口是 `openjiuwen_core::duplexagent`。[Java 与 Rust 映射清单](../../../architecture/duplex-java-rust.csv)列出了 134 对源文件，包括分布在各 Rust 模块中的 Java `foundation` 对应实现。会话、协议和语音接口见 [双工接入说明](core/duplexagent/duplexagent.md)。
+`openjiuwen_core::duplexagent` 公开本地和 SDK 会话入口。`crates/core/src/duplex_agent/duplex/` 下的 `agent/` 组装端口，`voice/` 提供音频能力，`host/` 处理端侧策略。[主源码清单](../../../architecture/duplex-java-rust.csv)包含 156 对文件，[宿主清单](../../../architecture/duplex-java-host-rust.csv)标明 Java 复用与 JNI 接口。见[双工接入说明](core/duplexagent/duplexagent.md)。
 
 依赖配置、Rustdoc 校验命令和 feature 条件见 [core 总览](core.README.md#使用前提)。
 
@@ -291,12 +291,12 @@ Rust 端侧适配和语音运行时分别位于 `crates/core/src/duplex_agent/du
 | 264 | duplexagent | `openjiuwen_core::duplexagent::session::PortResult` | `类型别名` | 端口返回的结果。需启用 feature：duplex_core。 | `crates/core/src/duplex_agent/duplex/api/duplexagent/api/session/session_api.rs` | 0.1.0 |
 | 265 | duplexagent | `openjiuwen_core::duplexagent::session::Receipts` | `类型别名` | 单次持久化结果，键为分片标识。需启用 feature：duplex_core。 | `crates/core/src/duplex_agent/duplex/api/duplexagent/api/session/session_api.rs` | 0.1.0 |
 | 266 | duplexagent | `openjiuwen_core::duplexagent::session::ToolEffects` | `类型别名` | 工具回执确认时按插入顺序提交的副作用，供外部 Tools 实现使用。需启用 feature：duplex_core。 | `crates/core/src/duplex_agent/duplex/api/duplexagent/api/session/session_api.rs` | 0.1.0 |
-| 267 | duplexagent | `openjiuwen_core::duplexagent::turns::DuplexTurnContext` | `结构体` | 执行器收到的输入，会话标识跨轮次不变。需启用 feature：duplex_core。 | `crates/core/src/duplex_agent/duplex/agent/turns.rs` | 0.1.0 |
-| 268 | duplexagent | `openjiuwen_core::duplexagent::turns::DuplexTurnRegistry` | `结构体` | 端侧前台调度。需启用 feature：duplex_core。 | `crates/core/src/duplex_agent/duplex/agent/turns.rs` | 0.1.0 |
-| 269 | duplexagent | `openjiuwen_core::duplexagent::turns::DuplexTurnStartRequest` | `结构体` | 宿主提交的前台请求。需启用 feature：duplex_core。 | `crates/core/src/duplex_agent/duplex/agent/turns.rs` | 0.1.0 |
-| 270 | duplexagent | `openjiuwen_core::duplexagent::turns::SingleAgentTurnExecutor` | `结构体` | 将端侧前台轮次送入同一个双工会话引擎。需启用 feature：duplex_core。 | `crates/core/src/duplex_agent/duplex/agent/turns.rs` | 0.1.0 |
-| 271 | duplexagent | `openjiuwen_core::duplexagent::turns::DuplexTurnEventSink` | `trait` | 轮次事件接收端，按产生顺序在锁外调用。需启用 feature：duplex_core。 | `crates/core/src/duplex_agent/duplex/agent/turns.rs` | 0.1.0 |
-| 272 | duplexagent | `openjiuwen_core::duplexagent::turns::DuplexTurnExecutor` | `trait` | 轮次执行器。需启用 feature：duplex_core。 | `crates/core/src/duplex_agent/duplex/agent/turns.rs` | 0.1.0 |
+| 267 | duplexagent | `openjiuwen_core::duplexagent::turns::DuplexTurnContext` | `结构体` | 执行器收到的输入，会话标识跨轮次不变。需启用 feature：duplex_core。 | `crates/core/src/duplex_agent/duplex/host/android.rs` | 0.1.0 |
+| 268 | duplexagent | `openjiuwen_core::duplexagent::turns::DuplexTurnRegistry` | `结构体` | 端侧前台调度。需启用 feature：duplex_core。 | `crates/core/src/duplex_agent/duplex/host/android.rs` | 0.1.0 |
+| 269 | duplexagent | `openjiuwen_core::duplexagent::turns::DuplexTurnStartRequest` | `结构体` | 宿主提交的前台请求。需启用 feature：duplex_core。 | `crates/core/src/duplex_agent/duplex/host/android.rs` | 0.1.0 |
+| 270 | duplexagent | `openjiuwen_core::duplexagent::turns::SingleAgentTurnExecutor` | `结构体` | 将端侧前台轮次送入同一个双工会话引擎。需启用 feature：duplex_core。 | `crates/core/src/duplex_agent/duplex/host/android.rs` | 0.1.0 |
+| 271 | duplexagent | `openjiuwen_core::duplexagent::turns::DuplexTurnEventSink` | `trait` | 轮次事件接收端，按产生顺序在锁外调用。需启用 feature：duplex_core。 | `crates/core/src/duplex_agent/duplex/host/android.rs` | 0.1.0 |
+| 272 | duplexagent | `openjiuwen_core::duplexagent::turns::DuplexTurnExecutor` | `trait` | 轮次执行器。需启用 feature：duplex_core。 | `crates/core/src/duplex_agent/duplex/host/android.rs` | 0.1.0 |
 | 273 | duplexagent | `openjiuwen_core::duplexagent::voice::AsrRejection` | `枚举` | 车机 ASR 的拒识类型，映射云侧 AsrRecognizePayload.rejection。需启用 feature：duplex_core。 | `crates/core/src/duplex_agent/duplex/voice/types.rs` | 0.1.0 |
 | 274 | duplexagent | `openjiuwen_core::duplexagent::voice::AudioFormat` | `枚举` | 编码后的音频格式；P0 只声明蓝区已验证的两种容器。需启用 feature：duplex_core。 | `crates/core/src/duplex_agent/duplex/voice/types.rs` | 0.1.0 |
 | 275 | duplexagent | `openjiuwen_core::duplexagent::voice::FcOutcome` | `枚举` | 蓝区 FC 的输出，也是本轮的门控结果。需启用 feature：duplex_core。 | `crates/core/src/duplex_agent/duplex/voice/types.rs` | 0.1.0 |
@@ -320,7 +320,7 @@ Rust 端侧适配和语音运行时分别位于 `crates/core/src/duplex_agent/du
 | 293 | duplexagent | `openjiuwen_core::duplexagent::voice::HttpAudioFcClient` | `结构体` | OpenAI 兼容音频 FC 的 HTTP/SSE 客户端。需启用 feature：duplex_core + net-http。 | `crates/core/src/duplex_agent/duplex/voice/http_audio_fc_client.rs` | 0.1.0 |
 | 294 | duplexagent | `openjiuwen_core::duplexagent::voice::HttpAudioFcConfig` | `结构体` | OpenAI 兼容音频 FC 连接配置。需启用 feature：duplex_core + net-http。 | `crates/core/src/duplex_agent/duplex/voice/http_audio_fc_client.rs` | 0.1.0 |
 | 295 | duplexagent | `openjiuwen_core::duplexagent::voice::InMemoryAudioSegmentStore` | `结构体` | 进程内默认实现。需启用 feature：duplex_core。 | `crates/core/src/duplex_agent/duplex/voice/types.rs` | 0.1.0 |
-| 296 | duplexagent | `openjiuwen_core::duplexagent::voice::NoopVoiceTurnListener` | `结构体` | 测试/宿主可用的空 listener。需启用 feature：duplex_core。 | `crates/core/src/duplex_agent/duplex/voice/voice_turn_runtime.rs` | 0.1.0 |
+| 296 | duplexagent | `openjiuwen_core::duplexagent::voice::NoopVoiceTurnListener` | `结构体` | 测试/宿主可用的空 listener。需启用 feature：duplex_core。 | `crates/core/src/duplex_agent/duplex/host/voice_turn_runtime.rs` | 0.1.0 |
 | 297 | duplexagent | `openjiuwen_core::duplexagent::voice::ParsedFcOutput` | `结构体` | 解析结果；errors 非空时调用方应把本轮视为 FcOutcome::Error，不要执行 calls 中的任何工具。需启用 feature：duplex_core。 | `crates/core/src/duplex_agent/duplex/voice/parser.rs` | 0.1.0 |
 | 298 | duplexagent | `openjiuwen_core::duplexagent::voice::TextFcRequest` | `结构体` | 第二段纯文本 FC 请求。需启用 feature：duplex_core。 | `crates/core/src/duplex_agent/duplex/voice/types.rs` | 0.1.0 |
 | 299 | duplexagent | `openjiuwen_core::duplexagent::voice::TextFcRound` | `结构体` | 一次 text FC 工具轮：模型输出的工具调用 + 对应执行结果。需启用 feature：duplex_core。 | `crates/core/src/duplex_agent/duplex/voice/types.rs` | 0.1.0 |
@@ -329,9 +329,9 @@ Rust 端侧适配和语音运行时分别位于 `crates/core/src/duplex_agent/du
 | 302 | duplexagent | `openjiuwen_core::duplexagent::voice::VoiceMatchContext` | `结构体` | matcher 上下文；对应 openjiuwen_extension 的 matcher 概念。需启用 feature：duplex_core。 | `crates/core/src/duplex_agent/duplex/voice/types.rs` | 0.1.0 |
 | 303 | duplexagent | `openjiuwen_core::duplexagent::voice::VoiceSessionStatus` | `结构体` | DVM 会话状态。需启用 feature：duplex_core。 | `crates/core/src/duplex_agent/duplex/voice/types.rs` | 0.1.0 |
 | 304 | duplexagent | `openjiuwen_core::duplexagent::voice::VoiceToolResult` | `结构体` | 工具执行结果；voice 本地类型，避免依赖 tools。需启用 feature：duplex_core。 | `crates/core/src/duplex_agent/duplex/voice/types.rs` | 0.1.0 |
-| 305 | duplexagent | `openjiuwen_core::duplexagent::voice::VoiceTurnRuntime` | `结构体` | 语音 turn 运行时。需启用 feature：duplex_core。 | `crates/core/src/duplex_agent/duplex/voice/voice_turn_runtime.rs` | 0.1.0 |
-| 306 | duplexagent | `openjiuwen_core::duplexagent::voice::VoiceTurnRuntimeConfig` | `结构体` | 语音 runtime 配置。需启用 feature：duplex_core。 | `crates/core/src/duplex_agent/duplex/voice/voice_turn_runtime.rs` | 0.1.0 |
-| 307 | duplexagent | `openjiuwen_core::duplexagent::voice::VoiceTurnRuntimeDeps` | `结构体` | 一次语音会话的宿主依赖。需启用 feature：duplex_core。 | `crates/core/src/duplex_agent/duplex/voice/voice_turn_runtime.rs` | 0.1.0 |
+| 305 | duplexagent | `openjiuwen_core::duplexagent::voice::VoiceTurnRuntime` | `结构体` | 语音 turn 运行时。需启用 feature：duplex_core。 | `crates/core/src/duplex_agent/duplex/host/voice_turn_runtime.rs` | 0.1.0 |
+| 306 | duplexagent | `openjiuwen_core::duplexagent::voice::VoiceTurnRuntimeConfig` | `结构体` | 语音 runtime 配置。需启用 feature：duplex_core。 | `crates/core/src/duplex_agent/duplex/host/voice_turn_runtime.rs` | 0.1.0 |
+| 307 | duplexagent | `openjiuwen_core::duplexagent::voice::VoiceTurnRuntimeDeps` | `结构体` | 一次语音会话的宿主依赖。需启用 feature：duplex_core。 | `crates/core/src/duplex_agent/duplex/host/voice_turn_runtime.rs` | 0.1.0 |
 | 308 | duplexagent | `openjiuwen_core::duplexagent::voice::AsrPort` | `trait` | 流式 ASR 端口。需启用 feature：duplex_core。 | `crates/core/src/duplex_agent/duplex/voice/types.rs` | 0.1.0 |
 | 309 | duplexagent | `openjiuwen_core::duplexagent::voice::AudioFcPort` | `trait` | 蓝区 FC 端口；生产实现是 HTTP/SSE，测试使用 mock。需启用 feature：duplex_core。 | `crates/core/src/duplex_agent/duplex/voice/types.rs` | 0.1.0 |
 | 310 | duplexagent | `openjiuwen_core::duplexagent::voice::AudioSegmentStore` | `trait` | Utterance 音频的存取端口；turn executor 只拿 utterance_id，不把大段 base64 放进 turn message。需启用 feature：duplex_core。 | `crates/core/src/duplex_agent/duplex/voice/types.rs` | 0.1.0 |

@@ -20,15 +20,30 @@ use std::{collections::HashMap, pin::Pin, sync::Arc};
 #[test]
 fn duplex_session_and_voice_are_available_through_the_public_facade() {
     use openjiuwen_core::duplexagent::{
-        session::{Agent, Session, SessionEngine},
+        session::{Agent, ReceiptBoundary, Session, SessionEngine},
         turns::DuplexTurnStartRequest,
         voice::{AudioFrame, VoiceTurnRuntime},
+        DuplexReActAgent, Endpoint, SessionOutput,
     };
     fn send_sync<T: Send + Sync>() {}
+    send_sync::<DuplexReActAgent>();
+    send_sync::<Endpoint>();
+    send_sync::<SessionOutput>();
+    assert_eq!(ReceiptBoundary::default(), ReceiptBoundary::Commit);
     send_sync::<Agent>();
     send_sync::<Session>();
     send_sync::<SessionEngine>();
     send_sync::<VoiceTurnRuntime>();
+    #[cfg(feature = "a2a_remote")]
+    {
+        use openjiuwen_core::duplexagent::protocol::{
+            RemoteAgent, RemoteCall, RemoteMessage, RemoteResult,
+        };
+        send_sync::<RemoteAgent>();
+        send_sync::<RemoteCall>();
+        send_sync::<RemoteMessage>();
+        send_sync::<RemoteResult>();
+    }
     let frame = AudioFrame::new(vec![0; 320], 16_000, 1);
     assert_eq!(frame.pcm16.len(), 320);
     let input = DuplexTurnStartRequest::new("s", json!({"query":"测试"}));

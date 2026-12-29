@@ -12,6 +12,7 @@ pub use types::*;
 #[cfg(feature = "net-http")]
 mod http_audio_fc_client;
 mod voice_agent_turn_executor;
+#[path = "../host/voice_turn_runtime.rs"]
 mod voice_turn_runtime;
 
 #[cfg(feature = "net-http")]

@@ -254,6 +254,10 @@ impl VoiceTurnRuntime {
         {
             return Ok(());
         }
+        self.inner.executor.configure_window(
+            self.inner.config.merge_window_ms,
+            self.inner.config.merge_extend_ms,
+        )?;
         if let Some(voice) = &self.inner.voice {
             let config = self.inner.config.duplex_config.clone().ok_or_else(|| {
                 build_error(
@@ -391,9 +395,7 @@ impl VoiceTurnRuntime {
             state.buffer_channels,
         );
         validate_audio_segment(&segment)?;
-        let message = json!({"utterance_id":id,"transcript":event.text,"audio_format":"wav",
-            "merge_window_ms":self.inner.config.merge_window_ms,
-            "merge_extend_ms":self.inner.config.merge_extend_ms});
+        let message = json!({"utterance_id":id,"transcript":event.text,"audio_format":"wav"});
         let request = DuplexTurnStartRequest::new(self.inner.session_id.clone(), message);
         self.inner.segments.put(id, segment);
         // 在首个异步回调读取状态前发布本轮归属，注册失败则同步回收音频。

@@ -105,6 +105,8 @@ SQLite 变量、消息、配置和不依赖向量的管理操作仍可用。设�
 
 设备档仍保留 `WorkflowCard` schema 类型，但不含 workflow 执行 API、ControllerAgent 或 A2A。
 
+`session` 源码区域只进入 `l2` 和 `full`，桌面 JAR 也提供完整接口。`DuplexReActAgent.forSessions`、`SessionOutput`、`OutputQueue` 和双工协议包中的 `RemoteAgent` 供 SDK 装配。`cockipt_device` 的文本和语音门面在原生端打开同一类会话，设备 AAR 无需包含 SDK 端口或 A2A 客户端。`JavaApiProfiles` 使用正反向编译探针验证这个边界。
+
 ## 2. 按配置构建 AAR
 
 编辑 [`android-build.conf`](../../../crates/ffi/jni/scripts/android/android-build.conf)：

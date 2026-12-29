@@ -363,6 +363,17 @@ impl Receipt {
     }
 }
 
+/// 在装配 Agent 时选择完成回执的发布时机。不会改变输出交付、合并窗口或 Rail 时机。
+#[derive(Debug, Default, Clone, Copy, Eq, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "SCREAMING_SNAKE_CASE")]
+pub enum ReceiptBoundary {
+    /// 用户轮提交后发布，调用方可继续监听同一会话的工具输出。
+    #[default]
+    Commit,
+    /// 关联工具、输出及持久化都结束后发布。DA 使用独立的委派终态。
+    AfterFollowUps,
+}
+
 /// 同一输入的接收和终止回执，相同 input_id 共享结果。
 #[derive(Clone)]
 pub struct RequestReceipt {
@@ -375,7 +386,7 @@ impl RequestReceipt {
     pub async fn admitted(&self) -> Receipt {
         Self::observe(&self.input_id, self.admitted.clone()).await
     }
-    /// 等待终态。允许多个观察者独立等待。
+    /// 等待装配时选定的完成边界。允许多个观察者独立等待，回答正文始终由 Output 交付。
     pub async fn completed(&self) -> Receipt {
         Self::observe(&self.input_id, self.completed.clone()).await
     }
@@ -798,6 +809,9 @@ pub trait Replies: Send + Sync {
     /// 不带预备文本的状态通知不等待本地结果处理。
     async fn reply(&self, reply: Reply) -> PortResult<Receipt>;
 }
+
+/// 可选的诊断回调，参数为会话代次、类别及原始事件。不能阻塞或重入会话。
+pub type SessionDiagnostics = Arc<dyn Fn(u64, &str, serde_json::Value) + Send + Sync>;
 
 /// 每次打开新代时调用的上下文工厂。
 pub type ContextFactory = Arc<dyn Fn(&Scope, u64) -> Arc<dyn Context> + Send + Sync>;

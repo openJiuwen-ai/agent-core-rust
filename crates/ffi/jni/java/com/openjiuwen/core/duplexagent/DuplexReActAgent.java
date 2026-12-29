@@ -7,6 +7,11 @@ import com.openjiuwen.core.common.exception.StatusCode;
 import com.openjiuwen.core.common.schema.BridgeMappers;
 import com.openjiuwen.core.controller.Controller;
 import com.openjiuwen.core.controller.ControllerAccess;
+// ANDROID_PROFILE_BEGIN:session
+import com.openjiuwen.core.duplexagent.api.session.SessionApi;
+import com.openjiuwen.core.duplexagent.sessionloop.SessionEngine;
+import java.util.concurrent.CompletionStage;
+// ANDROID_PROFILE_END
 import com.openjiuwen.core.duplexagent.base.DuplexControllerConfig;
 import com.openjiuwen.core.duplexagent.react.ReactRuntimeConfig;
 import com.openjiuwen.core.runner.Runner;
@@ -30,6 +35,10 @@ public final class DuplexReActAgent extends BaseAgent implements AutoCloseable {
     private final JniDuplexReActAgent agent;
     private final AbilityManager abilities;
     private final boolean sessionCheckpoint;
+    // ANDROID_PROFILE_BEGIN:session
+    private final SessionApi.Agent engine;
+    private final String role;
+    // ANDROID_PROFILE_END
 
     public DuplexReActAgent(AgentCard card, ReactRuntimeConfig runtime) {
         super(Objects.requireNonNull(card, "card"));
@@ -38,6 +47,10 @@ public final class DuplexReActAgent extends BaseAgent implements AutoCloseable {
                 || (runtime.getAgentId() != null && !runtime.getAgentId().equals(card.getId()))) {
             throw new IllegalArgumentException("A matching, non-blank agent ID is required");
         }
+        // ANDROID_PROFILE_BEGIN:session
+        engine = null;
+        role = null;
+        // ANDROID_PROFILE_END
         sessionCheckpoint = runtime.isSessionCheckpointEnabled();
         Map<String, Object> options = Map.of(
                 "react_config", BridgeMappers.SNAKE.convertValue(runtime.getReactConfig(), Map.class),
@@ -52,8 +65,57 @@ public final class DuplexReActAgent extends BaseAgent implements AutoCloseable {
                 controller, card, config, abilities, null, null, null, null));
     }
 
+    // ANDROID_PROFILE_BEGIN:session
+    /** 绑定 SDK 的模型、工具、输出、存储和 DA 回复端口。由同一个 Rust 智能体持有会话。 */
+    public static DuplexReActAgent forSessions(SessionApi.Definition definition, SessionApi.Bindings bindings) {
+        return new DuplexReActAgent(definition, bindings);
+    }
+
+    private static AgentCard card(String id) {
+        var card = new AgentCard();
+        card.setId(id);
+        card.setName(id);
+        return card;
+    }
+
+    private DuplexReActAgent(SessionApi.Definition definition, SessionApi.Bindings bindings) {
+        super(card(definition.agentId()));
+        role = definition.role();
+        agent = null;
+        sessionCheckpoint = false;
+        abilities = new AbilityManager();
+        engine = SessionEngine.start(definition, bindings);
+    }
+
+    private SessionApi.Agent sessions() {
+        if (engine == null) throw new IllegalStateException("Expected forSessions bindings");
+        return engine;
+    }
+
+    /** 打开或复用本代会话。每次输入直接调用返回句柄的 submit。 */
+    public CompletionStage<SessionApi.Session> openSession(SessionApi.Scope scope, Map<String,String> context) {
+        return sessions().openSession(scope, context);
+    }
+
+    /** 更新下一次会话使用的定义，不能改变 SA 或 DA 身份。 */
+    public CompletionStage<SessionApi.Receipt> reloadDefinition(SessionApi.Definition next) {
+        if (!next.role().equals(role)) throw new IllegalArgumentException("Role change");
+        return sessions().reloadDefinition(next);
+    }
+
+    /** 刷新指定租户和来源的工具能力。 */
+    public CompletionStage<SessionApi.Receipt> refreshCapabilities(String tenant, String source) {
+        return sessions().refreshCapabilities(tenant, source);
+    }
+    // ANDROID_PROFILE_END
+
+    private JniDuplexReActAgent local() {
+        if (agent == null) throw new IllegalStateException("Use openSession with the full Scope");
+        return agent;
+    }
+
     String handle() {
-        return agent.handle();
+        return local().handle();
     }
 
     /** 查看当前配置和能力。原生轮次不创建 Java 任务调度器，使用轮次运行时取消。 */
@@ -66,7 +128,7 @@ public final class DuplexReActAgent extends BaseAgent implements AutoCloseable {
         if (sessionId == null || sessionId.isBlank()) {
             throw new IllegalArgumentException("sessionId is required");
         }
-        agent.releaseSession(sessionId);
+        local().releaseSession(sessionId);
         if (!sessionCheckpoint) {
             Runner.release(sessionId);
         }
@@ -86,7 +148,23 @@ public final class DuplexReActAgent extends BaseAgent implements AutoCloseable {
                 && Boolean.TRUE.equals(options.get("enableSessionUaAtomicity"))) {
             return this;
         }
+        if (value instanceof Map<?, ?> window && window.size() == 2
+                && window.containsKey("mergeWaitMs") && window.containsKey("mergeWindowExtendMs")) {
+            local().configureWindow(millis(window.get("mergeWaitMs")), millis(window.get("mergeWindowExtendMs")));
+            return this;
+        }
         throw new IllegalArgumentException("Duplex sessions require enableSessionUaAtomicity=true");
+    }
+
+    private static long millis(Object value) {
+        if (value instanceof Long || value instanceof Integer
+                || value instanceof Short || value instanceof Byte) {
+            long duration = ((Number) value).longValue();
+            if (duration >= 0) {
+                return duration;
+            }
+        }
+        throw new IllegalArgumentException("Merge durations must be non-negative integer milliseconds");
     }
 
     @Override
@@ -96,12 +174,12 @@ public final class DuplexReActAgent extends BaseAgent implements AutoCloseable {
 
     @Override
     public Object invoke(Object inputs, Session session) {
-        return readResult(agent.invoke(request(inputs, session), session.getSessionId()));
+        return readResult(local().invoke(request(inputs, session), session.getSessionId()));
     }
 
     @Override
     public Iterator<Object> stream(Object inputs, Session session, List<StreamMode> modes) {
-        Object frames = readResult(agent.stream(request(inputs, session), session.getSessionId()));
+        Object frames = readResult(local().stream(request(inputs, session), session.getSessionId()));
         if (frames instanceof List<?> list) {
             return list.stream().map(Object.class::cast).iterator();
         }
@@ -109,7 +187,7 @@ public final class DuplexReActAgent extends BaseAgent implements AutoCloseable {
     }
 
     private String request(Object inputs, Session session) {
-        agent.handle();
+        local().handle();
         Objects.requireNonNull(session, "session");
         Map<String, Object> body = new LinkedHashMap<>();
         if (inputs instanceof Map<?, ?> map) {
@@ -147,6 +225,12 @@ public final class DuplexReActAgent extends BaseAgent implements AutoCloseable {
     /** 关闭实例。已启用的双工检查点保留到显式释放会话为止。 */
     @Override
     public void close() {
+        // ANDROID_PROFILE_BEGIN:session
+        if (engine != null) {
+            engine.stop("CANCEL").toCompletableFuture().join();
+            return;
+        }
+        // ANDROID_PROFILE_END
         agent.close();
     }
 }

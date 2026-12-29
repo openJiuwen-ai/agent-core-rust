@@ -1,7 +1,7 @@
 //! 文本和语音共用宿主事件协议。每个会话只保留未结束的调用及已封口、待播放的答复。
 use crate::{
     common::exception::{build_error, BaseError, StatusCode},
-    duplexagent::DuplexReActAgent,
+    duplexagent::{agent::Delivery, session::Attributes, DuplexReActAgent},
     session::{create_agent_session, SessionApi},
 };
 use async_trait::async_trait;
@@ -16,12 +16,16 @@ use std::{
 use tokio::task::AbortHandle;
 use tokio_util::sync::CancellationToken;
 
+#[path = "output_queue.rs"]
+mod output_queue;
+use output_queue::OutputQueue;
+
 /// 宿主提交的前台请求。未指定轮次 ID 时生成进程内唯一的标识。
 #[derive(Debug, Clone)]
 pub struct DuplexTurnStartRequest {
     /// 同一段对话复用的会话 ID。
     pub session_id: String,
-    /// 文本请求含 query 和可选的 merge_window_ms，语音请求关联音频片段。
+    /// 文本请求含 query，语音请求关联音频片段。合并窗口在首次装配时固定。
     pub message: Value,
     /// 留空时由轮次注册表分配 ID。
     pub turn_id: Option<String>,
@@ -45,7 +49,7 @@ pub struct DuplexTurnContext {
     pub turn_id: String,
     /// 同一段对话复用的会话 ID。
     pub session_id: String,
-    /// 文本请求含 query 和可选的 merge_window_ms，语音请求关联音频片段。
+    /// 文本请求含 query，语音请求关联音频片段。合并窗口在首次装配时固定。
     pub message: Value,
     observer: Option<TurnObserver>,
 }
@@ -65,6 +69,13 @@ impl DuplexTurnContext {
 /// 轮次执行器。未来被取消时应停止尚未执行的工作。
 #[async_trait]
 pub trait DuplexTurnExecutor: Send + Sync {
+    /// 在首次打开会话前绑定窗口。自有执行器默认自行管理配置。
+    ///
+    /// # Errors
+    /// 配置无效或引擎已关闭时返回错误。
+    fn configure_window(&self, _wait_ms: u64, _extend_ms: u64) -> Result<(), BaseError> {
+        Ok(())
+    }
     /// 执行单轮并返回最终输出。
     /// # Errors
     /// 执行错误通过 TURN_FAILED 事件传给调用方。
@@ -90,26 +101,77 @@ impl SingleAgentTurnExecutor {
     pub(crate) async fn submit_with_inputs(
         &self,
         context: &DuplexTurnContext,
-        mut inputs: Value,
+        inputs: Value,
     ) -> Result<Value, BaseError> {
-        let session = create_agent_session(Some(&context.session_id), Some(self.agent.card().id()));
-        session.update_state(&HashMap::from([(
+        let sid = &context.session_id;
+        let host = create_agent_session(Some(sid), Some(self.agent.card().id()));
+        host.update_state(&HashMap::from([(
             "team.turnId".to_owned(),
             Value::String(context.turn_id.clone()),
         )]))?;
-        for key in ["merge_window_ms", "merge_extend_ms"] {
-            if let Some(ms) = context.message[key].as_u64() {
-                inputs[key] = json!(ms);
-            }
-        }
-        self.agent
-            .listen(inputs, &session, context.observer.clone())
+        let session = self
+            .agent
+            .open_session(self.agent.scope(sid), Attributes::new())
             .await
+            .map_err(|e| turn_error("SESSION_OPEN", e.to_string()))?;
+        let sink: Option<Delivery> = context.observer.clone().map(|observer| {
+            let id = context.turn_id.clone();
+            Arc::new(
+                move |view: &crate::duplexagent::session::View,
+                      cursor: u64,
+                      reason: &str,
+                      text: &str| {
+                    // 过滤工具计划前的过渡语。空段和中断段不会送往播报队列。
+                    if reason == "COMPLETE"
+                        && cursor != 0
+                        && view
+                            .environment
+                            .get("committedToolCount")
+                            .is_none_or(|n| n == "0")
+                    {
+                        observer.on_sealed(&view.scope.session_id, &id, &view.source, text);
+                    }
+                },
+            ) as Delivery
+        });
+        let mut binding = self.agent.bind(&session, inputs, &host, sink)?;
+        let inactive = || turn_error("TURN_INACTIVE", "input cancelled or superseded");
+        let cancelled = match &context.observer {
+            Some(observer) => observer.before_submit(sid).ok_or_else(inactive)?,
+            None => CancellationToken::new(),
+        };
+        let accepted = tokio::select! {
+            biased;
+            _ = cancelled.cancelled() => return Err(inactive()),
+            accepted = binding.accept() => accepted?,
+        };
+        if !accepted {
+            return Ok(json!({"result_type":"reject", "output":""}));
+        }
+        let input = binding.input();
+        let request = if let Some(observer) = &context.observer {
+            let registry = observer.registry.upgrade().ok_or_else(inactive)?;
+            let mut state = registry.lock();
+            // 同一临界区核验任务身份和入队。等待模型和工具期间不持锁。
+            if !state.accept(sid, observer.task, registry.voice) {
+                return Err(inactive());
+            }
+            let request = session.submit(input);
+            registry.dispatch(&mut state);
+            request
+        } else {
+            session.submit(input)
+        };
+        binding.finish(request).await
     }
 }
 
 #[async_trait]
 impl DuplexTurnExecutor for SingleAgentTurnExecutor {
+    fn configure_window(&self, wait_ms: u64, extend_ms: u64) -> Result<(), BaseError> {
+        self.agent.configure_window(wait_ms, extend_ms).map(|_| ())
+    }
+
     async fn run_turn(&self, context: DuplexTurnContext) -> Result<Value, BaseError> {
         self.submit_with_inputs(
             &context,
@@ -140,31 +202,7 @@ impl TurnObserver {
             .clone()
     }
 
-    /// 在同一把锁下检查身份并投递到邮箱。仅入队，不等待模型或工具。
-    pub(super) fn submit_if_active<T>(
-        &self,
-        session: &str,
-        submit: impl FnOnce() -> T,
-    ) -> Option<T> {
-        let registry = self.registry.upgrade()?;
-        let mut state = registry.lock();
-        let task = state
-            .sessions
-            .get_mut(session)?
-            .tasks
-            .iter_mut()
-            .find(|p| p.abort.id() == self.task && !p.superseded)?;
-        task.before_submit.take()?;
-        let result = submit();
-        if registry.voice {
-            let id = task.id.clone();
-            state.supersede(session, &id);
-            registry.dispatch(&mut state);
-        }
-        Some(result)
-    }
-
-    pub(super) fn on_sealed(&self, session: &str, id: &str, text: &str) {
+    fn on_sealed(&self, session: &str, id: &str, source: &str, text: &str) {
         let Some(registry) = self.registry.upgrade() else {
             return;
         };
@@ -187,12 +225,16 @@ impl TurnObserver {
         let Some(owner) = replies.tasks.iter_mut().find(|p| p.abort.id() == self.task) else {
             return; // 已取消或已关闭的任务不能把结果交给复用同名 ID 的输入。
         };
+        // 被接管的直答不再展示。已经执行的工具仍可通过原始端点交付。
+        if owner.superseded && source == "U" {
+            return;
+        }
         let background = current != Some(self.task) || owner.answered;
         owner.answered = true;
         let event = merged_event(id, session, answer, background, None);
         // 已封口的结果只等较新输入的第一句答复，不能再等它的全部慢工具完成。
         if replies.waiting_for_answer() {
-            replies.deferred.push((self.task, event));
+            replies.deferred.enqueue(self.task, event);
         } else {
             state.events.push_back(event);
             state.flush(session);
@@ -213,7 +255,7 @@ struct Pending {
 #[derive(Default)]
 struct Replies {
     tasks: Vec<Pending>,
-    deferred: Vec<(tokio::task::Id, Value)>,
+    deferred: OutputQueue,
 }
 
 impl Replies {
@@ -228,6 +270,7 @@ impl Replies {
 
 #[derive(Default)]
 struct State {
+    closed: bool,
     sessions: HashMap<String, Replies>,
     events: VecDeque<Value>,
     dispatching: bool,
@@ -235,6 +278,25 @@ struct State {
 }
 
 impl State {
+    // 只负责宿主显示权。语音预判通过后才接管，拒识时旧输入仍然有效。
+    fn accept(&mut self, session: &str, task: tokio::task::Id, voice: bool) -> bool {
+        let Some(owner) = self.sessions.get_mut(session).and_then(|r| {
+            r.tasks
+                .iter_mut()
+                .find(|p| p.abort.id() == task && !p.superseded)
+        }) else {
+            return false;
+        };
+        if owner.before_submit.take().is_none() {
+            return false;
+        }
+        if voice {
+            let id = owner.id.clone();
+            self.supersede(session, &id);
+        }
+        true
+    }
+
     fn supersede(&mut self, session: &str, next: &str) {
         let Some(replies) = self.sessions.get_mut(session) else {
             return;
@@ -268,8 +330,7 @@ impl State {
             return;
         };
         if !replies.waiting_for_answer() {
-            self.events
-                .extend(replies.deferred.drain(..).map(|(_, event)| event));
+            replies.deferred.release(&mut self.events);
         }
         if replies.tasks.is_empty() {
             self.sessions.remove(session);
@@ -292,12 +353,19 @@ impl State {
             let turn = replies.tasks.pop().expect("completed turn");
             let restore = replies.current().map(|old| old.id.clone());
             match result {
+                Ok(value) if value["result_type"] == "cancelled" => self.events.push_back(base_event(
+                    "TURN_CANCELLED", &turn.id, session, json!({"reason":"cancelled", "kind":"foreground"}),
+                )),
                 Ok(value) => {
                     if value["outcome"] != "reject" {
                         self.supersede(session, &turn.id);
                     }
                     if !turn.answered {
-                        self.events.push_back(merged_event(&turn.id, session, value, false, restore));
+                        // 已入队的 U/T 只认封口。静默段照常发空事件，兼容未入队的自定义执行器和拒识回执。
+                        let output=if turn.before_submit.is_some(){value}
+                            else if value["outcome"]=="answer"{json!({"outcome":"answer","text":""})}
+                            else{json!({"result_type":"answer","output":""})};
+                        self.events.push_back(merged_event(&turn.id, session, output, false, restore));
                     }
                     self.events.push_back(base_event(
                         "TURN_COMPLETED", &turn.id, session,
@@ -322,7 +390,7 @@ pub struct DuplexTurnRegistry {
 }
 
 impl DuplexTurnRegistry {
-    /// Java 文本轮次共用的进程级事件源。
+    /// 旧静态入口使用的默认注册表。使用 attach 的宿主各自持有独立实例。
     pub fn global() -> Arc<Self> {
         static GLOBAL: OnceLock<Arc<DuplexTurnRegistry>> = OnceLock::new();
         GLOBAL.get_or_init(Default::default).clone()
@@ -338,6 +406,20 @@ impl DuplexTurnRegistry {
     /// 安装事件接收端，传入 None 停止后续事件投递。
     pub fn set_event_sink(&self, sink: Option<Arc<dyn DuplexTurnEventSink>>) {
         self.lock().sink = sink;
+    }
+
+    /// 关闭该宿主并中止它仍持有的投递，保留其他宿主和智能体本身。
+    pub fn close(&self) {
+        let sessions = {
+            let mut state = self.lock();
+            state.closed = true;
+            state.sink = None;
+            state.events.clear();
+            std::mem::take(&mut state.sessions)
+        };
+        for pending in sessions.into_values().flat_map(|session| session.tasks) {
+            pending.abort.abort();
+        }
     }
 
     fn lock(&self) -> std::sync::MutexGuard<'_, State> {
@@ -393,6 +475,9 @@ impl DuplexTurnRegistry {
             .filter(|s| !s.trim().is_empty())
             .unwrap_or_else(|| format!("turn_{}", uuid::Uuid::new_v4().simple()));
         let mut state = self.lock();
+        if state.closed {
+            return Err(turn_error("TURN_INACTIVE", "host closed"));
+        }
         if state
             .sessions
             .values()
@@ -487,7 +572,7 @@ impl DuplexTurnRegistry {
         };
         let replies = state.sessions.get_mut(&session).expect("pending turn");
         let task = replies.tasks.remove(index).abort;
-        replies.deferred.retain(|(owner, _)| *owner != task.id());
+        replies.deferred.discard(task.id());
         task.abort();
         state.events.push_back(base_event(
             "TURN_CANCELLED",
@@ -549,5 +634,5 @@ fn now_ms() -> i64 {
 }
 
 #[cfg(test)]
-#[path = "turns/tests.rs"]
+#[path = "android/tests.rs"]
 mod tests;

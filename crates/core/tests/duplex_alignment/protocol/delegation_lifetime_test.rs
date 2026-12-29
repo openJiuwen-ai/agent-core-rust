@@ -160,3 +160,37 @@ async fn cancellation_uncertain_or_rejected_waits_for_original_terminal() {
         );
     }
 }
+
+#[tokio::test]
+async fn releasing_a_stream_cannot_publish_its_late_revision_to_a_reopened_tool_scope() {
+    let wire = Arc::new(Pinned::default());
+    let release = wire.clone();
+    let remote = RemoteAgent::new(wire.clone())
+        .with_group_release(move |key| release.released.lock().unwrap().push(key.to_owned()));
+    let adapter = A2aCallAdapter::with_remote_agent(
+        HashMap::new(),
+        |_| Ok(A2aRoute::new("nav", address(), json!({}), "go")),
+        remote.clone(),
+    );
+    let received = Arc::new(Mutex::new(Vec::new()));
+    let seen = received.clone();
+    let first = execution("old");
+    let message = RemoteMessage::new("nav", "https://example.invalid/first", "go").unwrap();
+    let handle = remote.stream(RemoteCall::from(&first), message, move |event| {
+        seen.lock().unwrap().push(event.kind())
+    });
+    timeout(Duration::from_secs(2), wire.entered.notified())
+        .await
+        .unwrap();
+    remote.release(&first.scope);
+    let (_, sink) = sink();
+    done(adapter.execute(execution("new"), sink.clone())).await;
+    wire.resume.notify_one();
+    done(handle).await;
+    done(adapter.execute(execution("later"), sink)).await;
+    assert_eq!(*received.lock().unwrap(), [Completed]);
+    let requests = wire.requests.lock().unwrap();
+    assert_ne!(requests[0].headers[AFFINITY], requests[1].headers[AFFINITY]);
+    assert_eq!(requests[2].params["message"]["metadata"]["minRevision"], 2);
+    assert_eq!(wire.released.lock().unwrap().len(), 3);
+}
