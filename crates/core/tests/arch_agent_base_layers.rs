@@ -179,11 +179,11 @@ fn duplexagent_must_not_name_agent_impl_modules() {
     // 同时覆盖宿主入口、工具、语音、会话接口和会话循环。
     let rels: Vec<String> = files.iter().map(|f| rel_path(f)).collect();
     for anchor in [
-        "src/duplex_agent/duplex/runtime/mod.rs",
-        "src/duplex_agent/duplex/runtime/base.rs",
-        "src/duplex_agent/duplex/runtime/turns.rs",
-        "src/duplex_agent/duplex/runtime/tools.rs",
-        "src/duplex_agent/duplex/runtime/inference.rs",
+        "src/duplex_agent/duplex/agent/mod.rs",
+        "src/duplex_agent/duplex/agent/base.rs",
+        "src/duplex_agent/duplex/agent/turns.rs",
+        "src/duplex_agent/duplex/agent/tools.rs",
+        "src/duplex_agent/duplex/agent/inference.rs",
         "src/duplex_agent/duplex/voice/voice_turn_runtime.rs",
         "src/duplex_agent/duplex/voice/voice_agent_turn_executor.rs",
         "src/duplex_agent/duplex/api/duplexagent/api/session/session_api.rs",
@@ -235,7 +235,7 @@ fn duplex_runtime_must_use_the_session_engine() {
         assert!(!root.join(dir).exists(), "重复的双工模块目录 {dir}");
     }
     let mut files = Vec::new();
-    for dir in ["duplex/runtime", "duplex/voice"] {
+    for dir in ["duplex/agent", "duplex/voice"] {
         rust_files(&root.join("duplex_agent").join(dir), &mut files);
     }
     let mut engines = Vec::new();
@@ -255,5 +255,5 @@ fn duplex_runtime_must_use_the_session_engine() {
             );
         }
     }
-    assert_eq!(engines, ["src/duplex_agent/duplex/runtime/mod.rs"]);
+    assert_eq!(engines, ["src/duplex_agent/duplex/agent/mod.rs"]);
 }

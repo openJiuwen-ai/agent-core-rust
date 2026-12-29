@@ -134,7 +134,7 @@ def main():
     if (SOURCES / "foundation").exists():
         errors.append("共享组件应放在各自的 Rust 模块中，不能恢复 src/foundation/ 目录")
     # 只有 duplex 与 protocol 保留 Java 的目录结构。端侧模型和语音独立校验。
-    extensions = (DUPLEX_AGENT / "duplex/runtime", DUPLEX_AGENT / "duplex/voice")
+    extensions = (DUPLEX_AGENT / "duplex/agent", DUPLEX_AGENT / "duplex/voice")
     rust_files = {
         path
         for path in DUPLEX_AGENT.rglob("*.rs")
@@ -157,11 +157,11 @@ def main():
         # 仅比对 CSV 会漏掉错误地断开宿主或语音入口的情况。
         for entry in (
             SOURCES / "duplex_agent.rs",
-            DUPLEX_AGENT / "duplex/runtime/mod.rs",
-            DUPLEX_AGENT / "duplex/runtime/base.rs",
-            DUPLEX_AGENT / "duplex/runtime/turns.rs",
-            DUPLEX_AGENT / "duplex/runtime/inference.rs",
-            DUPLEX_AGENT / "duplex/runtime/tools.rs",
+            DUPLEX_AGENT / "duplex/agent/mod.rs",
+            DUPLEX_AGENT / "duplex/agent/base.rs",
+            DUPLEX_AGENT / "duplex/agent/turns.rs",
+            DUPLEX_AGENT / "duplex/agent/inference.rs",
+            DUPLEX_AGENT / "duplex/agent/tools.rs",
             DUPLEX_AGENT / "duplex/voice/mod.rs",
             DUPLEX_AGENT / "duplex/voice/voice_turn_runtime.rs",
             DUPLEX_AGENT / "duplex/voice/voice_agent_turn_executor.rs",
