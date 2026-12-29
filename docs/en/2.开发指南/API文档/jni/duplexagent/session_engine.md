@@ -10,7 +10,7 @@ The base package is `com.openjiuwen.core`. The `api.session`, `sessionloop` and 
 
 | SDK consumer | Java entry points | Behavior |
 | --- | --- | --- |
-| Registration, models and tools | `api.session.SessionApi`, `sessionloop.SessionEngine.start` | Bind models, output, hooks, matchers, executors and replies using `Definition` and `Bindings` |
+| Registration, models and tools | `api.session.SessionApi`, `DuplexReActAgent.forSessions`, `sessionloop.SessionEngine.start` | Bind models, output, hooks, matchers, executors and replies using `Definition` and `Bindings` |
 | Context and persistence | `SessionEngine.context`, `SessionApi.Session.AsyncContextEngine` | Load a snapshot per generation, read model and matcher windows, persist and look up receipts by commit |
 | Delegation | `sessionadapter.A2aCallAdapter`, `A2aIngressAdapter`, `A2aRpcHandler`, `A2aRpcRequest`, `A2aRpcSend`, `A2aRpcPublisher` | Parse routes and requests, bind tasks by affinity, publish progress and terminal results, query and cancel |
 | Discovery and execution | `sessionadapter.McpCallAdapter`, `McpCatalog`, `McpToolDescriptor`, `McpPayload`, `McpResult` | Negotiate protocol versions, verify catalog versions, prepare arguments, poll tasks and decode results |
@@ -21,13 +21,28 @@ Tests also use the existing `ModelContext`, message classes, `ToolCall` and `Too
 
 For catalog discovery, `A2aCallAdapter.rpc` accepts an empty or relative path and appends `/a2a/jsonrpc` unless the path already ends in `/jsonrpc`. Dispatch still requires a valid HTTP(S) address. Candidate instances must be absolute, and HTTPS services require HTTPS instances.
 
+## SDK sessions
+
+Supply the model, tools, output and context for SA and DA through `DuplexReActAgent.forSessions(definition, bindings)`. Keep the agent until service shutdown. Refresh registered capabilities before opening sessions. This example assumes the caller supplies the definition, bindings, scope and inputs.
+
+```java
+var agent = DuplexReActAgent.forSessions(definition, bindings);
+var session = agent.openSession(scope, Map.of()).toCompletableFuture().join();
+var first = session.submit(u1);
+var next = session.submit(u2);
+```
+
+Seven-argument `SessionApi.Bindings` defaults to `ReceiptBoundary.COMMIT`. U2 may arrive while the tool from U1 is running. Later answers still reach `SessionOutput.Endpoint`. To wait for associated tools, output and writes, pass `ReceiptBoundary.AFTER_FOLLOW_UPS` as the eighth argument. DA uses delegation termination. `completed()` reports status. Keep endpoints until delivery finishes, then release the session and close the agent.
+
+`sessionadapter.RemoteAgent` offers `invoke` and `stream`. Pass the same proxy to `A2aCallAdapter` to share A2A requests, task control and connection cleanup. SA can combine results from several DAs while DA merging stays disabled. Use `release(scope)` to separate generations of a reused session.
+
 ## Sessions and receipts
 
-1. Call `SessionEngine.start` with the `SA` or `DA` role. A `DA` requires a replies port. Startup validates configuration and matcher names. Publish changes with `Agent.reloadDefinition`.
-2. Call `Agent.refreshCapabilities(tenantId, source)` with the registered executor name, then `openSession(scope, initialContext)`. Concurrent opens of the same scope return one Java object per generation. Old callbacks cannot write to a reopened session.
-3. `Session.submit(input)` returns a `RequestReceipt`. Wait for `admitted()` and `completed()` separately and inspect `Receipt.status()` and `reason()`. Report model frames to `FrameSink` and versioned tool results to `BoundCall`. Host callbacks can run on different threads. Respect the remaining budget and the validity check supplied as a `BooleanSupplier`.
+1. Call `DuplexReActAgent.forSessions` with the `SA` or `DA` role. A `DA` requires a replies port. Startup validates configuration and matcher names. Publish changes with `DuplexReActAgent.reloadDefinition`.
+2. Call `DuplexReActAgent.refreshCapabilities(tenantId, source)` with the registered executor name, then `openSession(scope, initialContext)`. Concurrent opens of the same scope return one Java object per generation. Old callbacks cannot write to a reopened session.
+3. `Session.submit(input)` returns a `RequestReceipt`. Observe `admitted()` and `completed()` independently and inspect `Receipt.status()` and `reason()`. Report model frames to `FrameSink` and versioned tool results to `BoundCall`. Host callbacks can run on different threads. Respect the remaining budget and the validity check supplied as a `BooleanSupplier`.
 4. `Session.cancel(target, reason)` requests cancellation. Confirm physical termination through `Handle.stopped()`. Retained tool channels remain bound to their original mailbox for duplicate and late reports. If an A2A receiver throws, the reply remains unacknowledged and retries keep the original receipt identifier. Incoming cancellations return a stage through `A2aRpcRequest.control()` so the receiver thread can proceed while terminal delivery is in progress.
-5. Await `Session.release(reason)` or observe eviction through `released()`. Await `Agent.stop("DRAIN")` or `Agent.stop("CANCEL")` during shutdown. Avoid waiting synchronously on the same session inside a callback.
+5. Await `Session.release(reason)` or observe eviction through `released()`. Call `agent.close()` during shutdown. Avoid waiting synchronously on the same session inside a callback.
 
 For a single delegated tool, when the `WORKING` report includes prepared text, Rust sends the progress receipt after accepting the local tool result. If the terminal result arrives first and supersedes the pending progress, the host receives only the terminal reply. Status messages without prepared text and `CONTROL` notifications for multi-tool groups still go through immediately.
 
@@ -79,11 +94,11 @@ If `test_selected_methods_run_once_and_preserve_their_xml` flags freshly generat
 
 ## Local text and voice integration
 
-The desktop JAR and the `l2`, `full` and `cockipt_device` profiles provide `DuplexReActAgent`. Use `ReactRuntimeConfig.builder()` to set `reactConfig`, the system prompt and `llmStreaming`. The card ID must be nonblank and match `agentId` when supplied. `getConfig()` exposes a `DuplexControllerConfig` with atomic session commits enabled. `configure` accepts this config or a map containing only `enableSessionUaAtomicity=true`. `getController()` exposes the card, configuration and abilities. The Java task scheduler is absent.
+The desktop JAR and the `l2`, `full` and `cockipt_device` profiles provide `DuplexReActAgent`. Use `ReactRuntimeConfig.builder()` to set `reactConfig`, the system prompt and `llmStreaming`. The card ID must be nonblank and match `agentId` when supplied. `getConfig()` exposes a `DuplexControllerConfig` with atomic session commits enabled. `configure` accepts this config or a map containing only `enableSessionUaAtomicity=true`. Before opening the first session use `agent.configure(Map.of("mergeWaitMs", 2000L, "mergeWindowExtendMs", 0L))` to fix the window. `getController()` exposes the card, configuration and abilities. The Java task scheduler is absent.
 
-Register local implementations with `Runner.resourceMgr().addTool(tool, agentId)` and declare abilities with `agent.getAbilityManager().add(tool.getCard())`. Pass a map containing `query` and a session ID to `Runner.runAgent`. For asynchronous turns use `DuplexAgentTurnRuntime.attach(agent)`, call `setListener` and submit `startTurn(sessionId, messageJson, turnId)`. Supply `query` in the JSON message and optionally `merge_window_ms` and `merge_extend_ms`. A blank turn ID requests an automatically generated ID.
+Register local implementations with `Runner.resourceMgr().addTool(tool, agentId)` and declare abilities with `agent.getAbilityManager().add(tool.getCard())`. Pass a map containing `query` and a session ID to `Runner.runAgent`. For asynchronous turns use `DuplexAgentTurnRuntime.attach(agent)`, call `setListener` and submit `startTurn(sessionId, messageJson, turnId)`. Supply `query` in the JSON message. A blank turn ID requests an automatically generated ID.
 
-The handle indicates admission. Dispatch asynchronous JSON events by `sessionId` and `turnId`. The text API uses one process-wide listener, so installing another replaces the previous callback. Use `cancelTurn(handle.turnId())` for active turns. Closing the turn runtime unregisters its own listener and leaves the agent open. Stop audio and close [DuplexVoiceRuntime](../cokpit_device/cokpit_device_api.md) before releasing the shared session.
+The handle indicates admission. Dispatch asynchronous JSON events by `sessionId` and `turnId`. Each `attach` instance owns its listener and cancellation scope. Use `cancelTurn(handle.turnId())` for active turns. Closing the turn runtime unregisters its own listener and leaves the agent open. Stop audio and close [DuplexVoiceRuntime](../cokpit_device/cokpit_device_api.md) before releasing the shared session.
 
 ### Restoring history across instances
 

@@ -1,0 +1,16 @@
+java,rust,kind,note
+AgentCommonSDK/agent-common-sdk-api/src/main/java/com/yinwang/agentcommonsdk/api/runtime/host/HostOutputQueue.java,,shared,SDK 按会话装配通用输出队列，两种内核使用同一个宿主接口
+AgentCommonSDK/agent-common-sdk-host-starter/src/main/java/com/yinwang/agentcommonsdk/host/runtime/HostAgentRuntimeFactory.java,,shared,同一个 Java 工厂创建运行时并传入宿主端口
+AgentCommonSDK/agent-common-sdk-jiuwen/src/main/java/com/yinwang/agentcommonsdk/jiuwen/sessionadapter/SessionCatalog.java,,shared,SDK 负责能力目录刷新，Rust 通过 JNI 进入同一会话引擎
+AgentCommonSDK/agent-common-sdk-jiuwen/src/main/java/com/yinwang/agentcommonsdk/jiuwen/sessionadapter/SessionOutput.java,,shared,SDK 将原始输入绑定到 Endpoint，Rust 内核经 JNI 回调同一 Java 端点
+AgentCommonSDK/agent-common-sdk-jiuwen/src/main/java/com/yinwang/agentcommonsdk/jiuwen/sessionadapter/SessionOutputQueue.java,,shared,SDK 的共享实现按会话复用 OutputQueue
+AgentCommonSDK/agent-common-sdk-jiuwen/src/main/java/com/yinwang/agentcommonsdk/jiuwen/sessionadapter/SessionRegistration.java,,shared,同一份会话注册代码调用 forSessions 和 openSession
+mock_services/duplex-android-host/src/main/java/com/openjiuwen/core/duplexagent/DuplexAgentTurnRuntime.java,crates/core/src/duplex_agent/duplex/host/android.rs,native,Android 文本宿主，JNI 桥见 crates/ffi/jni/src/jni_duplex_turns.rs
+mock_services/duplex-android-host/src/main/java/com/openjiuwen/core/duplexagent/DuplexVoiceRuntime.java,crates/ffi/jni/src/jni_voice_runtime.rs,adapter,保持语音门面与生命周期，内部策略复用 voice_turn_runtime.rs
+mock_services/duplex-android-host/src/main/java/com/openjiuwen/core/duplexagent/VoiceTurnRuntime.java,crates/core/src/duplex_agent/duplex/host/voice_turn_runtime.rs,native,语音拒识、打断恢复和宿主交付
+mock_services/duplex-android-host/src/main/java/com/yinwang/systemlocal/android/host/AndroidBindings.java,crates/ffi/jni/src/duplex_react_agent.rs,adapter,Java 后端装配本地端口，Rust 后端在 JNI 创建 DuplexReActAgent
+mock_services/duplex-android-host/src/main/java/com/yinwang/systemlocal/android/host/AndroidChatClient.java,crates/core/src/models/model_clients/openai_client.rs,native,本地模型请求和增量响应，流解析见 chat_completion_stream.rs
+mock_services/duplex-android-host/src/rust/java/com/yinwang/systemlocal/android/host/AndroidBindings.java,crates/ffi/jni/src/duplex_react_agent.rs,adapter,Rust 后端的 Java 装配方法，在首次开会话之前配置合并窗口
+mock_services/sa-service/sa-service-service/src/main/java/com/yinwang/saservice/service/agent/latesay/LateSayDeliveryService.java,,shared,SA 晚到消息的宿主投递服务保持 Java 实现
+mock_services/system-local-android/app/src/main/java/com/yinwang/systemlocal/android/MainActivity.java,,shared,文本示例共用同一份 Activity，从 AndroidBindings 选择后端
+mock_services/system-local-duplex/system-local-android/app/src/main/java/com/yinwang/systemlocal/android/MainActivity.java,,shared,语音示例共用同一份 Activity，DVM 与播放仍在设备侧

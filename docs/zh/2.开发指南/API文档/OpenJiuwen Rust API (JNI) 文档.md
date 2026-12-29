@@ -375,7 +375,7 @@ AgentRail 是允许继承的回调扩展点，用于在 Agent、模型和工具�
 | 方法 | 行为 |
 | --- | --- |
 | `new DuplexReActAgent(card, runtime)` | 卡片 ID 不能为空，显式提供的运行时 ID 必须与其一致。需要模型客户端配置。 |
-| `configure(options)`、`getConfig()` | 会话开启原子提交。接受 `DuplexControllerConfig` 或只含 `enableSessionUaAtomicity=true` 的 Map，其他配置抛出 `IllegalArgumentException`。 |
+| `configure(options)`、`getConfig()` | 会话固定开启原子提交。可传 `DuplexControllerConfig`、只含 `enableSessionUaAtomicity=true` 的 Map，或在首次打开前传含 `mergeWaitMs` 和 `mergeWindowExtendMs` 两个非负整数毫秒值的 Map。 |
 | `getController()` | 读取卡片、配置和能力。原生轮次不提供 Java 任务调度器。 |
 | `getAbilityManager().add(card)` | 声明已按智能体 ID 注册到 `Runner.resourceMgr()` 的工具。 |
 | `startTurn(sessionId, messageJson, turnId)` | 使用含 `query` 的 JSON 对象。轮次 ID 可留空。返回 `TurnHandle`，可用 `turnId()` 关联事件，`status()` 表示受理状态。 |
@@ -385,8 +385,8 @@ AgentRail 是允许继承的回调扩展点，用于在 Agent、模型和工具�
 ### 3.3 装配顺序与约束
 
 1. 创建智能体和模型配置，注册工具及能力。用同一个实例和会话 ID 共享已提交的文本与语音历史。
-2. 文本运行时共用一个进程级监听器。在 `startTurn` 前用 `setListener` 安装监听器，按 `sessionId` 和 `turnId` 分发异步事件。每次安装会替换前一个。
-3. 接管时旧轮收到 `TURN_SUPERSEDED`。新轮可在 `merge_window_ms` 内合并工具结果，默认 2000 毫秒，`merge_extend_ms` 默认 0。通过 `TURN_MERGED` 获取输出。前台结束后仍可能收到携带 `payload.background=true` 的文本结果。处理 `TURN_COMPLETED`、`TURN_CANCELLED` 和 `TURN_FAILED` 时按轮次区分终态。
+2. 每次 `attach` 创建独立的文本运行时。在 `startTurn` 前用 `setListener` 安装监听器，按 `sessionId` 和 `turnId` 分发异步事件。
+3. 接管时旧轮收到 `TURN_SUPERSEDED`。首次开会话前可调用 `agent.configure(Map.of("mergeWaitMs", 2000L, "mergeWindowExtendMs", 0L))`。逐条输入只传业务字段。通过 `TURN_MERGED` 获取每次输出。晚到结果可以带有 `payload.background=true`。按轮次处理 `TURN_COMPLETED`、`TURN_CANCELLED` 和 `TURN_FAILED`。
 4. 需要主动结束时先取消轮次。文本运行时的 `close()` 解除它所安装的监听器，智能体仍可用。停止并关闭语音运行时后，再调用 `releaseSession` 和 `agent.close()`。
 
 旧的任务匹配器、后台委派、MCP 异步任务轮询和按 ID 查找双工实例的接口已经移除。需要 MCP 或 A2A 时，通过 [会话协议适配器](jni/duplexagent/session_engine.md) 接入。

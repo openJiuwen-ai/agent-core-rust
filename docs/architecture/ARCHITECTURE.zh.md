@@ -52,16 +52,17 @@
 
 ### Duplex 的源文件和模块归属
 
-[Java 与 Rust 源文件清单](duplex-java-rust.csv)逐一对应 Java 工程 `openjiuwen_extension/` 的 134 个主源码文件和 134 个 Rust 实现文件。按 Java 子工程统计，`duplex` 有 32 个，`foundation` 有 35 个，`protocol` 有 67 个。`duplex` 和 `protocol` 在 `crates/core/src/duplex_agent/` 下保留 Java 目录结构，省去通用的 `src/main/java/com/openjiuwen/core/` 前缀。共享组件按 Rust 模块职责归档，依赖方向和 feature 边界由所属模块决定。
+[Java 与 Rust 源文件清单](duplex-java-rust.csv)覆盖 Java 工程 `openjiuwen_extension/` 的 156 个双工相关主源码文件。`duplex` 有 48 个，`foundation` 有 36 个，`protocol` 有 72 个。每行指定一个独立的 Rust 主实现，辅助模块和 JNI 桥另列。文件对应关系用于定位代码，语义由跨内核测试验证。
 
 - `duplex_agent/duplex/` 和 `duplex_agent/protocol/*/duplexagent/sessionadapter/` 属于第 4 层 `duplexagent`。会话循环仅使用本代快照，通过端口接收宿主能力。会话适配器要求 `duplex_core`，MCP 另需 `tools-mcp`，A2A 另需 `a2a_remote`，不能直接引用 `a2a` 或 `runner`。
 - `sessionloop/async_react_loop.rs` 保留唯一的 `step` 入口，负责事件分发、冻结、提交和调度。同目录的 `round_transitions.rs` 处理输入、模型仲裁、输出和持久化确认，`tool_transitions.rs` 处理工具结果、批次和委派回复。三者在同一步内同步修改同一份会话状态，按顺序记录副作用，由执行器调用外部端口。
-- Java `foundation` 的 35 个文件分布在 `common/`（3 个）、`models/`（28 个）、`context/`（1 个）、`controller/schema/`（1 个）和 `agent_base/rail/`（2 个）。Rust 不设顶层 `src/foundation/`。模型 HTTP 传输位于 `models/http/`，其 `mod.rs` 只声明模块，不计入映射。模型客户端位于 `models/model_clients/`，OpenAI 客户端私有实现位于其 `openai_client/` 子目录。
+- Java `foundation` 的 36 个文件分布在 `common/`（3 个）、`models/`（29 个）、`context/`（1 个）、`controller/schema/`（1 个）和 `agent_base/rail/`（2 个）。Rust 不设顶层 `src/foundation/`。模型 HTTP 传输位于 `models/http/`，其 `mod.rs` 只声明模块，不计入映射。模型客户端位于 `models/model_clients/`，OpenAI 客户端私有实现位于其 `openai_client/` 子目录。
 - `duplex_agent/protocol/mcp/foundation/tool/mcp/` 归属 `tools::mcp`，共享 SSE 解码归属 `common`。各层不通过这些目录增加上行依赖。
-- `duplex_agent.rs` 通过 `openjiuwen_core::duplexagent` 公开双工接口。`duplex_agent/duplex/agent/` 将本地模型、工具和文本轮次接入 `duplex_agent/duplex/core/duplexagent/sessionloop/`。会话引擎统一处理模型请求、工具续轮和历史提交。禁止在宿主侧复制会话循环或通过定时轮询驱动内置模型。
+- `duplex_agent.rs` 通过 `openjiuwen_core::duplexagent` 公开双工接口。`DuplexReActAgent::for_sessions` 绑定 SDK 端口。端侧构造函数装配本地能力。两者都使用 `open_session`、`Session::submit` 和同一套 `SessionEngine` 调度。`SessionOutput` 按会话和 `inputId` 查找 `Endpoint`，交付每段增量和封口。完成回执只控制等待、清理和生命周期，不能生成第二份答复。
 - `duplex_agent/duplex/agent/base.rs` 为 `DuplexReActAgent` 实现 `BaseAgent`。工厂为每次调用创建独立句柄并共享会话引擎。第 4 层的 `agents::agent_registry` 负责在专用实例和通用工厂之间选择，Runner 和 A2A Server 均可使用同一工厂。执行期间不持有注册表读锁。工具、提示词和 Rail 资源恢复由 `agent_base` 提供。双工实现不引用两种调用入口。
-- `duplex_agent/duplex/voice/` 通过 `duplexagent::voice` 提供语音运行时、紧凑工具调用解析及音频端口，宿主注入音频和工具执行能力。网络客户端只在 `net-http` 下编译。`duplex_agent/duplex/agent/`、`duplex_agent/duplex/voice/` 和 JNI 适配不计入 134 个对应文件。
-- Java 接入层的 11 个 `agent` 文件和 7 个 `voice` 文件由脚本里的 `HOST_UNITS` 按职责检查。Rust 两个目录中有 16 个主源码文件（含模块入口）和 2 个单元测试文件。独立检查可以发现漏编译的入口，也允许多种语言按各自习惯组织源码。
+- `duplex_agent/duplex/voice/` 提供语音端口、判定执行器和紧凑工具调用解析。`duplex_agent/duplex/host/` 管理设备端前台、拒识恢复、补充答复排序和语音打断。公开的 `duplexagent::turns` 和 `duplexagent::voice` 路径保留。网络客户端仅在 `net-http` 下编译。
+- `protocol::A2aCallAdapter` 将工具事实交给双工会话。它与普通 `protocol::RemoteAgent` 使用同一 `A2aRemoteClient`，按作用域维护已确认版本、路由和请求释放。`remote_agent_access` 的 Runner 代理保持独立，两个第 4 层模块之间没有新增依赖。
+- [宿主补充清单](duplex-java-host-rust.csv)标注共用的 Java 代码、JNI 边界和端侧原生实现。检查脚本独立核对 11 个 Rust 辅助模块，包括宿主适配、检查点和模块声明。加上双工入口，`--check-build` 共核对 168 个编译输入。
 
 在仓库根目录使用 Bash、Python 3.9+ 和仓库指定的 Rust 工具链运行[映射检查脚本](../../scripts/ci/check-duplex-alignment.py)。`JAVA_REPO` 指向包含 `openjiuwen_extension` 的 Java 仓库根目录。省略 `--java-root "$JAVA_REPO"` 可仅检查 Rust 侧和清单。加上 `--check-build` 后，脚本还会从同一次 Cargo 构建的依赖清单核对 134 个公共层源文件、16 个接入层主源码和双工入口。行为回归由单独的集成测试覆盖。
 

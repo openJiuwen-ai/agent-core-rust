@@ -974,9 +974,9 @@ runtime.close();   // 只解除本门面的监听，不影响进程级 registry
 
 约束：
 
-- 文本运行时共用一个进程级监听器，按 `sessionId` 和 `turnId` 分发回调。关闭运行时会移除它安装的监听器。
+- 每次 `DuplexAgentTurnRuntime.attach(agent)` 绑定独立监听器。实例内按 `sessionId` 和 `turnId` 分发回调。`close()` 注销本实例并取消其活动轮次，智能体仍由创建者管理。
 - `startTurn` 的第三个参数传 `null` 或空字符串时自动生成 ID。句柄的 `status()` 是受理状态，完成和失败由异步事件通知。
-- 同一会话的新输入可接管前台。消息中可用 `merge_window_ms` 和 `merge_extend_ms` 调整合并窗口。处理 `TURN_MERGED` 时读取 `payload.output`，迟到的文本结果可能带有 `payload.background=true`。
+- 同一会话的新输入可以接管前台。在首次开会话前通过 `agent.configure(Map.of("mergeWaitMs", 2000L, "mergeWindowExtendMs", 0L))` 配置窗口。消息只需提供 `query`。处理 `TURN_MERGED` 时读取 `payload.output`，晚到文本可能带有 `payload.background=true`。
 - 语音使用 `DuplexVoiceRuntime.attach(agent, sessionId, config)`。安装监听器并 `start()` 后送入 PCM16 音频和 ASR 结果。音频模式拒识时保留上一轮，停止时清空音频缓冲。
 - 该 API 只在 `l2` / `full` / `cockipt_device` 档位提供，`l0` / `l1` AAR 中没有这个类。
 

@@ -94,8 +94,8 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
 `agents::{ReActAgent, ReActConfig, AgentCard}`。`ReActAgentConfig` 是 `ReActConfig` 的已弃用别名。
 
 启用 `duplex_core` 后，双工接口由 `duplex_agent.rs` 通过 `openjiuwen_core::duplexagent` 公开。
-见 [Java 与 Rust 源文件清单](../../docs/architecture/duplex-java-rust.csv)。`duplex_agent/duplex/` 和 `duplex_agent/protocol/` 保留 Java 包的目录结构。Java `foundation` 的共享组件按职责放在 `common/`、`models/`、`context/`、`controller/` 和 `agent_base/`。
-`duplex_agent/duplex/agent/` 将本地模型、工具和文本轮次接入 `session::SessionEngine`。`duplex_agent/duplex/voice/` 包含音频、拒识与播报，可用 `openjiuwen_core::duplexagent::voice` 接入。
+[逐文件清单](../../docs/architecture/duplex-java-rust.csv)列出 156 个 Java 主源码及其 Rust 主实现。[宿主清单](../../docs/architecture/duplex-java-host-rust.csv)标明共享的 Java 代码和端侧适配。Java `foundation` 的组件按职责放在 `common/`、`models/`、`context/`、`controller/` 和 `agent_base/`。
+`duplex_agent/duplex/agent/` 组装 `DuplexReActAgent` 和输出端点。SDK 与设备都通过 `open_session`、`Session::submit` 将输入交给同一套会话引擎。音频端口位于 `duplex/voice/`，文本和语音宿主策略位于 `duplex/host/`。
 `DuplexReActAgent` 实现 `agents::BaseAgent`。通过 `agent_factory()` 注册到 Runner 后，A2A Server 可按相同 ID 调用。三种入口共用会话引擎，详见[双工 Agent 接入](../../docs/zh/2.开发指南/API文档/core/duplexagent/duplexagent.md)。
 
 ## Rust 编译特性与功能裁剪
