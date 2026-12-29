@@ -33,6 +33,7 @@ pub(super) struct SessionState {
     pub(super) deadlines: DeadlineIndex,
     pub(super) window: Option<MergeWindow>,
     pub(super) window_cycle: u64,
+    pub(super) window_extension_ms: u64,
     pub(super) epoch: u64,
     pub(super) permit: u64,
     pub(super) segment: u64,
@@ -70,6 +71,7 @@ impl SessionState {
             deadlines: DeadlineIndex::default(),
             window: None,
             window_cycle: 0,
+            window_extension_ms: 0,
             epoch: 0,
             permit: 0,
             segment: 0,
@@ -78,44 +80,24 @@ impl SessionState {
             output: OutputBuffer::default(),
         }
     }
-    pub(super) fn owns_turn(view: &View, id: &str) -> bool {
-        view.environment
-            .get("inputId")
-            .is_some_and(|value| value == id)
-    }
-
-    pub(super) fn turn_pending(&self, id: &str) -> bool {
-        if self.inputs.user(id).is_some()
-            || self
-                .active
-                .as_ref()
-                .is_some_and(|r| Self::owns_turn(&r.view, id))
-            || self
-                .writes
-                .values()
-                .any(|w| w.input_id.as_deref() == Some(id))
-            || self
-                .output
-                .queues
-                .values()
-                .flatten()
-                .any(|f| Self::owns_turn(&f.view, id))
-        {
-            return true;
+    // 一次遍历找出仍有后续工作的输入，避免每个等待者都扫描一遍工具和输出。
+    pub(super) fn pending_inputs(&self) -> HashSet<&String> {
+        let mut pending = HashSet::new();
+        if let Some(r) = &self.active {
+            pending.extend(r.view.environment.get("inputId"));
         }
-        self.groups.values().any(|g| {
-            g.input_attributes
-                .get("inputId")
-                .is_some_and(|value| value == id)
-                && g.members.iter().any(|key| {
-                    let c = &self.calls[key];
-                    !c.answer_closed
-                        && (!c.terminal()
-                            || c.pending.is_some()
-                            || c.following.is_some()
-                            || self.inputs.references(key))
-                })
-        })
+        pending.extend(self.writes.values().filter_map(|w| w.input_id.as_ref()));
+        for frame in self.output.queues.values().flatten() {
+            pending.extend(frame.view.environment.get("inputId"));
+        }
+        for call in self.calls.values() {
+            if !call.answer_closed
+                && (!call.terminal() || call.pending.is_some() || call.following.is_some())
+            {
+                pending.extend(self.groups[&call.group].input_attributes.get("inputId"));
+            }
+        }
+        pending
     }
 
     pub(super) fn reserve(&mut self, resource: Resource) -> Permit {

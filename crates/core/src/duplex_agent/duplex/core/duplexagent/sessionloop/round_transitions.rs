@@ -152,7 +152,7 @@ impl AsyncReactLoop {
             let view = self.view(&input, 0, 0, self.original_attributes(&input));
             self.remove_input(&input);
             self.discard_batch(&input);
-            self.stream_failure(view.environment.get("inputId"), "expired");
+            self.record_failure(view.environment.get("inputId"), "expired");
             self.effects
                 .push(Effect::End(view.into(), "expired".into()));
             if let Some(target) = input.reply {
@@ -178,25 +178,18 @@ impl AsyncReactLoop {
             attrs.insert("inputId".into(), user.event.input_id.clone());
             return attrs;
         }
-        // 合并后的本地工具回合归最新前台输入。常规 SDK 仍按原始首个回执路由。
-        if !self.stream_waiters.is_empty() {
-            let owner = input
-                .members()
-                .iter()
-                .filter_map(|id| self.state.calls.get(id))
-                .filter(|call| call.pending.is_some())
-                .map(|call| &self.state.groups[&call.group])
-                .filter(|group| self.controller_window(group).is_some())
-                .max_by_key(|group| group.turn);
-            if let Some(group) = owner {
-                return group.input_attributes.clone();
-            }
-        }
-        input
+        // 只改变查找方向，不改变按工具组提交顺序冻结的回执。
+        let mut pending = input
             .members()
             .iter()
             .filter_map(|id| self.state.calls.get(id))
-            .find(|c| c.pending.is_some())
+            .filter(|call| call.pending.is_some());
+        let owner = if self.state.config.merge_bind_latest_input {
+            pending.next_back()
+        } else {
+            pending.next()
+        };
+        owner
             .map(|c| self.state.groups[&c.group].input_attributes.clone())
             .unwrap_or_default()
     }
@@ -696,7 +689,7 @@ impl AsyncReactLoop {
             s.output.queues.shift_remove(target);
         }
         if failed {
-            self.stream_failure(head.view.environment.get("inputId"), "OUTPUT_FAILED");
+            self.record_failure(head.view.environment.get("inputId"), "OUTPUT_FAILED");
         }
     }
 
@@ -789,7 +782,7 @@ impl AsyncReactLoop {
             self.respond(&r.view.origin_id, status, reason);
         }
         if !r.user() {
-            self.stream_failure(r.view.environment.get("inputId"), reason);
+            self.record_failure(r.view.environment.get("inputId"), reason);
             self.discard_batch(&r.input);
             if reason != "ITERATION_LIMIT" || !self.state.limit_reported {
                 self.effects
@@ -861,7 +854,7 @@ impl AsyncReactLoop {
         } else {
             self.diagnostics
                 .record(&mut self.effects, "PERSIST_FAILED", || Trace::new(commit));
-            self.stream_failure(item.input_id.as_ref(), "PERSIST_FAILED");
+            self.record_failure(item.input_id.as_ref(), "PERSIST_FAILED");
             if let Some(target) = item.reply {
                 self.seal(&target, "FAILED", "PERSIST_FAILED", "FAILED");
             }

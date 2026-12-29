@@ -20,16 +20,16 @@ pub mod session {
     pub use super::sessionloop::{Agent, Session, SessionEngine};
 }
 
+#[path = "duplex_agent/duplex/agent/mod.rs"]
+mod agent;
 /// 端侧模型配置。
-#[path = "duplex_agent/duplex/runtime/config.rs"]
+#[path = "duplex_agent/duplex/agent/config.rs"]
 pub mod react;
-#[path = "duplex_agent/duplex/runtime/mod.rs"]
-mod runtime;
 /// 语音音频、模型、工具及播报端口。
 #[path = "duplex_agent/duplex/voice/mod.rs"]
 pub mod voice;
-pub use runtime::{DuplexReActAgent, DuplexStream, StreamFrame};
+pub use agent::{DuplexReActAgent, DuplexStream, StreamFrame};
 
 /// 供端侧宿主提交前台轮次并接收轮次事件。
-#[path = "duplex_agent/duplex/runtime/turns.rs"]
+#[path = "duplex_agent/duplex/agent/turns.rs"]
 pub mod turns;

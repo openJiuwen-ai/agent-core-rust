@@ -18,29 +18,36 @@ impl Model for Ports {
                     return;
                 }
             };
-            let messages =
-                context::messages(&input, &turn.state.prompts.build(), turn.voice.is_some());
-            let tools = if input.tools_allowed {
-                turn.cards
-                    .values()
-                    .map(ToolCard::tool_info)
-                    .collect::<Vec<_>>()
-            } else {
-                Vec::new()
-            };
             let mut sequence = 0;
             let work = async {
-                if input.view.source == "T"
-                    && turn.voice.as_ref().is_some_and(|v| v.answer_handed_off())
-                {
-                    return Ok(Answer {
-                        silent: true,
-                        ..Default::default()
-                    });
-                }
                 let response = if let Some(voice) = turn.voice.as_ref() {
-                    voice::propose_voice_round(voice, &messages).await?
+                    if input.view.source != "T" {
+                        return Err(build_error(
+                            StatusCode::Error,
+                            "missing accepted voice decision",
+                        ));
+                    }
+                    let history = &input.view.history;
+                    let batch = context::voice_messages(&input.input, history);
+                    if batch.is_empty() {
+                        return Ok(Answer {
+                            silent: true,
+                            ..Default::default()
+                        });
+                    }
+                    let (prior, current) = context::voice_context(history, turn.id());
+                    voice::propose_voice_round(voice, &batch, &prior, &current, input.tools_allowed)
+                        .await?
                 } else {
+                    let messages = context::messages(&input, &turn.state.prompts.build());
+                    let tools = if input.tools_allowed {
+                        turn.cards
+                            .values()
+                            .map(ToolCard::tool_info)
+                            .collect::<Vec<_>>()
+                    } else {
+                        Vec::new()
+                    };
                     let mut round = ModelRound {
                         client: &client,
                         name: &name,
@@ -171,34 +178,34 @@ impl ModelRound<'_> {
 
 #[async_trait]
 impl Output for Ports {
-    async fn send(&self, view: &View, _seq: u64, delta: String) -> PortResult<Receipt> {
+    async fn send(&self, view: &View, seq: u64, delta: String) -> PortResult<Receipt> {
         let turn = self.turn(view)?;
-        if !turn.cancelled.load(Ordering::Acquire) {
-            if turn.stream {
+        if !turn.cancelled.is_cancelled() {
+            if let Some(output) = &turn.output {
                 let index = turn.seq.fetch_add(1, Ordering::AcqRel);
                 let frame = OutputSchema::new(
                     "llm_output",
                     index,
                     json!({"content":delta,"result_type":"answer"}),
                 );
-                turn.output
+                output
                     .send(StreamFrame::Raw(frame))
                     .await
                     .map_err(|_| PortError::invalid("turn stream closed"))?;
             } else {
-                if !delta.trim().is_empty() {
-                    turn.tool_answer
-                        .store(view.source == "T", Ordering::Release);
+                let mut text = lock(&turn.text);
+                if seq == 1 && turn.observer.is_some() {
+                    text.clear();
                 }
-                lock(&turn.text).push_str(&delta);
+                text.push_str(&delta);
             }
         }
         Ok(Receipt::applied(&view.origin_id, view.revision))
     }
-    async fn seal(&self, view: &View, _cursor: u64, completion: &str) -> PortResult<Receipt> {
+    async fn seal(&self, view: &View, cursor: u64, completion: &str) -> PortResult<Receipt> {
         let turn = self.turn(view)?;
         if completion == "INTERRUPTED" {
-            turn.cancelled.store(true, Ordering::Release);
+            turn.cancelled.cancel();
         }
         if view
             .environment
@@ -207,6 +214,15 @@ impl Output for Ports {
         {
             // 流式消费者已收到中间文本，同步调用只返回工具处理后的最终答复。
             lock(&turn.text).clear();
+        } else if view.source == "T"
+            && cursor > 0
+            && completion == "COMPLETE"
+            && !turn.cancelled.is_cancelled()
+        {
+            // 工具轮可以分多次收口。每段只交付一次，不等同一输入的其他工具全部结束。
+            if let Some(observer) = &turn.observer {
+                observer.on_sealed(&turn.session_id, &turn.host_turn_id, &lock(&turn.text));
+            }
         }
         Ok(Receipt::applied(&view.origin_id, view.revision))
     }

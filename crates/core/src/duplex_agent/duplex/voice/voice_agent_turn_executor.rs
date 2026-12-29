@@ -52,6 +52,16 @@ impl VoiceAgentTurnExecutor {
         self
     }
 
+    pub(crate) fn spoken_answer(text: &str) -> Value {
+        // 控制器的迭代上限提示不能原样进入 TTS。
+        let text = if text.contains("Max iterations reached without completion") {
+            "操作没有完成，请再说一次"
+        } else {
+            text
+        };
+        json!({"outcome": "answer", "text": text})
+    }
+
     fn read_message(context: &DuplexTurnContext) -> Result<(String, String), BaseError> {
         let utterance_id = context
             .message
@@ -106,14 +116,11 @@ impl DuplexTurnExecutor for VoiceAgentTurnExecutor {
             "utterance_id": utterance_id,
         });
         let value = registry::with_turn(
-            Arc::clone(&voice_context),
-            self.inner.invoke_with_inputs(&context, inputs),
+            voice_context,
+            self.inner.submit_with_inputs(&context, inputs),
         )
         .await?;
 
-        if voice_context.answer_handed_off() {
-            return Ok(json!({"outcome": "superseded"}));
-        }
         if contains_reject_sentinel(&value) {
             return Ok(json!({
                 "outcome": "reject",
@@ -126,22 +133,7 @@ impl DuplexTurnExecutor for VoiceAgentTurnExecutor {
                 "voice turn produced no answer",
             ));
         };
-        let text = if text.contains("Max iterations reached without completion") {
-            // controller 的内部迭代上限兜底不能直接进 TTS。
-            "操作没有完成，请再说一次".to_string()
-        } else {
-            text
-        };
-        if text.trim().is_empty() {
-            return Err(build_error(
-                StatusCode::Error,
-                "voice turn produced an empty answer",
-            ));
-        }
-        Ok(json!({
-            "outcome": "answer",
-            "text": text,
-        }))
+        Ok(Self::spoken_answer(&text))
     }
 }
 
@@ -301,7 +293,7 @@ mod tests {
         .unwrap();
         assert_eq!(output["text"], "车窗已打开");
         assert_eq!(fc.calls.lock().unwrap().as_slice(), ["audio", "text"]);
-        let messages = agent.voice_messages("voice-tools");
+        let messages = agent.voice_messages("voice-tools").await;
         assert_eq!(
             messages.iter().map(|m| m.role.as_str()).collect::<Vec<_>>(),
             ["user", "assistant", "tool", "assistant"]
@@ -321,6 +313,6 @@ mod tests {
         let executor = VoiceAgentTurnExecutor::new(agent.clone(), Arc::new(fc), segments(), 3);
         let output = executor.run_turn(context("noise", "噪声")).await.unwrap();
         assert_eq!(output["outcome"], "reject");
-        assert!(agent.voice_messages("noise").is_empty());
+        assert!(agent.voice_messages("noise").await.is_empty());
     }
 }

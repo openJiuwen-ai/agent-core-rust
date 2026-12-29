@@ -170,15 +170,15 @@ impl Writer {
         Ok(snapshot)
     }
 
-    /// 发布区只做内存操作。语音候选与存储共享同一份不可变历史。
-    pub(super) fn publish(&self, write: &Write) -> PortResult<Arc<[Message]>> {
+    /// 同步发布用于持久化的快照。读取会话历史统一走邮箱。
+    pub(super) fn publish(&self, write: &Write) -> PortResult<()> {
         self.ensure_open()?;
         let mut published = lock(&self.published);
         published.snapshot = published
             .snapshot
             .append(&mut write.clone(), write.segment.clone())?;
         published.commit.clone_from(&write.commit_id);
-        Ok(published.snapshot.history.clone())
+        Ok(())
     }
 
     async fn resolve(&self, storage: &mut Storage) -> PortResult<()> {

@@ -6,7 +6,7 @@ rustfmt --edition 2021 --config skip_children=true --check \
   crates/core/src/react_agent/react_agent.rs \
   crates/core/src/agent_base/rail_writeback.rs \
   crates/core/src/duplex_agent.rs \
-  crates/core/src/duplex_agent/duplex/{runtime,voice}/*.rs crates/core/src/duplex_agent/duplex/runtime/turns/tests.rs \
+  crates/core/src/duplex_agent/duplex/{agent,voice}/*.rs crates/core/src/duplex_agent/duplex/agent/turns/tests.rs \
   crates/core/src/global_resource_registry.rs \
   crates/core/src/multi_agent_bridge.rs \
   crates/core/src/runner/agent_team_bridge.rs \

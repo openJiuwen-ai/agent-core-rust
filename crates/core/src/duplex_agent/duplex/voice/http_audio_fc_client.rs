@@ -21,6 +21,7 @@ use base64::Engine as _;
 use futures::StreamExt;
 use serde_json::{json, Map, Value};
 
+use super::parser::format_compact_tool_calls;
 use crate::common::exception::{build_error, StatusCode};
 #[cfg(test)]
 use crate::duplexagent::voice::TextFcRound;
@@ -31,7 +32,6 @@ use crate::duplexagent::voice::{
     AudioFcPort, AudioFcRequest, AudioFormat, AudioSegment, FcOutcome, FcStreamSink, TextFcRequest,
     VoiceHistoryMessage, VoiceResult, VoiceToolResult,
 };
-use crate::models::tool_call::ToolCall;
 
 const DEFAULT_TIMEOUT_MS: u64 = 90_000;
 
@@ -333,7 +333,7 @@ impl HttpAudioFcClient {
             if !round.tool_calls.is_empty() {
                 messages.push(json!({
                     "role": "assistant",
-                    "content": format_tool_calls(&round.tool_calls),
+                    "content": format_compact_tool_calls(&round.tool_calls),
                 }));
             }
             if !round.tool_results.is_empty() {
@@ -600,36 +600,6 @@ fn push_merged_tool_results(messages: &mut Vec<Value>, results: &[VoiceToolResul
     }
 }
 
-fn format_tool_calls(calls: &[ToolCall]) -> String {
-    let mut blocks = Vec::with_capacity(calls.len());
-    for call in calls {
-        let args = compact_arguments(&call.arguments);
-        if args.is_empty() {
-            blocks.push(format!("<tool_call>{})</tool_call>", call.name));
-        } else {
-            blocks.push(format!("<tool_call>{}({args})</tool_call>", call.name));
-        }
-    }
-    blocks.join("\n")
-}
-
-fn compact_arguments(raw: &str) -> String {
-    let Ok(Value::Object(map)) = serde_json::from_str::<Value>(raw) else {
-        return raw.trim().to_string();
-    };
-    map.iter()
-        .map(|(key, value)| format!("{key}={}", compact_value(value)))
-        .collect::<Vec<_>>()
-        .join(", ")
-}
-
-fn compact_value(value: &Value) -> String {
-    match value {
-        Value::String(text) => text.clone(),
-        other => other.to_string(),
-    }
-}
-
 fn format_tool_results(results: &[VoiceToolResult]) -> String {
     let payload = json!(results
         .iter()
@@ -739,6 +709,7 @@ fn encode_wav(segment: &AudioSegment) -> Vec<u8> {
 mod tests {
     use super::*;
     use crate::duplexagent::voice::AudioSegment;
+    use crate::models::tool_call::ToolCall;
 
     fn client() -> HttpAudioFcClient {
         HttpAudioFcClient::new(HttpAudioFcConfig::new(

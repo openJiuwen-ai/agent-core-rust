@@ -30,6 +30,29 @@ FOUNDATION_PACKAGES = {
     "singleagent/rail": "agent_base/rail",
 }
 
+# 接入层按职责对应。一个 Rust 模块可由多个 Java 类承担，保留公共层的逐文件校验。
+HOST_UNITS = {
+    "agent/Invocation": ("base",),
+    "agent/DuplexReActAgent": ("mod", "config"),
+    "agent/DuplexTurn": ("mod",),
+    "agent/DuplexStream": ("mod",),
+    "agent/react/ReactRuntimeConfig": ("config",),
+    "agent/DuplexModelPort": ("inference",),
+    "agent/DuplexPorts": ("context", "inference"),
+    "agent/DuplexHistory": ("context", "checkpoint", "checkpoint/codec"),
+    "agent/DuplexToolPort": ("tools",),
+    "agent/DuplexLocalTools": ("tools",),
+    "agent/DuplexAgentTurnRuntime": ("turns",),
+    "voice/DuplexVoiceRuntime": ("mod", "types"),
+    "voice/VoiceTurnRuntime": ("voice_turn_runtime",),
+    "voice/VoiceAgentTurnExecutor": ("voice_agent_turn_executor", "registry"),
+    "voice/VoiceContext": ("registry",),
+    "voice/voice/CompactToolCallParser": ("parser",),
+    "voice/voice/HttpAudioFcClient": ("http_audio_fc_client",),
+    "voice/voice/VoiceTypes": ("types",),
+}
+
+
 
 def rust_path(java):
     module, separator, unit = java.partition(PACKAGE)
@@ -134,7 +157,7 @@ def main():
     if (SOURCES / "foundation").exists():
         errors.append("共享组件应放在各自的 Rust 模块中，不能恢复 src/foundation/ 目录")
     # 只有 duplex 与 protocol 保留 Java 的目录结构。端侧模型和语音独立校验。
-    extensions = (DUPLEX_AGENT / "duplex/runtime", DUPLEX_AGENT / "duplex/voice")
+    extensions = (DUPLEX_AGENT / "duplex/agent", DUPLEX_AGENT / "duplex/voice")
     rust_files = {
         path
         for path in DUPLEX_AGENT.rglob("*.rs")
@@ -143,6 +166,13 @@ def main():
     }
     for path in sorted(rust_files - rust):
         errors.append(f"Rust 主源码未映射 {path.relative_to(ROOT)}")
+    host_java, host_rust = set(), set()
+    for name, modules in HOST_UNITS.items():
+        layer, unit = name.split("/", 1)
+        host_java.add(f"{JAVA_ROOT}/duplex/{layer}{PACKAGE}duplexagent/{unit}.java")
+        host_rust.update(DUPLEX_AGENT / "duplex" / layer / f"{module}.rs" for module in modules)
+    host_files = {path for root in extensions for path in root.rglob("*.rs") if path.name != "tests.rs"}
+    errors.extend(compare(host_rust, host_files, "Rust 接入层主源码"))
     if args.java_root:
         observed = {
             path.relative_to(args.java_root).as_posix()
@@ -150,28 +180,16 @@ def main():
             for path in (args.java_root / JAVA_ROOT / module).rglob("*.java")
             if "/src/main/java/" in path.as_posix()
         }
-        errors.extend(compare(java, observed, "Java 主源码"))
+        errors.extend(compare(java | host_java, observed, "Java 主源码"))
     if args.check_build:
         inputs = cargo_inputs()
-        errors.extend(compare({path.resolve() for path in rust}, inputs, "rustc 输入", exact=False))
-        # 仅比对 CSV 会漏掉错误地断开宿主或语音入口的情况。
-        for entry in (
-            SOURCES / "duplex_agent.rs",
-            DUPLEX_AGENT / "duplex/runtime/mod.rs",
-            DUPLEX_AGENT / "duplex/runtime/base.rs",
-            DUPLEX_AGENT / "duplex/runtime/turns.rs",
-            DUPLEX_AGENT / "duplex/runtime/inference.rs",
-            DUPLEX_AGENT / "duplex/runtime/tools.rs",
-            DUPLEX_AGENT / "duplex/voice/mod.rs",
-            DUPLEX_AGENT / "duplex/voice/voice_turn_runtime.rs",
-            DUPLEX_AGENT / "duplex/voice/voice_agent_turn_executor.rs",
-        ):
-            if entry.resolve() not in inputs:
-                errors.append(f"rustc 未编译双工入口 {entry.relative_to(SOURCES)}")
+        expected = rust | host_rust | {SOURCES / "duplex_agent.rs"}
+        errors.extend(compare({path.resolve() for path in expected}, inputs, "rustc 输入", exact=False))
     if errors:
         print("\n".join(errors), file=sys.stderr)
         return 1
     print(f"{len(java)} Java ↔ {len(rust)} Rust  {dict(counts)}")
+    print(f"接入层 {len(host_java)} Java ↔ {len(host_rust)} Rust（按职责）")
     rust_counts = Counter(
         "/".join(path.relative_to(SOURCES).parts[:2]) if path.is_relative_to(DUPLEX_AGENT)
         else path.relative_to(SOURCES).parts[0]
@@ -181,7 +199,7 @@ def main():
     if args.java_root:
         print("Java 主源码清单一致")
     if args.check_build:
-        print(f"同一次 cargo check 包含全部 {len(rust)} 个 Rust 文件")
+        print(f"同一次 cargo check 包含全部 {len(expected)} 个 Rust 文件（含双工入口）")
     return 0
 
 

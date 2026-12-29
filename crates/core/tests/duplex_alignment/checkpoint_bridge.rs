@@ -188,3 +188,50 @@ async fn restored_calls_and_results_do_not_dispatch_tools_twice() {
     .unwrap();
     assert_eq!(count.load(Ordering::SeqCst), 1);
 }
+
+#[tokio::test]
+async fn invoke_reports_a_failed_checkpoint_even_after_the_answer_was_sealed() {
+    use openjiuwen_core::{
+        common::exception::{build_error, BaseError, StatusCode},
+        store::checkpoint::{Checkpointer, SessionSnapshot},
+    };
+
+    struct FailedWrites;
+
+    #[async_trait::async_trait]
+    impl Checkpointer for FailedWrites {
+        async fn save(&self, _: &str, _: &SessionSnapshot) -> Result<(), BaseError> {
+            Err(build_error(
+                StatusCode::AgentControllerRuntimeError,
+                "checkpoint write failed",
+            ))
+        }
+
+        async fn recover(&self, _: &str) -> Result<Option<SessionSnapshot>, BaseError> {
+            Ok(None)
+        }
+
+        async fn clear(&self, _: &str) -> Result<(), BaseError> {
+            Ok(())
+        }
+    }
+
+    let id = "duplex-checkpoint-failure";
+    let (agent, listener) = configured_host(id, false, true).await;
+    let mut session = create_agent_session(Some("failed-save"), Some(id));
+    session.set_checkpointer(Some(Arc::new(FailedWrites)));
+    let server = async {
+        let (socket, _) = next_request(&listener).await;
+        complete(socket, json!({"role":"assistant","content":"回答已生成"})).await;
+    };
+    let mut instance = agent.agent_factory()();
+    let client = instance.invoke(json!("查询温度"), Some(session));
+    let (_, result) = timeout(Duration::from_secs(8), async {
+        tokio::join!(server, client)
+    })
+    .await
+    .expect("检查点写入失败后应结束等待");
+    let error = result.unwrap_err();
+    assert!(error.message().contains("PERSIST_FAILED"), "{error}");
+    agent.stop().await;
+}

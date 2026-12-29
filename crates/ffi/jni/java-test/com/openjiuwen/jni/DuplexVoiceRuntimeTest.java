@@ -377,8 +377,13 @@ class DuplexVoiceRuntimeTest {
     }
 
     @Test
-    void resultAfterWindowCloseCannotTriggerAnotherSummary() throws Exception {
+    void lateResultUsesOnlyItsOwnTemplateAndDoesNotStopForegroundSpeech() throws Exception {
         verifyToolHandoff(ToolHandoff.LATE);
+    }
+
+    @Test
+    void lateResultStartsOneMoreTextInferenceWhenTemplatesAreOff() throws Exception {
+        verifyToolHandoff(ToolHandoff.LATE_MODEL);
     }
 
     @Test
@@ -386,14 +391,20 @@ class DuplexVoiceRuntimeTest {
         verifyToolHandoff(ToolHandoff.REJECTED);
     }
 
-    private enum ToolHandoff { MERGED, LATE, REJECTED }
+    private enum ToolHandoff { MERGED, LATE, LATE_MODEL, REJECTED }
 
-    private static HttpServer handoffModel(ToolHandoff handoff, AtomicInteger modelCalls) throws IOException {
+    private static HttpServer handoffModel(ToolHandoff handoff, AtomicInteger modelCalls,
+                                           BlockingQueue<JsonNode> textInputs) throws IOException {
         HttpServer server = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0);
         server.createContext("/merge", exchange -> {
             try (exchange) {
-                JSON.readTree(exchange.getRequestBody());
+                JsonNode messages = JSON.readTree(exchange.getRequestBody()).path("messages");
                 int speed = modelCalls.incrementAndGet() + 1;
+                if (speed > 3) {
+                    textInputs.add(messages.get(messages.size() - 1).path("content"));
+                    sendModelReply(exchange, speed == 4 ? "风速三档" : "补报二档");
+                    return;
+                }
                 String output = handoff == ToolHandoff.REJECTED && speed == 3
                         ? "<tool_call>reject()</tool_call>"
                         : "<tool_call>setFan(speed=" + speed + ")</tool_call>";
@@ -417,12 +428,15 @@ class DuplexVoiceRuntimeTest {
 
     private static void verifyToolHandoff(ToolHandoff handoff) throws Exception {
         var modelCalls = new AtomicInteger();
-        var server = handoffModel(handoff, modelCalls);
+        var textInputs = new LinkedBlockingQueue<JsonNode>();
+        var server = handoffModel(handoff, modelCalls, textInputs);
+        boolean late = handoff == ToolHandoff.LATE || handoff == ToolHandoff.LATE_MODEL;
+        boolean template = handoff != ToolHandoff.LATE_MODEL;
         String base = "http://127.0.0.1:" + server.getAddress().getPort();
         var agent = agent("voice_merge_" + handoff, base);
         var config = new DuplexVoiceRuntime.Config(base + "/merge", "", "audio", "处理语音请求");
-        config.fcAnswerAfterTools = true;
-        config.mergeWindowMs = handoff == ToolHandoff.LATE ? 120 : 3000;
+        config.fcAnswerAfterTools = template;
+        config.mergeWindowMs = late ? 120 : 3000;
         config.mergeExtendMs = 0;
         config.fcToolsJson = "[{\"type\":\"function\",\"function\":{\"name\":\"setFan\"}}]";
         config.toolCallConfigJson = "{\"allowedTools\":[\"setFan\"]}";
@@ -430,12 +444,15 @@ class DuplexVoiceRuntimeTest {
         var release = new CountDownLatch(1);
         var events = new LinkedBlockingQueue<String>();
         var summaries = new LinkedBlockingQueue<String>();
+        var summariesUsed = new AtomicInteger();
         var invocations = new AtomicInteger();
         try (DuplexAgentTurnRuntime text = DuplexAgentTurnRuntime.attach(agent)) {
             registerBlockingFan(agent, invocations, firstEntered, release);
             JniVoiceRuntime.setToolResultSummarizer(input -> {
                 summaries.add(input);
-                return handoff == ToolHandoff.REJECTED ? "风速二档" : "风速三档";
+                int count = summariesUsed.incrementAndGet();
+                if (handoff == ToolHandoff.REJECTED) return "风速二档";
+                return count == 1 ? "风速三档" : "补报二档";
             });
             try (var runtime = DuplexVoiceRuntime.attach(agent, "voice-merge-" + handoff, config)) {
                 runtime.setListener(events::add);
@@ -457,18 +474,16 @@ class DuplexVoiceRuntimeTest {
                 if (handoff == ToolHandoff.MERGED) {
                     assertNull(summaries.poll(150, TimeUnit.MILLISECONDS), "合并窗内不能提前播报");
                 }
-                if (handoff != ToolHandoff.LATE) {
+                if (!late) {
                     release.countDown();
                 }
                 assertToolReply(handoff, rejected ? firstCall : second, until(events, "REPLY"), summaries);
-                if (handoff == ToolHandoff.LATE) {
+                if (late) {
                     release.countDown();
-                    var late = until(events, "TOOL_RESULT");
-                    assertEquals(2, speedIn(late.get(late.size() - 1).path("results").get(0)));
-                    assertNull(summaries.poll(300, TimeUnit.MILLISECONDS), "迟到结果不能再触发汇总");
+                    assertLateToolReply(handoff, firstCall, second, events, summaries, textInputs);
                 }
-                assertEquals(rejected ? 1 : 2, invocations.get());
-                assertEquals(2, modelCalls.get());
+                assertTrue(summaries.isEmpty(), summaries::toString);
+                assertHandoffCounts(handoff, summariesUsed.get(), invocations.get(), modelCalls.get());
             }
         } finally {
             release.countDown();
@@ -478,6 +493,41 @@ class DuplexVoiceRuntimeTest {
         }
     }
 
+    private static void assertLateToolReply(ToolHandoff handoff, JsonNode firstCall, JsonNode second,
+                                            BlockingQueue<String> events, BlockingQueue<String> summaries,
+                                            BlockingQueue<JsonNode> textInputs) throws Exception {
+        var result = until(events, "TOOL_RESULT");
+        var tool = result.get(result.size() - 1);
+        assertEquals(2, speedIn(tool.path("results").get(0)));
+        var after = until(events, "REPLY");
+        var reply = after.get(after.size() - 1);
+        assertEquals(firstCall.path("turnId"), reply.path("turnId"));
+        assertEquals("补报二档", reply.path("text").asText(), after::toString);
+        assertEquals(1, after.stream().filter(e -> e.path("type").asText().equals("TTS_SPEAK")).count());
+        assertTrue(after.stream().noneMatch(e ->
+                java.util.Set.of("INTERRUPT", "TTS_STOP", "TOOL_CALL").contains(e.path("type").asText())));
+        if (handoff == ToolHandoff.LATE_MODEL) {
+            assertEquals(2, textInputs.size());
+            assertTrue(textInputs.remove().asText().contains(second.at("/results/0/call_id").asText()));
+            assertTrue(textInputs.remove().asText().contains(tool.at("/results/0/call_id").asText()));
+            return;
+        }
+        var batch = JSON.readTree(summaries.remove());
+        assertEquals(1, batch.size(), batch::toString);
+        assertEquals(tool.path("results").get(0), batch.get(0));
+    }
+
+    private static void assertHandoffCounts(ToolHandoff handoff, int summariesUsed, int invocations, int modelCalls) {
+        int expectedSummaries = switch (handoff) {
+            case MERGED, REJECTED -> 1;
+            case LATE -> 2;
+            case LATE_MODEL -> 0;
+        };
+        assertEquals(expectedSummaries, summariesUsed);
+        assertEquals(handoff == ToolHandoff.REJECTED ? 1 : 2, invocations);
+        assertEquals(handoff == ToolHandoff.LATE_MODEL ? 4 : 2, modelCalls);
+    }
+
     private static void assertToolReply(ToolHandoff handoff, JsonNode owner, List<JsonNode> after,
                                         BlockingQueue<String> summaries) throws Exception {
         boolean rejected = handoff == ToolHandoff.REJECTED;
@@ -485,6 +535,10 @@ class DuplexVoiceRuntimeTest {
         assertEquals(owner.path("turnId"), reply.path("turnId"), after::toString);
         assertEquals(rejected ? "风速二档" : "风速三档", reply.path("text").asText());
         assertEquals(1, after.stream().filter(e -> e.path("type").asText().equals("TTS_SPEAK")).count());
+        if (handoff == ToolHandoff.LATE_MODEL) {
+            assertTrue(summaries.isEmpty());
+            return;
+        }
         assertEquals(1, summaries.size(), summaries::toString);
         JsonNode results = JSON.readTree(summaries.remove());
         if (handoff == ToolHandoff.MERGED) {
@@ -495,6 +549,69 @@ class DuplexVoiceRuntimeTest {
         } else {
             assertEquals(1, results.size(), results::toString);
             assertEquals(rejected ? 2 : 3, speedIn(results.get(0)), results::toString);
+        }
+    }
+
+    @Test
+    void oneInputWithTwoToolsDeliversEachSealedBatchWithoutWaitingForAllTools() throws Exception {
+        var server = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0);
+        var requests = new AtomicInteger();
+        server.createContext("/two", exchange -> {
+            try (exchange) {
+                JSON.readTree(exchange.getRequestBody());
+                requests.incrementAndGet();
+                sendModelReply(exchange, "<tool_call>setFan(speed=2)</tool_call>\n<tool_call>setFan(speed=3)</tool_call>");
+            }
+        });
+        server.start();
+        String base = "http://127.0.0.1:" + server.getAddress().getPort();
+        var config = new DuplexVoiceRuntime.Config(base + "/two", "", "audio", "处理语音请求");
+        config.fcAnswerAfterTools = true;
+        config.mergeWindowMs = 200;
+        config.mergeExtendMs = 0;
+        var release = new CountDownLatch(1);
+        var blocked = new CountDownLatch(1);
+        var tools = new AtomicInteger();
+        var events = new LinkedBlockingQueue<String>();
+        var batches = new LinkedBlockingQueue<String>();
+        try (var agent = agent("voice_two_tools", base);
+             var text = DuplexAgentTurnRuntime.attach(agent)) {
+            registerFan(agent, args -> {
+                if (tools.incrementAndGet() == 2 && !waitForRelease(blocked, release)) {
+                    return Map.of("error", "等待测试释放工具超时");
+                }
+                return Map.of("action", "setFan", "speed", args.get("speed"));
+            });
+            JniVoiceRuntime.setToolResultSummarizer(raw -> {
+                batches.add(raw);
+                return "回执" + batches.size();
+            });
+            try (var runtime = DuplexVoiceRuntime.attach(agent, "two-tools", config)) {
+                runtime.setListener(events::add);
+                runtime.start();
+                runtime.pushAudio(new byte[7680]);
+                runtime.onAsrFinal("two", "设置风速", "");
+                assertTrue(blocked.await(6, TimeUnit.SECONDS), events::toString);
+                var first = until(events, "REPLY");
+                assertEquals("回执1", first.get(first.size() - 1).path("text").asText());
+                release.countDown();
+                var next = until(events, "REPLY");
+                assertEquals("回执2", next.get(next.size() - 1).path("text").asText());
+                assertEquals(first.get(first.size() - 1).path("turnId"), next.get(next.size() - 1).path("turnId"));
+                assertEquals(2, batches.size());
+                var a = JSON.readTree(batches.remove());
+                var b = JSON.readTree(batches.remove());
+                assertEquals(1, a.size());
+                assertEquals(1, b.size());
+                assertNotEquals(a.get(0).path("call_id"), b.get(0).path("call_id"));
+                assertEquals(java.util.Set.of(2, 3), java.util.Set.of(speedIn(a.get(0)), speedIn(b.get(0))));
+                assertEquals(1, requests.get());
+            } finally {
+                release.countDown();
+            }
+        } finally {
+            JniVoiceRuntime.setToolResultSummarizer(null);
+            server.stop(0);
         }
     }
 
