@@ -195,3 +195,36 @@ pub(super) fn messages(input: &RoundInput, system: &str) -> Vec<BaseMessage> {
     messages.extend(history.iter().chain(&input.input).map(project(history)));
     messages
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn identical_transcripts_cannot_move_a_late_result_into_the_new_request() {
+        let history = [
+            Message::user("one", "调高两度"),
+            Message::user("two", "调高两度"),
+        ];
+        let (prior, current) = voice_context(&history, "one");
+        assert_eq!(prior.len(), 2);
+        assert!(current.is_empty());
+        let (prior, current) = voice_context(&history, "two");
+        assert_eq!(prior.len(), 1);
+        assert_eq!(current.len(), 1);
+    }
+
+    #[test]
+    fn answered_turn_and_progress_are_not_the_current_tool_batch() {
+        let mut progress = Message::user("p", "执行中");
+        progress.role = "T".to_owned();
+        progress.progress = true;
+        let mut answer = Message::user("a", "已打开车窗");
+        answer.role = "A".to_owned();
+        let history = [Message::user("one", "开窗并调温"), progress, answer];
+        let (prior, current) = voice_context(&history, "one");
+        assert_eq!(prior.len(), 2);
+        assert!(current.is_empty());
+        assert!(voice_messages(&history[1..2], &history).is_empty());
+    }
+}

@@ -570,6 +570,23 @@ mod tests {
     use super::*;
 
     #[test]
+    fn compact_history_and_follow_up_use_paired_parentheses_and_quoted_values() {
+        let calls = [
+            ToolCall::new("a", "readState", "{}"),
+            ToolCall::new("b", "lookup", r#"{"target":"frontLeft"}"#),
+            ToolCall::new("c", "lookup", r#"{"value":"a, b"}"#),
+        ];
+        assert_eq!(
+            format_compact_tool_calls(&calls),
+            concat!(
+                "<tool_call>readState()</tool_call>\n",
+                "<tool_call>lookup(target=frontLeft)</tool_call>\n",
+                "<tool_call>lookup(value=\"a, b\")</tool_call>"
+            )
+        );
+    }
+
+    #[test]
     fn parses_single_compact_call() {
         let parsed = parse_fc_output("<tool_call>setVolume(value=3)</tool_call>");
         assert!(parsed.errors.is_empty());

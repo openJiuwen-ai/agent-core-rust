@@ -236,3 +236,52 @@ impl CapacityPool {
         }
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::super::scheduler::Clock;
+    use super::*;
+
+    #[tokio::test]
+    async fn preflight_and_session_share_one_fifo_including_cancelled_waiters() {
+        let pool = CapacityPool::new(1);
+        let (mailbox, mut events) = SessionMailbox::new(Clock::new());
+        let permit = Permit {
+            generation: 1,
+            resource: Resource::Model,
+            number: 1,
+        };
+        let first = pool
+            .reserve_model(Permit {
+                number: 2,
+                ..permit
+            })
+            .await;
+        let mut cancelled = Box::pin(pool.reserve_model(Permit {
+            number: 3,
+            ..permit
+        }));
+        assert!(futures::poll!(&mut cancelled).is_pending());
+        pool.request(permit, mailbox);
+        assert!(matches!(
+            events.try_recv().unwrap().event,
+            LoopEvent::Queued(_, 1)
+        ));
+        drop(cancelled);
+        assert!(events.try_recv().is_err());
+        drop(first);
+        assert!(
+            matches!(events.try_recv().unwrap().event, LoopEvent::Capacity(id) if id == permit)
+        );
+        assert!(pool.take(permit, 0));
+        let mut next = Box::pin(pool.reserve_model(Permit {
+            number: 4,
+            ..permit
+        }));
+        assert!(futures::poll!(&mut next).is_pending());
+        pool.stopped(permit);
+        drop(next.await);
+        assert!(pool.lock().active.is_empty());
+        assert!(pool.lock().waiting.is_empty());
+    }
+}

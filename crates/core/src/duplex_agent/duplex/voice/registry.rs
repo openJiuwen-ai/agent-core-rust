@@ -899,6 +899,53 @@ mod voice_round_tests {
     }
 
     #[tokio::test]
+    async fn disabled_tools_go_straight_to_a_summary_and_cannot_repeat_a_call() {
+        let fc = Arc::new(ScriptedFc::new(
+            vec![],
+            vec![FcOutcome::ToolCalls {
+                calls: vec![ToolCall::new("discard", "setFanSpeed", "{}")],
+            }],
+        ));
+        let voice = context(Arc::clone(&fc), 3);
+        let batch = [tool_result(
+            "fan",
+            "setFanSpeed",
+            r#"{"ok":false,"action":"setFanSpeed"}"#,
+        )];
+        let result = propose_voice_round(&voice, &batch, &[], &[], false)
+            .await
+            .unwrap();
+        assert_eq!(result.content_str(), "暂时无法确认操作结果。");
+        let requests = fc.text_requests.lock().unwrap();
+        assert_eq!(requests.len(), 1);
+        assert!(requests[0].final_answer);
+    }
+
+    #[tokio::test]
+    async fn invalid_tool_reply_retries_the_same_batch_without_tools_once() {
+        let fc = Arc::new(ScriptedFc::new(
+            vec![],
+            vec![
+                FcOutcome::Error {
+                    reason: "malformed tool call".into(),
+                },
+                FcOutcome::Answer {
+                    text: "已打开车窗".into(),
+                },
+            ],
+        ));
+        let voice = context(Arc::clone(&fc), 3);
+        let output = invoke_voice_round(&voice, &messages_with_window_result())
+            .await
+            .unwrap();
+        assert_eq!(output.content_str(), "已打开车窗");
+        let requests = fc.text_requests.lock().unwrap();
+        assert_eq!(requests.len(), 2);
+        assert!(!requests[0].final_answer && requests[1].final_answer);
+        assert_eq!(requests[0].rounds, requests[1].rounds);
+    }
+
+    #[tokio::test]
     async fn audio_then_text_rounds_and_final_answer_at_limit() {
         let window = ToolCall::new("c1", "setWindowPosition", "{\"value\":100}");
         let fan = ToolCall::new("c2", "setFanSpeed", "{\"value\":3}");
@@ -1173,6 +1220,136 @@ mod voice_round_tests {
         assert_eq!(requests[0].history[0].content, "上一轮");
         assert_eq!(requests[0].history[1].content, "上一轮回答");
         assert_eq!(requests[0].history[2].content, "打开车窗");
+    }
+
+    #[tokio::test]
+    async fn merged_text_request_has_one_complete_result_message_in_engine_order() {
+        let fc = Arc::new(ScriptedFc::new(
+            vec![],
+            vec![FcOutcome::Answer {
+                text: "已完成".into(),
+            }],
+        ));
+        let voice = context(Arc::clone(&fc), 3);
+        let mut rows = messages();
+        rows.push(assistant_tool_calls(vec![ToolCall::new(
+            "fan",
+            "setFanSpeed",
+            "{}",
+        )]));
+        rows.push(tool_result("temperature", "setAcTemperature", "26"));
+        rows.push(tool_result("fan", "setFanSpeed", "3"));
+        invoke_voice_round(&voice, &rows).await.unwrap();
+        let requests = fc.text_requests.lock().unwrap();
+        assert_eq!(requests.len(), 1);
+        let rounds = &requests[0].rounds;
+        assert_eq!(
+            rounds.iter().filter(|r| !r.tool_results.is_empty()).count(),
+            1
+        );
+        let batch = rounds.last().unwrap();
+        assert!(batch.tool_calls.is_empty());
+        assert_eq!(
+            batch
+                .tool_results
+                .iter()
+                .map(|r| r.call_id.as_str())
+                .collect::<Vec<_>>(),
+            ["temperature", "fan"]
+        );
+    }
+
+    struct CallIds;
+
+    impl VoiceToolResultSummarizer for CallIds {
+        fn summarize(&self, results: &[VoiceToolResult]) -> Option<String> {
+            Some(
+                results
+                    .iter()
+                    .map(|r| r.call_id.as_str())
+                    .collect::<Vec<_>>()
+                    .join(","),
+            )
+        }
+    }
+
+    #[tokio::test]
+    async fn late_tool_does_not_repeat_an_already_spoken_result() {
+        let calls = vec![
+            ToolCall::new("c1", "setWindowPosition", "{}"),
+            ToolCall::new("c2", "setFanSpeed", "{}"),
+        ];
+        let fc = Arc::new(ScriptedFc::answering_after_tools(vec![
+            FcOutcome::ToolCalls {
+                calls: calls.clone(),
+            },
+        ]));
+        let voice = context(Arc::clone(&fc), 3).with_summarizer(Arc::new(CallIds));
+        let mut rows = messages();
+        invoke_voice_round(&voice, &rows).await.unwrap();
+        rows.push(assistant_tool_calls(calls));
+        rows.push(tool_result("c1", "setWindowPosition", "ok"));
+        let first = invoke_voice_round(&voice, &rows).await.unwrap();
+        assert_eq!(first.content_str(), "c1");
+
+        // 第一批已经播报，第二批只有风速回执。不能从同一句用户输入起重算。
+        rows.push(assistant_answer("已打开车窗"));
+        rows.push(tool_result("c2", "setFanSpeed", "ok"));
+        let late = invoke_voice_round(&voice, &rows).await.unwrap();
+        assert_eq!(late.content_str(), "c2");
+        assert!(fc.text_requests.lock().unwrap().is_empty());
+    }
+
+    #[test]
+    fn template_keeps_session_order_without_rebuilding_history() {
+        let fc = Arc::new(ScriptedFc::answering_after_tools(Vec::new()));
+        let voice = context(Arc::clone(&fc), 3).with_summarizer(Arc::new(CallIds));
+        let batch = [
+            tool_result("b", "setFanSpeed", "ok"),
+            tool_result("a", "setWindowPosition", "ok"),
+            tool_result("c", "setFanSpeed", "ok"),
+        ];
+        assert_eq!(tool_answer(&voice, &batch).as_deref(), Some("b,a,c"));
+        assert!(fc.audio_requests.lock().unwrap().is_empty());
+        assert!(fc.text_requests.lock().unwrap().is_empty());
+    }
+
+    #[test]
+    fn template_with_unrecognized_output_does_not_call_the_model() {
+        let fc = Arc::new(ScriptedFc::answering_after_tools(Vec::new()));
+        let voice = context(Arc::clone(&fc), 3);
+        let batch = [tool_result("a", "setFanSpeed", "unknown")];
+        assert_eq!(
+            tool_answer(&voice, &batch).as_deref(),
+            Some("暂时无法确认操作结果。")
+        );
+        assert!(fc.text_requests.lock().unwrap().is_empty());
+    }
+
+    #[test]
+    fn failed_actions_and_progress_never_turn_into_successful_speech() {
+        let fc = Arc::new(ScriptedFc::answering_after_tools(Vec::new()));
+        let voice = context(Arc::clone(&fc), 3);
+        let failed = tool_result(
+            "a",
+            "setFanSpeed",
+            r#"{"action":"setFanSpeed","ok":false,"value":6}"#,
+        );
+        let nested = tool_result(
+            "b",
+            "setFanSpeed",
+            r#"{"error":"timeout","result":{"action":"setFanSpeed"}}"#,
+        );
+        assert_eq!(
+            tool_answer(&voice, &[failed, nested]).as_deref(),
+            Some("暂时无法确认操作结果。")
+        );
+        assert_eq!(tool_answer(&voice, &[]).as_deref(), Some(""));
+        assert_eq!(
+            fallback_answer(None).content_str(),
+            "暂时无法确认操作结果。"
+        );
+        assert!(fc.text_requests.lock().unwrap().is_empty());
     }
 
     struct FixedSummarizer;
