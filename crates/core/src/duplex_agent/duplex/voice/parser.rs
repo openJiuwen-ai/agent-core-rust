@@ -24,6 +24,8 @@ static BARE_CALL: LazyLock<Regex> =
     LazyLock::new(|| Regex::new(r"(?s)^\s*([A-Za-z_][A-Za-z0-9_.]*)\s*\)?\s*$").unwrap());
 static ASSIGN_CALL: LazyLock<Regex> =
     LazyLock::new(|| Regex::new(r"(?s)^\s*([A-Za-z_][A-Za-z0-9_.]*)\s*=\s*(.+?)\)?\s*$").unwrap());
+static SIMPLE_VALUE: LazyLock<Regex> =
+    LazyLock::new(|| Regex::new(r"^[A-Za-z_][A-Za-z0-9_.]*$").unwrap());
 
 /// 紧凑工具调用的可注入归一配置。
 ///
@@ -528,6 +530,39 @@ fn normalize_name(name: &str) -> String {
 
 fn normalize_argument(name: &str) -> String {
     name.trim().to_ascii_lowercase()
+}
+
+/// 音频历史与文本续推使用同一种紧凑格式。参数为空时也保留成对的括号。
+pub(super) fn format_compact_tool_calls(calls: &[ToolCall]) -> String {
+    calls
+        .iter()
+        .map(|call| {
+            let args = match serde_json::from_str::<Map<String, Value>>(&call.arguments) {
+                Ok(fields) => fields
+                    .iter()
+                    .map(|(key, value)| {
+                        let text = match value {
+                            Value::String(s)
+                                if SIMPLE_VALUE.is_match(s)
+                                    && !matches!(
+                                        s.to_ascii_lowercase().as_str(),
+                                        "true" | "false" | "null"
+                                    ) =>
+                            {
+                                s.clone()
+                            }
+                            value => value.to_string(),
+                        };
+                        format!("{key}={text}")
+                    })
+                    .collect::<Vec<_>>()
+                    .join(", "),
+                Err(_) => call.arguments.trim().to_owned(),
+            };
+            format!("<tool_call>{}({args})</tool_call>", call.name)
+        })
+        .collect::<Vec<_>>()
+        .join("\n")
 }
 
 #[cfg(test)]

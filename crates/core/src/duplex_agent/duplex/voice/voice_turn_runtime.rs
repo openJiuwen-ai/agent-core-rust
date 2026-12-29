@@ -479,8 +479,16 @@ impl DuplexTurnEventSink for VoiceTurnEventSink {
             .unwrap_or("")
             .to_string();
         match kind {
-            "TURN_MERGED" if inner.current(&turn_id) => {
-                inner.handle_turn_merged(&turn_id, &event).await;
+            "TURN_MERGED" => {
+                let supplement = event["payload"]["background"] == true;
+                let allowed = {
+                    let state = inner.state.lock().expect("voice runtime state poisoned");
+                    state.lifecycle != Lifecycle::Stopped
+                        && (supplement || state.current_turn_id.as_deref() == Some(&turn_id))
+                };
+                if allowed {
+                    inner.handle_turn_merged(&turn_id, &event).await;
+                }
             }
             "TURN_COMPLETED" | "TURN_CANCELLED" | "TURN_SUPERSEDED" => {
                 inner.finish_turn(&turn_id);
@@ -553,9 +561,12 @@ impl Inner {
                     ));
                     return;
                 }
-                let _ = self.tts.stop();
-                self.interrupt_sink
-                    .on_interrupt(&self.session_id, "fc_accept");
+                // 补播属于已提交的工具轮，不是新语音指令，不能主动打断前台播报。
+                if payload["background"] != true {
+                    let _ = self.tts.stop();
+                    self.interrupt_sink
+                        .on_interrupt(&self.session_id, "fc_accept");
+                }
                 if let Err(error) = self.tts.speak(text) {
                     self.notify_error(error.message().to_string());
                 }
