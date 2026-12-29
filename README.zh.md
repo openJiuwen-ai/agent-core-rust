@@ -4,7 +4,7 @@
 
 ## 简介
 
-`openjiuwen-rust` 是 openJiuwen Core 的 Rust 实现，为大语言模型应用和 Agent 提供高性能、可嵌入的运行时。项目以 Rust 核心能力为基础，同时提供 Java（JNI）和 HarmonyOS（NAPI）绑定，方便在不同语言和部署环境中复用同一套 Agent、工作流和工具能力。
+`openjiuwen-rust` 是 openJiuwen Core 的 Rust 实现，为大语言模型应用和 Agent 提供高性能、可嵌入的运行时。项目以 Rust 核心能力为基础，同时提供 Java（JNI）、HarmonyOS（NAPI）和 Python（PyO3）绑定，方便在不同语言和部署环境中复用同一套 Agent、工作流和工具能力。
 
 核心能力包括：
 
@@ -14,7 +14,7 @@
 - A2A（Agent2Agent）客户端、服务端和流式事件处理；
 - 会话、上下文、检查点和流式输出；
 - 异步执行、并行图执行和分布式 Runner 相关能力；
-- 面向 Java 和 HarmonyOS 应用的原生扩展接口。
+- 面向 Java、HarmonyOS 和 Python 应用的原生扩展接口。
 
 ## 为什么选择 Rust 核心
 
@@ -37,6 +37,7 @@
 │       ├── jni/               # Java/JNI（Cargo 包名 openjiuwen-jni）
 │       ├── jni-memory/        # 长期记忆专用 Java/JNI 包
 │       ├── napi/              # HarmonyOS NAPI（Cargo 包名 openjiuwen-napi）
+│       └── py/                # Python/PyO3（Cargo 包名 openjiuwen-py）
 ├── plugins/                   # 外部动态插件 crate
 ├── tests/core_test/           # 核心契约与组件测试
 ├── docs/                      # 设计、数据结构和集成文档
@@ -55,7 +56,7 @@
 
 ```bash
 git clone <repository-url>
-cd jiuwen-rust
+cd agent-core-rust
 cargo check --workspace
 cargo build --workspace
 ```
@@ -192,7 +193,7 @@ ReActAgent 输出结果 >>> 冰箱辞职了，因为它心太冷。
 <dependency>
     <groupId>com.openjiuwen</groupId>
     <artifactId>agent-core-rust</artifactId>
-    <version>0.1.12</version>
+    <version>0.1.16</version>
 </dependency>
 ```
 
@@ -289,7 +290,7 @@ ReActAgent 输出结果 >>> 冰箱辞职了，因为它心太冷。
 
 ### 模型与工具
 
-`models` 提供模型客户端和请求配置，支持 OpenAI 兼容接口及多个 provider。`tools` 提供函数工具、MCP、REST/OpenAPI 等工具适配能力。
+`models` 提供模型客户端和请求配置，支持 OpenAI 兼容接口及多个 provider。`tools` 提供函数工具和 MCP 客户端，`workflow` 提供 HTTP 请求组件。
 
 ### 会话、上下文与持久化
 
@@ -297,12 +298,13 @@ ReActAgent 输出结果 >>> 冰箱辞职了，因为它心太冷。
 
 ### A2A 与分布式运行
 
-`extension::a2a` 提供 A2A 客户端、服务端、事件转换和流式映射；`runner` 提供 Runner、远程客户端、消息队列和分布式执行相关接口。
+`a2a` 提供 A2A 客户端、服务端、事件转换和流式映射；`runner` 提供 Runner、远程客户端、消息队列和分布式执行相关接口。
 
-### Java 与 HarmonyOS 绑定
+### Java、HarmonyOS 与 Python 绑定
 
 - `openjiuwen-jni`：通过 JNI 暴露 Rust 核心，并打包 `com.openjiuwen` Java API 和原生库。
 - `openjiuwen-napi`：将 Rust 核心暴露为 HarmonyOS/ArkTS 原生模块。
+- `openjiuwen-py`：通过 PyO3 将 Rust 核心暴露为 `openjiuwen_py` Python 包。
 
 ## 测试与检查
 
