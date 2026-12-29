@@ -786,7 +786,7 @@ pub struct Session {
 }
 impl Session {
     /// 等待已登记的会话完成加载，不会在宿主释放后重新创建同名会话。
-    pub(crate) async fn ready(&self) -> PortResult<()> {
+    async fn ready(&self) -> PortResult<()> {
         let mut ready = self.slot.opened.subscribe();
         let result = ready
             .wait_for(Option::is_some)

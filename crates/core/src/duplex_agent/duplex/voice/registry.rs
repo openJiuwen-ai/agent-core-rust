@@ -1,5 +1,6 @@
 //! 首轮音频和转写绑定在当前调用上，控制器启动任务前将它们交给对应轮次。
 
+use super::parser::format_compact_tool_calls;
 use std::collections::HashMap;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::Arc;
@@ -25,10 +26,9 @@ pub struct VoiceTurnContext {
     pub audio: AudioSegment,
     pub fc: Arc<dyn AudioFcPort>,
     pub max_tool_rounds: usize,
-    model_calls: AtomicUsize,
+    text_rounds: AtomicUsize,
     /// FC 首次 accept（工具调用）只通知宿主一次，用于打断旧 TTS。
     accepted: AtomicBool,
-    answer_handed_off: AtomicBool,
     listener: Option<Arc<dyn VoiceTurnListener>>,
     summarizer: Option<Arc<dyn VoiceToolResultSummarizer>>,
 }
@@ -53,9 +53,8 @@ impl VoiceTurnContext {
             audio,
             fc,
             max_tool_rounds: max_tool_rounds.max(1),
-            model_calls: AtomicUsize::new(0),
+            text_rounds: AtomicUsize::new(0),
             accepted: AtomicBool::new(false),
-            answer_handed_off: AtomicBool::new(false),
             listener: None,
             summarizer: None,
         }
@@ -71,15 +70,6 @@ impl VoiceTurnContext {
     pub fn with_listener(mut self, listener: Arc<dyn VoiceTurnListener>) -> Self {
         self.listener = Some(listener);
         self
-    }
-
-    /// 已提交的工具继续运行，汇总和播报归已被接受的新轮次。
-    pub(crate) fn hand_off_answer(&self) {
-        self.answer_handed_off.store(true, Ordering::Release);
-    }
-
-    pub(crate) fn answer_handed_off(&self) -> bool {
-        self.answer_handed_off.load(Ordering::Acquire)
     }
 
     pub(crate) fn notify_result(&self, call_id: &str, name: &str, output: String) {
@@ -103,12 +93,6 @@ impl VoiceTurnContext {
         if let Some(listener) = &self.listener {
             listener.on_tool_call(&self.turn_id, calls);
         }
-    }
-
-    /// 返回本次模型调用序号：0 = 首段音频 FC；1..=max = 文本工具轮；
-    /// `> max` = 不挂 tools 的收尾轮。
-    pub fn next_model_call(&self) -> usize {
-        self.model_calls.fetch_add(1, Ordering::SeqCst)
     }
 }
 
@@ -135,20 +119,16 @@ pub(crate) fn current_turn(
         .filter(|v| v.session_id == session && v.turn_id == turn && v.utterance_id == utterance)
 }
 
-/// 把 ReactLoop 的 messages 拆成跨 turn user 历史 + 当前 turn 工具轮。
-///
-/// - 只保留 user 消息作为历史，避免旧 assistant 播报被当成事实重播；
-/// - 每个带 `tool_calls` 的 assistant 消息开启一轮，后续 tool 消息归入该轮；
-/// - 当前轮 transcript 也包含在历史中（文本 FC 需要它）。
-pub fn request_parts(messages: &[BaseMessage]) -> (Vec<VoiceHistoryMessage>, Vec<TextFcRound>) {
+/// 文本 FC 续推需要把本轮已有的工具回执还原到调用处。这一步不参与选择播报批次。
+fn request_parts(messages: &[BaseMessage]) -> (Vec<VoiceHistoryMessage>, Vec<TextFcRound>) {
     let mut history = Vec::new();
-    let mut rounds = Vec::new();
-    let mut current: Option<TextFcRound> = None;
-
+    let mut rounds: Vec<TextFcRound> = Vec::new();
+    let mut by_call = HashMap::new();
+    let mut current = None;
     for message in messages {
         match message.role.as_str() {
             "user" => {
-                flush_round(&mut current, &mut rounds);
+                current = None;
                 history.push(VoiceHistoryMessage {
                     role: "user".to_string(),
                     content: message.content_str(),
@@ -157,192 +137,95 @@ pub fn request_parts(messages: &[BaseMessage]) -> (Vec<VoiceHistoryMessage>, Vec
                 });
             }
             "assistant" => {
-                let calls = message.tool_calls.clone().unwrap_or_default();
-                if !calls.is_empty() {
-                    flush_round(&mut current, &mut rounds);
-                    current = Some(TextFcRound {
-                        tool_calls: calls,
+                if let Some(calls) = message
+                    .tool_calls
+                    .as_ref()
+                    .filter(|calls| !calls.is_empty())
+                {
+                    current = Some(rounds.len());
+                    for id in calls.iter().filter_map(|call| call.id.as_deref()) {
+                        by_call.insert(id, rounds.len());
+                    }
+                    rounds.push(TextFcRound {
+                        tool_calls: calls.clone(),
                         tool_results: Vec::new(),
                     });
                 }
             }
             "tool" => {
-                let call_id = message.tool_call_id.clone().unwrap_or_default();
-                let result = VoiceToolResult {
-                    call_id: call_id.clone(),
-                    name: message.name.clone().unwrap_or_default(),
-                    output: message.content_str(),
+                let index = match message.tool_call_id.as_deref() {
+                    None | Some("") => current,
+                    Some(id) => by_call.get(id).copied(),
                 };
-                let belongs_to_current = current.as_ref().is_some_and(|round| {
-                    call_id.is_empty()
-                        || round
-                            .tool_calls
-                            .iter()
-                            .any(|call| call.id.as_deref() == Some(call_id.as_str()))
-                });
-                if belongs_to_current {
-                    if let Some(round) = current.as_mut() {
-                        attach_result(round, result);
-                    }
+                if let Some(index) = index {
+                    let round = &mut rounds[index];
+                    round
+                        .tool_results
+                        .push(as_result(message, &round.tool_calls));
                 } else {
-                    // 先按消息顺序收口当前轮，避免孤立结果排到当前轮前面。
-                    flush_round(&mut current, &mut rounds);
-                    if let Some(round) = rounds.iter_mut().rev().find(|round| {
-                        !call_id.is_empty()
-                            && round
-                                .tool_calls
-                                .iter()
-                                .any(|call| call.id.as_deref() == Some(call_id.as_str()))
-                    }) {
-                        // 合并窗口会把被取代 turn 的真实结果追加到消息队尾；
-                        // 按 call id 归回它原来的工具轮，保证摘要能看到全部结果。
-                        attach_result(round, result);
-                    } else {
-                        // 找不到原始调用（孤立 tool 消息）：单独成轮，供摘要使用。
-                        let mut round = TextFcRound {
-                            tool_calls: Vec::new(),
-                            tool_results: Vec::new(),
-                        };
-                        attach_result(&mut round, result);
-                        rounds.push(round);
-                    }
+                    // 合并进来的回执可能来自其他输入，不能给它虚构一条本轮调用。
+                    rounds.push(TextFcRound {
+                        tool_calls: Vec::new(),
+                        tool_results: vec![as_result(message, &[])],
+                    });
                 }
             }
             _ => {}
         }
     }
-    flush_round(&mut current, &mut rounds);
     (history, rounds)
 }
 
-/// 只构造当前 turn 的 parts：从最后一条与 transcript 匹配的 user 消息开始。
-///
-/// 历史 turn 的 user 请求会把旧指令重新暴露给文本 FC，模型可能重复执行/重复
-/// 播报；当前 turn 的文本轮只需要本轮请求 + 本轮/合并进来的工具结果。
-fn current_turn_start(messages: &[BaseMessage], transcript: &str) -> usize {
-    messages
-        .iter()
-        .rposition(|message| {
-            message.role == "user"
-                && (transcript.trim().is_empty()
-                    || message.content_str().trim() == transcript.trim())
-        })
-        .or_else(|| messages.iter().rposition(|message| message.role == "user"))
-        .unwrap_or(0)
-}
-
-/// 当前 turn 之前的完整对话历史：user 用 ASR 文本，assistant 带答案/compact
-/// tool call 文本，tool 用工具返回文本；当前 turn 的 audio 只出现在首轮请求。
-pub fn history_before_current_turn(
-    messages: &[BaseMessage],
-    transcript: &str,
-) -> Vec<VoiceHistoryMessage> {
-    let start = current_turn_start(messages, transcript);
-    let mut history = Vec::new();
-    let mut tool_names: HashMap<String, String> = HashMap::new();
-    let mut index = 0;
-    while index < start {
-        let message = &messages[index];
-        match message.role.as_str() {
+/// 音频请求只附带已提交的历史，当前输入由 SessionEngine 单独提供。
+fn voice_history(messages: &[BaseMessage]) -> Vec<VoiceHistoryMessage> {
+    let mut history = Vec::with_capacity(messages.len());
+    let mut names = HashMap::new();
+    for (i, message) in messages.iter().enumerate() {
+        let mut row = VoiceHistoryMessage {
+            role: message.role.clone(),
+            content: message.content_str(),
+            tool_call_id: None,
+            tool_name: None,
+        };
+        match row.role.as_str() {
             "user" => {
-                let next_is_reject = messages.get(index + 1).is_some_and(|next| {
+                // 旧快照中的拒识标记和对应的噪声都不进入模型历史。
+                if messages.get(i + 1).is_some_and(|next| {
                     next.role == "assistant" && next.content_str().trim() == VOICE_REJECT_SENTINEL
-                });
-                if next_is_reject {
-                    // 噪声 reject turn 不进入 FC 历史；连同它的 user 一起去掉，
-                    // 保持历史是完整的 U-A-T 序列。
-                    index += 2;
+                }) {
                     continue;
                 }
-                history.push(VoiceHistoryMessage {
-                    role: "user".to_string(),
-                    content: message.content_str(),
-                    tool_call_id: None,
-                    tool_name: None,
-                });
             }
             "assistant" => {
-                let calls = message.tool_calls.clone().unwrap_or_default();
-                if !calls.is_empty() {
-                    for call in &calls {
+                if let Some(calls) = message.tool_calls.as_deref().filter(|c| !c.is_empty()) {
+                    for call in calls {
                         if let Some(id) = &call.id {
-                            tool_names.insert(id.clone(), call.name.clone());
+                            names.insert(id, &call.name);
                         }
                     }
-                    history.push(VoiceHistoryMessage {
-                        role: "assistant".to_string(),
-                        content: format_compact_tool_calls(&calls),
-                        tool_call_id: None,
-                        tool_name: None,
-                    });
-                } else if message.content_str().trim() == VOICE_REJECT_SENTINEL {
-                    // reject 不是一次真正的 assistant 回答，不进 FC 历史。
-                } else if !message.content_str().trim().is_empty() {
-                    history.push(VoiceHistoryMessage {
-                        role: "assistant".to_string(),
-                        content: message.content_str(),
-                        tool_call_id: None,
-                        tool_name: None,
-                    });
+                    row.content = format_compact_tool_calls(calls);
+                } else if matches!(row.content.trim(), "" | VOICE_REJECT_SENTINEL) {
+                    continue;
                 }
             }
             "tool" => {
-                let call_id = message.tool_call_id.clone();
-                let tool_name = message
+                row.tool_call_id.clone_from(&message.tool_call_id);
+                row.tool_name = message
                     .name
                     .clone()
-                    .filter(|name| !name.trim().is_empty())
-                    .or_else(|| call_id.as_ref().and_then(|id| tool_names.get(id).cloned()))
-                    .or_else(|| tool_name_from_output(&message.content_str()));
-                history.push(VoiceHistoryMessage {
-                    role: "tool".to_string(),
-                    content: message.content_str(),
-                    tool_call_id: call_id,
-                    tool_name,
-                });
+                    .filter(|s| !s.trim().is_empty())
+                    .or_else(|| {
+                        row.tool_call_id
+                            .as_ref()
+                            .and_then(|id| names.get(id).copied().cloned())
+                    })
+                    .or_else(|| tool_name_from_output(&row.content));
             }
-            _ => {}
+            _ => continue,
         }
-        index += 1;
+        history.push(row);
     }
     history
-}
-
-fn format_compact_tool_calls(calls: &[ToolCall]) -> String {
-    calls
-        .iter()
-        .map(|call| {
-            let args = compact_arguments(&call.arguments);
-            format!("<tool_call>{}({args})</tool_call>", call.name)
-        })
-        .collect::<Vec<_>>()
-        .join("\n")
-}
-
-fn compact_arguments(raw: &str) -> String {
-    let Ok(serde_json::Value::Object(map)) = serde_json::from_str::<serde_json::Value>(raw) else {
-        return raw.trim().to_string();
-    };
-    map.iter()
-        .map(|(key, value)| format!("{key}={}", compact_value(value)))
-        .collect::<Vec<_>>()
-        .join(", ")
-}
-
-fn compact_value(value: &serde_json::Value) -> String {
-    match value {
-        serde_json::Value::String(text) => text.clone(),
-        other => other.to_string(),
-    }
-}
-
-/// 提取当前转写对应的用户消息和工具轮次，排除之前轮次的工具调用。
-pub fn request_parts_for_turn(
-    messages: &[BaseMessage],
-    transcript: &str,
-) -> (Vec<VoiceHistoryMessage>, Vec<TextFcRound>) {
-    let start = current_turn_start(messages, transcript);
-    request_parts(&messages[start..])
 }
 
 fn tool_name_from_output(output: &str) -> Option<String> {
@@ -353,25 +236,26 @@ fn tool_name_from_output(output: &str) -> Option<String> {
         .map(str::to_string)
 }
 
-fn attach_result(round: &mut TextFcRound, mut result: VoiceToolResult) {
-    if result.name.trim().is_empty() {
-        if let Some(call) = round
-            .tool_calls
-            .iter()
-            .find(|call| call.id.as_deref() == Some(result.call_id.as_str()))
-        {
-            result.name = call.name.clone();
-        }
-    }
-    if result.name.trim().is_empty() {
-        result.name = tool_name_from_output(&result.output).unwrap_or_default();
-    }
-    round.tool_results.push(result);
-}
-
-fn flush_round(current: &mut Option<TextFcRound>, rounds: &mut Vec<TextFcRound>) {
-    if let Some(round) = current.take() {
-        rounds.push(round);
+fn as_result(message: &BaseMessage, calls: &[ToolCall]) -> VoiceToolResult {
+    let call_id = message.tool_call_id.clone().unwrap_or_default();
+    let output = message.content_str();
+    let name = message
+        .name
+        .as_ref()
+        .filter(|s| !s.trim().is_empty())
+        .cloned()
+        .or_else(|| {
+            calls
+                .iter()
+                .find(|c| c.id.as_deref() == Some(&call_id))
+                .map(|c| c.name.clone())
+        })
+        .or_else(|| tool_name_from_output(&output))
+        .unwrap_or_default();
+    VoiceToolResult {
+        call_id,
+        name,
+        output,
     }
 }
 
@@ -379,98 +263,111 @@ struct VoiceFcNullSink;
 
 impl FcStreamSink for VoiceFcNullSink {}
 
-#[cfg(test)]
-pub(crate) async fn invoke_voice_round(
-    voice: &VoiceTurnContext,
-    messages: &[BaseMessage],
-) -> Result<AssistantMessage, BaseError> {
-    let answer = propose_voice_round(voice, messages).await?;
-    if let Some(calls) = answer.tool_calls.as_ref().filter(|calls| !calls.is_empty()) {
-        voice.notify_accept(calls);
+/// PRE 匹配只读取本批的真实结果。纯进度批次静默提交，避免误报成功。
+pub(crate) fn tool_answer(voice: &VoiceTurnContext, batch: &[BaseMessage]) -> Option<String> {
+    if batch.is_empty() {
+        return Some(String::new());
     }
-    Ok(answer)
+    if !voice.fc.answer_after_tools() {
+        return None;
+    }
+    let results: Vec<_> = batch.iter().map(|row| as_result(row, &[])).collect();
+    let text = voice
+        .summarizer
+        .as_ref()
+        .and_then(|host| host.summarize(&results))
+        .filter(|text| !text.trim().is_empty())
+        .or_else(|| summarize_tool_results(&results))
+        .unwrap_or_else(|| "暂时无法确认操作结果。".into());
+    Some(text)
 }
 
-/// 与匹配器并发时先生成候选，待会话循环提交执行计划后再通知宿主。
+/// 音频只判定一次。拒识时没有会话写入，也没有工具派发。
+pub(crate) async fn review_audio(
+    voice: &VoiceTurnContext,
+    prior: &[BaseMessage],
+) -> Result<AssistantMessage, BaseError> {
+    let request = AudioFcRequest {
+        session_id: voice.session_id.clone(),
+        utterance_id: voice.utterance_id.clone(),
+        transcript: voice.transcript.clone(),
+        audio: voice.audio.clone(),
+        format: AudioFormat::Wav,
+        history: voice_history(prior),
+        merged_tool_results: Vec::new(),
+        prompt_version: "v1".to_string(),
+    };
+    outcome_to_message(voice.fc.infer_audio(request, &VoiceFcNullSink).await?)
+}
+
+/// 仅在工具批次没有模板答案时调用文本模型。
 pub(crate) async fn propose_voice_round(
     voice: &VoiceTurnContext,
-    messages: &[BaseMessage],
+    batch: &[BaseMessage],
+    prior: &[BaseMessage],
+    current: &[BaseMessage],
+    tools_allowed: bool,
 ) -> Result<AssistantMessage, BaseError> {
-    let call = voice.next_model_call();
-    if call == 0 {
-        let request = AudioFcRequest {
-            session_id: voice.session_id.clone(),
-            utterance_id: voice.utterance_id.clone(),
-            transcript: voice.transcript.clone(),
-            audio: voice.audio.clone(),
-            format: AudioFormat::Wav,
-            history: history_before_current_turn(messages, &voice.transcript),
-            merged_tool_results: Vec::new(),
-            prompt_version: "v1".to_string(),
-        };
-        let outcome = voice.fc.infer_audio(request, &VoiceFcNullSink).await?;
-        return outcome_to_message(outcome);
-    }
-    invoke_text_round(voice, messages, call > voice.max_tool_rounds).await
-}
-
-async fn invoke_text_round(
-    voice: &VoiceTurnContext,
-    messages: &[BaseMessage],
-    final_answer: bool,
-) -> Result<AssistantMessage, BaseError> {
-    // 当前请求只回灌本轮工具回执，避免历史结果重复播报。
-    let (current_history, rounds) = request_parts_for_turn(messages, &voice.transcript);
-    let mut history = history_before_current_turn(messages, &voice.transcript);
-    history.extend(current_history);
-    let final_fallback = summarize_tool_results(&rounds);
     if voice.fc.answer_after_tools() {
-        let results = rounds
-            .iter()
-            .flat_map(|round| round.tool_results.iter().cloned())
-            .collect::<Vec<_>>();
-        if !results.is_empty() {
-            if let Some(summary) = voice
-                .summarizer
-                .as_ref()
-                .and_then(|host| host.summarize(&results))
-                .filter(|text| !text.trim().is_empty())
-            {
-                return Ok(AssistantMessage::new(&summary));
-            }
-        }
-        if let Some(text) = &final_fallback {
-            return Ok(AssistantMessage::new(text));
-        }
+        return Err(build_error(StatusCode::Error, "tool answer matcher failed"));
     }
-    let request = TextFcRequest {
+    let results: Vec<_> = batch.iter().map(|row| as_result(row, &[])).collect();
+
+    // 仅需要继续工具推理时，还原当前输入的调用链。工具轮数不再用于判断是否发送音频。
+    let (current_history, mut rounds) = request_parts(current);
+    let mut history = voice_history(prior);
+    history.extend(current_history);
+    let final_answer = !tools_allowed
+        || voice.text_rounds.fetch_add(1, Ordering::Relaxed) >= voice.max_tool_rounds;
+
+    // 保留会话冻结的批次和顺序。跨输入合并的结果单列为一条“工具返回”，
+    // 不能挂到本轮的调用上，也不能让最后一条提示只包含最后一个动作。
+    if let Some(round) = rounds.last_mut().filter(|round| {
+        round.tool_results.is_empty()
+            && results.iter().all(|result| {
+                round
+                    .tool_calls
+                    .iter()
+                    .any(|call| call.id.as_deref() == Some(result.call_id.as_str()))
+            })
+    }) {
+        round.tool_results = results;
+    } else {
+        rounds.push(TextFcRound {
+            tool_calls: Vec::new(),
+            tool_results: results,
+        });
+    }
+    let mut request = TextFcRequest {
         session_id: voice.session_id.clone(),
         turn_id: voice.turn_id.clone(),
-        history: history.clone(),
-        rounds: rounds.clone(),
+        history,
+        rounds,
         final_answer,
     };
-    let outcome = voice.fc.infer_text(request, &VoiceFcNullSink).await?;
-    let outcome = match outcome {
-        FcOutcome::Error { reason } => {
-            log::warn!("[voice-fc] text round failed: {reason}");
-            if !final_answer {
-                // 正常工具轮解析失败（例如模型回退成畸形 <tool_call>）：
-                // 用 final 的干净摘要请求再试一次，避免整轮只能报错。
-                return Ok(summary_answer(voice, history, rounds, final_fallback).await);
-            }
-            return Ok(fallback_answer(final_fallback));
+    // 普通工具轮返回畸形调用时，仅重试一次无工具的摘要。收尾轮无法再次执行工具。
+    if !request.final_answer {
+        match voice
+            .fc
+            .infer_text(request.clone(), &VoiceFcNullSink)
+            .await?
+        {
+            FcOutcome::Error { reason } => log::warn!("[voice-fc] text round failed: {reason}"),
+            outcome => return outcome_to_message(outcome),
         }
-        FcOutcome::ToolCalls { calls } => {
-            if final_answer {
-                // 收尾轮仍回 tool call：用已执行结果拼一句确定性中文兜底。
-                return Ok(fallback_answer(final_fallback));
-            }
-            FcOutcome::ToolCalls { calls }
+        request.final_answer = true;
+    }
+    let fallback = request
+        .rounds
+        .last()
+        .and_then(|round| summarize_tool_results(&round.tool_results));
+    match voice.fc.infer_text(request, &VoiceFcNullSink).await {
+        Ok(FcOutcome::Answer { text }) if !text.trim().is_empty() => {
+            Ok(AssistantMessage::new(&text))
         }
-        other => other,
-    };
-    outcome_to_message(outcome)
+        Err(error) if final_answer => Err(error),
+        _ => Ok(fallback_answer(fallback)),
+    }
 }
 
 fn outcome_to_message(outcome: FcOutcome) -> Result<AssistantMessage, BaseError> {
@@ -505,39 +402,13 @@ fn outcome_to_message(outcome: FcOutcome) -> Result<AssistantMessage, BaseError>
     }
 }
 
-async fn summary_answer(
-    voice: &VoiceTurnContext,
-    history: Vec<VoiceHistoryMessage>,
-    rounds: Vec<TextFcRound>,
-    fallback: Option<String>,
-) -> AssistantMessage {
-    let request = TextFcRequest {
-        session_id: voice.session_id.clone(),
-        turn_id: voice.turn_id.clone(),
-        history,
-        rounds,
-        final_answer: true,
-    };
-    match voice.fc.infer_text(request, &VoiceFcNullSink).await {
-        Ok(FcOutcome::Answer { text }) if !text.trim().is_empty() => AssistantMessage::new(&text),
-        Ok(other) => {
-            log::warn!("[voice-fc] summary request returned {other:?}");
-            fallback_answer(fallback)
-        }
-        Err(error) => {
-            log::warn!("[voice-fc] summary request failed: {}", error.message());
-            fallback_answer(fallback)
-        }
-    }
-}
-
 fn fallback_answer(fallback: Option<String>) -> AssistantMessage {
-    AssistantMessage::new(fallback.as_deref().unwrap_or("操作已执行，请再说一次。"))
+    AssistantMessage::new(fallback.as_deref().unwrap_or("暂时无法确认操作结果。"))
 }
 
-fn summarize_tool_results(rounds: &[TextFcRound]) -> Option<String> {
+fn summarize_tool_results(results: &[VoiceToolResult]) -> Option<String> {
     let mut actions = Vec::new();
-    for result in rounds.iter().flat_map(|round| round.tool_results.iter()) {
+    for result in results {
         if let Ok(value) = serde_json::from_str::<serde_json::Value>(&result.output) {
             collect_actions(&value, &mut actions);
         }
@@ -554,6 +425,12 @@ fn summarize_tool_results(rounds: &[TextFcRound]) -> Option<String> {
 fn collect_actions(value: &serde_json::Value, out: &mut Vec<String>) {
     match value {
         serde_json::Value::Object(map) => {
+            if map.get("error").is_some_and(|v| !v.is_null())
+                || map.get("ok").and_then(|v| v.as_bool()) == Some(false)
+                || map.get("success").and_then(|v| v.as_bool()) == Some(false)
+            {
+                return;
+            }
             if let Some(action) = map.get("action").and_then(serde_json::Value::as_str) {
                 let target = map
                     .get("target")
@@ -677,7 +554,7 @@ mod tests {
         assert_eq!(rounds[0].tool_calls, vec![call]);
         assert_eq!(rounds[0].tool_results.len(), 1);
         assert_eq!(rounds[0].tool_results[0].name, "setFanSpeed");
-        let past = history_before_current_turn(&messages, "风量调到3档");
+        let past = voice_history(&messages[..3]);
         assert_eq!(past.len(), 3);
         assert_eq!(past[0].content, "上一轮");
         assert_eq!(past[2].tool_call_id.as_deref(), Some("c1"));
@@ -709,7 +586,7 @@ mod tests {
                 "{\"ok\":true,\"action\":\"setFanSpeed\"}",
             ),
         ];
-        let (history, rounds) = request_parts_for_turn(&messages, "打开车窗");
+        let (history, rounds) = request_parts(&messages[3..]);
         assert_eq!(history.len(), 1);
         assert_eq!(history[0].content, "打开车窗");
         assert_eq!(rounds.len(), 2);
@@ -775,7 +652,7 @@ mod tests {
             user("打开车窗"),
         ];
 
-        let history = history_before_current_turn(&messages, "打开车窗");
+        let history = voice_history(&messages[..messages.len() - 1]);
         assert_eq!(history.len(), 2);
         assert_eq!(history[0].content, "上一轮");
         assert_eq!(history[1].content, "上一轮回答");
@@ -808,7 +685,7 @@ mod tests {
             user("下一句"),
         ];
 
-        let history = history_before_current_turn(&messages, "下一句");
+        let history = voice_history(&messages[..messages.len() - 1]);
         assert_eq!(history.len(), 3);
         assert_eq!(history[2].role, "tool");
         assert_eq!(history[2].tool_name.as_deref(), Some("setWindowPosition"));
@@ -840,7 +717,7 @@ mod tests {
             user("空调调到28度"),
         ];
 
-        let history = history_before_current_turn(&messages, "空调调到28度");
+        let history = voice_history(&messages[..messages.len() - 1]);
         assert_eq!(history.len(), 4);
         assert_eq!(history[0].role, "user");
         assert_eq!(history[0].content, "打开车窗");
@@ -881,8 +758,7 @@ mod tests {
             ));
             assert!(current_turn(key, "t2", "u2").is_none());
             assert!(current_turn(key, "t1", "u2").is_none());
-            assert_eq!(context.next_model_call(), 0);
-            assert_eq!(context.next_model_call(), 1);
+            assert_eq!(context.text_rounds.load(Ordering::Relaxed), 0);
         });
         let second = with_turn(other.clone(), async {
             tokio::task::yield_now().await;
@@ -905,6 +781,37 @@ mod voice_round_tests {
     use super::*;
     use crate::duplexagent::voice::VoiceResult;
     use crate::models::tool_call::ToolCall;
+
+    // 测试数据按历史、当前 U/A 和本批连续 T 排列，与 SessionEngine 的传参分界一致。
+    async fn invoke_voice_round(
+        voice: &VoiceTurnContext,
+        messages: &[BaseMessage],
+    ) -> Result<AssistantMessage, BaseError> {
+        let user = messages.iter().rposition(|m| m.role == "user").unwrap();
+        let batch = if messages.last().unwrap().role == "user" {
+            user
+        } else {
+            messages.iter().rposition(|m| m.role != "tool").unwrap() + 1
+        };
+        let answer = if batch == user {
+            review_audio(voice, &messages[..user]).await?
+        } else if let Some(text) = tool_answer(voice, &messages[batch..]) {
+            AssistantMessage::new(&text)
+        } else {
+            propose_voice_round(
+                voice,
+                &messages[batch..],
+                &messages[..user],
+                &messages[user..batch],
+                true,
+            )
+            .await?
+        };
+        if let Some(calls) = answer.tool_calls.as_ref().filter(|calls| !calls.is_empty()) {
+            voice.notify_accept(calls);
+        }
+        Ok(answer)
+    }
 
     struct ScriptedFc {
         audio: Mutex<Vec<FcOutcome>>,
@@ -1015,14 +922,17 @@ mod voice_round_tests {
             .expect("first round");
         assert_eq!(first.tool_calls.as_ref().expect("tool calls").len(), 1);
 
-        let second = invoke_voice_round(&context, &messages())
+        let second = invoke_voice_round(&context, &messages_with_window_result())
             .await
             .expect("second round");
         let calls = second.tool_calls.as_ref().expect("tool calls");
         assert_eq!(calls.len(), 1);
         assert_eq!(calls[0].name, "setFanSpeed");
 
-        let final_answer = invoke_voice_round(&context, &messages())
+        let mut next = messages_with_window_result();
+        next.push(assistant_tool_calls(vec![fan]));
+        next.push(tool_result("c2", "setFanSpeed", "ok"));
+        let final_answer = invoke_voice_round(&context, &next)
             .await
             .expect("final round");
         assert_eq!(final_answer.content_str(), "已打开主驾车窗");
@@ -1031,6 +941,8 @@ mod voice_round_tests {
         assert_eq!(requests.len(), 2);
         assert!(!requests[0].final_answer);
         assert!(requests[1].final_answer);
+        assert_eq!(requests[1].rounds.len(), 2);
+        assert_eq!(requests[1].rounds[1].tool_results[0].call_id, "c2");
     }
 
     struct RecordingListener {
@@ -1066,7 +978,7 @@ mod voice_round_tests {
         let _ = invoke_voice_round(&context, &messages())
             .await
             .expect("audio round");
-        let _ = invoke_voice_round(&context, &messages())
+        let _ = invoke_voice_round(&context, &messages_with_window_result())
             .await
             .expect("text round");
 
@@ -1251,7 +1163,7 @@ mod voice_round_tests {
             tool_result("c1", "setWindowPosition", "{\"ok\":true}"),
         ];
 
-        let _ = invoke_voice_round(&context, &messages)
+        let _ = invoke_voice_round(&context, &messages[..3])
             .await
             .expect("audio");
         let _ = invoke_voice_round(&context, &messages).await.expect("text");
