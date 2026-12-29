@@ -157,9 +157,12 @@ public final class DuplexReActAgent extends BaseAgent implements AutoCloseable {
     }
 
     private static long millis(Object value) {
-        if ((value instanceof Long || value instanceof Integer || value instanceof Short || value instanceof Byte)
-                && ((Number) value).longValue() >= 0) {
-            return ((Number) value).longValue();
+        if (value instanceof Long || value instanceof Integer
+                || value instanceof Short || value instanceof Byte) {
+            long duration = ((Number) value).longValue();
+            if (duration >= 0) {
+                return duration;
+            }
         }
         throw new IllegalArgumentException("Merge durations must be non-negative integer milliseconds");
     }
