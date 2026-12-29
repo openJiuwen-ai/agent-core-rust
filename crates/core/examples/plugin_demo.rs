@@ -2,7 +2,7 @@
 //!
 //! 运行（从仓库根目录）：
 //! ```bash
-//! cargo build --release -p other_ctx
+//! cargo build --release -p other_ctx -p jiuwen_memory
 //! cargo run --release -p openjiuwen-core --example plugin_demo -- .
 //! ```
 
@@ -77,7 +77,10 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
 }
 
 fn patch_workspace_install_paths(root: &Path, cfg: &mut PluginConfig) {
-    const INSTALLS: &[(&str, &str, &str)] = &[("context_engine", "other", "other_ctx")];
+    const INSTALLS: &[(&str, &str, &str)] = &[
+        ("context_engine", "other", "other_ctx"),
+        ("memory", "jiuwen_memory", "jiuwen_memory"),
+    ];
 
     for (category, alias, crate_name) in INSTALLS {
         let Some(install) = cfg
