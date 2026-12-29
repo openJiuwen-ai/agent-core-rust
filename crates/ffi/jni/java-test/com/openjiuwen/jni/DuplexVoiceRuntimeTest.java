@@ -480,30 +480,10 @@ class DuplexVoiceRuntimeTest {
                 assertToolReply(handoff, rejected ? firstCall : second, until(events, "REPLY"), summaries);
                 if (late) {
                     release.countDown();
-                    var result = until(events, "TOOL_RESULT");
-                    var tool = result.get(result.size() - 1);
-                    assertEquals(2, speedIn(tool.path("results").get(0)));
-                    var after = until(events, "REPLY");
-                    var reply = after.get(after.size() - 1);
-                    assertEquals(firstCall.path("turnId"), reply.path("turnId"));
-                    assertEquals("补报二档", reply.path("text").asText(), after::toString);
-                    assertEquals(1, after.stream().filter(e -> e.path("type").asText().equals("TTS_SPEAK")).count());
-                    assertTrue(after.stream().noneMatch(e ->
-                            java.util.Set.of("INTERRUPT", "TTS_STOP", "TOOL_CALL").contains(e.path("type").asText())));
-                    if (template) {
-                        var batch = JSON.readTree(summaries.remove());
-                        assertEquals(1, batch.size(), batch::toString);
-                        assertEquals(tool.path("results").get(0), batch.get(0));
-                    } else {
-                        assertEquals(2, textInputs.size());
-                        assertTrue(textInputs.remove().asText().contains(second.at("/results/0/call_id").asText()));
-                        assertTrue(textInputs.remove().asText().contains(tool.at("/results/0/call_id").asText()));
-                    }
+                    assertLateToolReply(handoff, firstCall, second, events, summaries, textInputs);
                 }
                 assertTrue(summaries.isEmpty(), summaries::toString);
-                assertEquals(template ? (late ? 2 : 1) : 0, summariesUsed.get());
-                assertEquals(rejected ? 1 : 2, invocations.get());
-                assertEquals(template ? 2 : 4, modelCalls.get());
+                assertHandoffCounts(handoff, summariesUsed.get(), invocations.get(), modelCalls.get());
             }
         } finally {
             release.countDown();
@@ -511,6 +491,41 @@ class DuplexVoiceRuntimeTest {
             agent.close();
             server.stop(0);
         }
+    }
+
+    private static void assertLateToolReply(ToolHandoff handoff, JsonNode firstCall, JsonNode second,
+                                            BlockingQueue<String> events, BlockingQueue<String> summaries,
+                                            BlockingQueue<JsonNode> textInputs) throws Exception {
+        var result = until(events, "TOOL_RESULT");
+        var tool = result.get(result.size() - 1);
+        assertEquals(2, speedIn(tool.path("results").get(0)));
+        var after = until(events, "REPLY");
+        var reply = after.get(after.size() - 1);
+        assertEquals(firstCall.path("turnId"), reply.path("turnId"));
+        assertEquals("补报二档", reply.path("text").asText(), after::toString);
+        assertEquals(1, after.stream().filter(e -> e.path("type").asText().equals("TTS_SPEAK")).count());
+        assertTrue(after.stream().noneMatch(e ->
+                java.util.Set.of("INTERRUPT", "TTS_STOP", "TOOL_CALL").contains(e.path("type").asText())));
+        if (handoff == ToolHandoff.LATE_MODEL) {
+            assertEquals(2, textInputs.size());
+            assertTrue(textInputs.remove().asText().contains(second.at("/results/0/call_id").asText()));
+            assertTrue(textInputs.remove().asText().contains(tool.at("/results/0/call_id").asText()));
+            return;
+        }
+        var batch = JSON.readTree(summaries.remove());
+        assertEquals(1, batch.size(), batch::toString);
+        assertEquals(tool.path("results").get(0), batch.get(0));
+    }
+
+    private static void assertHandoffCounts(ToolHandoff handoff, int summariesUsed, int invocations, int modelCalls) {
+        int expectedSummaries = switch (handoff) {
+            case MERGED, REJECTED -> 1;
+            case LATE -> 2;
+            case LATE_MODEL -> 0;
+        };
+        assertEquals(expectedSummaries, summariesUsed);
+        assertEquals(handoff == ToolHandoff.REJECTED ? 1 : 2, invocations);
+        assertEquals(handoff == ToolHandoff.LATE_MODEL ? 4 : 2, modelCalls);
     }
 
     private static void assertToolReply(ToolHandoff handoff, JsonNode owner, List<JsonNode> after,
