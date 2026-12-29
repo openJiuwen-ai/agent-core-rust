@@ -8,7 +8,7 @@ use super::{
     context_engine::ContextEngine,
     deadline_index::{Entry, Kind},
     effect::{Diagnostics, Effect, ExecutionTask, SendFrame, Step, Trace},
-    loop_event::{Envelope, LoopEvent, Observation},
+    loop_event::{Envelope, LoopEvent},
     merge_window::{MergeWindow, Missing},
     pending_input::PendingInput,
     preemption::{self, Disposition},
@@ -19,7 +19,6 @@ use super::{
     tool_policy::{self, Decision},
     values::*,
 };
-use indexmap::IndexMap;
 use serde_json::json;
 use std::sync::Arc;
 use tokio_util::sync::CancellationToken;
@@ -35,19 +34,24 @@ pub(super) struct AsyncReactLoop {
     context: Arc<ContextEngine>,
     effects: Vec<Effect>,
     diagnostics: Diagnostics,
-    observations: IndexMap<String, Observation>,
+    await_follow_ups: bool,
     now: Time,
     seq: u64,
 }
 
 impl AsyncReactLoop {
-    pub(super) fn new(state: SessionState, context: Arc<ContextEngine>, observed: bool) -> Self {
+    pub(super) fn new(
+        state: SessionState,
+        context: Arc<ContextEngine>,
+        observed: bool,
+        await_follow_ups: bool,
+    ) -> Self {
         Self {
             diagnostics: Diagnostics::new(&state.identity, observed),
             state,
             context,
             effects: vec![],
-            observations: IndexMap::new(),
+            await_follow_ups,
             now: 0,
             seq: 0,
         }
@@ -106,29 +110,37 @@ impl AsyncReactLoop {
     }
 
     fn complete_inputs(&mut self) {
-        if self.observations.is_empty() || self.state.closed {
+        if self.state.completions.is_empty() || self.state.closed {
             return;
         }
         let pending = self.state.pending_inputs();
-        for (_, observer) in self.observations.extract_if(.., |id, _| {
-            self.state.inputs.user(id).is_none() && !pending.contains(id)
-        }) {
-            let _ = observer.settled.send(observer.result);
+        let ready: Vec<_> = self
+            .state
+            .completions
+            .keys()
+            .filter(|id| !pending.contains(id))
+            .cloned()
+            .collect();
+        for id in ready {
+            if let Some(receipt) = self.state.completions.shift_remove(&id) {
+                self.effects.push(Effect::Settled(receipt));
+            }
         }
     }
 
     fn record_failure(&mut self, id: Option<&String>, reason: &str) {
-        if let Some(waiter) = id
-            .and_then(|id| self.observations.get_mut(id))
-            .filter(|w| w.result.is_ok())
+        if let Some(receipt) = id
+            .and_then(|id| self.state.completions.get_mut(id))
+            .filter(|r| r.status == "COMMITTED")
         {
-            waiter.result = Err(PortError::invalid(reason));
+            receipt.status = "FAILED".into();
+            receipt.reason = reason.to_owned();
         }
     }
 
-    fn cancel_observed(&mut self, id: &str, reason: &str) -> bool {
+    fn cancel_request(&mut self, id: &str, reason: &str) -> bool {
         let applied = self.cancel_input(id, reason);
-        if !self.observations.contains_key(id) {
+        if !self.state.completions.contains_key(id) {
             return applied;
         }
         // 冻结的批次可能还有别人的工具。先撤销本轮，再只关闭被取消输入的交付。
@@ -158,6 +170,15 @@ impl AsyncReactLoop {
             self.close_answer(&member);
             self.cancel_call(&member, reason, None);
         }
+        if let Some(receipt) = self
+            .state
+            .completions
+            .get_mut(id)
+            .filter(|r| cancelled && r.status == "COMMITTED")
+        {
+            receipt.status = "CANCELLED".into();
+            receipt.reason = reason.to_owned();
+        }
         cancelled
     }
 
@@ -184,12 +205,7 @@ impl AsyncReactLoop {
                 let permit = self.state.reserve(Resource::Model);
                 let _ = reply.send((self.state.snapshot.history.clone(), permit));
             }
-            Input(input, waiter) => {
-                if let Some(waiter) = waiter {
-                    self.observations.insert(input.input_id.clone(), waiter);
-                }
-                self.arrival(input)
-            }
+            Input(input) => self.arrival(input),
             Cancel(req, target, reason) => {
                 let applied = self.cancel(&target, &reason);
                 let Some(req) = req else { return };
@@ -272,7 +288,7 @@ impl AsyncReactLoop {
 
     fn cancel(&mut self, target: &Target, reason: &str) -> bool {
         match target {
-            Target::Input(id) => self.cancel_observed(id, reason),
+            Target::Input(id) => self.cancel_request(id, reason),
             Target::Delegation(id) => self.cancel_delegation(id, reason),
             Target::Call(id) => self.cancel_tool(id, reason),
         }
@@ -667,12 +683,13 @@ impl AsyncReactLoop {
             ));
         }
         if r.user() && r.input.reply.is_none() {
-            intents.push(Effect::Response(Receipt::new(
-                &r.view.origin_id,
-                "COMMITTED",
-                "",
-                revision,
-            )));
+            let receipt = Receipt::new(&r.view.origin_id, "COMMITTED", "", revision);
+            if self.await_follow_ups {
+                self.state
+                    .completions
+                    .insert(r.view.origin_id.clone(), receipt.clone());
+            }
+            intents.push(Effect::Response(receipt));
         }
         // 先完成所有可能失败的校验。以下发布区间不挂起，也不调用外部异步端口。
         self.state.snapshot =
@@ -1044,7 +1061,7 @@ impl AsyncReactLoop {
         }
         let (extension, placeholders) = w.at_boundary(
             missing,
-            self.state.window_extension_ms,
+            self.state.config.extend_ms,
             self.state.config.timeout_settle,
         );
         if let Some(next) = extension {

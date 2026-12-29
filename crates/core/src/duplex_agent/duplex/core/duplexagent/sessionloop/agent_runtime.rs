@@ -7,7 +7,7 @@ use super::{
     context_engine::ContextEngine,
     effect::Effect,
     effect_executor::{EffectExecutor, Prepared},
-    loop_event::{Envelope, LoopEvent, Observation},
+    loop_event::{Envelope, LoopEvent},
     scheduler::Clock,
     session_mailbox::{Observer, SessionMailbox},
     session_state::SessionState,
@@ -239,6 +239,7 @@ struct Registry {
 struct AgentRuntime {
     id: String,
     instance: String,
+    boundary: ReceiptBoundary,
     ports: Arc<Bindings>,
     registry: Mutex<Registry>,
     observer: Option<Observer>,
@@ -267,6 +268,7 @@ impl Agent {
     pub(super) fn start(
         definition: Definition,
         ports: Bindings,
+        boundary: ReceiptBoundary,
         observer: Option<Observer>,
     ) -> PortResult<Self> {
         let id = definition.agent_id.clone();
@@ -286,6 +288,7 @@ impl Agent {
         Ok(Self(Arc::new(AgentRuntime {
             id,
             instance: uuid::Uuid::new_v4().to_string(),
+            boundary,
             ports: Arc::new(ports),
             observer,
             registry: Mutex::new(registry),
@@ -408,6 +411,8 @@ impl Agent {
                     .unwrap_or_default();
                 let (mailbox, rx) = SessionMailbox::new(self.0.clock);
                 let slot = Arc::new(Slot {
+                    await_follow_ups: !state.config.da
+                        && self.0.boundary == ReceiptBoundary::AfterFollowUps,
                     identity,
                     config: state.config.clone(),
                     mailbox,
@@ -491,6 +496,8 @@ impl Agent {
 }
 
 struct Pending {
+    // 仅在 U 已提交且需要等待后续工作时记录版本。关停不能把它改成未接收的输入。
+    committed_version: Option<u64>,
     input: Input,
     admitted: watch::Sender<Option<Receipt>>,
     completed: watch::Sender<Option<Receipt>>,
@@ -499,6 +506,7 @@ struct Pending {
 impl Pending {
     fn new(input: Input) -> Self {
         Self {
+            committed_version: None,
             input,
             admitted: watch::channel(None).0,
             completed: watch::channel(None).0,
@@ -541,8 +549,9 @@ impl Pending {
         receipt: Receipt,
         identity: &Arc<Identity>,
         hooks: Option<Arc<dyn Hooks>>,
+        await_follow_ups: bool,
     ) {
-        if self.completed.borrow().is_some() {
+        if self.completed.borrow().is_some() || self.committed_version.is_some() {
             return;
         }
         if self.admitted.borrow().is_none() {
@@ -551,7 +560,12 @@ impl Pending {
         if receipt.status == "ADMITTED" {
             return;
         }
-        self.completed.send_replace(Some(receipt.clone()));
+        // 业务提交仍触发原有 Rail。需要完整结果时，仅推迟同一个 completed 回执。
+        if await_follow_ups && receipt.status == "COMMITTED" {
+            self.committed_version = Some(receipt.version);
+        } else {
+            self.completed.send_replace(Some(receipt.clone()));
+        }
         if let (Some(mut prepared), Some(hooks)) = (self.prepared.take(), hooks) {
             let identity = identity.clone();
             tokio::spawn(async move {
@@ -576,6 +590,7 @@ struct Requests {
     cancels: HashMap<u64, oneshot::Sender<Receipt>>,
 }
 struct Slot {
+    await_follow_ups: bool,
     identity: Arc<Identity>,
     config: Arc<Config>,
     mailbox: SessionMailbox,
@@ -656,7 +671,12 @@ impl Slot {
                     .registry
                     .upgrade()
                     .and_then(|agent| agent.observer.clone());
-                let engine = AsyncReactLoop::new(state, context.clone(), observer.is_some());
+                let engine = AsyncReactLoop::new(
+                    state,
+                    context.clone(),
+                    observer.is_some(),
+                    self.await_follow_ups,
+                );
                 let mut executor = EffectExecutor::new(
                     ports.clone(),
                     self.mailbox.clone(),
@@ -687,7 +707,19 @@ impl Slot {
                         }
                         Effect::Response(r) => {
                             if let Some(input) = self.requests().inputs.get_mut(&r.id) {
-                                input.complete(r, &self.identity, Some(ports.hooks.clone()));
+                                input.complete(
+                                    r,
+                                    &self.identity,
+                                    Some(ports.hooks.clone()),
+                                    self.await_follow_ups,
+                                );
+                            }
+                        }
+                        Effect::Settled(r) => {
+                            if let Some(input) = self.requests().inputs.get_mut(&r.id) {
+                                if input.committed_version.take().is_some() {
+                                    input.completed.send_replace(Some(r));
+                                }
                             }
                         }
                         Effect::Cancelled(req, r) => {
@@ -730,6 +762,15 @@ impl Slot {
         };
         let generation = self.identity.generation;
         for (id, mut p) in requests.inputs {
+            if let Some(version) = p.committed_version {
+                p.completed.send_replace(Some(Receipt::new(
+                    id,
+                    "FAILED",
+                    format!("Session closed before completion: {reason}"),
+                    version,
+                )));
+                continue;
+            }
             let r = Receipt::new(
                 id,
                 if result.is_ok() {
@@ -744,6 +785,7 @@ impl Slot {
                 r,
                 &self.identity,
                 owner.as_ref().map(|a| a.ports.hooks.clone()),
+                false,
             );
         }
         for (_, tx) in requests.cancels {
@@ -786,7 +828,7 @@ pub struct Session {
 }
 impl Session {
     /// 等待已登记的会话完成加载，不会在宿主释放后重新创建同名会话。
-    async fn ready(&self) -> PortResult<()> {
+    pub(crate) async fn ready(&self) -> PortResult<()> {
         let mut ready = self.slot.opened.subscribe();
         let result = ready
             .wait_for(Option::is_some)
@@ -819,33 +861,8 @@ impl Session {
         }
     }
 
-    // 在投递前登记观察者。提交回执和后续工作全部结束之间的差异由引擎处理。
-    pub(crate) fn submit_observed(
-        &self,
-        input: Input,
-        wait_ms: Option<u64>,
-        extend_ms: Option<u64>,
-    ) -> impl std::future::Future<Output = PortResult<Receipt>> + Send + 'static {
-        let (settled, completion) = oneshot::channel();
-        let observation = Observation {
-            settled,
-            result: Ok(()),
-            wait_ms: wait_ms.unwrap_or(self.slot.config.window_ms),
-            extend_ms: extend_ms.unwrap_or(self.slot.config.extend_ms),
-        };
-        let request = self.post_input(input, Some(observation));
-        async move {
-            let receipt = request.completed().await;
-            if receipt.status == "COMMITTED" {
-                completion
-                    .await
-                    .map_err(|_| PortError::invalid("session closed before final output"))??;
-            }
-            Ok(receipt)
-        }
-    }
-
-    pub(crate) fn cancel_observed(&self, id: &str, reason: &str) {
+    // Drop 无法 await。直接投递相同的取消事件，不分配等待取消确认的任务。
+    pub(crate) fn cancel_input(&self, id: &str, reason: &str) {
         self.slot.mailbox.post(LoopEvent::Cancel(
             None,
             Target::Input(id.to_owned()),
@@ -865,10 +882,6 @@ impl Session {
 
     /// 入队并立即返回两个可观察的回执。空标识、无剩余预算或角色与回复目标不符将收到拒绝。
     pub fn submit(&self, input: Input) -> RequestReceipt {
-        self.post_input(input, None)
-    }
-
-    fn post_input(&self, input: Input, waiter: Option<Observation>) -> RequestReceipt {
         let id = input.input_id.clone();
         let mut requests = self.slot.requests();
         if id.trim().is_empty()
@@ -876,7 +889,6 @@ impl Session {
             || input.reply_to.as_ref().is_some_and(|t| t.trim().is_empty())
             || self.slot.closing.is_cancelled()
             || self.slot.config.da != input.reply_to.is_some()
-            || waiter.is_some() && (self.slot.config.da || requests.inputs.contains_key(&id))
         {
             let r = Receipt::new(
                 &id,
@@ -896,11 +908,12 @@ impl Session {
         }
         let mut pending = Pending::new(input.clone());
         let receipt = pending.receipt();
-        if !self.slot.mailbox.post(LoopEvent::Input(input, waiter)) {
+        if !self.slot.mailbox.post(LoopEvent::Input(input)) {
             pending.complete(
                 Receipt::new(&id, "REJECTED", "closed", self.generation()),
                 &self.slot.identity,
                 None,
+                false,
             );
         }
         requests.inputs.insert(id, pending);

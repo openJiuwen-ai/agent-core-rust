@@ -6,7 +6,7 @@ use crate::tools::tool_info::ToolInfo;
 
 impl Model for Ports {
     fn generate(&self, input: RoundInput, sink: FrameSink) -> Handle {
-        let turn = self.turn(&input.view);
+        let turn = self.lookup(&input.view);
         let client = self.client.clone();
         let name = self.config.react.model_name.clone();
         let streaming = self.config.streaming;
@@ -173,57 +173,5 @@ impl ModelRound<'_> {
             tool_calls: merged.tool_calls,
             ..AssistantMessage::new("")
         })
-    }
-}
-
-#[async_trait]
-impl Output for Ports {
-    async fn send(&self, view: &View, seq: u64, delta: String) -> PortResult<Receipt> {
-        let turn = self.turn(view)?;
-        if !turn.cancelled.is_cancelled() {
-            if let Some(output) = &turn.output {
-                let index = turn.seq.fetch_add(1, Ordering::AcqRel);
-                let frame = OutputSchema::new(
-                    "llm_output",
-                    index,
-                    json!({"content":delta,"result_type":"answer"}),
-                );
-                output
-                    .send(StreamFrame::Raw(frame))
-                    .await
-                    .map_err(|_| PortError::invalid("turn stream closed"))?;
-            } else {
-                let mut text = lock(&turn.text);
-                if seq == 1 && turn.observer.is_some() {
-                    text.clear();
-                }
-                text.push_str(&delta);
-            }
-        }
-        Ok(Receipt::applied(&view.origin_id, view.revision))
-    }
-    async fn seal(&self, view: &View, cursor: u64, completion: &str) -> PortResult<Receipt> {
-        let turn = self.turn(view)?;
-        if completion == "INTERRUPTED" {
-            turn.cancelled.cancel();
-        }
-        if view
-            .environment
-            .get("committedToolCount")
-            .is_some_and(|n| n != "0")
-        {
-            // 流式消费者已收到中间文本，同步调用只返回工具处理后的最终答复。
-            lock(&turn.text).clear();
-        } else if view.source == "T"
-            && cursor > 0
-            && completion == "COMPLETE"
-            && !turn.cancelled.is_cancelled()
-        {
-            // 工具轮可以分多次收口。每段只交付一次，不等同一输入的其他工具全部结束。
-            if let Some(observer) = &turn.observer {
-                observer.on_sealed(&turn.session_id, &turn.host_turn_id, &lock(&turn.text));
-            }
-        }
-        Ok(Receipt::applied(&view.origin_id, view.revision))
     }
 }

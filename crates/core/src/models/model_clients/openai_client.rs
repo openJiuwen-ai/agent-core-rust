@@ -22,9 +22,8 @@ use crate::common::exception::{
 use crate::models::http::{
     model_http_engine::ModelHttpEngine, model_http_engines, model_http_transport_support,
 };
-use super::chat_completions_sse_iterator::ChatCompletionsSseIterator;
+use super::chat_completion_stream::chat_completion_stream;
 use super::chat_completions_streaming_support::ChatCompletionsStreamingSupport;
-use super::engine_streaming_chunk_iterator::LineBuffer;
 use std::sync::Arc;
 
 mod engine_backed_open_ai_compatible_model_client;
@@ -788,8 +787,7 @@ impl BaseModelClient for OpenAIModelClient {
         }
         let runtime_diagnostics = self.runtime_diagnostics;
         let max_retries = effective_max_retries(self.model_client_config.max_retries);
-        // Use reqwest's built-in SSE stream support via bytes_stream
-        let stream = async_stream::stream! {
+        let open = async move {
             // C4 (W5 v1-R1-04): the stream entry retries the connection/header
             // phase only — once SSE bytes flow, interruptions belong to the
             // rail/loop layers (W5-1 boundary), so `finish` is the identity.
@@ -797,7 +795,7 @@ impl BaseModelClient for OpenAIModelClient {
                 Box::pin(async move { Ok(response) })
                     as futures::future::BoxFuture<'static, Result<reqwest::Response, BaseError>>
             };
-            let response = match request_with_retry(
+            request_with_retry(
                 &request,
                 &body,
                 max_retries,
@@ -807,37 +805,10 @@ impl BaseModelClient for OpenAIModelClient {
                 finish,
             )
             .await
-            {
-                Ok(r) => r,
-                Err(e) => {
-                    yield Err(e);
-                    return;
-                }
-            };
-
-            // 传输分块可能落在 UTF-8 字符或 CRLF 中间，遇到完整行再解码。
-            let mut buffer = LineBuffer::default();
-            let mut byte_stream = Box::pin(response.bytes_stream());
-            use futures::StreamExt;
-            while let Some(chunk) = byte_stream.next().await {
-                let bytes = match chunk {
-                    Ok(bytes) => bytes,
-                    Err(e) => {
-                        yield Err(transport_error(e, runtime_diagnostics, "stream read error"));
-                        return;
-                    }
-                };
-                let lines = buffer.on_raw_chunk(&bytes);
-                if !lines.is_empty() {
-                    yield Ok(lines);
-                }
-            }
-            let tail = buffer.take_lines(true);
-            if !tail.is_empty() {
-                yield Ok(tail);
-            }
         };
-        ChatCompletionsSseIterator::new(Box::pin(stream), resolved_model).into_stream()
+        chat_completion_stream(open, resolved_model, move |e| {
+            transport_error(e, runtime_diagnostics, "stream read error")
+        })
     }
 }
 

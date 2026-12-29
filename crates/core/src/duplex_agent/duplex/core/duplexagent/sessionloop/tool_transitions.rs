@@ -576,15 +576,12 @@ impl AsyncReactLoop {
             self.state.window_cycle += 1;
             // 开窗时一起固定两个时长。后来的纯文本输入不能改写在途窗口。
             let config = &self.state.config;
-            let (wait_ms, extend_ms) = group
-                .input_attributes
-                .get("inputId")
-                .and_then(|id| self.observations.get(id))
-                .map_or((config.window_ms, config.extend_ms), |w| {
-                    (w.wait_ms, w.extend_ms)
-                });
-            self.state.window_extension_ms = extend_ms;
-            let window = MergeWindow::open(self.state.window_cycle, group.turn, self.now, wait_ms);
+            let window = MergeWindow::open(
+                self.state.window_cycle,
+                group.turn,
+                self.now,
+                config.window_ms,
+            );
             self.state
                 .deadlines
                 .set(Kind::Window, "window", window.until);

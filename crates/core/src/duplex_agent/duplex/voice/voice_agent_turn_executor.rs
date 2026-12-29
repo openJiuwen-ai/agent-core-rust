@@ -82,6 +82,10 @@ impl VoiceAgentTurnExecutor {
 
 #[async_trait]
 impl DuplexTurnExecutor for VoiceAgentTurnExecutor {
+    fn configure_window(&self, wait_ms: u64, extend_ms: u64) -> Result<(), BaseError> {
+        self.inner.configure_window(wait_ms, extend_ms)
+    }
+
     async fn run_turn(&self, context: DuplexTurnContext) -> Result<Value, BaseError> {
         let (utterance_id, transcript) = Self::read_message(&context)?;
         let audio = self.segments.take(&utterance_id).ok_or_else(|| {
@@ -121,11 +125,20 @@ impl DuplexTurnExecutor for VoiceAgentTurnExecutor {
         )
         .await?;
 
-        if contains_reject_sentinel(&value) {
+        if value["result_type"] == "cancelled" {
+            return Ok(value);
+        }
+        if value["result_type"] == "reject" || contains_reject_sentinel(&value) {
             return Ok(json!({
                 "outcome": "reject",
                 "reason": "fc_reject",
             }));
+        }
+        if value["result_type"] == "answer"
+            && (value.get("output").is_none() || value["output"] == "")
+        {
+            // 正文已由 on_sealed 交付，静默工具也走正常收尾。
+            return Ok(Self::spoken_answer(""));
         }
         let Some(text) = visible_text(&value) else {
             return Err(build_error(
