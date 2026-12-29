@@ -1,5 +1,7 @@
 package com.openjiuwen.jni;
 
+import com.openjiuwen.core.duplexagent.DuplexReActAgent;
+import com.openjiuwen.core.duplexagent.SessionOutput;
 import com.openjiuwen.core.duplexagent.api.session.SessionApi.*;
 import com.openjiuwen.core.duplexagent.sessionloop.SessionEngine;
 import com.openjiuwen.core.duplexagent.sessionadapter.A2aIngressAdapter;
@@ -52,8 +54,8 @@ class SessionEngineTest {
             return start(model, Map.of(), Optional.empty());
         }
 
-        Agent start(Model model, Map<String, Tools> tools, Optional<Replies> replies) {
-            var ports = new Bindings(this, (scope, generation) -> {
+        Bindings bindings(Model model, Map<String, Tools> tools, Optional<Replies> replies) {
+            return new Bindings(this, (scope, generation) -> {
                 opened.incrementAndGet();
                 return SessionEngine.context(minimum -> completedStage(
                                 new Snapshot(minimum, List.of(), Map.of(), Map.of(), false)),
@@ -65,6 +67,10 @@ class SessionEngineTest {
                             return completedStage(receipts);
                         }, commit -> completedStage(Map.of()));
             }, this, model, Map.of(), tools, replies);
+        }
+
+        Agent start(Model model, Map<String, Tools> tools, Optional<Replies> replies) {
+            var ports = bindings(model, tools, replies);
             var definition = replies.isPresent()
                     ? new Definition("host", "DA", "{}", List.of(), List.of()) : DEFINITION;
             return SessionEngine.start(definition, ports);
@@ -90,6 +96,38 @@ class SessionEngineTest {
         }
         @Override public CompletionStage<Receipt> end(View view, String reason) {
             return completedStage(applied(view.originId(), view.revision()));
+        }
+    }
+
+    @Test void publicSessionFacadeKeepsOneGenerationAndSealsEachInputOnce() throws Exception {
+        var test = new Harness();
+        var ports = test.bindings((round, sink) -> {
+            var text = round.view().originId();
+            var answer = new Answer(text, List.of(), false, Map.of());
+            sink.accept(new Frame(1, "", false, Optional.of(answer)));
+            return handle(reason -> {}, completedStage(applied("stopped", 0)));
+        }, Map.of(), Optional.empty());
+        assertEquals(ReceiptBoundary.COMMIT, ports.receiptBoundary());
+        var answers = new LinkedBlockingQueue<String>();
+        var endpoints = new ConcurrentHashMap<String, SessionOutput.Endpoint>();
+        var output = new SessionOutput(view -> endpoints.get(view.environment().get("inputId")), item -> item);
+        var bound = new Bindings(test, ports.contextFactory(), output, ports.model(), Map.of(),
+                Map.of(), Optional.empty(), ReceiptBoundary.AFTER_FOLLOW_UPS);
+        try (var agent = DuplexReActAgent.forSessions(DEFINITION, bound)) {
+            var session = await(agent.openSession(SCOPE, Map.of()));
+            assertSame(session, await(agent.openSession(SCOPE, Map.of())));
+            for (String id : List.of("u1", "u2")) {
+                endpoints.put(id, new SessionOutput.Endpoint((v, n, chunk) -> completedStage(null),
+                        (v, cursor, reason, text) -> answers.add(text)));
+                var request = session.submit(input(id));
+                assertEquals("ADMITTED", await(request.admitted()).status());
+                assertEquals("COMMITTED", await(request.completed()).status());
+                assertEquals(id, answers.remove());
+                endpoints.remove(id);
+            }
+            assertTrue(answers.isEmpty());
+            assertEquals(1, test.opened.get());
+            assertEquals("APPLIED", await(session.release("done")).status());
         }
     }
 

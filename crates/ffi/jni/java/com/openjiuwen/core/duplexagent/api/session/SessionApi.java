@@ -323,14 +323,24 @@ public final class SessionApi {
         }
     }
 
+    /** 默认在用户轮提交时返回。需要确认工具续轮、输出和持久化的宿主可等关联工作结束。 */
+    public enum ReceiptBoundary { COMMIT, AFTER_FOLLOW_UPS }
+
     public record Bindings(Hooks hooks,
             BiFunction<Scope,Long,Session.AsyncContextEngine> contextFactory,
             Output output,
             Model model,
             Map<String,Matcher> matchers,
             Map<String,Tools> executors,
-            Optional<Replies> replies) {
+            Optional<Replies> replies,
+            ReceiptBoundary receiptBoundary) {
+        public Bindings(Hooks hooks, BiFunction<Scope,Long,Session.AsyncContextEngine> contextFactory,
+                        Output output, Model model, Map<String,Matcher> matchers, Map<String,Tools> executors,
+                        Optional<Replies> replies) {
+            this(hooks,contextFactory,output,model,matchers,executors,replies,ReceiptBoundary.COMMIT);
+        }
         public Bindings {
+            Objects.requireNonNull(receiptBoundary);
             Objects.requireNonNull(hooks);
             Objects.requireNonNull(contextFactory);
             Objects.requireNonNull(output);

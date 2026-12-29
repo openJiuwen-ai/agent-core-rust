@@ -99,6 +99,7 @@ l2	com/openjiuwen/core/duplexagent/DuplexAbilityManager.java
 l2	com/openjiuwen/core/duplexagent/DuplexAgentTurnRuntime.java
 l2	com/openjiuwen/core/duplexagent/DuplexReActAgent.java
 l2	com/openjiuwen/core/duplexagent/DuplexVoiceRuntime.java
+l2	com/openjiuwen/core/duplexagent/host/OutputQueue.java
 l2	com/openjiuwen/core/duplexagent/react/ReactRuntimeConfig.java
 l2	com/openjiuwen/core/duplexagent/sessionadapter/A2aCallAdapter.java
 l2	com/openjiuwen/core/duplexagent/sessionadapter/A2aHttp.java
@@ -117,6 +118,10 @@ l2	com/openjiuwen/core/duplexagent/sessionadapter/McpToolDescriptor.java
 l2	com/openjiuwen/core/duplexagent/sessionadapter/NativeWire.java
 l2	com/openjiuwen/core/duplexagent/sessionadapter/ProtocolAttempt.java
 l2	com/openjiuwen/core/duplexagent/sessionadapter/ProtocolCall.java
+l2	com/openjiuwen/core/duplexagent/sessionadapter/RemoteAgent.java
+l2	com/openjiuwen/core/duplexagent/sessionadapter/RemoteCall.java
+l2	com/openjiuwen/core/duplexagent/sessionadapter/RemoteMessage.java
+l2	com/openjiuwen/core/duplexagent/sessionadapter/RemoteResult.java
 l2	com/openjiuwen/core/duplexagent/sessionadapter/RpcCallbacks.java
 l2	com/openjiuwen/core/duplexagent/sessionadapter/RpcHttpResponse.java
 l2	com/openjiuwen/core/duplexagent/sessionadapter/RpcTransport.java
@@ -127,6 +132,7 @@ l2	com/openjiuwen/core/duplexagent/sessionloop/SessionEngine.java
 l2	com/openjiuwen/core/duplexagent/sessionloop/SessionMailbox.java
 l2	com/openjiuwen/core/duplexagent/sessionloop/SessionPorts.java
 l2	com/openjiuwen/core/duplexagent/sessionloop/Values.java
+l2	com/openjiuwen/core/duplexagent/SessionOutput.java
 l0	com/openjiuwen/core/foundation/llm/Model.java
 l0	com/openjiuwen/core/foundation/llm/model_clients/BaseModelClient.java
 l1	com/openjiuwen/core/foundation/llm/model_clients/DashScopeModelClient.java

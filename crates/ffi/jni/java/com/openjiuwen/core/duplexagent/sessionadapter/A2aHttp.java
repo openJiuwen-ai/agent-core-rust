@@ -6,6 +6,7 @@ import static java.util.concurrent.CompletableFuture.completedStage;
 
 /** 注入返回完整 SSE 事件的 A2A 引擎。 */
 public final class A2aHttp {
+    static final String AFFINITY = "x-jiuwen-a2a-affinity-key";
     private A2aHttp() {}
 
     public static <R> RpcTransport bind(Function<A2aHttpRequest,R> adapt, Function<R,RpcHttpResponse> execute,

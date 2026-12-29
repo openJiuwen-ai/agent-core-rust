@@ -27,7 +27,7 @@ class JavaApiProfiles {
     private static final Logger LOG = Logger.getLogger(JavaApiProfiles.class.getName());
 
     private static final Pattern BEGIN = Pattern.compile(
-            "// ANDROID_PROFILE_BEGIN:(cockipt_device|l1|l2|workflow|a2a_remote|controller_agent|mcp)");
+            "// ANDROID_PROFILE_BEGIN:(cockipt_device|l1|l2|workflow|a2a_remote|controller_agent|session|mcp)");
     private static final Pattern IMPORT = Pattern.compile("import (com\\.openjiuwen\\.[\\w.]+);");
     private static final Pattern CLASS_REFERENCE = Pattern.compile("com/openjiuwen/[\\w$/]+");
 
@@ -109,7 +109,7 @@ class JavaApiProfiles {
             case "l2", "full" -> 3;
             // 正交能力标记：workflow/a2a_remote/controller_agent 仅 L2/Full；
             // mcp 从标准 L1 起；设备档 cockipt_device 不含 MCP。
-            case "workflow", "a2a_remote", "controller_agent" -> 3;
+            case "workflow", "a2a_remote", "controller_agent", "session" -> 3;
             case "mcp" -> 2;
             default -> throw new IllegalArgumentException("Unknown core profile: " + profile);
         };
@@ -349,6 +349,7 @@ class JavaApiProfiles {
 
     /** 编排面 probe：Workflow / Duplex / MultiAgent / Server。 */
     private static void probeWorkflowAndServerApis(Path probes, Path jar, boolean l2, boolean deviceOrL2) throws IOException {
+        probe(probes, jar, "HostedSessions", "Object x = com.openjiuwen.core.duplexagent.DuplexReActAgent.forSessions(null, null);", l2);
         probe(probes, jar, "Duplex", "Object x = com.openjiuwen.core.duplexagent.DuplexReActAgent.class;", deviceOrL2);
         probe(probes, jar, "MultiAgent", "Object x = com.openjiuwen.jni.JniMultiAgent.class;", deviceOrL2);
         probe(probes, jar, "AgentTeam", "Object x = com.openjiuwen.jni.JniAgentTeamRuntime.class;", deviceOrL2);

@@ -4,7 +4,7 @@ use crate::helpers::{
     jni_result_or_error, new_jstring,
 };
 use jni::objects::{JObject, JString};
-use jni::sys::jstring;
+use jni::sys::{jlong, jstring};
 use jni::JNIEnv;
 use openjiuwen_core::{
     agents::{AgentCard, ReActConfig},
@@ -74,6 +74,11 @@ pub fn register_duplex_react_agent_methods(env: &mut JNIEnv) {
             // (toolCardJson) -> ok/error json string
             sig: jni::strings::JNIString::from("(Ljava/lang/String;)Ljava/lang/String;"),
             fn_ptr: duplex_native_add_tool as *mut std::ffi::c_void,
+        },
+        jni::NativeMethod {
+            name: jni::strings::JNIString::from("configureWindow"),
+            sig: jni::strings::JNIString::from("(JJ)V"),
+            fn_ptr: duplex_configure_window as *mut std::ffi::c_void,
         },
         jni::NativeMethod {
             name: jni::strings::JNIString::from("releaseSession"),
@@ -243,6 +248,30 @@ extern "system" fn duplex_native_add_tool(
     match result {
         Ok(()) => jni_ok_json(&mut env, &serde_json::json!({ "added": tool_name })),
         Err(e) => jni_result_or_error(&mut env, Err(e)),
+    }
+}
+
+extern "system" fn duplex_configure_window(
+    mut env: JNIEnv,
+    obj: JObject,
+    wait: jlong,
+    extend: jlong,
+) {
+    if wait < 0 || extend < 0 {
+        let _ = env.throw_new(
+            "java/lang/IllegalArgumentException",
+            "Negative merge window",
+        );
+        return;
+    }
+    let handle = duplex_get_agent_id_from_obj(&mut env, &obj);
+    let Some(agent) = get_duplex_react_agent(&handle) else {
+        let _ = env.throw_new("java/lang/IllegalStateException", "Duplex agent is closed");
+        return;
+    };
+    let _guard = crate::TOKIO_RUNTIME.enter();
+    if let Err(error) = agent.configure_window(wait as u64, extend as u64) {
+        let _ = env.throw_new("java/lang/IllegalArgumentException", error.message());
     }
 }
 

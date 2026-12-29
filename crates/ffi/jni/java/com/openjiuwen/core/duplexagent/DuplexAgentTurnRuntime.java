@@ -4,12 +4,11 @@ import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.openjiuwen.core.multiagent.MultiAgentException;
 import com.openjiuwen.core.multiagent.TeamTurnStatus;
-import com.openjiuwen.jni.JniDuplexTurnListener;
 import com.openjiuwen.jni.JniDuplexTurnRuntime;
 
 import com.fasterxml.jackson.core.JsonProcessingException;
 
-/** 绑定单智能体的前台轮次。一个进程使用一个文本监听器，语音监听器按实例隔离。 */
+/** 每次附着都有独立的宿主事件队列、工具回执和监听器。 */
 public final class DuplexAgentTurnRuntime implements AutoCloseable {
 
     private static final ObjectMapper MAPPER = new ObjectMapper();
@@ -26,7 +25,7 @@ public final class DuplexAgentTurnRuntime implements AutoCloseable {
 
     private final String agentHandle;
     private volatile boolean closed;
-    private volatile JniDuplexTurnListener adapter;
+    private final JniDuplexTurnRuntime host = JniDuplexTurnRuntime.attach();
 
     private DuplexAgentTurnRuntime(String agentHandle) {
         this.agentHandle = agentHandle;
@@ -41,7 +40,7 @@ public final class DuplexAgentTurnRuntime implements AutoCloseable {
     /** 以指定 ID 启动一轮，ID 留空时由原生层生成。 */
     public TurnHandle startTurn(String sessionId, String messageJson, String turnId) {
         ensureOpen();
-        JsonNode root = requireOk(JniDuplexTurnRuntime.nativeStartAgentTurn(
+        JsonNode root = requireOk(host.submit(
                 agentHandle, sessionId, messageJson, turnId == null ? "" : turnId));
         String resolved = root.path("turnId").asText("");
         if (resolved.isEmpty()) {
@@ -55,32 +54,23 @@ public final class DuplexAgentTurnRuntime implements AutoCloseable {
     /** First cancel wins; {@code false} when the turn is already terminal. */
     public boolean cancelTurn(String turnId) {
         ensureOpen();
-        return JniDuplexTurnRuntime.nativeCancelTurn(turnId);
+        return host.cancel(turnId);
     }
 
     /**
      * Install (or clear, with {@code null}) the {@code TURN_*} listener.
      * Events are delivered on the runtime's daemon executor.
      */
-    public void setListener(Listener listener) {
+    public synchronized void setListener(Listener listener) {
         ensureOpen();
-        JniDuplexTurnListener next = listener == null ? null : listener::onEvent;
-        adapter = next;
-        JniDuplexTurnRuntime.setListener(next);
+        host.setEventSink(listener == null ? null : listener::onEvent);
     }
 
-    /** Clear the listener (if this facade installed it) and reject further calls. */
-    @Override
-    public void close() {
-        if (closed) {
-            return;
-        }
+    /** 停止本实例的输入和输出，其他实例继续运行。 */
+    @Override public synchronized void close() {
+        if (closed) return;
         closed = true;
-        JniDuplexTurnListener current = adapter;
-        adapter = null;
-        if (current != null && JniDuplexTurnRuntime.getListener() == current) {
-            JniDuplexTurnRuntime.setListener(null);
-        }
+        host.close();
     }
 
     private void ensureOpen() {
