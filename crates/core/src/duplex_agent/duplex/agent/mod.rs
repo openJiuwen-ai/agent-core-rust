@@ -102,7 +102,7 @@ impl Turn {
             return false;
         }
         if let Some(session) = lock(&self.session).as_ref() {
-            session.cancel_turn(self.id(), reason);
+            session.cancel_observed(self.id(), reason);
         }
         true
     }
@@ -120,16 +120,7 @@ impl Turn {
             remaining: Duration::from_secs(300),
             attributes: self.attributes.clone(),
         };
-        let (submitted, done) = session.submit_controller(request);
-        async move {
-            let receipt = submitted.completed().await;
-            if receipt.status == "COMMITTED" {
-                done.await
-                    .map_err(|_| PortError::invalid("session closed before final output"))??;
-            }
-            Ok(receipt)
-        }
-        .boxed()
+        session.submit_observed(request, None, None).boxed()
     }
 
     // 语音重叠时在只读快照上判断新输入，仍与正式会话共享匹配器、护栏和模型并发额度。

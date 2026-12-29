@@ -7,7 +7,7 @@ use super::{
     context_engine::ContextEngine,
     effect::Effect,
     effect_executor::{EffectExecutor, Prepared},
-    loop_event::{Envelope, LoopEvent},
+    loop_event::{Envelope, LoopEvent, Observation},
     scheduler::Clock,
     session_mailbox::{Observer, SessionMailbox},
     session_state::SessionState,
@@ -126,7 +126,10 @@ fn validate(d: Definition, ports: &Bindings, version: u64) -> PortResult<Publish
             | "mergeWindowExtendMs"
             | "toolBackoffMs" => v.as_i64().is_some_and(|n| n >= 0),
             "b2WaitTimeoutMs" => v.as_i64().is_some(),
-            "concurrentPolicy" | "mergeJudgmentEnabled" | "timeoutSettleEnabled" => v.is_boolean(),
+            "concurrentPolicy"
+            | "mergeJudgmentEnabled"
+            | "mergeBindLatestInput"
+            | "timeoutSettleEnabled" => v.is_boolean(),
             "interruptPrefix" => v.is_string(),
             "streamingSayPolicy" => matches!(v.as_str(), Some("INTERRUPT" | "WAIT_COMPLETE")),
             "requiredMatchers" | "stopOnError" => v.as_array().is_some_and(|a| {
@@ -209,6 +212,7 @@ fn validate(d: Definition, ports: &Bindings, version: u64) -> PortResult<Publish
             .filter(|v| *v > 0)
             .unwrap_or(4000),
         merge: json["mergeJudgmentEnabled"] == true,
+        merge_bind_latest_input: json["mergeBindLatestInput"] == true,
         window_ms: num("mergeWaitMs", 4000),
         extend_ms: num("mergeWindowExtendMs", 2000),
         timeout_settle: json["timeoutSettleEnabled"].as_bool().unwrap_or(true),
@@ -793,19 +797,60 @@ impl Session {
         result
     }
 
-    // 控制器需等待工具续轮、输出和持久化。随输入注册可避免漏掉快速失败。
-    pub(crate) fn submit_controller(
+    /// 只读判定与业务轮共享会话快照和容量池。取消会同时撤回排队或执行中的任务。
+    pub(crate) async fn evaluate<T, F>(
         &self,
-        input: Input,
-    ) -> (RequestReceipt, oneshot::Receiver<PortResult<()>>) {
+        work: impl FnOnce(Arc<[Message]>) -> F,
+    ) -> PortResult<T>
+    where
+        F: std::future::Future<Output = PortResult<T>>,
+    {
+        self.ready().await?;
         let (tx, rx) = oneshot::channel();
-        (self.post_input(input, Some(tx)), rx)
+        self.slot.mailbox.post(LoopEvent::Evaluate(tx));
+        tokio::select! {
+            biased;
+            _ = self.slot.closing.cancelled() => Err(PortError::invalid("session closed")),
+            answer = async {
+                let (history, permit) = rx.await.map_err(|_| PortError::invalid("session closed"))?;
+                let _reservation = self._owner.0.models.reserve_model(permit).await;
+                work(history).await
+            } => answer,
+        }
     }
 
-    pub(crate) fn cancel_turn(&self, id: &str, reason: &str) -> bool {
-        self.slot
-            .mailbox
-            .post(LoopEvent::CancelTurn(id.to_owned(), reason.to_owned()))
+    // 在投递前登记观察者。提交回执和后续工作全部结束之间的差异由引擎处理。
+    pub(crate) fn submit_observed(
+        &self,
+        input: Input,
+        wait_ms: Option<u64>,
+        extend_ms: Option<u64>,
+    ) -> impl std::future::Future<Output = PortResult<Receipt>> + Send + 'static {
+        let (settled, completion) = oneshot::channel();
+        let observation = Observation {
+            settled,
+            result: Ok(()),
+            wait_ms: wait_ms.unwrap_or(self.slot.config.window_ms),
+            extend_ms: extend_ms.unwrap_or(self.slot.config.extend_ms),
+        };
+        let request = self.post_input(input, Some(observation));
+        async move {
+            let receipt = request.completed().await;
+            if receipt.status == "COMMITTED" {
+                completion
+                    .await
+                    .map_err(|_| PortError::invalid("session closed before final output"))??;
+            }
+            Ok(receipt)
+        }
+    }
+
+    pub(crate) fn cancel_observed(&self, id: &str, reason: &str) {
+        self.slot.mailbox.post(LoopEvent::Cancel(
+            None,
+            Target::Input(id.to_owned()),
+            reason.to_owned(),
+        ));
     }
 
     #[cfg(feature = "a2a_remote")]
@@ -823,11 +868,7 @@ impl Session {
         self.post_input(input, None)
     }
 
-    fn post_input(
-        &self,
-        input: Input,
-        done: Option<oneshot::Sender<PortResult<()>>>,
-    ) -> RequestReceipt {
+    fn post_input(&self, input: Input, waiter: Option<Observation>) -> RequestReceipt {
         let id = input.input_id.clone();
         let mut requests = self.slot.requests();
         if id.trim().is_empty()
@@ -835,6 +876,7 @@ impl Session {
             || input.reply_to.as_ref().is_some_and(|t| t.trim().is_empty())
             || self.slot.closing.is_cancelled()
             || self.slot.config.da != input.reply_to.is_some()
+            || waiter.is_some() && (self.slot.config.da || requests.inputs.contains_key(&id))
         {
             let r = Receipt::new(
                 &id,
@@ -854,7 +896,7 @@ impl Session {
         }
         let mut pending = Pending::new(input.clone());
         let receipt = pending.receipt();
-        if !self.slot.mailbox.post(LoopEvent::Input(input, done)) {
+        if !self.slot.mailbox.post(LoopEvent::Input(input, waiter)) {
             pending.complete(
                 Receipt::new(&id, "REJECTED", "closed", self.generation()),
                 &self.slot.identity,
@@ -879,7 +921,7 @@ impl Session {
             if !self
                 .slot
                 .mailbox
-                .post(LoopEvent::Cancel(key, target, reason.into()))
+                .post(LoopEvent::Cancel(Some(key), target, reason.into()))
             {
                 return rejected();
             }

@@ -566,21 +566,25 @@ impl AsyncReactLoop {
     }
 
     pub(super) fn register_window(&mut self, mut group: ToolGroup) {
-        let host = self.controller_window(&group);
         if let Some(id) = group.members.iter().find(|id| {
-            self.state.calls[*id].strategy.as_ref().is_some_and(|p| {
-                MergeWindow::eligible(&self.state.config, &group.source, p)
-                    || (host.is_some() && group.source == "U" && p.policy.window_eligible)
-            })
+            self.state.calls[*id]
+                .strategy
+                .as_ref()
+                .is_some_and(|p| MergeWindow::eligible(&self.state.config, &group.source, p))
         }) {
             group.in_window = true;
             self.state.window_cycle += 1;
-            let window = MergeWindow::open(
-                self.state.window_cycle,
-                group.turn,
-                self.now,
-                host.map_or(self.state.config.window_ms, |(wait, _)| wait),
-            );
+            // 开窗时一起固定两个时长。后来的纯文本输入不能改写在途窗口。
+            let config = &self.state.config;
+            let (wait_ms, extend_ms) = group
+                .input_attributes
+                .get("inputId")
+                .and_then(|id| self.observations.get(id))
+                .map_or((config.window_ms, config.extend_ms), |w| {
+                    (w.wait_ms, w.extend_ms)
+                });
+            self.state.window_extension_ms = extend_ms;
+            let window = MergeWindow::open(self.state.window_cycle, group.turn, self.now, wait_ms);
             self.state
                 .deadlines
                 .set(Kind::Window, "window", window.until);
