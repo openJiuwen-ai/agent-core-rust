@@ -8,15 +8,32 @@ use std::{
     sync::{Arc, Mutex, MutexGuard},
 };
 
+use tokio::sync::Notify;
+
 type Cancel = Arc<dyn Fn(String) + Send + Sync>;
 struct Lease {
-    mailbox: SessionMailbox,
+    target: Target,
     taken: bool,
     warned: bool,
     until: Time,
     cancellation: Option<String>,
     cancel: Option<Cancel>,
 }
+
+#[derive(Clone)]
+enum Target {
+    Session(SessionMailbox),
+    Ready(Arc<Notify>),
+}
+
+// 未提交的模型调用只等待许可，不需要另开会话。丢弃等待中的 future 也会退队。
+struct Reservation(CapacityPool, Permit);
+impl Drop for Reservation {
+    fn drop(&mut self) {
+        self.0.cancel(self.1, "evaluation ended".into());
+    }
+}
+
 impl Lease {
     fn valid(&self, now: Time) -> bool {
         self.cancellation.is_none() && now < self.until
@@ -45,6 +62,18 @@ impl CapacityPool {
         self.grant();
     }
     pub(super) fn request(&self, id: Permit, mailbox: SessionMailbox) {
+        self.enqueue(id, Target::Session(mailbox));
+    }
+
+    pub(super) async fn reserve_model(&self, id: Permit) -> impl Drop + Send + 'static {
+        let guard = Reservation(self.clone(), id);
+        let ready = Arc::new(Notify::new());
+        self.enqueue(id, Target::Ready(ready.clone()));
+        ready.notified().await;
+        guard
+    }
+
+    fn enqueue(&self, id: Permit, target: Target) {
         let mut pool = self.lock();
         if pool.active.contains_key(&id) || pool.waiting.contains_key(&id) {
             return;
@@ -54,7 +83,7 @@ impl CapacityPool {
         pool.waiting.insert(
             id,
             Lease {
-                mailbox: mailbox.clone(),
+                target: target.clone(),
                 taken: false,
                 warned: false,
                 until: Time::MAX,
@@ -64,7 +93,9 @@ impl CapacityPool {
         );
         drop(pool);
         if full && id.resource == Resource::Model {
-            mailbox.post(LoopEvent::Queued(id, limit));
+            if let Target::Session(mailbox) = target {
+                mailbox.post(LoopEvent::Queued(id, limit));
+            }
         }
         self.grant();
     }
@@ -77,11 +108,16 @@ impl CapacityPool {
             let Some((id, lease)) = pool.waiting.shift_remove_index(0) else {
                 return;
             };
-            let mailbox = lease.mailbox.clone();
+            let target = lease.target.clone();
             pool.active.insert(id, lease);
             drop(pool);
-            if !mailbox.post(LoopEvent::Capacity(id)) {
-                self.lock().active.remove(&id);
+            match target {
+                Target::Ready(ready) => ready.notify_one(),
+                Target::Session(mailbox) => {
+                    if !mailbox.post(LoopEvent::Capacity(id)) {
+                        self.lock().active.remove(&id);
+                    }
+                }
             }
         }
     }
@@ -179,7 +215,9 @@ impl CapacityPool {
     pub(super) fn stopped(&self, id: Permit) {
         let lease = self.lock().active.remove(&id);
         if let Some(l) = lease {
-            l.mailbox.post(LoopEvent::Stopped(id));
+            if let Target::Session(mailbox) = l.target {
+                mailbox.post(LoopEvent::Stopped(id));
+            }
             self.grant();
         }
     }
@@ -196,5 +234,54 @@ impl CapacityPool {
         for id in ids {
             self.cancel(id, "release".into());
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::super::scheduler::Clock;
+    use super::*;
+
+    #[tokio::test]
+    async fn preflight_and_session_share_one_fifo_including_cancelled_waiters() {
+        let pool = CapacityPool::new(1);
+        let (mailbox, mut events) = SessionMailbox::new(Clock::new());
+        let permit = Permit {
+            generation: 1,
+            resource: Resource::Model,
+            number: 1,
+        };
+        let first = pool
+            .reserve_model(Permit {
+                number: 2,
+                ..permit
+            })
+            .await;
+        let mut cancelled = Box::pin(pool.reserve_model(Permit {
+            number: 3,
+            ..permit
+        }));
+        assert!(futures::poll!(&mut cancelled).is_pending());
+        pool.request(permit, mailbox);
+        assert!(matches!(
+            events.try_recv().unwrap().event,
+            LoopEvent::Queued(_, 1)
+        ));
+        drop(cancelled);
+        assert!(events.try_recv().is_err());
+        drop(first);
+        assert!(
+            matches!(events.try_recv().unwrap().event, LoopEvent::Capacity(id) if id == permit)
+        );
+        assert!(pool.take(permit, 0));
+        let mut next = Box::pin(pool.reserve_model(Permit {
+            number: 4,
+            ..permit
+        }));
+        assert!(futures::poll!(&mut next).is_pending());
+        pool.stopped(permit);
+        drop(next.await);
+        assert!(pool.lock().active.is_empty());
+        assert!(pool.lock().waiting.is_empty());
     }
 }

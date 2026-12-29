@@ -73,6 +73,7 @@ pub(super) struct Config {
     pub(super) concurrent_policy: bool,
     pub(super) b2_ms: u64,
     pub(super) merge: bool,
+    pub(super) merge_bind_latest_input: bool,
     pub(super) window_ms: u64,
     pub(super) extend_ms: u64,
     pub(super) timeout_settle: bool,

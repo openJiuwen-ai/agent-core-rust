@@ -235,13 +235,7 @@ impl Invocation {
         }
         let stream = self
             .agent
-            .start(
-                inputs,
-                &self.session,
-                streaming,
-                Default::default(),
-                Some(self.clone()),
-            )
+            .start(inputs, &self.session, streaming, Some(self.clone()))
             .await?;
         Ok(Submission::Running(stream))
     }

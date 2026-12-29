@@ -8,7 +8,7 @@ use super::{
     context_engine::ContextEngine,
     deadline_index::{Entry, Kind},
     effect::{Diagnostics, Effect, ExecutionTask, SendFrame, Step, Trace},
-    loop_event::{Envelope, LoopEvent},
+    loop_event::{Envelope, LoopEvent, Observation},
     merge_window::{MergeWindow, Missing},
     pending_input::PendingInput,
     preemption::{self, Disposition},
@@ -19,6 +19,7 @@ use super::{
     tool_policy::{self, Decision},
     values::*,
 };
+use indexmap::IndexMap;
 use serde_json::json;
 use std::sync::Arc;
 use tokio_util::sync::CancellationToken;
@@ -29,20 +30,12 @@ mod round_transitions;
 #[path = "tool_transitions.rs"]
 mod tool_transitions;
 
-struct StreamWaiter {
-    id: String,
-    // 只有端侧控制器能附带逐轮窗口，普通 SessionApi 输入使用定义中的策略。
-    window: Option<(u64, u64)>,
-    done: tokio::sync::oneshot::Sender<PortResult<()>>,
-    result: PortResult<()>,
-}
-
 pub(super) struct AsyncReactLoop {
     pub(super) state: SessionState,
     context: Arc<ContextEngine>,
     effects: Vec<Effect>,
     diagnostics: Diagnostics,
-    stream_waiters: Vec<StreamWaiter>,
+    observations: IndexMap<String, Observation>,
     now: Time,
     seq: u64,
 }
@@ -54,7 +47,7 @@ impl AsyncReactLoop {
             state,
             context,
             effects: vec![],
-            stream_waiters: Vec::new(),
+            observations: IndexMap::new(),
             now: 0,
             seq: 0,
         }
@@ -97,7 +90,7 @@ impl AsyncReactLoop {
             }
             self.send_next();
             self.lifecycle();
-            self.complete_streams();
+            self.complete_inputs();
         }
         let s = &self.state;
         let runnable = !s.closed
@@ -112,57 +105,60 @@ impl AsyncReactLoop {
         }
     }
 
-    fn complete_streams(&mut self) {
-        for index in (0..self.stream_waiters.len()).rev() {
-            let waiter = &self.stream_waiters[index];
-            if !waiter.done.is_closed() && self.state.turn_pending(&waiter.id) {
-                continue;
-            }
-            let waiter = self.stream_waiters.swap_remove(index);
-            if !self.state.closed {
-                let _ = waiter.done.send(waiter.result);
-            }
+    fn complete_inputs(&mut self) {
+        if self.observations.is_empty() || self.state.closed {
+            return;
+        }
+        let pending = self.state.pending_inputs();
+        for (_, observer) in self.observations.extract_if(.., |id, _| {
+            self.state.inputs.user(id).is_none() && !pending.contains(id)
+        }) {
+            let _ = observer.settled.send(observer.result);
         }
     }
 
-    fn stream_failure(&mut self, id: Option<&String>, reason: &str) {
-        if let Some(waiter) = self
-            .stream_waiters
-            .iter_mut()
-            .find(|w| Some(&w.id) == id && w.result.is_ok())
+    fn record_failure(&mut self, id: Option<&String>, reason: &str) {
+        if let Some(waiter) = id
+            .and_then(|id| self.observations.get_mut(id))
+            .filter(|w| w.result.is_ok())
         {
             waiter.result = Err(PortError::invalid(reason));
         }
     }
 
-    fn cancel_turn(&mut self, id: &str, reason: &str) {
-        let active = self
-            .state
+    fn cancel_observed(&mut self, id: &str, reason: &str) -> bool {
+        let applied = self.cancel_input(id, reason);
+        if !self.observations.contains_key(id) {
+            return applied;
+        }
+        // 冻结的批次可能还有别人的工具。先撤销本轮，再只关闭被取消输入的交付。
+        let state = &self.state;
+        let owns = |key: &String| {
+            let group = &state.groups[&state.calls[key].group];
+            group
+                .input_attributes
+                .get("inputId")
+                .is_some_and(|owner| owner == id)
+        };
+        let frozen = state
             .active
             .as_ref()
-            .is_some_and(|r| SessionState::owns_turn(&r.view, id));
-        if active {
-            self.with_active(|this, r| this.interrupt(r, reason, false));
-        } else if let Some(pending) = self.state.inputs.user(id).cloned() {
-            self.end_waiting(&pending, "CANCELLED", reason);
-        }
-        let members = self
-            .state
-            .groups
-            .values()
-            .filter(|g| {
-                g.input_attributes
-                    .get("inputId")
-                    .is_some_and(|owner| owner == id)
-            })
-            .flat_map(|g| g.members.clone())
+            .is_some_and(|r| r.input.members().iter().any(owns));
+        let members = state
+            .calls
+            .keys()
+            .filter(|key| owns(key))
+            .cloned()
             .collect::<Vec<_>>();
+        if frozen {
+            self.with_active(|this, r| this.revoke(r));
+        }
+        let cancelled = applied || !members.is_empty();
         for member in members {
             self.close_answer(&member);
-            if self.state.calls[&member].blocks_dispatch() {
-                self.cancel_call(&member, reason, None);
-            }
+            self.cancel_call(&member, reason, None);
         }
+        cancelled
     }
 
     fn apply_event(&mut self, event: LoopEvent) {
@@ -183,32 +179,20 @@ impl AsyncReactLoop {
                 );
             }
             Release(reason) => self.close(&reason),
-            Input(input, done) => {
-                if let Some(done) = done {
-                    let window = input
-                        .attributes
-                        .get("host.mergeWaitMs")
-                        .and_then(|ms| ms.parse().ok())
-                        .map(|wait| {
-                            let extend = input
-                                .attributes
-                                .get("host.mergeExtendMs")
-                                .and_then(|ms| ms.parse().ok())
-                                .unwrap_or(0);
-                            (wait, extend)
-                        });
-                    self.stream_waiters.push(StreamWaiter {
-                        window,
-                        id: input.input_id.clone(),
-                        done,
-                        result: Ok(()),
-                    });
+            Evaluate(reply) => {
+                // 只读同一份已提交快照。判定占用模型额度，不创建新的业务轮或历史记录。
+                let permit = self.state.reserve(Resource::Model);
+                let _ = reply.send((self.state.snapshot.history.clone(), permit));
+            }
+            Input(input, waiter) => {
+                if let Some(waiter) = waiter {
+                    self.observations.insert(input.input_id.clone(), waiter);
                 }
                 self.arrival(input)
             }
-            CancelTurn(id, reason) => self.cancel_turn(&id, &reason),
             Cancel(req, target, reason) => {
                 let applied = self.cancel(&target, &reason);
+                let Some(req) = req else { return };
                 let receipt = if applied {
                     Receipt::applied(target.id(), self.state.identity.generation)
                 } else {
@@ -288,7 +272,7 @@ impl AsyncReactLoop {
 
     fn cancel(&mut self, target: &Target, reason: &str) -> bool {
         match target {
-            Target::Input(id) => self.cancel_input(id, reason),
+            Target::Input(id) => self.cancel_observed(id, reason),
             Target::Delegation(id) => self.cancel_delegation(id, reason),
             Target::Call(id) => self.cancel_tool(id, reason),
         }
@@ -322,11 +306,6 @@ impl AsyncReactLoop {
             .deadlines
             .remove(input.retry_kind(), &input.retry_key());
         self.state.inputs.remove(&input.key);
-    }
-
-    fn controller_window(&self, group: &ToolGroup) -> Option<(u64, u64)> {
-        let id = group.input_attributes.get("inputId")?;
-        self.stream_waiters.iter().find(|w| w.id == *id)?.window
     }
 
     fn view(
@@ -1063,15 +1042,11 @@ impl AsyncReactLoop {
                 }
             }
         }
-        let extend = self
-            .state
-            .groups
-            .values()
-            .find(|g| g.in_window && g.turn == w.latest_turn)
-            .and_then(|g| self.controller_window(g))
-            .map_or(self.state.config.extend_ms, |(_, ms)| ms);
-        let (extension, placeholders) =
-            w.at_boundary(missing, extend, self.state.config.timeout_settle);
+        let (extension, placeholders) = w.at_boundary(
+            missing,
+            self.state.window_extension_ms,
+            self.state.config.timeout_settle,
+        );
         if let Some(next) = extension {
             self.state.window = Some(next);
             self.state.deadlines.set(Kind::Window, "window", next.until);

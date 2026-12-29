@@ -2,6 +2,7 @@
 use super::{
     react::ReactRuntimeConfig,
     session::*,
+    turns::TurnObserver,
     voice::registry::{self as voice, VoiceTurnContext},
 };
 use crate::{
@@ -32,6 +33,7 @@ use std::{
     time::Duration,
 };
 use tokio::sync::mpsc;
+use tokio_util::sync::CancellationToken;
 
 mod base;
 mod checkpoint;
@@ -79,16 +81,16 @@ struct Turn {
     hooks: Option<Arc<base::Invocation>>,
     query: String,
     host_turn_id: String,
-    tool_answer: Arc<AtomicBool>,
-    stream: bool,
-    attributes: Attributes,
-    output: mpsc::Sender<StreamFrame>,
+    observer: Option<TurnObserver>,
+    wait_ms: Option<u64>,
+    extend_ms: Option<u64>,
+    output: Option<mpsc::Sender<StreamFrame>>,
     serial_tools: tokio::sync::Mutex<()>,
     voice: Option<Arc<VoiceTurnContext>>,
     voice_plan: OnceLock<Vec<ToolCall>>,
-    candidate: OnceLock<Answer>,
+    accepted: OnceLock<Answer>,
     session: Mutex<Option<Session>>,
-    cancelled: AtomicBool,
+    cancelled: CancellationToken,
     seq: AtomicU32,
     text: Mutex<String>,
 }
@@ -98,99 +100,129 @@ impl Turn {
         &self.id
     }
     fn cancel(&self, reason: &str) -> bool {
-        if self.cancelled.swap(true, Ordering::AcqRel) {
+        let binding = lock(&self.session);
+        if self.cancelled.is_cancelled() {
             return false;
         }
-        if let Some(session) = lock(&self.session).as_ref() {
-            session.cancel_turn(self.id(), reason);
+        self.cancelled.cancel();
+        if let Some(session) = binding.as_ref() {
+            session.cancel_observed(self.id(), reason);
         }
         true
     }
     fn post(&self, session: &Session) -> BoxFuture<'static, PortResult<Receipt>> {
         let mut binding = lock(&self.session);
-        if self.cancelled.load(Ordering::Acquire) {
-            let receipt = Receipt::new(self.id(), "CANCELLED", "cancelled before submit", 0);
-            return futures::future::ready(Ok(receipt)).boxed();
-        }
-        *binding = Some(session.clone());
         let request = Input {
             input_id: self.id().into(),
             text: self.query.clone(),
             reply_to: None,
             remaining: Duration::from_secs(300),
-            attributes: self.attributes.clone(),
+            attributes: Attributes::new(),
         };
-        let (submitted, done) = session.submit_controller(request);
-        async move {
-            let receipt = submitted.completed().await;
-            if receipt.status == "COMMITTED" {
-                done.await
-                    .map_err(|_| PortError::invalid("session closed before final output"))??;
-            }
-            Ok(receipt)
-        }
-        .boxed()
+        let submit = || session.submit_observed(request, self.wait_ms, self.extend_ms);
+        let pending = match &self.observer {
+            _ if self.cancelled.is_cancelled() => None,
+            Some(host) => host.submit_if_active(&self.session_id, submit),
+            None => Some(submit()),
+        };
+        let Some(completion) = pending else {
+            let receipt = Receipt::new(
+                self.id(),
+                "CANCELLED",
+                "cancelled before submit",
+                session.generation(),
+            );
+            return futures::future::ready(Ok(receipt)).boxed();
+        };
+        *binding = Some(session.clone());
+        completion.boxed()
     }
 
-    // 语音重叠时在只读快照上判断新输入，仍与正式会话共享匹配器、护栏和模型并发额度。
-    async fn decide_interruption(
-        self: Arc<Self>,
-        agent: Agent,
-        session: Session,
-        scope: Scope,
-        previous: Vec<Weak<Turn>>,
-    ) -> PortResult<Receipt> {
-        session.ready().await?;
-        let scope = context::candidate_scope(scope, self.id());
-        let review = agent.begin_session(scope, Attributes::new())?;
-        let result = self.post(&review).await;
-        review.release("voice decision").await;
-        let receipt = result?;
-        if receipt.status != "COMMITTED" || self.cancelled.load(Ordering::Acquire) {
-            return Ok(receipt);
+    // 同一会话只提交通过判定的输入。拒识不参与抢占、工具调度或历史提交。
+    async fn review_and_post(self: Arc<Self>, session: Session) -> PortResult<Receipt> {
+        let voice = self.voice.as_ref().expect("bound voice input");
+        let review = session.evaluate(|history| async move {
+            let prior = context::voice_messages(&history, &history);
+            voice::review_audio(voice, &prior)
+                .await
+                .map_err(|e| PortError::invalid(e.to_string()))
+        });
+        let response = tokio::select! {
+            biased;
+            _ = self.cancelled.cancelled() => return Ok(Receipt::new(self.id(), "CANCELLED", "cancelled", session.generation())),
+            answer = tokio::time::timeout(Duration::from_secs(300), review) =>
+                answer.map_err(|_| PortError::invalid("voice decision timeout"))??,
+        };
+        let text = text(&response.content);
+        if text == voice::VOICE_REJECT_SENTINEL {
+            *lock(&self.text) = text;
+            return Ok(Receipt::new(
+                self.id(),
+                "COMMITTED",
+                "",
+                session.generation(),
+            ));
         }
-        let answer = self
-            .candidate
-            .get()
-            .ok_or_else(|| PortError::invalid("missing voice decision"))?;
-        if answer.text == voice::VOICE_REJECT_SENTINEL {
-            lock(&self.text).clone_from(&answer.text);
-            return Ok(receipt);
-        }
-        // 只有 FC 或匹配器接受后才能打断旧推理。已经提交的工具仍由原轮次处理。
-        for old in previous.iter().filter_map(Weak::upgrade) {
-            if old.voice_plan.get().is_none() {
-                old.cancel("accepted voice interruption");
-            } else if let Some(voice) = &old.voice {
-                voice.hand_off_answer();
-            }
-        }
+        let answer = Answer {
+            text,
+            calls: plan(response.tool_calls.unwrap_or_default()),
+            ..Default::default()
+        };
+        self.accepted
+            .set(answer)
+            .map_err(|_| PortError::invalid("duplicate voice decision"))?;
         self.post(&session).await
     }
 
-    async fn finish(&self, receipt: Receipt) {
-        let payload = if self.cancelled.load(Ordering::Acquire) || receipt.status == "CANCELLED" {
-            ControllerOutputPayload::task_completion(vec![DataFrame::json(
-                json!({"result_type":"cancelled","output":""}),
-            )])
-        } else if receipt.status != "COMMITTED" {
-            let message = if receipt.reason.is_empty() {
-                &receipt.status
+    fn result(&self, receipt: Receipt) -> Result<Value, String> {
+        if self.cancelled.is_cancelled()
+            || matches!(receipt.status.as_str(), "CANCELLED" | "INTERRUPTED")
+        {
+            return Ok(json!({"result_type":"cancelled","output":""}));
+        }
+        if receipt.status != "COMMITTED" {
+            return Err(if receipt.reason.is_empty() {
+                receipt.status
             } else {
-                &receipt.reason
-            };
-            ControllerOutputPayload::task_failed(message)
-        } else {
-            let mut body = json!({"result_type":"answer"});
-            if self.seq.load(Ordering::Acquire) == 0 {
-                body["output"] = Value::String(std::mem::take(&mut *lock(&self.text)));
-            }
-            ControllerOutputPayload::task_completion(vec![DataFrame::json(body)])
-        };
-        let chunk = ControllerOutputChunk::new(0, payload).with_last_chunk();
-        let _ = self.output.send(StreamFrame::Chunk(chunk)).await;
+                receipt.reason
+            });
+        }
+        let mut body = json!({"result_type":"answer"});
+        if self.seq.load(Ordering::Acquire) == 0 {
+            body["output"] = Value::String(std::mem::take(&mut *lock(&self.text)));
+        }
+        Ok(body)
     }
 }
+
+// 持有一次输入的端口绑定。宿主丢弃任务时只撤销本输入，不关闭共享会话。
+struct RunningInput {
+    turn: Arc<Turn>,
+    ports: Arc<Ports>,
+    completion: BoxFuture<'static, PortResult<Receipt>>,
+    finished: bool,
+}
+
+impl RunningInput {
+    async fn finish(mut self) -> Result<Value, String> {
+        let result = AssertUnwindSafe(&mut self.completion)
+            .catch_unwind()
+            .await
+            .map_err(|_| "input completion panicked".to_owned())?;
+        self.finished = true;
+        self.turn.result(result.map_err(|error| error.to_string())?)
+    }
+}
+
+impl Drop for RunningInput {
+    fn drop(&mut self) {
+        if !self.finished {
+            self.turn.cancel("input dropped");
+        }
+        self.ports.remove(self.turn.id());
+    }
+}
+
 #[derive(Default)]
 struct Active {
     inputs: HashMap<String, Arc<Turn>>,
@@ -207,8 +239,6 @@ struct Ports {
     active: Mutex<Active>,
     stopped: AtomicBool,
     checkpoints: checkpoint::Checkpoints,
-    // 仅保存已提交的语音快照，用于旁路判断新音频是否应打断当前回答。
-    voice_history: Mutex<HashMap<String, Arc<[Message]>>>,
 }
 
 impl Ports {
@@ -303,13 +333,10 @@ impl DuplexReActAgent {
             active: Default::default(),
             stopped: AtomicBool::new(false),
             checkpoints: Default::default(),
-            voice_history: Default::default(),
         });
         let mut bindings = Bindings::new(ports.clone(), ports.clone());
         bindings.executors.insert("local".into(), ports.clone());
-        bindings
-            .matchers
-            .insert("accepted_voice".into(), ports.clone());
+        bindings.matchers.insert("voice".into(), ports.clone());
         bindings.hooks = ports.clone();
         let history = ports.clone();
         bindings.context_factory =
@@ -317,10 +344,19 @@ impl DuplexReActAgent {
         let definition = Definition {
             agent_id: card.id().to_owned(),
             role: "SA".into(),
-            config_json:
-                json!({"maxIterations":ports.config.react.max_iterations.max(1),"modelRetries":0})
-                    .to_string(),
-            pre: vec!["accepted_voice".into()],
+            config_json: json!({
+                "maxIterations":ports.config.react.max_iterations.max(1),
+                "modelRetries":0,
+                "mergeJudgmentEnabled":true,
+                // 合并答复只交给本批最后一次参与的输入。
+                "mergeBindLatestInput":true,
+                "mergeWaitMs":2000,
+                "mergeWindowExtendMs":0,
+                "interruptPrefix":"[INTERRUPT]",
+                "stopOnError":["voice"]
+            })
+            .to_string(),
+            pre: vec!["voice".into()],
             race: Vec::new(),
         };
         let engine = SessionEngine::start(definition, bindings).map_err(controller_error)?;
@@ -365,27 +401,14 @@ impl DuplexReActAgent {
         inputs: Value,
         session: &HostSession,
     ) -> Result<ControllerOutput, BaseError> {
-        self.invoke_turn(inputs, session, Default::default()).await
-    }
-
-    pub(super) async fn invoke_turn(
-        &self,
-        inputs: Value,
-        session: &HostSession,
-        tool_answer: Arc<AtomicBool>,
-    ) -> Result<ControllerOutput, BaseError> {
-        let mut stream = self
-            .start(inputs, session, false, tool_answer, None)
-            .await?;
-        while let Some(frame) = stream.next_frame().await? {
-            if let StreamFrame::Chunk(chunk) = frame {
-                return Ok(ControllerOutput::new(
-                    EventType::TaskCompletion.as_str(),
-                    vec![chunk],
-                ));
-            }
-        }
-        Err(controller_error("missing terminal frame"))
+        let mut stream = self.start(inputs, session, false, None).await?;
+        let Some(StreamFrame::Chunk(chunk)) = stream.next_frame().await? else {
+            return Err(controller_error("missing terminal frame"));
+        };
+        Ok(ControllerOutput::new(
+            EventType::TaskCompletion.as_str(),
+            vec![chunk],
+        ))
     }
 
     /// 运行一个回合，按顺序返回文本和终态，已推送的文本不会在终态重复返回。
@@ -404,7 +427,6 @@ impl DuplexReActAgent {
             modes
                 .as_ref()
                 .is_none_or(|m| m.is_empty() || m.contains(&StreamMode::Output)),
-            Default::default(),
             None,
         )
         .await
@@ -415,9 +437,52 @@ impl DuplexReActAgent {
         inputs: Value,
         host: &HostSession,
         stream: bool,
-        tool_answer: Arc<AtomicBool>,
         hooks: Option<Arc<base::Invocation>>,
     ) -> Result<DuplexStream, BaseError> {
+        let (output, rx) = mpsc::channel(if stream { 64 } else { 1 });
+        let input = self
+            .bind_input(inputs, host, None, hooks, stream.then(|| output.clone()))
+            .await?;
+        let turn = input.turn.clone();
+        tokio::spawn(async move {
+            let payload = match input.finish().await {
+                Ok(answer) => {
+                    ControllerOutputPayload::task_completion(vec![DataFrame::json(answer)])
+                }
+                Err(error) => ControllerOutputPayload::task_failed(&error),
+            };
+            let chunk = ControllerOutputChunk::new(0, payload).with_last_chunk();
+            let _ = output.send(StreamFrame::Chunk(chunk)).await;
+        });
+        Ok(DuplexStream {
+            turn,
+            rx,
+            done: false,
+        })
+    }
+
+    // 持续会话按封口事件交付每一批答复，结束通知只负责返回最终状态和解绑。
+    pub(super) async fn listen(
+        &self,
+        inputs: Value,
+        host: &HostSession,
+        observer: Option<TurnObserver>,
+    ) -> Result<Value, BaseError> {
+        self.bind_input(inputs, host, observer, None, None)
+            .await?
+            .finish()
+            .await
+            .map_err(controller_error)
+    }
+
+    async fn bind_input(
+        &self,
+        inputs: Value,
+        host: &HostSession,
+        observer: Option<TurnObserver>,
+        hooks: Option<Arc<base::Invocation>>,
+        output: Option<mpsc::Sender<StreamFrame>>,
+    ) -> Result<RunningInput, BaseError> {
         let session_id = host.get_session_id();
         if session_id.trim().is_empty() {
             return Err(controller_error("session ID is required"));
@@ -442,25 +507,17 @@ impl DuplexReActAgent {
         if voice.is_none() && query.trim().is_empty() {
             return Err(controller_error("query is required"));
         }
-        let mut attributes = Attributes::new();
-        if !turn_id.is_empty() {
-            attributes.insert(
-                "host.mergeWaitMs".into(),
-                inputs["merge_window_ms"]
-                    .as_u64()
-                    .unwrap_or(2000)
-                    .to_string(),
-            );
-            attributes.insert(
-                "host.mergeExtendMs".into(),
-                inputs["merge_extend_ms"].as_u64().unwrap_or(0).to_string(),
-            );
-        }
+        let interactive = !turn_id.is_empty();
+        let cancelled = match &observer {
+            Some(host) => host
+                .before_submit(session_id)
+                .ok_or_else(|| controller_error("turn superseded"))?,
+            None => CancellationToken::new(),
+        };
         let mut cards = lock(&self.ports.tools).clone();
         for card in self.state.abilities.tool_cards() {
             cards.insert(card.name().to_owned(), card.clone());
         }
-        let (output, rx) = mpsc::channel(64);
         let turn = Arc::new(Turn {
             id: uuid::Uuid::new_v4().to_string(),
             session_id: session_id.to_owned(),
@@ -469,16 +526,16 @@ impl DuplexReActAgent {
             hooks,
             query,
             host_turn_id: turn_id,
-            tool_answer,
-            stream,
-            attributes,
+            observer,
+            wait_ms: inputs["merge_window_ms"].as_u64().filter(|_| interactive),
+            extend_ms: inputs["merge_extend_ms"].as_u64().filter(|_| interactive),
             output,
             voice,
             voice_plan: Default::default(),
-            candidate: Default::default(),
+            accepted: Default::default(),
             serial_tools: Default::default(),
             session: Default::default(),
-            cancelled: AtomicBool::new(false),
+            cancelled,
             seq: AtomicU32::new(0),
             text: Default::default(),
         });
@@ -510,47 +567,22 @@ impl DuplexReActAgent {
         }
         let session = self
             .engine
-            .begin_session(scope.clone(), Attributes::new())
+            .begin_session(scope, Attributes::new())
             .map_err(controller_error)?;
-        let previous = {
-            let mut active = lock(&self.ports.active);
-            let previous = active
-                .inputs
-                .values()
-                .filter(|old| {
-                    turn.voice.is_some()
-                        && old.voice.is_some()
-                        && old.session_id == session_id
-                        && !old.cancelled.load(Ordering::Acquire)
-                })
-                .map(Arc::downgrade)
-                .collect::<Vec<_>>();
-            active.inputs.insert(turn.id.clone(), turn.clone());
-            previous
-        };
+        lock(&self.ports.active)
+            .inputs
+            .insert(turn.id.clone(), turn.clone());
         // 首句也先判定拒识，避免把噪声和内部拒识标记提交到会话历史。
         let completion = if turn.voice.is_none() {
             turn.post(&session)
         } else {
-            turn.clone()
-                .decide_interruption(self.engine.clone(), session, scope, previous)
-                .boxed()
+            turn.clone().review_and_post(session).boxed()
         };
-        let ports = self.ports.clone();
-        let pending = turn.clone();
-        tokio::spawn(async move {
-            let receipt = AssertUnwindSafe(completion)
-                .catch_unwind()
-                .await
-                .unwrap_or_else(|_| Err(PortError::invalid("turn completion panicked")))
-                .unwrap_or_else(|e| Receipt::new(pending.id(), "FAILED", e.to_string(), 0));
-            ports.remove(pending.id());
-            pending.finish(receipt).await;
-        });
-        Ok(DuplexStream {
+        Ok(RunningInput {
             turn,
-            rx,
-            done: false,
+            ports: self.ports.clone(),
+            completion,
+            finished: false,
         })
     }
 
@@ -562,7 +594,7 @@ impl DuplexReActAgent {
         }
     }
 
-    /// 取消该会话，清除语音缓存和所绑定的双工检查点。不会清除普通 Agent 的同名会话。
+    /// 取消该会话并清除绑定的双工检查点。不会清除普通 Agent 的同名会话。
     ///
     /// # Errors
     /// 会话标识为空、其他实例正在写入或检查点删除失败时返回错误。
@@ -582,7 +614,6 @@ impl DuplexReActAgent {
         }
         let scope = self.scope(id);
         self.engine.release_scope(&scope).await;
-        lock(&self.ports.voice_history).remove(id);
         if self.ports.config.session_checkpoint {
             self.ports.checkpoints.clear(&scope).await?;
         }
@@ -595,18 +626,18 @@ impl DuplexReActAgent {
         self.ports.stopped.store(true, Ordering::Release);
         self.engine.stop("CANCEL").await;
         self.ports.checkpoints.stop().await;
-        lock(&self.ports.voice_history).clear();
     }
 
     #[cfg(test)]
-    pub(crate) fn voice_messages(&self, id: &str) -> Vec<BaseMessage> {
-        let history = lock(&self.ports.voice_history)
-            .get(id)
-            .cloned()
-            .unwrap_or_default();
-        history
-            .iter()
-            .map(|row| context::base(row, &history))
-            .collect()
+    pub(crate) async fn voice_messages(&self, id: &str) -> Vec<BaseMessage> {
+        let session = self
+            .engine
+            .open_session(self.scope(id), Attributes::new())
+            .await
+            .unwrap();
+        session
+            .evaluate(|rows| async move { Ok(context::voice_messages(&rows, &rows)) })
+            .await
+            .unwrap()
     }
 }

@@ -1,7 +1,6 @@
-//! 文本和语音共用的前台轮次。仅跟踪尚未投递的轮次，终态随事件释放。
+//! 文本和语音共用宿主事件协议。每个会话只保留未结束的调用及已封口、待播放的答复。
 use crate::{
     common::exception::{build_error, BaseError, StatusCode},
-    controller::schema::controller_output_converter::ControllerOutputConverter,
     duplexagent::DuplexReActAgent,
     session::{create_agent_session, SessionApi},
 };
@@ -11,13 +10,11 @@ use serde_json::{json, Value};
 use std::{
     collections::{HashMap, VecDeque},
     panic::AssertUnwindSafe,
-    sync::{
-        atomic::{AtomicBool, Ordering},
-        Arc, Mutex, OnceLock,
-    },
+    sync::{Arc, Mutex, OnceLock, Weak},
     time::{SystemTime, UNIX_EPOCH},
 };
 use tokio::task::AbortHandle;
+use tokio_util::sync::CancellationToken;
 
 /// 宿主提交的前台请求。未指定轮次 ID 时生成进程内唯一的标识。
 #[derive(Debug, Clone)]
@@ -50,8 +47,7 @@ pub struct DuplexTurnContext {
     pub session_id: String,
     /// 文本请求含 query 和可选的 merge_window_ms，语音请求关联音频片段。
     pub message: Value,
-    // 只有工具回合产生的回答可以在被接管后补报。该标记不进入模型或对外事件。
-    tool_answer: Arc<AtomicBool>,
+    observer: Option<TurnObserver>,
 }
 
 impl DuplexTurnContext {
@@ -61,7 +57,7 @@ impl DuplexTurnContext {
             turn_id: turn_id.into(),
             session_id: session_id.into(),
             message,
-            tool_answer: Default::default(),
+            observer: None,
         }
     }
 }
@@ -91,7 +87,7 @@ impl SingleAgentTurnExecutor {
     pub fn new(agent: Arc<DuplexReActAgent>) -> Self {
         Self { agent }
     }
-    pub(crate) async fn invoke_with_inputs(
+    pub(crate) async fn submit_with_inputs(
         &self,
         context: &DuplexTurnContext,
         mut inputs: Value,
@@ -106,25 +102,16 @@ impl SingleAgentTurnExecutor {
                 inputs[key] = json!(ms);
             }
         }
-        let output = self
-            .agent
-            .invoke_turn(inputs, &session, context.tool_answer.clone())
-            .await?;
-        let answer = ControllerOutputConverter::to_invoke_result(Some(&output));
-        if answer["result_type"] == "error" {
-            return Err(turn_error(
-                "TURN_FAILED",
-                answer["output"].as_str().unwrap_or("failed"),
-            ));
-        }
-        Ok(answer)
+        self.agent
+            .listen(inputs, &session, context.observer.clone())
+            .await
     }
 }
 
 #[async_trait]
 impl DuplexTurnExecutor for SingleAgentTurnExecutor {
     async fn run_turn(&self, context: DuplexTurnContext) -> Result<Value, BaseError> {
-        self.invoke_with_inputs(
+        self.submit_with_inputs(
             &context,
             json!({"query":context.message["query"],"conversation_id":context.session_id}),
         )
@@ -132,19 +119,116 @@ impl DuplexTurnExecutor for SingleAgentTurnExecutor {
     }
 }
 
+/// 将宿主请求与所属邮箱绑定，转交 SessionEngine 已封口的答复。
+#[derive(Debug, Clone)]
+pub(super) struct TurnObserver {
+    registry: Weak<DuplexTurnRegistry>,
+    task: tokio::task::Id,
+}
+
+impl TurnObserver {
+    pub(super) fn before_submit(&self, session: &str) -> Option<CancellationToken> {
+        self.registry
+            .upgrade()?
+            .lock()
+            .sessions
+            .get(session)?
+            .tasks
+            .iter()
+            .find(|p| p.abort.id() == self.task)?
+            .before_submit
+            .clone()
+    }
+
+    /// 在同一把锁下检查身份并投递到邮箱。仅入队，不等待模型或工具。
+    pub(super) fn submit_if_active<T>(
+        &self,
+        session: &str,
+        submit: impl FnOnce() -> T,
+    ) -> Option<T> {
+        let registry = self.registry.upgrade()?;
+        let mut state = registry.lock();
+        let task = state
+            .sessions
+            .get_mut(session)?
+            .tasks
+            .iter_mut()
+            .find(|p| p.abort.id() == self.task && !p.superseded)?;
+        task.before_submit.take()?;
+        let result = submit();
+        if registry.voice {
+            let id = task.id.clone();
+            state.supersede(session, &id);
+            registry.dispatch(&mut state);
+        }
+        Some(result)
+    }
+
+    pub(super) fn on_sealed(&self, session: &str, id: &str, text: &str) {
+        let Some(registry) = self.registry.upgrade() else {
+            return;
+        };
+        if text.trim().is_empty() {
+            return;
+        }
+        let answer = if registry.voice {
+            if text.contains(crate::duplexagent::voice::registry::VOICE_REJECT_SENTINEL) {
+                return;
+            }
+            crate::duplexagent::voice::VoiceAgentTurnExecutor::spoken_answer(text)
+        } else {
+            json!({"result_type": "answer", "output": text})
+        };
+        let mut state = registry.lock();
+        let Some(replies) = state.sessions.get_mut(session) else {
+            return;
+        };
+        let current = replies.current().map(|p| p.abort.id());
+        let Some(owner) = replies.tasks.iter_mut().find(|p| p.abort.id() == self.task) else {
+            return; // 已取消或已关闭的任务不能把结果交给复用同名 ID 的输入。
+        };
+        let background = current != Some(self.task) || owner.answered;
+        owner.answered = true;
+        let event = merged_event(id, session, answer, background, None);
+        // 已封口的结果只等较新输入的第一句答复，不能再等它的全部慢工具完成。
+        if replies.waiting_for_answer() {
+            replies.deferred.push((self.task, event));
+        } else {
+            state.events.push_back(event);
+            state.flush(session);
+        }
+        registry.dispatch(&mut state);
+    }
+}
+
 struct Pending {
     id: String,
     abort: AbortHandle,
     result: Option<Result<Value, String>>,
+    answered: bool,
+    before_submit: Option<CancellationToken>,
+    superseded: bool,
+}
+
+#[derive(Default)]
+struct Replies {
+    tasks: Vec<Pending>,
+    deferred: Vec<(tokio::task::Id, Value)>,
+}
+
+impl Replies {
+    fn current(&self) -> Option<&Pending> {
+        self.tasks.last().filter(|p| !p.superseded)
+    }
+
+    fn waiting_for_answer(&self) -> bool {
+        self.current().is_some_and(|p| !p.answered)
+    }
 }
 
 #[derive(Default)]
 struct State {
-    // 语音候选按提交顺序入栈。新候选拒识时，仍能取回决策期间已完成的旧回答。
-    sessions: HashMap<String, Vec<Pending>>,
-    // 接管只转移答复归属，不能中止已提交的设备动作或丢弃其真实回执。
-    detached: HashMap<tokio::task::Id, (String, AbortHandle)>,
-    late: HashMap<String, Vec<Value>>,
+    sessions: HashMap<String, Replies>,
     events: VecDeque<Value>,
     dispatching: bool,
     sink: Option<Arc<dyn DuplexTurnEventSink>>,
@@ -152,70 +236,69 @@ struct State {
 
 impl State {
     fn supersede(&mut self, session: &str, next: &str) {
-        if let Some(stack) = self.sessions.remove(session) {
-            for old in stack {
-                if old.result.is_none() {
-                    self.detached
-                        .insert(old.abort.id(), (session.to_owned(), old.abort));
-                }
-                let payload = json!({
-                    "supersededBy": next, "kind": "foreground", "reason": "new_user_turn",
-                    "silent": true, "mode": "cooperative"
-                });
-                self.events
-                    .push_back(base_event("TURN_SUPERSEDED", &old.id, session, payload));
+        let Some(replies) = self.sessions.get_mut(session) else {
+            return;
+        };
+        // 采用宿主接收输入的顺序。异步判定的完成顺序可能相反，不能撤销排在自己后面的输入。
+        let mut before = true;
+        replies.tasks.retain_mut(|old| {
+            if old.id == next && !old.superseded {
+                before = false;
             }
-        }
-    }
-
-    fn queue_late(&mut self, session: &str, id: &str, answer: Value) {
-        if !answer["output"]
-            .as_str()
-            .is_some_and(|s| !s.trim().is_empty())
-        {
-            return;
-        }
-        let payload = json!({
-            "output": answer, "suppressed": false, "background": true, "workers": []
+            if !before || old.superseded {
+                return true;
+            }
+            old.superseded = true;
+            let payload = json!({
+                "supersededBy": next, "kind": "foreground", "reason": "new_user_turn",
+                "silent": true, "mode": "cooperative"
+            });
+            self.events
+                .push_back(base_event("TURN_SUPERSEDED", &old.id, session, payload));
+            // 只撤销未入队的判定，已入队的输入和设备动作由 SessionEngine 管理。
+            if let Some(token) = old.before_submit.take() {
+                token.cancel();
+            }
+            old.result.is_none()
         });
-        let event = base_event("TURN_MERGED", id, session, payload);
-        self.late.entry(session.to_owned()).or_default().push(event);
     }
 
-    fn drain_late(&mut self, session: &str) {
-        if self.sessions.contains_key(session) {
+    fn flush(&mut self, session: &str) {
+        let Some(replies) = self.sessions.get_mut(session) else {
             return;
+        };
+        if !replies.waiting_for_answer() {
+            self.events
+                .extend(replies.deferred.drain(..).map(|(_, event)| event));
         }
-        for event in self.late.remove(session).unwrap_or_default() {
-            self.events.push_back(event);
+        if replies.tasks.is_empty() {
+            self.sessions.remove(session);
         }
     }
 
     fn finish(&mut self, session: &str) {
         loop {
-            let Some(stack) = self.sessions.get_mut(session) else {
+            let Some(replies) = self.sessions.get_mut(session) else {
                 return;
             };
-            let Some(result) = stack.last_mut().and_then(|p| p.result.take()) else {
-                return;
+            let Some(result) = replies
+                .tasks
+                .last_mut()
+                .filter(|p| !p.superseded)
+                .and_then(|p| p.result.take())
+            else {
+                break;
             };
-            let turn = stack.pop().expect("completed turn");
-            let restore = stack.last().map(|old| old.id.clone());
-            if stack.is_empty() {
-                self.sessions.remove(session);
-            }
+            let turn = replies.tasks.pop().expect("completed turn");
+            let restore = replies.current().map(|old| old.id.clone());
             match result {
                 Ok(value) => {
-                    let rejected = value["outcome"] == "reject";
-                    let mut payload = json!({
-                        "suppressed": false, "output": value, "workers": [], "background": false
-                    });
-                    if rejected {
-                        payload["restoredTurnId"] = json!(restore);
-                    } else {
+                    if value["outcome"] != "reject" {
                         self.supersede(session, &turn.id);
                     }
-                    self.events.push_back(base_event("TURN_MERGED", &turn.id, session, payload));
+                    if !turn.answered {
+                        self.events.push_back(merged_event(&turn.id, session, value, false, restore));
+                    }
                     self.events.push_back(base_event(
                         "TURN_COMPLETED", &turn.id, session,
                         json!({"kind": "foreground", "status": "COMPLETED"}),
@@ -227,10 +310,11 @@ impl State {
                 )),
             }
         }
+        self.flush(session);
     }
 }
 
-/// 端侧前台调度。文本轮次立即接管同一会话，语音轮次待模型确认后接管。
+/// 宿主的输入与答复事件适配。工具批次和续推由会话引擎决定。
 #[derive(Default)]
 pub struct DuplexTurnRegistry {
     state: Mutex<State>,
@@ -290,7 +374,7 @@ impl DuplexTurnRegistry {
         });
     }
 
-    /// 在当前 Tokio 运行时启动前台轮次并立即返回轮次 ID。
+    /// 在当前 Tokio 运行时提交输入并立即返回宿主调用 ID。
     /// # Errors
     /// 缺少运行时、会话 ID 为空或请求与仍在执行的轮次重名时返回错误。
     pub fn start_turn(
@@ -309,67 +393,73 @@ impl DuplexTurnRegistry {
             .filter(|s| !s.trim().is_empty())
             .unwrap_or_else(|| format!("turn_{}", uuid::Uuid::new_v4().simple()));
         let mut state = self.lock();
-        if state.sessions.values().flatten().any(|p| p.id == id) {
+        if state
+            .sessions
+            .values()
+            .flat_map(|r| &r.tasks)
+            .any(|p| !p.superseded && p.id == id)
+        {
             return Err(turn_error(
                 "TURN_ALREADY_EXISTS",
                 format!("turn '{id}' already exists"),
             ));
         }
-        let mut message = request.message;
-        if !self.voice && state.sessions.contains_key(&session) {
-            annotate_interrupt(&mut message);
+        if !self.voice {
             state.supersede(&session, &id);
         }
-        let id_for_task = id.clone();
         let registry = Arc::downgrade(self);
-        let context = DuplexTurnContext::new(&id, &session, message);
+        let mut context = DuplexTurnContext::new(&id, &session, request.message);
         let task = runtime.spawn(async move {
             let session = context.session_id.clone();
-            let tool_answer = context.tool_answer.clone();
-            // 同会话中已被接管且尚未获调度的任务不再启动。
-            let Some(scope) = registry.upgrade() else {
-                return;
+            let observer = TurnObserver {
+                registry: registry.clone(),
+                task: tokio::task::id(),
             };
-            if scope.lock().detached.remove(&tokio::task::id()).is_some() {
-                return;
-            }
-            drop(scope);
-            let result = AssertUnwindSafe(executor.run_turn(context))
-                .catch_unwind()
-                .await
-                .map_err(|_| "turn executor panicked".to_owned())
-                .and_then(|result| result.map_err(|e| e.message().to_owned()));
+            let result = if observer.before_submit(&session).is_none() {
+                Err("turn superseded".to_owned())
+            } else {
+                context.observer = Some(observer);
+                AssertUnwindSafe(executor.run_turn(context))
+                    .catch_unwind()
+                    .await
+                    .map_err(|_| "turn executor panicked".to_owned())
+                    .and_then(|result| result.map_err(|e| e.message().to_owned()))
+            };
             let Some(registry) = registry.upgrade() else {
                 return;
             };
             let mut state = registry.lock();
             // 使用任务身份，避免旧轮次取消后迟到的结果覆盖复用同名 ID 的新轮次。
-            if let Some(turn) = state
-                .sessions
-                .get_mut(&session)
-                .and_then(|stack| stack.iter_mut().find(|p| p.abort.id() == tokio::task::id()))
-            {
-                turn.result = Some(result);
-                state.finish(&session);
-            } else if state.detached.remove(&tokio::task::id()).is_some()
-                && !registry.voice
-                && tool_answer.load(Ordering::Acquire)
-            {
-                if let Ok(answer) = result {
-                    state.queue_late(&session, &id_for_task, answer);
-                }
+            let Some(replies) = state.sessions.get_mut(&session) else {
+                return;
+            };
+            let Some(index) = replies
+                .tasks
+                .iter()
+                .position(|p| p.abort.id() == tokio::task::id())
+            else {
+                return;
+            };
+            if replies.tasks[index].superseded {
+                replies.tasks.remove(index);
+            } else {
+                replies.tasks[index].result = Some(result);
             }
-            state.drain_late(&session);
+            state.finish(&session);
             registry.dispatch(&mut state);
         });
         state
             .sessions
             .entry(session.clone())
             .or_default()
+            .tasks
             .push(Pending {
                 id: id.clone(),
                 abort: task.abort_handle(),
                 result: None,
+                answered: false,
+                before_submit: Some(CancellationToken::new()),
+                superseded: false,
             });
         state.events.push_back(base_event(
             "TURN_STARTED",
@@ -386,56 +476,55 @@ impl DuplexTurnRegistry {
     /// 绑定须在 Tokio 运行时内调用，以便投递取消事件。
     pub fn cancel_turn(self: &Arc<Self>, id: &str) -> bool {
         let mut state = self.lock();
-        let Some((session, index)) = state.sessions.iter().find_map(|(key, stack)| {
-            stack
+        let Some((session, index)) = state.sessions.iter().find_map(|(key, replies)| {
+            replies
+                .tasks
                 .iter()
-                .position(|p| p.id == id)
+                .position(|p| !p.superseded && p.id == id)
                 .map(|index| (key.clone(), index))
         }) else {
             return false;
         };
-        let stack = state.sessions.get_mut(&session).expect("pending turn");
-        stack.remove(index).abort.abort();
-        if stack.is_empty() {
-            state.sessions.remove(&session);
-        }
+        let replies = state.sessions.get_mut(&session).expect("pending turn");
+        let task = replies.tasks.remove(index).abort;
+        replies.deferred.retain(|(owner, _)| *owner != task.id());
+        task.abort();
         state.events.push_back(base_event(
             "TURN_CANCELLED",
             id,
             &session,
             json!({"reason":"explicit","kind":"foreground"}),
         ));
-        state.drain_late(&session);
+        state.finish(&session);
         self.dispatch(&mut state);
         true
     }
 
     pub(crate) fn stop_voice_session(&self, session: &str) {
         let mut state = self.lock();
-        if let Some(stack) = state.sessions.remove(session) {
-            for pending in stack {
+        if let Some(replies) = state.sessions.remove(session) {
+            for pending in replies.tasks {
                 pending.abort.abort();
             }
         }
-        state.detached.retain(|_, (owner, task)| {
-            if owner == session {
-                task.abort();
-                false
-            } else {
-                true
-            }
-        });
         state.events.retain(|event| event["sessionId"] != session);
     }
 }
 
-fn annotate_interrupt(message: &mut Value) {
-    let Some(Value::String(query)) = message.get_mut("query") else {
-        return;
-    };
-    if !query.starts_with("[INTERRUPT]") && !query.trim().is_empty() {
-        query.insert_str(0, "[INTERRUPT]");
+fn merged_event(
+    id: &str,
+    session: &str,
+    answer: Value,
+    background: bool,
+    restore: Option<String>,
+) -> Value {
+    let mut payload = json!({
+        "suppressed": false, "output": answer, "workers": [], "background": background
+    });
+    if payload["output"]["outcome"] == "reject" {
+        payload["restoredTurnId"] = json!(restore);
     }
+    base_event("TURN_MERGED", id, session, payload)
 }
 
 fn base_event(type_: &str, turn_id: &str, session_id: &str, payload: Value) -> Value {

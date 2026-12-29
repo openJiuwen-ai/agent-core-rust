@@ -2,7 +2,7 @@
 use openjiuwen_core::{
     agents::{AgentCard, ReActConfig},
     controller::ControllerOutputConverter,
-    duplexagent::{react::ReactRuntimeConfig, DuplexReActAgent, StreamFrame},
+    duplexagent::{react::ReactRuntimeConfig, DuplexReActAgent, DuplexStream, StreamFrame},
     models::model_http::{PROVIDER_DEFAULT, PROVIDER_PROPERTY},
     session::{create_agent_session, StreamMode},
 };
@@ -143,7 +143,7 @@ async fn streamed_answer_has_one_copy_and_a_single_terminal() {
     };
     let client = async {
         let session = create_agent_session(Some("streaming"), Some("control"));
-        let mut stream = agent
+        let mut stream: DuplexStream = agent
             .stream_via_controller(
                 json!({"query":"问候"}),
                 &session,
@@ -432,7 +432,7 @@ async fn serial_tools_in_one_turn_do_not_block_a_second_session() {
 }
 
 #[tokio::test]
-async fn public_foreground_executor_uses_the_shared_base_session() {
+async fn persistent_executor_uses_the_shared_base_session() {
     use openjiuwen_core::duplexagent::turns::{
         DuplexTurnContext, DuplexTurnExecutor, SingleAgentTurnExecutor,
     };
@@ -464,4 +464,104 @@ async fn public_foreground_executor_uses_the_shared_base_session() {
     })
     .await
     .unwrap();
+}
+
+// 首项是被合并的输入，末项是本批输出的接收者。取消其中任意一个都必须重新冻结剩余结果。
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn cancelling_a_contributor_restarts_only_the_surviving_tool_result() {
+    for cancel_first in [true, false] {
+        timeout(
+            Duration::from_secs(10),
+            cancel_during_merged_inference(cancel_first),
+        )
+        .await
+        .expect("remaining input must not wait for the cancelled model");
+    }
+}
+
+async fn cancel_during_merged_inference(cancel_first: bool) {
+    use openjiuwen_core::{
+        duplexagent::turns::{DuplexTurnContext, DuplexTurnExecutor, SingleAgentTurnExecutor},
+        runner::Runner,
+        tools::{LocalFunction, ToolCard},
+    };
+    let id = if cancel_first {
+        "cancel_first"
+    } else {
+        "cancel_owner"
+    };
+    let (agent, listener) = named_host(id, false).await;
+    let name = format!("merged_tool_{id}");
+    let card = ToolCard::new(&name, &name, "验证合并后撤销单个输入");
+    let (start_tx, mut starts) = tokio::sync::mpsc::unbounded_channel();
+    let (release, wait) = std::sync::mpsc::channel::<()>();
+    let wait = std::sync::Mutex::new(wait);
+    let tool = LocalFunction::new(card.clone(), move |args| {
+        let tool_id = args["id"].as_str().unwrap();
+        start_tx.send(tool_id.to_owned()).unwrap();
+        if tool_id == "T11" {
+            wait.lock()
+                .unwrap()
+                .recv_timeout(Duration::from_secs(8))
+                .unwrap();
+        }
+        Ok(json!(tool_id))
+    });
+    Runner::global()
+        .write()
+        .await
+        .add_tool_with_tag(Arc::new(tool), id);
+    agent.add_tool_shared(card).await.unwrap();
+    let executor = Arc::new(SingleAgentTurnExecutor::new(agent.clone()));
+    let start = |input: &'static str| {
+        let executor = executor.clone();
+        tokio::spawn(async move {
+            executor
+                .run_turn(DuplexTurnContext::new(
+                    input,
+                    "session",
+                    json!({
+                        "query":input,"merge_window_ms":6000,"merge_extend_ms":0
+                    }),
+                ))
+                .await
+        })
+    };
+    let plan = |tool_id: &str| {
+        json!({"role":"assistant","tool_calls":[{
+            "id":tool_id,"type":"function","function":{"name":name,
+            "arguments":json!({"id":tool_id}).to_string()}
+        }]})
+    };
+    let first = start("first");
+    complete(next_request(&listener).await.0, plan("T11")).await;
+    assert_eq!(starts.recv().await.as_deref(), Some("T11"));
+    let second = start("second");
+    complete(next_request(&listener).await.0, plan("T21")).await;
+    assert_eq!(starts.recv().await.as_deref(), Some("T21"));
+    release.send(()).unwrap();
+    let (obsolete, merged) = next_request(&listener).await;
+    let tool_ids = |body: &Value| {
+        body["messages"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter_map(|row| row["tool_call_id"].as_str().map(str::to_owned))
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(tool_ids(&merged), ["T11", "T21"]);
+    let (cancel, other, expected) = if cancel_first {
+        (first, second, "T21")
+    } else {
+        (second, first, "T11")
+    };
+    cancel.abort();
+    assert!(cancel.await.unwrap_err().is_cancelled());
+    let (current, request) = next_request(&listener).await;
+    assert_eq!(tool_ids(&request), [expected]);
+    drop(obsolete);
+    complete(current, json!({"role":"assistant","content":"kept"})).await;
+    assert_eq!(other.await.unwrap().unwrap()["output"], "kept");
+    assert!(starts.try_recv().is_err());
+    agent.stop().await;
 }

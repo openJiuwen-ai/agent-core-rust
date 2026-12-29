@@ -27,15 +27,14 @@ impl ToolSessionChannel for TurnChannel<'_> {
         payload: Value,
     ) -> Result<(), String> {
         // 工具进度随本轮流转发，普通调用只收集最终结果。终态只能由会话提交产生。
-        if !self.turn.stream {
+        let Some(output) = &self.turn.output else {
             return Ok(());
-        }
+        };
         if matches!(chunk_type, "answer" | "error" | "cancelled" | "llm_output") {
             return Err(format!("reserved agent stream type: {chunk_type}"));
         }
         let frame = OutputSchema::new(chunk_type, index, payload);
-        self.turn
-            .output
+        output
             .send(StreamFrame::Raw(frame))
             .await
             .map_err(|_| "turn stream closed".to_owned())
@@ -82,7 +81,7 @@ impl Tools for Ports {
                 _ = token.cancelled() => return,
                 guard = turn.serial_tools.lock() => guard,
             };
-            if turn.cancelled.load(Ordering::Acquire) || token.is_cancelled() {
+            if turn.cancelled.is_cancelled() || token.is_cancelled() {
                 return;
             }
             if let (Some(voice), Some(calls)) = (&turn.voice, turn.voice_plan.get()) {
