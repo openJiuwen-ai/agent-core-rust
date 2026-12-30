@@ -119,7 +119,19 @@ pub struct Input {
     /// DA 必须指定委派回复目标，SA 必须留空。
     pub reply_to: Option<String>,
     pub remaining: Duration,
+    /// `duplex.preemptActiveRound=false` 仅排队，不抢占活动轮或撤销已排队的重试。省略时沿用默认抢占策略。
     pub attributes: Attributes,
+}
+
+impl Input {
+    pub(crate) const PREEMPT_ACTIVE_ROUND: &'static str = "duplex.preemptActiveRound";
+
+    pub(crate) fn may_preempt(&self) -> bool {
+        self.attributes
+            .get(Self::PREEMPT_ACTIVE_ROUND)
+            .map(String::as_str)
+            != Some("false")
+    }
 }
 
 /// 某次准备或生成所见的只读快照。共享历史在本轮内保持不变。

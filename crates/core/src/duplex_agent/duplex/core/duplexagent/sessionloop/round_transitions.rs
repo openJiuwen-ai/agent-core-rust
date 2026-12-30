@@ -25,13 +25,15 @@ impl AsyncReactLoop {
             self.respond(&input.input_id, "REJECTED", "duplicate reply target");
             return;
         }
-        let active = self
-            .state
-            .active
-            .as_ref()
-            .map_or("", |r| r.input.key.as_str());
-        if let Some(old) = self.state.inputs.waiting_retry(active).cloned() {
-            self.end_waiting(&old, "CANCELLED", "PREEMPTED");
+        if input.may_preempt() {
+            let active = self
+                .state
+                .active
+                .as_ref()
+                .map_or("", |r| r.input.key.as_str());
+            if let Some(old) = self.state.inputs.waiting_retry(active).cloned() {
+                self.end_waiting(&old, "CANCELLED", "PREEMPTED");
+            }
         }
         let deadline = after(
             self.now,
@@ -712,7 +714,7 @@ impl AsyncReactLoop {
             self.fail(r, "REJECTED", "DENIED");
             return;
         }
-        if r.user() && self.state.inputs.waiting_user(&r.input.key) {
+        if r.user() && self.state.inputs.has_challenger(&r.input.key) {
             self.fail(r, "CANCELLED", "PREEMPTED");
             return;
         }

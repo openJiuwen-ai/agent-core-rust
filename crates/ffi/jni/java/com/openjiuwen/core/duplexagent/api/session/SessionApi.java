@@ -64,6 +64,7 @@ public final class SessionApi {
         }
     }
 
+    /** attributes 中 duplex.preemptActiveRound=false 表示立即排队但不抢占活动轮或撤销重试。省略时沿用默认策略。 */
     public record Input(String inputId,
             String text,
             Optional<String> replyTo,

@@ -538,7 +538,7 @@ impl AsyncReactLoop {
     }
 
     fn challenge(&mut self, r: &mut RoundState) {
-        if !self.state.inputs.waiting_user(&r.input.key) {
+        if !self.state.inputs.has_challenger(&r.input.key) {
             if r.protect_until.take().is_some() {
                 self.state.deadlines.remove(Kind::Protect, "protect");
                 if let Some(p) = r.permit {
@@ -1027,7 +1027,7 @@ impl AsyncReactLoop {
             }
             Kind::Round => self.with_active(|this, r| this.stage_failure(r, true)),
             Kind::Protect => self.with_active(|this, r| {
-                if this.state.inputs.waiting_user(&r.input.key) {
+                if this.state.inputs.has_challenger(&r.input.key) {
                     this.interrupt(r, "PREEMPTED", true);
                 } else {
                     r.protect_until = None;

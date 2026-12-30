@@ -52,21 +52,34 @@ impl PendingInputs {
         self.batches.last().map(|(_, entry)| entry)
     }
     pub(super) fn select_next(&self) -> Option<&PendingInput> {
-        self.users
-            .values()
-            .find(|u| u.attempt == 0)
-            .or_else(|| self.users.values().find(|u| u.retry_at.is_none()))
-            .or_else(|| {
-                self.batches
-                    .values()
-                    .next()
-                    .filter(|b| b.retry_at.is_none())
-            })
+        // 后来的非抢占输入不能越过正在退避的重试。普通输入仍按原策略优先。
+        let mut retry = None;
+        for user in self.users.values() {
+            if user.attempt == 0 {
+                if retry.is_none() || user.user().is_some_and(|u| u.event.may_preempt()) {
+                    return Some(user);
+                }
+                break;
+            }
+            retry.get_or_insert(user);
+        }
+        retry.filter(|u| u.retry_at.is_none()).or_else(|| {
+            self.batches
+                .values()
+                .next()
+                .filter(|b| b.retry_at.is_none())
+        })
     }
     pub(super) fn waiting_user(&self, except: &str) -> bool {
         self.users
             .values()
             .any(|u| u.key != except && u.attempt == 0)
+    }
+    // 工具合并仍要看全部待处理的用户输入，只有抢占决策才过滤不能打断的输入。
+    pub(super) fn has_challenger(&self, except: &str) -> bool {
+        self.users.values().any(|u| {
+            u.key != except && u.attempt == 0 && u.user().is_some_and(|v| v.event.may_preempt())
+        })
     }
     pub(super) fn waiting_retry(&self, except: &str) -> Option<&PendingInput> {
         self.users
