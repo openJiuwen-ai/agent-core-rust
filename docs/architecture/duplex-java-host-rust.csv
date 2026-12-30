@@ -5,11 +5,13 @@ AgentCommonSDK/agent-common-sdk-jiuwen/src/main/java/com/yinwang/agentcommonsdk/
 AgentCommonSDK/agent-common-sdk-jiuwen/src/main/java/com/yinwang/agentcommonsdk/jiuwen/sessionadapter/SessionOutput.java,,shared,SDK 将原始输入绑定到 Endpoint，Rust 内核经 JNI 回调同一 Java 端点
 AgentCommonSDK/agent-common-sdk-jiuwen/src/main/java/com/yinwang/agentcommonsdk/jiuwen/sessionadapter/SessionOutputQueue.java,,shared,SDK 的共享实现按会话复用 OutputQueue
 AgentCommonSDK/agent-common-sdk-jiuwen/src/main/java/com/yinwang/agentcommonsdk/jiuwen/sessionadapter/SessionRegistration.java,,shared,同一份会话注册代码调用 forSessions 和 openSession
-mock_services/duplex-android-host/src/main/java/com/openjiuwen/core/duplexagent/DuplexAgentTurnRuntime.java,crates/core/src/duplex_agent/duplex/host/android.rs,native,Android 文本宿主，JNI 桥见 crates/ffi/jni/src/jni_duplex_turns.rs
-mock_services/duplex-android-host/src/main/java/com/openjiuwen/core/duplexagent/DuplexVoiceRuntime.java,crates/ffi/jni/src/jni_voice_runtime.rs,adapter,保持语音门面与生命周期，内部策略复用 voice_turn_runtime.rs
-mock_services/duplex-android-host/src/main/java/com/openjiuwen/core/duplexagent/VoiceTurnRuntime.java,crates/core/src/duplex_agent/duplex/host/voice_turn_runtime.rs,native,语音拒识、打断恢复和宿主交付
+mock_services/duplex-android-host/src/main/java/com/openjiuwen/core/duplexagent/AndroidSession.java,,shared,Java 后端的会话输入绑定
+mock_services/duplex-android-host/src/main/java/com/openjiuwen/core/duplexagent/DuplexAgentTurnRuntime.java,,shared,两种后端共用 openSession、evaluate、submit 和 cancel 以及前台接管、输出排序和封口交付
+mock_services/duplex-android-host/src/main/java/com/openjiuwen/core/duplexagent/DuplexVoiceRuntime.java,,shared,两种后端共用语音门面和生命周期
+mock_services/duplex-android-host/src/main/java/com/openjiuwen/core/duplexagent/VoiceTurnRuntime.java,,shared,两种后端共用录音、拒识、插话恢复和播报
 mock_services/duplex-android-host/src/main/java/com/yinwang/systemlocal/android/host/AndroidBindings.java,crates/ffi/jni/src/duplex_react_agent.rs,adapter,Java 后端装配本地端口，Rust 后端在 JNI 创建 DuplexReActAgent
 mock_services/duplex-android-host/src/main/java/com/yinwang/systemlocal/android/host/AndroidChatClient.java,crates/core/src/models/model_clients/openai_client.rs,native,本地模型请求和增量响应，流解析见 chat_completion_stream.rs
+mock_services/duplex-android-host/src/rust/java/com/openjiuwen/core/duplexagent/AndroidSession.java,crates/ffi/jni/src/jni_session/local.rs,adapter,通过 JniSession 绑定本地输入和观察者
 mock_services/duplex-android-host/src/rust/java/com/yinwang/systemlocal/android/host/AndroidBindings.java,crates/ffi/jni/src/duplex_react_agent.rs,adapter,Rust 后端的 Java 装配方法，在首次开会话之前配置合并窗口
 mock_services/sa-service/sa-service-service/src/main/java/com/yinwang/saservice/service/agent/latesay/LateSayDeliveryService.java,,shared,SA 晚到消息的宿主投递服务保持 Java 实现
 mock_services/system-local-android/app/src/main/java/com/yinwang/systemlocal/android/MainActivity.java,,shared,文本示例共用同一份 Activity，从 AndroidBindings 选择后端

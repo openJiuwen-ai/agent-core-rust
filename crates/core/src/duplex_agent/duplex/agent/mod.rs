@@ -46,8 +46,9 @@ mod session_output;
 mod tools;
 
 pub use duplex_stream::{DuplexStream, StreamFrame};
-pub(crate) use invocation::Delivery;
-use invocation::{BoundInput, InputPorts, LocalReply};
+pub use invocation::BoundInput;
+use invocation::Delivery;
+use invocation::{InputPorts, LocalReply};
 use ports::Ports;
 pub use session_output::{Endpoint, SessionObserver, SessionOutput};
 
@@ -121,7 +122,7 @@ impl DuplexReActAgent {
             })
             .to_string(),
             pre: vec!["voice".into()],
-            race: Vec::new(),
+            race: vec![context::REJECTOR.into()],
         };
         *lock(&ports.initial) = Some(definition.clone());
         Self::assemble(
@@ -206,6 +207,20 @@ impl DuplexReActAgent {
     /// # Errors
     /// 非本地实例、配置无效或引擎已关闭时返回错误。
     pub fn configure_window(&self, wait_ms: u64, extend_ms: u64) -> Result<bool, BaseError> {
+        self.configure_window_with_progress(wait_ms, extend_ms, true)
+    }
+
+    /// 首次打开本地会话前绑定窗口（毫秒）和超时进度策略。已绑定时返回 false。
+    /// 关闭超时进度后，窗口仍按时结算已完成的工具组，未完成的组等真实回执。
+    ///
+    /// # Errors
+    /// 非本地实例、配置无效或引擎已关闭时返回错误。
+    pub fn configure_window_with_progress(
+        &self,
+        wait_ms: u64,
+        extend_ms: u64,
+        timeout_settle: bool,
+    ) -> Result<bool, BaseError> {
         let ports = self.local_ports()?;
         if ports.stopped.load(Ordering::Acquire) {
             return Err(controller_error("duplex agent stopped"));
@@ -217,6 +232,7 @@ impl DuplexReActAgent {
         let mut json: Value = serde_json::from_str(&next.config_json).map_err(controller_error)?;
         json["mergeWaitMs"] = json!(wait_ms);
         json["mergeWindowExtendMs"] = json!(extend_ms);
+        json["timeoutSettleEnabled"] = json!(timeout_settle);
         next.config_json = json.to_string();
         let receipt = self.engine.reload_definition(next);
         if receipt.status != "APPLIED" {
@@ -300,7 +316,7 @@ impl DuplexReActAgent {
         let (output, rx) = mpsc::channel(if stream { 64 } else { 1 });
         let scope = self.scope(host.get_session_id());
         let session = self.open_local(scope, Attributes::new(), host).await?;
-        let mut binding = self.bind_input(
+        let binding = self.bind_input(
             &session,
             inputs,
             host,
@@ -309,16 +325,9 @@ impl DuplexReActAgent {
             stream.then(|| output.clone()),
         )?;
         let owner = Arc::downgrade(&binding.owner);
-        let receipt = if binding.accept().await? {
-            Some(session.submit(binding.input()))
-        } else {
-            None
-        };
+        let receipt = session.submit(binding.input());
         tokio::spawn(async move {
-            let result = match receipt {
-                Some(receipt) => binding.finish(receipt).await,
-                None => Ok(json!({"result_type":"reject","output":""})),
-            };
+            let result = binding.finish(receipt).await;
             let payload = match result {
                 Ok(answer) => {
                     ControllerOutputPayload::task_completion(vec![DataFrame::json(answer)])
@@ -407,6 +416,9 @@ impl DuplexReActAgent {
         host: &HostSession,
         observer: Option<Delivery>,
     ) -> Result<BoundInput, BaseError> {
+        if !session.belongs_to(&self.engine, &self.scope(host.get_session_id())) {
+            return Err(controller_error("foreign or closed local session"));
+        }
         self.bind_input(session, inputs, host, observer, None, None)
     }
 
@@ -451,6 +463,7 @@ impl DuplexReActAgent {
             seq: AtomicU32::new(0),
             answer: Mutex::default(),
             interrupted: AtomicBool::new(false),
+            rejected_by: OnceLock::new(),
             cancelled: cancelled.clone(),
         });
         let owner = Arc::new(InputPorts {
@@ -474,7 +487,8 @@ impl DuplexReActAgent {
             owner,
             ports: ports.clone(),
             query,
-            finished: false,
+            finished: AtomicBool::new(false),
+            claimed: AtomicBool::new(false),
         })
     }
 
@@ -532,9 +546,7 @@ impl DuplexReActAgent {
             .open_session(self.scope(id), Attributes::new())
             .await
             .unwrap();
-        session
-            .evaluate(|rows| async move { Ok(context::voice_messages(&rows, &rows)) })
-            .await
-            .unwrap()
+        let rows = session.history().await;
+        context::voice_messages(&rows, &rows)
     }
 }

@@ -4,7 +4,7 @@ use crate::helpers::{
     jni_result_or_error, new_jstring,
 };
 use jni::objects::{JObject, JString};
-use jni::sys::{jlong, jstring};
+use jni::sys::{jboolean, jlong, jstring, JNI_FALSE};
 use jni::JNIEnv;
 use openjiuwen_core::{
     agents::{AgentCard, ReActConfig},
@@ -77,7 +77,7 @@ pub fn register_duplex_react_agent_methods(env: &mut JNIEnv) {
         },
         jni::NativeMethod {
             name: jni::strings::JNIString::from("configureWindow"),
-            sig: jni::strings::JNIString::from("(JJ)V"),
+            sig: jni::strings::JNIString::from("(JJZ)V"),
             fn_ptr: duplex_configure_window as *mut std::ffi::c_void,
         },
         jni::NativeMethod {
@@ -256,6 +256,7 @@ extern "system" fn duplex_configure_window(
     obj: JObject,
     wait: jlong,
     extend: jlong,
+    timeout_settle: jboolean,
 ) {
     if wait < 0 || extend < 0 {
         let _ = env.throw_new(
@@ -270,7 +271,11 @@ extern "system" fn duplex_configure_window(
         return;
     };
     let _guard = crate::TOKIO_RUNTIME.enter();
-    if let Err(error) = agent.configure_window(wait as u64, extend as u64) {
+    if let Err(error) = agent.configure_window_with_progress(
+        wait as u64,
+        extend as u64,
+        timeout_settle != JNI_FALSE,
+    ) {
         let _ = env.throw_new("java/lang/IllegalArgumentException", error.message());
     }
 }

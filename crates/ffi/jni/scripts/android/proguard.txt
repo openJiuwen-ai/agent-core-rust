@@ -17,7 +17,7 @@
 #   2. Rust holds class and member names as string literals and resolves them
 #      at call time (env.find_class + call_static_method / get_field_string):
 #      com/openjiuwen/jni/** (JniDuplexReActAgent, JniReActAgent,
-#      JniSession, JniVoiceRuntime, JniMcpClient, JniWorkflow, ...), plus
+#      JniSession, JniMcpClient, JniWorkflow, ...), plus
 #      com.openjiuwen.core.runner.drunner.remoteclient.StreamingRemoteAgent,
 #      com.openjiuwen.core.foundation.llm.ModelCallIdContext,
 #      com.openjiuwen.core.common.logging.JniJulLogBridge, and the agentId

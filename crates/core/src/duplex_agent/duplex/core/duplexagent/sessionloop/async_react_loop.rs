@@ -200,10 +200,39 @@ impl AsyncReactLoop {
                 );
             }
             Release(reason) => self.close(&reason),
-            Evaluate(reply) => {
-                // 只读同一份已提交快照。判定占用模型额度，不创建新的业务轮或历史记录。
+            Evaluate(input, deadline, reply) => {
+                if reply.is_closed() {
+                    return;
+                }
+                // 只读判定使用独立的轮次标识，不占用业务轮序号，也不抢占 active。
+                let state = &self.state;
+                let view = View {
+                    scope: state.identity.scope.clone(),
+                    generation: state.identity.generation,
+                    epoch: self.seq.wrapping_neg(),
+                    revision: state.snapshot.revision,
+                    definition_version: state.config.version,
+                    catalog_revision: state.catalog.revision,
+                    source: "U".into(),
+                    origin_id: input.input_id.clone(),
+                    output_target: state.identity.scope.session_id.clone(),
+                    segment_seq: 0,
+                    history: state.snapshot.history.clone(),
+                    environment: Attributes::from([("inputId".into(), input.input_id.clone())]),
+                };
+                let frozen = Frozen {
+                    view,
+                    items: vec![Message::user(input.input_id, input.text)],
+                    cut_seq: self.seq,
+                    deadline,
+                };
                 let permit = self.state.reserve(Resource::Model);
-                let _ = reply.send((self.state.snapshot.history.clone(), permit));
+                self.effects
+                    .push(Effect::Evaluate(Arc::new(frozen), permit, reply));
+            }
+            #[cfg(test)]
+            History(reply) => {
+                let _ = reply.send(self.state.snapshot.history.clone());
             }
             Input(input) => self.arrival(input),
             Cancel(req, target, reason) => {
@@ -460,7 +489,10 @@ impl AsyncReactLoop {
         }
         r.fixed = r.safe_answer.is_some() || self.prepared_batch(r);
         let items = if let Some(user) = r.input.user() {
-            let raw = &user.event.text;
+            let raw = r
+                .effective_attributes
+                .get("query")
+                .unwrap_or(&user.event.text);
             let annotated = user.awaiting_tool_answer
                 && r.view
                     .environment
@@ -538,7 +570,7 @@ impl AsyncReactLoop {
     }
 
     fn challenge(&mut self, r: &mut RoundState) {
-        if !self.state.inputs.waiting_user(&r.input.key) {
+        if !self.state.inputs.has_challenger(&r.input.key) {
             if r.protect_until.take().is_some() {
                 self.state.deadlines.remove(Kind::Protect, "protect");
                 if let Some(p) = r.permit {
@@ -660,7 +692,7 @@ impl AsyncReactLoop {
             source: r.view.source.clone(),
             reply: r.input.reply.clone(),
             members: plans.iter().map(|c| c.plan.call_id.clone()).collect(),
-            input_attributes: self.original_attributes(&r.input),
+            input_attributes: self.binding(r),
             from_matcher: r.matched,
             in_window: false,
             released: false,
@@ -1027,7 +1059,7 @@ impl AsyncReactLoop {
             }
             Kind::Round => self.with_active(|this, r| this.stage_failure(r, true)),
             Kind::Protect => self.with_active(|this, r| {
-                if this.state.inputs.waiting_user(&r.input.key) {
+                if this.state.inputs.has_challenger(&r.input.key) {
                     this.interrupt(r, "PREEMPTED", true);
                 } else {
                     r.protect_until = None;

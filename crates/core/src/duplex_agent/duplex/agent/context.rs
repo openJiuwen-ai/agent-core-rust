@@ -1,5 +1,47 @@
-//! 只有已接受的输入才写入历史。音频判定读取正式会话最近一次提交的快照。
+//! 本地上下文与正式轮匹配器。只归档引擎裁定的消息，拒识写入静默答复，不保存音频。
 use super::*;
+
+pub(super) const REJECTOR: &str = "rejector_llm";
+pub(super) const SILENT: &str = "<silent/>";
+
+/// 只转交本次语音输入绑定的拒识器，不能让它成为另一个工具规划器。
+pub(super) struct RejectionMatcher(pub(super) Arc<Ports>);
+
+#[async_trait]
+impl Matcher for RejectionMatcher {
+    async fn match_input(&self, input: RoundInput) -> PortResult<Match> {
+        if input.view.source != "U" {
+            return Ok(Match::Miss);
+        }
+        let turn = self.0.lookup(&input.view)?;
+        if turn.voice.is_none() {
+            return Ok(Match::Miss);
+        }
+        let Some(matcher) = turn
+            .reply
+            .observer
+            .as_ref()
+            .and_then(|o| o.rejection_matcher())
+        else {
+            return Ok(Match::Miss);
+        };
+        // 失败、非静默或附带调用的结果都交回主模型。正式轮统一处理超时与迟到的候选。
+        match matcher.match_input(input).await {
+            Ok(Match::Hit {
+                answer,
+                covered_ids,
+            }) if answer.silent && answer.calls.is_empty() => Ok(Match::Hit {
+                answer: Answer {
+                    text: SILENT.into(),
+                    silent: true,
+                    ..Default::default()
+                },
+                covered_ids,
+            }),
+            _ => Ok(Match::Miss),
+        }
+    }
+}
 
 pub(super) struct History {
     writer: Option<Arc<checkpoint::Writer>>,
@@ -90,12 +132,18 @@ impl Hooks for Ports {
 impl Matcher for Ports {
     async fn match_input(&self, input: RoundInput) -> PortResult<Match> {
         let turn = self.lookup(&input.view)?;
-        let Some(voice) = &turn.voice else {
-            return Ok(Match::Miss);
-        };
         let answer = if input.view.source == "T" {
+            // 观察者只看到当前批次已提交的工具结果，未命中时沿用模型续轮。
+            if turn.voice.is_none() && turn.reply.observer.is_none() {
+                return Ok(Match::Miss);
+            }
             let batch = voice_messages(&input.input, &input.view.history);
-            voice::tool_answer(voice, &batch).map(|text| Answer {
+            let text = match (&turn.voice, &turn.reply.observer) {
+                (Some(voice), _) => voice::tool_answer(voice, &batch),
+                (None, Some(observer)) => observer.match_tools(&batch)?,
+                (None, None) => None,
+            };
+            text.map(|text| Answer {
                 silent: text.is_empty(),
                 text,
                 ..Default::default()
@@ -153,7 +201,7 @@ fn project(history: &[Message]) -> impl Fn(&Message) -> BaseMessage + '_ {
     }
 }
 
-/// 只投影真实的语音输入。进度占位保留在会话中，不能当成已完成动作交给模板。
+/// 进度占位保留在会话中，不能当成已完成动作交给文本或语音模板。
 pub(super) fn voice_messages(rows: &[Message], history: &[Message]) -> Vec<BaseMessage> {
     rows.iter()
         .filter(|row| !row.progress)

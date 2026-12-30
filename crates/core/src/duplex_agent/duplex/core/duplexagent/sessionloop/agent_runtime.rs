@@ -6,7 +6,7 @@ use super::{
     capacity_pool::CapacityPool,
     context_engine::ContextEngine,
     effect::Effect,
-    effect_executor::{EffectExecutor, Prepared},
+    effect_executor::{diagnostic, observe, EffectExecutor, Prepared},
     loop_event::{Envelope, LoopEvent},
     scheduler::Clock,
     session_mailbox::{Observer, SessionMailbox},
@@ -114,10 +114,17 @@ fn validate(d: Definition, ports: &Bindings, version: u64) -> PortResult<Publish
             "modelRetries" | "writeRetries" => {
                 v.as_i64().is_some_and(|n| n >= 0 && n <= i32::MAX as i64)
             }
-            "roundMs" | "toolMs" | "prepareMs" | "capacityMs" | "modelMs" | "afterMs"
-            | "matcherMs" | "idleMs" | "idleCheckMs" | "drainMs" | "ackMs" => {
-                v.as_i64().is_some_and(|n| n > 0)
-            }
+            "roundMs"
+            | "toolMs"
+            | "prepareMs"
+            | "capacityMs"
+            | "modelMs"
+            | "afterMs"
+            | "matcherMs"
+            | "idleMs"
+            | "historyLoadTimeoutMs"
+            | "drainMs"
+            | "ackMs" => v.as_i64().is_some_and(|n| n > 0),
             "uaWaitMs"
             | "taWaitMs"
             | "raceMs"
@@ -132,10 +139,12 @@ fn validate(d: Definition, ports: &Bindings, version: u64) -> PortResult<Publish
             | "timeoutSettleEnabled" => v.is_boolean(),
             "interruptPrefix" => v.is_string(),
             "streamingSayPolicy" => matches!(v.as_str(), Some("INTERRUPT" | "WAIT_COMPLETE")),
-            "requiredMatchers" | "stopOnError" => v.as_array().is_some_and(|a| {
-                a.iter()
-                    .all(|x| x.as_str().is_some_and(|s| !s.trim().is_empty()))
-            }),
+            "requiredMatchers" | "stopOnError" | "passOnMatcherTimeout" => {
+                v.as_array().is_some_and(|a| {
+                    a.iter()
+                        .all(|x| x.as_str().is_some_and(|s| !s.trim().is_empty()))
+                })
+            }
             "toolTimeouts" => v.as_object().is_some_and(|a| {
                 a.iter()
                     .all(|(name, n)| !name.trim().is_empty() && n.as_i64().is_some_and(|ms| ms > 0))
@@ -162,6 +171,16 @@ fn validate(d: Definition, ports: &Bindings, version: u64) -> PortResult<Publish
     if !required.iter().all(|id| d.pre.contains(id)) {
         return Err(PortError::invalid("mandatory matcher must be PRE"));
     }
+    let stop_on_error: HashSet<_> = list("stopOnError").into_iter().collect();
+    let mut pass_on_matcher_timeout = HashSet::new();
+    for id in list("passOnMatcherTimeout") {
+        if !required.contains(&id)
+            || stop_on_error.contains(&id)
+            || !pass_on_matcher_timeout.insert(id)
+        {
+            return Err(PortError::invalid("invalid passOnMatcherTimeout"));
+        }
+    }
     let model_ms = num("modelMs", 120000);
     let ua = num("uaWaitMs", 3000);
     let generation = Generation {
@@ -179,10 +198,12 @@ fn validate(d: Definition, ports: &Bindings, version: u64) -> PortResult<Publish
         race_ms: num("raceMs", 3000),
         retries: num("modelRetries", 1) as u32,
         retry_ms: num("retryMs", 100),
-        stop_on_error: list("stopOnError").into_iter().collect(),
+        stop_on_error,
+        pass_on_matcher_timeout,
     };
     let lifecycle = Lifecycle {
         idle_ms: num("idleMs", 300000),
+        history_load_timeout_ms: num("historyLoadTimeoutMs", 2000),
         drain_ms: num("drainMs", 30000),
         ack_ms: num("ackMs", 10000),
         retries: num("writeRetries", 2) as u32,
@@ -523,7 +544,7 @@ impl Pending {
     fn begin(&mut self, identity: Arc<Identity>, config: &Config, hooks: Arc<dyn Hooks>) {
         let (tx, rx) = watch::channel(None);
         self.prepared = Some(rx);
-        let mut original = self.input.clone();
+        let original = self.input.clone();
         let budget = original
             .remaining
             .min(Duration::from_millis(config.prepare_ms))
@@ -531,17 +552,26 @@ impl Pending {
         tokio::spawn(async move {
             let prepare =
                 hooks.before_invoke(&identity.scope, identity.generation, original.clone());
-            if let Ok(Ok(Ok(prepared))) =
-                tokio::time::timeout(budget, AssertUnwindSafe(prepare).catch_unwind()).await
+            let effective = match tokio::time::timeout(
+                budget,
+                AssertUnwindSafe(prepare).catch_unwind(),
+            )
+            .await
             {
-                original.attributes.extend(
-                    prepared
-                        .attributes
-                        .into_iter()
-                        .filter(|(k, _)| k.starts_with("rail.request.")),
-                );
-            }
-            tx.send_replace(Some(original));
+                Ok(Ok(Ok(edited))) if edited.preserves_controls(&original) => edited,
+                Ok(Ok(Ok(_))) => {
+                    diagnostic(
+                        &identity.scope,
+                        identity.generation,
+                        "beforeInvoke",
+                        &format!("inputId={}", original.input_id),
+                        "invalidControls",
+                    );
+                    original
+                }
+                _ => original,
+            };
+            tx.send_replace(Some(effective));
         });
     }
     fn complete(
@@ -575,9 +605,15 @@ impl Pending {
                     .ok()
                     .and_then(|v| v.clone());
                 if let Some(input) = input {
-                    hooks
-                        .after_invoke(&identity.scope, identity.generation, input, receipt)
-                        .await;
+                    let id = input.input_id.clone();
+                    observe(
+                        &identity.scope,
+                        identity.generation,
+                        "afterInvoke",
+                        || format!("inputId={id}"),
+                        hooks.after_invoke(&identity.scope, identity.generation, input, receipt),
+                    )
+                    .await;
                 }
             });
         }
@@ -641,7 +677,7 @@ impl Slot {
         let loaded = tokio::select! {
             biased;
             _ = self.closing.cancelled() => None,
-            result = tokio::time::timeout(Duration::from_secs(30), port.load(minimum)) => Some(result),
+            result = tokio::time::timeout(Duration::from_millis(self.config.lifecycle.history_load_timeout_ms), port.load(minimum)) => Some(result),
         };
         let result = match loaded {
             None => Ok("closed during load".into()),
@@ -729,14 +765,11 @@ impl Slot {
                         }
                         other => {
                             let prepared = match &other {
-                                Effect::Prepare(view, _) => {
-                                    view.environment.get("inputId").and_then(|id| {
-                                        self.requests()
-                                            .inputs
-                                            .get(id)
-                                            .and_then(|p| p.prepared.clone())
-                                    })
-                                }
+                                Effect::Prepare(view, _) if view.source == "U" => self
+                                    .requests()
+                                    .inputs
+                                    .get(&view.origin_id)
+                                    .and_then(|p| p.prepared.clone()),
                                 _ => None,
                             };
                             executor.execute(other, prepared);
@@ -747,8 +780,16 @@ impl Slot {
                 Ok(reason)
             }
         };
+        let identity = self.identity.clone();
         tokio::spawn(async move {
-            port.close().await;
+            observe(
+                &identity.scope,
+                identity.generation,
+                "contextClose",
+                String::new,
+                port.close(),
+            )
+            .await;
         });
         result
     }
@@ -839,26 +880,53 @@ impl Session {
         result
     }
 
-    /// 只读判定与业务轮共享会话快照和容量池。取消会同时撤回排队或执行中的任务。
-    pub(crate) async fn evaluate<T, F>(
-        &self,
-        work: impl FnOnce(Arc<[Message]>) -> F,
-    ) -> PortResult<T>
-    where
-        F: std::future::Future<Output = PortResult<T>>,
-    {
-        self.ready().await?;
-        let (tx, rx) = oneshot::channel();
-        self.slot.mailbox.post(LoopEvent::Evaluate(tx));
+    /// 只读判定使用与业务轮相同的模型端口和上下文窗口。排队与生成共享输入预算。
+    /// 丢弃 future 会撤销本次判定，不影响当前正在执行的业务轮。
+    ///
+    /// # Errors
+    /// DA 会话、非法输入、会话关闭、预算耗尽或模型执行失败时返回端口错误。
+    pub async fn evaluate(&self, input: Input) -> PortResult<Answer> {
+        if self.slot.config.da
+            || input.reply_to.is_some()
+            || input.input_id.trim().is_empty()
+            || input.remaining.is_zero()
+        {
+            return Err(PortError::invalid(
+                "expected SA input with remaining budget",
+            ));
+        }
+        let clock = self._owner.0.clock;
+        let deadline = clock
+            .now()
+            .saturating_add(input.remaining.as_nanos().min(u64::MAX as u128) as u64);
+        let evaluation = async {
+            self.ready().await?;
+            let (tx, rx) = oneshot::channel();
+            self.slot
+                .mailbox
+                .post(LoopEvent::Evaluate(input, deadline, tx));
+            rx.await
+                .map_err(|_| PortError::invalid("evaluation closed"))?
+        };
         tokio::select! {
             biased;
             _ = self.slot.closing.cancelled() => Err(PortError::invalid("session closed")),
-            answer = async {
-                let (history, permit) = rx.await.map_err(|_| PortError::invalid("session closed"))?;
-                let _reservation = self._owner.0.models.reserve_model(permit).await;
-                work(history).await
-            } => answer,
+            _ = clock.until(Some(deadline)) => Err(PortError::invalid("evaluation timeout")),
+            answer = evaluation => answer,
         }
+    }
+
+    pub(crate) fn belongs_to(&self, agent: &Agent, scope: &Scope) -> bool {
+        Arc::ptr_eq(&self._owner.0, &agent.0)
+            && self.slot.identity.scope == *scope
+            && !self.slot.closing.is_cancelled()
+    }
+
+    #[cfg(test)]
+    pub(crate) async fn history(&self) -> Arc<[Message]> {
+        let (tx, rx) = oneshot::channel();
+        self.slot.mailbox.post(LoopEvent::History(tx));
+        rx.await.unwrap()
     }
 
     // Drop 无法 await。直接投递相同的取消事件，不分配等待取消确认的任务。

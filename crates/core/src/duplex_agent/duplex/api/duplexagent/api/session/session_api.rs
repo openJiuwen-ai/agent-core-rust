@@ -119,7 +119,102 @@ pub struct Input {
     /// DA 必须指定委派回复目标，SA 必须留空。
     pub reply_to: Option<String>,
     pub remaining: Duration,
+    /// `duplex.preemptActiveRound=false` 仅排队，不抢占活动轮或撤销已排队的重试。省略时沿用默认抢占策略。
     pub attributes: Attributes,
+}
+
+impl Input {
+    pub(crate) const PREEMPT_ACTIVE_ROUND: &'static str = "duplex.preemptActiveRound";
+
+    /// 与 Java Input.editableAttribute 一致。query 只能由正文生成。
+    pub(crate) fn editable_attribute(key: &str) -> bool {
+        if key.starts_with("rail.request.") {
+            return true;
+        }
+        !key.trim().is_empty()
+            && !["persist.", "reference.", "env.", "sdk.", "rail."]
+                .iter()
+                .any(|prefix| key.starts_with(prefix))
+            && !matches!(
+                key,
+                "query"
+                    | "text"
+                    | "inputId"
+                    | "remaining"
+                    | "replyTo"
+                    | "agentId"
+                    | "sessionId"
+                    | "scope"
+                    | "deviceId"
+                    | "tenantId"
+                    | "source"
+                    | "generation"
+                    | "epoch"
+                    | "revision"
+                    | "sdkEndpoint"
+                    | "turnIdentity"
+                    | "requestWire"
+                    | "groupId"
+                    | "iteration"
+                    | "attempt"
+                    | "answeringTools"
+                    | "awaitingToolAnswer"
+                    | "annotateInterrupt"
+                    | "committedMatcher"
+                    | "committedToolCount"
+                    | "summary"
+                    | "summaryFirst"
+                    | "summaryPrompt"
+                    | "environmentPrompt"
+            )
+    }
+
+    pub(crate) fn routing_attribute(key: &str) -> bool {
+        matches!(key, "requestWire" | "sdkEndpoint" | "turnIdentity")
+    }
+
+    fn controls(&self) -> impl Iterator<Item = (&String, &String)> {
+        self.attributes
+            .iter()
+            .filter(|(key, _)| key.as_str() != "query" && !Self::editable_attribute(key))
+    }
+
+    pub(crate) fn preserves_controls(&self, original: &Self) -> bool {
+        self.input_id == original.input_id
+            && self.reply_to == original.reply_to
+            && self.remaining == original.remaining
+            && self.controls().eq(original.controls())
+    }
+
+    pub(crate) fn may_preempt(&self) -> bool {
+        self.attributes
+            .get(Self::PREEMPT_ACTIVE_ROUND)
+            .map(String::as_str)
+            != Some("false")
+    }
+}
+
+// Java 使用负的邮箱序号标识只读判定。保留 Rust 的 u64 字段，按相同的位模式往返 long。
+mod signed_epoch {
+    use serde::{Deserialize, Deserializer, Serializer};
+
+    pub(super) fn serialize<S: Serializer>(epoch: &u64, serializer: S) -> Result<S::Ok, S::Error> {
+        serializer.serialize_i64(*epoch as i64)
+    }
+
+    pub(super) fn deserialize<'de, D: Deserializer<'de>>(deserializer: D) -> Result<u64, D::Error> {
+        // 已有的 Rust 快照可能包含完整的无符号整数范围，仍需支持读取。
+        #[derive(Deserialize)]
+        #[serde(untagged)]
+        enum Epoch {
+            Unsigned(u64),
+            Signed(i64),
+        }
+        Ok(match Epoch::deserialize(deserializer)? {
+            Epoch::Unsigned(value) => value,
+            Epoch::Signed(value) => value as u64,
+        })
+    }
 }
 
 /// 某次准备或生成所见的只读快照。共享历史在本轮内保持不变。
@@ -128,6 +223,8 @@ pub struct Input {
 pub struct View {
     pub scope: Scope,
     pub generation: u64,
+    /// 业务轮为正，候选判定在 JSON 中为负，Rust 内使用对应的无符号位模式。
+    #[serde(with = "signed_epoch")]
     pub epoch: u64,
     pub revision: u64,
     pub definition_version: u64,
@@ -516,7 +613,8 @@ pub struct Completion {
 /// 会话钩子。默认不改动输入输出，错误通过 PortError 表达。
 #[async_trait]
 pub trait Hooks: Send + Sync {
-    /// 请求被接受后调用一次，仅合并 rail.request. 前缀的附加属性。
+    /// 请求被接受后调用一次，可改写正文和业务属性。query 由正文派生。
+    /// 修改身份、路由、预算或保留属性，或回调失败、超时时，整次改写回退到原请求。
     async fn before_invoke(
         &self,
         _scope: &Scope,

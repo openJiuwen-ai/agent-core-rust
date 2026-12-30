@@ -21,10 +21,14 @@ class JniCallbackAbiTest {
         Class<?> agent = Class.forName("com.openjiuwen.jni.JniDuplexReActAgent", false, getClass().getClassLoader());
         assertEquals(String.class, agent.getMethod("invoke", String.class, String.class).getReturnType());
         assertEquals(String.class, agent.getMethod("addTool", String.class).getReturnType());
-        Class<?> turns = Class.forName("com.openjiuwen.jni.JniDuplexTurnRuntime", false, getClass().getClassLoader());
-        assertEquals(String.class, turns.getMethod("nativeStartAgentTurn",
-                String.class, String.class, String.class, String.class).getReturnType());
-        assertEquals(boolean.class, turns.getMethod("nativeCancelTurn", String.class).getReturnType());
+        assertEquals(void.class, agent.getMethod("configureWindow",
+                long.class, long.class, boolean.class).getReturnType());
+        Class<?> session = Class.forName("com.openjiuwen.jni.JniSession", false, getClass().getClassLoader());
+        assertEquals(String.class, session.getDeclaredMethod("bindNative", long.class, String.class,
+                String.class, byte[].class, String.class, java.util.function.Function.class,
+                JniSession.Port.class).getReturnType());
+        assertEquals(long.class, session.getDeclaredMethod("evaluateNative", long.class,
+                String.class, java.util.concurrent.CompletableFuture.class).getReturnType());
     }
 
     @Test

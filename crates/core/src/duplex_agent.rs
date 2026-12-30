@@ -32,6 +32,6 @@ pub use agent::{
     DuplexReActAgent, DuplexStream, Endpoint, SessionObserver, SessionOutput, StreamFrame,
 };
 
-/// 供端侧宿主提交前台轮次并接收轮次事件。
-#[path = "duplex_agent/duplex/host/android.rs"]
+/// 将单次输入和观察者绑定到持续会话。
+#[path = "duplex_agent/duplex/agent/local_input.rs"]
 pub mod turns;

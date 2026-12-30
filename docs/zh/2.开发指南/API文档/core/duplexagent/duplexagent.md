@@ -1,19 +1,19 @@
 # openjiuwen_core::duplexagent
 
-[模块总览](../duplexagent.README.md) · [Java/JNI 语音接口](<../../OpenJiuwen Rust API (JNI) 文档.md#34-duplexvoiceruntime>) · [Java 与 Rust 源文件映射](../../../../../architecture/duplex-java-rust.csv) · [Java/JNI 会话接口](../../jni/duplexagent/session_engine.md)
+[模块总览](../duplexagent.README.md) · [Java/JNI 本地输入](../../jni/cokpit_device/cokpit_device_api.md) · [Java 与 Rust 源文件映射](../../../../../architecture/duplex-java-rust.csv) · [Java/JNI 会话接口](../../jni/duplexagent/session_engine.md)
 
 双工接口由 `crates/core/src/duplex_agent.rs` 导出。会话实现位于 `duplex_agent/duplex/`，协议适配器位于 `duplex_agent/protocol/`。Java `foundation` 对应的共享组件按职责分布在 `common/`、`models/`、`context/`、`controller/` 和 `agent_base/`。调用方使用下文列出的公开 Rust 路径。
 
-`duplex_agent/duplex/agent/` 装配智能体，`duplex/voice/` 提供音频端口，`duplex/host/` 管理设备端的前台接管、拒识恢复和补充答复。使用同一智能体和会话 ID 的文本和语音共享已经提交的历史。
+`duplex_agent/duplex/agent/` 装配智能体，`duplex/voice/` 提供音频端口，`duplex/host/` 提供按输入暂存输出的通用队列。前台接管、拒识恢复和补播顺序由 Android 共享宿主决定。使用同一智能体和会话 ID 的文本和语音共享已经提交的历史。
 
 ## 入口与依赖
 
 | 使用场景 | 公开入口 | 最小 feature |
 | --- | --- | --- |
 | 创建本地智能体，读取文本增量和终态 | `DuplexReActAgent`、`react::ReactRuntimeConfig`、`DuplexStream`、`StreamFrame` | `duplex_core` |
-| 提交和取消轮次，监听接管与合并事件 | `turns::{DuplexTurnRegistry, DuplexTurnStartRequest, SingleAgentTurnExecutor}` | `duplex_core` |
+| 提交单次输入、接收分段和封口通知 | `turns::{DuplexTurnContext, DuplexTurnExecutor, SingleAgentTurnExecutor, InputObserver}` | `duplex_core` |
 | 自行接入模型、工具、上下文和输出 | `DuplexReActAgent::for_sessions`, `SessionOutput`, `session::{SessionEngine, Definition, Bindings, Agent, Session}` | `duplex_core` |
-| 语音输入和轮次管理 | `voice::{AudioFrame, AsrFinal, AudioFcPort}`、`voice::{VoiceTurnRuntime, VoiceAgentTurnExecutor}` | `duplex_core`，HTTP 客户端另需 `net-http` |
+| 判定音频、执行工具并续轮 | `voice::{AudioSegment, AudioSegmentStore, AudioFcPort, VoiceAgentTurnExecutor}` | `duplex_core`，HTTP 客户端另需 `net-http` |
 | MCP 调用与任务查询 | `protocol::{McpCallAdapter, McpRoute, McpCatalog}` | `duplex_local` 包含 `duplex_core` 和 `tools-mcp` |
 | A2A 出站委托、入站任务和回复 | `protocol::{RemoteAgent, RemoteCall, RemoteMessage, RemoteResult, A2aCallAdapter, A2aIngressAdapter, A2aRpcHandler}` | `duplex_core` 与 `a2a_remote`，也可使用包含 MCP 的 `duplex_agent` |
 
@@ -29,7 +29,7 @@
 
 - 同一租户、智能体、设备和会话共享一份双工历史。本地租户和设备均为 `local`，多用户应用应分配彼此隔离的会话 ID。普通 ReAct 历史使用独立的键。
 - 等待终态后调用 `stop().await`，再用相同的卡片 ID、会话 ID 和存储打开新实例。一个进程内同一存储句柄的同一作用域只允许一个写入实例。跨进程交接须先停止旧写入者。
-- 恢复已提交的文本、语音、打断标记和已配对的工具结果。拒识音频不会写入历史，在途推理和工具不会重新执行。损坏的检查点导致打开失败，未找到记录则开始新对话。
+- 恢复已提交的文本、语音、打断标记和已配对的工具结果。正式轮拒识会保存用户输入和 `<silent/>`，在途推理和工具不会重新执行。损坏的检查点导致打开失败，未找到记录则开始新对话。
 - 要删除历史，调用 `try_release_session(id).await` 并检查返回结果。空白 ID、写入权冲突或删除失败返回错误。`release_session` 记录错误日志。使用自定义后端时，应在停止绑定该后端的实例前清除历史。
 
 ## 通过 BaseAgent、Runner 和 A2A Server 调用
@@ -93,6 +93,15 @@ SDK 使用 `DuplexReActAgent::for_sessions(definition, bindings)` 创建长期�
 5. `Session::cancel` 取消指定目标，`Session::release` 关闭单个作用域。`DuplexReActAgent::stop_sessions("DRAIN")` 等待在途工作，默认最多 30 秒，`"CANCEL"` 立即请求关闭。重复停止共享同一回执。
 
 `SessionEngine::start_with_diagnostics` 可选地接收代际、邮箱状态或 `TRACE` 和 JSON 事件。观察器按每个邮箱的处理顺序调用，不应阻塞或重入会话。诊断事件可能包含原始对话。默认入口 `SessionEngine::start` 不采集这些事件。`Handle::canceller` 返回与停止确认分离的取消函数，`ToolEffects` 保存 `Tools::confirm` 按顺序提交的操作。
+
+### 输入改写与超时
+
+`Hooks::before_invoke` 每次受理只执行一次，可改写正文、增删业务属性。输入 ID、回复目标、剩余预算或保留属性有变化，或钩子失败、超时时，整次改写回退到原请求。`query` 由生效的正文生成。删除本次输入的业务属性后，同名快照值重新可见。匹配器、模型和新增历史使用生效的正文，工具续轮沿用所属输入的属性。`after_invoke` 观察生效的请求及终态回执。
+
+在 `Definition.config_json` 中设置以下选项。
+
+- `historyLoadTimeoutMs` 是每代会话加载初始历史的独立时限，取正整数，默认 2000 毫秒，原为固定 30000 毫秒。慢存储可显式增大该值。超时会令本次打开失败，后续可重新打开。
+- `passOnMatcherTimeout` 默认为空数组。元素必须是 `requiredMatchers` 中不重复的名称，不能同时出现在 `stopOnError` 中。只有所列匹配器自身超时且轮次仍有预算时才按未命中继续。显式拒绝、回调异常和整轮超时均不放行。
 
 ## 本地示例
 
@@ -190,22 +199,25 @@ let stopped = agent.stop_sessions("DRAIN").await;
 
 两种调用适配器的 `with_rpc_observer` 均可订阅请求、发送与接收阶段，回调只接收关联信息，不应阻塞。MCP 的 `pending`、`queued`、`processing`、`submitted` 表示任务仍未结束，单独出现时不触发可播报的工作进度。
 
-## 语音
+## 单次音频输入
 
-`voice::VoiceTurnRuntime::new` 接收 `VoiceTurnRuntimeDeps`。宿主提供音频段存储、执行器、TTS 和打断通知，按需接入 ASR 和语音端口。调用 `start_session` 后使用 `on_audio_frame` 输入完整的 PCM16 帧，同一语音段保持采样率和声道数不变。`on_asr_final` 在 Tokio 中启动语音轮。首轮使用音频，工具续轮使用文字。`utterance_id` 应非空且在处理中保持唯一。若收到仍在处理的 ID，运行时返回错误并保留下一段音频。新语音段预拒识只丢弃当前录音。调用 `stop_session` 取消未完成的语音轮并清空缓冲，重新启动必须送入新音频。
+宿主将一段 PCM16 写入 `AudioSegmentStore`，以唯一的 `utterance_id` 关联 `transcript`。调用 `VoiceAgentTurnExecutor::new(agent, fc, segments, max_tool_rounds)` 后可通过 `DuplexTurnExecutor::run_turn` 提交并等待正式轮完成。
 
-每段音频通过所属邮箱读取已提交的会话快照，借用智能体的模型额度进行一次判定。宿主按登记顺序处理输入接管，已入队的工具仍归原会话调度。若新输入被拒识，上一轮可以继续播报，噪声不会写入历史。若新输入被接受，正式会话复用首轮判断结果，提交后才执行工具。前一轮已提交的工具可以继续执行。`SessionEngine` 负责合并窗口和后续工具轮。语音窗口的基础等待时间 `VoiceTurnRuntimeConfig.merge_window_ms` 默认为 4000 毫秒，延长时间 `merge_extend_ms` 默认为 2000 毫秒。符合条件的结果到齐后可提前处理。窗口关闭后，仍有效的真实回执可以触发新的工具轮。举例来说，先收到车窗回执，风速回执在窗外才到，第二次模板只收到风速结果。
+需要自行控制提交时，先打开本地会话，再调用 `SingleAgentTurnExecutor::bind` 或 `VoiceAgentTurnExecutor::bind` 获取 `turns::LocalInvocation`。绑定属于同一智能体、作用域和代际。文本和语音都在 Tokio 运行时中直接调用 `Arc::new(binding).submit()` 获取 `RequestReceipt`。端点保留至完成，提交后通过原会话按输入标识取消。
 
-`AudioFcPort::answer_after_tools()` 返回 `true` 时，PRE 匹配器将本批全部真实回执交给宿主模板，排除进度占位，模板没有返回有效文本时使用本地兜底。返回 `false` 时，将同批回执按会话顺序放入同一条工具结果消息，交给文本模型继续推理。Java 对应的配置是 `fcAnswerAfterTools`。请直接消费模板参数中的结果，跨批次缓存可能导致重复播报。补播使用原轮次 ID，不发送新的打断或停播指令。
+本地语音绑定在 `Input.attributes` 设置 `duplex.preemptActiveRound=false`。输入立即排队，保留自己的截止时间和合并顺序，不触发对活动推理或待重试输入的抢占。上一轮仅等待工具时可以处理下一句。普通文本和未指定该属性的输入沿用会话默认抢占策略。
 
-## 文本轮次接管与合并
+宿主可通过 `turns::InputObserver::rejection_matcher()` 返回本次语音的拒识器，默认返回 `None`。正式用户轮在同一上下文上并发调度 `rejector_llm` 和音频 FC，匹配等待受输入预算和 `matcherMs` 限制，模型完成后最多再等待 `raceMs`。仅及时、静默且不带工具的 `Match::Hit` 可以拒识。未命中、异常、超时或无效候选沿用模型结果。静默拒识提交用户输入和 `<silent/>`，不执行落败计划，也不播报标记。
 
-持续会话通过事件回调接收每一批答复。宿主无需逐条调用 `BaseAgent::invoke`，也无需为每条输入创建 `DuplexStream`。会话引擎负责合并、工具等待和取消，并在该输入的相关工作结束后发出内部结束通知。这个通知用于释放资源或结束单次调用。输入被接管时，可能没有独立的最终答复。
+独立的 `Session::evaluate(input)` 只读接口适用于无 `reply_to` 的 SA 输入，不写历史、不交付正文、不执行工具。未绑定正式拒识器的语音可显式调用一次 `LocalInvocation::evaluate()`，通过后再提交以复用结果。已绑定正式拒识器或已提交的输入不能再次判定。
 
-为每个宿主创建 `Arc::new(turns::DuplexTurnRegistry::default())`。需要共享的调用方也可以使用 `turns::DuplexTurnRegistry::global()`。先用 `set_event_sink` 订阅事件，再在 Tokio 中用 `start_turn` 提交 `SingleAgentTurnExecutor` 和 `DuplexTurnStartRequest`。请求包含会话 ID、带 `query` 的消息及可选轮次 ID。会话 ID 不能为空，活动轮次 ID 不得重复。取消时传入轮次 ID，`cancel_turn` 对不存在的轮次返回 `false`。
+`AudioFcPort::answer_after_tools()` 默认为 `false`，工具回执交给文本模型续轮。启用后，可通过 `VoiceAgentTurnExecutor::with_summarizer` 接收本批真实回执。纯进度批次静默处理。宿主负责录音、ASR、当前输入选择、拒识恢复、补播和 TTS。设备运行时已移至 Android 示例的共享宿主，旧版 `VoiceTurnRuntime` 不再由 Core 导出。
 
-同一会话出现新的文本轮次时，上一轮收到 `TURN_SUPERSEDED`。已发出的工具可能仍会返回。文本智能体默认等待 2000 毫秒，默认延长时间为 0。窗口内完成的结果可一起生成回答。迟到的工具结果触发有效文本时，较新输入的第一段答复交付后即可收到 `payload.background` 为 `true` 的 `TURN_MERGED`。同一输入分批得到工具答复时，每段收口后单独交付，后续补充答复标为后台事件。`TURN_COMPLETED` 表示该轮结束，已交付的文本不会重复发送。
+## 持续会话与输入取消
+
+1. 在首次打开会话前调用 `agent.configure_window(wait_ms, extend_ms)`。如需等待真实回执，可用 `configure_window_with_progress(wait_ms, extend_ms, false)` 关闭超时进度。两个时长均以毫秒计。配置固定后再次设置返回 `Ok(false)`。
+2. 每次输入创建 `DuplexTurnContext::new(turn_id, session_id, message)`。文本消息使用非空 `query`。通过 `with_observer` 绑定实现 `InputObserver` 和 `SessionObserver` 的宿主对象。`before_submit` 在正式提交前核验输入，返回 `Ok(false)` 会阻止入队。
+3. 调用 `SingleAgentTurnExecutor::run_turn`，同一会话可同时有多个在途输入。`match_tools` 只接收当前文本工具批次，返回 `Ok(None)` 沿用模型，`Ok(Some(text))` 直接给出回答，空串表示静默。
+4. 观察者从 `on_sealed` 接收每段正文，执行结果只报告终态。丢弃仍在运行的 future 仅撤销这次输入。宿主可用 `turns::OutputQueue` 暂存封口结果，按输入实例调用 `discard` 或按入队顺序调用 `release`。宿主自行决定何时切换前台和播放晚到结果。
 
 普通会话按工具组提交顺序，将答复交给本批首个有回执的输入。本地构造的 `DuplexReActAgent` 在会话定义中开启 `mergeBindLatestInput`，选择本批最后一个有回执的输入。两种规则都保留工具回执的原顺序。例如，先调温再调风量，两项结果合并时交给调风量的请求。若调温结果在窗口外才返回，单独的调温答复仍交给原调温请求。没有参与该批次的输入不会收到这条答复。
-
-本地智能体在首次打开会话之前调用 `configure_window(wait_ms, extend_ms)` 固定合并窗口。窗口已固定时返回 `Ok(false)`，逐条输入无需指定时长。语音运行时在启动时尝试装配一次，相同实例的后续输入沿用同一配置。纯文本回答不会刷新在途窗口。

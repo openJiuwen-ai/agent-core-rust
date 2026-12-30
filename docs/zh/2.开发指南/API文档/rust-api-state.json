@@ -2661,23 +2661,53 @@
       ],
       "version": "0.1.0"
     },
+    "openjiuwen_core::duplexagent::StreamFrame": {
+      "fingerprint": "127400631340448ef6b6bd10d73c79e9adc9aae53f431a2ff355ef9b2c7ee56a",
+      "content": [
+        "duplexagent",
+        "openjiuwen_core::duplexagent::StreamFrame",
+        "枚举",
+        "流frame枚举。需启用 feature：duplex_core。"
+      ],
+      "version": "0.1.0"
+    },
+    "openjiuwen_core::duplexagent::DuplexStream": {
+      "fingerprint": "1fe0f4b60c0b3c9052a5de3627f6d72469c3fb8916ff404c89adaa6c1f0249fa",
+      "content": [
+        "duplexagent",
+        "openjiuwen_core::duplexagent::DuplexStream",
+        "结构体",
+        "持有单个输入的输出读端。需启用 feature：duplex_core。"
+      ],
+      "version": "0.1.0"
+    },
+    "openjiuwen_core::duplexagent::Endpoint": {
+      "fingerprint": "29e76699f55530ed39ab73bd8659c0746a0a0728feb073a41badfd340402d576",
+      "content": [
+        "duplexagent",
+        "openjiuwen_core::duplexagent::Endpoint",
+        "结构体",
+        "每次输入绑定一个端点。需启用 feature：duplex_core。"
+      ],
+      "version": "0.1.0"
+    },
+    "openjiuwen_core::duplexagent::SessionOutput": {
+      "fingerprint": "cf4a054b0f8e9c1e61c1bcb481ee924c48f464acce80103d039c4107c6cba269",
+      "content": [
+        "duplexagent",
+        "openjiuwen_core::duplexagent::SessionOutput",
+        "结构体",
+        "可直接装配到 Bindings 的共享输出端口。需启用 feature：duplex_core。"
+      ],
+      "version": "0.1.0"
+    },
     "openjiuwen_core::duplexagent::turns::DuplexTurnContext": {
-      "fingerprint": "a903a2825b3b2cd3fb44826dbdc66491439950bc2e2700e5c1aec423efd37a61",
+      "fingerprint": "f8da9c53527e6a6d97e54da149878ab75bd2b47b1f644892a5347e617f94bff6",
       "content": [
         "duplexagent",
         "openjiuwen_core::duplexagent::turns::DuplexTurnContext",
         "结构体",
-        "执行器收到的输入，会话标识跨轮次不变。需启用 feature：duplex_core。"
-      ],
-      "version": "0.1.0"
-    },
-    "openjiuwen_core::duplexagent::turns::DuplexTurnRegistry": {
-      "fingerprint": "5807212339701f9671921e3036d39451ad9b4a1efc749f6cbdaae1d3287132e4",
-      "content": [
-        "duplexagent",
-        "openjiuwen_core::duplexagent::turns::DuplexTurnRegistry",
-        "结构体",
-        "端侧前台调度。需启用 feature：duplex_core。"
+        "duplexturn上下文结构体。需启用 feature：duplex_core。"
       ],
       "version": "0.1.0"
     },
@@ -2687,37 +2717,57 @@
         "duplexagent",
         "openjiuwen_core::duplexagent::turns::DuplexTurnStartRequest",
         "结构体",
-        "宿主提交的前台请求。需启用 feature：duplex_core。"
+        "duplexturnstart请求结构体。需启用 feature：duplex_core。"
+      ],
+      "version": "0.1.0"
+    },
+    "openjiuwen_core::duplexagent::turns::OutputQueue": {
+      "fingerprint": "7b00c228027765a729e41684cafa56b7fdbeb51df35e949750debd3060b79712",
+      "content": [
+        "duplexagent",
+        "openjiuwen_core::duplexagent::turns::OutputQueue",
+        "结构体",
+        "输出queue结构体。需启用 feature：duplex_core。"
       ],
       "version": "0.1.0"
     },
     "openjiuwen_core::duplexagent::turns::SingleAgentTurnExecutor": {
-      "fingerprint": "3a1a369cb1bc0ce893c6fdae86c2b7051eb514daeb96ffcba54b44dad065b493",
+      "fingerprint": "3a763c01afcd46742561b13f484669b8c0e085ad21aa6d97f4ac67e78969efb7",
       "content": [
         "duplexagent",
         "openjiuwen_core::duplexagent::turns::SingleAgentTurnExecutor",
         "结构体",
-        "将端侧前台轮次送入同一个双工会话引擎。需启用 feature：duplex_core。"
+        "将文本和已判定的音频输入送入同一个双工会话引擎。需启用 feature：duplex_core。"
       ],
       "version": "0.1.0"
     },
-    "openjiuwen_core::duplexagent::turns::DuplexTurnEventSink": {
-      "fingerprint": "fe1bcee3c6fb02729837d7ebbf706e9556b09d7adfe8c37c1e85cf8c8cb3af07",
+    "openjiuwen_core::duplexagent::SessionObserver": {
+      "fingerprint": "25ace0ed1b8fd5441c3b94785f041d8bd3dd247d4be966f3e7e97970e0dc2c6b",
       "content": [
         "duplexagent",
-        "openjiuwen_core::duplexagent::turns::DuplexTurnEventSink",
+        "openjiuwen_core::duplexagent::SessionObserver",
         "trait",
-        "轮次事件接收端，按产生顺序在锁外调用。需启用 feature：duplex_core。"
+        "会话observertrait。需启用 feature：duplex_core。"
       ],
       "version": "0.1.0"
     },
     "openjiuwen_core::duplexagent::turns::DuplexTurnExecutor": {
-      "fingerprint": "abba3ba6166106b5eca9bd2e8f58b270489f8d3902506d5e301519826d42627b",
+      "fingerprint": "3429ad0ce74091aa0436cdd04a7d9dff4516efb04a772b8d9d2fbb37025f7599",
       "content": [
         "duplexagent",
         "openjiuwen_core::duplexagent::turns::DuplexTurnExecutor",
         "trait",
-        "轮次执行器。需启用 feature：duplex_core。"
+        "duplexturn执行器trait。需启用 feature：duplex_core。"
+      ],
+      "version": "0.1.0"
+    },
+    "openjiuwen_core::duplexagent::turns::InputObserver": {
+      "fingerprint": "b03af2984549f9996529ca059f4d9daf350efae56c57e16b9500b9e4ac8e5936",
+      "content": [
+        "duplexagent",
+        "openjiuwen_core::duplexagent::turns::InputObserver",
+        "trait",
+        "宿主可在提交前核验输入，并对已完成的工具批次进行匹配。需启用 feature：duplex_core。"
       ],
       "version": "0.1.0"
     },
@@ -2951,16 +3001,6 @@
       ],
       "version": "0.1.0"
     },
-    "openjiuwen_core::duplexagent::voice::NoopVoiceTurnListener": {
-      "fingerprint": "75d0b4c5a112de11b57ec03026c37ff2be5bbbe5d7c0560caf5fa1032899ecec",
-      "content": [
-        "duplexagent",
-        "openjiuwen_core::duplexagent::voice::NoopVoiceTurnListener",
-        "结构体",
-        "测试/宿主可用的空 listener。需启用 feature：duplex_core。"
-      ],
-      "version": "0.1.0"
-    },
     "openjiuwen_core::duplexagent::voice::ParsedFcOutput": {
       "fingerprint": "2ca4062b072aacd6f22eba774962b3ffc3042f372c161977bfe73f03ef0a7c20",
       "content": [
@@ -2992,7 +3032,7 @@
       "version": "0.1.0"
     },
     "openjiuwen_core::duplexagent::voice::VoiceAgentTurnExecutor": {
-      "fingerprint": "d6341f01e8b0f79371f5064f7f8b5fb9b8d953d597e75be794f65ee829c58598",
+      "fingerprint": "a9afc7494c6b787bc45dae039a45981772ef41a9148e93d572188c8ce98e13e7",
       "content": [
         "duplexagent",
         "openjiuwen_core::duplexagent::voice::VoiceAgentTurnExecutor",
@@ -3038,36 +3078,6 @@
         "openjiuwen_core::duplexagent::voice::VoiceToolResult",
         "结构体",
         "工具执行结果；voice 本地类型，避免依赖 tools。需启用 feature：duplex_core。"
-      ],
-      "version": "0.1.0"
-    },
-    "openjiuwen_core::duplexagent::voice::VoiceTurnRuntime": {
-      "fingerprint": "54b77dcbf308c56955135be8e82ec69aa0f306612f2056c82bc5d93bb943b490",
-      "content": [
-        "duplexagent",
-        "openjiuwen_core::duplexagent::voice::VoiceTurnRuntime",
-        "结构体",
-        "语音 turn 运行时。需启用 feature：duplex_core。"
-      ],
-      "version": "0.1.0"
-    },
-    "openjiuwen_core::duplexagent::voice::VoiceTurnRuntimeConfig": {
-      "fingerprint": "276d94aa381d9da62e6338c9a696e26d19487d7ae2a28eb7c16b6dd7e1b47a1a",
-      "content": [
-        "duplexagent",
-        "openjiuwen_core::duplexagent::voice::VoiceTurnRuntimeConfig",
-        "结构体",
-        "语音 runtime 配置。需启用 feature：duplex_core。"
-      ],
-      "version": "0.1.0"
-    },
-    "openjiuwen_core::duplexagent::voice::VoiceTurnRuntimeDeps": {
-      "fingerprint": "606403e357c5f2ddadffa90f10e4e452ed1af2ef15f92e88d4864e6f8a67c337",
-      "content": [
-        "duplexagent",
-        "openjiuwen_core::duplexagent::voice::VoiceTurnRuntimeDeps",
-        "结构体",
-        "一次语音会话的宿主依赖。需启用 feature：duplex_core。"
       ],
       "version": "0.1.0"
     },
@@ -3221,33 +3231,13 @@
       ],
       "version": "0.1.0"
     },
-    "openjiuwen_core::duplexagent::StreamFrame": {
-      "fingerprint": "127400631340448ef6b6bd10d73c79e9adc9aae53f431a2ff355ef9b2c7ee56a",
-      "content": [
-        "duplexagent",
-        "openjiuwen_core::duplexagent::StreamFrame",
-        "枚举",
-        "端侧智能体的文本增量或最终控制器分片。需启用 feature：duplex_core。"
-      ],
-      "version": "0.1.0"
-    },
     "openjiuwen_core::duplexagent::DuplexReActAgent": {
-      "fingerprint": "023dcbd162871252be3e7746b969ff469a20547550a16e45f241a5051ebcc01d",
+      "fingerprint": "4a14eb009ab5688d22e203b8b6a1191e7648c1a93e9a303ba9d7f408821db433",
       "content": [
         "duplexagent",
         "openjiuwen_core::duplexagent::DuplexReActAgent",
         "结构体",
         "面向端侧 Java 和 Rust Runner 的单智能体双工入口。需启用 feature：duplex_core。"
-      ],
-      "version": "0.1.0"
-    },
-    "openjiuwen_core::duplexagent::DuplexStream": {
-      "fingerprint": "5194afd58644673f31773de04e7229bffb918615cba72de8a96c1502df3be12d",
-      "content": [
-        "duplexagent",
-        "openjiuwen_core::duplexagent::DuplexStream",
-        "结构体",
-        "持有单个输入的输出读端。需启用 feature：duplex_core。"
       ],
       "version": "0.1.0"
     },

@@ -64,11 +64,33 @@ public final class SessionApi {
         }
     }
 
+    /** attributes 中 duplex.preemptActiveRound=false 表示立即排队但不抢占活动轮或撤销重试。省略时沿用默认策略。 */
     public record Input(String inputId,
             String text,
             Optional<String> replyTo,
             Duration remaining,
             Map<String,String> attributes) {
+        /** 仅允许修改业务属性，保留请求身份、路由、执行预算和内部控制字段。 */
+        public static boolean editableAttribute(String key) {
+            if (key == null || key.isBlank() || isReservedNamespace(key)) return false;
+            return switch (key) {
+                case "query","text","inputId","remaining","replyTo","agentId","sessionId","scope","deviceId",
+                     "tenantId","source","generation","epoch","revision","sdkEndpoint","turnIdentity","requestWire",
+                     "groupId","iteration","attempt","answeringTools","awaitingToolAnswer","annotateInterrupt",
+                     "committedMatcher","committedToolCount","summary","summaryFirst","summaryPrompt",
+                     "environmentPrompt" -> false;
+                default -> true;
+            };
+        }
+
+        private static boolean isReservedNamespace(String key) {
+            if (key.startsWith("rail.")) {
+                return !key.startsWith("rail.request.");
+            }
+            return key.startsWith("persist.") || key.startsWith("reference.")
+                    || key.startsWith("env.") || key.startsWith("sdk.");
+        }
+
         public Input {
             SessionApi.id(inputId);
             Objects.requireNonNull(text);
@@ -340,14 +362,14 @@ public final class SessionApi {
             this(hooks,contextFactory,output,model,matchers,executors,replies,ReceiptBoundary.COMMIT);
         }
         public Bindings {
-            Objects.requireNonNull(receiptBoundary);
-            Objects.requireNonNull(hooks);
-            Objects.requireNonNull(contextFactory);
-            Objects.requireNonNull(output);
-            Objects.requireNonNull(model);
-            matchers = Map.copyOf(matchers);
-            executors = Map.copyOf(executors);
-            Objects.requireNonNull(replies);
+            Objects.requireNonNull(receiptBoundary,"receiptBoundary");
+            Objects.requireNonNull(hooks,"hooks");
+            Objects.requireNonNull(contextFactory,"contextFactory");
+            Objects.requireNonNull(output,"output");
+            Objects.requireNonNull(model,"model");
+            matchers = Map.copyOf(Objects.requireNonNull(matchers,"matchers"));
+            executors = Map.copyOf(Objects.requireNonNull(executors,"executors"));
+            Objects.requireNonNull(replies,"replies");
         }
     }
 
@@ -356,6 +378,12 @@ public final class SessionApi {
         CompletionStage<Receipt> refreshCapabilities(String tenantId, String source);
         CompletionStage<Session> openSession(Scope scope, Map<String,String> initialContext);
         CompletionStage<Receipt> stop(String mode);
+    }
+
+    /** 可选的语音候选预判。正式输入统一使用 Session.submit。 */
+    public interface ObservedSession extends Session {
+        /** 只执行一次模型判定，读取最近提交的历史，不替换当前业务轮、不写入历史，也不执行返回的工具。 */
+        CompletionStage<Answer> evaluate(Input input);
     }
 
     public interface Session {
@@ -387,6 +415,7 @@ public final class SessionApi {
     }
 
     public interface Hooks {
+        /** 允许改写正文和业务属性。改变请求标识、路由、预算或保留属性时整次改写失效。 */
         default CompletionStage<Input> beforeInvoke(Scope scope,long generation,Input input) {
             return java.util.concurrent.CompletableFuture.completedStage(input);
         }

@@ -1,11 +1,18 @@
-//! AgentCommonSDK 会话和协议的 JNI 入口。异步操作在共享运行时执行，JVM 调用线程不等待网络和宿主回调。
+//! 端侧与 AgentCommonSDK 共用会话入口，协议端口仅在 L2 和 Full 开放。异步操作在共享运行时执行，JVM 调用线程不等待网络和宿主回调。
 
+#[cfg(any(feature = "l2", feature = "full"))]
 mod a2a;
 mod callbacks;
+#[cfg(any(feature = "l2", feature = "full"))]
 mod mcp;
+#[cfg(any(feature = "l2", feature = "full"))]
 mod ports;
+#[cfg(any(feature = "l2", feature = "full"))]
 mod wire;
 
+mod jvm;
+mod local;
+use jvm::{java, JavaRef};
 use std::any::Any;
 use std::collections::HashMap;
 use std::future::Future;
@@ -19,6 +26,7 @@ use futures::FutureExt;
 use jni::objects::{GlobalRef, JClass, JObject, JString};
 use jni::sys::{jboolean, jlong, jstring};
 use jni::{JNIEnv, NativeMethod};
+#[cfg(any(feature = "l2", feature = "full"))]
 use openjiuwen_core::duplexagent::protocol::A2aIngressAdapter;
 use openjiuwen_core::duplexagent::session::*;
 use openjiuwen_core::duplexagent::DuplexReActAgent;
@@ -27,7 +35,9 @@ use serde_json::{json, Value};
 
 use crate::helpers::{extract_jstring, find_class, new_jstring};
 use crate::TOKIO_RUNTIME;
-use callbacks::{deliver, Host};
+#[cfg(any(feature = "l2", feature = "full"))]
+use callbacks::deliver;
+use callbacks::Host;
 
 type BridgeResult<T> = Result<T, String>;
 type Resource = Arc<dyn Any + Send + Sync>;
@@ -82,12 +92,12 @@ fn params(env: &mut JNIEnv, data: JString) -> BridgeResult<Value> {
     serde_json::from_str(&extract_jstring(env, data)).map_err(|e| e.to_string())
 }
 
-fn retain(env: &mut JNIEnv, object: JObject) -> BridgeResult<Arc<callbacks::JavaRef>> {
+fn retain(env: &mut JNIEnv, object: JObject) -> BridgeResult<Arc<JavaRef>> {
     if object.is_null() {
         return Err("null Java callback".into());
     }
     env.new_global_ref(object)
-        .map(|value| Arc::new(callbacks::JavaRef { inner: value }))
+        .map(|value| Arc::new(JavaRef { inner: value }))
         .map_err(|e| e.to_string())
 }
 
@@ -108,11 +118,13 @@ fn guarded<T: Default>(env: &mut JNIEnv, call: impl FnOnce(&mut JNIEnv) -> Bridg
     }
 }
 
+#[cfg(any(feature = "l2", feature = "full"))]
 struct Attempt {
     cancel: Arc<dyn Fn(String) + Send + Sync>,
     handle: Mutex<Option<Handle>>,
 }
 
+#[cfg(any(feature = "l2", feature = "full"))]
 fn attempt(task: Handle) -> i64 {
     store(Attempt {
         cancel: task.canceller(),
@@ -120,6 +132,7 @@ fn attempt(task: Handle) -> i64 {
     })
 }
 
+#[cfg(any(feature = "l2", feature = "full"))]
 fn bound(host: Host) -> BoundCall {
     BoundCall::new(move |report| {
         host.now("report", json!({"report":report}))
@@ -127,6 +140,7 @@ fn bound(host: Host) -> BoundCall {
     })
 }
 
+#[cfg(any(feature = "l2", feature = "full"))]
 extern "system" fn allocate(
     mut env: JNIEnv,
     _: JClass,
@@ -158,6 +172,22 @@ extern "system" fn dispose(_: JNIEnv, _: JClass, key: jlong) {
 }
 
 fn sync(key: i64, op: &str, args: Value) -> BridgeResult<Value> {
+    if op == "unbind" {
+        if let Ok(opened) = get::<Opened>(key) {
+            if let Some(local) = &opened.local {
+                local.unbind(&decode::<String>(args)?);
+            }
+        }
+        return Ok(Value::Null);
+    }
+    #[cfg(any(feature = "l2", feature = "full"))]
+    return hosted_sync(key, op, args);
+    #[cfg(not(any(feature = "l2", feature = "full")))]
+    Err("unsupported device operation".into())
+}
+
+#[cfg(any(feature = "l2", feature = "full"))]
+fn hosted_sync(key: i64, op: &str, args: Value) -> BridgeResult<Value> {
     match op {
         "reload" => encode(get::<DuplexReActAgent>(key)?.reload_definition(decode(args)?)),
         "report" => encode(get::<BoundCall>(key)?.report(decode(args)?)),
@@ -213,7 +243,57 @@ extern "system" fn invoke(
     })
 }
 
+struct Opened {
+    session: Session,
+    local: Option<local::Bindings>,
+}
+
 async fn operation(
+    resource: Option<Resource>,
+    op: String,
+    args: Value,
+    #[cfg(any(feature = "l2", feature = "full"))] host: Option<Host>,
+) -> BridgeResult<Value> {
+    match op.as_str() {
+        "open" => {
+            let scope: Scope = field(&args, "scope")?;
+            let (agent, local) = if let Some(handle) = args["local"].as_str() {
+                let agent = crate::duplex_react_agent::get_duplex_react_agent(handle)
+                    .ok_or("duplex agent is closed")?;
+                let bindings = local::Bindings::new(agent.clone(), scope.session_id.clone());
+                (agent, Some(bindings))
+            } else {
+                (typed::<DuplexReActAgent>(resource)?, None)
+            };
+            let session = agent
+                .open_session(scope, field(&args, "context")?)
+                .await
+                .map_err(|e| e.to_string())?;
+            let generation = session.generation();
+            Ok(json!({"id":store(Opened {session,local}),"generation":generation}))
+        }
+        "cancel" => encode(
+            typed::<Opened>(resource)?
+                .session
+                .cancel(field(&args, "target")?, field::<String>(&args, "reason")?)
+                .await,
+        ),
+        "release" => encode(
+            typed::<Opened>(resource)?
+                .session
+                .release(&decode::<String>(args)?)
+                .await,
+        ),
+        "released" => encode(typed::<Opened>(resource)?.session.released().await),
+        #[cfg(any(feature = "l2", feature = "full"))]
+        _ => hosted_operation(resource, op, args, host).await,
+        #[cfg(not(any(feature = "l2", feature = "full")))]
+        _ => Err("unsupported device operation".into()),
+    }
+}
+
+#[cfg(any(feature = "l2", feature = "full"))]
+async fn hosted_operation(
     resource: Option<Resource>,
     op: String,
     args: Value,
@@ -226,31 +306,11 @@ async fn operation(
             let source: String = field(&args, "source")?;
             encode(agent.refresh_capabilities(&tenant, &source).await)
         }
-        "open" => {
-            let agent = typed::<DuplexReActAgent>(resource)?;
-            let session = agent
-                .open_session(field(&args, "scope")?, field(&args, "context")?)
-                .await
-                .map_err(|e| e.to_string())?;
-            let generation = session.generation();
-            Ok(json!({"id":store(session),"generation":generation}))
-        }
         "stop" => encode(
             typed::<DuplexReActAgent>(resource)?
                 .stop_sessions(&decode::<String>(args)?)
                 .await,
         ),
-        "cancel" => encode(
-            typed::<Session>(resource)?
-                .cancel(field(&args, "target")?, field::<String>(&args, "reason")?)
-                .await,
-        ),
-        "release" => encode(
-            typed::<Session>(resource)?
-                .release(&decode::<String>(args)?)
-                .await,
-        ),
-        "released" => encode(typed::<Session>(resource)?.released().await),
         "exchange" => wire::exchange(typed(resource)?, args, Host::required(host)?).await,
         "releaseIdle" => {
             let release = Host::required(host)?;
@@ -274,17 +334,14 @@ async fn operation(
     }
 }
 
-fn complete(
-    out: Arc<callbacks::JavaRef>,
-    work: impl Future<Output = BridgeResult<Value>> + Send + 'static,
-) {
+fn complete(out: Arc<JavaRef>, work: impl Future<Output = BridgeResult<Value>> + Send + 'static) {
     TOKIO_RUNTIME.spawn(async move {
         let result = AssertUnwindSafe(work)
             .catch_unwind()
             .await
             .unwrap_or_else(|_| Err("native session operation panicked".into()));
         // 完成 CompletableFuture 可能同步执行 SDK 回调，不能占用调度线程。
-        tokio::task::spawn_blocking(move || callbacks::finish(out, result));
+        tokio::task::spawn_blocking(move || jvm::finish_on_worker(out, result));
     });
 }
 
@@ -294,28 +351,39 @@ extern "system" fn run(
     key: jlong,
     op: JString,
     data: JString,
-    port: JObject,
+    _port: JObject,
     out: JObject,
 ) {
     guarded(&mut env, |env| {
         let op = extract_jstring(env, op);
         let args = params(env, data)?;
-        let host = Host::optional(env, port)?;
+        #[cfg(any(feature = "l2", feature = "full"))]
+        let host = Host::optional(env, _port)?;
         // 任务入队前固定资源。会话释放或 Java Cleaner 随后移除表项时，已接收的调用仍能完成。
         let resource = lock(&RESOURCES).get(&key).cloned();
         let out = retain(env, out)?;
+        #[cfg(any(feature = "l2", feature = "full"))]
         if op == "parse" {
             // 消息和快照在首次轮询时即可返回。只有取消请求会等待交付或邮箱回执，
             // 这时保留同一个 Future，交给运行时继续执行，不能重复提交取消。
             let mut parsing = Box::pin(a2a::parse(typed(resource)?, args));
             if let Some(response) = parsing.as_mut().now_or_never() {
-                callbacks::finish(out, response);
+                jvm::finish(out, response);
             } else {
                 complete(out, parsing);
             }
-        } else {
-            complete(out, operation(resource, op, args, host));
+            return Ok(());
         }
+        complete(
+            out,
+            operation(
+                resource,
+                op,
+                args,
+                #[cfg(any(feature = "l2", feature = "full"))]
+                host,
+            ),
+        );
         Ok(())
     })
 }
@@ -326,37 +394,87 @@ extern "system" fn submit(
     key: jlong,
     input: JString,
     ingress: jlong,
-    link: JString,
-    receiver: JObject,
+    _link: JString,
+    _receiver: JObject,
     admitted: JObject,
     completed: JObject,
 ) {
     guarded(&mut env, |env| {
-        let session = get::<Session>(key)?;
+        let opened = get::<Opened>(key)?;
+        let session = &opened.session;
         let input = decode(params(env, input)?)?;
         let admitted = retain(env, admitted)?;
         let completed = retain(env, completed)?;
-        let request = if ingress == 0 {
+        let request = if let Some(local) = &opened.local {
+            if ingress != 0 {
+                return Err("unexpected ingress for local session".into());
+            }
+            local.submit(input)?
+        } else if ingress == 0 {
             session.submit(input)
         } else {
-            let port = get::<A2aIngressAdapter>(ingress)?;
-            let link = extract_jstring(env, link);
-            let sink = retain(env, receiver)?;
-            port.submit_with_ack(&session, input, link, move |reply| {
-                let value =
-                    serde_json::to_string(&reply).map_err(|e| PortError::invalid(e.to_string()))?;
-                deliver(&sink, &value).map_err(|reason| PortError::Failure {
-                    reason,
-                    retryable: true,
+            #[cfg(not(any(feature = "l2", feature = "full")))]
+            return Err("ingress unavailable".into());
+            #[cfg(any(feature = "l2", feature = "full"))]
+            {
+                let port = get::<A2aIngressAdapter>(ingress)?;
+                let link = extract_jstring(env, _link);
+                let sink = retain(env, _receiver)?;
+                port.submit_with_ack(session, input, link, move |reply| {
+                    let value = serde_json::to_string(&reply)
+                        .map_err(|e| PortError::invalid(e.to_string()))?;
+                    deliver(&sink, &value).map_err(|reason| PortError::Failure {
+                        reason,
+                        retryable: true,
+                    })
                 })
-            })
-            .map_err(|e| e.to_string())?
+                .map_err(|e| e.to_string())?
+            }
         };
         let first = request.clone();
         complete(admitted, async move { encode(first.admitted().await) });
         complete(completed, async move { encode(request.completed().await) });
         Ok(())
     });
+}
+
+// Java 取消判定时丢弃独立票据。停止等待会撤销排队或执行中的模型请求。
+extern "system" fn evaluate(
+    mut env: JNIEnv,
+    _: JClass,
+    key: jlong,
+    data: JString,
+    out: JObject,
+) -> jlong {
+    guarded(&mut env, |env| {
+        let opened = get::<Opened>(key)?;
+        let input: Input = decode(params(env, data)?)?;
+        let result = retain(env, out)?;
+        let (tx, mut cancelled) = tokio::sync::oneshot::channel::<()>();
+        let ticket = store(tx);
+        complete(result, async move {
+            let work = async {
+                match &opened.local {
+                    Some(local) => local.evaluate(input).await,
+                    None => encode(
+                        opened
+                            .session
+                            .evaluate(input)
+                            .await
+                            .map_err(|e| e.to_string())?,
+                    ),
+                }
+            };
+            let value = tokio::select! {
+                biased;
+                _ = &mut cancelled => Err("evaluation cancelled".into()),
+                value = work => value,
+            };
+            remove(ticket);
+            value
+        });
+        Ok(ticket)
+    })
 }
 
 pub(super) fn register(env: &mut JNIEnv) {
@@ -368,8 +486,20 @@ pub(super) fn register(env: &mut JNIEnv) {
 
 fn register_methods(env: &mut JNIEnv) -> jni::errors::Result<()> {
     let class = find_class(env, "com/openjiuwen/jni/JniSession")?;
-    callbacks::initialize(env, &class)?;
+    jvm::initialize(env, &class)?;
     let methods = [
+        NativeMethod {
+            name: "bindNative".into(),
+            sig: concat!("(JLjava/lang/String;Ljava/lang/String;[BLjava/lang/String;",
+                "Ljava/util/function/Function;Lcom/openjiuwen/jni/JniSession$Port;)Ljava/lang/String;").into(),
+            fn_ptr: local::bind as *mut _,
+        },
+        NativeMethod {
+            name: "evaluateNative".into(),
+            sig: "(JLjava/lang/String;Ljava/util/concurrent/CompletableFuture;)J".into(),
+            fn_ptr: evaluate as *mut _,
+        },
+        #[cfg(any(feature = "l2", feature = "full"))]
         NativeMethod {
             name: "allocate".into(),
             sig: "(Ljava/lang/String;Lcom/openjiuwen/jni/JniSession$Port;Ljava/lang/String;)J".into(),
@@ -395,6 +525,7 @@ fn register_methods(env: &mut JNIEnv) -> jni::errors::Result<()> {
             name: "respond".into(), sig: "(JZLjava/lang/String;)V".into(),
             fn_ptr: callbacks::respond as *mut _,
         },
+        #[cfg(any(feature = "l2", feature = "full"))]
         NativeMethod {
             name: "live".into(), sig: "(J)Z".into(), fn_ptr: callbacks::live as *mut _,
         },

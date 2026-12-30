@@ -1,19 +1,19 @@
 # openjiuwen_core::duplexagent
 
-[Module overview](../duplexagent.README.md) · [Java/JNI voice API](../../jni/cokpit_device/cokpit_device_api.md) · [Java to Rust source map](../../../../../architecture/duplex-java-rust.csv) · [Java/JNI session API](../../jni/duplexagent/session_engine.md)
+[Module overview](../duplexagent.README.md) · [Java/JNI local inputs](../../jni/cokpit_device/cokpit_device_api.md) · [Java to Rust source map](../../../../../architecture/duplex-java-rust.csv) · [Java/JNI session API](../../jni/duplexagent/session_engine.md)
 
 The public entry point is `crates/core/src/duplex_agent.rs`. Session code lives in `duplex_agent/duplex/` and protocol adapters live in `duplex_agent/protocol/`. The Rust counterparts of Java's `foundation` sources live in `common/`, `models/`, `context/`, `controller/` and `agent_base/`. Use the public Rust paths below when importing the types.
 
-Under `duplex_agent/duplex/`, `agent/` assembles the agent, `voice/` provides audio ports and `host/` handles device takeover, rejection recovery and follow-up delivery. Text and voice using the same agent and session ID share committed history.
+Under `duplex_agent/duplex/`, `agent/` assembles the agent, `voice/` provides audio ports and `host/` provides a queue for staging output by input ID. The shared Android host manages foreground selection, recovery after rejection and deferred playback order. Text and voice using the same agent and session ID share committed history.
 
 ## Entry points and dependencies
 
 | Use case | Public API | Required features |
 | --- | --- | --- |
 | Create a local agent and read streamed text and terminal output | `DuplexReActAgent`, `react::ReactRuntimeConfig`, `DuplexStream`, `StreamFrame` | `duplex_core` |
-| Start and cancel turns, observe supersession and merged answers | `turns::{DuplexTurnRegistry, DuplexTurnStartRequest, SingleAgentTurnExecutor}` | `duplex_core` |
+| Submit one input and observe segments and seals | `turns::{DuplexTurnContext, DuplexTurnExecutor, SingleAgentTurnExecutor, InputObserver}` | `duplex_core` |
 | Supply a model, tools, context and output | `DuplexReActAgent::for_sessions`, `SessionOutput`, `session::{SessionEngine, Definition, Bindings, Agent, Session}` | `duplex_core` |
-| Process audio and manage turns | `voice::{AudioFrame, AsrFinal, AudioFcPort}`, `voice::{VoiceTurnRuntime, VoiceAgentTurnExecutor}` | `duplex_core`, plus `net-http` for the HTTP client |
+| Evaluate audio and continue with tools | `voice::{AudioSegment, AudioSegmentStore, AudioFcPort, VoiceAgentTurnExecutor}` | `duplex_core`, plus `net-http` for the HTTP client |
 | Call MCP tools and query tasks | `protocol::{McpCallAdapter, McpRoute, McpCatalog}` | `duplex_local` includes `duplex_core` and `tools-mcp` |
 | Delegate to A2A agents, receive tasks and publish replies | `protocol::{RemoteAgent, RemoteCall, RemoteMessage, RemoteResult, A2aCallAdapter, A2aIngressAdapter, A2aRpcHandler}` | `duplex_core` with `a2a_remote`, or `duplex_agent` to include MCP |
 
@@ -29,7 +29,7 @@ Call `ReactRuntimeConfig::with_session_checkpoint(true)` to enable local duplex 
 
 - History is scoped by tenant, agent, device and session. Local tenant and device IDs are both `local`. Use distinct session IDs for different users. Ordinary ReAct history has its own key.
 - Wait for the terminal result, call `stop().await`, then reopen with the same card ID, session ID and storage. Only one instance can write to a scope on the same store handle in a process. Stop the old writer before switching processes.
-- Recovery includes committed text, voice, interruption markers and matched tool results. Rejected audio stays out of history. In-flight inference and tools are never restarted. A corrupt record fails session startup. A missing record starts a fresh conversation.
+- Recovery includes committed text, voice, interruption markers and matched tool results. Committed rejections include the transcript and `<silent/>`. In-flight inference and tools are never restarted. A corrupt record fails session startup. A missing record starts a fresh conversation.
 - To erase history, check the result of `try_release_session(id).await`. It reports blank IDs, ownership conflicts and deletion failures. The existing `release_session` logs errors. Clear a custom store before stopping the instance bound to it.
 
 ## Calling through BaseAgent, Runner and A2A Server
@@ -93,6 +93,15 @@ The default `ReceiptBoundary::Commit` publishes `completed()` when the user roun
 5. `Session::cancel` targets a request or call. `Session::release` closes one scope. `DuplexReActAgent::stop_sessions("DRAIN")` waits for pending work for up to 30 seconds by default. `"CANCEL"` requests immediate shutdown. Subsequent stops return the same receipt.
 
 `SessionEngine::start_with_diagnostics` supplies an observer with the generation, a mailbox state or `TRACE`, and a JSON event. Observers run in mailbox order and should avoid blocking or reentering the session. Events may include the original conversation. The default `SessionEngine::start` does not collect them. `Handle::canceller` returns a cancellation function independent of stop confirmation. `ToolEffects` preserves the order of actions passed to `Tools::confirm`.
+
+### Input edits and timeouts
+
+`Hooks::before_invoke` runs once per accepted request. It can edit text and add or remove business attributes. Changes to the input ID, reply target, time budget or reserved attributes discard the entire edit. Hook failures and timeouts also restore the original request. The effective text supplies `query`. Removing a request attribute reveals the corresponding snapshot value. Matchers, the model and new history entries use the effective text. Tool follow-ups inherit attributes from the originating request. `after_invoke` observes the effective request and terminal receipt.
+
+Configure the following options in `Definition.config_json`.
+
+- `historyLoadTimeoutMs` bounds the initial history load for each session generation independently. It accepts positive integers and defaults to 2000 ms, replacing a fixed 30000 ms limit. Increase it explicitly for slow stores. A timeout fails the open operation. The caller can open a new generation.
+- `passOnMatcherTimeout` defaults to an empty array. Each name must be unique, belong to `requiredMatchers` and be absent from `stopOnError`. Only a timeout of a listed matcher counts as a miss while the round still has time left. Explicit denial, callback errors and round expiry still block execution.
 
 ## Local example
 
@@ -190,22 +199,25 @@ Register `McpCallAdapter` or `A2aCallAdapter` as a `Tools` implementation in `Bi
 
 Both call adapters offer `with_rpc_observer` for request, send and receive events. These callbacks receive correlation fields and should return promptly. MCP task states `pending`, `queued`, `processing` and `submitted` are nonterminal. They do not produce spoken working progress on their own.
 
-## Voice
+## Audio input
 
-`voice::VoiceTurnRuntime::new` takes `VoiceTurnRuntimeDeps`. The host provides segment storage, an executor, TTS and an interrupt sink. ASR and duplex voice ports are optional. After `start_session`, feed complete PCM16 frames to `on_audio_frame`. Keep the sample rate and channel count constant within an utterance. Call `on_asr_final` in a Tokio runtime. The first model call uses audio and follow-ups use text. Use a nonempty `utterance_id` that is unique among pending turns. A repeated ID returns an error and leaves the next recording intact. A prefilter rejection for a new utterance discards only the new recording. `stop_session` cancels outstanding voice turns and clears the buffer. Supply fresh audio after restarting.
+Store PCM16 in an `AudioSegmentStore` and associate a unique `utterance_id` with its `transcript`. Use `VoiceAgentTurnExecutor::new(agent, fc, segments, max_tool_rounds)` and `DuplexTurnExecutor::run_turn` to submit and await the formal round.
 
-The executor obtains a committed snapshot from the session mailbox and evaluates each utterance once using the agent's shared model capacity. Requests supersede earlier inputs in registration order. If it rejects the input, the prior answer can still play and the noise stays out of history. If it accepts the input, the session reuses the first decision and runs tools only after committing the plan. Already committed tools keep running. `SessionEngine` manages the merge window and subsequent tool rounds. Voice defaults to a 4000 ms base window (`VoiceTurnRuntimeConfig.merge_window_ms`) and a 2000 ms extension (`merge_extend_ms`). The engine can release a complete batch early. A valid result arriving after the window closes can start another tool round. For example, if a window adjustment finishes first and a fan adjustment finishes later, the second template call receives only the fan result.
+For explicit control, open a local session and call `SingleAgentTurnExecutor::bind` or `VoiceAgentTurnExecutor::bind` to get a `turns::LocalInvocation`. The binding belongs to that agent, scope and generation. For both text and speech call `Arc::new(binding).submit()` directly in a Tokio runtime to obtain a `RequestReceipt`. Keep the endpoint until completion. Cancel by input ID through the original session.
 
-When `AudioFcPort::answer_after_tools()` returns `true`, the PRE matcher passes the current batch of real results to the host template and skips progress placeholders. An empty or missing template response uses a local fallback. When it returns `false`, the text model receives the entire batch in one tool result message in session order. The Java setting is `fcAnswerAfterTools`. Use the results passed to the template directly. Caching results across batches can repeat earlier announcements. A follow-up announcement keeps its original turn ID and sends no new interrupt or stop command.
+Local voice bindings set `duplex.preemptActiveRound=false` in `Input.attributes`. The input queues immediately with its own deadline and merge ordering. It cannot preempt active inference or cancel a pending retry. A previous turn waiting only on tools does not block the next user round. Text and inputs without this attribute keep the default preemption policy.
 
-## Single-agent turn takeover and merging
+The host can supply an optional voice rejector through `turns::InputObserver::rejection_matcher()` (default `None`). The formal user round schedules `rejector_llm` and audio FC concurrently with the same round context. The input budget and `matcherMs` limit the wait, with at most `raceMs` after model completion. Only a timely silent `Match::Hit` without tools can reject. A miss, failure, timeout or invalid candidate leaves the model result in effect. Rejection commits the user input followed by `<silent/>` without executing the losing plan or speaking the marker.
 
-In a continuous session the host receives each batch through the event sink. It does not have to call `BaseAgent::invoke` or create a `DuplexStream` for every input. The session engine handles merging, pending tools and cancellation. Its internal completion notification signals when work for an input has settled so resources can be released or a single invocation can finish. A superseded input may have no final answer of its own.
+The separate read-only `Session::evaluate(input)` accepts SA inputs without `reply_to`. It does not commit history, deliver output or execute tools. A voice binding without a formal rejector can explicitly call `LocalInvocation::evaluate()` once and submit after acceptance to reuse the answer. Evaluation fails if the binding has a formal rejector or has already been submitted.
 
-Use `Arc::new(turns::DuplexTurnRegistry::default())` for a dedicated host or `turns::DuplexTurnRegistry::global()` for deliberate sharing. Register an event sink with `set_event_sink`, then call `start_turn` in Tokio with a `SingleAgentTurnExecutor` and `DuplexTurnStartRequest`. Supply a nonblank session ID, a message containing `query` and an optional turn ID. Active IDs must be unique. Pass the turn ID to `cancel_turn`. It returns `false` for an unknown turn.
+`AudioFcPort::answer_after_tools()` defaults to `false`, so the text model continues from the tool results. When enabled, `VoiceAgentTurnExecutor::with_summarizer` receives the actual results of the current batch. Progress-only batches stay silent. The Android host owns recording, ASR, foreground selection, recovery after rejection, deferred playback and TTS. Core no longer exports the previous `VoiceTurnRuntime`.
 
-A new text turn in the same session supersedes the previous one, emitting `TURN_SUPERSEDED`. Dispatched tools can still finish. Text agents default to a 2000 ms window with zero extension. The successor can combine results received in the window. A late tool response that produces text can emit `TURN_MERGED` with `payload.background` set to `true` as soon as the newer request has delivered its first answer. If one input produces several tool answers, each segment is delivered when sealed. Subsequent replies are marked as background events. `TURN_COMPLETED` ends the turn without repeating delivered text.
+## Continuous input and cancellation
+
+1. Before opening the first session, set the window in milliseconds with `agent.configure_window(wait_ms, extend_ms)`. Use `configure_window_with_progress(wait_ms, extend_ms, false)` to suppress progress on timeout while waiting for actual results. Subsequent attempts return `Ok(false)`.
+2. Create a `DuplexTurnContext::new(turn_id, session_id, message)` for each input. Text needs a nonblank `query`. Use `with_observer` to bind a host implementing `InputObserver` and `SessionObserver`. Returning `Ok(false)` from `before_submit` prevents admission.
+3. Call `SingleAgentTurnExecutor::run_turn`. Several inputs may be in flight in one session. For text, `match_tools` receives only the current batch. Return `Ok(None)` to continue through the model or `Ok(Some(text))` to supply an answer. An empty string is silent.
+4. With an observer, `on_sealed` delivers individual answers and the result reports completion. Dropping a running future cancels only that input. A host may stage sealed items in `turns::OutputQueue`, `discard` items by input identity and `release` them in insertion order. The host decides when to change foreground input and play late results.
 
 By default, a session routes a merged answer to the first input with a pending result in tool group commit order. A locally constructed `DuplexReActAgent` sets `mergeBindLatestInput` in its session definition to select the last participating input. Both policies preserve the order of results. For example, if a temperature request precedes a fan speed request, the combined answer goes to the fan speed request. If the temperature result arrives after the window closes, its separate answer goes to the original temperature request. An unrelated later input cannot take over either answer.
-
-Call `configure_window(wait_ms, extend_ms)` on the local agent before its first session opens. Once the configuration is fixed the method returns `Ok(false)`. The voice runtime attempts this setup on start. Individual messages cannot override the durations. A plain text reply leaves an active window unchanged.

@@ -57,9 +57,8 @@ core_profile=cockipt_device
 | react_agent | `ReActAgent` | `invoke` / `stream` | Single-agent ReAct entry |
 | react_agent | `BaseAgent` | `invoke` / `getCard` | Agent base contract (abstract extension point) |
 | react_agent | `AgentRail` | `onModelCall` / `onToolCall` | Model/tool call interception extension point |
-| duplex_agent | `DuplexReActAgent` | `configure` / `invoke` / `stream` / `releaseSession` / `close` | Local inference and session release |
-| duplex_agent | `DuplexAgentTurnRuntime` | `attach` / `setListener` / `startTurn` / `cancelTurn` / `close` | Text turns, supersession and merged results |
-| duplex_agent | `DuplexVoiceRuntime` | `attach` / `setListener` / `start` / `pushAudio` / `onAsrSpeechStarted` / `onAsrFinal` / `onVoiceState` / `state` / `stop` / `close` | Send PCM16 and ASR results. Receive tool, reply, rejection and playback events per instance. |
+| duplex_agent | `DuplexReActAgent` | `configure` / `forSessions` / `scope` / `openSession` / `bind` / `invoke` / `stream` / `releaseSession` / `close` | Local inference and session release |
+| duplex_agent | `SessionApi.ObservedSession` / `JniSession` | `evaluate` / `submit` / `cancel` / `release` | Read-only evaluation, submission, per-input cancellation and release |
 | multi_agent | `JniMultiAgent` / `JniAgentTeamRuntime` | `run` / `addAgent` | Local multi-agent on device profile and L2 |
 | common (shared base) | `SysOperation` | `executeCmd` / `readFile` / `writeFile` | SysOperation surface retained on all profiles |
 | common (shared base) | `Loggers` | `getLogger(...)` | Unified logging entry |
@@ -85,14 +84,14 @@ core_profile=cockipt_device
 | react_agent | `AgentCallbackContext` / `ModelCallInputs` / `ToolCallInputs` | Rail callback context and call inputs |
 | memory | LongTermMemory builder / scope config | Long-term memory build and scope config |
 | duplex_agent | `DuplexControllerConfig` / `ReactRuntimeConfig` | Read-only session atomicity and local model configuration |
-| duplex_agent | `DuplexVoiceRuntime.Config` / `DuplexVoiceRuntime.Listener` | Audio model configuration and asynchronous JSON event callback |
-| duplex_agent | `DuplexAgentTurnRuntime.TurnHandle` / `DuplexAgentTurnRuntime.Listener` | Turn ID, admission status and JSON event callback |
 | workflow | `WorkflowCard` / `WorkflowChunk` | Workflow card/chunk; device may keep schema without run APIs |
 | common (shared base) | `StatusCode` | Status code enum |
 
-### 3.1 Voice sessions
+### 3.1 Local input
 
-Register the agent, call `DuplexVoiceRuntime.attach(agent, sessionId, config)` and install a listener before `start()`. Supply a full endpoint, model and system prompt in `Config`. `pushAudio` accepts mono PCM16 at 16 kHz by default. Submit each utterance with `onAsrFinal`. Use a distinct ID for each pending utterance. The successor waits up to `mergeWindowMs` milliseconds (4000 by default) and summarizes results together. JNI retains `mergeExtendMs` for compatibility and ignores its value. An ASR `reject` discards the new recording without stopping an existing reply. For overlapping utterances, model rejection preserves the prior answer. Accepted commands run tools only after the session commits their plan. `textFallbackOnAudioReject` enables a transcript retry only on audio rejection. `fcAnswerAfterTools` enables result summaries. Both options default to false. The host owns audio capture and playback. Handle `TOOL_CALL`, `TOOL_RESULT`, `REPLY`, `REJECT` and `ERROR` asynchronously. `stop()` cancels pending turns and clears audio. `close()` releases the listener and handle. See [Rust voice APIs](../../core/duplexagent/duplexagent.md).
+Use `agent.bind` to attach an observer to each input. Use `session.submit` directly for text and speech. In a formal voice round `AsyncReactLoop` runs audio FC alongside the optional `SessionApi.Matcher` passed as the last argument to `bind`. Rejection commits the transcript and `<silent/>` and discards the losing plan. The Android application owns recording, foreground selection after acceptance, deferred playback, TTS and DVM. The AAR no longer bundles the old text and voice runtimes. See [configuration and events](../duplexagent/session_engine.md).
+
+Only a timely silent match without tools can reject the input. Pass `null` or use the overload without a matcher for model-only behavior. On rejection, close this binding while preserving the session and earlier tasks.
 
 ## 4. Related links
 

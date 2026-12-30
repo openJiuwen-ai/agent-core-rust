@@ -1,7 +1,7 @@
 //! 本地 Rail、模型、工具和输出共享的一次输入绑定。没有新的会话调度器。
 use super::*;
 
-pub(crate) type Delivery = Arc<dyn Fn(&View, u64, &str, &str) + Send + Sync>;
+pub(crate) type Delivery = Arc<dyn crate::duplexagent::turns::InputObserver>;
 
 pub(super) struct InputPorts {
     pub(super) id: String,
@@ -38,14 +38,18 @@ pub(super) struct LocalReply {
     pub(super) seq: AtomicU32,
     pub(super) answer: Mutex<String>,
     pub(super) interrupted: AtomicBool,
+    pub(super) rejected_by: OnceLock<&'static str>,
     pub(super) cancelled: CancellationToken,
 }
 
 #[async_trait]
 impl SessionObserver for LocalReply {
-    async fn on_segment(&self, _: &View, _: u64, delta: &str) -> PortResult<()> {
+    async fn on_segment(&self, view: &View, seq: u64, delta: &str) -> PortResult<()> {
         if self.cancelled.is_cancelled() {
             return Ok(());
+        }
+        if let Some(observer) = &self.observer {
+            observer.on_segment(view, seq, delta).await?;
         }
         if let Some(output) = &self.output {
             let index = self.seq.fetch_add(1, Ordering::AcqRel);
@@ -69,15 +73,24 @@ impl SessionObserver for LocalReply {
         if self.cancelled.is_cancelled() {
             return Ok(());
         }
+        let has_tools = view
+            .environment
+            .get("committedToolCount")
+            .is_some_and(|n| n != "0");
+        if view.source == "U" && reason == "COMPLETE" && cursor == 0 && !has_tools {
+            let matcher = view.environment.get("committedMatcher").map(String::as_str);
+            let reason = if matcher == Some(context::REJECTOR) {
+                context::REJECTOR
+            } else {
+                "fc_reject"
+            };
+            let _ = self.rejected_by.set(reason);
+        }
         if let Some(observer) = &self.observer {
             // 持续会话的正文只沿端点交付。宿主自行决定是否展示过渡语、空段和后台答复。
-            observer(view, cursor, reason, text);
+            observer.on_sealed(view, cursor, reason, text)?;
         } else {
             // 只有单次调用需要收集返回值。不可将带工具计划的过渡语作为最终回答。
-            let has_tools = view
-                .environment
-                .get("committedToolCount")
-                .is_some_and(|n| n != "0");
             *lock(&self.answer) = if !has_tools && reason == "COMPLETE" {
                 text.to_owned()
             } else {
@@ -86,63 +99,115 @@ impl SessionObserver for LocalReply {
         }
         Ok(())
     }
+
+    fn on_end(&self, view: &View, reason: &str) {
+        if let Some(observer) = &self.observer {
+            observer.on_end(view, reason);
+        }
+    }
+
+    fn on_failure(&self, view: &View, error: &PortError) {
+        if let Some(observer) = &self.observer {
+            observer.on_failure(view, error);
+        }
+    }
 }
 
 /// 作用域结束时解除端点，提前丢弃只撤销这次输入。
-pub(crate) struct BoundInput {
+pub struct BoundInput {
     pub(super) owner: Arc<InputPorts>,
     pub(super) ports: Arc<Ports>,
     pub(super) query: String,
-    pub(super) finished: bool,
+    pub(super) finished: AtomicBool,
+    pub(super) claimed: AtomicBool,
 }
 
 impl BoundInput {
-    pub(crate) fn input(&self) -> Input {
+    /// 返回本次绑定生成的唯一输入，不能跨会话或跨实例使用。
+    pub fn input(&self) -> Input {
         Input {
             input_id: self.owner.id.clone(),
             text: self.query.clone(),
             reply_to: None,
             remaining: Duration::from_secs(300),
-            attributes: Attributes::new(),
+            // 未仲裁的插话也要立即入箱，但不能让它提前取消上一轮的推理。
+            attributes: if self.owner.voice.is_some() {
+                Attributes::from([(Input::PREEMPT_ACTIVE_ROUND.into(), "false".into())])
+            } else {
+                Attributes::new()
+            },
         }
     }
 
-    // 语音预判使用正式会话的只读历史和容量池，拒识时不投递输入。
-    pub(crate) async fn accept(&mut self) -> Result<bool, BaseError> {
-        let Some(voice) = &self.owner.voice else {
-            return Ok(true);
-        };
-        let review = self.owner.session.evaluate(|history| async move {
-            let prior = context::voice_messages(&history, &history);
-            voice::review_audio(voice, &prior)
-                .await
-                .map_err(|e| PortError::invalid(e.to_string()))
-        });
-        let response = tokio::select! {
+    /// 通过会话模型端口执行一次只读语音判定。通过后由 PRE 匹配器复用答案。
+    ///
+    /// # Errors
+    /// 非语音、已绑定正式拒识器、已提交、重复判定、会话取消或模型调用失败时返回错误。
+    pub async fn evaluate(&self) -> Result<Answer, BaseError> {
+        if self.owner.voice.is_none()
+            || self
+                .owner
+                .reply
+                .observer
+                .as_ref()
+                .and_then(|o| o.rejection_matcher())
+                .is_some()
+            || self.claimed.swap(true, Ordering::AcqRel)
+        {
+            return Err(controller_error("expected an unevaluated voice input"));
+        }
+        let review = self.owner.session.evaluate(self.input());
+        let mut response = tokio::select! {
             biased;
             _ = self.owner.cancelled.cancelled() => return Err(controller_error("input cancelled")),
-            answer = tokio::time::timeout(Duration::from_secs(300), review) =>
-                answer.map_err(|_| controller_error("voice decision timeout"))?.map_err(controller_error)?,
+            answer = review => answer.map_err(controller_error)?,
         };
-        let text = text(&response.content);
-        if text == voice::VOICE_REJECT_SENTINEL {
-            self.finished = true;
-            return Ok(false);
+        if response.text == voice::VOICE_REJECT_SENTINEL
+            || (response.silent && response.calls.is_empty())
+        {
+            response.text = voice::VOICE_REJECT_SENTINEL.into();
+            self.finished.store(true, Ordering::Release);
+            return Ok(response);
         }
         self.owner
             .accepted
-            .set(Answer {
-                text,
-                calls: plan(response.tool_calls.unwrap_or_default()),
-                ..Default::default()
-            })
+            .set(response.clone())
             .map_err(|_| controller_error("duplicate voice decision"))?;
-        Ok(true)
+        Ok(response)
     }
 
-    pub(crate) async fn finish(mut self, request: RequestReceipt) -> Result<Value, BaseError> {
+    /// 消费本次绑定并向原会话提交正式输入。音频和拒识器在用户轮内并发调度。
+    /// 已显式请求只读判定的调用方须等待该判定通过，普通输入无需判定。
+    ///
+    /// # Errors
+    /// 需要在 Tokio 运行时中调用。缺少运行时、显式判定未通过、已被取消或宿主放弃时不投递输入。
+    pub fn submit(self: Arc<Self>) -> Result<RequestReceipt, BaseError> {
+        let runtime = tokio::runtime::Handle::try_current()
+            .map_err(|_| controller_error("submit requires a Tokio runtime"))?;
+        // 显式判定与直接提交竞争同一份录音。只有已完成的兼容判定可以转交缓存答案。
+        if self.claimed.swap(true, Ordering::AcqRel) && self.owner.accepted.get().is_none() {
+            return Err(controller_error("missing accepted voice decision"));
+        }
+        if let Some(observer) = &self.owner.reply.observer {
+            if !observer.before_submit().map_err(controller_error)? {
+                return Err(controller_error("input rejected by observer"));
+            }
+        }
+        if self.owner.cancelled.is_cancelled() || self.finished.swap(true, Ordering::AcqRel) {
+            return Err(controller_error("input is no longer available"));
+        }
+        let request = self.owner.session.submit(self.input());
+        let pending = request.clone();
+        runtime.spawn(async move {
+            pending.completed().await;
+            drop(self);
+        });
+        Ok(request)
+    }
+
+    pub(crate) async fn finish(self, request: RequestReceipt) -> Result<Value, BaseError> {
         let receipt = request.completed().await;
-        self.finished = true;
+        self.finished.store(true, Ordering::Release);
         if self.owner.cancelled.is_cancelled()
             || self.owner.reply.interrupted.load(Ordering::Acquire)
             || matches!(receipt.status.as_str(), "CANCELLED" | "INTERRUPTED")
@@ -156,8 +221,13 @@ impl BoundInput {
                 receipt.reason
             }));
         }
-        let mut body = json!({"result_type":"answer"});
         let reply = &self.owner.reply;
+        if self.owner.voice.is_some() {
+            if let Some(reason) = reply.rejected_by.get() {
+                return Ok(json!({"result_type":"reject","reason":reason,"output":""}));
+            }
+        }
+        let mut body = json!({"result_type":"answer"});
         if reply.observer.is_none() && reply.seq.load(Ordering::Acquire) == 0 {
             body["output"] = Value::String(std::mem::take(&mut *lock(&reply.answer)));
         }
@@ -167,7 +237,7 @@ impl BoundInput {
 
 impl Drop for BoundInput {
     fn drop(&mut self) {
-        if !self.finished {
+        if !self.finished.load(Ordering::Acquire) {
             self.owner.cancel("input dropped");
         }
         self.ports.remove(self.owner.id());

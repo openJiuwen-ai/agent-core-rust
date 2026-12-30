@@ -27,10 +27,18 @@ enum Target {
 }
 
 // 未提交的模型调用只等待许可，不需要另开会话。丢弃等待中的 future 也会退队。
-struct Reservation(CapacityPool, Permit);
+pub(super) struct Reservation(Option<CapacityPool>, Permit);
+impl Reservation {
+    // 收到最终帧后由模型句柄的物理停止回执归还额度，不额外发取消信号。
+    pub(super) fn complete(mut self) {
+        self.0 = None;
+    }
+}
 impl Drop for Reservation {
     fn drop(&mut self) {
-        self.0.cancel(self.1, "evaluation ended".into());
+        if let Some(pool) = &self.0 {
+            pool.cancel(self.1, "evaluation ended".into());
+        }
     }
 }
 
@@ -65,12 +73,18 @@ impl CapacityPool {
         self.enqueue(id, Target::Session(mailbox));
     }
 
-    pub(super) async fn reserve_model(&self, id: Permit) -> impl Drop + Send + 'static {
-        let guard = Reservation(self.clone(), id);
+    pub(super) fn reserve_model(
+        &self,
+        id: Permit,
+    ) -> impl std::future::Future<Output = Reservation> + Send + 'static {
+        let guard = Reservation(Some(self.clone()), id);
         let ready = Arc::new(Notify::new());
+        // 邮箱分派时立即进入同一 FIFO，不能由异步任务获得执行时间的先后决定顺序。
         self.enqueue(id, Target::Ready(ready.clone()));
-        ready.notified().await;
-        guard
+        async move {
+            ready.notified().await;
+            guard
+        }
     }
 
     fn enqueue(&self, id: Permit, target: Target) {

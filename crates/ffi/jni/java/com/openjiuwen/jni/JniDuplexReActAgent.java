@@ -27,7 +27,12 @@ public final class JniDuplexReActAgent implements AutoCloseable {
     }
 
     /** 首次打开会话前绑定合并窗口，单位为毫秒。已绑定的端口沿用原配置。 */
-    public native void configureWindow(long waitMs, long extendMs);
+    public void configureWindow(long waitMs, long extendMs) {
+        configureWindow(waitMs, extendMs, true);
+    }
+
+    /** 首次打开会话前固定窗口及是否发布工具超时进度。 */
+    public native void configureWindow(long waitMs, long extendMs, boolean timeoutSettleEnabled);
 
     /** 提交一次文本调用，返回控制器的 JSON 结果。 */
     public native String invoke(String inputsJson, String conversationId);

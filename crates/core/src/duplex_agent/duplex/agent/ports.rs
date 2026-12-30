@@ -46,6 +46,10 @@ impl Ports {
         let mut bindings = Bindings::new(ports.clone(), Arc::new(output));
         bindings.executors.insert("local".into(), ports.clone());
         bindings.matchers.insert("voice".into(), ports.clone());
+        bindings.matchers.insert(
+            context::REJECTOR.into(),
+            Arc::new(context::RejectionMatcher(ports.clone())),
+        );
         bindings.hooks = ports.clone();
         let history = ports.clone();
         bindings.context_factory =
