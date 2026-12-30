@@ -1,78 +1,75 @@
 # 插件机制
 
-OpenJiuwen Rust 提供可插拔的 **Context Engine** 与 **Tool Search** 能力。宿主通过 `PluginManager` 按配置加载插件，在运行时选择具体实现，而无需修改 Agent 核心代码。
+OpenJiuwen Rust 目前通过 external 动态库插件扩展 Context Engine、Tool Search 和 Memory 能力。宿主使用 `PluginManager` 读取配置、激活 slot、创建 session 级实例，再按 slot 取得对应调用视图。插件不是独立进程，Agent 与 Context 的执行仍由宿主编排。
 
-本章面向 Rust 原生集成场景。Java 侧已有独立的 `openjiuwen_java_plugin` 体系；Rust 插件机制在配置格式与生命周期上与 Java 对齐，便于跨语言对照。
+当前只支持 external（cdylib）插件。`plugin.json` 中 `"builtin": true` 的安装项会被拒绝并返回 `PluginError::UnsupportedBuiltin`，公开门面中也不再提供 `BuiltinContextEngine` 等静态链入接口；详见 [Builtin 插件（已不支持）](开发Builtin插件.md)。
 
-## 当前阶段说明
-
-**第一阶段（已完成）** 已迁入插件运行时基础设施：
+## 当前状态
 
 - 运行时模块：`crates/core/src/plugin/`
 - 配置文件：仓库根目录 `plugin.json` + `.openjiuwen.json`
-- 示例插件：仓库根目录 `plugins/`
+- 示例插件：`plugins/context/other/`（crate `other_ctx`）与 `plugins/memory/jiuwen/`（crate `jiuwen_memory`）
 - 宿主演示：`crates/core/examples/plugin_demo.rs`
-
-**尚未接入**：`ReActAgent` / 内置 `ContextEngine` 的正式调用链、PyO3 / JNI 桥接。调试 core 与 jni 时**不需要**编译插件 crate。
-
-参考实现仓库：`taichu_plugin_minimal`。
+- `memory` slot 已接入 `memory-external` 的 `PluginMemoryProvider`；Context Engine 与 Tool Search 的调用由宿主通过公开 API 自行装配。
 
 ## 文档索引
 
 | 文档 | 说明 |
 |------|------|
-| [架构与生命周期](架构与生命周期.md) | 模块划分、Builtin / External 两种形态、五阶段生命周期 |
+| [架构与生命周期](架构与生命周期.md) | 模块划分、slot 类别与五阶段生命周期 |
 | [配置说明](配置说明.md) | `plugin.json` 安装清单与 `.openjiuwen.json` 运行时选择 |
-| [开发 External 插件](开发External插件.md) | 基于 C ABI v3 的 cdylib 动态库插件 |
-| [开发 Builtin 插件](开发Builtin插件.md) | 静态链入宿主的 rlib 插件 |
-| [编译与验证](编译与验证.md) | 最小编译命令、增量编译、`dev-dependencies` 说明 |
+| [开发 External 插件](开发External插件.md) | 基于 C ABI v4 的 cdylib 动态库插件 |
+| [Builtin 插件（已不支持）](开发Builtin插件.md) | Builtin 形态已移除，改用 external 插件 |
+| [编译与验证](编译与验证.md) | 最小编译命令、增量编译与 plugin_demo 验证 |
 
 ## 快速验证
 
 在仓库根目录执行：
 
 ```bash
-# 1. 预编译 external 插件（release cdylib，供 dlopen）
-cargo build --release -p other_ctx
+# 1. 预编译 external 插件（release cdylib，供 dlopen）。
+#    根目录 .openjiuwen.json 同时启用了 context_engine 与 memory 两个 slot。
+cargo build --release -p other_ctx -p jiuwen_memory
 
-# 2. 运行宿主演示（jiuwen_ctx 由 dev-dependencies 自动编译，无需单独 -p）
+# 2. 运行宿主演示。
 cargo run --release -p openjiuwen-core --example plugin_demo -- .
 ```
 
 预期输出包含：
 
-- `context_engine slot = jiuwen`（或 `.openjiuwen.json` 中配置的 alias）
-- `compact.full = ...`
+- `context_engine slot = other`
+- `compact.stable_prefix = [openjiuwen/compact v1] `
+
+`plugin_demo` 会把 `plugin.json` 中两个示例插件的 `installPath` 改写为 workspace `target/release/` 下的平台动态库，然后加载两个 slot，只创建并调用 `context_engine` 实例。
 
 ## 目录结构
 
 ```text
-jiuwen-rust/
+.
 ├── plugin.json                 # 安装清单：系统安装了哪些插件
 ├── .openjiuwen.json            # 运行时选择：当前启用哪个 alias
 ├── plugins/
-│   ├── context_engine/
-│   │   ├── other/             # external cdylib（other_ctx）
-│   │   └── jiuwen/             # builtin rlib（jiuwen_ctx）
+│   ├── context/other/          # external cdylib（other_ctx）
+│   └── memory/jiuwen/          # external cdylib（jiuwen_memory）
 └── crates/core/
-    ├── Cargo.toml              # dev-dependencies: jiuwen_ctx（仅 demo 用）
     ├── examples/plugin_demo.rs
     └── src/plugin/
-        ├── plugin_sdk/         # C ABI v3 契约
-        ├── plugin_mgr/         # PluginManager 加载与管理
-        └── builtin.rs          # Builtin* trait 定义
+        ├── plugin_sdk/         # C ABI v4 契约与 include/plugin_sdk.h
+        └── plugin_mgr/         # PluginManager 加载与管理
 ```
 
-## 两种插件形态一览
+## 插件形态
 
-| | External（cdylib） | Builtin（rlib） |
-|---|---|---|
-| 代表 crate | `other_ctx` | `jiuwen_ctx` |
-| 编译产物 | `.dll` / `.so` / `.dylib` | 静态编入宿主可执行文件 |
-| 接入方式 | `plugin_entry` + dlopen | `register_builtin_context_engine()` |
-| 接口形式 | C vtable（`plugin_sdk`） | Rust trait（`BuiltinContextEngine` 等） |
-| Java 类比 | 独立 jar + ClassLoader | classpath 内的 `@Component` |
-| 是否需要预编译 | 是（release cdylib） | 否（由 Cargo 在跑 demo 时自动处理） |
+当前仅支持 external（cdylib）形态：插件导出 `plugin_entry`，宿主通过 `PluginManager` 的 dlopen 流程加载，并使用 `PluginHandle` / vtable 调用。Builtin（rlib）形态及相关 trait 已从代码中移除，不再支持。新插件请参考[开发 External 插件](开发External插件.md)。
+
+| | External（cdylib） |
+|---|---|
+| 代表 crate | `other_ctx`、`jiuwen_memory` |
+| 编译产物 | `.dll` / `.so` / `.dylib` |
+| 接入方式 | `plugin_entry` + dlopen |
+| 接口形式 | C vtable（`openjiuwen_core::plugin` 根导出的类型） |
+| Java 类比 | 独立 jar + ClassLoader |
+| 是否需要预编译 | 是（release cdylib） |
 
 ## 与 Java 对照
 
