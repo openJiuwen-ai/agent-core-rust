@@ -34,7 +34,7 @@ ControllerAgent
 最小构造只需要 `AgentCard` 和 `ControllerConfig`：
 
 ```rust
-use openjiuwen_core::controller::config::ControllerConfig;
+use openjiuwen_core::controller::ControllerConfig;
 use openjiuwen_core::agents::{AgentCard, BaseAgent, ControllerAgent};
 
 let card = AgentCard::new(
@@ -71,7 +71,7 @@ let agent = ControllerAgent::new(card, controller_config);
 
 ```rust
 use async_trait::async_trait;
-use openjiuwen_core::controller::modules::event_handler::{
+use openjiuwen_core::controller::{
     EventHandler, EventHandlerInput,
 };
 
@@ -115,14 +115,14 @@ use async_trait::async_trait;
 use futures::Stream;
 use std::pin::Pin;
 
-use openjiuwen_core::controller::modules::task_executor::{
+use openjiuwen_core::controller::{
     CancelCheckResult, PauseCheckResult, TaskExecutor,
 };
-use openjiuwen_core::controller::schema::controller_output::{
+use openjiuwen_core::controller::{
     ControllerOutputChunk, ControllerOutputPayload,
 };
-use openjiuwen_core::controller::schema::data_frame::DataFrame;
-use openjiuwen_core::session::session::Session;
+use openjiuwen_core::controller::DataFrame;
+use openjiuwen_core::session::Session;
 
 struct EchoExecutor;
 
@@ -161,7 +161,7 @@ impl TaskExecutor for EchoExecutor {
 注册时，Builder 会收到 `TaskExecutorDependencies`，可使用其中的配置、能力管理器、上下文引擎、任务管理器和事件队列：
 
 ```rust
-use openjiuwen_core::controller::modules::task_executor::TaskExecutorDependencies;
+use openjiuwen_core::controller::TaskExecutorDependencies;
 
 agent.add_task_executor(
     "react",
@@ -179,11 +179,8 @@ agent.add_task_executor(
 
 ```rust
 use std::sync::Arc;
-use openjiuwen_core::controller::modules::{
-    ReactTaskExecutor, TaskExecutorDependencies,
-};
-use openjiuwen_core::agents::BaseAgent;
-use openjiuwen_core::agents::ReActConfig;
+use openjiuwen_core::agents::{BaseAgent, ReactTaskExecutor, ReActConfig};
+use openjiuwen_core::controller::TaskExecutorDependencies;
 
 let react_config = {
     let mut c = ReActConfig::new();
@@ -235,8 +232,8 @@ println!("Controller 输出：{}", serde_json::to_string_pretty(&result)?);
 Controller 的原生流式接口返回 `(Vec<ControllerOutputChunk>, Session)`，比 `BaseAgent::stream` 更适合 Controller 场景：
 
 ```rust
-use openjiuwen_core::controller::schema::event::InputEvent;
-use openjiuwen_core::session::session::create_agent_session;
+use openjiuwen_core::controller::InputEvent;
+use openjiuwen_core::session::create_agent_session;
 
 let session = create_agent_session(
     Some("controller-stream-001"),

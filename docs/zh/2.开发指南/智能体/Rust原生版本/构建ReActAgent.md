@@ -119,7 +119,7 @@ config
 
 ```rust
 use std::sync::Arc;
-use openjiuwen_core::foundation::tool::{LocalFunction, ToolCard};
+use openjiuwen_core::tools::{LocalFunction, ToolCard};
 use openjiuwen_core::agents::BaseAgent;
 use serde_json::json;
 
@@ -144,7 +144,7 @@ let weather = Arc::new(LocalFunction::new(weather_card, |inputs| {
 agent.ability_manager_mut().add_tool(weather);
 ```
 
-也可以使用 [Rust 原生版自定义工具](../../基础功能/Rust原生版本/自定义工具.md) 中介绍的 `RestfulApi` 或 MCP 工具。只有加入 Agent 能力管理器的工具才会出现在发给模型的 `tools` 列表中。
+也可以使用 [Rust 原生版自定义工具](../../基础功能/Rust原生版本/自定义工具.md) 中介绍的 MCP 工具。只有加入 Agent 能力管理器的工具才会出现在发给模型的 `tools` 列表中。
 
 ## 创建并配置 ReActAgent
 
@@ -192,7 +192,7 @@ println!("最终答案：{}", result["output"]);
 也可以交给 `Runner` 管理 Agent 所有权：
 
 ```rust
-use openjiuwen_core::runner::runner::{AgentRef, Runner};
+use openjiuwen_core::runner::{AgentRef, Runner};
 
 let result = Runner::run_agent(
     AgentRef::Instance(Box::new(agent)),
@@ -237,11 +237,11 @@ while let Some(frame) = output_stream.next().await {
 
 ## 完整示例
 
-下面的示例把配置、工具注册和调用串成一条可复制的主流程；RESTful API 和 MCP 工具只需要替换 `LocalFunction` 注册部分即可。
+下面的示例把配置、工具注册和调用串成一条可复制的主流程；MCP 工具只需要替换 `LocalFunction` 注册部分即可。
 
 ```rust
 use std::sync::Arc;
-use openjiuwen_core::foundation::tool::{LocalFunction, ToolCard};
+use openjiuwen_core::tools::{LocalFunction, ToolCard};
 use openjiuwen_core::agents::AgentCard;
 use openjiuwen_core::agents::BaseAgent;
 use openjiuwen_core::agents::ReActAgent;
