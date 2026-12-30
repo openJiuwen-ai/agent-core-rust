@@ -67,3 +67,5 @@
   - [JNI profile API · cockipt_device](2.开发指南/API文档/jni/cokpit_device/cokpit_device_api.md)
   - [JNI profile API · L1](2.开发指南/API文档/jni/L1/L1_api.md)
   - [JNI profile API · L2](2.开发指南/API文档/jni/L2/L2_api.md)
+  - [Memory-only AAR (jni-memory)](2.开发指南/API文档/jni-memory/memory.README.md)
+    - [LongTermMemoryLite](2.开发指南/API文档/jni-memory/memory/long_term_memory.md)
