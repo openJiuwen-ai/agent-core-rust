@@ -3,6 +3,8 @@ package com.openjiuwen.core.duplexagent;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.openjiuwen.core.duplexagent.api.session.SessionApi.ObservedSession;
+import com.openjiuwen.core.duplexagent.api.session.SessionApi.Receipt;
+import com.openjiuwen.core.duplexagent.api.session.SessionApi.Session;
 import com.openjiuwen.core.duplexagent.react.ReactRuntimeConfig;
 import com.openjiuwen.core.runner.Runner;
 import com.openjiuwen.core.singleagent.agents.ReActAgentConfig;
@@ -17,6 +19,8 @@ import java.util.List;
 import java.util.Map;
 import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.TimeUnit;
+import java.util.function.Consumer;
+import java.util.function.Function;
 
 import static org.junit.jupiter.api.Assertions.*;
 
@@ -107,27 +111,36 @@ class DuplexLocalInputTest {
                 dropped.close();
                 assertThrows(IllegalArgumentException.class, () -> session.submit(dropped.input()));
             }
-            for (String mode : List.of("throw", "admit")) {
-                try (var endpoint = agent.bind(session, mode, Map.of("query", mode), null, null, raw -> {
-                    var event = parse(raw);
-                    if ("seal".equals(event.path("event").asText())) {
-                        if ("throw".equals(mode)) throw new IllegalStateException("test callback");
-                        sealed.add(event.path("text").asText());
-                    }
-                    return null;
-                })) {
-                    var request = session.submit(endpoint.input());
-                    assertEquals("ADMITTED", request.admitted().toCompletableFuture().get(6, TimeUnit.SECONDS).status());
-                    var terminal = request.completed().toCompletableFuture().get(6, TimeUnit.SECONDS);
-                    if ("admit".equals(mode)) assertEquals("COMMITTED", terminal.status());
-                }
-            }
+            submitText(agent, session, "throw", text -> {
+                throw new IllegalStateException("test callback");
+            });
+            var terminal = submitText(agent, session, "admit", sealed::add);
+            assertEquals("COMMITTED", terminal.status());
             assertEquals(List.of("已完成操作2"), sealed);
             assertEquals(2, requests.size());
             assertFalse(requests.get(1).toString().contains("drop"));
         } finally {
             server.stop(0);
         }
+    }
+
+    private static Receipt submitText(DuplexReActAgent agent, Session session, String query,
+                                      Consumer<String> onSeal) throws Exception {
+        try (var endpoint = agent.bind(session, query, Map.of("query", query), null, null, sealObserver(onSeal))) {
+            var request = session.submit(endpoint.input());
+            assertEquals("ADMITTED", request.admitted().toCompletableFuture().get(6, TimeUnit.SECONDS).status());
+            return request.completed().toCompletableFuture().get(6, TimeUnit.SECONDS);
+        }
+    }
+
+    private static Function<String, String> sealObserver(Consumer<String> onSeal) {
+        return raw -> {
+            var event = parse(raw);
+            if ("seal".equals(event.path("event").asText())) {
+                onSeal.accept(event.path("text").asText());
+            }
+            return null;
+        };
     }
 
     @Test
@@ -153,31 +166,31 @@ class DuplexLocalInputTest {
             var options = JSON.writeValueAsString(Map.of(
                     "fcEndpoint", "http://127.0.0.1:" + server.getAddress().getPort() + "/audio",
                     "fcModel", "audio", "fcSystemPrompt", "助手"));
-            for (String query : List.of("拒识样本", "新指令")) {
-                try (var endpoint = agent.bind(session, query, Map.of("query", query), new byte[7680], options,
-                        raw -> {
-                            var event = parse(raw);
-                            if ("seal".equals(event.path("event").asText())) sealed.add(event.path("text").asText());
-                            return null;
-                        })) {
-                    var input = endpoint.input();
-                    var answer = session.evaluate(input).toCompletableFuture().get(5, TimeUnit.SECONDS);
-                    assertTrue(sealed.isEmpty());
-                    if (query.equals("拒识样本")) {
-                        assertTrue(answer.silent());
-                        assertFalse(endpoint.accept(answer));
-                        assertThrows(IllegalArgumentException.class, () -> session.submit(input));
-                    } else {
-                        assertFalse(answer.silent());
-                        assertTrue(endpoint.accept(answer));
-                        var receipt = session.submit(input).completed().toCompletableFuture().get(5, TimeUnit.SECONDS);
-                        assertEquals("COMMITTED", receipt.status());
-                    }
-                }
+            var observer = sealObserver(sealed::add);
+            String noise = "拒识样本";
+            try (var rejected = agent.bind(session, noise, Map.of("query", noise),
+                    new byte[7680], options, observer)) {
+                var input = rejected.input();
+                var answer = session.evaluate(input).toCompletableFuture().get(5, TimeUnit.SECONDS);
+                assertTrue(sealed.isEmpty());
+                assertTrue(answer.silent());
+                assertFalse(rejected.accept(answer));
+                assertThrows(IllegalArgumentException.class, () -> session.submit(input));
+            }
+            String command = "新指令";
+            try (var accepted = agent.bind(session, command, Map.of("query", command),
+                    new byte[7680], options, observer)) {
+                var input = accepted.input();
+                var answer = session.evaluate(input).toCompletableFuture().get(5, TimeUnit.SECONDS);
+                assertTrue(sealed.isEmpty());
+                assertFalse(answer.silent());
+                assertTrue(accepted.accept(answer));
+                var receipt = session.submit(input).completed().toCompletableFuture().get(5, TimeUnit.SECONDS);
+                assertEquals("COMMITTED", receipt.status());
             }
             assertEquals(List.of("语音确认"), sealed);
             assertEquals(2, requests.size());
-            assertFalse(requests.get(1).toString().contains("拒识样本"));
+            assertFalse(requests.get(1).toString().contains(noise));
         } finally {
             server.stop(0);
         }

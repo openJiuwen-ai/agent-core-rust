@@ -72,10 +72,7 @@ public final class SessionApi {
             Map<String,String> attributes) {
         /** 仅允许修改业务属性，保留请求身份、路由、执行预算和内部控制字段。 */
         public static boolean editableAttribute(String key) {
-            if (key==null || key.isBlank()) return false;
-            if (key.startsWith("rail.request.")) return true;
-            if (key.startsWith("persist.") || key.startsWith("reference.") || key.startsWith("env.")
-                    || key.startsWith("sdk.") || key.startsWith("rail.")) return false;
+            if (key == null || key.isBlank() || isReservedNamespace(key)) return false;
             return switch (key) {
                 case "query","text","inputId","remaining","replyTo","agentId","sessionId","scope","deviceId",
                      "tenantId","source","generation","epoch","revision","sdkEndpoint","turnIdentity","requestWire",
@@ -84,6 +81,14 @@ public final class SessionApi {
                      "environmentPrompt" -> false;
                 default -> true;
             };
+        }
+
+        private static boolean isReservedNamespace(String key) {
+            if (key.startsWith("rail.")) {
+                return !key.startsWith("rail.request.");
+            }
+            return key.startsWith("persist.") || key.startsWith("reference.")
+                    || key.startsWith("env.") || key.startsWith("sdk.");
         }
 
         public Input {
