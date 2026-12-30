@@ -19,9 +19,9 @@ Core capabilities:
 ## Why a Rust core
 
 - **High-performance async runtime**: built on Tokio and Rust async, suited to high-concurrency I/O, streaming responses, and long-lived agents.
-- **Cross-language reuse**: core logic is implemented once and exposed to Java and HarmonyOS applications through JNI and NAPI.
+- **Cross-language reuse**: core logic is implemented once and exposed to Java, HarmonyOS, and Python applications through JNI, NAPI, and PyO3.
 - **Complete protocol coverage**: built-in MCP and A2A integration for connecting remote tools, agent services, and streaming tasks.
-- **Embeddable and extensible**: the core crate works directly as a Rust dependency, or compiles into a Java native library or HarmonyOS native module.
+- **Embeddable and extensible**: the core crate works directly as a Rust dependency, or compiles into a Java native library, HarmonyOS native module, or Python extension.
 - **Controllable logging and build features**: supports the `max_level_off`, `max_level_error`, `max_level_warn`, `max_level_info`, `max_level_debug`, and `max_level_trace` compile features.
 
 ## Repository layout

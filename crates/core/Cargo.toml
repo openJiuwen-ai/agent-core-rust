@@ -9,8 +9,8 @@ description = "Rust rewrite of openjiuwen.core — agent framework for embedded 
 # 随 crate 走的 README / LICENSE 各有一份放在本目录内——`cargo package` 只收录
 # 包目录下的文件，指向仓库根的同名文件不会被打进 .crate。
 readme = "README.md"
-repository = "https://gitcode.com/hupii/jiuwen-core"
-homepage = "https://gitcode.com/hupii/jiuwen-core"
+repository = "https://gitcode.com/openJiuwen/agent-core-rust"
+homepage = "https://gitcode.com/openJiuwen/agent-core-rust"
 # 有意不写 documentation：留空时 crates.io 会自动链到 docs.rs/openjiuwen-core，
 # 写死反而在私有 registry 场景下变成死链。
 keywords = ["agent", "llm", "workflow", "a2a", "mcp"]

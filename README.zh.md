@@ -19,9 +19,9 @@
 ## 为什么选择 Rust 核心
 
 - **高性能异步运行时**：基于 Tokio 和 Rust async，适合高并发 I/O、流式响应和长生命周期 Agent。
-- **跨语言复用**：核心逻辑只实现一次，通过 JNI 和 NAPI 暴露给 Java、HarmonyOS 应用。
+- **跨语言复用**：核心逻辑只实现一次，通过 JNI、NAPI 和 PyO3 暴露给 Java、HarmonyOS 和 Python 应用。
 - **协议能力完整**：内置 MCP 和 A2A 集成，可连接远程工具、Agent 服务和流式任务。
-- **可嵌入、可扩展**：核心 crate 可以直接作为 Rust 依赖，也可以编译为 Java 原生库或 HarmonyOS 原生模块。
+- **可嵌入、可扩展**：核心 crate 可以直接作为 Rust 依赖，也可以编译为 Java 原生库、HarmonyOS 原生模块或 Python 扩展。
 - **可控的日志与构建特性**：支持 `max_level_off`、`max_level_error`、`max_level_warn`、`max_level_info`、`max_level_debug` 和 `max_level_trace` 编译特性。
 
 ## 仓库结构

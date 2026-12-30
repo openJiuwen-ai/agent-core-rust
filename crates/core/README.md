@@ -133,6 +133,7 @@ cargo build -p openjiuwen-core --locked --release --no-default-features --featur
 | `openjiuwen-jni` | JNI 绑定，产出 Java 原生库 `jiuwenrust_jni` |
 | `openjiuwen-memory-jni` | 长期记忆专用 JNI 绑定 |
 | `openjiuwen-napi` | NAPI 绑定，产出 HarmonyOS/ArkTS 原生模块 |
+| `openjiuwen-py` | PyO3 绑定，产出 Python 包 `openjiuwen_py` |
 
 这些绑定 crate 各自独立发布，**不是**本 crate 的依赖。
 
