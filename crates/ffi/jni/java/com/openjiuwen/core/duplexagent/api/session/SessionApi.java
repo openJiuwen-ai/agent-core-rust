@@ -70,6 +70,22 @@ public final class SessionApi {
             Optional<String> replyTo,
             Duration remaining,
             Map<String,String> attributes) {
+        /** 仅允许修改业务属性，保留请求身份、路由、执行预算和内部控制字段。 */
+        public static boolean editableAttribute(String key) {
+            if (key==null || key.isBlank()) return false;
+            if (key.startsWith("rail.request.")) return true;
+            if (key.startsWith("persist.") || key.startsWith("reference.") || key.startsWith("env.")
+                    || key.startsWith("sdk.") || key.startsWith("rail.")) return false;
+            return switch (key) {
+                case "query","text","inputId","remaining","replyTo","agentId","sessionId","scope","deviceId",
+                     "tenantId","source","generation","epoch","revision","sdkEndpoint","turnIdentity","requestWire",
+                     "groupId","iteration","attempt","answeringTools","awaitingToolAnswer","annotateInterrupt",
+                     "committedMatcher","committedToolCount","summary","summaryFirst","summaryPrompt",
+                     "environmentPrompt" -> false;
+                default -> true;
+            };
+        }
+
         public Input {
             SessionApi.id(inputId);
             Objects.requireNonNull(text);
@@ -341,14 +357,14 @@ public final class SessionApi {
             this(hooks,contextFactory,output,model,matchers,executors,replies,ReceiptBoundary.COMMIT);
         }
         public Bindings {
-            Objects.requireNonNull(receiptBoundary);
-            Objects.requireNonNull(hooks);
-            Objects.requireNonNull(contextFactory);
-            Objects.requireNonNull(output);
-            Objects.requireNonNull(model);
-            matchers = Map.copyOf(matchers);
-            executors = Map.copyOf(executors);
-            Objects.requireNonNull(replies);
+            Objects.requireNonNull(receiptBoundary,"receiptBoundary");
+            Objects.requireNonNull(hooks,"hooks");
+            Objects.requireNonNull(contextFactory,"contextFactory");
+            Objects.requireNonNull(output,"output");
+            Objects.requireNonNull(model,"model");
+            matchers = Map.copyOf(Objects.requireNonNull(matchers,"matchers"));
+            executors = Map.copyOf(Objects.requireNonNull(executors,"executors"));
+            Objects.requireNonNull(replies,"replies");
         }
     }
 
@@ -394,6 +410,7 @@ public final class SessionApi {
     }
 
     public interface Hooks {
+        /** 允许改写正文和业务属性。改变请求标识、路由、预算或保留属性时整次改写失效。 */
         default CompletionStage<Input> beforeInvoke(Scope scope,long generation,Input input) {
             return java.util.concurrent.CompletableFuture.completedStage(input);
         }

@@ -6,7 +6,7 @@ use super::{
     capacity_pool::CapacityPool,
     context_engine::ContextEngine,
     effect::Effect,
-    effect_executor::{EffectExecutor, Prepared},
+    effect_executor::{diagnostic, observe, EffectExecutor, Prepared},
     loop_event::{Envelope, LoopEvent},
     scheduler::Clock,
     session_mailbox::{Observer, SessionMailbox},
@@ -114,10 +114,17 @@ fn validate(d: Definition, ports: &Bindings, version: u64) -> PortResult<Publish
             "modelRetries" | "writeRetries" => {
                 v.as_i64().is_some_and(|n| n >= 0 && n <= i32::MAX as i64)
             }
-            "roundMs" | "toolMs" | "prepareMs" | "capacityMs" | "modelMs" | "afterMs"
-            | "matcherMs" | "idleMs" | "idleCheckMs" | "drainMs" | "ackMs" => {
-                v.as_i64().is_some_and(|n| n > 0)
-            }
+            "roundMs"
+            | "toolMs"
+            | "prepareMs"
+            | "capacityMs"
+            | "modelMs"
+            | "afterMs"
+            | "matcherMs"
+            | "idleMs"
+            | "historyLoadTimeoutMs"
+            | "drainMs"
+            | "ackMs" => v.as_i64().is_some_and(|n| n > 0),
             "uaWaitMs"
             | "taWaitMs"
             | "raceMs"
@@ -132,10 +139,12 @@ fn validate(d: Definition, ports: &Bindings, version: u64) -> PortResult<Publish
             | "timeoutSettleEnabled" => v.is_boolean(),
             "interruptPrefix" => v.is_string(),
             "streamingSayPolicy" => matches!(v.as_str(), Some("INTERRUPT" | "WAIT_COMPLETE")),
-            "requiredMatchers" | "stopOnError" => v.as_array().is_some_and(|a| {
-                a.iter()
-                    .all(|x| x.as_str().is_some_and(|s| !s.trim().is_empty()))
-            }),
+            "requiredMatchers" | "stopOnError" | "passOnMatcherTimeout" => {
+                v.as_array().is_some_and(|a| {
+                    a.iter()
+                        .all(|x| x.as_str().is_some_and(|s| !s.trim().is_empty()))
+                })
+            }
             "toolTimeouts" => v.as_object().is_some_and(|a| {
                 a.iter()
                     .all(|(name, n)| !name.trim().is_empty() && n.as_i64().is_some_and(|ms| ms > 0))
@@ -162,6 +171,16 @@ fn validate(d: Definition, ports: &Bindings, version: u64) -> PortResult<Publish
     if !required.iter().all(|id| d.pre.contains(id)) {
         return Err(PortError::invalid("mandatory matcher must be PRE"));
     }
+    let stop_on_error: HashSet<_> = list("stopOnError").into_iter().collect();
+    let mut pass_on_matcher_timeout = HashSet::new();
+    for id in list("passOnMatcherTimeout") {
+        if !required.contains(&id)
+            || stop_on_error.contains(&id)
+            || !pass_on_matcher_timeout.insert(id)
+        {
+            return Err(PortError::invalid("invalid passOnMatcherTimeout"));
+        }
+    }
     let model_ms = num("modelMs", 120000);
     let ua = num("uaWaitMs", 3000);
     let generation = Generation {
@@ -179,10 +198,12 @@ fn validate(d: Definition, ports: &Bindings, version: u64) -> PortResult<Publish
         race_ms: num("raceMs", 3000),
         retries: num("modelRetries", 1) as u32,
         retry_ms: num("retryMs", 100),
-        stop_on_error: list("stopOnError").into_iter().collect(),
+        stop_on_error,
+        pass_on_matcher_timeout,
     };
     let lifecycle = Lifecycle {
         idle_ms: num("idleMs", 300000),
+        history_load_timeout_ms: num("historyLoadTimeoutMs", 2000),
         drain_ms: num("drainMs", 30000),
         ack_ms: num("ackMs", 10000),
         retries: num("writeRetries", 2) as u32,
@@ -523,7 +544,7 @@ impl Pending {
     fn begin(&mut self, identity: Arc<Identity>, config: &Config, hooks: Arc<dyn Hooks>) {
         let (tx, rx) = watch::channel(None);
         self.prepared = Some(rx);
-        let mut original = self.input.clone();
+        let original = self.input.clone();
         let budget = original
             .remaining
             .min(Duration::from_millis(config.prepare_ms))
@@ -531,17 +552,26 @@ impl Pending {
         tokio::spawn(async move {
             let prepare =
                 hooks.before_invoke(&identity.scope, identity.generation, original.clone());
-            if let Ok(Ok(Ok(prepared))) =
-                tokio::time::timeout(budget, AssertUnwindSafe(prepare).catch_unwind()).await
+            let effective = match tokio::time::timeout(
+                budget,
+                AssertUnwindSafe(prepare).catch_unwind(),
+            )
+            .await
             {
-                original.attributes.extend(
-                    prepared
-                        .attributes
-                        .into_iter()
-                        .filter(|(k, _)| k.starts_with("rail.request.")),
-                );
-            }
-            tx.send_replace(Some(original));
+                Ok(Ok(Ok(edited))) if edited.preserves_controls(&original) => edited,
+                Ok(Ok(Ok(_))) => {
+                    diagnostic(
+                        &identity.scope,
+                        identity.generation,
+                        "beforeInvoke",
+                        &format!("inputId={}", original.input_id),
+                        "invalidControls",
+                    );
+                    original
+                }
+                _ => original,
+            };
+            tx.send_replace(Some(effective));
         });
     }
     fn complete(
@@ -575,9 +605,15 @@ impl Pending {
                     .ok()
                     .and_then(|v| v.clone());
                 if let Some(input) = input {
-                    hooks
-                        .after_invoke(&identity.scope, identity.generation, input, receipt)
-                        .await;
+                    let id = input.input_id.clone();
+                    observe(
+                        &identity.scope,
+                        identity.generation,
+                        "afterInvoke",
+                        || format!("inputId={id}"),
+                        hooks.after_invoke(&identity.scope, identity.generation, input, receipt),
+                    )
+                    .await;
                 }
             });
         }
@@ -641,7 +677,7 @@ impl Slot {
         let loaded = tokio::select! {
             biased;
             _ = self.closing.cancelled() => None,
-            result = tokio::time::timeout(Duration::from_secs(30), port.load(minimum)) => Some(result),
+            result = tokio::time::timeout(Duration::from_millis(self.config.lifecycle.history_load_timeout_ms), port.load(minimum)) => Some(result),
         };
         let result = match loaded {
             None => Ok("closed during load".into()),
@@ -729,14 +765,11 @@ impl Slot {
                         }
                         other => {
                             let prepared = match &other {
-                                Effect::Prepare(view, _) => {
-                                    view.environment.get("inputId").and_then(|id| {
-                                        self.requests()
-                                            .inputs
-                                            .get(id)
-                                            .and_then(|p| p.prepared.clone())
-                                    })
-                                }
+                                Effect::Prepare(view, _) if view.source == "U" => self
+                                    .requests()
+                                    .inputs
+                                    .get(&view.origin_id)
+                                    .and_then(|p| p.prepared.clone()),
                                 _ => None,
                             };
                             executor.execute(other, prepared);
@@ -747,8 +780,16 @@ impl Slot {
                 Ok(reason)
             }
         };
+        let identity = self.identity.clone();
         tokio::spawn(async move {
-            port.close().await;
+            observe(
+                &identity.scope,
+                identity.generation,
+                "contextClose",
+                String::new,
+                port.close(),
+            )
+            .await;
         });
         result
     }

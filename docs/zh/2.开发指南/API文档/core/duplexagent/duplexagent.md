@@ -94,6 +94,15 @@ SDK 使用 `DuplexReActAgent::for_sessions(definition, bindings)` 创建长期�
 
 `SessionEngine::start_with_diagnostics` 可选地接收代际、邮箱状态或 `TRACE` 和 JSON 事件。观察器按每个邮箱的处理顺序调用，不应阻塞或重入会话。诊断事件可能包含原始对话。默认入口 `SessionEngine::start` 不采集这些事件。`Handle::canceller` 返回与停止确认分离的取消函数，`ToolEffects` 保存 `Tools::confirm` 按顺序提交的操作。
 
+### 输入改写与超时
+
+`Hooks::before_invoke` 每次受理只执行一次，可改写正文、增删业务属性。输入 ID、回复目标、剩余预算或保留属性有变化，或钩子失败、超时时，整次改写回退到原请求。`query` 由生效的正文生成。删除本次输入的业务属性后，同名快照值重新可见。匹配器、模型和新增历史使用生效的正文，工具续轮沿用所属输入的属性。`after_invoke` 观察生效的请求及终态回执。
+
+在 `Definition.config_json` 中设置以下选项。
+
+- `historyLoadTimeoutMs` 是每代会话加载初始历史的独立时限，取正整数，默认 2000 毫秒，原为固定 30000 毫秒。慢存储可显式增大该值。超时会令本次打开失败，后续可重新打开。
+- `passOnMatcherTimeout` 默认为空数组。元素必须是 `requiredMatchers` 中不重复的名称，不能同时出现在 `stopOnError` 中。只有所列匹配器自身超时且轮次仍有预算时才按未命中继续。显式拒绝、回调异常和整轮超时均不放行。
+
 ## 本地示例
 
 在仓库根目录下的示例项目中，创建下列 `Cargo.toml`，把 Rust 代码保存到 `src/main.rs`。在该项目中运行 `cargo run`，应打印一次 `OK`。示例使用内存上下文和本地模型，不需要远端服务。

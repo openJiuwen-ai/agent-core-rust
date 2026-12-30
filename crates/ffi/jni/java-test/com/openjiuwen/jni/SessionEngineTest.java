@@ -99,6 +99,91 @@ class SessionEngineTest {
         }
     }
 
+    @Test void requestAttributesKeepRoutingAndInternalStateReadOnly() {
+        assertFalse(Input.editableAttribute(null));
+        for (var key : List.of("", " ", "query", "source", "remaining", "rail.internal", "sdkEndpoint",
+                "requestWire", "turnIdentity", "persist.writer", "env.state", "sdk.private", "reference.id")) {
+            assertFalse(Input.editableAttribute(key), key);
+        }
+        assertTrue(Input.editableAttribute("rail.request.name"));
+        assertTrue(Input.editableAttribute("locale"));
+    }
+
+    private static final class EditHarness extends Harness {
+        final LinkedBlockingQueue<View> prepared = new LinkedBlockingQueue<>();
+        final LinkedBlockingQueue<RoundInput> matched = new LinkedBlockingQueue<>();
+        final LinkedBlockingQueue<RoundInput> modeled = new LinkedBlockingQueue<>();
+        final LinkedBlockingQueue<Input> finished = new LinkedBlockingQueue<>();
+
+        @Override public CompletionStage<Input> beforeInvoke(Scope scope, long generation, Input input) {
+            var attributes = new HashMap<>(input.attributes());
+            attributes.put("query", "stale");
+            attributes.put("locale", "zh");
+            attributes.remove("old");
+            var id = input.inputId();
+            var budget = input.remaining();
+            var target = input.replyTo();
+            switch (id) {
+                case "identity" -> id = "forged";
+                case "route" -> attributes.put("sdkEndpoint", "forged");
+                case "budget" -> budget = budget.plusSeconds(1);
+                case "target" -> target = Optional.of("forged");
+                case "reserved" -> attributes.put("env.role", "forged");
+                case "error" -> throw new IllegalStateException("ignored");
+                default -> { }
+            }
+            return completedStage(new Input(id, "edited", target, budget, attributes));
+        }
+        @Override public CompletionStage<View> beforeRound(View view) {
+            prepared.add(view);
+            return completedStage(view);
+        }
+        @Override public CompletionStage<Void> afterInvoke(Scope scope, long generation, Input input, Receipt receipt) {
+            finished.add(input);
+            return CompletableFuture.failedStage(new IllegalStateException("observer failure"));
+        }
+    }
+
+    @Test void onlyValidEditsReachMatcherModelHistoryAndAfterInvoke() throws Exception {
+        var test = new EditHarness();
+        var base = test.bindings((round, sink) -> {
+            test.modeled.add(round);
+            sink.accept(new Frame(1, "", false, Optional.of(new Answer("done", List.of(), false))));
+            return handle(reason -> {}, completedStage(applied("stopped", 0)));
+        }, Map.of(), Optional.empty());
+        Matcher guard = round -> {
+            test.matched.add(round);
+            return completedStage(new Match("MISS", Optional.empty(), Set.of()));
+        };
+        var ports = new Bindings(test, base.contextFactory(), test, base.model(),
+                Map.of("guard", guard), Map.of(), Optional.empty(), ReceiptBoundary.AFTER_FOLLOW_UPS);
+        var def = new Definition("host", "SA", "{}", List.of("guard"), List.of());
+        try (var agent = DuplexReActAgent.forSessions(def, ports)) {
+            var session = await(agent.openSession(SCOPE, Map.of("old", "snapshot")));
+            for (var id : List.of("valid", "identity", "route", "budget", "target", "reserved", "error")) {
+                var original = new Input(id, "original", Optional.empty(), Duration.ofSeconds(5),
+                        Map.of("sdkEndpoint", "fixed", "old", "input"));
+                assertEquals("COMMITTED", await(session.submit(original).completed()).status(), id);
+                var expected = id.equals("valid") ? "edited" : "original";
+                var view = test.prepared.remove();
+                assertEquals(id, view.originId());
+                assertEquals("fixed", view.environment().get("sdkEndpoint"));
+                assertEquals(expected, view.environment().get("query"));
+                assertEquals(id.equals("valid") ? "snapshot" : "input", view.environment().get("old"));
+                assertEquals(id.equals("valid"), view.environment().containsKey("locale"));
+                assertEquals(expected, test.matched.remove().input().getLast().content());
+                assertEquals(expected, test.modeled.remove().input().getLast().content());
+                assertEquals(expected, test.writes.remove().segment().getFirst().content());
+                var observed = test.finished.poll(2, TimeUnit.SECONDS);
+                assertNotNull(observed);
+                assertEquals(expected, observed.text());
+                assertEquals(original.remaining(), observed.remaining());
+                assertEquals(original.replyTo(), observed.replyTo());
+                assertEquals(id, observed.inputId());
+            }
+        }
+    }
+
     @Test void evaluationUsesModelHooksWithoutPublishingFramesOrWritingHistory() throws Exception {
         var observed = new CopyOnWriteArrayList<String>();
         var test = new Harness() {

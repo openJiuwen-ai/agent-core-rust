@@ -26,6 +26,38 @@ use std::{
 use tokio::sync::watch;
 use tokio_util::sync::CancellationToken;
 
+pub(super) fn diagnostic(scope: &Scope, generation: u64, action: &str, details: &str, kind: &str) {
+    let message = format!("Observer failed action={action} agentId={} sessionId={} generation={} {details} errorType={kind}",
+            scope.agent_id, scope.session_id, generation);
+    log::warn!(
+        "{}",
+        message.replace(
+            |c: char| c.is_control() || matches!(c, '\u{2028}' | '\u{2029}'),
+            "_"
+        )
+    );
+}
+
+// 观察者不能改变已接收的事实。只记录定位信息，避免将回调载荷写入日志。
+pub(super) async fn observe(
+    scope: &Scope,
+    generation: u64,
+    action: &str,
+    details: impl FnOnce() -> String,
+    callback: impl std::future::Future<Output = ()>,
+) {
+    if AssertUnwindSafe(callback).catch_unwind().await.is_err() {
+        diagnostic(scope, generation, action, &details(), "panic");
+    }
+}
+
+fn tool_keys(call: &Invocation) -> String {
+    format!(
+        "groupId={} callId={} attempt={}",
+        call.group, call.plan.call_id, call.attempt
+    )
+}
+
 pub(super) type Prepared = watch::Receiver<Option<Input>>;
 type PendingOutput = Arc<Mutex<HashMap<String, (u64, u64, bool)>>>;
 
@@ -121,14 +153,26 @@ impl EffectExecutor {
                     io.mailbox.post(LoopEvent::Withdrawn(id));
                 }
             }
-            Effect::Accepted(executor, key) => {
-                let observer = io.ports.executors[&executor].clone();
+            Effect::Accepted(call, key) => {
+                let observer = io.ports.executors[&call.strategy.executor].clone();
                 let previous = self.observed.clone();
                 let task = tokio::spawn(async move {
                     previous.await;
-                    observer
-                        .accepted(&key.group, &key.call_id, key.attempt, key.version)
-                        .await;
+                    observe(
+                        &call.identity.scope,
+                        call.identity.generation,
+                        "toolCompletion",
+                        || {
+                            format!(
+                                "executor={} {} version={}",
+                                call.strategy.executor,
+                                tool_keys(&call),
+                                key.version
+                            )
+                        },
+                        observer.accepted(&key.group, &key.call_id, key.attempt, key.version),
+                    )
+                    .await;
                 });
                 self.observed = async move {
                     let _ = task.await;
@@ -203,19 +247,32 @@ impl Ports {
             }
             Effect::Prepare(view, authority) => self.prepare(view, authority, prepared).await,
             Effect::ModelFault(input, attempt, reason) => {
-                self.ports
-                    .hooks
-                    .on_model_exception(boundary::input(&input, self.clock.now()), attempt, reason)
-                    .await
+                observe(
+                    &input.view.scope,
+                    input.view.generation,
+                    "modelFault",
+                    || format!("epoch={} attempt={attempt}", input.view.epoch),
+                    self.ports.hooks.on_model_exception(
+                        boundary::input(&input, self.clock.now()),
+                        attempt,
+                        reason,
+                    ),
+                )
+                .await;
             }
             Effect::ToolFault(call, evidence, reason) => {
-                self.ports.executors[&call.strategy.executor]
-                    .on_tool_exception(
+                observe(
+                    &call.identity.scope,
+                    call.identity.generation,
+                    "toolFault",
+                    || tool_keys(&call),
+                    self.ports.executors[&call.strategy.executor].on_tool_exception(
                         &boundary::execution(&call, self.clock.now()),
                         evidence,
                         &reason,
-                    )
-                    .await;
+                    ),
+                )
+                .await;
             }
             Effect::Fallback(frozen, reason) => {
                 let epoch = frozen.view.epoch;
@@ -279,16 +336,19 @@ impl Ports {
         prepared: Option<Prepared>,
     ) {
         let mut view = (*view).clone();
-        if let Some(mut input) = prepared {
-            let Ok(value) = input.wait_for(Option::is_some).await else {
+        let mut effective = Attributes::new();
+        if let Some(mut pending) = prepared {
+            let Ok(value) = pending.wait_for(Option::is_some).await else {
                 return;
             };
             if let Some(input) = value.as_ref() {
                 for (key, value) in &input.attributes {
-                    if key.starts_with("rail.request.") {
-                        view.environment.insert(key.clone(), value.clone());
+                    if Input::editable_attribute(key) || Input::routing_attribute(key) {
+                        effective.insert(key.clone(), value.clone());
                     }
                 }
+                effective.insert("query".into(), input.text.clone());
+                view.environment.extend(effective.clone());
             }
         }
         if !authority.valid(self.clock.now()) {
@@ -303,7 +363,7 @@ impl Ports {
         .await;
         let event = match result {
             Ok(v) if boundary::same_view(&view, &v) => {
-                LoopEvent::Prepared(v.epoch, v.revision, v.environment)
+                LoopEvent::Prepared(v.epoch, v.revision, v.environment, effective)
             }
             Ok(_) => LoopEvent::Failed(
                 view.epoch,
@@ -401,10 +461,14 @@ impl Ports {
         let fact = &task.fact;
         if task.exception {
             let execution = boundary::execution(&task.call, self.clock.now());
-            let _ =
-                AssertUnwindSafe(port.on_tool_exception(&execution, fact.evidence, "TRANSPORT"))
-                    .catch_unwind()
-                    .await;
+            observe(
+                &task.call.identity.scope,
+                task.call.identity.generation,
+                "toolTransport",
+                || tool_keys(&task.call),
+                port.on_tool_exception(&execution, fact.evidence, "TRANSPORT"),
+            )
+            .await;
             if !live.active() {
                 return;
             }

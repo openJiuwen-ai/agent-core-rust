@@ -43,7 +43,7 @@ pub(super) enum LoopEvent {
     Input(Input),
     Cancel(Option<u64>, Target, String),
     Refreshed(Arc<Catalog>),
-    Prepared(u64, u64, Attributes),
+    Prepared(u64, u64, Attributes, Attributes),
     Queued(Permit, usize),
     Capacity(Permit),
     Withdrawn(Permit),

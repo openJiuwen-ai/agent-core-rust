@@ -60,7 +60,7 @@ pub(super) enum Effect {
     Execute(ExecutionTask),
     Project(Arc<Projection>),
     Confirm(Projected),
-    Accepted(String, DeliveryKey),
+    Accepted(Arc<Invocation>, DeliveryKey),
     Reply(ReplyTask),
     Transmit(SendFrame, Time),
     WithdrawOutput(String),

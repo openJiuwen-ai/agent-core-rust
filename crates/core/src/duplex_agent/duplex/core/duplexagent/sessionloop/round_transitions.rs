@@ -176,7 +176,14 @@ impl AsyncReactLoop {
 
     pub(super) fn original_attributes(&self, input: &PendingInput) -> Attributes {
         if let Some(user) = input.user() {
-            let mut attrs = user.event.attributes.clone();
+            // 改写完成前只继承投递标识，删除业务属性后应能重新看到快照中的值。
+            let mut attrs: Attributes = user
+                .event
+                .attributes
+                .iter()
+                .filter(|(k, _)| Input::routing_attribute(k))
+                .map(|(k, v)| (k.clone(), v.clone()))
+                .collect();
             attrs.insert("inputId".into(), user.event.input_id.clone());
             return attrs;
         }
@@ -194,6 +201,15 @@ impl AsyncReactLoop {
         owner
             .map(|c| self.state.groups[&c.group].input_attributes.clone())
             .unwrap_or_default()
+    }
+
+    pub(super) fn binding(&self, r: &RoundState) -> Attributes {
+        let Some(user) = r.input.user() else {
+            return self.original_attributes(&r.input);
+        };
+        let mut attrs = r.effective_attributes.clone();
+        attrs.insert("inputId".into(), user.event.input_id.clone());
+        attrs
     }
 
     pub(super) fn exhausted(&mut self, r: &mut RoundState) -> bool {
@@ -219,7 +235,7 @@ impl AsyncReactLoop {
         use LoopEvent::*;
         let epoch = r.view.epoch;
         match event {
-            Prepared(e, rev, mut env)
+            Prepared(e, rev, mut env, effective)
                 if e == epoch && r.phase == Phase::Preparing && !r.prepared =>
             {
                 if rev != r.view.revision {
@@ -236,6 +252,14 @@ impl AsyncReactLoop {
                     if let Some(value) = r.view.environment.get(key) {
                         env.insert(key.into(), value.clone());
                     }
+                }
+                if let Some(user) = r.input.user() {
+                    env.extend(effective.clone());
+                    r.effective_attributes = if effective.is_empty() {
+                        user.event.attributes.clone()
+                    } else {
+                        effective
+                    };
                 }
                 Arc::make_mut(&mut r.view).environment = env;
                 r.prepared = true;
@@ -387,7 +411,20 @@ impl AsyncReactLoop {
                     "bufferedFrames": r.frames.len()
                 }))
             });
-        self.candidate_result(r, id.into(), Err(PortError::invalid("matcher timeout")))
+        // 仅候选自身超时可放行。整轮耗尽、显式拒绝和回调异常仍走原来的失败路径。
+        let result = if self.now < r.input.deadline
+            && self
+                .state
+                .config
+                .generation
+                .pass_on_matcher_timeout
+                .contains(id)
+        {
+            Ok(Match::Miss)
+        } else {
+            Err(PortError::invalid("matcher timeout"))
+        };
+        self.candidate_result(r, id.into(), result)
     }
 
     pub(super) fn race_due(&mut self, r: &mut RoundState) {

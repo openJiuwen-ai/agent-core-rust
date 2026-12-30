@@ -126,6 +126,66 @@ pub struct Input {
 impl Input {
     pub(crate) const PREEMPT_ACTIVE_ROUND: &'static str = "duplex.preemptActiveRound";
 
+    /// 与 Java Input.editableAttribute 一致。query 只能由正文生成。
+    pub(crate) fn editable_attribute(key: &str) -> bool {
+        if key.starts_with("rail.request.") {
+            return true;
+        }
+        !key.trim().is_empty()
+            && !["persist.", "reference.", "env.", "sdk.", "rail."]
+                .iter()
+                .any(|prefix| key.starts_with(prefix))
+            && !matches!(
+                key,
+                "query"
+                    | "text"
+                    | "inputId"
+                    | "remaining"
+                    | "replyTo"
+                    | "agentId"
+                    | "sessionId"
+                    | "scope"
+                    | "deviceId"
+                    | "tenantId"
+                    | "source"
+                    | "generation"
+                    | "epoch"
+                    | "revision"
+                    | "sdkEndpoint"
+                    | "turnIdentity"
+                    | "requestWire"
+                    | "groupId"
+                    | "iteration"
+                    | "attempt"
+                    | "answeringTools"
+                    | "awaitingToolAnswer"
+                    | "annotateInterrupt"
+                    | "committedMatcher"
+                    | "committedToolCount"
+                    | "summary"
+                    | "summaryFirst"
+                    | "summaryPrompt"
+                    | "environmentPrompt"
+            )
+    }
+
+    pub(crate) fn routing_attribute(key: &str) -> bool {
+        matches!(key, "requestWire" | "sdkEndpoint" | "turnIdentity")
+    }
+
+    fn controls(&self) -> impl Iterator<Item = (&String, &String)> {
+        self.attributes
+            .iter()
+            .filter(|(key, _)| key.as_str() != "query" && !Self::editable_attribute(key))
+    }
+
+    pub(crate) fn preserves_controls(&self, original: &Self) -> bool {
+        self.input_id == original.input_id
+            && self.reply_to == original.reply_to
+            && self.remaining == original.remaining
+            && self.controls().eq(original.controls())
+    }
+
     pub(crate) fn may_preempt(&self) -> bool {
         self.attributes
             .get(Self::PREEMPT_ACTIVE_ROUND)
@@ -553,7 +613,8 @@ pub struct Completion {
 /// 会话钩子。默认不改动输入输出，错误通过 PortError 表达。
 #[async_trait]
 pub trait Hooks: Send + Sync {
-    /// 请求被接受后调用一次，仅合并 rail.request. 前缀的附加属性。
+    /// 请求被接受后调用一次，可改写正文和业务属性。query 由正文派生。
+    /// 修改身份、路由、预算或保留属性，或回调失败、超时时，整次改写回退到原请求。
     async fn before_invoke(
         &self,
         _scope: &Scope,

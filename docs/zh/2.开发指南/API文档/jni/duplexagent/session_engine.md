@@ -36,6 +36,12 @@ var next = session.submit(u2);
 
 `sessionadapter.RemoteAgent` 为普通 A2A 提供 `invoke` 和 `stream`。将同一个代理传给 `A2aCallAdapter` 可共享协议、任务控制和连接释放。SA 可以合并来自不同 DA 的工具结果，DA 可独立关闭合并。用 `release(scope)` 分离同名会话的不同代次。
 
+### 请求改写
+
+`SessionApi.Input.editableAttribute(String key)` 判断请求属性是否允许业务改写。空值、空白、身份、路由、预算、内部状态以及 `persist.`、`reference.`、`env.`、`sdk.`、`rail.` 前缀的属性返回 `false`，其中 `rail.request.` 允许改写。`Hooks.beforeInvoke` 应通过返回的 `Input.text()` 修改正文，直接写入 `query` 不生效。改变保留字段会使本次改写整体失效。
+
+`Definition.configJson` 中的 `historyLoadTimeoutMs` 默认 2000 毫秒。若允许必选匹配器自身超时后继续，可配置 `{"requiredMatchers":["guard"],"passOnMatcherTimeout":["guard"]}`，并将 `guard` 注册到 PRE 阶段。显式拒绝和回调异常仍阻止执行。详见 [Rust 会话契约](../../core/duplexagent/duplexagent.md)。
+
 ## 会话与回执
 
 1. 以 `SA` 或 `DA` 角色调用 `DuplexReActAgent.forSessions`。`DA` 必须注册回复端口。配置和匹配器名称在启动时校验。定义变更通过 `DuplexReActAgent.reloadDefinition` 发布。

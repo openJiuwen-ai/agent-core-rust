@@ -94,6 +94,15 @@ The default `ReceiptBoundary::Commit` publishes `completed()` when the user roun
 
 `SessionEngine::start_with_diagnostics` supplies an observer with the generation, a mailbox state or `TRACE`, and a JSON event. Observers run in mailbox order and should avoid blocking or reentering the session. Events may include the original conversation. The default `SessionEngine::start` does not collect them. `Handle::canceller` returns a cancellation function independent of stop confirmation. `ToolEffects` preserves the order of actions passed to `Tools::confirm`.
 
+### Input edits and timeouts
+
+`Hooks::before_invoke` runs once per accepted request. It can edit text and add or remove business attributes. Changes to the input ID, reply target, time budget or reserved attributes discard the entire edit. Hook failures and timeouts also restore the original request. The effective text supplies `query`. Removing a request attribute reveals the corresponding snapshot value. Matchers, the model and new history entries use the effective text. Tool follow-ups inherit attributes from the originating request. `after_invoke` observes the effective request and terminal receipt.
+
+Configure the following options in `Definition.config_json`.
+
+- `historyLoadTimeoutMs` bounds the initial history load for each session generation independently. It accepts positive integers and defaults to 2000 ms, replacing a fixed 30000 ms limit. Increase it explicitly for slow stores. A timeout fails the open operation. The caller can open a new generation.
+- `passOnMatcherTimeout` defaults to an empty array. Each name must be unique, belong to `requiredMatchers` and be absent from `stopOnError`. Only a timeout of a listed matcher counts as a miss while the round still has time left. Explicit denial, callback errors and round expiry still block execution.
+
 ## Local example
 
 Create an example project one level below the repository root. Use the following `Cargo.toml`, save the Rust code to `src/main.rs` and run `cargo run` in that project. This uses an in-memory context and a local model. It prints `OK` once.

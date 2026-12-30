@@ -489,7 +489,10 @@ impl AsyncReactLoop {
         }
         r.fixed = r.safe_answer.is_some() || self.prepared_batch(r);
         let items = if let Some(user) = r.input.user() {
-            let raw = &user.event.text;
+            let raw = r
+                .effective_attributes
+                .get("query")
+                .unwrap_or(&user.event.text);
             let annotated = user.awaiting_tool_answer
                 && r.view
                     .environment
@@ -689,7 +692,7 @@ impl AsyncReactLoop {
             source: r.view.source.clone(),
             reply: r.input.reply.clone(),
             members: plans.iter().map(|c| c.plan.call_id.clone()).collect(),
-            input_attributes: self.original_attributes(&r.input),
+            input_attributes: self.binding(r),
             from_matcher: r.matched,
             in_window: false,
             released: false,

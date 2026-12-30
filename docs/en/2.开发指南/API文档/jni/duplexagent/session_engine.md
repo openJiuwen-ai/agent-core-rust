@@ -36,6 +36,12 @@ Seven-argument `SessionApi.Bindings` defaults to `ReceiptBoundary.COMMIT`. U2 ma
 
 `sessionadapter.RemoteAgent` offers `invoke` and `stream`. Pass the same proxy to `A2aCallAdapter` to share A2A requests, task control and connection cleanup. SA can combine results from several DAs while DA merging stays disabled. Use `release(scope)` to separate generations of a reused session.
 
+### Request edits
+
+`SessionApi.Input.editableAttribute(String key)` checks whether a business hook may edit a request attribute. It returns `false` for null or blank keys, identity, routing, budget and internal fields, and keys starting with `persist.`, `reference.`, `env.`, `sdk.` or `rail.`. The `rail.request.` namespace is editable. Change the text via the `Input.text()` returned by `Hooks.beforeInvoke`. Assigning `query` directly has no effect. Changing a protected field discards the whole edit.
+
+In `Definition.configJson`, `historyLoadTimeoutMs` defaults to 2000 ms. To continue when a required matcher times out, register it in PRE and set, for example, `{"requiredMatchers":["guard"],"passOnMatcherTimeout":["guard"]}`. Explicit denial and callback errors still block execution. See the [Rust session contract](../../core/duplexagent/duplexagent.md).
+
 ## Sessions and receipts
 
 1. Call `DuplexReActAgent.forSessions` with the `SA` or `DA` role. A `DA` requires a replies port. Startup validates configuration and matcher names. Publish changes with `DuplexReActAgent.reloadDefinition`.
