@@ -134,12 +134,37 @@ impl Input {
     }
 }
 
+// Java 使用负的邮箱序号标识只读判定。保留 Rust 的 u64 字段，按相同的位模式往返 long。
+mod signed_epoch {
+    use serde::{Deserialize, Deserializer, Serializer};
+
+    pub(super) fn serialize<S: Serializer>(epoch: &u64, serializer: S) -> Result<S::Ok, S::Error> {
+        serializer.serialize_i64(*epoch as i64)
+    }
+
+    pub(super) fn deserialize<'de, D: Deserializer<'de>>(deserializer: D) -> Result<u64, D::Error> {
+        // 已有的 Rust 快照可能包含完整的无符号整数范围，仍需支持读取。
+        #[derive(Deserialize)]
+        #[serde(untagged)]
+        enum Epoch {
+            Unsigned(u64),
+            Signed(i64),
+        }
+        Ok(match Epoch::deserialize(deserializer)? {
+            Epoch::Unsigned(value) => value,
+            Epoch::Signed(value) => value as u64,
+        })
+    }
+}
+
 /// 某次准备或生成所见的只读快照。共享历史在本轮内保持不变。
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct View {
     pub scope: Scope,
     pub generation: u64,
+    /// 业务轮为正，候选判定在 JSON 中为负，Rust 内使用对应的无符号位模式。
+    #[serde(with = "signed_epoch")]
     pub epoch: u64,
     pub revision: u64,
     pub definition_version: u64,

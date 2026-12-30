@@ -52,16 +52,6 @@ impl VoiceAgentTurnExecutor {
         self
     }
 
-    pub(crate) fn spoken_answer(text: &str) -> Value {
-        // 控制器的迭代上限提示不能原样进入 TTS。
-        let text = if text.contains("Max iterations reached without completion") {
-            "操作没有完成，请再说一次"
-        } else {
-            text
-        };
-        json!({"outcome": "answer", "text": text})
-    }
-
     fn read_message(context: &DuplexTurnContext) -> Result<(String, String), BaseError> {
         let utterance_id = context
             .message
@@ -78,16 +68,17 @@ impl VoiceAgentTurnExecutor {
             .to_string();
         Ok((utterance_id.to_string(), transcript))
     }
-}
 
-#[async_trait]
-impl DuplexTurnExecutor for VoiceAgentTurnExecutor {
-    fn configure_window(&self, wait_ms: u64, extend_ms: u64) -> Result<(), BaseError> {
-        self.inner.configure_window(wait_ms, extend_ms)
-    }
-
-    async fn run_turn(&self, context: DuplexTurnContext) -> Result<Value, BaseError> {
-        let (utterance_id, transcript) = Self::read_message(&context)?;
+    /// 将音频、工具观察者和模型绑定到本代会话。提交后由正式用户轮调度音频推理和可选拒识器。
+    ///
+    /// # Errors
+    /// 会话与当前实例不匹配、缺少音频或音频格式不合法时返回错误。
+    pub fn bind(
+        &self,
+        session: &crate::duplexagent::session::Session,
+        context: &DuplexTurnContext,
+    ) -> Result<crate::duplexagent::turns::LocalInvocation, BaseError> {
+        let (utterance_id, transcript) = Self::read_message(context)?;
         let audio = self.segments.take(&utterance_id).ok_or_else(|| {
             build_error(
                 StatusCode::Error,
@@ -119,11 +110,22 @@ impl DuplexTurnExecutor for VoiceAgentTurnExecutor {
             "voice": true,
             "utterance_id": utterance_id,
         });
-        let value = registry::with_turn(
-            voice_context,
-            self.inner.submit_with_inputs(&context, inputs),
-        )
-        .await?;
+        registry::bind_turn(voice_context, || {
+            self.inner.bind_inputs(session, context, inputs)
+        })
+    }
+}
+
+#[async_trait]
+impl DuplexTurnExecutor for VoiceAgentTurnExecutor {
+    fn configure_window(&self, wait_ms: u64, extend_ms: u64) -> Result<(), BaseError> {
+        self.inner.configure_window(wait_ms, extend_ms)
+    }
+
+    async fn run_turn(&self, context: DuplexTurnContext) -> Result<Value, BaseError> {
+        let session = self.inner.open(&context.session_id).await?;
+        let binding = self.bind(&session, &context)?;
+        let value = self.inner.execute(&session, &context, binding).await?;
 
         if value["result_type"] == "cancelled" {
             return Ok(value);
@@ -131,14 +133,14 @@ impl DuplexTurnExecutor for VoiceAgentTurnExecutor {
         if value["result_type"] == "reject" || contains_reject_sentinel(&value) {
             return Ok(json!({
                 "outcome": "reject",
-                "reason": "fc_reject",
+                "reason": value["reason"].as_str().unwrap_or("fc_reject"),
             }));
         }
         if value["result_type"] == "answer"
             && (value.get("output").is_none() || value["output"] == "")
         {
             // 正文已由 on_sealed 交付，静默工具也走正常收尾。
-            return Ok(Self::spoken_answer(""));
+            return Ok(json!({"outcome":"answer","text":""}));
         }
         let Some(text) = visible_text(&value) else {
             return Err(build_error(
@@ -146,7 +148,7 @@ impl DuplexTurnExecutor for VoiceAgentTurnExecutor {
                 "voice turn produced no answer",
             ));
         };
-        Ok(Self::spoken_answer(&text))
+        Ok(json!({"outcome":"answer","text":text}))
     }
 }
 
@@ -264,6 +266,136 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn evaluation_is_read_only_and_submission_reuses_the_audio_answer() {
+        let agent = agent().await;
+        let session = agent
+            .open_session(agent.scope("review"), Default::default())
+            .await
+            .unwrap();
+        let fc = Arc::new(RecordingFc::answer("已打开车窗"));
+        let executor = VoiceAgentTurnExecutor::new(agent.clone(), fc.clone(), segments(), 3);
+        let binding = Arc::new(
+            executor
+                .bind(&session, &context("review", "打开车窗"))
+                .unwrap(),
+        );
+        assert!(fc.calls.lock().unwrap().is_empty());
+        let answer = binding.evaluate().await.unwrap();
+        assert_eq!(answer.text, "已打开车窗");
+        assert!(!answer.silent);
+        assert!(session.history().await.is_empty());
+        assert!(binding.evaluate().await.is_err());
+        let request = binding.clone().submit().unwrap();
+        assert!(binding.submit().is_err());
+        assert_eq!(request.completed().await.status, "COMMITTED");
+        assert_eq!(session.history().await.len(), 2);
+        assert_eq!(fc.calls.lock().unwrap().as_slice(), ["audio"]);
+    }
+
+    #[tokio::test]
+    async fn formal_voice_submission_invokes_fc_once_and_keeps_only_the_matcher_winner() {
+        use crate::duplexagent::{
+            session::{Answer, Match, Matcher, PortResult, RoundInput, View},
+            turns::InputObserver,
+            SessionObserver,
+        };
+
+        struct Reject {
+            fc: Arc<RecordingFc>,
+            sealed: Mutex<Vec<String>>,
+        }
+        impl InputObserver for Reject {
+            fn rejection_matcher(&self) -> Option<&dyn Matcher> {
+                Some(self)
+            }
+        }
+        impl SessionObserver for Reject {
+            fn on_sealed(&self, view: &View, cursor: u64, _: &str, text: &str) -> PortResult<()> {
+                assert_eq!(cursor, 0);
+                assert!(text.is_empty());
+                self.sealed
+                    .lock()
+                    .unwrap()
+                    .push(view.environment["committedMatcher"].clone());
+                Ok(())
+            }
+        }
+        #[async_trait]
+        impl Matcher for Reject {
+            async fn match_input(&self, input: RoundInput) -> PortResult<Match> {
+                assert_eq!(input.view.source, "U");
+                assert_eq!(input.view.epoch, 1);
+                assert_eq!(input.input[0].content, "噪声");
+                // FC 已经开始推理才让拒识器返回，确保两者在同一轮并行。
+                while self.fc.calls.lock().unwrap().is_empty() {
+                    tokio::task::yield_now().await;
+                }
+                Ok(Match::Hit {
+                    answer: Answer {
+                        silent: true,
+                        ..Default::default()
+                    },
+                    covered_ids: [input.input[0].id.clone()].into(),
+                })
+            }
+        }
+
+        let agent = agent().await;
+        let session = agent
+            .open_session(agent.scope("race"), Default::default())
+            .await
+            .unwrap();
+        let fc = Arc::new(RecordingFc::answer("不应播放"));
+        let observer = Arc::new(Reject {
+            fc: fc.clone(),
+            sealed: Mutex::default(),
+        });
+        let executor = VoiceAgentTurnExecutor::new(agent, fc.clone(), segments(), 3);
+        let context = context("race", "噪声").with_observer(observer.clone());
+        let binding = Arc::new(executor.bind(&session, &context).unwrap());
+        assert!(binding.evaluate().await.is_err());
+        assert!(fc.calls.lock().unwrap().is_empty());
+        let request = binding.clone().submit().unwrap();
+        assert!(binding.evaluate().await.is_err());
+        assert!(binding.submit().is_err());
+        let completed =
+            tokio::time::timeout(std::time::Duration::from_secs(3), request.completed())
+                .await
+                .unwrap();
+        assert_eq!(completed.status, "COMMITTED");
+        assert_eq!(observer.sealed.lock().unwrap().as_slice(), ["rejector_llm"]);
+        assert_eq!(fc.calls.lock().unwrap().as_slice(), ["audio"]);
+        let history = session.history().await;
+        assert_eq!(history.len(), 2);
+        assert_eq!(history[0].content, "噪声");
+        assert_eq!(history[1].content, "<silent/>");
+        assert!(history[1].calls.is_empty());
+    }
+
+    #[tokio::test]
+    async fn rejected_candidate_is_silent_and_cannot_be_submitted() {
+        let agent = agent().await;
+        let session = agent
+            .open_session(agent.scope("reject"), Default::default())
+            .await
+            .unwrap();
+        let mut fc = RecordingFc::answer("不应播放");
+        fc.audio_outcome = FcOutcome::Reject {
+            reason: "noise".into(),
+        };
+        let fc = Arc::new(fc);
+        let executor = VoiceAgentTurnExecutor::new(agent, fc.clone(), segments(), 3);
+        let binding = executor.bind(&session, &context("reject", "噪声")).unwrap();
+        let answer = binding.evaluate().await.unwrap();
+        assert!(answer.silent);
+        assert_eq!(answer.text, VOICE_REJECT_SENTINEL);
+        assert!(answer.calls.is_empty());
+        assert!(Arc::new(binding).submit().is_err());
+        assert!(session.history().await.is_empty());
+        assert_eq!(fc.calls.lock().unwrap().as_slice(), ["audio"]);
+    }
+
+    #[tokio::test]
     async fn voice_turn_uses_session_engine_and_reports_answer() {
         let agent = agent().await;
         let fc = Arc::new(RecordingFc::answer("已打开车窗"));
@@ -317,7 +449,7 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn rejection_is_not_an_answer_or_a_committed_user_turn() {
+    async fn fc_rejection_commits_silent_history_without_a_spoken_answer() {
         let agent = agent().await;
         let mut fc = RecordingFc::answer("不应播放");
         fc.audio_outcome = FcOutcome::Reject {
@@ -326,6 +458,10 @@ mod tests {
         let executor = VoiceAgentTurnExecutor::new(agent.clone(), Arc::new(fc), segments(), 3);
         let output = executor.run_turn(context("noise", "噪声")).await.unwrap();
         assert_eq!(output["outcome"], "reject");
-        assert!(agent.voice_messages("noise").await.is_empty());
+        assert_eq!(output["reason"], "fc_reject");
+        let messages = agent.voice_messages("noise").await;
+        assert_eq!(messages.len(), 2);
+        assert_eq!(messages[0].content, "噪声");
+        assert_eq!(messages[1].content, "<silent/>");
     }
 }

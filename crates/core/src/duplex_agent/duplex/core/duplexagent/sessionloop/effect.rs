@@ -50,6 +50,11 @@ pub(super) enum Effect {
     Cancel(Permit, String),
     Match(Arc<Frozen>, String),
     Fallback(Arc<Frozen>, String),
+    Evaluate(
+        Arc<Frozen>,
+        Permit,
+        tokio::sync::oneshot::Sender<PortResult<Answer>>,
+    ),
     Generate(Arc<Frozen>, Permit, Arc<Authority>),
     Finalize(Arc<Frozen>, Answer, Completion, Arc<Authority>),
     Execute(ExecutionTask),

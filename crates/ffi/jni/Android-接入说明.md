@@ -471,7 +471,7 @@ Runner.setConfig(cfg);
 |---|---|---|
 | 按事件回调 | `agent.registerCallback(AgentCallbackEvent, Consumer<AgentCallbackContext>, int)` | ✅ **生效**（10 个事件里 8 个能到，见 §7.1） |
 | `AgentRail` 子类挂在**单 agent** `ReActAgent` 上 | `agent.registerRail(AgentRail)` | ✅ **生效**（见 §7.2；含 rail 桥接修复的构建起，此前是死路） |
-| 本地双工文本和语音 | `DuplexAgentTurnRuntime.setListener` / `DuplexVoiceRuntime.setListener` | 接收各自的轮次事件，见第 8.2 节 |
+| 本地双工文本和语音 | `openSession` / `bind` / `submit` / `cancel` | 每次输入绑定独立观察者，见第 8.2 节 |
 
 > 本节的 Rail 回调桥适用于 `ReActAgent`。双工会话使用自己的模型、工具和事件端口。
 
@@ -954,31 +954,14 @@ executor.shutdownNow();
 - **Android 权限**：`INTERNET`、`ACCESS_NETWORK_STATE`、`MODIFY_AUDIO_SETTINGS`；`setBrightness` 还需要 `WRITE_SETTINGS` 特殊授权；普通应用无法直接 `setScreen`。
 - **AAR 只有 `arm64-v8a`**：需要 arm64 真机或 arm64 模拟器。
 
-相关入口见 `java/com/openjiuwen/core/duplexagent/DuplexReActAgent.java` 和 `java/com/openjiuwen/core/duplexagent/DuplexVoiceRuntime.java`。
+相关入口见 `java/com/openjiuwen/core/duplexagent/DuplexReActAgent.java` 和 `java/com/openjiuwen/jni/JniSession.java`。
 
-### 8.2 单 Agent turn runtime（可选）
 
-通过 `DuplexAgentTurnRuntime.attach(agent)` 订阅本地文本轮次。以下片段演示提交和主动取消，实际调用时请保留运行时直至收到所需事件。
+### 8.2 本地会话输入
 
-```java
-import com.openjiuwen.core.duplexagent.DuplexAgentTurnRuntime;
+`cockipt_device`、`l2`、`full` 通过 `JniSession` 接入会话。首次打开前通过 `DuplexReActAgent.configure` 设置合并窗口和可选的 `timeoutSettleEnabled`。调用 `agent.forSessions()`、`agent.openSession(agent.scope(sessionId), Map.of())`，再用 `agent.bind` 为本次输入绑定端点。文本与语音都直接调用 `session.submit(input)`。可在 `bind` 末尾传入 `SessionApi.Matcher`。提交后由 `AsyncReactLoop` 在正式轮并发调度拒识器和原生音频 FC。拒识保存用户输入和 `<silent/>`，不执行本轮工具，旧任务与播报继续。`seal` 交付正文，`RequestReceipt.completed()` 报告终态。回调在原生工作线程执行，更新 UI 需切换到主线程。
 
-DuplexAgentTurnRuntime runtime = DuplexAgentTurnRuntime.attach(agent);
-runtime.setListener(eventJson -> runOnUiThread(() -> ui.onTurnEvent(eventJson)));
-
-DuplexAgentTurnRuntime.TurnHandle turn =
-        runtime.startTurn("session-1", "{\"query\":\"把空调调到24度\"}", "turn-1");
-runtime.cancelTurn(turn.turnId());
-runtime.close();   // 只解除本门面的监听，不影响进程级 registry
-```
-
-约束：
-
-- 每次 `DuplexAgentTurnRuntime.attach(agent)` 绑定独立监听器。实例内按 `sessionId` 和 `turnId` 分发回调。`close()` 注销本实例并取消其活动轮次，智能体仍由创建者管理。
-- `startTurn` 的第三个参数传 `null` 或空字符串时自动生成 ID。句柄的 `status()` 是受理状态，完成和失败由异步事件通知。
-- 同一会话的新输入可以接管前台。在首次开会话前通过 `agent.configure(Map.of("mergeWaitMs", 2000L, "mergeWindowExtendMs", 0L))` 配置窗口。消息只需提供 `query`。处理 `TURN_MERGED` 时读取 `payload.output`，晚到文本可能带有 `payload.background=true`。
-- 语音使用 `DuplexVoiceRuntime.attach(agent, sessionId, config)`。安装监听器并 `start()` 后送入 PCM16 音频和 ASR 结果。音频模式拒识时保留上一轮，停止时清空音频缓冲。
-- 该 API 只在 `l2` / `full` / `cockipt_device` 档位提供，`l0` / `l1` AAR 中没有这个类。
+提交后调用 `session.cancel(new Target("INPUT", request.inputId()), reason)`。拒识、异常或处理完成时关闭本次绑定。同一会话的其他输入仍可继续。录音、ASR、拒识恢复、工具回执模板、播报队列、TTS 和 DVM 由 Android 宿主管理。宿主需与新版 AAR 一起升级。详见[本地输入配置和事件](../../../docs/zh/2.开发指南/API文档/jni/duplexagent/session_engine.md#本地文本和语音接入)。
 
 ---
 
@@ -1265,7 +1248,7 @@ AAR 的 `proguard.txt` 里对它们做了 `-dontwarn`，R8 不会因此报错。
   `db_type`/`db_path` 时按 §11.2 打 WARN 并回落；`kvStoreConfig` 等三个槽位被忽略时有 WARN。
   同一批探针还实测出：**非流式 `invoke` 曾经同进程就丢历史**（已修，现在与 `stream` 一致）、
   跑过流式后 JVM 不退出（见 §12）。
-- 桌面 JVM 的 `DuplexLocalRuntimeTest` 验证了两轮对话、同 ID 会话释放、文本与语音历史共享、工具接管与迟到结果、取消和错误终态。`DuplexVoiceRuntimeTest` 覆盖语音回调与拒识。
+- 桌面 JVM 的 `DuplexLocalInputTest` 验证了多轮对话、会话释放、提交前核验和回调异常清理。两款 Android 应用在共享宿主工程里验证插话恢复、工具回执和补播。
 
 **没验证的**：真机运行。首次上机建议覆盖四项：一次 ReAct 调用、一次流式消费、
 一次 MCP 工具调用、一轮长跑。Rust 在多处 `attach_current_thread_permanently` 把线程永久

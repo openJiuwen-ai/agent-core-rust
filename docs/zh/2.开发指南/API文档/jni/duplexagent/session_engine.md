@@ -1,8 +1,8 @@
-# AgentCommonSDK 会话接口
+# 双工会话接口（AgentCommonSDK 与 Android）
 
 [Java/JNI 双工模块](../duplexagent.README.md) · [Rust 会话契约](../../core/duplexagent/duplexagent.md) · [English](../../../../../en/2.开发指南/API文档/jni/duplexagent/session_engine.md)
 
-桌面 JAR 和 JNI `l2`、`full` 档位提供这些入口。SDK 继续实现业务端口。Rust 管理会话代际、轮次、执行权限、消息提交、MCP 任务及 A2A 委派。只需本地语音的应用可继续使用 [DuplexVoiceRuntime](../cokpit_device/cokpit_device_api.md)。
+桌面 JAR、`l2`、`full` 和 [设备档](../cokpit_device/cokpit_device_api.md) 共用本地文本和语音会话接口。SDK 自定义模型端口、MCP 和 A2A 适配器由桌面 JAR、`l2` 和 `full` 提供。Rust 管理会话代际、轮次调度、执行权限和消息提交。
 
 ## 接口范围
 
@@ -96,14 +96,38 @@ cargo test --locked -p openjiuwen-core --lib mcp_transport_failures
 
 桌面 JAR、`l2`、`full` 和 `cockipt_device` 提供 `DuplexReActAgent`。通过 `ReactRuntimeConfig.builder()` 指定 `reactConfig`、系统提示词和 `llmStreaming`，再传入构造函数。卡片 ID 非空，配置中的 `agentId` 如有设置必须与它相同。`getConfig()` 返回的 `DuplexControllerConfig` 固定开启会话原子提交。`configure` 接受该配置或含 `enableSessionUaAtomicity=true` 的单项 Map。首次开会话前可以调用 `agent.configure(Map.of("mergeWaitMs", 2000L, "mergeWindowExtendMs", 0L))` 固定窗口。`getController()` 用于读取卡片、配置和能力，不提供 Java 任务调度器。
 
-通过 `Runner.resourceMgr().addTool(tool, agentId)` 注册本地实现并用 `agent.getAbilityManager().add(tool.getCard())` 声明能力。`Runner.runAgent` 传入含 `query` 的 Map 和会话 ID。使用 `DuplexAgentTurnRuntime.attach(agent)` 时，先安装 `setListener`，再用 `startTurn(sessionId, messageJson, turnId)` 提交请求。`messageJson` 含 `query`。轮次 ID 为空时由内核生成。
+应用在首次开会话前决定窗口和进度策略。例如 `agent.configure(Map.of("mergeWaitMs", 2000L, "mergeWindowExtendMs", 0L, "timeoutSettleEnabled", false))` 会在到期时交付已完成的工具组，其余组等待真实回执。时长为非负毫秒，省略布尔值时默认开启超时进度。用 `Runner.resourceMgr().addTool(tool, agentId)` 注册本地工具并调用 `agent.getAbilityManager().add(tool.getCard())` 声明能力。
 
-返回句柄表示已受理。监听器接收异步 JSON，按 `sessionId` 和 `turnId` 分发。每个 `attach` 实例有独立的监听器和取消范围。使用 `cancelTurn(handle.turnId())` 取消活动轮次。`close()` 解除该运行时的监听，不会关闭智能体。停止音频输入并关闭 [DuplexVoiceRuntime](../cokpit_device/cokpit_device_api.md) 后再释放共用会话。参见 [本地 Java 示例](<../../OpenJiuwen Rust API (JNI) 文档.md#47-duplex-agent-使用说明>)。
+下方片段假定已装配本地智能体、输入、观察者和可选的 `SessionApi.Matcher voiceRejector`。示例只在独立工作线程上等待。实际宿主用 `thenCompose` 串接各阶段，以便并行处理下一句。
+
+```java
+import com.openjiuwen.core.duplexagent.api.session.SessionApi;
+import java.util.Map;
+
+agent.forSessions();
+var session = agent.openSession(agent.scope(sessionId), Map.of()).toCompletableFuture().join();
+SessionApi.Matcher matcher = pcm == null ? null : voiceRejector;
+try (var endpoint = agent.bind(session, turnId, message, pcm, optionsJson, observer, matcher)) {
+    var request = session.submit(endpoint.input());
+    var receipt = request.completed().toCompletableFuture().join();
+}
+```
+
+- 设备与 AgentCommonSDK 共用 `JniSession`。已装配本地模型和工具的实例调用 `forSessions()`，也可在首次打开前用 `forSessions(waitMs, extendMs)` 设置非负毫秒窗口。SDK 通过 `forSessions(definition, bindings)` 绑定业务端口。同一实例、作用域和代际复用同一个会话。
+- `bind(session, turnId, message, pcm, optionsJson, observer)` 绑定一次输入。文本传非空 `query`，两个音频参数传 `null`。语音在 `message` 中传 `query`（转写文本）和可选的 `utterance_id`，另传整段 PCM16 及含 `fcEndpoint`、`fcModel`、`fcSystemPrompt` 的 JSON。默认采样率为 16000 Hz、单声道。`turnId` 必须非空。绑定不允许跨智能体或跨代使用。
+- 文本与语音都先提交。正式用户轮由 `AsyncReactLoop` 并发启动主模型和 RACE 匹配器。可选重载 `bind(session, turnId, message, pcm, optionsJson, observer, matcher)` 将 `SessionApi.Matcher` 绑定到这次语音输入。传 `null` 时保留原有模型行为。绑定阶段不发起推理，普通文本和工具轮不调用此拒识器。
+- 拒识器须迅速返回异步结果。只有在仲裁时限内返回的无工具静默 `HIT` 可以否决 FC 计划，可用 `DuplexReActAgent.rejectVoice()` 构造答复。异常、超时、`MISS` 和无效命中沿用主模型。拒识提交用户输入和 `<silent/>`，不执行落败的工具计划。宿主保留旧播报和已提交的工具。
+- 本地语音绑定在 `Input.attributes` 设置 `duplex.preemptActiveRound=false`。输入立即排队，保留自己的截止时间和合并顺序，不触发对活动推理或待重试输入的抢占。上一轮仅等待工具时可以处理下一句。普通文本和未指定该属性的输入沿用会话默认抢占策略。
+- `ObservedSession.evaluate(input)` 仅供显式只读调用，限无 `replyTo` 的 SA 输入。它返回 `Answer`，不提交历史、不执行工具。使用正式拒识器时直接提交，无需预判。
+- `observer` 是同步的 `Function<String,String>`，在原生工作线程执行，不能等待同一会话。`batch.results` 仅包含当前批的 `call_id`、`name`、`output`。文本模式返回 `null` 沿用模型，空串静默，非空字符串作为答复。语音工具事件为 `calls` 和 `result`。`seal` 携带 `source`、`cursor`、`reason`、`text`、`hasTools` 和 `matcher`（获胜匹配器名，可能为空），一次输入可能多次封口。`admitted()` 和 `completed()` 分别报告受理和完成，检查回执的 `status()` 和 `reason()`，正文只消费封口事件。
+- 提交后调用 `session.cancel(new Target("INPUT", request.inputId()), reason)`。超时、取消、拒识、异常和完成时都要关闭端点。结束会话时调用 `session.release(reason)`，实例注销时调用 `agent.close()`。
+
+两个 Android 示例通过共享宿主选择当前输入、绑定工具回执模板、恢复旧回答并驱动 TTS 和 DVM。升级时需要配套更新宿主和 AAR。
 
 ### 跨实例恢复历史
 
 在 `ReactRuntimeConfig.builder()` 上调用 `enableSessionCheckpoint(true)`，通过 `isSessionCheckpointEnabled()` 查询。默认关闭，关闭时历史随实例释放，`agent.releaseSession(id)` 仍会调用 `Runner.release(id)`。此开关不改变 AgentCommonSDK 提供的上下文端口。
 
 1. 默认使用进程内存。要跨进程恢复，在 `Runner.start()` 前通过 `RunnerConfig.builder().checkpointerConfig(...)` 指定 `type=persistence`，并在 `conf` 中设置 `db_type=sqlite` 和同一个绝对路径 `db_path`。
-2. 等待轮次终态，先关闭绑定的运行时，再调用 `agent.close()`。新实例启用相同配置并复用卡片 ID 和会话 ID，即可恢复已提交的问答、打断标记和工具结果。语音拒识不会进入历史，在途工具不会重跑。每个用户和独立对话使用不同的会话 ID。
+2. 等待轮次终态，先关闭绑定的运行时，再调用 `agent.close()`。新实例启用相同配置并复用卡片 ID 和会话 ID，即可恢复已提交的问答、打断标记和工具结果。正式轮的拒识历史含用户输入和 `<silent/>`，在途工具不会重跑。每个用户和独立对话使用不同的会话 ID。
 3. 启用后，`agent.releaseSession(id)` 仅删除对应双工检查点，普通 ReAct 的同名历史保持不变。`Runner.release(id)` 无法代替这一步。其他实例持有写入权或删除失败时，调用抛出 `IllegalStateException`。跨进程切换前先停止原写入者。

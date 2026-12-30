@@ -359,6 +359,12 @@ public final class SessionApi {
         CompletionStage<Receipt> stop(String mode);
     }
 
+    /** 可选的语音候选预判。正式输入统一使用 Session.submit。 */
+    public interface ObservedSession extends Session {
+        /** 只执行一次模型判定，读取最近提交的历史，不替换当前业务轮、不写入历史，也不执行返回的工具。 */
+        CompletionStage<Answer> evaluate(Input input);
+    }
+
     public interface Session {
         /** 每代会话独占一个上下文引擎。持久化回执不发布历史。 */
         interface AsyncContextEngine {

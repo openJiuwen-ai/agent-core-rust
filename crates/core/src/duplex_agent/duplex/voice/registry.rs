@@ -100,7 +100,11 @@ tokio::task_local! {
     static CURRENT_TURN: Arc<VoiceTurnContext>;
 }
 
-/// 控制器在创建后台任务之前取得本轮音频，取消或异常时由任务作用域自动释放。
+pub(crate) fn bind_turn<T>(turn: Arc<VoiceTurnContext>, bind: impl FnOnce() -> T) -> T {
+    CURRENT_TURN.sync_scope(turn, bind)
+}
+
+#[cfg(test)]
 pub(crate) async fn with_turn<T>(
     turn: Arc<VoiceTurnContext>,
     run: impl std::future::Future<Output = T>,
@@ -282,8 +286,8 @@ pub(crate) fn tool_answer(voice: &VoiceTurnContext, batch: &[BaseMessage]) -> Op
     Some(text)
 }
 
-/// 音频只判定一次。拒识时没有会话写入，也没有工具派发。
-pub(crate) async fn review_audio(
+/// 为当前用户轮生成一次音频候选。由会话引擎仲裁后提交历史或派发工具。
+pub(crate) async fn generate_audio(
     voice: &VoiceTurnContext,
     prior: &[BaseMessage],
 ) -> Result<AssistantMessage, BaseError> {
@@ -794,7 +798,7 @@ mod voice_round_tests {
             messages.iter().rposition(|m| m.role != "tool").unwrap() + 1
         };
         let answer = if batch == user {
-            review_audio(voice, &messages[..user]).await?
+            generate_audio(voice, &messages[..user]).await?
         } else if let Some(text) = tool_answer(voice, &messages[batch..]) {
             AssistantMessage::new(&text)
         } else {

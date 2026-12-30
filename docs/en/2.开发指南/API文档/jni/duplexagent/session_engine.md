@@ -1,8 +1,8 @@
-# AgentCommonSDK session API
+# Duplex session API for AgentCommonSDK and Android
 
 [Java/JNI duplex API](../duplexagent.README.md) · [Rust session contract](../../core/duplexagent/duplexagent.md) · [简体中文](../../../../../zh/2.开发指南/API文档/jni/duplexagent/session_engine.md)
 
-The desktop JAR and the JNI `l2` and `full` profiles provide these entry points. AgentCommonSDK implements the host ports. Rust owns session generations, scheduling, execution permissions, history commits, MCP tasks and A2A delegation. Apps using local voice can continue to use [DuplexVoiceRuntime](../cokpit_device/cokpit_device_api.md).
+The desktop JAR, `l2`, `full` and the [device profile](../cokpit_device/cokpit_device_api.md) share local text and audio sessions. Custom SDK ports and the MCP and A2A adapters are available in the desktop JAR, `l2` and `full`. Rust owns session generations, round scheduling, permissions and commits.
 
 ## API coverage
 
@@ -96,14 +96,38 @@ If `test_selected_methods_run_once_and_preserve_their_xml` flags freshly generat
 
 The desktop JAR and the `l2`, `full` and `cockipt_device` profiles provide `DuplexReActAgent`. Use `ReactRuntimeConfig.builder()` to set `reactConfig`, the system prompt and `llmStreaming`. The card ID must be nonblank and match `agentId` when supplied. `getConfig()` exposes a `DuplexControllerConfig` with atomic session commits enabled. `configure` accepts this config or a map containing only `enableSessionUaAtomicity=true`. Before opening the first session use `agent.configure(Map.of("mergeWaitMs", 2000L, "mergeWindowExtendMs", 0L))` to fix the window. `getController()` exposes the card, configuration and abilities. The Java task scheduler is absent.
 
-Register local implementations with `Runner.resourceMgr().addTool(tool, agentId)` and declare abilities with `agent.getAbilityManager().add(tool.getCard())`. Pass a map containing `query` and a session ID to `Runner.runAgent`. For asynchronous turns use `DuplexAgentTurnRuntime.attach(agent)`, call `setListener` and submit `startTurn(sessionId, messageJson, turnId)`. Supply `query` in the JSON message. A blank turn ID requests an automatically generated ID.
+Choose the window and progress policy before the first session opens. For example, `agent.configure(Map.of("mergeWaitMs", 2000L, "mergeWindowExtendMs", 0L, "timeoutSettleEnabled", false))` delivers completed groups on timeout and waits for actual results for the rest. Durations are nonnegative milliseconds and timeout progress defaults to enabled. Register local tools with `Runner.resourceMgr().addTool(tool, agentId)` and declare them with `agent.getAbilityManager().add(tool.getCard())`.
 
-The handle indicates admission. Dispatch asynchronous JSON events by `sessionId` and `turnId`. Each `attach` instance owns its listener and cancellation scope. Use `cancelTurn(handle.turnId())` for active turns. Closing the turn runtime unregisters its own listener and leaves the agent open. Stop audio and close [DuplexVoiceRuntime](../cokpit_device/cokpit_device_api.md) before releasing the shared session.
+This fragment assumes a configured local agent, input, observer and optional `SessionApi.Matcher voiceRejector`. It waits on a separate worker to show the order. Use `thenCompose` in the host so the next input can arrive before the previous one finishes.
+
+```java
+import com.openjiuwen.core.duplexagent.api.session.SessionApi;
+import java.util.Map;
+
+agent.forSessions();
+var session = agent.openSession(agent.scope(sessionId), Map.of()).toCompletableFuture().join();
+SessionApi.Matcher matcher = pcm == null ? null : voiceRejector;
+try (var endpoint = agent.bind(session, turnId, message, pcm, optionsJson, observer, matcher)) {
+    var request = session.submit(endpoint.input());
+    var receipt = request.completed().toCompletableFuture().join();
+}
+```
+
+- Android and AgentCommonSDK share `JniSession`. Use `forSessions()` with an existing local model and tools. The overload `forSessions(waitMs, extendMs)` sets the nonnegative millisecond window before the first open. SDK hosts supply their ports through `forSessions(definition, bindings)`. Reopening the same scope on one instance reuses the session for that generation.
+- `bind(session, turnId, message, pcm, optionsJson, observer)` binds one input. For text, pass a nonblank `query` and two `null` audio arguments. For speech, set `query` to the transcript and optionally include `utterance_id`. Pass a PCM16 segment and JSON containing `fcEndpoint`, `fcModel` and `fcSystemPrompt`. Audio defaults to 16000 Hz mono. The turn ID must be nonblank. Bindings belong to one agent and generation.
+- Submit text and speech directly. In the formal user round, `AsyncReactLoop` starts the main model and RACE matchers concurrently. The overload `bind(session, turnId, message, pcm, optionsJson, observer, matcher)` associates one optional `SessionApi.Matcher` with this voice input. Use `null` for model-only behavior. Binding starts no inference. Text and tool rounds skip this rejector.
+- Return an asynchronous result promptly. Only a timely silent `HIT` with no calls can veto the FC plan. Use `DuplexReActAgent.rejectVoice()` for this answer. Failures, timeouts, `MISS` and invalid hits leave the decision to the model. Rejection commits the user input followed by `<silent/>` and discards the losing plan. The host preserves previous playback and submitted tools.
+- Local voice bindings set `duplex.preemptActiveRound=false` in `Input.attributes`. The input queues immediately with its own deadline and merge ordering. It cannot preempt active inference or cancel a pending retry. A previous turn waiting only on tools does not block the next user round. Text and inputs without this attribute keep the default preemption policy.
+- `ObservedSession.evaluate(input)` remains available for explicit read-only evaluation of SA inputs without `replyTo`. It returns an `Answer` without committing history or executing tools. Submit directly when using the voice rejector.
+- The `Function<String,String>` observer runs synchronously on native workers. Avoid waiting on the same session. `batch.results` carries only the current batch of `call_id`, `name` and `output` values. For text, return `null` to continue with the model, an empty string for silence or a nonempty reply. Speech tools emit `calls` and `result`. Each `seal` includes `source`, `cursor`, `reason`, `text`, `hasTools` and `matcher` (the winning matcher name, if any). One input can have several seals. Read the response from seals and check the `status()` and `reason()` of the `admitted()` and `completed()` receipts separately.
+- After submission use `session.cancel(new Target("INPUT", request.inputId()), reason)`. Close the endpoint on completion, timeout, cancellation, rejection or failure. Call `session.release(reason)` to end the session and `agent.close()` to dispose of the instance.
+
+Both Android demos use a shared host to select the active input, bind result templates, restore earlier replies and drive TTS and DVM. Upgrade the host and AAR together.
 
 ### Restoring history across instances
 
 Call `enableSessionCheckpoint(true)` on `ReactRuntimeConfig.builder()` and check `isSessionCheckpointEnabled()` on the resulting configuration. By default, the option is off, history lives with the instance and `agent.releaseSession(id)` also calls `Runner.release(id)`. This option leaves the SDK's custom context port unchanged.
 
 1. Storage defaults to process memory. For restart recovery, configure `RunnerConfig.builder().checkpointerConfig(...)` before `Runner.start()`. Set `type=persistence` with `db_type=sqlite` and the same absolute `db_path` in `conf`.
-2. Wait for the terminal result, close attached runtimes, then call `agent.close()`. Enable checkpoints on the next instance and reuse the card ID and session ID to recover committed exchanges, interruption markers and tool results. Rejected audio stays out of history. In-flight tools are never replayed. Use distinct session IDs for separate users and conversations.
+2. Wait for the terminal result, close attached runtimes, then call `agent.close()`. Enable checkpoints on the next instance and reuse the card ID and session ID to recover committed exchanges, interruption markers and tool results. Committed rejections include the transcript and `<silent/>`. In-flight tools are never replayed. Use distinct session IDs for separate users and conversations.
 3. With the option enabled, `agent.releaseSession(id)` deletes only that duplex checkpoint. Ordinary ReAct history with the same ID is preserved. Calling `Runner.release(id)` alone leaves the duplex history intact. A conflicting writer or deletion failure raises `IllegalStateException`. Stop the original writer before switching processes.

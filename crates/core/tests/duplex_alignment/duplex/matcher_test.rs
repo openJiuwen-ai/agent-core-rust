@@ -15,6 +15,60 @@ fn hit(s: &str) -> Match {
         covered_ids: Default::default(),
     }
 }
+
+async fn voice_race(delay_ms: u64) -> Scenario {
+    let mut d = definition(r#"{"matcherMs":200,"raceMs":30}"#);
+    d.race = vec!["rejector_llm".into()];
+    Scenario::custom(d, |_, bindings| {
+        let reject = Match::Hit {
+            answer: Answer {
+                text: "<silent/>".into(),
+                silent: true,
+                ..Default::default()
+            },
+            covered_ids: ["noise".to_owned()].into(),
+        };
+        bindings
+            .matchers
+            .insert("rejector_llm".into(), Arc::new(Fixed(reject, delay_ms)));
+    })
+    .await
+}
+
+#[tokio::test(start_paused = true)]
+async fn voice_race_releases_the_fc_answer_once_at_the_formal_deadline() {
+    let s = voice_race(100).await;
+    s.user("noise").await;
+    s.finish("FC", vec![]).await;
+    advance(29).await;
+    assert!(s.said.lock().unwrap().is_empty());
+    advance(1).await;
+    assert_eq!(s.history(), "UA");
+    assert_eq!(*s.said.lock().unwrap(), ["FC"]);
+    advance(100).await;
+    assert_eq!(s.history(), "UA");
+    assert_eq!(*s.said.lock().unwrap(), ["FC"]);
+}
+
+#[tokio::test(start_paused = true)]
+async fn silent_race_hit_commits_history_and_discards_a_buffered_plan_or_error() {
+    for failed in [true, false] {
+        let s = voice_race(20).await;
+        s.user("noise").await;
+        if failed {
+            s.sink().fail("unavailable", false);
+        } else {
+            s.finish("", vec![call("must_not_run")]).await;
+        }
+        advance(10).await;
+        assert!(s.history().is_empty());
+        advance(10).await;
+        assert_eq!(s.history(), "UA");
+        assert!(s.said.lock().unwrap().is_empty());
+        assert!(s.calls.lock().unwrap().is_empty());
+    }
+}
+
 #[tokio::test(start_paused = true)]
 async fn pre_uses_one_shared_window_and_skips_model_on_hit() {
     let mut d = definition("{}");

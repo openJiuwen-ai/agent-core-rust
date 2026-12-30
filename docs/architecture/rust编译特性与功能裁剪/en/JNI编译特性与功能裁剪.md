@@ -30,7 +30,7 @@ The layer / feature columns match section 1.2 of the [Core matrix](Rust编译特
 | models | `models` | `models-custom` | Function-based custom model client | — | Yes | Yes | Yes |
 | tools | `tools` | `tools-core` | Tool interfaces, metadata, and execution context | Yes | Yes | Yes | Yes |
 | tools | `tools` | `tools-local` | Local function tools through `LocalFunction` | Yes | Yes | Yes | Yes |
-| tools | `tools` | `tools-mcp` | MCP clients, transports, and tool integration | — | Yes | Yes | Yes |
+| tools | `tools` | `tools-mcp` | MCP clients, transports, and tool integration | — | — | Yes | Yes |
 | tools | `tools` | `tools-rest` | REST / OpenAPI tool adapters | — | — | Yes | Yes |
 | store | `store` | `store-core` | Storage interfaces and checkpoint foundations | Yes | Yes | Yes | Yes |
 | store | `store` | `store-inmemory` | In-process storage backends | Yes | Yes | Yes | Yes |
@@ -51,7 +51,7 @@ The layer / feature columns match section 1.2 of the [Core matrix](Rust编译特
 | workflow | `workflow` | — | Workflows and their graph execution engine | — | — | — | Yes |
 | react_agent | `react_agent` | — | ReAct Agent | Yes | Yes | Yes | Yes |
 | controller_agent | `controller_agent` | — | Controller Agent | — | — | — | Yes |
-| duplex_agent | `duplex_core` | — | Local Duplex sessions, text turns and voice runtime without MCP or A2A | — | Yes | — | Yes |
+| duplex_agent | `duplex_core` | — | Local Duplex sessions and per-input text and audio execution without MCP or A2A | — | Yes | — | Yes |
 | duplex_agent | `duplex_local` | — | Local Duplex surface (no A2A) | — | — | — | Yes |
 | duplex_agent | `duplex_agent` | — | Full Duplex Agent (local + remote A2A) | — | — | — | Yes |
 | runner | `runner` | — | Runner MQ / server adapter extensions | Yes | Yes | Yes | Yes |
@@ -64,7 +64,7 @@ The layer / feature columns match section 1.2 of the [Core matrix](Rust编译特
 
 | feature | Enabled by | L0 | cockipt_device | L1 | L2 / Full |
 | --- | --- | :---: | :---: | :---: | :---: |
-| `controller` | `controller_agent`, `duplex_agent` / `duplex_local` | — | Yes | — | Yes |
+| `controller` | `controller_agent`, `duplex_agent` / `duplex_core` | — | Yes | — | Yes |
 | `operator` | `react_agent` | Yes | Yes | Yes | Yes |
 | `global_resource_registry` | `react_agent`, `multi_agent` | Yes | Yes | Yes | Yes |
 | `multi_agent_bridge` | `multi_agent` | — | Yes | — | Yes |
@@ -85,13 +85,13 @@ cockipt_device = [
 ]
 ```
 
-`duplex_core` includes local models, tools, text turns and the voice runtime. `duplex_local` adds `tools-mcp` and `duplex_agent` also includes `a2a_remote`. The `cockipt_device` `.so` therefore does not link `rmcp` / `reqwest-sdk` and registers no MCP or A2A bridges.
+`duplex_core` includes local models, tools and per-input text and audio execution. Android applications manage recording, interruptions and playback through the shared host. `duplex_local` adds `tools-mcp` and `duplex_agent` also includes `a2a_remote`. The `cockipt_device` `.so` therefore does not link `rmcp` / `reqwest-sdk` and registers no MCP or A2A bridges.
 
 ### 1.3 Where the Java surface differs from Core features
 
 Java membership follows `java-api-tiers.tsv` / `java-api-cockipt-device.tsv` and profile markers. Multi-Agent / local Duplex Java types are present on the device profile; MCP client/tool/JNI classes are not. Network `Builder.embedding(...)` starts at standard L1; host Embedding is available on the device profile.
 
-The Java `session` region is enabled in `l2` and `full`. The desktop JAR offers the same SDK entry points. They include `DuplexReActAgent.forSessions`, `SessionOutput`, `OutputQueue` and the duplex protocol `RemoteAgent`. The text and voice facades on `cockipt_device` open sessions natively and omit the SDK ports and A2A client. `JavaApiProfiles` verifies both inclusion and exclusion with compilation probes.
+`cockipt_device`, `l2` and `full` share `JniSession`, `SessionApi.ObservedSession` and the local `SessionEngine` entry points. `DuplexReActAgent.forSessions()` reuses local bindings with `openSession`, `bind`, `submit` and `cancel`. `bind` can attach a voice matcher for the formal user round. `evaluate` remains a separate read-only operation. The Java `session` regions enable `forSessions(definition, bindings)`, `SessionEngine.start/context` and SDK protocol integration in `l2`, `full` and the desktop JAR. The device profile omits those remote ports. `JavaApiProfiles` verifies both inclusion and exclusion with compilation probes.
 
 ## 2. Building an AAR from configuration
 

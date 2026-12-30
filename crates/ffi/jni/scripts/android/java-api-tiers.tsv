@@ -96,9 +96,7 @@ l2	com/openjiuwen/core/controller/schema/TaskStatus.java
 l2	com/openjiuwen/core/duplexagent/api/session/SessionApi.java
 l2	com/openjiuwen/core/duplexagent/base/DuplexControllerConfig.java
 l2	com/openjiuwen/core/duplexagent/DuplexAbilityManager.java
-l2	com/openjiuwen/core/duplexagent/DuplexAgentTurnRuntime.java
 l2	com/openjiuwen/core/duplexagent/DuplexReActAgent.java
-l2	com/openjiuwen/core/duplexagent/DuplexVoiceRuntime.java
 l2	com/openjiuwen/core/duplexagent/host/OutputQueue.java
 l2	com/openjiuwen/core/duplexagent/react/ReactRuntimeConfig.java
 l2	com/openjiuwen/core/duplexagent/sessionadapter/A2aCallAdapter.java
@@ -361,8 +359,6 @@ l0	com/openjiuwen/jni/JniChunkMerge.java
 l0	com/openjiuwen/jni/JniContextEngine.java
 l2	com/openjiuwen/jni/JniControllerAgent.java
 l2	com/openjiuwen/jni/JniDuplexReActAgent.java
-l2	com/openjiuwen/jni/JniDuplexTurnListener.java
-l2	com/openjiuwen/jni/JniDuplexTurnRuntime.java
 l2	com/openjiuwen/jni/JniEventHandler.java
 l2	com/openjiuwen/jni/JniEventQueue.java
 l0	com/openjiuwen/jni/JniInMemoryCheckpointer.java
@@ -385,7 +381,6 @@ l2	com/openjiuwen/jni/JniTaskManager.java
 l2	com/openjiuwen/jni/JniTaskScheduler.java
 l0	com/openjiuwen/jni/JniTokenCounter.java
 l0	com/openjiuwen/jni/JniToolCallback.java
-l2	com/openjiuwen/jni/JniVoiceRuntime.java
 l2	com/openjiuwen/jni/JniWorkflow.java
 l2	com/openjiuwen/jni/JniWorkflowComponent.java
 l2	com/openjiuwen/jni/JniWorkflowRouter.java

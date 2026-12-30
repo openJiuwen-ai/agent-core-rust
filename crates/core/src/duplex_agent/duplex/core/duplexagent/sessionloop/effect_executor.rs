@@ -96,6 +96,25 @@ impl EffectExecutor {
         let io = self.io.clone();
         match effect {
             Effect::Reserve(id) => self.pool(id).request(id, io.mailbox.clone()),
+            Effect::Evaluate(input, permit, mut reply) => {
+                let queued = self.models.reserve_model(permit);
+                tokio::spawn(async move {
+                    let run = async {
+                        let lease = queued.await;
+                        let answer = io.generator.evaluate(input, permit).await;
+                        if answer.is_ok() {
+                            lease.complete();
+                        }
+                        answer
+                    };
+                    tokio::select! {
+                        biased;
+                        _ = io.closed.cancelled() => {},
+                        _ = reply.closed() => {},
+                        answer = run => { let _ = reply.send(answer); }
+                    }
+                });
+            }
             Effect::Fence(id, until) => self.pool(id).fence(id, until),
             Effect::Cancel(id, reason) => {
                 if self.pool(id).cancel(id, reason) && id.resource == Resource::Tool {

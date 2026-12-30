@@ -60,9 +60,10 @@
 - `duplex_agent/protocol/mcp/foundation/tool/mcp/` 归属 `tools::mcp`，共享 SSE 解码归属 `common`。各层不通过这些目录增加上行依赖。
 - `duplex_agent.rs` 通过 `openjiuwen_core::duplexagent` 公开双工接口。`DuplexReActAgent::for_sessions` 绑定 SDK 端口。端侧构造函数装配本地能力。两者都使用 `open_session`、`Session::submit` 和同一套 `SessionEngine` 调度。`SessionOutput` 按会话和 `inputId` 查找 `Endpoint`，交付每段增量和封口。完成回执只控制等待、清理和生命周期，不能生成第二份答复。
 - `duplex_agent/duplex/agent/base.rs` 为 `DuplexReActAgent` 实现 `BaseAgent`。工厂为每次调用创建独立句柄并共享会话引擎。第 4 层的 `agents::agent_registry` 负责在专用实例和通用工厂之间选择，Runner 和 A2A Server 均可使用同一工厂。执行期间不持有注册表读锁。工具、提示词和 Rail 资源恢复由 `agent_base` 提供。双工实现不引用两种调用入口。
-- `duplex_agent/duplex/voice/` 提供语音端口、判定执行器和紧凑工具调用解析。`duplex_agent/duplex/host/` 管理设备端前台、拒识恢复、补充答复排序和语音打断。公开的 `duplexagent::turns` 和 `duplexagent::voice` 路径保留。网络客户端仅在 `net-http` 下编译。
+- `duplex_agent/duplex/voice/` 实现音频模型端口、工具调用解析和模型续轮。网络客户端仅在 `net-http` 下编译。`duplexagent::turns` 为单次输入绑定会话和端点。文本和语音都通过 `Session::submit` 进入同一邮箱。`AsyncReactLoop` 在正式用户轮并发发出 `Effect::Match` 和 `Effect::Generate`，调度可选的拒识 Matcher 和音频 FC。只有及时且无工具的静默命中能否决模型计划，拒识提交用户输入与 `<silent/>`。等待中的输入与可抢占的输入分别判断。本地语音绑定设置 `duplex.preemptActiveRound=false`，保留合并窗口中的排队资格，不能提前取消旧推理、工具答复或正在退避的重试。录音、接管与播报次序由 Android 宿主管理。独立的 `Session::evaluate` 只读入口不承担正式轮仲裁。
+- 两个 App 的共用 Android 宿主 `mock_services/duplex-android-host` 统一管理录音、当前输入、前台接管、拒识恢复、补播排序、TTS、DVM 和回执话术。Java 和 Rust 后端共用宿主代码。JNI 只桥接单次输入、Matcher 回调、工具事实、分段输出和收尾信号，不持有设备运行时或跨实例的播报回调。
 - `protocol::A2aCallAdapter` 将工具事实交给双工会话。它与普通 `protocol::RemoteAgent` 使用同一 `A2aRemoteClient`，按作用域维护已确认版本、路由和请求释放。`remote_agent_access` 的 Runner 代理保持独立，两个第 4 层模块之间没有新增依赖。
-- [宿主补充清单](duplex-java-host-rust.csv)标注共用的 Java 代码、JNI 边界和端侧原生实现。检查脚本独立核对 11 个 Rust 辅助模块，包括宿主适配、检查点和模块声明。加上双工入口，`--check-build` 共核对 168 个编译输入。
+- [宿主补充清单](duplex-java-host-rust.csv)标注共用的 Java 代码、JNI 边界和端侧原生实现。检查脚本独立核对 10 个 Rust 辅助模块，包括本地输入绑定、检查点和模块声明。加上双工入口，`--check-build` 共核对 167 个编译输入。
 
 在仓库根目录使用 Bash、Python 3.9+ 和仓库指定的 Rust 工具链运行[映射检查脚本](../../scripts/ci/check-duplex-alignment.py)。`JAVA_REPO` 指向包含 `openjiuwen_extension` 的 Java 仓库根目录。省略 `--java-root "$JAVA_REPO"` 可仅检查 Rust 侧和清单。加上 `--check-build` 后，脚本还会从同一次 Cargo 构建的依赖清单核对 134 个公共层源文件、16 个接入层主源码和双工入口。行为回归由单独的集成测试覆盖。
 

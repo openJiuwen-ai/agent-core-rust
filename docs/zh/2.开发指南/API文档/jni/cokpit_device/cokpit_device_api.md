@@ -57,9 +57,8 @@ core_profile=cockipt_device
 | react_agent | `ReActAgent` | `invoke` / `stream` | 单 Agent ReAct 入口 |
 | react_agent | `BaseAgent` | `invoke` / `getCard` | Agent 公共契约（抽象扩展点） |
 | react_agent | `AgentRail` | `onModelCall` / `onToolCall` | 模型/工具调用拦截扩展点 |
-| duplex_agent | `DuplexReActAgent` | `configure` / `invoke` / `stream` / `releaseSession` / `close` | 端侧本地模型调用和会话释放 |
-| duplex_agent | `DuplexAgentTurnRuntime` | `attach` / `setListener` / `startTurn` / `cancelTurn` / `close` | 文本轮次、接管与迟到结果合并 |
-| duplex_agent | `DuplexVoiceRuntime` | `attach` / `setListener` / `start` / `pushAudio` / `onAsrSpeechStarted` / `onAsrFinal` / `onVoiceState` / `state` / `stop` / `close` | 宿主送入 PCM16 和 ASR 结果，按运行时接收工具、回答、拒识和播报事件 |
+| duplex_agent | `DuplexReActAgent` | `configure` / `forSessions` / `scope` / `openSession` / `bind` / `invoke` / `stream` / `releaseSession` / `close` | 端侧本地模型调用和会话释放 |
+| duplex_agent | `SessionApi.ObservedSession` / `JniSession` | `evaluate` / `submit` / `cancel` / `release` | 只读判定、正式提交、按输入取消及会话释放 |
 | multi_agent | `JniMultiAgent` / `JniAgentTeamRuntime` | `run` / `addAgent` | 设备档与 L2 提供本地多智能体 |
 | common（共享底座） | `SysOperation` | `executeCmd` / `readFile` / `writeFile` | 各档保留的系统操作面 |
 | common（共享底座） | `Loggers` | `getLogger(...)` | 统一日志入口 |
@@ -85,14 +84,14 @@ core_profile=cockipt_device
 | react_agent | `AgentCallbackContext` / `ModelCallInputs` / `ToolCallInputs` | Rail 回调上下文与调用输入 |
 | memory | LongTermMemory builder / scope config | 长期记忆构建与检索范围配置 |
 | duplex_agent | `DuplexControllerConfig` / `ReactRuntimeConfig` | 只读的会话原子性与模型运行配置 |
-| duplex_agent | `DuplexVoiceRuntime.Config` / `DuplexVoiceRuntime.Listener` | 音频模型配置和异步 JSON 事件回调 |
-| duplex_agent | `DuplexAgentTurnRuntime.TurnHandle` / `DuplexAgentTurnRuntime.Listener` | 轮次 ID、受理状态和 JSON 事件回调 |
 | workflow | `WorkflowCard` / `WorkflowChunk` | 工作流卡片与分片；设备档可保留 schema 但不含执行 API |
 | common（共享底座） | `StatusCode` | 状态码枚举 |
 
-### 3.1 语音会话
+### 3.1 本地输入
 
-注册智能体后调用 `DuplexVoiceRuntime.attach` 并设置监听器，再启动会话。`pushAudio` 默认接收 16 kHz 单声道 PCM16。`onAsrFinal` 提交一段语音，`reject` 只丢弃本次录音。不要复用处理中的语音段标识。`mergeWindowMs` 控制后继轮等待工具结果的时长（默认 4000 毫秒），`mergeExtendMs` 为兼容保留字段。两段语音重叠时，模型拒识会保留上一轮回答。接受新指令后，工具只在正式会话提交计划后执行。`stop` 取消在途轮次并清空缓冲。`close` 注销监听器并释放句柄。参见 [语音配置和调用示例](<../../OpenJiuwen Rust API (JNI) 文档.md#34-duplexvoiceruntime>)。
+`agent.bind` 为每次输入绑定观察者。文本和语音直接调用 `session.submit`。`AsyncReactLoop` 在正式用户轮中并发调度音频 FC 与 `bind` 末参数可选的 `SessionApi.Matcher`。拒识只提交用户输入和 `<silent/>`，不执行落败的工具计划。连续录音、打断判定后的接管、补播、TTS 和 DVM 由 Android 应用管理。设备包不再包含旧的文本和语音运行时。详见[本地输入配置与事件](../duplexagent/session_engine.md#本地文本和语音接入)。
+
+仅在时限内返回的无工具静默命中可以拒识。传 `null` 或使用不带 Matcher 的重载即可沿用模型。拒识时关闭本次输入绑定，保留原会话和旧任务。
 
 ## 4. 相关链接
 

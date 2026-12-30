@@ -8,14 +8,17 @@ import com.google.gson.stream.JsonWriter;
 import com.openjiuwen.core.duplexagent.api.session.SessionApi.*;
 
 import java.io.IOException;
+// ANDROID_PROFILE_BEGIN:session
 import java.lang.ref.Cleaner;
 import java.lang.ref.Reference;
+// ANDROID_PROFILE_END
 import java.lang.reflect.ParameterizedType;
 import java.time.Duration;
 import java.util.Map;
 import java.util.Optional;
 import java.util.concurrent.*;
 import java.util.function.Consumer;
+import java.util.function.Function;
 
 /** 会话和协议共用的内部 JNI 边界。句柄是有类型检查的编号，不是 native 地址。 */
 public final class JniSession {
@@ -30,6 +33,7 @@ public final class JniSession {
             .registerTypeAdapterFactory(new OptionalFactory())
             .registerTypeAdapter(Duration.class, new DurationAdapter()).create();
 
+    // ANDROID_PROFILE_BEGIN:session
     /** 只在关联对象不再使用时回收。Agent.stop 和 Session.release 仍负责业务收尾。 */
     public abstract static class Resource {
         private static final Cleaner CLEANER = Cleaner.create();
@@ -66,6 +70,7 @@ public final class JniSession {
         }
     }
 
+    // ANDROID_PROFILE_END
     /** 由持有 SDK 绑定的 Java 对象实现。同步调用必须返回已完成的阶段。 */
     @FunctionalInterface
     public interface Port {
@@ -118,6 +123,7 @@ public final class JniSession {
         return JSON.fromJson(data.get(key), type);
     }
 
+    // ANDROID_PROFILE_BEGIN:session
     public static long create(String kind, Port callback, Object params) {
         return allocate(kind, callback, encode(params));
     }
@@ -131,6 +137,7 @@ public final class JniSession {
         }
     }
 
+    // ANDROID_PROFILE_END
     /** 同步入口只用于状态查询、事件投递和无阻塞的编解码。 */
     public static <T> T sync(long id, String operation, Object params, Class<T> type) {
         return decode(invoke(id, operation, encode(params)), type);
@@ -146,6 +153,38 @@ public final class JniSession {
         return result.thenApply(body -> decode(body, type));
     }
 
+    /** 在指定会话代上绑定本次输入。原始 PCM 和选项只提供给本地模型端口。 */
+    public static Input bind(long session, String turn, String message, byte[] pcm, String config,
+                             Function<String,String> observer) {
+        return bind(session, turn, message, pcm, config, observer, null);
+    }
+
+    /** 拒识器只参与绑定语音的正式轮。JNI 入参不携带模型结果，仲裁完全由会话引擎负责。 */
+    public static Input bind(long session, String turn, String message, byte[] pcm, String config,
+                             Function<String,String> observer, Matcher rejector) {
+        Port port = pcm != null && rejector != null ? matcherPort(rejector) : null;
+        return decode(bindNative(session, turn, message, pcm, config, observer, port), Input.class);
+    }
+
+    /** 只读判定只收最终帧。取消返回的 future 时一并撤回原生模型任务。 */
+    public static CompletableFuture<Answer> evaluate(long session, Input input) {
+        var result = new CompletableFuture<String>();
+        long ticket = evaluateNative(session, encode(input), result);
+        var answer = result.thenApply(body -> decode(body, Answer.class));
+        answer.whenComplete((value, error) -> {
+            if (answer.isCancelled()) discard(ticket);
+        });
+        return answer;
+    }
+
+    private static Port matcherPort(Matcher matcher) {
+        return (ticket, operation, data) -> {
+            var task = matcher.match(read(data, "round", RoundInput.class)).toCompletableFuture();
+            onCancel(ticket, reason -> task.cancel(false));
+            return task;
+        };
+    }
+
     public static RequestReceipt submit(long session, Input input, long ingress, String link, Consumer<Reply> receiver) {
         var admitted = new CompletableFuture<String>();
         var completed = new CompletableFuture<String>();
@@ -156,11 +195,13 @@ public final class JniSession {
                 completed.thenApply(body -> decode(body, Receipt.class)));
     }
 
+    // ANDROID_PROFILE_BEGIN:session
     /** 在 Java 侧拿到物理任务后才安装取消回调，Rust 会补发提前到达的取消。 */
     public static CompletionStage<Receipt> track(long ticket, Handle handle) {
         onCancel(ticket, handle::cancel);
         return handle.stopped();
     }
+    // ANDROID_PROFILE_END
 
     private static String failure(Throwable error) {
         while ((error instanceof CompletionException || error instanceof ExecutionException) && error.getCause() != null)
@@ -191,6 +232,7 @@ public final class JniSession {
         }
     }
 
+    // ANDROID_PROFILE_BEGIN:session
     private static String dispatchNow(Port port, String operation, String body) {
         try {
             var stage = port.call(0, operation, JsonParser.parseString(body).getAsJsonObject()).toCompletableFuture();
@@ -201,13 +243,19 @@ public final class JniSession {
         }
     }
 
+    // ANDROID_PROFILE_END
     private static void finish(CompletableFuture<String> result, boolean success, String value) {
         if (success) result.complete(value);
         else result.completeExceptionally(new IllegalStateException(value));
     }
 
+    // ANDROID_PROFILE_BEGIN:session
     private static native long allocate(String kind, Port port, String data);
+    // ANDROID_PROFILE_END
     public static void discard(long id) { dispose(id); }
+    private static native String bindNative(long session, String turn, String message, byte[] pcm,
+                                            String config, Function<String,String> observer, Port matcher);
+    private static native long evaluateNative(long session, String input, CompletableFuture<String> result);
     private static native void dispose(long id);
     private static native String invoke(long id, String operation, String data);
     private static native void run(long id, String operation, String data, Port port, CompletableFuture<String> result);
@@ -215,6 +263,9 @@ public final class JniSession {
                                            Consumer<String> receiver, CompletableFuture<String> admitted,
                                            CompletableFuture<String> completed);
     private static native void respond(long ticket, boolean success, String body);
+    // ANDROID_PROFILE_BEGIN:session
     public static native boolean live(long ticket);
+    // ANDROID_PROFILE_END
     public static native void onCancel(long ticket, Consumer<String> action);
+
 }

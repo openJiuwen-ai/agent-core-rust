@@ -200,10 +200,39 @@ impl AsyncReactLoop {
                 );
             }
             Release(reason) => self.close(&reason),
-            Evaluate(reply) => {
-                // 只读同一份已提交快照。判定占用模型额度，不创建新的业务轮或历史记录。
+            Evaluate(input, deadline, reply) => {
+                if reply.is_closed() {
+                    return;
+                }
+                // 只读判定使用独立的轮次标识，不占用业务轮序号，也不抢占 active。
+                let state = &self.state;
+                let view = View {
+                    scope: state.identity.scope.clone(),
+                    generation: state.identity.generation,
+                    epoch: self.seq.wrapping_neg(),
+                    revision: state.snapshot.revision,
+                    definition_version: state.config.version,
+                    catalog_revision: state.catalog.revision,
+                    source: "U".into(),
+                    origin_id: input.input_id.clone(),
+                    output_target: state.identity.scope.session_id.clone(),
+                    segment_seq: 0,
+                    history: state.snapshot.history.clone(),
+                    environment: Attributes::from([("inputId".into(), input.input_id.clone())]),
+                };
+                let frozen = Frozen {
+                    view,
+                    items: vec![Message::user(input.input_id, input.text)],
+                    cut_seq: self.seq,
+                    deadline,
+                };
                 let permit = self.state.reserve(Resource::Model);
-                let _ = reply.send((self.state.snapshot.history.clone(), permit));
+                self.effects
+                    .push(Effect::Evaluate(Arc::new(frozen), permit, reply));
+            }
+            #[cfg(test)]
+            History(reply) => {
+                let _ = reply.send(self.state.snapshot.history.clone());
             }
             Input(input) => self.arrival(input),
             Cancel(req, target, reason) => {

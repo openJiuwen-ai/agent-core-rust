@@ -91,11 +91,11 @@ com/openjiuwen/core/controller/schema/TaskFailedEvent.java
 com/openjiuwen/core/controller/schema/TaskInteractionEvent.java
 com/openjiuwen/core/controller/schema/TaskStatus.java
 com/openjiuwen/core/duplexagent/DuplexAbilityManager.java
-com/openjiuwen/core/duplexagent/DuplexAgentTurnRuntime.java
 com/openjiuwen/core/duplexagent/DuplexReActAgent.java
-com/openjiuwen/core/duplexagent/DuplexVoiceRuntime.java
+com/openjiuwen/core/duplexagent/api/session/SessionApi.java
 com/openjiuwen/core/duplexagent/base/DuplexControllerConfig.java
 com/openjiuwen/core/duplexagent/react/ReactRuntimeConfig.java
+com/openjiuwen/core/duplexagent/sessionloop/SessionEngine.java
 com/openjiuwen/core/foundation/llm/Model.java
 com/openjiuwen/core/foundation/llm/ModelCallIdContext.java
 com/openjiuwen/core/foundation/llm/model_clients/BaseModelClient.java
@@ -256,8 +256,6 @@ com/openjiuwen/jni/JniCheckpointer.java
 com/openjiuwen/jni/JniChunkMerge.java
 com/openjiuwen/jni/JniContextEngine.java
 com/openjiuwen/jni/JniDuplexReActAgent.java
-com/openjiuwen/jni/JniDuplexTurnListener.java
-com/openjiuwen/jni/JniDuplexTurnRuntime.java
 com/openjiuwen/jni/JniEventQueue.java
 com/openjiuwen/jni/JniInMemoryCheckpointer.java
 com/openjiuwen/jni/JniLongTermMemory.java
@@ -269,13 +267,13 @@ com/openjiuwen/jni/JniReActAgent.java
 com/openjiuwen/jni/JniReActAgentMemoryRail.java
 com/openjiuwen/jni/JniRedisStore.java
 com/openjiuwen/jni/JniRunner.java
+com/openjiuwen/jni/JniSession.java
 com/openjiuwen/jni/JniStreamCallback.java
 com/openjiuwen/jni/JniSysOperation.java
 com/openjiuwen/jni/JniTaskManager.java
 com/openjiuwen/jni/JniTaskScheduler.java
 com/openjiuwen/jni/JniTokenCounter.java
 com/openjiuwen/jni/JniToolCallback.java
-com/openjiuwen/jni/JniVoiceRuntime.java
 com/openjiuwen/jni/ModelCallInputsHydrator.java
 com/openjiuwen/jni/NativeLibLoader.java
 com/openjiuwen/jni/ToolCallInputsNormalizer.java

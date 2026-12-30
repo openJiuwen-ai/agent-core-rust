@@ -11,7 +11,7 @@
 | Tasks, events, and scheduling | [controller](core/controller.README.md) |
 | Tools and MCP | [tools](core/tools.README.md) |
 | Lifecycle callbacks and memory rails | [rail](core/agents/rail.README.md) |
-| Duplex Agents and remote access | [duplexagent](core/duplexagent.README.md) · [SessionEngine / VoiceTurnRuntime / RPC](core/duplexagent/duplexagent.md), [remote_agent_access](core/remote_agent_access.README.md), [a2a](core/a2a.README.md) |
+| Duplex Agents and remote access | [duplexagent](core/duplexagent.README.md) · [SessionEngine / VoiceAgentTurnExecutor / RPC](core/duplexagent/duplexagent.md), [remote_agent_access](core/remote_agent_access.README.md), [a2a](core/a2a.README.md) |
 | Memory and storage | [memory](core/memory.README.md), [store](core/store.README.md), [LongTermMemory](core/memory/long_term_memory.md) |
 | Multi-Agent, Workflow, and other modules | [Full module navigation](core.README.md#module-index) |
 

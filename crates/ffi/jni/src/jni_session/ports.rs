@@ -121,15 +121,41 @@ impl Context for Storage {
 
     async fn close(&self) {
         self.host
-            .notify("close", json!({"generation":self.generation}))
+            .notify(
+                "contextClose",
+                "close",
+                json!({"generation":self.generation}),
+                || {
+                    format!(
+                        "agentId={} sessionId={} generation={}",
+                        self.scope.agent_id, self.scope.session_id, self.generation
+                    )
+                },
+            )
             .await;
     }
 }
 
 impl Host {
-    async fn notify(&self, op: &'static str, args: Value) {
+    // 只在通知失败时格式化定位字段，不记录请求正文、工具载荷或异常消息。
+    async fn notify(
+        &self,
+        action: &str,
+        op: &'static str,
+        args: Value,
+        context: impl FnOnce() -> String,
+    ) {
         if let Err(error) = self.call::<()>(op, args, None).await {
-            log::warn!("会话通知 {op} 失败: {error}");
+            let kind = match error {
+                PortError::Failure { .. } => "Failure",
+                PortError::RoundStop { .. } => "RoundStop",
+                PortError::ToolRejected(_) => "ToolRejected",
+            };
+            let details = context().replace(
+                |c: char| c.is_control() || matches!(c, '\u{2028}' | '\u{2029}'),
+                "_",
+            );
+            log::warn!("Observer failed action={action} {details} errorType={kind}");
         }
     }
 }
@@ -153,15 +179,32 @@ impl Hooks for Host {
     async fn after_invoke(&self, scope: &Scope, generation: u64, input: Input, receipt: Receipt) {
         self.notify(
             "afterInvoke",
+            "afterInvoke",
             json!({"scope":scope,"generation":generation,"input":input,"receipt":receipt}),
+            || {
+                format!(
+                    "agentId={} sessionId={} generation={generation} inputId={}",
+                    scope.agent_id, scope.session_id, input.input_id
+                )
+            },
         )
         .await;
     }
 
     async fn on_model_exception(&self, round: RoundInput, attempt: u32, reason: String) {
         self.notify(
+            "modelFault",
             "modelException",
             json!({"round":round,"attempt":attempt,"reason":reason}),
+            || {
+                format!(
+                    "agentId={} sessionId={} generation={} epoch={} attempt={attempt}",
+                    round.view.scope.agent_id,
+                    round.view.scope.session_id,
+                    round.view.generation,
+                    round.view.epoch
+                )
+            },
         )
         .await;
     }
@@ -255,38 +298,10 @@ struct Named {
     name: String,
 }
 
-#[derive(Deserialize)]
-#[serde(tag = "outcome", rename_all = "SCREAMING_SNAKE_CASE")]
-enum Matched {
-    Hit {
-        answer: Answer,
-        #[serde(rename = "coveredIds")]
-        covered_ids: std::collections::HashSet<String>,
-    },
-    Miss,
-    Deny {
-        answer: Option<Answer>,
-    },
-}
-
 #[async_trait]
 impl Matcher for Named {
     async fn match_input(&self, round: RoundInput) -> PortResult<Match> {
-        let value = self
-            .host
-            .call("match", json!({"name":self.name,"round":round}), None)
-            .await?;
-        Ok(match value {
-            Matched::Hit {
-                answer,
-                covered_ids,
-            } => Match::Hit {
-                answer,
-                covered_ids,
-            },
-            Matched::Miss => Match::Miss,
-            Matched::Deny { answer } => Match::Deny(answer),
-        })
+        self.host.match_round(Some(&self.name), round).await
     }
 }
 
@@ -345,8 +360,24 @@ impl Tools for Named {
     async fn on_tool_exception(&self, execution: &Execution, evidence: SendEvidence, reason: &str) {
         self.host
             .notify(
+                if reason == "TRANSPORT" {
+                    "toolTransport"
+                } else {
+                    "toolFault"
+                },
                 "toolException",
                 json!({"name":self.name,"execution":execution,"evidence":evidence,"reason":reason}),
+                || {
+                    format!(
+                        "agentId={} sessionId={} generation={} groupId={} callId={} attempt={}",
+                        execution.scope.agent_id,
+                        execution.scope.session_id,
+                        execution.generation,
+                        execution.group_id,
+                        execution.call.call_id,
+                        execution.attempt
+                    )
+                },
             )
             .await;
     }
@@ -390,7 +421,8 @@ impl Tools for Named {
     }
 
     async fn accepted(&self, group: &str, call: &str, attempt: u32, version: i64) {
-        self.host.notify("accepted", json!({"name":self.name,"group":group,"call":call,"attempt":attempt,"version":version})).await;
+        self.host.notify("toolCompletion","accepted", json!({"name":self.name,"group":group,"call":call,"attempt":attempt,"version":version}),
+            || format!("executor={} groupId={group} callId={call} attempt={attempt} version={version}",self.name)).await;
     }
 }
 

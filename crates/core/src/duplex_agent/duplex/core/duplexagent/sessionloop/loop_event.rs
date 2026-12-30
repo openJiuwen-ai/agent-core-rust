@@ -33,7 +33,13 @@ pub(super) enum LoopEvent {
         status: String,
         ticket: u32,
     },
-    Evaluate(tokio::sync::oneshot::Sender<(Arc<[Message]>, Permit)>),
+    Evaluate(
+        Input,
+        Time,
+        tokio::sync::oneshot::Sender<PortResult<Answer>>,
+    ),
+    #[cfg(test)]
+    History(tokio::sync::oneshot::Sender<Arc<[Message]>>),
     Input(Input),
     Cancel(Option<u64>, Target, String),
     Refreshed(Arc<Catalog>),

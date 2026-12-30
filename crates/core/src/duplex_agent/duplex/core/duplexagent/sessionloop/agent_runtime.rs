@@ -839,26 +839,53 @@ impl Session {
         result
     }
 
-    /// 只读判定与业务轮共享会话快照和容量池。取消会同时撤回排队或执行中的任务。
-    pub(crate) async fn evaluate<T, F>(
-        &self,
-        work: impl FnOnce(Arc<[Message]>) -> F,
-    ) -> PortResult<T>
-    where
-        F: std::future::Future<Output = PortResult<T>>,
-    {
-        self.ready().await?;
-        let (tx, rx) = oneshot::channel();
-        self.slot.mailbox.post(LoopEvent::Evaluate(tx));
+    /// 只读判定使用与业务轮相同的模型端口和上下文窗口。排队与生成共享输入预算。
+    /// 丢弃 future 会撤销本次判定，不影响当前正在执行的业务轮。
+    ///
+    /// # Errors
+    /// DA 会话、非法输入、会话关闭、预算耗尽或模型执行失败时返回端口错误。
+    pub async fn evaluate(&self, input: Input) -> PortResult<Answer> {
+        if self.slot.config.da
+            || input.reply_to.is_some()
+            || input.input_id.trim().is_empty()
+            || input.remaining.is_zero()
+        {
+            return Err(PortError::invalid(
+                "expected SA input with remaining budget",
+            ));
+        }
+        let clock = self._owner.0.clock;
+        let deadline = clock
+            .now()
+            .saturating_add(input.remaining.as_nanos().min(u64::MAX as u128) as u64);
+        let evaluation = async {
+            self.ready().await?;
+            let (tx, rx) = oneshot::channel();
+            self.slot
+                .mailbox
+                .post(LoopEvent::Evaluate(input, deadline, tx));
+            rx.await
+                .map_err(|_| PortError::invalid("evaluation closed"))?
+        };
         tokio::select! {
             biased;
             _ = self.slot.closing.cancelled() => Err(PortError::invalid("session closed")),
-            answer = async {
-                let (history, permit) = rx.await.map_err(|_| PortError::invalid("session closed"))?;
-                let _reservation = self._owner.0.models.reserve_model(permit).await;
-                work(history).await
-            } => answer,
+            _ = clock.until(Some(deadline)) => Err(PortError::invalid("evaluation timeout")),
+            answer = evaluation => answer,
         }
+    }
+
+    pub(crate) fn belongs_to(&self, agent: &Agent, scope: &Scope) -> bool {
+        Arc::ptr_eq(&self._owner.0, &agent.0)
+            && self.slot.identity.scope == *scope
+            && !self.slot.closing.is_cancelled()
+    }
+
+    #[cfg(test)]
+    pub(crate) async fn history(&self) -> Arc<[Message]> {
+        let (tx, rx) = oneshot::channel();
+        self.slot.mailbox.post(LoopEvent::History(tx));
+        rx.await.unwrap()
     }
 
     // Drop 无法 await。直接投递相同的取消事件，不分配等待取消确认的任务。

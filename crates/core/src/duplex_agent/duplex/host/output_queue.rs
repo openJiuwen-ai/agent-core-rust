@@ -1,29 +1,33 @@
-//! 每个会话各自持有一个输出队列。宿主负责判断何时放行，队列只接收已封口的正文。
-use serde_json::Value;
+//! 宿主可按会话暂存已封口的输出，放行时机由调用方决定。
 use std::collections::VecDeque;
-use tokio::task::Id;
 
-#[derive(Default)]
-pub(super) struct OutputQueue {
-    held: VecDeque<(Id, Value)>,
+/// 每个宿主会话一个队列。用输入实例标识撤销自己的输出，保持其他输出的顺序。
+#[derive(Debug)]
+pub struct OutputQueue<K, T> {
+    held: VecDeque<(K, T)>,
 }
 
-impl OutputQueue {
-    #[cfg(test)]
-    pub(super) fn len(&self) -> usize {
-        self.held.len()
+impl<K, T> Default for OutputQueue<K, T> {
+    fn default() -> Self {
+        Self {
+            held: VecDeque::new(),
+        }
     }
+}
 
-    pub(super) fn enqueue(&mut self, owner: Id, event: Value) {
+impl<K: PartialEq, T> OutputQueue<K, T> {
+    /// 暂存已经完成的输出，同一输入可提交多段。
+    pub fn enqueue(&mut self, owner: K, event: T) {
         self.held.push_back((owner, event));
     }
 
-    // 业务 ID 可以复用。撤销时只匹配当前任务的对象身份。
-    pub(super) fn discard(&mut self, owner: Id) {
-        self.held.retain(|(task, _)| *task != owner);
+    /// 只移除指定输入尚未放行的输出。
+    pub fn discard(&mut self, owner: &K) {
+        self.held.retain(|(task, _)| task != owner);
     }
 
-    pub(super) fn release(&mut self, ready: &mut VecDeque<Value>) {
-        ready.extend(self.held.drain(..).map(|(_, event)| event));
+    /// 按入队顺序取走全部暂存输出。
+    pub fn release(&mut self) -> impl Iterator<Item = T> + '_ {
+        self.held.drain(..).map(|(_, event)| event)
     }
 }

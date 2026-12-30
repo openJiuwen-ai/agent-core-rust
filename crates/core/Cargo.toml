@@ -277,7 +277,7 @@ workflow = ["react_agent", "dep:pest", "dep:pest_derive", "dep:regex", "net-http
 # 独立 ReAct 只带入执行和资源管理基础能力；Controller 适配器需另开 controller。
 react_agent = ["operator", "global_resource_registry"]
 controller_agent = ["controller"]
-# 端侧会话、模型、前台轮次与语音运行时。JNI 设备档使用此组合，不引入 MCP 与远程 A2A。
+# 本地双工会话、模型与单次文本和音频输入执行。JNI 设备档使用此组合，不引入 MCP 与远程 A2A。
 duplex_core = ["react_agent", "controller", "dep:regex"]
 # 本地核心与 MCP 会话协议适配。
 duplex_local = ["duplex_core", "tools-mcp"]

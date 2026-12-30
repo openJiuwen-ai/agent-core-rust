@@ -353,9 +353,16 @@ class JavaApiProfiles {
         probe(probes, jar, "Duplex", "Object x = com.openjiuwen.core.duplexagent.DuplexReActAgent.class;", deviceOrL2);
         probe(probes, jar, "MultiAgent", "Object x = com.openjiuwen.jni.JniMultiAgent.class;", deviceOrL2);
         probe(probes, jar, "AgentTeam", "Object x = com.openjiuwen.jni.JniAgentTeamRuntime.class;", deviceOrL2);
-        probe(probes, jar, "DuplexTurns", "Object x = com.openjiuwen.jni.JniDuplexTurnRuntime.class;", deviceOrL2);
-        probe(probes, jar, "DuplexVoice", "Object x = com.openjiuwen.core.duplexagent.DuplexVoiceRuntime.class;", deviceOrL2);
-        probe(probes, jar, "DuplexSession", "Object x = com.openjiuwen.jni.JniSession.class;", l2);
+        probe(probes, jar, "RetiredLocalInput", "Object x = com.openjiuwen.jni.JniLocalInput.class;", false);
+        probe(probes, jar, "DuplexTurns", "Object x = com.openjiuwen.core.duplexagent.DuplexAgentTurnRuntime.class;", false);
+        probe(probes, jar, "DuplexVoice", "Object x = com.openjiuwen.core.duplexagent.DuplexVoiceRuntime.class;", false);
+        probe(probes, jar, "DuplexSession", "Object x = com.openjiuwen.jni.JniSession.class;", deviceOrL2);
+        probe(probes, jar, "LocalSession", "com.openjiuwen.core.duplexagent.DuplexReActAgent a = null;"
+                + " a.forSessions(0, 0).openSession(a.scope(\"s\"), java.util.Map.of());", deviceOrL2);
+        probe(probes, jar, "VoiceEvaluation", "com.openjiuwen.core.duplexagent.api.session.SessionApi.ObservedSession s = null;"
+                + " s.evaluate(null); s.submit(null);", deviceOrL2);
+        probe(probes, jar, "VoiceRace", "com.openjiuwen.core.duplexagent.DuplexReActAgent a = null;"
+                + " a.bind(null, \"u\", java.util.Map.of(), new byte[2], \"{}\", event -> null, round -> null);", deviceOrL2);
         probe(probes, jar, "RetiredDuplexTask", "Object x = com.openjiuwen.jni.JniDuplexTaskExecutor.class;", false);
         probe(probes, jar, "WorkflowSession", "new com.openjiuwen.core.session.AgentSessionApi().createWorkflowSession();", l2);
         probe(probes, jar, "WorkflowBridge", "com.openjiuwen.jni.JniRunner.nativeGenerateWorkflowKey(\"a\", \"b\");", l2);
