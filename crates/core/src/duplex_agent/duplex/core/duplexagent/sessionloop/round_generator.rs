@@ -17,7 +17,31 @@ use std::{
         Arc, Mutex,
     },
 };
-use tokio::sync::OnceCell;
+use tokio::sync::{mpsc, OnceCell};
+
+// 同一模型管线使用两个出口。判定的中间帧不交付，不向业务轮投递失败或完成事件。
+#[derive(Clone)]
+enum Destination {
+    Round(SessionMailbox),
+    Evaluation(mpsc::Sender<PortResult<Answer>>),
+}
+
+impl Destination {
+    fn post(&self, event: LoopEvent) -> bool {
+        let reply = match self {
+            Self::Round(mailbox) => return mailbox.post(event),
+            Self::Evaluation(reply) => reply,
+        };
+        match event {
+            LoopEvent::Frame(_, frame) => match frame.final_answer {
+                Some(answer) => reply.try_send(Ok(answer)).is_ok(),
+                None => !reply.is_closed(),
+            },
+            LoopEvent::Failed(_, _, error) => reply.try_send(Err(error)).is_ok(),
+            _ => false,
+        }
+    }
+}
 
 type MatcherWindow = Arc<OnceCell<PortResult<RoundInput>>>;
 pub(super) struct RoundGenerator {
@@ -124,6 +148,34 @@ impl RoundGenerator {
         permit: Permit,
         authority: Arc<Authority>,
     ) {
+        self.launch(
+            frozen,
+            permit,
+            authority,
+            Destination::Round(self.mailbox.clone()),
+        )
+        .await;
+    }
+
+    pub(super) async fn evaluate(&self, frozen: Arc<Frozen>, permit: Permit) -> PortResult<Answer> {
+        self.models.fence(permit, frozen.deadline);
+        let authority = Authority::new(frozen.deadline);
+        let _revoke = authority.revoked.clone().drop_guard();
+        let (tx, mut rx) = mpsc::channel(1);
+        self.launch(frozen, permit, authority, Destination::Evaluation(tx))
+            .await;
+        rx.recv()
+            .await
+            .ok_or_else(|| PortError::invalid("evaluation ended without an answer"))?
+    }
+
+    async fn launch(
+        &self,
+        frozen: Arc<Frozen>,
+        permit: Permit,
+        authority: Arc<Authority>,
+        destination: Destination,
+    ) {
         if !self.models.valid(permit, self.clock.now()) {
             return;
         }
@@ -136,8 +188,7 @@ impl RoundGenerator {
             Ok(input) => input,
             Err(error) => {
                 self.models.stopped(permit);
-                self.mailbox
-                    .post(LoopEvent::Failed(epoch, Stage::Model, error));
+                destination.post(LoopEvent::Failed(epoch, Stage::Model, error));
                 return;
             }
         };
@@ -145,13 +196,13 @@ impl RoundGenerator {
             return;
         }
         authority.started.store(true, Ordering::Release);
-        let sink = self.sink(actual.clone(), permit, authority);
+        let sink = self.sink(actual.clone(), permit, authority, destination.clone());
         match std::panic::catch_unwind(AssertUnwindSafe(|| self.ports.model.generate(actual, sink)))
         {
             Ok(handle) => self.models.bind(permit, handle),
             Err(_) => {
                 self.models.unconfirmed(permit);
-                self.mailbox.post(LoopEvent::Failed(
+                destination.post(LoopEvent::Failed(
                     epoch,
                     Stage::Model,
                     PortError::Failure {
@@ -162,7 +213,13 @@ impl RoundGenerator {
             }
         }
     }
-    fn sink(&self, actual: RoundInput, permit: Permit, authority: Arc<Authority>) -> FrameSink {
+    fn sink(
+        &self,
+        actual: RoundInput,
+        permit: Permit,
+        authority: Arc<Authority>,
+        destination: Destination,
+    ) -> FrameSink {
         let epoch = actual.view.epoch;
         let id = actual.view.origin_id.clone();
         let clock = self.clock;
@@ -171,7 +228,7 @@ impl RoundGenerator {
         let accept = {
             let ended = ended.clone();
             let pool = pool.clone();
-            let mailbox = self.mailbox.clone();
+            let mailbox = destination.clone();
             let hooks = self.ports.hooks.clone();
             let id = id.clone();
             let runtime = tokio::runtime::Handle::current();
@@ -213,7 +270,7 @@ impl RoundGenerator {
                 ack(&id, true)
             })
         };
-        let mailbox = self.mailbox.clone();
+        let mailbox = destination;
         let fail = Arc::new(move |reason: String, retryable: bool| {
             if !pool.valid(permit, clock.now()) || ended.swap(true, Ordering::AcqRel) {
                 return ack(&id, false);

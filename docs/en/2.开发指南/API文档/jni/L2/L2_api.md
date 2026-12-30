@@ -66,9 +66,8 @@ core_profile=l2
 | react_agent | `AgentRail` | `onModelCall` / `onToolCall` | Model/tool call interception extension point |
 | controller_agent | `ControllerAgent` | `invoke` | Controller-style scheduled Agent |
 | controller_agent | `TaskExecutor` | `execute(...)` | Task executor base (extension point) |
-| duplex_agent | `DuplexReActAgent` | `configure` / `invoke` / `stream` / `releaseSession` / `close` | Local inference and session release |
-| duplex_agent | `DuplexAgentTurnRuntime` | `attach` / `setListener` / `startTurn` / `cancelTurn` / `close` | Text turns, supersession and merged results |
-| duplex_agent | `DuplexVoiceRuntime` | `attach` / `setListener` / `start` / `pushAudio` / `onAsrSpeechStarted` / `onAsrFinal` / `onVoiceState` / `state` / `stop` / `close` | Send PCM16 and ASR results. Receive tool, reply, rejection and playback events per instance. |
+| duplex_agent | `DuplexReActAgent` | `configure` / `forSessions` / `scope` / `openSession` / `bind` / `invoke` / `stream` / `releaseSession` / `close` | Local inference and session release |
+| duplex_agent | `SessionApi.ObservedSession` / `JniSession` | `evaluate` / `submit` / `cancel` / `release` | Read-only evaluation, submission, per-input cancellation and release |
 | duplex_agent | [SessionEngine](../duplexagent/session_engine.md) / `SessionApi.Agent` / `SessionApi.Session` | `start` / `context` / `openSession` / `submit` / `cancel` / `release` / `stop` | Session startup, context, receipts and release |
 | duplex_agent | `McpCallAdapter` / `McpCatalog` / `A2aCallAdapter` / `A2aIngressAdapter` / `A2aRpcHandler` / `RpcTransport` | `execute` / `probe` / `list` / `submit` / `parse` / `exchange` | MCP catalogs, delegation and transport |
 | workflow | `ExpressionEngine` | `evaluate` | Evaluate conditions against host variables |
@@ -107,18 +106,16 @@ core_profile=l2
 | controller_agent | `DataFrame` / `ControllerOutput*` | Controller streaming output structures |
 | controller_agent | `Event` / `EventType` | Controller event structures |
 | duplex_agent | `DuplexControllerConfig` / `ReactRuntimeConfig` | Read-only session atomicity and local model configuration |
-| duplex_agent | `DuplexVoiceRuntime.Config` / `DuplexVoiceRuntime.Listener` | Audio model configuration and asynchronous JSON event callback |
 | duplex_agent | `SessionApi` / `Bindings` / `RequestReceipt` / `Handle` | Session ports and immutable values |
 | duplex_agent | `McpToolDescriptor` / `McpPayload` / `McpResult` / `RpcCallbacks` / `McpHttpWire` / `A2aRpcRequest` | Remote routes, tool parameters, results and callbacks |
-| duplex_agent | `DuplexAgentTurnRuntime.TurnHandle` / `DuplexAgentTurnRuntime.Listener` | Turn ID, admission status and JSON event callback |
 | a2a_client | A2A AgentCard / Skill specs | A2A protocol card and skill specs |
 | a2a_server | `A2aTaskStore` contracts | Multi-instance A2A task store |
 | workflow | `WorkflowCard` / `WorkflowChunk` | Workflow card/chunk; device may keep schema without run APIs |
 | common (shared base) | `StatusCode` | Status code enum |
 
-### 3.1 Voice sessions
+### 3.1 Local input
 
-Register the agent, call `DuplexVoiceRuntime.attach(agent, sessionId, config)` and install a listener before `start()`. Supply a full endpoint, model and system prompt in `Config`. `pushAudio` accepts mono PCM16 at 16 kHz by default. Submit each utterance with `onAsrFinal`. Use a distinct ID for each pending utterance. The successor waits up to `mergeWindowMs` milliseconds (4000 by default) and summarizes results together. JNI retains `mergeExtendMs` for compatibility and ignores its value. An ASR `reject` discards the new recording without stopping an existing reply. `textFallbackOnAudioReject` enables a transcript retry only on audio rejection. `fcAnswerAfterTools` enables result summaries. Both options default to false. The host owns audio capture and playback. Handle `TOOL_CALL`, `TOOL_RESULT`, `REPLY`, `REJECT` and `ERROR` asynchronously. `stop()` cancels pending turns and clears audio. `close()` releases the listener and handle. See [Rust voice APIs](../../core/duplexagent/duplexagent.md).
+Use `agent.bind` to attach an observer to each input. Use `session.submit` directly for text and speech. In a formal voice round `AsyncReactLoop` runs audio FC alongside the optional `SessionApi.Matcher` passed as the last argument to `bind`. Rejection commits the transcript and `<silent/>` and discards the losing plan. The Android application owns recording, foreground selection after acceptance, deferred playback, TTS and DVM. The AAR no longer bundles the old text and voice runtimes. See [configuration and events](../duplexagent/session_engine.md).
 
 ## 4. Related links
 

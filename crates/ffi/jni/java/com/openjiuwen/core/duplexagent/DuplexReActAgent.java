@@ -7,11 +7,10 @@ import com.openjiuwen.core.common.exception.StatusCode;
 import com.openjiuwen.core.common.schema.BridgeMappers;
 import com.openjiuwen.core.controller.Controller;
 import com.openjiuwen.core.controller.ControllerAccess;
-// ANDROID_PROFILE_BEGIN:session
 import com.openjiuwen.core.duplexagent.api.session.SessionApi;
 import com.openjiuwen.core.duplexagent.sessionloop.SessionEngine;
 import java.util.concurrent.CompletionStage;
-// ANDROID_PROFILE_END
+import java.util.function.Function;
 import com.openjiuwen.core.duplexagent.base.DuplexControllerConfig;
 import com.openjiuwen.core.duplexagent.react.ReactRuntimeConfig;
 import com.openjiuwen.core.runner.Runner;
@@ -29,12 +28,18 @@ import java.util.Objects;
 
 /** 通过 Rust 会话引擎执行文本及语音轮次。先关闭绑定的运行时，再关闭智能体。 */
 public final class DuplexReActAgent extends BaseAgent implements AutoCloseable {
+    /** 正式语音轮的静默拒识候选。命中后记录用户输入和静默答复，不触发工具或播报。 */
+    public static SessionApi.Answer rejectVoice() {
+        return new SessionApi.Answer("<silent/>", List.of(), true);
+    }
+
     private static final ObjectMapper MAPPER = new ObjectMapper();
     private final Controller controller = new Controller();
     private final DuplexControllerConfig config = new DuplexControllerConfig();
     private final JniDuplexReActAgent agent;
     private final AbilityManager abilities;
     private final boolean sessionCheckpoint;
+    private final SessionEngine.Local localSessions;
     // ANDROID_PROFILE_BEGIN:session
     private final SessionApi.Agent engine;
     private final String role;
@@ -59,6 +64,7 @@ public final class DuplexReActAgent extends BaseAgent implements AutoCloseable {
                 "llm_streaming", runtime.isLlmStreaming());
         agent = new JniDuplexReActAgent(card.getId(), card.getName(),
                 Objects.requireNonNullElse(card.getDescription(), ""), encode(options));
+        localSessions = new SessionEngine.Local(agent.handle());
         abilities = new DuplexAbilityManager(agent);
         // 轮次在原生会话中执行，Java 只提供卡片、配置和能力的查询入口。
         ControllerAccess.initParallelComponents(new ControllerAccess.ParallelComponents(
@@ -81,6 +87,7 @@ public final class DuplexReActAgent extends BaseAgent implements AutoCloseable {
     private DuplexReActAgent(SessionApi.Definition definition, SessionApi.Bindings bindings) {
         super(card(definition.agentId()));
         role = definition.role();
+        localSessions = null;
         agent = null;
         sessionCheckpoint = false;
         abilities = new AbilityManager();
@@ -90,11 +97,6 @@ public final class DuplexReActAgent extends BaseAgent implements AutoCloseable {
     private SessionApi.Agent sessions() {
         if (engine == null) throw new IllegalStateException("Expected forSessions bindings");
         return engine;
-    }
-
-    /** 打开或复用本代会话。每次输入直接调用返回句柄的 submit。 */
-    public CompletionStage<SessionApi.Session> openSession(SessionApi.Scope scope, Map<String,String> context) {
-        return sessions().openSession(scope, context);
     }
 
     /** 更新下一次会话使用的定义，不能改变 SA 或 DA 身份。 */
@@ -108,6 +110,56 @@ public final class DuplexReActAgent extends BaseAgent implements AutoCloseable {
         return sessions().refreshCapabilities(tenant, source);
     }
     // ANDROID_PROFILE_END
+
+    /** 使用本地已装配的模型和工具，不重复创建 Agent 或引擎。 */
+    public DuplexReActAgent forSessions() {
+        local().handle();
+        return this;
+    }
+
+    /** 首次开会话前固定合并窗口，单位为毫秒，两个参数均须非负。 */
+    public DuplexReActAgent forSessions(long waitMs, long extendMs) {
+        configure(Map.of("mergeWaitMs", waitMs, "mergeWindowExtendMs", extendMs));
+        return this;
+    }
+
+    /** 创建本地会话的作用域。SDK 宿主使用自身的完整 Scope。 */
+    public SessionApi.Scope scope(String sessionId) {
+        local().handle();
+        return new SessionApi.Scope("local", getCard().getId(), "local", sessionId);
+    }
+
+    /** 打开或复用本代会话。本地输入先绑定端点，再通过 Session.submit 进入正式轮。 */
+    public CompletionStage<SessionApi.Session> openSession(SessionApi.Scope scope, Map<String,String> context) {
+        // ANDROID_PROFILE_BEGIN:session
+        if (engine != null) return sessions().openSession(scope, context);
+        // ANDROID_PROFILE_END
+        if (!scope.equals(scope(scope.sessionId()))) throw new IllegalArgumentException("Unexpected local scope");
+        return localSessions.openSession(scope, context);
+    }
+
+    /**
+     * 在本地会话绑定本次输入。文本传非空 query，语音另传 PCM16 和音频模型选项。
+     * 观察者在原生工作线程接收 calls、result、seal 和 batch，不能等待同一会话。
+     * batch 返回当前工具批次的模板答复，返回 null 沿用已配置的模型策略。
+     * 调用方在提交完成或放弃输入时须关闭返回的端点。
+     */
+    public SessionEngine.Invocation bind(SessionApi.Session session, String turnId, Map<String,Object> message,
+                                         byte[] pcm, String config, Function<String,String> observer) {
+        return bind(session, turnId, message, pcm, config, observer, null);
+    }
+
+    /**
+     * 绑定输入和可选语音拒识器。只有提交语音后才会在正式用户轮中与音频模型并发调用。
+     * 拒识器应异步返回静默且无工具的 HIT，其余结果沿用模型。普通文本不使用该回调。
+     * 观察者的事件与生命周期同不带拒识器的重载，seal 的 matcher 指明获胜的匹配器。
+     */
+    public SessionEngine.Invocation bind(SessionApi.Session session, String turnId, Map<String,Object> message,
+                                         byte[] pcm, String config, Function<String,String> observer,
+                                         SessionApi.Matcher rejector) {
+        local().handle();
+        return localSessions.bind(session, turnId, encode(message), pcm, config, observer, rejector);
+    }
 
     private JniDuplexReActAgent local() {
         if (agent == null) throw new IllegalStateException("Use openSession with the full Scope");
@@ -139,6 +191,11 @@ public final class DuplexReActAgent extends BaseAgent implements AutoCloseable {
         return abilities;
     }
 
+    /**
+     * 首次打开本地会话前可设置 mergeWaitMs 与 mergeWindowExtendMs（非负毫秒），
+     * 及可选布尔值 timeoutSettleEnabled（默认 true）。已打开的会话保留原有配置。
+     * @throws IllegalArgumentException 设置无效或窗口为负数
+     */
     @Override
     public BaseAgent configure(Object value) {
         if (value instanceof DuplexControllerConfig) {
@@ -148,12 +205,21 @@ public final class DuplexReActAgent extends BaseAgent implements AutoCloseable {
                 && Boolean.TRUE.equals(options.get("enableSessionUaAtomicity"))) {
             return this;
         }
-        if (value instanceof Map<?, ?> window && window.size() == 2
-                && window.containsKey("mergeWaitMs") && window.containsKey("mergeWindowExtendMs")) {
-            local().configureWindow(millis(window.get("mergeWaitMs")), millis(window.get("mergeWindowExtendMs")));
+        if (value instanceof Map<?, ?> window && isWindow(window)) {
+            boolean progress = !Boolean.FALSE.equals(window.get("timeoutSettleEnabled"));
+            local().configureWindow(millis(window.get("mergeWaitMs")),
+                    millis(window.get("mergeWindowExtendMs")), progress);
             return this;
         }
-        throw new IllegalArgumentException("Duplex sessions require enableSessionUaAtomicity=true");
+        throw new IllegalArgumentException("Invalid duplex session settings");
+    }
+
+    private static boolean isWindow(Map<?, ?> settings) {
+        if (!settings.containsKey("mergeWaitMs") || !settings.containsKey("mergeWindowExtendMs")) {
+            return false;
+        }
+        return settings.size() == 2
+                || settings.size() == 3 && settings.get("timeoutSettleEnabled") instanceof Boolean;
     }
 
     private static long millis(Object value) {

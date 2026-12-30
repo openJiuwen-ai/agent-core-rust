@@ -24,8 +24,8 @@ use std::{collections::HashMap, pin::Pin, sync::Arc};
 fn duplex_session_and_voice_are_available_through_the_public_facade() {
     use openjiuwen_core::duplexagent::{
         session::{Agent, ReceiptBoundary, Session, SessionEngine},
-        turns::DuplexTurnStartRequest,
-        voice::{AudioFrame, VoiceTurnRuntime},
+        turns::{DuplexTurnContext, DuplexTurnStartRequest, InputObserver, OutputQueue},
+        voice::{AudioFrame, VoiceAgentTurnExecutor},
         DuplexReActAgent, Endpoint, SessionOutput,
     };
     fn send_sync<T: Send + Sync>() {}
@@ -36,7 +36,16 @@ fn duplex_session_and_voice_are_available_through_the_public_facade() {
     send_sync::<Agent>();
     send_sync::<Session>();
     send_sync::<SessionEngine>();
-    send_sync::<VoiceTurnRuntime>();
+    send_sync::<VoiceAgentTurnExecutor>();
+    send_sync::<DuplexTurnContext>();
+    send_sync::<Arc<dyn InputObserver>>();
+    let mut queue = OutputQueue::default();
+    queue.enqueue(1, "one");
+    queue.enqueue(2, "cancelled");
+    queue.enqueue(1, "two");
+    queue.discard(&2);
+    assert_eq!(queue.release().collect::<Vec<_>>(), ["one", "two"]);
+    assert_eq!(queue.release().count(), 0);
     #[cfg(feature = "a2a_remote")]
     {
         use openjiuwen_core::duplexagent::protocol::{

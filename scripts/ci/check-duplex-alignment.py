@@ -56,8 +56,7 @@ AUXILIARY = {
     "duplex/agent/checkpoint.rs",
     "duplex/agent/checkpoint/codec.rs",
     "duplex/core/duplexagent/sessionloop/mod.rs",
-    "duplex/host/android.rs",
-    "duplex/host/voice_turn_runtime.rs",
+    "duplex/agent/local_input.rs",
     "duplex/voice/mod.rs",
     "protocol/mod.rs",
     "protocol/a2a/duplexagent/sessionadapter/mod.rs",
@@ -158,7 +157,19 @@ def check_hosts(java_root, errors):
             if (target.suffix != ".rs" or target.is_absolute() or ".." in target.parts
                     or not (ROOT / target).is_file()):
                 errors.append(f"宿主映射目标无效 {java} → {target}")
-    if len(seen) != 15:
+    # 设备调度由两个 Android 应用共享，不能在 SDK 或 JNI 中另外维护一份。
+    jni = ROOT / "crates/ffi/jni"
+    for obsolete in (
+        DUPLEX_AGENT / "duplex/host/android.rs",
+        DUPLEX_AGENT / "duplex/host/voice_turn_runtime.rs",
+        jni / "src/jni_voice_runtime.rs",
+        jni / "src/jni_duplex_turns.rs",
+        jni / "java/com/openjiuwen/core/duplexagent/DuplexAgentTurnRuntime.java",
+        jni / "java/com/openjiuwen/core/duplexagent/DuplexVoiceRuntime.java",
+    ):
+        if obsolete.exists():
+            errors.append(f"设备运行时应由 Android 宿主提供 {obsolete.relative_to(ROOT)}")
+    if len(seen) != 17:
         errors.append(f"宿主文件统计偏离 {len(seen)}")
     return len(seen)
 

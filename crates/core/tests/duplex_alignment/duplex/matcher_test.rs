@@ -15,6 +15,60 @@ fn hit(s: &str) -> Match {
         covered_ids: Default::default(),
     }
 }
+
+async fn voice_race(delay_ms: u64) -> Scenario {
+    let mut d = definition(r#"{"matcherMs":200,"raceMs":30}"#);
+    d.race = vec!["rejector_llm".into()];
+    Scenario::custom(d, |_, bindings| {
+        let reject = Match::Hit {
+            answer: Answer {
+                text: "<silent/>".into(),
+                silent: true,
+                ..Default::default()
+            },
+            covered_ids: ["noise".to_owned()].into(),
+        };
+        bindings
+            .matchers
+            .insert("rejector_llm".into(), Arc::new(Fixed(reject, delay_ms)));
+    })
+    .await
+}
+
+#[tokio::test(start_paused = true)]
+async fn voice_race_releases_the_fc_answer_once_at_the_formal_deadline() {
+    let s = voice_race(100).await;
+    s.user("noise").await;
+    s.finish("FC", vec![]).await;
+    advance(29).await;
+    assert!(s.said.lock().unwrap().is_empty());
+    advance(1).await;
+    assert_eq!(s.history(), "UA");
+    assert_eq!(*s.said.lock().unwrap(), ["FC"]);
+    advance(100).await;
+    assert_eq!(s.history(), "UA");
+    assert_eq!(*s.said.lock().unwrap(), ["FC"]);
+}
+
+#[tokio::test(start_paused = true)]
+async fn silent_race_hit_commits_history_and_discards_a_buffered_plan_or_error() {
+    for failed in [true, false] {
+        let s = voice_race(20).await;
+        s.user("noise").await;
+        if failed {
+            s.sink().fail("unavailable", false);
+        } else {
+            s.finish("", vec![call("must_not_run")]).await;
+        }
+        advance(10).await;
+        assert!(s.history().is_empty());
+        advance(10).await;
+        assert_eq!(s.history(), "UA");
+        assert!(s.said.lock().unwrap().is_empty());
+        assert!(s.calls.lock().unwrap().is_empty());
+    }
+}
+
 #[tokio::test(start_paused = true)]
 async fn pre_uses_one_shared_window_and_skips_model_on_hit() {
     let mut d = definition("{}");
@@ -417,4 +471,74 @@ async fn late_model_denial_cannot_replace_a_winner_in_finalization() {
     assert_eq!(r.completed().await.status, "COMMITTED");
     assert_eq!(*s.said.lock().unwrap(), ["winner"]);
     assert_eq!(s.count(), 0);
+}
+
+#[tokio::test(start_paused = true)]
+async fn only_the_required_matchers_own_timeout_can_pass() {
+    struct Broken;
+    #[async_trait]
+    impl Matcher for Broken {
+        async fn match_input(&self, _: RoundInput) -> PortResult<Match> {
+            Err(PortError::invalid("failed"))
+        }
+    }
+    let mut d = definition(
+        r#"{"requiredMatchers":["guard"],"passOnMatcherTimeout":["guard"],"matcherMs":10}"#,
+    );
+    d.pre = vec!["guard".into()];
+    for (matcher, pass) in [
+        (
+            Arc::new(Fixed(Match::Deny(None), 20)) as Arc<dyn Matcher>,
+            true,
+        ),
+        (Arc::new(Fixed(Match::Deny(None), 0)), false),
+        (Arc::new(Broken), false),
+    ] {
+        let s = Scenario::custom(d.clone(), |_, b| {
+            b.matchers.insert("guard".into(), matcher);
+        })
+        .await;
+        let r = s.user("user").await;
+        advance(10).await;
+        if pass {
+            assert_eq!(s.count(), 1);
+            advance(10).await;
+            s.finish("ok", vec![]).await;
+            assert_eq!(r.completed().await.status, "COMMITTED");
+        } else {
+            assert_eq!(r.completed().await.status, "REJECTED");
+            assert_eq!(s.count(), 0);
+        }
+    }
+    let s = Scenario::custom(d, |_, b| {
+        b.matchers
+            .insert("guard".into(), Arc::new(Fixed(Match::Miss, 30)));
+    })
+    .await;
+    let r = s.session.submit(Input {
+        remaining: Duration::from_millis(5),
+        ..input("short")
+    });
+    pump().await;
+    advance(6).await;
+    assert_ne!(r.completed().await.status, "COMMITTED");
+    assert_eq!(s.count(), 0);
+}
+
+#[tokio::test(start_paused = true)]
+async fn timeout_pass_list_is_unique_required_and_disjoint_from_stop_on_error() {
+    let ports = Arc::new(RecordingPorts::default());
+    for config in [
+        r#"{"passOnMatcherTimeout":"guard"}"#,
+        r#"{"passOnMatcherTimeout":["guard"]}"#,
+        r#"{"requiredMatchers":["guard"],"passOnMatcherTimeout":["guard","guard"]}"#,
+        r#"{"requiredMatchers":["guard"],"passOnMatcherTimeout":["guard"],"stopOnError":["guard"]}"#,
+    ] {
+        let mut d = definition(config);
+        d.pre = vec!["guard".into()];
+        let mut b = ports.bindings();
+        b.matchers
+            .insert("guard".into(), Arc::new(Fixed(Match::Miss, 0)));
+        assert!(SessionEngine::start(d, b).is_err(), "{config}");
+    }
 }

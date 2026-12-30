@@ -2,42 +2,7 @@
 
 use super::*;
 use jni::objects::JValue;
-use std::sync::OnceLock;
 use tokio::sync::oneshot;
-
-static JAVA: OnceLock<(jni::JavaVM, GlobalRef)> = OnceLock::new();
-
-pub(super) struct JavaRef {
-    pub(super) inner: GlobalRef,
-}
-
-impl Drop for JavaRef {
-    fn drop(&mut self) {
-        // 最后一个引用可能由仅负责计时的 Tokio 线程释放。先附着该线程，
-        // 避免每销毁一个回调都由 jni 临时附着再分离。
-        if let Some((vm, _)) = JAVA.get() {
-            let _ = vm.attach_current_thread_as_daemon();
-        }
-    }
-}
-
-pub(super) fn initialize(env: &mut JNIEnv, class: &JClass) -> jni::errors::Result<()> {
-    let _ = JAVA.set((env.get_java_vm()?, env.new_global_ref(class)?));
-    Ok(())
-}
-
-fn java<T>(call: impl FnOnce(&mut JNIEnv, &JClass) -> jni::errors::Result<T>) -> BridgeResult<T> {
-    let (vm, class) = JAVA.get().ok_or("missing session JVM")?;
-    let mut env = vm
-        .attach_current_thread_as_daemon()
-        .map_err(|e| e.to_string())?;
-    let class: &JClass = class.as_obj().into();
-    env.with_local_frame(24, |env| call(env, class))
-        .map_err(|error| {
-            let _ = env.exception_clear();
-            format!("session callback: {error}")
-        })
-}
 
 pub(super) fn deliver(target: &JavaRef, value: &str) -> BridgeResult<()> {
     java(|env, _| {
@@ -58,39 +23,19 @@ fn consume(target: &JavaRef, value: &str) {
     }
 }
 
-pub(super) fn finish(out: Arc<JavaRef>, result: BridgeResult<Value>) {
-    let success = result.is_ok();
-    let text = match result {
-        Ok(value) => value.to_string(),
-        Err(reason) => reason,
-    };
-    let result = java(|env, class| {
-        let body = JObject::from(env.new_string(text)?);
-        env.call_static_method(
-            class,
-            "finish",
-            "(Ljava/util/concurrent/CompletableFuture;ZLjava/lang/String;)V",
-            &[
-                JValue::Object(out.inner.as_obj()),
-                JValue::Bool(success.into()),
-                JValue::Object(&body),
-            ],
-        )?;
-        Ok(())
-    });
-    if let Err(error) = result {
-        log::warn!("Java 异步结果交付失败: {error}");
-    }
-}
-
 #[derive(Clone)]
 pub(super) struct Host(Arc<JavaRef>);
 
 pub(super) enum Events {
     None,
+    RejectionMatcher,
+    #[cfg(any(feature = "l2", feature = "full"))]
     Model(FrameSink),
+    #[cfg(any(feature = "l2", feature = "full"))]
     Tool(BoundCall),
+    #[cfg(any(feature = "l2", feature = "full"))]
     Rpc(tokio::sync::mpsc::Sender<wire::FrameEvent>),
+    #[cfg(any(feature = "l2", feature = "full"))]
     Http(openjiuwen_core::duplexagent::protocol::RpcCallbacks),
 }
 
@@ -105,6 +50,7 @@ enum Cancellation {
 
 struct Ticket {
     result: Mutex<Option<oneshot::Sender<PortResult<Value>>>>,
+    #[cfg(any(feature = "l2", feature = "full"))]
     live: Option<Live>,
     events: Events,
     cancellation: Mutex<Cancellation>,
@@ -112,6 +58,7 @@ struct Ticket {
 
 impl Ticket {
     fn resolve(&self, value: PortResult<Value>) {
+        #[cfg(any(feature = "l2", feature = "full"))]
         if let (Events::Http(stream), Err(reason)) = (&self.events, &value) {
             stream.fail(wire::invalid(reason));
         }
@@ -153,15 +100,23 @@ pub(super) struct Pending {
 
 impl Drop for Pending {
     fn drop(&mut self) {
-        remove(self.id);
+        // 先摘除票据，释放表锁后再通知 Java，防止取消回调重入时占住全局表。
+        let entry = lock(&RESOURCES).remove(&self.id);
+        if let Ok(ticket) = typed::<Ticket>(entry) {
+            if matches!(ticket.events, Events::RejectionMatcher) && lock(&ticket.result).is_some() {
+                ticket.cancel("round ended".into());
+            }
+        }
     }
 }
 
 impl Pending {
+    #[cfg(any(feature = "l2", feature = "full"))]
     pub(super) fn active(&self) -> bool {
         get::<Ticket>(self.id).is_ok_and(|ticket| ticket.live.as_ref().is_some_and(Live::active))
     }
 
+    #[cfg(any(feature = "l2", feature = "full"))]
     pub(super) fn cancel(&self, reason: String) {
         if let Ok(ticket) = get::<Ticket>(self.id) {
             ticket.cancel(reason);
@@ -176,7 +131,54 @@ impl Pending {
     }
 }
 
+#[derive(serde::Deserialize)]
+#[serde(tag = "outcome", rename_all = "SCREAMING_SNAKE_CASE")]
+enum Matched {
+    Hit {
+        answer: Answer,
+        #[serde(rename = "coveredIds")]
+        covered_ids: std::collections::HashSet<String>,
+    },
+    Miss,
+    Deny {
+        answer: Option<Answer>,
+    },
+}
+
+#[async_trait::async_trait]
+impl Matcher for Host {
+    async fn match_input(&self, round: RoundInput) -> PortResult<Match> {
+        self.match_round(None, round).await
+    }
+}
+
 impl Host {
+    pub(super) async fn match_round(
+        &self,
+        name: Option<&str>,
+        round: RoundInput,
+    ) -> PortResult<Match> {
+        let mut args = json!({"round":round});
+        let events = if let Some(id) = name {
+            args["name"] = json!(id);
+            Events::None
+        } else {
+            Events::RejectionMatcher
+        };
+        let result = self.begin("match", args, None, events).result().await?;
+        Ok(match result {
+            Matched::Hit {
+                answer,
+                covered_ids,
+            } => Match::Hit {
+                answer,
+                covered_ids,
+            },
+            Matched::Miss => Match::Miss,
+            Matched::Deny { answer } => Match::Deny(answer),
+        })
+    }
+
     pub(super) fn optional(env: &mut JNIEnv, port: JObject) -> BridgeResult<Option<Self>> {
         if port.is_null() {
             return Ok(None);
@@ -184,6 +186,7 @@ impl Host {
         retain(env, port).map(|r| Some(Self(r)))
     }
 
+    #[cfg(any(feature = "l2", feature = "full"))]
     pub(super) fn required(port: Option<Self>) -> BridgeResult<Self> {
         port.ok_or_else(|| "missing Java port".into())
     }
@@ -207,6 +210,7 @@ impl Host {
         })
     }
 
+    #[cfg(any(feature = "l2", feature = "full"))]
     pub(super) fn now<T: DeserializeOwned>(&self, op: &str, args: Value) -> PortResult<T> {
         let response = java(|env, class| {
             let name = JObject::from(env.new_string(op)?);
@@ -225,6 +229,7 @@ impl Host {
         }
     }
 
+    #[cfg(any(feature = "l2", feature = "full"))]
     pub(super) fn rpc_trace(&self, stage: &str, event: &Value) {
         // 宿主的请求前观察器可在测试环境等待外部信号，不能长期占用异步调度线程。
         tokio::task::block_in_place(|| {
@@ -236,13 +241,14 @@ impl Host {
         &self,
         op: &'static str,
         args: Value,
-        live: Option<Live>,
+        _live: Option<Live>,
         events: Events,
     ) -> Pending {
         let (tx, rx) = oneshot::channel();
         let id = store(Ticket {
             result: Mutex::new(Some(tx)),
-            live,
+            #[cfg(any(feature = "l2", feature = "full"))]
+            live: _live,
             events,
             cancellation: Mutex::default(),
         });
@@ -257,6 +263,7 @@ impl Host {
         Pending { id, rx }
     }
 
+    #[cfg(any(feature = "l2", feature = "full"))]
     pub(super) async fn call<T: DeserializeOwned>(
         &self,
         op: &'static str,
@@ -266,6 +273,7 @@ impl Host {
         self.begin(op, args, live, Events::None).result().await
     }
 
+    #[cfg(any(feature = "l2", feature = "full"))]
     pub(super) fn task(&self, op: &'static str, args: Value, events: Events) -> Handle {
         let mut pending = self.begin(op, args, None, events);
         let id = pending.id;
@@ -336,6 +344,7 @@ pub(super) extern "system" fn respond(
     }
 }
 
+#[cfg(any(feature = "l2", feature = "full"))]
 pub(super) extern "system" fn live(_: JNIEnv, _: JClass, key: jlong) -> jboolean {
     let Ok(ticket) = get::<Ticket>(key) else {
         return 0;
@@ -360,6 +369,7 @@ pub(super) extern "system" fn on_cancel(mut env: JNIEnv, _: JClass, key: jlong, 
 
 // 物理任务结束与回执端口寿命不同。宿主保留的迟到结果仍应交给原邮箱去重，
 // 不能重路由到新代际，也不能一直持有整个任务票据及其 Java 取消句柄。
+#[cfg(any(feature = "l2", feature = "full"))]
 pub(super) fn bind_reports(ticket: i64) -> BridgeResult<i64> {
     let pending = get::<Ticket>(ticket)?;
     match &pending.events {
@@ -368,6 +378,7 @@ pub(super) fn bind_reports(ticket: i64) -> BridgeResult<i64> {
     }
 }
 
+#[cfg(any(feature = "l2", feature = "full"))]
 pub(super) fn event(key: i64, op: &str, args: Value) -> BridgeResult<Value> {
     let Ok(ticket) = get::<Ticket>(key) else {
         if op.starts_with("http") || op.starts_with("rpc") {

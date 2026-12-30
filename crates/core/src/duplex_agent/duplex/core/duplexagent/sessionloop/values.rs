@@ -103,10 +103,12 @@ pub(super) struct Generation {
     pub(super) retries: u32,
     pub(super) retry_ms: u64,
     pub(super) stop_on_error: HashSet<String>,
+    pub(super) pass_on_matcher_timeout: HashSet<String>,
 }
 #[derive(Debug)]
 pub(super) struct Lifecycle {
     pub(super) idle_ms: u64,
+    pub(super) history_load_timeout_ms: u64,
     pub(super) drain_ms: u64,
     pub(super) ack_ms: u64,
     pub(super) retries: u32,

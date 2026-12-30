@@ -21,23 +21,30 @@ impl Model for Ports {
             let mut sequence = 0;
             let work = async {
                 let response = if let Some(voice) = turn.voice.as_ref() {
-                    if input.view.source != "T" {
-                        return Err(build_error(
-                            StatusCode::Error,
-                            "missing accepted voice decision",
-                        ));
-                    }
                     let history = &input.view.history;
-                    let batch = context::voice_messages(&input.input, history);
-                    if batch.is_empty() {
-                        return Ok(Answer {
-                            silent: true,
-                            ..Default::default()
-                        });
-                    }
-                    let (prior, current) = context::voice_context(history, turn.id());
-                    voice::propose_voice_round(voice, &batch, &prior, &current, input.tools_allowed)
+                    if input.view.source == "U" && turn.accepted.get().is_none() {
+                        let prior = context::voice_messages(history, history);
+                        voice::generate_audio(voice, &prior).await?
+                    } else if input.view.source == "T" {
+                        let batch = context::voice_messages(&input.input, history);
+                        if batch.is_empty() {
+                            return Ok(Answer {
+                                silent: true,
+                                ..Default::default()
+                            });
+                        }
+                        let (prior, current) = context::voice_context(history, turn.id());
+                        voice::propose_voice_round(
+                            voice,
+                            &batch,
+                            &prior,
+                            &current,
+                            input.tools_allowed,
+                        )
                         .await?
+                    } else {
+                        return Err(controller_error("voice decision already consumed"));
+                    }
                 } else {
                     let messages = context::messages(&input, &turn.state.prompts.build());
                     let tools = if input.tools_allowed {
@@ -57,8 +64,21 @@ impl Model for Ports {
                     };
                     round.run(turn.hooks.as_deref(), messages, tools).await?
                 };
+                let text = text(&response.content);
+                if turn.voice.is_some() && text == voice::VOICE_REJECT_SENTINEL {
+                    // 正式用户轮按 SA 契约提交静默标记，内部 FC 哨兵不能出现在历史或播报中。
+                    return Ok(Answer {
+                        text: if input.view.source == "U" {
+                            context::SILENT.into()
+                        } else {
+                            String::new()
+                        },
+                        silent: true,
+                        ..Default::default()
+                    });
+                }
                 Ok::<_, BaseError>(Answer {
-                    text: text(&response.content),
+                    text,
                     calls: plan(response.tool_calls.unwrap_or_default()),
                     ..Default::default()
                 })

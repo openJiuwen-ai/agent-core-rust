@@ -99,6 +99,220 @@ class SessionEngineTest {
         }
     }
 
+    @Test void requestAttributesKeepRoutingAndInternalStateReadOnly() {
+        assertFalse(Input.editableAttribute(null));
+        for (var key : List.of("", " ", "query", "source", "remaining", "rail.internal", "sdkEndpoint",
+                "requestWire", "turnIdentity", "persist.writer", "env.state", "sdk.private", "reference.id")) {
+            assertFalse(Input.editableAttribute(key), key);
+        }
+        assertTrue(Input.editableAttribute("rail.request.name"));
+        assertTrue(Input.editableAttribute("locale"));
+    }
+
+    private static final class EditHarness extends Harness {
+        final LinkedBlockingQueue<View> prepared = new LinkedBlockingQueue<>();
+        final LinkedBlockingQueue<RoundInput> matched = new LinkedBlockingQueue<>();
+        final LinkedBlockingQueue<RoundInput> modeled = new LinkedBlockingQueue<>();
+        final LinkedBlockingQueue<Input> finished = new LinkedBlockingQueue<>();
+
+        @Override public CompletionStage<Input> beforeInvoke(Scope scope, long generation, Input input) {
+            var attributes = new HashMap<>(input.attributes());
+            attributes.put("query", "stale");
+            attributes.put("locale", "zh");
+            attributes.remove("old");
+            var id = input.inputId();
+            var budget = input.remaining();
+            var target = input.replyTo();
+            switch (id) {
+                case "identity" -> id = "forged";
+                case "route" -> attributes.put("sdkEndpoint", "forged");
+                case "budget" -> budget = budget.plusSeconds(1);
+                case "target" -> target = Optional.of("forged");
+                case "reserved" -> attributes.put("env.role", "forged");
+                case "error" -> throw new IllegalStateException("ignored");
+                default -> { }
+            }
+            return completedStage(new Input(id, "edited", target, budget, attributes));
+        }
+        @Override public CompletionStage<View> beforeRound(View view) {
+            prepared.add(view);
+            return completedStage(view);
+        }
+        @Override public CompletionStage<Void> afterInvoke(Scope scope, long generation, Input input, Receipt receipt) {
+            finished.add(input);
+            return CompletableFuture.failedStage(new IllegalStateException("observer failure"));
+        }
+    }
+
+    @Test void onlyValidEditsReachMatcherModelHistoryAndAfterInvoke() throws Exception {
+        var test = new EditHarness();
+        var base = test.bindings((round, sink) -> {
+            test.modeled.add(round);
+            sink.accept(new Frame(1, "", false, Optional.of(new Answer("done", List.of(), false))));
+            return handle(reason -> {}, completedStage(applied("stopped", 0)));
+        }, Map.of(), Optional.empty());
+        Matcher guard = round -> {
+            test.matched.add(round);
+            return completedStage(new Match("MISS", Optional.empty(), Set.of()));
+        };
+        var ports = new Bindings(test, base.contextFactory(), test, base.model(),
+                Map.of("guard", guard), Map.of(), Optional.empty(), ReceiptBoundary.AFTER_FOLLOW_UPS);
+        var def = new Definition("host", "SA", "{}", List.of("guard"), List.of());
+        try (var agent = DuplexReActAgent.forSessions(def, ports)) {
+            var session = await(agent.openSession(SCOPE, Map.of("old", "snapshot")));
+            for (var id : List.of("valid", "identity", "route", "budget", "target", "reserved", "error")) {
+                var original = new Input(id, "original", Optional.empty(), Duration.ofSeconds(5),
+                        Map.of("sdkEndpoint", "fixed", "old", "input"));
+                assertEquals("COMMITTED", await(session.submit(original).completed()).status(), id);
+                var expected = id.equals("valid") ? "edited" : "original";
+                var view = test.prepared.remove();
+                assertEquals(id, view.originId());
+                assertEquals("fixed", view.environment().get("sdkEndpoint"));
+                assertEquals(expected, view.environment().get("query"));
+                assertEquals(id.equals("valid") ? "snapshot" : "input", view.environment().get("old"));
+                assertEquals(id.equals("valid"), view.environment().containsKey("locale"));
+                assertEquals(expected, test.matched.remove().input().getLast().content());
+                assertEquals(expected, test.modeled.remove().input().getLast().content());
+                assertEquals(expected, test.writes.remove().segment().getFirst().content());
+                var observed = test.finished.poll(2, TimeUnit.SECONDS);
+                assertNotNull(observed);
+                assertEquals(expected, observed.text());
+                assertEquals(original.remaining(), observed.remaining());
+                assertEquals(original.replyTo(), observed.replyTo());
+                assertEquals(id, observed.inputId());
+            }
+        }
+    }
+
+    @Test void evaluationUsesModelHooksWithoutPublishingFramesOrWritingHistory() throws Exception {
+        var observed = new CopyOnWriteArrayList<String>();
+        var test = new Harness() {
+            @Override public CompletionStage<RoundInput> beforeModelCall(RoundInput input) {
+                observed.add("before:" + input.view().originId());
+                return completedStage(input);
+            }
+            @Override public CompletionStage<Answer> afterModelCall(RoundInput input, Answer answer) {
+                observed.add("after:" + input.view().originId());
+                return completedStage(new Answer("checked", answer.calls(), false));
+            }
+        };
+        var requests = new LinkedBlockingQueue<RoundInput>();
+        var agent = test.start((round, sink) -> {
+            requests.add(round);
+            sink.accept(new Frame(1, "preview", false, Optional.empty()));
+            var plan = new Answer("", List.of(new Call("one", "window", "{}")), false);
+            sink.accept(new Frame(2, "", false, Optional.of(plan)));
+            return handle(reason -> {}, completedStage(applied("stopped", 0)));
+        });
+        try {
+            var session = (ObservedSession) await(agent.openSession(SCOPE, Map.of()));
+            for (String id : List.of("first", "second")) {
+                var answer = await(session.evaluate(input(id)));
+                assertEquals("checked", answer.text());
+                assertEquals("window", answer.calls().get(0).name());
+                var round = requests.remove();
+                assertTrue(round.view().epoch() < 0);
+                assertEquals(id, round.view().environment().get("inputId"));
+                assertEquals(id, round.input().get(0).id());
+                assertTrue(round.view().history().isEmpty());
+                assertTrue(round.toolsAllowed());
+            }
+            assertEquals(List.of("before:first", "after:first", "before:second", "after:second"), observed);
+            assertTrue(test.sent.isEmpty());
+            assertTrue(test.answers.isEmpty());
+            assertTrue(test.writes.isEmpty());
+        } finally {
+            await(agent.stop("CANCEL"));
+        }
+    }
+
+    @Test void formalRaceUsesTheModelEpochAndCommitsOnlyTheSilentWinner() throws Exception {
+        var test = new Harness();
+        var definition = new Definition("host", "SA", "{}", List.of(), List.of("rejector_llm"));
+        var pending = new CompletableFuture<Match>();
+        var started = new CompletableFuture<RoundInput>();
+        var model = new CompletableFuture<RoundInput>();
+        var base = test.bindings((round, sink) -> {
+            model.complete(round);
+            var plan = new Answer("", List.of(new Call("window", "must_not_run", "{}")), false);
+            sink.accept(new Frame(1, "", false, Optional.of(plan)));
+            return handle(reason -> {}, completedStage(applied("stopped", 0)));
+        }, Map.of(), Optional.empty());
+        var ports = new Bindings(base.hooks(), base.contextFactory(), base.output(), base.model(),
+                Map.of("rejector_llm", round -> { started.complete(round); return pending; }),
+                base.executors(), base.replies());
+        try (var agent = DuplexReActAgent.forSessions(definition, ports)) {
+            var session = await(agent.openSession(SCOPE, Map.of()));
+            assertFalse(started.isDone());
+            assertFalse(model.isDone());
+            var submitted = session.submit(input("noise"));
+            var round = await(started);
+            assertTrue(round.view().epoch() > 0);
+            assertEquals(await(model).view().epoch(), round.view().epoch());
+            assertEquals(await(model).input(), round.input());
+            assertTrue(test.writes.isEmpty());
+            pending.complete(new Match("HIT", Optional.of(DuplexReActAgent.rejectVoice()), Set.of("noise")));
+            assertEquals("COMMITTED", await(submitted.completed()).status());
+            assertEquals("COMPLETE", await(test.outputSealed));
+            var write = test.writes.poll(2, TimeUnit.SECONDS);
+            assertNotNull(write);
+            assertEquals(List.of("问候 👋", "<silent/>"), write.segment().stream().map(Message::content).toList());
+            assertTrue(write.segment().getLast().calls().isEmpty());
+            assertTrue(test.sent.isEmpty());
+        }
+    }
+
+    @Test void cancellingEvaluationStopsOnlyItsModelAndDiscardsLateFrames() throws Exception {
+        var test = new Harness();
+        var started = new CompletableFuture<FrameSink>();
+        var stopped = new CompletableFuture<Receipt>();
+        var agent = test.start((round, sink) -> {
+            if ("pending".equals(round.view().originId())) {
+                started.complete(sink);
+                return handle(reason -> stopped.complete(applied("stopped", 1)), stopped);
+            }
+            sink.accept(new Frame(1, "", false, Optional.of(new Answer("next", List.of(), false))));
+            return handle(reason -> {}, completedStage(applied("stopped", 0)));
+        });
+        try {
+            var session = (ObservedSession) await(agent.openSession(SCOPE, Map.of()));
+            var candidate = session.evaluate(input("pending")).toCompletableFuture();
+            var sink = await(started);
+            assertTrue(candidate.cancel(false));
+            await(stopped);
+            assertEquals("CLOSED", sink.fail("late", false).status());
+            assertEquals("COMMITTED", await(session.submit(input("new")).completed()).status());
+            assertEquals("next", test.answers.remove().text());
+        } finally {
+            await(agent.stop("CANCEL"));
+        }
+    }
+
+    @Test void evaluationDeadlineRevokesOnlyTheCandidateAndLeavesTheSessionUsable() throws Exception {
+        var test = new Harness();
+        var stopped = new CompletableFuture<Receipt>();
+        var agent = test.start((round, sink) -> {
+            if ("expiring".equals(round.view().originId())) {
+                return handle(reason -> stopped.complete(applied("expired", 1)), stopped);
+            }
+            sink.accept(new Frame(1, "", false, Optional.of(new Answer("ok", List.of(), false))));
+            return handle(reason -> {}, completedStage(applied("stopped", 0)));
+        });
+        try {
+            var session = (ObservedSession) await(agent.openSession(SCOPE, Map.of()));
+            var voice = new Input("expiring", "candidate", Optional.empty(), Duration.ofSeconds(1), Map.of());
+            var error = assertThrows(ExecutionException.class, () -> await(session.evaluate(voice)));
+            assertTrue(error.getCause().getMessage().contains("timeout"));
+            await(stopped);
+            assertTrue(test.writes.isEmpty());
+            assertTrue(test.sent.isEmpty());
+            assertEquals("COMMITTED", await(session.submit(input("next")).completed()).status());
+            assertEquals("ok", test.answers.remove().text());
+        } finally {
+            await(agent.stop("CANCEL"));
+        }
+    }
+
     @Test void publicSessionFacadeKeepsOneGenerationAndSealsEachInputOnce() throws Exception {
         var test = new Harness();
         var ports = test.bindings((round, sink) -> {

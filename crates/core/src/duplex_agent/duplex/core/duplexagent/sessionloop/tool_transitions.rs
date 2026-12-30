@@ -244,8 +244,7 @@ impl AsyncReactLoop {
             }
         }
         if matches!(report.kind, ReportKind::Completed | ReportKind::Failed) {
-            self.effects
-                .push(Effect::Accepted(call.strategy.executor.clone(), key));
+            self.effects.push(Effect::Accepted(call.clone(), key));
         }
         let working = report.kind == ReportKind::Working && report.answerable && c.sent;
         if action == Action::Final || working {

@@ -71,7 +71,7 @@ async fn main() -> Result<(), Box<dyn Error>> {
 ## 接入工具和语音
 
 - 通过 `Runner` 以智能体 ID 为标签注册本地工具，再调用 `agent.add_tool_shared(card).await` 声明能力。
-- 要管理接管和取消，请通过 `duplexagent::turns` 下的 `DuplexTurnRegistry` 和 `SingleAgentTurnExecutor` 提交轮次，使用返回的轮次 ID 取消。不同会话应使用不同的会话 ID。
-- 使用 `duplexagent::voice` 下的 `VoiceTurnRuntime` 和 `VoiceAgentTurnExecutor` 处理 PCM16、ASR 结果和播报。先停止语音会话，再释放共享历史。HTTP 音频客户端需要 `net-http`。
+- 通过 `duplexagent::turns::SingleAgentTurnExecutor` 提交 `DuplexTurnContext`，为每次输入绑定 `InputObserver`。宿主选择当前输入，丢弃相应 future 只撤销本次请求。
+- 用 `duplexagent::voice::VoiceAgentTurnExecutor` 处理一段已采集的音频。判定通过后复用同一会话执行工具，录音、TTS、插话恢复和补播由宿主管理。
 
 [双工 API 与会话契约](../../API文档/core/duplexagent/duplexagent.md) · [Java 接入](../Java版本/构建duplexAgent.md) · [返回智能体目录](Readme.md)

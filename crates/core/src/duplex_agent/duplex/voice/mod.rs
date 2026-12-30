@@ -12,12 +12,7 @@ pub use types::*;
 #[cfg(feature = "net-http")]
 mod http_audio_fc_client;
 mod voice_agent_turn_executor;
-#[path = "../host/voice_turn_runtime.rs"]
-mod voice_turn_runtime;
 
 #[cfg(feature = "net-http")]
 pub use http_audio_fc_client::{HttpAudioFcClient, HttpAudioFcConfig};
 pub use voice_agent_turn_executor::VoiceAgentTurnExecutor;
-pub use voice_turn_runtime::{
-    NoopVoiceTurnListener, VoiceTurnRuntime, VoiceTurnRuntimeConfig, VoiceTurnRuntimeDeps,
-};

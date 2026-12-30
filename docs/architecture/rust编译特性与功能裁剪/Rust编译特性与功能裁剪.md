@@ -58,7 +58,7 @@ Redis 与 HTTP embedding/reranker 后端均不启用；设备档可用宿主 Emb
 | workflow | `workflow` | — | 工作流及其图执行引擎 | — | — | Yes | Yes |
 | react_agent | `react_agent` | — | ReAct Agent | Yes | Yes | Yes | Yes |
 | controller_agent | `controller_agent` | — | Controller Agent | — | — | Yes | Yes |
-| duplex_agent | `duplex_core` | — | 本地双工会话、文本轮次和语音运行时，不含 MCP / A2A | — | — | Yes | Yes |
+| duplex_agent | `duplex_core` | — | 本地双工会话、单次文本和音频输入执行，不含 MCP / A2A | — | — | Yes | Yes |
 | duplex_agent | `duplex_local` | — | Duplex 本地执行面 = `duplex_core` + MCP（无 A2A） | — | — | Yes | Yes |
 | duplex_agent | `duplex_agent` | — | Duplex Agent 全量（本地执行面 + 远程 A2A） | — | — | Yes | Yes |
 | runner | `runner` | — | Runner 的 MQ / 服务适配扩展 | Yes | Yes | Yes | Yes |
